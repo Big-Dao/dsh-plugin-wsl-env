@@ -13,24 +13,32 @@
  * `netstat`, nothing to install — and keeps sockets in state `0A` (LISTEN).
  * Pure parser, unit-testable without a distro.
  *
+ * This is a TypeScript source built to `lib/ports.js`; edit THIS file and run
+ * `pnpm run build` — the artifact under `lib/` is generated, and `pnpm test`
+ * fails when it drifts.
+ *
  * @module dsh-plugin-wsl/ports
  */
+import type { AgentExecRunner } from "./agent-exec.js";
 /**
  * Parse one `/proc/net/tcp{,6}` body into listening ports.
- * @param {string} text - the file's content.
- * @returns {number[]} deduplicated listening ports, ascending.
+ *
+ * @param text - the file's content.
+ * @returns deduplicated listening ports, ascending.
  */
-export function parseListeningPorts(text: string): number[];
+export declare function parseListeningPorts(text: string): number[];
 /**
  * The shell script that prints both proc files' contents.
- * @returns {string} the `sh -c` body.
+ *
+ * @returns the `sh -c` body.
  */
-export function procNetScript(): string;
+export declare function procNetScript(): string;
 /**
  * Snapshot the distro's listening ports through the agent.
- * @param {import("./agent-exec.js").AgentExecRunner} runner - the {@link WslAgent}-like runner.
- * @param {number} [timeoutMs] - the exec budget.
- * @returns {Promise<number[]>} listening ports, ascending; [] on any failure —
- *   a snapshot is a convenience, never an error the session should see.
+ *
+ * @param runner - the {@link WslAgent}-like runner.
+ * @param timeoutMs - the exec budget.
+ * @returns listening ports, ascending; [] on any failure — a snapshot is a
+ *   convenience, never an error the session should see.
  */
-export function listeningPorts(runner: import("./agent-exec.js").AgentExecRunner, timeoutMs?: number): Promise<number[]>;
+export declare function listeningPorts(runner: AgentExecRunner, timeoutMs?: number): Promise<number[]>;

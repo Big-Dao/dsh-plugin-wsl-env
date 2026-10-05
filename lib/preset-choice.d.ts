@@ -15,11 +15,18 @@
  * Pure, so the decision is unit-testable without a boot — the frame timing that
  * applies it still needs the harness.
  *
- * @param {{ cwd?: string, current?: string, fallback?: string }} input - the new
- *   session's workspace, the preset it currently has, and the registry default.
+ * This is a TypeScript source built to `lib/preset-choice.js`; edit THIS file
+ * and run `pnpm run build` — the artifact under `lib/` is generated, and
+ * `pnpm test` fails when it drifts.
+ */
+/**
+ * The adoption decision.
+ *
+ * @param input - the new session's workspace, the preset it currently has, and
+ *   the registry default.
  * @returns true when the WSL preset should be selected for this session.
  */
-export function shouldAdoptWslPreset({ cwd, current, fallback }?: {
+export declare function shouldAdoptWslPreset({ cwd, current, fallback }?: {
     cwd?: string;
     current?: string;
     fallback?: string;

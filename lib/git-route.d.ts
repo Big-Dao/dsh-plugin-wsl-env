@@ -1,9 +1,56 @@
 /**
- * Whether a spawn's program is git.
- * @param {unknown} program - the spawn's `argv[0]`.
- * @returns {boolean} true when the spawn is a git launch.
+ * Which git spawns belong inside the distro, and the `wsl.exe` argv they
+ * become there.
+ *
+ * `workspace-changes` snapshots a workspace's git state by spawning the host
+ * git through `ctx.subprocess` with the workspace as the working directory.
+ * On a distro workspace that spawn runs Windows git against the 9P share —
+ * the same slow direction as the search path, and the snapshot's
+ * `git add --all` is a full work-tree scan, the most metadata-heavy operation
+ * there is. The interception point is the same `spawn` override; the decision
+ * lives here, pure and unit-testable, mirroring `search-route.js`.
+ *
+ * ## What is routed, and what deliberately is not
+ *
+ * A spawn is routed only when the working directory names the distro (a
+ * `\\wsl.localhost\<distro>` UNC) and the argv carries none of the discovery
+ * flags (`--show-toplevel`, `--absolute-git-dir`, `--git-path`). Those three
+ * print **absolute paths**, which `workspace-changes` resolves against the
+ * UNC workspace (`git.ts` `resolve(cwd, line)`) — a distro git would answer
+ * in Linux paths and corrupt that resolution. Host git answers in UNC form,
+ * which is exactly what the caller wants, and the discovery call is one
+ * cheap command rather than a work-tree scan. Everything else — `add`,
+ * `write-tree`, `ls-tree`, `cat-file`, `diff-tree`, `ls-files`,
+ * `check-ignore` — is safe to route: snapshot calls run in an environment
+ * fully isolated from the user's git state (`GIT_INDEX_FILE` /
+ * `GIT_OBJECT_DIRECTORY` / `GIT_ALTERNATE_OBJECT_DIRECTORIES` pointing at the
+ * tool's private scratch), so the distro git mutates scratch, never the
+ * repository.
+ *
+ * ## Environment translation
+ *
+ * The routed spawn must forward the caller's `GIT_*` environment into the
+ * distro, and its values are paths in Windows form (`\\wsl.localhost\...`
+ * identities and drive-letter scratch dirs). `translateGitEnv` rewrites those
+ * two shapes into distro paths with the same pure translations the fs seam
+ * uses, forwards every other value verbatim (`GIT_CONFIG_COUNT=0` and
+ * friends), and returns the names that must ride `WSLENV`. One documented
+ * limit: a colon-separated multi-directory value (none of the current
+ * callers set one) passes through untranslated.
+ *
+ * This is a TypeScript source built to `lib/git-route.js`; edit THIS file and
+ * run `pnpm run build` — the artifact under `lib/` is generated, and `pnpm test`
+ * fails when it drifts.
+ *
+ * @module dsh-plugin-wsl/git-route
  */
-export function isGitProgram(program: unknown): boolean;
+/**
+ * Whether a spawn's program is git.
+ *
+ * @param program - the spawn's `argv[0]`.
+ * @returns true when the spawn is a git launch.
+ */
+export declare function isGitProgram(program: unknown): boolean;
 /**
  * Translate one `GIT_*` value into the distro's coordinate system.
  *
@@ -11,19 +58,19 @@ export function isGitProgram(program: unknown): boolean;
  * drive-letter paths map onto their `/mnt/<drive>` mounts; anything else is
  * not a path we can name and passes through verbatim.
  *
- * @param {string|undefined} value - the env value.
- * @returns {string|undefined} the distro-side spelling of the value.
+ * @param value - the env value.
+ * @returns the distro-side spelling of the value.
  */
-export function translateGitEnvValue(value: string | undefined): string | undefined;
+export declare function translateGitEnvValue(value: string | undefined): string | undefined;
 /**
  * Translate a git spawn's environment for the distro and name the keys that
  * must ride `WSLENV`.
  *
- * @param {Record<string, string|undefined>|undefined} env - the spawn's environment, or undefined.
- * @returns {{env: Record<string, string|undefined>, wslenv: string[]}} the environment to forward (every key, path-shaped values
+ * @param env - the spawn's environment, or undefined.
+ * @returns the environment to forward (every key, path-shaped values
  *   translated) and the `WSLENV` names.
  */
-export function translateGitEnv(env: Record<string, string | undefined> | undefined): {
+export declare function translateGitEnv(env: Record<string, string | undefined> | undefined): {
     env: Record<string, string | undefined>;
     wslenv: string[];
 };
@@ -36,18 +83,14 @@ export function translateGitEnv(env: Record<string, string | undefined> | undefi
  * and does not need the resident agent. `wsl.exe` itself must start in a
  * Windows directory, so the caller supplies its own host cwd.
  *
- * @param {object} object - the spawn's inputs.
- * @param {readonly string[]} [object.argv] - the spawn's argv; `argv[0]` is the program. Absent spawns pass through untouched.
- * @param {string} [object.cwd] - the spawn's working directory, any coordinate system; absent (or not a distro path) keeps the shipped spawn.
- * @param {string} object.wslPath - path to `wsl.exe`.
- * @returns {{distro: string, linuxCwd: string, gitArgv: string[], wslArgv: string[]}|undefined} the
- *   rewrite, or undefined when the spawn is not a routable distro git launch
- *   (non-git programs, host directories, and the absolute-output discovery
- *   flags all keep the shipped spawn).
+ * @param object - the spawn's inputs.
+ * @returns the rewrite, or undefined when the spawn is not a routable distro
+ *   git launch (non-git programs, host directories, and the absolute-output
+ *   discovery flags all keep the shipped spawn).
  */
-export function gitSpawnRewrite({ argv, cwd, wslPath }: {
-    argv?: readonly string[] | undefined;
-    cwd?: string | undefined;
+export declare function gitSpawnRewrite({ argv, cwd, wslPath }: {
+    argv?: readonly string[];
+    cwd?: string;
     wslPath: string;
 }): {
     distro: string;

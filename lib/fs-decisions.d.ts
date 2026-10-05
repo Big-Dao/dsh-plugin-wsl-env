@@ -1,35 +1,53 @@
 /**
+ * The filesystem provider's POLICY DECISIONS, extracted from
+ * `lib/index.js` so they are unit-testable in a bare checkout: which paths are
+ * refused for naming another distro, which mode refuses a mutation outright,
+ * which write guards refuse which intents, and how a substrate failure maps
+ * onto the refusal the tool layer surfaces. Pure in, descriptor out — no I/O,
+ * no peers (the provider wraps these descriptors in `FsError` at one choke
+ * point, keeping the peer import out of this module and the decisions honest).
+ *
+ * Every message here is model-facing and must stay byte-identical to what the
+ * provider produced before the extraction — the tool layer and the model match
+ * on these strings.
+ *
+ * This is a TypeScript source built to `lib/fs-decisions.js`; edit THIS file
+ * and run `pnpm run build` — the artifact under `lib/` is generated, and
+ * `pnpm test` fails when it drifts.
+ *
+ * @module dsh-plugin-wsl/fs-decisions
+ */
+/** A refusal descriptor the provider wraps in `FsError` at one choke point. */
+export interface Refusal {
+    /** The model-facing refusal text. */
+    message: string;
+    /** The `FS_*` token. */
+    code: string;
+}
+/**
  * The worldPath decision: a path that resolves into another WSL distro is
  * refused while `restrictToDistro` holds — deliberately NOT a sandbox denial,
  * because no wider permission can lift a configuration choice.
- * @param {object} input - the decision's inputs.
- * @param {string} input.path - the path as the caller spelled it.
- * @param {string} input.world - the resolved world path (a UNC for distro paths).
- * @param {string} input.distro - the pinned distro name.
- * @param {boolean} input.restrictToDistro - the configuration fence.
- * @returns {{message: string, code: string}|null} the refusal, or null to proceed.
+ *
+ * @param input - the decision's inputs.
+ * @returns the refusal, or null to proceed.
  */
-export function outsideDistroRefusal({ path, world, distro, restrictToDistro }: {
+export declare function outsideDistroRefusal({ path, world, distro, restrictToDistro }: {
     path: string;
     world: string;
     distro: string;
     restrictToDistro: boolean;
-}): {
-    message: string;
-    code: string;
-} | null;
+}): Refusal | null;
 /**
  * The mutationAgent decision: does THIS mutation route to the confined
  * resident? An absent policy (caller pre-checked), a disabled sandbox, and an
  * approved escalation all address the plain resident — which is what those
  * mean.
- * @param {object} input - the decision's inputs.
- * @param {{mode: string, workspaceRoot: string}|undefined} input.policy - the
- *   resolved file-effect policy.
- * @param {boolean} input.sandboxEnabled - the provider's `sandbox` configuration.
- * @returns {boolean} true when the mutation belongs to the confined resident.
+ *
+ * @param input - the decision's inputs.
+ * @returns true when the mutation belongs to the confined resident.
  */
-export function isConfinedMutation({ policy, sandboxEnabled }: {
+export declare function isConfinedMutation({ policy, sandboxEnabled }: {
     policy: {
         mode: string;
         workspaceRoot: string;
@@ -41,24 +59,20 @@ export function isConfinedMutation({ policy, sandboxEnabled }: {
  * `danger-full-access` is the approved escalation and refuses nothing.
  * `workspace-write` refuses nothing HERE — its containment check needs the
  * fresh target and runs in the provider.
- * @param {string} mode - the resolved policy mode.
- * @param {string} displayPath - the caller-facing path for the message.
- * @returns {{message: string, code: string}|null} the refusal, or null to proceed.
+ *
+ * @param mode - the resolved policy mode.
+ * @param displayPath - the caller-facing path for the message.
+ * @returns the refusal, or null to proceed.
  */
-export function mutationModeRefusal(mode: string, displayPath: string): {
-    message: string;
-    code: string;
-} | null;
+export declare function mutationModeRefusal(mode: string, displayPath: string): Refusal | null;
 /**
  * The containment denial for a `workspace-write` mutation whose fresh target
  * sat under no writable root.
- * @param {string} displayPath - the caller-facing path for the message.
- * @returns {{message: string, code: string}} the refusal descriptor.
+ *
+ * @param displayPath - the caller-facing path for the message.
+ * @returns the refusal descriptor.
  */
-export function workspaceWriteDenial(displayPath: string): {
-    message: string;
-    code: string;
-};
+export declare function workspaceWriteDenial(displayPath: string): Refusal;
 /**
  * The substrate configuration decision: the Windows-side share no longer
  * serves the file tools. Every distro read and write runs on the resident
@@ -67,11 +81,12 @@ export function workspaceWriteDenial(displayPath: string): {
  * this at construction time, before any session forms, so a profile carrying
  * the old value fails loudly with the migration instead of silently serving
  * I/O the configuration did not mean to allow.
- * @param {string} [substrate] - the configured substrate value; absent on a
+ *
+ * @param substrate - the configured substrate value; absent on a
  *   direct construction, which is not the retired share.
- * @returns {{message: string}|null} the refusal, or null to proceed.
+ * @returns the refusal, or null to proceed.
  */
-export function shareSubstrateRefusal(substrate?: string): {
+export declare function shareSubstrateRefusal(substrate?: string): {
     message: string;
 } | null;
 /**
@@ -81,11 +96,11 @@ export function shareSubstrateRefusal(substrate?: string): {
  * the resident agent that serves every distro read and write is out — and the
  * message names the recovery path, because there is no fallback I/O for it to
  * point at.
- * @param {unknown} error - what the substrate raised.
- * @returns {{message: string, code: string, cause: unknown}} the refusal the
- *   provider wraps in `FsError`.
+ *
+ * @param error - what the substrate raised.
+ * @returns the refusal the provider wraps in `FsError`.
  */
-export function substrateFailure(error: unknown): {
+export declare function substrateFailure(error: unknown): {
     message: string;
     code: string;
     cause: unknown;

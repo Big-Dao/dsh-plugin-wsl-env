@@ -4,11 +4,15 @@
  * `wsl.exe` path. Deliberately its own class: callers must not confuse
  * "the agent cannot serve" with a failure of the command itself.
  *
+ * This is a TypeScript source built to `lib/agent-errors.js`; edit THIS file
+ * and run `pnpm run build` — the artifact under `lib/` is generated, and
+ * `pnpm test` fails when it drifts.
+ *
  * @module dsh-plugin-wsl/agent-errors
  */
-export class AgentUnavailableError extends Error {
+export declare class AgentUnavailableError extends Error {
     /**
-     * @param {string} message - why the agent is out, for the log.
+     * @param message - why the agent is out, for the log.
      */
     constructor(message: string);
 }
@@ -17,10 +21,11 @@ export class AgentUnavailableError extends Error {
  * Linux path so a caller can synthesize the same diagnostic the one-shot
  * `wsl.exe` path produces from the relay's `chdir(...) failed` text.
  */
-export class CwdError extends Error {
+export declare class CwdError extends Error {
+    /** The path that could not be entered, in the distro's own spelling. */
+    linuxPath: string;
     /**
-     * @param {string} linuxPath - the path that could not be entered.
+     * @param linuxPath - the path that could not be entered.
      */
     constructor(linuxPath: string);
-    linuxPath: string;
 }

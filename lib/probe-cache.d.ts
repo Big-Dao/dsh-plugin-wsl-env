@@ -14,9 +14,27 @@
  * Pure by construction — no Node API, no clock — so the policy is unit-testable
  * without the peers `lib/sandbox.js` needs.
  *
- * @returns {{ run: (key: string, probe: () => Promise<boolean>|boolean) => Promise<boolean>, size: number }}
+ * This is a TypeScript source built to `lib/probe-cache.js`; edit THIS file and
+ * run `pnpm run build` — the artifact under `lib/` is generated, and `pnpm test`
+ * fails when it drifts.
  */
-export function createProbeCache(): {
-    run: (key: string, probe: () => Promise<boolean> | boolean) => Promise<boolean>;
-    size: number;
-};
+/** One probe cache's surface. */
+export interface ProbeCache {
+    /**
+     * Run one probe under the policy.
+     *
+     * @param key - the probe's cache key.
+     * @param probe - the probe to run on a miss. A throw is a failed probe, never
+     *   a propagated error.
+     * @returns the verdict; a success is remembered, a failure is not.
+     */
+    run(key: string, probe: () => Promise<boolean> | boolean): Promise<boolean>;
+    /** Remembered successes, for tests and diagnostics. */
+    readonly size: number;
+}
+/**
+ * Build one probe cache.
+ *
+ * @returns the policy object `lib/sandbox-core.js` holds per provider.
+ */
+export declare function createProbeCache(): ProbeCache;

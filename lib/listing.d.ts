@@ -1,11 +1,24 @@
 /**
- * One picker row: a display name, its jump target, and the dot-entry flag.
+ * Pure listing helpers for the WSL directory picker, kept dependency-free so
+ * they can be unit-tested without installing the DSH peers the service itself
+ * imports. Ported from `@deepseek-ai/dsh-host-directory-picker-browse` so the
+ * picker behaves exactly like the shipped browse backend on ordinary paths.
  *
- * @typedef {object} ListingRow
- * @property {string} name - the row's display name.
- * @property {string} path - the row's jump target, Windows spelling.
- * @property {boolean} hidden - whether the entry is a dot-entry.
+ * This is a TypeScript source built to `lib/listing.js`; edit THIS file and
+ * run `pnpm run build` — the artifact under `lib/` is generated, and `pnpm test`
+ * fails when it drifts.
+ *
+ * @module dsh-plugin-wsl/listing
  */
+/** One picker row: a display name, its jump target, and the dot-entry flag. */
+export interface ListingRow {
+    /** The row's display name. */
+    name: string;
+    /** The row's jump target, Windows spelling. */
+    path: string;
+    /** Whether the entry is a dot-entry. */
+    hidden: boolean;
+}
 /**
  * Whether a path names one fixed filesystem location regardless of process
  * state. On Windows only drive-qualified (`C:\…`) or complete UNC
@@ -13,10 +26,10 @@
  * `\\wsl.localhost\ubuntu` be adopted as a workspace, while the bare share root
  * `\\wsl.localhost` is correctly rejected as a directory.
  *
- * @param {string} path - candidate path.
- * @returns {boolean} whether the path is fully qualified.
+ * @param path - candidate path.
+ * @returns whether the path is fully qualified.
  */
-export function fullyQualified(path: string): boolean;
+export declare function fullyQualified(path: string): boolean;
 /**
  * Ancestor chain from the filesystem root to `target` inclusive — the
  * breadcrumb rows of a listing, every one a jump target. On a UNC path the walk
@@ -32,10 +45,10 @@ export function fullyQualified(path: string): boolean;
  * `win32.basename` of a drive root (`C:\`) is empty, so the root crumb falls
  * back to its own path rather than rendering blank.
  *
- * @param {string} target - an absolute Windows path.
- * @returns {ListingRow[]} the ancestry, outermost first.
+ * @param target - an absolute Windows path.
+ * @returns the ancestry, outermost first.
  */
-export function ancestryCrumbs(target: string): ListingRow[];
+export declare function ancestryCrumbs(target: string): ListingRow[];
 /**
  * Breadcrumb rows for a level, with the WSL share head prepended for anything
  * inside a distro.
@@ -47,11 +60,11 @@ export function ancestryCrumbs(target: string): ListingRow[];
  * Without both fixes, browsing into a distro would render a blank breadcrumb and
  * offer no way back to the distro list.
  *
- * @param {string} target - the directory being listed.
- * @param {string} providerRoot - the share root acting as the WSL row's jump target.
- * @returns {ListingRow[]} breadcrumb rows, outermost first.
+ * @param target - the directory being listed.
+ * @param providerRoot - the share root acting as the WSL row's jump target.
+ * @returns breadcrumb rows, outermost first.
  */
-export function breadcrumbs(target: string, providerRoot: string): ListingRow[];
+export declare function breadcrumbs(target: string, providerRoot: string): ListingRow[];
 /**
  * Insert a streamed candidate into the name-sorted bounded window, evicting the
  * name-largest candidate when the window exceeds `keep`. Keeps memory O(keep)
@@ -59,12 +72,12 @@ export function breadcrumbs(target: string, providerRoot: string): ListingRow[];
  * cannot make the picker allocate one row per entry.
  *
  * @template {{name: string}} T
- * @param {T[]} window - the name-ascending window, mutated in place.
- * @param {T} candidate - the streamed candidate to place.
- * @param {number} keep - the window bound.
- * @returns {boolean} true when an eviction happened (the level has more candidates).
+ * @param window - the name-ascending window, mutated in place.
+ * @param candidate - the streamed candidate to place.
+ * @param keep - the window bound.
+ * @returns true when an eviction happened (the level has more candidates).
  */
-export function boundedInsert<T extends {
+export declare function boundedInsert<T extends {
     name: string;
 }>(window: T[], candidate: T, keep: number): boolean;
 /**
@@ -76,10 +89,10 @@ export function boundedInsert<T extends {
  * to pay one 9p round trip for), and `-p` marks directories with the trailing
  * `/` the parser keys on.
  *
- * @param {string} linuxDir - the absolute Linux directory to list.
- * @returns {string[]} the argv for the agent or a `wsl.exe --exec` launch.
+ * @param linuxDir - the absolute Linux directory to list.
+ * @returns the argv for the agent or a `wsl.exe --exec` launch.
  */
-export function lsListingArgv(linuxDir: string): string[];
+export declare function lsListingArgv(linuxDir: string): string[];
 /**
  * Parse one `ls -1ALp` listing into the picker's rows.
  *
@@ -90,29 +103,12 @@ export function lsListingArgv(linuxDir: string): string[];
  * the one-shot transport has always had, accepted here with the 9p walk it
  * replaces.
  *
- * @param {string|Buffer} stdout - the listing's raw stdout.
- * @param {string} parent - the listed directory, in the UNC form the rows carry.
- * @param {number} maxEntries - the row bound; a level with more is flagged truncated.
- * @returns {{rows: ListingRow[], truncated: boolean}} the first `maxEntries` rows and whether the level had more.
+ * @param stdout - the listing's raw stdout.
+ * @param parent - the listed directory, in the UNC form the rows carry.
+ * @param maxEntries - the row bound; a level with more is flagged truncated.
+ * @returns the first `maxEntries` rows and whether the level had more.
  */
-export function parseLsListing(stdout: string | Buffer, parent: string, maxEntries: number): {
+export declare function parseLsListing(stdout: string | Buffer, parent: string, maxEntries: number): {
     rows: ListingRow[];
     truncated: boolean;
-};
-/**
- * One picker row: a display name, its jump target, and the dot-entry flag.
- */
-export type ListingRow = {
-    /**
-     * - the row's display name.
-     */
-    name: string;
-    /**
-     * - the row's jump target, Windows spelling.
-     */
-    path: string;
-    /**
-     * - whether the entry is a dot-entry.
-     */
-    hidden: boolean;
 };

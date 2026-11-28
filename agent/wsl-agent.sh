@@ -528,22 +528,28 @@ fs_realpath() {
 }
 
 fs_read() {
-  # $1 = base64 path, $2 = base64 byte offset, $3 = base64 max bytes. The
-  # window is the bound: at most $3 bytes leave the distro per request; the
-  # host loops. The remainder is STREAMED through the pipe, never staged —
+  # $1 = base64 path, $2 = base64 byte offset, $3 = base64 max bytes, and an
+  # optional $4 = `regular` hint from the host's speculative first window: a
+  # FIFO or device node is refused before tail can block on it. The window is
+  # the bound: at most $3 bytes leave the distro per request; the host loops.
+  # The remainder is STREAMED through the pipe, never staged —
   # staging copied the whole tail to a temp file once per window, which made
   # a full read of a large file quadratic in the file's own size. tail's
   # stderr lands in ERR_FILE (its SIGPIPE death once `head` has had its fill
   # writes nothing there), so a real read failure is still classified.
-  local p offset max err
+  local p offset max err regular
   p=$(b64dec "$1")
   offset=$(b64dec "$2")
   max=$(b64dec "$3")
+  regular=$(b64dec "${4:-}")
   # A malformed window is a protocol-class failure, not an empty answer: the
   # host always sends numerics, so anything else is a frame worth refusing.
   case $offset in ''|*[!0-9]*) fs_fail protocol "fs read: offset is not a number";; esac
   case $max in ''|*[!0-9]*) fs_fail protocol "fs read: max is not a number";; esac
   [ "$max" -gt 0 ] || fs_fail protocol "fs read: max must be positive, got $max"
+  if [ "$regular" = "regular" ] && [ ! -f "$p" ]; then
+    fs_fail io "cannot read \"$p\": not a regular file"
+  fi
   : >"$ERR_FILE"
   tail -c +"$(( offset + 1 ))" -- "$p" 2>"$ERR_FILE" | head -c "$max" -- 2>/dev/null
   if [ -s "$ERR_FILE" ]; then
@@ -935,7 +941,7 @@ fs_dispatch() {
     lstat)    fs_stat "" "$1" ;;
     list)     fs_list "$1" ;;
     realpath) fs_realpath "$1" ;;
-    read)     fs_read "$1" "$2" "$3" ;;
+    read)     fs_read "$1" "$2" "$3" "${4:-}" ;;
     write)    fs_write "$1" "$2" "$3" "$4" "$5" ;;
     delete)   fs_delete "$1" "$2" ;;
     move)     fs_move "$1" "$2" "$3" "$4" "$5" "$6" ;;

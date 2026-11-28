@@ -498,7 +498,7 @@ checks.push(["stat maps a notfound refusal to null and a non-regular lstat to it
   });
 }]);
 
-checks.push(["against the real script, a read sends its stat and its first window before awaiting either", async () => {
+checks.push(["against the real serial script, a read sends its stat before its first window", async () => {
   if (!POSIX) return; // the script-backed substrate is POSIX-side
   await substrate(async (fs, root, agent) => {
     writeFileSync(join(root, "pipelined.txt"), "one\n");
@@ -510,11 +510,13 @@ checks.push(["against the real script, a read sends its stat and its first windo
       sent.push(request.op);
       return send(request);
     };
-    // Both frames are written in `readWholeText`'s own synchronous run: the
-    // first tick already finds both, before any answer could have arrived.
+    // A batch-only resident is serial: pipelining its read would dispatch the
+    // window before the stat's refusal could abort it, so the road is the
+    // stat-then-read one.
     const reading = fs.readWholeText(target);
-    assert.deepEqual(sent, ["stat", "read"], "the stat and the first window went out together");
+    assert.deepEqual(sent, ["stat"], "the serial resident gets the stat first");
     assert.equal(await reading, "one\n");
+    assert.deepEqual(sent, ["stat", "read"], "the read follows the accepted stat");
   });
 }]);
 
@@ -522,6 +524,7 @@ checks.push(["a refused stat aborts the pipelined read instead of dispatching it
   /** @type {AbortSignal | undefined} */
   let readSignal;
   const fake = fakeResident({
+    caps: new Set(["batch", "conc"]),
     fs: async ({ op, signal }) => {
       if (op === "read") readSignal = signal;
       return op === "stat"
@@ -1041,7 +1044,7 @@ checks.push(["the pipelined read road continues past a full first chunk and neve
   const stat = Buffer.from(`f\t644\t${chunk + 4}\t1\t2\t3.000000000\t4.000000000`, "utf8");
   const fs = new DistroFs({
     agent: fakeResident({
-      caps: new Set(["batch"]),
+      caps: new Set(["batch", "conc"]),
       // A read inside a batch is base64-encoded twice (once in its record,
       // once around the record stream): the read road must not use one.
       fsb: async () => { throw new Error("the read road put a read in a batched frame"); },
@@ -1078,6 +1081,7 @@ checks.push(["a read's stat and first window are both sent before the first answ
   const statGate = new Promise((resolve) => { answerStat = /** @type {() => void} */ (resolve); });
   const fs = new DistroFs({
     agent: fakeResident({
+      caps: new Set(["batch", "conc"]),
       fs: async ({ op }) => {
         sent.push(op);
         if (op === "stat") {
@@ -1094,6 +1098,28 @@ checks.push(["a read's stat and first window are both sent before the first answ
   assert.deepEqual(sent, ["stat", "read"], "two frames went out while the stat was still unanswered: one host round trip, not two");
   answerStat();
   assert.equal(await reading, "tail");
+}]);
+
+checks.push(["a cold agent is started before the read road checks its capabilities", async () => {
+  /** @type {string[]} */
+  const sent = [];
+  const cold = {
+    protocolVersion: 0,
+    caps: new Set(),
+    async start() {
+      this.protocolVersion = 7;
+      this.caps = new Set(["batch", "conc"]);
+    },
+    async fs(/** @type {{ op: string }} */ { op }) {
+      sent.push(op);
+      return op === "stat"
+        ? { exitCode: 0, stdout: statRecord("f"), stderr: Buffer.alloc(0) }
+        : { exitCode: 0, stdout: Buffer.from("cold\n"), stderr: Buffer.alloc(0) };
+    },
+  };
+  const text = await new DistroFs({ agent: asAgent(cold), distro: DISTRO }).readWholeText(fakeTarget("/cold.txt"));
+  assert.equal(text, "cold\n");
+  assert.deepEqual(sent, ["stat", "read"], "the handshake runs before the pipelined road is chosen");
 }]);
 
 checks.push(["a listing's symlink children are followed in one batched frame, and a dangling one keeps its shape", async () => {

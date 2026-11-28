@@ -138,8 +138,8 @@ export declare function ensureNativeSessionAgent({ wslPath, distro, setNative, e
     wslPath: string;
     /** The resolved distro. */
     distro: string;
-    /** Store (or clear, with an empty path) the distro's native entrypoint. */
-    setNative: (distro: string, path: string, digest: string) => void;
+    /** Store (or clear, with an empty path) the distro's native entrypoint for one transport. */
+    setNative: (distro: string, path: string, digest: string, wslPath: string) => void;
     /** Prepare the binary; tests substitute. */
     ensure?: (options: NativeBackendOptions) => Promise<NativeBackendResult | undefined>;
 }): Promise<void>;

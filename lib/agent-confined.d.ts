@@ -68,6 +68,12 @@ interface ConfinedAgentRequest {
      */
     realTmp?: boolean;
     /**
+     * Default TRUE with `realTmp`: bind the real `/dev/shm`, so a file tool's
+     * write to the granted temp area is visible to the plain reader. `false`
+     * restores the private tmpfs (tests and probes).
+     */
+    realShm?: boolean;
+    /**
      * Extra Linux roots to bind read-write in the resident's profile. The
      * provider resolved, filtered and checked them; they are part of the cache
      * key because the mount table is fixed for the resident's lifetime.
@@ -90,7 +96,7 @@ interface ConfinedAgentRequest {
  * @param request - the confinement request.
  * @returns the confined resident for this key.
  */
-export declare function confinedAgent({ distro, wslPath, policy, maskWindowsDrive, realTmp, writableRoots, socketMasks, maskInterop }: ConfinedAgentRequest): WslAgent;
+export declare function confinedAgent({ distro, wslPath, policy, maskWindowsDrive, realTmp, realShm, writableRoots, socketMasks, maskInterop }: ConfinedAgentRequest): WslAgent;
 /** Test hook: forget every confined resident (the plain agent has no factory state). */
 export declare function resetConfinedAgents(): void;
 export {};

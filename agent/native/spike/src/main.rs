@@ -536,6 +536,17 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
             if max > MAX_READ_BYTES {
                 return Err(("io".to_string(), format!("cannot read \"{path}\": requested window {max} exceeds the {MAX_READ_BYTES}-byte cap")));
             }
+            // The host sends `regular` on the speculative first window of a
+            // text read: refuse a FIFO or device node before `File::open` can
+            // block a worker. Low-level callers omit the hint and keep the
+            // old streaming behaviour.
+            if args.get(3).is_some_and(|value| value.as_slice() == b"regular") {
+                let metadata = fs::metadata(&path)
+                    .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
+                if !metadata.is_file() {
+                    return Err(("io".to_string(), format!("cannot read \"{path}\": not a regular file")));
+                }
+            }
             let mut file = File::open(&path)
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
             file.seek(SeekFrom::Start(offset))

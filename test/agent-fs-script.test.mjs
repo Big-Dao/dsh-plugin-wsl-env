@@ -431,6 +431,22 @@ checks.push(["read returns the requested window; a window past EOF is empty", as
   }
 }]);
 
+checks.push(["a regular-only read refuses a FIFO before tail can block", async () => {
+  const agent = new Harness();
+  try {
+    await agent.hello();
+    const fifo = join(agent.dir, "fifo");
+    assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+    const result = await agent.call("read", [fifo, "0", "5", "regular"]);
+    assert.equal(result.exitCode, 1, "the hint refuses a non-regular target");
+    const { reason, message } = Harness.fsFailure(result);
+    assert.equal(reason, "io");
+    assert.match(message, /not a regular file/);
+  } finally {
+    await agent.close();
+  }
+}]);
+
 checks.push(["list reports children with follow types, and keeps dangling symlinks", async () => {
   const agent = new Harness();
   try {

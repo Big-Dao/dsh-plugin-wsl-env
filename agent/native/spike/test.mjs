@@ -394,6 +394,34 @@ await check("FS read refuses a window past the native cap", async () => {
   }
 });
 
+await check("a regular-only read refuses a FIFO before opening it", async () => {
+  // The host's pipelined text read sends this hint on its speculative first
+  // window, so a FIFO cannot hold a worker while the stat answer is in flight.
+  // The hint is optional: the low-level read below still blocks on a FIFO.
+  const root = mkdtempSync(join(tmpdir(), "spike-regular-"));
+  const fifo = join(root, "fifo");
+  try {
+    assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+    const session = new Session(binary, []);
+    try {
+      await session.hello;
+      const result = await within(
+        session.fs({ op: "read", args: [fifo, "0", "10", "regular"] }),
+        2000,
+        "the regular-only read answered without a FIFO writer",
+      );
+      assert.equal(result.exitCode, 1, "a FIFO is refused, not opened");
+      const [, reason, encoded] = result.stderr.toString().trim().split("|");
+      assert.equal(reason, "io");
+      assert.match(decodeB64(encoded).toString("utf8"), /not a regular file/);
+    } finally {
+      await session.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 await check("FS write (no-replace) publishes and refuses a second create", async () => {
   const root = mkdtempSync(join(tmpdir(), "spike-fs-w-"));
   try {

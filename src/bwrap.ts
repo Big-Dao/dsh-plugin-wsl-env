@@ -34,6 +34,13 @@ interface BwrapProfileOptions {
    */
   realTmp?: boolean;
   /**
+   * Bind the real `/dev/shm` instead of a private tmpfs. Defaults to
+   * {@link realTmp}: the file-write resident must land a granted temp-area
+   * write where the plain reader sees it, while a per-command profile keeps
+   * both temp areas private.
+   */
+  realShm?: boolean;
+  /**
    * Create a PID namespace (`--unshare-pid`). Defaults to true: a COMMAND's
    * background descendants die with it, which is the per-command shape. A
    * session runtime sets this to false so a background dev server survives the
@@ -74,9 +81,9 @@ interface BwrapProfileOptions {
  * `--ro-bind / /` makes the whole distro read-only, `--dev /dev` supplies the
  * `/dev/null` sink a shell needs, `--unshare-pid` keeps the sandbox's process
  * view its own, and `--proc /proc` gives it a matching `/proc`. Under
- * `workspace-write` the workspace is bound read-write, `/tmp` becomes an
- * ephemeral tmpfs (unless `realTmp`) and `/dev/shm` gets a writable tmpfs —
- * the temp areas the mode's write fence grants.
+ * `workspace-write` the workspace is bound read-write, and the temp areas the
+ * mode's write fence grants are made writable: `/tmp` and `/dev/shm` become
+ * ephemeral tmpfses, or the real directories under `realTmp` / `realShm`.
  *
  * `options.maskWindowsDrive` mounts an empty tmpfs over `/mnt` AFTER the
  * read-only root, shadowing the Windows drive: the drive's files disappear
@@ -98,6 +105,10 @@ interface BwrapProfileOptions {
  * resident. Read-only mode mounts no `/tmp` at all, so the option is inert
  * there.
  *
+ * `options.realShm` does the same for `/dev/shm`, defaulting to `realTmp`: the
+ * file-write resident's `/dev/shm` grant must land where the plain agent's
+ * stat and reads see it. A per-command profile leaves it private.
+ *
  * `options.writableRoots` adds the operator's toolchain grants after the
  * workspace bind. The caller owns their resolution, filtering and physical
  * check (`lib/writable-roots.js`); binding a raw configured string here would
@@ -118,9 +129,14 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
     } else {
       args.push("--tmpfs", "/tmp");
     }
-    // The write fence grants /dev/shm as a temp area; bwrap's --dev does not
-    // create it, so the profile mounts a private writable one.
-    args.push("--tmpfs", "/dev/shm");
+    // The write fence grants /dev/shm as a temp area. The file-write resident
+    // binds the real one so its write is visible to the plain stat/read agents;
+    // a per-command profile keeps a private tmpfs.
+    if (options.realShm ?? options.realTmp === true) {
+      args.push("--bind", "/dev/shm", "/dev/shm");
+    } else {
+      args.push("--tmpfs", "/dev/shm");
+    }
     args.push("--bind", policy.workspaceRoot, policy.workspaceRoot);
     // The operator's toolchain grants come after the workspace bind, in the
     // deterministic order the resolver returned. They are already filtered to

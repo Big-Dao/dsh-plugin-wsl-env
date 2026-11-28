@@ -40,8 +40,8 @@ operations never use the 9p share.
   names; this is the coordinate system's own limit.
 - **Confined writes run on their own bwrap-confined resident** — kernel-enforced,
   refusing outside the workspace with `FS_SANDBOX_DENIED`. Costs: `bubblewrap`
-  required; a policy change pays one agent startup; a write granted to `/tmp` lands
-  in the distro's real `/tmp`.
+  required; a policy change pays one agent startup; a write granted to `/tmp`
+  or `/dev/shm` lands in the distro's real temp area.
 - **`glob`/`grep` run the distro's rg**; a distro without rg fails the search
   with exit 127, naming the program and the install remedy below — no silent
   fallback, and not an opaque provider error; a missing working directory
@@ -55,9 +55,10 @@ operations never use the 9p share.
   coalesced to 0.5 s, or a `find -newer` poll loop otherwise. The polling path misses
   an in-place `cp -p` or a `tar -x` that restores older mtimes; a FILE target watches
   an `mtime:size` fingerprint. 9p watching from Windows stays unsupported.
-- **With `sessionSandbox: false`, a confined command's `/tmp` differs from the write
-  tools' `/tmp`** — hand files over through the session workspace. The shipped
-  preset (`sessionSandbox: true`) shares one real `/tmp` and has no such split.
+- **With `sessionSandbox: false`, a confined command's `/tmp` and `/dev/shm`
+  differ from the write tools' temp areas** — hand files over through the session
+  workspace. The shipped preset (`sessionSandbox: true`) shares the distro's real
+  temp areas and has no such split.
 - `editText` reads the whole file into memory before writing it back.
 - A distro that dies with a request in flight spends the resident's one rebuild;
   still down, the resident stays out until the app restarts.

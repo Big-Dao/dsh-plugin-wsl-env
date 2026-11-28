@@ -371,6 +371,8 @@ export class DistroFs {
    */
   async listChildren(target: ResolvedTarget, signal?: AbortSignal): Promise<ChildRow[]> {
     throwIfAborted(signal, "list");
+    const starting = this.ensureStarted();
+    if (starting !== undefined) await starting;
     const linuxDir = uncToPosix(target.targetKey)?.linuxPath ?? target.displayPath;
     let listPayload: Buffer;
     if (this.supportsBatch()) {
@@ -556,7 +558,9 @@ export class DistroFs {
    * @returns the full decoded text, byte-for-byte.
    */
   async readWholeText(target: ResolvedTarget, signal?: AbortSignal): Promise<string> {
-    const raw = this.supportsBatch() ? await this.readWholePipelined(target, signal) : await this.statThenReadWhole(target, signal);
+    const starting = this.ensureStarted();
+    if (starting !== undefined) await starting;
+    const raw = this.supportsPipeline() ? await this.readWholePipelined(target, signal) : await this.statThenReadWhole(target, signal);
     if (raw.subarray(0, BINARY_SAMPLE_BYTES).includes(0)) {
       throw new FsCodedError(`cannot read "${target.displayPath}": binary file`, "FS_NOT_TEXT");
     }
@@ -577,23 +581,23 @@ export class DistroFs {
   }
 
   /**
-   * The protocol-7 road for {@link readWholeText}: the stat and the first
+   * The concurrent road for {@link readWholeText}: the stat and the first
    * read window go out together, each in its own frame, and neither answer
-   * is awaited until both are written.
+   * is awaited until both are written. Only a resident that advertises `conc`
+   * takes this path; a serial resident gets {@link statThenReadWhole}, because
+   * its host queue dispatches the next frame as soon as the stat answers —
+   * before this method can observe a refusal and abort the queued read.
    *
    * They used to share one batched frame. That put the window's bytes
    * through base64 twice — once inside the batch's record and once around
    * the whole record stream — for a read of 1 MiB: 40 ms against 25 ms for
    * a plain read frame. Sending the two frames back to back keeps the one
-   * host round trip without it: a resident that serves requests concurrently
-   * runs them side by side. A serial resident queues the second frame and
-   * only dispatches it after the stat answers; the abort below removes it
-   * from that queue when the stat refuses.
+   * host round trip without it: a concurrent resident runs them side by side.
    *
-   * The stat is still judged first. A target that is missing or not a regular
-   * file refuses through the stat's own failure, and the read is cancelled
-   * instead of being left to run — a FIFO read would otherwise hold a serial
-   * resident until its timeout.
+   * The stat is still judged first, and the first read carries the `regular`
+   * hint so a concurrent agent refuses a FIFO or device node before opening
+   * it. A target that is missing or not a regular file therefore refuses
+   * through the stat's own failure and the read cannot block a worker.
    *
    * @param target - the resolved file.
    * @param signal - aborts the read.
@@ -610,7 +614,7 @@ export class DistroFs {
     if (signal?.aborted) readAbort.abort(signal.reason);
     else signal?.addEventListener("abort", forwardAbort, { once: true });
     const info = this.statRegularFile(target, "read", signal);
-    const read = this.request("read", [linuxPath, "0", String(FS_READ_CHUNK_BYTES)], readAbort.signal);
+    const read = this.request("read", [linuxPath, "0", String(FS_READ_CHUNK_BYTES), "regular"], readAbort.signal);
     // The read's rejection must not go unhandled when the stat's refusal is
     // the one reported; the same settlement detaches the caller's listener.
     const cleanup = () => signal?.removeEventListener("abort", forwardAbort);
@@ -760,6 +764,21 @@ export class DistroFs {
   }
 
   /**
+   * Make the transport's negotiated version and capabilities visible before a
+   * capability-gated road chooses a frame shape. A cold agent reports version
+   * 0 until HELLO; the first request starts it anyway, so starting here costs
+   * nothing extra and lets the first read/list use the protocol-7 road.
+   *
+   * Test doubles that model only `fs`/`fsb` may omit `start`; the runtime guard
+   * keeps those doubles valid while production always has the method.
+   */
+  private ensureStarted(): Promise<void> | void {
+    const start = (this.agent as unknown as { start?: () => Promise<void> }).start;
+    if (typeof start !== "function" || this.agent.protocolVersion > 0) return;
+    return start.call(this.agent);
+  }
+
+  /**
    * Whether the resident accepts protocol-7 batch frames.
    *
    * @param agent - the agent to ask; the default resident by default.
@@ -767,6 +786,18 @@ export class DistroFs {
    */
   supportsBatch(agent: WslAgent = this.agent): boolean {
     return agent.protocolVersion >= 7 && agent.caps.has("batch");
+  }
+
+  /**
+   * Whether the resident can run the stat and the first read window side by
+   * side. Only `conc` proves that: a serial resident would dispatch the read
+   * before the host could abort it on the stat's refusal.
+   *
+   * @param agent - the agent to ask; the default resident by default.
+   * @returns true when the pipelined read road is safe.
+   */
+  supportsPipeline(agent: WslAgent = this.agent): boolean {
+    return agent.protocolVersion >= 7 && agent.caps.has("conc");
   }
 
   /**

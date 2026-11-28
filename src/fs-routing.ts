@@ -350,9 +350,9 @@ export class WslRoutingFileSystem extends LocalFileSystem {
 
   /**
    * Route the peer's 0.2.2-rc.1 patch operation by the same coordinate rule
-   * as {@link editText}: a distro target reaches the distro backend (which
-   * refuses the operation honestly — the agent substrate has no patch op),
-   * a Windows target keeps the inherited host implementation.
+   * as {@link editText}: a distro target reaches the distro backend (hunks are
+   * applied in-process, then published through the same guarded write), and a
+   * Windows target keeps the inherited host implementation.
    *
    * @param target - the resolved target.
    * @param hunks - ordered hunks from the caller's patch parse.
@@ -370,8 +370,8 @@ export class WslRoutingFileSystem extends LocalFileSystem {
 
   /**
    * Route the peer's 0.2.2-rc.1 delete operation like {@link patchText}:
-   * distro targets refuse at the distro backend, Windows targets keep the
-   * inherited host implementation.
+   * distro targets reach the distro backend's guarded removal, and Windows
+   * targets keep the inherited host implementation.
    *
    * @param target - the resolved target.
    * @param expected - the version the removal was based on.
@@ -388,8 +388,8 @@ export class WslRoutingFileSystem extends LocalFileSystem {
 
   /**
    * Route the peer's 0.2.2-rc.1 move operation like {@link patchText}: any
-   * distro-side endpoint sends the call to the distro backend (which refuses
-   * it honestly), two Windows endpoints keep the inherited host
+   * distro-side endpoint sends the call to the distro backend's guarded
+   * publish-and-remove, and two Windows endpoints keep the inherited host
    * implementation.
    *
    * @param source - the resolved source.

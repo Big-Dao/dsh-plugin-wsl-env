@@ -66,7 +66,7 @@ byte-identical to it.
 
 ## Hardening (2026-11-24, #74 and #78)
 
-The suite is now 35 checks. Added, each red against the previous binary:
+The suite is now 40 checks. Added, each red against the previous binary:
 
 - a stdin payload past the pipe buffers feeds an echoing child (`cat` with
   2 MiB; 1.25 MiB deadlocked before) and a payload the child never reads
@@ -88,6 +88,15 @@ The suite is now 35 checks. Added, each red against the previous binary:
 
 The "cancelled queued write" check now queues its write behind a batch that
 holds a mutation, since a read no longer holds the lock it used to wait on.
+
+## Regular-only read hint (2026-11-28, #113)
+
+The host's concurrent text-read road sends a fourth `regular` argument on its
+speculative first window. The native read checks the metadata before opening
+the file, so a FIFO or device node is refused instead of blocking a worker
+while the stat answer is still in flight. Low-level callers that omit the hint
+keep the historical streaming read; the shell agent decodes and enforces the
+same hint.
 
 ## Host wiring (default for the session runtime)
 

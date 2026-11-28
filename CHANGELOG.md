@@ -18,6 +18,30 @@ were part of the record.
 
 ### Fixed
 
+- **A demoted native entry falls back to the shell entry (#111).** A prepared
+  entry's script, digest, transport and capability flags now last for that
+  start only; a later preparation that declines restores the constructor's
+  shell entry instead of spawning native again. The session runtime prepares
+  its native entry the same way and declines it after a failed start.
+- **The first delete or move starts the mutation agent before its protocol
+  check (#112).** `supportsDestructive` reads the HELLO-negotiated version, so
+  a cold confined resident was refused as if it were a v6 peer. Both
+  destructive paths now start the agent first.
+- **Pipelined reads are limited to concurrent residents and carry a regular
+  hint (#113).** A serial resident now takes the stat-then-read road, because
+  its host queue dispatches the next frame before a refused stat can abort the
+  read. The speculative first window names `regular`, and both agents refuse a
+  FIFO or device node before opening it.
+- **The session-runtime identity includes `wslPath`, and the native entry is
+  keyed by transport (#114).** Two providers configured with different
+  `wsl.exe` values no longer share one runtime spawned through the first.
+- **The shell executor refuses a policy workspace in another distro (#115).**
+  Auto mode follows the policy workspace's distro; pinned mode refuses before
+  the foreign path can be bound as this distro's own tree.
+- **The write resident binds the real `/dev/shm` it grants (#116).** A file
+  tool write to the temp area is now visible to the plain stat/read agents,
+  matching `/tmp`; per-command profiles keep private tmpfses. Stale routing
+  comments about patch/delete/move were also corrected.
 - **A failed resident preparation is retried instead of cached for the
   process (#107).** A rejected `prepare()` (the confined spawn checklist on a
   cold distro, a symlinked workspace root, or a missing coreutils helper) left

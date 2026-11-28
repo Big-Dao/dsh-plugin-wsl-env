@@ -1220,6 +1220,36 @@ check("a workdir in another distro is refused before anything runs", async () =>
   assert.deepEqual(agentCalls, [], "the refusal precedes the agent");
 });
 
+check("a policy workspace in another distro is refused before any bind", async () => {
+  const { executor, agentCalls } = makeExecutor();
+  await assert.rejects(
+    () => executor.execute(spec({
+      command: "ls",
+      workdir: "/home/andy/proj",
+      sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE.replace("ubuntu", "debian") },
+    })),
+    /another WSL distro/,
+  );
+  assert.deepEqual(agentCalls, [], "the refusal precedes the agent and the mount");
+});
+
+check("auto routing follows the policy workspace's distro", async () => {
+  const { executor, agent } = makeExecutor({ distro: "" });
+  /** @type {string[]} */
+  const seen = [];
+  executor.executionAgent = (distro) => {
+    seen.push(distro);
+    return asAgent(agent);
+  };
+  const execution = await executor.execute(spec({
+    command: "ls",
+    workdir: "/home/andy/proj",
+    sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE.replace("ubuntu", "debian") },
+  }));
+  await execution.result();
+  assert.deepEqual(seen, ["debian"], "the policy workspace's distro wins over the default probe");
+});
+
 check("auto routing runs a command in the workspace's distro", async () => {
   const { executor, agent } = makeExecutor({ distro: "" });
   /** @type {string[]} */

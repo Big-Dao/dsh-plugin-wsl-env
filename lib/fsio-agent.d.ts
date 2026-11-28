@@ -258,23 +258,23 @@ export declare class DistroFs {
      */
     private statThenReadWhole;
     /**
-     * The protocol-7 road for {@link readWholeText}: the stat and the first
+     * The concurrent road for {@link readWholeText}: the stat and the first
      * read window go out together, each in its own frame, and neither answer
-     * is awaited until both are written.
+     * is awaited until both are written. Only a resident that advertises `conc`
+     * takes this path; a serial resident gets {@link statThenReadWhole}, because
+     * its host queue dispatches the next frame as soon as the stat answers —
+     * before this method can observe a refusal and abort the queued read.
      *
      * They used to share one batched frame. That put the window's bytes
      * through base64 twice — once inside the batch's record and once around
      * the whole record stream — for a read of 1 MiB: 40 ms against 25 ms for
      * a plain read frame. Sending the two frames back to back keeps the one
-     * host round trip without it: a resident that serves requests concurrently
-     * runs them side by side. A serial resident queues the second frame and
-     * only dispatches it after the stat answers; the abort below removes it
-     * from that queue when the stat refuses.
+     * host round trip without it: a concurrent resident runs them side by side.
      *
-     * The stat is still judged first. A target that is missing or not a regular
-     * file refuses through the stat's own failure, and the read is cancelled
-     * instead of being left to run — a FIFO read would otherwise hold a serial
-     * resident until its timeout.
+     * The stat is still judged first, and the first read carries the `regular`
+     * hint so a concurrent agent refuses a FIFO or device node before opening
+     * it. A target that is missing or not a regular file therefore refuses
+     * through the stat's own failure and the read cannot block a worker.
      *
      * @param target - the resolved file.
      * @param signal - aborts the read.
@@ -351,12 +351,31 @@ export declare class DistroFs {
         agent?: WslAgent;
     }): Promise<void>;
     /**
+     * Make the transport's negotiated version and capabilities visible before a
+     * capability-gated road chooses a frame shape. A cold agent reports version
+     * 0 until HELLO; the first request starts it anyway, so starting here costs
+     * nothing extra and lets the first read/list use the protocol-7 road.
+     *
+     * Test doubles that model only `fs`/`fsb` may omit `start`; the runtime guard
+     * keeps those doubles valid while production always has the method.
+     */
+    private ensureStarted;
+    /**
      * Whether the resident accepts protocol-7 batch frames.
      *
      * @param agent - the agent to ask; the default resident by default.
      * @returns true when the negotiated version and capabilities allow FSB.
      */
     supportsBatch(agent?: WslAgent): boolean;
+    /**
+     * Whether the resident can run the stat and the first read window side by
+     * side. Only `conc` proves that: a serial resident would dispatch the read
+     * before the host could abort it on the stat's refusal.
+     *
+     * @param agent - the agent to ask; the default resident by default.
+     * @returns true when the pipelined read road is safe.
+     */
+    supportsPipeline(agent?: WslAgent): boolean;
     /**
      * Whether the resident serves the protocol-7 destructive ops
      * (`delete`, `move`) and the structured FSERR channel.

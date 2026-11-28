@@ -149,48 +149,40 @@ interface SessionRuntimeOptions {
   token?: () => string;
 }
 
-/** The native binary path and HELLO digest per distro, when opted in. */
+/** The native binary path and HELLO digest per `(wslPath, distro)`, when opted in. */
 const NATIVE_AGENTS = new Map<string, { path: string, digest: string }>();
 
 /**
+ * The native-entry identity: a binary copied through one transport cannot be
+ * assumed reachable through another, exactly as {@link sharedAgent} keys it.
+ *
+ * @param distro - the distro.
+ * @param wslPath - the transport the entry was prepared through.
+ * @returns the cache key.
+ */
+const nativeAgentKey = (distro: string, wslPath: string): string => `${wslPath}\u0000${distro}`;
+
+/**
  * Set (or clear) the native binary the session runtime should spawn for one
- * distro. The host calls this after the copy/verify step; an empty path
- * clears it and restores the shell agent.
+ * distro and transport. The host calls this after the copy/verify step; an
+ * empty path clears it and restores the shell agent.
  *
  * @param distro - the distro.
  * @param path - the Linux binary path, or empty to clear.
  * @param digest - the binary's sha256, which the HELLO must present.
+ * @param wslPath - the transport the entry was prepared through.
  */
-export function setSessionNativeAgent(distro: string, path: string, digest = ""): void {
-  if (path.length === 0) NATIVE_AGENTS.delete(distro);
-  else NATIVE_AGENTS.set(distro, { path, digest });
+export function setSessionNativeAgent(distro: string, path: string, digest = "", wslPath = "wsl.exe"): void {
+  const key = nativeAgentKey(distro, wslPath);
+  if (path.length === 0) NATIVE_AGENTS.delete(key);
+  else NATIVE_AGENTS.set(key, { path, digest });
 }
 
 /** The default agent factory: the same script/digest the shared resident pins. */
 const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefix: string[], idleMs: number, leaseMs: number, signalable: boolean }): WslAgent => {
-  const native = NATIVE_AGENTS.get(options.distro);
-  if (native !== undefined) {
-    // The native agent reads its own KILL frame while a command runs, so USR1
-    // is both unnecessary and fatal (it has no handler); cancellation is the
-    // frame path. The HELLO digest binds the process to the copied binary.
-    return new WslAgent({
-      distro: options.distro,
-      wslPath: options.wslPath,
-      scriptPath: native.path,
-      expectedDigest: native.digest,
-      argvPrefix: options.argvPrefix,
-      idleMs: options.idleMs,
-      leaseMs: options.leaseMs,
-      signalable: false,
-      serialRequests: false,
-      spawnTransport: ({ wslPath, distro, argvPrefix }) =>
-        spawn(wslPath, ["-d", distro, "--exec", ...argvPrefix, native.path], {
-          stdio: ["pipe", "pipe", "pipe"],
-          windowsHide: true,
-          env: pinnedWindowsEnv(process.env),
-        }),
-    });
-  }
+  const native = NATIVE_AGENTS.get(nativeAgentKey(options.distro, options.wslPath));
+  /** Whether the native entry failed a start; then the shell entry takes over. */
+  let nativeFailed = false;
   return new WslAgent({
     distro: options.distro,
     wslPath: options.wslPath,
@@ -200,6 +192,28 @@ const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefi
     idleMs: options.idleMs,
     leaseMs: options.leaseMs,
     signalable: options.signalable,
+    ...(native === undefined ? {} : {
+      // The native agent reads its own KILL frame while a command runs, so USR1
+      // is both unnecessary and fatal (it has no handler); cancellation is the
+      // frame path. The HELLO digest binds the process to the copied binary.
+      prepare: async () => nativeFailed
+        ? undefined
+        : {
+            scriptPath: native.path,
+            expectedDigest: native.digest,
+            signalable: false,
+            serialRequests: false,
+            spawnTransport: ({ wslPath, distro, argvPrefix }) =>
+              spawn(wslPath, ["-d", distro, "--exec", ...argvPrefix, native.path], {
+                stdio: ["pipe", "pipe", "pipe"],
+                windowsHide: true,
+                env: pinnedWindowsEnv(process.env),
+              }),
+          },
+      onStart: (outcome: { ok: boolean, native: boolean }) => {
+        if (!outcome.ok && outcome.native) nativeFailed = true;
+      },
+    }),
   });
 };
 
@@ -250,9 +264,10 @@ export class SessionRuntimes {
    * @param request - the runtime request.
    * @returns the registry key.
    */
-  static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop">): string {
+  static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "wslPath">): string {
     return [
       request.sessionId ?? "",
+      request.wslPath ?? "wsl.exe",
       request.distro,
       request.workspaceRoot,
       request.mode,

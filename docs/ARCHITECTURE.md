@@ -241,16 +241,16 @@ distro, and the argv is the same either way:
 ```text
 wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
   --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent \
-  [--tmpfs /tmp --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt]  --  <shell> -lc <cmd>
+  [--tmpfs /tmp --tmpfs /dev/shm --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt]  --  <shell> -lc <cmd>
 ```
 
 By default the profile wraps the session's resident agent ONCE, under
 `systemd-run --user --scope`, and the command argv is the shell line itself:
-`bwrap … --die-with-parent --bind /tmp /tmp --bind <workspace> <workspace> -- sh agent.sh`.
+`bwrap … --die-with-parent --bind /tmp /tmp --bind /dev/shm /dev/shm --bind <workspace> <workspace> -- sh agent.sh`.
 There is no `--unshare-pid` and no per-command tmpfs, so background processes
-survive, `/tmp` is the distro's real `/tmp`, and `ps` sees the session. The
-per-command argv above is what `sessionSandbox: false` (and the one-shot
-fallback) still runs.
+survive, `/tmp` and `/dev/shm` are the distro's real temp areas, and `ps` sees
+the session. The per-command argv above is what `sessionSandbox: false` (and the
+one-shot fallback) still runs.
 
 These are the same arguments DSH's Linux runner uses (`dsh-sandbox-local`), so the
 behaviour and the error messages match a Linux host. The function
@@ -274,17 +274,17 @@ cache keys, because the mount table is fixed for an agent's lifetime.
 | Mode | What a command inside the distro can do |
 |---|---|
 | `read-only` | read the whole distro; a fresh `/dev` is mounted writable, so `/dev/null` and `/dev/shm` work, and nothing else does |
-| `workspace-write` | the above, plus the session workspace and any explicitly granted roots are writable; `/tmp` is the distro's real `/tmp` in the session runtime, and a fresh tmpfs in the per-command profile (`sessionSandbox: false`) |
+| `workspace-write` | the above, plus the session workspace and any explicitly granted roots are writable; `/tmp` and `/dev/shm` are the distro's real temp areas in the session runtime, and fresh tmpfses in the per-command profile (`sessionSandbox: false`) |
 | `danger-full-access` | no sandbox; used for an approved wider-permission request |
 
 `WslFileSystem` checks writes against the same policy and the same writable list,
-with one deliberate translation: for a session inside a distro the temp root is the
-distro's own `/tmp`, and the Windows temp directory is *not* granted, because it lies
-outside the execution world the policy describes. That avoids a mismatch where `bash`
-could write `/tmp` but the write tool could not. In the per-command profile
-(`sessionSandbox: false`) the two `/tmp`s are different directories — the
-command's is a fresh tmpfs; the shipped session runtime shares the distro's real
-`/tmp` — see [LIMITATIONS.md](LIMITATIONS.md). The provider's mutation surface is
+with one deliberate translation: for a session inside a distro the temp roots are the
+distro's own `/tmp` and `/dev/shm`, and the Windows temp directory is *not* granted,
+because it lies outside the execution world the policy describes. That avoids a
+mismatch where `bash` could write `/tmp` but the write tool could not. In the
+per-command profile (`sessionSandbox: false`) the command's temp areas are fresh
+tmpfses; the shipped session runtime shares the distro's real `/tmp` and
+`/dev/shm` — see [LIMITATIONS.md](LIMITATIONS.md). The provider's mutation surface is
 `writeText`, `editText`, `patchText`, `deleteFile` and `moveFile`; each runs
 through `checkedTarget`, so the fence covers every mutation the provider can
 serve. Both providers report their mode through `sandboxMode`. The tool layer

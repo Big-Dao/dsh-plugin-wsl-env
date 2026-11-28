@@ -43,8 +43,8 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   这是坐标系自身的限制。
 - **受限写入运行在各自的 bwrap 约束常驻 agent 上** —— 由内核强制，
   工作区之外以 `FS_SANDBOX_DENIED` 拒绝。代价：需要 `bubblewrap`；
-  策略变更要付出一次 agent 启动；授予 `/tmp` 的写入落在发行版真实的
-  `/tmp` 中。
+  策略变更要付出一次 agent 启动；授予 `/tmp` 或 `/dev/shm` 的写入落在
+  发行版真实的临时目录中。
 - **`glob`/`grep` 使用发行版的 rg**；没有 rg 的发行版搜索失败，
   以退出码 127 报出程序名与下面的安装指引——不会静默回退，也不是不可读的
   provider 错误；工作目录缺失同样显式失败（rg 的错误码 2，`1` 只表示"无
@@ -57,9 +57,9 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   否则使用 `find -newer` 轮询循环。轮询路径会遗漏原地的 `cp -p`，以及恢复
   较旧 mtime 的 `tar -x`；FILE 目标监视的是 `mtime:size` 指纹。从 Windows
   侧做 9p 监视仍然不支持。
-- **`sessionSandbox: false` 时，受限命令的 `/tmp` 与写入工具的 `/tmp`
-  不同** —— 请通过会话工作区交接文件。随包 preset（`sessionSandbox: true`）
-  共享同一个真实 `/tmp`，不存在这种分裂。
+- **`sessionSandbox: false` 时，受限命令的 `/tmp` 与 `/dev/shm`
+  和写入工具的临时区不同** —— 请通过会话工作区交接文件。随包 preset
+  （`sessionSandbox: true`）共享发行版真实的临时区，不存在这种分裂。
 - `editText` 在写回之前把整个文件读进内存。
 - 发行版在请求进行中死亡，会耗尽常驻 agent 的唯一一次重建；
   仍未恢复时，常驻 agent 将保持不可用，直到应用重启。

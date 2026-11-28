@@ -288,13 +288,13 @@ export async function ensureNativeSessionAgent({
   wslPath: string;
   /** The resolved distro. */
   distro: string;
-  /** Store (or clear, with an empty path) the distro's native entrypoint. */
-  setNative: (distro: string, path: string, digest: string) => void;
+  /** Store (or clear, with an empty path) the distro's native entrypoint for one transport. */
+  setNative: (distro: string, path: string, digest: string, wslPath: string) => void;
   /** Prepare the binary; tests substitute. */
   ensure?: (options: NativeBackendOptions) => Promise<NativeBackendResult | undefined>;
 }): Promise<void> {
   if (backend === "shell") {
-    setNative(distro, "", "");
+    setNative(distro, "", "", wslPath);
     return;
   }
   const result = await ensure({ wslPath, distro, source: process.env[NATIVE_AGENT_ENV] ?? "" });
@@ -304,5 +304,5 @@ export async function ensureNativeSessionAgent({
     }
     return;
   }
-  setNative(distro, result.path, result.digest);
+  setNative(distro, result.path, result.digest, wslPath);
 }

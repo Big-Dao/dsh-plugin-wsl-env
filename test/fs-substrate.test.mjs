@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,6 +119,9 @@ class ScriptAgent {
     this.protocolVersion = hello.version;
     this.caps = new Set(hello.caps ?? []);
   }
+
+  /** The real `WslAgent.start` surface; the script is already running. */
+  async start() {}
 
   nextLine() {
     return this.queue.shift() ?? new Promise((resolve) => this.waiters.push(resolve));
@@ -561,11 +564,41 @@ checks.push(["readWholeText and statRegularFile refuse with the peer's codes", a
 
 checks.push(["protocol-6 residents refuse the destructive ops with a rebuild hint", async () => {
   if (!POSIX) return;
-  const legacy = { protocolVersion: 6, caps: new Set(), fs: async () => { throw new Error("a v6 agent has no delete/move op"); } };
+  const legacy = { protocolVersion: 6, caps: new Set(), start: async () => {}, fs: async () => { throw new Error("a v6 agent has no delete/move op"); } };
   const sub = new AgentSubstrate({ agent: asAgent(legacy), distro: DISTRO });
   const target = { displayPath: "/tmp/x.txt", targetKey: "\\\\wsl.localhost\\ubuntu\\tmp\\x.txt" };
   await assert.rejects(sub.deleteFile(target, undefined), /** @param {Error & {code?: string}} error */ (error) => error.code === "FS_IO_ERROR" && /protocol-7/.test(error.message));
   await assert.rejects(sub.moveFile(target, { displayPath: "/tmp/y.txt", targetKey: "\\\\wsl.localhost\\ubuntu\\tmp\\y.txt" }, {}), /** @param {Error & {code?: string}} error */ (error) => error.code === "FS_IO_ERROR" && /protocol-7/.test(error.message));
+}]);
+
+checks.push(["the first delete starts the mutation agent before checking protocol 7", async () => {
+  if (!POSIX) return;
+  const agent = new ScriptAgent();
+  await agent.hello();
+  let started = false;
+  const delayed = {
+    get protocolVersion() { return started ? 7 : 0; },
+    caps: agent.caps,
+    start: async () => { started = true; },
+    fs: (/** @type {Parameters<WslAgent["fs"]>[0]} */ request) => agent.fs(request),
+    fsb: (/** @type {Parameters<WslAgent["fsb"]>[0]} */ request) => agent.fsb(request),
+  };
+  const sub = new AgentSubstrate({
+    agent: asAgent(agent),
+    distro: DISTRO,
+    agentFor: async () => asAgent(delayed),
+  });
+  const root = join(agent.dir, "first-delete");
+  mkdirSync(root, { recursive: true });
+  try {
+    const target = await sub.resolve(join(root, "a.txt"));
+    writeFileSync(join(root, "a.txt"), "gone\n");
+    await sub.deleteFile(target, undefined, undefined, { mode: "workspace-write", workspaceRoot: root });
+    assert.equal(started, true, "the capability check started the confined resident");
+    assert.equal(existsSync(join(root, "a.txt")), false, "the first delete removed the file");
+  } finally {
+    await agent.close();
+  }
 }]);
 
 checks.push(["moveFile over an existing destination reports update and replaces its content", async () => {

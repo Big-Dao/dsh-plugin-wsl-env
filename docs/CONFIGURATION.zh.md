@@ -82,6 +82,7 @@ profile 层；检测到时会打印应使用的块。`--out` 会整体替换目�
 | `sandbox` | `true` | 按沙箱策略检查写入。`bwrap` 不可用时，受限写入关闭（fail closed）。 |
 | `sessionSandbox` | `false`；shipped 为 `true` | 使用与 `wsl-shell` 相同的会话 runtime。`auto` 在会话 runtime 不可用时回退到按策略约束的常驻 agent。 |
 | `maskWindowsDrive` | `false` | 对受限变更隐藏 `/mnt`。读取不受影响。 |
+| `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。与 `wsl-shell` 的键同义，设置后优先于本行的 `maskWindowsDrive`；受限写入及其 session runtime 使用它。两行的有效值必须一致，否则命令与写入会各自拿到一个 runtime。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off` | 与 `wsl-shell` 同义的 socket 姿态；受限写入 resident 与其 session runtime 使用。命令、写入与路由三行应保持一致。见 [Socket isolation](#socket-isolation)。 |
 | `writableRoots` | `[]` | 与 `wsl-shell` 的键同义、同规则。受限写入与命令必须看到同一挂载表，因此两行应配置同一个列表。见[工具链缓存](#工具链缓存与额外可写目录)。 |
 | `substrate` | `agent`（shipped） | 文件操作使用发行版内 agent。旧值 `share` 在启动时被拒绝。 |
@@ -267,7 +268,7 @@ unset _fnm_env
 
 ## Windows interop
 
-`interopVisibility` 控制是否对受限命令遮蔽 `/mnt`；
+`interopVisibility` 控制是否对受限命令与受限写入遮蔽 `/mnt`；
 它本身不会禁用 Windows interop。未设置时，`maskWindowsDrive: false`
 给出 `visible` 行为。
 
@@ -284,7 +285,9 @@ unset _fnm_env
 
 `maskWindowsDrive: true` 等价于 `interopVisibility: masked`。
 设置了 `interopVisibility` 时，它优先于
-`maskWindowsDrive`。
+`maskWindowsDrive`。`wsl-shell` 与 `wsl-fs` 都可以设置该键；两行的
+有效值必须一致，否则命令与写入会算出不同的 session runtime key，
+各自创建一个 scope 与常驻 agent。
 
 ### 三个场景 × 四个作用面
 

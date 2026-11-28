@@ -518,6 +518,22 @@ checks.push(["against the real script, a read sends its stat and its first windo
   });
 }]);
 
+checks.push(["a refused stat aborts the pipelined read instead of dispatching it", async () => {
+  /** @type {AbortSignal | undefined} */
+  let readSignal;
+  const fake = fakeResident({
+    fs: async ({ op, signal }) => {
+      if (op === "read") readSignal = signal;
+      return op === "stat"
+        ? { exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), reason: "notfound" }
+        : { exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+    },
+  });
+  const fs = new DistroFs({ agent: fake, distro: DISTRO });
+  await assert.rejects(fs.readWholeText(fakeTarget("/f.txt")), (error) => codeOf(error) === "FS_NOT_FOUND");
+  assert.equal(readSignal?.aborted, true, "the abandoned read frame is cancelled before a serial resident can dispatch it");
+}]);
+
 checks.push(["a batch record with the wrong index is refused instead of misattributed", async () => {
   const fake = fakeResident({
     fsb: async () => ({
@@ -913,7 +929,7 @@ const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
 /**
  * A protocol-7 fake resident: `caps` decides the batch road, `fs`/`fsb` are
  * scripted per check. Nothing spawns.
- * @param {{ caps?: Set<string>, fs?: (request: { op: string, args?: string[] }) => Promise<{exitCode: number, stdout: Buffer, stderr: Buffer, reason?: string}>, fsb?: (request: { ops: Array<{ op: string, args: string[] }> }) => Promise<{exitCode: number, stdout: Buffer, stderr: Buffer}> }} [options]
+ * @param {{ caps?: Set<string>, fs?: (request: { op: string, args?: string[], signal?: AbortSignal }) => Promise<{exitCode: number, stdout: Buffer, stderr: Buffer, reason?: string}>, fsb?: (request: { ops: Array<{ op: string, args: string[] }> }) => Promise<{exitCode: number, stdout: Buffer, stderr: Buffer}> }} [options]
  * @returns {import("../lib/agent.js").WslAgent} the fake, as the substrate's declared agent.
  */
 function fakeResident({ caps = new Set(["batch"]), fs, fsb } = {}) {

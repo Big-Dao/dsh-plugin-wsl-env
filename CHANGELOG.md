@@ -16,6 +16,34 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A failed resident preparation is retried instead of cached for the
+  process (#107).** A rejected `prepare()` (the confined spawn checklist on a
+  cold distro, a symlinked workspace root, or a missing coreutils helper) left
+  its rejected promise in `startPromise`, so every later start returned the
+  same failure and confined writes stayed down until the app restarted. A
+  failed start now clears the promise and returns to `idle`; `close()` also
+  invalidates a preparation still in flight so it cannot spawn into a closed
+  agent.
+- **An already-aborted caller signal no longer runs the command (#108).** The
+  agent-backed execution handle recorded the cancellation but never forwarded
+  it into the controller the agent reads, so the command ran and was only
+  reported as killed afterwards. The handle now aborts its controller before
+  dispatch, matching `search-exec` and `git-exec`.
+- **A refused read stat aborts the pipelined read frame (#109).** The stat and
+  the first read window are sent together; when the stat refused (a directory,
+  a FIFO, a missing file), the read stayed queued and a serial shell resident
+  dispatched it anyway. A FIFO then held that resident until its 30 s FS budget
+  expired. The read now carries its own controller, aborted by the stat's
+  refusal.
+- **The WSL write fence and the native read cap cover their edges (#110).**
+  `wslWritableRoots` now expresses the policy's workspace and the resolved
+  extra roots in the distro coordinate even when the workspace is a host path,
+  so the host fence is never narrower than the confined resident's mount table.
+  The native agent refuses a read window above 16 MiB instead of allocating it.
+  Both musl binaries are rebuilt with the pinned 1.99.1 toolchain.
+
 ## [0.29.2] - 2026-11-27
 
 Sandbox boundary, protocol fail-closed and lifecycle fixes

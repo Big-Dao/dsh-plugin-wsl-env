@@ -484,6 +484,27 @@ check("the WSL write fence grants /dev/shm beside /tmp", () => {
   assert.ok(roots.includes(posixToUnc("Ubuntu", "/dev/shm")), "the fence must grant what the profile makes writable");
 });
 
+check("the WSL write fence translates a host-rooted workspace into the distro", () => {
+  const roots = wslWritableRoots(
+    /** @type {import("@deepseek-ai/dsh-sandbox").SandboxExecutionPolicy} */ ({ mode: "workspace-write", workspaceRoot: "C:\\work\\proj" }),
+    "Ubuntu",
+    ["/home/u/.npm"],
+  );
+  assert.ok(roots.includes(posixToUnc("Ubuntu", "/mnt/c/work/proj")), "the workspace grant follows the policy into the distro");
+  assert.ok(roots.includes(posixToUnc("Ubuntu", "/home/u/.npm")), "a resolved extra root is granted in the same coordinate");
+  assert.ok(roots.includes(posixToUnc("Ubuntu", "/tmp")), "the fence and the confined profile grant the same temp areas");
+});
+
+check("a foreign distro workspace is not translated into this distro", () => {
+  const roots = wslWritableRoots(
+    /** @type {import("@deepseek-ai/dsh-sandbox").SandboxExecutionPolicy} */ ({ mode: "workspace-write", workspaceRoot: "\\\\wsl.localhost\\Debian\\home\\u\\proj" }),
+    "Ubuntu",
+    [],
+  );
+  assert.equal(roots.includes(posixToUnc("Ubuntu", "/home/u/proj")), false, "another distro's workspace never becomes a grant here");
+  assert.ok(roots.includes(posixToUnc("Ubuntu", "/tmp")), "the distro's own temp area is still granted");
+});
+
 for (const [name, fn] of checks) await runCheck(name, fn);
 
 console.log(`\n${passed} session-runtime checks pass`);

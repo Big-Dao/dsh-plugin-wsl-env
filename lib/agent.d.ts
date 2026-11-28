@@ -281,6 +281,11 @@ export declare class WslAgent {
     startPromise: Promise<void> | null;
     /** The in-flight start's settler, so close() can fail a start it interrupts. */
     startSettler: ((error?: unknown) => void) | null;
+    /**
+     * Incremented when close() retires the transport. An async preparation that
+     * finishes after that must not spawn into a closed agent.
+     */
+    startGeneration: number;
     /** The next request id. */
     nextRequestId: number;
     /** The requests in flight, keyed by their current id. */
@@ -439,6 +444,16 @@ export declare class WslAgent {
      * @returns resolved once the state is `ready`.
      */
     start(): Promise<void>;
+    /**
+     * Publish one start for concurrent callers and make a failure retryable.
+     * The handshake's own settler clears the field on its settlement; the paths
+     * that reject before it — a failed preparation, a synchronous spawn throw —
+     * must not leave a rejected promise cached for the process lifetime.
+     *
+     * @param started - the start to publish.
+     * @returns the same promise, for the caller.
+     */
+    private trackStart;
     /**
      * Apply an async preparation entry to this agent before the first spawn.
      *

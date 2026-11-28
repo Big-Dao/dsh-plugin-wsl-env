@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { Context } from "@deepseek-ai/cordis";
 import { SessionRuntimes, setSessionNativeAgent } from "../lib/session-runtime.js";
+import { NATIVE_DEMOTION_MS } from "../lib/native-verdict.js";
 import { ORPHAN_RUNTIME_IDLE_MS, ORPHAN_SWEEP_MS, ProviderRuntimeBook, SessionEndWatch, orphanedSessions, wslWritableRoots } from "../lib/provider-common.js";
 import { posixToUnc } from "../lib/paths.js";
 
@@ -279,6 +280,28 @@ check("a distro with a native entry spawns it without sh and with USR1 off", asy
     await registry.release(entry.key);
   } finally {
     setSessionNativeAgent("ubuntu", "", "", "wsl.exe");
+  }
+});
+
+check("the session runtime demotes native on evidence and retries after the window", async () => {
+  const native = "/home/u/.cache/dsh-wsl/agent/verdict/dsh-wsl-agent";
+  let now = 1_000_000;
+  setSessionNativeAgent("ze-verdict-session", native, "f".repeat(64), "wsl.exe");
+  try {
+    const registry = new SessionRuntimes({ stopScope: () => {}, now: () => now });
+    const entry = registry.acquire({ distro: "ze-verdict-session", wslPath: "wsl.exe", workspaceRoot: "/home/u/proj", mode: "workspace-write" });
+    assert.equal((await entry.agent.prepare?.())?.scriptPath, native, "the native entry starts first");
+    entry.agent.onStart?.({ ok: false, native: true });
+    assert.equal(await entry.agent.prepare?.(), undefined, "the next start is the shell entry's");
+    entry.agent.onStart?.({ ok: false, native: false });
+    assert.equal(await entry.agent.prepare?.(), undefined, "a shell failure leaves the suspicion open, not a demotion");
+    entry.agent.onStart?.({ ok: true, native: false });
+    assert.equal(await entry.agent.prepare?.(), undefined, "shell success is the evidence and demotes native");
+    now += NATIVE_DEMOTION_MS;
+    assert.equal((await entry.agent.prepare?.())?.scriptPath, native, "after the window the native entry is tried again");
+    await registry.release(entry.key);
+  } finally {
+    setSessionNativeAgent("ze-verdict-session", "", "", "wsl.exe");
   }
 });
 

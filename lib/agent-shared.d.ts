@@ -31,51 +31,9 @@
  * @module dsh-plugin-wsl-env/agent-shared
  */
 import { WslAgent } from "./agent.js";
-/**
- * How long the native entry stays demoted once it failed a start that the
- * shell entry then made on the same distro. A demotion is a verdict about
- * the moment, not the process — a reinstalled or resynced binary, or a cache
- * directory made executable, works without an app restart — so the entry is
- * tried again after this long; a still-broken one costs its next start one
- * failed round trip and is demoted again.
- */
-export declare const NATIVE_DEMOTION_MS = 300000;
-/** What one distro's starts have said so far about its native entry. */
-export interface NativeVerdict {
-    /** The native entry failed its last start; the shell entry's next start decides. */
-    suspect: boolean;
-    /** When a demotion ends, epoch ms; 0 while the entry is not demoted. */
-    demotedUntil: number;
-}
-/** @returns a verdict nothing has been said about yet. */
-export declare function freshNativeVerdict(): NativeVerdict;
-/**
- * Whether a start may use the native entry. A suspicion says no: the next
- * start is the shell entry's, and its outcome is what turns the suspicion
- * into a verdict. A demotion says no until it ends.
- *
- * @param verdict - the distro's verdict.
- * @param now - the current time, epoch ms.
- * @returns true when the native entry may be tried.
- */
-export declare function nativeEntryAllowed(verdict: NativeVerdict, now: number): boolean;
-/**
- * Read one start's outcome into the verdict.
- *
- * A failed native start is a suspicion, not a verdict: a distro that is down
- * fails both entries alike, and must not retire a healthy binary. The shell
- * entry starting right after it is the evidence — same distro, one entry up
- * and one down — and that is what demotes the native entry. A native start
- * that succeeds clears both.
- *
- * @param verdict - the distro's verdict; updated in place.
- * @param outcome - how the start ended, and with which entry.
- * @param now - the current time, epoch ms.
- */
-export declare function recordStart(verdict: NativeVerdict, outcome: {
-    ok: boolean;
-    native: boolean;
-}, now: number): void;
+/** The native-entry policy is shared with the session runtime; keep this API. */
+export { NATIVE_DEMOTION_MS, freshNativeVerdict, nativeEntryAllowed, recordStart } from "./native-verdict.js";
+export type { NativeVerdict } from "./native-verdict.js";
 /** The agent script as a host-side path, for factories that need both spellings. */
 export declare const agentScriptPath: string;
 /** The sha256 of the shipped agent script; every resident verifies its HELLO against it. */

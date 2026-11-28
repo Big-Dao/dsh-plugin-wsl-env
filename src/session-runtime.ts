@@ -41,6 +41,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { WslAgent, pinnedWindowsEnv } from "./agent.js";
 import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
+import { freshNativeVerdict, nativeEntryAllowed, recordStart } from "./native-verdict.js";
 import { bwrapArgvPrefix } from "./bwrap.js";
 import { toLinuxPath } from "./paths.js";
 import { sessionScopePrefix, sessionScopeProblem, sessionScopeProbeArgv, sessionScopeStopArgv, sessionScopeUnit } from "./session-scope.js";
@@ -142,11 +143,15 @@ interface SessionRuntimeOptions {
     leaseMs: number;
     /** The prefix has no PID namespace, so USR1 can reach the agent. */
     signalable: boolean;
+    /** The clock the native-entry verdict reads; tests pin it. */
+    now: () => number;
   }) => WslAgent;
   /** Stop the scope; tests record it. */
   stopScope?: (options: { wslPath: string, distro: string, unit: string }) => void;
   /** The unique token in the unit name; tests pin it. */
   token?: () => string;
+  /** The clock the native-entry verdict reads; tests pin it. */
+  now?: () => number;
 }
 
 /** The native binary path and HELLO digest per `(wslPath, distro)`, when opted in. */
@@ -184,10 +189,11 @@ export function setSessionNativeAgent(distro: string, path: string, digest: stri
 }
 
 /** The default agent factory: the same script/digest the shared resident pins. */
-const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefix: string[], idleMs: number, leaseMs: number, signalable: boolean }): WslAgent => {
+const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefix: string[], idleMs: number, leaseMs: number, signalable: boolean, now: () => number }): WslAgent => {
   const native = NATIVE_AGENTS.get(nativeAgentKey(options.distro, options.wslPath));
-  /** Whether the native entry failed a start; then the shell entry takes over. */
-  let nativeFailed = false;
+  // The same evidence rule the shared reader applies: a native failure is a
+  // suspicion until the shell entry starts on this transport and distro.
+  const verdict = freshNativeVerdict();
   return new WslAgent({
     distro: options.distro,
     wslPath: options.wslPath,
@@ -201,9 +207,8 @@ const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefi
       // The native agent reads its own KILL frame while a command runs, so USR1
       // is both unnecessary and fatal (it has no handler); cancellation is the
       // frame path. The HELLO digest binds the process to the copied binary.
-      prepare: async () => nativeFailed
-        ? undefined
-        : {
+      prepare: async () => nativeEntryAllowed(verdict, options.now())
+        ? {
             scriptPath: native.path,
             expectedDigest: native.digest,
             signalable: false,
@@ -214,10 +219,9 @@ const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefi
                 windowsHide: true,
                 env: pinnedWindowsEnv(process.env),
               }),
-          },
-      onStart: (outcome: { ok: boolean, native: boolean }) => {
-        if (!outcome.ok && outcome.native) nativeFailed = true;
-      },
+          }
+        : undefined,
+      onStart: (outcome: { ok: boolean, native: boolean }) => recordStart(verdict, outcome, options.now()),
     }),
   });
 };
@@ -251,6 +255,8 @@ export class SessionRuntimes {
   private readonly stopScope: NonNullable<SessionRuntimeOptions["stopScope"]>;
   /** The unit-token generator. */
   private readonly token: () => string;
+  /** The clock the native-entry verdict reads. */
+  private readonly now: () => number;
 
   /**
    * @param options - the injectable edges; production passes none.
@@ -259,6 +265,7 @@ export class SessionRuntimes {
     this.spawnAgent = options.spawnAgent ?? spawnSessionAgent;
     this.stopScope = options.stopScope ?? stopSessionScope;
     this.token = options.token ?? defaultToken;
+    this.now = options.now ?? Date.now;
   }
 
   /**
@@ -313,6 +320,7 @@ export class SessionRuntimes {
       idleMs: 0,
       leaseMs: request.leaseMs ?? 0,
       signalable: true,
+      now: this.now,
     });
     const entry: SessionRuntimeEntry = { key, unit, agent, distro: request.distro, wslPath, refs: 1, sessionId };
     this.runtimes.set(key, entry);

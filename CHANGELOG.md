@@ -18,6 +18,13 @@ were part of the record.
 
 ### Fixed
 
+- **The native entry and its start verdict are keyed by transport everywhere
+  (#117).** `setSessionNativeAgent` now requires the `wslPath` it was prepared
+  through, and `scripts/native-wiring-check.mjs` plus the two native probes pass
+  it. They used to register under the default `wsl.exe` while acquiring through
+  a custom path, so those checks silently exercised the shell agent. The shared
+  agent's native verdict is keyed by `(wslPath, distro)` as well, so one
+  transport's failed start no longer demotes another transport's entry.
 - **A demoted native entry falls back to the shell entry (#111).** A prepared
   entry's script, digest, transport and capability flags now last for that
   start only; a later preparation that declines restores the constructor's

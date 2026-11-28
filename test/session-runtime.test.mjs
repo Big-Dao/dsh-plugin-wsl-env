@@ -244,10 +244,27 @@ check("a different wslPath is a different runtime", async () => {
   await registry.disposeAll();
 });
 
+check("the native entry is registered per transport", async () => {
+  const native = "/home/u/.cache/dsh-wsl/agent/transport/dsh-wsl-agent";
+  const digest = "e".repeat(64);
+  const custom = "C:\\custom\\wsl.exe";
+  setSessionNativeAgent("ze-transport-native", native, digest, custom);
+  try {
+    const registry = new SessionRuntimes({ stopScope: () => {} });
+    const customEntry = registry.acquire({ distro: "ze-transport-native", wslPath: custom, workspaceRoot: "/home/u/proj", mode: "workspace-write" });
+    assert.equal((await customEntry.agent.prepare?.())?.scriptPath, native, "the custom transport finds its own entry");
+    const defaultEntry = registry.acquire({ distro: "ze-transport-native", wslPath: "wsl.exe", workspaceRoot: "/home/u/proj", mode: "workspace-write" });
+    assert.equal(await defaultEntry.agent.prepare?.(), undefined, "the default transport does not inherit it");
+    await registry.disposeAll();
+  } finally {
+    setSessionNativeAgent("ze-transport-native", "", "", custom);
+  }
+});
+
 check("a distro with a native entry spawns it without sh and with USR1 off", async () => {
   const native = "/home/u/.cache/dsh-wsl/agent/abc/dsh-wsl-agent";
   const digest = "c".repeat(64);
-  setSessionNativeAgent("ubuntu", native, digest);
+  setSessionNativeAgent("ubuntu", native, digest, "wsl.exe");
   try {
     const registry = new SessionRuntimes({ stopScope: () => {} });
     const entry = registry.acquire({ distro: "ubuntu", wslPath: "wsl.exe", workspaceRoot: "/home/u/proj", mode: "workspace-write" });
@@ -261,12 +278,12 @@ check("a distro with a native entry spawns it without sh and with USR1 off", asy
     assert.equal(await entry.agent.prepare?.(), undefined, "a failed native start declines on the next start");
     await registry.release(entry.key);
   } finally {
-    setSessionNativeAgent("ubuntu", "");
+    setSessionNativeAgent("ubuntu", "", "", "wsl.exe");
   }
 });
 
 check("a distro without a native entry builds the shell fallback with the shipped digest", async () => {
-  setSessionNativeAgent("ze-shell-fallback", "");
+  setSessionNativeAgent("ze-shell-fallback", "", "", "wsl.exe");
   try {
     const registry = new SessionRuntimes({ stopScope: () => {} });
     const entry = registry.acquire({ distro: "ze-shell-fallback", wslPath: "wsl.exe", workspaceRoot: "/home/u/proj", mode: "workspace-write" });
@@ -274,7 +291,7 @@ check("a distro without a native entry builds the shell fallback with the shippe
     assert.equal(/** @type {string} */ (entry.agent.expectedDigest).length, 64, "the digest is the shipped script's sha256");
     await registry.release(entry.key);
   } finally {
-    setSessionNativeAgent("ze-shell-fallback", "");
+    setSessionNativeAgent("ze-shell-fallback", "", "", "wsl.exe");
   }
 });
 

@@ -6,7 +6,7 @@
  *   node test/agent-shared.test.mjs
  */
 import assert from "node:assert/strict";
-import { NATIVE_DEMOTION_MS, agentScriptDigest, freshNativeVerdict, nativeEntryAllowed, recordStart, resetSharedAgents, sharedAgent } from "../lib/agent-shared.js";
+import { NATIVE_DEMOTION_MS, agentScriptDigest, freshNativeVerdict, nativeEntryAllowed, recordStart, resetSharedAgents, sharedAgent, sharedAgentNativeNote } from "../lib/agent-shared.js";
 import { configureAgentBackend } from "../lib/native-agent.js";
 
 let passed = 0;
@@ -43,6 +43,20 @@ await check("a custom wslPath is its own shared agent", async () => {
   assert.notEqual(custom, fallback, "the configured transport is not the default one");
   assert.equal(sharedAgent("ze-transport", "C:\\custom\\wsl.exe"), custom, "one agent per transport and distro");
   await custom.close();
+  await fallback.close();
+  resetSharedAgents();
+});
+
+await check("a transport's native failure does not demote another transport", async () => {
+  configureAgentBackend("shell");
+  resetSharedAgents();
+  const custom = "C:\\custom\\wsl.exe";
+  const configured = sharedAgent("ze-verdict-transport", custom);
+  const fallback = sharedAgent("ze-verdict-transport");
+  configured.onStart?.({ ok: false, native: true });
+  assert.match(sharedAgentNativeNote("ze-verdict-transport", custom) ?? "", /failed its last start/u, "the failing transport is suspected");
+  assert.equal(sharedAgentNativeNote("ze-verdict-transport"), undefined, "the default transport keeps its own verdict");
+  await configured.close();
   await fallback.close();
   resetSharedAgents();
 });

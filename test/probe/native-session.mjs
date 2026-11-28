@@ -68,7 +68,7 @@ if (prepared === undefined) {
   console.error("native backend unavailable");
   process.exit(1);
 }
-setSessionNativeAgent(distro, prepared.path, prepared.digest);
+setSessionNativeAgent(distro, prepared.path, prepared.digest, wslPath);
 const registry = new SessionRuntimes();
 /** @type {import("../../lib/session-runtime.js").SessionRuntimeEntry | undefined} */
 let entry;
@@ -174,7 +174,7 @@ try {
   } catch (error) {
     bad("release", error);
   }
-  setSessionNativeAgent(distro, "");
+  setSessionNativeAgent(distro, "", "", wslPath);
   if (entry !== undefined) {
     let state = "";
     for (let attempt = 0; attempt < 20; attempt += 1) {

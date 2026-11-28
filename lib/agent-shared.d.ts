@@ -101,9 +101,10 @@ export declare function sharedAgent(distro: string, wslPath?: string): WslAgent;
  * Undefined when neither is the case.
  *
  * @param distro - the distro name.
+ * @param wslPath - the transport the row configured.
  * @returns the reason, or undefined.
  */
-export declare function sharedAgentNativeNote(distro: string): string | undefined;
+export declare function sharedAgentNativeNote(distro: string, wslPath?: string): string | undefined;
 /**
  * Forget every shared agent and every native verdict; tests only.
  */

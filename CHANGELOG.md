@@ -40,12 +40,14 @@ were part of the record.
   different runtime keys, created separate scopes and residents, and the write
   profile stopped masking `/mnt`. The filesystem row now has the same key and
   precedence, and the shared-runtime test covers the combination.
-- **The committed aarch64 agent is the pinned recipe's output, and the binary
-  attribute no longer hides the spike's sources (#118).** The artifact was
-  rebuilt with cargo-zigbuild 0.24.1 + Zig 0.17.1 + rustc 1.99.1 and passes the
-  40-check spike suite under qemu. The `native-package` job now compares both
-  produced binaries with the committed files byte for byte, so a different
-  toolchain or strip step fails the run instead of shipping unreviewed bytes.
+- **The committed agents are the pinned recipe's output, and the binary
+  attribute no longer hides the spike's sources (#118).** Both targets now link
+  through cargo-zigbuild 0.24.1 + Zig 0.17.1 + rustc 1.99.1, so the runner's
+  host cc and binutils are no longer part of the shipped bytes; both artifacts
+  were rebuilt and pass the 40-check spike suite. The `native-package` job now
+  compares both produced binaries with the committed files byte for byte, so a
+  different toolchain or strip step fails the run instead of shipping
+  unreviewed bytes.
   `.gitattributes` marks only `agent/native/linux-*/dsh-wsl-agent` and the
   ignored spike `target/` as binary, so Rust, JS and README diffs are reviewable
   again. The CI comments now name the real root `rust-toolchain.toml` rather

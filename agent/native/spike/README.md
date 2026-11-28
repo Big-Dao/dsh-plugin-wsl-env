@@ -61,10 +61,11 @@ DSH_NATIVE_TEST_RUNNER=qemu-aarch64 node agent/native/spike/test.mjs agent/nativ
 ```
 
 The CI `native-package` job remains the release path's producer, and it now
-compares its output with the committed binaries byte for byte. A locally
-linked binary built with a different linker is functionally verified by the
-same suites, not necessarily byte-identical to what the pinned recipe
-produces.
+compares its output with the committed binaries byte for byte. Both targets
+link through cargo-zigbuild's pinned Zig, so the host's cc and binutils are not
+part of the shipped bytes. A locally linked binary built with a different
+linker is functionally verified by the same suites, not necessarily
+byte-identical to what the pinned recipe produces.
 
 ## Hardening (2026-11-24, #74 and #78)
 

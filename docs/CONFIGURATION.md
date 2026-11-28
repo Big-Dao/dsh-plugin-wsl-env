@@ -85,6 +85,7 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 | `sandbox` | `true` | Check writes against the sandbox policy. Confined writes fail closed if `bwrap` is unavailable. |
 | `sessionSandbox` | `false`; shipped `true` | Use the same session runtime as `wsl-shell`. `auto` falls back to a per-policy confined resident when the session runtime is unavailable. |
 | `maskWindowsDrive` | `false` | Hide `/mnt` from confined mutations. Reads are unaffected. |
+| `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. Same key as on `wsl-shell`; when set it takes precedence over this row's `maskWindowsDrive` and applies to confined writes and their session runtime. Keep both rows' effective value equal, or the command and write planes get separate runtimes. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` | Same stance as on `wsl-shell`; the confined write resident and its session runtime use it. Keep the command, write and routing rows equal. See [Socket isolation](#socket-isolation). |
 | `writableRoots` | `[]` | Same key and rules as on `wsl-shell`. Confined writes and commands must see one mount table, so configure the same list on both rows. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
 | `substrate` | `agent` (shipped) | File operations use the in-distro agent. The legacy `share` value is refused at startup. |
@@ -282,9 +283,9 @@ share is refused with `FS_OUTSIDE_DISTRO`. The Windows drive mounted at
 
 ## Windows interop
 
-`interopVisibility` controls whether `/mnt` is masked for confined commands;
-it does not itself disable Windows interop. If unset, `maskWindowsDrive: false`
-gives the `visible` behavior.
+`interopVisibility` controls whether `/mnt` is masked for confined commands
+and confined writes; it does not itself disable Windows interop. If unset,
+`maskWindowsDrive: false` gives the `visible` behavior.
 
 | Value | Effect |
 |---|---|
@@ -300,7 +301,9 @@ distro cannot reach Windows".
 
 `maskWindowsDrive: true` is equivalent to `interopVisibility: masked`.
 When `interopVisibility` is set, it takes precedence over
-`maskWindowsDrive`.
+`maskWindowsDrive`. Both `wsl-shell` and `wsl-fs` accept the key; keep the
+two rows' effective value equal, or the command and write planes compute
+different session runtime keys and create separate scopes and residents.
 
 ### Three scenarios across four surfaces
 

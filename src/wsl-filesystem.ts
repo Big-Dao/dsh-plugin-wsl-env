@@ -24,7 +24,7 @@ import { SocketIsolationError, socketMasksFor as resolveSocketMasks, type Socket
 import type { Context } from "@deepseek-ai/cordis";
 import type { FileSystem, FsDeleteOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsErrorCode, FsInfo, FsMoveOutcome, FsPathInfo, FsTarget, FsVersion, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
 import type { ConfinedSandboxMode, SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
-import { ProviderRuntimeBook, distroHome, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted, wslWritableRoots, SessionEndWatch } from "./provider-common.js";
+import { ProviderRuntimeBook, distroHome, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted, wslWritableRoots, SessionEndWatch } from "./provider-common.js";
 
 type PatchHunks = Parameters<FileSystem["patchText"]>[1];
 type MoveFileOptions = Parameters<FileSystem["moveFile"]>[2];
@@ -54,6 +54,8 @@ interface WslFileSystemConfig {
   sessionSandbox: boolean | "auto";
   /** Whether confined profiles mask `/mnt`. */
   maskWindowsDrive: boolean;
+  /** The interop stance; set at all, it takes precedence over `maskWindowsDrive`. */
+  interopVisibility?: "visible" | "masked" | "disabled";
   /** Which socket surfaces a confined resident cannot reach. */
   socketIsolation: SocketIsolation;
   /** Extra distro directories granted read-write under `workspace-write`. */
@@ -143,6 +145,14 @@ export class WslFileSystem extends LocalFileSystem {
      * reads and the share substrate are unaffected.
      */
     maskWindowsDrive: z.boolean().default(false),
+    /**
+     * The interop stance for confined writes and their session runtime — the
+     * same key as `wsl-shell`'s, with the same precedence: when set at all it
+     * overrides `maskWindowsDrive`. Keep the command and write rows equal; a
+     * different effective mask is a different session runtime key, so the two
+     * planes would stop sharing one agent and one mount view.
+     */
+    interopVisibility: z.union(["visible", "masked", "disabled"]),
     /**
      * Which socket surfaces the confined write resident cannot reach — the
      * same stance as `wsl-shell`'s key. The resident runs this plugin's fsio
@@ -261,7 +271,7 @@ export class WslFileSystem extends LocalFileSystem {
     this.defaultMode = ctx.sandboxPolicy.defaultMode;
     this.agentSubstrateInstance = undefined;
     this.agentSubstrates = new Map();
-    this.sandbox = new WslSandbox({ wslPath: config.wslPath, maskWindowsDrive: config.maskWindowsDrive });
+    this.sandbox = new WslSandbox({ wslPath: config.wslPath, maskWindowsDrive: effectiveMaskWindowsDrive(config) });
     this.agentInstance = undefined;
     this.agentInstances = new Map();
     this.sessionRuntimes = sessionRuntimes;
@@ -452,7 +462,7 @@ export class WslFileSystem extends LocalFileSystem {
     if (!config.sessionSandbox) return undefined;
     const workspaceRoot = policy.workspaceRoot || config.cwd;
     const sessionId = policy.sessionId || this.sessionRuntimeOwner;
-    const key = SessionRuntimes.key({ sessionId, wslPath: config.wslPath, distro, workspaceRoot, mode: policy.mode, maskWindowsDrive: config.maskWindowsDrive, writableRoots, socketMasks, maskInterop });
+    const key = SessionRuntimes.key({ sessionId, wslPath: config.wslPath, distro, workspaceRoot, mode: policy.mode, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop });
     const held = this.runtimeBook.sessionRuntimeEntries.get(key);
     if (held !== undefined) {
       // A session end tears its runtimes down through every holder. One that
@@ -468,7 +478,7 @@ export class WslFileSystem extends LocalFileSystem {
       wslPath: config.wslPath,
       workspaceRoot,
       mode: policy.mode,
-      maskWindowsDrive: config.maskWindowsDrive,
+      maskWindowsDrive: effectiveMaskWindowsDrive(config),
       writableRoots,
       socketMasks,
       maskInterop,
@@ -564,7 +574,7 @@ export class WslFileSystem extends LocalFileSystem {
       const runtime = this.sessionRuntimeFor(confinedPolicy, distro, writableRoots, socketMasks, maskInterop);
       if (runtime !== undefined) return runtime.agent;
     }
-    return confinedAgent({ distro, wslPath: config.wslPath, policy: confinedPolicy, maskWindowsDrive: config.maskWindowsDrive, writableRoots, socketMasks, maskInterop });
+    return confinedAgent({ distro, wslPath: config.wslPath, policy: confinedPolicy, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop });
   }
 
   /**

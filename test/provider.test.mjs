@@ -170,10 +170,10 @@ const spawnView = (executor) => /** @type {OneShotSeam} */ (/** @type {unknown} 
 
 /**
  * A filesystem provider over a fake substrate; the agent never spawns.
- * @param {{ sandbox?: boolean, restrictToDistro?: boolean, sessionSandbox?: boolean | "auto", distro?: string, policy?: { mode: "read-only"|"workspace-write"|"danger-full-access", workspaceRoot: string }, wslPath?: string, writableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict" }} [options] - the provider switches, the distro mode, the policy the fake resolves, an optional `wslPath` for the home and default-distro probes, root grants and the socket stance.
+ * @param {{ sandbox?: boolean, restrictToDistro?: boolean, sessionSandbox?: boolean | "auto", distro?: string, policy?: { mode: "read-only"|"workspace-write"|"danger-full-access", workspaceRoot: string }, wslPath?: string, writableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", interopVisibility?: "visible" | "masked" | "disabled" }} [options] - the provider switches, the distro mode, the policy the fake resolves, an optional `wslPath` for the home and default-distro probes, root grants, the socket stance and the interop stance.
  * @returns {{ fs: WslFileSystem, substrate: MockSubstrate, ctx: Context }} the provider, its scripted substrate and its context.
  */
-function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, policy, sessionSandbox = false, wslPath, writableRoots, socketIsolation } = {}) {
+function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, policy, sessionSandbox = false, wslPath, writableRoots, socketIsolation, interopVisibility } = {}) {
   // The unit suite must never resolve the packaged native binary: no wsl.exe.
   configureAgentBackend("shell");
   const resolved = policy ?? { mode: "workspace-write", workspaceRoot: WORKSPACE };
@@ -187,6 +187,7 @@ function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, poli
     ...(wslPath !== undefined ? { wslPath } : {}),
     ...(writableRoots === undefined ? {} : { writableRoots }),
     ...(socketIsolation === undefined ? {} : { socketIsolation }),
+    ...(interopVisibility === undefined ? {} : { interopVisibility }),
   }));
   /** @type {MockSubstrate} */
   const substrate = {
@@ -202,10 +203,10 @@ function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, poli
 
 /**
  * An executor whose agent and confinement are fakes at the seam.
- * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict" }} [options] - the executor switches, distro mode, root grants and socket stance.
+ * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", interopVisibility?: "visible" | "masked" | "disabled" }} [options] - the executor switches, distro mode, root grants, socket stance and interop stance.
  * @returns {{ executor: WslShellExecutor, agent: ScriptedAgent, agentCalls: AgentFrame[], ctx: Context }} the executor, its scripted frame-runner, every frame it saw, and its context.
  */
-function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation } = {}) {
+function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, interopVisibility } = {}) {
   const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, ...(additionalWritableRoots === undefined ? {} : { additionalWritableRoots }) };
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: policy.mode, resolve: () => policy });
@@ -218,6 +219,7 @@ function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO,
     agentBackend: "shell",
     ...(writableRoots === undefined ? {} : { writableRoots }),
     ...(socketIsolation === undefined ? {} : { socketIsolation }),
+    ...(interopVisibility === undefined ? {} : { interopVisibility }),
   }));
   /** @type {AgentFrame[]} */
   const agentCalls = [];
@@ -425,6 +427,33 @@ check("socketIsolation resolves masks through the probe and stays off by default
   assert.equal(calls.length, 1, "an unconfined command does not probe");
   const { executor: off } = makeExecutor();
   assert.deepEqual(await off.socketMasksFor(DISTRO, "workspace-write"), [], "the default stance is off");
+});
+
+check("interopVisibility keeps the command and write runtimes one", async () => {
+  const { fs } = makeFs({ sessionSandbox: true, interopVisibility: "masked" });
+  const { executor } = makeExecutor({ sessionSandbox: true, interopVisibility: "masked" });
+  /** @type {Array<{ argvPrefix: string[] }>} */
+  const spawns = [];
+  const registry = new SessionRuntimes({
+    spawnAgent: (options) => {
+      spawns.push(options);
+      return /** @type {WslAgent} */ (/** @type {unknown} */ ({ close: async () => {} }));
+    },
+    stopScope: () => {},
+  });
+  fs.sessionRuntimes = registry;
+  executor.sessionRuntimes = registry;
+  const resolved = /** @type {Parameters<WslShellExecutor["sessionRuntimeFor"]>[1]} */ (/** @type {unknown} */ ({ workdir: WORKSPACE }));
+  const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, sessionId: "session-interop-visibility" };
+  const shell = executor.sessionRuntimeFor(policy, resolved, DISTRO);
+  const fsEntry = fs.sessionRuntimeFor(policy, DISTRO);
+  assert.ok(shell);
+  assert.equal(shell, fsEntry, "the command and write rows share the masked runtime");
+  const prefix = spawns[0]?.argvPrefix ?? [];
+  const masked = prefix.indexOf("/mnt");
+  assert.ok(masked > 0 && prefix[masked - 1] === "--tmpfs", "the shared runtime masks /mnt");
+  await executor.disposeSessionRuntimes();
+  await fs.disposeSessionRuntimes();
 });
 
 check("a failed socket probe refuses the command as sandbox-unavailable", async () => {

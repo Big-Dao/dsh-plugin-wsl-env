@@ -37,6 +37,8 @@ interface WslFileSystemConfig {
     sessionSandbox: boolean | "auto";
     /** Whether confined profiles mask `/mnt`. */
     maskWindowsDrive: boolean;
+    /** The interop stance; set at all, it takes precedence over `maskWindowsDrive`. */
+    interopVisibility?: "visible" | "masked" | "disabled";
     /** Which socket surfaces a confined resident cannot reach. */
     socketIsolation: SocketIsolation;
     /** Extra distro directories granted read-write under `workspace-write`. */
@@ -124,6 +126,14 @@ export declare class WslFileSystem extends LocalFileSystem {
          * reads and the share substrate are unaffected.
          */
         maskWindowsDrive: z<boolean, boolean, "defined">;
+        /**
+         * The interop stance for confined writes and their session runtime — the
+         * same key as `wsl-shell`'s, with the same precedence: when set at all it
+         * overrides `maskWindowsDrive`. Keep the command and write rows equal; a
+         * different effective mask is a different session runtime key, so the two
+         * planes would stop sharing one agent and one mount view.
+         */
+        interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
         /**
          * Which socket surfaces the confined write resident cannot reach — the
          * same stance as `wsl-shell`'s key. The resident runs this plugin's fsio
@@ -216,6 +226,14 @@ export declare class WslFileSystem extends LocalFileSystem {
          * reads and the share substrate are unaffected.
          */
         maskWindowsDrive: z<boolean, boolean, "defined">;
+        /**
+         * The interop stance for confined writes and their session runtime — the
+         * same key as `wsl-shell`'s, with the same precedence: when set at all it
+         * overrides `maskWindowsDrive`. Keep the command and write rows equal; a
+         * different effective mask is a different session runtime key, so the two
+         * planes would stop sharing one agent and one mount view.
+         */
+        interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
         /**
          * Which socket surfaces the confined write resident cannot reach — the
          * same stance as `wsl-shell`'s key. The resident runs this plugin's fsio

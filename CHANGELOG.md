@@ -18,6 +18,13 @@ were part of the record.
 
 ### Fixed
 
+- **`wsl-fs` honors `interopVisibility`, so the command and write planes keep
+  one session runtime (#119).** The shell row already let `interopVisibility`
+  override `maskWindowsDrive`; the filesystem row read only the boolean. With
+  `interopVisibility: masked` on the shell row, the two planes computed
+  different runtime keys, created separate scopes and residents, and the write
+  profile stopped masking `/mnt`. The filesystem row now has the same key and
+  precedence, and the shared-runtime test covers the combination.
 - **The committed aarch64 agent is the pinned recipe's output, and the binary
   attribute no longer hides the spike's sources (#118).** The artifact was
   rebuilt with cargo-zigbuild 0.24.1 + Zig 0.17.1 + rustc 1.99.1 and passes the

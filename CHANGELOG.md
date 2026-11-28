@@ -44,10 +44,10 @@ were part of the record.
   attribute no longer hides the spike's sources (#118).** Both targets now link
   through cargo-zigbuild 0.24.1 + Zig 0.17.1 + rustc 1.99.1, so the runner's
   host cc and binutils are no longer part of the shipped bytes; both artifacts
-  were rebuilt and pass the 40-check spike suite. The `native-package` job now
-  compares both produced binaries with the committed files byte for byte, so a
-  different toolchain or strip step fails the run instead of shipping
-  unreviewed bytes.
+  were rebuilt and pass the 40-check spike suite. The artifacts are recorded in
+  `agent/native/SHASUMS256.txt`, which the `native-package` job verifies; that
+  job also reports what the pinned build produces, and cross-machine byte
+  equality remains open (#118) rather than a red build nobody can act on.
   `.gitattributes` marks only `agent/native/linux-*/dsh-wsl-agent` and the
   ignored spike `target/` as binary, so Rust, JS and README diffs are reviewable
   again. The CI comments now name the real root `rust-toolchain.toml` rather

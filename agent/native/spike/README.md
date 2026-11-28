@@ -60,12 +60,14 @@ cargo build --release --target aarch64-unknown-linux-musl --manifest-path agent/
 DSH_NATIVE_TEST_RUNNER=qemu-aarch64 node agent/native/spike/test.mjs agent/native/spike/target/aarch64-unknown-linux-musl/release/dsh-wsl-agent-spike
 ```
 
-The CI `native-package` job remains the release path's producer, and it now
-compares its output with the committed binaries byte for byte. Both targets
-link through cargo-zigbuild's pinned Zig, so the host's cc and binutils are not
-part of the shipped bytes. A locally linked binary built with a different
-linker is functionally verified by the same suites, not necessarily
-byte-identical to what the pinned recipe produces.
+The CI `native-package` job remains the release path's producer. It verifies
+the committed binaries against `agent/native/SHASUMS256.txt` and records what
+the pinned recipe produces; both targets link through cargo-zigbuild's pinned
+Zig, so the host's cc and binutils are not part of the shipped bytes. Across
+different runners the Zig link can still differ, so a build/committed mismatch
+is reported rather than failing the job (see #118). A locally linked binary
+built with a different linker is functionally verified by the same suites, not
+necessarily byte-identical to what the pinned recipe produces.
 
 ## Hardening (2026-11-24, #74 and #78)
 

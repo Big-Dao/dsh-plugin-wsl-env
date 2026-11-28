@@ -164,11 +164,11 @@ jobs:
         run: node agent/native/spike/test.mjs agent/native/linux-x86_64/dsh-wsl-agent
 
   # The package must run on glibc (Ubuntu/Debian) and musl (Alpine) distros.
-  # Static musl covers both: x86_64 links with the distro musl-gcc, aarch64
-  # goes through cargo-zigbuild so one job can produce both. The artifacts are
-  # downloaded and committed (the plugin has no build step on purpose), and
-  # this job compares them with the committed bytes — the build is the release
-  # producer, not just a smoke test.
+  # Static musl covers both. Both targets link through the pinned
+  # cargo-zigbuild + Zig pair, so the host's cc and binutils are not part of the
+  # shipped bytes; the artifacts are committed (the plugin has no build step on
+  # purpose), and this job compares them with the committed files — the build
+  # is the release producer, not just a smoke test.
   native-package:
     name: native packages (musl x86_64 + aarch64)
     runs-on: ubuntu-latest
@@ -182,19 +182,23 @@ jobs:
       # rust-toolchain.toml (rustup walks up from the invocation directory), and
       # cargo-zigbuild with the Zig linker are pinned here — 0.24.1 is built and
       # tested against Zig 0.17.x, the pairing the packaging channels ship.
-      - name: Add musl and python
+      - name: Add python
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools python3-pip
-      - name: Build x86_64 musl
-        run: cargo build --release --target x86_64-unknown-linux-musl --manifest-path agent/native/spike/Cargo.toml
-      - name: Strip the x86_64 binary
-        run: strip --strip-all agent/native/spike/target/x86_64-unknown-linux-musl/release/dsh-wsl-agent-spike
+          sudo apt-get install -y python3-pip
       - name: Install the pinned zigbuild
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           pip install --user ziglang==0.17.1
           cargo install cargo-zigbuild --locked --version 0.24.1
+      # Both targets link through Zig, deliberately. The x86_64 target used to
+      # link with the runner's own musl-gcc, and its bytes changed whenever the
+      # runner image did; keeping the host cc out of the path is what makes
+      # the comparison below stable.
+      - name: Build x86_64 musl
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cargo zigbuild --release --target x86_64-unknown-linux-musl --manifest-path agent/native/spike/Cargo.toml
       - name: Build aarch64 musl
         run: |
           export PATH="$HOME/.local/bin:$PATH"

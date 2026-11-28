@@ -6,4 +6,8 @@
 *.png binary
 *.jpg binary
 *.ico binary
-agent/native/** binary
+# Only the shipped binaries are opaque to Git. The spike's Rust and JS are
+# source: their diffs must stay reviewable, and the committed binaries are
+# reproduced by the native-package CI job and compared byte for byte.
+agent/native/linux-*/dsh-wsl-agent binary
+agent/native/spike/target/** binary

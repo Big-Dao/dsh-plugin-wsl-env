@@ -166,7 +166,9 @@ jobs:
   # The package must run on glibc (Ubuntu/Debian) and musl (Alpine) distros.
   # Static musl covers both: x86_64 links with the distro musl-gcc, aarch64
   # goes through cargo-zigbuild so one job can produce both. The artifacts are
-  # downloaded and committed (the plugin has no build step on purpose).
+  # downloaded and committed (the plugin has no build step on purpose), and
+  # this job compares them with the committed bytes — the build is the release
+  # producer, not just a smoke test.
   native-package:
     name: native packages (musl x86_64 + aarch64)
     runs-on: ubuntu-latest
@@ -176,11 +178,10 @@ jobs:
         with:
           persist-credentials: false
       # The toolchain is pinned so the shipped bytes do not drift with runner
-      # images: the Rust version and musl targets come from
-      # agent/native/spike/rust-toolchain.toml (rustup reads it on every cargo
-      # call), and cargo-zigbuild with the Zig linker are pinned here — 0.24.1
-      # is built and tested against Zig 0.17.x, the pairing the packaging
-      # channels ship.
+      # images: the Rust version and musl targets come from the repository-root
+      # rust-toolchain.toml (rustup walks up from the invocation directory), and
+      # cargo-zigbuild with the Zig linker are pinned here — 0.24.1 is built and
+      # tested against Zig 0.17.x, the pairing the packaging channels ship.
       - name: Add musl and python
         run: |
           sudo apt-get update
@@ -198,6 +199,23 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           cargo zigbuild --release --target aarch64-unknown-linux-musl --manifest-path agent/native/spike/Cargo.toml
+      # The aarch64 artifact must be the committed bytes, not merely a working
+      # binary: compare every produced artifact with its committed counterpart.
+      # A mismatch means the committed binary came from a different toolchain or
+      # strip step; rebuild and commit it rather than weakening this gate.
+      - name: Compare the built artifacts with the committed binaries
+        run: |
+          set -euo pipefail
+          for arch in x86_64 aarch64; do
+            built="agent/native/spike/target/${arch}-unknown-linux-musl/release/dsh-wsl-agent-spike"
+            committed="agent/native/linux-${arch}/dsh-wsl-agent"
+            echo "== ${arch}"
+            sha256sum "$built" "$committed"
+            cmp "$built" "$committed" || {
+              echo "::error::${arch}: the committed binary is not what the pinned build produces; rebuild and commit the artifact"
+              exit 1
+            }
+          done
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -219,10 +237,9 @@ jobs:
         run: node agent/native/spike/test.mjs agent/native/spike/target/aarch64-unknown-linux-musl/release/dsh-wsl-agent-spike
       - name: Test the committed aarch64 binary under qemu
         run: node agent/native/spike/test.mjs agent/native/linux-aarch64/dsh-wsl-agent
-      # The committed binaries are reviewed by hand, so record what this run
-      # produced: the hashes go to the run summary and travel with the
-      # artifact, so the bytes staged for review can be tied back to the run
-      # that built them.
+      # The committed binaries are the shipped bytes; they were compared with
+      # this job's own build above. Record the hashes so a run can be tied to
+      # the artifact it produced and the summary shows what was verified.
       - name: Record the artifact checksums
         run: |
           cd agent/native/spike/target

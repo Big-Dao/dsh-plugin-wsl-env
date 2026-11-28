@@ -111,7 +111,10 @@ The optional fourth argument is a host hint, not a new frame: when it is
 it. The host sends it on the speculative first window of a text read, where the
 stat answer is still in flight and a blocking FIFO read would otherwise pin a
 worker. Older agents ignore the extra argument; low-level callers that omit it
-keep the historical streaming read.
+keep the historical streaming read. The hint protects only the speculative first
+window: continuation windows and the streaming/byte-window reads still open
+after their own stat, so a target replaced between that stat and the open is not
+covered by it.
 
 ### `delete` / `move` FS ops
 

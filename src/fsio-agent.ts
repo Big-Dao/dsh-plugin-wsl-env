@@ -773,7 +773,9 @@ export class DistroFs {
    * keeps those doubles valid while production always has the method.
    */
   private ensureStarted(): Promise<void> | void {
-    const start = (this.agent as unknown as { start?: () => Promise<void> }).start;
+    // The unit suite's doubles model only the FS surface; this narrow type and
+    // runtime guard keep them valid while production always carries the method.
+    const start = (this.agent as Partial<Pick<WslAgent, "start">>).start;
     if (typeof start !== "function" || this.agent.protocolVersion > 0) return;
     return start.call(this.agent);
   }

@@ -18,6 +18,14 @@ were part of the record.
 
 ### Fixed
 
+- **Review follow-ups: the `ensureStarted` type, the `realShm` default, and the
+  `regular` hint's boundary (#121).** `ensureStarted` narrows through
+  `Partial<Pick<WslAgent, "start">>` instead of an `unknown` cast; the
+  `realShm` default is parenthesized and the profile comment records that a
+  distro without `/dev/shm` fails the resident start (LIMITATIONS now says so,
+  with the remedy); and AGENT-PROTOCOL-V7 now states that the hint protects
+  only the speculative first window, since continuation and streaming reads
+  still open after their own stat.
 - **The session runtime applies the shared native-demotion policy (#120).** A
   native start failure used to demote the entry for that runtime's whole life,
   including a distro that was merely still booting; the documented rule (a

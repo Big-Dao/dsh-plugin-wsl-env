@@ -131,8 +131,10 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
     }
     // The write fence grants /dev/shm as a temp area. The file-write resident
     // binds the real one so its write is visible to the plain stat/read agents;
-    // a per-command profile keeps a private tmpfs.
-    if (options.realShm ?? options.realTmp === true) {
+    // a per-command profile keeps a private tmpfs. bwrap refuses a missing bind
+    // source, so a distro without /dev/shm fails the resident start (see
+    // LIMITATIONS).
+    if (options.realShm ?? (options.realTmp === true)) {
       args.push("--bind", "/dev/shm", "/dev/shm");
     } else {
       args.push("--tmpfs", "/dev/shm");

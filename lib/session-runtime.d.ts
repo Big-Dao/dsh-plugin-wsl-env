@@ -122,6 +122,8 @@ interface SessionRuntimeOptions {
         leaseMs: number;
         /** The prefix has no PID namespace, so USR1 can reach the agent. */
         signalable: boolean;
+        /** The clock the native-entry verdict reads; tests pin it. */
+        now: () => number;
     }) => WslAgent;
     /** Stop the scope; tests record it. */
     stopScope?: (options: {
@@ -131,6 +133,8 @@ interface SessionRuntimeOptions {
     }) => void;
     /** The unique token in the unit name; tests pin it. */
     token?: () => string;
+    /** The clock the native-entry verdict reads; tests pin it. */
+    now?: () => number;
 }
 /**
  * Set (or clear) the native binary the session runtime should spawn for one
@@ -161,6 +165,8 @@ export declare class SessionRuntimes {
     private readonly stopScope;
     /** The unit-token generator. */
     private readonly token;
+    /** The clock the native-entry verdict reads. */
+    private readonly now;
     /**
      * @param options - the injectable edges; production passes none.
      */

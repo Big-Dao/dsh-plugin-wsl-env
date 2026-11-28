@@ -18,6 +18,13 @@ were part of the record.
 
 ### Fixed
 
+- **The session runtime applies the shared native-demotion policy (#120).** A
+  native start failure used to demote the entry for that runtime's whole life,
+  including a distro that was merely still booting; the documented rule (a
+  suspicion until the shell entry starts on the same transport and distro, then
+  a five-minute demotion) only covered the shared reader. The policy now lives
+  in `lib/native-verdict.js`, and both residents use it; the session runtime
+  takes an injectable clock so the expiry is tested rather than assumed.
 - **`wsl-fs` honors `interopVisibility`, so the command and write planes keep
   one session runtime (#119).** The shell row already let `interopVisibility`
   override `maskWindowsDrive`; the filesystem row read only the boolean. With

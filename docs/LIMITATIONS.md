@@ -59,6 +59,11 @@ operations never use the 9p share.
   differ from the write tools' temp areas** — hand files over through the session
   workspace. The shipped preset (`sessionSandbox: true`) shares the distro's real
   temp areas and has no such split.
+- **`/dev/shm` must exist inside the distro.** The session runtime and the
+  confined write resident bind the real `/dev/shm` so a file-tool write is
+  visible to the plain reader; bwrap refuses a missing bind source, so a distro
+  without it fails the resident start. Standard WSL installs provide it; a
+  minimal import must mount a tmpfs on `/dev/shm`.
 - `editText` reads the whole file into memory before writing it back.
 - A distro that dies with a request in flight spends the resident's one rebuild;
   still down, the resident stays out until the app restarts.

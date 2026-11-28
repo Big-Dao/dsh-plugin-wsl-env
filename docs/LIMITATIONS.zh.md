@@ -61,6 +61,10 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
 - **`sessionSandbox: false` 时，受限命令的 `/tmp` 与 `/dev/shm`
   和写入工具的临时区不同** —— 请通过会话工作区交接文件。随包 preset
   （`sessionSandbox: true`）共享发行版真实的临时区，不存在这种分裂。
+- **发行版内必须存在 `/dev/shm`。** 会话 runtime 与受限写入常驻 agent 绑定真实的
+  `/dev/shm`，使文件工具的写入对普通读取可见；bwrap 拒绝缺失的 bind source，
+  因此没有该目录的发行版会让常驻 agent 启动失败。标准 WSL 安装会提供它；
+  极简导入需要自行在 `/dev/shm` 挂载 tmpfs。
 - `editText` 在写回之前把整个文件读进内存。
 - 发行版在请求进行中死亡，会耗尽常驻 agent 的唯一一次重建；
   仍未恢复时，常驻 agent 将保持不可用，直到应用重启。

@@ -46,7 +46,12 @@ const AGENT_SCRIPT_PATH = fileURLToPath(new URL("../agent/wsl-agent.sh", import.
 // Both resident factories (plain and confined) pin it.
 const AGENT_SCRIPT_DIGEST = createHash("sha256").update(readFileSync(AGENT_SCRIPT_PATH)).digest("hex");
 const sharedAgents = new Map<string, WslAgent>();
-/** Each distro's verdict on its native entry, created on its first report. */
+/**
+ * Each `(wslPath, distro)`'s verdict on its native entry, created on its first
+ * report. Keyed exactly as {@link sharedAgents}: a binary staged through one
+ * transport cannot be assumed reachable through another, so a failure on one
+ * must not demote the other's entry.
+ */
 const nativeVerdicts = new Map<string, NativeVerdict>();
 
 /**
@@ -115,14 +120,26 @@ export const agentScriptPath = AGENT_SCRIPT_PATH;
 export const agentScriptDigest = AGENT_SCRIPT_DIGEST;
 
 /**
- * The distro's verdict.
+ * The verdict key: the transport and distro, the same pair `sharedAgent`
+ * keys its instances by.
  *
  * @param distro - the distro the resident serves.
+ * @param wslPath - the transport the row configured.
+ * @returns the cache key.
+ */
+const verdictKey = (distro: string, wslPath: string): string => `${wslPath}\u0000${distro}`;
+
+/**
+ * The `(transport, distro)` verdict.
+ *
+ * @param distro - the distro the resident serves.
+ * @param wslPath - the transport the row configured.
  * @returns the verdict, created on first use.
  */
-function verdictOf(distro: string): NativeVerdict {
-  let verdict = nativeVerdicts.get(distro);
-  if (verdict === undefined) nativeVerdicts.set(distro, (verdict = freshNativeVerdict()));
+function verdictOf(distro: string, wslPath: string): NativeVerdict {
+  const key = verdictKey(distro, wslPath);
+  let verdict = nativeVerdicts.get(key);
+  if (verdict === undefined) nativeVerdicts.set(key, (verdict = freshNativeVerdict()));
   return verdict;
 }
 
@@ -140,7 +157,7 @@ async function prepareSharedEntry(distro: string, wslPath: string): Promise<WslA
   // Not allowed means one of two things: the native entry just failed — this
   // start finds out whether the distro is the problem or the binary is, by
   // running the shell entry instead — or it is demoted.
-  if (!nativeEntryAllowed(verdictOf(distro), Date.now())) return undefined;
+  if (!nativeEntryAllowed(verdictOf(distro, wslPath), Date.now())) return undefined;
   const prepared = await ensureNativeBackend({ wslPath, distro, source: process.env.DSH_WSL_AGENT_NATIVE ?? "" });
   if (prepared === undefined) return undefined;
   return {
@@ -181,7 +198,7 @@ export function sharedAgent(distro: string, wslPath = "wsl.exe"): WslAgent {
       scriptPath: toLinuxPath(AGENT_SCRIPT_PATH),
       expectedDigest: AGENT_SCRIPT_DIGEST,
       prepare: () => prepareSharedEntry(distro, wslPath),
-      onStart: (outcome) => recordStart(verdictOf(distro), outcome, Date.now()),
+      onStart: (outcome) => recordStart(verdictOf(distro, wslPath), outcome, Date.now()),
     });
     sharedAgents.set(key, agent);
   }
@@ -194,10 +211,11 @@ export function sharedAgent(distro: string, wslPath = "wsl.exe"): WslAgent {
  * Undefined when neither is the case.
  *
  * @param distro - the distro name.
+ * @param wslPath - the transport the row configured.
  * @returns the reason, or undefined.
  */
-export function sharedAgentNativeNote(distro: string): string | undefined {
-  const verdict = nativeVerdicts.get(distro);
+export function sharedAgentNativeNote(distro: string, wslPath = "wsl.exe"): string | undefined {
+  const verdict = nativeVerdicts.get(verdictKey(distro, wslPath));
   if (verdict === undefined) return undefined;
   if (verdict.demotedUntil > Date.now()) {
     return `the native agent failed to start on this distro while the shell agent started, so reads run on the shell agent; it is tried again in ${Math.ceil((verdict.demotedUntil - Date.now()) / 1000)}s`;

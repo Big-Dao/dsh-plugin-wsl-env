@@ -97,7 +97,7 @@ if (prepared === undefined) {
   console.log("native backend unavailable; only the shared read rows were measured");
   process.exit(1);
 }
-setSessionNativeAgent(distro, prepared.path, prepared.digest);
+setSessionNativeAgent(distro, prepared.path, prepared.digest, "wsl.exe");
 const registry = new SessionRuntimes();
 /** @type {import("../../lib/session-runtime.js").SessionRuntimeEntry | undefined} */
 let entry;
@@ -176,7 +176,7 @@ try {
   });
 } finally {
   if (entry !== undefined) await registry.release(entry.key);
-  setSessionNativeAgent(distro, "");
+  setSessionNativeAgent(distro, "", "", "wsl.exe");
   await shared.close();
 }
 console.log(JSON.stringify(rows, null, 2));

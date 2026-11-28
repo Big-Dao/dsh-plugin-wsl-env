@@ -23,7 +23,7 @@ if (prepared === undefined) {
   process.exit(1);
 }
 console.log(`native binary: ${prepared.path} (sha256 ${prepared.digest})`);
-setSessionNativeAgent(distro, prepared.path, prepared.digest);
+setSessionNativeAgent(distro, prepared.path, prepared.digest, wslPath);
 const registry = new SessionRuntimes();
 const entry = registry.acquire({ distro, wslPath, workspaceRoot: process.cwd(), mode: "workspace-write" });
 try {

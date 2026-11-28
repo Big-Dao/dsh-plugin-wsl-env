@@ -167,12 +167,17 @@ const nativeAgentKey = (distro: string, wslPath: string): string => `${wslPath}\
  * distro and transport. The host calls this after the copy/verify step; an
  * empty path clears it and restores the shell agent.
  *
+ * All four arguments are required: the transport is part of the entry's
+ * identity, and a default here once let a caller register under `wsl.exe`
+ * while acquiring through a custom path, which silently hid the native entry
+ * and turned the verification scripts into shell-agent tests.
+ *
  * @param distro - the distro.
  * @param path - the Linux binary path, or empty to clear.
  * @param digest - the binary's sha256, which the HELLO must present.
  * @param wslPath - the transport the entry was prepared through.
  */
-export function setSessionNativeAgent(distro: string, path: string, digest = "", wslPath = "wsl.exe"): void {
+export function setSessionNativeAgent(distro: string, path: string, digest: string, wslPath: string): void {
   const key = nativeAgentKey(distro, wslPath);
   if (path.length === 0) NATIVE_AGENTS.delete(key);
   else NATIVE_AGENTS.set(key, { path, digest });

@@ -116,6 +116,6 @@ export async function doctorReport(distro: string, options?: {
   // The resident the operations run on is the one `sharedAgent` hands out —
   // one instance per distro — and the note says why it is not on the native
   // entry, when the backend asks for one and it is not.
-  const nativeNote = options?.liveStatus === undefined ? sharedAgentNativeNote(distro) ?? nativeBackendFailure(distro) : undefined;
+  const nativeNote = options?.liveStatus === undefined ? sharedAgentNativeNote(distro, options?.wslPath ?? "wsl.exe") ?? nativeBackendFailure(distro) : undefined;
   return mergeAutoPresetSeam(mergeLiveResidentStatus(report, status, nativeNote === undefined ? {} : { nativeNote }));
 }

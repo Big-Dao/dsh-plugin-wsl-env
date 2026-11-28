@@ -149,7 +149,7 @@ check("the same key is one runtime, refcounted, with the scope + mount prefix", 
   assert.equal(prefix.includes("--unshare-pid"), false, "the session runtime has no PID namespace");
   assert.deepEqual(prefix.slice(bwrap), [
     "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--die-with-parent",
-    "--bind", "/tmp", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/andy/proj", "/home/andy/proj", "--",
+    "--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/andy/proj", "/home/andy/proj", "--",
   ]);
   await registry.release(first.key);
   assert.equal(events.length, 0, "one holder still keeps the runtime alive");
@@ -234,6 +234,16 @@ check("disposeAll tears down every runtime, and an unknown release is a no-op", 
 });
 
 
+check("a different wslPath is a different runtime", async () => {
+  const { registry, spawns } = harness();
+  const plain = registry.acquire(request);
+  const custom = registry.acquire({ ...request, wslPath: "C:\\custom\\wsl.exe" });
+  assert.notEqual(plain, custom, "the transport is part of the runtime identity");
+  assert.equal(spawns.length, 2);
+  assert.deepEqual(spawns.map((entry) => entry.wslPath), ["wsl.exe", "C:\\custom\\wsl.exe"]);
+  await registry.disposeAll();
+});
+
 check("a distro with a native entry spawns it without sh and with USR1 off", async () => {
   const native = "/home/u/.cache/dsh-wsl/agent/abc/dsh-wsl-agent";
   const digest = "c".repeat(64);
@@ -241,9 +251,14 @@ check("a distro with a native entry spawns it without sh and with USR1 off", asy
   try {
     const registry = new SessionRuntimes({ stopScope: () => {} });
     const entry = registry.acquire({ distro: "ubuntu", wslPath: "wsl.exe", workspaceRoot: "/home/u/proj", mode: "workspace-write" });
-    assert.equal(entry.agent.scriptPath, native, "the native binary is the entrypoint");
-    assert.equal(entry.agent.expectedDigest, digest, "the HELLO must present the copied binary's sha256");
-    assert.equal(entry.agent.signalable, false, "the native reads KILL frames; USR1 would kill it");
+    const prepared = await entry.agent.prepare?.();
+    assert.equal(prepared?.scriptPath, native, "the native binary is the prepared entrypoint");
+    assert.equal(prepared?.expectedDigest, digest, "the HELLO must present the copied binary's sha256");
+    assert.equal(prepared?.signalable, false, "the native reads KILL frames; USR1 would kill it");
+    assert.equal(prepared?.serialRequests, false, "the native agent serves requests concurrently");
+    assert.equal(entry.agent.scriptPath.endsWith("wsl-agent.sh"), true, "the shell entry remains the fallback");
+    entry.agent.onStart?.({ ok: false, native: true });
+    assert.equal(await entry.agent.prepare?.(), undefined, "a failed native start declines on the next start");
     await registry.release(entry.key);
   } finally {
     setSessionNativeAgent("ubuntu", "");

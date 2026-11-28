@@ -92,6 +92,11 @@ declare const en: {
         workdir: string;
         distro: string;
     }) => string;
+    /** The sandbox policy's workspace names a distro the command is not pinned to. */
+    policyWorkspaceAnotherDistro: ({ workspace, distro }: {
+        workspace: string;
+        distro: string;
+    }) => string;
     /**
      * `search-exec`: the agent could not start the search program. The native
      * agent cannot tell a missing executable from a missing directory, so both

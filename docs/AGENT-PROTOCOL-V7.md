@@ -100,6 +100,19 @@ are the op's normal stdout (stat record, list records, read bytes). The
 per-op exit is visible per record, so the host can retry one member
 individually.
 
+### `read` regular hint
+
+```
+read  <path> <offset> <max> [regular]
+```
+
+The optional fourth argument is a host hint, not a new frame: when it is
+`regular`, the agent refuses a FIFO, socket, device or directory before opening
+it. The host sends it on the speculative first window of a text read, where the
+stat answer is still in flight and a blocking FIFO read would otherwise pin a
+worker. Older agents ignore the extra argument; low-level callers that omit it
+keep the historical streaming read.
+
 ### `delete` / `move` FS ops
 
 ```

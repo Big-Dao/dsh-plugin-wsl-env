@@ -453,6 +453,16 @@ export class WslAgent {
   declare distro: string;
   /** The agent script as a Linux path inside the distro (see {@link spawnDefault}). */
   declare scriptPath: string;
+  /** The instance's own entrypoint, restored when a prepared entry declines. */
+  declare defaultScriptPath: string;
+  /** The instance's own HELLO digest, restored with {@link defaultScriptPath}. */
+  declare defaultExpectedDigest: string | undefined;
+  /** The instance's own process factory, restored with {@link defaultScriptPath}. */
+  declare defaultConfiguredSpawn: ((options: { wslPath: string, distro: string, scriptPath: string, argvPrefix: string[], leaseMs: number }) => ChildProcess) | undefined;
+  /** The instance's own USR1 capability, restored with {@link defaultScriptPath}. */
+  declare defaultSignalable: boolean;
+  /** The instance's own concurrency mode, restored with {@link defaultScriptPath}. */
+  declare defaultSerialRequests: boolean;
   /** The `wsl.exe` path. */
   declare wslPath: string;
   /** Arguments between `wsl.exe --exec` and the `sh script` pair. */
@@ -625,6 +635,14 @@ export class WslAgent {
     this.expectedDigest = config.expectedDigest;
     this.frameCapBytes = config.frameCapBytes ?? MAX_FRAME_BYTES;
     this.configuredSpawn = config.spawnTransport;
+    // A prepared entry is a per-start choice. These are the instance's own
+    // entry, restored whenever a preparation declines, so a failed native entry
+    // can still fall back to the shell script the constructor named.
+    this.defaultScriptPath = this.scriptPath;
+    this.defaultExpectedDigest = this.expectedDigest;
+    this.defaultConfiguredSpawn = this.configuredSpawn;
+    this.defaultSignalable = this.signalable;
+    this.defaultSerialRequests = this.serialRequests;
     this.configuredSignal = config.signalTransport;
     this.configuredLease = config.leaseMs;
     this.maxPending = config.maxPending ?? MAX_PENDING_REQUESTS;
@@ -734,13 +752,22 @@ export class WslAgent {
     const generation = this.startGeneration;
     const prepared = this.prepare?.();
     if (prepared === undefined) {
+      this.resetDefaultEntry();
       return this.trackStart(this.beginStart(false));
     }
     const started = prepared.then((entry) => {
       if (generation !== this.startGeneration) {
         throw new AgentUnavailableError("the agent was closed during start");
       }
-      if (entry === undefined) return this.beginStart(false);
+      if (entry === undefined) {
+        // The preparation declined (a demoted native entry, a backend switched
+        // to "shell", or a failed copy): put the constructor's own entry back
+        // before spawning it. Leaving the previous native path/transport in
+        // place made the "fallback" spawn native again and kept the shell
+        // entry unreachable for the process lifetime.
+        this.resetDefaultEntry();
+        return this.beginStart(false);
+      }
       this.applyPrepared(entry);
       return this.beginStart(true);
     });
@@ -772,11 +799,28 @@ export class WslAgent {
    * @param entry - the selected entry.
    */
   private applyPrepared(entry: WslAgentPrepared): void {
+    this.resetDefaultEntry();
     this.scriptPath = entry.scriptPath;
+    // An explicitly absent digest is meaningful: the prepared entry opts out
+    // of the check rather than inheriting the constructor's shell digest.
     this.expectedDigest = entry.expectedDigest;
     if (entry.signalable !== undefined) this.signalable = entry.signalable;
     if (entry.serialRequests !== undefined) this.serialRequests = entry.serialRequests;
     if (entry.spawnTransport !== undefined) this.configuredSpawn = entry.spawnTransport;
+  }
+
+  /**
+   * Restore the entrypoint, digest, transport and capability flags the
+   * constructor named. A prepared entry owns those fields only for its own
+   * start; a later shell start must not inherit a native binary's transport or
+   * its `serialRequests: false` / `signalable: false` shape.
+   */
+  private resetDefaultEntry(): void {
+    this.scriptPath = this.defaultScriptPath;
+    this.expectedDigest = this.defaultExpectedDigest;
+    this.configuredSpawn = this.defaultConfiguredSpawn;
+    this.signalable = this.defaultSignalable;
+    this.serialRequests = this.defaultSerialRequests;
   }
 
   /**

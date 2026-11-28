@@ -450,6 +450,27 @@ export class WslShellExecutor
   }
 
   /**
+   * The distro a request belongs to: the sandbox policy's workspace is the
+   * strongest evidence, exactly as the filesystem provider treats it, then the
+   * request workdir, then the configured cwd. In pinned mode the configured
+   * distro still wins; a foreign policy workspace is refused by
+   * {@link throwIfPolicyWorkspaceInAnotherDistro} before any bind.
+   *
+   * @param workdir - the request workdir, in any coordinate system.
+   * @param policy - the resolved sandbox policy, when the request has one.
+   * @param cwd - the configured fallback directory.
+   * @returns the distro the command belongs to.
+   */
+  async distroForRequest(workdir: string | undefined, policy: { workspaceRoot: string } | undefined, cwd?: string): Promise<string> {
+    const config = this.wslConfig;
+    return resolveOperationDistro(
+      config.distro,
+      [policy?.workspaceRoot, workdir, cwd ?? configuredCwd(this.config)],
+      () => this.distro(),
+    );
+  }
+
+  /**
    * The shell name for the default/pinned distro, as the shell tool presents
    * it.
    *
@@ -558,7 +579,7 @@ export class WslShellExecutor
     const mode = policy?.mode ?? "danger-full-access";
     const workspaceRoot = policy?.workspaceRoot ?? (configuredCwd(this.config) || resolved.workdir);
     const sessionId = policy?.sessionId || resolved.dshEnv?.DSH_SESSION_ID || this.sessionRuntimeOwner;
-    const key = SessionRuntimes.key({ sessionId, distro, workspaceRoot, mode, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop });
+    const key = SessionRuntimes.key({ sessionId, wslPath: config.wslPath, distro, workspaceRoot, mode, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop });
     const held = this.runtimeBook.sessionRuntimeEntries.get(key);
     if (held !== undefined) {
       // A session end tears its runtimes down through every holder. One that
@@ -772,7 +793,7 @@ export class WslShellExecutor
   async withDefaultWorkdir(spec: WslExecSpec): Promise<WslExecSpec> {
     const tail = typeof spec?.relativeWorkdir === "string" ? spec.relativeWorkdir : undefined;
     if (String(spec?.workdir ?? "").trim().length > 0 && tail === undefined) return spec;
-    const distro = await this.distroFor(spec.workdir, configuredCwd(this.config));
+    const distro = await this.distroForRequest(spec.workdir, spec.sandboxPolicy, configuredCwd(this.config));
     const home = await distroHome(this, distro);
     if (tail === undefined || tail.length === 0) return { ...spec, workdir: home };
     return { ...spec, workdir: toLinuxPath(tail, { cwd: home }) };
@@ -951,9 +972,10 @@ export class WslShellExecutor
   async execute(spec: ShellExecSpec): Promise<ShellExecution> {
     const config = this.wslConfig;
     const resolved = await this.withDefaultWorkdir(spec);
-    const distro = await this.distroFor(resolved.workdir, configuredCwd(config));
+    const distro = await this.distroForRequest(resolved.workdir, resolved.sandboxPolicy, configuredCwd(config));
     const shell = await this.shellFor(distro);
     this.throwIfWorkdirInAnotherDistro(resolved.workdir, distro);
+    this.throwIfPolicyWorkspaceInAnotherDistro(resolved.sandboxPolicy, distro);
     const writableRoots = await this.writableRootsFor(distro, resolved.sandboxPolicy, resolved.signal);
     const socketMasks = await this.socketMasksFor(distro, resolved.sandboxPolicy?.mode, resolved.signal);
     const maskInterop = config.sandbox
@@ -988,6 +1010,21 @@ export class WslShellExecutor
   throwIfWorkdirInAnotherDistro(workdir: string, distro: string): void {
     if (!isAnotherDistrosUnc(workdir, distro)) return;
     throw new Error(t("workdirAnotherDistro", { workdir, distro }));
+  }
+
+  /**
+   * Refuse a sandbox policy whose workspace names another distro. The policy
+   * root is bound read-write by `confine()` and the session runtime; without
+   * this check its Linux spelling would be bound in this distro's namespace,
+   * granting a same-named tree the policy never selected.
+   *
+   * @param policy - the resolved sandbox policy, when the request has one.
+   * @param distro - the distro the command runs in.
+   * @throws {Error} naming both the workspace and the pinned distro.
+   */
+  throwIfPolicyWorkspaceInAnotherDistro(policy: { workspaceRoot: string } | undefined, distro: string): void {
+    if (policy === undefined || !isAnotherDistrosUnc(policy.workspaceRoot, distro)) return;
+    throw new Error(t("policyWorkspaceAnotherDistro", { workspace: policy.workspaceRoot, distro }));
   }
 
   /**

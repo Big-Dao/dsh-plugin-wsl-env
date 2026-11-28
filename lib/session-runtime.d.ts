@@ -134,14 +134,15 @@ interface SessionRuntimeOptions {
 }
 /**
  * Set (or clear) the native binary the session runtime should spawn for one
- * distro. The host calls this after the copy/verify step; an empty path
- * clears it and restores the shell agent.
+ * distro and transport. The host calls this after the copy/verify step; an
+ * empty path clears it and restores the shell agent.
  *
  * @param distro - the distro.
  * @param path - the Linux binary path, or empty to clear.
  * @param digest - the binary's sha256, which the HELLO must present.
+ * @param wslPath - the transport the entry was prepared through.
  */
-export declare function setSessionNativeAgent(distro: string, path: string, digest?: string): void;
+export declare function setSessionNativeAgent(distro: string, path: string, digest?: string, wslPath?: string): void;
 /**
  * The refcounted registry. One instance lives for the process; providers share
  * it so the shell and filesystem sides address the same runtime for a session.
@@ -167,7 +168,7 @@ export declare class SessionRuntimes {
      * @param request - the runtime request.
      * @returns the registry key.
      */
-    static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop">): string;
+    static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "wslPath">): string;
     /**
      * Acquire the runtime for one key, creating it on first use.
      *

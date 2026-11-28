@@ -475,6 +475,21 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      */
     distroFor(workdir?: string, cwd?: string): Promise<string>;
     /**
+     * The distro a request belongs to: the sandbox policy's workspace is the
+     * strongest evidence, exactly as the filesystem provider treats it, then the
+     * request workdir, then the configured cwd. In pinned mode the configured
+     * distro still wins; a foreign policy workspace is refused by
+     * {@link throwIfPolicyWorkspaceInAnotherDistro} before any bind.
+     *
+     * @param workdir - the request workdir, in any coordinate system.
+     * @param policy - the resolved sandbox policy, when the request has one.
+     * @param cwd - the configured fallback directory.
+     * @returns the distro the command belongs to.
+     */
+    distroForRequest(workdir: string | undefined, policy: {
+        workspaceRoot: string;
+    } | undefined, cwd?: string): Promise<string>;
+    /**
      * The shell name for the default/pinned distro, as the shell tool presents
      * it.
      *
@@ -757,6 +772,19 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * @throws {Error} naming both distros and both ways out.
      */
     throwIfWorkdirInAnotherDistro(workdir: string, distro: string): void;
+    /**
+     * Refuse a sandbox policy whose workspace names another distro. The policy
+     * root is bound read-write by `confine()` and the session runtime; without
+     * this check its Linux spelling would be bound in this distro's namespace,
+     * granting a same-named tree the policy never selected.
+     *
+     * @param policy - the resolved sandbox policy, when the request has one.
+     * @param distro - the distro the command runs in.
+     * @throws {Error} naming both the workspace and the pinned distro.
+     */
+    throwIfPolicyWorkspaceInAnotherDistro(policy: {
+        workspaceRoot: string;
+    } | undefined, distro: string): void;
     /**
      * The agent-backed execution path: one long-lived in-distro process, the
      * confinement argv unchanged, the handle shape unchanged. An

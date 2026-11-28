@@ -224,6 +224,22 @@ export declare class WslAgent {
     distro: string;
     /** The agent script as a Linux path inside the distro (see {@link spawnDefault}). */
     scriptPath: string;
+    /** The instance's own entrypoint, restored when a prepared entry declines. */
+    defaultScriptPath: string;
+    /** The instance's own HELLO digest, restored with {@link defaultScriptPath}. */
+    defaultExpectedDigest: string | undefined;
+    /** The instance's own process factory, restored with {@link defaultScriptPath}. */
+    defaultConfiguredSpawn: ((options: {
+        wslPath: string;
+        distro: string;
+        scriptPath: string;
+        argvPrefix: string[];
+        leaseMs: number;
+    }) => ChildProcess) | undefined;
+    /** The instance's own USR1 capability, restored with {@link defaultScriptPath}. */
+    defaultSignalable: boolean;
+    /** The instance's own concurrency mode, restored with {@link defaultScriptPath}. */
+    defaultSerialRequests: boolean;
     /** The `wsl.exe` path. */
     wslPath: string;
     /** Arguments between `wsl.exe --exec` and the `sh script` pair. */
@@ -460,6 +476,13 @@ export declare class WslAgent {
      * @param entry - the selected entry.
      */
     private applyPrepared;
+    /**
+     * Restore the entrypoint, digest, transport and capability flags the
+     * constructor named. A prepared entry owns those fields only for its own
+     * start; a later shell start must not inherit a native binary's transport or
+     * its `serialRequests: false` / `signalable: false` shape.
+     */
+    private resetDefaultEntry;
     /**
      * Spawn the process and run the handshake.
      *

@@ -210,15 +210,15 @@ substrate 使用的线协议记录在 [`agent/wsl-agent.sh`](../agent/wsl-agent.
 ```text
 wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
   --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent \
-  [--tmpfs /tmp --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt]  --  <shell> -lc <cmd>
+  [--tmpfs /tmp --tmpfs /dev/shm --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt]  --  <shell> -lc <cmd>
 ```
 
 默认情况下，该 profile 只在 `systemd-run --user --scope` 下包裹会话的常驻
 agent 一次，命令 argv 就是 shell 行本身：
-`bwrap … --die-with-parent --bind /tmp /tmp --bind <workspace> <workspace> -- sh agent.sh`。
-这里没有 `--unshare-pid`，也没有按命令的 tmpfs，因此后台进程得以存活，`/tmp`
-是发行版真实的 `/tmp`，`ps` 能看到该会话。上面那种按命令的 argv 仍是
-`sessionSandbox: false`（以及一次性回退）所运行的。
+`bwrap … --die-with-parent --bind /tmp /tmp --bind /dev/shm /dev/shm --bind <workspace> <workspace> -- sh agent.sh`。
+这里没有 `--unshare-pid`，也没有按命令的 tmpfs，因此后台进程得以存活，
+`/tmp` 与 `/dev/shm` 都是发行版真实的临时区，`ps` 能看到该会话。上面那种按命令
+的 argv 仍是 `sessionSandbox: false`（以及一次性回退）所运行的。
 
 这些参数与 DSH 的 Linux runner（`dsh-sandbox-local`）所用的一致，因此行为和
 错误消息与 Linux 宿主相同。构建它们的是 [`lib/bwrap.js`](../lib/bwrap.js)
@@ -239,15 +239,15 @@ UNC/Linux 写法），丢弃已在工作区、`/tmp` 或 `/dev/shm` 下可写的
 | 模式 | 发行版内的命令能做什么 |
 |---|---|
 | `read-only` | 读整个发行版；新的 `/dev` 以可写挂载，因此 `/dev/null` 与 `/dev/shm` 可用，其余不行 |
-| `workspace-write` | 上述之外，会话工作区和任何显式授予的根可写；会话运行时中的 `/tmp` 是发行版真实的 `/tmp`，按命令 profile（`sessionSandbox: false`）中是新的 tmpfs |
+| `workspace-write` | 上述之外，会话工作区和任何显式授予的根可写；会话运行时中的 `/tmp` 与 `/dev/shm` 是发行版真实的临时区，按命令 profile（`sessionSandbox: false`）中是新的 tmpfs |
 | `danger-full-access` | 无沙箱；用于获批的更宽权限请求 |
 
 `WslFileSystem` 用同一策略和同一可写列表检查写入，但有一处有意的转换：对
-发行版内的会话，临时根是发行版自己的 `/tmp`，Windows 临时目录*不*授予，因为
-它位于策略所描述的执行世界之外。这避免了 `bash` 能写 `/tmp` 而写入工具不能
-的不一致。在按命令 profile（`sessionSandbox: false`）中，两个 `/tmp` 是不同
-的目录——命令侧是新的 tmpfs；随包的会话运行时共享发行版真实的 `/tmp`——见
-[LIMITATIONS.zh.md](LIMITATIONS.zh.md)。提供者的变更面是 `writeText`、
+发行版内的会话，临时根是发行版自己的 `/tmp` 与 `/dev/shm`，Windows 临时目录
+*不*授予，因为它位于策略所描述的执行世界之外。这避免了 `bash` 能写 `/tmp`
+而写入工具不能的不一致。在按命令 profile（`sessionSandbox: false`）中，命令侧
+的临时区是新的 tmpfs；随包的会话运行时共享发行版真实的 `/tmp` 与 `/dev/shm`
+——见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)。提供者的变更面是 `writeText`、
 `editText`、`patchText`、`deleteFile` 和 `moveFile`；每一项都经
 `checkedTarget`，因此围栏覆盖该提供者能服务的每个变更。两个提供者都通过
 `sandboxMode` 上报模式。工具层和 Permissions 选择器读取该值。

@@ -883,12 +883,11 @@ checkReg("the confined factory builds a whole command: program, profile, separat
     "the read-only base of the profile follows the program",
   );
   assert.deepEqual(
-    profile.slice(-8),
-    ["--bind", "/tmp", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws"],
-    "workspace-write binds the workspace AND the real /tmp the fence grants: a write the fence approved must land where every reader reads",
+    profile.slice(-9),
+    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws"],
+    "workspace-write binds the workspace AND the real temp areas the fence grants: a write the fence approved must land where every reader reads",
   );
-  const tmpfsAt = profile.indexOf("--tmpfs");
-  assert.deepEqual(profile.slice(tmpfsAt, tmpfsAt + 2), ["--tmpfs", "/dev/shm"], "the fs resident's only tmpfs is the shm temp area; /tmp stays real");
+  assert.equal(profile.includes("--tmpfs"), false, "the fs resident's temp areas stay real, not private tmpfses");
 
   resetConfinedAgents();
   const ephemeral = confinedAgent({
@@ -923,14 +922,16 @@ checkReg("the profile option shadows /mnt after the read-only root", () => {
   assert.deepEqual(write.slice(-2), ["--tmpfs", "/mnt"], "the mask is last, shadowing whatever the root bind mounted");
 });
 
-checkReg("realTmp binds the real /tmp the fence grants, instead of an ephemeral tmpfs", () => {
+checkReg("realTmp binds the real temp areas the fence grants instead of ephemeral tmpfses", () => {
   const real = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" }, { realTmp: true });
   assert.deepEqual(
     real.slice(9),
-    ["--bind", "/tmp", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/w", "/w"],
-    "the real /tmp is bound read-write where the ephemeral tmpfs used to sit",
+    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/w", "/w"],
+    "the real /tmp and /dev/shm are bound read-write where the ephemeral tmpfses used to sit",
   );
-  assert.deepEqual(real.slice(real.indexOf("--tmpfs"), real.indexOf("--tmpfs") + 2), ["--tmpfs", "/dev/shm"], "the only tmpfs is the shm temp area, not /tmp");
+  assert.equal(real.includes("--tmpfs"), false, "realTmp defaults realShm to the same visibility");
+  const sharedTmp = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" }, { realTmp: true, realShm: false });
+  assert.deepEqual(sharedTmp.slice(9), ["--bind", "/tmp", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/w", "/w"], "realShm: false keeps a private shm beside the real /tmp");
   const ephemeral = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" });
   assert.deepEqual(ephemeral.slice(9, 10), ["--tmpfs"], "the default keeps the ephemeral temp area");
   const readOnly = bwrapProfileArgs({ mode: "read-only", workspaceRoot: "/" }, { realTmp: true });
@@ -966,7 +967,7 @@ checkReg("pidNamespace: false keeps the mounts and lets background processes sur
   const session = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" }, { pidNamespace: false, realTmp: true });
   assert.equal(session.includes("--unshare-pid"), false, "the session runtime has no PID namespace");
   assert.ok(session.includes("--proc"), "the /proc mount stays");
-  assert.deepEqual(session.slice(-8), ["--bind", "/tmp", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/w", "/w"]);
+  assert.deepEqual(session.slice(-9), ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/w", "/w"]);
   const perCommand = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" });
   assert.equal(perCommand.includes("--unshare-pid"), true, "the default stays the per-command shape");
 });
@@ -1271,6 +1272,38 @@ checkReg("onStart reports each start's outcome and the entry it used", async () 
     { ok: true, native: false },
     { ok: false, native: false },
   ], "the entry of each start, and whether its handshake was accepted");
+});
+
+checkReg("a declined prepared entry restores the constructor's shell entry", async () => {
+  const shell = new FakeAgentProcess();
+  const base = scriptedTransport([shell]);
+  const failedNative = new FakeAgentProcess({ noHello: true });
+  const native = scriptedTransport([failedNative]);
+  let prepared = 0;
+  const agent = new WslAgent({
+    ...CONFIG,
+    serialRequests: true,
+    signalable: true,
+    spawnTransport: base.transport,
+    prepare: async () => {
+      prepared += 1;
+      return prepared === 1
+        ? { scriptPath: "/cache/native", expectedDigest: TEST_DIGEST, signalable: false, serialRequests: false, spawnTransport: native.transport }
+        : undefined;
+    },
+  });
+  try {
+    await assert.rejects(() => agent.start(), /exited during handshake/);
+    await agent.start();
+    assert.deepEqual(base.made, [shell], "the shell transport is used after the native entry declines");
+    assert.equal(native.made.length, 1, "the failed native entry is left behind, not retried");
+    assert.equal(agent.scriptPath, CONFIG.scriptPath, "the shell script path is restored");
+    assert.equal(agent.expectedDigest, TEST_DIGEST, "the shell digest is restored");
+    assert.equal(agent.serialRequests, true, "the shell's serial mode is restored");
+    assert.equal(agent.signalable, true, "the shell's USR1 capability is restored");
+  } finally {
+    await agent.close();
+  }
 });
 
 checkReg("a resident that came back carries no lastError", async () => {

@@ -16,6 +16,12 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-11-29
+
+Review fixes across the native entry, the session runtime and the write plane,
+plus a checksum gate for the shipped agents (#107-#121). Cross-machine byte
+reproducibility of the native agents remains open (#118).
+
 ### Fixed
 
 - **Review follow-ups: the `ensureStarted` type, the `realShm` default, and the

@@ -1,9 +1,9 @@
-import { canonicalPath, SandboxInvalidRootError, writableRoots } from "@deepseek-ai/dsh-sandbox";
+import { canonicalPath, SandboxInvalidRootError } from "@deepseek-ai/dsh-sandbox";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import type { Context } from "@deepseek-ai/cordis";
 import type { SessionRuntimeEntry } from "./session-runtime.js";
 import type { WslAgent } from "./agent.js";
-import { isWslUnc, posixToUnc, toLinuxPath } from "./paths.js";
+import { posixToUnc, toLinuxPath, uncToPosix } from "./paths.js";
 import { distroOfUnc, isDefaultDistro, pinnedDistro } from "./distro-route.js";
 import { linuxHomePath } from "./wsl.js";
 import { WritableRootError, ensureWritableRoots, resolveWritableRoots } from "./writable-roots.js";
@@ -57,19 +57,30 @@ export async function distroHome(owner: DistroHomeOwner, distro: string): Promis
 
 /**
  * Translate workspace-write grants into the vocabulary used by the target
- * filesystem. WSL workspaces receive distro-local temporary and extra roots;
- * Windows workspaces retain the upstream grant.
+ * filesystem. Every target this fence serves lives inside the distro, so the
+ * workspace, the distro temp areas and the resolved extras are all expressed
+ * as distro UNC roots; a host-rooted workspace is translated through `/mnt`
+ * rather than keeping Windows spellings that can never match a distro target.
  */
 export function wslWritableRoots(policy: SandboxExecutionPolicy, distro: string, linuxExtraRoots: readonly string[]): string[] {
   if (policy.mode !== "workspace-write") return [];
   const roots = new Set([canonicalPath(policy.workspaceRoot)]);
-  if (isWslUnc(policy.workspaceRoot)) {
-    roots.add(canonicalPath(posixToUnc(distro, "/tmp")));
-    roots.add(canonicalPath(posixToUnc(distro, "/dev/shm")));
-    for (const root of linuxExtraRoots) roots.add(canonicalPath(posixToUnc(distro, root)));
-  } else {
-    for (const root of writableRoots(policy)) roots.add(root);
+  // The filesystem this fence belongs to is always the distro, so express the
+  // policy's roots in the distro coordinate even when the workspace itself is
+  // a host path. The confined resident binds exactly this set (`toLinuxPath`,
+  // `/tmp`, `/dev/shm` and the resolved extras); the fence must not be
+  // narrower than the kernel it fronts. A workspace that names ANOTHER
+  // distro is not translated: its Linux spelling would grant the same path
+  // here, which the policy never granted.
+  const parsedWorkspace = uncToPosix(policy.workspaceRoot);
+  const foreignWorkspace = parsedWorkspace !== undefined && parsedWorkspace.distro.toLowerCase() !== distro.toLowerCase();
+  if (!foreignWorkspace) {
+    const workspaceLinux = toLinuxPath(policy.workspaceRoot);
+    roots.add(canonicalPath(posixToUnc(distro, workspaceLinux.length > 0 ? workspaceLinux : "/")));
   }
+  roots.add(canonicalPath(posixToUnc(distro, "/tmp")));
+  roots.add(canonicalPath(posixToUnc(distro, "/dev/shm")));
+  for (const root of linuxExtraRoots) roots.add(canonicalPath(posixToUnc(distro, root)));
   return [...roots];
 }
 

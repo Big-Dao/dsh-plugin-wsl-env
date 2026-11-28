@@ -192,7 +192,10 @@ export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, maxOutpu
   let callerAborted = false;
   const onCallerAbort = () => { callerAborted = true; controller.abort(signal?.reason); };
   if (signal) {
-    if (signal.aborted) callerAborted = true;
+    // An already-aborted caller must not run the command: forward the abort
+    // into the controller the agent reads, exactly as search-exec and
+    // git-exec do. Reporting the run as killed after it happened is too late.
+    if (signal.aborted) onCallerAbort();
     else signal.addEventListener("abort", onCallerAbort, { once: true });
   }
   // The budget starts at the agent's dequeue ACK, mirroring the agent-side

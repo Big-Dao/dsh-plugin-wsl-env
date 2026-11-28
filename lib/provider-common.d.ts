@@ -33,8 +33,10 @@ export declare function configuredCwd(config: {
 export declare function distroHome(owner: DistroHomeOwner, distro: string): Promise<string>;
 /**
  * Translate workspace-write grants into the vocabulary used by the target
- * filesystem. WSL workspaces receive distro-local temporary and extra roots;
- * Windows workspaces retain the upstream grant.
+ * filesystem. Every target this fence serves lives inside the distro, so the
+ * workspace, the distro temp areas and the resolved extras are all expressed
+ * as distro UNC roots; a host-rooted workspace is translated through `/mnt`
+ * rather than keeping Windows spellings that can never match a distro target.
  */
 export declare function wslWritableRoots(policy: SandboxExecutionPolicy, distro: string, linuxExtraRoots: readonly string[]): string[];
 /**

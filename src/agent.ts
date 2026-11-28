@@ -499,6 +499,11 @@ export class WslAgent {
   declare startPromise: Promise<void> | null;
   /** The in-flight start's settler, so close() can fail a start it interrupts. */
   declare startSettler: ((error?: unknown) => void) | null;
+  /**
+   * Incremented when close() retires the transport. An async preparation that
+   * finishes after that must not spawn into a closed agent.
+   */
+  declare startGeneration: number;
   /** The next request id. */
   declare nextRequestId: number;
   /** The requests in flight, keyed by their current id. */
@@ -629,6 +634,7 @@ export class WslAgent {
     this.state = "idle";
     this.startPromise = null;
     this.startSettler = null;
+    this.startGeneration = 0;
     this.nextRequestId = 0;
     this.pending = new Map();
     this.lastAckedSeq = 0;
@@ -725,18 +731,38 @@ export class WslAgent {
     }
     if (this.state === "ready") return Promise.resolve();
     if (this.startPromise) return this.startPromise;
+    const generation = this.startGeneration;
     const prepared = this.prepare?.();
     if (prepared === undefined) {
-      const started = this.beginStart(false);
-      this.startPromise = started;
-      return started;
+      return this.trackStart(this.beginStart(false));
     }
     const started = prepared.then((entry) => {
+      if (generation !== this.startGeneration) {
+        throw new AgentUnavailableError("the agent was closed during start");
+      }
       if (entry === undefined) return this.beginStart(false);
       this.applyPrepared(entry);
       return this.beginStart(true);
     });
+    return this.trackStart(started);
+  }
+
+  /**
+   * Publish one start for concurrent callers and make a failure retryable.
+   * The handshake's own settler clears the field on its settlement; the paths
+   * that reject before it — a failed preparation, a synchronous spawn throw —
+   * must not leave a rejected promise cached for the process lifetime.
+   *
+   * @param started - the start to publish.
+   * @returns the same promise, for the caller.
+   */
+  private trackStart(started: Promise<void>): Promise<void> {
     this.startPromise = started;
+    void started.catch(() => {
+      if (this.startPromise !== started) return;
+      this.startPromise = null;
+      if (this.state === "starting") this.state = "idle";
+    });
     return started;
   }
 
@@ -1698,6 +1724,12 @@ export class WslAgent {
   async close(): Promise<void> {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
+    // A preparation still in flight must not spawn after this close; the
+    // generation bump makes its continuation fail instead. The start promise
+    // is dropped so a later call begins fresh rather than awaiting the same
+    // abandoned preparation.
+    this.startGeneration += 1;
+    this.startPromise = null;
     const child = this.process;
     if (!child) return;
     // A close during a start must settle that start: the handshake will never

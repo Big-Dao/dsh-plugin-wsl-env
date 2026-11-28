@@ -46,6 +46,10 @@ const SYS_RENAMEAT2: i64 = 316;
 const SYS_RENAMEAT2: i64 = 276;
 /// `ESRCH`: no such process — what `kill(pid, 0)` reports for a dead pid.
 const ESRCH: i32 = 3;
+/// The largest read window a host may request. Whole reads are chunked at the
+/// host's `FS_READ_CHUNK_BYTES` (1 MiB); a much larger frame is a broken or
+/// hostile request, and allocating it blindly would abort the agent.
+const MAX_READ_BYTES: usize = 16 * 1024 * 1024;
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -529,6 +533,9 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
             let path = text(0);
             let offset: u64 = text(1).parse().unwrap_or(0);
             let max: usize = text(2).parse().unwrap_or(0);
+            if max > MAX_READ_BYTES {
+                return Err(("io".to_string(), format!("cannot read \"{path}\": requested window {max} exceeds the {MAX_READ_BYTES}-byte cap")));
+            }
             let mut file = File::open(&path)
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
             file.seek(SeekFrom::Start(offset))

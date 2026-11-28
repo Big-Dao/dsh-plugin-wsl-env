@@ -267,12 +267,14 @@ export declare class DistroFs {
      * the whole record stream — for a read of 1 MiB: 40 ms against 25 ms for
      * a plain read frame. Sending the two frames back to back keeps the one
      * host round trip without it: a resident that serves requests concurrently
-     * runs them side by side, and a serial one already finds the second frame
-     * in its pipe when it finishes the first.
+     * runs them side by side. A serial resident queues the second frame and
+     * only dispatches it after the stat answers; the abort below removes it
+     * from that queue when the stat refuses.
      *
      * The stat is still judged first. A target that is missing or not a regular
-     * file refuses through the stat's own failure, whatever the read answers —
-     * including a read that never answers, as one of a FIFO would not.
+     * file refuses through the stat's own failure, and the read is cancelled
+     * instead of being left to run — a FIFO read would otherwise hold a serial
+     * resident until its timeout.
      *
      * @param target - the resolved file.
      * @param signal - aborts the read.

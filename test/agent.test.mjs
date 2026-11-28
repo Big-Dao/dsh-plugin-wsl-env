@@ -333,6 +333,55 @@ checkReg("a prepared native agent sends requests concurrently", async () => {
   await agent.close();
 });
 
+checkReg("a rejected prepare is retried instead of cached for the process", async () => {
+  const child = new FakeAgentProcess();
+  const { transport, made } = scriptedTransport([child]);
+  let attempts = 0;
+  const agent = new WslAgent({
+    ...CONFIG,
+    spawnTransport: transport,
+    prepare: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("checklist failed");
+      return undefined;
+    },
+  });
+  try {
+    await assert.rejects(agent.exec({ cwd: "/", argv: ["true"] }), /checklist failed/);
+    await flush();
+    assert.equal(agent.startPromise, null, "the rejected start is not cached");
+    const result = await agent.exec({ cwd: "/", argv: ["true"] });
+    assert.equal(result.exitCode, 0);
+    assert.equal(attempts, 2, "the second start runs the preparation again");
+    assert.equal(made.length, 1, "the retry spawns the transport");
+  } finally {
+    await agent.close();
+  }
+});
+
+checkReg("close during preparation cancels the pending start", async () => {
+  /** @type {() => void} */
+  let releasePrepare = () => {};
+  const gate = new Promise((resolve) => { releasePrepare = () => resolve(undefined); });
+  const { transport, made } = scriptedTransport([new FakeAgentProcess()]);
+  const agent = new WslAgent({
+    ...CONFIG,
+    spawnTransport: transport,
+    prepare: async () => { await gate; return undefined; },
+  });
+  try {
+    const started = agent.exec({ cwd: "/", argv: ["true"] }).then(() => null, (error) => error);
+    await flush();
+    await agent.close();
+    releasePrepare();
+    const error = await started;
+    assert.ok(error instanceof AgentUnavailableError, "the pending start is refused");
+    assert.equal(made.length, 0, "a closed agent does not spawn the prepared entry");
+  } finally {
+    await agent.close();
+  }
+});
+
 checkReg("exec scopes environment variables to each request", async () => {
   const child = new FakeAgentProcess();
   const { transport } = scriptedTransport([child]);

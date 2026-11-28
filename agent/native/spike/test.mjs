@@ -380,6 +380,20 @@ await check("FS stat/lstat/read match the shell agent", async () => {
   }
 });
 
+await check("FS read refuses a window past the native cap", async () => {
+  const session = new Session(binary, []);
+  try {
+    await session.hello;
+    const result = await session.fs({ op: "read", args: ["/dev/null", "0", String(16 * 1024 * 1024 + 1)] });
+    assert.equal(result.exitCode, 1, "an oversized window is refused, not allocated");
+    const [, reason, encoded] = result.stderr.toString().trim().split("|");
+    assert.equal(reason, "io");
+    assert.match(decodeB64(encoded).toString("utf8"), /exceeds the \d+-byte cap/);
+  } finally {
+    await session.close();
+  }
+});
+
 await check("FS write (no-replace) publishes and refuses a second create", async () => {
   const root = mkdtempSync(join(tmpdir(), "spike-fs-w-"));
   try {

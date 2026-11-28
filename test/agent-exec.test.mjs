@@ -138,6 +138,28 @@ check("the in-distro timeout reports a killed process with SIGTERM", async () =>
   assert.equal(proc.status, "killed");
 });
 
+check("an already-aborted caller signal reaches the runner aborted and never runs", async () => {
+  const controller = new AbortController();
+  controller.abort(new Error("caller cancelled"));
+  /** @type {boolean | undefined} */
+  let observed;
+  const proc = agentExecutionHandle({
+    agent: {
+      exec({ signal }) {
+        observed = signal?.aborted === true;
+        return observed
+          ? Promise.reject(signal?.reason)
+          : Promise.resolve({ exitCode: 0, stdout: Buffer.from("ran"), stderr: Buffer.alloc(0) });
+      },
+    },
+    cwd: "/tmp",
+    argv: ["true"],
+    signal: controller.signal,
+  });
+  await assert.rejects(proc.result(), /caller cancelled/);
+  assert.equal(observed, true, "the runner sees an aborted signal, so no command runs");
+});
+
 check("the caller signal listener is removed once the command settles", async () => {
   const controller = new AbortController();
   const signal = controller.signal;

@@ -586,12 +586,14 @@ export class DistroFs {
    * the whole record stream — for a read of 1 MiB: 40 ms against 25 ms for
    * a plain read frame. Sending the two frames back to back keeps the one
    * host round trip without it: a resident that serves requests concurrently
-   * runs them side by side, and a serial one already finds the second frame
-   * in its pipe when it finishes the first.
+   * runs them side by side. A serial resident queues the second frame and
+   * only dispatches it after the stat answers; the abort below removes it
+   * from that queue when the stat refuses.
    *
    * The stat is still judged first. A target that is missing or not a regular
-   * file refuses through the stat's own failure, whatever the read answers —
-   * including a read that never answers, as one of a FIFO would not.
+   * file refuses through the stat's own failure, and the read is cancelled
+   * instead of being left to run — a FIFO read would otherwise hold a serial
+   * resident until its timeout.
    *
    * @param target - the resolved file.
    * @param signal - aborts the read.
@@ -600,12 +602,26 @@ export class DistroFs {
   private async readWholePipelined(target: ResolvedTarget, signal: AbortSignal | undefined): Promise<Buffer> {
     const linuxPath = uncToPosix(target.targetKey)?.linuxPath ?? target.displayPath;
     throwIfAborted(signal, "read");
+    // The stat decides whether the read may run. Its refusal aborts this
+    // controller, so a serial resident drops the queued frame instead of
+    // dispatching it after the refusal (a FIFO would block it until timeout).
+    const readAbort = new AbortController();
+    const forwardAbort = () => readAbort.abort(signal?.reason);
+    if (signal?.aborted) readAbort.abort(signal.reason);
+    else signal?.addEventListener("abort", forwardAbort, { once: true });
     const info = this.statRegularFile(target, "read", signal);
-    const read = this.request("read", [linuxPath, "0", String(FS_READ_CHUNK_BYTES)], signal);
+    const read = this.request("read", [linuxPath, "0", String(FS_READ_CHUNK_BYTES)], readAbort.signal);
     // The read's rejection must not go unhandled when the stat's refusal is
-    // the one reported; `await read` below still sees it when it is not.
+    // the one reported; the same settlement detaches the caller's listener.
+    const cleanup = () => signal?.removeEventListener("abort", forwardAbort);
+    read.then(cleanup, cleanup);
     read.catch(() => {});
-    await info;
+    try {
+      await info;
+    } catch (error) {
+      readAbort.abort(error);
+      throw error;
+    }
     const first = await read;
     if (first.exitCode !== 0) throw this.fail("read", first, target.displayPath);
     return this.readWhole(target, signal, Number.MAX_SAFE_INTEGER, { chunk: first.stdout, window: FS_READ_CHUNK_BYTES });

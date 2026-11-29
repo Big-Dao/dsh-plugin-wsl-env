@@ -671,6 +671,53 @@ checks.push(["readByteWindow returns exactly the asked-for slice, empty past EOF
   });
 }]);
 
+const NATIVE_READ_CAP = 16 * 1024 * 1024;
+
+/**
+ * A resident that answers `stat` with a regular file and `read` with the
+ * native entry's verdict: any window over the native allocation cap is
+ * refused, exactly as `agent/native` refuses it — the shell streams any
+ * window, which is the substrate difference a raw forward bakes in.
+ * @param {Buffer} content - the fake file's bytes.
+ * @param {number[]} windows - every window the resident was asked for.
+ */
+const nativeCappedResident = (content, windows) => fakeResident({
+  caps: new Set(["batch", "conc"]),
+  fs: async (/** @type {{ op: string, args?: string[] }} */ request) => {
+    if (request.op === "stat") return { exitCode: 0, stdout: statRecord("f"), stderr: Buffer.alloc(0) };
+    const offset = Number(request.args?.[1]);
+    const max = Number(request.args?.[2]);
+    windows.push(max);
+    if (max > NATIVE_READ_CAP) {
+      return { exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(`cannot read "/f.bin": requested window ${max} exceeds the ${NATIVE_READ_CAP}-byte cap`), reason: "io" };
+    }
+    return { exitCode: 0, stdout: content.subarray(offset, offset + max), stderr: Buffer.alloc(0) };
+  },
+});
+
+checks.push(["a wide byte window chunks at the native entry's cap instead of leaning on the substrate", async () => {
+  /** @type {number[]} */
+  const windows = [];
+  const content = Buffer.concat([Buffer.alloc(NATIVE_READ_CAP, 0x61), Buffer.alloc(NATIVE_READ_CAP, 0x62), Buffer.from("tail")]);
+  const fs = new DistroFs({ agent: nativeCappedResident(content, windows), distro: DISTRO });
+  const bytes = await fs.readByteWindow(fakeTarget("/f.bin"), { offset: 0, length: content.length });
+  assert.equal(bytes.length, content.length, "the wide range arrives whole");
+  assert.deepEqual(windows, [NATIVE_READ_CAP, NATIVE_READ_CAP, 4], "the host keeps every window at or under the native cap");
+  assert.equal(bytes[0], 0x61, "the first chunk opens the answer");
+  assert.equal(bytes[NATIVE_READ_CAP], 0x62, "the second chunk follows at its offset");
+  assert.deepEqual([...bytes.subarray(2 * NATIVE_READ_CAP)], [...Buffer.from("tail")], "the final short chunk closes the answer in file order");
+}]);
+
+checks.push(["a wide window over EOF ends at the short chunk instead of spinning", async () => {
+  /** @type {number[]} */
+  const windows = [];
+  const content = Buffer.from("abcde");
+  const fs = new DistroFs({ agent: nativeCappedResident(content, windows), distro: DISTRO });
+  const bytes = await fs.readByteWindow(fakeTarget("/f.bin"), { offset: 0, length: 2 * NATIVE_READ_CAP });
+  assert.equal(bytes.length, 5, "the short chunk is the EOF signal: the window ends with the file");
+  assert.deepEqual(windows, [NATIVE_READ_CAP], "one capped window, ended by the short read");
+}]);
+
 checks.push(["streamWholeText yields the whole text and refuses a binary prefix", async () => {
   if (!POSIX) return;
   await substrate(async (fs, root) => {

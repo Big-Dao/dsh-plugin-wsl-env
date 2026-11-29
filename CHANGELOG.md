@@ -27,6 +27,14 @@ were part of the record.
   `mutationAgent` now refuses such a policy with `FS_OUTSIDE_DISTRO` before
   any bind; the auto path is unchanged, because there the policy root is the
   distro evidence and the mutation runs in the workspace's own distro.
+- **Wide range reads answer the same on both agent entries (#123).** The
+  native `read` refuses a window over its 16 MiB allocation cap while the
+  shell entry streams any window, and `readByteWindow` forwarded the asked
+  length raw, so `FileSystem.readByteRange` beyond 16 MiB answered
+  `FS_IO_ERROR` on the native entry and returned bytes on the shell one — a
+  verdict demotion or backend flip could turn a succeeding read into a
+  failure. The host now chunks a wider range at that cap itself (ending at
+  the first short chunk), and AGENT-PROTOCOL-V7 documents the bound.
 
 ## [0.30.0] - 2026-11-29
 

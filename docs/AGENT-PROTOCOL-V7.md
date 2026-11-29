@@ -116,6 +116,13 @@ window: continuation windows and the streaming/byte-window reads still open
 after their own stat, so a target replaced between that stat and the open is not
 covered by it.
 
+The native entry also refuses a `read` whose `max` exceeds its 16 MiB
+allocation cap, while the shell entry streams any window. The host keeps every
+byte-window read at or under that cap itself — a wider range is chunked into
+capped windows and ends at the first short chunk — so a range read answers the
+same on both entries and an entry switch never turns a succeeding read into a
+failure.
+
 ### `delete` / `move` FS ops
 
 ```

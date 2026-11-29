@@ -65,6 +65,15 @@ were part of the record.
   sibling rows' spelling) and threads it through the distro list, the default
   read, the fact probes, the running check and the scan itself — point it at
   the wsl rows' transport and everything shares one resident.
+- **A close during a native start is no longer a native verdict (#127).** The
+  start settler reported every failure through `onStart({ok:false, native})`,
+  and a deliberate `close()` settling an in-flight handshake reported the
+  same way — indistinguishable from a real native failure, so the verdict
+  went suspect and the next successful shell start demoted a healthy binary
+  for five minutes. The close-settled start is now marked, the outcome hook
+  stays silent for it (the caller's start still rejects, so nothing hangs),
+  and the verdict stays wherever it was. The narrow trigger was a stale idle
+  timer firing during a revival handshake on the shared reader.
 
 ## [0.30.0] - 2026-11-29
 

@@ -1274,6 +1274,38 @@ checkReg("onStart reports each start's outcome and the entry it used", async () 
   ], "the entry of each start, and whether its handshake was accepted");
 });
 
+checkReg("a close during a native start is not reported as a native failure", async () => {
+  const silent = new FakeAgentProcess({ noHello: true });
+  const shell = new FakeAgentProcess();
+  const native = scriptedTransport([silent]);
+  const base = scriptedTransport([shell]);
+  let prepared = 0;
+  /** @type {Array<{ ok: boolean, native: boolean }>} */
+  const outcomes = [];
+  const agent = new WslAgent({
+    ...CONFIG,
+    spawnTransport: base.transport,
+    onStart: (outcome) => { outcomes.push(outcome); },
+    prepare: async () => {
+      prepared += 1;
+      return prepared === 1
+        ? { scriptPath: "/cache/native", expectedDigest: TEST_DIGEST, signalable: false, serialRequests: false, spawnTransport: native.transport }
+        : undefined;
+    },
+  });
+  const starting = agent.start();
+  await flush();
+  assert.equal(outcomes.length, 0, "precondition: the native handshake is still in flight");
+  await agent.close();
+  await assert.rejects(() => starting, /closed during start/, "the caller's start still settles instead of hanging");
+  assert.deepEqual(outcomes, [], "a deliberate close is the operator's outcome, not a native verdict");
+  // The verdict stays where it was: the next start runs unpoisoned, and the
+  // healthy entry's own start is the first thing reported.
+  await agent.start();
+  assert.deepEqual(outcomes, [{ ok: true, native: false }]);
+  await agent.close();
+});
+
 checkReg("a declined prepared entry restores the constructor's shell entry", async () => {
   const shell = new FakeAgentProcess();
   const base = scriptedTransport([shell]);

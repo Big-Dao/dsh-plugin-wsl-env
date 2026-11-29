@@ -68,6 +68,29 @@ export function isConfinedMutation({ policy, sandboxEnabled }: { policy: { mode:
 }
 
 /**
+ * The mutationAgent decision for a policy whose workspace names another
+ * distro: refused with the shell's `throwIfPolicyWorkspaceInAnotherDistro`
+ * verdict, so both planes carry one fence. Only the confined path binds the
+ * root, but the mirror is total — the command plane refuses the same policy
+ * regardless of mode, and a policy naming a foreign workspace is the same
+ * configuration error however the mutation is graded. Deliberately
+ * `FS_OUTSIDE_DISTRO`, the same species as {@link outsideDistroRefusal}: a
+ * configuration choice no wider permission lifts.
+ *
+ * @param input - the decision's inputs.
+ * @returns the refusal, or null to proceed.
+ */
+export function policyWorkspaceDistroRefusal({ workspace, distro }: { workspace: string, distro: string }): Refusal | null {
+  if (!isAnotherDistrosUnc(workspace, distro)) return null;
+  return refusal(
+    `the sandbox policy's workspace "${workspace}" belongs to another WSL distro, while this mutation runs in "${distro}" — ` +
+      `refusing before that path is bound inside this distro's namespace as if it belonged here. ` +
+      `Open the session in the workspace's distro, or align the workspace configuration.`,
+    "FS_OUTSIDE_DISTRO",
+  );
+}
+
+/**
  * The mode-level mutation decision: `read-only` refuses every write outright;
  * `danger-full-access` is the approved escalation and refuses nothing.
  * `workspace-write` refuses nothing HERE — its containment check needs the

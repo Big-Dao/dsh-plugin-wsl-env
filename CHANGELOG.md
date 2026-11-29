@@ -83,6 +83,17 @@ were part of the record.
   v0.29.2 had failed closed. The workspace slot is now omitted for a blank
   root: the fence grants only the temp areas (and configured extras), and
   the confined process path still fails on its own at bwrap's empty bind.
+- **The confined factory's `realShm` reads one way everywhere (#131).** The
+  cache key read a non-boolean by truthiness while the `/dev/shm` gate read
+  it by nullishness, so `realShm: null` with a real `realTmp` cached an
+  "ephemeral" slot over a real-bind profile — and a later genuinely private
+  `realShm: false` request received that agent, silently losing the
+  isolation it asked for — while `realTmp: 1` bound a real `/tmp` beside a
+  private `/dev/shm` against the documented "defaults to realTmp". One
+  coerced profile now decides the cache key and the mount table alike:
+  a nullish `realShm` follows `realTmp`, anything else is its own truth.
+  Unreachable from the typed in-repo callers; reachable from a `.mjs` probe
+  calling `lib/` directly.
 
 ## [0.30.0] - 2026-11-29
 

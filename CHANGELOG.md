@@ -94,6 +94,15 @@ were part of the record.
   a nullish `realShm` follows `realTmp`, anything else is its own truth.
   Unreachable from the typed in-repo callers; reachable from a `.mjs` probe
   calling `lib/` directly.
+- **A pre-aborted request no longer boots the resident (#132).** The
+  execution handle forwarded an already-aborted caller signal into the
+  agent's controller (#108, so the command never ran), but still called
+  `agent.exec` unconditionally — whose first step awaits the start, so the
+  abort was followed by a cold `wsl.exe`, the whole handshake, and a
+  resident left under its idle timer before the refusal. A pre-aborted
+  caller now short-circuits to the same settlement a mid-run abort
+  produces: the caller's reason propagates, the handle reads killed, and
+  the runner is never reached.
 
 ## [0.30.0] - 2026-11-29
 

@@ -138,7 +138,11 @@ check("the in-distro timeout reports a killed process with SIGTERM", async () =>
   assert.equal(proc.status, "killed");
 });
 
-check("an already-aborted caller signal reaches the runner aborted and never runs", async () => {
+check("an already-aborted caller signal never dispatches: no runner call, no resident boot", async () => {
+  // #108 made the pre-aborted command not run; the handle still called
+  // agent.exec, whose first step awaits the start — so the abort was followed
+  // by a cold wsl.exe and a full handshake before the refusal. The runner is
+  // now skipped entirely and the handle settles as a mid-run abort would.
   const controller = new AbortController();
   controller.abort(new Error("caller cancelled"));
   /** @type {boolean | undefined} */
@@ -156,8 +160,10 @@ check("an already-aborted caller signal reaches the runner aborted and never run
     argv: ["true"],
     signal: controller.signal,
   });
-  await assert.rejects(proc.result(), /caller cancelled/);
-  assert.equal(observed, true, "the runner sees an aborted signal, so no command runs");
+  await assert.rejects(proc.result(), /caller cancelled/, "the caller's reason still propagates");
+  assert.equal(observed, undefined, "the runner is not even reached: no dispatch, no boot");
+  assert.equal(proc.status, "killed", "the handle reads as killed, the way a mid-run abort does");
+  await proc.done;
 });
 
 check("the caller signal listener is removed once the command settles", async () => {

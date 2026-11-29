@@ -35,6 +35,13 @@ were part of the record.
   verdict demotion or backend flip could turn a succeeding read into a
   failure. The host now chunks a wider range at that cap itself (ending at
   the first short chunk), and AGENT-PROTOCOL-V7 documents the bound.
+- **The doctor's native-failure note looks up the row's transport (#124).**
+  The verdict note was migrated to the per-transport cache keys in #117, but
+  the failure-note fallback beside it still read the default `wsl.exe` key
+  while failures are recorded under the row's real transport — a custom-
+  `wslPath` row silently lost (or misattributed) the reason its reads run on
+  the shell entry. The pick now lives in `doctorNativeNote(distro, wslPath)`
+  and threads the row's transport through both lookups.
 
 ## [0.30.0] - 2026-11-29
 

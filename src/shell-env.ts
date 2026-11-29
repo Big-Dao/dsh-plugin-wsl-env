@@ -99,6 +99,14 @@ export const Config = z.object({
   distro: z.string().default(""),
   /** How often the listening-port snapshot refreshes, in milliseconds. */
   portsRefreshMs: z.number().default(10 * 1000),
+  /**
+   * The `wsl.exe` this row's probes and port scans run through — an
+   * executable name or absolute path. Point it at the same transport the
+   * `wsl-shell`/`wsl-fs` rows use, so the scans share those rows' resident
+   * instead of forking a second one per distro under the stock executable,
+   * and so a machine whose stock `wsl.exe` is gone can still answer.
+   */
+  wslPath: z.string().default("wsl.exe"),
 });
 
 /** The config schema's validated output. */
@@ -107,6 +115,8 @@ interface ShellEnvConfig {
   distro?: string;
   /** How often the listening-port snapshot refreshes, in milliseconds. */
   portsRefreshMs?: number;
+  /** The transport this row's probes and scans run through. */
+  wslPath?: string;
 }
 
 /**
@@ -161,6 +171,10 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
   // probed when a session created in it appears, so a machine with several
   // stopped distros does not boot them all at application start.
   const configured = config.distro ?? "";
+  // Every probe and the port scan address the shared resident per (transport,
+  // distro), so the row's own transport — not the stock executable — decides
+  // which resident it talks to and whether the machine can answer at all.
+  const wslPath = config.wslPath ?? "wsl.exe";
   // A sub-second interval would spin the poller and read as "every 0s" in
   // the variable's description; one second is the floor.
   const portsRefreshMs = Math.max(config.portsRefreshMs ?? 10_000, 1000);
@@ -170,13 +184,13 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
     distros = [pinned];
   } else {
     try {
-      distros = await listDistros();
+      distros = await listDistros({ wslPath });
     } catch {
       distros = [];
     }
     if (distros.length === 0) {
       try {
-        distros = [await defaultDistro()];
+        distros = [await defaultDistro({ wslPath })];
       } catch {
         distros = [];
       }
@@ -205,8 +219,8 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
     inflight.add(distro);
     try {
       const [shell, home] = await Promise.all([
-        defaultShell(distro),
-        linuxHomePath(distro).catch(() => undefined),
+        defaultShell(distro, { wslPath }),
+        linuxHomePath(distro, { wslPath }).catch(() => undefined),
       ]);
       // A probe that failed leaves NO key behind: the comment above promises
       // that, and caching an all-undefined entry made one transient failure
@@ -269,7 +283,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
     if (scanning.has(distro)) return;
     scanning.add(distro);
     try {
-      const next = await scanListeningPorts(sharedAgent(distro), 8000);
+      const next = await scanListeningPorts(sharedAgent(distro, wslPath), 8000);
       if (next === undefined) {
         // A transient agent outage must not read as "no ports": keep the last
         // successful snapshot and leave a debug breadcrumb.
@@ -328,7 +342,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
       if (polled.size === 0) return;
       let running: Set<string> | undefined;
       try {
-        running = new Set((await listRunningDistros()).map((name) => name.toLowerCase()));
+        running = new Set((await listRunningDistros({ wslPath })).map((name) => name.toLowerCase()));
       } catch {
         // WSL did not answer: probe as before rather than guess a distro stopped.
       }

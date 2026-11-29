@@ -63,6 +63,14 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     distro: z<string, string, "defined">;
     /** How often the listening-port snapshot refreshes, in milliseconds. */
     portsRefreshMs: z<number, number, "defined">;
+    /**
+     * The `wsl.exe` this row's probes and port scans run through — an
+     * executable name or absolute path. Point it at the same transport the
+     * `wsl-shell`/`wsl-fs` rows use, so the scans share those rows' resident
+     * instead of forking a second one per distro under the stock executable,
+     * and so a machine whose stock `wsl.exe` is gone can still answer.
+     */
+    wslPath: z<string, string, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     /**
      * Distro these facts describe. Empty/`"auto"` follows each session's
@@ -71,6 +79,14 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     distro: z<string, string, "defined">;
     /** How often the listening-port snapshot refreshes, in milliseconds. */
     portsRefreshMs: z<number, number, "defined">;
+    /**
+     * The `wsl.exe` this row's probes and port scans run through — an
+     * executable name or absolute path. Point it at the same transport the
+     * `wsl-shell`/`wsl-fs` rows use, so the scans share those rows' resident
+     * instead of forking a second one per distro under the stock executable,
+     * and so a machine whose stock `wsl.exe` is gone can still answer.
+     */
+    wslPath: z<string, string, "defined">;
 }>>, "plain">;
 /** The config schema's validated output. */
 interface ShellEnvConfig {
@@ -78,6 +94,8 @@ interface ShellEnvConfig {
     distro?: string;
     /** How often the listening-port snapshot refreshes, in milliseconds. */
     portsRefreshMs?: number;
+    /** The transport this row's probes and scans run through. */
+    wslPath?: string;
 }
 /**
  * The execution slice the shell-env registry hands a contributor's `resolve`;

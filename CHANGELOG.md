@@ -55,6 +55,16 @@ were part of the record.
   passes on x86_64 and on aarch64 under qemu. The shell agent's GNU floor
   now names `dd` (LIMITATIONS), and AGENT-PROTOCOL-V7 documents the hint's
   new boundary.
+- **The shell-env row's transport is configurable (`wslPath`, #126).** The
+  sidebar port scanner addressed the shared resident as `sharedAgent(distro)`
+  under the stock `wsl.exe` while the shared agent is keyed per
+  `(wslPath, distro)`: a row configured with a custom `wslPath` got a second
+  resident per distro (and a second native stage), and on a machine without
+  the stock `wsl.exe` every scan failed silently, leaving the panel's port
+  list stale forever. The row now carries `wslPath` (default `wsl.exe`, the
+  sibling rows' spelling) and threads it through the distro list, the default
+  read, the fact probes, the running check and the scan itself — point it at
+  the wsl rows' transport and everything shares one resident.
 
 ## [0.30.0] - 2026-11-29
 

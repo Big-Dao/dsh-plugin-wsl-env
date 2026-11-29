@@ -37,17 +37,21 @@ import { setUpdateFact } from "../lib/update-check.js";
 /** A PATH with no `wsl.exe`: every probe the mount performs fails at once. */
 const emptyPath = await mkdtemp(join(tmpdir(), "dsh-wsl-env-no-shell-"));
 
+const fakeBin = mkdtempSync(join(tmpdir(), "dsh-wsl-env-fake-"));
 /**
  * A `wsl.exe` stand-in that answers the row's fact probes (distro list, passwd
  * shell, `$HOME`) and fails everything else fast — the shared resident's spawn
  * lands in the `*) exit 1` arm, so the port scan fails closed in milliseconds
  * instead of hanging on a handshake. `DSH_FAKE_EMPTY_LIST=1` empties the list
- * to drive the mount's fallback arm.
+ * to drive the mount's fallback arm. The log prefix marks whose invocations a
+ * log line carries, so a custom transport's entries are tellable from the
+ * stock executable's.
+ * @param {string} logPrefix - text put before each logged invocation.
+ * @returns {string} the fake script.
  */
-const fakeBin = mkdtempSync(join(tmpdir(), "dsh-wsl-env-fake-"));
-const FAKE_WSL = `#!/bin/sh
+const makeFakeWsl = (logPrefix) => `#!/bin/sh
 # Every invocation may be logged (DSH_FAKE_LOG): the poller checks count probes.
-[ -z "\$DSH_FAKE_LOG" ] || printf '%s\n' "\$*" >> "\$DSH_FAKE_LOG"
+[ -z "\$DSH_FAKE_LOG" ] || printf '${logPrefix}%s\n' "\$*" >> "\$DSH_FAKE_LOG"
 case "\$1" in
   -l)
     case " \$* " in
@@ -70,7 +74,7 @@ case "\$1" in
   *) exit 1 ;;
 esac
 `;
-writeFileSync(join(fakeBin, "wsl.exe"), FAKE_WSL);
+writeFileSync(join(fakeBin, "wsl.exe"), makeFakeWsl(""));
 chmodSync(join(fakeBin, "wsl.exe"), 0o755);
 /**
  * The staged `wsl.exe` is a `#!/bin/sh` script: only a POSIX host spawns it,
@@ -86,7 +90,7 @@ const CONFIG = { distro: "ubuntu", portsRefreshMs: 60_000 };
 
 /**
  * Mount the row under real cordis with the two services it touches stubbed.
- * @param {{ withAgents?: boolean, fakeWsl?: boolean, config?: typeof CONFIG, liveAgents?: Array<{ session?: { header?: { cwd?: string | undefined } | undefined } | undefined }> }} options
+ * @param {{ withAgents?: boolean, fakeWsl?: boolean, config?: typeof CONFIG & { wslPath?: string }, liveAgents?: Array<{ session?: { header?: { cwd?: string | undefined } | undefined } | undefined }> }} options
  *   whether the composition provides `agents`, whether the fact probes are
  *   answered by the fake `wsl.exe`, the row's config, and the live-agent list
  *   the sweep reads.
@@ -371,6 +375,59 @@ if (POSIX) {
     console.log("PASS  a slow scan is not overlapped by the next tick");
   } finally {
     await finish();
+  }
+}
+
+// The row's transport is configurable (#126): with `wslPath` pointing at a
+// custom executable, every probe and the port scan's shared resident run
+// through it — not through the stock executable on PATH. A row configured
+// for the same transport as the wsl rows then shares their resident instead
+// of forking a second one per distro (and a machine without the stock
+// wsl.exe can still answer).
+{
+  const resolved = shellEnvRow.Config({ distro: "ze-ubuntu", portsRefreshMs: 60_000 });
+  assert.equal(resolved.wslPath, "wsl.exe", "the row's transport defaults to the stock wsl.exe");
+}
+if (POSIX) {
+  const log = join(fakeBin, "transport-calls.log");
+  const customWsl = join(fakeBin, "custom-wsl");
+  writeFileSync(customWsl, makeFakeWsl("custom "));
+  chmodSync(customWsl, 0o755);
+  /** @returns {string[]} the fake's logged invocations so far. */
+  const entries = () => {
+    try {
+      return readFileSync(log, "utf8").split("\n").filter((line) => line.length > 0);
+    } catch {
+      return [];
+    }
+  };
+  /** @returns {number} resident spawns that went through the custom transport. */
+  const customResident = () => entries().filter((line) => line.startsWith("custom -d ze-ubuntu") && line.includes("wsl-agent.sh")).length;
+  /** @returns {number} resident spawns that went through the stock executable. */
+  const stockResident = () => entries().filter((line) => !line.startsWith("custom ") && line.startsWith("-d ze-ubuntu") && line.includes("wsl-agent.sh")).length;
+  try {
+    process.env.DSH_FAKE_LOG = log;
+    process.env.DSH_FAKE_RUNNING = "ze-ubuntu\\r\\n";
+    resetSharedAgents();
+    rmSync(log, { force: true });
+    const mounted = await mount({
+      withAgents: true,
+      fakeWsl: true,
+      config: { distro: "ze-ubuntu", portsRefreshMs: 3_600_000, wslPath: customWsl },
+      liveAgents: [{ session: { header: { cwd: "\\\\wsl.localhost\\ze-ubuntu\\home\\u" } } }],
+    });
+    const resolve = /** @type {NonNullable<Contributor["resolve"]>} */ (mounted.registered[0]?.resolve);
+    resolve({ agent: { session: { header: { cwd: "\\\\wsl.localhost\\ze-ubuntu\\home\\u" } } } });
+    await new Promise((wait) => setTimeout(wait, 300));
+    assert.ok(customResident() >= 1, `the shared resident is spawned through the row's own transport (custom entries: ${entries().filter((line) => line.startsWith("custom")).join(" | ") || "none"})`);
+    assert.equal(stockResident(), 0, `the stock executable on PATH spawns nothing (stock entries: ${entries().filter((line) => !line.startsWith("custom ")).join(" | ") || "none"})`);
+    const fiber = /** @type {{ dispose?: () => Promise<void> } | undefined} */ (mounted.fiber);
+    if (fiber !== undefined && typeof fiber.dispose === "function") await fiber.dispose();
+    mounted.restorePath();
+    console.log("PASS  a custom wslPath routes every probe and the port scan through itself");
+  } finally {
+    for (const name of ["DSH_FAKE_LOG", "DSH_FAKE_RUNNING"]) delete process.env[name];
+    resetSharedAgents();
   }
 }
 

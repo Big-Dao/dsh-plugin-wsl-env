@@ -41,6 +41,11 @@ test/probe/.scratch/
 # Cargo's home for the native spike's local builds (never shipped).
 .cargo-home/
 
+# Session tooling's plugin pointers (written by local harness plugins; the
+# plugin roots are machine paths, never project facts).
+.v2c/
+.video_agent/
+
 # Install E2E scratch: packed tarballs, npm cache and logs.
 test/e2e/.scratch/
 
@@ -54,3 +59,8 @@ canary-summary.md
 # The unattended-run log lives in the worktree root; the durable record goes
 # under docs/superpowers/runs/.
 RUN-LOG.md
+
+# Media plugin scratch: plugin-root markers written by the video tooling in
+# the workspace. Local state only; never plugin source.
+.v2c/
+.video_agent/

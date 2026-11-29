@@ -9,6 +9,23 @@ import { fileURLToPath } from "node:url";
 import { delimiter, dirname, join } from "node:path";
 
 /**
+ * The doctor's native note for one row: the shared resident's verdict note
+ * when there is one, else why the native preparation failed — both under the
+ * row's own transport, not the default executable, since the verdict and the
+ * failure caches are keyed per `(wslPath, distro)` (#117). The failure lookup
+ * once read the default key while the note above was already transport-keyed,
+ * so a custom-`wslPath` row silently lost (or misattributed) the reason its
+ * reads run on the shell entry.
+ *
+ * @param distro - the distro being diagnosed.
+ * @param wslPath - the `wsl.exe` the row runs through.
+ * @returns the note, or undefined while the native entry is fine or unasked.
+ */
+export function doctorNativeNote(distro: string, wslPath = "wsl.exe"): string | undefined {
+  return sharedAgentNativeNote(distro, wslPath) ?? nativeBackendFailure(distro, wslPath);
+}
+
+/**
  * Prepend one directory to a PATH value with the platform's list delimiter —
  * `;` on Windows, `:` on POSIX — so a staged fake is found under either host.
  *
@@ -116,6 +133,6 @@ export async function doctorReport(distro: string, options?: {
   // The resident the operations run on is the one `sharedAgent` hands out —
   // one instance per distro — and the note says why it is not on the native
   // entry, when the backend asks for one and it is not.
-  const nativeNote = options?.liveStatus === undefined ? sharedAgentNativeNote(distro, options?.wslPath ?? "wsl.exe") ?? nativeBackendFailure(distro) : undefined;
+  const nativeNote = options?.liveStatus === undefined ? doctorNativeNote(distro, options?.wslPath ?? "wsl.exe") : undefined;
   return mergeAutoPresetSeam(mergeLiveResidentStatus(report, status, nativeNote === undefined ? {} : { nativeNote }));
 }

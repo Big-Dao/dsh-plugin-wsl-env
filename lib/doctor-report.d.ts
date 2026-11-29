@@ -1,6 +1,20 @@
 import type { AgentStatus } from "./agent.js";
 import { type DoctorReport } from "./doctor-live.js";
 /**
+ * The doctor's native note for one row: the shared resident's verdict note
+ * when there is one, else why the native preparation failed — both under the
+ * row's own transport, not the default executable, since the verdict and the
+ * failure caches are keyed per `(wslPath, distro)` (#117). The failure lookup
+ * once read the default key while the note above was already transport-keyed,
+ * so a custom-`wslPath` row silently lost (or misattributed) the reason its
+ * reads run on the shell entry.
+ *
+ * @param distro - the distro being diagnosed.
+ * @param wslPath - the `wsl.exe` the row runs through.
+ * @returns the note, or undefined while the native entry is fine or unasked.
+ */
+export declare function doctorNativeNote(distro: string, wslPath?: string): string | undefined;
+/**
  * Prepend one directory to a PATH value with the platform's list delimiter —
  * `;` on Windows, `:` on POSIX — so a staged fake is found under either host.
  *

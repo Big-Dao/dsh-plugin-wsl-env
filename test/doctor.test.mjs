@@ -21,7 +21,8 @@ import { Skipped, skip } from "./skip.mjs";
 import { peerSatisfied, peerPackageDir, parseWslConfig, parseWslSize, parseIni, parseWslVerbose, effectiveMaskWindowsDrive, distroPath, hostDiskVerdict, localeNameFromReg, localeFromTag, overrideLocale, setDoctorLocale, doctorT, probeHandshake, STALE_SCOPE_REPORT, composeBatch, composeSystemdBatch, parseBatchFacts, run } from "../scripts/doctor.mjs";
 import { mergeLiveResidentStatus } from "../lib/doctor-live.js";
 import { doctorReport } from "../lib/index.js";
-import { joinPathEnv } from "../lib/doctor-report.js";
+import { doctorNativeNote, joinPathEnv } from "../lib/doctor-report.js";
+import { clearNativeBackendCache, ensureNativeBackend } from "../lib/native-agent.js";
 import { DOCTOR_PEERS_ENV, resolvedPeerVersion, resolvedPeerVersions, versionAbove, withHostPeerVersions } from "../lib/peer-versions.js";
 import { effectiveMaskWindowsDrive as libEffectiveMaskWindowsDrive } from "../lib/index.js";
 
@@ -1111,6 +1112,29 @@ try {
     const mergedSparse = mergeLiveResidentStatus(sparse, { ...LIVE, lastError: "transient", state: "ready" });
     assert.equal(mergedSparse.summary.warn, 1, "a missing tally key counts up from zero");
     assert.match(String(mergedSparse.checks[0]?.detail), /fresh-probe facts: $/, "a detail-less fresh check degrades to an empty tail");
+  });
+
+  await check("the doctor's native-failure note looks up the row's transport, not the default wsl.exe", async () => {
+    clearNativeBackendCache();
+    try {
+      const custom = "C:\\custom\\wsl.exe";
+      // The preparation fails through the custom transport the way the native
+      // entry does; the reason lands under that transport's cache key. (#117
+      // keyed the caches per transport; the doctor's fallback lookup lagged.)
+      const prepared = await ensureNativeBackend({
+        wslPath: custom,
+        distro: "ze-doctor-key",
+        source: "",
+        readSource: async () => Buffer.from("x"),
+        run: async () => "riscv64\n",
+        copy: async () => { throw new Error("must not copy"); },
+      });
+      assert.equal(prepared, undefined);
+      assert.match(doctorNativeNote("ze-doctor-key", custom) ?? "", /architecture "riscv64"/, "the note finds the failure under the row's own transport");
+      assert.equal(doctorNativeNote("ze-doctor-key"), undefined, "the default transport's key stays clean: no cross-transport misattribution");
+    } finally {
+      clearNativeBackendCache();
+    }
   });
 
   await check("the PATH overlay joins with the platform delimiter", () => {

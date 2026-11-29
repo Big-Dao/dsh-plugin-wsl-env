@@ -911,6 +911,45 @@ checkReg("the confined factory builds a whole command: program, profile, separat
   resetConfinedAgents();
 });
 
+checkReg("a non-boolean realShm caches the profile it binds, not the one it tests as", () => {
+  // A `.mjs` probe can hand the factory non-booleans: the cache key used to
+  // read them by truthiness while the /dev/shm gate read them by nullishness,
+  // so realShm:null with realTmp:true cached an "ephemeral" slot over a real
+  // bind, and a later genuinely-private request then received that agent.
+  // One coerced profile now decides the key and the mount table alike.
+  resetConfinedAgents();
+  /**
+   * The profile between the program and the separator.
+   * @param {import("../lib/agent.js").WslAgent} agent - the confined resident.
+   * @returns {string[]} the bwrap arguments.
+   */
+  const profileOf = (agent) => agent.argvPrefix.slice(1, -1);
+  // Out-of-contract on purpose: how the factory reads non-booleans is the
+  // whole point, so the literals are widened once here.
+  const nullShm = /** @type {boolean | undefined} */ (/** @type {unknown} */ (null));
+  const one = /** @type {boolean | undefined} */ (/** @type {unknown} */ (1));
+  const real = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" }, realTmp: true, realShm: nullShm });
+  assert.deepEqual(
+    profileOf(real).slice(-9),
+    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws"],
+    "a nullish realShm follows the real realTmp",
+  );
+  const distinct = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" }, realTmp: true, realShm: false });
+  assert.notEqual(distinct, real, "an explicit realShm:false is a different profile, not the cached nullish slot");
+  assert.deepEqual(
+    profileOf(distinct).slice(-8),
+    ["--bind", "/tmp", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws"],
+    "the explicit false keeps the real /tmp and makes /dev/shm private: realTmp governs only /tmp",
+  );
+  const numeric = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" }, realTmp: one });
+  assert.deepEqual(
+    profileOf(numeric).slice(-9),
+    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws"],
+    "a truthy realTmp keeps /tmp AND /dev/shm real, as the default promises",
+  );
+  resetConfinedAgents();
+});
+
 checkReg("the profile option shadows /mnt after the read-only root", () => {
   const masked = bwrapProfileArgs({ mode: "read-only", workspaceRoot: "/" }, { maskWindowsDrive: true });
   const mnt = masked.indexOf("/mnt");

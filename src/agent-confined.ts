@@ -166,8 +166,19 @@ interface ConfinedAgentRequest {
  * @param request - the confinement request.
  * @returns the confined resident for this key.
  */
-export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindowsDrive = false, realTmp = true, realShm = realTmp, writableRoots = [], socketMasks = [], maskInterop = false }: ConfinedAgentRequest): WslAgent {
-  const key = `${wslPath}\0${distro}\0${policy.mode}\0${policy.workspaceRoot}\0${maskWindowsDrive ? "masked" : "visible"}\0${realTmp ? "real" : "ephemeral"}\0${realShm ? "real" : "ephemeral"}\0${writableRoots.join("\0")}\0${socketMasks.join("\0")}\0${maskInterop ? "interop-masked" : "interop-visible"}`;
+export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindowsDrive = false, realTmp = true, realShm, writableRoots = [], socketMasks = [], maskInterop = false }: ConfinedAgentRequest): WslAgent {
+  // One coerced profile decides the cache key and the mount table alike: a
+  // JS caller handing down a non-boolean (a `.mjs` probe passing null or 1)
+  // used to split the two — the key read `realShm` by truthiness while the
+  // /dev/shm gate read it by nullishness, so null with a real `realTmp`
+  // cached an "ephemeral" slot over a real bind and a later genuinely
+  // private request received that agent, and `realTmp: 1` bound a real
+  // /tmp with a private /dev/shm against the documented default. Booleans
+  // out, one profile: a nullish `realShm` follows `realTmp`, and anything
+  // else is its own truth.
+  const realTmpProfile = Boolean(realTmp);
+  const realShmProfile = Boolean(realShm ?? realTmpProfile);
+  const key = `${wslPath}\0${distro}\0${policy.mode}\0${policy.workspaceRoot}\0${maskWindowsDrive ? "masked" : "visible"}\0${realTmpProfile ? "real" : "ephemeral"}\0${realShmProfile ? "real" : "ephemeral"}\0${writableRoots.join("\0")}\0${socketMasks.join("\0")}\0${maskInterop ? "interop-masked" : "interop-visible"}`;
   let agent = confinedAgents.get(key);
   if (agent === undefined) {
     const linuxRoot = toLinuxPath(policy.workspaceRoot);
@@ -191,7 +202,7 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
       // `wsl.exe --exec` and the `sh <script>` pair (`lib/agent.js`'s
       // `spawnDefault`). Both confinement sites share that assembly in
       // `lib/bwrap.js`, whose module doc records what happened when they did not.
-      argvPrefix: bwrapArgvPrefix({ mode: policy.mode, workspaceRoot: linuxRoot }, { maskWindowsDrive, realTmp, realShm, writableRoots, socketMasks, maskInterop }),
+      argvPrefix: bwrapArgvPrefix({ mode: policy.mode, workspaceRoot: linuxRoot }, { maskWindowsDrive, realTmp: realTmpProfile, realShm: realShmProfile, writableRoots, socketMasks, maskInterop }),
       // workspace-write is the only mode that binds the workspace root, and
       // bwrap refuses a missing bind source (WSL-305): on a freshly imported
       // distro the first write's workspace may not exist yet, and the resident

@@ -16,6 +16,13 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-11-29
+
+The review-fix wave for the 0.30.0 findings (#122-#132): the write plane
+mirrors the command plane's distro fence, both agent entries answer wide byte
+window reads identically, the `regular` hint can no longer hang on a
+swapped-in FIFO, and the shell-env row's transport is configurable.
+
 ### Changed
 
 - **AGENT-PROTOCOL-V7 states the batch-only whole-text read's tradeoff

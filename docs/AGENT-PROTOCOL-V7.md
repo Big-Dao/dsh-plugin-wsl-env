@@ -50,8 +50,14 @@ honestly differ:
 - The SHELL agent does **not** advertise `conc`: its read loop is serial and
   POSIX sh gives no safe way to interleave 1 MB base64 lines on one pipe.
   The host therefore serializes single FS frames against `batch`-only agents
-  and may pipeline them against `conc` agents. Batched reads — the actual
-  GUI-preview win — work on both backends.
+  and may pipeline them against `conc` agents. A whole-text read against a
+  `batch`-only agent deliberately takes two round trips — stat, then the
+  first window. The one batched frame that used to carry both put the
+  window's bytes through base64 twice (40 ms against 25 ms for a 1 MiB
+  read), and a serial dispatch cannot be retracted when the host learns the
+  stat refused: the `regular` hint keeps a swapped-in FIFO from hanging the
+  worker, but the dispatched read would still run for nothing. Batched
+  reads — the actual GUI-preview win — work on both backends.
 
 ## Frame details
 

@@ -42,6 +42,19 @@ were part of the record.
   `wslPath` row silently lost (or misattributed) the reason its reads run on
   the shell entry. The pick now lives in `doctorNativeNote(distro, wslPath)`
   and threads the row's transport through both lookups.
+- **The `regular` hint's open cannot hang on a swapped-in FIFO (#125).** Both
+  agents judged the type by the path and then opened the path: a target
+  replaced between that check and the open — a swap the host's own stat had
+  already ruled out — blocked the worker until a writer showed up. The hint
+  path now opens non-blocking and judges the opened fd (native: fstat under
+  `O_NONBLOCK`; shell: the pre-check plus a `dd iflag=nonblock` copy), so the
+  racy open answers EAGAIN as an io failure instead of hanging, with the
+  refusal dialect and the low-level streaming read unchanged. Both musl
+  binaries were rebuilt with the pinned zigbuild recipe and
+  `agent/native/SHASUMS256.txt` regenerated; the full 41-check spike suite
+  passes on x86_64 and on aarch64 under qemu. The shell agent's GNU floor
+  now names `dd` (LIMITATIONS), and AGENT-PROTOCOL-V7 documents the hint's
+  new boundary.
 
 ## [0.30.0] - 2026-11-29
 

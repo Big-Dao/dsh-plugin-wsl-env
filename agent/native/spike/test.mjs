@@ -422,6 +422,19 @@ await check("a regular-only read refuses a FIFO before opening it", async () => 
   }
 });
 
+await check("the hinted read opens non-blocking and judges the opened fd", async () => {
+  // The swap that matters lands between the old metadata check and the open
+  // — a window no black-box test can stage deterministically, so the
+  // mechanism is pinned at the source: the hint path must open under
+  // O_NONBLOCK (it cannot hang on a swapped-in FIFO) and judge the opened
+  // fd's own metadata, not the path again. The low-level read keeps the
+  // blocking streaming open.
+  const source = readFileSync(join(repo, "agent", "native", "spike", "src", "main.rs"), "utf8");
+  const readBody = source.slice(source.indexOf('"read" => {'), source.indexOf('"write" => {'));
+  assert.match(readBody, /custom_flags\(if hinted_regular \{ O_NONBLOCK \} else \{ 0 \}\)/, "the hinted open cannot hang");
+  assert.match(readBody, /file\s*\.\s*metadata\(\)/, "the type is judged on the opened fd");
+});
+
 await check("FS write (no-replace) publishes and refuses a second create", async () => {
   const root = mkdtempSync(join(tmpdir(), "spike-fs-w-"));
   try {

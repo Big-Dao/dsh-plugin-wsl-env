@@ -107,14 +107,18 @@ read  <path> <offset> <max> [regular]
 ```
 
 The optional fourth argument is a host hint, not a new frame: when it is
-`regular`, the agent refuses a FIFO, socket, device or directory before opening
-it. The host sends it on the speculative first window of a text read, where the
-stat answer is still in flight and a blocking FIFO read would otherwise pin a
-worker. Older agents ignore the extra argument; low-level callers that omit it
-keep the historical streaming read. The hint protects only the speculative first
-window: continuation windows and the streaming/byte-window reads still open
-after their own stat, so a target replaced between that stat and the open is not
-covered by it.
+`regular`, the agent refuses a FIFO, socket, device or directory with the same
+"not a regular file" dialect. The shell agent checks before it opens and then
+copies through a non-blocking open; the native agent opens non-blocking and
+judges the opened fd. The host sends the hint on the speculative first window
+of a text read, where the stat answer is still in flight and a blocking FIFO
+read would otherwise pin a worker. Because both hinted opens are
+non-blocking, a target swapped to a FIFO between the check and the open
+answers EAGAIN as the io failure it is instead of hanging the worker. Older
+agents ignore the extra argument. Low-level callers that omit the hint keep
+the historical streaming read, blocking open included: continuation windows
+and the streaming/byte-window reads still open after their own stat, so a
+target replaced between that stat and the open is not covered by the hint.
 
 The native entry also refuses a `read` whose `max` exceeds its 16 MiB
 allocation cap, while the shell entry streams any window. The host keeps every

@@ -50,6 +50,11 @@ const ESRCH: i32 = 3;
 /// host's `FS_READ_CHUNK_BYTES` (1 MiB); a much larger frame is a broken or
 /// hostile request, and allocating it blindly would abort the agent.
 const MAX_READ_BYTES: usize = 16 * 1024 * 1024;
+/// `O_NONBLOCK`: the `regular`-hinted read opens under it, so the open cannot
+/// hang on a path swapped to a FIFO between the host's stat and this read
+/// (a FIFO answers `EAGAIN` instead of waiting for a writer). Linux's
+/// generic value; both musl targets share it.
+const O_NONBLOCK: i32 = 0o4000;
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -537,18 +542,30 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
                 return Err(("io".to_string(), format!("cannot read \"{path}\": requested window {max} exceeds the {MAX_READ_BYTES}-byte cap")));
             }
             // The host sends `regular` on the speculative first window of a
-            // text read: refuse a FIFO or device node before `File::open` can
-            // block a worker. Low-level callers omit the hint and keep the
-            // old streaming behaviour.
-            if args.get(3).is_some_and(|value| value.as_slice() == b"regular") {
-                let metadata = fs::metadata(&path)
-                    .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
-                if !metadata.is_file() {
-                    return Err(("io".to_string(), format!("cannot read \"{path}\": not a regular file")));
-                }
-            }
-            let mut file = File::open(&path)
+            // text read. Open before judging, and judge the opened fd: the
+            // old metadata-then-open left a window where a path swapped to a
+            // FIFO answered the check and then blocked the open until a
+            // writer showed up. Under `O_NONBLOCK` that open cannot hang, and
+            // a regular file neither notices the flag nor reads differently
+            // under it, so the hint now refuses a non-regular fd — same
+            // dialect, after the open, with no check-then-open gap left.
+            // Low-level callers that omit the hint keep the old streaming
+            // behaviour, blocking open included: the host only sends that
+            // road after its own stat confirmed a regular file.
+            let hinted_regular = args.get(3).is_some_and(|value| value.as_slice() == b"regular");
+            let mut file = OpenOptions::new()
+                .read(true)
+                .custom_flags(if hinted_regular { O_NONBLOCK } else { 0 })
+                .open(&path)
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
+            if hinted_regular
+                && !file
+                    .metadata()
+                    .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?
+                    .is_file()
+            {
+                return Err(("io".to_string(), format!("cannot read \"{path}\": not a regular file")));
+            }
             file.seek(SeekFrom::Start(offset))
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
             let mut buffer = vec![0u8; max];

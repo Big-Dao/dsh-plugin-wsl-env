@@ -530,13 +530,11 @@ fs_realpath() {
 fs_read() {
   # $1 = base64 path, $2 = base64 byte offset, $3 = base64 max bytes, and an
   # optional $4 = `regular` hint from the host's speculative first window: a
-  # FIFO or device node is refused before tail can block on it. The window is
-  # the bound: at most $3 bytes leave the distro per request; the host loops.
-  # The remainder is STREAMED through the pipe, never staged —
-  # staging copied the whole tail to a temp file once per window, which made
-  # a full read of a large file quadratic in the file's own size. tail's
-  # stderr lands in ERR_FILE (its SIGPIPE death once `head` has had its fill
-  # writes nothing there), so a real read failure is still classified.
+  # FIFO or device node is refused before any open. The window is the bound:
+  # at most $3 bytes leave the distro per request; the host loops. The
+  # remainder is STREAMED through the pipe, never staged — staging copied the
+  # whole tail to a temp file once per window, which made a full read of a
+  # large file quadratic in the file's own size.
   local p offset max err regular
   p=$(b64dec "$1")
   offset=$(b64dec "$2")
@@ -549,6 +547,27 @@ fs_read() {
   [ "$max" -gt 0 ] || fs_fail protocol "fs read: max must be positive, got $max"
   if [ "$regular" = "regular" ] && [ ! -f "$p" ]; then
     fs_fail io "cannot read \"$p\": not a regular file"
+  fi
+  if [ "$regular" = "regular" ]; then
+    # The check above refuses a storable non-regular target before any open,
+    # but the type can change under the name between that check and the
+    # reader's own open — and a FIFO open blocks a worker until a writer
+    # shows up, which is exactly the hang the hint exists to prevent. The
+    # hinted window therefore copies through dd with a non-blocking open: it
+    # cannot hang on the swap (a FIFO answers EAGAIN, classified as the io
+    # failure it is), and a regular file neither notices the flag nor reads
+    # differently under it — a short copy is the same EOF signal the tail
+    # path gave. BusyBox dd has no iflag; the shell agent already needs GNU
+    # findutils for the walk (see LIMITATIONS), so GNU coreutils is the same
+    # baseline. Without the hint the historical streaming read stays: the
+    # host only sends that road after its own stat confirmed a regular file.
+    : >"$ERR_FILE"
+    dd if="$p" bs="$max" skip="$offset" count="$max" iflag=nonblock,count_bytes,skip_bytes status=none 2>"$ERR_FILE"
+    if [ -s "$ERR_FILE" ]; then
+      err=$(cat "$ERR_FILE")
+      fs_fail "$(fs_classify "$err")" "$err"
+    fi
+    return 0
   fi
   : >"$ERR_FILE"
   tail -c +"$(( offset + 1 ))" -- "$p" 2>"$ERR_FILE" | head -c "$max" -- 2>/dev/null

@@ -560,6 +560,26 @@ check("a foreign distro workspace is not translated into this distro", () => {
   assert.ok(roots.includes(posixToUnc("Ubuntu", "/tmp")), "the distro's own temp area is still granted");
 });
 
+check("an empty workspaceRoot grants nothing: no slot, no whole-distro root", () => {
+  // No host service mints an empty root (the policy service rejects
+  // non-absolute roots at construction and resolve), but a hand-built policy
+  // must fail closed: toLinuxPath("") is "", and the "/" fallback this used
+  // to keep minted the distro root as a grant — prefix-approving every
+  // target in the distro, where v0.29.2 refused.
+  const roots = wslWritableRoots(
+    /** @type {import("@deepseek-ai/dsh-sandbox").SandboxExecutionPolicy} */ ({ mode: "workspace-write", workspaceRoot: "" }),
+    "ubuntu",
+    [],
+  );
+  assert.equal(roots.includes(posixToUnc("ubuntu", "/")), false, "the empty root must not mint the distro root as a grant");
+  assert.deepEqual(
+    roots.filter((root) => !root.endsWith("\\tmp") && !root.endsWith("\\shm")),
+    [],
+    "no workspace slot survives an empty root",
+  );
+  assert.ok(roots.includes(posixToUnc("ubuntu", "/tmp")), "the temp areas stay granted: an empty workspace narrows, it does not widen");
+});
+
 for (const [name, fn] of checks) await runCheck(name, fn);
 
 console.log(`\n${passed} session-runtime checks pass`);

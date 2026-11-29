@@ -74,6 +74,15 @@ were part of the record.
   stays silent for it (the caller's start still rejects, so nothing hangs),
   and the verdict stays wherever it was. The narrow trigger was a stale idle
   timer firing during a revival handshake on the shared reader.
+- **An empty `workspaceRoot` no longer mints a whole-distro grant (#128).**
+  `wslWritableRoots` translated the policy's workspace through `toLinuxPath`
+  with a `"" → "/"` fallback, so a hand-built
+  `{mode:"workspace-write", workspaceRoot:""}` — which no host service can
+  mint, but nothing stopped from arriving — produced the distro root as a
+  writable slot whose prefix approves every target in the distro, where
+  v0.29.2 had failed closed. The workspace slot is now omitted for a blank
+  root: the fence grants only the temp areas (and configured extras), and
+  the confined process path still fails on its own at bwrap's empty bind.
 
 ## [0.30.0] - 2026-11-29
 

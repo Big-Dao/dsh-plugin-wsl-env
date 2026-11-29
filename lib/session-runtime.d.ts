@@ -152,6 +152,8 @@ interface SessionRuntimeOptions {
  * @param wslPath - the transport the entry was prepared through.
  */
 export declare function setSessionNativeAgent(distro: string, path: string, digest: string, wslPath: string): void;
+/** Forget every session runtime's native verdict (tests and hot reloads). */
+export declare function resetSessionNativeVerdicts(): void;
 /**
  * The refcounted registry. One instance lives for the process; providers share
  * it so the shell and filesystem sides address the same runtime for a session.

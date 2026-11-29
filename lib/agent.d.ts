@@ -298,6 +298,11 @@ export declare class WslAgent {
     /** The in-flight start's settler, so close() can fail a start it interrupts. */
     startSettler: ((error?: unknown) => void) | null;
     /**
+     * Set while a close() is settling the in-flight start: the outcome below is
+     * the operator's, not the transport's, and must not read as a start verdict.
+     */
+    settledByClose: boolean;
+    /**
      * Incremented when close() retires the transport. An async preparation that
      * finishes after that must not spawn into a closed agent.
      */

@@ -103,6 +103,17 @@ were part of the record.
   caller now short-circuits to the same settlement a mid-run abort
   produces: the caller's reason propagates, the handle reads killed, and
   the runner is never reached.
+- **Session runtimes share one native verdict per (transport, distro)
+  (#129).** `spawnSessionAgent` created the verdict fresh per agent
+  instance, so sibling runtimes on the same pair never shared demotion
+  evidence: a broken native binary cost every new session runtime — and
+  every released-then-reacquired one — a failed handshake plus a shell
+  fallback, while the shared reader demoted once for five minutes, and the
+  docs promised exactly the keying the session runtime lacked. The verdict
+  now lives in a process-wide `(wslPath, distro)` map like
+  `agent-shared`'s, with a test reset beside it. Strictly better than
+  v0.29.2 (which retried native on every start with no fallback) — this
+  closes the consistency gap, not a regression.
 
 ## [0.30.0] - 2026-11-29
 

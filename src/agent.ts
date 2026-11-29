@@ -510,6 +510,11 @@ export class WslAgent {
   /** The in-flight start's settler, so close() can fail a start it interrupts. */
   declare startSettler: ((error?: unknown) => void) | null;
   /**
+   * Set while a close() is settling the in-flight start: the outcome below is
+   * the operator's, not the transport's, and must not read as a start verdict.
+   */
+  declare settledByClose: boolean;
+  /**
    * Incremented when close() retires the transport. An async preparation that
    * finishes after that must not spawn into a closed agent.
    */
@@ -652,6 +657,7 @@ export class WslAgent {
     this.state = "idle";
     this.startPromise = null;
     this.startSettler = null;
+    this.settledByClose = false;
     this.startGeneration = 0;
     this.nextRequestId = 0;
     this.pending = new Map();
@@ -832,6 +838,7 @@ export class WslAgent {
    */
   private beginStart(native: boolean): Promise<void> {
     this.state = "starting";
+    this.settledByClose = false;
     this.agentPid = undefined;
     return new Promise((resolve, reject) => {
       // stdio is all-pipe (the spawn options above), so every standard stream
@@ -859,7 +866,12 @@ export class WslAgent {
         if (error) {
           this.state = this.rebuildUsed ? "dead" : "idle";
           if (this.rebuildUsed) this.lastError = this.lastError || String(error);
-          this.onStart?.({ ok: false, native });
+          // A close-settled start is the operator's outcome, not a verdict:
+          // reporting it read as a native failure and demoted a healthy
+          // binary once the shell entry next started on the same pair. The
+          // verdict stays wherever it was; the rejection below still wakes
+          // the caller.
+          if (!this.settledByClose) this.onStart?.({ ok: false, native });
           reject(error instanceof AgentUnavailableError ? error : new AgentUnavailableError(String(error)));
         } else {
           this.state = "ready";
@@ -1778,8 +1790,12 @@ export class WslAgent {
     if (!child) return;
     // A close during a start must settle that start: the handshake will never
     // complete once the process is being shut down, and the caller would wait
-    // for it forever.
-    if (this.state === "starting") this.startSettler?.(new AgentUnavailableError("the agent was closed during start"));
+    // for it forever. The settlement is marked first, so the outcome reports
+    // as the operator's — not as a native failure the verdict would act on.
+    if (this.state === "starting") {
+      this.settledByClose = true;
+      this.startSettler?.(new AgentUnavailableError("the agent was closed during start"));
+    }
     this.state = "idle";
     this.process = null;
     this.agentPid = undefined;

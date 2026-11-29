@@ -16,6 +16,16 @@ were part of the record.
 
 ## [Unreleased]
 
+### Changed
+
+- **AGENT-PROTOCOL-V7 states the batch-only whole-text read's tradeoff
+  (#130).** A whole-text read against a `batch`-only resident (the shell
+  agent) deliberately takes two round trips: the single batched frame that
+  carried both in v0.29.2 put the window's bytes through base64 twice, and a
+  serial dispatch cannot be retracted when the host learns the stat refused —
+  the `regular` hint keeps it from hanging, but the read would still run for
+  nothing. Documented intent; the serial road was already pinned by test.
+
 ### Fixed
 
 - **The file plane mirrors the foreign-distro policy-workspace fence (#122).**

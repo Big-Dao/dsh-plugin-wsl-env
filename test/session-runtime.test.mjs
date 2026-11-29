@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { Context } from "@deepseek-ai/cordis";
-import { SessionRuntimes, setSessionNativeAgent } from "../lib/session-runtime.js";
+import { SessionRuntimes, resetSessionNativeVerdicts, setSessionNativeAgent } from "../lib/session-runtime.js";
 import { NATIVE_DEMOTION_MS } from "../lib/native-verdict.js";
 import { ORPHAN_RUNTIME_IDLE_MS, ORPHAN_SWEEP_MS, ProviderRuntimeBook, SessionEndWatch, orphanedSessions, wslWritableRoots } from "../lib/provider-common.js";
 import { posixToUnc } from "../lib/paths.js";
@@ -302,6 +302,36 @@ check("the session runtime demotes native on evidence and retries after the wind
     await registry.release(entry.key);
   } finally {
     setSessionNativeAgent("ze-verdict-session", "", "", "wsl.exe");
+    resetSessionNativeVerdicts();
+  }
+});
+
+check("sibling session runtimes share one verdict per (transport, distro)", async () => {
+  // The verdict the docs promise is keyed per (wslPath, distro), like the
+  // shared reader's: sibling runtimes on the same pair inherit the suspicion
+  // and its demotion instead of each paying the broken native handshake
+  // again, and a released-then-reacquired runtime does not retry it either.
+  const native = "/home/u/.cache/dsh-wsl/agent/sibling/dsh-wsl-agent";
+  let now = 2_000_000;
+  setSessionNativeAgent("ze-shared-verdict", native, "f".repeat(64), "wsl.exe");
+  try {
+    const registry = new SessionRuntimes({ stopScope: () => {}, now: () => now });
+    const first = registry.acquire({ distro: "ze-shared-verdict", wslPath: "wsl.exe", workspaceRoot: "/home/u/a", mode: "workspace-write" });
+    assert.equal((await first.agent.prepare?.())?.scriptPath, native, "the first runtime tries native");
+    first.agent.onStart?.({ ok: false, native: true });
+    await registry.release(first.key);
+    const second = registry.acquire({ distro: "ze-shared-verdict", wslPath: "wsl.exe", workspaceRoot: "/home/u/b", mode: "workspace-write" });
+    assert.equal(await second.agent.prepare?.(), undefined, "the sibling runtime does not retry the failed native entry");
+    second.agent.onStart?.({ ok: true, native: false });
+    await registry.release(second.key);
+    const third = registry.acquire({ distro: "ze-shared-verdict", wslPath: "wsl.exe", workspaceRoot: "/home/u/c", mode: "workspace-write" });
+    assert.equal(await third.agent.prepare?.(), undefined, "the demotion is shared too, not just the suspicion");
+    now += NATIVE_DEMOTION_MS;
+    assert.equal((await third.agent.prepare?.())?.scriptPath, native, "the window ends for every runtime at once");
+    await registry.release(third.key);
+  } finally {
+    setSessionNativeAgent("ze-shared-verdict", "", "", "wsl.exe");
+    resetSessionNativeVerdicts();
   }
 });
 

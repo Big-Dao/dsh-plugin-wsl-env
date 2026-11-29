@@ -41,7 +41,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { WslAgent, pinnedWindowsEnv } from "./agent.js";
 import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
-import { freshNativeVerdict, nativeEntryAllowed, recordStart } from "./native-verdict.js";
+import { freshNativeVerdict, nativeEntryAllowed, recordStart, type NativeVerdict } from "./native-verdict.js";
 import { bwrapArgvPrefix } from "./bwrap.js";
 import { toLinuxPath } from "./paths.js";
 import { sessionScopePrefix, sessionScopeProblem, sessionScopeProbeArgv, sessionScopeStopArgv, sessionScopeUnit } from "./session-scope.js";
@@ -188,12 +188,41 @@ export function setSessionNativeAgent(distro: string, path: string, digest: stri
   else NATIVE_AGENTS.set(key, { path, digest });
 }
 
+/**
+ * Each `(transport, distro)`'s verdict on its native entry — one map for the
+ * process, the same rule `agent-shared` applies. Sibling runtimes on the same
+ * pair share the suspicion and its demotion instead of each paying a failed
+ * native handshake again, and a released-then-reacquired runtime does not
+ * retry a broken binary immediately; the docs promise exactly this keying.
+ */
+const SESSION_NATIVE_VERDICTS = new Map<string, NativeVerdict>();
+
+/**
+ * The `(transport, distro)` verdict, created on first use.
+ *
+ * @param distro - the distro the runtime serves.
+ * @param wslPath - the transport the runtime runs through.
+ * @returns the verdict.
+ */
+function sessionVerdictOf(distro: string, wslPath: string): NativeVerdict {
+  const key = `${wslPath}\u0000${distro}`;
+  let verdict = SESSION_NATIVE_VERDICTS.get(key);
+  if (verdict === undefined) SESSION_NATIVE_VERDICTS.set(key, (verdict = freshNativeVerdict()));
+  return verdict;
+}
+
+/** Forget every session runtime's native verdict (tests and hot reloads). */
+export function resetSessionNativeVerdicts(): void {
+  SESSION_NATIVE_VERDICTS.clear();
+}
+
 /** The default agent factory: the same script/digest the shared resident pins. */
 const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefix: string[], idleMs: number, leaseMs: number, signalable: boolean, now: () => number }): WslAgent => {
   const native = NATIVE_AGENTS.get(nativeAgentKey(options.distro, options.wslPath));
-  // The same evidence rule the shared reader applies: a native failure is a
-  // suspicion until the shell entry starts on this transport and distro.
-  const verdict = freshNativeVerdict();
+  // The same evidence rule the shared reader applies, over the same
+  // process-wide keying: a native failure is a suspicion until the shell
+  // entry starts on this transport and distro.
+  const verdict = sessionVerdictOf(options.distro, options.wslPath);
   return new WslAgent({
     distro: options.distro,
     wslPath: options.wslPath,

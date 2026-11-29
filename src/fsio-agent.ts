@@ -47,6 +47,14 @@ const FS_OP_TIMEOUT_MAX_MS = 10 * 60_000;
  * however link-heavy the directory is (`node_modules/.bin`, `/usr/bin`).
  */
 const LINKS_PER_BATCH = 256;
+/**
+ * The widest window one `read` frame may ask for: the native entry refuses a
+ * larger window at its `MAX_READ_BYTES` allocation cap (`agent/native/spike/src/main.rs`),
+ * and a wide range read must answer the same on both entries, so the host
+ * chunks at this bound itself (`readByteWindow`) instead of leaning on the
+ * substrate. Keep in lockstep with the native constant.
+ */
+const FS_READ_WINDOW_MAX_BYTES = 16 * 1024 * 1024;
 
 /**
  * The in-distro budget for an op whose cost scales with `bytes`: a fixed 30 s
@@ -651,6 +659,13 @@ export class DistroFs {
    * Read the bytes at `[offset, offset + length)` of a regular file. A window
    * at or past the end is empty.
    *
+   * Windows wider than the native entry's read cap are chunked host-side: the
+   * native `read` refuses a window over its allocation cap while the shell
+   * entry streams any window, so forwarding `range.length` raw made the same
+   * call answer differently per substrate — and an entry switch would turn a
+   * succeeding read into a failure. A short chunk is the EOF signal and ends
+   * the read, exactly as a short single window always has.
+   *
    * @param target - the resolved file.
    * @param range - the byte window.
    * @param signal - aborts the read.
@@ -660,9 +675,24 @@ export class DistroFs {
     await this.statRegularFile(target, "read", signal);
     if (range.length === 0) return new Uint8Array(0);
     const linuxPath = uncToPosix(target.targetKey)?.linuxPath ?? target.displayPath;
-    const result = await this.request("read", [linuxPath, String(range.offset), String(range.length)], signal);
-    if (result.exitCode !== 0) throw this.fail("read", result, target.displayPath);
-    return result.stdout;
+    if (range.length <= FS_READ_WINDOW_MAX_BYTES) {
+      const result = await this.request("read", [linuxPath, String(range.offset), String(range.length)], signal);
+      if (result.exitCode !== 0) throw this.fail("read", result, target.displayPath);
+      return result.stdout;
+    }
+    const parts: Buffer[] = [];
+    let offset = range.offset;
+    for (let remaining = range.length; remaining > 0;) {
+      throwIfAborted(signal, "read");
+      const window = Math.min(FS_READ_WINDOW_MAX_BYTES, remaining);
+      const result = await this.request("read", [linuxPath, String(offset), String(window)], signal);
+      if (result.exitCode !== 0) throw this.fail("read", result, target.displayPath);
+      parts.push(result.stdout);
+      if (result.stdout.length < window) break;
+      offset += window;
+      remaining -= window;
+    }
+    return Buffer.concat(parts);
   }
 
   /**

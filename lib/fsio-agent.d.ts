@@ -294,6 +294,13 @@ export declare class DistroFs {
      * Read the bytes at `[offset, offset + length)` of a regular file. A window
      * at or past the end is empty.
      *
+     * Windows wider than the native entry's read cap are chunked host-side: the
+     * native `read` refuses a window over its allocation cap while the shell
+     * entry streams any window, so forwarding `range.length` raw made the same
+     * call answer differently per substrate — and an entry switch would turn a
+     * succeeding read into a failure. A short chunk is the EOF signal and ends
+     * the read, exactly as a short single window always has.
+     *
      * @param target - the resolved file.
      * @param range - the byte window.
      * @param signal - aborts the read.

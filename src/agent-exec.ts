@@ -211,7 +211,15 @@ export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, maxOutpu
     budgetTimer.unref?.();
   };
 
-  const settle: Promise<SettledExec> = agent.exec({ cwd, argv, timeoutMs, maxOutputBytes, env, signal: controller.signal, onAck: armBudget }).then(
+  // An already-aborted caller must not pay the resident boot: agent.exec's
+  // first step awaits the start, so between the abort and the refusal sat a
+  // cold wsl.exe and the whole handshake — the wasted-work residue behind
+  // #108's fix (#132). The short-circuit settles exactly as a mid-run abort
+  // would: the caller's reason propagates through result(), the handle reads
+  // killed, and nothing is dispatched.
+  const settle: Promise<SettledExec> = signal?.aborted === true
+    ? Promise.resolve({ ok: false, error: signal.reason instanceof Error ? signal.reason : new Error("aborted") })
+    : agent.exec({ cwd, argv, timeoutMs, maxOutputBytes, env, signal: controller.signal, onAck: armBudget }).then(
     (result) => ({ ok: true, result }),
     (error: unknown) => {
       // A workdir the distro cannot enter is the command's own failure, not

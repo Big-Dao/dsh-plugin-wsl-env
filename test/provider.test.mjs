@@ -373,6 +373,47 @@ check("with sessionSandbox, a failed preflight refuses the mutation with the rem
   );
 });
 
+check("a policy workspace in another distro is refused before any confined bind", async () => {
+  const { fs } = makeFs({ sandbox: true });
+  // The stub proves the guard precedes the sandbox probe: the refusal fires
+  // while the core would have answered "usable".
+  fs.sandbox = coreStub(true);
+  await assert.rejects(
+    () => fs.mutationAgent({ mode: "workspace-write", workspaceRoot: WORKSPACE.replace("ubuntu", "debian") }, DISTRO),
+    (error) => error instanceof FsCodedError && error.code === "FS_OUTSIDE_DISTRO" && /belongs to another WSL distro/.test(error.message),
+  );
+});
+
+check("with sessionSandbox, a foreign-distro policy workspace never reaches the runtime", async () => {
+  const { fs } = makeFs({ sandbox: true, sessionSandbox: true });
+  fs.sandbox = coreStub(true);
+  fs.sessionScopeProbe = async () => "ok";
+  /** @type {string[]} */
+  const acquired = [];
+  fs.sessionRuntimes = /** @type {WslFileSystem["sessionRuntimes"]} */ (/** @type {unknown} */ ({
+    /** @param {{ distro: string, wslPath: string, workspaceRoot: string, mode: string, maskWindowsDrive?: boolean, sessionId?: string }} request - the runtime request. */
+    acquire: (request) => {
+      acquired.push(request.sessionId ?? "");
+      return { key: "fs-runtime", unit: "u", agent: asAgent({ exec: async () => ({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } }) }), distro: request.distro, wslPath: "wsl.exe", refs: 1, sessionId: request.sessionId ?? "" };
+    },
+    holds: () => true,
+    release: async () => {},
+  }));
+  await assert.rejects(
+    () => fs.mutationAgent({ mode: "workspace-write", workspaceRoot: WORKSPACE.replace("ubuntu", "debian"), sessionId: "session-a" }, DISTRO),
+    /belongs to another WSL distro/,
+  );
+  assert.deepEqual(acquired, [], "the runtime that would bind the foreign workspace is never acquired");
+});
+
+check("auto routing still serves a policy whose workspace names the distro it runs in", async () => {
+  const { fs } = makeFs({ sandbox: true, distro: "" });
+  fs.sandbox = coreStub(true);
+  fs.distro = async () => WORKSPACE.replace("\\\\wsl.localhost\\", "").split("\\")[0] ?? DISTRO;
+  const agent = await fs.mutationAgent({ mode: "workspace-write", workspaceRoot: WORKSPACE.replace("ubuntu", "debian") });
+  assert.ok(agent.argvPrefix.length > 0, "the workspace's own distro binds its workspace: the fence refuses only the mismatch");
+});
+
 check("the filesystem's socketIsolation resolves masks and keeps the default off", async () => {
   resetSocketIsolationCache();
   const { fs } = makeFs({ socketIsolation: "strict" });

@@ -16,6 +16,7 @@ import {
   isConfinedMutation,
   mutationModeRefusal,
   outsideDistroRefusal,
+  policyWorkspaceDistroRefusal,
   shareSubstrateRefusal,
   substrateFailure,
   workspaceWriteDenial,
@@ -70,6 +71,38 @@ check("outsideDistroRefusal passes the pinned distro, a relaxed fence, and non-U
     outsideDistroRefusal({ path: "C:\\Users\\x", world: "C:\\Users\\x", distro: "ubuntu", restrictToDistro: true }),
     null,
     "a Windows drive path is not a distro path",
+  );
+});
+
+check("policyWorkspaceDistroRefusal refuses a policy workspace naming another distro", () => {
+  const refusal = policyWorkspaceDistroRefusal({ workspace: "\\\\wsl.localhost\\debian\\home\\u", distro: "ubuntu" });
+  assert.ok(refusal, "the foreign-distro workspace is refused");
+  assert.equal(refusal.code, "FS_OUTSIDE_DISTRO", "deliberately NOT a sandbox denial: no permission lifts a configuration choice");
+  assert.match(refusal.message, /belongs to another WSL distro/);
+  assert.match(refusal.message, /this mutation runs in "ubuntu"/);
+  assert.match(refusal.message, /Open the session in the workspace's distro/, "the refusal names the way out");
+});
+
+check("policyWorkspaceDistroRefusal passes the home distro and non-UNC workspaces", () => {
+  assert.equal(
+    policyWorkspaceDistroRefusal({ workspace: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj", distro: "ubuntu" }),
+    null,
+    "the home distro's workspace binds",
+  );
+  assert.equal(
+    policyWorkspaceDistroRefusal({ workspace: "/home/andy/proj", distro: "ubuntu" }),
+    null,
+    "a Linux path carries no distro name",
+  );
+  assert.equal(
+    policyWorkspaceDistroRefusal({ workspace: "C:\\Users\\andy\\proj", distro: "ubuntu" }),
+    null,
+    "a Windows drive path is not a distro path",
+  );
+  assert.equal(
+    policyWorkspaceDistroRefusal({ workspace: "\\\\wsl$\\UBUNTU\\proj", distro: "ubuntu" }),
+    null,
+    "distro names compare case-insensitively across both share spellings",
   );
 });
 

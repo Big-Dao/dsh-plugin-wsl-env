@@ -16,6 +16,18 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The file plane mirrors the foreign-distro policy-workspace fence (#122).**
+  The command plane has refused a sandbox policy whose workspace names another
+  distro since #115, but a confined mutation still built the confined agent
+  (or session runtime) for one: `toLinuxPath` strips the UNC's distro name, so
+  the foreign tree's Linux spelling was bound read-write inside this distro's
+  namespace while the same policy's commands were refused outright.
+  `mutationAgent` now refuses such a policy with `FS_OUTSIDE_DISTRO` before
+  any bind; the auto path is unchanged, because there the policy root is the
+  distro evidence and the mutation runs in the workspace's own distro.
+
 ## [0.30.0] - 2026-11-29
 
 Review fixes across the native entry, the session runtime and the write plane,

@@ -30,10 +30,12 @@ operations never use the 9p share.
   `sync_all` only — see the peer-parity divergence note. A filesystem that
   refuses a directory fsync keeps the peer's own promise.
 - **The shell agent's tool floor is GNU.** It needs coreutils, GNU `find`
-  (`-printf`), `realpath` and `od`; a minimal BusyBox image (Alpine without
-  `findutils`) fails its FSB stat/list with `find: unrecognized: -printf`. The
-  packaged native agent, which `auto` prefers, does not need those tools —
-  install `findutils` only when pinning `agentBackend: shell`.
+  (`-printf`), `realpath`, `od`, and GNU `dd` (`iflag`, for the `regular`-hinted
+  read's non-blocking open); a minimal BusyBox image (Alpine without
+  `findutils`) fails its FSB stat/list with `find: unrecognized: -printf`, and
+  a BusyBox `dd` fails the hinted read with `invalid input flag`. The packaged
+  native agent, which `auto` prefers, does not need those tools — install
+  `findutils` only when pinning `agentBackend: shell`.
 
 - **A Linux filename containing a backslash cannot be addressed** — the backslash is
   the UNC separator, so `a\b.ts` round-trips to `a/b.ts`. Rename away from backslash

@@ -34,10 +34,12 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   文件级 `sync_all` —— 见 peer 对齐文档的分歧注记。拒绝目录 fsync 的
   文件系统保持与对端相同的承诺。
 - **shell agent 的工具下限是 GNU 套件。** 它需要 coreutils、GNU `find`
-  （`-printf`）、`realpath` 与 `od`；最小化 BusyBox 镜像（未装 `findutils`
-  的 Alpine）会在 FSB stat/list 上失败并报 `find: unrecognized: -printf`。
-  `auto` 优先使用的打包 native agent 不需要这些工具——只有在钉死
-  `agentBackend: shell` 时才需要安装 `findutils`。
+  （`-printf`）、`realpath`、`od` 与 GNU `dd`（`iflag`，`regular` 提示读的
+  非阻塞打开需要）；最小化 BusyBox 镜像（未装 `findutils` 的 Alpine）会在
+  FSB stat/list 上失败并报 `find: unrecognized: -printf`，BusyBox 的 `dd`
+  则会在提示读上报 `invalid input flag` 失败。`auto` 优先使用的打包
+  native agent 不需要这些工具——只有在钉死 `agentBackend: shell` 时才需要
+  安装 `findutils`。
 
 - **含反斜杠的 Linux 文件名无法被寻址** —— 反斜杠是 UNC 分隔符，
   `a\b.ts` 会往返成 `a/b.ts`。请把文件名改掉，不要用反斜杠；

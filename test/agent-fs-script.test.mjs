@@ -447,6 +447,41 @@ checks.push(["a regular-only read refuses a FIFO before tail can block", async (
   }
 }]);
 
+checks.push(["a hinted read copies the same bytes the streaming read does", async () => {
+  // The hinted first window is the speculative one: its byte contract (an
+  // in-file window, a window crossing EOF, a window past EOF) must survive
+  // the read path's machinery unchanged.
+  const agent = new Harness();
+  try {
+    await agent.hello();
+    const target = join(agent.dir, "hinted.txt");
+    writeFileSync(target, "hello world");
+    const middle = await agent.call("read", [target, "6", "5", "regular"]);
+    assert.equal(middle.exitCode, 0, middle.stderr.toString("utf8"));
+    assert.equal(middle.stdout.toString("utf8"), "world");
+    const crossing = await agent.call("read", [target, "8", "100", "regular"]);
+    assert.equal(crossing.exitCode, 0);
+    assert.equal(crossing.stdout.toString("utf8"), "rld", "a window crossing EOF ends with the file");
+    const past = await agent.call("read", [target, "1000", "5", "regular"]);
+    assert.equal(past.exitCode, 0);
+    assert.equal(past.stdout.length, 0, "a window past EOF is empty");
+  } finally {
+    await agent.close();
+  }
+}]);
+
+checks.push(["the hinted read's open cannot hang: it copies through a non-blocking open", async () => {
+  // The swap that matters lands between the type check and the reader's own
+  // open — a window no black-box test can stage deterministically, so the
+  // mechanism is pinned instead: the hinted branch copies through dd's
+  // non-blocking open (a FIFO answers EAGAIN instead of holding a worker),
+  // and the low-level branch keeps the historical streaming read.
+  const script = readFileSync(SCRIPT, "utf8");
+  const readBody = script.slice(script.indexOf("fs_read() {"), script.indexOf("norm_time() {"));
+  assert.match(readBody, /iflag=nonblock,count_bytes,skip_bytes/, "the hinted read opens non-blocking");
+  assert.match(readBody, /tail -c \+"\$\(\( offset \+ 1 \)\)"/, "the low-level read keeps the streaming tail");
+}]);
+
 checks.push(["list reports children with follow types, and keeps dangling symlinks", async () => {
   const agent = new Harness();
   try {

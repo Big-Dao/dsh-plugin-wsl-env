@@ -689,10 +689,11 @@ read the peers — `lint:build`, `lint:types` and `test:unit` (the composition b
 test is in the unit suite), not the full `pnpm test`: the doc-consistency gate
 compares SUPPORT's floor with a scratch manifest that moves the floor without the
 prose a floor-raising commit carries, so the full chain stopped there before the
-type and unit gates ran (reworked 2026-11-30 after the 2026-11-23 red run). The summary table goes to `$GITHUB_STEP_SUMMARY` and a failed upgrade fails
+type and unit gates ran (reworked 2026-11-30 after the 2026-11-23 red run).
+The summary table goes to `$GITHUB_STEP_SUMMARY` and a failed upgrade fails
 the run with the delta. `SUPPORT.md` points the supported-version row at that
-summary. Opening an issue on a red run was left out because the workflow has no
-issue permission — the failing run plus its delta is the signal.
+summary. The workflow holds `issues: write` and a red run files (or comments
+on, deduped by title) a `peer-canary failed` issue — the failing run plus its delta is the signal.
 
 **Why:** The development peer pins are exact, while accepted peer ranges can
 admit newer releases; a DSH release can break the plugin before a user reports it.
@@ -704,7 +705,8 @@ admit newer releases; a DSH release can break the plugin before a user reports i
       peer-reading gates — `lint:build`, `lint:types`, `test:unit` (the
       composition boot test is in the unit suite).
 - [x] A failure fails the scheduled run with the exact version delta (step
-      summary + failing step; no auto-filed issue).
+      summary + failing step) and files or comments a `peer-canary failed`
+      issue, deduped by title.
 - [x] The supported-version table is updated from the result (`SUPPORT.md`
       points at the canary summary).
 

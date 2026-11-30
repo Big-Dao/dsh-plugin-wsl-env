@@ -302,7 +302,7 @@
     # Generated from the shipped standard preset so the embedded plan-mode
     # section and every nested group survive byte-for-byte: this copy is
     # `packages/bundle/web-app/presets/standard.patch.yml` of the
-    # `dsh-v0.2.2-rc.5` source tree — the line the dev pins name — changed
+    # `dsh-v0.2.3-alpha.3` source tree — the line the dev pins name — changed
     # in exactly four ways:
     #   1. every shipped row mounts inside `wsl-env`, so the preset's tools see
     #      the distro's shell and fs (the realm is declared on the group);
@@ -414,12 +414,6 @@
                 disabled: true
               - id: tool-fs
                 name: '@deepseek-ai/dsh-tool-fs'
-                config:
-                  # Set false to drop the apply_patch tool beside edit. The
-                  # base patchText is the host-side implementation; the distro
-                  # substrate serves read/write/edit itself and must not have
-                  # a patch path that quietly crosses the 9p share instead.
-                  applyPatch: false
               - id: tool-fs-search
                 name: '@deepseek-ai/dsh-tool-fs-search'
                 config:
@@ -532,10 +526,12 @@
                 config:
                   fetch: true
                   searchTimeoutMs: 60000
+              - id: tool-cordis
+                name: '@deepseek-ai/dsh-tool-cordis'
               - id: present
                 name: '@deepseek-ai/dsh-tool-present'
-              - id: tool-office
-                name: '@deepseek-ai/dsh-tool-office'
+              - id: tool-document
+                name: '@deepseek-ai/dsh-tool-document'
               - id: tool-plugin-manager
                 name: '@deepseek-ai/dsh-plugin-manager/tools'
                 disabled: !!js "!ctx.get('profileContext')"

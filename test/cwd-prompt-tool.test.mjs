@@ -123,10 +123,9 @@ check("the patch layer disables the shipped row and mounts this one", async () =
   const { readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const { dirname, join } = await import("node:path");
-  const yaml = await import("js-yaml");
-  const { applyEntryPatches, entryListSchema } = await import("@deepseek-ai/cordis-plugin-include");
+  const { applyEntryPatches, parseEntryYaml } = await import("@deepseek-ai/cordis-plugin-include");
   const here = dirname(fileURLToPath(import.meta.url));
-  const patch = /** @type {any} */ (yaml.load(readFileSync(join(here, "..", "cordis.patch.yml"), "utf8"), { schema: entryListSchema }));
+  const patch = /** @type {any} */ (parseEntryYaml(readFileSync(join(here, "..", "cordis.patch.yml"), "utf8")));
   const upstream = [
     { id: "subprocess", name: "@deepseek-ai/dsh-subprocess-local", config: {} },
     { id: "terminal-controller", name: "@deepseek-ai/dsh-api-terminal-controller", config: {} },
@@ -138,7 +137,7 @@ check("the patch layer disables the shipped row and mounts this one", async () =
   ];
   /** @type {string[]} */
   const warnings = [];
-  const composed = applyEntryPatches(structuredClone(upstream), structuredClone(patch), (message) => warnings.push(message));
+  const composed = applyEntryPatches(structuredClone(upstream), structuredClone(patch), (message) => warnings.push(message)).data;
   const index = new Map(composed.filter((/** @type {{id?: unknown}} */ row) => typeof row.id === "string").map((/** @type {any} */ row) => [row.id, row]));
   assert.equal(index.get("tool-working-directory")?.disabled, true, "the shipped tool row is off");
   assert.equal(index.get("wsl-cwd-prompt-tool")?.name, "dsh-plugin-wsl-env/cwd-prompt-tool", "the replacement row targets the service this package ships");

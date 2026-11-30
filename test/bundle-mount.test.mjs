@@ -23,9 +23,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { Context, symbols } from "@deepseek-ai/cordis";
-import Include, { entryListSchema } from "@deepseek-ai/cordis-plugin-include";
+import Include, { parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
 import Loader from "@deepseek-ai/cordis-plugin-loader";
-import yaml from "js-yaml";
 import { autoPresetSeam } from "../lib/auto-preset-seam.js";
 import { WslDirectoryPicker } from "../lib/picker.js";
 import { WslRoutingFileSystem } from "../lib/fs-routing.js";
@@ -34,7 +33,7 @@ import { WslSubprocessRuntime } from "../lib/subprocess.js";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 /** @type {any[]} */
-const PATCH = /** @type {any} */ (yaml.load(readFileSync(join(ROOT, "cordis.patch.yml"), "utf8"), { schema: entryListSchema }));
+const PATCH = /** @type {any} */ (parseEntryYaml(readFileSync(join(ROOT, "cordis.patch.yml"), "utf8")));
 
 /** Every row this package inserts at the composition root. */
 const EXPECTED_ROWS = [

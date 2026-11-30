@@ -194,9 +194,9 @@ await check("the shell-tool choice is the copy's, not the platform expression", 
 await check("a missing upstream row is reported by id and neighbour", () => {
   const diffs = diffsOf((copy) => {
     const rows = realmRows(copy);
-    rows.splice(rows.findIndex((row) => row.id === "tool-office"), 1);
+    rows.splice(rows.findIndex((row) => row.id === "tool-document"), 1);
   });
-  assert.deepEqual(diffs, ["wsl-env: \"tool-office\" is missing (an upstream row, after \"present\")"]);
+  assert.deepEqual(diffs, ["wsl-env: \"tool-document\" is missing (an upstream row, after \"present\")"]);
 });
 
 await check("a row upstream adds is demanded wherever it lands", () => {
@@ -205,7 +205,7 @@ await check("a row upstream adds is demanded wherever it lands", () => {
   const plugins = pluginsIn(moved, "preset-standard");
   plugins.splice(plugins.findIndex((row) => row.id === "present"), 0, { id: "tool-newcomer", name: "@deepseek-ai/dsh-tool-newcomer" });
   const diffs = parityDiffs({ upstream: moved, actual: freshCopy() });
-  assert.deepEqual(diffs, ["wsl-env: \"tool-newcomer\" is missing (an upstream row, after \"tool-web\")"]);
+  assert.deepEqual(diffs, ["wsl-env: \"tool-newcomer\" is missing (an upstream row, after \"tool-cordis\")"]);
 });
 
 await check("a changed config is reported under its path", () => {
@@ -235,10 +235,10 @@ await check("a rewritten !!js expression is a difference, by its text", () => {
 await check("a moved row is an order difference", () => {
   const diffs = diffsOf((copy) => {
     const rows = realmRows(copy);
-    const [office] = rows.splice(rows.findIndex((row) => row.id === "tool-office"), 1);
-    rows.splice(rows.findIndex((row) => row.id === "present"), 0, /** @type {Row} */ (office));
+    const [document] = rows.splice(rows.findIndex((row) => row.id === "tool-document"), 1);
+    rows.splice(rows.findIndex((row) => row.id === "present"), 0, /** @type {Row} */ (document));
   });
-  assert.deepEqual(diffs, ["wsl-env: row order differs at \"tool-office\": upstream has \"present\" there"]);
+  assert.deepEqual(diffs, ["wsl-env: row order differs at \"tool-document\": upstream has \"present\" there"]);
 });
 
 await check("a row the copy does not document is reported", () => {
@@ -312,12 +312,12 @@ await check("the script passes the committed files and reports a drifted upstrea
   const scratch = mkdtempSync(join(tmpdir(), "dsh-preset-sync-"));
   try {
     const drifted = join(scratch, "standard.patch.yml");
-    // The rc.1 preset: one office tool short of what the copy holds.
-    writeFileSync(drifted, readFileSync(snapshot, "utf8").replace(/ {10}- id: tool-office\n {12}name: '@deepseek-ai\/dsh-tool-office'\n/u, ""));
+    // A preset one document tool short of what the copy holds.
+    writeFileSync(drifted, readFileSync(snapshot, "utf8").replace(/ {10}- id: tool-document\n {12}name: '@deepseek-ai\/dsh-tool-document'\n/u, ""));
     const failed = script(["--upstream", drifted]);
     assert.equal(failed.status, 1);
     assert.match(failed.stdout, /preset-wsl differs from the standard preset of standard\.patch\.yml \(1\):/u);
-    assert.match(failed.stdout, /"tool-office" is neither an upstream row nor one of the plugin's own/u);
+    assert.match(failed.stdout, /"tool-document" is neither an upstream row nor one of the plugin's own/u);
 
     const json = script(["--upstream", drifted, "--json"]);
     assert.equal(json.status, 1);

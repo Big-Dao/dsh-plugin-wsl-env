@@ -337,6 +337,55 @@ jobs:
           $SUITE_COUNT = [int]$suiteCountMatch.Groups[1].Value
           if ($passCount -ne $SUITE_COUNT) { throw "hosted probe results contain $passCount PASS entries; suite declared $SUITE_COUNT" }
 
+      # The three release gates MIGRATION.md used to list as manual-only
+      # (packed install/upgrade/boot E2E, the HMR update path, and the
+      # session-scoped sandbox spike). They reuse the Desktop and the WSL
+      # distro the suite just provisioned; the suite step staged the repo with
+      # node_modules and installed fnm Node. Each gate exits 0 on pass. Run all
+      # three so one failure does not hide the others, then fail if any failed.
+      - name: Run hosted release gates (install E2E, HMR update, session sandbox)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $workspaceLinux = (wsl.exe -d Ubuntu-24.04 --exec wslpath -u "${{ github.workspace }}\plugin").TrimEnd("`r","`n")
+          $mirror = (wsl.exe -d Ubuntu-24.04 --exec wslpath -u "$env:PROBE_MIRROR").TrimEnd("`r","`n")
+          $profile = (wsl.exe -d Ubuntu-24.04 --exec wslpath -u "$env:PROBE_PROFILE").TrimEnd("`r","`n")
+          $appDir = Split-Path $env:DESKTOP_EXE -Parent
+          $appDirLinux = (wsl.exe -d Ubuntu-24.04 --exec wslpath -u "$appDir").TrimEnd("`r","`n")
+          $cliPath = Join-Path $appDir "resources\app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js"
+          $env:DSH_WSL_ENV_DISTRO = "Ubuntu-24.04"
+          $env:DSH_WSL_ENV_PROFILE = $profile
+          $env:DSH_WSL_ENV_RUNTIME_COPY = $mirror
+          $env:DSH_WSL_ENV_APP = $appDirLinux
+          $env:DSH_WSL_ENV_CLI = $cliPath
+          $env:DSH_WSL_ENV_WORKSPACE_LINUX = "/root/dsh-hosted-plugin"
+          $env:ELECTRON_RUN_AS_NODE = "1"
+          $env:WSLENV = "ELECTRON_RUN_AS_NODE:DSH_WSL_ENV_PROFILE:DSH_WSL_ENV_APP:DSH_WSL_ENV_CLI:DSH_WSL_ENV_RUNTIME_COPY:DSH_WSL_ENV_DISTRO:DSH_WSL_ENV_WORKSPACE_LINUX"
+
+          $runnerLines = @(
+            '#!/usr/bin/env bash',
+            'set -uo pipefail',
+            'cd /root/dsh-hosted-plugin || exit 1',
+            'export FNM_DIR="$HOME/.local/share/fnm"',
+            'eval "$("$FNM_DIR/fnm" env --shell bash)"',
+            'fnm use ${{ env.NODE_VERSION }} >/dev/null 2>&1 || true',
+            'failed=0',
+            'for gate in test/e2e/install.sh test/probe/hmr-gate.sh test/probe/session-sandbox.sh; do',
+            '  echo "=== GATE $gate ==="',
+            '  if bash "$gate"; then echo "=== GATE $gate PASS ==="; else echo "=== GATE $gate FAIL ==="; failed=1; fi',
+            'done',
+            'exit "$failed"'
+          )
+          $runner = $runnerLines -join "`n"
+          $runnerPath = Join-Path $env:GITHUB_WORKSPACE "hosted-release-gates.sh"
+          Set-Content -LiteralPath $runnerPath -Value $runner -Encoding utf8
+          $runnerLinux = (wsl.exe -d Ubuntu-24.04 --exec wslpath -u "$runnerPath").TrimEnd("`r","`n")
+          & wsl.exe -d Ubuntu-24.04 -u root --exec bash -lc "bash '$runnerLinux' > /root/hosted-release-gates.log 2>&1"
+          $gateStatus = $LASTEXITCODE
+          & wsl.exe -d Ubuntu-24.04 -u root --exec bash -lc "cat /root/hosted-release-gates.log"
+          & wsl.exe -d Ubuntu-24.04 -u root --exec bash -lc "cp -f /root/hosted-release-gates.log '$workspaceLinux/cloud-release-gates.log'; cp -f /root/dsh-hosted-plugin/test/probe/hmr-gate-report.txt '$workspaceLinux/test/probe/' 2>/dev/null || true"
+          if ($gateStatus -ne 0) { throw "hosted release gates failed: exit=$gateStatus" }
+
       - name: Upload desktop gate evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -353,3 +402,4 @@ jobs:
             plugin/test/probe/*-report.txt
             plugin/cloud-probe-full.log
             plugin/cloud-probe-results.txt
+            plugin/cloud-release-gates.log

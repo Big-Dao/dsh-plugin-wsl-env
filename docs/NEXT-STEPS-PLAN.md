@@ -84,7 +84,7 @@ probe (repo discipline).
 | ID | Content | Acceptance gate | Depends | Size |
 |---|---|---|---|---|
 | **P1.1** | **R1 environment-wsl spike (done 2026-12-01, go)**: the test harness boots the official registry, and the staged `daemon.js` runs `env.exec`/`env.fs` over stdio; wrapped in bwrap, a write outside the workspace is refused with EROFS | **go**: the function returns; the EROFS confinement probe passes; distro Node v24.22.3 meets the daemon floor | P0.3 | M |
-| **P1.2** | **Upstream proposal + PR-ready skeleton**: a discussion "environment-wsl: confined WSL execution environments" (with the environment-local-isomorphic implementation + the bwrap/scope increment + probe evidence); `environment-wsl` + `environment-wsl-config` + core package skeletons, composition tests using a fake wsl.exe + the real daemon stdio | proposal filed (attribution confirmed); skeletons pass composition tests; references promotion-pack assets | P1.1 green | M |
+| **P1.2** | **Upstream proposal (filed [#14626](https://github.com/deepseek-ai/deepseek-harness/discussions/14626)) + PR-ready skeleton (deferred)**: a discussion "environment-wsl: confined WSL execution environments" (with the environment-local-isomorphic implementation + the bwrap/scope increment + probe evidence); `environment-wsl` + `environment-wsl-config` + core package skeletons, composition tests using a fake wsl.exe + the real daemon stdio; **the PR skeleton waits for the discussion response per the maintainer** | proposal filed; skeletons start after the response; references promotion-pack assets | P1.1 green | M |
 
 > The P1.1 spike verifies the protocol and confinement with an **in-distro direct
 > spawn + `/tmp` staging**; the production transport's `wsl.exe` launch,

@@ -135,6 +135,7 @@
 - 上游材料：[晋升地图](upstream/promotion-map.md)、
   [晋升包](upstream/promotion-pack.md)、[UNC 问题草稿](upstream/issue-unc-validation.md)、
   [远程工作区提案](upstream/proposal-remote-workspaces.md)、
+  [environment-wsl 提案草稿](upstream/proposal-environment-wsl.md)、
   [会话通知提案](upstream/proposal-session-notice.md)、
   [同名服务热替换提案](upstream/proposal-service-swap.md)、
   [WSL 工作区 RFC](upstream/rfc-wsl-workspaces.md)、

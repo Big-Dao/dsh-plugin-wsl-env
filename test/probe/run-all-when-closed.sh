@@ -111,9 +111,14 @@ if [ "${WSL_PROBE_SKIP_WAIT:-}" != "1" ] && [ "$WAIT_ONLY" != "1" ]; then
   if [ -n "$ORDINARY" ]; then
     echo "closing ordinary Harness process(es): $ORDINARY" >&2
     for pid in $ORDINARY; do
+      # A /T tree kill of a parent also kills its children, so a later PID in
+      # this list may already be gone and taskkill reports "not found". That is
+      # not a failure to close the app: the tasklist wait below is the authority
+      # on whether any ordinary Harness survives, and a process it cannot clear
+      # aborts the run there. Treating an already-gone PID as fatal abandoned
+      # the suite before any probe ran.
       if ! taskkill.exe /PID "$pid" /T /F >/dev/null 2>&1; then
-        echo "failed to terminate Harness PID $pid" >&2
-        finish
+        echo "taskkill could not terminate PID $pid (likely already gone via a tree kill); the wait below verifies" >&2
       fi
     done
   fi

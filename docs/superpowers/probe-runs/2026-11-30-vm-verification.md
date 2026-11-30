@@ -55,17 +55,18 @@ doctor 诊断半环 + agent 功能 smoke 在 VM 内 READY，构成 1.0 closed-lo
 `summarize-probes.mjs` 给出（0 全过 / 1 失败 / 2 不完整）。结果待 worker 完成后
 由 maintainer 复核并记录；本会话在 worker 关闭 Harness 时结束。
 
-## closed-app 结果（r4，a2a9e84）：18/19 PASS
+## closed-app 结果（r4，a2a9e84）：19/19 FULL PASS
 
 worker 经 WMI（`Win32_Process.Create`，挂在 WmiPrvSE 下而非 Harness 树）启动，
 launcher 补 fnm node 到 PATH（WMI 非登录进程缺 node）。taskkill 竞态修复后
-（见下），worker 越过关闭阶段，套件实跑：**18/19 PASS**——run.sh、terminal、
-mode、missing-wsl、sandbox、cache-write、sandbox-shell、interop-shell、
+（见下），worker 越过关闭阶段，套件实跑并**全部通过：19/19 FULL PASS**
+（`probe suite: 19 probes — pass 19, fail 0, skipped 0, not run 0`）——run.sh、
+terminal、mode、missing-wsl、sandbox、cache-write、sandbox-shell、interop-shell、
 sandbox-off、picker、two-distro、fs-routing、agent、agent-restart、watch、
-substrate、exec、native-session 全过（含 native-session 10 项、agent-restart
-的 kill/rebuild 腿）。最后一项 auto-preset.sh 启动即中断：它要求应用全程关闭，
-而套件运行期间普通 Harness 被重开造成干扰，worker 在该探针处退出，未写最终
-summarize。**不声称 FULL PASS**；auto-preset.sh 待一次应用全程关闭的干净运行。
+substrate、exec、native-session、auto-preset 全过。native-session 10 项、
+agent-restart 的 kill/rebuild 腿均过；auto-preset 经真实会话控制器采纳 `wsl`
+preset（`AUTOPRESET OK preset=wsl`），即 GUI-session 闭环腿的 VM 证据。
+原始结果归档于 `.scratch/full-probe-2026-11-30-r4.results`。
 
 ### 修复的探针 runner bug（本轮）
 

@@ -3,6 +3,12 @@
 Status: working plan, last refreshed 2026-11-17 against `0.26.3` (the HMR
 takeover, in-app provider check, and locale-coverage line; the §2 area tables
 remain the 0.15.0 baseline and are explicitly historical).
+**Update 2026-11-30: 1.0.0 is cancelled by the maintainer** — feature
+development continues on other plans, and the focus shifts to maximizing
+automation of the development process. The 1.0 gate (#22) is closed as
+not-planned; this plan is kept as history and an acceptance reference. The
+VM-verification baseline (closed-app suite 19/19 FULL PASS, doctor full READY,
+2026-11-30) stands as the development process's automated verification.
 The 0.12.0 baseline that motivated the plan is kept below as history.
 Audience: maintainers and contributors. This is a plan, not a release promise.
 The short version: **from "the only WSL plugin" to "the default WSL plugin"** —

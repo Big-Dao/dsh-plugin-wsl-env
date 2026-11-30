@@ -137,6 +137,16 @@ harness 安装留下的树——并比较那棵树的版本。现在查找在第
 消失，若一直存在，重启应用即完成接管。看不到任何一个服务的上下文（preset
 realm、独立 CLI 运行）不会加这一行。
 
+### environment 注册表（仅 in-app）
+
+官方 `ctx.environments` 的随包传输不是沙箱：函数里的 fs/exec 用执行进程
+自身的权限（见 upstream `docs/subsystems/environment.md`）。若某个组合在
+WSL 会话活跃时挂载了该注册表、而本插件还没有注册受限的 WSL 传输，工具
+I/O 就可能绕过 bwrap 围栏。独立 CLI 看不到服务，因此 in-app 入口会追加
+`environment.unconfined`：`warn` 表示注册表已挂载且未受限，detail 说明
+绕过风险，remedy 给出移除该 bundle 或等待受限 environment-wsl 传输的建议。
+注册表未挂载、或上下文看不到服务时，这一行不出现。
+
 ## 地图
 
 类别图例：

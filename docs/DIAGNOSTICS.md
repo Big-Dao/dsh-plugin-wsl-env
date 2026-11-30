@@ -183,6 +183,19 @@ it clears by itself when the old provider drains; if it persists, restarting
 the app applies the takeover. A context that cannot see any of the three (a
 preset realm, the standalone run) adds no row.
 
+### Environment registry (in-app only)
+
+The shipped `ctx.environments` transports are not sandboxes: a function's fs
+and exec use the execution process's own permissions (upstream
+`docs/subsystems/environment.md`). A composition that mounts the registry
+while a WSL session is active — and this plugin registers no confined WSL
+transport yet — lets tool I/O bypass the bwrap fence. The standalone CLI cannot
+see services, so the in-app surfaces append `environment.unconfined`: `warn`
+means the registry is mounted and unconfined, the detail states the bypass
+risk, and the remedy names removing that bundle or waiting for the confined
+environment-wsl transport. No row appears when the registry is absent or the
+context cannot observe services.
+
 ## The map
 
 Class legend:

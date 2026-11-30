@@ -6,7 +6,7 @@
  *   node test/peer-canary.test.mjs
  */
 import assert from "node:assert/strict";
-import { peerDelta, rewriteManifest, scratchSteps } from "../scripts/peer-canary.mjs";
+import { peerDelta, rewriteManifest, scratchSteps, tracksTag } from "../scripts/peer-canary.mjs";
 
 let passed = 0;
 /**
@@ -67,12 +67,20 @@ check("rewriteManifest moves peer and dev pins and keeps each declared range sha
   assert.equal(manifest.peerDependencies?.a, "1.0.0", "the input manifest is not mutated");
 });
 
-check("the scratch install turns pnpm's release-age window off, and the chain runs once", () => {
+check("the scratch tree runs the gates that read the peers, and no doc gate", () => {
   const steps = scratchSteps("pnpm.cmd");
   assert.deepEqual(steps[0], ["pnpm.cmd", ["install", "--no-frozen-lockfile", "--config.minimum-release-age=0"]], "a next line published inside the 24 h window must install");
-  assert.deepEqual(steps[1], ["pnpm.cmd", ["test"]]);
-  assert.equal(steps.length, 2, "no step re-runs a test the chain already includes");
+  assert.deepEqual(steps.slice(1).map(([, args]) => args[1]), ["lint:build", "lint:types", "test:unit"], "src type-check, test type-check, then the unit suite");
+  assert.equal(steps.length, 4, "no step re-runs a test the chain already includes");
+  assert.equal(steps.some(([, args]) => args.includes("test") || args.includes("lint:docs")), false, "the whole chain stops at the doc gate a moved floor trips before reaching the unit suite");
   assert.deepEqual(scratchSteps()[0]?.[0], process.platform === "win32" ? "pnpm.cmd" : "pnpm", "the default executable is pnpm's name on this platform");
 });
 
-console.log(`${passed}/6 peer-canary checks pass`);
+check("only the dsh packages follow the tag; cordis and schemastery keep their pins", () => {
+  assert.equal(tracksTag("@deepseek-ai/dsh-fs-local"), true);
+  assert.equal(tracksTag("@deepseek-ai/dsh-tools"), true);
+  assert.equal(tracksTag("@deepseek-ai/cordis"), false);
+  assert.equal(tracksTag("@deepseek-ai/schemastery"), false);
+});
+
+console.log(`${passed}/7 peer-canary checks pass`);

@@ -2,12 +2,14 @@
 # newer harness line installs without a plugin release — but a floor is only as
 # good as its last verification.
 #
-# Weekly (and on demand) it resolves the `next` dist-tag of every pinned peer,
-# then installs that line into a scratch copy of the checkout and runs
-# `pnpm test` plus the composition boot test. A line that moves past a floor
-# appends the exact version delta to the run summary — the signal to re-run the
-# `docs/PEER-PARITY.md` comparison and raise the floor; a failing upgrade fails
-# this run.
+# Weekly (and on demand) it resolves the `next` dist-tag of every pinned
+# `@deepseek-ai/dsh-*` peer (cordis and schemastery keep their pins: the dsh
+# line declares its own range for them), then installs that line into a
+# scratch copy of the checkout and runs the gates that read the peers — the
+# `src/` build check, the `test/**` type check and the unit suite. A line that
+# moves past a floor appends the exact version delta to the run summary — the
+# signal to refresh the preset snapshot, re-run the `docs/PEER-PARITY.md`
+# comparison and raise the floor; a failing upgrade fails this run.
 name: peer-canary
 
 on:

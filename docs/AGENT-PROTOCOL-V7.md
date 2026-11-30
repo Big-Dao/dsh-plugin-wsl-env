@@ -166,7 +166,7 @@ the parity way:
    trip).
 
 Two round trips, zero new wire semantics, zero second implementation. The
-`dsh-fs-patch` peer floor is `0.2.2-rc.2`, the same line the plugin already
+`dsh-fs-patch` peer floor is `0.2.2-rc.5`, the same line the plugin already
 targets.
 
 ## What breaks

@@ -7,11 +7,11 @@ same refusal dialect on both substrates. The **read path** holds end to end;
 the **edit path** carries two declared divergences, listed at the end. This
 file records the verification against the real peers.
 
-- Peers: `@deepseek-ai/dsh-fs-local@0.2.2-rc.2` (the exact version the
-  devDependencies pin, and the floor the peer range `>=0.2.2-rc.2` was
-  verified against), plus `@deepseek-ai/dsh-fs@0.2.2-rc.2` for the
+- Peers: `@deepseek-ai/dsh-fs-local@0.2.2-rc.5` (the exact version the
+  devDependencies pin, and the floor the peer range `>=0.2.2-rc.5` was
+  verified against), plus `@deepseek-ai/dsh-fs@0.2.2-rc.5` for the
   `FsVersion` brand the local package imports. Divergence 2 is measured
-  against a third peer, `@deepseek-ai/dsh-bash-local@0.2.2-rc.2` — the shell
+  against a third peer, `@deepseek-ai/dsh-bash-local@0.2.2-rc.5` — the shell
   executor carries the collect-budget/spill machinery; `spill` and
   `maxSpillBytes` do not appear in `dsh-fs-local` at all.
 - The `0.2.2-rc.2` move shrinks `dsh-fs-local`'s shipped `lib/index.js` from
@@ -23,10 +23,13 @@ file records the verification against the real peers.
   `FS_PATCH_MISMATCH`/`FS_SAME_TARGET` remains. The plugin serves those
   operations for real over protocol v7 — see the new-peer-operations section
   at the end. The references below were re-walked on 2026-11-12.
-  `dsh-bash-local@0.2.2-rc.2`'s `lib/index.js` is byte-identical to
-  `0.2.1-rc.3`'s and to `0.2.2-rc.1`'s, so its references stand.
-  `dsh-fs@0.2.2-rc.2` still has no `./invariant` export subpath; this
-  plugin imports neither it nor `dsh-invariants`.
+  `dsh-bash-local@0.2.2-rc.5`'s `lib/index.js` is byte-identical to
+  `0.2.1-rc.3`'s, `0.2.2-rc.1`'s and `0.2.2-rc.2`'s, so its references stand.
+  `dsh-fs@0.2.2-rc.5` still has no `./invariant` export subpath; this
+  plugin imports neither it nor `dsh-invariants`. The `0.2.2-rc.5` move
+  (2026-11-30) leaves all three peers' shipped `lib/index.js` byte-identical
+  to `0.2.2-rc.2`'s, re-packed and diffed (1035/147/332 lines), so the table
+  below stands unchanged, line numbers and strings alike.
 - What "not imported" means: the peer's **fsio module** is not reachable from
   the package's exports, so `lib/fsio-text.js` reimplements it and imports
   nothing from it (the export is proposed in `docs/UPSTREAM-FSIO-EXPORT.md`).
@@ -41,27 +44,29 @@ file records the verification against the real peers.
 
 ```sh
 mkdir -p /tmp/peer-audit && cd /tmp/peer-audit
-npm pack @deepseek-ai/dsh-fs-local@0.2.2-rc.2 @deepseek-ai/dsh-fs@0.2.2-rc.2 --pack-destination .
-openssl dgst -sha512 -binary deepseek-ai-dsh-fs-local-0.2.2-rc.2.tgz | base64 -w0
-tar xzf deepseek-ai-dsh-fs-local-0.2.2-rc.2.tgz   # -> package/lib/index.js
+npm pack @deepseek-ai/dsh-fs-local@0.2.2-rc.5 @deepseek-ai/dsh-fs@0.2.2-rc.5 @deepseek-ai/dsh-bash-local@0.2.2-rc.5 --pack-destination .
+openssl dgst -sha512 -binary deepseek-ai-dsh-fs-local-0.2.2-rc.5.tgz | base64 -w0
+tar xzf deepseek-ai-dsh-fs-local-0.2.2-rc.5.tgz   # -> package/lib/index.js
 wc -l package/lib/index.js                        # expect 1035
 ```
 
 The tarballs this audit compared, by content — the same values
-`npm view <pkg>@0.2.2-rc.2 dist.integrity` reports (re-recorded 2026-11-12;
-the `0.2.2-rc.1` values they supersede are in git history):
+`npm view <pkg>@0.2.2-rc.5 dist.integrity` reports (re-recorded 2026-11-30;
+the `0.2.2-rc.2` values they supersede are in git history):
 
 ```
-@deepseek-ai/dsh-fs-local@0.2.2-rc.2  sha512-QjzwjFskmTXVg9fUFvs8k/1lHti4JOGnu/ABF6UWUwZjqYFwDQIkbJbi5nTuz0mE50DQup7yyv0D9STgC1eEKA==
-@deepseek-ai/dsh-fs@0.2.2-rc.2        sha512-y3ocU0T1mZgFIAfgqAo+4l61zqvNpdsmRM0Pp2Ek8xDu6XvtIcsur3ST/iUsudtz1m/ope8t27jeEgtTefn/TQ==
+@deepseek-ai/dsh-fs-local@0.2.2-rc.5  sha512-O8W28R3fOLAVLnExgT04R/RF7q9edN+KfFEm1tdm0g9KmTpnHVbHtDJ2lb/NSSJcTfTGsm3fhgSGCI+AqQ6isQ==
+@deepseek-ai/dsh-fs@0.2.2-rc.5        sha512-c2cNcamLwoXEYKR6/63S3LixoCTrVoSoHIpDgNCPNGQ+kcHD0+IiOPBuWBHsqqddUymr9NiXa62JJqgrgRXV/w==
+@deepseek-ai/dsh-bash-local@0.2.2-rc.5  sha512-BYLzpysyTnzt79LVkaHr9KCQjiz/Mou0gnbMRFwDdGsXgWou7og+Ui2pwdEqGAx8zFSRNV0DV7fDfqsnHar+Uw==
 ```
 
 Each row of the table below names the peer's `lib/index.js` line and the
 literal both sides must produce. Verified 2026-10-03; the read/edit split
 re-verified 2026-10-06; the whole table re-checked against `0.2.1-rc.2`,
 2026-10-17, against `0.2.1-rc.3`, 2026-10-26, against `0.2.2-rc.1`,
-2026-11-05, and against `0.2.2-rc.2`, 2026-11-12 (line numbers shifted; strings
-identical).
+2026-11-05, against `0.2.2-rc.2`, 2026-11-12 (line numbers shifted; strings
+identical), and against `0.2.2-rc.5`, 2026-11-30 (byte-identical to rc.2; the
+table stands unchanged).
 
 ## Verdict
 
@@ -104,7 +109,7 @@ declared extensions, listed at the end.
 2. **Per-stream truncation flags.** The EXEC frame carries an output budget;
    the RES line reports which streams the agent cut, surfaced as honest
    `truncated` flags. The collect-budget/spill machinery of the shell peer,
-   `@deepseek-ai/dsh-bash-local@0.2.2-rc.2` (`lib/index.js:30`, `:110`), is the
+   `@deepseek-ai/dsh-bash-local@0.2.2-rc.5` (`lib/index.js:30`, `:110`), is the
    spill-file path we deliberately do not run.
 3. **The transport around the ops** (ACK, KILL, the confined resident) is
    protocol this package owns; the peer has no agent.

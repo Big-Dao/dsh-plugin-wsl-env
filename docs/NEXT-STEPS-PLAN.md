@@ -77,7 +77,7 @@ probe (repo discipline).
 |---|---|---|---|---|
 | **P0.1** | **Peer-line verification and adaptation assessment**: run peer-canary against 0.2.3-alpha.3; check workspace-root (`working_directory` removal, `registerWritableRoot`), composable tool registries, `writeBytes`, the `apply_patch` switch for impact on this plugin (cwd-prompt-tool, writableRoots, fs surface); produce a PEER-PARITY delta and a peer-bump decision (do not rush to raise the floor on an alpha line; verify first) | canary green or delta documented; the plugin boots on the 0.2.3 composition (probe); an adaptation item list | none | M |
 | **P0.2** | **Defensive environment-mount watch**: doctor detects dsh-environment mounted without a confined transport → warn (non-blocking), protecting the WSL sandbox posture | doctor check + fake-composition unit test; DIAGNOSTICS bilingual update | none | S |
-| **P0.3** | **R0 internal layering**: reorganize `src/` into core/confinement/provider/environment/integration + an import-boundary gate (core imports no peer/backend); Layer A behavior unchanged | `pnpm test` green; no Layer A probe regression; the boundary gate active; ARCHITECTURE updated | P0.1 | M |
+| **P0.3** | **R0 layering gate (gate-first, done 2026-12-01)**: `test/style.mjs` asserts runtime peer imports stay in the provider/integration layers (core/confinement stay peer-free; `import type` is allowed); the physical directory split waits for the R3 monorepo | the gate is active; `pnpm test` green; ARCHITECTURE records the layers | P0.1 | S |
 
 ### P1 — Beachhead spike and proposal
 
@@ -139,7 +139,7 @@ probe (repo discipline).
    [PEER-ALPHA-0.2.3](PEER-ALPHA-0.2.3.md): a full framework move +
    cordis-plugin-include 1.2 API adaptation; src builds clean.)
 3. **P0.2**: the doctor environment-mount watch (S, parallelizable).
-4. **P0.3**: R0 internal layering + the boundary gate.
+4. **P0.3 (done)**: the R0 layering gate (the style gate's assertion); the physical split waits for R3.
 5. **P1.1**: the environment-wsl spike (go/no-go) — the plan's key
    verification.
 6. Decide P1.2 (proposal) and P2 investment intensity from the P1.1 result.

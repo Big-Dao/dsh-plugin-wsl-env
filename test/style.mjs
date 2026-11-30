@@ -243,6 +243,55 @@ const docsUnshipped = tracked
   .map((file) => `${file} is tracked but not in the files manifest`);
 check("every tracked docs/*.md ships (or is a named exception)", docsUnshipped, docsUnshipped.join("; "));
 
+// The layering gate (R0): only the provider and integration rows may import a
+// harness peer at runtime. Everything else in src/ is the peer-free core
+// (paths, bwrap, the agent protocol, the fsio mechanics, the doctor
+// collectors, ...), which must keep working without the harness — a value
+// import of `@deepseek-ai/*` there couples the core to a release line.
+// Type-only imports stay allowed: they carry no runtime dependency, so the
+// build still checks the declaration shapes without the core needing the peer
+// installed. A new file with a runtime peer import must be added to this list
+// with the layer it belongs to; the list is held to its word the other way
+// too, so a stripped import is reported rather than left behind.
+const runtimePeerAllowed = new Set([
+  "src/auto-preset.ts", // integration: creation-time preset adoption
+  "src/cwd-prompt.ts", // integration: runtime-context and prompt adapters
+  "src/cwd-prompt-tool.ts", // integration: the read/cd tool surface
+  "src/fs-routing.ts", // provider: the root-plane routed filesystem
+  "src/fs-substrate.ts", // provider: the agent filesystem substrate
+  "src/open-in-app.ts", // integration: the session-header open route
+  "src/picker.ts", // provider: the directory picker
+  "src/plugin-update.ts", // integration: the panel's upgrade route
+  "src/preflight.ts", // integration: session-start advisories
+  "src/provider-common.ts", // provider: the shared provider glue
+  "src/sandbox.ts", // provider: the distro-side confinement binding
+  "src/service-takeover.ts", // integration: the same-name service mount
+  "src/shell-env.ts", // integration: the DSH_WSL_* facts
+  "src/status.ts", // integration: the sidebar status route
+  "src/subprocess.ts", // provider: the GUI terminal and spawn rewrites
+  "src/update-check.ts", // integration: the delegated update notice
+  "src/wsl-doctor-tool.ts", // integration: the wsl_doctor tool
+  "src/wsl-filesystem.ts", // provider: the ctx.fs provider
+  "src/wsl-shell.ts", // provider: the ctx.shell executor
+]);
+const srcFiles = readdirSync(join(ROOT, "src"))
+  .filter((name) => name.endsWith(".ts"))
+  .map((name) => `src/${name}`);
+const runtimePeer = srcFiles.filter((file) =>
+  readFileSync(join(ROOT, file), "utf8")
+    .split("\n")
+    .some((line) => /^\s*import\s+(?!type\b)[^;]*from\s+"@deepseek-ai\//.test(line))
+);
+const layering = [
+  ...runtimePeer
+    .filter((file) => !runtimePeerAllowed.has(file))
+    .map((file) => `${file} imports a peer at runtime but is not in the provider/integration layer list`),
+  ...[...runtimePeerAllowed]
+    .filter((file) => !runtimePeer.includes(file))
+    .map((file) => `${file} is listed as a provider/integration module but has no runtime peer import`),
+];
+check("runtime peer imports stay in the provider and integration layers", layering, layering.join("; "));
+
 const failed = results.filter((result) => result.offenders.length > 0).length;
 console.log(`\n${results.length - failed}/${results.length} style and packaging checks pass`);
 if (failed > 0) process.exitCode = 1;

@@ -474,6 +474,17 @@ placeholders that the scripts substitute into generated copies.
 `lib/` by hand — `lint:build` fails when the committed bytes drift from a real
 build, and it also fails on an orphan in either direction.
 
+The modules' logical layers (R0): **core** (mechanics with no runtime peer
+dependency: paths, bwrap, the agent protocol, the fsio mechanics, the doctor
+collectors), **confinement** (sandbox / scope / isolation), **provider** (the
+`ctx.shell`/`ctx.fs`/`ctx.subprocess` takeovers), **environment** (the official
+`ctx.environments` integration) and **integration** (panel, doctor, prompt
+adapters). The style gate's layering check lets only provider/integration
+modules import `@deepseek-ai/*` at runtime; core/confinement runtime imports
+stay peer-free (`import type` is allowed — it creates no runtime dependency).
+The physical directory split waits for the R3 monorepo; the gate locks the
+dependency direction first.
+
 ```text
 src/<name>.ts         the sources — edit THESE; each builds to lib/<name>.{js,d.ts}
 agent/wsl-agent.sh    the resident in-distro agent (POSIX sh, coreutils only)

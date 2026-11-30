@@ -417,6 +417,15 @@ Node 24 上运行 `pnpm run test:coverage`——阈值标志需要 Node 22.8。N
 `lib/<name>.js` 及其 `lib/<name>.d.ts`。绝不要手改 `lib/`——已提交字节与真实
 构建漂移时 `lint:build` 失败，任一方向的孤立文件同样使它失败。
 
+模块的逻辑图层（R0）：**core**（无运行时 peer 依赖的机制：路径、bwrap、
+agent 协议、fsio 机制、doctor collector）、**confinement**（沙箱 / scope /
+隔离）、**provider**（`ctx.shell`/`ctx.fs`/`ctx.subprocess` 等接管）、
+**environment**（官方 `ctx.environments` 集成）、**integration**（面板、
+doctor、提示适配）。`test/style.mjs` 的图层门禁只允许 provider/integration
+模块在运行时导入 `@deepseek-ai/*`；core/confinement 的运行时导入必须保持
+peer-free（`import type` 允许，它不产生运行时依赖）。物理目录拆分留给 R3
+monorepo，门禁先锁住依赖方向。
+
 ```text
 src/<name>.ts         the sources — edit THESE; each builds to lib/<name>.{js,d.ts}
 agent/wsl-agent.sh    the resident in-distro agent (POSIX sh, coreutils only)

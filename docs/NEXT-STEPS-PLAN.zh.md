@@ -63,7 +63,7 @@
 |---|---|---|---|---|
 | **P0.1** | **peer 线核对与适配评估**：对 0.2.3-alpha.3 跑 peer-canary；核对 workspace-root（`working_directory` 移除、`registerWritableRoot`）、可组合工具注册表、`writeBytes`、`apply_patch` 切换对本插件（cwd-prompt-tool、writableRoots、fs 面）的影响；产出 PEER-PARITY delta 与 peer bump 决策（alpha 线不急于抬 floor，先验证） | canary 绿或 delta 成文；插件在 0.2.3 组合启动探针通过；适配项清单 | 无 | M |
 | **P0.2** | **防御性 environment-mount 观察项**：doctor 检测组合挂载 dsh-environment 且无 confined transport → 告警（不阻断），保护 WSL 沙箱姿态 | doctor 检查项 + 假组合单测；DIAGNOSTICS 双语更新 | 无 | S |
-| **P0.3** | **R0 内部分层**：`src/` 重组 core/confinement/provider/environment/integration + import 边界门禁（core 不导入 peer/backend）；Layer A 行为不变 | `pnpm test` 全绿；Layer A 探针无回归；边界门禁生效；ARCHITECTURE 更新 | P0.1 | M |
+| **P0.3** | **R0 图层门禁（门禁优先，2026-12-01 完成）**：`test/style.mjs` 断言运行时 peer 导入只在 provider/integration 图层（core/confinement 保持 peer-free，`import type` 允许）；物理目录拆分延到 R3 monorepo | 门禁生效；`pnpm test` 绿；ARCHITECTURE 记录图层 | P0.1 | S |
 
 ### P1 — 滩头 spike 与提案
 
@@ -116,7 +116,7 @@
    （scratch 核对已完成，发现见 [PEER-ALPHA-0.2.3](PEER-ALPHA-0.2.3.zh.md)：
    完整框架迁移 + cordis-plugin-include 1.2 API 适配；src 构建干净。）
 3. **P0.2**：doctor environment-mount 观察项（S，可并行）。
-4. **P0.3**：R0 内部分层 + 边界门禁。
+4. **P0.3（完成）**：R0 图层门禁（风格门禁断言）；物理拆分延到 R3。
 5. **P1.1**：environment-wsl spike（go/no-go）——本计划的关键验证。
 6. 据 P1.1 结果决定 P1.2 提案与 P2 投资强度。
 

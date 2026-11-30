@@ -100,6 +100,15 @@ its `distro:` key.
 
 ## Scope decisions
 
+- **Plugin-wide verification boundary: a run in a VM counts as a run
+  (decided 2026-11-30).** A run inside a virtual machine — WSL2's own VM, a
+  Windows VM, or qemu — is accepted as evidence that a leg ran; physical
+  hardware is not required. The aarch64 qemu boundary below is one case of
+  this. Accordingly the remaining 1.0 run legs (the Tier 1 GUI-session closed
+  loop, clean-machine first-run timing) may be satisfied by a VM run, but each
+  still needs an actual VM-run evidence before it is marked done; an unrun leg
+  is not claimed as run.
+
 - **aarch64 is verified in VM only; physical hardware is out of scope
   (decided 2026-10-27).** The qemu-user CI leg executes the full 18-check
   suite against the shipped binary on every push, which covers the agent's

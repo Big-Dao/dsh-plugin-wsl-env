@@ -63,9 +63,14 @@ DSH_NATIVE_TEST_RUNNER=qemu-aarch64 node agent/native/spike/test.mjs agent/nativ
 The CI `native-package` job remains the release path's producer. It verifies
 the committed binaries against `agent/native/SHASUMS256.txt` and records what
 the pinned recipe produces; both targets link through cargo-zigbuild's pinned
-Zig, so the host's cc and binutils are not part of the shipped bytes. Across
-different runners the Zig link can still differ, so a build/committed mismatch
-is reported rather than failing the job (see #118). A locally linked binary
+Zig, so the host's cc and binutils are not part of the shipped bytes. The
+recipe also remaps the rustup sysroot and the workspace to fixed prefixes
+(`--remap-path-prefix=$(rustc --print sysroot)=/rustc` and
+`--remap-path-prefix=$PWD=/build`), so the std panic locations no longer bake
+the build machine's absolute toolchain path — the cross-machine difference
+#118 tracked. With that remap the pinned recipe reproduces the committed
+bytes across runners; a mismatch is still reported as a warning rather than
+failing the job. A locally linked binary
 built with a different linker is functionally verified by the same suites, not
 necessarily byte-identical to what the pinned recipe produces.
 

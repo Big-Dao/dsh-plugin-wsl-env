@@ -143,7 +143,7 @@ jobs:
   # spike from source, runs its manual suite against that build, then runs the
   # same suite against the binary committed in the package — the artifact the
   # host copies into a distro. The runner image carries Rust through rustup,
-  # and agent/native/spike/rust-toolchain.toml pins the version it builds with.
+  # and the repository-root rust-toolchain.toml pins the version it builds with.
   native:
     name: native spike (x86_64)
     runs-on: ubuntu-latest
@@ -198,6 +198,14 @@ jobs:
       # link with the runner's own musl-gcc, and its bytes changed whenever the
       # runner image did; keeping the host cc out of the path is what makes
       # the comparison below stable.
+      # Normalize embedded paths so the bytes do not depend on the runner's
+      # home: std panic locations otherwise bake the absolute rustup sysroot
+      # (/home/runner/... on CI, /home/<user>/... locally), the cross-machine
+      # difference #118 tracked. Remap the sysroot and workspace to fixed
+      # prefixes so both builds embed identical canonical paths.
+      - name: Pin embedded build paths
+        run: |
+          echo "RUSTFLAGS=--remap-path-prefix=$(rustc --print sysroot)=/rustc --remap-path-prefix=$PWD=/build" >> "$GITHUB_ENV"
       - name: Build x86_64 musl
         run: |
           export PATH="$HOME/.local/bin:$PATH"
@@ -207,10 +215,10 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           cargo zigbuild --release --target aarch64-unknown-linux-musl --manifest-path agent/native/spike/Cargo.toml
       # What the pinned recipe produces is recorded next to the committed
-      # artifacts (SHASUMS256.txt is the integrity gate above). Cross-machine
-      # byte equality is not achieved yet: the Zig link still varies with the
-      # runner image, so a mismatch is a warning a maintainer can act on rather
-      # than a red build a contributor cannot fix.
+      # artifacts (SHASUMS256.txt is the integrity gate above). The path remap
+      # above makes the pinned recipe reproduce the committed bytes across
+      # runners (#118); a mismatch is kept as a warning a maintainer can act on
+      # rather than a red build a contributor cannot fix.
       - name: Report the pinned build hashes
         run: |
           for arch in x86_64 aarch64; do

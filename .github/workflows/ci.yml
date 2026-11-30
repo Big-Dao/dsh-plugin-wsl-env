@@ -168,8 +168,9 @@ jobs:
   # cargo-zigbuild + Zig pair, so the host's cc and binutils are not part of the
   # shipped bytes; the artifacts are committed (the plugin has no build step on
   # purpose). The job verifies the committed files against
-  # agent/native/SHASUMS256.txt and reports what the pinned build produces; a
-  # cross-machine byte mismatch is a warning, not a red build (see #118).
+  # agent/native/SHASUMS256.txt, then rebuilds with the pinned recipe (rust-src
+  # component + path remap) and requires the bytes to match; a cross-machine
+  # mismatch fails the build (#118).
   native-package:
     name: native packages (musl x86_64 + aarch64)
     runs-on: ubuntu-latest
@@ -214,22 +215,25 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           cargo zigbuild --release --target aarch64-unknown-linux-musl --manifest-path agent/native/spike/Cargo.toml
-      # What the pinned recipe produces is recorded next to the committed
-      # artifacts (SHASUMS256.txt is the integrity gate above). The path remap
-      # above makes the pinned recipe reproduce the committed bytes across
-      # runners (#118); a mismatch is kept as a warning a maintainer can act on
-      # rather than a red build a contributor cannot fix.
-      - name: Report the pinned build hashes
+      # The pinned recipe (rust-src component + the path remap above) reproduces
+      # the committed bytes across runners (#118). Require the match: a drift
+      # means the committed artifact was not built with this recipe, so rebuild
+      # both targets and update SHASUMS256.txt rather than shipping bytes the
+      # recipe cannot reproduce.
+      - name: Verify the pinned build reproduces the committed bytes
         run: |
+          status=0
           for arch in x86_64 aarch64; do
             built="agent/native/spike/target/${arch}-unknown-linux-musl/release/dsh-wsl-agent-spike"
             committed="agent/native/linux-${arch}/dsh-wsl-agent"
             echo "== ${arch}"
             sha256sum "$built" "$committed"
             if ! cmp -s "$built" "$committed"; then
-              echo "::warning::${arch}: the pinned build differs from the committed artifact; see #118"
+              echo "::error::${arch}: the pinned build differs from the committed artifact; rebuild with the pinned recipe and update SHASUMS256.txt (#118)"
+              status=1
             fi
           done
+          exit "$status"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"

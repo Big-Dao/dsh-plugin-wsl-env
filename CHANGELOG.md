@@ -49,12 +49,19 @@ were part of the record.
   started at the ELF entry, not strip or `.comment`. The pinned cargo-zigbuild
   recipe now remaps the rustup sysroot and the workspace to fixed prefixes
   (`--remap-path-prefix=$(rustc --print sysroot)=/rustc`,
-  `--remap-path-prefix=$PWD=/build`). The rebuilt x86_64/aarch64 binaries carry
-  no machine-specific path, two independent local builds are byte-identical,
-  and both pass the 41-check spike suite (aarch64 under qemu);
-  `SHASUMS256.txt` is updated. Also corrected the `native` job comment that
-  still pointed at the non-existent `agent/native/spike/rust-toolchain.toml`
-  (the pin lives at the repository root).
+  `--remap-path-prefix=$PWD=/build`). A second cause remained: the toolchain
+  did not pin `rust-src`, so CI's auto-installed toolchain lacked the component
+  and six std `#[track_caller]` locations fell back to the precompiled std's
+  `/rustc/<hash>` form while local builds resolved them through rustlib source
+  (a 128-byte divergence at the ELF entry). `rust-toolchain.toml` now pins
+  `components = ["rust-src"]`. With both fixes the CI pinned build reproduces
+  the committed bytes exactly (x86_64 and aarch64), two independent local
+  builds are byte-identical, and both pass the 41-check spike suite (aarch64
+  under qemu); `SHASUMS256.txt` is updated. The `native-package` gate now
+  fails on a build/committed mismatch instead of warning. Also corrected the
+  `native` job comment that still pointed at the non-existent
+  `agent/native/spike/rust-toolchain.toml` (the pin lives at the repository
+  root).
 
 ## [0.31.0] - 2026-11-29
 

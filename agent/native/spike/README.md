@@ -75,6 +75,13 @@ runners. A locally linked binary
 built with a different linker is functionally verified by the same suites, not
 necessarily byte-identical to what the pinned recipe produces.
 
+`pnpm run native:rebuild` is the local producer: it runs this same pinned
+recipe (cargo-zigbuild + the path remap), copies both targets to
+`agent/native/linux-<arch>/dsh-wsl-agent`, and refreshes
+`agent/native/SHASUMS256.txt`, so a source change does not require remembering
+the build flags by hand. Run the spike suites afterwards and commit the
+binaries with the checksums; the CI gate then verifies they reproduce.
+
 ## Hardening (2026-11-24, #74 and #78)
 
 The suite is now 40 checks. Added, each red against the previous binary:

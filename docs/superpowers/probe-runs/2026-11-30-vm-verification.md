@@ -45,3 +45,12 @@ doctor 诊断半环 + agent 功能 smoke 在 VM 内 READY，构成 1.0 closed-lo
 - clean-machine 首用计时（净 VM 安装到首条成功 WSL 命令的计时）。
 
 这些腿自举 Harness，须应用退出后运行；本会话内无法取得其证据，不声称已跑。
+
+## closed-app 全套（2026-11-30 启动）
+
+经 maintainer 确认，启动 detached worker（`run-all-when-closed.sh --include-fs`）：
+关闭本 Harness 后跑 19 项套件（run.sh 居首同步运行镜像）。worker 在会话沙箱外
+运行以在应用退出后存活。log/results 落于
+`test/probe/.scratch/full-probe-2026-11-30.log` / `.results`；裁决由
+`summarize-probes.mjs` 给出（0 全过 / 1 失败 / 2 不完整）。结果待 worker 完成后
+由 maintainer 复核并记录；本会话在 worker 关闭 Harness 时结束。

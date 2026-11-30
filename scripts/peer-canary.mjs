@@ -7,11 +7,18 @@
  * plugin release — but a floor is only as good as its last verification. This
  * script compares the floors in `package.json` with one dist-tag (default
  * `next`, the rc line the plugin tracks), prints the exact version delta —
- * the signal to re-run the `docs/PEER-PARITY.md` comparison and raise the
- * floor — and — with `--apply` — installs that line into a scratch copy and
- * runs `pnpm test` (the composition boot test is part of that chain). The
- * workflow that calls it is `.github/workflows/peer-canary.yml` (weekly +
- * manual).
+ * the signal to refresh the preset snapshot, re-run the
+ * `docs/PEER-PARITY.md` comparison and raise the floor — and — with `--apply`
+ * — installs that line into a scratch copy and runs the gates that read the
+ * peer packages (`scratchSteps`). The workflow that calls it is
+ * `.github/workflows/peer-canary.yml` (weekly + manual).
+ *
+ * Only `@deepseek-ai/dsh-*` peers follow the tag. cordis and schemastery keep
+ * their dev pins: every package of a dsh line declares its own range for them
+ * (the rc line, `cordis ~4.1.0`), and their `next` dist-tag is a separate alpha
+ * line. On 2026-11-23 the canary rewrote cordis to that alpha, the routed root
+ * filesystem no longer mounted through the Loader, and two red runs pointed at
+ * a harness line that was byte-identical to the pinned one.
  *
  *   node scripts/peer-canary.mjs --check [--tag next] [--json]
  *   node scripts/peer-canary.mjs --apply [--tag next]
@@ -61,15 +68,39 @@ const SUMMARY = join(ROOT, "canary-summary.md");
  * weekly run was refused by the supply-chain policy and reported a failed
  * install that was not one. The tarball-URL binding and trust checks stay on.
  *
+ * The three checks after it are the gates that read the peer packages: the
+ * build program type-checks `src/` under `strict` against the new declarations
+ * (lint:build runs it into a scratch directory), `tsc --noEmit` covers
+ * `test/**`, and the unit suite runs against the published artifacts. The
+ * chain's earlier gates are left out on purpose: style, links and
+ * requirements read no peer, and the doc consistency gate compares SUPPORT's
+ * floor with the manifest's — a scratch manifest moves the floor without the
+ * prose a floor-raising commit carries, so that gate failed on every canary
+ * and stopped the chain before the type and unit gates ever ran.
+ *
  * @param {string} [pnpm] - the pnpm executable, with the platform's suffix.
  * @returns {Array<[string, string[]]>} executable and arguments per step.
  */
 export function scratchSteps(pnpm = PNPM) {
   return [
     [pnpm, ["install", "--no-frozen-lockfile", "--config.minimum-release-age=0"]],
-    [pnpm, ["test"]],
+    [pnpm, ["run", "lint:build"]],
+    [pnpm, ["run", "lint:types"]],
+    [pnpm, ["run", "test:unit"]],
   ];
 }
+
+/**
+ * Whether a peer follows the queried dist-tag.
+ *
+ * The tag names the harness line. cordis and schemastery are not part of it:
+ * each dsh package declares its own range for them, and their own `next` tag
+ * tracks a different (alpha) release line, so a canary that moved them tested
+ * a combination no harness release declares.
+ * @param {string} name - the peer package.
+ * @returns {boolean} whether the tag's version applies to it.
+ */
+export const tracksTag = (name) => name.startsWith("@deepseek-ai/dsh-");
 
 /**
  * Compare each pinned peer against the tag's versions.
@@ -174,9 +205,12 @@ function writeSummary(tag, delta, lines) {
 function main(options) {
   const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   const pinned = /** @type {Record<string, string>} */ (manifest.peerDependencies ?? {});
+  const held = Object.entries(/** @type {Record<string, string>} */ (manifest.devDependencies ?? {}))
+    .filter(([name]) => name in pinned && !tracksTag(name))
+    .map(([name, version]) => `\`${name}@${version}\``);
   /** @type {Record<string, string>} */
   const tagged = {};
-  for (const name of Object.keys(pinned)) {
+  for (const name of Object.keys(pinned).filter(tracksTag)) {
     try {
       const version = taggedVersion(name, options.tag);
       if (version !== undefined) tagged[name] = version;
@@ -186,17 +220,18 @@ function main(options) {
     }
   }
   const delta = peerDelta(pinned, tagged);
+  const heldLine = `${held.join(", ")} keep their pins: the dsh line declares its own range for them.`;
   if (options.json) {
-    console.log(JSON.stringify({ tag: options.tag, delta, tagged }, null, 2));
+    console.log(JSON.stringify({ tag: options.tag, delta, tagged, held: held.map((entry) => entry.replace(/[`]/gu, "")) }, null, 2));
   }
 
   if (!options.apply) {
-    writeSummary(options.tag, delta, delta.length === 0 ? ["Every pin satisfies the tag."] : ["Run `node scripts/peer-canary.mjs --apply` to test the new line."]);
+    writeSummary(options.tag, delta, [...(delta.length === 0 ? ["Every pin satisfies the tag."] : ["Run `node scripts/peer-canary.mjs --apply` to test the new line."]), heldLine]);
     return delta.length === 0 ? 0 : 2;
   }
 
   if (delta.length === 0) {
-    writeSummary(options.tag, delta, ["Every pin satisfies the tag; nothing to upgrade."]);
+    writeSummary(options.tag, delta, ["Every pin satisfies the tag; nothing to upgrade.", heldLine]);
     return 0;
   }
 

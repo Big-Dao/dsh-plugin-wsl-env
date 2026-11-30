@@ -16,6 +16,20 @@ were part of the record.
 
 ## [Unreleased]
 
+### Changed
+
+- **The peer canary follows only the `@deepseek-ai/dsh-*` line and runs the
+  peer-reading gates.** cordis and schemastery keep their dev pins — each dsh
+  package declares its own range for them, and their own `next` dist-tag tracks a
+  separate alpha line — and the scratch upgrade runs `lint:build`, `lint:types`
+  and `test:unit` instead of the full `pnpm test`. The chain's earlier
+  style/links/requirements gates read no peer, and the doc-consistency gate
+  compares SUPPORT's floor with a scratch manifest that moves the floor without
+  the prose a floor-raising commit carries, so the full chain stopped at that
+  gate before the type and unit gates ever ran. Fixes the 2026-11-23 red run that
+  rewrote cordis to an alpha and failed on a harness line byte-identical to the
+  pinned one.
+
 ## [0.31.0] - 2026-11-29
 
 The review-fix wave for the 0.30.0 findings (#122-#132): the write plane

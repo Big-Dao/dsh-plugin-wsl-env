@@ -816,20 +816,26 @@ records the configuration freeze (new keys are minors with preserving defaults,
 removals need a boot-time refusal, meaning changes need a migration note; exact
 peer pins are tested by the canary), the deprecation path with the
 `substrate: "share"` and `distro: ''` cases, and the release-gate table with the
-manual legs marked unrun. RELEASING and SUPPORT link it. The empirical legs
-(clean-machine first-run timing, 30 days without a P0) and the final `1.0.0`
-release notes remain open. The Tier 1 matrix and aarch64 qemu execution
-closed in 0.15.0.
+manual legs marked unrun. RELEASING and SUPPORT link it. The 30-day no-P0 window runs from
+2026-11-05 (earliest satisfaction 2026-12-05; #39 was treated as P1 and did not
+reset it), and no P0/P1 is open. The empirical legs (clean-machine first-run
+timing, the 30-day confirmation), the maintainer-executed Tier 1 GUI-session
+closed-loop leg (moved from #35), and the final `1.0.0` release notes remain
+open. The Tier 1 matrix and aarch64 qemu execution closed in 0.15.0; install
+E2E is 13/13 and the closed-app probe suite's latest full local run is 17/17
+(2026-11-11).
 
 **Acceptance:**
 
 - [x] Configuration schema frozen; new keys require a minor.
 - [x] Migration and deprecation policy documented.
 - [x] Tier 1 matrix green and aarch64 executed under qemu (0.15.0);
-      install E2E is 10/10. Physical aarch64 WSL is out of scope.
+      install E2E is 13/13. Physical aarch64 WSL is out of scope.
 - [ ] No P0 bugs for 30 days; clean-machine first-run timing still unrun.
 - [ ] `1.0.0` release notes list the supported matrix and the known
       limitations (COMPATIBILITY.md + LIMITATIONS.md are the draft).
+- [ ] Tier 1 closed loop with the maintainer-executed GUI-session leg (moved
+      from #35; the app-closed probe suite legs are on the maintainer checklist).
 
 **Tests/probes:** [MIGRATION.md](MIGRATION.md#gates-a-release-must-clear);
 release gate; full probe suite.

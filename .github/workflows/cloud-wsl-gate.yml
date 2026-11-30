@@ -378,7 +378,10 @@ jobs:
           )
           $runner = $runnerLines -join "`n"
           $runnerPath = Join-Path $env:GITHUB_WORKSPACE "hosted-release-gates.sh"
-          Set-Content -LiteralPath $runnerPath -Value $runner -Encoding utf8
+          # WriteAllText keeps the LF join verbatim; Set-Content would emit CRLF,
+          # and a trailing \r on `failed=0` makes `exit "$failed"` a non-numeric
+          # argument (exit 2) even when every gate passed.
+          [System.IO.File]::WriteAllText($runnerPath, $runner)
           $runnerLinux = (wsl.exe -d Ubuntu-24.04 --exec wslpath -u "$runnerPath").TrimEnd("`r","`n")
           & wsl.exe -d Ubuntu-24.04 -u root --exec bash -lc "bash '$runnerLinux' > /root/hosted-release-gates.log 2>&1"
           $gateStatus = $LASTEXITCODE

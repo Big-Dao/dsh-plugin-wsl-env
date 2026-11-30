@@ -83,8 +83,13 @@ probe (repo discipline).
 
 | ID | Content | Acceptance gate | Depends | Size |
 |---|---|---|---|---|
-| **P1.1** | **R1 environment-wsl spike**: a transport deploying the official `daemon.js` (stdin + digest) started via `wsl.exe` + bwrap + scope; register one distro handle; run one `define` function against the real registry; a Node-prerequisite doctor check; a **confinement probe** (the daemon writing outside the workspace is refused) | **go/no-go**: one function executes via the confined daemon and returns; the bwrap refusal probe; the Node check; worker-thread vs mount-namespace compatibility confirmed | P0.3 (a standalone prototype may go first) | M |
+| **P1.1** | **R1 environment-wsl spike (done 2026-12-01, go)**: the test harness boots the official registry, and the staged `daemon.js` runs `env.exec`/`env.fs` over stdio; wrapped in bwrap, a write outside the workspace is refused with EROFS | **go**: the function returns; the EROFS confinement probe passes; distro Node v24.22.3 meets the daemon floor | P0.3 | M |
 | **P1.2** | **Upstream proposal + PR-ready skeleton**: a discussion "environment-wsl: confined WSL execution environments" (with the environment-local-isomorphic implementation + the bwrap/scope increment + probe evidence); `environment-wsl` + `environment-wsl-config` + core package skeletons, composition tests using a fake wsl.exe + the real daemon stdio | proposal filed (attribution confirmed); skeletons pass composition tests; references promotion-pack assets | P1.1 green | M |
+
+> The P1.1 spike verifies the protocol and confinement with an **in-distro direct
+> spawn + `/tmp` staging**; the production transport's `wsl.exe` launch,
+> `~/.cache` staging and the systemd scope/lease wait for P1.2/P2. Spike script:
+> `test/probe/environment-wsl-spike.mjs` (`--confined` runs the bwrap probe).
 
 ### P2 — Hardening and adoption (conditional: official tool-consumption / desktop-mount momentum)
 

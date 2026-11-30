@@ -1318,7 +1318,7 @@ try {
     }).stdout));
     const peers = report.checks.find((entry) => entry.id === "peers.versions");
     assert.equal(peers?.status, "fail", "a host-resolved floor miss fails the check");
-    assert.match(String(peers?.detail), /@deepseek-ai\/dsh-fs: 0\.0\.1 \(want >=0\.2\.2-rc\.5\)/);
+    assert.match(String(peers?.detail), /@deepseek-ai\/dsh-fs: 0\.0\.1 \(want >=0\.2\.3-alpha\.3\)/);
   });
 
   await check("an authoritative host map is not backfilled from the plugin's tree", () => {
@@ -1327,7 +1327,7 @@ try {
     // lookup would count this checkout's copies as if the host had loaded
     // them. The non-string entry is ignored the same way.
     const report = /** @type {Report} */ (JSON.parse(doctor(["--json", "--quick"], {
-      [DOCTOR_PEERS_ENV]: JSON.stringify({ "@deepseek-ai/dsh-fs": "0.2.2-rc.5", "@deepseek-ai/dsh-tools": 42 }),
+      [DOCTOR_PEERS_ENV]: JSON.stringify({ "@deepseek-ai/dsh-fs": "0.2.3-alpha.3", "@deepseek-ai/dsh-tools": 42 }),
     }).stdout));
     const peers = report.checks.find((entry) => entry.id === "peers.versions");
     assert.equal(peers?.status, "ok");

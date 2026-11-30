@@ -19,8 +19,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import yaml from "js-yaml";
-import { entryListSchema } from "@deepseek-ai/cordis-plugin-include";
+import { parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOCALE = join(ROOT, "locale");
@@ -97,7 +96,7 @@ check("every example patch parses, is addressable, and leaves the bundle rows al
   assert.ok(files.length > 0, "at least one example patch ships");
   // The rows this package's own patch inserts; an example that repeats one
   // would shadow the bundle's row by id.
-  const bundle = /** @type {any[]} */ (yaml.load(readFileSync(join(ROOT, "cordis.patch.yml"), "utf8"), { schema: entryListSchema }));
+  const bundle = /** @type {any[]} */ (parseEntryYaml(readFileSync(join(ROOT, "cordis.patch.yml"), "utf8")));
   /** @type {Set<string>} */
   const bundleRowIds = new Set();
   /** @param {any[]} entries */
@@ -112,7 +111,7 @@ check("every example patch parses, is addressable, and leaves the bundle rows al
 
   for (const file of files) {
     const text = readFileSync(join(EXAMPLES, file), "utf8");
-    const entries = yaml.load(text, { schema: entryListSchema });
+    const entries = parseEntryYaml(text);
     assert.ok(Array.isArray(entries), `${file}: a top-level patch array`);
     /** @type {Set<string>} */
     const seen = new Set();

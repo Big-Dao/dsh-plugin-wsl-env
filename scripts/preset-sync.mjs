@@ -36,8 +36,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import yaml from "js-yaml";
-import { applyEntryPatches, entryListSchema } from "@deepseek-ai/cordis-plugin-include";
+import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const PATCH = join(ROOT, "cordis.patch.yml");
@@ -103,7 +102,7 @@ const isObject = (value) => typeof value === "object" && value !== null && !Arra
  * @throws {Error} when the file is not a top-level array.
  */
 export function parsePatch(text) {
-  const parsed = /** @type {unknown} */ (yaml.load(text, { schema: entryListSchema }));
+  const parsed = /** @type {unknown} */ (parseEntryYaml(text));
   if (!Array.isArray(parsed)) throw new Error("preset-sync: the file is not a top-level YAML array of loader patch entries");
   return /** @type {PatchList} */ (parsed);
 }
@@ -118,7 +117,7 @@ export function parsePatch(text) {
  */
 function composedRows(patches) {
   const composed = applyEntryPatches([], structuredClone(patches), () => {});
-  return composed.map((entry) => /** @type {Row} */ (/** @type {unknown} */ (entry)));
+  return composed.data.map((entry) => /** @type {Row} */ (/** @type {unknown} */ (entry)));
 }
 
 /**

@@ -151,14 +151,14 @@ for (const name of SCOPE_FILES) {
       .filter(([name]) => name.startsWith("@deepseek-ai/dsh-"))
       .map(([, range]) => String(range).replace(/^>=\s*/u, "")),
   );
-  // The rule reads rc-shaped literals only. Once every floor is a stable
-  // version it would match nothing and pass in silence, so that day is
-  // reported as what it is: a rule that needs widening, not a clean run.
-  if ([...floors].every((floor) => !/-rc\.\d+$/u.test(floor))) {
-    report("R6", "the peer floors are stable versions: this rule reads rc-shaped literals only and now checks nothing — widen it");
+  // The rule reads prerelease-shaped literals only (rc or alpha). Once every
+  // floor is a stable version it would match nothing and pass in silence, so
+  // that day is reported as what it is: a rule that needs widening, not a clean run.
+  if ([...floors].every((floor) => !/-[a-z]+\.\d+$/u.test(floor))) {
+    report("R6", "the peer floors are stable versions: this rule reads prerelease-shaped literals only and now checks nothing — widen it");
   }
   for (const name of ["SUPPORT.md", "SUPPORT.zh.md"]) {
-    for (const match of stripFences(read(join(ROOT, name))).matchAll(/\b(0\.\d+\.\d+-rc\.\d+)\b/g)) {
+    for (const match of stripFences(read(join(ROOT, name))).matchAll(/\b(0\.\d+\.\d+-[a-z]+\.\d+)\b/g)) {
       if (!floors.has(match[1])) {
         report("R6", `${name}: peer version ${match[1]} is not the package.json floor (${[...floors].join(", ")})`);
       }

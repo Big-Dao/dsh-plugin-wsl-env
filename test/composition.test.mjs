@@ -26,8 +26,7 @@ import { FsTargetKey } from "@deepseek-ai/dsh-fs";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import yaml from "js-yaml";
-import { applyEntryPatches, entryListSchema } from "@deepseek-ai/cordis-plugin-include";
+import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
 
 let passed = 0;
 /** @type {Array<[string, () => void | Promise<void>]>} */
@@ -82,7 +81,7 @@ const stubLoaderInternal = (loader, importModule) => {
 };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const PATCH = /** @type {NonNullable<Parameters<typeof applyEntryPatches>[1]>} */ (yaml.load(readFileSync(join(HERE, "..", "cordis.patch.yml"), "utf8"), { schema: entryListSchema }));
+const PATCH = /** @type {NonNullable<Parameters<typeof applyEntryPatches>[1]>} */ (parseEntryYaml(readFileSync(join(HERE, "..", "cordis.patch.yml"), "utf8")));
 
 // The upstream rows the patch layer targets, as the app's own bundle layers
 // insert them before this plugin's layer applies. Names are the shipped
@@ -100,7 +99,7 @@ const UPSTREAM = [
 const warnings = [];
 const composed = applyEntryPatches(structuredClone(UPSTREAM), structuredClone(PATCH), (message, ...args) => {
   warnings.push(message.replace(/%C/g, () => JSON.stringify(args.shift())));
-});
+}).data;
 const byId = new Map(composed.filter((row) => typeof row.id === "string").map((row) => [row.id, row]));
 
 check("every composed row is a real entry (id, and a name unless a group)", () => {
@@ -153,9 +152,9 @@ check("the established host-side disables still land", () => {
 });
 
 check("the routing probe's overlay disables the profile's fs row and inserts the router", () => {
-  const profile = /** @type {NonNullable<Parameters<typeof applyEntryPatches>[1]>} */ (yaml.load(readFileSync(join(HERE, "probe", "wslfs-profile.patch.yml"), "utf8"), { schema: entryListSchema }));
+  const profile = /** @type {NonNullable<Parameters<typeof applyEntryPatches>[1]>} */ (parseEntryYaml(readFileSync(join(HERE, "probe", "wslfs-profile.patch.yml"), "utf8")));
   const template = readFileSync(join(HERE, "probe", "fs-routing-probe.yml"), "utf8");
-  const overlay = /** @type {NonNullable<Parameters<typeof applyEntryPatches>[1]>} */ (yaml.load(template
+  const overlay = /** @type {NonNullable<Parameters<typeof applyEntryPatches>[1]>} */ (parseEntryYaml(template
     .replaceAll("@DISTRO@", "ubuntu")
     .replaceAll("@DISTRO_PATH@", "\\\\wsl.localhost\\ubuntu\\home\\you\\.dsh-routing-probe.txt")
     .replaceAll("@DISTRO_LINUX@", "/home/you/.dsh-routing-probe.txt")
@@ -163,7 +162,7 @@ check("the routing probe's overlay disables the profile's fs row and inserts the
     .replaceAll("@HOST_PATH@", "C:\\Users\\you\\.dsh-routing-probe.txt")
     .replaceAll("@HOST_TEXT@", "host-plane-routing-probe")
     .replaceAll("@PROBE_UNC@", "\\\\wsl.localhost\\ubuntu\\repo\\test\\probe\\fs-routing-probe.mjs")
-    .replaceAll("@REPORT_UNC@", "\\\\wsl.localhost\\ubuntu\\repo\\test\\probe\\fs-routing-report.txt"), { schema: entryListSchema }));
+    .replaceAll("@REPORT_UNC@", "\\\\wsl.localhost\\ubuntu\\repo\\test\\probe\\fs-routing-report.txt")));
   /** @type {string[]} */
   const localWarnings = [];
   /**
@@ -174,8 +173,8 @@ check("the routing probe's overlay disables the profile's fs row and inserts the
   const warn = (message, ...args) => {
     localWarnings.push(message.replace(/%C/g, () => JSON.stringify(args.shift())));
   };
-  const profiled = applyEntryPatches(structuredClone(UPSTREAM), structuredClone(profile), warn);
-  const routed = applyEntryPatches(profiled, overlay, warn);
+  const profiled = applyEntryPatches(structuredClone(UPSTREAM), structuredClone(profile), warn).data;
+  const routed = applyEntryPatches(profiled, overlay, warn).data;
   const index = new Map(routed.filter((row) => typeof row.id === "string").map((row) => [row.id, row]));
   assert.deepEqual(localWarnings, [], "both layers target rows that exist when they apply");
   assert.equal(index.get("wsl-fs")?.disabled, true, "the profile's distro fs row is off for this probe");

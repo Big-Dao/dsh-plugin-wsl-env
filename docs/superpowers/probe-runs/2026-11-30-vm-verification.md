@@ -54,3 +54,26 @@ doctor 诊断半环 + agent 功能 smoke 在 VM 内 READY，构成 1.0 closed-lo
 `test/probe/.scratch/full-probe-2026-11-30.log` / `.results`；裁决由
 `summarize-probes.mjs` 给出（0 全过 / 1 失败 / 2 不完整）。结果待 worker 完成后
 由 maintainer 复核并记录；本会话在 worker 关闭 Harness 时结束。
+
+## closed-app 结果（r4，a2a9e84）：18/19 PASS
+
+worker 经 WMI（`Win32_Process.Create`，挂在 WmiPrvSE 下而非 Harness 树）启动，
+launcher 补 fnm node 到 PATH（WMI 非登录进程缺 node）。taskkill 竞态修复后
+（见下），worker 越过关闭阶段，套件实跑：**18/19 PASS**——run.sh、terminal、
+mode、missing-wsl、sandbox、cache-write、sandbox-shell、interop-shell、
+sandbox-off、picker、two-distro、fs-routing、agent、agent-restart、watch、
+substrate、exec、native-session 全过（含 native-session 10 项、agent-restart
+的 kill/rebuild 腿）。最后一项 auto-preset.sh 启动即中断：它要求应用全程关闭，
+而套件运行期间普通 Harness 被重开造成干扰，worker 在该探针处退出，未写最终
+summarize。**不声称 FULL PASS**；auto-preset.sh 待一次应用全程关闭的干净运行。
+
+### 修复的探针 runner bug（本轮）
+
+- `d3c6a48`→`d285f4b`→`a2a9e84`：`taskkill /T` 树杀父进程会连带杀死子进程，
+  循环再杀已不存在的子 PID 时 taskkill 报错；原脚本当作致命错误中止（19/19
+  NOT RUN）。中文宿主 taskkill 错误为 GBK 编码，按 UTF-8 文本匹配不可靠。
+  最终修复（a2a9e84）：杀每个 PID 前重查存活列表，已树杀的跳过；对仍存活 PID
+  的 taskkill 失败才致命——locale 无关，且保住 fail-closed 测试
+  （probe-runner.test.mjs 30/30）。
+- 启动方式：会话内直接启动会被 `taskkill /T` 连自身中继一并杀死；WMI 创建使
+  worker 脱离 Harness 进程树方能在关闭应用后存活。

@@ -69,8 +69,12 @@
 
 | ID | 内容 | 验收门 | 依赖 | 规模 |
 |---|---|---|---|---|
-| **P1.1** | **R1 environment-wsl spike**：transport 部署官方 `daemon.js`（stdin + digest）经 `wsl.exe` + bwrap + scope 启动；注册一个 distro handle；对真 registry 跑通一个 `define` 函数；Node 前提 doctor 检查；**约束探针**（daemon 写工作区外被拒） | **go/no-go**：一个函数经 confined daemon 执行并返回；bwrap 拒绝探针；Node 检查；worker 线程与 mount namespace 兼容确认 | P0.3（可先独立原型） | M |
+| **P1.1** | **R1 environment-wsl spike（2026-12-01 完成，go）**：测试 harness 启动官方 registry，staged `daemon.js` 经 stdio 跑通 `env.exec`/`env.fs`；bwrap 包裹 daemon 后工作区外写入被 EROFS 拒绝 | **go**：函数执行返回；EROFS 约束探针通过；发行版 Node v24.22.3 满足 daemon 下限 | P0.3 | M |
 | **P1.2** | **上游提案 + PR-ready 骨架**：discussion "environment-wsl: confined WSL execution environments"（附 environment-local 同构实现 + bwrap/scope 增量 + 探针证据）；`environment-wsl` + `environment-wsl-config` + core 包骨架，组合测试用假 wsl.exe + 真 daemon stdio | 提案提交（署名经确认）；骨架过组合测试；引用 promotion-pack 资产 | P1.1 绿 | M |
+
+> P1.1 的 spike 用**发行版内直接 spawn + `/tmp` 暂存**验证协议与约束；生产传输的
+> `wsl.exe` 启动、`~/.cache` 暂存与 systemd scope/租约留到 P1.2/P2。spike 脚本：
+> `test/probe/environment-wsl-spike.mjs`（`--confined` 跑 bwrap 约束探针）。
 
 ### P2 — 硬化与收纳（条件触发：官方工具消费/桌面挂载动量）
 

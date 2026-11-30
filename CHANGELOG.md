@@ -40,6 +40,22 @@ were part of the record.
   SUPPORT, MIGRATION, AGENTS, the protocol/seam notes and PARITY name the new
   floor; the weekly canary now reports no delta against the pinned line.
 
+### Fixed
+
+- **The native agent binaries build reproducibly across machines (#118).**
+  The committed musl binaries embedded six absolute
+  `/home/<user>/.rustup/.../library/*.rs` std panic-location paths, so a CI
+  build under `/home/runner/...` differed byte-for-byte — the divergence
+  started at the ELF entry, not strip or `.comment`. The pinned cargo-zigbuild
+  recipe now remaps the rustup sysroot and the workspace to fixed prefixes
+  (`--remap-path-prefix=$(rustc --print sysroot)=/rustc`,
+  `--remap-path-prefix=$PWD=/build`). The rebuilt x86_64/aarch64 binaries carry
+  no machine-specific path, two independent local builds are byte-identical,
+  and both pass the 41-check spike suite (aarch64 under qemu);
+  `SHASUMS256.txt` is updated. Also corrected the `native` job comment that
+  still pointed at the non-existent `agent/native/spike/rust-toolchain.toml`
+  (the pin lives at the repository root).
+
 ## [0.31.0] - 2026-11-29
 
 The review-fix wave for the 0.30.0 findings (#122-#132): the write plane

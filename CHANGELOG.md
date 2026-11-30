@@ -30,6 +30,16 @@ were part of the record.
   rewrote cordis to an alpha and failed on a harness line byte-identical to the
   pinned one.
 
+- **The DSH peer floor moves to `>=0.2.2-rc.5`; the dev pins follow.**
+  Re-packed `dsh-fs-local`, `dsh-fs` and `dsh-bash-local` at rc.5 and diffed
+  against rc.2: all three shipped `lib/index.js` are byte-identical
+  (1035/147/332 lines), so the PEER-PARITY reference table stands unchanged;
+  the sha512 integrities are re-recorded and cross-checked against
+  `npm view dist.integrity`. The standard preset snapshot is byte-identical
+  across rc.2→rc.5, so `preset-wsl` changes only its source-tree comment.
+  SUPPORT, MIGRATION, AGENTS, the protocol/seam notes and PARITY name the new
+  floor; the weekly canary now reports no delta against the pinned line.
+
 ## [0.31.0] - 2026-11-29
 
 The review-fix wave for the 0.30.0 findings (#122-#132): the write plane

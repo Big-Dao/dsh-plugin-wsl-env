@@ -821,7 +821,10 @@ manual legs marked unrun. RELEASING and SUPPORT link it. The 30-day no-P0 window
 reset it), and no P0/P1 is open. The empirical legs (clean-machine first-run
 timing, the 30-day confirmation), the maintainer-executed Tier 1 GUI-session
 closed-loop leg (moved from #35), and the final `1.0.0` release notes remain
-open. The Tier 1 matrix and aarch64 qemu execution closed in 0.15.0; install
+open. Per the plugin-wide verification boundary ([COMPATIBILITY.md](COMPATIBILITY.md)
+scope decisions, 2026-11-30) a run in a VM counts as a run, so the run legs may
+be satisfied by a VM run; each still needs an actual VM-run evidence before it
+is marked done. The Tier 1 matrix and aarch64 qemu execution closed in 0.15.0; install
 E2E is 13/13 and the closed-app probe suite's latest full local run is 17/17
 (2026-11-11).
 

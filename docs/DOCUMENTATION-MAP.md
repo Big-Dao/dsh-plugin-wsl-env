@@ -107,6 +107,21 @@
   agent 整理，但理由必须来自真实讨论过的内容，由人裁决后提交。
 - 协议设计：[Agent protocol v7](AGENT-PROTOCOL-V7.md)（WSL-312 的 v7 增量；
   当前 `PROTOCOL_VERSION = 7`，最低接受 6）。
+- [Remote SSH 设计与改名评估](REMOTE-SSH-DESIGN.zh.md)（英文页
+  [REMOTE-SSH-DESIGN](REMOTE-SSH-DESIGN.md)）2026-11-30 部分裁决：**SSH
+  not planned**（官方已在做，见其 §10），SSH 设计为存档预案；WSL 深度与
+  改名评估仍开放。不是现行行为或发布承诺。
+- [基于官方 environment provider 的 WSL 重构与上游收纳](ENVIRONMENT-WSL-REFACTOR.zh.md)
+  （英文页 [ENVIRONMENT-WSL-REFACTOR](ENVIRONMENT-WSL-REFACTOR.md)）是
+  SSH 裁决后的转向提案（2026-11-30，待裁决）：两层分离 + environment-wsl
+  confined transport + 上游收纳滩头。不是现行行为或发布承诺。
+- [下一步计划与方案](NEXT-STEPS-PLAN.zh.md)（英文页
+  [NEXT-STEPS-PLAN](NEXT-STEPS-PLAN.md)）是上述调查的执行计划提案
+  （2026-11-30，待确认）：P0 兼容/分层 → P1 滩头 spike/提案 → P2 硬化收纳。
+  不是现行行为或发布承诺。
+- [P0.1 peer 核对：0.2.3-alpha.3 适配发现](PEER-ALPHA-0.2.3.zh.md)（英文页
+  [PEER-ALPHA-0.2.3](PEER-ALPHA-0.2.3.md)）是 scratch 验证发现（2026-11-30）：
+  完整 alpha 框架配方 + include 1.2 API 适配清单；未应用于工作树/镜像。
 - 上游接口记录：[文件引用](UPSTREAM-FILE-REFERENCE-SEAM.md)、
   [fsio 导出](UPSTREAM-FSIO-EXPORT.md)、[LSP](UPSTREAM-LSP-SEAM.md)、
   [Open in app](UPSTREAM-OPEN-IN-APP.md)、

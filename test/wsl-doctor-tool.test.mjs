@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { digestReport, renderDigest, apply, inject, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
+import { environmentSnapshot, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
 const DISTRO_UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
 
@@ -277,6 +278,47 @@ await check("a provided doctor service wins through ctx.get without an inject", 
   const result = await tool.execute({}, { agent: { id: "a1" } });
   assert.deepEqual(calls, ["ubuntu"], "the provided service collects, the digest is its report's");
   assert.equal(result.verdict, "ready");
+});
+
+/**
+ * A mutable report body for the environment-watch checks.
+ * @typedef {{ checks: Array<{ id: string, status: string, title?: string, detail?: string, remedy?: string, distro?: string }>, summary: Record<string, number> }} WatchReport
+ */
+
+await check("the environment watch stays silent when the registry is absent", () => {
+  /** @type {WatchReport} */
+  const report = { checks: [], summary: { ok: 1 } };
+  assert.deepEqual(mergeEnvironmentReport(report, environmentSnapshot({ get: () => undefined })), report, "no registry, no row");
+  assert.deepEqual(mergeEnvironmentReport(report, environmentSnapshot({})), report, "a context without a lookup adds no row");
+});
+
+await check("a mounted environment registry is reported as unconfined", () => {
+  /** @type {WatchReport} */
+  const base = { checks: [], summary: { ok: 1 } };
+  const merged = mergeEnvironmentReport(
+    base,
+    environmentSnapshot({ get: (name) => name === "environments" ? {} : undefined }),
+  );
+  const row = merged.checks.find((entry) => entry.id === "environment.unconfined");
+  assert.equal(row?.status, "warn");
+  assert.match(String(row?.detail), /bypass the bwrap fence/);
+  assert.equal(merged.summary.warn, 1);
+});
+
+await check("the tool reports a mounted environment registry in its digest", async () => {
+  /** @type {unknown[]} */
+  const registered = [];
+  const ctx = {
+    get: (/** @type {string} */ name) => name === "doctor"
+      ? async () => READY
+      : name === "environments" ? {} : undefined,
+    tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+    workingDirectory: { ensure: async () => DISTRO_UNC },
+  };
+  await apply(ctx);
+  const tool = /** @type {{ name: string, execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ verdict: string, report: string }> }} */ (registered[0]);
+  const result = await tool.execute({}, { agent: { id: "a1" } });
+  assert.match(result.report, /\[WARN\] environment\.unconfined/);
 });
 
 await check("CHECK_CATALOG covers every check id the doctor CLI can emit", () => {

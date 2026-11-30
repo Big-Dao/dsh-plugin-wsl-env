@@ -28,6 +28,7 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 import { distroOfUnc } from "./distro-route.js";
 import { t } from "./messages.js";
 import { doctorReport } from "./doctor-report.js";
+import { environmentSnapshot, mergeEnvironmentReport } from "./environment-watch.js";
 import { mergeTakeoverReport, takeoverSnapshot } from "./takeover-report.js";
 
 export const name = "wsl-doctor-tool";
@@ -508,8 +509,12 @@ export async function apply(ctx: WslDoctorToolContext): Promise<void> {
         ...(exec.signal === undefined ? {} : { signal: exec.signal }),
       });
       // The CLI cannot see live services; this row mounts in the app, so it
-      // adds the effective-provider check for the three root-plane takeovers.
-      const digest = digestReport(mergeTakeoverReport(report, takeoverSnapshot(ctx)), distro);
+      // adds the effective-provider check for the three root-plane takeovers
+      // and the environment-registry watch.
+      const digest = digestReport(
+        mergeEnvironmentReport(mergeTakeoverReport(report, takeoverSnapshot(ctx)), environmentSnapshot(ctx)),
+        distro,
+      );
       return { verdict: digest.verdict, blockers: digest.blockers.join(", "), report: renderDigest(digest) };
     }
   }));

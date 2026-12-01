@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WSL-fähige Verzeichnisauswahl",
+    "description": "Die Arbeitsbereichsauswahl für beide Welten: Die oberste Ebene listet das Windows-Benutzerverzeichnis und jede installierte Distribution auf, sodass Host- und WSL-Arbeitsbereiche einen gemeinsamen Dialog nutzen. Das zurückgegebene Verzeichnis ist die Grundlage, aus der auto-preset die Umgebung wählt."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Sélecteur de répertoire compatible WSL",
+    "description": "Le sélecteur d'espace de travail pour les deux mondes : son niveau racine liste le répertoire personnel Windows et toutes les distributions installées, si bien que les espaces de travail hôte et WSL partagent une seule boîte de dialogue. Le répertoire renvoyé est celui qu'auto-preset lit pour choisir l'environnement."
+  }
+}

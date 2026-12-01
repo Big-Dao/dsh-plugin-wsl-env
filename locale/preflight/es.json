@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Comprobación previa del sandbox WSL",
+    "description": "Sondea bubblewrap cuando se abre una sesión de distribución y presenta un bwrap ausente o inutilizable como una advertencia con el remedio exacto, en lugar de que el error fail-closed del primer comando sea el momento del descubrimiento. Solo informativo; nunca instala nada."
+  }
+}

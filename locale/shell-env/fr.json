@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Faits d'environnement shell WSL",
+    "description": "Contribue les faits de l'environnement WSL (distribution, shell de connexion réel, répertoire personnel, ports en écoute) à l'espace de noms géré DSH_* injecté dans chaque appel shell du modèle — pour les sessions dont l'espace de travail se trouve dans une distribution."
+  }
+}

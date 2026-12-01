@@ -4,9 +4,12 @@
  * The runtime refusal/remedy catalogs live in `src/messages.ts`, where the `zh`
  * table is type-checked against the `en` union, so those keys cannot drift.
  * The per-row locale JSONs (auto-preset, picker, preflight, shell-env,
- * subprocess) are plain metadata with no such check: a missing `zh.json` or a
- * key present in one language only silently renders a raw key or English in a
- * Chinese UI.
+ * subprocess) and the root plugin metadata are plain metadata with no such
+ * check: a missing language file or a key present in one language only
+ * silently renders a raw key or the English fallback in that UI. The metadata
+ * catalogs ship the host's full shipped-locale set (en, zh, ja, es, fr, de,
+ * ru, pt); the doctor CLI catalog stays en/zh — its resolver is the separate
+ * `messages.ts` mechanism.
  *
  * `examples/profile.cordis.patch.yml` is copied by hand and is not part of the
  * bundle: it must parse as a patch layer, must not repeat the plugin's own
@@ -62,7 +65,8 @@ const runCheck = async (name, fn) => {
   }
 };
 
-check("every locale namespace ships both languages with the same keys", () => {
+check("every metadata locale namespace ships all eight languages with the same keys", () => {
+  const METADATA_LANGS = ["en", "zh", "ja", "es", "fr", "de", "ru", "pt"];
   /** @type {string[]} */
   const namespaces = [];
   for (const entry of readdirSync(LOCALE, { withFileTypes: true })) {
@@ -70,25 +74,29 @@ check("every locale namespace ships both languages with the same keys", () => {
   }
   assert.ok(namespaces.length >= 5, `the row catalogs are present (found ${namespaces.join(", ")})`);
   for (const namespace of namespaces.sort()) {
-    const en = JSON.parse(readFileSync(join(LOCALE, namespace, "en.json"), "utf8"));
-    const zh = JSON.parse(readFileSync(join(LOCALE, namespace, "zh.json"), "utf8"));
-    const enLeaves = flatten(en);
-    const zhLeaves = new Map(flatten(zh));
-    assert.deepEqual([...zhLeaves.keys()].sort(), enLeaves.map(([key]) => key).sort(), `locale/${namespace}: en and zh expose the same key paths`);
-    for (const [key, enValue] of enLeaves) {
-      const zhValue = zhLeaves.get(key);
-      assert.equal(typeof enValue, "string", `locale/${namespace}: en ${key} is text`);
-      assert.equal(typeof zhValue, "string", `locale/${namespace}: zh ${key} is text`);
-      assert.ok(/** @type {string} */ (enValue).trim().length > 0, `locale/${namespace}: en ${key} is non-empty`);
-      assert.ok(/** @type {string} */ (zhValue).trim().length > 0, `locale/${namespace}: zh ${key} is non-empty`);
+    // The doctor CLI catalog rides the messages.ts resolver (en/zh only).
+    const langs = namespace === "doctor" ? ["en", "zh"] : METADATA_LANGS;
+    const enLeaves = flatten(JSON.parse(readFileSync(join(LOCALE, namespace, "en.json"), "utf8")));
+    for (const lang of langs) {
+      const leaves = new Map(flatten(JSON.parse(readFileSync(join(LOCALE, namespace, `${lang}.json`), "utf8"))));
+      assert.deepEqual([...leaves.keys()].sort(), enLeaves.map(([key]) => key).sort(), `locale/${namespace}: en and ${lang} expose the same key paths`);
+      for (const [key, enValue] of enLeaves) {
+        const value = leaves.get(key);
+        assert.equal(typeof enValue, "string", `locale/${namespace}: en ${key} is text`);
+        assert.equal(typeof value, "string", `locale/${namespace}: ${lang} ${key} is text`);
+        assert.ok(/** @type {string} */ (enValue).trim().length > 0, `locale/${namespace}: en ${key} is non-empty`);
+        assert.ok(/** @type {string} */ (value).trim().length > 0, `locale/${namespace}: ${lang} ${key} is non-empty`);
+      }
     }
   }
 });
 
-check("the root client locale files agree on their keys", () => {
-  const en = JSON.parse(readFileSync(join(LOCALE, "en.json"), "utf8"));
-  const zh = JSON.parse(readFileSync(join(LOCALE, "zh.json"), "utf8"));
-  assert.deepEqual(flatten(zh).map(([key]) => key).sort(), flatten(en).map(([key]) => key).sort(), "locale/en.json and locale/zh.json expose the same key paths");
+check("the root client locale files agree on their keys across all eight languages", () => {
+  const enLeaves = flatten(JSON.parse(readFileSync(join(LOCALE, "en.json"), "utf8")));
+  for (const lang of ["zh", "ja", "es", "fr", "de", "ru", "pt"]) {
+    const leaves = flatten(JSON.parse(readFileSync(join(LOCALE, `${lang}.json`), "utf8")));
+    assert.deepEqual(leaves.map(([key]) => key).sort(), enLeaves.map(([key]) => key).sort(), `locale/en.json and locale/${lang}.json expose the same key paths`);
+  }
 });
 
 check("every example patch parses, is addressable, and leaves the bundle rows alone", () => {

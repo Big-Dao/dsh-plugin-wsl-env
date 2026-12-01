@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Fatos do ambiente de shell WSL",
+    "description": "Contribui com os fatos do ambiente WSL (distribuição, shell de login real, diretório pessoal, portas em escuta) para o namespace gerenciado DSH_* injetado em cada chamada de shell do modelo — para sessões cujo espaço de trabalho está dentro de uma distribuição."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Automatische WSL-Preset-Auswahl",
+    "description": "Bindet das WSL-Preset an eine neue Sitzung, deren Arbeitsverzeichnis innerhalb einer Distribution liegt, und überschreibt nie eine ausdrückliche Auswahl des Bedieners."
+  }
+}

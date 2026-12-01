@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Seletor de diretórios compatível com WSL",
+    "description": "O seletor de espaço de trabalho para os dois mundos: seu nível raiz lista o diretório pessoal do Windows e todas as distribuições instaladas, para que os espaços de trabalho do host e do WSL compartilhem uma única caixa de diálogo. O diretório retornado é o que o auto-preset lê para escolher o ambiente."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Proveedor de subprocesos WSL",
+    "description": "El backend ctx.subprocess a nivel de composición: reescribe el lanzamiento de wsl.exe de la terminal de la GUI hacia la distribución fijada y el directorio Linux, para que la ventana de terminal de la derecha se abra dentro de WSL."
+  }
+}

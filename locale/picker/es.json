@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Selector de directorios compatible con WSL",
+    "description": "El selector de espacio de trabajo para ambos mundos: su nivel raíz muestra el directorio personal de Windows y todas las distribuciones instaladas, de modo que los espacios de trabajo del host y de WSL comparten un único diálogo. El directorio que devuelve es el que auto-preset lee para elegir el entorno."
+  }
+}

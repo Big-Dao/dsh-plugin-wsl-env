@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WSL-Subprozess-Anbieter",
+    "description": "Das ctx.subprocess-Backend auf Kompositionsebene: Schreibt den wsl.exe-Start des GUI-Terminals auf die festgelegte Distribution und das Linux-Verzeichnis um, sodass sich das rechte Terminalfenster in WSL öffnet."
+  }
+}

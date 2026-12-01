@@ -34,6 +34,12 @@
     },
     "./auto-preset/locale/en.json": "./locale/auto-preset/en.json",
     "./auto-preset/locale/zh.json": "./locale/auto-preset/zh.json",
+    "./auto-preset/locale/ja.json": "./locale/auto-preset/ja.json",
+    "./auto-preset/locale/es.json": "./locale/auto-preset/es.json",
+    "./auto-preset/locale/fr.json": "./locale/auto-preset/fr.json",
+    "./auto-preset/locale/de.json": "./locale/auto-preset/de.json",
+    "./auto-preset/locale/ru.json": "./locale/auto-preset/ru.json",
+    "./auto-preset/locale/pt.json": "./locale/auto-preset/pt.json",
     "./client": {
       "types": "./client.d.ts",
       "default": "./client.js"
@@ -64,6 +70,12 @@
     },
     "./locale/en.json": "./locale/en.json",
     "./locale/zh.json": "./locale/zh.json",
+    "./locale/ja.json": "./locale/ja.json",
+    "./locale/es.json": "./locale/es.json",
+    "./locale/fr.json": "./locale/fr.json",
+    "./locale/de.json": "./locale/de.json",
+    "./locale/ru.json": "./locale/ru.json",
+    "./locale/pt.json": "./locale/pt.json",
     "./package.json": "./package.json",
     "./paths": {
       "types": "./lib/paths.d.ts",
@@ -75,6 +87,12 @@
     },
     "./picker/locale/en.json": "./locale/picker/en.json",
     "./picker/locale/zh.json": "./locale/picker/zh.json",
+    "./picker/locale/ja.json": "./locale/picker/ja.json",
+    "./picker/locale/es.json": "./locale/picker/es.json",
+    "./picker/locale/fr.json": "./locale/picker/fr.json",
+    "./picker/locale/de.json": "./locale/picker/de.json",
+    "./picker/locale/ru.json": "./locale/picker/ru.json",
+    "./picker/locale/pt.json": "./locale/picker/pt.json",
     "./plugin-update": {
       "types": "./lib/plugin-update.d.ts",
       "default": "./lib/plugin-update.js"
@@ -85,6 +103,12 @@
     },
     "./preflight/locale/en.json": "./locale/preflight/en.json",
     "./preflight/locale/zh.json": "./locale/preflight/zh.json",
+    "./preflight/locale/ja.json": "./locale/preflight/ja.json",
+    "./preflight/locale/es.json": "./locale/preflight/es.json",
+    "./preflight/locale/fr.json": "./locale/preflight/fr.json",
+    "./preflight/locale/de.json": "./locale/preflight/de.json",
+    "./preflight/locale/ru.json": "./locale/preflight/ru.json",
+    "./preflight/locale/pt.json": "./locale/preflight/pt.json",
     "./sandbox-provider": {
       "types": "./lib/sandbox-provider.d.ts",
       "default": "./lib/sandbox-provider.js"
@@ -103,12 +127,24 @@
     },
     "./shell-env/locale/en.json": "./locale/shell-env/en.json",
     "./shell-env/locale/zh.json": "./locale/shell-env/zh.json",
+    "./shell-env/locale/ja.json": "./locale/shell-env/ja.json",
+    "./shell-env/locale/es.json": "./locale/shell-env/es.json",
+    "./shell-env/locale/fr.json": "./locale/shell-env/fr.json",
+    "./shell-env/locale/de.json": "./locale/shell-env/de.json",
+    "./shell-env/locale/ru.json": "./locale/shell-env/ru.json",
+    "./shell-env/locale/pt.json": "./locale/shell-env/pt.json",
     "./subprocess": {
       "types": "./lib/subprocess.d.ts",
       "default": "./lib/subprocess.js"
     },
     "./subprocess/locale/en.json": "./locale/subprocess/en.json",
     "./subprocess/locale/zh.json": "./locale/subprocess/zh.json",
+    "./subprocess/locale/ja.json": "./locale/subprocess/ja.json",
+    "./subprocess/locale/es.json": "./locale/subprocess/es.json",
+    "./subprocess/locale/fr.json": "./locale/subprocess/fr.json",
+    "./subprocess/locale/de.json": "./locale/subprocess/de.json",
+    "./subprocess/locale/ru.json": "./locale/subprocess/ru.json",
+    "./subprocess/locale/pt.json": "./locale/subprocess/pt.json",
     "./update-check": {
       "types": "./lib/update-check.d.ts",
       "default": "./lib/update-check.js"

@@ -172,6 +172,10 @@ test:browser 15/15。
 
 ### W6 — locale 新语言元数据（M）
 
+状态：**已执行（2026-12-01）**。6 个元数据目录 × ja/es/fr/de/ru/pt 共 36 文件
++ 36 exports；doctor CLI 目录保持 en/zh（messages.ts 独立机制）；
++locales-examples 扩展到 8 语言。
+
 改动面：
 
 - 补 ja/es/fr/de/ru/pt（上游 `SHIPPED_LOCALE_IDS` 减去已有 en/zh）：

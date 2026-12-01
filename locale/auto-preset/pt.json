@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Seleção automática do preset WSL",
+    "description": "Vincula o preset WSL a uma nova sessão cujo diretório de trabalho está dentro de uma distribuição, e nunca substitui uma escolha explícita do operador."
+  }
+}

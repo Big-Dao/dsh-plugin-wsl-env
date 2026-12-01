@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ambiente de execução WSL",
+    "description": "Abre o espaço de trabalho do projeto dentro de uma instância Linux do WSL: a execução de comandos, os scripts de shell e o acesso a arquivos ocorrem no ambiente Linux para obter todo o conjunto de ferramentas de shell Linux, com os comandos confinados pelo bubblewrap."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Pré-vérification du bac à sable WSL",
+    "description": "Sonde bubblewrap à l'ouverture d'une session de distribution et signale un bwrap absent ou inutilisable sous forme d'avertissement accompagné du remède exact — au lieu que l'erreur fail-closed de la première commande soit le moment de la découverte. Purement consultatif ; n'installe jamais rien."
+  }
+}

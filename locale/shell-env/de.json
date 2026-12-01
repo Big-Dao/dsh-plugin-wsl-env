@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WSL-Shell-Umgebungsfakten",
+    "description": "Steuert die Fakten der WSL-Umgebung (Distribution, echte Login-Shell, Home-Verzeichnis, lauschende Ports) zum verwalteten DSH_*-Namensraum bei, der in jeden Modell-Shell-Aufruf injiziert wird — für Sitzungen, deren Arbeitsbereich innerhalb einer Distribution liegt."
+  }
+}

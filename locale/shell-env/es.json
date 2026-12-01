@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Datos del entorno de shell WSL",
+    "description": "Aporta los datos del entorno WSL (distribución, shell de inicio de sesión real, directorio personal, puertos en escucha) al espacio de nombres administrado DSH_* que se inyecta en cada llamada de shell del modelo, para sesiones cuyo espacio de trabajo está dentro de una distribución."
+  }
+}

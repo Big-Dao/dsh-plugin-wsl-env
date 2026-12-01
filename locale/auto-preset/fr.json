@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Sélection automatique du préréglage WSL",
+    "description": "Lie le préréglage WSL à une nouvelle session dont le répertoire de travail se trouve dans une distribution, et ne remplace jamais un choix explicite de l'opérateur."
+  }
+}

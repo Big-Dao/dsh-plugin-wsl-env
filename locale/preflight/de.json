@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WSL-Sandbox-Vorprüfung",
+    "description": "Prüft bubblewrap beim Öffnen einer Distributions-Sitzung und meldet ein fehlendes oder unbrauchbares bwrap als Warnung mit der genauen Abhilfe — statt dass der Fail-closed-Fehler des ersten Befehls der Entdeckungsmoment ist. Nur hinweisend; installiert niemals etwas."
+  }
+}

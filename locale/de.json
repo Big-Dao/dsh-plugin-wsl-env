@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WSL-Ausführungsumgebung",
+    "description": "Öffnet den Projekt-Arbeitsbereich in einer WSL-Linux-Instanz: Befehlsausführung, Shell-Skripte und Dateizugriff laufen in der Linux-Umgebung für die vollständige Linux-Shell-Toolchain, wobei Befehle durch bubblewrap eingeschränkt werden."
+  }
+}

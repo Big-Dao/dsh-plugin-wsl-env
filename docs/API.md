@@ -20,7 +20,6 @@ this page is the quick tour.
 | `./subprocess` | `WslSubprocessRuntime` | the terminal/subprocess runtime |
 | `./preflight` | the `wsl-preflight` row | session-start advisories (and once at plugin load with `startup: true`) |
 | `./cwd-prompt` | the `wsl-cwd-prompt` row | rewrites the runtime context's working directory to the distro's POSIX form |
-| `./cwd-prompt-tool` | the `wsl-cwd-prompt-tool` row | serves the model's read/`cd` tool with distro-POSIX `cwd` output |
 | `./file-reference-wsl` | `traversalArgv`, `parseTraversalListing`, `FileReferenceTraversal`, … | the distro-side traversal strategy for `@` completion (pure library — built and tested, not yet wired to a row; see ARCHITECTURE) |
 | `./wsl-doctor-tool` | the `wsl-doctor-tool` row | the `wsl_doctor` model tool: in-process diagnosis with scoping (`depth`, `section`) |
 | `./wsl-doctor-command` | the `wsl-doctor-command` row | the `/wsl-doctor` UI command: spawns the standalone doctor CLI, renders detached from model history |

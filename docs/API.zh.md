@@ -19,7 +19,6 @@
 | `./subprocess` | `WslSubprocessRuntime` | 终端/子进程运行时 |
 | `./preflight` | `wsl-preflight` 行 | 会话启动提示（以及在插件加载时以 `startup: true` 执行一次） |
 | `./cwd-prompt` | `wsl-cwd-prompt` 行 | 将运行时上下文的工作目录改写为发行版的 POSIX 形式 |
-| `./cwd-prompt-tool` | `wsl-cwd-prompt-tool` 行 | 为模型的读取/`cd` 工具提供以发行版 POSIX 形式表示的 `cwd` 输出 |
 | `./file-reference-wsl` | `traversalArgv`、`parseTraversalListing`、`FileReferenceTraversal`、… | 用于 `@` 补全的发行版侧遍历策略（纯库——已构建并测试，尚未接入行；见 ARCHITECTURE） |
 | `./wsl-doctor-tool` | `wsl-doctor-tool` 行 | `wsl_doctor` 模型工具：带作用域（`depth`、`section`）的进程内诊断 |
 | `./wsl-doctor-command` | `wsl-doctor-command` 行 | `/wsl-doctor` UI 命令：启动独立 doctor CLI，渲染结果不进入模型历史 |

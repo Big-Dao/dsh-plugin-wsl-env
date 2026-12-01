@@ -40,6 +40,18 @@ were part of the record.
   SUPPORT, MIGRATION, AGENTS, the protocol/seam notes and PARITY name the new
   floor; the weekly canary now reports no delta against the pinned line.
 
+### Removed
+
+- **The `wsl-cwd-prompt-tool` row and the `./cwd-prompt-tool` export.**
+  Upstream removed the model-facing `working_directory` tool in
+  0.2.3-alpha.1 (`ed30d274f1`): only Host operations move a Session's
+  directory, and `workingDirectory.set()` moves the workspace-write boundary
+  with it. The replacement row this plugin mounted let the model move that
+  boundary by `cd`; the 2026-12-01 adjudication removes it to align with the
+  Host-only contract. The `wsl-cwd-prompt` display rewrite stays. A bash `cd`
+  lasts for its own command; persistent directory changes ride Host
+  operations (`enter_worktree`/`exit_worktree`, the workspace choice).
+
 ### Fixed
 
 - **The native agent binaries build reproducibly across machines (#118).**

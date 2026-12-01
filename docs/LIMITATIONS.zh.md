@@ -213,6 +213,12 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   解码，dash/bash 的变量无法持有 NUL，末尾换行也会被剥掉；native agent
   逐字节原样传递。依赖 NUL 分隔的输入（如 `git check-ignore -z`）需要
   native 后端——默认的 `agentBackend: auto` 在可用时即选 native。
+- **不提供模型面 `working_directory` 工具。** 上游自 0.2.3-alpha.1 起移除
+   该工具（`ed30d274f1`）：工作区只经 Host 操作移动（`enter_worktree`/
+   `exit_worktree`、会话工作区选择），`workingDirectory.set()` 会移动工作区
+   写边界。本插件曾以 `wsl-cwd-prompt-tool` 行复活该工具，2026-12-01 裁决
+   移除以对齐契约。bash 的 `cd` 仅对当次命令生效；`wsl-cwd-prompt` 的显示
+   重写保留，Host 移动后的目录仍以 POSIX 形式呈现。
 
 ## Agent 诊断
 

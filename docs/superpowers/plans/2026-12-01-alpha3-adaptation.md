@@ -118,6 +118,9 @@ PEER-PARITY 的 writeBytes 注记由 W8 收口。LIMITATIONS 无既有条目需�
 
 ### W4 — working_directory 替换工具行移除（M）
 
+状态：**已执行（2026-12-01）**。移除清单全部落地；LIMITATIONS 双语记录
+cd 语义；CHANGELOG Unreleased/Removed 记录。
+
 移除清单（核对 grep 完备）：
 
 - `cordis.patch.yml`：删顶层 `tool-working-directory` disable 及注释

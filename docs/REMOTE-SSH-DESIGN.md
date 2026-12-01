@@ -206,9 +206,9 @@ a dependency** (design principle 5: upstream-ready, not upstream-dependent).
   philosophy: no file tool reads or writes through the stub; every provider's
   coordinate functions map stub → remote POSIX.
 - The model-visible cwd is rewritten to remote POSIX by the existing
-  [src/cwd-prompt.ts](../src/cwd-prompt.ts) /
-  [src/cwd-prompt-tool.ts](../src/cwd-prompt-tool.ts) adapters (extended, not
-  a new mechanism).
+  [src/cwd-prompt.ts](../src/cwd-prompt.ts) adapter (extended, not
+  a new mechanism); the sibling `cwd-prompt-tool` adapter was removed
+  2026-12-01 with the upstream Host-only workspace contract.
 - Costs (must be documented):
   - The four-dialect problem is inherited: an absolute POSIX path handed to
     `grep` is still win32-normalized by the host (the `C:\home\...` symptom

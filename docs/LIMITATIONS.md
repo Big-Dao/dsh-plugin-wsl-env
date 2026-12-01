@@ -252,6 +252,14 @@ absolute path to pin one.
   agent delivers the bytes verbatim — a feed that relies on NUL separators
   (such as `git check-ignore -z`) needs the native backend, which the default
   `agentBackend: auto` picks whenever it is available.
+- **No model-facing `working_directory` tool.** Upstream removed the tool in
+   0.2.3-alpha.1 (`ed30d274f1`): only Host operations move a workspace
+   (`enter_worktree`/`exit_worktree`, the session workspace choice), and
+   `workingDirectory.set()` moves the workspace-write boundary with it. This
+   plugin briefly revived the tool as the `wsl-cwd-prompt-tool` row; the
+   2026-12-01 adjudication removed it to align with the contract. A bash `cd`
+   lasts for its own command only; the `wsl-cwd-prompt` display rewrite stays,
+   so a Host move still shows the directory in its POSIX form.
 
 ## Agent diagnostics
 

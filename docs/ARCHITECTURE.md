@@ -398,13 +398,19 @@ and `sandboxMode` returns `undefined`.
 
 ## Error codes
 
-The plugin raises `FsError`s with a code the tool layer maps, and `wsl.exe`'s own
-failures are named as well. Every `FsError` code the plugin itself raises appears
-below — a model sees the code, and a reader asking what refused them finds it here.
-Codes the shipped host stack raises behind a drive path pass through
-`lib/fs-routing.js` unchanged and are the peer's, not this table's; the GUI file
-service is the shipped `workspace-files` row, so its wire refusals are the peer's
-own dialect, described after the table.
+The plugin raises peer error classes with a code the tool layer maps: `FS_*`
+codes ride `FsError`, while `SANDBOX_UNAVAILABLE`/`SANDBOX_INVALID_ROOT` ride
+the peer's HarnessError classes (`SandboxUnavailableError`/
+`SandboxInvalidRootError`); `wsl.exe`'s own failures are named as well. Every
+code the plugin itself raises appears below — a model sees the code, and a
+reader asking what refused them finds it here. `FS_OUTSIDE_DISTRO` is a
+plugin-owned code, absent from the peer's `FS_ERROR_CODES` vocabulary: the tool
+layer special-cases only `FS_SANDBOX_DENIED` and passes every other code
+through unchanged, which is the correct behavior. Codes the shipped host stack
+raises behind a drive path pass through `lib/fs-routing.js` unchanged and are
+the peer's, not this table's; the GUI file service is the shipped
+`workspace-files` row, so its wire refusals are the peer's own dialect,
+described after the table.
 
 | Code | Raised by | Meaning | What clears it |
 |---|---|---|---|

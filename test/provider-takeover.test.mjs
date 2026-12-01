@@ -306,6 +306,33 @@ check("a missing host git resolves to the distro sentinel; every other name reth
   await assert.rejects(() => row.resolveExecutable("pwsh.exe", {}, undefined), /spawn pwsh\.exe ENOENT/);
 });
 
+check("a missing host node resolves to the distro's login-shell node; a nodeless distro rethrows", async () => {
+  const { row } = await mountSubprocess({ distro: "ubuntu" });
+  shipped.resolveExecutable = async (/** @type {string} */ command) => {
+    throw Object.assign(new Error(`spawn ${command} ENOENT`), { code: "ENOENT" });
+  };
+  /** @type {string[]} */
+  const queries = [];
+  row.sandboxInternals.agentFor = () => ({
+    exec: async (/** @type {import("../lib/agent-exec.js").AgentExecRequest} */ request) => {
+      queries.push(request.argv.join(" "));
+      return { exitCode: 0, stdout: Buffer.from("/home/andy/.local/share/fnm/aliases/default/bin/node\n"), stderr: Buffer.alloc(0) };
+    },
+  });
+  assert.equal(await row.resolveExecutable("node", {}, undefined), "/home/andy/.local/share/fnm/aliases/default/bin/node", "the absolute Linux path the sandbox passes through to bwrap");
+  assert.equal(queries.length, 1);
+  const query = queries[0];
+  assert.ok(query);
+  assert.match(query, /command -v node/, "the query rides the login shell so version-manager installs resolve");
+  await row.resolveExecutable("node", {}, undefined);
+  assert.equal(queries.length, 1, "the resolution is cached per distro");
+  const { row: nodeless } = await mountSubprocess({ distro: "ubuntu" });
+  nodeless.sandboxInternals.agentFor = () => ({
+    exec: async () => ({ exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }),
+  });
+  await assert.rejects(() => nodeless.resolveExecutable("node", {}, undefined), /spawn node ENOENT/, "a distro without node rethrows the original lookup error");
+});
+
 // ── picker: virtual levels and distro-side operations ────────────────────────
 
 checkPosix("the category level offers the host and WSL branches and the preferred home", async () => {

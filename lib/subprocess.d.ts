@@ -140,6 +140,8 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
         /** Replace the resident the routed sandbox spawns run on. */
         agentFor?: (distro: string) => AgentExecRunner;
     };
+    /** Per-distro node resolution, shared by concurrent lookups; failures are not cached. */
+    private readonly nodePaths;
     static Config: z<Schemastery.ObjectS<NoInfer<{
         /**
          * Distro mode: empty/`"auto"` follows the launch directory, `"default"`
@@ -354,6 +356,17 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
      * `git-route.ts`'s `DISTRO_GIT_SENTINEL` for the routing side.
      */
     resolveExecutable(command: string, env: Record<string, string> | undefined, signal: AbortSignal | undefined): Promise<string>;
+    /**
+     * The distro's node, resolved once per distro through the resident's
+     * login shell (the resident itself inherits the standard PATH, which a
+     * version-manager install is not on). Undefined when the distro has no
+     * node or the resident cannot answer — the caller rethrows its own error.
+     *
+     * @param distro - the distro to resolve in.
+     * @param signal - the caller's cancellation.
+     * @returns the absolute Linux node path, or undefined.
+     */
+    private distroNodePath;
     /**
      * The environment one `wsl.exe` launch forwards: the safe list plus every
      * managed `DSH_*` name, admitted through `WSLENV` and never `PATH` — see the

@@ -267,6 +267,16 @@ REQUIREMENTS、watch §7 项 4。
 清除语义）。单测：git-route/sandbox-route 各增一例。既有缺陷，非 W1–W8
 引入；修复后需 sync + 重启（或 HMR 热替换）再重试 enter_worktree。
 
+### W10 — worktree 服务的 node 解析（G1 阻塞项，2026-12-01 发现并执行）
+
+状态：**已执行（2026-12-01）**。W9 修复后 `enter_worktree` 进展到
+prepareDirectory，暴露第二个既有缺口：上游 worktree 的 `nodeCommand`
+默认裸名 `node`，桌面 Windows 宿主 PATH 无 node。修复：root subprocess
+的 `resolveExecutable` 在宿主查找失败时经发行版登录 shell 解析 node
+（`command -v node`，按 distro 缓存、失败不缓存），返回绝对 Linux 路径
+穿过围栏；无 node 的发行版原样重抛。单测：provider-takeover 增一例
+（解析/缓存/无 node 重抛）。既有缺陷，非 W1–W8 引入。
+
 ## 2. 顺序与提交策略
 
 顺序：**W1 → W2 → W3 → W4 → W5 → W6 → W7 → W8 → G1**。

@@ -269,6 +269,15 @@
     - id: auto-preset
       name: 'dsh-plugin-wsl-env/auto-preset'
 
+    # Linked-worktree Git-directory grants for WSL sessions: the distro-side
+    # mirror of upstream sandbox-policy-git, whose win32 gate skips Windows
+    # hosts while this plugin's distro bwrap DOES honor additional writable
+    # roots. Registers the shared Git directory of a linked worktree through
+    # ctx.sandboxPolicy.registerWritableRoot, following the Session's
+    # directory; advisory, never blocks a command.
+    - id: wsl-worktree-grants
+      name: 'dsh-plugin-wsl-env/worktree-grants'
+
     # Session-start sandbox preflight: when a distro session opens, run the
     # providers' own bwrap usability probe (shared cache, so the first confined
     # command pays nothing) and surface a missing or broken bubblewrap as a

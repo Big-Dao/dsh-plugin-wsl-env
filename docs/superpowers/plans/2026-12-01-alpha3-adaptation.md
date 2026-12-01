@@ -292,6 +292,16 @@ git 把 UNC 当相对名创建怪物目录。修复：`sandboxSpawnRewrite` 对�
 终端无完成信号。改为前台 `tail --pid` 流式日志 + wait worker + 传播退出码；
 worker 仍 setsid 脱离（关终端不杀套件）。CONTRIBUTING 双语更新。
 
+### W13 — 正斜杠 UNC 路由（2026-12-01，用户报告文档链接失败）
+
+状态：**已执行（2026-12-01）**。会话内点击文档链接报"文件不存在"。
+排查实证：服务端路由对 POSIX 绝对路径 + UNC cwd 解析正确（scratch
+实测）；客户端资源地址往返无损，但把 UNC 归一化为正斜杠
+（`//wsl.localhost/...`），`isWslUnc`/`uncToPosix` 只认反斜杠形态 →
+该形态落入 distro 后被当字面路径 → notFound。修复：`paths.ts` UNC_RE
+双分隔符形态（仍拒非 WSL share 与单斜杠 POSIX）。单测：paths/fs-routing
+各增例；scratch 实测正斜杠 UNC lstat/resolve 命中。
+
 ## 2. 顺序与提交策略
 
 顺序：**W1 → W2 → W3 → W4 → W5 → W6 → W7 → W8 → G1**。

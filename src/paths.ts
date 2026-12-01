@@ -22,8 +22,13 @@
 
 import { posix } from "node:path";
 
-/** The WSL UNC share prefix Node can read. `\\wsl$\<distro>\...` is the legacy spelling. */
-const UNC_RE = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(?:\\([\s\S]*))?$/i;
+/**
+ * The WSL UNC share prefix Node can read. `\\wsl$\<distro>\...` is the legacy
+ * spelling. Both separator styles are accepted: the client's resource
+ * addresses normalize a UNC to forward slashes (`//wsl.localhost/<distro>/...`)
+ * before the Host filesystem sees it, and that spelling names the same share.
+ */
+const UNC_RE = /^(?:\\\\|\/\/)wsl(?:\.localhost|\$)[\\/]([^\\/]+)(?:[\\/]([\s\S]*))?$/i;
 const DRIVE_RE = /^([A-Za-z]):[\\/]([\s\S]*)$/;
 
 /** A distro identity and the Linux path inside it, as {@link uncToPosix} returns. */
@@ -62,7 +67,8 @@ function toWindowsSlashes(value: string): string {
  * Whether a string is the WSL UNC share rather than an ordinary Windows path.
  *
  * @param value - candidate path.
- * @returns true for `\\wsl.localhost\...` and `\\wsl$\...`.
+ * @returns true for `\\wsl.localhost\...`, `\\wsl$\...`, and their
+ *   forward-slash spellings (`//wsl.localhost/...`, `//wsl$/...`).
  */
 export function isWslUnc(value: string): boolean {
   return UNC_RE.test(String(value));
@@ -191,7 +197,8 @@ export function posixToUnc(distro: string, linuxPath: string): string {
 /**
  * Map a WSL UNC path back onto the distro and Linux path it names.
  *
- * @param uncPath - a `\\wsl.localhost\<distro>\...` path; absent is not a UNC path.
+ * @param uncPath - a `\\wsl.localhost\<distro>\...` path (either separator
+ *   style); absent is not a UNC path.
  * @returns the distro and Linux path, or undefined for any other path.
  */
 export function uncToPosix(uncPath?: string): DistroPath | undefined {

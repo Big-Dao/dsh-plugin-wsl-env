@@ -58,6 +58,11 @@ check("inputIsDistro names the distro for UNC inputs only", () => {
   assert.equal(inputIsDistro("\\\\wsl.localhost\\ubuntu\\home\\x"), true);
   assert.equal(inputIsDistro(undefined), false);
   assert.equal(inputIsDistro("C:\\proj"), false);
+  // The client's resource addresses normalize UNC to forward slashes; the
+  // routing must recognize that spelling on every host.
+  assert.equal(inputIsDistro("//wsl.localhost/ubuntu/home/x", "win32"), true);
+  assert.equal(inputIsDistro("//wsl.localhost/ubuntu/home/x", "linux"), true);
+  assert.equal(inputIsDistro("//server/share/x", "win32"), false, "a non-WSL share is not a distro");
 });
 
 check("inputIsDistro reads POSIX absolutes as distro coordinates on a Windows host", () => {

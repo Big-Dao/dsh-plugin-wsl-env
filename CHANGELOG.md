@@ -54,6 +54,14 @@ were part of the record.
 
 ### Fixed
 
+- **Forward-slash WSL UNC paths route to the distro.** The client's
+  resource addresses normalize a UNC to forward slashes
+  (`//wsl.localhost/<distro>/...`) before the Host filesystem sees it;
+  `isWslUnc`/`uncToPosix` recognized only the backslash spelling, so a
+  document link carrying that form fell through to a literal distro path
+  and the preview reported "file not found". The UNC pattern now accepts
+  both separator styles (and still rejects non-WSL shares and
+  single-slash POSIX paths).
 - **`probe:all-closed` shows when it finishes.** The launcher spawned a
   detached worker and exited immediately, leaving the terminal no completion
   signal (the verdict only landed in the scratch log). The launcher now

@@ -30,12 +30,19 @@ check("isWslUnc accepts both share spellings", () => {
   assert.equal(isWslUnc("\\\\wsl$\\ubuntu\\home"), true);
   assert.equal(isWslUnc("C:\\Users"), false);
   assert.equal(isWslUnc("/home/andy"), false);
+  // The client's resource addresses normalize UNC to forward slashes.
+  assert.equal(isWslUnc("//wsl.localhost/ubuntu/home/andy/proj"), true);
+  assert.equal(isWslUnc("//wsl$/ubuntu/home"), true);
+  assert.equal(isWslUnc("//server/share/file"), false, "a non-WSL UNC is not a distro identity");
+  assert.equal(isWslUnc("/wsl.localhost/ubuntu/home"), false, "a single slash is a POSIX path, not a share");
 });
 
 check("uncToPosix extracts distro and Linux path", () => {
   assert.deepEqual(uncToPosix(UNC), { distro: "ubuntu", linuxPath: "/home/andy/proj" });
   assert.deepEqual(uncToPosix("\\\\wsl.localhost\\ubuntu"), { distro: "ubuntu", linuxPath: "/" });
   assert.equal(uncToPosix("C:\\Users"), undefined);
+  assert.deepEqual(uncToPosix("//wsl.localhost/ubuntu/home/andy/proj"), { distro: "ubuntu", linuxPath: "/home/andy/proj" });
+  assert.deepEqual(uncToPosix("//wsl.localhost/ubuntu"), { distro: "ubuntu", linuxPath: "/" });
 });
 
 check("isUnderDistro is case-insensitive and scoped", () => {

@@ -81,6 +81,9 @@ flag upstream" PASS 行、exit 0；`pnpm test` 绿。
 
 ### W3 — writeBytes 实现（M）
 
+状态：**已执行（2026-12-01）**。三层实现 + fs-substrate/composition 单测；
+传输层未动。
+
 设计决定：
 
 - **纯宿主侧编排**，传输层不动（见 §0 事实）。

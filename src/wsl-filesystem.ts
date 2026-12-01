@@ -22,7 +22,7 @@ import { defaultDistro, runCapture } from "./wsl.js";
 import { validateWritableRootsConfig } from "./writable-roots.js";
 import { SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import type { Context } from "@deepseek-ai/cordis";
-import type { FileSystem, FsDeleteOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsErrorCode, FsInfo, FsMoveOutcome, FsPathInfo, FsTarget, FsVersion, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
+import type { FileSystem, FsDeleteOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsErrorCode, FsInfo, FsMoveOutcome, FsPathInfo, FsTarget, FsVersion, FsWriteBytesOutcome, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
 import type { ConfinedSandboxMode, SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
 import { ProviderRuntimeBook, distroHome, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted, wslWritableRoots, SessionEndWatch } from "./provider-common.js";
 
@@ -980,6 +980,31 @@ export class WslFileSystem extends LocalFileSystem {
     const fenced = await this.checkedTarget(target, policy);
     try {
       return (await (await this.substrateForTarget(fenced)).writeText(fenced, content, expected, signal, policy)) as FsWriteOutcome;
+    } catch (error) {
+      throw this.peerError(error);
+    }
+  }
+
+  /**
+   * Fence the byte write by the per-call policy, then publish through the
+   * substrate. The fence and the forwarded guard are the ones `writeText`
+   * uses; the bytes are stored verbatim — no decoding, no diff basis, no
+   * line-ending normalization — so a consumer materializes content it already
+   * holds inside this execution world.
+   *
+   * @param target - the resolved target.
+   * @param data - the exact bytes to store.
+   * @param expected - the write intent.
+   * @param signal - optional cancellation.
+   * @param sandboxPolicy - the per-call mode and workspace root; omit for the
+   *   deployment policy.
+   * @returns the byte-write outcome.
+   */
+  async writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteBytesOutcome> {
+    const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
+    const fenced = await this.checkedTarget(target, policy);
+    try {
+      return (await (await this.substrateForTarget(fenced)).writeBytes(fenced, data, expected, signal, policy)) as FsWriteBytesOutcome;
     } catch (error) {
       throw this.peerError(error);
     }

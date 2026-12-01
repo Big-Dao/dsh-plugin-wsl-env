@@ -213,6 +213,15 @@ export declare class WslRoutingFileSystem extends LocalFileSystem {
     writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<import("@deepseek-ai/dsh-fs").FsWriteOutcome>;
     /**
      * @param target - the resolved target.
+     * @param data - the exact bytes to store.
+     * @param expected - the guarded-write intent.
+     * @param signal - cancels the write.
+     * @param sandboxPolicy - the confined policy the distro side honors; the
+     *   host backend takes no such parameter.
+     */
+    writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<import("@deepseek-ai/dsh-fs").FsWriteBytesOutcome>;
+    /**
+     * @param target - the resolved target.
      * @param edit - the literal edit.
      * @param expected - the version the edit was based on.
      * @param signal - cancels the edit.

@@ -8,7 +8,7 @@ import { SessionRuntimes } from "./session-runtime.js";
 import type { SessionRuntimeEntry } from "./session-runtime.js";
 import { type SocketIsolation } from "./socket-isolation.js";
 import type { Context } from "@deepseek-ai/cordis";
-import type { FileSystem, FsDeleteOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsInfo, FsMoveOutcome, FsPathInfo, FsTarget, FsVersion, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
+import type { FileSystem, FsDeleteOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsInfo, FsMoveOutcome, FsPathInfo, FsTarget, FsVersion, FsWriteBytesOutcome, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
 import { ProviderRuntimeBook, SessionEndWatch } from "./provider-common.js";
 type PatchHunks = Parameters<FileSystem["patchText"]>[1];
@@ -694,6 +694,22 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @returns the write outcome.
      */
     writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteOutcome>;
+    /**
+     * Fence the byte write by the per-call policy, then publish through the
+     * substrate. The fence and the forwarded guard are the ones `writeText`
+     * uses; the bytes are stored verbatim — no decoding, no diff basis, no
+     * line-ending normalization — so a consumer materializes content it already
+     * holds inside this execution world.
+     *
+     * @param target - the resolved target.
+     * @param data - the exact bytes to store.
+     * @param expected - the write intent.
+     * @param signal - optional cancellation.
+     * @param sandboxPolicy - the per-call mode and workspace root; omit for the
+     *   deployment policy.
+     * @returns the byte-write outcome.
+     */
+    writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteBytesOutcome>;
     /**
      * Fence the edit by the same policy, keeping the guard's observable
      * behaviour.

@@ -231,10 +231,10 @@ to `string | Uint8Array`; the text path still names `utf8`, so the
 replicated text mechanics are untouched. The `FileSystem` base gained
 `writeBytes` with a default `FS_IO_ERROR` rejection ("This filesystem
 provider cannot write bytes.", `@deepseek-ai/dsh-fs@0.2.3-alpha.3`
-`lib/index.js:162`), which `fs-local` overrides and this plugin's WSL
-providers do not implement — the gap is tracked in
-[watch-2026-12-01-alpha.3](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/watch-2026-12-01-alpha.3.md) §2.6, not
-here. The full function-by-function re-walk (pack the alpha.3 tarballs,
+`lib/index.js:162`), which `fs-local` overrides; this plugin's WSL providers
+serve it since 2026-12-01 (plan W3: the same forwarded guards and atomic
+publication, no decoding and no diff basis). The full function-by-function
+re-walk (pack the alpha.3 tarballs,
 check the sha512, re-anchor the table's line references) is pending
 maintenance.
 

@@ -220,6 +220,33 @@ export declare class AgentSubstrate {
         after: string;
     }>;
     /**
+     * Write a whole file from exact bytes with the host backend's orchestration:
+     * probe, guard, atomic publication, outcome shape — no decoding, no diff
+     * basis, no line-ending normalization. The guard is FORWARDED the same way
+     * `writeText` forwards it: a guarded create publishes with the distro-side
+     * no-replace link, and a `replaceIfVersion` write carries its version into
+     * the op, where the agent re-verifies it before the rename and refuses with
+     * `FS_STALE_VERSION` on a mismatch.
+     *
+     * @param target - the resolved target.
+     * @param data - the exact bytes to store.
+     * @param expected - the write intent.
+     * @param signal - cancels the write.
+     * @param policy - the resolved policy this write was fenced with; selects
+     *   the confined resident when stage-two routing is wired.
+     */
+    writeBytes(target: ResolvedTarget, data: Uint8Array, expected: {
+        kind: string;
+        version?: string;
+    } | undefined, signal?: AbortSignal, policy?: {
+        mode: string;
+        workspaceRoot: string;
+        sessionId?: string;
+    } | undefined): Promise<{
+        operation: string;
+        version: string;
+    }>;
+    /**
      * Edit a text file with the host backend's orchestration: probe, version
      * guard, LF-normalized read, literal replacement, line-ending restore,
      * atomic publication, outcome shape. The version the edit was based on

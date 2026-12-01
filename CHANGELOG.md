@@ -63,6 +63,38 @@ were part of the record.
   `agent/native/spike/rust-toolchain.toml` (the pin lives at the repository
   root).
 
+- **A distro session's host-plane sandbox calls now run confined inside the
+  distro.** `ctx.sandbox` is served by `lib/sandbox-provider.js`
+  (`WslSandboxProvider`, row `sandbox-wsl`): a host workspace is delegated
+  unchanged to the shipped `LocalSandboxProvider`, and a
+  `\\wsl.localhost\<distro>\...` workspace gets the distro-side `bwrap` profile.
+  The root `subprocess` row recognises that argv and launches it over the
+  resident agent (one-shot `wsl.exe --exec` when the agent is out), translating
+  the spawn's path-shaped `GIT_*` environment and binding a git snapshot's
+  private index/object store — the caller's own scratch, not the whole temp
+  root. A git program is normalised to the distro's `git`; a program only the
+  host can run is refused with `SANDBOX_UNAVAILABLE` and that reason. The
+  failure that motivated it: the forge panel's Git status, the worktree
+  service, the terminal controller's agent launches and `ptc-runtime` resolve
+  the session's policy and call `ctx.sandbox.confine`, so the win32 chain tried
+  a windows-acl workspace grant on the 9P share — `GetNamedSecurityInfoW`
+  answered Win32 1 (`ERROR_INVALID_FUNCTION`) — and the session panel reported
+  `sandbox-local: windows-acl workspace grant failed` (R32).
+- **The routed-sandbox spawn now carries the full subprocess handle.** A distro
+  workspace's confined spawn (`lib/sandbox-exec.js`) returned a collected handle
+  without the seam's `waitForExit`, so the forge panel's `runGit` — which ends
+  with `child.terminate(); await child.waitForExit()` — failed with
+  `child.waitForExit is not a function`, the panel reported "could not read git
+  information", and the per-turn changed-files card (fed by the same git path)
+  stayed empty. The handle now implements `waitForExit` (true once the routed
+  exec settles, delegated to the one-shot handle when the resident is out,
+  `false` on an aborted drain) and `terminate`; `test/sandbox-spawn.test.mjs`
+  mounts the real provider with a scripted resident so the seam's members are
+  asserted at the boundary that missed them. A separate control channel
+  (`stdio.control: "pipe"`, such as the `ptc-runtime` worker protocol) is now
+  refused by name: `wsl.exe` forwards no extra file descriptors, and a loud
+  refusal beats a silently dead pipe.
+
 ## [0.31.0] - 2026-11-29
 
 The review-fix wave for the 0.30.0 findings (#122-#132): the write plane

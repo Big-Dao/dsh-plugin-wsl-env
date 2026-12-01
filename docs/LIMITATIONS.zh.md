@@ -109,6 +109,22 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
 
 ## 沙箱
 
+- **根 `ctx.sandbox` 的发行版支路只覆盖能在发行版内运行的命令** —— 宿主平面的
+  行（forge 的 Git 状态、worktree、终端控制器的 agent 启动、`ptc-runtime`）把
+  会话工作区交给 `ctx.sandbox.confine`；插件把它包成发行版侧 `bwrap` profile，
+  由根 `subprocess` 行经常驻 agent 执行，agent 不在时退回一次性
+  `wsl.exe --exec`。git 可执行文件归一化为 distro 的 `git`，绝对 Linux 路径
+  原样保留；只能宿主运行的程序（如 `powershell.exe`）以
+  `SANDBOX_UNAVAILABLE` 拒绝并说明原因。要求实时流（`stdio` 的
+  `"pipe"`/`"inherit"`）的调用方直接走一次性路径，每条命令多付约 230 ms 的
+  `wsl.exe` 启动；要求独立 control 通道（`stdio.control: "pipe"`，例如
+  `ptc-runtime` 的 worker 协议）的调用方被明确拒绝——`wsl.exe` 不转发额外
+  文件描述符，control 管道到不了发行版内的程序，与其静默失效不如报错。git 快照的私有 index/object store 位于宿主临时目录，spawn 时
+  以 `--bind` 插入 profile——只授调用方自己声明的目录，不是整个临时根；因此
+  这些命令在 `workspace-write` 下可写发行版工作区、`/tmp`、`/dev/shm` 与这份
+  scratch，仍不授予 `$HOME` 下的工具链缓存（用 `writableRoots`），`enforcement`
+  仍是 `partial`。终端控制器的 agent 终端送的是宿主 shell，仍会被拒绝；GUI 里
+  用户自己打开的终端不走这条约束。
 - **一次性回退路径只有宿主截止时间** —— `wsl.exe` 被杀时不会把 kill 传进
   发行版，因此 Linux 进程树可能比调用活得更久。长命令建议
   `agent: true` 并使用会话 runtime。
@@ -262,8 +278,10 @@ Windows git `safe.directory` 白名单）。`--fix-owned` 把运行收窄到插�
   preset；0.2.1 用这个请求对象替换了更早的
   `ensureSession(sessionId, cwd, …, presetId)` 帧。宿主将来再改形状时包装会
   失效：会话仍会经 `agent/created` 在创建后切换到 WSL preset，但落在这个窗口内
-  开始的首轮可能在宿主环境里运行（Windows ACL 沙箱无法承载
-  `\\wsl.localhost` 路径）。挂载时会告警，doctor 的 `session.preset-seam`
+  开始的首轮可能在宿主环境里运行（此时工作区是 `\\wsl.localhost` 路径：宿主
+  shell 与文件工具服务不了它；根 `ctx.sandbox` 已把该路径路由到发行版
+  `bwrap`，windows-acl 授权失败不再出现，但宿主环境本身仍是错的那个）。
+  挂载时会告警，doctor 的 `session.preset-seam`
   行报告 active/inactive——只在应用内界面可见，独立 CLI 看不到宿主进程状态。
 
 ## 端口

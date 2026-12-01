@@ -10,7 +10,8 @@ starting point. The bundled [`cordis.patch.yml`](../cordis.patch.yml) lists the
 rows and values shipped by this plugin.
 
 A profile layer can target a top-level row by `id`. Plugin rows at that level
-include `fs-routing`, `directory-picker-wsl`, `subprocess-wsl`, `wsl-shell-env`,
+include `fs-routing`, `directory-picker-wsl`, `subprocess-wsl`, `sandbox-wsl`,
+`wsl-shell-env`,
 `wsl-preflight`, `auto-preset`, `wsl-cwd-prompt`, `wsl-cwd-prompt-tool`,
 `wsl-update-check`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`,
 `wsl-env-client-host`, and `preset-wsl`. The `wsl-shell`, `wsl-fs` and
@@ -217,6 +218,11 @@ takes no configuration.
 | `wsl-update-check` | `enabled` | `true` | Whether the plugin checks the app's plugin manager for a newer stable release. The result is served as `DSH_WSL_PLUGIN_UPDATE`; the background check never installs (the panel's one-click upgrade is a separate explicit POST). |
 | | `intervalMs` | `86400000` | Check interval, in milliseconds (first check 2–10 minutes after startup); floored at one minute. |
 | `wsl-plugin-update` | `cacheMs` | `600000` | How long the panel's version answer stays fresh, in milliseconds. The card shows the installed/running plugin versions and the newest installable stable release; **一键升级** calls the host plugin manager's `updateBundle` only on a click. |
+| `sandbox-wsl` | `wslPath` | `wsl.exe` | The `wsl.exe` the distro-side `bwrap` probe and the workspace bind's physical check spawn. |
+| | `writableRoots` | `[]` | Extra write grants for a distro workspace under `workspace-write`; use the same list as `wsl-shell`/`wsl-fs`. A git snapshot's scratch is not here — the spawn's environment declares it and it is granted automatically. |
+| | `runnerCommand` | `[]` | The host chain's runner override, forwarded unchanged to the shipped `LocalSandboxProvider`; non-empty skips the platform-chain selection and its probes, and then `runnerFailureSignatures` is required. |
+| | `runnerFailureSignatures` | `[]` | The stderr substrings a host runner prints when it refuses its own profile; required with `runnerCommand`. |
+| | `probeTimeoutMs` | `5000` | Per-probe timeout for the host chain, in milliseconds. |
 
 The GUI file tree and previews use the bundled `workspace-files` row through
 `fs-routing`; they do not use a separate WSL provider row. To change its

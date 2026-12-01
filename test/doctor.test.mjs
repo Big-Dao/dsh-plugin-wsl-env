@@ -27,6 +27,8 @@ import { DOCTOR_PEERS_ENV, resolvedPeerVersion, resolvedPeerVersions, versionAbo
 import { effectiveMaskWindowsDrive as libEffectiveMaskWindowsDrive } from "../lib/index.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/** The declared peer set size: the doctor counts its findings against it. */
+const PEER_COUNT = Object.keys(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).peerDependencies).length;
 /** The digest the agent script self-reports; the fake HELLO carries it. */
 const AGENT_DIGEST = createHash("sha256").update(readFileSync(join(ROOT, "agent", "wsl-agent.sh"))).digest("hex");
 /** The content-addressed cache entry the fake native binary lives under. */
@@ -1331,7 +1333,7 @@ try {
     }).stdout));
     const peers = report.checks.find((entry) => entry.id === "peers.versions");
     assert.equal(peers?.status, "ok");
-    assert.match(String(peers?.detail), /^1 pinned peer\(s\) match \(host runtime\); 10 not resolved by the host runtime$/);
+    assert.match(String(peers?.detail), new RegExp(`^1 pinned peer\\(s\\) match \\(host runtime\\); ${PEER_COUNT - 1} not resolved by the host runtime$`));
   });
 
   await check("an empty in-app peer map still suppresses the native lookup", () => {
@@ -1340,7 +1342,7 @@ try {
     }).stdout));
     const peers = report.checks.find((entry) => entry.id === "peers.versions");
     assert.equal(peers?.status, "ok");
-    assert.match(String(peers?.detail), /^0 pinned peer\(s\) match \(host runtime\); 11 not resolved by the host runtime$/);
+    assert.match(String(peers?.detail), new RegExp(`^0 pinned peer\\(s\\) match \\(host runtime\\); ${PEER_COUNT} not resolved by the host runtime$`));
   });
 
   await check("a malformed host peer map falls back to the plugin's own lookup", () => {
@@ -1349,7 +1351,7 @@ try {
     }).stdout));
     const peers = report.checks.find((entry) => entry.id === "peers.versions");
     assert.equal(peers?.status, "ok");
-    assert.match(String(peers?.detail), /11 pinned peer\(s\) match/);
+    assert.match(String(peers?.detail), new RegExp(`^${PEER_COUNT} pinned peer\\(s\\) match`));
     assert.doesNotMatch(String(peers?.detail), /host runtime/);
   });
 
@@ -1378,7 +1380,7 @@ try {
     const versions = resolvedPeerVersions();
     const fsVersion = JSON.parse(readFileSync(join(ROOT, "node_modules", "@deepseek-ai", "dsh-fs", "package.json"), "utf8")).version;
     assert.equal(versions["@deepseek-ai/dsh-fs"], fsVersion);
-    assert.equal(Object.keys(versions).length, 11, "every declared peer resolves in this checkout");
+    assert.equal(Object.keys(versions).length, PEER_COUNT, "every declared peer resolves in this checkout");
     const env = withHostPeerVersions({ PATH: "/bin" }, versions);
     assert.deepEqual(JSON.parse(String(env[DOCTOR_PEERS_ENV])), versions);
     assert.deepEqual(withHostPeerVersions({ PATH: "/bin" }, {}), { PATH: "/bin", [DOCTOR_PEERS_ENV]: "{}" }, "an empty set is still sent: presence marks an in-app run");

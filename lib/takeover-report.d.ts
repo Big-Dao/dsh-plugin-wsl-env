@@ -1,9 +1,9 @@
 /**
- * The in-app doctor's effective-provider check for the three root-plane
+ * The in-app doctor's effective-provider check for the root-plane
  * takeovers.
  *
- * The plugin replaces `subprocess`, `fs` and `directoryPicker` by disabling
- * the shipped rows and mounting same-name providers. That swap can fail at
+ * The plugin replaces `subprocess`, `fs`, `directoryPicker` and `sandbox` by
+ * disabling the shipped rows and mounting same-name providers. That swap can fail at
  * runtime — most visibly on a HMR plugin upgrade, where the outgoing bundle
  * layer re-activates the shipped rows before the incoming layer disables them
  * again (see docs/UPSTREAM-SERVICE-SWAP.md). The failed rows leave no log line
@@ -12,7 +12,7 @@
  * provider is serving each name.
  *
  * `missing` for one name only is possible in a composition that intentionally
- * disables the row; the check stays silent when NONE of the three is served,
+ * disables the row; the check stays silent when NONE of the four is served,
  * which is the shape of every context that cannot see the composition root
  * (the test seam, a preset realm, the standalone CLI).
  *
@@ -22,7 +22,7 @@
  * @module dsh-plugin-wsl-env/takeover-report
  */
 /** The service names this plugin replaces with its own providers. */
-export declare const TAKEOVER_SERVICES: readonly ["subprocess", "fs", "directoryPicker"];
+export declare const TAKEOVER_SERVICES: readonly ["subprocess", "fs", "directoryPicker", "sandbox"];
 /** One replaced service name. */
 export type TakeoverService = (typeof TAKEOVER_SERVICES)[number];
 /** Which provider currently serves one takeover name. */
@@ -67,10 +67,10 @@ export declare function takeoverSnapshot(ctx: TakeoverContext): TakeoverSnapshot
 /**
  * Fold the effective-provider snapshot into a doctor report as one check.
  *
- * A context that cannot see any of the three services adds no row: it has no
+ * A context that cannot see any of the four services adds no row: it has no
  * evidence about the takeovers, and inventing a finding would be noise in
  * every preset realm and every unit test. When at least one service is
- * served, the row names all three so a single `warn` says exactly which half
+ * served, the row names all four so a single `warn` says exactly which half
  * of the swap landed.
  *
  * @param report - the doctor report (not mutated).

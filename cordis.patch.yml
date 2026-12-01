@@ -77,6 +77,41 @@
         distro: ''
 
 # ═════════════════════════════════════════════════════════════════════════════
+# `ctx.sandbox` serves both worlds, chosen per call by the policy's workspace.
+#
+# The model-facing shell and filesystem run inside the `wsl` preset, but the
+# host-plane rows — the forge panel's Git status, the worktree service, the
+# terminal controller's agent launches, ptc-runtime — resolve the session's
+# policy and hand its workspace to `ctx.sandbox.confine`. For a distro session
+# that workspace is a `\\wsl.localhost\<distro>\...` UNC identity: the shipped
+# windows-acl rung tried to materialize a write grant on it with
+# `GetNamedSecurityInfoW`, the 9P share answered Win32 1
+# (`ERROR_INVALID_FUNCTION`), and the session panel reported
+# `sandbox-local: windows-acl workspace grant failed`.
+#
+# The replacement gives a distro root the distro-side `bwrap` profile the shell
+# provider already builds (`partial`), and hands every host root to the shipped
+# `LocalSandboxProvider` unchanged. A git executable is normalized to the
+# distro's `git`; a program only the host can run is refused with
+# `SANDBOX_UNAVAILABLE` and the reason. The returned argv starts with `bwrap`,
+# so the root `subprocess` row must be this plugin's: it is what launches the
+# profile inside the distro (lib/sandbox-route.js) and inserts a git snapshot's
+# own scratch directories into it. The seam that would let these callers resolve
+# the session's world instead is docs/UPSTREAM-SANDBOX-WORLD.md.
+# ═════════════════════════════════════════════════════════════════════════════
+- id: sandbox
+  disabled: true
+
+- insert:
+    - id: sandbox-wsl
+      name: 'dsh-plugin-wsl-env/sandbox-provider'
+      config:
+        # `wsl.exe` the bwrap probe and the workspace bind's physical check spawn.
+        wslPath: wsl.exe
+        # 额外可写目录；与 wsl-shell/wsl-fs 用同一列表。默认空。
+        # writableRoots: ['~/.npm', '~/.cache', '~/.local/share/pnpm']
+
+# ═════════════════════════════════════════════════════════════════════════════
 # Environment is per-session, not per-process.
 #
 # There is no DSH_WSL switch any more. The profile keeps the SHIPPED environment

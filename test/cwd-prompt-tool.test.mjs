@@ -128,6 +128,7 @@ check("the patch layer disables the shipped row and mounts this one", async () =
   const patch = /** @type {any} */ (parseEntryYaml(readFileSync(join(here, "..", "cordis.patch.yml"), "utf8")));
   const upstream = [
     { id: "subprocess", name: "@deepseek-ai/dsh-subprocess-local", config: {} },
+    { id: "sandbox", name: "@deepseek-ai/dsh-sandbox-local", config: {} },
     { id: "terminal-controller", name: "@deepseek-ai/dsh-api-terminal-controller", config: {} },
     { id: "directory-picker", name: "@deepseek-ai/dsh-host-directory-picker-auto", config: {} },
     { id: "workspace-files", name: "@deepseek-ai/dsh-api-workspace-files", config: { maxEntries: 100 } },

@@ -10,7 +10,7 @@ profile 设置存放在 `$DSH_HOME/profiles/<name>/cordis.patch.yml`。可以用
 [`cordis.patch.yml`](../cordis.patch.yml) 列出了本插件附带的行和值。
 
 profile 层可以按 `id` 指向顶层行。这一层的插件行包括 `fs-routing`、
-`directory-picker-wsl`、`subprocess-wsl`、`wsl-shell-env`、`wsl-preflight`、
+`directory-picker-wsl`、`subprocess-wsl`、`sandbox-wsl`、`wsl-shell-env`、`wsl-preflight`、
 `auto-preset`、`wsl-cwd-prompt`、`wsl-cwd-prompt-tool`、`wsl-update-check`、
 `wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-env-client-host` 和 `preset-wsl`。
 `wsl-shell`、`wsl-fs` 与 `wsl-doctor-tool` 嵌套在
@@ -204,6 +204,11 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `wsl-update-check` | `enabled` | `true` | 插件是否向应用的插件管理器查询更新的稳定版。结果经 `DSH_WSL_PLUGIN_UPDATE` 送达；后台检查从不安装（面板的一键升级是独立的显式 POST）。 |
 | | `intervalMs` | `86400000` | 检查间隔，单位毫秒（启动后 2–10 分钟首查）；下限一分钟。 |
 | `wsl-plugin-update` | `cacheMs` | `600000` | 面板内版本答案的新鲜时间，单位毫秒。卡片显示已安装/运行中的插件版本与最新的可安装稳定版；「一键升级」只在点击时调用宿主插件管理器的 `updateBundle`。 |
+| `sandbox-wsl` | `wslPath` | `wsl.exe` | 发行版侧 `bwrap` 探测与工作区物理目录检查使用的 `wsl.exe`。 |
+| | `writableRoots` | `[]` | 发行版工作区在 `workspace-write` 下的额外可写目录；与 `wsl-shell`/`wsl-fs` 用同一列表。git 快照的 scratch 不在这里——它由 spawn 的环境声明并自动授予。 |
+| | `runnerCommand` | `[]` | 宿主链的 runner 覆盖，原样转发给随包的 `LocalSandboxProvider`；非空时跳过平台链选择与探测，此时 `runnerFailureSignatures` 必须同时给出。 |
+| | `runnerFailureSignatures` | `[]` | 宿主 runner 自行拒绝 profile 时打印的 stderr 子串，与 `runnerCommand` 配套。 |
+| | `probeTimeoutMs` | `5000` | 宿主链每次功能性探测的超时，单位毫秒。 |
 
 GUI 文件树和预览通过 `fs-routing` 使用随包的 `workspace-files` 行；
 它们不使用单独的 WSL 提供者行。要修改其 peer 定义的限额，

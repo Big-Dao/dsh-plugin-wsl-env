@@ -1,9 +1,9 @@
 /**
  * The brand the root-plane takeover providers carry for the in-app doctor.
  *
- * `takeover-report` needs to tell this plugin's `subprocess`, `fs` and
- * `directoryPicker` providers from the shipped ones. `instanceof` did that at
- * the cost of an import edge into the whole provider graph — and that graph
+ * `takeover-report` needs to tell this plugin's `subprocess`, `fs`,
+ * `directoryPicker` and `sandbox` providers from the shipped ones. `instanceof`
+ * did that at the cost of an import edge into the whole provider graph — and that graph
  * loads `agent-shared`, which hashes the agent script at module load. A
  * symbol-valued brand on each provider's prototype answers the same question
  * without importing the classes: the diagnostic surface stays small, including
@@ -22,4 +22,4 @@
 export const PLUGIN_PROVIDER: unique symbol = Symbol.for("dsh-plugin-wsl-env/provider");
 
 /** The service names a plugin provider can carry. */
-export type PluginProviderService = "subprocess" | "fs" | "directoryPicker";
+export type PluginProviderService = "subprocess" | "fs" | "directoryPicker" | "sandbox";

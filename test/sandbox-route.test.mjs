@@ -1,0 +1,116 @@
+/**
+ * Which spawns carry a root-plane `bwrap` profile, and the argv they become
+ * inside the distro — including the scratch grants a routed git snapshot needs.
+ *
+ * The shape this module matches is what `lib/sandbox-provider.js` returns for a
+ * distro workspace: `["bwrap", …profile…, "--", program, …]`. The root
+ * `subprocess` provider is the only thing that can launch it, so the routing
+ * decision is pure, spawn-free and testable here — the same arrangement as
+ * `git-route.js` and `search-route.js`.
+ *
+ * The scratch grants deserve their own note: a routed git snapshot keeps its
+ * private index and object store in the caller's Windows temp directory, whose
+ * distro spelling (`/mnt/c/…`) a `workspace-write` profile does not bind. The
+ * environment names those paths, so the binds are inserted here — before the
+ * profile's closing `--`, where bwrap still accepts options — and only the
+ * directories of path-shaped `GIT_*` values are granted.
+ *
+ *   node test/sandbox-route.test.mjs
+ */
+import assert from "node:assert/strict";
+import { isSandboxArgv, sandboxScratchBinds, sandboxSpawnRewrite } from "../lib/sandbox-route.js";
+import { newTally, runCheck, summaryLine } from "./skip.mjs";
+
+/** The distro workspace a routed spawn's cwd names. */
+const UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
+/** The profile separator. */
+const SEPARATOR = "--";
+
+/** A profile-shaped argv as the sandbox provider returns it. */
+const profile = () => ["bwrap", "--ro-bind", "/", "/", "--bind", "/home/andy/proj", "/home/andy/proj", SEPARATOR, "git", "status"];
+
+/** The suite's totals. */
+const tally = newTally();
+/** @type {Array<[string, () => void | Promise<void>]>} */
+const checks = [];
+/**
+ * Defers one check.
+ * @param {string} name - the check's name.
+ * @param {() => void | Promise<void>} fn - the check's assertions.
+ */
+const check = (name, fn) => checks.push([name, fn]);
+
+check("a bwrap profile is recognised, another argv is not", () => {
+  assert.equal(isSandboxArgv(profile()), true);
+  assert.equal(isSandboxArgv(["git", "status"]), false, "a plain program is not a profile");
+  assert.equal(isSandboxArgv(["/usr/bin/bwrap", "--ro-bind", "/", "/", SEPARATOR, "true"]), true, "an absolute bwrap path still matches");
+  assert.equal(isSandboxArgv(["bwrap", "--ro-bind", "/", "/"]), false, "without the separator there is no caller argv");
+  assert.equal(isSandboxArgv(undefined), false);
+});
+
+check("a routed spawn names the distro, the Linux cwd and both launch argv", () => {
+  const route = sandboxSpawnRewrite({ argv: profile(), cwd: UNC, wslPath: "wsl.exe" });
+  assert.ok(route, "the profile routes");
+  assert.equal(route.distro, "ubuntu");
+  assert.equal(route.linuxCwd, "/home/andy/proj");
+  assert.deepEqual(route.argv, profile(), "no environment means no extra binds");
+  assert.deepEqual(route.wslArgv, ["wsl.exe", "-d", "ubuntu", "--cd", "/home/andy/proj", "--exec", ...profile()]);
+  assert.deepEqual(route.binds, []);
+});
+
+check("a host cwd or a plain argv does not route", () => {
+  assert.equal(sandboxSpawnRewrite({ argv: profile(), cwd: "C:\\work", wslPath: "wsl.exe" }), undefined);
+  assert.equal(sandboxSpawnRewrite({ argv: profile(), cwd: "/home/andy", wslPath: "wsl.exe" }), undefined);
+  assert.equal(sandboxSpawnRewrite({ argv: ["git", "status"], cwd: UNC, wslPath: "wsl.exe" }), undefined);
+  assert.equal(sandboxSpawnRewrite({ argv: undefined, cwd: UNC, wslPath: "wsl.exe" }), undefined);
+});
+
+check("the git snapshot's scratch directories are bound before the separator", () => {
+  const route = sandboxSpawnRewrite({
+    argv: profile(),
+    cwd: UNC,
+    wslPath: "wsl.exe",
+    env: {
+      GIT_INDEX_FILE: "C:\\Users\\you\\AppData\\Local\\Temp\\dsh-git\\index-1\\index",
+      GIT_OBJECT_DIRECTORY: "C:\\Users\\you\\AppData\\Local\\Temp\\dsh-git\\objects",
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: "C:\\Users\\you\\AppData\\Local\\Temp\\dsh-git\\objects",
+      PATH: "C:\\Windows",
+    },
+  });
+  assert.ok(route);
+  assert.deepEqual(route.binds, [
+    "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/index-1",
+    "/mnt/c/Users/you/AppData/Local/Temp/dsh-git",
+  ], "the index file's scratch directory and the object store's parent are granted, deduplicated");
+  const separator = route.argv.lastIndexOf(SEPARATOR);
+  assert.deepEqual(route.argv.slice(separator - 6, separator), [
+    "--bind", "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/index-1", "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/index-1",
+    "--bind", "/mnt/c/Users/you/AppData/Local/Temp/dsh-git", "/mnt/c/Users/you/AppData/Local/Temp/dsh-git",
+  ], "the binds sit before the profile's closing separator");
+  assert.equal(route.argv.at(-1), "status", "the caller's argv still follows the separator");
+  assert.deepEqual(route.env, {
+    GIT_INDEX_FILE: "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/index-1/index",
+    GIT_OBJECT_DIRECTORY: "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/objects",
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/objects",
+  }, "only the path-shaped GIT_* names are translated");
+  assert.deepEqual(route.wslenv, ["GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]);
+});
+
+check("UNC scratch values translate too, and multi-valued ones are skipped", () => {
+  const binds = sandboxScratchBinds({
+    GIT_INDEX_FILE: "\\\\wsl.localhost\\ubuntu\\tmp\\dsh\\index",
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: "C:\\a;C:\\b",
+    OTHER: "C:\\ignored",
+  });
+  assert.deepEqual(binds, ["/tmp/dsh"], "the UNC scratch translates; the semicolon list is not a single path");
+});
+
+check("a value that is not a path is not translated and grants nothing", () => {
+  assert.deepEqual(sandboxScratchBinds({ GIT_AUTHOR_NAME: "Ada", GIT_CONFIG_COUNT: "0" }), []);
+  assert.deepEqual(sandboxScratchBinds(undefined), []);
+  assert.deepEqual(sandboxScratchBinds({ GIT_OBJECT_DIRECTORY: "/home/you/objects" }), [], "an already-distro path needs no bind");
+});
+
+for (const [name, fn] of checks) await runCheck(name, fn, tally);
+console.log(`\n${summaryLine(tally, "sandbox route")}`);
+if (tally.passed < checks.length) process.exitCode = 1;

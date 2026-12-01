@@ -13,17 +13,20 @@ DSH exposes its capabilities as services. The model-facing tools (`bash`, `read`
 `write`, `edit`, `glob`, `grep`) consume those services. They never touch a
 filesystem or a shell directly.
 
-This plugin supplies WSL-backed implementations of three of them, replaces three
-app-level rows (`subprocess`, `fs-sandbox`, `directory-picker`), and adds the
-smaller integrations listed below.
+This plugin supplies WSL-backed implementations of three of them and takes
+over a fourth (`ctx.sandbox`, where a host-plane call about a distro workspace
+is refused explicitly instead of failing on Windows ACL internals), replacing
+four app-level rows (`subprocess`, `sandbox`, `fs-sandbox`,
+`directory-picker`), and adds the smaller integrations listed below.
 
-## The three service providers
+## The four service providers
 
 | Service | Class | File | What it does |
 |---|---|---|---|
 | `ctx.shell` | `WslShellExecutor` | [`lib/wsl-shell.js`](../lib/wsl-shell.js) | Runs each command in the distro's login shell over the resident in-distro agent (the default), wrapped in a distro-side `bwrap` sandbox; while the agent is out, or with `agent: false`, the same command falls back to one `wsl.exe -d <distro> --cd <linux dir> --exec <login shell> -lc <cmd>` process; a command that was already running when the resident died is the exception — it fails as "state is unknown" and is not run again. |
 | `ctx.fs` | `WslFileSystem` | [`lib/wsl-filesystem.js`](../lib/wsl-filesystem.js) | Serves WSL-routed file operations through the resident in-distro agent; the former Windows-side share substrate is retired (see below). |
 | `ctx.subprocess` | `WslSubprocessRuntime` | [`lib/subprocess.js`](../lib/subprocess.js) | Opens the GUI terminal inside the distro, in the session workspace, and rewrites the file-search and git-snapshot spawns into the distro (see below). |
+| `ctx.sandbox` (root plane) | `WslSandboxProvider` | [`lib/sandbox-provider.js`](../lib/sandbox-provider.js) | Splits by the policy workspace: a host root is delegated unchanged to the shipped `LocalSandboxProvider` (platform chain, windows-acl grants, ACL diagnosis skill); a distro UNC root gets the distro-side `bwrap` profile (`partial`), which the root `subprocess` row launches inside the distro. See [Sandbox](#sandbox). |
 
 `WslShellExecutor` extends the shipped `LocalBashExecutor`, and `WslFileSystem`
 extends the shipped `LocalFileSystem`. Only the parts that need a distro are
@@ -303,6 +306,51 @@ file hierarchy, and same-user `/proc` and other IPC remain (the interop
 closure for the rest of the distro is still `[interop] enabled=false`). The
 in-distro probe that finds the paths lives in `lib/socket-isolation.js`; a
 probe failure refuses the command instead of running unmasked.
+
+### The root plane's `ctx.sandbox`
+
+The profiles above are assembled by the two model-facing command paths
+themselves: `dsh-tool-bash` reads `ctx.shell.sandboxMode` and
+`ctx.sandboxPolicy` and never asks `ctx.sandbox`. **Host-plane** rows do ask:
+the forge panel's Git status (`inspectCheckout`), the worktree service, the
+terminal controller's agent launches and `ptc-runtime` all resolve the
+session's workspace with `ctx.sandboxPolicy.resolve({ session })` and hand it
+to `ctx.sandbox.confine`. For a distro session that root is
+`\\wsl.localhost\<distro>\...`; the shipped windows-acl chain tried to
+materialize a write grant on the 9P share, `GetNamedSecurityInfoW` answered
+Win32 1 (`ERROR_INVALID_FUNCTION`), and the command never ran — the session
+panel reported it as `sandbox-local: windows-acl workspace grant failed`.
+
+`WslSandboxProvider` ([`lib/sandbox-provider.js`](../lib/sandbox-provider.js),
+a `LocalSandboxProvider` subclass that overrides `confine` only) moves that path
+into the distro:
+
+- a **host workspace** goes to the parent class unchanged — platform chain,
+  windows-acl grants and the ACL diagnosis skill;
+- a **distro UNC workspace** gets the distro-side argv
+  `bwrap … -- <program> <args>`, the same profile the model's own commands get
+  (`partial`, the same denial dialect and runner-failure rules). The program is
+  normalized first: a git executable (host path, bare name, or the
+  `DISTRO_GIT_SENTINEL` the root subprocess falls back to) becomes the distro's
+  `git`, an absolute Linux path passes through, and any other program — a
+  `powershell.exe`, anything host-only — is refused with `SANDBOX_UNAVAILABLE`
+  and that reason.
+
+The root `subprocess` row recognizes the returned argv and launches it
+([`lib/sandbox-route.js`](../lib/sandbox-route.js),
+[`lib/sandbox-exec.js`](../lib/sandbox-exec.js)): the resident agent runs it in
+the distro, and an agent that is out falls back to one-shot
+`wsl.exe -d <distro> --cd <linux cwd> --exec bwrap …`. The spawn's path-shaped
+`GIT_*` environment values are translated into distro spelling, and a git
+snapshot's private index/object store — created under the host temp root — is
+inserted into the profile as `--bind`s, so only the directories those callers
+declared are granted. A caller that asks for a live stream (`pipe`/`inherit`
+stdio) takes the one-shot path directly.
+
+Its keys are in [CONFIGURATION.md](CONFIGURATION.md#other-top-level-rows); the
+limits are in [LIMITATIONS.md](LIMITATIONS.md#the-sandbox); the upstream seam
+that is still missing is in
+[UPSTREAM-SANDBOX-WORLD.md](UPSTREAM-SANDBOX-WORLD.md).
 
 ### Reported enforcement
 

@@ -1,0 +1,236 @@
+/**
+ * `ctx.sandbox` for a composition whose host plane runs on Windows while its
+ * sessions work inside a distro: a distro UNC workspace is confined in the
+ * distro by the same `bwrap` profile the model's own commands get, and every
+ * other workspace is delegated unchanged to the shipped provider.
+ *
+ * ## Why this row exists
+ *
+ * The model-facing shell and filesystem live inside the `wsl` preset, but the
+ * composition-root rows are host-plane consumers: the forge panel's Git status
+ * (`client-ui-forge`'s `inspectCheckout`), the worktree service, the terminal
+ * controller's agent launches and `ptc-runtime` resolve
+ * `ctx.sandboxPolicy.resolve({ session })` and hand that workspace to
+ * `ctx.sandbox.confine`. For a distro session the path is a
+ * `\\wsl.localhost\<distro>\...` UNC identity, and the shipped win32 chain then
+ * materialized a windows-acl write grant on it: `GetNamedSecurityInfoW` on the
+ * 9P share answers Win32 1 (`ERROR_INVALID_FUNCTION`), so the command never ran
+ * and the session panel reported `sandbox-local: windows-acl workspace grant
+ * failed`.
+ *
+ * ## What replaces it
+ *
+ * For a distro root, `confine` returns a DISTRO argv — `bwrap … -- <program>
+ * <args>` — because that is the only confinement that can govern a command
+ * reading and writing that workspace. Two facts make it executable:
+ *
+ *   1. the program is normalized into distro coordinates: a git executable
+ *      (host path, bare name, or the `DISTRO_GIT_SENTINEL` the root subprocess
+ *      falls back to) becomes `git`, an absolute Linux path passes through, and
+ *      any other program — a host-only binary, a `powershell.exe` — is refused
+ *      with `SANDBOX_UNAVAILABLE`, because it can never run inside the distro;
+ *   2. the root `subprocess` provider recognises the shape
+ *      (`lib/sandbox-route.js`) and launches it in the distro, inserting the
+ *      spawn's own scratch grants into the profile first. `enforcement` is the
+ *      core's honest `partial`, with bwrap's denial dialect and runner-failure
+ *      rules, so a denial reads like any other confined command.
+ *
+ * The delegation for a host root is untouched, which keeps the shipped platform
+ * chain, its windows-acl grants and the ACL diagnosis skill for host sessions.
+ *
+ * This is a TypeScript source built to `lib/sandbox-provider.js`; edit THIS file
+ * and run `pnpm run build` — the artifact under `lib/` is generated, and
+ * `pnpm test` fails when it drifts.
+ *
+ * @module dsh-plugin-wsl-env/sandbox-provider
+ */
+
+import z from "@deepseek-ai/schemastery";
+import type { Context } from "@deepseek-ai/cordis";
+import { LocalSandboxProvider } from "@deepseek-ai/dsh-sandbox-local";
+import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
+import type { ConfinedArgv, SandboxPolicy } from "@deepseek-ai/dsh-sandbox";
+import { WslSandbox } from "./sandbox.js";
+import { PLUGIN_PROVIDER } from "./provider-marker.js";
+import { mountTakeover } from "./service-takeover.js";
+import { distroOfUnc } from "./distro-route.js";
+import { isGitProgram } from "./git-route.js";
+import { isPosixAbsolute } from "./paths.js";
+import { effectiveWritableRoots } from "./provider-common.js";
+import { validateWritableRootsConfig } from "./writable-roots.js";
+import { linuxHomePath, runCapture } from "./wsl.js";
+
+/** The program git is launched as inside the distro. */
+const DISTRO_GIT = "git";
+
+/** The row's schema-validated configuration. */
+export interface SandboxProviderConfig {
+  /** The host chain's runner override, forwarded to `LocalSandboxProvider`. */
+  runnerCommand: string[];
+  /** The host runner's failure signatures, forwarded to `LocalSandboxProvider`. */
+  runnerFailureSignatures: string[];
+  /** The host chain's per-probe timeout, forwarded to `LocalSandboxProvider`. */
+  probeTimeoutMs: number;
+  /** The `wsl.exe` path the probe and the workspace check spawn. */
+  wslPath: string;
+  /** Extra write grants under `workspace-write`, in distro spelling. */
+  writableRoots: string[];
+}
+
+/**
+ * The distro spelling of one command's program.
+ *
+ * @param program - the argv's program, as the caller resolved it.
+ * @returns the program to run inside the distro.
+ */
+function distroProgram(program: string): string {
+  if (isGitProgram(program)) return DISTRO_GIT;
+  return program;
+}
+
+/**
+ * Whether a program can run inside the distro at all.
+ *
+ * @param program - the argv's program.
+ * @returns true for a git launch or an absolute Linux path.
+ */
+function isDistroProgram(program: string): boolean {
+  return isGitProgram(program) || isPosixAbsolute(program);
+}
+
+/**
+ * The two-world sandbox provider: a distro workspace gets the `bwrap` profile,
+ * a host workspace the shipped platform chain.
+ */
+export class WslSandboxProvider extends LocalSandboxProvider {
+  /** The brand the in-app doctor's takeover report matches. */
+  get [PLUGIN_PROVIDER](): "sandbox" {
+    return "sandbox";
+  }
+
+  private readonly config: SandboxProviderConfig;
+  private readonly wsl: InstanceType<typeof WslSandbox>;
+
+  /**
+   * @param ctx - the row's context; it owns the provision.
+   * @param config - the schema-validated row config.
+   */
+  constructor(ctx: Context, config: SandboxProviderConfig) {
+    // The upstream constructor applies the platform runner chain and its
+    // windows-acl grant bookkeeping; the row supplies the same defaults the
+    // loader would, because this call does not go through the shipped schema.
+    super(ctx, {
+      runnerCommand: config.runnerCommand,
+      runnerFailureSignatures: config.runnerFailureSignatures,
+      probeTimeoutMs: config.probeTimeoutMs,
+    });
+    validateWritableRootsConfig(config.writableRoots);
+    this.config = config;
+    this.wsl = new WslSandbox({ wslPath: config.wslPath });
+  }
+
+  /**
+   * Wrap one argv under the policy, in the world the policy's workspace names.
+   *
+   * @param argv - the exact argv the caller is about to spawn. For a distro
+   *   root it must carry a distro-runnable program; the root subprocess
+   *   resolved it (a host git path normalizes, a host-only binary is refused).
+   * @param policy - the per-call file-effect policy.
+   * @param signal - cancellation while the distro is probed and checked.
+   * @returns the argv to spawn instead, in the seam's `ConfinedArgv` shape.
+   * @throws {SandboxUnavailableError} when the policy is a distro one and the
+   *   command cannot be confined there (no usable `bwrap`, or a host-only
+   *   program).
+   */
+  override async confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
+    const distro = distroOfUnc(policy.workspaceRoot);
+    if (distro === undefined) return super.confine(argv, policy, signal);
+    const program = argv[0];
+    if (typeof program !== "string" || program.length === 0) {
+      throw new SandboxUnavailableError(policy.mode, "the confined command names no program, so it cannot run inside the distro");
+    }
+    if (!isDistroProgram(program)) {
+      throw new SandboxUnavailableError(
+        policy.mode,
+        `this command's program ("${program}") is a host program, and the workspace is inside WSL distro "${distro}" `
+        + `(${policy.workspaceRoot}). A host process cannot be confined around a 9P share: Windows ACLs do not exist there, `
+        + "and bwrap governs only distro processes. Run the command through the session's WSL environment, or switch this "
+        + "session to danger-full-access.",
+      );
+    }
+    signal?.throwIfAborted();
+    const writableRoots = await this.writableRootsFor(distro, policy, signal);
+    const confined = await this.wsl.confine([distroProgram(program), ...argv.slice(1)], {
+      mode: policy.mode,
+      workspaceRoot: policy.workspaceRoot,
+    }, {
+      distro,
+      writableRoots,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    return {
+      argv: confined.argv,
+      enforcement: confined.enforcement,
+      denialSignatures: confined.denialSignatures,
+      runnerFailureRules: confined.runnerFailureRules,
+    };
+  }
+
+  /**
+   * The extra write grants for one distro call: the row's `writableRoots` plus
+   * the policy's `additionalWritableRoots`, resolved to distro paths and
+   * physically checked once per process — the shell provider's own policy, so
+   * both planes grant the same table. The caller's git scratch is NOT here: it
+   * is declared by the spawn's environment and granted by the spawn route.
+   *
+   * @param distro - the distro the command runs in.
+   * @param policy - the per-call file-effect policy.
+   * @param signal - optional cancellation for the one-time checks.
+   * @returns the roots to bind read-write; empty outside `workspace-write`.
+   * @throws {SandboxInvalidRootError} when an entry cannot be granted.
+   */
+  private async writableRootsFor(distro: string, policy: SandboxPolicy, signal?: AbortSignal): Promise<string[]> {
+    if (policy.mode !== "workspace-write") return [];
+    if (this.config.writableRoots.length === 0 && (policy.additionalWritableRoots?.length ?? 0) === 0) return [];
+    // Only a `~` entry needs the distro home; absolute entries need no probe.
+    const needsHome = this.config.writableRoots.some((root) => root === "~" || root.startsWith("~/"));
+    const home = needsHome ? await linuxHomePath(distro, { ...(signal === undefined ? {} : { signal }) }) : "";
+    return effectiveWritableRoots({
+      configured: this.config.writableRoots,
+      policy,
+      distro,
+      home,
+      wslPath: this.config.wslPath,
+      ...(signal === undefined ? {} : { signal }),
+      run: (rootArgv) => runCapture(rootArgv),
+    });
+  }
+}
+
+/**
+ * The row the loader mounts: registers {@link WslSandboxProvider} under the
+ * `sandbox` name now, or after an outgoing provision releases (see
+ * {@link mountTakeover}).
+ */
+export default class WslSandboxProviderRow {
+  static Config = z.object({
+    /** The host chain's runner override, forwarded to `LocalSandboxProvider`. */
+    runnerCommand: z.array(z.string()).default([]),
+    /** The host runner's failure signatures, forwarded to `LocalSandboxProvider`. */
+    runnerFailureSignatures: z.array(z.string()).default([]),
+    /** The host chain's per-probe timeout, forwarded to `LocalSandboxProvider`. */
+    probeTimeoutMs: z.natural().default(5_000),
+    /** The `wsl.exe` path the probe and the workspace check spawn. */
+    wslPath: z.string().default("wsl.exe"),
+    /** Extra write grants under `workspace-write`, in distro spelling. */
+    writableRoots: z.array(z.string()).default([]),
+  });
+
+  /**
+   * @param ctx - the row's context; it owns the provider's provision.
+   * @param config - the schema-validated row config.
+   */
+  constructor(ctx: Context, config: SandboxProviderConfig) {
+    mountTakeover(ctx, "sandbox", () => { new WslSandboxProvider(ctx, config); });
+  }
+}

@@ -28,6 +28,7 @@ import Loader from "@deepseek-ai/cordis-plugin-loader";
 import { autoPresetSeam } from "../lib/auto-preset-seam.js";
 import { WslDirectoryPicker } from "../lib/picker.js";
 import { WslRoutingFileSystem } from "../lib/fs-routing.js";
+import { WslSandboxProvider } from "../lib/sandbox-provider.js";
 import { WslSubprocessRuntime } from "../lib/subprocess.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -46,6 +47,7 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env/picker",
   "dsh-plugin-wsl-env/plugin-update",
   "dsh-plugin-wsl-env/preflight",
+  "dsh-plugin-wsl-env/sandbox-provider",
   "dsh-plugin-wsl-env/shell-env",
   "dsh-plugin-wsl-env/status",
   "dsh-plugin-wsl-env/subprocess",
@@ -215,6 +217,7 @@ check("every inserted row imports, applies and stays active", async () => {
       }
     };
     assert.equal(raw(context.get("subprocess")) instanceof WslSubprocessRuntime, true, "the subprocess takeover registered");
+    assert.equal(raw(context.get("sandbox")) instanceof WslSandboxProvider, true, "the sandbox takeover registered");
     assert.equal(raw(context.get("fs")) instanceof WslRoutingFileSystem, true, "the root filesystem takeover registered");
     assert.equal(raw(context.get("directoryPicker")) instanceof WslDirectoryPicker, true, "the picker takeover registered");
     assert.equal(registeredRoutes.includes("/api/wsl-env/status"), true, "the status row registered its route");

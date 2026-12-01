@@ -96,6 +96,10 @@ import { searchSpawnRewrite } from "./search-route.js";
 import { DISTRO_GIT_SENTINEL, gitSpawnRewrite, translateGitEnv } from "./git-route.js";
 import { searchExecutionHandle } from "./search-exec.js";
 import { gitExecutionHandle } from "./git-exec.js";
+import type { AgentExecRunner } from "./agent-exec.js";
+import { sandboxSpawnRewrite } from "./sandbox-route.js";
+import { sandboxExecutionHandle } from "./sandbox-exec.js";
+import type { SandboxSpawnRewrite } from "./sandbox-route.js";
 import { sharedAgent } from "./agent-shared.js";
 import { parseTerminalActivity, TERMINAL_ID_ENV, terminalActivityProbe, wrapTerminalHandle } from "./terminal-activity.js";
 import type { SubprocessTerminalActivity } from "./terminal-activity.js";
@@ -160,6 +164,16 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
   get [PLUGIN_PROVIDER](): "subprocess" {
     return "subprocess";
   }
+
+  /**
+   * Test hooks (mirrors the shell and filesystem providers' `internals`): the
+   * routed-sandbox spawn needs a resident that runs distro commands, which no
+   * unit test can start. Production never sets this.
+   */
+  sandboxInternals: {
+    /** Replace the resident the routed sandbox spawns run on. */
+    agentFor?: (distro: string) => AgentExecRunner;
+  } = {};
 
   static Config = z.object({
     /**
@@ -394,7 +408,88 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
    * @param spec - the spawn request.
    * @returns the live search handle.
    */
+  /**
+   * Run one root-plane sandbox spawn inside the distro.
+   *
+   * The argv is the profile the root `ctx.sandbox` composed (`lib/sandbox-route.js`
+   * matched it). The resident agent runs it — about 2 ms against a one-shot
+   * `wsl.exe`'s ~230 ms, which matters because the git routes call it several
+   * times per snapshot — and an agent that is out falls back to the same argv
+   * over one-shot `wsl.exe --exec`, the way the git and search routes already
+   * do. A caller that asked for a live stream (`pipe`/`inherit` stdio) cannot be
+   * served by the collected agent handle, so it takes the one-shot path
+   * directly.
+   *
+   * @param route - the rewrite: distro, Linux cwd, argv and env translation.
+   * @param spec - the caller's original spawn request.
+   * @returns the collected handle, or the shipped one-shot handle.
+   */
+  private spawnSandboxed(route: SandboxSpawnRewrite, spec: SubprocessSpawnSpec): SubprocessHandle {
+    // `wsl.exe` forwards stdin/stdout/stderr, not extra file descriptors, so a
+    // separate control channel cannot survive the hop into the distro. Refuse
+    // it by name instead of handing the caller a control pipe that will never
+    // speak to the confined program.
+    if (spec.stdio.control === "pipe") {
+      throw new Error(
+        "dsh-plugin-wsl-env: a confined command cannot carry a separate control channel through wsl.exe; "
+        + "run it with the session's WSL subprocess (which supplies its own control channel) instead.",
+      );
+    }
+    const stdin = spec.stdio.stdin;
+    const stdinData = typeof stdin === "object" && stdin !== null && typeof stdin.data === "string" ? Buffer.from(stdin.data, "utf8") : undefined;
+    const collectable = (mode: unknown): boolean => mode === "ignore" || (typeof mode === "object" && mode !== null);
+    const capOf = (mode: unknown): number => {
+      if (typeof mode !== "object" || mode === null || !("maxBytes" in mode)) return 0;
+      const cap = (mode as { maxBytes?: unknown }).maxBytes;
+      return typeof cap === "number" ? cap : 0;
+    };
+    const oneShot = (): SubprocessHandle => super.spawn({
+      ...spec,
+      argv: route.wslArgv,
+      // `wsl.exe` itself must start in a Windows directory; `--cd` carries the
+      // Linux one.
+      cwd: this.hostCwd(),
+      env: this.sandboxOneShotEnv(spec.env, route),
+    });
+    if (!collectable(spec.stdio.stdout) || !collectable(spec.stdio.stderr) || (stdin !== "ignore" && stdinData === undefined)) {
+      return oneShot();
+    }
+    // The handle carries the slice the routed callers read; the seam's full
+    // handle surface is the one-shot fallback's, so the declared return is the
+    // cast's (the same reason the search route casts).
+    return sandboxExecutionHandle({
+      agent: this.sandboxInternals.agentFor?.(route.distro) ?? sharedAgent(route.distro, this.config.wslPath),
+      cwd: route.linuxCwd,
+      argv: route.argv,
+      env: route.env,
+      ...(stdinData === undefined ? {} : { stdin: stdinData }),
+      caps: { stdout: capOf(spec.stdio.stdout), stderr: capOf(spec.stdio.stderr) },
+      signal: spec.signal,
+      spawnFallback: oneShot,
+    }) as unknown as SubprocessHandle;
+  }
+
+  /**
+   * The environment one one-shot sandbox launch forwards: the caller's entries
+   * with the `GIT_*` values already translated, those names admitted through
+   * `WSLENV`, and the relay's own diagnostics forced to UTF-8.
+   *
+   * @param env - the caller's environment.
+   * @param route - the rewrite whose translation applies.
+   * @returns the host launch environment.
+   */
+  private sandboxOneShotEnv(env: NodeJS.ProcessEnv | undefined, route: SandboxSpawnRewrite): NodeJS.ProcessEnv {
+    const translated: NodeJS.ProcessEnv = { ...env, ...route.env };
+    return {
+      ...translated,
+      WSL_UTF8: "1",
+      ...(route.wslenv.length === 0 ? {} : { WSLENV: wslEnvValue(route.wslenv) }),
+    };
+  }
+
   spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
+    const sandbox = sandboxSpawnRewrite({ argv: spec.argv, cwd: spec.cwd, wslPath: this.config.wslPath, env: spec.env });
+    if (sandbox !== undefined) return this.spawnSandboxed(sandbox, spec);
     const gitRewrite = gitSpawnRewrite({ argv: spec.argv, cwd: spec.cwd, wslPath: this.config.wslPath });
     if (gitRewrite !== undefined) {
       // The snapshot environment (GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY /

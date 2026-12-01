@@ -340,6 +340,7 @@ await check("formatDoctorReport carries the effective takeover providers", () =>
     { service: "subprocess", state: "other", provider: "LocalSubprocessRuntime" },
     { service: "fs", state: "plugin" },
     { service: "directoryPicker", state: "plugin" },
+    { service: "sandbox", state: "plugin" },
   ]);
   assert.match(text, /providers\.takeover/, "the in-process provider check is merged into the command's report");
   assert.match(text, /subprocess=LocalSubprocessRuntime/);

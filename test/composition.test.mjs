@@ -88,6 +88,7 @@ const PATCH = /** @type {NonNullable<Parameters<typeof applyEntryPatches>[1]>} *
 // packages'; configs stand in for whatever the app actually ships.
 const UPSTREAM = [
   { id: "subprocess", name: "@deepseek-ai/dsh-subprocess-local", config: {} },
+  { id: "sandbox", name: "@deepseek-ai/dsh-sandbox-local", config: {} },
   { id: "terminal-controller", name: "@deepseek-ai/dsh-api-terminal-controller", config: {} },
   { id: "directory-picker", name: "@deepseek-ai/dsh-host-directory-picker-auto", config: {} },
   { id: "workspace-files", name: "@deepseek-ai/dsh-api-workspace-files", config: { maxEntries: 100 } },
@@ -148,6 +149,7 @@ check("wsl-preflight is mounted as a real top-level row", () => {
 
 check("the established host-side disables still land", () => {
   assert.equal(byId.get("subprocess")?.disabled, true);
+  assert.equal(byId.get("sandbox")?.disabled, true);
   assert.equal(byId.get("directory-picker")?.disabled, true);
 });
 

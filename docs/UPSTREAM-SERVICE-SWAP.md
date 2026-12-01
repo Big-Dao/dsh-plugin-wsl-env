@@ -105,8 +105,9 @@ Any bundle whose rows take over a shipped service **by the same service
 name** on a profile that hot-reloads (the desktop with HMR enabled).
 Rows that provide distinct service names, config-only patches, and
 preset-realm mounts are unaffected — the collision needs the same
-isolate label on the same realm. This plugin's three root-plane
-takeovers are the full affected set here; `wsl-shell-env`,
+isolate label on the same realm. This plugin's four root-plane
+takeovers (`subprocess`, `fs`, `directoryPicker`, `sandbox`) are the full
+affected set here; `wsl-shell-env`,
 `auto-preset`, `wsl-preflight`, and `preset-wsl` activate through the
 same toggle without complaint.
 

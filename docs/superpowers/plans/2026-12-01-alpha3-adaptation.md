@@ -238,6 +238,10 @@ REQUIREMENTS、watch §7 项 4。
 
 ### W8 — PEER-PARITY 完整重走（M，维护）
 
+状态：**已执行（2026-12-01）**。三个 alpha.3 tarball pack + sha512 对
+`dist.integrity`；全表行锚重定（fs-local 1050、fs 166、bash-local 332）；
+分歧 4/5/8 对 alpha.3 字节复核；delta 节收口为重走记录。
+
 步骤（按该文件 Maintenance 节）：
 
 - `npm pack @deepseek-ai/dsh-fs-local@0.2.3-alpha.3

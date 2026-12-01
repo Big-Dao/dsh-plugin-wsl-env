@@ -210,6 +210,8 @@ delta 与 peer bump 决策。
 
 8. PEER-PARITY 完整重走：alpha.3 delta 抽核已记录（字符串存活、1035→1050 行，
    见该文件 2026-12-01 节），行引用未重锚，pack tarball 字节对拍待做。
+   **已执行（2026-12-01，计划 W8）**：tarball sha512 对 integrity、全表行锚
+   重定、分歧复核，见 PEER-PARITY 重走节。
 9. 真机探针（需关闭 Harness，会话内不可跑）：组合启动（§2.4/§2.8）、
    enter_worktree（§2.2）、open-in-app 端到端启动（§4）、闭合探针套件 19 项。
 

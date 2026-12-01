@@ -72,7 +72,6 @@ GUI 文件树与预览保留随包的 `workspace-files` 行。它的客户端半
 | `dsh-plugin-wsl-env/update-check` | `wsl-update-check` | [`lib/update-check.js`](../lib/update-check.js) | 大约每天一次向应用的插件管理器询问是否有更新的稳定版本，并把该事实带在 `DSH_WSL_PLUGIN_UPDATE` 中；自身从不抓取。 |
 | `dsh-plugin-wsl-env/plugin-update` | `wsl-plugin-update` | [`lib/plugin-update.js`](../lib/plugin-update.js) | 侧边栏面板的版本与升级路由（`GET`/`POST /api/wsl-env/plugin-update`）：经宿主插件管理器的 `listVersions` 报告已安装/运行中的插件版本与最新的可安装稳定版，按 `cacheMs` 缓存；只有点击后 `POST` 才调用 `updateBundle`，并报告宿主的重启、回滚或拒绝结果。 |
 | `dsh-plugin-wsl-env/cwd-prompt` | `wsl-cwd-prompt` | [`lib/cwd-prompt.js`](../lib/cwd-prompt.js) | 把运行时上下文的工作目录条目改写为发行版的 POSIX 形式；新增一句 `wsl:shell` 说明；把 `sandbox:policy` 替换为仅 POSIX 的渲染；并在 WSL 会话中抑制宿主的 `harness:source` 值。后三项是临时适配器，跟踪于 [UPSTREAM-PROMPT-ADAPTERS.md](UPSTREAM-PROMPT-ADAPTERS.md)。 |
-| `dsh-plugin-wsl-env/cwd-prompt-tool` | `wsl-cwd-prompt-tool` | [`lib/cwd-prompt-tool.js`](../lib/cwd-prompt-tool.js) | 以 harness 随包提供的相同语义提供模型的 read/`cd` 工具，把返回的 `cwd` 改写为发行版的 POSIX 形式。 |
 | `dsh-plugin-wsl-env/wsl-doctor-tool` | `wsl-doctor-tool` | [`lib/wsl-doctor-tool.js`](../lib/wsl-doctor-tool.js) | `wsl_doctor` 模型工具：进程内的 doctor（合并活跃常驻 agent 的状态），按 `depth`/`section` 限定范围，渲染为逐项摘要。 |
 | `dsh-plugin-wsl-env/wsl-doctor-command` | `wsl-doctor-command` | [`lib/wsl-doctor-command.js`](../lib/wsl-doctor-command.js) | `/wsl-doctor` UI 命令：把独立的 doctor CLI 作为宿主子进程启动，并在与模型历史分离的界面中渲染同一份摘要。 |
 | `dsh-plugin-wsl-env/status` | `wsl-status` | [`lib/status.js`](../lib/status.js) | 侧边栏面板的路由（`GET /api/wsl-env/status`）：列出已安装的发行版，对单个发行版运行 quick doctor；`GET ?distro=<名称>&full=1` 运行完整只读诊断；显式 `POST` 以 `--fix-owned` 修复插件自有状态并重新验证；`DELETE` 清除单个（`?distro=<名称>`）或全部已存结果，不探测发行版。响应经 Host 连接已认证的 exact-Fetch 通道返回；每个发行版的最近结果持久化在 `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`，运行中发行版的已存结果会在后台刷新。 |
@@ -101,7 +100,7 @@ YAML 数组；桌面应用通过侧边栏 **Plugins** 页面（**Add plugin**）
 | `subprocess-wsl` | 在应用层（即组合层）；随包的 `subprocess` 行被禁用 | 因为没有会话标识能到达终端控制器，见下文 |
 | `workspace-files` | 随包、未替换 | 其客户端半边是侧边栏预览所需的浏览器 `file` 资源提供者；它通过被路由的根文件系统读取 WSL 路径 |
 | `fs-routing` | 在应用层；随包的 `fs-sandbox` 行被禁用 | 根 `ctx.fs` 无会话，且其写围栏在根平面没有消费者 |
-| `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preflight`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-cwd-prompt-tool`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-env-client-host` | 在应用层 | 它们回答的问题不限定于单个 preset；`shell-env` 按会话工作区解析其事实，而提示/诊断类行必须在会话从未打开时也能应答 |
+| `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preflight`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-env-client-host` | 在应用层 | 它们回答的问题不限定于单个 preset；`shell-env` 按会话工作区解析其事实，而提示/诊断类行必须在会话从未打开时也能应答 |
 | `wsl-doctor-tool` | 位于 `preset-wsl` 内（面向模型） | 工具面跟随 preset：在 Windows 文件夹上的会话保留随包工具 |
 
 preset 挂载需要隔离域。缺少时，registry 以
@@ -501,8 +500,6 @@ src/client-host.ts           the bare-name host half — a deliberate no-op that
                              anchors the browser client
 src/cwd-prompt.ts            rewrites the working directory; applies the temporary prompt adapters
                              to the distro's POSIX form
-src/cwd-prompt-tool.ts       serves the model's read/cd tool with distro-POSIX
-                             cwd output
 src/distro-route.ts          the pure distro-mode selector (pinned / workspace /
                              default) shared by shell, fs, preflight and env
 src/doctor-live.ts           merges the live resident's status into a collected

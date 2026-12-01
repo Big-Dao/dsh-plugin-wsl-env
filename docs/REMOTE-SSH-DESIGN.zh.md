@@ -155,9 +155,9 @@ upstream-ready, not upstream-dependent）。
   的 `isWslUnc` 门）。
 - **stub 是坐标，不是 I/O 路径**——与今天 UNC 的哲学完全一致：没有任何
   文件工具经 stub 读写；所有 provider 的坐标函数把 stub 映射为远端 POSIX。
-- 模型可见 cwd 由现有 [src/cwd-prompt.ts](../src/cwd-prompt.ts) /
-  [src/cwd-prompt-tool.ts](../src/cwd-prompt-tool.ts) 适配器改写为远端 POSIX
-  （扩展，不新发明机制）。
+- 模型可见 cwd 由现有 [src/cwd-prompt.ts](../src/cwd-prompt.ts) 适配器改写为
+  远端 POSIX（扩展，不新发明机制）；姊妹 `cwd-prompt-tool` 适配器已于
+  2026-12-01 随上游 Host-only 工作区契约移除。
 - 代价（必须文档化）：
   - 继承四方言问题：`grep` 收到绝对 POSIX 路径仍会被宿主 win32 规范化
     （提案实测表中的 `C:\home\...` 症状）；GUI 标题/最近列表显示 stub 路径。

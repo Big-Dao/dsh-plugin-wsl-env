@@ -11,7 +11,7 @@ profile 设置存放在 `$DSH_HOME/profiles/<name>/cordis.patch.yml`。可以用
 
 profile 层可以按 `id` 指向顶层行。这一层的插件行包括 `fs-routing`、
 `directory-picker-wsl`、`subprocess-wsl`、`sandbox-wsl`、`wsl-shell-env`、`wsl-preflight`、
-`auto-preset`、`wsl-cwd-prompt`、`wsl-cwd-prompt-tool`、`wsl-update-check`、
+`auto-preset`、`wsl-cwd-prompt`、`wsl-update-check`、
 `wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-env-client-host` 和 `preset-wsl`。
 `wsl-shell`、`wsl-fs` 与 `wsl-doctor-tool` 嵌套在
 `preset-wsl.config.plugins` 内；直接按这些 id 配置的 profile 条目会被忽略，

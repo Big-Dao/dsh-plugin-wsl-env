@@ -41,7 +41,6 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env",
   "dsh-plugin-wsl-env/auto-preset",
   "dsh-plugin-wsl-env/cwd-prompt",
-  "dsh-plugin-wsl-env/cwd-prompt-tool",
   "dsh-plugin-wsl-env/fs-routing",
   "dsh-plugin-wsl-env/open-in-app",
   "dsh-plugin-wsl-env/picker",
@@ -224,7 +223,7 @@ check("every inserted row imports, applies and stays active", async () => {
     assert.equal(registeredRoutes.includes("/api/wsl-env/plugin-update"), true, "the plugin-update row registered its route");
     assert.equal(registeredRoutes.length >= 2, true, "the open-in-app row registered its route too");
     assert.equal(registeredCommands.length, 1, "the /wsl-doctor command registered");
-    assert.equal(registeredTools.length >= 1, true, "the cwd-prompt tool row registered its tool");
+    assert.equal(registeredTools.length, 0, "no model tool registers at the composition root (the doctor tool rides the preset; the working_directory replacement was removed 2026-12-01)");
     assert.equal(registeredShellEnv.length, 1, "the shell-env row contributed its facts");
     assert.equal(autoPresetSeam().state, "active", "the auto-preset creation seam wrapped the host's createSession");
   } finally {

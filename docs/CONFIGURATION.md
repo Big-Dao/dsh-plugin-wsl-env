@@ -12,7 +12,7 @@ rows and values shipped by this plugin.
 A profile layer can target a top-level row by `id`. Plugin rows at that level
 include `fs-routing`, `directory-picker-wsl`, `subprocess-wsl`, `sandbox-wsl`,
 `wsl-shell-env`,
-`wsl-preflight`, `auto-preset`, `wsl-cwd-prompt`, `wsl-cwd-prompt-tool`,
+`wsl-preflight`, `auto-preset`, `wsl-cwd-prompt`,
 `wsl-update-check`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`,
 `wsl-env-client-host`, and `preset-wsl`. The `wsl-shell`, `wsl-fs` and
 `wsl-doctor-tool` rows are nested inside `preset-wsl.config.plugins`; a profile

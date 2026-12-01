@@ -118,7 +118,12 @@ export function translateGitEnvValue(value: string | undefined): string | undefi
 
 /**
  * Translate a git spawn's environment for the distro and name the keys that
- * must ride `WSLENV`.
+ * must ride `WSLENV`. Only DEFINED values are named: `wsl.exe` materializes a
+ * WSLENV-listed but unset Windows variable as an EMPTY string in the distro,
+ * and an empty `GIT_DIR` is fatal to git (`not a git repository: ''`). The
+ * upstream worktree service expresses "clear this selector" as
+ * `GIT_DIR: undefined`; Node omits undefined env values, so leaving the name
+ * out of `WSLENV` delivers exactly that clearing.
  *
  * @param env - the spawn's environment, or undefined.
  * @returns the environment to forward (every key, `GIT_*` path-shaped values
@@ -130,7 +135,7 @@ export function translateGitEnv(env: Record<string, string | undefined> | undefi
   const names: string[] = [];
   for (const [name, value] of Object.entries(env ?? {})) {
     translated[name] = name.startsWith("GIT_") ? translateGitEnvValue(value) : value;
-    if (name.startsWith("GIT_")) names.push(name);
+    if (name.startsWith("GIT_") && typeof translated[name] === "string") names.push(name);
   }
   return { env: translated, wslenv: names };
 }

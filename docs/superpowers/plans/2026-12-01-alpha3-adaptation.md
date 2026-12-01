@@ -256,6 +256,17 @@ REQUIREMENTS、watch §7 项 4。
 验收门：`pnpm test`（links）绿；证据（sha512、行引用）记录在文件内。
 依赖：W3、W4 完成后执行，使 parity 断言反映最终状态。
 
+### W9 — WSLENV 空值转发修复（G1 阻塞项，2026-12-01 发现并执行）
+
+状态：**已执行（2026-12-01）**。G1 的 W7 真机核验中 `enter_worktree` 失败
+（`fatal: not a git repository: ''`）；实证定位：`wsl.exe` 将 WSLENV 列出但
+未设置的变量在发行版内物化为空串，上游 worktree 以 `undefined` 表达"清除
+选择器"，而 `translateGitEnv`/`sandboxSpawnRewrite` 无条件把所有 `GIT_*`
+名放入 WSLENV；worktree 的 scan 类调用（stdout pipe）恒走 one-shot 路径，
+必中。修复：仅定义值入 WSLENV（Node 在 spawn 时省略 undefined，恰好交付
+清除语义）。单测：git-route/sandbox-route 各增一例。既有缺陷，非 W1–W8
+引入；修复后需 sync + 重启（或 HMR 热替换）再重试 enter_worktree。
+
 ## 2. 顺序与提交策略
 
 顺序：**W1 → W2 → W3 → W4 → W5 → W6 → W7 → W8 → G1**。

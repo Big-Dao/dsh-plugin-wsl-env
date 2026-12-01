@@ -149,6 +149,21 @@ check("an empty or absent environment translates to nothing to forward", () => {
   assert.deepEqual(translateGitEnv({}).env, {});
 });
 
+check("undefined GIT_* selectors are cleared, not WSLENV-named: wsl.exe would materialize them empty", () => {
+  // The upstream worktree service's GIT_ENV hygiene map sets every selector
+  // to undefined ("clear it"); an empty GIT_DIR reaching the distro is fatal
+  // (`not a git repository: ''`), so the names must not ride WSLENV.
+  const { env, wslenv } = translateGitEnv({
+    GIT_DIR: undefined,
+    GIT_WORK_TREE: undefined,
+    GIT_INDEX_FILE: undefined,
+    GIT_TERMINAL_PROMPT: "0",
+  });
+  assert.deepEqual(wslenv, ["GIT_TERMINAL_PROMPT"], "only the defined hygiene flag rides WSLENV");
+  assert.equal(env.GIT_DIR, undefined, "the clearing survives in the env (Node omits it at spawn)");
+  assert.equal(env.GIT_TERMINAL_PROMPT, "0");
+});
+
 check("only GIT_* names ride WSLENV: host variables must not leak into the distro", () => {
   const { env, wslenv } = translateGitEnv({ PATH: "C:\\Windows", GIT_DIR: "/home/andy/proj/.git", HOME: "C:\\Users\\andy" });
   assert.deepEqual(wslenv, ["GIT_DIR"], "the one-shot forwards exactly the names the agent path does");

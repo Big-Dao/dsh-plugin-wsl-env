@@ -54,6 +54,15 @@ were part of the record.
 
 ### Fixed
 
+- **Unset `GIT_*` selectors no longer reach the distro as empty strings.**
+  `wsl.exe` materializes a WSLENV-listed but unset Windows variable as an
+  empty string in the distro, and `GIT_DIR=''` is fatal to git
+  (`not a git repository: ''`). The upstream worktree service clears the
+  repository selectors with `undefined` values; the one-shot git and routed
+  sandbox paths named every `GIT_*` key in WSLENV regardless, so worktree
+  scans (which always ride the one-shot transport) failed on every call.
+  `translateGitEnv` and `sandboxSpawnRewrite` now name only defined values;
+  Node omits undefined env values at spawn, delivering the intended clearing.
 - **The native agent binaries build reproducibly across machines (#118).**
   The committed musl binaries embedded six absolute
   `/home/<user>/.rustup/.../library/*.rs` std panic-location paths, so a CI

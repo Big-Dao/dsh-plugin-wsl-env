@@ -153,7 +153,10 @@ export function sandboxSpawnRewrite({ argv, cwd, wslPath, env }: {
   for (const [name, value] of Object.entries(env ?? {})) {
     if (name.startsWith("GIT_")) {
       translated[name] = translateGitEnvValue(value);
-      wslenv.push(name);
+      // Only defined values ride WSLENV: wsl.exe materializes a listed but
+      // unset variable as an empty string, and GIT_DIR='' is fatal to git
+      // (the upstream worktree clears selectors with undefined values).
+      if (typeof translated[name] === "string") wslenv.push(name);
     }
   }
   return {

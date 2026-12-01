@@ -96,6 +96,16 @@ async function run(ctx, config) {
   check("a distro UNC resolves to its own coordinate", distroTarget.targetKey.toLowerCase() === config.distroPath.toLowerCase(), `key=${distroTarget.targetKey}`);
   const distroText = await fs.readText(distroTarget);
   check("a distro UNC reads the planted ext4 file", distroText === config.distroText, `got=${JSON.stringify(distroText)}`);
+  // 1b. The client's resource addresses normalize a UNC to forward slashes
+  // (sessionFileAddress) before the Host filesystem sees it; that spelling
+  // must route to the same distro file — the document-link regression.
+  const forwardSlash = config.distroPath.replace(/\\/g, "/");
+  const slashTarget = await fs.resolve(forwardSlash);
+  check("a forward-slash UNC resolves to the canonical coordinate", slashTarget.targetKey.toLowerCase() === config.distroPath.toLowerCase(), `key=${slashTarget.targetKey}`);
+  const slashText = await fs.readText(slashTarget);
+  check("a forward-slash UNC reads the planted ext4 file", slashText === config.distroText, `got=${JSON.stringify(slashText)}`);
+  const slashEntry = await fs.lstat(forwardSlash);
+  check("a forward-slash UNC lstats as a file (the workspace-files inspect path)", slashEntry?.type === "file", `type=${slashEntry?.type}`);
   // Host-path consumers (open-in-app / reveal) verify
   // processPath(resolve(processPathFromHostPath(hostPath))) === hostPath, so
   // this accessor must answer in the Host's UNC spelling, not the Linux one.

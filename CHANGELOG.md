@@ -79,7 +79,10 @@ probe fixes found while verifying them on the real machine.
   document link carrying that form fell through to a literal distro path
   and the preview reported "file not found". The UNC pattern now accepts
   both separator styles (and still rejects non-WSL shares and
-  single-slash POSIX paths).
+  single-slash POSIX paths). Regression coverage is persistent: paths
+  and fs-routing unit checks, a composition dispatch check across
+  resolve/stat/readText/lstat, and a live fs-routing probe leg that
+  reads a planted ext4 file through the forward-slash spelling.
 - **`probe:all-closed` shows when it finishes.** The launcher spawned a
   detached worker and exited immediately, leaving the terminal no completion
   signal (the verdict only landed in the scratch log). The launcher now

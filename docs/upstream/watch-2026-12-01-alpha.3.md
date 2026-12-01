@@ -199,7 +199,8 @@ delta 与 peer bump 决策。
 
 4. linked worktree gitdir 授权 parity（§2.2）：可选经 `registerWritableRoot`
    在 distro 侧镜像共享 Git 目录授权，或维持文档化的操作员 `writableRoots`
-   模型；喂给既有 P0.1 跟踪项。
+   模型；喂给既有 P0.1 跟踪项。**已执行（2026-12-01，计划 W7）**：
+   `wsl-worktree-grants` 行，真机 enter_worktree 验证归 G1。
 5. devDeps react/react-dom 19.1.1→19.3.x（§3.1，仅测试保真度）。
 6. locale/ 补 es/fr/de/ru/pt/ja 元数据译文（§3.4）。
 7. ARCHITECTURE 错误码表措辞（§2.1）：表头"FsError"覆盖两个 HarnessError 码；

@@ -191,6 +191,9 @@ test:browser 15/15。
 
 ### W7 — linked worktree gitdir 授权 parity（L）
 
+状态：**已执行（2026-12-01，代码与单测）**。`wsl-worktree-grants` 行 +
+9 项单测 + bundle-mount 挂载；真机 enter_worktree 验证归 G1（步骤见 §4）。
+
 设计决定：
 
 - 新行 `wsl-worktree-grants`（`src/worktree-grants.ts`，integration 图层；
@@ -280,6 +283,11 @@ W1–W8 完成后：`pnpm run build` → `pnpm run sync:windows` → 重启 DSH 
 覆盖：组合启动（app-boot #9038 + 作用域注册表，watch §2.4/§2.8）、
 enter_worktree + worktree 授权（W7）、open-in-app 端到端启动（alpha.3
 随包项，watch §4）、writeBytes live 消费（如有可用消费方）。
+
+W7 真机步骤（闭合套件之外的人工核验，记录入 probe-runs）：在 distro 内
+`git worktree add` 一个 linked worktree → 会话 `enter_worktree` 进入 →
+受限 `git commit`（写共享 Git 目录）成功、**无需**手工 `writableRoots` →
+`exit_worktree` 后该目录不再可写。
 证据：profile dump、Desktop 日志、完整结果、各 probe report →
 `docs/superpowers/probe-runs/` 带日期记录。
 cloud-gate pin 已随 peer 下限在 alpha.3（`test/cloud-wsl-gate.test.mjs`）。

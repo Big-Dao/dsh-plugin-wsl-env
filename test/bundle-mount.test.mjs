@@ -52,6 +52,7 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env/subprocess",
   "dsh-plugin-wsl-env/update-check",
   "dsh-plugin-wsl-env/wsl-doctor-command",
+  "dsh-plugin-wsl-env/worktree-grants",
 ];
 
 /** Inserted rows that belong to the host, not this package. */
@@ -167,7 +168,7 @@ check("every inserted row imports, applies and stays active", async () => {
       apply(/** @type {Context} */ pluginCtx) {
         /** @param {string} name @param {unknown} value */
         const provide = (name, value) => pluginCtx.provide(name, value);
-        provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: "/" }) });
+        provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: "/" }), registerWritableRoot: () => () => {} });
         provide("agents", { list: () => [] });
         provide("agentPresets", { defaultId: "standard", get: () => undefined });
         provide("sessionController", { agents: { createSession: async () => ({}) } });

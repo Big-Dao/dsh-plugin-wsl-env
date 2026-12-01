@@ -303,6 +303,14 @@ W7 真机步骤（闭合套件之外的人工核验，记录入 probe-runs）：
 `git worktree add` 一个 linked worktree → 会话 `enter_worktree` 进入 →
 受限 `git commit`（写共享 Git 目录）成功、**无需**手工 `writableRoots` →
 `exit_worktree` 后该目录不再可写。
+
+**G1 执行状态（2026-12-01 14:10）**：sync + 重启已做一次（W4 移除生效，
+会话工具列表无 working_directory）；但 13:18 的 `probe:all-closed` 因无法
+终止 Harness PID 34196 而 19 项 NOT RUN（证据：
+`test/probe/.scratch/full-probe.N28CMZ.log`），**套件须重跑**。W7 核验被
+`enter_worktree` 的 `GIT_DIR=''` 失败阻塞，根因已修（W9，提交 f366184，
+已 sync 到镜像）；运行进程缓存旧模块，**待再次重启**后重试 enter_worktree
+完成 W7 核验，并重跑闭合套件（先彻底退出、确认无残留 Harness 进程）。
 证据：profile dump、Desktop 日志、完整结果、各 probe report →
 `docs/superpowers/probe-runs/` 带日期记录。
 cloud-gate pin 已随 peer 下限在 alpha.3（`test/cloud-wsl-gate.test.mjs`）。

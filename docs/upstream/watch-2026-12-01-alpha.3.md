@@ -186,7 +186,8 @@ delta 与 peer bump 决策。
 
 1. `writeBytes`：WSL provider 继承基类 `FS_IO_ERROR` 拒绝（§2.6）。实现
    `wsl-filesystem` 字节写与 `fs-routing` 委托（agent 字节写路径），挂测试。
-   当前默认组合无消费方，不阻塞。
+   当前默认组合无消费方，不阻塞。**已执行（2026-12-01，计划 W3）**：
+   纯宿主侧编排（传输已字节安全），substrate/围栏/路由三层 + 单测。
 2. `working_directory` 契约裁决（§2.7）：上游已移除模型面工具，`set()` 移动
    工作区写边界；插件复活该工具。**已裁决（2026-12-01）：移除替换工具行**，
    对齐 Host-only 契约；执行见计划 W4。

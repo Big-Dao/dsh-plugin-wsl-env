@@ -251,7 +251,7 @@ UNC/Linux 写法），丢弃已在工作区、`/tmp` 或 `/dev/shm` 下可写的
 而写入工具不能的不一致。在按命令 profile（`sessionSandbox: false`）中，命令侧
 的临时区是新的 tmpfs；随包的会话运行时共享发行版真实的 `/tmp` 与 `/dev/shm`
 ——见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)。提供者的变更面是 `writeText`、
-`editText`、`patchText`、`deleteFile` 和 `moveFile`；每一项都经
+`writeBytes`、`editText`、`patchText`、`deleteFile` 和 `moveFile`；每一项都经
 `checkedTarget`，因此围栏覆盖该提供者能服务的每个变更。两个提供者都通过
 `sandboxMode` 上报模式。工具层和 Permissions 选择器读取该值。
 
@@ -358,8 +358,8 @@ sandbox fact 上报为 `windowsDrive: "masked"`（或 `"visible"`），但那是
 | `SANDBOX_INVALID_ROOT` | `effectiveWritableRoots`（两个提供者） | `writableRoots` 或 `additionalWritableRoots` 中的条目格式错误、指向另一个世界，或未通过一次性物理目录检查 | 修正该条目；先在发行版内创建目录，使用绝对 Linux 路径或 `~/...`，并使用物理目录而非符号链接 |
 | `FS_SANDBOX_DENIED` | `WslFileSystem.checkedTarget`，以及 `lib/fsio-agent.js`（受限常驻 agent 的挂载表拒绝的写入，按内核的 `read-only file system` 归类） | 文件效果策略拒绝了写入：`read-only`，或目标位于可写根之外——或内核在常驻 agent 的 profile 处拒绝了它 | 为那一次调用放宽权限，或让会话工作区包含该目标 |
 | `FS_OUTSIDE_DISTRO` | `WslFileSystem.worldPath`；`WslFileSystem.mutationAgent`（沙箱策略的 workspace 属另一个发行版时，先于任何绑定拒绝变更，与命令面守卫同口径） | `worldPath`：`distro` 被固定（`default` 或某名称）、`restrictToDistro` 开启，而该路径指向**另一个发行版**的共享——`distro: ''`/`auto` 时，UNC 目标由它自己的发行版服务，围栏没有外来目标可拒。`mutationAgent`：沙箱策略的 workspace 属另一个发行版。这是配置围栏，不是沙箱决策 | 把 `distro` 设为 `''`/`auto`（默认），或在该发行版中打开会话；变更面还需让策略的 workspace 与会话 distro 对齐。更宽的权限**不能**解除它 |
-| `FS_NOT_OBSERVED` | `lib/fs-substrate.js`（`writeText`；agent 的 `exists` 结论，在 `lib/fsio-agent.js` 中映射） | 受守卫的创建（`createIfAbsent`）指向一个已存在且此前未被读取的文件 | 先读取该文件，然后用版本守卫覆盖或编辑它 |
-| `FS_STALE_VERSION` | `lib/fs-substrate.js`（`writeText`、`editText`；agent 的 `stale` 结论，在 `lib/fsio-agent.js` 中映射） | 调用方持有的版本不再匹配：文件已变更或已消失 | 重新读取，并以新版本重试 |
+| `FS_NOT_OBSERVED` | `lib/fs-substrate.js`（`writeText`、`writeBytes`；agent 的 `exists` 结论，在 `lib/fsio-agent.js` 中映射） | 受守卫的创建（`createIfAbsent`）指向一个已存在且此前未被读取的文件 | 先读取该文件，然后用版本守卫覆盖或编辑它 |
+| `FS_STALE_VERSION` | `lib/fs-substrate.js`（`writeText`、`writeBytes`、`editText`；agent 的 `stale` 结论，在 `lib/fsio-agent.js` 中映射） | 调用方持有的版本不再匹配：文件已变更或已消失 | 重新读取，并以新版本重试 |
 | `FS_IO_ERROR` | 文件系统栈：`lib/fs-decisions.js`（substrate 不可用）、`lib/fsio-agent.js`（`perm`/`loop`/`io` 原因或畸形记录）、`lib/wsl-filesystem.js`（无法映射的路径，或 `SandboxUnavailableError`），以及 `WslFileSystem.watch` | 兜底的 I/O 失败——最常见的是常驻 agent 不在，或发行版返回 I/O 错误，即上文的「agent 中断时失败关闭」情形。监视目标落在所选发行版之外则属于较窄的情形 | 恢复常驻 agent（检查 `wsl.exe -l -v`，然后重启会话）；对于监视，把目标指向发行版路径——监视本身运行在文件所在处（`lib/watcher.js`） |
 | `FS_NOT_FOUND` | `lib/fsio-agent.js` 与 `lib/fs-substrate.js`（agent 的 `notfound`/`notdir` 结论、空路径，或缺失的编辑目标），以及盘符路径背后的宿主文件系统栈 | 路径不存在——普通的回答 | — |
 | `FS_NOT_REGULAR_FILE` | `lib/fsio-agent.js`、`lib/fs-substrate.js` | 目标在要求普通文件处不是普通文件：读取时的目录、符号链接或设备，或写入时的非文件目标 | 把调用指向普通文件 |

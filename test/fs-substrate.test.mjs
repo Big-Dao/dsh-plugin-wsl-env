@@ -368,6 +368,54 @@ checks.push(["writeText refuses a directory target with the peer's code", async 
   });
 }]);
 
+checks.push(["writeBytes stores exact bytes with the peer's outcome shape", async () => {
+  await substrate(async (sub, root) => {
+    const path = join(root, "blob.bin");
+    const target = await targetOf(sub, path);
+    const bytes = new Uint8Array([0x00, 0xff, 0x0a, 0x41, 0x80]);
+    const created = await sub.writeBytes(target, bytes, undefined);
+    assert.equal(created.operation, "create");
+    assert.ok(created.version.length > 0);
+    assert.deepEqual(Array.from(readFileSync(path)), Array.from(bytes), "NUL and high bytes survive verbatim");
+    const updated = await sub.writeBytes(target, new Uint8Array([0x42]), undefined);
+    assert.equal(updated.operation, "update");
+    assert.notEqual(updated.version, created.version);
+    assert.deepEqual(Array.from(readFileSync(path)), [0x42]);
+  });
+}]);
+
+checks.push(["writeBytes forwards the guard: stale versions and unread files are refused", async () => {
+  await substrate(async (sub, root) => {
+    const path = join(root, "guarded.bin");
+    const target = await targetOf(sub, path);
+    const first = await sub.writeBytes(target, new Uint8Array([1]), undefined);
+    await assert.rejects(
+      sub.writeBytes(target, new Uint8Array([2]), { kind: "replaceIfVersion", version: "bogus" }),
+      (error) => codeOf(error) === "FS_STALE_VERSION" && /changed since it was read/.test(/** @type {Error} */ (error).message),
+    );
+    const again = await sub.writeBytes(target, new Uint8Array([2]), { kind: "replaceIfVersion", version: first.version });
+    assert.equal(again.operation, "update");
+    await assert.rejects(
+      sub.writeBytes(target, new Uint8Array([3]), { kind: "createIfAbsent" }),
+      (error) => codeOf(error) === "FS_NOT_OBSERVED" && /without reading it first/.test(/** @type {Error} */ (error).message),
+    );
+    assert.deepEqual(Array.from(readFileSync(path)), [2], "the refused writes left the last good bytes");
+    rmSync(path);
+    await assert.rejects(
+      sub.writeBytes(target, new Uint8Array([4]), { kind: "replaceIfVersion", version: again.version }),
+      (error) => codeOf(error) === "FS_STALE_VERSION" && /no longer exists/.test(/** @type {Error} */ (error).message),
+    );
+  });
+}]);
+
+checks.push(["writeBytes refuses a directory target with the peer's code", async () => {
+  await substrate(async (sub, root) => {
+    mkdirSync(join(root, "bdir"));
+    const target = await targetOf(sub, join(root, "bdir"));
+    await assert.rejects(sub.writeBytes(target, new Uint8Array([0]), undefined), (error) => codeOf(error) === "FS_NOT_REGULAR_FILE");
+  });
+}]);
+
 checks.push(["editText round-trips CRLF and refuses staleness and ambiguity", async () => {
   await substrate(async (sub, root) => {
     const path = join(root, "crlf.txt");

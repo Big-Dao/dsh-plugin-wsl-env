@@ -248,6 +248,7 @@ check("the routed root filesystem actually starts through the Loader, not just c
     surface.readByteRange = async () => new Uint8Array([1]);
     surface.listDir = async () => [];
     surface.writeText = async () => ({ operation: "update" });
+    surface.writeBytes = async () => ({ operation: "create", version: "v" });
     surface.editText = async () => ({ version: "v", before: "", after: "" });
     surface.watch = async () => async () => {};
 
@@ -263,6 +264,7 @@ check("the routed root filesystem actually starts through the Loader, not just c
     assert.deepEqual(Array.from(await router.readByteRange(target, { offset: 0, length: 1 })), [1]);
     assert.deepEqual(await router.listDir(directory), []);
     assert.equal((await router.writeText(target, "x"))?.operation, "update");
+    assert.equal((await router.writeBytes(target, new Uint8Array([0, 255])))?.operation, "create");
     assert.equal((await router.editText(target, { oldString: "a", newString: "b", replaceAll: false }))?.version, "v");
 
     // The peer's 0.2.2-rc.1 operations route by the same coordinates (the
@@ -329,6 +331,11 @@ check("the routed root filesystem actually starts through the Loader, not just c
     assert.deepEqual((await router.listDir(hostDir)).map((entry) => entry.name), ["child.txt"]);
     assert.equal((await router.writeText(hostFile, "reset\n"))?.operation, "update");
     assert.equal((await router.editText(hostFile, { oldString: "reset", newString: "edited", replaceAll: false }))?.after, "edited\n");
+    // The alpha.3 byte write keeps the inherited host implementation too.
+    const hostBlob = await router.resolve(join(root, "host-blob.bin"));
+    const hostBytes = await router.writeBytes(hostBlob, new Uint8Array([0x00, 0xff, 0x0a]));
+    assert.equal(hostBytes.operation, "create", "the host byte write published through the local backend");
+    assert.deepEqual(Array.from(await router.readBytes(hostBlob, undefined, 8)), [0x00, 0xff, 0x0a]);
     // The peer's 0.2.2-rc.1 move operation keeps its inherited host
     // implementation for two Windows endpoints: the router forwards nothing.
     const moved = await router.moveFile(hostFile, await router.resolve(join(root, "moved.txt")), {});

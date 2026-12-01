@@ -284,6 +284,53 @@ export class AgentSubstrate {
   }
 
   /**
+   * Write a whole file from exact bytes with the host backend's orchestration:
+   * probe, guard, atomic publication, outcome shape — no decoding, no diff
+   * basis, no line-ending normalization. The guard is FORWARDED the same way
+   * `writeText` forwards it: a guarded create publishes with the distro-side
+   * no-replace link, and a `replaceIfVersion` write carries its version into
+   * the op, where the agent re-verifies it before the rename and refuses with
+   * `FS_STALE_VERSION` on a mismatch.
+   *
+   * @param target - the resolved target.
+   * @param data - the exact bytes to store.
+   * @param expected - the write intent.
+   * @param signal - cancels the write.
+   * @param policy - the resolved policy this write was fenced with; selects
+   *   the confined resident when stage-two routing is wired.
+   */
+  async writeBytes(target: ResolvedTarget, data: Uint8Array, expected: { kind: string, version?: string } | undefined, signal?: AbortSignal, policy?: { mode: string, workspaceRoot: string, sessionId?: string } | undefined): Promise<{ operation: string, version: string }> {
+    const mutationAgent = await this.mutationAgent(policy);
+    return this.lock(target.targetKey, async () => {
+      const linuxPath = this.linuxOf(target);
+      const existing = await this.fs.stat(linuxPath, { signal });
+      if (existing && existing.type !== "f") {
+        throw new FsCodedError(`cannot write "${target.displayPath}": not a regular file`, "FS_NOT_REGULAR_FILE");
+      }
+      if (expected?.kind === "replaceIfVersion") {
+        if (!existing) throw new FsCodedError(`cannot write "${target.displayPath}": file no longer exists`, "FS_STALE_VERSION");
+        if (existing.version !== expected.version) {
+          throw new FsCodedError(`cannot write "${target.displayPath}": file changed since it was read`, "FS_STALE_VERSION");
+        }
+      } else if (expected?.kind === "createIfAbsent" && existing) {
+        throw new FsCodedError(`cannot overwrite existing "${target.displayPath}" without reading it first`, "FS_NOT_OBSERVED");
+      }
+      await this.fs.writeFileAtomic(linuxPath, data, {
+        mode: existing?.mode,
+        createIfAbsent: expected?.kind === "createIfAbsent" ? { displayPath: target.displayPath } : undefined,
+        expectedVersion: expected?.kind === "replaceIfVersion" ? expected.version : undefined,
+        signal,
+        agent: mutationAgent,
+      });
+      const after = await this.fs.stat(linuxPath, { signal });
+      return {
+        operation: existing ? "update" : "create",
+        version: after ? after.version : `missing:${target.targetKey}`,
+      };
+    });
+  }
+
+  /**
    * Edit a text file with the host backend's orchestration: probe, version
    * guard, LF-normalized read, literal replacement, line-ending restore,
    * atomic publication, outcome shape. The version the edit was based on
@@ -529,4 +576,3 @@ export class AgentSubstrate {
     }));
   }
 }
-

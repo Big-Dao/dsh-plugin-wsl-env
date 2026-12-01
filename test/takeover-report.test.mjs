@@ -1,6 +1,6 @@
 /**
  * The in-app doctor's effective-provider check: which class serves
- * `subprocess`/`fs`/`directoryPicker` in this host process.
+ * `subprocess`/`fs`/`directoryPicker`/`sandbox` in this host process.
  *
  * The check exists because a failed takeover is invisible in the standalone
  * doctor (a separate process cannot read live services) and quiet in the UI —
@@ -16,6 +16,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WslRoutingFileSystem } from "../lib/fs-routing.js";
 import { WslDirectoryPicker } from "../lib/picker.js";
+import { WslSandboxProvider } from "../lib/sandbox-provider.js";
 import { WslSubprocessRuntime } from "../lib/subprocess.js";
 import { TAKEOVER_SERVICES, mergeTakeoverReport, takeoverSnapshot } from "../lib/takeover-report.js";
 
@@ -50,18 +51,19 @@ check("the snapshot names this plugin's providers", () => {
       subprocess: Object.create(WslSubprocessRuntime.prototype),
       fs: Object.create(WslRoutingFileSystem.prototype),
       directoryPicker: Object.create(WslDirectoryPicker.prototype),
+      sandbox: Object.create(WslSandboxProvider.prototype),
     })[name],
   };
   const snapshot = takeoverSnapshot(ctx);
   assert.deepEqual(snapshot.map((entry) => entry.service), [...TAKEOVER_SERVICES], "one entry per takeover name, in order");
-  assert.deepEqual(snapshot.map((entry) => entry.state), ["plugin", "plugin", "plugin"]);
+  assert.deepEqual(snapshot.map((entry) => entry.state), ["plugin", "plugin", "plugin", "plugin"]);
 });
 
 check("another provider is named, and an absent one is missing", () => {
   const snapshot = takeoverSnapshot({
     get: (/** @type {string} */ name) => name === "subprocess" ? {} : undefined,
   });
-  assert.deepEqual(snapshot.map((entry) => entry.state), ["other", "missing", "missing"]);
+  assert.deepEqual(snapshot.map((entry) => entry.state), ["other", "missing", "missing", "missing"]);
   assert.equal(snapshot[0]?.provider, "Object", "the other provider's class name is reported");
   assert.equal(snapshot[1]?.provider, undefined, "a missing service carries no provider");
 });
@@ -70,7 +72,7 @@ check("a context without a lookup, or one that refuses it, contributes nothing",
   assert.deepEqual(takeoverSnapshot({}), [], "the CLI/test seam has no evidence");
   assert.deepEqual(
     takeoverSnapshot({ get: () => { throw new Error("not in this realm"); } }).map((entry) => entry.state),
-    ["missing", "missing", "missing"],
+    ["missing", "missing", "missing", "missing"],
     "a refused read is an absent provider, not a crash",
   );
 });
@@ -94,13 +96,14 @@ check("a complete takeover appends one ok row", () => {
       subprocess: Object.create(WslSubprocessRuntime.prototype),
       fs: Object.create(WslRoutingFileSystem.prototype),
       directoryPicker: Object.create(WslDirectoryPicker.prototype),
+      sandbox: Object.create(WslSandboxProvider.prototype),
     })[name],
   }));
   const row = merged.checks?.find((entry) => entry.id === "providers.takeover");
   assert.ok(row, "the takeover row is appended");
   assert.equal(row.status, "ok");
   assert.equal(row.title, "WSL service takeovers");
-  assert.match(String(row.detail), /subprocess=plugin, fs=plugin, directoryPicker=plugin/);
+  assert.match(String(row.detail), /subprocess=plugin, fs=plugin, directoryPicker=plugin, sandbox=plugin/);
   assert.equal(row.remedy, undefined, "an ok row carries no remedy");
   assert.equal(merged.summary?.ok, 2, "the summary counts the new row");
   assert.notEqual(merged, report, "the input report is not mutated");

@@ -122,6 +122,28 @@ the distro's:
 
 ## The sandbox
 
+- **The root `ctx.sandbox`'s distro branch covers only commands that can run in
+  the distro** — the host-plane rows (the forge panel's Git status, the worktree
+  service, the terminal controller's agent launches, `ptc-runtime`) hand the
+  session's workspace to `ctx.sandbox.confine`; the plugin wraps it in the
+  distro-side `bwrap` profile, and the root `subprocess` row runs it over the
+  resident agent (one-shot `wsl.exe --exec` when the agent is out). A git
+  executable is normalized to the distro's `git` and an absolute Linux path
+  passes through; a program that only the host can run (`powershell.exe`) is
+  refused with `SANDBOX_UNAVAILABLE` and that reason. A caller that asks for a
+  live stream (`stdio` `"pipe"`/`"inherit"`) takes the one-shot path directly
+  and pays ~230 ms of `wsl.exe` startup per command, and a caller that needs a
+  separate control channel (`stdio.control: "pipe"`, such as `ptc-runtime`'s
+  worker protocol) is refused by name: `wsl.exe` does not forward extra file
+  descriptors, so a control pipe would never reach the confined program, and a
+  loud refusal beats a silent one. A git snapshot's private
+  index/object store lives under the host temp root and is inserted into the
+  profile as `--bind`s at spawn time — only the directories the caller declared
+  are granted, never the whole temp root — so under `workspace-write` these
+  commands can write the distro workspace, `/tmp`, `/dev/shm` and that scratch,
+  while `$HOME` toolchain caches still need `writableRoots`; `enforcement` stays
+  `partial`. The terminal controller's agent terminals send a host shell and are
+  still refused; a terminal the person opens in the GUI does not take this path.
 - **The one-shot fallback has only the host deadline** — a killed `wsl.exe` does not
   relay the kill into the distro, so the Linux process tree can outlive the call.
   Prefer `agent: true` and the session runtime for long commands.
@@ -315,7 +337,10 @@ sandbox's security statement: `enforcement: partial` is untouched.
   object. If a future host changes it again, the wrapper goes inactive: sessions
   still adopt the WSL preset after creation through `agent/created`, but a first
   turn that starts inside that window can run on the host environment (the
-  Windows ACL sandbox cannot carry a `\\wsl.localhost` path). The mount warns,
+  workspace is a `\\wsl.localhost` path there: the host shell and file tools
+  cannot serve it — the root `ctx.sandbox` now routes that path to the distro
+  `bwrap`, so the windows-acl grant failure is gone, but the environment is
+  still the wrong one). The mount warns,
   and the doctor's `session.preset-seam` row reports active/inactive — in the
   in-app surfaces only, because the standalone CLI cannot see host-process state.
 

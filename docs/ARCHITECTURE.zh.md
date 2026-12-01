@@ -13,16 +13,19 @@
 DSH 以服务的形式暴露自身能力。面向模型的工具（`bash`、`read`、`write`、
 `edit`、`glob`、`grep`）消费这些服务，它们从不直接接触文件系统或 shell。
 
-本插件为其中三项提供 WSL 后端实现，替换三个应用层行（`subprocess`、
-`fs-sandbox`、`directory-picker`），并新增下文列出的较小集成。
+本插件为其中三项提供 WSL 后端实现，并接管第四项（`ctx.sandbox`：宿主平面对
+发行版工作区的调用在那里得到明确拒绝，而不是 Windows ACL 内部错误），
+共替换四个应用层行（`subprocess`、`sandbox`、`fs-sandbox`、`directory-picker`），
+并新增下文列出的较小集成。
 
-## 三个服务提供者
+## 四个服务提供者
 
 | 服务 | 类 | 文件 | 作用 |
 |---|---|---|---|
 | `ctx.shell` | `WslShellExecutor` | [`lib/wsl-shell.js`](../lib/wsl-shell.js) | 在发行版的登录 shell 中运行每条命令，默认经由常驻的发行版内 agent，并包在发行版侧的 `bwrap` 沙箱里；agent 不在时，或设置 `agent: false` 时，同一条命令退回到一个 `wsl.exe -d <distro> --cd <linux dir> --exec <login shell> -lc <cmd>` 进程；常驻 agent 在命令执行途中死亡的情况除外——该命令以「状态未知」失败，不会重跑。 |
 | `ctx.fs` | `WslFileSystem` | [`lib/wsl-filesystem.js`](../lib/wsl-filesystem.js) | 通过常驻的发行版内 agent 服务 WSL 路由的文件操作；此前的 Windows 侧 share 底座已退役（见下文）。 |
 | `ctx.subprocess` | `WslSubprocessRuntime` | [`lib/subprocess.js`](../lib/subprocess.js) | 在发行版内、会话工作区中打开 GUI 终端，并把文件搜索与 git 快照的 spawn 改写到发行版内（见下文）。 |
+| `ctx.sandbox`（根平面） | `WslSandboxProvider` | [`lib/sandbox-provider.js`](../lib/sandbox-provider.js) | 按策略工作区分世界：宿主根原样委托随包的 `LocalSandboxProvider`（平台链、windows-acl 授权、ACL 诊断 skill）；发行版 UNC 根得到发行版侧 `bwrap` profile（`partial`），由根 `subprocess` 行在发行版内启动。见[沙箱](#沙箱)。 |
 
 `WslShellExecutor` 继承随包的 `LocalBashExecutor`，`WslFileSystem` 继承随包的
 `LocalFileSystem`。只覆盖需要发行版的那部分。
@@ -261,6 +264,43 @@ systemd 管理器的 bus 与 private socket，
 留下的进程权限路径；不改变文件层级，同用户 `/proc`、interop 与其他 IPC 仍在。
 在发行版内寻找这些路径的探针位于 `lib/socket-isolation.js`；探针失败时命令
 被拒绝，而不是无遮蔽运行。
+
+### 根组合层的 `ctx.sandbox`
+
+上面的 profile 由模型侧的两条命令路径自己组装：`dsh-tool-bash` 只读
+`ctx.shell.sandboxMode` 与 `ctx.sandboxPolicy`，从不问 `ctx.sandbox`。但
+**宿主平面**的行会问：forge 面板的 Git 状态（`inspectCheckout`）、worktree
+服务、终端控制器的 agent 启动与 `ptc-runtime` 都用
+`ctx.sandboxPolicy.resolve({ session })` 取会话工作区，再交给
+`ctx.sandbox.confine`。发行版会话的这个根是 `\\wsl.localhost\<distro>\...`；
+随包的 windows-acl 链会尝试在 9P 上物化写授权，`GetNamedSecurityInfoW` 返回
+Win32 1（`ERROR_INVALID_FUNCTION`），命令因此未启动——会话面板曾把它报成
+`sandbox-local: windows-acl workspace grant failed`。
+
+`WslSandboxProvider`（[`lib/sandbox-provider.js`](../lib/sandbox-provider.js)，
+继承随包 `LocalSandboxProvider`，只覆盖 `confine`）把这条路径改为在发行版内
+约束：
+
+- **宿主工作区**原样交给父类：平台链、windows-acl 授权与 ACL 诊断 skill 不变。
+- **发行版 UNC 工作区**返回发行版侧的 argv `bwrap … -- <program> <args>`，
+  与模型命令同一份 profile（`partial`、同一套拒绝方言与 runner 失败规则）。
+  程序会先被归一化：git 可执行文件（宿主路径、裸名或 root subprocess 回退用的
+  `DISTRO_GIT_SENTINEL`）变成 distro 的 `git`，绝对 Linux 路径原样保留；
+  其他程序（`powershell.exe` 这类只能在宿主运行的东西）以
+  `SANDBOX_UNAVAILABLE` 拒绝并说明原因。
+
+返回的 argv 由根 `subprocess` 行识别并执行
+（[`lib/sandbox-route.js`](../lib/sandbox-route.js)、
+[`lib/sandbox-exec.js`](../lib/sandbox-exec.js)）：常驻 agent 在发行版内跑它，
+agent 不在时退回一次性 `wsl.exe -d <distro> --cd <linux cwd> --exec bwrap …`。
+spawn 的环境里 `GIT_*` 的路径值会被翻译成 distro 拼写；git 快照在宿主临时目录
+里的私有 index/object store 会作为 `--bind` 插进 profile（只授这些调用方自己
+声明的目录），因此 diff 快照也能在围栏内完成。要求实时流（`pipe`/`inherit`
+stdio）的调用方直接走一次性路径。
+
+行的键见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#其他顶层行)；限制见
+[LIMITATIONS.zh.md](LIMITATIONS.zh.md#沙箱)；仍缺的上游接缝见
+[UPSTREAM-SANDBOX-WORLD.md](UPSTREAM-SANDBOX-WORLD.md)。
 
 ### 上报的强制程度
 

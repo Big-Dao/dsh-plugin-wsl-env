@@ -198,6 +198,7 @@ await check("the effective-provider snapshot adds the takeover row", async () =>
       { service: "subprocess", state: "other", provider: "LocalSubprocessRuntime" },
       { service: "fs", state: "plugin" },
       { service: "directoryPicker", state: "plugin" },
+      { service: "sandbox", state: "plugin" },
     ],
   });
   const { body } = await get(handler, "?distro=Ubuntu");

@@ -87,6 +87,7 @@ import z from "@deepseek-ai/schemastery";
 import { LocalSubprocessRuntime } from "@deepseek-ai/dsh-subprocess-local";
 import type { Context } from "@deepseek-ai/cordis";
 import type { SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from "@deepseek-ai/dsh-subprocess";
+import type { AgentExecRunner } from "./agent-exec.js";
 import type { SubprocessTerminalActivity } from "./terminal-activity.js";
 /**
  * The static Config schema's validated output. Every defaulted field is
@@ -130,6 +131,15 @@ interface WslSubprocessConfig {
 export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
     /** Brand for the in-app takeover report; see `provider-marker`. */
     get [PLUGIN_PROVIDER](): "subprocess";
+    /**
+     * Test hooks (mirrors the shell and filesystem providers' `internals`): the
+     * routed-sandbox spawn needs a resident that runs distro commands, which no
+     * unit test can start. Production never sets this.
+     */
+    sandboxInternals: {
+        /** Replace the resident the routed sandbox spawns run on. */
+        agentFor?: (distro: string) => AgentExecRunner;
+    };
     static Config: z<Schemastery.ObjectS<NoInfer<{
         /**
          * Distro mode: empty/`"auto"` follows the launch directory, `"default"`
@@ -306,6 +316,33 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
      * @param spec - the spawn request.
      * @returns the live search handle.
      */
+    /**
+     * Run one root-plane sandbox spawn inside the distro.
+     *
+     * The argv is the profile the root `ctx.sandbox` composed (`lib/sandbox-route.js`
+     * matched it). The resident agent runs it — about 2 ms against a one-shot
+     * `wsl.exe`'s ~230 ms, which matters because the git routes call it several
+     * times per snapshot — and an agent that is out falls back to the same argv
+     * over one-shot `wsl.exe --exec`, the way the git and search routes already
+     * do. A caller that asked for a live stream (`pipe`/`inherit` stdio) cannot be
+     * served by the collected agent handle, so it takes the one-shot path
+     * directly.
+     *
+     * @param route - the rewrite: distro, Linux cwd, argv and env translation.
+     * @param spec - the caller's original spawn request.
+     * @returns the collected handle, or the shipped one-shot handle.
+     */
+    private spawnSandboxed;
+    /**
+     * The environment one one-shot sandbox launch forwards: the caller's entries
+     * with the `GIT_*` values already translated, those names admitted through
+     * `WSLENV`, and the relay's own diagnostics forced to UTF-8.
+     *
+     * @param env - the caller's environment.
+     * @param route - the rewrite whose translation applies.
+     * @returns the host launch environment.
+     */
+    private sandboxOneShotEnv;
     spawn(spec: SubprocessSpawnSpec): SubprocessHandle;
     /**
      * Guarded git fallback: when the HOST has no git, resolve the name to the

@@ -129,12 +129,14 @@
   [会话后台任务被杀](UPSTREAM-SESSION-BACKGROUND-KILL.md)、
   [会话通知](UPSTREAM-SESSION-NOTICE.md)、
   [提示适配](UPSTREAM-PROMPT-ADAPTERS.md)、
+  [沙箱执行世界](UPSTREAM-SANDBOX-WORLD.md)、
   [同名服务热替换](UPSTREAM-SERVICE-SWAP.md)、
   [spawnSpec](UPSTREAM-SPAWN-SEAM.md)、[终端字体](UPSTREAM-TERMINAL-FONT.md)、
   [终端标题](UPSTREAM-TERMINAL-TITLE.md)。每篇的检查版本和状态应单独核对。
 - 上游材料：[晋升地图](upstream/promotion-map.md)、
   [晋升包](upstream/promotion-pack.md)、[UNC 问题草稿](upstream/issue-unc-validation.md)、
   [远程工作区提案](upstream/proposal-remote-workspaces.md)、
+  [沙箱执行世界提案](upstream/proposal-sandbox-world.md)、
   [environment-wsl 提案草稿](upstream/proposal-environment-wsl.md)、
   [会话通知提案](upstream/proposal-session-notice.md)、
   [同名服务热替换提案](upstream/proposal-service-swap.md)、

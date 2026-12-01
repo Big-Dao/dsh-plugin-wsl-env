@@ -2,7 +2,7 @@
  * The Linux-side confinement this plugin applies to commands that run inside a
  * distro.
  *
- * ## Why this is not `ctx.sandbox`
+ * ## Why the executor wraps its own argv
  *
  * DSH's local sandbox provider selects its runner chain by `process.platform`.
  * This harness process is Windows, so it selects the windows-acl runner — and
@@ -12,11 +12,16 @@
  * the distro, which is what this module produces: an argv whose program is
  * `bwrap`, handed to `wsl.exe --exec` like any other distro command.
  *
- * Consuming the seam is deliberately not part of this: `dsh-tool-bash` reads
- * `ctx.shell.sandboxMode` (the executor's capability fact) plus
- * `ctx.sandboxPolicy`, and never asks `ctx.sandbox` for anything. A WSL
- * executor can therefore own its confinement without shadowing the
- * composition-level provider that host sessions still need.
+ * The shell tool is the reason this class is consumed directly: `dsh-tool-bash`
+ * reads `ctx.shell.sandboxMode` (the executor's capability fact) plus
+ * `ctx.sandboxPolicy`, and never asks `ctx.sandbox` for anything. The root
+ * `ctx.sandbox` service is a different surface — the host-plane consumers that
+ * DO ask it (`client-ui-forge`'s Git status, the worktree service, the terminal
+ * controller, `ptc-runtime`) resolve their policy from the session's workspace,
+ * which for a distro session is a `\\wsl.localhost\...` UNC identity. That is
+ * what `lib/sandbox-provider.js` serves: it routes a distro root here and every
+ * other root to the shipped `LocalSandboxProvider`. Both surfaces use this one
+ * profile, so a command is confined identically whichever plane started it.
  *
  * ## Fidelity to the upstream Linux rung
  *

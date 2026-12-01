@@ -11,15 +11,36 @@ Update 2026-11-06: the `0.2.1-rc.5` line cleared the flag in
 `launchDetachedApp` (`clearedElectronFlag`, extracted in
 [app.asar.0.2.1-rc.5.open-in-app.index.js](upstream/app.asar.0.2.1-rc.5.open-in-app.index.js)),
 and **`0.2.2-rc.1` lost that clearing** — the regression is back on the
-current runtime.
+rc-line runtime.
+
+Update 2026-12-01: upstream re-fixed the regression on 2026-11-07
+(`a8ea5fcf81`, test `374ab6172a`), **first released in `0.2.3-alpha.1`**;
+the rc line (including rc.5) does not carry the fix. The installed
+application is now `0.2.3-alpha.3`, and its `app.asar` carries the new
+scrub shape — the open-in-app resolver filters the child environment with
+`name.toUpperCase() !== 'ELECTRON_RUN_AS_NODE'` (byte-verified against the
+install on 2026-12-01; upstream source
+`packages/host/open-in-app/src/resolver.ts`). The shipped "Open in app"
+item is therefore expected to launch Electron editors correctly again on
+the alpha line; an end-to-end launch was not re-measured in this check.
+The plugin bridge is unaffected (`test/probe/open-in-app-patch.sh` PASS).
+Two follow-ups are tracked in
+[watch-2026-12-01-alpha.3](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/watch-2026-12-01-alpha.3.md) §4: the
+probe still detects the fix by the rc.5-era byte string
+`delete env.ELECTRON_RUN_AS_NODE`, which the new filter shape does not
+contain, so on alpha.3 it reports a stale "still fails" INFO even though
+the archive is fixed; and the upstream fix only clears the flag — it does
+not resolve a WSL UNC workspace to its `vscode-remote` URI, so the plugin
+bridge remains the only path that lands in Remote-WSL.
 
 **No host patch is required for this plugin's path.** The `wsl-open-in-app`
 row (below) registers its own authenticated launch route and scrubs
 the editor child's environment (including `ELECTRON_RUN_AS_NODE`), so the plugin's
 **在 VS Code 中打开（WSL）** menu item works on an unpatched archive and lands in
-Remote-WSL. The shipped "Open in app" item still inherits the flag and still
-fails; that half remains the upstream ask. The local archive patches described
-below are historical. `test/probe/open-in-app-patch.sh` now reports the plugin
+Remote-WSL. On the rc line the shipped "Open in app" item still inherits the
+flag and fails; the alpha line carries the upstream flag fix (see the
+2026-12-01 update above), but not the WSL URI resolution. The local archive
+patches described below are historical. `test/probe/open-in-app-patch.sh` now reports the plugin
 bridge's presence and the archive's state as diagnostic facts; it no longer
 prescribes re-patching, because an app upgrade cannot drop the plugin row.
 
@@ -108,8 +129,16 @@ ignored and a scrubbed parent env:
 
 Drop `ELECTRON_RUN_AS_NODE` in `launchDetachedApp()` (or in the shared
 `scrubbedParentEnv()`), matching `dsh-subprocess-local`. Any Electron
-target (VS Code, Cursor, …) hits the same path.
+target (VS Code, Cursor, …) hits the same path. **Resolved upstream in
+`0.2.3-alpha.1`** (`a8ea5fcf81`): the resolver filters the flag out of the
+child environment. The rc line does not carry the fix.
+
+Still open: resolve a WSL UNC workspace to its `vscode-remote` URI for
+Electron editors, so the launched window is already in Remote-WSL. The
+upstream fix does not do this (no `vscode-remote`/`folder-uri` handling in
+the resolver as of `dsh-v0.2.3-alpha.3`).
 
 The plugin owns a narrow launch bridge because the upstream launcher offers no
 configuration seam: one environment scrub plus one WSL-only route. The
-upstream ask above remains the permanent fix.
+flag half of the ask is now upstream's; the WSL URI half remains the
+plugin bridge's reason to exist.

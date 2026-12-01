@@ -213,6 +213,31 @@ mirror (the previous harness installation's tree, for example) is not this
 plugin's peer set. The versions above remain the ones the
 standalone `pnpm run doctor` reports from this checkout's pinned dev set.
 
+## 0.2.3-alpha.3 delta (2026-12-01, spot check)
+
+The peer floor and dev pins moved to the `0.2.3-alpha.3` line on
+2026-12-01 ([PEER-ALPHA-0.2.3](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/PEER-ALPHA-0.2.3.zh.md)). The table above
+remains the dated `0.2.2-rc.5` walk; its line references are rc.5's and
+have **not** been re-anchored. A spot check against the installed
+`@deepseek-ai/dsh-fs-local@0.2.3-alpha.3` `lib/index.js` (1050 lines; rc.5
+was 1035) confirms every load-bearing refusal string the table pins
+survives verbatim — the read-path binary/invalid-UTF-8 dialect, the three
+`old_string` edit refusals, the `writeText`/`editText` guards
+(`cannot overwrite existing`, `file no longer exists`,
+`file changed since it was read`, `not a regular file`), the size-cap and
+`not a directory` refusals, and the `FS_PATCH_MISMATCH`/`FS_SAME_TARGET`
+exports. The alpha.3 fsio change (`0808eb8248`) widens `writeFileAtomic`
+to `string | Uint8Array`; the text path still names `utf8`, so the
+replicated text mechanics are untouched. The `FileSystem` base gained
+`writeBytes` with a default `FS_IO_ERROR` rejection ("This filesystem
+provider cannot write bytes.", `@deepseek-ai/dsh-fs@0.2.3-alpha.3`
+`lib/index.js:162`), which `fs-local` overrides and this plugin's WSL
+providers do not implement — the gap is tracked in
+[watch-2026-12-01-alpha.3](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/watch-2026-12-01-alpha.3.md) §2.6, not
+here. The full function-by-function re-walk (pack the alpha.3 tarballs,
+check the sha512, re-anchor the table's line references) is pending
+maintenance.
+
 ## Maintenance
 
 When a peer floor or dev pin moves in `package.json`, re-run the comparison

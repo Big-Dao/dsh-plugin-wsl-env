@@ -92,6 +92,10 @@
   是 WSL-316（doctor 商业级达标）的执行计划；契约以
   [issue #35](https://github.com/Big-Dao/dsh-plugin-wsl-env/issues/35) 为准，
   [真机记录](superpowers/probe-runs/2026-11-07-doctor-real-machine.md) 记两轮实测。
+- [2026-12-01 alpha.3 适配执行计划](superpowers/plans/2026-12-01-alpha3-adaptation.md)
+  是 [alpha.3 增量简报](upstream/watch-2026-12-01-alpha.3.md) §7 核对产出的
+  执行计划（已裁决、未执行）：writeBytes、working_directory 移除、探针启发式、
+  worktree 授权 parity、PEER-PARITY 重走等，真机闭合套件为最终门禁。
 - [插件诊断入口提案](upstream/proposal-plugin-diagnostics.md) 已**撤回**
   （discussion #12499 同日关闭）：内聚实现落在 `wsl_doctor` 工具与
   `DSH_WSL_DOCTOR` 事实，文件保留为带日期的记录。
@@ -141,11 +145,13 @@
   [远程工作区提案](upstream/proposal-remote-workspaces.md)、
   [沙箱执行世界提案](upstream/proposal-sandbox-world.md)、
   [environment-wsl 提案（已发 #14626）](upstream/proposal-environment-wsl.md)、
+  [2026-12-01 alpha.3 增量简报](upstream/watch-2026-12-01-alpha.3.md)、
   [会话通知提案](upstream/proposal-session-notice.md)、
   [同名服务热替换提案](upstream/proposal-service-swap.md)、
   [WSL 工作区 RFC](upstream/rfc-wsl-workspaces.md)、
   [Open in app 排查记录](upstream-open-in-app-bug.md)。它们是调查或提交材料，
-  不等同于上游已接受的接口或当前发布承诺。
+  不等同于上游已接受的接口或当前发布承诺。增量简报是带日期的上游事实
+  核对记录，其"待核对"条目不代表插件侧适配已完成。
 
 ## 历史和辅助材料
 

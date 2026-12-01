@@ -42,9 +42,12 @@ fi
 
 # The archive states, by byte-string search (the archive stores file contents
 # verbatim). `clearedElectronFlag` and `editorRemoteUri` are the historical
-# local patches; their absence is expected now.
+# local patches; their absence is expected now. The upstream fix has two
+# shapes: the rc.5-era `delete env.ELECTRON_RUN_AS_NODE` and, since
+# 0.2.3-alpha.1 (a8ea5fcf81), the resolver's case-insensitive filter
+# `name.toUpperCase() !== 'ELECTRON_RUN_AS_NODE'` (either quote style).
 upstream_fixed=0; patched1=0; patched2=0
-if grep -aq 'delete env.ELECTRON_RUN_AS_NODE' "$ASAR" 2>/dev/null && ! grep -aq 'clearedElectronFlag' "$ASAR" 2>/dev/null; then
+if { grep -aq 'delete env.ELECTRON_RUN_AS_NODE' "$ASAR" 2>/dev/null || grep -aEq "name\.toUpperCase\(\) !== ['\"]ELECTRON_RUN_AS_NODE['\"]" "$ASAR" 2>/dev/null; } && ! grep -aq 'clearedElectronFlag' "$ASAR" 2>/dev/null; then
   upstream_fixed=1
 fi
 grep -aq 'clearedElectronFlag' "$ASAR" 2>/dev/null && patched1=1

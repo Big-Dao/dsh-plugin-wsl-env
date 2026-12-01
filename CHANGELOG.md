@@ -60,15 +60,18 @@ probe fixes found while verifying them on the real machine.
 
 ### Fixed
 
-- **The HMR update gate works on the alpha.3 line again.** Two defects:
-  the gate's FROM/TO pins predated the alpha.3 peer floor (the host
-  refuses a plugin whose peer range excludes it), and — the actual
-  `hmr=never-mounted` cause — since 0.2.3-alpha.1 the host hmr service
-  watches the `--patch` overlay's directory, and chokidar's watch of the
-  host-normalized forward-slash UNC dies with EISDIR, taking hmr down.
-  The gate's overlays now generate into the Windows-side DSH_HOME
-  (`write_overlay` honors `WRITE_OVERLAY_DIR` and returns the directory's
-  own coordinate), and the pins refresh to alpha.3-compatible commits.
+- **The HMR update gate works on the alpha.3 line again.** Three defects:
+  since 0.2.3-alpha.1 the host hmr service watches the `--patch` overlay's
+  directory, and chokidar's watch of the host-normalized forward-slash UNC
+  dies with EISDIR, taking hmr down (the actual `hmr=never-mounted` cause);
+  the gate's FROM/TO pins predated the alpha.3 peer floor (the host refuses
+  a plugin whose peer range excludes it); and the manager requires the
+  target version to be newer than the installed one, which two commits at
+  the same version cannot satisfy. The gate's overlays now generate into
+  the Windows-side DSH_HOME (`write_overlay` honors `WRITE_OVERLAY_DIR`
+  and returns the directory's own coordinate), the pins refresh to
+  alpha.3-compatible commits, and the TO pin rides the 0.32.0 version
+  bump.
 - **Forward-slash WSL UNC paths route to the distro.** The client's
   resource addresses normalize a UNC to forward slashes
   (`//wsl.localhost/<distro>/...`) before the Host filesystem sees it;

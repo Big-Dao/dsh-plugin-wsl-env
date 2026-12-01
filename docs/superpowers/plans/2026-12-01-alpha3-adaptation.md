@@ -302,6 +302,20 @@ worker 仍 setsid 脱离（关终端不杀套件）。CONTRIBUTING 双语更新�
 双分隔符形态（仍拒非 WSL share 与单斜杠 POSIX）。单测：paths/fs-routing
 各增例；scratch 实测正斜杠 UNC lstat/resolve 命中。
 
+### W14 — HMR 门禁修复（2026-12-01，用户裁决：现在修）
+
+状态：**已执行（2026-12-01）**。实测定位三重根因：① alpha.3（b40641aa5a）hmr 服务
+watch --patch overlay 目录，chokidar 对宿主归一化的正斜杠 UNC watch
+抛 EISDIR → hmr 服务崩溃 → `never-mounted`（新 pin 本地实测仍复现，
+证明非仅 pin 问题）；② FROM/TO pin 早于 alpha.3 peer floor；③ 管理器
+要求目标版本新于已装版本（两 commit 同 0.31.0 不满足）。修复：
+`write_overlay` 支持 `WRITE_OVERLAY_DIR`（返回路径随目录坐标），
+HMR 门禁 overlay 生成到 Windows 侧 DSH_HOME/overlays；pin 刷新到
+4422fee（FROM，0.31.0）/6e6dbba（TO，0.32.0 版本准备提交）。
+本地实测：hmr 挂载恢复、版本检查通过（0.31.0→0.32.0）；最终更新 leg
+受本地 GitHub HTTPS 不稳定阻塞（连接重置/超时，SSH 正常），由托管
+runner 验证（其 GitHub 访问稳定）。
+
 ## 2. 顺序与提交策略
 
 顺序：**W1 → W2 → W3 → W4 → W5 → W6 → W7 → W8 → G1**。

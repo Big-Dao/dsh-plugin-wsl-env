@@ -286,6 +286,12 @@ git 把 UNC 当相对名创建怪物目录。修复：`sandboxSpawnRewrite` 对�
 **整段**为 UNC/单值盘符路径的程序参数做坐标翻译（数据参数原样穿过）。
 单测：sandbox-route 增一例。既有缺陷，非 W1–W8 引入。
 
+### W12 — probe:all-closed 完成可观测（2026-12-01，用户反馈）
+
+状态：**已执行（2026-12-01）**。launcher 原先 setsid 后立即 exit 0，
+终端无完成信号。改为前台 `tail --pid` 流式日志 + wait worker + 传播退出码；
+worker 仍 setsid 脱离（关终端不杀套件）。CONTRIBUTING 双语更新。
+
 ## 2. 顺序与提交策略
 
 顺序：**W1 → W2 → W3 → W4 → W5 → W6 → W7 → W8 → G1**。

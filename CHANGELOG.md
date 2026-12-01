@@ -54,6 +54,12 @@ were part of the record.
 
 ### Fixed
 
+- **`probe:all-closed` shows when it finishes.** The launcher spawned a
+  detached worker and exited immediately, leaving the terminal no completion
+  signal (the verdict only landed in the scratch log). The launcher now
+  streams the worker's log live, waits for it, and exits with its verdict;
+  the worker stays setsid-detached, so closing the terminal still never
+  kills a running suite.
 - **The upstream worktree service's path arguments reach the distro in
   distro coordinates.** The service passes the root filesystem's
   host-canonical `processPath` answers (UNC) as git/node argv; the routed

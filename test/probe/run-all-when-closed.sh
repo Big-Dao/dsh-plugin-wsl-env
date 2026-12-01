@@ -5,7 +5,13 @@
 # hands arguments to a live instance if one is running — indistinguishable
 # from a pass. The default local launcher starts a detached worker inside the
 # distro, closes ordinary Harness processes, polls for their exit, and runs
-# the suite. `--wait-only` preserves the previous manual-close workflow.
+# the suite. The launcher then stays in the foreground: it streams the worker's
+# log live, waits for the worker, and exits with its verdict — the terminal
+# shows exactly when the suite finished and whether it was a FULL PASS. The
+# worker itself is setsid-detached, so closing the terminal (or the launcher
+# dying with an app closed from inside DSH) never kills a running suite; the
+# log and results files still receive the verdict. `--wait-only` preserves the
+# previous manual-close workflow.
 #
 #   test/probe/run-all-when-closed.sh [--include-fs] [--wait-only]
 #
@@ -90,13 +96,25 @@ ordinary_harness_pids() {
 if [ "${WSL_PROBE_WORKER:-}" != "1" ] &&
    [ "${WSL_PROBE_SKIP_WAIT:-}" != "1" ] &&
    [ "$WAIT_ONLY" != "1" ]; then
-  echo "detached local probe worker; log: $LOG" >&2
+  echo "local probe worker started; live output below — the final summary line is the verdict" >&2
+  echo "(the worker survives this terminal closing; full log in $LOG)" >&2
   echo "results: $RESULTS" >&2
   WORKER_ARGS=()
   if [ "$INCLUDE_FS" = "1" ]; then WORKER_ARGS=(--include-fs); fi
   setsid env WSL_PROBE_WORKER=1 WSL_PROBE_LOG="$LOG" WSL_PROBE_RESULTS="$RESULTS" \
     bash "$HERE/run-all-when-closed.sh" "${WORKER_ARGS[@]}" </dev/null >>"$LOG" 2>&1 &
-  exit 0
+  WORKER_PID=$!
+  # Stream the worker's log until the worker exits (--pid flushes the tail and
+  # ends with it), then propagate its verdict: 0 FULL PASS, 1 failures,
+  # 2 incomplete. No more guessing when a detached run finished.
+  tail -n +1 --pid="$WORKER_PID" -f "$LOG" &
+  TAIL_PID=$!
+  wait "$WORKER_PID"
+  STATUS=$?
+  wait "$TAIL_PID" 2>/dev/null
+  echo "" >&2
+  echo "probe suite finished (exit $STATUS); results in $RESULTS" >&2
+  exit "$STATUS"
 fi
 
 if [ "${WSL_PROBE_SKIP_WAIT:-}" != "1" ] && [ "$WAIT_ONLY" != "1" ]; then

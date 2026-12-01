@@ -2,7 +2,8 @@
 
 [English](NEXT-STEPS-PLAN.md)
 
-状态：**执行计划提案，待维护者确认**（§2 裁决建议）。综合
+状态：**执行计划提案，已部分执行**（P0 完成、P1.1 spike go、P1.2 提案已发；
+详见 §3 表，PR 骨架等 discussion 回应，P2 条件触发）。综合
 [Remote SSH 设计与裁决](REMOTE-SSH-DESIGN.zh.md)（SSH not planned）与
 [environment-wsl 重构设计](ENVIRONMENT-WSL-REFACTOR.zh.md)（两层分离 +
 上游收纳滩头），把调查结论落成可排序、可验收的下一步。中文页为权威；

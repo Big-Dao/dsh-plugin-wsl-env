@@ -1,6 +1,6 @@
 # G1 真机门禁记录：0.2.3-alpha.3 适配（2026-12-01）
 
-状态：**套件 FULL PASS + W7 真机核验 PASS；open-in-app 端到端待菜单点击**。
+状态：**G1 全部通过**（套件 FULL PASS + W7 真机核验 + open-in-app 端到端）。
 执行计划：[2026-12-01 alpha.3 适配执行计划](../plans/2026-12-01-alpha3-adaptation.md)
 （W1–W12）。本文是带日期的真机证据记录，不是现行行为承诺。
 
@@ -47,12 +47,16 @@
 - 安装 asar 字节级确认含 alpha.3 修复形态（`name.toUpperCase() !==
   'ELECTRON_RUN_AS_NODE'`）；`open-in-app-patch.sh` 探针 PASS（W1 启发式
   更新后正确报告 upstream-fixed）。
-- **端到端启动待核验**：随包 "Open in app" → VS Code（alpha 线 flag 已修）
-  与插件 "在 VS Code 中打开（WSL）"（Remote-WSL URI）各点击一次；结果
-  补记于此。
+- **端到端已核验（2026-12-01，用户菜单点击）**：
+  - 随包 "Open in app" → VS Code **正常启动**（flag 修复生效，不再
+    Node 模式退出 1），打开的是项目的 `\\wsl…` UNC 文件夹——URI 半部
+    仍是上游缺口，与 [UPSTREAM-OPEN-IN-APP](../../UPSTREAM-OPEN-IN-APP.md)
+    记录一致。
+  - 插件 "在 VS Code 中打开（WSL）" → **Remote-WSL** 中打开（桥的
+    `vscode-remote` URI 路径生效）。
 
 ## 裁决
 
-闭合套件 FULL PASS（第四轮）+ W7 真机 PASS 构成 G1 的通过证据；
-open-in-app 端到端为剩余人工项。peer floor 不变（alpha.3 线），
-周度 peer-canary 照常。
+闭合套件 FULL PASS（第四轮）+ W7 真机 PASS + open-in-app 端到端核验
+构成 G1 的完整通过证据。peer floor 不变（alpha.3 线），周度 peer-canary
+照常。

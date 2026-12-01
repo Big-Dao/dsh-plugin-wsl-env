@@ -60,3 +60,18 @@
 闭合套件 FULL PASS（第四轮）+ W7 真机 PASS + open-in-app 端到端核验
 构成 G1 的完整通过证据。peer floor 不变（alpha.3 线），周度 peer-canary
 照常。
+
+## 托管 Cloud WSL Gate（de00b84 轮，2026-12-01）
+
+artifact `cloud-desktop-wsl-gate-46611836442`：
+
+- 托管闭合套件 **19/19 PASS**；install E2E **PASS**；session-sandbox
+  **PASS**（11/11）。
+- **HMR gate FAIL（既有问题，非本次适配引入）**：
+  `hmr=never-mounted` / "the update did not report applied with no
+  restore"。同一签名在适配前的提交（20a991d、63d31c0、3c88bd6、
+  72ef034）上已连续出现。机制：门禁 FROM pin
+  `github:Big-Dao/dsh-plugin-wsl-env#525571f0…` 与 TO_VERSION `0.26.2`
+  均早于 alpha.3 peer floor；旧插件 peer 范围不匹配 alpha.3 宿主 →
+  拒载 → never-mounted。修复方向：门禁 pin 刷新到 alpha.3 兼容的
+  commit/版本（待安排，独立工作项）。

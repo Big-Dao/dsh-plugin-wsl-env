@@ -5,7 +5,7 @@ Status: observed, filing payload drafted; **not filed yet** — filing against
 failure: a distro session's panel reported `sandbox-local: windows-acl workspace
 grant failed`, and the mechanism below is confirmed from the source and the
 error strings. The exact filing payload (title, body, command) is
-[proposal-sandbox-world.md](upstream/proposal-sandbox-world.md).
+[proposal-sandbox-world.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/proposal-sandbox-world.md).
 
 ## Summary
 

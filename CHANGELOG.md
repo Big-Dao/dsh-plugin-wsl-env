@@ -16,6 +16,12 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-01
+
+The 0.2.3-alpha.3 adaptation: `writeBytes`, the Host-only workspace
+contract, linked-worktree Git-directory grants, and the WSL routing and
+probe fixes found while verifying them on the real machine.
+
 ### Changed
 
 - **The peer canary follows only the `@deepseek-ai/dsh-*` line and runs the
@@ -54,6 +60,15 @@ were part of the record.
 
 ### Fixed
 
+- **The HMR update gate works on the alpha.3 line again.** Two defects:
+  the gate's FROM/TO pins predated the alpha.3 peer floor (the host
+  refuses a plugin whose peer range excludes it), and — the actual
+  `hmr=never-mounted` cause — since 0.2.3-alpha.1 the host hmr service
+  watches the `--patch` overlay's directory, and chokidar's watch of the
+  host-normalized forward-slash UNC dies with EISDIR, taking hmr down.
+  The gate's overlays now generate into the Windows-side DSH_HOME
+  (`write_overlay` honors `WRITE_OVERLAY_DIR` and returns the directory's
+  own coordinate), and the pins refresh to alpha.3-compatible commits.
 - **Forward-slash WSL UNC paths route to the distro.** The client's
   resource addresses normalize a UNC to forward slashes
   (`//wsl.localhost/<distro>/...`) before the Host filesystem sees it;

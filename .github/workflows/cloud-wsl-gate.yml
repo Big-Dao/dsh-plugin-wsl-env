@@ -34,9 +34,15 @@ permissions:
 
 # One pinned upstream line, named once: the checkout ref, the Desktop build
 # version and the toolchain versions used to be repeated per step (#88).
+#
+# Keep the line at the plugin's peer floor (`package.json`'s `>=…` for the
+# `@deepseek-ai/dsh-*` peers): `dsh plugin` refuses a plugin whose requirements
+# the pinned Desktop does not satisfy, so a pin behind the floor turns the gate
+# red at "Install and compose local WSL plugin" before any probe runs.
+# test/cloud-wsl-gate.test.mjs asserts the two stay equal.
 env:
-  HARNESS_REF: dsh-v0.2.2-rc.5
-  HARNESS_VERSION: "0.2.2-rc.5"
+  HARNESS_REF: dsh-v0.2.3-alpha.3
+  HARNESS_VERSION: "0.2.3-alpha.3"
   NODE_VERSION: "24.9.0"
   PNPM_VERSION: "11.28.5"
   # Bump this whenever the Desktop build inputs below change (the .env.windows

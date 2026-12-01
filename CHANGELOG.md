@@ -94,6 +94,14 @@ were part of the record.
   (`stdio.control: "pipe"`, such as the `ptc-runtime` worker protocol) is now
   refused by name: `wsl.exe` forwards no extra file descriptors, and a loud
   refusal beats a silently dead pipe.
+- **The hosted Windows + WSL gate pins the plugin's own peer line again.**
+  `cloud-wsl-gate.yml` still checked out `dsh-v0.2.2-rc.5` while
+  `peerDependencies` required `>=0.2.3-alpha.3`, so `dsh plugin` refused the
+  install ("incompatible with dsh 0.2.2-rc.5") and the gate failed at
+  "Install and compose local WSL plugin" before any probe ran. The pin now
+  names `dsh-v0.2.3-alpha.3`, and `test/cloud-wsl-gate.test.mjs` asserts the
+  pinned `HARNESS_VERSION` equals the manifest's `@deepseek-ai/dsh-fs` floor,
+  so the two cannot drift apart silently again.
 
 ## [0.31.0] - 2026-11-29
 

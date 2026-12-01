@@ -19,6 +19,17 @@ const workflow = readFileSync(
   resolve(ROOT, ".github/workflows/cloud-wsl-gate.yml"),
   "utf8",
 );
+const manifest = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
+
+// The pinned Desktop line must satisfy this plugin's own peer floor: `dsh
+// plugin` refuses an install whose requirements the pinned harness does not
+// meet, so a pin behind the floor fails the gate at installation, before any
+// probe runs (seen on 2026-12-01: pin rc.5 vs floor alpha.3).
+const floor = String(manifest.peerDependencies["@deepseek-ai/dsh-fs"]).replace(/^>=/, "");
+assert.match(floor, /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/, "the dsh peer floor is a plain floor version");
+const pinned = /HARNESS_VERSION:\s*"([^"]+)"/.exec(workflow)?.[1];
+assert.equal(pinned, floor, "the gate's pinned Desktop version tracks the plugin's peer floor");
+assert.match(workflow, new RegExp(`HARNESS_REF:\\s*dsh-v${floor.replaceAll(".", "\\.")}`), "the checkout ref and the version name the same line");
 
 assert.match(workflow, /runs-on:\s*windows-latest/);
 // The primary distro is provisioned through the shared composite action (the

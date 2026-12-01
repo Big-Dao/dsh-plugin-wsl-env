@@ -76,4 +76,28 @@ artifact `cloud-desktop-wsl-gate-46611836442`：
   已装版本。W14 修复：overlay 生成到 Windows 侧 DSH_HOME/overlays
   （`WRITE_OVERLAY_DIR`）、pin 刷新（4422fee→6e6dbba）、0.32.0 版本
   准备。本地实测 hmr 挂载恢复、版本检查通过；最终 leg 受本地 GitHub
-  HTTPS 不稳定阻塞，托管 runner 验证。
+  HTTPS 不稳定阻塞，托管 runner 验证（结果见下节）。
+
+## 托管 Cloud WSL Gate（5676f93 轮，2026-12-01）——W14 收口
+
+运行 [46677986607](https://github.com/Big-Dao/dsh-plugin-wsl-env/actions/runs/46677986607)
+（head `5676f93`，2026-12-01 15:46 UTC 完成，conclusion success）。
+W14 修复后首轮完整托管验证，全部子门禁 PASS：
+
+- **HMR gate PASS**（此前各轮 `never-mounted`）：
+  `HMR GATE PASS …#4422fee -> 0.32.0`；`hmr=present`、
+  `profileContext=present`；update `from=0.31.0 to=0.32.0`
+  `application=applied changed=true stage=enable error=null`；
+  热替换后 `providers-now={"subprocess":"WslSubprocessRuntime",
+  "fs":"WslRoutingFileSystem","directoryPicker":"WslDirectoryPicker"}`；
+  `UPDATE OK` + `VERIFY OK`。
+- **闭合套件 FULL PASS**：`19 probes — pass 19, fail 0, skipped 0,
+  not run 0`（HARNESS_REF `dsh-v0.2.3-alpha.3`）。
+- **install E2E PASS**：13 腿全过，含 `upgraded 0.31.0 -> 0.32.0 for
+  the boot leg` 与三接管启动断言。
+- **session-sandbox PASS**：11 passed, 0 failed, 0 skipped。
+
+裁决：W14 的最终 update leg 由托管 runner 验证通过，alpha.3 适配
+（W1–W14）的验证链全部收口。0.32.0 仍为 staged（tag/publish 由
+maintainer 裁决；npm 大众线 rc.5 与 alpha.3 线可安装性互斥，见
+2026-12-01 会话核对）。

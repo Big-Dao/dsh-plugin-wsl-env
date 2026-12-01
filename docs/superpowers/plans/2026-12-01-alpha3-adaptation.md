@@ -314,7 +314,11 @@ HMR 门禁 overlay 生成到 Windows 侧 DSH_HOME/overlays；pin 刷新到
 4422fee（FROM，0.31.0）/6e6dbba（TO，0.32.0 版本准备提交）。
 本地实测：hmr 挂载恢复、版本检查通过（0.31.0→0.32.0）；最终更新 leg
 受本地 GitHub HTTPS 不稳定阻塞（连接重置/超时，SSH 正常），由托管
-runner 验证（其 GitHub 访问稳定）。
+runner 验证（其 GitHub 访问稳定）。**托管验证通过（2026-12-01，运行
+46677986607，head 5676f93）**：hmr=present、update applied、UPDATE OK +
+VERIFY OK，闭合套件 19/19、install E2E、session-sandbox 全 PASS；
+证据见 [G1 记录](../probe-runs/2026-12-01-alpha3-adaptation-g1.md)
+5676f93 轮节。
 
 ## 2. 顺序与提交策略
 

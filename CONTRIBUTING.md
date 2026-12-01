@@ -297,6 +297,11 @@ Two conveniences for the real-machine set. `pnpm run probe:all-closed` launches
 the complete closed-app suite, including `run.sh`, in a detached WSL worker.
 The worker closes ordinary DeepSeek Harness processes automatically and refuses
 to run if a stale `--profile wslfs` probe instance is present.
+The launcher stays in the foreground: it streams the worker's log live, waits
+for the worker, and exits with its verdict (0 FULL PASS, 1 failures,
+2 incomplete), so the terminal shows exactly when the suite finished. The
+worker is setsid-detached: closing the terminal never kills a running suite;
+the log and results files still receive the verdict.
 `test/probe/run-all-when-closed.sh --include-fs --wait-only` preserves the
 explicit manual-close workflow. The package command writes the shared log and
 results files under `test/probe/.scratch`; the detailed result contract remains

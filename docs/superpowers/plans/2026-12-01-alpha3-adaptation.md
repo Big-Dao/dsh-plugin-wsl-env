@@ -329,16 +329,11 @@ W7 真机步骤（闭合套件之外的人工核验，记录入 probe-runs）：
 受限 `git commit`（写共享 Git 目录）成功、**无需**手工 `writableRoots` →
 `exit_worktree` 后该目录不再可写。
 
-**G1 执行状态（2026-12-01 15:00）**：W9（f366184）与 W10（3dc5772）已
-提交并 sync、镜像校验一致。套件第二轮（14:13 启动，日志
-`full-probe.KRGZ3q.log`）记录 14 项：13 PASS + missing-wsl FAIL——后者
-系 lead 并发提交 W10 与其前提 sync 冲突（`tar: file changed as we read
-it`），单独补跑已 PASS；runner 在 substrate 中途异常退出（无汇总，
-watch/substrate/exec/native-session/auto-preset 无结果，疑终端被关闭），
-**本轮不计 FULL PASS，须干净重跑**：彻底退出 DSH、plain 终端运行
-`probe:all-closed` 并保持终端开启至汇总出现、期间 lead 不改仓库。
-W7 真机核验待重启（W10 生效）后以 enter_worktree → 受限 git commit 完成；
-open-in-app 端到端待随包菜单点击核验。
+**G1 执行状态（2026-12-01 16:50，已通过）**：第四轮闭合套件
+**FULL PASS 19/19**（最终代码含 W11/W12）；W7 真机核验 PASS
+（enter_worktree → 授权出现 → 受限 commit f16f26b → exit 释放 → 清理）。
+证据：[G1 真机门禁记录](../probe-runs/2026-12-01-alpha3-adaptation-g1.md)。
+剩余人工项：open-in-app 端到端菜单点击。
 证据：profile dump、Desktop 日志、完整结果、各 probe report →
 `docs/superpowers/probe-runs/` 带日期记录。
 cloud-gate pin 已随 peer 下限在 alpha.3（`test/cloud-wsl-gate.test.mjs`）。

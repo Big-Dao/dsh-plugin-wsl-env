@@ -23,6 +23,10 @@ install on 2026-12-01; upstream source
 `packages/host/open-in-app/src/resolver.ts`). The shipped "Open in app"
 item is therefore expected to launch Electron editors correctly again on
 the alpha line; an end-to-end launch was not re-measured in this check.
+Re-measured later on 2026-12-01 (menu click): the shipped item launches
+VS Code normally on the alpha.3 install but opens the workspace's
+`\\wsl…` UNC folder — the flag half is fixed, the WSL URI half remains
+this plugin bridge's alone (the bridge item lands in Remote-WSL).
 The plugin bridge is unaffected (`test/probe/open-in-app-patch.sh` PASS).
 Two follow-ups are tracked in
 [watch-2026-12-01-alpha.3](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/watch-2026-12-01-alpha.3.md) §4: the

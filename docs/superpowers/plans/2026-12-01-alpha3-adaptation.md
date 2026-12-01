@@ -333,7 +333,8 @@ W7 真机步骤（闭合套件之外的人工核验，记录入 probe-runs）：
 **FULL PASS 19/19**（最终代码含 W11/W12）；W7 真机核验 PASS
 （enter_worktree → 授权出现 → 受限 commit f16f26b → exit 释放 → 清理）。
 证据：[G1 真机门禁记录](../probe-runs/2026-12-01-alpha3-adaptation-g1.md)。
-剩余人工项：open-in-app 端到端菜单点击。
+open-in-app 端到端已核验（随包项正常启动开 UNC 文件夹；插件项落
+Remote-WSL）——G1 全部通过。
 证据：profile dump、Desktop 日志、完整结果、各 probe report →
 `docs/superpowers/probe-runs/` 带日期记录。
 cloud-gate pin 已随 peer 下限在 alpha.3（`test/cloud-wsl-gate.test.mjs`）。

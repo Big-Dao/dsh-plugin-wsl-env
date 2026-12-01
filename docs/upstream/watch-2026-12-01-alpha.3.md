@@ -217,7 +217,8 @@ delta 与 peer bump 决策。
    **套件与 enter_worktree 已通过（2026-12-01）**：第四轮 FULL PASS 19/19，
    W7 授权真机核验 PASS，见
    [G1 记录](../superpowers/probe-runs/2026-12-01-alpha3-adaptation-g1.md)；
-   open-in-app 端到端待菜单点击。
+   open-in-app 端到端已核验（随包项启动正常、开 UNC 文件夹；插件项落
+   Remote-WSL）——G1 全部通过。
 
 ## 参考
 

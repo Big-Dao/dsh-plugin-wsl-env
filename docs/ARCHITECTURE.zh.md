@@ -342,9 +342,13 @@ sandbox fact 上报为 `windowsDrive: "masked"`（或 `"visible"`），但那是
 
 ## 错误码
 
-插件抛出带错误码的 `FsError`，由工具层映射；`wsl.exe` 自身的失败也有命名。
-插件自身抛出的每个 `FsError` 错误码都在下面——模型看到错误码，追问“是什么
-拒绝了我”的读者在这里找到答案。盘符路径背后由随包宿主栈抛出的错误码原样
+插件抛出带错误码的 peer 错误类，由工具层映射：`FS_*` 码经 `FsError`，
+`SANDBOX_UNAVAILABLE`/`SANDBOX_INVALID_ROOT` 经 peer 的 HarnessError 类
+（`SandboxUnavailableError`/`SandboxInvalidRootError`）；`wsl.exe` 自身的
+失败也有命名。插件自身抛出的每个错误码都在下面——模型看到错误码，追问
+“是什么拒绝了我”的读者在这里找到答案。`FS_OUTSIDE_DISTRO` 是插件自造码，
+不在 peer 的 `FS_ERROR_CODES` 词表内：工具层只特判 `FS_SANDBOX_DENIED`，
+其余码原样透传，行为正确。盘符路径背后由随包宿主栈抛出的错误码原样
 穿过 `lib/fs-routing.js`，属于 peer 而非本表；GUI 文件服务是随包的
 `workspace-files` 行，其线协议拒绝使用 peer 自己的方言，在表后说明。
 

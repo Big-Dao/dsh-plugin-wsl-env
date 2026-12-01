@@ -65,6 +65,9 @@ flag upstream" PASS 行、exit 0；`pnpm test` 绿。
 
 ### W2 — ARCHITECTURE 错误码表措辞（S，纯文档）
 
+状态：**已执行（2026-12-01）**。双语表头已精确区分 FsError/HarnessError
+与插件自造码。
+
 改动面（先中文后英文）：
 
 - `docs/ARCHITECTURE.zh.md:345-369` 与 `docs/ARCHITECTURE.md` 对应节：

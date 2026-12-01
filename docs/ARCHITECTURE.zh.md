@@ -297,6 +297,9 @@ Win32 1（`ERROR_INVALID_FUNCTION`），命令因此未启动——会话面板�
 （[`lib/sandbox-route.js`](../lib/sandbox-route.js)、
 [`lib/sandbox-exec.js`](../lib/sandbox-exec.js)）：常驻 agent 在发行版内跑它，
 agent 不在时退回一次性 `wsl.exe -d <distro> --cd <linux cwd> --exec bwrap …`。
+分隔符之后的程序参数中，**整段**是宿主坐标（UNC 或单值盘符路径）的会
+翻译成发行版路径——上游 worktree 服务把 `processPath` 的 UNC 答案直接
+放进 git/node argv；含坐标子串的命令字符串、多值列表与旗标值原样穿过。
 spawn 的环境里 `GIT_*` 的路径值会被翻译成 distro 拼写；git 快照在宿主临时目录
 里的私有 index/object store 会作为 `--bind` 插进 profile（只授这些调用方自己
 声明的目录），因此 diff 快照也能在围栏内完成。要求实时流（`pipe`/`inherit`

@@ -54,6 +54,14 @@ were part of the record.
 
 ### Fixed
 
+- **The upstream worktree service's path arguments reach the distro in
+  distro coordinates.** The service passes the root filesystem's
+  host-canonical `processPath` answers (UNC) as git/node argv; the routed
+  sandbox spawn translated cwd and environment but not argv, so distro git
+  read a UNC as a relative name and created a literal
+  `\\wsl.localhost\...` directory. Program arguments after the profile
+  separator that are wholly a UNC or a single-value drive path now
+  translate; data arguments pass through unchanged.
 - **The upstream worktree service works on WSL sessions.** Two defects
   blocked `enter_worktree`: unset `GIT_*` selectors reached the distro as
   empty strings through WSLENV (below), and the service's bare `node`

@@ -277,6 +277,15 @@ prepareDirectory，暴露第二个既有缺口：上游 worktree 的 `nodeComman
 穿过围栏；无 node 的发行版原样重抛。单测：provider-takeover 增一例
 （解析/缓存/无 node 重抛）。既有缺陷，非 W1–W8 引入。
 
+### W11 — routed spawn 的 argv 坐标翻译（G1 阻塞项，2026-12-01 发现并执行）
+
+状态：**已执行（2026-12-01）**。W10 生效后 `enter_worktree` 进展到
+`git worktree add`，暴露第三层既有缺口：worktree 服务把 UNC `processPath`
+答案放进 git/node argv，routed spawn 只翻译 cwd/env 不翻译 argv → distro
+git 把 UNC 当相对名创建怪物目录。修复：`sandboxSpawnRewrite` 对分隔符后
+**整段**为 UNC/单值盘符路径的程序参数做坐标翻译（数据参数原样穿过）。
+单测：sandbox-route 增一例。既有缺陷，非 W1–W8 引入。
+
 ## 2. 顺序与提交策略
 
 顺序：**W1 → W2 → W3 → W4 → W5 → W6 → W7 → W8 → G1**。

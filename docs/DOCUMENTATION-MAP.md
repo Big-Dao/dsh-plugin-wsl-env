@@ -94,8 +94,11 @@
   [真机记录](superpowers/probe-runs/2026-11-07-doctor-real-machine.md) 记两轮实测。
 - [2026-12-01 alpha.3 适配执行计划](superpowers/plans/2026-12-01-alpha3-adaptation.md)
   是 [alpha.3 增量简报](upstream/watch-2026-12-01-alpha.3.md) §7 核对产出的
-  执行计划（已裁决、未执行）：writeBytes、working_directory 移除、探针启发式、
+  执行计划（已执行 W1–W12）：writeBytes、working_directory 移除、探针启发式、
   worktree 授权 parity、PEER-PARITY 重走等，真机闭合套件为最终门禁。
+  其 G1 真机证据见
+  [2026-12-01 G1 门禁记录](superpowers/probe-runs/2026-12-01-alpha3-adaptation-g1.md)
+  （第四轮套件 FULL PASS + worktree 授权核验）。
 - [插件诊断入口提案](upstream/proposal-plugin-diagnostics.md) 已**撤回**
   （discussion #12499 同日关闭）：内聚实现落在 `wsl_doctor` 工具与
   `DSH_WSL_DOCTOR` 事实，文件保留为带日期的记录。

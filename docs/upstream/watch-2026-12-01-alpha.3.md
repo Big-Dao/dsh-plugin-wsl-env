@@ -214,6 +214,10 @@ delta 与 peer bump 决策。
    重定、分歧复核，见 PEER-PARITY 重走节。
 9. 真机探针（需关闭 Harness，会话内不可跑）：组合启动（§2.4/§2.8）、
    enter_worktree（§2.2）、open-in-app 端到端启动（§4）、闭合探针套件 19 项。
+   **套件与 enter_worktree 已通过（2026-12-01）**：第四轮 FULL PASS 19/19，
+   W7 授权真机核验 PASS，见
+   [G1 记录](../superpowers/probe-runs/2026-12-01-alpha3-adaptation-g1.md)；
+   open-in-app 端到端待菜单点击。
 
 ## 参考
 

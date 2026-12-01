@@ -345,7 +345,12 @@ The root `subprocess` row recognizes the returned argv and launches it
 ([`lib/sandbox-route.js`](../lib/sandbox-route.js),
 [`lib/sandbox-exec.js`](../lib/sandbox-exec.js)): the resident agent runs it in
 the distro, and an agent that is out falls back to one-shot
-`wsl.exe -d <distro> --cd <linux cwd> --exec bwrap …`. The spawn's path-shaped
+`wsl.exe -d <distro> --cd <linux cwd> --exec bwrap …`. Program arguments
+after the separator that are WHOLLY host coordinates (a UNC or a
+single-value drive path) translate into distro paths — the upstream worktree
+service puts the root filesystem's UNC `processPath` answers straight into
+git/node argv; command strings merely containing a coordinate, multi-value
+lists, and flag values pass through byte for byte. The spawn's path-shaped
 `GIT_*` environment values are translated into distro spelling, and a git
 snapshot's private index/object store — created under the host temp root — is
 inserted into the profile as `--bind`s, so only the directories those callers

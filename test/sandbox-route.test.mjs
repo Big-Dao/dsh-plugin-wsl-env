@@ -65,6 +65,22 @@ check("a host cwd or a plain argv does not route", () => {
   assert.equal(sandboxSpawnRewrite({ argv: undefined, cwd: UNC, wslPath: "wsl.exe" }), undefined);
 });
 
+check("whole-argument host coordinates in the program argv translate; data and profile args do not", () => {
+  const route = sandboxSpawnRewrite({
+    argv: ["bwrap", "--ro-bind", "/", "/", SEPARATOR,
+      "git", "worktree", "add", "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj\\.agents\\worktrees\\wt",
+      "C:\\Users\\you\\pool", "echo \\\\wsl.localhost\\ubuntu\\home", "C:\\a;D:\\b", "--git-dir=/x"],
+    cwd: UNC,
+    wslPath: "wsl.exe",
+  });
+  assert.ok(route);
+  assert.deepEqual(route.argv, ["bwrap", "--ro-bind", "/", "/", SEPARATOR,
+    "git", "worktree", "add", "/home/andy/proj/.agents/worktrees/wt",
+    "/mnt/c/Users/you/pool", "echo \\\\wsl.localhost\\ubuntu\\home", "C:\\a;D:\\b", "--git-dir=/x"],
+  "the worktree's UNC destination and a drive pool become Linux paths; a command string containing a UNC, a multi-value list, and a flag value pass through");
+  assert.deepEqual(route.wslArgv.slice(-10), route.argv.slice(-10), "the one-shot launch carries the same translated program argv");
+});
+
 check("the git snapshot's scratch directories are bound before the separator", () => {
   const route = sandboxSpawnRewrite({
     argv: profile(),

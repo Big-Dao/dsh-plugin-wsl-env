@@ -265,6 +265,13 @@ check("the routed root filesystem actually starts through the Loader, not just c
     assert.equal((await router.writeText(target, "x"))?.operation, "update");
     assert.equal((await router.writeBytes(target, new Uint8Array([0, 255])))?.operation, "create");
     assert.equal((await router.editText(target, { oldString: "a", newString: "b", replaceAll: false }))?.version, "v");
+    // The client's resource addresses normalize UNC to forward slashes; the
+    // router must dispatch that spelling to the distro backend across the
+    // operation surface, not only at resolve (the document-link regression).
+    const slashTarget = await router.resolve("//wsl.localhost/Ubuntu/home/andy/sample.txt");
+    assert.equal((await router.stat(slashTarget))?.type, "file", "a forward-slash UNC target stats through the distro backend");
+    assert.equal(await router.readText(slashTarget), "agent text", "a forward-slash UNC target reads through the distro backend");
+    assert.equal((await router.lstat("//wsl.localhost/Ubuntu/home/andy/sample.txt"))?.type, "file", "a forward-slash UNC input lstats through the distro backend");
 
     // The peer's 0.2.2-rc.1 operations route by the same coordinates (the
     // distro branch reaches the backend, which serves them over protocol-7

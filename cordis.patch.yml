@@ -243,8 +243,11 @@
     # the editor child's environment (never the Host's: a Host-wide deletion
     # breaks Node-mode helpers such as the Windows Job runner) and launches VS
     # Code with the WSL workspace's `vscode-remote` URI, so it lands in
-    # Remote-WSL instead of a 9p folder. The shipped "Open in app" item still
-    # inherits the flag and remains broken until upstream scrubs its own child.
+    # Remote-WSL instead of a 9p folder. The shipped "Open in app" item
+    # inherits the flag on the rc line; the alpha line (0.2.3-alpha.1+) scrubs
+    # it upstream but still does not resolve a WSL UNC workspace to its
+    # `vscode-remote` URI — this row remains the only path that lands in
+    # Remote-WSL.
     - id: wsl-open-in-app
       name: 'dsh-plugin-wsl-env/open-in-app'
       config:

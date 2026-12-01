@@ -40,9 +40,12 @@
 ## 1. 工作项
 
 规模：S（小）/M（中）/L（大）。每项承诺挂测试或探针（仓库纪律）。
-所有工作项状态：**未执行**。
+各工作项状态见节内标注（初始：未执行）。
 
 ### W1 — open-in-app 探针启发式 + 注释刷新（S）
+
+状态：**已执行（2026-12-01）**。alpha.3 安装上探针输出 "the shipped
+launcher also clears the flag upstream" PASS 行、exit 0。
 
 改动面：
 

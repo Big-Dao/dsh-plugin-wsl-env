@@ -7,11 +7,11 @@ same refusal dialect on both substrates. The **read path** holds end to end;
 the **edit path** carries two declared divergences, listed at the end. This
 file records the verification against the real peers.
 
-- Peers: `@deepseek-ai/dsh-fs-local@0.2.2-rc.5` (the exact version the
-  devDependencies pin, and the floor the peer range `>=0.2.2-rc.5` was
-  verified against), plus `@deepseek-ai/dsh-fs@0.2.2-rc.5` for the
+- Peers: `@deepseek-ai/dsh-fs-local@0.2.3-alpha.3` (the exact version the
+  devDependencies pin, and the floor the peer range `>=0.2.3-alpha.3` is
+  verified against), plus `@deepseek-ai/dsh-fs@0.2.3-alpha.3` for the
   `FsVersion` brand the local package imports. Divergence 2 is measured
-  against a third peer, `@deepseek-ai/dsh-bash-local@0.2.2-rc.5` — the shell
+  against a third peer, `@deepseek-ai/dsh-bash-local@0.2.3-alpha.3` — the shell
   executor carries the collect-budget/spill machinery; `spill` and
   `maxSpillBytes` do not appear in `dsh-fs-local` at all.
 - The `0.2.2-rc.2` move shrinks `dsh-fs-local`'s shipped `lib/index.js` from
@@ -30,6 +30,13 @@ file records the verification against the real peers.
   (2026-11-30) leaves all three peers' shipped `lib/index.js` byte-identical
   to `0.2.2-rc.2`'s, re-packed and diffed (1035/147/332 lines), so the table
   below stands unchanged, line numbers and strings alike.
+- The `0.2.3-alpha.3` re-walk (2026-12-01) re-anchored every line reference
+  below: `dsh-fs-local` grew 1035 → 1050 lines (the `writeBytes` override and
+  the bytes-aware `writeFileAtomic`), `dsh-fs` 147 → 166 (the `writeBytes`
+  base with its default `FS_IO_ERROR` rejection, `FsWriteBytesOutcome`),
+  `dsh-bash-local` stays 332 lines with the spill anchors (`:30`, `:110`)
+  unchanged. Every replicated string survived verbatim; the read/edit split
+  and the declared divergences stand.
 - What "not imported" means: the peer's **fsio module** is not reachable from
   the package's exports, so `lib/fsio-text.js` reimplements it and imports
   nothing from it (the export is proposed in `docs/UPSTREAM-FSIO-EXPORT.md`).
@@ -44,20 +51,20 @@ file records the verification against the real peers.
 
 ```sh
 mkdir -p /tmp/peer-audit && cd /tmp/peer-audit
-npm pack @deepseek-ai/dsh-fs-local@0.2.2-rc.5 @deepseek-ai/dsh-fs@0.2.2-rc.5 @deepseek-ai/dsh-bash-local@0.2.2-rc.5 --pack-destination .
-openssl dgst -sha512 -binary deepseek-ai-dsh-fs-local-0.2.2-rc.5.tgz | base64 -w0
-tar xzf deepseek-ai-dsh-fs-local-0.2.2-rc.5.tgz   # -> package/lib/index.js
-wc -l package/lib/index.js                        # expect 1035
+npm pack @deepseek-ai/dsh-fs-local@0.2.3-alpha.3 @deepseek-ai/dsh-fs@0.2.3-alpha.3 @deepseek-ai/dsh-bash-local@0.2.3-alpha.3 --pack-destination .
+openssl dgst -sha512 -binary deepseek-ai-dsh-fs-local-0.2.3-alpha.3.tgz | base64 -w0
+tar xzf deepseek-ai-dsh-fs-local-0.2.3-alpha.3.tgz   # -> package/lib/index.js
+wc -l package/lib/index.js                        # expect 1050
 ```
 
 The tarballs this audit compared, by content — the same values
-`npm view <pkg>@0.2.2-rc.5 dist.integrity` reports (re-recorded 2026-11-30;
-the `0.2.2-rc.2` values they supersede are in git history):
+`npm view <pkg>@0.2.3-alpha.3 dist.integrity` reports (re-recorded
+2026-12-01; the values they supersede are in git history):
 
 ```
-@deepseek-ai/dsh-fs-local@0.2.2-rc.5  sha512-O8W28R3fOLAVLnExgT04R/RF7q9edN+KfFEm1tdm0g9KmTpnHVbHtDJ2lb/NSSJcTfTGsm3fhgSGCI+AqQ6isQ==
-@deepseek-ai/dsh-fs@0.2.2-rc.5        sha512-c2cNcamLwoXEYKR6/63S3LixoCTrVoSoHIpDgNCPNGQ+kcHD0+IiOPBuWBHsqqddUymr9NiXa62JJqgrgRXV/w==
-@deepseek-ai/dsh-bash-local@0.2.2-rc.5  sha512-BYLzpysyTnzt79LVkaHr9KCQjiz/Mou0gnbMRFwDdGsXgWou7og+Ui2pwdEqGAx8zFSRNV0DV7fDfqsnHar+Uw==
+@deepseek-ai/dsh-fs-local@0.2.3-alpha.3  sha512-rWcZ9CUrSR4RM1smXre3PP7oZsvlO1CAb0UkxEU3Rz3wUajjUotL3GIpDNXResstLKPdupup46n7wW8aVYpkFQ==
+@deepseek-ai/dsh-fs@0.2.3-alpha.3        sha512-Zlsgx9Z8QLkii7PdFJSs/g8zkEiWKibG7rSldZcUgoczVSU/aNBIHgPeg/qAG2DWTTV9/oNbKb8eh4hmT0AzQQ==
+@deepseek-ai/dsh-bash-local@0.2.3-alpha.3  sha512-O7OhNbWZ7jvKlXUhpcnYRyVPNl0aWtiW3tX7NnT0zixAR7NPJ+1uTHZ+Crwv1lrA5Mjp6X4I+7u9kA0CratQyg==
 ```
 
 Each row of the table below names the peer's `lib/index.js` line and the
@@ -66,7 +73,8 @@ re-verified 2026-10-06; the whole table re-checked against `0.2.1-rc.2`,
 2026-10-17, against `0.2.1-rc.3`, 2026-10-26, against `0.2.2-rc.1`,
 2026-11-05, against `0.2.2-rc.2`, 2026-11-12 (line numbers shifted; strings
 identical), and against `0.2.2-rc.5`, 2026-11-30 (byte-identical to rc.2; the
-table stands unchanged).
+table stands unchanged), and against `0.2.3-alpha.3`, 2026-12-01 (line
+numbers re-anchored; strings identical).
 
 ## Verdict
 
@@ -83,22 +91,22 @@ declared extensions, listed at the end.
 
 | Item | Evidence (peer `lib/index.js`) | Ours |
 |---|---|---|
-| `normalizeLineEndings` | `:614` `content.replaceAll("\r\n", "\n")` | identical |
-| `detectLineEndings` | `:617` 4096-char sample; `crlf > lf - crlf` | identical |
-| `restoreLineEndings` | `:630` LF unchanged; CRLF re-normalizes then `\n` → `\r\n` | identical (`replaceAll` vs `split/join` — equivalent) |
-| occurrence counting | `:633` non-overlapping left-to-right | `split(needle).length - 1` — equivalent |
-| `applyLiteralEdit` | `:728` empty needle, not-found, and ambiguous refusals; single-pass `split/join` without rescanning | identical |
-| edit refusal strings | `:730`, `:733`, `:734` — `old_string must be a non-empty string` (`FS_EDIT_NOT_FOUND`); ``old_string was not found in "${displayPath}"``; ``old_string matched ${n} times in "${displayPath}"; provide a more specific old_string or set replace_all to true`` (`FS_AMBIGUOUS_EDIT`) | identical |
-| invalid UTF-8, read path | `:331` — ``cannot ${verb} "${displayPath}": invalid UTF-8 text`` (`FS_NOT_TEXT`), verb `read` | identical (the edit path's verb differs; see 4) |
-| binary detection, read path | `:99`/`:373` (sample const, guard), stream at `:457-459` — 8192-byte sample, NUL check; ``cannot read "${displayPath}": binary file`` (`FS_NOT_TEXT`) | identical — both accept a NUL at offset 8500, past the sample; the edit path's bound differs, see 4 |
-| size caps | `:389`, `:400` — ``cannot read "${displayPath}": ${size} bytes exceeds the ${maxBytes}-byte limit`` and ``content exceeds the ${maxBytes}-byte limit`` (`FS_TOO_LARGE`) | identical |
-| `writeText` guards | `:493`, `:495` — not-regular (`FS_NOT_REGULAR_FILE`), `file no longer exists` / `file changed since it was read` (`FS_STALE_VERSION`) via `writeTarget` at `:1006-1010`, ``cannot overwrite existing "${displayPath}" without reading it first`` (`FS_NOT_OBSERVED`) | identical |
-| `editText` guards — not-regular and stale version | `:924`, `:925` — ``cannot edit "${displayPath}": not a regular file`` (`FS_NOT_REGULAR_FILE`); `file changed since it was read` (`FS_STALE_VERSION`) when the expected version differs (`requireFile` at `:1015-1019`) | identical |
-| `editText` guards — missing file | `:924` — one refusal for every caller: `file changed since it was read` (`FS_STALE_VERSION`), with or without an expected version | **diverges by design** — we split on the caller's evidence: with an expected version `file no longer exists` (`FS_STALE_VERSION`), without one `file does not exist` (`FS_NOT_FOUND`). See 5 |
-| `listDir` refusal | `:298` — ``cannot list "${displayPath}": not a directory`` (`FS_NOT_DIRECTORY`) | identical |
-| diff-basis gate | `:907` — `existing !== null && Buffer.byteLength(content) < diffBasisMaxBytes` — keyed on the NEW content's size, `null` above the cap (the move path inherits the same keying at `:966`/`:979`) | identical — the gate's new-size keying is inherited by design, not a divergence |
-| outcome shapes | `:914`, `:979` — `operation: "update" \| "create"`, the `missing:${targetKey}` sentinel version (`:1031`), `before`/`after` | identical |
-| version join | `:146` — `` `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` `` (branded by `dsh-fs`'s `FsVersion`) | `versionOf` — identical shape |
+| `normalizeLineEndings` | `:616` `content.replaceAll("\r\n", "\n")` | identical |
+| `detectLineEndings` | `:619` 4096-char sample; `crlf > lf - crlf` (`:621`) | identical |
+| `restoreLineEndings` | `:631` LF unchanged; CRLF re-normalizes then `\n` → `\r\n` | identical (`replaceAll` vs `split/join` — equivalent) |
+| occurrence counting | `:634` non-overlapping left-to-right | `split(needle).length - 1` — equivalent |
+| `applyLiteralEdit` | `:729` empty needle, not-found, and ambiguous refusals; single-pass `split/join` without rescanning | identical |
+| edit refusal strings | `:731`, `:734`, `:735` — `old_string must be a non-empty string` (`FS_EDIT_NOT_FOUND`); ``old_string was not found in "${displayPath}"``; ``old_string matched ${n} times in "${displayPath}"; provide a more specific old_string or set replace_all to true`` (`FS_AMBIGUOUS_EDIT`) | identical |
+| invalid UTF-8, read path | `:332` — ``cannot ${verb} "${displayPath}": invalid UTF-8 text`` (`FS_NOT_TEXT`), verb `read` | identical (the edit path's verb differs; see 4) |
+| binary detection, read path | `:100`/`:374` (sample const, guard), stream at `:460` — 8192-byte sample, NUL check; ``cannot read "${displayPath}": binary file`` (`FS_NOT_TEXT`) | identical — both accept a NUL at offset 8500, past the sample; the edit path's bound differs, see 4 |
+| size caps | `:390`, `:401` — ``cannot read "${displayPath}": ${size} bytes exceeds the ${maxBytes}-byte limit`` and ``content exceeds the ${maxBytes}-byte limit`` (`FS_TOO_LARGE`) | identical |
+| `writeText` guards | `:493`, `:494`, `:496` — not-regular (`FS_NOT_REGULAR_FILE`), `file no longer exists` / `file changed since it was read` (`FS_STALE_VERSION`) via `writeTarget` at `:1022-1027`, ``cannot overwrite existing "${displayPath}" without reading it first`` (`FS_NOT_OBSERVED`) | identical |
+| `editText` guards — not-regular and stale version | `:940`, `:941` — ``cannot edit "${displayPath}": not a regular file`` (`FS_NOT_REGULAR_FILE`); `file changed since it was read` (`FS_STALE_VERSION`) when the expected version differs (`requireFile` at `:1031-1034`) | identical |
+| `editText` guards — missing file | `:939` — one refusal for every caller: `file changed since it was read` (`FS_STALE_VERSION`), with or without an expected version | **diverges by design** — we split on the caller's evidence: with an expected version `file no longer exists` (`FS_STALE_VERSION`), without one `file does not exist` (`FS_NOT_FOUND`). See 5 |
+| `listDir` refusal | `:299` — ``cannot list "${displayPath}": not a directory`` (`FS_NOT_DIRECTORY`) | identical |
+| diff-basis gate | `:908` — `existing !== null && Buffer.byteLength(content) < diffBasisMaxBytes` — keyed on the NEW content's size, `null` above the cap (the move path inherits the same keying at `:985`/`:999`) | identical — the gate's new-size keying is inherited by design, not a divergence |
+| outcome shapes | `:916`, `:994` — `operation: "update" \| "create"`, the `missing:${targetKey}` sentinel version (`:1046`), `before`/`after` | identical |
+| version join | `:148` — `` `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` `` (branded by `dsh-fs`'s `FsVersion`) | `versionOf` — identical shape |
 
 ## Deliberate divergences (declared, not drift)
 
@@ -109,7 +117,7 @@ declared extensions, listed at the end.
 2. **Per-stream truncation flags.** The EXEC frame carries an output budget;
    the RES line reports which streams the agent cut, surfaced as honest
    `truncated` flags. The collect-budget/spill machinery of the shell peer,
-   `@deepseek-ai/dsh-bash-local@0.2.2-rc.5` (`lib/index.js:30`, `:110`), is the
+   `@deepseek-ai/dsh-bash-local@0.2.3-alpha.3` (`lib/index.js:30`, `:110`), is the
    spill-file path we deliberately do not run.
 3. **The transport around the ops** (ACK, KILL, the confined resident) is
    protocol this package owns; the peer has no agent.
@@ -118,10 +126,10 @@ declared extensions, listed at the end.
    dialect, but a divergence all the same, so it is declared: an edit refused
    for its bytes reads ``cannot read "…": binary file`` or
    ``cannot read "…": invalid UTF-8 text`` — verb `read`, where the peer's
-   `readForEdit` (`lib/index.js:651`) says ``cannot edit "…": …``. The NUL
+   `readForEdit` (`lib/index.js:652`) says ``cannot edit "…": …``. The NUL
    check is likewise the read path's 8192-byte sample
    (`src/fsio-agent.ts:377-384`, guard at `:380`), where the peer scans the
-   whole buffer (`lib/index.js:655`): a file whose first 8192 bytes are clean
+   whole buffer (`lib/index.js:656`): a file whose first 8192 bytes are clean
    but that carries a NUL later is edited by us and refused by the peer.
    Measured on a 9000-byte fixture with a NUL at offset 8500 — ours `EDITED`,
    the peer `FS_NOT_TEXT: cannot edit "…"`.
@@ -131,7 +139,7 @@ declared extensions, listed at the end.
    behind it names a file that never answered the stat, so it takes the read
    path's missing-file dialect (`cannot edit "…": file does not exist`,
    `FS_NOT_FOUND`). The peer throws `file changed since it was read`
-   (`FS_STALE_VERSION`, `lib/index.js:924` via `requireFile` at `:1015`) for
+   (`FS_STALE_VERSION`, `lib/index.js:939` via `requireFile` at `:1031`) for
    both. Pinned by `test/fs-substrate.test.mjs`.
 6. **Publication durability (shell agent, 2026-11-06).** After the publish
    rename, the shell agent fsyncs the destination's containing directory
@@ -152,7 +160,7 @@ declared extensions, listed at the end.
    always sends numerics, so this is drift-hardening at the trust boundary,
    not a behavioral change for any caller.
 
-8. **Permission classification on the distro path.** The rc.2 local peer routes
+8. **Permission classification on the distro path.** The local peer (rc.2 through alpha.3) routes
    `EACCES`/`EPERM` through `fsErrorFromErrno` to `FS_PERMISSION_DENIED` with
    ``cannot <op> "<path>": permission denied``. The WSL agent keeps ordinary
    permission refusals at `FS_IO_ERROR` with the agent's stderr text; only the
@@ -189,6 +197,15 @@ host call would touch the wrong filesystem); protocol v7
   resident advertises `batch`. Benchmark: `test/probe/gui-preview-batch.sh`.
 - **Negotiation**: the host accepts agents 6–7 and gates every v7 frame on
   the HELLO version, so a half-updated mirror degrades to v6 behaviour.
+- **`writeBytes` (alpha.3, 2026-12-01)**: the base's exact-byte write
+  (`0808eb8248`) is served host-side over the SAME write op — the frame's
+  base64 payload already goes straight to `base64 -d`, so no protocol,
+  agent, or native-binary change was needed. The substrate mirrors the
+  peer's forwarded guards with no decoding, no diff basis, and no
+  line-ending normalization; the outcome is the peer's
+  `{operation, version}` (`FsWriteBytesOutcome` dropped the draft `bytes`
+  field before release). Pinned by `test/fs-substrate.test.mjs` (NUL/high
+  bytes round trip, guards) and `test/composition.test.mjs` (routing).
 
 Pinned by `test/fs-substrate.test.mjs` (patch/delete/move over the live v7
 script), `test/composition.test.mjs` (routing forwards the three ops),
@@ -213,30 +230,24 @@ mirror (the previous harness installation's tree, for example) is not this
 plugin's peer set. The versions above remain the ones the
 standalone `pnpm run doctor` reports from this checkout's pinned dev set.
 
-## 0.2.3-alpha.3 delta (2026-12-01, spot check)
+## 0.2.3-alpha.3 re-walk (2026-12-01)
 
 The peer floor and dev pins moved to the `0.2.3-alpha.3` line on
-2026-12-01 ([PEER-ALPHA-0.2.3](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/PEER-ALPHA-0.2.3.zh.md)). The table above
-remains the dated `0.2.2-rc.5` walk; its line references are rc.5's and
-have **not** been re-anchored. A spot check against the installed
-`@deepseek-ai/dsh-fs-local@0.2.3-alpha.3` `lib/index.js` (1050 lines; rc.5
-was 1035) confirms every load-bearing refusal string the table pins
-survives verbatim — the read-path binary/invalid-UTF-8 dialect, the three
-`old_string` edit refusals, the `writeText`/`editText` guards
-(`cannot overwrite existing`, `file no longer exists`,
-`file changed since it was read`, `not a regular file`), the size-cap and
-`not a directory` refusals, and the `FS_PATCH_MISMATCH`/`FS_SAME_TARGET`
-exports. The alpha.3 fsio change (`0808eb8248`) widens `writeFileAtomic`
+2026-12-01 ([PEER-ALPHA-0.2.3](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/PEER-ALPHA-0.2.3.zh.md));
+the full re-walk ran the same day (plan W8). The three alpha.3 tarballs
+were packed, their sha512 checked against `npm view dist.integrity`
+(values above), and every table row re-anchored against the shipped
+`lib/index.js` — the strings are identical, the line numbers shifted as
+tabulated. The alpha.3 fsio change (`0808eb8248`) widens `writeFileAtomic`
 to `string | Uint8Array`; the text path still names `utf8`, so the
 replicated text mechanics are untouched. The `FileSystem` base gained
 `writeBytes` with a default `FS_IO_ERROR` rejection ("This filesystem
 provider cannot write bytes.", `@deepseek-ai/dsh-fs@0.2.3-alpha.3`
-`lib/index.js:162`), which `fs-local` overrides; this plugin's WSL providers
-serve it since 2026-12-01 (plan W3: the same forwarded guards and atomic
-publication, no decoding and no diff basis). The full function-by-function
-re-walk (pack the alpha.3 tarballs,
-check the sha512, re-anchor the table's line references) is pending
-maintenance.
+`lib/index.js:162`), which `fs-local` overrides (`:922`) and this plugin's
+WSL providers serve since 2026-12-01 (plan W3). Divergences 4, 5, and 8
+were re-verified against the alpha.3 bytes (`readForEdit` `:652`/`:656`,
+`editText` missing-file `:939`, `fsErrorFromErrno` import `:8`); the
+earlier spot-check delta this section replaces is superseded.
 
 ## Maintenance
 

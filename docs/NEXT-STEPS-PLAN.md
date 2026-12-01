@@ -2,8 +2,9 @@
 
 [中文](NEXT-STEPS-PLAN.zh.md)
 
-Status: **execution-plan proposal, pending maintainer confirmation** (the
-recommended decisions in §2). Synthesizes the
+Status: **execution-plan proposal, partially executed** (P0 done, P1.1
+spike go, P1.2 proposal filed; see the §3 table — the PR skeleton waits for
+the discussion response and P2 is condition-triggered). Synthesizes the
 [Remote SSH design and decisions](REMOTE-SSH-DESIGN.md) (SSH not planned)
 and the [environment-wsl refactor design](ENVIRONMENT-WSL-REFACTOR.md)
 (two-layer separation + upstream-adoption beachhead) into a sequenced,

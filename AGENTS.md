@@ -1,6 +1,6 @@
 # AGENTS.md — dsh-plugin-wsl-env
 
-DeepSeek Harness 的 WSL 服务插件：将会话的 shell、文件系统、子进程、终端和目录选择器接入指定 distro；受限命令由 distro 内的 `bwrap` 沙箱执行。插件替换服务实现，并新增 `wsl_doctor` 模型工具与 `/wsl-doctor` 命令。开发流程见 `CONTRIBUTING.md`。
+DeepSeek Harness 的 WSL 服务插件：将会话的 shell、文件系统、子进程、终端和目录选择器接入指定 distro，并接管根平面 `ctx.sandbox`；受限命令由 distro 内的 `bwrap` 沙箱执行。插件替换服务实现，并新增 `wsl_doctor` 模型工具与 `/wsl-doctor` 命令。开发流程见 `CONTRIBUTING.md`。
 
 ## 沟通风格
 
@@ -26,7 +26,7 @@ DeepSeek Harness 的 WSL 服务插件：将会话的 shell、文件系统、子�
 | `pnpm run test:coverage` | 覆盖率门槛：行 85%、分支 84%、函数 70%。 |
 | `pnpm run test:browser` | 真实 Chromium 渲染 web 客户端（布局、可见性、点击、badge 时序）；首次需 `pnpm exec playwright install chromium`。 |
 | `pnpm run sync:windows` | 修改 `lib/` 后同步 Windows 运行副本；使用新代码前重启 DSH。 |
-| `test/probe/run-all-when-closed.sh --include-fs` | Windows + WSL 真机全套 17 项探针；须在 Harness 关闭后运行。 |
+| `test/probe/run-all-when-closed.sh --include-fs` | Windows + WSL 真机全套 19 项探针；须在 Harness 关闭后运行。 |
 
 工具链：Node `^22.19.0 || >=24.0.0`（Harness 宿主版本，不支持 Node 20）；pnpm 版本由 `packageManager` 锁定并通过 Corepack 解析。CI 在 Node 22、24 的 Linux 和 Windows 环境运行。新克隆后先执行 `pnpm install`。
 
@@ -34,7 +34,8 @@ DeepSeek Harness 的 WSL 服务插件：将会话的 shell、文件系统、子�
 
 - `src/` 是源码，`lib/` 是提交进仓的构建产物；禁止手改 `lib/`。源码变更后运行 `pnpm run build`。`lint:build` 会检查产物逐字节一致，以及 `src/` 与 `lib/` 一一对应。
 - 代码风格：双引号、2 空格、LF；禁止 tab 和 BOM。包根目录只保留一个 README（`README.md`），中文 README 放在 `docs/README.zh.md`。社区常用文档成对存在；修改先落中文，再对齐英文。范围：README、QUICKSTART、CONFIGURATION、LIMITATIONS、DIAGNOSTICS、COMPATIBILITY、PERFORMANCE、MIGRATION、API、ARCHITECTURE、CONTRIBUTING、SECURITY、SUPPORT、CODE_OF_CONDUCT、VALUE。
-- peer 版本分层：`devDependencies` 使用精确版本；`peerDependencies` 对 `@deepseek-ai/dsh-*` 声明 `>=0.2.2-rc.5`，对 `@deepseek-ai/cordis` 声明 `^4.1.0`，对 `@deepseek-ai/schemastery` 声明 `^3.19.0`。仅在匹配 Harness 发版的提交中抬高下限，并重跑对拍和完整检查；周度 `peer-canary` 用于发现 `next` 线变化。
+- peer 版本分层：`devDependencies` 使用精确版本；`peerDependencies` 对 `@deepseek-ai/dsh-*` 声明 `>=0.2.3-alpha.3`，对 `@deepseek-ai/cordis` 声明 `^4.2.0-alpha.2`，对 `@deepseek-ai/schemastery` 声明 `^3.20.0-alpha.2`。仅在匹配 Harness 发版的提交中抬高下限，并重跑对拍和完整检查；周度 `peer-canary` 用于发现 `next` 线变化。
+- 图层门禁：`@deepseek-ai/*` 的运行时导入只允许在 provider/integration 模块；core/confinement 保持 peer-free（`import type` 允许）。`lint:style` 双向守护显式清单；图层划分见 `docs/ARCHITECTURE.zh.md`。
 - 类型收窄使用 `assert.ok` 或附注释的 `as`；禁止 `any` 和 `!` 非空断言。`.ts` 中 JSDoc `@type` 不能替代类型断言。
 - 类型检查分工：`tsc --noEmit`（`checkJs`）覆盖 `test/**` 与 `types/*.d.ts`；`src/` 由构建程序以 `strict`、`noUncheckedIndexedAccess`、`noUnusedLocals` 和 `noEmitOnError` 检查；`lib/**` 不参与该检查。
 - 单测直接运行发布产物 `lib/*.js`，由 `node --test` 驱动。新增或调整测试时，保持这一边界。
@@ -43,6 +44,7 @@ DeepSeek Harness 的 WSL 服务插件：将会话的 shell、文件系统、子�
 ## 架构边界
 
 - 组合层按路径坐标路由：根级 `WslRoutingFileSystem` 将 distro UNC 路径交给 agent，将盘符路径交给宿主 `LocalFileSystem`。GUI 文件服务沿用随包的 `workspace-files` 行，通过根级路由访问 WSL 路径；服务在 `cordis.patch.yml` 中装配。
+- 根平面 `ctx.sandbox` 由 `WslSandboxProvider` 接管（`sandbox-wsl` 行，继承随包 `LocalSandboxProvider`，可选 peer `@deepseek-ai/dsh-sandbox-local`）：宿主根原样委托父类；发行版 UNC 根返回发行版侧 `bwrap` argv，由根 `subprocess` 行（`lib/sandbox-route.js`、`lib/sandbox-exec.js`）识别并经驻留 agent 在发行版内执行，agent 不可用时回退一次性 `wsl.exe --exec`。只能在宿主运行的程序以 `SANDBOX_UNAVAILABLE` 拒绝；细节见 `docs/ARCHITECTURE.zh.md` 的 `ctx.sandbox` 节。
 - 默认命令执行和受限写入使用 session runtime agent：`agentBackend: auto` 按 distro 的 `uname -m` 选择 `agent/native/linux-<arch>/dsh-wsl-agent`；shell agent（`agent/wsl-agent.sh`、`src/agent.ts`，构建产物为 `lib/agent.js`）用于回退及 `agentBackend: shell`。两者共用 v7 协议（宿主接受 v6–v7）；shell agent 依赖 GNU findutils（BusyBox 的 `find` 缺 `-printf`），native 不依赖；变更 stderr 侧信道（旧式 `dsh-fs|reason|base64`、v7 的 `FSERR` 帧）、退出码或帧格式时，须同步核对 `src/agent-protocol.ts` 与两种 agent 的实现，并重建相关产物。
 - 无约束文件读取使用 `src/agent-shared.ts`（构建产物 `lib/agent-shared.js`）中的共享 agent：默认 native，配置为 shell 或 native 不可用时回退 shell。agent 按 distro 缓存为全局单例，不注册为 ctx 服务，以便根上下文与会话隔离上下文共享进程。
 - 升级检查服务（`src/update-check.ts`，构建产物 `lib/update-check.js`）按 TTL 经 `ctx.get("pluginManager")` 委托宿主查询新版本，经 `shellEnv` 以 `DSH_WSL_PLUGIN_UPDATE` 提示。后台检查只读、不安装；侧栏面板的 `plugin-update` 行（`src/plugin-update.ts`）经同一宿主服务提供版本/升级路由，只有面板的显式 POST 才调用 `updateBundle`。`lib/` 运行时代码不直连 npm，doctor 也不再做 registry GET——更新提示只走这条委托路径。

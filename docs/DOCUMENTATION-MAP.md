@@ -60,7 +60,9 @@
   记录托管 Windows Desktop + WSL 的端到端基线：upstream tag 构建的 unsigned
   Desktop、Ubuntu/第二 Ubuntu 实例、Node/systemd/bubblewrap、当前检出的插件、桌面
   bundled CLI、组合配置、Desktop/Web 就绪、工作区围栏与退出应用后的闭合
-  probe suite。本机入口 `pnpm run probe:all-closed` 自动关闭普通 Harness
+  probe suite。upstream pin 跟随插件 peer 下限（当前 `dsh-v0.2.3-alpha.3`），
+  `test/cloud-wsl-gate.test.mjs` 断言 pin 与 `package.json` 下限同线。
+  本机入口 `pnpm run probe:all-closed` 自动关闭普通 Harness
   进程并脱离运行完整套件；残留 probe 实例会 fail closed。
   完整套件有 19 项；只有全部 PASS 且没有 SKIP/NOT RUN 才算
   FULL PASS，证据包括 profile dump、Desktop 日志、完整结果和各 probe report；
@@ -117,11 +119,12 @@
   confined transport + 上游收纳滩头。不是现行行为或发布承诺。
 - [下一步计划与方案](NEXT-STEPS-PLAN.zh.md)（英文页
   [NEXT-STEPS-PLAN](NEXT-STEPS-PLAN.md)）是上述调查的执行计划提案
-  （2026-11-30，待确认）：P0 兼容/分层 → P1 滩头 spike/提案 → P2 硬化收纳。
-  不是现行行为或发布承诺。
+  （2026-11-30）：P0 兼容/分层 → P1 滩头 spike/提案 → P2 硬化收纳。
+  P0 与 P1.1 spike 已完成，P1.2 提案已发上游（#14626，PR 骨架暂缓）；
+  P2 条件触发。不是现行行为或发布承诺。
 - [P0.1 peer 核对：0.2.3-alpha.3 适配发现](PEER-ALPHA-0.2.3.zh.md)（英文页
   [PEER-ALPHA-0.2.3](PEER-ALPHA-0.2.3.md)）是 scratch 验证发现（2026-11-30）：
-  完整 alpha 框架配方 + include 1.2 API 适配清单；未应用于工作树/镜像。
+  完整 alpha 框架配方 + include 1.2 API 适配清单；2026-12-01 已应用并同步运行镜像。
 - 上游接口记录：[文件引用](UPSTREAM-FILE-REFERENCE-SEAM.md)、
   [fsio 导出](UPSTREAM-FSIO-EXPORT.md)、[LSP](UPSTREAM-LSP-SEAM.md)、
   [Open in app](UPSTREAM-OPEN-IN-APP.md)、
@@ -137,7 +140,7 @@
   [晋升包](upstream/promotion-pack.md)、[UNC 问题草稿](upstream/issue-unc-validation.md)、
   [远程工作区提案](upstream/proposal-remote-workspaces.md)、
   [沙箱执行世界提案](upstream/proposal-sandbox-world.md)、
-  [environment-wsl 提案草稿](upstream/proposal-environment-wsl.md)、
+  [environment-wsl 提案（已发 #14626）](upstream/proposal-environment-wsl.md)、
   [会话通知提案](upstream/proposal-session-notice.md)、
   [同名服务热替换提案](upstream/proposal-service-swap.md)、
   [WSL 工作区 RFC](upstream/rfc-wsl-workspaces.md)、

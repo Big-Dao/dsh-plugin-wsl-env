@@ -175,9 +175,10 @@ the distro's:
 - **A session runtime is released with the session's agent** — when the agent is
   disposed (upstream's `agent/disposed`), both providers drop their references
   for that session, the scope stops, and the background processes inside it are
-  reaped. The current harness (≤ 0.2.2-rc.5) does not dispose an agent when a
-  session view is closed — agents live until the app exits — so until then every
-  session that ran a command keeps one runtime. A fallback sweep underneath ends
+  reaped. The measured harness lines (≤ 0.2.2-rc.5) do not dispose an agent
+  when a session view is closed — agents live until the app exits — so every
+  session that ran a command keeps one runtime; the 0.2.3-alpha.3 peer line
+  has not been re-measured for this behavior. A fallback sweep underneath ends
   a session whose runtimes have been quiet for ten minutes with no live agent
   behind them (or that never named a session); a live session's runtime has no
   idle limit.

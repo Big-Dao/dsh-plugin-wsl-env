@@ -67,11 +67,13 @@ artifact `cloud-desktop-wsl-gate-46611836442`：
 
 - 托管闭合套件 **19/19 PASS**；install E2E **PASS**；session-sandbox
   **PASS**（11/11）。
-- **HMR gate FAIL（既有问题，非本次适配引入）**：
-  `hmr=never-mounted` / "the update did not report applied with no
-  restore"。同一签名在适配前的提交（20a991d、63d31c0、3c88bd6、
-  72ef034）上已连续出现。机制：门禁 FROM pin
-  `github:Big-Dao/dsh-plugin-wsl-env#525571f0…` 与 TO_VERSION `0.26.2`
-  均早于 alpha.3 peer floor；旧插件 peer 范围不匹配 alpha.3 宿主 →
-  拒载 → never-mounted。修复方向：门禁 pin 刷新到 alpha.3 兼容的
-  commit/版本（待安排，独立工作项）。
+- **HMR gate FAIL（既有问题，非本次适配引入；W14 已修）**：
+  `hmr=never-mounted`。同一签名在适配前的提交（20a991d、63d31c0、
+  3c88bd6、72ef034）上已连续出现。实测三重根因：① alpha.3
+  （b40641aa5a）hmr 服务 watch --patch overlay 目录，chokidar 对宿主
+  归一化的正斜杠 UNC watch 抛 EISDIR → hmr 崩溃（update leg 日志实证）；
+  ② FROM/TO pin 早于 alpha.3 peer floor；③ 管理器要求目标版本新于
+  已装版本。W14 修复：overlay 生成到 Windows 侧 DSH_HOME/overlays
+  （`WRITE_OVERLAY_DIR`）、pin 刷新（4422fee→6e6dbba）、0.32.0 版本
+  准备。本地实测 hmr 挂载恢复、版本检查通过；最终 leg 受本地 GitHub
+  HTTPS 不稳定阻塞，托管 runner 验证。

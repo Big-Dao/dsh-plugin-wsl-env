@@ -21,9 +21,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/env.sh"
 
 NAME="${HMR_GATE_NAME:-dsh-plugin-wsl-env}"
-FROM_SPEC="${HMR_GATE_FROM_SPEC:-github:Big-Dao/dsh-plugin-wsl-env#525571f0c568b55b3e8657d0542264178aedc59f}"
-TO_VERSION="${HMR_GATE_TO_VERSION:-0.26.2}"
-TO_SPEC="${HMR_GATE_TO_SPEC:-github:Big-Dao/dsh-plugin-wsl-env#65018178591b3bcc7fd22a966485e2838c22e0a9}"
+# Both pins must carry the current peer floor (>=0.2.3-alpha.3): the hosted
+# desktop is built from the matching upstream tag, and a plugin whose peer range
+# excludes it is refused at load. Refresh the pins when the floor moves.
+FROM_SPEC="${HMR_GATE_FROM_SPEC:-github:Big-Dao/dsh-plugin-wsl-env#4422fee40923c2dc0e1cdaa50c8afee9851aabc7}"
+TO_VERSION="${HMR_GATE_TO_VERSION:-0.32.0}"
+TO_SPEC="${HMR_GATE_TO_SPEC:-github:Big-Dao/dsh-plugin-wsl-env#6e6dbba5bd5ef4c8c092e9a64bf6307177d94f55}"
 
 [ -x "$APP/DeepSeek Harness.exe" ] || {
   echo "hmr-gate: no harness at $APP; set DSH_WSL_ENV_APP" >&2
@@ -114,6 +117,13 @@ cmd.exe /c mkdir "$WORKSPACE_WIN" >/dev/null 2>&1 || true
 PROBE_UNC="$(win_path "$HERE/hmr-gate-probe.mjs")"
 REPORT_UPDATE="$SCRATCH/hmr-gate-update-$STAMP.txt"
 REPORT_VERIFY="$SCRATCH/hmr-gate-verify-$STAMP.txt"
+# The overlays live on the Windows side: the host hmr service watches the
+# --patch overlay's directory (0.2.3-alpha.1+), and a distro UNC watch dies
+# with EISDIR, taking hmr down (hmr=never-mounted). DSH_HOME is already a
+# Windows temp directory.
+OVERLAY_DIR="$DSH_HOME_DIR/overlays"
+mkdir -p "$OVERLAY_DIR"
+export WRITE_OVERLAY_DIR="$OVERLAY_DIR"
 UPDATE_OVERLAY="$(write_overlay hmr-gate-probe.yml .generated-hmr-gate-update.yml \
   MODE update NAME "$NAME" VERSION "$TO_VERSION" SPEC "$TO_SPEC" \
   WORKSPACE "$WORKSPACE_WIN" REPORT "$(wslpath -w "$REPORT_UPDATE")" PROBE "$PROBE_UNC")"

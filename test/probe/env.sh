@@ -82,9 +82,18 @@ export WSLENV="${WSLENV:+$WSLENV:}ELECTRON_RUN_AS_NODE"
 # Generate one overlay from its checked-in template, substituting this machine's
 # values. The templates carry @NAME@ placeholders precisely so that no user name or
 # distro name has to live in the repository.
+#
+# WRITE_OVERLAY_DIR overrides the output directory (default: the probe dir inside
+# the distro). The returned path keeps the directory's own coordinate: a distro
+# output returns its UNC spelling, a Windows-local output returns its drive path.
+# The HMR gate needs a Windows-local overlay: since 0.2.3-alpha.1 the host hmr
+# service watches the --patch overlay's directory, and chokidar's watch of a
+# forward-slash UNC (the host's normalized spelling) dies with EISDIR, taking the
+# hmr service down with it.
 write_overlay() {
   local template="$1" output="$2"
   shift 2
+  local out_dir="${WRITE_OVERLAY_DIR:-$PROBE_DIR}"
   local sed_args=() value
   while [ "$#" -gt 0 ]; do
     # A backslash is an escape in sed's replacement, so it has to be doubled.
@@ -93,6 +102,10 @@ write_overlay() {
     sed_args+=(-e "s|@$1@|$value|g")
     shift 2
   done
-  sed "${sed_args[@]}" "$PROBE_DIR/$template" >"$PROBE_DIR/$output"
-  printf '%s' "\\\\wsl.localhost\\$DISTRO${PROBE_DIR//\//\\}\\$output"
+  sed "${sed_args[@]}" "$PROBE_DIR/$template" >"$out_dir/$output"
+  if [ "$out_dir" = "$PROBE_DIR" ]; then
+    printf '%s' "\\\\wsl.localhost\\$DISTRO${PROBE_DIR//\//\\}\\$output"
+  else
+    wslpath -w "$out_dir/$output"
+  fi
 }

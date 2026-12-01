@@ -96,6 +96,21 @@ check("the git snapshot's scratch directories are bound before the separator", (
   assert.deepEqual(route.wslenv, ["GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]);
 });
 
+check("undefined GIT_* selectors stay out of WSLENV: wsl.exe would materialize them empty in the distro", () => {
+  // The upstream worktree clears the repository selectors with undefined
+  // values; GIT_DIR='' is fatal to git, so only defined names ride WSLENV.
+  const route = sandboxSpawnRewrite({
+    argv: profile(),
+    cwd: UNC,
+    wslPath: "wsl.exe",
+    env: { GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_TERMINAL_PROMPT: "0" },
+  });
+  assert.ok(route);
+  assert.deepEqual(route.wslenv, ["GIT_TERMINAL_PROMPT"]);
+  assert.deepEqual(route.binds, [], "an unset selector grants no scratch directory");
+  assert.equal(route.env.GIT_DIR, undefined, "the clearing survives for Node to omit at spawn");
+});
+
 check("UNC scratch values translate too, and multi-valued ones are skipped", () => {
   const binds = sandboxScratchBinds({
     GIT_INDEX_FILE: "\\\\wsl.localhost\\ubuntu\\tmp\\dsh\\index",

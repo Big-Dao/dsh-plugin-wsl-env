@@ -288,6 +288,10 @@ Win32 1（`ERROR_INVALID_FUNCTION`），命令因此未启动——会话面板�
   `DISTRO_GIT_SENTINEL`）变成 distro 的 `git`，绝对 Linux 路径原样保留；
   其他程序（`powershell.exe` 这类只能在宿主运行的东西）以
   `SANDBOX_UNAVAILABLE` 拒绝并说明原因。
+  裸名 `node` 在宿主查找失败时由 root subprocess 在发行版内解析（经登录
+  shell 的 `command -v node`，fnm/nvm 安装可达），返回的绝对 Linux 路径
+  原样穿过围栏——上游 worktree 服务的 `nodeCommand` 由此在 WSL 会话可用；
+  发行版没有 node 时原样重抛查找错误。
 
 返回的 argv 由根 `subprocess` 行识别并执行
 （[`lib/sandbox-route.js`](../lib/sandbox-route.js)、

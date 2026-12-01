@@ -54,6 +54,14 @@ were part of the record.
 
 ### Fixed
 
+- **The upstream worktree service works on WSL sessions.** Two defects
+  blocked `enter_worktree`: unset `GIT_*` selectors reached the distro as
+  empty strings through WSLENV (below), and the service's bare `node`
+  command died at the Windows executable lookup (`subprocess-local:
+  command "node" was not found on PATH`). The root subprocess now resolves
+  a failing bare `node` inside the distro through the login shell
+  (`command -v node`, cached per distro), returning the absolute Linux
+  path the sandbox fence passes through; a nodeless distro rethrows.
 - **Unset `GIT_*` selectors no longer reach the distro as empty strings.**
   `wsl.exe` materializes a WSLENV-listed but unset Windows variable as an
   empty string in the distro, and `GIT_DIR=''` is fatal to git

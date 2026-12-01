@@ -335,6 +335,11 @@ into the distro:
   `git`, an absolute Linux path passes through, and any other program — a
   `powershell.exe`, anything host-only — is refused with `SANDBOX_UNAVAILABLE`
   and that reason.
+  A bare `node` whose host lookup fails is resolved INSIDE the distro by the
+  root subprocess (a login-shell `command -v node`, so fnm/nvm installs
+  resolve); the absolute Linux path passes through the fence, which is how
+  the upstream worktree service's `nodeCommand` works on WSL sessions. A
+  distro without node rethrows the original lookup error.
 
 The root `subprocess` row recognizes the returned argv and launches it
 ([`lib/sandbox-route.js`](../lib/sandbox-route.js),

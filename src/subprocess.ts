@@ -175,6 +175,9 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
     agentFor?: (distro: string) => AgentExecRunner;
   } = {};
 
+  /** Per-distro node resolution, shared by concurrent lookups; failures are not cached. */
+  private readonly nodePaths = new Map<string, Promise<string | undefined>>();
+
   static Config = z.object({
     /**
      * Distro mode: empty/`"auto"` follows the launch directory, `"default"`
@@ -584,8 +587,56 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
     } catch (error) {
       const base = command.slice(Math.max(command.lastIndexOf("/"), command.lastIndexOf("\\")) + 1).toLowerCase().replace(/\.exe$/u, "");
       if (base === "git") return DISTRO_GIT_SENTINEL;
+      // The worktree service's `nodeCommand` defaults to bare "node", which a
+      // desktop Windows host does not carry on PATH. Resolve it INSIDE the
+      // distro (login-shell PATH — fnm/nvm installs included) and return the
+      // absolute Linux path, which the sandbox provider passes through to
+      // bwrap. Only on the super's failure, so a host with node behaves as
+      // shipped; a distro without node rethrows the original lookup error.
+      if (base === "node") {
+        const distro = pinnedDistro(this.config.distro) ?? await defaultDistro({ wslPath: this.config.wslPath });
+        const resolved = await this.distroNodePath(distro, signal);
+        if (resolved !== undefined) return resolved;
+      }
       throw error;
     }
+  }
+
+  /**
+   * The distro's node, resolved once per distro through the resident's
+   * login shell (the resident itself inherits the standard PATH, which a
+   * version-manager install is not on). Undefined when the distro has no
+   * node or the resident cannot answer — the caller rethrows its own error.
+   *
+   * @param distro - the distro to resolve in.
+   * @param signal - the caller's cancellation.
+   * @returns the absolute Linux node path, or undefined.
+   */
+  private distroNodePath(distro: string, signal: AbortSignal | undefined): Promise<string | undefined> {
+    let pending = this.nodePaths.get(distro);
+    if (pending === undefined) {
+      pending = (async () => {
+        try {
+          const agent = this.sandboxInternals.agentFor?.(distro) ?? sharedAgent(distro, this.config.wslPath);
+          const result = await agent.exec({
+            cwd: "/",
+            argv: ["sh", "-c", "\"$SHELL\" -lc 'command -v node'"],
+            timeoutMs: 30_000,
+            maxOutputBytes: 4096,
+            signal,
+          });
+          const path = result.stdout.toString("utf8").trim();
+          const resolved = result.exitCode === 0 && isPosixAbsolute(path) ? path : undefined;
+          if (resolved === undefined) this.nodePaths.delete(distro);
+          return resolved;
+        } catch {
+          this.nodePaths.delete(distro);
+          return undefined;
+        }
+      })();
+      this.nodePaths.set(distro, pending);
+    }
+    return pending;
   }
 
   /**

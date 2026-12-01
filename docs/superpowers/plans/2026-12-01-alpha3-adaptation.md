@@ -160,6 +160,9 @@ build-freshness/packaging）；工作树中除带日期记录外零 cwd-prompt-t
 
 ### W5 — react devDeps 对齐 19.3.x（S）
 
+状态：**已执行（2026-12-01）**。react/react-dom 精确 19.3.1（19.3 线最新）；
+test:browser 15/15。
+
 改动面：`package.json` devDependencies react/react-dom 19.1.1 → 精确
 19.3.x（宿主 apps/web 声明 ^19.3.1；devDeps 精确版本规则；实现时取
 19.3 线最新补丁版）。`pnpm install`；test/browser harness 已用

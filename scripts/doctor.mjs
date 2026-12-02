@@ -148,6 +148,93 @@ export function hostDiskVerdict(freeBytes, totalBytes) {
   return { status: "ok", detail, remedy: undefined };
 }
 
+/**
+ * Name the reason a bubblewrap profile failed, from the distro's own
+ * unprivileged-user-namespace facts. bubblewrap's user namespace is granted by
+ * the kernel; when it is withheld the read-only profile fails on a healthy
+ * install, and every later confined command fails closed. Three knobs cover
+ * the cases seen in the field, and each carries its own remedy because the
+ * reinstall advice is actively wrong for all three:
+ *
+ *   - `apparmor_restrict_unprivileged_userns=1` — Ubuntu 23.10+ restricts the
+ *     namespace to profiles that AppArmor allows;
+ *   - `unprivileged_userns_clone=0` — the Debian-family sysctl that withholds
+ *     it outright;
+ *   - `max_user_namespaces=0` — the namespace limit itself is zeroed.
+ *
+ * An unreadable knob is not evidence: a fact the probe could not read is
+ * skipped rather than reported as the cause.
+ *
+ * @param {Record<string, string>} facts - the batch facts (`USERNS*` keys).
+ * @returns {{ detail: string, remedy: string }} the named cause and its remedy;
+ *   empty strings when no known knob explains the failure.
+ */
+export function usernsBlocker(facts) {
+  const value = (/** @type {string} */ key) => (facts[key] ?? "").trim();
+  if (value("USERNS_APPARMOR") === "1") {
+    return {
+      detail: "kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged user namespaces",
+      remedy: 'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, or add an AppArmor profile for bwrap; the setting returns after a reboot unless it is in /etc/sysctl.d/ — see docs/LIMITATIONS.md',
+    };
+  }
+  if (value("USERNS_CLONE") === "0") {
+    return {
+      detail: "kernel.unprivileged_userns_clone=0 disables unprivileged user namespaces",
+      remedy: 'sudo sysctl -w kernel.unprivileged_userns_clone=1, and persist it in /etc/sysctl.d/ — reinstall the package instead and it fails the same way',
+    };
+  }
+  const limit = value("USERNS");
+  if (limit !== "" && Number(limit) === 0) {
+    return {
+      detail: "user.max_user_namespaces=0 leaves no user namespace to create",
+      remedy: "sudo sysctl -w user.max_user_namespaces=63000, and persist it in /etc/sysctl.d/ — see docs/LIMITATIONS.md",
+    };
+  }
+  return { detail: "", remedy: "" };
+}
+
+/**
+ * The Windows-git trust verdict for the `\\wsl.localhost` share.
+ *
+ * Git's `safe.directory` accepts one path per entry, and only an entry that
+ * names the share itself (with `*` standing for its children) makes every WSL
+ * workspace trusted. A substring match over the raw entries — the check this
+ * replaced — accepted anything mentioning the host, including a single
+ * workspace path that leaves every other one untrusted. Git on Windows stores
+ * that entry as `//wsl.localhost/*`, and recent versions may prefix it with
+ * `%(prefix)/`, so both spellings are recognized; anything narrower does not
+ * cover the share and is reported with the fix instead of passing.
+ *
+ * @param {string[]} entries - `git config --global --get-all safe.directory`.
+ * @returns {{ status: "ok" | "warn", detail: string, remedy: string | undefined }} the verdict.
+ */
+export function gitTrustVerdict(entries) {
+  const normalize = (/** @type {string} */ entry) => entry.trim().replace(/%\(prefix\)\/?/u, "").replace(/\\/gu, "/").replace(/\/+$/u, "").toLowerCase();
+  const coversShare = (/** @type {string} */ entry) => {
+    const path = normalize(entry);
+    // `//wsl.localhost/*` covers the share; a bare `//wsl.localhost` is
+    // accepted too, because git treats the directory itself as trusted and
+    // its children are reached through it.
+    return path === "//wsl.localhost/*" || path === "//wsl.localhost";
+  };
+  if (entries.some(coversShare)) {
+    return { status: "ok", detail: `the \\\\wsl.localhost share is whitelisted (${entries.length} entr${entries.length === 1 ? "y" : "ies"})`, remedy: undefined };
+  }
+  const narrowed = entries.filter((entry) => /wsl\.localhost/iu.test(entry));
+  if (narrowed.length > 0) {
+    return {
+      status: "warn",
+      detail: `Windows git trusts only ${narrowed.length} narrower path(s) under \\\\wsl.localhost, not the share — other WSL workspaces still degrade to file-tool edits`,
+      remedy: 'on Windows: git config --global --add safe.directory "//wsl.localhost/*", then restart the app',
+    };
+  }
+  return {
+    status: "warn",
+    detail: "Windows git does not trust the \\\\wsl.localhost share; WSL workspaces' change review silently degrades to file-tool edits",
+    remedy: 'on Windows: git config --global --add safe.directory "//wsl.localhost/*", then restart the app',
+  };
+}
+
 // ── Host-locale output catalogs ──────────────────────────────────────────────
 //
 // The human output renders in the host's language: the doctor detects the
@@ -369,6 +456,15 @@ export function composeBatch(include) {
     lines.push(
       `printf 'BWRAP=%s\\n' "$(command -v bwrap 2>/dev/null)"`,
       `printf 'BWTEST=%s\\n' "$(bwrap --ro-bind / / -- true >/dev/null 2>&1 && printf ok || printf no)"`,
+      // The root cause behind a failed `BWTEST`: bubblewrap needs an
+      // unprivileged user namespace, and a kernel can withhold it in three
+      // ways. Each fact is a plain file read that cannot hang, answered in the
+      // same spawn so the diagnosis costs no extra process. `apparmor` is the
+      // Ubuntu 23.10+ restriction; `clone` is the Debian-family sysctl; the
+      // empty string means the knob does not exist on this kernel.
+      `printf 'USERNS=%s\\n' "$(cat /proc/sys/user/max_user_namespaces 2>/dev/null)"`,
+      `printf 'USERNS_CLONE=%s\\n' "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null)"`,
+      `printf 'USERNS_APPARMOR=%s\\n' "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"`,
       `printf 'SOCK_B64=%s\\n' "$( { ${socketIsolationProbeScript()} ; } 2>/dev/null | base64 | tr -d '\\n' )"`,
     );
   }
@@ -1415,7 +1511,9 @@ async function main(options) {
   // fails anyway. The default distro location lives under `%LOCALAPPDATA%`, so
   // that drive is the one this check answers for.
   if (process.platform !== "win32") {
-    check("host.disk", "info", "Host disk", "only the Windows entry can read the volume holding the distro (this doctor runs inside a distro)");
+    // `info` here means NOT CHECKED, not passed: the row renders with a check
+    // mark in grouped listings, so the detail must say the probe never ran.
+    check("host.disk", "info", "Host disk", "not checked — only the Windows entry can read the volume holding the distro (this doctor runs inside a distro)");
   } else {
     const drive = /^([A-Za-z]):/.exec(process.env.LOCALAPPDATA ?? "")?.[1] ?? /^([A-Za-z]):/.exec(ROOT)?.[1] ?? "";
     if (drive === "") {
@@ -1576,7 +1674,7 @@ async function main(options) {
         readable ? `${unc} is readable from Windows` : `Windows cannot read ${unc} — the GUI file service, workspace picker and open-in-app use this share`,
         readable ? undefined : `wsl.exe --terminate ${target}, then retry; if it persists, check that the 9p/Plan9 service is not blocked by security software`);
     } else {
-      check("distro.unc", "info", "Windows share", "only the Windows entry can test the \\\\wsl.localhost share (this doctor runs inside a distro)");
+      check("distro.unc", "info", "Windows share", "not checked — only the Windows entry can test the \\\\wsl.localhost share (this doctor runs inside a distro)");
     }
 
     // ---- distro identity -----------------------------------------------------
@@ -1649,9 +1747,16 @@ async function main(options) {
       } else {
         check("sandbox.bwrap", "ok", "bubblewrap", bwrapPath);
         if ((facts.BWTEST ?? "") === "ok") {
+          // A profile that runs is the answer; the userns knobs only explain a
+          // failure, so a healthy run does not read them into a verdict.
           check("sandbox.bwrap-usable", "ok", "bubblewrap usability", "a read-only profile runs");
           bwrapUsable = true;
-        } else check("sandbox.bwrap-usable", "fail", "bubblewrap usability", "installed but the read-only profile failed", "the kernel likely disables unprivileged user namespaces; reinstalling will not help — see docs/LIMITATIONS.md");
+        } else {
+          const cause = usernsBlocker(facts);
+          check("sandbox.bwrap-usable", "fail", "bubblewrap usability",
+            `installed but the read-only profile failed${cause.detail === "" ? "" : ` — ${cause.detail}`}`,
+            cause.remedy || "reinstalling will not help; see docs/LIMITATIONS.md");
+        }
       }
     }
 
@@ -1686,7 +1791,12 @@ async function main(options) {
         return `/${parts.join("/")}`;
       };
       if (configured.length === 0) {
-        check("sandbox.grants", "ok", "Writable roots", "none configured — workspace, /tmp and /dev/shm only; toolchain caches under $HOME need writableRoots");
+        // An empty list is a real posture, not a pass: the fence still binds
+        // the workspace and the temp areas, but the toolchain caches under
+        // $HOME stay unwritable. `info` — not `ok` — keeps the advice out of
+        // the "nothing to look at" bucket while still never blocking a
+        // first command, since most sessions never write a cache.
+        check("sandbox.grants", "info", "Writable roots", "none configured — workspace, /tmp and /dev/shm only; toolchain caches under $HOME need writableRoots", "add writableRoots to both wsl-shell and wsl-fs (npm/pnpm/cargo caches), or accept that those writes fail closed inside the fence; see docs/CONFIGURATION.md#toolchain-caches-and-extra-writable-roots");
       } else {
         /** @type {string | undefined} */
         let failure;
@@ -1776,7 +1886,15 @@ async function main(options) {
           const detected = [...sockFacts.userSockets, ...sockFacts.strictSockets];
           const surfaceText = detected.length === 0 ? "no matching socket detected" : detected.join(", ");
           if (stance === "off") {
-            check("sandbox.isolation", "info", "Socket isolation", `off — confined commands can reach the user manager, system bus, container sockets and the interop transport; detected: ${surfaceText}`, "set socketIsolation: session-bus or strict on the confined rows (and fs-routing) to mask the sockets");
+            // `off` is the shipped default, and a default is not a finding of
+            // its own. The finding is the reachable surface: when the probe
+            // sees a socket a confined command could escape through, the row
+            // warns so the panel's warning list carries it; a distro with none
+            // of those sockets stays informational.
+            const reachable = detected.length > 0;
+            check("sandbox.isolation", reachable ? "warn" : "info", "Socket isolation",
+              `off — confined commands can reach the user manager, system bus, container sockets and the interop transport${reachable ? "" : "; no matching socket is present in this distro right now"}; detected: ${surfaceText}`,
+              "set socketIsolation: session-bus or strict on the confined rows (and fs-routing) to mask the sockets");
           } else if (stance === "session-bus") {
             check("sandbox.isolation", "ok", "Socket isolation", `session-bus — masks ${masks.length === 0 ? "no user-manager socket (none detected)" : masks.join(", ")}; the system bus, container sockets and the interop transport remain; enforcement stays partial`, "use strict to mask the system bus and reachable container sockets; close interop at the distro level");
           } else {
@@ -1816,6 +1934,10 @@ async function main(options) {
     if (batchBFlaked) flakeCheck("session.user-manager", "systemd user manager", batchB ?? { stderr: "", stdout: "" });
     else {
       const userState = (factsB.USER ?? "").trim();
+      // `degraded` is accepted on purpose: it matches the session preflight's
+      // own probe (src/session-scope.ts), where a partially failed unit
+      // elsewhere does not stop the manager from creating a scope. The doctor
+      // must not be stricter than the code path it diagnoses.
       if (userState === "running" || userState === "degraded") check("session.user-manager", "ok", "systemd user manager", userState);
       else check("session.user-manager", sessionStatus(), "systemd user manager", withScopeNote(userState.length > 0 ? userState : "unreachable"), `log in to "${target}" once, or enable lingering (next remedy), then retry`);
     }
@@ -2206,11 +2328,8 @@ async function main(options) {
   } else {
     winGitOk = true;
     const entries = (await run(["git.exe", "config", "--global", "--get-all", "safe.directory"])).stdout.split(/\r?\n/).filter(Boolean);
-    const whitelisted = entries.some((entry) => /wsl\.localhost/i.test(entry));
-    check("git.win-safe", whitelisted ? "ok" : "warn", "Windows git trust",
-      whitelisted ? `the \\\\wsl.localhost share is whitelisted (${entries.length} entr${entries.length === 1 ? "y" : "ies"})`
-        : "Windows git does not trust the \\\\wsl.localhost share; WSL workspaces' change review silently degrades to file-tool edits",
-      whitelisted ? undefined : 'on Windows: git config --global --add safe.directory "//wsl.localhost/*", then restart the app');
+    const trust = gitTrustVerdict(entries);
+    check("git.win-safe", trust.status, "Windows git trust", trust.detail, trust.remedy);
   }
   }
 
@@ -2296,6 +2415,8 @@ async function main(options) {
   const unknownPeers = [];
   const uncheckedPeers = [];
   let matchedPeers = 0;
+  /** Peers matched on the floor but past a line the plugin never claimed. */
+  const beyondPeers = [];
   for (const [name, range] of peers) {
     const installed = hostPeers === undefined ? installedPeer(name) : hostPeers[name];
     if (installed === undefined) {
@@ -2305,7 +2426,16 @@ async function main(options) {
     const satisfied = peerSatisfied(installed, range);
     if (satisfied === false) badPeers.push(`${name}: ${installed} (want ${range})`);
     else if (satisfied === undefined) unknownPeers.push(`${name}: ${installed} (range ${range} unchecked)`);
-    else matchedPeers += 1;
+    else {
+      matchedPeers += 1;
+      // A floor range states no upper bound, so a match alone cannot say the
+      // harness is a COMPATIBLE one. Crossing a major version is the point
+      // where an unbounded floor stops meaning anything; naming it keeps
+      // "match" from reading as "verified against this line".
+      const floorMajor = /^>=?\s*\^?v?(\d+)/u.exec(range)?.[1] ?? /^\^?v?(\d+)/u.exec(range)?.[1];
+      const installedMajor = /^(\d+)/u.exec(installed)?.[1];
+      if (floorMajor !== undefined && installedMajor !== undefined && Number(installedMajor) > Number(floorMajor)) beyondPeers.push(`${name}: ${installed} (line ${floorMajor}.x)`);
+    }
   }
   if (badPeers.length === 0) {
     const hostNote = hostPeers === undefined ? "" : " (host runtime)";
@@ -2315,7 +2445,10 @@ async function main(options) {
         ? `; ${uncheckedPeers.length} not visible to this process (the runtime projects peers from the installation)`
         : `; ${uncheckedPeers.length} not resolved by the host runtime`)
       : "";
-    check("peers.versions", "ok", "Peer versions", `${matchedPeers} pinned peer(s) match${hostNote}${unknownNote}${uncheckedNote}`);
+    const beyondNote = beyondPeers.length > 0
+      ? `; ${beyondPeers.length} past the declared major line (${beyondPeers.join(", ")}) — the floor has no upper bound, so this is a match, not a compatibility claim`
+      : "";
+    check("peers.versions", "ok", "Peer versions", `${matchedPeers} pinned peer(s) match${hostNote}${unknownNote}${uncheckedNote}${beyondNote}`);
   } else {
     check("peers.versions", "fail", "Peer versions", badPeers.join("; "), "install the peer set this plugin pins (pnpm install in the plugin, or reinstall/upgrade it against this harness); see docs/PEER-PARITY.md");
   }

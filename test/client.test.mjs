@@ -375,9 +375,9 @@ const memoryStorage = (sandbox) => {
 
 /**
  * Load the client and expose the reminder slots with their real props.
- * @param {{ summary?: Record<string, unknown>, preset?: string | null, target?: string, paths?: string[], settings?: boolean | "throws", presets?: boolean }} [options] - session summary, projected preset, configured target, recorded paths, how the settings service behaves, and whether the preset service exists.
+ * @param {{ summary?: Record<string, unknown>, preset?: string | null, target?: string, paths?: string[], settings?: boolean | "throws", presets?: boolean, locale?: string }} [options] - session summary, projected preset, configured target, recorded paths, how the settings service behaves, whether the preset service exists, and the harness active language (absent keeps the historical Chinese fallback).
  */
-const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", paths = [], settings = true, presets = true } = {}) => {
+const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", paths = [], settings = true, presets = true, locale } = {}) => {
   /** @type {Array<{ ns: string, patch: Record<string, unknown>, revision: unknown }>} */
   const updates = [];
   /** @type {Array<[string, string]>} */
@@ -416,8 +416,19 @@ const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", path
         },
       }
       : {};
+  // A stand-in harness `locale` service: the active language plus a change
+  // subscription, so a test can render English and drive a live language switch.
+  let activeLocale = locale;
+  /** @type {Set<() => void>} */
+  const localeListeners = new Set();
+  const localeService = locale === undefined ? undefined : {
+    getLocale: () => ({ active: activeLocale ?? "en", revision: 0 }),
+    /** @param {() => void} fn */
+    subscribe: (fn) => { localeListeners.add(fn); return () => { localeListeners.delete(fn); }; },
+  };
   const services = {
     ...(settings === true || settings === "throws" ? { "remote.settings": settingsService } : {}),
+    ...(localeService === undefined ? {} : { locale: localeService }),
     ...(presets
       ? {
         "remote.agentPresets": {
@@ -464,6 +475,8 @@ const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", path
     failSwitch(message) { selectAnswer = { ok: false, error: { message } }; },
     /** @param {string} message - the refusal the next settings write returns. */
     failWrite(message) { updateAnswer = { ok: false, error: { message } }; },
+    /** @param {string} next - the language to switch to, notifying every subscriber. */
+    switchLocale(next) { activeLocale = next; for (const fn of localeListeners) fn(); },
     /** @param {string} [sessionId] */
     banner: (sessionId) => mount("conversation.input.dock", sessionId),
     /** @param {string} [sessionId] */
@@ -1037,4 +1050,143 @@ test("the menu item tolerates a session snapshot that is not ready", () => {
     assert.ok(menu !== undefined);
     assert.equal(menu.resolve({ sessionId: "s1" }).length, 0, "a missing snapshot offers nothing");
   }
+});
+
+/**
+ * One blocked verdict with a failing and a warning check, complete enough for
+ * the panel's summary, findings, and expandable details.
+ * @param {string} distro - the distro the verdict answers for.
+ * @returns {Record<string, unknown>} the stored view.
+ */
+const blockedView = (distro) => ({
+  distro,
+  verdict: "blocked",
+  full: false,
+  repaired: false,
+  repairs: [],
+  repairable: [],
+  checkedAt: Date.now(),
+  cached: true,
+  source: "user",
+  counts: { ok: 0, warn: 1, fail: 1, info: 0, skipped: 0, unknown: 0 },
+  sections: [
+    { section: "sandbox", ok: 0, warn: 0, fail: 1, info: 0, skipped: 0, unknown: 0 },
+    { section: "session", ok: 0, warn: 1, fail: 0, info: 0, skipped: 0, unknown: 0 },
+  ],
+  failures: [{ id: "sandbox.bwrap", detail: "bwrap missing", remedy: "install bubblewrap" }],
+  warnings: [{ id: "session.linger", detail: "linger off", remedy: "enable linger" }],
+  checks: [
+    { id: "sandbox.bwrap", title: "bubblewrap", status: "fail", detail: "bwrap missing", remedy: "install bubblewrap", section: "sandbox" },
+    { id: "session.linger", title: "Linger", status: "warn", detail: "linger off", section: "session" },
+  ],
+  notRun: 3,
+  blockers: ["sandbox.bwrap"],
+});
+
+/**
+ * Mount the panel against a fetch that serves one blocked distro.
+ * @param {ReturnType<typeof accessHarness>} harness - the loaded client harness.
+ * @returns {Promise<ReturnType<typeof mountComponent>>} the settled panel.
+ */
+const mountBlockedPanel = async (harness) => {
+  harness.sandbox.fetch = async (/** @type {string} */ input) => {
+    const url = String(input);
+    if (url.startsWith("/api/wsl-env/status")) {
+      return new Response(JSON.stringify({ distros: ["Ubuntu"], cached: [blockedView("Ubuntu")], running: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ status: "current", installed: "0.26.4", running: "0.26.4", checkedAt: 1 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const element = harness.slotOf("main").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  return panel;
+};
+
+test("the panel renders English when the harness locale is English", async () => {
+  const harness = accessHarness({ locale: "en" });
+  const panel = await mountBlockedPanel(harness);
+  const tree = panel.current();
+  assert.ok(buttonOf(tree, "Quick check") !== undefined, "the quick action is English");
+  assert.ok(buttonOf(tree, "Full diagnosis") !== undefined, "the full action is English");
+  assert.ok(buttonOf(tree, "Clear") !== undefined, "the clear action is English");
+  // The findings headings ride the IssueList props (the plain-function render
+  // records sub-components without calling them).
+  /** @type {string[]} */
+  const headings = [];
+  /** @param {any} node - element, array of children, or nothing. */
+  const walk = (node) => {
+    if (node === null || node === undefined || typeof node === "string") return;
+    if (Array.isArray(node)) { for (const child of node) walk(child); return; }
+    if (typeof node.props?.heading === "string") headings.push(node.props.heading);
+    walk(node.props?.children);
+  };
+  walk(tree);
+  assert.ok(headings.includes("To fix (1)"), "the findings heading is English");
+  assert.ok(headings.includes("Warnings (1)"), "the warnings heading is English");
+  assert.ok(!texts(tree).join("\n").includes("快速检查"), "no Chinese chrome leaks into the English panel");
+  // Mount the pill and the details for real (with the panel's own translate
+  // function) to assert the understandability rendering: a localized verdict,
+  // section name, check title and description instead of a bare id.
+  const pillEl = findElement(tree, (entry) => entry.type?.name === "CheckPill");
+  assert.ok(pillEl !== undefined, "the row renders a pill");
+  const pill = mountComponent(pillEl.type, pillEl.props);
+  assert.match(String(pill.current()?.props?.label), /Blocked · 1/u, "the verdict pill is English");
+  pill.unmount();
+  const detailsEl = findElement(tree, (entry) => entry.type?.name === "CheckDetails");
+  assert.ok(detailsEl !== undefined, "the row renders the details toggle");
+  const details = mountComponent(detailsEl.type, detailsEl.props);
+  const toggle = findElement(details.current(), (entry) => entry.type === "button" && texts(entry).join("").includes("Show check details"));
+  assert.ok(toggle !== undefined, "the details toggle is English");
+  toggle.props.onClick();
+  await details.settle(40);
+  const open = texts(details.current()).join("\n");
+  assert.match(open, /Sandbox \(1\)/u, "the section name is localized");
+  assert.match(open, /Result \/ remedy/u, "the details render an aligned table with column headers");
+  assert.match(open, /fix: install bubblewrap/u, "the remedy keeps its localized frame");
+  // The one-line description rides the check name's tooltip instead of its own
+  // line, so the table stays one row per check.
+  const titled = findElement(details.current(), (entry) => entry.props?.title === "Whether the bwrap sandbox binary is installed in the distro.");
+  assert.ok(titled !== undefined, "the check description is the name's hover tooltip");
+  assert.ok(!open.includes("check."), "no raw catalog key leaks into the details");
+  assert.ok(!open.includes(".desc"), "no raw description key leaks into the details");
+  details.unmount();
+  panel.unmount();
+});
+
+test("the panel re-renders when the harness language switches", async () => {
+  const harness = accessHarness({ locale: "zh" });
+  const panel = await mountBlockedPanel(harness);
+  assert.ok(buttonOf(panel.current(), "快速检查") !== undefined, "the panel starts Chinese");
+  harness.switchLocale("en");
+  await panel.settle(40);
+  assert.ok(buttonOf(panel.current(), "Quick check") !== undefined, "the subscription re-rendered the panel in English");
+  assert.equal(buttonOf(panel.current(), "快速检查"), undefined, "the Chinese label is gone after the switch");
+  panel.unmount();
+});
+
+test("the client catalogs keep English and Chinese keys in parity", () => {
+  const source = readFileSync(join(ROOT, "client.js"), "utf8");
+  /**
+   * The quoted keys of one catalog object literal in the client source.
+   * @param {string} name - the dictionary const name (`en` or `zh`).
+   * @returns {string[]} the sorted keys.
+   */
+  const keysOf = (name) => {
+    const start = source.indexOf(`const ${name} = {`);
+    assert.ok(start >= 0, `the client ships a ${name} catalog`);
+    const end = source.indexOf("\n    };", start);
+    assert.ok(end > start, `the ${name} catalog closes`);
+    const block = source.slice(start, end);
+    return [...block.matchAll(/^\s*"([^"]+)":/gm)].map((match) => match[1] ?? "").sort();
+  };
+  const enKeys = keysOf("en");
+  const zhKeys = keysOf("zh");
+  assert.ok(enKeys.length > 0, "the English catalog is non-empty");
+  assert.deepEqual(zhKeys, enKeys, "every English key has a Chinese counterpart and vice versa");
 });

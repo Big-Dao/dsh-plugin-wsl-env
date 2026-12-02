@@ -141,6 +141,25 @@ host plugin manager ([CONFIGURATION](CONFIGURATION.md), `wsl-plugin-update`).
   never reports. This is the only surface that depends on the model path; use
   the command or the CLI when the plugin's runtime itself is under suspicion.
 
+The panel follows the app language in two layers. The panel's own chrome reads the
+active language through the client `locale` service and re-renders immediately on a
+switch. The doctor's titles/details/remedies are localized **at the source**: the
+status route passes the active language as `--locale`, and the doctor renders the
+English output into that language through a paired catalog
+(`locale/doctor/checks.json` — an English match pattern plus its Chinese render,
+with `{param}` holes capturing the dynamic values); the panel displays the result
+directly. Commands, paths, and config key names (such as `wsl.exe`,
+`socketIsolation`, `~/.cache/dsh-wsl/agent`) stay verbatim inside the translation;
+an output no pattern matches falls back to English, so a call-site wording change
+degrades to English rather than to a wrong translation. The model-tool path passes
+no `--locale` and stays English. Chinese and English ship; any other language falls
+back to English. After a language switch a cached result keeps its check-time
+language until a re-check produces a fresh one. For understandability, the expanded
+check details are a compact aligned table grouped by section (status · check ·
+result/remedy), one row per check with a localized title (instead of a bare id), the
+one-line explanation on hover, a localized tooltip on each status mark, and
+fail/warn rows tinted by color.
+
 The quick profile carries the optional-tool probe (`tools.rg`, `tools.git`,
 `tools.inotifywait`) in one combined spawn, so a missing `rg` is visible in
 the panel before the model's first `grep`/`glob`; those ids live in the `host`

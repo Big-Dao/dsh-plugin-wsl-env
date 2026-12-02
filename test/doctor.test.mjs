@@ -18,7 +18,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Skipped, skip } from "./skip.mjs";
-import { peerSatisfied, peerPackageDir, parseWslConfig, parseWslSize, parseIni, parseWslVerbose, effectiveMaskWindowsDrive, distroPath, hostDiskVerdict, localeNameFromReg, localeFromTag, overrideLocale, setDoctorLocale, doctorT, probeHandshake, STALE_SCOPE_REPORT, composeBatch, composeSystemdBatch, parseBatchFacts, run } from "../scripts/doctor.mjs";
+import { peerSatisfied, peerPackageDir, parseWslConfig, parseWslSize, parseIni, parseWslVerbose, effectiveMaskWindowsDrive, distroPath, hostDiskVerdict, usernsBlocker, gitTrustVerdict, localeNameFromReg, localeFromTag, overrideLocale, setDoctorLocale, doctorT, probeHandshake, STALE_SCOPE_REPORT, composeBatch, composeSystemdBatch, parseBatchFacts, run } from "../scripts/doctor.mjs";
 import { mergeLiveResidentStatus } from "../lib/doctor-live.js";
 import { doctorReport } from "../lib/index.js";
 import { doctorNativeNote, joinPathEnv } from "../lib/doctor-report.js";
@@ -215,7 +215,12 @@ else if (all.includes("--exec sh -c")) {
     out("DATE=" + (env.FAKE_CLOCK ?? String(Math.floor(Date.now() / 1000))) + "\\n");
     out("CONF_B64=" + b64(env.FAKE_WSLCONF ?? "") + "\\n");
     if (existsSync(join(state, "installed-bwrap")) || env.FAKE_BWRAP !== "no") out("BWRAP=/usr/bin/bwrap\\n");
-    out("BWTEST=ok\\n");
+    out("BWTEST=" + (env.FAKE_BWTEST === "no" ? "no" : "ok") + "\\n");
+    // The userns knobs only explain a failed BWTEST; the fake answers the
+    // healthy shape unless a test injects one of the blockers.
+    out("USERNS=" + (env.FAKE_USERNS ?? "63000") + "\\n");
+    out("USERNS_CLONE=" + (env.FAKE_USERNS_CLONE ?? "1") + "\\n");
+    out("USERNS_APPARMOR=" + (env.FAKE_USERNS_APPARMOR ?? "0") + "\\n");
     out("SOCK_B64=" + b64("R /run/user/1000\\nU /run/user/1000/bus\\nU /run/user/1000/systemd/private\\nS /run/dbus/system_bus_socket\\n") + "\\n");
     out((env.FAKE_SYSTEMD === "no" ? "PID1=none init\\n" : "PID1=systemd systemd\\n"));
     out("SYSTEMD_RUN=/usr/bin/systemd-run\\n");
@@ -397,7 +402,11 @@ try {
     assert.equal(report.schemaVersion, 2);
     assert.equal(report.summary.fail, 0);
     assert.equal(report.checks.find((entry) => entry.id === "sandbox.bwrap")?.status, "ok");
-    assert.equal(report.checks.find((entry) => entry.id === "sandbox.isolation")?.status, "info");
+    // `off` is the shipped stance and a socket is reachable in this fake
+    // (the user bus), so the row warns rather than passing silently: the
+    // stance alone is context, the reachable surface is the finding.
+    assert.equal(report.checks.find((entry) => entry.id === "sandbox.isolation")?.status, "warn");
+    assert.match(String(report.checks.find((entry) => entry.id === "sandbox.isolation")?.detail), /detected: .*\/run\/user\/1000\/bus/u);
     assert.equal(report.checks.find((entry) => entry.id === "peers.versions")?.status, "ok");
     assert.equal(report.checks.find((entry) => entry.id === "functional.native")?.status, "ok", "the cached native binary answers HELLO with its cache digest");
     assert.equal(report.checks.find((entry) => entry.id === "agent.home-writable")?.status, "ok");
@@ -462,6 +471,55 @@ try {
     } finally {
       rmSync(profile, { recursive: true, force: true });
     }
+  });
+
+  await check("sandbox.bwrap-usable names the userns knob that blocked the profile", () => {
+    // Each injected knob must name itself, and its remedy must not be the
+    // reinstall advice that cannot fix a kernel setting.
+    const apparmor = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_BWTEST: "no", FAKE_USERNS_APPARMOR: "1" }).stdout));
+    const apparmorRow = apparmor.checks.find((entry) => entry.id === "sandbox.bwrap-usable");
+    assert.equal(apparmorRow?.status, "fail");
+    assert.match(String(apparmorRow?.detail), /apparmor_restrict_unprivileged_userns=1/);
+    assert.match(String(apparmorRow?.remedy), /sysctl/u);
+
+    const clone = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_BWTEST: "no", FAKE_USERNS_CLONE: "0" }).stdout));
+    const cloneRow = clone.checks.find((entry) => entry.id === "sandbox.bwrap-usable");
+    assert.equal(cloneRow?.status, "fail");
+    assert.match(String(cloneRow?.detail), /unprivileged_userns_clone=0/u);
+
+    const zero = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_BWTEST: "no", FAKE_USERNS: "0" }).stdout));
+    const zeroRow = zero.checks.find((entry) => entry.id === "sandbox.bwrap-usable");
+    assert.equal(zeroRow?.status, "fail");
+    assert.match(String(zeroRow?.detail), /max_user_namespaces=0/u);
+
+    // No knob explains it, so the row still fails without inventing a cause.
+    const unexplained = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_BWTEST: "no" }).stdout));
+    const plain = unexplained.checks.find((entry) => entry.id === "sandbox.bwrap-usable");
+    assert.equal(plain?.status, "fail");
+    assert.doesNotMatch(String(plain?.detail), /apparmor|userns_clone|max_user_namespaces/u);
+
+    // A healthy profile does not read the knobs into a verdict.
+    const healthy = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout));
+    assert.equal(healthy.checks.find((entry) => entry.id === "sandbox.bwrap-usable")?.status, "ok");
+  });
+
+  await check("gitTrustVerdict accepts only a share-wide trust entry", () => {
+    assert.equal(gitTrustVerdict(["//wsl.localhost/*"]).status, "ok");
+    assert.equal(gitTrustVerdict(["%(prefix)///wsl.localhost/*"]).status, "ok", "recent git prefixes the entry");
+    assert.equal(gitTrustVerdict(["//WSL.Localhost/*"]).status, "ok", "the host is case-insensitive");
+    const narrow = gitTrustVerdict(["//wsl.localhost/ubuntu/home/andy/proj"]);
+    assert.equal(narrow.status, "warn", "one workspace does not cover the share");
+    assert.match(narrow.detail, /narrower/u);
+    assert.equal(gitTrustVerdict(["C:/other/*"]).status, "warn");
+    assert.equal(gitTrustVerdict([]).status, "warn");
+  });
+
+  await check("usernsBlocker reads only the knobs that are present", () => {
+    assert.match(usernsBlocker({ USERNS_APPARMOR: "1" }).detail, /apparmor/u);
+    assert.match(usernsBlocker({ USERNS_CLONE: "0" }).detail, /userns_clone/u);
+    assert.match(usernsBlocker({ USERNS: "0" }).detail, /max_user_namespaces/u);
+    assert.equal(usernsBlocker({ USERNS: "63000", USERNS_CLONE: "1", USERNS_APPARMOR: "0" }).detail, "", "a healthy kernel names no cause");
+    assert.equal(usernsBlocker({}).detail, "", "an unreadable knob is not evidence");
   });
 
   await check("sandbox.grants names the configured roots and warns on an unusable one", () => {
@@ -1778,11 +1836,11 @@ await check("the composed batches carry exactly the groups they are asked for", 
   assert.match(bare, /DF=/u);
   assert.match(bare, /DATE=/u);
   assert.match(bare, /CONF_B64=/u);
-  assert.doesNotMatch(bare, /BWRAP=|BWTEST=|SOCK_B64=/u, "sandbox facts must not ride a run without the sandbox group");
+  assert.doesNotMatch(bare, /BWRAP=|BWTEST=|SOCK_B64=|USERNS=|USERNS_CLONE=|USERNS_APPARMOR=/u, "sandbox facts must not ride a run without the sandbox group");
   assert.doesNotMatch(bare, /PID1=|SYSTEMD_RUN=/u, "session facts must not ride a run without the session group");
   assert.doesNotMatch(bare, /BINFMT=|RESOLV=|DNS=|TOOLS_B64=|ARCH=|CACHE_B64=|HOMEEXEC=/u);
   const full = composeBatch({ sandbox: true, session: true, conf: true, net: true, host: true, agent: true });
-  for (const key of ["BWRAP=", "BWTEST=", "SOCK_B64=", "PID1=", "SYSTEMD_RUN=", "BINFMT=", "RESOLV=", "DNS=", "TOOLS_B64=", "ARCH=", "CACHE_B64=", "HOMEEXEC="]) {
+  for (const key of ["BWRAP=", "BWTEST=", "USERNS=", "USERNS_CLONE=", "USERNS_APPARMOR=", "SOCK_B64=", "PID1=", "SYSTEMD_RUN=", "BINFMT=", "RESOLV=", "DNS=", "TOOLS_B64=", "ARCH=", "CACHE_B64=", "HOMEEXEC="]) {
     assert.match(full, new RegExp(key.replace(/[$]/gu, "\\$"), "u"), `${key} missing from the full batch`);
   }
   // getent rides its own timeout so a dead resolver cannot hold the batch.

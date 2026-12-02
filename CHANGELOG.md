@@ -16,11 +16,28 @@ were part of the record.
 
 ## [Unreleased]
 
-## [0.32.0] - 2026-12-01
+## [0.32.0] - 2026-12-02
 
 The 0.2.3-alpha.3 adaptation: `writeBytes`, the Host-only workspace
 contract, linked-worktree Git-directory grants, and the WSL routing and
-probe fixes found while verifying them on the real machine.
+probe fixes found while verifying them on the real machine; plus the
+doctor's evidence-tight verdicts and the panel's localized, scannable
+doctor results.
+
+### Added
+
+- **The WSL panel's doctor results speak the app's language and render as a
+  compact table.** The panel follows the harness client `locale` service:
+  en/zh catalogs for all chrome, a re-render on language switch, and a zh
+  fallback when the service is absent. Check details become an aligned
+  status / check / result-remedy table, one row per check, with a localized
+  title and one-line description on hover and tinted fail/warn rows;
+  findings and repair rows carry localized titles too. At the source,
+  `doctor --json` honors `--locale` and the status route passes the app
+  language; a paired catalog (`locale/doctor/checks.json`) renders check
+  text in the active language while commands, paths and key names stay
+  verbatim, and unmatched output falls back to English. English call sites
+  and the model-tool path are unchanged.
 
 ### Changed
 
@@ -45,6 +62,27 @@ probe fixes found while verifying them on the real machine.
   across rc.2→rc.5, so `preset-wsl` changes only its source-tree comment.
   SUPPORT, MIGRATION, AGENTS, the protocol/seam notes and PARITY name the new
   floor; the weekly canary now reports no delta against the pinned line.
+
+- **The doctor CLI test suite runs in parallel.** The single ~1900-line
+  file ran ~100 real-subprocess checks serially and dominated the unit
+  run's wall clock. A shared fixture (`test/doctor-fixture.mjs`) now owns
+  the fake executables and scratch state, the CLI cases live in six
+  section files plus a slimmed core, and the pure parsers/verdict helpers
+  moved to a zero-spawn file; all 94 original case names and assertions
+  carried over verbatim. `DSH_WSL_DOCTOR_SETTLE_MS` shortens the flake
+  settle for the test suite only (production stays 2 s; a non-integer
+  value is ignored). Measured: full `pnpm test` 118.5 → 56.5 s, largest
+  doctor file 103 → 34 s.
+- **The Windows mirror sync copies only the runtime set.** The mirror's
+  consumers are the app (`exports` → `lib`, `client.js`,
+  `cordis.patch.yml`, `agent/`, `locale/`), the doctor subprocess and the
+  open-in-app probe; the full-checkout tar was also copying the dev tree
+  and build caches they never read. One EXCLUDES array now drives both
+  the tar and the verification diff so copy and verification cannot
+  drift. Measured on the real mirror: payload 4179 → 217 files /
+  80 → 3.4 MB, verification diff 47.3 → 1.5 s, full sync 164.1 → 7.3 s.
+  The additive contract is unchanged; stale copies were removed once by
+  hand.
 
 ### Removed
 
@@ -174,6 +212,28 @@ probe fixes found while verifying them on the real machine.
   names `dsh-v0.2.3-alpha.3`, and `test/cloud-wsl-gate.test.mjs` asserts the
   pinned `HARNESS_VERSION` equals the manifest's `@deepseek-ai/dsh-fs` floor,
   so the two cannot drift apart silently again.
+
+- **Doctor verdicts no longer outrun their evidence.** Five verdicts were
+  looser than the checks behind them: `sandbox.bwrap-usable` blamed "the
+  kernel" for every failed profile — it now reads
+  `max_user_namespaces`, `unprivileged_userns_clone` and
+  `apparmor_restrict_unprivileged_userns` in the same spawn and names
+  which knob withheld the namespace, each with its own sysctl remedy
+  instead of reinstall advice that cannot fix it; `git.win-safe` passed
+  on any `safe.directory` entry containing the host string — it now
+  trusts only share-wide `//wsl.localhost/*` entries (including the
+  `%(prefix)/` spelling recent git writes) and warns that a narrower
+  workspace entry leaves the rest of the share untrusted;
+  `sandbox.isolation` warns when the probe detects a reachable user bus,
+  system bus or container socket even though `off` is the shipped
+  default; `sandbox.grants` with no `writableRoots` reports info with the
+  toolchain-cache remedy attached instead of a bare ok that hid it from
+  the panel's warning list; and `peers.versions` annotates a match past
+  the declared major line as a match, not a compatibility claim.
+  `host.disk` and `distro.unc` details say "not checked" explicitly inside
+  a distro, where they never run. `session.user-manager` keeps accepting
+  `degraded` on purpose: the session preflight accepts it, and the doctor
+  must not be stricter than the path it diagnoses.
 
 ## [0.31.0] - 2026-11-29
 

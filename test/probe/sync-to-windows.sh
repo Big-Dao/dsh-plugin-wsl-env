@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
-# Mirror this checkout onto the Windows copy that the harness profiles link to.
+# Mirror the RUNTIME SET of this checkout onto the Windows copy that the
+# harness profiles link to.
 #
 # The plugin is developed inside the distro, but the harness process — and
 # therefore a profile's `node_modules/dsh-plugin-wsl-env` — is a Windows process,
 # and pnpm cannot link a UNC path: `link:\\wsl.localhost\...` is rewritten to
 # `/wsl.localhost/...` and leaves a broken symlink. So the runtime copy is kept
 # in sync explicitly instead.
+#
+# The mirror has exactly three consumers, and none of them reads the dev tree:
+#   - the app, through package.json `exports` (lib/**) plus client.js,
+#     cordis.patch.yml, agent/, locale/ and package.json itself;
+#   - the doctor subprocess (scripts/doctor.mjs, spawned fresh per check);
+#   - test/probe/open-in-app-patch.sh (lib/open-in-app.js, cordis.patch.yml).
+# src/, test/ and docs/ run from THIS checkout, never from the mirror, so they
+# are excluded below along with the tool/CI artifacts and the Rust spike. If a
+# future runtime entry reads a new path from the package root, add it here.
 #
 #   test/probe/sync-to-windows.sh
 #
@@ -40,11 +50,50 @@ if ! ( : > "$WRITE_PROBE" ) 2>/dev/null; then
 fi
 rm -f "$WRITE_PROBE"
 
-# `.scratch` is the probes' own run scratch — including the full suite's live
-# log, which is appended to while this runs. `.v2c` and `.video_agent` are
-# untracked agent artifacts (the former can contain a socket), not part of the
-# plugin. Nothing at runtime reads them, so they are not copied at all.
+# One exclusion list, two consumers: tar gets --exclude=<name>, diff gets
+# -x <basename>. Both match a path COMPONENT anywhere in the tree (tar's
+# default is unanchored), so the copy and the verification can never drift
+# apart — excluding only the copy would leave the diff walking trees the
+# mirror no longer receives, and flagging them stale on the next source edit.
 #
+# What is excluded and why:
+#   - .scratch: the probes' own run scratch (the full suite's live log is
+#     appended to while this runs); .v2c/.video_agent: untracked agent
+#     artifacts (.v2c can contain a socket);
+#   - .cargo-home: the gitignored CARGO_HOME of the native-agent Rust builds
+#     (thousands of registry/cache files) — the mirror never builds Rust;
+#   - test/src/docs/types: the dev tree, run from the checkout only;
+#   - agent/native/spike: the experimental Rust project and its build output;
+#     the shipped agents are agent/native/linux-*/dsh-wsl-agent;
+#   - .github/.agent/.agents/.claude/.zcode/.superpowers: CI and tool
+#     artifacts. .claude must ride along with .agents: its skills entries are
+#     relative symlinks INTO .agents, and copying a link while excluding its
+#     target leaves a dangling link the content diff cannot read;
+#   - the root dev/community files: CHANGELOG, CONTRIBUTING, SECURITY, SUPPORT,
+#     CODE_OF_CONDUCT, AGENTS.md, lockfiles, tsconfigs, rust-toolchain, etc.
+#     README.md and LICENSE stay: they are package identity, and tiny.
+# scripts/ stays whole: doctor.mjs is the runtime entry, and the sibling dev
+# scripts are small enough that a per-file list would cost more fragility
+# than the bytes it saves.
+EXCLUDES=(
+  .git node_modules .scratch .cargo-home .v2c .video_agent
+  test src docs types
+  .github .agent .agents .claude .zcode .superpowers
+  agent/native/spike
+  CHANGELOG.md CONTRIBUTING.md CONTRIBUTING.zh.md
+  SECURITY.md SECURITY.zh.md SUPPORT.md SUPPORT.zh.md
+  CODE_OF_CONDUCT.md CODE_OF_CONDUCT.zh.md AGENTS.md
+  pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json tsconfig.build.json
+  rust-toolchain.toml canary-summary.md skills-lock.json
+  .nvmrc .gitignore .gitattributes .editorconfig
+)
+TAR_EX=()
+DIFF_EX=()
+for entry in "${EXCLUDES[@]}"; do
+  TAR_EX+=("--exclude=$entry")
+  DIFF_EX+=(-x "$(basename "$entry")")
+done
+
 # `/mnt/c` is drvfs: utime, chmod, chown and unlink on the mirror can fail with
 # "Read-only file system" even though the bytes land, and an existing file may
 # be reported as `Cannot open: File exists` when GNU tar tries to replace it.
@@ -54,14 +103,14 @@ rm -f "$WRITE_PROBE"
 TAR_ERR="$(mktemp "${TMPDIR:-/tmp}/dsh-sync-tar.XXXXXX")"
 trap 'rm -f "$TAR_ERR"' EXIT
 set +e
-tar -C "$SRC" --exclude=./.git --exclude=./node_modules --exclude=./test/probe/.scratch --exclude=./.v2c --exclude=./.video_agent -cf - . 2>>"$TAR_ERR" | tar -C "$DST" -xf - --no-overwrite-dir --touch --no-same-owner --no-same-permissions 2>>"$TAR_ERR"
+tar -C "$SRC" "${TAR_EX[@]}" -cf - . 2>>"$TAR_ERR" | tar -C "$DST" -xf - --no-overwrite-dir --touch --no-same-owner --no-same-permissions 2>>"$TAR_ERR"
 STATUS=("${PIPESTATUS[@]}")
 set -e
 
 # The mirror is additive: files only in the destination are allowed. A file
 # that the source has but the mirror lacks or differs from is a real failure,
 # even when tar reported only drvfs metadata errors.
-DIFF="$(diff -rq -x .git -x node_modules -x .scratch -x .v2c -x .video_agent "$SRC" "$DST" 2>&1 || true)"
+DIFF="$(diff -rq "${DIFF_EX[@]}" "$SRC" "$DST" 2>&1 || true)"
 PROBLEMS="$(printf '%s\n' "$DIFF" | grep -v -F "Only in $DST" || true)"
 if [ -n "$PROBLEMS" ]; then
   echo "sync-to-windows: content mismatch after copy" >&2

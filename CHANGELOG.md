@@ -16,6 +16,12 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-03
+
+A metadata-only patch: everything the plugin market index format needs to
+list the package, plus the repository side that publishes the first
+community index.
+
 ### Added
 
 - **The package can now be listed in a plugin market index.** The index format

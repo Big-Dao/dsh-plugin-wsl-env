@@ -1,0 +1,44 @@
+name: Market pages
+
+# Publishes the committed market/ directory to GitHub Pages. The index URL the
+# desktop app's Discover tab accepts as an index source is
+# https://big-dao.github.io/dsh-plugin-wsl-env/index.json — see
+# market/README.md. The index itself is regenerated on a development machine
+# by scripts/market-regen.sh and committed; this workflow only deploys what is
+# committed, it never edits the index.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - market/**
+      - .github/workflows/pages-market.yml
+  workflow_dispatch:
+
+# Least privilege: only the Pages deployment may write anything.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# A queued deployment reuses the same environment; a newer push replaces the
+# pending one instead of stacking on it.
+concurrency:
+  group: pages-market
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: market
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

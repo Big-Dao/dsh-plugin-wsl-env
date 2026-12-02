@@ -1,0 +1,3 @@
+# One npm package name or https Git repository URL per line, as the harness
+# reference generator expects; `#` starts a comment. See README.md.
+dsh-plugin-wsl-env

@@ -277,6 +277,20 @@ check("coverage-gate publishes the table to GITHUB_STEP_SUMMARY", () => {
   }
 });
 
+// The smoke's pinned Harness must satisfy the plugin's own peer floor: `dsh
+// plugin` refuses an install whose peer range excludes the running host, so a
+// pin behind the floor fails the candidate smoke at plugin-add before anything
+// publishes (seen on 2026-12-02: pin rc.2 vs floor alpha.3, the same class the
+// hosted gate hit on 2026-12-01).
+check("the official-harness smoke pins track the plugin's peer floor", () => {
+  const release = readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8");
+  const floor = String(PKG.peerDependencies["@deepseek-ai/dsh-fs"]).replace(/^>=/, "");
+  assert.match(floor, /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/, "the dsh peer floor is a plain floor version");
+  const pins = [...release.matchAll(/DSH_OFFICIAL_HARNESS_VERSION:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(pins.length, 2, "the candidate and post-release smokes both pin a harness version");
+  for (const pin of pins) assert.equal(pin, floor, "the smoke's pinned Harness tracks the plugin's peer floor");
+});
+
 check("release publish requires the candidate official-harness package smoke", () => {
   const release = readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8");
   assert.match(release, /candidate-package-smoke/);

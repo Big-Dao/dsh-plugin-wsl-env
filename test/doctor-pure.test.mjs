@@ -1,0 +1,104 @@
+/**
+ * The doctor's pure parsers and verdict helpers, without a subprocess.
+ *
+ * `test/doctor.test.mjs` drives the CLI through fake `wsl.exe`/`cmd.exe`
+ * scripts — every case there pays for at least one real spawn, which is the
+ * right shape for the checks themselves but the wrong one for a function that
+ * answers from its arguments. Those cases live here instead: they spawn
+ * nothing, so `node --test` can run this file concurrently with the CLI suite
+ * and the doctor's integration tests stop being the single file that decides
+ * the unit run's wall clock.
+ *
+ * Nothing here may call `doctor([...])` or touch the CLI's fixtures; a case
+ * that needs the CLI belongs in `doctor.test.mjs`.
+ *
+ *   node test/doctor-pure.test.mjs
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { distroPath, gitTrustVerdict, hostDiskVerdict, parseIni, parseWslConfig, parseWslVerbose, parseWslSize, peerSatisfied, usernsBlocker } from "../scripts/doctor.mjs";
+
+test("distroPath translates Windows drives through the distro's automount root", () => {
+  assert.equal(distroPath("C:\\Users\\andy\\a.txt", "/mnt"), "/mnt/c/Users/andy/a.txt");
+  assert.equal(distroPath("/home/andy/a.sh", "/mnt"), "/home/andy/a.sh");
+  assert.equal(distroPath("\\\\server\\share", "/mnt"), undefined);
+  assert.equal(distroPath("D:\\x", "/c"), "/c/d/x");
+});
+
+test("hostDiskVerdict warns before the Windows volume fills and fails when it is full", () => {
+  const G = 1024 ** 3;
+  assert.equal(hostDiskVerdict(50 * G, 500 * G).status, "ok");
+  assert.equal(hostDiskVerdict(4 * G, 500 * G).status, "warn");
+  assert.equal(hostDiskVerdict(1 * G, 500 * G).status, "fail");
+});
+
+test("gitTrustVerdict accepts only a share-wide trust entry", () => {
+  assert.equal(gitTrustVerdict(["//wsl.localhost/*"]).status, "ok");
+  assert.equal(gitTrustVerdict(["%(prefix)///wsl.localhost/*"]).status, "ok", "recent git prefixes the entry");
+  assert.equal(gitTrustVerdict(["//WSL.Localhost/*"]).status, "ok", "the host is case-insensitive");
+  const narrow = gitTrustVerdict(["//wsl.localhost/ubuntu/home/andy/proj"]);
+  assert.equal(narrow.status, "warn", "one workspace does not cover the share");
+  assert.match(narrow.detail, /narrower/u);
+  assert.equal(gitTrustVerdict(["C:/other/*"]).status, "warn");
+  assert.equal(gitTrustVerdict([]).status, "warn");
+});
+
+test("usernsBlocker reads only the knobs that are present", () => {
+  assert.match(usernsBlocker({ USERNS_APPARMOR: "1" }).detail, /apparmor/u);
+  assert.match(usernsBlocker({ USERNS_CLONE: "0" }).detail, /userns_clone/u);
+  assert.match(usernsBlocker({ USERNS: "0" }).detail, /max_user_namespaces/u);
+  assert.equal(usernsBlocker({ USERNS: "63000", USERNS_CLONE: "1", USERNS_APPARMOR: "0" }).detail, "", "a healthy kernel names no cause");
+  assert.equal(usernsBlocker({}).detail, "", "an unreadable knob is not evidence");
+});
+
+test("parseWslConfig names the silent-ignore trap and the range problems", () => {
+  assert.deepEqual(parseWslConfig("[wsl2]\nmemory=4GB\nprocessors=8\n"), { problems: [], keyCount: 2 }, "a clean file has no findings");
+  assert.equal(parseWslSize("4GB"), 4 * 1024 ** 3);
+  assert.equal(parseWslSize("512MB"), 512 * 1024 ** 2);
+  assert.equal(parseWslSize("8368805888"), 8368805888);
+  assert.equal(parseWslSize("soon"), undefined);
+  const bad = parseWslConfig("[wsl2]\nmemory=0\nbadline\nfoo=bar\nmemory=abc\nlocalhostForwarding=false\n[experimental]\nsparseVhd=true\n[mystery]\nx=1\n");
+  assert.equal(bad.keyCount, 6);
+  assert.ok(bad.problems.some((problem) => /memory=0 — the VM gets no memory/.test(problem)), String(bad.problems));
+  assert.ok(bad.problems.some((problem) => /line 3 is not "key = value"/.test(problem)));
+  assert.ok(bad.problems.some((problem) => /unknown key "foo"/.test(problem)));
+  assert.ok(bad.problems.some((problem) => /memory="abc" is not a size/.test(problem)));
+  assert.ok(bad.problems.some((problem) => /localhostForwarding=false/.test(problem)));
+  assert.ok(bad.problems.some((problem) => /unknown section \[mystery\]/.test(problem)));
+});
+
+test("parseIni reads wsl.conf sections for the cross-checks", () => {
+  const conf = parseIni("[boot]\nsystemd=true\n\n[interop]\nEnabled=false\n# comment\nappendWindowsPath=false\n[automount]\nroot=/windir\n");
+  assert.equal(conf.boot?.systemd, "true");
+  assert.equal(conf.interop?.enabled, "false", "keys lowercase for lookup");
+  assert.equal(conf.interop?.appendwindowspath, "false", "keys are fully lowercased");
+  assert.equal(conf.automount?.root, "/windir");
+  assert.deepEqual(parseIni("no sections here\n"), {}, "a line without = is skipped");
+});
+
+test("peerSatisfied understands exact pins, floor ranges and caret ranges", () => {
+  assert.equal(peerSatisfied("0.2.1-rc.2", "0.2.1-rc.2"), true);
+  assert.equal(peerSatisfied("0.2.2-rc.2", "0.2.1-rc.2"), false);
+  assert.equal(peerSatisfied("0.2.1-rc.2", ">=0.2.1-rc.3"), false);
+  assert.equal(peerSatisfied("0.2.1-rc.3", ">=0.2.1-rc.3"), true);
+  assert.equal(peerSatisfied("0.2.1-rc.10", ">=0.2.1-rc.9"), true, "numeric prerelease identifiers compare numerically, not lexically");
+  assert.equal(peerSatisfied("0.2.1", ">=0.2.1-rc.3"), true, "the release sorts above its own prerelease floor");
+  assert.equal(peerSatisfied("0.2.2-rc.1", ">=0.2.1-rc.3"), true);
+  assert.equal(peerSatisfied("1.0.0", ">=0.2.1-rc.3"), true);
+  assert.equal(peerSatisfied("4.0.4", "^4.0.5"), false);
+  assert.equal(peerSatisfied("4.0.5", "^4.0.5"), true);
+  assert.equal(peerSatisfied("4.9.9", "^4.0.5"), true);
+  assert.equal(peerSatisfied("5.0.0", "^4.0.5"), false);
+  // The caret ranges this package actually declares stay inside their major line.
+  assert.equal(peerSatisfied("4.2.0-alpha.2", "^4.2.0-alpha.2"), true);
+  assert.equal(peerSatisfied("5.0.0", "^4.2.0-alpha.2"), false);
+  // A range shape it cannot read is unchecked, never a pass or a failure.
+  assert.equal(peerSatisfied("1.0.0", "~1.0.0"), undefined);
+});
+
+test("parseWslVerbose reads the default marker on both sides of the name", () => {
+  const modern = parseWslVerbose("  NAME            STATE           VERSION\n* ubuntu         Running         2\n  Debian          Stopped         2\n");
+  assert.deepEqual(modern, [{ name: "ubuntu", isDefault: true, version: "2" }, { name: "Debian", isDefault: false, version: "2" }], "WSL 3.x puts the star before the name");
+  const legacy = parseWslVerbose("  NAME            STATE           VERSION\n  ubuntu*         Running         2\n");
+  assert.deepEqual(legacy, [{ name: "ubuntu", isDefault: true, version: "2" }], "WSL 2.x puts the star after the name");
+});

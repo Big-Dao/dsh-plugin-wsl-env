@@ -235,6 +235,16 @@ doctor results.
   `degraded` on purpose: the session preflight accepts it, and the doctor
   must not be stricter than the path it diagnoses.
 
+- **The release smokes pin the plugin's own peer line again.** `release.yml`'s
+  `DSH_OFFICIAL_HARNESS_VERSION` (the candidate and post-release official-Harness
+  smokes) still named `0.2.2-rc.2` while the peer floor had moved to
+  `>=0.2.3-alpha.3`, so the 0.32.0 candidate smoke failed at `plugin-add`
+  ("incompatible with dsh 0.2.2-rc.2") before anything published — the same
+  pin-staleness class the hosted gate hit on 2026-12-01. Both pins now name
+  `0.2.3-alpha.3`, and `test/release-scripts.test.mjs` asserts every smoke pin
+  equals the manifest's `@deepseek-ai/dsh-fs` floor, so the two cannot drift
+  apart silently again.
+
 ## [0.31.0] - 2026-11-29
 
 The review-fix wave for the 0.30.0 findings (#122-#132): the write plane

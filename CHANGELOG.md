@@ -16,6 +16,24 @@ were part of the record.
 
 ## [Unreleased]
 
+### Added
+
+- **The package can now be listed in a plugin market index.** The index format
+  requires every listed version to declare its DSH compatibility in the
+  manifest (`engines.dsh`), and a version without the declaration is omitted,
+  so the package now declares `engines.dsh: >=0.2.3-alpha.3` — the same floor
+  its peer dependencies already state. It also ships `assets/icon.svg`,
+  declared as `icon`, which an index reads for the Discover card (title and
+  description already come from the plugin's `locale/*.json` `meta` fields in
+  all eight languages).
+
+- **A community plugin market index**, published through GitHub Pages.
+  `market/plugins.txt` is the source list, `market/index.json` the generated
+  format-1 index (committed after each regeneration — `market/README.md` has
+  the procedure), `scripts/market-regen.sh` clones the harness checkout and
+  runs the reference generator against the list, and a `Market pages` workflow
+  deploys `market/` to Pages on pushes that touch it.
+
 ## [0.32.0] - 2026-12-02
 
 The 0.2.3-alpha.3 adaptation: `writeBytes`, the Host-only workspace

@@ -292,6 +292,81 @@ export function doctorT(key, params = {}) {
   return template.replace(/\{(\w+)\}/gu, (whole, name) => (params[name] === undefined ? whole : String(params[name])));
 }
 
+// ── Per-check output localization ────────────────────────────────────────────
+// The check titles/details/remedies are authored as English at the call sites
+// (the model-tool path and the test suite read that English). Rather than
+// rewrite every emission, the report localizes the FINAL text: a paired catalog
+// (locale/doctor/checks.json) matches the English output against a pattern with
+// `{param}` holes and renders the Chinese counterpart with the captured values.
+// English returns the text unchanged; an output no pattern matches stays English
+// (graceful fallback), so a call-site wording change degrades to English rather
+// than to a wrong translation.
+
+/** One paired check-text entry: an English match pattern and its Chinese render. @typedef {{ id: string, field: string, en: string, zh: string }} CheckTextEntry */
+/** @type {CheckTextEntry[] | undefined} */
+let CHECK_TEXT;
+
+/**
+ * Load the paired check-text catalog once; a missing or malformed file yields an
+ * empty catalog (every output then stays English).
+ * @returns {CheckTextEntry[]} the entries.
+ */
+function checkTextCatalog() {
+  if (CHECK_TEXT === undefined) {
+    try {
+      const parsed = JSON.parse(readFileSync(join(ROOT, "locale", "doctor", "checks.json"), "utf8"));
+      CHECK_TEXT = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      CHECK_TEXT = [];
+    }
+  }
+  return CHECK_TEXT;
+}
+
+/**
+ * Match one English output against a pattern with `{param}` holes, capturing the
+ * dynamic values. Static text is regex-escaped; each hole becomes a non-greedy
+ * capture anchored by the surrounding literals.
+ * @param {string} pattern - the English pattern.
+ * @param {string} text - the output to match.
+ * @returns {Record<string, string> | undefined} the captured params, or undefined when it does not match.
+ */
+function matchCheckTemplate(pattern, text) {
+  /** @type {string[]} */
+  const names = [];
+  const parts = pattern.split(/\{(\w+)\}/u);
+  let source = "^";
+  for (let index = 0; index < parts.length; index += 1) {
+    if (index % 2 === 0) source += (parts[index] ?? "").replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    else { names.push(parts[index] ?? ""); source += "([\\s\\S]*?)"; }
+  }
+  const match = text.match(new RegExp(`${source}$`, "u"));
+  if (match === null) return undefined;
+  /** @type {Record<string, string>} */
+  const params = {};
+  names.forEach((name, index) => { params[name] = match[index + 1] ?? ""; });
+  return params;
+}
+
+/**
+ * Localize one check output field for the active language. English (the default)
+ * and unmatched text return unchanged; a matched pattern renders its Chinese
+ * counterpart with the captured values.
+ * @param {string} id - the check id.
+ * @param {string} field - `title`, `detail` or `remedy`.
+ * @param {string | undefined} text - the English output.
+ * @returns {string | undefined} the localized output.
+ */
+export function localizeCheckText(id, field, text) {
+  if (LOCALE === "en" || typeof text !== "string" || text.length === 0) return text;
+  for (const entry of checkTextCatalog()) {
+    if (entry.id !== id || entry.field !== field) continue;
+    const params = matchCheckTemplate(entry.en, text);
+    if (params !== undefined) return entry.zh.replace(/\{(\w+)\}/gu, (whole, name) => (params[name] === undefined ? whole : params[name]));
+  }
+  return text;
+}
+
 /**
  * Extract the locale name from a `reg query ... /v LocaleName` answer.
  *
@@ -1390,10 +1465,10 @@ async function main(options) {
   // The output language: an explicit `--locale` / `DSH_WSL_DOCTOR_LOCALE`
   // wins without probing; otherwise a human run detects the Windows locale
   // through the registry (fast, no PowerShell startup) — the refusals below
-  // render in the detected language too. `--json` stays language-independent
-  // and pays no extra subprocess.
-  if (options.json) setDoctorLocale("en");
-  else setDoctorLocale(overrideLocale(options.locale));
+  // render in the detected language too. `--json` honors the same override
+  // (the panel passes its active language); without an override it stays
+  // English and pays no extra subprocess.
+  setDoctorLocale(overrideLocale(options.locale));
   if (!options.json && options.locale.length === 0 && (process.env.DSH_WSL_DOCTOR_LOCALE ?? "").length === 0) {
     const query = await run([CMD, "/c", "reg query \"HKCU\\Control Panel\\International\" /v LocaleName"]);
     setDoctorLocale(localeFromTag(localeNameFromReg(query.stdout)));
@@ -2209,9 +2284,9 @@ async function main(options) {
     // ---- stale session scopes ------------------------------------------------
     if (!want("session")) {
       // session section out of scope
-    } else if (scopeLines.length === 0) check("runtime.scopes", "info", "Session scopes", "none (no user manager, or none left behind)");
-    else if (stale === 0) check("runtime.scopes", "ok", "Session scopes", `${scopeLines.length} live, none stale`);
-    else check("runtime.scopes", "warn", "Session scopes", `${stale} stale of ${scopeLines.length}`, "--fix stops them (the same sweep the session preflight runs); they are safe to stop when no agent process is inside");
+    } else if (scopeLines.length === 0) check("runtime.scopes", "info", "Session scopes", "no leftover session scopes — this distro has no systemd user manager, or every past run cleaned up after itself; nothing to sweep");
+    else if (stale === 0) check("runtime.scopes", "ok", "Session scopes", `${scopeLines.length} session scope(s) in use, none leftover`);
+    else check("runtime.scopes", "warn", "Session scopes", `${stale} leftover (stale) session scope(s) of ${scopeLines.length} — a past run ended without cleaning up`, "the repair (--fix) sweeps them; they are safe to stop when no agent process is inside");
 
     // ---- smoke legs ----------------------------------------------------------
     // The handshake proves HELLO; the legs prove the chain the session rides:
@@ -3030,6 +3105,9 @@ function report(checks, options, runInfo = {}) {
   const scoped = checks.filter(inScope);
   const stamped = scoped.map((entry) => ({
     ...entry,
+    title: localizeCheckText(entry.id, "title", entry.title) ?? entry.title,
+    ...(entry.detail === undefined ? {} : { detail: localizeCheckText(entry.id, "detail", entry.detail) }),
+    ...(entry.remedy === undefined ? {} : { remedy: localizeCheckText(entry.id, "remedy", entry.remedy) }),
     blocksFirstCommand: entry.status === "fail",
   }));
   /** @param {string} status - the status to count. @returns {number} how many checks carry it. */

@@ -107,6 +107,14 @@ const createCtx = (config) => {
   /** @type {Set<() => void>} */
   const workspaceListeners = new Set();
   const services = {
+    // A stand-in harness `locale` service when the scenario names a language;
+    // absent keeps the client's historical Chinese fallback.
+    ...(config.locale === undefined ? {} : {
+      locale: {
+        getLocale: () => ({ active: config.locale, revision: 0 }),
+        subscribe: () => () => {},
+      },
+    }),
     workspaces: {
       list: {
         getSnapshot: () => snapshot,

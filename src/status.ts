@@ -61,7 +61,7 @@ import { listDistros, listRunningDistros } from "./wsl.js";
 import { digestReport, sectionOf, type DoctorDigest, type DoctorReportLike } from "./wsl-doctor-tool.js";
 import { runDoctorCli } from "./wsl-doctor-command.js";
 import { mergeAutoPresetSeam } from "./doctor-live.js";
-import { installMessagesLocale, t } from "./messages.js";
+import { installMessagesLocale, messagesLocale, t } from "./messages.js";
 import { mergeTakeoverReport, takeoverSnapshot, type TakeoverSnapshot } from "./takeover-report.js";
 
 export const name = "wsl-status";
@@ -555,11 +555,16 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
       // The floor holds even for a hand-built tiny budget: a non-positive
       // probe deadline would disable the doctor's own hang detection.
       const probeTimeout = Math.ceil((Math.max(options.timeoutMs, 3_000) - 2_000) / 2) - 1;
+      // The panel's content follows the app language: the doctor renders its
+      // titles/details/remedies in this locale (the model-tool path passes no
+      // --locale and stays English). A cached result keeps its check-time
+      // language until a re-check produces a fresh one.
+      const locale = messagesLocale();
       const argv = mode === "repair"
-        ? ["--json", "--fix", "--fix-owned", "--probe-timeout", String(probeTimeout), "--distro", distro]
+        ? ["--json", "--fix", "--fix-owned", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
         : mode === "full"
-          ? ["--json", "--probe-timeout", String(probeTimeout), "--distro", distro]
-          : ["--json", "--quick", "--probe-timeout", String(probeTimeout), "--distro", distro];
+          ? ["--json", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
+          : ["--json", "--quick", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale];
       const raw = await options.runCli(argv, undefined, options.timeoutMs);
       const report = JSON.parse(raw) as DoctorReportLike;
       const live = mergeTakeoverReport(mergeAutoPresetSeam(report), options.providers?.() ?? []);

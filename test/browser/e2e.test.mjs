@@ -444,6 +444,33 @@ test("the browser panel renders a blocked verdict, its rows and its remedies", a
   }
 });
 
+test("the browser panel renders English and understandable check details when the locale is en", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      paths: [],
+      locale: "en",
+      status: { distros: ["Ubuntu"], running: [], cached: [BLOCKED_VIEW] },
+      statusFor: { Ubuntu: BLOCKED_VIEW },
+    });
+    await page.getByRole("button", { name: "Quick check", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Full diagnosis", exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Blocked · 1", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("To fix (1)", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Warnings (2)", { exact: true }).waitFor({ state: "visible" });
+    assert.equal(await page.getByRole("button", { name: "快速检查", exact: true }).count(), 0, "no Chinese chrome leaks into the English panel");
+    await page.getByText("Show check details (2)", { exact: true }).click();
+    await page.getByText("Sandbox (1)", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Result / remedy", { exact: true }).waitFor({ state: "visible" });
+    // The one-line description is the check name's hover tooltip, not a row.
+    await page.getByTitle("Whether the bwrap sandbox binary is installed in the distro.").waitFor({ state: "attached" });
+    await page.getByText(/fix: 安装 bubblewrap/).waitFor({ state: "visible" });
+  } finally {
+    await page.close();
+  }
+});
+
 test("the browser keeps help collapsed and supports keyboard navigation", async () => {
   const page = await open();
   try {

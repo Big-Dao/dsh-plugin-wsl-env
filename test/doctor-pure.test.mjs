@@ -15,8 +15,11 @@
  *   node test/doctor-pure.test.mjs
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { distroPath, gitTrustVerdict, hostDiskVerdict, parseIni, parseWslConfig, parseWslVerbose, parseWslSize, peerSatisfied, usernsBlocker } from "../scripts/doctor.mjs";
+import { fileURLToPath } from "node:url";
+import { distroPath, gitTrustVerdict, hostDiskVerdict, localizeCheckText, parseIni, parseWslConfig, parseWslVerbose, parseWslSize, peerSatisfied, setDoctorLocale, usernsBlocker } from "../scripts/doctor.mjs";
 
 test("distroPath translates Windows drives through the distro's automount root", () => {
   assert.equal(distroPath("C:\\Users\\andy\\a.txt", "/mnt"), "/mnt/c/Users/andy/a.txt");
@@ -101,4 +104,40 @@ test("parseWslVerbose reads the default marker on both sides of the name", () =>
   assert.deepEqual(modern, [{ name: "ubuntu", isDefault: true, version: "2" }, { name: "Debian", isDefault: false, version: "2" }], "WSL 3.x puts the star before the name");
   const legacy = parseWslVerbose("  NAME            STATE           VERSION\n  ubuntu*         Running         2\n");
   assert.deepEqual(legacy, [{ name: "ubuntu", isDefault: true, version: "2" }], "WSL 2.x puts the star after the name");
+});
+
+test("the check-text catalog is well-formed paired entries", () => {
+  const path = join(dirname(fileURLToPath(import.meta.url)), "..", "locale", "doctor", "checks.json");
+  const entries = JSON.parse(readFileSync(path, "utf8"));
+  assert.ok(Array.isArray(entries) && entries.length > 0, "the catalog is a non-empty array");
+  for (const entry of entries) {
+    assert.equal(typeof entry.id, "string", "each entry names a check id");
+    assert.ok(["title", "detail", "remedy"].includes(entry.field), `field is title/detail/remedy (got ${entry.field})`);
+    assert.equal(typeof entry.en, "string", "each entry has an English match pattern");
+    assert.equal(typeof entry.zh, "string", "each entry has a Chinese render");
+    assert.ok(entry.en.length > 0 && entry.zh.length > 0, "patterns are non-empty");
+  }
+});
+
+test("localizeCheckText renders Chinese for the active language and keeps English otherwise", () => {
+  const scopes = "no leftover session scopes — this distro has no systemd user manager, or every past run cleaned up after itself; nothing to sweep";
+  const isolation = "off — confined commands can reach the user manager, system bus, container sockets and the interop transport; detected: /run/user/1000/bus";
+  try {
+    setDoctorLocale("en");
+    assert.equal(localizeCheckText("runtime.scopes", "detail", scopes), scopes, "English returns the text unchanged");
+    assert.equal(localizeCheckText("runtime.scopes", "title", "Session scopes"), "Session scopes", "English title unchanged");
+
+    setDoctorLocale("zh");
+    assert.equal(localizeCheckText("runtime.scopes", "title", "Session scopes"), "会话 scope", "the title localizes");
+    const zhScopes = localizeCheckText("runtime.scopes", "detail", scopes) ?? "";
+    assert.notEqual(zhScopes, scopes, "the detail localizes");
+    assert.match(zhScopes, /没有残留的会话 scope/u, "the detail renders its Chinese counterpart");
+    const zhIsolation = localizeCheckText("sandbox.isolation", "detail", isolation) ?? "";
+    assert.match(zhIsolation, /受限命令可触达用户管理器/u, "the isolation warning localizes");
+    assert.match(zhIsolation, /\/run\/user\/1000\/bus/u, "the detected socket path is preserved");
+    assert.match(String(localizeCheckText("distro.disk", "detail", "/91% used (1234 MiB free of 20480 MiB)")), /已用 91%/u, "dynamic values are captured");
+    assert.equal(localizeCheckText("runtime.scopes", "detail", "a wording no pattern matches"), "a wording no pattern matches", "an unmatched output stays English");
+  } finally {
+    setDoctorLocale("en");
+  }
 });

@@ -1031,8 +1031,24 @@ export function isFlake(answer) {
   return answer.timedOut === true || /WSAETIMEDOUT|Wsl\/Service/i.test(`${answer.stderr}\n${answer.stdout}`);
 }
 
-/** How long one retry waits for the VM to settle before probing again. */
-const FLAKE_SETTLE_MS = 2_000;
+/**
+ * How long one retry waits for the VM to settle before probing again.
+ *
+ * The production value is fixed at 2 s: a flake is the transport being wedged,
+ * and probing again immediately measures the wedge rather than the recovery.
+ * `DSH_WSL_DOCTOR_SETTLE_MS` exists for the test suite only — the doctor's
+ * tests drive real subprocesses, and a handful of them exercise a retry, so
+ * the wall-clock cost of a full run was dominated by this delay rather than
+ * by any check. It is read once at module load, and a value that is not a
+ * non-negative integer is ignored (the production delay stands), so a stray
+ * environment variable can never turn a real retry into a no-op.
+ */
+const FLAKE_SETTLE_MS = (() => {
+  const raw = (process.env.DSH_WSL_DOCTOR_SETTLE_MS ?? "").trim();
+  if (!/^\d+$/u.test(raw)) return 2_000;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : 2_000;
+})();
 
 /**
  * One in-distro probe with a transport-flake retry: a capture that smells like

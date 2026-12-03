@@ -19,6 +19,7 @@ Pages workflow 运行后，索引发布在
 |---|---|
 | `plugins.txt` | 源清单：每行一个 npm 包名或 https Git 仓库地址。 |
 | `index.json` | 生成的 format-1 索引，每次再生后提交。图标过大无法内联时落在旁边的 `icons/`。 |
+| `index.html` | 给人看的落地页；应用读的是 `index.json`，不是这个页面。 |
 
 ## 再生索引
 

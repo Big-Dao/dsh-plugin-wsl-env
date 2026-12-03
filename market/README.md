@@ -20,6 +20,7 @@ Once the Pages workflow has run, the index is published at
 |---|---|
 | `plugins.txt` | The source list: one npm package name or https Git URL per line. |
 | `index.json` | The generated format-1 index, committed after each regeneration. Icons too large to inline land in `icons/` beside it. |
+| `index.html` | A landing page for human visitors; the app reads `index.json`, not this page. |
 
 ## Regenerating
 

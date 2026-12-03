@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSH 社区插件索引 · DSH community plugins</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans SC", sans-serif; background: #0b1220; color: #e2e8f0; line-height: 1.7; }
+  main { max-width: 44rem; margin: 0 auto; padding: 3rem 1.5rem 4rem; }
+  h1, h2 { color: #7dd3fc; line-height: 1.3; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  pre { background: #16233b; border: 1px solid #38bdf8; border-radius: 8px; padding: 0.75rem 1rem; overflow-x: auto; user-select: all; }
+  a { color: #38bdf8; }
+  small { color: #94a3b8; }
+</style>
+</head>
+<body>
+<main>
+  <h1>DSH 社区插件索引</h1>
+  <p>DeepSeek Harness 桌面端的社区插件索引。这个页面给人看；<code>index.json</code> 给应用读——把它的地址粘贴进 Discover 的索引源，应用会渲染出可安装的插件卡片。</p>
+
+  <h2>订阅</h2>
+  <ol>
+    <li>插件页 → 实验性插件 → 打开 <strong>Custom plugin indexes</strong>，出现 <strong>Discover</strong> 标签；</li>
+    <li><strong>Discover</strong> → <strong>Add index source</strong> → 粘贴下面这行：</li>
+  </ol>
+  <pre>https://big-dao.github.io/dsh-plugin-wsl-env/index.json</pre>
+
+  <h2>当前收录</h2>
+  <ul>
+    <li><strong>dsh-plugin-wsl-env</strong>（WSL 执行环境）——把 Windows 上 DeepSeek Harness 桌面端的会话接入 WSL 2 发行版：命令、文件、GUI 终端都在 distro 内执行，受限命令跑在 bubblewrap 沙箱里。<a href="https://github.com/Big-Dao/dsh-plugin-wsl-env">仓库与文档</a></li>
+  </ul>
+
+  <p><small>索引是第三方内容，DSH 只校验格式、不背书卡片上的声明；所列版本与下载量为生成时快照，插件发版后再生索引。</small></p>
+  <p><small><a href="https://github.com/deepseek-ai/deepseek-harness/discussions/14769">公告帖</a> · <a href="https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.zh.md">索引维护说明</a></small></p>
+
+  <h2 lang="en">English</h2>
+  <p lang="en">A community plugin index for the DeepSeek Harness desktop app. This page is for people; <code>index.json</code> is for the app. Enable the experimental <strong>Custom plugin indexes</strong> bundle, open the <strong>Discover</strong> tab, choose <strong>Add index source</strong>, and paste the URL in the box above — the app renders installable plugin cards from it.</p>
+</main>
+</body>
+</html>

@@ -16,7 +16,8 @@
  *   2. {@link denyReadsProbeScript} runs inside the distro and reports, per
  *      entry, the physical directory or file that exists there. `~` expands
  *      to the distro's `$HOME`, and `readlink -f` resolves a symlink so the
- *      mask lands on the path a reader actually reaches.
+ *      mask lands on the path a reader actually reaches; with `$HOME` empty,
+ *      every `~`/`~/...` entry is reported as skipped rather than probed at `/`.
  *   3. {@link parseDenyReadsFacts} turns that output into masks plus the
  *      entries that could not be masked, keeping only the outermost entry of
  *      a nested or duplicated run (bubblewrap refuses nested masks).
@@ -87,9 +88,10 @@ export declare function validateDenyReadsConfig(values: readonly string[] | unde
  * The shell script the probe runs inside the distro. It prints one fact per
  * line per entry: `d <physical directory>`, `f <physical file>`, or — with
  * the entry's index instead of a path — `m` (missing), `o` (exists but is
- * neither directory nor file), `h` (`~` needed but `$HOME` is empty). A
- * symlink resolves through `readlink -f`, so the reported path is the one a
- * reader actually reaches.
+ * neither directory nor file), `h` (`~` or `~/...` needed but `$HOME` is
+ * empty: the entry is skipped, never expanded onto `/`). A symlink resolves
+ * through `readlink -f`, so the reported path is the one a reader actually
+ * reaches.
  *
  * @returns the `sh -c` body.
  */

@@ -171,6 +171,34 @@ export function denyReadsProbeArgv(wslPath: string, distro: string, entries: rea
   return [wslPath, ...(distro.length > 0 ? ["-d", distro] : []), "--exec", "sh", "-c", denyReadsProbeScript(), "wsl-deny-reads", ...entries];
 }
 
+/** One fact the parser recognizes: a `d`/`f`/`m`/`o`/`h` tag followed by a value. */
+interface FactLine {
+  /** The probe's tag. */
+  tag: string;
+  /** The physical path (`d`, `f`) or the entry's index (`m`, `o`, `h`). */
+  value: string;
+}
+
+/**
+ * The probe fact on one output line, or undefined for a line the parser
+ * ignores: blank, no tag-value separator, or a foreign tag — foreign text
+ * stays ignored rather than becoming a fact.
+ *
+ * @param raw - one line of the probe's stdout.
+ * @returns the tag and value, or undefined when the line is not a fact.
+ */
+function factLine(raw: string): FactLine | undefined {
+  const line = raw.trim();
+  if (line.length === 0) return undefined;
+  const space = line.indexOf(" ");
+  if (space < 0) return undefined;
+  const tag = line.slice(0, space);
+  const value = line.slice(space + 1).trim();
+  if (value.length === 0) return undefined;
+  if (tag === "d" || tag === "f" || tag === "m" || tag === "o" || tag === "h") return { tag, value };
+  return undefined;
+}
+
 /**
  * Parse the probe's lines into masks and skipped entries, then keep only the
  * outermost mask of a nested or duplicated run: directories are sorted by
@@ -188,20 +216,15 @@ export function parseDenyReadsFacts(text: string, entries: readonly string[]): D
   const files: string[] = [];
   const skipped: DenySkipped[] = [];
   for (const raw of text.split(/\r?\n/u)) {
-    const line = raw.trim();
-    if (line.length === 0) continue;
-    const space = line.indexOf(" ");
-    if (space < 0) continue;
-    const tag = line.slice(0, space);
-    const value = line.slice(space + 1).trim();
-    if (value.length === 0) continue;
-    if (tag === "d") dirs.push(value);
-    else if (tag === "f") files.push(value);
-    else if (tag === "m" || tag === "o" || tag === "h") {
-      const index = Number(value);
+    const fact = factLine(raw);
+    if (fact === undefined) continue;
+    if (fact.tag === "d") dirs.push(fact.value);
+    else if (fact.tag === "f") files.push(fact.value);
+    else {
+      const index = Number(fact.value);
       const entry = Number.isInteger(index) ? entries[index] : undefined;
       if (entry !== undefined) {
-        skipped.push({ entry, reason: tag === "m" ? "missing" : tag === "o" ? "type" : "home" });
+        skipped.push({ entry, reason: fact.tag === "m" ? "missing" : fact.tag === "o" ? "type" : "home" });
       }
     }
   }
@@ -272,7 +295,8 @@ export function resetDenyReadsCache(): void {
  * @param options - the configured entries, transport, distro and host runner.
  * @returns the masks and the skipped entries.
  * @throws {DenyReadError} naming the first entry that is not a supported spelling.
- * @throws {DenyReadsProbeError} when the probe cannot answer.
+ * @throws {DenyReadsProbeError} when the probe cannot answer or reports fewer
+ *   entries than the list names.
  */
 export async function resolveDenyMasks(options: {
   entries: readonly string[];
@@ -292,7 +316,18 @@ export async function resolveDenyMasks(options: {
   const cached = factsCache.get(key);
   let pending: Promise<DenyResolved>;
   if (cached === undefined || now - cached.at >= DENY_FACTS_TTL_MS) {
-    pending = options.run(denyReadsProbeArgv(options.wslPath, options.distro, options.entries)).then((text) => parseDenyReadsFacts(text, options.entries));
+    pending = options.run(denyReadsProbeArgv(options.wslPath, options.distro, options.entries)).then((text) => {
+      // The script prints exactly one fact line per entry, so a count that
+      // falls short means truncated or foreign output that would silently
+      // shrink the deny list. Failing closed keeps such an output out of the
+      // cache: every caller sharing this key runs un-denied for a whole TTL
+      // otherwise, and the loss would carry no signal at all.
+      const recognized = text.split(/\r?\n/u).filter((raw) => factLine(raw) !== undefined).length;
+      if (recognized !== options.entries.length) {
+        throw new Error(`the probe reported ${recognized} of ${options.entries.length} entries`);
+      }
+      return parseDenyReadsFacts(text, options.entries);
+    });
     const record = { at: now, pending };
     factsCache.set(key, record);
     pending.catch(() => {

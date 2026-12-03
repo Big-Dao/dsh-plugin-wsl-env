@@ -156,7 +156,8 @@ export declare function resetDenyReadsCache(): void;
  * @param options - the configured entries, transport, distro and host runner.
  * @returns the masks and the skipped entries.
  * @throws {DenyReadError} naming the first entry that is not a supported spelling.
- * @throws {DenyReadsProbeError} when the probe cannot answer.
+ * @throws {DenyReadsProbeError} when the probe cannot answer or reports fewer
+ *   entries than the list names.
  */
 export declare function resolveDenyMasks(options: {
     entries: readonly string[];

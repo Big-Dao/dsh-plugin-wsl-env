@@ -552,13 +552,15 @@ check("a denyReads entry that swallows the workspace or a grant is an invalid ro
   executor.denyReadsProbe = async () => "d /home/andy\n";
   await assert.rejects(
     () => executor.denyMasksFor(DISTRO, "workspace-write", WORKSPACE),
-    (error) => /** @type {{code?: string}} */ (error).code === "SANDBOX_INVALID_ROOT",
+    (error) => /** @type {{code?: string, message?: string}} */ (error).code === "SANDBOX_INVALID_ROOT"
+      && /** @type {{code?: string, message?: string}} */ (error).message?.startsWith("Invalid workspace directory ") === true,
   );
   const { executor: granted } = makeExecutor({ denyReads: ["~/.ssh"] });
   granted.denyReadsProbe = async () => "d /home/andy/.ssh\n";
   await assert.rejects(
     () => granted.denyMasksFor(DISTRO, "workspace-write", WORKSPACE, ["/home/andy/.ssh/work"]),
-    (error) => /** @type {{code?: string}} */ (error).code === "SANDBOX_INVALID_ROOT",
+    (error) => /** @type {{code?: string, message?: string}} */ (error).code === "SANDBOX_INVALID_ROOT"
+      && /** @type {{code?: string, message?: string}} */ (error).message?.startsWith("Invalid additional writable directory ") === true,
   );
 });
 
@@ -596,7 +598,7 @@ check("the session runtime acquires the resolved denyReads masks", async () => {
     exec: async () => ({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } }),
   });
   executor.sessionRuntimes = /** @type {WslShellExecutor["sessionRuntimes"]} */ (/** @type {unknown} */ ({
-    /** @param {{ distro: string, denyMasks?: { dirs?: readonly string[], files?: readonly string[] } }} request - the runtime request. */
+    /** @param {{ distro: string, sessionId?: string, denyMasks?: { dirs?: readonly string[], files?: readonly string[] } }} request - the runtime request. */
     acquire: (request) => {
       acquired.push(request);
       return { key: "k", unit: "u", agent: runtimeAgent, distro: request.distro, wslPath: "wsl.exe", refs: 1, sessionId: request.sessionId ?? "" };
@@ -652,6 +654,7 @@ check("a denyReads probe failure refuses the command before anything starts conf
   /** @type {unknown[]} */
   const acquired = [];
   executor.sessionRuntimes = /** @type {WslShellExecutor["sessionRuntimes"]} */ (/** @type {unknown} */ ({
+    /** @param {{ distro: string, sessionId?: string }} request - the runtime request. */
     acquire: (request) => {
       acquired.push(request);
       return { key: "k", unit: "u", agent: asAgent({ exec: async () => ({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } }) }), distro: request.distro, wslPath: "wsl.exe", refs: 1, sessionId: request.sessionId ?? "" };

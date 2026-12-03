@@ -87,6 +87,35 @@ export function isPosixAbsolute(value: string): boolean {
 }
 
 /**
+ * Strip duplicate and trailing separators and resolve `.`/`..` lexically.
+ * The result is absolute; the caller has already checked the spelling.
+ *
+ * @param value - an absolute Linux path.
+ * @returns the normalized path.
+ */
+export function normalizeLinuxPath(value: string): string {
+  const segments: string[] = [];
+  for (const segment of value.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") segments.pop();
+    else segments.push(segment);
+  }
+  return `/${segments.join("/")}`;
+}
+
+/**
+ * Whether one Linux path is the other or lies below it.
+ *
+ * @param path - the normalized candidate.
+ * @param parent - the normalized parent.
+ * @returns true when `path` is contained in `parent`.
+ */
+export function linuxPathContains(path: string, parent: string): boolean {
+  if (parent === "/") return true;
+  return path === parent || path.startsWith(`${parent}/`);
+}
+
+/**
  * Whether a path names a location only relative to a base. The fs provider
  * consults its default workdir exactly for this input; every absolute form —
  * POSIX, drive, WSL UNC, or any other UNC share — is a location in its own

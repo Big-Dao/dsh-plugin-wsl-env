@@ -33,7 +33,7 @@
  * @module dsh-plugin-wsl-env/writable-roots
  */
 
-import { isPosixAbsolute, isWslUnc, uncToPosix } from "./paths.js";
+import { isPosixAbsolute, isWslUnc, linuxPathContains, normalizeLinuxPath, uncToPosix } from "./paths.js";
 import { runCapture } from "./wsl.js";
 
 /** A configured grant that cannot be used, with the reason the model-facing error carries. */
@@ -73,35 +73,6 @@ export interface WritableRootsInput {
 const TEMP_ROOTS = ["/tmp", "/dev/shm"] as const;
 
 /**
- * Strip duplicate and trailing separators and resolve `.`/`..` lexically.
- * The result is absolute; the caller has already checked the spelling.
- *
- * @param value - an absolute Linux path.
- * @returns the normalized path.
- */
-function normalizeLinux(value: string): string {
-  const segments: string[] = [];
-  for (const segment of value.split("/")) {
-    if (segment === "" || segment === ".") continue;
-    if (segment === "..") segments.pop();
-    else segments.push(segment);
-  }
-  return `/${segments.join("/")}`;
-}
-
-/**
- * Whether one Linux path is the other or lies below it.
- *
- * @param path - the normalized candidate.
- * @param parent - the normalized parent.
- * @returns true when `path` is contained in `parent`.
- */
-function contains(path: string, parent: string): boolean {
-  if (parent === "/") return true;
-  return path === parent || path.startsWith(`${parent}/`);
-}
-
-/**
  * Expand and normalize one plugin-configured entry. The entry is a distro
  * path, so a Windows or UNC spelling is a configuration mistake rather than a
  * path the plugin could translate.
@@ -117,11 +88,11 @@ function configuredRoot(value: string, home: string): string {
   }
   if (value === "~" || value.startsWith("~/")) {
     if (home.length === 0) throw new WritableRootError(value, "cannot expand ~ without the distro home");
-    return normalizeLinux(value === "~" ? home : `${home}/${value.slice(2)}`);
+    return normalizeLinuxPath(value === "~" ? home : `${home}/${value.slice(2)}`);
   }
   if (value.startsWith("~")) throw new WritableRootError(value, "use ~/... or an absolute Linux path; ~user grants are not supported");
   if (!isPosixAbsolute(value)) throw new WritableRootError(value, "must be an absolute Linux path or start with ~/");
-  return normalizeLinux(value);
+  return normalizeLinuxPath(value);
 }
 
 /**
@@ -138,10 +109,10 @@ function policyRoot(value: string, distro: string): string {
   if (typeof value !== "string" || value.length === 0 || value.includes("\u0000")) {
     throw new WritableRootError(String(value), "must be a non-empty path");
   }
-  if (isPosixAbsolute(value)) return normalizeLinux(value);
+  if (isPosixAbsolute(value)) return normalizeLinuxPath(value);
   if (isWslUnc(value)) {
     const parsed = uncToPosix(value);
-    if (parsed !== undefined && parsed.distro.toLowerCase() === distro.toLowerCase()) return normalizeLinux(parsed.linuxPath);
+    if (parsed !== undefined && parsed.distro.toLowerCase() === distro.toLowerCase()) return normalizeLinuxPath(parsed.linuxPath);
   }
   throw new WritableRootError(value, `the workspace is inside distro ${JSON.stringify(distro)}; a Windows-path extra directory cannot be granted there`);
 }
@@ -182,12 +153,12 @@ export function resolveWritableRoots(input: WritableRootsInput): string[] {
   for (const value of input.configured ?? []) candidates.push(configuredRoot(value, input.home));
   for (const value of input.policy ?? []) candidates.push(policyRoot(value, input.distro));
 
-  const workspace = normalizeLinux(input.workspaceRoot);
-  const alreadyWritable = [workspace, ...TEMP_ROOTS.map(normalizeLinux)];
+  const workspace = normalizeLinuxPath(input.workspaceRoot);
+  const alreadyWritable = [workspace, ...TEMP_ROOTS.map(normalizeLinuxPath)];
   const effective: string[] = [];
   for (const candidate of [...new Set(candidates)].sort((a, b) => a.length - b.length || a.localeCompare(b))) {
-    if (alreadyWritable.some((root) => contains(candidate, root))) continue;
-    if (effective.some((root) => contains(candidate, root))) continue;
+    if (alreadyWritable.some((root) => linuxPathContains(candidate, root))) continue;
+    if (effective.some((root) => linuxPathContains(candidate, root))) continue;
     effective.push(candidate);
   }
   return effective;

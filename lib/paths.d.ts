@@ -57,6 +57,22 @@ export declare function isWslUnc(value: string): boolean;
  */
 export declare function isPosixAbsolute(value: string): boolean;
 /**
+ * Strip duplicate and trailing separators and resolve `.`/`..` lexically.
+ * The result is absolute; the caller has already checked the spelling.
+ *
+ * @param value - an absolute Linux path.
+ * @returns the normalized path.
+ */
+export declare function normalizeLinuxPath(value: string): string;
+/**
+ * Whether one Linux path is the other or lies below it.
+ *
+ * @param path - the normalized candidate.
+ * @param parent - the normalized parent.
+ * @returns true when `path` is contained in `parent`.
+ */
+export declare function linuxPathContains(path: string, parent: string): boolean;
+/**
  * Whether a path names a location only relative to a base. The fs provider
  * consults its default workdir exactly for this input; every absolute form —
  * POSIX, drive, WSL UNC, or any other UNC share — is a location in its own

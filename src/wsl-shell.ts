@@ -282,23 +282,26 @@ export class WslShellExecutor
      */
     socketIsolation: z.union(["off", "session-bus", "strict"]).default("off"),
     /**
-     * Distro paths hidden from confined commands: each entry is resolved
-     * inside the distro to the physical path a reader actually reaches
-     * (`~` and `~/...` expand against the distro user's home; symlinks
-     * resolve), then shadowed in every confined profile — a directory as an
-     * empty read-only tmpfs, a file behind a `/dev/null` bind — so a confined
-     * command can no longer read `~/.ssh/id_ed25519` or `~/.git-credentials`
-     * and post them out of the sandbox. The probe runs once per distro and
-     * list and is re-run after a short TTL, so an entry that appears later is
-     * hidden too. Fail-closed: a distro that cannot answer the probe refuses
-     * the command as `SANDBOX_UNAVAILABLE` rather than running it un-denied,
-     * and an entry that would hide the workspace or a `writableRoots` grant
-     * is refused as an invalid root. Only confined commands are affected —
+     * Distro paths hidden from this row's confined commands. Each entry is
+     * resolved inside the distro to the physical path a reader actually
+     * reaches (`~` and `~/...` expand against the distro user's home; a
+     * symlink resolves to its target), then shadowed on every confined
+     * surface this row builds — the session runtime, the per-command bwrap
+     * profile and the one-shot fallback: a directory as an empty read-only
+     * tmpfs, a file behind a `/dev/null` bind. A confined command can no
+     * longer read `~/.ssh/id_ed25519` or `~/.git-credentials` and post them
+     * out of the sandbox. The probe runs once per distro and list and is
+     * re-run after a short TTL, so an entry that appears later is hidden
+     * too. Fail-closed: a distro that cannot answer the probe refuses the
+     * command as `SANDBOX_UNAVAILABLE` rather than running it un-denied, and
+     * an entry that would hide the workspace or a `writableRoots` grant is
+     * refused as an invalid root. Only confined commands are affected —
      * `sandbox: false` and `danger-full-access` see everything, and the
-     * boundary stays `enforcement: partial`. The same list belongs on the
-     * `wsl-fs` and `subprocess-wsl` rows so the file and search tools refuse
-     * the same paths; all three rows write the same list. Default empty:
-     * nothing is hidden.
+     * boundary stays `enforcement: partial`. The file and search tools do
+     * not read this key: write the same list on the `wsl-fs` row (its
+     * confined write agent) and the `subprocess-wsl` row (its searches),
+     * each of which honors its own copy; the root `sandbox-wsl` plane
+     * carries no `denyReads` key. Default empty: nothing is hidden.
      */
     denyReads: z.array(z.string()).default([]),
     /**

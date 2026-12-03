@@ -166,16 +166,18 @@ export async function effectiveDenyMasks(options: {
       run: options.run,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
-    const conflict = denyReadsConflict(masks, [
-      ...(options.workspaceRoot === undefined ? [] : [toLinuxPath(options.workspaceRoot)]),
-      ...(options.writableRoots ?? []),
-    ]);
+    const workspace = options.workspaceRoot === undefined ? undefined : toLinuxPath(options.workspaceRoot);
+    const conflict = denyReadsConflict(masks, [...(workspace === undefined ? [] : [workspace]), ...(options.writableRoots ?? [])]);
     if (conflict !== undefined) {
-      throw new SandboxInvalidRootError(conflict, "lies inside a denyReads path; the session would be blind to it — remove the entry or the grant");
+      const detail = "lies inside a denyReads path; the session would be blind to it — remove the entry or the grant";
+      // The subject names the refused path's role: the workspace is not an
+      // "additional" grant, and the operator trims a different list for it.
+      if (conflict === workspace) throw new SandboxInvalidRootError(conflict, detail, "workspace directory");
+      throw new SandboxInvalidRootError(conflict, detail);
     }
     return masks;
   } catch (error) {
-    if (error instanceof DenyReadError) throw new SandboxInvalidRootError(error.entry, error.reason);
+    if (error instanceof DenyReadError) throw new SandboxInvalidRootError(error.entry, error.reason, "denyReads entry");
     if (error instanceof DenyReadsProbeError) {
       // The guards above excluded `undefined` and `danger-full-access`, so the
       // mode here is one of the two confined ones.

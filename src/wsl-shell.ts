@@ -18,7 +18,8 @@ import type { SessionRuntimeEntry } from "./session-runtime.js";
 import { defaultDistro, defaultShell, runCapture, shellArgs, workdirFailure, wslErrorCode } from "./wsl.js";
 import { validateWritableRootsConfig } from "./writable-roots.js";
 import { SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
-import { ProviderRuntimeBook, SessionEndWatch, configuredCwd, distroHome, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted } from "./provider-common.js";
+import { EMPTY_DENY_MASKS, validateDenyReadsConfig, type DenyMasks } from "./deny-reads.js";
+import { ProviderRuntimeBook, SessionEndWatch, configuredCwd, distroHome, effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted } from "./provider-common.js";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ConfinedSandboxMode, SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
 import type { SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
@@ -98,6 +99,8 @@ interface WslShellExecutorConfig {
   maskWindowsDrive: boolean;
   /** Which socket surfaces confined commands cannot reach. */
   socketIsolation: SocketIsolation;
+  /** Distro paths hidden from confined commands; `~` entries hit the distro home. */
+  denyReads?: string[];
   /** Extra distro directories granted read-write under `workspace-write`. */
   writableRoots: string[];
   /** The interop stance; set at all, it takes precedence over `maskWindowsDrive`. */
@@ -279,6 +282,26 @@ export class WslShellExecutor
      */
     socketIsolation: z.union(["off", "session-bus", "strict"]).default("off"),
     /**
+     * Distro paths hidden from confined commands: each entry is resolved
+     * inside the distro to the physical path a reader actually reaches
+     * (`~` and `~/...` expand against the distro user's home; symlinks
+     * resolve), then shadowed in every confined profile — a directory as an
+     * empty read-only tmpfs, a file behind a `/dev/null` bind — so a confined
+     * command can no longer read `~/.ssh/id_ed25519` or `~/.git-credentials`
+     * and post them out of the sandbox. The probe runs once per distro and
+     * list and is re-run after a short TTL, so an entry that appears later is
+     * hidden too. Fail-closed: a distro that cannot answer the probe refuses
+     * the command as `SANDBOX_UNAVAILABLE` rather than running it un-denied,
+     * and an entry that would hide the workspace or a `writableRoots` grant
+     * is refused as an invalid root. Only confined commands are affected —
+     * `sandbox: false` and `danger-full-access` see everything, and the
+     * boundary stays `enforcement: partial`. The same list belongs on the
+     * `wsl-fs` and `subprocess-wsl` rows so the file and search tools refuse
+     * the same paths; all three rows write the same list. Default empty:
+     * nothing is hidden.
+     */
+    denyReads: z.array(z.string()).default([]),
+    /**
      * Extra directories under `workspace-write`, in distro spelling. The
      * plugin grants them together with the workspace, so toolchain caches
      * (`~/.npm`, pnpm's store, `~/.cargo/registry`) and a linked worktree's
@@ -355,6 +378,8 @@ export class WslShellExecutor
   declare writableRootsProbe: (argv: string[]) => Promise<string>;
   /** The socket-facts probe's runner; tests substitute it. */
   declare socketIsolationProbe: (argv: string[]) => Promise<string>;
+  /** The denyReads probe's runner; tests substitute it. */
+  declare denyReadsProbe: (argv: string[]) => Promise<string>;
   /**
    * Per-process confinement facts retained until settlement. Overlapping calls
    * can carry different policies, so a shared latest-wrap value would classify
@@ -386,6 +411,7 @@ export class WslShellExecutor
   constructor(ctx: Context, config: WslShellExecutorConfig) {
     super(ctx, config);
     validateWritableRootsConfig(config.writableRoots);
+    validateDenyReadsConfig(config.denyReads);
     configureAgentBackend(config.agentBackend ?? "auto");
     installMessagesLocale(ctx);
     this.resolvedDistro = pinnedDistro(config.distro) ?? "";
@@ -403,6 +429,7 @@ export class WslShellExecutor
     this.sessionScopeProbe = (argv) => runCapture(argv);
     this.writableRootsProbe = (argv) => runCapture(argv);
     this.socketIsolationProbe = (argv) => runCapture(argv);
+    this.denyReadsProbe = (argv) => runCapture(argv);
     // The preset realm this row lives in is the PROCESS's, not the session's:
     // upstream disposes it only when the preset definition is unregistered, so
     // this disposer is the process-level backstop. The session's end is the
@@ -564,6 +591,7 @@ export class WslShellExecutor
    * @param policy - the resolved file-effect policy, when the executor has one.
    * @param resolved - the resolved spec, for the fallback workspace.
    * @param distro - the resolved distro name.
+   * @param denyMasks - the physical paths the runtime's profile hides.
    * @returns the runtime entry, or undefined when the mode is off.
    */
   sessionRuntimeFor(
@@ -573,13 +601,14 @@ export class WslShellExecutor
     writableRoots: readonly string[] = [],
     socketMasks: readonly string[] = [],
     maskInterop = false,
+    denyMasks: DenyMasks = EMPTY_DENY_MASKS,
   ): SessionRuntimeEntry | undefined {
     const config = this.wslConfig;
     if (!config.sessionSandbox) return undefined;
     const mode = policy?.mode ?? "danger-full-access";
     const workspaceRoot = policy?.workspaceRoot ?? (configuredCwd(this.config) || resolved.workdir);
     const sessionId = policy?.sessionId || resolved.dshEnv?.DSH_SESSION_ID || this.sessionRuntimeOwner;
-    const key = SessionRuntimes.key({ sessionId, wslPath: config.wslPath, distro, workspaceRoot, mode, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop });
+    const key = SessionRuntimes.key({ sessionId, wslPath: config.wslPath, distro, workspaceRoot, mode, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop, denyMasks });
     const held = this.runtimeBook.sessionRuntimeEntries.get(key);
     if (held !== undefined) {
       // A session end tears its runtimes down through every holder. One that
@@ -599,6 +628,7 @@ export class WslShellExecutor
       writableRoots,
       socketMasks,
       maskInterop,
+      denyMasks,
     });
     this.runtimeBook.sessionRuntimeEntries.set(key, entry);
     this.sessionEndWatch.ensureSweep();
@@ -957,6 +987,40 @@ export class WslShellExecutor
   }
 
   /**
+   * The deny masks one confined command's profile binds, resolved from the
+   * row's `denyReads` list. Empty — with no probe and no extra round trip —
+   * when the sandbox is off, the command is unconfined, or the list is empty.
+   * The verdict and its error mapping live in {@link effectiveDenyMasks}, so
+   * the filesystem row resolves the same list the same way.
+   *
+   * @param distro - the distro the command runs in.
+   * @param mode - the per-call file-effect mode.
+   * @param workspaceRoot - the policy workspace, in any coordinate system;
+   *   `undefined` skips the conflict check.
+   * @param writableRoots - the extra roots the profile binds, checked
+   *   against the list as well.
+   * @param signal - optional cancellation for the probe.
+   * @returns the physical paths to hide.
+   * @throws {SandboxInvalidRootError} when an entry is invalid or swallows
+   *   the workspace or a grant.
+   * @throws {SandboxUnavailableError} when the probe cannot answer.
+   */
+  async denyMasksFor(distro: string, mode: SandboxMode | undefined, workspaceRoot: string | undefined, writableRoots?: readonly string[], signal?: AbortSignal): Promise<DenyMasks> {
+    const config = this.wslConfig;
+    return effectiveDenyMasks({
+      entries: config.denyReads,
+      sandbox: config.sandbox,
+      mode,
+      distro,
+      workspaceRoot,
+      writableRoots,
+      wslPath: config.wslPath,
+      run: this.denyReadsProbe,
+      signal,
+    });
+  }
+
+  /**
    * Execute one resolved spec inside the distro, confined by the per-call policy
    * when there is one.
    *
@@ -982,9 +1046,10 @@ export class WslShellExecutor
       && config.socketIsolation === "strict"
       && resolved.sandboxPolicy !== undefined
       && resolved.sandboxPolicy.mode !== "danger-full-access";
+    const denyMasks = await this.denyMasksFor(distro, resolved.sandboxPolicy?.mode, resolved.sandboxPolicy?.workspaceRoot, writableRoots, resolved.signal);
     if (config.agent) {
       try {
-        return await this.executeViaAgent(resolved, distro, shell, writableRoots, socketMasks, maskInterop);
+        return await this.executeViaAgent(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks);
       } catch (error) {
         // Only an out-of-service agent that never took the command falls
         // back; anything else (a cwd refusal, a sandbox refusal, a command
@@ -992,7 +1057,7 @@ export class WslShellExecutor
         if (!isFallbackCue(error)) throw error;
       }
     }
-    return this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop);
+    return this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks);
   }
 
   /**
@@ -1037,17 +1102,18 @@ export class WslShellExecutor
    * @param resolved - the resolved spec from {@link WslShellExecutor.execute}.
    * @param distro - the resolved distro name.
    * @param shell - the resolved distro shell.
+   * @param denyMasks - the physical paths the profile hides.
    * @returns the decorated execution result.
    */
-  async executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false): Promise<ShellExecution> {
+  async executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false, denyMasks: DenyMasks = EMPTY_DENY_MASKS): Promise<ShellExecution> {
     const config = this.wslConfig;
     const policy = resolved.sandboxPolicy;
     const confined = this.sandbox !== undefined && policy !== undefined && policy.mode !== "danger-full-access"
-      ? await this.sandbox.confine(this.distroArgv(resolved, shell), { ...policy, mode: policy.mode }, { distro, signal: resolved.signal, writableRoots, socketMasks, maskInterop })
+      ? await this.sandbox.confine(this.distroArgv(resolved, shell), { ...policy, mode: policy.mode }, { distro, signal: resolved.signal, writableRoots, socketMasks, maskInterop, denyMasks })
       : undefined;
     const mode = policy?.mode;
     const useScope = await this.wantsSessionRuntime(distro);
-    const runtime = useScope ? this.sessionRuntimeFor(policy, resolved, distro, writableRoots, socketMasks, maskInterop) : undefined;
+    const runtime = useScope ? this.sessionRuntimeFor(policy, resolved, distro, writableRoots, socketMasks, maskInterop, denyMasks) : undefined;
     const agent = runtime !== undefined ? runtime.agent : await this.executionAgent(distro);
     // A session runtime's own bwrap profile applies the mounts, so the
     // command must NOT be wrapped a second time: the per-command probe still
@@ -1145,7 +1211,7 @@ export class WslShellExecutor
        */
       const retryOneShot = (): Promise<AgentSettledResult> => {
         this.processFacts.delete(execution as unknown as ShellExecution);
-        return this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop).then((fallback) => fallback.result() as unknown as AgentSettledResult);
+        return this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks).then((fallback) => fallback.result() as unknown as AgentSettledResult);
       };
       // The native agent reports a missing workdir as a spawn failure without
       // naming it. Retry that command on the one-shot path, whose `--cd`
@@ -1174,9 +1240,10 @@ export class WslShellExecutor
    * @param resolved - the resolved spec.
    * @param distro - the resolved distro name.
    * @param shell - the resolved distro shell.
+   * @param denyMasks - the physical paths the profile hides.
    * @returns the decorated execution result.
    */
-  async executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false): Promise<ShellExecution> {
+  async executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false, denyMasks: DenyMasks = EMPTY_DENY_MASKS): Promise<ShellExecution> {
     const policy = resolved.sandboxPolicy;
     if (this.sandbox === undefined || policy === undefined || policy.mode === "danger-full-access") {
       // `executeArgv` resolves to the execution handle, so it has to be awaited
@@ -1210,7 +1277,7 @@ export class WslShellExecutor
     const confinement: { profile: ConfinedProfile | undefined } = { profile: undefined };
     const execution = await this.executeArgv(
       resolved,
-      (signal) => this.prepareConfinedArgv(resolved, distro, shell, policy, mode, confinement, writableRoots, socketMasks, maskInterop, signal),
+      (signal) => this.prepareConfinedArgv(resolved, distro, shell, policy, mode, confinement, writableRoots, socketMasks, maskInterop, denyMasks, signal),
       (process) => this.stampConfinedFacts(resolved, mode, confinement, process),
     );
     return WslShellExecutor.decorateResult(execution, (result) => {
@@ -1236,15 +1303,16 @@ export class WslShellExecutor
    * @param policy - the confined policy (narrowed in by `executeOneShot`).
    * @param slot - the closure the builder assigns the profile into.
    * @param writableRoots - the effective extra roots the profile binds.
+   * @param denyMasks - the physical paths the profile hides.
    * @param signal - the caller's cancellation.
    */
-  private async prepareConfinedArgv(resolved: WslExecSpec, distro: string, shell: string, policy: SandboxExecutionPolicy, mode: ConfinedSandboxMode, slot: { profile: ConfinedProfile | undefined }, writableRoots: readonly string[], socketMasks: readonly string[], maskInterop: boolean, signal: AbortSignal): Promise<readonly string[]> {
+  private async prepareConfinedArgv(resolved: WslExecSpec, distro: string, shell: string, policy: SandboxExecutionPolicy, mode: ConfinedSandboxMode, slot: { profile: ConfinedProfile | undefined }, writableRoots: readonly string[], socketMasks: readonly string[], maskInterop: boolean, denyMasks: DenyMasks, signal: AbortSignal): Promise<readonly string[]> {
     // Preparation is async, so it runs under executeArgv's deadline and
     // cancellation handling rather than before them. A distro without a
     // usable runner throws here, before anything is spawned. The outer
     // guard narrowed the sandbox in, but narrowings do not reach closures —
     // so the confined sandbox is asserted here, type-level only.
-    const profile = await (this.sandbox as InstanceType<typeof WslSandbox>).confine(this.distroArgv(resolved, shell), { ...policy, mode }, { distro, signal, writableRoots, socketMasks, maskInterop });
+    const profile = await (this.sandbox as InstanceType<typeof WslSandbox>).confine(this.distroArgv(resolved, shell), { ...policy, mode }, { distro, signal, writableRoots, socketMasks, maskInterop, denyMasks });
     slot.profile = profile;
     signal.throwIfAborted();
     return this.argv(resolved, distro, shell, profile.argv);

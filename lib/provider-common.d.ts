@@ -1,6 +1,7 @@
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import type { Context } from "@deepseek-ai/cordis";
 import type { SessionRuntimeEntry } from "./session-runtime.js";
+import { type DenyMasks } from "./deny-reads.js";
 /**
  * How long a session runtime must have been quiet before the sweep may end
  * the session of one that no live agent holds any more. The same window the
@@ -53,6 +54,36 @@ export declare function effectiveWritableRoots(input: {
     run?: ((argv: string[]) => Promise<string>) | undefined;
     check?: boolean;
 }): Promise<string[]>;
+/**
+ * Resolve a row's `denyReads` list into the physical paths a confinement
+ * profile hides — the one place both providers share, so the command row and
+ * the filesystem row reach the same verdict and the same error vocabulary.
+ * Off is free: an unconfined row (`sandbox: false`), an unconfined mode
+ * (`undefined` or `danger-full-access`) and an empty list all return the
+ * frozen empty masks with no probe and no extra round trip. A list that
+ * cannot be resolved refuses the operation instead of running un-denied; a
+ * list that would hide the workspace or a writable grant is a configuration
+ * error, because the sandbox would bind a hidden path writable again.
+ *
+ * @param options - the row's entries and stance, the operation's mode,
+ *   distro, workspace and grants, the transport, and the host runner.
+ * @returns the physical paths to hide.
+ * @throws {SandboxInvalidRootError} when an entry is not a supported spelling
+ *   or would hide the workspace or one of `writableRoots`.
+ * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
+ */
+export declare function effectiveDenyMasks(options: {
+    entries: readonly string[] | undefined;
+    sandbox: boolean;
+    mode: string | undefined;
+    distro: string;
+    /** Any coordinate system; `undefined` skips the conflict check. */
+    workspaceRoot: string | undefined;
+    writableRoots?: readonly string[];
+    wslPath: string;
+    run: (argv: string[]) => Promise<string>;
+    signal?: AbortSignal | undefined;
+}): Promise<DenyMasks>;
 /** Whether confined profiles shadow `/mnt`, with the explicit stance winning. */
 export declare function effectiveMaskWindowsDrive(config: {
     interopVisibility?: "visible" | "masked" | "disabled";

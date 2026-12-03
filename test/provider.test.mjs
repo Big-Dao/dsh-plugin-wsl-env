@@ -585,6 +585,91 @@ check("confined commands carry the row's denyReads masks into the profile", asyn
   assert.equal(probes, 0);
 });
 
+check("the session runtime acquires the resolved denyReads masks", async () => {
+  resetDenyReadsCache();
+  const { executor, agentCalls } = makeExecutor({ sessionSandbox: true, denyReads: ["~/.ssh"] });
+  executor.sessionScopeProbe = async () => "ok";
+  executor.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  /** @type {Array<{ distro: string, denyMasks?: { dirs?: readonly string[], files?: readonly string[] } }>} */
+  const acquired = [];
+  const runtimeAgent = asAgent({
+    exec: async () => ({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } }),
+  });
+  executor.sessionRuntimes = /** @type {WslShellExecutor["sessionRuntimes"]} */ (/** @type {unknown} */ ({
+    /** @param {{ distro: string, denyMasks?: { dirs?: readonly string[], files?: readonly string[] } }} request - the runtime request. */
+    acquire: (request) => {
+      acquired.push(request);
+      return { key: "k", unit: "u", agent: runtimeAgent, distro: request.distro, wslPath: "wsl.exe", refs: 1, sessionId: request.sessionId ?? "" };
+    },
+    /** A scripted registry keeps everything it handed out. */
+    holds: () => true,
+    /** @param {string} key - the registry key. */
+    release: async (key) => {},
+  }));
+  await executor.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE, sessionId: "session-deny" } }));
+  assert.equal(agentCalls.length, 0, "the shared agent is not used");
+  assert.equal(acquired.length, 1, "the session runtime served the command");
+  assert.deepEqual(acquired[0]?.denyMasks, { dirs: ["/home/andy/.ssh"], files: [] }, "the runtime's mount profile is built from the resolved masks");
+  await executor.disposeSessionRuntimes();
+});
+
+check("the one-shot fallback confines with the resolved denyReads masks too", async () => {
+  resetDenyReadsCache();
+  const { executor } = makeExecutor({ denyReads: ["~/.ssh"] });
+  const { AgentUnavailableError } = await import("../lib/agent-errors.js");
+  executor.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  executor.executionAgent = () => asAgent({ exec: async () => { throw new AgentUnavailableError("agent is down; reviving in 2s, attempt 1/3"); } });
+  let oneShots = 0;
+  spawnView(executor).executeArgv = async (_resolved, argvBuilder) => {
+    oneShots += 1;
+    await argvBuilder(new AbortController().signal);
+    return /** @type {ShellExecution} */ (/** @type {unknown} */ ({
+      result: async () => ({ exitCode: 0, signal: null, timedOut: false, aborted: false, timeoutMs: 5, stdout: { text: "", lossy: false, truncated: false }, stderr: { text: "", lossy: false, truncated: false } }),
+    }));
+  };
+  const result = await (await executor.execute(spec({
+    command: "echo hi",
+    workdir: WORKSPACE,
+    timeoutMs: 5000,
+    sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE },
+  }))).result();
+  assert.equal(result.exitCode, 0, "the command ran, one-shot, after the resident refused it");
+  assert.equal(oneShots, 1);
+  const core = /** @type {{ denyMasksCalls: Array<{ dirs: string[], files: string[] } | undefined> }} */ (/** @type {unknown} */ (executor.sandbox));
+  assert.deepEqual(core.denyMasksCalls, [
+    { dirs: ["/home/andy/.ssh"], files: [] },
+    { dirs: ["/home/andy/.ssh"], files: [] },
+  ], "the refused agent attempt and the one-shot retry carry the same masks");
+});
+
+check("a denyReads probe failure refuses the command before anything starts confined", async () => {
+  resetDenyReadsCache();
+  const { executor } = makeExecutor({ sessionSandbox: true, denyReads: ["~/.ssh"] });
+  executor.sessionScopeProbe = async () => "ok";
+  executor.denyReadsProbe = async () => {
+    throw new Error("no answer");
+  };
+  /** @type {unknown[]} */
+  const acquired = [];
+  executor.sessionRuntimes = /** @type {WslShellExecutor["sessionRuntimes"]} */ (/** @type {unknown} */ ({
+    acquire: (request) => {
+      acquired.push(request);
+      return { key: "k", unit: "u", agent: asAgent({ exec: async () => ({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } }) }), distro: request.distro, wslPath: "wsl.exe", refs: 1, sessionId: request.sessionId ?? "" };
+    },
+    /** A scripted registry keeps everything it handed out. */
+    holds: () => true,
+    /** @param {string} key - the registry key. */
+    release: async (key) => {},
+  }));
+  const core = /** @type {{ confineCalls: Array<{ mode: string, workspaceRoot: string }> }} */ (/** @type {unknown} */ (executor.sandbox));
+  await assert.rejects(
+    () => executor.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE } })),
+    (error) => /** @type {{code?: string}} */ (error).code === "SANDBOX_UNAVAILABLE",
+  );
+  assert.equal(core.confineCalls.length, 0, "no profile was built for a command that never ran");
+  assert.equal(acquired.length, 0, "no session runtime was acquired for a command that never ran");
+});
+
 check("the shell and filesystem runtime profiles honor maskInterop", async () => {
   const { fs } = makeFs({ sessionSandbox: true, socketIsolation: "strict" });
   const { executor } = makeExecutor({ sessionSandbox: true, socketIsolation: "strict" });

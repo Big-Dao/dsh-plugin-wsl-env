@@ -1,0 +1,628 @@
+{
+  "format": 1,
+  "title": "DSH community plugins",
+  "description": "Community-maintained plugins for DeepSeek Harness",
+  "metadata": {
+    "sortKeys": {
+      "npm_weekly_downloads": {
+        "title": {
+          "en": "npm weekly downloads",
+          "zh": "npm 周下载量"
+        },
+        "order": "desc"
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-plugin-wsl-env",
+      "title": {
+        "en": "WSL execution environment",
+        "de": "WSL-Ausführungsumgebung",
+        "es": "Entorno de ejecución WSL",
+        "fr": "Environnement d'exécution WSL",
+        "ja": "WSL 実行環境",
+        "pt": "Ambiente de execução WSL",
+        "ru": "Среда выполнения WSL",
+        "zh": "WSL 执行环境"
+      },
+      "description": {
+        "en": "Opens the project workspace inside a WSL Linux instance: command execution, shell scripts and file access all run in the Linux environment for the full Linux shell toolchain, with commands confined by bubblewrap.",
+        "de": "Öffnet den Projekt-Arbeitsbereich in einer WSL-Linux-Instanz: Befehlsausführung, Shell-Skripte und Dateizugriff laufen in der Linux-Umgebung für die vollständige Linux-Shell-Toolchain, wobei Befehle durch bubblewrap eingeschränkt werden.",
+        "es": "Abre el espacio de trabajo del proyecto dentro de una instancia Linux de WSL: la ejecución de comandos, los scripts de shell y el acceso a archivos se realizan en el entorno Linux para disponer de toda la cadena de herramientas de shell de Linux, con los comandos confinados por bubblewrap.",
+        "fr": "Ouvre l'espace de travail du projet dans une instance Linux WSL : l'exécution des commandes, les scripts shell et l'accès aux fichiers s'effectuent dans l'environnement Linux pour bénéficier de toute la chaîne d'outils shell Linux, les commandes étant confinées par bubblewrap.",
+        "ja": "プロジェクトのワークスペースを WSL の Linux インスタンス内で開きます。コマンド実行、シェルスクリプト、ファイルアクセスはすべて Linux 環境で動作し、完全な Linux シェルツールチェーンを利用できます。コマンドは bubblewrap によって隔離されます。",
+        "pt": "Abre o espaço de trabalho do projeto dentro de uma instância Linux do WSL: a execução de comandos, os scripts de shell e o acesso a arquivos ocorrem no ambiente Linux para obter todo o conjunto de ferramentas de shell Linux, com os comandos confinados pelo bubblewrap.",
+        "ru": "Открывает рабочую область проекта внутри Linux-экземпляра WSL: выполнение команд, shell-скрипты и доступ к файлам происходят в среде Linux ради полного набора инструментов shell Linux, а команды ограничиваются bubblewrap.",
+        "zh": "在 WSL 的 Linux 实例中打开项目工作区，在对应 Linux 空间中进行命令执行、运行 shell 脚本和文件访问，以获得全套 Linux Shell 工具链收益，并通过 bubblewrap 对命令进行沙箱隔离"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4Ij4KICA8cmVjdCB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgcng9IjI2IiBmaWxsPSIjMGIxMjIwIi8+CiAgPHJlY3QgeD0iMTgiIHk9IjMwIiB3aWR0aD0iOTIiIGhlaWdodD0iNjYiIHJ4PSIxMCIgZmlsbD0iIzE2MjMzYiIgc3Ryb2tlPSIjMzhiZGY4IiBzdHJva2Utd2lkdGg9IjMiLz4KICA8cGF0aCBkPSJNMTggNDZoOTIiIHN0cm9rZT0iIzM4YmRmOCIgc3Ryb2tlLXdpZHRoPSIyIiBvcGFjaXR5PSIwLjQiLz4KICA8Y2lyY2xlIGN4PSIzMSIgY3k9IjM4IiByPSIzLjUiIGZpbGw9IiNmODcxNzEiLz4KICA8Y2lyY2xlIGN4PSI0MiIgY3k9IjM4IiByPSIzLjUiIGZpbGw9IiNmYmJmMjQiLz4KICA8Y2lyY2xlIGN4PSI1MyIgY3k9IjM4IiByPSIzLjUiIGZpbGw9IiMzNGQzOTkiLz4KICA8cGF0aCBkPSJNMzQgNjBsMTEgOS0xMSA5IiBmaWxsPSJub25lIiBzdHJva2U9IiMzNGQzOTkiIHN0cm9rZS13aWR0aD0iNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPHBhdGggZD0iTTU0IDc4aDIwIiBzdHJva2U9IiNlMmU4ZjAiIHN0cm9rZS13aWR0aD0iNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPHBhdGggZD0iTTgyIDc4aDE0IiBzdHJva2U9IiM0NzU1NjkiIHN0cm9rZS13aWR0aD0iNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo=",
+      "author": "Andy Zhao",
+      "homepage": "https://github.com/Big-Dao/dsh-plugin-wsl-env#readme",
+      "repository": {
+        "url": "https://github.com/Big-Dao/dsh-plugin-wsl-env"
+      },
+      "metadata": {
+        "keywords": [
+          "deepseek-harness",
+          "dsh",
+          "dsh-plugin",
+          "cordis",
+          "wsl",
+          "wsl2",
+          "windows",
+          "linux",
+          "deepseek",
+          "ai-agent",
+          "coding-agent",
+          "bubblewrap"
+        ],
+        "sortKeys": {
+          "npm_weekly_downloads": 1473
+        }
+      },
+      "versions": [
+        {
+          "version": "0.32.1",
+          "publishTimestamp": 1796256381,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        },
+        {
+          "version": "0.32.0",
+          "publishTimestamp": 1796218390,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        },
+        {
+          "version": "0.31.0",
+          "publishTimestamp": 1795952576,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.30.0",
+          "publishTimestamp": 1795887817,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.29.2",
+          "publishTimestamp": 1795710968,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.29.1",
+          "publishTimestamp": 1795569761,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.29.0",
+          "publishTimestamp": 1795413468,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.28.0",
+          "publishTimestamp": 1795282795,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.27.0",
+          "publishTimestamp": 1795101291,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.26.4",
+          "publishTimestamp": 1794935080,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.26.3",
+          "publishTimestamp": 1794924369,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.26.3-rc.0",
+          "publishTimestamp": 1794923799,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.26.2",
+          "publishTimestamp": 1794850346,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.26.1",
+          "publishTimestamp": 1794795512,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.26.0",
+          "publishTimestamp": 1794500919,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.2"
+          }
+        },
+        {
+          "version": "0.25.0",
+          "publishTimestamp": 1794416359,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1"
+          }
+        },
+        {
+          "version": "0.24.0",
+          "publishTimestamp": 1794317069,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1"
+          }
+        },
+        {
+          "version": "0.23.1",
+          "publishTimestamp": 1794291580,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1"
+          }
+        },
+        {
+          "version": "0.23.0",
+          "publishTimestamp": 1794285898,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1"
+          }
+        },
+        {
+          "version": "0.22.0",
+          "publishTimestamp": 1794152252,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1"
+          }
+        },
+        {
+          "version": "0.21.0",
+          "publishTimestamp": 1794072732,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1"
+          }
+        },
+        {
+          "version": "0.19.0",
+          "publishTimestamp": 1793948885,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1"
+          }
+        },
+        {
+          "version": "0.18.0",
+          "publishTimestamp": 1793859620,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1"
+          }
+        },
+        {
+          "version": "0.17.1",
+          "publishTimestamp": 1793541736,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        },
+        {
+          "version": "0.17.0",
+          "publishTimestamp": 1793537725,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        },
+        {
+          "version": "0.16.0",
+          "publishTimestamp": 1793462298,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        },
+        {
+          "version": "0.15.0",
+          "publishTimestamp": 1793116900,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        },
+        {
+          "version": "0.14.0",
+          "publishTimestamp": 1793047981,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        },
+        {
+          "version": "0.13.2",
+          "publishTimestamp": 1793001894,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        },
+        {
+          "version": "0.13.1",
+          "publishTimestamp": 1792412527,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.13.0",
+          "publishTimestamp": 1792395808,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.12.0",
+          "publishTimestamp": 1792376426,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.11.0",
+          "publishTimestamp": 1792338905,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.10.0",
+          "publishTimestamp": 1792335510,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.9.0",
+          "publishTimestamp": 1791280512,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.8.0",
+          "publishTimestamp": 1791220931,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.7.5",
+          "publishTimestamp": 1791175535,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.7.4",
+          "publishTimestamp": 1791173127,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.7.3",
+          "publishTimestamp": 1791158452,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.7.2",
+          "publishTimestamp": 1791154612,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.6.0",
+          "publishTimestamp": 1791083994,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.5.0",
+          "publishTimestamp": 1791045394,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.4.0",
+          "publishTimestamp": 1791028130,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.3.0",
+          "publishTimestamp": 1791016082,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.2.0",
+          "publishTimestamp": 1790985182,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.10",
+          "publishTimestamp": 1790953679,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.9",
+          "publishTimestamp": 1790952434,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.8",
+          "publishTimestamp": 1790951820,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.7",
+          "publishTimestamp": 1790951048,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.6",
+          "publishTimestamp": 1790950551,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.5",
+          "publishTimestamp": 1790949899,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.4",
+          "publishTimestamp": 1790941764,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.3",
+          "publishTimestamp": 1790941076,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.2",
+          "publishTimestamp": 1790939792,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.1",
+          "publishTimestamp": 1790939574,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        },
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1790930298,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.0-rc.2"
+          }
+        }
+      ]
+    }
+  ]
+}

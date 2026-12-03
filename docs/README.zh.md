@@ -35,6 +35,8 @@
 2. Plugins 页：**Add plugin** → `dsh-plugin-wsl-env`，启用。
 3. 重启应用，打开发行版内的文件夹；输入 `/wsl-doctor`（宿主侧执行）得到 `ready`/`blocked` 裁决。
 
+打开实验性 **Custom plugin indexes** bundle 后，同样的安装也能在 **Discover** 标签页完成：把 `https://big-dao.github.io/dsh-plugin-wsl-env/index.json` 添加为索引源即可（见 [market/README.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.zh.md)）。
+
 其余前置（发行版内不需要 Node.js）：
 
 | 前置 | 说明 |

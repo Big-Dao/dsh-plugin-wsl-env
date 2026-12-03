@@ -35,6 +35,8 @@ The desktop app has no `dsh` executable; the plugin installs through the in-app 
 2. Plugins page: **Add plugin** → `dsh-plugin-wsl-env`, enable it.
 3. Restart the app, open a folder inside the distro; type `/wsl-doctor` (host-side) for a `ready`/`blocked` verdict.
 
+With the experimental **Custom plugin indexes** bundle on, the same install is available from the **Discover** tab: add `https://big-dao.github.io/dsh-plugin-wsl-env/index.json` as an index source (see [market/README.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.md)).
+
 Remaining prerequisites (no Node.js needed inside the distro):
 
 | Prerequisite | Notes |

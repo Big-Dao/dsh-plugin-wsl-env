@@ -31,14 +31,16 @@ const HOST_UNC = "C:\\Users\\you\\proj";
 /**
  * A fake `wsl.exe`: the bwrap probe succeeds only once the named marker file
  * exists. The package-family probe is never scripted — a healthy or missing
- * verdict needs no family.
+ * verdict needs no family. The running-distro list always names `ubuntu`:
+ * the load pass probes only a running distro, and these checks exercise its
+ * verdicts, not its running gate (which has its own check below).
  * @param {string} name - the fake's file name under the scratch dir.
  * @param {string} marker - the marker file whose existence means "bwrap works".
  * @returns {Promise<string>} the fake's path.
  */
 const fakeWsl = async (name, marker) => {
   const path = join(dir, name);
-  await writeFile(path, `#!/bin/sh\n[ -f "${marker}" ] && exit 0 || exit 1\n`, { mode: 0o755 });
+  await writeFile(path, `#!/bin/sh\ncase "$*" in *--running*) printf 'ubuntu\\r\\n'; exit 0 ;; esac\n[ -f "${marker}" ] && exit 0 || exit 1\n`, { mode: 0o755 });
   return path;
 };
 
@@ -112,7 +114,7 @@ const wireCtx = (f) => ({
  */
 const scriptedWsl = async (name, word) => {
   const path = join(dir, name);
-  await writeFile(path, `#!/bin/sh\ncase "$*" in\n  *loginctl*) printf '%s' "${word}" ;;\n  *) exit 0 ;;\nesac\n`, { mode: 0o755 });
+  await writeFile(path, `#!/bin/sh\ncase "$*" in\n  *--running*) printf 'ubuntu\\r\\n' ;;\n  *loginctl*) printf '%s' "${word}" ;;\n  *) exit 0 ;;\nesac\n`, { mode: 0o755 });
   return path;
 };
 
@@ -215,6 +217,21 @@ await check("a load pass without WSL degrades to debug", async () => {
   assert.equal(f.debugs.length > 0, true, "it stays observable at debug level");
 });
 
+await check("the load pass leaves a stopped distro to the session-open check", async () => {
+  // The running list answers EMPTY; every other probe would fail. The load
+  // pass must not run them at all — a probe boots the stopped distro.
+  const path = join(dir, "wsl-prestopped.exe");
+  await writeFile(path, "#!/bin/sh\ncase \"$*\" in\n  *--running*) exit 0 ;;\n  *) exit 1 ;;\nesac\n", { mode: 0o755 });
+  const f = fakeCtx();
+  await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath: path, sandbox: true });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.deepEqual(f.warns, [], "a stopped distro is not probed at load");
+  assert.equal(f.debugs.some((line) => /stopped/u.test(line)), true, "the skip is observable at debug level");
+  // The skip's debug line already satisfies fire's settle poll, so name a bound.
+  await f.fire({ agent: { id: "a22", session: { header: { cwd: DISTRO_UNC } } } }, 250);
+  assert.equal(f.warns.length, 1, "the session-open check still covers the distro");
+});
+
 await check("distro: default resolves the load pass's distro through wsl.exe -l -q", async () => {
   const path = join(dir, "wsl-preloaddefault.exe");
   // `-l -q` prints WSL's default distro; every probe (bwrap included) succeeds.
@@ -230,7 +247,8 @@ await check("a load pass and a session opening during it log exactly one line, e
   // A slow probe keeps the load pass in flight while the session fires, so both
   // continuations read the same single-flight verdict.
   const path = join(dir, "wsl-preslow.exe");
-  await writeFile(path, "#!/bin/sh\nsleep 0.6\nexit 1\n", { mode: 0o755 });
+  // The running list answers at once (the load pass's gate); the probes sleep.
+  await writeFile(path, "#!/bin/sh\ncase \"$*\" in *--running*) printf 'ubuntu\\r\\n'; exit 0 ;; esac\nsleep 0.6\nexit 1\n", { mode: 0o755 });
   const f = fakeCtx();
   /** @type {Array<{name: string, order: number, text: () => string}>} */
   const contexts = [];

@@ -210,7 +210,7 @@ takes no configuration.
 | | `wslPath` | `wsl.exe` | Path to `wsl.exe`. |
 | | `sandbox` | `true` | Run the session-start `bwrap` check. |
 | | `sessionSandbox` | `true` | Also check systemd, the user manager, `systemd-run`, and Linger. Set false when the profile does not use a session runtime. |
-| | `startup` | `true` | Also run the same checks once at plugin load — install + restart — against the pinned or WSL-default distro, so the verdict is in the log before any session opens. |
+| | `startup` | `true` | Also run the same checks once at plugin load — install + restart — against the pinned or WSL-default distro, so the verdict is in the log before any session opens. Only a distro WSL reports running is probed: the load pass never boots a stopped distro; the session-open check covers it. |
 | `wsl-shell-env` | `distro` | `''` | Distro used to populate the `DSH_WSL_*` environment facts. |
 | | `portsRefreshMs` | `10000` | Listening-port snapshot interval, in milliseconds; floored at 1000 — smaller values are treated as 1000. |
 | | `wslPath` | `wsl.exe` | The `wsl.exe` this row's probes and port scans run through. Set it to the same transport the `wsl-shell`/`wsl-fs` rows use, so the scans share those rows' resident instead of forking a second one per distro under the stock executable. |
@@ -449,6 +449,9 @@ The `wsl-preflight` row runs these checks when a session opens, and — with
 `startup: true`, the default — once at plugin load against the pinned or
 WSL-default distro, so an install plus restart already carries the verdict in
 the log; a session on that distro then repeats only the runtime-context entry.
+The load pass probes only a distro WSL reports running — a probe boots a
+stopped distro, and application startup must not pay a VM boot for an
+advisory; a stopped distro is covered by the same checks at session open.
 It also checks
 the session-runtime prerequisites when `sessionSandbox: true`. The warning is
 advisory: it does not install packages or change the providers' fail-closed

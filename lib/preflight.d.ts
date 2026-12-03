@@ -13,7 +13,11 @@
  *
  * The same probes also run once at plugin load (`startup`, on by default) so an
  * install-plus-restart already carries the verdict in the log — the pinned or
- * WSL-default distro — before the first session opens. A session on that distro
+ * WSL-default distro — before the first session opens. The load pass only
+ * probes a distro WSL already reports RUNNING: a probe boots a stopped distro,
+ * and application startup must not pay a VM boot for an advisory. A stopped
+ * distro is covered by the session-open check instead, at the moment its
+ * commands would boot it anyway. A session on the load-checked distro
  * repeats only a failing verdict as the runtime-context entry; a ready verdict
  * stays in the log, because "the prerequisite is usable" is not an action the
  * model needs to take. Other distros keep the session-open check unchanged.
@@ -54,9 +58,12 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     /**
      * Whether the same checks also run once at plugin load — install + restart —
      * against the pinned or WSL-default distro, so the verdict is in the log
-     * before any session opens. Sessions on other distros are still checked at
-     * open, and a session announcement for a message the load pass already
-     * logged skips the duplicate log line; a failing verdict still lands as the
+     * before any session opens. Only a distro WSL reports running is probed:
+     * the load pass never boots a stopped distro (the session-open check covers
+     * it). Sessions on other distros are still checked at
+     * open. The first announcement of a verdict logs it — load pass or session,
+     * whichever settles first — and later announcements of the same message
+     * skip the duplicate log line; a failing verdict still lands as each
      * session's runtime-context entry.
      */
     startup: z<boolean, boolean, "defined">;
@@ -81,9 +88,12 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     /**
      * Whether the same checks also run once at plugin load — install + restart —
      * against the pinned or WSL-default distro, so the verdict is in the log
-     * before any session opens. Sessions on other distros are still checked at
-     * open, and a session announcement for a message the load pass already
-     * logged skips the duplicate log line; a failing verdict still lands as the
+     * before any session opens. Only a distro WSL reports running is probed:
+     * the load pass never boots a stopped distro (the session-open check covers
+     * it). Sessions on other distros are still checked at
+     * open. The first announcement of a verdict logs it — load pass or session,
+     * whichever settles first — and later announcements of the same message
+     * skip the duplicate log line; a failing verdict still lands as each
      * session's runtime-context entry.
      */
     startup: z<boolean, boolean, "defined">;

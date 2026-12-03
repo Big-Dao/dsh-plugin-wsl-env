@@ -24,14 +24,16 @@ community index.
 
 ### Added
 
-- **The package can now be listed in a plugin market index.** The index format
-  requires every listed version to declare its DSH compatibility in the
-  manifest (`engines.dsh`), and a version without the declaration is omitted,
-  so the package now declares `engines.dsh: >=0.2.3-alpha.3` — the same floor
-  its peer dependencies already state. It also ships `assets/icon.svg`,
-  declared as `icon`, which an index reads for the Discover card (title and
-  description already come from the plugin's `locale/*.json` `meta` fields in
-  all eight languages).
+- **The package can now be listed in a plugin market index.** The reference
+  generator lists a version's DSH compatibility from the manifest's
+  `engines.dsh`, falling back to the conjunction of its `@deepseek-ai/dsh-*`
+  peer ranges; the package now declares `engines.dsh: >=0.2.3-alpha.3`
+  explicitly — the same floor its peers already state — so the listed range is
+  author-declared rather than synthesized, and market-origin installation,
+  which rechecks the source manifest, finds the declaration on 0.32.1 itself.
+  It also ships `assets/icon.svg`, declared as `icon`, which an index reads
+  for the Discover card (title and description already come from the plugin's
+  `locale/*.json` `meta` fields in all eight languages).
 
 - **A community plugin market index**, published through GitHub Pages.
   `market/plugins.txt` is the source list, `market/index.json` the generated

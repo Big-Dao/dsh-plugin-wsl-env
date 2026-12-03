@@ -134,6 +134,26 @@ await check("a failed probe throws DenyReadsProbeError and is retried", async ()
   assert.equal(calls, 2, "a failure is not cached");
 });
 
+await check("a truncated probe output is refused and retried, never read as a smaller list", async () => {
+  resetDenyReadsCache();
+  let calls = 0;
+  const run = async () => { calls += 1; return calls === 1 ? "d /home/u/.ssh\n" : FACTS; };
+  await assert.rejects(
+    () => resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run }),
+    (error) => error instanceof DenyReadsProbeError,
+  );
+  assert.equal((await resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run })).skipped.length, 3, "the retry reads the complete facts");
+  assert.equal(calls, 2);
+});
+
+await check("output that is not the probe's is refused", async () => {
+  resetDenyReadsCache();
+  await assert.rejects(
+    () => resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run: async () => "some banner from wsl.exe\n" }),
+    (error) => error instanceof DenyReadsProbeError,
+  );
+});
+
 await check("an invalid entry throws DenyReadError naming it, before any probe", async () => {
   resetDenyReadsCache();
   let called = 0;

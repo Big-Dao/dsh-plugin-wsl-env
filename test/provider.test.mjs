@@ -27,6 +27,7 @@ import { Context } from "@deepseek-ai/cordis";
 import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
 import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
 import { WslShellExecutor, WslFileSystem } from "../lib/index.js";
+import { resetDenyReadsCache } from "../lib/deny-reads.js";
 import { resetSocketIsolationCache } from "../lib/socket-isolation.js";
 import { newTally, runCheck, skip, skipNote } from "./skip.mjs";
 import shellEntry, { WslShellExecutor as ShellEntryNamed } from "../lib/shell.js";
@@ -203,10 +204,10 @@ function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, poli
 
 /**
  * An executor whose agent and confinement are fakes at the seam.
- * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", interopVisibility?: "visible" | "masked" | "disabled" }} [options] - the executor switches, distro mode, root grants, socket stance and interop stance.
+ * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled" }} [options] - the executor switches, distro mode, root grants, socket stance, the deny list and the interop stance.
  * @returns {{ executor: WslShellExecutor, agent: ScriptedAgent, agentCalls: AgentFrame[], ctx: Context }} the executor, its scripted frame-runner, every frame it saw, and its context.
  */
-function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, interopVisibility } = {}) {
+function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, denyReads, interopVisibility } = {}) {
   const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, ...(additionalWritableRoots === undefined ? {} : { additionalWritableRoots }) };
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: policy.mode, resolve: () => policy });
@@ -219,6 +220,7 @@ function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO,
     agentBackend: "shell",
     ...(writableRoots === undefined ? {} : { writableRoots }),
     ...(socketIsolation === undefined ? {} : { socketIsolation }),
+    ...(denyReads === undefined ? {} : { denyReads }),
     ...(interopVisibility === undefined ? {} : { interopVisibility }),
   }));
   /** @type {AgentFrame[]} */
@@ -239,15 +241,18 @@ function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO,
    * @typedef {object} ScriptedCore
    * @property {Array<{ mode: string, workspaceRoot: string }>} confineCalls - every policy the fake was handed.
    * @property {Array<string[] | undefined>} writableRootsCalls - the roots each call carried.
-   * @property {(argv: string[], policy: { mode: string, workspaceRoot: string }, options?: { writableRoots?: readonly string[] }) => Promise<{ argv: string[], enforcement: "full", denialSignatures: string[], runnerFailureRules: Array<{ fatalSignatures: string[] }>, windowsDrive: "visible" }>} confine
+   * @property {Array<{ dirs: string[], files: string[] } | undefined>} denyMasksCalls - the masks each call carried.
+   * @property {(argv: string[], policy: { mode: string, workspaceRoot: string }, options?: { writableRoots?: readonly string[], denyMasks?: { dirs: readonly string[], files: readonly string[] } }) => Promise<{ argv: string[], enforcement: "full", denialSignatures: string[], runnerFailureRules: Array<{ fatalSignatures: string[] }>, windowsDrive: "visible" }>} confine
    */
   /** @type {ScriptedCore} */
   const sandboxCore = {
     confineCalls: [],
     writableRootsCalls: [],
+    denyMasksCalls: [],
     async confine(argv, policyObject, options) {
       this.confineCalls.push(policyObject);
       this.writableRootsCalls.push(options?.writableRoots === undefined ? undefined : [...options.writableRoots]);
+      this.denyMasksCalls.push(options?.denyMasks === undefined ? undefined : { dirs: [...options.denyMasks.dirs], files: [...options.denyMasks.files] });
       return {
         argv: ["/usr/bin/bwrap", "--ro-bind / /", "--", ...argv],
         enforcement: "full",
@@ -507,6 +512,77 @@ check("a failed socket probe refuses the command as sandbox-unavailable", async 
     () => executor.socketMasksFor("debian", "workspace-write"),
     (error) => /** @type {{code?: string}} */ (error).code === "SANDBOX_UNAVAILABLE",
   );
+});
+
+check("denyReads resolves masks through the probe and stays off by default", async () => {
+  resetDenyReadsCache();
+  const { executor } = makeExecutor({ denyReads: ["~/.ssh", "~/.git-credentials"] });
+  /** @type {string[][]} */
+  const calls = [];
+  executor.denyReadsProbe = async (argv) => {
+    calls.push(argv);
+    return "d /home/u/.ssh\nf /home/u/.git-credentials\n";
+  };
+  assert.deepEqual(await executor.denyMasksFor(DISTRO, "workspace-write", WORKSPACE), { dirs: ["/home/u/.ssh"], files: ["/home/u/.git-credentials"] });
+  assert.equal(calls.length, 1, "a configured list probes once");
+  assert.deepEqual(await executor.denyMasksFor(DISTRO, "danger-full-access", WORKSPACE), { dirs: [], files: [] });
+  assert.equal(calls.length, 1, "an unconfined command does not probe");
+  const { executor: off } = makeExecutor();
+  let offCalls = 0;
+  off.denyReadsProbe = async () => { offCalls += 1; return ""; };
+  assert.deepEqual(await off.denyMasksFor(DISTRO, "workspace-write", WORKSPACE), { dirs: [], files: [] });
+  assert.equal(offCalls, 0, "the default list never probes");
+});
+
+check("a failed denyReads probe refuses the command as sandbox-unavailable", async () => {
+  resetDenyReadsCache();
+  const { executor } = makeExecutor({ denyReads: ["~/.ssh"], distro: "debian" });
+  executor.denyReadsProbe = async () => {
+    throw new Error("no answer");
+  };
+  await assert.rejects(
+    () => executor.denyMasksFor("debian", "workspace-write", WORKSPACE),
+    (error) => /** @type {{code?: string}} */ (error).code === "SANDBOX_UNAVAILABLE",
+  );
+});
+
+check("a denyReads entry that swallows the workspace or a grant is an invalid root", async () => {
+  resetDenyReadsCache();
+  const { executor } = makeExecutor({ denyReads: ["~"] });
+  executor.denyReadsProbe = async () => "d /home/andy\n";
+  await assert.rejects(
+    () => executor.denyMasksFor(DISTRO, "workspace-write", WORKSPACE),
+    (error) => /** @type {{code?: string}} */ (error).code === "SANDBOX_INVALID_ROOT",
+  );
+  const { executor: granted } = makeExecutor({ denyReads: ["~/.ssh"] });
+  granted.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  await assert.rejects(
+    () => granted.denyMasksFor(DISTRO, "workspace-write", WORKSPACE, ["/home/andy/.ssh/work"]),
+    (error) => /** @type {{code?: string}} */ (error).code === "SANDBOX_INVALID_ROOT",
+  );
+});
+
+check("an invalid denyReads entry fails at construction", () => {
+  assert.throws(() => makeExecutor({ denyReads: ["relative/path"] }), /denyReads: /);
+  assert.throws(() => makeExecutor({ denyReads: ["C:\\Users"] }), /denyReads: /);
+});
+
+check("confined commands carry the row's denyReads masks into the profile", async () => {
+  resetDenyReadsCache();
+  const { executor } = makeExecutor({ denyReads: ["~/.ssh"] });
+  executor.resolvedDistro = DISTRO;
+  executor.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  await executor.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE } }));
+  const masks = /** @type {{ denyMasksCalls: Array<{ dirs: string[], files: string[] } | undefined> }} */ (/** @type {unknown} */ (executor.sandbox)).denyMasksCalls;
+  assert.deepEqual(masks.at(-1), { dirs: ["/home/andy/.ssh"], files: [] });
+  const { executor: off } = makeExecutor();
+  off.resolvedDistro = DISTRO;
+  let probes = 0;
+  off.denyReadsProbe = async () => { probes += 1; return ""; };
+  await off.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE } }));
+  const offMasks = /** @type {{ denyMasksCalls: Array<{ dirs: string[], files: string[] } | undefined> }} */ (/** @type {unknown} */ (off.sandbox)).denyMasksCalls;
+  assert.deepEqual(offMasks.at(-1), { dirs: [], files: [] }, "the default list carries the empty masks");
+  assert.equal(probes, 0);
 });
 
 check("the shell and filesystem runtime profiles honor maskInterop", async () => {

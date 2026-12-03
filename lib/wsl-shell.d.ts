@@ -6,6 +6,7 @@ import { SessionRuntimes } from "./session-runtime.js";
 import type { AgentBackend } from "./native-agent.js";
 import type { SessionRuntimeEntry } from "./session-runtime.js";
 import { type SocketIsolation } from "./socket-isolation.js";
+import { type DenyMasks } from "./deny-reads.js";
 import { ProviderRuntimeBook, SessionEndWatch } from "./provider-common.js";
 import type { Context } from "@deepseek-ai/cordis";
 import type { SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
@@ -42,6 +43,8 @@ interface WslShellExecutorConfig {
     maskWindowsDrive: boolean;
     /** Which socket surfaces confined commands cannot reach. */
     socketIsolation: SocketIsolation;
+    /** Distro paths hidden from confined commands; `~` entries hit the distro home. */
+    denyReads?: string[];
     /** Extra distro directories granted read-write under `workspace-write`. */
     writableRoots: string[];
     /** The interop stance; set at all, it takes precedence over `maskWindowsDrive`. */
@@ -214,6 +217,26 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          */
         socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
         /**
+         * Distro paths hidden from confined commands: each entry is resolved
+         * inside the distro to the physical path a reader actually reaches
+         * (`~` and `~/...` expand against the distro user's home; symlinks
+         * resolve), then shadowed in every confined profile — a directory as an
+         * empty read-only tmpfs, a file behind a `/dev/null` bind — so a confined
+         * command can no longer read `~/.ssh/id_ed25519` or `~/.git-credentials`
+         * and post them out of the sandbox. The probe runs once per distro and
+         * list and is re-run after a short TTL, so an entry that appears later is
+         * hidden too. Fail-closed: a distro that cannot answer the probe refuses
+         * the command as `SANDBOX_UNAVAILABLE` rather than running it un-denied,
+         * and an entry that would hide the workspace or a `writableRoots` grant
+         * is refused as an invalid root. Only confined commands are affected —
+         * `sandbox: false` and `danger-full-access` see everything, and the
+         * boundary stays `enforcement: partial`. The same list belongs on the
+         * `wsl-fs` and `subprocess-wsl` rows so the file and search tools refuse
+         * the same paths; all three rows write the same list. Default empty:
+         * nothing is hidden.
+         */
+        denyReads: z<string[], string[], "defined">;
+        /**
          * Extra directories under `workspace-write`, in distro spelling. The
          * plugin grants them together with the workspace, so toolchain caches
          * (`~/.npm`, pnpm's store, `~/.cargo/registry`) and a linked worktree's
@@ -351,6 +374,26 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          */
         socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
         /**
+         * Distro paths hidden from confined commands: each entry is resolved
+         * inside the distro to the physical path a reader actually reaches
+         * (`~` and `~/...` expand against the distro user's home; symlinks
+         * resolve), then shadowed in every confined profile — a directory as an
+         * empty read-only tmpfs, a file behind a `/dev/null` bind — so a confined
+         * command can no longer read `~/.ssh/id_ed25519` or `~/.git-credentials`
+         * and post them out of the sandbox. The probe runs once per distro and
+         * list and is re-run after a short TTL, so an entry that appears later is
+         * hidden too. Fail-closed: a distro that cannot answer the probe refuses
+         * the command as `SANDBOX_UNAVAILABLE` rather than running it un-denied,
+         * and an entry that would hide the workspace or a `writableRoots` grant
+         * is refused as an invalid root. Only confined commands are affected —
+         * `sandbox: false` and `danger-full-access` see everything, and the
+         * boundary stays `enforcement: partial`. The same list belongs on the
+         * `wsl-fs` and `subprocess-wsl` rows so the file and search tools refuse
+         * the same paths; all three rows write the same list. Default empty:
+         * nothing is hidden.
+         */
+        denyReads: z<string[], string[], "defined">;
+        /**
          * Extra directories under `workspace-write`, in distro spelling. The
          * plugin grants them together with the workspace, so toolchain caches
          * (`~/.npm`, pnpm's store, `~/.cargo/registry`) and a linked worktree's
@@ -426,6 +469,8 @@ export declare class WslShellExecutor extends LocalBashExecutor {
     writableRootsProbe: (argv: string[]) => Promise<string>;
     /** The socket-facts probe's runner; tests substitute it. */
     socketIsolationProbe: (argv: string[]) => Promise<string>;
+    /** The denyReads probe's runner; tests substitute it. */
+    denyReadsProbe: (argv: string[]) => Promise<string>;
     /**
      * Per-process confinement facts retained until settlement. Overlapping calls
      * can carry different policies, so a shared latest-wrap value would classify
@@ -539,13 +584,14 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * @param policy - the resolved file-effect policy, when the executor has one.
      * @param resolved - the resolved spec, for the fallback workspace.
      * @param distro - the resolved distro name.
+     * @param denyMasks - the physical paths the runtime's profile hides.
      * @returns the runtime entry, or undefined when the mode is off.
      */
     sessionRuntimeFor(policy: {
         mode: string;
         workspaceRoot: string;
         sessionId?: string;
-    } | undefined, resolved: WslExecSpec, distro: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean): SessionRuntimeEntry | undefined;
+    } | undefined, resolved: WslExecSpec, distro: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks): SessionRuntimeEntry | undefined;
     /**
      * Run the session runtime's preflight once per executor. A failure is a
      * configuration verdict, not an agent outage: it is raised as an Error with
@@ -746,6 +792,26 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      */
     socketMasksFor(distro: string, mode: SandboxMode | undefined, signal?: AbortSignal): Promise<string[]>;
     /**
+     * The deny masks one confined command's profile binds, resolved from the
+     * row's `denyReads` list. Empty — with no probe and no extra round trip —
+     * when the sandbox is off, the command is unconfined, or the list is empty.
+     * The verdict and its error mapping live in {@link effectiveDenyMasks}, so
+     * the filesystem row resolves the same list the same way.
+     *
+     * @param distro - the distro the command runs in.
+     * @param mode - the per-call file-effect mode.
+     * @param workspaceRoot - the policy workspace, in any coordinate system;
+     *   `undefined` skips the conflict check.
+     * @param writableRoots - the extra roots the profile binds, checked
+     *   against the list as well.
+     * @param signal - optional cancellation for the probe.
+     * @returns the physical paths to hide.
+     * @throws {SandboxInvalidRootError} when an entry is invalid or swallows
+     *   the workspace or a grant.
+     * @throws {SandboxUnavailableError} when the probe cannot answer.
+     */
+    denyMasksFor(distro: string, mode: SandboxMode | undefined, workspaceRoot: string | undefined, writableRoots?: readonly string[], signal?: AbortSignal): Promise<DenyMasks>;
+    /**
      * Execute one resolved spec inside the distro, confined by the per-call policy
      * when there is one.
      *
@@ -795,9 +861,10 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * @param resolved - the resolved spec from {@link WslShellExecutor.execute}.
      * @param distro - the resolved distro name.
      * @param shell - the resolved distro shell.
+     * @param denyMasks - the physical paths the profile hides.
      * @returns the decorated execution result.
      */
-    executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean): Promise<ShellExecution>;
+    executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks): Promise<ShellExecution>;
     /**
      * The pre-agent execution path, verbatim: one `wsl.exe` per command through
      * the inherited `executeArgv` machinery. Kept as the permanent fallback for
@@ -806,9 +873,10 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * @param resolved - the resolved spec.
      * @param distro - the resolved distro name.
      * @param shell - the resolved distro shell.
+     * @param denyMasks - the physical paths the profile hides.
      * @returns the decorated execution result.
      */
-    executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean): Promise<ShellExecution>;
+    executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks): Promise<ShellExecution>;
     /**
      * The confined one-shot's argv prepare: confine the distro argv under the
      * policy, keep the resulting profile for the fact-stamper and the settlement
@@ -820,6 +888,7 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * @param policy - the confined policy (narrowed in by `executeOneShot`).
      * @param slot - the closure the builder assigns the profile into.
      * @param writableRoots - the effective extra roots the profile binds.
+     * @param denyMasks - the physical paths the profile hides.
      * @param signal - the caller's cancellation.
      */
     private prepareConfinedArgv;

@@ -42,7 +42,7 @@ import { randomUUID } from "node:crypto";
 import { WslAgent, pinnedWindowsEnv } from "./agent.js";
 import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
 import { freshNativeVerdict, nativeEntryAllowed, recordStart, type NativeVerdict } from "./native-verdict.js";
-import { bwrapArgvPrefix } from "./bwrap.js";
+import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { toLinuxPath } from "./paths.js";
 import { sessionScopePrefix, sessionScopeProblem, sessionScopeProbeArgv, sessionScopeStopArgv, sessionScopeUnit } from "./session-scope.js";
 
@@ -101,6 +101,14 @@ interface SessionRuntimeRequest {
   socketMasks?: readonly string[];
   /** Shadow `/run/WSL`, the WSL interop transport, inside the runtime. */
   maskInterop?: boolean;
+  /**
+   * Paths the runtime's bwrap profile hides: directories under empty
+   * read-only tmpfses, files under the `/dev/null` bind. The provider
+   * resolved the operator's `denyReads` entries through `lib/deny-reads.js`
+   * into existing physical paths; part of the key because the mount table is
+   * fixed for the runtime's lifetime.
+   */
+  denyMasks?: BwrapDenyMasks;
   /** The agent's client lease; 0 disables. */
   leaseMs?: number;
 }
@@ -305,7 +313,7 @@ export class SessionRuntimes {
    * @param request - the runtime request.
    * @returns the registry key.
    */
-  static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "wslPath">): string {
+  static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "denyMasks" | "wslPath">): string {
     return [
       request.sessionId ?? "",
       request.wslPath ?? "wsl.exe",
@@ -316,6 +324,7 @@ export class SessionRuntimes {
       (request.writableRoots ?? []).join("\u0000"),
       (request.socketMasks ?? []).join("\u0000"),
       request.maskInterop === true ? "interop-masked" : "interop-visible",
+      JSON.stringify([request.denyMasks?.dirs ?? [], request.denyMasks?.files ?? []]),
     ].join("\u0000");
   }
 
@@ -339,7 +348,7 @@ export class SessionRuntimes {
     if (request.mode !== "danger-full-access") {
       prefix.push(...bwrapArgvPrefix(
         { mode: request.mode, workspaceRoot: toLinuxPath(request.workspaceRoot) },
-        { maskWindowsDrive: request.maskWindowsDrive, realTmp: true, pidNamespace: false, writableRoots: request.writableRoots, socketMasks: request.socketMasks, maskInterop: request.maskInterop },
+        { maskWindowsDrive: request.maskWindowsDrive, realTmp: true, pidNamespace: false, writableRoots: request.writableRoots, socketMasks: request.socketMasks, maskInterop: request.maskInterop, denyMasks: request.denyMasks },
       ));
     }
     const agent = this.spawnAgent({

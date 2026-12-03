@@ -1047,6 +1047,20 @@ checkReg("the confined factory keys the interop mask into the resident's identit
   resetConfinedAgents();
 });
 
+checkReg("the confined factory keys the deny masks into the resident's identity", () => {
+  resetConfinedAgents();
+  const policy = { mode: "workspace-write", workspaceRoot: "/home/u/ws" };
+  const masks = { dirs: ["/home/u/.ssh"], files: [] };
+  const plain = confinedAgent({ distro: "ubuntu", policy });
+  const denied = confinedAgent({ distro: "ubuntu", policy, denyMasks: masks });
+  assert.notEqual(plain, denied, "a different deny table is a different resident");
+  assert.equal(confinedAgent({ distro: "ubuntu", policy, denyMasks: masks }), denied, "the same masks reuse the resident");
+  const dir = denied.argvPrefix.indexOf("/home/u/.ssh");
+  assert.ok(dir > 0 && denied.argvPrefix[dir - 1] === "--tmpfs" && denied.argvPrefix[dir + 1] === "--remount-ro", "the resident's profile shadows the denied directory read-only");
+  assert.equal(plain.argvPrefix.includes("/home/u/.ssh"), false, "the plain resident does not");
+  resetConfinedAgents();
+});
+
 checkReg("the transport's Windows env is pinned: no user WSLENV forwarding reaches the distro", () => {
   const pinned = pinnedWindowsEnv({
     SystemRoot: "C:\\WINDOWS",

@@ -24,6 +24,14 @@
  * @module dsh-plugin-wsl-env/bwrap
  */
 
+/**
+ * Paths to hide from the confined process: a directory becomes an empty
+ * read-only tmpfs, a file is shadowed by the `/dev/null` bind. Structurally
+ * the resolver's own `DenyMasks` table (`lib/deny-reads.js`), defined here
+ * because this module imports nothing.
+ */
+export interface BwrapDenyMasks { readonly dirs: readonly string[]; readonly files: readonly string[] }
+
 /** Profile options shared by the two confinement sites. */
 interface BwrapProfileOptions {
   /** Shadow `/mnt` with an empty tmpfs. */
@@ -72,6 +80,16 @@ interface BwrapProfileOptions {
    * enabled=false`; this is the command-profile narrowing.
    */
   maskInterop?: boolean;
+  /**
+   * Paths to hide from the confined process: each directory under an empty
+   * read-only tmpfs, each file shadowed by the `/dev/null` bind. The
+   * operator's `denyReads` entries, resolved by `lib/deny-reads.js` into
+   * physical paths that exist; the resolver also drops nested entries, since
+   * bwrap refuses a mount over another of its own mounts. This module does
+   * neither the deduping nor the filtering — it only turns the table into
+   * mounts, and an empty table adds no arguments.
+   */
+  denyMasks?: BwrapDenyMasks;
 }
 
 /**
@@ -157,6 +175,15 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
   if (options.maskWindowsDrive) {
     args.push("--tmpfs", "/mnt");
   }
+  // The deny masks come after every writable bind, like the socket masks: a
+  // grant that is an ancestor of a denied path must not re-expose it. A
+  // directory takes an empty tmpfs remounted read-only (bwrap has no
+  // `--ro-tmpfs`); a file takes the `/dev/null` bind. The paths are existing
+  // physical paths, de-nested by the resolver (`lib/deny-reads.js`) — bwrap
+  // fails a missing target and a mount over its own mount — so this module
+  // invents and filters nothing, and an empty table appends nothing.
+  for (const dir of options.denyMasks?.dirs ?? []) args.push("--tmpfs", dir, "--remount-ro", dir);
+  for (const file of options.denyMasks?.files ?? []) args.push("--ro-bind", "/dev/null", file);
   return args;
 }
 

@@ -66,6 +66,8 @@ case "\$1" in
     # sleep by absolute path: the resident is spawned with a pinned PATH
     # that holds nothing but this directory.
     case "\$*" in *"/wsl-agent.sh") [ -z "\$DSH_FAKE_SLOW" ] || /bin/sleep 3 ;; esac
+    # A hanging fact probe (DSH_FAKE_HANG_FACTS): activation must not wait for it.
+    case "\$*" in *getent*|*HOME*) [ -z "\$DSH_FAKE_HANG_FACTS" ] || /bin/sleep 2 ;; esac
     for arg in "\$@"; do
       case "\$arg" in *getent*) echo /bin/zsh; exit 0 ;; esac
       case "\$arg" in *HOME*) echo /home/ze-user; exit 0 ;; esac
@@ -85,7 +87,7 @@ chmodSync(join(fakeBin, "wsl.exe"), 0o755);
 const POSIX = process.platform !== "win32";
 if (!POSIX) console.log("SKIP  the fact-probe checks: the staged wsl.exe is a POSIX script");
 
-/** The one probe the row makes before it registers: facts for the pinned distro. */
+/** The pinned distro the mount-time warm targets — off the activation path. */
 const CONFIG = { distro: "ubuntu", portsRefreshMs: 60_000 };
 
 /**
@@ -145,6 +147,24 @@ async function mount({ withAgents = false, fakeWsl = false, config = CONFIG, liv
   return { ctx, registered, swept, restorePath: () => { process.env.PATH = savedPath; }, fiber };
 }
 
+/**
+ * Wait for the mount-time warm to land: facts are warmed off the activation
+ * path now, so a check that reads them polls instead of assuming the mount
+ * finished them.
+ * @param {(execution: { agent?: { session?: { header?: { cwd?: string | undefined } | undefined } | undefined } }) => Record<string, string>} resolve - the row's resolver.
+ * @param {string} cwd - the session cwd whose shell fact must appear.
+ * @returns {Promise<Record<string, string>>} the resolved variables once the shell fact is present.
+ */
+async function settledFacts(resolve, cwd) {
+  const execution = { agent: { session: { header: { cwd } } } };
+  for (let waited = 0; waited < 4000; waited += 25) {
+    const resolved = resolve(execution);
+    if (resolved.DSH_WSL_SHELL !== undefined) return resolved;
+    await new Promise((settle) => setTimeout(settle, 25));
+  }
+  throw new Error("the mount-time warm did not land within 4 s");
+}
+
 const withAgents = await mount({ withAgents: true });
 withAgents.restorePath();
 assert.equal(withAgents.registered.length, 1, "the row registers its contributor exactly once");
@@ -179,14 +199,15 @@ console.log("PASS  a composition without agents still activates");
   console.log("PASS  resolve refuses sessions outside the pinned distro's world");
 }
 
-// With the fact probes answered, auto mode lists the distros, warms the
-// default one's facts at mount, and resolve() publishes all five keys — the
-// accept path the earlier checks deliberately avoided (it spawns the shared
-// resident, which here fails closed against the fake's `*) exit 1` arm).
+// With the fact probes answered, auto mode lists the distros and warms the
+// default one's facts off the activation path (settledFacts waits for the
+// warm); resolve() then publishes all five keys — the accept path the earlier
+// checks deliberately avoided (it spawns the shared resident, which here
+// fails closed against the fake's `*) exit 1` arm).
 if (POSIX) {
   const mounted = await mount({ withAgents: true, fakeWsl: true, config: { distro: "", portsRefreshMs: 3_600_000 } });
   const resolve = /** @type {NonNullable<Contributor["resolve"]>} */ (mounted.registered[0]?.resolve);
-  const accepted = resolve({ agent: { session: { header: { cwd: "\\\\wsl.localhost\\ze-ubuntu\\home\\u" } } } });
+  const accepted = await settledFacts(resolve, "\\\\wsl.localhost\\ze-ubuntu\\home\\u");
   assert.equal(accepted.DSH_WSL_DISTRO, "ze-ubuntu", "the session's distro is named");
   assert.equal(accepted.DSH_WSL_SHELL, "/bin/zsh", "the warmed shell fact is published");
   assert.equal(accepted.DSH_WSL_HOME, "/home/ze-user", "the warmed home fact is published");
@@ -202,8 +223,60 @@ if (POSIX) {
   // refresher arms once per distro, not once per resolve.
   const again = resolve({ agent: { session: { header: { cwd: "\\\\wsl.localhost\\ze-ubuntu\\home\\u" } } } });
   assert.equal(again.DSH_WSL_SHELL, "/bin/zsh", "the warmed facts are stable across resolves");
+  const warmFiber = /** @type {{ dispose?: () => Promise<void> } | undefined} */ (mounted.fiber);
+  if (warmFiber !== undefined && typeof warmFiber.dispose === "function") await warmFiber.dispose();
   mounted.restorePath();
+  resetSharedAgents();
   console.log("PASS  auto mode warms the default distro and resolve publishes the facts");
+}
+
+// The mount-time warm is running-gated: a default distro WSL reports stopped
+// gets no fact probe at mount — a probe is `wsl.exe -d`, which boots it.
+if (POSIX) {
+  const log = join(fakeBin, "warm-calls.log");
+  try {
+    process.env.DSH_FAKE_LOG = log;
+    process.env.DSH_FAKE_RUNNING = "\\r\\n";
+    rmSync(log, { force: true });
+    const mounted = await mount({ fakeWsl: true, config: { distro: "", portsRefreshMs: 3_600_000 } });
+    await new Promise((settle) => setTimeout(settle, 300));
+    const entries = readFileSync(log, "utf8").split("\n").filter((line) => line.length > 0);
+    // Fact probes are the warm's own `-d … getent/HOME` calls; resident spawns
+    // belong to the port poller (running-gated separately) and an orphaned
+    // earlier agent's retry may still land in this window.
+    const factProbes = entries.filter((line) => line.startsWith("-d ") && (line.includes("getent") || line.includes("HOME")));
+    assert.equal(factProbes.length, 0, `a stopped default distro gets no fact probe at mount; log:\n${entries.join("\n")}`);
+    const resolve = /** @type {NonNullable<Contributor["resolve"]>} */ (mounted.registered[0]?.resolve);
+    const resolved = resolve({ agent: { session: { header: { cwd: "\\\\wsl.localhost\\ze-ubuntu\\home\\u" } } } });
+    assert.equal(resolved.DSH_WSL_DISTRO, "ze-ubuntu", "the row still names the session's distro");
+    assert.equal(resolved.DSH_WSL_SHELL, undefined, "no facts were warmed for a stopped distro");
+    const fiber = /** @type {{ dispose?: () => Promise<void> } | undefined} */ (mounted.fiber);
+    if (fiber !== undefined && typeof fiber.dispose === "function") await fiber.dispose();
+    mounted.restorePath();
+    console.log("PASS  a stopped default distro is not probed at mount");
+  } finally {
+    for (const name of ["DSH_FAKE_LOG", "DSH_FAKE_RUNNING"]) delete process.env[name];
+    resetSharedAgents();
+  }
+}
+
+// Activation does not await the fact warm: a hanging probe holds the facts,
+// not the row's mount (the loader waits for every async apply before the app
+// reports ready — a booting distro here was startup time).
+if (POSIX) {
+  try {
+    process.env.DSH_FAKE_HANG_FACTS = "1";
+    const started = Date.now();
+    const mounted = await mount({ fakeWsl: true, config: { distro: "", portsRefreshMs: 3_600_000 } });
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 1500, `activation does not await the fact probes (${elapsed} ms; the fake holds them 2 s)`);
+    const fiber = /** @type {{ dispose?: () => Promise<void> } | undefined} */ (mounted.fiber);
+    if (fiber !== undefined && typeof fiber.dispose === "function") await fiber.dispose();
+    mounted.restorePath();
+    console.log("PASS  activation does not wait for the mount-time fact warm");
+  } finally {
+    delete process.env.DSH_FAKE_HANG_FACTS;
+  }
 }
 
 // An empty distro list falls back to `defaultDistro`, which reads the same
@@ -291,7 +364,7 @@ if (POSIX) {
   bus.emit("agent/created", undefined);
   bus.emit("agent/created", { agent: { session: { header: { cwd: "C:\\proj" } } } });
   bus.emit("agent/created", { agent: { session: { header: { cwd: "\\\\wsl.localhost\\ze-debian\\home" } } } });
-  const warmed = resolve({ agent: { session: { header: { cwd: "\\\\wsl.localhost\\ze-ubuntu\\home\\u" } } } });
+  const warmed = await settledFacts(resolve, "\\\\wsl.localhost\\ze-ubuntu\\home\\u");
   assert.equal(warmed.DSH_WSL_SHELL, "/bin/zsh", "the in-scope event warmed the facts");
   mounted.restorePath();
   console.log("PASS  agent/created events outside the pin are dropped, inside it warm facts");

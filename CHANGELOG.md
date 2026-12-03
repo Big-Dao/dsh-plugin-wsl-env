@@ -16,6 +16,23 @@ were part of the record.
 
 ## [Unreleased]
 
+### Changed
+
+- **Application startup no longer waits for — or triggers — a distro boot.**
+  The `wsl-shell-env` row warmed the default/pinned distro's environment facts
+  with an awaited `wsl.exe -d <distro>` probe inside its async `apply`; the
+  loader waits for every row before the app reports ready, so a stopped
+  default distro put a WSL VM boot (tens of seconds) on the startup critical
+  path. The warm is now fire-and-forget and running-gated: it probes only a
+  distro WSL already reports running, and a stopped one keeps its facts absent
+  until a session created in it warms them (`resolve` serves facts
+  synchronously from the cache and tolerates their absence). The
+  `wsl-preflight` load pass (`startup: true`) likewise probes only a running
+  distro — a stopped one is left to the session-open check, which runs at the
+  moment its commands would boot it anyway. Warm behaviour is unchanged: a
+  running distro's facts and load-pass verdict still land at mount, now off
+  the activation path.
+
 ## [0.32.1] - 2026-12-03
 
 A metadata-only patch: everything the plugin market index format needs to

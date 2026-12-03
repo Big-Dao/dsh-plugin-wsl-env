@@ -5,7 +5,7 @@
  *   node test/paths.test.mjs
  */
 import assert from "node:assert/strict";
-import { isAnotherDistrosUnc, isRelativeWorldPath, isUnderDistro, isWorldPathUnder, isWslUnc, toDisplayPath, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "../lib/paths.js";
+import { isAnotherDistrosUnc, isRelativeWorldPath, isUnderDistro, isWorldPathUnder, isWslUnc, linuxPathContains, normalizeLinuxPath, toDisplayPath, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "../lib/paths.js";
 
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
 let passed = 0;
@@ -203,6 +203,19 @@ check("isWorldPathUnder compares drive roots with their separator", () => {
   assert.equal(isWorldPathUnder("C:\\a\\b.ts", "C:\\a"), true);
   assert.equal(isWorldPathUnder("C:\\ab\\c.ts", "C:\\a"), false, "a prefix must end at a separator");
   assert.equal(isWorldPathUnder("C:\\a\\b.ts", "C:\\"), true, "a drive root keeps its separator in the key");
+});
+
+check("normalizeLinuxPath folds separators, dot and dot-dot", () => {
+  assert.equal(normalizeLinuxPath("/a//b/./c/../d"), "/a/b/d");
+  assert.equal(normalizeLinuxPath("/"), "/");
+  assert.equal(normalizeLinuxPath("/a/../../x"), "/x");
+});
+
+check("linuxPathContains treats the root as containing everything", () => {
+  assert.equal(linuxPathContains("/a/b", "/a"), true);
+  assert.equal(linuxPathContains("/a/b", "/a/b"), true);
+  assert.equal(linuxPathContains("/ab", "/a"), false);
+  assert.equal(linuxPathContains("/x", "/"), true);
 });
 
 console.log(`\n${passed} checks passed`);

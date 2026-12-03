@@ -130,6 +130,22 @@ check("maskInterop is part of the key and shadows /run/WSL", async () => {
   assert.equal(registry.acquire({ ...request, maskInterop: true }), masked, "the same mask reuses the runtime");
 });
 
+check("deny masks are part of the key and land inside the scope", async () => {
+  const { registry, spawns } = harness();
+  const masks = { dirs: ["/home/andy/.ssh"], files: ["/home/andy/.git-credentials"] };
+  const plain = registry.acquire(request);
+  const denied = registry.acquire({ ...request, denyMasks: masks });
+  assert.notEqual(plain, denied, "a different deny table is a different runtime");
+  const prefix = spawns[1]?.argvPrefix ?? [];
+  const dir = prefix.indexOf("/home/andy/.ssh");
+  assert.ok(dir > 0, "the denied directory is in the profile");
+  assert.deepEqual(prefix.slice(dir - 1, dir + 2), ["--tmpfs", "/home/andy/.ssh", "--remount-ro"]);
+  const file = prefix.indexOf("/home/andy/.git-credentials");
+  assert.deepEqual(prefix.slice(file - 2, file + 1), ["--ro-bind", "/dev/null", "/home/andy/.git-credentials"]);
+  assert.equal(prefix[prefix.length - 1], "--", "the command separator is last");
+  assert.equal(registry.acquire({ ...request, denyMasks: masks }), denied, "the same masks reuse the runtime");
+});
+
 check("the same key is one runtime, refcounted, with the scope + mount prefix", async () => {
   const { registry, spawns, stops, events } = harness();
   const first = registry.acquire(request);

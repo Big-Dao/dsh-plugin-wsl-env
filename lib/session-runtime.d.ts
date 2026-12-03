@@ -37,6 +37,7 @@
  * @module dsh-plugin-wsl-env/session-runtime
  */
 import { WslAgent } from "./agent.js";
+import { type BwrapDenyMasks } from "./bwrap.js";
 /**
  * Run the session runtime's preflight through an injected host runner and map
  * the answer to a refusal. Shared by the shell executor and the filesystem
@@ -82,6 +83,14 @@ interface SessionRuntimeRequest {
     socketMasks?: readonly string[];
     /** Shadow `/run/WSL`, the WSL interop transport, inside the runtime. */
     maskInterop?: boolean;
+    /**
+     * Paths the runtime's bwrap profile hides: directories under empty
+     * read-only tmpfses, files under the `/dev/null` bind. The provider
+     * resolved the operator's `denyReads` entries through `lib/deny-reads.js`
+     * into existing physical paths; part of the key because the mount table is
+     * fixed for the runtime's lifetime.
+     */
+    denyMasks?: BwrapDenyMasks;
     /** The agent's client lease; 0 disables. */
     leaseMs?: number;
 }
@@ -181,7 +190,7 @@ export declare class SessionRuntimes {
      * @param request - the runtime request.
      * @returns the registry key.
      */
-    static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "wslPath">): string;
+    static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "denyMasks" | "wslPath">): string;
     /**
      * Acquire the runtime for one key, creating it on first use.
      *

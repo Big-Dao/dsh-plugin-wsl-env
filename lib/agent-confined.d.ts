@@ -1,3 +1,37 @@
+/**
+ * Confined residents: one long-lived agent per (distro, policy) pair, running
+ * its WHOLE lifetime inside the bwrap profile that policy asks for — so every
+ * filesystem op it performs is enforced by the kernel's mount table, not just
+ * by the host-side check that chose it.
+ *
+ * This is stage two of the substrate's enforcement story. Stage one routed
+ * every op through the plain agent with the policy check deciding what may
+ * pass; stage two routes *mutations* to a confined resident whose view of the
+ * filesystem already matches the granted rights, so a bug in the check cannot
+ * become a write outside the workspace — the kernel refuses it.
+ *
+ * Keying is the whole design: the profile is fixed for an agent's lifetime,
+ * so a change in the policy (the Permissions selector, a session move) simply
+ * addresses a different key, and the previous resident retires through its own
+ * idle timer. Escalated writes (`danger-full-access`) keep addressing the
+ * plain agent, which is what an approved escalation means.
+ *
+ * The argv it hands the transport is a whole command — program, profile, `--` —
+ * assembled by the peer-free `lib/bwrap.js`, which both confinement sites share.
+ * That import is why this module needs no DSH peer either: a bare checkout can
+ * construct the factory and assert the command it produces, which is what
+ * `test/agent.test.mjs` does. It used to import the sandbox's own profile
+ * builder and assemble the prefix itself, missing the program; the probe inlined
+ * a third copy, so nothing compared production's command with a working one and
+ * every confined mutation failed the resident's handshake.
+ *
+ * This is a TypeScript source built to `lib/agent-confined.js`; edit THIS file
+ * and run `pnpm run build` — the artifact under `lib/` is generated, and
+ * `pnpm test` fails when it drifts.
+ *
+ * @module dsh-plugin-wsl-env/agent-confined
+ */
+import { type BwrapDenyMasks } from "./bwrap.js";
 import { WslAgent } from "./agent.js";
 /**
  * The resident's spawn checklist, as one `sh -c` body run in the distro.
@@ -87,6 +121,14 @@ interface ConfinedAgentRequest {
     socketMasks?: readonly string[];
     /** Shadow `/run/WSL`, the WSL interop transport, in the resident's profile. */
     maskInterop?: boolean;
+    /**
+     * Paths the resident's profile hides: directories under empty read-only
+     * tmpfses, files under the `/dev/null` bind. The provider resolved the
+     * operator's `denyReads` entries through `lib/deny-reads.js` into existing
+     * physical paths; part of the key because the mount table is fixed for the
+     * resident's lifetime.
+     */
+    denyMasks?: BwrapDenyMasks;
 }
 /**
  * The confined agent for one distro and one resolved policy, created on first
@@ -96,7 +138,7 @@ interface ConfinedAgentRequest {
  * @param request - the confinement request.
  * @returns the confined resident for this key.
  */
-export declare function confinedAgent({ distro, wslPath, policy, maskWindowsDrive, realTmp, realShm, writableRoots, socketMasks, maskInterop }: ConfinedAgentRequest): WslAgent;
+export declare function confinedAgent({ distro, wslPath, policy, maskWindowsDrive, realTmp, realShm, writableRoots, socketMasks, maskInterop, denyMasks }: ConfinedAgentRequest): WslAgent;
 /** Test hook: forget every confined resident (the plain agent has no factory state). */
 export declare function resetConfinedAgents(): void;
 export {};

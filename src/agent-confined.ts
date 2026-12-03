@@ -31,7 +31,7 @@
  *
  * @module dsh-plugin-wsl-env/agent-confined
  */
-import { bwrapArgvPrefix } from "./bwrap.js";
+import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { toLinuxPath } from "./paths.js";
 import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
 import { WslAgent } from "./agent.js";
@@ -156,6 +156,14 @@ interface ConfinedAgentRequest {
   socketMasks?: readonly string[];
   /** Shadow `/run/WSL`, the WSL interop transport, in the resident's profile. */
   maskInterop?: boolean;
+  /**
+   * Paths the resident's profile hides: directories under empty read-only
+   * tmpfses, files under the `/dev/null` bind. The provider resolved the
+   * operator's `denyReads` entries through `lib/deny-reads.js` into existing
+   * physical paths; part of the key because the mount table is fixed for the
+   * resident's lifetime.
+   */
+  denyMasks?: BwrapDenyMasks;
 }
 
 /**
@@ -166,7 +174,7 @@ interface ConfinedAgentRequest {
  * @param request - the confinement request.
  * @returns the confined resident for this key.
  */
-export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindowsDrive = false, realTmp = true, realShm, writableRoots = [], socketMasks = [], maskInterop = false }: ConfinedAgentRequest): WslAgent {
+export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindowsDrive = false, realTmp = true, realShm, writableRoots = [], socketMasks = [], maskInterop = false, denyMasks = { dirs: [], files: [] } }: ConfinedAgentRequest): WslAgent {
   // One coerced profile decides the cache key and the mount table alike: a
   // JS caller handing down a non-boolean (a `.mjs` probe passing null or 1)
   // used to split the two — the key read `realShm` by truthiness while the
@@ -178,7 +186,7 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
   // else is its own truth.
   const realTmpProfile = Boolean(realTmp);
   const realShmProfile = Boolean(realShm ?? realTmpProfile);
-  const key = `${wslPath}\0${distro}\0${policy.mode}\0${policy.workspaceRoot}\0${maskWindowsDrive ? "masked" : "visible"}\0${realTmpProfile ? "real" : "ephemeral"}\0${realShmProfile ? "real" : "ephemeral"}\0${writableRoots.join("\0")}\0${socketMasks.join("\0")}\0${maskInterop ? "interop-masked" : "interop-visible"}`;
+  const key = `${wslPath}\0${distro}\0${policy.mode}\0${policy.workspaceRoot}\0${maskWindowsDrive ? "masked" : "visible"}\0${realTmpProfile ? "real" : "ephemeral"}\0${realShmProfile ? "real" : "ephemeral"}\0${writableRoots.join("\0")}\0${socketMasks.join("\0")}\0${maskInterop ? "interop-masked" : "interop-visible"}\0${JSON.stringify([denyMasks.dirs ?? [], denyMasks.files ?? []])}`;
   let agent = confinedAgents.get(key);
   if (agent === undefined) {
     const linuxRoot = toLinuxPath(policy.workspaceRoot);
@@ -202,7 +210,7 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
       // `wsl.exe --exec` and the `sh <script>` pair (`lib/agent.js`'s
       // `spawnDefault`). Both confinement sites share that assembly in
       // `lib/bwrap.js`, whose module doc records what happened when they did not.
-      argvPrefix: bwrapArgvPrefix({ mode: policy.mode, workspaceRoot: linuxRoot }, { maskWindowsDrive, realTmp: realTmpProfile, realShm: realShmProfile, writableRoots, socketMasks, maskInterop }),
+      argvPrefix: bwrapArgvPrefix({ mode: policy.mode, workspaceRoot: linuxRoot }, { maskWindowsDrive, realTmp: realTmpProfile, realShm: realShmProfile, writableRoots, socketMasks, maskInterop, denyMasks }),
       // workspace-write is the only mode that binds the workspace root, and
       // bwrap refuses a missing bind source (WSL-305): on a freshly imported
       // distro the first write's workspace may not exist yet, and the resident

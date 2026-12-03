@@ -122,6 +122,35 @@ await check("maskInterop shadows the WSL interop transport", async () => {
   assert.deepEqual(confined.argv.slice(index - 1, index + 1), ["--tmpfs", "/run/WSL"]);
 });
 
+await check("deny masks shadow directories read-only and files with /dev/null", async () => {
+  const confined = await flipping.confine(["sh", "-c", "true"], policy, {
+    distro: "ubuntu",
+    denyMasks: { dirs: ["/home/u/.ssh"], files: ["/home/u/.git-credentials"] },
+  });
+  const dir = confined.argv.indexOf("/home/u/.ssh");
+  assert.ok(dir > 0, "the denied directory is in the profile");
+  assert.deepEqual(confined.argv.slice(dir - 1, dir + 2), ["--tmpfs", "/home/u/.ssh", "--remount-ro"]);
+  const file = confined.argv.indexOf("/home/u/.git-credentials");
+  assert.deepEqual(confined.argv.slice(file - 2, file + 1), ["--ro-bind", "/dev/null", "/home/u/.git-credentials"]);
+});
+
+await check("deny masks land after the writable binds they must survive", async () => {
+  const confined = await flipping.confine(["sh", "-c", "true"], policy, {
+    distro: "ubuntu",
+    writableRoots: ["/home/u"],
+    denyMasks: { dirs: ["/home/u/.ssh"], files: [] },
+  });
+  const grant = confined.argv.indexOf("/home/u");
+  assert.ok(grant > 0, "the ancestor grant is bound");
+  assert.ok(confined.argv.indexOf("/home/u/.ssh") > grant, "a grant covering the denied path must not re-expose it");
+});
+
+await check("empty deny masks add no arguments", async () => {
+  const plain = await flipping.confine(["sh", "-c", "true"], policy, { distro: "ubuntu" });
+  const empty = await flipping.confine(["sh", "-c", "true"], policy, { distro: "ubuntu", denyMasks: { dirs: [], files: [] } });
+  assert.deepEqual(empty.argv, plain.argv);
+});
+
 await check("socket masks land after the writable binds they must survive", async () => {
   const confined = await flipping.confine(["sh", "-c", "true"], policy, {
     distro: "ubuntu",

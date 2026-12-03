@@ -266,6 +266,7 @@ Expected: FAIL，报 `Cannot find module '.../lib/deny-reads.js'`
 ```sh
 i=0
 for p in "$@"; do
+  case "$p" in "~"|"~/"*) [ -n "${HOME:-}" ] || p="" ;; esac
   case "$p" in "~") p="${HOME:-}";; "~/"*) p="${HOME:-}/${p#\~/}";; esac
   if [ -z "$p" ]; then printf 'h %s\n' "$i"
   else
@@ -293,6 +294,10 @@ done
   `socketMasksFor`：成功缓存、失败不缓存、并发共享同一个 promise。探测抛错时包成
   `DenyReadsProbeError`，消息
   `denyReads: could not read the distro's path facts (<原因>); fix the distro access or clear denyReads to accept the partial boundary`。
+  解析后核对事实行数：识别出的 `d`/`f`/`m`/`o`/`h` 行数必须等于条目数。不等说明输出残缺或
+  不是脚本的输出，同样包成 `DenyReadsProbeError`，不缓存（见文末「执行中的修正」R5）。
+- 脚本在 `$HOME` 为空时对**每一个** `~` 或 `~/…` 条目输出 `h`，不展开、不探测（见文末
+  「执行中的修正」R6）。
 
 - [ ] **Step 5: 构建，跑测试，确认通过**
 
@@ -1134,9 +1139,9 @@ expect_status "a denied path stays hidden under a writable grant that contains i
 #     missing entry come back as d / f / skipped through the real readlink.
 RESOLVED="$(DSH_WSL_ENV_BWRAP_REPO="$REPO" DENY_DIR="$DENY_DIR" DENY_FILE="$DENY_FILE" node --input-type=module -e '
 import { pathToFileURL } from "node:url";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-const { resolveDenyMasks } = await import(pathToFileURL(`${process.env.DSH_WSL_ENV_BWRAP_REPO}/lib/deny-reads.js`).href);
+const { denyReadsProbeScript, resolveDenyMasks } = await import(pathToFileURL(`${process.env.DSH_WSL_ENV_BWRAP_REPO}/lib/deny-reads.js`).href);
 const run = promisify(execFile);
 // No wsl.exe on this path: the probe runs the same `sh -c` body locally.
 const resolved = await resolveDenyMasks({
@@ -1144,9 +1149,11 @@ const resolved = await resolveDenyMasks({
   wslPath: "wsl.exe", distro: "",
   run: async (argv) => (await run("sh", ["-c", argv[4], argv[5], ...argv.slice(6)])).stdout,
 });
-console.log(`${resolved.masks.dirs.length} ${resolved.masks.files.length} ${resolved.skipped.length}`);
+// An empty HOME sends every `~` entry to `h`, the skipped-with-no-home verdict.
+const noHome = execFileSync("sh", ["-c", denyReadsProbeScript(), "wsl-deny-reads", "~", "~/x"], { encoding: "utf8", env: { ...process.env, HOME: "" } });
+console.log(`${resolved.masks.dirs.length} ${resolved.masks.files.length} ${resolved.skipped.length} ${noHome.trim().split("\n").join(",")}`);
 ' 2>/dev/null)"
-[ "$RESOLVED" = "1 1 1" ] && report PASS "the shipped resolver reports a directory, a file and a missing entry" || report FAIL "the shipped resolver reports a directory, a file and a missing entry" "got '$RESOLVED'"
+[ "$RESOLVED" = "1 1 1 h 0,h 1" ] && report PASS "the shipped resolver reports a directory, a file and a missing entry" || report FAIL "the shipped resolver reports a directory, a file and a missing entry" "got '$RESOLVED'"
 rm -rf "$DENY_DIR" "$DENY_FILE" "$HOME/.dsh-sandbox-probe-grant.txt"
 ```
 
@@ -1348,6 +1355,45 @@ N、覆盖率数字），随最后一个提交一起入库。闭合探针套件�
 运行 `test/probe/run-all-when-closed.sh --include-fs`；跑完之前不得把套件写成已通过。
 
 ---
+
+## 执行中的修正（2026-12-03）
+
+执行期间由控制者裁定、已就地改进上文的三处。设计文档仍是权威；这里只记录计划与实际做法的差别。
+
+- **R1（Task 3、Task 4）**：名单解析与错误映射放进 `src/provider-common.ts` 的
+  `effectiveDenyMasks`，两个提供者的 `denyMasksFor` 只做委托。原因：评审规则把逐字重复的
+  逻辑块列为 Important，而仓库现有的 `effectiveWritableRoots` 正是这个形状。
+- **R5（Task 1）**：探测输出残缺或不是脚本的输出时，解析器必须失败，不能把少报的结果当成功
+  缓存。`resolveDenyMasks` 在解析后核对事实行数等于条目数，不等就包成 `DenyReadsProbeError`，
+  不缓存。原因：Task 1 的审查发现 2 个条目只回 1 行时，第 2 个条目既不进遮蔽也不进
+  `skipped`，60 秒内共用该键的会话都在无遮蔽下运行，与模块自己声明的“探测失败即抛错”矛盾。
+  追加两条测试：
+
+```js
+await check("a truncated probe output is refused and retried, never read as a smaller list", async () => {
+  resetDenyReadsCache();
+  let calls = 0;
+  const run = async () => { calls += 1; return calls === 1 ? "d /home/u/.ssh\n" : FACTS; };
+  await assert.rejects(
+    () => resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run }),
+    (error) => error instanceof DenyReadsProbeError,
+  );
+  assert.equal((await resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run })).skipped.length, 3, "the retry reads the complete facts");
+  assert.equal(calls, 2);
+});
+
+await check("output that is not the probe's is refused", async () => {
+  resetDenyReadsCache();
+  await assert.rejects(
+    () => resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run: async () => "some banner from wsl.exe\n" }),
+    (error) => error instanceof DenyReadsProbeError,
+  );
+});
+```
+
+- **R6（Task 1 的探测脚本、Task 6 的 6c 段）**：`$HOME` 为空时，脚本对每一个 `~` 或 `~/…`
+  条目输出 `h`。原因：设计写明“`$HOME` 为空时该条目进 `skipped`”，而原脚本只对裸 `~` 这样
+  做，`~/x` 会被展开成 `/x` 去探测并报成 `missing`。Task 6 的 6c 段随之多断言这一行为。
 
 ## 自查记录
 

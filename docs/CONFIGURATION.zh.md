@@ -258,10 +258,11 @@ unset _fnm_env
 以及托管的 `DSH_*` 名字。`forwardEnv` 向该列表追加名字；
 `PATH` 永远不会被转发。
 
-对 `wsl-shell` 而言，`forwardEnv` 只作用于一次性 `wsl.exe` 路径。
-常驻 agent 只接收托管的 `DSH_*` 环境，因此 `forwardEnv` 里的自定义名字
-不会到达经由该 agent 运行的命令。`subprocess-wsl` 的设置
-作用于它的 WSL 启动。
+对 `wsl-shell` 而言，`forwardEnv` 在两条路径上都生效。一次性 `wsl.exe` 路径把这些名字列进
+`WSLENV`，由 WSL 从 `wsl.exe` 进程的环境导入。常驻路径由执行器从宿主进程环境里取出同名的值，随每一条
+命令交给常驻 agent；这次调用的 `env` 叠在这些值之上，托管的 `DSH_*` 事实最后叠加，两条路径的优先级
+相同。常驻 agent 进程自身的环境不带这些名字——它只带托管的 `DSH_*`（`lib/agent.js` 的
+`pinnedWindowsEnv`），转发值是逐条命令传的。`subprocess-wsl` 的设置作用于它的 WSL 启动。
 
 ## 发行版选择
 

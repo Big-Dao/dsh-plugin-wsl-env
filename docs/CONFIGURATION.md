@@ -274,10 +274,15 @@ WSL imports a host environment variable only when its name is listed in
 `LANG`, `LC_ALL`, and managed `DSH_*` names by default. `forwardEnv` adds names
 to that list; `PATH` is never forwarded.
 
-For `wsl-shell`, `forwardEnv` applies to the one-shot `wsl.exe` path. The
-resident agent receives only the managed `DSH_*` environment, so custom names
-in `forwardEnv` do not reach commands running through that agent. The
-`subprocess-wsl` setting applies to its WSL launches.
+For `wsl-shell`, `forwardEnv` applies to both paths. The one-shot `wsl.exe`
+path lists the names in `WSLENV`, and WSL imports them from the `wsl.exe`
+process's environment. On the resident path the executor takes each name's
+value from the host process environment and hands it to the resident agent
+with every command; the call's own `env` is laid over those values and the
+managed `DSH_*` facts last — the same precedence on both paths. The resident
+agent process's own environment carries none of these names: only the managed
+`DSH_*` facts (`pinnedWindowsEnv` in `lib/agent.js`), the forwarded values
+travel per command. The `subprocess-wsl` setting applies to its WSL launches.
 
 ## Distro selection
 

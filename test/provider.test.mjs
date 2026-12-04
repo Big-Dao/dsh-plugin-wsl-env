@@ -240,10 +240,10 @@ const recordingLogger = () => {
 
 /**
  * An executor whose agent and confinement are fakes at the seam.
- * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", maskWindowsDrive?: boolean, viaAgent?: boolean, logger?: unknown }} [options] - the executor switches, distro mode, root grants, socket stance, the deny list, the interop stance, whether commands go through the resident, and a logger to install before the row constructs.
+ * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", maskWindowsDrive?: boolean, viaAgent?: boolean, logger?: unknown, forwardEnv?: string[] }} [options] - the executor switches, distro mode, root grants, socket stance, the deny list, the interop stance, whether commands go through the resident, a logger to install before the row constructs, and the host names to forward.
  * @returns {{ executor: WslShellExecutor, agent: ScriptedAgent, agentCalls: AgentFrame[], ctx: Context }} the executor, its scripted frame-runner, every frame it saw, and its context.
  */
-function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, denyReads, interopVisibility, maskWindowsDrive, viaAgent = true, logger } = {}) {
+function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, denyReads, interopVisibility, maskWindowsDrive, viaAgent = true, logger, forwardEnv } = {}) {
   const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, ...(additionalWritableRoots === undefined ? {} : { additionalWritableRoots }) };
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: policy.mode, resolve: () => policy });
@@ -260,6 +260,7 @@ function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO,
     ...(denyReads === undefined ? {} : { denyReads }),
     ...(interopVisibility === undefined ? {} : { interopVisibility }),
     ...(maskWindowsDrive === undefined ? {} : { maskWindowsDrive }),
+    ...(forwardEnv === undefined ? {} : { forwardEnv }),
   }));
   /** @type {AgentFrame[]} */
   const agentCalls = [];
@@ -2268,6 +2269,43 @@ check("the managed DSH_* snapshot reaches the command frame's environment", asyn
     DSH_SESSION_ID: "s-1",
     DSH_WSL_DISTRO: "ubuntu",
   }, "both maps ride the frame, the managed snapshot last, with PATH_TRANSLATED converted to Linux mount paths");
+});
+
+check("a name in forwardEnv reaches the command's environment on the resident path, as on the one-shot path", async () => {
+  // The value comes from the host process environment — what WSLENV imports
+  // on the one-shot path. The resident's own environment carries none of
+  // these names; they travel with each command.
+  const name = "DSH_WSL_TEST_FORWARDED";
+  process.env[name] = "from-host";
+  try {
+    /** @type {Record<string, string> | undefined} */
+    let seen;
+    const run = async (/** @type {Partial<Pick<Parameters<WslShellExecutor["execute"]>[0], "env" | "dshEnv">>} */ request, /** @type {string[]} */ forwardEnv) => {
+      const { executor } = makeExecutor({ forwardEnv });
+      executor.executionAgent = () => asAgent({
+        exec: async ({ env }) => {
+          seen = env;
+          return { exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } };
+        },
+      });
+      await (await executor.execute(spec({
+        command: "printenv DSH_WSL_TEST_FORWARDED",
+        workdir: WORKSPACE,
+        timeoutMs: 5000,
+        sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE },
+        ...request,
+      }))).result();
+      return seen;
+    };
+    assert.equal((await run({}, [name]))?.[name], "from-host", "the configured name reaches the command from the host environment");
+    assert.equal((await run({}, []))?.[name], undefined, "and only because it is configured: the resident process's environment carries no such name");
+    // The same precedence as the one-shot path: the call's own `env` wins
+    // over the forwarded value, and the managed facts win over both.
+    assert.equal((await run({ env: { [name]: "per-call" } }, [name]))?.[name], "per-call");
+    assert.equal((await run({ env: { [name]: "per-call" }, dshEnv: { [name]: "managed" } }, [name]))?.[name], "managed");
+  } finally {
+    delete process.env[name];
+  }
 });
 
 check("a denial signature on a confined failure reports denied: true", async () => {

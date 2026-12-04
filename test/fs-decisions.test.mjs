@@ -17,6 +17,7 @@ import {
   mutationModeRefusal,
   outsideDistroRefusal,
   policyWorkspaceDistroRefusal,
+  readDeniedRefusal,
   shareSubstrateRefusal,
   substrateFailure,
   workspaceWriteDenial,
@@ -155,6 +156,15 @@ check("shareSubstrateRefusal refuses the retired substrate and admits the agent"
   assert.match(refusal.message, /Delete the substrate line/, "the migration names the fix");
   assert.equal(shareSubstrateRefusal("agent"), null, "the agent substrate proceeds");
   assert.equal(shareSubstrateRefusal(undefined), null, "an unset substrate proceeds");
+});
+
+check("readDeniedRefusal is its own code, not the workspace fence's", () => {
+  const refusal = readDeniedRefusal("/home/u/.ssh/id");
+  assert.equal(refusal.code, "FS_READ_DENIED");
+  assert.equal(
+    refusal.message,
+    'cannot read "/home/u/.ssh/id": the path is hidden from this session by denyReads (an operator setting). It is not a workspace fence, so a wider permission mode is not the remedy; ask the user to run the step themselves or to change denyReads.',
+  );
 });
 
 for (const [name, fn] of checks) await runCheck(name, fn);

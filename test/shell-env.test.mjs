@@ -603,11 +603,11 @@ if (POSIX) {
 
   console.log("PASS  doctorFact builds the interop command on Windows and nothing off it");
   const command = doctorFact("C:\\App\\dsh.exe", "C:\\Users\\x\\plugin", true);
-  assert.match(String(command), /^WSLENV="ELECTRON_RUN_AS_NODE/);
+  assert.match(String(command), /^WSLENV='ELECTRON_RUN_AS_NODE/);
   assert.match(String(command), /ELECTRON_RUN_AS_NODE=1 '\/mnt\/c\/App\/dsh\.exe'/, "the exe rides /mnt through interop");
   assert.match(String(command), /'C:\\+Users\\+x\\+plugin[\/\\]scripts[\/\\]doctor\.mjs'$/, "the script stays a Windows path (the separator follows the host)");
   const withExisting = doctorFact("C:\\App\\dsh.exe", "C:\\p", true) ;
-  assert.ok(String(withExisting).startsWith('WSLENV="'), "WSLENV is set inline so the flag crosses interop");
+  assert.ok(String(withExisting).startsWith("WSLENV='"), "WSLENV is set inline so the flag crosses interop");
   assert.equal(doctorFact("/usr/bin/node", "/plugin", false), undefined, "the fact exists only on Windows hosts");
   // A path may legally contain an apostrophe; the quoted argument must close
   // and reopen around it instead of ending the string early.

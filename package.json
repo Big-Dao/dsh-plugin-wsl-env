@@ -381,6 +381,9 @@
     "@deepseek-ai/dsh-fs-local": {
       "optional": true
     },
+    "@deepseek-ai/dsh-fs-patch": {
+      "optional": true
+    },
     "@deepseek-ai/dsh-host-directory-picker": {
       "optional": true
     },
@@ -394,6 +397,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-subprocess-local": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
       "optional": true
     },
     "@deepseek-ai/schemastery": {

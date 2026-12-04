@@ -60,7 +60,6 @@ canary-summary.md
 # under docs/superpowers/runs/.
 RUN-LOG.md
 
-# Media plugin scratch: plugin-root markers written by the video tooling in
-# the workspace. Local state only; never plugin source.
-.v2c/
-.video_agent/
+# Local timing notes and marketplace cache (never shipped).
+.timing/
+market/.plugin-market-cache/

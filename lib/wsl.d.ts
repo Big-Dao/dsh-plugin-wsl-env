@@ -102,6 +102,15 @@ export declare function parseDistroList(stdout: string): string[];
  * @throws when no distro is installed.
  */
 export declare function defaultDistro(options?: WslCallOptions): Promise<string>;
+/**
+ * Reject with the caller's own abort reason without settling the shared probe:
+ * one caller cancelling must not turn another caller's answer into a failure.
+ *
+ * @param pending - the shared probe.
+ * @param signal - the caller's lifetime.
+ * @returns the probe's answer, or a rejection when the caller aborts first.
+ */
+export declare function raceProbeAbort<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T>;
 /** Test hook: forget the shared home and shell probes. */
 export declare function resetWslProbeCacheForTests(): void;
 /**

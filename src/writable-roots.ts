@@ -34,7 +34,7 @@
  */
 
 import { isPosixAbsolute, isWslUnc, linuxPathContains, normalizeLinuxPath, uncToPosix } from "./paths.js";
-import { runCapture } from "./wsl.js";
+import { raceProbeAbort, runCapture } from "./wsl.js";
 
 /** A configured grant that cannot be used, with the reason the model-facing error carries. */
 export class WritableRootError extends Error {
@@ -210,12 +210,15 @@ export async function ensureWritableRoots(options: {
   if (options.roots.length === 0) return;
   const key = `${options.wslPath}\u0000${options.distro}\u0000${options.roots.join("\u0000")}`;
   const cached = checked.get(key);
-  if (cached !== undefined) return cached;
-  const run = options.run ?? ((argv: string[]) => runCapture(argv, options.signal));
+  if (cached !== undefined) return raceProbeAbort(cached, options.signal);
+  // Do not bind a single caller's signal to the shared single-flight probe:
+  // each caller races its own AbortSignal independently via `raceProbeAbort`.
+  const run = options.run ?? ((argv: string[]) => runCapture(argv));
   const pending = (async () => {
     try {
       await run(writableRootsCheckArgv(options.wslPath, options.distro, options.roots));
     } catch (error) {
+      checked.delete(key);
       const message = error instanceof Error ? error.message : String(error);
       const match = /(\d+)\|(missing|unreadable|symlink)(?: -> (.*))?/u.exec(message);
       const index = match === null ? Number.NaN : Number(match[1]);
@@ -230,12 +233,9 @@ export async function ensureWritableRoots(options: {
     }
   })();
   checked.set(key, pending);
-  try {
-    await pending;
-  } catch (error) {
-    checked.delete(key);
-    throw error;
-  }
+  // Prevent an unhandled rejection if the first caller aborts before `pending` rejects.
+  pending.catch(() => {});
+  return raceProbeAbort(pending, options.signal);
 }
 
 /** Test hook: forget the remembered checks. */

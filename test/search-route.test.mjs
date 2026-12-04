@@ -391,6 +391,17 @@ check("searchDenyDecision escapes every character a glob reads as syntax", () =>
   );
 });
 
+check("searchDenyDecision escapes a backslash and a lone closing bracket in the excluded path", () => {
+  // `a\b` holds one backslash. Unescaped, rg's glob reads `\b` as an escape
+  // of `b` and the exclude then names `ab`, not the listed path; `]` is
+  // escaped alike so it is never read as the end of a character class.
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["."], physical: ["/home/u/proj"], cwd: "/home/u/proj", masks: { dirs: ["/home/u/proj/a\\b"], files: ["/home/u/proj/d]1"] } }),
+    { kind: "exclude", globs: ["!/a\\\\b/**", "!/d\\]1"] },
+    "each exclude matches the letters of its own path",
+  );
+});
+
 check("withSearchGlobs inserts the excludes after the tool's own globs, before `--`", () => {
   assert.deepEqual(
     withSearchGlobs(["--json", "--glob=*.ts", "--regexp=x", "--", "."], ["!/.ssh/**"]),

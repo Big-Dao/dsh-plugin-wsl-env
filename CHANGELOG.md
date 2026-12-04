@@ -16,6 +16,22 @@ were part of the record.
 
 ## [Unreleased]
 
+### Added
+
+- **`denyReads`: hide credential paths from a confined session** (opt-in, default
+  `[]`). A listed directory is an empty read-only tmpfs to confined commands and
+  a listed file cannot be read. The file tools refuse a listed path by its
+  physical path — the read, list and search tools and, under `workspace-write`,
+  the change tools too (`FS_READ_DENIED`; a search settles with rg's error
+  exit) — and a directory listing leaves listed children out. With a list
+  configured, a search target must be spelled inside the working directory,
+  and the search tools then reach the working directory only. The same list
+  goes on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not
+  share it. Inert under `sandbox: false` and `danger-full-access`, and outside
+  the root plane (GUI file tree, picker, terminals, `fs-routing`, the root
+  `sandbox-wsl` row); `enforcement` stays `partial`. See [CONFIGURATION,
+  "Hidden paths (denyReads)"](docs/CONFIGURATION.md#hidden-paths-denyreads).
+
 ### Changed
 
 - **Application startup no longer waits for — or triggers — a distro boot.**

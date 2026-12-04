@@ -10,8 +10,24 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-03-deny-reads-design.md`
 
-状态：**执行计划，已裁决、未执行**（2026-12-03）。承接上述设计；实现状态以各工作项的
-显式标注为准，不得从本文直接推断已完成。本文是带日期的执行计划，不是现行行为或发布承诺。
+状态：**执行计划，已裁决**（2026-12-03）。承接上述设计；本文是带日期的执行计划，
+不是现行行为或发布承诺。执行结果（2026-12-04 更新）：工作项 1–7 已执行并通过审查
+（2026-12-03 至 2026-12-04），工作项 8 进行中，整分支的终审待做。
+
+**执行状态**：
+
+| 工作项 | 状态 | 提交 | 审查结论 |
+|---|---|---|---|
+| 1 名单解析器 | 完成 | `94f364b`、`65ecce3`（R5 失败关闭）、`2852464`（R6） | 审查发现 1 条 Important（探测输出残缺被当成功缓存），一轮修复后复审通过 |
+| 2 profile 与约束链路 | 完成 | `20cdd27` | 通过 |
+| 3 命令面 | 完成 | `9d8c3d8`、`2f52360`（三条路线测试）、`ec58d37`（R7 报错主体） | 审查发现 1 条 Important（两条生产路线没有测试），一轮修复后复审通过 |
+| 4 文件工具面 | 完成 | `d6a0f27`、`010cc98`（R9 变更入口守卫）、`e6a42a9`（探测失败映射为 `FsError`） | 通过；1 条计划强制的 Important（读守卫的竞态窗口，R10）记录为已知边界 |
+| 5 搜索面 | 完成 | `73ace61`、`e0a68ea`、`fc368d2` 的搜索守卫部分（R13，外部实现）、`d653147`（接线测试）、`104fba7`（listDir 过滤测试）、`2484cdb`（命令面跳过日志） | 两轮审查、两轮修复后通过 |
+| 6 真机探针 | 完成 | `5ebdff0` | 通过；Ubuntu (host) 37/37 |
+| 7 用户文档 | 完成 | `fe5ed1a`、`1aea4e3`（接手的实现者收尾）、`8d6d07e`（英文侧一处成因写窄的修正） | 审查发现 1 条 Important（DIAGNOSTICS 英文侧把探测输出不全的成因写窄成“行数少于条目数”），一轮修复后复审通过 |
+| 8 治理文档 | 进行中 | 本提交 | — |
+
+各步骤的 `- [ ]` 复选框不再逐个勾选；执行进度以上表为准。
 
 **已知阻塞（与本计划无关，2026-12-03 核对）**：`main` 的 HEAD（`f93efb5`）上 `pnpm test`
 在 `lint:style` 就失败——「every tracked docs/*.md ships (or is a named exception)」点名
@@ -831,6 +847,7 @@ git commit -m "Refuse file-tool reads under denyReads paths" -m "Hiding a path f
 - Modify: `src/subprocess.ts`：配置接口（`:129-150`）、schema（`:181-215`）、构造函数、
   搜索分支（`:544-572`）、`./wsl.js` 的 import 加 `runCapture`
 - Create: `test/search-deny.test.mjs`
+- Create: `test/search-wiring.test.mjs`（接线测试，后补——见文末「执行中的修正」）
 - Modify: `test/search-route.test.mjs`、`test/search-exec.test.mjs`、`package.json`（两个测试
   列表加 `test/search-deny.test.mjs`，放在 `test/search-exec.test.mjs` 之后）
 
@@ -1229,6 +1246,8 @@ git commit -m "Measure the denyReads masks in the sandbox probe" -m "The sandbox
 - Modify: `docs/LIMITATIONS.zh.md`（`:165` 那条「挂载 profile 不管辖进程权限」bullet 之后）、
   `docs/LIMITATIONS.md`（`:191` 那条之后）
 - Modify: `SECURITY.zh.md`（`:74` 起的「沙箱隔离按设计为 `partial`」一节）、`SECURITY.md`
+- Modify: `docs/DIAGNOSTICS.zh.md`、`docs/DIAGNOSTICS.md`（错误码地图——后补，见文末
+  「执行中的修正」R15）
 - Modify: `docs/README.zh.md`（`:111`）、`README.md`（Sandbox 一节）
 
 **Interfaces:**
@@ -1492,6 +1511,21 @@ await check("output that is not the probe's is refused", async () => {
   绝对写法（包括工具输出里的那种拼法）的搜索被拒。这一条由维护者另请的 agent 在 `fc368d2` 里
   实现（同一笔提交还加了别的加固，见台账 2026-12-04 的接入记录），Task 6 的 6d 段随之多一组
   断言。
+- **R14（接入外部提交，2026-12-04）**：维护者另请的 agent 在 `d882cff` 之后直接提交了四笔
+  （`ba3b31a`、`fc368d2`、`1b11e4a`、`115ba37`，引用 #134–#137），没有经过本流程。按原样接入，
+  不改写历史；其中 denyReads 相关的改动随后过了审查，其余留给整分支终审。代价：提交风格与
+  仓库惯例不同（带 `fix(...)`、`chore(...)` 前缀，一笔含多个逻辑变更）。
+- **R15（Task 7）**：DIAGNOSTICS 中英两份并入用户文档工作项——文档地图把它的错误码地图定为
+  权威，计划的文件清单漏了它（Task 7 的 Files 清单已就地补上这两份）。
+- **R16（Task 8 的顺序）**：`sync:windows` 与闭合探针套件挪到整分支终审通过之后——同步会改写
+  Windows 运行副本，用户下次重启 DSH 就会加载尚未终审的代码；闭合套件本就需要 Harness 关闭后
+  由维护者运行 `test/probe/run-all-when-closed.sh --include-fs`，跑完之前不得把套件写成已通过。
+- **R17（Task 8，更正上文一处说法）**：上文 Task 7 Step 1 写的「`cordis.patch.yml` 的注释用同一
+  条字面量，`lint:docs` 的 R1 要求两者一致」不成立——`scripts/check-doc-consistency.mjs` 的 R1
+  正则只匹配单词值，不覆盖数组字面量；注释与覆盖示例的字面量一致（都用
+  `denyReads: ['~/.ssh', '~/.aws']`）只是人工约定，没有机器门禁。
+- Task 5 的 Files 清单就地补上 `test/search-wiring.test.mjs`（接线测试入库，`d653147`）；
+  Task 7 的 Files 清单就地补上 `docs/DIAGNOSTICS.zh.md` 与 `docs/DIAGNOSTICS.md`（R15）。
 
 ## 自查记录
 

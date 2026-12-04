@@ -179,6 +179,10 @@ const refusalOf = async (entry) => {
 };
 
 check("a `..` target under denyReads refuses with rg's error exit, and nothing starts", async () => {
+  // The resident answers normally: a search that was NOT refused would run
+  // and settle with an empty stderr, so the refusal is told apart from a
+  // pass by what settled — not by an exec nobody scripted.
+  execAnswer = async () => ({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } });
   const row = await mount({ denyReads: [SECRETS] });
   const handle = row.spawn(/** @type {any} */ ({
     argv: ["rg", "--json", "--regexp=hole", "--", ".."],
@@ -186,10 +190,9 @@ check("a `..` target under denyReads refuses with rg's error exit, and nothing s
     env: {},
     stdio: { stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } },
   }));
-  assert.deepEqual(await handle.done, { exitCode: 2, signal: null }, "the refusal is rg's own error dialect, never the no-matches 1");
+  assert.deepEqual(await handle.done, { exitCode: 2, signal: null }, "the refusal is rg's own error dialect, never the no-matches 1 — or the exit 0 of a search that ran");
   const stderr = stderrOf(handle);
-  assert.match(stderr, /cannot enforce/, "the unenforceable-spelling refusal names the spelling rule");
-  assert.match(stderr, /"\.\."/u, "and names the target as the model spelled it");
+  assert.equal(stderr, t("searchPathUnenforceable", { path: ".." }), "exactly the unenforceable-spelling refusal for `..`: the denial refusal and a pass's empty stderr are both ruled out");
   assert.equal(probeArgvs.length, 0, "the letters alone refuse: the distro was asked nothing");
   assert.equal(fsFrames.length, 0, "no path resolution round trip either");
   assert.equal(execRequests.length, 0, "the resident never ran the search");

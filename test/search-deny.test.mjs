@@ -216,6 +216,16 @@ await check("a refused entry refuses the search as unchecked, carrying the entry
   assert.equal(resolved, 0, "no target is resolved once the list is refused");
 });
 
+await check("the default target is refused when the working directory lies inside a denied path", async () => {
+  resetDenyReadsCache();
+  // The tool names no path: rg would walk the working directory, and the
+  // working directory is itself inside the listed directory.
+  const inside = `${CWD}/secrets/keys`;
+  assert.deepEqual(await searchDenyGuard({ ...INPUT, cwd: inside, argv: ["rg", "--files"] }), { refuse: "denied", path: "." }, "the default target is the working directory, refused by that name");
+  assert.deepEqual(await searchDenyGuard({ ...INPUT, cwd: inside, argv: ["rg", "--files", "--", "."] }), { refuse: "denied", path: "." });
+  assert.deepEqual(await searchDenyGuard({ ...INPUT, cwd: inside, argv: ["rg", "--files", "--", "./"] }), { refuse: "denied", path: "./" }, "named by the spelling the model gave");
+});
+
 await check("an unresolved refusal carries the distro's own reason", async () => {
   resetDenyReadsCache();
   const target = await searchDenyGuard({ ...INPUT, resolvePath: async () => { throw new Error("agent out"); } });

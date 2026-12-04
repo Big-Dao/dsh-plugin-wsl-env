@@ -754,6 +754,52 @@ check("the one-shot fallback confines with the resolved denyReads masks too", as
   ], "the refused agent attempt and the one-shot retry carry the same masks");
 });
 
+check("with agent: false the direct one-shot path confines with the resolved denyReads masks", async () => {
+  resetDenyReadsCache();
+  // `agent: false` never consults the resident: `execute` hands the command
+  // straight to `executeOneShot`. The fallback checks reach that call only
+  // through a refused resident, so a dropped argument on the direct call left
+  // every other check green.
+  const { executor, agentCalls } = makeExecutor({ viaAgent: false, denyReads: ["~/.ssh"] });
+  executor.resolvedDistro = DISTRO;
+  executor.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  // The core stands in with the real argument builder, so the launch below
+  // carries what the distro would really mount.
+  const { bwrapArgvPrefix } = await import("../lib/bwrap.js");
+  const core = /** @type {{ confine: (argv: string[], policy: { mode: string, workspaceRoot: string }, options?: { denyMasks?: { dirs: readonly string[], files: readonly string[] } }) => Promise<{ argv: string[], enforcement: "full", denialSignatures: string[], runnerFailureRules: [], windowsDrive: "visible" }> }} */ (/** @type {unknown} */ (executor.sandbox));
+  core.confine = async (argv, policy, options) => ({
+    argv: [...bwrapArgvPrefix(policy, { denyMasks: options?.denyMasks }), ...argv],
+    enforcement: "full",
+    denialSignatures: [],
+    runnerFailureRules: [],
+    windowsDrive: "visible",
+  });
+  /** @type {Array<readonly string[]>} */
+  const launches = [];
+  spawnView(executor).executeArgv = async (_resolved, argvBuilder) => {
+    launches.push(await argvBuilder(new AbortController().signal));
+    return /** @type {ShellExecution} */ (/** @type {unknown} */ ({
+      result: async () => ({ exitCode: 0, signal: null, timedOut: false, aborted: false, timeoutMs: 5, stdout: { text: "", lossy: false, truncated: false }, stderr: { text: "", lossy: false, truncated: false } }),
+    }));
+  };
+  const result = await (await executor.execute(spec({
+    command: "echo hi",
+    workdir: WORKSPACE,
+    timeoutMs: 5000,
+    sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE },
+  }))).result();
+  assert.equal(result.exitCode, 0, "the command ran, one-shot");
+  assert.equal(agentCalls.length, 0, "the resident was not consulted");
+  assert.equal(launches.length, 1, "the command went one-shot directly");
+  const launch = launches[0];
+  assert.ok(launch !== undefined, "the one-shot launch was built");
+  assert.equal(launch[6], "bwrap", "confined");
+  const at = launch.indexOf("/home/andy/.ssh");
+  assert.ok(at > 0, "the one-shot launch carries the listed directory");
+  assert.deepEqual(launch.slice(at - 1, at + 2), ["--tmpfs", "/home/andy/.ssh", "--remount-ro"], "as the empty read-only tmpfs the profile builder spells");
+  assert.ok(at < launch.indexOf("--"), "inside bwrap's options, before the separator that starts the command");
+});
+
 check("a denyReads probe failure refuses the command before anything starts confined", async () => {
   resetDenyReadsCache();
   const { executor } = makeExecutor({ sessionSandbox: true, denyReads: ["~/.ssh"] });
@@ -1280,6 +1326,63 @@ check("an edit of a denied target is refused before the substrate reads it", asy
     "the target is refused by the plugin's own code and text",
   );
   assert.deepEqual(calls, [], "nothing runs that could answer differently for a matching and a missing string");
+});
+
+check("a new file created inside a listed directory is refused before anything is written", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/proj/creds"] });
+  fs.denyReadsProbe = async () => `d ${CREDS}\n`;
+  // A small model of the distro — what exists, and one link a command planted
+  // in the workspace — behind a `resolve` that answers the way the real
+  // substrate does: a missing target by its nearest existing ancestor, with
+  // the missing suffix left as written. An echo would not do: the spelling
+  // `proj/link/new-key` is not in the list, only where it resolves to is.
+  const existing = new Set(["/home", "/home/andy", "/home/andy/proj", CREDS]);
+  const links = new Map([["/home/andy/proj/link", CREDS]]);
+  /**
+   * @param {string} linuxPath - the path to resolve.
+   * @returns {Promise<{ displayPath: string, targetKey: FsTargetKey }>} the target, keyed by its physical path.
+   */
+  const resolve = async (linuxPath) => {
+    let physical = "";
+    let missing = false;
+    for (const segment of linuxPath.split("/").filter(Boolean)) {
+      const linked = links.get(`${physical}/${segment}`);
+      if (!missing && linked !== undefined) {
+        physical = linked;
+        continue;
+      }
+      physical = `${physical}/${segment}`;
+      if (!missing && !existing.has(physical)) missing = true;
+    }
+    return { displayPath: physical, targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}${physical.replaceAll("/", "\\")}`) };
+  };
+  substrate.resolve = resolve;
+  /** @type {string[]} */
+  const written = [];
+  methodTable(substrate).writeText = async (/** @type {unknown} */ raw) => {
+    written.push(/** @type {{ displayPath: string }} */ (raw).displayPath);
+    return { version: "v2", operation: "create", before: null, after: "content" };
+  };
+  // The target does not exist yet; through the link, its nearest existing
+  // ancestor is the listed directory. Inside the workspace, so the fence
+  // alone would let the write through.
+  const refused = (/** @type {{ displayPath: string }} */ target) => (/** @type {unknown} */ error) => error instanceof FsError
+    && /** @type {{ code?: string }} */ (error).code === "FS_READ_DENIED"
+    && error.message === modifyDeniedRefusal(target.displayPath).message;
+  const plain = await fs.resolve(`${CREDS}/new-key`);
+  await assert.rejects(() => fs.writeText(plain, "content"), refused(plain), "a new file straight inside the listed directory");
+  const throughLink = await fs.resolve("/home/andy/proj/link/new-key");
+  assert.equal(throughLink.displayPath, `${CREDS}/new-key`, "precondition: the missing file resolves under the listed directory");
+  await assert.rejects(
+    () => fs.writeText(throughLink, "content"),
+    refused(throughLink),
+    "and one reached through a link, although nothing exists there yet — refused with the plugin's own code and text",
+  );
+  assert.deepEqual(written, [], "nothing was written");
+  // Control: a new file beside the link, outside the list, is written.
+  await fs.writeText(await fs.resolve("/home/andy/proj/new-file"), "content");
+  assert.deepEqual(written, ["/home/andy/proj/new-file"], "a new file outside the list still reaches the substrate");
 });
 
 check("under danger-full-access the change guard steps aside and the substrate is reached", async () => {

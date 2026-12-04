@@ -40,16 +40,18 @@
  * the result as arguments. Measured facts of ripgrep 15.1.0 shape them. A
  * `--glob` that matches later wins, so an exclude must come after the tool's
  * own `--glob=` and — being an option — before the `--` that starts the paths.
- * A glob is matched against the path relative to the working directory and
- * reads `*`, `?`, `[` and `{` as syntax, so a leading `/` anchors an exclude
- * at the top level (`!/creds` spares `sub/creds` where `!creds` would not) and
- * a denied path's own characters are escaped. A symlink named on the command
- * line is followed and walked under its given name, so a target is judged by
- * its physical path but excluded under the name rg walks it by. And rg names
- * what it walks by the target's own spelling — `..`, doubled slashes and
- * `./` segments included — so an exclude written relative to the working
- * directory never fires for a target spelled outside it: such a target
- * ({@link isPlainSearchTarget} decides) is refused, never searched.
+ * A glob is matched against the path relative to rg's own — physical — working
+ * directory and reads `*`, `?`, `[` and `{` as syntax, so a leading `/`
+ * anchors an exclude at the top level (`!/creds` spares `sub/creds` where
+ * `!creds` would not) and a denied path's own characters are escaped. A
+ * symlink named on the command line is followed and walked under its given
+ * name, so a target is judged by its physical path but excluded under the name
+ * rg walks it by. And rg names what it walks by the target's own spelling, so
+ * an exclude relates only to a spelling it can be matched against: a target
+ * spelled outside the working directory or with a segment rg echoes back
+ * (`..`, a doubled slash, a `./`) is refused whatever the directory is, and an
+ * absolute spelling is refused when the working directory is reached through a
+ * symlink ({@link searchSpellingRefusal} decides) — never searched unchecked.
  *
  * This is a TypeScript source built to `lib/search-route.js`; edit THIS file
  * and run `pnpm run build` — the artifact under `lib/` is generated, and
@@ -103,58 +105,113 @@ export type SearchDenyDecision = {
     kind: "exclude";
     globs: string[];
 };
+/** Summary of one rg argument vector (program omitted) up to its option terminator. */
+export interface SearchArgvInspection {
+    /** Index of the real `--` option terminator, or -1 when absent. */
+    separator: number;
+    /** Whether the argv carries `--iglob`, which outranks `--glob` in ripgrep. */
+    hasIglob: boolean;
+    /** First argument that would widen traversal or bypass the separator, if any. */
+    unsafe?: string;
+}
+/**
+ * Scan rg's options (program omitted) up to the real `--` terminator.
+ *
+ * Unlike a bare `indexOf("--")`, this tracks value-taking options so an option
+ * value equal to `"--"` (for example `-e --`) is not mistaken for the
+ * terminator. It also notes `--iglob` (which overrides `--glob` regardless of
+ * position in ripgrep) and flags options or pre-separator positionals that
+ * would read outside the checked targets (`-L`/`--follow`, `-f`/`--file`,
+ * `--ignore-file`, or a positional before `--`).
+ *
+ * @param toolArgv - rg's arguments, without the program.
+ * @returns the separator position, `--iglob` presence, and any unsafe token.
+ */
+export declare function inspectSearchArgv(toolArgv: readonly string[]): SearchArgvInspection;
 /**
  * The search targets of one rg argument vector (the program left off): the
- * segments after the first `--`. The tool spells an explicit path with a bare
- * `--`, so an empty result means it named none and rg walks its working
- * directory.
+ * segments after the real `--` terminator. The tool spells an explicit path
+ * with a bare `--`, so an empty result means it named none and rg walks its
+ * working directory.
  *
  * @param toolArgv - rg's arguments, without the program.
  * @returns the paths after `--`, in order.
  */
 export declare function searchTargets(toolArgv: readonly string[]): string[];
 /**
- * Whether one search target is a plain path inside the working directory —
- * the only spelling an exclude can be written against. rg names what it walks
- * by the target's own spelling, and an exclude is matched relative to the
- * working directory; for a target spelled outside it, or spelled with a
- * segment rg echoes back (`..`, a doubled slash, a `./` in the middle), the
- * exclude never fires and the listed path is searched (measured on ripgrep
- * 15.1.0). Such a target is refused instead.
+ * What the letters of one search target settle about its spelling, before
+ * anything is asked of the distro: `"relative"` (a relative path inside the
+ * working directory, without a stray segment), `"absolute"` (an absolute path
+ * inside the working directory as spelled, without a stray segment), or
+ * `"stray"` (no exclude can be written against it, whatever the working
+ * directory resolves to).
+ */
+export type SearchSpelling = "relative" | "absolute" | "stray";
+/**
+ * Sort one search target's spelling by its letters alone.
  *
  * A relative spelling may carry one leading `./` and one trailing `/`; `.` and
  * `./` are the working directory itself. An absolute spelling must be the
  * working directory or lie below it, written without a trailing `/` — the
- * root's own slash is its only empty segment.
+ * root's own slash is its only empty segment — and is not settled yet: see
+ * {@link searchSpellingRefusal}.
  *
  * @param target - the target as rg was given it.
  * @param cwd - the directory the search runs from.
- * @returns true when an exclude can be written against the target.
+ * @returns how the spelling stands on its own.
  */
-export declare function isPlainSearchTarget(target: string, cwd: string): boolean;
+export declare function searchTargetSpelling(target: string, cwd: string): SearchSpelling;
+/**
+ * The first target whose spelling no exclude can be written against, or
+ * undefined when every target may be searched.
+ *
+ * A stray spelling is refused outright. An absolute spelling is settled by
+ * what the working directory resolves to: rg matches an exclude against paths
+ * relative to its own — physical — working directory, and names an absolute
+ * target's files by the spelling it was given. With `/home/u/proj` a symlink
+ * to `/mnt/data/proj`, rg names the file `/home/u/proj/src/x` while it matches
+ * against `/mnt/data/proj`, and an exclude never fires (measured on ripgrep
+ * 15.1.0). So an absolute spelling stands only while the working directory is
+ * its own physical path; until that is known it is refused too — the rule
+ * fails closed. A relative spelling never depends on it.
+ *
+ * @param targets - the targets as rg was given them.
+ * @param cwd - the directory the search runs from.
+ * @param physicalCwd - the path the working directory resolves to inside the
+ *   distro, or undefined while that has not been resolved.
+ * @returns the target to refuse, or undefined.
+ */
+export declare function searchSpellingRefusal(targets: readonly string[], cwd: string, physicalCwd: string | undefined): string | undefined;
 /**
  * Weigh one search's targets against the resolved denyReads masks.
  *
- * A target that is not a plain path inside the working directory refuses the
- * search first — no probe has run yet at that point in the caller — because
- * no exclude could be written for it. Then a target whose physical path is
- * itself hidden refuses the whole search. Both are named by the spelling the
- * model gave. Otherwise every denied directory or file that lies inside a
- * target becomes one exclude: a directory as `!/<path>/**`, a file as
- * `!/<path>`, directories first, each group sorted and deduplicated. A search
- * that touches nothing listed is allowed as it stands.
+ * A target whose spelling no exclude can be written against refuses the
+ * search first — no probe has run yet at that point in the caller. Then a
+ * target whose physical path is itself hidden refuses the whole search. Both
+ * are named by the spelling the model gave. Otherwise every denied directory
+ * or file that lies inside a target becomes one exclude: a directory as
+ * `!/<path>/**`, a file as `!/<path>`, directories first, each group sorted
+ * and deduplicated. A search that touches nothing listed is allowed as it
+ * stands.
  *
  * @param object - the targets as rg was given them, their physical paths in
- *   the same order, the working directory and the resolved masks.
+ *   the same order, the working directory and what it resolves to, and the
+ *   resolved masks.
  * @returns the decision.
  */
-export declare function searchDenyDecision({ targets, physical, cwd, masks }: {
+export declare function searchDenyDecision({ targets, physical, cwd, masks, physicalCwd }: {
     /** The search targets as rg was given them; `["."]` stands for the default. */
     targets: readonly string[];
     /** The physical path of each target, one per target. */
     physical: readonly string[];
     /** The directory the search runs from. */
     cwd: string;
+    /**
+     * The path the working directory resolves to inside the distro. An absolute
+     * target is accepted only when this is the working directory's own path, and
+     * is refused while it is not known; see {@link searchSpellingRefusal}.
+     */
+    physicalCwd?: string;
     /** The resolved denyReads masks. */
     masks: DenyMasks;
 }): SearchDenyDecision;

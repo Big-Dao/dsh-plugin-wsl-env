@@ -6,7 +6,7 @@ import type { WslAgent } from "./agent.js";
 import { posixToUnc, toLinuxPath, uncToPosix } from "./paths.js";
 import { distroOfUnc, isDefaultDistro, pinnedDistro } from "./distro-route.js";
 import { linuxHomePath } from "./wsl.js";
-import { DenyReadError, DenyReadsProbeError, EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, type DenyMasks } from "./deny-reads.js";
+import { DenyReadError, DenyReadsProbeError, EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, type DenyMasks, type DenySkipped } from "./deny-reads.js";
 import { WritableRootError, ensureWritableRoots, resolveWritableRoots } from "./writable-roots.js";
 
 const AUTO_SCOPE_RECHECK_MS = 60_000;
@@ -154,25 +154,44 @@ export async function effectiveDenyMasks(options: {
   writableRoots?: readonly string[];
   wslPath: string;
   run: (argv: string[]) => Promise<string>;
+  /** Optional physical path resolver so symlinked workspaces are checked too. */
+  resolvePath?: (linuxPath: string) => Promise<string>;
+  /** Optional observer for entries skipped during the in-distro probe. */
+  onSkipped?: (skipped: readonly DenySkipped[]) => void;
   signal?: AbortSignal | undefined;
 }): Promise<DenyMasks> {
   if (!options.sandbox || options.mode === undefined || options.mode === "danger-full-access") return EMPTY_DENY_MASKS;
   if ((options.entries?.length ?? 0) === 0) return EMPTY_DENY_MASKS;
   try {
-    const { masks } = await resolveDenyMasks({
+    const { masks, skipped } = await resolveDenyMasks({
       entries: options.entries ?? [],
       wslPath: options.wslPath,
       distro: options.distro,
       run: options.run,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
+    if (skipped.length > 0) options.onSkipped?.(skipped);
     const workspace = options.workspaceRoot === undefined ? undefined : toLinuxPath(options.workspaceRoot);
-    const conflict = denyReadsConflict(masks, [...(workspace === undefined ? [] : [workspace]), ...(options.writableRoots ?? [])]);
+    let physicalWorkspace: string | undefined;
+    if (workspace !== undefined && options.resolvePath !== undefined) {
+      try {
+        physicalWorkspace = await options.resolvePath(workspace);
+      } catch {
+        // Fall back to lexical check when the path cannot be resolved yet.
+      }
+    }
+    const workspaceCandidates = [
+      ...(workspace === undefined ? [] : [workspace]),
+      ...(physicalWorkspace !== undefined && physicalWorkspace !== workspace ? [physicalWorkspace] : []),
+    ];
+    const conflict = denyReadsConflict(masks, [...workspaceCandidates, ...(options.writableRoots ?? [])]);
     if (conflict !== undefined) {
       const detail = "lies inside a denyReads path; the session would be blind to it — remove the entry or the grant";
       // The subject names the refused path's role: the workspace is not an
       // "additional" grant, and the operator trims a different list for it.
-      if (conflict === workspace) throw new SandboxInvalidRootError(conflict, detail, "workspace directory");
+      if (conflict === workspace || conflict === physicalWorkspace) {
+        throw new SandboxInvalidRootError(workspace ?? conflict, detail, "workspace directory");
+      }
       throw new SandboxInvalidRootError(conflict, detail);
     }
     return masks;

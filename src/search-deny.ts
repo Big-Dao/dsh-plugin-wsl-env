@@ -12,12 +12,18 @@
  * {@link searchDenyGuard} runs three checks, cheapest and most certain first:
  *
  *   - A target spelled so that no exclude could be written for it is refused.
- *     An exclude is matched relative to the working directory, and it never
- *     fires for a target outside it or for one spelled with `..`, a doubled
- *     slash or a `./` segment — rg echoes those into the names it gives
- *     files. Refusing is the only honest answer: running such a search would
- *     read the listed paths it covers. The spelling alone decides, so this
- *     check asks the distro nothing.
+ *     An exclude is matched against paths relative to rg's own — physical —
+ *     working directory, and it never fires for a target outside it or for one
+ *     spelled with `..`, a doubled slash or a `./` segment — rg echoes those
+ *     into the names it gives files. Refusing is the only honest answer:
+ *     running such a search would read the listed paths it covers. The
+ *     letters of the target decide this, so it asks the distro nothing.
+ *   - An absolute spelling is refused when the working directory is reached
+ *     through a symlink. rg names such a target's files by the spelling it was
+ *     given, which the exclude — matched against the physical directory —
+ *     never relates to. The guard resolves the working directory once to
+ *     find out, and spends that round trip only when a target is spelled
+ *     absolutely; a relative spelling never needs it.
  *   - A target that is itself a listed path refuses the search. The guard
  *     judges every explicit target by the path it resolves to inside the
  *     distro — the way the file tools do — because rg follows a symlink given
@@ -47,9 +53,9 @@
  */
 
 import { resolveDenyMasks } from "./deny-reads.js";
-import type { DenyMasks } from "./deny-reads.js";
+import type { DenyMasks, DenySkipped } from "./deny-reads.js";
 import { isPosixAbsolute, normalizeLinuxPath } from "./paths.js";
-import { isPlainSearchTarget, searchDenyDecision, searchTargets, withSearchGlobs } from "./search-route.js";
+import { inspectSearchArgv, searchDenyDecision, searchSpellingRefusal, searchTargetSpelling, searchTargets, withSearchGlobs } from "./search-route.js";
 
 /** The program the search runs, when the caller's argv does not say. */
 const SEARCH_PROGRAM = "rg";
@@ -87,10 +93,12 @@ function targetPath(target: string, cwd: string): string {
 /**
  * Check one search against the denyReads list before rg runs.
  *
- * The checks run cheapest and most certain first. The spelling of each target
- * is judged on the host before anything asks the distro; the list is probed
- * next, and a target's physical path is resolved only when there is a path to
- * compare it with.
+ * The checks run cheapest and most certain first. The letters of each target
+ * are judged on the host before anything asks the distro. The working
+ * directory is resolved only when a target is spelled absolutely, since only
+ * then does its spelling depend on what the directory is; the list is probed
+ * next, and a target's own physical path is resolved only when there is a
+ * listed path to compare it with.
  *
  * @param input - the search, the list and the two collaborators that answer
  *   from the distro.
@@ -110,23 +118,44 @@ export async function searchDenyGuard(input: {
   /** Runs the in-distro probe; see `lib/deny-reads.js`. */
   run: (argv: string[]) => Promise<string>;
   /** Resolves one absolute Linux path to the path a reader actually reaches. */
-  resolvePath: (linuxPath: string) => Promise<string>;
+  resolvePath: (linuxPath: string, signal?: AbortSignal) => Promise<string>;
+  /** Optional observer for entries skipped during the in-distro probe. */
+  onSkipped?: (skipped: readonly DenySkipped[]) => void;
   /** The caller's cancellation. */
   signal?: AbortSignal | undefined;
 }): Promise<SearchDenyVerdict> {
   const untouched = (): SearchDenyVerdict => ({ argv: [...input.argv] });
   if (input.entries.length === 0) return untouched();
+  const toolArgv = input.argv.slice(1);
+  const inspection = inspectSearchArgv(toolArgv);
+  if (inspection.unsafe !== undefined) return { refuse: "spelling", path: inspection.unsafe };
   // The tool names no path when it wants its working directory searched.
-  const named = searchTargets(input.argv.slice(1));
+  const named = searchTargets(toolArgv);
   const targets = named.length > 0 ? named : ["."];
-  // An exclude cannot be written for a target outside the working directory
-  // or spelled with a segment rg echoes back, so the search is refused before
-  // the distro is asked anything.
-  const unplain = targets.find((target) => !isPlainSearchTarget(target, input.cwd));
-  if (unplain !== undefined) return { refuse: "spelling", path: unplain };
+  const cwd = normalizeLinuxPath(input.cwd);
+  // The letters alone refuse a target outside the working directory or one
+  // spelled with a segment rg echoes back — before the distro is asked anything.
+  const spellings = targets.map((target) => searchTargetSpelling(target, cwd));
+  const stray = targets.find((_, index) => spellings[index] === "stray");
+  if (stray !== undefined) return { refuse: "spelling", path: stray };
+  // An absolute spelling stands or falls by what the working directory
+  // resolves to. That costs one round trip, spent only when a target is
+  // spelled that way; a list of relative spellings asks the distro no more
+  // than it did before this check existed.
+  let physicalCwd: string | undefined;
+  if (spellings.includes("absolute")) {
+    try {
+      physicalCwd = normalizeLinuxPath(await input.resolvePath(cwd, input.signal));
+    } catch (error) {
+      return { refuse: "unresolved", detail: failureDetail(error) };
+    }
+    const refused = searchSpellingRefusal(targets, cwd, physicalCwd);
+    if (refused !== undefined) return { refuse: "spelling", path: refused };
+  }
   let masks: DenyMasks;
+  let skipped: DenySkipped[];
   try {
-    ({ masks } = await resolveDenyMasks({
+    ({ masks, skipped } = await resolveDenyMasks({
       entries: input.entries,
       wslPath: input.wslPath,
       distro: input.distro,
@@ -136,17 +165,25 @@ export async function searchDenyGuard(input: {
   } catch (error) {
     return { refuse: "unresolved", detail: failureDetail(error) };
   }
+  if (skipped.length > 0) input.onSkipped?.(skipped);
   // Every entry was skipped — none of them is a directory or a file right
   // now — so there is no path to judge the targets against.
   if (masks.dirs.length === 0 && masks.files.length === 0) return untouched();
   const physical: string[] = [];
   try {
-    for (const target of targets) physical.push(normalizeLinuxPath(await input.resolvePath(targetPath(target, input.cwd))));
+    for (const target of targets) {
+      const lexical = targetPath(target, input.cwd);
+      physical.push(
+        lexical === cwd && physicalCwd !== undefined
+          ? physicalCwd
+          : normalizeLinuxPath(await input.resolvePath(lexical, input.signal)),
+      );
+    }
   } catch (error) {
     return { refuse: "unresolved", detail: failureDetail(error) };
   }
-  const decision = searchDenyDecision({ targets, physical, cwd: input.cwd, masks });
+  const decision = searchDenyDecision({ targets, physical, cwd, masks, physicalCwd });
   if (decision.kind === "refuse") return { refuse: decision.reason, path: decision.path };
   if (decision.kind === "allow") return untouched();
-  return { argv: [input.argv[0] ?? SEARCH_PROGRAM, ...withSearchGlobs(input.argv.slice(1), decision.globs)] };
+  return { argv: [input.argv[0] ?? SEARCH_PROGRAM, ...withSearchGlobs(toolArgv, decision.globs)] };
 }

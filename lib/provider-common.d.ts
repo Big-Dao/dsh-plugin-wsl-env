@@ -1,7 +1,7 @@
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import type { Context } from "@deepseek-ai/cordis";
 import type { SessionRuntimeEntry } from "./session-runtime.js";
-import { type DenyMasks } from "./deny-reads.js";
+import { type DenyMasks, type DenySkipped } from "./deny-reads.js";
 /**
  * How long a session runtime must have been quiet before the sweep may end
  * the session of one that no live agent holds any more. The same window the
@@ -82,6 +82,10 @@ export declare function effectiveDenyMasks(options: {
     writableRoots?: readonly string[];
     wslPath: string;
     run: (argv: string[]) => Promise<string>;
+    /** Optional physical path resolver so symlinked workspaces are checked too. */
+    resolvePath?: (linuxPath: string) => Promise<string>;
+    /** Optional observer for entries skipped during the in-distro probe. */
+    onSkipped?: (skipped: readonly DenySkipped[]) => void;
     signal?: AbortSignal | undefined;
 }): Promise<DenyMasks>;
 /** Whether confined profiles shadow `/mnt`, with the explicit stance winning. */

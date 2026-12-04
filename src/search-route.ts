@@ -40,16 +40,18 @@
  * the result as arguments. Measured facts of ripgrep 15.1.0 shape them. A
  * `--glob` that matches later wins, so an exclude must come after the tool's
  * own `--glob=` and — being an option — before the `--` that starts the paths.
- * A glob is matched against the path relative to the working directory and
- * reads `*`, `?`, `[` and `{` as syntax, so a leading `/` anchors an exclude
- * at the top level (`!/creds` spares `sub/creds` where `!creds` would not) and
- * a denied path's own characters are escaped. A symlink named on the command
- * line is followed and walked under its given name, so a target is judged by
- * its physical path but excluded under the name rg walks it by. And rg names
- * what it walks by the target's own spelling — `..`, doubled slashes and
- * `./` segments included — so an exclude written relative to the working
- * directory never fires for a target spelled outside it: such a target
- * ({@link isPlainSearchTarget} decides) is refused, never searched.
+ * A glob is matched against the path relative to rg's own — physical — working
+ * directory and reads `*`, `?`, `[` and `{` as syntax, so a leading `/`
+ * anchors an exclude at the top level (`!/creds` spares `sub/creds` where
+ * `!creds` would not) and a denied path's own characters are escaped. A
+ * symlink named on the command line is followed and walked under its given
+ * name, so a target is judged by its physical path but excluded under the name
+ * rg walks it by. And rg names what it walks by the target's own spelling, so
+ * an exclude relates only to a spelling it can be matched against: a target
+ * spelled outside the working directory or with a segment rg echoes back
+ * (`..`, a doubled slash, a `./`) is refused whatever the directory is, and an
+ * absolute spelling is refused when the working directory is reached through a
+ * symlink ({@link searchSpellingRefusal} decides) — never searched unchecked.
  *
  * This is a TypeScript source built to `lib/search-route.js`; edit THIS file
  * and run `pnpm run build` — the artifact under `lib/` is generated, and
@@ -120,17 +122,98 @@ export type SearchDenyDecision =
   | { kind: "refuse", reason: "denied" | "spelling", path: string }
   | { kind: "exclude", globs: string[] };
 
+/** Short rg flags that consume the next argv word when given alone. */
+const RG_SHORT_VALUE_FLAGS = new Set(["A", "B", "C", "E", "M", "T", "d", "e", "f", "g", "j", "m", "r", "t"]);
+
+/** Long rg options that consume the next argv word when given without `=`. */
+const RG_LONG_VALUE_FLAGS = new Set([
+  "--after-context", "--before-context", "--color", "--colors", "--context",
+  "--context-separator", "--dfa-size-limit", "--encoding", "--engine",
+  "--field-context-separator", "--field-match-separator", "--file", "--glob",
+  "--hostname-bin", "--iglob", "--ignore-file", "--max-columns", "--max-count",
+  "--max-depth", "--max-filesize", "--path-separator", "--pre", "--pre-glob",
+  "--regex-size-limit", "--regexp", "--replace", "--sort", "--sortr",
+  "--threads", "--type", "--type-add", "--type-clear", "--type-not",
+]);
+
+/** Long options that widen traversal or read arbitrary files from disk. */
+const RG_UNSAFE_LONG_FLAGS = new Set(["--follow", "--file", "--ignore-file"]);
+
+/** Summary of one rg argument vector (program omitted) up to its option terminator. */
+export interface SearchArgvInspection {
+  /** Index of the real `--` option terminator, or -1 when absent. */
+  separator: number;
+  /** Whether the argv carries `--iglob`, which outranks `--glob` in ripgrep. */
+  hasIglob: boolean;
+  /** First argument that would widen traversal or bypass the separator, if any. */
+  unsafe?: string;
+}
+
+/**
+ * Scan rg's options (program omitted) up to the real `--` terminator.
+ *
+ * Unlike a bare `indexOf("--")`, this tracks value-taking options so an option
+ * value equal to `"--"` (for example `-e --`) is not mistaken for the
+ * terminator. It also notes `--iglob` (which overrides `--glob` regardless of
+ * position in ripgrep) and flags options or pre-separator positionals that
+ * would read outside the checked targets (`-L`/`--follow`, `-f`/`--file`,
+ * `--ignore-file`, or a positional before `--`).
+ *
+ * @param toolArgv - rg's arguments, without the program.
+ * @returns the separator position, `--iglob` presence, and any unsafe token.
+ */
+export function inspectSearchArgv(toolArgv: readonly string[]): SearchArgvInspection {
+  let separator = -1;
+  let hasIglob = false;
+  let unsafe: string | undefined;
+  const noteUnsafe = (token: string): void => {
+    if (unsafe === undefined) unsafe = token;
+  };
+  for (let index = 0; index < toolArgv.length; index += 1) {
+    const token = toolArgv[index];
+    if (token === undefined) continue;
+    if (token === "--") {
+      separator = index;
+      break;
+    }
+    if (token.startsWith("--")) {
+      const eq = token.indexOf("=");
+      const name = eq < 0 ? token : token.slice(0, eq);
+      if (name === "--iglob") hasIglob = true;
+      if (RG_UNSAFE_LONG_FLAGS.has(name)) noteUnsafe(token);
+      if (eq < 0 && RG_LONG_VALUE_FLAGS.has(name)) index += 1;
+      continue;
+    }
+    if (token.startsWith("-") && token.length > 1) {
+      let consumesNext = false;
+      for (let pos = 1; pos < token.length; pos += 1) {
+        const flag = token[pos];
+        if (flag === undefined) break;
+        if (flag === "L" || flag === "f") noteUnsafe(token);
+        if (RG_SHORT_VALUE_FLAGS.has(flag)) {
+          if (pos === token.length - 1) consumesNext = true;
+          break;
+        }
+      }
+      if (consumesNext) index += 1;
+      continue;
+    }
+    noteUnsafe(token);
+  }
+  return { separator, hasIglob, ...(unsafe === undefined ? {} : { unsafe }) };
+}
+
 /**
  * The search targets of one rg argument vector (the program left off): the
- * segments after the first `--`. The tool spells an explicit path with a bare
- * `--`, so an empty result means it named none and rg walks its working
- * directory.
+ * segments after the real `--` terminator. The tool spells an explicit path
+ * with a bare `--`, so an empty result means it named none and rg walks its
+ * working directory.
  *
  * @param toolArgv - rg's arguments, without the program.
  * @returns the paths after `--`, in order.
  */
 export function searchTargets(toolArgv: readonly string[]): string[] {
-  const separator = toolArgv.indexOf("--");
+  const { separator } = inspectSearchArgv(toolArgv);
   return separator < 0 ? [] : toolArgv.slice(separator + 1);
 }
 
@@ -148,33 +231,68 @@ function hasStraySegment(body: string): boolean {
 }
 
 /**
- * Whether one search target is a plain path inside the working directory —
- * the only spelling an exclude can be written against. rg names what it walks
- * by the target's own spelling, and an exclude is matched relative to the
- * working directory; for a target spelled outside it, or spelled with a
- * segment rg echoes back (`..`, a doubled slash, a `./` in the middle), the
- * exclude never fires and the listed path is searched (measured on ripgrep
- * 15.1.0). Such a target is refused instead.
+ * What the letters of one search target settle about its spelling, before
+ * anything is asked of the distro: `"relative"` (a relative path inside the
+ * working directory, without a stray segment), `"absolute"` (an absolute path
+ * inside the working directory as spelled, without a stray segment), or
+ * `"stray"` (no exclude can be written against it, whatever the working
+ * directory resolves to).
+ */
+export type SearchSpelling = "relative" | "absolute" | "stray";
+
+/**
+ * Sort one search target's spelling by its letters alone.
  *
  * A relative spelling may carry one leading `./` and one trailing `/`; `.` and
  * `./` are the working directory itself. An absolute spelling must be the
  * working directory or lie below it, written without a trailing `/` — the
- * root's own slash is its only empty segment.
+ * root's own slash is its only empty segment — and is not settled yet: see
+ * {@link searchSpellingRefusal}.
  *
  * @param target - the target as rg was given it.
  * @param cwd - the directory the search runs from.
- * @returns true when an exclude can be written against the target.
+ * @returns how the spelling stands on its own.
  */
-export function isPlainSearchTarget(target: string, cwd: string): boolean {
+export function searchTargetSpelling(target: string, cwd: string): SearchSpelling {
   if (!isPosixAbsolute(target)) {
-    if (target === "." || target === "./") return true;
+    if (target === "." || target === "./") return "relative";
     const body = target.replace(/^\.\//u, "").replace(/\/$/u, "");
-    return body.length > 0 && !hasStraySegment(body);
+    return body.length > 0 && !hasStraySegment(body) ? "relative" : "stray";
   }
   const directory = normalizeLinuxPath(cwd);
-  if (target === "/") return directory === "/";
-  if (!linuxPathContains(target, directory)) return false;
-  return !hasStraySegment(target.slice(1));
+  if (target === "/") return directory === "/" ? "absolute" : "stray";
+  if (!linuxPathContains(target, directory)) return "stray";
+  return hasStraySegment(target.slice(1)) ? "stray" : "absolute";
+}
+
+/**
+ * The first target whose spelling no exclude can be written against, or
+ * undefined when every target may be searched.
+ *
+ * A stray spelling is refused outright. An absolute spelling is settled by
+ * what the working directory resolves to: rg matches an exclude against paths
+ * relative to its own — physical — working directory, and names an absolute
+ * target's files by the spelling it was given. With `/home/u/proj` a symlink
+ * to `/mnt/data/proj`, rg names the file `/home/u/proj/src/x` while it matches
+ * against `/mnt/data/proj`, and an exclude never fires (measured on ripgrep
+ * 15.1.0). So an absolute spelling stands only while the working directory is
+ * its own physical path; until that is known it is refused too — the rule
+ * fails closed. A relative spelling never depends on it.
+ *
+ * @param targets - the targets as rg was given them.
+ * @param cwd - the directory the search runs from.
+ * @param physicalCwd - the path the working directory resolves to inside the
+ *   distro, or undefined while that has not been resolved.
+ * @returns the target to refuse, or undefined.
+ */
+export function searchSpellingRefusal(targets: readonly string[], cwd: string, physicalCwd: string | undefined): string | undefined {
+  const directory = normalizeLinuxPath(cwd);
+  const absoluteStands = physicalCwd !== undefined && normalizeLinuxPath(physicalCwd) === directory;
+  for (const target of targets) {
+    const spelling = searchTargetSpelling(target, directory);
+    if (spelling === "stray" || (spelling === "absolute" && !absoluteStands)) return target;
+  }
+  return undefined;
 }
 
 /**
@@ -192,7 +310,7 @@ function escapeGlob(path: string): string {
 /**
  * The anchored glob that excludes one denied path from one target's walk. The
  * caller has established that the path lies strictly below the target and
- * that the target is a plain path inside the working directory.
+ * that the target's spelling is one an exclude can be matched against.
  *
  * The glob is written where rg will look for it: the denied path is first
  * mapped back onto the target's own spelling — rg walks a symlink given on
@@ -208,8 +326,9 @@ function escapeGlob(path: string): string {
  */
 function searchExclusion(denied: string, target: string, base: string, cwd: string): string {
   // The caller has ruled out a target that is itself denied, so the denied
-  // path always lies strictly below the base and the suffix starts with `/`.
-  const suffix = denied.slice(base.length);
+  // path always lies strictly below the base. When `base === "/"` the root
+  // itself is the leading slash, so `denied` already carries it.
+  const suffix = base === "/" ? denied : denied.slice(base.length);
   const walked = normalizeLinuxPath(isPosixAbsolute(target) ? `${target}${suffix}` : `${cwd}/${target}${suffix}`);
   // Inside the working directory rg names the file by this relative path,
   // whichever plain spelling named the target.
@@ -219,33 +338,39 @@ function searchExclusion(denied: string, target: string, base: string, cwd: stri
 /**
  * Weigh one search's targets against the resolved denyReads masks.
  *
- * A target that is not a plain path inside the working directory refuses the
- * search first — no probe has run yet at that point in the caller — because
- * no exclude could be written for it. Then a target whose physical path is
- * itself hidden refuses the whole search. Both are named by the spelling the
- * model gave. Otherwise every denied directory or file that lies inside a
- * target becomes one exclude: a directory as `!/<path>/**`, a file as
- * `!/<path>`, directories first, each group sorted and deduplicated. A search
- * that touches nothing listed is allowed as it stands.
+ * A target whose spelling no exclude can be written against refuses the
+ * search first — no probe has run yet at that point in the caller. Then a
+ * target whose physical path is itself hidden refuses the whole search. Both
+ * are named by the spelling the model gave. Otherwise every denied directory
+ * or file that lies inside a target becomes one exclude: a directory as
+ * `!/<path>/**`, a file as `!/<path>`, directories first, each group sorted
+ * and deduplicated. A search that touches nothing listed is allowed as it
+ * stands.
  *
  * @param object - the targets as rg was given them, their physical paths in
- *   the same order, the working directory and the resolved masks.
+ *   the same order, the working directory and what it resolves to, and the
+ *   resolved masks.
  * @returns the decision.
  */
-export function searchDenyDecision({ targets, physical, cwd, masks }: {
+export function searchDenyDecision({ targets, physical, cwd, masks, physicalCwd }: {
   /** The search targets as rg was given them; `["."]` stands for the default. */
   targets: readonly string[];
   /** The physical path of each target, one per target. */
   physical: readonly string[];
   /** The directory the search runs from. */
   cwd: string;
+  /**
+   * The path the working directory resolves to inside the distro. An absolute
+   * target is accepted only when this is the working directory's own path, and
+   * is refused while it is not known; see {@link searchSpellingRefusal}.
+   */
+  physicalCwd?: string;
   /** The resolved denyReads masks. */
   masks: DenyMasks;
 }): SearchDenyDecision {
   const directory = normalizeLinuxPath(cwd);
-  for (const target of targets) {
-    if (!isPlainSearchTarget(target, directory)) return { kind: "refuse", reason: "spelling", path: target };
-  }
+  const stray = searchSpellingRefusal(targets, directory, physicalCwd);
+  if (stray !== undefined) return { kind: "refuse", reason: "spelling", path: stray };
   for (const [index, path] of physical.entries()) {
     if (isDeniedReadPath(path, masks)) return { kind: "refuse", reason: "denied", path: targets[index] ?? path };
   }
@@ -277,7 +402,10 @@ export function searchDenyDecision({ targets, physical, cwd, masks }: {
  * @returns the arguments with the excludes in place.
  */
 export function withSearchGlobs(toolArgv: readonly string[], globs: readonly string[]): string[] {
-  const flags = globs.map((glob) => `--glob=${glob}`);
-  const separator = toolArgv.indexOf("--");
+  const { separator, hasIglob } = inspectSearchArgv(toolArgv);
+  // In ripgrep's OverrideBuilder, `--iglob` outranks `--glob` regardless of
+  // command-line order; emit `--iglob=` excludes whenever `--iglob` is present.
+  const option = hasIglob ? "--iglob" : "--glob";
+  const flags = globs.map((glob) => `${option}=${glob}`);
   return separator < 0 ? [...toolArgv, ...flags] : [...toolArgv.slice(0, separator), ...flags, ...toolArgv.slice(separator)];
 }

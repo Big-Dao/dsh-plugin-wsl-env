@@ -221,8 +221,8 @@ export function parseDenyReadsFacts(text: string, entries: readonly string[]): D
   for (const raw of text.split(/\r?\n/u)) {
     const fact = factLine(raw);
     if (fact === undefined) continue;
-    if (fact.tag === "d") dirs.push(fact.value);
-    else if (fact.tag === "f") files.push(fact.value);
+    if (fact.tag === "d") dirs.push(normalizeLinuxPath(fact.value));
+    else if (fact.tag === "f") files.push(normalizeLinuxPath(fact.value));
     else {
       const index = Number(fact.value);
       const entry = Number.isInteger(index) ? entries[index] : undefined;
@@ -253,7 +253,7 @@ export function parseDenyReadsFacts(text: string, entries: readonly string[]): D
  */
 export function isDeniedReadPath(linuxPath: string, masks: DenyMasks): boolean {
   const path = normalizeLinuxPath(linuxPath);
-  return masks.dirs.some((dir) => linuxPathContains(path, dir)) || masks.files.some((file) => path === normalizeLinuxPath(file));
+  return masks.dirs.some((dir) => linuxPathContains(path, normalizeLinuxPath(dir))) || masks.files.some((file) => path === normalizeLinuxPath(file));
 }
 
 /**
@@ -268,7 +268,7 @@ export function isDeniedReadPath(linuxPath: string, masks: DenyMasks): boolean {
 export function denyReadsConflict(masks: DenyMasks, roots: readonly string[]): string | undefined {
   for (const root of roots) {
     const path = normalizeLinuxPath(root);
-    if (masks.dirs.some((dir) => linuxPathContains(path, dir)) || masks.files.some((file) => path === normalizeLinuxPath(file))) return root;
+    if (masks.dirs.some((dir) => linuxPathContains(path, normalizeLinuxPath(dir))) || masks.files.some((file) => path === normalizeLinuxPath(file))) return root;
   }
   return undefined;
 }

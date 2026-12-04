@@ -21,8 +21,9 @@
  * earlier `--ro-bind / /`, and the arguments still precede the profile's
  * closing `--`.
  *
- * Only the directories of path-shaped `GIT_*` values are granted — the
- * caller's own scratch, never the whole temp root.
+ * Only the directories of the explicit scratch-write `GIT_*` values
+ * (`GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`) are granted — the caller's own
+ * scratch, never arbitrary `GIT_*` paths or the whole temp root.
  *
  * This is a TypeScript source built to `lib/sandbox-route.js`; edit THIS file
  * and run `pnpm run build` — the artifact under `lib/` is generated, and
@@ -31,7 +32,7 @@
  * @module dsh-plugin-wsl-env/sandbox-route
  */
 
-import { isPosixAbsolute, isWslUnc, uncToPosix, windowsToLinuxMount } from "./paths.js";
+import { isPosixAbsolute, isWslUnc, normalizeLinuxPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
 import { translateGitEnvValue } from "./git-route.js";
 
 /** The program a distro-side confinement argv starts with. */
@@ -39,6 +40,14 @@ const SANDBOX_PROGRAM = "bwrap";
 
 /** The profile's closing separator: the caller's program follows it. */
 const SEPARATOR = "--";
+
+/**
+ * The only `GIT_*` environment variables whose translated host paths receive a
+ * writable scratch `--bind`. Read-only or repository-selecting variables
+ * (`GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_CONFIG_GLOBAL`, `GIT_DIR`, …)
+ * must not widen a sandbox's writable surface.
+ */
+const SCRATCH_BIND_ENV_NAMES = new Set(["GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]);
 
 /**
  * Translate one program argument that is WHOLLY a host coordinate into its
@@ -108,11 +117,12 @@ export function isSandboxArgv(argv: readonly unknown[] | undefined): boolean {
  * @returns the directory to bind, or undefined when nothing should be granted.
  */
 function bindFor(translated: string): string | undefined {
-  if (!isPosixAbsolute(translated) || translated === "/") return undefined;
-  const trimmed = translated.replace(/\/+$/u, "");
-  const cut = trimmed.lastIndexOf("/");
+  if (!isPosixAbsolute(translated)) return undefined;
+  const normalized = normalizeLinuxPath(translated);
+  if (normalized === "/") return undefined;
+  const cut = normalized.lastIndexOf("/");
   if (cut <= 0) return undefined;
-  const directory = trimmed.slice(0, cut);
+  const directory = normalized.slice(0, cut);
   return directory.length === 0 || directory === "/" ? undefined : directory;
 }
 
@@ -126,7 +136,7 @@ function bindFor(translated: string): string | undefined {
 export function sandboxScratchBinds(env: Record<string, string | undefined> | undefined): string[] {
   const binds: string[] = [];
   for (const [name, value] of Object.entries(env ?? {})) {
-    if (!name.startsWith("GIT_") || typeof value !== "string" || value.includes(";")) continue;
+    if (!SCRATCH_BIND_ENV_NAMES.has(name) || typeof value !== "string" || value.includes(";")) continue;
     const translated = translateGitEnvValue(value);
     if (translated === undefined || translated === value) continue;
     const directory = bindFor(translated);
@@ -144,7 +154,7 @@ export function sandboxScratchBinds(env: Record<string, string | undefined> | un
  */
 function withBinds(argv: readonly string[], binds: readonly string[]): string[] {
   if (binds.length === 0) return [...argv];
-  const separator = argv.lastIndexOf(SEPARATOR);
+  const separator = argv.indexOf(SEPARATOR);
   const inserted = binds.flatMap((directory) => ["--bind", directory, directory]);
   return [...argv.slice(0, separator), ...inserted, ...argv.slice(separator)];
 }
@@ -176,7 +186,7 @@ export function sandboxSpawnRewrite({ argv, cwd, wslPath, env }: {
   // The profile's own arguments are already distro coordinates; the program
   // arguments after the separator may carry host-canonical paths (the
   // worktree service's git/node argv), translated whole-argument only.
-  const separator = routedArgv.lastIndexOf(SEPARATOR);
+  const separator = routedArgv.indexOf(SEPARATOR);
   const argvInDistro = routedArgv.map((arg, index) => index > separator ? translateArgCoordinate(arg) : arg);
   const translated: Record<string, string | undefined> = {};
   const wslenv: string[] = [];

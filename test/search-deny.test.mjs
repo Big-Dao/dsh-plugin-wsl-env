@@ -196,6 +196,26 @@ await check("the guard escapes the glob syntax of a denied path", async () => {
   assert.deepEqual(verdict.argv, ["rg", "--json", "--regexp=hole", "--glob=!/d\\[1\\]/**", "--", "."]);
 });
 
+await check("a refused entry refuses the search as unchecked, carrying the entry's refusal", async () => {
+  resetDenyReadsCache();
+  // `~/.ssh` is a symlink to the Windows side: another letter case of its
+  // physical path names the same file, so the list cannot hold. The guard
+  // does not fall back to searching against the entries that would work.
+  const entry = "/mnt/c/Users/me/.ssh";
+  let resolved = 0;
+  const verdict = await searchDenyGuard({
+    ...INPUT,
+    entries: [entry],
+    run: async () => "c 0\n",
+    resolvePath: async (/** @type {string} */ linuxPath) => { resolved += 1; return linuxPath; },
+  });
+  assert.ok("refuse" in verdict, "the search is refused, not run against a list that cannot hold");
+  assert.equal(verdict.refuse, "unresolved");
+  assert.ok("detail" in verdict);
+  assert.match(verdict.detail, /^Invalid denyReads entry "\/mnt\/c\/Users\/me\/\.ssh": it resolves to a path on a case-insensitive file system/u, "the resolver's own refusal rides along, as it does on the other planes");
+  assert.equal(resolved, 0, "no target is resolved once the list is refused");
+});
+
 await check("an unresolved refusal carries the distro's own reason", async () => {
   resetDenyReadsCache();
   const target = await searchDenyGuard({ ...INPUT, resolvePath: async () => { throw new Error("agent out"); } });

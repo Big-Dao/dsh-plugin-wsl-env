@@ -18,14 +18,23 @@
  *      to the distro's `$HOME`, and `readlink -f` resolves a symlink so the
  *      mask lands on the path a reader actually reaches; with `$HOME` empty,
  *      every `~`/`~/...` entry is reported as skipped rather than probed at `/`.
- *   3. {@link parseDenyReadsFacts} turns that output into masks plus the
- *      entries that could not be masked, keeping only the outermost entry of
- *      a nested or duplicated run (bubblewrap refuses nested masks).
+ *      An entry that exists is also checked for something a mask cannot
+ *      survive — another letter case of its path naming the same file, which
+ *      is how a case-insensitive file system defeats every plane — and is
+ *      reported refused, `c`, when that is found and `u` when the check
+ *      itself cannot be run.
+ *   3. {@link parseDenyReadsFacts} turns that output into masks, the entries
+ *      that could not be masked, and the refused entries, keeping only the
+ *      outermost entry of a nested or duplicated run (bubblewrap refuses
+ *      nested masks).
  *   4. {@link resolveDenyMasks} runs the probe once per `(wslPath, distro,
  *      list)` and keeps the facts for a short TTL, so an entry that appears
  *      after the first probe is picked up when the facts expire. A probe
  *      failure is thrown, never read as "nothing to deny" — a configured deny
- *      list that silently disappears is worse than no boundary.
+ *      list that silently disappears is worse than no boundary. A refused
+ *      entry is thrown as well: the list is the operator's, and masking the
+ *      entries that would work while one of them hides nothing would report a
+ *      boundary that does not hold.
  *
  * This is a TypeScript source built to `lib/deny-reads.js`; edit THIS file
  * and run `pnpm run build` — the artifact under `lib/` is generated, and
@@ -47,6 +56,20 @@ export interface DenySkipped {
     /** Why the probe skipped it. */
     reason: "missing" | "type" | "home";
 }
+/**
+ * One configured entry that exists but that the probe refused to turn into a
+ * mask, because the mask would not hold. Not a skipped entry: nothing was
+ * missing, and the list is refused rather than shortened.
+ */
+export interface DenyRefused {
+    /** The entry as configured. */
+    entry: string;
+    /**
+     * `case`: another ASCII letter case of the physical path names the same
+     * file system object. `unverified`: the probe could not run that check.
+     */
+    reason: "case" | "unverified";
+}
 /** What one probe round produced. */
 export interface DenyResolved {
     /** The masks the bwrap profile binds. */
@@ -54,9 +77,18 @@ export interface DenyResolved {
     /** The entries the probe skipped, in probe-output order. */
     skipped: DenySkipped[];
 }
+/** What one probe round reported, before a caller acts on a refusal. */
+export interface DenyFacts extends DenyResolved {
+    /** The entries the probe refused, in probe-output order. */
+    refused: DenyRefused[];
+}
 /** The masks an empty deny list resolves to; the object and both arrays are frozen. */
 export declare const EMPTY_DENY_MASKS: DenyMasks;
-/** A configured denyReads entry that cannot be resolved; the caller surfaces entry and reason. */
+/**
+ * A configured denyReads entry the resolver refuses — one that is not a
+ * supported spelling, or one that exists but that a mask cannot hold on; the
+ * caller surfaces entry and reason.
+ */
 export declare class DenyReadError extends Error {
     /** The entry as configured. */
     readonly entry: string;
@@ -86,12 +118,29 @@ export declare class DenyReadsProbeError extends Error {
 export declare function validateDenyReadsConfig(values: readonly string[] | undefined): void;
 /**
  * The shell script the probe runs inside the distro. It prints one fact per
- * line per entry: `d <physical directory>`, `f <physical file>`, or — with
- * the entry's index instead of a path — `m` (missing), `o` (exists but is
- * neither directory nor file), `h` (`~` or `~/...` needed but `$HOME` is
- * empty: the entry is skipped, never expanded onto `/`). A symlink resolves
- * through `readlink -f`, so the reported path is the one a reader actually
- * reaches.
+ * line per entry: `d <physical directory>`, `f <physical file>`, or — with the
+ * entry's index instead of a path — one of five verdicts that name no path:
+ *
+ *   - `m` (missing), `o` (exists but is neither directory nor file) and `h`
+ *     (`~` or `~/...` needed but `$HOME` is empty) skip the entry: nothing is
+ *     masked, so no mask can be defeated.
+ *   - `c` refuses an entry that exists: changing the ASCII letter case of one
+ *     segment of its physical path still names the same file system object
+ *     (`stat -c %d:%i` answers alike). The mask lands on one spelling, and on
+ *     a case-insensitive file system — a Windows drive under `/mnt`, exFAT,
+ *     NTFS, a network share — the same file stays reachable under another, on
+ *     every plane.
+ *   - `u` refuses an entry that exists when that check cannot be run: the
+ *     distro has no usable `stat` or `tr`, `stat` reports no device and inode
+ *     number, or the physical path cannot be reported truthfully on one line
+ *     (it contains a line break, or begins or ends with a space or tab — the
+ *     parser would read it back altered). A check that did not run is never
+ *     reported as "nothing found".
+ *
+ * A symlink resolves through `readlink -f`, so a reported path is the one a
+ * reader actually reaches. The body is POSIX `sh` — the distro's may be dash
+ * or BusyBox ash — and uses nothing beyond `[`, `case`, parameter expansion
+ * and the `printf`, `tr` and `stat` commands.
  *
  * @returns the `sh -c` body.
  */
@@ -108,18 +157,21 @@ export declare function denyReadsProbeScript(): string;
  */
 export declare function denyReadsProbeArgv(wslPath: string, distro: string, entries: readonly string[]): string[];
 /**
- * Parse the probe's lines into masks and skipped entries, then keep only the
- * outermost mask of a nested or duplicated run: directories are sorted by
- * length ascending and an entry inside an already-kept directory is dropped,
- * and a file inside (or equal to) a kept directory is dropped with it —
- * bubblewrap refuses a mask nested inside another, and a nested mask adds no
- * hiding.
+ * Parse the probe's lines into masks, skipped entries and refused entries,
+ * then keep only the outermost mask of a nested or duplicated run:
+ * directories are sorted by length ascending and an entry inside an
+ * already-kept directory is dropped, and a file inside (or equal to) a kept
+ * directory is dropped with it — bubblewrap refuses a mask nested inside
+ * another, and a nested mask adds no hiding. A refused entry adds no mask;
+ * whether that refuses the whole list is the resolver's decision, so this
+ * function stays pure and throws nothing.
  *
  * @param text - the probe's stdout.
  * @param entries - the configured entries, which the per-index facts name.
- * @returns the masks and the skipped entries, in probe-output order.
+ * @returns the masks, the skipped entries and the refused entries, each in
+ *   probe-output order.
  */
-export declare function parseDenyReadsFacts(text: string, entries: readonly string[]): DenyResolved;
+export declare function parseDenyReadsFacts(text: string, entries: readonly string[]): DenyFacts;
 /**
  * Whether a Linux path is denied: under (or equal to) a denied directory, or
  * exactly a denied file. The input is normalized first, so a caller holding a
@@ -155,9 +207,17 @@ export declare function resetDenyReadsCache(): void;
  * re-running it after {@link DENY_FACTS_TTL_MS} so an entry that appears
  * later is masked too.
  *
+ * A refused entry refuses the whole list: one entry that a mask cannot hold
+ * on would leave the list reporting a boundary that does not exist. The
+ * refusal is a fact like any other — it is remembered for the TTL, so a
+ * misconfigured list does not probe the distro on every call, and the next
+ * resolution after that probes again. A probe that cannot answer is not
+ * remembered at all.
+ *
  * @param options - the configured entries, transport, distro and host runner.
  * @returns the masks and the skipped entries.
- * @throws {DenyReadError} naming the first entry that is not a supported spelling.
+ * @throws {DenyReadError} naming the first entry that is not a supported
+ *   spelling, or that the probe refused.
  * @throws {DenyReadsProbeError} when the probe cannot answer or reports fewer
  *   entries than the list names.
  */

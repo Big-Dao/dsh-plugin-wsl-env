@@ -172,7 +172,7 @@ I/O 就可能绕过 bwrap 围栏。独立 CLI 看不到服务，因此 in-app �
 |---|---|---|---|
 | `SANDBOX_UNAVAILABLE` | environment | `sandbox.bwrap`、`sandbox.bwrap-usable`、`functional.sandbox` | 所请求的隔离无法强制：无可用 bubblewrap，配置的 `socketIsolation` 探针无法回答，或配置的 `denyReads` 名单解析失败——读不到发行版里的路径事实，或返回的行数与条目数不符；修复发行版访问，或清空 `denyReads` |
 | `FS_SANDBOX_DENIED` | policy | `functional.sandbox`（围栏形状） | 文件效果策略拒绝了写入，或内核在驻留 agent 的 profile 处拒绝 |
-| `SANDBOX_INVALID_ROOT` | configuration | `sandbox.grants`（`writableRoots` 的格式与物理目录；`additionalWritableRoots` 的跨世界判定仍按首次使用；`denyReads` 的冲突本版没有检查行） | 额外可写目录格式错误、指向另一个世界，或未通过物理目录检查；或 `denyReads` 名单与工作区、`writableRoots` 的条目冲突——工作区或该条目落在名单路径之内。名单条目本身不合格式（UNC、盘符、相对路径）不属于此码：行启动时就报错 |
+| `SANDBOX_INVALID_ROOT` | configuration | `sandbox.grants`（`writableRoots` 的格式与物理目录；`additionalWritableRoots` 的跨世界判定仍按首次使用；`denyReads` 的冲突与被拒条目本版没有检查行） | 额外可写目录格式错误、指向另一个世界，或未通过物理目录检查；或 `denyReads` 名单与工作区、`writableRoots` 的条目冲突——工作区或该条目落在名单路径之内；或名单里的条目被探测拒绝——物理路径落在大小写不敏感的文件系统上（换个字母大小写就是同一个文件），或发行版里做不了这项核对。名单条目本身不合格式（UNC、盘符、相对路径）不属于此码：行启动时就报错 |
 | `FS_OUTSIDE_DISTRO` | policy | `config.effective`（生效的 `distro`） | 围栏钉死时路径指向另一 distro 的共享；或变更所带沙箱策略的 workspace 属另一 distro |
 | `FS_READ_DENIED` | policy | —（本版没有对应的检查行） | 该路径被 `denyReads` 名单隐藏：操作者的配置选择，按物理路径比对、每次调用时决定，doctor 的 verdict 预测不了；含义与修复见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#错误码) |
 | `FS_IO_ERROR` | environment | `distro.reachable`、`distro.disk`、`host.disk`、`agent.handshake`、`agent.home-writable`、`functional.exec`、`functional.fs` | 兜底：agent 失联、distro 僵死、磁盘满、无法映射的路径 |
@@ -201,8 +201,18 @@ agent 的结构化 FS 原因（`notfound`、`notdir`、`perm`、`loop`、`stale`
 environment 类拒绝：命令会点名档位与补救，`pnpm run probe:sandbox` 是验证。
 配置的 `denyReads` 名单解析失败是另一种：doctor 本版没有对应的检查行，命令
 以 `SANDBOX_UNAVAILABLE` 点名原因，消息带
-`denyReads: could not read the distro's path facts`。这两种之外，若某个
-**environment** 类错误码反复出现而 doctor 显示 `ready`，
-那是缺陷——附上 `doctor --bundle` 输出提报
+`denyReads: could not read the distro's path facts`。名单里的条目被探测拒绝是第三种：
+物理路径落在大小写不敏感的文件系统上（如 Windows 盘），或发行版里做不了这项核对
+（没有 `stat`、`tr`）时，命令以 `SANDBOX_INVALID_ROOT` 点名条目，消息以
+`Invalid denyReads entry` 开头，读文件与变更工具报 `FS_IO_ERROR`，搜索被拒绝——这是
+**配置**问题，照消息里的补救处理，doctor 本版没有检查行。这三种之外，若某个
+**environment** 类错误码反复出现而 doctor 显示 `ready`，那是缺陷——附上
+`doctor --bundle` 输出提报
 （[setup report](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/.github/ISSUE_TEMPLATE/setup_report.yml)
 会携带它）。
+
+还有一条不是失败，只在应用日志里：`wsl-shell` 行带着非空名单启动、却没有同时设
+`interopVisibility: masked`（或 `disabled`）与 `socketIsolation: strict` 时，会记一条 warn
+（`wsl-shell: denyReads is set, but the list does not hold for commands`），点名缺的是
+哪一个。此时名单对命令面不成立——命令仍可经 Windows 程序读发行版文件——处理办法见
+[CONFIGURATION](CONFIGURATION.zh.md#hidden-paths-denyreads)。

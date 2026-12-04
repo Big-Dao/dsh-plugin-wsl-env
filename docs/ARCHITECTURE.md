@@ -311,7 +311,18 @@ probe failure refuses the command instead of running unmasked.
 the `denyReads` list on the three rows resolves to. `lib/deny-reads.js` resolves
 the list inside the distro — each entry goes through `readlink -f` for its
 physical path and type, in one `wsl.exe --exec sh -c` round trip, cached for 60
-seconds per (`wslPath`, distro, list). Each directory adds
+seconds per (`wslPath`, distro, list). The script prints one fact per entry:
+`d`/`f` with the physical path; `m`/`o`/`h` with the index, for a skipped entry.
+An entry that resolves to an existing directory or file also passes two checks
+before it is reported `d`/`f`: `c` when changing the ASCII letter case of one
+segment of the physical path still answers the same `stat -c %d:%i` — the path
+lies on a case-insensitive file system, where a mask covers one spelling only;
+`u` when the check cannot run — no usable `stat` or `tr` in the distro (the
+script self-tests them first), no `dev:ino`, or a physical path with a line
+break or leading or trailing whitespace. `c` and `u` carry the index too; the
+resolver throws `DenyReadError` for the first refused entry of the list, which
+`effectiveDenyMasks` maps to `SandboxInvalidRootError` (`SANDBOX_INVALID_ROOT`):
+the whole list is refused and the confined operation does not run. Each directory adds
 `--tmpfs <dir> --remount-ro <dir>` and becomes an empty read-only directory;
 each file adds `--ro-bind /dev/null <file>` and reads as `Permission denied`.
 The masks come after every writable bind, so they win over a grant that contains
@@ -342,7 +353,11 @@ absolutely while the working directory is reached through a symlink), or when
 the check itself cannot run (the list probe fails, or a target's physical path
 cannot be resolved). The masks are a narrowing: they do not touch tokens in
 environment variables or the root plane, and `enforcement` still reports
-`partial`.
+`partial`. **The command plane has a precondition**: the masks act inside bwrap's
+mount namespace only, and under the default configuration a confined command can
+still read the distro's files through a Windows program; the list holds for
+commands only with `interopVisibility: masked` and `socketIsolation: strict` —
+see [CONFIGURATION](CONFIGURATION.md#hidden-paths-denyreads).
 
 ### The root plane's `ctx.sandbox`
 
@@ -464,13 +479,13 @@ described after the table.
 | Code | Raised by | Meaning | What clears it |
 |---|---|---|---|
 | `SANDBOX_UNAVAILABLE` | `WslSandbox.confine`; `effectiveDenyMasks` (the command and confined-write planes) | the requested mode cannot be enforced: no usable `bwrap` in the distro; or `denyReads` is configured and the list could not be resolved — the distro's path facts cannot be read, or come back incomplete | install `bubblewrap` there (a failed probe is re-run, so no restart is needed), or set `sandbox: false`. For a list that cannot be resolved, repair the distro access or clear `denyReads`; the text rides the upstream template and suggests `danger-full-access`, which only removes the command's confinement and is not a remedy |
-| `SANDBOX_INVALID_ROOT` | `effectiveWritableRoots` (both providers); `effectiveDenyMasks` | an entry in `writableRoots` or `additionalWritableRoots` is malformed, names another world, or fails the one-time physical-directory check; or the `denyReads` list swallows the workspace (the session could not see its own workspace) or one of the `writableRoots` entries | fix the entry; create the directory inside the distro first, use an absolute Linux path or `~/...`, and use the physical directory rather than a symlink. For a list conflict, remove that list entry or that grant |
+| `SANDBOX_INVALID_ROOT` | `effectiveWritableRoots` (both providers); `effectiveDenyMasks` | an entry in `writableRoots` or `additionalWritableRoots` is malformed, names another world, or fails the one-time physical-directory check; or the `denyReads` list swallows the workspace (the session could not see its own workspace) or one of the `writableRoots` entries; or an entry of the list is refused by the probe — its physical path lies on a case-insensitive file system (another letter case is the same file), or the distro cannot run that check (the message starts with `Invalid denyReads entry`) | fix the entry; create the directory inside the distro first, use an absolute Linux path or `~/...`, and use the physical directory rather than a symlink. For a list conflict, remove that list entry or that grant; for a refused entry, move the path into the distro's own file system or remove it, and install `stat` and `tr` where the distro lacks them |
 | `FS_SANDBOX_DENIED` | `WslFileSystem.checkedTarget`, and `lib/fsio-agent.js` (a write the confined resident's mount table refused, classified from the kernel's `read-only file system`) | the file-effect policy refused the write: `read-only`, or a target outside the writable roots — or the kernel refused it at the resident's profile | a wider permission for that one call, or a session workspace that contains the target |
 | `FS_OUTSIDE_DISTRO` | `WslFileSystem.worldPath`; `WslFileSystem.mutationAgent` (a mutation whose policy workspace belongs to another distro, refused before any bind — the command plane's guard mirrored) | `worldPath`: `distro` is fixed (`default` or a name), `restrictToDistro` is on, and the path names **another distro**'s share — with `distro: ''`/`auto` a UNC target is served by its own distro, so the fence has nothing foreign to refuse. `mutationAgent`: the sandbox policy's workspace belongs to another distro. A configuration fence, not a sandbox decision | set `distro` to `''`/`auto` (the default), or open a session in that distro; for mutations also align the policy's workspace with the session distro. A wider permission does **not** lift it |
 | `FS_READ_DENIED` | the read entries of `WslFileSystem` (`stat`, `lstat`, `readText`, `streamText`, `readBytes`, `readByteRange`, `listDir`, `watch`) and its mutation entries (`writeText`, `writeBytes`, `editText`, `patchText`, `deleteFile`, and both ends of a `moveFile`; the mutation entries guard only under `workspace-write`) | the path is hidden from this session by `denyReads` — an operator's configuration choice, compared by physical path; two texts (`cannot read` / `cannot modify`) | not a fence refusal: a wider permission mode is not the remedy. Ask the user to run the step themselves, or to change `denyReads` |
 | `FS_NOT_OBSERVED` | `lib/fs-substrate.js` (`writeText`, `writeBytes`; the agent's `exists` conclusion, mapped in `lib/fsio-agent.js`) | a guarded create (`createIfAbsent`) targeted a file that exists and had not been read first | read the file, then overwrite with the version guard or edit it |
 | `FS_STALE_VERSION` | `lib/fs-substrate.js` (`writeText`, `writeBytes`, `editText`; the agent's `stale` conclusion, mapped in `lib/fsio-agent.js`) | the version the caller holds no longer matches: the file changed, or is gone | read it again and retry with the fresh version |
-| `FS_IO_ERROR` | the filesystem stack: `lib/fs-decisions.js` (the substrate is unavailable), `lib/fsio-agent.js` (a `perm`/`loop`/`io` reason or a malformed record), `lib/wsl-filesystem.js` (a path that cannot be mapped, or a `SandboxUnavailableError`), and `WslFileSystem.watch` | the catch-all I/O failure — most often the resident agent is out or the distro returned an I/O error, the "agent outage fails closed" case above. A watch target outside the selected distro is the narrow one; when the `denyReads` probe fails, the read and mutation entries report this code too, with a message carrying `denyReads: could not read the distro's path facts` | get the resident back (check `wsl.exe -l -v`, then restart the session); for a watch, aim it at a distro path — the watch itself runs where the files live (`lib/watcher.js`); for a failed `denyReads` probe, repair the distro access or clear `denyReads` |
+| `FS_IO_ERROR` | the filesystem stack: `lib/fs-decisions.js` (the substrate is unavailable), `lib/fsio-agent.js` (a `perm`/`loop`/`io` reason or a malformed record), `lib/wsl-filesystem.js` (a path that cannot be mapped, or a `SandboxUnavailableError`), and `WslFileSystem.watch` | the catch-all I/O failure — most often the resident agent is out or the distro returned an I/O error, the "agent outage fails closed" case above. A watch target outside the selected distro is the narrow one; when the `denyReads` probe fails, the read and mutation entries report this code too, with a message carrying `denyReads: could not read the distro's path facts`; so they do when the probe refuses an entry (the refused entry's `SandboxInvalidRootError` reaches `peerError` the same way), with the `Invalid denyReads entry` reason in the message | get the resident back (check `wsl.exe -l -v`, then restart the session); for a watch, aim it at a distro path — the watch itself runs where the files live (`lib/watcher.js`); for a failed `denyReads` probe, repair the distro access or clear `denyReads` |
 | `FS_NOT_FOUND` | `lib/fsio-agent.js` and `lib/fs-substrate.js` (the agent's `notfound`/`notdir` conclusion, an empty path, or a missing edit target), and the host filesystem stack behind a drive path | the path does not exist — the ordinary answer | — |
 | `FS_NOT_REGULAR_FILE` | `lib/fsio-agent.js`, `lib/fs-substrate.js` | the target is not a regular file where one is required: a directory, symlink or device on a read, or a non-file target on a write | point the call at a regular file |
 | `FS_NOT_DIRECTORY` | `lib/fsio-agent.js` (`listChildren`) | the target is not a directory, so there are no children to list | list a directory |

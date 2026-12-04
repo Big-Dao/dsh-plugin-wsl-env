@@ -141,18 +141,49 @@ list and search tools refuse a listed target, and so do the mutation tools
 under `workspace-write` (configuration is in
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#hidden-paths-denyreads)). It
 narrows what a confined session can read and does not change the reported
-enforcement level: `enforcement` stays `partial`. Two boundaries are stated as
-they are. First, the read tool's guard is a host-side path check, and the check
-and the read are two steps — a model that uses a background command to flip a
-workspace directory at speed between a real directory and a symlink into a
-listed one can get the read tool to read a listed file some of the time; this
-version does not close it. Second, the check compares paths and does not
-recognize a hard link or a bind-mount alias of the same file from outside the
-list. The list does not touch tokens in environment variables and does not
-reach the root plane (the GUI file tree, the directory picker, a terminal the
-person opens, the `fs-routing` row and the root `sandbox-wsl` row still read a
-listed path); MCP servers, LSP and host-side tools are outside its coverage as
-well. The full boundary is in
+enforcement level: `enforcement` stays `partial`.
+
+**The command plane has a precondition.** Under the default configuration
+Windows interop is visible: a confined command can start a Windows program,
+which reads the distro's files through `\\wsl.localhost\<distro>\…`, a path that
+does not go through bwrap's mount namespace. The list holds for commands only
+with `interopVisibility: masked` (or interop closed in the distro and
+`disabled` declared) together with `socketIsolation: strict`; while the pair
+is missing the `wsl-shell` row logs a warning at start and runs all the same.
+The remaining boundaries, listed as they are:
+
+- **The two-step check**: read, change and search all decide first and act
+  afterwards. The guard judges by the physical path it resolves at that moment,
+  and only then is anything read or written; the search guard decides before rg
+  starts, and rg follows a symlink given on the command line. A model that uses
+  a background command to flip a workspace directory at speed between a real
+  directory and a symlink into a listed one can get a read, a change or a
+  search to land inside the list some of the time; this version does not close
+  it.
+- **Case-insensitive mounts**: on a case-insensitive file system another letter
+  case is the same file. Such an entry is refused, together with the whole
+  list, instead of masked.
+- **Hard links and bind mounts**: the check compares paths and does not
+  recognize a hard link or a bind-mount alias of the same file from outside the
+  list.
+- **Windows interop**: see above. The file tools and the search are not
+  affected by it.
+- **`/proc`**: the session runtime builds no PID namespace, so `/proc` lists
+  every process. Measured on WSL kernel 6.18.58.1, a process inside the sandbox
+  cannot read an outside same-user process's `/proc/<pid>/root`, `cwd` or
+  `environ`; older WSL kernels are unverified. This is the sandbox's existing
+  boundary as a whole, not `denyReads`' alone.
+- **Out of scope**: the list does not touch tokens in environment variables and
+  does not reach the root plane (the GUI file tree, the directory picker, a
+  terminal the person opens, the `fs-routing` row and the root `sandbox-wsl` row
+  still read a listed path); MCP servers, LSP and host-side tools are outside
+  its coverage as well.
+- **Reads follow the deployment's default mode**: the read tools' list check
+  ignores the single call. In a deployment whose default is
+  `danger-full-access`, or whose `wsl-fs` row has `sandbox: false`, the read
+  tools stay unbound by the list after the session narrows a command.
+
+The full boundary is in
 [docs/LIMITATIONS.md](docs/LIMITATIONS.md#the-sandbox).
 
 ## Credentials

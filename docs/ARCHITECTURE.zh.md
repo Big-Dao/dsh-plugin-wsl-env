@@ -268,6 +268,13 @@ systemd 管理器的 bus 与 private socket，
 **读取遮蔽。** `bwrapProfileArgs` 还接受 `denyMasks`——三行上 `denyReads` 名单解析出的
 物理路径。`lib/deny-reads.js` 在发行版内解析名单：每个条目经 `readlink -f` 取物理路径
 并判断类型，一次 `wsl.exe --exec sh -c` 往返，按（`wslPath`、发行版、名单）缓存 60 秒。
+脚本每个条目打印一行事实：`d`/`f` 带物理路径；`m`/`o`/`h` 带序号，表示跳过。解析到
+现存目录或文件的条目还要过两项核对才报 `d`/`f`：把物理路径的某一段只换 ASCII 字母的
+大小写之后 `stat -c %d:%i` 仍是同一个对象，报 `c`——路径落在大小写不敏感的文件系统上，
+遮蔽只盖得住一种写法；核对做不了，报 `u`——发行版里没有可用的 `stat` 或 `tr`（脚本
+开头自检）、取不到 `dev:ino`，或物理路径含换行、回车、首尾带空白。`c`、`u` 都带序号，
+解析器为名单里第一个被拒的条目抛 `DenyReadError`，经 `effectiveDenyMasks` 映射成
+`SandboxInvalidRootError`（`SANDBOX_INVALID_ROOT`）：整份名单被拒，受限操作不运行。
 每个目录追加 `--tmpfs <dir> --remount-ro <dir>`，成为空的只读目录；每个文件追加
 `--ro-bind /dev/null <file>`，读出 `Permission denied`。遮蔽排在所有可写绑定之后，所以
 压过包含它的授权；同一份遮蔽进入命令 profile、受限写入常驻和会话运行时，也进入后两者
@@ -286,7 +293,10 @@ systemd 管理器的 bus 与 private socket，
 无法生效（离开工作目录，含 `..`、连续斜杠、路径中间的 `./` 段，或工作目录经由符号链接
 到达时的绝对写法），或检查本身做不了（名单探测失败、目标的物理路径取不到）时，整次
 搜索以 rg 的错误码 2 拒绝。遮蔽是收窄：它不处理环境变量里的令牌，不作用于根平面，
-`enforcement` 仍上报 `partial`。
+`enforcement` 仍上报 `partial`。**命令面有前提**：遮蔽只在 bwrap 的挂载命名空间里生效，
+默认配置下受限命令仍可经 Windows 程序读发行版文件；名单要对命令成立，必须同时设
+`interopVisibility: masked` 与 `socketIsolation: strict`，见
+[CONFIGURATION](CONFIGURATION.zh.md#hidden-paths-denyreads)。
 
 ### 根组合层的 `ctx.sandbox`
 
@@ -386,13 +396,13 @@ sandbox fact 上报为 `windowsDrive: "masked"`（或 `"visible"`），但那是
 | 错误码 | 抛出方 | 含义 | 如何解除 |
 |---|---|---|---|
 | `SANDBOX_UNAVAILABLE` | `WslSandbox.confine`；`effectiveDenyMasks`（命令与受限写入面） | 所请求的模式无法强制：发行版内没有可用的 `bwrap`；或配置了 `denyReads` 而名单解析失败——发行版里的路径事实读不到，或返回不完整 | 在发行版内安装 `bubblewrap`（失败的探测会重跑，无需重启），或设置 `sandbox: false`。名单解析失败时修复发行版访问，或清空 `denyReads`；文案套用上游模板，会建议放宽到 `danger-full-access`，那只是让命令不再受限，不是解法 |
-| `SANDBOX_INVALID_ROOT` | `effectiveWritableRoots`（两个提供者）；`effectiveDenyMasks` | `writableRoots` 或 `additionalWritableRoots` 中的条目格式错误、指向另一个世界，或未通过一次性物理目录检查；或 `denyReads` 名单吞掉了工作区（会话会看不到自己的工作区），或 `writableRoots` 的某个条目 | 修正该条目；先在发行版内创建目录，使用绝对 Linux 路径或 `~/...`，并使用物理目录而非符号链接。名单冲突时删掉那条名单条目，或那项授权 |
+| `SANDBOX_INVALID_ROOT` | `effectiveWritableRoots`（两个提供者）；`effectiveDenyMasks` | `writableRoots` 或 `additionalWritableRoots` 中的条目格式错误、指向另一个世界，或未通过一次性物理目录检查；或 `denyReads` 名单吞掉了工作区（会话会看不到自己的工作区），或 `writableRoots` 的某个条目；或名单里的条目被探测拒绝——物理路径落在大小写不敏感的文件系统上（换个字母大小写就是同一个文件），或发行版里做不了这项核对（消息以 `Invalid denyReads entry` 开头） | 修正该条目；先在发行版内创建目录，使用绝对 Linux 路径或 `~/...`，并使用物理目录而非符号链接。名单冲突时删掉那条名单条目，或那项授权；条目被拒时把路径挪进发行版自己的文件系统或删掉它，发行版里没有 `stat`、`tr` 就装上 |
 | `FS_SANDBOX_DENIED` | `WslFileSystem.checkedTarget`，以及 `lib/fsio-agent.js`（受限常驻 agent 的挂载表拒绝的写入，按内核的 `read-only file system` 归类） | 文件效果策略拒绝了写入：`read-only`，或目标位于可写根之外——或内核在常驻 agent 的 profile 处拒绝了它 | 为那一次调用放宽权限，或让会话工作区包含该目标 |
 | `FS_OUTSIDE_DISTRO` | `WslFileSystem.worldPath`；`WslFileSystem.mutationAgent`（沙箱策略的 workspace 属另一个发行版时，先于任何绑定拒绝变更，与命令面守卫同口径） | `worldPath`：`distro` 被固定（`default` 或某名称）、`restrictToDistro` 开启，而该路径指向**另一个发行版**的共享——`distro: ''`/`auto` 时，UNC 目标由它自己的发行版服务，围栏没有外来目标可拒。`mutationAgent`：沙箱策略的 workspace 属另一个发行版。这是配置围栏，不是沙箱决策 | 把 `distro` 设为 `''`/`auto`（默认），或在该发行版中打开会话；变更面还需让策略的 workspace 与会话 distro 对齐。更宽的权限**不能**解除它 |
 | `FS_READ_DENIED` | `WslFileSystem` 的读入口（`stat`、`lstat`、`readText`、`streamText`、`readBytes`、`readByteRange`、`listDir`、`watch`）与变更入口（`writeText`、`writeBytes`、`editText`、`patchText`、`deleteFile`、`moveFile` 的源与目的地；变更入口只在 `workspace-write` 下设守卫） | 该路径被本会话的 `denyReads` 隐藏——操作者的配置选择，按物理路径比对；文案两种（`cannot read` / `cannot modify`） | 不是围栏拒绝：放宽权限模式不是解法。请用户自己执行这一步，或修改 `denyReads` |
 | `FS_NOT_OBSERVED` | `lib/fs-substrate.js`（`writeText`、`writeBytes`；agent 的 `exists` 结论，在 `lib/fsio-agent.js` 中映射） | 受守卫的创建（`createIfAbsent`）指向一个已存在且此前未被读取的文件 | 先读取该文件，然后用版本守卫覆盖或编辑它 |
 | `FS_STALE_VERSION` | `lib/fs-substrate.js`（`writeText`、`writeBytes`、`editText`；agent 的 `stale` 结论，在 `lib/fsio-agent.js` 中映射） | 调用方持有的版本不再匹配：文件已变更或已消失 | 重新读取，并以新版本重试 |
-| `FS_IO_ERROR` | 文件系统栈：`lib/fs-decisions.js`（substrate 不可用）、`lib/fsio-agent.js`（`perm`/`loop`/`io` 原因或畸形记录）、`lib/wsl-filesystem.js`（无法映射的路径，或 `SandboxUnavailableError`），以及 `WslFileSystem.watch` | 兜底的 I/O 失败——最常见的是常驻 agent 不在，或发行版返回 I/O 错误，即上文的「agent 中断时失败关闭」情形。监视目标落在所选发行版之外则属于较窄的情形；`denyReads` 名单探测失败时，读入口与变更入口也报这一码，消息带 `denyReads: could not read the distro's path facts` | 恢复常驻 agent（检查 `wsl.exe -l -v`，然后重启会话）；对于监视，把目标指向发行版路径——监视本身运行在文件所在处（`lib/watcher.js`）；`denyReads` 探测失败时修复发行版访问，或清空 `denyReads` |
+| `FS_IO_ERROR` | 文件系统栈：`lib/fs-decisions.js`（substrate 不可用）、`lib/fsio-agent.js`（`perm`/`loop`/`io` 原因或畸形记录）、`lib/wsl-filesystem.js`（无法映射的路径，或 `SandboxUnavailableError`），以及 `WslFileSystem.watch` | 兜底的 I/O 失败——最常见的是常驻 agent 不在，或发行版返回 I/O 错误，即上文的「agent 中断时失败关闭」情形。监视目标落在所选发行版之外则属于较窄的情形；`denyReads` 名单探测失败时，读入口与变更入口也报这一码，消息带 `denyReads: could not read the distro's path facts`；名单里的条目被探测拒绝时同样报这一码（被拒的 `SandboxInvalidRootError` 也经 `peerError` 落到这里），消息里带着 `Invalid denyReads entry` 的拒绝理由 | 恢复常驻 agent（检查 `wsl.exe -l -v`，然后重启会话）；对于监视，把目标指向发行版路径——监视本身运行在文件所在处（`lib/watcher.js`）；`denyReads` 探测失败时修复发行版访问，或清空 `denyReads` |
 | `FS_NOT_FOUND` | `lib/fsio-agent.js` 与 `lib/fs-substrate.js`（agent 的 `notfound`/`notdir` 结论、空路径，或缺失的编辑目标），以及盘符路径背后的宿主文件系统栈 | 路径不存在——普通的回答 | — |
 | `FS_NOT_REGULAR_FILE` | `lib/fsio-agent.js`、`lib/fs-substrate.js` | 目标在要求普通文件处不是普通文件：读取时的目录、符号链接或设备，或写入时的非文件目标 | 把调用指向普通文件 |
 | `FS_NOT_DIRECTORY` | `lib/fsio-agent.js`（`listChildren`） | 目标不是目录，因此没有子项可列 | 改为列出目录 |

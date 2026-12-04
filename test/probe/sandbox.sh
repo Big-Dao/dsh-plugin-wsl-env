@@ -25,6 +25,10 @@
 # default profile can reach the user manager, `session-bus` cannot, and
 # `strict` also shadows the system bus, the container sockets that exist and
 # the WSL interop transport (`/run/WSL`), so a copied Windows executable fails.
+# The `denyReads` masks are measured on the same shipped argv: a listed
+# directory is an empty read-only tmpfs, a listed file is unreadable, the mask
+# wins over a writable grant that contains it, and the shipped resolver and
+# search guard are exercised against this distro's readlink and rg.
 #
 # Exit status: 0 when every behavioural expectation holds. The WSL interop
 # escape is reported as INFO, not FAIL — a Linux sandbox cannot govern a
@@ -61,7 +65,11 @@ const writableRoots = process.argv.slice(4);
 const socketMasks = (process.env.DSH_SOCKET_MASKS ?? "").split("\n").filter(Boolean);
 const pidNamespace = process.env.DSH_NO_PID_NS !== "1";
 const maskInterop = process.env.DSH_MASK_INTEROP === "1";
-console.log(bwrapProfileArgs({ mode, workspaceRoot }, { maskWindowsDrive, writableRoots, socketMasks, pidNamespace, maskInterop }).join("\n"));
+const denyMasks = {
+  dirs: (process.env.DSH_DENY_DIRS ?? "").split("\n").filter(Boolean),
+  files: (process.env.DSH_DENY_FILES ?? "").split("\n").filter(Boolean),
+};
+console.log(bwrapProfileArgs({ mode, workspaceRoot }, { maskWindowsDrive, writableRoots, socketMasks, pidNamespace, maskInterop, denyMasks }).join("\n"));
 ' "$1" "$2" "${3:-}" "${@:4}"
 }
 build_socket_profile() { # build_socket_profile <mode> <workspaceRoot> <mask> <masks...> — build_profile plus socket masks, session-runtime pid shape
@@ -236,6 +244,82 @@ expect_status "the strict profile hides /mnt" zero MASKED sh -c 'test -z "$(ls -
 expect_status "the strict profile makes the Windows binary unreachable" nonzero MASKED test -x "$CMD_EXE"
 expect_status "the strict profile still writes the workspace" zero MASKED sh -c "echo probe > $SCRATCH/masked.txt"
 [ -f "$SCRATCH/masked.txt" ] && report PASS "the strict profile's workspace write reached the disk" || report FAIL "the strict profile's workspace write reached the disk"
+
+# 6b. The denyReads masks (`denyReads` on wsl-shell/wsl-fs): a listed directory
+#     is an empty read-only tmpfs, a listed file cannot be read, and the mask
+#     wins over a writable grant that contains it.
+DENY_DIR="$HOME/.dsh-sandbox-probe-deny"
+DENY_FILE="$HOME/.dsh-sandbox-probe-deny.txt"
+mkdir -p "$DENY_DIR"; echo "secret" > "$DENY_DIR/key"; echo "token" > "$DENY_FILE"
+mapfile -t DENIED < <(DSH_DENY_DIRS="$DENY_DIR" DSH_DENY_FILES="$DENY_FILE" build_profile workspace-write "$WS")
+mapfile -t DENIED_GRANT < <(DSH_DENY_DIRS="$DENY_DIR" DSH_DENY_FILES="$DENY_FILE" build_profile workspace-write "$WS" nomask "$HOME")
+expect_status "a denied directory is empty" zero DENIED sh -c "test -z \"\$(ls -A '$DENY_DIR')\""
+expect_denied "a denied directory is read-only" DENIED sh -c "echo x > '$DENY_DIR/new'"
+expect_status "a denied file cannot be read" nonzero DENIED cat "$DENY_FILE"
+expect_status "a denied path stays hidden under a writable grant that contains it" zero DENIED_GRANT sh -c "echo ok > '$HOME/.dsh-sandbox-probe-grant.txt' && test -z \"\$(ls -A '$DENY_DIR')\""
+
+# 6c. The shipped resolver against this distro: a directory, a file and a
+#     missing entry come back as d / f / skipped through the real readlink.
+RESOLVED="$(DSH_WSL_ENV_BWRAP_REPO="$REPO" DENY_DIR="$DENY_DIR" DENY_FILE="$DENY_FILE" node --input-type=module -e '
+import { pathToFileURL } from "node:url";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+const { denyReadsProbeScript, resolveDenyMasks } = await import(pathToFileURL(`${process.env.DSH_WSL_ENV_BWRAP_REPO}/lib/deny-reads.js`).href);
+const run = promisify(execFile);
+// No wsl.exe on this path: the probe runs the same `sh -c` body locally.
+const resolved = await resolveDenyMasks({
+  entries: [process.env.DENY_DIR, process.env.DENY_FILE, `${process.env.DENY_DIR}/absent`],
+  wslPath: "wsl.exe", distro: "",
+  run: async (argv) => (await run("sh", ["-c", argv[4], argv[5], ...argv.slice(6)])).stdout,
+});
+// An empty HOME sends every `~` entry to `h`, the skipped-with-no-home verdict.
+const noHome = execFileSync("sh", ["-c", denyReadsProbeScript(), "wsl-deny-reads", "~", "~/x"], { encoding: "utf8", env: { ...process.env, HOME: "" } });
+console.log(`${resolved.masks.dirs.length} ${resolved.masks.files.length} ${resolved.skipped.length} ${noHome.trim().split("\n").join(",")}`);
+' 2>/dev/null)"
+[ "$RESOLVED" = "1 1 1 h 0,h 1" ] && report PASS "the shipped resolver reports a directory, a file and a missing entry" || report FAIL "the shipped resolver reports a directory, a file and a missing entry" "got '$RESOLVED'"
+rm -rf "$DENY_DIR" "$DENY_FILE" "$HOME/.dsh-sandbox-probe-grant.txt"
+
+# 6d. The shipped search guard against the real rg (needs rg in this distro;
+#     otherwise the leg is skipped, not failed). A listed directory inside the
+#     workspace stays out of the results for a plain relative target, for
+#     "./src", for the default target and for an absolute target inside the
+#     workspace — with a metacharacter in its name — while the tool's own
+#     include glob comes first; a target spelled ".." is refused before rg
+#     starts. The second set runs from a working directory reached through a
+#     symlink (R13): a relative target still gets its exclude, an absolute
+#     target is refused.
+SEARCH_DIR="$SCRATCH/dsh-sandbox-probe-search"
+mkdir -p "$SEARCH_DIR/ws/src/secrets" "$SEARCH_DIR/ws/d[1]/s{1}"
+echo "listed" > "$SEARCH_DIR/ws/src/secrets/key.ts"; echo "kept" > "$SEARCH_DIR/ws/src/a.ts"; echo "m" > "$SEARCH_DIR/ws/d[1]/s{1}/m.ts"
+ln -s "$SEARCH_DIR/ws" "$SEARCH_DIR/lp"
+if command -v rg >/dev/null 2>&1; then
+  SEARCHED="$(DSH_WSL_ENV_BWRAP_REPO="$REPO" SEARCH_DIR="$SEARCH_DIR" node --input-type=module -e '
+import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const { searchDenyGuard } = await import(pathToFileURL(`${process.env.DSH_WSL_ENV_BWRAP_REPO}/lib/search-deny.js`).href);
+const base = realpathSync(process.env.SEARCH_DIR);
+const search = async (cwd, facts, entries, ...paths) => {
+  const argv = ["rg", "--files", "--hidden", "--glob=*.ts", "--", ...(paths.length === 0 ? ["."] : paths)];
+  const verdict = await searchDenyGuard({ argv, cwd, entries, wslPath: "wsl.exe", distro: "", run: async () => facts, resolvePath: async (linuxPath) => realpathSync(linuxPath) });
+  if ("refuse" in verdict) return `refused:${verdict.refuse}`;
+  return spawnSync("rg", verdict.argv.slice(1), { cwd, encoding: "utf8" }).stdout.trim().split("\n").sort().join(" ");
+};
+const ws = base + "/ws";
+const plain = `d ${ws}/src/secrets\nd ${ws}/d[1]/s{1}\n`;
+const listed = ["~/src/secrets", "~/d[1]/s{1}"];
+const throughLink = `d ${ws}/src/secrets\n`;
+console.log(JSON.stringify([
+  await search(ws, plain, listed, "src"), await search(ws, plain, listed, "./src"), await search(ws, plain, listed), await search(ws, plain, listed, ws + "/src"), await search(ws, plain, listed, ".."),
+  await search(base + "/lp", throughLink, ["~/src/secrets"], "src"), await search(base + "/lp", throughLink, ["~/src/secrets"], base + "/lp/src"), await search(base + "/lp", throughLink, ["~/src/secrets"], base + "/lp"),
+]));
+' 2>/dev/null)"
+  SEARCH_EXPECT="[\"src/a.ts\",\"./src/a.ts\",\"./src/a.ts\",\"$(realpath "$SEARCH_DIR")/ws/src/a.ts\",\"refused:spelling\",\"src/a.ts\",\"refused:spelling\",\"refused:spelling\"]"
+  [ "$SEARCHED" = "$SEARCH_EXPECT" ] && report PASS "the shipped search guard keeps listed paths out of a real rg run" || report FAIL "the shipped search guard keeps listed paths out of a real rg run" "got '$SEARCHED'"
+else
+  report INFO "search guard legs skipped" "no rg in this distro"
+fi
+rm -rf "$SEARCH_DIR"
 
 # 7. The interop escape: a Windows binary still runs and still writes on the
 #    Windows side, because it is not a Linux process. Recorded, never failed.

@@ -96,6 +96,34 @@ export declare function effectiveMaskWindowsDrive(config: {
     interopVisibility?: "visible" | "masked" | "disabled";
     maskWindowsDrive?: boolean;
 }): boolean;
+/**
+ * The warning a command row owes at start for its `denyReads` list, or
+ * undefined when the list can hold for commands.
+ *
+ * The masks land inside the bwrap mount namespace. A confined command that can
+ * still start a Windows program hands it the distro to read through
+ * `\\wsl.localhost\<distro>\…`, where no mount namespace of ours applies, so
+ * the command plane needs two things besides the list: the drive hidden
+ * (`interopVisibility: masked`, or `disabled` once the distro itself closed
+ * interop) and the interop transport shadowed (`socketIsolation: strict`,
+ * since a PE copied into the workspace runs without `/mnt`). The default
+ * posture has neither, so a list alone leaves the command plane open.
+ *
+ * The row still runs without them — refusing would make `denyReads` force two
+ * switches with usability costs onto every profile, which is the maintainer's
+ * decision, not the resolver's — but it says so once, so a list that does not
+ * hold is never silent.
+ *
+ * @param config - the row's sandbox switch, list and stances.
+ * @returns the warning, or undefined when nothing is missing.
+ */
+export declare function denyReadsCommandPlaneWarning(config: {
+    sandbox: boolean;
+    denyReads?: readonly string[] | undefined;
+    interopVisibility?: "visible" | "masked" | "disabled";
+    maskWindowsDrive?: boolean;
+    socketIsolation: string;
+}): string | undefined;
 /** Resolve the distro for an operation from its configuration and candidates. */
 export declare function resolveOperationDistro(configured: string, candidates: ReadonlyArray<string | undefined>, probeDefault: () => Promise<string>): Promise<string>;
 /**

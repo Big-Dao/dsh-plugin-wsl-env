@@ -219,25 +219,47 @@ function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, poli
 }
 
 /**
+ * A logger stand-in that keeps every line it is handed. A check that reads
+ * what a row logs as it CONSTRUCTS installs it on the context first; one that
+ * reads a later call swaps it in afterwards and restores the real logger.
+ * @returns {{ lines: Record<"debug" | "info" | "warn" | "error", string[]>, logger: unknown }} the lines, and the stand-in to install.
+ */
+const recordingLogger = () => {
+  /** @type {Record<"debug" | "info" | "warn" | "error", string[]>} */
+  const lines = { debug: [], info: [], warn: [], error: [] };
+  return {
+    lines,
+    logger: {
+      debug: (/** @type {string} */ line) => { lines.debug.push(line); },
+      info: (/** @type {string} */ line) => { lines.info.push(line); },
+      warn: (/** @type {string} */ line) => { lines.warn.push(line); },
+      error: (/** @type {string} */ line) => { lines.error.push(line); },
+    },
+  };
+};
+
+/**
  * An executor whose agent and confinement are fakes at the seam.
- * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled" }} [options] - the executor switches, distro mode, root grants, socket stance, the deny list and the interop stance.
+ * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", maskWindowsDrive?: boolean, viaAgent?: boolean, logger?: unknown }} [options] - the executor switches, distro mode, root grants, socket stance, the deny list, the interop stance, whether commands go through the resident, and a logger to install before the row constructs.
  * @returns {{ executor: WslShellExecutor, agent: ScriptedAgent, agentCalls: AgentFrame[], ctx: Context }} the executor, its scripted frame-runner, every frame it saw, and its context.
  */
-function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, denyReads, interopVisibility } = {}) {
+function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, denyReads, interopVisibility, maskWindowsDrive, viaAgent = true, logger } = {}) {
   const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, ...(additionalWritableRoots === undefined ? {} : { additionalWritableRoots }) };
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: policy.mode, resolve: () => policy });
+  if (logger !== undefined) ctx.logger = /** @type {typeof ctx.logger} */ (logger);
   const executor = new WslShellExecutor(ctx, WslShellExecutor.Config({
     distro,
     shell: "/bin/zsh",
     sandbox,
-    agent: true,
+    agent: viaAgent,
     sessionSandbox,
     agentBackend: "shell",
     ...(writableRoots === undefined ? {} : { writableRoots }),
     ...(socketIsolation === undefined ? {} : { socketIsolation }),
     ...(denyReads === undefined ? {} : { denyReads }),
     ...(interopVisibility === undefined ? {} : { interopVisibility }),
+    ...(maskWindowsDrive === undefined ? {} : { maskWindowsDrive }),
   }));
   /** @type {AgentFrame[]} */
   const agentCalls = [];
@@ -611,6 +633,50 @@ check("an invalid denyReads entry fails at construction", () => {
   assert.throws(() => makeExecutor({ denyReads: ["relative/path"] }), /denyReads: /);
   assert.throws(() => makeExecutor({ denyReads: ["C:\\Users"] }), /denyReads: /);
   assert.throws(() => makeFs({ denyReads: ["relative/path"] }), /denyReads: /);
+});
+
+check("a denyReads list warns once at start while the row leaves interop visible, and still runs", async () => {
+  const warnings = (/** @type {Partial<Parameters<typeof makeExecutor>[0]>} */ options) => {
+    const { lines, logger } = recordingLogger();
+    makeExecutor({ denyReads: ["~/.ssh"], ...options, logger });
+    return lines.warn;
+  };
+  // The default posture: interop visible, sockets off. Both halves are
+  // missing, and both are named — once, as the row constructs.
+  const both = warnings({});
+  assert.equal(both.length, 1, "one warning per row");
+  const line = both[0];
+  assert.ok(line !== undefined, "the warning reached the app log");
+  assert.match(line, /^wsl-shell: denyReads is set, but the list does not hold for commands\. Missing on this row: /u);
+  assert.match(line, /interopVisibility is not masked/u);
+  assert.match(line, /socketIsolation is not strict/u);
+  assert.match(line, /\\\\wsl\.localhost\\<distro>/u, "the consequence: a Windows program reads the distro outside the mount namespace");
+  assert.match(line, /set interopVisibility: masked and socketIsolation: strict on this row/u, "the way out");
+  assert.match(line, /cannot read \/mnt\/<drive>/u, "with its cost");
+  // One half missing alone is named alone.
+  const driveOnly = warnings({ socketIsolation: "strict" });
+  assert.equal(driveOnly.length, 1, "the drive mask alone is still a gap");
+  assert.match(driveOnly[0] ?? "", /interopVisibility is not masked/u);
+  assert.doesNotMatch(driveOnly[0] ?? "", /socketIsolation is not strict/u, "and the half that is in place is not blamed");
+  const transportOnly = warnings({ interopVisibility: "masked" });
+  assert.equal(transportOnly.length, 1, "the transport mask alone is still a gap");
+  assert.match(transportOnly[0] ?? "", /socketIsolation is not strict/u);
+  assert.doesNotMatch(transportOnly[0] ?? "", /interopVisibility is not masked/u);
+  // Both in place: the list holds for commands and nothing is logged. The
+  // legacy boolean is the masked drive.
+  assert.deepEqual(warnings({ interopVisibility: "masked", socketIsolation: "strict" }), []);
+  assert.deepEqual(warnings({ maskWindowsDrive: true, socketIsolation: "strict" }), []);
+  // The distro itself closed interop and the row was told so.
+  assert.deepEqual(warnings({ interopVisibility: "disabled" }), []);
+  // Nothing to warn about: no list, or no confinement for it to act in.
+  assert.deepEqual(warnings({ denyReads: undefined }), []);
+  assert.deepEqual(warnings({ sandbox: false }), []);
+  // The warning refuses nothing: under the default posture the row still
+  // resolves its list, and a confined command still runs behind its masks.
+  resetDenyReadsCache();
+  const { executor } = makeExecutor({ denyReads: ["~/.ssh"] });
+  executor.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  assert.deepEqual(await executor.denyMasksFor(DISTRO, "workspace-write", WORKSPACE), { dirs: ["/home/andy/.ssh"], files: [] });
 });
 
 check("confined commands carry the row's denyReads masks into the profile", async () => {

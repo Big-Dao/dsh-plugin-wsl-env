@@ -64,11 +64,11 @@
  * the way rg's own failure does — exit `2` with the reason on stderr, never
  * `1` — so the tool reports a failure that carries the reason to the model: a
  * target that is a listed path, a target no exclude could be written for, or
- * a list that could not be checked. An
- * excluding verdict replaces the argv on BOTH transports: the resident runs
- * it, and the one-shot fallback is handed the same one, because the agent
- * being out must not widen what a search can see. An empty list mounts no
- * guard, and this handle then behaves exactly as documented above.
+ * a list that could not be checked. An excluding verdict replaces the argv
+ * on BOTH transports: the resident runs it, and the one-shot fallback is
+ * handed the same one, because the agent being out must not widen what a
+ * search can see. An empty list mounts no guard, and this handle then
+ * behaves exactly as documented above.
  *
  * Pure shaping over injected collaborators, so the handle semantics are
  * unit-testable without a distro.

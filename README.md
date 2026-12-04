@@ -110,7 +110,7 @@ Commands and file operations go through a resident agent in the distro (systemd 
 
 Without `bubblewrap`, confined commands report `SANDBOX_UNAVAILABLE` and do not run. Enforcement is `partial`: a process inside the distro can still start Windows programs through `/mnt/c`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#sandbox) and [SECURITY.md](SECURITY.md).
 
-An optional `denyReads` list hides credential paths from a confined session — commands, file reads and searches; it is off by default, see [Hidden paths (denyReads)](docs/CONFIGURATION.md#hidden-paths-denyreads).
+An optional `denyReads` list hides credential paths from a confined session — commands, the file tools (reads and changes) and searches; it is off by default. Under the default configuration the command plane does not stop a read through a Windows program: add `interopVisibility: masked` and `socketIsolation: strict` for that. See [Hidden paths (denyReads)](docs/CONFIGURATION.md#hidden-paths-denyreads).
 
 ## Troubleshooting
 

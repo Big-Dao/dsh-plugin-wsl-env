@@ -687,7 +687,8 @@ export declare class WslFileSystem extends LocalFileSystem {
      *   their first verb alone.
      * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
      * @throws {FsError} with `FS_IO_ERROR`, the cause attached, when the distro
-     *   cannot answer the probe.
+     *   cannot answer the probe, or when the probe refuses an entry (a mask on
+     *   it could not hold) — the list is then refused as a whole.
      */
     private refuseDeniedPath;
     /**
@@ -819,7 +820,9 @@ export declare class WslFileSystem extends LocalFileSystem {
     }, signal?: AbortSignal): Promise<Uint8Array>;
     /**
      * List one directory level. The substrate's rows already carry Linux display
-     * paths and canonical identities — nothing to rewrite.
+     * paths and canonical identities, so nothing is rewritten; with a
+     * `denyReads` list resolved, the rows that lie under a listed path are
+     * filtered out by the physical key the substrate reports.
      *
      * @param target - the resolved directory.
      * @param signal - optional cancellation.
@@ -876,11 +879,17 @@ export declare class WslFileSystem extends LocalFileSystem {
      */
     watch(target: FsTarget, changed: (error?: Error) => void, signal: AbortSignal): Promise<() => Promise<void>>;
     /**
-     * Fence the write by the per-call policy, then publish through the
-     * substrate. The fence's fresh target is the one checked and written, so a
-     * refusal costs no I/O and cannot be raced by a swapped symlink; the guard
-     * rides the write op, where the agent re-verifies it before the rename;
-     * the confined resident enforces the mount boundary in the kernel.
+     * Refuse a hidden target, fence the write by the per-call policy, then
+     * publish through the substrate.
+     *
+     * The deny guard runs first and resolves the target on its own: with a
+     * list configured, that is one more round trip, and the check-then-act
+     * window {@link refuseDeniedModify} records. The fence then re-resolves the
+     * target it is about to check, and the write uses that same fresh target —
+     * so the target the fence judged is the one written, and a symlink swapped
+     * in between cannot redirect the write past the fence. The guard rides the
+     * write op, where the agent re-verifies it before the rename; the confined
+     * resident enforces the mount boundary in the kernel.
      *
      * @param target - the resolved target.
      * @param content - the full new file content.

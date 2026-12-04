@@ -316,9 +316,10 @@ check("a target the excludes cannot cover is refused by name, before anything ru
     spawnFallback: () => { throw new Error("a refused search must not fall back"); },
   })));
   assert.deepEqual(await handle.done, { exitCode: 2, signal: null });
-  assert.match(stderrOf(handle), /"..\/proj"/, "the refusal names the target as it was spelled");
-  assert.match(stderrOf(handle), /working directory/);
-  assert.doesNotMatch(stderrOf(handle), /hidden from this session/, "a stray spelling is not reported as a denied path");
+  const stderr = stderrOf(handle);
+  assert.match(stderr, /denyReads check cannot enforce/, "the refusal says the spelling cannot be checked");
+  assert.match(stderr, /"..\/proj"/, "and names the target as it was spelled");
+  assert.doesNotMatch(stderr, /hidden from this session/, "a stray spelling is not reported as a denied path");
   assert.equal(agent.calls.length, 0, "nothing ran");
 });
 

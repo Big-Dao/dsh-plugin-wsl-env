@@ -49,6 +49,16 @@ await check("an empty denyReads leaves the argv alone and probes nothing", async
   assert.equal(called, 0);
 });
 
+await check("an empty denyReads leaves a stray target alone as well: no list, no spelling rule", async () => {
+  resetDenyReadsCache();
+  const stray = ["rg", "--files", "--", ".."];
+  let asked = 0;
+  const quiet = async () => { asked += 1; return FACTS; };
+  const resolve = async (/** @type {string} */ linuxPath) => { asked += 1; return linuxPath; };
+  assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: stray, entries: [], run: quiet, resolvePath: resolve }), { argv: stray });
+  assert.equal(asked, 0, "nothing asks the distro when there is nothing to hide");
+});
+
 await check("the guard excludes a denied directory inside the workspace", async () => {
   resetDenyReadsCache();
   assert.deepEqual(await searchDenyGuard(INPUT), { argv: ["rg", "--json", "--regexp=hole", "--glob=!/secrets/**", "--", "."] });
@@ -74,19 +84,32 @@ await check("a failing denyReads probe refuses the search instead of skipping th
   assert.equal(verdict.refuse, "unresolved");
 });
 
-await check("a target spelled outside the working directory is refused before anything asks the distro", async () => {
+await check("the guard refuses a spelling the excludes cannot follow before any probing", async () => {
   resetDenyReadsCache();
   // rg names what it walks by the target's own spelling, so an exclude written
-  // relative to the working directory never fires for `../proj`: the denied
+  // relative to the working directory never fires for `..`: the listed
   // directory would be searched. The spelling alone decides — no probe, no
   // round trip.
   let asked = 0;
+  const run = async () => { asked += 1; return FACTS; };
+  const resolvePath = async (/** @type {string} */ linuxPath) => { asked += 1; return linuxPath; };
+  assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", ".."], run, resolvePath }), { refuse: "spelling", path: ".." });
+  assert.equal(asked, 0, "neither the probe nor the path resolver ran");
+});
+
+await check("the guard refuses an absolute target outside the working directory", async () => {
+  resetDenyReadsCache();
+  assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", "/home/u"] }), { refuse: "spelling", path: "/home/u" });
+});
+
+await check("one stray target refuses the whole search by name, wherever it stands", async () => {
+  resetDenyReadsCache();
+  let asked = 0;
   const quiet = async () => { asked += 1; return FACTS; };
   const resolve = async (/** @type {string} */ linuxPath) => { asked += 1; return linuxPath; };
-  assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", "../proj"], run: quiet, resolvePath: resolve }), { refuse: "spelling", path: "../proj" });
-  assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", "/home/u"], run: quiet, resolvePath: resolve }), { refuse: "spelling", path: "/home/u" });
   assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", "src", "src/../src"], run: quiet, resolvePath: resolve }), { refuse: "spelling", path: "src/../src" }, "one stray target refuses the whole search, by name");
   assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", "../proj", "src"], run: quiet, resolvePath: resolve }), { refuse: "spelling", path: "../proj" }, "the offending target is named wherever it stands");
+  assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", "/home/u/proj/src/"], run: quiet, resolvePath: resolve }), { refuse: "spelling", path: "/home/u/proj/src/" }, "an absolute spelling keeps no trailing slash");
   assert.equal(asked, 0, "the spelling is judged on the host, before any probe or resolution");
 });
 

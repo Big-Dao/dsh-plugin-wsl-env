@@ -99,6 +99,9 @@
   其 G1 真机证据见
   [2026-12-01 G1 门禁记录](superpowers/probe-runs/2026-12-01-alpha3-adaptation-g1.md)
   （第四轮套件 FULL PASS + worktree 授权核验）。
+- [`denyReads` 设计](superpowers/specs/2026-12-03-deny-reads-design.md) 是受限
+  会话读取遮蔽的规范设计，已裁决（2026-12-03）；[实施计划](superpowers/plans/2026-12-03-deny-reads.md)
+  是带日期的操作历史，实现状态以计划顶部的「执行状态」表为准。
 - [插件诊断入口提案](upstream/proposal-plugin-diagnostics.md) 已**撤回**
   （discussion #12499 同日关闭）：内聚实现落在 `wsl_doctor` 工具与
   `DSH_WSL_DOCTOR` 事实，文件保留为带日期的记录。

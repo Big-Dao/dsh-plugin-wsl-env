@@ -36,6 +36,11 @@ the non-systemd scope claims, with the narrower `sessionSandbox: auto` scope.
 `wslfs-debian` profile (2026-10-26), on top of the distro-internal suite —
 the full stack, not just the in-distro half.
 
+`sandbox.sh` has since grown: 6 `denyReads` legs were added on 2026-12-04
+(4 mask legs, 1 for the shipped resolver, 1 for the shipped search guard),
+and the full suite ran 37/37 on Ubuntu (host) that day; the other counts in
+the table are still the 2026-10-26 measurements, not re-run.
+
 ## The found first-run trap: missing workspace root
 
 The Debian harness-level runs surfaced one real finding: **the confined

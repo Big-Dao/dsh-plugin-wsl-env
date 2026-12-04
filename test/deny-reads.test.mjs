@@ -52,10 +52,9 @@ const SH = POSIX ? spawnSync("sh", ["-c", "command -v sh"], { encoding: "utf8" }
 
 /**
  * Defer the current check unless this host can run the probe body.
- * @param {string} need - what the check needs the host for.
  */
-const needPosix = (need) => {
-  if (!POSIX) skip(`the probe body is a POSIX sh script (${need})`);
+const needPosix = () => {
+  if (!POSIX) skip("the probe body is a POSIX sh script");
 };
 
 /**
@@ -357,7 +356,7 @@ await check("masks.dirs with trailing slashes normalize and still match", () => 
 // --- the probe body, under the local sh --------------------------------------
 
 await check("the probe body refuses a path another letter case of which names the same object (c)", async () => {
-  needPosix("its case check");
+  needPosix();
   needStandIn();
   const scratch = scratchDir();
   try {
@@ -403,7 +402,7 @@ await check("the probe body refuses a path another letter case of which names th
 });
 
 await check("the probe body reports a directory as d and a file as f on a case-sensitive file system", async () => {
-  needPosix("its case check");
+  needPosix();
   const scratch = scratchDir();
   try {
     const weird = join(scratch, "weird 'q' $HOME * [a]");
@@ -429,7 +428,7 @@ await check("the probe body reports a directory as d and a file as f on a case-s
 });
 
 await check("the probe body refuses a physical path that cannot be reported on one line (u)", async () => {
-  needPosix("its case check");
+  needPosix();
   const scratch = mkdtempSync(join(tmpdir(), "wsl-deny-reads-"));
   try {
     const trailing = join(scratch, "trailing ");
@@ -452,7 +451,7 @@ await check("the probe body refuses a physical path that cannot be reported on o
 });
 
 await check("the probe body refuses an existing entry when its case check cannot run (u)", async () => {
-  needPosix("its case check");
+  needPosix();
   needStandIn();
   const scratch = scratchDir();
   try {
@@ -501,7 +500,7 @@ await check("the probe body refuses an existing entry when its case check cannot
 });
 
 await check("the probe body reports every ~ entry as h when HOME is empty", async () => {
-  needPosix("its $HOME expansion");
+  needPosix();
   // `~/x` must not be expanded onto `/x` and probed there: with no home there
   // is no path to hide, and the entry is skipped by name.
   const result = probeLocally(["~", "~/x", "/etc"], { HOME: "" });

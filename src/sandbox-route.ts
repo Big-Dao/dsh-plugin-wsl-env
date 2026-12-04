@@ -148,6 +148,17 @@ export function sandboxScratchBinds(env: Record<string, string | undefined> | un
 /**
  * Insert the scratch binds before the profile's closing separator.
  *
+ * That is the very end of the profile, after every argument the caller
+ * composed — which is safe only because no mask is among them. bwrap applies
+ * the mounts in order, so a `--bind` that follows a mask undoes or breaks
+ * it: after a `denyReads` tmpfs over a directory, binding an ANCESTOR of
+ * that directory (the home directory, say) exposes the listed content again,
+ * and binding a directory BELOW it makes bwrap exit before anything runs
+ * (`Can't mkdir …: Read-only file system` — both measured on bwrap 0.11.1).
+ * The root `sandbox-wsl` row composes no masks today, so neither can happen.
+ * The day it gains one, the scratch binds have to be placed BEFORE every
+ * mask — the order `bwrapProfileArgs` keeps for the profiles it builds.
+ *
  * @param argv - the profile argv (`bwrap … -- program …`).
  * @param binds - the directories to bind read-write.
  * @returns the argv with the binds added, or the input when there is nothing to add.

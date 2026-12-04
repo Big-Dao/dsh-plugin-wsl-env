@@ -9,7 +9,7 @@
  * directory as its path reads `~/.ssh` as readily as any file tool, once an
  * `include` broad enough reaches hidden files.
  *
- * {@link searchDenyGuard} runs three checks, cheapest and most certain first:
+ * {@link searchDenyGuard} runs four checks, cheapest and most certain first:
  *
  *   - A target spelled so that no exclude could be written for it is refused.
  *     An exclude is matched against paths relative to rg's own — physical —

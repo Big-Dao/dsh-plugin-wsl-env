@@ -110,7 +110,7 @@ wsl preset（每会话）
 
 缺 `bubblewrap` 时受限命令报 `SANDBOX_UNAVAILABLE`，不运行。隔离为 `partial`：发行版内进程仍可经 `/mnt/c` 启动 Windows 程序。详见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#沙箱) 与 [SECURITY.zh.md](../SECURITY.zh.md)。
 
-可选的 `denyReads` 名单能把密钥路径对受限会话隐藏——命令、读文件与搜索三个面；默认关闭，见 [CONFIGURATION 的 Hidden paths 一节](CONFIGURATION.zh.md#hidden-paths-denyreads)。
+可选的 `denyReads` 名单把密钥路径对受限会话隐藏——命令、文件工具（读与改）与搜索三个面，默认关闭。默认配置下命令这一面挡不住经 Windows 程序的读取，要再配上 `interopVisibility: masked` 与 `socketIsolation: strict`；见 [CONFIGURATION 的 Hidden paths 一节](CONFIGURATION.zh.md#hidden-paths-denyreads)。
 
 ## 常见问题
 

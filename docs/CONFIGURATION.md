@@ -435,9 +435,9 @@ confined session. It is a **narrowing** of the sandbox, not a closure:
 
 The list is not shared automatically. The `wsl-shell`, `wsl-fs` and
 `subprocess-wsl` rows each read their own copy, so write the same list on all
-three; with only one row configured the other two planes are not protected — with
-only `wsl-shell` configured, the read and search tools still read a listed path.
-Each row owns one plane:
+three; with only one row configured, the other two planes are not protected —
+with only `wsl-shell` configured, the read and search tools still read a listed
+path. Each row owns one plane:
 
 | Row | Owns | A listed path |
 |---|---|---|

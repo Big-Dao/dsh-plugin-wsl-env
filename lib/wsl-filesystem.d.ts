@@ -678,7 +678,8 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @param refusalOf - builds the refusal; a read and a change differ by
      *   their first verb alone.
      * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
-     * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
+     * @throws {FsError} with `FS_IO_ERROR`, the cause attached, when the distro
+     *   cannot answer the probe.
      */
     private refuseDeniedPath;
     /**
@@ -691,8 +692,9 @@ export declare class WslFileSystem extends LocalFileSystem {
      * Reads carry no per-call policy, so the verdict follows the deployment
      * default mode ({@link sandboxMode}): an unfenced deployment (`sandbox:
      * false`) or a `danger-full-access` one hides nothing, and no per-call
-     * widening changes that. A list that cannot be resolved refuses the read
-     * with the resolver's own error rather than serving it un-denied.
+     * widening changes that. A list that cannot be resolved refuses the read as
+     * an `FS_IO_ERROR` naming the cause — the dialect of every substrate failure
+     * at this seam — rather than serving it un-denied.
      *
      * A cancelled call is the read's own to report, in this seam's
      * `FS_ABORTED` dialect. The probe would rethrow the caller's reason raw
@@ -708,7 +710,7 @@ export declare class WslFileSystem extends LocalFileSystem {
      *   to the physical path, `displayPath` names the refusal.
      * @param signal - the read's cancellation; an aborted one ends the guard.
      * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
-     * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
+     * @throws {FsError} with `FS_IO_ERROR` when the distro cannot answer the probe.
      */
     private refuseDeniedRead;
     /**
@@ -735,7 +737,7 @@ export declare class WslFileSystem extends LocalFileSystem {
      *   resolves to the physical path, `displayPath` names the refusal.
      * @param policy - the change's resolved policy.
      * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
-     * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
+     * @throws {FsError} with `FS_IO_ERROR` when the distro cannot answer the probe.
      */
     private refuseDeniedModify;
     /**

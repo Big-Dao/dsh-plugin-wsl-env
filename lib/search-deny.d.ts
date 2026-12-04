@@ -12,12 +12,18 @@
  * {@link searchDenyGuard} runs three checks, cheapest and most certain first:
  *
  *   - A target spelled so that no exclude could be written for it is refused.
- *     An exclude is matched relative to the working directory, and it never
- *     fires for a target outside it or for one spelled with `..`, a doubled
- *     slash or a `./` segment — rg echoes those into the names it gives
- *     files. Refusing is the only honest answer: running such a search would
- *     read the listed paths it covers. The spelling alone decides, so this
- *     check asks the distro nothing.
+ *     An exclude is matched against paths relative to rg's own — physical —
+ *     working directory, and it never fires for a target outside it or for one
+ *     spelled with `..`, a doubled slash or a `./` segment — rg echoes those
+ *     into the names it gives files. Refusing is the only honest answer:
+ *     running such a search would read the listed paths it covers. The
+ *     letters of the target decide this, so it asks the distro nothing.
+ *   - An absolute spelling is refused when the working directory is reached
+ *     through a symlink. rg names such a target's files by the spelling it was
+ *     given, which the exclude — matched against the physical directory —
+ *     never relates to. The guard resolves the working directory once to
+ *     find out, and spends that round trip only when a target is spelled
+ *     absolutely; a relative spelling never needs it.
  *   - A target that is itself a listed path refuses the search. The guard
  *     judges every explicit target by the path it resolves to inside the
  *     distro — the way the file tools do — because rg follows a symlink given
@@ -45,6 +51,7 @@
  *
  * @module dsh-plugin-wsl-env/search-deny
  */
+import type { DenySkipped } from "./deny-reads.js";
 /** What the search handle does with one guarded argv. */
 export type SearchDenyVerdict = {
     argv: string[];
@@ -61,10 +68,12 @@ export type SearchDenyVerdict = {
 /**
  * Check one search against the denyReads list before rg runs.
  *
- * The checks run cheapest and most certain first. The spelling of each target
- * is judged on the host before anything asks the distro; the list is probed
- * next, and a target's physical path is resolved only when there is a path to
- * compare it with.
+ * The checks run cheapest and most certain first. The letters of each target
+ * are judged on the host before anything asks the distro. The working
+ * directory is resolved only when a target is spelled absolutely, since only
+ * then does its spelling depend on what the directory is; the list is probed
+ * next, and a target's own physical path is resolved only when there is a
+ * listed path to compare it with.
  *
  * @param input - the search, the list and the two collaborators that answer
  *   from the distro.
@@ -84,7 +93,9 @@ export declare function searchDenyGuard(input: {
     /** Runs the in-distro probe; see `lib/deny-reads.js`. */
     run: (argv: string[]) => Promise<string>;
     /** Resolves one absolute Linux path to the path a reader actually reaches. */
-    resolvePath: (linuxPath: string) => Promise<string>;
+    resolvePath: (linuxPath: string, signal?: AbortSignal) => Promise<string>;
+    /** Optional observer for entries skipped during the in-distro probe. */
+    onSkipped?: (skipped: readonly DenySkipped[]) => void;
     /** The caller's cancellation. */
     signal?: AbortSignal | undefined;
 }): Promise<SearchDenyVerdict>;

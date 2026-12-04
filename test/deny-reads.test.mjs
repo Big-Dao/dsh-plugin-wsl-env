@@ -164,5 +164,13 @@ await check("an invalid entry throws DenyReadError naming it, before any probe",
   assert.equal(called, 0);
 });
 
+await check("masks.dirs with trailing slashes normalize and still match", () => {
+  const parsed = parseDenyReadsFacts("d /home/u/.ssh/\nf /home/u/.netrc\n", ["~/.ssh/", "~/.netrc"]);
+  assert.deepEqual(parsed.masks, { dirs: ["/home/u/.ssh"], files: ["/home/u/.netrc"] });
+  assert.equal(isDeniedReadPath("/home/u/.ssh", { dirs: ["/home/u/.ssh/"], files: [] }), true);
+  assert.equal(isDeniedReadPath("/home/u/.ssh/id_ed25519", { dirs: ["/home/u/.ssh/"], files: [] }), true);
+  assert.equal(denyReadsConflict({ dirs: ["/home/u/.ssh/"], files: [] }, ["/home/u/.ssh"]), "/home/u/.ssh");
+});
+
 for (const [name, fn] of checks) await runCheck(name, fn);
 console.log(`\n${passed} deny-reads checks pass`);

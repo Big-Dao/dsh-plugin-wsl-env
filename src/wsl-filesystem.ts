@@ -511,6 +511,11 @@ export class WslFileSystem extends LocalFileSystem {
       writableRoots,
       wslPath: config.wslPath,
       run: this.denyReadsProbe,
+      resolvePath: async (linuxPath) => this.linuxOf(await this.resolve(posixToUnc(distro, linuxPath))),
+      onSkipped: (skipped) => {
+        const detail = skipped.map((entry) => `${entry.entry} (${entry.reason})`).join(", ");
+        this.ctx.logger?.debug?.(`denyReads skipped entries for ${distro}: ${detail}`);
+      },
       signal,
     });
   }
@@ -859,7 +864,7 @@ export class WslFileSystem extends LocalFileSystem {
    * @throws {FsError} with `FS_IO_ERROR`, the cause attached, when the distro
    *   cannot answer the probe.
    */
-  private async refuseDeniedPath(target: FsTarget, mode: string | undefined, refusalOf: (displayPath: string) => Refusal): Promise<void> {
+  private async refuseDeniedPath(target: FsTarget, mode: string | undefined, refusalOf: (displayPath: string) => Refusal): Promise<DenyMasks> {
     const distro = await this.distroForTarget(target);
     let masks: DenyMasks;
     try {
@@ -871,9 +876,9 @@ export class WslFileSystem extends LocalFileSystem {
       // that shape; the cause rides along.
       throw this.peerError(error);
     }
-    if (masks.dirs.length === 0 && masks.files.length === 0) return;
+    if (masks.dirs.length === 0 && masks.files.length === 0) return masks;
     const fresh = await this.resolve(target.targetKey);
-    if (!isDeniedReadPath(this.linuxOf(fresh), masks)) return;
+    if (!isDeniedReadPath(this.linuxOf(fresh), masks)) return masks;
     const refusal = refusalOf(target.displayPath);
     // Deliberately NOT `FS_SANDBOX_DENIED` (see `readDeniedRefusal`): the tool
     // layer turns that code into an escalation offer, and a wider permission
@@ -911,9 +916,9 @@ export class WslFileSystem extends LocalFileSystem {
    * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
    * @throws {FsError} with `FS_IO_ERROR` when the distro cannot answer the probe.
    */
-  private async refuseDeniedRead(target: FsTarget, signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted) return;
-    await this.refuseDeniedPath(target, this.sandboxMode, readDeniedRefusal);
+  private async refuseDeniedRead(target: FsTarget, signal?: AbortSignal): Promise<DenyMasks> {
+    if (signal?.aborted) return EMPTY_DENY_MASKS;
+    return this.refuseDeniedPath(target, this.sandboxMode, readDeniedRefusal);
   }
 
   /**
@@ -1074,9 +1079,11 @@ export class WslFileSystem extends LocalFileSystem {
    *   `denyReads` entry.
    */
   async listDir(target: FsTarget, signal?: AbortSignal): Promise<FsDirEntry[]> {
-    await this.refuseDeniedRead(target, signal);
+    const masks = await this.refuseDeniedRead(target, signal);
     try {
-      return (await (await this.substrateForTarget(target)).listDir(target, signal)) as FsDirEntry[];
+      const rows = (await (await this.substrateForTarget(target)).listDir(target, signal)) as FsDirEntry[];
+      if (masks.dirs.length === 0 && masks.files.length === 0) return rows;
+      return rows.filter((row) => !isDeniedReadPath(this.linuxOf(row.target), masks));
     } catch (error) {
       throw this.peerError(error);
     }

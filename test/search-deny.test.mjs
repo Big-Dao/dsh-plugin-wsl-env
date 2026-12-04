@@ -113,6 +113,80 @@ await check("one stray target refuses the whole search by name, wherever it stan
   assert.equal(asked, 0, "the spelling is judged on the host, before any probe or resolution");
 });
 
+await check("an absolute target is refused when the working directory is reached through a symlink", async () => {
+  resetDenyReadsCache();
+  // rg matches an exclude against paths relative to its own — physical —
+  // working directory, and names an absolute target's files by the spelling it
+  // was given. With `/home/u/proj` a symlink to `/mnt/data/proj`, the file is
+  // named `/home/u/proj/src/x` while the exclude is matched against
+  // `/mnt/data/proj`: it never fires (measured on ripgrep 15.1.0). The guard
+  // resolves the working directory once and refuses such a target.
+  /** @type {string[]} */
+  const asked = [];
+  let probed = 0;
+  const resolvePath = async (/** @type {string} */ linuxPath) => {
+    asked.push(linuxPath);
+    return linuxPath === CWD ? "/mnt/data/proj" : linuxPath.startsWith(`${CWD}/`) ? `/mnt/data/proj${linuxPath.slice(CWD.length)}` : linuxPath;
+  };
+  const run = async () => { probed += 1; return FACTS; };
+  assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", `${CWD}/src`], run, resolvePath }), { refuse: "spelling", path: `${CWD}/src` });
+  assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", CWD], run, resolvePath }), { refuse: "spelling", path: CWD }, "the working directory's own name is an absolute spelling too");
+  assert.deepEqual(await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", "src", `${CWD}/src`], run, resolvePath }), { refuse: "spelling", path: `${CWD}/src` }, "the absolute target is the one named");
+  assert.deepEqual(asked, [CWD, CWD, CWD], "each search asked for the working directory once, and for nothing else");
+  assert.equal(probed, 0, "the list is not probed for a search that is refused");
+});
+
+await check("relative targets under a working directory reached through a symlink still get their excludes", async () => {
+  resetDenyReadsCache();
+  // rg names what a relative spelling walks relatively, so the exclude
+  // relates to it whatever the working directory resolves to.
+  const resolvePath = async (/** @type {string} */ linuxPath) => (linuxPath === CWD ? "/mnt/data/proj" : linuxPath.startsWith(`${CWD}/`) ? `/mnt/data/proj${linuxPath.slice(CWD.length)}` : linuxPath);
+  const search = (/** @type {string} */ target) => searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", target], entries: ["~/proj/secrets", "~/proj/src/keys"], run: async () => "d /mnt/data/proj/secrets\nd /mnt/data/proj/src/keys\n", resolvePath });
+  assert.deepEqual(await search("src"), { argv: ["rg", "--files", "--glob=!/src/keys/**", "--", "src"] });
+  assert.deepEqual(await search("./src"), { argv: ["rg", "--files", "--glob=!/src/keys/**", "--", "./src"] });
+  assert.deepEqual(await search("."), { argv: ["rg", "--files", "--glob=!/secrets/**", "--glob=!/src/keys/**", "--", "."] });
+});
+
+await check("the working directory is resolved only when a target is spelled absolutely", async () => {
+  resetDenyReadsCache();
+  /** @type {string[]} */
+  const asked = [];
+  const resolvePath = async (/** @type {string} */ linuxPath) => { asked.push(linuxPath); return linuxPath; };
+  await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", "src", "lib"], resolvePath });
+  assert.deepEqual(asked, [`${CWD}/src`, `${CWD}/lib`], "one resolution per relative target, none for the working directory");
+  asked.length = 0;
+  await searchDenyGuard({ ...INPUT, argv: ["rg", "--files"], resolvePath });
+  assert.deepEqual(asked, [CWD], "the default target is resolved once: the working directory is not resolved again for it");
+  // An absolute target equal to cwd reuses the already-resolved working directory.
+  asked.length = 0;
+  const absolute = await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", CWD], resolvePath });
+  assert.deepEqual(asked, [CWD], "an absolute cwd target reuses the working directory resolution");
+  assert.deepEqual(absolute, { argv: ["rg", "--files", "--glob=!/secrets/**", "--", CWD] }, "and a working directory that is its own physical path leaves the target accepted");
+  // An absolute subdirectory target resolves the working directory first, then the target.
+  asked.length = 0;
+  await searchDenyGuard({ ...INPUT, argv: ["rg", "--files", "--", `${CWD}/src`], resolvePath });
+  assert.deepEqual(asked, [CWD, `${CWD}/src`], "the working directory is resolved once, before the subdirectory target");
+});
+
+await check("an absolute target whose working directory cannot be resolved refuses the search as unchecked", async () => {
+  resetDenyReadsCache();
+  let probed = 0;
+  const verdict = await searchDenyGuard({
+    ...INPUT,
+    argv: ["rg", "--files", "--", `${CWD}/src`],
+    run: async () => { probed += 1; return FACTS; },
+    resolvePath: async (/** @type {string} */ linuxPath) => {
+      if (linuxPath === CWD) throw new Error("agent out");
+      return linuxPath;
+    },
+  });
+  assert.ok("refuse" in verdict, "the search is refused, not run on a spelling that was not checked");
+  assert.equal(verdict.refuse, "unresolved");
+  assert.ok("detail" in verdict);
+  assert.equal(verdict.detail, "agent out");
+  assert.equal(probed, 0, "the list is not probed first");
+});
+
 await check("the guard escapes the glob syntax of a denied path", async () => {
   resetDenyReadsCache();
   // Unescaped, `d[1]/**` is a character class that matches `d1/` and leaves
@@ -154,6 +228,24 @@ await check("the guard checks the working directory when the argv names no targe
   const verdict = await searchDenyGuard({ ...INPUT, argv: ["rg", "--files"], resolvePath: async (linuxPath) => { asked.push(linuxPath); return linuxPath; } });
   assert.deepEqual(asked, [CWD], "the default target is the working directory");
   assert.deepEqual(verdict, { argv: ["rg", "--files", "--glob=!/secrets/**"] }, "without a `--` the exclude is appended");
+});
+
+await check("unsafe rg flags and pre-separator positional targets are refused before any probe", async () => {
+  resetDenyReadsCache();
+  let probed = 0;
+  const run = async () => { probed += 1; return FACTS; };
+  for (const [argv, expectedPath] of /** @type {Array<[string[], string]>} */ ([
+    [["rg", "-L", "--files", "--", "."], "-L"],
+    [["rg", "-nL", "--files", "--", "."], "-nL"],
+    [["rg", "--follow", "--files", "--", "."], "--follow"],
+    [["rg", "-f", "/etc/passwd", "--", "."], "-f"],
+    [["rg", "--ignore-file=/etc/passwd", "--", "."], "--ignore-file=/etc/passwd"],
+    [["rg", "--files", "/home/u/.ssh", "--", "."], "/home/u/.ssh"],
+  ])) {
+    const verdict = await searchDenyGuard({ ...INPUT, argv, run });
+    assert.deepEqual(verdict, { refuse: "spelling", path: expectedPath }, `argv ${JSON.stringify(argv)} is refused`);
+  }
+  assert.equal(probed, 0, "unsafe argv is refused before probing the distro");
 });
 
 await check("the guard probes through the caller's transport and distro, not the resident", async () => {

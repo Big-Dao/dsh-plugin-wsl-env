@@ -151,7 +151,7 @@ export declare function searchExecutionHandle({ agent, cwd, argv, distro, maxOut
      * run — the caller's own when nothing is listed. Absent for an empty list,
      * so a profile without `denyReads` pays no probe and no round trip.
      */
-    guard?: () => Promise<SearchDenyVerdict>;
+    guard?: (signal: AbortSignal) => Promise<SearchDenyVerdict>;
     /**
      * Builds the one-shot handle the facade delegates to when the agent is out;
      * called at most once, lazily, with the argv the search is running — the

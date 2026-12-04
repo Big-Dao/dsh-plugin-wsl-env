@@ -202,7 +202,7 @@ export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes
    * run — the caller's own when nothing is listed. Absent for an empty list,
    * so a profile without `denyReads` pays no probe and no round trip.
    */
-  guard?: () => Promise<SearchDenyVerdict>,
+  guard?: (signal: AbortSignal) => Promise<SearchDenyVerdict>,
   /**
    * Builds the one-shot handle the facade delegates to when the agent is out;
    * called at most once, lazily, with the argv the search is running — the
@@ -219,8 +219,9 @@ export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes
     lossy: { stdout: boolean, stderr: boolean },
   } = { delegate: undefined, stdout: undefined, stderr: undefined, lossy: { stdout: false, stderr: false } };
   const controller = new AbortController();
+  const onCallerAbort = (): void => { controller.abort(signal?.reason); };
   if (signal?.aborted) controller.abort(signal.reason);
-  else signal?.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
+  else signal?.addEventListener("abort", onCallerAbort, { once: true });
 
   const program = argv[0] ?? SEARCH_PROGRAM;
 
@@ -312,7 +313,7 @@ export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes
         // search that is already cancelled skips it — it would only probe the
         // distro for a result nobody reads.
         if (guard !== undefined && !controller.signal.aborted) {
-          const verdict = await guard();
+          const verdict = await guard(controller.signal);
           if (controller.signal.aborted) {
             // Killed or cancelled while the guard was asking the distro: the
             // killed outcome, not a refusal the model would act on.
@@ -345,6 +346,8 @@ export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes
         }
         if (!(error instanceof AgentUnavailableError)) throw error;
         return await settleDelegate(execArgv);
+      } finally {
+        signal?.removeEventListener("abort", onCallerAbort);
       }
       return { exitCode: result.exitCode, signal: null };
     })(),

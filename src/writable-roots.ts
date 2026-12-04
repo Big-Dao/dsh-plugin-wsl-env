@@ -193,7 +193,8 @@ const checked = new Map<string, Promise<void>>();
  * A success is remembered for the process lifetime: the effective roots have
  * read-only parents, so the model cannot replace them, and the common roots
  * (`~/.npm`, `~/.cache`, …) are stable. A failed check is not remembered, so a
- * directory the operator creates while the app runs is believed next time.
+ * directory the operator creates while the app runs is believed next time —
+ * including when the runner throws synchronously rather than rejecting.
  *
  * @param options - the `wsl.exe` path, distro, effective roots and optional run override.
  * @returns resolved when every root is usable.
@@ -218,7 +219,6 @@ export async function ensureWritableRoots(options: {
     try {
       await run(writableRootsCheckArgv(options.wslPath, options.distro, options.roots));
     } catch (error) {
-      checked.delete(key);
       const message = error instanceof Error ? error.message : String(error);
       const match = /(\d+)\|(missing|unreadable|symlink)(?: -> (.*))?/u.exec(message);
       const index = match === null ? Number.NaN : Number(match[1]);
@@ -233,8 +233,15 @@ export async function ensureWritableRoots(options: {
     }
   })();
   checked.set(key, pending);
-  // Prevent an unhandled rejection if the first caller aborts before `pending` rejects.
-  pending.catch(() => {});
+  // A failure is forgotten from the rejection handler, never from the catch
+  // above: a runner that throws synchronously rejects `pending` before the
+  // `set` on the previous line, so a delete up there ran first and left the
+  // rejected promise remembered for the rest of the process — the next caller
+  // was refused without the distro ever being asked again. The identity test
+  // keeps whatever a later caller has put in the map.
+  pending.catch(() => {
+    if (checked.get(key) === pending) checked.delete(key);
+  });
   return raceProbeAbort(pending, options.signal);
 }
 

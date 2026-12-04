@@ -550,6 +550,33 @@ check("denyReads resolves masks through the probe and stays off by default", asy
   assert.equal(offCalls, 0, "the default list never probes");
 });
 
+check("skipped denyReads entries reach the app log on the command plane", async () => {
+  resetDenyReadsCache();
+  const { executor, ctx } = makeExecutor({ denyReads: ["~/.ssh", "~/.git-credentials"] });
+  executor.denyReadsProbe = async () => "d /home/u/.ssh\nm 1\n";
+  // The real cordis logger drops debug records at its default level, so the
+  // check swaps in a recording stand-in for this one call and restores it.
+  /** @type {string[]} */
+  const debugs = [];
+  const realLogger = ctx.logger;
+  ctx.logger = /** @type {typeof ctx.logger} */ (/** @type {unknown} */ ({
+    debug: (/** @type {string} */ message) => { debugs.push(message); },
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+  }));
+  try {
+    const masks = await executor.denyMasksFor(DISTRO, "workspace-write", WORKSPACE);
+    assert.deepEqual(masks, { dirs: ["/home/u/.ssh"], files: [] }, "a missing entry does not shrink the verdict");
+    const logged = debugs.find((message) => message.startsWith(`denyReads skipped entries for ${DISTRO}`));
+    assert.ok(logged !== undefined, "the skip reached the debug log");
+    assert.match(logged, /~\/\.git-credentials/u, "the skipped entry is named");
+    assert.match(logged, /\(missing\)/u, "with the probe's reason");
+  } finally {
+    ctx.logger = realLogger;
+  }
+});
+
 check("a failed denyReads probe refuses the command as sandbox-unavailable", async () => {
   resetDenyReadsCache();
   const { executor } = makeExecutor({ denyReads: ["~/.ssh"], distro: "debian" });

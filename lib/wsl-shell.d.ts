@@ -802,7 +802,10 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * row's `denyReads` list. Empty — with no probe and no extra round trip —
      * when the sandbox is off, the command is unconfined, or the list is empty.
      * The verdict and its error mapping live in {@link effectiveDenyMasks}, so
-     * the filesystem row resolves the same list the same way.
+     * the filesystem row resolves the same list the same way. Skipped entries
+     * reach the app log here as they do on the filesystem row. No physical
+     * resolver rides along: the command plane's workspace check refuses a
+     * symlinked workspace root outright, so the conflict check stays lexical.
      *
      * @param distro - the distro the command runs in.
      * @param mode - the per-call file-effect mode.

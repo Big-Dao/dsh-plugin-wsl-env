@@ -135,6 +135,26 @@ remaining decision are recorded in
 [docs/superpowers/value-discovery-2026-11-10.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/superpowers/value-discovery-2026-11-10.md)
 (E4). Report new instances through the private channel above, as with any escape.
 
+Another opt-in narrowing is `denyReads` (off by default): once the operator
+lists credential paths, confined commands cannot see them; the model's read,
+list and search tools refuse a listed target, and so do the mutation tools
+under `workspace-write` (configuration is in
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md#hidden-paths-denyreads)). It
+narrows what a confined session can read and does not change the reported
+enforcement level: `enforcement` stays `partial`. Two boundaries are stated as
+they are. First, the read tool's guard is a host-side path check, and the check
+and the read are two steps — a model that uses a background command to flip a
+workspace directory at speed between a real directory and a symlink into a
+listed one can get the read tool to read a listed file some of the time; this
+version does not close it. Second, the check compares paths and does not
+recognize a hard link or a bind-mount alias of the same file from outside the
+list. The list does not touch tokens in environment variables and does not
+reach the root plane (the GUI file tree, the directory picker, a terminal the
+person opens, the `fs-routing` row and the root `sandbox-wsl` row still read a
+listed path); MCP servers, LSP and host-side tools are outside its coverage as
+well. The full boundary is in
+[docs/LIMITATIONS.md](docs/LIMITATIONS.md#the-sandbox).
+
 ## Credentials
 
 No credential, token, or private key belongs in this repository. That includes npm

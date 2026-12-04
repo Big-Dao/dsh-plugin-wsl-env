@@ -244,7 +244,7 @@ distro, and the argv is the same either way:
 ```text
 wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
   --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent \
-  [--tmpfs /tmp --tmpfs /dev/shm --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt]  --  <shell> -lc <cmd>
+  [--tmpfs /tmp --tmpfs /dev/shm --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt]  [--tmpfs <dir> --remount-ro <dir> ...] [--ro-bind /dev/null <file> ...]  --  <shell> -lc <cmd>
 ```
 
 By default the profile wraps the session's resident agent ONCE, under
@@ -276,7 +276,7 @@ cache keys, because the mount table is fixed for an agent's lifetime.
 
 | Mode | What a command inside the distro can do |
 |---|---|
-| `read-only` | read the whole distro; a fresh `/dev` is mounted writable, so `/dev/null` and `/dev/shm` work, and nothing else does |
+| `read-only` | read the whole distro (except paths on the `denyReads` list); a fresh `/dev` is mounted writable, so `/dev/null` and `/dev/shm` work, and nothing else does |
 | `workspace-write` | the above, plus the session workspace and any explicitly granted roots are writable; `/tmp` and `/dev/shm` are the distro's real temp areas in the session runtime, and fresh tmpfses in the per-command profile (`sessionSandbox: false`) |
 | `danger-full-access` | no sandbox; used for an approved wider-permission request |
 
@@ -307,6 +307,43 @@ closure for the rest of the distro is still `[interop] enabled=false`). The
 in-distro probe that finds the paths lives in `lib/socket-isolation.js`; a
 probe failure refuses the command instead of running unmasked.
 
+**Read masking.** `bwrapProfileArgs` also accepts `denyMasks`: the physical paths
+the `denyReads` list on the three rows resolves to. `lib/deny-reads.js` resolves
+the list inside the distro — each entry goes through `readlink -f` for its
+physical path and type, in one `wsl.exe --exec sh -c` round trip, cached for 60
+seconds per (`wslPath`, distro, list). Each directory adds
+`--tmpfs <dir> --remount-ro <dir>` and becomes an empty read-only directory;
+each file adds `--ro-bind /dev/null <file>` and reads as `Permission denied`.
+The masks come after every writable bind, so they win over a grant that contains
+them; the same masks go into the command profile, the confined write resident
+and the session runtime, and into the cache keys of the latter two. A probe that
+fails or reports incomplete output refuses the confined operation with
+`SANDBOX_UNAVAILABLE` instead of running unmasked. The list acts on three
+planes: commands on `wsl-shell`; the file tools on `wsl-fs`, whose read and
+mutation entries report `FS_READ_DENIED` by physical path and whose `listDir`
+filters out listed children; and searches on `subprocess-wsl`, checked by
+`lib/search-deny.js` before rg starts. The checks on the latter two compare
+physical paths on the host because the resident agent that serves the file tools
+and the searches is unconfined and follows a symlink, while a confined command
+can still plant a symlink to a listed path in the workspace. `FS_READ_DENIED` is
+a plugin-owned code and the tool layer special-cases only `FS_SANDBOX_DENIED`,
+so this refusal carries no "wider permission" offer. The search guard spells a
+listed path inside the search scope as an exclude — a glob anchored relative to
+the working directory (`!/<relative>/**` for a directory, `!/<relative>` for a
+file) — inserted after the tool's own `--glob=` and before the `--`: in ripgrep
+a later `--glob` rule beats an earlier one, and after the `--` it would be read
+as a path to search; when the argv carries `--iglob` the excludes are spelled
+`--iglob=` as well, making them case-insensitive too. The one-shot fallback runs
+the same argv with the excludes.
+A search is refused with rg's error code 2 when a target is itself a listed
+path, when its spelling defeats the exclude (it leaves the working directory, or
+contains `..`, a doubled slash or a `./` segment in the middle, or it is spelled
+absolutely while the working directory is reached through a symlink), or when
+the check itself cannot run (the list probe fails, or a target's physical path
+cannot be resolved). The masks are a narrowing: they do not touch tokens in
+environment variables or the root plane, and `enforcement` still reports
+`partial`.
+
 ### The root plane's `ctx.sandbox`
 
 The profiles above are assembled by the two model-facing command paths
@@ -329,11 +366,12 @@ into the distro:
   windows-acl grants and the ACL diagnosis skill;
 - a **distro UNC workspace** gets the distro-side argv
   `bwrap … -- <program> <args>`, the same profile the model's own commands get
-  (`partial`, the same denial dialect and runner-failure rules). The program is
-  normalized first: a git executable (host path, bare name, or the
-  `DISTRO_GIT_SENTINEL` the root subprocess falls back to) becomes the distro's
-  `git`, an absolute Linux path passes through, and any other program — a
-  `powershell.exe`, anything host-only — is refused with `SANDBOX_UNAVAILABLE`
+  (`partial`, the same denial dialect and runner-failure rules). The root
+  `sandbox-wsl` row carries no `denyReads`, so this profile has no read masks.
+  The program is normalized first: a git executable (host path, bare name, or
+  the `DISTRO_GIT_SENTINEL` the root subprocess falls back to) becomes the
+  distro's `git`, an absolute Linux path passes through, and any other program
+  — a `powershell.exe`, anything host-only — is refused with `SANDBOX_UNAVAILABLE`
   and that reason.
   A bare `node` whose host lookup fails is resolved INSIDE the distro by the
   root subprocess (a login-shell `command -v node`, so fnm/nvm installs
@@ -413,9 +451,10 @@ codes ride `FsError`, while `SANDBOX_UNAVAILABLE`/`SANDBOX_INVALID_ROOT` ride
 the peer's HarnessError classes (`SandboxUnavailableError`/
 `SandboxInvalidRootError`); `wsl.exe`'s own failures are named as well. Every
 code the plugin itself raises appears below — a model sees the code, and a
-reader asking what refused them finds it here. `FS_OUTSIDE_DISTRO` is a
-plugin-owned code, absent from the peer's `FS_ERROR_CODES` vocabulary: the tool
-layer special-cases only `FS_SANDBOX_DENIED` and passes every other code
+reader asking what refused them finds it here. `FS_OUTSIDE_DISTRO` and
+`FS_READ_DENIED` are plugin-owned codes, absent from the peer's `FS_ERROR_CODES`
+vocabulary: the tool layer special-cases only `FS_SANDBOX_DENIED` and passes
+every other code
 through unchanged, which is the correct behavior. Codes the shipped host stack
 raises behind a drive path pass through `lib/fs-routing.js` unchanged and are
 the peer's, not this table's; the GUI file service is the shipped
@@ -424,13 +463,14 @@ described after the table.
 
 | Code | Raised by | Meaning | What clears it |
 |---|---|---|---|
-| `SANDBOX_UNAVAILABLE` | `WslSandbox.confine` | the requested mode cannot be enforced: no usable `bwrap` in the distro | install `bubblewrap` there (a failed probe is re-run, so no restart is needed), or set `sandbox: false` |
-| `SANDBOX_INVALID_ROOT` | `effectiveWritableRoots` (both providers) | an entry in `writableRoots` or `additionalWritableRoots` is malformed, names another world, or fails the one-time physical-directory check | fix the entry; create the directory inside the distro first, use an absolute Linux path or `~/...`, and use the physical directory rather than a symlink |
+| `SANDBOX_UNAVAILABLE` | `WslSandbox.confine`; `effectiveDenyMasks` (the command and confined-write planes) | the requested mode cannot be enforced: no usable `bwrap` in the distro; or `denyReads` is configured and the list could not be resolved — the distro's path facts cannot be read, or come back incomplete | install `bubblewrap` there (a failed probe is re-run, so no restart is needed), or set `sandbox: false`. For a list that cannot be resolved, repair the distro access or clear `denyReads`; the text rides the upstream template and suggests `danger-full-access`, which only removes the command's confinement and is not a remedy |
+| `SANDBOX_INVALID_ROOT` | `effectiveWritableRoots` (both providers); `effectiveDenyMasks` | an entry in `writableRoots` or `additionalWritableRoots` is malformed, names another world, or fails the one-time physical-directory check; or the `denyReads` list swallows the workspace (the session could not see its own workspace) or one of the `writableRoots` entries | fix the entry; create the directory inside the distro first, use an absolute Linux path or `~/...`, and use the physical directory rather than a symlink. For a list conflict, remove that list entry or that grant |
 | `FS_SANDBOX_DENIED` | `WslFileSystem.checkedTarget`, and `lib/fsio-agent.js` (a write the confined resident's mount table refused, classified from the kernel's `read-only file system`) | the file-effect policy refused the write: `read-only`, or a target outside the writable roots — or the kernel refused it at the resident's profile | a wider permission for that one call, or a session workspace that contains the target |
 | `FS_OUTSIDE_DISTRO` | `WslFileSystem.worldPath`; `WslFileSystem.mutationAgent` (a mutation whose policy workspace belongs to another distro, refused before any bind — the command plane's guard mirrored) | `worldPath`: `distro` is fixed (`default` or a name), `restrictToDistro` is on, and the path names **another distro**'s share — with `distro: ''`/`auto` a UNC target is served by its own distro, so the fence has nothing foreign to refuse. `mutationAgent`: the sandbox policy's workspace belongs to another distro. A configuration fence, not a sandbox decision | set `distro` to `''`/`auto` (the default), or open a session in that distro; for mutations also align the policy's workspace with the session distro. A wider permission does **not** lift it |
+| `FS_READ_DENIED` | the read entries of `WslFileSystem` (`stat`, `lstat`, `readText`, `streamText`, `readBytes`, `readByteRange`, `listDir`, `watch`) and its mutation entries (`writeText`, `writeBytes`, `editText`, `patchText`, `deleteFile`, and both ends of a `moveFile`; the mutation entries guard only under `workspace-write`) | the path is hidden from this session by `denyReads` — an operator's configuration choice, compared by physical path; two texts (`cannot read` / `cannot modify`) | not a fence refusal: a wider permission mode is not the remedy. Ask the user to run the step themselves, or to change `denyReads` |
 | `FS_NOT_OBSERVED` | `lib/fs-substrate.js` (`writeText`, `writeBytes`; the agent's `exists` conclusion, mapped in `lib/fsio-agent.js`) | a guarded create (`createIfAbsent`) targeted a file that exists and had not been read first | read the file, then overwrite with the version guard or edit it |
 | `FS_STALE_VERSION` | `lib/fs-substrate.js` (`writeText`, `writeBytes`, `editText`; the agent's `stale` conclusion, mapped in `lib/fsio-agent.js`) | the version the caller holds no longer matches: the file changed, or is gone | read it again and retry with the fresh version |
-| `FS_IO_ERROR` | the filesystem stack: `lib/fs-decisions.js` (the substrate is unavailable), `lib/fsio-agent.js` (a `perm`/`loop`/`io` reason or a malformed record), `lib/wsl-filesystem.js` (a path that cannot be mapped, or a `SandboxUnavailableError`), and `WslFileSystem.watch` | the catch-all I/O failure — most often the resident agent is out or the distro returned an I/O error, the "agent outage fails closed" case above. A watch target outside the selected distro is the narrow one | get the resident back (check `wsl.exe -l -v`, then restart the session); for a watch, aim it at a distro path — the watch itself runs where the files live (`lib/watcher.js`) |
+| `FS_IO_ERROR` | the filesystem stack: `lib/fs-decisions.js` (the substrate is unavailable), `lib/fsio-agent.js` (a `perm`/`loop`/`io` reason or a malformed record), `lib/wsl-filesystem.js` (a path that cannot be mapped, or a `SandboxUnavailableError`), and `WslFileSystem.watch` | the catch-all I/O failure — most often the resident agent is out or the distro returned an I/O error, the "agent outage fails closed" case above. A watch target outside the selected distro is the narrow one; when the `denyReads` probe fails, the read and mutation entries report this code too, with a message carrying `denyReads: could not read the distro's path facts` | get the resident back (check `wsl.exe -l -v`, then restart the session); for a watch, aim it at a distro path — the watch itself runs where the files live (`lib/watcher.js`); for a failed `denyReads` probe, repair the distro access or clear `denyReads` |
 | `FS_NOT_FOUND` | `lib/fsio-agent.js` and `lib/fs-substrate.js` (the agent's `notfound`/`notdir` conclusion, an empty path, or a missing edit target), and the host filesystem stack behind a drive path | the path does not exist — the ordinary answer | — |
 | `FS_NOT_REGULAR_FILE` | `lib/fsio-agent.js`, `lib/fs-substrate.js` | the target is not a regular file where one is required: a directory, symlink or device on a read, or a non-file target on a write | point the call at a regular file |
 | `FS_NOT_DIRECTORY` | `lib/fsio-agent.js` (`listChildren`) | the target is not a directory, so there are no children to list | list a directory |
@@ -448,6 +488,10 @@ for a malformed page request), not this plugin's `FsError` codes. The plugin
 supplies the routed `ctx.fs`; an agent outage reaches the service as
 `FS_IO_ERROR` and the peer maps it.
 
+A search refusal is not in the table either: when the `denyReads` guard on the
+`subprocess-wsl` row refuses a search, it ends with rg's error code 2 and the
+reason on stderr, rendered in the app's language.
+
 Two failures come from `wsl.exe` itself rather than from a code of ours, and both used
 to be invisible:
 
@@ -462,7 +506,8 @@ prepends: `[sandbox: file access denied under <mode> mode]`, then
 `[sandbox: escalation available — retry this exact operation once with
 sandbox_permissions (the narrowest wider mode that suffices) + justification; the
 approval prompt asks the user]`. A code that is not `FS_SANDBOX_DENIED` gets neither
-line — which is the reason `FS_OUTSIDE_DISTRO` has its own code.
+line — which is the reason `FS_OUTSIDE_DISTRO` and `FS_READ_DENIED` have their
+own codes.
 
 ## The runtime mirror
 

@@ -172,6 +172,35 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   interop 开关仍是 `[interop] enabled=false`），`enforcement` 仍是
   `partial`。`strict` 会打断受限命令内的 `systemctl --user`、D-Bus、容器
   客户端与 Windows 程序启动。由 `pnpm run probe:sandbox` 实测。
+- **`denyReads` 是收窄，不是闭合** —— 名单默认关闭，只在受限模式生效：它让受限命令
+  看不到名单里的路径；模型的读文件、列目录、搜索工具拒绝名单内的目标，改动文件的
+  工具在 `workspace-write` 下同样拒绝。
+  它不处理环境变量里的令牌，也不对根平面生效——GUI 文件树、目录选择器、人开的终端、
+  `fs-routing` 行、根 `sandbox-wsl` 行照常读到名单内的路径；MCP、LSP 和宿主侧工具同样
+  不在覆盖范围。经 `ctx.sandbox` 约束的宿主平面调用方（forge 的 Git 状态、worktree
+  服务）今天不执行模型写的代码，`ptc-runtime` 的 worker 在发行版会话里被拒绝；将来
+  放开 `ptc-runtime` 之前，必须先给根 `sandbox-wsl` 行补上遮蔽。名单要手抄到
+  `wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行，彼此没有联动：只配一行时另外两个面不
+  设防（只配 `wsl-shell`，读文件与搜索工具仍能读到名单内的路径）；doctor 没有对应的
+  检查行，被跳过的条目只进应用日志。命令面没有提示文字，模型看到的是空目录或
+  `Permission denied`。文件工具的读取守卫按部署的默认模式判断，单次放宽权限不改变它；
+  而单次 `danger-full-access` 策略会解除变更入口的守卫，此时一次编辑会带回名单内文件
+  的修改前后内容。搜索守卫不看权限模式，`danger-full-access` 会话里目标落在名单内的
+  搜索同样被拒。**读守卫有一个固有的竞态窗口**：判定与实际读取是两步，模型若用后台
+  命令在工作区里把一个目录在真实目录与指向名单目录的符号链接之间高速切换，读文件
+  工具有概率读到名单内的文件；本版不封堵。路径比对也认不出名单之外指向同一文件的
+  硬链接和 bind mount 别名。搜索守卫的代价：名单开启后搜索工具只能搜工作目录之内
+  （相对写法不含 `..`、连续斜杠和路径中间的 `./` 段，绝对写法等于工作目录或在其内；
+  工作目录经由符号链接到达时绝对写法一律被拒），并依赖 rg 默认不跟随遍历中遇到的
+  符号链接——命令行上显式给出的符号链接会被跟随，所以显式目标按物理路径判断。拒绝
+  文案里“要搜别处请用命令，命令在沙箱里运行”只在受限模式下成立：
+  `danger-full-access` 会话里的命令没有遮蔽。名单解析不了时失败关闭（命令报
+  `SANDBOX_UNAVAILABLE`，读文件与变更工具报 `FS_IO_ERROR`，搜索被拒绝），不会退回到
+  没有遮蔽的执行；命令面的这段文案套用上游 `SandboxUnavailableError` 的模板，先讲
+  bubblewrap、Landlock、ACL 并建议放宽到 `danger-full-access`，名单的原因排在末尾——
+  放宽只是让命令不再受限，修复发行版访问或清空 `denyReads` 才是解法。无论是否配置，
+  `enforcement` 仍是 `partial`。配置方式见
+  [CONFIGURATION](CONFIGURATION.zh.md#hidden-paths-denyreads)。
 - **必须安装 `bubblewrap`**，否则两个提供者都会带着安装命令失败；
   会话启动预检会以建议性警告的形式给出同样的文本。
 - **`workspace-write` 默认不授予 `$HOME` 下的包管理器缓存** —— npm 的

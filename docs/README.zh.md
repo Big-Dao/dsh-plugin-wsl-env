@@ -104,11 +104,13 @@ wsl preset（每会话）
 
 | 模式 | 命令可以做什么 |
 |---|---|
-| `read-only` | 读整个发行版；仅新挂载的 `/dev`，其余不可写 |
+| `read-only` | 读整个发行版（`denyReads` 名单除外）；仅新挂载的 `/dev`，其余不可写 |
 | `workspace-write` | 加上会话工作区与配置的 `writableRoots` |
 | `danger-full-access` | 不经沙箱 |
 
 缺 `bubblewrap` 时受限命令报 `SANDBOX_UNAVAILABLE`，不运行。隔离为 `partial`：发行版内进程仍可经 `/mnt/c` 启动 Windows 程序。详见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#沙箱) 与 [SECURITY.zh.md](../SECURITY.zh.md)。
+
+可选的 `denyReads` 名单能把密钥路径对受限会话隐藏——命令、读文件与搜索三个面；默认关闭，见 [CONFIGURATION 的 Hidden paths 一节](CONFIGURATION.zh.md#hidden-paths-denyreads)。
 
 ## 常见问题
 

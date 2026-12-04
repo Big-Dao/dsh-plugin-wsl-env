@@ -66,6 +66,7 @@ profile 层；检测到时会打印应使用的块。`--out` 会整体替换目�
 | `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。设置后优先于 `maskWindowsDrive`。见 [Windows interop](#windows-interop)。 |
 | `maskWindowsDrive` | `false` | 对受限命令，在 `/mnt` 上挂载空的 tmpfs。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off` | 受限进程不能触达的 socket 面：`off`、`session-bus` 或 `strict`。见 [Socket isolation](#socket-isolation)。 |
+| `denyReads` | `[]` | 对受限会话隐藏的发行版路径（`~` 可用）。命令看到的是空的只读目录或读不出内容的文件；读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，搜索工具拒绝目标落在名单里的搜索。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
 | `writableRoots` | `[]` | `workspace-write` 下额外可写的发行版目录（`~` 可用），用于工具链缓存等。linked worktree 的共享 Git 目录自 2026-12-01 起由 `wsl-worktree-grants` 行自动授权（镜像上游 `sandbox-policy-git`），无需手工条目；手工条目仍有效。条目必须是已存在的物理目录；已在工作区、`/tmp`、`/dev/shm` 内或嵌套在另一条授权内的条目会被忽略。`wsl-fs` 上应配置同一列表。见[工具链缓存](#工具链缓存与额外可写目录)。 |
 | `cwd` | `''` | 默认工作目录。空则使用发行版用户家目录。 |
 | `timeoutMs` / `maxTimeoutMs` | `120000` / `600000`（shipped） | 默认的单次调用超时，以及一次调用可请求的最大超时。 |
@@ -84,6 +85,7 @@ profile 层；检测到时会打印应使用的块。`--out` 会整体替换目�
 | `maskWindowsDrive` | `false` | 对受限变更隐藏 `/mnt`。读取不受影响。 |
 | `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。与 `wsl-shell` 的键同义，设置后优先于本行的 `maskWindowsDrive`；受限写入及其 session runtime 使用它。两行的有效值必须一致，否则命令与写入会各自拿到一个 runtime。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off` | 与 `wsl-shell` 同义的 socket 姿态；受限写入 resident 与其 session runtime 使用。命令、写入与路由三行应保持一致。见 [Socket isolation](#socket-isolation)。 |
+| `denyReads` | `[]` | 对本行的文件工具隐藏的发行版路径（`~` 可用）。读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，变更工具同样拒绝；列目录不列出名单内的子项。受限写入 resident 带上同一份遮蔽，与命令共用挂载表。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
 | `writableRoots` | `[]` | 与 `wsl-shell` 的键同义、同规则。受限写入与命令必须看到同一挂载表，因此两行应配置同一个列表。见[工具链缓存](#工具链缓存与额外可写目录)。 |
 | `substrate` | `agent`（shipped） | 文件操作使用发行版内 agent。旧值 `share` 在启动时被拒绝。 |
 | `cwd` | `''` | 相对路径的基准目录。空则使用发行版用户家目录。 |
@@ -173,6 +175,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | | `wslPath` | `wsl.exe` | `wsl.exe` 的路径。 |
 | | `hostCwd` | 未设置 | `wsl.exe` 进程的 Windows 工作目录。可用时默认为 `%SystemRoot%`。 |
 | | `forwardEnv` | `[]` | 额外通过 `WSLENV` 转发的宿主环境变量名。 |
+| | `denyReads` | `[]` | 搜索工具用的名单；与 `wsl-shell`、`wsl-fs` 写同一份。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
 
 随包还会注入宿主行 `directory-picker-browse-surface`
 （`@deepseek-ai/dsh-client-ui-directory-picker-browse`）。它提供浏览器里的
@@ -392,6 +395,91 @@ Windows 可执行文件。doctor 的 `sandbox.isolation` 行报告生效档位�
 `maskWindowsDrive: true`。它不重写顶层 `fs-routing` 行；使用路由根平面时需
 手工添加。
 
+## Hidden paths (denyReads)
+
+挂载 profile 约束的是写。受限命令以发行版用户身份运行，`read-only` 模式下也能读出
+`~/.ssh` 里的私钥并发出去。`denyReads` 是一份默认关闭的名单：操作者把密钥路径列进去
+之后，受限会话就看不到它们。它是对沙箱的**收窄**，不是闭合——`enforcement` 仍是
+`partial`，边界见 [LIMITATIONS](LIMITATIONS.zh.md#沙箱) 与
+[SECURITY.zh.md](../SECURITY.zh.md#沙箱隔离按设计为-partial)。
+
+名单不自动联动。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行各读自己的一份，要写同一份
+名单；只配一行时，另外两个面不设防——例如只配 `wsl-shell`，读文件与搜索工具仍能读到
+名单内的路径。三行各管一个面：
+
+| 行 | 管什么 | 对名单内的路径 |
+|---|---|---|
+| `wsl-shell` | 受限命令 | 目录是空的只读目录，文件读不出内容（`Permission denied`）。没有提示文字 |
+| `wsl-fs` | 文件工具 | 读入口与变更入口报 `FS_READ_DENIED`；`listDir` 不列出名单内的子项 |
+| `subprocess-wsl` | 搜索工具 | 目标落在名单里：整次搜索被拒；名单路径在搜索范围内：排除出搜索 |
+
+`wsl-shell`、`wsl-fs` 嵌套在 `preset-wsl` 里，要覆盖整行；`subprocess-wsl` 是顶层行：
+
+```yaml
+              - id: wsl-shell
+                config:
+                  denyReads: ['~/.ssh', '~/.aws']
+              - id: wsl-fs
+                config:
+                  denyReads: ['~/.ssh', '~/.aws']
+```
+
+```yaml
+- id: subprocess-wsl
+  config:
+    denyReads: ['~/.ssh', '~/.aws']
+```
+
+推荐名单只收纯凭据路径：`~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.git-credentials`、
+`~/.netrc`、`~/.kube`、`~/.azure`、`~/.config/gcloud`、`~/.docker/config.json`。上面
+的示例只写了前两项，把这份名单写全，三行保持一致。`pnpm run preset` 辅助脚本没有对应的
+参数，名单要手工合并进 `preset-wsl` 块。推荐名单不含 `~/.npmrc`：它同时存着镜像源
+配置，挡了会影响依赖安装。
+
+规则：
+
+- 空名单零开销：不探测、不加挂载参数、不多一次往返，搜索路径逐字节不变。命令与文件
+  工具只在受限模式生效，`sandbox: false` 的行不探测、不遮蔽、不拒绝（搜索面不看模式，
+  见下）。名单解析出遮蔽后，读文件工具每次读或变更多一次取物理路径的往返；搜索的每个
+  目标多一次，有绝对写法的目标时再多一次工作目录的解析。
+- 条目可以是 `~`、`~/...`（按发行版用户的家目录展开）或绝对 Linux 路径。UNC、盘符
+  路径、相对路径和 `~user` 写法在行启动时报错，消息以 `denyReads:` 开头。每个条目在
+  发行版内解析成物理路径（符号链接跟随到目标），名单路径在解析与比较时都会归一化
+  （折叠 `.`、`..` 与连续斜杠）；嵌套或重复的条目只保留最外层。
+- 条目在发行版里不存在，或不是目录、普通文件时跳过，并记进应用日志（debug 级，
+  `denyReads skipped entries for <distro>: …`）；发行版里 `$HOME` 为空时，`~` 开头的
+  条目同样跳过。doctor 目前没有对应的检查行。探测结果按（`wslPath`、发行版、名单）
+  缓存 60 秒，60 秒后的下一次解析会重新探测，届时已经出现的条目会被纳入。已在运行的
+  常驻保留它启动时的挂载表，直到它闲置退出或会话结束。
+- 名单解析失败时失败关闭，不退回到没有遮蔽的执行。发行版里的路径事实读不到，或返回
+  不完整时，命令以 `SANDBOX_UNAVAILABLE` 拒绝、不运行；读文件与变更工具得到
+  `FS_IO_ERROR`（消息带 `denyReads: could not read the distro's path facts`）；搜索
+  被拒绝。修复发行版访问，或清空 `denyReads`。
+- 两种配置冲突让受限命令与受限写入以 `SANDBOX_INVALID_ROOT` 拒绝：名单吞掉工作区（会话
+  会看不到自己的工作区）；`writableRoots` 的条目落在名单路径之内。`wsl-fs` 行还会按
+  工作区的物理路径核对（解析不可用时退回只比字面写法的检查）。反过来，名单路径落在
+  工作区或可写根之内是允许的，遮蔽压过包含它的授权。
+- 文件工具的判定按**物理路径**比对（符号链接解析之后），在工作区里建一个指向名单路径
+  的符号链接绕不过去。`listDir` 不列出名单内的子项：父目录不在名单里时，名单内的
+  目录、文件和指向名单路径的符号链接从列表里消失，兄弟项保留；列名单目录本身仍报
+  `FS_READ_DENIED`。拒绝文案是固定的英文，以 `cannot read` 或 `cannot modify` 开头。
+- 变更入口（写入、编辑、patch、删除、移动的源与目的地）在任何读取或写入之前同样拒绝
+  名单内的目标，但只在 `workspace-write` 下设守卫。单次 `danger-full-access` 策略会
+  解除变更守卫——此时对名单内文件的一次编辑会带回它的修改前后内容；读取守卫不受单次
+  放宽影响，读取按部署的默认模式判断。
+- 搜索的检查不看权限模式，`danger-full-access` 会话里目标落在名单内的搜索同样被拒。
+  名单开启后，搜索目标必须规范地落在工作目录之内：相对写法不含 `..`、连续斜杠和路径
+  中间的 `./` 段，绝对写法等于工作目录或在其内；工作目录经由符号链接到达时，绝对写法
+  一律被拒，改用相对写法。也就是说，**搜索工具只能搜工作目录之内**。搜索参数里出现会
+  扩大遍历或读取范围的东西——`-L`/`--follow`、`-f`/`--file`、`--ignore-file`，或 `--`
+  之前出现位置参数——整次搜索被拒绝。拒绝文案说“要搜别处请用命令”，这句话只在受限
+  模式下成立：命令的 profile 里才有遮蔽。
+- 根平面不受影响。`fs-routing` 行和根 `sandbox-wsl` 行没有这个键，GUI 文件树、目录
+  选择器、人开的终端照常能读到名单内的路径。
+
+`pnpm run probe:sandbox` 实测这组遮蔽：名单目录为空且只读，名单文件读不出，遮蔽压过
+包含它的可写授权。
+
 ## 沙箱与预检
 
 `wsl-shell`、`wsl-fs` 和 `fs-routing` 的默认值都是 `sandbox: true`。
@@ -510,6 +598,9 @@ profile 补丁与废弃键陷阱——每个失败附可复制的修复。运行
 |---|---|---|
 | 命令沙箱不可用 | `SANDBOX_UNAVAILABLE`；消息区分 `bwrap` 缺失或不可用。 | 安装 `bubblewrap`、修复用户命名空间，或在 `wsl-shell` 上设置 `sandbox: false`。 |
 | 受限写入不可用 | `FS_IO_ERROR`，附带 `bwrap` 补救方法。 | 安装或修复 `bubblewrap`；要禁用围栏，在 `wsl-fs` 或 `fs-routing` 上设置 `sandbox: false`。 |
+| 读文件或改动的路径在 `denyReads` 名单内 | `FS_READ_DENIED`，文案以 `cannot read` 或 `cannot modify` 开头。 | 这是操作者的名单，不是工作区围栏：放宽权限模式解决不了。请用户自己执行这一步，或修改 `denyReads`。 |
+| 配置了 `denyReads` 后命令、读文件或搜索失败 | 命令报 `SANDBOX_UNAVAILABLE`，读文件与变更工具报 `FS_IO_ERROR`，消息带 `denyReads: could not read the distro's path facts`；搜索被拒绝。 | 修复发行版访问，或清空 `denyReads`。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
+| 受限命令报 `SANDBOX_INVALID_ROOT`，消息提到 `denyReads` | 工作区或 `writableRoots` 的条目落在名单路径之内。 | 删掉那条 `denyReads` 条目，或那项授权。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
 | 发行版已停止时文件操作失败 | `FS_IO_ERROR`：发行版 substrate 不可用。 | 启动该发行版。若 agent 仍不可用，重启会话。 |
 | 命令无法在所选发行版中启动 | `WSL_E_*` 错误码，指明发行版。 | 启动该发行版或修改 `distro`。更宽的权限无法解决发行版已停止的问题。 |
 | `wsl.exe` 无法启动 | 错误指明可执行文件与该行的 `wslPath`。 | 修正 `wslPath`，并确认已安装 WSL。 |

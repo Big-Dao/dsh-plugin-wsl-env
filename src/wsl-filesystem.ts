@@ -856,10 +856,21 @@ export class WslFileSystem extends LocalFileSystem {
    * @param refusalOf - builds the refusal; a read and a change differ by
    *   their first verb alone.
    * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
-   * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
+   * @throws {FsError} with `FS_IO_ERROR`, the cause attached, when the distro
+   *   cannot answer the probe.
    */
   private async refuseDeniedPath(target: FsTarget, mode: string | undefined, refusalOf: (displayPath: string) => Refusal): Promise<void> {
-    const masks = await this.denyMasksFor(await this.distroForTarget(target), mode, undefined);
+    const distro = await this.distroForTarget(target);
+    let masks: DenyMasks;
+    try {
+      masks = await this.denyMasksFor(distro, mode, undefined);
+    } catch (error) {
+      // The resolver speaks the command plane's dialect — a probe that cannot
+      // answer is a `SandboxUnavailableError` — while this seam speaks
+      // `FsError`s. `peerError` is where every other substrate failure takes
+      // that shape; the cause rides along.
+      throw this.peerError(error);
+    }
     if (masks.dirs.length === 0 && masks.files.length === 0) return;
     const fresh = await this.resolve(target.targetKey);
     if (!isDeniedReadPath(this.linuxOf(fresh), masks)) return;
@@ -880,8 +891,9 @@ export class WslFileSystem extends LocalFileSystem {
    * Reads carry no per-call policy, so the verdict follows the deployment
    * default mode ({@link sandboxMode}): an unfenced deployment (`sandbox:
    * false`) or a `danger-full-access` one hides nothing, and no per-call
-   * widening changes that. A list that cannot be resolved refuses the read
-   * with the resolver's own error rather than serving it un-denied.
+   * widening changes that. A list that cannot be resolved refuses the read as
+   * an `FS_IO_ERROR` naming the cause — the dialect of every substrate failure
+   * at this seam — rather than serving it un-denied.
    *
    * A cancelled call is the read's own to report, in this seam's
    * `FS_ABORTED` dialect. The probe would rethrow the caller's reason raw
@@ -897,7 +909,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   to the physical path, `displayPath` names the refusal.
    * @param signal - the read's cancellation; an aborted one ends the guard.
    * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
-   * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
+   * @throws {FsError} with `FS_IO_ERROR` when the distro cannot answer the probe.
    */
   private async refuseDeniedRead(target: FsTarget, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return;
@@ -928,7 +940,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   resolves to the physical path, `displayPath` names the refusal.
    * @param policy - the change's resolved policy.
    * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
-   * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
+   * @throws {FsError} with `FS_IO_ERROR` when the distro cannot answer the probe.
    */
   private async refuseDeniedModify(target: FsTarget, policy: { mode: string }): Promise<void> {
     if (policy.mode !== "workspace-write") return;

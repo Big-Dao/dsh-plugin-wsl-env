@@ -929,13 +929,42 @@ check("a failed denyReads probe refuses the read instead of serving it un-denied
     return "PRIVATE KEY";
   };
   // A path OUTSIDE the list: without the facts there is no way to tell, so the
-  // read fails closed with the resolver's own refusal rather than risk a leak.
+  // read fails closed rather than risk a leak.
   const target = await fs.resolve("/home/andy/proj/a.ts");
   await assert.rejects(
     () => fs.readText(target),
-    (error) => /** @type {{code?: string}} */ (error).code === "SANDBOX_UNAVAILABLE",
+    (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_IO_ERROR",
   );
   assert.equal(reads, 0, "the substrate is never asked");
+});
+
+check("a failed denyReads probe reaches the seam as an FsError, for a change as for a read", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/proj/creds"] });
+  fs.denyReadsProbe = async () => {
+    throw new Error("no answer");
+  };
+  /** @type {string[]} */
+  const unreached = [];
+  methodTable(substrate).readText = async () => {
+    unreached.push("readText");
+    return "PRIVATE KEY";
+  };
+  methodTable(substrate).editText = async () => {
+    unreached.push("editText");
+    return editOutcome();
+  };
+  // The seam speaks `FsError`s: the resolver's own `SandboxUnavailableError`
+  // must take that shape here, as it already does for a confined write. The
+  // cause rides along, and the message keeps the part that names the list.
+  const ioError = (/** @type {Error} */ error) => error instanceof FsError
+    && /** @type {{code?: string}} */ (error).code === "FS_IO_ERROR"
+    && error.message.includes("denyReads: could not read the distro's path facts (no answer)")
+    && error.cause instanceof SandboxUnavailableError;
+  const target = credsTarget();
+  await assert.rejects(() => fs.readText(target), ioError, "a read reports the failure in the seam's own dialect");
+  await assert.rejects(() => fs.editText(target, editOf("a")), ioError, "and so does a change, through the piece both guards share");
+  assert.deepEqual(unreached, []);
 });
 
 check("a cancelled read keeps the seam's FS_ABORTED dialect with a deny list on", async () => {

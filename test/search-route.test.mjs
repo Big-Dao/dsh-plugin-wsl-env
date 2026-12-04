@@ -191,11 +191,6 @@ check("searchDenyDecision allows an untouched target", () => {
     searchDenyDecision({ targets: ["src"], physical: ["/home/u/proj/src"], cwd: "/home/u/proj", masks: { dirs: ["/home/u/.ssh"], files: [] } }),
     { kind: "allow" },
   );
-  assert.deepEqual(
-    searchDenyDecision({ targets: ["."], physical: ["/home/u/proj"], cwd: "/home/u/proj", masks: { dirs: [], files: [] } }),
-    { kind: "allow" },
-    "nothing listed, nothing to exclude",
-  );
 });
 
 check("searchDenyDecision refuses a target outside the working directory instead of excluding against it", () => {
@@ -203,25 +198,55 @@ check("searchDenyDecision refuses a target outside the working directory instead
   // is matched relative to the working directory — an exclude written for a
   // target outside it never fires (measured on ripgrep 15.1.0). Such a target
   // is refused, never searched.
-  const masks = { dirs: ["/opt/data/secrets"], files: [] };
   assert.deepEqual(
-    searchDenyDecision({ targets: ["/opt/data"], physical: ["/opt/data"], cwd: "/home/u/proj", masks }),
-    { kind: "refuse", reason: "spelling", path: "/opt/data" },
-  );
-  assert.deepEqual(
-    searchDenyDecision({ targets: ["/home/u"], physical: ["/home/u"], cwd: "/home/u/proj", masks: { dirs: ["/home/u/.ssh"], files: [] } }),
-    { kind: "refuse", reason: "spelling", path: "/home/u" },
-    "an absolute target that contains the working directory is outside it",
+    searchDenyDecision({ targets: ["/opt/data"], physical: ["/opt/data"], cwd: "/home/u/proj", masks: { dirs: ["/opt/data/secrets"], files: [] } }),
+    { kind: "refuse", path: "/opt/data", reason: "spelling" },
   );
 });
 
-check("searchDenyDecision refuses a spelling rg would echo into the names it gives files", () => {
-  const masks = { dirs: ["/home/u/proj/secrets"], files: [] };
+check("searchDenyDecision refuses spellings the excludes cannot follow", () => {
+  // Each spelling here names the working directory or a directory inside it,
+  // yet rg echoes the stray segment into the names it gives the files, and no
+  // exclude can be written against those names. `/home/u` is the working
+  // directory's ancestor.
   const cwd = "/home/u/proj";
-  // Every spelling here resolves to the working directory or to a directory
-  // inside it, and none of them is a name an exclude can be written against.
-  const stray = ["..", "../proj", "src/../src", "src//keys", "src/./keys", "src/.", "././src", ".//", "", "/home/u/proj/../proj", "/home/u/proj//src", "/home/u/proj/./src", "/home//u/proj", "/", "/home/u"];
-  for (const target of stray) {
+  for (const target of ["..", "../proj", "src/../src", "src//x", "src/./x", "src/.", ".//x", "/home/u"]) {
+    assert.deepEqual(
+      searchDenyDecision({ targets: [target], physical: ["/home/u/proj/src"], cwd, masks: { dirs: ["/home/u/proj/src/secrets"], files: [] } }),
+      { kind: "refuse", reason: "spelling", path: target },
+      `target ${JSON.stringify(target)}`,
+    );
+  }
+});
+
+check("searchDenyDecision accepts the canonical spellings and keeps absolute targets inside cwd", () => {
+  const cwd = "/home/u/proj";
+  // The list does not touch the target, so nothing is excluded — and the
+  // spelling alone refuses nothing.
+  const untouched = { dirs: ["/home/u/.ssh"], files: ["/home/u/.netrc"] };
+  const inside = "/home/u/proj/src";
+  for (const target of [".", "src", "./src", "src/", "/home/u/proj/src"]) {
+    assert.deepEqual(
+      searchDenyDecision({ targets: [target], physical: [target === "." ? "/home/u/proj" : inside], cwd, masks: untouched }),
+      { kind: "allow" },
+      `target ${JSON.stringify(target)}`,
+    );
+  }
+});
+
+check("searchDenyDecision escapes glob metacharacters in the excluded path", () => {
+  // Unescaped, `[1]` is a character class and `{1}` an alternation: the glob
+  // then matches `d1/s1/` and leaves the listed `d[1]/s{1}` itself searched.
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["."], physical: ["/home/u/proj"], cwd: "/home/u/proj", masks: { dirs: ["/home/u/proj/d[1]/s{1}"], files: [] } }),
+    { kind: "exclude", globs: ["!/d\\[1\\]/s\\{1\\}/**"] },
+  );
+});
+
+check("searchDenyDecision refuses every other stray spelling, absolute ones included", () => {
+  const cwd = "/home/u/proj";
+  const masks = { dirs: ["/home/u/proj/secrets"], files: [] };
+  for (const target of ["././src", ".//", "", "/home/u/proj/../proj", "/home/u/proj//src", "/home/u/proj/./src", "/home//u/proj", "/home/u/proj/src/", "/home/u/proj/", "/"]) {
     assert.deepEqual(
       searchDenyDecision({ targets: [target], physical: [cwd], cwd, masks }),
       { kind: "refuse", reason: "spelling", path: target },
@@ -240,14 +265,14 @@ check("searchDenyDecision refuses a spelling rg would echo into the names it giv
   );
 });
 
-check("searchDenyDecision accepts every plain spelling of a path inside the working directory", () => {
+check("searchDenyDecision writes the same exclude for every accepted spelling of a target", () => {
   const masks = { dirs: ["/home/u/proj/src/keys"], files: [] };
   const expected = { kind: "exclude", globs: ["!/src/keys/**"] };
-  for (const target of ["src", "./src", "src/", "./src/", "/home/u/proj/src", "/home/u/proj/src/"]) {
+  for (const target of ["src", "./src", "src/", "./src/", "/home/u/proj/src"]) {
     assert.deepEqual(searchDenyDecision({ targets: [target], physical: ["/home/u/proj/src"], cwd: "/home/u/proj", masks }), expected, `target ${JSON.stringify(target)}`);
   }
   const whole = { dirs: ["/home/u/proj/.ssh"], files: ["/home/u/proj/.netrc"] };
-  for (const target of [".", "./", "/home/u/proj", "/home/u/proj/"]) {
+  for (const target of [".", "./", "/home/u/proj"]) {
     assert.deepEqual(
       searchDenyDecision({ targets: [target], physical: ["/home/u/proj"], cwd: "/home/u/proj", masks: whole }),
       { kind: "exclude", globs: ["!/.ssh/**", "!/.netrc"] },
@@ -258,18 +283,21 @@ check("searchDenyDecision accepts every plain spelling of a path inside the work
 
 check("isPlainSearchTarget admits a plain path inside the working directory and nothing else", () => {
   const cwd = "/home/u/proj";
-  for (const target of [".", "./", "src", "./src", "src/", "./src/", "deep/dir", "./deep/dir/", cwd, `${cwd}/`, `${cwd}/src`, `${cwd}/src/`]) {
+  for (const target of [".", "./", "src", "./src", "src/", "./src/", "deep/dir", "./deep/dir/", cwd, `${cwd}/src`]) {
     assert.equal(isPlainSearchTarget(target, cwd), true, `target ${JSON.stringify(target)}`);
   }
-  for (const target of ["", "..", "../proj", "src/../src", "src//keys", "src/./keys", "src/.", "././src", ".//", "/home/u", "/opt/data", "/", "/home/u/proj-other", `${cwd}/../proj`, `${cwd}//src`, `${cwd}/./src`, `//home/u/proj`, `${cwd}/src//`]) {
+  for (const target of ["", "..", "../proj", "src/../src", "src//keys", "src/./keys", "src/.", "././src", ".//", ".//x", "/home/u", "/opt/data", "/", "/home/u/proj-other", `${cwd}/`, `${cwd}/src/`, `${cwd}/../proj`, `${cwd}//src`, `${cwd}/./src`, `//home/u/proj`, `${cwd}/src//`]) {
     assert.equal(isPlainSearchTarget(target, cwd), false, `target ${JSON.stringify(target)}`);
   }
   assert.equal(isPlainSearchTarget("/", "/"), true, "the root is inside itself");
+  assert.equal(isPlainSearchTarget("/tmp", "/"), true, "every absolute spelling is inside the root");
+  assert.equal(isPlainSearchTarget("/tmp/", "/"), false, "a trailing slash is a stray segment all the same");
 });
 
-check("searchDenyDecision escapes the glob syntax a denied path may contain", () => {
-  // `d[1]` unescaped is a character class and `b{1}` an alternation: neither
-  // matches the directory it was written for, and the listed path is searched.
+check("searchDenyDecision escapes every character a glob reads as syntax", () => {
+  // `d[1]` unescaped is a character class, `b{1}` an alternation, `q?x` a
+  // single-character wildcard and `a*b` a star: none matches the path it was
+  // written for, and the listed path is searched.
   const masks = { dirs: ["/home/u/proj/b{1}", "/home/u/proj/d[1]"], files: ["/home/u/proj/q?x", "/home/u/proj/a*b"] };
   assert.deepEqual(
     searchDenyDecision({ targets: ["."], physical: ["/home/u/proj"], cwd: "/home/u/proj", masks }),

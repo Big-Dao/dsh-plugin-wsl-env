@@ -158,7 +158,8 @@ function hasStraySegment(body: string): boolean {
  *
  * A relative spelling may carry one leading `./` and one trailing `/`; `.` and
  * `./` are the working directory itself. An absolute spelling must be the
- * working directory or lie below it, and may carry one trailing `/`.
+ * working directory or lie below it, written without a trailing `/` — the
+ * root's own slash is its only empty segment.
  *
  * @param target - the target as rg was given it.
  * @param cwd - the directory the search runs from.
@@ -173,7 +174,7 @@ export function isPlainSearchTarget(target: string, cwd: string): boolean {
   const directory = normalizeLinuxPath(cwd);
   if (target === "/") return directory === "/";
   if (!linuxPathContains(target, directory)) return false;
-  return !hasStraySegment(target.slice(1).replace(/\/$/u, ""));
+  return !hasStraySegment(target.slice(1));
 }
 
 /**

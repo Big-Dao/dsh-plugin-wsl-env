@@ -107,9 +107,9 @@ const en = {
   /** `search-exec`: the denyReads guard refused a search whose target is a listed path. */
   searchPathDenied: ({ path }: { path: string }): string =>
     `The search target "${path}" is hidden from this session by denyReads (an operator setting). It is not a workspace fence, so a wider permission mode is not the remedy; ask the user to run the step themselves or to change denyReads.`,
-  /** `search-exec`: the denyReads guard refused a target no exclude could be written for. */
+  /** `search-exec`: the denyReads guard refused a target whose spelling no exclude can be written for. */
   searchPathUnenforceable: ({ path }: { path: string }): string =>
-    `The search target "${path}" lies outside the working directory or is spelled in a form the session's denyReads cannot be enforced against, so the search was refused. While denyReads is configured, name a search target as a plain path inside the working directory — no "..", no doubled slashes, no "./" inside the path. This is an operator setting, not a workspace fence, so a wider permission mode is not the remedy; to search elsewhere, run rg in a shell command instead, or ask the user to run the step themselves.`,
+    `The search target "${path}" is written in a form the denyReads check cannot enforce (it leaves the working directory, or contains "..", "//" or "." segments). With denyReads on, search inside the working directory with a plain relative path; to search elsewhere, use a command — it runs in the sandbox where the listed paths are hidden.`,
   /** `search-exec`: the denyReads guard could not check the search, so it was refused. */
   searchDenyUnresolved: ({ distro, detail }: { distro: string, detail: string }): string =>
     `The search was refused: the session's denyReads could not be checked inside distro "${distro}" (${detail}). A configured denyReads that cannot be checked must not fall back to an unchecked search; fix the distro access or clear denyReads.`,
@@ -324,7 +324,7 @@ const zh: typeof en = {
   searchPathDenied: ({ path }) =>
     `搜索目标 "${path}" 已被 denyReads 对本会话隐藏（操作者的设置）。这不是工作区围栏，放宽权限模式解决不了；请让用户自己执行这一步，或修改 denyReads。`,
   searchPathUnenforceable: ({ path }) =>
-    `搜索目标 "${path}" 位于工作目录之外，或写法无法用来落实本次会话的 denyReads，搜索被拒绝。配置了 denyReads 时，搜索目标须写成工作目录内的规范路径——不含 ".."、连续斜杠和路径中间的 "./" 段。这是操作者的设置，不是工作区围栏，放宽权限模式解决不了；要搜索别处，请改在 shell 命令里运行 rg，或请用户自己执行这一步。`,
+    `搜索目标 "${path}" 的写法无法用 denyReads 核对（它离开了工作目录，或含有 ".."、"//"、"." 段）。开启 denyReads 后，请用工作目录内的普通相对路径搜索；要搜索别处，请用命令——命令在沙箱里运行，名单内的路径在那里是隐藏的。`,
   searchDenyUnresolved: ({ distro, detail }) =>
     `搜索被拒绝：无法在发行版 "${distro}" 内核对本次会话的 denyReads（${detail}）。配置了 denyReads 却核对不了，就不能退回到不带检查的搜索；请修复发行版访问，或清空 denyReads。`,
   gitProgramMissing: ({ distro, detail }) =>

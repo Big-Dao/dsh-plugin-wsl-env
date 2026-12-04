@@ -115,7 +115,7 @@ declare const en: {
     searchPathDenied: ({ path }: {
         path: string;
     }) => string;
-    /** `search-exec`: the denyReads guard refused a target no exclude could be written for. */
+    /** `search-exec`: the denyReads guard refused a target whose spelling no exclude can be written for. */
     searchPathUnenforceable: ({ path }: {
         path: string;
     }) => string;

@@ -124,7 +124,8 @@ export declare function searchTargets(toolArgv: readonly string[]): string[];
  *
  * A relative spelling may carry one leading `./` and one trailing `/`; `.` and
  * `./` are the working directory itself. An absolute spelling must be the
- * working directory or lie below it, and may carry one trailing `/`.
+ * working directory or lie below it, written without a trailing `/` — the
+ * root's own slash is its only empty segment.
  *
  * @param target - the target as rg was given it.
  * @param cwd - the directory the search runs from.

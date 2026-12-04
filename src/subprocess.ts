@@ -253,8 +253,9 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
      * path does not resolve) is refused rather than run unchecked. A target
      * is also refused while this list is set when it is spelled in a form no
      * exclude can be written against — outside the working directory, or with
-     * `..`, a doubled slash or a `./` segment — because rg echoes the target's
-     * spelling into the names an exclude is matched against. The search tools
+     * `..`, a doubled slash or a `./` segment, or (for an absolute path) a
+     * trailing slash — because rg echoes the target's spelling into the names
+     * an exclude is matched against. The search tools
      * then reach the working directory only; a search elsewhere belongs in a
      * shell command, whose confined profile hides the listed paths.
      *

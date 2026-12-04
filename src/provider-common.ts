@@ -230,7 +230,7 @@ export function effectiveMaskWindowsDrive(config: { interopVisibility?: "visible
  *
  * The row still runs without them — refusing would make `denyReads` force two
  * switches with usability costs onto every profile, which is the maintainer's
- * decision, not the resolver's — but it says so once, so a list that does not
+ * decision, not this row's — but it says so once, so a list that does not
  * hold is never silent.
  *
  * @param config - the row's sandbox switch, list and stances.

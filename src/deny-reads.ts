@@ -18,14 +18,23 @@
  *      to the distro's `$HOME`, and `readlink -f` resolves a symlink so the
  *      mask lands on the path a reader actually reaches; with `$HOME` empty,
  *      every `~`/`~/...` entry is reported as skipped rather than probed at `/`.
- *   3. {@link parseDenyReadsFacts} turns that output into masks plus the
- *      entries that could not be masked, keeping only the outermost entry of
- *      a nested or duplicated run (bubblewrap refuses nested masks).
+ *      An entry that exists is also checked for something a mask cannot
+ *      survive — another letter case of its path naming the same file, which
+ *      is how a case-insensitive file system defeats every plane — and is
+ *      reported refused, `c`, when that is found and `u` when the check
+ *      itself cannot be run.
+ *   3. {@link parseDenyReadsFacts} turns that output into masks, the entries
+ *      that could not be masked, and the refused entries, keeping only the
+ *      outermost entry of a nested or duplicated run (bubblewrap refuses
+ *      nested masks).
  *   4. {@link resolveDenyMasks} runs the probe once per `(wslPath, distro,
  *      list)` and keeps the facts for a short TTL, so an entry that appears
  *      after the first probe is picked up when the facts expire. A probe
  *      failure is thrown, never read as "nothing to deny" — a configured deny
- *      list that silently disappears is worse than no boundary.
+ *      list that silently disappears is worse than no boundary. A refused
+ *      entry is thrown as well: the list is the operator's, and masking the
+ *      entries that would work while one of them hides nothing would report a
+ *      boundary that does not hold.
  *
  * This is a TypeScript source built to `lib/deny-reads.js`; edit THIS file
  * and run `pnpm run build` — the artifact under `lib/` is generated, and
@@ -52,6 +61,21 @@ export interface DenySkipped {
   reason: "missing" | "type" | "home";
 }
 
+/**
+ * One configured entry that exists but that the probe refused to turn into a
+ * mask, because the mask would not hold. Not a skipped entry: nothing was
+ * missing, and the list is refused rather than shortened.
+ */
+export interface DenyRefused {
+  /** The entry as configured. */
+  entry: string;
+  /**
+   * `case`: another ASCII letter case of the physical path names the same
+   * file system object. `unverified`: the probe could not run that check.
+   */
+  reason: "case" | "unverified";
+}
+
 /** What one probe round produced. */
 export interface DenyResolved {
   /** The masks the bwrap profile binds. */
@@ -60,13 +84,23 @@ export interface DenyResolved {
   skipped: DenySkipped[];
 }
 
+/** What one probe round reported, before a caller acts on a refusal. */
+export interface DenyFacts extends DenyResolved {
+  /** The entries the probe refused, in probe-output order. */
+  refused: DenyRefused[];
+}
+
 /** The masks an empty deny list resolves to; the object and both arrays are frozen. */
 export const EMPTY_DENY_MASKS: DenyMasks = Object.freeze({
   dirs: Object.freeze([]),
   files: Object.freeze([]),
 });
 
-/** A configured denyReads entry that cannot be resolved; the caller surfaces entry and reason. */
+/**
+ * A configured denyReads entry the resolver refuses — one that is not a
+ * supported spelling, or one that exists but that a mask cannot hold on; the
+ * caller surfaces entry and reason.
+ */
 export class DenyReadError extends Error {
   /** The entry as configured. */
   readonly entry: string;
@@ -131,17 +165,77 @@ export function validateDenyReadsConfig(values: readonly string[] | undefined): 
 
 /**
  * The shell script the probe runs inside the distro. It prints one fact per
- * line per entry: `d <physical directory>`, `f <physical file>`, or — with
- * the entry's index instead of a path — `m` (missing), `o` (exists but is
- * neither directory nor file), `h` (`~` or `~/...` needed but `$HOME` is
- * empty: the entry is skipped, never expanded onto `/`). A symlink resolves
- * through `readlink -f`, so the reported path is the one a reader actually
- * reaches.
+ * line per entry: `d <physical directory>`, `f <physical file>`, or — with the
+ * entry's index instead of a path — one of five verdicts that name no path:
+ *
+ *   - `m` (missing), `o` (exists but is neither directory nor file) and `h`
+ *     (`~` or `~/...` needed but `$HOME` is empty) skip the entry: nothing is
+ *     masked, so no mask can be defeated.
+ *   - `c` refuses an entry that exists: changing the ASCII letter case of one
+ *     segment of its physical path still names the same file system object
+ *     (`stat -c %d:%i` answers alike). The mask lands on one spelling, and on
+ *     a case-insensitive file system — a Windows drive under `/mnt`, exFAT,
+ *     NTFS, a network share — the same file stays reachable under another, on
+ *     every plane.
+ *   - `u` refuses an entry that exists when that check cannot be run: the
+ *     distro has no usable `stat` or `tr`, `stat` reports no device and inode
+ *     number, or the physical path cannot be reported truthfully on one line
+ *     (it contains a line break, or begins or ends with a space or tab — the
+ *     parser would read it back altered). A check that did not run is never
+ *     reported as "nothing found".
+ *
+ * A symlink resolves through `readlink -f`, so a reported path is the one a
+ * reader actually reaches. The body is POSIX `sh` — the distro's may be dash
+ * or BusyBox ash — and uses nothing beyond `[`, `case`, parameter expansion
+ * and the `printf`, `tr` and `stat` commands.
  *
  * @returns the `sh -c` body.
  */
 export function denyReadsProbeScript(): string {
   return [
+    // The fold check compares bytes: under LC_ALL=C, `tr` flips ASCII letters
+    // only, whatever the distro's LANG.
+    "LC_ALL=C",
+    "export LC_ALL",
+    "lf='\n'",
+    "cr=$(printf '\\r')",
+    "tab=$(printf '\\t')",
+    // The tools the check needs, self-tested: a `tr` built without the
+    // character classes leaves a segment unchanged, which must read as
+    // "cannot check" and never as "nothing found".
+    "tools=1",
+    'command -v stat >/dev/null 2>&1 && command -v tr >/dev/null 2>&1 || tools=""',
+    "[ -n \"$tools\" ] && [ \"$(printf 'a' | tr '[:lower:]' '[:upper:]')\" = \"A\" ] && [ \"$(printf 'A' | tr '[:upper:]' '[:lower:]')\" = \"a\" ] || tools=\"\"",
+    // identity <path>: the path's device:inode, or a failure when stat cannot report one.
+    "identity() {",
+    '  id=$(stat -c %d:%i -- "$1" 2>/dev/null) || return 1',
+    "  [ -n \"${id%%:*}\" ] && [ -n \"${id#*:}\" ] && [ \"$(printf '%s' \"$id\" | tr -d '0123456789')\" = \":\" ]",
+    "}",
+    // reportable <path>: succeeds when the path can be printed on one line and read back as is.
+    "reportable() {",
+    '  case "$1" in',
+    '    *"$lf"*|*"$cr"*) return 1 ;;',
+    '    " "*|"$tab"*|*" "|*"$tab") return 1 ;;',
+    "  esac",
+    "  return 0",
+    "}",
+    // folds <physical> <identity>: succeeds when another ASCII letter case of one segment names the same object.
+    "folds() {",
+    '  _r="${1#/}"; _p=""',
+    '  while [ -n "$_r" ]; do',
+    '    _c="${_r%%/*}"',
+    '    if [ "$_c" = "$_r" ]; then _r=""; else _r="${_r#*/}"; fi',
+    "    _x=$(printf '%s' \"$_c\" | tr '[:lower:]' '[:upper:]')",
+    "    [ \"$_x\" != \"$_c\" ] || _x=$(printf '%s' \"$_c\" | tr '[:upper:]' '[:lower:]')",
+    '    if [ "$_x" != "$_c" ]; then',
+    '      _n="$_p/$_x"',
+    '      [ -n "$_r" ] && _n="$_n/$_r"',
+    '      [ "$(stat -c %d:%i -- "$_n" 2>/dev/null)" = "$2" ] && return 0',
+    "    fi",
+    '    _p="$_p/$_c"',
+    "  done",
+    "  return 1",
+    "}",
     "i=0",
     'for p in "$@"; do',
     '  case "$p" in "~"|"~/"*) [ -n "${HOME:-}" ] || p="" ;; esac',
@@ -149,8 +243,13 @@ export function denyReadsProbeScript(): string {
     "  if [ -z \"$p\" ]; then printf 'h %s\\n' \"$i\"",
     "  else",
     '    t=$(readlink -f -- "$p" 2>/dev/null) || t="$p"',
-    "    if [ -d \"$t\" ]; then printf 'd %s\\n' \"$t\"",
-    "    elif [ -f \"$t\" ]; then printf 'f %s\\n' \"$t\"",
+    '    if [ -d "$t" ] || [ -f "$t" ]; then',
+    // The entry exists and would be masked: a mask that cannot hold is refused.
+    "      if [ -z \"$tools\" ] || ! reportable \"$t\" || ! identity \"$t\"; then printf 'u %s\\n' \"$i\"",
+    "      elif folds \"$t\" \"$id\"; then printf 'c %s\\n' \"$i\"",
+    "      elif [ -d \"$t\" ]; then printf 'd %s\\n' \"$t\"",
+    "      else printf 'f %s\\n' \"$t\"",
+    "      fi",
     "    elif [ -e \"$t\" ]; then printf 'o %s\\n' \"$i\"",
     "    else printf 'm %s\\n' \"$i\"",
     "    fi",
@@ -174,11 +273,11 @@ export function denyReadsProbeArgv(wslPath: string, distro: string, entries: rea
   return [wslPath, ...(distro.length > 0 ? ["-d", distro] : []), "--exec", "sh", "-c", denyReadsProbeScript(), "wsl-deny-reads", ...entries];
 }
 
-/** One fact the parser recognizes: a `d`/`f`/`m`/`o`/`h` tag followed by a value. */
+/** One fact the parser recognizes: a `d`/`f`/`m`/`o`/`h`/`c`/`u` tag followed by a value. */
 interface FactLine {
   /** The probe's tag. */
   tag: string;
-  /** The physical path (`d`, `f`) or the entry's index (`m`, `o`, `h`). */
+  /** The physical path (`d`, `f`) or the entry's index (`m`, `o`, `h`, `c`, `u`). */
   value: string;
 }
 
@@ -198,26 +297,30 @@ function factLine(raw: string): FactLine | undefined {
   const tag = line.slice(0, space);
   const value = line.slice(space + 1).trim();
   if (value.length === 0) return undefined;
-  if (tag === "d" || tag === "f" || tag === "m" || tag === "o" || tag === "h") return { tag, value };
+  if (tag === "d" || tag === "f" || tag === "m" || tag === "o" || tag === "h" || tag === "c" || tag === "u") return { tag, value };
   return undefined;
 }
 
 /**
- * Parse the probe's lines into masks and skipped entries, then keep only the
- * outermost mask of a nested or duplicated run: directories are sorted by
- * length ascending and an entry inside an already-kept directory is dropped,
- * and a file inside (or equal to) a kept directory is dropped with it —
- * bubblewrap refuses a mask nested inside another, and a nested mask adds no
- * hiding.
+ * Parse the probe's lines into masks, skipped entries and refused entries,
+ * then keep only the outermost mask of a nested or duplicated run:
+ * directories are sorted by length ascending and an entry inside an
+ * already-kept directory is dropped, and a file inside (or equal to) a kept
+ * directory is dropped with it — bubblewrap refuses a mask nested inside
+ * another, and a nested mask adds no hiding. A refused entry adds no mask;
+ * whether that refuses the whole list is the resolver's decision, so this
+ * function stays pure and throws nothing.
  *
  * @param text - the probe's stdout.
  * @param entries - the configured entries, which the per-index facts name.
- * @returns the masks and the skipped entries, in probe-output order.
+ * @returns the masks, the skipped entries and the refused entries, each in
+ *   probe-output order.
  */
-export function parseDenyReadsFacts(text: string, entries: readonly string[]): DenyResolved {
+export function parseDenyReadsFacts(text: string, entries: readonly string[]): DenyFacts {
   const dirs: string[] = [];
   const files: string[] = [];
   const skipped: DenySkipped[] = [];
+  const refused: DenyRefused[] = [];
   for (const raw of text.split(/\r?\n/u)) {
     const fact = factLine(raw);
     if (fact === undefined) continue;
@@ -226,9 +329,9 @@ export function parseDenyReadsFacts(text: string, entries: readonly string[]): D
     else {
       const index = Number(fact.value);
       const entry = Number.isInteger(index) ? entries[index] : undefined;
-      if (entry !== undefined) {
-        skipped.push({ entry, reason: fact.tag === "m" ? "missing" : fact.tag === "o" ? "type" : "home" });
-      }
+      if (entry === undefined) continue;
+      if (fact.tag === "c" || fact.tag === "u") refused.push({ entry, reason: fact.tag === "c" ? "case" : "unverified" });
+      else skipped.push({ entry, reason: fact.tag === "m" ? "missing" : fact.tag === "o" ? "type" : "home" });
     }
   }
   const keptDirs: string[] = [];
@@ -239,7 +342,22 @@ export function parseDenyReadsFacts(text: string, entries: readonly string[]): D
   const keptFiles = [...new Set(files)].filter((file) => !keptDirs.some((kept) => linuxPathContains(file, kept)));
   keptDirs.sort((a, b) => a.localeCompare(b));
   keptFiles.sort((a, b) => a.localeCompare(b));
-  return { masks: { dirs: keptDirs, files: keptFiles }, skipped };
+  return { masks: { dirs: keptDirs, files: keptFiles }, skipped, refused };
+}
+
+/**
+ * The model-facing reason of one refused entry. The caller's message already
+ * names the entry, so this says why a mask could not hold on it and what to
+ * do instead; neither reason holds out a wider permission mode, which is not
+ * the remedy for an operator's list.
+ *
+ * @param refused - the probe's verdict on the entry.
+ * @returns the reason.
+ */
+function refusalReason(refused: DenyRefused): string {
+  return refused.reason === "case"
+    ? "it resolves to a path on a case-insensitive file system (a Windows drive mounted under /mnt, exFAT, NTFS, a network share), where the same files stay reachable under another letter case: a mask on this exact spelling hides nothing from commands, file tools or search. Move the path into the distro's own file system or remove the entry; to keep a Windows drive from commands, set interopVisibility: masked on the wsl-shell row, which hides the whole drive"
+    : "the distro could not confirm that no other letter case of the path names the same file: it may lack the stat or tr command, the file system may report no device and inode number, or the path may contain a line break or leading or trailing whitespace. On a case-insensitive file system a mask would then hide nothing. Install the distro's stat and tr commands, or remove the entry";
 }
 
 /**
@@ -281,8 +399,8 @@ export function denyReadsConflict(masks: DenyMasks, roots: readonly string[]): s
  */
 export const DENY_FACTS_TTL_MS = 60_000;
 
-/** The successful facts, keyed by the exact transport + distro + list; a failure is not remembered. */
-const factsCache = new Map<string, { at: number, pending: Promise<DenyResolved> }>();
+/** The probe's facts, keyed by the exact transport + distro + list; a probe failure is not remembered. */
+const factsCache = new Map<string, { at: number, pending: Promise<DenyFacts> }>();
 
 /** Test hook: forget the remembered facts. */
 export function resetDenyReadsCache(): void {
@@ -295,9 +413,17 @@ export function resetDenyReadsCache(): void {
  * re-running it after {@link DENY_FACTS_TTL_MS} so an entry that appears
  * later is masked too.
  *
+ * A refused entry refuses the whole list: one entry that a mask cannot hold
+ * on would leave the list reporting a boundary that does not exist. The
+ * refusal is a fact like any other — it is remembered for the TTL, so a
+ * misconfigured list does not probe the distro on every call, and the next
+ * resolution after that probes again. A probe that cannot answer is not
+ * remembered at all.
+ *
  * @param options - the configured entries, transport, distro and host runner.
  * @returns the masks and the skipped entries.
- * @throws {DenyReadError} naming the first entry that is not a supported spelling.
+ * @throws {DenyReadError} naming the first entry that is not a supported
+ *   spelling, or that the probe refused.
  * @throws {DenyReadsProbeError} when the probe cannot answer or reports fewer
  *   entries than the list names.
  */
@@ -317,7 +443,7 @@ export async function resolveDenyMasks(options: {
   const key = `${options.wslPath}\u0000${options.distro}\u0000${options.entries.join("\u0000")}`;
   const now = Date.now();
   const cached = factsCache.get(key);
-  let pending: Promise<DenyResolved>;
+  let pending: Promise<DenyFacts>;
   if (cached === undefined || now - cached.at >= DENY_FACTS_TTL_MS) {
     pending = options.run(denyReadsProbeArgv(options.wslPath, options.distro, options.entries)).then((text) => {
       // The script prints exactly one fact line per entry, so a count that
@@ -339,13 +465,15 @@ export async function resolveDenyMasks(options: {
   } else {
     pending = cached.pending;
   }
-  let resolved: DenyResolved;
+  let facts: DenyFacts;
   try {
-    resolved = await pending;
+    facts = await pending;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new DenyReadsProbeError(`denyReads: could not read the distro's path facts (${reason}); fix the distro access or clear denyReads to accept the partial boundary`);
   }
   options.signal?.throwIfAborted();
-  return resolved;
+  const refused = facts.refused[0];
+  if (refused !== undefined) throw new DenyReadError(refused.entry, refusalReason(refused));
+  return { masks: facts.masks, skipped: facts.skipped };
 }

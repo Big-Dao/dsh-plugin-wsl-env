@@ -1,12 +1,21 @@
 /**
  * Assertion checks for the deny-reads resolver: the configured-spelling rule,
- * the probe argv, the parse of the probe's facts into masks and skipped
- * entries, the outermost-entry filter, the deny checks, and the once-per-list
- * cache with its fail-closed probe.
+ * the probe argv, the parse of the probe's facts into masks, skipped entries
+ * and refused entries, the outermost-entry filter, the deny checks, and the
+ * once-per-list cache with its fail-closed probe.
+ *
+ * The probe body itself runs here too, under the local `sh` — the same
+ * `sh -c` text the distro runs, with stand-ins for the tools its case check
+ * needs. A POSIX host only: on Windows those checks defer through
+ * `test/skip.mjs` and print SKIP, never a borrowed PASS.
  *
  *   node test/deny-reads.test.mjs
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import {
   DENY_FACTS_TTL_MS,
   DenyReadError,
@@ -21,8 +30,10 @@ import {
   resolveDenyMasks,
   validateDenyReadsConfig,
 } from "../lib/deny-reads.js";
+import { newTally, runCheck, skip, summaryLine } from "./skip.mjs";
 
-let passed = 0;
+/** The suite's totals: a check this host cannot run counts as skipped, never as passed. */
+const tally = newTally();
 /** @type {Array<[string, () => void | Promise<void>]>} */
 const checks = [];
 /**
@@ -31,24 +42,110 @@ const checks = [];
  * @param {() => void | Promise<void>} fn - the check's assertions.
  */
 const check = (name, fn) => checks.push([name, fn]);
+
+const POSIX = process.platform !== "win32";
 /**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
+ * The absolute path of the host's `sh`: a stand-in PATH must not hide the
+ * interpreter that is about to run the probe body.
  */
-const runCheck = async (name, fn) => {
+const SH = POSIX ? spawnSync("sh", ["-c", "command -v sh"], { encoding: "utf8" }).stdout.trim() : "";
+
+/**
+ * Defer the current check unless this host can run the probe body.
+ * @param {string} need - what the check needs the host for.
+ */
+const needPosix = (need) => {
+  if (!POSIX) skip(`the probe body is a POSIX sh script (${need})`);
+};
+
+/**
+ * The absolute path of one of the host's commands, or undefined when it has none.
+ * @param {string} name - the command.
+ * @returns {string | undefined} its path.
+ */
+const pathOf = (name) => {
+  const found = spawnSync(SH, ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();
+  return found.length > 0 ? found : undefined;
+};
+
+/**
+ * Whether this host's `sh` runs a stand-in command placed first on PATH. A
+ * multi-call BusyBox `sh` may run its own applets ahead of PATH, which makes
+ * a stand-in `stat` or `tr` unreachable; the checks that place one defer
+ * there instead of failing on a fixture the host will not honor.
+ */
+const STAND_IN_HONORED = (() => {
+  if (!POSIX) return false;
+  const scratch = mkdtempSync(join(tmpdir(), "wsl-deny-reads-standin-"));
   try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
+    writeFileSync(join(scratch, "stat"), "#!/bin/sh\necho stand-in\n", { mode: 0o755 });
+    const found = spawnSync(SH, ["-c", "command -v stat"], { encoding: "utf8", env: { ...process.env, PATH: scratch } }).stdout.trim();
+    return found === join(scratch, "stat");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
+})();
+
+/**
+ * Defer the current check unless a stand-in tool placed on PATH is honored.
+ */
+const needStandIn = () => {
+  if (!STAND_IN_HONORED) skip("this sh runs its own applets ahead of PATH, so a stand-in stat or tr cannot be placed");
+};
+
+/**
+ * The probe body under the local `sh`, exactly as `denyReadsProbeArgv` hands
+ * it to the distro: the same `-c` text, with the entries as arguments.
+ * @param {string[]} entries - the configured entries.
+ * @param {NodeJS.ProcessEnv} [env] - environment entries laid over the test's own.
+ * @returns {import("node:child_process").SpawnSyncReturns<string>} the run's status, stdout and stderr.
+ */
+const probeLocally = (entries, env = {}) => spawnSync(SH, denyReadsProbeArgv("wsl.exe", "", entries).slice(3), { encoding: "utf8", env: { ...process.env, ...env } });
+
+/**
+ * A stand-in tool: a `#!/bin/sh` file on a scratch directory, first on PATH.
+ * @param {string} bin - the directory the stand-in tools live in.
+ * @param {string} name - the tool's name.
+ * @param {string} body - the script's lines, after the interpreter line.
+ * @returns {void}
+ */
+const standIn = (bin, name, body) => {
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, name), `#!/bin/sh\n${body}`, { mode: 0o755 });
+};
+
+/**
+ * Link the host's real command into a stand-in directory, when it has one.
+ * @param {string} bin - the directory the stand-in tools live in.
+ * @param {string} name - the command to link.
+ * @returns {void}
+ */
+const linkReal = (bin, name) => {
+  const real = pathOf(name);
+  assert.ok(real !== undefined, `precondition: the host has ${name}`);
+  mkdirSync(bin, { recursive: true });
+  symlinkSync(real, join(bin, name));
+};
+
+/**
+ * A scratch directory on a case-sensitive file system. On a case-insensitive
+ * one (macOS) the probe body rightly refuses every entry under it, so a check
+ * that expects a masked entry defers instead.
+ * @returns {string} the directory.
+ */
+const scratchDir = () => {
+  const scratch = mkdtempSync(join(tmpdir(), "wsl-deny-reads-"));
+  mkdirSync(join(scratch, "CaseProbe"));
+  if (!existsSync(join(scratch, "CASEPROBE"))) return scratch;
+  rmSync(scratch, { recursive: true, force: true });
+  skip("the temp directory lies on a case-insensitive file system");
 };
 
 const FACTS = "d /home/u/.ssh\nf /home/u/.git-credentials\nm 2\no 3\nh 4\n";
 const ENTRIES = ["~/.ssh", "~/.git-credentials", "/absent", "/dev/tty", "~/later"];
+/** A list with a Windows-side path and a distro-side one, for the refusals. */
+const DRIVE = "/mnt/c/Users/me/.ssh";
+const MIXED = [DRIVE, "/etc/hosts"];
 
 await check("validateDenyReadsConfig accepts ~, ~/... and absolute Linux paths; refuses every other spelling", async () => {
   validateDenyReadsConfig(["~", "~/.ssh", "/etc/secret"]);
@@ -71,7 +168,20 @@ await check("parseDenyReadsFacts splits directories, files and the skipped entri
       { entry: "/dev/tty", reason: "type" },
       { entry: "~/later", reason: "home" },
     ],
+    refused: [],
   });
+});
+
+await check("parseDenyReadsFacts reports a refused entry apart from masks and skipped, and throws nothing", async () => {
+  const parsed = parseDenyReadsFacts(`c 0\nf /etc/hosts\nu 2\nm 3\n`, [DRIVE, "/etc/hosts", "/mnt/data/key", "/absent"]);
+  assert.deepEqual(parsed.masks, { dirs: [], files: ["/etc/hosts"] }, "a refused entry adds no mask");
+  assert.deepEqual(parsed.refused, [
+    { entry: DRIVE, reason: "case" },
+    { entry: "/mnt/data/key", reason: "unverified" },
+  ], "each refusal names its entry and why the probe refused it");
+  assert.deepEqual(parsed.skipped, [{ entry: "/absent", reason: "missing" }], "a refusal is not a skipped entry");
+  // An index the list does not have names no entry, exactly as for a skipped one.
+  assert.deepEqual(parseDenyReadsFacts("c 9\nu 9\n", ["/etc/hosts"]).refused, []);
 });
 
 await check("nested and duplicate entries keep only the outermost mask", async () => {
@@ -99,7 +209,13 @@ await check("resolveDenyMasks probes once per distro and list, and re-probes aft
   const realNow = Date.now;
   Date.now = () => now;
   try {
-    const run = async () => { calls += 1; return FACTS; };
+    // The runner answers the list it was handed: the five facts above for
+    // ENTRIES, and one skipped entry per entry for any other list.
+    const run = async (/** @type {string[]} */ argv) => {
+      calls += 1;
+      const named = argv.slice(argv.indexOf("wsl-deny-reads") + 1);
+      return named.join("\u0000") === ENTRIES.join("\u0000") ? FACTS : named.map((_, index) => `m ${index}\n`).join("");
+    };
     const input = { entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run };
     assert.deepEqual((await resolveDenyMasks(input)).masks, { dirs: ["/home/u/.ssh"], files: ["/home/u/.git-credentials"] });
     await resolveDenyMasks(input);
@@ -109,6 +225,72 @@ await check("resolveDenyMasks probes once per distro and list, and re-probes aft
     assert.equal(calls, 2, "an entry created after the first probe is picked up once the facts expire");
     await resolveDenyMasks({ ...input, distro: "debian" });
     assert.equal(calls, 3, "another distro is another probe");
+    // The list is part of the key, not only the distro: the same distro with
+    // another list must not be answered with the first list's facts.
+    await resolveDenyMasks({ ...input, entries: [...ENTRIES] });
+    assert.equal(calls, 3, "an equal list on the same transport and distro is the same probe");
+    await resolveDenyMasks({ ...input, entries: ["~/.aws"] });
+    assert.equal(calls, 4, "another list on the same distro is another probe");
+    await resolveDenyMasks({ ...input, entries: ["~/.aws"] });
+    assert.equal(calls, 4, "and that one is remembered like any other");
+    await resolveDenyMasks({ ...input, entries: ["~/.aws"], wslPath: "C:\\Windows\\System32\\wsl.exe" });
+    assert.equal(calls, 5, "another transport is another probe");
+    await resolveDenyMasks({ ...input, entries: ENTRIES });
+    assert.equal(calls, 5, "and going back to the first list reuses its facts: the two lists are remembered side by side");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+await check("a refused entry throws DenyReadError naming it, with why the mask cannot hold and the way out", async () => {
+  resetDenyReadsCache();
+  // `c`: another letter case of the Windows-side path names the same file.
+  await assert.rejects(
+    () => resolveDenyMasks({ entries: MIXED, wslPath: "wsl.exe", distro: "ubuntu", run: async () => "c 0\nf /etc/hosts\n" }),
+    (error) => error instanceof DenyReadError
+      && error.entry === DRIVE
+      && error.message === `Invalid denyReads entry ${JSON.stringify(DRIVE)}: ${error.reason}`
+      && /case-insensitive file system/u.test(error.reason)
+      && /hides nothing from commands, file tools or search/u.test(error.reason)
+      && /Move the path into the distro's own file system or remove the entry/u.test(error.reason)
+      && /interopVisibility: masked on the wsl-shell row/u.test(error.reason),
+  );
+  resetDenyReadsCache();
+  // `u`: the distro could not run the check. The entry is named all the same;
+  // the reason lists what may be missing, since the probe reports one tag.
+  await assert.rejects(
+    () => resolveDenyMasks({ entries: MIXED, wslPath: "wsl.exe", distro: "ubuntu", run: async () => "u 0\nf /etc/hosts\n" }),
+    (error) => error instanceof DenyReadError
+      && error.entry === DRIVE
+      && /could not confirm that no other letter case of the path names the same file/u.test(error.reason)
+      && /stat or tr/u.test(error.reason)
+      && /device and inode/u.test(error.reason)
+      && /line break or leading or trailing whitespace/u.test(error.reason)
+      && /Install the distro's stat and tr commands, or remove the entry/u.test(error.reason),
+  );
+  // The first refused entry in list order is the one named.
+  resetDenyReadsCache();
+  await assert.rejects(
+    () => resolveDenyMasks({ entries: MIXED, wslPath: "wsl.exe", distro: "ubuntu", run: async () => "c 0\nu 1\n" }),
+    (error) => error instanceof DenyReadError && error.entry === DRIVE,
+  );
+});
+
+await check("a refusal is a fact: it is remembered for the TTL and probed again after it", async () => {
+  resetDenyReadsCache();
+  let calls = 0;
+  let now = 1_000_000;
+  const realNow = Date.now;
+  Date.now = () => now;
+  try {
+    const input = { entries: MIXED, wslPath: "wsl.exe", distro: "ubuntu", run: async () => { calls += 1; return "c 0\nf /etc/hosts\n"; } };
+    const refused = (/** @type {unknown} */ error) => error instanceof DenyReadError && error.entry === DRIVE;
+    await assert.rejects(() => resolveDenyMasks(input), refused);
+    await assert.rejects(() => resolveDenyMasks(input), refused);
+    assert.equal(calls, 1, "a misconfigured list does not probe the distro on every call");
+    now += DENY_FACTS_TTL_MS;
+    await assert.rejects(() => resolveDenyMasks(input), refused);
+    assert.equal(calls, 2, "and the next resolution after the TTL probes again, so a repaired path is picked up");
   } finally {
     Date.now = realNow;
   }
@@ -172,5 +354,160 @@ await check("masks.dirs with trailing slashes normalize and still match", () => 
   assert.equal(denyReadsConflict({ dirs: ["/home/u/.ssh/"], files: [] }, ["/home/u/.ssh"]), "/home/u/.ssh");
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-console.log(`\n${passed} deny-reads checks pass`);
+// --- the probe body, under the local sh --------------------------------------
+
+await check("the probe body refuses a path another letter case of which names the same object (c)", async () => {
+  needPosix("its case check");
+  needStandIn();
+  const scratch = scratchDir();
+  try {
+    // A stand-in `stat` answering one device:inode for every path: as far as
+    // the body can tell, every case variant names the same file — what a
+    // Windows drive under /mnt looks like to the real one.
+    const bin = join(scratch, "bin");
+    linkReal(bin, "tr");
+    linkReal(bin, "readlink");
+    const PATH = `${bin}${delimiter}${process.env.PATH ?? ""}`;
+    const dir = join(scratch, "dir with letters");
+    const numeric = join(scratch, "123");
+    mkdirSync(dir);
+    mkdirSync(numeric);
+    // A stand-in `stat` answering one device:inode for every path: as far as
+    // the body can tell, every case variant names the same file.
+    standIn(bin, "stat", "echo 7:7\n");
+    const folded = probeLocally([dir, numeric], { PATH });
+    assert.equal(folded.status, 0, folded.stderr);
+    assert.equal(folded.stdout, "c 0\nc 1\n", "an existing entry is refused by index, one line each, naming no path");
+    // A Windows drive does not fold as a whole: its mount point (`/mnt/c`) is
+    // a directory on the distro's own, case-sensitive file system, and only
+    // what lies below it folds. This stand-in folds the NAME alone, under a
+    // directory spelled exactly — the body has to look past every ancestor
+    // that does not fold and still try the last segment.
+    standIn(bin, "stat", 'b=${4##*/}; d=${4%/*}\nlb=$(printf \'%s\' "$b" | tr \'[:upper:]\' \'[:lower:]\')\n[ "$d" = "$FOLD_DIR" ] && [ "$lb" = "$FOLD_BASE" ] && echo 7:7 || echo 7:8\n');
+    const real = realpathSync(scratch);
+    const nameOnly = { PATH, FOLD_DIR: real, FOLD_BASE: "dir with letters" };
+    const lastName = probeLocally([dir], nameOnly);
+    assert.equal(lastName.status, 0, lastName.stderr);
+    assert.equal(lastName.stdout, "c 0\n", "the fold is found on the last segment although no ancestor folds");
+    assert.equal(probeLocally([numeric], { PATH, FOLD_DIR: real, FOLD_BASE: "123" }).stdout, `d ${realpathSync(numeric)}\n`, "a name without letters has no other case to be reached under");
+    // Control: nothing folds — the stand-in answers another identity for
+    // every path but the entry itself — and the directory stays masked. The
+    // body compares identities; it does not merely see two answers.
+    standIn(bin, "stat", '[ "$4" = "$SAME" ] && echo 7:7 || echo 7:8\n');
+    const control = probeLocally([dir], { PATH, SAME: dir });
+    assert.equal(control.status, 0, control.stderr);
+    assert.equal(control.stdout, `d ${realpathSync(dir)}\n`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+await check("the probe body reports a directory as d and a file as f on a case-sensitive file system", async () => {
+  needPosix("its case check");
+  const scratch = scratchDir();
+  try {
+    const weird = join(scratch, "weird 'q' $HOME * [a]");
+    for (const dir of [join(scratch, "plain dir"), join(scratch, "123"), weird]) mkdirSync(dir);
+    writeFileSync(join(weird, "key file"), "x");
+    symlinkSync(join(scratch, "plain dir"), join(scratch, "link"));
+    const real = realpathSync(scratch);
+    const result = probeLocally([join(scratch, "plain dir"), join(scratch, "123"), weird, join(scratch, "link"), join(weird, "key file"), join(scratch, "absent"), "/dev/null"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, [
+      `d ${real}/plain dir`,
+      `d ${real}/123`,
+      `d ${real}/weird 'q' $HOME * [a]`,
+      `d ${real}/plain dir`,
+      `f ${real}/weird 'q' $HOME * [a]/key file`,
+      "m 5",
+      "o 6",
+      "",
+    ].join("\n"), "one fact per entry; spaces, quotes, $ and globs in an entry arrive verbatim; a symlink resolves to its target");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+await check("the probe body refuses a physical path that cannot be reported on one line (u)", async () => {
+  needPosix("its case check");
+  const scratch = mkdtempSync(join(tmpdir(), "wsl-deny-reads-"));
+  try {
+    const trailing = join(scratch, "trailing ");
+    for (const dir of [trailing, join(scratch, "line\nbreak"), join(scratch, "carriage\rreturn"), join(scratch, "inner space ok")]) mkdirSync(dir);
+    // The entry is clean; what it resolves to is not.
+    symlinkSync(trailing, join(scratch, "link"));
+    const result = probeLocally([trailing, join(scratch, "line\nbreak"), join(scratch, "carriage\rreturn"), join(scratch, "link"), join(scratch, "inner space ok")]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.split("\n"), [
+      "u 0",
+      "u 1",
+      "u 2",
+      "u 3",
+      `d ${realpathSync(scratch)}/inner space ok`,
+      "",
+    ], "each unreportable entry is one index line — the line break in a path cannot split the output");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+await check("the probe body refuses an existing entry when its case check cannot run (u)", async () => {
+  needPosix("its case check");
+  needStandIn();
+  const scratch = scratchDir();
+  try {
+    const dir = join(scratch, "dir with letters");
+    mkdirSync(dir);
+    // Each stand-in directory below IS the PATH: the tools the case check
+    // needs are exactly the ones linked into it.
+    // No stat, no tr — and no readlink either, so the body also has to get by
+    // without resolving the path.
+    const nothing = join(scratch, "nothing");
+    mkdirSync(nothing);
+    const missing = probeLocally([dir], { PATH: nothing });
+    assert.equal(missing.status, 0, missing.stderr);
+    assert.equal(missing.stdout, "u 0\n", "a distro without the tools cannot use the list, and says so");
+    // stat but no tr.
+    const noTr = join(scratch, "no-tr");
+    linkReal(noTr, "stat");
+    linkReal(noTr, "readlink");
+    assert.equal(probeLocally([dir], { PATH: noTr }).stdout, "u 0\n", "one missing tool is enough");
+    // A tr built without the character classes: it still deletes the
+    // characters it is given, so the identity validates, but it passes a
+    // class through as text — the fold would then look for a path spelled
+    // `[:lower:]`, find nothing, and report the entry masked. The body's
+    // self-test is what must refuse here.
+    const classless = join(scratch, "classless-tr");
+    linkReal(classless, "stat");
+    linkReal(classless, "readlink");
+    const realTr = pathOf("tr");
+    assert.ok(realTr !== undefined, "precondition: the host has tr");
+    standIn(classless, "tr", `[ "$1" = "-d" ] && exec ${realTr} "$@"\nprintf '%s' "$1"\n`);
+    const unverified = probeLocally([dir], { PATH: classless });
+    assert.equal(unverified.status, 0, unverified.stderr);
+    assert.equal(unverified.stdout, "u 0\n", "a check that cannot run is never reported as nothing found");
+    // A stat that answers nothing usable.
+    const badStat = join(scratch, "bad-stat");
+    standIn(badStat, "stat", "echo not-an-identity\n");
+    linkReal(badStat, "tr");
+    linkReal(badStat, "readlink");
+    assert.equal(probeLocally([dir], { PATH: badStat }).stdout, "u 0\n");
+    // Control: the real tools on a case-sensitive file system report the same
+    // directory as masked.
+    assert.equal(probeLocally([dir]).stdout, `d ${realpathSync(dir)}\n`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+await check("the probe body reports every ~ entry as h when HOME is empty", async () => {
+  needPosix("its $HOME expansion");
+  // `~/x` must not be expanded onto `/x` and probed there: with no home there
+  // is no path to hide, and the entry is skipped by name.
+  const result = probeLocally(["~", "~/x", "/etc"], { HOME: "" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "h 0\nh 1\nd /etc\n");
+});
+
+for (const [name, fn] of checks) await runCheck(name, fn, tally);
+console.log(`\n${summaryLine(tally, "deny-reads")}`);

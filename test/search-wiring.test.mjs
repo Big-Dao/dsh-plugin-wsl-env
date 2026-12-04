@@ -20,7 +20,8 @@ import { Context } from "@deepseek-ai/cordis";
 import { LocalSubprocessRuntime } from "@deepseek-ai/dsh-subprocess-local";
 import { WslAgent } from "../lib/agent.js";
 import { AgentUnavailableError } from "../lib/agent-errors.js";
-import { resetDenyReadsCache } from "../lib/deny-reads.js";
+import { DenyReadError, resetDenyReadsCache, resolveDenyMasks } from "../lib/deny-reads.js";
+import { t } from "../lib/messages.js";
 import { searchSpawnRewrite } from "../lib/search-route.js";
 import { WslSubprocessRuntime } from "../lib/subprocess.js";
 import { newTally, summaryLine } from "./skip.mjs";
@@ -160,6 +161,23 @@ const runNow = async (name, fn) => {
   }
 };
 
+/**
+ * The resolver's own refusal of one entry — the text the command and file
+ * planes carry too — read off the resolver instead of being spelled here.
+ * @param {string} entry - the configured entry the probe output refuses.
+ * @returns {Promise<string>} the refusal's message.
+ */
+const refusalOf = async (entry) => {
+  try {
+    // Another transport key, so the row's own probe facts stay untouched.
+    await resolveDenyMasks({ entries: [entry], wslPath: "refusal-only-wsl.exe", distro: DISTRO, run: async () => probeOutput });
+  } catch (error) {
+    if (error instanceof DenyReadError) return error.message;
+    throw error;
+  }
+  throw new Error("the resolver did not refuse the entry");
+};
+
 check("a `..` target under denyReads refuses with rg's error exit, and nothing starts", async () => {
   const row = await mount({ denyReads: [SECRETS] });
   const handle = row.spawn(/** @type {any} */ ({
@@ -252,6 +270,31 @@ check("a target whose physical path is listed refuses through the real wiring, n
   assert.match(stderr, /"alias"/u, "named by the spelling the model gave, not the physical path");
   assert.equal(probeArgvs.length, 1, "the list was probed");
   assert.equal(fsFrames.length, 1, "one path resolution judged the target");
+  assert.equal(execRequests.length, 0, "nothing ran");
+  assert.equal(oneShotSpecs.length, 0, "and the fallback never started");
+});
+
+check("a refused denyReads entry refuses the search through the real wiring, carrying the entry's refusal", async () => {
+  // `~/.ssh` is a symlink to the Windows side: another letter case of its
+  // physical path names the same file, so the probe refuses the list.
+  const entry = "/mnt/c/Users/me/.ssh";
+  probeOutput = "c 0\n";
+  execAnswer = async () => ({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } });
+  const row = await mount({ denyReads: [entry] });
+  const handle = row.spawn(/** @type {any} */ ({
+    argv: ["rg", "--json", "--regexp=hole", "--", "src"],
+    cwd: UNC,
+    env: {},
+    stdio: { stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } },
+  }));
+  assert.deepEqual(await handle.done, { exitCode: 2, signal: null }, "the refusal is rg's own error dialect");
+  assert.equal(
+    stderrOf(handle),
+    t("searchDenyUnresolved", { distro: DISTRO, detail: await refusalOf(entry) }),
+    "the unchecked-list refusal, localized like every search refusal, with the resolver's own text for the entry inside it",
+  );
+  assert.equal(probeArgvs.length, 1, "the list was probed once");
+  assert.equal(fsFrames.length, 0, "no target was resolved: the list is refused before any target is judged");
   assert.equal(execRequests.length, 0, "nothing ran");
   assert.equal(oneShotSpecs.length, 0, "and the fallback never started");
 });

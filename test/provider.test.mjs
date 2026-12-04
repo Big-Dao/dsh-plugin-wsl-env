@@ -717,6 +717,31 @@ check("a denyReads probe failure refuses the command before anything starts conf
   assert.equal(acquired.length, 0, "no session runtime was acquired for a command that never ran");
 });
 
+check("a denyReads entry the probe refuses rejects the command as an invalid root that names the entry", async () => {
+  // `~/.ssh` is a symlink to the Windows side: another letter case of its
+  // physical path names the same file, so a mask on it would hide nothing.
+  // The list is refused as a whole rather than shortened to the entries that
+  // would work — the same code and subject as a malformed entry.
+  const command = spec({ command: "cat ~/.ssh/id_ed25519", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE } });
+  const invalidEntry = (/** @type {string} */ opening) => (/** @type {unknown} */ error) => error instanceof SandboxInvalidRootError
+    && /** @type {{ code?: string }} */ (error).code === "SANDBOX_INVALID_ROOT"
+    && /** @type {{ message?: string }} */ (error).message?.startsWith(`Invalid denyReads entry "~/.ssh": ${opening}`) === true;
+  const refused = async (/** @type {string} */ fact) => {
+    resetDenyReadsCache();
+    const { executor, agentCalls } = makeExecutor({ denyReads: ["~/.ssh"] });
+    executor.resolvedDistro = DISTRO;
+    executor.denyReadsProbe = async () => `${fact}\n`;
+    await assert.rejects(() => executor.execute(command), invalidEntry(fact.startsWith("c") ? "it resolves to a path on a case-insensitive file system" : "the distro could not confirm that no other letter case of the path names the same file"));
+    const core = /** @type {{ confineCalls: unknown[] }} */ (/** @type {unknown} */ (executor.sandbox));
+    assert.equal(core.confineCalls.length, 0, "no profile was built for a list that cannot hold");
+    assert.equal(agentCalls.length, 0, "and nothing ran through the resident");
+  };
+  // `c`: another letter case names the same file.
+  await refused("c 0");
+  // `u`: the distro could not run that check.
+  await refused("u 0");
+});
+
 check("a read under a denyReads path is refused with FS_READ_DENIED, by physical path", async () => {
   resetDenyReadsCache();
   const { fs, substrate } = makeFs({ denyReads: ["~/.ssh"] });
@@ -1076,6 +1101,34 @@ check("a failed denyReads probe reaches the seam as an FsError, for a change as 
   await assert.rejects(() => fs.readText(target), ioError, "a read reports the failure in the seam's own dialect");
   await assert.rejects(() => fs.editText(target, editOf("a")), ioError, "and so does a change, through the piece both guards share");
   assert.deepEqual(unreached, []);
+});
+
+check("a denyReads entry the probe refuses fails a read and a change as FS_IO_ERROR carrying the entry's refusal", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/.ssh"] });
+  fs.denyReadsProbe = async () => "c 0\n";
+  /** @type {string[]} */
+  const unreached = [];
+  methodTable(substrate).readText = async () => {
+    unreached.push("readText");
+    return "PLAIN";
+  };
+  methodTable(substrate).writeText = async () => {
+    unreached.push("writeText");
+    return { version: "v2", operation: "update", before: null, after: "content" };
+  };
+  // A path OUTSIDE the list: the list cannot be resolved at all, so no path
+  // can be told apart from a listed one, and the guard fails closed.
+  const target = await fs.resolve("/home/andy/proj/a.ts");
+  const carries = (/** @type {unknown} */ error) => error instanceof FsError
+    && /** @type {{ code?: string }} */ (error).code === "FS_IO_ERROR"
+    && /** @type {{ cause?: unknown }} */ (error).cause instanceof SandboxInvalidRootError
+    && /** @type {{ message?: string }} */ (error).message?.includes('Invalid denyReads entry "~/.ssh": it resolves to a path on a case-insensitive file system') === true
+    // The refusal is the operator's to fix; nothing in it offers a wider mode.
+    && /wider|escalat|permission mode/iu.test(/** @type {{ message?: string }} */ (error).message ?? "") === false;
+  await assert.rejects(() => fs.readText(target), carries, "a read");
+  await assert.rejects(() => fs.writeText(target, "content"), carries, "and a change under workspace-write, before the workspace fence runs");
+  assert.deepEqual(unreached, [], "the substrate is never reached");
 });
 
 check("a cancelled read keeps the seam's FS_ABORTED dialect with a deny list on", async () => {

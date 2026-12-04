@@ -72,7 +72,7 @@ export function doctorFact(execPath: string, pluginRoot: string, isWindows: bool
   const script = join(pluginRoot, "scripts", "doctor.mjs");
   const existing = process.env.WSLENV;
   const wslenv = existing !== undefined && existing.length > 0 ? `ELECTRON_RUN_AS_NODE:${existing}` : "ELECTRON_RUN_AS_NODE";
-  return `WSLENV="${wslenv}" ELECTRON_RUN_AS_NODE=1 ${posixQuote(windowsToPosix(execPath))} ${posixQuote(script)}`;
+  return `WSLENV=${posixQuote(wslenv)} ELECTRON_RUN_AS_NODE=1 ${posixQuote(windowsToPosix(execPath))} ${posixQuote(script)}`;
 }
 
 /**

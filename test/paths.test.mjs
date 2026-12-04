@@ -203,6 +203,9 @@ check("isWorldPathUnder compares drive roots with their separator", () => {
   assert.equal(isWorldPathUnder("C:\\a\\b.ts", "C:\\a"), true);
   assert.equal(isWorldPathUnder("C:\\ab\\c.ts", "C:\\a"), false, "a prefix must end at a separator");
   assert.equal(isWorldPathUnder("C:\\a\\b.ts", "C:\\"), true, "a drive root keeps its separator in the key");
+  assert.equal(isWorldPathUnder("/home/andy/ws/../secret", "/home/andy/ws"), false, "dot-dot segments fold before containment check");
+  assert.equal(isWorldPathUnder("C:\\a\\..\\secret", "C:\\a"), false, "drive dot-dot segments fold before containment check");
+  assert.equal(isWorldPathUnder("\\\\wsl$\\ubuntu\\home\\andy\\a", "\\\\wsl.localhost\\ubuntu\\home\\andy"), true, "legacy wsl$ and wsl.localhost shares normalize identically");
 });
 
 check("normalizeLinuxPath folds separators, dot and dot-dot", () => {

@@ -153,20 +153,28 @@ function trimTrailingSeparators(value: string): string {
 function toWindowsKey(value: string, distro?: string): string | undefined {
   const text = String(value ?? "");
   if (text.length === 0) return undefined;
-  if (DRIVE_RE.test(text) || isWslUnc(text)) {
-    const key = trimTrailingSeparators(toWindowsSlashes(text)).toLowerCase();
-    // A drive root trims to `c:`; without its separator back the prefix test
-    // would accept a sibling like `C:\ish` as a child of `C:\`.
-    return /^[a-z]:$/.test(key) ? `${key}\\` : key;
+  if (isWslUnc(text)) {
+    const parsed = uncToPosix(text);
+    if (parsed !== undefined) {
+      const normalized = normalizeLinuxPath(parsed.linuxPath);
+      return trimTrailingSeparators(toWindowsSlashes(posixToUnc(parsed.distro, normalized))).toLowerCase();
+    }
+    return trimTrailingSeparators(toWindowsSlashes(text)).toLowerCase();
+  }
+  if (DRIVE_RE.test(text)) {
+    const drive = text.slice(0, 2).toLowerCase();
+    const normalized = normalizeLinuxPath(`/${text.slice(2).replace(/\\/g, "/")}`);
+    if (normalized === "/") return `${drive}\\`;
+    return `${drive}${toWindowsSlashes(normalized)}`.toLowerCase();
   }
   if (distro !== undefined && distro !== "" && isPosixAbsolute(text)) {
-    return trimTrailingSeparators(toWindowsSlashes(posixToUnc(distro, text))).toLowerCase();
+    return trimTrailingSeparators(toWindowsSlashes(posixToUnc(distro, normalizeLinuxPath(text)))).toLowerCase();
   }
   return undefined;
 }
 
 /**
- * A POSIX-absolute path as a comparable key, without its trailing separators.
+ * A POSIX-absolute path as a comparable key, normalized without trailing separators.
  *
  * @param value - the path to key.
  * @returns the key, or undefined when the path is not POSIX-absolute.
@@ -174,8 +182,7 @@ function toWindowsKey(value: string, distro?: string): string | undefined {
 function toPosixKey(value: string): string | undefined {
   const text = String(value ?? "");
   if (!isPosixAbsolute(text)) return undefined;
-  const trimmed = text.replace(/\/+$/, "");
-  return trimmed.length === 0 ? "/" : trimmed;
+  return normalizeLinuxPath(text);
 }
 
 /**

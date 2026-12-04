@@ -49,6 +49,53 @@ were part of the record.
   running distro's facts and load-pass verdict still land at mount, now off
   the activation path.
 
+- **Commands run through the resident agent receive the names listed in
+  `forwardEnv`.** The value is taken from the host process environment, as
+  `WSLENV` imports it on the one-shot path, and the call's own `env` and the
+  managed `DSH_*` facts are laid over it in that order. The managed
+  `DSH_HOME` and `DSH_PROFILE_DIR` paths reach the command as
+  `/mnt/<drive>/…` on that path too. A custom name in `forwardEnv` used to
+  reach only the commands that ran one-shot.
+
+- **A one-shot command escalated to `danger-full-access` reports its sandbox
+  facts.** With the sandbox on, such a command now settles with
+  `sandbox: { mode: "danger-full-access", denied: false, sessionScope:
+  "per-command" }`, as the same command already did through the resident; it
+  carried no sandbox fact at all.
+
+- **One caller's cancellation no longer fails the callers waiting with it.**
+  The one-time check of a `writableRoots` grant and the cached lookup of the
+  distro's `node` are shared between concurrent callers; an abort now settles
+  only the caller that aborted, where it used to fail the shared result for
+  everyone. Killing a search now interrupts its in-flight `denyReads` check
+  instead of waiting for it to finish, the entries the `denyReads` probe
+  skipped are logged for searches as they already were for commands and file
+  tools, and the root `sandbox-wsl` row asks its own `wslPath` when it expands
+  a `~` grant.
+
+- **A confined git command whose arguments contain `--` keeps its scratch
+  grants and its path translation.** The root `ctx.sandbox` now places the
+  writable scratch binds before bwrap's own option terminator — the first
+  `--` — and still translates the host-canonical paths that follow it; with
+  an inner `--`, as `git diff -- src` carries, the binds used to land inside
+  git's arguments and those paths went untranslated. Only `GIT_INDEX_FILE`
+  and `GIT_OBJECT_DIRECTORY` receive a scratch bind: other path-shaped
+  `GIT_*` values (`GIT_DIR`, `GIT_CONFIG_GLOBAL`,
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`) no longer widen the sandbox's writable
+  surface, and a `..` segment in such a path is folded first.
+
+- **The workspace containment check folds `.` and `..` segments before it
+  compares, and reads the legacy `\\wsl$\<distro>` share as the
+  `\\wsl.localhost\<distro>` share.** A path such as `ws/../secret` no longer
+  passes as lying inside the workspace, and a path spelled through the legacy
+  share is no longer taken for one outside it.
+
+- **The `DSH_WSL_DOCTOR` command quotes its `WSLENV` value for the shell.**
+  An inherited `WSLENV` that contains shell metacharacters now reaches the
+  distro literally instead of being expanded there. `@deepseek-ai/dsh-fs-patch`
+  and `@deepseek-ai/dsh-tools` are declared optional peers, so an install no
+  longer treats them as required.
+
 ## [0.32.1] - 2026-12-03
 
 A metadata-only patch: everything the plugin market index format needs to

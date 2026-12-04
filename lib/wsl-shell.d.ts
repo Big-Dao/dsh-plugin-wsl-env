@@ -224,12 +224,21 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          * surface this row builds — the session runtime, the per-command bwrap
          * profile and the one-shot fallback: a directory as an empty read-only
          * tmpfs, a file behind a `/dev/null` bind. A confined command can no
-         * longer read `~/.ssh/id_ed25519` or `~/.git-credentials` and post them
-         * out of the sandbox. The probe runs once per distro and list and is
-         * re-run after a short TTL, so an entry that appears later is hidden
-         * too. Fail-closed: a distro that cannot answer the probe refuses the
-         * command as `SANDBOX_UNAVAILABLE` rather than running it un-denied, and
-         * an entry that would hide the workspace or a `writableRoots` grant is
+         * longer read a listed path itself (`cat ~/.ssh/id_ed25519` fails), but
+         * while Windows interop is visible — the default — it can still start a
+         * Windows program, which reads the distro through
+         * `\\wsl.localhost\<distro>\…` where neither the masks nor the file
+         * checks reach. The list holds for commands only with
+         * `interopVisibility: masked` (or `disabled`, once the distro itself
+         * closed interop) together with `socketIsolation: strict`; a list set
+         * without them is logged as a warning when the row starts and still
+         * runs. The probe runs once per distro and list and is re-run after a
+         * short TTL, so an entry that appears later is hidden too. Fail-closed:
+         * a distro that cannot answer the probe refuses the command as
+         * `SANDBOX_UNAVAILABLE` rather than running it un-denied, and an entry
+         * that would hide the workspace or a `writableRoots` grant, that resolves
+         * to a path another letter case of which names the same file (a
+         * case-insensitive file system), or that the probe cannot check, is
          * refused as an invalid root. Only confined commands are affected —
          * `sandbox: false` and `danger-full-access` see everything, and the
          * boundary stays `enforcement: partial`. The file and search tools do
@@ -384,12 +393,21 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          * surface this row builds — the session runtime, the per-command bwrap
          * profile and the one-shot fallback: a directory as an empty read-only
          * tmpfs, a file behind a `/dev/null` bind. A confined command can no
-         * longer read `~/.ssh/id_ed25519` or `~/.git-credentials` and post them
-         * out of the sandbox. The probe runs once per distro and list and is
-         * re-run after a short TTL, so an entry that appears later is hidden
-         * too. Fail-closed: a distro that cannot answer the probe refuses the
-         * command as `SANDBOX_UNAVAILABLE` rather than running it un-denied, and
-         * an entry that would hide the workspace or a `writableRoots` grant is
+         * longer read a listed path itself (`cat ~/.ssh/id_ed25519` fails), but
+         * while Windows interop is visible — the default — it can still start a
+         * Windows program, which reads the distro through
+         * `\\wsl.localhost\<distro>\…` where neither the masks nor the file
+         * checks reach. The list holds for commands only with
+         * `interopVisibility: masked` (or `disabled`, once the distro itself
+         * closed interop) together with `socketIsolation: strict`; a list set
+         * without them is logged as a warning when the row starts and still
+         * runs. The probe runs once per distro and list and is re-run after a
+         * short TTL, so an entry that appears later is hidden too. Fail-closed:
+         * a distro that cannot answer the probe refuses the command as
+         * `SANDBOX_UNAVAILABLE` rather than running it un-denied, and an entry
+         * that would hide the workspace or a `writableRoots` grant, that resolves
+         * to a path another letter case of which names the same file (a
+         * case-insensitive file system), or that the probe cannot check, is
          * refused as an invalid root. Only confined commands are affected —
          * `sandbox: false` and `danger-full-access` see everything, and the
          * boundary stays `enforcement: partial`. The file and search tools do

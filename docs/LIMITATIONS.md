@@ -202,6 +202,54 @@ the distro's:
   `partial`. `strict` breaks `systemctl --user`, D-Bus, container clients and
   Windows-program launches inside confined commands. Verified by
   `pnpm run probe:sandbox`.
+- **`denyReads` is a narrowing, not a closure** — the list is off by default and
+  applies only in confined modes: it keeps a listed path from confined commands;
+  the model's read, list and search tools refuse a listed target, and so do the
+  mutation tools under `workspace-write`.
+  It does not touch tokens in environment variables, and it does not reach the
+  root plane — the GUI file tree, the directory picker, a terminal the person
+  opens, the `fs-routing` row and the root `sandbox-wsl` row still read a listed
+  path; MCP servers, LSP and host-side tools are outside its coverage as well.
+  The host-plane callers that go through `ctx.sandbox` (the forge panel's Git
+  status, the worktree service) run no model-authored code today, and
+  `ptc-runtime`'s worker is refused in a distro session; before `ptc-runtime` is
+  ever allowed, the root `sandbox-wsl` row must gain the masks first. The list
+  is copied by hand onto the `wsl-shell`, `wsl-fs` and `subprocess-wsl` rows,
+  which do not follow each other: with only one row configured the other two
+  planes are not protected (with only `wsl-shell`, the read and search tools
+  still read a listed path), and the doctor has no check row for it — skipped
+  entries reach the app log only. The command plane has no explanatory text:
+  the model sees an empty directory or `Permission denied`. The file tools' read
+  guard follows the deployment's default mode, and a per-call widening does not
+  change it; a per-call `danger-full-access` policy lifts the mutation guard,
+  and an edit then returns the listed file's before and after content. The
+  search guard ignores the permission mode: in a `danger-full-access` session a
+  search whose target is a listed path is refused all the same. **The read
+  guard has an inherent race window**: the check and the read are two steps, so
+  a model that uses a background command to flip a workspace directory at speed
+  between a real directory and a symlink into a listed one can get the read
+  tool to read a listed file some of the time; this version does not close it.
+  The path comparison does not recognize a hard link or a bind-mount alias of
+  the same file from outside the list either. The search guard's costs: with
+  the list on, the search tool can only search inside the working directory (a
+  relative spelling without `..`, doubled slashes or a `./` segment in the
+  middle, or an absolute spelling equal to the working directory or below it;
+  with the working directory reached through a symlink, absolute spellings are
+  always refused), and it relies on rg's default of not following the symlinks
+  it meets while walking — a symlink named on the command line is followed,
+  which is why an explicit target is judged by its physical path. The refusal
+  text says "to search elsewhere, use a command — it runs in the sandbox"; that
+  holds only in a confined mode: a command in a `danger-full-access` session
+  has no masks. A list that cannot be resolved fails closed (a command reports
+  `SANDBOX_UNAVAILABLE`, the read and mutation tools `FS_IO_ERROR`, a search is
+  refused) and
+  never falls back to running unmasked; the command plane's text rides the
+  upstream `SandboxUnavailableError` template, which talks about bubblewrap,
+  Landlock and ACLs first and suggests `danger-full-access`, with the list's own
+  reason last — widening only removes the command's confinement, and repairing
+  the distro access or clearing `denyReads` is the remedy. Configured or not,
+  `enforcement` stays `partial`. Configuration is in
+  [CONFIGURATION](CONFIGURATION.md#hidden-paths-denyreads).
 - **`bubblewrap` must be installed**, or both providers fail with the install
   command; a session-start preflight surfaces the same text as an advisory warning.
 - **`workspace-write` does not grant the package-manager caches under `$HOME`

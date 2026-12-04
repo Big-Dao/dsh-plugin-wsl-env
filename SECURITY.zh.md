@@ -118,6 +118,19 @@ operator 需要知道该键覆盖什么。发现、验证与剩余决定记录�
 [docs/superpowers/value-discovery-2026-11-10.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/superpowers/value-discovery-2026-11-10.md)
 （E4）。与其他逃逸一样，请通过上方的私有渠道报告新实例。
 
+另一项可选的收窄是 `denyReads`（默认关闭）：操作者把密钥路径列进名单后，受限命令
+看不到它们；模型的读文件、列目录、搜索工具拒绝名单内的目标，改动文件的工具在
+`workspace-write` 下同样拒绝（配置方式见
+[docs/CONFIGURATION.zh.md](docs/CONFIGURATION.zh.md#hidden-paths-denyreads)）。它收窄的
+是受限会话能读到的范围，不改变上报的隔离级别：`enforcement` 仍是 `partial`。两处边界
+如实写明。其一，读文件工具的守卫是宿主侧的路径检查，判定与实际读取是两步——模型若用
+后台命令在工作区里把一个目录在真实目录与指向名单目录的符号链接之间高速切换，读文件
+工具有概率读到名单内的文件，本版不封堵。其二，判定按路径比对，认不出名单之外指向同一
+文件的硬链接和 bind mount 别名。名单不处理环境变量里的令牌，也不对根平面生效（GUI
+文件树、目录选择器、人开的终端、`fs-routing` 行、根 `sandbox-wsl` 行照常读到名单内的
+路径）；MCP、LSP 和宿主侧工具同样不在覆盖范围。完整边界见
+[docs/LIMITATIONS.zh.md](docs/LIMITATIONS.zh.md#沙箱)。
+
 ## 凭据
 
 本仓库不应包含任何凭据、token 或私钥，包括 npm token、GitHub token 和发行版

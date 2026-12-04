@@ -104,11 +104,13 @@ Commands and file operations go through a resident agent in the distro (systemd 
 
 | Mode | What a command can do |
 |---|---|
-| `read-only` | read the whole distro; only a fresh `/dev` is mounted, nothing else writable |
+| `read-only` | read the whole distro (except paths on the `denyReads` list); only a fresh `/dev` is mounted, nothing else writable |
 | `workspace-write` | plus the session workspace and any configured `writableRoots` |
 | `danger-full-access` | no sandbox |
 
 Without `bubblewrap`, confined commands report `SANDBOX_UNAVAILABLE` and do not run. Enforcement is `partial`: a process inside the distro can still start Windows programs through `/mnt/c`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#sandbox) and [SECURITY.md](SECURITY.md).
+
+An optional `denyReads` list hides credential paths from a confined session — commands, file reads and searches; it is off by default, see [Hidden paths (denyReads)](docs/CONFIGURATION.md#hidden-paths-denyreads).
 
 ## Troubleshooting
 

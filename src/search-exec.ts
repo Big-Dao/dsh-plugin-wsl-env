@@ -56,6 +56,20 @@
  * the search in `/` and exits 0/1 — becomes the same explicit directory
  * failure instead of a silent wrong-directory result.
  *
+ * ## The deny guard: refused, excluded, or untouched — never unchecked
+ *
+ * The search runs on the plain resident, which no sandbox profile masks, so a
+ * `denyReads` list needs its own check here. With one configured, `guard` runs
+ * before anything else in `done` (`lib/search-deny.js`). A refusal settles
+ * the way rg's own failure does — exit `2` with the reason on stderr, never
+ * `1` — so the tool reports a failure that carries the reason to the model: a
+ * target that is a listed path, a target no exclude could be written for, or
+ * a list that could not be checked. An
+ * excluding verdict replaces the argv on BOTH transports: the resident runs
+ * it, and the one-shot fallback is handed the same one, because the agent
+ * being out must not widen what a search can see. An empty list mounts no
+ * guard, and this handle then behaves exactly as documented above.
+ *
  * Pure shaping over injected collaborators, so the handle semantics are
  * unit-testable without a distro.
  *
@@ -70,6 +84,7 @@ import { AgentUnavailableError, CwdError, SpawnError } from "./agent-errors.js";
 import type { AgentExecRunner } from "./agent-exec.js";
 import { execProgramFailure, workdirFailure } from "./wsl.js";
 import { t } from "./messages.js";
+import type { SearchDenyVerdict } from "./search-deny.js";
 
 /** The program the search spawn runs, when the caller's argv does not say. */
 const SEARCH_PROGRAM = "rg";
@@ -136,12 +151,28 @@ function workdirFailureText(linuxPath: string): string {
 }
 
 /**
+ * The model-facing reason of a guard's refusal: a target that is a listed
+ * path, a target no exclude could be written for, or a list that could not be
+ * checked. Each names what happened and the step that helps; none offers a
+ * wider permission mode, which is not the remedy for an operator's list.
+ *
+ * @param verdict - the guard's refusal.
+ * @param distro - the distro the search runs in.
+ * @returns the stderr text.
+ */
+function guardRefusalText(verdict: Extract<SearchDenyVerdict, { refuse: string }>, distro: string): string {
+  if (verdict.refuse === "denied") return t("searchPathDenied", { path: verdict.path });
+  if (verdict.refuse === "spelling") return t("searchPathUnenforceable", { path: verdict.path });
+  return t("searchDenyUnresolved", { distro, detail: verdict.detail });
+}
+
+/**
  * Run one search command through the agent and present it as a search handle.
  *
  * @param object - the handle's collaborators.
  * @returns the search handle (`done`, `collected`, `kill`).
  */
-export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes = 0, signal, spawnFallback }: {
+export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes = 0, signal, guard, spawnFallback }: {
   /**
    * The {@link WslAgent}-like runner: `exec` accepting
    * `{cwd, argv, maxOutputBytes, signal}` and resolving
@@ -166,10 +197,19 @@ export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes
   /** The caller's cancellation. */
   signal?: AbortSignal,
   /**
-   * Builds the one-shot handle the facade delegates to when the agent is out;
-   * called at most once, lazily.
+   * The denyReads check that runs before anything else in `done` (see
+   * `lib/search-deny.js`): it refuses the search, or hands back the argv to
+   * run — the caller's own when nothing is listed. Absent for an empty list,
+   * so a profile without `denyReads` pays no probe and no round trip.
    */
-  spawnFallback: () => SearchExecutionHandle,
+  guard?: () => Promise<SearchDenyVerdict>,
+  /**
+   * Builds the one-shot handle the facade delegates to when the agent is out;
+   * called at most once, lazily, with the argv the search is running — the
+   * guarded one when a guard rewrote it, so the fallback never searches more
+   * than the resident would have.
+   */
+  spawnFallback: (argv: string[]) => SearchExecutionHandle,
 }): SearchExecutionHandle {
   const state: {
     delegate: SearchExecutionHandle | undefined,
@@ -230,12 +270,16 @@ export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes
    * Delegate one agent-unavailable request to the one-shot handle, translating
    * the relay's missing-program failure into the documented 127 shape. A
    * delegated outcome that names no missing program passes through verbatim
-   * (its collected streams stay the delegate's).
+   * (its collected streams stay the delegate's). The delegate runs the argv
+   * this search was told to run — the guarded one, when a guard supplied it —
+   * so the transport a broken environment falls back to sees no more than the
+   * resident would have.
    *
+   * @param execArgv - the distro-side argv the search is running.
    * @returns the settled outcome.
    */
-  const settleDelegate = async (): Promise<{ exitCode: number | null, signal: string | null }> => {
-    const delegate = spawnFallback();
+  const settleDelegate = async (execArgv: string[]): Promise<{ exitCode: number | null, signal: string | null }> => {
+    const delegate = spawnFallback(execArgv);
     state.delegate = delegate;
     const outcome = await delegate.done;
     if (outcome.exitCode === null) return outcome;
@@ -253,6 +297,8 @@ export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes
     return outcome;
   };
 
+  /** The distro-side argv the search ends up running: the caller's, or the guard's. */
+  let execArgv = argv;
   const handle: SearchExecutionHandle = {
     get collected() {
       if (state.delegate !== undefined) return state.delegate.collected;
@@ -261,7 +307,21 @@ export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes
     done: (async () => {
       let result;
       try {
-        result = await agent.exec({ cwd, argv, maxOutputBytes, signal: controller.signal });
+        // The deny check comes first: a refused search must not reach the
+        // resident, and an excluding one changes what both transports run. A
+        // search that is already cancelled skips it — it would only probe the
+        // distro for a result nobody reads.
+        if (guard !== undefined && !controller.signal.aborted) {
+          const verdict = await guard();
+          if (controller.signal.aborted) {
+            // Killed or cancelled while the guard was asking the distro: the
+            // killed outcome, not a refusal the model would act on.
+            return { exitCode: null, signal: "SIGTERM" };
+          }
+          if ("refuse" in verdict) return settleFailure(SEARCH_ERROR_EXIT, guardRefusalText(verdict, distro));
+          execArgv = verdict.argv;
+        }
+        result = await agent.exec({ cwd, argv: execArgv, maxOutputBytes, signal: controller.signal });
         state.stdout = result.stdout;
         state.stderr = result.stderr;
         state.lossy = { stdout: result.truncated?.stdout === true, stderr: result.truncated?.stderr === true };
@@ -284,7 +344,7 @@ export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes
           return settleProgramMissing(error.message);
         }
         if (!(error instanceof AgentUnavailableError)) throw error;
-        return await settleDelegate();
+        return await settleDelegate(execArgv);
       }
       return { exitCode: result.exitCode, signal: null };
     })(),

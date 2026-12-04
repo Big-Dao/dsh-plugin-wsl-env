@@ -296,6 +296,119 @@ check("kill() reaches the delegate once the fallback is active", async () => {
   void settled;
 });
 
+check("a refused guard settles with rg's error exit and the deny message", async () => {
+  const agent = fakeAgent([]);
+  const handle = searchExecutionHandle(/** @type {Parameters<typeof searchExecutionHandle>[0]} */ (/** @type {AgentSearchOptions} */ ({
+    agent, cwd: CWD, argv: ARGV, distro: DISTRO,
+    guard: async () => ({ refuse: "denied", path: ".ssh" }),
+    spawnFallback: () => { throw new Error("a refused search must not fall back"); },
+  })));
+  assert.deepEqual(await handle.done, { exitCode: 2, signal: null });
+  assert.match(stderrOf(handle), /hidden from this session by denyReads/);
+  assert.equal(agent.calls.length, 0, "nothing ran");
+});
+
+check("a target the excludes cannot cover is refused by name, before anything runs", async () => {
+  const agent = fakeAgent([]);
+  const handle = searchExecutionHandle(/** @type {Parameters<typeof searchExecutionHandle>[0]} */ (/** @type {AgentSearchOptions} */ ({
+    agent, cwd: CWD, argv: ARGV, distro: DISTRO,
+    guard: async () => ({ refuse: "spelling", path: "../proj" }),
+    spawnFallback: () => { throw new Error("a refused search must not fall back"); },
+  })));
+  assert.deepEqual(await handle.done, { exitCode: 2, signal: null });
+  assert.match(stderrOf(handle), /"..\/proj"/, "the refusal names the target as it was spelled");
+  assert.match(stderrOf(handle), /working directory/);
+  assert.doesNotMatch(stderrOf(handle), /hidden from this session/, "a stray spelling is not reported as a denied path");
+  assert.equal(agent.calls.length, 0, "nothing ran");
+});
+
+check("an unchecked guard settles with rg's error exit and the reason it could not be checked", async () => {
+  const agent = fakeAgent([]);
+  const handle = searchExecutionHandle(/** @type {Parameters<typeof searchExecutionHandle>[0]} */ (/** @type {AgentSearchOptions} */ ({
+    agent, cwd: CWD, argv: ARGV, distro: DISTRO,
+    guard: async () => ({ refuse: "unresolved", detail: "the distro is stopped" }),
+    spawnFallback: () => { throw new Error("a refused search must not fall back"); },
+  })));
+  assert.deepEqual(await handle.done, { exitCode: 2, signal: null });
+  const stderr = stderrOf(handle);
+  assert.match(stderr, /"ubuntu"/, "the distro is named");
+  assert.match(stderr, /the distro is stopped/, "and the distro's own reason");
+  assert.match(stderr, /must not fall back to an unchecked search/);
+  assert.equal(agent.calls.length, 0, "nothing ran");
+});
+
+check("an excluding guard runs the guarded argv, and the one-shot fallback gets the same one", async () => {
+  const guarded = ["rg", "--json", "--regexp=hole", "--glob=!.ssh/**", "--", "."];
+  const agent = fakeAgent([new AgentUnavailableError("out")]);
+  /** @type {string[][]} */
+  const fallbacks = [];
+  const handle = searchExecutionHandle(/** @type {Parameters<typeof searchExecutionHandle>[0]} */ (/** @type {AgentSearchOptions} */ ({
+    agent, cwd: CWD, argv: ARGV, distro: DISTRO,
+    guard: async () => ({ argv: guarded }),
+    spawnFallback: (/** @type {string[]} */ argv) => { fallbacks.push(argv); return { done: Promise.resolve({ exitCode: 1, signal: null }), collected: {} }; },
+  })));
+  await handle.done;
+  assert.deepEqual(agent.calls[0]?.argv, guarded);
+  assert.deepEqual(fallbacks, [guarded]);
+});
+
+check("a search cancelled while the guard is still checking settles as killed, not refused", async () => {
+  // The production guard answers an abort with `unresolved`. Left alone that
+  // would surface as "denyReads could not be checked ... clear denyReads" —
+  // advice the model would act on for a search that was merely cancelled.
+  const controller = new AbortController();
+  const agent = fakeAgent([]);
+  const handle = searchExecutionHandle(/** @type {Parameters<typeof searchExecutionHandle>[0]} */ (/** @type {AgentSearchOptions} */ ({
+    agent, cwd: CWD, argv: ARGV, distro: DISTRO, signal: controller.signal,
+    guard: () => new Promise((resolve) => {
+      controller.signal.addEventListener("abort", () => resolve({ refuse: "unresolved", detail: "This operation was aborted" }), { once: true });
+    }),
+    spawnFallback: () => assert.fail("a cancelled search must not fall back"),
+  })));
+  controller.abort(new Error("tool timeout"));
+  assert.deepEqual(await handle.done, { exitCode: null, signal: "SIGTERM" });
+  assert.equal(stderrOf(handle), "", "no refusal text is left for a caller that reads the streams");
+  assert.equal(agent.calls.length, 0, "nothing ran");
+});
+
+check("kill() during the guard settles as killed once the guard has answered", async () => {
+  const agent = fakeAgent([]);
+  /** @type {(verdict: import("../lib/search-deny.js").SearchDenyVerdict) => void} */
+  let answer = () => {};
+  const handle = searchExecutionHandle(/** @type {Parameters<typeof searchExecutionHandle>[0]} */ (/** @type {AgentSearchOptions} */ ({
+    agent, cwd: CWD, argv: ARGV, distro: DISTRO,
+    guard: () => new Promise((resolve) => { answer = resolve; }),
+    spawnFallback: () => assert.fail("a killed search must not fall back"),
+  })));
+  /** @type {NonNullable<SearchHandle["kill"]>} */ (handle.kill)();
+  answer({ argv: ARGV });
+  assert.deepEqual(await handle.done, { exitCode: null, signal: "SIGTERM" });
+  assert.equal(agent.calls.length, 0, "the kill outranks the verdict: nothing ran");
+});
+
+check("a search cancelled before it starts never asks the guard", async () => {
+  // A cancelled search must not probe the distro for a verdict nobody reads.
+  const controller = new AbortController();
+  controller.abort(new Error("tool timeout"));
+  const agent = fakeAgent([
+    (options) =>
+      new Promise((_resolve, reject) => {
+        if (options.signal?.aborted) {
+          reject(new Error("aborted"));
+          return;
+        }
+        options.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }),
+  ]);
+  let guarded = 0;
+  const handle = searchExecutionHandle(/** @type {Parameters<typeof searchExecutionHandle>[0]} */ (/** @type {AgentSearchOptions} */ ({
+    agent, cwd: CWD, argv: ARGV, distro: DISTRO, signal: controller.signal,
+    guard: async () => { guarded += 1; return { argv: ARGV }; },
+  })));
+  assert.deepEqual(await handle.done, { exitCode: null, signal: "SIGTERM" });
+  assert.equal(guarded, 0, "the guard was not consulted");
+});
+
 for (const [name, fn] of checks) await runCheck(name, fn);
 
 console.log(`\n${passed} search-exec checks pass`);

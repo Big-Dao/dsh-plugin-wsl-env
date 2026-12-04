@@ -33,6 +33,24 @@
  * it — and a distro without one surfaces rg's own "command not found" instead
  * of a silent fall-back to the share.
  *
+ * The same module holds the denyReads decision a routed search settles before
+ * rg starts (`lib/search-deny.js` runs it): {@link searchTargets} reads the
+ * targets off the tool's fixed argument shape, {@link searchDenyDecision}
+ * weighs them against the operator's list, and {@link withSearchGlobs} spells
+ * the result as arguments. Measured facts of ripgrep 15.1.0 shape them. A
+ * `--glob` that matches later wins, so an exclude must come after the tool's
+ * own `--glob=` and — being an option — before the `--` that starts the paths.
+ * A glob is matched against the path relative to the working directory and
+ * reads `*`, `?`, `[` and `{` as syntax, so a leading `/` anchors an exclude
+ * at the top level (`!/creds` spares `sub/creds` where `!creds` would not) and
+ * a denied path's own characters are escaped. A symlink named on the command
+ * line is followed and walked under its given name, so a target is judged by
+ * its physical path but excluded under the name rg walks it by. And rg names
+ * what it walks by the target's own spelling — `..`, doubled slashes and
+ * `./` segments included — so an exclude written relative to the working
+ * directory never fires for a target spelled outside it: such a target
+ * ({@link isPlainSearchTarget} decides) is refused, never searched.
+ *
  * This is a TypeScript source built to `lib/search-route.js`; edit THIS file
  * and run `pnpm run build` — the artifact under `lib/` is generated, and
  * `pnpm test` fails when it drifts.
@@ -40,7 +58,9 @@
  * @module dsh-plugin-wsl-env/search-route
  */
 
-import { uncToPosix } from "./paths.js";
+import { isDeniedReadPath } from "./deny-reads.js";
+import type { DenyMasks } from "./deny-reads.js";
+import { isPosixAbsolute, linuxPathContains, normalizeLinuxPath, uncToPosix } from "./paths.js";
 
 /** The one program this rewrite passes through to the distro. */
 const SEARCH_PROGRAM = "rg";
@@ -92,4 +112,171 @@ export function searchSpawnRewrite({ argv, cwd, wslPath }: { argv: readonly stri
     rgArgv,
     wslArgv: [wslPath, "-d", named.distro, "--cd", linuxCwd, "--exec", ...rgArgv],
   };
+}
+
+/** What one search settles on once its targets are weighed against the denyReads list. */
+export type SearchDenyDecision =
+  | { kind: "allow" }
+  | { kind: "refuse", reason: "denied" | "spelling", path: string }
+  | { kind: "exclude", globs: string[] };
+
+/**
+ * The search targets of one rg argument vector (the program left off): the
+ * segments after the first `--`. The tool spells an explicit path with a bare
+ * `--`, so an empty result means it named none and rg walks its working
+ * directory.
+ *
+ * @param toolArgv - rg's arguments, without the program.
+ * @returns the paths after `--`, in order.
+ */
+export function searchTargets(toolArgv: readonly string[]): string[] {
+  const separator = toolArgv.indexOf("--");
+  return separator < 0 ? [] : toolArgv.slice(separator + 1);
+}
+
+/**
+ * Whether a path's segments include one rg would echo into the names it gives
+ * the files it walks: an empty one (`src//x`), `.` (`src/./x`) or `..`
+ * (`src/../src/x`). An exclude is matched by its own letters, so no such name
+ * can be covered. The caller strips the spelling's legitimate edges first.
+ *
+ * @param body - the spelling without its edges.
+ * @returns true when a segment is empty, `.` or `..`.
+ */
+function hasStraySegment(body: string): boolean {
+  return body.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
+}
+
+/**
+ * Whether one search target is a plain path inside the working directory —
+ * the only spelling an exclude can be written against. rg names what it walks
+ * by the target's own spelling, and an exclude is matched relative to the
+ * working directory; for a target spelled outside it, or spelled with a
+ * segment rg echoes back (`..`, a doubled slash, a `./` in the middle), the
+ * exclude never fires and the listed path is searched (measured on ripgrep
+ * 15.1.0). Such a target is refused instead.
+ *
+ * A relative spelling may carry one leading `./` and one trailing `/`; `.` and
+ * `./` are the working directory itself. An absolute spelling must be the
+ * working directory or lie below it, and may carry one trailing `/`.
+ *
+ * @param target - the target as rg was given it.
+ * @param cwd - the directory the search runs from.
+ * @returns true when an exclude can be written against the target.
+ */
+export function isPlainSearchTarget(target: string, cwd: string): boolean {
+  if (!isPosixAbsolute(target)) {
+    if (target === "." || target === "./") return true;
+    const body = target.replace(/^\.\//u, "").replace(/\/$/u, "");
+    return body.length > 0 && !hasStraySegment(body);
+  }
+  const directory = normalizeLinuxPath(cwd);
+  if (target === "/") return directory === "/";
+  if (!linuxPathContains(target, directory)) return false;
+  return !hasStraySegment(target.slice(1).replace(/\/$/u, ""));
+}
+
+/**
+ * Escape the characters a glob reads as syntax, so a denied path is matched by
+ * the letters it is made of: unescaped, `d[1]/**` is a character class that
+ * matches `d1/` and leaves `d[1]` itself searched. `/` stays the separator.
+ *
+ * @param path - the path relative to the working directory.
+ * @returns the path with `\`, `*`, `?`, `[`, `]`, `{` and `}` escaped.
+ */
+function escapeGlob(path: string): string {
+  return path.replace(/[\\*?\[\]{}]/gu, (char) => `\\${char}`);
+}
+
+/**
+ * The anchored glob that excludes one denied path from one target's walk. The
+ * caller has established that the path lies strictly below the target and
+ * that the target is a plain path inside the working directory.
+ *
+ * The glob is written where rg will look for it: the denied path is first
+ * mapped back onto the target's own spelling — rg walks a symlink given on
+ * the command line under the name it was given, not under the path it
+ * resolves to — and then spelled relative to the working directory.
+ *
+ * @param denied - the denied path, normalized.
+ * @param target - the target as rg was given it.
+ * @param base - the target's physical path, normalized.
+ * @param cwd - the working directory, normalized.
+ * @returns the glob that excludes the path itself; a directory exclusion
+ *   appends `**`.
+ */
+function searchExclusion(denied: string, target: string, base: string, cwd: string): string {
+  // The caller has ruled out a target that is itself denied, so the denied
+  // path always lies strictly below the base and the suffix starts with `/`.
+  const suffix = denied.slice(base.length);
+  const walked = normalizeLinuxPath(isPosixAbsolute(target) ? `${target}${suffix}` : `${cwd}/${target}${suffix}`);
+  // Inside the working directory rg names the file by this relative path,
+  // whichever plain spelling named the target.
+  return `!/${escapeGlob(walked.slice(cwd.length).replace(/^\//u, ""))}`;
+}
+
+/**
+ * Weigh one search's targets against the resolved denyReads masks.
+ *
+ * A target that is not a plain path inside the working directory refuses the
+ * search first — no probe has run yet at that point in the caller — because
+ * no exclude could be written for it. Then a target whose physical path is
+ * itself hidden refuses the whole search. Both are named by the spelling the
+ * model gave. Otherwise every denied directory or file that lies inside a
+ * target becomes one exclude: a directory as `!/<path>/**`, a file as
+ * `!/<path>`, directories first, each group sorted and deduplicated. A search
+ * that touches nothing listed is allowed as it stands.
+ *
+ * @param object - the targets as rg was given them, their physical paths in
+ *   the same order, the working directory and the resolved masks.
+ * @returns the decision.
+ */
+export function searchDenyDecision({ targets, physical, cwd, masks }: {
+  /** The search targets as rg was given them; `["."]` stands for the default. */
+  targets: readonly string[];
+  /** The physical path of each target, one per target. */
+  physical: readonly string[];
+  /** The directory the search runs from. */
+  cwd: string;
+  /** The resolved denyReads masks. */
+  masks: DenyMasks;
+}): SearchDenyDecision {
+  const directory = normalizeLinuxPath(cwd);
+  for (const target of targets) {
+    if (!isPlainSearchTarget(target, directory)) return { kind: "refuse", reason: "spelling", path: target };
+  }
+  for (const [index, path] of physical.entries()) {
+    if (isDeniedReadPath(path, masks)) return { kind: "refuse", reason: "denied", path: targets[index] ?? path };
+  }
+  const excludesFor = (denied: readonly string[], suffix: string): string[] => {
+    const globs = new Set<string>();
+    for (const path of denied) {
+      const normalized = normalizeLinuxPath(path);
+      for (const [index, target] of targets.entries()) {
+        const base = physical[index];
+        if (base === undefined) continue;
+        const root = normalizeLinuxPath(base);
+        if (linuxPathContains(normalized, root)) globs.add(`${searchExclusion(normalized, target, root, directory)}${suffix}`);
+      }
+    }
+    return [...globs].sort((left, right) => left.localeCompare(right));
+  };
+  const globs = [...excludesFor(masks.dirs, "/**"), ...excludesFor(masks.files, "")];
+  return globs.length === 0 ? { kind: "allow" } : { kind: "exclude", globs };
+}
+
+/**
+ * Spell the excludes as rg arguments: one `--glob=` per glob, inserted after
+ * every argument the tool passed — its own `--glob=` includes included, which
+ * a later rule overrides — and before the `--` that starts the paths, where
+ * rg would read them as paths to search instead.
+ *
+ * @param toolArgv - rg's arguments, without the program.
+ * @param globs - the excludes to add.
+ * @returns the arguments with the excludes in place.
+ */
+export function withSearchGlobs(toolArgv: readonly string[], globs: readonly string[]): string[] {
+  const flags = globs.map((glob) => `--glob=${glob}`);
+  const separator = toolArgv.indexOf("--");
+  return separator < 0 ? [...toolArgv, ...flags] : [...toolArgv.slice(0, separator), ...flags, ...toolArgv.slice(separator)];
 }

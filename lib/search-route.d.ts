@@ -33,12 +33,31 @@
  * it — and a distro without one surfaces rg's own "command not found" instead
  * of a silent fall-back to the share.
  *
+ * The same module holds the denyReads decision a routed search settles before
+ * rg starts (`lib/search-deny.js` runs it): {@link searchTargets} reads the
+ * targets off the tool's fixed argument shape, {@link searchDenyDecision}
+ * weighs them against the operator's list, and {@link withSearchGlobs} spells
+ * the result as arguments. Measured facts of ripgrep 15.1.0 shape them. A
+ * `--glob` that matches later wins, so an exclude must come after the tool's
+ * own `--glob=` and — being an option — before the `--` that starts the paths.
+ * A glob is matched against the path relative to the working directory and
+ * reads `*`, `?`, `[` and `{` as syntax, so a leading `/` anchors an exclude
+ * at the top level (`!/creds` spares `sub/creds` where `!creds` would not) and
+ * a denied path's own characters are escaped. A symlink named on the command
+ * line is followed and walked under its given name, so a target is judged by
+ * its physical path but excluded under the name rg walks it by. And rg names
+ * what it walks by the target's own spelling — `..`, doubled slashes and
+ * `./` segments included — so an exclude written relative to the working
+ * directory never fires for a target spelled outside it: such a target
+ * ({@link isPlainSearchTarget} decides) is refused, never searched.
+ *
  * This is a TypeScript source built to `lib/search-route.js`; edit THIS file
  * and run `pnpm run build` — the artifact under `lib/` is generated, and
  * `pnpm test` fails when it drifts.
  *
  * @module dsh-plugin-wsl-env/search-route
  */
+import type { DenyMasks } from "./deny-reads.js";
 /**
  * Whether a spawn's program is the ripgrep binary.
  *
@@ -73,3 +92,79 @@ export declare function searchSpawnRewrite({ argv, cwd, wslPath }: {
     rgArgv: string[];
     wslArgv: string[];
 } | undefined;
+/** What one search settles on once its targets are weighed against the denyReads list. */
+export type SearchDenyDecision = {
+    kind: "allow";
+} | {
+    kind: "refuse";
+    reason: "denied" | "spelling";
+    path: string;
+} | {
+    kind: "exclude";
+    globs: string[];
+};
+/**
+ * The search targets of one rg argument vector (the program left off): the
+ * segments after the first `--`. The tool spells an explicit path with a bare
+ * `--`, so an empty result means it named none and rg walks its working
+ * directory.
+ *
+ * @param toolArgv - rg's arguments, without the program.
+ * @returns the paths after `--`, in order.
+ */
+export declare function searchTargets(toolArgv: readonly string[]): string[];
+/**
+ * Whether one search target is a plain path inside the working directory —
+ * the only spelling an exclude can be written against. rg names what it walks
+ * by the target's own spelling, and an exclude is matched relative to the
+ * working directory; for a target spelled outside it, or spelled with a
+ * segment rg echoes back (`..`, a doubled slash, a `./` in the middle), the
+ * exclude never fires and the listed path is searched (measured on ripgrep
+ * 15.1.0). Such a target is refused instead.
+ *
+ * A relative spelling may carry one leading `./` and one trailing `/`; `.` and
+ * `./` are the working directory itself. An absolute spelling must be the
+ * working directory or lie below it, and may carry one trailing `/`.
+ *
+ * @param target - the target as rg was given it.
+ * @param cwd - the directory the search runs from.
+ * @returns true when an exclude can be written against the target.
+ */
+export declare function isPlainSearchTarget(target: string, cwd: string): boolean;
+/**
+ * Weigh one search's targets against the resolved denyReads masks.
+ *
+ * A target that is not a plain path inside the working directory refuses the
+ * search first — no probe has run yet at that point in the caller — because
+ * no exclude could be written for it. Then a target whose physical path is
+ * itself hidden refuses the whole search. Both are named by the spelling the
+ * model gave. Otherwise every denied directory or file that lies inside a
+ * target becomes one exclude: a directory as `!/<path>/**`, a file as
+ * `!/<path>`, directories first, each group sorted and deduplicated. A search
+ * that touches nothing listed is allowed as it stands.
+ *
+ * @param object - the targets as rg was given them, their physical paths in
+ *   the same order, the working directory and the resolved masks.
+ * @returns the decision.
+ */
+export declare function searchDenyDecision({ targets, physical, cwd, masks }: {
+    /** The search targets as rg was given them; `["."]` stands for the default. */
+    targets: readonly string[];
+    /** The physical path of each target, one per target. */
+    physical: readonly string[];
+    /** The directory the search runs from. */
+    cwd: string;
+    /** The resolved denyReads masks. */
+    masks: DenyMasks;
+}): SearchDenyDecision;
+/**
+ * Spell the excludes as rg arguments: one `--glob=` per glob, inserted after
+ * every argument the tool passed — its own `--glob=` includes included, which
+ * a later rule overrides — and before the `--` that starts the paths, where
+ * rg would read them as paths to search instead.
+ *
+ * @param toolArgv - rg's arguments, without the program.
+ * @param globs - the excludes to add.
+ * @returns the arguments with the excludes in place.
+ */
+export declare function withSearchGlobs(toolArgv: readonly string[], globs: readonly string[]): string[];

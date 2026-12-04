@@ -124,6 +124,7 @@ const asTransportFactory = (factory) => /** @type {TransportFactory} */ (/** @ty
  * @property {(linuxPath: string) => Promise<{ displayPath: string, targetKey: FsTargetKey }>} resolve
  * @property {(target: { displayPath: string }) => Promise<{ version: string, operation?: string }>} [writeText] - scripted by the fence check.
  * @property {(target: { displayPath: string }) => Promise<string>} [readText] - scripted by the read checks.
+ * @property {(target: { displayPath: string }, signal?: AbortSignal) => Promise<Array<{ name: string, type: string, target: { displayPath: string, targetKey: FsTargetKey } }>>} [listDir] - scripted by the listing checks.
  */
 
 /**
@@ -134,6 +135,18 @@ const asTransportFactory = (factory) => /** @type {TransportFactory} */ (/** @ty
  * @returns {Record<string, (...args: unknown[]) => Promise<unknown>>} its methods.
  */
 const methodTable = (mock) => /** @type {Record<string, (...args: unknown[]) => Promise<unknown>>} */ (mock);
+
+/**
+ * One listing row in the agent substrate's shape (`lib/fsio-agent.js`'s
+ * `listChildren`): the display path is the Linux path, and the identity is the
+ * UNC the substrate keyed the row by — the parent path joined with the name
+ * for a plain child, the realpath for a symlink child.
+ * @param {string} name - the child's name.
+ * @param {"directory"|"file"|"other"} type - the child's wire type.
+ * @param {string} linuxPath - the path the substrate keyed the row by.
+ * @returns {{ name: string, type: string, target: { displayPath: string, targetKey: FsTargetKey } }} the row.
+ */
+const listRow = (name, type, linuxPath) => ({ name, type, target: { displayPath: linuxPath, targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}${linuxPath.replaceAll("/", "\\")}`) } });
 
 /**
  * A sandbox core stand-in whose only live verdict is `usable`.
@@ -704,6 +717,77 @@ check("without denyReads a read adds no round trip, and danger-full-access reads
   const key = await open.resolve("/home/andy/.ssh/id");
   assert.equal(await open.readText(key), "PRIVATE KEY", "an unfenced deployment reads a listed path");
   assert.equal(probes, 0);
+});
+
+check("listDir filters the listed children out of a parent outside the list", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/proj/secrets", "~/proj/creds.txt"] });
+  fs.denyReadsProbe = async () => "d /home/andy/proj/secrets\nf /home/andy/proj/creds.txt\n";
+  const secrets = listRow("secrets", "directory", "/home/andy/proj/secrets");
+  const keep = listRow("keep", "directory", "/home/andy/proj/keep");
+  const creds = listRow("creds.txt", "file", "/home/andy/proj/creds.txt");
+  // `alias` is a symlink into the listed directory: the substrate keyed the row by its realpath.
+  const alias = listRow("alias", "other", "/home/andy/proj/secrets");
+  const source = listRow("a.ts", "file", "/home/andy/proj/a.ts");
+  substrate.listDir = async () => [secrets, keep, creds, alias, source];
+  const dir = await fs.resolve("/home/andy/proj");
+  const rows = await fs.listDir(dir);
+  assert.deepEqual(rows.map((entry) => entry.name), ["keep", "a.ts"], "only the unlisted siblings survive, in the substrate's order");
+  assert.deepEqual(rows, [keep, source]);
+});
+
+check("an empty denyReads passes a listing through and runs no probe", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs();
+  const rows = [listRow("a.ts", "file", "/home/andy/proj/a.ts"), listRow("src", "directory", "/home/andy/proj/src")];
+  substrate.listDir = async () => rows;
+  let probes = 0;
+  fs.denyReadsProbe = async () => { probes += 1; return ""; };
+  const dir = await fs.resolve("/home/andy/proj");
+  assert.deepEqual(await fs.listDir(dir), rows, "the rows are the substrate's own");
+  assert.equal(probes, 0);
+});
+
+check("danger-full-access lists a directory with listed children unfiltered", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ policy: { mode: "danger-full-access", workspaceRoot: WORKSPACE }, denyReads: ["~/.ssh"] });
+  const rows = [listRow(".ssh", "directory", "/home/andy/.ssh"), listRow("a.ts", "file", "/home/andy/a.ts")];
+  substrate.listDir = async () => rows;
+  let probes = 0;
+  fs.denyReadsProbe = async () => { probes += 1; return "d /home/andy/.ssh\n"; };
+  const dir = await fs.resolve("/home/andy");
+  assert.deepEqual(await fs.listDir(dir), rows, "an unfenced deployment filters nothing");
+  assert.equal(probes, 0);
+});
+
+check("listing a denyReads path itself is refused with FS_READ_DENIED before the substrate", async () => {
+  // The read-refusal check above covers a file; a directory listing takes the
+  // same guard on its own way into `listDir`.
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/.ssh"] });
+  fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  let listed = 0;
+  substrate.listDir = async () => { listed += 1; return []; };
+  const dir = await fs.resolve("/home/andy/.ssh");
+  await assert.rejects(() => fs.listDir(dir), (error) => /** @type {{code?: string}} */ (error).code === "FS_READ_DENIED");
+  assert.equal(listed, 0, "the refusal never reaches the read it guards");
+});
+
+check("a directory reached through a symlink filters its listed children by the resolved path", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["/real/data/secrets"] });
+  fs.denyReadsProbe = async () => "d /real/data/secrets\n";
+  // `proj/link` resolves to the physical directory; the listing's rows are
+  // keyed by that physical path, as the real substrate keys them.
+  substrate.resolve = async (/** @type {string} */ linuxPath) => {
+    const physical = linuxPath === "/home/andy/proj/link" ? "/real/data" : linuxPath;
+    return { displayPath: linuxPath, targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}${physical.replaceAll("/", "\\")}`) };
+  };
+  const rows = [listRow("secrets", "directory", "/real/data/secrets"), listRow("keep", "file", "/real/data/keep")];
+  substrate.listDir = async () => rows;
+  const dir = await fs.resolve("/home/andy/proj/link");
+  const listed = await fs.listDir(dir);
+  assert.deepEqual(listed.map((entry) => entry.name), ["keep"], "the listed child vanishes under its physical key");
 });
 
 check("denyReads keep the command and write runtimes one", async () => {

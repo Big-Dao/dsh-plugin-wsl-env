@@ -56,6 +56,20 @@
  * the search in `/` and exits 0/1 — becomes the same explicit directory
  * failure instead of a silent wrong-directory result.
  *
+ * ## The deny guard: refused, excluded, or untouched — never unchecked
+ *
+ * The search runs on the plain resident, which no sandbox profile masks, so a
+ * `denyReads` list needs its own check here. With one configured, `guard` runs
+ * before anything else in `done` (`lib/search-deny.js`). A refusal settles
+ * the way rg's own failure does — exit `2` with the reason on stderr, never
+ * `1` — so the tool reports a failure that carries the reason to the model: a
+ * target that is a listed path, a target no exclude could be written for, or
+ * a list that could not be checked. An
+ * excluding verdict replaces the argv on BOTH transports: the resident runs
+ * it, and the one-shot fallback is handed the same one, because the agent
+ * being out must not widen what a search can see. An empty list mounts no
+ * guard, and this handle then behaves exactly as documented above.
+ *
  * Pure shaping over injected collaborators, so the handle semantics are
  * unit-testable without a distro.
  *
@@ -66,6 +80,7 @@
  * @module dsh-plugin-wsl-env/search-exec
  */
 import type { AgentExecRunner } from "./agent-exec.js";
+import type { SearchDenyVerdict } from "./search-deny.js";
 /**
  * The output-stream reader the search tool consumes: `handle.collected.stdout`
  * / `stderr` expose `readFrom(offset)` with the seam's standard shape.
@@ -106,7 +121,7 @@ export interface SearchExecutionHandle {
  * @param object - the handle's collaborators.
  * @returns the search handle (`done`, `collected`, `kill`).
  */
-export declare function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes, signal, spawnFallback }: {
+export declare function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes, signal, guard, spawnFallback }: {
     /**
      * The {@link WslAgent}-like runner: `exec` accepting
      * `{cwd, argv, maxOutputBytes, signal}` and resolving
@@ -131,9 +146,18 @@ export declare function searchExecutionHandle({ agent, cwd, argv, distro, maxOut
     /** The caller's cancellation. */
     signal?: AbortSignal;
     /**
-     * Builds the one-shot handle the facade delegates to when the agent is out;
-     * called at most once, lazily.
+     * The denyReads check that runs before anything else in `done` (see
+     * `lib/search-deny.js`): it refuses the search, or hands back the argv to
+     * run — the caller's own when nothing is listed. Absent for an empty list,
+     * so a profile without `denyReads` pays no probe and no round trip.
      */
-    spawnFallback: () => SearchExecutionHandle;
+    guard?: () => Promise<SearchDenyVerdict>;
+    /**
+     * Builds the one-shot handle the facade delegates to when the agent is out;
+     * called at most once, lazily, with the argv the search is running — the
+     * guarded one when a guard rewrote it, so the fallback never searches more
+     * than the resident would have.
+     */
+    spawnFallback: (argv: string[]) => SearchExecutionHandle;
 }): SearchExecutionHandle;
 export {};

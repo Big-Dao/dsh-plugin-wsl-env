@@ -49,7 +49,13 @@
  * names outright — into the distro's own rg: agent-first, one round trip on
  * the warm resident, with the one-shot `wsl.exe --exec` handle as the
  * documented fallback when the agent is out (`lib/search-route.js` holds the
- * decision, `lib/search-exec.js` the handle). Every other request —
+ * decision, `lib/search-exec.js` the handle). That rg runs on the resident no
+ * sandbox profile masks, so a `denyReads` list on this row adds one check
+ * before rg starts (`lib/search-deny.js`): a search whose target is a listed
+ * path is refused, a listed path inside a target is excluded on both
+ * transports, a target spelled so that no exclude could cover it is refused
+ * by name, and a search that cannot be checked is refused rather than run
+ * unchecked. An empty list mounts no guard. Every other request —
  * including every other `spawn()`, which the command path uses for
  * `wsl.exe -lc <command>` — reaches the shipped implementation untouched.
  *
@@ -118,6 +124,8 @@ interface WslSubprocessConfig {
     hostSessions: boolean;
     /** Whether the controller may reclaim an idle distro terminal. */
     terminalIdleReclaim: boolean;
+    /** Distro paths hidden from this row's searches; `~` entries hit the distro home. */
+    denyReads: string[];
 }
 /**
  * Subprocess provider that serves a WSL distro as the composition's terminal
@@ -140,6 +148,8 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
         /** Replace the resident the routed sandbox spawns run on. */
         agentFor?: (distro: string) => AgentExecRunner;
     };
+    /** The denyReads probe's runner; tests substitute it. */
+    denyReadsProbe: (argv: string[]) => Promise<string>;
     /** Per-distro node resolution, shared by concurrent lookups; failures are not cached. */
     private readonly nodePaths;
     static Config: z<Schemastery.ObjectS<NoInfer<{
@@ -187,6 +197,33 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
          * must not authorize a close. `false` restores that posture.
          */
         terminalIdleReclaim: z<boolean, boolean, "defined">;
+        /**
+         * Distro paths hidden from this row's searches. The file-search tools run
+         * rg on the resident that no sandbox profile masks, so without this key a
+         * `grep` would read what `denyReads` hides from commands and from the
+         * file tools. Each entry is resolved inside the distro (`~` and `~/...`
+         * expand against the distro user's home), probed once per distro and list
+         * and re-run after a short TTL. A search target is judged by its physical
+         * path — symlinks resolved inside the distro, so a link planted in the
+         * workspace leads nowhere: a target that is itself a listed path is
+         * refused with rg's error exit, a listed path inside a target is excluded
+         * from the walk on the resident and on the one-shot fallback alike, and a
+         * search that cannot be checked (the probe fails, or a target's physical
+         * path does not resolve) is refused rather than run unchecked. A target
+         * is also refused while this list is set when it is spelled in a form no
+         * exclude can be written against — outside the working directory, or with
+         * `..`, a doubled slash or a `./` segment — because rg echoes the target's
+         * spelling into the names an exclude is matched against. The search tools
+         * then reach the working directory only; a search elsewhere belongs in a
+         * shell command, whose confined profile hides the listed paths.
+         *
+         * This row reads its own copy, for its searches only: the `wsl-shell` row
+         * reads its copy for confined commands and the `wsl-fs` row reads its
+         * copy for the file tools. Write the same list on all three rows. Default
+         * empty: nothing is hidden, no probe runs and the search argv is
+         * unchanged.
+         */
+        denyReads: z<string[], string[], "defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         /**
          * Distro mode: empty/`"auto"` follows the launch directory, `"default"`
@@ -232,6 +269,33 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
          * must not authorize a close. `false` restores that posture.
          */
         terminalIdleReclaim: z<boolean, boolean, "defined">;
+        /**
+         * Distro paths hidden from this row's searches. The file-search tools run
+         * rg on the resident that no sandbox profile masks, so without this key a
+         * `grep` would read what `denyReads` hides from commands and from the
+         * file tools. Each entry is resolved inside the distro (`~` and `~/...`
+         * expand against the distro user's home), probed once per distro and list
+         * and re-run after a short TTL. A search target is judged by its physical
+         * path — symlinks resolved inside the distro, so a link planted in the
+         * workspace leads nowhere: a target that is itself a listed path is
+         * refused with rg's error exit, a listed path inside a target is excluded
+         * from the walk on the resident and on the one-shot fallback alike, and a
+         * search that cannot be checked (the probe fails, or a target's physical
+         * path does not resolve) is refused rather than run unchecked. A target
+         * is also refused while this list is set when it is spelled in a form no
+         * exclude can be written against — outside the working directory, or with
+         * `..`, a doubled slash or a `./` segment — because rg echoes the target's
+         * spelling into the names an exclude is matched against. The search tools
+         * then reach the working directory only; a search elsewhere belongs in a
+         * shell command, whose confined profile hides the listed paths.
+         *
+         * This row reads its own copy, for its searches only: the `wsl-shell` row
+         * reads its copy for confined commands and the `wsl-fs` row reads its
+         * copy for the file tools. Write the same list on all three rows. Default
+         * empty: nothing is hidden, no probe runs and the search argv is
+         * unchanged.
+         */
+        denyReads: z<string[], string[], "defined">;
     }>>, "plain">;
     /** The schema-validated config. */
     config: WslSubprocessConfig;
@@ -313,7 +377,11 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
      * implementation verbatim. A broken distro surfaces the program's own
      * failure instead of a provider rejection: a missing rg or git reports
      * exit 127 with the bootstrap remedy, and a missing workdir reports that
-     * directory; `search-exec.js` and `git-exec.js` own those translations.
+     * directory; `search-exec.js` and `git-exec.js` own those translations. A
+     * configured `denyReads` list puts one check in front of the search
+     * (`search-deny.js`): a target that is a listed path or that no exclude
+     * could cover, or a search that cannot be checked, is refused; a listed
+     * path inside a target is excluded.
      *
      * @param spec - the spawn request.
      * @returns the live search handle.
@@ -444,6 +512,33 @@ export default class WslSubprocessRow {
          * must not authorize a close. `false` restores that posture.
          */
         terminalIdleReclaim: z<boolean, boolean, "defined">;
+        /**
+         * Distro paths hidden from this row's searches. The file-search tools run
+         * rg on the resident that no sandbox profile masks, so without this key a
+         * `grep` would read what `denyReads` hides from commands and from the
+         * file tools. Each entry is resolved inside the distro (`~` and `~/...`
+         * expand against the distro user's home), probed once per distro and list
+         * and re-run after a short TTL. A search target is judged by its physical
+         * path — symlinks resolved inside the distro, so a link planted in the
+         * workspace leads nowhere: a target that is itself a listed path is
+         * refused with rg's error exit, a listed path inside a target is excluded
+         * from the walk on the resident and on the one-shot fallback alike, and a
+         * search that cannot be checked (the probe fails, or a target's physical
+         * path does not resolve) is refused rather than run unchecked. A target
+         * is also refused while this list is set when it is spelled in a form no
+         * exclude can be written against — outside the working directory, or with
+         * `..`, a doubled slash or a `./` segment — because rg echoes the target's
+         * spelling into the names an exclude is matched against. The search tools
+         * then reach the working directory only; a search elsewhere belongs in a
+         * shell command, whose confined profile hides the listed paths.
+         *
+         * This row reads its own copy, for its searches only: the `wsl-shell` row
+         * reads its copy for confined commands and the `wsl-fs` row reads its
+         * copy for the file tools. Write the same list on all three rows. Default
+         * empty: nothing is hidden, no probe runs and the search argv is
+         * unchanged.
+         */
+        denyReads: z<string[], string[], "defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         /**
          * Distro mode: empty/`"auto"` follows the launch directory, `"default"`
@@ -489,6 +584,33 @@ export default class WslSubprocessRow {
          * must not authorize a close. `false` restores that posture.
          */
         terminalIdleReclaim: z<boolean, boolean, "defined">;
+        /**
+         * Distro paths hidden from this row's searches. The file-search tools run
+         * rg on the resident that no sandbox profile masks, so without this key a
+         * `grep` would read what `denyReads` hides from commands and from the
+         * file tools. Each entry is resolved inside the distro (`~` and `~/...`
+         * expand against the distro user's home), probed once per distro and list
+         * and re-run after a short TTL. A search target is judged by its physical
+         * path — symlinks resolved inside the distro, so a link planted in the
+         * workspace leads nowhere: a target that is itself a listed path is
+         * refused with rg's error exit, a listed path inside a target is excluded
+         * from the walk on the resident and on the one-shot fallback alike, and a
+         * search that cannot be checked (the probe fails, or a target's physical
+         * path does not resolve) is refused rather than run unchecked. A target
+         * is also refused while this list is set when it is spelled in a form no
+         * exclude can be written against — outside the working directory, or with
+         * `..`, a doubled slash or a `./` segment — because rg echoes the target's
+         * spelling into the names an exclude is matched against. The search tools
+         * then reach the working directory only; a search elsewhere belongs in a
+         * shell command, whose confined profile hides the listed paths.
+         *
+         * This row reads its own copy, for its searches only: the `wsl-shell` row
+         * reads its copy for confined commands and the `wsl-fs` row reads its
+         * copy for the file tools. Write the same list on all three rows. Default
+         * empty: nothing is hidden, no probe runs and the search argv is
+         * unchanged.
+         */
+        denyReads: z<string[], string[], "defined">;
     }>>, "plain">;
     /**
      * @param ctx - the row's context; it owns the provider's provision.

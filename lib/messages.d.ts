@@ -111,6 +111,19 @@ declare const en: {
     searchWorkdirMissing: ({ path }: {
         path: string;
     }) => string;
+    /** `search-exec`: the denyReads guard refused a search whose target is a listed path. */
+    searchPathDenied: ({ path }: {
+        path: string;
+    }) => string;
+    /** `search-exec`: the denyReads guard refused a target no exclude could be written for. */
+    searchPathUnenforceable: ({ path }: {
+        path: string;
+    }) => string;
+    /** `search-exec`: the denyReads guard could not check the search, so it was refused. */
+    searchDenyUnresolved: ({ distro, detail }: {
+        distro: string;
+        detail: string;
+    }) => string;
     /**
      * `git-exec`: the agent could not start git. The native agent cannot tell a
      * missing executable from a missing directory, so both causes and the

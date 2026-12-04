@@ -3,7 +3,9 @@
  * sends the search tool's packaged ripgrep into the distro instead of across
  * the 9p share, extracted from the subprocess provider so it has unit tests of
  * its own (the same shape as `terminal-route.js`, whose decision this mirrors
- * for the other rewritten launch).
+ * for the other rewritten launch) — and for the denyReads decision a routed
+ * search settles before rg runs: which arguments name the search targets, and
+ * whether a listed path makes the search refuse or exclude.
  *
  * Not covered here: the provider wiring that applies the rewrite
  * (`lib/subprocess.js` imports the DSH peers) — that remains the probes'
@@ -12,7 +14,7 @@
  *   node test/search-route.test.mjs
  */
 import assert from "node:assert/strict";
-import { isSearchProgram, searchSpawnRewrite } from "../lib/search-route.js";
+import { isPlainSearchTarget, isSearchProgram, searchDenyDecision, searchSpawnRewrite, searchTargets, withSearchGlobs } from "../lib/search-route.js";
 
 let passed = 0;
 /** @type {Array<[string, () => void | Promise<void>]>} */
@@ -140,6 +142,180 @@ check("the forwarded arguments survive byte for byte, and only the program chang
   const rewrite = /** @type {NonNullable<ReturnType<typeof searchSpawnRewrite>>} */ (searchSpawnRewrite({ argv: ["rg", ...args], cwd: WORKSPACE, wslPath: "wsl.exe" }));
   assert.deepEqual(rewrite.wslArgv.slice(7), args);
   assert.equal(rewrite.wslArgv[6], "rg");
+});
+
+check("searchTargets lists the paths after `--`, and nothing when the tool named none", () => {
+  assert.deepEqual(searchTargets(["--json", "--regexp=x"]), []);
+  assert.deepEqual(searchTargets(["--json", "--regexp=x", "--", "."]), ["."]);
+  assert.deepEqual(searchTargets(["--files", "--", "src", "/etc"]), ["src", "/etc"]);
+});
+
+check("searchDenyDecision refuses a target inside a denied path", () => {
+  const masks = { dirs: ["/home/u/.ssh"], files: ["/home/u/.git-credentials"] };
+  assert.deepEqual(
+    searchDenyDecision({ targets: [".ssh", "src"], physical: ["/home/u/.ssh", "/home/u/proj/src"], cwd: "/home/u", masks }),
+    { kind: "refuse", reason: "denied", path: ".ssh" },
+  );
+  // A listed file named outright. The working directory is the one directory
+  // the target lies in: from any other, the target is outside it and the
+  // spelling rule refuses it first (see the spelling checks below).
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["/home/u/.git-credentials"], physical: ["/home/u/.git-credentials"], cwd: "/home/u", masks }),
+    { kind: "refuse", reason: "denied", path: "/home/u/.git-credentials" },
+  );
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["/home/u/.git-credentials"], physical: ["/home/u/.git-credentials"], cwd: "/home/u/proj", masks }),
+    { kind: "refuse", reason: "spelling", path: "/home/u/.git-credentials" },
+    "the spelling is judged before the distro is asked anything, so it also refuses a listed path",
+  );
+});
+
+check("searchDenyDecision excludes denied paths inside the target, anchored at the top level", () => {
+  const masks = { dirs: ["/home/u/.ssh"], files: ["/home/u/.git-credentials"] };
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["."], physical: ["/home/u"], cwd: "/home/u", masks }),
+    { kind: "exclude", globs: ["!/.ssh/**", "!/.git-credentials"] },
+  );
+});
+
+check("searchDenyDecision anchors on the target's walked spelling, not its physical one", () => {
+  // `link` is a symlink to /opt/data; rg walks it as link/.
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["link"], physical: ["/opt/data"], cwd: "/home/u/proj", masks: { dirs: ["/opt/data/secrets"], files: [] } }),
+    { kind: "exclude", globs: ["!/link/secrets/**"] },
+  );
+});
+
+check("searchDenyDecision allows an untouched target", () => {
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["src"], physical: ["/home/u/proj/src"], cwd: "/home/u/proj", masks: { dirs: ["/home/u/.ssh"], files: [] } }),
+    { kind: "allow" },
+  );
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["."], physical: ["/home/u/proj"], cwd: "/home/u/proj", masks: { dirs: [], files: [] } }),
+    { kind: "allow" },
+    "nothing listed, nothing to exclude",
+  );
+});
+
+check("searchDenyDecision refuses a target outside the working directory instead of excluding against it", () => {
+  // rg names what it walks by the target's own spelling, and an anchored glob
+  // is matched relative to the working directory — an exclude written for a
+  // target outside it never fires (measured on ripgrep 15.1.0). Such a target
+  // is refused, never searched.
+  const masks = { dirs: ["/opt/data/secrets"], files: [] };
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["/opt/data"], physical: ["/opt/data"], cwd: "/home/u/proj", masks }),
+    { kind: "refuse", reason: "spelling", path: "/opt/data" },
+  );
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["/home/u"], physical: ["/home/u"], cwd: "/home/u/proj", masks: { dirs: ["/home/u/.ssh"], files: [] } }),
+    { kind: "refuse", reason: "spelling", path: "/home/u" },
+    "an absolute target that contains the working directory is outside it",
+  );
+});
+
+check("searchDenyDecision refuses a spelling rg would echo into the names it gives files", () => {
+  const masks = { dirs: ["/home/u/proj/secrets"], files: [] };
+  const cwd = "/home/u/proj";
+  // Every spelling here resolves to the working directory or to a directory
+  // inside it, and none of them is a name an exclude can be written against.
+  const stray = ["..", "../proj", "src/../src", "src//keys", "src/./keys", "src/.", "././src", ".//", "", "/home/u/proj/../proj", "/home/u/proj//src", "/home/u/proj/./src", "/home//u/proj", "/", "/home/u"];
+  for (const target of stray) {
+    assert.deepEqual(
+      searchDenyDecision({ targets: [target], physical: [cwd], cwd, masks }),
+      { kind: "refuse", reason: "spelling", path: target },
+      `target ${JSON.stringify(target)}`,
+    );
+  }
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["src", "../proj"], physical: ["/home/u/proj/src", "/home/u/proj"], cwd, masks }),
+    { kind: "refuse", reason: "spelling", path: "../proj" },
+    "the offending target is the one named",
+  );
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["../proj", "src"], physical: ["/home/u/proj", "/home/u/proj/src"], cwd, masks }),
+    { kind: "refuse", reason: "spelling", path: "../proj" },
+    "wherever it stands",
+  );
+});
+
+check("searchDenyDecision accepts every plain spelling of a path inside the working directory", () => {
+  const masks = { dirs: ["/home/u/proj/src/keys"], files: [] };
+  const expected = { kind: "exclude", globs: ["!/src/keys/**"] };
+  for (const target of ["src", "./src", "src/", "./src/", "/home/u/proj/src", "/home/u/proj/src/"]) {
+    assert.deepEqual(searchDenyDecision({ targets: [target], physical: ["/home/u/proj/src"], cwd: "/home/u/proj", masks }), expected, `target ${JSON.stringify(target)}`);
+  }
+  const whole = { dirs: ["/home/u/proj/.ssh"], files: ["/home/u/proj/.netrc"] };
+  for (const target of [".", "./", "/home/u/proj", "/home/u/proj/"]) {
+    assert.deepEqual(
+      searchDenyDecision({ targets: [target], physical: ["/home/u/proj"], cwd: "/home/u/proj", masks: whole }),
+      { kind: "exclude", globs: ["!/.ssh/**", "!/.netrc"] },
+      `target ${JSON.stringify(target)}`,
+    );
+  }
+});
+
+check("isPlainSearchTarget admits a plain path inside the working directory and nothing else", () => {
+  const cwd = "/home/u/proj";
+  for (const target of [".", "./", "src", "./src", "src/", "./src/", "deep/dir", "./deep/dir/", cwd, `${cwd}/`, `${cwd}/src`, `${cwd}/src/`]) {
+    assert.equal(isPlainSearchTarget(target, cwd), true, `target ${JSON.stringify(target)}`);
+  }
+  for (const target of ["", "..", "../proj", "src/../src", "src//keys", "src/./keys", "src/.", "././src", ".//", "/home/u", "/opt/data", "/", "/home/u/proj-other", `${cwd}/../proj`, `${cwd}//src`, `${cwd}/./src`, `//home/u/proj`, `${cwd}/src//`]) {
+    assert.equal(isPlainSearchTarget(target, cwd), false, `target ${JSON.stringify(target)}`);
+  }
+  assert.equal(isPlainSearchTarget("/", "/"), true, "the root is inside itself");
+});
+
+check("searchDenyDecision escapes the glob syntax a denied path may contain", () => {
+  // `d[1]` unescaped is a character class and `b{1}` an alternation: neither
+  // matches the directory it was written for, and the listed path is searched.
+  const masks = { dirs: ["/home/u/proj/b{1}", "/home/u/proj/d[1]"], files: ["/home/u/proj/q?x", "/home/u/proj/a*b"] };
+  assert.deepEqual(
+    searchDenyDecision({ targets: ["."], physical: ["/home/u/proj"], cwd: "/home/u/proj", masks }),
+    { kind: "exclude", globs: ["!/b\\{1\\}/**", "!/d\\[1\\]/**", "!/a\\*b", "!/q\\?x"] },
+  );
+});
+
+check("withSearchGlobs inserts the excludes after the tool's own globs, before `--`", () => {
+  assert.deepEqual(
+    withSearchGlobs(["--json", "--glob=*.ts", "--regexp=x", "--", "."], ["!/.ssh/**"]),
+    ["--json", "--glob=*.ts", "--regexp=x", "--glob=!/.ssh/**", "--", "."],
+  );
+  assert.deepEqual(withSearchGlobs(["--files"], ["!/creds"]), ["--files", "--glob=!/creds"]);
+});
+
+check("searchDenyDecision excludes each denied path from every target that covers it, sorted and deduplicated", () => {
+  const masks = { dirs: ["/home/u/proj/src/keys", "/home/u/proj/vendor/keys"], files: ["/home/u/proj/vendor/creds", "/home/u/proj/src/creds"] };
+  // `vendor` and `./vendor/` name the same directory twice; one exclude each.
+  assert.deepEqual(
+    searchDenyDecision({
+      targets: ["src", "vendor", "./vendor/"],
+      physical: ["/home/u/proj/src", "/home/u/proj/vendor", "/home/u/proj/vendor"],
+      cwd: "/home/u/proj",
+      masks,
+    }),
+    { kind: "exclude", globs: ["!/src/keys/**", "!/vendor/keys/**", "!/src/creds", "!/vendor/creds"] },
+  );
+});
+
+check("searchDenyDecision refuses the search when any one target is denied, naming that target", () => {
+  // `alias` is a symlink into ~/.ssh; rg follows it because it was named.
+  const masks = { dirs: ["/home/u/.ssh"], files: [] };
+  assert.deepEqual(
+    searchDenyDecision({
+      targets: ["src", "alias/id_ed25519", "lib"],
+      physical: ["/home/u/proj/src", "/home/u/.ssh/id_ed25519", "/home/u/proj/lib"],
+      cwd: "/home/u/proj",
+      masks,
+    }),
+    { kind: "refuse", reason: "denied", path: "alias/id_ed25519" },
+  );
+});
+
+check("withSearchGlobs without a `--` appends the excludes, and an empty list changes nothing", () => {
+  assert.deepEqual(withSearchGlobs(["--files"], ["!/creds", "!/keys/**"]), ["--files", "--glob=!/creds", "--glob=!/keys/**"]);
+  assert.deepEqual(withSearchGlobs(["--json", "--regexp=x", "--", "."], []), ["--json", "--regexp=x", "--", "."]);
 });
 
 for (const [name, fn] of checks) await runCheck(name, fn);

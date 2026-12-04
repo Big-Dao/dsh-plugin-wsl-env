@@ -155,7 +155,10 @@ export declare class WslFileSystem extends LocalFileSystem {
          * resolved inside the distro, so a link planted in the workspace hides
          * nothing — lies under an entry, with `FS_READ_DENIED`: a code of this
          * plugin's own, so the tool layer passes the refusal through instead of
-         * offering a wider permission mode. The confined write resident and its
+         * offering a wider permission mode. Under `workspace-write` a change
+         * (`writeText`, `writeBytes`, `editText`, `patchText`, `deleteFile`, and
+         * either end of a `moveFile`) is refused the same way before anything is
+         * read or written. The confined write resident and its
          * session runtime carry the same masks, which keeps the command and write
          * rows on one runtime and one mount table; write the same list on both
          * rows, since a different list is a different runtime key. Each entry is
@@ -280,7 +283,10 @@ export declare class WslFileSystem extends LocalFileSystem {
          * resolved inside the distro, so a link planted in the workspace hides
          * nothing — lies under an entry, with `FS_READ_DENIED`: a code of this
          * plugin's own, so the tool layer passes the refusal through instead of
-         * offering a wider permission mode. The confined write resident and its
+         * offering a wider permission mode. Under `workspace-write` a change
+         * (`writeText`, `writeBytes`, `editText`, `patchText`, `deleteFile`, and
+         * either end of a `moveFile`) is refused the same way before anything is
+         * read or written. The confined write resident and its
          * session runtime carry the same masks, which keeps the command and write
          * rows on one runtime and one mount table; write the same list on both
          * rows, since a different list is a different runtime key. Each entry is
@@ -650,24 +656,43 @@ export declare class WslFileSystem extends LocalFileSystem {
      */
     checkedTarget(target: FsTarget, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsTarget>;
     /**
-     * Refuse one read whose PHYSICAL path lies under a `denyReads` entry — the
-     * file-tool twin of the mount masks a confined command runs behind. Hiding
-     * a path from commands alone is no boundary: the read tool could fetch a
-     * key, and the model could paste it into a command. So every read entry
-     * (`stat`, `lstat`, the text and byte reads, listings and watches) passes
-     * through here first, and a refusal never reaches the read it guards.
+     * Refuse one target whose PHYSICAL path lies under a `denyReads` entry —
+     * the one comparison, and the one refusal, that both guards share: the
+     * file-tool twin of the mount masks a confined command runs behind.
+     *
+     * The list is resolved for the mode the operation runs under, which is the
+     * caller's to name: a read has no per-call policy and follows the
+     * deployment default, a change follows its own call's policy. An
+     * unconfined mode resolves no masks, so nothing happens while the list is
+     * off — no probe, no round trip.
      *
      * The comparison is against the target resolved NOW, symlink ancestors
      * included: a confined command can still plant a link in the workspace, and
-     * the resident that serves reads is not confined, so it would follow one.
-     * The refusal names the caller's spelling; the physical path decides.
+     * the resident that serves the file tools' reads is not confined, so it
+     * would follow one. The refusal names the caller's spelling; the physical
+     * path decides.
+     *
+     * @param target - the target: `targetKey` in any spelling resolves to the
+     *   physical path, `displayPath` names the refusal.
+     * @param mode - the mode the operation runs under.
+     * @param refusalOf - builds the refusal; a read and a change differ by
+     *   their first verb alone.
+     * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
+     * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
+     */
+    private refuseDeniedPath;
+    /**
+     * Refuse one read whose physical path is hidden. Hiding a path from
+     * commands alone is no boundary: the read tool could fetch a key, and the
+     * model could paste it into a command. So every read entry (`stat`,
+     * `lstat`, the text and byte reads, listings and watches) passes through
+     * here first, and a refusal never reaches the read it guards.
      *
      * Reads carry no per-call policy, so the verdict follows the deployment
      * default mode ({@link sandboxMode}): an unfenced deployment (`sandbox:
      * false`) or a `danger-full-access` one hides nothing, and no per-call
-     * widening changes that. An empty list — the default — costs no probe and
-     * no extra round trip. A list that cannot be resolved refuses the read with
-     * the resolver's own error rather than serving it un-denied.
+     * widening changes that. A list that cannot be resolved refuses the read
+     * with the resolver's own error rather than serving it un-denied.
      *
      * A cancelled call is the read's own to report, in this seam's
      * `FS_ABORTED` dialect. The probe would rethrow the caller's reason raw
@@ -686,6 +711,33 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
      */
     private refuseDeniedRead;
+    /**
+     * Refuse one change — a write, an edit, a patch, a removal, or either end
+     * of a move — whose target's physical path is hidden, before anything is
+     * read or written. The kernel mask on the confined write resident fails
+     * the change itself, but the substrate reads first, through the resident
+     * that is not confined: an edit then answers "string not found" or "write
+     * failed" according to the file's text, and a move with a hunk set
+     * publishes what it read at the destination. For a hidden path neither
+     * answer may exist.
+     *
+     * `workspace-write` only, from THIS call's policy — a change carries one,
+     * and the command plane resolves its masks from the same place.
+     * `read-only` refuses the mode outright in {@link checkedTarget}, which
+     * every change calls next, with its own refusal; `danger-full-access` is
+     * the approved escalation — no sandbox, no masks, as for a command.
+     *
+     * The guard resolves the target on its own; the fence and the substrate
+     * resolve and read by path afterwards, so a directory on the checked path
+     * swapped for a symlink in between is the race the read guard records.
+     *
+     * @param target - the target to change: `targetKey` in any spelling
+     *   resolves to the physical path, `displayPath` names the refusal.
+     * @param policy - the change's resolved policy.
+     * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
+     * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
+     */
+    private refuseDeniedModify;
     /**
      * One target's metadata, answered from the distro.
      *
@@ -827,6 +879,8 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @param sandboxPolicy - the per-call mode and workspace root; omit for the
      *   deployment policy.
      * @returns the write outcome.
+     * @throws {FsError} with `FS_READ_DENIED` when, under `workspace-write`, the
+     *   target lies under a `denyReads` entry.
      */
     writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteOutcome>;
     /**
@@ -843,6 +897,8 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @param sandboxPolicy - the per-call mode and workspace root; omit for the
      *   deployment policy.
      * @returns the byte-write outcome.
+     * @throws {FsError} with `FS_READ_DENIED` when, under `workspace-write`, the
+     *   target lies under a `denyReads` entry.
      */
     writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteBytesOutcome>;
     /**
@@ -856,6 +912,8 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @param sandboxPolicy - the per-call mode and workspace root; omit for the
      *   deployment policy.
      * @returns the edit outcome.
+     * @throws {FsError} with `FS_READ_DENIED` when, under `workspace-write`, the
+     *   target lies under a `denyReads` entry.
      */
     editText(target: FsTarget, edit: FsEditRequest, expected?: {
         version: FsVersion;
@@ -872,6 +930,8 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @param signal - cancels the patch.
      * @param sandboxPolicy - the per-call policy; omit for the deployment default.
      * @returns the pre/post text and the published version.
+     * @throws {FsError} with `FS_READ_DENIED` when, under `workspace-write`, the
+     *   target lies under a `denyReads` entry.
      */
     patchText(target: FsTarget, hunks: PatchHunks, expected?: {
         version: FsVersion;
@@ -886,6 +946,8 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @param signal - cancels the removal.
      * @param sandboxPolicy - the per-call policy; omit for the deployment default.
      * @returns the bounded pre-removal text basis.
+     * @throws {FsError} with `FS_READ_DENIED` when, under `workspace-write`, the
+     *   target lies under a `denyReads` entry.
      */
     deleteFile(target: FsTarget, expected?: {
         version: FsVersion;
@@ -901,6 +963,8 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @param signal - cancels before publication.
      * @param sandboxPolicy - the per-call policy; omit for the deployment default.
      * @returns the bounded source basis and the destination outcome.
+     * @throws {FsError} with `FS_READ_DENIED` when, under `workspace-write`, the
+     *   source or the destination lies under a `denyReads` entry.
      */
     moveFile(source: FsTarget, destination: FsTarget, options: MoveFileOptions, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsMoveOutcome>;
 }

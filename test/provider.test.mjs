@@ -33,7 +33,7 @@ import { newTally, runCheck, skip, skipNote } from "./skip.mjs";
 import shellEntry, { WslShellExecutor as ShellEntryNamed } from "../lib/shell.js";
 import fsEntry, { WslFileSystem as FsEntryNamed } from "../lib/fs.js";
 import { FsCodedError } from "../lib/fsio-text.js";
-import { readDeniedRefusal } from "../lib/fs-decisions.js";
+import { modifyDeniedRefusal, readDeniedRefusal } from "../lib/fs-decisions.js";
 import { WslAgent } from "../lib/agent.js";
 import { SessionRuntimes } from "../lib/session-runtime.js";
 
@@ -941,7 +941,11 @@ check("a failed denyReads probe refuses the read instead of serving it un-denied
 check("a cancelled read keeps the seam's FS_ABORTED dialect with a deny list on", async () => {
   resetDenyReadsCache();
   const { fs, substrate } = makeFs({ denyReads: ["~/.ssh"] });
-  fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  let probes = 0;
+  fs.denyReadsProbe = async () => {
+    probes += 1;
+    return "d /home/andy/.ssh\n";
+  };
   // The real substrate answers an aborted signal before it reads. The mock
   // repeats that dialect, so what is under test is the guard's own handling:
   // handing the probe this signal would surface its RAW reason instead.
@@ -954,11 +958,228 @@ check("a cancelled read keeps the seam's FS_ABORTED dialect with a deny list on"
     if (signal?.aborted) throw new FsCodedError("read aborted", "FS_ABORTED");
     return "PRIVATE KEY";
   };
+  const aborted = () => AbortSignal.abort(new Error("caller cancelled"));
+  const cancelled = (/** @type {unknown} */ error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_ABORTED";
   const target = await fs.resolve("/home/andy/proj/a.ts");
+  await assert.rejects(() => fs.readText(target, aborted()), cancelled);
+  // A HIDDEN target too: a cancelled call reports its cancellation, never the
+  // guard's verdict — stepping aside is what keeps it from paying for the guard.
+  const hidden = { displayPath: "/home/andy/.ssh/id", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\.ssh\\id`) };
+  await assert.rejects(() => fs.readText(hidden, aborted()), cancelled, "cancellation outranks the denial");
+  assert.equal(probes, 0, "a cancelled read never reaches the probe");
+  assert.equal(substrate.resolveCalls.length, 1, "and never resolves the target for the guard");
+});
+
+// --- the change guard: a hidden path is not to be written either ----------------
+
+// The leak the change guard closes needs a list INSIDE the workspace — a legal
+// configuration, the mask winning over the grant: the substrate reads through
+// the UNCONFINED resident before it changes anything, so without the guard an
+// edit answers differently for a matching and a missing string, and a move
+// with a hunk set publishes what it read at a destination the list misses.
+const CREDS = "/home/andy/proj/creds";
+const credsTarget = () => ({ displayPath: `${CREDS}/id`, targetKey: FsTargetKey(`${WORKSPACE}\\creds\\id`) });
+const editOf = (/** @type {string} */ oldString) => ({ oldString, newString: "b", replaceAll: false });
+const editOutcome = () => ({ version: "v2", before: "PRIVATE KEY", after: "PRIVATE KEY" });
+
+check("a move from a denied source inside the workspace is refused before the substrate reads it", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/proj/creds"] });
+  fs.denyReadsProbe = async () => `d ${CREDS}\n`;
+  /** @type {string[]} */
+  const calls = [];
+  methodTable(substrate).moveFile = async () => {
+    calls.push("moveFile");
+    // What the real substrate returns for a move with a hunk set: the source
+    // stays (the kernel mask refuses its removal) and its text comes back.
+    return { sourceBefore: "PRIVATE KEY", sourceDeleted: false, sourceFailure: { code: "FS_IO_ERROR", message: "read-only file system" }, destination: { operation: "create", version: "v2", before: null, after: "PRIVATE KEY" } };
+  };
+  const source = credsTarget();
+  const destination = { displayPath: "/home/andy/proj/out.txt", targetKey: FsTargetKey(`${WORKSPACE}\\out.txt`) };
   await assert.rejects(
-    () => fs.readText(target, AbortSignal.abort(new Error("caller cancelled"))),
-    (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_ABORTED",
+    () => fs.moveFile(source, destination, { hunks: [{ lineNumber: 1, oldLines: ["a"], newLines: ["b"], isEndOfFile: false }] }),
+    (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_READ_DENIED" && error.message === modifyDeniedRefusal(source.displayPath).message,
+    "the source is refused by the plugin's own code and text",
   );
+  assert.deepEqual(calls, [], "the substrate never reads the source, so no content can come back");
+});
+
+check("an edit of a denied target is refused before the substrate reads it", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/proj/creds"] });
+  fs.denyReadsProbe = async () => `d ${CREDS}\n`;
+  /** @type {string[]} */
+  const calls = [];
+  methodTable(substrate).editText = async () => {
+    calls.push("editText");
+    return editOutcome();
+  };
+  const target = credsTarget();
+  await assert.rejects(
+    () => fs.editText(target, editOf("a")),
+    (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_READ_DENIED" && error.message === modifyDeniedRefusal(target.displayPath).message,
+    "the target is refused by the plugin's own code and text",
+  );
+  assert.deepEqual(calls, [], "nothing runs that could answer differently for a matching and a missing string");
+});
+
+check("under danger-full-access the change guard steps aside and the substrate is reached", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/proj/creds"] });
+  let probes = 0;
+  fs.denyReadsProbe = async () => {
+    probes += 1;
+    return `d ${CREDS}\n`;
+  };
+  /** @type {string[]} */
+  const reached = [];
+  methodTable(substrate).editText = async () => {
+    reached.push("editText");
+    return editOutcome();
+  };
+  // The target the previous check refused, this time under the call's own
+  // escalated policy: no sandbox, no masks — the command plane's rule too.
+  const outcome = await fs.editText(credsTarget(), editOf("a"), undefined, undefined, { mode: "danger-full-access", workspaceRoot: WORKSPACE });
+  assert.equal(outcome.before, "PRIVATE KEY");
+  assert.deepEqual(reached, ["editText"]);
+  assert.equal(probes, 0, "an escalated change does not resolve the list");
+});
+
+check("a workspace-write call is guarded whatever the deployment default mode is", async () => {
+  resetDenyReadsCache();
+  // The mirror of the escalated call: the deployment defaults to
+  // `danger-full-access`, and this one call narrows itself to `workspace-write`.
+  const { fs, substrate } = makeFs({ policy: { mode: "danger-full-access", workspaceRoot: WORKSPACE }, denyReads: ["~/proj/creds"] });
+  fs.denyReadsProbe = async () => `d ${CREDS}\n`;
+  /** @type {string[]} */
+  const reached = [];
+  methodTable(substrate).editText = async () => {
+    reached.push("editText");
+    return editOutcome();
+  };
+  await assert.rejects(
+    () => fs.editText(credsTarget(), editOf("a"), undefined, undefined, { mode: "workspace-write", workspaceRoot: WORKSPACE }),
+    (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_READ_DENIED",
+    "the change guard follows the call's policy",
+  );
+  assert.deepEqual(reached, []);
+  // The two guards read the mode from different places: a read has no policy
+  // of its own, so under this deployment it follows the default and is served.
+  substrate.readText = async () => "PLAIN";
+  assert.equal(await fs.readText(credsTarget()), "PLAIN", "the read guard follows the deployment default");
+});
+
+check("every change entry refuses a denied endpoint before the substrate is reached", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/.ssh"] });
+  fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  // `proj/alias` is a link a command planted in the workspace: through it the
+  // hidden path is `~/.ssh`, OUTSIDE the workspace. Like the real substrate,
+  // `resolve` answers the physical path as the display path too.
+  const physical = (/** @type {string} */ linuxPath) => linuxPath.replace("/proj/alias", "/.ssh");
+  substrate.resolve = async (linuxPath) => ({ displayPath: physical(linuxPath), targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}${physical(linuxPath).replaceAll("/", "\\")}`) });
+  const denied = { displayPath: "/home/andy/proj/alias/id", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\proj\\alias\\id`) };
+  const inside = { displayPath: "/home/andy/proj/out.txt", targetKey: FsTargetKey(`${WORKSPACE}\\out.txt`) };
+  /** @type {string[]} */
+  const reached = [];
+  const methods = methodTable(substrate);
+  for (const name of ["writeText", "writeBytes", "editText", "patchText", "deleteFile", "moveFile"]) {
+    methods[name] = async () => {
+      reached.push(name);
+      throw new Error(`the substrate's ${name} must not be reached under a denied path`);
+    };
+  }
+  const hunks = [{ lineNumber: 1, oldLines: ["a"], newLines: ["b"], isEndOfFile: false }];
+  /** @type {Array<[string, () => Promise<unknown>]>} */
+  const entries = [
+    ["writeText", () => fs.writeText(denied, "content")],
+    ["writeBytes", () => fs.writeBytes(denied, new Uint8Array(0))],
+    ["editText", () => fs.editText(denied, editOf("a"))],
+    ["patchText", () => fs.patchText(denied, hunks)],
+    ["deleteFile", () => fs.deleteFile(denied)],
+    ["moveFile, source", () => fs.moveFile(denied, inside, { hunks })],
+    ["moveFile, destination", () => fs.moveFile(inside, denied, {})],
+  ];
+  for (const [name, run] of entries) {
+    await assert.rejects(
+      run,
+      (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_READ_DENIED" && error.message === modifyDeniedRefusal(denied.displayPath).message,
+      `${name} refuses with the plugin's own code and text`,
+    );
+  }
+  assert.equal(reached.length, 0, "a refused change never reaches the substrate");
+});
+
+check("the deny refusal comes before the workspace fence, so no wider mode is offered", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/.ssh"] });
+  fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  /** @type {string[]} */
+  const reached = [];
+  methodTable(substrate).writeText = async () => {
+    reached.push("writeText");
+    throw new Error("must not be reached");
+  };
+  // A hidden path outside the workspace sits behind two refusals. The fence's
+  // (`FS_SANDBOX_DENIED`) is the one the tool layer turns into an escalation
+  // offer — the wrong remedy for an operator's list — so the deny guard runs first.
+  const outside = { displayPath: "/home/andy/.ssh/id", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\.ssh\\id`) };
+  await assert.rejects(
+    () => fs.writeText(outside, "content"),
+    (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_READ_DENIED" && error.message === modifyDeniedRefusal(outside.displayPath).message,
+  );
+  assert.deepEqual(reached, []);
+});
+
+check("read-only keeps its own mode refusal first and never consults the deny list", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ policy: { mode: "read-only", workspaceRoot: WORKSPACE }, denyReads: ["~/proj/creds"] });
+  let probes = 0;
+  fs.denyReadsProbe = async () => {
+    probes += 1;
+    return `d ${CREDS}\n`;
+  };
+  /** @type {string[]} */
+  const reached = [];
+  methodTable(substrate).writeText = async () => {
+    reached.push("writeText");
+    throw new Error("must not be reached");
+  };
+  await assert.rejects(
+    () => fs.writeText(credsTarget(), "content"),
+    (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_SANDBOX_DENIED" && error.message === 'cannot write "/home/andy/proj/creds/id": file access denied under read-only mode',
+    "the read-only refusal is unchanged, for a hidden target as for any other",
+  );
+  assert.equal(probes, 0, "the mode refusal needs no facts from the distro");
+  assert.equal(substrate.resolveCalls.length, 0, "and resolves nothing");
+  assert.deepEqual(reached, []);
+});
+
+check("without denyReads a change adds no round trip, and an unfenced deployment resolves no list", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs();
+  let probes = 0;
+  fs.denyReadsProbe = async () => {
+    probes += 1;
+    return "";
+  };
+  methodTable(substrate).writeText = async () => ({ version: "v2", operation: "update", before: null, after: "content" });
+  const target = { displayPath: "/home/andy/proj/a.ts", targetKey: FsTargetKey(`${WORKSPACE}\\a.ts`) };
+  await fs.writeText(target, "content");
+  assert.equal(substrate.resolveCalls.length, 1, "only the fence's own resolve runs when the list is empty");
+  assert.equal(probes, 0);
+  // `sandbox: false` with a list on: the deployment default stays `workspace-write`,
+  // so the change guard is asked — and the stance answers before any probe or resolve.
+  const { fs: open, substrate: openSubstrate } = makeFs({ sandbox: false, denyReads: ["~/proj/creds"] });
+  let openProbes = 0;
+  open.denyReadsProbe = async () => {
+    openProbes += 1;
+    return `d ${CREDS}\n`;
+  };
+  methodTable(openSubstrate).writeText = async () => ({ version: "v2", operation: "update", before: null, after: "content" });
+  await open.writeText(credsTarget(), "content");
+  assert.equal(openProbes, 0, "an unfenced deployment resolves no list");
+  assert.equal(openSubstrate.resolveCalls.length, 0, "and resolves nothing: the fence is off");
 });
 
 check("the shell and filesystem runtime profiles honor maskInterop", async () => {

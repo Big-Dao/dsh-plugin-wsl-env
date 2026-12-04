@@ -4,11 +4,14 @@ Date: 2026-12-03
 
 ## Status
 
-已裁决（2026-12-03）并执行到工作项 7，整分支的终审待做（2026-12-04）。维护者确认了三点：
-默认关闭；第一版只做全局名单；一个设置同时管命令和模型的读取入口。实施计划见
-[2026-12-03-deny-reads](../plans/2026-12-03-deny-reads.md)。执行期间的修正（R1–R17）记在该计划的
-「执行中的修正」一节；其中改变行为的 R5、R6、R9、R10、R12、R13 已经并入本文对应章节。本文是设计，不是现行
-行为或发布承诺；实现状态以计划顶部的「执行状态」表为准。
+已裁决（2026-12-03）。工作项 1–7 已执行并逐项通过审查，工作项 8（治理文档）已执行；整分支
+终审（2026-12-04）的结论是「修完后可以」，终审修复波次（2026-12-05）已执行，修复之后的范围
+受限复审待做。维护者确认了三点：默认关闭；第一版只做全局名单；一个设置同时管命令和模型的
+读取入口。实施计划见
+[2026-12-03-deny-reads](../plans/2026-12-03-deny-reads.md)。执行期间的修正（R1–R32）记在该计划的
+「执行中的修正」一节；其中改变行为的 R5、R6、R9、R10、R12、R13 以及终审修复的 R19、R20、R28
+已经并入本文对应章节。本文是设计，不是现行行为或发布承诺；实现状态以计划顶部的「执行状态」
+表为准，现行行为以 CONFIGURATION、LIMITATIONS 与 SECURITY 为准。
 
 ## 背景与目的
 
@@ -100,6 +103,8 @@ Date: 2026-12-03
   `~/.git-credentials`、`~/.netrc`、`~/.kube`、`~/.azure`、`~/.config/gcloud`、
   `~/.docker/config.json`。
 - 推荐名单不含 `~/.npmrc`。它同时存着镜像源配置，挡了会影响依赖安装。
+- 条目必须落在发行版自己的文件系统上：落在大小写不敏感的文件系统上的条目会被拒绝，见「解析」
+（终审修复 R20）。Windows 一侧的密钥路径因此第一版不能用 `denyReads` 藏。
 
 ### 解析
 
@@ -118,6 +123,27 @@ Date: 2026-12-03
   - `writableRoots` 的条目等于或位于名单路径之内；
   - 工作区根本身等于或位于名单路径之内。这时会话会看不到自己的工作区，所以拒绝并说明。
 - 名单路径位于工作区或可写根之内是允许的，遮蔽优先。
+- **遮不住的条目被拒绝**（终审修复 R20、R28）。探测脚本对每个解析到现存目录或文件的条目做
+  两项核对，过不了就报拒绝（`c`、`u`，带序号，与 `m`/`o`/`h` 同形），解析器为名单里第一个被拒
+  的条目抛 `DenyReadError`，沿用 `SandboxInvalidRootError(entry, reason, "denyReads entry")` 的
+  映射——整份名单失败关闭，而不是只跳过那一条：
+  - `c`：把物理路径的某一段只换 ASCII 字母的大小写之后，`stat -c %d:%i` 仍是同一个对象。名单
+    路径落在大小写不敏感的文件系统上时（WSL2 的 `/mnt/<盘符>`，也包括 exFAT、NTFS、CIFS/SMB），
+    bwrap 把遮蔽挂在字面路径上，文件工具与搜索按字符串比对，换个大小写三个面都绕得过（终审与
+    控制者在真机上复现：遮住 `/mnt/c/Windows/System32` 后这个写法列出 0 项，
+    `/mnt/c/wINDOWS/SYSTEM32` 列出 4934 项）。不用 `/mnt/<盘符>/` 前缀规则——它漏掉挂在别处的
+    drvfs、exFAT、CIFS/SMB；性质检测在真机上验证过，ext4 上带空格的路径、纯数字目录、`~/.ssh`
+    都不误报。
+  - `u`：核对做不了——发行版里没有可用的 `stat` 或 `tr`（脚本开头自检）、`stat` 取不到
+    `dev:ino`，或物理路径没法在一行里如实报告（含换行、回车，或首尾是空格/制表符）。做不了的
+    核对不等于「没发现问题」。
+
+  代价：名单多出对 `stat`、`tr` 的依赖，没有的发行版用不了名单；判断有误的方向是误拒（安全）。
+  核对只换 ASCII 字母，挂载点以下每一段都不含 ASCII 字母的路径（例如盘根下名为 `Ä` 的目录）
+  核对不到。脚本在 `LC_ALL=C` 下运行并用 `tr` 折叠，不依赖 `case` 模式里的字符类，dash、bash、
+  BusyBox ash 上实测一致。拒绝按 TTL 缓存（它是一次成功探测得出的事实），探测失败照旧不进缓存。
+  三个面的表现：命令 `SANDBOX_INVALID_ROOT`；文件工具 `FS_IO_ERROR`（外层文案仍不贴切，见
+  「未决与后续」(b)）；搜索按 `searchDenyUnresolved` 拒绝。
 
 ### 命令面
 
@@ -128,6 +154,14 @@ Date: 2026-12-03
 - `WslSandbox.confine` 的 `options` 增加 `denyMasks`，与 `socketMasks` 同路传入。
 - 会话运行时的 key 和受限写入常驻的 key 都加入遮蔽后的名单，因为挂载表在常驻的生命周期内固定。
 - 命令面没有提示文字。模型看到的是空目录或 `Permission denied`。解释靠文档和读工具的拒绝信息。
+- **前提**（终审修复 R19）。遮蔽只在 bwrap 的挂载命名空间里生效。`interopVisibility` 的默认
+  有效值是 `visible`、`socketIsolation` 默认 `off`，这时受限命令可以启动 Windows 程序，程序经
+  `\wsl.localhost\<发行版>\…` 读发行版文件，不看挂载命名空间（终审与控制者在真机上复现：遮住密钥
+  目录的 profile 里 `cat` 报 `No such file`，同一 profile 里的 PowerShell 读出同一文件的内容）。
+  名单要对命令面成立，必须同时设 `interopVisibility: masked`（或在发行版里关闭 interop 并声明
+  `disabled`）和 `socketIsolation: strict`。本版不改执行逻辑：名单非空而缺这一对时不拒绝运行，
+  只在 `wsl-shell` 行构造时记一条 warn。拒绝运行等于让 `denyReads` 强制带动两个有可用性代价的
+  开关，是产品决定，留给维护者。推荐配方与代价写在 CONFIGURATION。
 
 ### 文件工具面
 
@@ -147,9 +181,12 @@ Date: 2026-12-03
   `workspace-write` 设守卫，`danger-full-access` 不设，`read-only` 保持原有的模式拒绝在前。
   错误码沿用 `FS_READ_DENIED`，文案以 `cannot modify "<path>":` 开头，其余相同。
 - 读取遇名单探测失败时得到 `FS_IO_ERROR`（消息带原因），与变更入口一致，不抛出裸的沙箱错误。
-- **已知边界**（执行中的修正 R10）：判定与实际读取是两步，中间有一个固有窗口——模型若用后台
-  命令在工作区里把一个目录在真实目录与指向名单目录的符号链接之间高速切换，读文件工具有概率
-  读到名单内的文件。本设计不封堵它；彻底的封法见「未决与后续」。
+- **已知边界**（执行中的修正 R10；终审修复把范围从读文件工具扩到三个面）：判定与实际操作是
+  两步，读、改、搜索三个面都有这个固有窗口。读守卫先取目标的物理路径再比对，之后才读；变更
+  守卫同样先判定后写入；搜索守卫（`src/search-deny.ts`）在 rg 启动之前取目标的物理路径，而 rg
+  之后才启动，并且会跟随命令行上给出的符号链接。模型若用后台命令在工作区里把一个目录在真实
+  目录与指向名单目录的符号链接之间来回切换，有概率让一次读取、变更或搜索落在名单内。本设计
+  不封堵它；彻底的封法见「未决与后续」(a)。
 - `wsl-fs` 的受限写入常驻带上同一份遮蔽，这样它和命令面共用同一个会话运行时。
 
 ### 搜索面
@@ -216,24 +253,89 @@ Date: 2026-12-03
 
 ## 未决与后续
 
-- 命令面的自解释。两种做法都未做：被遮蔽的目录里放一个说明文件（要往发行版缓存多暂存一个文件，
-  或给 agent 协议加描述符传递）；或给模型加 `DSH_WSL_DENY_READ` 事实（`wsl-shell-env` 是独立的一
-  行，名单要再抄一份）。
-- doctor 的 `sandbox.deny-reads` 行：显示每个发行版实际生效和被跳过的条目。第一版里被跳过的条目
-  只进应用日志。
-- 第 3 项“严格模式”把 `denyReads` 纳入 `preset --strict`。
-- `allowRead` 式的小块放行、按项目的名单。
-- 根 `sandbox-wsl` 行不带 `denyReads`。经 `ctx.sandbox` 约束的宿主平面调用方（forge 面板的 git、
-  worktree 服务）不执行模型写的代码；`ptc-runtime` 的 worker 目前在发行版会话里被拒绝。将来如果
-  放开 ptc-runtime，必须先给它补上遮蔽。
-- **读守卫的竞态窗口（需要维护者决定）。** 判定与实际读取是两步，宿主侧的路径检查关不上这个
-  窗口。彻底的封法是：名单非空时让读文件走带遮蔽的受限常驻（与受限写入常驻同一机制），由内核
-  执行遮蔽，符号链接怎么翻转都读不到。这是设计级改动，约几十行加测试，只在名单开启时改变读取
-  路径；`sessionSandbox: false` 的部署没有会话运行时，需要单独决定。建议作为本功能之后的下一个
-  设计项。
-- 探测失败与配置错误的报错文字：目前套用上游 `SandboxUnavailableError` 的模板（先讲
-  bubblewrap、Landlock、ACL，再建议放宽到 `danger-full-access`），名单相关的原因排在末尾，对
-  操作者名单不是贴切的指引。命令面自 Task 3 起就是这样。建议开跟进项，几个面一起改。
+执行用的工作区（`.superpowers/`）会删除，这里是后续项唯一的留存处。前六项来自整分支终审
+（2026-12-04）与裁定 R19–R31，按建议的先后排列；之后是终审之后仍未修的 Minor，按三类归拢。
+
+### 跟进项
+
+- **(a) 读、改、搜索统一走带遮蔽的受限常驻，关掉三个面的两步竞态。** 判定与实际操作的窗口是
+  宿主侧路径检查固有的（见「文件工具面」的已知边界）。彻底的封法是名单非空时让读取走带遮蔽的
+  受限常驻（与受限写入常驻同一机制），由内核执行遮蔽，符号链接怎么切换都读不到；搜索同理，不再
+  依赖 rg 的排除参数和宿主侧判定。这是设计级改动，只在名单开启时改变读取路径；
+  `sessionSandbox: false` 的部署没有会话运行时，需要单独决定。建议作为本功能之后的下一个设计项。
+- **(b) 命令面的探测失败与配置拒绝改用插件自带的错误（I5）。** 探测失败的文案套用上游
+  `SandboxUnavailableError` 的模板，先讲 bubblewrap、Landlock、ACL 并建议放宽到
+  `danger-full-access`，名单的原因排在末尾——与反目标第二条冲突；被拒条目在文件工具面的外层
+  文案是「the distro file substrate is unavailable」，搜索面是「fix the distro access」，都不贴切
+  （根因在 `src/provider-common.ts` 的 `effectiveDenyMasks` 与 `src/wsl-filesystem.ts` 的
+  `peerError`）。要新造错误码并核对上游如何呈现，所以延后。
+- **(c) `preset --deny-reads` 与 doctor 的 `sandbox.deny-reads` 行（I6、m5）。** 三行各写一份名单的
+  设计合理，但缺配套：`pnpm run preset` 没有 `--deny-reads`（一次写三行），doctor 没有一行比较
+  三行是否一致——只配一行时另外两个面不设防且没有任何提示。同一行还应显示每个发行版实际生效和
+  被跳过的条目，并把被跳过的条目升为 warn（每个 TTL 一次，而不是每次调用）；
+  `effectiveDenyMasks` 的物理工作区检查在解析器不可用时静默回退到词法检查，也要留一条日志。
+- **(d) 文件工具与搜索按 (dev, ino) 比对。** 现在按路径字符串比对，认不出名单之外指向同一文件的
+  硬链接与 bind mount 别名；`c` 的性质检测因此要在探测里逐段做。按 (dev, ino) 比对能同时覆盖
+  大小写不敏感挂载与硬链接。
+- **(e) `sandbox-route.ts` 的 scratch 绑定顺序写成带测试的不变量，以及探针脚本的整理。**
+  `withBinds` 把 scratch 的 `--bind` 插在 profile 最末尾，也就是任何遮蔽之后；根 `sandbox-wsl` 行
+  今天没有遮蔽所以到不了，注释已写明绑定必须排在遮蔽之前（bwrap 0.11.1 实测：遮蔽之后的祖先绑定
+  重新暴露名单目录，遮蔽之后的子目录绑定让 bwrap 报错退出）。放开 `ptc-runtime` 之前给根行补
+  遮蔽时，这里要先变成带测试的不变量。探针脚本（`test/probe/sandbox.sh`）的整理：清理只在正常
+  路径执行（没有 `trap`）；6c/6d 的 `2>/dev/null` 让真实内部错误以 `got ''` 呈现；含 `"` 的路径
+  会让 6d 的 `JSON.stringify` 与 bash 字面量不一致；6b 的遮蔽腿只跑了按命令的 profile，会话运行时
+  形状（`DSH_NO_PID_NS=1`）加遮蔽没有真机腿。
+- **(f) 未验证的事实。** 更老的 WSL 内核上沙箱内进程能否读外面同用户进程的 `/proc/<pid>/root`
+  （I4；本机内核 6.18.58.1 上读不到，请维护者在最老的受支持内核上确认——若旧内核允许，遮蔽可经
+  `/proc` 绕过，这也是整个沙箱的既有边界）；常驻进程占用挂载点时用户删除名单目录是否得到 `EBUSY`
+  （预期是，属操作上的不便，不是边界问题）。
+- **(g) 留给维护者的决定。** 名单非空而缺 `interopVisibility: masked`/`socketIsolation: strict` 时，
+  命令面是继续只 warn（R19）还是拒绝运行；`AGENTS.md` 的「架构边界」是否提一句 denyReads；
+  外部 agent 的提交进功能分支之前是否走同一道审查（`ba3b31a`、`1b11e4a`、`115ba37` 未经审查，
+  留下了文档失真与一个缓存缺陷）；`allowRead` 式的小块放行与按项目的名单。
+
+### 未修的 Minor
+
+**测试缺口**
+
+- `test/deny-reads.test.mjs`：脚本正文没有逐字的 golden 断言（正文现已在本机 `sh` 下实跑，行为
+  有覆盖，措辞的变化没有对照）；`invalidEntryReason` 的 `\r` 分支、facts 序号越界分支未覆盖；
+  `isDeniedReadPath` 的归一化、「并发共享同一个 promise」、`EMPTY_DENY_MASKS` 的冻结状态无用例。
+- `test/provider.test.mjs`：`sandbox: false` 配了名单不探测、`mode` 为 `undefined` 不探测没有 check；
+  「a configured list probes once」只在一次调用后断言，钉不住缓存；符号链接夹具行的 `displayPath`
+  与真实 substrate 不符（真实形状是 displayPath 为父路径加名字，只有 targetKey 取 realpath）。
+- 搜索：`search-exec.ts` 把内部 signal 交给守卫、在 `finally` 里移除监听器，都没有测试；
+  `inspectSearchArgv` 是手工维护的 rg 选项语法表，没有直接单测；「空名单时搜索路径逐字节不变」只对
+  普通 argv 与 stray 路径钉住，带 `-L` 之类 token 的 argv 没有断言。
+- `effectiveDenyMasks` 的工作区物理路径检查整块没有测试。
+
+**文案与注释**
+
+- 守卫把 flag 当成目标拒绝时，文案把 `-L` 称作搜索目标；守卫不检查 `--no-config` 是否在场
+  （配置文件注入这条口子依赖上游前置）。
+- 探测失败的 `unresolved` 文案里补救出现两遍；目标不存在或 agent 不在时也得到「清空 denyReads」
+  这句不贴切的建议。随 (b) 一起改。
+- `src/wsl-filesystem.ts` 里四处 `as FsErrorCode` 没有注释（要改四处一起补）。
+
+**代码整理**
+
+- `denyReadsConflict` 逐字重复了 `isDeniedReadPath` 的判定谓词，目录掩码不归一而文件掩码归一。
+  `parseDenyReadsFacts` 作为公开导出本身没有完整性保证（计数校验只在 `resolveDenyMasks`）；
+  消费方一律经 `effectiveDenyMasks`/`resolveDenyMasks`，不要直接对原始探测输出调它。
+- 行数核对挡不住「同一个序号报两遍」（R27）：`d`/`f` 行不带序号，要核对每个序号恰好一次得改
+  探测输出格式，连带探针、文档和 R5 的措辞。
+- 变更守卫不看 `signal`：已取消的变更若目标在名单内报 `FS_READ_DENIED` 而不是取消（读取守卫是
+  「取消优先于拒绝」）；两个守卫的 `resolvePath` 都不带 signal，守卫期间被取消仍要等完这次往返。
+- `onSkipped` 每次调用都触发，不是每次探测一次（随 (c) 改）。
+- `listDir` 的过滤信任调用方给的 `targetKey` 拼普通子项。
+- `src/search-route.ts` 已 400 余行，rg 选项语法表与扫描器可以独立成模块，同一条写法规则一次
+  搜索要走三遍；找终止符仍用 `forwarded.includes("--")`，与 `inspectSearchArgv` 不一致（今天
+  到不了）。
+- `searchSpawnRewrite` 的 `wslArgv` 在生产里已无调用方，一次性包装在 `spawnFallback` 里又写了一遍。
+- `--iglob` 分支与 `-L`/`-f` 的拒绝对钉住版本的上游不可达，属预防性代码。
+- `src/bwrap.ts` 的 `BwrapDenyMasks` 压成单行，与本文件其余成员的格式不一致。
+- 名单非空时 `workspace-write` 下每个变更端点多一次 `resolve`（`moveFile` 由 2 次变 4 次）——
+  已知代价，CONFIGURATION 已写。
 
 ## 留给实现者
 

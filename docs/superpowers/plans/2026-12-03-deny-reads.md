@@ -1155,6 +1155,39 @@ console.log(`${resolved.masks.dirs.length} ${resolved.masks.files.length} ${reso
 ' 2>/dev/null)"
 [ "$RESOLVED" = "1 1 1 h 0,h 1" ] && report PASS "the shipped resolver reports a directory, a file and a missing entry" || report FAIL "the shipped resolver reports a directory, a file and a missing entry" "got '$RESOLVED'"
 rm -rf "$DENY_DIR" "$DENY_FILE" "$HOME/.dsh-sandbox-probe-grant.txt"
+
+# 6d. The shipped search guard against the real rg (needs rg in this distro;
+#     otherwise the leg is skipped, not failed). A listed directory inside the
+#     workspace stays out of the results for a plain relative target, for
+#     "./src", for the default target and for an absolute target inside the
+#     workspace — with a metacharacter in its name — while the tool's own
+#     include glob comes first; a target spelled ".." is refused before rg
+#     starts.
+SEARCH_DIR="$SCRATCH/dsh-sandbox-probe-search"
+mkdir -p "$SEARCH_DIR/ws/src/secrets" "$SEARCH_DIR/ws/d[1]/s{1}"
+echo "listed" > "$SEARCH_DIR/ws/src/secrets/key.ts"; echo "kept" > "$SEARCH_DIR/ws/src/a.ts"; echo "m" > "$SEARCH_DIR/ws/d[1]/s{1}/m.ts"
+if command -v rg >/dev/null 2>&1; then
+  SEARCHED="$(DSH_WSL_ENV_BWRAP_REPO="$REPO" SEARCH_DIR="$SEARCH_DIR" node --input-type=module -e '
+import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const { searchDenyGuard } = await import(pathToFileURL(`${process.env.DSH_WSL_ENV_BWRAP_REPO}/lib/search-deny.js`).href);
+const cwd = realpathSync(process.env.SEARCH_DIR) + "/ws";
+const facts = `d ${cwd}/src/secrets\nd ${cwd}/d[1]/s{1}\n`;
+const search = async (...paths) => {
+  const argv = ["rg", "--files", "--hidden", "--glob=*.ts", "--", ...(paths.length === 0 ? ["."] : paths)];
+  const verdict = await searchDenyGuard({ argv, cwd, entries: ["~/src/secrets", "~/d[1]/s{1}"], wslPath: "wsl.exe", distro: "", run: async () => facts, resolvePath: async (linuxPath) => realpathSync(linuxPath) });
+  if ("refuse" in verdict) return `refused:${verdict.refuse}`;
+  return spawnSync("rg", verdict.argv.slice(1), { cwd, encoding: "utf8" }).stdout.trim().split("\n").sort().join(" ");
+};
+console.log(JSON.stringify([await search("src"), await search("./src"), await search(), await search(cwd + "/src"), await search("..")]));
+' 2>/dev/null)"
+  SEARCH_EXPECT="[\"src/a.ts\",\"./src/a.ts\",\"./src/a.ts\",\"$(realpath "$SEARCH_DIR")/ws/src/a.ts\",\"refused:spelling\"]"
+  [ "$SEARCHED" = "$SEARCH_EXPECT" ] && report PASS "the shipped search guard keeps listed paths out of a real rg run" || report FAIL "the shipped search guard keeps listed paths out of a real rg run" "got '$SEARCHED'"
+else
+  report INFO "search guard legs skipped" "no rg in this distro"
+fi
+rm -rf "$SEARCH_DIR"
 ```
 
 把文件头的说明注释补一句 denyReads 腿的覆盖范围。
@@ -1214,6 +1247,12 @@ git commit -m "Measure the denyReads masks in the sandbox probe" -m "The sandbox
     路径之内。名单路径落在工作区或可写根之内是允许的，遮蔽优先。
   - 探测失败时报 `SANDBOX_UNAVAILABLE`，命令不运行。
   - 推荐名单不含 `~/.npmrc` 的原因。
+  - 名单要写在三行上（`wsl-shell`、`wsl-fs`、`subprocess-wsl`），彼此没有联动：只配一行时，
+    另外两个面不设防（例如只配 `wsl-shell`，读文件与搜索工具仍能读到名单内的路径）。
+  - 文件工具的变更入口也拒绝名单内的目标；单次 `danger-full-access` 策略会解除变更守卫，
+    而读取守卫不受它影响。
+  - 搜索守卫的代价：名单开启后，搜索目标必须是工作目录内的普通路径，否则搜索被拒绝；它不看
+    权限模式；要搜别处就用命令——这句话只在受限模式下成立（命令的 profile 里才有遮蔽）。
   - 边界指向 LIMITATIONS 与 SECURITY。
 - 不给 `fs-routing` 表加键，并在新一节里说明根平面不受影响。
 
@@ -1229,7 +1268,12 @@ git commit -m "Measure the denyReads masks in the sandbox probe" -m "The sandbox
 - 模式表的 `read-only` 行改成“读整个发行版（`denyReads` 名单除外）”。
 - 错误码表加一行：
 
-  `| \`FS_READ_DENIED\` | \`WslFileSystem\` 的读入口（\`stat\`、\`lstat\`、\`readText\`、\`streamText\`、\`readBytes\`、\`readByteRange\`、\`listDir\`、\`watch\`） | 该路径被本会话的 \`denyReads\` 隐藏——操作者的配置选择，按物理路径比对 | 不是围栏拒绝：放宽权限模式不是解法。请用户自己执行这一步，或修改 \`denyReads\` |`
+  `| \`FS_READ_DENIED\` | \`WslFileSystem\` 的读入口（\`stat\`、\`lstat\`、\`readText\`、\`streamText\`、\`readBytes\`、\`readByteRange\`、\`listDir\`、\`watch\`）与变更入口（\`writeText\`、\`writeBytes\`、\`editText\`、\`patchText\`、\`deleteFile\`、\`moveFile\` 的源与目的地） | 该路径被本会话的 \`denyReads\` 隐藏——操作者的配置选择，按物理路径比对；文案两种（\`cannot read\` / \`cannot modify\`） | 不是围栏拒绝：放宽权限模式不是解法。请用户自己执行这一步，或修改 \`denyReads\` |`
+
+- `SANDBOX_UNAVAILABLE` 那一行的“含义”补上第二种成因：`denyReads` 名单解析失败（发行版里的
+  路径事实读不到，或返回不完整）；“如何解除”补上“修复发行版访问，或清空 `denyReads`”。
+- 探测失败时读文件工具得到的是 `FS_IO_ERROR`（消息带 `denyReads: could not read the distro's
+  path facts (…)`）。
 
 - 表前说明里「`FS_OUTSIDE_DISTRO` 是插件自造码」改成「`FS_OUTSIDE_DISTRO` 与
   `FS_READ_DENIED` 是插件自造码」。
@@ -1239,10 +1283,14 @@ git commit -m "Measure the denyReads masks in the sandbox probe" -m "The sandbox
 
 在沙箱一节加一条 bullet「**`denyReads` 是收窄，不是闭合**」，列明：默认关闭；只在受限模式
 生效；不处理环境变量里的令牌；根平面（GUI 文件树、目录选择器、人开的终端、`fs-routing`、根
-`sandbox-wsl` 行）不隐藏；读文件工具按部署默认模式判断，单次放宽权限不改变它；命令面没有提示
-文字（空目录或 `Permission denied`）；搜索守卫对遍历中遇到的符号链接依赖 rg 默认不跟随；
-MCP、LSP 和宿主侧工具不在覆盖范围；将来放开 `ptc-runtime` 之前必须先给根 `sandbox-wsl` 行
-补上遮蔽。
+`sandbox-wsl` 行）不隐藏；读文件工具按部署默认模式判断，单次放宽权限不改变它，而单次
+`danger-full-access` 策略会解除变更入口的守卫；命令面没有提示文字（空目录或
+`Permission denied`）；名单要手抄到三行，只配一行时另外两个面不设防；**读守卫有一个固有的
+竞态窗口**——判定与实际读取是两步，模型若用后台命令在工作区里把一个目录在真实目录与指向
+名单目录的符号链接之间高速切换，读文件工具有概率读到名单内的文件；路径比对认不出名单之外
+指向同一文件的硬链接和 bind mount 别名；搜索守卫只能搜工作目录之内、不看权限模式，并依赖
+rg 默认不跟随遍历中遇到的符号链接；MCP、LSP 和宿主侧工具不在覆盖范围；将来放开
+`ptc-runtime` 之前必须先给根 `sandbox-wsl` 行补上遮蔽。
 
 - [ ] **Step 5: 写 `SECURITY.zh.md`，再对齐 `SECURITY.md`**
 
@@ -1325,7 +1373,7 @@ git commit -m "Document denyReads" -m "The new key needs its authority pages: CO
 
 - [ ] **Step 4: `docs/COMPATIBILITY` 一对加一句**
 
-矩阵表之后加一句：`sandbox.sh` 自 2026-12-03 起多 5 条 denyReads 腿（Ubuntu host 上为
+矩阵表之后加一句：`sandbox.sh` 自 2026-12-03 起多 6 条 denyReads 腿（Ubuntu host 上为
 <Task 6 记下的 N>/<N>），表中其余计数是 2026-10-26 的实测，未重跑。
 
 - [ ] **Step 5: `docs/DOCUMENTATION-MAP.md` 加一条**
@@ -1394,6 +1442,39 @@ await check("output that is not the probe's is refused", async () => {
 - **R6（Task 1 的探测脚本、Task 6 的 6c 段）**：`$HOME` 为空时，脚本对每一个 `~` 或 `~/…`
   条目输出 `h`。原因：设计写明“`$HOME` 为空时该条目进 `skipped`”，而原脚本只对裸 `~` 这样
   做，`~/x` 会被展开成 `/x` 去探测并报成 `missing`。Task 6 的 6c 段随之多断言这一行为。
+- **R7（Task 3）**：给 `SandboxInvalidRootError` 传第三个参数 `subject`——冲突的是工作区时传
+  `"workspace directory"`，是 `writableRoots` 里的授权时不传（用上游默认主体），条目非法时传
+  `"denyReads entry"`。原因：上游模板是 `Invalid ${subject} "<path>": <detail>`，两参形式会把
+  工作区与名单的冲突报成“额外可读目录”并给出不对的补救指引。
+- **R8（Task 3）**：`wsl-shell.ts` 内部穿线函数的 `denyMasks` 默认值保持 `EMPTY_DENY_MASKS`。
+  默认值方向是失败开放，靠测试守：Task 3 补了三条走真实 `execute` 的路线测试（会话运行时、
+  agent 不可用时的一次性回退、探测失败时命令被拒绝且没有启动任何受限执行）。
+- **R9（Task 4）**：文件工具的**变更**入口也按物理路径拒绝名单内的目标，在任何读取或写入之前
+  ——`writeText`、`writeBytes`、`editText`、`patchText`、`deleteFile` 的目标，`moveFile` 的源与
+  目的地。原因：`src/fs-substrate.ts` 的 `moveFile` 先用不受约束的常驻读源文件，带补丁集时会把
+  名单内文件的内容写到名单外并返回给模型；`editText`/`patchText` 先读后写，两种报错构成内容
+  试探口子。用的模式是每次调用的 `policy.mode`：`workspace-write` 设守卫，`danger-full-access`
+  不设，`read-only` 保持原有的模式拒绝在前。错误码沿用 `FS_READ_DENIED`，文案是
+  `cannot modify "<path>": …`（`modifyDeniedRefusal`）。同任务还把读取遇探测失败的错误经
+  `peerError` 映射成 `FsError`（`FS_IO_ERROR`）。
+- **R10（Task 4）**：读守卫的判定与实际读取是两步，中间可被工作区里的符号链接翻转穿过——这是
+  宿主侧路径检查的固有窗口，本轮不以代码封堵。读完再核对一次对自适应的攻击者几乎没有收益；
+  彻底的封法是名单非空时让读取走带遮蔽的受限常驻，属于设计级改动。LIMITATIONS 与 SECURITY 如实
+  写明，并作为后续设计项上报。
+- **R11（Task 5）**：`withSearchGlobs` 原样输出 `--glob=<g>`；上文 Task 5 的 `withSearchGlobs`
+  测试里期望值 `"--glob=!.ssh/**"` 是笔误，应为 `"--glob=!/.ssh/**"`。
+- **R12（Task 5，取代上文“搜索面的路径比对”里对一切写法都换算成相对工作目录 glob 的规则）**：
+  实测（rg 15.1.0）排除参数按相对工作目录的路径匹配，而 rg给它遍历到的文件起名用的是目标的
+  原始写法；目标写成 `..`、`src/../src`、`src//x`、`src/./x`、工作目录之外的绝对路径（含工作
+  目录的祖先）时排除不生效或不可靠。裁定：名单非空时，搜索目标的写法必须是规范地落在工作目录
+  之内的写法，否则以 rg 的错误码拒绝并说明原因；排除参数对路径部分的 `\`、`*`、`?`、`[`、`]`、
+  `{`、`}` 做转义。写法规则（纯词法，排在物理路径判断之前）：相对写法允许一个开头的 `.` 段和
+  一个结尾的空段，其余每段非空且不等于 `.` 或 `..`；绝对写法等于工作目录或在其内，且没有空段、
+  `.` 段、`..` 段。实现比裁定更严的两处已接受：绝对写法带结尾斜杠也拒绝；空写法拒绝。接口：
+  `SearchDenyDecision` 的 refuse 分支带 `reason: "denied" | "spelling"`；`searchDenyGuard` 多一种
+  `{ refuse: "spelling", path }`；`search-exec.ts` 对它以 rg 错误码 2 结束，消息键
+  `searchPathUnenforceable({ path })`。代价：名单开启后搜索工具只能搜工作目录内，且不看权限
+  模式（根 `subprocess-wsl` 行拿不到会话模式）。Task 6 增加 6d 段用真实 rg 验证排除写法。
 
 ## 自查记录
 

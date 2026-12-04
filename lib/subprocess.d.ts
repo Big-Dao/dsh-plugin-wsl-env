@@ -203,20 +203,23 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
          * `grep` would read what `denyReads` hides from commands and from the
          * file tools. Each entry is resolved inside the distro (`~` and `~/...`
          * expand against the distro user's home), probed once per distro and list
-         * and re-run after a short TTL. A search target is judged by its physical
-         * path — symlinks resolved inside the distro, so a link planted in the
-         * workspace leads nowhere: a target that is itself a listed path is
-         * refused with rg's error exit, a listed path inside a target is excluded
-         * from the walk on the resident and on the one-shot fallback alike, and a
-         * search that cannot be checked (the probe fails, or a target's physical
-         * path does not resolve) is refused rather than run unchecked. A target
+         * and re-run after a short TTL. A search target is judged by the path it
+         * resolves to inside the distro, symlinks included: a symlink in the
+         * workspace that is named as the target and points into a listed path is
+         * refused like the listed path itself. A target that is a listed path is
+         * refused with rg's error exit; a listed path inside a target is excluded
+         * from the walk on the resident and on the one-shot fallback alike; a
+         * search that cannot be checked (the probe fails, or a path the check
+         * needs does not resolve) is refused rather than run unchecked. A target
          * is also refused while this list is set when it is spelled in a form no
-         * exclude can be written against — outside the working directory, or with
-         * `..`, a doubled slash or a `./` segment, or (for an absolute path) a
-         * trailing slash — because rg echoes the target's spelling into the names
-         * an exclude is matched against. The search tools
-         * then reach the working directory only; a search elsewhere belongs in a
-         * shell command, whose confined profile hides the listed paths.
+         * exclude can be written against — outside the working directory, with
+         * `..`, a doubled slash or a `./` segment, as an absolute path with a
+         * trailing slash, or as an absolute path while the working directory is
+         * reached through a symlink — because an exclude is matched against the
+         * names rg gives the files, and those follow the spelling. The search
+         * tools then reach the working directory only, by a relative path when a
+         * symlink is on the way; a search elsewhere belongs in a shell command,
+         * whose confined profile hides the listed paths.
          *
          * This row reads its own copy, for its searches only: the `wsl-shell` row
          * reads its copy for confined commands and the `wsl-fs` row reads its
@@ -276,20 +279,23 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
          * `grep` would read what `denyReads` hides from commands and from the
          * file tools. Each entry is resolved inside the distro (`~` and `~/...`
          * expand against the distro user's home), probed once per distro and list
-         * and re-run after a short TTL. A search target is judged by its physical
-         * path — symlinks resolved inside the distro, so a link planted in the
-         * workspace leads nowhere: a target that is itself a listed path is
-         * refused with rg's error exit, a listed path inside a target is excluded
-         * from the walk on the resident and on the one-shot fallback alike, and a
-         * search that cannot be checked (the probe fails, or a target's physical
-         * path does not resolve) is refused rather than run unchecked. A target
+         * and re-run after a short TTL. A search target is judged by the path it
+         * resolves to inside the distro, symlinks included: a symlink in the
+         * workspace that is named as the target and points into a listed path is
+         * refused like the listed path itself. A target that is a listed path is
+         * refused with rg's error exit; a listed path inside a target is excluded
+         * from the walk on the resident and on the one-shot fallback alike; a
+         * search that cannot be checked (the probe fails, or a path the check
+         * needs does not resolve) is refused rather than run unchecked. A target
          * is also refused while this list is set when it is spelled in a form no
-         * exclude can be written against — outside the working directory, or with
-         * `..`, a doubled slash or a `./` segment, or (for an absolute path) a
-         * trailing slash — because rg echoes the target's spelling into the names
-         * an exclude is matched against. The search tools
-         * then reach the working directory only; a search elsewhere belongs in a
-         * shell command, whose confined profile hides the listed paths.
+         * exclude can be written against — outside the working directory, with
+         * `..`, a doubled slash or a `./` segment, as an absolute path with a
+         * trailing slash, or as an absolute path while the working directory is
+         * reached through a symlink — because an exclude is matched against the
+         * names rg gives the files, and those follow the spelling. The search
+         * tools then reach the working directory only, by a relative path when a
+         * symlink is on the way; a search elsewhere belongs in a shell command,
+         * whose confined profile hides the listed paths.
          *
          * This row reads its own copy, for its searches only: the `wsl-shell` row
          * reads its copy for confined commands and the `wsl-fs` row reads its
@@ -520,20 +526,23 @@ export default class WslSubprocessRow {
          * `grep` would read what `denyReads` hides from commands and from the
          * file tools. Each entry is resolved inside the distro (`~` and `~/...`
          * expand against the distro user's home), probed once per distro and list
-         * and re-run after a short TTL. A search target is judged by its physical
-         * path — symlinks resolved inside the distro, so a link planted in the
-         * workspace leads nowhere: a target that is itself a listed path is
-         * refused with rg's error exit, a listed path inside a target is excluded
-         * from the walk on the resident and on the one-shot fallback alike, and a
-         * search that cannot be checked (the probe fails, or a target's physical
-         * path does not resolve) is refused rather than run unchecked. A target
+         * and re-run after a short TTL. A search target is judged by the path it
+         * resolves to inside the distro, symlinks included: a symlink in the
+         * workspace that is named as the target and points into a listed path is
+         * refused like the listed path itself. A target that is a listed path is
+         * refused with rg's error exit; a listed path inside a target is excluded
+         * from the walk on the resident and on the one-shot fallback alike; a
+         * search that cannot be checked (the probe fails, or a path the check
+         * needs does not resolve) is refused rather than run unchecked. A target
          * is also refused while this list is set when it is spelled in a form no
-         * exclude can be written against — outside the working directory, or with
-         * `..`, a doubled slash or a `./` segment, or (for an absolute path) a
-         * trailing slash — because rg echoes the target's spelling into the names
-         * an exclude is matched against. The search tools
-         * then reach the working directory only; a search elsewhere belongs in a
-         * shell command, whose confined profile hides the listed paths.
+         * exclude can be written against — outside the working directory, with
+         * `..`, a doubled slash or a `./` segment, as an absolute path with a
+         * trailing slash, or as an absolute path while the working directory is
+         * reached through a symlink — because an exclude is matched against the
+         * names rg gives the files, and those follow the spelling. The search
+         * tools then reach the working directory only, by a relative path when a
+         * symlink is on the way; a search elsewhere belongs in a shell command,
+         * whose confined profile hides the listed paths.
          *
          * This row reads its own copy, for its searches only: the `wsl-shell` row
          * reads its copy for confined commands and the `wsl-fs` row reads its
@@ -593,20 +602,23 @@ export default class WslSubprocessRow {
          * `grep` would read what `denyReads` hides from commands and from the
          * file tools. Each entry is resolved inside the distro (`~` and `~/...`
          * expand against the distro user's home), probed once per distro and list
-         * and re-run after a short TTL. A search target is judged by its physical
-         * path — symlinks resolved inside the distro, so a link planted in the
-         * workspace leads nowhere: a target that is itself a listed path is
-         * refused with rg's error exit, a listed path inside a target is excluded
-         * from the walk on the resident and on the one-shot fallback alike, and a
-         * search that cannot be checked (the probe fails, or a target's physical
-         * path does not resolve) is refused rather than run unchecked. A target
+         * and re-run after a short TTL. A search target is judged by the path it
+         * resolves to inside the distro, symlinks included: a symlink in the
+         * workspace that is named as the target and points into a listed path is
+         * refused like the listed path itself. A target that is a listed path is
+         * refused with rg's error exit; a listed path inside a target is excluded
+         * from the walk on the resident and on the one-shot fallback alike; a
+         * search that cannot be checked (the probe fails, or a path the check
+         * needs does not resolve) is refused rather than run unchecked. A target
          * is also refused while this list is set when it is spelled in a form no
-         * exclude can be written against — outside the working directory, or with
-         * `..`, a doubled slash or a `./` segment, or (for an absolute path) a
-         * trailing slash — because rg echoes the target's spelling into the names
-         * an exclude is matched against. The search tools
-         * then reach the working directory only; a search elsewhere belongs in a
-         * shell command, whose confined profile hides the listed paths.
+         * exclude can be written against — outside the working directory, with
+         * `..`, a doubled slash or a `./` segment, as an absolute path with a
+         * trailing slash, or as an absolute path while the working directory is
+         * reached through a symlink — because an exclude is matched against the
+         * names rg gives the files, and those follow the spelling. The search
+         * tools then reach the working directory only, by a relative path when a
+         * symlink is on the way; a search elsewhere belongs in a shell command,
+         * whose confined profile hides the listed paths.
          *
          * This row reads its own copy, for its searches only: the `wsl-shell` row
          * reads its copy for confined commands and the `wsl-fs` row reads its

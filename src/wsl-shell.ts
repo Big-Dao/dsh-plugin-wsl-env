@@ -2,7 +2,7 @@ import z from "@deepseek-ai/schemastery";
 import { randomUUID } from "node:crypto";
 import { LocalBashExecutor } from "@deepseek-ai/dsh-bash-local";
 import { classifyRunnerFailure, isRunnerSpawnFailure, matchesSignature, SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
-import { isAnotherDistrosUnc, isRelativeWorldPath, toLinuxPath } from "./paths.js";
+import { isAnotherDistrosUnc, isRelativeWorldPath, toLinuxPath, windowsToLinuxMount } from "./paths.js";
 import { pinnedDistro } from "./distro-route.js";
 import { WslSandbox } from "./sandbox.js";
 import { withBwrapHint } from "./sandbox-core.js";
@@ -1125,13 +1125,24 @@ export class WslShellExecutor
     const argv = runtime !== undefined
       ? this.distroArgv(resolved, shell)
       : confined !== undefined ? confined.argv : this.distroArgv(resolved, shell);
-    // The managed `DSH_*` snapshot merges last, exactly as the one-shot path's
-    // spawn env does (`ShellExecSpec`: `dshEnv` wins over `env`). The agent
-    // applies these to the individual command, so
-    // the resident path now carries `DSH_HOME`, `DSH_SESSION_ID` and the
-    // `DSH_WSL_*` facts too — without this the whole registry was invisible on
-    // the default path while the one-shot fallback forwarded it.
-    const env: Record<string, string> = { ...resolved.env, ...resolved.dshEnv };
+    // Align resident-path env with the one-shot path: forward configured
+    // `forwardEnv` entries from the host environment, merge per-request `env`
+    // and managed `dshEnv` (`DSH_HOME`, `DSH_SESSION_ID`, `DSH_WSL_*` facts —
+    // which win over `env`), and translate `PATH_TRANSLATED` Windows paths into
+    // `/mnt/<drive>/...` just as `WSLENV`'s `/p` flag does.
+    const env: Record<string, string> = {};
+    for (const name of config.forwardEnv) {
+      const value = process.env[name];
+      if (typeof value === "string") env[name] = value;
+    }
+    Object.assign(env, resolved.env, resolved.dshEnv);
+    for (const name of PATH_TRANSLATED) {
+      const value = env[name];
+      if (typeof value === "string") {
+        const mounted = windowsToLinuxMount(value);
+        if (mounted !== undefined) env[name] = mounted;
+      }
+    }
     const execution = agentExecutionHandle({
       agent,
       // The one-shot path converts the spec's workdir into the distro's
@@ -1263,7 +1274,8 @@ export class WslShellExecutor
         (result) => {
           this.throwIfDistroUnavailable(result, distro);
           this.throwIfWorkdirMissing(result, resolved.workdir);
-          return result;
+          if (this.sandbox === undefined || policy === undefined) return result;
+          return ({ ...result, sandbox: { mode: policy.mode, denied: false, sessionScope: "per-command" } }) as typeof result;
         },
         (error) => {
           throw error;

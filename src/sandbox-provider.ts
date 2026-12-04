@@ -194,7 +194,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
     if (this.config.writableRoots.length === 0 && (policy.additionalWritableRoots?.length ?? 0) === 0) return [];
     // Only a `~` entry needs the distro home; absolute entries need no probe.
     const needsHome = this.config.writableRoots.some((root) => root === "~" || root.startsWith("~/"));
-    const home = needsHome ? await linuxHomePath(distro, { ...(signal === undefined ? {} : { signal }) }) : "";
+    const home = needsHome ? await linuxHomePath(distro, { wslPath: this.config.wslPath, ...(signal === undefined ? {} : { signal }) }) : "";
     return effectiveWritableRoots({
       configured: this.config.writableRoots,
       policy,

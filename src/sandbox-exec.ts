@@ -105,8 +105,9 @@ export function sandboxExecutionHandle({ agent, cwd, argv, env, stdin, caps, sig
     lossy: { stdout: boolean, stderr: boolean },
   } = { delegate: undefined, stdout: undefined, stderr: undefined, lossy: { stdout: false, stderr: false } };
   const controller = new AbortController();
+  const onCallerAbort = (): void => { controller.abort(signal?.reason); };
   if (signal?.aborted) controller.abort(signal.reason);
-  else signal?.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
+  else signal?.addEventListener("abort", onCallerAbort, { once: true });
 
   // The agent enforces ONE cap per request; declare the larger budget on the
   // wire and cut each stream to its own budget here, so the caller's
@@ -162,6 +163,8 @@ export function sandboxExecutionHandle({ agent, cwd, argv, env, stdin, caps, sig
         state.delegate = delegate;
         if (controller.signal.aborted) delegate.terminate();
         return await delegate.done;
+      } finally {
+        signal?.removeEventListener("abort", onCallerAbort);
       }
     })();
 

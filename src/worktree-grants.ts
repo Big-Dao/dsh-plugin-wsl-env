@@ -201,8 +201,8 @@ async function linkedWorktree(fs: FileSystem, root: string, signal: AbortSignal)
  */
 export function apply(ctx: WorktreeGrantsContext): void {
   const grants = new Map<SessionLike, Grant>();
-  const warned = new Map<SessionLike, string>();
-  const disposed = new Set<AgentLike>();
+  const warned = new WeakMap<SessionLike, string>();
+  const disposed = new WeakSet<AgentLike>();
   const reads = new Set<Promise<void>>();
   const lifetime = new AbortController();
   ctx.effect(() => async () => {

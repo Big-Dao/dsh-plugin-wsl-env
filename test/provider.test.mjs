@@ -1931,10 +1931,10 @@ check("the managed DSH_* snapshot reaches the command frame's environment", asyn
   // The one-shot path merges the same two maps in bash-local's spawnSpec;
   // dropping them here made every managed fact invisible on the default path.
   assert.deepEqual(seen, {
-    DSH_HOME: "C:\\Users\\x",
+    DSH_HOME: "/mnt/c/Users/x",
     DSH_SESSION_ID: "s-1",
     DSH_WSL_DISTRO: "ubuntu",
-  }, "both maps ride the frame, the managed snapshot last");
+  }, "both maps ride the frame, the managed snapshot last, with PATH_TRANSLATED converted to Linux mount paths");
 });
 
 check("a denial signature on a confined failure reports denied: true", async () => {

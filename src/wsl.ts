@@ -214,7 +214,7 @@ function probeKey(wslPath: string, distro: string): string {
  * @param signal - the caller's lifetime.
  * @returns the probe's answer, or a rejection when the caller aborts first.
  */
-function raceProbeAbort<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+export function raceProbeAbort<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (signal === undefined) return pending;
   return new Promise<T>((resolvePromise, rejectPromise) => {
     if (signal.aborted) {

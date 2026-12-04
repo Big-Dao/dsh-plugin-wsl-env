@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { FsCodedError } from "../lib/fsio-text.js";
 import {
   isConfinedMutation,
+  modifyDeniedRefusal,
   mutationModeRefusal,
   outsideDistroRefusal,
   policyWorkspaceDistroRefusal,
@@ -165,6 +166,17 @@ check("readDeniedRefusal is its own code, not the workspace fence's", () => {
     refusal.message,
     'cannot read "/home/u/.ssh/id": the path is hidden from this session by denyReads (an operator setting). It is not a workspace fence, so a wider permission mode is not the remedy; ask the user to run the step themselves or to change denyReads.',
   );
+});
+
+check("modifyDeniedRefusal is the read refusal with another verb, under the same code", () => {
+  const refusal = modifyDeniedRefusal("/home/u/.ssh/id");
+  assert.equal(refusal.code, "FS_READ_DENIED", "a hidden path keeps the one code the tool layer passes through");
+  assert.equal(
+    refusal.message,
+    'cannot modify "/home/u/.ssh/id": the path is hidden from this session by denyReads (an operator setting). It is not a workspace fence, so a wider permission mode is not the remedy; ask the user to run the step themselves or to change denyReads.',
+  );
+  // The two texts are written once, so they cannot drift apart.
+  assert.equal(refusal.message, readDeniedRefusal("/home/u/.ssh/id").message.replace(/^cannot read /, "cannot modify "));
 });
 
 for (const [name, fn] of checks) await runCheck(name, fn);

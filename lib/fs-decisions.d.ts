@@ -1,8 +1,8 @@
 /**
  * The filesystem provider's POLICY DECISIONS, extracted from
  * `lib/index.js` so they are unit-testable in a bare checkout: which paths are
- * refused for naming another distro, which reads an operator's `denyReads`
- * list hides, which mode refuses a mutation outright,
+ * refused for naming another distro, which reads and changes an operator's
+ * `denyReads` list hides, which mode refuses a mutation outright,
  * which write guards refuse which intents, and how a substrate failure maps
  * onto the refusal the tool layer surfaces. Pure in, descriptor out — no I/O,
  * no peers (the provider wraps these descriptors in `FsError` at one choke
@@ -40,20 +40,22 @@ export declare function outsideDistroRefusal({ path, world, distro, restrictToDi
     restrictToDistro: boolean;
 }): Refusal | null;
 /**
- * The read guard's decision: a read whose physical path lies under a
- * `denyReads` entry — an operator's list of paths hidden from a confined
- * session — is refused. Deliberately NOT `FS_SANDBOX_DENIED`, for the same
- * reason as {@link outsideDistroRefusal}: the tool layer turns that code into
- * a denial marker plus an escalation offer, and a wider permission mode is
- * the wrong remedy to hold out here — the message says what is: the user runs
- * the step, or the operator changes the list. A code of this plugin's own,
- * outside the peer's `FS_ERROR_CODES` vocabulary, which the tool layer passes
- * through with its message.
+ * The read guard's decision.
  *
  * @param displayPath - the caller-facing path for the message.
  * @returns the refusal descriptor.
  */
 export declare function readDeniedRefusal(displayPath: string): Refusal;
+/**
+ * The change guard's decision: a write, an edit, a patch, a removal or either
+ * end of a move whose physical path is hidden is refused before anything is
+ * read or written. The kernel mask already fails the change itself; refusing
+ * it here is what keeps the read that precedes it from ever answering.
+ *
+ * @param displayPath - the caller-facing path for the message.
+ * @returns the refusal descriptor.
+ */
+export declare function modifyDeniedRefusal(displayPath: string): Refusal;
 /**
  * The mutationAgent decision: does THIS mutation route to the confined
  * resident? An absent policy (caller pre-checked), a disabled sandbox, and an

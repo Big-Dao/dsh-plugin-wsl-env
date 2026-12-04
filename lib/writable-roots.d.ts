@@ -91,7 +91,8 @@ export declare function writableRootsCheckArgv(wslPath: string, distro: string, 
  * A success is remembered for the process lifetime: the effective roots have
  * read-only parents, so the model cannot replace them, and the common roots
  * (`~/.npm`, `~/.cache`, …) are stable. A failed check is not remembered, so a
- * directory the operator creates while the app runs is believed next time.
+ * directory the operator creates while the app runs is believed next time —
+ * including when the runner throws synchronously rather than rejecting.
  *
  * @param options - the `wsl.exe` path, distro, effective roots and optional run override.
  * @returns resolved when every root is usable.

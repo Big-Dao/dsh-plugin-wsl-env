@@ -128,6 +128,37 @@ await check("an empty root list performs no check", async () => {
   assert.equal(calls, 0);
 });
 
+await check("a runner that throws synchronously is not remembered as a failure: every call re-probes", async () => {
+  resetWritableRootsChecks();
+  let calls = 0;
+  const root = "/home/andy/.npm";
+  // Not an async function: it throws before returning a promise, so the
+  // rejection exists before the check has been recorded.
+  const input = { wslPath: "wsl.exe", distro: "Ubuntu", roots: [root], run: () => { calls += 1; throw new Error("wsl.exe failed: 0|missing"); } };
+  const refused = (/** @type {unknown} */ error) => error instanceof WritableRootError && error.root === root;
+  await assert.rejects(() => ensureWritableRoots(input), refused);
+  await assert.rejects(() => ensureWritableRoots(input), refused);
+  assert.equal(calls, 2, "both calls reached the distro instead of the second one being refused from a remembered rejection");
+});
+
+await check("forgetting a failed check keeps the record a later caller has put in its place", async () => {
+  resetWritableRootsChecks();
+  const root = "/home/andy/.npm";
+  // The failed check is forgotten by a rejection handler, which runs on a
+  // later microtask. Nothing is awaited in between: the cache is cleared and
+  // a second caller records a fresh, succeeding check under the same key
+  // while that handler is still queued.
+  const first = ensureWritableRoots({ wslPath: "wsl.exe", distro: "Ubuntu", roots: [root], run: () => { throw new Error("wsl.exe failed: 0|missing"); } });
+  resetWritableRootsChecks();
+  let probes = 0;
+  const succeeding = { wslPath: "wsl.exe", distro: "Ubuntu", roots: [root], run: async () => { probes += 1; return ""; } };
+  const second = ensureWritableRoots(succeeding);
+  await assert.rejects(first, (error) => error instanceof WritableRootError);
+  await second;
+  await ensureWritableRoots(succeeding);
+  assert.equal(probes, 1, "the earlier failure's cleanup did not evict the later caller's success");
+});
+
 await check("the constructor check accepts distro spelling and rejects host spelling", () => {
   validateWritableRootsConfig([]);
   validateWritableRootsConfig(["/home/andy/.npm", "~/.cache", "~"]);

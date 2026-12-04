@@ -98,7 +98,7 @@ check("the git snapshot's scratch directories are bound before the separator", (
     "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/index-1",
     "/mnt/c/Users/you/AppData/Local/Temp/dsh-git",
   ], "the index file's scratch directory and the object store's parent are granted, deduplicated");
-  const separator = route.argv.lastIndexOf(SEPARATOR);
+  const separator = route.argv.indexOf(SEPARATOR);
   assert.deepEqual(route.argv.slice(separator - 6, separator), [
     "--bind", "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/index-1", "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/index-1",
     "--bind", "/mnt/c/Users/you/AppData/Local/Temp/dsh-git", "/mnt/c/Users/you/AppData/Local/Temp/dsh-git",
@@ -140,6 +140,36 @@ check("a value that is not a path is not translated and grants nothing", () => {
   assert.deepEqual(sandboxScratchBinds({ GIT_AUTHOR_NAME: "Ada", GIT_CONFIG_COUNT: "0" }), []);
   assert.deepEqual(sandboxScratchBinds(undefined), []);
   assert.deepEqual(sandboxScratchBinds({ GIT_OBJECT_DIRECTORY: "/home/you/objects" }), [], "an already-distro path needs no bind");
+});
+
+check("non-scratch GIT_* variables do not receive writable binds, and .. segments normalize", () => {
+  assert.deepEqual(sandboxScratchBinds({
+    GIT_CONFIG_GLOBAL: "C:\\Users\\alice\\.gitconfig",
+    GIT_DIR: "\\\\wsl.localhost\\ubuntu\\home\\alice\\repo\\.git",
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: "C:\\Users\\alice\\objects",
+  }), [], "read-only or selector GIT_* variables never widen writable binds");
+  assert.deepEqual(sandboxScratchBinds({
+    GIT_INDEX_FILE: "C:\\Users\\alice\\temp\\nested\\..\\index",
+  }), ["/mnt/c/Users/alice/temp"], ".. segments fold before the parent directory is taken");
+});
+
+check("an inner command carrying its own -- separator keeps binds and coordinate translation on the bwrap separator", () => {
+  const route = sandboxSpawnRewrite({
+    argv: [
+      "bwrap", "--ro-bind", "/", "/", SEPARATOR,
+      "git", "-C", "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj", "diff", SEPARATOR, "src/index.ts",
+    ],
+    cwd: UNC,
+    wslPath: "wsl.exe",
+    env: { GIT_INDEX_FILE: "C:\\Users\\you\\Temp\\idx\\index" },
+  });
+  assert.ok(route);
+  assert.deepEqual(route.argv, [
+    "bwrap", "--ro-bind", "/", "/",
+    "--bind", "/mnt/c/Users/you/Temp/idx", "/mnt/c/Users/you/Temp/idx",
+    SEPARATOR,
+    "git", "-C", "/home/andy/proj", "diff", SEPARATOR, "src/index.ts",
+  ], "binds land before the first -- and host coordinates between the two -- separators still translate");
 });
 
 for (const [name, fn] of checks) await runCheck(name, fn, tally);

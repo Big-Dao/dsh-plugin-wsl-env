@@ -21,8 +21,9 @@
  * earlier `--ro-bind / /`, and the arguments still precede the profile's
  * closing `--`.
  *
- * Only the directories of path-shaped `GIT_*` values are granted — the
- * caller's own scratch, never the whole temp root.
+ * Only the directories of the explicit scratch-write `GIT_*` values
+ * (`GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`) are granted — the caller's own
+ * scratch, never arbitrary `GIT_*` paths or the whole temp root.
  *
  * This is a TypeScript source built to `lib/sandbox-route.js`; edit THIS file
  * and run `pnpm run build` — the artifact under `lib/` is generated, and

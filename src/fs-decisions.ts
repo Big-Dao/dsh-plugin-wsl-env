@@ -1,7 +1,8 @@
 /**
  * The filesystem provider's POLICY DECISIONS, extracted from
  * `lib/index.js` so they are unit-testable in a bare checkout: which paths are
- * refused for naming another distro, which mode refuses a mutation outright,
+ * refused for naming another distro, which reads an operator's `denyReads`
+ * list hides, which mode refuses a mutation outright,
  * which write guards refuse which intents, and how a substrate failure maps
  * onto the refusal the tool layer surfaces. Pure in, descriptor out — no I/O,
  * no peers (the provider wraps these descriptors in `FsError` at one choke
@@ -51,6 +52,28 @@ export function outsideDistroRefusal({ path, world, distro, restrictToDistro }: 
     `"${path}" names a path in another WSL distro, and this profile pins its filesystem to "${distro}" ` +
       `(restrictToDistro: true). Open a session in that distro, or set restrictToDistro: false.`,
     "FS_OUTSIDE_DISTRO",
+  );
+}
+
+/**
+ * The read guard's decision: a read whose physical path lies under a
+ * `denyReads` entry — an operator's list of paths hidden from a confined
+ * session — is refused. Deliberately NOT `FS_SANDBOX_DENIED`, for the same
+ * reason as {@link outsideDistroRefusal}: the tool layer turns that code into
+ * a denial marker plus an escalation offer, and a wider permission mode is
+ * the wrong remedy to hold out here — the message says what is: the user runs
+ * the step, or the operator changes the list. A code of this plugin's own,
+ * outside the peer's `FS_ERROR_CODES` vocabulary, which the tool layer passes
+ * through with its message.
+ *
+ * @param displayPath - the caller-facing path for the message.
+ * @returns the refusal descriptor.
+ */
+export function readDeniedRefusal(displayPath: string): Refusal {
+  return refusal(
+    `cannot read "${displayPath}": the path is hidden from this session by denyReads (an operator setting). ` +
+      `It is not a workspace fence, so a wider permission mode is not the remedy; ask the user to run the step themselves or to change denyReads.`,
+    "FS_READ_DENIED",
   );
 }
 

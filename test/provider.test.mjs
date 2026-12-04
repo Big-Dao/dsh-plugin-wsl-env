@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
-import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
+import { SandboxInvalidRootError, SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
 import { WslShellExecutor, WslFileSystem } from "../lib/index.js";
 import { resetDenyReadsCache } from "../lib/deny-reads.js";
 import { resetSocketIsolationCache } from "../lib/socket-isolation.js";
@@ -33,6 +33,7 @@ import { newTally, runCheck, skip, skipNote } from "./skip.mjs";
 import shellEntry, { WslShellExecutor as ShellEntryNamed } from "../lib/shell.js";
 import fsEntry, { WslFileSystem as FsEntryNamed } from "../lib/fs.js";
 import { FsCodedError } from "../lib/fsio-text.js";
+import { readDeniedRefusal } from "../lib/fs-decisions.js";
 import { WslAgent } from "../lib/agent.js";
 import { SessionRuntimes } from "../lib/session-runtime.js";
 
@@ -122,6 +123,7 @@ const asTransportFactory = (factory) => /** @type {TransportFactory} */ (/** @ty
  * @property {string[]} resolveCalls - the Linux coordinates `resolve` was handed.
  * @property {(linuxPath: string) => Promise<{ displayPath: string, targetKey: FsTargetKey }>} resolve
  * @property {(target: { displayPath: string }) => Promise<{ version: string, operation?: string }>} [writeText] - scripted by the fence check.
+ * @property {(target: { displayPath: string }) => Promise<string>} [readText] - scripted by the read checks.
  */
 
 /**
@@ -171,10 +173,10 @@ const spawnView = (executor) => /** @type {OneShotSeam} */ (/** @type {unknown} 
 
 /**
  * A filesystem provider over a fake substrate; the agent never spawns.
- * @param {{ sandbox?: boolean, restrictToDistro?: boolean, sessionSandbox?: boolean | "auto", distro?: string, policy?: { mode: "read-only"|"workspace-write"|"danger-full-access", workspaceRoot: string }, wslPath?: string, writableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", interopVisibility?: "visible" | "masked" | "disabled" }} [options] - the provider switches, the distro mode, the policy the fake resolves, an optional `wslPath` for the home and default-distro probes, root grants, the socket stance and the interop stance.
+ * @param {{ sandbox?: boolean, restrictToDistro?: boolean, sessionSandbox?: boolean | "auto", distro?: string, policy?: { mode: "read-only"|"workspace-write"|"danger-full-access", workspaceRoot: string }, wslPath?: string, writableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled" }} [options] - the provider switches, the distro mode, the policy the fake resolves, an optional `wslPath` for the home and default-distro probes, root grants, the socket stance, the deny list and the interop stance.
  * @returns {{ fs: WslFileSystem, substrate: MockSubstrate, ctx: Context }} the provider, its scripted substrate and its context.
  */
-function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, policy, sessionSandbox = false, wslPath, writableRoots, socketIsolation, interopVisibility } = {}) {
+function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, policy, sessionSandbox = false, wslPath, writableRoots, socketIsolation, denyReads, interopVisibility } = {}) {
   // The unit suite must never resolve the packaged native binary: no wsl.exe.
   configureAgentBackend("shell");
   const resolved = policy ?? { mode: "workspace-write", workspaceRoot: WORKSPACE };
@@ -188,6 +190,7 @@ function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, poli
     ...(wslPath !== undefined ? { wslPath } : {}),
     ...(writableRoots === undefined ? {} : { writableRoots }),
     ...(socketIsolation === undefined ? {} : { socketIsolation }),
+    ...(denyReads === undefined ? {} : { denyReads }),
     ...(interopVisibility === undefined ? {} : { interopVisibility }),
   }));
   /** @type {MockSubstrate} */
@@ -567,6 +570,7 @@ check("a denyReads entry that swallows the workspace or a grant is an invalid ro
 check("an invalid denyReads entry fails at construction", () => {
   assert.throws(() => makeExecutor({ denyReads: ["relative/path"] }), /denyReads: /);
   assert.throws(() => makeExecutor({ denyReads: ["C:\\Users"] }), /denyReads: /);
+  assert.throws(() => makeFs({ denyReads: ["relative/path"] }), /denyReads: /);
 });
 
 check("confined commands carry the row's denyReads masks into the profile", async () => {
@@ -671,6 +675,290 @@ check("a denyReads probe failure refuses the command before anything starts conf
   );
   assert.equal(core.confineCalls.length, 0, "no profile was built for a command that never ran");
   assert.equal(acquired.length, 0, "no session runtime was acquired for a command that never ran");
+});
+
+check("a read under a denyReads path is refused with FS_READ_DENIED, by physical path", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/.ssh"] });
+  fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  substrate.readText = async () => "PRIVATE KEY";
+  // `proj/alias` is a symlink the model created with a command: the target's identity is physical.
+  substrate.resolve = async (linuxPath) => ({ displayPath: linuxPath, targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}${linuxPath.replaceAll("/proj/alias/", "/.ssh/").replaceAll("/", "\\")}`) });
+  const throughLink = await fs.resolve("/home/andy/proj/alias/id");
+  await assert.rejects(() => fs.readText(throughLink), (error) => /** @type {{code?: string}} */ (error).code === "FS_READ_DENIED");
+  const plain = await fs.resolve("/home/andy/proj/a.ts");
+  assert.equal(await fs.readText(plain), "PRIVATE KEY", "a path outside the list still reads");
+});
+
+check("without denyReads a read adds no round trip, and danger-full-access reads a listed path", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs();
+  substrate.readText = async () => "plain";
+  const target = await fs.resolve("/home/andy/proj/a.ts");
+  assert.equal(await fs.readText(target), "plain");
+  assert.equal(substrate.resolveCalls.length, 1, "the guard resolves nothing when the list is empty");
+  const { fs: open, substrate: openSubstrate } = makeFs({ policy: { mode: "danger-full-access", workspaceRoot: WORKSPACE }, denyReads: ["~/.ssh"] });
+  let probes = 0;
+  open.denyReadsProbe = async () => { probes += 1; return "d /home/andy/.ssh\n"; };
+  openSubstrate.readText = async () => "PRIVATE KEY";
+  const key = await open.resolve("/home/andy/.ssh/id");
+  assert.equal(await open.readText(key), "PRIVATE KEY", "an unfenced deployment reads a listed path");
+  assert.equal(probes, 0);
+});
+
+check("denyReads keep the command and write runtimes one", async () => {
+  resetDenyReadsCache();
+  const { fs } = makeFs({ sessionSandbox: true, denyReads: ["~/.ssh"] });
+  const { executor } = makeExecutor({ sessionSandbox: true, denyReads: ["~/.ssh"] });
+  fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  executor.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  /** @type {Array<{ argvPrefix: string[] }>} */
+  const spawns = [];
+  const registry = new SessionRuntimes({
+    spawnAgent: (options) => {
+      spawns.push(options);
+      return /** @type {WslAgent} */ (/** @type {unknown} */ ({ close: async () => {} }));
+    },
+    stopScope: () => {},
+  });
+  fs.sessionRuntimes = registry;
+  executor.sessionRuntimes = registry;
+  const resolved = /** @type {Parameters<WslShellExecutor["sessionRuntimeFor"]>[1]} */ (/** @type {unknown} */ ({ workdir: WORKSPACE }));
+  const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, sessionId: "session-deny-reads" };
+  const shellMasks = await executor.denyMasksFor(DISTRO, "workspace-write", WORKSPACE);
+  const fsMasks = await fs.denyMasksFor(DISTRO, "workspace-write", WORKSPACE);
+  const shell = executor.sessionRuntimeFor(policy, resolved, DISTRO, [], [], false, shellMasks);
+  const fsEntry = fs.sessionRuntimeFor(policy, DISTRO, [], [], false, fsMasks);
+  assert.ok(shell);
+  assert.equal(shell, fsEntry, "the command and write rows share the masked runtime");
+  const prefix = spawns[0]?.argvPrefix ?? [];
+  const dir = prefix.indexOf("/home/andy/.ssh");
+  assert.ok(dir > 0, "the runtime shadows the listed directory");
+  assert.deepEqual(prefix.slice(dir - 1, dir + 2), ["--tmpfs", "/home/andy/.ssh", "--remount-ro"]);
+  await executor.disposeSessionRuntimes();
+  await fs.disposeSessionRuntimes();
+});
+
+check("the confined write resident carries the row's denyReads masks", async () => {
+  resetDenyReadsCache();
+  const { fs } = makeFs({ denyReads: ["~/.ssh"] });
+  fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  fs.sandbox = coreStub(true);
+  const agent = await fs.mutationAgent({ mode: "workspace-write", workspaceRoot: WORKSPACE });
+  const prefix = /** @type {{ argvPrefix: string[] }} */ (/** @type {unknown} */ (agent)).argvPrefix;
+  const dir = prefix.indexOf("/home/andy/.ssh");
+  assert.ok(dir > 0 && prefix[dir - 1] === "--tmpfs" && prefix[dir + 1] === "--remount-ro", "the write resident's profile shadows the listed directory read-only");
+});
+
+check("a confined mutation with sessionSandbox runs in the masked runtime the command row shares", async () => {
+  resetDenyReadsCache();
+  const { fs } = makeFs({ sessionSandbox: true, denyReads: ["~/.ssh"] });
+  const { executor } = makeExecutor({ sessionSandbox: true, denyReads: ["~/.ssh"] });
+  fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  executor.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  fs.sandbox = coreStub(true);
+  fs.sessionScopeProbe = async () => "ok";
+  /** @type {Array<{ argvPrefix: string[] }>} */
+  const spawns = [];
+  const registry = new SessionRuntimes({
+    spawnAgent: (options) => {
+      spawns.push(options);
+      return /** @type {WslAgent} */ (/** @type {unknown} */ ({ close: async () => {} }));
+    },
+    stopScope: () => {},
+  });
+  fs.sessionRuntimes = registry;
+  executor.sessionRuntimes = registry;
+  const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, sessionId: "session-deny-write" };
+  const agent = await fs.mutationAgent(policy);
+  const resolved = /** @type {Parameters<WslShellExecutor["sessionRuntimeFor"]>[1]} */ (/** @type {unknown} */ ({ workdir: WORKSPACE }));
+  const shell = executor.sessionRuntimeFor(policy, resolved, DISTRO, [], [], false, await executor.denyMasksFor(DISTRO, "workspace-write", WORKSPACE));
+  assert.ok(shell);
+  assert.equal(agent, shell.agent, "the confined write runs on the command row's runtime agent");
+  assert.equal(spawns.length, 1, "one runtime serves both rows");
+  const prefix = spawns[0]?.argvPrefix ?? [];
+  const dir = prefix.indexOf("/home/andy/.ssh");
+  assert.deepEqual(prefix.slice(dir - 1, dir + 2), ["--tmpfs", "/home/andy/.ssh", "--remount-ro"], "the runtime's profile shadows the listed directory");
+  await executor.disposeSessionRuntimes();
+  await fs.disposeSessionRuntimes();
+});
+
+check("a confined write refuses a workspace or grant inside a denyReads path before any runtime", async () => {
+  resetDenyReadsCache();
+  // One provider per scenario, so each refusal can only come from the
+  // argument under test: a fixture holding both would let a dropped
+  // argument hide behind the other path's refusal.
+  const wired = (/** @type {string[] | undefined} */ writableRoots, /** @type {unknown[]} */ acquired) => {
+    const { fs } = makeFs({ sessionSandbox: true, writableRoots, denyReads: ["~/.ssh"] });
+    fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+    fs.writableRootsProbe = async () => "";
+    fs.sessionScopeProbe = async () => "ok";
+    fs.sandbox = coreStub(true);
+    fs.sessionRuntimes = /** @type {WslFileSystem["sessionRuntimes"]} */ (/** @type {unknown} */ ({
+      /** @param {{ distro: string, sessionId?: string }} request - the runtime request. */
+      acquire: (request) => {
+        acquired.push(request);
+        return { key: "fs-runtime", unit: "u", agent: asAgent({ exec: async () => ({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } }) }), distro: request.distro, wslPath: "wsl.exe", refs: 1, sessionId: request.sessionId ?? "" };
+      },
+      /** A scripted registry keeps everything it handed out. */
+      holds: () => true,
+      /** @param {string} key - the registry key. */
+      release: async (key) => {},
+    }));
+    return fs;
+  };
+  // The command row's verdict and vocabulary: the peer's template names the
+  // refused path's role, and the operator trims a different list for each.
+  const invalidRoot = (/** @type {unknown} */ error, /** @type {string} */ subject) => error instanceof SandboxInvalidRootError
+    && /** @type {{ message?: string }} */ (error).message?.startsWith(`Invalid ${subject} `) === true;
+  /** @type {unknown[]} */
+  const workspaceRuns = [];
+  await assert.rejects(
+    () => wired(undefined, workspaceRuns).mutationAgent({ mode: "workspace-write", workspaceRoot: "\\\\wsl.localhost\\ubuntu\\home\\andy\\.ssh\\proj" }),
+    (error) => invalidRoot(error, "workspace directory"),
+    "a workspace inside the list is refused",
+  );
+  assert.equal(workspaceRuns.length, 0, "no runtime is acquired for a write whose workspace is hidden");
+  /** @type {unknown[]} */
+  const grantRuns = [];
+  await assert.rejects(
+    () => wired(["/home/andy/.ssh/work"], grantRuns).mutationAgent({ mode: "workspace-write", workspaceRoot: WORKSPACE }),
+    (error) => invalidRoot(error, "additional writable directory"),
+    "a writable grant inside the list is refused",
+  );
+  assert.equal(grantRuns.length, 0, "no runtime is acquired for a write whose grant is hidden");
+});
+
+check("every read entry refuses a denied target before the substrate is reached", async () => {
+  resetDenyReadsCache();
+  // A `wslPath` that cannot spawn keeps the check hermetic: `watch` is the one
+  // entry that arms a distro loop instead of calling the substrate, so a
+  // missing guard there fails on a spawn error, never on a real distro.
+  const { fs, substrate } = makeFs({ denyReads: ["~/.ssh"], wslPath: "definitely-not-wsl.exe" });
+  fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  // `proj/alias` is a symlink a command planted in the workspace: `lstat` takes
+  // a path, not a target, and its verdict follows the physical path all the same.
+  // Like the real substrate, `resolve` answers the PHYSICAL path as the display
+  // path too — so a refusal naming the caller's spelling is a deliberate choice.
+  const physical = (/** @type {string} */ linuxPath) => linuxPath.replace("/proj/alias", "/.ssh");
+  substrate.resolve = async (linuxPath) => ({ displayPath: physical(linuxPath), targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}${physical(linuxPath).replaceAll("/", "\\")}`) });
+  const denied = { displayPath: "/home/andy/.ssh/id", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\.ssh\\id`) };
+  const directory = { displayPath: "/home/andy/.ssh", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\.ssh`) };
+  // A target resolved BEFORE the link existed, or built by hand: its key still
+  // spells the path through the link, so only a fresh resolve sees `.ssh`.
+  const stale = { displayPath: "/home/andy/proj/alias/id", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\proj\\alias\\id`) };
+  /** @type {string[]} */
+  const reached = [];
+  const substrateMethods = methodTable(substrate);
+  for (const name of ["stat", "lstat", "readText", "streamText", "readBytes", "readByteRange", "listDir"]) {
+    substrateMethods[name] = async () => {
+      reached.push(name);
+      throw new Error(`the substrate's ${name} must not be reached under a denied path`);
+    };
+  }
+  /** @type {Array<[string, () => Promise<unknown>, string]>} */
+  const entries = [
+    ["stat", () => fs.stat(denied), denied.displayPath],
+    ["lstat", () => fs.lstat("/home/andy/proj/alias/id"), "/home/andy/proj/alias/id"],
+    ["readText", () => fs.readText(denied), denied.displayPath],
+    ["streamText", () => fs.streamText(denied), denied.displayPath],
+    ["readBytes", () => fs.readBytes(denied, undefined, 1024), denied.displayPath],
+    ["readByteRange", () => fs.readByteRange(denied, { offset: 0, length: 4 }), denied.displayPath],
+    ["listDir", () => fs.listDir(directory), directory.displayPath],
+    ["watch", () => fs.watch(directory, () => {}, new AbortController().signal), directory.displayPath],
+    ["readText through a stale target", () => fs.readText(stale), stale.displayPath],
+  ];
+  for (const [name, run, displayPath] of entries) {
+    // The code AND the byte-identical text: the seam must deliver the refusal
+    // as `readDeniedRefusal` wrote it, not re-wrapped as a substrate failure.
+    await assert.rejects(
+      run,
+      (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_READ_DENIED" && error.message === readDeniedRefusal(displayPath).message,
+      `${name} refuses with the plugin's own code and text`,
+    );
+  }
+  assert.equal(reached.length, 0, "a refused read never reaches the substrate");
+  // The control: with the list on, a path outside it is still served.
+  substrateMethods.lstat = async () => {
+    reached.push("lstat");
+    return { type: "file" };
+  };
+  assert.equal((await fs.lstat("/home/andy/proj/a.ts"))?.type, "file", "a path outside the list still lstats");
+  assert.deepEqual(reached, ["lstat"]);
+});
+
+check("a watch target in another distro is refused by the distro fence before the deny list is probed", async () => {
+  resetDenyReadsCache();
+  // The unspawnable `wslPath` keeps a misplaced guard from reaching a distro.
+  const { fs } = makeFs({ denyReads: ["~/.ssh"], wslPath: "definitely-not-wsl.exe" });
+  let probes = 0;
+  fs.denyReadsProbe = async () => {
+    probes += 1;
+    return "d /home/andy/.ssh\n";
+  };
+  await assert.rejects(
+    () => fs.watch({ displayPath: "/home/andy/.ssh/id", targetKey: FsTargetKey("\\\\wsl.localhost\\debian\\home\\andy\\.ssh\\id") }, () => {}, new AbortController().signal),
+    (error) => /** @type {{ code?: string }} */ (error).code === "FS_OUTSIDE_DISTRO",
+  );
+  assert.equal(probes, 0, "a pinned profile does not probe another distro for a target it refuses anyway");
+});
+
+check("sandbox: false reads a listed path without probing, like danger-full-access", async () => {
+  resetDenyReadsCache();
+  // The deployment default stays `workspace-write`: the sandbox switch alone
+  // is what leaves this deployment unfenced, and the read must agree.
+  const { fs, substrate } = makeFs({ sandbox: false, denyReads: ["~/.ssh"] });
+  let probes = 0;
+  fs.denyReadsProbe = async () => { probes += 1; return "d /home/andy/.ssh\n"; };
+  substrate.readText = async () => "PRIVATE KEY";
+  const key = await fs.resolve("/home/andy/.ssh/id");
+  assert.equal(await fs.readText(key), "PRIVATE KEY", "an unfenced deployment reads a listed path");
+  assert.equal(probes, 0);
+  assert.equal(substrate.resolveCalls.length, 1, "the guard resolves nothing on an unfenced deployment");
+});
+
+check("a failed denyReads probe refuses the read instead of serving it un-denied", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/.ssh"] });
+  fs.denyReadsProbe = async () => {
+    throw new Error("no answer");
+  };
+  let reads = 0;
+  substrate.readText = async () => {
+    reads += 1;
+    return "PRIVATE KEY";
+  };
+  // A path OUTSIDE the list: without the facts there is no way to tell, so the
+  // read fails closed with the resolver's own refusal rather than risk a leak.
+  const target = await fs.resolve("/home/andy/proj/a.ts");
+  await assert.rejects(
+    () => fs.readText(target),
+    (error) => /** @type {{code?: string}} */ (error).code === "SANDBOX_UNAVAILABLE",
+  );
+  assert.equal(reads, 0, "the substrate is never asked");
+});
+
+check("a cancelled read keeps the seam's FS_ABORTED dialect with a deny list on", async () => {
+  resetDenyReadsCache();
+  const { fs, substrate } = makeFs({ denyReads: ["~/.ssh"] });
+  fs.denyReadsProbe = async () => "d /home/andy/.ssh\n";
+  // The real substrate answers an aborted signal before it reads. The mock
+  // repeats that dialect, so what is under test is the guard's own handling:
+  // handing the probe this signal would surface its RAW reason instead.
+  /**
+   * @param {{ displayPath: string }} target - the resolved target.
+   * @param {AbortSignal} [signal] - the read's cancellation.
+   * @returns {Promise<string>} the text, for a call that was not cancelled.
+   */
+  substrate.readText = async (target, signal) => {
+    if (signal?.aborted) throw new FsCodedError("read aborted", "FS_ABORTED");
+    return "PRIVATE KEY";
+  };
+  const target = await fs.resolve("/home/andy/proj/a.ts");
+  await assert.rejects(
+    () => fs.readText(target, AbortSignal.abort(new Error("caller cancelled"))),
+    (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_ABORTED",
+  );
 });
 
 check("the shell and filesystem runtime profiles honor maskInterop", async () => {

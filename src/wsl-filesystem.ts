@@ -1,10 +1,10 @@
 import z from "@deepseek-ai/schemastery";
 import { randomUUID } from "node:crypto";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
-import { FsError } from "@deepseek-ai/dsh-fs";
+import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
 import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
-import { isRelativeWorldPath, isWorldPathUnder, toWorldPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
-import { isConfinedMutation, mutationModeRefusal, outsideDistroRefusal, policyWorkspaceDistroRefusal, shareSubstrateRefusal, substrateFailure, workspaceWriteDenial } from "./fs-decisions.js";
+import { isRelativeWorldPath, isWorldPathUnder, posixToUnc, toWorldPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
+import { isConfinedMutation, mutationModeRefusal, outsideDistroRefusal, policyWorkspaceDistroRefusal, readDeniedRefusal, shareSubstrateRefusal, substrateFailure, workspaceWriteDenial } from "./fs-decisions.js";
 import { isDefaultDistro, pinnedDistro, selectDistro } from "./distro-route.js";
 import { WslSandbox } from "./sandbox.js";
 import { bwrapFailure, missingBwrapRemedy } from "./sandbox-core.js";
@@ -20,11 +20,12 @@ import { installMessagesLocale } from "./messages.js";
 import type { SessionRuntimeEntry } from "./session-runtime.js";
 import { defaultDistro, runCapture } from "./wsl.js";
 import { validateWritableRootsConfig } from "./writable-roots.js";
+import { EMPTY_DENY_MASKS, isDeniedReadPath, validateDenyReadsConfig, type DenyMasks } from "./deny-reads.js";
 import { SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import type { Context } from "@deepseek-ai/cordis";
 import type { FileSystem, FsDeleteOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsErrorCode, FsInfo, FsMoveOutcome, FsPathInfo, FsTarget, FsVersion, FsWriteBytesOutcome, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
 import type { ConfinedSandboxMode, SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
-import { ProviderRuntimeBook, distroHome, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted, wslWritableRoots, SessionEndWatch } from "./provider-common.js";
+import { ProviderRuntimeBook, distroHome, effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted, wslWritableRoots, SessionEndWatch } from "./provider-common.js";
 
 type PatchHunks = Parameters<FileSystem["patchText"]>[1];
 type MoveFileOptions = Parameters<FileSystem["moveFile"]>[2];
@@ -58,6 +59,8 @@ interface WslFileSystemConfig {
   interopVisibility?: "visible" | "masked" | "disabled";
   /** Which socket surfaces a confined resident cannot reach. */
   socketIsolation: SocketIsolation;
+  /** Distro paths hidden from the file tools and the confined write resident; `~` entries hit the distro home. */
+  denyReads?: string[];
   /** Extra distro directories granted read-write under `workspace-write`. */
   writableRoots?: string[];
   /** Whether paths leaving the distro are refused. */
@@ -164,6 +167,31 @@ export class WslFileSystem extends LocalFileSystem {
      */
     socketIsolation: z.union(["off", "session-bus", "strict"]).default("off"),
     /**
+     * Distro paths hidden from this row's file tools and confined writes —
+     * the same list and the same rules as `wsl-shell`'s key. A read tool
+     * (`stat`, `lstat`, `readText`, `streamText`, `readBytes`, `readByteRange`,
+     * `listDir`, `watch`) refuses a target whose physical path — symlinks
+     * resolved inside the distro, so a link planted in the workspace hides
+     * nothing — lies under an entry, with `FS_READ_DENIED`: a code of this
+     * plugin's own, so the tool layer passes the refusal through instead of
+     * offering a wider permission mode. The confined write resident and its
+     * session runtime carry the same masks, which keeps the command and write
+     * rows on one runtime and one mount table; write the same list on both
+     * rows, since a different list is a different runtime key. Each entry is
+     * resolved inside the distro (`~` and `~/...` expand against the distro
+     * user's home), probed once per distro and list and re-run after a short
+     * TTL. Fail-closed: a distro that cannot answer the probe refuses the
+     * read or the confined write rather than serving it un-denied, and so
+     * does a confined write whose workspace or `writableRoots` grant lies
+     * inside an entry, which the sandbox would otherwise bind visible again.
+     * Only confined modes are affected — `sandbox: false` and
+     * `danger-full-access` see everything — and the boundary stays
+     * `enforcement: partial`. The search tools do not read this key: their
+     * list is the `subprocess-wsl` row's copy. Default empty: nothing is
+     * hidden, and a read costs no extra round trip.
+     */
+    denyReads: z.array(z.string()).default([]),
+    /**
      * Extra directories under `workspace-write`, in distro spelling — the
      * same list and same rules as `wsl-shell`'s key. Confined writes bind
      * them, and the fs fence accepts them; keep the two rows' lists equal so
@@ -234,6 +262,8 @@ export class WslFileSystem extends LocalFileSystem {
   declare writableRootsProbe: (argv: string[]) => Promise<string>;
   /** The socket-facts probe's runner; tests substitute it. */
   declare socketIsolationProbe: (argv: string[]) => Promise<string>;
+  /** The denyReads probe's runner; tests substitute it. */
+  declare denyReadsProbe: (argv: string[]) => Promise<string>;
 
   /**
    * Per-distro homes, delegated to the shared runtime book: `provider-common`'s
@@ -264,6 +294,7 @@ export class WslFileSystem extends LocalFileSystem {
     if (refusal !== null) throw new Error(refusal.message);
     super(ctx, config);
     validateWritableRootsConfig(config.writableRoots);
+    validateDenyReadsConfig(config.denyReads);
     installMessagesLocale(ctx);
     this.resolvedDistro = pinnedDistro(config.distro) ?? "";
     this.resolvedHome = undefined;
@@ -279,6 +310,7 @@ export class WslFileSystem extends LocalFileSystem {
     this.sessionScopeProbe = (argv) => runCapture(argv);
     this.writableRootsProbe = (argv) => runCapture(argv);
     this.socketIsolationProbe = (argv) => runCapture(argv);
+    this.denyReadsProbe = (argv) => runCapture(argv);
     // The preset realm this row lives in is the PROCESS's, not the session's:
     // upstream disposes it only when the preset definition is unregistered, so
     // this disposer is the process-level backstop. The session's end is the
@@ -446,6 +478,41 @@ export class WslFileSystem extends LocalFileSystem {
   }
 
   /**
+   * The deny masks a confined write resident's profile binds — and the list
+   * the read guard compares physical paths against — resolved from the row's
+   * `denyReads` entries. Empty — with no probe and no extra round trip — when
+   * the sandbox is off, the mode is unconfined, or the list is empty. The
+   * verdict and its error mapping live in {@link effectiveDenyMasks}, so this
+   * row resolves the list exactly as the shell row does.
+   *
+   * @param distro - the distro the masks are resolved in.
+   * @param mode - the file-effect mode the operation runs under.
+   * @param workspaceRoot - the policy workspace, in any coordinate system;
+   *   `undefined` skips the conflict check.
+   * @param writableRoots - the extra roots the profile binds, checked against
+   *   the list as well.
+   * @param signal - optional cancellation for the one-time probe.
+   * @returns the physical paths to hide.
+   * @throws {SandboxInvalidRootError} when an entry is invalid or swallows
+   *   the workspace or a grant.
+   * @throws {SandboxUnavailableError} when the probe cannot answer.
+   */
+  async denyMasksFor(distro: string, mode: string | undefined, workspaceRoot: string | undefined, writableRoots?: readonly string[], signal?: AbortSignal): Promise<DenyMasks> {
+    const config = this.wslConfig;
+    return effectiveDenyMasks({
+      entries: config.denyReads,
+      sandbox: config.sandbox,
+      mode,
+      distro,
+      workspaceRoot,
+      writableRoots,
+      wslPath: config.wslPath,
+      run: this.denyReadsProbe,
+      signal,
+    });
+  }
+
+  /**
    * The persistent session runtime for one confined mutation, when
    * `sessionSandbox` is on. The key is the shell executor's key for the same
    * session/policy, so the write and the commands share one agent, one mount
@@ -455,14 +522,15 @@ export class WslFileSystem extends LocalFileSystem {
    * @param policy - the resolved confined policy.
    * @param distro - the resolved distro name.
    * @param writableRoots - the effective extra roots the runtime binds.
+   * @param denyMasks - the physical paths the runtime's profile hides.
    * @returns the runtime entry, or undefined when the mode is off.
    */
-  sessionRuntimeFor(policy: { mode: string, workspaceRoot: string, sessionId?: string }, distro: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false): SessionRuntimeEntry | undefined {
+  sessionRuntimeFor(policy: { mode: string, workspaceRoot: string, sessionId?: string }, distro: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false, denyMasks: DenyMasks = EMPTY_DENY_MASKS): SessionRuntimeEntry | undefined {
     const config = this.wslConfig;
     if (!config.sessionSandbox) return undefined;
     const workspaceRoot = policy.workspaceRoot || config.cwd;
     const sessionId = policy.sessionId || this.sessionRuntimeOwner;
-    const key = SessionRuntimes.key({ sessionId, wslPath: config.wslPath, distro, workspaceRoot, mode: policy.mode, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop });
+    const key = SessionRuntimes.key({ sessionId, wslPath: config.wslPath, distro, workspaceRoot, mode: policy.mode, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop, denyMasks });
     const held = this.runtimeBook.sessionRuntimeEntries.get(key);
     if (held !== undefined) {
       // A session end tears its runtimes down through every holder. One that
@@ -482,6 +550,7 @@ export class WslFileSystem extends LocalFileSystem {
       writableRoots,
       socketMasks,
       maskInterop,
+      denyMasks,
     });
     this.runtimeBook.sessionRuntimeEntries.set(key, entry);
     this.sessionEndWatch.ensureSweep();
@@ -540,13 +609,18 @@ export class WslFileSystem extends LocalFileSystem {
    * the check decided; an escalated write (`danger-full-access`) or a disabled
    * sandbox addresses the plain resident, which is what those mean. A distro
    * without a usable bwrap refuses confined mutations instead of downgrading
-   * them — the same closed failure the command path has.
+   * them — the same closed failure the command path has. The row's
+   * `denyReads` list is resolved here as well, once for both residents, so
+   * the write plane's mount table is the command plane's for the same
+   * session.
    *
    * @param policy - the resolved file-effect policy, or undefined when the
    *   caller pre-checked.
    * @param forDistro - the distro the mutation belongs to; derived from the
    *   policy when the caller does not know it.
    * @returns the agent to publish through.
+   * @throws {SandboxUnavailableError} when the distro has no usable bwrap or
+   *   cannot answer the `denyReads` probe.
    */
   async mutationAgent(policy: { mode: string, workspaceRoot: string, sessionId?: string, additionalWritableRoots?: readonly string[] } | undefined, forDistro?: string): Promise<WslAgent> {
     const config = this.wslConfig;
@@ -569,6 +643,7 @@ export class WslFileSystem extends LocalFileSystem {
     // only; `confinedPolicy` is the same value as `policy`).
     const confinedPolicy = policy as { mode: ConfinedSandboxMode, workspaceRoot: string, sessionId?: string };
     const socketMasks = await this.socketMasksFor(distro, confinedPolicy.mode);
+    const denyMasks = await this.denyMasksFor(distro, confinedPolicy.mode, confinedPolicy.workspaceRoot, writableRoots);
     const maskInterop = config.sandbox && config.socketIsolation === "strict";
     if (!(await this.sandbox.usable(distro))) {
       // The probe's classified remedy — missing vs present-but-broken, with the
@@ -580,10 +655,10 @@ export class WslFileSystem extends LocalFileSystem {
       );
     }
     if (await this.wantsSessionRuntime(distro)) {
-      const runtime = this.sessionRuntimeFor(confinedPolicy, distro, writableRoots, socketMasks, maskInterop);
+      const runtime = this.sessionRuntimeFor(confinedPolicy, distro, writableRoots, socketMasks, maskInterop, denyMasks);
       if (runtime !== undefined) return runtime.agent;
     }
-    return confinedAgent({ distro, wslPath: config.wslPath, policy: confinedPolicy, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop });
+    return confinedAgent({ distro, wslPath: config.wslPath, policy: confinedPolicy, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop, denyMasks });
   }
 
   /**
@@ -756,13 +831,65 @@ export class WslFileSystem extends LocalFileSystem {
   }
 
   /**
+   * Refuse one read whose PHYSICAL path lies under a `denyReads` entry — the
+   * file-tool twin of the mount masks a confined command runs behind. Hiding
+   * a path from commands alone is no boundary: the read tool could fetch a
+   * key, and the model could paste it into a command. So every read entry
+   * (`stat`, `lstat`, the text and byte reads, listings and watches) passes
+   * through here first, and a refusal never reaches the read it guards.
+   *
+   * The comparison is against the target resolved NOW, symlink ancestors
+   * included: a confined command can still plant a link in the workspace, and
+   * the resident that serves reads is not confined, so it would follow one.
+   * The refusal names the caller's spelling; the physical path decides.
+   *
+   * Reads carry no per-call policy, so the verdict follows the deployment
+   * default mode ({@link sandboxMode}): an unfenced deployment (`sandbox:
+   * false`) or a `danger-full-access` one hides nothing, and no per-call
+   * widening changes that. An empty list — the default — costs no probe and
+   * no extra round trip. A list that cannot be resolved refuses the read with
+   * the resolver's own error rather than serving it un-denied.
+   *
+   * A cancelled call is the read's own to report, in this seam's
+   * `FS_ABORTED` dialect. The probe would rethrow the caller's reason raw
+   * (`lib/deny-reads.js` is the command plane's), so the guard steps aside
+   * for an aborted signal and never hands it the probe.
+   *
+   * The check and the read are two steps: a directory on the checked path
+   * swapped for a symlink between them takes write access to one of its
+   * parents — the workspace included — and is a check-then-act race of the
+   * kind the class doc already records for writes.
+   *
+   * @param target - the target to read: `targetKey` in any spelling resolves
+   *   to the physical path, `displayPath` names the refusal.
+   * @param signal - the read's cancellation; an aborted one ends the guard.
+   * @throws {FsError} with `FS_READ_DENIED` when the physical path is hidden.
+   * @throws {SandboxUnavailableError} when the distro cannot answer the probe.
+   */
+  private async refuseDeniedRead(target: FsTarget, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
+    const masks = await this.denyMasksFor(await this.distroForTarget(target), this.sandboxMode, undefined);
+    if (masks.dirs.length === 0 && masks.files.length === 0) return;
+    const fresh = await this.resolve(target.targetKey);
+    if (!isDeniedReadPath(this.linuxOf(fresh), masks)) return;
+    const refusal = readDeniedRefusal(target.displayPath);
+    // Deliberately NOT `FS_SANDBOX_DENIED` (see `readDeniedRefusal`): the tool
+    // layer turns that code into an escalation offer, and a wider permission
+    // mode is the wrong remedy for an operator's list.
+    throw new FsError(refusal.message, refusal.code as FsErrorCode);
+  }
+
+  /**
    * One target's metadata, answered from the distro.
    *
    * @param target - the resolved target.
    * @param signal - optional cancellation.
    * @returns the metadata, or undefined when absent.
+   * @throws {FsError} with `FS_READ_DENIED` when the target lies under a
+   *   `denyReads` entry.
    */
   async stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined> {
+    await this.refuseDeniedRead(target, signal);
     try {
       return (await (await this.substrateForTarget(target)).stat(target, signal)) as FsInfo | undefined;
     } catch (error) {
@@ -778,12 +905,15 @@ export class WslFileSystem extends LocalFileSystem {
    * @param opts - optional `cwd` override.
    * @param signal - optional cancellation.
    * @returns the path info, or undefined when absent.
+   * @throws {FsError} with `FS_READ_DENIED` when the path, symlinks resolved,
+   *   lies under a `denyReads` entry.
    */
   async lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal): Promise<FsPathInfo | undefined> {
     const world = await this.worldPath(path, opts?.cwd);
     const linux = uncToPosix(world)?.linuxPath ?? windowsToLinuxMount(world);
     if (linux === undefined) throw new FsError(`cannot inspect "${path}" from inside the distro`, "FS_IO_ERROR");
     const distro = uncToPosix(world)?.distro ?? await this.distroForPath(path, opts?.cwd);
+    await this.refuseDeniedRead({ targetKey: FsTargetKey(posixToUnc(distro, linux)), displayPath: linux }, signal);
     try {
       return (await (await this.agentSubstrateFor(distro)).lstat(linux, signal)) as FsPathInfo | undefined;
     } catch (error) {
@@ -797,8 +927,11 @@ export class WslFileSystem extends LocalFileSystem {
    * @param target - the resolved target.
    * @param signal - optional cancellation.
    * @returns the file text.
+   * @throws {FsError} with `FS_READ_DENIED` when the target lies under a
+   *   `denyReads` entry.
    */
   async readText(target: FsTarget, signal?: AbortSignal): Promise<string> {
+    await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).readText(target, signal);
     } catch (error) {
@@ -812,8 +945,11 @@ export class WslFileSystem extends LocalFileSystem {
    * @param target - the resolved target.
    * @param signal - optional cancellation.
    * @returns the text chunks.
+   * @throws {FsError} with `FS_READ_DENIED` when the target lies under a
+   *   `denyReads` entry.
    */
   async streamText(target: FsTarget, signal?: AbortSignal): Promise<AsyncIterable<string>> {
+    await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).streamText(target, signal);
     } catch (error) {
@@ -828,8 +964,11 @@ export class WslFileSystem extends LocalFileSystem {
    * @param signal - optional cancellation.
    * @param maxBytes - inclusive byte cap on the content.
    * @returns the bytes.
+   * @throws {FsError} with `FS_READ_DENIED` when the target lies under a
+   *   `denyReads` entry.
    */
   async readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array> {
+    await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).readBytes(target, signal, maxBytes);
     } catch (error) {
@@ -844,8 +983,11 @@ export class WslFileSystem extends LocalFileSystem {
    * @param range - the window.
    * @param signal - optional cancellation.
    * @returns the window's bytes.
+   * @throws {FsError} with `FS_READ_DENIED` when the target lies under a
+   *   `denyReads` entry.
    */
   async readByteRange(target: FsTarget, range: { offset: number, length: number }, signal?: AbortSignal): Promise<Uint8Array> {
+    await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).readByteRange(target, range, signal);
     } catch (error) {
@@ -860,8 +1002,11 @@ export class WslFileSystem extends LocalFileSystem {
    * @param target - the resolved directory.
    * @param signal - optional cancellation.
    * @returns the directory rows.
+   * @throws {FsError} with `FS_READ_DENIED` when the directory lies under a
+   *   `denyReads` entry.
    */
   async listDir(target: FsTarget, signal?: AbortSignal): Promise<FsDirEntry[]> {
+    await this.refuseDeniedRead(target, signal);
     try {
       return (await (await this.substrateForTarget(target)).listDir(target, signal)) as FsDirEntry[];
     } catch (error) {
@@ -929,6 +1074,8 @@ export class WslFileSystem extends LocalFileSystem {
    * @param changed - the invalidation callback.
    * @param signal - cancels initialization; the caller closes an armed watcher.
    * @returns resolves once active, with the async close function.
+   * @throws {FsError} with `FS_READ_DENIED` when the target lies under a
+   *   `denyReads` entry.
    */
   async watch(target: FsTarget, changed: (error?: Error) => void, signal: AbortSignal): Promise<() => Promise<void>> {
     signal.throwIfAborted();
@@ -948,6 +1095,9 @@ export class WslFileSystem extends LocalFileSystem {
       });
       if (refusal !== null) throw new FsError(refusal.message, refusal.code as FsErrorCode);
     }
+    // After the distro fence: a pinned profile refuses a foreign target on
+    // host-side facts alone, and must not probe that distro's deny list first.
+    await this.refuseDeniedRead(target, signal);
     const distro = parsed.distro;
     return armDistroWatcher({
       wslPath: config.wslPath,

@@ -1162,27 +1162,36 @@ rm -rf "$DENY_DIR" "$DENY_FILE" "$HOME/.dsh-sandbox-probe-grant.txt"
 #     "./src", for the default target and for an absolute target inside the
 #     workspace — with a metacharacter in its name — while the tool's own
 #     include glob comes first; a target spelled ".." is refused before rg
-#     starts.
+#     starts. The second set runs from a working directory reached through a
+#     symlink (R13): a relative target still gets its exclude, an absolute
+#     target is refused.
 SEARCH_DIR="$SCRATCH/dsh-sandbox-probe-search"
 mkdir -p "$SEARCH_DIR/ws/src/secrets" "$SEARCH_DIR/ws/d[1]/s{1}"
 echo "listed" > "$SEARCH_DIR/ws/src/secrets/key.ts"; echo "kept" > "$SEARCH_DIR/ws/src/a.ts"; echo "m" > "$SEARCH_DIR/ws/d[1]/s{1}/m.ts"
+ln -s "$SEARCH_DIR/ws" "$SEARCH_DIR/lp"
 if command -v rg >/dev/null 2>&1; then
   SEARCHED="$(DSH_WSL_ENV_BWRAP_REPO="$REPO" SEARCH_DIR="$SEARCH_DIR" node --input-type=module -e '
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 const { searchDenyGuard } = await import(pathToFileURL(`${process.env.DSH_WSL_ENV_BWRAP_REPO}/lib/search-deny.js`).href);
-const cwd = realpathSync(process.env.SEARCH_DIR) + "/ws";
-const facts = `d ${cwd}/src/secrets\nd ${cwd}/d[1]/s{1}\n`;
-const search = async (...paths) => {
+const base = realpathSync(process.env.SEARCH_DIR);
+const search = async (cwd, facts, entries, ...paths) => {
   const argv = ["rg", "--files", "--hidden", "--glob=*.ts", "--", ...(paths.length === 0 ? ["."] : paths)];
-  const verdict = await searchDenyGuard({ argv, cwd, entries: ["~/src/secrets", "~/d[1]/s{1}"], wslPath: "wsl.exe", distro: "", run: async () => facts, resolvePath: async (linuxPath) => realpathSync(linuxPath) });
+  const verdict = await searchDenyGuard({ argv, cwd, entries, wslPath: "wsl.exe", distro: "", run: async () => facts, resolvePath: async (linuxPath) => realpathSync(linuxPath) });
   if ("refuse" in verdict) return `refused:${verdict.refuse}`;
   return spawnSync("rg", verdict.argv.slice(1), { cwd, encoding: "utf8" }).stdout.trim().split("\n").sort().join(" ");
 };
-console.log(JSON.stringify([await search("src"), await search("./src"), await search(), await search(cwd + "/src"), await search("..")]));
+const ws = base + "/ws";
+const plain = `d ${ws}/src/secrets\nd ${ws}/d[1]/s{1}\n`;
+const listed = ["~/src/secrets", "~/d[1]/s{1}"];
+const throughLink = `d ${ws}/src/secrets\n`;
+console.log(JSON.stringify([
+  await search(ws, plain, listed, "src"), await search(ws, plain, listed, "./src"), await search(ws, plain, listed), await search(ws, plain, listed, ws + "/src"), await search(ws, plain, listed, ".."),
+  await search(base + "/lp", throughLink, ["~/src/secrets"], "src"), await search(base + "/lp", throughLink, ["~/src/secrets"], base + "/lp/src"), await search(base + "/lp", throughLink, ["~/src/secrets"], base + "/lp"),
+]));
 ' 2>/dev/null)"
-  SEARCH_EXPECT="[\"src/a.ts\",\"./src/a.ts\",\"./src/a.ts\",\"$(realpath "$SEARCH_DIR")/ws/src/a.ts\",\"refused:spelling\"]"
+  SEARCH_EXPECT="[\"src/a.ts\",\"./src/a.ts\",\"./src/a.ts\",\"$(realpath "$SEARCH_DIR")/ws/src/a.ts\",\"refused:spelling\",\"src/a.ts\",\"refused:spelling\",\"refused:spelling\"]"
   [ "$SEARCHED" = "$SEARCH_EXPECT" ] && report PASS "the shipped search guard keeps listed paths out of a real rg run" || report FAIL "the shipped search guard keeps listed paths out of a real rg run" "got '$SEARCHED'"
 else
   report INFO "search guard legs skipped" "no rg in this distro"
@@ -1475,6 +1484,14 @@ await check("output that is not the probe's is refused", async () => {
   `{ refuse: "spelling", path }`；`search-exec.ts` 对它以 rg 错误码 2 结束，消息键
   `searchPathUnenforceable({ path })`。代价：名单开启后搜索工具只能搜工作目录内，且不看权限
   模式（根 `subprocess-wsl` 行拿不到会话模式）。Task 6 增加 6d 段用真实 rg 验证排除写法。
+- **R13（Task 5）**：工作目录经由符号链接到达时，绝对写法的搜索目标一律以 `spelling` 拒绝 —
+  rg 的排除参数以它自己的物理工作目录为基准做相对匹配，而它给绝对目标的文件起名用的是目标的
+  写法；工作目录是符号链接时两者对不上，排除不生效（Task 5 的审查在本机复现）— 采用失败关闭的
+  最小改法：守卫只在存在绝对目标时多解析一次工作目录的物理路径，物理路径与词法路径不同就拒绝，
+  解析不了报 `unresolved`；目标全是相对写法时不多花往返 — 代价：名单开启且工作目录是符号链接时，
+  绝对写法（包括工具输出里的那种拼法）的搜索被拒。这一条由维护者另请的 agent 在 `fc368d2` 里
+  实现（同一笔提交还加了别的加固，见台账 2026-12-04 的接入记录），Task 6 的 6d 段随之多一组
+  断言。
 
 ## 自查记录
 

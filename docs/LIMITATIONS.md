@@ -202,10 +202,12 @@ the distro's:
   `partial`. `strict` breaks `systemctl --user`, D-Bus, container clients and
   Windows-program launches inside confined commands. Verified by
   `pnpm run probe:sandbox`.
-- **`denyReads` is a narrowing, not a closure** — the list is off by default and
-  applies only in confined modes: it keeps a listed path from confined commands;
-  the model's read, list and search tools refuse a listed target, and so do the
-  mutation tools under `workspace-write`.
+- **What `denyReads` stops** — the list is off by default and applies only in
+  confined modes. For a listed directory or file: a confined command cannot
+  read it directly; the model's read, list and search tools refuse a listed
+  target, and so do the mutation tools under `workspace-write`. The entries
+  have to lie on the distro's own file system: an entry on a case-insensitive
+  mount is refused, and the whole list with it (next bullet).
   It does not touch tokens in environment variables, and it does not reach the
   root plane — the GUI file tree, the directory picker, a terminal the person
   opens, the `fs-routing` row and the root `sandbox-wsl` row still read a listed
@@ -218,38 +220,79 @@ the distro's:
   which do not follow each other: with only one row configured the other two
   planes are not protected (with only `wsl-shell`, the read and search tools
   still read a listed path), and the doctor has no check row for it — skipped
-  entries reach the app log only. The command plane has no explanatory text:
-  the model sees an empty directory or `Permission denied`. The file tools' read
-  guard follows the deployment's default mode, and a per-call widening does not
-  change it; a per-call `danger-full-access` policy lifts the mutation guard,
-  and an edit then returns the listed file's before and after content. The
-  search guard ignores the permission mode: in a `danger-full-access` session a
-  search whose target is a listed path is refused all the same. **The read
-  guard has an inherent race window**: the check and the read are two steps, so
-  a model that uses a background command to flip a workspace directory at speed
-  between a real directory and a symlink into a listed one can get the read
-  tool to read a listed file some of the time; this version does not close it.
-  The path comparison does not recognize a hard link or a bind-mount alias of
-  the same file from outside the list either. The search guard's costs: with
-  the list on, the search tool can only search inside the working directory (a
-  relative spelling without `..`, doubled slashes or a `./` segment in the
-  middle, or an absolute spelling equal to the working directory or below it;
-  with the working directory reached through a symlink, absolute spellings are
-  always refused), and it relies on rg's default of not following the symlinks
-  it meets while walking — a symlink named on the command line is followed,
-  which is why an explicit target is judged by its physical path. The refusal
-  text says "to search elsewhere, use a command — it runs in the sandbox"; that
-  holds only in a confined mode: a command in a `danger-full-access` session
-  has no masks. A list that cannot be resolved fails closed (a command reports
-  `SANDBOX_UNAVAILABLE`, the read and mutation tools `FS_IO_ERROR`, a search is
-  refused) and
-  never falls back to running unmasked; the command plane's text rides the
-  upstream `SandboxUnavailableError` template, which talks about bubblewrap,
-  Landlock and ACLs first and suggests `danger-full-access`, with the list's own
-  reason last — widening only removes the command's confinement, and repairing
-  the distro access or clearing `denyReads` is the remedy. Configured or not,
+  entries reach the app log only, at debug level. The command plane has no
+  explanatory text: the model sees an empty directory or `Permission denied`.
+  A per-call `danger-full-access` policy lifts the mutation guard, and an edit
+  then returns the listed file's before and after content; the search guard
+  ignores the permission mode, so in a `danger-full-access` session a search
+  whose target is a listed path is refused all the same. The read tools' list
+  check follows the deployment's default mode, not the single call: in a
+  deployment whose default is `danger-full-access` (or whose `wsl-fs` row has
+  `sandbox: false`), a session that narrows one command to `workspace-write` or
+  `read-only` — that command carries the masks — still has read tools that are
+  not bound by the list, so the model can read a listed file with a read tool
+  and write what it read into a confined command. A list that cannot be
+  resolved fails closed (a command reports `SANDBOX_UNAVAILABLE`, the read and
+  mutation tools `FS_IO_ERROR`, a search is refused) and never falls back to
+  running unmasked; the command plane's text rides the upstream
+  `SandboxUnavailableError` template, which talks about bubblewrap, Landlock
+  and ACLs first and suggests `danger-full-access`, with the list's own reason
+  last — widening only removes the command's confinement, and repairing the
+  distro access or clearing `denyReads` is the remedy. Configured or not,
   `enforcement` stays `partial`. Configuration is in
   [CONFIGURATION](CONFIGURATION.md#hidden-paths-denyreads).
+- **`denyReads` aliases and ways around it** — each of these four gets past the
+  list:
+  - **Windows interop.** Under the default configuration (`interopVisibility`
+    `visible`, `socketIsolation` `off`) a confined command can start a Windows
+    program, which reads the distro's files through `\\wsl.localhost\<distro>\…`
+    — a path that does not go through bwrap's mount namespace. So a list of
+    paths alone does not hold on the command plane. It holds only with
+    `interopVisibility: masked` (or interop closed in the distro and
+    `disabled` declared) together with `socketIsolation: strict`: with `masked`
+    alone, a PE copied into the workspace still runs. The `wsl-shell` row logs a
+    warning at start while the pair is missing. The file tools and the search
+    are not affected by interop.
+  - **Case-insensitive mounts.** When an entry's physical path lies on a
+    case-insensitive file system — WSL2's `/mnt/<drive>` (drvfs/9p), and exFAT,
+    NTFS or CIFS/SMB too — another letter case is the same file, and none of
+    the three planes can stop it. Such an entry is therefore refused instead of
+    masked. The resolver checks segment by segment and flips ASCII letters
+    only, so a path whose every segment below the mount point has no ASCII
+    letter (a directory named `Ä` at a drive root, say) is not caught. An entry
+    whose check cannot run is refused alike: the distro has no `stat` or `tr`,
+    the file system reports no device and inode number, or the physical path
+    contains a line break or leading or trailing whitespace.
+  - **Hard links and bind mounts.** The check compares paths and does not
+    recognize a hard link or a bind-mount alias of the same file from outside
+    the list.
+  - **`/proc`.** The session runtime builds no PID namespace, so `/proc` lists
+    every process. Measured on WSL kernel 6.18.58.1: a process inside the
+    sandbox cannot read an outside same-user process's `/proc/<pid>/root`,
+    `cwd` or `environ` (the `cmdline` and the `fd` listing are readable), so a
+    masked directory cannot be read through someone else's `/proc/<pid>/root`
+    either; older WSL kernels are unverified. The per-command profile
+    (`--unshare-pid`) does not show the outside processes at all.
+- **`denyReads`' two-step check** — the check and the operation are two steps
+  on all three planes, read, change and search, and this version does not close
+  that window. The guard resolves the target's physical path and compares it
+  first; only afterwards is anything read or written. The search guard decides
+  before rg starts, and rg follows a symlink given on the command line. A model
+  that uses a background command to flip a workspace directory at speed between
+  a real directory and a symlink into a listed one can get a read, a change or
+  a search to land inside the list some of the time.
+  The search guard's costs: with the list on, the search tool can only search
+  inside the working directory (a relative spelling without `..`, doubled
+  slashes or a `./` segment in the middle, or an absolute spelling equal to the
+  working directory or below it; with the working directory reached through a
+  symlink, absolute spellings are always refused), and it relies on rg's default
+  of not following the symlinks it meets while walking — a symlink named on the
+  command line is followed, which is why an explicit target is judged by its
+  physical path. The refusal text says "to search elsewhere, use a command — it
+  runs in the sandbox"; that holds only in a confined mode AND with the command
+  plane's precondition met: a command in a `danger-full-access` session has no
+  masks, and under the default configuration a command can still read through a
+  Windows program.
 - **`bubblewrap` must be installed**, or both providers fail with the install
   command; a session-start preflight surfaces the same text as an advisory warning.
 - **`workspace-write` does not grant the package-manager caches under `$HOME`

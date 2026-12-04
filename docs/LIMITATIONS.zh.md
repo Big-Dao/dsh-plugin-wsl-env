@@ -172,9 +172,10 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   interop 开关仍是 `[interop] enabled=false`），`enforcement` 仍是
   `partial`。`strict` 会打断受限命令内的 `systemctl --user`、D-Bus、容器
   客户端与 Windows 程序启动。由 `pnpm run probe:sandbox` 实测。
-- **`denyReads` 是收窄，不是闭合** —— 名单默认关闭，只在受限模式生效：它让受限命令
-  看不到名单里的路径；模型的读文件、列目录、搜索工具拒绝名单内的目标，改动文件的
-  工具在 `workspace-write` 下同样拒绝。
+- **`denyReads` 挡住什么** —— 名单默认关闭，只在受限模式生效。名单里的目录和文件：
+  受限命令直接读不到；模型的读文件、列目录、搜索工具拒绝名单内的目标，改动文件的
+  工具在 `workspace-write` 下同样拒绝。条目必须落在发行版自己的文件系统上：落在大小写
+  不敏感的挂载上的条目会被拒绝，整份名单随之失效（见下一条）。
   它不处理环境变量里的令牌，也不对根平面生效——GUI 文件树、目录选择器、人开的终端、
   `fs-routing` 行、根 `sandbox-wsl` 行照常读到名单内的路径；MCP、LSP 和宿主侧工具同样
   不在覆盖范围。经 `ctx.sandbox` 约束的宿主平面调用方（forge 的 Git 状态、worktree
@@ -182,25 +183,50 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   放开 `ptc-runtime` 之前，必须先给根 `sandbox-wsl` 行补上遮蔽。名单要手抄到
   `wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行，彼此没有联动：只配一行时另外两个面不
   设防（只配 `wsl-shell`，读文件与搜索工具仍能读到名单内的路径）；doctor 没有对应的
-  检查行，被跳过的条目只进应用日志。命令面没有提示文字，模型看到的是空目录或
-  `Permission denied`。文件工具的读取守卫按部署的默认模式判断，单次放宽权限不改变它；
-  而单次 `danger-full-access` 策略会解除变更入口的守卫，此时一次编辑会带回名单内文件
-  的修改前后内容。搜索守卫不看权限模式，`danger-full-access` 会话里目标落在名单内的
-  搜索同样被拒。**读守卫有一个固有的竞态窗口**：判定与实际读取是两步，模型若用后台
-  命令在工作区里把一个目录在真实目录与指向名单目录的符号链接之间高速切换，读文件
-  工具有概率读到名单内的文件；本版不封堵。路径比对也认不出名单之外指向同一文件的
-  硬链接和 bind mount 别名。搜索守卫的代价：名单开启后搜索工具只能搜工作目录之内
-  （相对写法不含 `..`、连续斜杠和路径中间的 `./` 段，绝对写法等于工作目录或在其内；
-  工作目录经由符号链接到达时绝对写法一律被拒），并依赖 rg 默认不跟随遍历中遇到的
-  符号链接——命令行上显式给出的符号链接会被跟随，所以显式目标按物理路径判断。拒绝
-  文案里“要搜别处请用命令，命令在沙箱里运行”只在受限模式下成立：
-  `danger-full-access` 会话里的命令没有遮蔽。名单解析不了时失败关闭（命令报
-  `SANDBOX_UNAVAILABLE`，读文件与变更工具报 `FS_IO_ERROR`，搜索被拒绝），不会退回到
-  没有遮蔽的执行；命令面的这段文案套用上游 `SandboxUnavailableError` 的模板，先讲
-  bubblewrap、Landlock、ACL 并建议放宽到 `danger-full-access`，名单的原因排在末尾——
-  放宽只是让命令不再受限，修复发行版访问或清空 `denyReads` 才是解法。无论是否配置，
-  `enforcement` 仍是 `partial`。配置方式见
-  [CONFIGURATION](CONFIGURATION.zh.md#hidden-paths-denyreads)。
+  检查行，被跳过的条目只进应用日志，而且是 debug 级。命令面没有提示文字，模型看到的是
+  空目录或 `Permission denied`。单次 `danger-full-access` 策略会解除变更入口的守卫，
+  此时一次编辑会带回名单内文件的修改前后内容；搜索守卫不看权限模式，
+  `danger-full-access` 会话里目标落在名单内的搜索同样被拒。读文件工具的名单检查跟部署
+  的默认模式，不看单次调用：部署默认是 `danger-full-access`（或 `wsl-fs` 行
+  `sandbox: false`）时，会话即使把一次命令收窄到 `workspace-write`/`read-only`——那条
+  命令带着遮蔽——读文件工具也不受名单约束，模型可以用读文件工具读出名单内的文件，再
+  写进一条受限命令。名单解析不了时失败关闭（命令报 `SANDBOX_UNAVAILABLE`，读文件与
+  变更工具报 `FS_IO_ERROR`，搜索被拒绝），不会退回到没有遮蔽的执行；命令面的这段
+  文案套用上游 `SandboxUnavailableError` 的模板，先讲 bubblewrap、Landlock、ACL 并
+  建议放宽到 `danger-full-access`，名单的原因排在末尾——放宽只是让命令不再受限，修复
+  发行版访问或清空 `denyReads` 才是解法。无论是否配置，`enforcement` 仍是 `partial`。
+  配置方式见 [CONFIGURATION](CONFIGURATION.zh.md#hidden-paths-denyreads)。
+- **`denyReads` 的别名与旁路** —— 下面四条都绕得过去：
+  - **Windows interop。** 默认配置下（`interopVisibility` 为 `visible`、`socketIsolation`
+    为 `off`）受限命令可以启动 Windows 程序，程序经 `\\wsl.localhost\<发行版>\…` 读
+    发行版里的文件，这条路不看 bwrap 的挂载命名空间。所以只列路径时名单对命令面不成立。
+    要它成立，必须同时设 `interopVisibility: masked`（或在发行版里关闭 interop 并声明
+    `disabled`）和 `socketIsolation: strict`：只设 `masked` 时，复制进工作区的 PE 照样
+    能跑。缺这一对时 `wsl-shell` 行启动会记一条 warn。文件工具与搜索不受 interop 影响。
+  - **大小写不敏感的挂载。** 条目的物理路径若落在大小写不敏感的文件系统上——WSL2 的
+    `/mnt/<盘符>`（drvfs/9p），也包括 exFAT、NTFS、CIFS/SMB——换个字母大小写就是同一个
+    文件，三个面都拦不住。所以这样的条目会被拒绝，而不是遮上；解析器逐段核对，只换
+    ASCII 字母的大小写，挂载点以下每一段都不含 ASCII 字母的路径（例如盘根下名为 `Ä`
+    的目录）核对不到。做不了核对的条目（发行版里没有 `stat` 或 `tr`、报不出设备号与
+    inode、物理路径含换行或首尾带空白）同样拒绝。
+  - **硬链接与 bind mount。** 判定按路径比对，认不出名单之外指向同一文件的硬链接和
+    bind mount 别名。
+  - **`/proc`。** 会话 runtime 不建 PID 命名空间，`/proc` 列出全部进程。WSL 内核
+    6.18.58.1 上实测：沙箱内进程读不到外面同用户进程的 `/proc/<pid>/root`、`cwd`、
+    `environ`（`cmdline` 与 `fd` 的名单可读），所以被遮蔽的目录经别人的
+    `/proc/<pid>/root` 也读不到；更老的 WSL 内核未验证。按命令的 profile
+    （`--unshare-pid`）里看不到外面的进程。
+- **`denyReads` 的两步判定** —— 判定与实际操作是两步，读、改、搜索三个面都有这个窗口，
+  本版不封堵。守卫先取目标的物理路径再比对，之后才真的去读、去写；搜索守卫在 rg 启动
+  之前判定，而 rg 会跟随命令行上给出的符号链接。模型若用后台命令在工作区里把一个目录
+  在真实目录与指向名单目录的符号链接之间来回切换，有概率让一次读取、变更或搜索落在
+  名单内。
+  搜索守卫的代价：名单开启后搜索工具只能搜工作目录之内（相对写法不含 `..`、连续斜杠
+  和路径中间的 `./` 段，绝对写法等于工作目录或在其内；工作目录经由符号链接到达时
+  绝对写法一律被拒），并依赖 rg 默认不跟随遍历中遇到的符号链接——命令行上显式给出的
+  符号链接会被跟随，所以显式目标按物理路径判断。拒绝文案里“要搜别处请用命令，命令在
+  沙箱里运行”只在受限模式下、并且命令面的前提成立时才对：`danger-full-access` 会话里
+  的命令没有遮蔽，默认配置下命令还能经 Windows 程序读。
 - **必须安装 `bubblewrap`**，否则两个提供者都会带着安装命令失败；
   会话启动预检会以建议性警告的形式给出同样的文本。
 - **`workspace-write` 默认不授予 `$HOME` 下的包管理器缓存** —— npm 的

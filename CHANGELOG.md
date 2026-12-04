@@ -27,7 +27,16 @@ were part of the record.
   configured, a search target must be spelled inside the working directory,
   and the search tools then reach the working directory only. The same list
   goes on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not
-  share it. Inert under `sandbox: false` and `danger-full-access`, and outside
+  share it. The command plane has a precondition: under the default
+  configuration a confined command can still start a Windows program and
+  read a listed path through it, so the list holds for commands only with
+  `interopVisibility: masked` together with `socketIsolation: strict` — the
+  `wsl-shell` row logs a warning at start while a list is set without them.
+  An entry whose physical path lies on a case-insensitive file system (a
+  Windows drive under `/mnt`, say), or that the distro cannot check, is
+  refused: the whole list fails closed with `SANDBOX_INVALID_ROOT`, because
+  another letter case of the path would read the same file. Inert under
+  `sandbox: false` and `danger-full-access`, and outside
   the root plane (GUI file tree, picker, terminals, `fs-routing`, the root
   `sandbox-wsl` row); `enforcement` stays `partial`. See [CONFIGURATION,
   "Hidden paths (denyReads)"](docs/CONFIGURATION.md#hidden-paths-denyreads).

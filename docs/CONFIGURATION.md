@@ -70,7 +70,7 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 | `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. When set, this takes precedence over `maskWindowsDrive`. See [Windows interop](#windows-interop). |
 | `maskWindowsDrive` | `false` | For confined commands, mount an empty tmpfs over `/mnt`. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` | Which socket surfaces a confined process cannot reach: `off`, `session-bus`, or `strict`. See [Socket isolation](#socket-isolation). |
-| `denyReads` | `[]` | Distro paths hidden from a confined session (`~` allowed). Commands see an empty read-only directory or a file whose content cannot be read; the read and list tools report `FS_READ_DENIED` for a listed path, and the search tool refuses a search whose target is one. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
+| `denyReads` | `[]` | Distro paths hidden from a confined session (`~` allowed). Commands see an empty read-only directory or a file whose content cannot be read — a plane that takes `interopVisibility: masked` plus `socketIsolation: strict` as its precondition, so under the default configuration only the direct read is stopped; the read and list tools report `FS_READ_DENIED` for a listed path, and the search tool refuses a search whose target is one. The listed paths have to lie on the distro's own file system; a path on the Windows drive is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
 | `writableRoots` | `[]` | Extra distro directories granted read-write under `workspace-write` (`~` allowed), for toolchain caches and the like. A linked worktree's shared Git directory is granted automatically by the `wsl-worktree-grants` row since 2026-12-01 (mirroring upstream `sandbox-policy-git`); manual entries still work. Each entry must be an existing physical directory; entries already inside the workspace, `/tmp` or `/dev/shm`, or nested inside another grant, are ignored. Put the same list on `wsl-fs`. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
 | `cwd` | `''` | Default workdir. Empty uses the distro user's home. |
 | `timeoutMs` / `maxTimeoutMs` | `120000` / `600000` (shipped) | Default per-call timeout and the maximum timeout a call may request. |
@@ -89,7 +89,7 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 | `maskWindowsDrive` | `false` | Hide `/mnt` from confined mutations. Reads are unaffected. |
 | `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. Same key as on `wsl-shell`; when set it takes precedence over this row's `maskWindowsDrive` and applies to confined writes and their session runtime. Keep both rows' effective value equal, or the command and write planes get separate runtimes. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` | Same stance as on `wsl-shell`; the confined write resident and its session runtime use it. Keep the command, write and routing rows equal. See [Socket isolation](#socket-isolation). |
-| `denyReads` | `[]` | Distro paths hidden from this row's file tools (`~` allowed). The read and list tools report `FS_READ_DENIED` for a listed path and the mutation tools refuse it too; `listDir` omits listed children. The confined write resident carries the same masks, so it shares the command plane's mount table. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
+| `denyReads` | `[]` | Distro paths hidden from this row's file tools (`~` allowed). The read and list tools report `FS_READ_DENIED` for a listed path and the mutation tools refuse it too; `listDir` omits listed children. The confined write resident carries the same masks, so it shares the command plane's mount table. An entry on a case-insensitive file system (a Windows drive, say) is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
 | `writableRoots` | `[]` | Same key and rules as on `wsl-shell`. Confined writes and commands must see one mount table, so configure the same list on both rows. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
 | `substrate` | `agent` (shipped) | File operations use the in-distro agent. The legacy `share` value is refused at startup. |
 | `cwd` | `''` | Base directory for relative paths. Empty uses the distro user's home. |
@@ -314,6 +314,11 @@ reaches `/mnt/c` through the shared read agent (the "Unrestricted read" row
 below is the same fact, stated per surface). Do not read `masked` as "the
 distro cannot reach Windows".
 
+The other way round, `visible` (the default) means a confined command can read
+any file of the distro through a Windows program, a path on the `denyReads`
+list included — the precondition for the list to hold on the command plane is
+at the top of [Hidden paths (denyReads)](#hidden-paths-denyreads).
+
 `maskWindowsDrive: true` is equivalent to `interopVisibility: masked`.
 When `interopVisibility` is set, it takes precedence over
 `maskWindowsDrive`. Both `wsl-shell` and `wsl-fs` accept the key; keep the
@@ -438,27 +443,43 @@ confined session. It is a **narrowing** of the sandbox, not a closure:
 [LIMITATIONS](LIMITATIONS.md#the-sandbox) and
 [SECURITY](../SECURITY.md#sandbox-enforcement-is-partial-by-design).
 
-The list is not shared automatically. The `wsl-shell`, `wsl-fs` and
-`subprocess-wsl` rows each read their own copy, so write the same list on all
-three; with only one row configured, the other two planes are not protected —
-with only `wsl-shell` configured, the read and search tools still read a listed
-path. Each row owns one plane:
+**The conclusion first: a list of paths alone does not hold for commands under
+the default configuration.** By default Windows interop is visible
+(`interopVisibility` unset, `socketIsolation` `off`). A confined command then
+cannot read a listed file itself, but it can start a Windows program; the
+program reads the distro's files through `\\wsl.localhost\<distro>\…`, a path
+that does not go through bwrap's mount namespace, so neither the masks nor the
+file checks reach it. Measured: in a profile that masks a key directory, `cat`
+reports `No such file` while `powershell.exe` in the same profile prints the
+file. The list holds for commands only when both of these are true:
 
-| Row | Owns | A listed path |
-|---|---|---|
-| `wsl-shell` | confined commands | a directory is an empty read-only directory, a file cannot be read (`Permission denied`). No explanatory text |
-| `wsl-fs` | the file tools | the read and mutation entries report `FS_READ_DENIED`; `listDir` omits listed children |
-| `subprocess-wsl` | the search tool | a target inside the list: the whole search is refused; a listed path inside the search scope: excluded from the search |
+- `interopVisibility: masked` — `/mnt` is hidden as a whole, so the drive's
+  `.exe` files are out of reach. Or interop is closed in the distro
+  (`[interop] enabled=false` in `/etc/wsl.conf`, then `wsl.exe --shutdown`)
+  and this row declares `interopVisibility: disabled`;
+- `socketIsolation: strict` — `/run/WSL` is shadowed, so a PE copied into the
+  workspace cannot connect to the interop bridge.
 
-`wsl-shell` and `wsl-fs` are nested inside `preset-wsl` and are overridden as
-whole rows; `subprocess-wsl` is a top-level row:
+**The recommended recipe is therefore "the same list on three rows, plus this
+pair".** The command plane's precondition is the pair on the `wsl-shell` row.
+The `wsl-fs` row has both keys under the same names and takes the same pair —
+with the two rows' effective values unequal, commands and writes get a runtime
+each (see [Windows interop](#windows-interop)); when the routed root is in
+use, `fs-routing` takes `socketIsolation: strict` as well. `pnpm run preset
+--strict` writes exactly this pair to the two nested rows
+(`maskWindowsDrive: true` is equivalent to `interopVisibility: masked`); the
+list is then merged in by hand:
 
 ```yaml
               - id: wsl-shell
                 config:
+                  interopVisibility: masked
+                  socketIsolation: strict
                   denyReads: ['~/.ssh', '~/.aws']
               - id: wsl-fs
                 config:
+                  interopVisibility: masked
+                  socketIsolation: strict
                   denyReads: ['~/.ssh', '~/.aws']
 ```
 
@@ -468,14 +489,38 @@ whole rows; `subprocess-wsl` is a top-level row:
     denyReads: ['~/.ssh', '~/.aws']
 ```
 
+The pair has a cost: confined commands cannot use `/mnt/<drive>`, and D-Bus and
+container clients inside them fail; by the same two-rows-equal rule, confined
+writes do not see `/mnt` either. The details are in
+[Windows interop](#windows-interop) and [Socket isolation](#socket-isolation).
+Without the pair, `denyReads` is still a narrowing: commands cannot read a
+listed path directly, and the file tools and the search tool refuse it as
+usual — but a command can read it through a Windows program. When the
+`wsl-shell` row starts with a non-empty list and either half missing, it logs
+one warning to the app log naming which half is missing; it runs as
+configured and does not refuse to start.
+
+The list is not shared automatically. The `wsl-shell`, `wsl-fs` and
+`subprocess-wsl` rows each read their own copy, so write the same list on all
+three; with only one row configured, the other two planes are not protected —
+with only `wsl-shell` configured, the read and search tools still read a listed
+path. Each row owns one plane:
+
+| Row | Owns | A listed path |
+|---|---|---|
+| `wsl-shell` | confined commands | a directory is an empty read-only directory, a file cannot be read (`Permission denied`). No explanatory text. Under the default configuration only the direct read is stopped — see the top of this section |
+| `wsl-fs` | the file tools | the read and mutation entries report `FS_READ_DENIED`; `listDir` omits listed children |
+| `subprocess-wsl` | the search tool | a target inside the list: the whole search is refused; a listed path inside the search scope: excluded from the search |
+
 The recommended list holds credential paths only: `~/.ssh`, `~/.aws`,
 `~/.config/gh`, `~/.git-credentials`, `~/.netrc`, `~/.kube`, `~/.azure`,
 `~/.config/gcloud`, `~/.docker/config.json`. The example above shows only the
-first two; write the whole list and keep the three rows equal. The
-`pnpm run preset` helper has no flag for it, so merge the list into the
-`preset-wsl` block by hand. The recommended list leaves out `~/.npmrc` on
-purpose: it also holds the registry configuration, and hiding it would break
-dependency installs.
+first two; write the whole list and keep the three rows equal. The listed paths
+have to lie on the distro's own file system (see the rule below on
+case-insensitive mounts). The `pnpm run preset` helper has no flag for
+`denyReads`, so merge the list into the `preset-wsl` block by hand. The
+recommended list leaves out `~/.npmrc` on purpose: it also holds the registry
+configuration, and hiding it would break dependency installs.
 
 Rules:
 
@@ -496,12 +541,36 @@ Rules:
   collapse); of nested or duplicated entries only the outermost is kept.
 - An entry that does not exist in the distro, or is neither a directory nor a
   regular file, is skipped and logged (debug level,
-  `denyReads skipped entries for <distro>: …`); a `~` entry is skipped as well
-  when `$HOME` is empty inside the distro. The doctor has no check row for it
-  yet. The probe's result is cached for 60 seconds per (`wslPath`, distro,
-  list); the next resolution after that probes again, and an entry that has
-  appeared by then is picked up. A resident that is already running keeps the
-  mount table it started with until it idles out or the session ends.
+  `denyReads skipped entries for <distro>: …` — invisible at the default log
+  level); a `~` entry is skipped as well when `$HOME` is empty inside the
+  distro. The doctor has no check row for it yet. The probe's result is cached
+  for 60 seconds per (`wslPath`, distro, list); the next resolution after that
+  probes again, and an entry that has appeared by then is picked up. A resident
+  that is already running keeps the mount table it started with until it idles
+  out or the session ends.
+- **An entry on a case-insensitive file system is refused.** When the entry's
+  physical path lies on a case-insensitive mount — WSL2's `/mnt/<drive>`
+  (drvfs/9p), and exFAT, NTFS or CIFS/SMB too — another letter case
+  (`/mnt/c/wINDOWS/SYSTEM32`) is the same file, and neither the masks nor the
+  path comparison can stop it, so the resolver refuses the entry instead of
+  masking it. The common trigger: `~/.ssh` is a symlink to the Windows side.
+  The resolver checks this inside the distro with `stat` and `tr`, segment by
+  segment, so the list gains a dependency on those two commands; an entry
+  whose check cannot be run is refused as well: the distro has no such
+  command, the file system reports no device and inode number, or the physical
+  path cannot be reported truthfully on one line (a line break, or leading or
+  trailing whitespace). **The whole list is refused**, not just that entry: a
+  confined command is rejected with `SANDBOX_INVALID_ROOT` and does not run;
+  the file tools' reads and mutations get `FS_IO_ERROR` with the refusal's
+  reason in the message — for paths outside the list too, since the list can
+  no longer be told apart; every search is refused. All three name the entry
+  (`Invalid denyReads entry "<entry>": …`). The remedy: move the path into the
+  distro's own file system (ext4 and the like), or remove the entry; install
+  `stat` and `tr` where the distro lacks them. In other words, **a credential
+  path on the Windows side cannot be hidden with `denyReads` in this version**.
+  To keep it from commands, hide the whole drive with
+  `interopVisibility: masked`; the file tools and the search tool do not hide
+  paths on the Windows drive.
 - A list that cannot be resolved fails closed; nothing falls back to running
   without the masks. When the distro's path facts cannot be read or come back
   incomplete, a command is refused with `SANDBOX_UNAVAILABLE` and does not run,
@@ -523,11 +592,27 @@ Rules:
   `FS_READ_DENIED`. The refusal text is fixed English and starts with
   `cannot read` or `cannot modify`.
 - The mutation entries (writes, edits, patches, deletions, and both ends of a
-  move) refuse a listed target before anything is read or written, but only
-  under `workspace-write`. A per-call `danger-full-access` policy lifts the
-  mutation guard — an edit of a listed file then returns its before and after
-  content — while a per-call widening does not affect the read guard: reads
-  follow the deployment's default mode.
+  move) refuse a listed target before anything is read or written — also a
+  target that does not exist yet and would be created inside a listed
+  directory — but only under `workspace-write`. A per-call `danger-full-access`
+  policy lifts the mutation guard — an edit of a listed file then returns its
+  before and after content — while a per-call widening does not affect the read
+  guard: reads follow the deployment's default mode.
+- **The read tools' list check follows the deployment's default mode, not the
+  single call.** A read has no per-call policy. In a deployment whose default
+  is `danger-full-access` (or whose `wsl-fs` row has `sandbox: false`), a
+  session that narrows one **command** to `workspace-write` or `read-only` —
+  that command carries the masks — still has read tools that are not bound by
+  the list: the model can read a listed file with a read tool and write what it
+  read into a confined command.
+- **The check and the operation are two steps, on all three planes — read,
+  change and search — and this version does not close that window.** The guard
+  resolves the target's physical path and compares it first; only afterwards is
+  anything read or written. The search guard decides before rg starts, and rg
+  follows a symlink given on the command line. A model that uses a background
+  command to flip a workspace directory at speed between a real directory and a
+  symlink into a listed one can get a read, a change or a search to land inside
+  the list some of the time.
 - The search check ignores the permission mode: in a `danger-full-access`
   session a search whose target is a listed path is refused all the same. With
   the list on, a search target must be spelled canonically inside the working
@@ -539,8 +624,10 @@ Rules:
   refused as a whole when its arguments carry something that widens the walk or
   the read — `-L`/`--follow`, `-f`/`--file`, `--ignore-file`, or a positional
   argument before `--`. The refusal text says "to search elsewhere, use a
-  command"; that holds only in a confined mode, where the command's profile
-  carries the masks.
+  command"; that holds only in a confined mode AND with the command plane's
+  precondition met (the top of this section): a command in a
+  `danger-full-access` session has no masks, and under the default
+  configuration a command can still read through a Windows program.
 - The root plane is not affected. The `fs-routing` row and the root
   `sandbox-wsl` row have no such key: the GUI file tree, the directory picker
   and a terminal the person opens still read a listed path.
@@ -705,7 +792,9 @@ Use `scripts/bootstrap.sh <distro>` to inspect distro prerequisites.
 | Confined write unavailable | `FS_IO_ERROR` with the `bwrap` remedy. | Install or repair `bubblewrap`; to disable the fence, set `sandbox: false` on `wsl-fs` or `fs-routing`. |
 | A read or a mutation targets a path in the `denyReads` list | `FS_READ_DENIED`; the text starts with `cannot read` or `cannot modify`. | It is the operator's list, not a workspace fence: a wider permission mode is not the remedy. Ask the user to run the step themselves, or to change `denyReads`. |
 | With `denyReads` configured, commands, reads or searches fail | A command reports `SANDBOX_UNAVAILABLE`, the read and mutation tools report `FS_IO_ERROR`, with a message carrying `denyReads: could not read the distro's path facts`; the search is refused. | Repair the distro access, or clear `denyReads`. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
-| A confined command reports `SANDBOX_INVALID_ROOT` and the message mentions `denyReads` | The workspace or a `writableRoots` entry lies inside a listed path. | Remove that `denyReads` entry, or that grant. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
+| A `denyReads` entry lies on a case-insensitive file system (a Windows drive, say), or the distro cannot check it | A command reports `SANDBOX_INVALID_ROOT` with `Invalid denyReads entry "<entry>": it resolves to a path on a case-insensitive file system…` (`…could not confirm…` when the check could not run); the read and mutation tools report `FS_IO_ERROR` with the same sentence in the message, for paths outside the list too; the search is refused. | Move the path into the distro's own file system, or remove the entry; the distro needs `stat` and `tr`. |
+| A confined command reports `SANDBOX_INVALID_ROOT` and the message mentions `denyReads` | The workspace or a `writableRoots` entry lies inside a listed path (the message starts with `Invalid workspace directory` or `Invalid additional writable directory`). | Remove that `denyReads` entry, or that grant. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
+| The app log carries `wsl-shell: denyReads is set, but the list does not hold for commands` | This is the `wsl-shell` row's warning at start, not a failure: a list is configured, but `interopVisibility` is not `masked`/`disabled` or `socketIsolation` is not `strict`, so a command can still read the distro's files through a Windows program. | Set the pair as the recipe at the top of [Hidden paths (denyReads)](#hidden-paths-denyreads) does, or accept the narrowing. |
 | File operations fail while the distro is stopped | `FS_IO_ERROR`: distro substrate unavailable. | Start the distro. If the agent remains unavailable, restart the session. |
 | Command cannot start in the selected distro | `WSL_E_*` code naming the distro. | Start that distro or change `distro`. Wider permissions do not resolve a stopped distro. |
 | `wsl.exe` cannot start | Error names the executable and the row's `wslPath`. | Correct `wslPath` and confirm WSL is installed. |

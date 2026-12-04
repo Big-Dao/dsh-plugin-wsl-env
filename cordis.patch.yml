@@ -75,7 +75,9 @@
         # auto: follow the launch directory's UNC distro; "default" forces WSL's
         # default, and a name pins. Empty is auto.
         distro: ''
-        # 对受限会话隐藏的发行版路径；wsl-shell/wsl-fs/subprocess-wsl 用同一份名单。默认空。
+        # 对受限会话隐藏的发行版路径；wsl-shell/wsl-fs/subprocess-wsl 用同一份名单，条目要落在
+        # 发行版自己的文件系统上。命令面要同时设 interopVisibility: masked 与
+        # socketIsolation: strict 才成立，见 CONFIGURATION「Hidden paths (denyReads)」。默认空。
         # denyReads: ['~/.ssh', '~/.aws']
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -410,7 +412,9 @@
                   agentBackend: auto
                   # 工具链缓存等额外可写目录；默认空。示例（与 wsl-fs 配同一列表）：
                   # writableRoots: ['~/.npm', '~/.cache', '~/.local/share/pnpm']
-                  # 对受限会话隐藏的发行版路径；wsl-shell/wsl-fs/subprocess-wsl 用同一份名单。默认空。
+                  # 对受限会话隐藏的发行版路径；wsl-shell/wsl-fs/subprocess-wsl 用同一份名单，条目要落在
+                  # 发行版自己的文件系统上。命令面要同时设 interopVisibility: masked 与
+                  # socketIsolation: strict 才成立，见 CONFIGURATION「Hidden paths (denyReads)」。默认空。
                   # denyReads: ['~/.ssh', '~/.aws']
               - id: wsl-fs
                 name: 'dsh-plugin-wsl-env/fs'
@@ -430,7 +434,9 @@
                   sessionSandbox: true
                   # 与 wsl-shell 的 writableRoots 保持同一列表；见 CONFIGURATION。
                   # writableRoots: ['~/.npm', '~/.cache', '~/.local/share/pnpm']
-                  # 对受限会话隐藏的发行版路径；wsl-shell/wsl-fs/subprocess-wsl 用同一份名单。默认空。
+                  # 对受限会话隐藏的发行版路径；wsl-shell/wsl-fs/subprocess-wsl 用同一份名单，条目要落在
+                  # 发行版自己的文件系统上。命令面要同时设 interopVisibility: masked 与
+                  # socketIsolation: strict 才成立，见 CONFIGURATION「Hidden paths (denyReads)」。默认空。
                   # denyReads: ['~/.ssh', '~/.aws']
               - id: persona
                 name: '@deepseek-ai/dsh-persona'

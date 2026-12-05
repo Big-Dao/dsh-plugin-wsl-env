@@ -2,49 +2,35 @@
 
 [English](MIGRATION.md)
 
-发布可以改变什么、破坏性的配置变更如何公布与承接，以及发布必须通过哪些门禁。
-[RELEASING.md](RELEASING.md#1-decide-the-version) 中的版本表是版本号递增的依据；本页是这些递增所遵循的约定。
+本文说明版本升级时可变更的边界、破坏性配置变更的公告与兼容策略，以及发版前须通过的门禁清单。
+[RELEASING.md](RELEASING.md#1-decide-the-version) 中的版本升级表规定了版本号规则，本页定义具体的兼容性承诺。
 
-## 1.0 以下的冻结
+## 1.0 以下版本兼容性约定
 
-包版本低于 `1.0.0`，因此磁盘上的 profile 格式与 peer 钉版仍可能在 **minor** 中变动。
-在这一自由度内：
+包版本在 `1.0.0` 之前，磁盘上的 profile 格式与 peer 依赖约束仍可能在 **minor** 版本中调整，具体遵循以下规则：
 
-- **新增配置键属于 minor。** 该键必须带一个保持既有行为的 schema 默认值；
-  仅因存在就改变行为的键属于 major 形态的变更，需要等待。
-- **删除或重命名键属于 major**，*或*属于带启动时拒绝并指明迁移方式的 minor（见下文）。
-  绝不允许静默接受已退役的键：`preset-wsl` 陷阱与 `substrate` 拒绝的存在，
-  正是为了防止这类失败。
-- **改变键的含义属于带迁移说明的 minor**，因为按旧含义写成的 profile 仍会继续启动。
-  说明必须指出改了什么、如何保留旧姿态，以及行为在何处不同。
-- **peer 兼容性按区间声明。** DSH peer 依赖声明下限；开发依赖精确钉版。
-  新的上游 peer 版本线由 [peer canary](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/.github/workflows/peer-canary.yml) 测试；
-  受测基线或支持区间的变化应写入发布说明。
-- **工具名与错误码是 API。** `FS_OUTSIDE_DISTRO`、`SANDBOX_UNAVAILABLE`、
-  `FS_STALE_VERSION` 以及诊断脚本（`doctor`、`diagnose`、`preset`、`bootstrap`）
-  保留名称与契约；重命名遵循下文的弃用路径。
+- **新增配置键（minor）**：新增键必须提供可维持既有行为的 schema 默认值；若仅凭配置键出现就会改变原有行为，须按 major 形态变更处理。
+- **删除或重命名配置键（major，或附带启动拒绝提示的 minor）**：绝不静默接受已退役或无效的配置键——`preset-wsl` 嵌套行陷阱校验与 `substrate: "share"` 启动拒绝正是为防止此类静默失效。
+- **调整既有配置键语义（附迁移说明的 minor）**：按旧语义编写的 profile 仍能启动时，发布说明须阐明新旧语义差异及保留原行为的配置方式。
+- **peer 兼容性按区间声明**：DSH peer 依赖声明最低兼容版本下限，开发依赖则锁定精确版本。新的上游版本线由 [peer canary](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/.github/workflows/peer-canary.yml) 持续验证，支持范围调整会同步写入发布说明。
+- **工具名与错误码属于 API 契约**：`FS_OUTSIDE_DISTRO`、`SANDBOX_UNAVAILABLE`、`FS_STALE_VERSION` 以及诊断命令（`doctor`、`diagnose`、`preset`、`bootstrap`）保持名称与语义稳定，更名须走完整的弃用过渡流程。
 
-## 弃用配置值
+## 弃用配置值流程
 
-1. **在引入弃用的版本中公布**：一条 CHANGELOG 记录，以及
-   [CONFIGURATION.md](CONFIGURATION.zh.md) 中的对应行。旧值在该版本中继续可用。
-2. **含义无歧义时，保留旧写法一个 minor。** 若保留旧写法会静默改变行为，
-   则改为在启动时拒绝并打印迁移方式——`substrate: "share"` 即属此例：
-   该值被拒绝，消息要求删除该行，因为提供 share 恰恰是插件绝不能做的事。
-3. **在下一个 minor 中移除**，并附另一条 CHANGELOG 记录。发布说明指明拒绝出现的版本。
+1. **公告阶段**：在引入弃用的 minor 版本中通过 CHANGELOG 与 [CONFIGURATION.zh.md](CONFIGURATION.zh.md) 标明弃用状态，该版本内旧值仍可用。
+2. **过渡阶段**：若旧写法无语义歧义，则保留兼容一个 minor 版本；若保留会静默产生错误行为，则在启动时显式拒绝并输出迁移指引（如 `substrate: "share"` 因会回退至必须禁用的 9p share，故在启动阶段直接拒绝并提示删除）。
+3. **移除阶段**：在下一个 minor 版本中彻底移除旧写法，并在 CHANGELOG 与发布说明中注明开始拒绝的版本号。
 
 ### 案例：`distro: ''`（0.12.0）
 
-`distro: ''` 过去表示“WSL 的默认发行版”。0.12.0 让空值表示 **auto**：
-跟随请求工作目录的 UNC 发行版。依赖旧含义的 profile 仍能启动，但行为已经不同。
-迁移方式：
+`distro: ''` 在早期版本表示「使用 WSL 默认发行版」。自 0.12.0 起空字符串语义调整为 **auto**（跟随请求工作区所属的 UNC 发行版）。按旧配置编写的 profile 虽可启动，但路由行为已变更。如需保留旧行为，请显式固定为 `default`：
 
 ```yaml
-# 保留旧姿态：所有命令都在 WSL 的默认发行版中执行
+# 保留旧行为：所有命令与文件操作均固定在 WSL 默认发行版中执行
 - id: preset-wsl
   config:
     plugins:
-      # … 完整块；两行都要设置 …
+      # … 完整块；两行须同时设置 …
       - id: wsl-shell
         config:
           distro: default
@@ -53,11 +39,7 @@
           distro: default
 ```
 
-`pnpm run preset --distro default` 会打印该块，供手动合并。
-`--out` 会替换整个目标文件，包括无关的覆盖项；
-见 [CONFIGURATION.md](CONFIGURATION.zh.md#配置-wsl-shell-和-wsl-fs)。0.12.0 的 CHANGELOG
-记录说明了该变更；本页是持久副本。`doctor` 在其 host/distro 行中报告生效的
-发行版模式，`--dump-config` 显示合成后的值。
+运行 `pnpm run preset --distro default` 可打印上述完整块供手动合并（若直接加 `--out` 会覆盖整个目标文件并丢失其他自定义项），详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#配置-wsl-shell-和-wsl-fs)。0.12.0 CHANGELOG 已记录此变更，本节作为长期迁移参考。运行 `doctor` 可在输出中确认生效的发行版模式，`--dump-config` 可查看合成后的最终配置。
 
 ## 发布必须通过的门禁
 
@@ -73,7 +55,7 @@
 | 会话级沙箱（ADR 0001） | 在真实 WSL 终端运行 `pnpm run probe:session-sandbox`（systemd user manager；不在 DSH 内，也不在关闭应用套件里） | 托管（Cloud Gate `release gates` 步骤，2026-11-30）与手动；**2026-11-17 为 11 passed / 0 failed / 0 skipped**——在全新 WSL 会话（`wsl.exe -d ubuntu --exec`）中运行，systemd 是 PID 1；探针断言 manager 可达性、linger、transient scope 生命周期、`/tmp` 共享与 `--unshare-pid` |
 | 真机探针套件 | `pnpm run probe:all-closed`（本地脱离式运行）或 `test/probe/run-all-when-closed.sh --include-fs --wait-only`（手动关闭兼容模式） | 本机及托管均可运行。本地默认关闭普通 Harness 进程、拒绝残留的 `--profile wslfs` probe 实例并运行全部 19 项；2026-10-31 与 2026-11-05 均为 15/15（docs/superpowers/probe-runs/）；套件在 2026-11-06 增至 17 项并于本机通过；2026-11-12 针对 rc.2 宿主再次 17/17；`auto-preset.sh` 于 2026-11-17 加入，随后 `cache-write.sh` 于 2026-11-19 加入。托管 GitHub `windows-latest` Gate 在 run [44850105713](https://github.com/Big-Dao/dsh-plugin-wsl-env/actions/runs/44850105713) 首次产出可证伪的真实 FULL PASS artifact：19 项全部 PASS、0 FAIL/SKIP/NOT RUN。 |
 | 干净 Win11 + Ubuntu 首次运行 ≤ 5 分钟 | 干净机器、秒表 | **未运行**（项目机器已配置） |
-| aarch64 已执行 | CI 中 qemu 下的 native 18 项检查套件 | **已在 CI 运行**（物理 aarch64 WSL 不在范围内；见 COMPATIBILITY.md） |
+| `aarch64` 原生校验 | CI 中 `qemu` 下运行原生 agent 检查套件 | **已在 CI 运行**（物理 `aarch64` WSL 不在支持范围内，见 [COMPATIBILITY.zh.md](COMPATIBILITY.zh.md)） |
 | 30 天内无未关闭的 P0 bug | issue tracker | 基于时间；无法从代码检出中断言 |
 
 干净机器首次运行的计时与 30 天 P0 窗口在有人实际测量前保持未运行；
@@ -89,8 +71,6 @@ pnpm run doctor --json                                               # 生效的
 pnpm run e2e:install                                                 # 打包安装/升级/卸载全链
 ```
 
-桌面应用没有 `dsh` 命令；合成后的状态就是 profile 的 `package.json` 与
-`cordis.patch.yml`，直接查看即可。
+桌面应用没有 `dsh` 命令，可直接检查 profile 目录下的 `package.json` 与 `cordis.patch.yml` 确认合成状态。
 
-迁移后启动失败的 profile 应在错误中指明补救方法；若没有，那就是 bug——
-请附上 `doctor --json` 输出报告它。
+迁移后若启动失败，错误消息应明确指明补救方法；若未提供明确指引，请附上 `doctor --json` 输出提交故障报告。

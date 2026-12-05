@@ -43,31 +43,29 @@ doctor 通过三个入口输出同源报告；侧边栏 **WSL 环境** 面板经
 
 类别图例：
 
-- **environment**——doctor 探查的机器状态；doctor 绿即覆盖。
-- **policy**——按调用决定（沙箱围栏、distro 围栏）；doctor 证明围栏形状，
-  调用决定具体情形。
-- **data**——调用方或数据瞬态；不存在机器前置条件，因此没有 doctor 检查
-  认领它。
+- **environment**——doctor 负责探测的运行环境状态；只要 doctor 检查通过即可保证前提就绪。
+- **policy**——按具体调用参数动态判定（沙箱隔离边界、发行版范围边界）；doctor 仅验证配置形态正确，具体允许或拒绝由每次调用实际决定。
+- **data**——调用方传参或数据的瞬时状态；不涉及持久前置环境，因此不对应任何 doctor 检查项。
 
-| 码 | 类别 | doctor 检查 | 一句话 |
+| 错误码 | 类别 | 对应 doctor 检查 | 说明 |
 |---|---|---|---|
-| `SANDBOX_UNAVAILABLE` | environment | `sandbox.bwrap`、`sandbox.bwrap-usable`、`sandbox.deny-reads`（探测失败/残缺）、`functional.sandbox` | 所请求的隔离无法强制：无可用 bubblewrap，配置的 `socketIsolation` 探针无法回答，或配置的 `denyReads` 名单解析失败——读不到发行版里的路径事实，或返回的行数与条目数不符；修复发行版访问，或清空 `denyReads` |
-| `FS_SANDBOX_DENIED` | policy | `functional.sandbox`（围栏形状） | 文件效果策略拒绝了写入，或内核在驻留 agent 的 profile 处拒绝 |
-| `SANDBOX_INVALID_ROOT` | configuration | `sandbox.grants`（`writableRoots` 的格式与物理目录）、`sandbox.deny-reads`（名单语法、被拒条目及与 `writableRoots` 的重叠；`additionalWritableRoots` 与工作区物理判定仍按首次使用） | 额外可写目录格式错误、指向另一个世界，或未通过物理目录检查；或 `denyReads` 名单与工作区、`writableRoots` 的条目冲突——工作区或该条目落在名单路径之内；或名单里的条目被探测拒绝——物理路径落在大小写不敏感的文件系统上（换个字母大小写就是同一个文件），或发行版里做不了这项核对。名单条目本身不合格式（UNC、盘符、相对路径）在行启动与 `doctor` 检查中都会被标出 |
-| `FS_OUTSIDE_DISTRO` | policy | `config.effective`（生效的 `distro`） | 围栏钉死时路径指向另一 distro 的共享；或变更所带沙箱策略的 workspace 属另一 distro |
-| `FS_READ_DENIED` | policy | —（每次调用按物理路径判定；配置同步与前置开关见 `sandbox.deny-reads`） | 该路径被 `denyReads` 名单隐藏：操作者的配置选择，按物理路径比对、每次调用时决定，doctor 的 verdict 预测不了；含义与修复见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#错误码) |
-| `FS_IO_ERROR` | environment | `distro.reachable`、`distro.disk`、`host.disk`、`agent.handshake`、`agent.home-writable`、`functional.exec`、`functional.fs` | 兜底：agent 失联、distro 僵死、磁盘满、无法映射的路径 |
-| `FS_NOT_FOUND` | data | — | 路径不存在——普通答案 |
-| `FS_NOT_REGULAR_FILE` | data | — | 需要常规文件处出现了目录、符号链接或设备 |
-| `FS_NOT_DIRECTORY` | data | — | 对非目录发起列表 |
-| `FS_NOT_TEXT` | data | — | 内容不是 UTF-8 文本 |
-| `FS_TOO_LARGE` | data | — | 内容超出调用方携带的字节上限 |
-| `FS_ABORTED` | data | — | 调用方自己的信号取消了调用 |
-| `FS_NOT_OBSERVED` | data | — | 受守卫的创建命中了存在但未读过的文件 |
-| `FS_STALE_VERSION` | data | — | 调用方版本过期；重读后重试 |
-| `FS_EDIT_NOT_FOUND` | data | — | 字面编辑没有命中 |
-| `FS_AMBIGUOUS_EDIT` | data | — | 字面编辑命中多处 |
-| `FS_PATCH_MISMATCH` | data | — | hunk 与文件不再吻合；按新文本重建 |
+| `SANDBOX_UNAVAILABLE` | environment | `sandbox.bwrap`、`sandbox.bwrap-usable`、`sandbox.deny-reads`（探测失败或输出不完整）、`functional.sandbox` | 请求的沙箱隔离无法强制生效：缺少可用的 `bubblewrap`、配置的 `socketIsolation` 探测无法返回结果，或 `denyReads` 名单解析失败（读取不到发行版路径事实或返回行数与配置项数不符）；请修复发行版访问状态或清空 `denyReads` |
+| `FS_SANDBOX_DENIED` | policy | `functional.sandbox`（验证围栏形态） | 文件权限策略拒绝了写入，或被受限常驻 agent 的内核挂载表拦截 |
+| `SANDBOX_INVALID_ROOT` | configuration | `sandbox.grants`（`writableRoots` 语法与物理目录核验）、`sandbox.deny-reads`（名单格式、违规条目及与 `writableRoots` 重叠校验；`additionalWritableRoots` 与工作区物理判定在首次使用时检查） | 额外可写目录配置格式错误、指向跨环境路径或未通过物理目录存在性校验；或 `denyReads` 名单覆盖了工作区或某个 `writableRoots` 条目；或遮蔽条目未通过内核核对（位于大小写不敏感文件系统上，或发行版缺少校验能力）。不合规范的名单条目（UNC、盘符或相对路径）会在配置行启动与 `doctor` 检查中标出 |
+| `FS_OUTSIDE_DISTRO` | policy | `config.effective`（生效的 `distro` 值） | 配置固定为特定发行版且启用隔离时，目标路径指向另一发行版共享；或变更请求携带的沙箱策略工作区归属另一发行版 |
+| `FS_READ_DENIED` | policy | —（每次调用按物理路径动态判定；配置同步与前置开关见 `sandbox.deny-reads`） | 该路径被 `denyReads` 名单隐藏：属于操作者配置策略，每次调用按物理路径实时比对，doctor 无法预先判定；具体含义与解除方式见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#错误码) |
+| `FS_IO_ERROR` | environment | `distro.reachable`、`distro.disk`、`host.disk`、`agent.handshake`、`agent.home-writable`、`functional.exec`、`functional.fs` | 兜底 I/O 故障：常驻 agent 失联、发行版无响应、磁盘空间耗尽或路径无法映射 |
+| `FS_NOT_FOUND` | data | — | 目标路径不存在（常规缺失响应） |
+| `FS_NOT_REGULAR_FILE` | data | — | 在要求普通文件的操作中遇到了目录、符号链接或设备节点 |
+| `FS_NOT_DIRECTORY` | data | — | 对非目录路径发起列目录操作 |
+| `FS_NOT_TEXT` | data | — | 文件内容非有效 UTF-8 文本 |
+| `FS_TOO_LARGE` | data | — | 文件体积超出本次调用携带的字节上限 |
+| `FS_ABORTED` | data | — | 调用方通过中止信号主动取消了操作 |
+| `FS_NOT_OBSERVED` | data | — | 受守卫的新建操作指向已存在但此前未读取过的文件 |
+| `FS_STALE_VERSION` | data | — | 调用方持有的文件版本已过期；需重新读取后重试 |
+| `FS_EDIT_NOT_FOUND` | data | — | 字面文本替换未找到匹配内容 |
+| `FS_AMBIGUOUS_EDIT` | data | — | 字面文本替换命中多处匹配 |
+| `FS_PATCH_MISMATCH` | data | — | patch hunk 与目标文件当前内容不再匹配；需按新内容重建 hunk |
 | `FS_SAME_TARGET` | data | — | move 的源与目的地解析为同一文件 |
 | `AgentUnavailableError` | environment | `agent.handshake`、`agent.native`、`agent.cache`、`agent.home-writable`、`functional.exec`、`functional.native` | 执行层的复活预算耗尽；具名状态会说明 |
 

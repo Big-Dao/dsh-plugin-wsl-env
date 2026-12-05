@@ -17,20 +17,18 @@
 
 https://github.com/Big-Dao/dsh-plugin-wsl-env/security/advisories/new
 
-如果你无法使用该表单，请开一个普通 issue 索取私有渠道。不要在该 issue 中写入
-利用细节。维护者会回复一个可私下发送细节的渠道。
+如果无法使用该表单，请创建一个普通 issue 请求私下联络渠道（切勿在公开 issue 中填写利用细节），维护者会回复安全的沟通方式。
 
-在修复发布之前，不要在公开 issue、discussion 或 pull request 中发布利用细节。
+在修复版本发布前，请勿在公开 issue、discussion 或 pull request 中披露漏洞利用细节。
 
 ## 报告应包含的内容
 
-- 你测试的插件版本。`npm ls dsh-plugin-wsl-env` 会打印它，或注明你构建所用的
-  tag。
-- 你的 Windows 版本与你使用的发行版。`wsl.exe -l -v` 列出各发行版。
-- DSH 版本与 profile 名称。
-- 你期望发生什么，实际发生了什么。
-- 你能构造的最小复现，附精确命令。
-- 当时是否启用了沙箱。`sandbox: true` 是默认值。
+- 所测插件版本（可通过 `npm ls dsh-plugin-wsl-env` 查看，或注明构建 tag）；
+- Windows 版本与目标 WSL 发行版信息（可通过 `wsl.exe -l -v` 查看）；
+- DSH 版本及所使用的 profile 名称；
+- 预期行为与实际表现的差异；
+- 可复现该问题的最小示例及精确命令；
+- 测试时是否启用沙箱（默认 `sandbox: true`）。
 
 ## 响应时间
 
@@ -58,101 +56,44 @@ https://github.com/Big-Dao/dsh-plugin-wsl-env/security/advisories/new
 
 ## 范围
 
-在范围内：
+纳入安全范围：
 
-- 插件自身 `lib/` 下的代码；
-- 已发布的包 `dsh-plugin-wsl-env`。
+- 插件源码（`src/`、`client/`）及其编译随发产物（`lib/`、`client.js`）；
+- 已发布的 npm 包 `dsh-plugin-wsl-env`。
 
-不在范围内：
+超出范围：
 
-- `@deepseek-ai/` 下的上游 DSH 包。请报告给各自的项目。
-- WSL 本身、Windows 内核，以及 `bubblewrap`。
-- 用户自己发行版的配置。这包括其 `sudoers` 规则、挂载的文件系统，以及其中
-  安装的解释器。
-- 任何需要攻击者已经控制用户的 Windows 账户或其发行版账户的情形。
+- `@deepseek-ai/` 作用域下的上游 DSH 核心包（请上报对应上游项目）；
+- WSL 本身、Windows 内核以及 `bubblewrap`；
+- 用户自身的发行版内部配置（如 `sudoers` 规则、自定义挂载文件系统及已安装的解释器）；
+- 攻击者已获得用户 Windows 账户或目标发行版账户控制权的前提场景。
 
 ## 沙箱隔离按设计为 `partial`
 
-插件将沙箱隔离级别报告为 `partial`，而非 `full`。发行版内的进程仍可通过
-WSL interop 启动 Windows 程序，例如 `/mnt/c/.../*.exe`。该程序在 Linux
-沙箱之外运行。
+本插件将沙箱隔离等级报告为 `partial`（部分隔离），而非 `full`（完全隔离）。发行版内的进程仍可通过 WSL interop 启动 Windows 可执行程序（如 `/mnt/c/.../*.exe`），此类程序在宿主机侧、脱离 Linux 沙箱运行。
 
-这是已记录的设计边界，本身不是漏洞。在发行版内运行
-`npm run probe:sandbox` 会在你的机器上演示这一点；发行版内必须安装
-`bubblewrap` 与 `node`。README 的“沙箱”一节对此有说明。
+上述行为属于明确的设计边界而非安全漏洞。在发行版内运行 `pnpm run probe:sandbox`（需安装 `bubblewrap` 与 `node`）可实地验证该隔离范围；相关说明亦见 [README.zh.md](docs/README.zh.md#沙箱)。
 
-严格 profile（`maskWindowsDrive: true` 配合 `sandbox: true`，且没有覆盖性的
-`interopVisibility: visible`）会收窄这一点：
-受限 profile 用空的 tmpfs 遮蔽 `/mnt`，因此无法从那里启动 `/mnt` 路径下的
-可执行文件。其他挂载点与不受约束的文件读取不在覆盖范围内。它并未堵死这个
-洞——写入工作区的 Windows 可执行文件仍会运行，因为 WSL 的 `binfmt_misc`
-按内容而非位置分派——所以上报的隔离级别仍是 `partial`。彻底关闭需要发行版
-级别（`/etc/wsl.conf` 中的 `[interop] enabled=false`）。三种状态及其证据列在
-[docs/CONFIGURATION.md](docs/CONFIGURATION.zh.md#windows-interop) 的表中。
+开启严格配置（`maskWindowsDrive: true` 配合 `sandbox: true`，且未被 `interopVisibility: visible` 覆盖）可收敛此访问路径：受限 profile 会用空 `tmpfs` 屏蔽 `/mnt`，阻止从 `/mnt` 路径启动可执行文件（不影响其他挂载点或不受限读取）。但由于 WSL `binfmt_misc` 按文件内容而非路径位置分发执行，复制到工作区内的 Windows PE 程序仍可启动，因此上报等级仍为 `partial`。彻底关闭互操作须在发行版 `/etc/wsl.conf` 中设置 `[interop] enabled=false`。三种状态对比见 [CONFIGURATION.zh.md](docs/CONFIGURATION.zh.md#windows-interop)。
 
-如果你发现不依赖 interop 的逃逸、遮蔽后的 profile 可从 `/mnt` 绕过，或插件
-在 interop 可达时报告 `full`，仍欢迎报告。
+若发现不依赖 Windows interop 的沙箱逃逸、启用 `/mnt` 屏蔽后仍可直接绕过读取、或插件在 interop 可达的情况下错误上报 `full`，请务必提交安全报告。
 
-已知有一类逃逸可被一个默认关闭的档位收窄：受限命令可以请求发行版用户自己的
-服务管理器启动一个 unit，而该 unit 在挂载 profile 之外运行——对发行版用户
-主目录的写入会成功，而围栏内同样的写入会被拒绝。遮蔽 `/mnt` 不能收窄这条
-路径，因为它从不涉及 interop。启用受限行（`wsl-shell`、`wsl-fs`、
-`fs-routing`）的 `socketIsolation` 后，该路径会被遮蔽：`session-bus` 把
-`/dev/null` 绑到
-`$XDG_RUNTIME_DIR/bus` 与 `$XDG_RUNTIME_DIR/systemd/private`（受限 profile
-内的 `systemd-run --user` 失败），`strict` 还会遮蔽
-`/run/dbus/system_bus_socket`、发行版用户可触达的容器 socket 与 `/run/WSL`
-（WSL interop 传输）；strict 下复制进工作区的可执行文件仍会失败，因为
-`/init` 连不到 host bridge。doctor 的 `sandbox.isolation` 行报告生效档位与
-探测到的面。默认值是 `off`：除非 operator 选择档位，逃逸仍然可达；遮蔽是
-用户级收窄，不是关闭——同用户 `/proc` 与其他 IPC 仍在，`enforcement` 仍是
-`partial`。整发行版开关仍是 `[interop] enabled=false` 加
-`wsl.exe --shutdown`。
-socket 事实按 60 秒 TTL 缓存：探测之后新出现的 socket 在缓存过期前不会被
-遮蔽，且已启动的受限驻留进程按其启动时的挂载表生活——遮蔽面变化会寻址到
-新的驻留实例，但旧实例在其空闲退役前仍按旧表执行。需要即时收窄时，重启
-会话（或等待空闲退役）并重跑 doctor 确认生效档位。
-复现步骤仍不公开；具体路径列在
-[docs/CONFIGURATION.zh.md](docs/CONFIGURATION.zh.md#socket-isolation)，因为
-operator 需要知道该键覆盖什么。发现、验证与剩余决定记录在
-[docs/superpowers/value-discovery-2026-11-10.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/superpowers/value-discovery-2026-11-10.md)
-（E4）。与其他逃逸一样，请通过上方的私有渠道报告新实例。
+另一类已知风险可通过配置 `socketIsolation`（默认 `off`）加以收敛：挂载 profile 仅限制文件写权限而非进程通讯能力，默认情况下受限命令仍可通过用户 `systemd` 管理器在沙箱外启动 unit（写宿主用户目录将绕过围栏）或访问容器守护进程 socket。在 `wsl-shell`、`wsl-fs`、`fs-routing` 上启用 `socketIsolation` 后，`session-bus` 会将 `$XDG_RUNTIME_DIR/bus` 与 `$XDG_RUNTIME_DIR/systemd/private` 绑定至 `/dev/null`（使 `systemd-run --user` 失败）；`strict` 还会屏蔽 `/run/dbus/system_bus_socket`、可达容器 socket 与 `/run/WSL`（切断复制入工作区的 PE 程序通往 host bridge 的连接）。`doctor` 的 `sandbox.isolation` 会报告生效档位与探测到的 socket。注意：该机制属于用户级收敛，同用户 `/proc` 与其他 IPC 仍可访问，`enforcement` 仍为 `partial`（完整开关仍是 `/etc/wsl.conf` `[interop] enabled=false` 加 `wsl.exe --shutdown`）。socket 探测事实按 60 秒 TTL 缓存，已启动的受限常驻进程沿用其启动时的挂载表直到闲置退出，变更配置后如需立即生效请重启会话并重跑 `doctor`。具体路径详见 [CONFIGURATION.zh.md](docs/CONFIGURATION.zh.md#socket-isolation)，调查记录见 [value-discovery-2026-11-10.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/superpowers/value-discovery-2026-11-10.md)（E4）。与其他安全隐患一样，如发现新的逃逸途径请通过上述私密渠道报告。
 
-另一项可选的收窄是 `denyReads`（默认关闭）：操作者把密钥路径列进名单后，受限命令
-看不到它们；模型的读文件、列目录、搜索工具拒绝名单内的目标，改动文件的工具在
-`workspace-write` 下同样拒绝（配置方式见
-[docs/CONFIGURATION.zh.md](docs/CONFIGURATION.zh.md#hidden-paths-denyreads)）。它收窄的
-是受限会话能读到的范围，不改变上报的隔离级别：`enforcement` 仍是 `partial`。
+另一项可选收敛能力是 `denyReads`（默认关闭）：配置凭证路径名单后，受限命令、文件工具（读/列/搜索及 `workspace-write` 下的写删改）均无法访问名单内路径（配置详见 [CONFIGURATION.zh.md](docs/CONFIGURATION.zh.md#hidden-paths-denyreads)）。该选项仅收敛受限会话的读取范围，不改变 `enforcement: partial` 的定性。
 
-**命令面有前提。** 默认配置下 Windows interop 可见，受限命令可以启动 Windows 程序，
-程序经 `\\wsl.localhost\<发行版>\…` 读发行版里的文件，这条路不看 bwrap 的挂载命名空间。
-名单要对命令成立，必须同时设 `interopVisibility: masked`（或在发行版里关闭 interop 并
-声明 `disabled`）和 `socketIsolation: strict`；缺这一对时 `wsl-shell` 行启动会记一条
-warn，但照常运行。此外的边界如实列举如下：
+**命令面生效前提**：默认状态下受限命令仍可通过 Windows 程序经 `\\wsl.localhost\<distro>\…` 访问发行版文件（绕过 `bwrap` 挂载命名空间）。要使 `denyReads` 对命令面成立，须同时配置 `interopVisibility: masked`（或发行版关闭 interop 后设为 `disabled`）与 `socketIsolation: strict`；缺其一时 `wsl-shell` 启动将在日志输出 warn 但仍继续运行。其余已知边界如下：
 
-- **两步判定的竞态**：读、改、搜索三个面都是先判定、后操作。守卫按此刻解析出的物理
-  路径判定，之后才真的去读、去写；搜索守卫在 rg 启动前判定，而 rg 会跟随命令行上给出
-  的符号链接。模型若用后台命令在工作区里把一个目录在真实目录与指向名单目录的符号链接
-  之间来回切换，有概率让一次读取、变更或搜索落在名单内；本版不封堵。
-- **大小写不敏感的挂载**：路径落在大小写不敏感的文件系统上时，换个字母大小写就是同一个
-  文件。这样的条目会被拒绝，连同整份名单，而不是遮上。
-- **硬链接与 bind mount**：判定按路径比对，认不出名单之外指向同一文件的硬链接和 bind
-  mount 别名。
-- **Windows interop**：见上。文件工具与搜索不受它影响。
-- **`/proc`**：会话 runtime 不建 PID 命名空间，`/proc` 列出全部进程。WSL 内核 6.18.58.1
-  上实测，沙箱内进程读不到外面同用户进程的 `/proc/<pid>/root`、`cwd`、`environ`；更老
-  的 WSL 内核未验证。这是整个沙箱的既有边界，不只是 `denyReads` 的。
-- **范围之外**：名单不处理环境变量里的令牌，也不对根平面生效（GUI 文件树、目录选择器、
-  人开的终端、`fs-routing` 行、根 `sandbox-wsl` 行照常读到名单内的路径）；MCP、LSP 和
-  宿主侧工具同样不在覆盖范围。
-- **读取跟部署的默认模式**：读文件工具的名单检查不看单次调用。部署默认是
-  `danger-full-access`，或 `wsl-fs` 行是 `sandbox: false` 时，会话把命令收窄之后，读文件
-  工具仍不受名单约束。
+- **两步判定的时间窗竞态**：读、写、搜索三个执行面均先解析物理路径判定、再发起实际操作或执行 `rg`，若后台命令并发在真实目录与指向名单的软链接间快速切换，理论存在绕过窗口；本版本不封堵。
+- **大小写不敏感挂载**：若目标落在大小写不敏感文件系统上，大小写变体即同一文件；解析阶段会直接拒绝整份名单而非静默漏防。
+- **硬链接与 bind mount**：路径比对无法识别名单外指向同一 inode 的硬链接与 bind mount 别名。
+- **Windows interop**：详见上文前提说明；文件工具与搜索守卫不受 interop 影响。
+- **`/proc` 可见性**：会话 runtime 未创建独立 PID 命名空间，`/proc` 列出全部进程；WSL 内核 6.18.58.1 上实测沙箱内无法读取同用户外部进程的 `/proc/<pid>/root`、`cwd`、`environ`（`cmdline` 与 `fd` 列表可读），更早内核未经验证。
+- **未覆盖平面**：`denyReads` 不处理环境变量中的令牌，不作用于根平面（GUI 文件树、目录选择器、手动终端、`fs-routing`、`sandbox-wsl`），亦不覆盖 MCP、LSP 与宿主机工具。
+- **读取守卫遵循部署默认模式**：当部署默认为 `danger-full-access` 或 `wsl-fs` 设为 `sandbox: false` 时，即使单次命令收窄为受限模式，读文件工具仍不受名单限制。
 
-完整边界见 [docs/LIMITATIONS.zh.md](docs/LIMITATIONS.zh.md#沙箱)。
+完整沙箱与安全边界见 [docs/LIMITATIONS.zh.md](docs/LIMITATIONS.zh.md#沙箱)。
 
 ## 凭据
 
-本仓库不应包含任何凭据、token 或私钥，包括 npm token、GitHub token 和发行版
-密码。如果你发现此类内容被提交到这里，请通过上方的私有渠道报告。不要为此
-开公开 issue。
+本仓库禁止提交任何凭据、访问令牌或私钥（包括 npm token、GitHub token 与发行版密码）。若发现仓库内意外泄露此类信息，请立即通过上方的私密报告渠道联系，切勿提交公开 issue。

@@ -684,10 +684,12 @@ export class WslFileSystem extends LocalFileSystem {
    */
   peerError(error: unknown): FsError {
     if (error instanceof FsCodedError) {
+      // Peer-free FsCodedError carries a validated FsErrorCode string; narrow without runtime import.
       return new FsError(error.message, error.code as FsErrorCode, { cause: error });
     }
     if (error instanceof SandboxUnavailableError) return new FsError(error.message, "FS_IO_ERROR", { cause: error });
     const { message, code, cause } = substrateFailure(error);
+    // substrateFailure returns a validated FsErrorCode literal from peer-free fs-decisions.
     return new FsError(message, code as FsErrorCode, cause === undefined ? {} : { cause });
   }
 
@@ -774,6 +776,7 @@ export class WslFileSystem extends LocalFileSystem {
       // Deliberately NOT `FS_SANDBOX_DENIED`. The file-tool layer turns that code
       // into a denial marker plus an escalation offer, and no wider permission can
       // lift this fence: it is a configuration choice, not a sandbox decision.
+      // outsideDistroRefusal returns a validated FsErrorCode literal from peer-free fs-decisions.
       throw new FsError(refusal.message, refusal.code as FsErrorCode);
     }
     return world;
@@ -826,6 +829,7 @@ export class WslFileSystem extends LocalFileSystem {
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     const modeRefusal = mutationModeRefusal(policy.mode, target.displayPath);
     if (modeRefusal !== null) {
+      // mutationModeRefusal returns a validated FsErrorCode literal from peer-free fs-decisions.
       throw new FsError(modeRefusal.message, modeRefusal.code as FsErrorCode);
     }
     if (policy.mode !== "workspace-write") return target;
@@ -839,6 +843,7 @@ export class WslFileSystem extends LocalFileSystem {
       if (isWorldPathUnder(fresh.targetKey, root, { distro })) return fresh;
     }
     const denial = workspaceWriteDenial(target.displayPath);
+    // workspaceWriteDenial returns a validated FsErrorCode literal from peer-free fs-decisions.
     throw new FsError(denial.message, denial.code as FsErrorCode);
   }
 
@@ -1176,6 +1181,7 @@ export class WslFileSystem extends LocalFileSystem {
         distro: configuredName,
         restrictToDistro: config.restrictToDistro,
       });
+      // outsideDistroRefusal returns a validated FsErrorCode literal from peer-free fs-decisions.
       if (refusal !== null) throw new FsError(refusal.message, refusal.code as FsErrorCode);
     }
     // After the distro fence: a pinned profile refuses a foreign target on

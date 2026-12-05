@@ -149,7 +149,7 @@ const MIXED = [DRIVE, "/etc/hosts"];
 await check("validateDenyReadsConfig accepts ~, ~/... and absolute Linux paths; refuses every other spelling", async () => {
   validateDenyReadsConfig(["~", "~/.ssh", "/etc/secret"]);
   validateDenyReadsConfig(undefined);
-  for (const bad of ["relative/path", "C:\\Users", "\\\\wsl.localhost\\ubuntu\\etc", "~user/.ssh", "", "a\nb"]) {
+  for (const bad of ["relative/path", "C:\\Users", "\\\\wsl.localhost\\ubuntu\\etc", "~user/.ssh", "", "a\nb", "~/a\rb"]) {
     assert.throws(() => validateDenyReadsConfig([bad]), /denyReads: /, JSON.stringify(bad));
   }
 });
@@ -181,6 +181,7 @@ await check("parseDenyReadsFacts reports a refused entry apart from masks and sk
   assert.deepEqual(parsed.skipped, [{ entry: "/absent", reason: "missing" }], "a refusal is not a skipped entry");
   // An index the list does not have names no entry, exactly as for a skipped one.
   assert.deepEqual(parseDenyReadsFacts("c 9\nu 9\n", ["/etc/hosts"]).refused, []);
+  assert.deepEqual(parseDenyReadsFacts("m 99\no -1\nh 5\n", ["/etc/hosts"]).skipped, []);
 });
 
 await check("nested and duplicate entries keep only the outermost mask", async () => {
@@ -190,14 +191,22 @@ await check("nested and duplicate entries keep only the outermost mask", async (
 
 await check("isDeniedReadPath matches a directory's subtree and a file exactly", async () => {
   const masks = { dirs: ["/home/u/.ssh"], files: ["/home/u/creds"] };
-  for (const hidden of ["/home/u/.ssh", "/home/u/.ssh/id", "/home/u/creds"]) assert.equal(isDeniedReadPath(hidden, masks), true, hidden);
+  for (const hidden of ["/home/u/.ssh", "/home/u/.ssh/id", "/home/u/creds", "/home/u//.ssh/./id", "/home/u/work/../.ssh/config", "/home/u/.ssh/../creds"]) assert.equal(isDeniedReadPath(hidden, masks), true, hidden);
   for (const visible of ["/home/u/.sshx", "/home/u/creds/x", "/other", "/home"]) assert.equal(isDeniedReadPath(visible, masks), false, visible);
+});
+
+await check("EMPTY_DENY_MASKS exposes frozen empty arrays", async () => {
+  assert.equal(Object.isFrozen(EMPTY_DENY_MASKS), true);
+  assert.equal(Object.isFrozen(EMPTY_DENY_MASKS.dirs), true);
+  assert.equal(Object.isFrozen(EMPTY_DENY_MASKS.files), true);
+  assert.deepEqual(EMPTY_DENY_MASKS, { dirs: [], files: [] });
 });
 
 await check("denyReadsConflict names the first root equal to or under a denied path", async () => {
   const masks = { dirs: ["/home/u/.ssh"], files: ["/home/u/creds"] };
   assert.equal(denyReadsConflict(masks, ["/home/u/proj", "/home/u/.ssh/work"]), "/home/u/.ssh/work");
   assert.equal(denyReadsConflict(masks, ["/home/u/creds"]), "/home/u/creds");
+  assert.equal(denyReadsConflict({ dirs: ["/home/u//.ssh/"], files: ["/home/u/./creds"] }, ["/home/u/work/../.ssh/cache"]), "/home/u/work/../.ssh/cache");
   assert.equal(denyReadsConflict(masks, ["/home/u/proj", "/home"]), undefined);
 });
 

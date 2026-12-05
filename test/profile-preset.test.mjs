@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyEdits, nestedRowIds, presetBlock } from "../scripts/profile-preset.mjs";
+import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const source = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
@@ -118,6 +119,62 @@ check("only the requested keys change", () => {
     assert.match(fs, /^ {14}writableRoots: \["~\/.npm","~\/.cache"\]$/m);
   });
 
+  check("--deny-reads writes the same list into wsl-shell, wsl-fs and a top-level subprocess-wsl row", () => {
+    const block = applyEdits(presetBlock(source), { denyReads: ["~/.ssh", "~/.aws"] });
+    const shell = section(block, "wsl-shell", "wsl-fs");
+    const fs = section(block, "wsl-fs", "persona");
+    const tail = block.slice(block.indexOf("- id: subprocess-wsl"));
+    assert.match(shell, /^ {14}denyReads: \["~\/.ssh","~\/.aws"\]$/m);
+    assert.match(fs, /^ {14}denyReads: \["~\/.ssh","~\/.aws"\]$/m);
+    assert.match(tail, /^- id: subprocess-wsl\n {2}config:\n {4}denyReads: \["~\/.ssh","~\/.aws"\]$/);
+    assert.doesNotMatch(tail, /distro:/, "omit distro when unset instead of writing deprecated distro: ''");
+  });
+
+  check("--strict --distro --deny-reads composes cleanly with zero warnings onto cordis.patch.yml", () => {
+    const out = join(scratch, "strict-deny.yml");
+    const run = helper(["--strict", "--distro", "Debian", "--deny-reads", "~/.ssh, ~/.aws", "--out", out]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(helper(["--check", out]).status, 0);
+    const written = readFileSync(out, "utf8");
+    const base = [
+      { id: "subprocess", name: "@deepseek-ai/dsh-subprocess-local", config: {} },
+      { id: "sandbox", name: "@deepseek-ai/dsh-sandbox-local", config: {} },
+      { id: "terminal-controller", name: "@deepseek-ai/dsh-api-terminal-controller", config: {} },
+      { id: "directory-picker", name: "@deepseek-ai/dsh-host-directory-picker-auto", config: {} },
+      { id: "workspace-files", name: "@deepseek-ai/dsh-api-workspace-files", config: { maxEntries: 100 } },
+      { id: "fs-sandbox", name: "@deepseek-ai/dsh-fs-sandbox", config: { cwd: "" } },
+    ];
+    /** @type {string[]} */
+    const warnings = [];
+    const shipped = /** @type {NonNullable<Parameters<typeof applyEntryPatches>[1]>} */ (parseEntryYaml(source));
+    const layer = /** @type {NonNullable<Parameters<typeof applyEntryPatches>[1]>} */ (parseEntryYaml(written));
+    const step1 = applyEntryPatches(structuredClone(base), shipped, (m) => warnings.push(m)).data;
+    const composed = applyEntryPatches(step1, layer, (m) => warnings.push(m)).data;
+    assert.deepEqual(warnings, [], "the generated patch composes with zero warnings");
+    const presetRow = composed.find((row) => row.id === "preset-wsl");
+    const plugins = /** @type {Array<{ id?: string, config?: unknown }>} */ (presetRow?.config?.plugins ?? []);
+    const envGroup = plugins.find((row) => row.id === "wsl-env");
+    const envRows = /** @type {Array<{ id?: string, config?: Record<string, unknown> }>} */ (Array.isArray(envGroup?.config) ? envGroup.config : []);
+    const shellRow = envRows.find((row) => row.id === "wsl-shell");
+    const fsRow = envRows.find((row) => row.id === "wsl-fs");
+    const subRow = composed.find((row) => row.id === "subprocess-wsl");
+    assert.deepEqual(shellRow?.config?.denyReads, ["~/.ssh", "~/.aws"]);
+    assert.deepEqual(fsRow?.config?.denyReads, ["~/.ssh", "~/.aws"]);
+    assert.deepEqual(subRow?.config?.denyReads, ["~/.ssh", "~/.aws"]);
+    assert.equal(subRow?.config?.distro, "Debian");
+    assert.equal(shellRow?.config?.maskWindowsDrive, true);
+    assert.equal(shellRow?.config?.socketIsolation, "strict");
+  });
+
+  check("--deny-reads refuses invalid spellings and empty lists", () => {
+    const bad = helper(["--deny-reads", "C:\\Users\\me\\.ssh"]);
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /denyReads: /);
+    const empty = helper(["--deny-reads", " , "]);
+    assert.equal(empty.status, 1);
+    assert.match(empty.stderr, /comma-separated/);
+  });
+
   check("nestedRowIds catches a top-level id patch and ignores the full block", () => {
     assert.deepEqual(nestedRowIds("- id: wsl-shell\n  config:\n    distro: Ubuntu\n"), ["wsl-shell"]);
     assert.deepEqual(nestedRowIds("  - id: wsl-fs\n    config: {}\n"), ["wsl-fs"]);
@@ -154,4 +211,4 @@ check("only the requested keys change", () => {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-console.log(`${passed}/8 profile-preset checks pass`);
+console.log(`${passed} profile-preset checks pass`);

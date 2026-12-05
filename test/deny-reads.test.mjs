@@ -360,9 +360,6 @@ await check("the probe body refuses a path another letter case of which names th
   needStandIn();
   const scratch = scratchDir();
   try {
-    // A stand-in `stat` answering one device:inode for every path: as far as
-    // the body can tell, every case variant names the same file — what a
-    // Windows drive under /mnt looks like to the real one.
     const bin = join(scratch, "bin");
     linkReal(bin, "tr");
     linkReal(bin, "readlink");
@@ -396,6 +393,30 @@ await check("the probe body refuses a path another letter case of which names th
     const control = probeLocally([dir], { PATH, SAME: dir });
     assert.equal(control.status, 0, control.stderr);
     assert.equal(control.stdout, `d ${realpathSync(dir)}\n`);
+    // The retry with the OTHER case is load-bearing on its own. An entry
+    // already spelled in upper case yields no candidate from the first fold
+    // (upper leaves it unchanged), so only the second try — lower — can find
+    // the hit. A stat that answers the entry and its lower-cased spelling
+    // alike is therefore refused; with the retry gone the body would find no
+    // candidate at all and report the entry masked.
+    const upper = join(scratch, "DIR WITH LETTERS");
+    mkdirSync(upper);
+    standIn(bin, "stat", '[ "$4" = "$SAME1" ] || [ "$4" = "$SAME2" ] && echo 7:7 || echo 7:8\n');
+    const retried = probeLocally([upper], { PATH, SAME1: join(real, "DIR WITH LETTERS"), SAME2: join(real, "dir with letters") });
+    assert.equal(retried.status, 0, retried.stderr);
+    assert.equal(retried.stdout, "c 0\n", "a hit found only on the second fold direction still refuses the entry");
+    // The carried remainder is load-bearing too. A list whose leaf has no
+    // letters of its own (`Keys/123`) can only fold at the ancestor, and the
+    // candidate there must carry the leaf (`KEYS/123`): a candidate that
+    // stops at the folded ancestor names a different object, so without the
+    // remainder the fold finds nothing and the leaf stays masked.
+    const carried = join(scratch, "Keys", "123");
+    mkdirSync(join(scratch, "Keys"));
+    mkdirSync(carried);
+    standIn(bin, "stat", '[ "$4" = "$KEEP1" ] || [ "$4" = "$KEEP2" ] && echo 7:7 || echo 7:8\n');
+    const withRest = probeLocally([carried], { PATH, KEEP1: join(real, "Keys", "123"), KEEP2: join(real, "KEYS", "123") });
+    assert.equal(withRest.status, 0, withRest.stderr);
+    assert.equal(withRest.stdout, "c 0\n", "a hit at a folded ancestor carrying the rest of the path still refuses the entry");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -491,6 +512,33 @@ await check("the probe body refuses an existing entry when its case check cannot
     linkReal(badStat, "tr");
     linkReal(badStat, "readlink");
     assert.equal(probeLocally([dir], { PATH: badStat }).stdout, "u 0\n");
+    // Each half of the self-test is load-bearing on its own, so a `tr` that
+    // translates only one direction must still be caught. This one works only
+    // lower→upper: with the upper→lower half of the self-test gone, the body
+    // would run the fold with it and — the entry being lower-case — find no
+    // hit on this case-sensitive file system and report the entry masked.
+    // The rest of the PATH stays behind the stand-ins, for the passthrough.
+    const oneWayUp = join(scratch, "one-way-up");
+    linkReal(oneWayUp, "stat");
+    linkReal(oneWayUp, "readlink");
+    standIn(oneWayUp, "tr", `[ "$1" = "-d" ] && exec ${realTr} "$@"\n[ "$1" = "[:lower:]" ] && [ "$2" = "[:upper:]" ] && exec ${realTr} a-z A-Z\nexec cat\n`);
+    const withUp = probeLocally([dir], { PATH: `${oneWayUp}${delimiter}${process.env.PATH ?? ""}` });
+    assert.equal(withUp.status, 0, withUp.stderr);
+    assert.equal(withUp.stdout, "u 0\n", "a tr that cannot translate upper→lower cannot check, whatever its working direction");
+    // And the mirror image: a `tr` that works only upper→lower, against an
+    // entry already spelled in upper case — the first fold finds no candidate
+    // there, so only the lower→upper half of the self-test catches it; gone,
+    // the second fold would try the other-case spelling, miss, and report the
+    // entry masked.
+    const oneWayDown = join(scratch, "one-way-down");
+    linkReal(oneWayDown, "stat");
+    linkReal(oneWayDown, "readlink");
+    standIn(oneWayDown, "tr", `[ "$1" = "-d" ] && exec ${realTr} "$@"\n[ "$1" = "[:upper:]" ] && [ "$2" = "[:lower:]" ] && exec ${realTr} A-Z a-z\nexec cat\n`);
+    const upperEntry = join(scratch, "DIR WITH LETTERS");
+    mkdirSync(upperEntry);
+    const withDown = probeLocally([upperEntry], { PATH: `${oneWayDown}${delimiter}${process.env.PATH ?? ""}` });
+    assert.equal(withDown.status, 0, withDown.stderr);
+    assert.equal(withDown.stdout, "u 0\n", "a tr that cannot translate lower→upper cannot check, whatever its working direction");
     // Control: the real tools on a case-sensitive file system report the same
     // directory as masked.
     assert.equal(probeLocally([dir]).stdout, `d ${realpathSync(dir)}\n`);

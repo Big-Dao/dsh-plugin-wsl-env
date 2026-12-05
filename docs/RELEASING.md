@@ -51,9 +51,10 @@ source compatibility gate remains authoritative for full Windows/WSL probe
 coverage.
 
 `pnpm test` includes the build-freshness gate: modules whose source lives in
-`src/*.ts` must be rebuilt (`pnpm run build`) and the result committed under
-`lib/`, so the tarball always ships exactly what the sources say without any
-build step at pack time.
+`src/*.ts` and web client modules under `client/` must be rebuilt
+(`pnpm run build`) with their outputs committed under `lib/` and root
+`client.js`, so the tarball always ships exactly what the sources say without
+any build step at pack time.
 
 The coverage thresholds are 85 lines / 84 branches / 70 functions. The
 branch threshold is one point under the others deliberately: the

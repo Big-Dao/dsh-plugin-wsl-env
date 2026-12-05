@@ -130,13 +130,13 @@ wsl preset（每会话）
 
 ```bash
 pnpm install           # 开发依赖
-pnpm run build         # 从 src/ 生成 lib/（lib/ 提交进仓）
+pnpm run build         # 从 src/ 生成 lib/，并把 client/ 打包为 client.js（产物提交进仓）
 pnpm test              # 风格、链接、需求引用、文档一致性、语法、构建一致性、类型、单元测试
 pnpm run test:coverage # 带覆盖率阈值的单元测试
 pnpm run sync:windows  # 更新应用加载的 Windows 侧副本
 ```
 
-Node `^22.19.0 || >=24.0.0`；`src/` 是 TypeScript，`lib/` 是提交进仓的构建产物。真机探针仅 Windows + WSL。见 [CONTRIBUTING.zh.md](../CONTRIBUTING.zh.md) 与 `test/probe/`。
+Node `^22.19.0 || >=24.0.0`；`src/` 为 TypeScript、`client/` 为客户端模块，`lib/` 与 `client.js` 为提交进仓的构建产物。真机探针仅 Windows + WSL。见 [CONTRIBUTING.zh.md](../CONTRIBUTING.zh.md) 与 `test/probe/`。
 
 ## 文档
 

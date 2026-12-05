@@ -97,8 +97,9 @@ const inheritedSpawnSpec = (LocalBashExecutor.prototype as unknown as SpawnSeamE
 
 `src/` is TypeScript, type-checked by the build program (`pnpm run build`,
 `tsconfig.build.json`, under `strict` with `noEmitOnError`); the separate
-`checkJs` gate (`tsc --noEmit`) covers only `test/**` and the ambient service
-types. Both run inside the `pnpm test` chain.
+`checkJs` gate (`tsc --noEmit`) covers `test/**`, the ambient service types
+(`types/*.d.ts`), `scripts/doctor*.mjs`, and `client/**`. Both run inside the
+`pnpm test` chain.
 
 The override then only rewrites `cwd` and `env` (UTF-8 pinning for `wsl.exe`
 diagnostics, the managed `WSLENV` translation) and keeps everything else the

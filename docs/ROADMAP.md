@@ -59,6 +59,8 @@ and the committed `agent/native/linux-aarch64/dsh-wsl-agent`. Physical
 aarch64 WSL is out of scope (COMPATIBILITY.md). The native-session probe on
 real aarch64 hardware is not planned.
 
+> Later de-spiked to [`agent/native/crate/`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/agent/native/crate/README.md) (`dsh-wsl-agent` `0.1.0`), expanding the native suite to 43 checks.
+
 ## Next
 
 ### A9 — maintenance

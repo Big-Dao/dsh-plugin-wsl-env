@@ -8,7 +8,10 @@
   probe are in place. **A7 is in place** (the shared reads are native); **A8
   is in place** (aarch64 18-check under qemu-user in CI; physical aarch64 WSL
   is out of scope); **v6 is deferred** — the measured lock-removal gain is
-  marginal, and A7 removed the shared-shell batch bottleneck
+  marginal, and A7 removed the shared-shell batch bottleneck. (Subsequent
+  de-spiking moved the crate from historical `agent/native/spike/` to
+  `agent/native/crate/` as `dsh-wsl-agent` `0.1.0`, with parent-directory
+  `fsync` and a 43-check suite.)
 - **Date:** 2026-10-18
 - **Related:** [ADR 0001](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/adr/0001-session-scoped-sandbox.md) (session runtime),
   `agent/wsl-agent.sh`, `src/agent.ts`, `src/agent-protocol.ts`

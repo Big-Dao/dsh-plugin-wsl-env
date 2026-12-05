@@ -63,7 +63,8 @@ Exactly three dependencies run install scripts (`@deepseek-ai/dsh-subprocess-loc
 ## The type gate
 
 `lint:types` runs `tsc --noEmit` under `strict` with `checkJs` over what is NOT
-generated — `test/**` and the ambient types — and the types come from the peer
+generated — `test/**`, ambient `types/*.d.ts`, `scripts/doctor*.mjs`, and
+`client/**` (with `client/types.d.ts`) — and the types come from the peer
 packages' own `.d.ts`: nothing is invented twice. `types/dsh-services.d.ts`
 pulls in the `declare module '@deepseek-ai/cordis'` augmentations the service
 packages ship, so `ctx.fs`, `ctx.shell`, `ctx.sandboxPolicy` and friends are
@@ -225,8 +226,8 @@ terminal if you would rather not see the prompt.
 | `pnpm run test:coverage` | unit tests with coverage, then the per-module gate: every `lib/*.js` measured or allowlisted, per-module floors 85/70/60 | no |
 | `pnpm run test:browser` | the web client rendered in headless Chromium: layout, visibility, clicks, badge effect timing, panel list | no; `pnpm exec playwright install chromium` once |
 | `pnpm run lint:style` | style and lint rules | no |
-| `pnpm run lint:build` | the build-freshness check: every source has its artifacts and the committed bytes match a real build | no |
-| `pnpm run lint:types` | the TypeScript check over `test/**` and the ambient types (`tsc --noEmit`) | no |
+| `pnpm run lint:build` | the build-freshness check: `src/` and `client/` artifacts exist and committed `lib/` and `client.js` bytes match a real build | no |
+| `pnpm run lint:types` | the TypeScript check over `test/**`, ambient types, `scripts/doctor*.mjs`, and `client/**` (`tsc --noEmit`) | no |
 | `pnpm run preset:sync` | `preset-wsl` against the snapshot of the pinned line's standard preset, row by row; `pnpm test` runs the same check | no |
 | `pnpm run e2e:install` | packed-tarball install/upgrade/uninstall into a temporary `DSH_HOME`; the newest published → current leg boots the profile with an overlay probe and asserts the three takeovers mount | yes; Windows + WSL |
 | `pnpm run doctor` | the environment prerequisites, peers and caches (`--json` for scripts; `diagnose` is the read-only alias) | no; inside the distro |

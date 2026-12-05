@@ -31,7 +31,7 @@
 
 ## 类型检查
 
-`lint:types` 在 `strict` 下运行 `tsc --noEmit`，用 `checkJs` 检查非生成的内容——`test/**` 与环境类型声明——类型来自 peer 包自带的 `.d.ts`：不会有任何类型被重复定义。`types/dsh-services.d.ts` 引入服务包随附的 `declare module '@deepseek-ai/cordis'` 增强，因此 `ctx.fs`、`ctx.shell`、`ctx.sandboxPolicy` 等都有类型；该文件自身不声明任何内容，也不会随包发布。
+`lint:types` 在 `strict` 下运行 `tsc --noEmit`，用 `checkJs` 检查非生成的内容——`test/**`、`types/*.d.ts`、`scripts/doctor*.mjs` 与 `client/**`（含 `client/types.d.ts`）——类型来自 peer 包自带的 `.d.ts`：不会有任何类型被重复定义。`types/dsh-services.d.ts` 引入服务包随附的 `declare module '@deepseek-ai/cordis'` 增强，因此 `ctx.fs`、`ctx.shell`、`ctx.sandboxPolicy` 等都有类型；该文件自身不声明任何内容，也不会随包发布。
 
 `test/probe/` 下的探针脚本也在检查范围内。`src/` 下的源码由构建程序本身检查（`strict`、`noEmitOnError`），这比检查它们生成的 JavaScript 严格得多。先检查已发布的产物，因为与固定 peer 的协议漂移会在那里造成实际损害；随后检查测试和探针，它们暴露的错误都是真实的——一个把原始数字固定进 argv 的测试，若干手写的 JSDoc 契约比代码更宽（`wslErrorCode`、`gitSpawnRewrite`）或比其接缝更窄，以及发行版路由文件服务中一个被接受但从未执行的字节窗口上限，发现它是因为某个 fake 向隔离接缝传入了 `"full"` enforcement，而核心自身从不报告该值。
 
@@ -114,8 +114,8 @@ pnpm run sync:windows
 | `pnpm run test:coverage` | 带覆盖率的单元测试，然后逐模块检查：每个 `lib/*.js` 都被测量或列入允许列表，逐模块下限 85/70/60 | 否 |
 | `pnpm run test:browser` | 在无头 Chromium 中渲染的 web 客户端：布局、可见性、点击、badge 效果时序、面板列表 | 否；需先执行一次 `pnpm exec playwright install chromium` |
 | `pnpm run lint:style` | 风格与 lint 规则 | 否 |
-| `pnpm run lint:build` | 构建新鲜度检查：每个源码都有产物，且提交的字节匹配真实构建 | 否 |
-| `pnpm run lint:types` | 对 `test/**` 和环境类型声明的 TypeScript 检查（`tsc --noEmit`） | 否 |
+| `pnpm run lint:build` | 构建新鲜度检查：每个 `src/` 与 `client/` 源码都有产物，且提交的 `lib/` 与 `client.js` 字节匹配真实构建 | 否 |
+| `pnpm run lint:types` | 对 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs` 与 `client/**` 的 TypeScript 检查（`tsc --noEmit`） | 否 |
 | `pnpm run preset:sync` | `preset-wsl` 与 pinned 版本的标准 preset 快照逐行比对；`pnpm test` 内含同一检查 | 否 |
 | `pnpm run e2e:install` | 在临时 `DSH_HOME` 中安装/升级/卸载打包 tarball；“最新已发布版 → 当前版本”leg 会用 overlay 探针启动 profile，断言三个接管实际挂载 | 是；Windows + WSL |
 | `pnpm run doctor` | 环境前置项、peer 和缓存（脚本使用 `--json`；`diagnose` 是只读别名） | 否；在发行版内 |

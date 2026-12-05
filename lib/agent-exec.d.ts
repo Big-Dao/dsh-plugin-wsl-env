@@ -49,6 +49,13 @@ export interface AgentExecRequest {
     signal?: AbortSignal;
     /** Fired once when the agent dequeues the request (its ACK). */
     onAck?: () => void;
+    /**
+     * Whether this exchange extends the resident's idle timeout (`lastActivityAt`
+     * / `idleTimer`). Defaults to `true`; background housekeeping (such as port
+     * polling) passes `false` so periodic reads do not keep an otherwise idle
+     * resident alive forever.
+     */
+    touchIdle?: boolean;
 }
 /** What an agent `exec` resolves with. */
 export interface AgentExecResult {

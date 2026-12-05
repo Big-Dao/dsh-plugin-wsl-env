@@ -281,12 +281,13 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
   // registry's resolve is sync by contract, so live reads are impossible —
   // the timer bounds staleness instead (see lib/ports.js). One shared timer
   // drives every polled distro, and a distro is polled only while a live
-  // session works in it, so multi-distro users do not keep every distro's
-  // resident agent warm — and when the last session that used a distro is
-  // gone, its polling goes with it, and with it the scans that kept that
-  // resident from ever idling out.
+  // session works in it, using `touchIdle: false` scans so polling does not
+  // extend the shared resident's idle timer. Once that resident retires for
+  // idle (`retiredIdle`), passive ticks pause rather than respawning it, and
+  // resume on the next session resolve/consider.
   const ports = new Map<string, number[]>();
   const polled = new Set<string>();
+  const paused = new Set<string>();
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   /** The scans in flight, by distro: a slow one is not overlapped by the next tick. */
   const scanning = new Set<string>();
@@ -336,6 +337,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
   /** Stop polling a distro; its last snapshot stays readable. */
   const stopPorts = (distro: string): void => {
     polled.delete(distro);
+    paused.delete(distro);
     if (polled.size === 0 && pollTimer !== undefined) {
       clearInterval(pollTimer);
       pollTimer = undefined;
@@ -344,9 +346,10 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
   let ticking = false;
   /**
    * One refresh round for every polled distro. Pollers without a live session
-   * are dropped first; then WSL is asked, once, which distros are running —
-   * a probe is a `wsl.exe -d <distro>`, which BOOTS a stopped distro, so one
-   * the user terminated is left alone and reads as having no listeners.
+   * are dropped first, and distros whose shared resident already retired for
+   * idle pause until a session resolves or creates again (no respawn on passive
+   * ticks, no wasted `wsl.exe -l --running`). Remaining candidates share one
+   * running-distro check so a stopped distro is never booted.
    */
   const tick = async (): Promise<void> => {
     if (ticking) return;
@@ -357,15 +360,26 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
         if (requested.has(distro) || active === undefined || active.has(distro.toLowerCase())) continue;
         stopPorts(distro);
       }
+      const asked = new Set(requested);
       requested.clear();
       if (polled.size === 0) return;
+      const candidates: string[] = [];
+      for (const distro of [...polled]) {
+        if (!asked.has(distro) && sharedAgent(distro, wslPath).retiredIdle) {
+          paused.add(distro);
+          continue;
+        }
+        paused.delete(distro);
+        candidates.push(distro);
+      }
+      if (candidates.length === 0) return;
       let running: Set<string> | undefined;
       try {
         running = new Set((await listRunningDistros({ wslPath })).map((name) => name.toLowerCase()));
       } catch {
         // WSL did not answer: probe as before rather than guess a distro stopped.
       }
-      for (const distro of [...polled]) {
+      for (const distro of candidates) {
         if (running !== undefined && !running.has(distro.toLowerCase())) {
           ports.set(distro, []);
           continue;
@@ -378,7 +392,10 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
   };
   const ensurePorts = (distro: string) => {
     requested.add(distro);
-    if (polled.has(distro)) return;
+    if (polled.has(distro)) {
+      if (paused.delete(distro)) void tick();
+      return;
+    }
     polled.add(distro);
     if (pollTimer === undefined) {
       pollTimer = setInterval(() => void tick(), portsRefreshMs);
@@ -446,6 +463,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
     if (pollTimer !== undefined) clearInterval(pollTimer);
     pollTimer = undefined;
     polled.clear();
+    paused.clear();
     dispose();
   });
 }

@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import * as shellEnvRow from "../lib/shell-env.js";
-import { resetSharedAgents } from "../lib/agent-shared.js";
+import { resetSharedAgents, sharedAgent } from "../lib/agent-shared.js";
 import { setUpdateFact } from "../lib/update-check.js";
 
 /**
@@ -613,4 +613,86 @@ if (POSIX) {
   // and reopen around it instead of ending the string early.
   const quoted = String(doctorFact("C:\\Users\\o'brien\\dsh.exe", "C:\\Users\\o'brien\\p", true));
   assert.match(quoted, /'\/mnt\/c\/Users\/o'\\''brien\/dsh\.exe'/, "the apostrophe is escaped, not left to break the shell");
+}
+
+// Once the shared resident retires for idle (OI-4), background ticks pause
+// without respawning it or querying WSL; resolving in a session wakes polling.
+if (POSIX) {
+  const idleLog = join(fakeBin, "idle-calls.log");
+  const idleWsl = join(fakeBin, "idle-wsl");
+  writeFileSync(idleWsl, `#!/bin/sh
+printf '%s\\n' "$*" >> "${idleLog}"
+case "$1" in
+  -l)
+    printf 'ze-idle\\r\\n'
+    exit 0 ;;
+  -d)
+    case "$*" in
+      *"--exec sh "*wsl-agent.sh)
+        export PATH="/usr/bin:/bin:$PATH"
+        exec /bin/sh "$5" ;;
+    esac
+    exit 1 ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const readIdleLog = () => {
+    try {
+      return readFileSync(idleLog, "utf8").split("\n").filter((line) => line.length > 0);
+    } catch {
+      return [];
+    }
+  };
+  const agentSpawns = () => readIdleLog().filter((line) => line.includes("wsl-agent.sh")).length;
+  const runningChecks = () => readIdleLog().filter((line) => line.includes("--running")).length;
+  /**
+   * Poll until predicate holds or timeout elapses.
+   * @param {() => boolean} predicate - condition to satisfy.
+   * @param {number} [timeoutMs] - wait budget in ms.
+   */
+  const waitUntil = async (predicate, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (!predicate() && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  resetSharedAgents();
+  rmSync(idleLog, { force: true });
+  const agent = sharedAgent("ze-idle", idleWsl);
+  agent.idleMs = 250;
+  /** @type {Awaited<ReturnType<typeof mount>> | undefined} */
+  let mounted;
+  try {
+    mounted = await mount({
+      withAgents: true,
+      fakeWsl: true,
+      config: { distro: "ze-idle", portsRefreshMs: 1000, wslPath: idleWsl },
+      liveAgents: [{ session: { header: { cwd: "\\\\wsl.localhost\\ze-idle\\home\\u" } } }],
+    });
+    await waitUntil(() => agent.status().state === "ready");
+    assert.equal(agent.status().state, "ready", "precondition: the shared resident came up");
+    await waitUntil(() => agent.retiredIdle === true);
+    assert.equal(agent.retiredIdle, true, "the resident retired after its idle window despite port polling");
+    assert.equal(agent.status().state, "idle");
+
+    const spawnsBefore = agentSpawns();
+    const checksBefore = runningChecks();
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    assert.equal(agentSpawns(), spawnsBefore, "passive ticks do not respawn an idle-retired resident");
+    assert.equal(runningChecks(), checksBefore, "paused polling skips background wsl.exe -l --running");
+    assert.equal(agent.status().state, "idle");
+
+    const resolve = /** @type {NonNullable<Contributor["resolve"]>} */ (mounted.registered[0]?.resolve);
+    resolve({ agent: { session: { header: { cwd: "\\\\wsl.localhost\\ze-idle\\home\\u" } } } });
+    await waitUntil(() => agentSpawns() > spawnsBefore && agent.status().state === "ready");
+    assert.ok(agentSpawns() > spawnsBefore, "resolve wakes paused port polling");
+    assert.equal(agent.retiredIdle, false, "waking resets retiredIdle");
+    console.log("PASS  idle-retired resident pauses port polling and wakes on resolve");
+  } finally {
+    const fiber = /** @type {{ dispose?: () => Promise<void> } | undefined} */ (mounted?.fiber);
+    if (fiber !== undefined && typeof fiber.dispose === "function") await fiber.dispose();
+    mounted?.restorePath();
+    await agent.close();
+    resetSharedAgents();
+  }
 }

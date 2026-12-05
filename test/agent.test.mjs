@@ -2067,6 +2067,59 @@ checkReg("interopVisibility stance takes precedence over the legacy boolean", ()
   assert.equal(effectiveMaskWindowsDrive({ interopVisibility: undefined, maskWindowsDrive: true }), true, "undefined keeps the legacy answer");
 });
 
+checkReg("touchIdle: false does not reset the idle timer or lastActivityAt", async () => {
+  const first = new FakeAgentProcess();
+  const second = new FakeAgentProcess();
+  const { transport } = scriptedTransport([first, second]);
+  const agent = new WslAgent({ distro: "ubuntu", scriptPath: "/x", idleMs: 100, spawnTransport: transport });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    await agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 });
+    const activityAt = agent.lastActivityAt;
+    mock.timers.tick(60);
+    await agent.exec({ cwd: "/", argv: ["ports"], timeoutMs: 0, touchIdle: false });
+    assert.equal(agent.lastActivityAt, activityAt, "a touchIdle: false exchange does not move lastActivityAt");
+    assert.equal(agent.retiredIdle, false);
+    mock.timers.tick(40);
+    await flush();
+    assert.equal(first.exitCode, 0, "the touchIdle: false call did not delay idle shutdown");
+    assert.equal(agent.state, "idle");
+    assert.equal(agent.retiredIdle, true);
+    await agent.exec({ cwd: "/", argv: ["wake"], timeoutMs: 0 });
+    assert.equal(agent.retiredIdle, false, "waking the resident clears retiredIdle");
+  } finally {
+    mock.timers.reset();
+    await agent.close();
+  }
+});
+
+checkReg("a touchIdle: false request in flight when the idle timer fires closes the resident on settle", async () => {
+  const child = new FakeAgentProcess();
+  const { transport } = scriptedTransport([child]);
+  const agent = new WslAgent({ distro: "ubuntu", scriptPath: "/x", idleMs: 100, spawnTransport: transport });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    await agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 });
+    mock.timers.tick(80);
+    child.silent = true;
+    const bg = agent.exec({ cwd: "/", argv: ["ports"], timeoutMs: 0, touchIdle: false });
+    await flush();
+    mock.timers.tick(25);
+    await flush();
+    assert.equal(agent.state, "ready", "in-flight request holds close until answer");
+    assert.equal(agent.retiredIdle, false);
+    child.stdout.write("RES|r1|0||\n");
+    await bg;
+    await flush();
+    assert.equal(child.exitCode, 0, "reconcileIdleTimer closes the resident once the in-flight scan settles");
+    assert.equal(agent.state, "idle");
+    assert.equal(agent.retiredIdle, true);
+  } finally {
+    mock.timers.reset();
+    await agent.close();
+  }
+});
+
 for (const [name, fn] of checks) {
   await check(name, fn);
 }

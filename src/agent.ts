@@ -125,6 +125,8 @@ interface PendingRequest {
    * and the ACK-armed watchdog alone would never start.
    */
   dispatchWatchdog: NodeJS.Timeout | null;
+  /** Whether this request extends the resident's idle countdown. */
+  touchIdle: boolean;
 }
 /** One request the transport is asked to run. */
 interface TrackRequest {
@@ -144,6 +146,8 @@ interface TrackRequest {
   signal?: AbortSignal;
   /** Fired once when the agent ACKs — the caller's own budget starts here. */
   onAck?: () => void;
+  /** Whether this request extends the resident's idle countdown. */
+  touchIdle?: boolean;
 }
 
 /** Per-kind request metrics. */
@@ -537,6 +541,8 @@ export class WslAgent {
   declare revivalBackoffMs: number;
   /** The idle-shutdown timer. */
   declare idleTimer: NodeJS.Timeout | null;
+  /** Whether the resident retired via its own idle timer and has not restarted yet. */
+  declare idleRetired: boolean;
   /**
    * When the resident last exchanged a frame with this host, in epoch ms; the
    * construction time before the first one. A resident with no idle shutdown
@@ -669,6 +675,7 @@ export class WslAgent {
     this.deadUntil = 0;
     this.revivalBackoffMs = config.revivalBackoffMs ?? DEFAULT_REVIVAL_BACKOFF_MS;
     this.idleTimer = null;
+    this.idleRetired = false;
     this.lastActivityAt = Date.now();
     this.lastError = "";
     this.protocolVersion = 0;
@@ -690,6 +697,15 @@ export class WslAgent {
   /** Human-readable reason for the last transition to `dead`, for logging. */
   get unavailableReason(): string {
     return this.lastError;
+  }
+
+  /**
+   * Whether the resident shut itself down after its idle timeout and has not
+   * been woken since. Background pollers check this so they do not respawn a
+   * resident that just retired for lack of foreground work.
+   */
+  get retiredIdle(): boolean {
+    return this.idleRetired;
   }
 
   /**
@@ -840,6 +856,7 @@ export class WslAgent {
    */
   private beginStart(native: boolean): Promise<void> {
     this.state = "starting";
+    this.idleRetired = false;
     this.settledByClose = false;
     this.agentPid = undefined;
     return new Promise((resolve, reject) => {
@@ -877,6 +894,7 @@ export class WslAgent {
           reject(error instanceof AgentUnavailableError ? error : new AgentUnavailableError(String(error)));
         } else {
           this.state = "ready";
+          this.rearmIdleTimer();
           this.onStart?.({ ok: true, native });
           resolve();
         }
@@ -1116,7 +1134,8 @@ export class WslAgent {
     pending.answered = true;
     this.clearPending(pending);
     this.pending.delete(id);
-    this.rearmIdleTimer();
+    if (pending.touchIdle) this.rearmIdleTimer();
+    else this.reconcileIdleTimer();
     this.dispatchQueued();
     return pending.settled ? undefined : pending;
   }
@@ -1362,7 +1381,7 @@ export class WslAgent {
       request.reject(new AgentUnavailableError("the agent exited before the request could be sent; it never ran"));
       return;
     }
-    this.rearmIdleTimer();
+    if (pending.touchIdle) this.rearmIdleTimer();
   }
 
   /**
@@ -1374,7 +1393,7 @@ export class WslAgent {
    * @param kind - the metric bucket, with the caller's default resolved.
    * @returns the entry, not yet registered.
    */
-  private newPendingRequest({ id, lines, resolve, reject, timeoutMs, signal, onAck }: TrackRequest, kind: "fs" | "exec"): PendingRequest {
+  private newPendingRequest({ id, lines, resolve, reject, timeoutMs, signal, onAck, touchIdle = true }: TrackRequest, kind: "fs" | "exec"): PendingRequest {
     const pending: PendingRequest = {
       id,
       seq: Number(id.slice(1)),
@@ -1400,6 +1419,7 @@ export class WslAgent {
       answered: false,
       signalTimer: null,
       dispatchWatchdog: null,
+      touchIdle,
       onAck: onAck ?? null,
       armWatchdog:
         timeoutMs > 0
@@ -1439,13 +1459,14 @@ export class WslAgent {
         this.clearPending(pending);
         pending.settled = true;
         pending.reject(signal.reason instanceof Error ? signal.reason : new Error("aborted"));
-        this.rearmIdleTimer();
+        if (pending.touchIdle) this.rearmIdleTimer();
+        else this.reconcileIdleTimer();
         return;
       }
       // The frame is the fallback for an agent that cannot be signalled (a
       // confined resident, a build without the USR1 trap); the signal is what
       // interrupts the command the agent is blocked on right now.
-      this.writeLines([encodeKill(pending.id)]);
+      this.writeLines([encodeKill(pending.id)], pending.touchIdle);
       if (pending.settled) return;
       pending.settled = true;
       // Keep the entry until the agent answers: a request cancelled while it
@@ -1474,7 +1495,7 @@ export class WslAgent {
    */
   private sendPending(pending: PendingRequest): boolean {
     pending.sent = true;
-    if (!this.writeLines(pending.lines)) return false;
+    if (!this.writeLines(pending.lines, pending.touchIdle)) return false;
     this.armDispatchWatchdog(pending);
     return true;
   }
@@ -1538,7 +1559,7 @@ export class WslAgent {
    * @returns the settled result.
    * @throws {AgentUnavailableError} when the agent is out for this process.
    */
-  async exec({ cwd, argv, timeoutMs = 0, maxOutputBytes = 0, env, stdin, signal, onAck }: {
+  async exec({ cwd, argv, timeoutMs = 0, maxOutputBytes = 0, env, stdin, signal, onAck, touchIdle = true }: {
     /** Linux path to run in. */
     cwd: string,
     /** The argv, already bwrap-wrapped when the caller confines. */
@@ -1573,6 +1594,8 @@ export class WslAgent {
     signal?: AbortSignal,
     /** Fired once when the agent ACKs — the caller's own budget starts here. */
     onAck?: () => void,
+    /** Whether this request extends the resident's idle timer (default true). */
+    touchIdle?: boolean,
   }): Promise<{ exitCode: number, stdout: Buffer, stderr: Buffer, truncated: { stdout: boolean, stderr: boolean } }> {
     const assignments = Object.entries(env ?? {}).map(([key, value]) => {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || value.includes("\0")) {
@@ -1587,7 +1610,7 @@ export class WslAgent {
     const requestArgv = assignments.length > 0 ? ["env", "--", ...assignments, ...commandArgv] : argv;
     const lines = encodeExecFrame({ id, cwd, argv: requestArgv, timeoutMs, maxOutputBytes, stdin });
     return new Promise((resolve, reject) => {
-      this.track({ id, kind: "exec", lines, resolve, reject, timeoutMs, signal, onAck });
+      this.track({ id, kind: "exec", lines, resolve, reject, timeoutMs, signal, onAck, touchIdle });
     });
   }
 
@@ -1848,9 +1871,10 @@ export class WslAgent {
    * Write one frame to the live process.
    *
    * @param lines - the frame lines to write.
+   * @param touchIdle - whether the write refreshes the idle shutdown clock.
    * @returns whether the frame was written.
    */
-  private writeLines(lines: string[]): boolean {
+  private writeLines(lines: string[], touchIdle = true): boolean {
     const child = this.process;
     if (!child || !child.stdin || !child.stdin.writable) return false;
     const stdin = child.stdin;
@@ -1871,7 +1895,7 @@ export class WslAgent {
         void drainWrites(writes);
       }
     }
-    this.rearmIdleTimer();
+    if (touchIdle) this.rearmIdleTimer();
     return true;
   }
 
@@ -1893,14 +1917,40 @@ export class WslAgent {
     }
   }
 
+  /** Close the resident when no work remains, marking idle retirement. */
+  private retireIfIdle(): void {
+    if (this.pending.size > 0 || this.state !== "ready") return;
+    this.idleRetired = true;
+    void this.close();
+  }
+
+  /**
+   * Close or re-schedule after a `touchIdle: false` request settles: when the
+   * idle deadline fired while only non-idle-extending work was in flight,
+   * retirement waits until that work answers and lands here immediately.
+   */
+  private reconcileIdleTimer(): void {
+    if (!this.idleMs || this.idleTimer !== null || this.pending.size > 0 || this.state !== "ready") return;
+    const remaining = this.idleMs - (Date.now() - this.lastActivityAt);
+    if (remaining <= 0) {
+      this.retireIfIdle();
+      return;
+    }
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      this.retireIfIdle();
+    }, remaining);
+  }
+
   /** Note the exchange, then restart the idle-shutdown countdown. */
   private rearmIdleTimer(): void {
     this.lastActivityAt = Date.now();
+    this.idleRetired = false;
     if (!this.idleMs) return;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
-      if (this.pending.size === 0) void this.close();
+      this.retireIfIdle();
     }, this.idleMs);
   }
 

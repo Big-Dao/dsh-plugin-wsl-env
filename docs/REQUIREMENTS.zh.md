@@ -41,7 +41,7 @@ R33 登记于 2026-12-04，尚未发布（功能仍在 `Unreleased`，没有版�
 | R3 | 会话级环境绑定：distro 目录自动绑 `wsl` preset，Windows 目录保持原生 | ARCHITECTURE「How the pieces are mounted」；README「Architecture」 | ①②④：触发条件与 isolate realms 机制成文；registry/agent-loop 两棵树不相交的设计约束可复核 | `preset-choice.test.mjs`、`auto-preset.test.mjs`；doctor `session.preset-seam` | 猴补上游 `agents.createSession` 的接缝风险已转 promotion-map 跟踪；doctor 暴露其 active/inactive（非本仓可独立修） |
 | R4 | GUI 终端按会话路由：WSL 目录会话得发行版 shell，Windows 目录会话得 PowerShell（`hostSessions`） | ARCHITECTURE「Why the terminal provider is app-level」；LIMITATIONS 终端诸条 | ①②③⑤：路由判定、无目录启动落发行版、idle/busy/unknown 三态回收（`unknown` 必须暂停回收）逐项规定；tab 标题极限给出根因、上游提案与用户缓解 | `terminal.test.mjs`（terminalRoute 判定）、`terminal-activity.test.mjs`；probe:terminal | tab 标题读 `WSL`（UPSTREAM-TERMINAL-TITLE）；host 终端 unknown 不回收——均为已声明边界 |
 | R5 | 目录选择器分层为 Windows 路径与 WSL 发行版两支，并列出已装发行版及其层级 | README「Install」；CONFIGURATION `directory-picker-wsl` 行 | ①②③⑤：根级列表、`includeHostHome`/`maxEntries`/`preferredDistro`、常驻 out 时 one-shot 回退；换行符文件名极限的边界论证闭合（`/` 不可能出现在名字里） | `listing.test.mjs`（`maxEntries` 封顶、行解析）；probe:picker | `preferredDistro` 决定的根级 `path`/`home` 领位、`includeHostHome` 的排序姿态：单测与探针都没有断言（探针只查成员构成与截断旗标） |
-| R6 | 端口可见性：`DSH_WSL_PORTS` 按节奏经常驻 agent 刷新 | README「Using it」；CONFIGURATION「`wsl-shell-env`」表 | ①⑤：机制（`/proc/net/tcp{,6}` 扫描）、`portsRefreshMs` 默认 10s、与 WSL2 localhost 转发的关系（平台行为）成文 | `ports.test.mjs`（解析层） | 轮询使常驻 agent 永不闲置回收（OI-4，已入 LIMITATIONS） |
+| R6 | 端口可见性：`DSH_WSL_PORTS` 按节奏经常驻 agent 刷新 | README「Using it」；CONFIGURATION「`wsl-shell-env`」表 | ①⑤：机制（`/proc/net/tcp{,6}` 扫描）、`portsRefreshMs` 默认 10s、不阻止常驻 agent 空闲回收及与 WSL2 localhost 转发的关系（平台行为）成文 | `ports.test.mjs`（解析层与 `touchIdle: false`）、`agent.test.mjs`（空闲不延寿）、`shell-env.test.mjs`（闲置暂停与唤醒） | 常驻 agent 空闲回收后后台轮询暂停，下次前台活动或 shell 调用时恢复（见 LIMITATIONS） |
 | R7 | 模型可见的发行版事实与 WSLENV 政策：受管 `DSH_*` 前缀准入，`PATH` 刻意不转发 | README「Using it」「Recipes」 | ①②③：两个 Windows 路径变量带 `/p` 翻译、`PATH` 不转发的理由成文；传输环境钉死 essentials+`DSH_*`+过滤后 WSLENV；shell 解析失败则省略事实而非报假值（宁可缺报不误报） | `terminal.test.mjs`（`/p` 翻译）、`agent.test.mjs`（传输环境 WSLENV 钉死为受管项）、`provider.test.mjs`（探针失败重试、不钉占位符）、`shell-env.test.mjs`（假 `wsl.exe` 下挂载/清扫/resolve 双路径与 doctorFact/windowsToPosix） | 已闭合（原残差：`lib/shell-env.js` 无单测、覆盖率报告不含该模块）：`test:coverage` 实测该模块 行 97.7%/分支 83.6%/函数 92.9%，逐模块地板（85/70/60）达标，`coverage-allowlist` 豁免已撤；未覆盖项仅为需在驻 agent 的端口扫描成功臂（探针层） |
 | R8 | 权限三档（read-only / workspace-write / danger-full-access）与提权提议流 | README「Sandbox」表；ARCHITECTURE「Error codes」 | ①②：三档行为逐档成表；模型可见两行前缀逐字给出；`FS_SANDBOX_DENIED` 可提权而 `FS_OUTSIDE_DISTRO` 不可，且区分理由明文（宽权限开不出另一个发行版） | `fs-decisions.test.mjs`、`provider.test.mjs`、`fsio-agent.test.mjs`（分类） | — |
 | R9 | bubblewrap 沙箱：与 Linux runner 同参数、fail-closed、`enforcement: partial` 诚实上报 | ARCHITECTURE「Sandbox」全节；SECURITY「Sandbox enforcement is `partial` by design」 | ①②③⑤⑥：选型依据（ACL 令牌触不到 WSL）、探针失败不缓存、interop 洞 + `maskWindowsDrive` 收窄及其自身极限（binfmt 按内容分发）、完全关闭唯一路径（`wsl.conf`）、`sandbox: false` 退出——行为到边界到逃生门完整成链 | `sandbox.test.mjs`、`probe-cache.test.mjs`；probe:sandbox、probe:sandbox-off | interop 使 enforcement 恒为 partial——已声明的设计边界 |
@@ -83,11 +83,11 @@ R33 登记于 2026-12-04，尚未发布（功能仍在 `Unreleased`，没有版�
 |---|---|---|---|
 | OI-1 | 非功能无量化目标：冷启动上界、常驻 agent 内存上界、watch 通知延迟上界均无规定 | 决策待定（开发工具语境可辩护，企业语境缺口） | 本表 R20 残差 |
 | OI-3 | 默认翻转（substrate、协议 v3→v4）无灰度、无遥测；迁移安全押在 boot 拒绝与响亮错误上 | OSS 取舍，企业语境缺口 | CHANGELOG 0.3.0 / 0.7.3 |
-| OI-4 | 端口轮询经共享 agent 使常驻进程永不闲置回收（LIMITATIONS 已记）；工程修复＝移出共享 agent 或改 one-shot | 工程项 | `lib/shell-env.js:173`（端口扫描）、`:190`（刷新计时器） |
 
+OI-4 已解决：`src/ports.ts` 为端口扫描传入 `touchIdle: false`，`src/agent.ts` 增加 `reconcileIdleTimer()` 与 `retiredIdle`，`src/shell-env.ts` 在常驻 agent 因闲置退出后暂停后台轮询并于下次 `resolve()` 恢复。
 OI-5 已解决：`agent/native/crate/src/main.rs`（`sync_dir` + 跨文件系统 `move` 的 `sync_all`）与 `agent/wsl-agent.sh`（`write`/`move`/`delete` 后的 `sync -d`）已对齐，两个随发 musl 二进制已重编。
 OI-7 已解决（2026-10-19）：`test/fs-routing.test.mjs` 已进入 `test:unit` 与
 `test:coverage` 两个清单；新增的 `test/distro-route.test.mjs` 也同步加入。
 
-OI-1 至 OI-3 属流程决策而非文档补课；OI-4 是可独立处置的工程项。
+OI-1 至 OI-3 属流程决策而非文档补课；OI-4 与 OI-5 工程项均已解决。
 OI-6（工作区未提交三件套）已随 `6e6128a`（0.8.0）解决，自本表移除。

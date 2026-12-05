@@ -539,6 +539,35 @@ await check("the probe body refuses an existing entry when its case check cannot
     const withDown = probeLocally([upperEntry], { PATH: `${oneWayDown}${delimiter}${process.env.PATH ?? ""}` });
     assert.equal(withDown.status, 0, withDown.stderr);
     assert.equal(withDown.stdout, "u 0\n", "a tr that cannot translate lower→upper cannot check, whatever its working direction");
+    // A `tr` that passes the self-test and dies afterwards must be read as
+    // cannot-check too, not as masked. The self-test's two calls go through;
+    // every later call fails. The calls are counted in a file — each `tr` is
+    // a fresh process, so nothing in memory survives between them — and `-d`
+    // (the identity check) is delegated before the counting, so the fold's
+    // own call is the first one that dies.
+    const diesLater = join(scratch, "dies-later");
+    linkReal(diesLater, "stat");
+    linkReal(diesLater, "readlink");
+    standIn(diesLater, "tr", `[ "$1" = "-d" ] && exec ${realTr} "$@"\nn=$(cat "$TRCALLS" 2>/dev/null || echo 0)\necho $((n+1)) > "$TRCALLS"\n[ "$n" -ge 2 ] && exit 9\nexec ${realTr} "$@"\n`);
+    // Both entries in one run: the lower-case one dies on the first fold's
+    // `tr`, the upper-case one only reaches the retry's `tr` — either guard
+    // dropped must turn its entry into a masked verdict and fail here.
+    const dying = probeLocally([dir, upperEntry], { PATH: `${diesLater}${delimiter}${process.env.PATH ?? ""}`, TRCALLS: join(scratch, "tr-calls") });
+    assert.equal(dying.status, 0, dying.stderr);
+    assert.equal(dying.stdout, "u 0\nu 1\n", "a tr that breaks after the self-test cannot check, and is never read as masked");
+    // And the retry's own guard: a `tr` that fails only the upper→lower calls
+    // after the self-test dies at the fold's second direction. The entry is
+    // spelled in upper case, so the first fold finds no candidate there
+    // (upper leaves it unchanged) and the retry's `tr` is the only one whose
+    // death decides — the count starts past the two self-test calls, and
+    // `-d`, the identity check, is delegated before counting.
+    const diesOnRetry = join(scratch, "dies-on-retry");
+    linkReal(diesOnRetry, "stat");
+    linkReal(diesOnRetry, "readlink");
+    standIn(diesOnRetry, "tr", `[ "$1" = "-d" ] && exec ${realTr} "$@"\nn=$(cat "$TRCALLS" 2>/dev/null || echo 0)\necho $((n+1)) > "$TRCALLS"\n[ "$2" = "[:lower:]" ] && [ "$n" -ge 2 ] && exit 9\nexec ${realTr} "$@"\n`);
+    const retryDeath = probeLocally([upperEntry], { PATH: `${diesOnRetry}${delimiter}${process.env.PATH ?? ""}`, TRCALLS: join(scratch, "tr-retry-calls") });
+    assert.equal(retryDeath.status, 0, retryDeath.stderr);
+    assert.equal(retryDeath.stdout, "u 0\n", "a tr whose retry direction breaks after the self-test cannot check, and is never read as masked");
     // Control: the real tools on a case-sensitive file system report the same
     // directory as masked.
     assert.equal(probeLocally([dir]).stdout, `d ${realpathSync(dir)}\n`);

@@ -381,26 +381,6 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
      */
     distroActivity(distro: string, terminalId: string): () => Promise<SubprocessTerminalActivity>;
     /**
-     * Open one host-side process, rewriting two kinds of launches into the
-     * distro: the file-search tool's ripgrep (agent-first, one-shot fallback)
-     * and git snapshot commands (one-shot only — snapshot operations are not
-     * latency-sensitive, and their stdin relay and collected streams are the
-     * shipped handle's). Both decisions are pure coordinate functions
-     * (`search-route.js`, `git-route.js`); a spawn neither names (any other
-     * program, any drive or relative directory) reaches the shipped
-     * implementation verbatim. A broken distro surfaces the program's own
-     * failure instead of a provider rejection: a missing rg or git reports
-     * exit 127 with the bootstrap remedy, and a missing workdir reports that
-     * directory; `search-exec.js` and `git-exec.js` own those translations. A
-     * configured `denyReads` list puts one check in front of the search
-     * (`search-deny.js`): a target that is a listed path or that no exclude
-     * could cover, or a search that cannot be checked, is refused; a listed
-     * path inside a target is excluded.
-     *
-     * @param spec - the spawn request.
-     * @returns the live search handle.
-     */
-    /**
      * Run one root-plane sandbox spawn inside the distro.
      *
      * The argv is the profile the root `ctx.sandbox` composed (`lib/sandbox-route.js`
@@ -427,6 +407,26 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
      * @returns the host launch environment.
      */
     private sandboxOneShotEnv;
+    /**
+     * Open one host-side process, rewriting three kinds of distro launches into
+     * the distro while passing every other request through to `super.spawn`:
+     *
+     *   1. root-plane `ctx.sandbox` `bwrap` launches (`sandboxSpawnRewrite` ->
+     *      {@link spawnSandboxed});
+     *   2. git snapshot and sentinel discovery launches (`gitSpawnRewrite` ->
+     *      `gitExecutionHandle`, agent-first with one-shot `wsl.exe` fallback and
+     *      translated `GIT_*` env);
+     *   3. ripgrep file-search launches (`searchSpawnRewrite` ->
+     *      `searchExecutionHandle`, agent-first with optional `denyReads`
+     *      pre-search guard and one-shot `wsl.exe` fallback).
+     *
+     * A broken distro surfaces each tool's own error dialect (exit 127 with
+     * bootstrap remedy for missing `rg`/`git`, or the missing directory's
+     * error), and `denyReads` failures settle with rg's error exit 2.
+     *
+     * @param spec - the spawn request.
+     * @returns the execution handle.
+     */
     spawn(spec: SubprocessSpawnSpec): SubprocessHandle;
     /**
      * Guarded git fallback: when the HOST has no git, resolve the name to the

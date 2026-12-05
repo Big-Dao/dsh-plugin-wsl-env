@@ -633,25 +633,34 @@ src/agent-exec.ts            the agent-backed shell execution handle
 src/agent-protocol.ts        the wire protocol codecs (pure)
 src/agent-shared.ts          the per-distro resident shared by every provider
 src/agent.ts                 the resident in-distro agent's host side
+src/auto-preset-seam.ts      live state of auto-preset's creation-time createSession
+                             seam for the in-app doctor
 src/auto-preset.ts           per-session environment selection
 src/bwrap.ts                 the bwrap command line every confinement site
                              assembles (no imports, so a bare checkout can
                              assert it)
 src/client-host.ts           the bare-name host half — a deliberate no-op that
                              anchors the browser client
-src/cwd-prompt.ts            rewrites the working directory; applies the temporary prompt adapters
-                             to the distro's POSIX form
+src/cwd-prompt.ts            rewrites the working directory; applies the temporary
+                             prompt adapters to the distro's POSIX form
+src/deny-reads.ts            in-distro denyReads resolution, case-folding check,
+                             mask deduplication, and TTL cache
 src/distro-route.ts          the pure distro-mode selector (pinned / workspace /
                              default) shared by shell, fs, preflight and env
 src/doctor-live.ts           merges the live resident's status into a collected
                              doctor report
+src/doctor-process.ts        the bounded doctor subprocess collector shared by the
+                             report and command runners
+src/doctor-report.ts         in-process doctor collector used by the tool
+src/environment-watch.ts     in-app doctor watch for a mounted ctx.environments
+                             registry without a confined transport
 src/file-reference-wsl.ts    the distro-side `@`-completion traversal — built,
                              tested, not yet wired (see above)
-src/fs.ts                    the ctx.fs subpath entry point
 src/fs-decisions.ts          the filesystem provider's policy decisions (pure,
                              unit-testable in a bare checkout)
 src/fs-routing.ts            WslRoutingFileSystem, the root-plane ctx.fs
 src/fs-substrate.ts          the agent substrate's provider-shaped operations
+src/fs.ts                    the ctx.fs subpath entry point
 src/fsio-agent.ts            fsio's mechanics over the agent's FS frames
 src/fsio-text.ts             the peer's pure text mechanics, replicated pending
                              the upstream fsio export (UPSTREAM-FSIO-EXPORT.md)
@@ -659,46 +668,67 @@ src/git-exec.ts              the agent-backed execution handle for the
                              git-snapshot spawn
 src/git-route.ts             which git spawns belong inside the distro (pure)
 src/index.ts                 public provider exports
-src/wsl-shell.ts             WslShellExecutor (ctx.shell)
-src/wsl-filesystem.ts        WslFileSystem (ctx.fs)
-src/doctor-report.ts         in-process doctor collector used by the tool
-src/doctor-process.ts        the bounded doctor subprocess collector shared by the
-                             report and command runners
-src/provider-common.ts       distro, home, runtime and writable-root helpers
 src/listing.ts               pure directory listing and breadcrumb helpers
 src/messages.ts              the en/zh message catalogs and the host-locale wiring
 src/native-agent.ts          native binary selection and preparation
+src/native-verdict.ts        pure clock-injected cooldown policy deciding when a
+                             demoted native agent may be retried
+src/open-in-app.ts           authenticated route launching VS Code via
+                             vscode-remote URI with ELECTRON_RUN_AS_NODE scrubbed
 src/paths.ts                 pure conversion between the three path formats
+src/peer-versions.ts         host-resolved peer versions handed to the standalone
+                             doctor CLI
 src/picker.ts                WslDirectoryPicker (ctx.directoryPicker)
 src/plugin-update.ts         the panel's version and one-click upgrade route
 src/ports.ts                 the listening-port snapshot behind DSH_WSL_PORTS
 src/preflight.ts             session-start environment advisories
 src/preset-choice.ts         whether a new session adopts the WSL preset (pure)
 src/probe-cache.ts           which probe verdicts may be remembered (pure)
+src/provider-common.ts       distro, home, runtime and writable-root helpers
+src/provider-marker.ts       Symbol.for prototype brand identifying plugin-owned
+                             root-plane providers
+src/sandbox-core.ts          the probe-and-confinement core, free of DSH peers
+src/sandbox-exec.ts          agent-backed collected handle (with one-shot
+                             fallback) for routed root-plane bwrap spawns
+src/sandbox-provider.ts      WslSandboxProvider (ctx.sandbox), two-world root-plane
+                             sandbox routing host vs distro UNC roots
+src/sandbox-route.ts         pure rewrite and GIT_* scratch-bind injection for
+                             root-plane bwrap spawns
 src/sandbox.ts               the distro-side bwrap confinement shared by both
                              providers, bound to the peer's failure type
-src/sandbox-core.ts          the probe-and-confinement core, free of DSH peers
+src/search-deny.ts           pre-rg denyReads search guard (spelling checks,
+                             physical-path checks, exclude globs)
 src/search-exec.ts           the agent-backed execution handle for a search
 src/search-route.ts          which execution world a search spawn belongs to (pure)
+src/service-takeover.ts      deferred same-name service registration avoiding
+                             HMR/recomposition collisions
 src/session-runtime.ts       shared session runtime and agent lifecycle
 src/session-scope.ts         systemd scope creation and cleanup
-src/shell.ts                 the ctx.shell subpath entry point
 src/shell-env.ts             registers the DSH_WSL_* environment variables
+src/shell.ts                 the ctx.shell subpath entry point
 src/socket-isolation.ts      the socket facts probe and the /dev/null masks a
                              confined command's stance binds
+src/status.ts                the panel's route (distro list, one distro's
+                             quick doctor, and the --fix-owned repair over /api)
 src/subprocess.ts            WslSubprocessRuntime (ctx.subprocess), the GUI
                              terminal window
+src/takeover-report.ts       in-app doctor check reporting the active provider for
+                             subprocess, fs, directoryPicker and sandbox
 src/terminal-activity.ts     the distro-side activity probe for idle terminal
                              reclamation
 src/terminal-route.ts        which execution world a terminal launch belongs to (pure)
 src/update-check.ts          the once-a-day update notice (fact store +
                              host-delegated check)
 src/watcher.ts               in-distro file watching for WslFileSystem.watch
-src/status.ts                the panel's route (distro list, one distro's
-                             quick doctor, and the --fix-owned repair over /api)
+src/worktree-grants.ts       distro-side linked-worktree shared .git writable-root
+                             grants via ctx.sandboxPolicy
+src/writable-roots.ts        writableRoots / additionalWritableRoots resolution,
+                             filtering, and physical-directory check
 src/wsl-doctor-command.ts    the `/wsl-doctor` UI command row (spawns the
                              standalone doctor CLI)
 src/wsl-doctor-tool.ts       the `wsl_doctor` model tool row (in-process diagnosis)
+src/wsl-filesystem.ts        WslFileSystem (ctx.fs)
+src/wsl-shell.ts             WslShellExecutor (ctx.shell)
 src/wsl.ts                   wsl.exe interop primitives (no DSH imports)
 ```
 

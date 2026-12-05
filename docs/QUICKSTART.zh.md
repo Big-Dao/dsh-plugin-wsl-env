@@ -7,8 +7,7 @@
 
 ## 0. 需要这个插件吗？
 
-如果 harness 可以整个跑在发行版里，把 CLI 装进去并跳过本插件会更简单——
-判断表见 [README](README.zh.md#需要这个插件吗)：
+如果工作流允许将 Harness 完整运行于发行版内，直接在发行版中安装 CLI 更为简单，无需本插件——选型对照见 [README.zh.md](README.zh.md#需要这个插件吗)：
 
 ```bash
 # 在发行版内执行；CLI 要求 Node >= 24.9
@@ -21,85 +20,44 @@ dsh headless "run the tests"  # 单任务、输出答案后退出
 
 ## 1. 前置条件
 
-| 需求 | 如何检查 | 缺失时 |
+| 环境要求 | 检查方式 | 缺失时处理 |
 |---|---|---|
-| Windows 10/11，启用 WSL 2 | `wsl.exe -l -v` 显示 `VERSION 2` | `wsl.exe --install` |
-| 一个发行版 | 上面列表中有一行 | `wsl.exe --install -d Ubuntu` |
+| Windows 10/11，已启用 WSL 2 | `wsl.exe -l -v` 应显示 `VERSION 2` | `wsl.exe --install` |
+| 至少 1 个发行版 | 上述列表中包含目标发行版 | `wsl.exe --install -d Ubuntu` |
 | `bubblewrap` | `wsl.exe -d <distro> -- which bwrap` | `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap"` |
-| systemd + Linger（会话 runtime 需要） | `node <plugin>/scripts/doctor.mjs`（已安装）或 `pnpm run doctor`（检出目录） | 在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，`wsl --shutdown`，然后 `loginctl enable-linger "$USER"`；或设置 `sessionSandbox: auto`/`false` |
-| Node `^22.19.0` 或 `>=24.0.0` | 仅源码/开发工作需要 | 使用已发布的插件时，发行版内不需要 Node |
+| systemd + Linger（会话 runtime 要求） | `node <plugin>/scripts/doctor.mjs`（已安装）或 `pnpm run doctor`（检出目录） | 在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，执行 `wsl --shutdown` 后运行 `loginctl enable-linger "$USER"`；或将 `sessionSandbox` 设为 `auto` / `false` |
+| Node `^22.19.0` 或 `>=24.0.0` | 仅源码开发与本地构建需要 | 使用已发布插件时，发行版内无需安装 Node |
 
-手边没有终端？有几条不依赖终端的路：侧边栏的 **WSL 环境** 面板按发行版运行
-doctor 快速检查，结果以状态徽标、编号的待修项与告警列出；每行提供 **快速检查**
-与只读的 **完整诊断**；完整诊断发现可修复的插件自有状态后，才显示独立的
-**修复插件状态**（残留 scope、损坏的 agent 缓存），并在修复后复检；在输入框里输入
-`/wsl-doctor [quick|full|<分区>]` 同样在宿主侧执行、直接渲染在 UI，不进模型
-对话、零 token；在会话里请求诊断，模型会运行本插件挂载的 `wsl_doctor` 工具，
-判定落在对话里；会话启动预检在每次会话打开时把同样的判定写进日志，只有 blocked
-判定同时进入会话上下文。`DSH_WSL_DOCTOR` 还携带一条现成命令，可在发行版内执行 doctor 脚本本身
-（`sh -c "$DSH_WSL_DOCTOR --json"`）。
+若不便手动打开终端，可直接使用以下非终端诊断入口：
+- **侧边栏 WSL 环境面板**：按发行版显示快速检查与只读 **完整诊断**；仅当完整诊断发现可修复的插件自有状态（残留 scope 或损坏的 agent 缓存）后，才展示独立的 **修复插件状态** 按钮并在修复后复检。
+- **`/wsl-doctor [quick|full|<section>]` 命令**：在会话输入框执行，运行宿主侧 CLI 并将结果直接渲染在界面上，不写入模型历史、不消耗 token。
+- **`wsl_doctor` 模型工具**：在对话中请求诊断时由模型调用，将结果写入会话上下文。
+- **会话启动预检**：每次打开会话时自动执行一次并写入日志，仅在结果为 `blocked` 时进入会话上下文。此外，环境变量 `DSH_WSL_DOCTOR` 自带发行版内直接调用脚本的命令（`sh -c "$DSH_WSL_DOCTOR --json"`）。
 
-doctor（`scripts/doctor.mjs`，或在检出目录中运行 `pnpm run doctor`）会检查
-环境并以裁决收尾：`ready` 表示本次运行覆盖的检查全部通过，不保证每条命令都成功；`blocked` 会列明待修项，
-每项附可复制的处理办法。发行版的 WSL 模式由 doctor 自己从 `wsl.exe -l -v`
-读取，无需单独确认。doctor 默认只读，除非传入 `--fix`（清理过期 scope、清理损坏的
-agent 缓存，两者都会复检；以及确认后的 Windows git 信任）或
-`--fix --install`（安装软件包，需确认）；`--fix-owned` 把修复限定在
-插件自有状态（面板的“修复插件状态”动作）；
-`--bundle <路径>` 写出可附加到问题报告的诊断文件（`--redact`
-将其中的路径脱敏）。运行可以收窄范围——`--quick` 只探首条命令的前置项
-与一次合并的可选工具探测（约 10 秒），`--sections <分区清单>`（逗号分隔）
-只运行指定分区——
-或用 `--all` 扩展到每个已装发行版；报告按 distro 分组逐项列出每个检查，
-带显式状态标记。固定骨架按宿主语言渲染（`--locale <标签>` 或
-`DSH_WSL_DOCTOR_LOCALE` 可覆盖检测）。
+独立诊断 CLI（`scripts/doctor.mjs`，或在仓库检出目录运行 `pnpm run doctor`）会检查前置条件并以最终裁决收尾：`ready` 表示本次覆盖的检查项均通过（不保证后续每条命令都成功）；`blocked` 会逐项列出阻断原因与可复制的补救命令。发行版的 WSL 版本模式由 doctor 通过 `wsl.exe -l -v` 自动识别。默认运行只读，传入 `--fix` 可清理过期 scope、清理损坏的 agent 缓存（均会复检）及按确认加入 Windows Git 信任目录；`--fix --install` 在确认后安装缺失软件包；`--fix-owned` 将修复严格限定在插件自有状态（即面板的“修复插件状态”行为）。`--bundle <path>` 可导出供排障使用的 JSON 诊断包（配合 `--redact` 脱敏路径）。需要缩小检查范围时，可使用 `--quick`（约 10 秒，仅探查首条命令前置条件与合并的可选工具探测）、`--sections <list>`（逗号分隔的分区清单），或用 `--all` 覆盖全部已安装发行版。报告按发行版分组展示各检查项与显式状态标记，固定界面骨架按宿主语言渲染（可通过 `--locale <tag>` 或 `DSH_WSL_DOCTOR_LOCALE` 覆盖）。
 
 ## 2. 安装
 
-桌面应用没有 `dsh` 命令；在侧边栏打开 **插件**，点 **Add plugin**，按精确包名
-`dsh-plugin-wsl-env` 安装。这一步写入该 profile 的 `package.json` 与
-`dsh.profile.bundles`。
+桌面应用没有内置 `dsh` 命令；请在侧边栏打开 **Plugins**，点击 **Add plugin**，按精确包名 `dsh-plugin-wsl-env` 安装。该操作会自动写入当前 profile 的 `package.json` 与 `dsh.profile.bundles`。
 
-如果 profile 已覆盖 preset，请保持覆盖为完整的
-`preset-wsl` 块——当某个层直接按 id 指向 `wsl-shell`/`wsl-fs` 时，
-`pnpm run preset --check <patch>` 会明确报错。
+若 profile 已覆盖过 preset，请保持覆盖为完整的 `preset-wsl` 配置块——若某个配置层直接按 `id` 指向 `wsl-shell` / `wsl-fs`，运行 `pnpm run preset --check <patch>` 会明确报错。
 
-插件不修改已安装的 `resources/app.asar`：应用升级不受影响。侧栏 **WSL 环境**
-面板的「插件版本」卡片显示已安装与运行中的版本，经宿主的插件管理器检查 registry，
-并在有更新的稳定版时提供「一键升级」；Plugins 页重新安装仍是备用路径。升级在
-重启后生效；宿主报告 HMR 已应用时，刷新页面即可。卸载在 Plugins 页，之后可删
-`~/.cache/dsh-wsl`。曾为恢复预览加过 `workspace-files-wsl`
-临时覆盖的，升级后删除：插件不再挂载该行。
+插件不会修改已安装的 `resources/app.asar`，因此不影响桌面端升级。侧边栏 **WSL 环境** 面板的「插件版本」卡片可查看已安装与运行中版本、通过宿主插件管理器检查更新并在有新版本时一键升级（也可随时回退至 Plugins 页面重装）。升级将在应用重启后生效；若宿主报告已通过 HMR 应用，刷新页面即可。卸载请直接在 Plugins 页面操作，随后可按需删除 `~/.cache/dsh-wsl`。若此前曾为恢复预览添加过 `workspace-files-wsl` 临时覆盖，升级后请移除：插件已不再挂载该服务行。
 
 ## 3. 打开 WSL 工作区
 
-启动桌面应用的方式与它安装的快捷方式一致：`DeepSeek Harness.exe`，不带参数——
-它打开的是应用自己配置的 profile（也就是 Plugins 页面写入的那个）。
+按正常安装快捷方式启动桌面应用（`DeepSeek Harness.exe`，不带额外参数），即打开应用默认配置的 profile（也正是 Plugins 页面写入的目标 profile）。
 
-在 GUI 中，通过选择器打开文件夹（`\\wsl.localhost\<distro>\home\<you>\proj`），
-或直接打开 UNC 路径。会话的命令、文件工具、终端和预览
-都在该发行版中运行；打开 Windows 文件夹则保留正常的 Windows 环境。
-两个发行版可以同时打开，各自拥有自己的环境。
+在 GUI 中通过目录选择器打开 `\\wsl.localhost\<distro>\home\<you>\proj`，或直接输入 UNC 路径。此后会话内的命令执行、文件工具、终端与预览均在目标发行版中运行；打开 Windows 盘符目录则继续使用宿主机环境。同一应用进程可同时打开多个不同发行版，彼此环境互不干扰。
 
-侧边栏的 **WSL 环境** 面板是诊断页：它列出已安装的发行版，可对单个发行版运行
-一次 doctor 快速检查，显示 bwrap、systemd、Linger 等前置项是否正常；顶部的
-「插件版本」卡片显示已安装与运行中的版本，并提供上文的一键升级；每行固定提供
-“快速检查”和“完整诊断”两个只读检查按钮；完整诊断发现可修复的插件自有状态
-（残留 session scope 或损坏的 agent 缓存）后，才显示独立的“修复插件状态”按钮，
-修复后会复检；检查按钮在结果出现后仍可再次点击；行内还显示上次
-检查时间、来源（手动，或页面加载时的后台复核）与结果结构（通过/告警/失败/
-信息/跳过，以及分区分布）；最后一次结果会从本地存档恢复，正在运行的发行版会在
-页面加载时后台复核；已检查行可“清除”该发行版的结果，卡片头部可“清除全部”；
-清除只删除本地存档，不探测、不修改发行版；显式修复只清扫残留 scope、清理缓存并逐一复检，其余告警保留各自的手动处理办法，不安装软件包、
-不改写 Windows 配置（检查会让停止的发行版启动，所以诊断和修复都只在点击时执行）。工作区仍在 **添加工作区** 里打开；选中发行版内的文件夹时，应用会问一次打开方式：**Remote WSL**（默认，命令、
-文件与终端都在发行版内）或 **Windows 访问**（把该文件夹当作普通 Windows 共享，经 9p
-读写，没有 Linux 工具链）。选择记录在 `auto-preset` 行的 `windowsWorkspaces` 里，
-对该工作区之后新建的会话同样生效。
+侧边栏 **WSL 环境** 面板提供按发行版维度的环境管理与诊断：
+- **版本与诊断状态**：顶部「插件版本」卡片显示版本与升级入口；下方列出各已安装发行版，每行提供 **快速检查** 与 **完整诊断** 两个只读操作，结果以状态徽标、编号待修项与告警呈现，并展示上次检查时间、来源（手动或页面加载后台复核）及各分区状态分布（支持按行或全部清除本地缓存结果，清除不会探测或改动发行版）。
+- **受控修复**：仅当完整诊断发现可修复的插件自有状态（残留 session scope 或损坏的 agent 缓存）后，才显示独立的 **修复插件状态** 按钮并在修复后逐项复检；其余告警保留各自手动处理建议，不会自动安装包或改写用户配置（由于检查会拉起已停止的发行版，诊断与修复仅在显式点击后执行）。
+- **结果详情与无障碍支持**：首屏仅展示简短摘要，详细说明与行为规则默认折叠；执行期间显示当前操作并提示可能拉起已停止发行版（不展示虚构的进度百分比）。所有控件支持完整键盘操作与读屏语义。
 
-面板首屏只保留简短说明，版本与检查/修复的详细行为可通过折叠说明查看。检查和修复期间会显示当前动作，并提示可能启动已停止的发行版；不会显示虚构的百分比或耗时。按钮和说明可用键盘操作，状态与错误也提供读屏语义。
+通过 **添加工作区** 初次打开发行版目录时，界面会弹窗询问打开方式：**Remote WSL**（默认，命令、文件与终端均运行在发行版内）或 **Windows 访问**（将其作为普通 Windows UNC 共享经 9p 读写，不启用 Linux 工具链）。该选择记录在 `auto-preset` 行的 `windowsWorkspaces` 中，对该工作区后续新建会话持续生效。
 
-Windows 访问目录也会在会话内被点明：运行非 WSL preset 的发行版工作区在输入框上方
-常驻一条警示；会话尚未开始时一键切换，已开始后修正访问记录。
+当发行版工作区因故落在非 WSL preset 下时，会话输入框上方会常驻提示警示条：空会话支持一键切换回 WSL preset，已开始的会话支持一键移出 `windowsWorkspaces` 访问记录。
 
 ### 在 VS Code 中打开工作区（Remote-WSL）
 
@@ -135,28 +93,19 @@ Remote-WSL 扩展。
 
 ## 4. 验证
 
-让模型执行一条命令，例如 `pwd && uname -a`。预期结果：Linux 路径和
-发行版内核。如果第一条命令失败，错误信息会给出补救方法；
-[doctor](CONFIGURATION.md) 和[故障排查表](../README.md#troubleshooting)
-覆盖了常见情况。
+让模型执行一条测试命令（例如 `pwd && uname -a`），预期返回发行版内的 Linux 工作目录与 Linux 内核信息。若首条命令失败，报错信息会附带对应补救命令；常见配置诊断与排错表见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#diagnose-configuration-and-refusals) 与 [README.zh.md](README.zh.md#常见问题)。
 
-首次写入说明：沙箱会在会话策略尚未授予的写入前请求许可——提示会写明命令
-与目标，允许一次是安全的。在发行版内执行 `loginctl enable-linger <用户>`
-可以避免非 lingering 的 user manager 造成的重复弹窗。
+首次写入提示：若会话策略尚未授予写入权限，沙箱会在写入前请求确认（弹窗会指明具体命令与目标，单次允许是安全的）。在发行版内执行 `loginctl enable-linger <user>` 可避免 user manager 非 lingering 状态引发的重复授权提示。
 
-下面的探针会实时运行随包的、由内核强制的 bwrap profile——
-工作区内的写入生效，测试性的区外写入被以 `EROFS` 拒绝，
-严格 profile 则把 `/mnt` 完全隐藏
-（[`test/probe/sandbox.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/sandbox.sh)）：
+下列沙箱探针会运行随包 `bubblewrap` profile 实测隔离效果——工作区内部写入正常成功，越界写入以 `EROFS` 拒绝，严格 profile 下 `/mnt` 完全不可见（[`test/probe/sandbox.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/sandbox.sh)）：
 
-这是部分隔离，不是 Windows 安全边界：Windows interop
-仍可启动 `/mnt` 之外的可执行文件。见 [LIMITATIONS.md](LIMITATIONS.md)。
+该隔离属于部分隔离，而非针对 Windows 宿主的硬边界：Windows interop 仍可从发行版内调用 `/mnt` 之外的宿主程序，详见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)。
 
 ![The sandbox probe: every expectation holds, the kernel refuses what the profile does not grant](screenshots/sandbox.png)
 
-## 配方
+## 常见配置示例
 
-命令在模型的会话中运行，位于发行版内，从工作区根目录出发。
+以下命令均在模型会话的发行版工作区根目录内执行。
 
 ### Node / TypeScript
 
@@ -167,13 +116,9 @@ pnpm test
 pnpm dev            # a dev server survives the command that started it with sessionSandbox: true
 ```
 
-冷缓存或新增依赖时，`workspace-write` 会拦住 `~/.npm`、pnpm store 等缓存写入
-（`EROFS`）。在 `wsl-shell` 和 `wsl-fs` 上配置同一组 `writableRoots`（例如
-`~/.npm`、`~/.cache`、`~/.local/share/pnpm`），见
-[CONFIGURATION](CONFIGURATION.zh.md#工具链缓存与额外可写目录)。
+冷缓存或安装新依赖时，`workspace-write` 会拦截对 `~/.npm` 或 pnpm store 等工作区外部目录的写入（`EROFS`）。请在 `wsl-shell` 与 `wsl-fs` 上配置相同的 `writableRoots`（如 `~/.npm`、`~/.cache`、`~/.local/share/pnpm`），见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#工具链缓存与额外可写目录)。
 
-快照成功后（默认每 10 s 刷新一次），server 的端口可能出现在 `DSH_WSL_PORTS`
-中；从 Windows 通过 `http://localhost:<port>` 访问转发的端口。
+端口扫描（默认每 10 秒刷新一次）捕获到监听端口后，相应端口号会出现在 `DSH_WSL_PORTS` 中；在 Windows 浏览器通过 `http://localhost:<port>` 即可访问。
 
 ### Python
 
@@ -208,33 +153,20 @@ go test ./...
 
 ### Monorepo
 
-把仓库根目录作为工作区打开。每个包的命令都在同一个发行版中运行；
-`pnpm -r`、`turbo`、`nx` 和 `make` 看到的是同一个 Linux 文件系统。
-当 `inotifywait` 可用时，无上限目录的文件监视使用 inotify；
-否则回退到轮询。如果遗漏了某次变更，见
-[CONFIGURATION.md](CONFIGURATION.md) 中的监视器边界。
+把仓库根目录作为工作区打开后，各子包的构建命令均在同一发行版内执行，`pnpm -r`、`turbo`、`nx` 与 `make` 访问的是同一份 Linux 文件系统。若安装了 `inotifywait`，无深度上限目录的文件监视采用 `inotify`；其余情况回退为轮询。若需排查漏报变更，参见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md) 中的文件监视边界说明。
 
 ## 兼容性
 
-诚实的现状，不是承诺。"已探针"指本仓库记录了一次真机运行；
-"目标"指设计上支持，但这条腿尚未在这里执行过。
+以下为如实记录的当前支持状态（而非远期承诺）：「已验证」表示本仓库已运行过真实机器测试，「目标支持」表示设计覆盖但尚未完成全链路验证。
 
 | 层级 | 配置 | 状态 |
 |---|---|---|
-| 1 | Ubuntu / Debian，systemd，x86_64 | 已探针。Debian 的 harness 级探针针对 `wslfs-debian` profile 通过（2026-10-26）。 |
-| 2 | Fedora、openSUSE、Arch、Alpine；aarch64 原生 agent | 发行版矩阵见 [COMPATIBILITY.md](COMPATIBILITY.md)。aarch64 的 18 项检查在 CI 中于 qemu 下运行；物理 aarch64 WSL 不在范围内。 |
-| 不支持 | WSL 1、Linux/macOS 宿主、无 WSL 2 的 Windows | 不支持；插件依附于 `wsl.exe` |
+| 1 | Ubuntu / Debian，systemd，`x86_64` | 已验证。Debian harness 级探针已针对 `wslfs-debian` profile 通过（2026-10-26）。 |
+| 2 | Fedora、openSUSE、Arch、Alpine；`aarch64` 原生 agent | 发行版矩阵见 [COMPATIBILITY.zh.md](COMPATIBILITY.zh.md)。CI 在 `qemu` 下运行了 `aarch64` 原生 agent 检查；物理机 `aarch64` WSL 不在支持范围内。 |
+| 不支持 | WSL 1、Linux/macOS 宿主机、未启用 WSL 2 的 Windows | 不支持（插件基于宿主机 `wsl.exe` 工作）。 |
 
-设置 `sessionSandbox: auto` 时，没有 systemd/Linger 的发行版仍能获得
-按命令的 `bubblewrap` 沙箱，且结果会报告更窄的 scope；
-`true` 则直接拒绝。沙箱取舍见
-[CONFIGURATION.md](CONFIGURATION.md#sandbox-and-preflight)，实测延迟见
-[PERFORMANCE.md](PERFORMANCE.md)。
+启用 `sessionSandbox: auto` 时，缺少 systemd/Linger 的发行版仍会自动回退为按命令粒度的 `bubblewrap` 沙箱，并在结果中声明更窄的沙箱作用域；设为 `true` 时则直接拒绝。沙箱取舍与实测数据见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#sandbox-and-preflight) 与 [PERFORMANCE.zh.md](PERFORMANCE.zh.md)。
 
 ## 演示
 
-上面的截图展示了选择器、终端、预览和沙箱探针。
-目前还没有 GIF。[故障排查表](../README.md#troubleshooting)
-和探针输出（`pnpm run probe:sandbox`、`pnpm run probe:gui-preview`）
-提供了可复现的证据；其余演示工作在
-[ROADMAP-1.0.md](ROADMAP-1.0.md#wsl-302--discoverability-and-docs-entry) 中跟踪。
+上述截图展示了目录选择器、终端、文件预览与沙箱探针的实际运行效果。目前暂未录制 GIF 动图，可参考 [README.zh.md](README.zh.md#常见问题) 及实测命令（`pnpm run probe:sandbox`、`pnpm run probe:gui-preview`）复现验证；其余演示计划由 [ROADMAP-1.0.md](ROADMAP-1.0.md#wsl-302--discoverability-and-docs-entry) 持续跟踪。

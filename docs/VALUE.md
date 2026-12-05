@@ -38,7 +38,7 @@ This plugin fills the combination beyond those three: **the app stays on Windows
 
 **Perceivable difference.** `chmod +x`, `ln -s`, git hooks, and tools dispatched by content behave as they do on a Linux host; `glob`/`grep` no longer cross the slow 9p bridge, nor use the Windows-side copy of rg to read Linux directories. `/home/you/x` in the folder and `\\wsl.localhost\ubuntu\home\you\x` in the GUI are the same file, not copies.
 
-**Evidence.** [ARCHITECTURE "The filesystem substrate"](ARCHITECTURE.md#the-filesystem-substrate), [LIMITATIONS](LIMITATIONS.md); `test/search-route.test.mjs`, `test/search-exec.test.mjs`, `test/fs-substrate.test.mjs`; `pnpm run probe:substrate` (8/8). Known limits are in section 4: new files 0600, filenames containing backslashes, watch using polling.
+**Evidence.** [ARCHITECTURE "The filesystem substrate"](ARCHITECTURE.md#the-filesystem-substrate), [LIMITATIONS](LIMITATIONS.md); `test/search-route.test.mjs`, `test/search-exec.test.mjs`, `test/fs-substrate.test.mjs`; `pnpm run probe:substrate` (8/8). Known limits are in section 4: new files 0600, filenames containing backslashes, and watch preferring inotify with polling fallback.
 
 ### Value 3: the sandbox is the default, and failure is loud
 
@@ -126,7 +126,7 @@ Value is benefit minus cost. The following should be known before installation:
 - **Two `/tmp`s.** Under `workspace-write`, commands in the session runtime and file tools use the distribution's real `/tmp`; with the session runtime off, commands use a private tmpfs while file tools still use the real `/tmp`, and the two cannot see each other. Files crossing the boundary must go through the session workspace.
 - **watch prefers inotify and falls back to polling.** For unbounded directories with `inotify-tools` installed, it uses recursive inotify, coalescing at 0.5s into coarse invalidation; for file targets, depth-limited directories, or missing tools it falls back to polling, and extreme cases such as in-place `cp -p` or unpacking that restores directory mtimes can still be missed.
 - **Filenames containing backslashes cannot be addressed**, because the UNC display form is the identity. Renaming is the only workaround.
-- **New files publish as 0600** (the host backend's publishing semantics); `chmod` yourself when they must be executable. Published writes survive process death, but the parent directory is not fsynced, so a machine crash may lose the rename.
+- **New files publish as 0600** (the host backend's publishing semantics); `chmod` yourself when they must be executable. Published writes are atomic and make a best-effort parent-directory `fsync` (filesystems that refuse directory `fsync` silently degrade).
 - **Platform and versions.** Windows + WSL2 only; Node `^22.19.0 || >=24.0.0`; DSH peer versions declare a floor, development dependencies are pinned exactly, and upgrades must be re-validated.
 - **Not suitable for.** Workflows whose CLI can be installed entirely inside WSL; editor remote capabilities (IntelliSense, debugger, extensions); enterprise-grade strong isolation or multi-tenancy; projects mainly on a Windows drive (the plugin works, but the value is not there).
 
@@ -141,7 +141,7 @@ These are not a "will be fixed later" list but design boundaries: each one state
 | Real machine | Local or GitHub-hosted probe suite (`test/probe/run-all-when-closed.sh --include-fs`), including sandbox boundaries, agent/one-shot parity, the filesystem substrate, Terminal, Picker, multiple distros, and session runtime |
 | CI | Node 22 / 24 × Linux / Windows run `pnpm test`; coverage on Node 24; Cloud WSL Gate runs the 19-entry closed-app suite on hosted `windows-latest` |
 | Upstream seams | peer pins compared byte for byte, [PEER-PARITY.md](PEER-PARITY.md), [upstream/promotion-map.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/promotion-map.md) |
-| Behavior commitments | 28 registered requirements (R1–R28) and the traceability matrix in [REQUIREMENTS.zh.md](REQUIREMENTS.zh.md) |
+| Behavior commitments | 33 registered requirements (R1–R33) and the traceability matrix in [REQUIREMENTS.zh.md](REQUIREMENTS.zh.md) |
 
 The GitHub-hosted `windows-latest` gate implements the closed-suite entry in
 `.github/workflows/cloud-wsl-gate.yml`. A hosted run has real-machine evidence only

@@ -2,12 +2,11 @@
 
 [English](VALUE.md)
 
-本文只回答一个问题：**在 Windows 上用 DeepSeek Harness 做 WSL 项目，为什么值得装这个插件。**
-功能、安装与逐项行为见 [README](README.zh.md) 和 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md)，这里谈收益、代价与适用边界。
-文中每条主张都指向仓库内可复核的证据；基线为 v0.22.0（2026-11-08）。早期条目在 v0.9.0 基线上引入，2026-11-09 对版本、工具面与门禁链做了复核。
+本文回答一个核心问题：**在 Windows 上用 DeepSeek Harness 开发 WSL 项目，为何值得安装本插件。**
+具体功能、安装方法与逐项说明见 [README.zh.md](README.zh.md) 和 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md)，本文聚焦收益、代价与适用边界。
+文中每项主张均指向仓库内可核验的证据；初版基线为 v0.22.0（2026-11-08），并经 2026-12-06 核对（补充 `inotify` 监视、父目录 `fsync` 与 R1–R33 需求数）。
 
-> **一句话**：它把 WSL 发行版变成 DSH 会话真正的执行环境——命令、文件、终端、目录选择器都在发行版内完成，
-> 同时保留 DSH 的权限模型和发行版内的 bubblewrap 沙箱；不往发行版里装自己的服务，也不开端口。
+> **一句话定位**：将 WSL 2 发行版接入为 DSH 会话的原生执行环境——命令、文件、终端与目录选择器均在发行版内完成，同时保留 DSH 权限模型与 `bubblewrap` 沙箱，且不在发行版内部署服务或开放端口。
 
 ## 1. 没有它时，三处错位
 
@@ -19,8 +18,8 @@ DSH 是 Windows 桌面应用，项目在 WSL 的 ext4 里。不做集成，三�
 | 环境 | 命令在 Windows 侧执行 | 发行版的 `PATH`、`nvm`、`cargo`、`pyenv`、rc 配置、原生 `rg` 都用不上；脚本要么找不到解释器，要么静默用了另一个二进制 |
 | 安全 | Windows 沙箱的受限令牌到不了 WSL（`wsl.exe` 返回 `Wsl/E_ACCESSDENIED`） | 「能操作 WSL」和「命令有边界」通常只能二选一 |
 
-现成的选择各有代价：把 CLI 整个装进 WSL 最干净，但 DSH 是桌面应用，搬不进去；桌面远程（VS Code Remote-WSL、ZCode 一类）成熟，但要在发行版里放一个服务目录、开一个端口，且命令没有沙箱；什么都不做，就是上面三处错位。
-本插件补的是这三者之外的组合：**应用留在 Windows，执行世界放进发行版，边界留在命令外面。**
+现成的方案各有代价：直接将 CLI 安装到 WSL 内最简单，但 DSH 是桌面应用，无法直接运行在发行版中；桌面远程（VS Code Remote-WSL、ZCode 等）生态成熟，但需在发行版中部署服务目录、监听端口，且命令无沙箱隔离；若不做集成，则会同时遭遇上述三处错位。
+本插件覆盖了这三种方案之外的组合：**桌面应用留在 Windows，执行环境迁入发行版，沙箱边界留在命令外部。**
 
 ## 2. 六条价值
 
@@ -38,11 +37,11 @@ DSH 是 Windows 桌面应用，项目在 WSL 的 ext4 里。不做集成，三�
 
 **可感知的差别。** `chmod +x`、`ln -s`、git hook、按内容分发的工具，行为与 Linux 主机一致；`glob`/`grep` 不再跨 9p 慢桥，也不再用 Windows 侧那份 rg 去读 Linux 目录。文件夹里的 `/home/you/x` 与 GUI 里的 `\\wsl.localhost\ubuntu\home\you\x` 是同一个文件，不是副本。
 
-**证据。** [ARCHITECTURE「文件系统 substrate」](ARCHITECTURE.zh.md#文件系统-substrate)、[LIMITATIONS](LIMITATIONS.zh.md)；`test/search-route.test.mjs`、`test/search-exec.test.mjs`、`test/fs-substrate.test.mjs`；`pnpm run probe:substrate`（8/8）。已知极限见第 4 节：新文件 0600、含反斜杠的文件名、watch 为轮询。
+**证据。** [ARCHITECTURE「文件系统 substrate」](ARCHITECTURE.zh.md#文件系统-substrate)、[LIMITATIONS.zh.md](LIMITATIONS.zh.md)；`test/search-route.test.mjs`、`test/search-exec.test.mjs`、`test/fs-substrate.test.mjs`；`pnpm run probe:substrate`（8/8）。已知边界见第 4 节：新文件 0600 权限、含反斜杠文件名限制、`inotify` 优先 / 轮询回退的文件监视策略。
 
-### 价值三：沙箱是默认，失败是响亮的
+### 价值三：默认启用沙箱，缺失即显式拒绝
 
-**机制。** 一个会话的受限命令在同一个 systemd user scope 内经 `bubblewrap` mount profile 执行（后台进程、真实 `/tmp`、`ps` 可见），scope 随会话结束停止；三档权限（`read-only` / `workspace-write` / `danger-full-access`）逐档生效；文件写入按同一份策略检查，受限策略下的写入还由内核在 bwrap 配置内二次拒绝。没有可用的 bwrap 时，命令报 `SANDBOX_UNAVAILABLE` 而不是脱箱运行。
+**机制。** 会话内的受限命令均运行在同一个 `systemd` user scope 下的 `bubblewrap` 挂载隔离环境中（共享会话内后台进程、真实 `/tmp` 与 `ps` 视图），并在会话结束时销毁该 scope；三档权限（`read-only` / `workspace-write` / `danger-full-access`）逐级生效；文件写入遵循同一权限策略，且受限模式下的写入还会受到 `bwrap` 内核层二次拒绝。缺少可用 `bwrap` 时，命令直接返回 `SANDBOX_UNAVAILABLE`，不降级为无沙箱执行。
 
 **可感知的差别。** 受限命令和写入受到工作区策略约束，但这不是完整隔离：Windows interop 等途径仍可能越过 Linux 侧的写入边界。被拒绝时，模型收到一次「用刚好够用的权限重试」的提议，而不是直接要 `danger-full-access`。审计时能拿到当时实际执行的模式和拒绝原因；在显式 pin 发行版的配置里，文件工具遇到跨发行版路径时由 `FS_OUTSIDE_DISTRO` 拒绝，且放宽权限也解不开。
 
@@ -126,51 +125,49 @@ Remote-SSH 也能在 Windows 上连 WSL 发行版（VS Code 连本机 WSL 更常
 - **两套 `/tmp`。** `workspace-write` 下，会话 runtime 中的命令与文件工具使用发行版真实的 `/tmp`；关闭会话 runtime 后，命令使用私有 tmpfs，文件工具仍使用真实 `/tmp`，两者互相看不见。跨边界的文件要走会话工作区。
 - **watch 优先 inotify，轮询回退。** 无界目录且装了 `inotify-tools` 时用递归 inotify，按 0.5s 合并为粗粒度失效；文件目标、限深目录或缺少工具时回退轮询，原地 `cp -p`、恢复目录 mtime 的解包等极端情形仍可能漏报。
 - **文件名含反斜杠无法寻址**，因为 UNC 显示形式就是身份。改名是唯一工作法。
-- **新文件发布为 0600**（宿主后端的发布语义）；需要可执行时自己 `chmod`。写入的发布对进程死亡持久，但不 fsync 父目录，机器崩溃可能丢 rename。
-- **平台与版本。** 仅 Windows + WSL2；Node `^22.19.0 || >=24.0.0`；DSH peer 声明版本下限，开发依赖精确钉版，升级须重新验证。
-- **不适合的情况。** 工作流本来就能整个装进 WSL 的 CLI；需要 VS Code 远程的编辑器能力（IntelliSense、调试器、扩展）；需要企业级强隔离或多租户；项目主要在 Windows 盘上（插件能用，但价值不在这里）。
+- **新文件默认权限为 `0600`**（沿用宿主后端发布语义），如需可执行权限需自行执行 `chmod`。写入发布经原子 rename 完成并尽力对父目录执行 `fsync`（不支持目录 `fsync` 的文件系统会静默降级）。
+- **平台与版本约束。** 仅支持 Windows + WSL2，Node `^22.19.0 || >=24.0.0`；DSH peer 声明版本下限，开发依赖固定精确版本，上游升级后需重新验证。
+- **不适用场景。** 适合完全运行在 WSL 内的纯 CLI 工作流；需要 VS Code 远程编辑能力（IntelliSense、调试器、扩展插件）的场景；需要企业级强隔离或多租户的场景；项目主体位于 Windows 盘符下的场景（插件可工作，但收益不明显）。
 
-这些不是「以后会修」的清单，而是设计边界：每一条都在 [LIMITATIONS.zh.md](LIMITATIONS.zh.md) 里写明原因。**把边界写清楚本身也是价值**——它让「没做到」不被误读成「已经做到」。
+上述条款并非“待修复缺陷”，而是明确的设计边界，每条原因均记入 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)。**清晰界定边界本身即是工程价值**——避免“设计不做”被误认为“能力遗漏”。
 
 ## 5. 价值如何被证明
 
-| 层面 | 证据 |
+| 验证维度 | 依据 |
 |---|---|
-| 每次提交 | `pnpm test`：风格、相对链接、需求引用、文档一致性、语法、构建逐字节一致、`tsc --noEmit`、单测全过 |
-| 覆盖率 | `pnpm run test:coverage`，门限 85/84/70（行/分支/函数） |
-| 真机 | 本机或 GitHub 托管的闭合探针套件（`test/probe/run-all-when-closed.sh --include-fs`），含沙箱边界、agent/one-shot 对拍、文件基座、Terminal、Picker、多发行版和 session runtime |
-| CI | Node 22 / 24 × Linux / Windows跑 `pnpm test`；覆盖率在 Node 24；Cloud WSL Gate 在托管 `windows-latest` 上运行 19 项闭合套件 |
-| 上游接缝 | peer 钉版逐字节比对，[PEER-PARITY.md](PEER-PARITY.md)、[upstream/promotion-map.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/promotion-map.md) |
-| 行为承诺 | [REQUIREMENTS.zh.md](REQUIREMENTS.zh.md) 的 28 条登记（R1–R28）与追溯矩阵 |
+| 每次提交 | `pnpm test`：风格规范、相对链接、需求映射、文档一致性、语法、构建逐字节一致、`tsc --noEmit`、全量单元测试 |
+| 覆盖率 | `pnpm run test:coverage`，门限为 85% 行 / 84% 分支 / 70% 函数 |
+| 真机套件 | 本机或 GitHub 托管的闭合探针套件（`test/probe/run-all-when-closed.sh --include-fs`），覆盖沙箱边界、驻留/一次性对拍、文件系统 substrate、终端、目录选择器、多发行版与会话 runtime |
+| CI 矩阵 | 在 Node 22 / 24 × Linux / Windows 上运行 `pnpm test`，在 Node 24 上运行覆盖率，Cloud WSL Gate 在托管 `windows-latest` 上运行 19 项闭合探针套件 |
+| 上游契约 | 与固定 peer 版本逐字节比对，见 [PEER-PARITY.md](PEER-PARITY.md)、[upstream/promotion-map.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/promotion-map.md) |
+| 需求追溯 | [REQUIREMENTS.zh.md](REQUIREMENTS.zh.md) 中登记的 33 条需求（R1–R33）与验证矩阵 |
 
 托管 GitHub `windows-latest` 门禁已实现
-`.github/workflows/cloud-wsl-gate.yml` 的闭合套件入口；只有一个后续运行实际
-上传完整日志与结果、每项均为 PASS 且没有 SKIP 或 NOT RUN 时，托管运行才算
-已有真机证据。
+`.github/workflows/cloud-wsl-gate.yml` 的闭合套件入口；仅当运行结果包含完整日志与产物、全部条目为 PASS 且无 SKIP / NOT RUN 时，才采信为真机门禁证据。
 
 ## 6. 决策规则
 
-**装它，如果同时满足：**
+**同时满足以下条件时建议安装：**
 
-1. 你在 Windows 上用 DeepSeek Harness 的 GUI；
-2. 项目在 WSL2 发行版的 ext4 上，且你希望模型用 Linux 路径工作；
-3. 你希望命令有边界，并且接受为它安装 bubblewrap。
+1. 在 Windows 上使用 DeepSeek Harness 桌面客户端；
+2. 项目位于 WSL 2 发行版的 ext4 目录中，且希望模型直接在 Linux 环境中工作；
+3. 需要对命令施加沙箱边界，并接受在发行版内安装 `bubblewrap`。
 
-**别装它，如果满足任意一条：**
+**满足以下任一条件时不建议安装：**
 
-- 你的工作流是一款能整个装进 WSL 的 CLI——直接装进去更简单；
-- 你需要编辑器级远程能力（调试、IntelliSense、扩展）；
-- 你需要对 Windows interop 也绝对隔离；
-- 你的项目主要在 Windows 盘上，且不需要 Linux 工具链。
+- 工作流可完全运行于 WSL 内的纯 CLI——直接安装 WSL 内置 CLI 更轻量；
+- 需要 IDE 级远程开发能力（断点调试、IntelliSense、扩展插件）；
+- 需要对 Windows interop 也做到绝对隔离；
+- 项目主体位于 Windows 盘符且不依赖 Linux 工具链。
 
 ## 7. 证据索引
 
-| 想知道 | 看 |
+| 关注主题 | 参考文档 |
 |---|---|
-| 功能、安装、配置 | [中文 README](README.zh.md) / [English](../README.md) |
-| 部件如何挂载、路径坐标、沙箱设计 | [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md) |
-| 不做什么、为什么 | [LIMITATIONS.zh.md](LIMITATIONS.zh.md) |
-| 每个配置键 | [CONFIGURATION.md](CONFIGURATION.md) |
-| 与 VS Code Remote-WSL 的 parity 审计 | [PARITY.md](PARITY.md) |
-| 与上游 fsio 的逐字节合同 | [PEER-PARITY.md](PEER-PARITY.md) |
-| 安全边界与上报渠道 | [SECURITY.zh.md](../SECURITY.zh.md) |
+| 功能、安装与基本配置 | [README.zh.md](README.zh.md) / [English README](../README.md) |
+| 挂载装配、路径坐标与沙箱设计 | [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md) |
+| 行为边界与不保证事项 | [LIMITATIONS.zh.md](LIMITATIONS.zh.md) |
+| 全部配置项说明 | [CONFIGURATION.zh.md](CONFIGURATION.zh.md) |
+| 与 VS Code Remote-WSL 的对比审计 | [PARITY.md](PARITY.md) |
+| 与上游 fsio 行为的逐字节合同 | [PEER-PARITY.md](PEER-PARITY.md) |
+| 安全边界与漏洞报告渠道 | [SECURITY.zh.md](../SECURITY.zh.md) |

@@ -220,8 +220,9 @@ the distro's:
   is copied by hand onto the `wsl-shell`, `wsl-fs` and `subprocess-wsl` rows,
   which do not follow each other: with only one row configured the other two
   planes are not protected (with only `wsl-shell`, the read and search tools
-  still read a listed path), and the doctor has no check row for it — skipped
-  entries reach the app log only, at debug level. The command plane has no
+  still read a listed path). Doctor reports row synchronization, command-plane
+  prerequisites, and refused/skipped distro entries under `sandbox.deny-reads`;
+  skipped entries at runtime reach the app log only at debug level. The command plane has no
   explanatory text: the model sees an empty directory or `Permission denied`.
   A per-call `danger-full-access` policy lifts the mutation guard, and an edit
   then returns the listed file's before and after content; the search guard

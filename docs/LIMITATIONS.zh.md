@@ -2,74 +2,28 @@
 
 [English](LIMITATIONS.md)
 
-插件不做什么，以及为什么。写进文档的限制是设计边界；
-没写进文档的迟早会变成 bug 报告。每一条都说明限制本身和补救方法；
-推理过程在 [ARCHITECTURE.md](ARCHITECTURE.md) 及其链接的文档中。
+本文记录插件刻意不支持或受平台限制的行为边界。所有条款均属于已明确的设计决策；每一条均给出具体原因与对应处理建议，底层推导见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md)。
 
 ## 文件系统 substrate（`wsl-fs`）
 
-只有一个 substrate：发行版内的常驻 agent（发行版文件用 ext4）。已退役的
-Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL 路由的
-操作永远不会走 9p 共享。
+仅保留单一 substrate：发行版内部常驻 agent（直接基于发行版 ext4 执行）。已退役的 Windows 侧 `substrate: "share"` 配置在启动阶段直接拒绝，被路由至 WSL 的操作绝不退回 9p 共享。
 
-- **新建文件以 0600 权限发布。** 覆盖与编辑保留原有权限位；
-  新文件需要可执行时请 `chmod`。
-- **agent 不在时，文件操作关闭（fail closed）** —— 报 `FS_IO_ERROR`，指明
-  substrate，并附带恢复路径。一次崩溃可用一次重建；重建耗尽后进入有界复活
-  （2/4/8 s），共三次尝试；第 4 次死亡才永久退出，直到应用重启。没有回退
-  I/O——这是有意为之。
-- **native agent 的降级只凭证据，并且会自动重试** —— 共享读 agent 按
-  `(transport, distro)`、session runtime 按会话各维护一个常驻实例，死亡后
-  由它自己的重建与复活预算恢复，不会被换成一个新实例。只有当一次启动里失败
-  的是 native 入口、而随后的 shell 入口在同一 transport 与发行版上启动成功
-  时，命令与读操作才改走 shell agent，5 分钟后再试 native。发行版本身宕机时
-  两种入口一样失败，不算在 native 头上；准备失败（复制、校验、执行检查）
-  也不会被当成结论缓存，下一次启动会重新准备。
-- **变更守卫不是原子的比较并交换。** 创建使用不可替换的 link；覆盖在 rename 前
-  会重新校验版本。不匹配时返回 `FS_STALE_VERSION`，但检查与 rename 之间发生的
-  变更仍可能被覆盖。
-- **被取消的写入结果可能是未知的** —— 重试前先检查文件。
-- **写入与删除的崩溃持久性取决于平台的目录 fsync。** 被暂存的文件会先落盘 sync，
-  `write` / `move` / `delete` 发布或删除后，shell agent（`sync -d`）与 native agent
-  （`sync_dir` 目录 `sync_all`）都会对所在目录尽力执行 fsync。拒绝目录 fsync（或
-  不含 `-d` 的 `sync` 构建）的文件系统会静默降级为对端同级承诺。
-- **shell agent 的工具下限是 GNU 套件。** 它需要 coreutils、GNU `find`
-  （`-printf`）、`realpath`、`od` 与 GNU `dd`（`iflag`，`regular` 提示读的
-  非阻塞打开需要）；最小化 BusyBox 镜像（未装 `findutils` 的 Alpine）会在
-  FSB stat/list 上失败并报 `find: unrecognized: -printf`，BusyBox 的 `dd`
-  则会在提示读上报 `invalid input flag` 失败。`auto` 优先使用的打包
-  native agent 不需要这些工具——只有在钉死 `agentBackend: shell` 时才需要
-  安装 `findutils`。
+- **新建文件默认权限为 `0600`**：覆盖写入与编辑沿用原权限位；若新文件需要可执行权限，请手动执行 `chmod`。
+- **agent 不可用时采用 fail closed**：文件操作直接返回 `FS_IO_ERROR` 并指明原因与恢复方式，不降级到 9p 回退路径。单次进程死亡会消耗一次即时重建额度，耗尽后按 `2 / 4 / 8 s` 退避重试 3 次，第 4 次死亡后不再恢复直至重启应用。
+- **native agent 仅凭明确证据降级并定期重探**：共享读取 agent 按 `(transport, distro)` 复用单实例，session runtime 按会话保持独立实例，各自拥有重建预算。仅当一次启动中原生入口失败而紧接着同一传输与发行版上的 shell 入口成功启动时，后续调用才临时切换为 shell agent，并在 5 分钟后重新尝试原生后端；若发行版自身不可达导致两条路径同时失败，不计入原生失败；准备阶段（复制、校验、权限检测）出错不会缓存为永久结论。
+- **变更守卫并非原子 Compare-And-Swap**：新建采用不覆盖的硬链接发布，覆盖写入在 `rename` 前复核版本号，不匹配时返回 `FS_STALE_VERSION`；但在最后一次版本校验与 `rename` 之间的极窄窗口内发生的外部修改仍可能被覆盖。
+- **取消写入的结果未定义**：被中断或超时的写操作可能在发行版留下未完成状态，重试前请先检查目标文件内容。
+- **写入与删除的持久性依托目录 `fsync`**：暂存文件写入后均先执行文件内容落盘，`write` / `move` / `delete` 完成后，shell agent（`sync -d`）与 native agent（`sync_dir` 目录 `sync_all`）都会对父目录尽力执行 `fsync`；不支持目录 `fsync` 的文件系统或缺少 `-d` 的精简工具链将静默降级。
+- **shell agent 依赖 GNU 工具链**：需要 coreutils、GNU `find`（支持 `-printf`）、`realpath`、`od` 与 GNU `dd`（支持 `iflag` 用于常规文件非阻塞读取）。精简 BusyBox 系统（如未装 `findutils` 的 Alpine）在切换至 shell agent 时会在列举与读取上报错；`auto` 默认选用的原生二进制无此依赖，仅显式配置 `agentBackend: shell` 时须安装 `findutils`。
 
-- **含反斜杠的 Linux 文件名无法被寻址** —— 反斜杠是 UNC 分隔符，
-  `a\b.ts` 会往返成 `a/b.ts`。请把文件名改掉，不要用反斜杠；
-  这是坐标系自身的限制。
-- **受限写入运行在各自的 bwrap 约束常驻 agent 上** —— 由内核强制，
-  工作区之外以 `FS_SANDBOX_DENIED` 拒绝。代价：需要 `bubblewrap`；
-  策略变更要付出一次 agent 启动；授予 `/tmp` 或 `/dev/shm` 的写入落在
-  发行版真实的临时目录中。
-- **`glob`/`grep` 使用发行版的 rg**；没有 rg 的发行版搜索失败，
-  以退出码 127 报出程序名与下面的安装指引——不会静默回退，也不是不可读的
-  provider 错误；工作目录缺失同样显式失败（rg 的错误码 2，`1` 只表示"无
-  匹配"）。命令与常驻 agent 都继承 `wsl.exe` 的默认 PATH，因此
-  `~/.local/bin` 下的用户级安装不可见——请装成系统级，或放在那个 PATH 上。
-  安装：`wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"`
-  （或检测到的包管理族对应的写法）。`--install` 只在
-  缺少 `bubblewrap` 时才执行安装。
-- **`watch()` 是粗粒度失效，不是逐文件通知**：inotify 事件合并到 0.5 s，
-  否则使用 `find -newer` 轮询循环。轮询路径会遗漏原地的 `cp -p`，以及恢复
-  较旧 mtime 的 `tar -x`；FILE 目标监视的是 `mtime:size` 指纹。从 Windows
-  侧做 9p 监视仍然不支持。
-- **`sessionSandbox: false` 时，受限命令的 `/tmp` 与 `/dev/shm`
-  和写入工具的临时区不同** —— 请通过会话工作区交接文件。随包 preset
-  （`sessionSandbox: true`）共享发行版真实的临时区，不存在这种分裂。
-- **发行版内必须存在 `/dev/shm`。** 会话 runtime 与受限写入常驻 agent 绑定真实的
-  `/dev/shm`，使文件工具的写入对普通读取可见；bwrap 拒绝缺失的 bind source，
-  因此没有该目录的发行版会让常驻 agent 启动失败。标准 WSL 安装会提供它；
-  极简导入需要自行在 `/dev/shm` 挂载 tmpfs。
-- `editText` 在写回之前把整个文件读进内存。
-- 发行版在请求进行中死亡，会耗尽常驻 agent 的唯一一次重建；
-  仍未恢复时，常驻 agent 将保持不可用，直到应用重启。
+- **含反斜杠的 Linux 文件名无法寻址**：反斜杠作为 UNC 路径分隔符，形如 `a\b.ts` 在坐标往返后会被解读为 `a/b.ts`，唯一解决办法是修改文件名避免使用反斜杠。
+- **受限写入运行在独立的 `bwrap` 常驻 agent 中**：由内核强制拦截工作区外写入（返回 `FS_SANDBOX_DENIED`）。开启此保护需依赖 `bubblewrap`，策略切换需拉起对应常驻进程；授予 `/tmp` 或 `/dev/shm` 的写入均落在发行版真实临时目录中。
+- **`glob` / `grep` 直接调用发行版自带 `rg`**：缺少 `rg` 时显式以退出码 127 报错并给出安装指引，绝不静默降级为不遵守 `.gitignore` 的 `grep`；工作目录缺失返回 `rg` 退出码 2（区分于“无匹配”的 `1`）。命令与 agent 继承 `wsl.exe` 默认 `PATH`，因此 `~/.local/bin` 等用户级安装通常不在默认 `PATH` 上，建议装至系统路径或配置 `PATH`。安装参考：`wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"`（注：`--install` 仅在缺少 `bubblewrap` 时执行装包）。
+- **`watch()` 提供粗粒度失效而非逐文件事件**：条件允许时使用 0.5 秒合并的递归 `inotify`，否则退回 `find -newer` 轮询（轮询会遗漏保持既有 `mtime` 的就地覆盖如 `cp -p` 或旧时间戳解压）；单文件目标监视 `mtime:size`。从 Windows 侧对 9p 共享监听仍不受支持。
+- **`sessionSandbox: false` 时命令与写入工具的 `/tmp` 隔离**：独立按命令模式下，命令所见 `/tmp` 为私有 `tmpfs` 而写入工具使用发行版真实 `/tmp`，跨端共享临时文件应放入工作区；默认启用的 `sessionSandbox: true` 共享同一发行版真实临时区，无此分裂。
+- **发行版内须存在 `/dev/shm`**：会话 runtime 与受限写入均绑定挂载真实 `/dev/shm` 使写工具产物对后续读取可见，缺失挂载源会导致 `bwrap` 启动失败（标准 WSL 发行版自带，极简镜像须手动挂载 tmpfs）。
+- **`editText` 会将整个待编辑文件读入内存处理**。
+- **发行版在请求在途期间重启或宕机** 会直接消耗当前常驻 agent 的唯一一次即时重建额度，若退避重试仍失败则直至重启应用才恢复。
 
 ## GUI 的 workspace-files 服务
 
@@ -180,22 +134,8 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   `fs-routing` 行、根 `sandbox-wsl` 行照常读到名单内的路径；MCP、LSP 和宿主侧工具同样
   不在覆盖范围。经 `ctx.sandbox` 约束的宿主平面调用方（forge 的 Git 状态、worktree
   服务）今天不执行模型写的代码，`ptc-runtime` 的 worker 在发行版会话里被拒绝；将来
-  放开 `ptc-runtime` 之前，必须先给根 `sandbox-wsl` 行补上遮蔽。名单要手抄到
-  `wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行，彼此没有联动：只配一行时另外两个面不
-  设防（只配 `wsl-shell`，读文件与搜索工具仍能读到名单内的路径）；doctor 没有对应的
-  检查行，被跳过的条目只进应用日志，而且是 debug 级。命令面没有提示文字，模型看到的是
-  空目录或 `Permission denied`。单次 `danger-full-access` 策略会解除变更入口的守卫，
-  此时一次编辑会带回名单内文件的修改前后内容；搜索守卫不看权限模式，
-  `danger-full-access` 会话里目标落在名单内的搜索同样被拒。读文件工具的名单检查跟部署
-  的默认模式，不看单次调用：部署默认是 `danger-full-access`（或 `wsl-fs` 行
-  `sandbox: false`）时，会话即使把一次命令收窄到 `workspace-write`/`read-only`——那条
-  命令带着遮蔽——读文件工具也不受名单约束，模型可以用读文件工具读出名单内的文件，再
-  写进一条受限命令。名单解析不了时失败关闭（命令报 `SANDBOX_UNAVAILABLE`，读文件与
-  变更工具报 `FS_IO_ERROR`，搜索被拒绝），不会退回到没有遮蔽的执行；命令面的这段
-  文案套用上游 `SandboxUnavailableError` 的模板，先讲 bubblewrap、Landlock、ACL 并
-  建议放宽到 `danger-full-access`，名单的原因排在末尾——放宽只是让命令不再受限，修复
-  发行版访问或清空 `denyReads` 才是解法。无论是否配置，`enforcement` 仍是 `partial`。
-  配置方式见 [CONFIGURATION](CONFIGURATION.zh.md#hidden-paths-denyreads)。
+  `ptc-runtime` 之前，必须先给根 `sandbox-wsl` 行补上屏蔽。名单须分别写入
+  `wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行，彼此不自动联动：仅配一行时其余执行面仍可访问目标文件；`doctor` 已提供 `sandbox.deny-reads` 检查行核对配置同步、命令面前置开关及无效条目，而运行时被跳过的条目仍仅记录至应用 debug 日志。命令面无额外提示文本，模型仅能看到空目录或 `Permission denied`。单次 `danger-full-access` 策略会解除变更入口守卫，此时编辑会返回名单文件的前后内容；而搜索守卫无视权限模式，即使在 `danger-full-access` 会话中命中名单目标仍会被拒绝。读取工具的名单校验则遵循部署默认模式而非单次调用：若部署默认为 `danger-full-access`（或 `wsl-fs` 设为 `sandbox: false`），即使某条命令收窄为受限模式，读文件工具仍不设防，模型可先用读文件工具读出内容后再写入受限命令。名单解析失败一律按 fail-closed 拒执行（命令报 `SANDBOX_UNAVAILABLE`，文件工具报 `FS_IO_ERROR`，搜索被拒），命令侧错误信息沿用上游 `SandboxUnavailableError` 模板，修复发行版访问或清空 `denyReads` 才是根本解决之道。无论是否配置 `denyReads`，`enforcement` 均维持 `partial`。详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#hidden-paths-denyreads)。
 - **`denyReads` 的别名与旁路** —— 第二条会在解析时被拒，其余三条绕得过去：
   - **Windows interop。** 默认配置下（`interopVisibility` 为 `visible`、`socketIsolation`
     为 `off`）受限命令可以启动 Windows 程序，程序经 `\\wsl.localhost\<发行版>\…` 读
@@ -236,14 +176,7 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   授权目录里的可执行内容可被后续构建使用，这是收窄沙箱，不是关闭它，
   `enforcement` 仍是 `partial`。条目必须是已存在的物理目录；已被工作区、
   `/tmp`、`/dev/shm` 覆盖或嵌套在另一条授权内的条目不绑定。
-- **消息本地化按设计只覆盖一部分** —— 预检判定、`bwrap` 修复提示与
-  发行版/工作目录错误跟随应用的语言设置
-  （[CONFIGURATION.zh.md](CONFIGURATION.zh.md#消息语言)）；`fs-decisions`
-  中的 `FS_*` 拒绝文本与 fsio 复刻保持逐字节英文，因为工具层按这些字符串
-  匹配。独立的 `scripts/doctor.mjs` 只本地化其固定骨架——裁决、状态标记、
-  汇总、提示——经自带 catalog 按检测到的 Windows 区域设置渲染
-  （`--locale <标签>` / `DSH_WSL_DOCTOR_LOCALE` 可覆盖）；逐项检查的标题、
-  详情与修复保持英文，因为修复文本携带可复制的命令；`--json` 保持语言无关。
+- **消息本地化按设计仅覆盖特定范围**：预检判定、`bwrap` 修复提示、发行版/工作目录错误以及 Web 客户端界面文案（via `client/catalogs.js`）均跟随应用语言设置（[CONFIGURATION.zh.md](CONFIGURATION.zh.md#消息语言)）。`fs-decisions` 中的 `FS_*` 拒绝文案与 `fsio` 复刻保持英文原文（工具层依赖精确字符串匹配）。独立 `scripts/doctor.mjs` 依据 Windows 区域设置通过自带词典本地化固定框架（可通过 `--locale <tag>` / `DSH_WSL_DOCTOR_LOCALE` 覆盖），逐项检查标题、依据与可复制修复命令保持英文，`--json` 始终语言无关。
 - 会话中途被删除的工作区目录会以 runner 错误失败；插件不会重建它。
   配置的 `cwd` 不存在时，报错会指明该目录。
 
@@ -262,8 +195,7 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   （`fnm`、nvm、cargo）移进 `~/.zprofile` 或 `~/.zshenv`；提示符和补全
   留在 rc 文件里。
 - **fnm 的 multishell PATH 在沙箱内无法形成**（`/run` 只读）——
-  使用 [Configuration](CONFIGURATION.md#zshfnm-recipe-for-model-run-commands)
-  中的回退配方。
+  使用 [CONFIGURATION.zh.md](CONFIGURATION.zh.md) 中的 `zsh/fnm` 回退配置示例。
 - **shell agent 的 stdin 载荷不保留 NUL 字节与末尾换行。** 载荷经命令替换
   解码，dash/bash 的变量无法持有 NUL，末尾换行也会被剥掉；native agent
   逐字节原样传递。依赖 NUL 分隔的输入（如 `git check-ignore -z`）需要
@@ -447,11 +379,4 @@ Windows git `safe.directory` 白名单）。`--fix-owned` 把运行收窄到插�
 
 ## 侧栏终端字体
 
-- **终端字体是 DSH 用户设置，不是插件设置。** 在 `0.2.2-rc.2` 上，侧栏终端渲染
-  `ui-theme.terminalFontFamily`（空值回退到内置 `ui-monospace`/Consolas 栈），
-  该字段存放在 profile 的 `cordis.patch.yml`。请在
-  **设置 → 通用 → 字体 → 终端字体** 里设置一次，不要手改 profile；Desktop 的
-  致命错误恢复会把 profile patch 改名为 `.bak-*` 兄弟文件，手加的行随之丢失。
-  若该选择必须熬过这次恢复，请把完整的 `ui-theme` 行镜像到
-  `$DSH_HOME/cordis.patch.yml`：home 层不会被改名，但 patch 会替换该行的整个
-  config，因此要重述所有保留字段。插件不拥有渲染层字体，也从不写这项设置。
+- **终端字体属于 DSH 全局用户设置，非插件配置**：在 `0.2.2-rc.2` 上，侧栏终端渲染 `ui-theme.terminalFontFamily`（空值回退至内置 `ui-monospace`/Consolas 栈），该字段保存在 profile 的 `cordis.patch.yml`。建议直接在 **设置 → 通用 → 字体 → 终端字体** 中设置而避免手改 profile（Desktop 致命错误恢复流程会将损坏的 profile patch 重命名为 `.bak-*` 导致手工条目丢失）。若希望该配置在恢复后仍保留，可将完整 `ui-theme` 行写入 `$DSH_HOME/cordis.patch.yml`（home 层不会被重命名，但整行替换 `config` 时须重述保留字段）。插件不管理渲染层字体，也不修改此设置。

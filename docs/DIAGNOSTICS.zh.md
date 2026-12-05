@@ -2,161 +2,42 @@
 
 [English](DIAGNOSTICS.md)
 
-本插件产生的每一个拒绝都有名字。本页是这些名字与 doctor 的对照表：
-对每个错误码，说明 `doctor`（`pnpm run doctor`，或
-`node scripts/doctor.mjs --json`）是否覆盖其前置条件、由哪个检查 id 应答。
-每个码的权威含义与修复在 [ARCHITECTURE.md](ARCHITECTURE.md)（错误码一节）；
-本页补充诊断维度与 verdict 契约。
+本插件返回的每一种拒绝均对应明确的错误码。本页提供错误码与 `doctor` 检查项之间的映射：针对每个错误码，说明 `doctor`（通过 `pnpm run doctor` 或 `node scripts/doctor.mjs --json` 运行）是否覆盖其前置条件，以及由哪一个检查 ID 报告。各错误码的完整定义与修复方案见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#错误码)，本页重点阐述诊断入口与裁决契约。
 
 ## doctor 的裁决
 
-`doctor --json`（schemaVersion 2）以 `verdict: "ready" | "blocked"` 收尾，
-阻断 id 列在 `blockers`，按 distro 的细分在 `distroVerdicts`。阻断规则只有
-一条不变式：**`fail` 即阻断**——配置感知体现在状态上（缺 systemd 只在
-`sessionSandbox: true` 时 fail；`auto` 点名其 per-command 回退，`false`
-点名选择退出，两者均为 warn），因此裁决回答的是**生效配置**——应用实际
-加载的 profile 层叠加在出厂 preset 之上——而不是出厂默认。`config.effective`
-检查报告读到了什么、从哪里读的。有意的选择退出从不构成失败：当所有表面都
-关闭隔离（`sandbox: false` 且 `sessionSandbox: false`），沙箱检查发出
-**警告**点名 UNCONFINED 状态，并跳过围栏冒烟——醒目，但不阻断。
+`doctor --json`（`schemaVersion: 2`）以 `verdict: "ready" | "blocked"` 收尾：所有阻断项 ID 列于 `blockers`，按发行版汇总的明细位于 `distroVerdicts`。裁决遵守单一不变式：**仅 `fail` 构成阻断**。各项检查会根据**实际生效配置**（将应用加载的 profile 层叠加在出厂 preset 之上，具体读取来源与结果见 `config.effective` 检查）调整状态——例如缺少 `systemd` 仅在 `sessionSandbox: true` 时计为 `fail`，在 `auto`（回退至按命令隔离）与 `false`（显式关闭）下均计为 `warn`。主动关闭隔离不构成阻断：当所有执行面都关闭沙箱（`sandbox: false` 且 `sessionSandbox: false`）时，沙箱检查发出醒目的 **warn**（提示 `UNCONFINED`）并跳过围栏冒烟测试，不会阻断使用。
 
-`verdict: ready` 表示本次运行覆盖的检查在目标 distro、预期 scope 下全部通过，
-不保证之后每条命令都成功；smoke 腿
-（`functional.exec`、`functional.sandbox`、`functional.fs`）证明链路本身——
-帧 I/O、受限围栏、批量 substrate——而不只是前置条件。`functional.exec` /
-`functional.fs` 运行 shell agent；当 `auto` 或 `native` 选中 native 二进制时，
-`functional.native` 在它之上跑同一条 EXEC 与 FSB 链路。此时 shell agent 是
-回退，其失败降为警告并点名原因（未装 GNU `find` 的 BusyBox 会报
-`find: unrecognized: -printf`，并给出 `findutils` 的处理办法）——除非配置
-钉死 shell agent，或两个后端都答不出，则仍为阻断。前置失败的腿以
-`skipped` 报告并点名阻断者；`skipped` 永不阻断。传输层无法担保的读数——
-`wsl.exe` 超时或探测中途卡死（多个 distro 并发探测、其中一个正在冷启动时
-最常见）——在自动重试一次后报告 `unknown`，detail 点名该次抖动；`unknown`
-永不阻断，也不构成配置裁决：`/etc/wsl.conf` 读数抖动说明的是读取失败，
-而不是文件损坏。重跑 doctor 即可得到干净答案。
+`verdict: ready` 代表本次执行涵盖的所有检查在目标发行版与选定作用域下均通过（不代表后续每条用户命令均不会失败）。冒烟测试（`functional.exec`、`functional.sandbox`、`functional.fs`）直接验证帧 I/O、受限围栏与批量 substrate 通路。其中 `functional.exec` / `functional.fs` 验证 shell agent；若 `auto` 或 `native` 选中原生二进制，`functional.native` 会复验同一 EXEC 与 FSB 链路（此时 shell agent 作为回退路径，仅在缺少 GNU `find -printf` 时降级为告警并提示安装 `findutils`，除非配置锁定 `shell` 或两个后端均失败）。前置条件失败的冒烟测试记为 `skipped` 并指明阻断项；`skipped` 不构成阻断。对于因 `wsl.exe` 超时或并发冷启动卡顿导致的未确定读取，doctor 在自动重试一次后记为 `unknown`（在详情中注明传输抖动）；`unknown` 不构成阻断，也不等同于配置损坏（例如 `/etc/wsl.conf` 读取超时仅表示该次读取失败），重新运行 doctor 即可获取确定结论。
 
-`--fix` 以复验报告收尾：每个修复后都跟着一次对它声称修好的东西的全新探查，
-受影响的检查项携带 after 状态，verdict 重算——`ready`，或剩余阻断者。
-复验走与其他读数相同的抖动重试；复验仍未应答时，`fix.*` 行记 `unknown`
-（空读数不再算作「0 个残留 scope / 0 个无效缓存」），`runtime.scopes` 同样记
-`unknown`，`agent.cache` 则保留修复前的裁决，直到读数给出答案。失败的修复在
-`fix.*` 行里引用命令输出的末尾（doctor 不另行打印这些输出）。握手探测等
-15 秒 HELLO，传输抖动（超时或 wsl.exe 自身报错）重试一次，确定性失败立即
-应答。
-插件自有状态可自动修复：残留 scope 清扫，以及缓存条目不可执行时清理
-agent 缓存（清理后重新握手）。`--fix-owned` 把修复收窄到这两类，且不能与 `--install` 同用。会改写用户或 distro
-所有文件的修复（`.wslconfig`、`/etc/wsl.conf`、WSL1 转换、安装 distro）
-永不开启自动化；补救文本会写明。
+`--fix` 会在修复完成后执行闭环复检：每项修复动作后均重新探测对应状态，原地更新受影响检查项的修复后结论并重算总裁决（`ready` 或剩余阻断项）。复检同样遵循抖动重试策略；若复检仍未获得应答，`fix.*` 行记 `unknown`（不再把空读取误判为已清零），`runtime.scopes` 同步记 `unknown`，`agent.cache` 则保留修复前裁决直到重新读取成功。修复失败时，对应 `fix.*` 行会在尾部附带命令末尾输出摘要；握手探测等待 15 秒 HELLO（传输抖动重试一次，确定性失败立即报错）。
+自动修复仅覆盖插件自有状态（清理过期 scope 与清理不可执行的 agent 缓存并重探握手）；`--fix-owned` 严格限定为这两类安全操作且不得与 `--install` 同用。需要修改宿主机或发行版自有状态（`.wslconfig`、`/etc/wsl.conf`、WSL 1 升级或安装发行版）的条目永不自动执行，仅在 `remedy` 中给出命令。
 
-`--bundle <path>` 写出本地 JSON 文件（报告 + 版本 + 生效配置）供 setup
-report 附带；`--redact` 把 home 与 DSH 路径替换为 `<redacted-*>` 占位符。
-bundle 不含文件内容、环境变量，也没有遥测。写入提示与确认提问走 stderr，
-`--json` 的 stdout 只有报告本身。
+传入 `--bundle <path>` 可导出仅含检查报告、版本号与生效配置的本地 JSON 文件（不含文件内容、环境变量或任何遥测数据），供排障附件使用；加传 `--redact` 会把家目录与 DSH 路径替换为 `<redacted-*>` 占位符。写入通知与交互确认均输出到 `stderr`，保持 `--json` 的 `stdout` 纯净可机读。
 
 ## 三个入口
 
-doctor 通过三个入口给出同一份报告；侧边栏的 **WSL 环境** 面板经自己的
-路由渲染快速摘要与完整只读诊断；只有完整诊断列出可修复项后，用户才可单独
-触发 `--fix-owned` 插件状态修复。
-同一面板的「插件版本」卡片独立于 doctor：它读取已安装/运行中的插件版本，并提供
-经宿主插件管理器执行的一键升级（见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md) 的 `wsl-plugin-update`）。
+doctor 通过三个入口输出同源报告；侧边栏 **WSL 环境** 面板经专用状态路由提供快速摘要与完整只读诊断，仅当完整诊断检测到可修复的插件自有状态时，才允许单独触发 `--fix-owned` 插件状态修复。面板顶部的「插件版本」卡片独立读取已安装与运行中版本，并通过宿主插件管理器执行一键升级（详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md) 中的 `wsl-plugin-update`）。
 
 - **独立 CLI**——`node scripts/doctor.mjs [distro] [--all] [--json] [--quick] [--sections host,sandbox,session,conf,net,agent] [--probe-timeout <毫秒>] [--wsl <路径>] [--cmd <路径>] [--fix] [--fix-owned] [--install] [--yes] [--read-only] [--bundle <路径>] [--redact] [--locale <标签>]`
-  （与 `--help` 输出同一行）。
-  这是权威入口：它**不加载任何 peer 依赖、任何宿主服务**，即使插件的运行时
-  本身就是故障源，它也能启动。只 import 纯净、无 peer 的 `lib/` 模块；原先
-  挂在 peer 污染模块（`lib/index.js`）后面的唯一 helper 已内联，并由
-  `test/doctor.test.mjs` 与 lib 导出对拍防漂移。
-  发行版内的读取以合成批次发出：纯读事实一次 `wsl.exe`，systemd 类命令
-  另一小批且各自包 `timeout`——每个发行版的探针从十几次启动降到 quick 约 2 次、
-  full 约 8 次；修复复查（scope 清扫、缓存清理、bwrap 安装）仍用独立探针，
-  卡住的命令只损失自己的时间片。`--probe-timeout <毫秒>` 限定一次批次探针的
-  截止时间（缺省仍是共享的 60 秒）：一次截止触发的传输抖动按重试间隔（2 秒）
-  再试一次，所以最坏路径是 `2T + 2s`。
-  退出码 0 = `ready`，1 = `blocked`，2 = 拒绝（`--read-only` 与
-  `--fix`/`--install` 同用、`--fix-owned` 与 `--install` 同用，或对范围化
-  运行使用 `--fix`）。
-- **`/wsl-doctor` UI 命令**——在输入框输入
-  `/wsl-doctor [quick|full|<分区>] [--distro <名称>]`；命令面在宿主侧执行，
-  handler 子进程运行独立 CLI，逐项报告直接渲染在 UI 上、不进模型历史
-  （无模型回合、零 token）。侧边栏的 **WSL 环境** 面板按发行版运行同源的快速检查，
-  结果以状态徽标、编号的待修项与告警列出。每行提供 **快速检查**（doctor 的 quick 范围）
-  与 **完整诊断**（完整 doctor，只读）两个检查动作；完整诊断发现可修复的插件自有状态
-  （残留 scope 或损坏的 agent 缓存）后，才显示独立的 **修复插件状态** 动作。
-  修复以 `--fix-owned` 执行并返回 before → after 结果；不会安装软件包或改写用户配置。
-  各动作在结果出现后仍可再次点击。
-  行内同时给出上次检查时间、来源（手动或页面加载时的后台复核）与结果结构（各状态
-  计数与分区分布）。每个已检查的行可展开查看本次运行执行的全部检查项，按分区分组、逐项带状态与依据；
-  快速检查未触及的目录项只以“完整诊断还会运行 N 项”计数，不伪装成结果。最后一次结果存放在本地（`$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`，
-  缺省回退到 `~/.dsh`），刷新后仍可见；后台复核只针对正在运行的发行版，并且只
-  是快速检查，不会替换“完整诊断”和“修复”的结果，失败时按实际观测覆盖已存的
-  快速结果。同一发行版同一种检查在途时，重复请求共用同一次运行；有检查在途时
-  “刷新”按钮禁用。每个已检查行可“清除”该发行版的结果，卡片头部可“清除全部”；
-  两者经同一路由的 `DELETE` 完成，只删本地存档，不启动 doctor、不枚举发行版。
-  手动告警保留各自处理办法；完整诊断与修复是两个独立动作。
-  完整诊断仍走上面的入口与 `/wsl-doctor`。没有命令适配器的部署（headless、ACP）中该行是
-  no-op，CLI 就是入口。未给 `--distro` 时，handler 从会话当前工作目录解析
-  发行版（先读 agent 作用域的 `workingDirectory` 服务，再退回 Session 头部
-  记录的 `cwd`）；两者都给不出 WSL UNC 路径时，由 CLI 的生效配置决定，而
-  随包预设的 `auto` 会逐个检查**所有**已安装发行版——多发行版机器上是数分钟
-  的开销（收窄到单个发行版的 quick 运行只需数秒）。因此 handler 给子进程设了
-  时限（解析出发行版时 120 秒、交给配置决定时 60 秒，均低于命令面自身的
-  截止时间），并按 `2T + 2s < 预算` 传入 `--probe-timeout`，让一次卡住的探针
-  在自己的截止时间内落地为 `unknown`，而不是被外层整体超时掩盖；停摆或未收窄
-  的运行会给出消息，说明本次检查的目标与如何收窄。
-- **`wsl_doctor` 模型工具**——经 `doctorReport()` 进程内采集，会合并常驻
-  agent 的实时状态。采集是异步的：doctor 子进程不再阻塞宿主，工具调用的取消
-  会杀掉它，而两分钟时限加上有界的管道排空窗口，能让子进程不再报告时也有
-  结论。这是唯一依赖模型链路的入口；怀疑插件运行时本身时，用命令或 CLI。
+  （与 `--help` 输出保持逐字一致）。
+  这是最底层的权威入口：不加载任何 peer 依赖或宿主服务，即使插件运行时本身出现故障也能独立启动。实现拆分为 `scripts/doctor/*.mjs` 纯模块，仅导入无 peer 依赖的 `lib/` 工具；原处于 `lib/index.js` 的配置辅助函数已内联到解析模块，并由 `test/doctor.test.mjs` 保证与主导出一致。发行版侧查询拆成两组批量脚本执行：纯读取合入一次 `wsl.exe`，`systemd` 类命令合入另一批并分别包裹 `timeout`，将单发行版启动开销降至 quick 约 2 次、full 约 8 次；修复后的复检与软件包安装则独立执行以免相互阻塞。`--probe-timeout <毫秒>` 限定单次批量探针超时（默认 60 秒；遇抖动重试一次的最坏总耗时为 `2T + 2s`）。退出码含义：`0` 表示 `ready`，`1` 表示 `blocked`，`2` 表示参数组合被拒绝（如 `--read-only` 配 `--fix`/`--install`、`--fix-owned` 配 `--install`，或部分分区运行搭配 `--fix`）。
+- **`/wsl-doctor` UI 命令**——在对话输入框运行 `/wsl-doctor [quick|full|<分区>] [--distro <名称>]`；由宿主机命令面直接派生独立 doctor CLI，并将结构化结果直接呈现在界面上，不写入模型上下文、不消耗 token。侧边栏 **WSL 环境** 面板调用同源检查：每行提供 **快速检查**（对应 `quick` 范围）与 **完整诊断**（完整只读检查）两个入口；仅当完整诊断检出残留 scope 或损坏的 agent 缓存后，才出现独立的 **修复插件状态** 按钮并在执行后复检（始终返回修复前后对照结果，绝不安装包或修改用户配置）；结果出现后各按钮仍可重复触发。每行卡片展示上次检查时间、触发来源（手动或页面加载后台复核）、各状态计数及分区分布，展开后按分区分组展示已执行检查的详细依据与补救步骤（quick 模式下未运行项仅汇总提示需完整诊断的数量）。最近一次结果持久化于 `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`（默认回退至 `~/.dsh`）：页面加载时仅对运行中发行版执行后台快速复核，绝不覆盖「完整诊断」或「修复」结果；后台复核失败时按实测状态更新快检记录。同发行版同类型检查在途时自动复用，在途期间「刷新」按钮禁用。支持按行「清除」或头部「清除全部」（经 `DELETE` 仅清理本地缓存，不拉起或探测发行版）。在无命令注册表的部署（headless、ACP）中 `/wsl-doctor` 为空操作，此时请直接使用独立 CLI。未指定 `--distro` 时，命令会先尝试从当前工作目录解析发行版；若解析失败（如打开的是 Windows 目录），则交由生效配置决定——由于默认配置为 `auto`，将扫描全部已安装发行版（多发行版机器可能耗时数分钟）。因此命令面为子进程设置了总时限（解析出单一发行版时 120 秒、未解析出时 60 秒），并按 `2T + 2s < 预算` 计算 `--probe-timeout`，使卡住的探针能及时降级为 `unknown` 并提示如何通过 `--distro` 收窄范围，而非整次运行挂死后被静默强杀。
+- **`wsl_doctor` 模型工具**——调用进程内 `doctorReport()` 并融合运行中共享/常驻 agent 的实时健康状态。采用异步子进程采集，支持工具取消信号立即终止子进程，并在 2 分钟总预算后附带有限管道排空窗口确保按时返回。这是唯一依赖插件模型通道的入口；怀疑插件运行时本身异常时，请使用 `/wsl-doctor` 或独立 CLI。
 
-面板跟随应用语言显示，分两层：面板自身的界面文案经客户端 `locale` 服务读取当前
-语言、切换时即时重渲染；doctor 的标题/详情/处理则在**源头**按语言产出——状态路由把
-当前语言经 `--locale` 传给 doctor，doctor 用配对词典 `locale/doctor/checks.json`
-（英文匹配模式 + 中文渲染，`{param}` 捕获动态值）把英文原文渲染为对应语言，面板直接
-显示。命令、路径、配置键名（如 `wsl.exe`、`socketIsolation`、`~/.cache/dsh-wsl/agent`）
-在译文中保持原样；未被任何模式匹配的输出回退英文，因此调用点措辞变化只会降级为英文、
-不会译错。模型工具路径不传 `--locale`，始终英文。随包提供中/英两套，其他语言回退英文。
-切换语言后，缓存结果保持检查时的语言，重检即生成新语言结果。为便于理解，展开的检查
-详情是按分区对齐的紧凑表格（状态 · 检查项 · 结果/处理），每个检查项一行、显示本地化
-标题（而非裸 id），一句话说明悬停可见，状态标记带本地化提示，失败/告警行按色突出。
+面板的多语言呈现分两层处理：客户端界面文案通过宿主 `locale` 服务跟随应用语言切换；doctor 每项检查的标题、详情与修复建议则在**产出侧**通过 `--locale` 驱动 `locale/doctor/checks.json`（英文模板匹配模式 + 中文译文渲染，`{param}` 保留动态参数）本地化后交由面板渲染。命令行参数、路径及配置键（如 `wsl.exe`、`socketIsolation`、`~/.cache/dsh-wsl/agent`）保持原文；未命中模式的条目安全回退为英文原文。模型工具入口始终不传 `--locale`、保持英文。内置支持中文与英文，其余语言回退为英文。切换应用语言后，已有缓存保持检查当时的语言，重新运行检查即可刷新语言；展开后的检查详情以分区对齐表格展示本地化标题、状态提示与悬停说明，失败和告警条目按色高亮。
 
-quick 档在一次合并探测中带上可选工具（`tools.rg`、`tools.git`、
-`tools.inotifywait`），因此缺少 `rg` 会在模型第一次 `grep`/`glob` 之前就出现在
-面板里；这些 id 属于 `host` 分区，也在 quick 档的覆盖范围内。
+`quick` 模式在单次合并探测中携带可选工具检查（`tools.rg`、`tools.git`、`tools.inotifywait`），隶属 `host` 分区，以便在模型首次执行搜索前即暴露缺失的 `rg`。
 
-`peers.versions` 也按入口而异，因为它问的是本进程实际加载的对等包版本。宿主
-运行时会把链接插件声明的 peer 投影到安装处的同一份副本上，所以同一份插件在
-应用内加载的是应用自带的版本，而独立 Node 进程解析到的可能完全不同。修复前，
-独立 CLI 的原生查找会越过镜像、落进其上方的旧 `node_modules`——上一次
-harness 安装留下的树——并比较那棵树的版本。现在查找在第一个声明该 peer 的
-位置（插件自身）停止，只计入那里的副本，其余记作 unchecked，而不是失败。
-应用内入口（面板、`/wsl-doctor`、`wsl_doctor`）则把本进程解析出的版本经
-`DSH_WSL_DOCTOR_PEERS` 交给 doctor 子进程；该变量一旦出现就是权威答案，即使
-映射为空或只有部分项——缺失项说明宿主没有解析到，doctor 记作 unchecked，不再
-回退到插件目录旁的本地副本。
+`peers.versions` 检查随执行环境而异。宿主机加载链接插件时会按声明投影同一份安装版本，而独立 Node CLI 早前会一路向上穿透到旧 `node_modules` 导致误报版本不匹配。当前查找会在声明该 peer 的首个包位置（即插件自身）停止；应用内入口（面板、`/wsl-doctor`、`wsl_doctor`）还会通过 `DSH_WSL_DOCTOR_PEERS` 传递宿主实际解析的版本映射（该变量存在即作为权威依据，未解析出的 peer 标记为 unchecked，不再回退读取本地旧副本）。
 
-### 生效的 provider（仅 in-app）
+### 生效的 provider（仅应用内）
 
-三个根面接管（`subprocess`、`fs`、`directoryPicker`）可能在运行中的重组里
-激活失败——HMR 插件升级是最常见的情形
-（[UPSTREAM-SERVICE-SWAP.md](UPSTREAM-SERVICE-SWAP.md)）。独立 CLI 在自己的
-进程里运行、看不到这些服务，因此 in-app 入口（`wsl_doctor` 工具、
-`/wsl-doctor`、侧栏面板）会追加 `providers.takeover` 行，列出每个服务当前由
-哪个类提供：`ok` 表示三个都由本插件的 provider 提供；`warn` 会点名仍在位上的
-随包 provider，并带上重启的补救。接管处于延迟状态（本插件的行在等旧提供者
-释放，见 `src/service-takeover.ts`）正是这条警告；旧 provider 释放后它会自行
-消失，若一直存在，重启应用即完成接管。看不到任何一个服务的上下文（preset
-realm、独立 CLI 运行）不会加这一行。
+热更新或运行中重组组合（HMR 升级，见 [UPSTREAM-SERVICE-SWAP.md](UPSTREAM-SERVICE-SWAP.md)）时，三个根级接管服务（`subprocess`、`fs`、`directoryPicker`）可能因旧服务暂未释放而延迟接管。独立 CLI 看不到宿主内存服务，因此仅有应用内入口会追加 `providers.takeover` 检查行：三个均为本插件类时报 `ok`，仍有随包默认类占用时记 `warn` 并提示等待释放或重启应用。未包含上述服务的上下文不显示此行。
 
-### environment 注册表（仅 in-app）
+### `environment` 注册表（仅应用内）
 
-官方 `ctx.environments` 的随包传输不是沙箱：函数里的 fs/exec 用执行进程
-自身的权限（见 upstream `docs/subsystems/environment.md`）。若某个组合在
-WSL 会话活跃时挂载了该注册表、而本插件还没有注册受限的 WSL 传输，工具
-I/O 就可能绕过 bwrap 围栏。独立 CLI 看不到服务，因此 in-app 入口会追加
-`environment.unconfined`：`warn` 表示注册表已挂载且未受限，detail 说明
-绕过风险，remedy 给出移除该 bundle 或等待受限 environment-wsl 传输的建议。
-注册表未挂载、或上下文看不到服务时，这一行不出现。
+官方 `ctx.environments` 的随包默认传输未加沙箱（直接以宿主/执行进程权限读写运行，见上游 `docs/subsystems/environment.md`）。若当前组合挂载了该注册表而尚未配备受限 WSL 传输，工具 I/O 可能绕过 `bwrap` 围栏。仅应用内入口会追加 `environment.unconfined` 行：检测到未受限挂载时记 `warn` 并提示移除该 bundle 或等待受限 `environment-wsl` 传输接入；未挂载时隐藏该行。
 
 ## 地图
 

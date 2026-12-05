@@ -73,6 +73,12 @@ try {
       "scripts/bootstrap.sh",
       "scripts/diagnose.sh",
       "scripts/doctor.mjs",
+      "scripts/doctor/distro-checks.mjs",
+      "scripts/doctor/fixes.mjs",
+      "scripts/doctor/locale.mjs",
+      "scripts/doctor/parsers.mjs",
+      "scripts/doctor/report.mjs",
+      "scripts/doctor/transport.mjs",
       "scripts/profile-preset.mjs",
     ]) {
       assert.ok(has(path), `${path} is in the tarball`);

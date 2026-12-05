@@ -1,0 +1,247 @@
+/**
+ * Ambient TypeScript/checkJs declarations for the modular web client under
+ * `client/`. Kept without top-level `import`/`export` statements so every
+ * `client/*.js` file shares these types directly under `tsconfig.json`.
+ */
+
+type ClientStorage = {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+};
+
+type ClientKeyEvent = {
+  key?: string;
+  shiftKey?: boolean;
+  preventDefault?: () => void;
+};
+
+type ClientMouseEvent = {
+  target?: unknown;
+  currentTarget?: unknown;
+};
+
+type ClientElement = {
+  focus?: () => void;
+  querySelector?: (selector: string) => ClientElement | null;
+  querySelectorAll?: (selector: string) => ArrayLike<ClientElement>;
+};
+
+type ClientModuleLoader = {
+  load: (module: { id: string; factory: (require: (name: string) => unknown) => unknown }) => void;
+};
+
+interface ClientWindow {
+  __ModuleLoader__: ClientModuleLoader;
+  sessionStorage: ClientStorage;
+}
+
+interface ClientDocument {
+  activeElement?: ClientElement | null;
+  addEventListener: (type: string, listener: (event: ClientKeyEvent) => void) => void;
+  removeEventListener: (type: string, listener: (event: ClientKeyEvent) => void) => void;
+}
+
+interface ClientPlatform {
+  window: ClientWindow;
+  document: ClientDocument;
+}
+
+/**
+ * The slice of React's API the panel uses. The harness hands the real React
+ * through the loader's `require`; no typings ship for it, so this is the
+ * contract the client is written against.
+ */
+interface ReactApi {
+  createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]) => unknown;
+  useState: <T>(initial: T | (() => T)) => [T, (next: T | ((prev: T) => T)) => void];
+  useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => void;
+  useRef: <T>(initial: T) => { current: T };
+}
+
+type DistroStatusView = import("../lib/status.js").DistroStatusView;
+type StatusCheck = import("../lib/status.js").StatusCheck;
+type StatusRepair = import("../lib/status.js").StatusRepair;
+type StatusWarning = import("../lib/status.js").StatusWarning;
+type PluginVersionView = import("../lib/plugin-update.js").PluginVersionView;
+type PluginUpdateReply = import("../lib/plugin-update.js").PluginUpdateReply;
+type ChangeApplication = import("../lib/plugin-update.js").ChangeApplication;
+type ListedVersion = import("../lib/update-check.js").ListedVersion;
+
+interface ClientStatusReply {
+  distros?: string[];
+  running?: string[];
+  cached?: DistroStatusView[] | boolean;
+  cleared?: number;
+  distro?: string;
+  verdict?: DistroStatusView["verdict"];
+  full?: boolean;
+  repaired?: boolean;
+  repairs?: StatusRepair[];
+  repairable?: string[];
+  checkedAt?: number;
+  failures?: DistroStatusView["failures"];
+  warnings?: StatusWarning[];
+  counts?: DistroStatusView["counts"];
+  sections?: DistroStatusView["sections"];
+  checks?: StatusCheck[];
+  notRun?: number;
+  blockers?: string[];
+  source?: DistroStatusView["source"];
+  error?: string;
+}
+
+interface ClientCheckRow {
+  phase?: string;
+  distro?: string;
+  verdict?: DistroStatusView["verdict"];
+  full?: boolean;
+  repaired?: boolean;
+  repairs?: StatusRepair[];
+  repairable?: string[];
+  checkedAt?: number;
+  failures?: DistroStatusView["failures"];
+  warnings?: StatusWarning[];
+  counts?: Partial<DistroStatusView["counts"]>;
+  sections?: DistroStatusView["sections"];
+  checks?: StatusCheck[];
+  notRun?: number;
+  blockers?: string[];
+  source?: DistroStatusView["source"];
+  cached?: DistroStatusView[] | boolean;
+  error?: string;
+}
+
+type ClientCheckTable = Record<string, ClientCheckRow | undefined>;
+type ClientFinding = { id: string; detail?: string; remedy?: string };
+type ClientNotice = { kind: "ok" | "info" | "warn" | "error"; text: string };
+type ClientAccess = { target: string; paths: string[] };
+type ClientAccessRead = { ok: true; paths: string[]; preset: string } | { ok: false; message?: string };
+
+interface ClientPluginReply {
+  installed?: string;
+  running?: string;
+  status?: PluginVersionView["status"];
+  checkedAt?: number;
+  cached?: boolean;
+  updateSupported?: boolean;
+  canUpdate?: boolean;
+  registry?: string | null;
+  latest?: ListedVersion;
+  problem?: string;
+  reason?: string;
+  updated?: boolean;
+  application?: ChangeApplication;
+  from?: string;
+  to?: string;
+  step?: PluginUpdateReply["step"];
+  restartReason?: string;
+  restored?: boolean;
+  error?: { code?: string; diagnostic?: string };
+  pendingBuilds?: readonly string[];
+  restoreError?: { code?: string; diagnostic?: string };
+}
+
+interface ClientPluginState {
+  phase?: string;
+  installed?: string;
+  running?: string;
+  status?: PluginVersionView["status"];
+  checkedAt?: number;
+  cached?: boolean;
+  updateSupported?: boolean;
+  canUpdate?: boolean;
+  registry?: string | null;
+  latest?: ListedVersion | null;
+  problem?: string;
+  reason?: string;
+  error?: string | { code?: string; diagnostic?: string };
+  upgrade?: ClientPluginReply;
+}
+
+type ClientServiceHost = { get: (name: string) => unknown };
+type ClientServiceError = { message?: string };
+
+interface ClientSettingsNamespace {
+  ns: string;
+  revision: number;
+  value?: Record<string, unknown>;
+}
+
+interface ClientSettingsReply {
+  ok?: boolean;
+  value?: { writable?: boolean; namespaces?: ClientSettingsNamespace[] };
+  error?: ClientServiceError;
+}
+
+interface ClientSettingsService {
+  describe: () => Promise<ClientSettingsReply>;
+  update: (ns: string, patch: Record<string, unknown>, revision: number) => Promise<{ ok?: boolean; error?: ClientServiceError }>;
+}
+
+type ClientPresetEntry = { id?: string; isDefault?: boolean };
+
+interface ClientPresetService {
+  select: (sessionId: string, presetId: string) => Promise<{ ok?: boolean; error?: ClientServiceError }>;
+  list: () => Promise<{ ok?: boolean; error?: ClientServiceError; value?: { presets?: ClientPresetEntry[] } }>;
+}
+
+type ClientSessionSummary = { cwd?: string; parentId?: string; origin?: string; blank?: boolean };
+type ClientSessionSnapshot = { byId: Record<string, ClientSessionSummary> };
+type ClientSessionsService = { list: { getSnapshot: () => ClientSessionSnapshot } };
+type ClientWorkspaceEntry = { workspaceId: string; path: string; sessionIds: string[] };
+type ClientWorkspaceSnapshot = { phase?: string; items: ClientWorkspaceEntry[] };
+
+interface ClientWorkspacesService {
+  list: {
+    getSnapshot: () => ClientWorkspaceSnapshot;
+    subscribe: (listener: () => void) => () => void;
+  };
+}
+
+type UseSessions = <T>(selector: (state: ClientSessionSnapshot) => T) => T;
+type UseProjection = (name: string) => unknown;
+type ClientPanelProps = { ctx: ClientContext };
+type ClientReminderProps = { ctx: ClientContext; sessionId: string; useSessions: UseSessions; useProjection: UseProjection };
+type ClientSlotProps = { size?: number; active?: boolean; sessionId?: string; useSessions?: UseSessions; useProjection?: UseProjection };
+type ClientPillProps = { label: string; tone: "ready" | "blocked" | "error" | "idle"; title?: string };
+type ClientBtnProps = { label: string; onClick?: () => void; primary?: boolean; disabled?: boolean; small?: boolean };
+type ClientCardProps = { title?: unknown; actions?: unknown; children?: unknown };
+
+interface ClientSlots {
+  inject: (name: string, install: () => Generator<unknown, void, unknown>) => void;
+  register: (spec: Record<string, unknown>, render: (props: ClientSlotProps) => unknown) => unknown;
+}
+
+type ClientMenuItem = { id: string; label: string; failureLabel: string; run: () => Promise<void> };
+
+interface ClientMenuDefinition {
+  id: string;
+  target: string;
+  order: number;
+  observe: () => unknown[];
+  resolve: (context: { sessionId: string }) => ClientMenuItem[];
+}
+
+type ClientContextMenuRegistry = { register: (definition: ClientMenuDefinition) => unknown };
+type ClientScope = { get: (name: string) => unknown; effect: (callback: () => unknown, label?: string) => unknown; contextMenus: ClientContextMenuRegistry; sessions: ClientSessionsService };
+type ClientContext = ClientServiceHost & { slots: ClientSlots; inject: (dependencies: readonly string[], callback: (scope: ClientScope) => void) => unknown };
+type ClientPromptRequest = { workspaceId: string; path: string };
+
+interface ClientAccessPrompt {
+  value: ClientPromptRequest | null;
+  listeners: Set<() => void>;
+  get: () => ClientPromptRequest | null;
+  set: (next: ClientPromptRequest | null) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+type ClientLocaleSnapshot = { active: string; revision: number };
+type ClientLocaleService = { getLocale: () => ClientLocaleSnapshot; subscribe: (listener: () => void) => () => void };
+type ClientTranslate = (key: string, params?: Record<string, unknown>) => string;
+type ClientServiceMap = {
+  "remote.settings": ClientSettingsService;
+  "remote.agentPresets": ClientPresetService;
+  sessions: ClientSessionsService;
+  workspaces: ClientWorkspacesService;
+  locale: ClientLocaleService;
+};

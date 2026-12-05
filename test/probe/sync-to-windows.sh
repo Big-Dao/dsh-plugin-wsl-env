@@ -13,7 +13,7 @@
 #     cordis.patch.yml, agent/, locale/ and package.json itself;
 #   - the doctor subprocess (scripts/doctor.mjs, spawned fresh per check);
 #   - test/probe/open-in-app-patch.sh (lib/open-in-app.js, cordis.patch.yml).
-# src/, test/ and docs/ run from THIS checkout, never from the mirror, so they
+# src/, client/, test/ and docs/ run from THIS checkout, never from the mirror, so they
 # are excluded below along with the tool/CI artifacts and the Rust crate. If a
 # future runtime entry reads a new path from the package root, add it here.
 #
@@ -77,7 +77,7 @@ rm -f "$WRITE_PROBE"
 # than the bytes it saves.
 EXCLUDES=(
   .git node_modules .scratch .cargo-home .v2c .video_agent
-  test src docs types
+  test src client docs types
   .github .agent .agents .claude .zcode .superpowers
   agent/native/crate
   CHANGELOG.md CONTRIBUTING.md CONTRIBUTING.zh.md

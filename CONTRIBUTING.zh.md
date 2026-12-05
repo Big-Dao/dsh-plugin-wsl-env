@@ -43,13 +43,13 @@
 
 ## 构建
 
-插件必须能从裸检出目录加载：harness 没有转译层，Windows 运行时镜像是整棵树的副本，测试运行的是 `lib/*.js`——已发布的产物——而不是源码。源码位于 `src/`，构建出的 JavaScript 与声明位于 `lib/`，产物保持提交进仓。`pnpm run build`（`scripts/build.mjs`）执行一遍 `tsc -p tsconfig.build.json`，把每个 `src/*.ts` 生成为 JavaScript 及其声明，并使用与它所替代的手写模块相同的导出路径。import 指向产物（`./x.js`）；`nodenext` 会通过 TypeScript 源码解析它。随后构建会清理没有源码归属的声明（重命名遗留），因此 `lib/` 恰好是 `src/` 的产物。
+插件必须能从裸检出目录加载：harness 没有转译层，Windows 运行时镜像是整棵树的副本，测试运行的是 `lib/*.js` 与 `client.js`——已发布的产物——而不是源码。服务端源码位于 `src/`、构建出的 JavaScript 与声明位于 `lib/`，web 客户端源码位于 `client/`、打包产物为根目录 `client.js`，所有产物保持提交进仓。`pnpm run build`（`scripts/build.mjs`）执行一遍 `tsc -p tsconfig.build.json` 把每个 `src/*.ts` 生成为 `lib/` 下的 JavaScript 与声明（import 指向产物 `./x.js`，`nodenext` 通过 TypeScript 源码解析），随后用 `esbuild` 把 `client/index.js`（及其 `client/*.js` 子模块）打包为规范化的 `client.js`，最后清理 `lib/` 下没有 `src/` 源码归属的声明。
 
 让这一点保持诚实的规则：
 
-- 绝不要编辑 `lib/` 下的生成文件——其模块文档会指明应编辑的源码，两者一旦偏移，`lint:build` 就会失败。生成产物保持 tsc 的规范格式（四空格缩进、紧凑格式）；审查每个模块时看 `src/`。
-- `lint:build`（`test/build-freshness.mjs`）强制文件集合闭合——每个 `lib/*.js` 都有对应的 `src/<name>.ts`，每个源码都有两个产物——然后用同一个构建脚本（`scripts/build.mjs --outDir <临时目录>`）把同一份程序构建到临时目录，与提交的产物逐字节比较。检查从不写入 `lib/`：这是一次检查，不是重建；偏移的补救办法是 `pnpm run build` 加一次提交。它位于 `test:syntax` 之后的检查链中。
-- 生成文件完全不进入 `checkJs` 检查（`tsconfig.json` 覆盖 `test/**` 和环境类型声明）；它们的源码由构建程序以 `noEmitOnError` 做类型检查，因此损坏的构建永远不会覆盖 `lib/`。
+- 绝不要编辑 `lib/` 下的生成文件或根目录 `client.js`——`src/` 模块文档或 `client.js` 文件头会指明应编辑的源码，两者一旦偏移，`lint:build` 就会失败。生成产物保持工具链的规范格式；审查模块时分别看 `src/` 和 `client/`。
+- `lint:build`（`test/build-freshness.mjs`）强制文件集合闭合——每个 `lib/*.js` 都有对应的 `src/<name>.ts`、每个源码都有两个产物，且根目录包含 `client.js`——然后用同一个构建脚本（`scripts/build.mjs --outDir <临时目录>`）把同一份程序与客户端构建到临时目录，与提交的产物逐字节比较。检查从不写入 `lib/` 或 `client.js`：这是一次检查，不是重建；偏移的补救办法是 `pnpm run build` 加一次提交。它位于 `test:syntax` 之后的检查链中。
+- 生成的 `lib/` 与 `client.js` 不直接参与 `checkJs` 检查；`tsconfig.json` 覆盖 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs` 与 `client/**`（含 `client/types.d.ts`），而 `src/` 由构建程序以 `noEmitOnError` 做类型检查，因此损坏的构建永远不会覆盖产物。
 - 每个 JavaScript 导出都带有 `types` 条件（由 `lint:style` 强制），因此下游能解析这些声明；不存在第二套手写类型表面。
 - 协议消息联合体及相关类型现在是唯一的定义处：使用方直接 import 它们（`@typedef {import("./agent-protocol.js").AgentMessage} AgentMessage`），而不是重新声明；`lib/agent.js` 和脚本驱动的测试就是这样读取它们。
 

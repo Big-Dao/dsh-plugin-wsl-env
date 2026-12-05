@@ -141,7 +141,7 @@ try {
   });
 
   check("development trees never leak into the tarball", () => {
-    const leaked = files.filter((path) => path.startsWith("src/") || path.startsWith("test/") || path.startsWith("node_modules/") || path.includes(".scratch"));
+    const leaked = files.filter((path) => path.startsWith("src/") || path.startsWith("client/") || path.startsWith("test/") || path.startsWith("node_modules/") || path.includes(".scratch"));
     assert.deepEqual(leaked, [], "src/, test/, node_modules/ and scratch files stay out");
   });
 

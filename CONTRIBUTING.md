@@ -101,33 +101,32 @@ Three patterns keep the check honest:
 
 The plugin must be loadable from a bare checkout: the harness has no
 transpilation layer, the Windows runtime mirror is a copy of the tree, and the
-tests exercise `lib/*.js` — the published artifact — rather than the sources.
-Sources live in `src/`, built JavaScript and declarations in `lib/`, and the
-artifacts stay COMMITTED. `pnpm run build` (`scripts/build.mjs`) runs one pass —
-`tsc -p tsconfig.build.json` — emitting every `src/*.ts` as JavaScript plus its
-declaration under the same export paths as the hand-written modules it
-replaced. Imports name the artifact (`./x.js`); `nodenext` resolves that
-through the TypeScript source. The build then prunes declarations no source
-owns (a rename leftover), so `lib/` is exactly the artifacts of `src/`.
+tests exercise `lib/*.js` and `client.js` — the published artifacts — rather than
+the sources. Server sources live in `src/` (built to `lib/`), web client sources
+live in `client/` (bundled to root `client.js`), and all artifacts stay COMMITTED.
+`pnpm run build` (`scripts/build.mjs`) runs one pass — `tsc -p tsconfig.build.json`
+emitting every `src/*.ts` as JavaScript plus its declaration (imports name the
+artifact `./x.js`, which `nodenext` resolves through the TypeScript source), plus
+`esbuild` bundling `client/index.js` (`client/*.js`) into normalized `client.js` —
+then prunes declarations under `lib/` that no source owns.
 
 Rules that keep this honest:
 
-- Never edit a generated file under `lib/` — its module doc names the source
-  to edit and `lint:build` fails the moment the two drift. Generated artifacts
-  keep tsc's canonical formatting (four-space, compacted); review `src/` for
-  every module.
+- Never edit a generated file under `lib/` or the built `client.js` — each
+  module doc (or `client.js` banner) names the source to edit and `lint:build`
+  fails the moment any artifact drifts. Review `src/` and `client/` for the
+  canonical sources.
 - `lint:build` (`test/build-freshness.mjs`) enforces that the corpus is closed
-  — every `lib/*.js` has its `src/<name>.ts`, every source has both artifacts —
-  then runs the same build script (`scripts/build.mjs --outDir <scratch>`) so
-  the same program emits into a scratch directory, and byte-compares what it
-  emitted with what is committed. The check never writes under `lib/`: a
-  check, not a rebuild — an earlier version rebuilt the tree and restored from
-  a snapshot, and one killed midway left the artifacts rewritten. The remedy
-  for drift is `pnpm run build` plus a commit. It is part of the gate chain
-  after `test:syntax`.
-- Generated files are not in the `checkJs` gate at all (`tsconfig.json` covers
-  `test/**` and the ambient types); their sources are type-checked by the build
-  program with `noEmitOnError`, so a broken build never overwrites `lib/`.
+  — every `lib/*.js` has its `src/<name>.ts`, every source has both artifacts,
+  plus root `client.js` — then runs the same build script
+  (`scripts/build.mjs --outDir <scratch>`) into a scratch directory and
+  byte-compares what it emitted with what is committed. The check never writes
+  to `lib/` or `client.js`: a check, not a rebuild; the remedy for drift is
+  `pnpm run build` plus a commit. It is part of the gate chain after `test:syntax`.
+- Built `lib/` artifacts and `client.js` stay out of `checkJs`: `tsconfig.json`
+  covers `test/**`, ambient `types/*.d.ts`, `scripts/doctor*.mjs`, and
+  `client/**` (with `client/types.d.ts`), while `src/` is type-checked by the
+  build program with `noEmitOnError`, so a broken build never overwrites `lib/`.
 - Every JavaScript export carries its `types` condition (enforced by
   `lint:style`), so downstream resolves these declarations; there is no
   second, hand-written type surface.

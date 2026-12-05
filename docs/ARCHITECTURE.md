@@ -594,10 +594,11 @@ placeholders that the scripts substitute into generated copies.
 
 ## File layout
 
-`lib/` is generated output: every module's source is `src/<name>.ts`, and
-`pnpm run build` emits `lib/<name>.js` plus its `lib/<name>.d.ts`. Never edit
-`lib/` by hand — `lint:build` fails when the committed bytes drift from a real
-build, and it also fails on an orphan in either direction.
+`lib/` and root `client.js` are generated outputs: each server module's source is
+`src/<name>.ts` and the web client's sources live under `client/` (`client/index.js`
+entry), built by `pnpm run build` into `lib/<name>.{js,d.ts}` and `client.js`.
+Never edit built outputs by hand — `lint:build` fails when committed bytes drift
+from a real build, and also fails on an orphan in either direction under `lib/`.
 
 The modules' logical layers (R0): **core** (mechanics with no runtime peer
 dependency: paths, bwrap, the agent protocol, the fsio mechanics, the doctor
@@ -612,13 +613,14 @@ dependency direction first.
 
 ```text
 src/<name>.ts         the sources — edit THESE; each builds to lib/<name>.{js,d.ts}
+client/               web client sources — edit THESE; builds to root client.js
 agent/wsl-agent.sh    the resident in-distro agent (POSIX sh, coreutils only)
 cordis.patch.yml      the bundle configuration layer (dsh.bundle), commented
 examples/             one machine-local profile layer, for comparison
 locale/               the Plugins-page display metadata (title/description)
-scripts/              the build (build.mjs), the release helpers
-                      (check-release-tag.mjs, changelog-section.mjs), and the
-                      distro-side bootstrap installer (bootstrap.sh)
+scripts/              the build (build.mjs), doctor CLI (doctor.mjs + doctor/*.mjs),
+                      release helpers (check-release-tag.mjs, changelog-section.mjs),
+                      and distro-side bootstrap installer (bootstrap.sh)
 test/                 unit tests, the style/build/type gates, and the probes
 docs/                 this file, the configuration and limitation references,
                       the release checklist, and the archived designs

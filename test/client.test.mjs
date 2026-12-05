@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import vm from "node:vm";
 import { OPEN_IN_APP_PATH } from "../lib/open-in-app.js";
+import { en, zh } from "../client/catalogs.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WSL = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
@@ -1171,22 +1172,8 @@ test("the panel re-renders when the harness language switches", async () => {
 });
 
 test("the client catalogs keep English and Chinese keys in parity", () => {
-  const source = readFileSync(join(ROOT, "client.js"), "utf8");
-  /**
-   * The quoted keys of one catalog object literal in the client source.
-   * @param {string} name - the dictionary const name (`en` or `zh`).
-   * @returns {string[]} the sorted keys.
-   */
-  const keysOf = (name) => {
-    const start = source.indexOf(`const ${name} = {`);
-    assert.ok(start >= 0, `the client ships a ${name} catalog`);
-    const end = source.indexOf("\n    };", start);
-    assert.ok(end > start, `the ${name} catalog closes`);
-    const block = source.slice(start, end);
-    return [...block.matchAll(/^\s*"([^"]+)":/gm)].map((match) => match[1] ?? "").sort();
-  };
-  const enKeys = keysOf("en");
-  const zhKeys = keysOf("zh");
+  const enKeys = Object.keys(en).sort();
+  const zhKeys = Object.keys(zh).sort();
   assert.ok(enKeys.length > 0, "the English catalog is non-empty");
   assert.deepEqual(zhKeys, enKeys, "every English key has a Chinese counterpart and vice versa");
 });

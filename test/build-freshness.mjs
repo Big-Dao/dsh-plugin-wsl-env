@@ -67,9 +67,12 @@ if (orphans.length > 0 || missing.length > 0) {
  * @returns {string[]} absolute paths.
  */
 function generatedPaths() {
-  return readdirSync(join(ROOT, "lib"))
-    .filter((name) => name.endsWith(".d.ts") || (name.endsWith(".js") && sources.has(name.slice(0, -3))))
-    .map((name) => join(ROOT, "lib", name));
+  return [
+    ...readdirSync(join(ROOT, "lib"))
+      .filter((name) => name.endsWith(".d.ts") || (name.endsWith(".js") && sources.has(name.slice(0, -3))))
+      .map((name) => join(ROOT, "lib", name)),
+    join(ROOT, "client.js"),
+  ];
 }
 
 const committed = generatedPaths();

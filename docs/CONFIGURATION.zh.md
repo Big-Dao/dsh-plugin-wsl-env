@@ -446,7 +446,7 @@ profile 里 `cat` 报 `No such file`，同一 profile 里的 `powershell.exe` �
 ```
 
 这一对有代价：受限命令用不了 `/mnt/<盘符>`，命令里的 D-Bus 与容器客户端会失败；按两行
-一致的规则，受限写入同样看不到 `/mnt`。细节见 [Windows interop](#windows-interop) 与
+一致的规则，受限写入同样看不到 `/mnt`，读取不受影响。细节见 [Windows interop](#windows-interop) 与
 [Socket isolation](#socket-isolation)。不配这一对时 `denyReads` 仍是收窄：命令直接读不到
 名单里的路径，文件工具与搜索照常拒绝，只是命令可以经 Windows 程序读到。`wsl-shell` 行
 带着非空名单启动、却缺其中任意一个时，会往应用日志记一条 warn，点名缺的是哪一个；它照常
@@ -489,8 +489,8 @@ profile 里 `cat` 报 `No such file`，同一 profile 里的 `powershell.exe` �
   大小写（`/mnt/c/wINDOWS/SYSTEM32`）就是同一个文件，遮蔽和按路径的比对都拦不住，所以
   解析器不遮它，而是拒绝。常见触发：`~/.ssh` 是指向 Windows 一侧的符号链接。解析器在
   发行版里用 `stat`、`tr` 逐段核对，因此名单多出对这两个命令的依赖；做不了核对的条目
-  同样拒绝：发行版里没有这两个命令、文件系统报不出设备号与 inode，或物理路径没法在一行
-  里如实报告（含换行、回车，或首尾是空格/制表符）。**被拒的是整份名单**，不是只跳过那
+  同样拒绝：发行版里没有这两个命令、文件系统报不出设备号与 inode、物理路径没法在一行
+  里如实报告（含换行、回车，或首尾是空格/制表符），或核对中途失败。**被拒的是整份名单**，不是只跳过那
   一条：受限命令以 `SANDBOX_INVALID_ROOT` 拒绝、不运行；文件工具的读与变更得到
   `FS_IO_ERROR`，消息里带着拒绝的理由——名单外的路径也一样，因为名单已经没法判断；
   搜索全部被拒。三处都点名条目（`Invalid denyReads entry "<条目>": …`）。补救：把路径挪进

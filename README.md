@@ -104,7 +104,7 @@ Commands and file operations go through a resident agent in the distro (systemd 
 
 | Mode | What a command can do |
 |---|---|
-| `read-only` | read the whole distro (except paths on the `denyReads` list); only a fresh `/dev` is mounted, nothing else writable |
+| `read-only` | read the whole distro (a `denyReads` list can hide paths from this — see CONFIGURATION); only a fresh `/dev` is mounted, nothing else writable |
 | `workspace-write` | plus the session workspace and any configured `writableRoots` |
 | `danger-full-access` | no sandbox |
 

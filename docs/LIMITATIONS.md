@@ -241,8 +241,8 @@ the distro's:
   distro access or clearing `denyReads` is the remedy. Configured or not,
   `enforcement` stays `partial`. Configuration is in
   [CONFIGURATION](CONFIGURATION.md#hidden-paths-denyreads).
-- **`denyReads` aliases and ways around it** — each of these four gets past the
-  list:
+- **`denyReads` aliases and ways around it** — the second of these is refused
+  at resolution time, the other three get past the list:
   - **Windows interop.** Under the default configuration (`interopVisibility`
     `visible`, `socketIsolation` `off`) a confined command can start a Windows
     program, which reads the distro's files through `\\wsl.localhost\<distro>\…`
@@ -261,8 +261,9 @@ the distro's:
     only, so a path whose every segment below the mount point has no ASCII
     letter (a directory named `Ä` at a drive root, say) is not caught. An entry
     whose check cannot run is refused alike: the distro has no `stat` or `tr`,
-    the file system reports no device and inode number, or the physical path
-    contains a line break or leading or trailing whitespace.
+    the file system reports no device and inode number, the physical path
+    contains a line break, a carriage return, or leading or trailing spaces or
+    tabs, or the case check fails partway.
   - **Hard links and bind mounts.** The check compares paths and does not
     recognize a hard link or a bind-mount alias of the same file from outside
     the list.

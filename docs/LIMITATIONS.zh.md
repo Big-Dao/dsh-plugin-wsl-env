@@ -196,7 +196,7 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   建议放宽到 `danger-full-access`，名单的原因排在末尾——放宽只是让命令不再受限，修复
   发行版访问或清空 `denyReads` 才是解法。无论是否配置，`enforcement` 仍是 `partial`。
   配置方式见 [CONFIGURATION](CONFIGURATION.zh.md#hidden-paths-denyreads)。
-- **`denyReads` 的别名与旁路** —— 下面四条都绕得过去：
+- **`denyReads` 的别名与旁路** —— 第二条会在解析时被拒，其余三条绕得过去：
   - **Windows interop。** 默认配置下（`interopVisibility` 为 `visible`、`socketIsolation`
     为 `off`）受限命令可以启动 Windows 程序，程序经 `\\wsl.localhost\<发行版>\…` 读
     发行版里的文件，这条路不看 bwrap 的挂载命名空间。所以只列路径时名单对命令面不成立。
@@ -208,7 +208,7 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
     文件，三个面都拦不住。所以这样的条目会被拒绝，而不是遮上；解析器逐段核对，只换
     ASCII 字母的大小写，挂载点以下每一段都不含 ASCII 字母的路径（例如盘根下名为 `Ä`
     的目录）核对不到。做不了核对的条目（发行版里没有 `stat` 或 `tr`、报不出设备号与
-    inode、物理路径含换行或首尾带空白）同样拒绝。
+    inode、物理路径含换行、回车或首尾的空格/制表符、核对中途失败）同样拒绝。
   - **硬链接与 bind mount。** 判定按路径比对，认不出名单之外指向同一文件的硬链接和
     bind mount 别名。
   - **`/proc`。** 会话 runtime 不建 PID 命名空间，`/proc` 列出全部进程。WSL 内核

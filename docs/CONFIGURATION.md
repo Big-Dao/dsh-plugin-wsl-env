@@ -491,7 +491,7 @@ list is then merged in by hand:
 
 The pair has a cost: confined commands cannot use `/mnt/<drive>`, and D-Bus and
 container clients inside them fail; by the same two-rows-equal rule, confined
-writes do not see `/mnt` either. The details are in
+writes do not see `/mnt` either. Reads are unaffected. The details are in
 [Windows interop](#windows-interop) and [Socket isolation](#socket-isolation).
 Without the pair, `denyReads` is still a narrowing: commands cannot read a
 listed path directly, and the file tools and the search tool refuse it as
@@ -557,9 +557,10 @@ Rules:
   The resolver checks this inside the distro with `stat` and `tr`, segment by
   segment, so the list gains a dependency on those two commands; an entry
   whose check cannot be run is refused as well: the distro has no such
-  command, the file system reports no device and inode number, or the physical
-  path cannot be reported truthfully on one line (a line break, or leading or
-  trailing whitespace). **The whole list is refused**, not just that entry: a
+  command, the file system reports no device and inode number, the physical
+  path cannot be reported truthfully on one line (a line break, a carriage
+  return, or leading or trailing spaces or tabs), or the case check fails
+  partway. **The whole list is refused**, not just that entry: a
   confined command is rejected with `SANDBOX_INVALID_ROOT` and does not run;
   the file tools' reads and mutations get `FS_IO_ERROR` with the refusal's
   reason in the message — for paths outside the list too, since the list can

@@ -104,7 +104,7 @@ wsl preset（每会话）
 
 | 模式 | 命令可以做什么 |
 |---|---|
-| `read-only` | 读整个发行版（`denyReads` 名单除外）；仅新挂载的 `/dev`，其余不可写 |
+| `read-only` | 读整个发行版（`denyReads` 名单可把一些路径从这里藏掉——见 CONFIGURATION）；仅新挂载的 `/dev`，其余不可写 |
 | `workspace-write` | 加上会话工作区与配置的 `writableRoots` |
 | `danger-full-access` | 不经沙箱 |
 

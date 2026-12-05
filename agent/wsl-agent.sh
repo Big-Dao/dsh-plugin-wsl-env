@@ -171,6 +171,7 @@ esac
 # The request currently in flight, for KILL and for the exit trap.
 CURRENT_PID=
 CURRENT_ID=
+CANCELLED=0
 
 b64dec() {
   # `base64 -d` with GNU and BusyBox spellings; a decode failure yields empty.
@@ -224,17 +225,10 @@ shutdown() {
 # grace, so a command that ignores TERM still cannot outlive the cancel.
 cancel_current() {
   [ -n "${CURRENT_PID:-}" ] || return 0
+  CANCELLED=1
   cancel_pid=$CURRENT_PID
   kill_request TERM "$cancel_pid"
   ( sleep 3; kill_request KILL "$cancel_pid" ) </dev/null >/dev/null 2>&1 &
-  # A cancelled FS write's staging dir is known only through the file the
-  # subshell left behind; without this the dir orphans inside the target's
-  # own directory (the name carries THIS pid, so sweep_staging keeps it).
-  cancel_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null)
-  if [ -n "$cancel_staging" ]; then
-    rm -rf -- "$cancel_staging"
-    rm -f -- "$TMPDIR_AGENT/staging"
-  fi
 }
 
 trap shutdown TERM INT HUP
@@ -274,7 +268,7 @@ timeout_watcher() {
 run_capture() {
   local req_id timeout_s maxout mode rc watcher_pid out_cut err_cut
   local out_fifo err_fifo out_reader err_reader spawn_out spawn_err killer_pid
-  local first_err rest_fs reason_fs msg_fs
+  local first_err rest_fs reason_fs msg_fs leftover_staging
   req_id=$1
   timeout_s=$2
   maxout=$3
@@ -326,6 +320,8 @@ run_capture() {
   # refreshes the temp dir's mtime for the boot sweep; removing it after the
   # answer re-arms both.
   : >"$TMPDIR_AGENT/inflight"
+  CANCELLED=0
+  [ "$mode" = subshell ] && rm -f -- "$TMPDIR_AGENT/staging"
   if [ "$mode" = subshell ]; then
     ( "$@" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
   elif [ -n "$SETSID" ]; then
@@ -348,8 +344,22 @@ run_capture() {
   esac
   wait "$CURRENT_PID"
   rc=$?
+  if [ "$CANCELLED" -ne 0 ] && [ "$mode" = subshell ]; then
+    # POSIX wait returns immediately when SIGUSR1 is trapped while the
+    # subshell is still dying; reap it before removing its staging dir so
+    # it cannot finish mkdir/rename after the sweep.
+    wait "$CURRENT_PID" 2>/dev/null || :
+  fi
+  if [ "$mode" = subshell ]; then
+    leftover_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null)
+    if [ -n "$leftover_staging" ]; then
+      rm -rf -- "$leftover_staging" 2>/dev/null || { sleep 0.05; rm -rf -- "$leftover_staging" 2>/dev/null || :; }
+      rm -f -- "$TMPDIR_AGENT/staging"
+    fi
+  fi
   CURRENT_PID=
   CURRENT_ID=
+  CANCELLED=0
   if [ -n "$watcher_pid" ]; then
     kill "$watcher_pid" 2>/dev/null
     wait "$watcher_pid" 2>/dev/null
@@ -663,13 +673,14 @@ fs_write() {
   fi
   u=$(head -c 8 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
   staging="$dir/.$base.$$.${u:-0}.tmpdir"
+  printf '%s' "$staging" >"$TMPDIR_AGENT/staging"
   mkdir -- "$staging" 2>"$ERR_FILE" || {
     # A read-only bind names itself here — the kernel refusing what the policy
     # granted — so the real stderr travels, not a paraphrase of it.
     err=$(cat "$ERR_FILE")
+    rm -f -- "$TMPDIR_AGENT/staging"
     fs_fail "$(fs_classify "$err")" "$err"
   }
-  printf '%s' "$staging" >"$TMPDIR_AGENT/staging"
   chmod 700 -- "$staging" 2>/dev/null
   tmp="$staging/$base.tmp"
   # Decode straight to the file: the base64 text is the one form that crosses
@@ -826,11 +837,12 @@ fs_move() {
   sweep_staging "$ddir" "$dbase"
   u=$(head -c 8 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
   staging="$ddir/.$dbase.$$.${u:-0}.tmpdir"
+  printf '%s' "$staging" >"$TMPDIR_AGENT/staging"
   mkdir -- "$staging" 2>"$ERR_FILE" || {
     err=$(cat "$ERR_FILE")
+    rm -f -- "$TMPDIR_AGENT/staging"
     fs_fail "$(fs_classify "$err")" "$err"
   }
-  printf '%s' "$staging" >"$TMPDIR_AGENT/staging"
   chmod 700 -- "$staging" 2>/dev/null
   tmp="$staging/$dbase.tmp"
   # The bytes travel kernel-side (cat to the staged temp) — no base64 round

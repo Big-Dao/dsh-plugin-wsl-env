@@ -120,6 +120,18 @@ const scriptedWsl = async (name, word) => {
 
 let passed = 0;
 /**
+ * Poll until a predicate holds or a deadline expires.
+ * @param {() => boolean} predicate - condition to wait for.
+ * @param {number} [timeoutMs] - upper bound in ms.
+ * @returns {Promise<void>} resolves once true or timed out.
+ */
+const waitFor = async (predicate, timeoutMs = 2000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+};
+/**
  * Runs one check now, printing its verdict; a throw fails the process exit code.
  * @param {string} name - the check's name.
  * @param {() => void | Promise<void>} fn - the check's assertions.
@@ -173,7 +185,7 @@ await check("the load pass warns before any session opens", async () => {
   const wslPath = await fakeWsl("wsl-preload.exe", join(dir, "absent-load"));
   const f = fakeCtx();
   await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath, sandbox: true });
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await waitFor(() => f.warns.length >= 1);
   assert.equal(f.warns.length, 1, "the load pass logs the verdict at mount, session or not");
   assert.match(f.warns[0] ?? "", /scripts\/bootstrap\.sh ubuntu --install/, "the load pass carries the same remedy");
 });
@@ -191,7 +203,7 @@ await check("a session on the load-checked distro repeats only the entry, not th
     ctx: { inject: injectPrompt },
   };
   await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath, sandbox: true });
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await waitFor(() => f.warns.length >= 1);
   assert.equal(f.warns.length, 1, "the load pass warned once");
   await f.fire({ agent }, 250);
   assert.equal(f.warns.length, 1, "the session announcement skips the duplicate log line");
@@ -212,7 +224,7 @@ await check("startup: false keeps the checks to session open", async () => {
 await check("a load pass without WSL degrades to debug", async () => {
   const f = fakeCtx();
   await apply(/** @type {never} */ (wireCtx(f)), { distro: "default", wslPath: join(dir, "no-such-wsl-load.exe"), sandbox: true });
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await waitFor(() => f.debugs.length > 0);
   assert.deepEqual(f.warns, [], "a missing WSL install is not the load pass's warning to give");
   assert.equal(f.debugs.length > 0, true, "it stays observable at debug level");
 });
@@ -224,7 +236,7 @@ await check("the load pass leaves a stopped distro to the session-open check", a
   await writeFile(path, "#!/bin/sh\ncase \"$*\" in\n  *--running*) exit 0 ;;\n  *) exit 1 ;;\nesac\n", { mode: 0o755 });
   const f = fakeCtx();
   await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath: path, sandbox: true });
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await waitFor(() => f.debugs.some((line) => /stopped/u.test(line)));
   assert.deepEqual(f.warns, [], "a stopped distro is not probed at load");
   assert.equal(f.debugs.some((line) => /stopped/u.test(line)), true, "the skip is observable at debug level");
   // The skip's debug line already satisfies fire's settle poll, so name a bound.
@@ -238,7 +250,7 @@ await check("distro: default resolves the load pass's distro through wsl.exe -l 
   await writeFile(path, "#!/bin/sh\ncase \"$*\" in\n  *-l*\" -q\"*|*\"-l -q\"*) printf 'wsl-fake-default\\n' ;;\n  *) exit 0 ;;\nesac\n", { mode: 0o755 });
   const f = fakeCtx();
   await apply(/** @type {never} */ (wireCtx(f)), { distro: "default", wslPath: path, sandbox: true });
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await waitFor(() => f.debugs.some((line) => /inside "wsl-fake-default"/.test(line)));
   assert.equal(f.debugs.length > 0, true, "the ready verdict is observable at debug level");
   assert.match(f.debugs[f.debugs.length - 1] ?? "", /inside "wsl-fake-default"/, "the verdict names the distro the list probe answered");
 });

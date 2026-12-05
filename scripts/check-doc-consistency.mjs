@@ -222,13 +222,21 @@ if (helpMatch === null) {
 // src/ and scripts/ trees keeps the truth set derivation-free: a variable
 // renamed in code fails here until its doc mentions follow.
 const truthVars = new Set();
-for (const dir of ["src", "scripts"]) {
-  for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+/** Walk one directory recursively and collect code files (.ts, .mjs, .sh).
+ * @param {string} directory - directory to walk. */
+const scanVarsIn = (directory) => {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const full = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      scanVarsIn(full);
+      continue;
+    }
     if (!/\.(ts|mjs|sh)$/.test(entry.name)) continue;
-    const text = read(join(ROOT, dir, entry.name));
+    const text = read(full);
     for (const m of text.matchAll(/DSH_[A-Z_]+/g)) truthVars.add(m[0]);
   }
-}
+};
+for (const dir of ["src", "scripts"]) scanVarsIn(join(ROOT, dir));
 for (const name of SCOPE_FILES) {
   const text = read(join(ROOT, name));
   for (const m of text.matchAll(/DSH_[A-Z_]+/g)) {

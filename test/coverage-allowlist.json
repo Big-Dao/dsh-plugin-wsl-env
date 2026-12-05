@@ -9,6 +9,12 @@
   },
   "excludedScripts": {
     "scripts/doctor.mjs": "imported by test/doctor.test.mjs and heavily exercised there, but its uncovered branches are the CLI main(), the win32-only probe paths and the fix/install legs — measuring it drags the global branch number onto the 84 floor with no margin; the doctor suite's own 91 checks are the honest coverage story",
+    "scripts/doctor/distro-checks.mjs": "doctor CLI module imported by scripts/doctor.mjs (see scripts/doctor.mjs entry)",
+    "scripts/doctor/fixes.mjs": "doctor CLI module imported by scripts/doctor.mjs (see scripts/doctor.mjs entry)",
+    "scripts/doctor/locale.mjs": "doctor CLI module imported by scripts/doctor.mjs (see scripts/doctor.mjs entry)",
+    "scripts/doctor/parsers.mjs": "doctor CLI module imported by scripts/doctor.mjs (see scripts/doctor.mjs entry)",
+    "scripts/doctor/report.mjs": "doctor CLI module imported by scripts/doctor.mjs (see scripts/doctor.mjs entry)",
+    "scripts/doctor/transport.mjs": "doctor CLI module imported by scripts/doctor.mjs (see scripts/doctor.mjs entry)",
     "scripts/build.mjs": "dev tool: the build itself; exercised by the lint:build chain, not the gated suite",
     "scripts/changelog-section.mjs": "dev tool: release-notes extraction, run by the release workflow",
     "scripts/check-doc-consistency.mjs": "dev tool: the doc-consistency gate, run by pnpm test outside the coverage run",

@@ -10,7 +10,8 @@
  * collection and merge are the doctor suite's business.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digestReport, renderDigest, apply, inject, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
 import { environmentSnapshot, mergeEnvironmentReport } from "../lib/environment-watch.js";
@@ -322,7 +323,13 @@ await check("the tool reports a mounted environment registry in its digest", asy
 });
 
 await check("CHECK_CATALOG covers every check id the doctor CLI can emit", () => {
-  const source = readFileSync(fileURLToPath(new URL("../scripts/doctor.mjs", import.meta.url)), "utf8");
+  const scriptsRoot = fileURLToPath(new URL("../scripts/", import.meta.url));
+  const doctorDir = join(scriptsRoot, "doctor");
+  const sources = [
+    readFileSync(join(scriptsRoot, "doctor.mjs"), "utf8"),
+    ...readdirSync(doctorDir).filter((name) => name.endsWith(".mjs")).map((name) => readFileSync(join(doctorDir, name), "utf8")),
+  ];
+  const source = sources.join("\n");
   /** @type {Set<string>} */
   const emitted = new Set();
   for (const match of source.matchAll(/\bcheck\("([a-z][A-Za-z0-9.-]+)"/g)) emitted.add(match[1] ?? "");

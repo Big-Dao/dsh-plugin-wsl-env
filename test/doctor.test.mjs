@@ -18,6 +18,7 @@ import { Skipped, skip } from "./skip.mjs";
 // The pure parsers and verdict helpers are exercised in doctor-pure.test.mjs,
 // which spawns nothing and therefore runs concurrently with this suite.
 import { effectiveMaskWindowsDrive, run } from "../scripts/doctor.mjs";
+import { applyEdits, presetBlock } from "../scripts/profile-preset.mjs";
 import { doctorReport } from "../lib/index.js";
 import { joinPathEnv } from "../lib/doctor-report.js";
 import { effectiveMaskWindowsDrive as libEffectiveMaskWindowsDrive } from "../lib/index.js";
@@ -80,6 +81,7 @@ try {
     // stance alone is context, the reachable surface is the finding.
     assert.equal(report.checks.find((entry) => entry.id === "sandbox.isolation")?.status, "warn");
     assert.match(String(report.checks.find((entry) => entry.id === "sandbox.isolation")?.detail), /detected: .*\/run\/user\/1000\/bus/u);
+    assert.equal(report.checks.find((entry) => entry.id === "sandbox.deny-reads")?.status, "info");
     assert.equal(report.checks.find((entry) => entry.id === "peers.versions")?.status, "ok");
     assert.equal(report.checks.find((entry) => entry.id === "functional.native")?.status, "ok", "the cached native binary answers HELLO with its cache digest");
     assert.equal(report.checks.find((entry) => entry.id === "agent.home-writable")?.status, "ok");
@@ -106,6 +108,7 @@ try {
     assert.equal(bwrap?.status, "warn");
     assert.match(String(bwrap?.detail), /UNCONFINED/);
     assert.equal(report.checks.find((entry) => entry.id === "sandbox.bwrap-usable")?.status, "skipped");
+    assert.equal(report.checks.find((entry) => entry.id === "sandbox.deny-reads")?.status, "skipped");
     assert.equal(report.checks.find((entry) => entry.id === "sandbox.grants")?.status, "skipped");
     assert.equal(report.checks.find((entry) => entry.id === "sandbox.isolation")?.status, "skipped");
     assert.equal(report.checks.find((entry) => entry.id === "functional.sandbox")?.status, "skipped");
@@ -191,6 +194,74 @@ try {
       const tilde = tildeReport.checks.find((entry) => entry.id === "sandbox.grants");
       assert.equal(tilde?.status, "ok");
       assert.match(String(tilde?.detail), /home\/andy\/\.npm/);
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
+  });
+
+  await check("sandbox.deny-reads checks 3-row parity, command prereqs, probe health and refusals", () => {
+    const profile = join(home, "profiles", "deny-reads");
+    mkdirSync(profile, { recursive: true });
+    const shipped = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
+    try {
+      const strictPatch = applyEdits(presetBlock(shipped), {
+        socketIsolation: "strict",
+        maskWindowsDrive: true,
+        denyReads: ["~/.ssh", "~/.aws"],
+      });
+      writeFileSync(join(profile, "cordis.patch.yml"), `${strictPatch}\n`);
+      const okReport = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DISTRO_HOME: "/home/andy" }).stdout));
+      const ok = okReport.checks.find((entry) => entry.id === "sandbox.deny-reads");
+      assert.equal(ok?.status, "ok", ok?.detail);
+      assert.match(String(ok?.detail), /2 mask\(s\): \/home\/andy\/\.aws, \/home\/andy\/\.ssh/);
+      assert.equal(okReport.checks.find((entry) => entry.id === "sandbox.isolation")?.status, "ok");
+      assert.deepEqual(okReport.config?.denyReads, ["~/.ssh", "~/.aws"]);
+      assert.deepEqual(okReport.config?.denyReadsFs, ["~/.ssh", "~/.aws"]);
+      assert.deepEqual(okReport.config?.denyReadsSubprocess, ["~/.ssh", "~/.aws"]);
+
+      const skippedReport = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DISTRO_HOME: "/home/andy", FAKE_DENY: "missing" }).stdout));
+      const skippedRow = skippedReport.checks.find((entry) => entry.id === "sandbox.deny-reads");
+      assert.equal(skippedRow?.status, "ok");
+      assert.match(String(skippedRow?.detail), /1 skipped \(~\/\.ssh: missing\)/);
+
+      const refusedReport = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DISTRO_HOME: "/home/andy", FAKE_DENY: "case" }).stdout));
+      const refusedRow = refusedReport.checks.find((entry) => entry.id === "sandbox.deny-reads");
+      assert.equal(refusedRow?.status, "warn");
+      assert.match(String(refusedRow?.detail), /SANDBOX_INVALID_ROOT/);
+
+      const shortReport = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DISTRO_HOME: "/home/andy", FAKE_DENY: "short" }).stdout));
+      const shortRow = shortReport.checks.find((entry) => entry.id === "sandbox.deny-reads");
+      assert.equal(shortRow?.status, "warn");
+      assert.match(String(shortRow?.detail), /0 of 2 entries.*SANDBOX_UNAVAILABLE/);
+
+      writeFileSync(join(profile, "cordis.patch.yml"),
+        "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          interopVisibility: disabled\n          denyReads: ['/home/andy/.ssh']\n      - id: wsl-fs\n        config:\n          interopVisibility: disabled\n          denyReads: ['/home/andy/.ssh']\n- id: subprocess-wsl\n  config:\n    denyReads: ['/home/andy/.ssh']\n");
+      const disabledReport = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout));
+      assert.equal(disabledReport.checks.find((entry) => entry.id === "sandbox.deny-reads")?.status, "ok");
+
+      writeFileSync(join(profile, "cordis.patch.yml"),
+        "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          denyReads: ['/home/andy/.ssh']\n      - id: wsl-fs\n        config:\n          denyReads: ['/home/andy/.ssh']\n- id: subprocess-wsl\n  config:\n    denyReads: ['/home/andy/.ssh']\n");
+      const noPrereq = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout)).checks.find((entry) => entry.id === "sandbox.deny-reads");
+      assert.equal(noPrereq?.status, "warn");
+      assert.match(String(noPrereq?.detail), /interopVisibility: masked and socketIsolation: strict/);
+
+      writeFileSync(join(profile, "cordis.patch.yml"),
+        "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          interopVisibility: masked\n          socketIsolation: strict\n          denyReads: ['/home/andy/.ssh']\n      - id: wsl-fs\n        config:\n          interopVisibility: masked\n          socketIsolation: strict\n          denyReads: ['/home/andy/.ssh']\n- id: subprocess-wsl\n  config:\n    denyReads: []\n");
+      const mismatchRow = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout)).checks.find((entry) => entry.id === "sandbox.deny-reads");
+      assert.equal(mismatchRow?.status, "warn");
+      assert.match(String(mismatchRow?.detail), /wsl-shell: .*wsl-fs: .*subprocess-wsl: \(none\)/);
+
+      writeFileSync(join(profile, "cordis.patch.yml"),
+        "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          interopVisibility: masked\n          socketIsolation: strict\n          writableRoots: ['/home/andy/.ssh/keys']\n          denyReads: ['/home/andy/.ssh']\n      - id: wsl-fs\n        config:\n          interopVisibility: masked\n          socketIsolation: strict\n          writableRoots: ['/home/andy/.ssh/keys']\n          denyReads: ['/home/andy/.ssh']\n- id: subprocess-wsl\n  config:\n    denyReads: ['/home/andy/.ssh']\n");
+      const conflictRow = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout)).checks.find((entry) => entry.id === "sandbox.deny-reads");
+      assert.equal(conflictRow?.status, "warn");
+      assert.match(String(conflictRow?.detail), /lies inside a denyReads path.*SANDBOX_INVALID_ROOT/);
+
+      writeFileSync(join(profile, "cordis.patch.yml"),
+        "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          denyReads: ['relative/path']\n");
+      const invalidRow = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout)).checks.find((entry) => entry.id === "sandbox.deny-reads");
+      assert.equal(invalidRow?.status, "warn");
+      assert.match(String(invalidRow?.detail), /invalid denyReads entry.*SANDBOX_INVALID_ROOT/);
     } finally {
       rmSync(profile, { recursive: true, force: true });
     }

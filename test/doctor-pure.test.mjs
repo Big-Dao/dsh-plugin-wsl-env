@@ -135,6 +135,10 @@ test("localizeCheckText renders Chinese for the active language and keeps Englis
     const zhIsolation = localizeCheckText("sandbox.isolation", "detail", isolation) ?? "";
     assert.match(zhIsolation, /受限命令可触达用户管理器/u, "the isolation warning localizes");
     assert.match(zhIsolation, /\/run\/user\/1000\/bus/u, "the detected socket path is preserved");
+    assert.equal(localizeCheckText("sandbox.deny-reads", "title", "Hidden paths"), "隐藏路径");
+    const zhDeny = localizeCheckText("sandbox.deny-reads", "detail", "2 mask(s): /home/u/.aws, /home/u/.ssh — synced across wsl-shell, wsl-fs and subprocess-wsl") ?? "";
+    assert.match(zhDeny, /已在 wsl-shell、wsl-fs 与 subprocess-wsl 间同步/u);
+    assert.match(zhDeny, /\/home\/u\/\.ssh/u);
     assert.match(String(localizeCheckText("distro.disk", "detail", "/91% used (1234 MiB free of 20480 MiB)")), /已用 91%/u, "dynamic values are captured");
     assert.equal(localizeCheckText("runtime.scopes", "detail", "a wording no pattern matches"), "a wording no pattern matches", "an unmatched output stays English");
   } finally {

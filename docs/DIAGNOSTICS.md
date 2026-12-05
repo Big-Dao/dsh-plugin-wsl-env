@@ -228,11 +228,11 @@ Class legend:
 
 | Code | Class | Doctor checks | In one line |
 |---|---|---|---|
-| `SANDBOX_UNAVAILABLE` | environment | `sandbox.bwrap`, `sandbox.bwrap-usable`, `functional.sandbox` | the requested confinement cannot be enforced: no usable bubblewrap, a configured `socketIsolation` probe could not answer, or a configured `denyReads` list could not be resolved — the distro's path facts cannot be read, or come back with a line count that does not match the entries; repair the distro access, or clear `denyReads` |
+| `SANDBOX_UNAVAILABLE` | environment | `sandbox.bwrap`, `sandbox.bwrap-usable`, `sandbox.deny-reads` (probe failure/short output), `functional.sandbox` | the requested confinement cannot be enforced: no usable bubblewrap, a configured `socketIsolation` probe could not answer, or a configured `denyReads` list could not be resolved — the distro's path facts cannot be read, or come back with a line count that does not match the entries; repair the distro access, or clear `denyReads` |
 | `FS_SANDBOX_DENIED` | policy | `functional.sandbox` (the fence shape) | the file-effect policy refused the write, or the kernel refused it at the resident's profile |
-| `SANDBOX_INVALID_ROOT` | configuration | `sandbox.grants` (the `writableRoots` shape and physical directory; the `additionalWritableRoots` cross-world check still runs on first use; no check row covers a `denyReads` conflict or a refused entry in this version) | an extra writable root is malformed, names another world, or fails the physical-directory check; or the `denyReads` list conflicts with the workspace or a `writableRoots` entry — that path lies inside a listed path; or an entry of the list is refused by the probe — its physical path lies on a case-insensitive file system (another letter case is the same file), or the distro cannot run that check. A malformed list entry (a UNC, drive or relative path) is not this code: the row fails to start |
+| `SANDBOX_INVALID_ROOT` | configuration | `sandbox.grants` (the `writableRoots` shape and physical directory), `sandbox.deny-reads` (list syntax, refused entries, and `writableRoots` overlap; `additionalWritableRoots` and workspace physical checks still run on use) | an extra writable root is malformed, names another world, or fails the physical-directory check; or the `denyReads` list conflicts with the workspace or a `writableRoots` entry — that path lies inside a listed path; or an entry of the list is refused by the probe — its physical path lies on a case-insensitive file system (another letter case is the same file), or the distro cannot run that check. A malformed list entry (a UNC, drive or relative path) fails row startup and is flagged by the `doctor` check |
 | `FS_OUTSIDE_DISTRO` | policy | `config.effective` (the effective `distro`) | the path names another distro's share while the fence is pinned, or the mutation's policy workspace belongs to another distro |
-| `FS_READ_DENIED` | policy | — (no check row in this version) | the path is hidden by the `denyReads` list: an operator's configuration choice, decided per call by physical path, beyond the doctor's verdict; the meaning and the remedy are in [ARCHITECTURE.md](ARCHITECTURE.md#error-codes) |
+| `FS_READ_DENIED` | policy | — (decided per call by physical path; three-row sync and prerequisites live in `sandbox.deny-reads`) | the path is hidden by the `denyReads` list: an operator's configuration choice, decided per call by physical path, beyond the doctor's verdict; the meaning and the remedy are in [ARCHITECTURE.md](ARCHITECTURE.md#error-codes) |
 | `FS_IO_ERROR` | environment | `distro.reachable`, `distro.disk`, `host.disk`, `agent.handshake`, `agent.home-writable`, `functional.exec`, `functional.fs` | the catch-all: an agent outage, a wedged distro, a full disk, an unmappable path |
 | `FS_NOT_FOUND` | data | — | the path does not exist — the ordinary answer |
 | `FS_NOT_REGULAR_FILE` | data | — | a directory, symlink or device where a regular file is required |
@@ -258,26 +258,15 @@ That is the **policy** and **data** classes doing their jobs: a refusal the
 doctor cannot predict because it depends on the call, not the machine. A
 configured `socketIsolation` probe failure is an environment refusal the
 doctor does not preflight: the command names the stance and the remedy, and
-`pnpm run probe:sandbox` is the verification. A configured `denyReads` list
-that cannot be resolved is the other one: the doctor has no check row for it in
-this version, and the command fails with `SANDBOX_UNAVAILABLE` naming the cause,
-with a message carrying `denyReads: could not read the distro's path facts`. A
-list entry the probe refuses is the third one: when its physical path lies on a
-case-insensitive file system (a Windows drive, say) or the distro cannot run
-that check (no `stat`, no `tr`), the command fails with `SANDBOX_INVALID_ROOT`
-naming the entry — the message starts with `Invalid denyReads entry` — the read
-and mutation tools report `FS_IO_ERROR`, and the search is refused. That one is
-**configuration**: follow the remedy in the message; the doctor has no check
-row for it in this version. Beyond these three, a call that fails repeatedly with an
-**environment**-class code while the doctor says `ready` is a bug — file it
+`pnpm run probe:sandbox` is the verification. A configured `denyReads` list is preflighted by `sandbox.deny-reads` for three-row parity, command-plane prerequisites, probe reachability, and case-insensitive mount refusals, warning about potential `SANDBOX_UNAVAILABLE` / `SANDBOX_INVALID_ROOT` failures; because those checks warn without blocking startup (and a path can still be swapped for a `/mnt` symlink after the 60 s TTL cache expires, or a session workspace can lie inside a listed directory), confined commands still fail closed at runtime with the named remedy. Beyond those cases, a call that fails repeatedly with an **environment**-class code while the doctor says `ready` is a bug — file it
 with the `doctor --bundle` output (a
 [setup report](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/.github/ISSUE_TEMPLATE/setup_report.yml)
 carries it).
 
-One more is not a failure, and lives in the app log only: when the `wsl-shell`
+One more is not a failure, and appears in both the app log and `sandbox.deny-reads`: when the `wsl-shell`
 row starts with a non-empty list and without `interopVisibility: masked` (or
 `disabled`) together with `socketIsolation: strict`, it logs a warning
-(`wsl-shell: denyReads is set, but the list does not hold for commands`) naming
+(`wsl-shell: denyReads is set, but the list does not hold for commands`) and `doctor` warns naming
 which half is missing. The list then does not hold on the command plane — a
 command can still read the distro's files through a Windows program — and the
 fix is in [CONFIGURATION](CONFIGURATION.md#hidden-paths-denyreads).

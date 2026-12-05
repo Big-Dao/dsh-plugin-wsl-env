@@ -467,8 +467,7 @@ with the two rows' effective values unequal, commands and writes get a runtime
 each (see [Windows interop](#windows-interop)); when the routed root is in
 use, `fs-routing` takes `socketIsolation: strict` as well. `pnpm run preset
 --strict` writes exactly this pair to the two nested rows
-(`maskWindowsDrive: true` is equivalent to `interopVisibility: masked`); the
-list is then merged in by hand:
+(`maskWindowsDrive: true` is equivalent to `interopVisibility: masked`); running `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'` writes that pair and applies the same `denyReads` list across `wsl-shell`, `wsl-fs`, and a matching top-level `subprocess-wsl` row in one step:
 
 ```yaml
               - id: wsl-shell
@@ -517,8 +516,8 @@ The recommended list holds credential paths only: `~/.ssh`, `~/.aws`,
 `~/.config/gcloud`, `~/.docker/config.json`. The example above shows only the
 first two; write the whole list and keep the three rows equal. The listed paths
 have to lie on the distro's own file system (see the rule below on
-case-insensitive mounts). The `pnpm run preset` helper has no flag for
-`denyReads`, so merge the list into the `preset-wsl` block by hand. The
+case-insensitive mounts). Running `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'`
+writes all three rows and the hardened prerequisites in one step. The
 recommended list leaves out `~/.npmrc` on purpose: it also holds the registry
 configuration, and hiding it would break dependency installs.
 
@@ -543,7 +542,9 @@ Rules:
   regular file, is skipped and logged (debug level,
   `denyReads skipped entries for <distro>: …` — invisible at the default log
   level); a `~` entry is skipped as well when `$HOME` is empty inside the
-  distro. The doctor has no check row for it yet. The probe's result is cached
+  distro. The `doctor` (`sandbox.deny-reads`) checks three-row parity,
+  `interopVisibility: masked` / `interopVisibility: disabled` +
+  `socketIsolation: strict`, and any refused or skipped entries. The probe's result is cached
   for 60 seconds per (`wslPath`, distro, list); the next resolution after that
   probes again, and an entry that has appeared by then is picked up. A resident
   that is already running keeps the mount table it started with until it idles

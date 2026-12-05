@@ -215,6 +215,7 @@ export const CHECK_CATALOG: readonly string[] = [
   "runtime.scopes",
   "sandbox.bwrap",
   "sandbox.bwrap-usable",
+  "sandbox.deny-reads",
   "sandbox.grants",
   "sandbox.isolation",
   "session.linger",

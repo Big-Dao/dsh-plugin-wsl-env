@@ -268,6 +268,23 @@ else if (all.includes("--exec sh -c")) {
     if (shape === "symlink") { out("0|symlink -> /real/path\\n"); process.exit(5); }
     process.exit(0);
   }
+  if (all.includes("wsl-deny-reads")) {
+    const marker = argv.indexOf("wsl-deny-reads");
+    const entries = marker >= 0 ? argv.slice(marker + 1) : [];
+    const baseHome = env.FAKE_DISTRO_HOME ?? home;
+    const expand = (entry) => (entry === "~" ? baseHome : entry.startsWith("~/") ? baseHome + "/" + entry.slice(2) : entry);
+    const shape = env.FAKE_DENY ?? "ok";
+    if (shape === "fail") { err("probe failed\\n"); process.exit(1); }
+    if (shape === "short") { process.exit(0); }
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index] ?? "";
+      if (index === 0 && shape === "case") out("c " + index + "\\n");
+      else if (index === 0 && shape === "unverified") out("u " + index + "\\n");
+      else if (index === 0 && shape === "missing") out("m " + index + "\\n");
+      else out("d " + expand(entry) + "\\n");
+    }
+    process.exit(0);
+  }
   if (all.includes("command -v bwrap")) {
     if (existsSync(join(state, "installed-bwrap"))) out("/usr/bin/bwrap");
     else if (env.FAKE_BWRAP !== "no") out("/usr/bin/bwrap");

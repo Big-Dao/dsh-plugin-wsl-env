@@ -424,7 +424,7 @@ profile 里 `cat` 报 `No such file`，同一 profile 里的 `powershell.exe` �
 `wsl-fs` 行有同名的两个键，要设同一对值——两行有效值不一致时命令与写入各拿一个 runtime
 （见 [Windows interop](#windows-interop)）；使用路由根平面时，`fs-routing` 的 `socketIsolation`
 也取 `strict`。`pnpm run preset --strict` 写到两个嵌套行的正是这一对
-（`maskWindowsDrive: true` 等价于 `interopVisibility: masked`），名单再手工合并进去：
+（`maskWindowsDrive: true` 等价于 `interopVisibility: masked`）；直接运行 `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'` 会一次性写齐这一对开关并把同一份 `denyReads` 名单写入 `wsl-shell`、`wsl-fs` 与顶层 `subprocess-wsl` 行：
 
 ```yaml
               - id: wsl-shell
@@ -465,8 +465,8 @@ profile 里 `cat` 报 `No such file`，同一 profile 里的 `powershell.exe` �
 推荐名单只收纯凭据路径：`~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.git-credentials`、
 `~/.netrc`、`~/.kube`、`~/.azure`、`~/.config/gcloud`、`~/.docker/config.json`。上面
 的示例只写了前两项，把这份名单写全，三行保持一致。名单里的路径要落在发行版自己的文件
-系统上（见下面关于大小写不敏感挂载的一条）。`pnpm run preset` 辅助脚本没有 `denyReads`
-参数，名单要手工合并进 `preset-wsl` 块。推荐名单不含 `~/.npmrc`：它同时存着镜像源
+系统上（见下面关于大小写不敏感挂载的一条）。用 `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'`
+一条命令即可同步写入上述三行与硬化的前置开关。推荐名单不含 `~/.npmrc`：它同时存着镜像源
 配置，挡了会影响依赖安装。
 
 规则：
@@ -481,7 +481,7 @@ profile 里 `cat` 报 `No such file`，同一 profile 里的 `powershell.exe` �
   （折叠 `.`、`..` 与连续斜杠）；嵌套或重复的条目只保留最外层。
 - 条目在发行版里不存在，或不是目录、普通文件时跳过，并记进应用日志（debug 级，
   `denyReads skipped entries for <distro>: …`——默认日志级别下看不到）；发行版里 `$HOME`
-  为空时，`~` 开头的条目同样跳过。doctor 目前没有对应的检查行。探测结果按
+  为空时，`~` 开头的条目同样跳过。`doctor`（`sandbox.deny-reads`）会核对三行名单是否一致、是否配齐 `interopVisibility: masked` / `interopVisibility: disabled` 与 `socketIsolation: strict`，以及发行版内是否有被拒绝或跳过的条目。探测结果按
   （`wslPath`、发行版、名单）缓存 60 秒，60 秒后的下一次解析会重新探测，届时已经出现的
   条目会被纳入。已在运行的常驻保留它启动时的挂载表，直到它闲置退出或会话结束。
 - **落在大小写不敏感的文件系统上的条目会被拒绝。** 条目解析到的物理路径若在大小写不敏感

@@ -12,8 +12,12 @@
  *
  *   node scripts/profile-preset.mjs [--distro Debian] [--session-sandbox false|auto]
  *        [--sandbox false] [--mask-windows-drive true] [--agent-backend native]
- *        [--writable-roots '~/.npm,~/.cache']
+ *        [--writable-roots '~/.npm,~/.cache'] [--deny-reads '~/.ssh,~/.aws']
  *        [--out <profile/cordis.patch.yml>] [--check <file>] [--force]
+ *
+ * When `--deny-reads` is passed, the helper also appends a matching top-level
+ * `- id: subprocess-wsl` override row after `preset-wsl`, keeping all three
+ * planes (`wsl-shell`, `wsl-fs`, `subprocess-wsl`) on the same list.
  *
  * With no `--out`/`--check`, the block (with the edits) goes to stdout.
  * `--check` fails loudly on a nested id patch and prints the block to paste.
@@ -26,6 +30,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { validateDenyReadsConfig } from "../lib/deny-reads.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = join(ROOT, "cordis.patch.yml");
@@ -111,8 +116,8 @@ function setKey(lines, id, key, value) {
 /**
  * Apply the supported edits to a preset block.
  * @param {string} block - the block from {@link presetBlock}.
- * @param {{ distro?: string, sessionSandbox?: boolean | "auto", sandbox?: boolean, maskWindowsDrive?: boolean, agentBackend?: string, writableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict" }} edits - the edits.
- * @returns {string} the edited block.
+ * @param {{ distro?: string, sessionSandbox?: boolean | "auto", sandbox?: boolean, maskWindowsDrive?: boolean, agentBackend?: string, writableRoots?: string[], denyReads?: string[], socketIsolation?: "off" | "session-bus" | "strict" }} edits - the edits.
+ * @returns {string} the edited block (plus a matching top-level `subprocess-wsl` row when `denyReads` is set).
  */
 export function applyEdits(block, edits) {
   const lines = block.split("\n");
@@ -135,6 +140,21 @@ export function applyEdits(block, edits) {
     const value = JSON.stringify(edits.writableRoots);
     setKey(lines, "wsl-shell", "writableRoots", value);
     setKey(lines, "wsl-fs", "writableRoots", value);
+  }
+  if (edits.denyReads !== undefined) {
+    validateDenyReadsConfig(edits.denyReads);
+    const value = JSON.stringify(edits.denyReads);
+    setKey(lines, "wsl-shell", "denyReads", value);
+    setKey(lines, "wsl-fs", "denyReads", value);
+    const subprocessLines = [
+      "- id: subprocess-wsl",
+      "  config:",
+      // Omit `distro` when unset rather than writing `distro: ''`, which doctor's
+      // `config.deprecated` scan flags and which schema default already provides.
+      ...(edits.distro !== undefined ? [`    distro: ${edits.distro}`] : []),
+      `    denyReads: ${value}`,
+    ];
+    return `${lines.join("\n")}\n\n${subprocessLines.join("\n")}`;
   }
   return lines.join("\n");
 }
@@ -173,13 +193,18 @@ function parseArgs(argv) {
       const roots = value.split(",").map((root) => root.trim()).filter((root) => root.length > 0);
       if (roots.length === 0) throw new Error("profile-preset: --writable-roots needs a comma-separated list of distro paths");
       edits.writableRoots = roots;
+    } else if (flag === "--deny-reads") {
+      const paths = value.split(",").map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+      if (paths.length === 0) throw new Error("profile-preset: --deny-reads needs a comma-separated list of distro paths");
+      validateDenyReadsConfig(paths);
+      edits.denyReads = paths;
     } else if (flag === "--out") options.out = value;
     else if (flag === "--check") options.check = value;
     else if (flag === "--force") {
       options.force = true;
       i -= 1;
     } else if (flag === "--help" || flag === "-h") {
-      console.log("node scripts/profile-preset.mjs [--distro NAME] [--session-sandbox true|false|auto] [--sandbox true|false] [--mask-windows-drive true|false] [--socket-isolation off|session-bus|strict] [--strict] [--agent-backend auto|native|shell] [--writable-roots 'PATH,...'] [--out FILE] [--check FILE] [--force]");
+      console.log("node scripts/profile-preset.mjs [--distro NAME] [--session-sandbox true|false|auto] [--sandbox true|false] [--mask-windows-drive true|false] [--socket-isolation off|session-bus|strict] [--strict] [--agent-backend auto|native|shell] [--writable-roots 'PATH,...'] [--deny-reads 'PATH,...'] [--out FILE] [--check FILE] [--force]");
       process.exit(0);
     } else throw new Error(`profile-preset: unknown option "${arg}"`);
   }

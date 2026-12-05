@@ -392,8 +392,7 @@ export function isDeniedReadPath(linuxPath: string, masks: DenyMasks): boolean {
  */
 export function denyReadsConflict(masks: DenyMasks, roots: readonly string[]): string | undefined {
   for (const root of roots) {
-    const path = normalizeLinuxPath(root);
-    if (masks.dirs.some((dir) => linuxPathContains(path, normalizeLinuxPath(dir))) || masks.files.some((file) => path === normalizeLinuxPath(file))) return root;
+    if (isDeniedReadPath(root, masks)) return root;
   }
   return undefined;
 }

@@ -9,7 +9,7 @@
  *
  *   node test/fs.boot.test.mjs
  */
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -79,6 +79,32 @@ it("boots the plugin's fs row through the Loader into a real service", async () 
   assert.ok(context.fs instanceof WslFileSystem, "ctx.fs is the plugin's composed filesystem");
   assert.equal(context.fs.sandboxMode, "workspace-write", "the stub policy's mode is reported honestly");
   assert.equal(typeof context.fs.watch, "function", "the seam surface is complete");
+});
+
+it('refuses substrate: "share" at boot through the Loader', async () => {
+  const root = await mkdtemp(join(tmpdir(), "dsh-wsl-env-share-boot-"));
+  try {
+    const configPath = join(root, "cordis.yml");
+    await writeFile(configPath, [`- name: '${ROW}'`, "  config:", "    substrate: share", ""].join("\n"));
+    const ctx = new Context();
+    ctx.baseUrl = pathToFileURL(root).href + "/";
+    await ctx.plugin(sandboxPolicyStub);
+    await ctx.plugin(Loader);
+    ctx.loader.builtins.include = Include;
+    stubLoaderInternal(ctx.loader, async (specifier) => {
+      if (specifier === ROW) return WslFileSystem;
+      if (specifier === "sandbox-policy") return sandboxPolicyStub;
+      throw new Error(`unexpected Loader import: ${specifier}`);
+    });
+    await ctx.loader.create({ name: "cordis:include", config: { path: pathToFileURL(configPath).href } });
+    await ctx.loader.await();
+    assert.equal(ctx.get("fs"), undefined, "a refused substrate never provides ctx.fs");
+    const [fiber] = [...(ctx.registry.get(WslFileSystem)?.fibers ?? [])];
+    assert.ok(fiber, "the fs row was attempted by the Loader");
+    await assert.rejects(() => fiber.await(), /substrate "share" is no longer available/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 /** Whether the real-distro topology exists: Windows, wsl.exe, AND this

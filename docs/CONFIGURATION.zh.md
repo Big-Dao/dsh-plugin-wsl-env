@@ -31,26 +31,17 @@ provider。doctor 的 `config.preset-trap` 只报告前者。
 
 ## 配置 `wsl-shell` 和 `wsl-fs`
 
-这两行嵌套在 `preset-wsl` 内。使用辅助脚本修改它们的设置：
+这两行嵌套在 `preset-wsl` 内，建议使用辅助脚本修改其配置：
 
 ```bash
 pnpm run preset --distro Ubuntu --session-sandbox false
 ```
 
-支持的修改是 `--distro`、`--session-sandbox`、`--sandbox`、
-`--mask-windows-drive`、`--socket-isolation`、`--strict`、`--agent-backend`
-和 `--writable-roots`。不带 `--out` 时，辅助脚本
-把完整的 `preset-wsl` 块打印出来，供你手动合并进 profile。
-使用 `pnpm run preset --check <file>` 可以检测直接指向嵌套行的
-profile 层；检测到时会打印应使用的块。`--out` 会整体替换目标文件，
-包括其中的其他覆盖，即使它已经包含 `preset-wsl` 行。
-在不包含该行的文件已存在时，替换会被拒绝，除非传入 `--force`。
-对已有 profile 建议手动合并。
+支持的修改选项包括 `--distro`、`--session-sandbox`、`--sandbox`、
+`--mask-windows-drive`、`--socket-isolation`、`--strict`、`--agent-backend`、
+`--writable-roots` 与 `--deny-reads`。不带 `--out` 时，脚本将完整的 `preset-wsl` 配置块打印到标准输出，供手动合并进 profile。使用 `pnpm run preset --check <file>` 可检测直接按 `id` 指向嵌套行的常见错误并输出修正建议。注意：`--out` 会整体替换目标文件并覆盖其他无关配置（若目标文件已存在且未包含 `preset-wsl`，须额外传入 `--force`），已有配置建议手动合并。
 
-要手动编辑 preset，需替换整个 `preset-wsl` 行。它的 config
-不做深度合并：保留 `id`、`order` 以及 `plugins` 中的每一项。
-从 profile 的 `cordis.patch.yml` 复制当前块，再修改嵌套的值。
-插件升级改变了 preset 后要重新复制。
+手动编辑 preset 时必须整行替换 `preset-wsl`，其 `config` 不会做深度合并：须完整保留 `id`、`order` 与 `plugins` 数组中的所有条目。推荐先从当前 profile 的 `cordis.patch.yml` 复制完整块后再调整嵌套值，且每次插件升级更新默认 preset 后都应重新对齐。
 
 ### `wsl-shell`
 
@@ -95,11 +86,7 @@ profile 层；检测到时会打印应使用的块。`--out` 会整体替换目�
 
 ### 工具链缓存与额外可写目录
 
-默认的 `workspace-write` 只授予会话工作区和临时区（`/tmp`，会话 runtime 下是
-发行版的真实 `/tmp`）。npm、pnpm、cargo 等把包缓存写在 `$HOME` 下，所以安装一个
-尚未缓存的依赖会以 `EROFS` 失败。给**嵌套的** `wsl-shell` 和 `wsl-fs` 两行配置
-同一组目录即可；用 `pnpm run preset --writable-roots '~/.npm,~/.cache'` 可以把
-它们写进打印出的 `preset-wsl` 块，或手工在块内添加：
+`workspace-write` 默认仅授权会话工作区与临时目录（`/tmp`，开启会话 runtime 时使用发行版真实 `/tmp`）。npm、pnpm、cargo 等工具常将包缓存写入 `$HOME` 下，导致安装未缓存依赖时触发 `EROFS`。为**嵌套的** `wsl-shell` 与 `wsl-fs` 两行配置同一组额外目录即可解决（可通过 `pnpm run preset --writable-roots '~/.npm,~/.cache'` 生成，或手动填入）：
 
 ```yaml
               - id: wsl-shell
@@ -110,27 +97,17 @@ profile 层；检测到时会打印应使用的块。`--out` 会整体替换目�
                   writableRoots: ['~/.npm', '~/.cache', '~/.local/share/pnpm']
 ```
 
-规则：
+规则说明：
 
-- `~` 和 `~/...` 按发行版用户家目录展开；其他条目必须是绝对 Linux 路径。
-- 目录必须已经存在，且必须是物理目录（symlink 会被拒绝）。先 `mkdir -p`，
-  或让一次不受限命令创建它。
-- 已经位于工作区、`/tmp`、`/dev/shm` 内，或嵌套在另一条授权内的条目会被忽略：
-  它们本来就已可写，绑定它们只会增加 symlink 重定向的风险。
-- 两行必须一致；否则命令和受限写入可能看到不同的挂载表，会话 runtime 也会按
-  不同的 key 各建一份。
-- 只影响 `workspace-write`。`read-only` 忽略它；`danger-full-access` 本来就不
-  经过沙箱。
-- 安全边界：授权目录里的可执行内容（例如包缓存里的二进制）可以被后续构建或
-  命令使用。这是**显式收窄**沙箱，不是关闭沙箱；`enforcement` 仍是 `partial`。
-- 共享的 `sandboxPolicy.additionalWritableRoots` 也会被插件采用（同发行版 UNC
-  或 Linux 拼写），但它作用于整个 profile；同一 profile 里还有 Windows 会话时，
-  用上面的插件键更安全。
+- `~` 与 `~/...` 按发行版用户家目录展开，其余条目须为绝对 Linux 路径。
+- 目录必须已存在且为物理目录（符号链接将被拒绝）；请提前 `mkdir -p` 或在无沙箱命令中创建。
+- 已包含在工作区、`/tmp`、`/dev/shm` 内或嵌套在其他授权条目下的路径会被自动去重忽略，避免无意义的 symlink 重定向风险。
+- `wsl-shell` 与 `wsl-fs` 两行的有效列表必须一致，否则命令与受限写入会挂载不同视图并各自派生独立的 session runtime。
+- 该配置仅对 `workspace-write` 生效，`read-only` 会忽略它，`danger-full-access` 则不启用沙箱。
+- 安全边界：授权目录内的可执行内容（如包缓存里的二进制或脚本）可被后续构建读取执行；这属于**显式收敛**的可写边界，并非关闭沙箱，`enforcement` 仍为 `partial`。
+- 宿主共享的 `sandboxPolicy.additionalWritableRoots` 同样有效（支持同发行版 UNC 或 Linux 路径），但作用域覆盖整个 profile；若同一 profile 并存 Windows 与 WSL 会话，优先使用上述插件键更为安全。
 
-doctor 的 `sandbox.grants` 行会列出两行配置的根、`~` 展开后的绝对路径与物理
-检查结果，并在两行列表不一致时告警；它不创建目录，也不修改配置。
-`pnpm run probe:cache-write` 在真机上验证授予根可写、未授予的兄弟目录仍为
-`EROFS`，覆盖 per-command profile 与 session runtime 两种形态。
+`doctor` 的 `sandbox.grants` 会展示两行配置路径、展开后的绝对路径及物理目录校验结果，并在两行不一致时告警（不会主动建目录或改写配置）。`pnpm run probe:cache-write` 可在真机上同时覆盖 per-command profile 与 session runtime 两条链路，验证授权目录可写而兄弟目录保持 `EROFS`。
 
 ### `fs-routing`
 
@@ -231,12 +208,9 @@ shell 行从 `@deepseek-ai/dsh-bash-local` 继承输出与进程设置：
 `maxSpillBytes` 和 `graceMs` 适用于 `agent: false`，或常驻 agent
 不可用而改走一次性 `wsl.exe` 的情况。
 
-### 模型运行命令的 zsh/fnm 配方
+### 模型运行命令的 zsh/fnm 配置示例
 
-命令以 `<shell> -lc` 运行，因此 `~/.zshrc` 永远不会被读取——原因见
-[LIMITATIONS](LIMITATIONS.md#shell-startup-semantics-wsl-shell)。把 fnm 的
-hook 放进 `~/.zprofile`，并为沙箱准备一个回退——沙箱中 `/run` 是只读的，
-fnm 无法创建它的 multishell 符号链接目录：
+由于命令以 `<shell> -lc` 非交互方式启动，不会加载 `~/.zshrc`（原因见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)）。请将 `fnm` 初始化放入 `~/.zprofile`，并为沙箱提供只读回退（沙箱中 `/run` 只读，导致 `fnm` 无法创建 multishell 符号链接目录）：
 
 ```zsh
 # ~/.zprofile — fnm for non-interactive login shells (mirrors the ~/.zshrc hook)
@@ -248,8 +222,7 @@ fi
 unset _fnm_env
 ```
 
-交互式终端仍使用 `~/.zshrc` 中的 hook，不受影响；
-`aliases/default` 回退只在 multishell 链接无法存在时接管。
+交互式终端仍继续读取 `~/.zshrc`，`aliases/default` 仅在 multishell 路径缺失时兜底接管。
 
 ## 环境变量转发
 
@@ -402,29 +375,14 @@ Windows 可执行文件。doctor 的 `sandbox.isolation` 行报告生效档位�
 
 ## Hidden paths (denyReads)
 
-挂载 profile 约束的是写。受限命令以发行版用户身份运行，`read-only` 模式下也能读出
-`~/.ssh` 里的私钥并发出去。`denyReads` 是一份默认关闭的名单：操作者把密钥路径列进去
-之后，受限会话就看不到它们。它是对沙箱的**收窄**，不是闭合——`enforcement` 仍是
-`partial`，边界见 [LIMITATIONS](LIMITATIONS.zh.md#沙箱) 与
-[SECURITY.zh.md](../SECURITY.zh.md#沙箱隔离按设计为-partial)。
+挂载 `bwrap` profile 仅限制写入权限：受限命令默认以发行版当前用户运行，因此在 `read-only` 模式下仍能读取 `~/.ssh` 等敏感文件中的私钥。`denyReads` 是默认关闭的屏蔽名单，启用后受限会话无法访问所列路径。该机制属于沙箱边界的**显式收敛**而非完全封闭，`enforcement` 仍声明为 `partial`，边界细节见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md#沙箱) 与 [SECURITY.zh.md](../SECURITY.zh.md#沙箱隔离按设计为-partial)。
 
-**先看结论：只列路径的话，命令这一面在默认配置下挡不住。** 默认时 Windows interop 可见
-（`interopVisibility` 未设、`socketIsolation` 为 `off`）。这时受限命令虽然读不到名单里的
-文件，却可以启动 Windows 程序；Windows 程序经 `\\wsl.localhost\<发行版>\…` 读发行版里的
-文件，这条路不看 bwrap 的挂载命名空间，遮蔽和文件检查都管不到。实测：遮蔽了密钥目录的
-profile 里 `cat` 报 `No such file`，同一 profile 里的 `powershell.exe` 把文件内容原样输出。
-要让名单对命令成立，必须同时满足两点：
+**核心前提：若仅配置 `denyReads` 名单，默认配置下的命令执行面仍可绕过。** 默认状态下 Windows 互操作可见（`interopVisibility` 未设、`socketIsolation` 为 `off`），受限命令虽无法直接读取名单内路径，却能启动 Windows 程序经 `\\wsl.localhost\<distro>\…` 访问发行版文件（该路径绕过 `bwrap` 挂载命名空间）。实测同一沙箱中 `cat` 报 `No such file`，而 `powershell.exe` 可原样输出目标文件内容。要让屏蔽对命令面有效，须同时满足：
 
-- `interopVisibility: masked`——`/mnt` 整个藏起来，盘上的 `.exe` 够不着。或者在发行版里
-  关闭 interop（`/etc/wsl.conf` 的 `[interop] enabled=false`，再 `wsl.exe --shutdown`），
-  并把本行声明为 `interopVisibility: disabled`；
-- `socketIsolation: strict`——`/run/WSL` 被遮住，复制进工作区的 PE 连不上 interop 桥。
+- `interopVisibility: masked`（屏蔽 `/mnt` 使磁盘上的 `.exe` 不可达；或在发行版 `/etc/wsl.conf` 设 `[interop] enabled=false` 并运行 `wsl.exe --shutdown`，同时在配置中声明 `interopVisibility: disabled`）；
+- `socketIsolation: strict`（屏蔽 `/run/WSL`，切断复制入工作区的 PE 可执行文件通往 host bridge 的连接）。
 
-**推荐配方因此是「三行同一份名单，加上这一对」。** 命令面的前提是 `wsl-shell` 行上的这一对；
-`wsl-fs` 行有同名的两个键，要设同一对值——两行有效值不一致时命令与写入各拿一个 runtime
-（见 [Windows interop](#windows-interop)）；使用路由根平面时，`fs-routing` 的 `socketIsolation`
-也取 `strict`。`pnpm run preset --strict` 写到两个嵌套行的正是这一对
-（`maskWindowsDrive: true` 等价于 `interopVisibility: masked`）；直接运行 `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'` 会一次性写齐这一对开关并把同一份 `denyReads` 名单写入 `wsl-shell`、`wsl-fs` 与顶层 `subprocess-wsl` 行：
+**推荐配置为「三行同步写入同一名单，并启用上述互操作与 socket 约束」。** 命令面的前置条件依赖 `wsl-shell` 的配置；`wsl-fs` 须配置一致的值以免命令与写入各自派生不同的 session runtime（见 [Windows interop](#windows-interop)）；使用根路由时 `fs-routing` 也应设 `socketIsolation: strict`。运行 `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'` 可一次性将这对约束（`maskWindowsDrive: true` 等价于 `interopVisibility: masked`）与同一 `denyReads` 名单写入 `wsl-shell`、`wsl-fs` 及顶层 `subprocess-wsl`：
 
 ```yaml
               - id: wsl-shell
@@ -445,95 +403,30 @@ profile 里 `cat` 报 `No such file`，同一 profile 里的 `powershell.exe` �
     denyReads: ['~/.ssh', '~/.aws']
 ```
 
-这一对有代价：受限命令用不了 `/mnt/<盘符>`，命令里的 D-Bus 与容器客户端会失败；按两行
-一致的规则，受限写入同样看不到 `/mnt`，读取不受影响。细节见 [Windows interop](#windows-interop) 与
-[Socket isolation](#socket-isolation)。不配这一对时 `denyReads` 仍是收窄：命令直接读不到
-名单里的路径，文件工具与搜索照常拒绝，只是命令可以经 Windows 程序读到。`wsl-shell` 行
-带着非空名单启动、却缺其中任意一个时，会往应用日志记一条 warn，点名缺的是哪一个；它照常
-运行，不拒绝启动。
+该组合约束会影响互操作体验：受限命令将无法访问 `/mnt/<drive>`，其中的 D-Bus 与容器客户端也会失效；受限写入同样屏蔽 `/mnt`，但不影响普通文件读取（详见 [Windows interop](#windows-interop) 与 [Socket isolation](#socket-isolation)）。未启用该组合时，`denyReads` 仍会屏蔽命令直接读取以及文件工具/搜索的访问，只是无法约束通过 Windows 程序发起的绕过；`wsl-shell` 启动时检测到缺少任一前提会在应用日志中记录一条 warn，但不阻断启动。
 
-名单不自动联动。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行各读自己的一份，要写同一份
-名单；只配一行时，另外两个面不设防——例如只配 `wsl-shell`，读文件与搜索工具仍能读到
-名单内的路径。三行各管一个面：
+配置名单不自动跨行同步：`wsl-shell`、`wsl-fs` 与 `subprocess-wsl` 分别读取各自配置，仅配一行则其余两个执行面不生效：
 
-| 行 | 管什么 | 对名单内的路径 |
+| 行 | 作用域 | 对名单路径的处理 |
 |---|---|---|
-| `wsl-shell` | 受限命令 | 目录是空的只读目录，文件读不出内容（`Permission denied`）。没有提示文字。默认配置下只挡得住直接读取，见本节开头 |
-| `wsl-fs` | 文件工具 | 读入口与变更入口报 `FS_READ_DENIED`；`listDir` 不列出名单内的子项 |
-| `subprocess-wsl` | 搜索工具 | 目标落在名单里：整次搜索被拒；名单路径在搜索范围内：排除出搜索 |
+| `wsl-shell` | 受限命令 | 目录挂载为空的只读目录，文件挂载 `/dev/null` 或无法读取（`Permission denied`）；不输出提示文案；默认配置下仅防直接读取 |
+| `wsl-fs` | 文件工具 | 读取与变更入口均以 `FS_READ_DENIED` 拒绝，`listDir` 过滤名单内子项 |
+| `subprocess-wsl` | 搜索工具 | 搜索目标命中名单则整次拒绝；位于搜索范围内的名单目录将被排除 |
 
-推荐名单只收纯凭据路径：`~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.git-credentials`、
-`~/.netrc`、`~/.kube`、`~/.azure`、`~/.config/gcloud`、`~/.docker/config.json`。上面
-的示例只写了前两项，把这份名单写全，三行保持一致。名单里的路径要落在发行版自己的文件
-系统上（见下面关于大小写不敏感挂载的一条）。用 `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'`
-一条命令即可同步写入上述三行与硬化的前置开关。推荐名单不含 `~/.npmrc`：它同时存着镜像源
-配置，挡了会影响依赖安装。
+建议名单仅包含纯凭证路径：`~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.git-credentials`、`~/.netrc`、`~/.kube`、`~/.azure`、`~/.config/gcloud`、`~/.docker/config.json`（上文示例仅演示前两项，实际建议三行同步写全；不要加入 `~/.npmrc`，以免屏蔽镜像源配置影响依赖安装）。名单中的路径须位于发行版自有文件系统上；可执行 `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'` 同步生成全套配置。
 
-规则：
+规则详情：
 
-- 空名单零开销：不探测、不加挂载参数、不多一次往返，搜索路径逐字节不变。命令与文件
-  工具只在受限模式生效，`sandbox: false` 的行不探测、不遮蔽、不拒绝（搜索面不看模式，
-  见下）。名单解析出遮蔽后，读文件工具每次读或变更多一次取物理路径的往返；搜索的每个
-  目标多一次，有绝对写法的目标时再多一次工作目录的解析。
-- 条目可以是 `~`、`~/...`（按发行版用户的家目录展开）或绝对 Linux 路径。UNC、盘符
-  路径、相对路径和 `~user` 写法在行启动时报错，消息以 `denyReads:` 开头。每个条目在
-  发行版内解析成物理路径（符号链接跟随到目标），名单路径在解析与比较时都会归一化
-  （折叠 `.`、`..` 与连续斜杠）；嵌套或重复的条目只保留最外层。
-- 条目在发行版里不存在，或不是目录、普通文件时跳过，并记进应用日志（debug 级，
-  `denyReads skipped entries for <distro>: …`——默认日志级别下看不到）；发行版里 `$HOME`
-  为空时，`~` 开头的条目同样跳过。`doctor`（`sandbox.deny-reads`）会核对三行名单是否一致、是否配齐 `interopVisibility: masked` / `interopVisibility: disabled` 与 `socketIsolation: strict`，以及发行版内是否有被拒绝或跳过的条目。探测结果按
-  （`wslPath`、发行版、名单）缓存 60 秒，60 秒后的下一次解析会重新探测，届时已经出现的
-  条目会被纳入。已在运行的常驻保留它启动时的挂载表，直到它闲置退出或会话结束。
-- **落在大小写不敏感的文件系统上的条目会被拒绝。** 条目解析到的物理路径若在大小写不敏感
-  的挂载上——WSL2 的 `/mnt/<盘符>`（drvfs/9p），也包括 exFAT、NTFS、CIFS/SMB——换个字母
-  大小写（`/mnt/c/wINDOWS/SYSTEM32`）就是同一个文件，遮蔽和按路径的比对都拦不住，所以
-  解析器不遮它，而是拒绝。常见触发：`~/.ssh` 是指向 Windows 一侧的符号链接。解析器在
-  发行版里用 `stat`、`tr` 逐段核对，因此名单多出对这两个命令的依赖；做不了核对的条目
-  同样拒绝：发行版里没有这两个命令、文件系统报不出设备号与 inode、物理路径没法在一行
-  里如实报告（含换行、回车，或首尾是空格/制表符），或核对中途失败。**被拒的是整份名单**，不是只跳过那
-  一条：受限命令以 `SANDBOX_INVALID_ROOT` 拒绝、不运行；文件工具的读与变更得到
-  `FS_IO_ERROR`，消息里带着拒绝的理由——名单外的路径也一样，因为名单已经没法判断；
-  搜索全部被拒。三处都点名条目（`Invalid denyReads entry "<条目>": …`）。补救：把路径挪进
-  发行版自己的文件系统（ext4 之类），或删掉这条；发行版里没有 `stat`、`tr` 就装上。
-  也就是说，**Windows 一侧的密钥路径这一版不能用 `denyReads` 藏**。要在命令面挡住它，
-  用 `interopVisibility: masked` 把整个盘藏起来；文件工具与搜索不藏 Windows 盘上的路径。
-- 名单解析失败时失败关闭，不退回到没有遮蔽的执行。发行版里的路径事实读不到，或返回
-  不完整时，命令以 `SANDBOX_UNAVAILABLE` 拒绝、不运行；读文件与变更工具得到
-  `FS_IO_ERROR`（消息带 `denyReads: could not read the distro's path facts`）；搜索
-  被拒绝。修复发行版访问，或清空 `denyReads`。
-- 两种配置冲突让受限命令与受限写入以 `SANDBOX_INVALID_ROOT` 拒绝：名单吞掉工作区（会话
-  会看不到自己的工作区）；`writableRoots` 的条目落在名单路径之内。`wsl-fs` 行还会按
-  工作区的物理路径核对（解析不可用时退回只比字面写法的检查）。反过来，名单路径落在
-  工作区或可写根之内是允许的，遮蔽压过包含它的授权。
-- 文件工具的判定按**物理路径**比对（符号链接解析之后），在工作区里建一个指向名单路径
-  的符号链接绕不过去。`listDir` 不列出名单内的子项：父目录不在名单里时，名单内的
-  目录、文件和指向名单路径的符号链接从列表里消失，兄弟项保留；列名单目录本身仍报
-  `FS_READ_DENIED`。拒绝文案是固定的英文，以 `cannot read` 或 `cannot modify` 开头。
-- 变更入口（写入、编辑、patch、删除、移动的源与目的地）在任何读取或写入之前同样拒绝
-  名单内的目标——目标还不存在、只是要建在名单内的目录里也一样——但只在 `workspace-write`
-  下设守卫。单次 `danger-full-access` 策略会解除变更守卫——此时对名单内文件的一次编辑
-  会带回它的修改前后内容；读取守卫不受单次放宽影响，读取按部署的默认模式判断。
-- **读文件工具的名单检查跟部署的默认模式，不看单次调用。** 读没有每次调用的策略。部署
-  默认是 `danger-full-access`（或 `wsl-fs` 行 `sandbox: false`）时，会话即使把一次**命令**
-  收窄到 `workspace-write`/`read-only`——那条命令带着遮蔽——读文件工具也不受名单约束：
-  模型可以用读文件工具读出名单内的文件，再写进一条受限命令。
-- **判定与实际操作是两步，读、改、搜索三个面都有这个窗口，本版不封堵。** 守卫先取目标
-  的物理路径再比对，之后才真的去读、去写；搜索守卫在 rg 启动之前判定，而 rg 会跟随命令
-  行上给出的符号链接。模型若用后台命令在工作区里把一个目录在真实目录与指向名单目录的
-  符号链接之间来回切换，有概率让一次读取、变更或搜索落在名单内。
-- 搜索的检查不看权限模式，`danger-full-access` 会话里目标落在名单内的搜索同样被拒。
-  名单开启后，搜索目标必须规范地落在工作目录之内：相对写法不含 `..`、连续斜杠和路径
-  中间的 `./` 段，绝对写法等于工作目录或在其内；工作目录经由符号链接到达时，绝对写法
-  一律被拒，改用相对写法。也就是说，**搜索工具只能搜工作目录之内**。搜索参数里出现会
-  扩大遍历或读取范围的东西——`-L`/`--follow`、`-f`/`--file`、`--ignore-file`，或 `--`
-  之前出现位置参数——整次搜索被拒绝。拒绝文案里“要搜别处请用命令”这句话，只在受限
-  模式下、并且命令面的前提（本节开头）成立时才对：`danger-full-access` 会话里的命令
-  没有遮蔽，默认配置下命令还能经 Windows 程序读。
-- 根平面不受影响。`fs-routing` 行和根 `sandbox-wsl` 行没有这个键，GUI 文件树、目录
-  选择器、人开的终端照常能读到名单内的路径。
+- **空名单零开销**：未配置或为空列表时，不触发探测、不追加挂载或搜索参数。`sandbox: false` 的行不执行 `denyReads`（搜索守卫除外）。配置生效后，每次文件读/写多一次物理路径解析，每次搜索对目标多一次（使用绝对目标时另加一次工作目录）路径解析。
+- **路径格式与展开**：允许 `~`、`~/...`（按发行版用户家目录展开）或绝对 Linux 路径；UNC 路径、Windows 盘符、相对路径及 `~user` 写法在行启动时即报错（`denyReads:` 前缀）。每个条目在发行版内解析为物理路径并折叠 `.`、`..` 与冗余斜杠；重复或被包含的条目自动去重，仅保留最外层。
+- **缺省条目与缓存**：发行版内不存在、非常规文件/目录或 `$HOME` 为空时的 `~` 条目会被跳过，并在应用日志记录 debug 级信息（`denyReads skipped entries for <distro>: …`）。`doctor` 的 `sandbox.deny-reads` 会检查三行名单一致性、`interopVisibility` / `socketIsolation` 前置开关及被跳过或拒绝的条目。探测结果按 `(wslPath, distro, list)` 缓存 60 秒；已在运行的常驻进程保留启动时挂载表直到空闲退出或会话结束。
+- **大小写不敏感挂载拒绝整份名单**：若物理路径位于大小写不敏感的文件系统（如 `/mnt/<drive>`、`exFAT`、`NTFS`、`CIFS/SMB`，常见诱因是 `~/.ssh` 软链接指向 Windows 目录），大小写变体即可绕过路径匹配与挂载屏蔽。解析器在发行版内借助 `stat` 与 `tr` 逐段检查（无法校验或缺少 `stat`/`tr`、路径含换行/回车/首尾空白同样拒绝），发现问题时**拒绝整份名单**：受限命令报 `SANDBOX_INVALID_ROOT`，文件工具所有读写均报 `FS_IO_ERROR`，搜索一律拒绝，并在报错中点名问题条目。解决方法：将目录迁入发行版 ext4 或移出名单；缺乏工具则安装 `stat` 与 `tr`。目前 Windows 侧凭证无法通过 `denyReads` 屏蔽，命令侧请使用 `interopVisibility: masked`。
+- **探测失败按 fail closed 处理**：无法读取发行版路径事实时，受限命令报 `SANDBOX_UNAVAILABLE`，文件工具报 `FS_IO_ERROR`（`denyReads: could not read the distro's path facts`），搜索被拒。修复发行版访问或清空 `denyReads` 即可恢复。
+- **配置冲突拒绝**：名单覆盖当前工作区或包含 `writableRoots` 条目时，受限命令与受限写入均报 `SANDBOX_INVALID_ROOT`；反之允许工作区或可写根内部包含被屏蔽的子路径（屏蔽优先级更高）。
+- **物理路径判重与权限模式规则**：文件工具按 `realpath` 比较目标，工作区内软链接无法绕过；`listDir` 自动隐去父目录下的受控子项；变更操作在 `workspace-write` 下拦截名单目录内的新建/写/删/改，单次提权至 `danger-full-access` 会解除该次变更守卫；读取守卫始终遵循部署默认模式，而搜索守卫无视权限模式（即使处于 `danger-full-access` 会话，命中名单或非规范工作区外搜索目标仍被拒绝，且若工作目录经软链接到达须使用相对路径）。`-L`/`--follow`、`-f`/`--file`、`--ignore-file` 及 `--` 前的位置参数会导致搜索直接拒绝。
+- **两步判定与根平面边界**：路径解析与实际读写/启动 `rg` 之间存在极短两步时间窗（本版不封堵）；根平面（GUI 文件树、目录选择器、用户终端、`fs-routing`、`sandbox-wsl`）不受 `denyReads` 约束。
 
-`pnpm run probe:sandbox` 实测这组遮蔽：名单目录为空且只读，名单文件读不出，遮蔽压过
-包含它的可写授权。
+`pnpm run probe:sandbox` 会实测验证上述遮蔽行为与优先级覆盖关系。
 
 ## 沙箱与预检
 
@@ -578,76 +471,19 @@ profile 不使用会话 runtime 时，设置 `sessionSandbox: false`。
 
 ### 消息语言
 
-插件自作的 UI 文本全部跟随 harness 应用的语言设置：状态面板的路由错误、
-open-in-app 路由的拒绝、目录选择器的标签、`/wsl-doctor` 命令文本，以及拒绝
-与修复消息（`sessionSandbox` 预检判定、`bwrap` 的安装与修复提示、发行版/
-工作目录命令错误）。偏好经宿主 settings 服务从 `locale` 条目的 `preference`
-字段读取，切换语言无需重启应用。
-内置中文（`zh`，含 `zh-CN`、`zh-Hans` 标签）与英文；其他语言渲染英文。
-没有 settings 服务的 profile、或用户从未在设置中选过语言的情况，回退到
-进程的 ICU 默认区域设置——桌面应用中即操作系统 UI 语言——因此临时渲染为
-中文界面的 zh-CN Windows 仍显示中文；显式的设置选择始终优先于该回退。
-一个例外：web 客户端的状态面板与添加工作区的访问方式弹窗目前使用纯中文
-静态文案（未接入消息 catalog）；它们渲染的路由数据仍遵循上述规则。
-消息内的命令、配置键与文件路径一律不翻译。两组消息按设计保持英文：
-`fs-decisions` 中的 `FS_*` 拒绝文本与 fsio 复刻（工具层按字节匹配这些
-字符串）。独立运行的 `scripts/doctor.mjs` 自带 catalog：固定骨架按宿主
-语言渲染——从 Windows 区域设置检测，可用 `--locale <标签>` 或
-`DSH_WSL_DOCTOR_LOCALE` 覆盖——而逐项检查的标题、详情与修复保持英文
-（修复文本携带可复制的命令），`--json` 保持语言无关。
+插件自有界面与提示文案遵循 Harness 应用的语言设置，涵盖：状态面板路由错误、`open-in-app` 路由拒绝信息、目录选择器标签、`/wsl-doctor` 命令输出，以及预检、安装、`bwrap` 修复与发行版/工作目录错误提示。系统通过宿主 `settings` 服务的 `locale` 条目读取偏好，切换后立即生效无需重启；内置支持中文（含 `zh-CN`、`zh-Hans`）与英文，其余语言回退为英文。若 profile 未挂载 `settings` 服务或未手动选过语言，则自动回退至进程 ICU 默认区域设置（桌面端即系统界面语言），显式配置始终优先于回退值。
+
+Web 客户端（状态面板、主机模式提示与访问方式弹窗）同样通过宿主 `locale` 服务跟随应用语言（内置 `client/catalogs.js` 中英词典，缺失该服务时保留中文以兼容独立测试替身）。消息文本中的命令行、配置键名与文件路径保持不译；`fs-decisions` 中的 `FS_*` 错误文本与 `fsio` 复刻信息按设计固定为英文（工具层会逐字节匹配）。独立诊断 CLI（`scripts/doctor.mjs`）的固定输出骨架依据 Windows 区域设置渲染（可通过 `--locale <tag>` 或 `DSH_WSL_DOCTOR_LOCALE` 覆盖），而具体检查标题、依据与可复制修复命令保持英文（`--json` 与 `wsl_doctor` 模型工具始终输出语言无关结构）。
 
 ## 诊断配置问题与拒绝
 
-在会话中模型可以自行运行诊断：`wsl_doctor` 工具（挂载在 `preset-wsl` 内）
-进程内调用 doctor，以逐项清单返回判定——每个检查带显式状态标记、按 distro
-分组、失败项下附可复制的修复——用户只要请求诊断即可。该工具按设计是交互式
-的：`depth: "quick"`（默认）只跑前置项（单 distro 约 10 秒：宿主事实、会话
-沙箱四件套、bubblewrap，以及一次合并的可选工具探测——rg/git/inotifywait——
-无冒烟、无端口勘察），是正确的
-首次调用；`section` 把跟进收窄到一个区域（`host`、`sandbox`、`session`、
-`conf`、`net`、`agent`）；`depth: "full"` 是完整扫描，对所有检查负责。
-`/wsl-doctor` 命令（`wsl-doctor-command` 行，部署具有命令注册表时注册）在
-宿主侧运行同样的诊断——语法 `[quick|full|<分区>] [--distro <名称>]`——并把
-同样的清单渲染在 UI 上，不进模型历史。CLI 镜像同样的范围控制：`--quick` 与
-`--sections <csv>` 限定一次运行探测什么，范围化的 `--json` 报告携带其
-`scope`，裁决总是指明它回答的范围（`--fix` 仍要求完整运行）。
-`DSH_WSL_DOCTOR` 还携带一条现成命令，可在发行版内执行 doctor 脚本（以应用
-自身的运行时当 Node、经 interop）——运行方式为 `sh -c "$DSH_WSL_DOCTOR --json"`。
-`pnpm run doctor` 是一键环境体检：Windows/WSL 版本、每个发行版的 WSL 模式、
-`.wslconfig` 与 `/etc/wsl.conf` 交叉核对、磁盘、时钟、DNS、发行版及其 shell、
-bubblewrap、systemd/Linger、peer 下限、新 agent 握手、残留会话 scope、已知的
-profile 补丁与废弃键陷阱——每个失败附可复制的修复。运行以生效配置下计算的
-裁决（`ready` 或 `blocked`）收尾：`--json` 是机器契约（schemaVersion 2），
-`--fix` 复核它修过的项（插件自有的残留 scope 清扫与 agent 缓存清理是
-自动的；安装软件包需要 `--fix --install` 并显式确认；`--fix-owned` 把运行
-限定在插件自有的这两类），`--all` 检查每个已装发行版，`--bundle <路径>` 写出可附加的诊断文件
-（`--redact` 脱敏路径），`--locale <标签>`（或 `DSH_WSL_DOCTOR_LOCALE`）
-无需重新探测即可选择骨架语言。`--yes` 跳过确认提示（不跳过确认门本身），
-`--read-only` 拒绝与 `--fix` 或 `--install` 同用。`--wsl <路径>` 替换整次
-运行探测所用的 `wsl.exe`，`--cmd <路径>` 替换 Windows 侧读取用的 `cmd.exe`；
-以 `.mjs` 结尾的路径会作为 Node 脚本在当前运行时下执行——这是测试驱动假件
-的接缝，因为 Windows 解析真实的 `System32` 二进制先于 `PATH`。
-判定契约与错误码地图见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
-某行的覆盖是否生效，直接查看 profile 的 `cordis.patch.yml` 与 Plugins 页面：
-桌面应用没有 `dsh` 命令，合成后的 profile 没有命令行视图。
-侧边栏的 **WSL 环境** 面板经 `GET /api/wsl-env/status` 渲染同一份快速摘要；
-`?distro=<名称>&full=1` 运行完整只读诊断，发现插件自有状态可修复时，才显示独立的
-修复动作。该动作以 `POST` 提交同一路由，使用 `--fix-owned` 清扫残留 session scope、
-清理损坏的 agent 缓存并逐一复检。行内显示上次检查时间、来源（手动或后台）与结果结构（各状态计数与分区分布）。
-每个发行版的最后一次结果存放在 `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`
-（宿主未指定 home 时为 `~/.dsh/...`），页面刷新或应用重启后仍可见。加载时会对
-正在运行的发行版在后台做一次快速复核；后台失败会覆盖已存结果，但“完整诊断”和
-“修复”的结果不会被后台复核替换。不标记“已过期”——每个
-已检查行提供“清除”、卡片头部提供“清除全部”，经同一路由的 `DELETE`（可带
-`?distro=`）删除本地保存的结果，不枚举、不探测也不修改发行版；直接删除该文件
-仍可等效重置面板历史。每行提供“快速检查”和“完整诊断”两个只读检查动作；完整
-诊断发现可修复项后，单独显示“修复插件状态”，并在修复后复检。检查按钮在结果出现
-后仍可再次点击。修复只处理插件自有状态（残留 session scope、损坏的 agent 缓存）；
-其余告警保留各自的手动处理办法。它不会安装软件包，也不会改写 Windows 或用户所有的配置。
-在发行版行上方，「插件版本」卡片读取已安装与运行中的插件版本及最新的可安装稳定版；
-它的「一键升级」提交到 `/api/wsl-env/plugin-update`，只有这次点击会调用宿主插件
-管理器的 `updateBundle` 执行安装。
-使用 `scripts/bootstrap.sh <distro>` 检查发行版前置依赖。
+对话过程中可随时让模型调用 `wsl_doctor` 工具（随 `preset-wsl` 挂载）或手动运行 `/wsl-doctor` 命令与独立 CLI：
+- **`wsl_doctor` 模型工具**：默认 `depth: "quick"`（约 10 秒，涵盖宿主机事实、会话沙箱四件套、`bwrap` 与合并的可选工具探测，不跑冒烟与端口扫描）适合作为首轮排查；后续可通过 `section`（`host` / `sandbox` / `session` / `conf` / `net` / `agent`）收窄追踪，或传入 `depth: "full"` 运行全量检查。
+- **`/wsl-doctor [quick|full|<section>] [--distro <name>]`**：在宿主机侧运行同样诊断并将清单直接渲染到界面，不进入模型上下文。未显式传 `--distro` 时尝试从工作目录解析发行版；未命中且生效配置为 `auto` 时会遍历全部已安装发行版（受 `60s` / `120s` 命令预算限制并提示使用 `--distro` 收窄）。
+- **独立 CLI（`pnpm run doctor`）与 `DSH_WSL_DOCTOR`**：支持 `--quick`、`--sections <csv>`、`--all`、`--fix`（自动清理过期 scope 与异常缓存后复检）、`--fix-owned`（仅限插件自有状态）、`--install`（确认后装包）、`--bundle <path>`（配 `--redact` 脱敏）、`--locale <tag>`、`--yes`、`--read-only`、`--wsl <path>`、`--cmd <path>`（其中 `.mjs` 结尾作为 Node 测试替身运行）。裁决合同与错误码对照见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
+- **侧边栏 WSL 环境面板**：通过 `GET /api/wsl-env/status` 呈现快检摘要与 `?distro=<name>&full=1` 完整只读诊断；发现残留 scope 或损坏缓存后解锁一键 `--fix-owned` 修复（`POST`）及按行/全部清理本地结果（`DELETE` 仅清 `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`，不触发探测）。页面加载时仅在后台复核运行中发行版（不覆写完整诊断/修复记录）。顶部「插件版本」卡片通过 `/api/wsl-env/plugin-update` 查看版本并确认触发宿主 `updateBundle` 一键升级。
+
+如需直接确认某项配置是否生效，查看当前 profile 的 `cordis.patch.yml` 与桌面端 Plugins 页面即可；也可使用 `scripts/bootstrap.sh <distro>` 检查前置工具依赖。
 
 | 现象 | 结果 | 处理 |
 |---|---|---|
@@ -665,5 +501,4 @@ profile 补丁与废弃键陷阱——每个失败附可复制的修复。运行
 | 被监视的变更没有通知 | 轮询可能遗漏保留所观察元数据的变更；不保证报错。 | 查看 [LIMITATIONS.md](LIMITATIONS.md) 中的监视器限制。 |
 | 其他发行版的路径被拒绝 | `FS_OUTSIDE_DISTRO`。 | 使用 `distro: ''` 或 `auto` 跟随工作区，或在目标发行版中打开会话。 |
 
-完整错误参考见 [ARCHITECTURE.md — Error codes](ARCHITECTURE.md#error-codes)，
-设计边界见 [LIMITATIONS.md](LIMITATIONS.md)。
+完整错误参考见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#错误码)，设计边界见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)。

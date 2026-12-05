@@ -130,5 +130,33 @@ await check("the probe script names the runtime directory and the strict sockets
   assert.match(script, /readlink -f/);
 });
 
+await check("one caller aborting an in-flight probe rejects immediately without cancelling concurrent callers", async () => {
+  resetSocketIsolationCache();
+  let calls = 0;
+  /** @type {(value: string) => void} */
+  let finish = () => {};
+  /** @type {() => Promise<string>} */
+  const run = () => {
+    calls += 1;
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  };
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled");
+  const aborted = socketMasksFor({ mode: "session-bus", wslPath: "wsl.exe", distro: "ubuntu", run, signal: controller.signal });
+  const peer = socketMasksFor({ mode: "strict", wslPath: "wsl.exe", distro: "ubuntu", run });
+  controller.abort(reason);
+  await assert.rejects(
+    () => aborted,
+    (error) => error === reason && !(error instanceof SocketIsolationError),
+  );
+  assert.equal(calls, 1, "both concurrent callers share one probe");
+  finish(FACTS);
+  assert.deepEqual(await peer, ["/run/user/1000/bus", "/run/user/1000/systemd/private", "/run/dbus/system_bus_socket"]);
+  await socketMasksFor({ mode: "session-bus", wslPath: "wsl.exe", distro: "ubuntu", run });
+  assert.equal(calls, 1, "the settled probe remains cached for later callers");
+});
+
 for (const [name, fn] of checks) await runCheck(name, fn);
 console.log(`\n${passed} socket-isolation checks pass`);

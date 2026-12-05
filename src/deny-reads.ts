@@ -44,6 +44,7 @@
  */
 
 import { isPosixAbsolute, linuxPathContains, normalizeLinuxPath } from "./paths.js";
+import { raceProbeAbort } from "./wsl.js";
 
 /** The physical paths a resolved deny list hides: directories with their subtrees, files exactly. */
 export interface DenyMasks {
@@ -473,8 +474,9 @@ export async function resolveDenyMasks(options: {
   }
   let facts: DenyFacts;
   try {
-    facts = await pending;
+    facts = await raceProbeAbort(pending, options.signal);
   } catch (error) {
+    options.signal?.throwIfAborted();
     const reason = error instanceof Error ? error.message : String(error);
     throw new DenyReadsProbeError(`denyReads: could not read the distro's path facts (${reason}); fix the distro access or clear denyReads to accept the partial boundary`);
   }

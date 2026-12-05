@@ -289,5 +289,24 @@ await check("the guard probes through the caller's transport and distro, not the
   assert.deepEqual(probe?.slice(-1), ["~/proj/secrets"], "the entry rides the probe verbatim");
 });
 
+await check("aborting while the denyReads probe is in flight settles immediately as unresolved", async () => {
+  resetDenyReadsCache();
+  try {
+    const controller = new AbortController();
+    const pending = searchDenyGuard({
+      ...INPUT,
+      run: () => new Promise(() => {}),
+      signal: controller.signal,
+    });
+    controller.abort(new Error("search cancelled"));
+    const verdict = await pending;
+    assert.ok("refuse" in verdict);
+    assert.equal(verdict.refuse, "unresolved");
+    if ("detail" in verdict) assert.match(verdict.detail, /search cancelled/);
+  } finally {
+    resetDenyReadsCache();
+  }
+});
+
 for (const [name, fn] of checks) await runCheck(name, fn);
 console.log(`\n${passed} search-deny checks pass`);

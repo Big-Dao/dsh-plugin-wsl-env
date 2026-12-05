@@ -345,6 +345,34 @@ await check("an invalid entry throws DenyReadError naming it, before any probe",
   assert.equal(called, 0);
 });
 
+await check("one caller aborting an in-flight probe rejects immediately without cancelling concurrent callers", async () => {
+  resetDenyReadsCache();
+  let calls = 0;
+  /** @type {(value: string) => void} */
+  let finish = () => {};
+  /** @type {() => Promise<string>} */
+  const run = () => {
+    calls += 1;
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  };
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled");
+  const aborted = resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run, signal: controller.signal });
+  const peer = resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run });
+  controller.abort(reason);
+  await assert.rejects(
+    () => aborted,
+    (error) => error === reason && !(error instanceof DenyReadsProbeError),
+  );
+  assert.equal(calls, 1, "both concurrent callers share one probe");
+  finish(FACTS);
+  assert.deepEqual((await peer).masks, { dirs: ["/home/u/.ssh"], files: ["/home/u/.git-credentials"] });
+  await resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run });
+  assert.equal(calls, 1, "the settled probe remains cached for later callers");
+});
+
 await check("masks.dirs with trailing slashes normalize and still match", () => {
   const parsed = parseDenyReadsFacts("d /home/u/.ssh/\nf /home/u/.netrc\n", ["~/.ssh/", "~/.netrc"]);
   assert.deepEqual(parsed.masks, { dirs: ["/home/u/.ssh"], files: ["/home/u/.netrc"] });

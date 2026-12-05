@@ -36,6 +36,8 @@
  * @module dsh-plugin-wsl-env/socket-isolation
  */
 
+import { raceProbeAbort } from "./wsl.js";
+
 /** The three socket-isolation stances a confined command profile can take. */
 export type SocketIsolation = "off" | "session-bus" | "strict";
 
@@ -190,8 +192,9 @@ export async function socketMasksFor(options: {
   }
   let facts: SocketIsolationFacts;
   try {
-    facts = await entry.pending;
+    facts = await raceProbeAbort(entry.pending, options.signal);
   } catch (error) {
+    options.signal?.throwIfAborted();
     const reason = error instanceof Error ? error.message : String(error);
     throw new SocketIsolationError(options.mode, `socketIsolation: ${options.mode} could not read the distro's socket facts (${reason}); fix the distro access or set socketIsolation: off to accept the partial boundary`);
   }

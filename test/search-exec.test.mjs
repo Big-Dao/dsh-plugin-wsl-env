@@ -12,6 +12,8 @@
  */
 import assert from "node:assert/strict";
 import { AgentUnavailableError, CwdError, SpawnError } from "../lib/agent-errors.js";
+import { resetDenyReadsCache } from "../lib/deny-reads.js";
+import { searchDenyGuard } from "../lib/search-deny.js";
 import { searchExecutionHandle } from "../lib/search-exec.js";
 
 /**
@@ -408,6 +410,36 @@ check("a search cancelled before it starts never asks the guard", async () => {
   })));
   assert.deepEqual(await handle.done, { exitCode: null, signal: "SIGTERM" });
   assert.equal(guarded, 0, "the guard was not consulted");
+});
+
+check("kill() during an in-flight denyReads probe settles immediately as killed", async () => {
+  resetDenyReadsCache();
+  try {
+    const agent = fakeAgent([]);
+    const handle = searchExecutionHandle(/** @type {Parameters<typeof searchExecutionHandle>[0]} */ (/** @type {AgentSearchOptions} */ ({
+      agent,
+      cwd: CWD,
+      argv: ARGV,
+      distro: DISTRO,
+      guard: (guardSignal) => searchDenyGuard({
+        argv: ARGV,
+        cwd: CWD,
+        entries: ["~/.ssh"],
+        wslPath: "wsl.exe",
+        distro: DISTRO,
+        run: () => new Promise(() => {}),
+        resolvePath: async (linuxPath) => linuxPath,
+        signal: guardSignal,
+      }),
+      spawnFallback: () => assert.fail("a killed search must not fall back"),
+    })));
+    /** @type {NonNullable<SearchHandle["kill"]>} */ (handle.kill)();
+    assert.deepEqual(await handle.done, { exitCode: null, signal: "SIGTERM" });
+    assert.equal(stderrOf(handle), "", "no refusal text is left for a caller that reads the streams");
+    assert.equal(agent.calls.length, 0, "nothing ran");
+  } finally {
+    resetDenyReadsCache();
+  }
 });
 
 for (const [name, fn] of checks) await runCheck(name, fn);

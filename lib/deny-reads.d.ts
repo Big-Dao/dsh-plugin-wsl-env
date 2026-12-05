@@ -134,7 +134,8 @@ export declare function validateDenyReadsConfig(values: readonly string[] | unde
  *     distro has no usable `stat` or `tr`, `stat` reports no device and inode
  *     number, or the physical path cannot be reported truthfully on one line
  *     (it contains a line break, or begins or ends with a space or tab — the
- *     parser would read it back altered). A check that did not run is never
+ *     parser would read it back altered), or the fold's `tr` fails partway.
+ *     A check that did not run is never
  *     reported as "nothing found".
  *
  * A symlink resolves through `readlink -f`, so a reported path is the one a

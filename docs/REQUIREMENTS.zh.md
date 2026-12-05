@@ -37,7 +37,7 @@ R33 登记于 2026-12-04，尚未发布（功能仍在 `Unreleased`，没有版�
 | ID | 需求（一句话） | 权威规格 | 依据 | 验证 | 残差 |
 |---|---|---|---|---|---|
 | R1 | 命令在发行版内执行：`wsl.exe -d <distro> --cd <linux dir> --exec <login shell> -lc <cmd>`，登录 shell 不硬编码 | README「Using it」；ARCHITECTURE「The four service providers」「Failure mode」 | ①②④⑤⑥：命令形态与 `-lc` 语义成文；`WSL_E_*`（stdout/UTF-16/exit 255）与 cwd 回退 exit-0 两类陷阱显式转报错；agent/one-shot 双路径定义 | `shell.test.mjs`、`wsl.test.mjs`、`agent-exec.test.mjs`；probe:sandbox-shell；probe:agent 三条 on/off 对比腿 | — |
-| R2 | 文件工具读写真实发行版文件：单一 agent 基座（ext4），share 基座不复存在 | ARCHITECTURE「The filesystem substrate」；LIMITATIONS 首节 | ①②③⑤：读/写/身份在 ext4、原生符号链接与 mode 位；`createIfAbsent` no-replace 关闭 TOCTOU、版本随写 op 下发并在 rename 前复核（`FS_STALE_VERSION`）；`writeBytes` 精确字节写经同一守卫与原子发布（无解码、无 diff basis，NUL 安全）；新文件 0600、agent 失联 fail-closed 均为明文；0600 与反斜杠文件名为已声明极限 | `fs-substrate.test.mjs`、`fsio-agent.test.mjs`、`agent-fs-script.test.mjs`、`provider.test.mjs`（守卫链）、`fs.boot.test.mjs`；probe:substrate 8/8 | rename 后无目录 fsync（OI-5，已入 LIMITATIONS） |
+| R2 | 文件工具读写真实发行版文件：单一 agent 基座（ext4），share 基座不复存在 | ARCHITECTURE「The filesystem substrate」；LIMITATIONS 首节 | ①②③⑤：读/写/身份在 ext4、原生符号链接与 mode 位；`createIfAbsent` no-replace 关闭 TOCTOU、版本随写 op 下发并在 rename 前复核（`FS_STALE_VERSION`）；`writeBytes` 精确字节写经同一守卫与原子发布（无解码、无 diff basis，NUL 安全）；新文件 0600、agent 失联 fail-closed 均为明文；0600 与反斜杠文件名为已声明极限 | `fs-substrate.test.mjs`、`fsio-agent.test.mjs`、`agent-fs-script.test.mjs`、`provider.test.mjs`（守卫链）、`fs.boot.test.mjs`；probe:substrate 8/8 | 目录 fsync 尽力执行（拒绝目录 fsync 的文件系统静默降级至对端承诺，见 LIMITATIONS） |
 | R3 | 会话级环境绑定：distro 目录自动绑 `wsl` preset，Windows 目录保持原生 | ARCHITECTURE「How the pieces are mounted」；README「Architecture」 | ①②④：触发条件与 isolate realms 机制成文；registry/agent-loop 两棵树不相交的设计约束可复核 | `preset-choice.test.mjs`、`auto-preset.test.mjs`；doctor `session.preset-seam` | 猴补上游 `agents.createSession` 的接缝风险已转 promotion-map 跟踪；doctor 暴露其 active/inactive（非本仓可独立修） |
 | R4 | GUI 终端按会话路由：WSL 目录会话得发行版 shell，Windows 目录会话得 PowerShell（`hostSessions`） | ARCHITECTURE「Why the terminal provider is app-level」；LIMITATIONS 终端诸条 | ①②③⑤：路由判定、无目录启动落发行版、idle/busy/unknown 三态回收（`unknown` 必须暂停回收）逐项规定；tab 标题极限给出根因、上游提案与用户缓解 | `terminal.test.mjs`（terminalRoute 判定）、`terminal-activity.test.mjs`；probe:terminal | tab 标题读 `WSL`（UPSTREAM-TERMINAL-TITLE）；host 终端 unknown 不回收——均为已声明边界 |
 | R5 | 目录选择器分层为 Windows 路径与 WSL 发行版两支，并列出已装发行版及其层级 | README「Install」；CONFIGURATION `directory-picker-wsl` 行 | ①②③⑤：根级列表、`includeHostHome`/`maxEntries`/`preferredDistro`、常驻 out 时 one-shot 回退；换行符文件名极限的边界论证闭合（`/` 不可能出现在名字里） | `listing.test.mjs`（`maxEntries` 封顶、行解析）；probe:picker | `preferredDistro` 决定的根级 `path`/`home` 领位、`includeHostHome` 的排序姿态：单测与探针都没有断言（探针只查成员构成与截断旗标） |
@@ -84,10 +84,10 @@ R33 登记于 2026-12-04，尚未发布（功能仍在 `Unreleased`，没有版�
 | OI-1 | 非功能无量化目标：冷启动上界、常驻 agent 内存上界、watch 通知延迟上界均无规定 | 决策待定（开发工具语境可辩护，企业语境缺口） | 本表 R20 残差 |
 | OI-3 | 默认翻转（substrate、协议 v3→v4）无灰度、无遥测；迁移安全押在 boot 拒绝与响亮错误上 | OSS 取舍，企业语境缺口 | CHANGELOG 0.3.0 / 0.7.3 |
 | OI-4 | 端口轮询经共享 agent 使常驻进程永不闲置回收（LIMITATIONS 已记）；工程修复＝移出共享 agent 或改 one-shot | 工程项 | `lib/shell-env.js:173`（端口扫描）、`:190`（刷新计时器） |
-| OI-5 | 发布后无目录 fsync，shell agent 忽略 `sync -f` 失败；机器崩溃可能丢失数据或目录项（见 LIMITATIONS） | 工程项 | `agent/wsl-agent.sh`、`agent/native/spike/src/main.rs` |
 
+OI-5 已解决：`agent/native/crate/src/main.rs`（`sync_dir` + 跨文件系统 `move` 的 `sync_all`）与 `agent/wsl-agent.sh`（`write`/`move`/`delete` 后的 `sync -d`）已对齐，两个随发 musl 二进制已重编。
 OI-7 已解决（2026-10-19）：`test/fs-routing.test.mjs` 已进入 `test:unit` 与
 `test:coverage` 两个清单；新增的 `test/distro-route.test.mjs` 也同步加入。
 
-OI-1 至 OI-3 属流程决策而非文档补课；OI-4/OI-5 是可独立处置的工程项。
+OI-1 至 OI-3 属流程决策而非文档补课；OI-4 是可独立处置的工程项。
 OI-6（工作区未提交三件套）已随 `6e6128a`（0.8.0）解决，自本表移除。

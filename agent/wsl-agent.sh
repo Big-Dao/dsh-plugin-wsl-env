@@ -778,6 +778,7 @@ fs_delete() {
     err=$(cat "$ERR_FILE")
     fs_fail "$(fs_classify "$err")" "$err"
   }
+  sync -d -- "$(dirname -- "$path")" 2>/dev/null || :
 }
 
 fs_move() {

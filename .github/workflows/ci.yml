@@ -140,12 +140,12 @@ jobs:
 
   # The native agent is a separate codebase (std-only Rust) with its own wire
   # behaviour; the plugin's Node suite never compiles it. This job builds the
-  # spike from source, runs its manual suite against that build, then runs the
-  # same suite against the binary committed in the package — the artifact the
-  # host copies into a distro. The runner image carries Rust through rustup,
+  # native binary from source, runs its test suite against that build, then runs
+  # the same suite against the binary committed in the package — the artifact
+  # the host copies into a distro. The runner image carries Rust through rustup,
   # and the repository-root rust-toolchain.toml pins the version it builds with.
   native:
-    name: native spike (x86_64)
+    name: native agent (x86_64)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -156,12 +156,12 @@ jobs:
         with:
           node-version: "24"
           # no pnpm install in this job: no store to cache
-      - name: Build the spike
-        run: cargo build --release --manifest-path agent/native/spike/Cargo.toml
+      - name: Build the native agent
+        run: cargo build --release --manifest-path agent/native/crate/Cargo.toml
       - name: Test the source-built binary
-        run: node agent/native/spike/test.mjs agent/native/spike/target/release/dsh-wsl-agent-spike
+        run: node agent/native/crate/test.mjs agent/native/crate/target/release/dsh-wsl-agent
       - name: Test the committed package binary
-        run: node agent/native/spike/test.mjs agent/native/linux-x86_64/dsh-wsl-agent
+        run: node agent/native/crate/test.mjs agent/native/linux-x86_64/dsh-wsl-agent
 
   # The package must run on glibc (Ubuntu/Debian) and musl (Alpine) distros.
   # Static musl covers both. Both targets link through the pinned
@@ -210,11 +210,11 @@ jobs:
       - name: Build x86_64 musl
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          cargo zigbuild --release --target x86_64-unknown-linux-musl --manifest-path agent/native/spike/Cargo.toml
+          cargo zigbuild --release --target x86_64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
       - name: Build aarch64 musl
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          cargo zigbuild --release --target aarch64-unknown-linux-musl --manifest-path agent/native/spike/Cargo.toml
+          cargo zigbuild --release --target aarch64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
       # The pinned recipe (rust-src component + the path remap above) reproduces
       # the committed bytes across runners (#118). Require the match: a drift
       # means the committed artifact was not built with this recipe, so rebuild
@@ -224,7 +224,7 @@ jobs:
         run: |
           status=0
           for arch in x86_64 aarch64; do
-            built="agent/native/spike/target/${arch}-unknown-linux-musl/release/dsh-wsl-agent-spike"
+            built="agent/native/crate/target/${arch}-unknown-linux-musl/release/dsh-wsl-agent"
             committed="agent/native/linux-${arch}/dsh-wsl-agent"
             echo "== ${arch}"
             sha256sum "$built" "$committed"
@@ -239,7 +239,7 @@ jobs:
           node-version: "24"
           # no pnpm install in this job: no store to cache
       - name: Test the x86_64 musl binary
-        run: node agent/native/spike/test.mjs agent/native/spike/target/x86_64-unknown-linux-musl/release/dsh-wsl-agent-spike
+        run: node agent/native/crate/test.mjs agent/native/crate/target/x86_64-unknown-linux-musl/release/dsh-wsl-agent
       # The aarch64 binary ships to Windows-on-ARM sessions, so "build-tested
       # only" is not enough: run the full 18-check suite under qemu-user. The
       # static musl binary and the v5 frames are host-OS-free, so user-mode
@@ -252,17 +252,17 @@ jobs:
         # exec of the aarch64 ELF transparent.
         run: sudo apt-get install -y --no-install-recommends qemu-user qemu-user-binfmt
       - name: Test the aarch64 musl binary under qemu
-        run: node agent/native/spike/test.mjs agent/native/spike/target/aarch64-unknown-linux-musl/release/dsh-wsl-agent-spike
+        run: node agent/native/crate/test.mjs agent/native/crate/target/aarch64-unknown-linux-musl/release/dsh-wsl-agent
       - name: Test the committed aarch64 binary under qemu
-        run: node agent/native/spike/test.mjs agent/native/linux-aarch64/dsh-wsl-agent
+        run: node agent/native/crate/test.mjs agent/native/linux-aarch64/dsh-wsl-agent
       # The committed binaries are the shipped bytes; they were compared with
       # this job's own build above. Record the hashes so a run can be tied to
       # the artifact it produced and the summary shows what was verified.
       - name: Record the artifact checksums
         run: |
-          cd agent/native/spike/target
-          sha256sum x86_64-unknown-linux-musl/release/dsh-wsl-agent-spike \
-            aarch64-unknown-linux-musl/release/dsh-wsl-agent-spike \
+          cd agent/native/crate/target
+          sha256sum x86_64-unknown-linux-musl/release/dsh-wsl-agent \
+            aarch64-unknown-linux-musl/release/dsh-wsl-agent \
             | tee SHASUMS256.txt
           cat SHASUMS256.txt >> "$GITHUB_STEP_SUMMARY"
       # The upload action is a tag rather than a SHA because the artifact is a
@@ -272,9 +272,9 @@ jobs:
         with:
           name: native-package
           path: |
-            agent/native/spike/target/x86_64-unknown-linux-musl/release/dsh-wsl-agent-spike
-            agent/native/spike/target/aarch64-unknown-linux-musl/release/dsh-wsl-agent-spike
-            agent/native/spike/target/SHASUMS256.txt
+            agent/native/crate/target/x86_64-unknown-linux-musl/release/dsh-wsl-agent
+            agent/native/crate/target/aarch64-unknown-linux-musl/release/dsh-wsl-agent
+            agent/native/crate/target/SHASUMS256.txt
           if-no-files-found: error
 
   # WSL-202's container leg: the shell agent runs in the non-Ubuntu families'

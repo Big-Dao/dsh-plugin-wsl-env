@@ -1,11 +1,11 @@
 /**
- * Spike test for the native agent prototype (ADR 0002, stage 2).
+ * Integration suite for the native in-distro agent (`dsh-wsl-agent`, ADR 0002).
  *
- * It drives the Rust binary over the real v7 frames and compares the shape
+ * Drives the Rust binary over the real v7 frames and compares the shape
  * with the shipped shell agent where it matters. Not part of the unit suite:
- * the binary is built on demand.
+ * runs against a built target binary or the committed static musl artifacts.
  *
- *   node agent/native/spike/test.mjs [path-to-binary]
+ *   node agent/native/crate/test.mjs [path-to-binary]
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -20,7 +20,7 @@ import { WslAgent } from "../../../lib/agent.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..");
-const binary = process.argv[2] ?? join(here, "target", "release", "dsh-wsl-agent-spike");
+const binary = process.argv[2] ?? join(here, "target", "release", "dsh-wsl-agent");
 const shellAgent = join(repo, "agent", "wsl-agent.sh");
 const nativeRunner = process.env.DSH_NATIVE_TEST_RUNNER;
 
@@ -203,7 +203,7 @@ await check("two EXECs run concurrently; the short one settles first", async () 
   const [slowResult, fastResult] = await Promise.all([slow, fast]);
   assert.equal(fastResult.stdout.toString(), "fast");
   assert.equal(slowResult.stdout.toString(), "slow");
-  assert.deepEqual(order, ["fast", "slow"], "the shell agent is serial; the spike is not");
+  assert.deepEqual(order, ["fast", "slow"], "the shell agent is serial; the native agent is not");
   await session.close();
 });
 
@@ -429,7 +429,7 @@ await check("the hinted read opens non-blocking and judges the opened fd", async
   // O_NONBLOCK (it cannot hang on a swapped-in FIFO) and judge the opened
   // fd's own metadata, not the path again. The low-level read keeps the
   // blocking streaming open.
-  const source = readFileSync(join(repo, "agent", "native", "spike", "src", "main.rs"), "utf8");
+  const source = readFileSync(join(repo, "agent", "native", "crate", "src", "main.rs"), "utf8");
   const readBody = source.slice(source.indexOf('"read" => {'), source.indexOf('"write" => {'));
   assert.match(readBody, /custom_flags\(if hinted_regular \{ O_NONBLOCK \} else \{ 0 \}\)/, "the hinted open cannot hang");
   assert.match(readBody, /file\s*\.\s*metadata\(\)/, "the type is judged on the opened fd");
@@ -1078,7 +1078,7 @@ await check("a truncated EXEC at EOF is refused, never spawned", async () => {
 });
 
 await check("a truncated FSB at EOF is refused, never dispatched", async () => {
-  const root = mkdtempSync(join(tmpdir(), "spike-trunc-fsb-"));
+  const root = mkdtempSync(join(tmpdir(), "native-trunc-fsb-"));
   try {
     const target = join(root, "keep.txt");
     writeFileSync(target, "keep");
@@ -1094,4 +1094,59 @@ await check("a truncated FSB at EOF is refused, never dispatched", async () => {
   }
 });
 
-console.log(`\n${passed} native spike checks pass`);
+await check("FS mutations fsync containing directories (OI-5 parity) across write/move/delete", async () => {
+  const source = readFileSync(join(repo, "agent", "native", "crate", "src", "main.rs"), "utf8");
+  assert.match(source, /fn sync_dir\(/, "the native agent defines best-effort directory fsync");
+  const writeArm = source.slice(source.indexOf('"write" => {'), source.indexOf('"list" => {'));
+  const deleteArm = source.slice(source.indexOf('"delete" => {'), source.indexOf('"move" => {'));
+  const moveArm = source.slice(source.indexOf('"move" => {'), source.indexOf('_ => Err(("protocol"'));
+  assert.match(writeArm, /sync_dir\(directory\)/, "write fsyncs destination directory");
+  assert.match(deleteArm, /sync_dir\(/, "delete fsyncs containing directory");
+  assert.match(moveArm, /sync_dir\(directory\)/, "move fsyncs destination directory");
+  assert.match(moveArm, /dst_file\.sync_all\(\)\?/, "cross-device move fsyncs the staged temp file");
+
+  const root = mkdtempSync(join(tmpdir(), "native-durability-"));
+  const sub = join(root, "sub");
+  mkdirSync(sub);
+  const session = new Session(binary, []);
+  try {
+    await session.hello;
+    const first = join(root, "a.txt");
+    const moved = join(sub, "b.txt");
+    const w = await session.fs({ op: "write", args: [first, "644", "no-replace", "-", "durable\n"] });
+    assert.equal(w.exitCode, 0, w.stderr);
+    const m = await session.fs({ op: "move", args: [first, moved, "600", "no-replace", "-", "-"] });
+    assert.equal(m.exitCode, 0, m.stderr);
+    assert.equal(existsSync(first), false);
+    assert.equal(readFileSync(moved, "utf8"), "durable\n");
+    const d = await session.fs({ op: "delete", args: [moved, "-"] });
+    assert.equal(d.exitCode, 0, d.stderr);
+    assert.equal(existsSync(moved), false);
+  } finally {
+    await session.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+await check("FS read rejects malformed or non-positive window arguments as protocol errors", async () => {
+  const session = new Session(binary, []);
+  try {
+    await session.hello;
+    for (const [offset, max, pattern] of [
+      ["bad", "1024", /offset is not a number/],
+      ["+1", "1024", /offset is not a number/],
+      ["0", "bad", /max is not a number/],
+      ["0", "0", /max must be positive/],
+    ]) {
+      const result = await session.fs({ op: "read", args: ["/etc/hostname", offset, max] });
+      assert.equal(result.reason, "protocol", `${offset}/${max} is a protocol refusal`);
+      const [, wireReason, encoded] = result.stderr.toString("utf8").trim().split("|");
+      assert.equal(wireReason, "protocol");
+      assert.match(decodeB64(encoded ?? "").toString("utf8"), pattern);
+    }
+  } finally {
+    await session.close();
+  }
+});
+
+console.log(`\n${passed} native agent checks pass`);

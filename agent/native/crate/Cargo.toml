@@ -1,0 +1,9 @@
+[package]
+name = "dsh-wsl-agent"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "dsh-wsl-agent"
+path = "src/main.rs"

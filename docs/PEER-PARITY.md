@@ -141,24 +141,23 @@ declared extensions, listed at the end.
    `FS_NOT_FOUND`). The peer throws `file changed since it was read`
    (`FS_STALE_VERSION`, `lib/index.js:939` via `requireFile` at `:1031`) for
    both. Pinned by `test/fs-substrate.test.mjs`.
-6. **Publication durability (shell agent, 2026-11-06).** After the publish
-   rename, the shell agent fsyncs the destination's containing directory
-   (`sync -d`, best effort), so a power loss cannot lose an entry whose file
-   contents already survived. The peer's publication makes no directory-fsync
-   promise, and the native agent keeps its file-level `sync_all` only
-   (`agent/native/spike/src/main.rs` stat write path) — the divergence holds
-   until the native binary's next build. Filesystems that refuse a directory
-   fsync (and `sync` builds without `-d`) degrade to the peer's promise
-   silently.
+6. **Publication durability (shell and native agents).** After a publish
+   rename/hard-link (`write` or `move`), and after an unlink (`delete`), both
+   the shell agent (`sync -d`, best effort) and the native agent (`sync_dir` in
+   `agent/native/crate/src/main.rs`, plus `sync_all` on cross-device `move`
+   staging) fsync the containing directory best effort so a power loss cannot
+   lose a directory entry whose file contents already survived. The peer's
+   publication makes no directory-fsync promise. Filesystems that refuse a
+   directory fsync (and `sync` builds without `-d`) degrade silently to the
+   peer's promise.
 
-7. **Frame-validation hardening (shell agent, 2026-11-06).** The shell agent
-   validates every numeric frame field it acts on — EXEC/FS `timeout_s` and
-   `nargs` (mirroring the FSB checks), and fs_read's `offset`/`max`, where a
-   malformed or non-positive window is a protocol-class refusal rather than a
-   silent empty answer. The native binary trusts the host's numerics the same
-   way it always has; the divergence holds until its next build. The host
-   always sends numerics, so this is drift-hardening at the trust boundary,
-   not a behavioral change for any caller.
+7. **Frame-validation hardening (shell and native agents).** Both the shell
+   agent and the native agent (`agent/native/crate/src/main.rs`) validate
+   numeric frame bounds on `fs_read` (`offset`/`max`), where a malformed or
+   non-positive window is refused with `protocol` rather than answered as an
+   empty slice. The shell agent also validates EXEC/FS `timeout_s` and `nargs`.
+   The host always sends numerics, so this is drift-hardening at the trust
+   boundary, not a behavioral change for any caller.
 
 8. **Permission classification on the distro path.** The local peer (rc.2 through alpha.3) routes
    `EACCES`/`EPERM` through `fsErrorFromErrno` to `FS_PERMISSION_DENIED` with
@@ -209,7 +208,7 @@ host call would touch the wrong filesystem); protocol v7
 
 Pinned by `test/fs-substrate.test.mjs` (patch/delete/move over the live v7
 script), `test/composition.test.mjs` (routing forwards the three ops),
-`agent/native/spike/test.mjs` (both agents: batch, delete, move, capabilities)
+`agent/native/crate/test.mjs` (both agents: batch, delete, move, capabilities)
 and `test/agent-protocol.test.mjs` (HELLO caps, FSERR, FSB encoding).
 Divergence 4's binary/UTF-8 dialect note now also covers the patch path, which
 re-reads through `readForEdit`.

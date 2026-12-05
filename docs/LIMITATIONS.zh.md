@@ -29,10 +29,10 @@ Windows 侧 share 后端（`substrate: "share"`）在启动时被拒绝；WSL �
   会重新校验版本。不匹配时返回 `FS_STALE_VERSION`，但检查与 rename 之间发生的
   变更仍可能被覆盖。
 - **被取消的写入结果可能是未知的** —— 重试前先检查文件。
-- **写入的崩溃持久性取决于平台的 `sync -d`。** 被暂存的文件会 sync，
-  rename 之后所在目录也会尽力 fsync（shell agent）。native agent 目前只有
-  文件级 `sync_all` —— 见 peer 对齐文档的分歧注记。拒绝目录 fsync 的
-  文件系统保持与对端相同的承诺。
+- **写入与删除的崩溃持久性取决于平台的目录 fsync。** 被暂存的文件会先落盘 sync，
+  `write` / `move` / `delete` 发布或删除后，shell agent（`sync -d`）与 native agent
+  （`sync_dir` 目录 `sync_all`）都会对所在目录尽力执行 fsync。拒绝目录 fsync（或
+  不含 `-d` 的 `sync` 构建）的文件系统会静默降级为对端同级承诺。
 - **shell agent 的工具下限是 GNU 套件。** 它需要 coreutils、GNU `find`
   （`-printf`）、`realpath`、`od` 与 GNU `dd`（`iflag`，`regular` 提示读的
   非阻塞打开需要）；最小化 BusyBox 镜像（未装 `findutils` 的 Alpine）会在

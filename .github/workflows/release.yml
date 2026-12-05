@@ -159,8 +159,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-user qemu-user-binfmt
-          node agent/native/spike/test.mjs agent/native/linux-x86_64/dsh-wsl-agent
-          node agent/native/spike/test.mjs agent/native/linux-aarch64/dsh-wsl-agent
+          node agent/native/crate/test.mjs agent/native/linux-x86_64/dsh-wsl-agent
+          node agent/native/crate/test.mjs agent/native/linux-aarch64/dsh-wsl-agent
   publish:
     name: publish and release
     # A manual dispatch is the candidate smoke's dry run: it stops before any

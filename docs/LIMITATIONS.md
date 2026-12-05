@@ -24,11 +24,12 @@ operations never use the 9p share.
   `FS_STALE_VERSION`, but a change between check and rename can still be overwritten.
 - **A cancelled write can have an unknown outcome** — inspect the file before
   retrying.
-- **A successful write is as crash-durable as the platform's `sync -d`.** The
-  staged file is synced, and the containing directory is fsynced best effort
-  after the rename (shell agent). The native agent keeps its file-level
-  `sync_all` only — see the peer-parity divergence note. A filesystem that
-  refuses a directory fsync keeps the peer's own promise.
+- **Crash durability on publish and delete depends on platform directory fsync.**
+  The staged file is synced first, and both the shell agent (`sync -d`) and the
+  native agent (`sync_dir` directory `sync_all`) best-effort fsync the
+  containing directory after `write`, `move`, and `delete`. A filesystem that
+  refuses directory fsync (or a `sync` build without `-d`) degrades silently to
+  the peer's own promise.
 - **The shell agent's tool floor is GNU.** It needs coreutils, GNU `find`
   (`-printf`), `realpath`, `od`, and GNU `dd` (`iflag`, for the `regular`-hinted
   read's non-blocking open); a minimal BusyBox image (Alpine without

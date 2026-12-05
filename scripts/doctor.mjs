@@ -73,6 +73,7 @@ import { parseDistroList } from "../lib/wsl.js";
 import { AGENT_NAME, PROTOCOL_VERSION, encodeExecFrame, encodeFsbFrame, parseAgentLine } from "../lib/agent-protocol.js";
 import { bwrapArgvPrefix } from "../lib/bwrap.js";
 import { validateWritableRootsConfig, writableRootsCheckArgv } from "../lib/writable-roots.js";
+import { denyReadsConflict, denyReadsProbeArgv, parseDenyReadsFacts, validateDenyReadsConfig } from "../lib/deny-reads.js";
 import { parseSocketIsolationFacts, socketIsolationProbeScript, socketMaskPaths } from "../lib/socket-isolation.js";
 import { sessionScopeSweepScript } from "../lib/session-scope.js";
 import { parseListeningPorts, procNetScript } from "../lib/ports.js";
@@ -668,6 +669,9 @@ const QUICK_SECTIONS = ["host", "session", "sandbox"];
  * @property {string} interopVisibility - the one-key stance (`""` unset, `visible`, `masked` or `disabled`); when set it takes precedence over `maskWindowsDrive`.
  * @property {string[]} writableRoots - the `wsl-shell` row's extra `workspace-write` grants (the command plane).
  * @property {string[]} writableRootsFs - the `wsl-fs` row's grants; the two rows must agree.
+ * @property {string[]} denyReads - the `wsl-shell` row's hidden paths (command plane).
+ * @property {string[]} denyReadsFs - the `wsl-fs` row's hidden paths (file tools).
+ * @property {string[]} denyReadsSubprocess - the `subprocess-wsl` row's hidden paths (search).
  * @property {string} socketIsolation - the command/write rows' socket stance (`off`, `session-bus` or `strict`).
  * @property {string} source - where the values came from.
  * @property {string[]} overrides - the profile layers that changed keys, "`<name>`: `<keys>`".
@@ -998,13 +1002,17 @@ export function rowList(block, key) {
  */
 export function effectiveConfig(dshHome, root) {
   /** @type {EffectiveConfig} */
-  let config = { distro: "auto", sessionSandbox: "true", agentBackend: "auto", sandbox: "true", maskWindowsDrive: "false", interopVisibility: "", writableRoots: [], writableRootsFs: [], socketIsolation: "off", source: "the shipped preset", overrides: [] };
+  let config = { distro: "auto", sessionSandbox: "true", agentBackend: "auto", sandbox: "true", maskWindowsDrive: "false", interopVisibility: "", writableRoots: [], writableRootsFs: [], denyReads: [], denyReadsFs: [], denyReadsSubprocess: [], socketIsolation: "off", source: "the shipped preset", overrides: [] };
   let recognized = false;
   const shipped = readFileSync(join(root, "cordis.patch.yml"), "utf8");
   const preset = rowBlock(shipped, "preset-wsl");
   const routing = rowBlock(shipped, "fs-routing");
+  const shippedSubprocess = rowBlock(shipped, "subprocess-wsl");
   config.writableRoots = rowList(rowBlock(preset, "wsl-shell"), "writableRoots") ?? [];
   config.writableRootsFs = rowList(rowBlock(preset, "wsl-fs"), "writableRoots") ?? [];
+  config.denyReads = rowList(rowBlock(preset, "wsl-shell"), "denyReads") ?? [];
+  config.denyReadsFs = rowList(rowBlock(preset, "wsl-fs"), "denyReads") ?? [];
+  config.denyReadsSubprocess = rowList(shippedSubprocess, "denyReads") ?? [];
   const distro = rowKey(preset, "distro");
   const sessionSandbox = rowKey(preset, "sessionSandbox");
   const agentBackend = rowKey(preset, "agentBackend");
@@ -1016,7 +1024,8 @@ export function effectiveConfig(dshHome, root) {
   const fsSandbox = rowKey(rowBlock(preset, "wsl-fs"), "sandbox");
   const routingSandbox = rowKey(routing, "sandbox");
   const sandbox = shellSandbox ?? fsSandbox ?? routingSandbox;
-  const maskWindowsDrive = rowKey(routing, "maskWindowsDrive");
+  const maskWindowsDrive = rowKey(preset, "maskWindowsDrive") ?? rowKey(routing, "maskWindowsDrive");
+  const interopVisibility = rowKey(preset, "interopVisibility") ?? rowKey(routing, "interopVisibility");
   if (sessionSandbox !== undefined) {
     recognized = true;
     config = {
@@ -1025,9 +1034,12 @@ export function effectiveConfig(dshHome, root) {
       agentBackend: agentBackend ?? "auto",
       sandbox: sandbox ?? "true",
       maskWindowsDrive: maskWindowsDrive ?? "false",
-      interopVisibility: rowKey(routing, "interopVisibility") ?? "",
+      interopVisibility: interopVisibility ?? "",
       writableRoots: config.writableRoots,
       writableRootsFs: config.writableRootsFs,
+      denyReads: config.denyReads,
+      denyReadsFs: config.denyReadsFs,
+      denyReadsSubprocess: config.denyReadsSubprocess,
       socketIsolation: rowKey(preset, "socketIsolation") ?? rowKey(routing, "socketIsolation") ?? "off",
       source: "the shipped preset",
       overrides: [],
@@ -1045,6 +1057,7 @@ export function effectiveConfig(dshHome, root) {
     const next = { ...config };
     const layerPreset = rowBlock(text, "preset-wsl");
     const layerRouting = rowBlock(text, "fs-routing");
+    const layerSubprocess = rowBlock(text, "subprocess-wsl");
     const layerShellRoots = rowList(rowBlock(layerPreset, "wsl-shell"), "writableRoots");
     const layerFsRoots = rowList(rowBlock(layerPreset, "wsl-fs"), "writableRoots");
     if (layerShellRoots !== undefined && JSON.stringify(layerShellRoots) !== JSON.stringify(next.writableRoots)) {
@@ -1055,7 +1068,25 @@ export function effectiveConfig(dshHome, root) {
       next.writableRootsFs = layerFsRoots;
       changed.push("writableRoots (wsl-fs)");
     }
-    for (const [block, keys] of [[layerPreset, ["distro", "sessionSandbox", "agentBackend", "sandbox", "socketIsolation"]], [layerRouting, ["sandbox", "maskWindowsDrive", "socketIsolation"]]]) {
+    const layerShellDeny = rowList(rowBlock(layerPreset, "wsl-shell"), "denyReads");
+    const layerFsDeny = rowList(rowBlock(layerPreset, "wsl-fs"), "denyReads");
+    const layerSubDeny = rowList(layerSubprocess, "denyReads");
+    if (layerShellDeny !== undefined && JSON.stringify(layerShellDeny) !== JSON.stringify(next.denyReads)) {
+      next.denyReads = layerShellDeny;
+      changed.push("denyReads");
+    }
+    if (layerFsDeny !== undefined && JSON.stringify(layerFsDeny) !== JSON.stringify(next.denyReadsFs)) {
+      next.denyReadsFs = layerFsDeny;
+      changed.push("denyReads (wsl-fs)");
+    }
+    if (layerSubDeny !== undefined && JSON.stringify(layerSubDeny) !== JSON.stringify(next.denyReadsSubprocess)) {
+      next.denyReadsSubprocess = layerSubDeny;
+      changed.push("denyReads (subprocess-wsl)");
+    }
+    for (const [block, keys] of [
+      [layerPreset, ["distro", "sessionSandbox", "agentBackend", "sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]],
+      [layerRouting, ["sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]],
+    ]) {
       const source = /** @type {string} */ (block);
       /** The scalar keys the overlay may change; `source`/`overrides` are bookkeeping, not overlay inputs. */
       const scalar = /** @type {const} */ (["distro", "sessionSandbox", "agentBackend", "sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]);
@@ -1851,6 +1882,20 @@ async function main(options) {
       }
     }
 
+    /** Normalize one Linux path the way the runtime's resolver does.
+     * @param {string} root - the raw path.
+     * @returns {string} the absolute normalized path. */
+    const normalize = (root) => {
+      /** @type {string[]} */
+      const parts = [];
+      for (const part of root.split("/")) {
+        if (part.length === 0 || part === ".") continue;
+        if (part === "..") parts.pop();
+        else parts.push(part);
+      }
+      return `/${parts.join("/")}`;
+    };
+
     // ---- writable roots ------------------------------------------------------
     // `workspace-write` grants the workspace and the temp areas; the toolchain
     // caches under `$HOME` need `writableRoots`. The bwrap rows above prove the
@@ -1868,19 +1913,6 @@ async function main(options) {
       const mismatch = JSON.stringify([...shellRoots].sort()) !== JSON.stringify([...fsRoots].sort());
       /** @type {string[]} */
       const configured = [...new Set([...shellRoots, ...fsRoots])];
-      /** Normalize one Linux path the way the runtime's resolver does.
-       * @param {string} root - the raw path.
-       * @returns {string} the absolute normalized path. */
-      const normalize = (root) => {
-        /** @type {string[]} */
-        const parts = [];
-        for (const part of root.split("/")) {
-          if (part.length === 0 || part === ".") continue;
-          if (part === "..") parts.pop();
-          else parts.push(part);
-        }
-        return `/${parts.join("/")}`;
-      };
       if (configured.length === 0) {
         // An empty list is a real posture, not a pass: the fence still binds
         // the workspace and the temp areas, but the toolchain caches under
@@ -1990,6 +2022,109 @@ async function main(options) {
             check("sandbox.isolation", "ok", "Socket isolation", `session-bus — masks ${masks.length === 0 ? "no user-manager socket (none detected)" : masks.join(", ")}; the system bus, container sockets and the interop transport remain; enforcement stays partial`, "use strict to mask the system bus and reachable container sockets; close interop at the distro level");
           } else {
             check("sandbox.isolation", "ok", "Socket isolation", `strict — masks ${masks.length === 0 ? "no socket (none detected)" : masks.join(", ")}; the WSL interop transport is masked by the profile; same-user /proc remains; enforcement stays partial`, "the distro-level [interop] enabled=false still closes interop for the rest of the distro; same-user /proc is outside the mount profile");
+          }
+        }
+      }
+    }
+
+    // ---- hidden paths (denyReads) -------------------------------------------
+    // `denyReads` must stay equal across `wsl-shell`, `wsl-fs` and `subprocess-wsl`,
+    // and commands only hold behind `interopVisibility: masked`/`disabled` plus
+    // `socketIsolation: strict`. When non-empty, probe the configured entries
+    // inside the distro so refused mounts or broken probes are caught up front.
+    if (!want("sandbox")) {
+      // sandbox section out of scope
+    } else if (sandboxDisabled) {
+      check("sandbox.deny-reads", "skipped", "Hidden paths", "skipped: the sandbox is disabled; no paths are hidden");
+    } else {
+      const shellDeny = effective.denyReads;
+      const fsDeny = effective.denyReadsFs;
+      const subDeny = effective.denyReadsSubprocess;
+      const configured = [...new Set([...shellDeny, ...fsDeny, ...subDeny])];
+      if (configured.length === 0) {
+        check("sandbox.deny-reads", "info", "Hidden paths",
+          "none configured — confined sessions can read credential paths under $HOME (~/.ssh, ~/.aws, ...); set denyReads to hide them",
+          "run \"pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'\" (or add the same denyReads list to wsl-shell, wsl-fs and subprocess-wsl); see docs/CONFIGURATION.md#hidden-paths-denyreads");
+      } else {
+        const mismatch = JSON.stringify([...shellDeny].sort()) !== JSON.stringify([...fsDeny].sort())
+          || JSON.stringify([...shellDeny].sort()) !== JSON.stringify([...subDeny].sort());
+        /** @type {string[]} */
+        const missingPrereqs = [];
+        if (shellDeny.length > 0 && effective.interopVisibility !== "disabled") {
+          if (!interopMasked) missingPrereqs.push("interopVisibility: masked");
+          if (effective.socketIsolation !== "strict") missingPrereqs.push("socketIsolation: strict");
+        }
+        /** @type {string | undefined} */
+        let validationError;
+        try {
+          validateDenyReadsConfig(shellDeny);
+          validateDenyReadsConfig(fsDeny);
+          validateDenyReadsConfig(subDeny);
+        } catch (error) {
+          validationError = error instanceof Error ? error.message : String(error);
+        }
+        if (validationError !== undefined) {
+          check("sandbox.deny-reads", "warn", "Hidden paths",
+            `invalid denyReads entry — ${validationError}; confined commands fail closed with SANDBOX_INVALID_ROOT`,
+            "use ~, ~/... or an absolute Linux path on wsl-shell, wsl-fs and subprocess-wsl; see docs/CONFIGURATION.md#hidden-paths-denyreads");
+        } else {
+          const answer = await run(denyReadsProbeArgv(WSL, target, configured), probeTimeout);
+          if (!answer.ok) {
+            if (isFlake(answer)) flakeCheck("sandbox.deny-reads", "Hidden paths", answer);
+            else {
+              check("sandbox.deny-reads", "warn", "Hidden paths",
+                `the deny-reads probe did not answer${outputTail(answer)} — confined commands fail closed with SANDBOX_UNAVAILABLE`,
+                "rerun the doctor; if it persists, repair distro access or clear denyReads");
+            }
+          } else {
+            const recognized = answer.stdout.split(/\r?\n/u).filter((raw) => /^[dfmohcu] \S/u.test(raw.trim())).length;
+            if (recognized !== configured.length) {
+              check("sandbox.deny-reads", "warn", "Hidden paths",
+                `the deny-reads probe reported ${recognized} of ${configured.length} entries — confined commands fail closed with SANDBOX_UNAVAILABLE`,
+                "rerun the doctor; if it persists, repair distro access or clear denyReads");
+            } else {
+              const parsed = parseDenyReadsFacts(answer.stdout, configured);
+              const expandedRoots = effective.writableRoots.flatMap((root) => {
+                if (root === "~" || root.startsWith("~/")) {
+                  return homeOk ? [normalize(root === "~" ? home : `${home}/${root.slice(2)}`)] : [];
+                }
+                return root.startsWith("/") ? [normalize(root)] : [];
+              });
+              const conflict = denyReadsConflict(parsed.masks, expandedRoots);
+              if (parsed.refused.length > 0) {
+                const refusalText = parsed.refused.map((entry) => `${entry.entry} (${entry.reason})`).join(", ");
+                check("sandbox.deny-reads", "warn", "Hidden paths",
+                  `refused entry: ${refusalText} — the mask cannot hold on case-insensitive or unverified mounts, so confined commands fail closed with SANDBOX_INVALID_ROOT`,
+                  "move the path onto the distro's own file system (or install stat and tr), or remove it from denyReads; see docs/CONFIGURATION.md#hidden-paths-denyreads");
+              } else if (conflict !== undefined) {
+                check("sandbox.deny-reads", "warn", "Hidden paths",
+                  `${conflict} lies inside a denyReads path — confined commands fail closed with SANDBOX_INVALID_ROOT`,
+                  "remove the overlapping path from writableRoots or from denyReads");
+              } else if (mismatch) {
+                const fmtList = (/** @type {string[]} */ items) => (items.length === 0 ? "(none)" : items.join(", "));
+                const rowsText = `wsl-shell: ${fmtList(shellDeny)}; wsl-fs: ${fmtList(fsDeny)}; subprocess-wsl: ${fmtList(subDeny)}`;
+                if (missingPrereqs.length > 0) {
+                  check("sandbox.deny-reads", "warn", "Hidden paths",
+                    `${rowsText} — the three rows do not carry the same list, and commands still reach listed paths via Windows interop without ${missingPrereqs.join(" and ")}`,
+                    "run \"pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'\" (or put the same denyReads list on wsl-shell, wsl-fs and subprocess-wsl with interopVisibility: masked and socketIsolation: strict); see docs/CONFIGURATION.md#hidden-paths-denyreads");
+                } else {
+                  check("sandbox.deny-reads", "warn", "Hidden paths",
+                    `${rowsText} — the three rows do not carry the same list`,
+                    "run \"pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'\" or put the same denyReads list on wsl-shell, wsl-fs and subprocess-wsl; see docs/CONFIGURATION.md#hidden-paths-denyreads");
+                }
+              } else if (missingPrereqs.length > 0) {
+                check("sandbox.deny-reads", "warn", "Hidden paths",
+                  `${configured.length} entry(s) configured (${configured.join(", ")}), but commands can still read listed paths via Windows interop without ${missingPrereqs.join(" and ")} (file tools and search still enforce it)`,
+                  "run \"pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'\" or set interopVisibility: masked (or disabled with [interop] enabled=false) and socketIsolation: strict on wsl-shell and wsl-fs; see docs/CONFIGURATION.md#hidden-paths-denyreads");
+              } else {
+                const masked = [...parsed.masks.dirs, ...parsed.masks.files];
+                const maskedText = masked.length === 0 ? "0 active masks" : `${masked.length} mask(s): ${masked.join(", ")}`;
+                const skippedSuffix = parsed.skipped.length > 0
+                  ? `; ${parsed.skipped.length} skipped (${parsed.skipped.map((entry) => `${entry.entry}: ${entry.reason}`).join(", ")})`
+                  : "";
+                check("sandbox.deny-reads", "ok", "Hidden paths", `${maskedText} — synced across wsl-shell, wsl-fs and subprocess-wsl${skippedSuffix}`);
+              }
+            }
           }
         }
       }

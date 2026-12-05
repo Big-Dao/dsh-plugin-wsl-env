@@ -275,11 +275,9 @@ R34 已经并入本文对应章节。本文是设计，不是现行行为或发�
   `searchPathUnenforceable` 对模型说「命令在沙箱里运行，名单里的路径在那里是隐藏的」，默认姿态下
   不成立（R33）；ARCHITECTURE 的搜索段没列「探测拒绝条目」这个成因，`FS_IO_ERROR` 行的补救没写
   被拒条目的办法（R40）。
-- **(c) `preset --deny-reads` 与 doctor 的 `sandbox.deny-reads` 行（I6、m5）。** 三行各写一份名单的
-  设计合理，但缺配套：`pnpm run preset` 没有 `--deny-reads`（一次写三行），doctor 没有一行比较
-  三行是否一致——只配一行时另外两个面不设防且没有任何提示。同一行还应显示每个发行版实际生效和
-  被跳过的条目，并把被跳过的条目升为 warn（每个 TTL 一次，而不是每次调用）；
-  `effectiveDenyMasks` 的物理工作区检查在解析器不可用时静默回退到词法检查，也要留一条日志。
+- **已完成（2026-12-06，#140）：(c) `preset --deny-reads` 与 doctor 的 `sandbox.deny-reads` 行（I6、m5）。**
+  - `scripts/profile-preset.mjs` 已新增 `--deny-reads`：校验语法并同步写入 `wsl-shell`、`wsl-fs` 及顶层 `subprocess-wsl` 覆盖块，`pnpm run preset --strict --deny-reads '...'` 一条命令生成完整硬化配置；
+  - `scripts/doctor.mjs` 已新增 `sandbox.deny-reads`（并同步 `CHECK_CATALOG`、`locale/doctor/checks.json` 与 `client.js`）：核对三行一致性、命令面前置开关、探测可达性、被拒/跳过条目及与 `writableRoots` 的冲突（`onSkipped` 单次调用频次与物理工作区回退日志仍留待后续精细化）。
 - **(d) 文件工具与搜索按 (dev, ino) 比对。** 现在按路径字符串比对，认不出名单之外指向同一文件的
   硬链接与 bind mount 别名；`c` 的性质检测因此要在探测里逐段做。按 (dev, ino) 比对能同时覆盖
   大小写不敏感挂载与硬链接。折叠核对有两个已知残口：只换 ASCII 字母（R35，挂载点以下每一段都
@@ -298,10 +296,9 @@ R34 已经并入本文对应章节。本文是设计，不是现行行为或发�
   （I4；本机内核 6.18.58.1 上读不到，请维护者在最老的受支持内核上确认——若旧内核允许，遮蔽可经
   `/proc` 绕过，这也是整个沙箱的既有边界）；常驻进程占用挂载点时用户删除名单目录是否得到 `EBUSY`
   （预期是，属操作上的不便，不是边界问题）。
-- **(g) 留给维护者的决定。** 名单非空而缺 `interopVisibility: masked`/`socketIsolation: strict` 时，
-  命令面是继续只 warn（R19）还是拒绝运行；`AGENTS.md` 的「架构边界」是否提一句 denyReads；
-  外部 agent 的提交进功能分支之前是否走同一道审查（`ba3b31a`、`1b11e4a`、`115ba37` 未经审查，
-  留下了文档失真与一个缓存缺陷）；`allowRead` 式的小块放行与按项目的名单。
+- **(g) 维护者裁定记录（2026-12-06，#140）。**
+  - 名单非空而缺 `interopVisibility: masked`/`socketIsolation: strict` 时：**继续维持仅启动 warn，不拒绝受限命令**——因 bwrap 直接读取、`wsl-fs` 读写护栏与 `subprocess-wsl` 搜索护栏仍提供真实收窄，强制 fail-closed 会迫使依赖 `/mnt/c` 或容器客户端的用户完全关闭 `denyReads`。同时通过 `doctor` 的 `sandbox.deny-reads` 以 `warn` 暴露并在 `preset --strict --deny-reads` 提供一键配置；
+  - 其余团队规范项（是否将 denyReads 写入 `AGENTS.md`、外部 PR 审查流程、`allowRead` 式小块放行与按项目名单）留待后续按需要议定。
 
 ### 未修的 Minor
 
@@ -314,11 +311,9 @@ R34 已经并入本文对应章节。本文是设计，不是现行行为或发�
 引语、配方代价里的「读取不受影响」、读成名单恒成立的模式表两行（README 与 ARCHITECTURE）、
 本文「命令面」的 `\wsl.localhost` 反斜杠，各自就位。
 
-**测试缺口**
+**测试缺口（已于 2026-12-06 #140 补齐 `deny-reads.test.mjs` 部分小项；其余仍未修）**
 
-- `test/deny-reads.test.mjs`：脚本正文没有逐字的 golden 断言（正文现已在本机 `sh` 下实跑，行为
-  有覆盖，措辞的变化没有对照）；`invalidEntryReason` 的 `\r` 分支、facts 序号越界分支未覆盖；
-  `isDeniedReadPath` 的归一化、「并发共享同一个 promise」、`EMPTY_DENY_MASKS` 的冻结状态无用例。
+- `test/deny-reads.test.mjs`：`\r` 分支、facts 跳过序号越界分支、`isDeniedReadPath` 与 `denyReadsConflict` 归一化、`EMPTY_DENY_MASKS` 冻结态及并发共享 promise 已补齐；脚本正文逐字 golden 断言未加（正文现已在本机 `sh` 下实跑，行为有覆盖）。
 - `test/provider.test.mjs`：`sandbox: false` 配了名单不探测、`mode` 为 `undefined` 不探测没有 check；
   「a configured list probes once」只在一次调用后断言，钉不住缓存；符号链接夹具行的 `displayPath`
   与真实 substrate 不符（真实形状是 displayPath 为父路径加名字，只有 targetKey 取 realpath）。
@@ -333,12 +328,11 @@ R34 已经并入本文对应章节。本文是设计，不是现行行为或发�
   （配置文件注入这条口子依赖上游前置）。
 - 探测失败的 `unresolved` 文案里补救出现两遍；目标不存在或 agent 不在时也得到「清空 denyReads」
   这句不贴切的建议。随 (b) 一起改。
-- `src/wsl-filesystem.ts` 里四处 `as FsErrorCode` 没有注释（要改四处一起补）。
+- `src/wsl-filesystem.ts` 里六处 `as FsErrorCode` 注释已于 2026-12-06（#140）补齐。
 
-**代码整理**
+**代码整理（`denyReadsConflict` 已于 2026-12-06 #140 改为复用 `isDeniedReadPath`）**
 
-- `denyReadsConflict` 逐字重复了 `isDeniedReadPath` 的判定谓词，目录掩码不归一而文件掩码归一。
-  `parseDenyReadsFacts` 作为公开导出本身没有完整性保证（计数校验只在 `resolveDenyMasks`）；
+- `parseDenyReadsFacts` 作为公开导出本身没有完整性保证（计数校验只在 `resolveDenyMasks`）；
   消费方一律经 `effectiveDenyMasks`/`resolveDenyMasks`，不要直接对原始探测输出调它。
 - 行数核对挡不住「同一个序号报两遍」（R27）：`d`/`f` 行不带序号，要核对每个序号恰好一次得改
   探测输出格式，连带探针、文档和 R5 的措辞。

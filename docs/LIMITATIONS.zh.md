@@ -176,7 +176,7 @@
   授权目录里的可执行内容可被后续构建使用，这是收窄沙箱，不是关闭它，
   `enforcement` 仍是 `partial`。条目必须是已存在的物理目录；已被工作区、
   `/tmp`、`/dev/shm` 覆盖或嵌套在另一条授权内的条目不绑定。
-- **消息本地化按设计仅覆盖特定范围**：预检判定、`bwrap` 修复提示、发行版/工作目录错误以及 Web 客户端界面文案（via `client/catalogs.js`）均跟随应用语言设置（[CONFIGURATION.zh.md](CONFIGURATION.zh.md#消息语言)）。`fs-decisions` 中的 `FS_*` 拒绝文案与 `fsio` 复刻保持英文原文（工具层依赖精确字符串匹配）。独立 `scripts/doctor.mjs` 依据 Windows 区域设置通过自带词典本地化固定框架（可通过 `--locale <tag>` / `DSH_WSL_DOCTOR_LOCALE` 覆盖），逐项检查标题、依据与可复制修复命令保持英文，`--json` 始终语言无关。
+- **消息本地化按设计仅覆盖特定范围**：预检判定、`bwrap` 修复提示、发行版/工作目录错误以及 Web 客户端界面文案（通过 `client/catalogs.js`）均跟随应用语言设置（[CONFIGURATION.zh.md](CONFIGURATION.zh.md#消息语言)）。`fs-decisions` 中的 `FS_*` 拒绝文案与 `fsio` 复刻保持英文原文（工具层依赖精确字符串匹配）。独立 `scripts/doctor.mjs` 依据 Windows 区域设置通过自带词典本地化固定框架（可通过 `--locale <tag>` / `DSH_WSL_DOCTOR_LOCALE` 覆盖），逐项检查标题、依据与可复制修复命令保持英文，`--json` 始终语言无关。
 - 会话中途被删除的工作区目录会以 runner 错误失败；插件不会重建它。
   配置的 `cwd` 不存在时，报错会指明该目录。
 

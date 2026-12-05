@@ -26,19 +26,9 @@ Post-release gate: 每个 stable/next tag 在 registry 传播后
   执行前还校验 Authenticode：签名状态必须为 `Valid`，签署者 CN 必须是
   `Hangzhou DeepSeek Artificial Intelligence Co., Ltd.`（可用
   `DSH_OFFICIAL_HARNESS_SIGNER` 覆盖）；下载与静默安装各设 600 秒上限。
-- 源码门禁（`pnpm test`、覆盖率、浏览器与原生 agent）在独立的只读 `gates` 任务
-  中与 Windows smoke 并行执行；publish 只做 tarball 校验、发布与 registry 回读，
-  预算 20 分钟（含最长 10 分钟的传播轮询）。
-- smoke 用 `dsh --version` 验证实际安装版本等于请求版本；两个 Windows 任务在
-  smoke 前均先经 `.github/actions/provision-wsl` 安装 distro 与 WSL 前置依赖。
-- smoke 以 tarball/registry 身份（名称、版本、sha512）标识包；`--dump-config`
-  证明 profile 组合包含插件且无 skipped 条目；经插件的命令、文件操作与沙箱拒绝
-  由 `test/probe/official-smoke-probe.mjs` 在官方 CLI 无头启动上覆盖（挂载插件的
-  WSL shell executor，属 provider 级证据；session 运行时路径仍以源码门禁为准），
-  失败即 FAIL。
-- 发布使用的 dist-tag 由 `scripts/check-release-tag.mjs --dist-tag` 决定：任何带
-  预发布段的版本发到 `next`，其余发到 `latest`；tag 检查同时拒绝不是
-  `MAJOR.MINOR.PATCH[-pre]` 形式的版本。
+- 源码门禁（`pnpm test`、覆盖率、浏览器与原生 agent）在独立的只读 `gates` 任务中与 Windows smoke 并行执行；发布作业仅执行 tarball 校验、npm 发布与 registry 回读，总预算 20 分钟（含最长 10 分钟的传播轮询）。
+- smoke 使用 `dsh --version` 校验实际安装版本与目标版本一致；两个 Windows 任务在执行 smoke 前均先通过 `.github/actions/provision-wsl` 安装发行版与 WSL 前置依赖。
+- smoke 以 tarball / registry 身份（包名、版本、sha512）标识验证包；`--dump-config` 证明 profile 组合正确挂载插件且无被跳过行；`test/probe/official-smoke-probe.mjs` 在官方 CLI 无头启动下测试经由插件的命令执行、文件操作与沙箱拒绝（覆及挂载插件的 WSL shell 执行器即 provider 级证据，session 运行时路径仍以源码门禁为准），任一失败即 FAIL。
+- 发布 dist-tag 由 `scripts/check-release-tag.mjs --dist-tag` 判定：带预发布后缀的版本发往 `next`，其余发往 `latest`；非 `MAJOR.MINOR.PATCH[-pre]` 形式的 tag 将被拒绝。
 
-其余步骤（确定版本、切分变更日志、完整检查、真机探针与发布后核验）见英文版
-[RELEASING.md](RELEASING.md)。
+其余发版步骤（版本号判定、切分变更日志、完整本地验证、真机探针与发布后核验）见 [RELEASING.md](RELEASING.md)。

@@ -8,206 +8,177 @@
 
 | 需求 | 说明 |
 |---|---|
-| Windows 10 或 11 | 插件仅支持 Windows |
-| 带至少一个发行版的 WSL2 | `wsl.exe -l -v` 列出已安装的发行版 |
-| 发行版内有 `bubblewrap` | `sudo apt install bubblewrap`。缺少它时沙箱会失败关闭。 |
-| Node 22.19+ 或 24 | CI 运行的版本。`engines` 要求 `^22.19.0 \|\| >=24.0.0`，即 harness 宿主自身的最低要求。 |
+| Windows 10 或 11 | 插件仅支持 Windows 宿主环境 |
+| 已安装至少一个发行版的 WSL2 | 可通过 `wsl.exe -l -v` 查看已安装的发行版 |
+| 发行版内安装 `bubblewrap` | 可通过 `sudo apt install bubblewrap` 安装；缺少该工具时，沙箱将执行失败关闭（fail-closed） |
+| Node 22.19+ 或 24 | 与 CI 运行版本一致；`engines` 要求 `^22.19.0 \|\| >=24.0.0`，即 Harness 宿主自身的最低版本要求 |
 
 ## 工具链
 
-运行时包刻意不包含任何 `dependencies` 字段：它被加载进 DSH 进程，所需的一切都以 peer 包形式提供。从检出目录运行插件无需安装步骤。
+运行时包刻意省略了 `dependencies` 字段：插件运行在 DSH 宿主进程内，所需运行依赖全部由宿主提供的 peer 包承担，因此从检出目录直接加载插件无需安装步骤。
 
-开发过程和运行各项检查则确实需要依赖。测试会 import 固定版本的 `@deepseek-ai/*` 包——组合测试运行 loader 的真实 patch 算法，启动测试通过真实的 Loader 启动一行——因此全新检出在检查通过前需要执行一次 `pnpm install`。
+但本地开发与运行测试检查仍需安装依赖。测试需要引入固定版本的 `@deepseek-ai/*` 包——例如组合测试会执行 Loader 的真实 patch 算法，启动测试会通过真实 Loader 加载插件行（line）——因此在全新检出仓库后、运行检查前须先执行 `pnpm install`。
 
-这些固定版本是刻意为之，并按角色区分。`@deepseek-ai/*` 的 `devDependencies` 保持精确版本，使检查和 `docs/PEER-PARITY.md` 审计指向同一条可复现的版本线（工具链依赖——typescript、js-yaml、`@types/*`——使用版本范围并手动升级）。`peerDependencies` 是下限——`@deepseek-ai/dsh-*` 包用 `>=`，`@deepseek-ai/cordis` 和 `@deepseek-ai/schemastery` 用 caret——这样发布较新 harness 的应用无需等待插件发版就能继续安装插件。下限仍是有意抬高的，而不是随版本漂移：它在匹配某次 harness 发版的提交中上移，同时重新运行对拍比较和检查链；每周的 peer-canary（`.github/workflows/peer-canary.yml`）会把 `next` dist-tag 解析到临时树中，当版本线越过下限时发出告警。有一个 semver 限制值得了解：下限范围无法指定未来的预发布版本线——`0.2.2-rc.1` 不满足 `>=0.2.1-rc.3`，因为规范只允许预发布版本与自身 `[major, minor, patch]` 元组上的比较器匹配——因此全新的 rc 线在下限抬高前会告警；同一版本线上的 rc 和所有稳定版本从不会告警。
+版本固定策略按职责分层设计。`@deepseek-ai/*` 的 `devDependencies` 采用精确版本，以确保本地检查与 `docs/PEER-PARITY.md` 审计对应同一条可复现的版本线（`typescript`、`js-yaml`、`@types/*` 等开发工具链依赖使用版本范围并按需手动升级）。`peerDependencies` 声明最低兼容下限——`@deepseek-ai/dsh-*` 使用 `>=`，`@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery` 使用 `^`——以便发布新版 Harness 的应用无需等待插件同步发版即可继续安装插件。最低下限仍是有意抬高而非随版本漂移：每次匹配 Harness 发版的提交会同步抬高下限，并重新运行对拍核验与完整检查链；每周定期运行的 peer-canary（`.github/workflows/peer-canary.yml`）会将 `next` dist-tag 解析到临时依赖树，在版本线超出下限时发出告警。需留意一项 semver 规范限制：下限范围无法跨主次补丁元组匹配未来的预发布线（例如 `0.2.2-rc.1` 不满足 `>=0.2.1-rc.3`，规范要求预发布版本号必须与比较器具有相同的 `[major, minor, patch]`），因此在新的 rc 线诞生到下限抬高前会触发告警；同一版本线上的 rc 与所有正式版则不会告警。
 
-插件继承 peer 类并镜像 peer 协议，因此版本范围并不能说明对拍声明是否成立：每次抬高下限都会重新验证这些声明。
+插件继承 peer 基类并对齐 peer 协议，仅靠语义化版本范围无法保证对拍结论依然成立，因此每次抬高下限都必须重新验证兼容性。
 
-本仓库的脚本由 pnpm 运行，版本通过 `packageManager` 字段锁定（由 corepack 解析）。请把 `pnpm run <script>` 视为参考工具链。
+本仓库的脚本统一通过 pnpm 执行，版本号由 `packageManager` 字段锁定并经 Corepack 解析，请以 `pnpm run <script>` 作为标准命令入口。
 
-不要新增运行时依赖——理由见上。风格工具也因同样的理由不引入：这里没有 ESLint，也没有 Prettier。通常需要它们完成的检查改用 Node 内建能力实现。`test/style.mjs` 验证 `.editorconfig` 声明的规则，并检查每个 `files` 条目仍匹配受版本控制的内容、每个 `exports` 目标仍然存在。`pnpm test` 中的语法检查使用 Node 自身的解析器。
+基于上述不引入运行时依赖的原则，仓库也未配置 ESLint 或 Prettier，代码风格与包结构校验均由 Node 原生能力实现：`test/style.mjs` 负责校验 `.editorconfig` 规则、验证 `files` 条目是否均有受控文件匹配，以及核对每个 `exports` 目标文件是否存在；`pnpm test` 中的语法检查则直接调用 Node 原生解析器。
 
-恰好有三个依赖会运行安装脚本（`@deepseek-ai/dsh-subprocess-local`、`koffi`、`node-pty`——原生部分）；它们被列入 `pnpm-workspace.yaml` 的允许列表，其余依赖不构建任何内容。
+整个依赖树中仅有三个包需要执行安装脚本（`@deepseek-ai/dsh-subprocess-local`、`koffi`、`node-pty` 的原生模块部分），它们均已列入 `pnpm-workspace.yaml` 的允许列表，其余依赖不涉及原生构建步骤。
 
 ## 类型检查
 
-`lint:types` 在 `strict` 下运行 `tsc --noEmit`，用 `checkJs` 检查非生成的内容——`test/**`、`types/*.d.ts`、`scripts/doctor*.mjs` 与 `client/**`（含 `client/types.d.ts`）——类型来自 peer 包自带的 `.d.ts`：不会有任何类型被重复定义。`types/dsh-services.d.ts` 引入服务包随附的 `declare module '@deepseek-ai/cordis'` 增强，因此 `ctx.fs`、`ctx.shell`、`ctx.sandboxPolicy` 等都有类型；该文件自身不声明任何内容，也不会随包发布。
+`lint:types` 在 `strict` 模式下执行 `tsc --noEmit`，并通过 `checkJs` 校验非生成的 JS/TS 文件（包括 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs`、`scripts/doctor/**/*.mjs` 与 `client/**`，含 `client/types.d.ts`）。类型定义直接复用 peer 包自带的 `.d.ts`，不重复声明。`types/dsh-services.d.ts` 引入了服务包提供的 `declare module '@deepseek-ai/cordis'` 模块增强，使 `ctx.fs`、`ctx.shell`、`ctx.sandboxPolicy` 等上下文服务获得完整类型；该文件本身不声明新类型，也不会随包发布。
 
-`test/probe/` 下的探针脚本也在检查范围内。`src/` 下的源码由构建程序本身检查（`strict`、`noEmitOnError`），这比检查它们生成的 JavaScript 严格得多。先检查已发布的产物，因为与固定 peer 的协议漂移会在那里造成实际损害；随后检查测试和探针，它们暴露的错误都是真实的——一个把原始数字固定进 argv 的测试，若干手写的 JSDoc 契约比代码更宽（`wslErrorCode`、`gitSpawnRewrite`）或比其接缝更窄，以及发行版路由文件服务中一个被接受但从未执行的字节窗口上限，发现它是因为某个 fake 向隔离接缝传入了 `"full"` enforcement，而核心自身从不报告该值。
+`test/probe/` 下的探针脚本同样纳入检查范围。`src/` 下的 TypeScript 源码由构建脚本按 `strict` 与 `noEmitOnError` 直接编译检查，约束比校验编译产物更严格。检查先核验发布构建产物（避免与固定 peer 版本之间的协议漂移造成运行时故障），再校验测试与探针脚本。早期类型检查已实际暴露多类真实缺陷：例如向 argv 硬编码原始数字的测试、部分范围比实现更宽（`wslErrorCode`、`gitSpawnRewrite`）或比边界更窄的手写 JSDoc 契约，以及发行版路由文件服务中一个已声明却未实际生效的字节窗口上限（由于测试替身向边界传入了核心从不返回的 `"full"` enforcement 而被发现）。
 
 三种做法让检查保持诚实：
 
-- 子类自己的 config 键声明为一个镜像其 `static Config` schema 的类型，并通过一次显式转换读取——这样 schema 与类型只可能以可见的方式发生偏移。
-- 测试替身按其模拟的接缝切片（一个 duck `@typedef`）标注类型，并在注入点通过一次有注释的转换到达接缝声明的类型——该转换说明替身代表哪份契约，而不是用 `any` 压掉不匹配。
-- 只有在被抑制的错误确实指向真实的上游接缝缺口、行内带有原因，并且该缺口已写成文档时，才允许使用 `@ts-expect-error`——当修复需要上游处理时，写在 `docs/UPSTREAM-*.md` 跟踪文档中（`LocalBashExecutor.spawnSpec` 接缝就有一份）；当诚实修复需要本包做出协议决策时，写在源码注释本身。当前例外是 `spawnSpec` 接缝；它是一项已公开的发现，而不是消音器。
+- 子类自身的配置键声明为与其 `static Config` schema 对齐的类型，并通过一处显式类型转换读取——确保 schema 与类型若发生偏移可立即暴露。
+- 测试替身按其所模拟接口的切片类型（duck-typed `@typedef`）标注，并在注入点通过附有注释的显式类型转换对齐目标契约类型——该注释用以说明替身对应的契约，而非用 `any` 掩盖类型不匹配。
+- 仅当被抑制的错误确系真实的上游接口边界缺口、行内附带原因说明且已形成文档记录时，才允许使用 `@ts-expect-error`：需上游修复的缺口记录于 `docs/UPSTREAM-*.md` 跟踪文档（例如 `LocalBashExecutor.spawnSpec` 边界缺口）；需由本包做出协议决策的问题则记录在源码注释中。当前唯一例外是 `spawnSpec` 缺口，它是明确公开的问题记录，而非消音抑制手段。
 
 ## 构建
 
-插件必须能从裸检出目录加载：harness 没有转译层，Windows 运行时镜像是整棵树的副本，测试运行的是 `lib/*.js` 与 `client.js`——已发布的产物——而不是源码。服务端源码位于 `src/`、构建出的 JavaScript 与声明位于 `lib/`，web 客户端源码位于 `client/`、打包产物为根目录 `client.js`，所有产物保持提交进仓。`pnpm run build`（`scripts/build.mjs`）执行一遍 `tsc -p tsconfig.build.json` 把每个 `src/*.ts` 生成为 `lib/` 下的 JavaScript 与声明（import 指向产物 `./x.js`，`nodenext` 通过 TypeScript 源码解析），随后用 `esbuild` 把 `client/index.js`（及其 `client/*.js` 子模块）打包为规范化的 `client.js`，最后清理 `lib/` 下没有 `src/` 源码归属的声明。
+插件必须支持从裸检出目录直接加载：Harness 宿主不提供运行时转译层，Windows 运行时镜像是仓库文件的完整副本，而测试直接针对已发布产物 `lib/*.js` 与 `client.js` 执行，而非直接运行源码。服务端源码位于 `src/`，编译输出位于 `lib/`；Web 客户端源码位于 `client/`，打包产物为根目录 `client.js`；所有构建产物均提交进仓。执行 `pnpm run build`（`scripts/build.mjs`）会依次调用 `tsc -p tsconfig.build.json` 将 `src/*.ts` 编译为 `lib/` 下的 JavaScript 与类型声明（import 指向产物 `./x.js`，在 `nodenext` 模式下由 TypeScript 解析至对应源码），再用 `esbuild` 将 `client/index.js`（及其 `client/*.js` 子模块）打包为格式规范的 `client.js`，最后清理 `lib/` 下已无对应 `src/` 源码的残留声明。
 
-让这一点保持诚实的规则：
+确保源码与产物保持一致的规则如下：
 
-- 绝不要编辑 `lib/` 下的生成文件或根目录 `client.js`——`src/` 模块文档或 `client.js` 文件头会指明应编辑的源码，两者一旦偏移，`lint:build` 就会失败。生成产物保持工具链的规范格式；审查模块时分别看 `src/` 和 `client/`。
-- `lint:build`（`test/build-freshness.mjs`）强制文件集合闭合——每个 `lib/*.js` 都有对应的 `src/<name>.ts`、每个源码都有两个产物，且根目录包含 `client.js`——然后用同一个构建脚本（`scripts/build.mjs --outDir <临时目录>`）把同一份程序与客户端构建到临时目录，与提交的产物逐字节比较。检查从不写入 `lib/` 或 `client.js`：这是一次检查，不是重建；偏移的补救办法是 `pnpm run build` 加一次提交。它位于 `test:syntax` 之后的检查链中。
-- 生成的 `lib/` 与 `client.js` 不直接参与 `checkJs` 检查；`tsconfig.json` 覆盖 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs` 与 `client/**`（含 `client/types.d.ts`），而 `src/` 由构建程序以 `noEmitOnError` 做类型检查，因此损坏的构建永远不会覆盖产物。
-- 每个 JavaScript 导出都带有 `types` 条件（由 `lint:style` 强制），因此下游能解析这些声明；不存在第二套手写类型表面。
-- 协议消息联合体及相关类型现在是唯一的定义处：使用方直接 import 它们（`@typedef {import("./agent-protocol.js").AgentMessage} AgentMessage`），而不是重新声明；`lib/agent.js` 和脚本驱动的测试就是这样读取它们。
+- 切勿手工修改 `lib/` 下的生成文件或根目录 `client.js`——`src/` 模块文档与 `client.js` 文件头均标明了对应的源文件，一旦二者出现不一致，`lint:build` 就会失败。生成产物保持工具链的规范格式；审查代码时应查看 `src/` 与 `client/`。
+- `lint:build`（`test/build-freshness.mjs`）首先校验文件集合是否闭合（每个 `lib/*.js` 均有对应的 `src/<name>.ts`、每个源文件均有 `.js` 与 `.d.ts` 两个产物、且根目录存在 `client.js`），随后调用同一构建脚本（`scripts/build.mjs --outDir <临时目录>`）重新编译服务端与客户端产物并与仓库中提交的文件逐字节比对。该检查只读不写：若发现产物过期，需执行 `pnpm run build` 并提交更新；它在检查链中位于 `test:syntax` 之后。
+- 编译后的 `lib/` 与 `client.js` 不直接参与 `checkJs` 校验：`tsconfig.json` 覆盖 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs`、`scripts/doctor/**/*.mjs` 与 `client/**`（含 `client/types.d.ts`），而 `src/` 由构建脚本在 `noEmitOnError` 模式下直接做类型检查，从而保证编译失败时不会覆盖已提交产物。
+- 每个 JavaScript 导出条目均附带 `types` 条件（由 `lint:style` 强制校验），以确保下游能正确解析类型声明，避免维护第二套手写类型定义。
+- 协议消息联合体及相关类型以单一位置为准：使用方直接引入产物类型（如 `@typedef {import("./agent-protocol.js").AgentMessage} AgentMessage`）而不重复声明；`lib/agent.js` 与脚本驱动的测试均采用此方式读取。
 
 ### 新增模块
 
-1. 编写 `src/<name>.ts`；import 指向产物（`./x.js`），`nodenext` 会通过 TypeScript 源码解析它。把所有类型移入签名，保留说明文字，并保留每一个导出的名称——包括类型，因为使用方会 import 它们（`import("./paths.js").DistroPath`）。在模块文档末尾写上说明，指明生成的产物。
-2. 运行 `pnpm run build`，再运行 `pnpm test`。无需维护排除列表，也没有注册步骤：构建和 `lint:build` 从 `src/` 推导一切，`lib/` 是生成输出——绝不要手工编辑。
-3. 如果模块在 Plugins 页面拥有自己的一行，把它的显示元数据添加为 `locale/<name>/en.json` 和 `locale/<name>/zh.json`——各含一对 `meta.title` / `meta.description`——并通过 `exports` 暴露两者（`./<name>/locale/en.json`、`./<name>/locale/zh.json`），该页面会先读取它们，再回退到包的 `description`。bundle 自己的那一对是 `locale/en.json` / `locale/zh.json`，`subprocess`、`picker`、`shell-env` 和 `auto-preset` 各自带有自己的那一对。有一组运行时 catalog 不是 `exports` 条目：`locale/doctor/*.json` 为独立 CLI 的固定骨架提供本地化，由脚本自身从包根目录读取。`files` 已随包发布 `locale/**/*.json`，而 `lint:style` 会让不存在的 `exports` 目标失败。
+1. 编写 `src/<name>.ts`；模块内 import 指向产物路径（`./x.js`），`nodenext` 解析策略会自动映射到对应 TypeScript 源码。将完整类型签名写入函数与导出接口，保留必要说明注释与全部导出名称（含类型导出，供使用方通过 `import("./paths.js").DistroPath` 等方式引用），并在文件头或文档末尾注明生成产物路径。
+2. 执行 `pnpm run build` 后运行 `pnpm test`。仓库无需手工维护模块注册表或排除列表：构建脚本与 `lint:build` 均从 `src/` 自动推导文件集合。
+3. 若模块在 Plugins 页面拥有独立条目，需新增 `locale/<name>/en.json` 与 `locale/<name>/zh.json`（各包含 `meta.title` 与 `meta.description`），并在 `package.json` 的 `exports` 中暴露 `./<name>/locale/en.json` 与 `./<name>/locale/zh.json`（页面优先读取模块本地化文件，缺失时回退至包的 `description`）。目前 bundle 自身使用 `locale/en.json` / `locale/zh.json`，`subprocess`、`picker`、`shell-env` 与 `auto-preset` 各有独立词条目录。另有 `locale/doctor/*.json` 用于独立诊断 CLI 的固定骨架本地化，由脚本直接从包根目录读取，不列入 `exports`。`files` 已包含 `locale/**/*.json`，且 `lint:style` 会在 `exports` 目标缺失时报错。
 
 ## 预设副本的同步（`preset-wsl`）
 
-`cordis.patch.yml` 的 `preset-wsl` 是应用自带标准 preset
-（`packages/bundle/web-app/presets/standard.patch.yml`）的派生副本：标准模式
-的各行挂到发行版的 shell 和文件系统上。应用给自己的 preset 加一行，WSL
-会话就缺一行，直到副本重新生成；而 pinned 依赖树里并没有这份 preset 可供
-比对，rc.2 新增的 office 工具、内置 skill 根和 subagent 开关因此漏了整条
-版本线。
+`cordis.patch.yml` 中的 `preset-wsl` 是宿主内置标准 preset（`packages/bundle/web-app/presets/standard.patch.yml`）的派生副本，负责将标准模式下的各服务行挂载到 WSL 发行版的 shell 与文件系统上。若宿主在标准 preset 中新增条目，WSL 会话在同步更新前就会缺少该条目；由于固定版本依赖树中不包含该 preset 文件，此前 `rc.2` 新增的 office 工具、内置 skill 根目录与 subagent 开关便曾漏同步整条版本线。
 
-`pnpm run preset:sync`（`scripts/preset-sync.mjs`）把副本钉在一条可复现的
-版本线上。`test/fixtures/standard.patch.dsh-<版本>.yml` 是 dev pin 所指
-版本的那份上游文件；脚本用 include 自带的 `!!js` 方言解析两份文件，让上游
-各行经过副本注明的那几处改动（本插件自己的行、固定的 shell 工具选择），
-再逐行、按顺序比对，嵌套组一并比对。`pnpm test` 运行的是同一份检查。快照
-的文件名必须等于 `devDependencies` 里 `@deepseek-ai/dsh-fs` 的精确版本，
-所以只抬高 pin、不换快照会让检查失败；`--upstream <文件>` 可以指定 harness
-源码树里的任意一份 preset，在 pin 移动之前预览差异。
+`pnpm run preset:sync`（`scripts/preset-sync.mjs`）将该副本锁定在可复现的基线版本上。`test/fixtures/standard.patch.dsh-<版本>.yml` 保存了当前 `devDependencies` 固定版本对应的上游文件快照；脚本使用附带的 `!!js` YAML 方言解析两份文件，对上游条目套用副本中注明的所有定制规则（本插件新增行与固定的 shell 工具选择），然后按顺序逐行比对所有配置及嵌套分组。`pnpm test` 也会执行同一校验。快照文件名中的版本号必须与 `devDependencies` 中 `@deepseek-ai/dsh-fs` 的精确版本一致，因此若仅升级固定版本而未更新快照文件，检查将会失败；在调整固定版本前，可通过 `--upstream <文件>` 指定 Harness 源码树中的任意 preset 文件以预览差异。
 
-跟随新版本线的步骤：
+同步上游新版本的步骤如下：
 
-1. 用新 tag 的 `standard.patch.yml` 替换快照：harness 源码树里是
-   `git show <tag>:packages/bundle/web-app/presets/standard.patch.yml`；发布包
-   `@deepseek-ai/dsh-web-app` 的 tarball 里带着同一份文件。
-2. 运行 `pnpm run preset:sync`，看上游改了什么。
-3. 按 `preset-wsl` 行上方的注释重新生成该行。
-4. 在同一提交里抬高 pin。
+1. 将快照替换为目标 tag 对应的 `standard.patch.yml`（可取自 Harness 源码树的 `git show <tag>:packages/bundle/web-app/presets/standard.patch.yml`，或直接提取自 `@deepseek-ai/dsh-web-app` 发布包）。
+2. 执行 `pnpm run preset:sync` 查看上游变更差异。
+3. 参照 `preset-wsl` 上方的注释说明重新生成该段配置。
+4. 在同一提交中同步更新固定版本与快照文件。
 
 ## 开发循环
 
-1. 在发行版内克隆仓库。多数贡献者在那里开发。
-2. 修改代码。
-3. 运行下面的检查。
-4. 如果改动了 `lib/` 下的任何内容，先运行 `pnpm run sync:windows`，再重启 DSH 应用。应用加载 Windows 镜像（见下文），因此不同步就重启只会重新加载旧代码；运行中的进程还会缓存 ES 模块。
+1. 在发行版内克隆仓库（多数开发工作在发行版内完成）。
+2. 修改源码（`src/`、`client/`、`scripts/doctor/` 等）。
+3. 改动 `src/` 或 `client/` 后运行 `pnpm run build` 重新生成 `lib/` 与 `client.js`。
+4. 运行下文的质量门禁。
+5. 同步 Windows 运行副本后再重启 DSH 应用（应用从 Windows 镜像加载代码，且运行中进程会缓存 ES 模块）：
 
 ### 运行时镜像
 
-DSH profile 只能链接 Windows 路径。pnpm 会把 `link:\\wsl.localhost\...` 重写成损坏的 `/wsl.localhost/...` 符号链接，因此 harness 无法从发行版检出目录加载插件。
-
-`default-workspace/dsh-plugin-wsl` 下的 Windows 副本是运行时镜像。启动应用前先同步它：
+由于 pnpm 会将 `link:\\wsl.localhost\...` 重写为断裂的 `/wsl.localhost/...` 符号链接，DSH profile 无法直接从发行版检出目录加载插件。`default-workspace/dsh-plugin-wsl` 下的 Windows 副本作为运行时镜像，启动或重启应用前运行：
 
 ```bash
 pnpm run sync:windows
 ```
 
-镜像目标位于会话工作区之外。在受限 shell 中运行同步的 agent 会被 `workspace-write` 策略拒绝，必须为这一条命令批准更宽的权限。如果不想看到该提示，请从普通发行版终端运行同步。
+镜像路径位于会话工作区之外，受限 shell 执行该命令会被 `workspace-write` 策略拒绝并触发权限升级提示；也可直接在普通发行版终端运行。
 
 ## pull request 前的检查
 
-| 命令 | 覆盖范围 | 需要 harness |
+| 命令 | 覆盖范围 | 需要 Harness |
 |---|---|---|
-| `pnpm test` | 风格检查、相对链接、需求引用、文档一致性、语法检查、构建一致性、类型检查和单元测试 | 否 |
-| `pnpm run lint:links` | README、CONTRIBUTING、AGENTS 和 `docs/**` 中的相对 Markdown 链接 | 否 |
-| `pnpm run test:coverage` | 带覆盖率的单元测试，然后逐模块检查：每个 `lib/*.js` 都被测量或列入允许列表，逐模块下限 85/70/60 | 否 |
-| `pnpm run test:browser` | 在无头 Chromium 中渲染的 web 客户端：布局、可见性、点击、badge 效果时序、面板列表 | 否；需先执行一次 `pnpm exec playwright install chromium` |
-| `pnpm run lint:style` | 风格与 lint 规则 | 否 |
-| `pnpm run lint:build` | 构建新鲜度检查：每个 `src/` 与 `client/` 源码都有产物，且提交的 `lib/` 与 `client.js` 字节匹配真实构建 | 否 |
-| `pnpm run lint:types` | 对 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs` 与 `client/**` 的 TypeScript 检查（`tsc --noEmit`） | 否 |
-| `pnpm run preset:sync` | `preset-wsl` 与 pinned 版本的标准 preset 快照逐行比对；`pnpm test` 内含同一检查 | 否 |
-| `pnpm run e2e:install` | 在临时 `DSH_HOME` 中安装/升级/卸载打包 tarball；“最新已发布版 → 当前版本”leg 会用 overlay 探针启动 profile，断言三个接管实际挂载 | 是；Windows + WSL |
-| `pnpm run doctor` | 环境前置项、peer 和缓存（脚本使用 `--json`；`diagnose` 是只读别名） | 否；在发行版内 |
-| `pnpm run probe` | 针对真实发行版的文件系统行为 | 是 |
-| `pnpm run probe:sandbox` | bubblewrap 隔离了什么、没有隔离什么，含 socket 隔离档位与 strict 的 interop 传输遮蔽 | 否 |
-| `pnpm run probe:cache-write` | 通过 per-command profile 与 session runtime 验证可写根授权 | 否；在发行版内 |
-| `pnpm run probe:sandbox-shell` | 通过真实启动验证受限执行器 | 是 |
-| `pnpm run probe:interop-shell` | 对盘符可执行文件和复制出的可执行文件进行驻留式与一次性互操作，含/不含 `/mnt` 掩码 | 是 |
-| `pnpm run probe:terminal` | 终端 provider | 是 |
-| `pnpm run probe:substrate` | 通过真实 `wsl.exe` 传输验证 agent 文件系统 substrate | 否；在发行版内 |
-| `pnpm run probe:watch` | 针对真实目录的发行版内 watcher | 否；在发行版内 |
-| `pnpm run probe:agent` | 驻留式与一次性回退的对拍分支 | 否；在发行版内 |
-| `pnpm run probe:exec` | agent 支撑的执行句柄：超时、kill、cwd 失败 | 否；在发行版内 |
-| `pnpm run probe:missing-wsl` | 无法启动的 `wslPath` 如何报告 | 是 |
-| `pnpm run probe:picker` | 选择器的根层级、拒绝行为和上限 | 是 |
-| `pnpm run probe:gui-preview` | 路由后端的 stat、列表与 1 MiB 页读取延迟（p50/p95 预算） | 否；在发行版内 |
-| `pnpm run probe:file-reference` | `@` 引用遍历：9p 遍历 vs 发行版的 ext4 | 否；在发行版内 |
-| `pnpm run probe:fs-routing` | 根平面路由器：发行版坐标、宿主平面、跨发行版围栏 | 是 |
-| `pnpm run probe:mode` | 哪些 POSIX 模式事实能在共享中保留 | 否；Windows Node |
-| `pnpm run probe:sandbox-off` | 两个 provider 上文档说明的退出选项 | 是 |
-| `pnpm run probe:session-sandbox` | ADR 0001 的原语：user manager、transient scope 生命周期、`/tmp` 共享与 `--unshare-pid` 行为 | 否；在真实 WSL 终端运行，不在 DSH 内 |
+| `pnpm test` | 风格检查、相对链接、需求引用、文档一致性、语法检查、构建一致性、类型检查与单元测试 | 否 |
+| `pnpm run lint:links` | README、CONTRIBUTING、AGENTS 与 `docs/**` 中的相对 Markdown 链接 | 否 |
+| `pnpm run test:coverage` | 带覆盖率采集的单元测试及逐模块门槛校验：每个 `lib/*.js` 均须被覆盖或列入允许列表，逐模块最低要求为 85 行 / 70 分支 / 60 函数 | 否 |
+| `pnpm run test:browser` | 无头 Chromium 下的 Web 客户端测试：布局、可见性、点击交互、badge 状态交接与面板列表 | 否；首次需运行 `pnpm exec playwright install chromium` |
+| `pnpm run lint:style` | 代码风格与包结构 lint 规则 | 否 |
+| `pnpm run lint:build` | 构建一致性校验：每个 `src/` 与 `client/` 源码均有对应产物，且已提交的 `lib/` 与 `client.js` 与现时构建结果逐字节一致 | 否 |
+| `pnpm run lint:types` | 对 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs`、`scripts/doctor/**/*.mjs` 与 `client/**` 执行 TypeScript 检查（`tsc --noEmit`） | 否 |
+| `pnpm run preset:sync` | `preset-wsl` 与固定版本对应的标准 preset 快照逐行比对；`pnpm test` 已包含此项检查 | 否 |
+| `pnpm run e2e:install` | 在临时 `DSH_HOME` 中测试打包 tarball 的安装、升级与卸载；“最新已发布版 → 当前版本”测试分支通过 overlay 探针启动 profile，验证三项服务接管均已实际挂载 | 是；Windows + WSL |
+| `pnpm run doctor` | 检查环境前置条件、peer 依赖与缓存（脚本请使用 `--json`；`diagnose` 为只读别名） | 否；在发行版内运行 |
+| `pnpm run probe` | 针对真实发行版的文件系统行为探针 | 是 |
+| `pnpm run probe:sandbox` | 核验 `bubblewrap` 隔离范围与边界，包含各 `socketIsolation` 档位及 `strict` 模式的互操作传输遮蔽 | 否 |
+| `pnpm run probe:cache-write` | 通过 per-command profile 与 session runtime 验证可写根授权 | 否；在发行版内运行 |
+| `pnpm run probe:sandbox-shell` | 通过真实宿主启动验证受限执行器 | 是 |
+| `pnpm run probe:interop-shell` | 对盘符位置及复制后可执行文件分别验证驻留式与一次性互操作（含遮蔽与不遮蔽 `/mnt` 两种配置） | 是 |
+| `pnpm run probe:terminal` | 终端 provider 探针 | 是 |
+| `pnpm run probe:substrate` | 通过真实 `wsl.exe` 传输通道验证 agent 文件系统 substrate | 否；在发行版内运行 |
+| `pnpm run probe:watch` | 针对真实目录的发行版内文件监听探针 | 否；在发行版内运行 |
+| `pnpm run probe:agent` | 驻留式 agent 与一次性回退路径的对照测试 | 否；在发行版内运行 |
+| `pnpm run probe:exec` | agent 驱动的执行句柄测试：超时、信号终止与无效 `cwd` 失败处理 | 否；在发行版内运行 |
+| `pnpm run probe:missing-wsl` | 验证无法启动的 `wslPath` 的错误报告行为 | 是 |
+| `pnpm run probe:picker` | 验证目录选择器的根层级展示、越权拒绝与条目上限 | 是 |
+| `pnpm run probe:gui-preview` | 测量路由后端的 `stat`、目录列表与 1 MiB 页读取延迟（p50/p95 预算） | 否；在发行版内运行 |
+| `pnpm run probe:file-reference` | `@` 文件引用遍历对比：9p 跨界遍历与发行版内部 ext4 遍历 | 否；在发行版内运行 |
+| `pnpm run probe:fs-routing` | 根平面文件系统路由探针：发行版坐标、宿主平面与跨发行版隔离边界 | 是 |
+| `pnpm run probe:mode` | 验证跨文件系统共享时能够保留的 POSIX 权限位属性 | 否；Windows Node |
+| `pnpm run probe:sandbox-off` | 验证两个 provider 各自关闭沙箱选项的行为 | 是 |
+| `pnpm run probe:session-sandbox` | ADR 0001 原语探针：systemd 用户管理器、transient scope 生命周期、`/tmp` 共享与 `--unshare-pid` 行为 | 否；须在真实 WSL 终端（非 DSH 内）运行 |
 
-上述每个脚本都在 `package.json` 中定义。`pnpm test` 按顺序运行 `lint:style`、`lint:links`、`lint:requirements`、`lint:docs`、`test:syntax`、`lint:build`、`lint:types` 和 `test:unit`。`prepublishOnly` 在发布时再次运行 `pnpm test`，因此损坏的检查会在上传前阻止发布。
+以上脚本均在 `package.json` 中定义。`pnpm test` 按顺序执行 `lint:style`、`lint:links`、`lint:requirements`、`lint:docs`、`test:syntax`、`lint:build`、`lint:types` 与 `test:unit`。`prepublishOnly` 钩子会在发布前再次运行 `pnpm test`，确保任何检查失败均可在上传前阻断发布。
 
-CI 在 `ubuntu-latest` 和 `windows-latest` 上，用 Node 22 和 24 运行 `pnpm test`；在 Node 24 上运行 `pnpm run test:coverage`，并在安装 Chromium 后于一个 Ubuntu runner 上运行 `pnpm run test:browser`。Windows runner 的存在是因为插件面向 Windows；覆盖率门槛需要 Node 22.8 或更新版本，因此该任务只在一个版本上运行。
+CI 在 `ubuntu-latest` 与 `windows-latest` 上分别使用 Node 22 与 Node 24 执行 `pnpm test`，在 Node 24 上执行 `pnpm run test:coverage`，并在单个 Ubuntu runner 上安装 Chromium 后运行 `pnpm run test:browser`。保留 Windows runner 是因为插件面向 Windows 宿主运行；覆盖率门禁依赖 Node 22.8+ 的模块覆盖率能力，因此仅在单个版本上运行。
 
-`.github/workflows/cloud-wsl-gate.yml` 增加了一道托管 DeepSeek Harness 桌面版与 WSL 门禁。它在目标为 `main`、且改动触及插件源码、组合、探针或该 workflow 的 push/pull request（以及手动 `workflow_dispatch`）时，在 `windows-latest` 上从 upstream tag 构建 unsigned Windows Desktop——构建产物按固定 tag 与 workflow 配方缓存——经 `.github/actions/provision-wsl` 安装 Ubuntu 24.04、第二个 Ubuntu probe 实例、Node 24、systemd 与 `bubblewrap`，通过桌面 app 自带 CLI 创建 `wsl` profile、向 profile 安装当前检出的本地插件并核对组合配置，启动桌面应用的配置化 Web 服务并等待 HTTP 可访问，验证发行版内的 bwrap 工作区围栏，准备 `wslfs` probe profile 后在应用退出时运行 `test/probe/run-all-when-closed.sh --include-fs`。只有每项 probe 都报告 PASS 且没有 SKIP 或 NOT RUN 时，托管门禁才算通过。
+`.github/workflows/cloud-wsl-gate.yml` 配置了托管版 DeepSeek Harness 桌面端与 WSL 集成门禁。当向 `main` 推送或发起 PR（且改动触及插件源码、组合配置、探针或该工作流本身）或手动触发 `workflow_dispatch` 时，该工作流会在 `windows-latest` 上依据固定 upstream tag 构建未签名的 Windows 桌面端（构建产物按 tag 与工作流配置缓存）；通过 `.github/actions/provision-wsl` 安装 Ubuntu 24.04、第二个 Ubuntu probe 实例、Node 24、systemd 与 `bubblewrap`；使用桌面应用自带 CLI 创建 `wsl` profile、安装当前检出目录的本地插件并校验组合配置；启动桌面应用的配置化 Web 服务并等待 HTTP 就绪；验证发行版内的 `bwrap` 工作区隔离；准备 `wslfs` probe profile 并在应用退出后执行 `test/probe/run-all-when-closed.sh --include-fs`。只有当全部探针报告 `PASS` 且无任何 `SKIP` 或 `NOT RUN` 时，托管门禁才算通过。
 
-当前闭合套件共有 19 项：`run.sh`、`terminal.sh`、`mode.sh`、
-`missing-wsl.sh`、`sandbox.sh`、`cache-write.sh`、`sandbox-shell.sh`、
-`interop-shell.sh`、`sandbox-off.sh`、`picker.sh`、`two-distro.sh`、
-`fs-routing.sh`、`agent.sh`、`agent-restart.sh`、`watch.sh`、
-`substrate.sh`、`exec.sh`、`native-session.sh` 和 `auto-preset.sh`。
-套件真实验证 Desktop 启动、profile 组合、应用退出后的闭合行为、Linux/Windows
-文件路由、resident/native agent、bwrap 边界、Terminal、Picker、多发行版、
-watcher失效、session runtime 与自动 preset。工作流即使失败也会上传组合
-profile、Desktop 日志、完整 probe 日志和结果，以及 probe report。
+当前闭合探针套件包含以下 19 项：`run.sh`、`terminal.sh`、`mode.sh`、`missing-wsl.sh`、`sandbox.sh`、`cache-write.sh`、`sandbox-shell.sh`、`interop-shell.sh`、`sandbox-off.sh`、`picker.sh`、`two-distro.sh`、`fs-routing.sh`、`agent.sh`、`agent-restart.sh`、`watch.sh`、`substrate.sh`、`exec.sh`、`native-session.sh` 与 `auto-preset.sh`。套件全面验证桌面端启动、profile 组合装配、应用退出后的完整闭合行为、Linux/Windows 文件路由、resident/native agent、bwrap 隔离边界、Terminal、Picker、多发行版共存、文件监听失效、`sessionSandbox` runtime 与自动 preset。无论执行成功与否，工作流均会上传组合后的 profile、桌面端日志、完整探针日志与结果文件以及汇总报告。
 
-真机测试集有两个便利入口。`pnpm run probe:all-closed` 在发行版内启动脱离式 worker，自动关闭普通 DeepSeek Harness 进程并运行完整闭合套件（含 `run.sh`）；若发现残留的 `--profile wslfs` probe 实例，worker 会拒绝关闭和继续。launcher 本身留在前台：实时流式输出 worker 日志、等待 worker 结束并以其裁决退出（0 完整通过、1 有失败、2 不完整），终端能确切看到套件何时结束；worker 经 setsid 脱离，关闭终端不会杀死运行中的套件，日志与结果文件仍会写入裁决。维护者可用 `test/probe/run-all-when-closed.sh --include-fs --wait-only` 保留显式手动退出流程。包入口的完整日志和结果写入 `test/probe/.scratch`；只有 19 项全部 PASS 且无 SKIP/NOT RUN 时才是完整通过。托管 Cloud WSL Gate 配置了同一 suite runner，并要求完整日志、结果和 report 文件都进入 artifact，缺失或不完整即失败。静态 contract test 只能发现 workflow 与文件布局漂移，不能证明 runner 实际执行了套件。互操作 shell 矩阵使用 `wslfs` profile、systemd 和 lingering 的用户管理器；当 Windows 互操作或其临时标记无法验证时，它会失败。
+真机闭合套件提供两个常用运行入口：`pnpm run probe:all-closed` 会在发行版内启动脱离终端的后台 worker，自动关闭常规 DeepSeek Harness 进程并运行全部 19 项闭合探针（含 `run.sh`；若检测到残留的 `--profile wslfs` 探针实例，worker 将拒绝关闭并中止执行）。启动器自身留驻前台：实时流式输出 worker 日志、等待执行完成并以其裁决状态码退出（`0` 为全部通过、`1` 为存在失败、`2` 为执行不完整），便于终端精确感知测试结束时机；后台 worker 通过 `setsid` 脱离会话，即使关闭终端也不会中断运行，且日志与结果文件仍会按规范写入最终裁决。维护者也可使用 `test/probe/run-all-when-closed.sh --include-fs --wait-only` 保持显式手动退出等待流程。包入口的完整日志与结果写入 `test/probe/.scratch`，只有 19 项全部 `PASS` 且无 `SKIP`/`NOT RUN` 时方可视为完全通过。托管 Cloud WSL Gate 调用同一套 suite runner，并强制要求完整日志、结果文件与报告全部上传至构建产物，缺项或不完整均判定失败。静态契约测试仅能捕获工作流与文件布局漂移，不能替代套件实际执行通过的结论。互操作 shell 矩阵测试依赖 `wslfs` profile、systemd 及启用 lingering 的用户管理器；当 Windows 互操作或临时目录标记无法验证时，该项将报告失败。
 
-**Runner 标签。** Windows 单元矩阵可运行在 GitHub 托管的
-`windows-latest`；托管 Cloud WSL Gate 自行准备 WSL。若以后接入自托管
-Windows+WSL runner，请使用 `self-hosted-wsl` 等无歧义标签，不要复用托管
-`windows-latest` 标签，并同时更新所有 matrix / `runs-on` / fork-gate 引用。
+**Runner 标签。** Windows 单元测试矩阵运行在 GitHub 托管的 `windows-latest`；托管 Cloud WSL Gate 由工作流自行装配 WSL 环境。若未来接入自托管 Windows + WSL runner，请使用如 `self-hosted-wsl` 等无歧义标签，切勿复用托管的 `windows-latest` 标签，并同步更新所有 matrix、`runs-on` 及 fork-gate 引用。
 
-`.github/workflows/ci.yml` 中的 `probes` 任务是另一条独立的手动真机入口：
-仅响应 `workflow_dispatch`，可由带 Windows+WSL 能力的自托管 runner 执行，
-缺少前置项时以明确的 probe 状态报告，不等同于托管套件通过。该任务不替代
-上述 Cloud WSL Gate 的 artifact 与 FULL PASS 要求。
+`.github/workflows/ci.yml` 中的 `probes` 任务是另一条独立的手动真机入口，仅响应 `workflow_dispatch`，可在具备 Windows + WSL 能力的自托管 runner 上执行；当环境缺少前置条件时会输出明确状态，不等同于托管套件通过，也不能替代上述 Cloud WSL Gate 的构建产物留存与 `FULL PASS` 要求。
 
 ## 新增测试
 
-按测试所需选择层次。
+请依据验证对象选择对应的测试层次：
 
-| 层次 | 位置 | 用于 |
+| 层次 | 位置 | 适用范围 |
 |---|---|---|
-| 单元测试 | `test/*.test.mjs` | 纯逻辑：路径转换、列表、shell 参数构建、终端辅助函数 |
-| 探针 | `test/probe/` | 需要真实发行版、真实 profile 或 bubblewrap 的行为 |
+| 单元测试 | `test/*.test.mjs` | 纯逻辑与契约校验：路径转换、列表过滤、shell 参数构建、终端辅助函数等 |
+| 探针 | `test/probe/` | 依赖真实发行版、真实 profile 或 `bubblewrap` 环境的集成行为 |
 
-单元测试在 `node --test` 下运行。`package.json` 中的 `test:unit` 和 `test:coverage` 列表显式列出各自的文件；只涉及本仓库的测试应同时出现在两者中。保持两个列表同步且没有重复条目。
+单元测试由 `node --test` 驱动。`package.json` 中的 `test:unit` 与 `test:coverage` 显式列出各自测试文件；仅依赖本仓库的单元测试应同时纳入两个脚本列表，并保持列表同步、无重复条目。
 
-两个脚本都在 `scripts/test-watchdog.mjs` 下运行各自的列表，该 watchdog 把整次运行限制在 300 秒内（可用 `DSH_TEST_WATCHDOG_MS` 覆盖）。`node --test` 没有逐文件截止时间，因此一个脚本式文件如果在尚未完成的顶层 await 背后留下活动句柄，就会让检查挂起，直到调用方杀掉它；到达截止时间时，包装器会中断运行，node 的 “Interrupted while running” 列表会指出从未完成的文件。脚本还会传入 `--test-timeout=240000`。在 Node 24 上它只限制文件用 `test()` 注册的测试，模块求值阶段的挂起由 watchdog 覆盖；Node 22 还把脚本式文件的顶层求值整个计入这个时限，所以它必须高于最慢的文件——doctor 套件每次运行要起几十个假进程（两个平台都跑），还要等完抖动重试的真实延迟。
+两个脚本均通过 `scripts/test-watchdog.mjs` 运行，由看门狗将单次总耗时限制在 300 秒以内（可通过 `DSH_TEST_WATCHDOG_MS` 覆盖）。由于 `node --test` 本身不设单文件超时截止时间，若某个独立脚本型测试在未完成的顶层 `await` 后残留活动句柄，整次测试就会一直挂起直至超时被外部终止；到达截止时间时，包装脚本会中断执行并借助 Node 的 `Interrupted while running` 输出定位尚未完成的文件。脚本同时向驱动进程传入 `--test-timeout=240000`：在 Node 24 下，该超时仅约束经 `test()` 注册的用例，模块求值阶段的挂起由看门狗兜底；在 Node 22 下，该超时覆盖独立脚本文件的整个顶层求值阶段，因此必须高于单个最慢测试文件的实际耗时（例如 doctor 套件每次运行需在多组平台参数下启动数十个模拟进程，并完整等待带抖动退避的真实重试延迟）。
 
-`test:coverage` 还会通过 `scripts/coverage-gate.mjs` 运行该列表。Node 的覆盖率基于加载——没有测试 import 的模块不会有一行记录，因此全局百分比会静默地只衡量一个子集——所以该检查要求每个 `lib/*.js` 都被测量，或在 `test/coverage-allowlist.json` 中列出并说明为何无法被受检查的测试套件加载；每个被测量的模块都要满足 85 行 / 70 分支 / 60 函数的下限。没有测试的新模块会让检查失败，已不存在模块的允许列表条目同样如此。新增测试是首选修复；允许列表让其余仅由探针覆盖的行保持可见，而不是让它们从分母中消失。
+`test:coverage` 额外通过 `scripts/coverage-gate.mjs` 校验覆盖率门槛。Node 的覆盖率统计遵循按需加载原则——未被测试引入的模块不会产生任何记录，从而可能导致全局均值虚高——因此门槛脚本要求每个 `lib/*.js` 都必须实测覆盖率，或已在 `test/coverage-allowlist.json` 中登记并说明为何无法在单测套件中加载；所有被测量模块均须满足 85 行 / 70 分支 / 60 函数的最低要求。未配对测试的新增模块或对应文件已删除的旧允许列表条目都会导致校验失败。补充单元测试是首选方案；允许列表仅用于显式标记需由真机探针覆盖的模块，避免其悄然脱离分母统计。
 
-import 固定版本 `@deepseek-ai/*` 包的测试也进入同样的列表，无需额外防护——CI 在 `pnpm test` 之前对锁定树运行 `pnpm install --frozen-lockfile`。例如，`test/provider.test.mjs` 覆盖装配后的服务行，`test/composition.test.mjs` 运行 loader 的真实 patch 算法。
+引入固定版本 `@deepseek-ai/*` 包的测试同样纳入上述列表，无需额外条件保护——CI 在执行 `pnpm test` 前会依据锁定文件运行 `pnpm install --frozen-lockfile`。例如 `test/provider.test.mjs` 覆盖装配后的服务行，`test/composition.test.mjs` 直接执行 Loader 的真实 patch 算法。
 
-凡是存在无 peer 的接缝，优先使用它。`test/sandbox.test.mjs` 针对 `lib/sandbox-core.js` 运行，并用一个替身代替 peer 的 `SandboxUnavailableError` 契约，这样 `lib/sandbox.js` 中只剩一行 peer 绑定。那一行由 harness 探针覆盖——它们启动插件，从而通过 `lib/index.js` 到达 `WslSandbox`——而不是由 `probe:sandbox` 覆盖，后者只从 `lib/bwrap.js` 读取参数构建器。无法在所有环境运行的测试必须自行跳过——打印一行 `SKIP` 并以 0 退出。当障碍只是假件的形态时，优先把假件改成可移植的：sandbox 与 doctor 两套测试经 `.mjs` 接缝用 Node 脚本假件驱动被测代码（doctor 是 `--wsl <脚本.mjs>` / `--cmd <脚本.mjs>`），因为 Windows 解析真实的 `System32` 二进制先于 `PATH`，`#!` 脚本无法遮蔽它们。
+若存在不依赖 peer 包的接口边界，应优先直接测试该无依赖模块。例如 `test/sandbox.test.mjs` 直接面向 `lib/sandbox-core.js` 运行，并通过测试替身模拟 peer 的 `SandboxUnavailableError` 契约，从而使 `lib/sandbox.js` 仅保留一行 peer 绑定胶水代码；该绑定行改由真实启动插件的 Harness 探针覆盖（经 `lib/index.js` 到达 `WslSandbox`），而非由仅读取 `lib/bwrap.js` 参数构造器的 `probe:sandbox` 覆盖。无法在所有环境运行的测试必须显式跳过——输出一行 `SKIP` 并以状态码 `0` 退出。当兼容性障碍仅源于测试替身的形态时，应优先改为跨平台可移植实现：例如 sandbox 与 doctor 两套测试通过 `.mjs` 接缝传入 Node 脚本替身来驱动被测逻辑（doctor 使用 `--wsl <脚本.mjs>` / `--cmd <脚本.mjs>`），原因在于 Windows 解析真实 `System32` 二进制文件的优先级高于 `PATH`，shebang（`#!`）脚本无法对其形成有效遮蔽。
 
-脚本式套件里的单条检查经 `test/skip.mjs` 延后：检查体确认本机跑不了时调用 `skip("<原因>")`（它会抛出，其后的代码不再执行），由共享的 `runCheck` 打印带原因的 `SKIP` 行，汇总行（`summaryLine` / `skipNote`）写出 `(N skipped: <原因>)`。不要用提前 `return` 代替——runner 在函数返回后打印 PASS，这样的检查在日志里是绿的，实际从未运行；Windows CI 上宿主真实 cancel 路径的唯一单测曾长期如此。跳过要带具体原因：一次跳过若让某条行为在所有环境都没有单测，应先问这条检查能否改成在所有环境运行（例如把 inotify 目录监听换成文件目标）。
+脚本型测试套件中的单条检查项通过 `test/skip.mjs` 延迟跳过：当检查函数确认当前环境不具备运行条件时，调用 `skip("<原因>")`（函数将抛出异常并中止后续步骤），由共享的 `runCheck` 打印带原因的 `SKIP` 行，并在汇总行（`summaryLine` / `skipNote`）中输出 `(N skipped: <原因>)`。切勿使用提前 `return` 代替跳过——测试运行器在函数正常返回后会打印 `PASS`，导致从未执行的用例在日志中误报通过（Windows CI 上针对宿主真实取消路径的唯一单测曾长期因此失真）。每次跳过都必须附带明确原因；若某次跳过导致一项行为在所有环境中均失去单测覆盖，应先评估能否将检查改写为跨平台可执行（例如将依赖 `inotify` 的目录监听测试改为面向文件目标的测试）。
 
 ### 浏览器 E2E
 
-`test/browser/e2e.test.mjs` 用 React 打包 `client.js`，并在无头 Chromium 中挂载真实的 slot 组件。它负责 Node 测试套件看不到的内容：计算后的布局、可见性、真实点击，以及跨两个已挂载组件的效果时序（从 banner 到 header badge 的“收起”交接）。它不启动 Desktop shell；失败指向插件的 web bundle，而不是宿主。
+`test/browser/e2e.test.mjs` 结合 React 打包测试客户端 `client.js`，并在无头 Chromium 中挂载真实的界面 slot 组件，专门覆盖 Node 单测无法验证的渲染与交互行为：实际计算布局、元素可见性、真实点击事件以及跨两个已挂载组件的状态交接时序（例如从提示横幅 banner 到顶部标题栏 badge 的“收起”交互切换）。该套件不启动桌面端壳程序，测试失败直接反映插件 Web 客户端打包产物的问题而非宿主问题。
 
-先运行一次 `pnpm exec playwright install chromium`，再运行测试套件：`pnpm run test:browser`。CI 的 `browser` 任务在 `ubuntu-latest` 上做同样的事；`pnpm test` 不依赖浏览器，因此没有浏览器的检出仍能运行常规检查。
+首次运行前请先执行 `pnpm exec playwright install chromium`，随后执行 `pnpm run test:browser`。CI 的 `browser` 任务会在 `ubuntu-latest` 上运行同一套件；由于 `pnpm test` 不包含浏览器测试，未安装浏览器的本地环境仍可正常完成全部常规检查。
 
-探针是 shell 脚本，外加它们加载的小型插件文件：同目录下的 `*-probe.mjs` 和 `*-probe.yml`。harness 探针包括 `run.sh`、`terminal.sh`、`sandbox-shell.sh`、`interop-shell.sh`、`picker.sh`、`fs-routing.sh`、`missing-wsl.sh` 和 `sandbox-off.sh`，它们使用一次性 profile，其设置记录在 `test/probe/run.sh` 的文件头中。发行版探针（`substrate.sh`、`watch.sh`、`agent.sh`、`exec.sh`、`cache-write.sh`）不启动 harness：它们从发行版终端运行，并通过 `wsl.exe` 互操作传输驱动驻留 agent；`cache-write.sh` 还会自行启动一个 session runtime scope 与一个 per-command profile，以验证可写根授权。`sandbox.sh` 和 `mode.sh` 既不需要启动 harness，也不需要 profile。
+探针本身为 shell 脚本，并配合同目录下的小型测试插件文件（`*-probe.mjs` 与 `*-probe.yml`）运行。其中 Harness 探针包括 `run.sh`、`terminal.sh`、`sandbox-shell.sh`、`interop-shell.sh`、`picker.sh`、`fs-routing.sh`、`missing-wsl.sh` 与 `sandbox-off.sh`，共用临时隔离 profile（初始化配置见 `test/probe/run.sh` 文件头）。纯发行版探针（`substrate.sh`、`watch.sh`、`agent.sh`、`exec.sh`、`cache-write.sh`）无需启动 Harness，可直接从发行版终端通过 `wsl.exe` 互操作通道驱动驻留 agent（`cache-write.sh` 还会自行创建 `sessionSandbox` scope 与 per-command profile 以验证可写根授权）。`sandbox.sh` 与 `mode.sh` 则既不依赖 Harness 启动，也无需加载任何 profile。
 
-保持探针输出幂等。若干探针会在开始时删除自己的临时文件，因为早先运行遗留的文件会改变结果。
+编写探针时须确保输出幂等：若干探针会在执行开始前主动清理自身的临时文件，避免历史运行的残留状态干扰当次结果。
 
 ## 已验证的内容
 
-在上面那一次 `pnpm install` 获取固定包之后，`pnpm test` 会运行整个单元测试套件：静态 import 这些包的文件会通过 loader 及其声明类型实际运行服务，`test:syntax` 对每个随包模块执行一遍 `node --check`。Linux 分支上的任何测试都无法触及 Windows + WSL2 拓扑本身：真实的 `wsl.exe`、真实的发行版、真实的 harness 启动。这正是探针填补的缺口；归档记录 §15.4 记录了它曾导致的五轮误诊。
+执行 `pnpm install` 拉取固定依赖树后，运行 `pnpm test` 即可验证全部单元测试套件：静态引入 peer 包的测试会通过真实 Loader 及其类型声明实际运行服务逻辑，`test:syntax` 会对每一个随包分发的模块执行 `node --check`。在纯 Linux 环境中运行的测试无法覆盖完整的 Windows + WSL2 运行拓扑（真实 `wsl.exe`、真实发行版与真实 Harness 启动流程），这正是真机探针所要弥补的测试边界——归档记录 `docs/archive/` §15.4 曾记载由此导致的五轮误诊。
 
-`test/probe/sandbox.sh` 不需要 harness：它使用 `lib/sandbox.js` 构建的相同参数，断言 bubblewrap 隔离了什么、没有隔离什么，并把互操作逃逸记为 `INFO`，因为 Linux 沙箱无法管辖 Windows 进程。harness 探针启动一个绑定到该发行版的一次性 profile：
+`test/probe/sandbox.sh` 不依赖 Harness，直接复用 `lib/sandbox.js` 构造的参数列表，验证 `bubblewrap` 实际隔离与未隔离的系统资源边界，并将 Windows 互操作逃逸记为 `INFO`（Linux 沙箱无法管辖宿主 Windows 进程）。其余 Harness 探针会启动绑定目标发行版的临时隔离 profile：
 
-- 文件系统探针断言写入路径和写入检查——在策略根之外写入以及在 `read-only` 模式下写入都返回 `FS_SANDBOX_DENIED`，而 `danger-full-access` 是获准的升级方式，其写入被断言确实落地；
-- shell 探针通过 `ctx.shell` 驱动全部三种模式，并检查工具层返回的拒绝分类；
-- 终端探针断言发行版、起始目录，以及通过 `WSLENV` 转发的 `DSH_*` 变量。
+- 文件系统探针验证路径白名单与写入拒绝行为：向策略根目录之外写入以及在 `read-only` 模式下写入均返回 `FS_SANDBOX_DENIED`，而按规范升级至 `danger-full-access` 模式后写入可正常落盘；
+- shell 探针通过 `ctx.shell` 依次驱动三种沙箱模式，并核验工具层返回的拒绝分类码；
+- 终端探针验证发行版分配、初始工作目录以及经由 `WSLENV` 转发的 `DSH_*` 环境变量。
 
-该一次性 profile 的设置步骤位于 `test/probe/run.sh` 的文件头；harness 探针共享它创建的那一个 profile。
+上述临时隔离 profile 的构建逻辑位于 `test/probe/run.sh` 文件头，供所有 Harness 探针共享使用。
 
 在 Windows 11 + WSL2（Ubuntu 26.04）上已验证以下内容：
 
@@ -221,28 +192,27 @@ import 固定版本 `@deepseek-ai/*` 包的测试也进入同样的列表，无�
 
 ## Good first issue 与贡献者路径
 
-仓库会用 `good first issue` 标记自包含的改动。典型形式：
+仓库通过 `good first issue` 标签标记上下文自包含的改进项，常见任务包括：
 
-- 在 README 与 QUICKSTART 的中英两侧添加一条配方或排障条目（链接检查会守护它；一次提交）；
-- 在 `test/probe/` 下新增遵循现有 `*-report.txt` 形式的探针报告夹具；
-- 修复 issue 模板措辞、交叉引用，或补上 `docs/ARCHITECTURE.md` 中缺失的错误码行。
+- 在 README 与 QUICKSTART 的中英文文档中补充一条常见配置示例或故障排查条目（由 `lint:links` 校验链接完整性）；
+- 在 `test/probe/` 中新增符合 `*-report.txt` 规范的探针报告夹具；
+- 完善 issue 模板措辞、文档交叉引用，或在 [ARCHITECTURE.zh.md](docs/ARCHITECTURE.zh.md#错误码) / [ARCHITECTURE.md](docs/ARCHITECTURE.md#error-codes) 补齐遗漏的错误码说明。
 
-要认领一个 issue，请在 issue 下评论。打开 PR 前运行 `pnpm test`（若改动 `lib/`，再运行 `pnpm run test:coverage`），然后做一次逻辑提交，并在提交正文中记录检查结果——约定见下文。探针需要真实的 Windows + WSL 机器；单元测试、文档和打包改动不需要。
+认领前请先在对应 issue 下留言说明。提交 PR 前确保本地通过 `pnpm test`（若修改运行时或构建产物还须通过 `pnpm run test:coverage`），保持单一逻辑变更并在 commit 正文说明检验结果。真机探针依赖 Windows + WSL 环境；单元测试、文档与打包校验无需真机。
 
 ## 提交与 pull request 约定
 
-- 使用祈使句主题行：`Fix the npm readme`，而不是 `Fixed` 或 `Fixes`。
-- 不要使用 conventional-commit 前缀。不要写 `feat:`、`fix:` 或 `chore:`。
-- 在正文中解释原因。改了什么在 diff 中已经可见。
-- 行为变更需在 `## [Unreleased]` 下添加 `CHANGELOG.md` 条目。文档或注释改动不需要。
-- 一次提交只包含一个主题。
-- 在 pull request 中说明你如何测试。相关时粘贴探针输出。
-- 社区常用文档成对存在；英文与中文两侧逐节对应。范围包括 README、QUICKSTART、CONFIGURATION、LIMITATIONS、DIAGNOSTICS、COMPATIBILITY、PERFORMANCE、MIGRATION、API、ARCHITECTURE、CONTRIBUTING、SECURITY、SUPPORT、CODE_OF_CONDUCT、VALUE。
+- 使用祈使句英文标题（如 `Fix the npm readme`），不使用 `Fixed` / `Fixes` 等过去式或第三人称单数，也不添加 conventional-commit 前缀（不写 `feat:`、`fix:`、`chore:`）。
+- 正文重点说明修改原因、设计权衡与检验方法（具体改了哪些文件从 diff 可直接查看）。
+- 涉及运行行为或配置变更时，须同步在 `CHANGELOG.md` 的 `## [Unreleased]` 节添加条目（纯文档与注释改动无需添加）。
+- 每次提交保持单一逻辑主题。
+- 提交 PR 时说明已运行的检查范围，并在涉及运行时变更时附带探针测试摘要。
+- 社区核心文档保持中英文双语成对（覆盖 README、QUICKSTART、CONFIGURATION、LIMITATIONS、DIAGNOSTICS、COMPATIBILITY、PERFORMANCE、MIGRATION、API、ARCHITECTURE、CONTRIBUTING、SECURITY、SUPPORT、CODE_OF_CONDUCT、VALUE），修改先落中文再对齐英文，并保持标题结构一一对应。
 
 ## 报告缺陷与安全问题
 
-缺陷请开 GitHub issue：
+功能缺陷或改进建议请提交 GitHub Issue：
 
 https://github.com/Big-Dao/dsh-plugin-wsl-env/issues
 
-安全问题请私下报告。请遵循 [SECURITY.zh.md](SECURITY.zh.md)，不要开公开 issue。
+安全漏洞请勿提交公开 issue，请遵照 [SECURITY.zh.md](SECURITY.zh.md) 通过私密渠道上报。

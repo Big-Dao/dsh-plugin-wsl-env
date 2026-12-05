@@ -2,213 +2,126 @@
 
 [English](ARCHITECTURE.md)
 
-本文件描述插件当前的实际状态。它覆盖代码做了什么，以及每个部分位于何处。
-设计背后的推理，包括被否决的设计，记录在
-[`CHANGELOG.md`](../CHANGELOG.md) 和
-[`archive/engineering-record.zh.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md)
-中。
+本文件说明插件当前的实际架构与实现状态，涵盖各模块的功能职责及代码布局。
+有关设计权衡与被否决方案的历史推演，请参阅 [`CHANGELOG.md`](../CHANGELOG.md) 与 [`archive/engineering-record.zh.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md)。
 
 ## 这里的“provider”指什么
 
-DSH 以服务的形式暴露自身能力。面向模型的工具（`bash`、`read`、`write`、
-`edit`、`glob`、`grep`）消费这些服务，它们从不直接接触文件系统或 shell。
+DSH 以统一服务接口的形式对外提供系统能力。面向模型的工具（`bash`、`read`、`write`、`edit`、`glob`、`grep`）均通过这些服务执行操作，不直接访问底层文件系统或 shell。
 
-本插件为其中三项提供 WSL 后端实现，并接管第四项（`ctx.sandbox`：宿主平面对
-发行版工作区的调用在那里得到明确拒绝，而不是 Windows ACL 内部错误），
-共替换四个应用层行（`subprocess`、`sandbox`、`fs-sandbox`、`directory-picker`），
-并新增下文列出的较小集成。
+本插件为其三项核心服务提供 WSL 后端实现，并接管第四项服务（`ctx.sandbox`：使宿主侧对发行版工作区的隔离请求返回明确规范拒绝，而非 Windows ACL 内部错误）。整体共替换四项应用层配置行（`subprocess`、`sandbox`、`fs-sandbox`、`directory-picker`），并附带下文列出的专项集成模块。
 
 ## 四个服务提供者
 
 | 服务 | 类 | 文件 | 作用 |
 |---|---|---|---|
-| `ctx.shell` | `WslShellExecutor` | [`lib/wsl-shell.js`](../lib/wsl-shell.js) | 在发行版的登录 shell 中运行每条命令，默认经由常驻的发行版内 agent，并包在发行版侧的 `bwrap` 沙箱里；agent 不在时，或设置 `agent: false` 时，同一条命令退回到一个 `wsl.exe -d <distro> --cd <linux dir> --exec <login shell> -lc <cmd>` 进程；常驻 agent 在命令执行途中死亡的情况除外——该命令以「状态未知」失败，不会重跑。 |
-| `ctx.fs` | `WslFileSystem` | [`lib/wsl-filesystem.js`](../lib/wsl-filesystem.js) | 通过常驻的发行版内 agent 服务 WSL 路由的文件操作；此前的 Windows 侧 share 底座已退役（见下文）。 |
-| `ctx.subprocess` | `WslSubprocessRuntime` | [`lib/subprocess.js`](../lib/subprocess.js) | 在发行版内、会话工作区中打开 GUI 终端，并把文件搜索与 git 快照的 spawn 改写到发行版内（见下文）。 |
-| `ctx.sandbox`（根平面） | `WslSandboxProvider` | [`lib/sandbox-provider.js`](../lib/sandbox-provider.js) | 按策略工作区分世界：宿主根原样委托随包的 `LocalSandboxProvider`（平台链、windows-acl 授权、ACL 诊断 skill）；发行版 UNC 根得到发行版侧 `bwrap` profile（`partial`），由根 `subprocess` 行在发行版内启动。见[沙箱](#沙箱)。 |
+| `ctx.shell` | `WslShellExecutor` | [`lib/wsl-shell.js`](../lib/wsl-shell.js) | 在发行版登录 shell 中执行命令。默认经由驻留发行版内的 agent 在 `bwrap` 沙箱中运行；当 agent 不可用或配置 `agent: false` 时，回退为单次 `wsl.exe -d <distro> --cd <linux dir> --exec <login shell> -lc <cmd>` 进程。若驻留 agent 在命令执行中途异常退出，当前命令以“状态未知”失败且不自动重试。 |
+| `ctx.fs` | `WslFileSystem` | [`lib/wsl-filesystem.js`](../lib/wsl-filesystem.js) | 通过驻留发行版内的 agent 处理路由至 WSL 的文件操作；早期基于 Windows 共享的后端已退役（见下文）。 |
+| `ctx.subprocess` | `WslSubprocessRuntime` | [`lib/subprocess.js`](../lib/subprocess.js) | 在发行版内的会话工作区中启动 GUI 终端，并将文件搜索与 Git 快照的子进程调用重定向至发行版内执行（见下文）。 |
+| `ctx.sandbox`（根平面） | `WslSandboxProvider` | [`lib/sandbox-provider.js`](../lib/sandbox-provider.js) | 按策略工作区所属环境分流：宿主路径工作区原样委托内置 `LocalSandboxProvider`（沿用平台链路、windows-acl 授权及 ACL 诊断 skill）；发行版 UNC 工作区返回发行版侧 `bwrap` profile（`partial`），由根平面 `subprocess` 在发行版内启动。详见[沙箱](#沙箱)。 |
 
-`WslShellExecutor` 继承随包的 `LocalBashExecutor`，`WslFileSystem` 继承随包的
-`LocalFileSystem`。只覆盖需要发行版的那部分。
+`WslShellExecutor` 继承自内置 `LocalBashExecutor`，`WslFileSystem` 继承自内置 `LocalFileSystem`，仅覆写需要接入 WSL 发行版的相关方法。
 
 ## 根平面的文件系统接管
 
-根级 `ctx.fs` 没有会话，因此无法由 agent preset 提供服务。该层用一个按坐标
-路由的子类整体替换它的随包行：
+根级 `ctx.fs` 不归属任何特定会话，因此无法通过 agent preset 提供服务。插件通过按路径坐标路由的子类在组合层整体替换了宿主内置的对应配置行：
 
 | 服务 | 类 | 文件 | 作用 |
 |---|---|---|---|
-| `ctx.fs`（根平面） | `WslRoutingFileSystem` | [`lib/fs-routing.js`](../lib/fs-routing.js) | 根文件系统，按坐标路由：发行版 UNC 标识在发行版内服务（可用时用 inotify，否则轮询），盘符路径保持宿主原生。它接替随包的 `fs-sandbox` 行——该行的写围栏在根平面没有消费者，模型的写入走 preset 文件系统。设计见 [`root-fs-routing.md`](root-fs-routing.md)。 |
+| `ctx.fs`（根平面） | `WslRoutingFileSystem` | [`lib/fs-routing.js`](../lib/fs-routing.js) | 按路径坐标路由的根文件系统：发行版 UNC 标识交由发行版内服务（优先使用 inotify，不支持时回退轮询），盘符路径保持宿主原生行为。该实现替代了内置 `fs-sandbox` 行——后者的写入围栏在根平面并无调用方，模型的写入均经由 preset 文件系统。设计详情见 [`root-fs-routing.md`](root-fs-routing.md)。 |
 
-GUI 文件树与预览保留随包的 `workspace-files` 行。它的客户端半边是侧边栏预览
-所需的浏览器 `file` 资源提供者，因此用仅服务端的子类替换该行会丢掉它；随包的
-服务改为通过被路由的根文件系统读取 WSL 路径。代价是每次列表、`stat` 或分页
-读取都多出几次 `ctx.fs` 往返（见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)）。
+GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其客户端组件同时充当侧边栏预览所需的浏览器 `file` 资源提供者，若用纯服务端子类替换该行会导致客户端部分失效；因此内置服务改为直接通过经路由的根文件系统访问 WSL 路径，代价是每次目录列表、`stat` 或分页读取会增加数次 `ctx.fs` 往返调用（见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)）。
 
-这次接管发生在组合层，理由与终端正好互为镜像（见下文）：没有会话标识能到达
-根文件系统。它是一个顶层的 `disabled:` 条目，指向随包行，外加一个只含替代行的
-`insert:` 列表——因为写在 insert 列表*内部*的 `disabled` 不是 patch，而是一行
-重复 id 的数据行；而嵌套的 `insert:` 根本不会被解释。
-[`cordis.patch.yml`](../cordis.patch.yml) 承载完整的行列表，`test/composition.test.mjs`
-用真实的 patch 算法跑一遍该文件，以保持结构诚实。替代行通过
-[`lib/service-takeover.js`](../lib/service-takeover.js) 挂载：服务名空闲时立即
-注册 provider，否则保持激活、等旧提供者释放后再注册，因此运行中的启用或 HMR
-升级会完成而不是相撞（见 [UPSTREAM-SERVICE-SWAP.md](UPSTREAM-SERVICE-SWAP.md)）。
+此项接管发生在组合层，原因与终端服务恰好对称（见下文）：根文件系统调用不携带会话上下文。配置形式为：使用顶层 `disabled:` 条目禁用内置配置行，再通过独立 `insert:` 列表注入替换行——若将 `disabled` 写在 `insert` 列表*内部*，它会被视为一条 ID 重复的数据行而非 patch 指令；而嵌套的 `insert:` 本身不会被解析。完整配置列表由 [`cordis.patch.yml`](../cordis.patch.yml) 维护，`test/composition.test.mjs` 会使用 Loader 的真实 patch 算法校验该文件，确保持久结构一致。替换行通过 [`lib/service-takeover.js`](../lib/service-takeover.js) 完成注册：目标服务名空闲时立即挂载，若被占用则保持活跃并等待旧提供者释放后再接管，从而保证热启用或 HMR 升级时平稳切换而不发生冲突（见 [UPSTREAM-SERVICE-SWAP.md](UPSTREAM-SERVICE-SWAP.md)）。
 
-还有一个模块随包构建，但有意不接线：
-[`lib/file-reference-wsl.js`](../lib/file-reference-wsl.js)，即 `@` 补全的
-发行版侧遍历策略。它已构建、已测试，但**未**接入 `cordis.patch.yml`——它消费的
-接缝是一项上游提案
-（[`upstream/rfc-wsl-workspaces.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/rfc-wsl-workspaces.md)），
-而要在没有它的情况下抵达这些漏斗（funnel），就得用子类越过模块内部的函数。
+另有模块 [`lib/file-reference-wsl.js`](../lib/file-reference-wsl.js) 随包构建但暂未启用，负责实现 `@` 文件引用的发行版内遍历策略。该模块已完成构建与单元测试，但**尚未**接入 `cordis.patch.yml`：其依赖的上游接口边界仍处于提案阶段（[`upstream/rfc-wsl-workspaces.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/rfc-wsl-workspaces.md)），目前在不修改宿主的前提下需通过子类绕过内部私有函数才能触达对应调用入口。
 
 ## 较小的集成
 
 | 子路径 | 类或名称 | 文件 | 作用 |
 |---|---|---|---|
-| `dsh-plugin-wsl-env/picker` | `WslDirectoryPicker` | [`lib/picker.js`](../lib/picker.js) | 文件夹选择器的两个世界：一个分类根，带 Windows 分支（从盘符开始）和 WSL 分支（每个已安装发行版一行）；发行版层级在发行版内部列出（用常驻 agent 的 `find`，它不在时用一次性 `wsl.exe`）。 |
-| `dsh-plugin-wsl-env/auto-preset` | `auto-preset` | [`lib/auto-preset.js`](../lib/auto-preset.js) | 当新会话的工作区位于某个发行版内时，绑定 `wsl` agent preset。 |
-| `dsh-plugin-wsl-env/shell-env` | `wsl-shell-env` | [`lib/shell-env.js`](../lib/shell-env.js) | 向受管的 `DSH_*` 命名空间贡献 `DSH_WSL_DISTRO`、`DSH_WSL_SHELL`、`DSH_WSL_HOME` 和 `DSH_WSL_PORTS`，并选取会话工作区所属的发行版（默认/钉死的事实于挂载时探测；其他发行版在其会话出现时预热）。端口列表是每个活跃发行版的快照，每 `portsRefreshMs`（默认 10000）刷新一次，因此刚启动的服务器可能尚未列出。 |
-| `dsh-plugin-wsl-env/preflight` | `wsl-preflight` | [`lib/preflight.js`](../lib/preflight.js) | 在会话开始时运行环境提示——若 `startup: true`（默认值），还在插件加载时运行一次——把 doctor 风格的判定作为不阻断的警告呈现。 |
-| `dsh-plugin-wsl-env/worktree-grants` | `wsl-worktree-grants` | [`lib/worktree-grants.js`](../lib/worktree-grants.js) | WSL 会话的 linked worktree 共享 Git 目录授权：上游 `sandbox-policy-git` 的发行版侧镜像（其 win32 门禁跳过 Windows 宿主，而本插件的 distro bwrap 承认额外可写根）。经 `ctx.sandboxPolicy.registerWritableRoot` 注册，随会话目录跟随/释放；纯建议性，不阻断命令。 |
-| `dsh-plugin-wsl-env/update-check` | `wsl-update-check` | [`lib/update-check.js`](../lib/update-check.js) | 大约每天一次向应用的插件管理器询问是否有更新的稳定版本，并把该事实带在 `DSH_WSL_PLUGIN_UPDATE` 中；自身从不抓取。 |
-| `dsh-plugin-wsl-env/plugin-update` | `wsl-plugin-update` | [`lib/plugin-update.js`](../lib/plugin-update.js) | 侧边栏面板的版本与升级路由（`GET`/`POST /api/wsl-env/plugin-update`）：经宿主插件管理器的 `listVersions` 报告已安装/运行中的插件版本与最新的可安装稳定版，按 `cacheMs` 缓存；只有点击后 `POST` 才调用 `updateBundle`，并报告宿主的重启、回滚或拒绝结果。 |
-| `dsh-plugin-wsl-env/cwd-prompt` | `wsl-cwd-prompt` | [`lib/cwd-prompt.js`](../lib/cwd-prompt.js) | 把运行时上下文的工作目录条目改写为发行版的 POSIX 形式；新增一句 `wsl:shell` 说明；把 `sandbox:policy` 替换为仅 POSIX 的渲染；并在 WSL 会话中抑制宿主的 `harness:source` 值。后三项是临时适配器，跟踪于 [UPSTREAM-PROMPT-ADAPTERS.md](UPSTREAM-PROMPT-ADAPTERS.md)。 |
-| `dsh-plugin-wsl-env/wsl-doctor-tool` | `wsl-doctor-tool` | [`lib/wsl-doctor-tool.js`](../lib/wsl-doctor-tool.js) | `wsl_doctor` 模型工具：进程内的 doctor（合并活跃常驻 agent 的状态），按 `depth`/`section` 限定范围，渲染为逐项摘要。 |
-| `dsh-plugin-wsl-env/wsl-doctor-command` | `wsl-doctor-command` | [`lib/wsl-doctor-command.js`](../lib/wsl-doctor-command.js) | `/wsl-doctor` UI 命令：把独立的 doctor CLI 作为宿主子进程启动，并在与模型历史分离的界面中渲染同一份摘要。 |
-| `dsh-plugin-wsl-env/status` | `wsl-status` | [`lib/status.js`](../lib/status.js) | 侧边栏面板的路由（`GET /api/wsl-env/status`）：列出已安装的发行版，对单个发行版运行 quick doctor；`GET ?distro=<名称>&full=1` 运行完整只读诊断；显式 `POST` 以 `--fix-owned` 修复插件自有状态并重新验证；`DELETE` 清除单个（`?distro=<名称>`）或全部已存结果，不探测发行版。响应经 Host 连接已认证的 exact-Fetch 通道返回；每个发行版的最近结果持久化在 `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`，运行中发行版的已存结果会在后台刷新。 |
-| `dsh-plugin-wsl-env`（裸名） | `wsl-env-client-host` | [`lib/client-host.js`](../lib/client-host.js) | 有意为之的空操作宿主半边；它的裸名挂载让 web 客户端名册能够提供 `./client`：侧边栏的 WSL 环境面板，以及添加后的访问模式提示。 |
+| `dsh-plugin-wsl-env/picker` | `WslDirectoryPicker` | [`lib/picker.js`](../lib/picker.js) | 双环境目录选择器：呈现聚合根视图，包含 Windows 分支（各磁盘盘符）与 WSL 分支（各已安装发行版）；发行版目录层级在内部直接枚举（优先调用驻留 agent 的目录遍历能力，不可用时回退单次 `wsl.exe`）。 |
+| `dsh-plugin-wsl-env/auto-preset` | `auto-preset` | [`lib/auto-preset.js`](../lib/auto-preset.js) | 当新会话的工作区位于 WSL 发行版内时，自动绑定 `wsl` agent preset。 |
+| `dsh-plugin-wsl-env/shell-env` | `wsl-shell-env` | [`lib/shell-env.js`](../lib/shell-env.js) | 向受管 `DSH_*` 命名空间注入 `DSH_WSL_DISTRO`、`DSH_WSL_SHELL`、`DSH_WSL_HOME` 与 `DSH_WSL_PORTS`，并按工作区确定目标发行版（默认及固定发行版信息在挂载时探测，其余发行版在相应会话创建时按需预热）。端口列表为各活跃发行版的快照，按 `portsRefreshMs`（默认 10000 ms）周期刷新，刚启动的监听端口可能存在短暂延迟。 |
+| `dsh-plugin-wsl-env/preflight` | `wsl-preflight` | [`lib/preflight.js`](../lib/preflight.js) | 在会话启动时运行环境检查——若 `startup: true`（默认开启），也会在插件加载时运行一次——将 doctor 检查结果作为非阻断警告输出。 |
+| `dsh-plugin-wsl-env/worktree-grants` | `wsl-worktree-grants` | [`lib/worktree-grants.js`](../lib/worktree-grants.js) | 为 WSL 会话中的 Git linked worktree 授权共享 Git 目录写入权限：对应上游 `sandbox-policy-git` 在发行版侧的实现（上游受 `win32` 平台判断限制跳过宿主执行，而本插件的发行版 bwrap 支持登记额外可写根）。通过 `ctx.sandboxPolicy.registerWritableRoot` 注册并随会话生命周期同步释放；该机制仅作权限建议，不阻断命令运行。 |
+| `dsh-plugin-wsl-env/update-check` | `wsl-update-check` | [`lib/update-check.js`](../lib/update-check.js) | 大约每日一次通过宿主 `pluginManager` 查询是否存在新稳定版，并将提示写入 `DSH_WSL_PLUGIN_UPDATE`；插件自身不直接发起网络抓取。 |
+| `dsh-plugin-wsl-env/plugin-update` | `wsl-plugin-update` | [`lib/plugin-update.js`](../lib/plugin-update.js) | 侧边栏面板版本与升级接口（`GET`/`POST /api/wsl-env/plugin-update`）：经由宿主 `pluginManager` 的 `listVersions` 查询已安装/运行中版本与最新稳定版并按 `cacheMs` 缓存；仅在用户显式点击升级触发 `POST` 时才调用 `updateBundle`，并回报宿主的重启、回滚或拒绝状态。 |
+| `dsh-plugin-wsl-env/cwd-prompt` | `wsl-cwd-prompt` | [`lib/cwd-prompt.js`](../lib/cwd-prompt.js) | 将运行时提示词上下文中的工作目录改写为发行版 POSIX 路径，附加 `wsl:shell` 环境说明，将 `sandbox:policy` 替换为纯 POSIX 视图，并在 WSL 会话中屏蔽宿主的 `harness:source` 值。后三项属于临时适配逻辑，跟踪于 [UPSTREAM-PROMPT-ADAPTERS.md](UPSTREAM-PROMPT-ADAPTERS.md)。 |
+| `dsh-plugin-wsl-env/wsl-doctor-tool` | `wsl-doctor-tool` | [`lib/wsl-doctor-tool.js`](../lib/wsl-doctor-tool.js) | `wsl_doctor` 模型工具：在插件进程内执行诊断（合并活跃驻留 agent 状态），支持 `depth`/`section` 过滤并渲染逐项摘要。 |
+| `dsh-plugin-wsl-env/wsl-doctor-command` | `wsl-doctor-command` | [`lib/wsl-doctor-command.js`](../lib/wsl-doctor-command.js) | `/wsl-doctor` UI 命令：作为宿主子进程启动独立 doctor CLI，并在与模型对话历史隔离的面板中展示诊断摘要。 |
+| `dsh-plugin-wsl-env/status` | `wsl-status` | [`lib/status.js`](../lib/status.js) | 侧边栏环境状态接口（`GET /api/wsl-env/status`）：列举已安装发行版并对单发行版运行快速检查；`GET ?distro=<名称>&full=1` 执行完整只读诊断；显式 `POST` 以 `--fix-owned` 修复插件自有状态并复核；`DELETE` 清除单个（`?distro=<名称>`）或全部缓存结果且不触发探测。响应经宿主已认证的 exact-Fetch 通道返回；各发行版最新结果持久化至 `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`，运行中发行版的缓存结果会在后台刷新。 |
+| `dsh-plugin-wsl-env`（裸包名） | `wsl-env-client-host` | [`lib/client-host.js`](../lib/client-host.js) | 无操作占位宿主端模块：通过裸包名挂载使 Web 客户端清单能够暴露 `./client`，提供侧边栏 WSL 环境面板及新增后的访问模式提示。 |
 
-三个路径与 interop 助手不导入任何 DSH 包。
-[`lib/paths.js`](../lib/paths.js) 负责路径转换。
-[`lib/listing.js`](../lib/listing.js) 构建目录列表与面包屑。
-[`lib/wsl.js`](../lib/wsl.js) 持有 `wsl.exe` interop 原语。
+另有三个纯粹的路径与互操作基础模块不依赖任何 DSH peer 包：
+[`lib/paths.js`](../lib/paths.js) 负责多坐标系路径转换；
+[`lib/listing.js`](../lib/listing.js) 负责构建目录列表与面包屑导航；
+[`lib/wsl.js`](../lib/wsl.js) 封装 `wsl.exe` 互操作调用原语。
 
-[`lib/provider-common.js`](../lib/provider-common.js) 是提供者间的粘合层，而不是
-无 peer 依赖的助手：它导入 `@deepseek-ai/dsh-sandbox`，在 shell 与文件系统
-提供者之间共享发行版解析、home 缓存、运行时选择和可写根转换。
+[`lib/provider-common.js`](../lib/provider-common.js) 则是各服务提供者间的公共胶水层，而非无依赖基础模块：它引入了 `@deepseek-ai/dsh-sandbox`，用于在 shell 与文件系统提供者间复用发行版解析、home 目录缓存、运行时模式选择及可写根路径转换逻辑。
 
 ## 各部件如何挂载
 
-[`cordis.patch.yml`](../cordis.patch.yml) 是 bundle 层。它是 patch 条目的顶层
-YAML 数组；桌面应用通过侧边栏 **Plugins** 页面（**Add plugin**）把它作为一层
-应用，并记录到 profile 的 `dsh.profile.bundles` 中。
+[`cordis.patch.yml`](../cordis.patch.yml) 定义了插件的 bundle 组合层。它是顶层 YAML patch 条目数组；桌面应用通过侧边栏 **Plugins** 页面（**Add plugin**）将其作为配置层加载，并写入 profile 的 `dsh.profile.bundles`。
 
-环境按会话而非按进程：
+环境实例按会话隔离而非按进程全局绑定：
 
-| 行 | 挂载位置 | 为什么在那里 |
+| 配置行 | 挂载位置 | 设计原因 |
 |---|---|---|
-| `wsl-shell`、`wsl-fs` | 位于 `preset-wsl` 内——一个带隔离域的 agent preset | 使一个进程可以同时服务 Windows 工作区和发行版工作区 |
-| `subprocess-wsl` | 在应用层（即组合层）；随包的 `subprocess` 行被禁用 | 因为没有会话标识能到达终端控制器，见下文 |
-| `workspace-files` | 随包、未替换 | 其客户端半边是侧边栏预览所需的浏览器 `file` 资源提供者；它通过被路由的根文件系统读取 WSL 路径 |
-| `fs-routing` | 在应用层；随包的 `fs-sandbox` 行被禁用 | 根 `ctx.fs` 无会话，且其写围栏在根平面没有消费者 |
-| `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preflight`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-env-client-host` | 在应用层 | 它们回答的问题不限定于单个 preset；`shell-env` 按会话工作区解析其事实，而提示/诊断类行必须在会话从未打开时也能应答 |
-| `wsl-doctor-tool` | 位于 `preset-wsl` 内（面向模型） | 工具面跟随 preset：在 Windows 文件夹上的会话保留随包工具 |
+| `wsl-shell`、`wsl-fs` | 位于 `preset-wsl` 内（带隔离域的 agent preset） | 使单个 DSH 进程能够同时承载 Windows 工作区与 WSL 发行版工作区 |
+| `subprocess-wsl` | 位于应用层（组合根平面），禁用内置 `subprocess` 行 | 会话上下文无法传递至终端控制器（见下文） |
+| `workspace-files` | 保留宿主内置行不替换 | 其客户端半边提供侧边栏预览所需的浏览器 `file` 资源服务；后端通过经路由的根文件系统读取 WSL 路径 |
+| `fs-routing` | 位于应用层，禁用内置 `fs-sandbox` 行 | 根平面 `ctx.fs` 无会话归属，且内置写围栏在根平面无调用方 |
+| `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preflight`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-env-client-host` | 位于应用层 | 服务职责跨越单一 preset 边界：`shell-env` 按会话工作区动态解析环境变量，而提示、诊断与面板入口在无活跃会话时也必须可用 |
+| `wsl-doctor-tool` | 位于 `preset-wsl` 内（面向模型） | 工具面随 preset 切换：Windows 目录会话继续保留宿主内置工具集 |
 
-preset 挂载需要隔离域。缺少时，registry 以
-`Preset services require isolate realms: shell, fs` 拒绝这些提供者。
+preset 挂载依赖隔离域支持；若缺失隔离域，registry 会以 `Preset services require isolate realms: shell, fs` 报错拒绝注册。
 
 ### 终端提供者为何位于应用层
 
-agent preset 在其隔离域中运行服务。preset registry 在自己的上下文下用
-`createScope(this.owner, ...)` 创建该域。agent loop 则在根域下用
-`createScope(loopCtx, ...)` 创建 Agent 上下文。
+agent preset 在各自隔离域中运行服务：preset registry 通过 `createScope(this.owner, ...)` 创建自身域上下文，而 agent loop 则在根域下通过 `createScope(loopCtx, ...)` 创建 Agent 运行时上下文。
 
-终端控制器用 `agent.ctx.get("subprocess")` 解析其执行世界，而该查找落在第二棵
-树中。因此挂载在第一棵树里的提供者对它是不可见的。registry 为此缺口提供了
-`agentPresets.serviceFor(agent, name)`，但终端控制器并未使用它。
+终端控制器通过 `agent.ctx.get("subprocess")` 解析执行环境，该查找位于第二棵上下文树中，因此挂载在第一棵树内的 preset 服务对其不可见（虽然 registry 提供了 `agentPresets.serviceFor(agent, name)` 桥接接口，但终端控制器并未调用）。
 
-于是该层禁用随包的 `subprocess` 行，并在应用层原位插入
-`dsh-plugin-wsl-env/subprocess`。子类覆盖两个方法：`spawnTerminal` 把 `wsl.exe`
-启动改写为 `wsl.exe -d <distro> --cd <linux dir>`；`spawn()` 把两类启动改写到
-发行版内——文件搜索工具随包的 ripgrep 和 git 快照命令（两者都优先走已预热的
-常驻 agent——协议 v6 承载 git 调用的 stdin，而一次性调用要付出约 230 ms 的
-`wsl.exe` 启动开销，常驻 agent 只需约 2 ms——agent 不在时以一次性的
-`wsl.exe --exec` 句柄为回退）。没有 rg 或 git 的发行版不会退化为静默回退：
-搜索句柄把常驻 agent 的 spawn 失败翻译为退出码 127 并附 bootstrap 安装指引，
-工作目录缺失则翻译为 rg 的错误码 2（`1` 属于“无匹配”，不能占用）；快照句柄
-对缺 git 用同一 127 形状，对缺失目录用 git 自身的
-`fatal: cannot change to ...`（退出码 128）——不会让快照读成“无变更”。这两层
-翻译分别由 `lib/search-exec.js` 与 `lib/git-exec.js` 拥有。宿主没有 git 时，
-`resolveExecutable` 对 git
-返回一个发行版哨兵路径，快照命令的发现调用（`rev-parse --show-toplevel ...`）
-也随之路由，其绝对路径输出再转换回 UNC 形式——因此没有 Windows git 也能完成
-完整的 WSL 变更审阅。两个 spawn 决策都是纯坐标函数（`lib/search-route.js`、
-`lib/git-route.js`）；其余所有 `spawn()`——包括一次性回退自身的
-`wsl.exe -lc <command>`（默认 agent 路径是通过常驻 agent 承载命令，而不是
-spawn）——都原样到达随包实现，pwsh 执行器和 LSP 宿主同样如此。
+为此，组合层禁用了内置 `subprocess` 行，并在应用层原位插入 `dsh-plugin-wsl-env/subprocess`。该子类覆写两个核心方法：`spawnTerminal` 将 `wsl.exe` 启动参数改写为 `wsl.exe -d <distro> --cd <linux dir>`；`spawn()` 将两类子进程重定向至发行版内执行——文件搜索（内置 ripgrep）与 Git 快照命令（两者均优先复用已预热的驻留 agent：协议 v6 支持直接经 stdin 传输 Git 参数，将单次 `wsl.exe` 约 230 ms 的冷启动开销降至约 2 ms；当 agent 不可用时回退至单次 `wsl.exe --exec`）。当目标发行版缺少 `rg` 或 `git` 时，插件不会静默回退到其他路径：搜索句柄将驻留 agent 的执行失败映射为退出码 `127` 并附带安装指引，工作目录缺失则映射为 ripgrep 的错误码 `2`（避免占用表示“无匹配”的 `1`）；快照句柄对缺少 Git 同样返回 `127`，对缺失工作目录则返回 Git 原生的 `fatal: cannot change to ...`（退出码 `128`），防止将错误静默解释为“无变更”。上述两类错误映射分别由 `lib/search-exec.js` 与 `lib/git-exec.js` 实现。即使宿主未安装 Git，`resolveExecutable` 也会为 Git 返回发行版哨兵路径，`rev-parse --show-toplevel` 等发现调用随之路由至发行版执行，输出的绝对路径再还原为 UNC 形式，从而无需 Windows 本地 Git 即可完整支持 WSL 变更审阅。两类 spawn 路由决策均为纯坐标计算函数（`lib/search-route.js`、`lib/git-route.js`）；其余所有 `spawn()` 调用（包含一次性回退自身的 `wsl.exe -lc <command>`，默认路径经驻留 agent 直接承载命令而非生成宿主子进程，以及 PowerShell 执行器和 LSP 宿主）均原样透传给内置实现。
 
-终端的执行世界跟随会话（`hostSessions`，默认开启）：WSL 文件夹上的会话运行
-发行版 shell，Windows 文件夹上的会话在其自身目录中运行 `powershell.exe`。
-仍然跟随应用配置的是 shell 菜单的 DEFAULT 条目及其标题，两者都来自组合层
-唯一的 `WSL` shell profile——所以新标签页无论运行什么，标题都显示 `WSL`，
-包括宿主会话的 PowerShell。菜单还列出宿主候选（`powershell`、`cmd`；
-`wsl.exe` 去重进默认项），手动选择的 shell 以自身命名。见
-[LIMITATIONS.zh.md](LIMITATIONS.zh.md) 和
-[UPSTREAM-TERMINAL-TITLE.md](UPSTREAM-TERMINAL-TITLE.md)。
+终端的执行环境随会话所在位置动态切换（`hostSessions` 默认开启）：位于 WSL 目录的会话运行发行版 shell，位于 Windows 目录的会话则在对应目录中运行 `powershell.exe`。目前仍受限于宿主配置的是终端新建菜单中的默认条目及其标签页标题——两者均读取自组合层唯一的 `WSL` shell profile，因此无论底层实际启动何种 shell（包括宿主会话的 PowerShell），新标签页默认标题均显示为 `WSL`。菜单中其余明确列出的候选终端（`powershell`、`cmd` 等，`wsl.exe` 已合并去重至默认项）在手动选择时则会以各自名称命名。详见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md) 与 [UPSTREAM-TERMINAL-TITLE.md](UPSTREAM-TERMINAL-TITLE.md)。
 
 ## 路径坐标
 
-代码中出现三种坐标系统：
+代码中涉及三套路径坐标体系：
 
-| 系统 | 示例 | 使用者 |
+| 体系 | 示例 | 主要使用场景 |
 |---|---|---|
-| 发行版内的 Linux | `/home/you/proj/a.ts` | 命令、`ctx.shell` |
-| 发行版的 UNC 共享 | `\\wsl.localhost\ubuntu\home\you\proj\a.ts` | harness 的路径标识（`ctx.fs` 目标键）、选择器与终端路由——这是坐标而非 I/O 路径：没有文件工具通过该共享读写 |
-| Windows 文件系统 | `C:\Users\you\...`，或在发行版内写作 `/mnt/c/Users/you/...` | 在 Windows 文件夹上打开的会话 |
+| 发行版内部 POSIX 路径 | `/home/you/proj/a.ts` | 发行版内命令、`ctx.shell` |
+| 发行版 UNC 路径 | `\\wsl.localhost\ubuntu\home\you\proj\a.ts` | Harness 路径标识（`ctx.fs` 路由键）、选择器与终端路由（仅作寻址标识，文件工具不通过该 9p 共享进行读写 I/O） |
+| Windows 本地路径 | `C:\Users\you\...`（发行版内对应 `/mnt/c/Users/you/...`） | 在 Windows 本地目录开启的会话 |
 
-[`lib/paths.js`](../lib/paths.js) 在它们之间转换。它是纯的：不导入 DSH 包，
-也不做 I/O。其包含关系助手判断目标路径是否位于某个可写根之下。文件系统围栏
-使用它们。
+[`lib/paths.js`](../lib/paths.js) 负责上述坐标间的相互转换。该模块保持纯粹无副作用：不引入任何 DSH 包，也不执行 I/O；其提供的路径包含关系辅助函数用于判定目标路径是否位于授权可写根目录之下，供文件系统写入围栏调用。
 
 ## 文件系统 substrate
 
-`wsl-fs` 在一个 I/O substrate 上服务 `ctx.fs`：常驻的发行版内 agent。此前的
-Windows 侧 share 后端（`substrate: "share"`）已退役——带该值的 profile 在启动
-时被拒绝，且没有文件工具跨 9p 共享。该 substrate 的事实如下：
+`wsl-fs` 通过单一 I/O 底座提供 `ctx.fs` 服务：驻留发行版内的 agent。早期基于 Windows 共享路径的后端（`substrate: "share"`）已彻底退役——包含该配置值的 profile 在启动阶段即被拒绝，所有文件工具均不再经由 9p 共享执行读写。该底座的核心语义如下：
 
-- **读取、写入、标识**都经常驻 agent 在支撑发行版路径的文件系统上执行，
-  发行版自有文件通常是 ext4。符号链接与权限位行为同样取决于该文件系统；
-  标识使用发行版侧的 `realpath`，发布使用内核的 rename 或 link。
-- **受守卫的写入**把意图带到发布环节：`createIfAbsent` 以不可替换的 link
-  发布，从根上关掉创建时的“先检查后写入”窗口；覆盖、编辑、patch、删除或移动
-  把期望版本带入操作，agent 在 rename 或移除之前重新校验（`moveFile` 校验
-  两端）。不匹配返回 `FS_STALE_VERSION`，但该检查之后发生的变更仍可能被覆盖。
-- **内核强制**是第二阶段：变更运行在受约束的常驻 agent 上——每个（发行版、
-  策略）组合一个长生命周期 agent，其 bwrap profile 恰好绑定该模式授予的内容
-  ——因此内核会拒绝检查本应拒绝的操作，检查代码的 bug 不会变成工作区之外的
-  写入。升级后的写入（`danger-full-access`）走普通常驻 agent。内核拒绝携带
-  `FS_SANDBOX_DENIED`，与命令路径同一方言。
-- **新文件**以 0600 发布——与 Linux 宿主上一样，这是宿主后端自身的 POSIX
-  发布语义。
-- **agent 中断**时失败关闭：报 `FS_IO_ERROR`，指明 substrate 与恢复路径。
-  没有回退 I/O；没有可用 bwrap 的发行版会以 bootstrap 命令拒绝受限变更，
-  与命令路径相同的关闭式失败。
+- **读取、写入与路径解析**全部由驻留 agent 在发行版内部文件系统（发行版自有目录通常为 ext4）上直接执行。符号链接解析与权限位语义遵循底层文件系统特性；路径规范化采用发行版侧 `realpath`，原子落盘采用内核 `rename` 或 `link`。
+- **版本守卫写入**将并发校验下沉至落盘原子操作：`createIfAbsent` 采用不可替换的硬链接（`link`）创建文件，从根源上消除新建阶段“先检查后写入（TOCTOU）”的竞态窗口；覆盖、编辑、patch、删除与移动操作均携带期望版本号，agent 在执行 `rename` 或删除前重新核验（`moveFile` 同时核验源端与目标端）。版本不匹配时返回 `FS_STALE_VERSION`；不过自核验完成之后发生的极短暂外部变更仍存在被覆盖的理论窗口。
+- **内核级沙箱强制**构成第二道防线：受限变更请求均交由专用的受限常驻 agent 执行（按 `(distro, 策略)` 组合维护长生命周期实例，其 bwrap profile 精确绑定当前策略授予的可写路径）。若应用层路径校验存在疏漏，内核挂载约束仍会拦截工作区之外的越权写入；仅当权限升级至 `danger-full-access` 时变更才转由非受限常驻 agent 执行。内核拦截统一向上返回 `FS_SANDBOX_DENIED`，与命令执行路径保持同一错误方言。
+- **新建文件默认权限**为 `0600`，与 DSH Linux 宿主后端保持一致的 POSIX 落盘语义。
+- **agent 异常中断时失败关闭**：直接返回 `FS_IO_ERROR` 并指明底座状态及恢复方式，不降级至其他回退 I/O 路径；若发行版缺少可用的 `bwrap`，受限变更请求将携带 `bubblewrap` 安装指令直接拒绝，保持与命令路径一致的 fail-closed 行为。
 
-写入用命令路径沙箱所描述的同一套宿主侧策略做围栏——
-`WslFileSystem.checkedTarget`，基于同一份可写列表；命令路径本身由发行版侧
-profile 约束，从不调用它——而 substrate 不改变 `sandboxMode` 上报的内容。
-substrate 使用的线协议记录在 [`agent/wsl-agent.sh`](../agent/wsl-agent.sh)；
-编排层是 [`lib/fsio-agent.js`](../lib/fsio-agent.js)（fsio 在 FS 帧之上的
-机制）、[`lib/fs-substrate.js`](../lib/fs-substrate.js)（提供者形态的操作，
-包含写入/编辑守卫的编排），以及 [`lib/fsio-text.js`](../lib/fsio-text.js)
-（纯文本机制，在上游导出落地前从上游复制，导出提案见
-[UPSTREAM-FSIO-EXPORT.md](UPSTREAM-FSIO-EXPORT.md)）。
+应用层写入围栏复用与命令路径一致的宿主侧策略（`WslFileSystem.checkedTarget` 基于相同的有效可写根列表校验目标；命令路径本身则由发行版侧 bwrap profile 在内核层直接约束，不调用 `checkedTarget`），且底座实现不改变对外上报的 `sandboxMode` 值。底座线协议定义于 [`agent/wsl-agent.sh`](../agent/wsl-agent.sh) 与 [`AGENT-PROTOCOL-V7.md`](AGENT-PROTOCOL-V7.md)；上层编排由 [`lib/fsio-agent.js`](../lib/fsio-agent.js)（在 FS 帧协议之上构建 fsio 原语）、[`lib/fs-substrate.js`](../lib/fs-substrate.js)（面向服务接口的操作与版本守卫编排）及 [`lib/fsio-text.js`](../lib/fsio-text.js)（纯文本编辑原语；在上游正式导出该模块前暂时内嵌副本，详见 [UPSTREAM-FSIO-EXPORT.md](UPSTREAM-FSIO-EXPORT.md)）共同承担。
 
 ## 沙箱
 
-### 为什么不能用 Windows runner
+### 为什么不能使用 Windows runner
 
-在 Windows 上，DSH 用 `dsh-sandbox-windows-acl` 约束命令。它使用受限的
-低完整性 Windows 令牌和写入允许列表。
+在 Windows 宿主上，DSH 使用 `dsh-sandbox-windows-acl` 约束命令执行，其机制依赖受限的低完整性 Windows 令牌与写入允许列表。
 
-该令牌无法触达 WSL。`wsl.exe` 以 `Wsl/E_ACCESSDENIED` 失败，
-`\\wsl.localhost\<distro>` 报告访问被拒绝。两者在沙箱之外都正常工作。
+该受限令牌无法跨越边界访问 WSL 发行版：`wsl.exe` 调用返回 `Wsl/E_ACCESSDENIED`，访问 `\\wsl.localhost\<distro>` 则报告拒绝访问，而两者在脱离沙箱时均可正常运行。
 
-### 插件改用另一种做法
+### 插件的发行版内实现方案
 
-插件在 Windows 侧构建 `bubblewrap` profile，把得到的 argv 交给发行版——默认
-经由常驻 agent，或在一次性回退中交给 `wsl.exe --exec`。约束在发行版内创建，
-两条路径的 argv 相同：
+插件改为在 Windows 侧构造 `bubblewrap` 隔离参数，并将生成的 argv 交由发行版执行——默认经由驻留 agent，或在回退路径中通过单次 `wsl.exe --exec` 执行。两种路径在发行版内创建的沙箱参数完全一致：
 
 ```text
 wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
@@ -216,306 +129,132 @@ wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
   [--tmpfs /tmp --tmpfs /dev/shm --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt]  [--tmpfs <dir> --remount-ro <dir> ...] [--ro-bind /dev/null <file> ...]  --  <shell> -lc <cmd>
 ```
 
-默认情况下，该 profile 只在 `systemd-run --user --scope` 下包裹会话的常驻
-agent 一次，命令 argv 就是 shell 行本身：
+在默认配置下，该 profile 仅在 `systemd-run --user --scope` 下包裹会话驻留 agent 一次，命令执行时的实际 argv 仅为：
 `bwrap … --die-with-parent --bind /tmp /tmp --bind /dev/shm /dev/shm --bind <workspace> <workspace> -- sh agent.sh`。
-这里没有 `--unshare-pid`，也没有按命令的 tmpfs，因此后台进程得以存活，
-`/tmp` 与 `/dev/shm` 都是发行版真实的临时区，`ps` 能看到该会话。上面那种按命令
-的 argv 仍是 `sessionSandbox: false`（以及一次性回退）所运行的。
+此时不再启用 `--unshare-pid` 与单命令隔离的 tmpfs，因此后台进程可以存活，`/tmp` 与 `/dev/shm` 直接对应发行版真实的临时目录，且 `ps` 可观测同会话进程；而上述单命令 `argv` 形式仍用于 `sessionSandbox: false` 及一次性回退路径。
 
-这些参数与 DSH 的 Linux runner（`dsh-sandbox-local`）所用的一致，因此行为和
-错误消息与 Linux 宿主相同。构建它们的是 [`lib/bwrap.js`](../lib/bwrap.js)
-中的函数 `bwrapProfileArgs`——每个约束点都组合使用的无 peer 依赖构建器。
-末尾的 `[--tmpfs /mnt]` 是 `maskWindowsDrive` 选项：开启时，Windows 盘在每个
-受限 profile 中都被一个空 tmpfs 遮蔽，其文件无法被读取或外泄，其可执行文件
-也无法通过 interop 启动。该选项默认关闭；
-[CONFIGURATION.zh.md](CONFIGURATION.zh.md) 列出了该行的键，
-`lib/sandbox-core.js` 说明其真实上限。
+上述挂载与命名空间参数对齐 DSH Linux runner（`dsh-sandbox-local`），从而确保沙箱行为及拒绝提示与 Linux 原生环境一致。参数统一由无 peer 依赖的 [`lib/bwrap.js`](../lib/bwrap.js) 中的 `bwrapProfileArgs` 构造，供所有隔离入口共享调用。末尾的 `[--tmpfs /mnt]` 对应 `maskWindowsDrive` 选项：启用后将在每个受限 profile 中以空 tmpfs 遮蔽 `/mnt`，阻止受限命令读取或外泄 Windows 盘符数据以及通过互操作启动 `.exe`（默认关闭；配置项详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)，真实有效上限详见 `lib/sandbox-core.js`）。
 
-可选的 `--bind <root> <root>` 对来自该行的 `writableRoots` 和共享策略的
-`additionalWritableRoots`。`lib/writable-roots.js` 负责解析它们（`~` 展开、
-UNC/Linux 写法），丢弃已在工作区、`/tmp` 或 `/dev/shm` 下可写的条目，以及
-嵌套在另一条授权内的条目，然后每个进程检查一次，确认剩余每个根都是已存在的
-物理目录。同一份有效列表会进入命令 profile、受限写入常驻 agent 和会话运行时
-——也进入它们的缓存键，因为挂载表在 agent 生命周期内固定。
+可选参数 `--bind <root> <root>` 来自配置项 `writableRoots` 与共享策略的 `additionalWritableRoots`。[`lib/writable-roots.js`](../lib/writable-roots.js) 负责解析所有条目（支持 `~` 展开及 UNC/Linux 路径格式）、剔除已位于工作区、`/tmp` 或 `/dev/shm` 内或被其他授权包含的冗余路径，并对每个进程执行一次物理目录存在性校验。最终生成同一份有效可写根列表，分别注入命令 profile、受限写入驻留 agent 与会话运行时，并纳入后两者的缓存键中（因为挂载视图在 agent 生命周期内固定不变）。
 
-| 模式 | 发行版内的命令能做什么 |
+| 模式 | 发行版内命令的访问权限 |
 |---|---|
-| `read-only` | 读整个发行版（`denyReads` 名单可把一些路径从这里藏掉——见 CONFIGURATION）；新的 `/dev` 以可写挂载，因此 `/dev/null` 与 `/dev/shm` 可用，其余不行 |
-| `workspace-write` | 上述之外，会话工作区和任何显式授予的根可写；会话运行时中的 `/tmp` 与 `/dev/shm` 是发行版真实的临时区，按命令 profile（`sessionSandbox: false`）中是新的 tmpfs |
-| `danger-full-access` | 无沙箱；用于获批的更宽权限请求 |
+| `read-only` | 可读取整个发行版（受 `denyReads` 配置遮蔽的路径除外，见 CONFIGURATION）；仅重新挂载的 `/dev` 支持写入（如 `/dev/null` 与 `/dev/shm`），其余目录均为只读 |
+| `workspace-write` | 在只读范围基础上，开放会话工作区及显式授予的 `writableRoots`；会话运行时下 `/tmp` 与 `/dev/shm` 为发行版真实临时区，单命令模式（`sessionSandbox: false`）下为独立临时 tmpfs |
+| `danger-full-access` | 不启用沙箱隔离，用于经用户审批的更高权限调用 |
 
-`WslFileSystem` 用同一策略和同一可写列表检查写入，但有一处有意的转换：对
-发行版内的会话，临时根是发行版自己的 `/tmp` 与 `/dev/shm`，Windows 临时目录
-*不*授予，因为它位于策略所描述的执行世界之外。这避免了 `bash` 能写 `/tmp`
-而写入工具不能的不一致。在按命令 profile（`sessionSandbox: false`）中，命令侧
-的临时区是新的 tmpfs；随包的会话运行时共享发行版真实的 `/tmp` 与 `/dev/shm`
-——见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)。提供者的变更面是 `writeText`、
-`writeBytes`、`editText`、`patchText`、`deleteFile` 和 `moveFile`；每一项都经
-`checkedTarget`，因此围栏覆盖该提供者能服务的每个变更。两个提供者都通过
-`sandboxMode` 上报模式。工具层和 Permissions 选择器读取该值。
+`WslFileSystem` 使用同一策略与有效可写根列表校验写入操作，但存在一项有意差异：针对发行版内的会话，允许写入的临时根目录限定为发行版自身的 `/tmp` 与 `/dev/shm`，而不会授予 Windows 临时目录，避免与发行版执行环境边界混淆（从而消除 `bash` 可写 `/tmp` 而写入工具不可写的不一致）。在单命令 profile（`sessionSandbox: false`）下，命令侧使用独立临时 tmpfs，而文件提供者遵循内置会话运行时的共享临时目录语义（见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)）。受策略围栏约束的变更接口包括 `writeText`、`writeBytes`、`editText`、`patchText`、`deleteFile` 与 `moveFile`，全部经由 `checkedTarget` 检查，覆盖所有受管变更操作。`WslShellExecutor` 与 `WslFileSystem` 均通过 `sandboxMode` 对外上报当前模式，供工具层与权限选择器读取。
 
-**Socket 隔离。** `bwrapProfileArgs` 还接受 `socketMasks`：在只读根之后把已存在
-的 socket 路径绑定到 `/dev/null`，以及 `maskInterop`：在 `/run/WSL`（WSL
-interop 传输）上挂空的 tmpfs。受限提供者（`wsl-shell`、`wsl-fs`、
-`fs-routing`）按各自的 `socketIsolation` 档位解析它们——`session-bus` 遮蔽用户
-systemd 管理器的 bus 与 private socket，
-`strict` 追加系统总线与发行版用户可触达的容器 socket。遮蔽关闭的是挂载 profile
-留下的进程权限路径；不改变文件层级，同用户 `/proc`、interop 与其他 IPC 仍在。
-在发行版内寻找这些路径的探针位于 `lib/socket-isolation.js`；探针失败时命令
-被拒绝，而不是无遮蔽运行。
+**Socket 隔离。** `bwrapProfileArgs` 另支持两项参数：`socketMasks`（在只读根挂载之后将已存在的 socket 路径绑定至 `/dev/null`）与 `maskInterop`（在 `/run/WSL` 上挂载空 tmpfs 以遮蔽 WSL 互操作传输通道）。三处受限提供者（`wsl-shell`、`wsl-fs`、`fs-routing`）依据各自的 `socketIsolation` 档位解析目标路径：`session-bus` 遮蔽用户 systemd 用户的 D-Bus 与私有 socket，`strict` 进一步追加系统 D-Bus 及发行版用户可访问的容器 socket。该机制通过挂载命名空间阻断进程对敏感通信路径的访问，但不改变文件权限位；同用户 `/proc`、常规互操作与其余 IPC 通道不受影响。发行版内探测这些 socket 路径的逻辑位于 `lib/socket-isolation.js`；若探测失败，命令将直接拒绝执行而不会降级为无遮蔽运行。
 
-**读取遮蔽。** `bwrapProfileArgs` 还接受 `denyMasks`——三行上 `denyReads` 名单解析出的
-物理路径。`lib/deny-reads.js` 在发行版内解析名单：每个条目经 `readlink -f` 取物理路径
-并判断类型，一次 `wsl.exe --exec sh -c` 往返，按（`wslPath`、发行版、名单）缓存 60 秒。
-脚本每个条目打印一行事实：`d`/`f` 带物理路径；`m`/`o`/`h` 带序号，表示跳过。解析到
-现存目录或文件的条目还要过两项核对才报 `d`/`f`：把物理路径的某一段只换 ASCII 字母的
-大小写之后 `stat -c %d:%i` 仍是同一个对象，报 `c`——路径落在大小写不敏感的文件系统上，
-遮蔽只盖得住一种写法；核对做不了，报 `u`——发行版里没有可用的 `stat` 或 `tr`（脚本
-开头自检）、取不到 `dev:ino`，物理路径含换行、回车、首尾的空格/制表符，或核对中途失败。
-`c`、`u` 都带序号，
-解析器为名单里第一个被拒的条目抛 `DenyReadError`，经 `effectiveDenyMasks` 映射成
-`SandboxInvalidRootError`（`SANDBOX_INVALID_ROOT`）：整份名单被拒，受限操作不运行。
-每个目录追加 `--tmpfs <dir> --remount-ro <dir>`，成为空的只读目录；每个文件追加
-`--ro-bind /dev/null <file>`，读出 `Permission denied`。遮蔽排在所有可写绑定之后，所以
-压过包含它的授权；同一份遮蔽进入命令 profile、受限写入常驻和会话运行时，也进入后两者
-的缓存键。探测失败，或输出不完整时，受限操作以 `SANDBOX_UNAVAILABLE` 拒绝，而不是
-无遮蔽运行。名单作用于三个面：`wsl-shell` 的命令；`wsl-fs` 的文件工具，其读入口与变更
-入口按物理路径报 `FS_READ_DENIED`，`listDir` 过滤掉名单内的子项；`subprocess-wsl` 的
-搜索，由 `lib/search-deny.js` 在 rg 启动前检查。后两个面的检查在宿主侧按物理路径比对：
-服务文件工具与搜索的常驻 agent 不受约束，会跟随符号链接，而受限命令仍可在工作区里建出
-指向名单路径的符号链接。`FS_READ_DENIED` 是插件自造码，工具层只特判
-`FS_SANDBOX_DENIED`，因此这种拒绝不附带“放宽权限”的提示。搜索守卫把落在搜索范围内的
-名单路径写成排除参数——相对工作目录的锚定 glob（目录 `!/<相对路径>/**`，文件
-`!/<相对路径>`），插在工具自带的 `--glob=` 之后、`--` 之前：ripgrep 里后写的 `--glob`
-规则压过先写的，写在 `--` 之后则被当成搜索路径；argv 带 `--iglob` 时排除参数也写成
-`--iglob=`，因而不区分大小写。一次性回退跑同一份带排除参数的 argv。目标本身落在
-名单里，或写法让排除参数
-无法生效（离开工作目录，含 `..`、连续斜杠、路径中间的 `./` 段，或工作目录经由符号链接
-到达时的绝对写法），或检查本身做不了（名单探测失败、目标的物理路径取不到）时，整次
-搜索以 rg 的错误码 2 拒绝。遮蔽是收窄：它不处理环境变量里的令牌，不作用于根平面，
-`enforcement` 仍上报 `partial`。**命令面有前提**：遮蔽只在 bwrap 的挂载命名空间里生效，
-默认配置下受限命令仍可经 Windows 程序读发行版文件；名单要对命令成立，必须同时设
-`interopVisibility: masked` 与 `socketIsolation: strict`，见
-[CONFIGURATION](CONFIGURATION.zh.md#hidden-paths-denyreads)。
+**读取遮蔽（`denyReads`）。** `bwrapProfileArgs` 还接收 `denyMasks`，即三处配置行上 `denyReads` 名单经解析后的物理路径。[`lib/deny-reads.js`](../lib/deny-reads.js) 通过单次 `wsl.exe --exec sh -c` 往返在发行版内对每条配置执行 `readlink -f` 获取物理路径并判定类型（结果按 `wslPath`、发行版与名单缓存 60 秒）。脚本对每个条目输出单行探测事实：`d`/`f` 后跟物理路径，`m`/`o`/`h` 后跟序号表示跳过。对于已解析出的现有目录或文件，还须通过两项额外验证才可输出 `d`/`f`：首先将物理路径某一分段改写 ASCII 大小写并对比 `stat -c %d:%i`，若仍指向同一对象则报告 `c`（说明目标位于大小写不敏感文件系统，单路径遮蔽无法保证生效）；若缺少可用的 `stat` 或 `tr`（脚本首部自检）、无法获取 `dev:ino`、路径包含换行符/回车符/首尾空白制表符或校验中途失败，则报告 `u`。出现 `c` 或 `u` 时，解析器会对首个违规条目抛出 `DenyReadError`，经 `effectiveDenyMasks` 转换为 `SandboxInvalidRootError`（`SANDBOX_INVALID_ROOT`）：整份名单被拒绝且受限操作中止执行。合法条目按顺序处理：目录追加 `--tmpfs <dir> --remount-ro <dir>`（变为空置只读目录），文件追加 `--ro-bind /dev/null <file>`（读取返回 `Permission denied`）。所有遮蔽挂载均排在可写绑定之后以覆盖上层目录授权，并同步注入命令 profile、受限写入驻留 agent 与会话运行时（同样进入后两者的缓存键）。若探测失败或输出不完整，受限操作一律以 `SANDBOX_UNAVAILABLE` 拒绝，绝不无遮蔽放行。`denyReads` 在以下三个执行层面协同生效：`wsl-shell` 的命令执行、`wsl-fs` 的文件工具（读写与变更入口按物理路径拒绝并报 `FS_READ_DENIED`，`listDir` 过滤隐藏子项）以及 `subprocess-wsl` 的搜索调用（由 `lib/search-deny.js` 在启动 ripgrep 前检查）。后两个层面的校验在宿主侧按物理路径完成（负责服务文件工具与搜索的驻留 agent 本身不受 bwrap 约束，会跟随符号链接；但受限命令仍可在工作区内部创建指向受保护路径的符号链接）。由于 `FS_READ_DENIED` 属于插件扩展错误码而非内置权限拒绝码（工具层仅针对 `FS_SANDBOX_DENIED` 显示提权提示），因此该拒绝不会引导模型请求放宽权限。搜索守卫会将落入搜索范围的隐藏路径转化为相对工作目录的锚定排除参数（目录为 `!/<相对路径>/**`，文件为 `!/<相对路径>`），插入内置 `--glob=` 参数之后、`--` 分隔符之前（在 ripgrep 中，后写的 `--glob` 规则优先于先写规则，而置于 `--` 之后会被当作搜索路径；若 argv 含 `--iglob` 则同步生成大小写不敏感的 `--iglob=` 排除项），一次性回退路径同样沿用该过滤后 argv。当搜索目标本身命中遮蔽名单、参数写法导致排除规则无法可靠生效（例如越出工作目录、含 `..`、连续斜杠、中间 `./` 段或工作目录经符号链接进入时的绝对路径写法）或前置校验失败（名单探测失败、无法获取物理路径）时，搜索直接以 ripgrep 错误码 `2` 终止。总体而言，读取遮蔽属于收窄手段：不拦截环境变量中的凭证令牌，不作用于根平面，`enforcement` 仍保持 `partial`。**命令层面另有前提条件**：由于 `bwrap` 遮蔽仅作用于挂载命名空间，默认配置下受限命令仍可借助 Windows 互操作程序读取发行版文件；若需在命令层严格成立，必须同步配置 `interopVisibility: masked` 与 `socketIsolation: strict`，详见 [CONFIGURATION](CONFIGURATION.zh.md#hidden-paths-denyreads)。
 
 ### 根组合层的 `ctx.sandbox`
 
-上面的 profile 由模型侧的两条命令路径自己组装：`dsh-tool-bash` 只读
-`ctx.shell.sandboxMode` 与 `ctx.sandboxPolicy`，从不问 `ctx.sandbox`。但
-**宿主平面**的行会问：forge 面板的 Git 状态（`inspectCheckout`）、worktree
-服务、终端控制器的 agent 启动与 `ptc-runtime` 都用
-`ctx.sandboxPolicy.resolve({ session })` 取会话工作区，再交给
-`ctx.sandbox.confine`。发行版会话的这个根是 `\\wsl.localhost\<distro>\...`；
-随包的 windows-acl 链会尝试在 9P 上物化写授权，`GetNamedSecurityInfoW` 返回
-Win32 1（`ERROR_INVALID_FUNCTION`），命令因此未启动——会话面板曾把它报成
-`sandbox-local: windows-acl workspace grant failed`。
+上述模型侧命令沙箱由工具调用层自行装配：`dsh-tool-bash` 仅读取 `ctx.shell.sandboxMode` 与 `ctx.sandboxPolicy`，不经过 `ctx.sandbox`。而**宿主平面**的服务行（包括 forge 面板 Git 状态 `inspectCheckout`、worktree 服务、终端控制器 agent 启动与 `ptc-runtime`）则通过 `ctx.sandboxPolicy.resolve({ session })` 获取工作区后调用 `ctx.sandbox.confine`。发行版会话对应的根路径为 `\\wsl.localhost\<distro>\...`；内置 `windows-acl` 实现会在 9p 共享上尝试写入 ACL 授权，导致 `GetNamedSecurityInfoW` 返回 Win32 错误码 `1`（`ERROR_INVALID_FUNCTION`）并使启动中止，会话面板曾报错 `sandbox-local: windows-acl workspace grant failed`。
 
-`WslSandboxProvider`（[`lib/sandbox-provider.js`](../lib/sandbox-provider.js)，
-继承随包 `LocalSandboxProvider`，只覆盖 `confine`）把这条路径改为在发行版内
-约束：
+[`lib/sandbox-provider.js`](../lib/sandbox-provider.js) 中的 `WslSandboxProvider` 继承内置 `LocalSandboxProvider` 并覆写 `confine`，将发行版工作区路由至发行版内部约束：
 
-- **宿主工作区**原样交给父类：平台链、windows-acl 授权与 ACL 诊断 skill 不变。
-- **发行版 UNC 工作区**返回发行版侧的 argv `bwrap … -- <program> <args>`，
-  与模型命令同一份 profile（`partial`、同一套拒绝方言与 runner 失败规则）。根
-  `sandbox-wsl` 行不带 `denyReads`，这份 profile 没有读取遮蔽。
-  程序会先被归一化：git 可执行文件（宿主路径、裸名或 root subprocess 回退用的
-  `DISTRO_GIT_SENTINEL`）变成 distro 的 `git`，绝对 Linux 路径原样保留；
-  其他程序（`powershell.exe` 这类只能在宿主运行的东西）以
-  `SANDBOX_UNAVAILABLE` 拒绝并说明原因。
-  裸名 `node` 在宿主查找失败时由 root subprocess 在发行版内解析（经登录
-  shell 的 `command -v node`，fnm/nvm 安装可达），返回的绝对 Linux 路径
-  原样穿过围栏——上游 worktree 服务的 `nodeCommand` 由此在 WSL 会话可用；
-  发行版没有 node 时原样重抛查找错误。
+- **宿主工作区**原样委托父类处理，完全保留原有的平台链路、windows-acl 授权与 ACL 诊断 skill。
+- **发行版 UNC 工作区**生成发行版侧的 `bwrap … -- <program> <args>` 参数列表，与模型命令共享相同策略（`partial` 隔离程度、统一拒绝方言及 runner 故障语义）；根平面 `sandbox-wsl` 行未配置 `denyReads`，不执行读取遮蔽。执行前先对目标程序做归一化处理：Git 可执行程序（无论宿主路径、裸命令名还是根 `subprocess` 回退使用的 `DISTRO_GIT_SENTINEL`）统一映射为发行版内 `git`，Linux 绝对路径原样保留；其余只能在宿主运行的可执行程序（如 `powershell.exe`）直接返回 `SANDBOX_UNAVAILABLE` 并附明确原因。当宿主查找裸名 `node` 失败时，根 `subprocess` 会在发行版登录 shell 中通过 `command -v node` 解析（支持 fnm/nvm 等用户目录安装路径），所得绝对 Linux 路径直接透传穿过沙箱边界——使上游 worktree 服务的 `nodeCommand` 能力在 WSL 会话中正常可用；若发行版内也无 `node`，则原样抛出查找失败错误。
 
-返回的 argv 由根 `subprocess` 行识别并执行
-（[`lib/sandbox-route.js`](../lib/sandbox-route.js)、
-[`lib/sandbox-exec.js`](../lib/sandbox-exec.js)）：常驻 agent 在发行版内跑它，
-agent 不在时退回一次性 `wsl.exe -d <distro> --cd <linux cwd> --exec bwrap …`。
-分隔符之后的程序参数中，**整段**是宿主坐标（UNC 或单值盘符路径）的会
-翻译成发行版路径——上游 worktree 服务把 `processPath` 的 UNC 答案直接
-放进 git/node argv；含坐标子串的命令字符串、多值列表与旗标值原样穿过。
-spawn 的环境里 `GIT_*` 的路径值会被翻译成 distro 拼写；git 快照在宿主临时目录
-里的私有 index/object store 会作为 `--bind` 插进 profile（只授这些调用方自己
-声明的目录），因此 diff 快照也能在围栏内完成。要求实时流（`pipe`/`inherit`
-stdio）的调用方直接走一次性路径。
+返回的 argv 由根平面 `subprocess` 行（[`lib/sandbox-route.js`](../lib/sandbox-route.js)、[`lib/sandbox-exec.js`](../lib/sandbox-exec.js)）识别并调度：优先交由驻留 agent 在发行版内执行，agent 不可用时回退至单次 `wsl.exe -d <distro> --cd <linux cwd> --exec bwrap …`。分隔符之后的程序参数若整段为宿主路径坐标（UNC 或单值盘符路径），会自动转换为发行版路径（以兼容上游 worktree 服务直接将 `processPath` 的 UNC 结果传入 Git/Node 参数的做法）；内嵌坐标子串的命令字符串、多值列表及命令行标志值则保持原样透传。此外，子进程环境中的 `GIT_*` 路径变量也会自动转换为发行版路径格式；Git 快照在宿主临时目录创建的私有 index/object 存储目录会以 `--bind` 挂载进沙箱（仅限调用方显式声明的目录），使 diff 快照能在围栏内顺畅完成。要求流式 stdio（`pipe` 或 `inherit`）的调用方则直接走一次性执行路径。
 
-行的键见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#其他顶层行)；限制见
-[LIMITATIONS.zh.md](LIMITATIONS.zh.md#沙箱)；仍缺的上游接缝见
-[UPSTREAM-SANDBOX-WORLD.md](UPSTREAM-SANDBOX-WORLD.md)。
+相关配置项见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#其他顶层行)，功能限制见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md#沙箱)，尚待对齐的上游接口边界见 [UPSTREAM-SANDBOX-WORLD.md](UPSTREAM-SANDBOX-WORLD.md)。
 
-### 上报的强制程度
+### 上报的隔离强度
 
-`WslSandbox` 上报 `enforcement: partial`，而不是 `full`。发行版内的进程仍可
-通过 WSL interop 运行 Windows 程序，例如 `/mnt/c/.../*.exe`。Bubblewrap 并不
-管束该进程。
+`WslSandbox` 始终对外上报 `enforcement: partial` 而非 `full`，原因在于发行版内部进程仍可通过 WSL interop 执行 `/mnt/c/.../*.exe` 等 Windows 可执行文件，`bubblewrap` 无法管辖宿主侧创建的 Windows 进程。
 
-`maskWindowsDrive`，或 `interopVisibility` 的 `masked` 与 `disabled` 立场，会在
-受限命令中遮蔽 `/mnt`，这是收窄而非关闭。其他挂载和不受约束的文件读取不在
-遮罩覆盖范围内，而 `binfmt` interop 按文件*内容*分派，所以能写工作区的命令
-仍可在那里写入 PE 并让它作为 Windows 进程启动。无论哪种方式，提供者都上报
-`partial`。禁用 WSL interop 需要发行版层面的另一项改动（`wsl.conf` 中的
-`[interop] enabled=false`）；`disabled` 立场不会做这项改动。遮罩在结果的
-sandbox fact 上报为 `windowsDrive: "masked"`（或 `"visible"`），但那是本插件
-自己的额外字段：被钉死的 harness 版本中，sandbox 类型及其面向模型的注记只
-携带 `mode`、`denied`、`enforcement` 和 `runnerFailed`，因此该字段到达结果与
-测试，不到模型。
+配置 `maskWindowsDrive` 或将 `interopVisibility` 设为 `masked`/`disabled` 会在受限命令的挂载视图中遮蔽 `/mnt`，但这仅收窄暴露面而非彻底封锁：其余挂载路径与非受限的文件读取不受影响，且 Linux 内核的 `binfmt` 互操作依据文件*内容*分派执行，具备工作区写权限的命令仍可写入 PE 可执行文件并作为 Windows 进程启动。因此，提供者均保持上报 `partial`。彻底禁用 WSL 互操作需修改发行版级配置文件 `wsl.conf`（`[interop] enabled=false`），`disabled` 选项不会代为修改该系统配置。遮蔽状态会在执行结果的 sandbox 信息中上报为 `windowsDrive: "masked"`（或 `"visible"`），但该扩展字段仅存在于结果对象与测试断言中——当前固定版本 Harness 的 sandbox 类型及模型侧注记仅传递 `mode`、`denied`、`enforcement` 与 `runnerFailed`，不会传入模型上下文。
 
-`pnpm run probe:sandbox` 在你的机器上演示该边界，并以 `INFO` 记录。
+执行 `pnpm run probe:sandbox` 可在本地环境中演示该能力边界，并以 `INFO` 级别记录互操作逃逸行为。
 
 ### 失败模式
 
-两个提供者都失败关闭。发行版内没有可用的 `bwrap` 时，`WslSandbox` 抛出
-`SandboxUnavailableError`，每条受限命令都上报 `SANDBOX_UNAVAILABLE`。不会有
-任何东西在无约束状态下静默运行。字符串 `read-only file system` 被归为拒绝，
-因此工具层能提供放宽权限的路径。
+两项沙箱提供者均采用 fail-closed 设计。当发行版中缺少可用 `bwrap` 时，`WslSandbox` 抛出 `SandboxUnavailableError`，所有受限命令统一报错 `SANDBOX_UNAVAILABLE`，绝不静默降级为无沙箱执行。错误输出中的 `read-only file system` 会归类为沙箱拒绝，以便工具层引导模型按规范申请放宽权限。
 
-失败的探测**不会**被记住：只有成功才会在进程生命周期内缓存，因此应用运行期间
-安装的 `bubblewrap` 在下一条命令就被认可。见
-[`lib/probe-cache.js`](../lib/probe-cache.js)。
+探测失败的结果**不会**写入缓存：进程生命周期内仅缓存成功状态，因此在应用运行期间补装 `bubblewrap` 后，下一条命令即可立即生效（见 [`lib/probe-cache.js`](../lib/probe-cache.js)）。
 
-因发行版本身缺失、已停止或未注册而从未启动的命令，单独上报：
-`wsl.exe` 把 `WSL_E_*` 码写在 stdout 上，stderr 为空，`WslShellExecutor`
-把它转成点名发行版与补救方法的错误，而不是一个裸的非零退出。它有意不是沙箱
-错误码，因为更宽的权限不能创建发行版。
+因目标发行版缺失、已停止运行或未注册而无法启动命令时，将触发独立错误处理：`wsl.exe` 会在 stdout 输出 `WSL_E_*` 错误码而 stderr 为空，`WslShellExecutor` 会将其解析为明确指明发行版名称与恢复步骤的错误信息，而非输出无意义的裸非零退出码。该错误刻意不归入沙箱错误码体系，避免误导模型通过申请更高权限来解决发行版不存在的问题。
 
-在任一提供者上设置 `sandbox: false` 即可退出。命令随后不受约束地运行，
-`sandboxMode` 返回 `undefined`。
+在任意提供者配置 `sandbox: false` 可关闭对应沙箱功能；关闭后命令将不受约束执行，`sandboxMode` 返回 `undefined`。
 
 ## 错误码
 
-插件抛出带错误码的 peer 错误类，由工具层映射：`FS_*` 码经 `FsError`，
-`SANDBOX_UNAVAILABLE`/`SANDBOX_INVALID_ROOT` 经 peer 的 HarnessError 类
-（`SandboxUnavailableError`/`SandboxInvalidRootError`）；`wsl.exe` 自身的
-失败也有命名。插件自身抛出的每个错误码都在下面——模型看到错误码，追问
-“是什么拒绝了我”的读者在这里找到答案。`FS_OUTSIDE_DISTRO` 与 `FS_READ_DENIED` 是
-插件自造码，不在 peer 的 `FS_ERROR_CODES` 词表内：工具层只特判 `FS_SANDBOX_DENIED`，
-其余码原样透传，行为正确。盘符路径背后由随包宿主栈抛出的错误码原样
-穿过 `lib/fs-routing.js`，属于 peer 而非本表；GUI 文件服务是随包的
-`workspace-files` 行，其线协议拒绝使用 peer 自己的方言，在表后说明。
+插件向上抛出带错误码的 peer 错误实例并由工具层统一映射：`FS_*` 错误码经 `FsError` 包装，`SANDBOX_UNAVAILABLE` 与 `SANDBOX_INVALID_ROOT` 经 peer 的 `HarnessError` 子类（`SandboxUnavailableError` / `SandboxInvalidRootError`）包装，`wsl.exe` 自身故障也有独立错误归类。下表汇总了插件自身可能抛出的全部错误码，供模型及排查权限拒绝时对照。其中 `FS_OUTSIDE_DISTRO` 与 `FS_READ_DENIED` 为插件扩展错误码，未包含在 peer 的 `FS_ERROR_CODES` 词表中：工具层仅会针对 `FS_SANDBOX_DENIED` 附带提权引导，其余错误码均按原有语义透传。盘符路径经 [`lib/fs-routing.js`](../lib/fs-routing.js) 委托宿主文件系统栈所产生的错误属于宿主 peer 层，不列入本表；GUI 文件服务沿用内置 `workspace-files` 行，其通信拒绝对话遵循内置 `workspace-file/*` 协议方言（详见表后说明）。
 
-| 错误码 | 抛出方 | 含义 | 如何解除 |
+| 错误码 | 抛出方 | 含义 | 解除方式 |
 |---|---|---|---|
-| `SANDBOX_UNAVAILABLE` | `WslSandbox.confine`；`effectiveDenyMasks`（命令与受限写入面） | 所请求的模式无法强制：发行版内没有可用的 `bwrap`；或配置了 `denyReads` 而名单解析失败——发行版里的路径事实读不到，或返回不完整 | 在发行版内安装 `bubblewrap`（失败的探测会重跑，无需重启），或设置 `sandbox: false`。名单解析失败时修复发行版访问，或清空 `denyReads`；文案套用上游模板，会建议放宽到 `danger-full-access`，那只是让命令不再受限，不是解法 |
-| `SANDBOX_INVALID_ROOT` | `effectiveWritableRoots`（两个提供者）；`effectiveDenyMasks` | `writableRoots` 或 `additionalWritableRoots` 中的条目格式错误、指向另一个世界，或未通过一次性物理目录检查；或 `denyReads` 名单吞掉了工作区（会话会看不到自己的工作区），或 `writableRoots` 的某个条目；或名单里的条目被探测拒绝——物理路径落在大小写不敏感的文件系统上（换个字母大小写就是同一个文件），或发行版里做不了这项核对（消息以 `Invalid denyReads entry` 开头） | 修正该条目；先在发行版内创建目录，使用绝对 Linux 路径或 `~/...`，并使用物理目录而非符号链接。名单冲突时删掉那条名单条目，或那项授权；条目被拒时把路径挪进发行版自己的文件系统或删掉它，发行版里没有 `stat`、`tr` 就装上 |
-| `FS_SANDBOX_DENIED` | `WslFileSystem.checkedTarget`，以及 `lib/fsio-agent.js`（受限常驻 agent 的挂载表拒绝的写入，按内核的 `read-only file system` 归类） | 文件效果策略拒绝了写入：`read-only`，或目标位于可写根之外——或内核在常驻 agent 的 profile 处拒绝了它 | 为那一次调用放宽权限，或让会话工作区包含该目标 |
-| `FS_OUTSIDE_DISTRO` | `WslFileSystem.worldPath`；`WslFileSystem.mutationAgent`（沙箱策略的 workspace 属另一个发行版时，先于任何绑定拒绝变更，与命令面守卫同口径） | `worldPath`：`distro` 被固定（`default` 或某名称）、`restrictToDistro` 开启，而该路径指向**另一个发行版**的共享——`distro: ''`/`auto` 时，UNC 目标由它自己的发行版服务，围栏没有外来目标可拒。`mutationAgent`：沙箱策略的 workspace 属另一个发行版。这是配置围栏，不是沙箱决策 | 把 `distro` 设为 `''`/`auto`（默认），或在该发行版中打开会话；变更面还需让策略的 workspace 与会话 distro 对齐。更宽的权限**不能**解除它 |
-| `FS_READ_DENIED` | `WslFileSystem` 的读入口（`stat`、`lstat`、`readText`、`streamText`、`readBytes`、`readByteRange`、`listDir`、`watch`）与变更入口（`writeText`、`writeBytes`、`editText`、`patchText`、`deleteFile`、`moveFile` 的源与目的地；变更入口只在 `workspace-write` 下设守卫） | 该路径被本会话的 `denyReads` 隐藏——操作者的配置选择，按物理路径比对；文案两种（`cannot read` / `cannot modify`） | 不是围栏拒绝：放宽权限模式不是解法。请用户自己执行这一步，或修改 `denyReads` |
-| `FS_NOT_OBSERVED` | `lib/fs-substrate.js`（`writeText`、`writeBytes`；agent 的 `exists` 结论，在 `lib/fsio-agent.js` 中映射） | 受守卫的创建（`createIfAbsent`）指向一个已存在且此前未被读取的文件 | 先读取该文件，然后用版本守卫覆盖或编辑它 |
-| `FS_STALE_VERSION` | `lib/fs-substrate.js`（`writeText`、`writeBytes`、`editText`；agent 的 `stale` 结论，在 `lib/fsio-agent.js` 中映射） | 调用方持有的版本不再匹配：文件已变更或已消失 | 重新读取，并以新版本重试 |
-| `FS_IO_ERROR` | 文件系统栈：`lib/fs-decisions.js`（substrate 不可用）、`lib/fsio-agent.js`（`perm`/`loop`/`io` 原因或畸形记录）、`lib/wsl-filesystem.js`（无法映射的路径，或 `SandboxUnavailableError`），以及 `WslFileSystem.watch` | 兜底的 I/O 失败——最常见的是常驻 agent 不在，或发行版返回 I/O 错误，即上文的「agent 中断时失败关闭」情形。监视目标落在所选发行版之外则属于较窄的情形；`denyReads` 名单探测失败时，读入口与变更入口也报这一码，消息带 `denyReads: could not read the distro's path facts`；名单里的条目被探测拒绝时同样报这一码（被拒的 `SandboxInvalidRootError` 也经 `peerError` 落到这里），消息里带着 `Invalid denyReads entry` 的拒绝理由 | 恢复常驻 agent（检查 `wsl.exe -l -v`，然后重启会话）；对于监视，把目标指向发行版路径——监视本身运行在文件所在处（`lib/watcher.js`）；`denyReads` 探测失败时修复发行版访问，或清空 `denyReads` |
-| `FS_NOT_FOUND` | `lib/fsio-agent.js` 与 `lib/fs-substrate.js`（agent 的 `notfound`/`notdir` 结论、空路径，或缺失的编辑目标），以及盘符路径背后的宿主文件系统栈 | 路径不存在——普通的回答 | — |
-| `FS_NOT_REGULAR_FILE` | `lib/fsio-agent.js`、`lib/fs-substrate.js` | 目标在要求普通文件处不是普通文件：读取时的目录、符号链接或设备，或写入时的非文件目标 | 把调用指向普通文件 |
-| `FS_NOT_DIRECTORY` | `lib/fsio-agent.js`（`listChildren`） | 目标不是目录，因此没有子项可列 | 改为列出目录 |
-| `FS_NOT_TEXT` | `lib/fsio-agent.js`、`lib/fsio-text.js` | 内容不是 UTF-8 文本：NUL 样本（二进制）或解码失败 | 不是策略拒绝——请读取文本，或对二进制内容使用命令 |
-| `FS_TOO_LARGE` | `lib/fsio-agent.js` | 内容超出调用方操作携带的字节上限 | 改为读取字节范围（`WslFileSystem.readByteRange`），而不是整个文件；或提高上限 |
-| `FS_ABORTED` | `lib/fsio-agent.js`、`lib/fsio-text.js` | 调用方的 signal 在操作之前或期间被中止 | 不是拒绝——调用方取消了；重新调用即可清除 |
-| `FS_EDIT_NOT_FOUND` | `lib/fsio-text.js`（`applyLiteralEdit`） | `old_string` 为空，或在文件中没有匹配 | 给出文件中确实存在的 `old_string` |
-| `FS_AMBIGUOUS_EDIT` | `lib/fsio-text.js`（`applyLiteralEdit`） | `old_string` 匹配多次且未设置 `replace_all` | 让 `old_string` 唯一，或设置 `replace_all` |
-| `FS_PATCH_MISMATCH` | `lib/fs-substrate.js`（`patchText`；agent 的记录方言，`docs/AGENT-PROTOCOL-V7.md`） | hunk 的 `oldLines` 在 hunk 指定的行处不再匹配文件——文本在调用方读取与 patch 之间漂移了 | 重新读取文件，并基于新文本重建 hunk |
-| `FS_SAME_TARGET` | `lib/fs-substrate.js`（`moveFile`） | `moveFile` 的源和目标解析到同一个文件 | 给出两个不同的路径，或放弃该调用 |
+| `SANDBOX_UNAVAILABLE` | `WslSandbox.confine`；`effectiveDenyMasks`（命令与受限写入层面） | 请求的沙箱模式无法强制生效：发行版缺少可用 `bwrap`；或配置了 `denyReads` 但路径事实探测失败或结果不完整 | 在发行版内安装 `bubblewrap`（探测失败不缓存，安装后立即生效），或配置 `sandbox: false`。若为 `denyReads` 解析失败，请修复发行版访问状态或清空 `denyReads`（工具层固定模板可能会提示放宽至 `danger-full-access`，该方式仅跳过沙箱检查，并非修复原因） |
+| `SANDBOX_INVALID_ROOT` | `effectiveWritableRoots`（两项提供者）；`effectiveDenyMasks` | `writableRoots` 或 `additionalWritableRoots` 条目格式错误、指向跨环境路径或未通过物理目录存在性校验；或 `denyReads` 遮蔽范围覆盖了工作区或某个 `writableRoots` 条目；或遮蔽条目未通过内核核对（位于大小写不敏感文件系统上导致改写大小写仍为同一对象，或发行版环境缺少核对能力，错误信息以 `Invalid denyReads entry` 开头） | 修正路径条目：请先创建目录，使用绝对 Linux 路径或 `~/...` 语法，且须使用真实物理目录而非符号链接。若与遮蔽名单冲突，请移除对应名单项或多余授权。若遮蔽条目被拒，请将该文件迁入发行版原生文件系统或移除该项；若发行版缺少 `stat` 或 `tr`，请安装 GNU coreutils |
+| `FS_SANDBOX_DENIED` | `WslFileSystem.checkedTarget`；`lib/fsio-agent.js`（受限驻留 agent 挂载表拦截写入，依据内核 `read-only file system` 映射） | 文件策略拒绝了写入操作：当前处于 `read-only` 模式，目标路径超出有效可写根范围，或被驻留 agent 的内核沙箱挂载表拦截 | 在合规场景下为该操作申请更宽权限模式，或将目标目录纳入会话工作区/授权根 |
+| `FS_OUTSIDE_DISTRO` | `WslFileSystem.worldPath`；`WslFileSystem.mutationAgent`（当策略工作区归属另一发行版时，先于绑定检查拒绝写入，与命令层面守卫口径一致） | `worldPath` 拒绝：`distro` 已固定（`default` 或指定名称）且 `restrictToDistro` 开启，而访问目标指向**另一发行版**（当 `distro: ''`/`auto` 时，UNC 目标按各自发行版路由，不触发此限制）。`mutationAgent` 拒绝：策略工作区归属其他发行版。两者均属于配置边界限制而非沙箱模式拒绝 | 将 `distro` 设为默认自动路由（`''` / `auto`），或切换至目标所属发行版打开会话；变更操作另须保证策略工作区与会话发行版一致。放宽权限模式**无法**绕过此限制 |
+| `FS_READ_DENIED` | `WslFileSystem` 的读取入口（`stat`、`lstat`、`readText`、`streamText`、`readBytes`、`readByteRange`、`listDir`、`watch`）与变更入口（`writeText`、`writeBytes`、`editText`、`patchText`、`deleteFile`、`moveFile` 的源/目的路径；变更入口仅在 `workspace-write` 下校验） | 目标路径命中本会话的 `denyReads` 隐藏名单（按物理路径比对，错误提示分为 `cannot read` 与 `cannot modify` 两种） | 此为配置层主动隐藏策略而非沙箱权限不足，放宽沙箱模式无法解除。请由用户自行处理该文件，或按需调整 `denyReads` 配置 |
+| `FS_NOT_OBSERVED` | `lib/fs-substrate.js`（`writeText`、`writeBytes`；对应 agent 的 `exists` 返回结果，于 `lib/fsio-agent.js` 映射） | 受守卫的新建请求（`createIfAbsent`）指向一个已存在且此前未曾读取的文件 | 先读取该文件确认内容与版本，再使用受版本守卫的覆盖或编辑操作 |
+| `FS_STALE_VERSION` | `lib/fs-substrate.js`（`writeText`、`writeBytes`、`editText`；对应 agent 的 `stale` 返回结果，于 `lib/fsio-agent.js` 映射） | 调用方持有的文件版本已过期（文件在读取后被外部修改或已删除） | 重新读取文件获取最新内容与版本号后重试 |
+| `FS_IO_ERROR` | 文件系统栈：`lib/fs-decisions.js`（底座不可用）、`lib/fsio-agent.js`（`perm`/`loop`/`io` 或畸形响应记录）、`lib/wsl-filesystem.js`（无法映射的路径或 `SandboxUnavailableError`）及 `WslFileSystem.watch` | 兜底 I/O 故障：最常见原因为驻留 agent 不可用或发行版返回底层 I/O 错误（即上述 fail-closed 行为）。另常见于监听目标超出所选发行版范围、或配置 `denyReads` 时探测发行版路径事实失败（附带 `denyReads: could not read the distro's path facts`）以及名单校验被拒（映射自 `SandboxInvalidRootError`，附带 `Invalid denyReads entry` 详情） | 通过 `wsl.exe -l -v` 核查发行版状态并重启会话以恢复驻留 agent；目录/文件监听目标须位于发行版内（监听逻辑运行在 [`lib/watcher.js`](../lib/watcher.js)）；`denyReads` 相关故障请修复发行版连通性或清空/修正名单配置 |
+| `FS_NOT_FOUND` | `lib/fsio-agent.js`、`lib/fs-substrate.js`（agent 返回 `notfound`/`notdir`、空路径或缺失编辑目标）及宿主盘符文件栈 | 目标路径不存在（常规文件缺失响应） | — |
+| `FS_NOT_REGULAR_FILE` | `lib/fsio-agent.js`、`lib/fs-substrate.js` | 在要求普通文件的操作中遇到了目录、符号链接或设备节点 | 将操作目标修正为普通文件 |
+| `FS_NOT_DIRECTORY` | `lib/fsio-agent.js`（`listChildren`） | 目标路径不是目录，无法枚举子项 | 对有效目录路径执行列目录操作 |
+| `FS_NOT_TEXT` | `lib/fsio-agent.js`、`lib/fsio-text.js` | 文件内容非有效 UTF-8 文本（抽样检测到 NUL 字节或解码失败） | 非策略拒绝：请仅读取文本文件，二进制内容请改用命令行工具处理 |
+| `FS_TOO_LARGE` | `lib/fsio-agent.js` | 文件体积超出本次操作允许读取的字节上限 | 改用分段读取（`WslFileSystem.readByteRange`）替代全量读取，或调高调用方字节限制 |
+| `FS_ABORTED` | `lib/fsio-agent.js`、`lib/fsio-text.js` | 调用方传入的 `AbortSignal` 在操作前或执行过程中触发中止 | 非权限拒绝，由调用方主动取消；重新发起操作即可 |
+| `FS_EDIT_NOT_FOUND` | `lib/fsio-text.js`（`applyLiteralEdit`） | `old_string` 为空或在目标文件中未找到匹配片段 | 提供文件中确实存在的 `old_string` 内容 |
+| `FS_AMBIGUOUS_EDIT` | `lib/fsio-text.js`（`applyLiteralEdit`） | `old_string` 在文件中出现多处匹配且未启用 `replace_all` | 补充上下文使 `old_string` 唯一，或设置 `replace_all: true` |
+| `FS_PATCH_MISMATCH` | `lib/fs-substrate.js`（`patchText`；参考 `docs/AGENT-PROTOCOL-V7.md`） | patch hunk 中的 `oldLines` 与指定行号位置的当前文件内容不匹配（文件在读取与提交之间已发生变化） | 重新读取最新文件内容并据此重构 patch hunk |
+| `FS_SAME_TARGET` | `lib/fs-substrate.js`（`moveFile`） | `moveFile` 的源路径与目标路径解析指向同一个实体文件 | 指定两个不同的路径，或取消无意义的移动操作 |
 
-GUI 文件服务保留随包的 `workspace-files` 行，因此其线协议拒绝是 peer 的
-`workspace-file/*` 方言（外加畸形分页请求的 `gateway/bad-request`），而不是
-本插件的 `FsError` 错误码。插件提供被路由的 `ctx.fs`；agent 中断以
-`FS_IO_ERROR` 到达该服务，由 peer 映射。
+GUI 文件服务沿用内置 `workspace-files` 行，因此其接口拒绝报错遵循宿主 peer 自身的 `workspace-file/*` 方言（格式错误的分页请求则返回 `gateway/bad-request`），而不直接抛出本插件的 `FsError`；不过插件作为底层经路由 `ctx.fs` 提供方，当 agent 发生中断时仍会上报 `FS_IO_ERROR` 并交由宿主服务转译。
 
-搜索工具的拒绝也不走上表：`subprocess-wsl` 行的 `denyReads` 守卫拒绝一次搜索时，
-它以 rg 的错误码 2 结束，原因写在 stderr 上，文案跟随应用的语言。
+搜索工具的拦截同样不经上表：`subprocess-wsl` 的 `denyReads` 守卫拦截搜索请求时，直接以 ripgrep 错误码 `2` 终止并将说明写入 stderr，提示语言随应用配置切换。
 
-另有两类失败来自 `wsl.exe` 本身，而不是我们的错误码，它们过去都不可见：
+此外还有两类故障源自 `wsl.exe` 自身机制（过去常以静默或误判形式出现，现由插件显式捕获并翻译）：
 
-| 失败 | 如何到达 | 插件如何处理 |
+| 故障类型 | 底层表现 | 插件处理策略 |
 |---|---|---|
-| 发行版缺失、已停止或未注册 | **stdout** 上的 `Wsl/Service/WSL_E_*` 码，某些构建为 UTF-16，stderr 为空，退出码 255 | `WslShellExecutor` 剥掉 NUL 后读取该码，并以发行版名称和补救方法失败。有意不作为沙箱错误码：更宽的权限不能创建发行版 |
-| 无法进入工作目录 | stderr 上的一行中继信息，退出码 **0**，命令实际在 `/` 中运行 | `WslShellExecutor` 以该目录和回退方案失败，而不是报告一次作用在错误目录树上的成功 |
+| 发行版缺失、已停止或未注册 | 通过 **stdout** 输出 `Wsl/Service/WSL_E_*` 错误码（部分版本为 UTF-16 编码），stderr 为空且退出码 `255` | `WslShellExecutor` 自动剥离 NUL 字节并解析该错误码，抛出指明发行版名称与修复建议的明确报错；刻意不归为沙箱错误，防止提示通过提权绕过 |
+| 无法进入目标工作目录 | stderr 打印单行中继警告但命令退出码为 **0**，且命令实际在根目录 `/` 中执行 | `WslShellExecutor` 主动识别该错误信息并按目录切换失败报错，附带恢复方案，杜绝将错误路径上的执行结果误报为成功 |
 
-
-模型在文件系统拒绝时实际看到的是工具层前置的两行：
-`[sandbox: file access denied under <mode> mode]`，然后是
-`[sandbox: escalation available — retry this exact operation once with
-sandbox_permissions (the narrowest wider mode that suffices) + justification; the
-approval prompt asks the user]`。不是 `FS_SANDBOX_DENIED` 的错误码则两行都
-不会出现——这正是 `FS_OUTSIDE_DISTRO` 与 `FS_READ_DENIED` 拥有独立错误码的原因。
+在文件系统写入被拒绝时，模型上下文会前置展示工具层注入的两行说明：`[sandbox: file access denied under <mode> mode]` 与 `[sandbox: escalation available — retry this exact operation once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]`。若错误码不是 `FS_SANDBOX_DENIED`，工具层不会附加这两行提示——这也是插件专门区分 `FS_OUTSIDE_DISTRO` 与 `FS_READ_DENIED` 错误码的设计原因。
 
 ## 运行时镜像
 
-检出目录位于发行版内。DSH profile 只能链接 Windows 路径，而 pnpm 会把
-`link:\\wsl.localhost\...` 改写成断链的 `/wsl.localhost/...` 符号链接。因此
-harness 无法从发行版内的检出目录加载插件。
+仓库源码位于 WSL 发行版内。由于 DSH profile 只能链接 Windows 本地路径，而 pnpm 会将 `link:\\wsl.localhost\...` 重写为失效的 `/wsl.localhost/...` 符号链接，Harness 宿主无法直接从发行版检出目录加载插件。
 
-`default-workspace/dsh-plugin-wsl` 处的 Windows 副本是运行时镜像。
-[`test/probe/sync-to-windows.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/sync-to-windows.sh)
-让它与检出目录保持一致，`pnpm run sync:windows` 运行该脚本。
+插件通过位于 `default-workspace/dsh-plugin-wsl` 的 Windows 副本作为运行时镜像；执行 `pnpm run sync:windows`（底层调用 [`test/probe/sync-to-windows.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/sync-to-windows.sh)）即可将发行版工作树同步至该镜像目录。
 
-镜像按设计不带 `node_modules`：harness 的链接插件解析会把镜像清单里声明的
-peer 投影到安装处的同一份副本，因此镜像与运行中的应用共享一套对等包。独立
-进程（doctor 子进程、`DSH_WSL_DOCTOR`）没有这层解析，所以应用内入口把本进程
-解析出的 peer 版本交给 doctor；这份交接即使只解析到部分 peer 也是权威的，
-缺失项记作 unchecked，不再回读插件目录旁的旧副本。镜像上方遗留的旧
-`node_modules`——例如 harness 升级前留下的树——既不参与运行时解析，也不计入
-检查。
+运行时镜像按设计不包含 `node_modules`：Harness 在加载链接插件时会把清单声明的 peer 依赖解析到安装目录下的唯一宿主副本，从而确保镜像与主进程共享同一套依赖实例。由于独立子进程（doctor CLI、`DSH_WSL_DOCTOR`）不经过宿主加载器解析，应用内入口会将当前进程实际解析出的 peer 版本快照显式传递给 doctor；即使部分 peer 未加载，该传递结果仍作为权威依据（缺失项记为 `unchecked`），不再回退扫描插件目录旁的残留依赖目录。镜像目录上方若存在历史遗留的旧 `node_modules`（例如宿主升级前遗留），既不参与运行时模块解析，也不纳入健康检查范围。
 
 ## 测试分层
 
-| 分层 | 位置 | 需要 harness |
+| 分层 | 位置 | 需要 Harness |
 |---|---|---|
-| 风格与打包检查 | [`test/style.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/style.mjs) | 否 |
-| 语法检查 | [`test/syntax.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/syntax.mjs) | 否 |
-| 构建一致性 | [`test/build-freshness.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/build-freshness.mjs) | 否；它会重跑真实构建并逐字节比较已提交的 `lib/` 与 `client.js`，因此也能发现 `lib/` 中的孤立文件 |
-| 类型检查 | 对 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs` 与 `client/**` 运行 `tsc --noEmit`（`src/` 由构建本身检查） | 否 |
+| 风格与打包校验 | [`test/style.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/style.mjs) | 否 |
+| 语法校验 | [`test/syntax.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/syntax.mjs) | 否 |
+| 构建一致性 | [`test/build-freshness.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/build-freshness.mjs) | 否；在临时目录重跑真实构建并与仓库 `lib/`、`client.js` 逐字节比对，可同时捕获 `lib/` 中的残留孤立文件 |
+| 类型检查 | 对 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs`、`scripts/doctor/**/*.mjs` 与 `client/**` 运行 `tsc --noEmit`（`src/` 由构建编译阶段直接检查） | 否 |
 | 单元测试 | `test/*.test.mjs` | 否 |
-| 需求矩阵 | [`scripts/check-requirements.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/scripts/check-requirements.mjs) | 否；每个被引用的测试都必须存在并保持接线 |
-| 文档一致性 | [`scripts/check-doc-consistency.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/scripts/check-doc-consistency.mjs) | 否；覆盖重复事实、doctor 面与双语对完整性 |
-| 沙箱探针 | [`test/probe/sandbox.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/sandbox.sh) | 否；它直接应用 profile 参数 |
-| Harness 探针 | [`test/probe/run.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/run.sh)、`terminal.sh`、`sandbox-shell.sh`、`interop-shell.sh`、`picker.sh`、`fs-routing.sh`、`missing-wsl.sh`、`sandbox-off.sh`、`native-session.sh` | 是：Windows、WSL2、已挂载的 profile 和链接的检出目录 |
-| 发行版探针 | [`test/probe/substrate.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/substrate.sh)、`watch.sh`、`agent.sh`、`exec.sh`、`session-sandbox.sh`、`cache-write.sh`、`gui-preview.sh`、`file-reference-9p.sh` | 需要 Windows 和 WSL2，但不需要启动 harness，也不需要 profile：它们在装有 Node 的发行版终端中运行，经 interop 触达 `wsl.exe` |
-| 宿主探针 | [`test/probe/mode.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/mode.sh) | Windows Node，无 harness |
-| 探针插件 | `test/probe/` 中的 `*-probe.mjs` 与 `*-probe.yml` 文件（以及诸如 `gui-preview.mjs`、`native-session.mjs`、`fs-probe.mjs`、`fs-queue.mjs` 之类的独立测量器） | 由上述脚本加载或调用 |
+| 需求追踪核验 | [`scripts/check-requirements.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/scripts/check-requirements.mjs) | 否；确保每条已引用测试文件真实存在并接入执行链路 |
+| 文档一致性 | [`scripts/check-doc-consistency.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/scripts/check-doc-consistency.mjs) | 否；校验重复事实参数、doctor CLI 契约及双语文档标题与键值对齐 |
+| 沙箱探针 | [`test/probe/sandbox.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/sandbox.sh) | 否；直接基于生成的 `bwrap` 参数进行实机验证 |
+| Harness 探针 | [`test/probe/run.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/run.sh)、`terminal.sh`、`sandbox-shell.sh`、`interop-shell.sh`、`picker.sh`、`fs-routing.sh`、`missing-wsl.sh`、`sandbox-off.sh`、`native-session.sh` | 是；需 Windows、WSL2、已装配 profile 与链接的插件目录 |
+| 发行版探针 | [`test/probe/substrate.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/substrate.sh)、`watch.sh`、`agent.sh`、`exec.sh`、`session-sandbox.sh`、`cache-write.sh`、`gui-preview.sh`、`file-reference-9p.sh` | 仅需 Windows 与 WSL2（无需启动 Harness 或 profile）；直接在配好 Node 的发行版终端中运行并经互操作通道调用 `wsl.exe` |
+| 宿主探针 | [`test/probe/mode.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/mode.sh) | 仅需 Windows Node，无需 Harness |
+| 探针辅助模块 | `test/probe/` 下的 `*-probe.mjs`、`*-probe.yml` 以及独立测试器（`gui-preview.mjs`、`native-session.mjs`、`fs-probe.mjs`、`fs-queue.mjs`） | 由上述脚本按需加载调用 |
 
-`pnpm test` 按顺序运行 `lint:style`、`lint:links`、`lint:requirements`、
-`lint:docs`、`test:syntax`、`lint:build`、`lint:types` 和 `test:unit`。
-[`test/probe/run-all-when-closed.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/run-all-when-closed.sh)
-等待应用退出，然后完整运行一次真机套件——`--include-fs` 会把 `run.sh`
-放在最前面。
+执行 `pnpm test` 将按序运行 `lint:style`、`lint:links`、`lint:requirements`、`lint:docs`、`test:syntax`、`lint:build`、`lint:types` 与 `test:unit`。
+[`test/probe/run-all-when-closed.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/run-all-when-closed.sh) 会在应用退出后运行完整真机探针套件（传入 `--include-fs` 时将 `run.sh` 置于首位执行）。
 
-单元测试分两类：多数只导入 Node 内建模块，而
-[`test/composition.test.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/composition.test.mjs)、
-[`test/fs.boot.test.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/fs.boot.test.mjs)、
-[`test/fsio-agent.test.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/fsio-agent.test.mjs) 和
-[`test/provider.test.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/provider.test.mjs)
-导入钉死的 `@deepseek-ai/*` 开发依赖（组合与启动测试运行加载器真实的 patch
-算法）。首次运行前执行一次 `pnpm install` 即可重建该依赖树；运行时包本身仍
-零依赖。CI 在 Linux 和 Windows、Node 22 和 24 上运行 `pnpm test`，只在
-Node 24 上运行 `pnpm run test:coverage`——阈值标志需要 Node 22.8。Node 20
-是有意缺席的：`engines` 要求 `^22.19.0 || >=24.0.0`，即 harness 宿主自身的
-下限。本机 harness 探针仍是真机步骤；托管
-`.github/workflows/cloud-wsl-gate.yml` 已实现 Ubuntu 准备与 Desktop 退出后
-运行 19 项闭合 Probe 套件的入口。只有一次运行上传完整日志/结果，
-且每项均为 PASS、无 SKIP/NOT RUN 时，才接受为套件真机证据。
+单元测试分为两类：多数用例仅依赖 Node 内置模块；少数集成单测（[`test/composition.test.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/composition.test.mjs)、[`test/fs.boot.test.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/fs.boot.test.mjs)、[`test/fsio-agent.test.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/fsio-agent.test.mjs) 与 [`test/provider.test.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/provider.test.mjs)）会引入固定版本的 `@deepseek-ai/*` 开发依赖以验证真实 Loader patch 算法及服务契约。在首次检查前运行一次 `pnpm install` 即可建立测试树，运行时包本身仍保持零 `dependencies`。CI 在 Linux 与 Windows 上分别通过 Node 22 与 Node 24 执行 `pnpm test`，并在 Node 24 上执行 `pnpm run test:coverage`（阈值特性需 Node 22.8+）。由于 `engines` 明确要求 `^22.19.0 || >=24.0.0`（对应 Harness 宿主最低版本），Node 20 已主动移除支持。针对真实桌面端与 WSL 的集成校验由托管工作流 `.github/workflows/cloud-wsl-gate.yml` 负责自动装配 Ubuntu 环境并在桌面应用退出后执行 19 项闭合探针套件；仅当工作流归档了完整日志与结果文件且全部 19 项均为 `PASS`（无 `SKIP`/`NOT RUN`）时，方构成有效的真机通过证据。
 
-探针脚本共用
-[`test/probe/env.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/env.sh)，
-它从机器推导 Windows 用户、发行版名称和检出目录的 UNC 写法；Node 侧探针则共用
-[`test/probe/env.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/env.mjs)。
-没有探针携带用户名，YAML overlay 是带 `@NAME@` 占位符的模板，由脚本替换进
-生成的副本。
+各 shell 探针脚本共用 [`test/probe/env.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/env.sh)（自动推导当前机器的 Windows 用户名、默认发行版与检出目录的 UNC 路径）；Node 探针脚本则共用 [`test/probe/env.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/env.mjs)。所有探针均不硬编码个人信息，YAML overlay 模板以 `@NAME@` 占位符形式保存，在运行期动态替换为本机配置。
 
 ## 文件布局
 
-`lib/` 与根目录 `client.js` 是生成产物：服务端模块源码是 `src/<name>.ts`，客户端模块源码是
-`client/<name>.js`（入口 `client/index.js`），`pnpm run build` 分别产出
-`lib/<name>.{js,d.ts}` 与 `client.js`。绝不要手改生成产物——已提交字节与真实构建漂移时
-`lint:build` 失败，`lib/` 任一方向的孤立文件同样使它失败。
+`lib/` 与根目录 `client.js` 均为构建产物：服务端模块源码位于 `src/<name>.ts`，客户端模块源码位于 `client/<name>.js`（入口为 `client/index.js`），执行 `pnpm run build` 后分别生成 `lib/<name>.{js,d.ts}` 与 `client.js`。切勿直接手工编辑上述产物——若仓库提交字节与真实构建结果不一致，或 `lib/` 中出现残留孤立文件，`lint:build` 均会报错失败。
 
-模块的逻辑图层（R0）：**core**（无运行时 peer 依赖的机制：路径、bwrap、
-agent 协议、fsio 机制、doctor collector）、**confinement**（沙箱 / scope /
-隔离）、**provider**（`ctx.shell`/`ctx.fs`/`ctx.subprocess` 等接管）、
-**environment**（官方 `ctx.environments` 集成）、**integration**（面板、
-doctor、提示适配）。`test/style.mjs` 的图层门禁只允许 provider/integration
-模块在运行时导入 `@deepseek-ai/*`；core/confinement 的运行时导入必须保持
-peer-free（`import type` 允许，它不产生运行时依赖）。物理目录拆分留给 R3
-monorepo，门禁先锁住依赖方向。
+模块按逻辑职责划分为五层（详见 R0 架构演进规划）：**core**（无运行时 peer 依赖的基础机制：路径转换、bwrap 参数构造、agent 协议、fsio 原语与 doctor 采集器）、**confinement**（沙箱、scope 与隔离边界）、**provider**（`ctx.shell`、`ctx.fs`、`ctx.subprocess` 等核心服务接管）、**environment**（官方 `ctx.environments` 扩展集成）与 **integration**（UI 面板、doctor 命令/工具与提示词适配）。`test/style.mjs` 中的图层门禁仅允许 `provider` 与 `integration` 层在运行时导入 `@deepseek-ai/*` 包；`core` 与 `confinement` 必须保持运行时 peer-free（允许不生成运行时导入的 `import type`）。物理目录拆分将留待 R3 monorepo 阶段推进，现阶段先通过静态规则门禁锁定依赖方向。
 
 ```text
 src/<name>.ts         the sources — edit THESE; each builds to lib/<name>.{js,d.ts}
@@ -640,35 +379,16 @@ src/wsl-shell.ts             WslShellExecutor (ctx.shell)
 src/wsl.ts                   wsl.exe interop primitives (no DSH imports)
 ```
 
-`package.json` 只发布这棵树的一个子集：`files` 列表就是契约，条目不再匹配
-受跟踪内容时 `pnpm run lint:style` 失败。
+`package.json` 仅随包发布仓库树中的指定子集；`files` 列表即发布契约，一旦其中条目不再匹配任何受跟踪文件，`pnpm run lint:style` 将直接报错失败。
 
 ## 推理记录在哪里
 
-- [`CHANGELOG.md`](../CHANGELOG.md) 记录每次发布的变化，也点名读者本来会照做
-  但已不再成立的文档。
-- [`REQUIREMENTS.zh.md`](REQUIREMENTS.zh.md) 是需求登记册：每条成文的行为
-  承诺都有编号，并注明规定位置与验证方式，另列未完成项（中文，面向维护者，
-  随 npm 包发布）。
-- [`archive/engineering-record.zh.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md)
-  是完整的工程记录，中文：实测契约、调试回合，以及当时得出的结论。
-- [`archive/README.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/README.md) 和
-  [`archive/README.en.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/README.en.md)
-  是同样三份归档文件的两份英文索引；后者让不读中文的读者也能知道其中有什么；
-  记录本身是中文。
-- [`docs/README.zh.md`](README.zh.md) 与 [`README.md`](../README.md) 是当前状态的
-  陈述。
+- [`CHANGELOG.md`](../CHANGELOG.md) 记录每次发布的版本变更，并在迁移段落明确指出此前已失效或变更的行为描述。
+- [`REQUIREMENTS.zh.md`](REQUIREMENTS.zh.md) 是面向维护者的需求追踪矩阵（中文，随 npm 包发布）：为每项成文的行为承诺分配编号，记录其规范来源与验证方式，并跟踪待完成事项。
+- [`archive/engineering-record.zh.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md) 收录完整的中文工程调试记录，记载各阶段的实测契约、排查过程与当时结论。
+- [`archive/README.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/README.md) 与 [`archive/README.en.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/README.en.md) 为相同三份归档文档提供两份英文索引，供非中文读者检索目录结构（正文记录为中文）。
+- [`docs/README.zh.md`](README.zh.md) 与 [`README.md`](../README.md) 反映插件当前的最新状态。
 
 ## 诊断
 
-`pnpm run doctor`（以及 `pnpm run diagnose`）是覆盖上述全部内容的运维入口：
-它探测 Windows/WSL 版本、发行版及其 shell、bubblewrap、systemd/Linger、
-peer 下限、新 agent 握手和陈旧的会话 scope，并报告带版本的 `doctorReport`
-结构（`scripts/doctor.mjs`、`lib/doctor-live.js`），每项失败附带补救方法。
-同一份报告通过三个界面应答：这个独立 CLI（设计上无 peer 依赖，因此插件自身
-运行时损坏时它仍能启动）、`/wsl-doctor` UI 命令（在宿主侧启动 CLI，渲染与
-模型历史分离），以及 `wsl_doctor` 模型工具（进程内，通过 `lib/doctor-live.js`
-合并活跃常驻 agent 的状态）。侧边栏面板渲染快速摘要与完整只读诊断；发现可修复项后
-由用户单独提交插件状态修复（`--fix-owned`）。运行可以限定范围（CLI 上的 `--quick`、
-`--sections <csv>`；工具上的 `depth` / `section`），报告按发行版分组逐项列出
-每项检查。各界面与判定契约见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
+`pnpm run doctor`（及其只读别名 `pnpm run diagnose`）提供覆盖上述全链路能力的运维诊断入口。工具会自动探测 Windows/WSL 版本、发行版及登录 shell、`bubblewrap`、systemd/Linger 状态、peer 版本下限、新 agent 握手与残留会话 scope，并输出带有版本号的结构化 `doctorReport`（入口 `scripts/doctor.mjs` 及其 `scripts/doctor/*.mjs` 子模块，进程内采集由 `lib/doctor-live.js` 承担），同时为每项异常附带可操作的修复建议。同一套诊断契约面向三个入口提供服务：无 peer 依赖的独立 CLI（确保插件自身运行时受损时仍可诊断排查）、`/wsl-doctor` UI 命令（在宿主侧派生 CLI 子进程并与模型对话历史隔离渲染）以及 `wsl_doctor` 模型工具（在进程内通过 `lib/doctor-live.js` 合并活跃驻留 agent 状态）。侧边栏环境面板也会基于同一接口展示快速摘要与完整只读诊断报告，发现可修复状态后由用户显式确认再触发 `--fix-owned` 插件自有状态修复。诊断支持按范围裁剪执行（CLI 支持 `--quick` 与 `--sections <csv>`，模型工具支持 `depth` 与 `section`），并按发行版分组输出逐项判定结论。各入口用法与判定契约详见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。

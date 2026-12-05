@@ -192,12 +192,10 @@ To follow a newer line:
 ## The development loop
 
 1. Clone the repository inside the distro. Most contributors develop there.
-2. Make the change.
-3. Run the gates below.
-4. If you changed anything under `lib/`, run `pnpm run sync:windows` first and
-   then restart the DSH app. The app loads the Windows mirror (see below), so a
-   restart without the sync just reloads the old code; a running process also
-   caches ES modules.
+2. Edit the source (`src/`, `client/`, `scripts/doctor/`, etc.).
+3. If you changed `src/` or `client/`, run `pnpm run build` to regenerate `lib/` and `client.js`.
+4. Run the gates below.
+5. Run `pnpm run sync:windows` to update the Windows mirror, then restart the DSH app. The app loads the Windows mirror (see below), so a restart without the sync just reloads the old code; a running process also caches ES modules.
 
 ### The runtime mirror
 
@@ -227,7 +225,7 @@ terminal if you would rather not see the prompt.
 | `pnpm run test:browser` | the web client rendered in headless Chromium: layout, visibility, clicks, badge effect timing, panel list | no; `pnpm exec playwright install chromium` once |
 | `pnpm run lint:style` | style and lint rules | no |
 | `pnpm run lint:build` | the build-freshness check: `src/` and `client/` artifacts exist and committed `lib/` and `client.js` bytes match a real build | no |
-| `pnpm run lint:types` | the TypeScript check over `test/**`, ambient types, `scripts/doctor*.mjs`, and `client/**` (`tsc --noEmit`) | no |
+| `pnpm run lint:types` | the TypeScript check over `test/**`, `types/*.d.ts`, `scripts/doctor*.mjs`, `scripts/doctor/**/*.mjs`, and `client/**` (`tsc --noEmit`) | no |
 | `pnpm run preset:sync` | `preset-wsl` against the snapshot of the pinned line's standard preset, row by row; `pnpm test` runs the same check | no |
 | `pnpm run e2e:install` | packed-tarball install/upgrade/uninstall into a temporary `DSH_HOME`; the newest published → current leg boots the profile with an overlay probe and asserts the three takeovers mount | yes; Windows + WSL |
 | `pnpm run doctor` | the environment prerequisites, peers and caches (`--json` for scripts; `diagnose` is the read-only alias) | no; inside the distro |
@@ -478,7 +476,7 @@ The repository labels self-contained changes `good first issue`. Typical shapes:
   in `docs/ARCHITECTURE.md`.
 
 To claim one, comment on the issue. Before opening a PR run `pnpm test` (and
-`pnpm run test:coverage` for a `lib/` change), then make one logical commit whose
+`pnpm run build` plus `pnpm run test:coverage` for a `src/` or `client/` change), then make one logical commit whose
 body records the check results — the conventions below. Probes need a real
 Windows + WSL machine; unit tests, docs and packaging changes do not.
 

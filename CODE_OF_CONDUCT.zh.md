@@ -38,7 +38,7 @@
 
 ## 执行
 
-辱骂、骚扰或其他不可接受行为，可通过 [`SECURITY.zh.md`](SECURITY.zh.md) 所述的渠道，私下报告给负责执行的社区领导者：[GitHub 私有报告表单](https://github.com/Big-Dao/dsh-plugin-wsl-env/security/advisories/new)；如果该表单对你不可用，也可以提交一个 issue，请维护者提供私下渠道，但不要在 issue 中描述事件。该渠道既用于行为报告，也用于漏洞报告；`SECURITY.md` 中关于报告应包含哪些内容的指引及其响应时间目标，是针对漏洞编写的，不适用于行为报告。所有投诉都会被及时、公平地审查和调查。
+辱骂、骚扰或其他不可接受行为，可通过 [SECURITY.zh.md](SECURITY.zh.md) 所述的渠道，私下报告给负责执行的社区领导者：[GitHub 私有报告表单](https://github.com/Big-Dao/dsh-plugin-wsl-env/security/advisories/new)；如果该表单对你不可用，也可以提交一个 issue，请维护者提供私下渠道，但不要在 issue 中描述事件。该渠道既用于行为报告，也用于漏洞报告；`SECURITY.zh.md` 中关于报告应包含哪些内容的指引及其响应时间目标，是针对漏洞编写的，不适用于行为报告。所有投诉都会被及时、公平地审查和调查。
 
 所有社区领导者都有义务尊重任何事件报告者的隐私和安全。
 

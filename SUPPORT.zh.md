@@ -4,96 +4,71 @@
 
 ## 支持范围
 
-| 领域 | 支持情况 |
+| 领域 | 支持范围 |
 |---|---|
 | 操作系统 | Windows 10 与 Windows 11 |
-| Linux 侧 | WSL2，至少一个发行版；随包的会话 runtime 需要 systemd 作为 PID 1，并启用 lingering 用户管理器（`loginctl enable-linger`）。若要在 preset 中保留逐命令沙箱，请在 `wsl-shell` 和 `wsl-fs` 上都设置 `sessionSandbox: false` |
-| DSH 包 | `peerDependencies` 声明 `0.2.3-alpha.3` 下限；更新的版本需要兼容性验证 |
-| 插件版本 | 仅最新发布版本 |
-| Node | 22.19+（`^22.19.0`），或 24 及以后（`>=24.0.0`） |
+| Linux 侧 | WSL 2 及至少一个发行版；默认会话 runtime 要求 `systemd` 作为 PID 1 且用户管理器已启用 lingering（`loginctl enable-linger`）。若需使用按命令沙箱，请将 `wsl-shell` 与 `wsl-fs` 的 `sessionSandbox` 均设为 `false` |
+| DSH 核心包 | `peerDependencies` 声明 `0.2.3-alpha.3` 下限；更高版本需经兼容性验证 |
+| 插件版本 | 仅最新正式发布版 |
+| Node.js | `^22.19.0 \|\| >=24.0.0`（对齐宿主最低要求） |
 
-DSH 这一行每周检查：`.github/workflows/peer-canary.yml` 解析每个钉定 peer 的
-`next` dist-tag，将该版本线安装到临时副本，并运行 `pnpm test` 与组合启动测试。
-成功运行会在摘要中打印确切的版本差异；请据此更新上表。运行失败（红色）表示
-插件尚未针对新版本线验证。
+DSH 兼容性每周由 `.github/workflows/peer-canary.yml` 自动巡检：解析各依赖 peer 的 `next` 标签安装至临时环境并运行 `pnpm test` 与组合启动测试；若通过会在摘要输出具体版本差异，若失败则说明新版本线尚未验证。
 
-Node 20 被有意排除在区间外：下限就是 harness 宿主自身的版本，CI 覆盖 22 与 24。
-`package.json` 中的 `engines` 才是权威声明，而不是本表。
+`engines`刻意排除了 Node 20：该版本下限由 Harness 宿主决定，CI 测试矩阵覆盖 Node 22 与 24；权威声明以 `package.json` 的 `engines` 为准。
 
-在 Windows 之外，插件没有可接入的对象。它通过 `wsl.exe` 在发行版内运行
-`ctx.shell`。Linux 宿主、macOS 宿主或 WSL1 都不是受支持的配置。
+本插件依赖 Windows 侧的 `wsl.exe` 在发行版内提供执行环境，因此不支持 Linux 宿主机、macOS 宿主机或 WSL 1。
 
 ## 获取帮助
 
-在仓库中开一个 issue：
+请在本仓库提交 GitHub Issue：
 
 https://github.com/Big-Dao/dsh-plugin-wsl-env/issues/new/choose
 
-选择器提供 **feature request** 与 **setup report**；setup report 要求提供
-`doctor --json` 输出，这正是让首次运行问题无需往返即可诊断的关键。安全 issue
-请改用私有公告链接（见 [SECURITY.md](SECURITY.zh.md)）。
+模板提供 **feature request** 与 **setup report**（需附带 `doctor --json` 输出以直接定位环境前置问题）。安全问题请改用私有公告入口，详见 [SECURITY.zh.md](SECURITY.zh.md)。
 
-用 issue 提交 bug 报告与配置问题。先搜索未关闭和已关闭的 issue，并检查答案
-是否已经成文：[docs/LIMITATIONS.md](docs/LIMITATIONS.zh.md) 列出已知的设计边界，
-[README.md](docs/README.zh.md#常见问题) 中的“常见问题”表覆盖常见故障
-（`SANDBOX_UNAVAILABLE`、缺少 `rg` 等）。
+提交缺陷报告或咨询配置问题前，建议先检索已有 issue 并查阅说明文档：[LIMITATIONS.zh.md](docs/LIMITATIONS.zh.md) 记录了已知设计边界，[README.zh.md](docs/README.zh.md#常见问题) 中的「常见问题」表格覆盖了 `SANDBOX_UNAVAILABLE`、缺少 `rg` 等高频场景。
 
-安全 issue 请遵循 [SECURITY.md](SECURITY.zh.md)。不要为此开公开 issue。
+安全漏洞请遵照 [SECURITY.zh.md](SECURITY.zh.md) 私下报告，切勿在公开 issue 中披露利用细节。
 
 ## 不支持的范围
 
-- macOS，以及非 WSL2 的 Linux 宿主。
-- 没有 WSL2 的 Windows。
-- 修改过的 DSH 构建，或 harness 包的分支。
-- 插件无法识别的发行版，即其探针报告的情况：`wsl.exe -l -q` 中没有发行版，
-  `$HOME` 为空或不是绝对路径，或 `getent passwd` / `$SHELL` 探针得不到绝对
-  shell。检测逻辑位于 `src/wsl.ts`。
-- 没有 `bwrap` 的发行版。此类环境中的命令失败关闭，而不是无约束运行。
-- 上游 `@deepseek-ai/*` 包。请报告给各自的项目。
-- 第三方 npm 镜像。请从包发布所在的 registry 安装。
+- macOS 与非 WSL 2 的 Linux 宿主机；
+- 未启用 WSL 2 的 Windows 系统；
+- 经过自定义修改的 DSH 构建或 harness 分支版本；
+- 插件探测无法识别的发行版（例如 `wsl.exe -l -q` 为空、`$HOME` 为空或非绝对路径、`getent passwd` / `$SHELL` 未能返回绝对 shell 路径，检测逻辑见 `src/wsl.ts`）；
+- 未安装 `bubblewrap` 的发行版（受限命令按 fail-closed 策略直接拒绝，不降级为无沙箱运行）；
+- `@deepseek-ai/*` 上游核心包的缺陷（请反馈至对应上游仓库）；
+- 第三方 npm 镜像同步延迟引发的问题（请切换回官方发布 registry 验证）。
 
 ## 兼容性预期
 
-DSH peer 区间从 `0.2.3-alpha.3` 开始；开发依赖为测试精确钉定该版本。Cordis 与
-Schemastery 使用 caret peer 区间。接受的区间并不保证与每个更新的版本兼容：
-上游变更可能需要本插件发布新版本。
+DSH peer 兼容范围起点为 `0.2.3-alpha.3`（开发依赖固定于同一版本用于可复现验证），Cordis 与 Schemastery 使用 caret 范围。兼容范围下限不自动等同于未来所有大版本均无需适配；若上游接口演进，本插件将发布对应更新版本。
 
-没有长期支持分支。修复只进入最新版本。
+本项目不维护旧版本长期支持（LTS）分支，所有修复仅合入最新版本。
 
 ## 分类处理与发布节奏
 
-- **路线图。** 公开计划是 [docs/ROADMAP-1.0.md](docs/ROADMAP-1.0.md)；
-  未关闭的 issue #5–#22 对应其 WSL-1xx/2xx/3xx 块。
-- **分类目标。** `priority:P1` 报告在三个工作日内获得首次响应，尽力而为。
-  安全报告遵循 [SECURITY.md](SECURITY.zh.md) 中的响应目标。
-- **节奏。** 有值得发布的变化时发布，大约每两到四周一次；tag 工作流及其门禁见
-  [docs/RELEASING.md](docs/RELEASING.md)，配置稳定性与迁移规则见
-  [docs/MIGRATION.md](docs/MIGRATION.zh.md)。没有长期支持分支。
-- **Good first issues。** `good first issue` 标签标记无需先前上下文的改动；
-  [Good first issue 与贡献者路径](CONTRIBUTING.zh.md#good-first-issue-与贡献者路径)
-  列出常见形态与领取方式。
+- **路线图**：公开规划见 [docs/ROADMAP-1.0.md](docs/ROADMAP-1.0.md)；对应子项由 #5–#22 追踪。
+- **优先级响应目标**：`priority:P1` 报告尽力在 3 个工作日内首次响应；安全报告响应目标见 [SECURITY.zh.md](SECURITY.zh.md)。
+- **发版节奏**：积累足够功能或重要修复时发布（通常每 2 至 4 周），发版流水线与门禁见 [docs/RELEASING.md](docs/RELEASING.md)，配置兼容性承诺见 [docs/MIGRATION.zh.md](docs/MIGRATION.zh.md)。
+- **适合新手的任务**：`good first issue` 标签用于标记上下文自包含的改进，领取指引见 [Good first issue 与贡献者路径](CONTRIBUTING.zh.md#good-first-issue-与贡献者路径)。
 
 ## 一份好的 bug 报告包含什么
 
-一条命令的路径：`pnpm run diagnose`（在插件的代码检出中运行，或
-`bash scripts/diagnose.sh`）会收集下表的大部分内容——Windows 版本、WSL 状态、
-发行版、内核、包管理族、四个工具及其版本，以及 bwrap 功能探针——形成可直接
-粘贴的报告。先运行它，再补充它看不到的内容：
+执行单条命令即可收集大部分环境现场：`pnpm run diagnose`（检出目录执行，或运行 `bash scripts/diagnose.sh`），输出含 Windows 版本、WSL 状态、发行版信息、内核、包管理族、必备工具版本及 `bwrap` 可用性。提交前请附带下表信息并做好隐私脱敏：
 
-| 项目 | 获取方式 |
+| 信息项 | 获取方式 |
 |---|---|
-| 诊断报告 | `pnpm run diagnose <distro>`（只读；分享前审查并脱敏） |
-| 插件版本 | `npm ls dsh-plugin-wsl-env`，或你构建所用的 git tag |
-| DSH 版本 | 你运行的 harness 版本 |
-| 合成配置 | profile 的 `package.json` 与 `cordis.patch.yml`（`dsh-plugin-wsl-env` 层及其修补的行）。桌面应用没有 `dsh` 命令 |
-| 沙箱行为（深入） | 在发行版内运行（先 `wsl.exe -d <distro>`）`npm run probe:sandbox` 的输出——探针会调用 `bwrap` 并读取那里的 `lib/bwrap.js`，因此发行版内两者都需要 |
-| 你期望什么、实际发生了什么 | 各写一段 |
-| 复现 | 精确命令，或精确的点击顺序 |
+| 环境诊断报告 | 运行 `pnpm run diagnose <distro>`（只读操作；公开提交前请脱敏用户名与路径） |
+| 插件版本 | 执行 `npm ls dsh-plugin-wsl-env` 或标明源码 git tag |
+| DSH 版本 | 当前使用的 Harness 桌面应用版本号 |
+| 生效配置 | 目标 profile 的 `package.json` 与 `cordis.patch.yml` 相关配置行（桌面端无 `dsh` CLI） |
+| 沙箱细节（可选） | 在发行版内部执行 `pnpm run probe:sandbox` 的输出（依赖 `bwrap` 与 `lib/bwrap.js`） |
+| 预期与实际现象 | 简明说明预期结果与实际异常表现 |
+| 最小复现步骤 | 列出精确命令或界面操作路径 |
 
-隐去你的用户名以及任何你不愿公开的路径。`cordis.patch.yml` 中有用的部分通常是
-层标题与被修补的行，而不是整个文件。
+公开提交前请隐去本机用户名与敏感绝对路径；配置只需粘贴相关插件层片段，无需提交整份配置文件。
 
 ## 响应时间
 
-这是一个利用业余时间维护的小项目。没有服务级别协议，也不保证响应时间。
-安全报告有自己的目标，列在 [SECURITY.md](SECURITY.zh.md)。
+本插件为社区维护的开源项目，暂不提供商业 SLA 服务级别保障；安全漏洞按 [SECURITY.zh.md](SECURITY.zh.md) 中的目标时限优先处理。

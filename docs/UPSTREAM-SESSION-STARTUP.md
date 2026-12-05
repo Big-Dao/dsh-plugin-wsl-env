@@ -28,7 +28,7 @@ Status: submitted — [deepseek-ai/deepseek-harness#14777](https://github.com/de
 
 ## 已排除
 
-- 本插件挂载期探测：宿主侧实测 `wsl.exe -l -q` 0.18s、distro 探测 0.23s，暖机合计 ~0.5s。冷 boot 场景的叠加已由本仓库 Unreleased 变更消除（`wsl-shell-env` 预热改 running-gated fire-and-forget；`wsl-preflight` 加载期只探测已运行发行版）。
+- 本插件挂载期探测：宿主侧实测 `wsl.exe -l -q` 0.18s、distro 探测 0.23s，暖机合计 ~0.5s。冷 boot 场景的叠加已由本仓库 0.33.0 变更消除（`wsl-shell-env` 预热改 running-gated fire-and-forget；`wsl-preflight` 加载期只探测已运行发行版）。
 - 系统代理（127.0.0.1:7897 存活，经代理 0.5s）；启动期不运行 pnpm install；client-modules 读预构建产物；会话格式迁移懒加载；session_projcache 无影响。
 - dsh-context 的 backfill 与网络拉取在 appReady 之后（~2–4s），非 boot 主因。
 

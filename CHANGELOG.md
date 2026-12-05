@@ -16,6 +16,13 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-06
+
+Credential-path hiding (`denyReads`), off-startup distro warming, resident
+`forwardEnv` and single-flight cancellation reliability, formalized native
+agent crate with directory `fsync`, modularized `doctor` and `client` sources,
+and refreshed repository documentation.
+
 ### Added
 
 - **`denyReads`: hide credential paths from a confined session** (opt-in, default
@@ -128,6 +135,12 @@ were part of the record.
   public re-export facade) and split `client.js` into `client/*.{js,d.ts}`,
   deterministically bundled to root `client.js` via `esbuild` in
   `scripts/build.mjs` and checked byte-for-byte by `lint:build`.
+
+- **Refreshed and standardized repository documentation.** Updated the
+  architecture, diagnostics, configuration, limitations, contributor, and
+  governance docs for the modularized `scripts/doctor/` and `client/` layouts
+  and post-`0.32.1` changes, and polished the Chinese documentation for
+  technical clarity and conciseness.
 
 ### Fixed
 

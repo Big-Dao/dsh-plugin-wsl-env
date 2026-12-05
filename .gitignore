@@ -38,7 +38,7 @@ test/probe/.scratch/
 .zcode/plans/
 # Agent worktrees (created per session for parallel lanes; never committed).
 .worktrees/
-# Cargo's home for the native spike's local builds (never shipped).
+# Cargo's home for the native agent's local builds (never shipped).
 .cargo-home/
 
 # Session tooling's plugin pointers (written by local harness plugins; the

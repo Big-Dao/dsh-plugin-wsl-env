@@ -1,4 +1,4 @@
-# Pins the toolchain the spike (and therefore the shipped
+# Pins the toolchain the native crate (and therefore the shipped
 # agent/native/linux-*/dsh-wsl-agent binaries) builds with, so CI, release
 # verification and local builds produce the same bytes instead of drifting
 # with runner images. 1.99.1 is the version the committed binaries were last
@@ -6,7 +6,7 @@
 # image's preinstalled stable is ignored). The targets list removes the need
 # for a separate `rustup target add` in the CI native-package job.
 #
-# This file sits at the repo root, not in agent/native/spike/: rustup finds
+# This file sits at the repo root, not in agent/native/crate/: rustup finds
 # the toolchain file by walking up from the invocation directory and never
 # follows `--manifest-path`, so a pin next to the sources is invisible to
 # cargo steps launched from the repo root — they silently build with the

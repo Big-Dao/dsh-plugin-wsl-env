@@ -1,13 +1,13 @@
 /**
  * Manual end-to-end check for the native-agent host wiring (ADR 0002 stage 4,
- * opt-in). It copies the spike binary into the distro cache, acquires a real
+ * opt-in). It copies the native binary into the distro cache, acquires a real
  * session runtime with the native entrypoint, runs one command and one FS op,
  * then releases the scope.
  *
  *   node scripts/native-wiring-check.mjs
  *
  * It uses the packaged `agent/native/linux-x86_64/dsh-wsl-agent`; set
- * `DSH_WSL_AGENT_NATIVE` to override it (for example with a fresh spike build),
+ * `DSH_WSL_AGENT_NATIVE` to override it (for example with a fresh local build),
  * and `DSH_WSL_AGENT_WSL` / `WSL_DISTRO_NAME` to override the transport/distro.
  */
 import { ensureNativeBackend, NATIVE_AGENT_ENV } from "../lib/native-agent.js";

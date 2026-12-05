@@ -49,7 +49,7 @@ const FS_OP_TIMEOUT_MAX_MS = 10 * 60_000;
 const LINKS_PER_BATCH = 256;
 /**
  * The widest window one `read` frame may ask for: the native entry refuses a
- * larger window at its `MAX_READ_BYTES` allocation cap (`agent/native/spike/src/main.rs`),
+ * larger window at its `MAX_READ_BYTES` allocation cap (`agent/native/crate/src/main.rs`),
  * and a wide range read must answer the same on both entries, so the host
  * chunks at this bound itself (`readByteWindow`) instead of leaning on the
  * substrate. Keep in lockstep with the native constant.

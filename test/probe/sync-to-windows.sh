@@ -14,7 +14,7 @@
 #   - the doctor subprocess (scripts/doctor.mjs, spawned fresh per check);
 #   - test/probe/open-in-app-patch.sh (lib/open-in-app.js, cordis.patch.yml).
 # src/, test/ and docs/ run from THIS checkout, never from the mirror, so they
-# are excluded below along with the tool/CI artifacts and the Rust spike. If a
+# are excluded below along with the tool/CI artifacts and the Rust crate. If a
 # future runtime entry reads a new path from the package root, add it here.
 #
 #   test/probe/sync-to-windows.sh
@@ -63,7 +63,7 @@ rm -f "$WRITE_PROBE"
 #   - .cargo-home: the gitignored CARGO_HOME of the native-agent Rust builds
 #     (thousands of registry/cache files) — the mirror never builds Rust;
 #   - test/src/docs/types: the dev tree, run from the checkout only;
-#   - agent/native/spike: the experimental Rust project and its build output;
+#   - agent/native/crate: the Rust crate and its local build output;
 #     the shipped agents are agent/native/linux-*/dsh-wsl-agent;
 #   - .github/.agent/.agents/.claude/.zcode/.superpowers: CI and tool
 #     artifacts. .claude must ride along with .agents: its skills entries are
@@ -79,7 +79,7 @@ EXCLUDES=(
   .git node_modules .scratch .cargo-home .v2c .video_agent
   test src docs types
   .github .agent .agents .claude .zcode .superpowers
-  agent/native/spike
+  agent/native/crate
   CHANGELOG.md CONTRIBUTING.md CONTRIBUTING.zh.md
   SECURITY.md SECURITY.zh.md SUPPORT.md SUPPORT.zh.md
   CODE_OF_CONDUCT.md CODE_OF_CONDUCT.zh.md AGENTS.md

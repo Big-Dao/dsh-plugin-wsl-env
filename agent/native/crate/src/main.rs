@@ -1,13 +1,9 @@
-//! Spike for ADR 0002: an EXEC/KILL event loop with per-request process groups.
+//! Shipped native in-distro agent binary (`dsh-wsl-agent`, ADR 0002).
 //!
-//! Scope of this spike (deliberately small):
-//!   HELLO, PING, SHUTDOWN, SETENV, EXEC, KILL, FS.
-//! Filesystem operations use the shell agent's v5 record and staging formats.
-//!
-//! It exists to answer two questions with real code: can a native loop keep
-//! one command running while another finishes (the shell's serial stall), and
-//! can a KILL/timeout take the request's whole process group without a second
-//! wsl.exe or USR1?
+//! Static musl binary implementing the v7 stdio line protocol (`HELLO`,
+//! `PING`, `SHUTDOWN`, `SETENV`, `EXEC`, `KILL`, `FS`, `FSB`) with concurrent
+//! command execution, per-request process groups (`setsid`), and atomic
+//! ext4 filesystem operations.
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
@@ -520,6 +516,14 @@ fn rename_move(source: &str, destination: &str, mode: &str, no_replace: bool) ->
     Ok(renamed)
 }
 
+/// Best-effort fsync of a directory after a rename, hard link, or unlink so
+/// directory entries are as durable as file contents. Filesystems refusing
+/// directory fsync degrade silently, matching `agent/wsl-agent.sh` (`sync -d`).
+fn sync_dir(directory: &Path) {
+    let dir = if directory.as_os_str().is_empty() { Path::new(".") } else { directory };
+    let _ = File::open(dir).and_then(|entry| entry.sync_all());
+}
+
 fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result<Vec<u8>, (String, String)> {
     // One FS op: stat/lstat/read/write/list/realpath plus protocol 7's
     // delete/move. Returns the op's payload, or the (reason, message) the
@@ -536,8 +540,25 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
         }
         "read" => {
             let path = text(0);
-            let offset: u64 = text(1).parse().unwrap_or(0);
-            let max: usize = text(2).parse().unwrap_or(0);
+            let offset_text = text(1);
+            let max_text = text(2);
+            let offset: u64 = if offset_text.bytes().all(|b| b.is_ascii_digit()) {
+                offset_text
+                    .parse()
+                    .map_err(|_| ("protocol".to_string(), "fs read: offset is not a number".to_string()))?
+            } else {
+                return Err(("protocol".to_string(), "fs read: offset is not a number".to_string()));
+            };
+            let max: usize = if max_text.bytes().all(|b| b.is_ascii_digit()) {
+                max_text
+                    .parse()
+                    .map_err(|_| ("protocol".to_string(), "fs read: max is not a number".to_string()))?
+            } else {
+                return Err(("protocol".to_string(), "fs read: max is not a number".to_string()));
+            };
+            if max == 0 {
+                return Err(("protocol".to_string(), format!("fs read: max must be positive, got {max}")));
+            }
             if max > MAX_READ_BYTES {
                 return Err(("io".to_string(), format!("cannot read \"{path}\": requested window {max} exceeds the {MAX_READ_BYTES}-byte cap")));
             }
@@ -638,6 +659,9 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
                 fs::rename(&temp, &path).map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{path}\": {error}")))
             };
             let _ = fs::remove_dir_all(&staging);
+            if published.is_ok() {
+                sync_dir(directory);
+            }
             published.map(|()| Vec::new())
         }
         "list" => {
@@ -663,6 +687,7 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
             }
             fs::remove_file(&path)
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot delete \"{path}\": {error}")))?;
+            sync_dir(Path::new(&path).parent().unwrap_or_else(|| Path::new(".")));
             Ok(Vec::new())
         }
         "move" => {
@@ -707,7 +732,14 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
             // filesystem, or a filesystem without the no-replace flag) and
             // the copy below is the move.
             match rename_move(&source, &destination, &mode, guard == "no-replace") {
-                Ok(true) => return stat_record(&destination, true).map(String::into_bytes),
+                Ok(true) => {
+                    sync_dir(directory);
+                    let source_dir = Path::new(&source).parent().unwrap_or_else(|| Path::new("."));
+                    if source_dir != directory {
+                        sync_dir(source_dir);
+                    }
+                    return stat_record(&destination, true).map(String::into_bytes);
+                }
                 Ok(false) => {}
                 Err((reason, message)) => return Err((reason, message)),
             }
@@ -715,14 +747,18 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
             let staging = create_staging(directory, &dbase)
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot move \"{source}\": {error}")))?;
             let temp = staging.join("content");
-            let staged = fs::copy(&source, &temp).map(|_| ()).and_then(|()| {
+            let staged = (|| -> io::Result<()> {
+                let mut src_file = File::open(&source)?;
+                let mut dst_file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+                io::copy(&mut src_file, &mut dst_file)?;
+                dst_file.sync_all()?;
                 if mode != "-" {
                     if let Ok(parsed) = u32::from_str_radix(&mode, 8) {
                         fs::set_permissions(&temp, fs::Permissions::from_mode(parsed & 0o7777))?;
                     }
                 }
                 Ok(())
-            });
+            })();
             if let Err(error) = staged {
                 let _ = fs::remove_dir_all(&staging);
                 return Err((reason_for(&error).to_string(), format!("cannot move \"{source}\": {error}")));
@@ -743,10 +779,14 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
             };
             let _ = fs::remove_dir_all(&staging);
             published?;
+            sync_dir(directory);
             let mut payload = stat_record(&destination, true)?;
-            if let Err(error) = fs::remove_file(&source) {
-                payload.push('\n');
-                payload.push_str(&format!("SRCFAIL|{}|{}", reason_for(&error), b64_encode(format!("cannot remove \"{source}\": {error}").as_bytes())));
+            match fs::remove_file(&source) {
+                Ok(()) => sync_dir(Path::new(&source).parent().unwrap_or_else(|| Path::new("."))),
+                Err(error) => {
+                    payload.push('\n');
+                    payload.push_str(&format!("SRCFAIL|{}|{}", reason_for(&error), b64_encode(format!("cannot remove \"{source}\": {error}").as_bytes())));
+                }
             }
             Ok(payload.into_bytes())
         }

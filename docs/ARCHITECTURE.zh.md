@@ -503,9 +503,10 @@ Node 24 上运行 `pnpm run test:coverage`——阈值标志需要 Node 22.8。N
 
 ## 文件布局
 
-`lib/` 是生成产物：每个模块的源码是 `src/<name>.ts`，`pnpm run build` 产出
-`lib/<name>.js` 及其 `lib/<name>.d.ts`。绝不要手改 `lib/`——已提交字节与真实
-构建漂移时 `lint:build` 失败，任一方向的孤立文件同样使它失败。
+`lib/` 与根目录 `client.js` 是生成产物：服务端模块源码是 `src/<name>.ts`，客户端模块源码是
+`client/<name>.js`（入口 `client/index.js`），`pnpm run build` 分别产出
+`lib/<name>.{js,d.ts}` 与 `client.js`。绝不要手改生成产物——已提交字节与真实构建漂移时
+`lint:build` 失败，`lib/` 任一方向的孤立文件同样使它失败。
 
 模块的逻辑图层（R0）：**core**（无运行时 peer 依赖的机制：路径、bwrap、
 agent 协议、fsio 机制、doctor collector）、**confinement**（沙箱 / scope /
@@ -518,13 +519,14 @@ monorepo，门禁先锁住依赖方向。
 
 ```text
 src/<name>.ts         the sources — edit THESE; each builds to lib/<name>.{js,d.ts}
+client/               web client sources — edit THESE; builds to root client.js
 agent/wsl-agent.sh    the resident in-distro agent (POSIX sh, coreutils only)
 cordis.patch.yml      the bundle configuration layer (dsh.bundle), commented
 examples/             one machine-local profile layer, for comparison
 locale/               the Plugins-page display metadata (title/description)
-scripts/              the build (build.mjs), the release helpers
-                      (check-release-tag.mjs, changelog-section.mjs), and the
-                      distro-side bootstrap installer (bootstrap.sh)
+scripts/              the build (build.mjs), doctor CLI (doctor.mjs + doctor/*.mjs),
+                      release helpers (check-release-tag.mjs, changelog-section.mjs),
+                      and distro-side bootstrap installer (bootstrap.sh)
 test/                 unit tests, the style/build/type gates, and the probes
 docs/                 this file, the configuration and limitation references,
                       the release checklist, and the archived designs

@@ -1,0 +1,624 @@
+/**
+ * The `wsl-env` sidebar settings panel: plugin version/update card, per-distro
+ * diagnostic checks/repairs, and Windows-access workspace management.
+ */
+
+import {
+  IN_FLIGHT,
+  checkedLabel,
+  messageOf,
+  pluginRequest,
+  statusRequest,
+} from "./shared.js";
+import { readAccess } from "./access-store.js";
+import { styles } from "./ui.js";
+
+/**
+ * Bind `WslPanel` to the factory's React runtime and UI primitives.
+ * @param {ReactApi} react - the harness React API from `require("react")`.
+ * @param {ReturnType<typeof import("./ui.js").createUi>} ui - presentation components.
+ * @param {{ useTranslate: (ctx: ClientServiceHost) => ClientTranslate }} deps - translation hook.
+ */
+export function createWslPanel(react, ui, { useTranslate }) {
+  const h = react.createElement;
+  const { useState, useEffect } = react;
+  const {
+    Pill,
+    Btn,
+    Card,
+    CheckPill,
+    IssueList,
+    RepairList,
+    CheckDetails,
+    ResultSummary,
+  } = ui;
+
+  /**
+   * The WSL environment page: the installed distros, their quick verdicts, and
+   * the directories recorded for Windows access.
+   * @param {ClientPanelProps} props - the client root context.
+   * @returns {unknown} the page element.
+   */
+  function WslPanel({ ctx }) {
+    const t = useTranslate(ctx);
+    const [phase, setPhase] = useState("loading");
+    const [distros, setDistros] = useState(/** @type {string[]} */ ([]));
+    const [checks, setChecks] = useState(/** @type {ClientCheckTable} */ ({}));
+    const [notice, setNotice] = useState(/** @type {ClientNotice | null} */ (null));
+    const [accessPaths, setAccessPaths] = useState(/** @type {string[] | null} */ (null));
+    const [plugin, setPlugin] = useState(/** @type {ClientPluginState} */ ({ phase: "loading" }));
+
+    /** Re-read the Windows-access record (best effort; the panel still works without it). */
+    const loadAccessPaths = async () => {
+      try {
+        const current = await readAccess(ctx);
+        setAccessPaths(current.ok === true ? current.paths : []);
+      } catch {
+        setAccessPaths([]);
+      }
+    };
+
+    /**
+     * Read the plugin version route. The first load and any load after the
+     * host's cache TTL ask the host's plugin-manager for a fresh answer; a
+     * click forces one. The installed version stays visible while a later
+     * check fails, so the card never turns into a bare error.
+     * @param {boolean} [refresh] - whether to bypass the host's version cache.
+     */
+    const loadPlugin = async (refresh = false) => {
+      setPlugin((previous) => ({
+        ...previous,
+        phase: previous.phase === "ready" || previous.phase === "error" ? "refreshing" : "loading",
+      }));
+      try {
+        const answer = await pluginRequest(refresh ? "?refresh=1" : "", "GET", t);
+        setPlugin({ phase: "ready", ...answer });
+      } catch (error) {
+        setPlugin((previous) => ({ ...previous, phase: "error", error: messageOf(error) }));
+      }
+    };
+
+    /**
+     * Perform the confirmed one-click upgrade. The host decides whether the
+     * latest release can replace the installed one and reports every step;
+     * a lost response means the plugin may already be restarting, so the
+     * panel says so instead of claiming failure.
+     */
+    const upgrade = async () => {
+      setNotice(null);
+      setPlugin((previous) => ({ ...previous, phase: "updating" }));
+      try {
+        const answer = await pluginRequest("", "POST", t);
+        if (answer.updated === true) {
+          setPlugin((previous) => ({
+            ...previous,
+            phase: "ready",
+            status: "current",
+            installed: typeof answer.installed === "string" ? answer.installed : previous.installed,
+            running: typeof answer.running === "string" ? answer.running : previous.running,
+            checkedAt: typeof answer.checkedAt === "number" ? answer.checkedAt : Date.now(),
+            cached: false,
+            canUpdate: false,
+            latest: undefined,
+            upgrade: answer,
+          }));
+          const target = typeof answer.to === "string" ? answer.to : t("upgrade.newVersion");
+          const running = typeof answer.running === "string" ? answer.running : "";
+          setNotice({
+            kind: answer.application === "applied" ? "ok" : "info",
+            text: answer.application === "restart-required"
+              ? t("upgrade.restart", { target, running: running || t("upgrade.oldVersion") })
+              : answer.application === "overridden"
+                ? t("upgrade.overridden", { target })
+                : t("upgrade.applied", { target }),
+          });
+        } else {
+          const reason = answer.error?.diagnostic ?? answer.error?.code ?? t("upgrade.hostIncomplete");
+          const restoreFailure = answer.restoreError?.diagnostic ?? answer.restoreError?.code;
+          const tail = answer.restored === true
+            ? t("upgrade.rolledBack")
+            : restoreFailure !== undefined
+              ? t("upgrade.rollbackFailed", { error: restoreFailure })
+              : answer.step === "remove"
+                ? t("upgrade.removeFailed")
+                : t("upgrade.notInstalled");
+          const builds = Array.isArray(answer.pendingBuilds) && answer.pendingBuilds.length > 0
+            ? t("upgrade.pendingBuilds", { names: answer.pendingBuilds.join(t("summary.sep")) })
+            : "";
+          setPlugin((previous) => ({ ...previous, phase: "ready", upgrade: answer }));
+          setNotice({ kind: "error", text: t("upgrade.failed", { target: answer.to ?? t("upgrade.newVersion"), reason, tail, builds }) });
+        }
+      } catch (error) {
+        setPlugin((previous) => ({ ...previous, phase: "ready" }));
+        setNotice({
+          kind: "info",
+          text: t("upgrade.incomplete", { message: messageOf(error) }),
+        });
+      }
+    };
+
+    /**
+     * Re-check one already-running distro without the user asking. The row
+     * keeps its previous summary until the answer arrives; a doctor failure
+     * comes back as a normal error verdict (and is stored), while a
+     * transport failure leaves the row with the reason it has no result.
+     * @param {string} distro - the distro to re-check.
+     */
+    const refreshBackground = async (distro) => {
+      setChecks((previous) => {
+        const current = previous[distro];
+        if (current === undefined || current.phase === "refreshing") return previous;
+        return { ...previous, [distro]: { ...current, phase: "refreshing" } };
+      });
+      try {
+        const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&refresh=1&background=1`, "GET", t);
+        setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
+      } catch (error) {
+        setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "error", error: messageOf(error) } }));
+      }
+    };
+
+    /**
+     * Load the distro list and the stored results.
+     * @param {boolean} [allowBackground] - whether running distros' stored results may be
+     *   re-checked in the background (the initial load only, not a manual
+     *   refresh: a refresh is a list read, not a probe).
+     */
+    const loadDistros = async (allowBackground = false) => {
+      setPhase("loading");
+      setNotice(null);
+      try {
+        const answer = await statusRequest("", "GET", t);
+        setDistros(Array.isArray(answer.distros) ? answer.distros : []);
+        const stored = Array.isArray(answer.cached) ? answer.cached : [];
+        // The list read MERGES into the rows: one whose check is still in
+        // flight keeps its state. Replacing the whole table reset such a
+        // row to its stored result, which re-enabled the row's buttons (a
+        // second doctor could start beside the first) and let the first
+        // check's late answer land over whatever had replaced it.
+        setChecks((previous) => {
+          /** @type {ClientCheckTable} */
+          const next = {};
+          for (const [distro, state] of Object.entries(previous)) {
+            if (state !== undefined && IN_FLIGHT.has(state.phase)) next[distro] = state;
+          }
+          for (const entry of stored) {
+            if (next[entry.distro] === undefined) next[entry.distro] = { phase: "done", ...entry, cached: true };
+          }
+          return next;
+        });
+        setPhase("ready");
+        if (allowBackground) {
+          const running = new Set(Array.isArray(answer.running) ? answer.running : []);
+          for (const entry of stored) {
+            // A result from the last minute is already current; an error is
+            // not retried automatically (the row's check button is the way
+            // back), so a persistent failure cannot spin on every load.
+            const recent = typeof entry.checkedAt === "number" && Date.now() - entry.checkedAt < 60_000;
+            // A full diagnosis or a repair is the user's own result. A
+            // background re-check is a QUICK one: it would drop the repair
+            // button and the repair's before → after evidence, sixty
+            // seconds after the user last opened the panel. (The route
+            // answers such a stored result as it is, for a client that
+            // asks anyway.)
+            const userOwn = entry.full === true || entry.repaired === true;
+            if (running.has(entry.distro) && entry.verdict !== "error" && !recent && !userOwn) void refreshBackground(entry.distro);
+          }
+        }
+      } catch (error) {
+        setPhase("error");
+        setNotice({ kind: "error", text: messageOf(error) });
+      }
+    };
+
+    useEffect(() => {
+      // The first load may refresh stored results for running distros; the
+      // manual 刷新 button only re-reads the list. The version read is
+      // separate: it may consult the registry once, while the distro list
+      // starts nothing.
+      void loadDistros(true);
+      void loadAccessPaths();
+      void loadPlugin();
+    }, []);
+
+    /**
+     * Run the quick check against one distro.
+     * @param {string} distro - the distro to check.
+     */
+    const check = async (distro) => {
+      setNotice(null);
+      setChecks((previous) => ({ ...previous, [distro]: { phase: "checking" } }));
+      try {
+        const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&refresh=1`, "GET", t);
+        setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
+      } catch (error) {
+        setChecks((previous) => ({ ...previous, [distro]: { phase: "error", error: messageOf(error) } }));
+      }
+    };
+
+    /**
+     * Run a full, read-only doctor report.
+     * @param {string} distro - the distro to run against.
+     */
+    const fullCheck = async (distro) => {
+      setNotice(null);
+      setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "fullChecking" } }));
+      try {
+        const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&full=1`, "GET", t);
+        setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
+        const repairable = Array.isArray(answer.repairable) ? answer.repairable.length : 0;
+        const remaining = (Array.isArray(answer.failures) ? answer.failures.length : 0)
+          + (Array.isArray(answer.warnings) ? answer.warnings.length : 0);
+        setNotice({
+          kind: remaining === 0 ? "ok" : "info",
+          text: repairable > 0
+            ? t("notice.fullRepairable", { repairable, manual: Math.max(0, remaining - repairable) })
+            : remaining > 0
+              ? t("notice.fullManual", { n: remaining })
+              : t("notice.fullClean", { distro }),
+        });
+      } catch (error) {
+        setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "error", error: messageOf(error) } }));
+      }
+    };
+
+    /**
+     * Run the explicit plugin-owned repair after a full report identifies
+     * repairable findings.
+     * @param {string} distro - the distro to repair.
+     */
+    const repair = async (distro) => {
+      setNotice(null);
+      setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "repairing" } }));
+      try {
+        const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}`, "POST", t);
+        setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
+        const rows = Array.isArray(answer.repairs) ? answer.repairs : [];
+        const fixed = rows.filter((row) => row.status === "ok").length;
+        const remaining = (Array.isArray(answer.failures) ? answer.failures.length : 0)
+          + (Array.isArray(answer.warnings) ? answer.warnings.length : 0);
+        setNotice({
+          kind: fixed > 0 || remaining === 0 ? "ok" : "info",
+          text: fixed > 0 && remaining > 0
+            ? t("notice.repairPartial", { distro, fixed, remaining })
+            : fixed > 0
+              ? t("notice.repairDone", { distro, fixed })
+              : rows.length > 0
+                ? t("notice.repairUnverified", { n: rows.length })
+                : remaining > 0
+                  ? t("notice.repairNone", { n: remaining })
+                  : t("notice.repairEmpty", { distro }),
+        });
+      } catch (error) {
+        setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "done" } }));
+        setNotice({ kind: "error", text: t("notice.repairFailed", { message: messageOf(error) }) });
+      }
+    };
+
+    /**
+     * Drop stored detection results through the status route. Clearing is
+     * host-local housekeeping: it lists and probes nothing, so it works even
+     * when `wsl.exe` or the doctor is unavailable. The rows are removed only
+     * after the route confirms, so a failed request leaves the last result
+     * visible with the reason.
+     * @param {string | null} distro - the distro whose result is cleared, or null for all.
+     */
+    const clearResults = async (distro) => {
+      setNotice(null);
+      const query = distro === null ? "" : `?distro=${encodeURIComponent(distro)}`;
+      try {
+        const answer = await statusRequest(query, "DELETE", t);
+        const cleared = typeof answer.cleared === "number" ? answer.cleared : 0;
+        setChecks((previous) => {
+          if (distro === null) return {};
+          if (previous[distro] === undefined) return previous;
+          const next = { ...previous };
+          delete next[distro];
+          return next;
+        });
+        setNotice({
+          kind: "ok",
+          text: distro === null
+            ? cleared > 0
+              ? t("notice.clearAllDone", { n: cleared })
+              : t("notice.clearAllEmpty")
+            : cleared > 0
+              ? t("notice.clearOneDone", { distro })
+              : t("notice.clearOneEmpty", { distro }),
+        });
+      } catch (error) {
+        setNotice({ kind: "error", text: t("notice.clearFailed", { message: messageOf(error) }) });
+      }
+    };
+
+    const latest = plugin.latest !== null && typeof plugin.latest === "object" ? plugin.latest : undefined;
+    const pluginAvailable = plugin.status === "available" && latest !== undefined && typeof latest.version === "string";
+    const pluginBusy = plugin.phase === "loading" || plugin.phase === "refreshing" || plugin.phase === "updating";
+    const runningDiffers = typeof plugin.installed === "string"
+      && typeof plugin.running === "string"
+      && plugin.installed !== plugin.running;
+    const published = latest !== undefined && typeof latest.publishedAt === "string"
+      && !Number.isNaN(new Date(latest.publishedAt).getTime())
+      ? new Date(latest.publishedAt).toLocaleDateString()
+      : undefined;
+    /** @type {string} */
+    let pluginStatusLine;
+    if (plugin.phase === "loading") {
+      pluginStatusLine = t("plugin.loading");
+    } else if (plugin.phase === "updating") {
+      pluginStatusLine = t("plugin.updating");
+    } else if (plugin.phase === "refreshing") {
+      pluginStatusLine = t("plugin.refreshing");
+    } else if (plugin.phase === "error") {
+      pluginStatusLine = t("plugin.error", { error: plugin.error ?? t("plugin.errorFallback") });
+    } else if (pluginAvailable && latest !== undefined) {
+      const parts = [t("plugin.latest", { version: latest.version })];
+      if (published !== undefined) parts.push(t("plugin.published", { date: published }));
+      if (latest.incompatible !== undefined) parts.push(t("plugin.incompatible"));
+      if (typeof latest.deprecated === "string") parts.push(t("plugin.deprecated", { note: latest.deprecated }));
+      pluginStatusLine = parts.join(t("issues.remedySep"));
+    } else if (plugin.status === "current") {
+      pluginStatusLine = typeof plugin.checkedAt === "number" ? t("plugin.current", { when: checkedLabel(plugin.checkedAt, t) }) : t("plugin.currentSimple");
+    } else if (plugin.status === "unavailable") {
+      pluginStatusLine = t("plugin.unavailable", { reason: plugin.reason ?? t("plugin.unavailableFallback") });
+    } else {
+      pluginStatusLine = t("plugin.notChecked");
+    }
+    const updateText = latest === undefined ? "" : [
+      t("plugin.updateInstalled", { version: plugin.installed ?? t("plugin.updateUnknown") })
+        + (runningDiffers ? t("plugin.updateRunning", { version: plugin.running }) : "")
+        + t("plugin.updatePeriod"),
+      latest.incompatible !== undefined
+        ? t("plugin.updateIncompatible")
+        : typeof latest.deprecated === "string"
+          ? t("plugin.updateDeprecated", { note: latest.deprecated })
+          : plugin.updateSupported !== true
+            ? t("plugin.updateUnsupported")
+            : t("plugin.updateSupported"),
+    ].join("");
+    // A clear must not race an in-flight check: the late answer would put
+    // the row back. Any busy row therefore blocks "clear all", and each
+    // row's own clear is disabled while that row is busy.
+    const busyAny = distros.some((distro) => {
+      const state = checks[distro];
+      return state !== undefined
+        && (state.phase === "checking" || state.phase === "fullChecking" || state.phase === "repairing" || state.phase === "refreshing");
+    });
+    const hasAnyResult = distros.some((distro) => checks[distro] !== undefined);
+
+    return h(
+      "div",
+      { style: styles.panel },
+      h(
+        "div",
+        { style: styles.inner },
+        h(
+          "header",
+          null,
+          h(
+            "div",
+            { style: styles.titleRow },
+            h("div", { style: styles.title }, t("panel.title")),
+            typeof plugin.installed === "string" ? h(Pill, { label: `v${plugin.installed}`, tone: "idle", title: t("pill.installedTitle") }) : null,
+            pluginAvailable ? h(Pill, { label: t("pill.upgradable", { version: latest.version }), tone: "blocked", title: t("pill.upgradableTitle") }) : null,
+          ),
+          h("div", { style: styles.subtitle }, t("panel.subtitle")),
+        ),
+        pluginAvailable ? h(
+          "div",
+          { style: styles.updateBanner },
+          h(
+            "div",
+            { style: styles.updateBannerBody },
+            h("div", { style: styles.updateBannerTitle }, t("plugin.bannerTitle", { version: latest.version })),
+            h("div", { style: styles.updateBannerText }, updateText),
+          ),
+          plugin.canUpdate === true
+            ? h(Btn, {
+              label: plugin.phase === "updating" ? t("btn.upgrading") : t("btn.upgrade"),
+              primary: true,
+              disabled: pluginBusy,
+              onClick: () => { void upgrade(); },
+            })
+            : null,
+        ) : null,
+        notice === null ? null : h("div", {
+          role: notice.kind === "error" ? "alert" : "status",
+          "aria-live": notice.kind === "error" ? "assertive" : "polite",
+          style: notice.kind === "ok" ? styles.noticeOk : notice.kind === "info" ? styles.noticeInfo : styles.notice,
+        }, notice.text),
+        h(
+          Card,
+          {
+            title: t("card.plugin"),
+            actions: h(Btn, {
+              label: plugin.phase === "updating" ? t("btn.upgrading") : plugin.phase === "refreshing" ? t("btn.checkingUpdate") : t("btn.checkUpdate"),
+              small: true,
+              disabled: pluginBusy,
+              onClick: () => { void loadPlugin(true); },
+            }),
+          },
+          h(
+            "div",
+            { style: styles.row },
+            h(
+              "div",
+              { style: styles.rowHead },
+              h("span", { style: styles.rowName, title: "dsh-plugin-wsl-env" }, "dsh-plugin-wsl-env"),
+              typeof plugin.installed === "string" ? h("span", { style: styles.versionValue }, t("plugin.installed", { version: plugin.installed })) : null,
+              runningDiffers ? h(Pill, { label: t("pill.running", { version: plugin.running }), tone: "blocked", title: t("pill.runningTitle") }) : null,
+              pluginAvailable ? h(Pill, { label: t("pill.hasUpdate"), tone: "blocked" }) : null,
+              plugin.status === "current" ? h(Pill, { label: t("pill.current"), tone: "ready" }) : null,
+              plugin.status === "unavailable" ? h(Pill, { label: t("pill.cannotCheck"), tone: "idle" }) : null,
+            ),
+            h("div", { style: styles.detail }, h("span", { style: { wordBreak: "break-word" } }, pluginStatusLine)),
+          ),
+          plugin.status === "unavailable" && plugin.problem === "not-updatable"
+            ? h("div", { style: styles.hint }, t("plugin.notUpdatableHint"))
+            : pluginAvailable && plugin.updateSupported !== true
+              ? h("div", { style: styles.hint }, t("plugin.updateUnsupported"))
+              : null,
+          h("details", null,
+            h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("plugin.helpSummary")),
+            h("div", { style: styles.hint }, t("plugin.help")),
+          ),
+        ),
+        h(
+          Card,
+          {
+            title: t("card.env"),
+            actions: h(
+              "div",
+              { style: styles.titleRow },
+              h(Btn, {
+                label: t("btn.clearAll"),
+                small: true,
+                disabled: phase !== "ready" || !hasAnyResult || busyAny,
+                onClick: () => { void clearResults(null); },
+              }),
+              h(Btn, {
+                label: phase === "loading" ? t("btn.refreshing") : t("btn.refresh"),
+                small: true,
+                // A list read while a row's check is in flight would show
+                // that row's stale stored result under re-enabled buttons.
+                disabled: phase !== "ready" || busyAny,
+                onClick: () => { void loadDistros(false); void loadAccessPaths(); },
+              }),
+            ),
+          },
+          h("details", null,
+            h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("hint.envHelpSummary")),
+            h("div", { style: styles.hint }, t("hint.envHelp")),
+          ),
+          phase === "loading"
+            ? h("div", { style: styles.empty }, t("hint.loading"))
+            : phase === "error"
+              ? h("div", { style: styles.empty }, t("hint.envUnavailable"))
+              : distros.length === 0
+                ? h("div", { style: styles.empty }, t("hint.noDistros"))
+                : distros.map((distro) => {
+                  const state = checks[distro];
+                  const done = state !== undefined && state.phase === "done";
+                  const checking = state !== undefined && state.phase === "checking";
+                  const fullChecking = state !== undefined && state.phase === "fullChecking";
+                  const refreshing = state !== undefined && state.phase === "refreshing";
+                  const repairing = state !== undefined && state.phase === "repairing";
+                  const busy = checking || fullChecking || repairing || refreshing;
+                  const hasResult = state !== undefined && (state.phase === "done" || state.phase === "error");
+                  const repairable = Array.isArray(state?.repairable) ? state.repairable : [];
+                  const canRepair = done && state.full === true && repairable.length > 0;
+                  const findings = done
+                    ? (Array.isArray(state.failures) ? state.failures.length : 0)
+                      + (Array.isArray(state.warnings) ? state.warnings.length : 0)
+                    : 0;
+                  return h(
+                    "div",
+                    { key: distro, style: styles.row, "aria-busy": busy },
+                    h(
+                      "div",
+                      { style: styles.rowHead },
+                      h("span", { style: styles.rowName, title: distro }, distro),
+                      h(CheckPill, { state, t }),
+                      h(Btn, {
+                        label: checking ? t("btn.quickRunning") : refreshing ? t("btn.backgroundRunning") : t("btn.quick"),
+                        small: true,
+                        primary: state === undefined,
+                        disabled: busy,
+                        onClick: () => { void check(distro); },
+                      }),
+                      h(Btn, {
+                        label: fullChecking ? t("btn.fullRunning") : t("btn.full"),
+                        small: true,
+                        disabled: busy,
+                        onClick: () => { void fullCheck(distro); },
+                      }),
+                      canRepair
+                        ? h(Btn, {
+                          label: repairing ? t("btn.repairRunning") : t("btn.repair", { n: repairable.length }),
+                          small: true,
+                          disabled: busy,
+                          onClick: () => { void repair(distro); },
+                        })
+                        : null,
+                      hasResult
+                        ? h(Btn, {
+                          label: t("btn.clear"),
+                          small: true,
+                          disabled: busy,
+                          onClick: () => { void clearResults(distro); },
+                        })
+                        : null,
+                    ),
+                    state === undefined
+                      ? h("div", { style: styles.hint }, t("hint.unchecked"))
+                      : state.phase === "checking"
+                        ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.checking"))
+                        : state.phase === "fullChecking"
+                          ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.fullChecking"))
+                          : state.phase === "repairing"
+                            ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.repairing"))
+                          : state.phase === "error"
+                            ? h("div", { role: "alert", "aria-live": "assertive", style: styles.detail }, h("span", { style: styles.failure }, state.error))
+                            : h(
+                              "div",
+                              { style: styles.detail },
+                              h(ResultSummary, { state, t }),
+                              state.verdict === "error"
+                                ? h("span", { style: styles.failure }, state.error ?? t("summary.checkIncomplete"))
+                                : null,
+                              h(RepairList, { items: state.repairs, t }),
+                              h(IssueList, {
+                                heading: t("issues.failHeading", { n: Array.isArray(state.failures) ? state.failures.length : 0 }),
+                                items: state.failures,
+                                severity: "fail",
+                                repairable: canRepair ? repairable : [],
+                                t,
+                              }),
+                              h(IssueList, {
+                                heading: t("issues.warnHeading", { n: Array.isArray(state.warnings) ? state.warnings.length : 0 }),
+                                items: state.warnings,
+                                severity: "warn",
+                                repairable: canRepair ? repairable : [],
+                                t,
+                              }),
+                              findings > 0
+                                ? h("div", { style: styles.hint }, canRepair
+                                  ? t("hint.findingsRepairable")
+                                  : t("hint.findingsManual"))
+                                : null,
+                              h(CheckDetails, { state, t }),
+                            ),
+                  );
+                }),
+        ),
+        // The audit half of the reminder: the directories whose sessions keep
+        // the host preset. The composer banner is the moment-of-use warning;
+        // this list is how the choice stays visible after it is collapsed.
+        h(
+          Card,
+          { title: t("card.access") },
+          accessPaths === null
+            ? h("div", { style: styles.empty }, t("hint.loading"))
+            : accessPaths.length === 0
+              ? h("div", { style: styles.empty }, t("access.empty"))
+              : accessPaths.map((path) => h(
+                "div",
+                { key: path, style: styles.row },
+                h(
+                  "div",
+                  { style: styles.rowHead },
+                  h("span", { style: styles.rowName, title: path }, path),
+                ),
+              )),
+          h(
+            "div",
+            { style: styles.hint },
+            t("access.hint"),
+          ),
+        ),
+      ),
+    );
+  }
+
+  return WslPanel;
+}

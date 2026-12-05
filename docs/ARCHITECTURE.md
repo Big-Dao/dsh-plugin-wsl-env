@@ -276,7 +276,7 @@ cache keys, because the mount table is fixed for an agent's lifetime.
 
 | Mode | What a command inside the distro can do |
 |---|---|
-| `read-only` | read the whole distro (except paths on the `denyReads` list); a fresh `/dev` is mounted writable, so `/dev/null` and `/dev/shm` work, and nothing else does |
+| `read-only` | read the whole distro (a `denyReads` list can hide paths from this — see CONFIGURATION); a fresh `/dev` is mounted writable, so `/dev/null` and `/dev/shm` work, and nothing else does |
 | `workspace-write` | the above, plus the session workspace and any explicitly granted roots are writable; `/tmp` and `/dev/shm` are the distro's real temp areas in the session runtime, and fresh tmpfses in the per-command profile (`sessionSandbox: false`) |
 | `danger-full-access` | no sandbox; used for an approved wider-permission request |
 
@@ -318,8 +318,9 @@ before it is reported `d`/`f`: `c` when changing the ASCII letter case of one
 segment of the physical path still answers the same `stat -c %d:%i` — the path
 lies on a case-insensitive file system, where a mask covers one spelling only;
 `u` when the check cannot run — no usable `stat` or `tr` in the distro (the
-script self-tests them first), no `dev:ino`, or a physical path with a line
-break or leading or trailing whitespace. `c` and `u` carry the index too; the
+script self-tests them first), no `dev:ino`, a physical path with a line
+break, a carriage return, or leading or trailing spaces or tabs, or a check
+that fails partway. `c` and `u` carry the index too; the
 resolver throws `DenyReadError` for the first refused entry of the list, which
 `effectiveDenyMasks` maps to `SandboxInvalidRootError` (`SANDBOX_INVALID_ROOT`):
 the whole list is refused and the confined operation does not run. Each directory adds

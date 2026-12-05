@@ -241,7 +241,7 @@ UNC/Linux 写法），丢弃已在工作区、`/tmp` 或 `/dev/shm` 下可写的
 
 | 模式 | 发行版内的命令能做什么 |
 |---|---|
-| `read-only` | 读整个发行版（`denyReads` 名单除外）；新的 `/dev` 以可写挂载，因此 `/dev/null` 与 `/dev/shm` 可用，其余不行 |
+| `read-only` | 读整个发行版（`denyReads` 名单可把一些路径从这里藏掉——见 CONFIGURATION）；新的 `/dev` 以可写挂载，因此 `/dev/null` 与 `/dev/shm` 可用，其余不行 |
 | `workspace-write` | 上述之外，会话工作区和任何显式授予的根可写；会话运行时中的 `/tmp` 与 `/dev/shm` 是发行版真实的临时区，按命令 profile（`sessionSandbox: false`）中是新的 tmpfs |
 | `danger-full-access` | 无沙箱；用于获批的更宽权限请求 |
 
@@ -272,7 +272,8 @@ systemd 管理器的 bus 与 private socket，
 现存目录或文件的条目还要过两项核对才报 `d`/`f`：把物理路径的某一段只换 ASCII 字母的
 大小写之后 `stat -c %d:%i` 仍是同一个对象，报 `c`——路径落在大小写不敏感的文件系统上，
 遮蔽只盖得住一种写法；核对做不了，报 `u`——发行版里没有可用的 `stat` 或 `tr`（脚本
-开头自检）、取不到 `dev:ino`，或物理路径含换行、回车、首尾带空白。`c`、`u` 都带序号，
+开头自检）、取不到 `dev:ino`，物理路径含换行、回车、首尾的空格/制表符，或核对中途失败。
+`c`、`u` 都带序号，
 解析器为名单里第一个被拒的条目抛 `DenyReadError`，经 `effectiveDenyMasks` 映射成
 `SandboxInvalidRootError`（`SANDBOX_INVALID_ROOT`）：整份名单被拒，受限操作不运行。
 每个目录追加 `--tmpfs <dir> --remount-ro <dir>`，成为空的只读目录；每个文件追加

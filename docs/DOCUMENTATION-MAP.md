@@ -12,7 +12,7 @@
 | 事实类 | 权威 |
 |---|---|
 | 配置项语义、默认值、合法值 | [CONFIGURATION.zh.md](CONFIGURATION.zh.md)；随包值看 [`cordis.patch.yml`](../cordis.patch.yml) |
-| doctor 的 CLI 表面（flags、sections、env） | [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md) 的概要行；flags 与 `scripts/doctor.mjs --help` 逐字对齐（`lint:docs` 守门），sections/env 目前靠人工核对 |
+| doctor 的 CLI 表面（flags、sections、env） | [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md) 的概要行；flags 与 `scripts/doctor.mjs --help` 逐字对齐（`lint:docs` 守门），实现拆分为 `scripts/doctor/*.mjs`（`scripts/doctor.mjs` 为入口与转发层），sections/env 目前靠人工核对 |
 | doctor 检查项清单 | [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)；README、CONFIGURATION、ARCHITECTURE 中的枚举是摘要，不得与之矛盾 |
 | 前置条件与兼容矩阵 | [COMPATIBILITY.zh.md](COMPATIBILITY.zh.md) |
 | 限制与不承诺 | [LIMITATIONS.zh.md](LIMITATIONS.zh.md) |
@@ -173,7 +173,8 @@
 ## 维护关系
 
 实现或默认值改变时，先更新中文的配置、架构和限制，再对齐英文页，并检查
-双语 README、快速开始、需求追溯和支持政策。协议或 peer 版本改变时，同时检查对拍、
+双语 README、快速开始、需求追溯和支持政策。改动 `src/` 或 `client/` 后需运行
+`pnpm run build` 重新产出 `lib/` 与根目录 `client.js`。协议或 peer 版本改变时，同时检查对拍、
 ADR、上游接口记录和发布流程；保留测量发生时的版本，不把旧实测写成新验证。
 提交前运行 `pnpm test`；真机变更还需按贡献指南执行适用的探针。
 

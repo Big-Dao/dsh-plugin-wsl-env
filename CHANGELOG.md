@@ -38,7 +38,10 @@ were part of the record.
   another letter case of the path would read the same file. Inert under
   `sandbox: false` and `danger-full-access`, and outside
   the root plane (GUI file tree, picker, terminals, `fs-routing`, the root
-  `sandbox-wsl` row); `enforcement` stays `partial`. See [CONFIGURATION,
+  `sandbox-wsl` row); `enforcement` stays `partial`. Added `sandbox.deny-reads`
+  to the standalone doctor check suite and `--deny-reads` to
+  `scripts/profile-preset.mjs` to validate preset synchronization and the
+  command-plane prerequisites. See [CONFIGURATION,
   "Hidden paths (denyReads)"](docs/CONFIGURATION.md#hidden-paths-denyreads).
 
 ### Changed
@@ -104,6 +107,34 @@ were part of the record.
   distro literally instead of being expanded there. `@deepseek-ai/dsh-fs-patch`
   and `@deepseek-ai/dsh-tools` are declared optional peers, so an install no
   longer treats them as required.
+
+- **Port polling no longer keeps the shared resident agent alive forever (`OI-4`).**
+  `scanListeningPorts` now sets `touchIdle: false`, `WslAgent` reconciles
+  idle timer expiry after non-touching work and exposes `retiredIdle`, and
+  `wsl-shell-env` pauses background port polling once a distro's resident
+  retires idle until the next foreground `resolve()` / `consider()`.
+
+- **Native agent crate formalized and parent-directory `fsync` aligned (`OI-5`).**
+  Moved the native crate from `agent/native/spike/` to `agent/native/crate/`
+  (`dsh-wsl-agent` `0.1.0`), added best-effort parent-directory `fsync` on
+  `write`, `delete`, and `move` (with `sync_all` on cross-filesystem `move`
+  staging) plus numeric window validation on `read` (`PEER-PARITY`), aligned
+  `agent/wsl-agent.sh`'s `fs_delete` with `sync -d`, and rebuilt both
+  static-musl binaries (`x86_64` and `aarch64`).
+
+- **Modularized `scripts/doctor.mjs` and the `client.js` bundle build.**
+  Split `scripts/doctor.mjs` into peer-free acyclic modules under
+  `scripts/doctor/` (keeping `scripts/doctor.mjs` as the CLI entrypoint and
+  public re-export facade) and split `client.js` into `client/*.{js,d.ts}`,
+  deterministically bundled to root `client.js` via `esbuild` in
+  `scripts/build.mjs` and checked byte-for-byte by `lint:build`.
+
+### Fixed
+
+- **Cancelled write staging cleanup race in `agent/wsl-agent.sh`.** Staged
+  atomic write paths are now recorded before directory creation and swept when
+  `SIGUSR1` or a deadline tears down the FS subshell, eliminating orphaned
+  staging directories when a write is cancelled mid-flight.
 
 ## [0.32.1] - 2026-12-03
 

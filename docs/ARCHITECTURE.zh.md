@@ -462,8 +462,8 @@ peer 投影到安装处的同一份副本，因此镜像与运行中的应用共
 |---|---|---|
 | 风格与打包检查 | [`test/style.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/style.mjs) | 否 |
 | 语法检查 | [`test/syntax.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/syntax.mjs) | 否 |
-| 构建一致性 | [`test/build-freshness.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/build-freshness.mjs) | 否；它会重跑真实构建并逐字节比较已提交的 `lib/`，因此也能发现那里的孤立文件 |
-| 类型检查 | 对 `test/**` 和 `types/*.d.ts` 运行 `tsc --noEmit`（`src/` 由构建本身检查） | 否 |
+| 构建一致性 | [`test/build-freshness.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/build-freshness.mjs) | 否；它会重跑真实构建并逐字节比较已提交的 `lib/` 与 `client.js`，因此也能发现 `lib/` 中的孤立文件 |
+| 类型检查 | 对 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs` 与 `client/**` 运行 `tsc --noEmit`（`src/` 由构建本身检查） | 否 |
 | 单元测试 | `test/*.test.mjs` | 否 |
 | 需求矩阵 | [`scripts/check-requirements.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/scripts/check-requirements.mjs) | 否；每个被引用的测试都必须存在并保持接线 |
 | 文档一致性 | [`scripts/check-doc-consistency.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/scripts/check-doc-consistency.mjs) | 否；覆盖重复事实、doctor 面与双语对完整性 |

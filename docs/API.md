@@ -11,7 +11,7 @@ this page is the quick tour.
 |---|---|---|
 | `.` | — | the no-op root host half: a deliberate no-op plugin mounted at the bare package name, anchoring the browser client below (before 0.21.0 this resolved to the executor itself — see `./shell`) |
 | `./shell` | `WslShellExecutor` | the model-facing shell executor (`ctx.shell`), mounted inside the WSL preset's isolate realm |
-| `./client` | — (no importable surface) | the browser half the harness's web client loader serves for the bare-name row: the sidebar status panel and the access-mode prompt |
+| `./client` | — (no importable surface) | the browser half the harness's web client loader serves for the bare-name row (bundled from `client/` to `client.js` by `pnpm run build`): sidebar status panel, host-mode reminder banner, and access-mode prompt |
 | `./fs` | `WslFileSystem` | the filesystem provider over the distro (`ctx.fs`) |
 | `./index` | `WslShellExecutor`, `WslFileSystem`, `doctorReport`, `effectiveMaskWindowsDrive`, … | the composition root's full named surface — the integration API (`doctorReport` for tooling that wants the doctor's versioned report) |
 | `./fs-routing` | `WslRoutingFileSystem` | the root-plane coordinate router |
@@ -26,6 +26,8 @@ this page is the quick tour.
 | `./status` | the `wsl-status` row | the sidebar panel's route over `/api`: installed distros, one distro's quick doctor, `?distro=<name>&full=1` for full read-only diagnosis, and an explicit `POST` for `--fix-owned` plugin-state repair; the last result persists across reloads and running distros' stored results refresh in the background; `DELETE` clears one stored result (`?distro=<name>`) or every result without probing a distro |
 | `./plugin-update` | the `wsl-plugin-update` row | the panel's version and upgrade route over `/api`: installed/running plugin versions, the newest installable stable release and its compatibility, and the confirmed one-click `updateBundle` action |
 | `./paths` | `uncToPosix`, `toLinuxPath`, `toWorldPath`, … | the coordinate mappers |
+| `./sandbox-provider` | `WslSandboxProvider` | root-plane `ctx.sandbox` provider delegating host drive roots to the shipped `LocalSandboxProvider` and returning distro-side `bwrap` profiles for distro UNC workspaces |
+| `./worktree-grants` | the `wsl-worktree-grants` row | registers a linked worktree's shared `.git` directory as an extra writable root for WSL sessions via `ctx.sandboxPolicy` |
 | `./picker` | `WslDirectoryPicker` | the distro-aware directory picker |
 | `./auto-preset` | the `auto-preset` row | first-run profile bootstrap |
 | `./open-in-app` | the `wsl-open-in-app` row | the authenticated route behind the session-header menu: launches VS Code at the workspace's `vscode-remote` URI with `ELECTRON_RUN_AS_NODE` scrubbed from the editor child only |

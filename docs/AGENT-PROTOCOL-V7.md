@@ -190,7 +190,7 @@ the executor already runs on any handshake mismatch.
   **4.4–7.4 → 1.9–2.1 ms/view (2.3–3.5x)**; shell backend 1.0–1.2x — its
   per-op cost is coreutils forks, not transport round trips, so batching
   there is a wash (the fork cost dominates either shape).
-- lockstep — `agent/native/spike/test.mjs` gains v7 frames against the
+- lockstep — `agent/native/crate/test.mjs` (renamed from `spike`) gains v7 frames against the
   native binary; `test/agent-fs-script.test.mjs` gains them against the
   shell script; the doctor's handshake reports the negotiated version and
   capabilities; `PROTOCOL_VERSION = 7`.

@@ -130,13 +130,13 @@ More error codes in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#error-codes); wh
 
 ```bash
 pnpm install           # development dependencies
-pnpm run build         # compile src/ into lib/ (lib/ is committed)
+pnpm run build         # compile src/ into lib/ and bundle client/ into client.js (committed)
 pnpm test              # style, links, requirement citations, doc consistency, syntax, build consistency, types, unit tests
 pnpm run test:coverage # unit tests with coverage thresholds
 pnpm run sync:windows  # update the Windows-side copy the app loads
 ```
 
-Node `^22.19.0 || >=24.0.0`; `src/` is TypeScript, `lib/` is the committed build output. Real-machine probes run on Windows + WSL only. See [CONTRIBUTING.md](CONTRIBUTING.md) and `test/probe/`.
+Node `^22.19.0 || >=24.0.0`; `src/` is TypeScript and `client/` holds the web client modules, while `lib/` and root `client.js` are committed build outputs. Real-machine probes run on Windows + WSL only. See [CONTRIBUTING.md](CONTRIBUTING.md) and `test/probe/`.
 
 ## Documentation
 

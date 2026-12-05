@@ -1,9 +1,10 @@
 /**
  * Style and packaging checks, with no dependencies.
  *
- * This repository deliberately ships no devDependencies, so there is no linter and
- * no formatter. What the editor config promises, and what npm will actually pack,
- * is checked here instead:
+ * This repository ships zero runtime dependencies and no third-party linter
+ * or formatter; devDependencies are pinned only for TypeScript, Playwright,
+ * and real-peer composition tests. What the editor config promises, and what
+ * npm will actually pack, is checked here instead:
  *
  *   1. LF line endings, a final newline, no trailing whitespace (Markdown excepted,
  *      where two trailing spaces are a hard line break), no tabs in code or YAML,

@@ -31,6 +31,8 @@
  *   the same first-cell config-key rows (CONFIGURATION pair). The docs map keeps
  *   the Chinese side as the development source; this rule only asks the sides
  *   to stay complete.
+ * - R7 architecture module list — both `ARCHITECTURE.md` and
+ *   `ARCHITECTURE.zh.md` enumerate the exact set of `src/*.ts` modules on disk.
  *
  *   node scripts/check-doc-consistency.mjs
  *
@@ -73,6 +75,7 @@ const CONFIG_VALUE_SETS = {
   // "share" appears only as the value the boot refuses; see R1's header.
   substrate: ["agent", "share"],
   interopVisibility: ["visible", "masked", "disabled"],
+  socketIsolation: ["off", "session-bus", "strict"],
   loginShell: ["true", "false"],
   restrictToDistro: ["true", "false"],
   sandbox: ["true", "false"],
@@ -112,11 +115,11 @@ const report = (rule, detail) => drifts.push(`${rule}  ${detail}`);
 // not a literal and must not match — the first audit run proved why: both
 // phrases exist in the docs and neither claims a value.
 const mdLiteral = new RegExp(
-  `\\\`\\b(${Object.keys(CONFIG_VALUE_SETS).join("|")}):\\s*["']?([A-Za-z]+)["']?\\\``,
+  `\\\`\\b(${Object.keys(CONFIG_VALUE_SETS).join("|")}):\\s*["']?([A-Za-z][A-Za-z-]*)["']?\\\``,
   "g",
 );
 const yamlLiteral = new RegExp(
-  `^\\s*(${Object.keys(CONFIG_VALUE_SETS).join("|")}):\\s*["']?([A-Za-z]+)["']?\\s*$`,
+  `^\\s*(${Object.keys(CONFIG_VALUE_SETS).join("|")}):\\s*["']?([A-Za-z][A-Za-z-]*)["']?\\s*$`,
   "gm",
 );
 for (const name of SCOPE_FILES) {
@@ -305,6 +308,35 @@ if ([...enKeys].sort().join(",") !== [...zhKeys].sort().join(",")) {
     .filter(Boolean)
     .join("; ");
   report("R5", `CONFIGURATION pair: first-cell keys differ (${detail})`);
+}
+
+// R7 — the architecture docs' module layout stays aligned with src/*.ts.
+{
+  const actual = readdirSync(join(ROOT, "src"))
+    .filter((file) => file.endsWith(".ts"))
+    .sort();
+  const actualSet = new Set(actual);
+  for (const name of ["docs/ARCHITECTURE.md", "docs/ARCHITECTURE.zh.md"]) {
+    const text = read(join(ROOT, name));
+    const match = text.match(/(?:The modules, in alphabetical order:|模块按字母顺序排列：)\s*```text\n([\s\S]*?)\n```/u);
+    if (match === null) {
+      report("R7", `${name}: the module layout block was not found`);
+      continue;
+    }
+    const listed = [...match[1].matchAll(/^src\/([A-Za-z0-9._-]+\.ts)\b/gm)].map((m) => m[1]);
+    const counts = new Map();
+    for (const item of listed) counts.set(item, (counts.get(item) ?? 0) + 1);
+    for (const [item, count] of counts) {
+      if (count > 1) report("R7", `${name}: src/${item} is listed ${count} times`);
+    }
+    const listedSet = new Set(listed);
+    for (const item of actual) {
+      if (!listedSet.has(item)) report("R7", `${name}: missing src/${item}`);
+    }
+    for (const item of listedSet) {
+      if (!actualSet.has(item)) report("R7", `${name}: lists unknown src/${item}`);
+    }
+  }
 }
 
 for (const line of drifts) console.log(`DRIFT  ${line}`);

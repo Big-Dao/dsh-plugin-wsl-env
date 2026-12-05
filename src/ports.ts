@@ -70,6 +70,8 @@ export async function scanListeningPorts(runner: AgentExecRunner, timeoutMs = 10
       argv: ["sh", "-c", procNetScript(), "ports"],
       timeoutMs,
       maxOutputBytes: PORTS_OUTPUT_CAP_BYTES,
+      // Passive snapshots must not extend the shared resident's idle timer.
+      touchIdle: false,
     });
     if (result.exitCode !== 0) return undefined;
     return parseListeningPorts(result.stdout.toString("utf8"));

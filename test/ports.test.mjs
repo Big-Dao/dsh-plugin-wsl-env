@@ -63,7 +63,7 @@ check("a failed scan is undefined, while an empty successful scan is []", async 
   );
 });
 
-check("the scan bounds the capture it asks from the agent", async () => {
+check("the scan bounds the capture it asks from the agent and opts out of idle touch", async () => {
   /** @type {unknown} */
   let request;
   await scanListeningPorts({
@@ -73,6 +73,7 @@ check("the scan bounds the capture it asks from the agent", async () => {
     },
   });
   assert.equal(/** @type {{ maxOutputBytes?: number }} */ (request).maxOutputBytes, 1_000_000);
+  assert.equal(/** @type {{ touchIdle?: boolean }} */ (request).touchIdle, false);
 });
 
 check("ports come back ascending and deduplicated", () => {

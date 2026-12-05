@@ -120,6 +120,8 @@ interface PendingRequest {
      * and the ACK-armed watchdog alone would never start.
      */
     dispatchWatchdog: NodeJS.Timeout | null;
+    /** Whether this request extends the resident's idle countdown. */
+    touchIdle: boolean;
 }
 /** Per-kind request metrics. */
 interface RequestMetrics {
@@ -325,6 +327,8 @@ export declare class WslAgent {
     revivalBackoffMs: number;
     /** The idle-shutdown timer. */
     idleTimer: NodeJS.Timeout | null;
+    /** Whether the resident retired via its own idle timer and has not restarted yet. */
+    idleRetired: boolean;
     /**
      * When the resident last exchanged a frame with this host, in epoch ms; the
      * construction time before the first one. A resident with no idle shutdown
@@ -444,6 +448,12 @@ export declare class WslAgent {
     get unavailable(): boolean;
     /** Human-readable reason for the last transition to `dead`, for logging. */
     get unavailableReason(): string;
+    /**
+     * Whether the resident shut itself down after its idle timeout and has not
+     * been woken since. Background pollers check this so they do not respawn a
+     * resident that just retired for lack of foreground work.
+     */
+    get retiredIdle(): boolean;
     /**
      * Enter the dead state and schedule the next bounded revival attempt.
      *
@@ -712,7 +722,7 @@ export declare class WslAgent {
      * @returns the settled result.
      * @throws {AgentUnavailableError} when the agent is out for this process.
      */
-    exec({ cwd, argv, timeoutMs, maxOutputBytes, env, stdin, signal, onAck }: {
+    exec({ cwd, argv, timeoutMs, maxOutputBytes, env, stdin, signal, onAck, touchIdle }: {
         /** Linux path to run in. */
         cwd: string;
         /** The argv, already bwrap-wrapped when the caller confines. */
@@ -747,6 +757,8 @@ export declare class WslAgent {
         signal?: AbortSignal;
         /** Fired once when the agent ACKs — the caller's own budget starts here. */
         onAck?: () => void;
+        /** Whether this request extends the resident's idle timer (default true). */
+        touchIdle?: boolean;
     }): Promise<{
         exitCode: number;
         stdout: Buffer;
@@ -887,6 +899,7 @@ export declare class WslAgent {
      * Write one frame to the live process.
      *
      * @param lines - the frame lines to write.
+     * @param touchIdle - whether the write refreshes the idle shutdown clock.
      * @returns whether the frame was written.
      */
     private writeLines;
@@ -897,6 +910,14 @@ export declare class WslAgent {
      * @param lines - the lines to write.
      */
     private writeLinesSafe;
+    /** Close the resident when no work remains, marking idle retirement. */
+    private retireIfIdle;
+    /**
+     * Close or re-schedule after a `touchIdle: false` request settles: when the
+     * idle deadline fired while only non-idle-extending work was in flight,
+     * retirement waits until that work answers and lands here immediately.
+     */
+    private reconcileIdleTimer;
     /** Note the exchange, then restart the idle-shutdown countdown. */
     private rearmIdleTimer;
     /**

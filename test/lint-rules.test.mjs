@@ -7,7 +7,7 @@
  *   node test/lint-rules.test.mjs
  */
 import assert from "node:assert/strict";
-import { lintTypeScriptDirectory, lintTypeScriptSource } from "../scripts/lint-ts-rules.mjs";
+import { lintShippedJsDocSource, lintTypeScriptDirectory, lintTypeScriptSource } from "../scripts/lint-ts-rules.mjs";
 
 let passed = 0;
 /**
@@ -65,10 +65,18 @@ check("`@ts-expect-error` requires both allowlist membership and same-line reaso
   assert.equal(good.hasTsExpectError, true);
 });
 
-check("the repository src/ tree passes with zero violations", () => {
+check("shipped JS/MJS rejects JSDoc `{any}` annotations", () => {
+  assert.deepEqual(lintShippedJsDocSource("client/ok.js", "/** @type {unknown} */\nconst x = 1;\n"), []);
+  const bad = lintShippedJsDocSource("client/bad.js", "/** @param {any} input */\nexport function f(input) { return input; }\n");
+  assert.equal(bad.length, 1);
+  assert.match(bad[0] ?? "", /JSDoc `any` is forbidden/);
+});
+
+check("the repository src/ and shipped JS/MJS trees pass with zero violations", () => {
   const res = lintTypeScriptDirectory();
   assert.deepEqual(res.violations, []);
   assert.ok(res.checked > 40, `expected >40 src/*.ts files checked, got ${res.checked}`);
+  assert.ok(res.jsChecked >= 10, `expected >=10 shipped JS/MJS modules checked, got ${res.jsChecked}`);
 });
 
-console.log(`${passed}/7 TypeScript lint checks pass`);
+console.log(`${passed}/8 TypeScript lint checks pass`);

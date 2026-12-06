@@ -129,8 +129,7 @@ starting point for the PR.
   `.agents/notes/implemented/architecture/2026-11-23-environment-transport-process-ownership.md`,
   `docs/subsystems/environment.md`.
 - This repository: [environment-wsl refactor design](../ENVIRONMENT-WSL-REFACTOR.zh.md),
-  [P1.1 spike](../PEER-ALPHA-0.2.3.zh.md), the spike script
-  `test/probe/environment-wsl-spike.mjs`, and the
+  P1.1 spike (`test/probe/environment-wsl-spike.mjs`), and the
   [promotion pack](promotion-pack.md).
 
 ---
@@ -242,5 +241,4 @@ daemon 需要发行版内 Node `^24.22.3 || >=26.13.1`；缺失或过旧时 prov
   `.agents/notes/implemented/architecture/2026-11-23-environment-transport-process-ownership.md`、
   `docs/subsystems/environment.md`。
 - 本仓：[environment-wsl 重构设计](../ENVIRONMENT-WSL-REFACTOR.zh.md)、
-  [P1.1 发现](../PEER-ALPHA-0.2.3.zh.md)、spike 脚本
-  `test/probe/environment-wsl-spike.mjs`、[晋升包](promotion-pack.md)。
+  P1.1 spike 脚本 `test/probe/environment-wsl-spike.mjs`、[晋升包](promotion-pack.md)。

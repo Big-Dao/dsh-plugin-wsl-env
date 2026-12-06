@@ -10,9 +10,9 @@
 
 | 主题 | 权威记录 | 说明 |
 |---|---|---|
-| alpha.3 框架迁移（cordis 4.2 / include+loader 1.2 / schemastery 3.20） | [PEER-ALPHA-0.2.3](../PEER-ALPHA-0.2.3.zh.md) | 2026-12-01 已应用并同步运行镜像 |
+| alpha.3 框架迁移（cordis 4.2 / include+loader 1.2 / schemastery 3.20） | P0.1 适配记录（历史） | 2026-12-01 已应用并同步运行镜像 |
 | environments 契约、`runner(handle, …)`、传输进程所有权 | [ENVIRONMENT-WSL-REFACTOR §2](../ENVIRONMENT-WSL-REFACTOR.zh.md)、[environment-wsl 提案](proposal-environment-wsl.md) | 契约 2026-11-30 已核对；提案已发上游 #14626 |
-| workspace-root 契约（`working_directory` 移除、`registerWritableRoot`） | [REMOTE-SSH-DESIGN](../REMOTE-SSH-DESIGN.zh.md) 契约表、[NEXT-STEPS-PLAN P0.1](../NEXT-STEPS-PLAN.zh.md) | 已列为跟踪项 |
+| workspace-root 契约（`working_directory` 移除、`registerWritableRoot`） | [REMOTE-SSH-DESIGN](../REMOTE-SSH-DESIGN.zh.md) 契约表 | 已列为跟踪项 |
 
 ## 2. Host provider 接缝（状态：已核对 2026-12-01）
 
@@ -158,8 +158,7 @@ environment / environment-local / environment-ssh / environment-ssh-config
 四包（PR #7840，merge `3f5fdd5a2f`）与 runner 句柄变更（PR #9339，
 `61060fc11d`）均首发 alpha.3。契约核对以
 [ENVIRONMENT-WSL-REFACTOR §2](../ENVIRONMENT-WSL-REFACTOR.zh.md) 为准
-（2026-11-30 已核对，与本节一致）；Layer B 推进按
-[NEXT-STEPS-PLAN](../NEXT-STEPS-PLAN.zh.md) P1/P2，无新增适配项。
+（2026-11-30 已核对，与本节一致）；Layer B 按 P1/P2 推进，无新增适配项。
 
 ## 6. 建议核对顺序
 

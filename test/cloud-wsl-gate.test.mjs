@@ -108,3 +108,6 @@ assert.match(
   /shell:\s*'\/bin\/bash'/,
 );
 assert.match(workflow, /check-upstream-contract\.mjs/);
+assert.match(workflow, /playwright install chromium/);
+assert.match(workflow, /web-ui-smoke\.mjs/);
+assert.match(workflow, /cloud-web-ui-smoke\.txt/);

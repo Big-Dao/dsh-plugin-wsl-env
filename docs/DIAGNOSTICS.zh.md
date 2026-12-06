@@ -27,7 +27,7 @@ doctor 通过三个入口输出同源报告；侧边栏 **WSL 环境** 面板经
 
 面板的多语言呈现分两层处理：客户端界面文案通过宿主 `locale` 服务跟随应用语言切换；doctor 每项检查的标题、详情与修复建议则在**产出侧**通过 `--locale` 驱动 `locale/doctor/checks.json`（英文模板匹配模式 + 中文译文渲染，`{param}` 保留动态参数）本地化后交由面板渲染。命令行参数、路径及配置键（如 `wsl.exe`、`socketIsolation`、`~/.cache/dsh-wsl/agent`）保持原文；未命中模式的条目安全回退为英文原文。模型工具入口始终不传 `--locale`、保持英文。内置支持中文与英文，其余语言回退为英文。切换应用语言后，已有缓存保持检查当时的语言，重新运行检查即可刷新语言；展开后的检查详情以分区对齐表格展示本地化标题、状态提示与悬停说明，失败和告警条目按色高亮。
 
-`quick` 模式在单次合并探测中携带可选工具检查（`tools.rg`、`tools.git`、`tools.inotifywait`）以及用于无头 `dsh-environment` 守护进程的 `tools.node` 版本核验（`^24.22.3 || >=26.13.1`；普通插件路径不依赖发行版内 Node 时记为 `info`，不匹配范围时记为 `warn`），隶属 `host` 分区，以便在模型首次执行搜索前即暴露缺失的 `rg`。
+`quick` 模式在单次合并探测中携带可选工具检查（`tools.rg`、`tools.git`、`tools.inotifywait`）、用于无头 `dsh-environment` 守护进程的 `tools.node` 版本核验（`^24.22.3 || >=26.13.1`；普通插件路径不依赖发行版内 Node 时记为 `info`，不匹配范围时记为 `warn`）以及 `git.credentials`（检测发行版内 Windows `.exe` / `/mnt/...` 凭据助手是否在受限 interop/socket 下不可达，或 `~/.ssh` 是否被 `denyReads` 隐藏；按实际隔离姿态记为 `warn`/`ok`/`info`），隶属 `host` 分区，以便在模型首次执行搜索或推送前即暴露相关风险。
 
 `peers.versions` 检查随执行环境而异。宿主机加载链接插件时会按声明投影同一份安装版本，而独立 Node CLI 早前会一路向上穿透到旧 `node_modules` 导致误报版本不匹配。当前查找会在声明该 peer 的首个包位置（即插件自身）停止；应用内入口（面板、`/wsl-doctor`、`wsl_doctor`）还会通过 `DSH_WSL_DOCTOR_PEERS` 传递宿主实际解析的版本映射（该变量存在即作为权威依据，未解析出的 peer 标记为 unchecked，不再回退读取本地旧副本）。
 

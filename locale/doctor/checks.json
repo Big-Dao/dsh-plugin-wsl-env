@@ -196,6 +196,16 @@
   { "id": "functional.sandbox", "field": "detail", "en": "skipped: blocked by {blocker}", "zh": "跳过：前置条件 {blocker} 未通过" },
   { "id": "functional.sandbox", "field": "remedy", "en": "the shipped profile refused a write it must allow, or allowed one it must refuse — see docs/LIMITATIONS.md and pnpm run probe:sandbox", "zh": "沙箱实际行为与预期策略不符（工作区内写入被拒或越界写入未被拦截）—— 参见 docs/LIMITATIONS.md 与 pnpm run probe:sandbox" },
 
+  { "id": "git.credentials", "field": "title", "en": "Git credentials", "zh": "Git 凭据" },
+  { "id": "git.credentials", "field": "detail", "en": "Windows credential helper ({helper}) cannot be reached inside confined commands under {interop} interop / {socket} sockets", "zh": "在 {interop} interop / {socket} 套接字隔离下，受限命令无法访问 Windows 凭据助手（{helper}）" },
+  { "id": "git.credentials", "field": "remedy", "en": "configure a Linux-native credential helper in the distro (e.g. \"gh auth setup-git\" or libsecret/SSH), or run git push from the host/terminal", "zh": "请在发行版内配置 Linux 原生凭据助手（如 \"gh auth setup-git\" 或 libsecret/SSH），或在宿主/终端中执行 git push" },
+  { "id": "git.credentials", "field": "detail", "en": "~/.ssh is present but hidden from confined commands by denyReads", "zh": "~/.ssh 存在，但已由 denyReads 对受限命令隐藏" },
+  { "id": "git.credentials", "field": "remedy", "en": "SSH keys stay protected (expected with denyReads); forward an SSH agent via SSH_AUTH_SOCK, use HTTPS credentials, or push from the host/terminal", "zh": "SSH 私钥受保护（符合 denyReads 预期）；如需受限命令推送请转发 SSH_AUTH_SOCK 代理、使用 HTTPS 凭据，或在宿主/终端中推送" },
+  { "id": "git.credentials", "field": "detail", "en": "helper={helper}; ssh={ssh}", "zh": "凭据助手={helper}；ssh={ssh}" },
+  { "id": "git.credentials", "field": "detail", "en": "helper={helper}", "zh": "凭据助手={helper}" },
+  { "id": "git.credentials", "field": "detail", "en": "ssh={ssh}", "zh": "ssh={ssh}" },
+  { "id": "git.credentials", "field": "detail", "en": "no git credential helper or ~/.ssh directory detected (HTTPS pushes may fail non-interactively)", "zh": "未检测到 Git 凭据助手或 ~/.ssh 目录（非交互模式下 HTTPS 推送可能需要额外认证）" },
+
   { "id": "git.win-safe", "field": "title", "en": "Windows git trust", "zh": "Windows git 信任" },
   { "id": "git.win-safe", "field": "detail", "en": "Windows git not found through interop — WSL change review uses the distro fallback; host (C:\\...) workspaces would need git for their own review", "zh": "通过 interop 未找到 Windows git —— WSL 变更审阅使用发行版回退；宿主（C:\\...）工作区需要 git 才能自行审阅" },
 

@@ -161,12 +161,15 @@ one-line explanation on hover, a localized tooltip on each status mark, and
 fail/warn rows tinted by color.
 
 The quick profile carries the optional-tool probe (`tools.rg`, `tools.git`,
-`tools.inotifywait`) plus the `tools.node` compatibility check
+`tools.inotifywait`), the `tools.node` compatibility check
 (`^24.22.3 || >=26.13.1` for headless DSH daemon mode: `info` when absent, `warn`
-when an unsupported version is installed) in one combined spawn, so a missing
-`rg` or mismatched `node` is visible in the panel before the model's first
-`grep`/`glob` or daemon launch; those ids live in the `host` section, and the
-quick scope covers them.
+when an unsupported version is installed), and `git.credentials` (checks whether
+a distro Git credential helper pointing to a Windows `.exe` / `/mnt/...` binary
+is unreachable under confined interop/socket settings or whether `~/.ssh` is
+hidden by `denyReads`: `warn`/`ok`/`info`) in one combined spawn, so a missing
+`rg`, mismatched `node`, or conflicting Git credential helper is visible in the
+panel before the model's first `grep`/`glob`, `git push`, or daemon launch;
+those ids live in the `host` section, and the quick scope covers them.
 When `--fix` runs without `--fix-owned`, confirmed reversible system fixes also
 cover `fix.linger` (`loginctl enable-linger` when systemd is PID 1) alongside
 `fix.git-trust`.

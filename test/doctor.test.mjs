@@ -189,6 +189,11 @@ try {
       assert.equal(mismatch?.status, "warn");
       assert.match(String(mismatch?.detail), /different roots/);
 
+      writeFileSync(join(profile, "cordis.patch.yml"), "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          writableRoots: ['/home/andy/.npm']\n      - id: wsl-fs\n        config:\n          writableRoots: ['/home/andy/.npm']\n- id: sandbox-wsl\n  config:\n    writableRoots: ['/home/andy/.cargo']\n");
+      const sandboxMismatch = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout)).checks.find((entry) => entry.id === "sandbox.grants");
+      assert.equal(sandboxMismatch?.status, "warn");
+      assert.match(String(sandboxMismatch?.detail), /sandbox-wsl: \/home\/andy\/\.cargo/);
+
       writeFileSync(join(profile, "cordis.patch.yml"), "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          writableRoots: ['~/.npm']\n      - id: wsl-fs\n        config:\n          writableRoots: ['~/.npm']\n");
       const tildeReport = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DISTRO_HOME: "/home/andy" }).stdout));
       const tilde = tildeReport.checks.find((entry) => entry.id === "sandbox.grants");
@@ -250,6 +255,12 @@ try {
       const mismatchRow = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout)).checks.find((entry) => entry.id === "sandbox.deny-reads");
       assert.equal(mismatchRow?.status, "warn");
       assert.match(String(mismatchRow?.detail), /wsl-shell: .*wsl-fs: .*subprocess-wsl: \(none\)/);
+
+      writeFileSync(join(profile, "cordis.patch.yml"),
+        "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          interopVisibility: masked\n          socketIsolation: strict\n          denyReads: ['/home/andy/.ssh']\n      - id: wsl-fs\n        config:\n          interopVisibility: masked\n          socketIsolation: strict\n          denyReads: ['/home/andy/.ssh']\n- id: subprocess-wsl\n  config:\n    denyReads: ['/home/andy/.ssh']\n- id: sandbox-wsl\n  config:\n    denyReads: []\n");
+      const sandboxDenyMismatch = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout)).checks.find((entry) => entry.id === "sandbox.deny-reads");
+      assert.equal(sandboxDenyMismatch?.status, "warn");
+      assert.match(String(sandboxDenyMismatch?.detail), /sandbox-wsl: \(none\)/);
 
       writeFileSync(join(profile, "cordis.patch.yml"),
         "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          interopVisibility: masked\n          socketIsolation: strict\n          writableRoots: ['/home/andy/.ssh/keys']\n          denyReads: ['/home/andy/.ssh']\n      - id: wsl-fs\n        config:\n          interopVisibility: masked\n          socketIsolation: strict\n          writableRoots: ['/home/andy/.ssh/keys']\n          denyReads: ['/home/andy/.ssh']\n- id: subprocess-wsl\n  config:\n    denyReads: ['/home/andy/.ssh']\n");

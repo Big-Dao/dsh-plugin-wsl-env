@@ -16,6 +16,7 @@ import {
   composeBatch,
   composeSystemdBatch,
   distroPath,
+  gitCredentialsVerdict,
   installRemedy,
   outputTail,
   parseBatchFacts,
@@ -245,9 +246,11 @@ export async function collectDistroChecks(target, ctx) {
   } else {
     const shellRoots = effective.writableRoots;
     const fsRoots = effective.writableRootsFs;
-    const mismatch = JSON.stringify([...shellRoots].sort()) !== JSON.stringify([...fsRoots].sort());
+    const sandboxRoots = effective.writableRootsSandbox;
+    const mismatch = JSON.stringify([...shellRoots].sort()) !== JSON.stringify([...fsRoots].sort())
+      || (sandboxRoots !== undefined && JSON.stringify([...shellRoots].sort()) !== JSON.stringify([...sandboxRoots].sort()));
     /** @type {string[]} */
-    const configured = [...new Set([...shellRoots, ...fsRoots])];
+    const configured = [...new Set([...shellRoots, ...fsRoots, ...(sandboxRoots ?? [])])];
     if (configured.length === 0) {
       // An empty list is a real posture, not a pass: the fence still binds
       // the workspace and the temp areas, but the toolchain caches under
@@ -263,6 +266,7 @@ export async function collectDistroChecks(target, ctx) {
       try {
         validateWritableRootsConfig(shellRoots);
         validateWritableRootsConfig(fsRoots);
+        if (sandboxRoots !== undefined) validateWritableRootsConfig(sandboxRoots);
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
         remedy = "fix the writableRoots entry on both rows — an absolute Linux path or ~/...; see docs/CONFIGURATION.md#toolchain-caches-and-extra-writable-roots";
@@ -308,7 +312,7 @@ export async function collectDistroChecks(target, ctx) {
       }
       const listed = roots.length === configured.length ? roots : configured;
       const detail = mismatch
-        ? `wsl-shell: ${shellRoots.length === 0 ? "(none)" : shellRoots.join(", ")}; wsl-fs: ${fsRoots.length === 0 ? "(none)" : fsRoots.join(", ")}`
+        ? `wsl-shell: ${shellRoots.length === 0 ? "(none)" : shellRoots.join(", ")}; wsl-fs: ${fsRoots.length === 0 ? "(none)" : fsRoots.join(", ")}${sandboxRoots === undefined ? "" : `; sandbox-wsl: ${sandboxRoots.length === 0 ? "(none)" : sandboxRoots.join(", ")}`}`
         : `${listed.length} root(s): ${listed.join(", ")}`;
       if (failure !== undefined) {
         check("sandbox.grants", "warn", "Writable roots", `${detail} — ${failure}`, remedy);
@@ -375,14 +379,16 @@ export async function collectDistroChecks(target, ctx) {
     const shellDeny = effective.denyReads;
     const fsDeny = effective.denyReadsFs;
     const subDeny = effective.denyReadsSubprocess;
-    const configured = [...new Set([...shellDeny, ...fsDeny, ...subDeny])];
+    const sandboxDeny = effective.denyReadsSandbox;
+    const configured = [...new Set([...shellDeny, ...fsDeny, ...subDeny, ...(sandboxDeny ?? [])])];
     if (configured.length === 0) {
       check("sandbox.deny-reads", "info", "Hidden paths",
         "none configured — confined sessions can read credential paths under $HOME (~/.ssh, ~/.aws, ...); set denyReads to hide them",
         "run \"pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'\" (or add the same denyReads list to wsl-shell, wsl-fs and subprocess-wsl); see docs/CONFIGURATION.md#hidden-paths-denyreads");
     } else {
       const mismatch = JSON.stringify([...shellDeny].sort()) !== JSON.stringify([...fsDeny].sort())
-        || JSON.stringify([...shellDeny].sort()) !== JSON.stringify([...subDeny].sort());
+        || JSON.stringify([...shellDeny].sort()) !== JSON.stringify([...subDeny].sort())
+        || (sandboxDeny !== undefined && JSON.stringify([...shellDeny].sort()) !== JSON.stringify([...sandboxDeny].sort()));
       /** @type {string[]} */
       const missingPrereqs = [];
       if (shellDeny.length > 0 && effective.interopVisibility !== "disabled") {
@@ -395,6 +401,7 @@ export async function collectDistroChecks(target, ctx) {
         validateDenyReadsConfig(shellDeny);
         validateDenyReadsConfig(fsDeny);
         validateDenyReadsConfig(subDeny);
+        if (sandboxDeny !== undefined) validateDenyReadsConfig(sandboxDeny);
       } catch (error) {
         validationError = error instanceof Error ? error.message : String(error);
       }
@@ -437,7 +444,7 @@ export async function collectDistroChecks(target, ctx) {
                 "remove the overlapping path from writableRoots or from denyReads");
             } else if (mismatch) {
               const fmtList = (/** @type {string[]} */ items) => (items.length === 0 ? "(none)" : items.join(", "));
-              const rowsText = `wsl-shell: ${fmtList(shellDeny)}; wsl-fs: ${fmtList(fsDeny)}; subprocess-wsl: ${fmtList(subDeny)}`;
+              const rowsText = `wsl-shell: ${fmtList(shellDeny)}; wsl-fs: ${fmtList(fsDeny)}; subprocess-wsl: ${fmtList(subDeny)}${sandboxDeny === undefined ? "" : `; sandbox-wsl: ${fmtList(sandboxDeny)}`}`;
               if (missingPrereqs.length > 0) {
                 check("sandbox.deny-reads", "warn", "Hidden paths",
                   `${rowsText} — the three rows do not carry the same list, and commands still reach listed paths via Windows interop without ${missingPrereqs.join(" and ")}`,
@@ -651,6 +658,25 @@ export async function collectDistroChecks(target, ctx) {
     } else {
       check("tools.node", "warn", "node", `${nodeVer} is unsupported for the headless DSH daemon (expects ${DAEMON_NODE_RANGE})`, `install Node ${DAEMON_NODE_RANGE} inside "${target}" when using the headless DSH daemon`);
     }
+
+    const credHelpers = (facts.GIT_CRED_B64 ?? "").split(/\r?\n/u).map((line) => line.trim()).filter((line) => line.length > 0);
+    const sshState = (facts.SSH_STATE ?? "none").trim() || "none";
+    const effInterop = effective.interopVisibility !== ""
+      ? effective.interopVisibility
+      : effective.maskWindowsDrive === "true" || interopMasked
+        ? "masked"
+        : "visible";
+    const configuredDeny = [...new Set([...effective.denyReads, ...effective.denyReadsFs, ...effective.denyReadsSubprocess])];
+    const cred = gitCredentialsVerdict({
+      helpers: credHelpers,
+      sshState,
+      interopVisibility: effInterop,
+      socketIsolation: effective.socketIsolation,
+      maskWindowsDrive: interopMasked,
+      denyReads: configuredDeny,
+      home,
+    });
+    check("git.credentials", cred.status, "Git credentials", cred.detail, cred.remedy);
   }
 
   // ---- agents and caches ---------------------------------------------------

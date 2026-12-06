@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { distroPath, gitTrustVerdict, hostDiskVerdict, localizeCheckText, parseIni, parseWslConfig, parseWslVerbose, parseWslSize, peerSatisfied, setDoctorLocale, usernsBlocker } from "../scripts/doctor.mjs";
+import { composeBatch, distroPath, gitCredentialsVerdict, gitTrustVerdict, hostDiskVerdict, localizeCheckText, parseIni, parseWslConfig, parseWslVerbose, parseWslSize, peerSatisfied, setDoctorLocale, usernsBlocker } from "../scripts/doctor.mjs";
 
 test("distroPath translates Windows drives through the distro's automount root", () => {
   assert.equal(distroPath("C:\\Users\\andy\\a.txt", "/mnt"), "/mnt/c/Users/andy/a.txt");
@@ -44,6 +44,81 @@ test("gitTrustVerdict accepts only a share-wide trust entry", () => {
   assert.match(narrow.detail, /narrower/u);
   assert.equal(gitTrustVerdict(["C:/other/*"]).status, "warn");
   assert.equal(gitTrustVerdict([]).status, "warn");
+});
+
+test("gitCredentialsVerdict flags isolated Windows helpers and denyReads-masked SSH while accepting Linux setups", () => {
+  const winConfined = gitCredentialsVerdict({
+    helpers: ["/mnt/c/Program Files/Git/mingw64/bin/git-credential-manager.exe"],
+    sshState: "none",
+    interopVisibility: "masked",
+    socketIsolation: "strict",
+    maskWindowsDrive: true,
+    denyReads: [],
+    home: "/home/andy",
+  });
+  assert.equal(winConfined.status, "warn");
+  assert.match(winConfined.detail, /git-credential-manager\.exe/);
+  assert.ok(winConfined.remedy);
+
+  const sshHidden = gitCredentialsVerdict({
+    helpers: [],
+    sshState: "dir",
+    interopVisibility: "masked",
+    socketIsolation: "strict",
+    maskWindowsDrive: true,
+    denyReads: ["~/.ssh"],
+    home: "/home/andy",
+  });
+  assert.equal(sshHidden.status, "warn");
+  assert.match(sshHidden.detail, /denyReads/);
+  assert.match(String(sshHidden.remedy), /SSH_AUTH_SOCK/);
+
+  const linuxHelper = gitCredentialsVerdict({
+    helpers: ["!/usr/bin/gh auth git-credential"],
+    sshState: "dir+sock",
+    interopVisibility: "masked",
+    socketIsolation: "strict",
+    maskWindowsDrive: true,
+    denyReads: [],
+    home: "/home/andy",
+  });
+  assert.equal(linuxHelper.status, "ok");
+  assert.match(linuxHelper.detail, /helper=.*ssh=dir\+sock/);
+
+  assert.equal(gitCredentialsVerdict({
+    helpers: ["libsecret"],
+    sshState: "none",
+    interopVisibility: "visible",
+    socketIsolation: "off",
+    maskWindowsDrive: false,
+    denyReads: [],
+    home: "/home/andy",
+  }).status, "ok");
+
+  assert.equal(gitCredentialsVerdict({
+    helpers: [],
+    sshState: "dir",
+    interopVisibility: "visible",
+    socketIsolation: "off",
+    maskWindowsDrive: false,
+    denyReads: [],
+    home: "/home/andy",
+  }).status, "ok");
+
+  const empty = gitCredentialsVerdict({
+    helpers: [],
+    sshState: "none",
+    interopVisibility: "visible",
+    socketIsolation: "off",
+    maskWindowsDrive: false,
+    denyReads: [],
+    home: "/home/andy",
+  });
+  assert.equal(empty.status, "info");
+
+  const hostBatch = composeBatch({ host: true, sandbox: false, session: false, conf: false, net: false, agent: false });
+  assert.match(hostBatch, /GIT_CRED_B64=/);
+  assert.match(hostBatch, /SSH_STATE=/);
 });
 
 test("usernsBlocker reads only the knobs that are present", () => {
@@ -146,6 +221,10 @@ test("localizeCheckText renders Chinese for the active language and keeps Englis
     assert.match(String(localizeCheckText("tools.node", "detail", "v24.22.3 (compatible with headless DSH daemon ^24.22.3 || >=26.13.1)")), /兼容无头 DSH 守护进程/u);
     assert.match(String(localizeCheckText("tools.node", "detail", "v20.11.0 is unsupported for the headless DSH daemon (expects ^24.22.3 || >=26.13.1)")), /版本不兼容/u);
     assert.match(String(localizeCheckText("fix.linger", "detail", "enabled for default user (Linger=yes)")), /已为默认用户开启后台驻留/u);
+    assert.equal(localizeCheckText("git.credentials", "title", "Git credentials"), "Git 凭据");
+    assert.match(String(localizeCheckText("git.credentials", "detail", "Windows credential helper (git-credential-manager.exe) cannot be reached inside confined commands under masked interop / strict sockets")), /受限命令无法访问 Windows 凭据助手/u);
+    assert.match(String(localizeCheckText("git.credentials", "detail", "~/.ssh is present but hidden from confined commands by denyReads")), /对受限命令隐藏/u);
+    assert.match(String(localizeCheckText("git.credentials", "detail", "helper=store; ssh=dir+sock")), /凭据助手=store；ssh=dir\+sock/u);
     assert.equal(localizeCheckText("runtime.scopes", "detail", "a wording no pattern matches"), "a wording no pattern matches", "an unmatched output stays English");
   } finally {
     setDoctorLocale("en");

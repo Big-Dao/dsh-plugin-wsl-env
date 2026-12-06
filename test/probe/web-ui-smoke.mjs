@@ -136,6 +136,24 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
       results.push({ name: "panel-entry", ok: false, detail: messageOf(error) });
     }
 
+    try {
+      const policyTitle = page.getByText(/^(Sandbox & toolchain cache policy|沙箱与工具链缓存策略)$/u).first();
+      await policyTitle.waitFor({ state: "visible", timeout: timeoutMs });
+      const postureBtn = page.getByRole("button", {
+        name: /^(Standard \(default\)|标准（默认）)$/u,
+      }).first();
+      await postureBtn.waitFor({ state: "visible", timeout: timeoutMs });
+      const policyAlert = page.locator('[role="alert"]').filter({
+        hasText: /policy route is unavailable|策略配置路由不可用|cannot be edited automatically|暂不支持可视化编辑/u,
+      });
+      if ((await policyAlert.count()) > 0) {
+        throw new Error(`policy card rendered fatal alert: ${await policyAlert.first().innerText()}`);
+      }
+      results.push({ name: "policy-card", ok: true, detail: "Policy card loaded and rendered security postures" });
+    } catch (error) {
+      results.push({ name: "policy-card", ok: false, detail: messageOf(error) });
+    }
+
     let addButton;
     try {
       addButton = page.getByRole("button", { name: /^(添加工作区|Add workspace)$/u }).first();

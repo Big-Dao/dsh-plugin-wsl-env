@@ -62,8 +62,7 @@ export async function probeSessionRuntime({ wslPath, distro, run }: {
   /** The host runner; throws when the probe could not run. */
   run: (argv: string[]) => Promise<string>;
 }): Promise<string | null> {
-  /** @type {{ stdout: string, error?: string }} */
-  let output;
+  let output: { stdout: string; error?: string };
   try {
     output = { stdout: await run(sessionScopeProbeArgv({ wslPath, distro })) };
   } catch (error) {

@@ -114,6 +114,11 @@
         wslPath: wsl.exe
         # 额外可写目录；与 wsl-shell/wsl-fs 用同一列表。默认空。
         # writableRoots: ['~/.npm', '~/.cache', '~/.local/share/pnpm']
+        # 与 wsl-shell/wsl-fs 同步的安全掩蔽键（默认由侧栏策略卡片同步写入）：
+        # denyReads: ['~/.ssh', '~/.aws']
+        # socketIsolation: off
+        # interopVisibility: visible
+        # maskWindowsDrive: false
 
 # ═════════════════════════════════════════════════════════════════════════════
 # Environment is per-session, not per-process.
@@ -228,6 +233,15 @@
       config:
         cacheMs: 600000
 
+    # Policy configuration route for the sidebar panel: reads/updates the
+    # active profile's cordis.patch.yml (security posture, writableRoots,
+    # denyReads) and probes distro toolchain caches without booting distros
+    # until explicitly requested.
+    - id: wsl-policy
+      name: 'dsh-plugin-wsl-env/policy-route'
+      config:
+        wslPath: wsl.exe
+
     # The human-facing `/wsl-doctor` command (the composer button's target):
     # registered globally so any session can run the diagnosis, not only WSL
     # preset agents. The handler spawns the standalone doctor CLI — no model
@@ -339,7 +353,7 @@
     # Generated from the shipped standard preset so the embedded plan-mode
     # section and every nested group survive byte-for-byte: this copy is
     # `packages/bundle/web-app/presets/standard.patch.yml` of the
-    # `dsh-v0.2.3-alpha.3` source tree — the line the dev pins name — changed
+    # `dsh-v0.2.3-alpha.4` source tree — the line the dev pins name — changed
     # in exactly four ways:
     #   1. every shipped row mounts inside `wsl-env`, so the preset's tools see
     #      the distro's shell and fs (the realm is declared on the group);

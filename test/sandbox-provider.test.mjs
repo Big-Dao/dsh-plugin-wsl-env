@@ -25,9 +25,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
-import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
+import { SandboxInvalidRootError, SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
 import { WslSandboxProvider } from "../lib/index.js";
 import sandboxProviderRow from "../lib/sandbox-provider.js";
+import { sandboxSpawnRewrite } from "../lib/sandbox-route.js";
 import { newTally, runCheck, summaryLine } from "./skip.mjs";
 
 const dir = await mkdtemp(join(tmpdir(), "dsh-wsl-sandbox-provider-"));
@@ -63,7 +64,7 @@ const DEFAULTS = {
 
 /**
  * Build a provider on a fresh context.
- * @param {Partial<typeof DEFAULTS>} [overrides] - config fields to replace.
+ * @param {Partial<import("../lib/sandbox-provider.js").SandboxProviderConfig>} [overrides] - config fields to replace.
  * @returns {Promise<{ ctx: Context, provider: WslSandboxProvider }>} the pair.
  */
 const makeProvider = async (overrides = {}) => {
@@ -152,6 +153,63 @@ check("the row mounts this provider under the sandbox name", async () => {
   new sandboxProviderRow(ctx, { ...DEFAULTS });
   assert.equal(ctx.get("sandbox") instanceof WslSandboxProvider, true, "the row registers the two-world provider");
   await ctx.fiber.dispose();
+});
+
+check("sandbox-wsl enforces maskWindowsDrive, socketIsolation, and denyReads and pairs with sandboxSpawnRewrite", async () => {
+  const wslPath = join(dir, "wsl-security.mjs");
+  await writeFile(wslPath, [
+    "const args = process.argv.slice(2);",
+    "const script = args[args.indexOf('-c') + 1] ?? '';",
+    "if (args.includes('wsl-deny-reads')) {",
+    "  process.stdout.write('d /home/andy/.ssh\\nf /home/andy/.npmrc\\n');",
+    "} else if (script.includes('XDG_RUNTIME_DIR')) {",
+    "  process.stdout.write('R /run/user/1000\\nU /run/user/1000/bus\\nS /run/dbus/system_bus_socket\\n');",
+    "}",
+  ].join("\n"));
+  const { provider } = await makeProvider({
+    wslPath,
+    socketIsolation: "strict",
+    interopVisibility: "masked",
+    maskWindowsDrive: false,
+    denyReads: ["~/.ssh", "~/.npmrc"],
+  });
+  const confined = await provider.confine(["/usr/bin/git", "status"], {
+    mode: "workspace-write",
+    workspaceRoot: UNC,
+  });
+  assert.ok(confined.argv.includes("/mnt"), "interopVisibility masked shadows /mnt");
+  assert.ok(confined.argv.includes("/run/WSL"), "strict socket isolation shadows /run/WSL");
+  assert.ok(confined.argv.includes("/run/user/1000/bus"), "strict socket isolation masks user bus socket");
+  assert.ok(confined.argv.includes("/run/dbus/system_bus_socket"), "strict socket isolation masks system bus");
+  assert.ok(confined.argv.includes("/home/andy/.ssh"), "denyReads masks hidden dir");
+  assert.ok(confined.argv.includes("/home/andy/.npmrc"), "denyReads masks hidden file");
+
+  const routed = sandboxSpawnRewrite({
+    argv: confined.argv,
+    cwd: UNC,
+    wslPath,
+    env: { GIT_INDEX_FILE: "C:\\Users\\you\\Temp\\idx\\index" },
+  });
+  assert.ok(routed);
+  const scratchIdx = routed.argv.indexOf("/mnt/c/Users/you/Temp/idx");
+  assert.ok(scratchIdx > 0, "scratch bind added");
+  for (const maskPath of ["/mnt", "/run/WSL", "/run/user/1000/bus", "/run/dbus/system_bus_socket", "/home/andy/.ssh", "/home/andy/.npmrc"]) {
+    assert.ok(routed.argv.indexOf(maskPath) > scratchIdx, `${maskPath} must sit after scratch bind`);
+  }
+
+  // Conflicting denyReads covering workspace fails closed with SandboxInvalidRootError.
+  const conflicting = await makeProvider({
+    wslPath: join(dir, "wsl-conflict.mjs"),
+    denyReads: ["/home/andy/proj"],
+  });
+  await writeFile(join(dir, "wsl-conflict.mjs"), [
+    "const args = process.argv.slice(2);",
+    "if (args.includes('wsl-deny-reads')) process.stdout.write('d /home/andy/proj\\n');",
+  ].join("\n"));
+  await assert.rejects(
+    () => conflicting.provider.confine(["git", "status"], { mode: "workspace-write", workspaceRoot: UNC }),
+    (error) => error instanceof SandboxInvalidRootError,
+  );
 });
 
 try {

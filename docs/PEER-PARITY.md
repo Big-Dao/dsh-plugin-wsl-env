@@ -37,6 +37,14 @@ file records the verification against the real peers.
   `dsh-bash-local` stays 332 lines with the spill anchors (`:30`, `:110`)
   unchanged. Every replicated string survived verbatim; the read/edit split
   and the declared divergences stand.
+- The `0.2.3-alpha.4` devDependencies bump (2026-12-06): `devDependencies`
+  updated to `@deepseek-ai/dsh-*@0.2.3-alpha.4`, `cordis@4.2.0-alpha.3`,
+  `schemastery@3.20.0-alpha.3` (while keeping `peerDependencies` floor
+  `>=0.2.3-alpha.3` for dual compatibility). `dsh-fs-local@0.2.3-alpha.4`
+  delegates text mechanics to `@deepseek-ai/dsh-util-file-operations@0.2.3-alpha.4`
+  (`lib/index.js` 400 lines; `dsh-fs` 166 lines; `dsh-bash-local` 332 lines);
+  the preset snapshot matches `dsh-0.2.3-alpha.4` with zero diff and all
+  fsio/sandbox/environment tests pass against `0.2.3-alpha.4`.
 - What "not imported" means: the peer's **fsio module** is not reachable from
   the package's exports, so `lib/fsio-text.js` reimplements it and imports
   nothing from it (the export is proposed in `docs/UPSTREAM-FSIO-EXPORT.md`).

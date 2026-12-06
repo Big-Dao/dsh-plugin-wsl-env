@@ -49,6 +49,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import { LocalSandboxProvider } from "@deepseek-ai/dsh-sandbox-local";
 import type { ConfinedArgv, SandboxPolicy } from "@deepseek-ai/dsh-sandbox";
 import { PLUGIN_PROVIDER } from "./provider-marker.js";
+import { type SocketIsolation } from "./socket-isolation.js";
 /** The row's schema-validated configuration. */
 export interface SandboxProviderConfig {
     /** The host chain's runner override, forwarded to `LocalSandboxProvider`. */
@@ -61,6 +62,14 @@ export interface SandboxProviderConfig {
     wslPath: string;
     /** Extra write grants under `workspace-write`, in distro spelling. */
     writableRoots: string[];
+    /** Distro paths hidden inside confined sessions. */
+    denyReads?: string[];
+    /** Socket masking stance inside distro `bwrap`. */
+    socketIsolation?: SocketIsolation;
+    /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+    interopVisibility?: "visible" | "masked" | "disabled";
+    /** Shadow `/mnt` inside distro `bwrap`. */
+    maskWindowsDrive?: boolean;
 }
 /**
  * The two-world sandbox provider: a distro workspace gets the `bwrap` profile,
@@ -71,11 +80,15 @@ export declare class WslSandboxProvider extends LocalSandboxProvider {
     get [PLUGIN_PROVIDER](): "sandbox";
     private readonly config;
     private readonly wsl;
+    private readonly denyReads;
+    private readonly socketIsolation;
     /**
      * @param ctx - the row's context; it owns the provision.
      * @param config - the schema-validated row config.
      */
     constructor(ctx: Context, config: SandboxProviderConfig);
+    private runProbe;
+    private socketMasksFor;
     /**
      * Wrap one argv under the policy, in the world the policy's workspace names.
      *
@@ -122,6 +135,14 @@ export default class WslSandboxProviderRow {
         wslPath: z<string, string, "defined">;
         /** Extra write grants under `workspace-write`, in distro spelling. */
         writableRoots: z<string[], string[], "defined">;
+        /** Distro paths hidden inside confined sessions. */
+        denyReads: z<string[], string[], "defined">;
+        /** Socket masking stance inside distro `bwrap`. */
+        socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
+        /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+        interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
+        /** Shadow `/mnt` inside distro `bwrap`. */
+        maskWindowsDrive: z<boolean, boolean, "defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         /** The host chain's runner override, forwarded to `LocalSandboxProvider`. */
         runnerCommand: z<string[], string[], "defined">;
@@ -133,6 +154,14 @@ export default class WslSandboxProviderRow {
         wslPath: z<string, string, "defined">;
         /** Extra write grants under `workspace-write`, in distro spelling. */
         writableRoots: z<string[], string[], "defined">;
+        /** Distro paths hidden inside confined sessions. */
+        denyReads: z<string[], string[], "defined">;
+        /** Socket masking stance inside distro `bwrap`. */
+        socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
+        /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+        interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
+        /** Shadow `/mnt` inside distro `bwrap`. */
+        maskWindowsDrive: z<boolean, boolean, "defined">;
     }>>, "plain">;
     /**
      * @param ctx - the row's context; it owns the provider's provision.

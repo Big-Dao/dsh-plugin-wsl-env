@@ -14,8 +14,10 @@
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { EnvironmentRegistry, EnvironmentTransport } from "@deepseek-ai/dsh-environment";
+import { validateDenyReadsConfig } from "./deny-reads.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
+import { SOCKET_ISOLATION_VALUES, type SocketIsolation } from "./socket-isolation.js";
 import { INTERNAL_WSL_DISTROS, listDistros, parseDistroList, runCapture } from "./wsl.js";
 
 /** Internal Docker Desktop helper distros excluded by default. */
@@ -39,6 +41,12 @@ export interface WslEnvironmentDiscoveryConfig {
   sessionSandbox: boolean | "auto";
   /** Shadow `/mnt` inside `bwrap`. */
   maskWindowsDrive: boolean;
+  /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+  interopVisibility?: "visible" | "masked" | "disabled";
+  /** Socket masking stance inside `bwrap`. */
+  socketIsolation: SocketIsolation;
+  /** Distro paths hidden inside confined sessions. */
+  denyReads: string[];
   /** Network namespace stance (`"inherit"` or `"none"`). */
   networkIsolation: "inherit" | "none";
   /** Extra physical Linux directories granted read-write under `workspace-write`. */
@@ -49,6 +57,10 @@ export interface WslEnvironmentDiscoveryConfig {
   nodePath: string;
   /** Optional host path override for `daemon.js`. */
   daemonPath: string;
+  /** Optional in-distro ripgrep binary path or command name; empty auto-probes `rg`. */
+  ripgrepPath: string;
+  /** Additional termination grace (ms) added to caller `killGraceMs` before SIGKILL. */
+  killGraceMs: number;
 }
 
 export const name = "environment-wsl-config";
@@ -63,11 +75,16 @@ export const Config = z.object({
   sandboxMode: z.union(["workspace-write", "read-only", "danger-full-access"]).default("workspace-write"),
   sessionSandbox: z.union([z.boolean(), z.const("auto")]).default("auto"),
   maskWindowsDrive: z.boolean().default(false),
+  interopVisibility: z.union(["visible", "masked", "disabled"]),
+  socketIsolation: z.union([...SOCKET_ISOLATION_VALUES]).default("off"),
+  denyReads: z.array(z.string()).default([]),
   networkIsolation: z.union(["inherit", "none"]).default("inherit"),
   writableRoots: z.array(z.string()).default([]),
   readonlySubpaths: z.array(z.string()).default([]),
   nodePath: z.string().default("node"),
   daemonPath: z.string().default(""),
+  ripgrepPath: z.string().default(""),
+  killGraceMs: z.natural().min(1).default(2000),
 });
 
 /**
@@ -192,6 +209,7 @@ export function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): Ws
  * @param config - validated discovery & confinement config.
  */
 export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void {
+  validateDenyReadsConfig(config.denyReads);
   const environments = ctx.get("environments") as EnvironmentRegistry | undefined;
   if (environments === undefined) return;
   const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
@@ -201,11 +219,16 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     sandboxMode: config.sandboxMode,
     sessionSandbox: config.sessionSandbox,
     maskWindowsDrive: config.maskWindowsDrive,
+    interopVisibility: config.interopVisibility,
+    socketIsolation: config.socketIsolation,
+    denyReads: config.denyReads,
     networkIsolation: config.networkIsolation,
     writableRoots: config.writableRoots,
     readonlySubpaths: config.readonlySubpaths,
     nodePath: config.nodePath,
     daemonPath: config.daemonPath.trim() || undefined,
+    ripgrepPath: config.ripgrepPath.trim() || undefined,
+    killGraceMs: config.killGraceMs,
   };
   const controller = createWslConfigDiscovery({
     environments,

@@ -208,18 +208,19 @@ the distro's:
   target, and so do the mutation tools under `workspace-write`. The entries
   have to lie on the distro's own file system: an entry on a case-insensitive
   mount is refused, and the whole list with it (next bullet).
-  It does not touch tokens in environment variables, and it does not reach the
-  root plane — the GUI file tree, the directory picker, a terminal the person
-  opens, the `fs-routing` row and the root `sandbox-wsl` row still read a listed
-  path; MCP servers, LSP and host-side tools are outside its coverage as well.
-  The host-plane callers that go through `ctx.sandbox` (the forge panel's Git
-  status, the worktree service) run no model-authored code today, and
-  `ptc-runtime`'s worker is refused in a distro session; before `ptc-runtime` is
-  ever allowed, the root `sandbox-wsl` row must gain the masks first. The list
-  is copied by hand onto the `wsl-shell`, `wsl-fs` and `subprocess-wsl` rows,
-  which do not follow each other: with only one row configured the other two
-  planes are not protected (with only `wsl-shell`, the read and search tools
-  still read a listed path). Doctor reports row synchronization, command-plane
+  It does not touch tokens in environment variables, and it does not reach
+  interactive/file-tree root surfaces — the GUI file tree, the directory
+  picker, a terminal the person opens, and the `fs-routing` row still read a
+  listed path (they have no `denyReads` key); MCP servers, LSP and host-side
+  tools are outside its coverage as well. The root `sandbox-wsl` row now supports
+  synchronized `denyReads`, `socketIsolation`, `interopVisibility`, and
+  `maskWindowsDrive` (automatically aligned when saved via the Policy Card or
+  `policy-config`) for confined distro commands dispatched through
+  `ctx.sandbox`; note that `ptc-runtime` workers still remain refused in distro
+  sessions due to `stdio.control` transport constraints. When editing YAML by
+  hand, copy `denyReads` across `wsl-shell`, `wsl-fs`, `subprocess-wsl`, and
+  `sandbox-wsl` together: configuring only one row leaves other planes
+  unprotected. Doctor reports row synchronization, command-plane
   prerequisites, and refused/skipped distro entries under `sandbox.deny-reads`;
   skipped entries at runtime reach the app log only at debug level. The command plane has no
   explanatory text: the model sees an empty directory or `Permission denied`.

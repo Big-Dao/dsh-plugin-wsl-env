@@ -70,6 +70,27 @@ type PluginVersionView = import("../lib/plugin-update.js").PluginVersionView;
 type PluginUpdateReply = import("../lib/plugin-update.js").PluginUpdateReply;
 type ChangeApplication = import("../lib/plugin-update.js").ChangeApplication;
 type ListedVersion = import("../lib/update-check.js").ListedVersion;
+type WslPolicyState = import("../lib/policy-config.js").WslPolicyState;
+type SessionSandboxMode = import("../lib/policy-config.js").SessionSandboxMode;
+type AgentBackendMode = import("../lib/policy-config.js").AgentBackendMode;
+type PolicyPosture = import("../lib/policy-config.js").PolicyPosture;
+type PolicyViewReply = import("../lib/policy-route.js").PolicyViewReply;
+type PolicySaveReply = import("../lib/policy-route.js").PolicySaveReply;
+
+interface ClientPolicyDetectReply {
+  distro?: string;
+  detectedPresets?: string[];
+  detectedPaths?: string[];
+  error?: string;
+}
+
+interface ClientPolicyMkdirReply {
+  created?: string[];
+  existing?: string[];
+  rejected?: Array<{ path: string; reason: string }>;
+}
+
+type ClientPolicyReply = PolicyViewReply & PolicySaveReply & ClientPolicyDetectReply & ClientPolicyMkdirReply & { error?: string };
 
 interface ClientStatusReply {
   distros?: string[];

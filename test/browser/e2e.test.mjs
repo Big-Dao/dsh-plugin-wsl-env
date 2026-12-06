@@ -791,3 +791,67 @@ test("the browser panel offers copyable remedy commands and 2-step confirmed ins
     await page.close();
   }
 });
+
+test("the browser panel policy card configures postures, detects caches, warns on denyReads, and saves/resets", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: { distros: ["Ubuntu"], cached: [], running: [] },
+    });
+
+    await page.getByText("Sandbox & toolchain cache policy", { exact: true }).waitFor({ state: "visible" });
+    await page.getByLabel("Default distro", { exact: true }).selectOption("Ubuntu");
+    await page.getByLabel("Session sandbox", { exact: true }).selectOption("false");
+    await page.getByLabel("Agent backend", { exact: true }).selectOption("shell");
+    await page.getByRole("button", { name: "Detect caches", exact: true }).click();
+    await page.getByText(/Detected in Ubuntu:/).waitFor({ state: "visible" });
+
+    await page.getByRole("button", { name: "Create missing dirs", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm create", exact: true }).click();
+    await page.getByText(/Created in Ubuntu:/).waitFor({ state: "visible" });
+    await page.waitForFunction(() => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const fetches = /** @type {Array<{ url: string }>} */ (e2e.records.fetches);
+      return fetches.some((entry) => entry.url === "/api/wsl-env/status?distro=Ubuntu&refresh=1");
+    });
+
+    await page.getByRole("button", { name: "+ SSH (~/.ssh)", exact: true }).click();
+    await page.getByText(/denyReads works best with Strict socket isolation/).waitFor({ state: "visible" });
+
+    await page.getByRole("button", { name: "Strict (socket + interop masked)", exact: true }).click();
+    assert.equal(await page.getByText(/denyReads works best with Strict socket isolation/).count(), 0);
+
+    await page.getByRole("button", { name: "Save & sync policy", exact: true }).click();
+    await page.getByText(/Saved to/).waitFor({ state: "visible" });
+
+    const recorded = await calls(page);
+    const policyPosts = recorded.fetches
+      .filter((entry) => entry.url === "/api/wsl-env/policy" && entry.method === "POST")
+      .map((entry) => JSON.parse(entry.body));
+    const mkdirPost = policyPosts.find((body) => body.action === "mkdir");
+    assert.deepEqual(mkdirPost, {
+      action: "mkdir",
+      distro: "Ubuntu",
+      paths: ["~/.npm", "~/.cargo/registry", "~/.cargo/git"],
+    });
+    const savedBody = policyPosts.find((body) => body.action === undefined);
+    assert.ok(savedBody !== undefined);
+    assert.equal(savedBody.distro, "Ubuntu");
+    assert.equal(savedBody.sessionSandbox, "false");
+    assert.equal(savedBody.agentBackend, "shell");
+    assert.deepEqual(savedBody.writableRoots, ["~/.npm", "~/.cargo/registry", "~/.cargo/git"]);
+    assert.deepEqual(savedBody.denyReads, ["~/.ssh"]);
+    assert.equal(savedBody.socketIsolation, "strict");
+    assert.equal(savedBody.interopVisibility, "masked");
+    assert.equal(savedBody.maskWindowsDrive, true);
+
+    await page.getByRole("button", { name: "Reset defaults", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm reset", exact: true }).click();
+    await page.getByText(/Reset policy overrides/).waitFor({ state: "visible" });
+  } finally {
+    await page.close();
+  }
+});

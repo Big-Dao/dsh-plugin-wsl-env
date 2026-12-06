@@ -54,9 +54,11 @@ import { WslSandbox } from "./sandbox.js";
 import { PLUGIN_PROVIDER } from "./provider-marker.js";
 import { mountTakeover } from "./service-takeover.js";
 import { distroOfUnc } from "./distro-route.js";
+import { validateDenyReadsConfig } from "./deny-reads.js";
 import { isGitProgram } from "./git-route.js";
 import { isPosixAbsolute } from "./paths.js";
-import { effectiveWritableRoots } from "./provider-common.js";
+import { effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots } from "./provider-common.js";
+import { SOCKET_ISOLATION_VALUES, SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import { validateWritableRootsConfig } from "./writable-roots.js";
 import { linuxHomePath, runCapture } from "./wsl.js";
 
@@ -75,6 +77,14 @@ export interface SandboxProviderConfig {
   wslPath: string;
   /** Extra write grants under `workspace-write`, in distro spelling. */
   writableRoots: string[];
+  /** Distro paths hidden inside confined sessions. */
+  denyReads?: string[];
+  /** Socket masking stance inside distro `bwrap`. */
+  socketIsolation?: SocketIsolation;
+  /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+  interopVisibility?: "visible" | "masked" | "disabled";
+  /** Shadow `/mnt` inside distro `bwrap`. */
+  maskWindowsDrive?: boolean;
 }
 
 /**
@@ -110,6 +120,8 @@ export class WslSandboxProvider extends LocalSandboxProvider {
 
   private readonly config: SandboxProviderConfig;
   private readonly wsl: InstanceType<typeof WslSandbox>;
+  private readonly denyReads: readonly string[];
+  private readonly socketIsolation: SocketIsolation;
 
   /**
    * @param ctx - the row's context; it owns the provision.
@@ -125,8 +137,38 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       probeTimeoutMs: config.probeTimeoutMs,
     });
     validateWritableRootsConfig(config.writableRoots);
+    const denyReads = config.denyReads ?? [];
+    validateDenyReadsConfig(denyReads);
     this.config = config;
-    this.wsl = new WslSandbox({ wslPath: config.wslPath });
+    this.denyReads = denyReads;
+    this.socketIsolation = config.socketIsolation ?? "off";
+    this.wsl = new WslSandbox({
+      wslPath: config.wslPath,
+      maskWindowsDrive: effectiveMaskWindowsDrive(config),
+    });
+  }
+
+  private runProbe(argv: readonly string[], signal?: AbortSignal): Promise<string> {
+    const launch = this.config.wslPath.endsWith(".mjs") && argv[0] === this.config.wslPath
+      ? [process.execPath, this.config.wslPath, ...argv.slice(1)]
+      : [...argv];
+    return runCapture(launch, signal);
+  }
+
+  private async socketMasksFor(distro: string, mode: SandboxPolicy["mode"], signal?: AbortSignal): Promise<string[]> {
+    if (this.socketIsolation === "off") return [];
+    try {
+      return await resolveSocketMasks({
+        mode: this.socketIsolation,
+        wslPath: this.config.wslPath,
+        distro,
+        run: (argv) => this.runProbe(argv, signal),
+        ...(signal === undefined ? {} : { signal }),
+      });
+    } catch (error) {
+      if (error instanceof SocketIsolationError) throw new SandboxUnavailableError(mode, error.message);
+      throw error;
+    }
   }
 
   /**
@@ -160,12 +202,28 @@ export class WslSandboxProvider extends LocalSandboxProvider {
     }
     signal?.throwIfAborted();
     const writableRoots = await this.writableRootsFor(distro, policy, signal);
+    const socketMasks = await this.socketMasksFor(distro, policy.mode, signal);
+    const maskInterop = this.socketIsolation === "strict";
+    const denyMasks = await effectiveDenyMasks({
+      entries: this.denyReads,
+      sandbox: true,
+      mode: policy.mode,
+      distro,
+      workspaceRoot: policy.workspaceRoot,
+      writableRoots,
+      wslPath: this.config.wslPath,
+      run: (argv) => this.runProbe(argv, signal),
+      signal,
+    });
     const confined = await this.wsl.confine([distroProgram(program), ...argv.slice(1)], {
       mode: policy.mode,
       workspaceRoot: policy.workspaceRoot,
     }, {
       distro,
       writableRoots,
+      socketMasks,
+      maskInterop,
+      denyMasks,
       ...(signal === undefined ? {} : { signal }),
     });
     return {
@@ -202,7 +260,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       home,
       wslPath: this.config.wslPath,
       ...(signal === undefined ? {} : { signal }),
-      run: (rootArgv) => runCapture(rootArgv),
+      run: (rootArgv) => this.runProbe(rootArgv, signal),
     });
   }
 }
@@ -224,6 +282,14 @@ export default class WslSandboxProviderRow {
     wslPath: z.string().default("wsl.exe"),
     /** Extra write grants under `workspace-write`, in distro spelling. */
     writableRoots: z.array(z.string()).default([]),
+    /** Distro paths hidden inside confined sessions. */
+    denyReads: z.array(z.string()).default([]),
+    /** Socket masking stance inside distro `bwrap`. */
+    socketIsolation: z.union([...SOCKET_ISOLATION_VALUES]).default("off"),
+    /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+    interopVisibility: z.union(["visible", "masked", "disabled"]),
+    /** Shadow `/mnt` inside distro `bwrap`. */
+    maskWindowsDrive: z.boolean().default(false),
   });
 
   /**

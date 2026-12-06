@@ -47,6 +47,7 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 | `dsh-plugin-wsl-env/worktree-grants` | `wsl-worktree-grants` | [`lib/worktree-grants.js`](../lib/worktree-grants.js) | 为 WSL 会话中的 Git linked worktree 授权共享 Git 目录写入权限：对应上游 `sandbox-policy-git` 在发行版侧的实现（上游受 `win32` 平台判断限制跳过宿主执行，而本插件的发行版 bwrap 支持登记额外可写根）。通过 `ctx.sandboxPolicy.registerWritableRoot` 注册并随会话生命周期同步释放；该机制仅作权限建议，不阻断命令运行。 |
 | `dsh-plugin-wsl-env/update-check` | `wsl-update-check` | [`lib/update-check.js`](../lib/update-check.js) | 大约每日一次通过宿主 `pluginManager` 查询是否存在新稳定版，并将提示写入 `DSH_WSL_PLUGIN_UPDATE`；插件自身不直接发起网络抓取。 |
 | `dsh-plugin-wsl-env/plugin-update` | `wsl-plugin-update` | [`lib/plugin-update.js`](../lib/plugin-update.js) | 侧边栏面板版本与升级接口（`GET`/`POST /api/wsl-env/plugin-update`）：经由宿主 `pluginManager` 的 `listVersions` 查询已安装/运行中版本与最新稳定版并按 `cacheMs` 缓存；仅在用户显式点击升级触发 `POST` 时才调用 `updateBundle`，并回报宿主的重启、回滚或拒绝状态。 |
+| `dsh-plugin-wsl-env/policy-route` | `wsl-policy` | [`lib/policy-route.js`](../lib/policy-route.js) | 侧边栏面板策略配置接口（`GET`/`POST /api/wsl-env/policy`）：无损读写当前 profile 的 `cordis.patch.yml`，将安全档位、`writableRoots` 与 `denyReads` 同步写入 `preset-wsl`（`wsl-shell` / `wsl-fs`）、`subprocess-wsl`、`fs-routing` 与 `sandbox-wsl`，并按需探测发行版内已存在的工具链缓存目录。 |
 | `dsh-plugin-wsl-env/cwd-prompt` | `wsl-cwd-prompt` | [`lib/cwd-prompt.js`](../lib/cwd-prompt.js) | 将运行时提示词上下文中的工作目录改写为发行版 POSIX 路径，附加 `wsl:shell` 环境说明，将 `sandbox:policy` 替换为纯 POSIX 视图，并在 WSL 会话中屏蔽宿主的 `harness:source` 值。后三项属于临时适配逻辑，跟踪于 [UPSTREAM-PROMPT-ADAPTERS.md](UPSTREAM-PROMPT-ADAPTERS.md)。 |
 | `dsh-plugin-wsl-env/wsl-doctor-tool` | `wsl-doctor-tool` | [`lib/wsl-doctor-tool.js`](../lib/wsl-doctor-tool.js) | `wsl_doctor` 模型工具：在插件进程内执行诊断（合并活跃驻留 agent 状态），支持 `depth`/`section` 过滤并渲染逐项摘要。 |
 | `dsh-plugin-wsl-env/wsl-doctor-command` | `wsl-doctor-command` | [`lib/wsl-doctor-command.js`](../lib/wsl-doctor-command.js) | `/wsl-doctor` UI 命令：作为宿主子进程启动独立 doctor CLI，并在与模型对话历史隔离的面板中展示诊断摘要。 |
@@ -72,7 +73,7 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 | `subprocess-wsl` | 位于应用层（组合根平面），禁用内置 `subprocess` 行 | 会话上下文无法传递至终端控制器（见下文） |
 | `workspace-files` | 保留宿主内置行不替换 | 其客户端半边提供侧边栏预览所需的浏览器 `file` 资源服务；后端通过经路由的根文件系统读取 WSL 路径 |
 | `fs-routing` | 位于应用层，禁用内置 `fs-sandbox` 行 | 根平面 `ctx.fs` 无会话归属，且内置写围栏在根平面无调用方 |
-| `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preflight`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-env-client-host` | 位于应用层 | 服务职责跨越单一 preset 边界：`shell-env` 按会话工作区动态解析环境变量，而提示、诊断与面板入口在无活跃会话时也必须可用 |
+| `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preflight`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-env-client-host` | 位于应用层 | 服务职责跨越单一 preset 边界：`shell-env` 按会话工作区动态解析环境变量，而提示、诊断与面板入口在无活跃会话时也必须可用 |
 | `wsl-doctor-tool` | 位于 `preset-wsl` 内（面向模型） | 工具面随 preset 切换：Windows 目录会话继续保留宿主内置工具集 |
 
 preset 挂载依赖隔离域支持；若缺失隔离域，registry 会以 `Preset services require isolate realms: shell, fs` 报错拒绝注册。
@@ -333,6 +334,9 @@ src/peer-versions.ts         host-resolved peer versions handed to the standalon
                              doctor CLI
 src/picker.ts                WslDirectoryPicker (ctx.directoryPicker)
 src/plugin-update.ts         the panel's version and one-click upgrade route
+src/policy-config.ts         peer-free policy validator, non-destructive YAML
+                             patch editor, and distro toolchain cache detector
+src/policy-route.ts          the panel's security/cache policy route over /api
 src/ports.ts                 the listening-port snapshot behind DSH_WSL_PORTS
 src/preflight.ts             session-start environment advisories
 src/preset-choice.ts         whether a new session adopts the WSL preset (pure)

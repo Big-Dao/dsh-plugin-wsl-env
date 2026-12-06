@@ -254,6 +254,82 @@ const render = (config = {}) => {
       return json(config.status ?? WINDOWS_STATUS);
     }
     if (url === "/api/wsl-env/open-in-app") return json(config.openInApp ?? { ok: true });
+    if (url.startsWith("/api/wsl-env/policy")) {
+      const method = String(init.method ?? "GET").toUpperCase();
+      const search = new URL(url, "http://harness").searchParams;
+      if (method === "GET" && search.get("detect") === "1") {
+        const distro = search.get("distro") ?? "";
+        return json(config.policyDetect ?? {
+          distro,
+          detectedPresets: ["npm", "cargo"],
+          detectedPaths: ["~/.npm", "~/.cargo/registry", "~/.cargo/git"],
+        });
+      }
+      if (method === "POST") {
+        const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
+        if (parsed.action === "mkdir") {
+          const paths = Array.isArray(parsed.paths) ? parsed.paths : [];
+          return json(config.policyMkdir ?? {
+            ok: true,
+            distro: parsed.distro ?? "",
+            created: paths.slice(0, 1),
+            existing: paths.slice(1),
+            rejected: [],
+          });
+        }
+        if (parsed.action === "reset") {
+          return json(config.policyReset ?? {
+            ok: true,
+            restartHint: true,
+            policy: {
+              distro: "",
+              sessionSandbox: "auto",
+              agentBackend: "auto",
+              writableRoots: [],
+              denyReads: [],
+              socketIsolation: "off",
+              interopVisibility: "visible",
+              maskWindowsDrive: false,
+              networkIsolation: "inherit",
+            },
+            posture: "standard",
+            patchPath: "C:\\\\Users\\\\you\\\\.dsh\\\\profiles\\\\default\\\\cordis.patch.yml",
+            hasOverrides: false,
+            drifts: [],
+            nestedRowIds: [],
+          });
+        }
+        return json(config.policySave ?? {
+          ok: true,
+          restartHint: true,
+          policy: parsed,
+          posture: "custom",
+          patchPath: "C:\\\\Users\\\\you\\\\.dsh\\\\profiles\\\\default\\\\cordis.patch.yml",
+          hasOverrides: true,
+          drifts: [],
+          nestedRowIds: [],
+        });
+      }
+      return json(config.policyView ?? {
+        policy: {
+          distro: "",
+          sessionSandbox: "auto",
+          agentBackend: "auto",
+          writableRoots: [],
+          denyReads: [],
+          socketIsolation: "off",
+          interopVisibility: "visible",
+          maskWindowsDrive: false,
+          networkIsolation: "inherit",
+        },
+        posture: "standard",
+        patchPath: "C:\\\\Users\\\\you\\\\.dsh\\\\profiles\\\\default\\\\cordis.patch.yml",
+        writable: true,
+        hasOverrides: false,
+        drifts: [],
+        nestedRowIds: [],
+      });
+    }
     return json({ error: `unexpected fetch ${url}` }, 500);
   };
   const client = definition.factory((/** @type {string} */ name) => {

@@ -277,6 +277,24 @@ const en = {
   /** `wsl_doctor` digest: the blocked summary tail; `noneBlocking` is the fixed clause. */
   doctorDigestBlockedTail: ({ blockers, warnings, skipped, note }: { blockers: string, warnings: number, skipped: number, note: string }): string =>
     `blocked by: ${blockers}; ${warnings} warning(s), ${skipped} skipped leg(s) — none blocking; ${note}`,
+  /** `wsl-policy`: unsupported HTTP method. */
+  policyMethodNotAllowed: (): string =>
+    "Only GET and POST are supported on this route",
+  /** `wsl-policy`: POST request lacked application/json or failed JSON parsing. */
+  policyInvalidJson: (): string =>
+    "The request body must be a valid JSON object",
+  /** `wsl-policy`: request body exceeded the maximum allowed size. */
+  policyPayloadTooLarge: (): string =>
+    "The policy request body is too large",
+  /** `wsl-policy`: writing the profile patch file failed. */
+  policyWriteFailed: ({ detail }: { detail: string }): string =>
+    `Failed to update cordis.patch.yml: ${detail}`,
+  /** `wsl-policy`: distro cache detection failed. */
+  policyDetectFailed: ({ distro, detail }: { distro: string, detail: string }): string =>
+    `Failed to probe toolchain caches in "${distro}": ${detail}`,
+  /** `wsl-policy`: creating missing writableRoots directories failed. */
+  policyMkdirFailed: ({ distro, detail }: { distro: string, detail: string }): string =>
+    `Failed to create writableRoots directories in "${distro}": ${detail}`,
 };
 
 /** The Chinese catalog; the type keeps every key and parameter in step with `en`. */
@@ -437,6 +455,18 @@ const zh: typeof en = {
     "请先按上方建议逐项修复，再重新运行诊断（重跑即复核）",
   doctorDigestBlockedTail: ({ blockers, warnings, skipped, note }) =>
     `阻断项：${blockers}；${warnings} 项警告，${skipped} 项已跳过——均不阻断使用；${note}`,
+  policyMethodNotAllowed: () =>
+    "此路由仅支持 GET 与 POST 请求",
+  policyInvalidJson: () =>
+    "请求体必须是合法的 JSON 对象",
+  policyPayloadTooLarge: () =>
+    "策略请求体过大",
+  policyWriteFailed: ({ detail }) =>
+    `更新 cordis.patch.yml 失败：${detail}`,
+  policyDetectFailed: ({ distro, detail }) =>
+    `在 "${distro}" 中探测工具链缓存失败：${detail}`,
+  policyMkdirFailed: ({ distro, detail }) =>
+    `在 "${distro}" 中创建可写目录失败：${detail}`,
 };
 
 type Catalog = typeof en;

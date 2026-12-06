@@ -10,6 +10,8 @@ export const platform = /** @type {ClientPlatform} */ (/** @type {unknown} */ (g
 export const STATUS_PATH = "/api/wsl-env/status";
 /** The plugin version/upgrade route: GET reads, POST performs the confirmed upgrade. */
 export const PLUGIN_UPDATE_PATH = "/api/wsl-env/plugin-update";
+/** The policy config route: GET reads/detects caches, POST validates and updates cordis.patch.yml. */
+export const POLICY_PATH = "/api/wsl-env/policy";
 /** The launch route for opening a distro workspace in VS Code through Remote-WSL. */
 export const OPEN_IN_APP_PATH = "/api/wsl-env/open-in-app";
 /** Sidebar panel id and order: below the shipped plugin/schedule entries. */
@@ -74,15 +76,19 @@ export const samePath = (a, b) => typeof a === "string" && typeof b === "string"
  * @param {string} query - the query string, including `?`, or empty.
  * @param {string} [method] - `GET` to read, `POST` to act, `DELETE` to clear.
  * @param {ClientTranslate} [t] - localizes the transport fallback when the body carries no error.
+ * @param {unknown} [payload] - optional JSON body sent on write methods.
  * @returns {Promise<Reply>} the decoded body.
  * @throws with the route's own error message. The status routes answer a
  *   string `error`; the plugin route answers a structured one, which this
  *   transport has never rendered as anything but its string form.
  */
-export const jsonRequest = async (path, query, method = "GET", t) => {
-  const answer = await fetch(path + (query ?? ""), method === "GET"
+export const jsonRequest = async (path, query, method = "GET", t, payload) => {
+  const init = method === "GET"
     ? { method }
-    : { method, headers: { "content-type": "application/json" } });
+    : payload === undefined
+      ? { method, headers: { "content-type": "application/json" } }
+      : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(payload) };
+  const answer = await fetch(path + (query ?? ""), init);
   const body = /** @type {Reply} */ (await answer.json().catch(() => ({})));
   const fallback = t === undefined ? `HTTP ${answer.status}` : t("notice.httpError", { status: answer.status });
   if (!answer.ok) throw new Error(/** @type {{ error?: string }} */ (body).error ?? fallback);
@@ -108,6 +114,16 @@ export const statusRequest = (query, method = "GET", t) => jsonRequest(STATUS_PA
  * @returns {Promise<ClientPluginReply>} the decoded body.
  */
 export const pluginRequest = (query, method = "GET", t) => jsonRequest(PLUGIN_UPDATE_PATH, query, method, t);
+
+/**
+ * The policy configuration route: GET reads policy or detects distro caches; POST saves or resets.
+ * @param {string} query - query string, including `?`, or empty.
+ * @param {string} [method] - `GET` or `POST`.
+ * @param {ClientTranslate} [t] - localizes transport errors.
+ * @param {unknown} [body] - JSON payload for POST requests.
+ * @returns {Promise<ClientPolicyReply>} decoded reply.
+ */
+export const policyRequest = (query, method = "GET", t, body) => jsonRequest(POLICY_PATH, query, method, t, body);
 
 // ── Access-mode records ────────────────────────────────────────────────
 // The choice lives in the auto-preset row so the host can honor it without

@@ -125,12 +125,14 @@
   受限命令直接读不到；模型的读文件、列目录、搜索工具拒绝名单内的目标，改动文件的
   工具在 `workspace-write` 下同样拒绝。条目必须落在发行版自己的文件系统上：落在大小写
   不敏感的挂载上的条目会被拒绝，整份名单随之失效（见下一条）。
-  它不处理环境变量里的令牌，也不对根平面生效——GUI 文件树、目录选择器、人开的终端、
-  `fs-routing` 行、根 `sandbox-wsl` 行照常读到名单内的路径；MCP、LSP 和宿主侧工具同样
-  不在覆盖范围。经 `ctx.sandbox` 约束的宿主平面调用方（forge 的 Git 状态、worktree
-  服务）今天不执行模型写的代码，`ptc-runtime` 的 worker 在发行版会话里被拒绝；将来
-  `ptc-runtime` 之前，必须先给根 `sandbox-wsl` 行补上屏蔽。名单须分别写入
-  `wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行，彼此不自动联动：仅配一行时其余执行面仍可访问目标文件；`doctor` 已提供 `sandbox.deny-reads` 检查行核对配置同步、命令面前置开关及无效条目，而运行时被跳过的条目仍仅记录至应用 debug 日志。命令面无额外提示文本，模型仅能看到空目录或 `Permission denied`。单次 `danger-full-access` 策略会解除变更入口守卫，此时编辑会返回名单文件的前后内容；而搜索守卫无视权限模式，即使在 `danger-full-access` 会话中命中名单目标仍会被拒绝。读取工具的名单校验则遵循部署默认模式而非单次调用：若部署默认为 `danger-full-access`（或 `wsl-fs` 设为 `sandbox: false`），即使某条命令收窄为受限模式，读文件工具仍不设防，模型可先用读文件工具读出内容后再写入受限命令。名单解析失败一律按 fail-closed 拒执行（命令报 `SANDBOX_UNAVAILABLE`，文件工具报 `FS_IO_ERROR`，搜索被拒），命令侧错误信息沿用上游 `SandboxUnavailableError` 模板，修复发行版访问或清空 `denyReads` 才是根本解决之道。无论是否配置 `denyReads`，`enforcement` 均维持 `partial`。详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#hidden-paths-denyreads)。
+  它不处理环境变量里的令牌，也不对文件路由或用户终端生效——GUI 文件树、目录选择器、人开的终端与
+  `fs-routing` 行照常读到名单内的路径（`fs-routing` 不设此键）；MCP、LSP 和宿主侧工具同样
+  不在覆盖范围。根 `sandbox-wsl` 行现已支持与 `wsl-shell` / `wsl-fs` 同步的 `denyReads`、
+  `socketIsolation`、`interopVisibility` 与 `maskWindowsDrive`（策略面板保存时自动五方对齐），
+  用于约束经 `ctx.sandbox` 传入的发行版命令；不过如前文所述，`ptc-runtime` 因 `stdio.control`
+  跨 `wsl.exe` 制限在发行版会话仍被拒绝。名单须同步写入
+  `wsl-shell`、`wsl-fs`、`subprocess-wsl`（以及需要保护根 `ctx.sandbox` 时同步写入 `sandbox-wsl`），
+  手动单行配置时各面互不联动：仅配一行时其余执行面仍可访问目标文件；`doctor` 已提供 `sandbox.deny-reads` 检查行核对配置同步、命令面前置开关及无效条目，而运行时被跳过的条目仍仅记录至应用 debug 日志。命令面无额外提示文本，模型仅能看到空目录或 `Permission denied`。单次 `danger-full-access` 策略会解除变更入口守卫，此时编辑会返回名单文件的前后内容；而搜索守卫无视权限模式，即使在 `danger-full-access` 会话中命中名单目标仍会被拒绝。读取工具的名单校验则遵循部署默认模式而非单次调用：若部署默认为 `danger-full-access`（或 `wsl-fs` 设为 `sandbox: false`），即使某条命令收窄为受限模式，读文件工具仍不设防，模型可先用读文件工具读出内容后再写入受限命令。名单解析失败一律按 fail-closed 拒执行（命令报 `SANDBOX_UNAVAILABLE`，文件工具报 `FS_IO_ERROR`，搜索被拒），命令侧错误信息沿用上游 `SandboxUnavailableError` 模板，修复发行版访问或清空 `denyReads` 才是根本解决之道。无论是否配置 `denyReads`，`enforcement` 均维持 `partial`。详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#hidden-paths-denyreads)。
 - **`denyReads` 的别名与旁路** —— 第二条会在解析时被拒，其余三条绕得过去：
   - **Windows interop。** 默认配置下（`interopVisibility` 为 `visible`、`socketIsolation`
     为 `off`）受限命令可以启动 Windows 程序，程序经 `\\wsl.localhost\<发行版>\…` 读

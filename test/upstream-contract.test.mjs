@@ -64,7 +64,7 @@ function createFixture(customize) {
     - id: workspace-files
       name: '@deepseek-ai/dsh-api-workspace-files'
 `);
-  cpSync(join(ROOT, "test", "fixtures", "standard.patch.dsh-0.2.3-alpha.3.yml"), join(upstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml"));
+  cpSync(join(ROOT, "test", "fixtures", "standard.patch.dsh-0.2.3-alpha.4.yml"), join(upstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml"));
 
   for (const [pkgPath, name, hasClient] of /** @type {Array<[string[], string, boolean]>} */ ([
     [["subprocess", "local"], "@deepseek-ai/dsh-subprocess-local", false],
@@ -138,7 +138,8 @@ test("runAudit passes on a conforming upstream fixture", () => {
     assert.equal(result.ok, true, result.errors.join("\n"));
     assert.deepEqual(result.errors, []);
     assert.equal(result.disabledRows.length, 4);
-    assert.equal(result.upgrades.total, 1);
+    assert.equal(result.upgrades.total, 0);
+    assert.deepEqual(result.upgrades.unreviewed, []);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

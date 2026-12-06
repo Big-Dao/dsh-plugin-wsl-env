@@ -12,6 +12,7 @@ import {
 } from "./shared.js";
 import { readAccess } from "./access-store.js";
 import { inspectDirectoryFlowHealth } from "./directory-flow.js";
+import { createPolicyCard } from "./policy-card.js";
 import { styles } from "./ui.js";
 
 /**
@@ -23,6 +24,7 @@ import { styles } from "./ui.js";
 export function createWslPanel(react, ui, { useTranslate }) {
   const h = react.createElement;
   const { useState, useEffect } = react;
+  const PolicyCard = createPolicyCard(react, ui);
   const {
     Pill,
     Btn,
@@ -697,6 +699,11 @@ export function createWslPanel(react, ui, { useTranslate }) {
             ? h("div", { style: styles.hint }, t("hint.internalSkipped", { names: internalDistros.join(t("summary.sep")) }))
             : null,
         ),
+        h(PolicyCard, {
+          distros,
+          onDirsCreated: (/** @type {string} */ distro) => { void check(distro); },
+          t,
+        }),
         // The audit half of the reminder: the directories whose sessions keep
         // the host preset. The composer banner is the moment-of-use warning;
         // this list is how the choice stays visible after it is collapsed.

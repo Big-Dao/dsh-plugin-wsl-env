@@ -148,17 +148,30 @@ export function applyEdits(block, edits) {
     const value = JSON.stringify(edits.denyReads);
     setKey(lines, "wsl-shell", "denyReads", value);
     setKey(lines, "wsl-fs", "denyReads", value);
-    const subprocessLines = [
+  }
+  const extraRows = [];
+  if (edits.denyReads !== undefined) {
+    const denyValue = JSON.stringify(edits.denyReads);
+    extraRows.push([
       "- id: subprocess-wsl",
       "  config:",
       // Omit `distro` when unset rather than writing `distro: ''`, which doctor's
       // `config.deprecated` scan flags and which schema default already provides.
       ...(edits.distro !== undefined ? [`    distro: ${edits.distro}`] : []),
-      `    denyReads: ${value}`,
-    ];
-    return `${lines.join("\n")}\n\n${subprocessLines.join("\n")}`;
+      `    denyReads: ${denyValue}`,
+    ].join("\n"));
   }
-  return lines.join("\n");
+  const sandboxLines = [
+    ...(edits.writableRoots !== undefined ? [`    writableRoots: ${JSON.stringify(edits.writableRoots)}`] : []),
+    ...(edits.denyReads !== undefined ? [`    denyReads: ${JSON.stringify(edits.denyReads)}`] : []),
+    ...(edits.socketIsolation !== undefined ? [`    socketIsolation: ${edits.socketIsolation}`] : []),
+    ...(edits.interopVisibility !== undefined ? [`    interopVisibility: ${edits.interopVisibility}`] : []),
+    ...(edits.maskWindowsDrive !== undefined ? [`    maskWindowsDrive: ${String(edits.maskWindowsDrive)}`] : []),
+  ];
+  if (sandboxLines.length > 0) {
+    extraRows.push(["- id: sandbox-wsl", "  config:", ...sandboxLines].join("\n"));
+  }
+  return extraRows.length === 0 ? lines.join("\n") : `${lines.join("\n")}\n\n${extraRows.join("\n\n")}`;
 }
 
 /**

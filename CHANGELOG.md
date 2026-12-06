@@ -18,15 +18,60 @@ were part of the record.
 
 ### Added
 
+- **Visual sandbox & toolchain cache policy editor in the WSL sidebar panel**
+  (`src/policy-config.ts`, `dsh-plugin-wsl-env/policy-route` at
+  `GET`/`POST /api/wsl-env/policy`, `client/policy-card.js`): configure default
+  `distro`, `sessionSandbox`, `agentBackend`, security postures (`Standard`,
+  `Balanced`, `Strict`, or granular `socketIsolation`, `interopVisibility`,
+  `maskWindowsDrive`, `networkIsolation`), toggle curated or custom
+  `writableRoots` toolchain caches (with on-demand distro cache detection via
+  `?distro=<name>&detect=1` and 2-step confirmed creation of missing cache
+  directories via `POST { action: "mkdir" }`), and toggle curated or custom
+  `denyReads` credential paths, non-destructively synchronized across
+  `preset-wsl` (`wsl-shell`/`wsl-fs`), `subprocess-wsl`, `fs-routing`, and
+  `sandbox-wsl` inside the active profile's `cordis.patch.yml`.
+- **Root `sandbox-wsl` and `environment-wsl` security parity (`denyReads`,
+  `socketIsolation`, `interopVisibility`, `maskWindowsDrive`)**:
+  `WslSandboxProvider` (`src/sandbox-provider.ts`) and
+  `environment-wsl`/`environment-wsl-config` (`src/environment-wsl-core.ts`,
+  `src/environment-wsl.ts`, `src/environment-wsl-config.ts`) now enforce
+  synchronized `denyReads` masks, socket isolation (`off` / `session-bus` /
+  `strict`), `interopVisibility` (`/mnt` + `/run/WSL` masking), and
+  `maskWindowsDrive`, with `src/policy-config.ts` keeping `sandbox-wsl` aligned
+  with `preset-wsl`. Creating missing `writableRoots` directories from the
+  Policy Card (`client/policy-card.js`, `client/panel.js`) also automatically
+  triggers a quick distro status refresh when new directories are created.
+- **Cloud WSL real-host Web UI gate & Policy Card smoke check**
+  (`.github/workflows/cloud-wsl-gate.yml`, `test/probe/web-ui-smoke.mjs`):
+  executes Playwright Chromium against the live Desktop Web UI during the
+  cloud Windows+WSL gate (verifying panel entry, Policy Card posture load,
+  `Add workspace`, and WSL directory picker) and uploads
+  `cloud-web-ui-smoke.txt`.
+- **Sandbox bind/mask mount-order invariant** (`src/sandbox-route.ts`):
+  `withBinds` now inserts scratch `--bind` mounts before any post-root
+  `--ro-bind`, `--ro-bind-try`, `--remount-ro`, or non-`/tmp`/non-`/dev/shm`
+  `--tmpfs` overlay so scratch grants never shadow or break `denyReads`,
+  `maskWindowsDrive`, socket masks, or read-only subpaths.
+- **Git credential helper & SSH isolation diagnostic** (`git.credentials` in
+  `scripts/doctor/parsers.mjs`, `scripts/doctor/distro-checks.mjs`,
+  `locale/doctor/checks.json`, `client/catalogs.js`, and `src/wsl-doctor-tool.ts`):
+  warns when a distro Git credential helper relies on Windows interop under
+  confined interop/socket settings or when `~/.ssh` is hidden by `denyReads`.
 - **Optional `environment-wsl` and `environment-wsl-config` providers**
   (`dsh-plugin-wsl-env/environment-wsl`,
   `dsh-plugin-wsl-env/environment-wsl-config`, optional peer
   `@deepseek-ai/dsh-environment >=0.2.3-alpha.3`; see
   [API.md](docs/API.md)): registers WSL distros on `ctx.environments`
-  using the official `@deepseek-ai/dsh-environment/daemon.js` over stdio with
-  content-addressed distro caching and sha256 verification, distro Node version
-  checks (`^24.22.3 || >=26.13.1`), fail-closed distro `bwrap` confinement, and
-  systemd user scope supervision (`sessionSandbox: "auto"`). `environment-wsl-config`
+  using the official `@deepseek-ai/dsh-environment/daemon.js` over stdio
+  (supporting protocol 1.0 banner parsing, protocol-major-namespaced staging
+  at `~/.cache/dsh-wsl/environment/p<major>/<sha256>/daemon-<major>.js`,
+  auto-probed or explicit `--ripgrep`, and clamped combined `killGraceMs`)
+  with content-addressed distro caching and sha256 verification, distro Node
+  version checks (`^24.22.3 || >=26.13.1`), fail-closed distro `bwrap`
+  confinement, and systemd user scope supervision (`sessionSandbox: "auto"`).
+  Also pinned `devDependencies` to DSH `0.2.3-alpha.4` (`cordis@4.2.0-alpha.3`,
+  `schemastery@3.20.0-alpha.3`) while keeping `peerDependencies` compatible
+  with `>=0.2.3-alpha.3`. `environment-wsl-config`
   discovers distros via `wsl.exe -l -q` (excluding `docker-desktop` and
   `docker-desktop-data` by default), tracks additions/removals without displacing
   explicit `environment-wsl` handles, and `environment-watch` reports

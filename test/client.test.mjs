@@ -107,12 +107,14 @@ const loadClient = () => {
 /**
  * A stand-in client root context: it runs every slot registration and every
  * service injection the module performs.
- * @param {{ sessions?: Record<string, { cwd?: string }>, snapshot?: { phase: string, items: Array<{ workspaceId: string, path: string }> }, services?: Record<string, unknown>, sessionList?: unknown }} [options] - session summaries, the workspace catalog, extra services (`remote.settings`, `remote.agentPresets`), and the session-list snapshot the menu reads.
- * @returns {{ ctx: any, registrations: Array<{ spec: any, render: any }>, menus: any[], disposers: Array<() => void>, fireWorkspace: () => void }} the harness.
+ * @param {{ sessions?: Record<string, { cwd?: string }>, snapshot?: { phase: string, items: Array<{ workspaceId: string, path: string }> }, services?: Record<string, unknown>, sessionList?: unknown, registerFactory?: boolean | ((options: any, component: any) => unknown), existingDirectoryBrowserFactory?: boolean, slotSnapshot?: (root?: string) => unknown[] }} [options] - session summaries, the workspace catalog, extra services (`remote.settings`, `remote.agentPresets`), the session-list snapshot the menu reads, optional Factory registration support, and optional slot snapshot reader.
+ * @returns {{ ctx: any, registrations: Array<{ spec: any, render: any }>, factories: Array<{ options: any, component: any }>, menus: any[], disposers: Array<() => void>, fireWorkspace: () => void }} the harness.
  */
-const makeCtx = ({ sessions = {}, snapshot = { phase: "loading", items: [] }, services: extraServices = {}, sessionList } = {}) => {
+const makeCtx = ({ sessions = {}, snapshot = { phase: "loading", items: [] }, services: extraServices = {}, sessionList, registerFactory = false, existingDirectoryBrowserFactory = false, slotSnapshot } = {}) => {
   /** @type {Array<{ spec: any, render: any }>} */
   const registrations = [];
+  /** @type {Array<{ options: any, component: any }>} */
+  const factories = [];
   /** @type {any[]} */
   const menus = [];
   /** @type {Array<() => void>} */
@@ -132,6 +134,17 @@ const makeCtx = ({ sessions = {}, snapshot = { phase: "loading", items: [] }, se
     },
     ...extraServices,
   };
+  const registerFactoryFn = typeof registerFactory === "function"
+    ? registerFactory
+    : registerFactory
+      ? (/** @type {any} */ options, /** @type {any} */ component) => {
+        if (existingDirectoryBrowserFactory && options.name === "directory.browser") {
+          throw new Error('slot factory "directory.browser" already has a definition');
+        }
+        factories.push({ options, component });
+        return () => {};
+      }
+      : undefined;
   const ctx = {
     slots: {
       /**
@@ -149,6 +162,8 @@ const makeCtx = ({ sessions = {}, snapshot = { phase: "loading", items: [] }, se
       inject(_name, install) {
         for (const entry of install()) void entry;
       },
+      ...(registerFactoryFn === undefined ? {} : { registerFactory: registerFactoryFn }),
+      ...(slotSnapshot === undefined ? {} : { snapshot: slotSnapshot }),
     },
     /** @param {string} name */
     get(name) { return /** @type {any} */ (services)[name]; },
@@ -187,6 +202,7 @@ const makeCtx = ({ sessions = {}, snapshot = { phase: "loading", items: [] }, se
   return {
     ctx,
     registrations,
+    factories,
     menus,
     disposers,
     fireWorkspace: () => { listener?.(); },
@@ -377,9 +393,9 @@ const memoryStorage = (sandbox) => {
 
 /**
  * Load the client and expose the reminder slots with their real props.
- * @param {{ summary?: Record<string, unknown>, preset?: string | null, target?: string, paths?: string[], settings?: boolean | "throws", presets?: boolean, locale?: string }} [options] - session summary, projected preset, configured target, recorded paths, how the settings service behaves, whether the preset service exists, and the harness active language (absent keeps the historical Chinese fallback).
+ * @param {{ summary?: Record<string, unknown>, preset?: string | null, target?: string, paths?: string[], settings?: boolean | "throws", presets?: boolean, locale?: string, registerFactory?: boolean, slotSnapshot?: (root?: string) => unknown[] }} [options] - session summary, projected preset, configured target, recorded paths, how the settings service behaves, whether the preset service exists, the harness active language (absent keeps the historical Chinese fallback), and optional slot-health snapshot stubs.
  */
-const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", paths = [], settings = true, presets = true, locale } = {}) => {
+const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", paths = [], settings = true, presets = true, locale, registerFactory = false, slotSnapshot } = {}) => {
   /** @type {Array<{ ns: string, patch: Record<string, unknown>, revision: unknown }>} */
   const updates = [];
   /** @type {Array<[string, string]>} */
@@ -446,7 +462,7 @@ const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", path
       }
       : {}),
   };
-  const harness = makeCtx({ services });
+  const harness = makeCtx({ services, registerFactory, slotSnapshot });
   client.apply(harness.ctx);
   /** @param {string} name */
   const slotOf = (name) => {
@@ -1289,4 +1305,159 @@ test("panel gates 1-click bubblewrap install and system fixes behind inline conf
   await panel.settle(40);
   assert.ok(calls.some((c) => c.method === "POST" && c.url.includes("action=install")), "confirming triggers POST ?action=install");
   panel.unmount();
+});
+
+test("directory-flow wiring registers directory.browser and occupies all three slots at priority 100", () => {
+  const { module: client } = loadClient();
+  const harness = makeCtx({ registerFactory: true });
+  client.apply(harness.ctx);
+
+  assert.equal(harness.factories.length, 1);
+  assert.equal(harness.factories[0]?.options?.name, "directory.browser");
+  assert.equal(harness.factories[0]?.options?.scope, "root");
+
+  const flowSpecs = harness.registrations
+    .map((entry) => entry.spec)
+    .filter((spec) => String(spec.name).endsWith(".directoryFlow"));
+  assert.deepEqual(
+    flowSpecs.map((spec) => [spec.name, spec.priority]),
+    [
+      ["conversation.hero.workspace.directoryFlow", 100],
+      ["sidebar.workspaces.directoryFlow", 100],
+      ["workspace.picker.directoryFlow", 100],
+    ],
+  );
+
+  /** @type {Array<{ name: string, props: any, options: any }>} */
+  const calls = [];
+  const onPicked = () => {};
+  const onCancel = () => {};
+  const onError = () => {};
+  const renderFactorySlot = (/** @type {string} */ name, /** @type {any} */ props, /** @type {any} */ options) => {
+    calls.push({ name, props, options });
+    return { rendered: name };
+  };
+
+  const outlet = harness.registrations.find((entry) => entry.spec.name === "sidebar.workspaces.directoryFlow");
+  assert.ok(outlet !== undefined);
+  const outletResult = outlet.render({
+    open: true,
+    busy: false,
+    onPicked,
+    onCancel,
+    onError,
+    extra: "ignored",
+    renderFactorySlot,
+  });
+  assert.equal(outletResult?.rendered, "directory.browser");
+
+  const factoryResult = harness.factories[0]?.component({
+    open: true,
+    busy: false,
+    onPicked,
+    onCancel,
+    onError,
+    extra: "ignored",
+    renderFactorySlot,
+  });
+  assert.equal(factoryResult?.rendered, "directory.browser.web");
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]?.name, "directory.browser");
+  assert.equal(calls[1]?.name, "directory.browser.web");
+  for (const call of calls) {
+    assert.deepEqual(Object.keys(call.props).sort(), ["busy", "onCancel", "onError", "onPicked", "open"]);
+    assert.equal(call.props.open, true);
+    assert.equal(call.props.busy, false);
+    assert.equal(call.props.onPicked, onPicked);
+    assert.equal(call.props.onCancel, onCancel);
+    assert.equal(call.props.onError, onError);
+    assert.equal(call.options?.fallback, null);
+  }
+});
+
+test("directory-flow wiring tolerates an existing directory.browser factory and rethrows unexpected errors", () => {
+  const { module: client } = loadClient();
+  const existing = makeCtx({ registerFactory: true, existingDirectoryBrowserFactory: true });
+  client.apply(existing.ctx);
+  assert.equal(existing.factories.length, 0);
+  const flowSpecs = existing.registrations
+    .map((entry) => entry.spec)
+    .filter((spec) => String(spec.name).endsWith(".directoryFlow"));
+  assert.equal(flowSpecs.length, 3);
+  assert.ok(flowSpecs.every((spec) => spec.priority === 100));
+
+  const broken = makeCtx({
+    registerFactory: () => {
+      throw new Error("unexpected slots failure");
+    },
+  });
+  assert.throws(() => client.apply(broken.ctx), /unexpected slots failure/);
+});
+
+test("panel surfaces an explicit alert when directory-picker frontend wiring is incomplete", async () => {
+  /** @param {{ registerFactory?: boolean, slotSnapshot?: (root?: string) => unknown[] }} [options] */
+  const renderPanelAlerts = async (options = {}) => {
+    const harness = accessHarness({ locale: "en", ...options });
+    harness.sandbox.fetch = async (/** @type {string} */ input) => {
+      const url = String(input);
+      if (url.startsWith("/api/wsl-env/status")) {
+        return new Response(JSON.stringify({ distros: ["Ubuntu"], cached: [], running: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ status: "current", installed: "0.33.0", running: "0.33.0", checkedAt: 1 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const element = harness.slotOf("main").render({});
+    const panel = mountComponent(element.type, element.props);
+    await panel.settle(40);
+    const alert = findElement(panel.current(), (entry) => entry.props?.role === "alert"
+      && texts(entry).some((text) => text.includes("Workspace directory picker surface is incomplete")));
+    const found = alert === undefined ? null : texts(alert).join(" ");
+    panel.unmount();
+    return found;
+  };
+
+  assert.equal(await renderPanelAlerts(), null, "without snapshot(), the panel stays quiet");
+
+  assert.equal(
+    await renderPanelAlerts({
+      registerFactory: true,
+      slotSnapshot: (root) => {
+        if (root === "sidebar.workspaces.directoryFlow") return [{ name: root, occupants: [{ active: true }] }];
+        if (root === "factory:directory.browser") return [{ name: "directory.browser" }];
+        if (root === "factory:directory.browser.web") return [{ name: "directory.browser.web" }];
+        return [];
+      },
+    }),
+    null,
+    "healthy slot + factory shows no alert",
+  );
+
+  const missingSlotAlert = await renderPanelAlerts({
+    registerFactory: true,
+    slotSnapshot: (root) => {
+      if (root === "sidebar.workspaces.directoryFlow") return [{ name: root, occupants: [] }];
+      if (root === "factory:directory.browser") return [{ name: "directory.browser" }];
+      if (root === "factory:directory.browser.web") return [{ name: "directory.browser.web" }];
+      return [];
+    },
+  });
+  assert.ok(missingSlotAlert !== null);
+  assert.match(missingSlotAlert, /sidebar\.workspaces\.directoryFlow/);
+
+  const missingFactoryAlert = await renderPanelAlerts({
+    registerFactory: true,
+    slotSnapshot: (root) => {
+      if (root === "sidebar.workspaces.directoryFlow") return [{ name: root, occupants: [{ active: true }] }];
+      if (root === "factory:directory.browser") return [{ name: "directory.browser" }];
+      return [];
+    },
+  });
+  assert.ok(missingFactoryAlert !== null);
+  assert.match(missingFactoryAlert, /factory:directory\.browser\.web/);
 });

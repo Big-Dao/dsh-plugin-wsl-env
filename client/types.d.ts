@@ -216,9 +216,31 @@ type ClientPillProps = { label: string; tone: "ready" | "blocked" | "error" | "i
 type ClientBtnProps = { label: string; onClick?: () => void; primary?: boolean; disabled?: boolean; small?: boolean };
 type ClientCardProps = { title?: unknown; actions?: unknown; children?: unknown };
 
+type ClientDirectoryFlowOwnerProps = {
+  open?: boolean;
+  busy?: boolean;
+  onPicked?: (path: string) => void;
+  onCancel?: () => void;
+  onError?: (error: unknown) => void;
+};
+type ClientDirectoryFlowProps = ClientDirectoryFlowOwnerProps & {
+  renderFactorySlot: (name: string, props: ClientDirectoryFlowOwnerProps, options?: { fallback?: unknown }) => unknown;
+};
+
+type ClientSlotSnapshotNode = {
+  type?: string;
+  name?: string;
+  occupants?: Array<{ active?: boolean }>;
+};
+
 interface ClientSlots {
   inject: (name: string, install: () => Generator<unknown, void, unknown>) => void;
-  register: (spec: Record<string, unknown>, render: (props: ClientSlotProps) => unknown) => unknown;
+  register: {
+    (spec: Record<string, unknown>, render: (props: ClientSlotProps) => unknown): unknown;
+    (spec: Record<string, unknown>, render: (props: ClientDirectoryFlowProps) => unknown): unknown;
+  };
+  registerFactory?: (options: { name: string; scope: string }, component: (props: ClientDirectoryFlowProps) => unknown) => unknown;
+  snapshot?: (root?: string) => ClientSlotSnapshotNode[];
 }
 
 type ClientMenuItem = { id: string; label: string; failureLabel: string; run: () => Promise<void> };

@@ -1,0 +1,343 @@
+/**
+ * Unit tests for `lib/policy-config.js`: policy validation, conflict detection,
+ * non-destructive YAML patch parsing/merging/resetting, drift and nested-id
+ * repair, atomic writes, and distro cache probing.
+ *
+ *   node --test test/policy-config.test.mjs
+ */
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_POLICY,
+  PolicyPatchFormatError,
+  PolicyValidationError,
+  SECURITY_POSTURES,
+  clonePolicy,
+  derivePosture,
+  detectDistroToolchainCaches,
+  ensureDistroWritableRoots,
+  extractShippedPresetBlock,
+  findNestedRowIds,
+  inspectPolicyFromPatch,
+  mergePolicyIntoPatch,
+  readPatchFileSafe,
+  removePolicyFromPatch,
+  splitTopLevelPatchEntries,
+  validatePolicyInput,
+  writePatchFileAtomic,
+} from "../lib/policy-config.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SHIPPED = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
+
+test("derivePosture and clonePolicy classify standard, balanced, strict, and custom postures", () => {
+  const cloned = clonePolicy(DEFAULT_POLICY);
+  assert.deepEqual(cloned, DEFAULT_POLICY);
+  assert.notEqual(cloned.writableRoots, DEFAULT_POLICY.writableRoots);
+  assert.equal(derivePosture(DEFAULT_POLICY), "standard");
+  assert.equal(derivePosture(SECURITY_POSTURES.balanced), "balanced");
+  assert.equal(derivePosture(SECURITY_POSTURES.strict), "strict");
+  assert.equal(derivePosture({ ...SECURITY_POSTURES.strict, networkIsolation: "none" }), "custom");
+});
+
+test("validatePolicyInput normalizes valid input and deduplicates lists", () => {
+  const valid = validatePolicyInput({
+    distro: " Ubuntu-24.04 ",
+    sessionSandbox: "true",
+    agentBackend: "native",
+    writableRoots: [" ~/.npm ", "~/.npm", "/opt/cache"],
+    denyReads: [" ~/.ssh ", "~/.ssh", "/etc/secret"],
+    socketIsolation: "strict",
+    interopVisibility: "masked",
+    maskWindowsDrive: true,
+    networkIsolation: "none",
+  });
+  assert.deepEqual(valid, {
+    distro: "Ubuntu-24.04",
+    sessionSandbox: "true",
+    agentBackend: "native",
+    writableRoots: ["~/.npm", "/opt/cache"],
+    denyReads: ["~/.ssh", "/etc/secret"],
+    socketIsolation: "strict",
+    interopVisibility: "masked",
+    maskWindowsDrive: true,
+    networkIsolation: "none",
+  });
+  assert.deepEqual(validatePolicyInput({}), DEFAULT_POLICY);
+});
+
+test("validatePolicyInput rejects malformed payloads, paths, enums, and writable/deny conflicts", () => {
+  assert.throws(() => validatePolicyInput(null), PolicyValidationError);
+  assert.throws(() => validatePolicyInput([]), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRoots: "nope" }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRoots: Array(65).fill("~/.npm") }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRoots: [123] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRoots: ["   "] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRoots: [`/${"a".repeat(520)}`] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRoots: ["/tmp\n/bad"] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRoots: ["relative/path"] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRoots: ["~/.cache/../ssh"] }), PolicyValidationError);
+
+  assert.throws(() => validatePolicyInput({ denyReads: "nope" }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ denyReads: Array(65).fill("~/.ssh") }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ denyReads: [123] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ denyReads: [""] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ denyReads: [`~/${"b".repeat(520)}`] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ denyReads: ["~/.ssh/../id"] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ denyReads: ["~alice/.ssh"] }), PolicyValidationError);
+
+  assert.throws(() => validatePolicyInput({ distro: "Ubuntu/bad" }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ distro: 42 }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ sessionSandbox: "bogus" }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ agentBackend: "bogus" }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ socketIsolation: "bogus" }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ interopVisibility: "bogus" }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ maskWindowsDrive: "true" }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ networkIsolation: "bogus" }), PolicyValidationError);
+
+  assert.throws(() => validatePolicyInput({ writableRoots: ["~/.ssh"], denyReads: ["~/.ssh"] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRoots: ["~/.cache"], denyReads: ["~/.cache/tokens"] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRoots: ["~"], denyReads: ["~/.ssh"] }), PolicyValidationError);
+});
+
+test("splitTopLevelPatchEntries preserves comments, unrelated rows, and refuses non-sequence layouts", () => {
+  assert.deepEqual(splitTopLevelPatchEntries(""), { preamble: "", entries: [] });
+  assert.deepEqual(splitTopLevelPatchEntries("# comment\n[]\n"), { preamble: "# comment", entries: [] });
+  assert.throws(() => splitTopLevelPatchEntries('[{"id":"ui-theme"}]'), PolicyPatchFormatError);
+  assert.throws(() => splitTopLevelPatchEntries("- id: a\nfoo: bar\n"), PolicyPatchFormatError);
+
+  const sample = [
+    "# profile header",
+    "- id: ui-theme",
+    "  config:",
+    "    terminalFontFamily: Consolas",
+    "",
+    "- id: auto-preset",
+    "  config:",
+    "    windowsWorkspaces: []",
+    "",
+  ].join("\n");
+  const parsed = splitTopLevelPatchEntries(sample);
+  assert.equal(parsed.preamble, "# profile header");
+  assert.equal(parsed.entries.length, 2);
+  assert.equal(parsed.entries[0]?.id, "ui-theme");
+  assert.equal(parsed.entries[1]?.id, "auto-preset");
+});
+
+test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all 4 synchronized rows", () => {
+  const existing = [
+    "# user profile",
+    "- id: ui-theme",
+    "  config:",
+    "    terminalFontFamily: JetBrains Mono",
+    "",
+    extractShippedPresetBlock(SHIPPED).replace("loginShell: true", "loginShell: false"),
+    "",
+    "- id: subprocess-wsl",
+    "  config:",
+    "    distro: Ubuntu",
+    "",
+    "- id: fs-routing",
+    "  config:",
+    "    distro: Ubuntu",
+    "",
+    "- id: sandbox-wsl",
+    "  config:",
+    "    wslPath: wsl.exe",
+    "",
+  ].join("\n");
+
+  const merged = mergePolicyIntoPatch(SHIPPED, existing, {
+    distro: "Debian",
+    sessionSandbox: "true",
+    agentBackend: "native",
+    writableRoots: ["~/.npm", "~/.cache"],
+    denyReads: ["~/.ssh"],
+    socketIsolation: "strict",
+    interopVisibility: "masked",
+    maskWindowsDrive: true,
+    networkIsolation: "none",
+  });
+
+  assert.match(merged, /# user profile/);
+  assert.match(merged, /terminalFontFamily: JetBrains Mono/);
+  assert.match(merged, /loginShell: false/);
+  assert.match(merged, /distro: Debian/);
+  assert.match(merged, /sessionSandbox: true/);
+  assert.match(merged, /agentBackend: native/);
+  assert.match(merged, /wslPath: wsl\.exe/);
+  // sandbox-wsl receives all synchronized posture & denyReads keys.
+  assert.ok(merged.includes("- id: sandbox-wsl"));
+  assert.match(merged, /sandbox-wsl[\s\S]*denyReads: \["~\/\.ssh"\]/);
+  assert.match(merged, /sandbox-wsl[\s\S]*socketIsolation: strict/);
+  assert.match(merged, /sandbox-wsl[\s\S]*interopVisibility: masked/);
+  assert.match(merged, /sandbox-wsl[\s\S]*maskWindowsDrive: true/);
+
+  const inspected = inspectPolicyFromPatch(SHIPPED, merged);
+  assert.equal(inspected.editable, true);
+  assert.equal(inspected.hasOverrides, true);
+  assert.deepEqual(inspected.drifts, []);
+  assert.deepEqual(inspected.nestedRowIds, []);
+  assert.equal(inspected.posture, "custom");
+  assert.deepEqual(inspected.policy, {
+    distro: "Debian",
+    sessionSandbox: "true",
+    agentBackend: "native",
+    writableRoots: ["~/.npm", "~/.cache"],
+    denyReads: ["~/.ssh"],
+    socketIsolation: "strict",
+    interopVisibility: "masked",
+    maskWindowsDrive: true,
+    networkIsolation: "none",
+  });
+
+  // Resetting removes policy keys while preserving user's non-WSL row & non-policy WSL settings.
+  const reset = removePolicyFromPatch(SHIPPED, merged);
+  assert.match(reset, /terminalFontFamily: JetBrains Mono/);
+  assert.match(reset, /loginShell: false/);
+  assert.match(reset, /wslPath: wsl\.exe/);
+  const afterReset = inspectPolicyFromPatch(SHIPPED, reset);
+  assert.deepEqual(afterReset.policy, DEFAULT_POLICY);
+  assert.deepEqual(afterReset.drifts, []);
+});
+
+test("mergePolicyIntoPatch from empty patch creates only needed rows and clean-resets to empty", () => {
+  const merged = mergePolicyIntoPatch(SHIPPED, "", {
+    writableRoots: ["~/.npm"],
+    denyReads: ["~/.ssh"],
+    socketIsolation: "strict",
+    interopVisibility: "masked",
+    maskWindowsDrive: true,
+    networkIsolation: "inherit",
+  });
+  const inspected = inspectPolicyFromPatch(SHIPPED, merged);
+  assert.equal(inspected.posture, "strict");
+  assert.deepEqual(inspected.drifts, []);
+
+  const reset = removePolicyFromPatch(SHIPPED, merged);
+  assert.equal(reset, "");
+  assert.equal(inspectPolicyFromPatch(SHIPPED, reset).hasOverrides, false);
+});
+
+test("inspectPolicyFromPatch detects cross-row drifts, block YAML lists, broken nested rows, and readonly JSON", () => {
+  const drifted = [
+    "- id: wsl-shell",
+    "  config:",
+    "    distro: Debian",
+    "",
+    extractShippedPresetBlock(SHIPPED).replace(
+      "agentBackend: auto",
+      [
+        "agentBackend: auto",
+        "                  writableRoots:",
+        "                    - ~/.npm",
+        "                  denyReads:",
+        "                    - ~/.ssh",
+        "                  socketIsolation: strict",
+        "                  interopVisibility: masked",
+        "                  maskWindowsDrive: true",
+      ].join("\n"),
+    ),
+  ].join("\n");
+
+  const inspected = inspectPolicyFromPatch(SHIPPED, drifted);
+  assert.equal(inspected.editable, true);
+  assert.deepEqual(inspected.nestedRowIds, ["wsl-shell"]);
+  assert.ok(inspected.drifts.includes("writableRoots: wsl-shell vs wsl-fs"));
+  assert.ok(inspected.drifts.includes("writableRoots: preset-wsl vs sandbox-wsl"));
+  assert.ok(inspected.drifts.includes("denyReads: wsl-shell vs wsl-fs"));
+  assert.ok(inspected.drifts.includes("denyReads: preset-wsl vs subprocess-wsl"));
+  assert.ok(inspected.drifts.includes("denyReads: preset-wsl vs sandbox-wsl"));
+  assert.ok(inspected.drifts.includes("socketIsolation: preset-wsl vs fs-routing"));
+  assert.ok(inspected.drifts.includes("socketIsolation: preset-wsl vs sandbox-wsl"));
+  assert.ok(inspected.drifts.includes("interopVisibility: preset-wsl vs fs-routing"));
+  assert.ok(inspected.drifts.includes("interopVisibility: preset-wsl vs sandbox-wsl"));
+  assert.ok(inspected.drifts.includes("maskWindowsDrive: preset-wsl vs fs-routing"));
+  assert.ok(inspected.drifts.includes("maskWindowsDrive: preset-wsl vs sandbox-wsl"));
+  assert.deepEqual(findNestedRowIds("- id: wsl-shell\n- id: wsl-fs\n"), ["wsl-shell", "wsl-fs"]);
+
+  // Saving over drifted + nested broken rows heals them.
+  const healed = mergePolicyIntoPatch(SHIPPED, drifted, inspected.policy);
+  const rechecked = inspectPolicyFromPatch(SHIPPED, healed);
+  assert.deepEqual(rechecked.drifts, []);
+  assert.deepEqual(rechecked.nestedRowIds, []);
+
+  const readonly = inspectPolicyFromPatch(SHIPPED, '[{"id":"ui-theme"}]');
+  assert.equal(readonly.editable, false);
+  assert.ok(typeof readonly.readonlyReason === "string" && readonly.readonlyReason.length > 0);
+});
+
+test("writePatchFileAtomic and readPatchFileSafe manage files cleanly without stale temp files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-policy-write-"));
+  try {
+    const file = join(dir, "nested", "cordis.patch.yml");
+    assert.equal(readPatchFileSafe(file), "");
+    writePatchFileAtomic(file, "# ok\n[]\n");
+    assert.equal(readPatchFileSafe(file), "# ok\n[]\n");
+    assert.equal(existsSync(file), true);
+    mkdirSync(dirname(file), { recursive: true });
+    assert.throws(() => writePatchFileAtomic(join(dir, "nested"), "bad"), Error);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("detectDistroToolchainCaches runs a static probe script and maps returned preset ids", async () => {
+  /** @type {string[][]} */
+  const calls = [];
+  const res = await detectDistroToolchainCaches("Ubuntu", {
+    wslPath: "wsl.exe",
+    run: async (argv) => {
+      calls.push(argv);
+      return "npm\ncargo\ncargo\ngo\n";
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]?.slice(0, 5), ["wsl.exe", "-d", "Ubuntu", "--exec", "sh"]);
+  assert.deepEqual(res.detectedPresets, ["npm", "cargo", "go"]);
+  assert.deepEqual(res.detectedPaths, ["~/.npm", "~/.cargo/registry", "~/.cargo/git", "~/go/pkg/mod"]);
+
+  const dir = mkdtempSync(join(tmpdir(), "dsh-policy-detect-"));
+  try {
+    const fakeWsl = join(dir, "fake-wsl.mjs");
+    writeFileSync(fakeWsl, 'console.log("pnpm");\n');
+    const viaFake = await detectDistroToolchainCaches("", { wslPath: fakeWsl });
+    assert.deepEqual(viaFake.detectedPresets, ["pnpm"]);
+    assert.deepEqual(viaFake.detectedPaths, ["~/.local/share/pnpm"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensureDistroWritableRoots passes validated paths as positional args and parses results", async () => {
+  /** @type {string[][]} */
+  const calls = [];
+  const result = await ensureDistroWritableRoots("Ubuntu", ["~/.npm", "~/.cargo/registry", "/tmp/symlink"], {
+    wslPath: "wsl.exe",
+    run: async (argv) => {
+      calls.push(argv);
+      return [
+        "CREATED|~/.npm",
+        "EXIST|~/.cargo/registry",
+        "REJECT|symlink|/tmp/symlink",
+      ].join("\n");
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]?.slice(0, 5), ["wsl.exe", "-d", "Ubuntu", "--exec", "sh"]);
+  assert.equal(calls[0]?.[5], "-c");
+  assert.equal(calls[0]?.[7], "dsh-mkdir");
+  assert.deepEqual(calls[0]?.slice(8), ["~/.npm", "~/.cargo/registry", "/tmp/symlink"]);
+  assert.deepEqual(result, {
+    created: ["~/.npm"],
+    existing: ["~/.cargo/registry"],
+    rejected: [{ path: "/tmp/symlink", reason: "symlink" }],
+  });
+
+  await assert.rejects(() => ensureDistroWritableRoots("Ubuntu", []), PolicyValidationError);
+  await assert.rejects(() => ensureDistroWritableRoots("Ubuntu/bad", ["~/.npm"]), PolicyValidationError);
+});

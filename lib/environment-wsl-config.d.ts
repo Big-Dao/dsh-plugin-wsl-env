@@ -13,6 +13,7 @@
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { EnvironmentRegistry, EnvironmentTransport } from "@deepseek-ai/dsh-environment";
+import { type SocketIsolation } from "./socket-isolation.js";
 /** Internal Docker Desktop helper distros excluded by default. */
 export declare const DEFAULT_EXCLUDED_DISTROS: readonly ["docker-desktop", "docker-desktop-data"];
 /** Configuration schema for {@link apply}. */
@@ -33,6 +34,12 @@ export interface WslEnvironmentDiscoveryConfig {
     sessionSandbox: boolean | "auto";
     /** Shadow `/mnt` inside `bwrap`. */
     maskWindowsDrive: boolean;
+    /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+    interopVisibility?: "visible" | "masked" | "disabled";
+    /** Socket masking stance inside `bwrap`. */
+    socketIsolation: SocketIsolation;
+    /** Distro paths hidden inside confined sessions. */
+    denyReads: string[];
     /** Network namespace stance (`"inherit"` or `"none"`). */
     networkIsolation: "inherit" | "none";
     /** Extra physical Linux directories granted read-write under `workspace-write`. */
@@ -43,6 +50,10 @@ export interface WslEnvironmentDiscoveryConfig {
     nodePath: string;
     /** Optional host path override for `daemon.js`. */
     daemonPath: string;
+    /** Optional in-distro ripgrep binary path or command name; empty auto-probes `rg`. */
+    ripgrepPath: string;
+    /** Additional termination grace (ms) added to caller `killGraceMs` before SIGKILL. */
+    killGraceMs: number;
 }
 export declare const name = "environment-wsl-config";
 export declare const inject: string[];
@@ -55,11 +66,16 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     sandboxMode: z<"workspace-write" | "danger-full-access" | "read-only", "workspace-write" | "danger-full-access" | "read-only", "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
     maskWindowsDrive: z<boolean, boolean, "defined">;
+    interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
+    socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
+    denyReads: z<string[], string[], "defined">;
     networkIsolation: z<"inherit" | "none", "inherit" | "none", "defined">;
     writableRoots: z<string[], string[], "defined">;
     readonlySubpaths: z<string[], string[], "defined">;
     nodePath: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;
+    ripgrepPath: z<string, string, "defined">;
+    killGraceMs: z<number, number, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     wslPath: z<string, string, "defined">;
     include: z<string[], string[], "defined">;
@@ -69,11 +85,16 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     sandboxMode: z<"workspace-write" | "danger-full-access" | "read-only", "workspace-write" | "danger-full-access" | "read-only", "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
     maskWindowsDrive: z<boolean, boolean, "defined">;
+    interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
+    socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
+    denyReads: z<string[], string[], "defined">;
     networkIsolation: z<"inherit" | "none", "inherit" | "none", "defined">;
     writableRoots: z<string[], string[], "defined">;
     readonlySubpaths: z<string[], string[], "defined">;
     nodePath: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;
+    ripgrepPath: z<string, string, "defined">;
+    killGraceMs: z<number, number, "defined">;
 }>>, "plain">;
 /**
  * Filter and deduplicate discovered distro names using optional `include`

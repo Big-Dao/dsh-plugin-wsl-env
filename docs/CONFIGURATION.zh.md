@@ -13,10 +13,12 @@ profile 设置存放在 `$DSH_HOME/profiles/<name>/cordis.patch.yml`。可以用
 profile 层可以按 `id` 指向顶层行。这一层的插件行包括 `fs-routing`、
 `directory-picker-wsl`、`subprocess-wsl`、`sandbox-wsl`、`wsl-shell-env`、`wsl-preflight`、
 `auto-preset`、`wsl-cwd-prompt`、`wsl-worktree-grants`、`wsl-update-check`、
-`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-env-client-host` 和 `preset-wsl`。
+`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-env-client-host` 和 `preset-wsl`。
 `wsl-shell`、`wsl-fs` 与 `wsl-doctor-tool` 嵌套在
 `preset-wsl.config.plugins` 内；直接按这些 id 配置的 profile 条目会被忽略，
 并产生 `patch: entry <id> not found` 警告。
+
+> **可视化配置入口**：日常修改默认发行版、`sessionSandbox`、`agentBackend`、安全档位、`writableRoots` 与 `denyReads`，可以直接在左侧边栏 **WSL 环境** 面板的 **沙箱与工具链缓存策略** 卡片中调整并保存（支持一键探测发行版内已存在的 npm / pnpm / yarn / cargo / pip-uv / go 缓存目录、二次确认一键创建缺失的 `writableRoots` 目录，以及一键同步 `preset-wsl`、`subprocess-wsl`、`fs-routing` 与 `sandbox-wsl` 四处配置并保留其他个人条目）。修改保存后重启 DeepSeek Harness 生效。
 
 根级的 `- id: wsl-shell` / `wsl-fs` 条目会去 patch 一个在随包组合里并不存在的
 顶层行，因此被忽略并给出告警；缩进在 `- insert:` 下的条目是另一回事——它会新增
@@ -190,6 +192,10 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `wsl-plugin-update` | `cacheMs` | `600000` | 面板内版本答案的新鲜时间，单位毫秒。卡片显示已安装/运行中的插件版本与最新的可安装稳定版；「一键升级」只在点击时调用宿主插件管理器的 `updateBundle`。 |
 | `sandbox-wsl` | `wslPath` | `wsl.exe` | 发行版侧 `bwrap` 探测与工作区物理目录检查使用的 `wsl.exe`。 |
 | | `writableRoots` | `[]` | 发行版工作区在 `workspace-write` 下的额外可写目录；与 `wsl-shell`/`wsl-fs` 用同一列表。git 快照的 scratch 不在这里——它由 spawn 的环境声明并自动授予。 |
+| | `denyReads` | `[]` | 对经 `ctx.sandbox` 下发的受限命令隐藏的发行版路径；与 `wsl-shell`/`wsl-fs`/`subprocess-wsl` 保持同步。 |
+| | `socketIsolation` | `'off'` | 发行版 `bwrap` 的套接字掩蔽策略（`off` / `session-bus` / `strict`）。 |
+| | `interopVisibility` | —（跟随 `maskWindowsDrive`） | Windows interop 可见性（`visible` / `masked` / `disabled`）；设置后覆盖 `maskWindowsDrive`。 |
+| | `maskWindowsDrive` | `false` | 是否在发行版 `bwrap` 中遮蔽 `/mnt` Windows 盘符。 |
 | | `runnerCommand` | `[]` | 宿主链的 runner 覆盖，原样转发给随包的 `LocalSandboxProvider`；非空时跳过平台链选择与探测，此时 `runnerFailureSignatures` 必须同时给出。 |
 | | `runnerFailureSignatures` | `[]` | 宿主 runner 自行拒绝 profile 时打印的 stderr 子串，与 `runnerCommand` 配套。 |
 | | `probeTimeoutMs` | `5000` | 宿主链每次功能性探测的超时，单位毫秒。 |
@@ -428,7 +434,7 @@ Windows 可执行文件。doctor 的 `sandbox.isolation` 行报告生效档位�
 - **探测失败按 fail closed 处理**：无法读取发行版路径事实时，受限命令报 `SANDBOX_UNAVAILABLE`，文件工具报 `FS_IO_ERROR`（`denyReads: could not read the distro's path facts`），搜索被拒。修复发行版访问或清空 `denyReads` 即可恢复。
 - **配置冲突拒绝**：名单覆盖当前工作区或包含 `writableRoots` 条目时，受限命令与受限写入均报 `SANDBOX_INVALID_ROOT`；反之允许工作区或可写根内部包含被屏蔽的子路径（屏蔽优先级更高）。
 - **物理路径判重与权限模式规则**：文件工具按 `realpath` 比较目标，工作区内软链接无法绕过；`listDir` 自动隐去父目录下的受控子项；变更操作在 `workspace-write` 下拦截名单目录内的新建/写/删/改，单次提权至 `danger-full-access` 会解除该次变更守卫；读取守卫始终遵循部署默认模式，而搜索守卫无视权限模式（即使处于 `danger-full-access` 会话，命中名单或非规范工作区外搜索目标仍被拒绝，且若工作目录经软链接到达须使用相对路径）。`-L`/`--follow`、`-f`/`--file`、`--ignore-file` 及 `--` 前的位置参数会导致搜索直接拒绝。
-- **两步判定与根平面边界**：路径解析与实际读写/启动 `rg` 之间存在极短两步时间窗（本版不封堵）；根平面（GUI 文件树、目录选择器、用户终端、`fs-routing`、`sandbox-wsl`）不受 `denyReads` 约束。
+- **两步判定与根平面边界**：路径解析与实际读写/启动 `rg` 之间存在极短两步时间窗（本版不封堵）；GUI 文件树、目录选择器、用户终端与 `fs-routing` 不受 `denyReads` 约束，而根平面 `sandbox-wsl` 现已通过策略配置与 `wsl-shell`/`wsl-fs` 同步应用 `denyReads` 与隔离掩蔽。
 
 `pnpm run probe:sandbox` 会实测验证上述遮蔽行为与优先级覆盖关系。
 

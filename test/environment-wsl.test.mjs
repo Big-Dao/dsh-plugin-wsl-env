@@ -22,13 +22,17 @@ import { Context } from "@deepseek-ai/cordis";
 import EnvironmentRegistry, { EnvironmentError } from "@deepseek-ai/dsh-environment";
 import {
   DAEMON_NODE_RANGE,
+  DEFAULT_KILL_GRACE_MS,
   createWslEnvironmentTransport,
   environmentDaemonCacheScript,
   isSupportedDaemonNode,
+  parseDaemonBanner,
   resetDistroNodeCacheForTests,
+  resetDistroRipgrepCacheForTests,
   resetEnvironmentDaemonCacheForTests,
   resolveDefaultDaemonPath,
   resolveDistroNode,
+  resolveDistroRipgrep,
   stageEnvironmentDaemon,
 } from "../lib/environment-wsl-core.js";
 import * as environmentWslPlugin from "../lib/environment-wsl.js";
@@ -93,13 +97,34 @@ check("isSupportedDaemonNode enforces ^24.22.3 || >=26.13.1 strictly", () => {
   }
 });
 
+check("parseDaemonBanner parses real protocol 1.0 daemon.js banner and rejects malformed inputs", () => {
+  const realDaemon = readFileSync(resolveDefaultDaemonPath(), "utf8");
+  const parsed = parseDaemonBanner(realDaemon);
+  assert.ok(parsed !== undefined, "real installed daemon.js carries banner");
+  assert.equal(parsed.protocolMajor, 1);
+  assert.deepEqual(parsed.protocol, { major: 1, minor: 0 });
+  assert.deepEqual(parsed.capabilities, []);
+  assert.equal(parsed.node, DAEMON_NODE_RANGE);
+
+  assert.equal(parseDaemonBanner("// not-a-daemon-banner\n")?.protocolMajor, undefined);
+  assert.equal(parseDaemonBanner("// dsh-environment-daemon {broken"), undefined);
+  assert.equal(parseDaemonBanner("// dsh-environment-daemon []"), undefined);
+  assert.equal(parseDaemonBanner('// dsh-environment-daemon {"protocol":3}')?.protocolMajor, 3);
+});
+
 check("environmentDaemonCacheScript validates sha256 digest and emits atomic cache steps", () => {
   const digest = "a".repeat(64);
-  const script = environmentDaemonCacheScript(digest);
-  assert.match(script, /umask 077/);
-  assert.match(script, new RegExp(`\\.cache/dsh-wsl/environment/${digest}`));
-  assert.match(script, /sha256sum/);
-  assert.match(script, /mv -f "\$tmp" "\$target"/);
+  const legacyScript = environmentDaemonCacheScript(digest);
+  assert.match(legacyScript, /umask 077/);
+  assert.match(legacyScript, new RegExp(`\\.cache/dsh-wsl/environment/${digest}`));
+  assert.match(legacyScript, /daemon\.js/);
+  assert.match(legacyScript, /sha256sum/);
+  assert.match(legacyScript, /mv -f "\$tmp" "\$target"/);
+
+  const p1Script = environmentDaemonCacheScript(digest, 1);
+  assert.match(p1Script, new RegExp(`\\.cache/dsh-wsl/environment/p1/${digest}`));
+  assert.match(p1Script, /daemon-1\.js/);
+
   assert.throws(() => environmentDaemonCacheScript("not-a-digest"), RangeError);
   assert.throws(() => environmentDaemonCacheScript("a".repeat(64) + ";id"), RangeError);
 });
@@ -212,6 +237,44 @@ check("resolveDistroNode caches supported versions and retries after failure", a
   }
 });
 
+check("resolveDistroRipgrep accepts explicit Linux paths, caches probed rg, and degrades cleanly when missing", async () => {
+  resetDistroRipgrepCacheForTests();
+  assert.equal(await resolveDistroRipgrep({ distro: "ubuntu", ripgrepPath: " /opt/bin/rg " }), "/opt/bin/rg");
+
+  const dir = mkdtempSync(join(tmpdir(), "dsh-env-rg-"));
+  try {
+    const fakeWsl = join(dir, "fake-rg-wsl.mjs");
+    const countFile = join(dir, "rg-count.txt");
+    writeFileSync(
+      fakeWsl,
+      [
+        'import { appendFileSync } from "node:fs";',
+        `appendFileSync(${JSON.stringify(countFile)}, "1\\n");`,
+        'if (process.env.FAKE_RG_FAIL === "1") process.exit(1);',
+        'process.stdout.write((process.env.FAKE_RG_PATH ?? "") + "\\n");',
+      ].join("\n"),
+    );
+
+    process.env.FAKE_RG_FAIL = "1";
+    assert.equal(await resolveDistroRipgrep({ distro: "ubuntu", wslPath: fakeWsl }), undefined);
+
+    process.env.FAKE_RG_FAIL = "0";
+    process.env.FAKE_RG_PATH = "";
+    assert.equal(await resolveDistroRipgrep({ distro: "ubuntu", wslPath: fakeWsl }), undefined);
+
+    process.env.FAKE_RG_PATH = "/usr/bin/rg";
+    assert.equal(await resolveDistroRipgrep({ distro: "ubuntu", wslPath: fakeWsl }), "/usr/bin/rg");
+    assert.equal(await resolveDistroRipgrep({ distro: "ubuntu", wslPath: fakeWsl }), "/usr/bin/rg");
+    const hits = readFileSync(countFile, "utf8").trim().split("\n").filter(Boolean).length;
+    assert.equal(hits, 3, "only positive ripgrep discovery is cached");
+  } finally {
+    delete process.env.FAKE_RG_FAIL;
+    delete process.env.FAKE_RG_PATH;
+    resetDistroRipgrepCacheForTests();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 check("createWslEnvironmentTransport composes scope + bwrap + teardown and honors fail-closed gates", async () => {
   /** @type {Array<{ cmd: string, args: readonly string[] }>} */
   const spawned = [];
@@ -237,9 +300,11 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
     maskInterop: true,
     denyMasks: { dirs: ["/home/andy/.ssh"], files: ["/home/andy/.netrc"] },
     nodePath: "/usr/bin/node",
+    killGraceMs: DEFAULT_KILL_GRACE_MS,
     token: () => "tok123",
     checkNode: async () => "v24.22.3",
-    stageDaemon: async () => "/home/andy/.cache/dsh-wsl/environment/aa/daemon.js",
+    stageDaemon: async () => "/home/andy/.cache/dsh-wsl/environment/p1/aa/daemon-1.js",
+    resolveRipgrep: async () => "/usr/bin/rg",
     checkBwrap: async () => true,
     checkWorkspaceRoot: async () => {},
     probeScope: async () => "ok\n",
@@ -263,19 +328,38 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
   assert.equal(argv.includes("--tmpfs"), true);
   const hookIdx = argv.indexOf("/home/andy/proj/.git/hooks");
   assert.deepEqual(argv.slice(hookIdx - 1, hookIdx + 2), ["--ro-bind", "/home/andy/proj/.git/hooks", "/home/andy/proj/.git/hooks"]);
-  assert.deepEqual(argv.slice(-4), ["/usr/bin/node", "/home/andy/.cache/dsh-wsl/environment/aa/daemon.js", "serve", "--stdio"]);
+  assert.deepEqual(argv.slice(-6), ["/usr/bin/node", "/home/andy/.cache/dsh-wsl/environment/p1/aa/daemon-1.js", "serve", "--stdio", "--ripgrep", "/usr/bin/rg"]);
 
   lastChild?.stderr.write("oops on stderr\n");
+  // Exercise small combined killGraceMs escalation on a short-grace transport.
   channel.close();
   channel.close(); // idempotent
   assert.equal(stopped.length, 1);
   assert.equal(stopped[0]?.unit, "dsh-wsl-ubuntu-tok123");
   assert.equal(lastChild?.signals[0], "SIGTERM");
-  await new Promise((r) => setTimeout(r, 130));
-  assert.equal(lastChild?.signals.includes("SIGKILL"), true, "killGraceMs escalates to SIGKILL");
   lastChild?.emit("exit", 143, null);
   const endedErr = await channel.ended;
   assert.match(endedErr.message, /exited with code 143: oops on stderr/);
+
+  // Short-grace escalation + huge graceMs clamping without overflow.
+  const shortChild = new FakeChild();
+  const shortTransport = createWslEnvironmentTransport({
+    distro: "ubuntu",
+    sandbox: false,
+    sessionSandbox: false,
+    killGraceMs: 10,
+    checkNode: async () => "v24.22.3",
+    stageDaemon: async () => "/d/daemon-1.js",
+    resolveRipgrep: async () => undefined,
+    spawnProcess: () => asSpawned(shortChild),
+  });
+  const shortCh = await shortTransport.open({ signal: new AbortController().signal, killGraceMs: 25 });
+  shortCh.close();
+  await new Promise((r) => setTimeout(r, 130));
+  assert.equal(shortChild.signals.includes("SIGKILL"), true, "killGraceMs escalates to SIGKILL");
+
+  const hugeCh = await shortTransport.open({ signal: new AbortController().signal, killGraceMs: 3_000_000_000 });
+  hugeCh.close();
 
   // Auto fallback to per-command bwrap when scope probe fails.
   spawned.length = 0;
@@ -285,6 +369,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
     resolveHome: async () => "/home/andy",
     checkNode: async () => "v24.22.3",
     stageDaemon: async () => "/d/daemon.js",
+    resolveRipgrep: async () => undefined,
     checkBwrap: async () => true,
     checkWorkspaceRoot: async () => {},
     probeScope: async () => "no-systemd\n",
@@ -335,6 +420,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
     sessionSandbox: false,
     checkNode: async () => "v24.22.3",
     stageDaemon: async () => "/d/daemon.js",
+    resolveRipgrep: async () => undefined,
     spawnProcess: (cmd, args) => {
       spawned.push({ cmd, args });
       return asSpawned(new FakeChild());
@@ -476,7 +562,8 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
 
     // Cross-platform Node fake acting as wsl.exe:
     // - `node -v` answers `process.version`
-    // - `sh -c ...sha256sum...` stages daemon.js inside `dir/cache/<digest>/daemon.js`
+    // - `sh -c ...command -v...` exits cleanly without spawning node
+    // - `sh -c ...sha256sum...` stages daemon.js inside `dir/cache/...`
     // - `--exec ... node <daemon> serve --stdio` runs the real daemon directly over stdio
     const stageTarget = join(dir, `staged-${digest.slice(0, 12)}.js`);
     writeFileSync(
@@ -490,6 +577,7 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
         'const execIdx = argv.indexOf("--exec");',
         'const inner = execIdx >= 0 ? argv.slice(execIdx + 1) : argv;',
         'if (inner.includes("-v")) { process.stdout.write(process.version + "\\n"); process.exit(0); }',
+        'if (inner[0] === "sh" && inner[1] === "-c" && (inner[2] ?? "").includes("command -v")) { process.exit(0); }',
         'if (inner[0] === "sh" && inner[1] === "-c" && (inner[2] ?? "").includes("sha256sum")) {',
         '  const parts = [];',
         '  process.stdin.on("data", (c) => parts.push(c));',
@@ -550,6 +638,22 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
     assert.deepEqual(outcome, { out: "ok-wsl", code: 0, text: "from-wsl-env", echoed: "pong:ping" });
     assert.deepEqual(originCalls, ["ping"]);
 
+    // Signal abort during an active run cancels cleanly and keeps handle healthy.
+    const cancelCtrl = new AbortController();
+    const slowRunner = ctx.environments.define(
+      async (/** @type {{ nodeBin: string }} */ { nodeBin }, env) => {
+        await env.exec([nodeBin, "-e", "setTimeout(() => {}, 10000)"]);
+        return { ok: true };
+      },
+      { result: zod.object({ ok: zod.boolean() }) },
+    );
+    const slowPromise = slowRunner(handle, { nodeBin: process.execPath }, { signal: cancelCtrl.signal });
+    setTimeout(() => cancelCtrl.abort(new Error("user cancelled")), 150);
+    await assert.rejects(
+      slowPromise,
+      (error) => error instanceof Error && (error.name === "AbortError" || /user cancelled|abort|cancel/iu.test(error.message) || error instanceof EnvironmentError),
+    );
+
     // Mid-run disconnect refuses replay and reports ENVIRONMENT_OUTCOME_UNKNOWN.
     let dropChannel = () => {};
     const dropHandle = ctx.environments.handle("wsl-drop");
@@ -597,8 +701,83 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
     await ctx.fiber.dispose();
     resetEnvironmentDaemonCacheForTests();
     resetDistroNodeCacheForTests();
+    resetDistroRipgrepCacheForTests();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+check("environment-wsl honors interopVisibility, socketIsolation, and denyReads inside bwrap", async () => {
+  /** @type {string[][]} */
+  const spawnedArgs = [];
+  const transport = createWslEnvironmentTransport({
+    distro: "ubuntu",
+    cwd: "/home/andy/proj",
+    sandbox: true,
+    sandboxMode: "workspace-write",
+    sessionSandbox: false,
+    interopVisibility: "masked",
+    maskWindowsDrive: false,
+    socketIsolation: "strict",
+    denyReads: ["~/.ssh", "~/.npmrc"],
+    checkNode: async () => "v24.22.3",
+    stageDaemon: async () => "/home/andy/.cache/dsh-wsl/environment/p1/aa/daemon-1.js",
+    resolveRipgrep: async () => "/usr/bin/rg",
+    checkBwrap: async () => true,
+    checkWorkspaceRoot: async () => {},
+    probeSockets: async () => "R /run/user/1000\nU /run/user/1000/bus\nS /run/dbus/system_bus_socket\n",
+    probeDenyReads: async () => "d /home/andy/.ssh\nf /home/andy/.npmrc\n",
+    spawnProcess: (_cmd, args) => {
+      spawnedArgs.push([...args]);
+      return asSpawned(new FakeChild());
+    },
+  });
+
+  const channel = await transport.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  const argv = spawnedArgs[0] ?? [];
+  assert.ok(argv.includes("/mnt"), "interopVisibility masked shadows /mnt");
+  assert.ok(argv.includes("/run/WSL"), "strict socketIsolation shadows /run/WSL");
+  assert.ok(argv.includes("/run/user/1000/bus"), "strict socketIsolation masks user bus");
+  assert.ok(argv.includes("/run/dbus/system_bus_socket"), "strict socketIsolation masks system bus");
+  assert.ok(argv.includes("/home/andy/.ssh"), "denyReads hides ~/.ssh dir");
+  assert.ok(argv.includes("/home/andy/.npmrc"), "denyReads hides ~/.npmrc file");
+  channel.close();
+
+  // Conflicting denyReads fails closed before spawning daemon.
+  const conflicting = createWslEnvironmentTransport({
+    distro: "ubuntu",
+    cwd: "/home/andy/proj",
+    sandbox: true,
+    sandboxMode: "workspace-write",
+    sessionSandbox: false,
+    denyReads: ["/home/andy/proj"],
+    checkNode: async () => "v24.22.3",
+    stageDaemon: async () => "/home/andy/.cache/dsh-wsl/environment/p1/aa/daemon-1.js",
+    resolveRipgrep: async () => undefined,
+    checkBwrap: async () => true,
+    checkWorkspaceRoot: async () => {},
+    probeDenyReads: async () => "d /home/andy/proj\n",
+  });
+  await assert.rejects(
+    conflicting.open({ signal: new AbortController().signal, killGraceMs: 100 }),
+    /denyReads conflict/,
+  );
+
+  // Invalid denyReads fails fast at transport creation and plugin mount.
+  assert.throws(() => createWslEnvironmentTransport({ distro: "ubuntu", denyReads: ["~alice/.ssh"] }), /denyReads:/);
+  assert.throws(
+    () => environmentWslPlugin.apply(
+      /** @type {any} */ (new Context()),
+      environmentWslPlugin.Config({ distro: "ubuntu", denyReads: ["~alice/.ssh"] }),
+    ),
+    /denyReads:/,
+  );
+  assert.throws(
+    () => environmentWslConfigPlugin.apply(
+      /** @type {any} */ (new Context()),
+      environmentWslConfigPlugin.Config({ denyReads: ["~alice/.ssh"] }),
+    ),
+    /denyReads:/,
+  );
 });
 
 for (const [name, fn] of checks) {

@@ -118,17 +118,21 @@ check("only the requested keys change", () => {
     const fs = section(block, "wsl-fs", "persona");
     assert.match(shell, /^ {14}writableRoots: \["~\/.npm","~\/.cache"\]$/m);
     assert.match(fs, /^ {14}writableRoots: \["~\/.npm","~\/.cache"\]$/m);
+    const sandboxTail = block.slice(block.indexOf("- id: sandbox-wsl"));
+    assert.match(sandboxTail, /writableRoots: \["~\/.npm","~\/.cache"\]/);
   });
 
   check("--deny-reads writes the same list into wsl-shell, wsl-fs and a top-level subprocess-wsl row", () => {
     const block = applyEdits(presetBlock(source), { denyReads: ["~/.ssh", "~/.aws"] });
     const shell = section(block, "wsl-shell", "wsl-fs");
     const fs = section(block, "wsl-fs", "persona");
-    const tail = block.slice(block.indexOf("- id: subprocess-wsl"));
+    const tail = block.slice(block.indexOf("- id: subprocess-wsl"), block.indexOf("- id: sandbox-wsl"));
+    const sandboxTail = block.slice(block.indexOf("- id: sandbox-wsl"));
     assert.match(shell, /^ {14}denyReads: \["~\/.ssh","~\/.aws"\]$/m);
     assert.match(fs, /^ {14}denyReads: \["~\/.ssh","~\/.aws"\]$/m);
-    assert.match(tail, /^- id: subprocess-wsl\n {2}config:\n {4}denyReads: \["~\/.ssh","~\/.aws"\]$/);
+    assert.match(tail, /^- id: subprocess-wsl\n {2}config:\n {4}denyReads: \["~\/.ssh","~\/.aws"\]\n*$/);
     assert.doesNotMatch(tail, /distro:/, "omit distro when unset instead of writing deprecated distro: ''");
+    assert.match(sandboxTail, /^- id: sandbox-wsl\n {2}config:\n {4}denyReads: \["~\/.ssh","~\/.aws"\]$/);
   });
 
   check("--strict --distro --deny-reads composes cleanly with zero warnings onto cordis.patch.yml", () => {
@@ -159,12 +163,16 @@ check("only the requested keys change", () => {
     const shellRow = envRows.find((row) => row.id === "wsl-shell");
     const fsRow = envRows.find((row) => row.id === "wsl-fs");
     const subRow = composed.find((row) => row.id === "subprocess-wsl");
+    const sandboxRow = composed.find((row) => row.id === "sandbox-wsl");
     assert.deepEqual(shellRow?.config?.denyReads, ["~/.ssh", "~/.aws"]);
     assert.deepEqual(fsRow?.config?.denyReads, ["~/.ssh", "~/.aws"]);
     assert.deepEqual(subRow?.config?.denyReads, ["~/.ssh", "~/.aws"]);
+    assert.deepEqual(sandboxRow?.config?.denyReads, ["~/.ssh", "~/.aws"]);
     assert.equal(subRow?.config?.distro, "Debian");
     assert.equal(shellRow?.config?.maskWindowsDrive, true);
     assert.equal(shellRow?.config?.socketIsolation, "strict");
+    assert.equal(sandboxRow?.config?.maskWindowsDrive, true);
+    assert.equal(sandboxRow?.config?.socketIsolation, "strict");
   });
 
   check("--deny-reads refuses invalid spellings and empty lists", () => {

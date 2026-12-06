@@ -45,6 +45,7 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env/open-in-app",
   "dsh-plugin-wsl-env/picker",
   "dsh-plugin-wsl-env/plugin-update",
+  "dsh-plugin-wsl-env/policy-route",
   "dsh-plugin-wsl-env/preflight",
   "dsh-plugin-wsl-env/sandbox-provider",
   "dsh-plugin-wsl-env/shell-env",
@@ -222,6 +223,7 @@ check("every inserted row imports, applies and stays active", async () => {
     assert.equal(raw(context.get("directoryPicker")) instanceof WslDirectoryPicker, true, "the picker takeover registered");
     assert.equal(registeredRoutes.includes("/api/wsl-env/status"), true, "the status row registered its route");
     assert.equal(registeredRoutes.includes("/api/wsl-env/plugin-update"), true, "the plugin-update row registered its route");
+    assert.equal(registeredRoutes.includes("/api/wsl-env/policy"), true, "the policy row registered its route");
     assert.equal(registeredRoutes.length >= 2, true, "the open-in-app row registered its route too");
     assert.equal(registeredCommands.length, 1, "the /wsl-doctor command registered");
     assert.equal(registeredTools.length, 0, "no model tool registers at the composition root (the doctor tool rides the preset; the working_directory replacement was removed 2026-12-01)");

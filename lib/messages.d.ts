@@ -295,6 +295,26 @@ declare const en: {
         skipped: number;
         note: string;
     }) => string;
+    /** `wsl-policy`: unsupported HTTP method. */
+    policyMethodNotAllowed: () => string;
+    /** `wsl-policy`: POST request lacked application/json or failed JSON parsing. */
+    policyInvalidJson: () => string;
+    /** `wsl-policy`: request body exceeded the maximum allowed size. */
+    policyPayloadTooLarge: () => string;
+    /** `wsl-policy`: writing the profile patch file failed. */
+    policyWriteFailed: ({ detail }: {
+        detail: string;
+    }) => string;
+    /** `wsl-policy`: distro cache detection failed. */
+    policyDetectFailed: ({ distro, detail }: {
+        distro: string;
+        detail: string;
+    }) => string;
+    /** `wsl-policy`: creating missing writableRoots directories failed. */
+    policyMkdirFailed: ({ distro, detail }: {
+        distro: string;
+        detail: string;
+    }) => string;
 };
 type Catalog = typeof en;
 type MessageKey = keyof Catalog;

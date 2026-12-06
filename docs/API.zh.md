@@ -17,13 +17,14 @@
 | `./subprocess` | `WslSubprocessRuntime` | 终端与子进程运行时 |
 | `./preflight` | `wsl-preflight` 行 | 会话启动预检提示（亦在插件加载时以 `startup: true` 执行一次） |
 | `./cwd-prompt` | `wsl-cwd-prompt` 行 | 将运行时上下文工作目录改写为发行版 POSIX 路径 |
-| `./environment-wsl` | `environment-wsl` 行（可选 `ctx.environments` 提供者） | 将单个 WSL 发行版注册到官方 `ctx.environments`，在 `bwrap` 与可选 systemd user scope 内运行 `@deepseek-ai/dsh-environment/daemon.js` |
-| `./environment-wsl-config` | `environment-wsl-config` 行（可选发现提供者） | 通过 `wsl.exe -l -q` 自动发现 WSL 发行版并惰性注册 `wsl-<distro>` 执行环境句柄（不覆盖显式 `environment-wsl` 行） |
+| `./environment-wsl` | `environment-wsl` 行（可选 `ctx.environments` 提供者） | 将单个 WSL 发行版注册到官方 `ctx.environments`，按协议 1.0 在 `bwrap` 与可选 systemd user scope 内运行 `@deepseek-ai/dsh-environment/daemon.js`（支持 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation` 与 `interopVisibility`） |
+| `./environment-wsl-config` | `environment-wsl-config` 行（可选发现提供者） | 通过 `wsl.exe -l -q` 自动发现 WSL 发行版并惰性注册 `wsl-<distro>` 执行环境句柄（不覆盖显式 `environment-wsl` 行；透传 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation` 与 `interopVisibility`） |
 | `./file-reference-wsl` | `traversalArgv`、`parseTraversalListing`、`FileReferenceTraversal`、… | `@` 补全用的发行版侧文件遍历策略（纯库，已构建并测试但尚未接入组合行，详见 ARCHITECTURE） |
 | `./wsl-doctor-tool` | `wsl-doctor-tool` 行 | `wsl_doctor` 模型工具：支持按范围（`depth`、`section`）进行进程内诊断 |
 | `./wsl-doctor-command` | `wsl-doctor-command` 行 | `/wsl-doctor` UI 命令：启动独立 doctor CLI 并直接在界面渲染结果，不进入模型历史 |
 | `./status` | `wsl-status` 行 | 侧边栏面板 `/api` 状态路由：查询已安装发行版、执行单发行版快速检查、`?distro=<name>&full=1` 完整只读诊断及显式 `POST` 的 `--fix-owned` 插件状态修复；最近结果跨重载持久化，加载时后台复核运行中发行版；`DELETE` 仅清除单个（`?distro=<name>`）或全部本地缓存结果，不探测发行版 |
 | `./plugin-update` | `wsl-plugin-update` 行 | 面板 `/api` 版本与升级路由：读取已安装与运行中版本、查询兼容的最新稳定版，并在点击确认后触发一键 `updateBundle` |
+| `./policy-route` | `wsl-policy` 行 | 面板 `/api` 策略配置路由：无损读写当前 profile 的 `cordis.patch.yml`（安全档位、`writableRoots`、`denyReads`）并在点击确认后探测发行版工具链缓存 |
 | `./paths` | `uncToPosix`、`toLinuxPath`、`toWorldPath`、… | Windows UNC 与 Linux POSIX 路径坐标转换工具 |
 | `./sandbox-provider` | `WslSandboxProvider` | 根平面 `ctx.sandbox` 提供者：将宿主机盘符根目录委托给随包 `LocalSandboxProvider`，为发行版 UNC 工作区返回发行版侧 `bwrap` profile |
 | `./worktree-grants` | `wsl-worktree-grants` 行 | 为 WSL 会话的 linked worktree 经 `ctx.sandboxPolicy` 将共享 `.git` 目录授权为额外可写根 |

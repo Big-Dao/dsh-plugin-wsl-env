@@ -81,6 +81,7 @@ functions.
 | `dsh-plugin-wsl-env/worktree-grants` | `wsl-worktree-grants` | [`lib/worktree-grants.js`](../lib/worktree-grants.js) | Linked-worktree shared Git-directory grants for WSL sessions: the distro-side mirror of upstream `sandbox-policy-git` (whose win32 gate skips Windows hosts while this plugin's distro bwrap honors additional writable roots). Registers through `ctx.sandboxPolicy.registerWritableRoot`, following and releasing with the Session's directory; advisory, never blocks a command. |
 | `dsh-plugin-wsl-env/update-check` | `wsl-update-check` | [`lib/update-check.js`](../lib/update-check.js) | Asks the app's plugin manager about a newer stable release about once a day and carries the fact in `DSH_WSL_PLUGIN_UPDATE`; never fetches on its own. |
 | `dsh-plugin-wsl-env/plugin-update` | `wsl-plugin-update` | [`lib/plugin-update.js`](../lib/plugin-update.js) | The sidebar panel's version and upgrade route (`GET`/`POST /api/wsl-env/plugin-update`): reports the installed/running plugin versions and the newest installable stable release from the host plugin manager's `listVersions`, cached for `cacheMs`; `POST` calls `updateBundle` only after a click in the panel and reports the host's restart, rollback, or refusal outcome. |
+| `dsh-plugin-wsl-env/policy-route` | `wsl-policy` | [`lib/policy-route.js`](../lib/policy-route.js) | The sidebar panel's security and cache policy route (`GET`/`POST /api/wsl-env/policy`): reads and non-destructively updates the active profile's `cordis.patch.yml`, synchronizing `writableRoots`, `denyReads`, and sandbox posture settings across `preset-wsl`, `subprocess-wsl`, `fs-routing`, and `sandbox-wsl`, and probes distro toolchain cache directories on request. |
 | `dsh-plugin-wsl-env/cwd-prompt` | `wsl-cwd-prompt` | [`lib/cwd-prompt.js`](../lib/cwd-prompt.js) | Rewrites the runtime context's working-directory entry to the distro's POSIX form; adds the one-sentence `wsl:shell` note; replaces `sandbox:policy` with a POSIX-only rendering; and suppresses the host `harness:source` value in WSL sessions. The last three are temporary adapters tracked in [UPSTREAM-PROMPT-ADAPTERS.md](UPSTREAM-PROMPT-ADAPTERS.md). |
 | `dsh-plugin-wsl-env/wsl-doctor-tool` | `wsl-doctor-tool` | [`lib/wsl-doctor-tool.js`](../lib/wsl-doctor-tool.js) | The `wsl_doctor` model tool: the doctor in-process (merging the live resident's state), scoped by `depth`/`section`, rendered as the itemized digest. |
 | `dsh-plugin-wsl-env/wsl-doctor-command` | `wsl-doctor-command` | [`lib/wsl-doctor-command.js`](../lib/wsl-doctor-command.js) | The `/wsl-doctor` UI command: spawns the standalone doctor CLI as a host subprocess and renders the same digest detached from model history. |
@@ -112,7 +113,7 @@ The environment is per session, not per process:
 | `subprocess-wsl` | at the app level, called the composition; the shipped `subprocess` row is disabled | because no session identity reaches the terminal controller, see below |
 | `workspace-files` | shipped, not replaced | its client half is the browser `file` resource provider the Sidebar previews need; it reads WSL paths through the routed root filesystem |
 | `fs-routing` | at the app level; the shipped `fs-sandbox` row is disabled | the root `ctx.fs` is session-less, and its write fence has no root-plane consumers |
-| `directory-picker-wsl`, `wsl-shell-env`, `auto-preset`, `wsl-preflight`, `wsl-update-check`, `wsl-cwd-prompt`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`, `wsl-env-client-host` | at the app level | they answer questions that are not scoped to a single preset; `shell-env` resolves its facts per session workspace, and the advisory/diagnosis rows must answer even when a session never opens |
+| `directory-picker-wsl`, `wsl-shell-env`, `auto-preset`, `wsl-preflight`, `wsl-update-check`, `wsl-cwd-prompt`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`, `wsl-policy`, `wsl-env-client-host` | at the app level | they answer questions that are not scoped to a single preset; `shell-env` resolves its facts per session workspace, and the advisory/diagnosis rows must answer even when a session never opens |
 | `wsl-doctor-tool` | inside `preset-wsl` (model-facing) | the tool surface follows the preset: a session on a Windows folder keeps the shipped tools |
 
 The preset mount requires the isolate realms. Without them the registry rejects the
@@ -688,6 +689,9 @@ src/peer-versions.ts         host-resolved peer versions handed to the standalon
                              doctor CLI
 src/picker.ts                WslDirectoryPicker (ctx.directoryPicker)
 src/plugin-update.ts         the panel's version and one-click upgrade route
+src/policy-config.ts         peer-free policy validator, non-destructive YAML
+                             patch editor, and distro toolchain cache detector
+src/policy-route.ts          the panel's security/cache policy route over /api
 src/ports.ts                 the listening-port snapshot behind DSH_WSL_PORTS
 src/preflight.ts             session-start environment advisories
 src/preset-choice.ts         whether a new session adopts the WSL preset (pure)

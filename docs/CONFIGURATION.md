@@ -15,10 +15,12 @@ include `fs-routing`, `directory-picker-wsl`, `subprocess-wsl`, `sandbox-wsl`,
 `wsl-shell-env`,
 `wsl-preflight`, `auto-preset`, `wsl-cwd-prompt`, `wsl-worktree-grants`,
 `wsl-update-check`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`,
-`wsl-env-client-host`, and `preset-wsl`. The `wsl-shell`, `wsl-fs` and
+`wsl-policy`, `wsl-env-client-host`, and `preset-wsl`. The `wsl-shell`, `wsl-fs` and
 `wsl-doctor-tool` rows are nested inside `preset-wsl.config.plugins`; a profile
 entry targeting those ids directly is ignored with a `patch: entry <id> not
 found` warning.
+
+> **Visual policy editor**: To configure default `distro`, `sessionSandbox`, `agentBackend`, sandbox postures, `writableRoots` toolchain caches, and `denyReads` without editing YAML by hand, use the **Sandbox & toolchain cache policy** card inside the **WSL Environment** sidebar panel (supports probing existing npm / pnpm / yarn / cargo / pip-uv / go caches in a distro, 2-step confirmed creation of missing `writableRoots` directories, and atomically synchronizing `preset-wsl`, `subprocess-wsl`, `fs-routing`, and `sandbox-wsl` while preserving unrelated entries). Restart DeepSeek Harness after saving for provider configs to reload.
 
 A root-level `- id: wsl-shell` / `wsl-fs` entry patches a top-level row that
 does not exist in the shipped composition, so it is ignored with a warning.
@@ -227,6 +229,10 @@ takes no configuration.
 | `wsl-plugin-update` | `cacheMs` | `600000` | How long the panel's version answer stays fresh, in milliseconds. The card shows the installed/running plugin versions and the newest installable stable release; **一键升级** calls the host plugin manager's `updateBundle` only on a click. |
 | `sandbox-wsl` | `wslPath` | `wsl.exe` | The `wsl.exe` the distro-side `bwrap` probe and the workspace bind's physical check spawn. |
 | | `writableRoots` | `[]` | Extra write grants for a distro workspace under `workspace-write`; use the same list as `wsl-shell`/`wsl-fs`. A git snapshot's scratch is not here — the spawn's environment declares it and it is granted automatically. |
+| | `denyReads` | `[]` | Distro paths hidden from confined commands dispatched through `ctx.sandbox`; kept synchronized with `wsl-shell`/`wsl-fs`/`subprocess-wsl`. |
+| | `socketIsolation` | `'off'` | Socket masking stance inside distro `bwrap` (`off` / `session-bus` / `strict`). |
+| | `interopVisibility` | — (follows `maskWindowsDrive`) | WSL interop visibility (`visible` / `masked` / `disabled`); overrides `maskWindowsDrive` when set. |
+| | `maskWindowsDrive` | `false` | Whether `/mnt` Windows drives are masked inside distro `bwrap`. |
 | | `runnerCommand` | `[]` | The host chain's runner override, forwarded unchanged to the shipped `LocalSandboxProvider`; non-empty skips the platform-chain selection and its probes, and then `runnerFailureSignatures` is required. |
 | | `runnerFailureSignatures` | `[]` | The stderr substrings a host runner prints when it refuses its own profile; required with `runnerCommand`. |
 | | `probeTimeoutMs` | `5000` | Per-probe timeout for the host chain, in milliseconds. |
@@ -634,9 +640,7 @@ Rules:
   precondition met (the top of this section): a command in a
   `danger-full-access` session has no masks, and under the default
   configuration a command can still read through a Windows program.
-- The root plane is not affected. The `fs-routing` row and the root
-  `sandbox-wsl` row have no such key: the GUI file tree, the directory picker
-  and a terminal the person opens still read a listed path.
+- Interactive and file-tree root surfaces remain unaffected. The `fs-routing` row has no `denyReads` key, so the GUI file tree, directory picker, and terminals opened by the user still read listed paths; meanwhile, the root `sandbox-wsl` row now enforces synchronized `denyReads`, `socketIsolation`, `interopVisibility`, and `maskWindowsDrive` for confined `ctx.sandbox` commands.
 
 `pnpm run probe:sandbox` measures the masks on a real machine: a listed
 directory is empty and read-only, a listed file cannot be read, and the mask

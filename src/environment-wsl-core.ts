@@ -22,10 +22,12 @@ import { createRequire } from "node:module";
 import type { EnvironmentChannel, EnvironmentOpenContext, EnvironmentTransport } from "@deepseek-ai/dsh-environment";
 import { pinnedWindowsEnv } from "./agent.js";
 import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
+import { EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, validateDenyReadsConfig } from "./deny-reads.js";
 import { toLinuxPath } from "./paths.js";
 import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js";
 import { probeSessionRuntime } from "./session-runtime.js";
 import { sessionScopePrefix, sessionScopeStopArgv, sessionScopeUnit, type SessionLimits } from "./session-scope.js";
+import { socketMasksFor, type SocketIsolation } from "./socket-isolation.js";
 import { ensureWritableRoots } from "./writable-roots.js";
 import { DEFAULT_WSL_PATH, linuxHome, runCapture } from "./wsl.js";
 
@@ -34,9 +36,67 @@ export const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";
 
 const DIGEST_RE = /^[0-9a-f]{64}$/u;
 const NODE_SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)/u;
+const BANNER_RE = /^\/\/\s*dsh-environment-daemon\s+(\{.*\})\s*$/u;
 const STDERR_CAP_BYTES = 4096;
 const STDERR_TAIL_CHARS = 512;
 const MIN_KILL_GRACE_MS = 100;
+export const DEFAULT_KILL_GRACE_MS = 2000;
+const MAX_NODE_TIMEOUT_MS = 2_147_483_647;
+
+/** Parsed metadata from line 1 of `@deepseek-ai/dsh-environment/daemon.js`. */
+export interface EnvironmentDaemonBanner {
+  readonly version?: string;
+  readonly protocol?: { readonly major: number; readonly minor: number } | number;
+  readonly protocolMajor?: number;
+  readonly capabilities?: readonly string[];
+  readonly node?: string;
+}
+
+/**
+ * Parse the protocol-1.0 JSON banner carried on line 1 of `daemon.js`
+ * (`// dsh-environment-daemon {...}`). Returns `undefined` when absent or
+ * malformed so older/custom daemon bundles stay stageable.
+ */
+export function parseDaemonBanner(source: string | Buffer): EnvironmentDaemonBanner | undefined {
+  const text = typeof source === "string" ? source : source.toString("utf8");
+  const newline = text.indexOf("\n");
+  const firstLine = (newline >= 0 ? text.slice(0, newline) : text).replace(/\r$/u, "").trim();
+  const match = BANNER_RE.exec(firstLine);
+  if (match?.[1] === undefined) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(match[1]);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+  const record = parsed as Record<string, unknown>;
+  const version = typeof record.version === "string" ? record.version : undefined;
+  const node = typeof record.node === "string" ? record.node : undefined;
+  const capabilities = Array.isArray(record.capabilities)
+    ? record.capabilities.filter((cap): cap is string => typeof cap === "string")
+    : undefined;
+  let protocol: EnvironmentDaemonBanner["protocol"];
+  let protocolMajor: number | undefined;
+  if (typeof record.protocol === "number" && Number.isInteger(record.protocol) && record.protocol >= 0) {
+    protocol = record.protocol;
+    protocolMajor = record.protocol;
+  } else if (typeof record.protocol === "object" && record.protocol !== null && !Array.isArray(record.protocol)) {
+    const p = record.protocol as Record<string, unknown>;
+    if (
+      typeof p.major === "number"
+      && Number.isInteger(p.major)
+      && p.major >= 0
+      && typeof p.minor === "number"
+      && Number.isInteger(p.minor)
+      && p.minor >= 0
+    ) {
+      protocol = { major: p.major, minor: p.minor };
+      protocolMajor = p.major;
+    }
+  }
+  return { version, protocol, protocolMajor, capabilities, node };
+}
 
 /**
  * Translate `.mjs` test fake paths to `[process.execPath, wslPath]` just like
@@ -47,6 +107,12 @@ const MIN_KILL_GRACE_MS = 100;
  */
 function wslCommand(wslPath: string): string[] {
   return wslPath.endsWith(".mjs") ? [process.execPath, wslPath] : [wslPath];
+}
+
+function wslProbeArgv(wslPath: string, argv: readonly string[]): string[] {
+  return wslPath.endsWith(".mjs") && argv[0] === wslPath
+    ? [process.execPath, wslPath, ...argv.slice(1)]
+    : [...argv];
 }
 
 /**
@@ -69,22 +135,27 @@ export function isSupportedDaemonNode(version: string): boolean {
 
 /**
  * Build the distro-side `sh -c` script that stages `daemon.js` into the
- * content-addressed user cache (`~/.cache/dsh-wsl/environment/<sha256>/daemon.js`),
- * verifies its sha256 digest before atomically moving it into place, and prints
- * the resolved Linux path to stdout.
+ * content-addressed user cache inside the distro (`~/.cache/dsh-wsl/environment/p<major>/<sha256>/daemon-<major>.js`
+ * for protocol >= 1, or `<sha256>/daemon.js` otherwise), verifies its sha256
+ * digest before atomically moving it into place, and prints the resolved
+ * Linux path to stdout.
  *
  * @param digest - lowercase 64-char hex sha256 digest of the daemon bundle.
+ * @param protocolMajor - optional protocol major from {@link parseDaemonBanner}.
  * @returns shell script expecting daemon bytes on stdin.
  */
-export function environmentDaemonCacheScript(digest: string): string {
+export function environmentDaemonCacheScript(digest: string, protocolMajor?: number): string {
   if (!DIGEST_RE.test(digest)) {
     throw new RangeError(`Invalid daemon sha256 digest "${digest}".`);
   }
+  const majorScoped = typeof protocolMajor === "number" && Number.isInteger(protocolMajor) && protocolMajor >= 1;
+  const relDir = majorScoped ? `p${protocolMajor}/${digest}` : digest;
+  const fileName = majorScoped ? `daemon-${protocolMajor}.js` : "daemon.js";
   return [
     "set -e",
     "umask 077",
-    `dir="$HOME/.cache/dsh-wsl/environment/${digest}"`,
-    'target="$dir/daemon.js"',
+    `dir="$HOME/.cache/dsh-wsl/environment/${relDir}"`,
+    `target="$dir/${fileName}"`,
     `if [ -r "$target" ] && [ "$(sha256sum "$target" | cut -d' ' -f1)" = "${digest}" ]; then printf '%s' "$target"; exit 0; fi`,
     'mkdir -p "$dir"',
     'tmp="$target.$$.tmp"',
@@ -110,6 +181,7 @@ export function resolveDefaultDaemonPath(): string {
 
 const stagedDaemons = new Map<string, Promise<string>>();
 const verifiedNodes = new Map<string, Promise<string>>();
+const resolvedRipgreps = new Map<string, Promise<string | undefined>>();
 
 /** Forget cached staged-daemon lookups (for tests). */
 export function resetEnvironmentDaemonCacheForTests(): void {
@@ -119,6 +191,11 @@ export function resetEnvironmentDaemonCacheForTests(): void {
 /** Forget cached distro Node version checks (for tests). */
 export function resetDistroNodeCacheForTests(): void {
   verifiedNodes.clear();
+}
+
+/** Forget cached distro ripgrep lookups (for tests). */
+export function resetDistroRipgrepCacheForTests(): void {
+  resolvedRipgreps.clear();
 }
 
 /**
@@ -205,12 +282,13 @@ export async function stageEnvironmentDaemon(options: StageDaemonOptions): Promi
     : resolveDefaultDaemonPath();
   const readSource = options.readSource ?? ((path: string) => readFile(path));
   const bytes = await readSource(sourcePath);
+  const banner = parseDaemonBanner(bytes);
   const digest = createHash("sha256").update(bytes).digest("hex");
-  const cacheKey = `${wslPath}\u0000${options.distro}\u0000${digest}`;
+  const cacheKey = `${wslPath}\u0000${options.distro}\u0000${digest}\u0000${banner?.protocolMajor ?? 0}`;
   const customHooks = options.readSource !== undefined || options.copy !== undefined;
   const existing = customHooks ? undefined : stagedDaemons.get(cacheKey);
   if (existing !== undefined) return existing;
-  const script = environmentDaemonCacheScript(digest);
+  const script = environmentDaemonCacheScript(digest, banner?.protocolMajor);
   const copy = options.copy ?? ((body: string, data: Buffer) => copyStdinToDistro(wslPath, options.distro, body, data, options.signal));
   const pending = copy(script, bytes).then((linuxPath) => {
     const trimmed = linuxPath.trim();
@@ -293,6 +371,64 @@ export async function resolveDistroNode(options: ResolveNodeOptions): Promise<st
   return pending;
 }
 
+/** Options for {@link resolveDistroRipgrep}. */
+export interface ResolveRipgrepOptions {
+  /** Target WSL distro name. */
+  distro: string;
+  /** `wsl.exe` path or `.mjs` test seam. */
+  wslPath?: string;
+  /** Optional explicit ripgrep path or command name inside the distro. */
+  ripgrepPath?: string;
+  /** Cancellation signal. */
+  signal?: AbortSignal;
+  /** Injectable runner (tests substitute). */
+  run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
+}
+
+/**
+ * Resolve an in-distro ripgrep executable (`rg` by default) to pass as
+ * `--ripgrep <path>` to `daemon.js`. Returns `undefined` without throwing when
+ * `rg` is missing so `glob`/`grep` degrade gracefully as in `environment-local`.
+ */
+export async function resolveDistroRipgrep(options: ResolveRipgrepOptions): Promise<string | undefined> {
+  const configured = options.ripgrepPath?.trim() ?? "";
+  if (configured.startsWith("/")) return configured;
+  const wslPath = options.wslPath ?? DEFAULT_WSL_PATH;
+  const target = configured.length > 0 ? configured : "rg";
+  const cacheKey = `${wslPath}\u0000${options.distro}\u0000${target}`;
+  const customRun = options.run !== undefined;
+  if (!customRun) {
+    const cached = resolvedRipgreps.get(cacheKey);
+    if (cached !== undefined) return cached;
+  }
+  const runner = options.run ?? ((argv: string[], signal?: AbortSignal) => runCapture(argv, signal));
+  const probeArgv = [
+    ...wslCommand(wslPath),
+    ...(options.distro.length > 0 ? ["-d", options.distro] : []),
+    "--exec",
+    "sh",
+    "-c",
+    'command -v "$1" 2>/dev/null || true',
+    "sh",
+    target,
+  ];
+  const pending = runner(probeArgv, options.signal)
+    .then((raw) => {
+      const firstLine = raw.split(/\r?\n/u)[0]?.trim() ?? "";
+      return firstLine.length > 0 ? firstLine : undefined;
+    })
+    .catch(() => undefined);
+  if (!customRun) {
+    resolvedRipgreps.set(cacheKey, pending);
+    void pending.then((resolved) => {
+      if (resolved === undefined && resolvedRipgreps.get(cacheKey) === pending) {
+        resolvedRipgreps.delete(cacheKey);
+      }
+    });
+  }
+  return pending;
+}
+
 /** Subset of `ChildProcess` required by {@link WslEnvironmentTransportOptions.spawnProcess}. */
 export type SpawnedDaemonProcess = Pick<ChildProcess, "stdin" | "stdout" | "stderr" | "kill" | "on">;
 
@@ -316,6 +452,12 @@ export interface WslEnvironmentTransportOptions {
   sessionLimits?: SessionLimits;
   /** Shadow `/mnt` with an empty tmpfs inside `bwrap`. */
   maskWindowsDrive?: boolean;
+  /** WSL interop visibility (`visible`, `masked`, `disabled`); overrides `maskWindowsDrive` when set. */
+  interopVisibility?: "visible" | "masked" | "disabled";
+  /** Socket masking stance (`off`, `session-bus`, `strict`). */
+  socketIsolation?: SocketIsolation;
+  /** Distro paths hidden inside confined sessions (`bwrap`). */
+  denyReads?: readonly string[];
   /** Network namespace policy (`"inherit"` or `"none"`). */
   networkIsolation?: "inherit" | "none";
   /** Extra physical Linux directories to bind read-write under `workspace-write`. */
@@ -332,16 +474,26 @@ export interface WslEnvironmentTransportOptions {
   nodePath?: string;
   /** Host path to `daemon.js`; resolves peer export when omitted. */
   daemonPath?: string;
+  /** Optional explicit ripgrep binary path/command inside distro (`""` auto-probes `rg`). */
+  ripgrepPath?: string;
+  /** Additional grace (ms) added to `context.killGraceMs` before forcing SIGKILL. */
+  killGraceMs?: number;
   /** Override daemon staging (tests). */
   stageDaemon?: (signal?: AbortSignal) => Promise<string>;
   /** Override Node version check (tests). */
   checkNode?: (signal?: AbortSignal) => Promise<string>;
+  /** Override ripgrep lookup (tests). */
+  resolveRipgrep?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** Override bwrap usability probe (tests). */
   checkBwrap?: (signal?: AbortSignal) => Promise<boolean>;
   /** Override workspace physical directory check (tests). */
   checkWorkspaceRoot?: (root: string, signal?: AbortSignal) => Promise<void>;
   /** Override systemd scope probe runner (tests). */
   probeScope?: (argv: string[]) => Promise<string>;
+  /** Override socket isolation probe runner (tests). */
+  probeSockets?: (argv: string[]) => Promise<string>;
+  /** Override denyReads physical probe runner (tests). */
+  probeDenyReads?: (argv: string[]) => Promise<string>;
   /** Override distro home resolution (tests). */
   resolveHome?: (signal?: AbortSignal) => Promise<string>;
   /** Override process spawn (tests). */
@@ -382,7 +534,13 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
   const sandboxMode = options.sandboxMode ?? "workspace-write";
   const sandboxEnabled = options.sandbox !== false;
   const sessionSandbox = options.sessionSandbox ?? "auto";
+  const socketIsolation: SocketIsolation = options.socketIsolation ?? "off";
+  const effectiveMaskDrive = options.interopVisibility !== undefined
+    ? options.interopVisibility !== "visible"
+    : options.maskWindowsDrive === true;
   const networkIsolation = options.networkIsolation ?? "inherit";
+  const providerKillGraceMs = Math.max(0, options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
+  validateDenyReadsConfig(options.denyReads);
 
   return {
     async open(context: EnvironmentOpenContext): Promise<EnvironmentChannel> {
@@ -392,14 +550,26 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         ?? ((signal?: AbortSignal) => resolveDistroNode({ distro: options.distro, wslPath, nodePath, signal }));
       const stageDaemon = options.stageDaemon
         ?? ((signal?: AbortSignal) => stageEnvironmentDaemon({ distro: options.distro, wslPath, daemonPath: options.daemonPath, signal }));
+      const resolveRipgrep = options.resolveRipgrep
+        ?? ((signal?: AbortSignal) => resolveDistroRipgrep({
+          distro: options.distro,
+          wslPath,
+          ripgrepPath: options.ripgrepPath,
+          signal,
+        }));
 
       await checkNode(context.signal);
       context.signal.throwIfAborted();
       const stagedDaemon = await stageDaemon(context.signal);
       context.signal.throwIfAborted();
+      const ripgrepBinary = await resolveRipgrep(context.signal).catch(() => undefined);
+      context.signal.throwIfAborted();
 
       const confined = sandboxEnabled && sandboxMode !== "danger-full-access";
       let linuxWorkspaceRoot = "";
+      let resolvedSocketMasks = options.socketMasks;
+      let resolvedDenyMasks = options.denyMasks;
+      const effectiveMaskInterop = options.maskInterop ?? (socketIsolation === "strict");
       if (confined) {
         const checkBwrap = options.checkBwrap
           ?? ((signal?: AbortSignal) => bwrapUsable({ wslPath, distro: options.distro, signal }));
@@ -424,6 +594,35 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
               run: (argv) => runCapture([...wslCommand(wslPath), ...argv.slice(1)], signal),
             }));
           await checkRoot(linuxWorkspaceRoot, context.signal);
+        }
+        if (resolvedSocketMasks === undefined && socketIsolation !== "off") {
+          const socketRun = options.probeSockets ?? ((argv: string[]) => runCapture(wslProbeArgv(wslPath, argv), context.signal));
+          resolvedSocketMasks = await socketMasksFor({
+            mode: socketIsolation,
+            wslPath,
+            distro: options.distro,
+            run: socketRun,
+            signal: context.signal,
+          });
+        }
+        if (resolvedDenyMasks === undefined) {
+          if ((options.denyReads?.length ?? 0) > 0) {
+            const denyRun = options.probeDenyReads ?? ((argv: string[]) => runCapture(wslProbeArgv(wslPath, argv), context.signal));
+            const { masks } = await resolveDenyMasks({
+              entries: options.denyReads ?? [],
+              wslPath,
+              distro: options.distro,
+              run: denyRun,
+              signal: context.signal,
+            });
+            const conflict = denyReadsConflict(masks, [linuxWorkspaceRoot, ...(options.writableRoots ?? [])]);
+            if (conflict !== undefined) {
+              throw new Error(`environment-wsl: denyReads conflict — "${conflict}" lies inside a denied path`);
+            }
+            resolvedDenyMasks = masks;
+          } else {
+            resolvedDenyMasks = EMPTY_DENY_MASKS;
+          }
         }
       }
 
@@ -450,17 +649,23 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
           {
             realTmp: true,
             pidNamespace: unit === undefined,
-            maskWindowsDrive: options.maskWindowsDrive,
+            maskWindowsDrive: effectiveMaskDrive,
             writableRoots: options.writableRoots,
             readonlySubpaths: options.readonlySubpaths,
-            socketMasks: options.socketMasks,
-            maskInterop: options.maskInterop,
-            denyMasks: options.denyMasks,
+            socketMasks: resolvedSocketMasks,
+            maskInterop: effectiveMaskInterop,
+            denyMasks: resolvedDenyMasks,
             unshareNet: networkIsolation === "none",
           },
         ));
       }
-      distroArgv.push(nodePath, stagedDaemon, "serve", "--stdio");
+      distroArgv.push(
+        nodePath,
+        stagedDaemon,
+        "serve",
+        "--stdio",
+        ...(ripgrepBinary !== undefined && ripgrepBinary.length > 0 ? ["--ripgrep", ripgrepBinary] : []),
+      );
 
       const [cmd, ...cmdPrefix] = wslCommand(wslPath);
       if (cmd === undefined) throw new Error("environment-wsl: missing wsl executable");
@@ -537,7 +742,8 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         } catch {
           // Process may have already exited.
         }
-        const graceMs = Math.max(MIN_KILL_GRACE_MS, context.killGraceMs);
+        const requestedGrace = (Number.isFinite(context.killGraceMs) ? context.killGraceMs : 0) + providerKillGraceMs;
+        const graceMs = Math.min(MAX_NODE_TIMEOUT_MS, Math.max(MIN_KILL_GRACE_MS, requestedGrace));
         killTimer = setTimeout(() => {
           try {
             child.kill("SIGKILL");

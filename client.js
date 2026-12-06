@@ -12,6 +12,7 @@
   );
   var STATUS_PATH = "/api/wsl-env/status";
   var PLUGIN_UPDATE_PATH = "/api/wsl-env/plugin-update";
+  var POLICY_PATH = "/api/wsl-env/policy";
   var OPEN_IN_APP_PATH = "/api/wsl-env/open-in-app";
   var PANEL_ID = "wsl-env";
   var PANEL_ORDER = 25;
@@ -37,8 +38,9 @@
   var isWslUnc = (value) => typeof value === "string" && UNC_RE.test(value);
   var normalize = (value) => value.trim().replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
   var samePath = (a, b) => typeof a === "string" && typeof b === "string" && normalize(a) === normalize(b);
-  var jsonRequest = async (path, query, method = "GET", t) => {
-    const answer = await fetch(path + (query ?? ""), method === "GET" ? { method } : { method, headers: { "content-type": "application/json" } });
+  var jsonRequest = async (path, query, method = "GET", t, payload) => {
+    const init = method === "GET" ? { method } : payload === void 0 ? { method, headers: { "content-type": "application/json" } } : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(payload) };
+    const answer = await fetch(path + (query ?? ""), init);
     const body = (
       /** @type {Reply} */
       await answer.json().catch(() => ({}))
@@ -52,6 +54,7 @@
   };
   var statusRequest = (query, method = "GET", t) => jsonRequest(STATUS_PATH, query, method, t);
   var pluginRequest = (query, method = "GET", t) => jsonRequest(PLUGIN_UPDATE_PATH, query, method, t);
+  var policyRequest = (query, method = "GET", t, body) => jsonRequest(POLICY_PATH, query, method, t, body);
   var accessViewOf = (describe) => {
     if (!describe || describe.ok !== true) return void 0;
     const value = describe.value;
@@ -388,6 +391,8 @@
     "check.host.disk.desc": "Free space on the Windows drive holding the distro.",
     "check.peers.versions.title": "Peer versions",
     "check.peers.versions.desc": "The resolved @deepseek-ai peer packages against the plugin's ranges.",
+    "check.git.credentials.title": "Git credentials",
+    "check.git.credentials.desc": "Whether distro git credential helpers and SSH keys stay compatible with sandbox isolation.",
     "check.git.win-safe.title": "Windows git trust",
     "check.git.win-safe.desc": "Whether Windows git trusts the \\\\wsl.localhost share (safe.directory).",
     "check.distro.present.title": "Distro present",
@@ -475,7 +480,81 @@
     "check.fix.git-trust.title": "Git trust whitelist",
     "check.fix.git-trust.desc": "The repair added the WSL share to Windows git safe.directory.",
     "check.fix.install.title": "Package installation",
-    "check.fix.install.desc": "The repair installed missing packages (only with --install)."
+    "check.fix.install.desc": "The repair installed missing packages (only with --install).",
+    "card.policy": "Sandbox & toolchain cache policy",
+    "policy.loading": "Reading profile policy…",
+    "policy.unavailable": "The policy route is unavailable (a Web connection is required).",
+    "policy.readonly": "This profile's cordis.patch.yml cannot be edited automatically ({reason}).",
+    "policy.postureLabel": "Security posture",
+    "policy.posture.standard": "Standard (default)",
+    "policy.posture.balanced": "Balanced (bus isolated)",
+    "policy.posture.strict": "Strict (socket + interop masked)",
+    "policy.posture.custom": "Custom",
+    "policy.runtimeLabel": "Default distro & runtime",
+    "policy.distroLabel": "Default distro",
+    "policy.distro.auto": "auto (follow workspace UNC)",
+    "policy.distro.default": "WSL default distro",
+    "policy.sessionSandboxLabel": "Session sandbox",
+    "policy.sessionSandbox.auto": "auto (systemd when available)",
+    "policy.sessionSandbox.true": "true (require systemd)",
+    "policy.sessionSandbox.false": "false (per-command bwrap)",
+    "policy.agentBackendLabel": "Agent backend",
+    "policy.agentBackend.auto": "auto (prefer native)",
+    "policy.agentBackend.native": "native (Rust daemon)",
+    "policy.agentBackend.shell": "shell (POSIX script)",
+    "policy.socketLabel": "Socket isolation",
+    "policy.socket.off": "off",
+    "policy.socket.session-bus": "session-bus",
+    "policy.socket.strict": "strict",
+    "policy.interopLabel": "Windows interop",
+    "policy.interop.visible": "visible",
+    "policy.interop.masked": "masked",
+    "policy.interop.disabled": "disabled",
+    "policy.maskDriveLabel": "Hide /mnt Windows drives in sandbox",
+    "policy.networkLabel": "Network isolation",
+    "policy.network.inherit": "inherit host/WSL",
+    "policy.network.none": "none (--unshare-net)",
+    "policy.cachesLabel": "Toolchain cache writable roots",
+    "policy.cachesHint": "Allows npm, pnpm, cargo, pip/uv, or go caches under $HOME to stay writable inside workspace-write.",
+    "policy.detect": "Detect caches",
+    "policy.detecting": "Detecting…",
+    "policy.detectDone": "Detected in {distro}: {paths}. Review and save below.",
+    "policy.detectNone": "No preset cache directories found in {distro} yet (they are created on first install).",
+    "policy.mkdirBtn": "Create missing dirs",
+    "policy.mkdirRunning": "Creating…",
+    "policy.mkdirConfirm": "Create missing directories for {count} writableRoots path(s) in {distro}?",
+    "policy.confirmMkdir": "Confirm create",
+    "policy.mkdirCreated": "Created in {distro}: {paths} ({existing} already present).",
+    "policy.mkdirAllExist": "All {count} writableRoots directory(s) already exist in {distro}.",
+    "policy.mkdirRejected": "In {distro}: {created} created, {existing} existed; skipped/rejected: {rejected}.",
+    "policy.denyLabel": "Hidden credential paths (denyReads)",
+    "policy.denyHint": "Hidden inside confined sessions (`wsl-shell`, `wsl-fs`, and `subprocess-wsl`).",
+    "policy.denyStrictWarn": "denyReads works best with Strict socket isolation and Masked Windows interop; otherwise Windows binaries or user services can still reach `$HOME`.",
+    "policy.driftWarn": "Existing config has unsynchronized rows ({items}); saving will align all rows.",
+    "policy.addPlaceholder": "Add distro path (e.g. ~/.cache/pip)",
+    "policy.addBtn": "Add",
+    "policy.removeChip": "Remove {path}",
+    "policy.save": "Save & sync policy",
+    "policy.saving": "Saving…",
+    "policy.reset": "Reset defaults",
+    "policy.resetConfirm": "Reset WSL sandbox and cache overrides to defaults in {file}?",
+    "policy.confirmReset": "Confirm reset",
+    "policy.savedNotice": "Saved to {file}. Restart DeepSeek Harness (or reload the profile) for provider configs to take effect.",
+    "policy.resetNotice": "Reset policy overrides in {file}. Restart DeepSeek Harness to take effect.",
+    "policy.pathCaption": "Profile patch: {file}",
+    "policy.preset.npm": "npm (~/.npm)",
+    "policy.preset.pnpm": "pnpm (~/.local/share/pnpm)",
+    "policy.preset.yarn": "Yarn (~/.cache/yarn)",
+    "policy.preset.cargo": "Cargo (~/.cargo/registry, git)",
+    "policy.preset.cache": "pip / uv / shared (~/.cache)",
+    "policy.preset.go": "Go (~/go/pkg/mod)",
+    "policy.preset.ssh": "SSH (~/.ssh)",
+    "policy.preset.aws": "AWS (~/.aws)",
+    "policy.preset.gnupg": "GnuPG (~/.gnupg)",
+    "policy.preset.gh": "GitHub CLI (~/.config/gh)",
+    "policy.preset.kube": "Kubernetes (~/.kube)",
+    "policy.preset.docker": "Docker (~/.docker)",
+    "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)"
   };
   var zh = {
     "panel.title": "WSL 环境",
@@ -711,6 +790,8 @@
     "check.host.disk.desc": "承载发行版的 Windows 驱动器剩余空间。",
     "check.peers.versions.title": "宿主依赖版本",
     "check.peers.versions.desc": "检查与宿主环境共享的 @deepseek-ai 核心依赖版本是否兼容。",
+    "check.git.credentials.title": "Git 凭据兼容性",
+    "check.git.credentials.desc": "检查发行版内的 Git 凭据助手与 SSH 目录是否与当前沙箱隔离策略兼容。",
     "check.git.win-safe.title": "Windows Git 信任",
     "check.git.win-safe.desc": "Windows Git 是否信任 \\\\wsl.localhost 共享路径（避免 Git diff 被拒）。",
     "check.distro.present.title": "发行版存在",
@@ -798,7 +879,81 @@
     "check.fix.git-trust.title": "Git 信任白名单",
     "check.fix.git-trust.desc": "将 \\\\wsl.localhost 共享加入 Windows Git safe.directory。",
     "check.fix.install.title": "安装沙箱软件包",
-    "check.fix.install.desc": "在发行版内安装缺失软件包并复检 bwrap。"
+    "check.fix.install.desc": "在发行版内安装缺失软件包并复检 bwrap。",
+    "card.policy": "沙箱与工具链缓存策略",
+    "policy.loading": "正在读取 profile 策略配置…",
+    "policy.unavailable": "策略配置路由不可用（需要 Web 连接）。",
+    "policy.readonly": "当前 profile 的 cordis.patch.yml 暂不支持可视化编辑（{reason}）。",
+    "policy.postureLabel": "安全档位",
+    "policy.posture.standard": "标准（默认）",
+    "policy.posture.balanced": "平衡（隔离总线）",
+    "policy.posture.strict": "严格加固（屏蔽总线与 interop）",
+    "policy.posture.custom": "自定义",
+    "policy.runtimeLabel": "默认发行版与运行时",
+    "policy.distroLabel": "默认发行版",
+    "policy.distro.auto": "自动（跟随工作区 UNC）",
+    "policy.distro.default": "WSL 默认发行版",
+    "policy.sessionSandboxLabel": "会话作用域沙箱",
+    "policy.sessionSandbox.auto": "auto（systemd 可用时启用）",
+    "policy.sessionSandbox.true": "true（强制要求 systemd）",
+    "policy.sessionSandbox.false": "false（仅单次命令 bwrap）",
+    "policy.agentBackendLabel": "Agent 后端",
+    "policy.agentBackend.auto": "auto（优先 native）",
+    "policy.agentBackend.native": "native（Rust 驻留进程）",
+    "policy.agentBackend.shell": "shell（POSIX 脚本）",
+    "policy.socketLabel": "套接字隔离",
+    "policy.socket.off": "off",
+    "policy.socket.session-bus": "session-bus",
+    "policy.socket.strict": "strict",
+    "policy.interopLabel": "Windows interop",
+    "policy.interop.visible": "visible",
+    "policy.interop.masked": "masked",
+    "policy.interop.disabled": "disabled",
+    "policy.maskDriveLabel": "在沙箱内隐藏 /mnt Windows 盘符",
+    "policy.networkLabel": "网络隔离",
+    "policy.network.inherit": "跟随宿主/WSL",
+    "policy.network.none": "断网（--unshare-net）",
+    "policy.cachesLabel": "工具链缓存可写目录（writableRoots）",
+    "policy.cachesHint": "允许受限命令与文件操作写入 $HOME 下的包管理器缓存，避免冷安装遇到 EROFS。",
+    "policy.detect": "探测缓存目录",
+    "policy.detecting": "探测中…",
+    "policy.detectDone": "在 {distro} 中检测到：{paths}，已预勾选，请核对后点击保存。",
+    "policy.detectNone": "在 {distro} 中暂未检测到常见预设缓存目录（首次安装包后会自动创建）。",
+    "policy.mkdirBtn": "创建缺失目录",
+    "policy.mkdirRunning": "创建中…",
+    "policy.mkdirConfirm": "确认在 {distro} 中为 {count} 个 writableRoots 路径创建缺失目录？",
+    "policy.confirmMkdir": "确认创建",
+    "policy.mkdirCreated": "已在 {distro} 中创建：{paths}（另有 {existing} 个已存在）。",
+    "policy.mkdirAllExist": "{distro} 中 {count} 个 writableRoots 目录均已存在。",
+    "policy.mkdirRejected": "在 {distro} 中创建完成：{created} 个新建，{existing} 个已存在；跳过/拒绝：{rejected}。",
+    "policy.denyLabel": "隐藏敏感凭据路径（denyReads）",
+    "policy.denyHint": "在受限会话中跨 wsl-shell、wsl-fs 与 subprocess-wsl 隐藏敏感目录/文件。",
+    "policy.denyStrictWarn": "建议同时将套接字隔离设为 strict 并将 interop 设为 masked；否则受限命令仍可能经互操作或用户服务触达 $HOME。",
+    "policy.driftWarn": "检测到配置行存在不同步或错位（{items}），点击“保存并同步配置”将统一对齐。",
+    "policy.addPlaceholder": "添加发行版路径（如 ~/.cache/pip）",
+    "policy.addBtn": "添加",
+    "policy.removeChip": "移除 {path}",
+    "policy.save": "保存并同步配置",
+    "policy.saving": "保存中…",
+    "policy.reset": "恢复默认",
+    "policy.resetConfirm": "确认将 {file} 中的 WSL 沙箱与缓存策略恢复为默认值？",
+    "policy.confirmReset": "确认恢复",
+    "policy.savedNotice": "已写入 {file}。请重启 DeepSeek Harness 使新配置生效。",
+    "policy.resetNotice": "已在 {file} 中恢复默认策略。请重启 DeepSeek Harness 使新配置生效。",
+    "policy.pathCaption": "Profile 配置文件：{file}",
+    "policy.preset.npm": "npm (~/.npm)",
+    "policy.preset.pnpm": "pnpm (~/.local/share/pnpm)",
+    "policy.preset.yarn": "Yarn (~/.cache/yarn)",
+    "policy.preset.cargo": "Cargo (~/.cargo/registry, git)",
+    "policy.preset.cache": "pip / uv / 通用 (~/.cache)",
+    "policy.preset.go": "Go (~/go/pkg/mod)",
+    "policy.preset.ssh": "SSH (~/.ssh)",
+    "policy.preset.aws": "AWS (~/.aws)",
+    "policy.preset.gnupg": "GnuPG (~/.gnupg)",
+    "policy.preset.gh": "GitHub CLI (~/.config/gh)",
+    "policy.preset.kube": "Kubernetes (~/.kube)",
+    "policy.preset.docker": "Docker (~/.docker)",
+    "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)"
   };
 
   // client/i18n.js
@@ -1019,6 +1174,67 @@
       border: "1px solid rgba(86, 132, 255, 0.3)",
       background: "rgba(86, 132, 255, 0.07)",
       fontSize: 12.5
+    },
+    policySection: {
+      display: "flex",
+      flexDirection: "column",
+      gap: 8,
+      padding: "8px 10px",
+      borderRadius: 6,
+      border: "1px solid rgba(128, 128, 128, 0.16)"
+    },
+    policyLabel: { fontSize: 12, fontWeight: 600 },
+    policyChips: { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" },
+    policyChip: {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 5,
+      padding: "3px 8px",
+      borderRadius: 6,
+      border: "1px solid rgba(128, 128, 128, 0.32)",
+      background: "transparent",
+      color: "inherit",
+      fontSize: 12,
+      cursor: "pointer"
+    },
+    policyChipActive: {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 5,
+      padding: "3px 8px",
+      borderRadius: 6,
+      border: "1px solid rgba(86, 132, 255, 0.65)",
+      background: "rgba(86, 132, 255, 0.18)",
+      color: "inherit",
+      fontSize: 12,
+      cursor: "pointer"
+    },
+    policyInputRow: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },
+    policyInput: {
+      flex: "1 1 180px",
+      minWidth: 0,
+      padding: "4px 8px",
+      borderRadius: 6,
+      border: "1px solid rgba(128, 128, 128, 0.35)",
+      background: "transparent",
+      color: "inherit",
+      fontSize: 12,
+      fontFamily: "var(--dsh-font-family-code, ui-monospace, monospace)"
+    },
+    policySelect: {
+      padding: "3px 8px",
+      borderRadius: 6,
+      border: "1px solid rgba(128, 128, 128, 0.35)",
+      background: "transparent",
+      color: "inherit",
+      fontSize: 12
+    },
+    policyWarnBox: {
+      padding: "6px 10px",
+      borderRadius: 6,
+      border: "1px solid rgba(224, 176, 74, 0.45)",
+      background: "rgba(224, 176, 74, 0.10)",
+      fontSize: 12
     }
   };
   var verdictColors = {
@@ -1631,10 +1847,748 @@
     return { ok: missing.length === 0, checked: true, missing };
   }
 
+  // client/policy-card.js
+  var FALLBACK_CACHE_PRESETS = [
+    { id: "npm", paths: ["~/.npm"] },
+    { id: "pnpm", paths: ["~/.local/share/pnpm"] },
+    { id: "yarn", paths: ["~/.cache/yarn"] },
+    { id: "cargo", paths: ["~/.cargo/registry", "~/.cargo/git"] },
+    { id: "cache", paths: ["~/.cache"] },
+    { id: "go", paths: ["~/go/pkg/mod"] }
+  ];
+  var FALLBACK_DENY_PRESETS = [
+    { id: "ssh", paths: ["~/.ssh"] },
+    { id: "aws", paths: ["~/.aws"] },
+    { id: "gnupg", paths: ["~/.gnupg"] },
+    { id: "gh", paths: ["~/.config/gh"] },
+    { id: "kube", paths: ["~/.kube"] },
+    { id: "docker", paths: ["~/.docker"] },
+    { id: "tokens", paths: ["~/.npmrc", "~/.netrc"] }
+  ];
+  var FALLBACK_POSTURES = {
+    standard: { socketIsolation: "off", interopVisibility: "visible", maskWindowsDrive: false, networkIsolation: "inherit" },
+    balanced: { socketIsolation: "session-bus", interopVisibility: "visible", maskWindowsDrive: false, networkIsolation: "inherit" },
+    strict: { socketIsolation: "strict", interopVisibility: "masked", maskWindowsDrive: true, networkIsolation: "inherit" }
+  };
+  var EMPTY_POLICY = {
+    distro: "",
+    sessionSandbox: "auto",
+    agentBackend: "auto",
+    writableRoots: [],
+    denyReads: [],
+    socketIsolation: "off",
+    interopVisibility: "visible",
+    maskWindowsDrive: false,
+    networkIsolation: "inherit"
+  };
+  function clonePolicy(value) {
+    return {
+      distro: typeof value?.distro === "string" ? value.distro : "",
+      sessionSandbox: value?.sessionSandbox ?? "auto",
+      agentBackend: value?.agentBackend ?? "auto",
+      writableRoots: Array.isArray(value?.writableRoots) ? [...value.writableRoots] : [],
+      denyReads: Array.isArray(value?.denyReads) ? [...value.denyReads] : [],
+      socketIsolation: value?.socketIsolation ?? "off",
+      interopVisibility: value?.interopVisibility ?? "visible",
+      maskWindowsDrive: value?.maskWindowsDrive === true,
+      networkIsolation: value?.networkIsolation ?? "inherit"
+    };
+  }
+  function postureOf(policy) {
+    for (
+      const key of
+      /** @type {const} */
+      ["standard", "balanced", "strict"]
+    ) {
+      const preset = FALLBACK_POSTURES[key];
+      if (policy.socketIsolation === preset.socketIsolation && policy.interopVisibility === preset.interopVisibility && policy.maskWindowsDrive === preset.maskWindowsDrive && policy.networkIsolation === preset.networkIsolation) {
+        return key;
+      }
+    }
+    return "custom";
+  }
+  function samePolicy(a, b) {
+    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.maskWindowsDrive === b.maskWindowsDrive && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
+  }
+  function togglePresetPaths(list, paths) {
+    const present = paths.every((p) => list.includes(p));
+    if (present) {
+      const drop = new Set(paths);
+      return list.filter((p) => !drop.has(p));
+    }
+    const next = [...list];
+    for (const p of paths) {
+      if (!next.includes(p)) next.push(p);
+    }
+    return next;
+  }
+  function appendCustomPath(list, raw) {
+    const trimmed = raw.trim();
+    if (trimmed === "" || list.includes(trimmed)) return [...list];
+    return [...list, trimmed];
+  }
+  function customEntries(list, presets) {
+    const presetOwned = new Set(presets.flatMap((preset) => [...preset.paths]));
+    return list.filter((entry) => !presetOwned.has(entry));
+  }
+  function createPolicyCard(react, ui) {
+    const h = react.createElement;
+    const { useState, useEffect } = react;
+    const { Pill, Btn, Card } = ui;
+    function PathPresetSection({
+      heading,
+      hint,
+      values,
+      presets,
+      inputValue,
+      onInputChange,
+      onValuesChange,
+      disabled,
+      headerActions,
+      warning,
+      t
+    }) {
+      const customs = customEntries(values, presets);
+      const submitCustom = () => {
+        const next = appendCustomPath(values, inputValue);
+        if (next.length !== values.length) onValuesChange(next);
+        onInputChange("");
+      };
+      return h(
+        "div",
+        { style: styles.policySection },
+        h(
+          "div",
+          { style: styles.cardHead },
+          h("span", { style: styles.policyLabel }, heading),
+          headerActions ?? null
+        ),
+        h("div", { style: styles.hint }, hint),
+        h(
+          "div",
+          { style: styles.policyChips },
+          presets.map((preset) => {
+            const active = preset.paths.every((p) => values.includes(p));
+            return h(
+              "button",
+              {
+                key: preset.id,
+                type: "button",
+                "aria-pressed": active,
+                disabled,
+                style: active ? styles.policyChipActive : styles.policyChip,
+                onClick: () => {
+                  onValuesChange(togglePresetPaths(values, preset.paths));
+                }
+              },
+              active ? "✓ " : "+ ",
+              t(`policy.preset.${preset.id}`)
+            );
+          }),
+          customs.map((entry) => h(
+            "button",
+            {
+              key: `custom:${entry}`,
+              type: "button",
+              title: t("policy.removeChip", { path: entry }),
+              "aria-label": t("policy.removeChip", { path: entry }),
+              disabled,
+              style: styles.policyChipActive,
+              onClick: () => {
+                onValuesChange(values.filter((v) => v !== entry));
+              }
+            },
+            entry,
+            " ×"
+          ))
+        ),
+        h(
+          "div",
+          { style: styles.policyInputRow },
+          h("input", {
+            type: "text",
+            value: inputValue,
+            placeholder: t("policy.addPlaceholder"),
+            disabled,
+            style: styles.policyInput,
+            onChange: (event) => {
+              onInputChange(event.target?.value ?? "");
+            },
+            onKeyDown: (event) => {
+              if (event.key === "Enter") {
+                event.preventDefault?.();
+                submitCustom();
+              }
+            }
+          }),
+          h(Btn, {
+            label: t("policy.addBtn"),
+            small: true,
+            disabled: disabled || inputValue.trim() === "",
+            onClick: submitCustom
+          })
+        ),
+        warning ? h("div", { role: "note", style: styles.policyWarnBox }, warning) : null
+      );
+    }
+    function PolicyCard({ distros, onDirsCreated, t }) {
+      const [phase, setPhase] = useState("loading");
+      const [saved, setSaved] = useState(
+        /** @type {WslPolicyState} */
+        EMPTY_POLICY
+      );
+      const [draft, setDraft] = useState(
+        /** @type {WslPolicyState} */
+        EMPTY_POLICY
+      );
+      const [presets, setPresets] = useState({
+        caches: FALLBACK_CACHE_PRESETS,
+        denyReads: FALLBACK_DENY_PRESETS,
+        postures: FALLBACK_POSTURES
+      });
+      const [patchPath, setPatchPath] = useState("");
+      const [writable, setWritable] = useState(true);
+      const [readonlyReason, setReadonlyReason] = useState("");
+      const [hasOverrides, setHasOverrides] = useState(false);
+      const [drifts, setDrifts] = useState(
+        /** @type {string[]} */
+        []
+      );
+      const [nestedRowIds, setNestedRowIds] = useState(
+        /** @type {string[]} */
+        []
+      );
+      const [customCache, setCustomCache] = useState("");
+      const [customDeny, setCustomDeny] = useState("");
+      const [detectDistro, setDetectDistro] = useState("");
+      const [detecting, setDetecting] = useState(false);
+      const [creatingDirs, setCreatingDirs] = useState(false);
+      const [confirmMkdir, setConfirmMkdir] = useState(false);
+      const [saving, setSaving] = useState(false);
+      const [confirmReset, setConfirmReset] = useState(false);
+      const [notice, setNotice] = useState(
+        /** @type {ClientNotice | null} */
+        null
+      );
+      const loadPolicy = async () => {
+        setPhase("loading");
+        try {
+          const reply = await policyRequest("", "GET", t);
+          const loaded = clonePolicy(reply.policy);
+          setSaved(loaded);
+          setDraft(clonePolicy(loaded));
+          if (reply.presets) {
+            setPresets({
+              caches: Array.isArray(reply.presets.caches) ? reply.presets.caches : FALLBACK_CACHE_PRESETS,
+              denyReads: Array.isArray(reply.presets.denyReads) ? reply.presets.denyReads : FALLBACK_DENY_PRESETS,
+              postures: reply.presets.postures ?? FALLBACK_POSTURES
+            });
+          }
+          setPatchPath(typeof reply.patchPath === "string" ? reply.patchPath : "");
+          setWritable(reply.writable !== false);
+          setReadonlyReason(typeof reply.readonlyReason === "string" ? reply.readonlyReason : "");
+          setHasOverrides(reply.hasOverrides === true);
+          setDrifts(Array.isArray(reply.drifts) ? reply.drifts : []);
+          setNestedRowIds(Array.isArray(reply.nestedRowIds) ? reply.nestedRowIds : []);
+          setPhase("ready");
+        } catch (error) {
+          setPhase("error");
+          setNotice({ kind: "error", text: messageOf(error) });
+        }
+      };
+      useEffect(() => {
+        void loadPolicy();
+      }, []);
+      useEffect(() => {
+        if (distros.length > 0 && (detectDistro === "" || !distros.includes(detectDistro))) {
+          setDetectDistro(distros[0] ?? "");
+        }
+      }, [distros]);
+      const currentPosture = postureOf(draft);
+      const needsSync = drifts.length > 0 || nestedRowIds.length > 0;
+      const dirty = !samePolicy(draft, saved) || needsSync;
+      const disabled = phase !== "ready" || !writable || saving || creatingDirs;
+      const denyWeak = draft.denyReads.length > 0 && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
+      const applyPosture = (name) => {
+        const target = presets.postures[name] ?? FALLBACK_POSTURES[name];
+        setDraft((prev) => ({
+          ...prev,
+          socketIsolation: target.socketIsolation,
+          interopVisibility: target.interopVisibility,
+          maskWindowsDrive: target.maskWindowsDrive,
+          networkIsolation: target.networkIsolation
+        }));
+      };
+      const detectCaches = async () => {
+        const target = detectDistro || distros[0];
+        if (!target) return;
+        setDetecting(true);
+        setNotice(null);
+        try {
+          const answer = await policyRequest(`?distro=${encodeURIComponent(target)}&detect=1`, "GET", t);
+          const found = Array.isArray(answer.detectedPaths) ? answer.detectedPaths : [];
+          if (found.length === 0) {
+            setNotice({ kind: "info", text: t("policy.detectNone", { distro: target }) });
+          } else {
+            setDraft((prev) => {
+              const next = [...prev.writableRoots];
+              for (const p of found) {
+                if (!next.includes(p)) next.push(p);
+              }
+              return { ...prev, writableRoots: next };
+            });
+            setNotice({ kind: "ok", text: t("policy.detectDone", { distro: target, paths: found.join(", ") }) });
+          }
+        } catch (error) {
+          setNotice({ kind: "error", text: messageOf(error) });
+        } finally {
+          setDetecting(false);
+        }
+      };
+      const savePolicy = async () => {
+        setSaving(true);
+        setConfirmReset(false);
+        setConfirmMkdir(false);
+        setNotice(null);
+        try {
+          const answer = await policyRequest("", "POST", t, draft);
+          const updated = clonePolicy(answer.policy);
+          setSaved(updated);
+          setDraft(clonePolicy(updated));
+          setHasOverrides(answer.hasOverrides === true);
+          setDrifts(Array.isArray(answer.drifts) ? answer.drifts : []);
+          setNestedRowIds(Array.isArray(answer.nestedRowIds) ? answer.nestedRowIds : []);
+          setNotice({ kind: "ok", text: t("policy.savedNotice", { file: answer.patchPath || patchPath }) });
+        } catch (error) {
+          setNotice({ kind: "error", text: messageOf(error) });
+        } finally {
+          setSaving(false);
+        }
+      };
+      const mkdirDirs = async () => {
+        const target = detectDistro || distros[0];
+        if (!target || draft.writableRoots.length === 0) return;
+        setCreatingDirs(true);
+        setConfirmMkdir(false);
+        setNotice(null);
+        try {
+          const answer = await policyRequest("", "POST", t, {
+            action: "mkdir",
+            distro: target,
+            paths: draft.writableRoots
+          });
+          const created = Array.isArray(answer.created) ? answer.created : [];
+          const existing = Array.isArray(answer.existing) ? answer.existing : [];
+          const rejected = Array.isArray(answer.rejected) ? answer.rejected : [];
+          if (rejected.length > 0) {
+            setNotice({
+              kind: "warn",
+              text: t("policy.mkdirRejected", {
+                distro: target,
+                created: String(created.length),
+                existing: String(existing.length),
+                rejected: rejected.map((entry) => `${entry.path} (${entry.reason})`).join(", ")
+              })
+            });
+          } else if (created.length > 0) {
+            setNotice({
+              kind: "ok",
+              text: t("policy.mkdirCreated", {
+                distro: target,
+                paths: created.join(", "),
+                existing: String(existing.length)
+              })
+            });
+          } else {
+            setNotice({
+              kind: "info",
+              text: t("policy.mkdirAllExist", { distro: target, count: String(existing.length) })
+            });
+          }
+          if (created.length > 0) onDirsCreated?.(target);
+        } catch (error) {
+          setNotice({ kind: "error", text: messageOf(error) });
+        } finally {
+          setCreatingDirs(false);
+        }
+      };
+      const resetPolicy = async () => {
+        setSaving(true);
+        setConfirmReset(false);
+        setConfirmMkdir(false);
+        setNotice(null);
+        try {
+          const answer = await policyRequest("", "POST", t, { action: "reset" });
+          const updated = clonePolicy(answer.policy);
+          setSaved(updated);
+          setDraft(clonePolicy(updated));
+          setHasOverrides(answer.hasOverrides === true);
+          setDrifts(Array.isArray(answer.drifts) ? answer.drifts : []);
+          setNestedRowIds(Array.isArray(answer.nestedRowIds) ? answer.nestedRowIds : []);
+          setNotice({ kind: "info", text: t("policy.resetNotice", { file: answer.patchPath || patchPath }) });
+        } catch (error) {
+          setNotice({ kind: "error", text: messageOf(error) });
+        } finally {
+          setSaving(false);
+        }
+      };
+      const activeDistro = detectDistro || distros[0] || "";
+      const distroOptions = ["", "default", ...distros];
+      if (draft.distro && !distroOptions.includes(draft.distro)) {
+        distroOptions.push(draft.distro);
+      }
+      const detectControl = distros.length === 0 ? null : h(
+        "div",
+        { style: styles.titleRow },
+        distros.length > 1 ? h(
+          "select",
+          {
+            value: activeDistro,
+            disabled: disabled || detecting,
+            style: styles.policySelect,
+            onChange: (event) => {
+              setDetectDistro(event.target?.value ?? "");
+            }
+          },
+          distros.map((name) => h("option", { key: name, value: name }, name))
+        ) : null,
+        h(Btn, {
+          label: detecting ? t("policy.detecting") : t("policy.detect"),
+          small: true,
+          disabled: disabled || detecting,
+          onClick: () => {
+            void detectCaches();
+          }
+        }),
+        draft.writableRoots.length > 0 ? h(Btn, {
+          label: creatingDirs ? t("policy.mkdirRunning") : t("policy.mkdirBtn"),
+          small: true,
+          disabled: disabled || detecting,
+          onClick: () => {
+            setConfirmReset(false);
+            setConfirmMkdir(true);
+          }
+        }) : null
+      );
+      return h(
+        Card,
+        {
+          title: t("card.policy"),
+          actions: phase === "ready" ? h(Pill, {
+            label: t(`policy.posture.${currentPosture}`),
+            tone: currentPosture === "strict" ? "ready" : currentPosture === "balanced" ? "idle" : "idle"
+          }) : null
+        },
+        phase === "loading" ? h("div", { style: styles.empty }, t("policy.loading")) : phase === "error" ? h(
+          "div",
+          { style: styles.empty },
+          notice ? notice.text : t("policy.unavailable")
+        ) : h(
+          "div",
+          { style: { display: "flex", flexDirection: "column", gap: 10 } },
+          !writable ? h("div", { role: "alert", style: styles.policyWarnBox }, t("policy.readonly", { reason: readonlyReason })) : null,
+          needsSync ? h(
+            "div",
+            { role: "note", style: styles.policyWarnBox },
+            t("policy.driftWarn", { items: [...drifts, ...nestedRowIds.map((id) => `top-level ${id}`)].join(", ") })
+          ) : null,
+          h(
+            "div",
+            { style: styles.policySection },
+            h("span", { style: styles.policyLabel }, t("policy.postureLabel")),
+            h(
+              "div",
+              { style: styles.policyChips },
+              /** @type {const} */
+              ["standard", "balanced", "strict"].map((key) => h(
+                "button",
+                {
+                  key,
+                  type: "button",
+                  "aria-pressed": currentPosture === key,
+                  disabled,
+                  style: currentPosture === key ? styles.policyChipActive : styles.policyChip,
+                  onClick: () => {
+                    applyPosture(key);
+                  }
+                },
+                t(`policy.posture.${key}`)
+              ))
+            ),
+            h(
+              "div",
+              { style: { ...styles.policyChips, marginTop: 2 } },
+              h(
+                "label",
+                { style: styles.policyChips },
+                h("span", { style: styles.hint }, t("policy.socketLabel")),
+                h(
+                  "select",
+                  {
+                    "aria-label": t("policy.socketLabel"),
+                    value: draft.socketIsolation,
+                    disabled,
+                    style: styles.policySelect,
+                    onChange: (event) => {
+                      const next = (
+                        /** @type {WslPolicyState["socketIsolation"]} */
+                        event.target?.value ?? "off"
+                      );
+                      setDraft((prev) => ({ ...prev, socketIsolation: next }));
+                    }
+                  },
+                  ["off", "session-bus", "strict"].map((v) => h("option", { key: v, value: v }, t(`policy.socket.${v}`)))
+                )
+              ),
+              h(
+                "label",
+                { style: styles.policyChips },
+                h("span", { style: styles.hint }, t("policy.interopLabel")),
+                h(
+                  "select",
+                  {
+                    "aria-label": t("policy.interopLabel"),
+                    value: draft.interopVisibility,
+                    disabled,
+                    style: styles.policySelect,
+                    onChange: (event) => {
+                      const next = (
+                        /** @type {WslPolicyState["interopVisibility"]} */
+                        event.target?.value ?? "visible"
+                      );
+                      setDraft((prev) => ({ ...prev, interopVisibility: next }));
+                    }
+                  },
+                  ["visible", "masked", "disabled"].map((v) => h("option", { key: v, value: v }, t(`policy.interop.${v}`)))
+                )
+              ),
+              h(
+                "label",
+                { style: styles.policyChips },
+                h("span", { style: styles.hint }, t("policy.networkLabel")),
+                h(
+                  "select",
+                  {
+                    "aria-label": t("policy.networkLabel"),
+                    value: draft.networkIsolation,
+                    disabled,
+                    style: styles.policySelect,
+                    onChange: (event) => {
+                      const next = (
+                        /** @type {WslPolicyState["networkIsolation"]} */
+                        event.target?.value ?? "inherit"
+                      );
+                      setDraft((prev) => ({ ...prev, networkIsolation: next }));
+                    }
+                  },
+                  ["inherit", "none"].map((v) => h("option", { key: v, value: v }, t(`policy.network.${v}`)))
+                )
+              )
+            ),
+            h(
+              "label",
+              { style: { ...styles.policyChips, cursor: disabled ? "default" : "pointer" } },
+              h("input", {
+                type: "checkbox",
+                checked: draft.maskWindowsDrive,
+                disabled,
+                onChange: (event) => {
+                  const checked = event.target?.checked === true;
+                  setDraft((prev) => ({ ...prev, maskWindowsDrive: checked }));
+                }
+              }),
+              h("span", { style: styles.hint }, t("policy.maskDriveLabel"))
+            )
+          ),
+          h(
+            "div",
+            { style: styles.policySection },
+            h("span", { style: styles.policyLabel }, t("policy.runtimeLabel")),
+            h(
+              "div",
+              { style: styles.policyChips },
+              h(
+                "label",
+                { style: styles.policyChips },
+                h("span", { style: styles.hint }, t("policy.distroLabel")),
+                h(
+                  "select",
+                  {
+                    "aria-label": t("policy.distroLabel"),
+                    value: draft.distro,
+                    disabled,
+                    style: styles.policySelect,
+                    onChange: (event) => {
+                      const next = event.target?.value ?? "";
+                      setDraft((prev) => ({ ...prev, distro: next }));
+                    }
+                  },
+                  distroOptions.map((opt) => h(
+                    "option",
+                    { key: opt === "" ? "__auto__" : opt, value: opt },
+                    opt === "" ? t("policy.distro.auto") : opt === "default" ? t("policy.distro.default") : opt
+                  ))
+                )
+              ),
+              h(
+                "label",
+                { style: styles.policyChips },
+                h("span", { style: styles.hint }, t("policy.sessionSandboxLabel")),
+                h(
+                  "select",
+                  {
+                    "aria-label": t("policy.sessionSandboxLabel"),
+                    value: draft.sessionSandbox,
+                    disabled,
+                    style: styles.policySelect,
+                    onChange: (event) => {
+                      const next = (
+                        /** @type {SessionSandboxMode} */
+                        event.target?.value ?? "auto"
+                      );
+                      setDraft((prev) => ({ ...prev, sessionSandbox: next }));
+                    }
+                  },
+                  ["auto", "true", "false"].map((v) => h("option", { key: v, value: v }, t(`policy.sessionSandbox.${v}`)))
+                )
+              ),
+              h(
+                "label",
+                { style: styles.policyChips },
+                h("span", { style: styles.hint }, t("policy.agentBackendLabel")),
+                h(
+                  "select",
+                  {
+                    "aria-label": t("policy.agentBackendLabel"),
+                    value: draft.agentBackend,
+                    disabled,
+                    style: styles.policySelect,
+                    onChange: (event) => {
+                      const next = (
+                        /** @type {AgentBackendMode} */
+                        event.target?.value ?? "auto"
+                      );
+                      setDraft((prev) => ({ ...prev, agentBackend: next }));
+                    }
+                  },
+                  ["auto", "native", "shell"].map((v) => h("option", { key: v, value: v }, t(`policy.agentBackend.${v}`)))
+                )
+              )
+            )
+          ),
+          h(PathPresetSection, {
+            heading: t("policy.cachesLabel"),
+            hint: t("policy.cachesHint"),
+            values: draft.writableRoots,
+            presets: presets.caches,
+            inputValue: customCache,
+            onInputChange: setCustomCache,
+            onValuesChange: (next) => {
+              setDraft((prev) => ({ ...prev, writableRoots: next }));
+            },
+            disabled,
+            headerActions: detectControl,
+            t
+          }),
+          h(PathPresetSection, {
+            heading: t("policy.denyLabel"),
+            hint: t("policy.denyHint"),
+            values: draft.denyReads,
+            presets: presets.denyReads,
+            inputValue: customDeny,
+            onInputChange: setCustomDeny,
+            onValuesChange: (next) => {
+              setDraft((prev) => ({ ...prev, denyReads: next }));
+            },
+            disabled,
+            warning: denyWeak ? t("policy.denyStrictWarn") : void 0,
+            t
+          }),
+          confirmMkdir ? h(
+            "div",
+            { style: styles.confirmBar },
+            h("span", null, t("policy.mkdirConfirm", { distro: activeDistro, count: String(draft.writableRoots.length) })),
+            h(Btn, {
+              label: t("policy.confirmMkdir"),
+              small: true,
+              primary: true,
+              disabled: creatingDirs,
+              onClick: () => {
+                void mkdirDirs();
+              }
+            }),
+            h(Btn, {
+              label: t("btn.cancel"),
+              small: true,
+              disabled: creatingDirs,
+              onClick: () => {
+                setConfirmMkdir(false);
+              }
+            })
+          ) : null,
+          confirmReset ? h(
+            "div",
+            { style: styles.confirmBar },
+            h("span", null, t("policy.resetConfirm", { file: patchPath })),
+            h(Btn, {
+              label: t("policy.confirmReset"),
+              small: true,
+              primary: true,
+              disabled: saving,
+              onClick: () => {
+                void resetPolicy();
+              }
+            }),
+            h(Btn, {
+              label: t("btn.cancel"),
+              small: true,
+              disabled: saving,
+              onClick: () => {
+                setConfirmReset(false);
+              }
+            })
+          ) : null,
+          notice === null ? null : h("div", {
+            role: notice.kind === "error" ? "alert" : "status",
+            style: notice.kind === "ok" ? styles.noticeOk : notice.kind === "info" ? styles.noticeInfo : styles.notice
+          }, notice.text),
+          h(
+            "div",
+            { style: styles.cardHead },
+            h(
+              "div",
+              { style: styles.titleRow },
+              h(Btn, {
+                label: saving ? t("policy.saving") : t("policy.save"),
+                primary: true,
+                disabled: disabled || !dirty,
+                onClick: () => {
+                  void savePolicy();
+                }
+              }),
+              hasOverrides ? h(Btn, {
+                label: t("policy.reset"),
+                small: true,
+                disabled: disabled || saving,
+                onClick: () => {
+                  setConfirmMkdir(false);
+                  setConfirmReset(true);
+                }
+              }) : null
+            ),
+            patchPath ? h("span", { style: styles.hint }, t("policy.pathCaption", { file: patchPath })) : null
+          )
+        )
+      );
+    }
+    return PolicyCard;
+  }
+
   // client/panel.js
   function createWslPanel(react, ui, { useTranslate }) {
     const h = react.createElement;
     const { useState, useEffect } = react;
+    const PolicyCard = createPolicyCard(react, ui);
     const {
       Pill,
       Btn,
@@ -2168,6 +3122,13 @@
             }),
             phase === "ready" && distros.length > 0 && internalDistros.length > 0 ? h("div", { style: styles.hint }, t("hint.internalSkipped", { names: internalDistros.join(t("summary.sep")) })) : null
           ),
+          h(PolicyCard, {
+            distros,
+            onDirsCreated: (distro) => {
+              void check(distro);
+            },
+            t
+          }),
           // The audit half of the reminder: the directories whose sessions keep
           // the host preset. The composer banner is the moment-of-use warning;
           // this list is how the choice stays visible after it is collapsed.

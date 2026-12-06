@@ -12,6 +12,7 @@
  */
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
+import { type SocketIsolation } from "./socket-isolation.js";
 /** Configuration schema for {@link apply}. */
 export interface WslEnvironmentConfig {
     /** Target WSL distro name (required). */
@@ -34,6 +35,12 @@ export interface WslEnvironmentConfig {
     sessionSandbox: boolean | "auto";
     /** Shadow `/mnt` inside `bwrap`. */
     maskWindowsDrive: boolean;
+    /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+    interopVisibility?: "visible" | "masked" | "disabled";
+    /** Socket masking stance inside `bwrap`. */
+    socketIsolation: SocketIsolation;
+    /** Distro paths hidden inside confined sessions. */
+    denyReads: string[];
     /** Network namespace stance (`"inherit"` or `"none"`). */
     networkIsolation: "inherit" | "none";
     /** Extra physical Linux directories granted read-write under `workspace-write`. */
@@ -44,6 +51,10 @@ export interface WslEnvironmentConfig {
     nodePath: string;
     /** Optional host path override for `daemon.js`. */
     daemonPath: string;
+    /** Optional in-distro ripgrep binary path or command name; empty auto-probes `rg`. */
+    ripgrepPath: string;
+    /** Additional termination grace (ms) added to caller `killGraceMs` before SIGKILL. */
+    killGraceMs: number;
 }
 export declare const name = "environment-wsl";
 export declare const inject: string[];
@@ -58,11 +69,16 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     workspaceRoot: z<string, string, "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
     maskWindowsDrive: z<boolean, boolean, "defined">;
+    interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
+    socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
+    denyReads: z<string[], string[], "defined">;
     networkIsolation: z<"inherit" | "none", "inherit" | "none", "defined">;
     writableRoots: z<string[], string[], "defined">;
     readonlySubpaths: z<string[], string[], "defined">;
     nodePath: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;
+    ripgrepPath: z<string, string, "defined">;
+    killGraceMs: z<number, number, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     distro: z<string, string, "defined">;
     handle: z<string, string, "defined">;
@@ -74,11 +90,16 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     workspaceRoot: z<string, string, "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
     maskWindowsDrive: z<boolean, boolean, "defined">;
+    interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
+    socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
+    denyReads: z<string[], string[], "defined">;
     networkIsolation: z<"inherit" | "none", "inherit" | "none", "defined">;
     writableRoots: z<string[], string[], "defined">;
     readonlySubpaths: z<string[], string[], "defined">;
     nodePath: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;
+    ripgrepPath: z<string, string, "defined">;
+    killGraceMs: z<number, number, "defined">;
 }>>, "plain">;
 /**
  * Register a single configured WSL distro on `ctx.environments` and clean up

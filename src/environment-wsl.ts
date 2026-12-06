@@ -1,0 +1,118 @@
+/**
+ * Cordis provider `environment-wsl`: registers one named WSL distro as an
+ * official `ctx.environments` execution environment using
+ * `@deepseek-ai/dsh-environment/daemon.js` inside a distro-side `bwrap`
+ * profile (and optional systemd user scope).
+ *
+ * This is a TypeScript source built to `lib/environment-wsl.js`; edit THIS
+ * file and run `pnpm run build` — the artifact under `lib/` is generated, and
+ * `pnpm test` fails when it drifts.
+ *
+ * @module dsh-plugin-wsl-env/environment-wsl
+ */
+
+import z from "@deepseek-ai/schemastery";
+import type { Context } from "@deepseek-ai/cordis";
+import type { EnvironmentRegistry } from "@deepseek-ai/dsh-environment";
+import { markConfinedWslEnvironment } from "./environment-watch.js";
+import { createWslEnvironmentTransport } from "./environment-wsl-core.js";
+
+/** Configuration schema for {@link apply}. */
+export interface WslEnvironmentConfig {
+  /** Target WSL distro name (required). */
+  distro: string;
+  /** Optional handle override; defaults to `wsl-${distro}`. */
+  handle: string;
+  /** Optional user-facing label; defaults to `distro`. */
+  displayName: string;
+  /** Path to `wsl.exe` (or `.mjs` test fake). */
+  wslPath: string;
+  /** Working directory inside the distro; empty defaults to distro home. */
+  cwd: string;
+  /** Wrap daemon inside distro `bwrap`; fail closed when true. */
+  sandbox: boolean;
+  /** Sandbox mode for `bwrap`. */
+  sandboxMode: "workspace-write" | "read-only" | "danger-full-access";
+  /** Explicit Linux/UNC workspace root for `workspace-write`; defaults to cwd/home. */
+  workspaceRoot: string;
+  /** Transient systemd user scope stance (`"auto"`, `true`, or `false`). */
+  sessionSandbox: boolean | "auto";
+  /** Shadow `/mnt` inside `bwrap`. */
+  maskWindowsDrive: boolean;
+  /** Network namespace stance (`"inherit"` or `"none"`). */
+  networkIsolation: "inherit" | "none";
+  /** Extra physical Linux directories granted read-write under `workspace-write`. */
+  writableRoots: string[];
+  /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
+  readonlySubpaths: string[];
+  /** Node binary name/path inside distro. */
+  nodePath: string;
+  /** Optional host path override for `daemon.js`. */
+  daemonPath: string;
+}
+
+export const name = "environment-wsl";
+export const inject = ["environments"];
+
+export const Config = z.object({
+  distro: z.string().default(""),
+  handle: z.string().default(""),
+  displayName: z.string().default(""),
+  wslPath: z.string().default("wsl.exe"),
+  cwd: z.string().default(""),
+  sandbox: z.boolean().default(true),
+  sandboxMode: z.union(["workspace-write", "read-only", "danger-full-access"]).default("workspace-write"),
+  workspaceRoot: z.string().default(""),
+  sessionSandbox: z.union([z.boolean(), z.const("auto")]).default("auto"),
+  maskWindowsDrive: z.boolean().default(false),
+  networkIsolation: z.union(["inherit", "none"]).default("inherit"),
+  writableRoots: z.array(z.string()).default([]),
+  readonlySubpaths: z.array(z.string()).default([]),
+  nodePath: z.string().default("node"),
+  daemonPath: z.string().default(""),
+});
+
+/**
+ * Register a single configured WSL distro on `ctx.environments` and clean up
+ * on Cordis scope disposal.
+ *
+ * @param ctx - Cordis plugin context providing `environments`.
+ * @param config - validated plugin config.
+ */
+export function apply(ctx: Context, config: WslEnvironmentConfig): void {
+  const distro = config.distro.trim();
+  if (distro.length === 0) {
+    throw new Error("environment-wsl: `distro` must be set to a non-empty WSL distro name (use environment-wsl-config for automatic distro discovery).");
+  }
+  const environments = ctx.get("environments") as EnvironmentRegistry | undefined;
+  if (environments === undefined) return;
+  const handleName = config.handle.trim() || `wsl-${distro}`;
+  const displayName = config.displayName.trim() || distro;
+  const transport = createWslEnvironmentTransport({
+    distro,
+    wslPath: config.wslPath,
+    cwd: config.cwd.trim() || undefined,
+    sandbox: config.sandbox,
+    sandboxMode: config.sandboxMode,
+    workspaceRoot: config.workspaceRoot.trim() || undefined,
+    sessionSandbox: config.sessionSandbox,
+    maskWindowsDrive: config.maskWindowsDrive,
+    networkIsolation: config.networkIsolation,
+    writableRoots: config.writableRoots,
+    readonlySubpaths: config.readonlySubpaths,
+    nodePath: config.nodePath,
+    daemonPath: config.daemonPath.trim() || undefined,
+  });
+  const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
+  ctx.effect(() => {
+    const unregister = environments.register(
+      { handle: environments.handle(handleName), displayName },
+      transport,
+    );
+    const unmark = confined ? markConfinedWslEnvironment(environments, handleName) : () => {};
+    return () => {
+      unmark();
+      unregister();
+    };
+  }, `environment-wsl:${handleName}`);
+}

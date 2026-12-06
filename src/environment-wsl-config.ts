@@ -1,0 +1,239 @@
+/**
+ * Cordis provider `environment-wsl-config`: discovers installed WSL distros via
+ * `wsl.exe -l -q` and lazily registers each as a confined `ctx.environments`
+ * handle (`wsl-<distro>`), tracking additions and removals without displacing
+ * explicit `environment-wsl` registrations.
+ *
+ * This is a TypeScript source built to `lib/environment-wsl-config.js`; edit
+ * THIS file and run `pnpm run build` — the artifact under `lib/` is generated,
+ * and `pnpm test` fails when it drifts.
+ *
+ * @module dsh-plugin-wsl-env/environment-wsl-config
+ */
+
+import z from "@deepseek-ai/schemastery";
+import type { Context } from "@deepseek-ai/cordis";
+import type { EnvironmentRegistry, EnvironmentTransport } from "@deepseek-ai/dsh-environment";
+import { markConfinedWslEnvironment } from "./environment-watch.js";
+import { createWslEnvironmentTransport, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
+import { listDistros, parseDistroList, runCapture } from "./wsl.js";
+
+/** Internal Docker Desktop helper distros excluded by default. */
+export const DEFAULT_EXCLUDED_DISTROS = ["docker-desktop", "docker-desktop-data"] as const;
+
+/** Configuration schema for {@link apply}. */
+export interface WslEnvironmentDiscoveryConfig {
+  /** Path to `wsl.exe` (or `.mjs` fake). */
+  wslPath: string;
+  /** Optional allowlist of distro names; empty includes all discovered distros. */
+  include: string[];
+  /** Distro names to skip; defaults to `["docker-desktop", "docker-desktop-data"]`. */
+  exclude: string[];
+  /** Optional background refresh interval in ms; `0` discovers once on mount. */
+  pollIntervalMs: number;
+  /** Wrap discovered daemon spawns inside `bwrap`; fail closed when true. */
+  sandbox: boolean;
+  /** Sandbox mode for `bwrap`. */
+  sandboxMode: "workspace-write" | "read-only" | "danger-full-access";
+  /** Transient systemd user scope stance (`"auto"`, `true`, or `false`). */
+  sessionSandbox: boolean | "auto";
+  /** Shadow `/mnt` inside `bwrap`. */
+  maskWindowsDrive: boolean;
+  /** Network namespace stance (`"inherit"` or `"none"`). */
+  networkIsolation: "inherit" | "none";
+  /** Extra physical Linux directories granted read-write under `workspace-write`. */
+  writableRoots: string[];
+  /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
+  readonlySubpaths: string[];
+  /** Node binary name/path inside distros. */
+  nodePath: string;
+  /** Optional host path override for `daemon.js`. */
+  daemonPath: string;
+}
+
+export const name = "environment-wsl-config";
+export const inject = ["environments"];
+
+export const Config = z.object({
+  wslPath: z.string().default("wsl.exe"),
+  include: z.array(z.string()).default([]),
+  exclude: z.array(z.string()).default([...DEFAULT_EXCLUDED_DISTROS]),
+  pollIntervalMs: z.number().min(0).default(0),
+  sandbox: z.boolean().default(true),
+  sandboxMode: z.union(["workspace-write", "read-only", "danger-full-access"]).default("workspace-write"),
+  sessionSandbox: z.union([z.boolean(), z.const("auto")]).default("auto"),
+  maskWindowsDrive: z.boolean().default(false),
+  networkIsolation: z.union(["inherit", "none"]).default("inherit"),
+  writableRoots: z.array(z.string()).default([]),
+  readonlySubpaths: z.array(z.string()).default([]),
+  nodePath: z.string().default("node"),
+  daemonPath: z.string().default(""),
+});
+
+/**
+ * Filter and deduplicate discovered distro names using optional `include`
+ * allowlist and `exclude` denylist while preserving discovery order.
+ *
+ * @param distros - raw distro names from `wsl.exe -l -q`.
+ * @param options - include/exclude filters.
+ * @returns normalized list of distro names to register.
+ */
+export function filterDiscoveredDistros(
+  distros: readonly string[],
+  options: { include?: readonly string[]; exclude?: readonly string[] } = {},
+): string[] {
+  const includeSet = options.include !== undefined && options.include.length > 0 ? new Set(options.include) : undefined;
+  const excludeSet = new Set(options.exclude ?? []);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of distros) {
+    const distro = raw.trim();
+    if (distro.length === 0 || seen.has(distro)) continue;
+    seen.add(distro);
+    if (includeSet !== undefined && !includeSet.has(distro)) continue;
+    if (excludeSet.has(distro)) continue;
+    result.push(distro);
+  }
+  return result;
+}
+
+/** Options for {@link createWslConfigDiscovery}. */
+export interface WslConfigDiscoveryOptions {
+  /** Target registry (`ctx.environments`). */
+  environments: EnvironmentRegistry;
+  /** Discovery function returning raw distro names. */
+  discover: () => Promise<readonly string[]>;
+  /** Include filter. */
+  include?: readonly string[];
+  /** Exclude filter. */
+  exclude?: readonly string[];
+  /** Whether handles created by this discovery are confined. */
+  confined?: boolean;
+  /** Transport factory per discovered distro. */
+  createTransport: (distro: string) => EnvironmentTransport;
+}
+
+/** Handle lifecycle controller returned by {@link createWslConfigDiscovery}. */
+export interface WslConfigDiscoveryController {
+  /** Re-scan distros and reconcile registered handles. */
+  refresh: () => Promise<void>;
+  /** Dispose all handles owned by this controller. */
+  dispose: () => void;
+  /** Snapshot of handle strings currently owned by this controller. */
+  handles: () => string[];
+}
+
+/**
+ * Reconcile discovered WSL distros against `ctx.environments`. Leaves existing
+ * handles untouched, removes owned handles for vanished distros, and avoids
+ * colliding with explicit registrations owned by other providers.
+ *
+ * @param options - registry, discovery hook, filters, and transport builder.
+ * @returns lifecycle controller (`refresh`, `dispose`, `handles`).
+ */
+export function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): WslConfigDiscoveryController {
+  const owned = new Map<string, () => void>();
+  let disposed = false;
+
+  const dispose = () => {
+    disposed = true;
+    for (const cleanup of owned.values()) cleanup();
+    owned.clear();
+  };
+
+  const refresh = async () => {
+    if (disposed) return;
+    const raw = await options.discover();
+    if (disposed) return;
+    const targetDistros = filterDiscoveredDistros(raw, {
+      include: options.include,
+      exclude: options.exclude,
+    });
+    const wantedHandles = new Map<string, string>();
+    for (const distro of targetDistros) {
+      wantedHandles.set(`wsl-${distro}`, distro);
+    }
+
+    for (const [handleName, cleanup] of [...owned]) {
+      if (!wantedHandles.has(handleName)) {
+        owned.delete(handleName);
+        cleanup();
+      }
+    }
+
+    const alreadyListed = new Set(options.environments.list().map((entry) => String(entry.handle)));
+    for (const [handleName, distro] of wantedHandles) {
+      if (owned.has(handleName) || alreadyListed.has(handleName)) continue;
+      const transport = options.createTransport(distro);
+      const unregister = options.environments.register(
+        { handle: options.environments.handle(handleName), displayName: distro },
+        transport,
+      );
+      const unmark = options.confined === true ? markConfinedWslEnvironment(options.environments, handleName) : () => {};
+      owned.set(handleName, () => {
+        unmark();
+        unregister();
+      });
+    }
+  };
+
+  return {
+    refresh,
+    dispose,
+    handles: () => [...owned.keys()],
+  };
+}
+
+/**
+ * Start automatic WSL distro discovery on `ctx.environments` and clean up
+ * all discovered registrations on Cordis scope disposal.
+ *
+ * @param ctx - Cordis plugin context providing `environments` (and optional `logger`).
+ * @param config - validated discovery & confinement config.
+ */
+export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void {
+  const environments = ctx.get("environments") as EnvironmentRegistry | undefined;
+  if (environments === undefined) return;
+  const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
+  const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = {
+    wslPath: config.wslPath,
+    sandbox: config.sandbox,
+    sandboxMode: config.sandboxMode,
+    sessionSandbox: config.sessionSandbox,
+    maskWindowsDrive: config.maskWindowsDrive,
+    networkIsolation: config.networkIsolation,
+    writableRoots: config.writableRoots,
+    readonlySubpaths: config.readonlySubpaths,
+    nodePath: config.nodePath,
+    daemonPath: config.daemonPath.trim() || undefined,
+  };
+  const controller = createWslConfigDiscovery({
+    environments,
+    discover: async () => config.wslPath.endsWith(".mjs")
+      ? parseDistroList(await runCapture([process.execPath, config.wslPath, "-l", "-q"]))
+      : listDistros({ wslPath: config.wslPath }),
+    include: config.include,
+    exclude: config.exclude,
+    confined,
+    createTransport: (distro) => createWslEnvironmentTransport({ ...baseTransport, distro }),
+  });
+
+  const safeRefresh = () => controller.refresh().catch((error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error);
+    ctx.logger?.warn?.(`environment-wsl-config: distro discovery failed: ${detail}`);
+  });
+
+  ctx.effect(() => {
+    void safeRefresh();
+    const timer = config.pollIntervalMs > 0
+      ? setInterval(() => {
+          void safeRefresh();
+        }, config.pollIntervalMs)
+      : undefined;
+    timer?.unref?.();
+    return () => {
+      if (timer !== undefined) clearInterval(timer);
+      controller.dispose();
+    };
+  }, "environment-wsl-config");
+}

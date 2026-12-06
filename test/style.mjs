@@ -257,6 +257,8 @@ check("every tracked docs/*.md ships (or is a named exception)", docsUnshipped, 
 const runtimePeerAllowed = new Set([
   "src/auto-preset.ts", // integration: creation-time preset adoption
   "src/cwd-prompt.ts", // integration: runtime-context and prompt adapters
+  "src/environment-wsl.ts", // provider: official ctx.environments transport registration
+  "src/environment-wsl-config.ts", // provider: automatic WSL distro discovery for ctx.environments
   "src/fs-routing.ts", // provider: the root-plane routed filesystem
   "src/fs-substrate.ts", // provider: the agent filesystem substrate
   "src/open-in-app.ts", // integration: the session-header open route

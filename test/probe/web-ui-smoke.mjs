@@ -101,16 +101,168 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+const PICKER_DIALOG_NAME = /选择工作区目录|Select Workspace Directory/u;
+const ONBOARDING_BUTTON_PATTERNS = [
+  /^(Continue|继续)$/u,
+  /^(Configure later|稍后配置|Skip|跳过)$/u,
+  /^(Close|关闭)$/u,
+];
+
+/**
+ * Inspect currently open dialogs and `#root.inert` state inside the page.
+ * @param {import("playwright").Page} page - Playwright page instance.
+ * @returns {Promise<{ rootInert: boolean, dialogs: Array<{ index: number, label: string, buttons: string[] }> }>}
+ */
+async function readModalState(page) {
+  return page.evaluate(() => {
+    const doc = /** @type {{ document: any }} */ (/** @type {unknown} */ (globalThis)).document;
+    const rootEl = doc.getElementById("root");
+    const rootInert = rootEl !== null && Boolean(rootEl.inert);
+    /** @type {any[]} */
+    const dialogEls = [...doc.querySelectorAll('[role="dialog"]')];
+    const dialogs = dialogEls.map((el, index) => {
+      const label = el.getAttribute("aria-label")
+        || el.querySelector("h1, h2, [role='heading']")?.textContent?.trim()
+        || "";
+      /** @type {any[]} */
+      const buttonEls = [...el.querySelectorAll("button")];
+      const buttons = buttonEls.map((btn) => (
+        btn.getAttribute("aria-label") || btn.textContent?.trim() || ""
+      ));
+      return { index, label, buttons };
+    });
+    return { rootInert, dialogs };
+  });
+}
+
+/**
+ * Dismiss first-run DSH onboarding modals (`WelcomeNotice`, `SignInDialog`,
+ * `DeepSeekOnboardingDialog`) that set `#root.inert = true`, without touching the
+ * workspace directory picker dialog.
+ * @param {import("playwright").Page} page - Playwright page instance.
+ * @param {number} [timeoutMs] - overall timeout budget in milliseconds.
+ * @returns {Promise<string[]>} labels of dismissed onboarding actions.
+ */
+export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
+  const deadline = Date.now() + Math.min(timeoutMs, 15_000);
+  /** @type {string[]} */
+  const dismissed = [];
+
+  for (let attempt = 0; attempt < 6 && Date.now() < deadline; attempt += 1) {
+    const state = await readModalState(page);
+    const nonPickerDialogs = state.dialogs.filter((dialog) => !PICKER_DIALOG_NAME.test(dialog.label));
+    if (!state.rootInert && nonPickerDialogs.length === 0) break;
+
+    let clicked = false;
+    const dialogLocator = page.locator('[role="dialog"]');
+    for (const dialog of nonPickerDialogs) {
+      const container = dialogLocator.nth(dialog.index);
+      for (const pattern of ONBOARDING_BUTTON_PATTERNS) {
+        const button = container.getByRole("button", { name: pattern }).first();
+        if ((await button.count()) === 0) continue;
+        const visible = await button.isVisible().catch(() => false);
+        const disabled = await button.isDisabled().catch(() => true);
+        if (!visible || disabled) continue;
+        const beforeSnapshot = JSON.stringify(state);
+        await button.click();
+        dismissed.push(`${dialog.label || "dialog"} -> ${pattern.source}`);
+        clicked = true;
+        const stepDeadline = Math.min(deadline, Date.now() + 2_000);
+        while (Date.now() < stepDeadline) {
+          const nextState = await readModalState(page);
+          const nextNonPicker = nextState.dialogs.filter((d) => !PICKER_DIALOG_NAME.test(d.label));
+          if ((!nextState.rootInert && nextNonPicker.length === 0) || JSON.stringify(nextState) !== beforeSnapshot) {
+            break;
+          }
+          await page.waitForTimeout(100);
+        }
+        break;
+      }
+      if (clicked) break;
+    }
+
+    if (!clicked) break;
+  }
+
+  return dismissed;
+}
+
+/**
+ * Click a target button cleanly, dismissing any asynchronous follow-up onboarding
+ * modal (`SignInDialog` / `DeepSeekOnboardingDialog`) that mounts during click retry.
+ * @param {import("playwright").Page} page - Playwright page instance.
+ * @param {import("playwright").Locator} locator - target control locator.
+ * @param {number} timeoutMs - overall timeout budget in milliseconds.
+ */
+async function clickThroughOnboarding(page, locator, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const remaining = Math.max(500, deadline - Date.now());
+    await dismissOnboardingModals(page, remaining);
+    const clickBudget = Math.min(3_000, Math.max(500, deadline - Date.now()));
+    try {
+      await locator.click({ timeout: clickBudget });
+      return;
+    } catch (error) {
+      if (attempt === 5 || Date.now() >= deadline) throw error;
+    }
+  }
+}
+
+/**
+ * Collect compact DOM + network diagnostics when a smoke check fails.
+ * @param {import("playwright").Page} page - Playwright page instance.
+ * @param {readonly string[]} consoleErrors - captured browser console errors.
+ * @param {readonly string[]} httpErrors - captured HTTP >= 400 responses.
+ * @returns {Promise<string[]>} diagnostic lines.
+ */
+async function collectFailureDiagnostics(page, consoleErrors, httpErrors) {
+  /** @type {string[]} */
+  const lines = [];
+  const dom = await page.evaluate(() => {
+    const doc = /** @type {{ document: any }} */ (/** @type {unknown} */ (globalThis)).document;
+    const rootEl = doc.getElementById("root");
+    const rootInert = rootEl !== null && Boolean(rootEl.inert);
+    /** @type {any[]} */
+    const dialogEls = [...doc.querySelectorAll('[role="dialog"]')];
+    const dialogs = dialogEls.map((el) => (
+      el.getAttribute("aria-label") || el.querySelector("h1, h2")?.textContent?.trim() || "(unlabeled dialog)"
+    ));
+    /** @type {any[]} */
+    const navButtonEls = [...doc.querySelectorAll("nav button")];
+    const navButtons = navButtonEls.map((btn) => (
+      btn.getAttribute("aria-label") || btn.textContent?.trim() || "(unlabeled)"
+    ));
+    return { rootInert, dialogs, navButtons };
+  }).catch(() => null);
+  if (dom !== null) {
+    lines.push(`DIAG  dom: root.inert=${dom.rootInert} dialogs=${JSON.stringify(dom.dialogs)} navButtons=${JSON.stringify(dom.navButtons)}`);
+  }
+  if (consoleErrors.length > 0) {
+    lines.push(`DIAG  console.error (${consoleErrors.length}): ${consoleErrors.join(" | ")}`);
+  }
+  if (httpErrors.length > 0) {
+    lines.push(`DIAG  http>=400 (${httpErrors.length}): ${httpErrors.join(" | ")}`);
+  }
+  return lines;
+}
+
 /**
  * Run the Playwright verification against a running DeepSeek Harness Web GUI.
  * @param {{ url: string, distro?: string, timeoutMs?: number }} options - target URL, optional expected distro, and timeout.
- * @returns {Promise<{ ok: boolean, results: SmokeRow[] }>} structured smoke verdict.
+ * @returns {Promise<{ ok: boolean, results: SmokeRow[], diagnostics: string[] }>} structured smoke verdict.
  */
 export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
   /** @type {SmokeRow[]} */
   const results = [];
   /** @type {string[]} */
   const pageErrors = [];
+  /** @type {string[]} */
+  const consoleErrors = [];
+  /** @type {string[]} */
+  const httpErrors = [];
+  /** @type {string[]} */
+  let diagnostics = [];
   /** @type {import("playwright").Browser | undefined} */
   let browser;
 
@@ -118,12 +270,30 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.on("pageerror", (error) => { pageErrors.push(messageOf(error)); });
+    page.on("console", (msg) => {
+      if (msg.type() === "error" && consoleErrors.length < 10) {
+        consoleErrors.push(msg.text().slice(0, 240));
+      }
+    });
+    page.on("response", (response) => {
+      if (response.status() >= 400 && httpErrors.length < 10) {
+        httpErrors.push(`${response.status()} ${response.url().slice(0, 160)}`);
+      }
+    });
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+
+    await Promise.race([
+      page.getByRole("button", { name: /^(添加工作区|Add workspace|WSL 环境|WSL Environment)$/u }).first().waitFor({ state: "visible", timeout: timeoutMs }),
+      page.locator('[role="dialog"]').first().waitFor({ state: "visible", timeout: timeoutMs }),
+    ]).catch(() => {});
+    // Give body-portaled onboarding modals a brief beat to mount if the sidebar painted first.
+    await page.locator('[role="dialog"]').first().waitFor({ state: "visible", timeout: 1_500 }).catch(() => {});
+    await dismissOnboardingModals(page, timeoutMs);
 
     try {
       const panelBtn = page.getByRole("button", { name: /^(WSL 环境|WSL Environment)$/u }).first();
       await panelBtn.waitFor({ state: "visible", timeout: timeoutMs });
-      await panelBtn.click();
+      await clickThroughOnboarding(page, panelBtn, timeoutMs);
       await page.getByText(/^(WSL 环境|WSL Environment)$/u).first().waitFor({ state: "visible", timeout: timeoutMs });
       const brokenAlert = page.locator('[role="alert"]').filter({
         hasText: /sidebar\.workspaces\.directoryFlow|factory:directory\.browser\.web/u,
@@ -167,7 +337,7 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
 
     if (addButton !== undefined) {
       try {
-        await addButton.click();
+        await clickThroughOnboarding(page, addButton, timeoutMs);
         const dialog = page.getByRole("dialog", { name: /选择工作区目录|Select Workspace Directory/u }).first();
         await dialog.waitFor({ state: "visible", timeout: timeoutMs });
         const wslBranch = dialog.getByRole("button", { name: /WSL/i }).first();
@@ -192,11 +362,15 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
       ok: pageErrors.length === 0,
       detail: pageErrors.length === 0 ? "zero uncaught pageerror events" : pageErrors.join("; "),
     });
+
+    if (!results.every((row) => row.ok)) {
+      diagnostics = await collectFailureDiagnostics(page, consoleErrors, httpErrors);
+    }
   } finally {
     await browser?.close();
   }
 
-  return { ok: results.every((row) => row.ok), results };
+  return { ok: results.every((row) => row.ok), results, diagnostics };
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -204,6 +378,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     const options = parseSmokeArgs(process.argv.slice(2));
     const verdict = await runWebUiSmoke(options);
     process.stdout.write(formatSmokeReport(verdict.results));
+    if (verdict.diagnostics.length > 0) {
+      process.stderr.write(`${verdict.diagnostics.join("\n")}\n`);
+    }
     process.exitCode = verdict.ok ? 0 : 1;
   } catch (error) {
     console.error(`web-ui-smoke: ${messageOf(error)}`);

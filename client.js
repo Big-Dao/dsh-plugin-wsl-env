@@ -1838,10 +1838,12 @@
     }
     const missing = [];
     const sidebarSlot = ctx.slots.snapshot("sidebar.workspaces.directoryFlow")[0];
-    if (sidebarSlot !== void 0 && !sidebarSlot.occupants?.some((entry) => entry.active === true)) {
+    const activeOccupant = sidebarSlot?.occupants?.find((entry) => entry.active === true);
+    if (sidebarSlot !== void 0 && activeOccupant === void 0) {
       missing.push("sidebar.workspaces.directoryFlow");
     }
-    if (typeof ctx.slots.registerFactory === "function" && ctx.slots.snapshot("factory:directory.browser").length > 0 && ctx.slots.snapshot("factory:directory.browser.web").length === 0) {
+    const shadowedByHigherPriority = activeOccupant !== void 0 && typeof activeOccupant.priority === "number" && activeOccupant.priority < DIRECTORY_FLOW_PRIORITY && sidebarSlot?.occupants?.some((entry) => entry.priority === DIRECTORY_FLOW_PRIORITY && entry.active !== true) === true;
+    if (!shadowedByHigherPriority && typeof ctx.slots.registerFactory === "function" && ctx.slots.snapshot("factory:directory.browser").length > 0 && ctx.slots.snapshot("factory:directory.browser.web").length === 0) {
       missing.push("factory:directory.browser.web");
     }
     return { ok: missing.length === 0, checked: true, missing };

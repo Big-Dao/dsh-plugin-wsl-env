@@ -354,6 +354,35 @@ checkPosix("the WSL branch lists each distro and leads with the preferred one", 
   assert.deepEqual(listing.crumbs.map((crumb) => crumb.name), ["Workspace", "WSL distros"]);
 });
 
+checkPosix("includeHostHome: false omits the Windows branch from the category level", async () => {
+  process.env.FAKE_DISTROS = "ubuntu\n";
+  const ctx = new Context();
+  const fiber = ctx.plugin(WslDirectoryPicker, {
+    wslPath: fakeWsl,
+    preferredDistro: "ubuntu",
+    includeHostHome: false,
+    maxEntries: 2,
+    distroCacheMs: 0,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.ok(fiber !== undefined);
+  const row = /** @type {WslDirectoryPicker} */ (ctx.get("directoryPicker"));
+  const listing = await row.list();
+  assert.deepEqual(listing.entries.map((entry) => entry.name), ["WSL distros"]);
+});
+
+checkPosix("the WSL branch filters out internal Docker Desktop helper distros when user distros exist", async () => {
+  process.env.FAKE_DISTROS = "docker-desktop\nubuntu\ndocker-desktop-data\ndebian\n";
+  const { row } = await mountPicker({ preferredDistro: "debian" });
+  const listing = await row.list("\\\\wsl.localhost");
+  assert.deepEqual(listing.entries.map((entry) => entry.name), ["ubuntu", "debian"]);
+
+  process.env.FAKE_DISTROS = "docker-desktop\n";
+  const { row: fallbackRow } = await mountPicker({ preferredDistro: "docker-desktop" });
+  const fallback = await fallbackRow.list("\\\\wsl.localhost");
+  assert.deepEqual(fallback.entries.map((entry) => entry.name), ["docker-desktop"]);
+});
+
 checkPosix("a distro level is listed through the one-shot find and capped", async () => {
   process.env.FAKE_DISTROS = "ubuntu\n";
   const listingFile = join(scratch, "find.out");

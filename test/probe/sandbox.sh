@@ -29,6 +29,10 @@
 # directory is an empty read-only tmpfs, a listed file is unreadable, the mask
 # wins over a writable grant that contains it, and the shipped resolver and
 # search guard are exercised against this distro's readlink and rg.
+# The `networkIsolation: "none"` (`--unshare-net`) and `readonlySubpaths` legs
+# verify that a fresh network namespace drops host routes while keeping the
+# workspace writable, and that a read-only subpath inside a writable workspace
+# refuses writes while its siblings remain writable.
 #
 # Exit status: 0 when every behavioural expectation holds. The WSL interop
 # escape is reported as INFO, not FAIL — a Linux sandbox cannot govern a
@@ -65,11 +69,13 @@ const writableRoots = process.argv.slice(4);
 const socketMasks = (process.env.DSH_SOCKET_MASKS ?? "").split("\n").filter(Boolean);
 const pidNamespace = process.env.DSH_NO_PID_NS !== "1";
 const maskInterop = process.env.DSH_MASK_INTEROP === "1";
+const unshareNet = process.env.DSH_UNSHARE_NET === "1";
+const readonlySubpaths = (process.env.DSH_READONLY_SUBPATHS ?? "").split("\n").filter(Boolean);
 const denyMasks = {
   dirs: (process.env.DSH_DENY_DIRS ?? "").split("\n").filter(Boolean),
   files: (process.env.DSH_DENY_FILES ?? "").split("\n").filter(Boolean),
 };
-console.log(bwrapProfileArgs({ mode, workspaceRoot }, { maskWindowsDrive, writableRoots, socketMasks, pidNamespace, maskInterop, denyMasks }).join("\n"));
+console.log(bwrapProfileArgs({ mode, workspaceRoot }, { maskWindowsDrive, writableRoots, socketMasks, pidNamespace, maskInterop, denyMasks, unshareNet, readonlySubpaths }).join("\n"));
 ' "$1" "$2" "${3:-}" "${@:4}"
 }
 build_socket_profile() { # build_socket_profile <mode> <workspaceRoot> <mask> <masks...> — build_profile plus socket masks, session-runtime pid shape
@@ -320,6 +326,18 @@ else
   report INFO "search guard legs skipped" "no rg in this distro"
 fi
 rm -rf "$SEARCH_DIR"
+
+# 6e. networkIsolation: "none" (`--unshare-net`) and `readonlySubpaths` inside
+#     `workspace-write`.
+mapfile -t NET_NONE < <(DSH_UNSHARE_NET=1 build_profile workspace-write "$WS")
+expect_status "networkIsolation: none drops all network routes" zero NET_NONE sh -c 'test "$(awk "NR > 1 { c++ } END { print c + 0 }" /proc/net/route)" -eq 0'
+expect_status "networkIsolation: none still writes the workspace" zero NET_NONE sh -c "echo ok > $SCRATCH/net-none.txt"
+
+LOCKED_SUBPATH="$SCRATCH/locked-subpath"
+mkdir -p "$LOCKED_SUBPATH"
+mapfile -t RO_SUB < <(DSH_READONLY_SUBPATHS="$LOCKED_SUBPATH" build_profile workspace-write "$WS")
+expect_denied "a readonlySubpath inside workspace-write is read-only" RO_SUB sh -c "echo x > '$LOCKED_SUBPATH/x'"
+expect_status "sibling workspace writes succeed alongside readonlySubpaths" zero RO_SUB sh -c "echo ok > $SCRATCH/unlocked.txt"
 
 # 7. The interop escape: a Windows binary still runs and still writes on the
 #    Windows side, because it is not a Linux process. Recorded, never failed.

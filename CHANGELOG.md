@@ -16,6 +16,62 @@ were part of the record.
 
 ## [Unreleased]
 
+### Added
+
+- **Optional `environment-wsl` and `environment-wsl-config` providers**
+  (`dsh-plugin-wsl-env/environment-wsl`,
+  `dsh-plugin-wsl-env/environment-wsl-config`, optional peer
+  `@deepseek-ai/dsh-environment >=0.2.3-alpha.3`; see
+  [API.md](docs/API.md)): registers WSL distros on `ctx.environments`
+  using the official `@deepseek-ai/dsh-environment/daemon.js` over stdio with
+  content-addressed distro caching and sha256 verification, distro Node version
+  checks (`^24.22.3 || >=26.13.1`), fail-closed distro `bwrap` confinement, and
+  systemd user scope supervision (`sessionSandbox: "auto"`). `environment-wsl-config`
+  discovers distros via `wsl.exe -l -q` (excluding `docker-desktop` and
+  `docker-desktop-data` by default), tracks additions/removals without displacing
+  explicit `environment-wsl` handles, and `environment-watch` reports
+  `environment.confined` (`ok`) when every registered handle is confined.
+- **`networkIsolation` on `wsl-shell`** (`"inherit"` | `"none"`, default
+  `"inherit"`; see [CONFIGURATION.md](docs/CONFIGURATION.md)): passes
+  `--unshare-net` consistently across resident, session-runtime, and one-shot
+  confined commands (inert under `danger-full-access` and `sandbox: false`;
+  `enforcement` remains `partial` while Windows interop is reachable).
+- **Peer-free confinement and supervision primitives**: added `unshareNet` and
+  `readonlySubpaths` to `bwrapProfileArgs` / `bwrapArgvPrefix`
+  (`lib/bwrap.js`, forwarded through `lib/sandbox-core.js` and
+  `lib/session-runtime.js`), plus validated `SessionLimits` (`memoryHigh`,
+  `memoryMax`, `tasksMax`, `cpuQuota`) on `sessionScopePrefix`
+  (`lib/session-scope.js`, `lib/session-runtime.js`).
+- **CLI binary entrypoints & bilingual npm metadata**: exposed
+  `dsh-plugin-wsl-env` and `dsh-wsl-doctor` (`0755` executable
+  `scripts/doctor.mjs`) via `package.json` `"bin"` and added bilingual package
+  description and search keywords.
+
+### Changed
+
+- **Shipped default `sessionSandbox` changed from `true` to `"auto"`** in
+  `cordis.patch.yml`, `preflight`, and `doctor` so distros without systemd or
+  linger activate immediately and fall back to per-command `bwrap` isolation
+  with a non-blocking warning instead of failing startup.
+- **Closed remaining `@deepseek-ai/dsh-fs-local@0.2.3-alpha.3` behavioral
+  divergences** ([PEER-PARITY.md](docs/PEER-PARITY.md),
+  [DIAGNOSTICS.md](docs/DIAGNOSTICS.md)): ordinary distro permission refusals
+  (`EACCES`/`EPERM`) now map to `FS_PERMISSION_DENIED` while preserving
+  `FS_SANDBOX_DENIED` for mutation read-only-bind denials; `readForEdit` scans
+  the full buffer for NUL bytes and uses the `"edit"` error dialect; and
+  `editText` on a missing file reports `FS_STALE_VERSION` (`file changed since
+  it was read`).
+- **Refreshed user and reference documentation** across README, Quickstart,
+  Configuration, Limitations, Value, API, Architecture, and Diagnostics pairs.
+
+### Fixed
+
+- **Desktop `app.asar` built-in skills readability**: added `isHostAsarPath`
+  (with lexical `.` / `..` traversal guards) in `lib/paths.js` and delegated
+  read-only operations (`resolve`, `lstat`, `stat`, `readText`, `streamText`,
+  `readBytes`, `readByteRange`, `listDir`) on host `*.asar` paths in
+  `WslFileSystem` to `LocalFileSystem`, keeping writes/mutations fail-closed.
+
 ## [0.33.0] - 2026-12-06
 
 Credential-path hiding (`denyReads`), off-startup distro warming, resident

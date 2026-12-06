@@ -29,6 +29,10 @@ export interface EnvironmentWatchContext {
 export interface EnvironmentWatchSnapshot {
     /** The `ctx.environments` service is registered. */
     readonly mounted: boolean;
+    /** Registered handles backed by confined WSL transports. */
+    readonly confinedHandles?: readonly string[];
+    /** Registered handles not marked confined by `environment-wsl`. */
+    readonly unconfinedHandles?: readonly string[];
 }
 /** The report fields {@link mergeEnvironmentReport} reads and rewrites. */
 export interface EnvironmentMergeReport {
@@ -45,7 +49,18 @@ export interface EnvironmentMergeReport {
     summary?: Record<string, number>;
 }
 /**
- * Read whether `ctx.environments` is mounted in this context.
+ * Mark one `ctx.environments` handle as served by a confined WSL transport so
+ * the in-app doctor can report `environment.confined` when every registered
+ * handle is confined.
+ *
+ * @param environments - the live `ctx.environments` service object.
+ * @param handle - string handle registered on `environments`.
+ * @returns idempotent disposer removing `handle` on teardown.
+ */
+export declare function markConfinedWslEnvironment(environments: object, handle: string): () => void;
+/**
+ * Read whether `ctx.environments` is mounted in this context and which of its
+ * handles are backed by confined WSL transports.
  *
  * A context that cannot look services up (a test seam, the standalone CLI
  * report) yields `mounted: false`, and the merge then adds no row.
@@ -55,13 +70,13 @@ export interface EnvironmentMergeReport {
  */
 export declare function environmentSnapshot(ctx: EnvironmentWatchContext): EnvironmentWatchSnapshot;
 /**
- * Fold the environment-registry snapshot into a doctor report as one warning
- * row. The shipped transports are not sandboxes, and this plugin registers no
- * confined WSL transport yet, so a mounted registry is reported as an
- * unconfined tool-I/O path.
+ * Fold the environment-registry snapshot into a doctor report. When at least
+ * one handle is served by a confined WSL transport and no unconfined handles
+ * coexist, emits `environment.confined` (`ok`); otherwise preserves the
+ * `environment.unconfined` warning row so unconfined transports never hide.
  *
  * @param report - the doctor report (not mutated).
  * @param snapshot - {@link environmentSnapshot}'s answer.
- * @returns the report with the `environment.unconfined` row appended, when mounted.
+ * @returns the report with the environment watch row appended, when mounted.
  */
 export declare function mergeEnvironmentReport<T extends EnvironmentMergeReport>(report: T, snapshot: EnvironmentWatchSnapshot): T;

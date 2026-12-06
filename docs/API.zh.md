@@ -17,6 +17,8 @@
 | `./subprocess` | `WslSubprocessRuntime` | 终端与子进程运行时 |
 | `./preflight` | `wsl-preflight` 行 | 会话启动预检提示（亦在插件加载时以 `startup: true` 执行一次） |
 | `./cwd-prompt` | `wsl-cwd-prompt` 行 | 将运行时上下文工作目录改写为发行版 POSIX 路径 |
+| `./environment-wsl` | `environment-wsl` 行（可选 `ctx.environments` 提供者） | 将单个 WSL 发行版注册到官方 `ctx.environments`，在 `bwrap` 与可选 systemd user scope 内运行 `@deepseek-ai/dsh-environment/daemon.js` |
+| `./environment-wsl-config` | `environment-wsl-config` 行（可选发现提供者） | 通过 `wsl.exe -l -q` 自动发现 WSL 发行版并惰性注册 `wsl-<distro>` 执行环境句柄（不覆盖显式 `environment-wsl` 行） |
 | `./file-reference-wsl` | `traversalArgv`、`parseTraversalListing`、`FileReferenceTraversal`、… | `@` 补全用的发行版侧文件遍历策略（纯库，已构建并测试但尚未接入组合行，详见 ARCHITECTURE） |
 | `./wsl-doctor-tool` | `wsl-doctor-tool` 行 | `wsl_doctor` 模型工具：支持按范围（`depth`、`section`）进行进程内诊断 |
 | `./wsl-doctor-command` | `wsl-doctor-command` 行 | `/wsl-doctor` UI 命令：启动独立 doctor CLI 并直接在界面渲染结果，不进入模型历史 |

@@ -193,8 +193,9 @@ wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
 | `FS_READ_DENIED` | `WslFileSystem` 的读取入口（`stat`、`lstat`、`readText`、`streamText`、`readBytes`、`readByteRange`、`listDir`、`watch`）与变更入口（`writeText`、`writeBytes`、`editText`、`patchText`、`deleteFile`、`moveFile` 的源/目的路径；变更入口仅在 `workspace-write` 下校验） | 目标路径命中本会话的 `denyReads` 隐藏名单（按物理路径比对，错误提示分为 `cannot read` 与 `cannot modify` 两种） | 此为配置层主动隐藏策略而非沙箱权限不足，放宽沙箱模式无法解除。请由用户自行处理该文件，或按需调整 `denyReads` 配置 |
 | `FS_NOT_OBSERVED` | `lib/fs-substrate.js`（`writeText`、`writeBytes`；对应 agent 的 `exists` 返回结果，于 `lib/fsio-agent.js` 映射） | 受守卫的新建请求（`createIfAbsent`）指向一个已存在且此前未曾读取的文件 | 先读取该文件确认内容与版本，再使用受版本守卫的覆盖或编辑操作 |
 | `FS_STALE_VERSION` | `lib/fs-substrate.js`（`writeText`、`writeBytes`、`editText`；对应 agent 的 `stale` 返回结果，于 `lib/fsio-agent.js` 映射） | 调用方持有的文件版本已过期（文件在读取后被外部修改或已删除） | 重新读取文件获取最新内容与版本号后重试 |
-| `FS_IO_ERROR` | 文件系统栈：`lib/fs-decisions.js`（底座不可用）、`lib/fsio-agent.js`（`perm`/`loop`/`io` 或畸形响应记录）、`lib/wsl-filesystem.js`（无法映射的路径或 `SandboxUnavailableError`）及 `WslFileSystem.watch` | 兜底 I/O 故障：最常见原因为驻留 agent 不可用或发行版返回底层 I/O 错误（即上述 fail-closed 行为）。另常见于监听目标超出所选发行版范围、或配置 `denyReads` 时探测发行版路径事实失败（附带 `denyReads: could not read the distro's path facts`）以及名单校验被拒（映射自 `SandboxInvalidRootError`，附带 `Invalid denyReads entry` 详情） | 通过 `wsl.exe -l -v` 核查发行版状态并重启会话以恢复驻留 agent；目录/文件监听目标须位于发行版内（监听逻辑运行在 [`lib/watcher.js`](../lib/watcher.js)）；`denyReads` 相关故障请修复发行版连通性或清空/修正名单配置 |
-| `FS_NOT_FOUND` | `lib/fsio-agent.js`、`lib/fs-substrate.js`（agent 返回 `notfound`/`notdir`、空路径或缺失编辑目标）及宿主盘符文件栈 | 目标路径不存在（常规文件缺失响应） | — |
+| `FS_PERMISSION_DENIED` | `lib/fsio-agent.js`（发行版 `EACCES`/`EPERM` 映射为 `perm` 原因；变更路径上的只读挂载拒绝仍优先归类为 `FS_SANDBOX_DENIED`） | 发行版内核或文件系统拒绝常规访问权限（非沙箱只读挂载边界所致） | 核查发行版内文件或目录的 POSIX 权限、属主及 WSL 挂载权限 |
+| `FS_IO_ERROR` | 文件系统栈：`lib/fs-decisions.js`（底座不可用）、`lib/fsio-agent.js`（`loop`/`io` 或畸形响应记录）、`lib/wsl-filesystem.js`（无法映射的路径或 `SandboxUnavailableError`）及 `WslFileSystem.watch` | 兜底 I/O 故障：最常见原因为驻留 agent 不可用或发行版返回底层 I/O 错误（即上述 fail-closed 行为）。另常见于监听目标超出所选发行版范围、或配置 `denyReads` 时探测发行版路径事实失败（附带 `denyReads: could not read the distro's path facts`）以及名单校验被拒（映射自 `SandboxInvalidRootError`，附带 `Invalid denyReads entry` 详情） | 通过 `wsl.exe -l -v` 核查发行版状态并重启会话以恢复驻留 agent；目录/文件监听目标须位于发行版内（监听逻辑运行在 [`lib/watcher.js`](../lib/watcher.js)）；`denyReads` 相关故障请修复发行版连通性或清空/修正名单配置 |
+| `FS_NOT_FOUND` | `lib/fsio-agent.js`（agent 返回 `notfound`/`notdir` 或空路径）及宿主盘符文件栈 | 目标路径不存在（常规文件缺失响应） | — |
 | `FS_NOT_REGULAR_FILE` | `lib/fsio-agent.js`、`lib/fs-substrate.js` | 在要求普通文件的操作中遇到了目录、符号链接或设备节点 | 将操作目标修正为普通文件 |
 | `FS_NOT_DIRECTORY` | `lib/fsio-agent.js`（`listChildren`） | 目标路径不是目录，无法枚举子项 | 对有效目录路径执行列目录操作 |
 | `FS_NOT_TEXT` | `lib/fsio-agent.js`、`lib/fsio-text.js` | 文件内容非有效 UTF-8 文本（抽样检测到 NUL 字节或解码失败） | 非策略拒绝：请仅读取文本文件，二进制内容请改用命令行工具处理 |
@@ -300,7 +301,12 @@ src/doctor-process.ts        the bounded doctor subprocess collector shared by t
                              report and command runners
 src/doctor-report.ts         in-process doctor collector used by the tool
 src/environment-watch.ts     in-app doctor watch for a mounted ctx.environments
-                             registry without a confined transport
+                             registry with confined/unconfined handle status
+src/environment-wsl-config.ts automatic WSL distro discovery provider for
+                             ctx.environments (lazy registration + cleanup)
+src/environment-wsl-core.ts  peer-free environment daemon staging, distro
+                             Node check, and confined bwrap+scope transport
+src/environment-wsl.ts       explicit single-distro ctx.environments provider
 src/file-reference-wsl.ts    the distro-side `@`-completion traversal — built,
                              tested, not yet wired (see above)
 src/fs-decisions.ts          the filesystem provider's policy decisions (pure,

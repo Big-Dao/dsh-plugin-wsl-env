@@ -274,13 +274,13 @@ checks.push(["the per-target lock serializes concurrent mutations FIFO and a fai
   });
 }]);
 
-checks.push(["editText on a file that never existed reads as not-found, not stale", async () => {
+checks.push(["editText on a missing file without an expected version reads as stale, matching upstream", async () => {
   await substrate(async (sub, root) => {
     const target = await targetOf(sub, join(root, "never.txt"));
     await assert.rejects(
       sub.editText(target, { oldString: "x", newString: "y" }, undefined),
-      (error) => codeOf(error) === "FS_NOT_FOUND",
-      "an edit with no read behind it names a file that never answered the stat",
+      (error) => codeOf(error) === "FS_STALE_VERSION" && /file changed since it was read/.test(/** @type {Error} */ (error).message),
+      "upstream dsh-fs-local refuses every missing editTarget as FS_STALE_VERSION",
     );
   });
 }]);
@@ -436,7 +436,7 @@ checks.push(["editText round-trips CRLF and refuses staleness and ambiguity", as
     const gone = await targetOf(sub, join(root, "nope.txt"));
     await assert.rejects(
       sub.editText(gone, { oldString: "a", newString: "b" }, undefined),
-      (error) => codeOf(error) === "FS_NOT_FOUND",
+      (error) => codeOf(error) === "FS_STALE_VERSION",
     );
   });
 }]);

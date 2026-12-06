@@ -52,11 +52,12 @@ pnpm run preset --distro Ubuntu --session-sandbox false
 | `loginShell` | `true`（shipped） | 对 POSIX shell 使用登录语义。非 POSIX shell 使用各自的命令形式。 |
 | `agent` | `true` | 使用常驻 agent。不可用时，命令走一次性的 `wsl.exe` 路径。设为 `false` 则总是走该路径。Cwd 与沙箱拒绝会被直接返回。 |
 | `agentBackend` | `auto`（shipped） | `auto` 选择包内 `agent/native/linux-<arch>/dsh-wsl-agent` 的静态 musl 二进制或 `DSH_WSL_AGENT_NATIVE` 覆盖；否则使用 shell agent。`native` 在准备失败时报错；`shell` 强制使用 shell agent。适用于命令、受限写入和共享读取。 |
-| `sessionSandbox` | `false`；shipped 为 `true` | `true` 把会话跑在一个持久的 systemd user scope 中。要求 `agent: true`、systemd 为 PID 1（`/etc/wsl.conf` 中 `[boot] systemd=true`）、一个 user manager、`systemd-run` 和 Linger（`loginctl enable-linger <user>`）。`false` 使用按命令的沙箱。`auto` 在可用时使用 scope，否则按命令约束。结果会报告 `sessionScope: 'session'` 或 `'per-command'`。 |
+| `sessionSandbox` | `false`；shipped 为 `auto` | `auto`（shipped 默认）在 systemd 与 Linger 就绪时把会话跑在持久的 systemd user scope 中，否则自动回退为按命令 `bwrap` 隔离。`true` 严格要求会话 scope（要求 `agent: true`、systemd 为 PID 1、`systemd-run` 与 `loginctl enable-linger <user>`）。`false` 始终使用按命令沙箱。结果会报告 `sessionScope: 'session'` 或 `'per-command'`。 |
 | `sandbox` | `true` | 用 `bwrap` 约束命令。`bwrap` 缺失或不可用时关闭（fail closed）。`false` 则不加约束地运行命令。 |
 | `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。设置后优先于 `maskWindowsDrive`。见 [Windows interop](#windows-interop)。 |
 | `maskWindowsDrive` | `false` | 对受限命令，在 `/mnt` 上挂载空的 tmpfs。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off` | 受限进程不能触达的 socket 面：`off`、`session-bus` 或 `strict`。见 [Socket isolation](#socket-isolation)。 |
+| `networkIsolation` | `inherit` | 受限命令的网络命名空间策略：`inherit`（共享发行版网络栈）或 `none`（向 `bwrap` 传入 `--unshare-net`，沙箱内仅保留 loopback）。在按命令沙箱、一次性回退和会话 runtime 上行为一致；启用 `none` 且 `sessionSandbox` 激活时会按隔离网络派生独立 runtime；在 `danger-full-access` 或 `sandbox: false` 下不生效。若未关闭互操作，Windows 互操作进程仍拥有宿主网络，`enforcement` 仍为 `partial`。 |
 | `denyReads` | `[]` | 对受限会话隐藏的发行版路径（`~` 可用）。命令看到的是空的只读目录或读不出内容的文件——这一面以 `interopVisibility: masked` 加 `socketIsolation: strict` 为前提，默认配置下只挡得住直接读取；读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，搜索工具拒绝目标落在名单里的搜索。条目要落在发行版自己的文件系统上，Windows 盘上的路径会被拒绝。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
 | `writableRoots` | `[]` | `workspace-write` 下额外可写的发行版目录（`~` 可用），用于工具链缓存等。linked worktree 的共享 Git 目录自 2026-12-01 起由 `wsl-worktree-grants` 行自动授权（镜像上游 `sandbox-policy-git`），无需手工条目；手工条目仍有效。条目必须是已存在的物理目录；已在工作区、`/tmp`、`/dev/shm` 内或嵌套在另一条授权内的条目会被忽略。`wsl-fs` 上应配置同一列表。见[工具链缓存](#工具链缓存与额外可写目录)。 |
 | `cwd` | `''` | 默认工作目录。空则使用发行版用户家目录。 |
@@ -72,7 +73,7 @@ pnpm run preset --distro Ubuntu --session-sandbox false
 | `distro` | `''`（shipped） | 空或 `auto` 跟随目标路径所属的发行版。`default` 选择 WSL 默认发行版；给出名字则固定文件系统。 |
 | `restrictToDistro` | `true`（shipped） | 固定发行版时，以 `FS_OUTSIDE_DISTRO` 拒绝属于其他发行版共享的路径。 |
 | `sandbox` | `true` | 按沙箱策略检查写入。`bwrap` 不可用时，受限写入关闭（fail closed）。 |
-| `sessionSandbox` | `false`；shipped 为 `true` | 使用与 `wsl-shell` 相同的会话 runtime。`auto` 在会话 runtime 不可用时回退到按策略约束的常驻 agent。 |
+| `sessionSandbox` | `false`; shipped 为 `auto` | 使用与 `wsl-shell` 相同的会话 runtime。`auto`（shipped 默认）在会话 runtime 不可用时回退到按策略约束的常驻 agent。 |
 | `maskWindowsDrive` | `false` | 对受限变更隐藏 `/mnt`。读取不受影响。 |
 | `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。与 `wsl-shell` 的键同义，设置后优先于本行的 `maskWindowsDrive`；受限写入及其 session runtime 使用它。两行的有效值必须一致，否则命令与写入会各自拿到一个 runtime。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off` | 与 `wsl-shell` 同义的 socket 姿态；受限写入 resident 与其 session runtime 使用。命令、写入与路由三行应保持一致。见 [Socket isolation](#socket-isolation)。 |
@@ -175,7 +176,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `wsl-preflight` | `distro` | `''` | 要检查的发行版。空或 `auto` 跟随会话工作区。 |
 | | `wslPath` | `wsl.exe` | `wsl.exe` 的路径。 |
 | | `sandbox` | `true` | 运行会话启动时的 `bwrap` 检查。 |
-| | `sessionSandbox` | `true` | 同时检查 systemd、user manager、`systemd-run` 和 Linger。profile 不使用会话 runtime 时设为 false。 |
+| | `sessionSandbox` | `auto` | 同时检查 systemd、user manager、`systemd-run` 和 Linger；`auto` 下缺失时降级提示回退按命令隔离，`true` 严格要求。profile 不使用会话 runtime 时设为 false。 |
 | | `startup` | `true` | 插件加载时（即安装 + 重启后）对 pin 的或 WSL 默认发行版预先运行同一组检查，让判定在任何会话打开之前就出现在日志里。只探测 WSL 报告已在运行的发行版：加载期探测从不启动停止的发行版，停止的发行版由会话打开时的检查覆盖。 |
 | `wsl-shell-env` | `distro` | `''` | 用于填充 `DSH_WSL_*` 环境事实的发行版。 |
 | | `portsRefreshMs` | `10000` | 监听端口快照的刷新间隔，单位毫秒；下限 1000，更小的值按 1000 处理。 |
@@ -457,7 +458,7 @@ wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y -
 加载期检查只探测 WSL 报告已在运行的发行版——探测会启动停止的发行版，
 应用启动不应为一条仅供参考的判定付出一次 VM 启动；停止的发行版由会话打开时
 的同一组检查覆盖。
-`sessionSandbox: true` 时，它还会检查会话 runtime 的前置条件。
+`sessionSandbox` 为 `auto` 或 `true` 时，它还会检查会话 runtime 的前置条件。
 该警告仅供参考：它不会安装软件包，也不会改变提供者关闭（fail-closed）
 的行为。在该行设置 `sandbox: false` 或移除该行可让预检警告静音。
 profile 不使用会话 runtime 时，设置 `sessionSandbox: false`。

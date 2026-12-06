@@ -901,6 +901,16 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @throws {FsError} with `FS_READ_DENIED` when, under `workspace-write`, the
      *   target lies under a `denyReads` entry.
      */
+    /**
+     * Fail closed on any mutation targeting a packaged host `.asar` archive
+     * when unconfined (`sandbox: false` or `danger-full-access`). Under
+     * confined modes `checkedTarget` already rejects host drive paths with
+     * `FS_SANDBOX_DENIED`.
+     *
+     * @param target - the fenced mutation target.
+     * @throws {FsError} with `FS_IO_ERROR` when the target lies inside a host `.asar`.
+     */
+    private rejectHostAsarMutation;
     writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteOutcome>;
     /**
      * Fence the byte write by the per-call policy, then publish through the

@@ -71,6 +71,63 @@ export function sessionScopeUnit(distro: string, token: string): string {
 }
 
 /**
+ * Resource bounds passed to `systemd-run --user --scope` via `--property=`.
+ * Verified strictly host-side before spawning so arbitrary flags cannot reach
+ * `systemd-run`.
+ */
+export interface SessionLimits {
+  /** systemd cgroup soft memory throttle (e.g. `"4G"`, `"512M"`, `"80%"`, `"infinity"`). */
+  memoryHigh?: string;
+  /** systemd cgroup hard memory limit (e.g. `"8G"`, `"1024M"`, `"90%"`, `"infinity"`). */
+  memoryMax?: string;
+  /** systemd cgroup max tasks/processes (integer in 1..1_000_000). */
+  tasksMax?: number;
+  /** systemd cgroup CPU quota percentage (e.g. `"200%"`, `"50%"`, `"150.5%"`). */
+  cpuQuota?: string;
+}
+
+const MEMORY_LIMIT_RE = /^(?:[1-9]\d*[KMGT%]?|infinity)$/u;
+const CPU_QUOTA_RE = /^[1-9]\d*(?:\.\d+)?%$/u;
+const MAX_TASKS_LIMIT = 1_000_000;
+
+/**
+ * Validate and format systemd resource-limit `--property=` arguments in a
+ * deterministic order. Throws `RangeError` if any limit value is malformed.
+ *
+ * @param limits - optional resource limits for the transient user scope.
+ * @returns the `--property=Key=Value` arguments to place before `--`.
+ */
+export function sessionLimitProperties(limits?: SessionLimits): string[] {
+  if (limits === undefined) return [];
+  const props: string[] = [];
+  if (limits.memoryHigh !== undefined) {
+    if (!MEMORY_LIMIT_RE.test(limits.memoryHigh)) {
+      throw new RangeError(`Invalid sessionLimits.memoryHigh "${limits.memoryHigh}": expected <positive>[K|M|G|T|%] or "infinity".`);
+    }
+    props.push(`--property=MemoryHigh=${limits.memoryHigh}`);
+  }
+  if (limits.memoryMax !== undefined) {
+    if (!MEMORY_LIMIT_RE.test(limits.memoryMax)) {
+      throw new RangeError(`Invalid sessionLimits.memoryMax "${limits.memoryMax}": expected <positive>[K|M|G|T|%] or "infinity".`);
+    }
+    props.push(`--property=MemoryMax=${limits.memoryMax}`);
+  }
+  if (limits.tasksMax !== undefined) {
+    if (!Number.isInteger(limits.tasksMax) || limits.tasksMax < 1 || limits.tasksMax > MAX_TASKS_LIMIT) {
+      throw new RangeError(`Invalid sessionLimits.tasksMax "${String(limits.tasksMax)}": expected integer in 1..${MAX_TASKS_LIMIT}.`);
+    }
+    props.push(`--property=TasksMax=${limits.tasksMax}`);
+  }
+  if (limits.cpuQuota !== undefined) {
+    if (!CPU_QUOTA_RE.test(limits.cpuQuota)) {
+      throw new RangeError(`Invalid sessionLimits.cpuQuota "${limits.cpuQuota}": expected <positive>% (e.g. "200%" or "50%").`);
+    }
+    props.push(`--property=CPUQuota=${limits.cpuQuota}`);
+  }
+  return props;
+}
+
+/**
  * The arguments inserted after `wsl.exe --exec` to run the agent in a
  * transient user scope. The agent's own argv (its confinement prefix, the
  * shell and the script) follows the `--` terminator.
@@ -80,10 +137,11 @@ export function sessionScopeUnit(distro: string, token: string): string {
  * fresh verification of its EOF/exit-code semantics (ADR open question).
  *
  * @param unit - the unit name from {@link sessionScopeUnit}.
+ * @param limits - optional cgroup resource bounds for the scope.
  * @returns the argv fragment, ending with `--`.
  */
-export function sessionScopePrefix(unit: string): string[] {
-  return ["systemd-run", "--user", "--scope", "--quiet", "--unit", unit, "--"];
+export function sessionScopePrefix(unit: string, limits?: SessionLimits): string[] {
+  return ["systemd-run", "--user", "--scope", "--quiet", "--unit", unit, ...sessionLimitProperties(limits), "--"];
 }
 
 /**

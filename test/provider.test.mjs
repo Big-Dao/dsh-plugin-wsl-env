@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
+import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { SandboxInvalidRootError, SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
 import { WslShellExecutor, WslFileSystem } from "../lib/index.js";
 import { resetDenyReadsCache } from "../lib/deny-reads.js";
@@ -240,10 +241,10 @@ const recordingLogger = () => {
 
 /**
  * An executor whose agent and confinement are fakes at the seam.
- * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", maskWindowsDrive?: boolean, viaAgent?: boolean, logger?: unknown, forwardEnv?: string[] }} [options] - the executor switches, distro mode, root grants, socket stance, the deny list, the interop stance, whether commands go through the resident, a logger to install before the row constructs, and the host names to forward.
+ * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", maskWindowsDrive?: boolean, viaAgent?: boolean, logger?: unknown, forwardEnv?: string[] }} [options] - the executor switches, distro mode, root grants, socket stance, network stance, the deny list, the interop stance, whether commands go through the resident, a logger to install before the row constructs, and the host names to forward.
  * @returns {{ executor: WslShellExecutor, agent: ScriptedAgent, agentCalls: AgentFrame[], ctx: Context }} the executor, its scripted frame-runner, every frame it saw, and its context.
  */
-function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, denyReads, interopVisibility, maskWindowsDrive, viaAgent = true, logger, forwardEnv } = {}) {
+function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, networkIsolation, denyReads, interopVisibility, maskWindowsDrive, viaAgent = true, logger, forwardEnv } = {}) {
   const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, ...(additionalWritableRoots === undefined ? {} : { additionalWritableRoots }) };
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: policy.mode, resolve: () => policy });
@@ -257,6 +258,7 @@ function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO,
     agentBackend: "shell",
     ...(writableRoots === undefined ? {} : { writableRoots }),
     ...(socketIsolation === undefined ? {} : { socketIsolation }),
+    ...(networkIsolation === undefined ? {} : { networkIsolation }),
     ...(denyReads === undefined ? {} : { denyReads }),
     ...(interopVisibility === undefined ? {} : { interopVisibility }),
     ...(maskWindowsDrive === undefined ? {} : { maskWindowsDrive }),
@@ -3204,6 +3206,137 @@ checkPosix("watch arms the distro watcher for an in-distro target", async () => 
     if (savedLog === undefined) delete process.env.DSH_FAKE_LOG;
     else process.env.DSH_FAKE_LOG = savedLog;
   }
+});
+
+check("host app.asar read-only operations delegate to LocalFileSystem while mutations fail closed", async () => {
+  const asarPath = "C:\\Program Files\\DeepSeek Harness\\resources\\app.asar\\skills\\dsh-doc";
+  const target = { displayPath: asarPath, targetKey: FsTargetKey(asarPath) };
+  /** @type {string[]} */
+  const delegated = [];
+  const proto = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (LocalFileSystem.prototype));
+  const saved = {
+    resolve: proto.resolve,
+    lstat: proto.lstat,
+    stat: proto.stat,
+    readText: proto.readText,
+    streamText: proto.streamText,
+    readBytes: proto.readBytes,
+    readByteRange: proto.readByteRange,
+    listDir: proto.listDir,
+  };
+  proto.resolve = async (/** @type {string} */ p) => { delegated.push(`resolve:${p}`); return target; };
+  proto.lstat = async (/** @type {string} */ p) => { delegated.push(`lstat:${p}`); return { kind: "directory" }; };
+  proto.stat = async () => { delegated.push("stat"); return { kind: "directory" }; };
+  proto.readText = async () => { delegated.push("readText"); return "# doc"; };
+  proto.streamText = async () => {
+    delegated.push("streamText");
+    return (async function* () { yield "# doc"; })();
+  };
+  proto.readBytes = async () => { delegated.push("readBytes"); return Uint8Array.from([1, 2]); };
+  proto.readByteRange = async () => { delegated.push("readByteRange"); return Uint8Array.from([1]); };
+  proto.listDir = async () => { delegated.push("listDir"); return []; };
+  try {
+    const { fs } = makeFs({ sandbox: true, denyReads: ["~/.ssh"] });
+    let agentCalled = false;
+    fs.publicationAgent = async () => {
+      agentCalled = true;
+      throw new Error("distro agent must not be used for host .asar reads");
+    };
+    fs.publicationAgentFor = fs.publicationAgent;
+
+    assert.deepEqual(await fs.resolve(asarPath), target);
+    assert.deepEqual(await fs.lstat(asarPath), { kind: "directory" });
+    assert.deepEqual(await fs.stat(target), { kind: "directory" });
+    assert.equal(await fs.readText(target), "# doc");
+    for await (const _chunk of await fs.streamText(target)) { /* drain */ }
+    assert.deepEqual(await fs.readBytes(target, undefined, 16), Uint8Array.from([1, 2]));
+    assert.deepEqual(await fs.readByteRange(target, { offset: 0, length: 1 }), Uint8Array.from([1]));
+    assert.deepEqual(await fs.listDir(target), []);
+    assert.equal(agentCalled, false, "host .asar reads bypass the distro agent completely");
+    assert.deepEqual(delegated, [
+      `resolve:${asarPath}`,
+      `lstat:${asarPath}`,
+      "stat",
+      "readText",
+      "streamText",
+      "readBytes",
+      "readByteRange",
+      "listDir",
+    ]);
+
+    await assert.rejects(
+      () => fs.writeText(target, "x", undefined, undefined, { mode: "workspace-write", workspaceRoot: WORKSPACE }),
+      (error) => error instanceof FsError && error.code === "FS_SANDBOX_DENIED",
+    );
+    const { fs: unconfined } = makeFs({ sandbox: false });
+    await assert.rejects(
+      () => unconfined.writeText(target, "x", undefined, undefined, { mode: "workspace-write", workspaceRoot: WORKSPACE }),
+      (error) => error instanceof FsError && error.code === "FS_IO_ERROR" && /packaged host archive/.test(error.message),
+    );
+  } finally {
+    Object.assign(proto, saved);
+  }
+});
+
+check("networkIsolation=none forwards unshareNet identically on resident, session-runtime, and one-shot paths", async () => {
+  const { executor, agentCalls } = makeExecutor({ networkIsolation: "none", sessionSandbox: false });
+  /** @type {boolean[]} */
+  const unshareCalls = [];
+  const fakeCore = /** @type {{ confine: (argv: string[], policy: { mode: string, workspaceRoot: string }, options?: { unshareNet?: boolean }) => Promise<unknown> }} */ (/** @type {unknown} */ (executor.sandbox));
+  const realConfine = fakeCore.confine.bind(fakeCore);
+  fakeCore.confine = async (argv, policy, options) => {
+    unshareCalls.push(options?.unshareNet === true);
+    return realConfine(argv, policy, options);
+  };
+
+  await executor.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE } }));
+  assert.deepEqual(unshareCalls, [true], "resident confined command passes unshareNet: true");
+  assert.equal(agentCalls.length, 1);
+
+  // Escalated commands must not unshare networking even when networkIsolation: "none".
+  await executor.execute(spec({ command: "echo open", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "danger-full-access", workspaceRoot: WORKSPACE } }));
+  assert.equal(unshareCalls.length, 1, "danger-full-access bypasses confinement and unshareNet");
+  assert.equal(agentCalls.length, 2);
+
+  // One-shot path receives the exact same unshareNet flag.
+  const { executor: oneShotExec } = makeExecutor({ networkIsolation: "none", viaAgent: false });
+  /** @type {boolean[]} */
+  const oneShotFlags = [];
+  const oneShotCore = /** @type {{ confine: (argv: string[], policy: { mode: string, workspaceRoot: string }, options?: { unshareNet?: boolean }) => Promise<unknown> }} */ (/** @type {unknown} */ (oneShotExec.sandbox));
+  const realOneShotConfine = oneShotCore.confine.bind(oneShotCore);
+  oneShotCore.confine = async (argv, policy, options) => {
+    oneShotFlags.push(options?.unshareNet === true);
+    return realOneShotConfine(argv, policy, options);
+  };
+  /** @type {readonly string[]} */
+  let capturedArgv = [];
+  spawnView(oneShotExec).executeArgv = async (_resolved, argvBuilder) => {
+    capturedArgv = await argvBuilder(new AbortController().signal);
+    return /** @type {ShellExecution} */ (/** @type {unknown} */ ({
+      result: async () => ({ exitCode: 0, signal: null, timedOut: false, aborted: false, timeoutMs: 5, stdout: { text: "", lossy: false, truncated: false }, stderr: { text: "", lossy: false, truncated: false } }),
+    }));
+  };
+  await oneShotExec.execute(spec({ command: "echo one-shot", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE } }));
+  assert.deepEqual(oneShotFlags, [true], "one-shot confined command passes unshareNet: true");
+  assert.equal(capturedArgv.includes("/usr/bin/bwrap"), true);
+
+  // Session runtime isolates networkIsolation: "none" into its own runtime key with --unshare-net.
+  const { executor: scoped } = makeExecutor({ networkIsolation: "none", sessionSandbox: true });
+  /** @type {Array<{ argvPrefix: string[] }>} */
+  const spawns = [];
+  const registry = new SessionRuntimes({
+    spawnAgent: (options) => {
+      spawns.push(options);
+      return /** @type {WslAgent} */ (/** @type {unknown} */ ({ close: async () => {} }));
+    },
+    stopScope: () => {},
+  });
+  scoped.sessionRuntimes = registry;
+  const resolved = /** @type {Parameters<WslShellExecutor["sessionRuntimeFor"]>[1]} */ (/** @type {unknown} */ ({ workdir: WORKSPACE }));
+  const scopedPolicy = { mode: "workspace-write", workspaceRoot: WORKSPACE, sessionId: "session-net-none" };
+  scoped.sessionRuntimeFor(scopedPolicy, resolved, DISTRO, [], [], false, { dirs: [], files: [] }, true);
+  assert.equal((spawns[0]?.argvPrefix ?? []).includes("--unshare-net"), true, "session runtime includes --unshare-net when unshareNet is true");
+  await scoped.disposeSessionRuntimes();
 });
 
 for (const [name, fn] of checks) await runCheck(name, fn, tally);

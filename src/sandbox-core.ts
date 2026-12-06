@@ -331,7 +331,7 @@ export interface WslSandboxCoreInstance {
   confine: (
     argv: string[],
     policy: { mode: "read-only" | "workspace-write", workspaceRoot: string },
-    options: { distro: string, signal?: AbortSignal | undefined, writableRoots?: readonly string[] | undefined, socketMasks?: readonly string[] | undefined, maskInterop?: boolean | undefined, denyMasks?: BwrapDenyMasks | undefined },
+    options: { distro: string, signal?: AbortSignal | undefined, writableRoots?: readonly string[] | undefined, socketMasks?: readonly string[] | undefined, maskInterop?: boolean | undefined, denyMasks?: BwrapDenyMasks | undefined, unshareNet?: boolean | undefined, readonlySubpaths?: readonly string[] | undefined },
   ) => Promise<WslConfined>;
 }
 
@@ -425,7 +425,7 @@ export function createSandboxCore({ SandboxUnavailableError }: {
     async confine(
       argv: string[],
       policy: { mode: "read-only" | "workspace-write", workspaceRoot: string },
-      options: { distro: string, signal?: AbortSignal, writableRoots?: readonly string[] | undefined, socketMasks?: readonly string[] | undefined, maskInterop?: boolean | undefined, denyMasks?: BwrapDenyMasks | undefined },
+      options: { distro: string, signal?: AbortSignal, writableRoots?: readonly string[] | undefined, socketMasks?: readonly string[] | undefined, maskInterop?: boolean | undefined, denyMasks?: BwrapDenyMasks | undefined, unshareNet?: boolean | undefined, readonlySubpaths?: readonly string[] | undefined },
     ): Promise<WslConfined> {
       const { distro, signal } = options;
       if (!(await this.usable(distro, signal))) {
@@ -438,7 +438,18 @@ export function createSandboxCore({ SandboxUnavailableError }: {
       if (policy.mode === "workspace-write") {
         await this.checkWorkspaceRoot(distro, workspaceRoot, signal);
       }
-      const prefix = bwrapArgvPrefix({ ...policy, workspaceRoot }, { maskWindowsDrive: this.maskWindowsDrive, writableRoots: options.writableRoots, socketMasks: options.socketMasks, maskInterop: options.maskInterop, denyMasks: options.denyMasks });
+      const prefix = bwrapArgvPrefix(
+        { ...policy, workspaceRoot },
+        {
+          maskWindowsDrive: this.maskWindowsDrive,
+          writableRoots: options.writableRoots,
+          socketMasks: options.socketMasks,
+          maskInterop: options.maskInterop,
+          denyMasks: options.denyMasks,
+          unshareNet: options.unshareNet,
+          readonlySubpaths: options.readonlySubpaths,
+        },
+      );
       return {
         argv: [...prefix, ...argv],
         enforcement: ENFORCEMENT,

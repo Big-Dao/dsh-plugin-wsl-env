@@ -49,12 +49,13 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     sandbox: z<boolean, boolean, "defined">;
     /**
      * Whether the preflight also checks the session-runtime prerequisites
-     * (systemd PID 1, the user manager, `systemd-run`, Linger). On by default,
-     * matching the shipped `sessionSandbox: true`; turn it off when the profile
-     * opts out of the session runtime, or the warning would name a prerequisite
-     * that profile does not use.
+     * (systemd PID 1, the user manager, `systemd-run`, Linger). Defaults to
+     * `"auto"` matching the shipped `sessionSandbox: auto` (warns with the remedy
+     * and notes per-command fallback when missing); `"true"` requires systemd
+     * strictly; turn it off (`false`) when the profile opts out of the session
+     * runtime.
      */
-    sessionSandbox: z<boolean, boolean, "defined">;
+    sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
     /**
      * Whether the same checks also run once at plugin load — install + restart —
      * against the pinned or WSL-default distro, so the verdict is in the log
@@ -79,12 +80,13 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     sandbox: z<boolean, boolean, "defined">;
     /**
      * Whether the preflight also checks the session-runtime prerequisites
-     * (systemd PID 1, the user manager, `systemd-run`, Linger). On by default,
-     * matching the shipped `sessionSandbox: true`; turn it off when the profile
-     * opts out of the session runtime, or the warning would name a prerequisite
-     * that profile does not use.
+     * (systemd PID 1, the user manager, `systemd-run`, Linger). Defaults to
+     * `"auto"` matching the shipped `sessionSandbox: auto` (warns with the remedy
+     * and notes per-command fallback when missing); `"true"` requires systemd
+     * strictly; turn it off (`false`) when the profile opts out of the session
+     * runtime.
      */
-    sessionSandbox: z<boolean, boolean, "defined">;
+    sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
     /**
      * Whether the same checks also run once at plugin load — install + restart —
      * against the pinned or WSL-default distro, so the verdict is in the log
@@ -107,7 +109,7 @@ interface PreflightConfig {
     /** Whether the session-start sandbox preflight runs at all. */
     sandbox?: boolean;
     /** Whether the session-runtime prerequisites are preflighted too. */
-    sessionSandbox?: boolean;
+    sessionSandbox?: boolean | "auto";
     /** Whether the checks also run once at plugin load, before any session. */
     startup?: boolean;
 }

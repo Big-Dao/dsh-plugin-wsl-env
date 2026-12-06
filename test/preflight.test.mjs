@@ -382,7 +382,7 @@ await check("a warn-only logger still warns; a debug-only logger still debugs", 
 });
 
 
-await check("a usable bwrap but no Linger warns with the session remedy", async () => {
+await check("a usable bwrap but no Linger warns with the session remedy and fallback note under auto", async () => {
   const wslPath = await scriptedWsl("wsl-prelinger.exe", "no-linger");
   const f = fakeCtx();
   await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath, sandbox: true });
@@ -390,6 +390,17 @@ await check("a usable bwrap but no Linger warns with the session remedy", async 
   assert.equal(f.warns.length, 1, "exactly one advisory");
   assert.match(f.warns[0] ?? "", /wsl-preflight: /, "the warning names its source");
   assert.match(f.warns[0] ?? "", /loginctl enable-linger/, "the remedy is the session one");
+  assert.match(f.warns[0] ?? "", /falling back to per-command bwrap confinement/, "auto names the fallback");
+});
+
+await check("sessionSandbox: true warns with the session remedy without the fallback note", async () => {
+  const wslPath = await scriptedWsl("wsl-prelinger-strict.exe", "no-linger");
+  const f = fakeCtx();
+  await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath, sandbox: true, sessionSandbox: true });
+  await f.fire({ agent: { id: "a10b", session: { header: { cwd: DISTRO_UNC } } } });
+  assert.equal(f.warns.length, 1, "exactly one advisory");
+  assert.match(f.warns[0] ?? "", /loginctl enable-linger/);
+  assert.doesNotMatch(f.warns[0] ?? "", /falling back to per-command bwrap confinement/);
 });
 
 await check("a non-systemd distro warns with the wsl.conf remedy", async () => {

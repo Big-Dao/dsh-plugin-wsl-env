@@ -114,11 +114,12 @@ await check("missing bubblewrap fails with a copy-paste install remedy", () => {
   assert.ok(report.blockers?.includes("sandbox.bwrap"));
 });
 
-await check("no systemd fails and names the wsl.conf remedy", () => {
+await check("no systemd warns under shipped auto and names the wsl.conf remedy", () => {
   const run = doctor(["--json"], { FAKE_SYSTEMD: "no" });
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 0);
   const systemd = /** @type {Report} */ (JSON.parse(run.stdout)).checks.find((entry) => entry.id === "session.systemd");
-  assert.equal(systemd?.status, "fail");
+  assert.equal(systemd?.status, "warn");
+  assert.match(String(systemd?.detail), /falls back to the per-command bwrap profile/);
   assert.match(String(systemd?.remedy), /\[boot\] systemd=true/);
 });
 

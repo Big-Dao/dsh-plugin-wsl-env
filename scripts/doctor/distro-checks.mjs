@@ -194,7 +194,7 @@ export async function collectDistroChecks(target, ctx) {
   } else if (sandboxDisabled) {
     check("sandbox.bwrap", "warn", "bubblewrap (sandbox disabled)",
       "the effective configuration disables confinement (sandbox: false on every row and sessionSandbox: false) — commands and writes run UNCONFINED; bubblewrap is not required",
-      'set sandbox: true on wsl-shell, wsl-fs and fs-routing (and sessionSandbox: true) to enforce the fence, then rerun the doctor');
+      'set sandbox: true on wsl-shell, wsl-fs and fs-routing (and sessionSandbox: auto) to enforce the fence, then rerun the doctor');
     check("sandbox.bwrap-usable", "skipped", "bubblewrap usability", "skipped: the sandbox is disabled by configuration");
   } else {
     bwrapPath = (facts.BWRAP ?? "").trim();
@@ -466,7 +466,7 @@ export async function collectDistroChecks(target, ctx) {
 
   // ---- session sandbox prerequisites --------------------------------------
   // The statuses are config-aware: the scope is only *required* under
-  // `sessionSandbox: true` (the shipped default); `auto` falls back to the
+  // `sessionSandbox: true`; `auto` (the shipped default) falls back to the
   // per-command bwrap profile and `false` does not use the scope at all, so
   // in both cases a missing prerequisite downgrades to a warning — a `fail`
   // always blocks, which is the invariant the verdict leans on.

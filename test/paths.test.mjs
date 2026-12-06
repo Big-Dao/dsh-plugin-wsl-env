@@ -5,7 +5,7 @@
  *   node test/paths.test.mjs
  */
 import assert from "node:assert/strict";
-import { isAnotherDistrosUnc, isRelativeWorldPath, isUnderDistro, isWorldPathUnder, isWslUnc, linuxPathContains, normalizeLinuxPath, toDisplayPath, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "../lib/paths.js";
+import { isAnotherDistrosUnc, isHostAsarPath, isRelativeWorldPath, isUnderDistro, isWorldPathUnder, isWslUnc, linuxPathContains, normalizeLinuxPath, toDisplayPath, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "../lib/paths.js";
 
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
 let passed = 0;
@@ -219,6 +219,20 @@ check("linuxPathContains treats the root as containing everything", () => {
   assert.equal(linuxPathContains("/a/b", "/a/b"), true);
   assert.equal(linuxPathContains("/ab", "/a"), false);
   assert.equal(linuxPathContains("/x", "/"), true);
+});
+
+check("isHostAsarPath matches Windows drive paths inside .asar archives only", () => {
+  assert.equal(isHostAsarPath("C:\\Program Files\\DSH\\resources\\app.asar\\node_modules\\@deepseek-ai\\dsh-doc\\skills"), true);
+  assert.equal(isHostAsarPath("D:/apps/DSH/resources/app.ASAR/skills/doc.md"), true);
+  assert.equal(isHostAsarPath("C:\\DSH\\resources\\app.asar"), true);
+  assert.equal(isHostAsarPath("skills\\doc.md", "C:\\DSH\\resources\\app.asar"), true);
+  assert.equal(isHostAsarPath("..\\secret.txt", "C:\\DSH\\resources\\app.asar"), false, "dot-dot escaping the archive must not match");
+  assert.equal(isHostAsarPath("C:\\DSH\\resources\\app.asar\\..\\secret.txt"), false, "inline dot-dot escaping the archive must not match");
+  assert.equal(isHostAsarPath("C:\\DSH\\resources\\.asar\\file.txt"), false, "a bare .asar dotfile segment is ignored");
+  assert.equal(isHostAsarPath("C:\\Users\\andy\\project\\src\\a.ts"), false);
+  assert.equal(isHostAsarPath("\\\\wsl.localhost\\ubuntu\\home\\andy\\app.asar\\x"), false, "WSL UNC paths stay on the distro substrate");
+  assert.equal(isHostAsarPath("/mnt/c/DSH/resources/app.asar/skills"), false, "POSIX paths stay on the distro substrate");
+  assert.equal(isHostAsarPath(""), false);
 });
 
 console.log(`\n${passed} checks passed`);

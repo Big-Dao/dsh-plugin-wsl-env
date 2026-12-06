@@ -79,12 +79,13 @@ try {
     assert.doesNotMatch(fs, /agentBackend:/);
   });
 
-  check("--session-sandbox auto writes the auto mode into both rows", () => {
-  const block = applyEdits(presetBlock(source), { sessionSandbox: "auto" });
-  const shell = section(block, "wsl-shell", "wsl-fs");
-  const fs = section(block, "wsl-fs", "persona");
-  assert.match(shell, /^ {14}sessionSandbox: auto$/m);
-  assert.match(fs, /^ {14}sessionSandbox: auto$/m);
+  check("--session-sandbox auto and true write the requested mode into both rows", () => {
+  const autoBlock = applyEdits(presetBlock(source), { sessionSandbox: "auto" });
+  assert.match(section(autoBlock, "wsl-shell", "wsl-fs"), /^ {14}sessionSandbox: auto$/m);
+  assert.match(section(autoBlock, "wsl-fs", "persona"), /^ {14}sessionSandbox: auto$/m);
+  const trueBlock = applyEdits(presetBlock(source), { sessionSandbox: true });
+  assert.match(section(trueBlock, "wsl-shell", "wsl-fs"), /^ {14}sessionSandbox: true$/m);
+  assert.match(section(trueBlock, "wsl-fs", "persona"), /^ {14}sessionSandbox: true$/m);
 });
 
 check("only the requested keys change", () => {

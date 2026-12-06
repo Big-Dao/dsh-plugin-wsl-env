@@ -44,7 +44,7 @@ import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
 import { freshNativeVerdict, nativeEntryAllowed, recordStart, type NativeVerdict } from "./native-verdict.js";
 import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { toLinuxPath } from "./paths.js";
-import { sessionScopePrefix, sessionScopeProblem, sessionScopeProbeArgv, sessionScopeStopArgv, sessionScopeUnit } from "./session-scope.js";
+import { sessionScopePrefix, sessionScopeProblem, sessionScopeProbeArgv, sessionScopeStopArgv, sessionScopeUnit, type SessionLimits } from "./session-scope.js";
 
 /**
  * Run the session runtime's preflight through an injected host runner and map
@@ -109,6 +109,12 @@ interface SessionRuntimeRequest {
    * fixed for the runtime's lifetime.
    */
   denyMasks?: BwrapDenyMasks;
+  /** Unshare the network namespace (`--unshare-net`) inside the runtime's bwrap profile. */
+  unshareNet?: boolean;
+  /** Read-only subpaths re-bound `--ro-bind` inside `workspace-write`. */
+  readonlySubpaths?: readonly string[];
+  /** Systemd cgroup resource bounds for the transient scope. */
+  sessionLimits?: SessionLimits;
   /** The agent's client lease; 0 disables. */
   leaseMs?: number;
 }
@@ -313,7 +319,7 @@ export class SessionRuntimes {
    * @param request - the runtime request.
    * @returns the registry key.
    */
-  static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "denyMasks" | "wslPath">): string {
+  static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "denyMasks" | "unshareNet" | "readonlySubpaths" | "sessionLimits" | "wslPath">): string {
     return [
       request.sessionId ?? "",
       request.wslPath ?? "wsl.exe",
@@ -325,6 +331,16 @@ export class SessionRuntimes {
       (request.socketMasks ?? []).join("\u0000"),
       request.maskInterop === true ? "interop-masked" : "interop-visible",
       JSON.stringify([request.denyMasks?.dirs ?? [], request.denyMasks?.files ?? []]),
+      request.unshareNet === true ? "net-none" : "net-inherit",
+      (request.readonlySubpaths ?? []).join("\u0000"),
+      request.sessionLimits === undefined
+        ? ""
+        : JSON.stringify([
+            request.sessionLimits.memoryHigh ?? "",
+            request.sessionLimits.memoryMax ?? "",
+            request.sessionLimits.tasksMax ?? "",
+            request.sessionLimits.cpuQuota ?? "",
+          ]),
     ].join("\u0000");
   }
 
@@ -344,11 +360,21 @@ export class SessionRuntimes {
     }
     const wslPath = request.wslPath ?? "wsl.exe";
     const unit = sessionScopeUnit(request.distro, this.token());
-    const prefix = sessionScopePrefix(unit);
+    const prefix = sessionScopePrefix(unit, request.sessionLimits);
     if (request.mode !== "danger-full-access") {
       prefix.push(...bwrapArgvPrefix(
         { mode: request.mode, workspaceRoot: toLinuxPath(request.workspaceRoot) },
-        { maskWindowsDrive: request.maskWindowsDrive, realTmp: true, pidNamespace: false, writableRoots: request.writableRoots, socketMasks: request.socketMasks, maskInterop: request.maskInterop, denyMasks: request.denyMasks },
+        {
+          maskWindowsDrive: request.maskWindowsDrive,
+          realTmp: true,
+          pidNamespace: false,
+          writableRoots: request.writableRoots,
+          socketMasks: request.socketMasks,
+          maskInterop: request.maskInterop,
+          denyMasks: request.denyMasks,
+          unshareNet: request.unshareNet,
+          readonlySubpaths: request.readonlySubpaths,
+        },
       ));
     }
     const agent = this.spawnAgent({

@@ -27,8 +27,8 @@ supplies the WSL environment.
 |---|---|---|
 | Windows 10/11 with WSL 2 | `wsl.exe -l -v` shows `VERSION 2` | `wsl.exe --install` |
 | A distro | one line in the list above | `wsl.exe --install -d Ubuntu` |
-| `bubblewrap` | `wsl.exe -d <distro> -- which bwrap` | `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap"` |
-| systemd + Linger (for the session runtime) | `node <plugin>/scripts/doctor.mjs` (installed) or `pnpm run doctor` (checkout) | `[boot] systemd=true` in `/etc/wsl.conf`, `wsl --shutdown`, then `loginctl enable-linger "$USER"`; or set `sessionSandbox: auto`/`false` |
+| `bubblewrap` | `wsl.exe -d <distro> -- which bwrap` | `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"` |
+| Optional: systemd + Linger (persistent dev servers) | `npx -y dsh-plugin-wsl-env` (no clone) or `pnpm run doctor` (checkout) | With shipped `sessionSandbox: auto`, missing systemd/Linger falls back to per-command `bubblewrap`; for persistent background processes, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, then `loginctl enable-linger "$USER"` |
 | Node `^22.19.0` or `>=24.0.0` | only needed for source/development work | not needed inside the distro to use the published plugin |
 
 No terminal at hand? Several ways without one: the sidebar's **WSL
@@ -45,7 +45,7 @@ it to the session's context only when blocked.
 `DSH_WSL_DOCTOR` additionally carries a ready-to-run command for the doctor
 script itself (`sh -c "$DSH_WSL_DOCTOR --json"`).
 
-The doctor (`scripts/doctor.mjs`, or `pnpm run doctor` from a checkout) checks
+The doctor (`npx -y dsh-plugin-wsl-env`, `scripts/doctor.mjs`, or `pnpm run doctor` from a checkout) checks
 the environment and ends in a verdict: `ready` means every check that run
 covered passed — not a promise about a later command; `blocked` names the exact
 checks to fix, each with a copy-paste remedy. It reads the distro's WSL mode

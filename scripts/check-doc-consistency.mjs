@@ -76,6 +76,7 @@ const CONFIG_VALUE_SETS = {
   substrate: ["agent", "share"],
   interopVisibility: ["visible", "masked", "disabled"],
   socketIsolation: ["off", "session-bus", "strict"],
+  networkIsolation: ["inherit", "none"],
   loginShell: ["true", "false"],
   restrictToDistro: ["true", "false"],
   sandbox: ["true", "false"],

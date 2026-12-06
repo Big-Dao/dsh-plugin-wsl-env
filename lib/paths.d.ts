@@ -216,4 +216,20 @@ export declare function distroRoot(distro: string): string;
  * @returns true for `\\wsl.localhost` and `\\wsl$` in any casing.
  */
 export declare function isProviderRoot(value: string): boolean;
+/**
+ * Whether a host-coordinate path targets an entry inside (or the root of) a
+ * Windows `.asar` archive. Desktop installs package `node_modules` (including
+ * built-in skills) inside `app.asar`: Electron's host `LocalFileSystem` reads
+ * `.asar` transparently as a virtual directory, whereas the Linux kernel sees
+ * only a regular file under `/mnt/<drive>/.../app.asar`.
+ *
+ * Lexical `.` and `..` normalization runs before matching segments so
+ * traversal such as `C:\app\resources\app.asar\..\secret.txt` resolves outside
+ * the archive and returns `false`. Never matches WSL UNC or POSIX paths.
+ *
+ * @param value - caller-supplied path.
+ * @param cwd - optional base directory for relative input.
+ * @returns true when the normalized Windows drive path passes through a `*.asar` segment.
+ */
+export declare function isHostAsarPath(value: string, cwd?: string): boolean;
 export {};

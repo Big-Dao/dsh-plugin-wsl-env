@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bwrapArgvPrefix, bwrapProfileArgs } from "../lib/bwrap.js";
 import { bwrapFailure, bwrapUsable, createSandboxCore, withBwrapHint } from "../lib/sandbox-core.js";
 import { configureMessagesLocale, resetMessagesLocaleForTests } from "../lib/messages.js";
 
@@ -323,6 +324,43 @@ await check("a remembered failure clears on the key's next success", async () =>
   await writeFile(marker2, "");
   assert.equal(await bwrapUsable({ wslPath, distro }), true, "the fix is believed without a restart");
   assert.equal(bwrapFailure(wslPath, distro), undefined, "a stale remedy must not outlive its failure");
+});
+
+await check("unshareNet adds --unshare-net only when requested, and readonlySubpaths bind only under workspace-write", async () => {
+  const defaultArgs = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/ws" });
+  assert.equal(defaultArgs.includes("--unshare-net"), false, "default leaves networking shared");
+  const netNone = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/ws" }, {
+    unshareNet: true,
+    writableRoots: ["/cache"],
+    readonlySubpaths: ["/ws/.git/hooks", "/ws/.env"],
+    socketMasks: ["/run/user/1000/bus"],
+  });
+  const devIdx = netNone.indexOf("--dev");
+  assert.equal(netNone[devIdx + 2], "--unshare-net", "--unshare-net follows --dev /dev");
+  const cacheIdx = netNone.indexOf("/cache");
+  const hooksIdx = netNone.indexOf("/ws/.git/hooks");
+  const envIdx = netNone.indexOf("/ws/.env");
+  const socketIdx = netNone.indexOf("/run/user/1000/bus");
+  assert.ok(cacheIdx > 0 && hooksIdx > cacheIdx && envIdx > hooksIdx && socketIdx > envIdx);
+  assert.deepEqual(netNone.slice(hooksIdx - 1, hooksIdx + 2), ["--ro-bind", "/ws/.git/hooks", "/ws/.git/hooks"]);
+  assert.deepEqual(netNone.slice(envIdx - 1, envIdx + 2), ["--ro-bind", "/ws/.env", "/ws/.env"]);
+
+  const readOnly = bwrapArgvPrefix({ mode: "read-only", workspaceRoot: "/ws" }, {
+    unshareNet: true,
+    readonlySubpaths: ["/ws/.git/hooks"],
+  });
+  assert.equal(readOnly.includes("--unshare-net"), true, "unshareNet applies under read-only too");
+  assert.equal(readOnly.includes("/ws/.git/hooks"), false, "readonlySubpaths is inert under read-only");
+
+  const confined = await flipping.confine(["sh", "-c", "true"], policy, {
+    distro: "ubuntu",
+    unshareNet: true,
+    readonlySubpaths: ["/tmp/protected"],
+  });
+  assert.equal(confined.argv.includes("--unshare-net"), true);
+  const subIdx = confined.argv.indexOf("/tmp/protected");
+  assert.ok(subIdx > 0);
+  assert.deepEqual(confined.argv.slice(subIdx - 1, subIdx + 2), ["--ro-bind", "/tmp/protected", "/tmp/protected"]);
 });
 
 await rm(dir, { recursive: true, force: true });

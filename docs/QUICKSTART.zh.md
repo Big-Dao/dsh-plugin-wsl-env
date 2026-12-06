@@ -24,8 +24,8 @@ dsh headless "run the tests"  # 单任务、输出答案后退出
 |---|---|---|
 | Windows 10/11，已启用 WSL 2 | `wsl.exe -l -v` 应显示 `VERSION 2` | `wsl.exe --install` |
 | 至少 1 个发行版 | 上述列表中包含目标发行版 | `wsl.exe --install -d Ubuntu` |
-| `bubblewrap` | `wsl.exe -d <distro> -- which bwrap` | `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap"` |
-| systemd + Linger（会话 runtime 要求） | `node <plugin>/scripts/doctor.mjs`（已安装）或 `pnpm run doctor`（检出目录） | 在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，执行 `wsl --shutdown` 后运行 `loginctl enable-linger "$USER"`；或将 `sessionSandbox` 设为 `auto` / `false` |
+| `bubblewrap` | `wsl.exe -d <distro> -- which bwrap` | `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"` |
+| 可选：systemd + Linger（保留后台 dev server） | `npx -y dsh-plugin-wsl-env`（免克隆）或 `pnpm run doctor`（检出目录） | 默认 `sessionSandbox: auto` 下缺失会自动回退为按命令 `bubblewrap` 隔离；如需后台进程跨命令存活，在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，执行 `wsl --shutdown` 后运行 `loginctl enable-linger "$USER"` |
 | Node `^22.19.0` 或 `>=24.0.0` | 仅源码开发与本地构建需要 | 使用已发布插件时，发行版内无需安装 Node |
 
 若不便手动打开终端，可直接使用以下非终端诊断入口：
@@ -34,7 +34,7 @@ dsh headless "run the tests"  # 单任务、输出答案后退出
 - **`wsl_doctor` 模型工具**：在对话中请求诊断时由模型调用，将结果写入会话上下文。
 - **会话启动预检**：每次打开会话时自动执行一次并写入日志，仅在结果为 `blocked` 时进入会话上下文。此外，环境变量 `DSH_WSL_DOCTOR` 自带发行版内直接调用脚本的命令（`sh -c "$DSH_WSL_DOCTOR --json"`）。
 
-独立诊断 CLI（`scripts/doctor.mjs`，或在仓库检出目录运行 `pnpm run doctor`）会检查前置条件并以最终裁决收尾：`ready` 表示本次覆盖的检查项均通过（不保证后续每条命令都成功）；`blocked` 会逐项列出阻断原因与可复制的补救命令。发行版的 WSL 版本模式由 doctor 通过 `wsl.exe -l -v` 自动识别。默认运行只读，传入 `--fix` 可清理过期 scope、清理损坏的 agent 缓存（均会复检）及按确认加入 Windows Git 信任目录；`--fix --install` 在确认后安装缺失软件包；`--fix-owned` 将修复严格限定在插件自有状态（即面板的“修复插件状态”行为）。`--bundle <path>` 可导出供排障使用的 JSON 诊断包（配合 `--redact` 脱敏路径）。需要缩小检查范围时，可使用 `--quick`（约 10 秒，仅探查首条命令前置条件与合并的可选工具探测）、`--sections <list>`（逗号分隔的分区清单），或用 `--all` 覆盖全部已安装发行版。报告按发行版分组展示各检查项与显式状态标记，固定界面骨架按宿主语言渲染（可通过 `--locale <tag>` 或 `DSH_WSL_DOCTOR_LOCALE` 覆盖）。
+独立诊断 CLI（`npx -y dsh-plugin-wsl-env`、`scripts/doctor.mjs`，或在仓库检出目录运行 `pnpm run doctor`）会检查前置条件并以最终裁决收尾：`ready` 表示本次覆盖的检查项均通过（不保证后续每条命令都成功）；`blocked` 会逐项列出阻断原因与可复制的补救命令。发行版的 WSL 版本模式由 doctor 通过 `wsl.exe -l -v` 自动识别。默认运行只读，传入 `--fix` 可清理过期 scope、清理损坏的 agent 缓存（均会复检）及按确认加入 Windows Git 信任目录；`--fix --install` 在确认后安装缺失软件包；`--fix-owned` 将修复严格限定在插件自有状态（即面板的“修复插件状态”行为）。`--bundle <path>` 可导出供排障使用的 JSON 诊断包（配合 `--redact` 脱敏路径）。需要缩小检查范围时，可使用 `--quick`（约 10 秒，仅探查首条命令前置条件与合并的可选工具探测）、`--sections <list>`（逗号分隔的分区清单），或用 `--all` 覆盖全部已安装发行版。报告按发行版分组展示各检查项与显式状态标记，固定界面骨架按宿主语言渲染（可通过 `--locale <tag>` 或 `DSH_WSL_DOCTOR_LOCALE` 覆盖）。
 
 ## 2. 安装
 

@@ -146,6 +146,27 @@ check("deny masks are part of the key and land inside the scope", async () => {
   assert.equal(registry.acquire({ ...request, denyMasks: masks }), denied, "the same masks reuse the runtime");
 });
 
+check("unshareNet, readonlySubpaths, and sessionLimits partition the runtime key and reach the prefix", async () => {
+  const { registry, spawns } = harness();
+  const base = registry.acquire(request);
+  const netNone = registry.acquire({ ...request, unshareNet: true });
+  const roSub = registry.acquire({ ...request, readonlySubpaths: ["/home/andy/proj/.git/hooks"] });
+  const limited = registry.acquire({ ...request, sessionLimits: { memoryHigh: "2G", tasksMax: 256 } });
+  assert.notEqual(base.key, netNone.key);
+  assert.notEqual(base.key, roSub.key);
+  assert.notEqual(base.key, limited.key);
+  assert.notEqual(netNone.key, roSub.key);
+  assert.equal((spawns[1]?.argvPrefix ?? []).includes("--unshare-net"), true);
+  assert.ok((spawns[2]?.argvPrefix ?? []).includes("/home/andy/proj/.git/hooks"));
+  const hookIdx = (spawns[2]?.argvPrefix ?? []).indexOf("/home/andy/proj/.git/hooks");
+  assert.deepEqual(spawns[2]?.argvPrefix.slice(hookIdx - 1, hookIdx + 2), ["--ro-bind", "/home/andy/proj/.git/hooks", "/home/andy/proj/.git/hooks"]);
+  assert.equal((spawns[3]?.argvPrefix ?? []).includes("--property=MemoryHigh=2G"), true);
+  assert.equal((spawns[3]?.argvPrefix ?? []).includes("--property=TasksMax=256"), true);
+  assert.equal(registry.acquire({ ...request, unshareNet: true }), netNone, "same unshareNet reuses runtime");
+  assert.equal(registry.acquire({ ...request, sessionLimits: { memoryHigh: "2G", tasksMax: 256 } }), limited, "same limits reuse runtime");
+  await registry.disposeAll();
+});
+
 check("the same key is one runtime, refcounted, with the scope + mount prefix", async () => {
   const { registry, spawns, stops, events } = harness();
   const first = registry.acquire(request);

@@ -231,6 +231,14 @@ jobs:
           "PROBE_MIRROR=$mirror" >> $env:GITHUB_ENV
           "PROBE_PROFILE=$probeProfile" >> $env:GITHUB_ENV
 
+      - name: Verify upstream composition and slot contracts
+        working-directory: plugin
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          node scripts/check-upstream-contract.mjs --upstream ..\harness
+          if ($LASTEXITCODE -ne 0) { throw "upstream contract check failed: exit=$LASTEXITCODE" }
+
       - name: Launch desktop app and verify plugin profile
         shell: pwsh
         run: |

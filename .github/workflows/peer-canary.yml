@@ -75,3 +75,71 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file canary-failure.md
           fi
+
+  upstream-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: plugin
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: deepseek-ai/deepseek-harness
+          fetch-depth: 1
+          persist-credentials: false
+          path: upstream-harness
+      - run: corepack enable pnpm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: "pnpm"
+          cache-dependency-path: plugin/pnpm-lock.yaml
+      - name: Install plugin dependencies
+        working-directory: plugin
+        run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      - name: Verify upstream composition, dual-face disables, slots, and presets
+        id: contract
+        working-directory: plugin
+        run: |
+          set -o pipefail
+          node scripts/check-upstream-contract.mjs --upstream ../upstream-harness | tee upstream-contract-summary.md
+      - name: Publish upstream contract summary
+        if: always()
+        working-directory: plugin
+        run: |
+          if [ -s upstream-contract-summary.md ]; then
+            {
+              echo "### Upstream Contract Canary"
+              echo '```text'
+              cat upstream-contract-summary.md
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Report upstream contract failure
+        if: failure()
+        working-directory: plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            echo "> **Warning:** the upstream contract canary failed against upstream \`deepseek-harness\` HEAD."
+            echo
+            echo "Run: $run_url"
+            if [ -s upstream-contract-summary.md ]; then
+              echo
+              echo '```text'
+              cat upstream-contract-summary.md
+              echo '```'
+            fi
+          } >upstream-contract-failure.md
+          title="upstream-contract canary failed"
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file upstream-contract-failure.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file upstream-contract-failure.md
+          fi

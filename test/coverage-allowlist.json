@@ -20,6 +20,7 @@
     "scripts/check-doc-consistency.mjs": "dev tool: the doc-consistency gate, run by pnpm test outside the coverage run",
     "scripts/check-links.mjs": "dev tool: the link gate, run by pnpm test outside the coverage run",
     "scripts/check-requirements.mjs": "dev tool: the requirements gate, run by pnpm test outside the coverage run",
+    "scripts/check-upstream-contract.mjs": "dev tool: upstream contract verifier, exercised by test/upstream-contract.test.mjs and CI canaries",
     "scripts/coverage-gate.mjs": "dev tool: this gate itself",
     "scripts/native-wiring-check.mjs": "dev tool: the CI native-wiring gate",
     "scripts/test-watchdog.mjs": "dev tool: the watchdog the gated suite runs under"

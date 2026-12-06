@@ -314,13 +314,19 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
     let sandboxPolicy: SandboxPolicySlice | undefined;
     try {
       const resolved = agentCtx.get?.("workingDirectory");
-      if (resolved !== undefined && resolved !== null) workingDirectory = /** @type {WorkingDirectorySlice} */ (resolved);
+      if (resolved !== undefined && resolved !== null) {
+        // `ctx.get("workingDirectory")` returns an untyped service handle unless narrowed at this boundary.
+        workingDirectory = resolved as WorkingDirectorySlice;
+      }
     } catch (error) {
       debug(`wsl-cwd-prompt: could not read the workingDirectory service (${(error as Error)?.message ?? error})`);
     }
     try {
       const resolved = agentCtx.get?.("sandboxPolicy");
-      if (resolved !== undefined && resolved !== null) sandboxPolicy = /** @type {SandboxPolicySlice} */ (resolved);
+      if (resolved !== undefined && resolved !== null) {
+        // `ctx.get("sandboxPolicy")` returns an untyped service handle unless narrowed at this boundary.
+        sandboxPolicy = resolved as SandboxPolicySlice;
+      }
     } catch (error) {
       debug(`wsl-cwd-prompt: could not read the sandboxPolicy service (${(error as Error)?.message ?? error})`);
     }

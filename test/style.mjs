@@ -296,6 +296,43 @@ const layering = [
 ];
 check("runtime peer imports stay in the provider and integration layers", layering, layering.join("; "));
 
+// Unit tests always exercise the built, shipped artifacts (`lib/*.js`), never raw `src/*.ts`.
+const srcImportInTests = [...texts]
+  .filter(([file, text]) => file.startsWith("test/") && file.endsWith(".mjs") && /\bfrom\s+["'](?:\.\.\/)+src\//.test(text))
+  .map(([file]) => `${file} imports from src/ instead of lib/`);
+check("unit tests import built lib/, not src/", srcImportInTests, srcImportInTests.join("; "));
+
+// Standalone doctor CLI modules stay peer-free so `npx dsh-plugin-wsl-env` runs with zero DSH host peers.
+const doctorPeerImports = [...texts]
+  .filter(([file]) => file === "scripts/doctor.mjs" || (file.startsWith("scripts/doctor/") && file.endsWith(".mjs")))
+  .filter(([, text]) => text.split("\n").some((line) => /^\s*(?:import|export)\b[^;]*from\s+["']@deepseek-ai\//.test(line)))
+  .map(([file]) => `${file} imports @deepseek-ai/*`);
+check("doctor CLI modules stay peer-free", doctorPeerImports, doctorPeerImports.join("; "));
+
+// Update notices delegate through the host `pluginManager`; runtime `src/` and doctor CLI never contact npm directly.
+const directNpmCalls = [...texts]
+  .filter(([file]) => (file.startsWith("src/") && file.endsWith(".ts")) || file === "scripts/doctor.mjs" || file.startsWith("scripts/doctor/"))
+  .filter(([, text]) => text.includes("registry.npmjs.org"))
+  .map(([file]) => `${file} references registry.npmjs.org`);
+check("runtime and doctor code never query npm registry directly", directNpmCalls, directNpmCalls.join("; "));
+
+// Dependency pinning policy: dev `@deepseek-ai/*` are exact versions; `dsh-*` peer floors match `engines.dsh`.
+const enginesDshFloor = String(pkg.engines?.dsh ?? "").replace(/^>=\s*/u, "");
+const devDeps = /** @type {Record<string, string>} */ (pkg.devDependencies ?? {});
+const peerDeps = /** @type {Record<string, string>} */ (pkg.peerDependencies ?? {});
+const peerPolicyDrift = [
+  ...Object.entries(devDeps)
+    .filter(([name]) => name.startsWith("@deepseek-ai/"))
+    .filter(([, version]) => /^[~^*<>x]|x$/i.test(version))
+    .map(([name, version]) => `devDependencies.${name}="${version}" must be exact (no range prefix)`),
+  ...Object.entries(peerDeps)
+    .filter(([name]) => name.startsWith("@deepseek-ai/dsh-"))
+    .filter(([, range]) => range !== `>=${enginesDshFloor}`)
+    .map(([name, range]) => `peerDependencies.${name}="${range}" drifts from engines.dsh=">=${enginesDshFloor}"`),
+];
+check("peer and dev dependency version policy holds", peerPolicyDrift, peerPolicyDrift.join("; "));
+
 const failed = results.filter((result) => result.offenders.length > 0).length;
 console.log(`\n${results.length - failed}/${results.length} style and packaging checks pass`);
+if (failed > 0) process.exit(1);
 if (failed > 0) process.exitCode = 1;

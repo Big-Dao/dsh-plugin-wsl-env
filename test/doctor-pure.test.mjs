@@ -140,6 +140,12 @@ test("localizeCheckText renders Chinese for the active language and keeps Englis
     assert.match(zhDeny, /已在 wsl-shell、wsl-fs 与 subprocess-wsl 间同步/u);
     assert.match(zhDeny, /\/home\/u\/\.ssh/u);
     assert.match(String(localizeCheckText("distro.disk", "detail", "/91% used (1234 MiB free of 20480 MiB)")), /已用 91%/u, "dynamic values are captured");
+    assert.match(String(localizeCheckText("host.distros", "detail", "Ubuntu, docker-desktop (internal skipped in auto: docker-desktop)")), /跳过 Docker Desktop 等内部专用发行版/u);
+    assert.match(String(localizeCheckText("sandbox.bwrap", "remedy", 'wsl.exe -d Ubuntu -u root -- sh -c "apt-get update -qq && apt-get install -y bubblewrap", run "pnpm run bootstrap Ubuntu --install", or run "npx dsh-wsl-doctor --fix --install --yes"')), /npx dsh-wsl-doctor --fix --install --yes/u);
+    assert.match(String(localizeCheckText("tools.node", "detail", 'not installed in "Ubuntu" — needed only if running the headless DSH daemon inside WSL (expects ^24.22.3 || >=26.13.1)')), /无需安装/u);
+    assert.match(String(localizeCheckText("tools.node", "detail", "v24.22.3 (compatible with headless DSH daemon ^24.22.3 || >=26.13.1)")), /兼容无头 DSH 守护进程/u);
+    assert.match(String(localizeCheckText("tools.node", "detail", "v20.11.0 is unsupported for the headless DSH daemon (expects ^24.22.3 || >=26.13.1)")), /版本不兼容/u);
+    assert.match(String(localizeCheckText("fix.linger", "detail", "enabled for default user (Linger=yes)")), /已为默认用户开启后台驻留/u);
     assert.equal(localizeCheckText("runtime.scopes", "detail", "a wording no pattern matches"), "a wording no pattern matches", "an unmatched output stays English");
   } finally {
     setDoctorLocale("en");

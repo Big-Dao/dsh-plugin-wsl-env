@@ -694,7 +694,7 @@ test("the browser panel renders the 3-step onboarding guide, empty install hint,
     await page.getByText("First-time setup guide (3 steps)", { exact: true }).waitFor({ state: "visible" });
     await page.getByText("No distros found.", { exact: true }).waitFor({ state: "visible" });
     await page.getByText(/wsl --install/).first().waitFor({ state: "visible" });
-    await page.getByText("Skipped internal helper distro(s): docker-desktop, docker-desktop-data.", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Automatically hidden internal helper distro(s) not meant for workspaces (such as Docker Desktop): docker-desktop, docker-desktop-data.", { exact: true }).waitFor({ state: "visible" });
     const overflow = await page.evaluate(() => (
       /** @type {any} */ (globalThis).document.documentElement.scrollWidth > /** @type {any} */ (globalThis).window.innerWidth
     ));

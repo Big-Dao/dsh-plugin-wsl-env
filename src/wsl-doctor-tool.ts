@@ -224,6 +224,7 @@ export const CHECK_CATALOG: readonly string[] = [
   "session.user-manager",
   "tools.git",
   "tools.inotifywait",
+  "tools.node",
   "tools.rg",
 ];
 

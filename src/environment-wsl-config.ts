@@ -16,10 +16,10 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { EnvironmentRegistry, EnvironmentTransport } from "@deepseek-ai/dsh-environment";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
-import { listDistros, parseDistroList, runCapture } from "./wsl.js";
+import { INTERNAL_WSL_DISTROS, listDistros, parseDistroList, runCapture } from "./wsl.js";
 
 /** Internal Docker Desktop helper distros excluded by default. */
-export const DEFAULT_EXCLUDED_DISTROS = ["docker-desktop", "docker-desktop-data"] as const;
+export const DEFAULT_EXCLUDED_DISTROS = INTERNAL_WSL_DISTROS;
 
 /** Configuration schema for {@link apply}. */
 export interface WslEnvironmentDiscoveryConfig {

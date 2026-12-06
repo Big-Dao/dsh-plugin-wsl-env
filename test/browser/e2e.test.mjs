@@ -676,3 +676,118 @@ test("a check in flight disables the list refresh until its answer lands", async
     await page.close();
   }
 });
+
+test("the browser panel renders the 3-step onboarding guide, empty install hint, and hidden internal distros without overflow", async () => {
+  const page = await open(520);
+  try {
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: {
+        distros: [],
+        internalDistros: ["docker-desktop", "docker-desktop-data"],
+        running: [],
+        cached: [],
+      },
+    });
+    await page.getByText("First-time setup guide (3 steps)", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("No distros found.", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText(/wsl --install/).first().waitFor({ state: "visible" });
+    await page.getByText("Skipped internal helper distro(s): docker-desktop, docker-desktop-data.", { exact: true }).waitFor({ state: "visible" });
+    const overflow = await page.evaluate(() => (
+      /** @type {any} */ (globalThis).document.documentElement.scrollWidth > /** @type {any} */ (globalThis).window.innerWidth
+    ));
+    assert.equal(overflow, false, "onboarding and empty guide wrap cleanly at narrow widths");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser panel offers copyable remedy commands and 2-step confirmed install/system actions", async () => {
+  const page = await open();
+  try {
+    await page.evaluate(() => {
+      const g = /** @type {any} */ (globalThis);
+      g.__copied = "";
+      Object.defineProperty(g.navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (/** @type {string} */ text) => { g.__copied = text; },
+        },
+      });
+    });
+    const remedyCmd = 'wsl.exe -d Ubuntu -u root -- sh -c "apt-get update -qq && apt-get install -y bubblewrap"';
+    const view = {
+      distro: "Ubuntu",
+      verdict: "blocked",
+      full: false,
+      repaired: false,
+      repairs: [],
+      repairable: [],
+      installable: true,
+      systemRepairable: ["session.linger", "git.win-safe"],
+      checkedAt: Date.now(),
+      cached: false,
+      source: "user",
+      counts: { ok: 1, warn: 2, fail: 1, info: 0, skipped: 0, unknown: 0 },
+      sections: [
+        { section: "sandbox", ok: 0, warn: 0, fail: 1, unknown: 0 },
+        { section: "session", ok: 1, warn: 1, fail: 0, unknown: 0 },
+      ],
+      failures: [{ id: "sandbox.bwrap", detail: "bwrap missing", remedy: remedyCmd }],
+      warnings: [
+        { id: "session.linger", detail: "unset", remedy: 'wsl.exe -d Ubuntu -- loginctl enable-linger "$(id -un)"' },
+        { id: "git.win-safe", detail: "untrusted", remedy: 'git config --global --add safe.directory "//wsl.localhost/*"' },
+      ],
+      checks: [
+        { id: "sandbox.bwrap", title: "bubblewrap", status: "fail", detail: "bwrap missing", remedy: remedyCmd, section: "sandbox" },
+        { id: "session.systemd", title: "systemd as PID 1", status: "ok", detail: "running", section: "session" },
+        { id: "session.linger", title: "Linger", status: "warn", detail: "unset", section: "session" },
+      ],
+      notRun: 12,
+      blockers: ["sandbox.bwrap"],
+    };
+    const installedView = {
+      ...view,
+      verdict: "ready",
+      repaired: true,
+      installable: false,
+      systemRepairable: [],
+      repairs: [{ id: "fix.install", title: "Package installation", status: "ok", detail: "completed" }],
+      failures: [],
+      warnings: [],
+    };
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: { distros: ["Ubuntu"], running: [], cached: [view] },
+      repair: installedView,
+    });
+
+    const copyBtn = page.getByRole("button", { name: `Copy command: ${remedyCmd}`, exact: true });
+    await copyBtn.waitFor({ state: "visible" });
+    await copyBtn.click();
+    await page.getByRole("button", { name: `Copy command: ${remedyCmd}` }).filter({ hasText: "Copied" }).waitFor({ state: "visible" });
+    const copied = await page.evaluate(() => /** @type {any} */ (globalThis).__copied);
+    assert.equal(copied, remedyCmd, "clipboard received the self-contained command");
+
+    await page.getByRole("button", { name: "Fix system setup (2)", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm apply", exact: true }).waitFor({ state: "visible" });
+    assert.equal((await calls(page)).fetches.filter((entry) => entry.method === "POST").length, 0);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "Confirm apply", exact: true }).count(), 0);
+
+    await page.getByRole("button", { name: "Install bubblewrap", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm install (root)", exact: true }).waitFor({ state: "visible" });
+    assert.equal((await calls(page)).fetches.filter((entry) => entry.method === "POST").length, 0);
+    await page.getByRole("button", { name: "Confirm install (root)", exact: true }).click();
+    await page.getByText(/completed/).waitFor({ state: "visible" });
+    const posts = (await calls(page)).fetches.filter((entry) => entry.method === "POST");
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0]?.url, "/api/wsl-env/status?distro=Ubuntu&action=install");
+  } finally {
+    await page.close();
+  }
+});

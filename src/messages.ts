@@ -161,6 +161,9 @@ const en = {
   /** `wsl-status`: the requested name is not in `wsl.exe -l -q`. */
   statusUnknownDistro: ({ distro }: { distro: string }): string =>
     `Unknown distro: ${distro}`,
+  /** `wsl-status`: an explicit POST named an unsupported action query parameter. */
+  statusUnknownAction: ({ action }: { action: string }): string =>
+    `Unknown repair action: ${action}`,
   /** `wsl-open-in-app`: the route's method guard. */
   openInAppPostOnly: (): string =>
     "Only POST is supported",
@@ -355,6 +358,8 @@ const zh: typeof en = {
     "修复需要指定发行版",
   statusUnknownDistro: ({ distro }) =>
     `未知发行版：${distro}`,
+  statusUnknownAction: ({ action }) =>
+    `未知修复动作：${action}`,
   openInAppPostOnly: () =>
     "只支持 POST",
   openInAppJsonContentType: () =>

@@ -57,7 +57,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { listDistros, listRunningDistros } from "./wsl.js";
+import { listDistros, listRunningDistros, partitionWslDistros } from "./wsl.js";
 import { digestReport, sectionOf, type DoctorDigest, type DoctorReportLike } from "./wsl-doctor-tool.js";
 import { runDoctorCli } from "./wsl-doctor-command.js";
 import { mergeAutoPresetSeam } from "./doctor-live.js";
@@ -167,6 +167,10 @@ export interface DistroStatusView {
    * the next step, and the panel must not offer a repair that cannot apply.
    */
   repairable: string[];
+  /** Whether missing `sandbox.bwrap` can be installed via `POST ?action=install`. */
+  installable?: boolean;
+  /** Non-owned system fixes (`git.win-safe`, `session.linger`) available via `POST ?action=system`. */
+  systemRepairable?: string[];
   /** Unix epoch milliseconds of the run. */
   checkedAt: number;
   /** Every failing check with the remedy the CLI printed. */
@@ -210,8 +214,10 @@ export interface DistroStatusView {
 
 /** The answer to a list request. */
 export interface DistroListReply {
-  /** Installed distro names, WSL's own order. */
+  /** User-facing installed distro names, WSL's own order (internal helper distros excluded). */
   distros: string[];
+  /** Known internal helper distros (e.g. `docker-desktop`, `docker-desktop-data`), omitted when empty. */
+  internalDistros?: string[];
   /** The installed distros that are running now; only these may be refreshed in the background. */
   running: string[];
   /** The last stored verdict per installed distro, complete so a reload keeps its details. */
@@ -407,6 +413,12 @@ function viewOf(digest: DoctorDigest, distro: string, now: number, full: boolean
       || (item.id === "agent.cache" && (item.status === "warn" || item.status === "fail"))
       || (item.id === "agent.handshake" && item.status === "fail" && cacheBroken))
     .map((item) => item.id);
+  const installable = findings.some((item) => item.id === "sandbox.bwrap" && item.status === "fail");
+  const systemdOk = findings.some((item) => item.id === "session.systemd" && item.status === "ok");
+  const systemRepairable = findings
+    .filter((item) => (item.id === "git.win-safe" && item.status === "warn")
+      || (item.id === "session.linger" && (item.status === "warn" || item.status === "fail") && systemdOk))
+    .map((item) => item.id);
   // Every executed check, in report order, grouped later by section. The
   // synthetic catalog rows and the repair's own `fix.*` narration are not
   // findings about this distro, so they stay out.
@@ -435,6 +447,8 @@ function viewOf(digest: DoctorDigest, distro: string, now: number, full: boolean
       }))
       : [],
     repairable,
+    ...(installable ? { installable: true } : {}),
+    ...(systemRepairable.length > 0 ? { systemRepairable } : {}),
     checkedAt: now,
     cached: false,
     source,
@@ -493,6 +507,8 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
         full: view.full === true,
         repairs: Array.isArray(view.repairs) ? view.repairs : [],
         repairable: Array.isArray(view.repairable) ? view.repairable : [],
+        ...(view.installable === true ? { installable: true } : {}),
+        ...(Array.isArray(view.systemRepairable) && view.systemRepairable.length > 0 ? { systemRepairable: view.systemRepairable } : {}),
         failures: Array.isArray(view.failures) ? view.failures : [],
         warnings: Array.isArray(view.warnings) ? view.warnings : [],
         counts: view.counts ?? { ok: 0, warn: 0, fail: 0, info: 0, skipped: 0, unknown: 0 },
@@ -527,7 +543,7 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
   const run = async (
     distro: string,
     refresh: boolean,
-    mode: "quick" | "full" | "repair",
+    mode: "quick" | "full" | "repair" | "install" | "system",
     source: "user" | "background",
   ): Promise<DistroStatusView> => {
     const cached = verdicts.get(distro);
@@ -554,21 +570,27 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
       // (the settle is the doctor's 2 s), kept strictly below the budget.
       // The floor holds even for a hand-built tiny budget: a non-positive
       // probe deadline would disable the doctor's own hang detection.
-      const probeTimeout = Math.ceil((Math.max(options.timeoutMs, 3_000) - 2_000) / 2) - 1;
+      const runTimeout = mode === "install" ? Math.max(options.timeoutMs, 300_000) : options.timeoutMs;
+      const probeTimeout = Math.ceil((Math.max(runTimeout, 3_000) - 2_000) / 2) - 1;
       // The panel's content follows the app language: the doctor renders its
       // titles/details/remedies in this locale (the model-tool path passes no
       // --locale and stays English). A cached result keeps its check-time
       // language until a re-check produces a fresh one.
       const locale = messagesLocale();
-      const argv = mode === "repair"
-        ? ["--json", "--fix", "--fix-owned", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
-        : mode === "full"
-          ? ["--json", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
-          : ["--json", "--quick", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale];
-      const raw = await options.runCli(argv, undefined, options.timeoutMs);
+      const argv = mode === "install"
+        ? ["--json", "--fix", "--install", "--yes", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
+        : mode === "system"
+          ? ["--json", "--fix", "--yes", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
+          : mode === "repair"
+            ? ["--json", "--fix", "--fix-owned", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
+            : mode === "full"
+              ? ["--json", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
+              : ["--json", "--quick", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale];
+      const raw = await options.runCli(argv, undefined, runTimeout);
       const report = JSON.parse(raw) as DoctorReportLike;
       const live = mergeTakeoverReport(mergeAutoPresetSeam(report), options.providers?.() ?? []);
-      view = viewOf(digestReport(live, distro), distro, at, mode !== "quick", mode === "repair", source);
+      const fixedMode = mode === "repair" || mode === "install" || mode === "system";
+      view = viewOf(digestReport(live, distro), distro, at, mode !== "quick", fixedMode, source);
     } catch (error) {
       view = {
         distro,
@@ -610,7 +632,12 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
    * @param source - who started it.
    * @returns the view to present.
    */
-  const check = (distro: string, refresh: boolean, mode: "quick" | "full" | "repair" = "quick", source: "user" | "background" = "user"): Promise<DistroStatusView> => {
+  const check = (
+    distro: string,
+    refresh: boolean,
+    mode: "quick" | "full" | "repair" | "install" | "system" = "quick",
+    source: "user" | "background" = "user",
+  ): Promise<DistroStatusView> => {
     const key = `${distro}\u0000${mode}`;
     const running = inflight.get(key);
     if (running !== undefined) return running;
@@ -654,6 +681,10 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
       return json(clear(requested === null || requested === "" ? null : requested));
     }
     const repair = request.method === "POST";
+    const action = url.searchParams.get("action") ?? "owned";
+    if (repair && action !== "owned" && action !== "install" && action !== "system") {
+      return json({ error: t("statusUnknownAction", { action }) }, 400);
+    }
     const refresh = url.searchParams.get("refresh") === "1";
     let names: string[];
     try {
@@ -663,20 +694,23 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
     }
     if (requested === null || requested === "") {
       if (repair) return json({ error: t("statusRepairNeedsDistro", {}) }, 400);
+      const partitioned = partitionWslDistros(names);
+      const userDistros = partitioned.distros;
       // The running list bounds the panel's background refresh: only a
       // distro that is already up may be re-checked without the user asking,
       // because a probe boots a stopped one. A failed read means no refresh.
       let running: string[] = [];
       try {
-        running = (await options.running?.() ?? []).filter((name) => names.includes(name));
+        running = (await options.running?.() ?? []).filter((name) => userDistros.includes(name));
       } catch {
         running = [];
       }
       const reply: DistroListReply = {
-        distros: names,
+        distros: userDistros,
+        ...(partitioned.internal.length > 0 ? { internalDistros: partitioned.internal } : {}),
         running,
         cached: [...verdicts.entries()]
-          .filter(([distro]) => names.includes(distro))
+          .filter(([distro]) => userDistros.includes(distro))
           .map(([, entry]) => present(entry.view, true)),
       };
       return json(reply);
@@ -684,7 +718,15 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
     if (!names.includes(requested)) return json({ error: t("statusUnknownDistro", { distro: requested }) }, 400);
     const full = !repair && url.searchParams.get("full") === "1";
     const background = !repair && !full && url.searchParams.get("background") === "1";
-    const mode = repair ? "repair" : full ? "full" : "quick";
+    const mode = repair
+      ? action === "install"
+        ? "install"
+        : action === "system"
+          ? "system"
+          : "repair"
+      : full
+        ? "full"
+        : "quick";
     return json(await check(requested, refresh || full || repair, mode, background ? "background" : "user"));
   };
 }

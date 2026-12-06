@@ -136,6 +136,20 @@ export async function applyFixes(ctx) {
           : { detail: `re-probed after the cache purge: ${again.ok ? "digest MISMATCH — the distro reads a different script than this package" : again.detail}` });
       }
     }
+    if (state.systemdReady && state.lingerMissing && !options.fixOwned) {
+      if (await confirm(`Enable systemd user linger for the default user in "${target}"?`, options.yes)) {
+        const enabled = await inDistro(target, 'loginctl enable-linger "$(id -un)"');
+        const lingerAfter = (await askDistro(target, 'loginctl show-user "$(id -un)" -p Linger 2>/dev/null || true')).stdout.trim();
+        const done = enabled.ok && lingerAfter === "Linger=yes";
+        fixCheck("fix.linger", done ? "ok" : "warn", "Linger", done
+          ? "enabled for default user (Linger=yes)"
+          : `enable-linger did not verify (${lingerAfter || "unset"})${outputTail(enabled)}`,
+          done ? undefined : `wsl.exe -d ${target} -- loginctl enable-linger "$(id -un)"`);
+        if (done) reviseCheck("session.linger", target, { status: "ok", detail: "Linger=yes — enabled during this fix", remedy: undefined });
+      } else {
+        fixCheck("fix.linger", "info", "Linger", "declined", `re-run with --fix --yes, or run: wsl.exe -d ${target} -- loginctl enable-linger "$(id -un)"`);
+      }
+    }
     if (state.bwrapPath.length === 0 && !options.fixOwned) {
       const install = installRemedy(target, state.family);
       if (!options.install) {

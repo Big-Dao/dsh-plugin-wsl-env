@@ -3,7 +3,7 @@
  * host-mode reminder banner/badge, and workspace access-mode modal.
  */
 
-import { checkedLabel } from "./shared.js";
+import { checkedLabel, copyText, extractCopyableCommand } from "./shared.js";
 import { checkDesc, checkTitle, sectionName } from "./i18n.js";
 
 export const styles = {
@@ -146,6 +146,39 @@ export const styles = {
   checkSectionCell: { padding: "7px 6px 2px", fontWeight: 600, opacity: 0.7, fontSize: 11, letterSpacing: 0.3 },
   checkRowFail: { background: "rgba(255, 143, 107, 0.08)" },
   checkRowWarn: { background: "rgba(224, 176, 74, 0.08)" },
+  copyBtn: {
+    marginLeft: 6,
+    padding: "1px 6px",
+    borderRadius: 4,
+    fontSize: 11,
+    border: "1px solid rgba(128, 128, 128, 0.35)",
+    background: "transparent",
+    color: "inherit",
+    cursor: "pointer",
+    opacity: 0.85,
+    whiteSpace: "nowrap",
+  },
+  confirmBar: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 8,
+    padding: "6px 10px",
+    borderRadius: 6,
+    border: "1px solid rgba(224, 176, 74, 0.45)",
+    background: "rgba(224, 176, 74, 0.09)",
+    fontSize: 12,
+  },
+  onboardingBox: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 6,
+    padding: "10px 12px",
+    borderRadius: 8,
+    border: "1px solid rgba(86, 132, 255, 0.3)",
+    background: "rgba(86, 132, 255, 0.07)",
+    fontSize: 12.5,
+  },
 };
 
 /** Verdict colors: ready / blocked / error / idle. @type {Record<"ready" | "blocked" | "error" | "idle", { fg: string, bg: string }>} */
@@ -162,7 +195,37 @@ export const verdictColors = {
  */
 export function createUi(react) {
   const h = react.createElement;
-  const { useState } = react;
+  const { useState, useEffect } = react;
+
+  /**
+   * Inline copy button for self-contained remedy commands.
+   * @param {{ text: string, t: ClientTranslate }} props - command string and translate function.
+   * @returns {unknown} the button element, or null when nothing is copyable.
+   */
+  function CopyBtn({ text, t }) {
+    const [copied, setCopied] = useState(false);
+    useEffect(() => {
+      if (!copied) return undefined;
+      const timer = setTimeout(() => setCopied(false), 1500);
+      return () => clearTimeout(timer);
+    }, [copied]);
+    if (typeof text !== "string" || text === "") return null;
+    return h(
+      "button",
+      {
+        type: "button",
+        title: text,
+        "aria-label": `${t("btn.copy")}: ${text}`,
+        style: styles.copyBtn,
+        onClick: () => {
+          void copyText(text).then((ok) => {
+            if (ok) setCopied(true);
+          });
+        },
+      },
+      copied ? t("btn.copied") : t("btn.copy"),
+    );
+  }
 
   /**
    * One status pill.
@@ -274,6 +337,8 @@ export function createUi(react) {
       });
     }
     if (state.phase === "repairing") return h(Pill, { label: t("pill.repairing"), tone: "idle", title: t("pill.repairingTitle") });
+    if (state.phase === "installing") return h(Pill, { label: t("pill.installing"), tone: "idle", title: t("pill.installingTitle") });
+    if (state.phase === "systemFixing") return h(Pill, { label: t("pill.systemFixing"), tone: "idle", title: t("pill.systemFixingTitle") });
     if (state.phase === "refreshing") return h(Pill, { label: t("pill.refreshing"), tone: "idle", title: t("pill.refreshingTitle") });
     if (state.phase === "error") return h(Pill, { label: t("pill.error"), tone: "error" });
     if (state.verdict === "ready") return h(Pill, { label: t("pill.ready"), tone: "ready" });
@@ -313,6 +378,7 @@ export function createUi(react) {
           " — ",
           item.detail ? `${item.detail}${item.remedy ? t("issues.remedySep") : ""}` : "",
           item.remedy ?? "",
+          h(CopyBtn, { text: extractCopyableCommand(item.remedy), t }),
         );
       }),
     );
@@ -436,6 +502,7 @@ export function createUi(react) {
                     h("td", { style: styles.checkTd },
                       row.detail ? String(row.detail) : "",
                       row.remedy ? h("span", { style: styles.checkRemedy }, t("details.remedyPrefix", { remedy: String(row.remedy) })) : null,
+                      row.remedy ? h(CopyBtn, { text: extractCopyableCommand(row.remedy), t }) : null,
                     ),
                   );
                 }),
@@ -512,6 +579,7 @@ export function createUi(react) {
   return {
     Pill,
     Btn,
+    CopyBtn,
     WslIcon,
     Card,
     CheckPill,

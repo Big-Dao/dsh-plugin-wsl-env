@@ -696,3 +696,62 @@ await check("apply registers through a real cordis context", async () => {
 await check("apply is inert without a cordis inject", () => {
   apply({}, {});
 });
+
+await check("list partitions internal helper distros out of distros while reporting internalDistros", async () => {
+  const { handler } = handlerFor({ distros: async () => ["docker-desktop", "Ubuntu", "docker-desktop-data"] });
+  const { status, body } = await get(handler);
+  assert.equal(status, 200);
+  assert.deepEqual(body, {
+    distros: ["Ubuntu"],
+    internalDistros: ["docker-desktop", "docker-desktop-data"],
+    running: [],
+    cached: [],
+  });
+});
+
+await check("view advertises installable and systemRepairable while keeping repairable plugin-owned", async () => {
+  const report = {
+    verdict: "blocked",
+    blockers: ["sandbox.bwrap"],
+    checks: [
+      { id: "sandbox.bwrap", status: "fail", detail: "missing", remedy: "sudo apt-get install -y bubblewrap" },
+      { id: "session.systemd", status: "ok", detail: "running" },
+      { id: "session.linger", status: "warn", detail: "unset", remedy: "loginctl enable-linger" },
+      { id: "git.win-safe", status: "warn", detail: "not trusted", remedy: "git config --global --add safe.directory \"//wsl.localhost/*\"" },
+    ],
+    summary: { ok: 1, warn: 2, fail: 1, skipped: 0 },
+  };
+  const { handler } = handlerFor({ runCli: async () => JSON.stringify(report) });
+  const { status, body } = await get(handler, "?distro=Ubuntu");
+  assert.equal(status, 200);
+  assert.deepEqual(body.repairable, []);
+  assert.equal(body.installable, true);
+  assert.deepEqual(body.systemRepairable, ["session.linger", "git.win-safe"]);
+});
+
+await check("POST routes ?action=install and ?action=system to doctor fix modes and rejects unknown actions", async () => {
+  /** @type {Array<{ argv: string[], timeoutMs?: number }>} */
+  const calls = [];
+  const statePath = join(scratch, `status-actions-${storeCounter += 1}.json`);
+  const { handler } = handlerFor({
+    statePath,
+    runCli: async (/** @type {string[]} */ argv, /** @type {AbortSignal | undefined} */ _signal, /** @type {number | undefined} */ timeoutMs) => {
+      calls.push({ argv, timeoutMs });
+      return JSON.stringify(READY);
+    },
+  });
+  const bad = await send(handler, "?distro=Ubuntu&action=bogus", "POST");
+  assert.equal(bad.status, 400);
+  assert.match(String(bad.body.error), /Unknown repair action/);
+
+  const installed = await send(handler, "?distro=Ubuntu&action=install", "POST");
+  assert.equal(installed.status, 200);
+  assert.deepEqual(calls[0]?.argv.slice(0, 4), ["--json", "--fix", "--install", "--yes"]);
+  assert.ok((calls[0]?.timeoutMs ?? 0) >= 300_000, "package installation requests get at least 5 minutes");
+
+  const system = await send(handler, "?distro=Ubuntu&action=system", "POST");
+  assert.equal(system.status, 200);
+  assert.deepEqual(calls[1]?.argv.slice(0, 3), ["--json", "--fix", "--yes"]);
+  assert.equal(calls[1]?.argv.includes("--install"), false);
+  assert.equal(calls[1]?.argv.includes("--fix-owned"), false);
+});

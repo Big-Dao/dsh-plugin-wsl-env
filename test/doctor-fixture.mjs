@@ -82,6 +82,8 @@ if (all === "-l -v") {
   out("  NAME            STATE           VERSION\\n");
   out("  ubuntu*         Running         " + (env.FAKE_WSL1 === "yes" ? "1" : "2") + "\\n");
   if ((env.FAKE_DISTROS ?? "ubuntu").includes("debian")) out("  debian          Stopped         2\\n");
+  if ((env.FAKE_DISTROS ?? "").includes("docker-desktop-data")) out("  docker-desktop-data Stopped     2\\n");
+  if ((env.FAKE_DISTROS ?? "").split(" ").includes("docker-desktop")) out("  docker-desktop  Stopped         2\\n");
   process.exit(0);
 }
 if (all === "--list --running") { out("hdr\\nubuntu\\n"); process.exit(0); }
@@ -232,6 +234,7 @@ else if (all.includes("--exec sh -c")) {
       + (env.FAKE_GIT_TOOL === "no" ? "missing git\\n" : "found git /usr/bin/git\\n")
       + "found inotifywait /usr/bin/inotifywait\\n";
     out("TOOLS_B64=" + b64(tools) + "\\n");
+    out("NODE_VER=" + (env.FAKE_NODE_VER ?? "") + "\\n");
     out("ARCH=x86_64\\n");
     let cache;
     if (env.FAKE_CACHE === "noexec" && !existsSync(join(state, "cache-purged"))) cache = "noexec " + home + "/.cache/dsh-wsl/agent/${CACHE_DIGEST}/dsh-wsl-agent";
@@ -250,7 +253,8 @@ else if (all.includes("--exec sh -c")) {
     }
     out("DSHBATCHB=ok\\n");
     out("USER=running\\n");
-    out("LINGER=Linger=yes\\n");
+    const lingerEnabled = existsSync(join(state, "linger-enabled")) || env.FAKE_LINGER !== "no";
+    out("LINGER=" + (lingerEnabled ? "Linger=yes" : "Linger=no") + "\\n");
     const scope = existsSync(join(state, "swept-scopes")) || env.FAKE_STALE !== "yes" ? "" : "dsh-wsl-ubuntu-x.scope stale";
     out("SCOPES_B64=" + Buffer.from(scope, "utf8").toString("base64").replace(/\\n/g, "") + "\\n");
     const readable = env.FAKE_SCRIPT_READABLE ?? "yes";
@@ -296,6 +300,12 @@ else if (all.includes("--exec sh -c")) {
     process.exit(0);
   }
   if (all.includes("systemctl --user stop")) { writeFileSync(join(state, "swept-scopes"), ""); process.exit(0); }
+  if (all.includes("loginctl enable-linger")) { writeFileSync(join(state, "linger-enabled"), ""); process.exit(0); }
+  if (all.includes("loginctl show-user")) {
+    const lingerEnabled = existsSync(join(state, "linger-enabled")) || env.FAKE_LINGER !== "no";
+    out((lingerEnabled ? "Linger=yes" : "Linger=no") + "\\n");
+    process.exit(0);
+  }
   if (all.includes('echo "$unit')) {
     if (existsSync(join(state, "swept-scopes")) && env.FAKE_RECHECK === "scopes") { err(FLAKE); process.exit(1); }
     if (!existsSync(join(state, "swept-scopes")) && env.FAKE_STALE === "yes") out("dsh-wsl-ubuntu-x.scope stale");

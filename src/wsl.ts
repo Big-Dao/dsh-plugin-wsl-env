@@ -136,6 +136,27 @@ function runCaptureWith(argv: string[], signal: AbortSignal | undefined, deadlin
  * @param options - the `wsl.exe` path and optional cancellation.
  * @returns distro names in WSL's own order, default distro first.
  */
+/** Built-in helper distributions created by Docker Desktop, skipped during automatic selection. */
+export const INTERNAL_WSL_DISTROS = ["docker-desktop", "docker-desktop-data"] as const;
+
+const INTERNAL_WSL_DISTRO_SET: ReadonlySet<string> = new Set(INTERNAL_WSL_DISTROS);
+
+/** Whether a distro name is a known internal helper (such as Docker Desktop data volumes). */
+export function isInternalWslDistro(name: string): boolean {
+  return INTERNAL_WSL_DISTRO_SET.has(name);
+}
+
+/** Partition registered distro names into user-facing distros and internal helper distros. */
+export function partitionWslDistros(distros: readonly string[]): { distros: string[]; internal: string[] } {
+  const user: string[] = [];
+  const internal: string[] = [];
+  for (const name of distros) {
+    if (INTERNAL_WSL_DISTRO_SET.has(name)) internal.push(name);
+    else user.push(name);
+  }
+  return { distros: user, internal };
+}
+
 export async function listDistros(options: WslCallOptions = {}): Promise<string[]> {
   const stdout = await runCapture([options.wslPath ?? DEFAULT_WSL_PATH, "-l", "-q"], options.signal);
   return parseDistroList(stdout);

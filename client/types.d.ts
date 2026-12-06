@@ -39,11 +39,15 @@ interface ClientDocument {
   activeElement?: ClientElement | null;
   addEventListener: (type: string, listener: (event: ClientKeyEvent) => void) => void;
   removeEventListener: (type: string, listener: (event: ClientKeyEvent) => void) => void;
+  createElement?: (tag: string) => { value: string; setAttribute?: (key: string, val: string) => void; style: Record<string, string>; select?: () => void };
+  body?: { appendChild?: (el: unknown) => void; removeChild?: (el: unknown) => void };
+  execCommand?: (commandId: string) => boolean;
 }
 
 interface ClientPlatform {
   window: ClientWindow;
   document: ClientDocument;
+  navigator?: { clipboard?: { writeText?: (text: string) => Promise<void> } };
 }
 
 /**
@@ -69,6 +73,7 @@ type ListedVersion = import("../lib/update-check.js").ListedVersion;
 
 interface ClientStatusReply {
   distros?: string[];
+  internalDistros?: string[];
   running?: string[];
   cached?: DistroStatusView[] | boolean;
   cleared?: number;
@@ -78,6 +83,8 @@ interface ClientStatusReply {
   repaired?: boolean;
   repairs?: StatusRepair[];
   repairable?: string[];
+  installable?: boolean;
+  systemRepairable?: string[];
   checkedAt?: number;
   failures?: DistroStatusView["failures"];
   warnings?: StatusWarning[];
@@ -98,6 +105,8 @@ interface ClientCheckRow {
   repaired?: boolean;
   repairs?: StatusRepair[];
   repairable?: string[];
+  installable?: boolean;
+  systemRepairable?: string[];
   checkedAt?: number;
   failures?: DistroStatusView["failures"];
   warnings?: StatusWarning[];

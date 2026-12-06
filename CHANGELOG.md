@@ -43,9 +43,27 @@ were part of the record.
   `memoryMax`, `tasksMax`, `cpuQuota`) on `sessionScopePrefix`
   (`lib/session-scope.js`, `lib/session-runtime.js`).
 - **CLI binary entrypoints & bilingual npm metadata**: exposed
-  `dsh-plugin-wsl-env` and `dsh-wsl-doctor` (`0755` executable
-  `scripts/doctor.mjs`) via `package.json` `"bin"` and added bilingual package
-  description and search keywords.
+  `dsh-plugin-wsl-env`, `dsh-wsl-doctor` (`0755` executable
+  `scripts/doctor.mjs`), and `dsh-wsl-preset` (`0755` executable
+  `scripts/profile-preset.mjs`) via `package.json` `"bin"`, added
+  `--network-isolation` and `--interop-visibility` to
+  `scripts/profile-preset.mjs`, and added
+  [`examples/environment-wsl.cordis.patch.yml`](examples/environment-wsl.cordis.patch.yml)
+  as a minimal opt-in template alongside bilingual package keywords.
+- **First-run onboarding & panel actions** (`lib/status.js`, `client/`):
+  added a 3-step onboarding card, an empty-distro `wsl --install` guide,
+  one-click copy buttons on copyable remedy commands (`IssueList` and
+  `CheckDetails`), and inline two-step confirmation for **Install bubblewrap**
+  (`POST ?action=install`, `--fix --install --yes`) and **Fix system setup**
+  (`POST ?action=system`, `--fix --yes` covering `git.win-safe` and
+  `session.linger`).
+- **Shared internal distro filtering & onboarding doctor checks**: extracted
+  `INTERNAL_WSL_DISTROS`, `isInternalWslDistro`, and `partitionWslDistros` in
+  `lib/wsl.js` so `picker`, `status`, `doctor` auto selection, and
+  `environment-wsl-config` skip `docker-desktop` and `docker-desktop-data` by
+  default; added reversible `fix.linger` (`loginctl enable-linger`) in
+  `doctor --fix`, `tools.node` daemon Node compatibility verification
+  (`^24.22.3 || >=26.13.1`), and Alpine `apk` support in `scripts/bootstrap.sh`.
 
 ### Changed
 

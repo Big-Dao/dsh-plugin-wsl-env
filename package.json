@@ -25,7 +25,8 @@
   "main": "lib/client-host.js",
   "bin": {
     "dsh-plugin-wsl-env": "./scripts/doctor.mjs",
-    "dsh-wsl-doctor": "./scripts/doctor.mjs"
+    "dsh-wsl-doctor": "./scripts/doctor.mjs",
+    "dsh-wsl-preset": "./scripts/profile-preset.mjs"
   },
   "exports": {
     ".": {

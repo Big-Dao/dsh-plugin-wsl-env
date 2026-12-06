@@ -24,7 +24,7 @@ dsh headless "run the tests"  # 单任务、输出答案后退出
 |---|---|---|
 | Windows 10/11，已启用 WSL 2 | `wsl.exe -l -v` 应显示 `VERSION 2` | `wsl.exe --install` |
 | 至少 1 个发行版 | 上述列表中包含目标发行版 | `wsl.exe --install -d Ubuntu` |
-| `bubblewrap` | `wsl.exe -d <distro> -- which bwrap` | `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"` |
+| `bubblewrap` | `wsl.exe -d <distro> -- which bwrap` | `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"`（或执行 `scripts/bootstrap.sh <distro> --install`，已支持 apt/dnf/pacman/zypper/apk） |
 | 可选：systemd + Linger（保留后台 dev server） | `npx -y dsh-plugin-wsl-env`（免克隆）或 `pnpm run doctor`（检出目录） | 默认 `sessionSandbox: auto` 下缺失会自动回退为按命令 `bubblewrap` 隔离；如需后台进程跨命令存活，在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，执行 `wsl --shutdown` 后运行 `loginctl enable-linger "$USER"` |
 | Node `^22.19.0` 或 `>=24.0.0` | 仅源码开发与本地构建需要 | 使用已发布插件时，发行版内无需安装 Node |
 
@@ -34,7 +34,7 @@ dsh headless "run the tests"  # 单任务、输出答案后退出
 - **`wsl_doctor` 模型工具**：在对话中请求诊断时由模型调用，将结果写入会话上下文。
 - **会话启动预检**：每次打开会话时自动执行一次并写入日志，仅在结果为 `blocked` 时进入会话上下文。此外，环境变量 `DSH_WSL_DOCTOR` 自带发行版内直接调用脚本的命令（`sh -c "$DSH_WSL_DOCTOR --json"`）。
 
-独立诊断 CLI（`npx -y dsh-plugin-wsl-env`、`scripts/doctor.mjs`，或在仓库检出目录运行 `pnpm run doctor`）会检查前置条件并以最终裁决收尾：`ready` 表示本次覆盖的检查项均通过（不保证后续每条命令都成功）；`blocked` 会逐项列出阻断原因与可复制的补救命令。发行版的 WSL 版本模式由 doctor 通过 `wsl.exe -l -v` 自动识别。默认运行只读，传入 `--fix` 可清理过期 scope、清理损坏的 agent 缓存（均会复检）及按确认加入 Windows Git 信任目录；`--fix --install` 在确认后安装缺失软件包；`--fix-owned` 将修复严格限定在插件自有状态（即面板的“修复插件状态”行为）。`--bundle <path>` 可导出供排障使用的 JSON 诊断包（配合 `--redact` 脱敏路径）。需要缩小检查范围时，可使用 `--quick`（约 10 秒，仅探查首条命令前置条件与合并的可选工具探测）、`--sections <list>`（逗号分隔的分区清单），或用 `--all` 覆盖全部已安装发行版。报告按发行版分组展示各检查项与显式状态标记，固定界面骨架按宿主语言渲染（可通过 `--locale <tag>` 或 `DSH_WSL_DOCTOR_LOCALE` 覆盖）。
+独立诊断 CLI（`npx -y dsh-plugin-wsl-env`、`scripts/doctor.mjs`，或在仓库检出目录运行 `pnpm run doctor`）会检查前置条件并以最终裁决收尾：`ready` 表示本次覆盖的检查项均通过（不保证后续每条命令都成功）；`blocked` 会逐项列出阻断原因与可复制的补救命令。发行版的 WSL 版本模式由 doctor 通过 `wsl.exe -l -v` 自动识别，并在自动选目标时自动跳过 `docker-desktop` / `docker-desktop-data` 等内部辅助发行版（仍可用 `--distro` 或 `--all` 显式指定）。默认运行只读，传入 `--fix` 可清理过期 scope、清理损坏的 agent 缓存（均会复检），以及在确认后启用 `session.linger`（`loginctl enable-linger`）和加入 Windows Git 信任目录；`--fix --install` 在确认后安装缺失软件包；`--fix-owned` 将修复严格限定在插件自有状态（即面板的“修复插件状态”行为）。`--bundle <path>` 可导出供排障使用的 JSON 诊断包（配合 `--redact` 脱敏路径）。需要缩小检查范围时，可使用 `--quick`（约 10 秒，仅探查首条命令前置条件与合并的可选工具探测）、`--sections <list>`（逗号分隔的分区清单），或用 `--all` 覆盖全部已安装发行版。报告按发行版分组展示各检查项与显式状态标记，固定界面骨架按宿主语言渲染（可通过 `--locale <tag>` 或 `DSH_WSL_DOCTOR_LOCALE` 覆盖）。
 
 ## 2. 安装
 
@@ -51,8 +51,8 @@ dsh headless "run the tests"  # 单任务、输出答案后退出
 在 GUI 中通过目录选择器打开 `\\wsl.localhost\<distro>\home\<you>\proj`，或直接输入 UNC 路径。此后会话内的命令执行、文件工具、终端与预览均在目标发行版中运行；打开 Windows 盘符目录则继续使用宿主机环境。同一应用进程可同时打开多个不同发行版，彼此环境互不干扰。
 
 侧边栏 **WSL 环境** 面板提供按发行版维度的环境管理与诊断：
-- **版本与诊断状态**：顶部「插件版本」卡片显示版本与升级入口；下方列出各已安装发行版，每行提供 **快速检查** 与 **完整诊断** 两个只读操作，结果以状态徽标、编号待修项与告警呈现，并展示上次检查时间、来源（手动或页面加载后台复核）及各分区状态分布（支持按行或全部清除本地缓存结果，清除不会探测或改动发行版）。
-- **受控修复**：仅当完整诊断发现可修复的插件自有状态（残留 session scope 或损坏的 agent 缓存）后，才显示独立的 **修复插件状态** 按钮并在修复后逐项复检；其余告警保留各自手动处理建议，不会自动安装包或改写用户配置（由于检查会拉起已停止的发行版，诊断与修复仅在显式点击后执行）。
+- **版本与诊断状态**：顶部「插件版本」卡片显示版本与升级入口；下方列出用户可用发行版（自动跳过 `docker-desktop` / `docker-desktop-data` 内部辅助发行版；未检出用户发行版时给出 `wsl --install` 引导），首屏提供三步首次上手引导，每行提供 **快速检查** 与 **完整诊断** 两个只读操作，结果以状态徽标、编号待修项（附一键复制修复命令按钮）与告警呈现，并展示上次检查时间、来源（手动或页面加载后台复核）及各分区状态分布（支持按行或全部清除本地缓存结果，清除不会探测或改动发行版）。
+- **受控修复**：完整诊断发现可修复的插件自有状态（残留 session scope 或损坏的 agent 缓存）后显示独立的 **修复插件状态** 按钮并在修复后复检；缺失 `bubblewrap` 时提供二次确认的一键 **安装 bubblewrap** 按钮，存在可逆系统修复（Windows git 信任目录、systemd `session.linger`）时提供二次确认的 **修复系统设置** 按钮（均需明确点击确认后执行；由于检查会拉起已停止的发行版，诊断与修复仅在显式点击后执行）。
 - **结果详情与无障碍支持**：首屏仅展示简短摘要，详细说明与行为规则默认折叠；执行期间显示当前操作并提示可能拉起已停止发行版（不展示虚构的进度百分比）。所有控件支持完整键盘操作与读屏语义。
 
 通过 **添加工作区** 初次打开发行版目录时，界面会弹窗询问打开方式：**Remote WSL**（默认，命令、文件与终端均运行在发行版内）或 **Windows 访问**（将其作为普通 Windows UNC 共享经 9p 读写，不启用 Linux 工具链）。该选择记录在 `auto-preset` 行的 `windowsWorkspaces` 中，对该工作区后续新建会话持续生效。

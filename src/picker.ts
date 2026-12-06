@@ -60,7 +60,7 @@ import type { DirectoryEntry, DirectoryListing, DirectoryPickerBrowseCapability 
 import { UNC_PROVIDER_ROOT, distroRoot, isProviderRoot, isWslUnc, uncToPosix } from "./paths.js";
 import { breadcrumbs, boundedInsert, dirListingArgv, distroMkdirArgv, fullyQualified, parseDirListing } from "./listing.js";
 import { installMessagesLocale, t } from "./messages.js";
-import { listDistros, linuxHome, runCapture, runCaptureRaw } from "./wsl.js";
+import { linuxHome, listDistros, partitionWslDistros, runCapture, runCaptureRaw } from "./wsl.js";
 import { sharedAgent } from "./agent-shared.js";
 import { mountTakeover } from "./service-takeover.js";
 import { AgentUnavailableError, CwdError, SpawnError } from "./agent-errors.js";
@@ -274,7 +274,9 @@ export class WslDirectoryPicker extends DirectoryPicker {
     const ttl = this.config.distroCacheMs;
     const now = Date.now();
     if (this.distroCache !== undefined && now - this.distroCache.at < ttl) return this.distroCache.value;
-    const value = await listDistros({ wslPath: this.config.wslPath, signal });
+    const raw = await listDistros({ wslPath: this.config.wslPath, signal });
+    const partitioned = partitionWslDistros(raw);
+    const value = partitioned.distros.length > 0 ? partitioned.distros : raw;
     this.distroCache = { at: now, value };
     return value;
   }

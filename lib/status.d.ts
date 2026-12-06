@@ -139,6 +139,10 @@ export interface DistroStatusView {
      * the next step, and the panel must not offer a repair that cannot apply.
      */
     repairable: string[];
+    /** Whether missing `sandbox.bwrap` can be installed via `POST ?action=install`. */
+    installable?: boolean;
+    /** Non-owned system fixes (`git.win-safe`, `session.linger`) available via `POST ?action=system`. */
+    systemRepairable?: string[];
     /** Unix epoch milliseconds of the run. */
     checkedAt: number;
     /** Every failing check with the remedy the CLI printed. */
@@ -192,8 +196,10 @@ export interface DistroStatusView {
 }
 /** The answer to a list request. */
 export interface DistroListReply {
-    /** Installed distro names, WSL's own order. */
+    /** User-facing installed distro names, WSL's own order (internal helper distros excluded). */
     distros: string[];
+    /** Known internal helper distros (e.g. `docker-desktop`, `docker-desktop-data`), omitted when empty. */
+    internalDistros?: string[];
     /** The installed distros that are running now; only these may be refreshed in the background. */
     running: string[];
     /** The last stored verdict per installed distro, complete so a reload keeps its details. */

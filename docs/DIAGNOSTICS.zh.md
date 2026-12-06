@@ -11,7 +11,7 @@
 `verdict: ready` 代表本次执行涵盖的所有检查在目标发行版与选定作用域下均通过（不代表后续每条用户命令均不会失败）。冒烟测试（`functional.exec`、`functional.sandbox`、`functional.fs`）直接验证帧 I/O、受限围栏与批量 substrate 通路。其中 `functional.exec` / `functional.fs` 验证 shell agent；若 `auto` 或 `native` 选中原生二进制，`functional.native` 会复验同一 EXEC 与 FSB 链路（此时 shell agent 作为回退路径，仅在缺少 GNU `find -printf` 时降级为告警并提示安装 `findutils`，除非配置锁定 `shell` 或两个后端均失败）。前置条件失败的冒烟测试记为 `skipped` 并指明阻断项；`skipped` 不构成阻断。对于因 `wsl.exe` 超时或并发冷启动卡顿导致的未确定读取，doctor 在自动重试一次后记为 `unknown`（在详情中注明传输抖动）；`unknown` 不构成阻断，也不等同于配置损坏（例如 `/etc/wsl.conf` 读取超时仅表示该次读取失败），重新运行 doctor 即可获取确定结论。
 
 `--fix` 会在修复完成后执行闭环复检：每项修复动作后均重新探测对应状态，原地更新受影响检查项的修复后结论并重算总裁决（`ready` 或剩余阻断项）。复检同样遵循抖动重试策略；若复检仍未获得应答，`fix.*` 行记 `unknown`（不再把空读取误判为已清零），`runtime.scopes` 同步记 `unknown`，`agent.cache` 则保留修复前裁决直到重新读取成功。修复失败时，对应 `fix.*` 行会在尾部附带命令末尾输出摘要；握手探测等待 15 秒 HELLO（传输抖动重试一次，确定性失败立即报错）。
-自动修复仅覆盖插件自有状态（清理过期 scope 与清理不可执行的 agent 缓存并重探握手）；`--fix-owned` 严格限定为这两类安全操作且不得与 `--install` 同用。需要修改宿主机或发行版自有状态（`.wslconfig`、`/etc/wsl.conf`、WSL 1 升级或安装发行版）的条目永不自动执行，仅在 `remedy` 中给出命令。
+自动修复仅覆盖插件自有状态（清理过期 scope 与清理不可执行的 agent 缓存并重探握手）；`--fix-owned` 严格限定为这两类安全操作且不得与 `--install` 同用。在 `--fix` 且不带 `--fix-owned` 时，确认后还会为正在运行 systemd 的发行版启用用户级 `session.linger`（`fix.linger`，运行 `loginctl enable-linger` 并复检）及添加 Windows git `safe.directory`（`fix.git-trust`）；需要修改宿主机或发行版核心配置（`.wslconfig`、`/etc/wsl.conf`、WSL 1 升级或安装发行版）的条目永不自动执行，仅在 `remedy` 中给出命令。
 
 传入 `--bundle <path>` 可导出仅含检查报告、版本号与生效配置的本地 JSON 文件（不含文件内容、环境变量或任何遥测数据），供排障附件使用；加传 `--redact` 会把家目录与 DSH 路径替换为 `<redacted-*>` 占位符。写入通知与交互确认均输出到 `stderr`，保持 `--json` 的 `stdout` 纯净可机读。
 
@@ -27,7 +27,7 @@ doctor 通过三个入口输出同源报告；侧边栏 **WSL 环境** 面板经
 
 面板的多语言呈现分两层处理：客户端界面文案通过宿主 `locale` 服务跟随应用语言切换；doctor 每项检查的标题、详情与修复建议则在**产出侧**通过 `--locale` 驱动 `locale/doctor/checks.json`（英文模板匹配模式 + 中文译文渲染，`{param}` 保留动态参数）本地化后交由面板渲染。命令行参数、路径及配置键（如 `wsl.exe`、`socketIsolation`、`~/.cache/dsh-wsl/agent`）保持原文；未命中模式的条目安全回退为英文原文。模型工具入口始终不传 `--locale`、保持英文。内置支持中文与英文，其余语言回退为英文。切换应用语言后，已有缓存保持检查当时的语言，重新运行检查即可刷新语言；展开后的检查详情以分区对齐表格展示本地化标题、状态提示与悬停说明，失败和告警条目按色高亮。
 
-`quick` 模式在单次合并探测中携带可选工具检查（`tools.rg`、`tools.git`、`tools.inotifywait`），隶属 `host` 分区，以便在模型首次执行搜索前即暴露缺失的 `rg`。
+`quick` 模式在单次合并探测中携带可选工具检查（`tools.rg`、`tools.git`、`tools.inotifywait`）以及用于无头 `dsh-environment` 守护进程的 `tools.node` 版本核验（`^24.22.3 || >=26.13.1`；普通插件路径不依赖发行版内 Node 时记为 `info`，不匹配范围时记为 `warn`），隶属 `host` 分区，以便在模型首次执行搜索前即暴露缺失的 `rg`。
 
 `peers.versions` 检查随执行环境而异。宿主机加载链接插件时会按声明投影同一份安装版本，而独立 Node CLI 早前会一路向上穿透到旧 `node_modules` 导致误报版本不匹配。当前查找会在声明该 peer 的首个包位置（即插件自身）停止；应用内入口（面板、`/wsl-doctor`、`wsl_doctor`）还会通过 `DSH_WSL_DOCTOR_PEERS` 传递宿主实际解析的版本映射（该变量存在即作为权威依据，未解析出的 peer 标记为 unchecked，不再回退读取本地旧副本）。
 

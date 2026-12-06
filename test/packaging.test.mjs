@@ -178,6 +178,7 @@ try {
         "scripts/bootstrap-import.sh",
         "scripts/diagnose.sh",
         "scripts/doctor.mjs",
+        "scripts/profile-preset.mjs",
         "agent/wsl-agent.sh",
         "agent/native/linux-x86_64/dsh-wsl-agent",
         "agent/native/linux-aarch64/dsh-wsl-agent",

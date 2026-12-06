@@ -116,7 +116,7 @@ function setKey(lines, id, key, value) {
 /**
  * Apply the supported edits to a preset block.
  * @param {string} block - the block from {@link presetBlock}.
- * @param {{ distro?: string, sessionSandbox?: boolean | "auto", sandbox?: boolean, maskWindowsDrive?: boolean, agentBackend?: string, writableRoots?: string[], denyReads?: string[], socketIsolation?: "off" | "session-bus" | "strict" }} edits - the edits.
+ * @param {{ distro?: string, sessionSandbox?: boolean | "auto", sandbox?: boolean, maskWindowsDrive?: boolean, agentBackend?: string, writableRoots?: string[], denyReads?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", interopVisibility?: "visible" | "masked" | "disabled" }} edits - the edits.
  * @returns {string} the edited block (plus a matching top-level `subprocess-wsl` row when `denyReads` is set).
  */
 export function applyEdits(block, edits) {
@@ -127,6 +127,7 @@ export function applyEdits(block, edits) {
     ["sandbox", edits.sandbox === undefined ? undefined : String(edits.sandbox)],
     ["maskWindowsDrive", edits.maskWindowsDrive === undefined ? undefined : String(edits.maskWindowsDrive)],
     ["socketIsolation", edits.socketIsolation],
+    ["interopVisibility", edits.interopVisibility],
   ]);
   for (const [key, value] of both) {
     if (value === undefined) continue;
@@ -134,6 +135,7 @@ export function applyEdits(block, edits) {
     setKey(lines, "wsl-fs", key, value);
   }
   if (edits.agentBackend !== undefined) setKey(lines, "wsl-shell", "agentBackend", edits.agentBackend);
+  if (edits.networkIsolation !== undefined) setKey(lines, "wsl-shell", "networkIsolation", edits.networkIsolation);
   if (edits.writableRoots !== undefined) {
     // A flow sequence is valid YAML and keeps the helper's one-line-per-key
     // edit shape; the rows themselves take a real list once the block is merged.
@@ -185,6 +187,12 @@ function parseArgs(argv) {
     } else if (flag === "--socket-isolation") {
       if (!["off", "session-bus", "strict"].includes(value)) throw new Error(`profile-preset: --socket-isolation must be off, session-bus or strict (got "${value}")`);
       edits.socketIsolation = value;
+    } else if (flag === "--network-isolation") {
+      if (!["inherit", "none"].includes(value)) throw new Error(`profile-preset: --network-isolation must be inherit or none (got "${value}")`);
+      edits.networkIsolation = value;
+    } else if (flag === "--interop-visibility") {
+      if (!["visible", "masked", "disabled"].includes(value)) throw new Error(`profile-preset: --interop-visibility must be visible, masked or disabled (got "${value}")`);
+      edits.interopVisibility = value;
     } else if (flag === "--strict") {
       edits.socketIsolation = "strict";
       edits.maskWindowsDrive = true;
@@ -204,7 +212,7 @@ function parseArgs(argv) {
       options.force = true;
       i -= 1;
     } else if (flag === "--help" || flag === "-h") {
-      console.log("node scripts/profile-preset.mjs [--distro NAME] [--session-sandbox true|false|auto] [--sandbox true|false] [--mask-windows-drive true|false] [--socket-isolation off|session-bus|strict] [--strict] [--agent-backend auto|native|shell] [--writable-roots 'PATH,...'] [--deny-reads 'PATH,...'] [--out FILE] [--check FILE] [--force]");
+      console.log("dsh-wsl-preset / node scripts/profile-preset.mjs [--distro NAME] [--session-sandbox true|false|auto] [--sandbox true|false] [--mask-windows-drive true|false] [--interop-visibility visible|masked|disabled] [--network-isolation inherit|none] [--socket-isolation off|session-bus|strict] [--strict] [--agent-backend auto|native|shell] [--writable-roots 'PATH,...'] [--deny-reads 'PATH,...'] [--out FILE] [--check FILE] [--force]");
       process.exit(0);
     } else throw new Error(`profile-preset: unknown option "${arg}"`);
   }

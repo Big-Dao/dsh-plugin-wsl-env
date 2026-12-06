@@ -68,6 +68,7 @@ import { createUi } from "./ui.js";
 import { createAccessMode } from "./access-mode.js";
 import { createWslPanel } from "./panel.js";
 import { createAccessPrompt } from "./access-prompt.js";
+import { registerDirectoryFlow } from "./directory-flow.js";
 
 platform.window.__ModuleLoader__.load({
   id: "dsh-plugin-wsl-env",
@@ -158,6 +159,7 @@ platform.window.__ModuleLoader__.load({
           () => h(AccessPrompt, { ctx }),
         );
       });
+      registerDirectoryFlow(ctx);
       // Session-header menu: open a distro workspace in VS Code through
       // Remote-WSL. The shipped "Open in app" item launches the same editor,
       // but a WSL UNC workspace opens there as a plain 9p folder; this route

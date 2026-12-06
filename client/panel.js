@@ -11,6 +11,7 @@ import {
   statusRequest,
 } from "./shared.js";
 import { readAccess } from "./access-store.js";
+import { inspectDirectoryFlowHealth } from "./directory-flow.js";
 import { styles } from "./ui.js";
 
 /**
@@ -401,6 +402,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
       return state !== undefined && IN_FLIGHT.has(state.phase);
     });
     const hasAnyResult = distros.some((distro) => checks[distro] !== undefined);
+    const pickerHealth = inspectDirectoryFlowHealth(ctx);
 
     return h(
       "div",
@@ -419,6 +421,15 @@ export function createWslPanel(react, ui, { useTranslate }) {
             pluginAvailable ? h(Pill, { label: t("pill.upgradable", { version: latest.version }), tone: "blocked", title: t("pill.upgradableTitle") }) : null,
           ),
           h("div", { style: styles.subtitle }, t("panel.subtitle")),
+        ),
+        pickerHealth.ok ? null : h(
+          "div",
+          { role: "alert", style: styles.updateBanner },
+          h(
+            "div",
+            { style: styles.updateBannerBody },
+            h("div", { style: styles.updateBannerText }, t("panel.pickerBroken", { missing: pickerHealth.missing.join(t("summary.sep")) })),
+          ),
         ),
         pluginAvailable ? h(
           "div",

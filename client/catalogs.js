@@ -22,6 +22,7 @@
 export const en = {
   "panel.title": "WSL Environment",
   "panel.subtitle": "View WSL distro status and manage the plugin version.",
+  "panel.pickerBroken": "Workspace directory picker surface is incomplete ({missing}). The Add Workspace (+) button may be hidden; check plugin compatibility or restart DeepSeek Harness.",
   "card.plugin": "Plugin version",
   "card.env": "Distros & environment",
   "card.access": "Windows-access workspaces",
@@ -346,6 +347,7 @@ export const en = {
 export const zh = {
   "panel.title": "WSL 环境",
   "panel.subtitle": "查看 WSL 发行版状态并管理插件版本。",
+  "panel.pickerBroken": "工作区目录选择器前端接线不完整（缺少 {missing}），侧边栏“添加工作区”（+）按钮可能被隐藏；请检查插件与宿主版本兼容性或重启 DeepSeek Harness。",
   "card.plugin": "插件版本",
   "card.env": "发行版与环境状态",
   "card.access": "Windows 访问工作区",

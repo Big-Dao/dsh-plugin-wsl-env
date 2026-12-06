@@ -157,6 +157,7 @@
   var en = {
     "panel.title": "WSL Environment",
     "panel.subtitle": "View WSL distro status and manage the plugin version.",
+    "panel.pickerBroken": "Workspace directory picker surface is incomplete ({missing}). The Add Workspace (+) button may be hidden; check plugin compatibility or restart DeepSeek Harness.",
     "card.plugin": "Plugin version",
     "card.env": "Distros & environment",
     "card.access": "Windows-access workspaces",
@@ -479,6 +480,7 @@
   var zh = {
     "panel.title": "WSL 环境",
     "panel.subtitle": "查看 WSL 发行版状态并管理插件版本。",
+    "panel.pickerBroken": "工作区目录选择器前端接线不完整（缺少 {missing}），侧边栏“添加工作区”（+）按钮可能被隐藏；请检查插件与宿主版本兼容性或重启 DeepSeek Harness。",
     "card.plugin": "插件版本",
     "card.env": "发行版与环境状态",
     "card.access": "Windows 访问工作区",
@@ -1578,6 +1580,57 @@
     return { AccessModeBanner, AccessModeBadge };
   }
 
+  // client/directory-flow.js
+  var DIRECTORY_FLOW_SLOTS = [
+    "conversation.hero.workspace.directoryFlow",
+    "sidebar.workspaces.directoryFlow",
+    "workspace.picker.directoryFlow"
+  ];
+  var DIRECTORY_FLOW_PRIORITY = 100;
+  function forwardOwner(props) {
+    return {
+      open: props.open,
+      busy: props.busy,
+      onPicked: props.onPicked,
+      onCancel: props.onCancel,
+      onError: props.onError
+    };
+  }
+  function DirectoryFlow(props) {
+    return props.renderFactorySlot("directory.browser.web", forwardOwner(props), { fallback: null });
+  }
+  function DirectoryFlowOutlet(props) {
+    return props.renderFactorySlot("directory.browser", forwardOwner(props), { fallback: null });
+  }
+  function registerDirectoryFlow(ctx) {
+    if (typeof ctx.slots.registerFactory !== "function") return;
+    try {
+      ctx.slots.registerFactory({ name: "directory.browser", scope: "root" }, DirectoryFlow);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/already has a definition/.test(message)) throw error;
+    }
+    for (const name of DIRECTORY_FLOW_SLOTS) {
+      ctx.slots.inject(name, function* () {
+        yield ctx.slots.register({ name, priority: DIRECTORY_FLOW_PRIORITY }, DirectoryFlowOutlet);
+      });
+    }
+  }
+  function inspectDirectoryFlowHealth(ctx) {
+    if (typeof ctx.slots.snapshot !== "function") {
+      return { ok: true, checked: false, missing: [] };
+    }
+    const missing = [];
+    const sidebarSlot = ctx.slots.snapshot("sidebar.workspaces.directoryFlow")[0];
+    if (sidebarSlot !== void 0 && !sidebarSlot.occupants?.some((entry) => entry.active === true)) {
+      missing.push("sidebar.workspaces.directoryFlow");
+    }
+    if (typeof ctx.slots.registerFactory === "function" && ctx.slots.snapshot("factory:directory.browser").length > 0 && ctx.slots.snapshot("factory:directory.browser.web").length === 0) {
+      missing.push("factory:directory.browser.web");
+    }
+    return { ok: missing.length === 0, checked: true, missing };
+  }
+
   // client/panel.js
   function createWslPanel(react, ui, { useTranslate }) {
     const h = react.createElement;
@@ -1839,6 +1892,7 @@
         return state !== void 0 && IN_FLIGHT.has(state.phase);
       });
       const hasAnyResult = distros.some((distro) => checks[distro] !== void 0);
+      const pickerHealth = inspectDirectoryFlowHealth(ctx);
       return h(
         "div",
         { style: styles.panel },
@@ -1856,6 +1910,15 @@
               pluginAvailable ? h(Pill, { label: t("pill.upgradable", { version: latest.version }), tone: "blocked", title: t("pill.upgradableTitle") }) : null
             ),
             h("div", { style: styles.subtitle }, t("panel.subtitle"))
+          ),
+          pickerHealth.ok ? null : h(
+            "div",
+            { role: "alert", style: styles.updateBanner },
+            h(
+              "div",
+              { style: styles.updateBannerBody },
+              h("div", { style: styles.updateBannerText }, t("panel.pickerBroken", { missing: pickerHealth.missing.join(t("summary.sep")) }))
+            )
           ),
           pluginAvailable ? h(
             "div",
@@ -2377,6 +2440,7 @@
               () => h(AccessPrompt, { ctx })
             );
           });
+          registerDirectoryFlow(ctx);
           ctx.inject(["contextMenus", "sessions"], (scope) => {
             scope.effect(() => scope.contextMenus.register({
               id: "wsl-env.openInVSCode",

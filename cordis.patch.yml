@@ -387,13 +387,14 @@
               # Commands run in one persistent systemd user scope per session
               # (ADR 0001): a background dev server survives the command that
               # started it, `/tmp` is the distro's real `/tmp`, and `ps` sees the
-              # session. This needs systemd as PID 1 (`[boot] systemd=true` in
-              # /etc/wsl.conf) and a lingering user manager (`loginctl
-              # enable-linger <user>`); the preflight refuses with those remedies
-              # when one is missing. Set `sessionSandbox` to `auto` (falls back
-              # to the per-command shape without systemd) or `false` for the old
-              # per-command shape. Bubblewrap is still required for the mount
-              # profile; without it the providers fail closed.
+              # session. `auto` (the shipped default) uses the systemd user scope
+              # when systemd is PID 1 (`[boot] systemd=true` in /etc/wsl.conf)
+              # and a lingering user manager (`loginctl enable-linger <user>`) is
+              # reachable, and falls back to per-command `bwrap` confinement
+              # otherwise. Set `sessionSandbox` to `true` to require systemd
+              # strictly (preflight/first command fail with remedies when missing)
+              # or `false` for the old per-command shape. Bubblewrap is still
+              # required for the mount profile; without it the providers fail closed.
               - id: wsl-shell
                 name: 'dsh-plugin-wsl-env/shell'
                 config:
@@ -403,7 +404,7 @@
                   loginShell: true
                   timeoutMs: 120000
                   maxTimeoutMs: 600000
-                  sessionSandbox: true
+                  sessionSandbox: auto
                   # auto: the native session-runtime agent when a verified
                   # source is available (packaged binary, or the
                   # DSH_WSL_AGENT_NATIVE development override); otherwise the
@@ -429,9 +430,11 @@
                   # publication, and confined mutations are kernel-enforced.
                   # "share" is retired; a profile carrying it is refused at boot.
                   substrate: agent
-                  # Confined writes ride the session runtime (ADR 0001), so they
-                  # share the command's real /tmp and workspace mounts.
-                  sessionSandbox: true
+                  # Confined writes ride the session runtime when available
+                  # (`auto`, ADR 0001), sharing the command's real /tmp and
+                  # workspace mounts, and fall back to per-policy confinement
+                  # otherwise.
+                  sessionSandbox: auto
                   # 与 wsl-shell 的 writableRoots 保持同一列表；见 CONFIGURATION。
                   # writableRoots: ['~/.npm', '~/.cache', '~/.local/share/pnpm']
                   # 对受限会话隐藏的发行版路径；wsl-shell/wsl-fs/subprocess-wsl 用同一份名单，条目要落在

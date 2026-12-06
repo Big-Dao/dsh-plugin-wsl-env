@@ -8,9 +8,16 @@
 
 Turns a WSL 2 distro into the execution environment of a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) desktop session: commands, files and the terminal all run inside the distro, while the harness stays on Windows. DeepSeek Harness ships in two forms — an npm CLI with a web UI, and a desktop app for macOS and Windows; this plugin serves one combination only, the desktop app on Windows with the project in a WSL 2 distro. No service installed in the distro, no port opened; confined commands run under the `bubblewrap` sandbox.
 
+**Measured highlights** ([performance benchmarks](docs/PERFORMANCE.md)):
+- **Zero 9p latency tax**: the resident native agent reads/writes ext4 directly (`stat` p95 **2.7 ms**, `listDir` **5.1 ms**, 16 concurrent reads **2.4–4.1 ms**; Git snapshot calls drop from **~232 ms → ~1.6 ms**, saving >1.4 s per snapshot).
+- **Zero server install, zero open ports**: communicates over a single `wsl.exe` stdio pipe, with built-in Desktop skills (`app.asar`) transparently preserved.
+- **Works out of the box with sandboxing on**: `sessionSandbox: auto` uses a persistent systemd user scope when ready and automatically falls back to per-command `bubblewrap` confinement otherwise (fail-closed).
+
 ![Without the plugin: the desktop app runs entirely on Windows — commands land in CMD/PowerShell, files reach the distro over a 9p share](docs/screenshots/without-plugin.svg)
 
 ![With the plugin: the GUI and model calls stay on Windows, commands and files run in the distro, joined by one stdio pipe](docs/screenshots/with-plugin.svg)
+
+![Open a WSL distro folder in the picker and get a native Linux terminal inside the distro](docs/screenshots/terminal.png)
 
 **New here?** Start with [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
@@ -29,23 +36,38 @@ The full argument (why Linux rather than PowerShell, value and costs) is in [doc
 
 ## Install
 
-The desktop app has no `dsh` executable; the plugin installs through the in-app Plugins page. Three steps:
+The desktop app has no `dsh` executable; install and verify in three steps (**no repo clone required**):
 
-1. `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap"`
-2. Plugins page: **Add plugin** → `dsh-plugin-wsl-env`, enable it.
-3. Restart the app, open a folder inside the distro; type `/wsl-doctor` (host-side) for a `ready`/`blocked` verdict.
-
-With the experimental **Custom plugin indexes** bundle on, the same install is available from the **Discover** tab: add `https://big-dao.github.io/dsh-plugin-wsl-env/index.json` as an index source (see [market/README.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.md)).
+1. **Install `bubblewrap` and recommended CLI tools** inside the target distro (replace `<distro>`, e.g. `Ubuntu`):
+   ```powershell
+   wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"
+   ```
+2. **Add the plugin**: open **Plugins** → **Add plugin**, enter `dsh-plugin-wsl-env`, and enable it. (With the experimental **Custom plugin indexes** bundle on, you can also install from **Discover** by adding `https://big-dao.github.io/dsh-plugin-wsl-env/index.json`; see [market/README.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.md).)
+3. **Restart and verify**: restart the app, open a folder under `\\wsl.localhost\<distro>\...`, and type `/wsl-doctor` in the composer — or run the zero-clone doctor directly from a Windows terminal:
+   ```powershell
+   npx -y dsh-plugin-wsl-env
+   ```
 
 Remaining prerequisites (no Node.js needed inside the distro):
 
 | Prerequisite | Notes |
 |---|---|
 | Windows 10/11 + WSL 2 + ≥1 distro | `wsl.exe -l -v` shows `VERSION 2`; otherwise `wsl.exe --install` |
-| systemd + Linger (default session sandbox) | `[boot] systemd=true` in `/etc/wsl.conf`, `wsl --shutdown`, run `loginctl enable-linger "$USER"` once; without systemd set `sessionSandbox` to `auto` or `false` |
-| Optional: `ripgrep`, `git`, `inotify-tools` | `pnpm run bootstrap <distro>` prints the install commands |
+| Optional: systemd + Linger (persistent dev servers) | With the shipped `sessionSandbox: auto`, missing systemd/Linger automatically falls back to per-command `bubblewrap` confinement; to keep background processes alive across commands, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, and run `loginctl enable-linger "$USER"` once |
+| Optional: `inotify-tools` (live file watching) | Not required; falls back to polling when absent |
 
-The plugin never edits the installed `resources/app.asar`. The sidebar **WSL environment** panel shows the installed and running plugin versions, checks the registry through the host's plugin manager, and offers a one-click upgrade when a newer stable release exists; installing again from the Plugins page remains the fallback. An upgrade takes effect after a restart, or after a page reload when the host reports HMR applied it. Uninstall on the Plugins page, then `~/.cache/dsh-wsl` can be deleted. Details in [docs/QUICKSTART.md](docs/QUICKSTART.md).
+The plugin never edits the installed `resources/app.asar` and transparently delegates read-only access for packaged built-in skills. The sidebar **WSL environment** panel shows the installed and running plugin versions, checks the registry through the host's plugin manager, and offers a one-click upgrade when a newer stable release exists; installing again from the Plugins page remains the fallback. An upgrade takes effect after a restart, or after a page reload when the host reports HMR applied it. Uninstall on the Plugins page, then `~/.cache/dsh-wsl` can be deleted. Details in [docs/QUICKSTART.md](docs/QUICKSTART.md).
+
+## Using it
+
+Open a distro folder as the workspace, e.g. `\\wsl.localhost\ubuntu\home\you\project`.
+
+- A folder opened in any distro runs in that distro.
+- Commands run in the distro's login shell; `/home/you/x` and `\\wsl.localhost\ubuntu\home\you\x` are the same file.
+- **New terminal** opens a shell in the same distro and directory.
+- The model sees listening ports and returns dev-server URLs (WSL 2 forwards localhost).
+- Permissions: `read-only` / `workspace-write` (default) / `danger-full-access`; only the last runs without the sandbox.
+- The sidebar **WSL environment** panel diagnoses per distro; see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
 
 ## Do I need this plugin?
 
@@ -58,17 +80,6 @@ If the harness can run entirely inside the distro, skip this plugin: install the
 | one session reaching both Windows and WSL folders | this plugin |
 
 One trap: the `desktop` profile name is owned by the Electron app, and the npm CLI refuses to manage its plugins — use the in-app Plugins page. Full comparison in [docs/VALUE.md](docs/VALUE.md).
-
-## Using it
-
-Open a distro folder as the workspace, e.g. `\\wsl.localhost\ubuntu\home\you\project`.
-
-- A folder opened in any distro runs in that distro.
-- Commands run in the distro's login shell; `/home/you/x` and `\\wsl.localhost\ubuntu\home\you\x` are the same file.
-- **New terminal** opens a shell in the same distro and directory.
-- The model sees listening ports and returns dev-server URLs (WSL 2 forwards localhost).
-- Permissions: `read-only` / `workspace-write` (default) / `danger-full-access`; only the last runs without the sandbox.
-- The sidebar **WSL environment** panel diagnoses per distro; see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
 
 ## How it compares
 

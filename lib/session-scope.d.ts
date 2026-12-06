@@ -41,6 +41,29 @@ export declare const SCOPE_STARTUP_GRACE_SECONDS = 120;
  */
 export declare function sessionScopeUnit(distro: string, token: string): string;
 /**
+ * Resource bounds passed to `systemd-run --user --scope` via `--property=`.
+ * Verified strictly host-side before spawning so arbitrary flags cannot reach
+ * `systemd-run`.
+ */
+export interface SessionLimits {
+    /** systemd cgroup soft memory throttle (e.g. `"4G"`, `"512M"`, `"80%"`, `"infinity"`). */
+    memoryHigh?: string;
+    /** systemd cgroup hard memory limit (e.g. `"8G"`, `"1024M"`, `"90%"`, `"infinity"`). */
+    memoryMax?: string;
+    /** systemd cgroup max tasks/processes (integer in 1..1_000_000). */
+    tasksMax?: number;
+    /** systemd cgroup CPU quota percentage (e.g. `"200%"`, `"50%"`, `"150.5%"`). */
+    cpuQuota?: string;
+}
+/**
+ * Validate and format systemd resource-limit `--property=` arguments in a
+ * deterministic order. Throws `RangeError` if any limit value is malformed.
+ *
+ * @param limits - optional resource limits for the transient user scope.
+ * @returns the `--property=Key=Value` arguments to place before `--`.
+ */
+export declare function sessionLimitProperties(limits?: SessionLimits): string[];
+/**
  * The arguments inserted after `wsl.exe --exec` to run the agent in a
  * transient user scope. The agent's own argv (its confinement prefix, the
  * shell and the script) follows the `--` terminator.
@@ -50,9 +73,10 @@ export declare function sessionScopeUnit(distro: string, token: string): string;
  * fresh verification of its EOF/exit-code semantics (ADR open question).
  *
  * @param unit - the unit name from {@link sessionScopeUnit}.
+ * @param limits - optional cgroup resource bounds for the scope.
  * @returns the argv fragment, ending with `--`.
  */
-export declare function sessionScopePrefix(unit: string): string[];
+export declare function sessionScopePrefix(unit: string, limits?: SessionLimits): string[];
 /**
  * The host argv that stops one session runtime. Stopping the scope is the
  * cleanup step that replaces the per-command PID namespace: the cgroup kills

@@ -58,12 +58,13 @@ export const Config = z.object({
   sandbox: z.boolean().default(true),
   /**
    * Whether the preflight also checks the session-runtime prerequisites
-   * (systemd PID 1, the user manager, `systemd-run`, Linger). On by default,
-   * matching the shipped `sessionSandbox: true`; turn it off when the profile
-   * opts out of the session runtime, or the warning would name a prerequisite
-   * that profile does not use.
+   * (systemd PID 1, the user manager, `systemd-run`, Linger). Defaults to
+   * `"auto"` matching the shipped `sessionSandbox: auto` (warns with the remedy
+   * and notes per-command fallback when missing); `"true"` requires systemd
+   * strictly; turn it off (`false`) when the profile opts out of the session
+   * runtime.
    */
-  sessionSandbox: z.boolean().default(true),
+  sessionSandbox: z.union([z.boolean(), z.const("auto")]).default("auto"),
   /**
    * Whether the same checks also run once at plugin load — install + restart —
    * against the pinned or WSL-default distro, so the verdict is in the log
@@ -87,7 +88,7 @@ interface PreflightConfig {
   /** Whether the session-start sandbox preflight runs at all. */
   sandbox?: boolean;
   /** Whether the session-runtime prerequisites are preflighted too. */
-  sessionSandbox?: boolean;
+  sessionSandbox?: boolean | "auto";
   /** Whether the checks also run once at plugin load, before any session. */
   startup?: boolean;
 }
@@ -274,12 +275,16 @@ export async function apply(ctx: PreflightContext, config: PreflightConfig = {})
     if (!usable) {
       return { message: blocked(`wsl-preflight: ${bwrapFailure(wslPath, distro) ?? missingBwrapRemedy(distro)}`), level: "warn" };
     }
-    if (!(config.sessionSandbox ?? true)) {
+    const sessionMode = config.sessionSandbox ?? "auto";
+    if (sessionMode === false) {
       return { message: `wsl-preflight: ready — bwrap is usable inside "${distro}" (the session scope is not checked: sessionSandbox: false)`, level: "info" };
     }
     const sessionProblem = await probeSession(distro);
     if (sessionProblem !== undefined) {
-      return { message: blocked(`wsl-preflight: ${sessionProblem}`), level: "warn" };
+      const detail = sessionMode === "auto"
+        ? `${sessionProblem} — falling back to per-command bwrap confinement`
+        : sessionProblem;
+      return { message: blocked(`wsl-preflight: ${detail}`), level: "warn" };
     }
     return { message: `wsl-preflight: ready — bwrap and the session scope are usable inside "${distro}"`, level: "info" };
     })();

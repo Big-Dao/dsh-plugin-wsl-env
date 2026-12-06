@@ -59,7 +59,7 @@ await check("the verdict is ready under the effective config and stamps the dist
   assert.equal(report.verdict, "ready");
   assert.deepEqual(report.blockers, []);
   assert.deepEqual(report.distroVerdicts, [{ name: "ubuntu", verdict: "ready", blockers: [] }]);
-  assert.equal(report.config?.sessionSandbox, "true", "the shipped preset's value is the effective one absent profile layers");
+  assert.equal(report.config?.sessionSandbox, "auto", "the shipped preset's value is the effective one absent profile layers");
   assert.match(String(report.config?.source), /shipped preset/);
   const bwrap = report.checks.find((entry) => entry.id === "sandbox.bwrap");
   assert.equal(bwrap?.distro, "ubuntu", "distro-scoped checks carry their distro");
@@ -72,7 +72,22 @@ await check("the verdict is ready under the effective config and stamps the dist
   assert.match(String(effective?.detail), /from the shipped preset/);
 });
 
-await check("a missing systemd blocks under the shipped sessionSandbox: true", () => {
+await check("a missing systemd downgrades under the shipped sessionSandbox: auto", () => {
+  const run = doctor(["--json"], { FAKE_SYSTEMD: "no" });
+  assert.equal(run.status, 0);
+  const report = /** @type {Report} */ (JSON.parse(run.stdout));
+  assert.equal(report.verdict, "ready");
+  const systemd = report.checks.find((entry) => entry.id === "session.systemd");
+  assert.equal(systemd?.status, "warn");
+  assert.match(String(systemd?.detail), /falls back to the per-command bwrap profile/);
+  assert.equal(systemd?.blocksFirstCommand, false);
+});
+
+await check("a missing systemd blocks when a profile sets sessionSandbox: true", () => {
+  const profile = join(home, "profiles", "strictscope");
+  mkdirSync(profile, { recursive: true });
+  const out = spawnSync(process.execPath, ["scripts/profile-preset.mjs", "--out", join(profile, "cordis.patch.yml"), "--session-sandbox", "true"], { cwd: ROOT, encoding: "utf8" });
+  assert.equal(out.status, 0, out.stderr);
   const run = doctor(["--json"], { FAKE_SYSTEMD: "no" });
   assert.equal(run.status, 1);
   const report = /** @type {Report} */ (JSON.parse(run.stdout));
@@ -83,6 +98,7 @@ await check("a missing systemd blocks under the shipped sessionSandbox: true", (
   assert.equal(systemd?.blocksFirstCommand, true);
   assert.equal(report.distroVerdicts?.[0]?.verdict, "blocked");
   assert.ok(report.distroVerdicts?.[0]?.blockers.includes("session.systemd"));
+  rmSync(profile, { recursive: true, force: true });
 });
 
 await check("a missing systemd downgrades when the profile sets sessionSandbox: false", () => {

@@ -34,7 +34,7 @@ export interface BwrapDenyMasks {
     readonly files: readonly string[];
 }
 /** Profile options shared by the two confinement sites. */
-interface BwrapProfileOptions {
+export interface BwrapProfileOptions {
     /** Shadow `/mnt` with an empty tmpfs. */
     maskWindowsDrive?: boolean;
     /**
@@ -91,6 +91,20 @@ interface BwrapProfileOptions {
      * mounts, and an empty table adds no arguments.
      */
     denyMasks?: BwrapDenyMasks;
+    /**
+     * Create a fresh network namespace (`--unshare-net`), leaving only the
+     * loopback interface inside the profile. Defaults to false (inherit host/WSL
+     * networking). Does not sever Windows interop when `/mnt` or `/run/WSL`
+     * remain reachable, so `enforcement` stays `partial`.
+     */
+    unshareNet?: boolean;
+    /**
+     * Existing physical paths inside `workspaceRoot` or a writable root to
+     * re-bind read-only (`--ro-bind`) after the writable binds (for example,
+     * read-only `.git` hooks or config files inside a writable workspace).
+     * Inert under `read-only` because `/` is already bound read-only.
+     */
+    readonlySubpaths?: readonly string[];
 }
 /**
  * Build the bwrap profile arguments for one file-effect policy, exactly as
@@ -157,4 +171,3 @@ export declare function bwrapArgvPrefix(policy: {
     mode: string;
     workspaceRoot: string;
 }, options?: BwrapProfileOptions): string[];
-export {};

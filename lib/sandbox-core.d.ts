@@ -125,6 +125,8 @@ export interface WslSandboxCoreInstance {
         socketMasks?: readonly string[] | undefined;
         maskInterop?: boolean | undefined;
         denyMasks?: BwrapDenyMasks | undefined;
+        unshareNet?: boolean | undefined;
+        readonlySubpaths?: readonly string[] | undefined;
     }) => Promise<WslConfined>;
 }
 /**

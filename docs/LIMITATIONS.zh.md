@@ -20,7 +20,7 @@
 - **受限写入运行在独立的 `bwrap` 常驻 agent 中**：由内核强制拦截工作区外写入（返回 `FS_SANDBOX_DENIED`）。开启此保护需依赖 `bubblewrap`，策略切换需拉起对应常驻进程；授予 `/tmp` 或 `/dev/shm` 的写入均落在发行版真实临时目录中。
 - **`glob` / `grep` 直接调用发行版自带 `rg`**：缺少 `rg` 时显式以退出码 127 报错并给出安装指引，绝不静默降级为不遵守 `.gitignore` 的 `grep`；工作目录缺失返回 `rg` 退出码 2（区分于“无匹配”的 `1`）。命令与 agent 继承 `wsl.exe` 默认 `PATH`，因此 `~/.local/bin` 等用户级安装通常不在默认 `PATH` 上，建议装至系统路径或配置 `PATH`。安装参考：`wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"`（注：`--install` 仅在缺少 `bubblewrap` 时执行装包）。
 - **`watch()` 提供粗粒度失效而非逐文件事件**：条件允许时使用 0.5 秒合并的递归 `inotify`，否则退回 `find -newer` 轮询（轮询会遗漏保持既有 `mtime` 的就地覆盖如 `cp -p` 或旧时间戳解压）；单文件目标监视 `mtime:size`。从 Windows 侧对 9p 共享监听仍不受支持。
-- **`sessionSandbox: false` 时命令与写入工具的 `/tmp` 隔离**：独立按命令模式下，命令所见 `/tmp` 为私有 `tmpfs` 而写入工具使用发行版真实 `/tmp`，跨端共享临时文件应放入工作区；默认启用的 `sessionSandbox: true` 共享同一发行版真实临时区，无此分裂。
+- **按命令隔离时命令与写入工具的 `/tmp` 隔离**：当 `sessionSandbox: false` 或 `sessionSandbox: auto` 回退到按命令沙箱时，命令所见 `/tmp` 为私有 `tmpfs` 而写入工具使用发行版真实 `/tmp`，跨端共享临时文件应放入工作区；当会话 runtime（systemd scope）启用时两者共享同一发行版真实临时区，无此分裂。
 - **发行版内须存在 `/dev/shm`**：会话 runtime 与受限写入均绑定挂载真实 `/dev/shm` 使写工具产物对后续读取可见，缺失挂载源会导致 `bwrap` 启动失败（标准 WSL 发行版自带，极简镜像须手动挂载 tmpfs）。
 - **`editText` 会将整个待编辑文件读入内存处理**。
 - **发行版在请求在途期间重启或宕机** 会直接消耗当前常驻 agent 的唯一一次即时重建额度，若退避重试仍失败则直至重启应用才恢复。
@@ -54,12 +54,8 @@
   映射到发行版的挂载点，再由常驻 agent 读取（2026-11-24 实测：未打包的
   宿主目录 `resolve` 与 `listDir` 正常）。发行版把盘符挂在别处
   （`/etc/wsl.conf` 的 `automount.root`）时读不到。
-- **Desktop 安装包的 WSL 会话里没有内置 skill**：应用的 `node_modules` 打在
-  `app.asar` 归档内，`/mnt/c/…/app.asar/…` 在发行版内不是目录，`wsl-fs`
-  以 `FS_NOT_DIRECTORY` 拒绝（2026-11-24 实测）；skill 提供方把这类根按
-  「不存在」跳过，所以内置的 `dsh-doc` 不会出现在工具面，其余 skill 根
-  （项目目录、用户目录）不受影响。宿主模式由应用进程直接读归档，没有
-  这个限制。
+- **Desktop 安装包的内置 skill 经宿主 `LocalFileSystem` 只读委托提供**：应用的 `node_modules` 打在
+  `app.asar` 归档内，`/mnt/c/…/app.asar/…` 在发行版内不是目录。`wsl-fs` 对指向宿主机 `*.asar` 归档内的只读操作（`resolve`、`lstat`、`stat`、`readText`、`streamText`、`readBytes`、`readByteRange`、`listDir`）直接委托宿主 `LocalFileSystem`（Electron 原生支持读取 `.asar`），从而保留内置 `dsh-doc` 等 skill；针对 `.asar` 路径的写删改仍保持 fail-closed 拒绝。
 
 ## 沙箱
 
@@ -97,9 +93,8 @@
   用户：非特权 user namespace、用户级 systemd 与 linger 是另一条路径，root
   下通过不等于普通用户下通过。普通用户路径仍以真机探针为准，该门禁不声称
   覆盖它（见 #88）。
-- **会话 runtime 需要 systemd 和带 linger 的 user manager** —— 否则在
-  第一条命令时被拒绝并给出补救方法；把 `sessionSandbox` 设为 `auto`
-  （无 systemd 时即按命令形态）或 `false` 保留旧的按命令形态。应用硬崩溃
+- **会话 runtime（开启 `sessionSandbox: true` 时）需要 systemd 和带 linger 的 user manager** —— 否则在
+  第一条命令时被拒绝并给出补救方法；随包默认 `sessionSandbox: auto` 在缺少 systemd 时自动回退至按命令 `bwrap` 隔离并报告更窄的 `sessionScope`，`false` 始终保持按命令形态。应用硬崩溃
   可能留下过期的 `dsh-wsl-*.scope`；预检会在下一个
   WSL 会话时清扫过期 scope（从不清扫其他活跃会话的）。
 - **会话 runtime 随会话的 agent 释放** —— 会话的 agent 被处置（上游的

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
 import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
-import { isRelativeWorldPath, isWorldPathUnder, posixToUnc, toWorldPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
+import { isHostAsarPath, isRelativeWorldPath, isWorldPathUnder, posixToUnc, toWorldPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
 import { isConfinedMutation, modifyDeniedRefusal, mutationModeRefusal, outsideDistroRefusal, policyWorkspaceDistroRefusal, readDeniedRefusal, shareSubstrateRefusal, substrateFailure, workspaceWriteDenial, type Refusal } from "./fs-decisions.js";
 import { isDefaultDistro, pinnedDistro, selectDistro } from "./distro-route.js";
 import { WslSandbox } from "./sandbox.js";
@@ -791,6 +791,7 @@ export class WslFileSystem extends LocalFileSystem {
    * @returns the resolved `FsTarget`.
    */
   async resolve(path: string, opts?: { cwd?: string, signal?: AbortSignal }): Promise<FsTarget> {
+    if (isHostAsarPath(path, opts?.cwd)) return super.resolve(path, opts);
     const world = await this.worldPath(path, opts?.cwd);
     const linux = uncToPosix(world)?.linuxPath ?? windowsToLinuxMount(world);
     if (linux === undefined) throw new FsError(`cannot serve "${path}" from inside the distro`, "FS_IO_ERROR");
@@ -875,6 +876,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   it could not hold) — the list is then refused as a whole.
    */
   private async refuseDeniedPath(target: FsTarget, mode: string | undefined, refusalOf: (displayPath: string) => Refusal): Promise<DenyMasks> {
+    if (isHostAsarPath(target.targetKey)) return EMPTY_DENY_MASKS;
     const distro = await this.distroForTarget(target);
     let masks: DenyMasks;
     try {
@@ -973,6 +975,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   `denyReads` entry.
    */
   async stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined> {
+    if (isHostAsarPath(target.targetKey)) return super.stat(target, signal);
     await this.refuseDeniedRead(target, signal);
     try {
       return (await (await this.substrateForTarget(target)).stat(target, signal)) as FsInfo | undefined;
@@ -993,6 +996,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   lies under a `denyReads` entry.
    */
   async lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal): Promise<FsPathInfo | undefined> {
+    if (isHostAsarPath(path, opts?.cwd)) return super.lstat(path, opts, signal);
     const world = await this.worldPath(path, opts?.cwd);
     const linux = uncToPosix(world)?.linuxPath ?? windowsToLinuxMount(world);
     if (linux === undefined) throw new FsError(`cannot inspect "${path}" from inside the distro`, "FS_IO_ERROR");
@@ -1015,6 +1019,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   `denyReads` entry.
    */
   async readText(target: FsTarget, signal?: AbortSignal): Promise<string> {
+    if (isHostAsarPath(target.targetKey)) return super.readText(target, signal);
     await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).readText(target, signal);
@@ -1033,6 +1038,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   `denyReads` entry.
    */
   async streamText(target: FsTarget, signal?: AbortSignal): Promise<AsyncIterable<string>> {
+    if (isHostAsarPath(target.targetKey)) return super.streamText(target, signal);
     await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).streamText(target, signal);
@@ -1052,6 +1058,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   `denyReads` entry.
    */
   async readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array> {
+    if (isHostAsarPath(target.targetKey)) return super.readBytes(target, signal, maxBytes);
     await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).readBytes(target, signal, maxBytes);
@@ -1071,6 +1078,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   `denyReads` entry.
    */
   async readByteRange(target: FsTarget, range: { offset: number, length: number }, signal?: AbortSignal): Promise<Uint8Array> {
+    if (isHostAsarPath(target.targetKey)) return super.readByteRange(target, range, signal);
     await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).readByteRange(target, range, signal);
@@ -1092,6 +1100,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   `denyReads` entry.
    */
   async listDir(target: FsTarget, signal?: AbortSignal): Promise<FsDirEntry[]> {
+    if (isHostAsarPath(target.targetKey)) return super.listDir(target, signal);
     const masks = await this.refuseDeniedRead(target, signal);
     try {
       const rows = (await (await this.substrateForTarget(target)).listDir(target, signal)) as FsDirEntry[];
@@ -1222,10 +1231,26 @@ export class WslFileSystem extends LocalFileSystem {
    * @throws {FsError} with `FS_READ_DENIED` when, under `workspace-write`, the
    *   target lies under a `denyReads` entry.
    */
+  /**
+   * Fail closed on any mutation targeting a packaged host `.asar` archive
+   * when unconfined (`sandbox: false` or `danger-full-access`). Under
+   * confined modes `checkedTarget` already rejects host drive paths with
+   * `FS_SANDBOX_DENIED`.
+   *
+   * @param target - the fenced mutation target.
+   * @throws {FsError} with `FS_IO_ERROR` when the target lies inside a host `.asar`.
+   */
+  private rejectHostAsarMutation(target: FsTarget): void {
+    if (isHostAsarPath(target.targetKey)) {
+      throw new FsError(`cannot modify packaged host archive "${target.displayPath}"`, "FS_IO_ERROR");
+    }
+  }
+
   async writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteOutcome> {
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(target, policy);
     const fenced = await this.checkedTarget(target, policy);
+    this.rejectHostAsarMutation(fenced);
     try {
       return (await (await this.substrateForTarget(fenced)).writeText(fenced, content, expected, signal, policy)) as FsWriteOutcome;
     } catch (error) {
@@ -1254,6 +1279,7 @@ export class WslFileSystem extends LocalFileSystem {
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(target, policy);
     const fenced = await this.checkedTarget(target, policy);
+    this.rejectHostAsarMutation(fenced);
     try {
       return (await (await this.substrateForTarget(fenced)).writeBytes(fenced, data, expected, signal, policy)) as FsWriteBytesOutcome;
     } catch (error) {
@@ -1279,6 +1305,7 @@ export class WslFileSystem extends LocalFileSystem {
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(target, policy);
     const fenced = await this.checkedTarget(target, policy);
+    this.rejectHostAsarMutation(fenced);
     try {
       return (await (await this.substrateForTarget(fenced)).editText(fenced, edit, expected, signal, policy)) as FsEditOutcome;
     } catch (error) {
@@ -1305,6 +1332,7 @@ export class WslFileSystem extends LocalFileSystem {
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(target, policy);
     const fenced = await this.checkedTarget(target, policy);
+    this.rejectHostAsarMutation(fenced);
     try {
       return (await (await this.substrateForTarget(fenced)).patchText(fenced, hunks, expected, signal, policy)) as FsEditOutcome;
     } catch (error) {
@@ -1329,6 +1357,7 @@ export class WslFileSystem extends LocalFileSystem {
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(target, policy);
     const fenced = await this.checkedTarget(target, policy);
+    this.rejectHostAsarMutation(fenced);
     try {
       return (await (await this.substrateForTarget(fenced)).deleteFile(fenced, expected, signal, policy)) as FsDeleteOutcome;
     } catch (error) {
@@ -1356,6 +1385,8 @@ export class WslFileSystem extends LocalFileSystem {
     await this.refuseDeniedModify(destination, policy);
     const fencedSource = await this.checkedTarget(source, policy);
     const fencedDestination = await this.checkedTarget(destination, policy);
+    this.rejectHostAsarMutation(fencedSource);
+    this.rejectHostAsarMutation(fencedDestination);
     try {
       return (await (await this.substrateForTarget(fencedSource)).moveFile(fencedSource, fencedDestination, options, signal, policy)) as FsMoveOutcome;
     } catch (error) {

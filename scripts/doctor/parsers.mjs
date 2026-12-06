@@ -688,7 +688,7 @@ export function rowList(block, key) {
  */
 export function effectiveConfig(dshHome, root) {
   /** @type {EffectiveConfig} */
-  let config = { distro: "auto", sessionSandbox: "true", agentBackend: "auto", sandbox: "true", maskWindowsDrive: "false", interopVisibility: "", writableRoots: [], writableRootsFs: [], denyReads: [], denyReadsFs: [], denyReadsSubprocess: [], socketIsolation: "off", source: "the shipped preset", overrides: [] };
+  let config = { distro: "auto", sessionSandbox: "auto", agentBackend: "auto", sandbox: "true", maskWindowsDrive: "false", interopVisibility: "", writableRoots: [], writableRootsFs: [], denyReads: [], denyReadsFs: [], denyReadsSubprocess: [], socketIsolation: "off", source: "the shipped preset", overrides: [] };
   let recognized = false;
   const shipped = readFileSync(join(root, "cordis.patch.yml"), "utf8");
   const preset = rowBlock(shipped, "preset-wsl");

@@ -58,10 +58,10 @@ operations never use the 9p share.
   coalesced to 0.5 s, or a `find -newer` poll loop otherwise. The polling path misses
   an in-place `cp -p` or a `tar -x` that restores older mtimes; a FILE target watches
   an `mtime:size` fingerprint. 9p watching from Windows stays unsupported.
-- **With `sessionSandbox: false`, a confined command's `/tmp` and `/dev/shm`
+- **With `sessionSandbox: false` (or `auto` per-command fallback), a confined command's `/tmp` and `/dev/shm`
   differ from the write tools' temp areas** — hand files over through the session
-  workspace. The shipped preset (`sessionSandbox: true`) shares the distro's real
-  temp areas and has no such split.
+  workspace. When the systemd session runtime is active, commands and writes share the distro's real
+  temp areas and have no such split.
 - **`/dev/shm` must exist inside the distro.** The session runtime and the
   confined write resident bind the real `/dev/shm` so a file-tool write is
   visible to the plain reader; bwrap refuses a missing bind source, so a distro
@@ -112,14 +112,13 @@ the distro's:
   reads it (measured 2026-11-24: an unpacked host directory resolves and
   lists). A distro that mounts its drives elsewhere (`automount.root` in
   `/etc/wsl.conf`) cannot read them.
-- **A WSL session on the Desktop package has no bundled skills**: the app's
-  `node_modules` live inside the `app.asar` archive, `/mnt/c/…/app.asar/…` is
-  not a directory inside the distro, and `wsl-fs` refuses it with
-  `FS_NOT_DIRECTORY` (measured 2026-11-24). The skill provider treats such a
-  root as absent and skips it, so the bundled `dsh-doc` never reaches the tool
-  surface, while the other skill roots (the project's and the user's
-  directories) are unaffected. The host mode reads the archive through the app
-  process and has no such limit.
+- **Desktop `app.asar` bundled skills are served by read-only host delegation**: the app's
+  `node_modules` live inside the `app.asar` archive, and `/mnt/c/…/app.asar/…` is
+  not a directory inside the distro. `wsl-fs` delegates read-only operations targeting
+  host `*.asar` paths (`resolve`, `lstat`, `stat`, `readText`, `streamText`,
+  `readBytes`, `readByteRange`, `listDir`) directly to the host `LocalFileSystem`
+  (which Electron reads natively), keeping bundled skills such as `dsh-doc` available
+  while keeping mutations on `.asar` paths fail-closed.
 
 ## The sandbox
 
@@ -167,9 +166,9 @@ the distro's:
   as root does not prove the non-root path. That path stays with the
   maintainer-run real-machine probes; this gate does not claim to cover it
   (#88).
-- **The session runtime needs systemd and a lingering user manager** — refused on the
-  first command with the remedy otherwise; `sessionSandbox` set to `auto`
-  (per-command without systemd) or `false` keeps the old per-command shape.
+- **The session runtime (when `sessionSandbox: true` is set) needs systemd and a lingering user manager** — refused on the
+  first command with the remedy otherwise; the shipped `sessionSandbox: auto`
+  falls back to per-command `bwrap` confinement when systemd is unavailable and reports the narrower `sessionScope`, while `false` always keeps the per-command shape.
   A hard app crash can leave a stale `dsh-wsl-*.scope`; the
   preflight sweeps stale scopes on the next WSL session (never another live
   session's).

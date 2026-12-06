@@ -43,6 +43,8 @@ interface WslShellExecutorConfig {
     maskWindowsDrive: boolean;
     /** Which socket surfaces confined commands cannot reach. */
     socketIsolation: SocketIsolation;
+    /** Network namespace policy for confined commands (`"inherit"` or `"none"`). */
+    networkIsolation?: "inherit" | "none";
     /** Distro paths hidden from confined commands; `~` entries hit the distro home. */
     denyReads?: string[];
     /** Extra distro directories granted read-write under `workspace-write`. */
@@ -217,6 +219,20 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          */
         socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
         /**
+         * Network namespace isolation for confined commands (`read-only` or
+         * `workspace-write`):
+         *
+         * - `inherit` (default) — share the WSL distro's network stack so package
+         *   managers, builds, and local servers reach the network normally.
+         * - `none` — pass `--unshare-net` to `bwrap` (loopback only inside the
+         *   command sandbox or session runtime). Creates a separate session runtime
+         *   key when `sessionSandbox` is active. Inert under `danger-full-access`
+         *   and `sandbox: false`; when Windows interop remains visible, a Windows
+         *   executable on `/mnt` still keeps its host network token, so
+         *   `enforcement` remains `partial`.
+         */
+        networkIsolation: z<"inherit" | "none", "inherit" | "none", "defined">;
+        /**
          * Distro paths hidden from this row's confined commands. Each entry is
          * resolved inside the distro to the physical path a reader actually
          * reaches (`~` and `~/...` expand against the distro user's home; a
@@ -385,6 +401,20 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          * never model-authored commands. Verified by `pnpm run probe:sandbox`.
          */
         socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
+        /**
+         * Network namespace isolation for confined commands (`read-only` or
+         * `workspace-write`):
+         *
+         * - `inherit` (default) — share the WSL distro's network stack so package
+         *   managers, builds, and local servers reach the network normally.
+         * - `none` — pass `--unshare-net` to `bwrap` (loopback only inside the
+         *   command sandbox or session runtime). Creates a separate session runtime
+         *   key when `sessionSandbox` is active. Inert under `danger-full-access`
+         *   and `sandbox: false`; when Windows interop remains visible, a Windows
+         *   executable on `/mnt` still keeps its host network token, so
+         *   `enforcement` remains `partial`.
+         */
+        networkIsolation: z<"inherit" | "none", "inherit" | "none", "defined">;
         /**
          * Distro paths hidden from this row's confined commands. Each entry is
          * resolved inside the distro to the physical path a reader actually
@@ -615,7 +645,7 @@ export declare class WslShellExecutor extends LocalBashExecutor {
         mode: string;
         workspaceRoot: string;
         sessionId?: string;
-    } | undefined, resolved: WslExecSpec, distro: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks): SessionRuntimeEntry | undefined;
+    } | undefined, resolved: WslExecSpec, distro: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks, unshareNet?: boolean): SessionRuntimeEntry | undefined;
     /**
      * Run the session runtime's preflight once per executor. A failure is a
      * configuration verdict, not an agent outage: it is raised as an Error with
@@ -891,7 +921,7 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * @param denyMasks - the physical paths the profile hides.
      * @returns the decorated execution result.
      */
-    executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks): Promise<ShellExecution>;
+    executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks, unshareNet?: boolean): Promise<ShellExecution>;
     /**
      * The pre-agent execution path, verbatim: one `wsl.exe` per command through
      * the inherited `executeArgv` machinery. Kept as the permanent fallback for
@@ -903,7 +933,7 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * @param denyMasks - the physical paths the profile hides.
      * @returns the decorated execution result.
      */
-    executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks): Promise<ShellExecution>;
+    executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks, unshareNet?: boolean): Promise<ShellExecution>;
     /**
      * The confined one-shot's argv prepare: confine the distro argv under the
      * policy, keep the resulting profile for the fact-stamper and the settlement
@@ -916,6 +946,7 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * @param slot - the closure the builder assigns the profile into.
      * @param writableRoots - the effective extra roots the profile binds.
      * @param denyMasks - the physical paths the profile hides.
+     * @param unshareNet - whether `--unshare-net` wraps the confined command.
      * @param signal - the caller's cancellation.
      */
     private prepareConfinedArgv;

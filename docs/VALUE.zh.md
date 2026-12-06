@@ -63,7 +63,7 @@ DSH 是 Windows 桌面应用，项目在 WSL 的 ext4 里。不做集成，三�
 
 **可感知的差别。** 不会多出 `~/.vscode-server` 这类目录，不会和本机端口冲突，卸载后发行版里没有需要手动清理的服务端目录。WSL 升级或发行版重启后，下一次调用重建传输；只有 agent 在「有请求在飞」时死亡才可能耗尽它的一次重建额度（见 [LIMITATIONS](LIMITATIONS.zh.md)），这是已声明的边界，不是日常路径。
 
-**注意区分。** 「不装服务」不等于「零依赖」：bubblewrap 是默认路径的硬依赖；会话 runtime 还需要 systemd 为 PID 1 且 user manager 已 `enable-linger`（临时 scope，不是安装的常驻服务）。ripgrep、git、inotify-tools 由 `pnpm run bootstrap` 体检。插件不把这些工具打包进来，也不在发行版里安装常驻服务。
+**注意区分。** 「不装服务」不等于「零依赖」：bubblewrap 是默认路径的硬依赖；默认 `sessionSandbox: auto` 在 systemd 为 PID 1 且 user manager 已 `enable-linger` 时启用会话 runtime（临时 scope，不是安装的常驻服务），缺失时自动回退按命令 `bubblewrap` 隔离。ripgrep、git、inotify-tools 由 `pnpm run bootstrap` 体检。插件不把这些工具打包进来，也不在发行版里安装常驻服务。
 
 **证据。** [README「方案对比」](README.zh.md#方案对比)；`agent/wsl-agent.sh`、`test/agent.test.mjs`；`scripts/bootstrap.sh`。
 
@@ -120,7 +120,7 @@ Remote-SSH 也能在 Windows 上连 WSL 发行版（VS Code 连本机 WSL 更常
 
 价值是收益减代价。下面这些是安装前就该知道的：
 
-- **bubblewrap 是硬依赖。** 默认路径没有它，每条受限命令都失败（这是有意的 fail-closed）；受限的文件写入同样需要它。会话 runtime 还要求 systemd 为 PID 1、user manager 已 `enable-linger`；预检失败会带修复命令拒绝。`pnpm run bootstrap <distro>` 会体检并给出安装命令。
+- **bubblewrap 是硬依赖。** 默认路径没有它，每条受限命令都失败（这是有意的 fail-closed）；受限的文件写入同样需要它。默认 `sessionSandbox: auto` 在 systemd 与 `enable-linger` 就绪时启用会话 runtime，缺失时自动回退至按命令 `bwrap`；仅在显式设为 `true` 时强制要求并拒绝。`pnpm run bootstrap <distro>` 会体检并给出安装命令。
 - **enforcement 是 partial。** interop 让发行版内的进程仍能启动 Windows 程序。`maskWindowsDrive` 只是收窄；完全关闭要靠 `wsl.conf` 的 `[interop] enabled=false`。需要「对 Windows 侧也绝对隔离」的场景，本插件给不了。
 - **两套 `/tmp`。** `workspace-write` 下，会话 runtime 中的命令与文件工具使用发行版真实的 `/tmp`；关闭会话 runtime 后，命令使用私有 tmpfs，文件工具仍使用真实 `/tmp`，两者互相看不见。跨边界的文件要走会话工作区。
 - **watch 优先 inotify，轮询回退。** 无界目录且装了 `inotify-tools` 时用递归 inotify，按 0.5s 合并为粗粒度失效；文件目标、限深目录或缺少工具时回退轮询，原地 `cp -p`、恢复目录 mtime 的解包等极端情形仍可能漏报。

@@ -65,11 +65,12 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 | `loginShell` | `true` (shipped) | Use login semantics for POSIX shells. Non-POSIX shells use their own command form. |
 | `agent` | `true` | Use the resident agent. If it is unavailable, commands use the one-shot `wsl.exe` path. Set `false` to always use that path. Cwd and sandbox refusals are returned directly. |
 | `agentBackend` | `auto` (shipped) | `auto` selects the packaged static-musl binary at `agent/native/linux-<arch>/dsh-wsl-agent` or the `DSH_WSL_AGENT_NATIVE` override; otherwise it uses the shell agent. `native` fails if it cannot prepare; `shell` forces the shell agent. Applies to commands, confined writes, and shared reads. |
-| `sessionSandbox` | `false`; shipped `true` | `true` runs the session in a persistent systemd user scope. Requires `agent: true`, systemd as PID 1 (`[boot] systemd=true` in `/etc/wsl.conf`), a user manager, `systemd-run`, and Linger (`loginctl enable-linger <user>`). `false` uses a per-command sandbox. `auto` uses the scope when available and otherwise keeps commands confined per command. The result reports `sessionScope: 'session'` or `'per-command'`. |
+| `sessionSandbox` | `false`; shipped `auto` | `auto` (shipped default) runs the session in a persistent systemd user scope when systemd and Linger are ready, and falls back to per-command `bwrap` confinement otherwise. `true` requires the scope strictly (`agent: true`, systemd as PID 1, `systemd-run`, and `loginctl enable-linger <user>`). `false` always uses a per-command sandbox. The result reports `sessionScope: 'session'` or `'per-command'`. |
 | `sandbox` | `true` | Confine commands with `bwrap`. A missing or unusable `bwrap` fails closed. `false` runs commands without confinement. |
 | `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. When set, this takes precedence over `maskWindowsDrive`. See [Windows interop](#windows-interop). |
 | `maskWindowsDrive` | `false` | For confined commands, mount an empty tmpfs over `/mnt`. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` | Which socket surfaces a confined process cannot reach: `off`, `session-bus`, or `strict`. See [Socket isolation](#socket-isolation). |
+| `networkIsolation` | `inherit` | Network namespace policy for confined commands: `inherit` (share the distro network stack) or `none` (pass `--unshare-net` to `bwrap`, leaving loopback only). Applied identically across resident, one-shot fallback, and session-runtime profiles; with `sessionSandbox` active, `none` derives its own session runtime. Inert under `danger-full-access` and `sandbox: false`. While Windows interop stays reachable, `enforcement` remains `partial`. |
 | `denyReads` | `[]` | Distro paths hidden from a confined session (`~` allowed). Commands see an empty read-only directory or a file whose content cannot be read — a plane that takes `interopVisibility: masked` plus `socketIsolation: strict` as its precondition, so under the default configuration only the direct read is stopped; the read and list tools report `FS_READ_DENIED` for a listed path, and the search tool refuses a search whose target is one. The listed paths have to lie on the distro's own file system; a path on the Windows drive is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
 | `writableRoots` | `[]` | Extra distro directories granted read-write under `workspace-write` (`~` allowed), for toolchain caches and the like. A linked worktree's shared Git directory is granted automatically by the `wsl-worktree-grants` row since 2026-12-01 (mirroring upstream `sandbox-policy-git`); manual entries still work. Each entry must be an existing physical directory; entries already inside the workspace, `/tmp` or `/dev/shm`, or nested inside another grant, are ignored. Put the same list on `wsl-fs`. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
 | `cwd` | `''` | Default workdir. Empty uses the distro user's home. |
@@ -85,7 +86,7 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 | `distro` | `''` (shipped) | Empty or `auto` follows the target path's distro. `default` selects WSL's default distro; a name pins the filesystem. |
 | `restrictToDistro` | `true` (shipped) | With a pinned distro, refuse paths in another distro's share with `FS_OUTSIDE_DISTRO`. |
 | `sandbox` | `true` | Check writes against the sandbox policy. Confined writes fail closed if `bwrap` is unavailable. |
-| `sessionSandbox` | `false`; shipped `true` | Use the same session runtime as `wsl-shell`. `auto` falls back to a per-policy confined resident when the session runtime is unavailable. |
+| `sessionSandbox` | `false`; shipped `auto` | Use the same session runtime as `wsl-shell`. `auto` (shipped default) falls back to a per-policy confined resident when the session runtime is unavailable. |
 | `maskWindowsDrive` | `false` | Hide `/mnt` from confined mutations. Reads are unaffected. |
 | `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. Same key as on `wsl-shell`; when set it takes precedence over this row's `maskWindowsDrive` and applies to confined writes and their session runtime. Keep both rows' effective value equal, or the command and write planes get separate runtimes. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` | Same stance as on `wsl-shell`; the confined write resident and its session runtime use it. Keep the command, write and routing rows equal. See [Socket isolation](#socket-isolation). |
@@ -212,7 +213,7 @@ takes no configuration.
 | `wsl-preflight` | `distro` | `''` | Distro to check. Empty or `auto` follows the session workspace. |
 | | `wslPath` | `wsl.exe` | Path to `wsl.exe`. |
 | | `sandbox` | `true` | Run the session-start `bwrap` check. |
-| | `sessionSandbox` | `true` | Also check systemd, the user manager, `systemd-run`, and Linger. Set false when the profile does not use a session runtime. |
+| | `sessionSandbox` | `auto` | Also check systemd, the user manager, `systemd-run`, and Linger; `auto` warns with the per-command fallback note when missing, `true` requires them strictly. Set false when the profile does not use a session runtime. |
 | | `startup` | `true` | Also run the same checks once at plugin load — install + restart — against the pinned or WSL-default distro, so the verdict is in the log before any session opens. Only a distro WSL reports running is probed: the load pass never boots a stopped distro; the session-open check covers it. |
 | `wsl-shell-env` | `distro` | `''` | Distro used to populate the `DSH_WSL_*` environment facts. |
 | | `portsRefreshMs` | `10000` | Listening-port snapshot interval, in milliseconds; floored at 1000 — smaller values are treated as 1000. |
@@ -671,7 +672,7 @@ The load pass probes only a distro WSL reports running — a probe boots a
 stopped distro, and application startup must not pay a VM boot for an
 advisory; a stopped distro is covered by the same checks at session open.
 It also checks
-the session-runtime prerequisites when `sessionSandbox: true`. The warning is
+the session-runtime prerequisites when `sessionSandbox` is `auto` or `true`. The warning is
 advisory: it does not install packages or change the providers' fail-closed
 behavior. Set `sandbox: false` on this row or remove it to silence the
 preflight warning. Set `sessionSandbox: false` when the profile does not use a

@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import {
   SCOPE_STARTUP_GRACE_SECONDS,
+  sessionLimitProperties,
   sessionScopePrefix,
   sessionScopeProblem,
   sessionScopeProbeArgv,
@@ -130,6 +131,38 @@ check("the stale-scope sweep only stops scopes without a live agent", () => {
   assert.match(script, /\[ -r "\/sys\/fs\/cgroup\$cg\/cgroup\.procs" \] \|\| continue/, "an unreadable cgroup proves nothing");
   assert.match(script, /ActiveEnterTimestampMonotonic/, "the sweep reads the unit's age");
   assert.ok(script.includes(String(SCOPE_STARTUP_GRACE_SECONDS * 1_000_000)), "the sweep waits out the startup grace");
+});
+
+check("sessionLimitProperties validates bounds and places --property= flags before --", () => {
+  assert.deepEqual(sessionLimitProperties(undefined), []);
+  assert.deepEqual(sessionLimitProperties({}), []);
+  assert.deepEqual(
+    sessionScopePrefix("dsh-wsl-ubuntu-abc", { memoryHigh: "4G", memoryMax: "6G", tasksMax: 512, cpuQuota: "200%" }),
+    [
+      "systemd-run", "--user", "--scope", "--quiet", "--unit", "dsh-wsl-ubuntu-abc",
+      "--property=MemoryHigh=4G",
+      "--property=MemoryMax=6G",
+      "--property=TasksMax=512",
+      "--property=CPUQuota=200%",
+      "--",
+    ],
+  );
+  assert.deepEqual(sessionLimitProperties({ memoryHigh: "infinity", cpuQuota: "75.5%" }), [
+    "--property=MemoryHigh=infinity",
+    "--property=CPUQuota=75.5%",
+  ]);
+  for (const bad of [
+    { memoryHigh: "4G --exec" },
+    { memoryMax: "0M" },
+    { memoryHigh: "-1G" },
+    { tasksMax: 0 },
+    { tasksMax: 1.5 },
+    { tasksMax: 1_000_001 },
+    { cpuQuota: "0%" },
+    { cpuQuota: "100%;id" },
+  ]) {
+    assert.throws(() => sessionLimitProperties(bad), RangeError, `rejects malformed limit ${JSON.stringify(bad)}`);
+  }
 });
 
 for (const [name, fn] of checks) await runCheck(name, fn);

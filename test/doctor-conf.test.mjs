@@ -14,10 +14,11 @@
  *   node test/doctor-conf.test.mjs
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Skipped } from "./skip.mjs";
-import { doctor, home, disposeDoctorFixture } from "./doctor-fixture.mjs";
+import { ROOT, doctor, home, disposeDoctorFixture } from "./doctor-fixture.mjs";
 
 /** @typedef {{ id: string, status: string, detail?: string, remedy?: string, distro?: string, blocksFirstCommand?: boolean }} Check */
 /** @typedef {{ schemaVersion: number, checks: Check[], summary: Record<string, number>, verdict?: string, blockers?: string[], distroVerdicts?: Array<{ name: string, verdict: string, blockers: string[] }>, config?: Record<string, string | string[]>, scope?: { sections: string[], quick: boolean } }} Report */
@@ -72,6 +73,10 @@ await check("/etc/wsl.conf defaults read as informative rows", () => {
 });
 
 await check("a conf value not in effect is named, and the runtime requirement still blocks", () => {
+  const profile = join(home, "profiles", "strict-boot");
+  mkdirSync(profile, { recursive: true });
+  const preset = spawnSync(process.execPath, ["scripts/profile-preset.mjs", "--out", join(profile, "cordis.patch.yml"), "--session-sandbox", "true"], { cwd: ROOT, encoding: "utf8" });
+  assert.equal(preset.status, 0, preset.stderr);
   const run = doctor(["--json"], { FAKE_SYSTEMD: "no", FAKE_WSLCONF: "[boot]\nsystemd=true\n" });
   assert.equal(run.status, 1);
   const report = /** @type {Report} */ (JSON.parse(run.stdout));
@@ -80,6 +85,7 @@ await check("a conf value not in effect is named, and the runtime requirement st
   assert.match(String(boot?.detail), /set but not in effect/);
   assert.match(String(boot?.remedy), /--terminate ubuntu/);
   assert.ok(report.blockers?.includes("session.systemd"), "the scope requirement still blocks under sessionSandbox: true");
+  rmSync(profile, { recursive: true, force: true });
 });
 
 await check("interop disabled in wsl.conf warns with the affected surfaces", () => {

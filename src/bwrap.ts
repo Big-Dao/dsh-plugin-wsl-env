@@ -33,7 +33,7 @@
 export interface BwrapDenyMasks { readonly dirs: readonly string[]; readonly files: readonly string[] }
 
 /** Profile options shared by the two confinement sites. */
-interface BwrapProfileOptions {
+export interface BwrapProfileOptions {
   /** Shadow `/mnt` with an empty tmpfs. */
   maskWindowsDrive?: boolean;
   /**
@@ -90,6 +90,20 @@ interface BwrapProfileOptions {
    * mounts, and an empty table adds no arguments.
    */
   denyMasks?: BwrapDenyMasks;
+  /**
+   * Create a fresh network namespace (`--unshare-net`), leaving only the
+   * loopback interface inside the profile. Defaults to false (inherit host/WSL
+   * networking). Does not sever Windows interop when `/mnt` or `/run/WSL`
+   * remain reachable, so `enforcement` stays `partial`.
+   */
+  unshareNet?: boolean;
+  /**
+   * Existing physical paths inside `workspaceRoot` or a writable root to
+   * re-bind read-only (`--ro-bind`) after the writable binds (for example,
+   * read-only `.git` hooks or config files inside a writable workspace).
+   * Inert under `read-only` because `/` is already bound read-only.
+   */
+  readonlySubpaths?: readonly string[];
 }
 
 /**
@@ -139,6 +153,7 @@ interface BwrapProfileOptions {
  */
 export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }, options: BwrapProfileOptions = {}): string[] {
   const args = ["--ro-bind", "/", "/", "--dev", "/dev"];
+  if (options.unshareNet === true) args.push("--unshare-net");
   if (options.pidNamespace !== false) args.push("--unshare-pid");
   args.push("--proc", "/proc", "--die-with-parent");
   if (policy.mode === "workspace-write") {
@@ -162,6 +177,10 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
     // deterministic order the resolver returned. They are already filtered to
     // roots with a read-only parent and checked to be physical directories.
     for (const root of options.writableRoots ?? []) args.push("--bind", root, root);
+    // Read-only subpaths come after every writable bind so a protected file or
+    // directory inside the workspace (or inside an extra writable root) stays
+    // non-writable while masks below still take precedence over them.
+    for (const subpath of options.readonlySubpaths ?? []) args.push("--ro-bind", subpath, subpath);
   }
   // The masks come after every writable bind: a grant that is an ancestor of
   // a masked socket (a `/run` grant over the D-Bus socket, say) would

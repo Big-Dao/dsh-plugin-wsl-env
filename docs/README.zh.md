@@ -8,11 +8,18 @@
 
 本插件为 Windows 桌面版 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 提供 WSL 2 原生执行环境：命令、文件系统与终端均直接运行于目标发行版内，桌面客户端留在 Windows 侧。无需在发行版内部署后台服务或开放网络端口，受限命令默认在 `bubblewrap` 沙箱中执行。
 
+**实测亮点**（[性能基准](PERFORMANCE.zh.md)）：
+- **零 9p 性能税**：常驻原生 agent 直接读写 ext4，`stat` p95 **2.7 ms**、目录列举 **5.1 ms**、16 并发读取 **2.4–4.1 ms**；Git 快照单次调用由 **~232 ms 降至 ~1.6 ms**（单次快照节省 >1.4 s）。
+- **零常驻服务端、零开放端口**：仅通过 `wsl.exe` stdio 管道通信，发行版内无守护进程与端口冲突；支持 Desktop 安装包直接读取内置 skill（`app.asar`）。
+- **开箱即用、默认沙箱**：`sessionSandbox: auto` 在支持 systemd 时复用会话 scope，缺失时自动安全回退为按命令 `bubblewrap` 隔离（fail-closed）。
+
 ![没有插件：桌面应用全部运行在 Windows——命令落在 CMD/PowerShell，文件经 9p 共享访问发行版](screenshots/without-plugin.zh.svg)
 
 ![有插件：界面与模型调用留在 Windows，命令与文件进发行版，中间只有一条 stdio 管道](screenshots/with-plugin.zh.svg)
 
-**初次使用？** 从 [QUICKSTART.zh.md](QUICKSTART.zh.md) 开始。
+![在目录选择器中直接浏览 WSL 发行版并打开 Linux 终端](screenshots/terminal.png)
+
+**初次使用？** 3 分钟上手指南见 [QUICKSTART.zh.md](QUICKSTART.zh.md)。
 
 ## 为什么用这个插件
 
@@ -29,26 +36,41 @@
 
 ## 安装
 
-Windows 桌面应用没有内置 `dsh` 可执行程序；请通过应用内 **Plugins** 页面安装，共三步：
+Windows 桌面应用没有内置 `dsh` 可执行程序；只需三步即可在应用内完成安装与验证（**无需克隆本仓库**）：
 
-1. `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap"`
-2. 在 Plugins 页面点击 **Add plugin**，输入 `dsh-plugin-wsl-env` 并启用。
-3. 重启应用后打开发行版内的项目目录；输入宿主侧命令 `/wsl-doctor` 查看 `ready` / `blocked` 诊断结果。
-
-若启用了实验性的 **Custom plugin indexes** bundle，也可在 **Discover** 标签页安装：将 `https://big-dao.github.io/dsh-plugin-wsl-env/index.json` 添加为索引源即可（见 [market/README.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.zh.md)）。
+1. **在发行版内安装 `bubblewrap` 与推荐工具**（将 `<distro>` 替换为目标发行版，如 `Ubuntu`）：
+   ```powershell
+   wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"
+   ```
+2. **安装插件**：打开桌面端侧边栏 **Plugins** → **Add plugin**，输入 `dsh-plugin-wsl-env` 并启用。（若启用了实验性的 **Custom plugin indexes**，也可在 **Discover** 添加索引源 `https://big-dao.github.io/dsh-plugin-wsl-env/index.json`，见 [market/README.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.zh.md)。）
+3. **重启并验证**：重启桌面应用后打开 `\\wsl.localhost\<distro>\...` 目录；在会话输入框运行 `/wsl-doctor` 查看 `ready` / `blocked` 诊断结果，或在 Windows 终端直接运行免克隆诊断命令：
+   ```powershell
+   npx -y dsh-plugin-wsl-env
+   ```
 
 其余前置条件（发行版内无需安装 Node.js）：
 
 | 前置条件 | 说明 |
 |---|---|
 | Windows 10/11 + WSL 2 + 至少 1 个发行版 | `wsl.exe -l -v` 应显示 `VERSION 2`；未安装时执行 `wsl.exe --install` |
-| systemd + Linger（默认会话沙箱要求） | 在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，执行 `wsl --shutdown` 后运行一次 `loginctl enable-linger "$USER"`；未启用 systemd 时，将 `sessionSandbox` 设为 `auto` 或 `false` |
-| 可选：`ripgrep`、`git`、`inotify-tools` | 运行 `pnpm run bootstrap <distro>` 获取对应发行版的安装命令 |
+| 可选：systemd + Linger（保留后台 dev server） | 默认 `sessionSandbox: auto` 下，缺省 systemd/Linger 时会自动回退为按命令 `bubblewrap` 隔离；若需后台进程跨命令存活，在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，执行 `wsl --shutdown` 后运行一次 `loginctl enable-linger "$USER"` |
+| 可选：`inotify-tools`（实时文件监听） | 非必须；缺省时自动使用轮询监听 |
 
 说明：
-- 插件不修改已安装的 `resources/app.asar`。
+- 插件不修改已安装的 `resources/app.asar`，并自动代理读取打包的内置 skill。
 - 侧边栏 **WSL 环境** 面板可查看已安装与运行中版本，通过宿主的插件管理器检查更新，并在有新稳定版时提供一键升级（仍可随时通过 Plugins 页面重新安装）。升级在应用重启后生效；若宿主报告已通过 HMR 应用，刷新页面即可。
 - 卸载请在 Plugins 页面操作，之后可按需删除发行版内的 `~/.cache/dsh-wsl`。详见 [QUICKSTART.zh.md](QUICKSTART.zh.md)。
+
+## 使用
+
+在桌面应用中打开发行版目录作为工作区，例如 `\\wsl.localhost\ubuntu\home\you\project`：
+
+- 命令与文件操作自动路由至工作区所属发行版。
+- 命令运行于发行版登录 shell；`/home/you/x` 与 `\\wsl.localhost\ubuntu\home\you\x` 指向同一文件。
+- **New terminal** 在对应发行版及工作区目录下启动 shell。
+- 模型可读取发行版监听端口并返回本地开发服务器地址（由 WSL 2 转发到 `localhost`）。
+- 权限模式包括 `read-only`、`workspace-write`（默认）和 `danger-full-access`；仅 `danger-full-access` 关闭沙箱。
+- 可通过侧边栏 **WSL 环境** 面板按发行版执行诊断，详见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
 
 ## 需要这个插件吗？
 
@@ -61,17 +83,6 @@ Windows 桌面应用没有内置 `dsh` 可执行程序；请通过应用内 **Pl
 | 同一会话需同时访问 Windows 与 WSL 目录 | 本插件 |
 
 注意：`desktop` profile 名称由 Electron 桌面应用独占，npm CLI 拒绝管理其插件；请始终使用应用内 Plugins 页面管理插件。完整对比见 [VALUE.zh.md](VALUE.zh.md)。
-
-## 使用
-
-在桌面应用中打开发行版目录作为工作区，例如 `\\wsl.localhost\ubuntu\home\you\project`：
-
-- 命令与文件操作自动路由至工作区所属发行版。
-- 命令运行于发行版登录 shell；`/home/you/x` 与 `\\wsl.localhost\ubuntu\home\you\x` 指向同一文件。
-- **New terminal** 在对应发行版及工作区目录下启动 shell。
-- 模型可读取发行版监听端口并返回本地开发服务器地址（由 WSL 2 转发到 `localhost`）。
-- 权限模式包括 `read-only`、`workspace-write`（默认）和 `danger-full-access`；仅 `danger-full-access` 关闭沙箱。
-- 可通过侧边栏 **WSL 环境** 面板按发行版执行诊断，详见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
 
 ## 方案对比
 

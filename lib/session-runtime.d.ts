@@ -38,6 +38,7 @@
  */
 import { WslAgent } from "./agent.js";
 import { type BwrapDenyMasks } from "./bwrap.js";
+import { type SessionLimits } from "./session-scope.js";
 /**
  * Run the session runtime's preflight through an injected host runner and map
  * the answer to a refusal. Shared by the shell executor and the filesystem
@@ -91,6 +92,12 @@ interface SessionRuntimeRequest {
      * fixed for the runtime's lifetime.
      */
     denyMasks?: BwrapDenyMasks;
+    /** Unshare the network namespace (`--unshare-net`) inside the runtime's bwrap profile. */
+    unshareNet?: boolean;
+    /** Read-only subpaths re-bound `--ro-bind` inside `workspace-write`. */
+    readonlySubpaths?: readonly string[];
+    /** Systemd cgroup resource bounds for the transient scope. */
+    sessionLimits?: SessionLimits;
     /** The agent's client lease; 0 disables. */
     leaseMs?: number;
 }
@@ -190,7 +197,7 @@ export declare class SessionRuntimes {
      * @param request - the runtime request.
      * @returns the registry key.
      */
-    static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "denyMasks" | "wslPath">): string;
+    static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "denyMasks" | "unshareNet" | "readonlySubpaths" | "sessionLimits" | "wslPath">): string;
     /**
      * Acquire the runtime for one key, creating it on first use.
      *

@@ -43,9 +43,8 @@ const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "
  * @returns {string|undefined} its text, or undefined for binary content.
  */
 function readText(file) {
-  // A tracked symlink is a path, not content: `.claude/skills/writing-beats`
-  // points at a directory in this checkout and has no bytes of its own, so
-  // reading it is EISDIR. None of the rules below has anything to say about it.
+  // A tracked symlink is a path, not content; reading it raises EISDIR, and
+  // none of the text rules below apply to symlinks.
   if (!lstatSync(join(ROOT, file)).isFile()) return undefined;
   const buffer = readFileSync(join(ROOT, file));
   if (buffer.includes(0)) return undefined;
@@ -224,15 +223,10 @@ check("every test file on disk is listed in test:unit and test:coverage", diskDr
 // explicitly and a new doc must pick a side.
 const docsShipped = new Set(/** @type {string[]} */ (pkg.files).filter((entry) => entry.startsWith("docs/")));
 const docsExceptions = new Set([
-  "docs/DOCUMENTATION-MAP.md", // the maintainers' doc map
   "docs/REMOTE-SSH-DESIGN.md", // the SSH decision record, maintainer-facing
   "docs/REMOTE-SSH-DESIGN.zh.md",
   "docs/ENVIRONMENT-WSL-REFACTOR.md", // the environment-wsl refactor proposal, maintainer-facing
   "docs/ENVIRONMENT-WSL-REFACTOR.zh.md",
-  "docs/NEXT-STEPS-PLAN.md", // the execution plan, maintainer-facing
-  "docs/NEXT-STEPS-PLAN.zh.md",
-  "docs/PEER-ALPHA-0.2.3.md", // the dated peer-adaptation findings, maintainer-facing
-  "docs/PEER-ALPHA-0.2.3.zh.md",
   "docs/upstream-open-in-app-bug.md", // the dated incident record
   "docs/UPSTREAM-SPAWN-SEAM.md", // upstream negotiation, not user-facing
   "docs/UPSTREAM-SESSION-BACKGROUND-KILL.md", // upstream negotiation, not user-facing

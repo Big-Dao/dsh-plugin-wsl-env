@@ -15,7 +15,7 @@
   生效。`wsl-cwd-prompt` 显示重写保留。
 - **纳入**：W1–W8 全部工作项；真机闭合套件为最终门禁 G1。
 - **不做**：peer floor 变更（已在 alpha.3 线）；Layer B / environment-wsl
-  推进（按 [NEXT-STEPS-PLAN](../../NEXT-STEPS-PLAN.zh.md) P1/P2 独立轨道）。
+  推进（按历史 `NEXT-STEPS-PLAN` P1/P2 独立轨道）。
 
 核对已确认的实现面事实（计划依据，非待验证项）：
 
@@ -379,7 +379,7 @@ cloud-gate pin 已随 peer 下限在 alpha.3（`test/cloud-wsl-gate.test.mjs`）
 ## 参考
 
 - [watch-2026-12-01-alpha.3 §7](../../upstream/watch-2026-12-01-alpha.3.md)（核对产出）
-- [NEXT-STEPS-PLAN P0.1](../../NEXT-STEPS-PLAN.zh.md)、[PEER-ALPHA-0.2.3](../../PEER-ALPHA-0.2.3.zh.md)
+- `NEXT-STEPS-PLAN` P0.1、`PEER-ALPHA-0.2.3`（历史记录，已归档清理）
 - [PEER-PARITY](../../PEER-PARITY.md)（Maintenance 节）、[AGENT-PROTOCOL-V7](../../AGENT-PROTOCOL-V7.md)
 - 上游源码（本地检出 `dsh-v0.2.3-alpha.3`）：
   `packages/experimental/sandbox-policy-git/src/index.ts`、`linked-worktree.ts`、

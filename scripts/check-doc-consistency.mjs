@@ -319,6 +319,38 @@ if ([...enKeys].sort().join(",") !== [...zhKeys].sort().join(",")) {
   report("R5", `CONFIGURATION pair: first-cell keys differ (${detail})`);
 }
 
+// R5b — per-section config-key parity in CONFIGURATION pair: a paragraph update
+// that mentions a config key on one language side without updating the matching
+// section on the other side drifts silently even when table rows stay aligned.
+{
+  const trackedKeys = [...Object.keys(CONFIG_VALUE_SETS), "writableRoots", "denyReads"];
+  const keyMentionRe = new RegExp(`\`(${trackedKeys.join("|")})\``, "gu");
+  /** @param {string} file */
+  const sectionKeySets = (file) =>
+    stripFences(read(join(ROOT, file)))
+      .split(/^## /m)
+      .slice(1)
+      .map((section) => [...new Set([...section.matchAll(keyMentionRe)].map((m) => m[1]))].sort());
+  const [enSections, zhSections] = PAIRS[2].map(sectionKeySets);
+  if (enSections.length === zhSections.length) {
+    for (let i = 0; i < enSections.length; i += 1) {
+      const enSet = enSections[i];
+      const zhSet = zhSections[i];
+      if (enSet.join(",") !== zhSet.join(",")) {
+        const onlyEn = enSet.filter((k) => !zhSet.includes(k));
+        const onlyZh = zhSet.filter((k) => !enSet.includes(k));
+        const detail = [
+          onlyEn.length > 0 && `EN only: ${onlyEn.join(", ")}`,
+          onlyZh.length > 0 && `zh only: ${onlyZh.join(", ")}`,
+        ]
+          .filter(Boolean)
+          .join("; ");
+        report("R5", `CONFIGURATION pair section #${i + 1}: mentioned config keys differ (${detail})`);
+      }
+    }
+  }
+}
+
 // R7 — the architecture docs' module layout stays aligned with src/*.ts.
 {
   const actual = readdirSync(join(ROOT, "src"))

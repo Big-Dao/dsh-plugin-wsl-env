@@ -9,7 +9,6 @@ official `ctx.environments` provider model, avoiding conflict with upstream,
 and actively pushing WSL adoption upstream**. The Chinese page is the
 authority; this is not a release promise. The contract basis is checked
 against upstream master sources (§2); decision points are in §8.
-The sequenced execution plan is [Next-step plan and proposal](NEXT-STEPS-PLAN.md).
 
 ## 0. Summary
 

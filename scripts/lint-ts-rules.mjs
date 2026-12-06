@@ -77,11 +77,31 @@ export function lintTypeScriptSource(relPath, text, allowedExpectError = ALLOWED
 }
 
 /**
- * Lint all `.ts` files under `srcDir` and verify the `@ts-expect-error` allowlist is tight.
+ * Enforce JSDoc hygiene on shipped JS/MJS sources (`client/` and `scripts/doctor*`):
+ * disallow `{any}` type annotations so checked JS surfaces stay cleanly typed.
+ *
+ * @param {string} relPath - repo-relative POSIX path.
+ * @param {string} text - file contents.
+ * @returns {string[]} violation messages.
+ */
+export function lintShippedJsDocSource(relPath, text) {
+  /** @type {string[]} */
+  const violations = [];
+  const lines = text.split("\n");
+  lines.forEach((line, index) => {
+    if (/@(?:type|param|returns?)\s*\{[^}]*\bany\b/u.test(line)) {
+      violations.push(`${relPath}:${index + 1}: JSDoc \`any\` is forbidden in shipped JS/MJS (use \`unknown\` or concrete types)`);
+    }
+  });
+  return violations;
+}
+
+/**
+ * Lint all `.ts` files under `srcDir` and shipped JS/MJS files (`client/`, `scripts/doctor*`).
  *
  * @param {string} [rootDir] - repository root path.
  * @param {Set<string>} [allowedExpectError] - allowlist for `@ts-expect-error`.
- * @returns {{ checked: number, violations: string[] }}
+ * @returns {{ checked: number, jsChecked: number, violations: string[] }}
  */
 export function lintTypeScriptDirectory(rootDir = ROOT, allowedExpectError = ALLOWED_TS_EXPECT_ERROR) {
   const srcDir = join(rootDir, "src");
@@ -108,15 +128,42 @@ export function lintTypeScriptDirectory(rootDir = ROOT, allowedExpectError = ALL
     }
   }
 
-  return { checked: files.length, violations };
+  /** @type {string[]} */
+  const jsFiles = [];
+  for (const sub of ["client", "scripts/doctor"]) {
+    const dir = join(rootDir, sub);
+    try {
+      for (const name of readdirSync(dir)) {
+        if ((sub === "client" && name.endsWith(".js")) || (sub === "scripts/doctor" && name.endsWith(".mjs"))) {
+          jsFiles.push(join(dir, name));
+        }
+      }
+    } catch {
+      // Synthetic test rootDirs may omit client/ or scripts/doctor/.
+    }
+  }
+  const doctorEntry = join(rootDir, "scripts", "doctor.mjs");
+  try {
+    readFileSync(doctorEntry);
+    jsFiles.push(doctorEntry);
+  } catch {
+    // Optional in synthetic test fixtures.
+  }
+
+  for (const full of jsFiles.sort()) {
+    const relPath = relative(rootDir, full).replace(/\\/gu, "/");
+    violations.push(...lintShippedJsDocSource(relPath, readFileSync(full, "utf8")));
+  }
+
+  return { checked: files.length, jsChecked: jsFiles.length, violations };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { checked, violations } = lintTypeScriptDirectory(ROOT);
+  const { checked, jsChecked, violations } = lintTypeScriptDirectory(ROOT);
   if (violations.length > 0) {
     console.error(`FAIL  TypeScript hygiene rules (${violations.length} violation(s)):`);
     for (const item of violations) console.error(`      ${item}`);
     process.exit(1);
   }
-  console.log(`PASS  TypeScript hygiene rules hold across ${checked} src/*.ts modules`);
+  console.log(`PASS  TypeScript hygiene rules hold across ${checked} src/*.ts + ${jsChecked} shipped JS/MJS modules`);
 }

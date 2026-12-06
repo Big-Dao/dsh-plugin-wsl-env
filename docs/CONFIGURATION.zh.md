@@ -434,7 +434,7 @@ Windows 可执行文件。doctor 的 `sandbox.isolation` 行报告生效档位�
 - **探测失败按 fail closed 处理**：无法读取发行版路径事实时，受限命令报 `SANDBOX_UNAVAILABLE`，文件工具报 `FS_IO_ERROR`（`denyReads: could not read the distro's path facts`），搜索被拒。修复发行版访问或清空 `denyReads` 即可恢复。
 - **配置冲突拒绝**：名单覆盖当前工作区或包含 `writableRoots` 条目时，受限命令与受限写入均报 `SANDBOX_INVALID_ROOT`；反之允许工作区或可写根内部包含被屏蔽的子路径（屏蔽优先级更高）。
 - **物理路径判重与权限模式规则**：文件工具按 `realpath` 比较目标，工作区内软链接无法绕过；`listDir` 自动隐去父目录下的受控子项；变更操作在 `workspace-write` 下拦截名单目录内的新建/写/删/改，单次提权至 `danger-full-access` 会解除该次变更守卫；读取守卫始终遵循部署默认模式，而搜索守卫无视权限模式（即使处于 `danger-full-access` 会话，命中名单或非规范工作区外搜索目标仍被拒绝，且若工作目录经软链接到达须使用相对路径）。`-L`/`--follow`、`-f`/`--file`、`--ignore-file` 及 `--` 前的位置参数会导致搜索直接拒绝。
-- **两步判定与根平面边界**：路径解析与实际读写/启动 `rg` 之间存在极短两步时间窗（本版不封堵）；GUI 文件树、目录选择器、用户终端与 `fs-routing` 不受 `denyReads` 约束，而根平面 `sandbox-wsl` 现已通过策略配置与 `wsl-shell`/`wsl-fs` 同步应用 `denyReads` 与隔离掩蔽。
+- **两步判定与根平面边界**：路径解析与实际读写/启动 `rg` 之间存在极短两步时间窗（本版不封堵）；GUI 文件树、目录选择器、用户终端与 `fs-routing` 不受 `denyReads` 约束，而根平面 `sandbox-wsl` 现已通过策略配置与 `wsl-shell`/`wsl-fs` 同步应用 `denyReads`、`socketIsolation`、`interopVisibility` 与 `maskWindowsDrive`。
 
 `pnpm run probe:sandbox` 会实测验证上述遮蔽行为与优先级覆盖关系。
 

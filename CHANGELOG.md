@@ -16,6 +16,14 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-07
+
+Visual sandbox and toolchain cache Policy Card, optional `environment-wsl`
+distro registration providers, `sandbox-wsl` security parity and
+`networkIsolation`, `sessionSandbox: "auto"` default, DSH `0.2.3-alpha.4`
+compatibility, first-run onboarding improvements, and cloud real-host Web UI
+gate.
+
 ### Added
 
 - **Visual sandbox & toolchain cache policy editor in the WSL sidebar panel**
@@ -134,6 +142,12 @@ were part of the record.
   read-only operations (`resolve`, `lstat`, `stat`, `readText`, `streamText`,
   `readBytes`, `readByteRange`, `listDir`) on host `*.asar` paths in
   `WslFileSystem` to `LocalFileSystem`, keeping writes/mutations fail-closed.
+- **DSH `>= 0.2.3-alpha.4` `directoryFlow` wiring & `0.2.3-alpha.3` health-check
+  compatibility** (`client/directory-flow.js`, `cordis.patch.yml`): added
+  `directory-picker-browse-surface`, the unified `directory.browser` Component
+  Factory, and `priority: 100` `directoryFlow` slot registrations for
+  DSH `>= 0.2.3-alpha.4`, while preserving `0.2.3-alpha.3` priority-0 direct
+  occupant detection so it triggers no false-positive `pickerBroken` alert.
 
 ## [0.33.0] - 2026-12-06
 

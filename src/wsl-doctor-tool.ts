@@ -207,6 +207,7 @@ export const CHECK_CATALOG: readonly string[] = [
   "functional.fs",
   "functional.native",
   "functional.sandbox",
+  "git.credentials",
   "git.win-safe",
   "host.disk",
   "host.distros",

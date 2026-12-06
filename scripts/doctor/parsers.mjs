@@ -167,6 +167,83 @@ export function gitTrustVerdict(entries) {
   };
 }
 
+/**
+ * Evaluate whether Git push/fetch authentication inside a confined distro
+ * sandbox matches the active interop, socket, and `denyReads` stance.
+ * @param {{
+ *   helpers: readonly string[],
+ *   sshState: string,
+ *   interopVisibility: string,
+ *   socketIsolation: string,
+ *   maskWindowsDrive: boolean,
+ *   denyReads: readonly string[],
+ *   home: string,
+ * }} input - gathered distro credential facts and effective policy.
+ * @returns {{ status: "ok" | "warn" | "info", detail: string, remedy: string | undefined }} the verdict.
+ */
+export function gitCredentialsVerdict({
+  helpers,
+  sshState,
+  interopVisibility,
+  socketIsolation,
+  maskWindowsDrive,
+  denyReads,
+  home,
+}) {
+  const cleanHelpers = helpers.map((line) => line.trim()).filter((line) => line.length > 0);
+  const winHelper = cleanHelpers.find((helper) => /(?:\.exe(?:\s|$)|^\/mnt\/)/iu.test(helper));
+  const confinedInterop = interopVisibility !== "visible" || socketIsolation === "strict" || maskWindowsDrive === true;
+  if (winHelper !== undefined && confinedInterop) {
+    return {
+      status: "warn",
+      detail: `Windows credential helper (${winHelper}) cannot be reached inside confined commands under ${interopVisibility} interop / ${socketIsolation} sockets`,
+      remedy: 'configure a Linux-native credential helper in the distro (e.g. "gh auth setup-git" or libsecret/SSH), or run git push from the host/terminal',
+    };
+  }
+  const normHome = home.trim().replace(/\/+$/u, "");
+  const hidesSsh = denyReads.some((entry) => {
+    const trimmed = entry.trim().replace(/\/+$/u, "");
+    return trimmed === "~"
+      || trimmed === "~/.ssh"
+      || trimmed === "$HOME"
+      || trimmed === "$HOME/.ssh"
+      || (normHome.length > 0 && (trimmed === normHome || trimmed === `${normHome}/.ssh`));
+  });
+  if (sshState.includes("dir") && hidesSsh) {
+    return {
+      status: "warn",
+      detail: "~/.ssh is present but hidden from confined commands by denyReads",
+      remedy: "SSH keys stay protected (expected with denyReads); forward an SSH agent via SSH_AUTH_SOCK, use HTTPS credentials, or push from the host/terminal",
+    };
+  }
+  if (cleanHelpers.length > 0 && sshState.length > 0 && sshState !== "none") {
+    return {
+      status: "ok",
+      detail: `helper=${cleanHelpers.join(", ")}; ssh=${sshState}`,
+      remedy: undefined,
+    };
+  }
+  if (cleanHelpers.length > 0) {
+    return {
+      status: "ok",
+      detail: `helper=${cleanHelpers.join(", ")}`,
+      remedy: undefined,
+    };
+  }
+  if (sshState.length > 0 && sshState !== "none") {
+    return {
+      status: "ok",
+      detail: `ssh=${sshState}`,
+      remedy: undefined,
+    };
+  }
+  return {
+    status: "info",
+    detail: "no git credential helper or ~/.ssh directory detected (HTTPS pushes may fail non-interactively)",
+    remedy: undefined,
+  };
+}
+
 /** The package families the install remedies know, in probe order. */
 const FAMILIES = ["apt-get", "dnf", "pacman", "zypper", "apk"];
 /** The package names the plugin uses, per family. */
@@ -314,6 +391,8 @@ export function composeBatch(include) {
   if (include.host) {
     lines.push(`printf 'TOOLS_B64=%s\\n' "$(for t in rg git inotifywait; do if p=$(command -v "$t" 2>/dev/null); then printf 'found %s %s\\n' "$t" "$p"; else printf 'missing %s\\n' "$t"; fi; done | base64 | tr -d '\\n')"`);
     lines.push(`printf 'NODE_VER=%s\\n' "$(node -v 2>/dev/null || true)"`);
+    lines.push(`printf 'GIT_CRED_B64=%s\\n' "$(git config --get-all credential.helper 2>/dev/null | base64 | tr -d '\\n')"`);
+    lines.push(`printf 'SSH_STATE=%s\\n' "$(s=none; [ -d "$HOME/.ssh" ] && s=dir; [ -n "\${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ] && s="\${s}+sock"; printf %s "$s")"`);
   }
   if (include.agent) {
     lines.push(
@@ -422,9 +501,11 @@ export const QUICK_SECTIONS = ["host", "session", "sandbox"];
  * @property {string} interopVisibility - the one-key stance (`""` unset, `visible`, `masked` or `disabled`); when set it takes precedence over `maskWindowsDrive`.
  * @property {string[]} writableRoots - the `wsl-shell` row's extra `workspace-write` grants (the command plane).
  * @property {string[]} writableRootsFs - the `wsl-fs` row's grants; the two rows must agree.
+ * @property {string[] | undefined} [writableRootsSandbox] - the optional `sandbox-wsl` row's grants when configured.
  * @property {string[]} denyReads - the `wsl-shell` row's hidden paths (command plane).
  * @property {string[]} denyReadsFs - the `wsl-fs` row's hidden paths (file tools).
  * @property {string[]} denyReadsSubprocess - the `subprocess-wsl` row's hidden paths (search).
+ * @property {string[] | undefined} [denyReadsSandbox] - the optional `sandbox-wsl` row's hidden paths when configured.
  * @property {string} socketIsolation - the command/write rows' socket stance (`off`, `session-bus` or `strict`).
  * @property {string} source - where the values came from.
  * @property {string[]} overrides - the profile layers that changed keys, "`<name>`: `<keys>`".
@@ -745,8 +826,10 @@ export function effectiveConfig(dshHome, root) {
     const layerPreset = rowBlock(text, "preset-wsl");
     const layerRouting = rowBlock(text, "fs-routing");
     const layerSubprocess = rowBlock(text, "subprocess-wsl");
+    const layerSandbox = rowBlock(text, "sandbox-wsl");
     const layerShellRoots = rowList(rowBlock(layerPreset, "wsl-shell"), "writableRoots");
     const layerFsRoots = rowList(rowBlock(layerPreset, "wsl-fs"), "writableRoots");
+    const layerSandboxRoots = rowList(layerSandbox, "writableRoots");
     if (layerShellRoots !== undefined && JSON.stringify(layerShellRoots) !== JSON.stringify(next.writableRoots)) {
       next.writableRoots = layerShellRoots;
       changed.push("writableRoots");
@@ -755,9 +838,14 @@ export function effectiveConfig(dshHome, root) {
       next.writableRootsFs = layerFsRoots;
       changed.push("writableRoots (wsl-fs)");
     }
+    if (layerSandboxRoots !== undefined && JSON.stringify(layerSandboxRoots) !== JSON.stringify(next.writableRootsSandbox)) {
+      next.writableRootsSandbox = layerSandboxRoots;
+      changed.push("writableRoots (sandbox-wsl)");
+    }
     const layerShellDeny = rowList(rowBlock(layerPreset, "wsl-shell"), "denyReads");
     const layerFsDeny = rowList(rowBlock(layerPreset, "wsl-fs"), "denyReads");
     const layerSubDeny = rowList(layerSubprocess, "denyReads");
+    const layerSandboxDeny = rowList(layerSandbox, "denyReads");
     if (layerShellDeny !== undefined && JSON.stringify(layerShellDeny) !== JSON.stringify(next.denyReads)) {
       next.denyReads = layerShellDeny;
       changed.push("denyReads");
@@ -769,6 +857,10 @@ export function effectiveConfig(dshHome, root) {
     if (layerSubDeny !== undefined && JSON.stringify(layerSubDeny) !== JSON.stringify(next.denyReadsSubprocess)) {
       next.denyReadsSubprocess = layerSubDeny;
       changed.push("denyReads (subprocess-wsl)");
+    }
+    if (layerSandboxDeny !== undefined && JSON.stringify(layerSandboxDeny) !== JSON.stringify(next.denyReadsSandbox)) {
+      next.denyReadsSandbox = layerSandboxDeny;
+      changed.push("denyReads (sandbox-wsl)");
     }
     for (const [block, keys] of [
       [layerPreset, ["distro", "sessionSandbox", "agentBackend", "sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]],

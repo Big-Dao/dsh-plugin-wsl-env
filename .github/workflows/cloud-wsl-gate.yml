@@ -198,6 +198,8 @@ jobs:
           try {
             pnpm install --frozen-lockfile --config.minimum-release-age=0
             if ($LASTEXITCODE -ne 0) { throw "plugin dependencies failed: exit=$LASTEXITCODE" }
+            pnpm exec playwright install chromium
+            if ($LASTEXITCODE -ne 0) { throw "playwright chromium install failed: exit=$LASTEXITCODE" }
           } finally {
             Pop-Location
           }
@@ -276,6 +278,10 @@ jobs:
             }
             if (-not $ready) {
               throw "DeepSeek Harness desktop did not become ready; webUrl: $webUrl"
+            }
+            node "${{ github.workspace }}\plugin\test\probe\web-ui-smoke.mjs" --url $webUrl --distro Ubuntu-24.04 --timeout-ms 45000 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\cloud-web-ui-smoke.txt"
+            if ($LASTEXITCODE -ne 0) {
+              throw "real-host web-ui-smoke failed: exit=$LASTEXITCODE"
             }
           } finally {
             if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
@@ -414,6 +420,7 @@ jobs:
             cloud-desktop-profile.txt
             cloud-desktop.stdout.log
             cloud-desktop.stderr.log
+            cloud-web-ui-smoke.txt
             plugin/test/probe/.scratch/full-probe.*.log
             plugin/test/probe/.scratch/full-probe.*.results
             plugin/test/probe/*-report.txt

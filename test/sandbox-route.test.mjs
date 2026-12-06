@@ -18,6 +18,7 @@
  *   node test/sandbox-route.test.mjs
  */
 import assert from "node:assert/strict";
+import { bwrapProfileArgs } from "../lib/bwrap.js";
 import { isSandboxArgv, sandboxScratchBinds, sandboxSpawnRewrite } from "../lib/sandbox-route.js";
 import { newTally, runCheck, summaryLine } from "./skip.mjs";
 
@@ -170,6 +171,70 @@ check("an inner command carrying its own -- separator keeps binds and coordinate
     SEPARATOR,
     "git", "-C", "/home/andy/proj", "diff", SEPARATOR, "src/index.ts",
   ], "binds land before the first -- and host coordinates between the two -- separators still translate");
+});
+
+check("scratch binds are inserted before post-root readonly subpaths, drive masks, socket masks, and denyReads", () => {
+  const maskedProfile = [
+    "bwrap",
+    "--ro-bind", "/", "/",
+    "--dev", "/dev",
+    "--proc", "/proc",
+    "--tmpfs", "/tmp",
+    "--tmpfs", "/dev/shm",
+    "--bind", "/home/andy/proj", "/home/andy/proj",
+    "--ro-bind", "/home/andy/proj/.git", "/home/andy/proj/.git",
+    "--tmpfs", "/mnt",
+    "--tmpfs", "/home/andy/.ssh",
+    "--remount-ro", "/home/andy/.ssh",
+    SEPARATOR,
+    "git", "status",
+  ];
+  const route = sandboxSpawnRewrite({
+    argv: maskedProfile,
+    cwd: UNC,
+    wslPath: "wsl.exe",
+    env: { GIT_INDEX_FILE: "\\\\wsl.localhost\\ubuntu\\home\\andy\\scratch\\index" },
+  });
+  assert.ok(route);
+  const scratchIdx = route.argv.indexOf("/home/andy/scratch");
+  const roGitIdx = route.argv.indexOf("/home/andy/proj/.git");
+  const driveMaskIdx = route.argv.indexOf("/mnt");
+  const denyMaskIdx = route.argv.indexOf("/home/andy/.ssh");
+  assert.ok(scratchIdx > 0, "scratch bind is present");
+  assert.ok(scratchIdx < roGitIdx, "scratch bind lands before readonly subpath --ro-bind");
+  assert.ok(scratchIdx < driveMaskIdx, "scratch bind lands before /mnt mask");
+  assert.ok(scratchIdx < denyMaskIdx, "scratch bind lands before denyReads mask and --remount-ro");
+});
+
+check("bwrapProfileArgs output with readonly subpaths, /mnt mask, and denyReads keeps all masks after scratch binds", () => {
+  const built = [
+    "bwrap",
+    ...bwrapProfileArgs(
+      { mode: "workspace-write", workspaceRoot: "/home/andy/proj" },
+      {
+        readonlySubpaths: ["/home/andy/proj/.git"],
+        maskWindowsDrive: true,
+        denyMasks: { dirs: ["/home/andy/.ssh"], files: ["/home/andy/.npmrc"] },
+        socketMasks: ["/run/user/1000/bus"],
+      },
+    ),
+    SEPARATOR,
+    "git",
+    "status",
+  ];
+  const route = sandboxSpawnRewrite({
+    argv: built,
+    cwd: UNC,
+    wslPath: "wsl.exe",
+    env: { GIT_OBJECT_DIRECTORY: "\\\\wsl.localhost\\ubuntu\\var\\tmp\\dsh-obj\\objects" },
+  });
+  assert.ok(route);
+  const scratchIdx = route.argv.indexOf("/var/tmp/dsh-obj");
+  assert.ok(scratchIdx > 0);
+  for (const maskPath of ["/home/andy/proj/.git", "/mnt", "/run/user/1000/bus", "/home/andy/.ssh", "/home/andy/.npmrc"]) {
+    const maskIdx = route.argv.indexOf(maskPath);
+    assert.ok(maskIdx > scratchIdx, `${maskPath} must appear after scratch bind`);
+  }
 });
 
 for (const [name, fn] of checks) await runCheck(name, fn, tally);

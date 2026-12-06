@@ -342,7 +342,7 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
         await dialog.waitFor({ state: "visible", timeout: timeoutMs });
         const wslBranch = dialog.getByRole("button", { name: /WSL/i }).first();
         await wslBranch.waitFor({ state: "visible", timeout: timeoutMs });
-        await wslBranch.click();
+        await clickThroughOnboarding(page, wslBranch, timeoutMs);
         if (distro.length > 0) {
           await dialog.getByRole("button", { name: distro, exact: true }).first().waitFor({ state: "visible", timeout: timeoutMs });
           results.push({ name: "picker-dialog", ok: true, detail: `dialog opened and listed distro "${distro}"` });

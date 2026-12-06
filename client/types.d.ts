@@ -251,7 +251,7 @@ type ClientDirectoryFlowProps = ClientDirectoryFlowOwnerProps & {
 type ClientSlotSnapshotNode = {
   type?: string;
   name?: string;
-  occupants?: Array<{ active?: boolean }>;
+  occupants?: Array<{ active?: boolean; priority?: number }>;
 };
 
 interface ClientSlots {

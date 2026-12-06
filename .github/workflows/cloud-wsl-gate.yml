@@ -189,6 +189,22 @@ jobs:
             throw "desktop composed profile reports skipped entries"
           }
 
+          # `dsh` CLI reserves profile "desktop" exclusively for Electron, while
+          # DeepSeek Harness.exe always boots `$DSH_HOME\profiles\desktop`. Seed
+          # it from the verified `wsl` profile with an explicit plugin junction.
+          $wslProfile = Join-Path $dshHome "profiles\wsl"
+          $desktopProfile = Join-Path $dshHome "profiles\desktop"
+          if (Test-Path $desktopProfile) { Remove-Item -Recurse -Force $desktopProfile }
+          & robocopy $wslProfile $desktopProfile /E /XJ | Out-Null
+          if ($LASTEXITCODE -gt 7) { throw "desktop profile seed copy failed: exit=$LASTEXITCODE" }
+          $desktopPkgLink = Join-Path $desktopProfile "node_modules\dsh-plugin-wsl-env"
+          New-Item -ItemType Directory -Force -Path (Split-Path $desktopPkgLink -Parent) | Out-Null
+          if (Test-Path $desktopPkgLink) { Remove-Item -Recurse -Force $desktopPkgLink }
+          New-Item -ItemType Junction -Path $desktopPkgLink -Target $plugin | Out-Null
+          if (-not (Test-Path (Join-Path $desktopPkgLink "package.json"))) {
+            throw "desktop profile plugin junction verification failed: $desktopPkgLink"
+          }
+
       - name: Prepare hosted probe runtime
         shell: pwsh
         run: |

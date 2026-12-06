@@ -1460,4 +1460,19 @@ test("panel surfaces an explicit alert when directory-picker frontend wiring is 
   });
   assert.ok(missingFactoryAlert !== null);
   assert.match(missingFactoryAlert, /factory:directory\.browser\.web/);
+
+  assert.equal(
+    await renderPanelAlerts({
+      registerFactory: true,
+      slotSnapshot: (root) => {
+        if (root === "sidebar.workspaces.directoryFlow") {
+          return [{ name: root, occupants: [{ priority: 0, active: true }, { priority: 100, active: false }] }];
+        }
+        if (root === "factory:directory.browser") return [{ name: "directory.browser" }];
+        return [];
+      },
+    }),
+    null,
+    "0.2.3-alpha.3 priority-0 direct occupant suppresses false-positive factory:directory.browser.web alert",
+  );
 });

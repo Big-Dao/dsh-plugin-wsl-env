@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runCopiedInteropChecks, runInteropChecks } from "./probe/interop-shell-probe.mjs";
-import { formatSmokeReport, parseSmokeArgs, parseWebUrl } from "./probe/web-ui-smoke.mjs";
+import { dismissOnboardingModals, formatSmokeReport, parseSmokeArgs, parseWebUrl } from "./probe/web-ui-smoke.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -630,4 +630,71 @@ test("web-ui-smoke helpers extract web URL, parse args, and format reports", () 
 
   const smokeSource = readFileSync(resolve(root, "test/probe/web-ui-smoke.mjs"), "utf8");
   assert.match(smokeSource, /name:\s*"policy-card"/);
+});
+
+test("dismissOnboardingModals clicks onboarding buttons until #root.inert clears and ignores picker dialogs", async () => {
+  const stepDialogs = [
+    [
+      { label: "Preview Notice", buttons: ["Continue"] },
+      { label: "Select Workspace Directory", buttons: ["Cancel", "Open"] },
+    ],
+    [{ label: "DeepSeek Onboarding", buttons: ["Configure later"] }],
+    [{ label: "Sign in", buttons: ["Close"] }],
+    [{ label: "Select Workspace Directory", buttons: ["Cancel", "Open"] }],
+  ];
+  let step = 0;
+  /** @type {string[]} */
+  const clicked = [];
+
+  const mockPage = {
+    async evaluate() {
+      const current = stepDialogs[step] ?? [];
+      return {
+        rootInert: step < 3,
+        dialogs: current.map((d, index) => ({ index, label: d.label, buttons: d.buttons })),
+      };
+    },
+    /** @param {string} selector */
+    locator(selector) {
+      assert.equal(selector, '[role="dialog"]');
+      return {
+        /** @param {number} index */
+        nth(index) {
+          return {
+            /**
+             * @param {string} role
+             * @param {{ name: RegExp }} opts
+             */
+            getByRole(role, { name }) {
+              assert.equal(role, "button");
+              const dialog = (stepDialogs[step] ?? [])[index];
+              const match = dialog?.buttons.find((btn) => name.test(btn));
+              return {
+                first() {
+                  return {
+                    async count() { return match === undefined ? 0 : 1; },
+                    async isVisible() { return match !== undefined; },
+                    async isDisabled() { return false; },
+                    async click() {
+                      clicked.push(`${dialog?.label}:${match}`);
+                      step += 1;
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+    async waitForTimeout() {},
+  };
+
+  const dismissed = await dismissOnboardingModals(/** @type {any} */ (mockPage), 5_000);
+  assert.equal(dismissed.length, 3);
+  assert.deepEqual(clicked, [
+    "Preview Notice:Continue",
+    "DeepSeek Onboarding:Configure later",
+    "Sign in:Close",
+  ]);
 });

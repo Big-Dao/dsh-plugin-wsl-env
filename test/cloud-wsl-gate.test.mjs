@@ -111,3 +111,5 @@ assert.match(workflow, /check-upstream-contract\.mjs/);
 assert.match(workflow, /playwright install chromium/);
 assert.match(workflow, /web-ui-smoke\.mjs/);
 assert.match(workflow, /cloud-web-ui-smoke\.txt/);
+assert.match(workflow, /profiles\\desktop/);
+assert.match(workflow, /-ItemType Junction/);

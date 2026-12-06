@@ -85,11 +85,18 @@ export function inspectDirectoryFlowHealth(ctx) {
   /** @type {string[]} */
   const missing = [];
   const sidebarSlot = ctx.slots.snapshot("sidebar.workspaces.directoryFlow")[0];
-  if (sidebarSlot !== undefined && !sidebarSlot.occupants?.some((entry) => entry.active === true)) {
+  const activeOccupant = sidebarSlot?.occupants?.find((entry) => entry.active === true);
+  if (sidebarSlot !== undefined && activeOccupant === undefined) {
     missing.push("sidebar.workspaces.directoryFlow");
   }
+  const shadowedByHigherPriority =
+    activeOccupant !== undefined
+    && typeof activeOccupant.priority === "number"
+    && activeOccupant.priority < DIRECTORY_FLOW_PRIORITY
+    && sidebarSlot?.occupants?.some((entry) => entry.priority === DIRECTORY_FLOW_PRIORITY && entry.active !== true) === true;
   if (
-    typeof ctx.slots.registerFactory === "function"
+    !shadowedByHigherPriority
+    && typeof ctx.slots.registerFactory === "function"
     && ctx.slots.snapshot("factory:directory.browser").length > 0
     && ctx.slots.snapshot("factory:directory.browser.web").length === 0
   ) {

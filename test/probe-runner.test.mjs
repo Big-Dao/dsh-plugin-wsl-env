@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runCopiedInteropChecks, runInteropChecks } from "./probe/interop-shell-probe.mjs";
+import { formatSmokeReport, parseSmokeArgs, parseWebUrl } from "./probe/web-ui-smoke.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -595,4 +596,35 @@ shellTest("open-in-app probe fails closed on a partial patch, a broken launcher,
   const missing = runOpenInAppProbe({ bridge: "none", archive: "missing" });
   assert.equal(missing.status, 2, missing.stderr);
   assert.match(missing.stderr, /no app archive/);
+});
+
+test("web-ui-smoke helpers extract web URL, parse args, and format reports", () => {
+  assert.equal(parseWebUrl("booting...\ndsh web:   http://127.0.0.1:41234/?token=abc\nready"), "http://127.0.0.1:41234/?token=abc");
+  assert.equal(parseWebUrl("no server line yet"), null);
+
+  assert.deepEqual(
+    parseSmokeArgs(["--url", " http://127.0.0.1:3080 ", "--distro", "ubuntu", "--timeout-ms", "15000"], {}),
+    { url: "http://127.0.0.1:3080", distro: "ubuntu", timeoutMs: 15000 },
+  );
+  assert.deepEqual(
+    parseSmokeArgs([], { DSH_WEB_URL: "http://127.0.0.1:3080", DSH_WSL_ENV_DISTRO: "Debian" }),
+    { url: "http://127.0.0.1:3080", distro: "Debian", timeoutMs: 30000 },
+  );
+  assert.throws(() => parseSmokeArgs([], {}), /--url/);
+  assert.throws(() => parseSmokeArgs(["--url", "http://127.0.0.1:3080", "--timeout-ms", "0"], {}), /positive number/);
+  assert.throws(() => parseSmokeArgs(["--bogus"], {}), /unknown argument/);
+
+  const okReport = formatSmokeReport([
+    { name: "panel-entry", ok: true, detail: "ok" },
+    { name: "picker-dialog", ok: true, detail: "ok" },
+  ]);
+  assert.match(okReport, /PASS {2}panel-entry/);
+  assert.match(okReport, /RESULT: all 2 steps passed/);
+
+  const failReport = formatSmokeReport([
+    { name: "panel-entry", ok: true, detail: "ok" },
+    { name: "add-workspace-button", ok: false, detail: "hidden" },
+  ]);
+  assert.match(failReport, /FAIL {2}add-workspace-button — hidden/);
+  assert.match(failReport, /RESULT: 1 step\(s\) failed/);
 });

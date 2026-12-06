@@ -107,3 +107,4 @@ assert.match(
   readFileSync(resolve(ROOT, "test/probe/terminal-probe.yml"), "utf8"),
   /shell:\s*'\/bin\/bash'/,
 );
+assert.match(workflow, /check-upstream-contract\.mjs/);

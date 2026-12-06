@@ -398,11 +398,11 @@ const zh: typeof en = {
   doctorTargetDistro: ({ distro }) =>
     `发行版 ${distro}`,
   doctorTargetConfigured: () =>
-    "配置指定的目标（未从会话工作目录解析出发行版，auto 会逐个检查所有已安装发行版）",
+    "按配置自动选择目标（未从当前工作目录识别出发行版，auto 模式会检查所有可用 Linux 发行版）",
   doctorRunFailed: ({ target, message }) =>
     `doctor 运行失败（${target}）：${message}`,
   doctorCommandDescription: () =>
-    "运行 WSL 环境诊断（独立 doctor CLI）：结果直接显示在此，不进入模型对话。省略参数为快速诊断。",
+    "运行 WSL 环境诊断：直接在此查看结果，不进入模型对话、不消耗 token。不传参数默认运行快速检查。",
   doctorInputHint: () =>
     "[quick|full|<section>] [--distro <名称>]",
   doctorDigestVerdict: ({ verdict }) =>
@@ -410,13 +410,13 @@ const zh: typeof en = {
   doctorDigestHostLabel: () =>
     "（宿主——Windows 与全局检查）",
   doctorDigestNotRunLabel: () =>
-    "（不在本次范围）",
+    "（本次未运行）",
   doctorDigestSessionLabel: ({ name }) =>
-    `${name}（当前会话的 distro）`,
+    `${name}（当前会话所在发行版）`,
   doctorDigestSkipRow: ({ n, reason, ids }) =>
-    `[SKIP] 不在本次范围——${reason}（${n}）：${ids}`,
+    `[SKIP] 本次未运行——${reason}（${n}）：${ids}`,
   doctorSkipReasonQuick: () =>
-    "quick 档只探前置项与可选工具",
+    "快速检查仅检测首条命令前置项与常用可选工具",
   doctorSkipReasonSections: ({ sections }) =>
     `本次只运行了这些分区：${sections}`,
   doctorSkipReasonGeneric: () =>
@@ -430,13 +430,13 @@ const zh: typeof en = {
   doctorTallyInfo: ({ n }) => `信息 ${n}`,
   doctorTallySkipped: ({ n }) => `跳过 ${n}`,
   doctorDigestFixPrefix: ({ remedy }) =>
-    `        修复: ${remedy}`,
+    `        修复建议: ${remedy}`,
   doctorDigestNoteReady: () =>
-    "ready 只覆盖本次检查，不保证每条命令都能成功",
+    "ready 只覆盖本次检查涵盖的项目，不代表后续所有命令都不会出错",
   doctorDigestNoteBlocked: () =>
-    "应用上方每条修复，然后再次调用本工具——重跑即复核",
+    "请先按上方建议逐项修复，再重新运行诊断（重跑即复核）",
   doctorDigestBlockedTail: ({ blockers, warnings, skipped, note }) =>
-    `阻断项：${blockers}；${warnings} 个警告，${skipped} 个跳过腿——均不阻断；${note}`,
+    `阻断项：${blockers}；${warnings} 项警告，${skipped} 项已跳过——均不阻断使用；${note}`,
 };
 
 type Catalog = typeof en;

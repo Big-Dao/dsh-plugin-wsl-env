@@ -25,6 +25,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
   const {
     Pill,
     Btn,
+    CopyBtn,
     Card,
     CheckPill,
     IssueList,
@@ -43,7 +44,9 @@ export function createWslPanel(react, ui, { useTranslate }) {
     const t = useTranslate(ctx);
     const [phase, setPhase] = useState("loading");
     const [distros, setDistros] = useState(/** @type {string[]} */ ([]));
+    const [internalDistros, setInternalDistros] = useState(/** @type {string[]} */ ([]));
     const [checks, setChecks] = useState(/** @type {ClientCheckTable} */ ({}));
+    const [confirmAction, setConfirmAction] = useState(/** @type {{ distro: string, kind: "install" | "system", items?: string[] } | null} */ (null));
     const [notice, setNotice] = useState(/** @type {ClientNotice | null} */ (null));
     const [accessPaths, setAccessPaths] = useState(/** @type {string[] | null} */ (null));
     const [plugin, setPlugin] = useState(/** @type {ClientPluginState} */ ({ phase: "loading" }));
@@ -170,6 +173,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
       try {
         const answer = await statusRequest("", "GET", t);
         setDistros(Array.isArray(answer.distros) ? answer.distros : []);
+        setInternalDistros(Array.isArray(answer.internalDistros) ? answer.internalDistros : []);
         const stored = Array.isArray(answer.cached) ? answer.cached : [];
         // The list read MERGES into the rows: one whose check is still in
         // flight keeps its state. Replacing the whole table reset such a
@@ -267,11 +271,21 @@ export function createWslPanel(react, ui, { useTranslate }) {
      * repairable findings.
      * @param {string} distro - the distro to repair.
      */
-    const repair = async (distro) => {
+    /**
+     * Run a repair/install/system-fix action against one distro.
+     * @param {string} distro - the distro to act on.
+     * @param {"owned" | "install" | "system"} [kind] - action mode.
+     */
+    const runRepairAction = async (distro, kind = "owned") => {
       setNotice(null);
-      setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "repairing" } }));
+      setConfirmAction(null);
+      const pendingPhase = kind === "install" ? "installing" : kind === "system" ? "systemFixing" : "repairing";
+      const query = kind === "owned"
+        ? `?distro=${encodeURIComponent(distro)}`
+        : `?distro=${encodeURIComponent(distro)}&action=${encodeURIComponent(kind)}`;
+      setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: pendingPhase } }));
       try {
-        const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}`, "POST", t);
+        const answer = await statusRequest(query, "POST", t);
         setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
         const rows = Array.isArray(answer.repairs) ? answer.repairs : [];
         const fixed = rows.filter((row) => row.status === "ok").length;
@@ -294,6 +308,9 @@ export function createWslPanel(react, ui, { useTranslate }) {
         setNotice({ kind: "error", text: t("notice.repairFailed", { message: messageOf(error) }) });
       }
     };
+
+    /** @param {string} distro - the distro to repair. */
+    const repair = (distro) => runRepairAction(distro, "owned");
 
     /**
      * Drop stored detection results through the status route. Clearing is
@@ -381,8 +398,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
     // row's own clear is disabled while that row is busy.
     const busyAny = distros.some((distro) => {
       const state = checks[distro];
-      return state !== undefined
-        && (state.phase === "checking" || state.phase === "fullChecking" || state.phase === "repairing" || state.phase === "refreshing");
+      return state !== undefined && IN_FLIGHT.has(state.phase);
     });
     const hasAnyResult = distros.some((distro) => checks[distro] !== undefined);
 
@@ -490,12 +506,37 @@ export function createWslPanel(react, ui, { useTranslate }) {
             h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("hint.envHelpSummary")),
             h("div", { style: styles.hint }, t("hint.envHelp")),
           ),
+          phase === "ready" && (!hasAnyResult || distros.length === 0)
+            ? h(
+              "div",
+              { style: styles.onboardingBox },
+              h("div", { style: { fontWeight: 600 } }, t("onboarding.summary")),
+              h("div", null, t("onboarding.step1"), h(CopyBtn, { text: "wsl --install", t })),
+              h("div", null, t("onboarding.step2"), h(CopyBtn, { text: "npx dsh-wsl-doctor --fix --install --yes", t })),
+              h("div", null, t("onboarding.step3")),
+            )
+            : h("details", null,
+              h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("onboarding.summary")),
+              h("div", { style: styles.onboardingBox },
+                h("div", null, t("onboarding.step1"), h(CopyBtn, { text: "wsl --install", t })),
+                h("div", null, t("onboarding.step2"), h(CopyBtn, { text: "npx dsh-wsl-doctor --fix --install --yes", t })),
+                h("div", null, t("onboarding.step3")),
+              ),
+            ),
           phase === "loading"
             ? h("div", { style: styles.empty }, t("hint.loading"))
             : phase === "error"
               ? h("div", { style: styles.empty }, t("hint.envUnavailable"))
               : distros.length === 0
-                ? h("div", { style: styles.empty }, t("hint.noDistros"))
+                ? h(
+                  "div",
+                  { style: styles.empty },
+                  h("div", null, t("hint.noDistros")),
+                  h("div", { style: styles.hint }, t("hint.emptyInstallGuide"), h(CopyBtn, { text: "wsl --install", t })),
+                  internalDistros.length > 0
+                    ? h("div", { style: styles.hint }, t("hint.internalSkipped", { names: internalDistros.join(t("summary.sep")) }))
+                    : null,
+                )
                 : distros.map((distro) => {
                   const state = checks[distro];
                   const done = state !== undefined && state.phase === "done";
@@ -503,10 +544,16 @@ export function createWslPanel(react, ui, { useTranslate }) {
                   const fullChecking = state !== undefined && state.phase === "fullChecking";
                   const refreshing = state !== undefined && state.phase === "refreshing";
                   const repairing = state !== undefined && state.phase === "repairing";
-                  const busy = checking || fullChecking || repairing || refreshing;
+                  const installing = state !== undefined && state.phase === "installing";
+                  const systemFixing = state !== undefined && state.phase === "systemFixing";
+                  const busy = checking || fullChecking || repairing || installing || systemFixing || refreshing;
                   const hasResult = state !== undefined && (state.phase === "done" || state.phase === "error");
                   const repairable = Array.isArray(state?.repairable) ? state.repairable : [];
+                  const systemRepairable = Array.isArray(state?.systemRepairable) ? state.systemRepairable : [];
                   const canRepair = done && state.full === true && repairable.length > 0;
+                  const canInstall = done && state.installable === true;
+                  const canSystemFix = done && systemRepairable.length > 0;
+                  const pendingConfirm = confirmAction !== null && confirmAction.distro === distro ? confirmAction : null;
                   const findings = done
                     ? (Array.isArray(state.failures) ? state.failures.length : 0)
                       + (Array.isArray(state.warnings) ? state.warnings.length : 0)
@@ -532,12 +579,29 @@ export function createWslPanel(react, ui, { useTranslate }) {
                         disabled: busy,
                         onClick: () => { void fullCheck(distro); },
                       }),
+                      canInstall
+                        ? h(Btn, {
+                          label: installing ? t("btn.installing") : t("btn.installBwrap"),
+                          small: true,
+                          primary: true,
+                          disabled: busy,
+                          onClick: () => { setConfirmAction({ distro, kind: "install" }); },
+                        })
+                        : null,
                       canRepair
                         ? h(Btn, {
                           label: repairing ? t("btn.repairRunning") : t("btn.repair", { n: repairable.length }),
                           small: true,
                           disabled: busy,
                           onClick: () => { void repair(distro); },
+                        })
+                        : null,
+                      canSystemFix
+                        ? h(Btn, {
+                          label: systemFixing ? t("btn.fixingSystem") : t("btn.fixSystem", { n: systemRepairable.length }),
+                          small: true,
+                          disabled: busy,
+                          onClick: () => { setConfirmAction({ distro, kind: "system", items: systemRepairable }); },
                         })
                         : null,
                       hasResult
@@ -549,6 +613,30 @@ export function createWslPanel(react, ui, { useTranslate }) {
                         })
                         : null,
                     ),
+                    pendingConfirm === null ? null : h(
+                      "div",
+                      { style: styles.confirmBar },
+                      h(
+                        "span",
+                        null,
+                        pendingConfirm.kind === "install"
+                          ? t("confirm.installPrompt", { distro })
+                          : t("confirm.systemPrompt", { distro, items: (pendingConfirm.items ?? []).join(t("summary.sep")) }),
+                      ),
+                      h(Btn, {
+                        label: pendingConfirm.kind === "install" ? t("btn.confirmInstall") : t("btn.confirmSystem"),
+                        small: true,
+                        primary: true,
+                        disabled: busy,
+                        onClick: () => { void runRepairAction(distro, pendingConfirm.kind); },
+                      }),
+                      h(Btn, {
+                        label: t("btn.cancel"),
+                        small: true,
+                        disabled: busy,
+                        onClick: () => { setConfirmAction(null); },
+                      }),
+                    ),
                     state === undefined
                       ? h("div", { style: styles.hint }, t("hint.unchecked"))
                       : state.phase === "checking"
@@ -557,6 +645,10 @@ export function createWslPanel(react, ui, { useTranslate }) {
                           ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.fullChecking"))
                           : state.phase === "repairing"
                             ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.repairing"))
+                            : state.phase === "installing"
+                              ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.installing"))
+                              : state.phase === "systemFixing"
+                                ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.systemFixing"))
                           : state.phase === "error"
                             ? h("div", { role: "alert", "aria-live": "assertive", style: styles.detail }, h("span", { style: styles.failure }, state.error))
                             : h(
@@ -590,6 +682,9 @@ export function createWslPanel(react, ui, { useTranslate }) {
                             ),
                   );
                 }),
+          phase === "ready" && distros.length > 0 && internalDistros.length > 0
+            ? h("div", { style: styles.hint }, t("hint.internalSkipped", { names: internalDistros.join(t("summary.sep")) }))
+            : null,
         ),
         // The audit half of the reminder: the directories whose sessions keep
         // the host preset. The composer banner is the moment-of-use warning;

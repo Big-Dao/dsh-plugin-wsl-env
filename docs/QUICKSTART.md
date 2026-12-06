@@ -27,7 +27,7 @@ supplies the WSL environment.
 |---|---|---|
 | Windows 10/11 with WSL 2 | `wsl.exe -l -v` shows `VERSION 2` | `wsl.exe --install` |
 | A distro | one line in the list above | `wsl.exe --install -d Ubuntu` |
-| `bubblewrap` | `wsl.exe -d <distro> -- which bwrap` | `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"` |
+| `bubblewrap` | `wsl.exe -d <distro> -- which bwrap` | `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"` (or `scripts/bootstrap.sh <distro> --install`, supporting apt/dnf/pacman/zypper/apk) |
 | Optional: systemd + Linger (persistent dev servers) | `npx -y dsh-plugin-wsl-env` (no clone) or `pnpm run doctor` (checkout) | With shipped `sessionSandbox: auto`, missing systemd/Linger falls back to per-command `bubblewrap`; for persistent background processes, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, then `loginctl enable-linger "$USER"` |
 | Node `^22.19.0` or `>=24.0.0` | only needed for source/development work | not needed inside the distro to use the published plugin |
 
@@ -49,10 +49,12 @@ The doctor (`npx -y dsh-plugin-wsl-env`, `scripts/doctor.mjs`, or `pnpm run doct
 the environment and ends in a verdict: `ready` means every check that run
 covered passed — not a promise about a later command; `blocked` names the exact
 checks to fix, each with a copy-paste remedy. It reads the distro's WSL mode
-from `wsl.exe -l -v` itself, so no separate version check is needed. Doctor is
+from `wsl.exe -l -v` itself, so no separate version check is needed, and skips
+internal helper distros (`docker-desktop`, `docker-desktop-data`) during auto
+selection (`--distro` and `--all` still include them). Doctor is
 read-only unless you pass `--fix`
-(the stale-scope sweep and a broken agent cache, both re-verified; the Windows
-git trust after a confirmation) or `--fix --install` (packages, after a
+(the stale-scope sweep and a broken agent cache, both re-verified; `session.linger`
+and the Windows git trust after confirmation) or `--fix --install` (packages, after a
 confirmation); `--fix-owned` restricts a fix run to plugin-owned state
 (the panel's separate repair action); `--bundle <path>` writes
 the diagnostic file a setup report attaches (`--redact` strips the paths
@@ -95,10 +97,17 @@ In the GUI, open a folder through the picker (`\\wsl.localhost\<distro>\home\<yo
 or an UNC path directly. The session's commands, file tools, terminal and previews
 all run in that distro; a Windows folder keeps the normal Windows environment.
 
-The sidebar's **WSL environment** panel is the diagnostic page: it lists the
-installed distros, runs one distro's quick or full read-only doctor check on
-demand (showing whether bwrap, systemd and Linger are in place), and offers
-**快速检查** and **完整诊断** on every row. If the full report finds repairable
+The sidebar's **WSL environment** panel is the diagnostic page: it shows a
+3-step first-run onboarding guide, lists user-facing distros (hiding internal
+`docker-desktop` / `docker-desktop-data` helpers and showing a `wsl --install`
+guide when none exist), runs one distro's quick or full read-only doctor check on
+demand (showing whether bwrap, systemd and Linger are in place) with one-click
+copyable remedy commands, and offers
+**Quick check** / **Full diagnosis** (**快速检查** and **完整诊断** in Chinese)
+on every row. If a report detects missing `bubblewrap`, an explicit two-step
+confirmed **Install bubblewrap** button installs and re-verifies it; if
+`git.win-safe` or `session.linger` (with systemd) is fixable, **Fix system
+setup** prompts before applying; if the full report finds repairable
 plugin-owned state (a stale session scope or a broken agent cache), a separate
 **修复插件状态** action runs `--fix-owned` and re-verifies the result. Check
 actions remain available after a result; the

@@ -38,12 +38,12 @@
 
 Windows 桌面应用没有内置 `dsh` 可执行程序；只需三步即可在应用内完成安装与验证（**无需克隆本仓库**）：
 
-1. **在发行版内安装 `bubblewrap` 与推荐工具**（将 `<distro>` 替换为目标发行版，如 `Ubuntu`）：
+1. **安装插件**：打开桌面端侧边栏 **Plugins** → **Add plugin**，输入 `dsh-plugin-wsl-env` 并启用。（若启用了实验性的 **Custom plugin indexes**，也可在 **Discover** 添加索引源 `https://big-dao.github.io/dsh-plugin-wsl-env/index.json`，见 [market/README.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.zh.md)。）
+2. **在发行版内安装 `bubblewrap` 与推荐工具**（安装插件后可在侧边栏 **WSL 环境** 面板点击 **快速检查**，缺少 `bubblewrap` 时通过二次确认的 **安装 bubblewrap** 按钮安装，或按面板提供的一键复制命令/`npx dsh-wsl-doctor --fix --install --yes` 执行；将 `<distro>` 替换为目标发行版，如 `Ubuntu`）：
    ```powershell
    wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"
    ```
-2. **安装插件**：打开桌面端侧边栏 **Plugins** → **Add plugin**，输入 `dsh-plugin-wsl-env` 并启用。（若启用了实验性的 **Custom plugin indexes**，也可在 **Discover** 添加索引源 `https://big-dao.github.io/dsh-plugin-wsl-env/index.json`，见 [market/README.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.zh.md)。）
-3. **重启并验证**：重启桌面应用后打开 `\\wsl.localhost\<distro>\...` 目录；在会话输入框运行 `/wsl-doctor` 查看 `ready` / `blocked` 诊断结果，或在 Windows 终端直接运行免克隆诊断命令：
+3. **重启并验证**：重启桌面应用后打开 `\\wsl.localhost\<distro>\...` 目录（面板与自动选择会自动跳过 `docker-desktop` / `docker-desktop-data` 内部辅助发行版）；在会话输入框运行 `/wsl-doctor` 查看 `ready` / `blocked` 诊断结果，或在 Windows 终端直接运行免克隆诊断命令：
    ```powershell
    npx -y dsh-plugin-wsl-env
    ```
@@ -97,7 +97,7 @@ Windows 桌面应用没有内置 `dsh` 可执行程序；只需三步即可在�
 
 ## 配置
 
-配置位于 `$DSH_HOME/profiles/<name>/cordis.patch.yml` 的对应服务行中。`wsl-shell` 与 `wsl-fs` 嵌套在 `preset-wsl` 内，无法按 `id` 单独覆盖，须整行替换 `preset-wsl`。完整配置项与示例见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)，默认随包配置见 [`cordis.patch.yml`](../cordis.patch.yml)。
+配置位于 `$DSH_HOME/profiles/<name>/cordis.patch.yml` 的对应服务行中。`wsl-shell` 与 `wsl-fs` 嵌套在 `preset-wsl` 内，无法按 `id` 单独覆盖，须整行替换 `preset-wsl`（可用 `npx dsh-wsl-preset` 生成完整覆盖块，详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)）；如按需启用官方 `ctx.environments` 受限 WSL 传输，可参考最小示例 [`examples/environment-wsl.cordis.patch.yml`](../examples/environment-wsl.cordis.patch.yml)。完整配置项与示例见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)，默认随包配置见 [`cordis.patch.yml`](../cordis.patch.yml)。
 
 ## 架构
 

@@ -15,10 +15,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_WSL_DEADLINE_MS,
+  INTERNAL_WSL_DISTROS,
   defaultShell,
+  isInternalWslDistro,
   linuxHomePath,
   parseDistroList,
   parseHomePath,
+  partitionWslDistros,
   resetWslProbeCacheForTests,
   runCapture,
   runCaptureRaw,
@@ -258,6 +261,19 @@ checks.push(["a confirmed login shell is cached, an unresolved one is retried", 
   delete process.env.FAKE_WSL_FAIL;
   assert.equal(await defaultShell("debian", { wslPath: fakeWsl }), "/bin/bash");
   assert.equal(probeLines(log).length, 4, "the unresolved answer was not cached: two failed asks, then one retry");
+}]);
+
+checks.push(["partitionWslDistros splits internal Docker Desktop helpers from user distros", () => {
+  assert.deepEqual(INTERNAL_WSL_DISTROS, ["docker-desktop", "docker-desktop-data"]);
+  assert.equal(isInternalWslDistro("docker-desktop"), true);
+  assert.equal(isInternalWslDistro("docker-desktop-data"), true);
+  assert.equal(isInternalWslDistro("Ubuntu"), false);
+  assert.deepEqual(
+    partitionWslDistros(["docker-desktop", "Ubuntu-24.04", "docker-desktop-data", "Debian"]),
+    { distros: ["Ubuntu-24.04", "Debian"], internal: ["docker-desktop", "docker-desktop-data"] },
+  );
+  assert.deepEqual(partitionWslDistros([]), { distros: [], internal: [] });
+  assert.deepEqual(partitionWslDistros(["Ubuntu"]), { distros: ["Ubuntu"], internal: [] });
 }]);
 
 for (const [name, fn] of checks) await check(name, fn);

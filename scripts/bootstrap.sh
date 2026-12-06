@@ -51,7 +51,7 @@ run_in_distro() {
 # FAMILY is emitted only when found; a distro with none reported keeps the apt
 # spelling, which covers the default Ubuntu images.
 FACTS="$(run_in_distro '
-for f in apt-get dnf pacman zypper; do command -v "$f" >/dev/null 2>&1 && { echo "FAMILY=$f"; break; }; done
+for f in apt-get dnf pacman zypper apk; do command -v "$f" >/dev/null 2>&1 && { echo "FAMILY=$f"; break; }; done
 for t in bwrap rg git inotifywait; do
   if p=$(command -v "$t" 2>/dev/null); then echo "TOOL $t $p"; else echo "MISSING $t"; fi
 done
@@ -71,6 +71,7 @@ install_command() {
     dnf) echo 'dnf install -y bubblewrap git ripgrep inotify-tools' ;;
     pacman) echo 'pacman -S --noconfirm --needed bubblewrap git ripgrep inotify-tools' ;;
     zypper) echo 'zypper --non-interactive install bubblewrap git ripgrep inotify-tools' ;;
+    apk) echo 'apk add --no-cache bubblewrap git ripgrep inotify-tools' ;;
     *) echo 'apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools' ;;
   esac
 }

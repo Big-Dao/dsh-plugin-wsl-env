@@ -25,7 +25,7 @@ export const UNC_RE = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(?:\\([\s\S]*))?$/i;
  * leave such a row alone (see `loadDistros`).
  * @type {Set<string | undefined>}
  */
-export const IN_FLIGHT = new Set(["checking", "fullChecking", "repairing", "refreshing"]);
+export const IN_FLIGHT = new Set(["checking", "fullChecking", "repairing", "installing", "systemFixing", "refreshing"]);
 
 /**
  * Resolve one browser service by its registered name.
@@ -197,4 +197,85 @@ export const checkedLabel = (at, t) => {
         : t("time.days", { n: Math.floor(minutes / 1440) });
   const stamp = `${date.toLocaleDateString()} ${date.toLocaleTimeString()}`;
   return t("time.stamp", { stamp, relative });
+};
+
+const COMMAND_HEAD_RE = /^(?:wsl\.exe|npx|pnpm|git|systemctl|loginctl|bwrap|apt-get|dnf|pacman|zypper|apk)\b/;
+const QUOTED_COMMAND_RE = /"((?:wsl\.exe|npx|pnpm|git|systemctl|loginctl|apt-get|dnf|pacman|zypper|apk)\s+[^"]+)"/;
+const WINDOWS_GIT_RE = /\bon Windows:\s*(git\s+[^\n,]+)/;
+
+/**
+ * Extract one self-contained shell command from a doctor remedy line so the
+ * web panel can offer a clean one-click copy action without prose suffixes.
+ * @param {unknown} remedy - raw remedy text from doctor or cached report.
+ * @returns {string} runnable command, or empty string when only prose exists.
+ */
+export const extractCopyableCommand = (remedy) => {
+  if (typeof remedy !== "string") return "";
+  const trimmed = remedy.trim();
+  if (trimmed === "") return "";
+  if (COMMAND_HEAD_RE.test(trimmed)) {
+    let inQuotes = false;
+    for (let index = 0; index < trimmed.length; index += 1) {
+      const ch = trimmed[index];
+      if (ch === '"' && trimmed[index - 1] !== "\\") {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (inQuotes) continue;
+      const tail = trimmed.slice(index);
+      if (
+        tail.startsWith(", or ")
+        || tail.startsWith(", run ")
+        || tail.startsWith(", then ")
+        || tail.startsWith(" (this needs")
+        || tail.startsWith(" (the ")
+        || tail.startsWith(" — ")
+      ) {
+        return trimmed.slice(0, index).trim();
+      }
+    }
+    return trimmed;
+  }
+  const winGit = WINDOWS_GIT_RE.exec(trimmed);
+  if (winGit !== null && typeof winGit[1] === "string") return winGit[1].trim();
+  const quoted = QUOTED_COMMAND_RE.exec(trimmed);
+  if (quoted !== null && typeof quoted[1] === "string") return quoted[1].trim();
+  return "";
+};
+
+/**
+ * Copy text to the system clipboard when available in the host WebView.
+ * Never throws when clipboard APIs are absent (for example in unit sandboxes).
+ * @param {string} text - command or snippet to copy.
+ * @returns {Promise<boolean>} true when a clipboard API reported success.
+ */
+export const copyText = async (text) => {
+  if (typeof text !== "string" || text === "") return false;
+  try {
+    const write = platform.navigator?.clipboard?.writeText;
+    if (typeof write === "function") {
+      await write.call(platform.navigator?.clipboard, text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback.
+  }
+  try {
+    const doc = platform.document;
+    if (typeof doc?.createElement === "function" && doc.body?.appendChild && doc.body?.removeChild && typeof doc.execCommand === "function") {
+      const el = doc.createElement("textarea");
+      el.value = text;
+      el.setAttribute?.("readonly", "true");
+      el.style.position = "fixed";
+      el.style.opacity = "0";
+      doc.body.appendChild(el);
+      el.select?.();
+      const ok = doc.execCommand("copy");
+      doc.body.removeChild(el);
+      return ok === true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 };

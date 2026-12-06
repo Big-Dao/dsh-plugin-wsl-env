@@ -63,7 +63,7 @@ import { existsSync, readdirSync, readFileSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseDistroList } from "../lib/wsl.js";
+import { parseDistroList, partitionWslDistros } from "../lib/wsl.js";
 import { parseListeningPorts, procNetScript } from "../lib/ports.js";
 import {
   ROOT,
@@ -377,10 +377,15 @@ async function main(options) {
 
   const listed = await run([wslExe, "-l", "-q"]);
   const distros = listed.ok ? parseDistroList(listed.stdout.replace(/\0/g, "")) : [];
+  const partitioned = partitionWslDistros(distros);
+  const autoDistros = partitioned.distros.length > 0 ? partitioned.distros : distros;
   if (distros.length === 0) {
     check("host.distros", "fail", "Installed distros", "none", "wsl.exe --list --online lists names; wsl.exe --install -d <name> installs one, then reopen the session");
   } else {
-    check("host.distros", "ok", "Installed distros", distros.join(", "));
+    const skippedNote = partitioned.internal.length > 0 && partitioned.distros.length > 0
+      ? ` (internal skipped in auto: ${partitioned.internal.join(", ")})`
+      : "";
+    check("host.distros", "ok", "Installed distros", `${distros.join(", ")}${skippedNote}`);
   }
 
   // ---- host volume (the drive holding the distro) ---------------------------
@@ -455,10 +460,10 @@ async function main(options) {
   const targets = [];
   if (options.distro.length > 0) targets.push(options.distro);
   else if (options.all) targets.push(...distros);
-  else if (effective.distro === "auto") targets.push(...distros);
+  else if (effective.distro === "auto") targets.push(...autoDistros);
   else if (effective.distro === "default") {
     const defaultDistro = wslTable.find((entry) => entry.isDefault)?.name;
-    targets.push(...(defaultDistro !== undefined ? [defaultDistro] : distros));
+    targets.push(...(defaultDistro !== undefined ? [defaultDistro] : autoDistros));
   } else targets.push(effective.distro);
 
   const missing = targets.filter((target) => !distros.includes(target));

@@ -72,6 +72,15 @@ export declare function runCaptureRaw(argv: string[], signal?: AbortSignal, dead
  * @param options - the `wsl.exe` path and optional cancellation.
  * @returns distro names in WSL's own order, default distro first.
  */
+/** Built-in helper distributions created by Docker Desktop, skipped during automatic selection. */
+export declare const INTERNAL_WSL_DISTROS: readonly ["docker-desktop", "docker-desktop-data"];
+/** Whether a distro name is a known internal helper (such as Docker Desktop data volumes). */
+export declare function isInternalWslDistro(name: string): boolean;
+/** Partition registered distro names into user-facing distros and internal helper distros. */
+export declare function partitionWslDistros(distros: readonly string[]): {
+    distros: string[];
+    internal: string[];
+};
 export declare function listDistros(options?: WslCallOptions): Promise<string[]>;
 /**
  * List the distros that are running right now (`wsl.exe -l --running -q`).

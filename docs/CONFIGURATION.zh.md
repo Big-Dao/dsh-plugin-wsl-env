@@ -5,7 +5,8 @@
 ## Profile patch
 
 profile 设置存放在 `$DSH_HOME/profiles/<name>/cordis.patch.yml`。可以用
-[`examples/profile.cordis.patch.yml`](../examples/profile.cordis.patch.yml)
+[`examples/profile.cordis.patch.yml`](../examples/profile.cordis.patch.yml) 或最小接入示例
+[`examples/environment-wsl.cordis.patch.yml`](../examples/environment-wsl.cordis.patch.yml)（用于按需启用 `environment-wsl` / `environment-wsl-config`）
 作为起点。随包的
 [`cordis.patch.yml`](../cordis.patch.yml) 列出了本插件附带的行和值。
 
@@ -35,10 +36,12 @@ provider。doctor 的 `config.preset-trap` 只报告前者。
 
 ```bash
 pnpm run preset --distro Ubuntu --session-sandbox false
+# 已通过 npm/DSH 插件安装时也可免克隆直接执行：
+npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 ```
 
 支持的修改选项包括 `--distro`、`--session-sandbox`、`--sandbox`、
-`--mask-windows-drive`、`--socket-isolation`、`--strict`、`--agent-backend`、
+`--mask-windows-drive`、`--interop-visibility`、`--network-isolation`、`--socket-isolation`、`--strict`、`--agent-backend`、
 `--writable-roots` 与 `--deny-reads`。不带 `--out` 时，脚本将完整的 `preset-wsl` 配置块打印到标准输出，供手动合并进 profile。使用 `pnpm run preset --check <file>` 可检测直接按 `id` 指向嵌套行的常见错误并输出修正建议。注意：`--out` 会整体替换目标文件并覆盖其他无关配置（若目标文件已存在且未包含 `preset-wsl`，须额外传入 `--force`），已有配置建议手动合并。
 
 手动编辑 preset 时必须整行替换 `preset-wsl`，其 `config` 不会做深度合并：须完整保留 `id`、`order` 与 `plugins` 数组中的所有条目。推荐先从当前 profile 的 `cordis.patch.yml` 复制完整块后再调整嵌套值，且每次插件升级更新默认 preset 后都应重新对齐。

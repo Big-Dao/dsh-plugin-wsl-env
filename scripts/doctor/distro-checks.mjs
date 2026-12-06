@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "../../lib/agent-protocol.js";
 import { denyReadsConflict, denyReadsProbeArgv, parseDenyReadsFacts, validateDenyReadsConfig } from "../../lib/deny-reads.js";
+import { DAEMON_NODE_RANGE, isSupportedDaemonNode } from "../../lib/environment-wsl-core.js";
 import { parseSocketIsolationFacts, socketMaskPaths } from "../../lib/socket-isolation.js";
 import { validateWritableRootsConfig, writableRootsCheckArgv } from "../../lib/writable-roots.js";
 import { ROOT } from "./locale.mjs";
@@ -35,7 +36,7 @@ import {
 
 /** @typedef {import("./parsers.mjs").Check} Check */
 /** @typedef {import("./parsers.mjs").EffectiveConfig} EffectiveConfig */
-/** @typedef {{ checks: Check[], reachable: boolean, bwrapPath: string, stale: number, cacheEntries: number, cacheBad: number, cacheExecPath: string, family: string, agentScriptDistro: string | undefined }} DistroCheckOutcome */
+/** @typedef {{ checks: Check[], reachable: boolean, bwrapPath: string, stale: number, cacheEntries: number, cacheBad: number, cacheExecPath: string, family: string, agentScriptDistro: string | undefined, systemdReady: boolean, lingerMissing: boolean }} DistroCheckOutcome */
 
 /**
  * Collect the distro-scoped checks for one target, stamped with the distro name
@@ -89,12 +90,12 @@ export async function collectDistroChecks(target, ctx) {
   const batchAnswer = await probe(composeBatch(include));
   if (!batchAnswer.ok && batchAnswer.flaked) {
     flakeCheck("distro.reachable", `Distro "${target}"`, batchAnswer);
-    return { checks: collected, reachable: false, bwrapPath: "", stale: 0, cacheEntries: 0, cacheBad: 0, cacheExecPath: "", family: "unknown", agentScriptDistro: undefined };
+    return { checks: collected, reachable: false, bwrapPath: "", stale: 0, cacheEntries: 0, cacheBad: 0, cacheExecPath: "", family: "unknown", agentScriptDistro: undefined, systemdReady: false, lingerMissing: false };
   }
   const facts = parseBatchFacts(batchAnswer.stdout);
   if (!batchAnswer.ok || facts.DSHBATCH !== "ok") {
     check("distro.reachable", "fail", `Distro "${target}"`, "wsl.exe could not run a command in it (stopped, wedged, or missing)", `wsl.exe -d ${target} -- true; if that hangs, wsl.exe --shutdown, then retry`);
-    return { checks: collected, reachable: false, bwrapPath: "", stale: 0, cacheEntries: 0, cacheBad: 0, cacheExecPath: "", family: "unknown", agentScriptDistro: undefined };
+    return { checks: collected, reachable: false, bwrapPath: "", stale: 0, cacheEntries: 0, cacheBad: 0, cacheExecPath: "", family: "unknown", agentScriptDistro: undefined, systemdReady: false, lingerMissing: false };
   }
   check("distro.reachable", "ok", `Distro "${target}"`, "answers commands");
   // The conf read rides batch A; its derived values gate batch B (the
@@ -199,7 +200,7 @@ export async function collectDistroChecks(target, ctx) {
   } else {
     bwrapPath = (facts.BWRAP ?? "").trim();
     if (bwrapPath.length === 0) {
-      check("sandbox.bwrap", "fail", "bubblewrap", "missing; every confined command fails closed without it", `${install}, or run "pnpm run bootstrap ${target} --install"`);
+      check("sandbox.bwrap", "fail", "bubblewrap", "missing; every confined command fails closed without it", `${install}, run "pnpm run bootstrap ${target} --install", or run "npx dsh-wsl-doctor --fix --install --yes"`);
     } else {
       check("sandbox.bwrap", "ok", "bubblewrap", bwrapPath);
       if ((facts.BWTEST ?? "") === "ok") {
@@ -471,6 +472,7 @@ export async function collectDistroChecks(target, ctx) {
   // in both cases a missing prerequisite downgrades to a warning — a `fail`
   // always blocks, which is the invariant the verdict leans on.
   let runtimeSystemd = false;
+  let lingerMissing = false;
   let systemdPid = "";
   /** The agent-cache inventory the fix loop consumes: entries and unusable ones. */
   let cacheEntries = 0;
@@ -506,7 +508,10 @@ export async function collectDistroChecks(target, ctx) {
   else {
     const lingerState = (factsB.LINGER ?? "").trim();
     if (lingerState === "Linger=yes") check("session.linger", "ok", "Linger", lingerState);
-    else check("session.linger", sessionStatus(), "Linger", withScopeNote(lingerState.length > 0 ? lingerState : "unset"), `wsl.exe -d ${target} -- loginctl enable-linger "$(id -un)" (this needs the user's own session; run it inside the distro)`);
+    else {
+      lingerMissing = true;
+      check("session.linger", sessionStatus(), "Linger", withScopeNote(lingerState.length > 0 ? lingerState : "unset"), `wsl.exe -d ${target} -- loginctl enable-linger "$(id -un)" (this needs the user's own session; run it inside the distro)`);
+    }
   }
   runtimeSystemd = pid1.startsWith("systemd");
   systemdPid = pid1;
@@ -637,6 +642,14 @@ export async function collectDistroChecks(target, ctx) {
       if (found === undefined) check(`tools.${tool}`, "info", tool, "the combined probe answered nothing for this tool, so this run cannot say whether it is installed");
       else if (found.length > 0) check(`tools.${tool}`, "ok", tool, found);
       else check(`tools.${tool}`, "warn", tool, `missing; ${cost}`, install);
+    }
+    const nodeVer = (facts.NODE_VER ?? "").trim();
+    if (nodeVer.length === 0) {
+      check("tools.node", "info", "node", `not installed in "${target}" — needed only if running the headless DSH daemon inside WSL (expects ${DAEMON_NODE_RANGE})`);
+    } else if (isSupportedDaemonNode(nodeVer)) {
+      check("tools.node", "ok", "node", `${nodeVer} (compatible with headless DSH daemon ${DAEMON_NODE_RANGE})`);
+    } else {
+      check("tools.node", "warn", "node", `${nodeVer} is unsupported for the headless DSH daemon (expects ${DAEMON_NODE_RANGE})`, `install Node ${DAEMON_NODE_RANGE} inside "${target}" when using the headless DSH daemon`);
     }
   }
 
@@ -851,5 +864,5 @@ export async function collectDistroChecks(target, ctx) {
     else check("functional.sandbox", sandbox.ok ? "ok" : "fail", "Smoke: confined profile", sandbox.detail, sandbox.ok ? undefined : "the shipped profile refused a write it must allow, or allowed one it must refuse — see docs/LIMITATIONS.md and pnpm run probe:sandbox");
   }
 
-  return { checks: collected, reachable: true, bwrapPath, stale, cacheEntries, cacheBad, cacheExecPath, family, agentScriptDistro };
+  return { checks: collected, reachable: true, bwrapPath, stale, cacheEntries, cacheBad, cacheExecPath, family, agentScriptDistro, systemdReady: runtimeSystemd, lingerMissing };
 }

@@ -38,12 +38,12 @@ The full argument (why Linux rather than PowerShell, value and costs) is in [doc
 
 The desktop app has no `dsh` executable; install and verify in three steps (**no repo clone required**):
 
-1. **Install `bubblewrap` and recommended CLI tools** inside the target distro (replace `<distro>`, e.g. `Ubuntu`):
+1. **Add the plugin**: open **Plugins** → **Add plugin**, enter `dsh-plugin-wsl-env`, and enable it. (With the experimental **Custom plugin indexes** bundle on, you can also install from **Discover** by adding `https://big-dao.github.io/dsh-plugin-wsl-env/index.json`; see [market/README.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.md).)
+2. **Install `bubblewrap` and recommended CLI tools** inside the target distro — after adding the plugin you can click **Quick check** in the sidebar **WSL environment** panel and confirm the one-click **Install bubblewrap** button, click **Copy command** on any remedy, or run `npx dsh-wsl-doctor --fix --install --yes` (replace `<distro>`, e.g. `Ubuntu`):
    ```powershell
    wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"
    ```
-2. **Add the plugin**: open **Plugins** → **Add plugin**, enter `dsh-plugin-wsl-env`, and enable it. (With the experimental **Custom plugin indexes** bundle on, you can also install from **Discover** by adding `https://big-dao.github.io/dsh-plugin-wsl-env/index.json`; see [market/README.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.md).)
-3. **Restart and verify**: restart the app, open a folder under `\\wsl.localhost\<distro>\...`, and type `/wsl-doctor` in the composer — or run the zero-clone doctor directly from a Windows terminal:
+3. **Restart and verify**: restart the app, open a folder under `\\wsl.localhost\<distro>\...` (internal `docker-desktop` / `docker-desktop-data` helper distros are filtered automatically), and type `/wsl-doctor` in the composer — or run the zero-clone doctor directly from a Windows terminal:
    ```powershell
    npx -y dsh-plugin-wsl-env
    ```
@@ -94,7 +94,7 @@ A desktop remote is more mature; a CLI inside WSL is simpler. This plugin is for
 
 ## Configure
 
-Settings live on named rows in `$DSH_HOME/profiles/<name>/cordis.patch.yml`. `wsl-shell`/`wsl-fs` are nested inside `preset-wsl`; overriding them by id does not work — override the whole row. Every key and recipe is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md); [`cordis.patch.yml`](cordis.patch.yml) is the commented reference for the shipped values.
+Settings live on named rows in `$DSH_HOME/profiles/<name>/cordis.patch.yml`. `wsl-shell`/`wsl-fs` are nested inside `preset-wsl`; overriding them by id does not work — override the whole row (generate the block with `npx dsh-wsl-preset`; see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)). To opt into the confined `ctx.environments` WSL transports, start from the minimal fragment [`examples/environment-wsl.cordis.patch.yml`](examples/environment-wsl.cordis.patch.yml). Every key and recipe is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md); [`cordis.patch.yml`](cordis.patch.yml) is the commented reference for the shipped values.
 
 ## Architecture
 

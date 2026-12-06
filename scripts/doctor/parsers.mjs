@@ -313,6 +313,7 @@ export function composeBatch(include) {
   }
   if (include.host) {
     lines.push(`printf 'TOOLS_B64=%s\\n' "$(for t in rg git inotifywait; do if p=$(command -v "$t" 2>/dev/null); then printf 'found %s %s\\n' "$t" "$p"; else printf 'missing %s\\n' "$t"; fi; done | base64 | tr -d '\\n')"`);
+    lines.push(`printf 'NODE_VER=%s\\n' "$(node -v 2>/dev/null || true)"`);
   }
   if (include.agent) {
     lines.push(

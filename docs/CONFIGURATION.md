@@ -5,7 +5,8 @@
 ## Profile patches
 
 Store profile settings in `$DSH_HOME/profiles/<name>/cordis.patch.yml`. Use
-[`examples/profile.cordis.patch.yml`](../examples/profile.cordis.patch.yml) as a
+[`examples/profile.cordis.patch.yml`](../examples/profile.cordis.patch.yml) or the minimal opt-in fragment
+[`examples/environment-wsl.cordis.patch.yml`](../examples/environment-wsl.cordis.patch.yml) (for `environment-wsl` / `environment-wsl-config`) as a
 starting point. The bundled [`cordis.patch.yml`](../cordis.patch.yml) lists the
 rows and values shipped by this plugin.
 
@@ -39,10 +40,12 @@ settings:
 
 ```bash
 pnpm run preset --distro Ubuntu --session-sandbox false
+# Or run directly without cloning when installed via npm/DSH:
+npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 ```
 
 Supported edits are `--distro`, `--session-sandbox`, `--sandbox`,
-`--mask-windows-drive`, `--socket-isolation`, `--strict`, `--agent-backend` and
+`--mask-windows-drive`, `--interop-visibility`, `--network-isolation`, `--socket-isolation`, `--strict`, `--agent-backend`, `--deny-reads` and
 `--writable-roots`. Without `--out`, the helper
 prints the full `preset-wsl` block to merge into the profile manually. Use
 `pnpm run preset --check <file>` to detect profile layers that target nested

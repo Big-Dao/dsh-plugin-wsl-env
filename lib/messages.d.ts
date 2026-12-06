@@ -168,6 +168,10 @@ declare const en: {
     statusUnknownDistro: ({ distro }: {
         distro: string;
     }) => string;
+    /** `wsl-status`: an explicit POST named an unsupported action query parameter. */
+    statusUnknownAction: ({ action }: {
+        action: string;
+    }) => string;
     /** `wsl-open-in-app`: the route's method guard. */
     openInAppPostOnly: () => string;
     /** `wsl-open-in-app`: the route requires a JSON content type. */

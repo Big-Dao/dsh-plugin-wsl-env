@@ -18,7 +18,7 @@
   var AUTO_PRESET_ENTRY = "auto-preset";
   var WINDOWS_FIELD = "windowsWorkspaces";
   var UNC_RE = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(?:\\([\s\S]*))?$/i;
-  var IN_FLIGHT = /* @__PURE__ */ new Set(["checking", "fullChecking", "repairing", "refreshing"]);
+  var IN_FLIGHT = /* @__PURE__ */ new Set(["checking", "fullChecking", "repairing", "installing", "systemFixing", "refreshing"]);
   var service = (ctx, name) => {
     try {
       return (
@@ -94,6 +94,64 @@
     const stamp = `${date.toLocaleDateString()} ${date.toLocaleTimeString()}`;
     return t("time.stamp", { stamp, relative });
   };
+  var COMMAND_HEAD_RE = /^(?:wsl\.exe|npx|pnpm|git|systemctl|loginctl|bwrap|apt-get|dnf|pacman|zypper|apk)\b/;
+  var QUOTED_COMMAND_RE = /"((?:wsl\.exe|npx|pnpm|git|systemctl|loginctl|apt-get|dnf|pacman|zypper|apk)\s+[^"]+)"/;
+  var WINDOWS_GIT_RE = /\bon Windows:\s*(git\s+[^\n,]+)/;
+  var extractCopyableCommand = (remedy) => {
+    if (typeof remedy !== "string") return "";
+    const trimmed = remedy.trim();
+    if (trimmed === "") return "";
+    if (COMMAND_HEAD_RE.test(trimmed)) {
+      let inQuotes = false;
+      for (let index = 0; index < trimmed.length; index += 1) {
+        const ch = trimmed[index];
+        if (ch === '"' && trimmed[index - 1] !== "\\") {
+          inQuotes = !inQuotes;
+          continue;
+        }
+        if (inQuotes) continue;
+        const tail = trimmed.slice(index);
+        if (tail.startsWith(", or ") || tail.startsWith(", run ") || tail.startsWith(", then ") || tail.startsWith(" (this needs") || tail.startsWith(" (the ") || tail.startsWith(" — ")) {
+          return trimmed.slice(0, index).trim();
+        }
+      }
+      return trimmed;
+    }
+    const winGit = WINDOWS_GIT_RE.exec(trimmed);
+    if (winGit !== null && typeof winGit[1] === "string") return winGit[1].trim();
+    const quoted = QUOTED_COMMAND_RE.exec(trimmed);
+    if (quoted !== null && typeof quoted[1] === "string") return quoted[1].trim();
+    return "";
+  };
+  var copyText = async (text) => {
+    if (typeof text !== "string" || text === "") return false;
+    try {
+      const write = platform.navigator?.clipboard?.writeText;
+      if (typeof write === "function") {
+        await write.call(platform.navigator?.clipboard, text);
+        return true;
+      }
+    } catch {
+    }
+    try {
+      const doc = platform.document;
+      if (typeof doc?.createElement === "function" && doc.body?.appendChild && doc.body?.removeChild && typeof doc.execCommand === "function") {
+        const el = doc.createElement("textarea");
+        el.value = text;
+        el.setAttribute?.("readonly", "true");
+        el.style.position = "fixed";
+        el.style.opacity = "0";
+        doc.body.appendChild(el);
+        el.select?.();
+        const ok = doc.execCommand("copy");
+        doc.body.removeChild(el);
+        return ok === true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  };
 
   // client/catalogs.js
   var en = {
@@ -113,6 +171,15 @@
     "btn.fullRunning": "Full diagnosis…",
     "btn.repair": "Repair plugin state ({n})",
     "btn.repairRunning": "Repairing…",
+    "btn.installBwrap": "Install bubblewrap",
+    "btn.installing": "Installing…",
+    "btn.fixSystem": "Fix system setup ({n})",
+    "btn.fixingSystem": "Applying fixes…",
+    "btn.confirmInstall": "Confirm install (root)",
+    "btn.confirmSystem": "Confirm apply",
+    "btn.cancel": "Cancel",
+    "btn.copy": "Copy command",
+    "btn.copied": "Copied",
     "btn.checkUpdate": "Check for updates",
     "btn.checkingUpdate": "Checking…",
     "btn.upgrade": "One-click upgrade",
@@ -123,6 +190,10 @@
     "pill.fullRunningTitle": "Running the read-only full diagnosis",
     "pill.repairing": "Repairing…",
     "pill.repairingTitle": "Repairing plugin-owned state and re-verifying",
+    "pill.installing": "Installing…",
+    "pill.installingTitle": "Installing bubblewrap inside the distro",
+    "pill.systemFixing": "Fixing system…",
+    "pill.systemFixingTitle": "Applying reversible system setup fixes and re-verifying",
     "pill.refreshing": "Re-checking…",
     "pill.refreshingTitle": "The panel is re-checking the last result in the background",
     "pill.error": "Cannot check",
@@ -143,11 +214,21 @@
     "hint.checking": "Starting the distro (if stopped) and running the quick check…",
     "hint.fullChecking": "Starting the distro (if stopped) and running the read-only full diagnosis…",
     "hint.repairing": "Starting the distro (if stopped), repairing plugin-owned state and re-verifying…",
+    "hint.installing": "Installing bubblewrap inside the distro and re-verifying (this may take a few minutes)…",
+    "hint.systemFixing": "Applying reversible system setup fixes and re-verifying…",
+    "confirm.installPrompt": "Run root package install for bubblewrap in {distro}?",
+    "confirm.systemPrompt": "Apply reversible fix ({items}) in {distro}?",
     "hint.envHelpSummary": "About checks & repair",
     "hint.envHelp": "“Quick check” verifies the first command's prerequisites; “Full diagnosis” runs the whole doctor. Both are read-only. Only after a full report finds repairable plugin-owned state (a stale session scope, a broken agent cache) does a separate “Repair plugin state” button appear; the repair re-verifies and shows before → after. Repair never installs packages or rewrites Windows configuration; other warnings are handled manually by their own remedy. A check starts a stopped distro, so it runs only on click; the page-load background re-check targets running distros only, never overwrites a “Full diagnosis” or “Repair” result, and a failure overwrites truthfully with a “background” source. “Clear” drops this distro's locally stored result and “Clear all” drops every result; neither probes nor changes a distro, but a check is needed again afterwards.",
     "hint.loading": "Loading…",
     "hint.envUnavailable": "The status route is unavailable (a Web connection is required).",
     "hint.noDistros": "No distros found.",
+    "hint.emptyInstallGuide": "Install a Linux distribution in PowerShell or Command Prompt first (for example: wsl --install), then click Refresh above.",
+    "hint.internalSkipped": "Skipped internal helper distro(s): {names}.",
+    "onboarding.summary": "First-time setup guide (3 steps)",
+    "onboarding.step1": "1. Ensure a Linux distro is installed in WSL (skip if listed below): wsl --install",
+    "onboarding.step2": "2. Run Quick check on your distro; if bubblewrap is missing, click “Install bubblewrap” or run: npx dsh-wsl-doctor --fix --install --yes",
+    "onboarding.step3": "3. Open any folder inside \\\\wsl.localhost\\<distro> in DSH — sessions run inside WSL automatically.",
     "hint.findingsRepairable": "Items tagged “auto-repairable” can be handled by “Repair plugin state”; the rest need their own remedy applied manually.",
     "hint.findingsManual": "None of the items above is auto-repairable; apply each remedy manually. Auto-repair only covers stale session scopes and a broken agent cache.",
     "hint.notRun": "This was a quick check, covering only the first command's prerequisites; a full diagnosis runs {n} more (agent path, tools, network, configuration, and so on).",
@@ -382,10 +463,14 @@
     "check.tools.git.desc": "Optional: change review; missing it falls back to file-tool edits.",
     "check.tools.inotifywait.title": "inotifywait",
     "check.tools.inotifywait.desc": "Optional: the file watcher; missing it falls back to polling.",
+    "check.tools.node.title": "node (WSL daemon)",
+    "check.tools.node.desc": "Optional unless running the headless DSH daemon inside WSL (^24.22.3 || >=26.13.1).",
     "check.fix.scopes.title": "Swept stale scopes",
     "check.fix.scopes.desc": "The repair stopped stale session scopes and re-counted them.",
     "check.fix.cache.title": "Purged the agent cache",
     "check.fix.cache.desc": "The repair purged the broken agent cache and re-inventoried it.",
+    "check.fix.linger.title": "Enabled systemd linger",
+    "check.fix.linger.desc": "The repair enabled loginctl enable-linger for the distro's default user.",
     "check.fix.git-trust.title": "Git trust whitelist",
     "check.fix.git-trust.desc": "The repair added the WSL share to Windows git safe.directory.",
     "check.fix.install.title": "Package installation",
@@ -408,6 +493,15 @@
     "btn.fullRunning": "完整诊断中…",
     "btn.repair": "修复插件状态（{n}）",
     "btn.repairRunning": "修复中…",
+    "btn.installBwrap": "安装 bubblewrap",
+    "btn.installing": "安装中…",
+    "btn.fixSystem": "修复系统设置（{n}）",
+    "btn.fixingSystem": "修复中…",
+    "btn.confirmInstall": "确认安装（root）",
+    "btn.confirmSystem": "确认应用",
+    "btn.cancel": "取消",
+    "btn.copy": "复制命令",
+    "btn.copied": "已复制",
     "btn.checkUpdate": "检查更新",
     "btn.checkingUpdate": "检查中…",
     "btn.upgrade": "一键升级",
@@ -418,6 +512,10 @@
     "pill.fullRunningTitle": "正在运行只读的完整诊断",
     "pill.repairing": "修复中…",
     "pill.repairingTitle": "正在修复插件自有状态并复检",
+    "pill.installing": "安装中…",
+    "pill.installingTitle": "正在发行版内安装 bubblewrap",
+    "pill.systemFixing": "修复系统设置中…",
+    "pill.systemFixingTitle": "正在应用可逆系统设置修复并复检",
     "pill.refreshing": "复核中…",
     "pill.refreshingTitle": "面板正在后台复核上次结果",
     "pill.error": "无法检查",
@@ -438,11 +536,21 @@
     "hint.checking": "正在启动发行版（若已停止）并运行快速检查…",
     "hint.fullChecking": "正在启动发行版（若已停止）并运行只读的完整诊断…",
     "hint.repairing": "正在启动发行版（若已停止），修复插件自有状态并复检…",
+    "hint.installing": "正在发行版内安装 bubblewrap 并复检（可能需要数分钟）…",
+    "hint.systemFixing": "正在应用可逆系统设置修复并复检…",
+    "confirm.installPrompt": "确认在 {distro} 中以 root 安装 bubblewrap 软件包？",
+    "confirm.systemPrompt": "确认在 {distro} 中应用系统修复项（{items}）？",
     "hint.envHelpSummary": "检查与修复说明",
     "hint.envHelp": "“快速检查”验证首条命令的前置项；“完整诊断”运行完整 doctor，二者均只读。完整诊断发现可修复的插件自有状态（残留 session scope、损坏的 agent 缓存）后，才显示独立的“修复插件状态”按钮；修复后复检并显示 before→after。修复不安装软件包、不改写 Windows 配置；其余告警按各自处理办法手动处理。检查会启动已停止的发行版，所以只在点击时执行；页面加载的后台复核只针对正在运行的发行版，不会覆盖“完整诊断”和“修复”的结果，失败会按实际观测覆盖并标为“后台”来源。“清除”删除该发行版本机保存的检测结果，“清除全部”清空所有结果；两者都不探测、不修改发行版，但清除后需再次检查。",
     "hint.loading": "加载中…",
     "hint.envUnavailable": "状态接口不可用（需要 Web 连接）。",
     "hint.noDistros": "没有发现发行版。",
+    "hint.emptyInstallGuide": "请先在 PowerShell 或命令提示符中安装一个 Linux 发行版（例如运行：wsl --install），然后点击上方“刷新”。",
+    "hint.internalSkipped": "已忽略内部辅助发行版：{names}。",
+    "onboarding.summary": "首次上手引导（3 步）",
+    "onboarding.step1": "1. 确认已安装 WSL Linux 发行版（若下方已列出可跳过）：wsl --install",
+    "onboarding.step2": "2. 对发行版执行“快速检查”；若缺少 bubblewrap，点击“安装 bubblewrap”或运行：npx dsh-wsl-doctor --fix --install --yes",
+    "onboarding.step3": "3. 在 DSH 中打开 \\\\wsl.localhost\\<distro> 下的工作区——会话将自动切换到 WSL 模式。",
     "hint.findingsRepairable": "标有“可自动修复”的项可由“修复插件状态”处理；其余项目需按处理办法手动处理。",
     "hint.findingsManual": "以上项目没有可自动修复项，需按各自处理办法手动处理。自动修复只覆盖残留 session scope 与损坏的 agent 缓存。",
     "hint.notRun": "本次是快速检查，只覆盖首条命令的前置项；完整诊断还会运行 {n} 项（agent 链路、工具、网络、配置等）。",
@@ -677,10 +785,14 @@
     "check.tools.git.desc": "可选：变更审阅；缺失时回退到文件工具编辑。",
     "check.tools.inotifywait.title": "inotifywait",
     "check.tools.inotifywait.desc": "可选：文件监视器；缺失时回退到轮询。",
+    "check.tools.node.title": "node（WSL 守护进程）",
+    "check.tools.node.desc": "可选，仅在 WSL 内运行无头 DSH 守护进程时需要（^24.22.3 || >=26.13.1）。",
     "check.fix.scopes.title": "清扫残留 scope",
     "check.fix.scopes.desc": "修复停止残留会话 scope 并重新计数。",
     "check.fix.cache.title": "清理 agent 缓存",
     "check.fix.cache.desc": "修复清理损坏的 agent 缓存并重新盘点。",
+    "check.fix.linger.title": "启用 systemd linger",
+    "check.fix.linger.desc": "修复已为发行版默认用户启用 loginctl enable-linger。",
     "check.fix.git-trust.title": "Git 信任白名单",
     "check.fix.git-trust.desc": "修复将 WSL 共享加入 Windows git safe.directory。",
     "check.fix.install.title": "软件包安装",
@@ -872,7 +984,40 @@
     checkTd: { padding: "3px 6px", verticalAlign: "top", borderBottom: "1px solid rgba(128, 128, 128, 0.10)", wordBreak: "break-word", opacity: 0.9 },
     checkSectionCell: { padding: "7px 6px 2px", fontWeight: 600, opacity: 0.7, fontSize: 11, letterSpacing: 0.3 },
     checkRowFail: { background: "rgba(255, 143, 107, 0.08)" },
-    checkRowWarn: { background: "rgba(224, 176, 74, 0.08)" }
+    checkRowWarn: { background: "rgba(224, 176, 74, 0.08)" },
+    copyBtn: {
+      marginLeft: 6,
+      padding: "1px 6px",
+      borderRadius: 4,
+      fontSize: 11,
+      border: "1px solid rgba(128, 128, 128, 0.35)",
+      background: "transparent",
+      color: "inherit",
+      cursor: "pointer",
+      opacity: 0.85,
+      whiteSpace: "nowrap"
+    },
+    confirmBar: {
+      display: "flex",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: 8,
+      padding: "6px 10px",
+      borderRadius: 6,
+      border: "1px solid rgba(224, 176, 74, 0.45)",
+      background: "rgba(224, 176, 74, 0.09)",
+      fontSize: 12
+    },
+    onboardingBox: {
+      display: "flex",
+      flexDirection: "column",
+      gap: 6,
+      padding: "10px 12px",
+      borderRadius: 8,
+      border: "1px solid rgba(86, 132, 255, 0.3)",
+      background: "rgba(86, 132, 255, 0.07)",
+      fontSize: 12.5
+    }
   };
   var verdictColors = {
     ready: { fg: "#5ecf86", bg: "rgba(94, 207, 134, 0.14)" },
@@ -882,7 +1027,31 @@
   };
   function createUi(react) {
     const h = react.createElement;
-    const { useState } = react;
+    const { useState, useEffect } = react;
+    function CopyBtn({ text, t }) {
+      const [copied, setCopied] = useState(false);
+      useEffect(() => {
+        if (!copied) return void 0;
+        const timer = setTimeout(() => setCopied(false), 1500);
+        return () => clearTimeout(timer);
+      }, [copied]);
+      if (typeof text !== "string" || text === "") return null;
+      return h(
+        "button",
+        {
+          type: "button",
+          title: text,
+          "aria-label": `${t("btn.copy")}: ${text}`,
+          style: styles.copyBtn,
+          onClick: () => {
+            void copyText(text).then((ok) => {
+              if (ok) setCopied(true);
+            });
+          }
+        },
+        copied ? t("btn.copied") : t("btn.copy")
+      );
+    }
     function Pill({ label, tone, title }) {
       const color = verdictColors[tone] ?? verdictColors.idle;
       return h(
@@ -964,6 +1133,8 @@
         });
       }
       if (state.phase === "repairing") return h(Pill, { label: t("pill.repairing"), tone: "idle", title: t("pill.repairingTitle") });
+      if (state.phase === "installing") return h(Pill, { label: t("pill.installing"), tone: "idle", title: t("pill.installingTitle") });
+      if (state.phase === "systemFixing") return h(Pill, { label: t("pill.systemFixing"), tone: "idle", title: t("pill.systemFixingTitle") });
       if (state.phase === "refreshing") return h(Pill, { label: t("pill.refreshing"), tone: "idle", title: t("pill.refreshingTitle") });
       if (state.phase === "error") return h(Pill, { label: t("pill.error"), tone: "error" });
       if (state.verdict === "ready") return h(Pill, { label: t("pill.ready"), tone: "ready" });
@@ -994,7 +1165,8 @@
             Array.isArray(repairable) && repairable.includes(item.id) ? h("span", { style: styles.fixableTag }, t("issues.fixable")) : null,
             " — ",
             item.detail ? `${item.detail}${item.remedy ? t("issues.remedySep") : ""}` : "",
-            item.remedy ?? ""
+            item.remedy ?? "",
+            h(CopyBtn, { text: extractCopyableCommand(item.remedy), t })
           );
         })
       );
@@ -1098,7 +1270,8 @@
                       "td",
                       { style: styles.checkTd },
                       row.detail ? String(row.detail) : "",
-                      row.remedy ? h("span", { style: styles.checkRemedy }, t("details.remedyPrefix", { remedy: String(row.remedy) })) : null
+                      row.remedy ? h("span", { style: styles.checkRemedy }, t("details.remedyPrefix", { remedy: String(row.remedy) })) : null,
+                      row.remedy ? h(CopyBtn, { text: extractCopyableCommand(row.remedy), t }) : null
                     )
                   );
                 })
@@ -1163,6 +1336,7 @@
     return {
       Pill,
       Btn,
+      CopyBtn,
       WslIcon,
       Card,
       CheckPill,
@@ -1411,6 +1585,7 @@
     const {
       Pill,
       Btn,
+      CopyBtn,
       Card,
       CheckPill,
       IssueList,
@@ -1425,9 +1600,17 @@
         /** @type {string[]} */
         []
       );
+      const [internalDistros, setInternalDistros] = useState(
+        /** @type {string[]} */
+        []
+      );
       const [checks, setChecks] = useState(
         /** @type {ClientCheckTable} */
         {}
+      );
+      const [confirmAction, setConfirmAction] = useState(
+        /** @type {{ distro: string, kind: "install" | "system", items?: string[] } | null} */
+        null
       );
       const [notice, setNotice] = useState(
         /** @type {ClientNotice | null} */
@@ -1520,6 +1703,7 @@
         try {
           const answer = await statusRequest("", "GET", t);
           setDistros(Array.isArray(answer.distros) ? answer.distros : []);
+          setInternalDistros(Array.isArray(answer.internalDistros) ? answer.internalDistros : []);
           const stored = Array.isArray(answer.cached) ? answer.cached : [];
           setChecks((previous) => {
             const next = {};
@@ -1576,11 +1760,14 @@
           setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "error", error: messageOf(error) } }));
         }
       };
-      const repair = async (distro) => {
+      const runRepairAction = async (distro, kind = "owned") => {
         setNotice(null);
-        setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "repairing" } }));
+        setConfirmAction(null);
+        const pendingPhase = kind === "install" ? "installing" : kind === "system" ? "systemFixing" : "repairing";
+        const query = kind === "owned" ? `?distro=${encodeURIComponent(distro)}` : `?distro=${encodeURIComponent(distro)}&action=${encodeURIComponent(kind)}`;
+        setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: pendingPhase } }));
         try {
-          const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}`, "POST", t);
+          const answer = await statusRequest(query, "POST", t);
           setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
           const rows = Array.isArray(answer.repairs) ? answer.repairs : [];
           const fixed = rows.filter((row) => row.status === "ok").length;
@@ -1594,6 +1781,7 @@
           setNotice({ kind: "error", text: t("notice.repairFailed", { message: messageOf(error) }) });
         }
       };
+      const repair = (distro) => runRepairAction(distro, "owned");
       const clearResults = async (distro) => {
         setNotice(null);
         const query = distro === null ? "" : `?distro=${encodeURIComponent(distro)}`;
@@ -1648,7 +1836,7 @@
       ].join("");
       const busyAny = distros.some((distro) => {
         const state = checks[distro];
-        return state !== void 0 && (state.phase === "checking" || state.phase === "fullChecking" || state.phase === "repairing" || state.phase === "refreshing");
+        return state !== void 0 && IN_FLIGHT.has(state.phase);
       });
       const hasAnyResult = distros.some((distro) => checks[distro] !== void 0);
       return h(
@@ -1762,17 +1950,48 @@
               h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("hint.envHelpSummary")),
               h("div", { style: styles.hint }, t("hint.envHelp"))
             ),
-            phase === "loading" ? h("div", { style: styles.empty }, t("hint.loading")) : phase === "error" ? h("div", { style: styles.empty }, t("hint.envUnavailable")) : distros.length === 0 ? h("div", { style: styles.empty }, t("hint.noDistros")) : distros.map((distro) => {
+            phase === "ready" && (!hasAnyResult || distros.length === 0) ? h(
+              "div",
+              { style: styles.onboardingBox },
+              h("div", { style: { fontWeight: 600 } }, t("onboarding.summary")),
+              h("div", null, t("onboarding.step1"), h(CopyBtn, { text: "wsl --install", t })),
+              h("div", null, t("onboarding.step2"), h(CopyBtn, { text: "npx dsh-wsl-doctor --fix --install --yes", t })),
+              h("div", null, t("onboarding.step3"))
+            ) : h(
+              "details",
+              null,
+              h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("onboarding.summary")),
+              h(
+                "div",
+                { style: styles.onboardingBox },
+                h("div", null, t("onboarding.step1"), h(CopyBtn, { text: "wsl --install", t })),
+                h("div", null, t("onboarding.step2"), h(CopyBtn, { text: "npx dsh-wsl-doctor --fix --install --yes", t })),
+                h("div", null, t("onboarding.step3"))
+              )
+            ),
+            phase === "loading" ? h("div", { style: styles.empty }, t("hint.loading")) : phase === "error" ? h("div", { style: styles.empty }, t("hint.envUnavailable")) : distros.length === 0 ? h(
+              "div",
+              { style: styles.empty },
+              h("div", null, t("hint.noDistros")),
+              h("div", { style: styles.hint }, t("hint.emptyInstallGuide"), h(CopyBtn, { text: "wsl --install", t })),
+              internalDistros.length > 0 ? h("div", { style: styles.hint }, t("hint.internalSkipped", { names: internalDistros.join(t("summary.sep")) })) : null
+            ) : distros.map((distro) => {
               const state = checks[distro];
               const done = state !== void 0 && state.phase === "done";
               const checking = state !== void 0 && state.phase === "checking";
               const fullChecking = state !== void 0 && state.phase === "fullChecking";
               const refreshing = state !== void 0 && state.phase === "refreshing";
               const repairing = state !== void 0 && state.phase === "repairing";
-              const busy = checking || fullChecking || repairing || refreshing;
+              const installing = state !== void 0 && state.phase === "installing";
+              const systemFixing = state !== void 0 && state.phase === "systemFixing";
+              const busy = checking || fullChecking || repairing || installing || systemFixing || refreshing;
               const hasResult = state !== void 0 && (state.phase === "done" || state.phase === "error");
               const repairable = Array.isArray(state?.repairable) ? state.repairable : [];
+              const systemRepairable = Array.isArray(state?.systemRepairable) ? state.systemRepairable : [];
               const canRepair = done && state.full === true && repairable.length > 0;
+              const canInstall = done && state.installable === true;
+              const canSystemFix = done && systemRepairable.length > 0;
+              const pendingConfirm = confirmAction !== null && confirmAction.distro === distro ? confirmAction : null;
               const findings = done ? (Array.isArray(state.failures) ? state.failures.length : 0) + (Array.isArray(state.warnings) ? state.warnings.length : 0) : 0;
               return h(
                 "div",
@@ -1799,12 +2018,29 @@
                       void fullCheck(distro);
                     }
                   }),
+                  canInstall ? h(Btn, {
+                    label: installing ? t("btn.installing") : t("btn.installBwrap"),
+                    small: true,
+                    primary: true,
+                    disabled: busy,
+                    onClick: () => {
+                      setConfirmAction({ distro, kind: "install" });
+                    }
+                  }) : null,
                   canRepair ? h(Btn, {
                     label: repairing ? t("btn.repairRunning") : t("btn.repair", { n: repairable.length }),
                     small: true,
                     disabled: busy,
                     onClick: () => {
                       void repair(distro);
+                    }
+                  }) : null,
+                  canSystemFix ? h(Btn, {
+                    label: systemFixing ? t("btn.fixingSystem") : t("btn.fixSystem", { n: systemRepairable.length }),
+                    small: true,
+                    disabled: busy,
+                    onClick: () => {
+                      setConfirmAction({ distro, kind: "system", items: systemRepairable });
                     }
                   }) : null,
                   hasResult ? h(Btn, {
@@ -1816,7 +2052,33 @@
                     }
                   }) : null
                 ),
-                state === void 0 ? h("div", { style: styles.hint }, t("hint.unchecked")) : state.phase === "checking" ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.checking")) : state.phase === "fullChecking" ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.fullChecking")) : state.phase === "repairing" ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.repairing")) : state.phase === "error" ? h("div", { role: "alert", "aria-live": "assertive", style: styles.detail }, h("span", { style: styles.failure }, state.error)) : h(
+                pendingConfirm === null ? null : h(
+                  "div",
+                  { style: styles.confirmBar },
+                  h(
+                    "span",
+                    null,
+                    pendingConfirm.kind === "install" ? t("confirm.installPrompt", { distro }) : t("confirm.systemPrompt", { distro, items: (pendingConfirm.items ?? []).join(t("summary.sep")) })
+                  ),
+                  h(Btn, {
+                    label: pendingConfirm.kind === "install" ? t("btn.confirmInstall") : t("btn.confirmSystem"),
+                    small: true,
+                    primary: true,
+                    disabled: busy,
+                    onClick: () => {
+                      void runRepairAction(distro, pendingConfirm.kind);
+                    }
+                  }),
+                  h(Btn, {
+                    label: t("btn.cancel"),
+                    small: true,
+                    disabled: busy,
+                    onClick: () => {
+                      setConfirmAction(null);
+                    }
+                  })
+                ),
+                state === void 0 ? h("div", { style: styles.hint }, t("hint.unchecked")) : state.phase === "checking" ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.checking")) : state.phase === "fullChecking" ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.fullChecking")) : state.phase === "repairing" ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.repairing")) : state.phase === "installing" ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.installing")) : state.phase === "systemFixing" ? h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: styles.hint }, t("hint.systemFixing")) : state.phase === "error" ? h("div", { role: "alert", "aria-live": "assertive", style: styles.detail }, h("span", { style: styles.failure }, state.error)) : h(
                   "div",
                   { style: styles.detail },
                   h(ResultSummary, { state, t }),
@@ -1840,7 +2102,8 @@
                   h(CheckDetails, { state, t })
                 )
               );
-            })
+            }),
+            phase === "ready" && distros.length > 0 && internalDistros.length > 0 ? h("div", { style: styles.hint }, t("hint.internalSkipped", { names: internalDistros.join(t("summary.sep")) })) : null
           ),
           // The audit half of the reminder: the directories whose sessions keep
           // the host preset. The composer banner is the moment-of-use warning;

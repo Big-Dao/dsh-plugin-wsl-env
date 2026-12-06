@@ -21,6 +21,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { OPEN_IN_APP_PATH } from "../lib/open-in-app.js";
 import { en, zh } from "../client/catalogs.js";
+import { extractCopyableCommand } from "../client/shared.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WSL = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
@@ -1176,4 +1177,116 @@ test("the client catalogs keep English and Chinese keys in parity", () => {
   const zhKeys = Object.keys(zh).sort();
   assert.ok(enKeys.length > 0, "the English catalog is non-empty");
   assert.deepEqual(zhKeys, enKeys, "every English key has a Chinese counterpart and vice versa");
+});
+
+test("extractCopyableCommand extracts self-contained CLI remedies without prose suffixes", () => {
+  assert.equal(
+    extractCopyableCommand('wsl.exe -d ubuntu -u root -- sh -c "apt-get update -qq && apt-get install -y bubblewrap", run "pnpm run bootstrap ubuntu --install", or run "npx dsh-wsl-doctor --fix --install --yes"'),
+    'wsl.exe -d ubuntu -u root -- sh -c "apt-get update -qq && apt-get install -y bubblewrap"',
+  );
+  assert.equal(
+    extractCopyableCommand('wsl.exe -d ubuntu -- loginctl enable-linger "$(id -un)" (this needs the user\'s own session; run it inside the distro)'),
+    'wsl.exe -d ubuntu -- loginctl enable-linger "$(id -un)"',
+  );
+  assert.equal(
+    extractCopyableCommand('on Windows: git config --global --add safe.directory "//wsl.localhost/*", then restart the app'),
+    'git config --global --add safe.directory "//wsl.localhost/*"',
+  );
+  assert.equal(extractCopyableCommand("reinstall the plugin from Packages"), "");
+});
+
+test("panel shows empty-state install guide and hidden internal helper distro note", async () => {
+  const harness = accessHarness({ locale: "en" });
+  harness.sandbox.fetch = async (/** @type {string} */ input) => {
+    const url = String(input);
+    if (url.startsWith("/api/wsl-env/status")) {
+      return new Response(JSON.stringify({
+        distros: [],
+        internalDistros: ["docker-desktop", "docker-desktop-data"],
+        running: [],
+        cached: [],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ status: "current", installed: "0.33.0", running: "0.33.0", checkedAt: 1 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const element = harness.slotOf("main").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  const shown = texts(panel.current()).join("\n");
+  assert.match(shown, /First-time setup guide \(3 steps\)/u);
+  assert.match(shown, /No distros found\./u);
+  assert.match(shown, /wsl --install/u);
+  assert.match(shown, /docker-desktop, docker-desktop-data/u);
+  panel.unmount();
+});
+
+test("panel gates 1-click bubblewrap install and system fixes behind inline confirmation", async () => {
+  /** @type {Array<{ method: string, url: string }>} */
+  const calls = [];
+  const view = {
+    ...blockedView("Ubuntu"),
+    installable: true,
+    systemRepairable: ["session.linger", "git.win-safe"],
+    failures: [{
+      id: "sandbox.bwrap",
+      detail: "missing",
+      remedy: 'wsl.exe -d Ubuntu -u root -- sh -c "apt-get update -qq && apt-get install -y bubblewrap"',
+    }],
+  };
+  const harness = accessHarness({ locale: "en" });
+  harness.sandbox.fetch = async (/** @type {string} */ input, /** @type {RequestInit} */ init = {}) => {
+    const url = String(input);
+    const method = String(init.method ?? "GET");
+    calls.push({ method, url });
+    if (url.startsWith("/api/wsl-env/status")) {
+      if (method === "GET") {
+        return new Response(JSON.stringify({ distros: ["Ubuntu"], cached: [view], running: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({
+        ...view,
+        verdict: "ready",
+        repaired: true,
+        installable: false,
+        systemRepairable: [],
+        repairs: [{ id: "fix.install", title: "Package installation", status: "ok", detail: "completed" }],
+        failures: [],
+        warnings: [],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ status: "current", installed: "0.33.0", running: "0.33.0", checkedAt: 1 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const element = harness.slotOf("main").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  // Render IssueList while the failure is active to confirm CopyBtn renders on copyable remedies.
+  const issueEl = findElement(panel.current(), (entry) => entry.type?.name === "IssueList" && Array.isArray(entry.props?.items) && entry.props.items.length > 0);
+  assert.ok(issueEl !== undefined);
+  const issueMounted = mountComponent(issueEl.type, issueEl.props);
+  assert.ok(findElement(issueMounted.current(), (entry) => entry.type?.name === "CopyBtn") !== undefined);
+  issueMounted.unmount();
+
+  click(panel.current(), "Fix system setup (2)");
+  await panel.settle(40);
+  assert.ok(!calls.some((c) => c.method === "POST"), "system fix also requires confirmation");
+  assert.ok(buttonOf(panel.current(), "Confirm apply") !== undefined);
+  click(panel.current(), "Cancel");
+  await panel.settle(40);
+
+  click(panel.current(), "Install bubblewrap");
+  await panel.settle(40);
+  assert.ok(!calls.some((c) => c.method === "POST"), "first click opens confirmation instead of installing immediately");
+  assert.ok(buttonOf(panel.current(), "Confirm install (root)") !== undefined);
+  click(panel.current(), "Confirm install (root)");
+  await panel.settle(40);
+  assert.ok(calls.some((c) => c.method === "POST" && c.url.includes("action=install")), "confirming triggers POST ?action=install");
+  panel.unmount();
 });

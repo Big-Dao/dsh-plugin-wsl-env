@@ -191,7 +191,7 @@ await check("pacman installs without refreshing the index, and without reinstall
   const installState = join(stateDir, "install-pacman");
   mkdirSync(installState, { recursive: true });
   const report = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_BWRAP: "no", FAKE_FAMILY: "pacman", FAKE_STATE_DIR: installState }).stdout));
-  assert.match(String(report.checks.find((entry) => entry.id === "sandbox.bwrap")?.remedy), /^wsl\.exe -d ubuntu -u root -- sh -c "pacman -S --noconfirm --needed bubblewrap git ripgrep inotify-tools", or run "pnpm run bootstrap ubuntu --install"$/);
+  assert.match(String(report.checks.find((entry) => entry.id === "sandbox.bwrap")?.remedy), /^wsl\.exe -d ubuntu -u root -- sh -c "pacman -S --noconfirm --needed bubblewrap git ripgrep inotify-tools", run "pnpm run bootstrap ubuntu --install", or run "npx dsh-wsl-doctor --fix --install --yes"$/);
   const fixed = doctor(["--json", "--fix", "--install", "--yes"], { FAKE_BWRAP: "no", FAKE_FAMILY: "pacman", FAKE_STATE_DIR: installState });
   assert.equal(fixed.status, 0, fixed.stderr);
   assert.equal(readFileSync(join(installState, "install-args"), "utf8").trim(), "-d ubuntu -u root -- sh -c pacman -S --noconfirm --needed bubblewrap git ripgrep inotify-tools");
@@ -221,6 +221,39 @@ await check("the git whitelist joins the fixable set behind the confirmation gat
   const trust = report.checks.find((entry) => entry.id === "git.win-safe");
   assert.equal(trust?.status, "ok", "the git.win-safe entry carries the after state");
   assert.equal(report.verdict, "ready");
+});
+
+await check("session.linger enables linger under --fix --yes and stays untouched under --fix-owned", () => {
+  const lingerState = join(stateDir, "linger-state");
+  mkdirSync(lingerState, { recursive: true });
+  const before = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_LINGER: "no", FAKE_STATE_DIR: lingerState }).stdout));
+  assert.equal(before.checks.find((entry) => entry.id === "session.linger")?.status, "warn");
+  const owned = /** @type {Report} */ (JSON.parse(doctor(["--json", "--fix", "--fix-owned"], { FAKE_LINGER: "no", FAKE_STATE_DIR: lingerState }).stdout));
+  assert.equal(owned.checks.some((entry) => entry.id === "fix.linger"), false);
+  const fixed = /** @type {Report} */ (JSON.parse(doctor(["--json", "--fix", "--yes"], { FAKE_LINGER: "no", FAKE_STATE_DIR: lingerState }).stdout));
+  const fix = fixed.checks.find((entry) => entry.id === "fix.linger");
+  assert.equal(fix?.status, "ok");
+  assert.equal(fixed.checks.find((entry) => entry.id === "session.linger")?.status, "ok");
+});
+
+await check("tools.node reports info when missing, ok on ^24.22.3, and warn on unsupported Node", () => {
+  const missing = /** @type {Report} */ (JSON.parse(doctor(["--json", "--quick"]).stdout));
+  assert.equal(missing.checks.find((entry) => entry.id === "tools.node")?.status, "info");
+  const good = /** @type {Report} */ (JSON.parse(doctor(["--json", "--quick"], { FAKE_NODE_VER: "v24.22.3" }).stdout));
+  assert.equal(good.checks.find((entry) => entry.id === "tools.node")?.status, "ok");
+  const old = /** @type {Report} */ (JSON.parse(doctor(["--json", "--quick"], { FAKE_NODE_VER: "v20.11.0" }).stdout));
+  assert.equal(old.checks.find((entry) => entry.id === "tools.node")?.status, "warn");
+});
+
+await check("internal helper distros are skipped in auto mode unless selected via --all or --distro", () => {
+  const env = { FAKE_DISTROS: "ubuntu docker-desktop docker-desktop-data" };
+  const autoRun = /** @type {{ distroVerdicts: Array<{ name: string }>, checks: Array<{ id: string, detail?: string }> }} */ (JSON.parse(doctor(["--json", "--quick"], env).stdout));
+  assert.deepEqual(autoRun.distroVerdicts.map((entry) => entry.name), ["ubuntu"]);
+  assert.match(String(autoRun.checks.find((entry) => entry.id === "host.distros")?.detail), /internal skipped in auto: docker-desktop, docker-desktop-data/);
+  const allRun = /** @type {{ distroVerdicts: Array<{ name: string }> }} */ (JSON.parse(doctor(["--json", "--quick", "--all"], env).stdout));
+  assert.deepEqual(allRun.distroVerdicts.map((entry) => entry.name), ["ubuntu", "docker-desktop", "docker-desktop-data"]);
+  const explicit = /** @type {{ distroVerdicts: Array<{ name: string }> }} */ (JSON.parse(doctor(["--json", "--quick", "--distro", "docker-desktop"], env).stdout));
+  assert.deepEqual(explicit.distroVerdicts.map((entry) => entry.name), ["docker-desktop"]);
 });
 // ── Host-locale output ───────────────────────────────────────────────────────
 // The human skeleton renders in the host's language: catalogs in

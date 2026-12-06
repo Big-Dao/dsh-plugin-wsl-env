@@ -208,6 +208,26 @@ check("only the requested keys change", () => {
     assert.match(run.stderr, /refusing to replace its other overrides/);
     assert.equal(readFileSync(other, "utf8"), "- id: some-other-row\n  config: {}\n");
   });
+
+  check("--network-isolation writes wsl-shell only and --interop-visibility updates both wsl-shell and wsl-fs", () => {
+    const out = join(scratch, "net-interop.yml");
+    const run = helper(["--network-isolation", "none", "--interop-visibility", "disabled", "--out", out]);
+    assert.equal(run.status, 0, run.stderr);
+    const written = readFileSync(out, "utf8");
+    const shell = section(written, "wsl-shell", "wsl-fs");
+    const fs = section(written, "wsl-fs", "persona");
+    assert.match(shell, /^ {14}networkIsolation: none$/m);
+    assert.doesNotMatch(fs, /networkIsolation:/);
+    assert.match(shell, /^ {14}interopVisibility: disabled$/m);
+    assert.match(fs, /^ {14}interopVisibility: disabled$/m);
+
+    const badNet = helper(["--network-isolation", "host"]);
+    assert.equal(badNet.status, 1);
+    assert.match(badNet.stderr, /--network-isolation must be inherit or none/);
+    const badInterop = helper(["--interop-visibility", "off"]);
+    assert.equal(badInterop.status, 1);
+    assert.match(badInterop.stderr, /--interop-visibility must be visible, masked or disabled/);
+  });
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

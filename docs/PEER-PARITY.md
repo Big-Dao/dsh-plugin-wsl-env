@@ -3,8 +3,8 @@
 The agent substrate's text mechanics (`lib/fsio-text.js`) and its provider
 orchestration messages (`lib/fs-substrate.js`, `lib/fsio-agent.js`) are a
 deliberate replica of the pinned peer's fsio module, so the model reads the
-same refusal dialect on both substrates. The **read path** holds end to end;
-the **edit path** carries two declared divergences, listed at the end. This
+same refusal dialect on both substrates. Both the **read path** and the
+**edit path** now hold end to end against `dsh-fs-local@0.2.3-alpha.3`. This
 file records the verification against the real peers.
 
 - Peers: `@deepseek-ai/dsh-fs-local@0.2.3-alpha.3` (the exact version the
@@ -78,14 +78,13 @@ numbers re-anchored; strings identical).
 
 ## Verdict
 
-**The read path is faithful; the edit path differs in two declared places.**
-Every load-bearing line of the read path matches the peer's shipped code. The
-edit path's refusal verb and NUL-sampling bound (divergence 4) and `editText`'s
-missing-file split (divergence 5) are deviations rather than unknown drift:
-divergence 4 is the consequence of `readForEdit` sharing `readWholeText`, whose
-guard is pinned at `test/fsio-agent.test.mjs:409`, and divergence 5 is pinned
-by `test/fs-substrate.test.mjs`. The remaining differences are the substrate's
-declared extensions, listed at the end.
+**Both the read path and the edit path are faithful to `@deepseek-ai/dsh-fs-local@0.2.3-alpha.3`.**
+Every load-bearing line of the read path, edit path, and `FS_PERMISSION_DENIED`
+mapping matches the peer's shipped code; the earlier behavioral divergences (#4,
+#5, #8) were closed and pinned by `test/fsio-agent.test.mjs` and
+`test/fs-substrate.test.mjs`. The remaining entries below are structural or
+protocol-layer differences (version re-verification, collect budget flags,
+agent transport, directory fsync, frame validation).
 
 ## Verified identical (except where marked)
 
@@ -97,12 +96,12 @@ declared extensions, listed at the end.
 | occurrence counting | `:634` non-overlapping left-to-right | `split(needle).length - 1` — equivalent |
 | `applyLiteralEdit` | `:729` empty needle, not-found, and ambiguous refusals; single-pass `split/join` without rescanning | identical |
 | edit refusal strings | `:731`, `:734`, `:735` — `old_string must be a non-empty string` (`FS_EDIT_NOT_FOUND`); ``old_string was not found in "${displayPath}"``; ``old_string matched ${n} times in "${displayPath}"; provide a more specific old_string or set replace_all to true`` (`FS_AMBIGUOUS_EDIT`) | identical |
-| invalid UTF-8, read path | `:332` — ``cannot ${verb} "${displayPath}": invalid UTF-8 text`` (`FS_NOT_TEXT`), verb `read` | identical (the edit path's verb differs; see 4) |
-| binary detection, read path | `:100`/`:374` (sample const, guard), stream at `:460` — 8192-byte sample, NUL check; ``cannot read "${displayPath}": binary file`` (`FS_NOT_TEXT`) | identical — both accept a NUL at offset 8500, past the sample; the edit path's bound differs, see 4 |
+| invalid UTF-8, read & edit paths | `:332` — ``cannot ${verb} "${displayPath}": invalid UTF-8 text`` (`FS_NOT_TEXT`), verb `read` / `edit` | identical (`readWholeText` uses `read`, `readForEdit` uses `edit`) |
+| binary detection, read & edit paths | `:100`/`:374` (8192-byte sample on read); `:656` (full-buffer NUL check on edit) — ``cannot ${verb} "${displayPath}": binary file`` (`FS_NOT_TEXT`) | identical — read accepts NUL at offset 8500; `readForEdit` scans the whole buffer and rejects it with `cannot edit` |
 | size caps | `:390`, `:401` — ``cannot read "${displayPath}": ${size} bytes exceeds the ${maxBytes}-byte limit`` and ``content exceeds the ${maxBytes}-byte limit`` (`FS_TOO_LARGE`) | identical |
 | `writeText` guards | `:493`, `:494`, `:496` — not-regular (`FS_NOT_REGULAR_FILE`), `file no longer exists` / `file changed since it was read` (`FS_STALE_VERSION`) via `writeTarget` at `:1022-1027`, ``cannot overwrite existing "${displayPath}" without reading it first`` (`FS_NOT_OBSERVED`) | identical |
 | `editText` guards — not-regular and stale version | `:940`, `:941` — ``cannot edit "${displayPath}": not a regular file`` (`FS_NOT_REGULAR_FILE`); `file changed since it was read` (`FS_STALE_VERSION`) when the expected version differs (`requireFile` at `:1031-1034`) | identical |
-| `editText` guards — missing file | `:939` — one refusal for every caller: `file changed since it was read` (`FS_STALE_VERSION`), with or without an expected version | **diverges by design** — we split on the caller's evidence: with an expected version `file no longer exists` (`FS_STALE_VERSION`), without one `file does not exist` (`FS_NOT_FOUND`). See 5 |
+| `editText` guards — missing file | `:939` — one refusal for every caller: `file changed since it was read` (`FS_STALE_VERSION`), with or without an expected version | identical (`FS_STALE_VERSION` with `file changed since it was read`) |
 | `listDir` refusal | `:299` — ``cannot list "${displayPath}": not a directory`` (`FS_NOT_DIRECTORY`) | identical |
 | diff-basis gate | `:908` — `existing !== null && Buffer.byteLength(content) < diffBasisMaxBytes` — keyed on the NEW content's size, `null` above the cap (the move path inherits the same keying at `:985`/`:999`) | identical — the gate's new-size keying is inherited by design, not a divergence |
 | outcome shapes | `:916`, `:994` — `operation: "update" \| "create"`, the `missing:${targetKey}` sentinel version (`:1046`), `before`/`after` | identical |
@@ -121,26 +120,17 @@ declared extensions, listed at the end.
    spill-file path we deliberately do not run.
 3. **The transport around the ops** (ACK, KILL, the confined resident) is
    protocol this package owns; the peer has no agent.
-4. **The edit path's read dialect.** `readForEdit` delegates to `readWholeText`
-   (`src/fsio-agent.ts:526`). That is a shared guard rather than a chosen
-   dialect, but a divergence all the same, so it is declared: an edit refused
-   for its bytes reads ``cannot read "…": binary file`` or
-   ``cannot read "…": invalid UTF-8 text`` — verb `read`, where the peer's
-   `readForEdit` (`lib/index.js:652`) says ``cannot edit "…": …``. The NUL
-   check is likewise the read path's 8192-byte sample
-   (`src/fsio-agent.ts:377-384`, guard at `:380`), where the peer scans the
-   whole buffer (`lib/index.js:656`): a file whose first 8192 bytes are clean
-   but that carries a NUL later is edited by us and refused by the peer.
-   Measured on a 9000-byte fixture with a NUL at offset 8500 — ours `EDITED`,
-   the peer `FS_NOT_TEXT: cannot edit "…"`.
-5. **`editText` on a missing file splits by evidence.** An edit that carries an
-   expected version was grounded in a read, so a vanished file is a stale
-   guard (`file no longer exists`, `FS_STALE_VERSION`); an edit with no read
-   behind it names a file that never answered the stat, so it takes the read
-   path's missing-file dialect (`cannot edit "…": file does not exist`,
-   `FS_NOT_FOUND`). The peer throws `file changed since it was read`
-   (`FS_STALE_VERSION`, `lib/index.js:939` via `requireFile` at `:1031`) for
-   both. Pinned by `test/fs-substrate.test.mjs`.
+4. **The edit path's read dialect (closed).** Previously `readForEdit` delegated
+   to `readWholeText`. `readForEdit` (`src/fsio-agent.ts`) now reads raw bytes
+   with verb `"edit"`, scans the full buffer (`raw.includes(0)`) for NUL bytes,
+   and decodes via `decodeUtf8(raw, "edit", target.displayPath)`, matching
+   `dsh-fs-local@0.2.3-alpha.3` (`lib/index.js:652-662`) on both `readForEdit`
+   and `patchText`. Pinned by `test/fsio-agent.test.mjs`.
+5. **`editText` on a missing file (closed).** `src/fs-substrate.ts` (`editText`)
+   now throws `FS_STALE_VERSION` (`cannot edit "${displayPath}": file changed since it was read`)
+   whenever `!existing`, matching `dsh-fs-local@0.2.3-alpha.3`
+   (`lib/index.js:939`) and sibling `patchText`. Pinned by
+   `test/fs-substrate.test.mjs`.
 6. **Publication durability (shell and native agents).** After a publish
    rename/hard-link (`write` or `move`), and after an unlink (`delete`), both
    the shell agent (`sync -d`, best effort) and the native agent (`sync_dir` in
@@ -159,16 +149,12 @@ declared extensions, listed at the end.
    The host always sends numerics, so this is drift-hardening at the trust
    boundary, not a behavioral change for any caller.
 
-8. **Permission classification on the distro path.** The local peer (rc.2 through alpha.3) routes
-   `EACCES`/`EPERM` through `fsErrorFromErrno` to `FS_PERMISSION_DENIED` with
-   ``cannot <op> "<path>": permission denied``. The WSL agent keeps ordinary
-   permission refusals at `FS_IO_ERROR` with the agent's stderr text; only the
-   sandbox's read-only-bind denial is classified as `FS_SANDBOX_DENIED`. This is
-   pinned by `test/fsio-agent.test.mjs` ("a write refused on ordinary
-   permissions keeps its I/O classification"). A consumer that switches between
-   the host and distro backends will see both the code and the text differ for a
-   plain permission refusal: the distro path carries the agent's stderr text,
-   not the peer's `cannot <op> "<path>": …` shape.
+8. **Permission classification on the distro path (closed).** `REASON_CODES.perm`
+   in `src/fsio-agent.ts` now maps ordinary distro permission refusals
+   (`EACCES`/`EPERM`) to `FS_PERMISSION_DENIED`, aligning the error code with
+   `dsh-fs-local`'s `fsErrorFromErrno` while preserving `FS_SANDBOX_DENIED`
+   for kernel read-only-bind (`read-only file system`) refusals on mutations.
+   Pinned by `test/fsio-agent.test.mjs`.
 
 ## The peer's 0.2.2 operations: implemented over protocol v7
 

@@ -54,6 +54,7 @@ doctor 通过三个入口输出同源报告；侧边栏 **WSL 环境** 面板经
 | `SANDBOX_INVALID_ROOT` | configuration | `sandbox.grants`（`writableRoots` 语法与物理目录核验）、`sandbox.deny-reads`（名单格式、违规条目及与 `writableRoots` 重叠校验；`additionalWritableRoots` 与工作区物理判定在首次使用时检查） | 额外可写目录配置格式错误、指向跨环境路径或未通过物理目录存在性校验；或 `denyReads` 名单覆盖了工作区或某个 `writableRoots` 条目；或遮蔽条目未通过内核核对（位于大小写不敏感文件系统上，或发行版缺少校验能力）。不合规范的名单条目（UNC、盘符或相对路径）会在配置行启动与 `doctor` 检查中标出 |
 | `FS_OUTSIDE_DISTRO` | policy | `config.effective`（生效的 `distro` 值） | 配置固定为特定发行版且启用隔离时，目标路径指向另一发行版共享；或变更请求携带的沙箱策略工作区归属另一发行版 |
 | `FS_READ_DENIED` | policy | —（每次调用按物理路径动态判定；配置同步与前置开关见 `sandbox.deny-reads`） | 该路径被 `denyReads` 名单隐藏：属于操作者配置策略，每次调用按物理路径实时比对，doctor 无法预先判定；具体含义与解除方式见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#错误码) |
+| `FS_PERMISSION_DENIED` | data | — | 发行版返回常规权限拒绝（`EACCES`/`EPERM`，与沙箱只读挂载导致的 `FS_SANDBOX_DENIED` 区分） |
 | `FS_IO_ERROR` | environment | `distro.reachable`、`distro.disk`、`host.disk`、`agent.handshake`、`agent.home-writable`、`functional.exec`、`functional.fs` | 兜底 I/O 故障：常驻 agent 失联、发行版无响应、磁盘空间耗尽或路径无法映射 |
 | `FS_NOT_FOUND` | data | — | 目标路径不存在（常规缺失响应） |
 | `FS_NOT_REGULAR_FILE` | data | — | 在要求普通文件的操作中遇到了目录、符号链接或设备节点 |

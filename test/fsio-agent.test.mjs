@@ -963,12 +963,12 @@ checks.push(["the same signature is sandbox-classified ONLY on the mutation path
   await assert.rejects(() => fs.stat("/doc/gone"), (error) => /** @type {{code?: string}} */ (error).code === "FS_IO_ERROR");
 }]);
 
-checks.push(["a write refused on ordinary permissions keeps its I/O classification", async () => {
+checks.push(["a write refused on ordinary permissions maps to FS_PERMISSION_DENIED", async () => {
   const fs = new DistroFs({
     agent: asAgent(cannedAgent({ exitCode: 1, stdout: Buffer.alloc(0), stderr: fsLine("perm", "Permission denied") })),
     distro: DISTRO,
   });
-  await assert.rejects(() => fs.writeFileAtomic("/doc/file.txt", "content"), (error) => /** @type {{code?: string}} */ (error).code === "FS_IO_ERROR");
+  await assert.rejects(() => fs.writeFileAtomic("/doc/file.txt", "content"), (error) => /** @type {{code?: string}} */ (error).code === "FS_PERMISSION_DENIED");
 }]);
 
 // --- the arms the batch-road checks never reached ---------------------------
@@ -1022,7 +1022,7 @@ checks.push(["listChildren's batched stat/list dialect maps every record shape",
     const fake = fakeResident({ fsb: async () => ({ exitCode: 0, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) }) });
     await assert.rejects(new DistroFs({ agent: fake, distro: DISTRO }).listChildren(target), (error) => /** @type {{ code?: string }} */ (error).code === code && match.test(/** @type {Error} */ (error).message));
   };
-  await rejects(`BAD 1|perm|${b64("permission denied")}\n`, "FS_IO_ERROR", /permission denied/);
+  await rejects(`BAD 1|perm|${b64("permission denied")}\n`, "FS_PERMISSION_DENIED", /permission denied/);
   await rejects(`BAD 1|notfound|${b64("no such directory")}\n`, "FS_NOT_FOUND", /not found/);
   await rejects(`OK 1|${statRecord("f").toString("base64")}\n`, "FS_NOT_DIRECTORY", /not a directory/);
   await rejects(`OK 1|${statRecord("d").toString("base64")}\nBAD 2|io|${b64("list failed")}\n`, "FS_IO_ERROR", /list failed/);
@@ -1116,7 +1116,7 @@ checks.push(["the pipelined read road continues past a full first chunk and neve
   });
   await assert.rejects(
     new DistroFs({ agent: refused, distro: DISTRO }).readWholeText(fakeTarget("/f.txt")),
-    (error) => /** @type {{ code?: string }} */ (error).code === "FS_IO_ERROR" && /permission denied/.test(/** @type {Error} */ (error).message),
+    (error) => /** @type {{ code?: string }} */ (error).code === "FS_PERMISSION_DENIED" && /permission denied/.test(/** @type {Error} */ (error).message),
   );
 }]);
 
@@ -1280,6 +1280,50 @@ checks.push(["readTextForDiff degrades to null when the probe itself fails", asy
     distro: DISTRO,
   });
   assert.equal(await fs.readTextForDiff(fakeTarget("/guarded.txt"), 1024), null, "a failed stat serves no diff basis, loudly null");
+}]);
+
+checks.push(["readForEdit checks NUL across the whole buffer and uses the edit verb on failures", async () => {
+  const lateNul = Buffer.concat([Buffer.alloc(8500, 65), Buffer.from([0]), Buffer.alloc(499, 66)]);
+  const fsLateNul = new DistroFs({
+    agent: fakeResident({
+      fs: async ({ op }) => {
+        if (op === "stat") return { exitCode: 0, stdout: statRecord("f"), stderr: Buffer.alloc(0) };
+        return { exitCode: 0, stdout: lateNul, stderr: Buffer.alloc(0) };
+      },
+    }),
+    distro: DISTRO,
+  });
+  const text = await fsLateNul.readWholeText(fakeTarget("/late-nul.txt"));
+  assert.equal(text.length, 9000, "readWholeText still samples only the first 8192 bytes");
+  await assert.rejects(
+    () => fsLateNul.readForEdit(fakeTarget("/late-nul.txt")),
+    (error) => codeOf(error) === "FS_NOT_TEXT" && /cannot edit "\/late-nul\.txt": binary file/.test(/** @type {Error} */ (error).message),
+  );
+
+  const fsBadUtf8 = new DistroFs({
+    agent: fakeResident({
+      fs: async ({ op }) => {
+        if (op === "stat") return { exitCode: 0, stdout: statRecord("f"), stderr: Buffer.alloc(0) };
+        return { exitCode: 0, stdout: Buffer.from([0xff, 0xfe]), stderr: Buffer.alloc(0) };
+      },
+    }),
+    distro: DISTRO,
+  });
+  await assert.rejects(
+    () => fsBadUtf8.readForEdit(fakeTarget("/bad-utf8.txt")),
+    (error) => codeOf(error) === "FS_NOT_TEXT" && /cannot edit "\/bad-utf8\.txt": invalid UTF-8 text/.test(/** @type {Error} */ (error).message),
+  );
+
+  const fsMissing = new DistroFs({
+    agent: fakeResident({
+      fs: async () => ({ exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from("no such file"), reason: "notfound" }),
+    }),
+    distro: DISTRO,
+  });
+  await assert.rejects(
+    () => fsMissing.readForEdit(fakeTarget("/missing.txt")),
+    (error) => codeOf(error) === "FS_NOT_FOUND" && /cannot edit "\/missing\.txt": not found/.test(/** @type {Error} */ (error).message),
+  );
 }]);
 
 for (const [name, fn] of checks) await check(name, fn);

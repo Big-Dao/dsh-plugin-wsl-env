@@ -150,7 +150,7 @@ export interface ResolvedTarget {
 const REASON_CODES: Record<string, string> = {
   notfound: "FS_NOT_FOUND",
   notdir: "FS_NOT_DIRECTORY",
-  perm: "FS_IO_ERROR",
+  perm: "FS_PERMISSION_DENIED",
   loop: "FS_IO_ERROR",
   exists: "FS_NOT_OBSERVED",
   stale: "FS_STALE_VERSION",
@@ -531,7 +531,7 @@ export class DistroFs {
    *   continues from its end.
    * @returns the file's bytes.
    */
-  private async readWhole(target: ResolvedTarget, signal: AbortSignal | undefined, maxBytes = Number.MAX_SAFE_INTEGER, first?: { chunk: Buffer, window: number }): Promise<Buffer> {
+  private async readWhole(target: ResolvedTarget, signal: AbortSignal | undefined, maxBytes = Number.MAX_SAFE_INTEGER, first?: { chunk: Buffer, window: number }, verb: "read" | "edit" = "read"): Promise<Buffer> {
     const linuxPath = uncToPosix(target.targetKey)?.linuxPath ?? target.displayPath;
     const chunks: Buffer[] = [];
     let offset = 0;
@@ -539,23 +539,40 @@ export class DistroFs {
     let window = first?.window ?? 0;
     for (;;) {
       if (chunk === undefined) {
-        throwIfAborted(signal, "read");
+        throwIfAborted(signal, verb);
         window = Math.min(FS_READ_CHUNK_BYTES, maxBytes - offset + 1);
         const result = await this.request("read", [linuxPath, String(offset), String(window)], signal);
-        if (result.exitCode !== 0) throw this.fail("read", result, target.displayPath);
+        if (result.exitCode !== 0) throw this.fail(verb, result, target.displayPath);
         chunk = result.stdout;
       }
       if (chunk.length === 0) break;
       chunks.push(chunk);
       offset += chunk.length;
       if (offset > maxBytes) {
-        throw new FsCodedError(`cannot read "${target.displayPath}": content exceeds the ${maxBytes}-byte limit`, "FS_TOO_LARGE");
+        throw new FsCodedError(`cannot ${verb} "${target.displayPath}": content exceeds the ${maxBytes}-byte limit`, "FS_TOO_LARGE");
       }
       // A short window is the end of the file.
       if (chunk.length < window) break;
       chunk = undefined;
     }
     return Buffer.concat(chunks, offset);
+  }
+
+  /**
+   * Read a whole regular file's bytes, using the pipelined frame order when
+   * the resident advertises concurrent frame dispatch.
+   *
+   * @param target - the resolved file.
+   * @param signal - aborts the read.
+   * @param verb - operation name for error and abort messages.
+   * @returns the complete raw bytes.
+   */
+  private async readRawWhole(target: ResolvedTarget, signal: AbortSignal | undefined, verb: "read" | "edit"): Promise<Buffer> {
+    const starting = this.ensureStarted();
+    if (starting !== undefined) await starting;
+    return this.supportsPipeline()
+      ? this.readWholePipelined(target, signal, verb)
+      : this.statThenReadWhole(target, signal, verb);
   }
 
   /**
@@ -566,9 +583,7 @@ export class DistroFs {
    * @returns the full decoded text, byte-for-byte.
    */
   async readWholeText(target: ResolvedTarget, signal?: AbortSignal): Promise<string> {
-    const starting = this.ensureStarted();
-    if (starting !== undefined) await starting;
-    const raw = this.supportsPipeline() ? await this.readWholePipelined(target, signal) : await this.statThenReadWhole(target, signal);
+    const raw = await this.readRawWhole(target, signal, "read");
     if (raw.subarray(0, BINARY_SAMPLE_BYTES).includes(0)) {
       throw new FsCodedError(`cannot read "${target.displayPath}": binary file`, "FS_NOT_TEXT");
     }
@@ -581,11 +596,12 @@ export class DistroFs {
    *
    * @param target - the resolved file.
    * @param signal - aborts the read.
+   * @param verb - operation name for error and abort messages.
    * @returns the file's bytes.
    */
-  private async statThenReadWhole(target: ResolvedTarget, signal: AbortSignal | undefined): Promise<Buffer> {
-    await this.statRegularFile(target, "read", signal);
-    return this.readWhole(target, signal);
+  private async statThenReadWhole(target: ResolvedTarget, signal: AbortSignal | undefined, verb: "read" | "edit" = "read"): Promise<Buffer> {
+    await this.statRegularFile(target, verb, signal);
+    return this.readWhole(target, signal, Number.MAX_SAFE_INTEGER, undefined, verb);
   }
 
   /**
@@ -609,11 +625,12 @@ export class DistroFs {
    *
    * @param target - the resolved file.
    * @param signal - aborts the read.
+   * @param verb - operation name for error and abort messages.
    * @returns the file's bytes.
    */
-  private async readWholePipelined(target: ResolvedTarget, signal: AbortSignal | undefined): Promise<Buffer> {
+  private async readWholePipelined(target: ResolvedTarget, signal: AbortSignal | undefined, verb: "read" | "edit" = "read"): Promise<Buffer> {
     const linuxPath = uncToPosix(target.targetKey)?.linuxPath ?? target.displayPath;
-    throwIfAborted(signal, "read");
+    throwIfAborted(signal, verb);
     // The stat decides whether the read may run. Its refusal aborts this
     // controller, so a serial resident drops the queued frame instead of
     // dispatching it after the refusal (a FIFO would block it until timeout).
@@ -621,7 +638,7 @@ export class DistroFs {
     const forwardAbort = () => readAbort.abort(signal?.reason);
     if (signal?.aborted) readAbort.abort(signal.reason);
     else signal?.addEventListener("abort", forwardAbort, { once: true });
-    const info = this.statRegularFile(target, "read", signal);
+    const info = this.statRegularFile(target, verb, signal);
     const read = this.request("read", [linuxPath, "0", String(FS_READ_CHUNK_BYTES), "regular"], readAbort.signal);
     // The read's rejection must not go unhandled when the stat's refusal is
     // the one reported; the same settlement detaches the caller's listener.
@@ -635,8 +652,8 @@ export class DistroFs {
       throw error;
     }
     const first = await read;
-    if (first.exitCode !== 0) throw this.fail("read", first, target.displayPath);
-    return this.readWhole(target, signal, Number.MAX_SAFE_INTEGER, { chunk: first.stdout, window: FS_READ_CHUNK_BYTES });
+    if (first.exitCode !== 0) throw this.fail(verb, first, target.displayPath);
+    return this.readWhole(target, signal, Number.MAX_SAFE_INTEGER, { chunk: first.stdout, window: FS_READ_CHUNK_BYTES }, verb);
   }
 
   /**
@@ -958,9 +975,13 @@ export class DistroFs {
    * @returns the LF-normalized content and its line-ending style.
    */
   async readForEdit(target: ResolvedTarget, signal?: AbortSignal): Promise<{ content: string, lineEndings: "LF" | "CRLF" }> {
-    const raw = await this.readWholeText(target, signal);
-    const lineEndings = detectLineEndings(raw);
-    return { content: normalizeLineEndings(raw), lineEndings };
+    const raw = await this.readRawWhole(target, signal, "edit");
+    if (raw.includes(0)) {
+      throw new FsCodedError(`cannot edit "${target.displayPath}": binary file`, "FS_NOT_TEXT");
+    }
+    const decoded = decodeUtf8(raw, "edit", target.displayPath);
+    const lineEndings = detectLineEndings(decoded);
+    return { content: normalizeLineEndings(decoded), lineEndings };
   }
 
   /**

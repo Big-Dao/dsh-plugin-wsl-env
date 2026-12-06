@@ -241,6 +241,16 @@ export declare class DistroFs {
      */
     private readWhole;
     /**
+     * Read a whole regular file's bytes, using the pipelined frame order when
+     * the resident advertises concurrent frame dispatch.
+     *
+     * @param target - the resolved file.
+     * @param signal - aborts the read.
+     * @param verb - operation name for error and abort messages.
+     * @returns the complete raw bytes.
+     */
+    private readRawWhole;
+    /**
      * Read a whole regular UTF-8 file, rejecting binaries and invalid UTF-8.
      *
      * @param target - the resolved file.
@@ -254,6 +264,7 @@ export declare class DistroFs {
      *
      * @param target - the resolved file.
      * @param signal - aborts the read.
+     * @param verb - operation name for error and abort messages.
      * @returns the file's bytes.
      */
     private statThenReadWhole;
@@ -278,6 +289,7 @@ export declare class DistroFs {
      *
      * @param target - the resolved file.
      * @param signal - aborts the read.
+     * @param verb - operation name for error and abort messages.
      * @returns the file's bytes.
      */
     private readWholePipelined;

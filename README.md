@@ -1,174 +1,204 @@
+<div align="center">
+
+<img src="assets/icon.svg" alt="dsh-plugin-wsl-env" width="72" height="72" />
+
 # dsh-plugin-wsl-env
 
-**English** · [中文](docs/README.zh.md)
+**Run the Windows [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) desktop app natively inside WSL 2** — commands, files, and the GUI terminal execute inside your distro while the UI stays on Windows, sandboxed with `bubblewrap` and credential isolation, with zero in-distro servers or open ports.
 
 [![CI](https://github.com/Big-Dao/dsh-plugin-wsl-env/actions/workflows/ci.yml/badge.svg)](https://github.com/Big-Dao/dsh-plugin-wsl-env/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-plugin-wsl-env)](https://www.npmjs.com/package/dsh-plugin-wsl-env)
+[![downloads](https://img.shields.io/npm/dm/dsh-plugin-wsl-env)](https://www.npmjs.com/package/dsh-plugin-wsl-env)
+[![Listed on DSH Plugin Hub](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/big-dao/dsh-plugin-wsl-env)
 [![license](https://img.shields.io/npm/l/dsh-plugin-wsl-env)](LICENSE)
 
-Turns a WSL 2 distro into the execution environment of a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) desktop session: commands, files and the terminal all run inside the distro, while the harness stays on Windows. DeepSeek Harness ships in two forms — an npm CLI with a web UI, and a desktop app for macOS and Windows; this plugin serves one combination only, the desktop app on Windows with the project in a WSL 2 distro. No service installed in the distro, no port opened; confined commands run under the `bubblewrap` sandbox.
+**English** · [中文](docs/README.zh.md)
 
-**Measured highlights** ([performance benchmarks](docs/PERFORMANCE.md)):
-- **Zero 9p latency tax**: the resident native agent reads/writes ext4 directly (`stat` p95 **2.7 ms**, `listDir` **5.1 ms**, 16 concurrent reads **2.4–4.1 ms**; Git snapshot calls drop from **~232 ms → ~1.6 ms**, saving >1.4 s per snapshot).
-- **Zero server install, zero open ports**: communicates over a single `wsl.exe` stdio pipe, with built-in Desktop skills (`app.asar`) transparently preserved.
-- **Works out of the box with sandboxing on**: `sessionSandbox: auto` uses a persistent systemd user scope when ready and automatically falls back to per-command `bubblewrap` confinement otherwise (fail-closed).
+[3-minute install](#install) · [Highlights](#why-this-plugin) · [Comparison](#how-it-compares) · [Sandbox & denyReads](#sandbox) · [Benchmarks](docs/PERFORMANCE.md)
 
-![Without the plugin: the desktop app runs entirely on Windows — commands land in CMD/PowerShell, files reach the distro over a 9p share](docs/screenshots/without-plugin.svg)
+</div>
 
-![With the plugin: the GUI and model calls stay on Windows, commands and files run in the distro, joined by one stdio pipe](docs/screenshots/with-plugin.svg)
+| Before: commands hit CMD/PowerShell and files cross a 9p share | After: desktop UI stays on Windows; commands, files & sandbox live in ext4 |
+|---|---|
+| ![Without the plugin: the desktop app runs entirely on Windows — commands land in CMD/PowerShell, files reach the distro over a 9p share](docs/screenshots/without-plugin.svg) | ![With the plugin: the GUI and model calls stay on Windows, commands and files run in the distro, joined by one stdio pipe](docs/screenshots/with-plugin.svg) |
 
-![Open a WSL distro folder in the picker and get a native Linux terminal inside the distro](docs/screenshots/terminal.png)
+---
 
-**New here?** Start with [docs/QUICKSTART.md](docs/QUICKSTART.md).
+- **Native ext4 speed without the 9p tax** ([benchmarks](docs/PERFORMANCE.md)): the built-in static musl resident agent reads and writes ext4 directly — `stat` p95 **2.7 ms**, `listDir` **5.1 ms**, 16 concurrent reads **2.4–4.1 ms**, 200-symlink listing **6.1 ms**; Git snapshot calls drop from **~232 ms → ~1.6 ms** (saving >1.4 s per snapshot).
+- **In-distro kernel sandboxing & credential hiding**: confined sessions run under `bubblewrap` + a `systemd` user scope (`sessionSandbox: auto`, failing back to per-command isolation automatically and failing closed if `bwrap` is missing). Supports `denyReads` (hide `~/.ssh`, `.env`, etc.), `socketIsolation`, `interopVisibility`, and `networkIsolation` (`--unshare-net`), while honestly reporting `enforcement: partial`.
+- **Visual sidebar Policy Card — no hand-editing YAML**: switch `Standard` / `Balanced` / `Strict` postures, auto-detect and authorize `writableRoots` toolchain caches (`~/.npm`, `~/.cargo`, `~/.cache`, etc.), toggle `denyReads` rules, and check/install `bubblewrap` right in the sidebar.
+- **Zero daemon install, zero open ports, mixed-workspace safe**: communicates over a single `wsl.exe` stdio pipe, leaves no `~/.vscode-server` directory, opens no listening ports, and preserves `app.asar` built-in skills; distro folders run in WSL while Windows folders stay native in the same process.
+
+> **10-second precheck (no repo clone, no Node.js needed in WSL)**: run `npx -y dsh-plugin-wsl-env` from a Windows terminal to check WSL 2, `bubblewrap`, and `systemd` readiness right now. New users: start with [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
 ## Why this plugin
 
-"When the agent keeps failing on a WSL project, make the desktop app work directly in the distro's environment — no moving, no service, no giving up the sandbox."
+Developing a WSL 2 repository with a Windows desktop coding agent normally triggers three mismatches at once:
 
-- The model's strength is POSIX, its weakness CMD/PowerShell: a Windows workspace gets only the weakness, and a WSL workspace gets `wsl.exe` wrapping that loses environment and state. This plugin runs the scripts unchanged in a persistent distro session.
-- Commands run in the distro's login shell: `PATH`, `nvm`, `cargo`, `pyenv` and rc files all apply.
-- No service in the distro, no port; the only persisted artifact is the agent cache under `~/.cache/dsh-wsl/agent/`.
-- Confined commands run under `bubblewrap` by default; without bwrap the command fails, never runs unconfined.
-- The environment is per session: a distro folder runs in the distro, a Windows folder stays Windows — both in one process.
-- GUI integrated: the folder picker lists distros, the terminal opens in the distro, the model sees listening ports.
+1. **Shell mismatch**: models are trained on POSIX, not CMD/PowerShell — quoting, paths, and `nvm`/`cargo`/`pyenv`/rc files break on Windows, while naive `wsl.exe` command wrappers lose `cwd` and shell state on every call.
+2. **I/O & search mismatch**: reading small files across `\\wsl.localhost\...` (9p) is slow and strips POSIX symlinks, executable bits, and native `rg` `.gitignore` handling. Running the native agent and distro `rg` inside Linux eliminates the boundary tax.
+3. **Sandbox mismatch**: Windows restricted ACL tokens cannot touch WSL (`wsl.exe` fails with `Wsl/E_ACCESSDENIED`), forcing tools to choose between working on WSL and disabling sandboxing. This plugin moves `bubblewrap` confinement inside the distro and fails closed when unavailable.
 
-The full argument (why Linux rather than PowerShell, value and costs) is in [docs/VALUE.md](docs/VALUE.md).
+| Visual sandbox & cache policy card | Sidebar one-click diagnostics & health |
+|---|---|
+| ![Sidebar sandbox and toolchain cache policy card: posture presets, writableRoots, and denyReads](docs/screenshots/policy-card.png) | ![Sidebar WSL environment panel showing distro health and full diagnostic check details](docs/screenshots/wsl-panel.png) |
+| **Picker lists installed WSL distros** | **Native Linux terminal opens in the session** |
+| ![The directory picker listing Windows paths and installed WSL distros](docs/screenshots/picker.png) | ![The GUI terminal running native Linux toolchains inside the distro workspace](docs/screenshots/terminal.png) |
+| **Sidebar file tree & code preview from ext4** | **`probe:sandbox` kernel confinement verified** |
+| ![The GUI file tree and code preview served directly from distro ext4](docs/screenshots/preview.png) | ![Live bubblewrap sandbox probe passing all checks and blocking out-of-workspace writes](docs/screenshots/sandbox.png) |
+
+The full value case and trade-offs are in [docs/VALUE.md](docs/VALUE.md).
 
 ## Install
 
-The desktop app has no `dsh` executable; install and verify in three steps (**no repo clone required**):
+The desktop app has no `dsh` executable; install and verify in three steps (**no repo clone or in-distro Node.js required**):
 
-1. **Add the plugin**: open **Plugins** → **Add plugin**, enter `dsh-plugin-wsl-env`, and enable it. (With the experimental **Custom plugin indexes** bundle on, you can also install from **Discover** by adding `https://big-dao.github.io/dsh-plugin-wsl-env/index.json`; see [market/README.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.md).)
-2. **Install `bubblewrap` and recommended CLI tools** inside the target distro — after adding the plugin you can click **Quick check** in the sidebar **WSL environment** panel and confirm the one-click **Install bubblewrap** button, click **Copy command** on any remedy, or run `npx dsh-wsl-doctor --fix --install --yes` (replace `<distro>`, e.g. `Ubuntu`):
+1. **Add the plugin**: open **Plugins → Add plugin**, enter `dsh-plugin-wsl-env`, and enable it. (Also indexed on DSH Plugin Hub, dsh-plugin-shop, and DSH Market Pro; with **Custom plugin indexes** enabled, you can add `https://big-dao.github.io/dsh-plugin-wsl-env/index.json` under **Discover** — see [market/README.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.md).)
+2. **Install `bubblewrap` and recommended CLI tools**: click **Quick check** in the sidebar **WSL environment** panel and confirm the one-click **Install bubblewrap** action, run `npx dsh-wsl-doctor --fix --install --yes`, or run in PowerShell (replacing `<distro>`, e.g. `Ubuntu`):
    ```powershell
    wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"
    ```
-3. **Restart and verify**: restart the app, open a folder under `\\wsl.localhost\<distro>\...` (internal `docker-desktop` / `docker-desktop-data` helper distros are filtered automatically), and type `/wsl-doctor` in the composer — or run the zero-clone doctor directly from a Windows terminal:
+3. **Restart and verify**: restart the app, open a folder under `\\wsl.localhost\<distro>\...` (internal `docker-desktop` / `docker-desktop-data` helper distros are skipped automatically), and type `/wsl-doctor` in the composer — or run the standalone doctor from any Windows terminal:
    ```powershell
    npx -y dsh-plugin-wsl-env
    ```
 
-Remaining prerequisites (no Node.js needed inside the distro):
+Prerequisites and optional enhancements:
 
 | Prerequisite | Notes |
 |---|---|
-| Windows 10/11 + WSL 2 + ≥1 distro | `wsl.exe -l -v` shows `VERSION 2`; otherwise `wsl.exe --install` |
-| Optional: systemd + Linger (persistent dev servers) | With the shipped `sessionSandbox: auto`, missing systemd/Linger automatically falls back to per-command `bubblewrap` confinement; to keep background processes alive across commands, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, and run `loginctl enable-linger "$USER"` once |
+| Windows 10/11 + WSL 2 + ≥1 distro | `wsl.exe -l -v` shows `VERSION 2`; otherwise run `wsl.exe --install` |
+| Optional: systemd + Linger (persistent dev servers) | With the shipped `sessionSandbox: auto`, missing systemd/Linger falls back to per-command `bubblewrap` isolation; to keep background processes alive across commands, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, and run `loginctl enable-linger "$USER"` once |
 | Optional: `inotify-tools` (live file watching) | Not required; falls back to polling when absent |
 
-The plugin never edits the installed `resources/app.asar` and transparently delegates read-only access for packaged built-in skills. The sidebar **WSL environment** panel shows the installed and running plugin versions, checks the registry through the host's plugin manager, and offers a one-click upgrade when a newer stable release exists; installing again from the Plugins page remains the fallback. An upgrade takes effect after a restart, or after a page reload when the host reports HMR applied it. Uninstall on the Plugins page, then `~/.cache/dsh-wsl` can be deleted. Details in [docs/QUICKSTART.md](docs/QUICKSTART.md).
+Notes:
+- Never edits `resources/app.asar` and transparently delegates read-only access for packaged built-in skills.
+- The sidebar **WSL environment** panel reports installed/running versions, checks for updates via the host plugin manager, and offers a one-click upgrade (takes effect on restart, or page reload when HMR applies).
+- Uninstall on the **Plugins** page, then optionally remove `~/.cache/dsh-wsl` in WSL. Details in [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
 ## Using it
 
-Open a distro folder as the workspace, e.g. `\\wsl.localhost\ubuntu\home\you\project`.
+Open any WSL distro folder as the workspace, e.g. `\\wsl.localhost\ubuntu\home\you\project`:
 
-- A folder opened in any distro runs in that distro.
-- Commands run in the distro's login shell; `/home/you/x` and `\\wsl.localhost\ubuntu\home\you\x` are the same file.
-- **New terminal** opens a shell in the same distro and directory.
-- The model sees listening ports and returns dev-server URLs (WSL 2 forwards localhost).
-- Permissions: `read-only` / `workspace-write` (default) / `danger-full-access`; only the last runs without the sandbox.
-- The sidebar **WSL environment** panel diagnoses per distro; see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
+- **Session-scoped routing**: directory picker, shell commands, file tools, and search route into that distro, while Windows folders opened in another session stay on the host.
+- **Login shell & unified coordinates**: commands execute in the distro's login shell; `/home/you/x` and `\\wsl.localhost\ubuntu\home\you\x` address the exact same file.
+- **In-distro GUI terminal**: **New terminal** opens a Linux shell in the matching distro and workspace directory.
+- **Dev-server awareness**: listening ports are surfaced in `DSH_WSL_PORTS` so the model can return clickable localhost URLs (forwarded by WSL 2).
+- **Three permission modes**: `read-only`, `workspace-write` (default), and `danger-full-access`; only `danger-full-access` runs unconfined.
+- **Sidebar control & diagnostics**: use the **WSL environment** panel to inspect per-distro health and adjust sandbox policies; see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
 
 ## Do I need this plugin?
 
-If the harness can run entirely inside the distro, skip this plugin: install the CLI in the distro (commands in [QUICKSTART §0](docs/QUICKSTART.md)). Use this plugin when the harness must stay on Windows:
+If your workflow allows running the DSH CLI inside WSL directly, skip this plugin and install the CLI inside your distro (commands in [QUICKSTART §0](docs/QUICKSTART.md)). Use this plugin when you want the **Windows desktop app**:
 
-| Setup | What to use |
+| Setup | Recommended option |
 |---|---|
-| a terminal or browser UI is enough | the CLI inside the distro |
-| the Windows desktop app, commands and files in the distro | this plugin |
-| one session reaching both Windows and WSL folders | this plugin |
+| Terminal or browser UI inside WSL is enough | Install the DSH CLI inside the distro |
+| Windows desktop app with commands & files running in WSL 2 | **Use this plugin** |
+| Single desktop process spanning both Windows and WSL folders | **Use this plugin** |
 
-One trap: the `desktop` profile name is owned by the Electron app, and the npm CLI refuses to manage its plugins — use the in-app Plugins page. Full comparison in [docs/VALUE.md](docs/VALUE.md).
+Note: the `desktop` profile name is owned by the Electron app, so the npm CLI refuses to manage its plugins — always add/update via the in-app **Plugins** page. Full decision guide in [docs/VALUE.md](docs/VALUE.md).
 
 ## How it compares
 
-| | Desktop remote (VS Code, ZCode) | This plugin |
-|---|---|---|
-| Inside the distro | a helper server | one cached agent binary |
-| Network | a listening port | none |
-| Command sandbox | none | `bubblewrap` |
-| Removal | delete the server | delete the cache |
+How `dsh-plugin-wsl-env` compares with other ways of working on WSL from Windows ([full comparison](docs/VALUE.md#3-comparison-with-alternatives)):
 
-A desktop remote is more mature; a CLI inside WSL is simpler. This plugin is for: the harness stays on Windows and commands must be sandboxed.
+| | Unintegrated UNC folder | Desktop remote / plain bridges (VS Code, etc.) | `dsh-plugin-wsl-env` |
+|---|---|---|---|
+| **Shell & toolchain** | Windows host | Inside the distro | Distro login shell (`PATH`, `nvm`, `cargo`, `pyenv`) |
+| **File I/O & search** | 9p share (slow, loses POSIX modes) | Native in distro | **Static musl resident agent** (ext4 direct, `stat` 2.7 ms, Git 1.6 ms) |
+| **Kernel sandbox** | None (Windows ACL cannot reach WSL) | None | **`bubblewrap` + systemd scope (fail-closed)** |
+| **Credential protection** | None | None | **`denyReads` (`.ssh`, `.env`) + `networkIsolation`** |
+| **Setup & UI control** | Manual trial and error | Manual config files | **Sidebar visual Policy Card + `/wsl-doctor`** |
+| **In-distro footprint / ports** | None | Server directory + listening port | **Zero servers, zero ports** (stdio pipe + cached binary) |
+| **Clean removal** | None | Delete remote server directory | Uninstall plugin; optionally delete `~/.cache/dsh-wsl` |
+
+> Honest trade-off: mature remote-editor setups like VS Code Remote-WSL offer decades of editor integration, and running the CLI directly inside WSL has zero bridging layer. This plugin specifically bridges **DSH Desktop on Windows + WSL 2 execution + kernel sandboxing**.
 
 ## Configure
 
-Settings live on named rows in `$DSH_HOME/profiles/<name>/cordis.patch.yml`. `wsl-shell`/`wsl-fs` are nested inside `preset-wsl`; overriding them by id does not work — override the whole row (generate the block with `npx dsh-wsl-preset`; see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)). To opt into the confined `ctx.environments` WSL transports, start from the minimal fragment [`examples/environment-wsl.cordis.patch.yml`](examples/environment-wsl.cordis.patch.yml). Every key and recipe is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md); [`cordis.patch.yml`](cordis.patch.yml) is the commented reference for the shipped values.
+The fastest way to configure settings is the visual **Policy Card** in the sidebar **WSL environment** panel: set your default distro, `sessionSandbox`, and `agentBackend`, pick a security posture (`Standard` / `Balanced` / `Strict`), auto-detect and create `writableRoots` toolchain cache directories, and toggle `denyReads` entries without editing YAML. Changes sync cleanly across `preset-wsl` (`wsl-shell`/`wsl-fs`), `subprocess-wsl`, `fs-routing`, and `sandbox-wsl`.
+
+For CLI or manual overrides in `$DSH_HOME/profiles/<name>/cordis.patch.yml`:
+- `wsl-shell` and `wsl-fs` live inside `preset-wsl`, so override the whole row block (generate it with `npx dsh-wsl-preset`; see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+- To opt into the confined `ctx.environments` WSL providers, start from [`examples/environment-wsl.cordis.patch.yml`](examples/environment-wsl.cordis.patch.yml).
+- Full key reference in [docs/CONFIGURATION.md](docs/CONFIGURATION.md); shipped defaults in [`cordis.patch.yml`](cordis.patch.yml).
 
 ## Architecture
 
 ```text
-app level (per process)
+app level (per process, coordinate-routed)
 ├─ directory-picker-wsl, workspace-files, subprocess-wsl
-├─ fs-routing: root filesystem routed by path
-└─ auto-preset: binds the wsl preset when a session opens a distro folder
+├─ fs-routing: root filesystem (distro UNC -> WSL, drive letters -> host)
+├─ sandbox-wsl: confines host-plane Git/worktree calls inside the distro
+├─ auto-preset: binds wsl preset when a session opens a distro folder
+└─ environment-wsl / environment-wsl-config (optional): confined ctx.environments handles
 
 wsl preset (per session)
-├─ wsl-shell: commands
-└─ wsl-fs: file operations
+├─ wsl-shell: login shell execution
+└─ wsl-fs: resident agent file tools (version-guarded writes + bwrap double-check)
 ```
 
-Commands and file operations go through a resident agent in the distro (systemd user scope + `bubblewrap` profile). Distro UNC paths route to the distro; drive-letter paths stay on the host. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Commands and file operations run through a resident native agent in the distro (`systemd` user scope + `bubblewrap` profile); distro UNC paths route to the distro while drive-letter paths stay on the host. Full architecture and error reference in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Sandbox
 
-| Mode | What a command can do |
+| Mode | Access inside the distro |
 |---|---|
-| `read-only` | read the whole distro (a `denyReads` list can hide paths from this — see CONFIGURATION); only a fresh `/dev` is mounted, nothing else writable |
-| `workspace-write` | plus the session workspace and any configured `writableRoots` |
-| `danger-full-access` | no sandbox |
+| `read-only` | Read the distro (except paths masked by `denyReads`); only a fresh `/dev` is writable |
+| `workspace-write` | Plus the session workspace and any granted `writableRoots` |
+| `danger-full-access` | No sandbox (requires approval) |
 
-Without `bubblewrap`, confined commands report `SANDBOX_UNAVAILABLE` and do not run. Enforcement is `partial`: a process inside the distro can still start Windows programs through `/mnt/c`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#sandbox) and [SECURITY.md](SECURITY.md).
-
-An optional `denyReads` list hides credential paths from a confined session — commands, the file tools (reads and changes) and searches; it is off by default. Under the default configuration the command plane does not stop a read through a Windows program: add `interopVisibility: masked` and `socketIsolation: strict` for that. See [Hidden paths (denyReads)](docs/CONFIGURATION.md#hidden-paths-denyreads).
+- **Fail-closed**: without usable `bubblewrap`, confined commands reject with `SANDBOX_UNAVAILABLE` rather than running unconfined; a broken agent fails closed with `FS_IO_ERROR`.
+- **Honest enforcement boundary (`partial`)**: processes in the distro can still invoke Windows executables via `/mnt/c` interop, which Linux namespaces cannot govern, so `enforcement` always reports `partial`.
+- **Hardening options**: enable `denyReads` together with `interopVisibility: masked` and `socketIsolation: strict` to close interop/systemd-bus read escapes on the command plane, and set `networkIsolation: none` for `--unshare-net`. Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#sandbox), [SECURITY.md](SECURITY.md), and [docs/CONFIGURATION.md](docs/CONFIGURATION.md#hidden-paths-denyreads).
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| every command reports `SANDBOX_UNAVAILABLE` | install `bubblewrap` in the distro, or set `sandbox: false` |
-| the session refuses before the first command | run `pnpm run doctor`; enable systemd and linger, or set `sessionSandbox` to `auto` or `false` on `wsl-shell` and `wsl-fs` |
-| `glob` and `grep` are slow in the distro, or fail with exit 127 (no `rg`) | run `pnpm run bootstrap <distro>` and use its printed install command to install `ripgrep`; a user-local install under `~/.local/bin` is not on the PATH commands run with |
-| `npm install` / `pnpm add` fail with `EROFS` | the sandbox grants only the workspace by default; configure `writableRoots` on `wsl-shell` and `wsl-fs` (e.g. `~/.npm`, `~/.cache`, `~/.local/share/pnpm`); see [CONFIGURATION](docs/CONFIGURATION.md#toolchain-caches-and-extra-writable-roots) |
-| the Plugins page finishes without feedback | trust the profile's `package.json` and its `dsh.profile.bundles` entry: the plugin listed there is installed |
-| a profile patch for `wsl-shell`/`wsl-fs` changes nothing | those rows are nested inside `preset-wsl`. Run `pnpm run preset --check <patch>`; it fails with the complete block to paste |
-| changes to `src/` or `client/` have no effect after rebuilding | run `pnpm run sync:windows`, then restart the app |
+| Every command reports `SANDBOX_UNAVAILABLE` | Click **Install bubblewrap** in the sidebar **WSL environment** panel, install `bubblewrap` in WSL, or set `sandbox: false` |
+| Session refuses before the first command | Run `pnpm run doctor`; enable systemd and linger, or keep `sessionSandbox: auto` (or set `sessionSandbox: false`) |
+| `glob` and `grep` are slow or exit with 127 (no `rg`) | Run `pnpm run bootstrap <distro>` and follow its install command for `ripgrep` (user-local `~/.local/bin` is often absent from non-interactive PATH) |
+| `npm install` / `pnpm add` / `cargo` fail with `EROFS` | Only the workspace is writable by default; enable toolchain `writableRoots` (`~/.npm`, `~/.cache`, `~/.local/share/pnpm`, etc.) in the sidebar Policy Card or on `wsl-shell` and `wsl-fs` ([CONFIGURATION](docs/CONFIGURATION.md#toolchain-caches-and-extra-writable-roots)) |
+| Plugins page finishes without feedback | Check the profile's `package.json` under `dsh.profile.bundles`: if `dsh-plugin-wsl-env` is listed, it is installed |
+| Manual `wsl-shell` / `wsl-fs` patch has no effect | Both are nested inside `preset-wsl`; run `pnpm run preset --check <patch>` to print the full replacement block |
+| Changes under `src/` or `client/` have no effect after rebuild | Run `pnpm run sync:windows` to update the Windows runtime mirror, then restart the app |
 
-More error codes in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#error-codes); what the plugin does not do is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+More error codes in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#error-codes); non-goals and known limits in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
 ## Development
 
 ```bash
-pnpm install           # development dependencies
-pnpm run build         # compile src/ into lib/ and bundle client/ into client.js (committed)
-pnpm test              # style, links, requirement citations, doc consistency, syntax, build consistency, types, unit tests
-pnpm run test:coverage # unit tests with coverage thresholds
-pnpm run sync:windows  # update the Windows-side copy the app loads
+pnpm install           # dev & peer test dependencies (runtime package has zero dependencies)
+pnpm run build         # compile src/ to lib/ and bundle client/ into client.js (committed)
+pnpm test              # style, links, requirements, doc consistency, syntax, build, types, unit tests
+pnpm run test:coverage # unit tests with per-module & global coverage thresholds
+pnpm run sync:windows  # update the Windows mirror loaded by the desktop app
 ```
 
-Node `^22.19.0 || >=24.0.0`; `src/` is TypeScript and `client/` holds the web client modules, while `lib/` and root `client.js` are committed build outputs. Real-machine probes run on Windows + WSL only. See [CONTRIBUTING.md](CONTRIBUTING.md) and `test/probe/`.
+Requires Node `^22.19.0 || >=24.0.0`; `src/` holds TypeScript sources and `client/` holds web client modules, while `lib/` and root `client.js` are committed build artifacts. Real-machine probes under `test/probe/` run on Windows + WSL 2. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
 | Document | Content |
 |---|---|
-| [docs/QUICKSTART.md](docs/QUICKSTART.md) | first run, recipes, compatibility |
-| [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | ext4 agent vs 9p, measured latency, how to reproduce |
-| [docs/MIGRATION.md](docs/MIGRATION.md) | upgrading from earlier versions, release gates |
-| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | the tested Windows/WSL/distro matrix and scope decisions |
-| [docs/API.md](docs/API.md) | the package's subpath exports at a glance |
-| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | every configuration key and how to override it |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | services, path routing, sandbox, error codes |
-| [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | what the plugin does not do |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | current plan and deferred work |
-| [docs/ROADMAP-1.0.md](docs/ROADMAP-1.0.md) | the 1.0 and ecosystem plan |
-| [docs/VALUE.md](docs/VALUE.md) | value and trade-offs |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | development loop, gates, probes |
-| [SECURITY.md](SECURITY.md) | private vulnerability reporting |
-| [SUPPORT.md](SUPPORT.md) | supported versions and support channels |
-| [docs/RELEASING.md](docs/RELEASING.md) | release checklist |
+| [docs/QUICKSTART.md](docs/QUICKSTART.md) | 3-minute setup, recipes, compatibility |
+| [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | ext4 agent vs 9p benchmarks and reproduction scripts |
+| [docs/MIGRATION.md](docs/MIGRATION.md) | Upgrading across versions and release gates |
+| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | Tested Windows/WSL/distro matrix and support scope |
+| [docs/API.md](docs/API.md) | Package subpath exports reference |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Configuration keys, security postures, and override rules |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Service composition, path routing, sandbox, error codes |
+| [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | Non-goals and declared operational boundaries |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Native agent architecture plan and deferred items |
+| [docs/ROADMAP-1.0.md](docs/ROADMAP-1.0.md) | 1.0 roadmap and ecosystem integration plan |
+| [docs/VALUE.md](docs/VALUE.md) | Value proposition and alternative trade-offs |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Development loop, CI gates, and probe suite |
+| [SECURITY.md](SECURITY.md) | Security model, `partial` enforcement scope, disclosure |
+| [SUPPORT.md](SUPPORT.md) | Supported platforms/peers and feedback channels |
+| [docs/RELEASING.md](docs/RELEASING.md) | Release checklist and verification automation |
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE) — issues, compatibility reports, and stars are welcome on [GitHub](https://github.com/Big-Dao/dsh-plugin-wsl-env).

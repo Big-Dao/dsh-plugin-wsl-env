@@ -16,6 +16,26 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-12-07
+
+Refreshed plugin icon, bilingual README, architecture diagrams and UI
+screenshots now ship in the package; full `0.2.3-alpha.4` peer-parity re-walk.
+
+### Changed
+
+- **Packaged branding and docs refresh**: the new `assets/icon.svg`
+  (Windows-to-WSL portal motif), the rewritten bilingual `README.md` /
+  `docs/README.zh.md`, dark architecture diagrams and updated screenshots
+  (including `wsl-panel.png` and `policy-card.png`) are included in the npm
+  package and GitHub Release.
+- **`docs/PEER-PARITY.md` re-walked against `0.2.3-alpha.4`**: every table row
+  re-anchored to `@deepseek-ai/dsh-util-file-operations@0.2.3-alpha.4`
+  (where the shared file rules now live), alpha.4 integrity values recorded;
+  no string or behavior drift, no source change, peer floor stays
+  `>=0.2.3-alpha.3`. `docs/REQUIREMENTS.zh.md` (R16) updated.
+- `test/fs-routing.test.mjs` also asserts that `distroContains` treats the
+  child path's distro name case-insensitively.
+
 ## [0.34.0] - 2026-12-07
 
 Visual sandbox and toolchain cache Policy Card, optional `environment-wsl`

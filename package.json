@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-wsl-env",
-  "version": "0.34.0",
+  "version": "0.34.1",
   "description": "WSL 2 native execution environment with bubblewrap sandbox for DeepSeek Harness Desktop on Windows — 在 WSL 2 发行版中原生执行命令、文件与终端，默认通过 bubblewrap 沙箱隔离",
   "keywords": [
     "deepseek-harness",

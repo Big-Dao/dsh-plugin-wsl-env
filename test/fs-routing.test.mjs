@@ -51,7 +51,8 @@ check("distroContains checks the distro coordinate and normalizes segments", () 
   assert.equal(distroContains(parent, "C:\\proj\\a.ts"), false, "a host path is not in the distro");
   assert.equal(distroContains(parent, "\\\\wsl.localhost\\ubuntu\\home\\you\\proj\\..\\other"), false, "dot-dot segments escape");
   assert.equal(distroContains("\\\\wsl.localhost\\ubuntu\\", "\\\\wsl.localhost\\ubuntu\\etc\\hosts"), true, "the distro root contains");
-  assert.equal(distroContains("\\\\wsl.localhost\\Ubuntu\\home", "\\\\wsl.localhost\\ubuntu\\home\\x"), true, "the distro name is case-insensitive");
+  assert.equal(distroContains("\\\\wsl.localhost\\Ubuntu\\home", "\\\\wsl.localhost\\ubuntu\\home\\x"), true, "the distro name is case-insensitive on the parent");
+  assert.equal(distroContains(parent, "\\\\wsl.localhost\\UBUNTU\\home\\you\\proj\\a.ts"), true, "the distro name is case-insensitive on the child too");
 });
 
 check("inputIsDistro names the distro for UNC inputs only", () => {

@@ -10,7 +10,7 @@ docs/ 各篇里的行为承诺登记成带编号的需求条目，并给每条�
 复核了 doctor 与更新检查线（新增 R26–R28，R20 的测试文件数随发版刷新）；
 R29 的基线为 0.25.0（2026-11-11），R30 的基线为 0.26.0（2026-11-12）。R32 的基线为 0.31.0（2026-12-01）。
 R33 的基线为 0.33.0（2026-12-06）；同版复核了 `R12`、`OI-4` 与 `OI-5` 的结项状态。
-`0.34.0` 预发版复核了 `R2`、`R5`、`R13`、`R14`、`R16`、`R20` 的现行实现，并增补 `R34`–`R36`；后续提交对齐 `dsh 0.2.3-alpha.4`、`environment-wsl` 协议 1.0、根 `sandbox-wsl` 安全对齐并新增 `R37`。
+`0.34.0` 预发版复核了 `R2`、`R5`、`R13`、`R14`、`R16`、`R20` 的现行实现，并增补 `R34`–`R36`；后续提交对齐 `dsh 0.2.3-alpha.4`、`environment-wsl` 协议 1.0、根 `sandbox-wsl` 安全对齐并新增 `R37`。`0.34.1` 完成 `PEER-PARITY` 对 `0.2.3-alpha.4`（含 `dsh-util-file-operations`）的全表逐行重锚定。
 其余条目仍以上次全表核验为准。每次发版，或 CI 配置、
 覆盖率阈值等可核验项变更后，本表须重新核验；一切以仓库现状为准。
 
@@ -52,7 +52,7 @@ R33 的基线为 0.33.0（2026-12-06）；同版复核了 `R12`、`OI-4` 与 `OI
 | R13 | 会话级 systemd scope：命令共享后台进程/真实 `/tmp`/`ps`，scope 随会话结束停止；默认 `sessionSandbox: "auto"` 在缺失 systemd/linger 时平滑回退按命令隔离并给非阻断提示 | ADR 0001；README/CONFIGURATION/LIMITATIONS 的 `sessionSandbox` 条 | ①②③⑤：scope 生命周期（agent 为主进程、refcount、dispose stop）、默认 `sessionSandbox: "auto"` 优雅回退、`false` 退出与 `true` 严格拒绝、systemd/linger/systemd-run 四项预检与缓存策略成文；`/tmp` 与后台进程的保真边界限定在 runtime 开时 | `session-scope.test.mjs`、`session-runtime.test.mjs`、`preflight.test.mjs`、`provider.test.mjs`；真机会话验证（active scope、跨命令后台/`/tmp`、会话结束 0 units） | 硬崩溃可能留下 stale scope（启动清扫未随发，入 LIMITATIONS）；受限写入已共享 runtime，读仍走无约束共享 agent，根级 fs-routing 不持有 session runtime |
 | R14 | bootstrap：bwrap/ripgrep 等的就地体检与安装（覆盖 `apt-get`/`dnf`/`pacman`/`zypper`/`apk` 五大包管理器家族） | README「Install」「Troubleshooting」；CONFIGURATION | ①②⑤：`--install` 与只读体检两式、五家族检测与包命令、体检对象、错误消息补救指引成文 | 0.7.4 起脚本随包（`files` 收录，补救指引在 npm 安装下可用） | 脚本本身无 CI 腿（真机排错路径覆盖） |
 | R15 | 错误码方言：每个 `FS_*` 码给出抛出者、含义、解除条件；`wsl.exe` 自身失败显式收编 | ARCHITECTURE「Error codes」表 | ①②：逐码三列成表；两类历史隐形失败（UTF-16 stdout、cwd 回退 exit 0）收编；`FS_OUTSIDE_DISTRO` 独立成码的理由明文 | `fs-decisions.test.mjs`、`fsio-agent.test.mjs`、`fs-substrate.test.mjs`、`provider.test.mjs`（断言码与消息） | — |
-| R16 | 对端 parity 合同：fsio 文本机制逐字节复刻钉死的对端版本，闭合 `@deepseek-ai/dsh-fs-local@0.2.3-alpha.3` 行为差异 | PEER-PARITY 全文 | ①④⑥：钉版、验证方法（npm pack 逐函数比对）、验证日期、已闭合差异（`EACCES`/`EPERM`→`FS_PERMISSION_DENIED`、`readForEdit` 全量扫描 NUL 与 `edit` 方言、缺失文件 `editText`→`FS_STALE_VERSION`）、刻意分歧逐条声明、bump 钉版即重跑的维护规则 | `fsio-agent.test.mjs`、`fs-substrate.test.mjs`、`fsio-text.test.mjs`；对端比对为手动方法 | 钉版升级后需重跑比对（维护规则） |
+| R16 | 对端 parity 合同：fsio 文本机制逐字节复刻钉死的对端版本，闭合 `@deepseek-ai/dsh-fs-local@0.2.3-alpha.4` / `@deepseek-ai/dsh-util-file-operations@0.2.3-alpha.4` 行为差异（兼容下限保持 `>=0.2.3-alpha.3`） | PEER-PARITY 全文 | ①④⑥：钉版、验证方法（npm pack 逐函数比对）、验证日期、已闭合差异（`EACCES`/`EPERM`→`FS_PERMISSION_DENIED`、`readForEdit` 全量扫描 NUL 与 `edit` 方言、缺失文件 `editText`→`FS_STALE_VERSION`）、刻意分歧逐条声明、bump 钉版即重跑的维护规则 | `fsio-agent.test.mjs`、`fs-substrate.test.mjs`、`fsio-text.test.mjs`；对端比对为手动方法 | 钉版升级后需重跑比对（维护规则） |
 | R17 | 常驻 agent 协议：帧写出后的 ACK 握手超时与 ACK 计时执行看门狗、只读帧才重放、逐流输出上限、sha256 部署校验、租约存活、进程组两段杀 | CHANGELOG 0.3.0/0.6.0/0.7.3；PARITY Phase 1/Phase 3 | ①②④：每条健壮性属性有规格出处与实证记录；「EXEC/变异 FS 帧禁止盲重发」是写明的不变量 | `agent-protocol.test.mjs`（HELLO 版本+摘要）、`agent.test.mjs`、`agent-exec.test.mjs`（truncated 旗标）、`agent-fs-script.test.mjs`；probe:agent、probe:exec | — |
 | R18 | 配置面：每键默认值成文；层组合语义（整行替换、不深合并、后层胜） | CONFIGURATION；`cordis.patch.yml` 头注 | ⑤：随发键成表、未列表键点名；覆盖方式的正确心智模型（整行替换）成文 | `composition.test.mjs`（层组合）；`style.mjs`（`files` 契约） | — |
 | R19 | 非目标集：不做什么与为什么 | LIMITATIONS 开篇原则；PARITY「Not applicable」 | ③：已知极限入册；不适用项「记下来免得像遗漏」 | —（文档性） | — |

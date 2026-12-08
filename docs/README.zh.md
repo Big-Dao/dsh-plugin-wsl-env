@@ -22,6 +22,8 @@
 |---|---|
 | ![没有插件：桌面应用全部运行在 Windows——命令落在 CMD/PowerShell，文件经 9p 共享访问发行版](screenshots/without-plugin.zh.svg) | ![有插件：界面与模型调用留在 Windows，命令与文件进发行版，中间只有一条 stdio 管道](screenshots/with-plugin.zh.svg) |
 
+**先看 18 秒（真实界面录屏，非演示动画）**：[中文 GIF](screenshots/demo.zh.gif) · [英文 GIF](screenshots/demo.gif) · [MP4](screenshots/demo.zh.mp4)
+
 ---
 
 - **原生 ext4 速度，摆脱 9p 延迟税**（[性能基准](PERFORMANCE.zh.md)）：内置静态 musl 原生 agent 直读写发行版 ext4 —— `stat` p95 **2.7 ms**、目录列举 **5.1 ms**、16 并发读取 **2.4–4.1 ms**、200 符号链接目录 **6.1 ms**；Git 快照单次调用从 **~232 ms 降至 ~1.6 ms**（单次快照节省 >1.4 s）。

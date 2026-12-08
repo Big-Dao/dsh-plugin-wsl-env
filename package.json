@@ -227,6 +227,8 @@
     "docs/preview.zh.svg",
     "docs/screenshots/*.png",
     "docs/screenshots/*.svg",
+    "docs/screenshots/*.gif",
+    "docs/screenshots/*.mp4",
     "docs/PERFORMANCE.md",
     "docs/COMPATIBILITY.md",
     "docs/CONFIGURATION.md",

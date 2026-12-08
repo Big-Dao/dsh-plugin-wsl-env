@@ -71,6 +71,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 | 前置条件 | 说明 |
 |---|---|
 | Windows 10/11 + WSL 2 + 至少 1 个发行版 | `wsl.exe -l -v` 应显示 `VERSION 2`；未安装可执行 `wsl.exe --install` |
+| DSH `>= 0.2.3-alpha.3` | 公开桌面安装包与 npm `latest` 目前都还是 `0.2.2-rc.5`，会以 `incompatible-version` 拒绝安装本插件；它需要的 seam 在 alpha 通道上（`npm i -g @deepseek-ai/dsh@alpha`，或在应用提供 alpha 通道时切换）。安装前先用 `dsh --version` 确认 |
 | 可选：systemd + Linger（保留后台 dev server） | 默认 `sessionSandbox: auto` 在缺少 systemd/Linger 时自动回退为单命令 `bubblewrap` 隔离；若需后台服务跨命令存活，请在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，执行 `wsl --shutdown` 后运行一次 `loginctl enable-linger "$USER"` |
 | 可选：`inotify-tools`（实时文件监听） | 非必须；未安装时自动回退轮询监听 |
 

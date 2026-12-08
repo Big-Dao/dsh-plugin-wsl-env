@@ -20,6 +20,7 @@
  */
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { resolve as pathResolve } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { FileSystemSkillProvider } from "@deepseek-ai/dsh-skill-filesystem";
 import { WslFileSystem } from "../lib/index.js";
@@ -47,13 +48,19 @@ const TREE = new Map([
 ]);
 
 /**
- * Normalize a Linux coordinate the way a Windows host would have shifted it:
- * `path.resolve('/home/x')` on Windows yields `C:\home\x`, which the plugin
- * maps to `/mnt/c/home/x`. The tree is keyed by the distro spelling.
+ * The drive a Windows host resolves a POSIX path against (`D:` on the GitHub
+ * runner, `C:` on a desktop); the plugin maps `<drive>:\home\x` back to
+ * `/mnt/<drive>/home/x`. Empty on a POSIX host, where nothing shifts.
+ */
+const HOST_MOUNT = /^([A-Za-z]):/.exec(pathResolve(PROJECT))?.[1]?.toLowerCase() ?? "";
+const HOST_MOUNT_PREFIX = HOST_MOUNT === "" ? "" : `/mnt/${HOST_MOUNT}`;
+
+/**
+ * Undo that shift so the tree stays keyed by the distro spelling.
  * @param {string} linux - the coordinate the substrate was handed.
  * @returns {string} the tree key.
  */
-const keyOf = (/** @type {string} */ linux) => linux.replace(/^\/mnt\/c(?=\/)/i, "");
+const keyOf = (/** @type {string} */ linux) => (HOST_MOUNT_PREFIX === "" ? linux : linux.replace(/^\/mnt\/[a-z](?=\/)/i, ""));
 
 const toTarget = (/** @type {string} */ linux) => ({ displayPath: linux, targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}${linux.replaceAll("/", "\\")}`) });
 
@@ -129,9 +136,8 @@ it("the candidate's instruction file is the entry the consumer re-resolved, and 
   // the filesystem maps to `/mnt/c/home/andy/proj` — the documented
   // project-root boundary (LIMITATIONS, "Bundled skills"). The expectation
   // follows the host: the round trip itself is what must hold on both.
-  const windowsHost = process.platform === "win32";
-  const projectLinux = (/** @type {string} */ rest) => (windowsHost ? `/mnt/c/home/andy/proj${rest}` : `/home/andy/proj${rest}`);
-  const userLinux = (/** @type {string} */ rest) => (windowsHost ? `/mnt/c/home/andy/.agents${rest}` : `/home/andy/.agents${rest}`);
+  const projectLinux = (/** @type {string} */ rest) => `${HOST_MOUNT_PREFIX}/home/andy/proj${rest}`;
+  const userLinux = (/** @type {string} */ rest) => `${HOST_MOUNT_PREFIX}/home/andy/.agents${rest}`;
   const uncOf = (/** @type {string} */ linux) => `\\\\wsl.localhost\\ubuntu${linux.replaceAll("/", "\\")}`;
   const { provider, fs } = boot();
   const found = await provider.list({ cwd: PROJECT });

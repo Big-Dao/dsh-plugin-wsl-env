@@ -24,6 +24,8 @@
 
 ---
 
+**See it in 18 seconds** (screen-captured from the real UI, not a mock): [GIF](docs/screenshots/demo.gif) · [Chinese GIF](docs/screenshots/demo.zh.gif) · [MP4](docs/screenshots/demo.mp4)
+
 - **Native ext4 speed without the 9p tax** ([benchmarks](docs/PERFORMANCE.md)): the built-in static musl resident agent reads and writes ext4 directly — `stat` p95 **2.7 ms**, `listDir` **5.1 ms**, 16 concurrent reads **2.4–4.1 ms**, 200-symlink listing **6.1 ms**; Git snapshot calls drop from **~232 ms → ~1.6 ms** (saving >1.4 s per snapshot).
 - **In-distro kernel sandboxing & credential hiding**: confined sessions run under `bubblewrap` + a `systemd` user scope (`sessionSandbox: auto`, failing back to per-command isolation automatically and failing closed if `bwrap` is missing). Supports `denyReads` (hide `~/.ssh`, `.env`, etc.), `socketIsolation`, `interopVisibility`, and `networkIsolation` (`--unshare-net`), while honestly reporting `enforcement: partial`.
 - **Visual sidebar Policy Card — no hand-editing YAML**: switch `Standard` / `Balanced` / `Strict` postures, auto-detect and authorize `writableRoots` toolchain caches (`~/.npm`, `~/.cargo`, `~/.cache`, etc.), toggle `denyReads` rules, and check/install `bubblewrap` right in the sidebar.

@@ -77,6 +77,8 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 - 侧边栏 **WSL 环境** 面板会展示已安装与运行中版本，通过宿主的插件管理器检查更新并提供一键升级；升级通常在重启应用后生效（若宿主报告已通过 HMR 热更新，刷新页面即可）。
 - 卸载请在 Plugins 页面移除插件，之后可按需清理发行版内的 `~/.cache/dsh-wsl`。详细操作见 [QUICKSTART.zh.md](QUICKSTART.zh.md)。
 
+用着顺手？点个 Star 能让更多在 Windows 上被 PowerShell 折腾的人找到它；遇到问题就运行 `npx -y dsh-plugin-wsl-env --bundle doctor.json` 导出诊断包再开 issue——这条引导也会出现在 doctor 的 READY 行里，全程不收集任何遥测。
+
 ## 使用
 
 在桌面端打开任意 WSL 发行版目录作为工作区（例如 `\\wsl.localhost\ubuntu\home\you\project`）：

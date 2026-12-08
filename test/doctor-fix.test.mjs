@@ -267,6 +267,12 @@ const en = JSON.parse(readFileSync(join(ROOT, "locale", "doctor", "en.json"), "u
 const zh = JSON.parse(readFileSync(join(ROOT, "locale", "doctor", "zh.json"), "utf8"));
 assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), "catalog key parity");
 
+// A ready verdict asks for feedback; a blocked one does not (it has fixes to apply).
+assert.match(doctorT("verdict.invite"), /github\.com\/Big-Dao\/dsh-plugin-wsl-env/u, "the invite names the repository once, no telemetry");
+setDoctorLocale("zh");
+assert.match(doctorT("verdict.invite"), /star/u);
+setDoctorLocale("en");
+
 // Placeholders substitute; an unknown placeholder stays visible for triage.
 assert.equal(doctorT("summary", { ok: 1, warn: 0, fail: 0, info: 2 }), "1 ok, 0 warn, 0 fail, 2 info");
 assert.equal(doctorT("ports.title", { distro: "ubuntu" }), "listening ports in ubuntu");

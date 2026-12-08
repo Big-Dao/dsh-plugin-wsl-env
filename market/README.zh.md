@@ -33,11 +33,17 @@ scripts/market-regen.sh
 
 脚本会克隆或更新一份浅克隆的 Harness 仓库（默认位于
 `~/.cache/dsh-market/deepseek-harness`，可通过 `--checkout <dir>` 或
-`DSH_MARKET_CHECKOUT` 覆盖），通过 Corepack 使用 pnpm 安装生成器，并对
+`DSH_MARKET_CHECKOUT` 覆盖），通过 Corepack 使用 pnpm 安装生成器（宿主没有
+Corepack 时按 Harness 仓库锁定的版本回退到 `npx -y pnpm@<version>`），并对
 `plugins.txt` 执行生成。整个过程不执行任何插件代码——生成器仅读取 manifest
 与 tarball，符合上游文档声明的安全边界。执行完成后提交 `index.json`
 （以及新产生的 `icons/`）；凡涉及 `market/` 的推送均会触发 `Market pages`
 工作流部署更新后的索引。
+
+发版流程会自动做这件事：`Release` 工作流在 npm 开始提供新版本后运行同一脚本，
+索引有变化就以 `Regenerate the market index for <version>` 提交到 `main`，
+继而触发 `Market pages` 部署。手动重新生成仍可用于刷新 GitHub stars 与 npm 周下载量
+这类排序快照。
 
 未重新生成前，索引保持上次构建时的快照状态（所列版本、dist-tags、GitHub stars 与
 npm 周下载量均非实时数据）。索引卡片展示的标题、描述、图标和作者均来源于各插件

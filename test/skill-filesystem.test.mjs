@@ -124,14 +124,24 @@ it("the candidate's instruction file is the entry the consumer re-resolved, and 
   // Whatever the host did to the spelling, the identity must come back whole:
   // this is the round trip that failed on Windows hosts. The plugin's
   // processPath answers the UNC identity, which must resolve yet again.
+  //
+  // On a Windows host the POSIX cwd resolves to `C:\home\andy\proj`, which
+  // the filesystem maps to `/mnt/c/home/andy/proj` — the documented
+  // project-root boundary (LIMITATIONS, "Bundled skills"). The expectation
+  // follows the host: the round trip itself is what must hold on both.
+  const windowsHost = process.platform === "win32";
+  const projectLinux = (/** @type {string} */ rest) => (windowsHost ? `/mnt/c/home/andy/proj${rest}` : `/home/andy/proj${rest}`);
+  const userLinux = (/** @type {string} */ rest) => (windowsHost ? `/mnt/c/home/andy/.agents${rest}` : `/home/andy/.agents${rest}`);
+  const uncOf = (/** @type {string} */ linux) => `\\\\wsl.localhost\\ubuntu${linux.replaceAll("/", "\\")}`;
   const { provider, fs } = boot();
   const found = await provider.list({ cwd: PROJECT });
   const byName = new Map((Array.isArray(found) ? found : found.candidates).map((c) => [c.name, c]));
-  assert.equal(byName.get("probe-skill")?.path, "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj\\.agents\\skills\\probe-skill\\SKILL.md");
-  assert.equal(byName.get("user-skill")?.path, "\\\\wsl.localhost\\ubuntu\\home\\andy\\.agents\\skills\\user-skill\\SKILL.md");
-  for (const candidate of byName.values()) {
-    assert.ok(candidate.path, `${candidate.name}: the candidate records its instruction file`);
+  assert.equal(byName.get("probe-skill")?.path, uncOf(projectLinux("/.agents/skills/probe-skill/SKILL.md")));
+  assert.equal(byName.get("user-skill")?.path, uncOf(userLinux("/skills/user-skill/SKILL.md")));
+  for (const [name, linux] of [["probe-skill", projectLinux("/.agents/skills/probe-skill/SKILL.md")], ["user-skill", userLinux("/skills/user-skill/SKILL.md")]]) {
+    const candidate = byName.get(name);
+    assert.ok(candidate?.path, `${name}: the candidate records its instruction file`);
     const again = await fs.resolve(candidate.path);
-    assert.equal(again.displayPath.endsWith("/SKILL.md"), true, `${candidate.name}: the recorded path resolves again`);
+    assert.equal(again.displayPath, linux, `${name}: the recorded path resolves again to the same identity`);
   }
 });

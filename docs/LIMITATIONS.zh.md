@@ -56,6 +56,7 @@
   （`/etc/wsl.conf` 的 `automount.root`）时读不到。
 - **Desktop 安装包的内置 skill 经宿主 `LocalFileSystem` 只读委托提供**：应用的 `node_modules` 打在
   `app.asar` 归档内，`/mnt/c/…/app.asar/…` 在发行版内不是目录。`wsl-fs` 对指向宿主机 `*.asar` 归档内的只读操作（`resolve`、`lstat`、`stat`、`readText`、`streamText`、`readBytes`、`readByteRange`、`listDir`）直接委托宿主 `LocalFileSystem`（Electron 原生支持读取 `.asar`），从而保留内置 `dsh-doc` 等 skill；针对 `.asar` 路径的写删改仍保持 fail-closed 拒绝。
+- **用户级与项目级 skill 也经 `wsl-fs` 发现，`displayPath` 往返已对齐宿主**：上游把 `listDir` 返回的 Linux `displayPath` 用宿主的 `path.join` 拼上 `SKILL.md` 再 `resolve`，在 Windows 上得到无盘符的 `\home\…` 形式；`wsl-fs` 的 `resolve` 把这种形式读回它来源的 Linux 路径（2026-12-08 修复，此前整个 skill 根被跳过）。已知边界：上游 Chokidar 在宿主上无法 watch `\\wsl.localhost\…\.agents\skills`（`EISDIR`），会话的 skill 目录因此带「发现不完整」标记；项目级 skill 的增删靠每次查找重新发现，而不是实时 watch。读取失败的根会由 `wsl-preflight` 在会话里点名（根 + 错误码），见 CONFIGURATION「沙箱与预检」。
 
 ## 沙箱
 

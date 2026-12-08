@@ -13,10 +13,11 @@
  */
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { apply } from "../lib/preflight.js";
+import { skillRootProblems } from "../lib/preflight.js";
 import { bwrapFailure } from "../lib/sandbox-core.js";
 
 if (process.platform === "win32") {
@@ -48,7 +49,7 @@ const fakeWsl = async (name, marker) => {
  * A stand-in cordis context: records logs, captures the agent/created listener,
  * answers the live-agent sweep.
  * @param {Array<{id: string, session?: {header?: {cwd?: string | undefined}}}>} live - the sweep's agents.
- * @returns {{ logger: { debug: (m: string) => void, warn: (m: string) => void }, agents: { list: () => unknown[] }, on: (event: string, listener: (payload: unknown) => void) => () => boolean, warns: string[], debugs: string[], handlers: Record<string, (payload: unknown) => void>, fire: (payload: unknown, settleMs?: number) => Promise<void>, ctx: Record<string, unknown> }}
+ * @returns {{ logger: { debug: (m: string) => void, warn: (m: string) => void }, agents: { list: () => unknown[] }, on: (event: string, listener: (payload: unknown) => void) => () => boolean, warns: string[], debugs: string[], handlers: Record<string, (payload: unknown) => void>, fire: (payload: unknown, settleMs?: number) => Promise<void>, ctx: Record<string, unknown>, fs: unknown }}
  */
 const fakeCtx = (live = []) => {
   /** @type {string[]} */
@@ -85,6 +86,8 @@ const fakeCtx = (live = []) => {
       if (settleMs > 0) await new Promise((resolve) => setTimeout(resolve, settleMs));
     },
     ctx: /** @type {Record<string, unknown>} */ ({}),
+    /** The preset's filesystem stand-in; undefined means the row mounted without one. */
+    fs: undefined,
   };
 };
 
@@ -100,7 +103,7 @@ const wireCtx = (f) => ({
   // The real context serves a service this row does not inject only through
   // `get`; a property read throws. The real-cordis check below pins that.
   /** @param {string} name - the service name. */
-  get: (name) => name === "agents" ? f.agents : undefined,
+  get: (name) => name === "agents" ? f.agents : name === "fs" ? f.fs : undefined,
   on: f.on,
 });
 
@@ -518,6 +521,88 @@ await check("the mount sweep reads agents without an inject violation", async ()
     },
   });
   assert.equal(listed, 1, "the mount sweep reached the live-agent list");
+});
+
+/**
+ * A preset-filesystem stand-in for the skill-root check: `resolve` echoes the
+ * path as the display path, `stat` answers from a set of directories, and
+ * `listDir` refuses the named roots with the named code and lists the rest.
+ * @param {{ directories: Set<string>, refusing: Map<string, string> }} script - which paths are directories and which roots refuse with which code.
+ * @returns {{ listed: string[], resolve: (path: string) => Promise<{ displayPath: string }>, stat: (target: { displayPath: string }) => Promise<{ type: string } | undefined>, listDir: (target: { displayPath: string }) => Promise<never[]> }} the stand-in.
+ */
+const fakeSkillFs = (/** @type {{ directories: Set<string>, refusing: Map<string, string> }} */ script) => {
+  /** @type {string[]} */
+  const listed = [];
+  return {
+    listed,
+    resolve: async (/** @type {string} */ path) => ({ displayPath: path }),
+    stat: async (/** @type {{ displayPath: string }} */ target) => (script.directories.has(target.displayPath) ? { type: "directory" } : undefined),
+    listDir: async (/** @type {{ displayPath: string }} */ target) => {
+      listed.push(target.displayPath);
+      const code = script.refusing.get(target.displayPath);
+      if (code !== undefined) throw Object.assign(new Error(`cannot list "${target.displayPath}"`), { code });
+      return [];
+    },
+  };
+};
+
+await check("skillRootProblems walks up to the .git ancestor and reads project and user roots", async () => {
+  const fs = fakeSkillFs({ directories: new Set([join(DISTRO_UNC, ".git")]), refusing: new Map() });
+  assert.deepEqual(await skillRootProblems(fs, DISTRO_UNC), [], "every root reads");
+  assert.equal(fs.listed[0], join(DISTRO_UNC, ".dsh", "skills"), "the project roots come first");
+  assert.equal(fs.listed[1], join(DISTRO_UNC, ".agents", "skills"));
+  assert.equal(fs.listed.length, 4, "two project roots and the two user roots");
+  const deep = fakeSkillFs({ directories: new Set(), refusing: new Map() });
+  await skillRootProblems(deep, join(DISTRO_UNC, "a", "b"));
+  assert.equal(deep.listed.length, 2, "no .git ancestor means no project roots, as upstream");
+});
+
+await check("skillRootProblems reads an absent root as empty and names every other failure with its code", async () => {
+  const home = process.env.DSH_AGENTS_HOME ?? join(homedir(), ".agents");
+  const dshHome = process.env.DSH_HOME ?? join(homedir(), ".dsh");
+  const fs = fakeSkillFs({
+    directories: new Set(),
+    refusing: new Map([
+      [join(dshHome, "skills"), "FS_NOT_FOUND"],
+      [join(home, "skills"), "FS_IO_ERROR"],
+    ]),
+  });
+  assert.deepEqual(await skillRootProblems(fs, DISTRO_UNC), [`${join(home, "skills")} (FS_IO_ERROR)`], "absent is fine; the failure names root and code");
+});
+
+await check("a skill root the filesystem cannot read is announced into the session, remedy included", async () => {
+  const wslPath = await scriptedWsl("wsl-preskills.exe", "ok");
+  const f = fakeCtx();
+  const home = process.env.DSH_AGENTS_HOME ?? join(homedir(), ".agents");
+  f.fs = fakeSkillFs({ directories: new Set(), refusing: new Map([[join(home, "skills"), "FS_IO_ERROR"]]) });
+  /** @type {Array<{name: string, order: number, text: () => string}>} */
+  const contexts = [];
+  /** @type {(names: string[], install: (scope: { systemPrompt: { context: (entry: { name: string, order: number, text: () => string }) => unknown } }) => void) => void} */
+  const injectPrompt = (_names, install) => install({ systemPrompt: { context: (entry) => contexts.push(entry) } });
+  await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath, sandbox: true, startup: false });
+  await f.fire({ agent: { id: "a30", session: { header: { cwd: DISTRO_UNC } }, ctx: { inject: injectPrompt } } }, 300);
+  const entry = contexts.map((c) => c.text()).find((text) => /skill roots cannot be read/u.test(text));
+  assert.ok(entry, "the session's runtime context carries the skill-root advisory");
+  assert.ok(entry.includes(`${join(home, "skills")} (FS_IO_ERROR)`), `the root and its code are named: ${entry}`);
+  assert.match(entry, /\/wsl-doctor full/u, "the remedy is the doctor, not an installer");
+  assert.match(entry, /bundled skills still are/u, "the advisory says what still works");
+  assert.equal(f.warns.some((line) => /skill roots cannot be read/u.test(line)), true, "the log carries the same line");
+});
+
+await check("an absent skill root announces nothing", async () => {
+  const wslPath = await scriptedWsl("wsl-preskillsabsent.exe", "ok");
+  const f = fakeCtx();
+  const dshHome = process.env.DSH_HOME ?? join(homedir(), ".dsh");
+  const home = process.env.DSH_AGENTS_HOME ?? join(homedir(), ".agents");
+  f.fs = fakeSkillFs({ directories: new Set(), refusing: new Map([[join(dshHome, "skills"), "FS_NOT_FOUND"], [join(home, "skills"), "FS_NOT_DIRECTORY"]]) });
+  /** @type {Array<{name: string, order: number, text: () => string}>} */
+  const contexts = [];
+  /** @type {(names: string[], install: (scope: { systemPrompt: { context: (entry: { name: string, order: number, text: () => string }) => unknown } }) => void) => void} */
+  const injectPrompt = (_names, install) => install({ systemPrompt: { context: (entry) => contexts.push(entry) } });
+  await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath, sandbox: true, startup: false });
+  await f.fire({ agent: { id: "a31", session: { header: { cwd: DISTRO_UNC } }, ctx: { inject: injectPrompt } } }, 300);
+  assert.deepEqual(contexts, [], "a missing skill root is no session advisory");
+  assert.equal(f.warns.some((line) => /skill roots/u.test(line)), false, "nor a warning");
 });
 
 await rm(dir, { recursive: true, force: true });

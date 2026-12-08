@@ -32,6 +32,40 @@ were part of the record.
   `@deepseek-ai/dsh-skill-filesystem` provider over the plugin filesystem.
   `docs/LIMITATIONS.md` records the contract and the Chokidar boundary.
 
+### Added
+
+- **Preflight names an unreadable skill root in the session**: when a WSL
+  session opens, `wsl-preflight` reads the session's skill roots once through
+  the preset's own filesystem (the project's `.dsh/skills` and
+  `.agents/skills` under the nearest `.git` ancestor, the user's
+  `~/.dsh/skills` and `~/.agents/skills`); a root that fails is announced as
+  a runtime-context entry with its code and the `/wsl-doctor full` remedy.
+  Upstream only logs that failure to the app log, so the session saw nothing
+  but a quietly shorter catalog. An absent root is "no skills", not an
+  advisory. No new configuration key.
+- **Consumer-driven test coverage**: `test/skill-filesystem.test.mjs` (the
+  real `@deepseek-ai/dsh-skill-filesystem` provider over the plugin fs, new
+  exact-pinned devDependency) and the real-machine probe
+  `test/probe/skills.sh`, which replays the upstream discovery sequence —
+  including the win32 join — for every root a WSL session scans. The probe
+  joins the closed-app suite (19 → 20 entries) and the Cloud WSL Gate.
+
+### Changed
+
+- `CONTRIBUTING.md` / `CONTRIBUTING.zh.md` state the rule this incident
+  produced: every replaced service needs a test driven by its real upstream
+  consumer; byte parity proves the shape, not the behavior.
+- `docs/upstream/promotion-map.md` gains appendix D, the inventory of
+  upstream consumers that depend on a `displayPath` resolving again.
+- `docs/QUICKSTART.md` / `docs/QUICKSTART.zh.md` say where skills live for a
+  WSL session (project `.agents/skills`, and the Windows-side
+  `%USERPROFILE%\.agents\skills`; `~/.agents/skills` inside WSL is not
+  scanned). `docs/CONFIGURATION.md` / `docs/CONFIGURATION.zh.md` describe the
+  preflight's skill-root check; `docs/PEER-PARITY.md` records the FileSystem
+  contract cases; the suite-size references in `docs/VALUE.md`,
+  `docs/RELEASING.md`, `docs/ARCHITECTURE.md`, `docs/root-fs-routing.md` and
+  `docs/ROADMAP-1.0.md` follow the 20-entry suite.
+
 ## [0.34.1] - 2026-12-07
 
 Refreshed plugin icon, bilingual README, architecture diagrams and UI

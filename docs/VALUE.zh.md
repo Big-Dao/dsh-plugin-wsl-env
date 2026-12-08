@@ -138,7 +138,7 @@ Remote-SSH 也能在 Windows 上连 WSL 发行版（VS Code 连本机 WSL 更常
 | 每次提交 | `pnpm test`：风格规范、相对链接、需求映射、文档一致性、语法、构建逐字节一致、`tsc --noEmit`、全量单元测试 |
 | 覆盖率 | `pnpm run test:coverage`，门限为 85% 行 / 84% 分支 / 70% 函数 |
 | 真机套件 | 本机或 GitHub 托管的闭合探针套件（`test/probe/run-all-when-closed.sh --include-fs`），覆盖沙箱边界、驻留/一次性对拍、文件系统 substrate、终端、目录选择器、多发行版与会话 runtime |
-| CI 矩阵 | 在 Node 22 / 24 × Linux / Windows 上运行 `pnpm test`，在 Node 24 上运行覆盖率，Cloud WSL Gate 在托管 `windows-latest` 上运行 19 项闭合探针套件 |
+| CI 矩阵 | 在 Node 22 / 24 × Linux / Windows 上运行 `pnpm test`，在 Node 24 上运行覆盖率，Cloud WSL Gate 在托管 `windows-latest` 上运行 20 项闭合探针套件 |
 | 上游契约 | 与固定 peer 版本逐字节比对，见 [PEER-PARITY.md](PEER-PARITY.md)、[upstream/promotion-map.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/promotion-map.md) |
 | 需求追溯 | [REQUIREMENTS.zh.md](REQUIREMENTS.zh.md) 中登记的 33 条需求（R1–R33）与验证矩阵 |
 

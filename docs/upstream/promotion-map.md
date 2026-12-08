@@ -246,3 +246,27 @@ fs-sandbox 围栏）。一次替换，**所有根消费者自动正确**（works
 **根围栏退役**的形态了结——根平面当前没有写消费者，围栏语义留待未来出现根平面
 写消费者时随行（`docs/root-fs-routing.md` §2.2）。残余事项：路线一的子类需跟随
 上游 `WorkspaceFiles` 的变更（见上文"代价"）。
+
+## 附录 D：`displayPath` 往返契约的上游消费者清单
+
+**不变量**：`resolve / listDir / stat` 返回的 `FsTarget.displayPath`，经**宿主**的
+`path.join` 拼接后再次交给同一个 `fs.resolve()`，必须成功并回到同一个身份。
+插件的 `displayPath` 是发行版坐标（`/home/andy/…`、`/mnt/c/Users/…`），而上游代码
+在 Windows 宿主上用 win32 `path.join` 处理它，得到无盘符的 `\home\andy\…`；
+2026-12-08 之前这种形式被 `resolve()` 拒绝，导致 `preset-wsl` 会话里**所有**用户级与
+项目级技能根被静默跳过（内置技能走宿主委托，因此看不出问题）。
+
+**规则**：每个被替换的服务，至少有一个测试用真实的上游消费者驱动它——字节对账
+（PEER-PARITY、preset-sync）只证明形状一致，消费者测试才证明能用。新接入的上游
+消费者若依赖 `displayPath` 可再解析，必须在下表登记并附带测试。
+
+| 上游消费者 | 依赖方式 | 状态 | 证据 |
+|---|---|---|---|
+| `dsh-skill-filesystem` | `listDir` 条目的 `displayPath` 经宿主 `path.join` 拼上 `SKILL.md` 再 `resolve`，`stat` 要求 `type === "file"`，再 `readText` / `processPath` | 已修复（`resolve` 接受 win32 拼接形式），已覆盖 | `test/skill-filesystem.test.mjs`（真实 provider 经插件 fs）、`test/provider.test.mjs` 往返检查、`test/probe/skills.sh` 真机探针 |
+| `worktree-grants`（插件自有） | `fs.resolve` → `stat` 为目录后 `processPath`，与 `win32.join` 的 checkout 路径比较 | 插件自己处理坐标，已覆盖 | `test/worktree-grants.test.mjs` |
+| `@` 引用补全（`FileReferenceTraversal` seam） | 目前仍走 9p，未接入插件 fs；接入时需按本不变量验证 | 未接入 | `docs/UPSTREAM-FILE-REFERENCE-SEAM.md` |
+| `workspace-files` 预览（根平面 `fs-routing`） | 经路由 facade 读 distro UNC；宿主侧坐标，不经 win32 拼接 POSIX 显示路径 | 已覆盖 | `test/fs-routing.test.mjs`、`test/listing.test.mjs` |
+
+`wsl-preflight` 在会话开启时读一次这四个技能根（见 CONFIGURATION「沙箱与预检」），
+上游的 `skill-filesystem` 只把失败写进应用日志，会话看不到；预检把失败的根与错误码
+注入会话，使这类缺口可诊断。

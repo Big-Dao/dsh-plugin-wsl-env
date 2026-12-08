@@ -679,7 +679,13 @@ The load pass probes only a distro WSL reports running — a probe boots a
 stopped distro, and application startup must not pay a VM boot for an
 advisory; a stopped distro is covered by the same checks at session open.
 It also checks
-the session-runtime prerequisites when `sessionSandbox` is `auto` or `true`. The warning is
+the session-runtime prerequisites when `sessionSandbox` is `auto` or `true`, and
+reads the session's skill roots once through this preset's filesystem (the
+project's `.dsh/skills` and `.agents/skills`, the user's `~/.dsh/skills` and
+`~/.agents/skills`): upstream only logs a root it cannot read to the app log,
+while the session sees nothing but a quietly shorter catalog, so the preflight
+names the failing root and its code in the session; an absent root is "no
+skills", not an advisory. The warning is
 advisory: it does not install packages or change the providers' fail-closed
 behavior. Set `sandbox: false` on this row or remove it to silence the
 preflight warning. Set `sessionSandbox: false` when the profile does not use a

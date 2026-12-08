@@ -119,6 +119,7 @@ the distro's:
   `readBytes`, `readByteRange`, `listDir`) directly to the host `LocalFileSystem`
   (which Electron reads natively), keeping bundled skills such as `dsh-doc` available
   while keeping mutations on `.asar` paths fail-closed.
+- **User and project skills are discovered through `wsl-fs` too, and the `displayPath` round trip is host-aligned**: upstream joins the Linux `displayPath` that `listDir` returns with the host's `path.join` before resolving `SKILL.md`, which on Windows yields a drive-less `\home\…` form; `wsl-fs`'s `resolve` reads that form back as the Linux path it came from (fixed 2026-12-08; before that the whole skill root was skipped). Known boundary: upstream Chokidar cannot watch `\\wsl.localhost\…\.agents\skills` on the host (`EISDIR`), so the session's skill catalog carries the "discovery incomplete" mark, and project-level skill additions and removals are re-discovered on each lookup rather than watched live. A root that cannot be read is named in the session by `wsl-preflight` (root and code); see CONFIGURATION, "Sandbox and preflight".
 
 ## The sandbox
 

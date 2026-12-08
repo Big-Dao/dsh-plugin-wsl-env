@@ -16,6 +16,22 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Skill discovery inside WSL sessions**: `preset-wsl`'s `skill-filesystem`
+  lists a root through `wsl-fs`, re-joins each entry's Linux `displayPath`
+  with the host's win32 `path.join` and resolves that again; `resolve()`
+  refused the drive-less `\home\andy\…` form that join produces, so every
+  user and project skill root (`~/.agents/skills`, `~/.dsh/skills`,
+  `<repo>/.agents/skills`) was silently skipped while the host-read bundled
+  skills kept working. `resolve()` now reads a leading-backslash,
+  drive-less path back as the Linux path it came from (`hostJoinedPosixPath`);
+  every previously accepted spelling is unchanged. Pinned by the round-trip
+  check in `test/provider.test.mjs` (`path.win32` applied on every platform)
+  and by `test/skill-filesystem.test.mjs`, which runs the real
+  `@deepseek-ai/dsh-skill-filesystem` provider over the plugin filesystem.
+  `docs/LIMITATIONS.md` records the contract and the Chokidar boundary.
+
 ## [0.34.1] - 2026-12-07
 
 Refreshed plugin icon, bilingual README, architecture diagrams and UI

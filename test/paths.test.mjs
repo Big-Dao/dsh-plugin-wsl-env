@@ -5,7 +5,7 @@
  *   node test/paths.test.mjs
  */
 import assert from "node:assert/strict";
-import { isAnotherDistrosUnc, isHostAsarPath, isRelativeWorldPath, isUnderDistro, isWorldPathUnder, isWslUnc, linuxPathContains, normalizeLinuxPath, toDisplayPath, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "../lib/paths.js";
+import { hostJoinedPosixPath, isAnotherDistrosUnc, isHostAsarPath, isRelativeWorldPath, isUnderDistro, isWorldPathUnder, isWslUnc, linuxPathContains, normalizeLinuxPath, toDisplayPath, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "../lib/paths.js";
 
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
 let passed = 0;
@@ -233,6 +233,25 @@ check("isHostAsarPath matches Windows drive paths inside .asar archives only", (
   assert.equal(isHostAsarPath("\\\\wsl.localhost\\ubuntu\\home\\andy\\app.asar\\x"), false, "WSL UNC paths stay on the distro substrate");
   assert.equal(isHostAsarPath("/mnt/c/DSH/resources/app.asar/skills"), false, "POSIX paths stay on the distro substrate");
   assert.equal(isHostAsarPath(""), false);
+});
+
+check("hostJoinedPosixPath reads a win32-joined Linux displayPath back as Linux", () => {
+  // What upstream skill-filesystem hands resolve() after path.join on Windows.
+  assert.equal(hostJoinedPosixPath("\\home\\andy\\proj\\.agents\\skills\\archify-probe\\SKILL.md"), "/home/andy/proj/.agents/skills/archify-probe/SKILL.md");
+  assert.equal(hostJoinedPosixPath("\\mnt\\c\\Users\\andyz\\.agents\\skills\\archify\\SKILL.md"), "/mnt/c/Users/andyz/.agents/skills/archify/SKILL.md");
+  // Everything that already named a coordinate is returned untouched.
+  assert.equal(hostJoinedPosixPath("C:\\Users\\andyz\\.agents\\skills"), "C:\\Users\\andyz\\.agents\\skills");
+  assert.equal(hostJoinedPosixPath("\\\\wsl.localhost\\ubuntu\\home\\andy\\x"), "\\\\wsl.localhost\\ubuntu\\home\\andy\\x");
+  assert.equal(hostJoinedPosixPath("/home/andy/x"), "/home/andy/x");
+  assert.equal(hostJoinedPosixPath("sub\\dir"), "sub\\dir", "relative input keeps its separators for the cwd join");
+  assert.equal(hostJoinedPosixPath(""), "");
+});
+
+check("a win32-joined Linux displayPath resolves to the distro UNC identity again", () => {
+  const joined = hostJoinedPosixPath("\\home\\andy\\proj\\.agents\\skills\\archify-probe\\SKILL.md");
+  assert.equal(toWorldPath(joined, { distro: "ubuntu" }), "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj\\.agents\\skills\\archify-probe\\SKILL.md");
+  const mount = hostJoinedPosixPath("\\mnt\\c\\Users\\andyz\\.agents\\skills\\archify\\SKILL.md");
+  assert.equal(uncToPosix(toWorldPath(mount, { distro: "ubuntu" }))?.linuxPath, "/mnt/c/Users/andyz/.agents/skills/archify/SKILL.md");
 });
 
 console.log(`\n${passed} checks passed`);

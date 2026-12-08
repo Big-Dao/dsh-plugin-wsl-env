@@ -186,6 +186,22 @@ export declare function linuxJoin(linuxRoot: string, path: string): string;
  */
 export declare function toWorldPath(value: string, options?: WorldPathOptions): string;
 /**
+ * Undo the one thing a Windows host does to a Linux `displayPath` behind this
+ * filesystem's back: host code that joins a distro path with `path.join`
+ * (win32) — upstream `skill-filesystem` appending `SKILL.md` to a listed
+ * directory is the known consumer — turns `/home/andy/skills` into
+ * `\home\andy\skills\SKILL.md`: no drive letter, a leading backslash. Left
+ * alone `toWorldPath` reads that as a drive-root-relative host path, which
+ * `resolve` then refuses "from inside the distro", and the whole skill root
+ * is skipped. A bare leading backslash without a drive was never servable
+ * here, so reading it back as the Linux path it came from changes no
+ * successful path. UNC shares and drive paths are returned untouched.
+ *
+ * @param value - a caller-supplied path.
+ * @returns the path with backslashes read as separators of a POSIX-absolute path.
+ */
+export declare function hostJoinedPosixPath(value: string): string;
+/**
  * Render a world path back into the form the model and the UI should see: a
  * Linux path inside the distro, and the ordinary Windows path everywhere else.
  * `FsTarget.targetKey` stays the UNC path (the contract treats it as opaque);

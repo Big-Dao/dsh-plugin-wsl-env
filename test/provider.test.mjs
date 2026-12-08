@@ -22,7 +22,7 @@ import { PassThrough } from "node:stream";
 import { configureAgentBackend } from "../lib/native-agent.js";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 as pathWin32 } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
@@ -1662,6 +1662,30 @@ check("resolve routes the Linux spelling to the substrate and maps its refusals"
     throw new FsCodedError(`cannot list "/gone": not found`, "FS_NOT_FOUND");
   };
   await assert.rejects(() => fs.resolve("/gone"), (error) => /** @type {{ code?: string }} */ (error).code === "FS_NOT_FOUND", "the peer dialect is preserved");
+});
+
+check("displayPath round-trips through a host consumer's win32 path.join (the skill-filesystem shape)", async () => {
+  // Upstream skill-filesystem lists a root, takes each entry's displayPath,
+  // appends SKILL.md with the HOST's path.join and resolves that again. On a
+  // Windows host that turns a Linux displayPath into a drive-less
+  // `\home\andy\...` form; it must come back as the Linux path it came from.
+  const { fs, substrate } = makeFs();
+  const dir = await fs.resolve("/home/andy/proj/.agents/skills/archify-probe");
+  const joined = pathWin32.join(dir.displayPath, "SKILL.md");
+  assert.equal(joined, "\\home\\andy\\proj\\.agents\\skills\\archify-probe\\SKILL.md", "precondition: the host join loses the POSIX spelling");
+  const file = await fs.resolve(joined);
+  assert.equal(substrate.resolveCalls.at(-1), "/home/andy/proj/.agents/skills/archify-probe/SKILL.md", "the substrate receives the Linux coordinate, not the joined one");
+  assert.equal(file.displayPath, "/home/andy/proj/.agents/skills/archify-probe/SKILL.md");
+  // The user skills root is a host drive mapped into the distro; its
+  // displayPath is the /mnt/<drive> form and round-trips the same way.
+  const mount = await fs.resolve("C:\\Users\\andyz\\.agents\\skills\\archify");
+  assert.equal(mount.displayPath, "/mnt/c/Users/andyz/.agents/skills/archify");
+  const mountFile = await fs.resolve(pathWin32.join(mount.displayPath, "SKILL.md"));
+  assert.equal(substrate.resolveCalls.at(-1), "/mnt/c/Users/andyz/.agents/skills/archify/SKILL.md");
+  assert.equal(mountFile.displayPath, "/mnt/c/Users/andyz/.agents/skills/archify/SKILL.md");
+  // A drive path and a UNC are already host spellings and pass through as-is.
+  assert.equal(await fs.resolve(pathWin32.join("C:\\proj", "SKILL.md")).then((t) => substrate.resolveCalls.at(-1)), "/mnt/c/proj/SKILL.md");
+  assert.equal(await fs.resolve(pathWin32.join(`${WORKSPACE}\\skills`, "SKILL.md")).then((t) => substrate.resolveCalls.at(-1)), "/home/andy/proj/skills/SKILL.md");
 });
 
 check("checkedTarget passes the target through untouched when the sandbox is off", async () => {

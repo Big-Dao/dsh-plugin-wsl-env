@@ -138,10 +138,12 @@ it("the candidate's instruction file is the entry the consumer re-resolved, and 
   const byName = new Map((Array.isArray(found) ? found : found.candidates).map((c) => [c.name, c]));
   assert.equal(byName.get("probe-skill")?.path, uncOf(projectLinux("/.agents/skills/probe-skill/SKILL.md")));
   assert.equal(byName.get("user-skill")?.path, uncOf(userLinux("/skills/user-skill/SKILL.md")));
-  for (const [name, linux] of [["probe-skill", projectLinux("/.agents/skills/probe-skill/SKILL.md")], ["user-skill", userLinux("/skills/user-skill/SKILL.md")]]) {
-    const candidate = byName.get(name);
-    assert.ok(candidate?.path, `${name}: the candidate records its instruction file`);
-    const again = await fs.resolve(candidate.path);
+  /** @type {[string, string][]} */
+  const expected = [["probe-skill", projectLinux("/.agents/skills/probe-skill/SKILL.md")], ["user-skill", userLinux("/skills/user-skill/SKILL.md")]];
+  for (const [name, linux] of expected) {
+    const path = byName.get(name)?.path;
+    assert.ok(path, `${name}: the candidate records its instruction file`);
+    const again = await fs.resolve(path);
     assert.equal(again.displayPath, linux, `${name}: the recorded path resolves again to the same identity`);
   }
 });

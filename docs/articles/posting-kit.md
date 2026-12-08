@@ -10,7 +10,9 @@
 | 上游 Discussions #8644 顶帖 | ✅ 已更新 | 加了 GIF 与 0.35.0 段落，读回一致 |
 | 仓库 `docs/articles/` | ✅ 已发布 | 三篇正文（中英成对），GitHub 可直接读 |
 | 本仓库 Discussions 公告 | ✅ 已发 | [0.35.0 + 两篇文章 + 录屏](https://github.com/Big-Dao/dsh-plugin-wsl-env/discussions/146) |
-| 掘金 / 知乎 / B站 / V2EX | ⏳ 待发 | 需要账号，文本见下 |
+| 掘金 | 🟡 草稿已就绪 | 专用浏览器 `C:\Users\andyz\dsh-social-profile`（CDP 9222）里已填好标题、正文、分类「开发工具」、摘要（65/100）；**卡在标签**：页面调 `api.juejin.cn/tag_api/v1/query_tag_list` 返回空列表，输入 WSL 后没有候选项，控制台也拿不到可用 tag id。需在窗口里手动加一个标签再点「确定并发布」——其余字段都已就位。草稿 id `7716749492294549538` |
+| 知乎 | ⏳ 待登录 | 同一窗口已开登录页，`z_c0` 尚未出现；登录后我发「想法」（标题 + 社交图 + 摘要 + `?ref=zhihu` 链接） |
+| B站 / V2EX | ⏳ 待账号 | 文本见下 |
 | Reddit / HN / X | ⏳ 待发 | 需要账号，文本见下 |
 
 ---

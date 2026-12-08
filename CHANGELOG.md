@@ -16,6 +16,11 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-08
+
+User and project skills are discovered inside WSL sessions again, and a skill
+root the session cannot read now says so.
+
 ### Fixed
 
 - **Skill discovery inside WSL sessions**: `preset-wsl`'s `skill-filesystem`

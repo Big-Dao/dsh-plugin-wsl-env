@@ -8,7 +8,7 @@
 | 渠道 | 状态 | 说明 |
 |---|---|---|
 | 上游 Discussions #8644 顶帖 | ✅ 已更新 | 加了 GIF 与 0.35.0 段落，读回一致 |
-| 仓库 `docs/articles/` | ✅ 已发布 | 两篇正文（中英成对），GitHub 可直接读 |
+| 仓库 `docs/articles/` | ✅ 已发布 | 三篇正文（中英成对），GitHub 可直接读 |
 | 本仓库 Discussions 公告 | ✅ 已发 | [0.35.0 + 两篇文章 + 录屏](https://github.com/Big-Dao/dsh-plugin-wsl-env/discussions/146) |
 | 掘金 / 知乎 / B站 / V2EX | ⏳ 待发 | 需要账号，文本见下 |
 | Reddit / HN / X | ⏳ 待发 | 需要账号，文本见下 |
@@ -105,6 +105,31 @@
 
 - 一条推文：GIF + 「The model learned bash, not PowerShell. This plugin runs DSH's
   commands inside WSL — sandboxed, no ports.」+ `?ref=x`
+
+---
+
+## 文章三（性能）：9p 到底慢在哪
+
+正文：中文 [`9p-vs-ext4.zh.md`](9p-vs-ext4.zh.md) · 英文 [`9p-vs-ext4.md`](9p-vs-ext4.md)
+（本机实测：200 个小文件 9p 顺序读 3.7–4.5 s vs 发行版内一次读完 0.38–0.64 s）
+
+### 掘金 / 知乎
+
+- 标题：9p 到底慢在哪：把 WSL 目录挂进 Windows 侧的量测记录
+- 标签：`WSL`、`性能优化`、`Windows`、`文件系统`
+- 正文：文章三全文；链接 `?ref=juejin` / `?ref=zhihu`
+- 配图：`docs/screenshots/social/social-1x1.zh.png`（或文章内表格截图）
+
+### dev.to / Reddit
+
+- Title: Where 9p actually costs you: measuring WSL file I/O from Windows
+- Tags: `wsl`, `performance`, `windows`, `filesystem`
+- 链接 `?ref=devto` / `?ref=reddit`
+
+### Hacker News
+
+- Title: Where 9p actually costs you: measuring WSL file I/O from Windows
+- 适合作为普通链接提交（不是 Show HN）——它是一篇测量记录，不是产品发布
 
 ---
 

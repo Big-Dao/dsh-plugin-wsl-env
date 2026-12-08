@@ -8,7 +8,8 @@
 | 渠道 | 状态 | 说明 |
 |---|---|---|
 | 上游 Discussions #8644 顶帖 | ✅ 已更新 | 加了 GIF 与 0.35.0 段落，读回一致 |
-| 仓库 `docs/articles/` | ✅ 已发布 | 两篇正文，GitHub 可直接读 |
+| 仓库 `docs/articles/` | ✅ 已发布 | 两篇正文（中英成对），GitHub 可直接读 |
+| 本仓库 Discussions 公告 | ✅ 已发 | [0.35.0 + 两篇文章 + 录屏](https://github.com/Big-Dao/dsh-plugin-wsl-env/discussions/146) |
 | 掘金 / 知乎 / B站 / V2EX | ⏳ 待发 | 需要账号，文本见下 |
 | Reddit / HN / X | ⏳ 待发 | 需要账号，文本见下 |
 

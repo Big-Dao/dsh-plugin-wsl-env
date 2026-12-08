@@ -139,7 +139,7 @@ These are not a "will be fixed later" list but design boundaries: each one state
 | Every commit | `pnpm test`: style, relative links, requirement references, documentation consistency, syntax, byte-for-byte build consistency, `tsc --noEmit`, all unit tests pass |
 | Coverage | `pnpm run test:coverage`, thresholds 85/84/70 (lines/branches/functions) |
 | Real machine | Local or GitHub-hosted probe suite (`test/probe/run-all-when-closed.sh --include-fs`), including sandbox boundaries, agent/one-shot parity, the filesystem substrate, Terminal, Picker, multiple distros, and session runtime |
-| CI | Node 22 / 24 × Linux / Windows run `pnpm test`; coverage on Node 24; Cloud WSL Gate runs the 19-entry closed-app suite on hosted `windows-latest` |
+| CI | Node 22 / 24 × Linux / Windows run `pnpm test`; coverage on Node 24; Cloud WSL Gate runs the 20-entry closed-app suite on hosted `windows-latest` |
 | Upstream seams | peer pins compared byte for byte, [PEER-PARITY.md](PEER-PARITY.md), [upstream/promotion-map.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/promotion-map.md) |
 | Behavior commitments | 33 registered requirements (R1–R33) and the traceability matrix in [REQUIREMENTS.zh.md](REQUIREMENTS.zh.md) |
 

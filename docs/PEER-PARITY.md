@@ -280,3 +280,18 @@ of this); the strings above are the other half. The split dialect has its own
 regression: `test/fs-substrate.test.mjs` asserts the missing-file refusal, and
 `test/fsio-agent.test.mjs:409` pins the read-path guard that `readForEdit`
 shares with `readWholeText`.
+
+
+## FileSystem contract cases (2026-12-08)
+
+Byte parity of the fsio exports does not cover the `FileSystem` seam's path contract:
+a `displayPath` the plugin hands back must resolve again after the HOST's `path.join`
+has been applied to it, because upstream consumers (first seen: `skill-filesystem`
+appending `SKILL.md` to a listed entry) re-resolve what they were given. The win32
+join turns a Linux display path into a drive-less `\home\andy\…` form, which
+`resolve()` refused until 2026-12-08 — every user and project skill root was skipped
+while the host-read bundled root kept working. The contract is now pinned by
+`test/provider.test.mjs` (the round trip, `path.win32` applied on every platform) and
+`test/skill-filesystem.test.mjs` (the real upstream provider over the plugin fs), and
+replayed on a real machine by `test/probe/skills.sh`. The consumer inventory lives in
+`docs/upstream/promotion-map.md`, appendix D.

@@ -37,6 +37,8 @@
 
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { isWslUnc } from "./paths.js";
 import { defaultDistro, listRunningDistros, runCapture } from "./wsl.js";
 import { distroOfUnc, isDefaultDistro, pinnedDistro } from "./distro-route.js";
@@ -164,7 +166,91 @@ type PreflightContext = Context & {
     warn?: (message: string) => void,
   },
   agents?: { list: () => PreflightAgent[] },
+  /** The preset's own filesystem (`wsl-fs`), as far as the skill-root check reads it; absent in the unit tests. */
+  fs?: SkillReadFs,
   on: (event: "agent/created", listener: (payload: { agent?: PreflightAgent } | undefined) => void) => () => boolean,
+};
+
+/** The three reads the skill-root check needs from the preset's filesystem. */
+interface SkillReadFs {
+  resolve: (path: string, opts?: { signal?: AbortSignal }) => Promise<{ displayPath: string }>,
+  stat: (target: { displayPath: string }, signal?: AbortSignal) => Promise<{ type: string } | undefined>,
+  listDir: (target: { displayPath: string }, signal?: AbortSignal) => Promise<unknown[]>,
+}
+
+/** Upstream reads an absent skill root as "no skills", not as a failure. */
+const ABSENT_SKILL_ROOT_CODES = new Set(["FS_NOT_FOUND", "FS_NOT_DIRECTORY", "ENOENT", "ENOTDIR"]);
+
+/** Bound on the `.git` walk: a session cwd deeper than this is pathological. */
+const MAX_PROJECT_DEPTH = 32;
+
+/**
+ * The code a filesystem error carries, whatever dialect it speaks.
+ * @param error - a thrown value.
+ * @returns the code, or an empty string.
+ */
+const errorCode = (error: unknown): string =>
+  typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "";
+
+/**
+ * The skill roots upstream `skill-filesystem` scans for a session, spelled the
+ * way it spells them: the project's `.dsh/skills` and `.agents/skills` under
+ * the nearest `.git` ancestor of the cwd, then the user's `~/.dsh/skills` and
+ * `~/.agents/skills` (`DSH_HOME` / `DSH_AGENTS_HOME` honoured as upstream
+ * honours them). The project walk answers through the preset's own
+ * filesystem, so it follows the same coordinate rules as the discovery it
+ * guards; the user roots are host paths that the filesystem maps into the
+ * distro. A cwd with no `.git` ancestor yields no project roots, exactly as
+ * upstream falls back to the cwd itself only when it can find one.
+ * @param fs - the preset's filesystem.
+ * @param cwd - the session's workspace.
+ * @returns the roots to read.
+ */
+const skillRootsOf = async (fs: SkillReadFs, cwd: string): Promise<string[]> => {
+  const roots: string[] = [];
+  let dir = cwd;
+  for (let depth = 0; depth < MAX_PROJECT_DEPTH; depth += 1) {
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    let isProject = false;
+    try {
+      const git = await fs.resolve(join(dir, ".git"));
+      isProject = (await fs.stat(git))?.type === "directory";
+    } catch (error) {
+      if (!ABSENT_SKILL_ROOT_CODES.has(errorCode(error))) throw error;
+    }
+    if (isProject) {
+      roots.push(join(dir, ".dsh", "skills"), join(dir, ".agents", "skills"));
+      break;
+    }
+    dir = parent;
+  }
+  const home = homedir();
+  roots.push(join(process.env.DSH_HOME ?? join(home, ".dsh"), "skills"), join(process.env.DSH_AGENTS_HOME ?? join(home, ".agents"), "skills"));
+  return roots;
+};
+
+/**
+ * Read every skill root once, the way discovery does: resolve, then list. An
+ * absent root is "no skills", not a failure; anything else names the root and
+ * its code, because upstream only logs that line to the app log and the
+ * session sees nothing but a silent gap in its catalog.
+ * @param fs - the preset's filesystem.
+ * @param cwd - the session's workspace.
+ * @returns the failing roots with their codes, or undefined when every root reads.
+ */
+export const skillRootProblems = async (fs: SkillReadFs, cwd: string): Promise<string[]> => {
+  const failed: string[] = [];
+  for (const root of await skillRootsOf(fs, cwd)) {
+    try {
+      const target = await fs.resolve(root);
+      await fs.listDir(target);
+    } catch (error) {
+      if (ABSENT_SKILL_ROOT_CODES.has(errorCode(error))) continue;
+      failed.push(`${root} (${errorCode(error) || "unknown error"})`);
+    }
+  }
+  return failed;
 };
 
 /**
@@ -328,6 +414,21 @@ export async function apply(ctx: PreflightContext, config: PreflightConfig = {})
     sweepStaleScopes(wslPath, distro);
     const { message, level } = await verdictOf(distro);
     announce(agent, message, level);
+    // Skill-root readability rides on the same session-open moment: upstream
+    // `skill-filesystem` only warns into the app log when a root fails, and
+    // the session sees nothing but a catalog missing every user and project
+    // skill. Reading the roots here, through THIS preset's filesystem, turns
+    // that silent gap into a named advisory. Advisory like the rest: a probe
+    // that cannot run stays at debug level.
+    const fs = typeof ctx.get === "function" ? (ctx.get("fs") as PreflightContext["fs"] | undefined) : undefined;
+    if (fs === undefined) return;
+    try {
+      const failed = await skillRootProblems(fs, cwd);
+      if (failed.length === 0) return;
+      announce(agent, blocked(`wsl-preflight: skill roots cannot be read through the distro filesystem — ${failed.join("; ")}. User and project skills stay undiscoverable in this session while bundled skills still are. Remedy: run /wsl-doctor full and report the named roots and codes; a Windows drive must stay mounted under /mnt/<drive> inside the distro (automount.root), and the skill directories must be readable from inside it`));
+    } catch (error) {
+      ctx.logger?.debug?.(`wsl-preflight: the skill-root check could not run (${(error as Error)?.message ?? error})`);
+    }
   };
 
   /**

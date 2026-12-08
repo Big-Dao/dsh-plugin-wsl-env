@@ -91,6 +91,13 @@ Remote-WSL 扩展。
 
 ![The GUI preview rendering a WSL file](screenshots/preview.png)
 
+**技能（skills）放在哪里。** WSL 会话里的技能目录由本插件的预设提供，扫描的是：项目内的
+`.agents/skills/` 或 `.dsh/skills/`（随仓库，位于发行版内），以及 **Windows 侧** 的
+`%USERPROFILE%\.agents\skills\` 与 `%USERPROFILE%\.dsh\skills\`（经 `/mnt/c` 读入发行版）。
+每个技能是一个目录，内含带 `name` 与 `description` frontmatter 的 `SKILL.md`。
+注意：WSL 内的 `~/.agents/skills` **不会**被扫描——宿主解析的是 Windows 用户目录。
+某个根读取失败时，会话开启的预检会在会话里点名该根与错误码；`/wsl-doctor full` 可复查。
+
 ## 4. 验证
 
 让模型执行一条测试命令（例如 `pwd && uname -a`），预期返回发行版内的 Linux 工作目录与 Linux 内核信息。若首条命令失败，报错信息会附带对应补救命令；常见配置诊断与排错表见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#diagnose-configuration-and-refusals) 与 [README.zh.md](README.zh.md#常见问题)。

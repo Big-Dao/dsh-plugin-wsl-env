@@ -475,7 +475,7 @@ but never executed.
 
 **Tests/probes:** container matrix, qemu spike, COMPATIBILITY.md; the
 Cloud WSL Gate is GitHub-hosted `windows-latest` and provisions Ubuntu plus
-a second probe distro, then runs the 19-entry closed-app suite after Desktop
+a second probe distro, then runs the 20-entry closed-app suite after Desktop
 exits. Local closed-app output remains available for diagnosis.
 
 **Depends on:** WSL-201 for non-systemd; WSL-203 for packaging.

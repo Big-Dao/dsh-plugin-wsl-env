@@ -276,10 +276,10 @@ the Desktop process, and runs
 every selected probe reports PASS and there are no SKIP or NOT RUN entries, and
 the complete log/results evidence is present. `test/cloud-wsl-gate.test.mjs`
 checks only workflow/file drift and is not runtime evidence.
-The suite currently has 19 entries: `run.sh`, `terminal.sh`, `mode.sh`,
+The suite currently has 20 entries: `run.sh`, `terminal.sh`, `mode.sh`,
 `missing-wsl.sh`, `sandbox.sh`, `cache-write.sh`, `sandbox-shell.sh`,
 `interop-shell.sh`, `sandbox-off.sh`, `picker.sh`, `two-distro.sh`,
-`fs-routing.sh`, `agent.sh`, `agent-restart.sh`, `watch.sh`, `substrate.sh`,
+`fs-routing.sh`, `agent.sh`, `agent-restart.sh`, `watch.sh`, `substrate.sh`, `skills.sh`,
 `exec.sh`, `native-session.sh`, and `auto-preset.sh`. It verifies real Desktop
 startup, profile composition, closed-app behavior, Linux and Windows filesystem
 routing, resident/native agent behavior, bwrap boundaries, Terminal, Picker,
@@ -303,7 +303,7 @@ the log and results files still receive the verdict.
 `test/probe/run-all-when-closed.sh --include-fs --wait-only` preserves the
 explicit manual-close workflow. The package command writes the shared log and
 results files under `test/probe/.scratch`; the detailed result contract remains
-`FULL PASS` only for 19/19 PASS, with no SKIP or NOT RUN entries. The
+`FULL PASS` only for 20/20 PASS, with no SKIP or NOT RUN entries. The
 interoperability shell matrix uses the `wslfs` profile, systemd and a lingering
 user manager; it fails when Windows interoperability or its temporary marker
 cannot be verified.
@@ -369,6 +369,8 @@ needs no guarding — CI runs `pnpm install --frozen-lockfile` over the locked t
 before `pnpm test`. For example,
 `test/provider.test.mjs` is what covers the assembled service rows, and
 `test/composition.test.mjs` runs the loader's real patch algorithm.
+
+**A replaced service needs a test driven by its real upstream consumer.** Byte parity (`test/preset-sync.test.mjs` on the preset rows, PEER-PARITY on the fsio exports) proves the shape matches, not that it works: until 2026-12-08 the `skill-filesystem` row inside `preset-wsl` was byte-identical to upstream while every user and project skill root was silently skipped in sessions — upstream re-joins the Linux `displayPath` that `listDir` returns with the host's win32 `path.join` and resolves that, and the plugin refused the drive-less form. So every service this plugin replaces needs at least one test driven by the real upstream package (the model: `test/skill-filesystem.test.mjs` runs the real `@deepseek-ai/dsh-skill-filesystem` provider over the plugin fs), and every consumer of the `displayPath` round trip is registered in `docs/upstream/promotion-map.md`, appendix D.
 
 Where a peer-free seam exists, prefer it. `test/sandbox.test.mjs` runs against
 `lib/sandbox-core.js`, with a stand-in for the peer's `SandboxUnavailableError`

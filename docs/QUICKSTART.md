@@ -172,6 +172,14 @@ And the Sidebar's preview renders WSL files in place:
 
 ![The GUI preview rendering a WSL file](screenshots/preview.png)
 
+**Where skills live.** A WSL session's skill catalog is served by this plugin's preset, which
+scans: the project's `.agents/skills/` or `.dsh/skills/` (inside the repository, in the distro),
+and the **Windows-side** `%USERPROFILE%\.agents\skills\` and `%USERPROFILE%\.dsh\skills\`
+(read into the distro through `/mnt/c`). A skill is a directory holding a `SKILL.md` whose
+frontmatter carries `name` and `description`. Note: `~/.agents/skills` **inside** WSL is not
+scanned — the host resolves the Windows user directory. When a root cannot be read, the
+session-open preflight names the root and its code in the session; `/wsl-doctor full` re-checks.
+
 ## 4. Verify
 
 Ask for a command, e.g. `pwd && uname -a`. Expected: the Linux path and the

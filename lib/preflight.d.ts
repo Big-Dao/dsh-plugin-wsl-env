@@ -160,10 +160,38 @@ type PreflightContext = Context & {
     agents?: {
         list: () => PreflightAgent[];
     };
+    /** The preset's own filesystem (`wsl-fs`), as far as the skill-root check reads it; absent in the unit tests. */
+    fs?: SkillReadFs;
     on: (event: "agent/created", listener: (payload: {
         agent?: PreflightAgent;
     } | undefined) => void) => () => boolean;
 };
+/** The three reads the skill-root check needs from the preset's filesystem. */
+interface SkillReadFs {
+    resolve: (path: string, opts?: {
+        signal?: AbortSignal;
+    }) => Promise<{
+        displayPath: string;
+    }>;
+    stat: (target: {
+        displayPath: string;
+    }, signal?: AbortSignal) => Promise<{
+        type: string;
+    } | undefined>;
+    listDir: (target: {
+        displayPath: string;
+    }, signal?: AbortSignal) => Promise<unknown[]>;
+}
+/**
+ * Read every skill root once, the way discovery does: resolve, then list. An
+ * absent root is "no skills", not a failure; anything else names the root and
+ * its code, because upstream only logs that line to the app log and the
+ * session sees nothing but a silent gap in its catalog.
+ * @param fs - the preset's filesystem.
+ * @param cwd - the session's workspace.
+ * @returns the failing roots with their codes, or undefined when every root reads.
+ */
+export declare const skillRootProblems: (fs: SkillReadFs, cwd: string) => Promise<string[]>;
 /**
  * Mount the preflight service.
  *

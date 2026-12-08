@@ -468,6 +468,7 @@ wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y -
 应用启动不应为一条仅供参考的判定付出一次 VM 启动；停止的发行版由会话打开时
 的同一组检查覆盖。
 `sessionSandbox` 为 `auto` 或 `true` 时，它还会检查会话 runtime 的前置条件。
+它还会经本预设的文件系统读取一次会话的技能根（项目 `.dsh/skills`、`.agents/skills`，以及用户 `~/.dsh/skills`、`~/.agents/skills`）：上游只把读取失败的根写进应用日志，会话看到的只是目录里悄悄少了几项，预检会把失败的根与错误码作为同一条提示注入会话；缺失的根视为「没有技能」，不提示。
 该警告仅供参考：它不会安装软件包，也不会改变提供者关闭（fail-closed）
 的行为。在该行设置 `sandbox: false` 或移除该行可让预检警告静音。
 profile 不使用会话 runtime 时，设置 `sessionSandbox: false`。

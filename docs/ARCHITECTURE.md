@@ -584,7 +584,7 @@ Node 24 only — the threshold flags need Node 22.8. Node 20 is absent on purpos
 `engines` requires `^22.19.0 || >=24.0.0`, the harness host's own floor. Local
 harness probes remain real-machine steps. The hosted
 `.github/workflows/cloud-wsl-gate.yml` provisions Ubuntu and implements the
-19-entry closed-app suite after the Desktop process exits; it is accepted as
+20-entry closed-app suite after the Desktop process exits; it is accepted as
 suite evidence only after a run uploads a complete log/results artifact with
 every entry PASS and no SKIP or NOT RUN.
 

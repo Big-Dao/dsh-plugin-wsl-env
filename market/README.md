@@ -34,12 +34,19 @@ scripts/market-regen.sh
 
 The script clones or updates a shallow harness checkout (default
 `~/.cache/dsh-market/deepseek-harness`; override with `--checkout <dir>` or
-`DSH_MARKET_CHECKOUT`), installs the generator with pnpm through corepack, and
-runs it against `plugins.txt`. It never runs plugin code — the generator only
+`DSH_MARKET_CHECKOUT`), installs the generator with pnpm through corepack — or,
+on a host without corepack, `npx -y pnpm@<version>` with the version the
+harness checkout pins — and runs it against `plugins.txt`. It never runs plugin code — the generator only
 fetches manifests and tarballs, the same boundary upstream documents. When the
 run succeeds, commit `index.json` (and `icons/` when it appears); a push that
 touches `market/` then deploys the new index through the `Market pages`
 workflow.
+
+A release does this by itself: once npm serves the new version, the `Release`
+workflow runs the same script and, when the index changed, commits it to
+`main` as `Regenerate the market index for <version>`, which triggers the
+`Market pages` deploy. A manual regeneration remains useful to refresh the
+sort snapshots (GitHub stars, npm weekly downloads).
 
 Until an index is regenerated it stays stale: listed versions, dist-tags, and
 the GitHub-stars and npm-weekly-downloads sort values are snapshots taken at

@@ -15,6 +15,11 @@
 #
 # Set GITHUB_TOKEN to raise the GitHub API limit for the github_stars metric;
 # without one the generator omits unavailable counts, which is allowed.
+#
+# pnpm comes from corepack when the host has it (CI images do); a host whose
+# node has no corepack — fnm installs, for one — falls back to `npx -y
+# pnpm@<version>` with the version the harness checkout pins, so the script
+# runs wherever node and npm exist.
 set -euo pipefail
 
 usage() {
@@ -52,15 +57,28 @@ fi
 
 cd "$checkout"
 
+# `pnpm` the way this host can run it: corepack reads the monorepo's own
+# packageManager field; the fallback reads the same field itself.
+if command -v corepack >/dev/null 2>&1; then
+  pnpm() { corepack pnpm "$@"; }
+else
+  package_manager="$(node -e 'process.stdout.write(require(process.argv[1]).packageManager ?? "pnpm")' "$checkout/package.json")"
+  pnpm_name="${package_manager%%@*}"
+  pnpm_version="${package_manager#*@}"
+  pnpm_version="${pnpm_version%%+*}"
+  echo "no corepack on this host; using ${pnpm_name}@${pnpm_version} through npx"
+  pnpm() { npx -y "${pnpm_name}@${pnpm_version}" "$@"; }
+fi
+
 # The `...` suffix installs the generator together with its workspace
 # dependencies (the index rule set and the manifest parser).
-corepack pnpm --filter "@deepseek-ai/dsh-plugin-market-generator..." install --frozen-lockfile
+pnpm --filter "@deepseek-ai/dsh-plugin-market-generator..." install --frozen-lockfile
 
 # The generator takes its file arguments relative to the invoking directory;
 # absolute paths make the location irrelevant. Exit status 1 means a source
 # was omitted or fell back to its cache — with one source that is a failure,
 # and the written index must not be published.
-corepack pnpm --filter @deepseek-ai/dsh-plugin-market-generator start \
+pnpm --filter @deepseek-ai/dsh-plugin-market-generator start \
   --input "$repo_root/market/plugins.txt" \
   --output "$repo_root/market/index.json" \
   --title "DSH community plugins" \

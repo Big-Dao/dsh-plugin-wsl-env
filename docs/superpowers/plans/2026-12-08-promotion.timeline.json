@@ -1,0 +1,65 @@
+{
+  "format": "dsh-timeline-export/1",
+  "exportedAt": "2026-12-08",
+  "source": "session tree tree-df79636de17b015e (dsh-plugin-wsl-env 推广规划)",
+  "note": "Checkpoint of the DSH Timeline task tree. Re-import into a Timeline session with /timeline @docs/superpowers/plans/2026-12-08-promotion.timeline.json (add --copy to fork). The Markdown authority for this plan is the goal + task notes recorded here; keep both in sync when scopes change.",
+  "tree": {
+    "id": "tree-df79636de17b015e",
+    "title": "dsh-plugin-wsl-env 推广规划",
+    "status": "active",
+    "baseline": {
+      "date": "2026-12-08",
+      "npmWeeklyDownloads": 1838,
+      "githubStars": 15,
+      "forks": 0,
+      "hubVersion": "0.33",
+      "selfIndexVersion": "0.32.1"
+    },
+    "targets90d": {
+      "npmWeeklyDownloads": ">=3500",
+      "githubStars": ">=60",
+      "forks": ">=5",
+      "firstExternalIssueOrPR": true,
+      "channelLagDays": "<=3"
+    },
+    "guardrails": [
+      "不夸大沙箱：保持 enforcement: partial",
+      "每个宣称有测试/探针或 doctor --json 证据",
+      "不买量",
+      "每个渠道只做一次可测量尝试再决定是否持续"
+    ]
+  },
+  "tasks": [
+    {"id": "goal", "title": "目标：90 天可量化推广指标", "status": "pending", "note": "北极星与护栏指标，基线见 tree.baseline。"},
+    {"id": "A1", "title": "补应用内插件详情页 DETAIL（中英 + 640×300 SVG）", "status": "pending", "details": "按 DSH plugin-details 规范新增 docs/DETAIL.md、docs/DETAIL.zh.md 与自包含 SVG；locale 声明 meta.detail；加入 package.json files；npm pack --dry-run 核对。"},
+    {"id": "A2", "title": "索引时效：发版后自动重建市场索引并刷新 Hub/shop/Market Pro", "status": "done", "note": "2026-12-08 完成：market-regen.sh 加 corepack 回退；Release 工作流新增 market-index job（等 registry → 重建 → 提交 main → Pages）；索引已含 0.35.0。第三方目录刷新周期归 C2。"},
+    {"id": "A3", "title": "README 转化优化：演示位 + Star/反馈 CTA", "status": "pending", "details": "首屏加演示与 star/反馈引导；中英成对改（R5：标题数与文档表行数一致）。"},
+    {"id": "A4", "title": "干净 Win11 + WSL2 首跑计时证据（5 分钟目标）", "status": "pending", "details": "VM 跑 3–10 次，记录 p50/p90 写入 docs/superpowers/probe-runs/；达标才可对外宣称。"},
+    {"id": "B1", "title": "≤90 秒演示 GIF/MP4（中英字幕）", "status": "pending", "details": "脚本：WSL 目录→终端→ext4 文件树→Policy Card→/wsl-doctor ready。GIF≤8MB 入 docs/screenshots/，MP4 上 B站。"},
+    {"id": "B2", "title": "社交尺寸对比图（16:9 / 1:1）", "status": "pending", "details": "由现有 without/with SVG 导出 1200×675 与 1080×1080，不重绘。"},
+    {"id": "B3", "title": "三篇文章", "status": "pending", "details": "(1) 中文：Agent 为什么需要 WSL 原生执行+沙箱（掘金/知乎）；(2) 英文：Moving the sandbox inside the distro（dev.to/Reddit）；(3) 9p vs ext4 性能实测。每篇统一 CTA + ref 链接。"},
+    {"id": "C1", "title": "上游 Discussions：坚持每版双帖更新并刷新 #8644 顶帖", "status": "active", "note": "0.35.0 中文评论已发（#discussioncomment-20225378 / -20225379，读回一致）。顶帖英文刷新待 B1。"},
+    {"id": "C2", "title": "DSH 生态目录核对：Plugin Hub / dsh-plugin-shop / Market Pro", "status": "pending", "details": "确认各目录收录/更新入口，提交 0.35.0 素材；GitHub topics 补 bubblewrap、wsl2-sandbox。"},
+    {"id": "C3", "title": "中文社区：掘金、知乎、B站、V2EX", "status": "pending", "details": "B3(1) 投掘金/知乎；B1 MP4 配讲解上 B站；V2EX 分享创造节点。"},
+    {"id": "C4", "title": "国际社区：Show HN、Reddit、X", "status": "pending", "details": "B3(2)(3) 就位后：先 r/bashonubuntuonwindows 试反馈，再 Show HN。"},
+    {"id": "C5", "title": "跨生态收录：awesome-wsl、WSL 社区工具列表", "status": "pending", "details": "先搜现有 awesome-* 与 WSL 官方社区列表，确认规则再提 PR。"},
+    {"id": "D1", "title": "开启 GitHub Discussions（Q&A / setup report）", "status": "pending", "details": "SUPPORT.md 中英同步写明入口；issue 留给缺陷。"},
+    {"id": "D2", "title": "反馈 CTA：doctor ready 输出与 README", "status": "pending", "details": "doctor ready 末尾加引导行；需同步 doctor 测试与 DIAGNOSTICS 中英（R2）。"},
+    {"id": "D3", "title": "标注 2–3 个 good first issue", "status": "pending", "details": "候选：QUICKSTART 配方实测、其他发行版兼容报告、文章勘误。"},
+    {"id": "E1", "title": "建立周度基线表并每周记录", "status": "pending", "details": "npm 周下载 / star / fork / Hub 收录版本；基线行 2026-12-08 / 1838 / 15 / 0 / 0.33。"},
+    {"id": "E2", "title": "渠道归因：链接带 ref，月度看 GitHub traffic", "status": "pending", "details": "统一 ?ref=<channel>；不加插件内遥测。"},
+    {"id": "E3", "title": "30/60/90 天复盘", "status": "pending", "details": "对照 goal 指标，淘汰无效渠道，固化有效做法到 RELEASING/SUPPORT。"},
+    {"id": "S1", "title": "第 1–2 周：A1、A2、D2", "status": "active", "note": "A2 已完成；剩 A1、D2。"},
+    {"id": "S2", "title": "第 3–4 周：B1、B2、A3、C1、C2、D1", "status": "pending"},
+    {"id": "S3", "title": "第 5–8 周：B3 文章 (1)(2)、C3、C4、A4", "status": "pending"},
+    {"id": "S4", "title": "第 9–12 周：B3 文章 (3)、C5、D3、E3", "status": "pending"}
+  ],
+  "completedSinceBaseline": [
+    "技能发现缺陷修复（win32-joined displayPath）→ v0.35.0 发布",
+    "测试体系三层覆盖（契约/消费者集成/真机探针 skills.sh，套件 19→20）",
+    "preflight 技能根可观测性",
+    "上游 #8644/#11251 双帖 0.35.0 公告",
+    "市场索引自动重建（Release 工作流 market-index job）+ corepack 回退",
+    "QUICKSTART/CONFIGURATION/LIMITATIONS/PEER-PARITY/CONTRIBUTING 文档同步"
+  ]
+}

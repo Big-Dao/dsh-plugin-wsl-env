@@ -77,7 +77,7 @@ rm -f "$WRITE_PROBE"
 # than the bytes it saves.
 EXCLUDES=(
   .git node_modules .scratch .cargo-home .v2c .video_agent
-  test src client docs types
+  test src client types
   .github .agent .agents .claude .zcode .superpowers
   agent/native/crate
   CHANGELOG.md CONTRIBUTING.md CONTRIBUTING.zh.md
@@ -94,6 +94,22 @@ for entry in "${EXCLUDES[@]}"; do
   DIFF_EX+=(-x "$(basename "$entry")")
 done
 
+# docs/ ships with the runtime only where the package declares it: the detail
+# page named in every locale's meta.detail (the host refuses a declared but
+# missing document). Its other content — screenshots, archive, upstream
+# snapshots — serves the repository, not the mirror, and stays excluded. tar
+# cannot re-include under an excluded directory, so the declared files are
+# enumerated explicitly here and copied after the tar pass.
+DOCS_RUNTIME=(
+  docs/DETAIL.md
+  docs/DETAIL.zh.md
+  docs/preview.svg
+  docs/preview.zh.svg
+)
+for entry in "${DOCS_RUNTIME[@]}"; do
+  TAR_EX+=("--exclude=$entry")
+done
+
 # `/mnt/c` is drvfs: utime, chmod, chown and unlink on the mirror can fail with
 # "Read-only file system" even though the bytes land, and an existing file may
 # be reported as `Cannot open: File exists` when GNU tar tries to replace it.
@@ -107,10 +123,20 @@ tar -C "$SRC" "${TAR_EX[@]}" -cf - . 2>>"$TAR_ERR" | tar -C "$DST" -xf - --no-ov
 STATUS=("${PIPESTATUS[@]}")
 set -e
 
+# The declared detail files: copy them into the mirror now that the docs/
+# exclusion kept the tar pass light, and verify the bytes below.
+for entry in "${DOCS_RUNTIME[@]}"; do
+  install -D -m 644 "$SRC/$entry" "$DST/$entry"
+done
+
 # The mirror is additive: files only in the destination are allowed. A file
 # that the source has but the mirror lacks or differs from is a real failure,
 # even when tar reported only drvfs metadata errors.
 DIFF="$(diff -rq "${DIFF_EX[@]}" "$SRC" "$DST" 2>&1 || true)"
+for entry in "${DOCS_RUNTIME[@]}"; do
+  cmp -s "$SRC/$entry" "$DST/$entry" || DIFF="$DIFF
+Files differ: $entry"
+done
 PROBLEMS="$(printf '%s\n' "$DIFF" | grep -v -F "Only in $DST" || true)"
 if [ -n "$PROBLEMS" ]; then
   echo "sync-to-windows: content mismatch after copy" >&2

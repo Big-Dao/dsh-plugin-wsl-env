@@ -95,11 +95,17 @@ export function report(checks, options, runInfo = {}) {
     console.log(`\n${summaryLine}`);
     const timingLine = Object.entries(runInfo.timingsMs ?? {}).filter(([key]) => key !== "total").map(([key, ms]) => `${key} ${ms}ms`).join(", ");
     if (timingLine.length > 0) console.log(doctorT("timings", { line: timingLine, total: runInfo.timingsMs?.total ?? "?" }));
-    if (verdict === "ready") console.log(targets.length === 1 && targets[0] !== undefined
-      ? doctorT("verdict.ready.one", { target: targets[0] })
-      : targets.length > 1
-        ? doctorT("verdict.ready.many", { targets: targets.join(", ") })
-        : doctorT("verdict.ready.none"));
+    if (verdict === "ready") {
+      console.log(targets.length === 1 && targets[0] !== undefined
+        ? doctorT("verdict.ready.one", { target: targets[0] })
+        : targets.length > 1
+          ? doctorT("verdict.ready.many", { targets: targets.join(", ") })
+          : doctorT("verdict.ready.none"));
+      // A ready run is the one moment the tool has nothing to fix; ask for the
+      // feedback that keeps it maintained. Advisory text only: no telemetry,
+      // and `--json` keeps stdout to the report.
+      console.log(doctorT("verdict.invite"));
+    }
     else console.log(doctorT("verdict.blocked", { blockers: blockers.join(", ") }));
     if (summary.fail > 0 || summary.skipped > 0) console.log(doctorT("fix.hint"));
   }

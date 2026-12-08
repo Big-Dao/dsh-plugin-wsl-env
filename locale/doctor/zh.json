@@ -13,6 +13,7 @@
   "verdict.ready.none": "裁决: READY —— 环境已就绪，可以直接运行命令",
   "verdict.ready.one": "裁决: READY —— {target} 环境已就绪，可以直接运行命令",
   "verdict.ready.many": "裁决: READY —— 以下发行版环境已就绪：{targets}",
+  "verdict.invite": "用着顺手？点个 star 或反馈问题，都是对这个插件的帮助 —— https://github.com/Big-Dao/dsh-plugin-wsl-env",
   "verdict.blocked": "裁决: BLOCKED —— 存在阻断项（{blockers}），请按上方建议修复后重新检查",
   "fix.prefix": "        修复建议: {remedy}",
   "fix.hint": "提示：加 --fix 可自动清理残留会话与损坏缓存（确认后可开启 Linger 与 Git 信任）；加 --fix --install 可在确认后安装缺失软件包",

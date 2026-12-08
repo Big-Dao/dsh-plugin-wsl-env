@@ -76,6 +76,8 @@ Notes:
 - The sidebar **WSL environment** panel reports installed/running versions, checks for updates via the host plugin manager, and offers a one-click upgrade (takes effect on restart, or page reload when HMR applies).
 - Uninstall on the **Plugins** page, then optionally remove `~/.cache/dsh-wsl` in WSL. Details in [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
+Found it useful? A star helps the next person whose PowerShell keeps fighting back; if something breaks, run `npx -y dsh-plugin-wsl-env --bundle doctor.json` and open an issue with that file — the same invitation closes a READY doctor run, and nothing is collected passively.
+
 ## Using it
 
 Open any WSL distro folder as the workspace, e.g. `\\wsl.localhost\ubuntu\home\you\project`:

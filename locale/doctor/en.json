@@ -13,6 +13,7 @@
   "verdict.ready.none": "verdict: READY — the first command should succeed",
   "verdict.ready.one": "verdict: READY — the first command should succeed in {target}",
   "verdict.ready.many": "verdict: READY — the first command should succeed in each of: {targets}",
+  "verdict.invite": "worked for you? a star or an issue helps keep it maintained — https://github.com/Big-Dao/dsh-plugin-wsl-env",
   "verdict.blocked": "verdict: BLOCKED by: {blockers} — apply the fixes above, then rerun",
   "fix.prefix": "        fix: {remedy}",
   "fix.hint": "run with --fix to sweep stale scopes, purge broken agent cache, and (after confirmation) enable linger/git trust; --fix --install asks before installing packages",

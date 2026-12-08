@@ -21,7 +21,7 @@ names the opt-out, both as warnings), so the verdict answers under the
 the shipped preset — not the shipped defaults. The `config.effective` check
 reports what was read and from where.
 
-`verdict: ready` means every check this run covered passed in the target
+`verdict: ready` means every check this run covered passed in the target The human-readable output follows a READY verdict with one line asking for feedback (the repository link — text only, **no telemetry**); a BLOCKED verdict does not print it, because that run has fixes to apply.
 distro(s) under the expected scope; it is not a promise about a later
 command. The smoke legs (`functional.exec`,
 `functional.sandbox`, `functional.fs`) prove the chain itself — frame I/O,

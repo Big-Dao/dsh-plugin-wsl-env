@@ -22,7 +22,7 @@
 |---|---|
 | ![没有插件：桌面应用全部运行在 Windows——命令落在 CMD/PowerShell，文件经 9p 共享访问发行版](screenshots/without-plugin.zh.svg) | ![有插件：界面与模型调用留在 Windows，命令与文件进发行版，中间只有一条 stdio 管道](screenshots/with-plugin.zh.svg) |
 
-**先看 18 秒（真实界面录屏，非演示动画）**：[中文 GIF](screenshots/demo.zh.gif) · [英文 GIF](screenshots/demo.gif) · [MP4](screenshots/demo.zh.mp4)
+**先看 18 秒**：真实界面帧 + 发行版里的真实终端输出 —— [中文 GIF](screenshots/demo.zh.gif) · [英文 GIF](screenshots/demo.gif) · [MP4](screenshots/demo.zh.mp4)
 
 ---
 

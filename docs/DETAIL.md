@@ -1,5 +1,5 @@
 ---
-description: "The LLM's shell prior is POSIX; on Windows alone it lands in PowerShell/cmd. This plugin moves commands, files and the sandbox into a WSL distro so the model works in the shell its training assumed."
+description: "The model learned bash, not PowerShell. This plugin runs the Windows DSH app's commands, files and terminal inside WSL — sandboxed, no ports."
 ---
 
-![Without the plugin the model writes bash syntax into PowerShell and fails; with it, commands, files and the sandbox run in a WSL distro's login bash over one stdio pipe](preview.svg)
+![Left: the model writes a bash command into PowerShell and it fails; right: the same command runs in WSL's bash](preview.svg)

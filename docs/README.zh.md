@@ -22,7 +22,7 @@
 |---|---|
 | ![没有插件：桌面应用全部运行在 Windows——命令落在 CMD/PowerShell，文件经 9p 共享访问发行版](screenshots/without-plugin.zh.svg) | ![有插件：界面与模型调用留在 Windows，命令与文件进发行版，中间只有一条 stdio 管道](screenshots/with-plugin.zh.svg) |
 
-**先看 18 秒**：真实录屏——打开 WSL 目录、让模型跑一条命令、看它在发行版里执行： [中文 GIF](screenshots/demo.zh.gif) · [英文 GIF](screenshots/demo.gif) · [MP4](screenshots/demo.zh.mp4)
+**先看 22 秒**：真实录屏——打开 WSL 目录、让模型跑一条命令，再在**轨迹**里看原始 `bash` 工具调用（POSIX 命令，不是 PowerShell）和会话背后的发行版登录 shell： [中文 GIF](screenshots/demo.zh.gif) · [英文 GIF](screenshots/demo.gif) · [MP4](screenshots/demo.zh.mp4)
 
 ---
 

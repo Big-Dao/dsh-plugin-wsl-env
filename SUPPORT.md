@@ -37,6 +37,8 @@ report requires the `doctor --json` output, which is what makes a first-run
 problem diagnosable without a round trip. For a security issue, use the private
 advisory link instead (see [SECURITY.md](SECURITY.md)).
 
+**Questions and setup reports go to [Discussions](https://github.com/Big-Dao/dsh-plugin-wsl-env/discussions/categories/q-a)**; issues are for defects with a named code and a reproducible failure. A setup report should carry the bundle from `npx -y dsh-plugin-wsl-env --bundle doctor.json` (checks and effective configuration only — no file contents, no environment variables; `--redact` also masks user names and paths); the pinned [“Start here”](https://github.com/Big-Dao/dsh-plugin-wsl-env/discussions/142) thread says what else to include.
+
 Use issues for bug reports and for questions about configuration. Search the open and
 the closed issues first, and check whether the answer is already written down:
 [docs/LIMITATIONS.md](docs/LIMITATIONS.md) lists the known design boundaries, and

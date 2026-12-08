@@ -26,6 +26,8 @@ https://github.com/Big-Dao/dsh-plugin-wsl-env/issues/new/choose
 
 模板提供 **feature request** 与 **setup report**（需附带 `doctor --json` 输出以直接定位环境前置问题）。安全问题请改用私有公告入口，详见 [SECURITY.zh.md](SECURITY.zh.md)。
 
+**提问与环境报告走 [Discussions](https://github.com/Big-Dao/dsh-plugin-wsl-env/discussions/categories/q-a)**，缺陷走 Issue：前者适合「某个发行版下某工具链不可用」这类环境差异，后者留给有明确错误码、可稳定复现的问题。发环境报告时请附 `npx -y dsh-plugin-wsl-env --bundle doctor.json` 生成的诊断包（含检查结论与生效配置，不含文件内容与环境变量；`--redact` 可再脱敏用户名与路径），发法见置顶帖 [「开始这里」](https://github.com/Big-Dao/dsh-plugin-wsl-env/discussions/142)。
+
 提交缺陷报告或咨询配置问题前，建议先检索已有 issue 并查阅说明文档：[LIMITATIONS.zh.md](docs/LIMITATIONS.zh.md) 记录了已知设计边界，[README.zh.md](docs/README.zh.md#常见问题) 中的「常见问题」表格覆盖了 `SANDBOX_UNAVAILABLE`、缺少 `rg` 等高频场景。
 
 安全漏洞请遵照 [SECURITY.zh.md](SECURITY.zh.md) 私下报告，切勿在公开 issue 中披露利用细节。

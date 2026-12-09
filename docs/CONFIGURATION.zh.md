@@ -339,7 +339,7 @@ pnpm run preset --sandbox true --mask-windows-drive true
 |---|---|
 | `off`（默认） | 不遮蔽。文档化的 `enforcement: partial` 已包含这条路径。 |
 | `session-bus` | 遮蔽 `$XDG_RUNTIME_DIR/bus` 与 `$XDG_RUNTIME_DIR/systemd/private`；命令内的 `systemd-run --user`、`systemctl --user` 失败。 |
-| `strict` | 追加 `/run/dbus/system_bus_socket`、发行版用户可触达的容器 socket（`docker`、`podman`、`containerd`、`crio`），并遮蔽 `/run/WSL`——WSL interop 传输——profile 内的 Windows 可执行文件因此无法启动。 |
+| `strict` | 追加 `/run/dbus/system_bus_socket`、发行版用户可触达的容器 socket（`docker`、`podman`、`containerd`、`crio`、`buildkit`，既包括 `/run` 下的系统级路径，也包括 `$XDG_RUNTIME_DIR` 下 rootless 守护进程的 socket），并遮蔽 `/run/WSL`——WSL interop 传输——profile 内的 Windows 可执行文件因此无法启动。 |
 
 路径在发行版内解析后以 `/dev/null` 绑定；不存在的路径不遮蔽。该键作用于
 每个受限 profile：`wsl-shell` 命令、`wsl-fs` 写入 resident 与路由根平面的

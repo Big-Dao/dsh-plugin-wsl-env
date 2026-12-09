@@ -14,7 +14,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { posixToUnc } from "./paths.js";
+import { normalizeLinuxPath, posixToUnc } from "./paths.js";
 
 /**
  * What every `wsl.exe` call may tune: the executable path and cancellation.
@@ -396,14 +396,41 @@ export function shellArgs(shellPath: string, login: boolean): string[] {
  * run into an error. Verified against `wsl.exe -d <distro> --cd /missing --exec sh`:
  * exit 0, `hi` on stdout, this shape on stderr.
  *
+ * `expected` — the Linux directory this launch passed to `--cd` — closes the
+ * rest of that gap. Given it, only a relay line on STDERR naming THAT
+ * directory counts: the relay writes there before the command starts, while
+ * a command is free to print a captured relay line for some other directory
+ * (a build log, a test fixture) without having run anywhere but where it
+ * asked.
+ *
  * @param stdout - a command's captured stdout; absent reads as empty.
  * @param stderr - its captured stderr; absent reads as empty.
+ * @param expected - the Linux directory the launch asked for, when known.
  * @returns the directory that could not be entered, or undefined.
  */
-export function workdirFailure(stdout?: string, stderr?: string): string | undefined {
-  const text = `${stdout ?? ""}\n${stderr ?? ""}`.replace(/\0/g, "");
-  const match = /<3>WSL[^\n]*CreateProcessCommon[^\n]*chdir\(([^)]*)\) failed/.exec(text);
-  return match?.[1];
+export function workdirFailure(stdout?: string, stderr?: string, expected?: string): string | undefined {
+  // The relay answers in UTF-16LE unless `WSL_UTF8` was pinned, so the NULs
+  // go first.
+  const out = expected === undefined ? String(stdout ?? "") : "";
+  const text = `${out}\n${stderr ?? ""}`.replace(/\0/g, "");
+  const missing = /<3>WSL[^\n]*CreateProcessCommon[^\n]*chdir\(([^)]*)\) failed/.exec(text)?.[1];
+  if (missing === undefined) return undefined;
+  if (expected !== undefined && !sameLinuxDirectory(missing, expected)) return undefined;
+  return missing;
+}
+
+/**
+ * Whether two Linux directory spellings name the same directory, for the
+ * relay comparison: verbatim, or equal once separators and `.`/`..` are
+ * normalized. An empty spelling is never another directory's equal.
+ *
+ * @param left - the directory the relay line named.
+ * @param right - the directory the launch asked for.
+ * @returns true when they name one directory.
+ */
+function sameLinuxDirectory(left: string, right: string): boolean {
+  if (left.length === 0 || right.length === 0) return left === right;
+  return normalizeLinuxPath(left) === normalizeLinuxPath(right);
 }
 
 /**
@@ -538,13 +565,23 @@ export function wslEnvValue(names: string[]): string {
  * `wsl.exe -d nosuchdistro --exec …` exits 255 with an empty stderr and
  * `Wsl/Service/WSL_E_DISTRO_NOT_FOUND` on stdout.
  *
+ * The code must END its line: that is how the launcher writes it, bare or
+ * after `Error code: `. The same code followed by more text —
+ * `…WSL_E_DISTRO_NOT_FOUND (retrying)` — is a command quoting a diagnostic
+ * (a log it reads, a test fixture it prints), and a failed command must keep
+ * its own verdict.
+ *
  * @param stdout - a command's captured stdout; absent reads as empty.
  * @param stderr - its captured stderr; absent reads as empty.
  * @returns the code, for example `WSL_E_DISTRO_NOT_FOUND`, or undefined.
  */
 export function wslErrorCode(stdout?: string, stderr?: string): string | undefined {
   const text = `${stdout ?? ""}\n${stderr ?? ""}`.replace(/\0/g, "");
-  return /WSL_E_[A-Z0-9_]+/.exec(text)?.[0];
+  for (const line of text.split(/\r?\n/)) {
+    const code = /\bWSL_E_[A-Z0-9_]+$/.exec(line.trimEnd())?.[0];
+    if (code !== undefined) return code;
+  }
+  return undefined;
 }
 
 /**
@@ -605,4 +642,3 @@ export async function defaultShell(distro: string, options: WslShellProbeOptions
     options.signal,
   );
 }
-

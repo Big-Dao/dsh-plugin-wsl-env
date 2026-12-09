@@ -125,9 +125,14 @@ AGENT_DIGEST=$(sha256sum -- "$0" 2>/dev/null | cut -d' ' -f1)
 # pid in the name decides: a live owner keeps its dir no matter how long it
 # has sat idle (the mtime rule used to delete an idle-but-alive sibling's
 # dir); a dead pid's dir goes at once. Old-pattern dirs without a pid fall
-# back to the mtime rule — nothing inside moved for an hour. A confined
-# agent's /tmp is a private tmpfs: its own dir vanishes with it and it sees
-# no siblings, so the sweep is a no-op there.
+# back to the mtime rule — nothing inside moved for an hour.
+#
+# The pid rule holds because every agent that shares this /tmp lives in the
+# distro's own PID namespace. The confined write resident binds the real
+# /tmp (a granted temp-area write must land where every reader reads) and
+# its profile therefore passes no `--unshare-pid`: inside a namespace of its
+# own it would be pid 2, `kill -0` on a sibling's pid would fail for a
+# process it cannot see, and each agent would delete the other's LIVE dir.
 for stale in "${TMPDIR:-/tmp}"/wsl-agent.*; do
   [ -d "$stale" ] || continue
   [ "$stale" = "$TMPDIR_AGENT" ] && continue

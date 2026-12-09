@@ -394,7 +394,7 @@ user's systemd manager to start a unit outside the fence (the escape in
 |---|---|
 | `off` (default) | Nothing masked. The documented `enforcement: partial` includes this path. |
 | `session-bus` | Masks `$XDG_RUNTIME_DIR/bus` and `$XDG_RUNTIME_DIR/systemd/private`; `systemd-run --user` and `systemctl --user` fail inside the command. |
-| `strict` | Adds `/run/dbus/system_bus_socket`, the container sockets (`docker`, `podman`, `containerd`, `crio`) that exist and are reachable by the distro user, and shadows `/run/WSL` — the WSL interop transport — so a Windows executable fails to start inside the profile. |
+| `strict` | Adds `/run/dbus/system_bus_socket`, the container sockets (`docker`, `podman`, `containerd`, `crio`, `buildkit`) that exist and are reachable by the distro user — the system-level paths under `/run` and the rootless daemons' sockets under `$XDG_RUNTIME_DIR` — and shadows `/run/WSL`, the WSL interop transport, so a Windows executable fails to start inside the profile. |
 
 The paths are resolved inside the distro and bound `/dev/null`; a path that
 does not exist is not masked. The key applies to every confined profile:

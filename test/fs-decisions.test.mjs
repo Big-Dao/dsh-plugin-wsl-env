@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { FsCodedError } from "../lib/fsio-text.js";
 import {
+  crossDistroMoveRefusal,
   isConfinedMutation,
   modifyDeniedRefusal,
   mutationModeRefusal,
@@ -50,6 +51,28 @@ const runCheck = async (name, fn) => {
 };
 
 const WORKSPACE_POLICY = { mode: "workspace-write", workspaceRoot: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj" };
+
+check("crossDistroMoveRefusal refuses a move whose endpoints sit in two distros", () => {
+  const refusal = crossDistroMoveRefusal({
+    source: "/home/andy/a.ts",
+    destination: "/home/andy/a.ts",
+    sourceDistro: "ubuntu",
+    destinationDistro: "debian",
+  });
+  assert.ok(refusal, "the same Linux path in another distro is not this distro's file");
+  assert.equal(refusal.code, "FS_OUTSIDE_DISTRO", "no wider permission makes one rename cross distros");
+  assert.match(refusal.message, /different WSL distros \("ubuntu" and "debian"\)/);
+  assert.equal(
+    crossDistroMoveRefusal({ source: "/a", destination: "/b", sourceDistro: "ubuntu", destinationDistro: "Ubuntu" }),
+    null,
+    "one distro under either letter case",
+  );
+  assert.equal(
+    crossDistroMoveRefusal({ source: "/a", destination: "C:\\x", sourceDistro: "ubuntu", destinationDistro: undefined }),
+    null,
+    "a target outside every distro is not this decision's",
+  );
+});
 
 check("outsideDistroRefusal refuses a foreign-distro path while restrictToDistro holds", () => {
   const refusal = outsideDistroRefusal({

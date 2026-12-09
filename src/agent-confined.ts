@@ -210,7 +210,27 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
       // `wsl.exe --exec` and the `sh <script>` pair (`lib/agent.js`'s
       // `spawnDefault`). Both confinement sites share that assembly in
       // `lib/bwrap.js`, whose module doc records what happened when they did not.
-      argvPrefix: bwrapArgvPrefix({ mode: policy.mode, workspaceRoot: linuxRoot }, { maskWindowsDrive, realTmp: realTmpProfile, realShm: realShmProfile, writableRoots, socketMasks, maskInterop, denyMasks }),
+      argvPrefix: bwrapArgvPrefix({ mode: policy.mode, workspaceRoot: linuxRoot }, {
+        maskWindowsDrive,
+        realTmp: realTmpProfile,
+        realShm: realShmProfile,
+        writableRoots,
+        socketMasks,
+        maskInterop,
+        denyMasks,
+        // No PID namespace for a RESIDENT. This one runs only the fs
+        // protocol, so the per-command reason for `--unshare-pid` (a
+        // command's background descendants die with it) does not apply — and
+        // the namespace would break the agents' temp-dir sweeps: every agent
+        // that binds the real `/tmp` (`realTmp`) parks its own working
+        // directory there under its pid and judges a sibling's directory by
+        // `kill -0 <pid>`, which is only meaningful inside ONE pid namespace.
+        // Namespaced, this resident was pid 2: it saw every sibling's pid as
+        // dead and deleted the sibling's LIVE directory, and each sibling
+        // returned the favour. The victim then failed to create its next
+        // request's output file, or answered with an empty capture.
+        pidNamespace: false,
+      }),
       // workspace-write is the only mode that binds the workspace root, and
       // bwrap refuses a missing bind source (WSL-305): on a freshly imported
       // distro the first write's workspace may not exist yet, and the resident
@@ -230,4 +250,3 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
 export function resetConfinedAgents(): void {
   confinedAgents.clear();
 }
-

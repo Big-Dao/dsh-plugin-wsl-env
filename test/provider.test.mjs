@@ -2290,11 +2290,17 @@ check("the managed DSH_* snapshot reaches the command frame's environment", asyn
   await execution.result();
   // The one-shot path merges the same two maps in bash-local's spawnSpec;
   // dropping them here made every managed fact invisible on the default path.
+  // That spec's own ENV_OVERRIDES ride along too, so both paths hand the
+  // distro the same deterministic-output defaults.
   assert.deepEqual(seen, {
+    NO_COLOR: "1",
+    TERM: "dumb",
+    PAGER: "cat",
+    GIT_PAGER: "cat",
     DSH_HOME: "/mnt/c/Users/x",
     DSH_SESSION_ID: "s-1",
     DSH_WSL_DISTRO: "ubuntu",
-  }, "both maps ride the frame, the managed snapshot last, with PATH_TRANSLATED converted to Linux mount paths");
+  }, "both maps ride the frame over the upstream defaults, the managed snapshot last, with PATH_TRANSLATED converted to Linux mount paths");
 });
 
 check("a name in forwardEnv reaches the command's environment on the resident path, as on the one-shot path", async () => {
@@ -2331,6 +2337,54 @@ check("a name in forwardEnv reaches the command's environment on the resident pa
     assert.equal((await run({ env: { [name]: "per-call" }, dshEnv: { [name]: "managed" } }, [name]))?.[name], "managed");
   } finally {
     delete process.env[name];
+  }
+});
+
+check("the resident path injects the upstream output defaults exactly as the one-shot path's WSLENV import does", async () => {
+  // One-shot, `wsl.exe` carries the upstream executor's ENV_OVERRIDES over
+  // its inherited environment and lists NO_COLOR/TERM/PAGER/GIT_PAGER in
+  // WSLENV, so the distro command always runs with them. The resident path
+  // used to send none of the four.
+  const name = "DSH_WSL_TEST_FORWARDED";
+  process.env[name] = "from-host";
+  const previousTerm = process.env.TERM;
+  process.env.TERM = "xterm-host-value";
+  try {
+    /** @type {Record<string, string> | undefined} */
+    let seen;
+    const { executor } = makeExecutor({ forwardEnv: [name, "TERM"] });
+    executor.executionAgent = () => asAgent({
+      exec: async ({ env }) => {
+        seen = env;
+        return { exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } };
+      },
+    });
+    const run = async (/** @type {Partial<Pick<Parameters<WslShellExecutor["execute"]>[0], "env" | "dshEnv">>} */ request) => {
+      await (await executor.execute(spec({
+        command: "printenv",
+        workdir: WORKSPACE,
+        timeoutMs: 5000,
+        sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE },
+        ...request,
+      }))).result();
+      return seen;
+    };
+    const base = await run({});
+    assert.equal(base?.NO_COLOR, "1");
+    assert.equal(base?.TERM, "dumb", "the default wins over a forwarded host value, as it does over the inherited one on wsl.exe");
+    assert.equal(base?.PAGER, "cat");
+    assert.equal(base?.GIT_PAGER, "cat");
+    assert.equal(base?.[name], "from-host", "the forwarded host value still rides along");
+    const own = await run({ env: { NO_COLOR: "0", TERM: "screen" } });
+    assert.equal(own?.NO_COLOR, "0", "the call's own env overrides a default");
+    assert.equal(own?.TERM, "screen");
+    // `dshEnv` is typed to `DSH_*` names only, so the last two layers of the
+    // precedence are shown with a managed fact rather than a default's name.
+    assert.equal((await run({ dshEnv: { DSH_WSL_DISTRO: "debian" } }))?.DSH_WSL_DISTRO, "debian", "the managed DSH_* facts still ride, untouched by the defaults");
+  } finally {
+    delete process.env[name];
+    if (previousTerm === undefined) delete process.env.TERM;
+    else process.env.TERM = previousTerm;
   }
 });
 
@@ -2729,6 +2783,20 @@ check("a workdir the distro cannot enter is the command's own failure, with the 
   );
 });
 
+check("a relay-shaped line a command prints for ANOTHER directory is its output, not a verdict", async () => {
+  const { executor } = makeExecutor();
+  // `cat fixture.log 1>&2`, or a failing test dumping its fixtures: the text
+  // is the relay's shape, but it names a directory this launch never asked
+  // for, so the command ran where it was told and keeps its own result.
+  const quoted = "<3>WSL (269223 - Relay) ERROR: CreateProcessCommon:809: chdir(/elsewhere entirely) failed 2";
+  executor.executionAgent = () => asAgent({
+    exec: async () => ({ exitCode: 0, stdout: Buffer.from("done"), stderr: Buffer.from(quoted), truncated: { stdout: false, stderr: false } }),
+  });
+  const result = await (await executor.execute(spec({ command: "cat fixture.log 1>&2", workdir: WORKSPACE, timeoutMs: 5000 }))).result();
+  assert.equal(result.exitCode, 0, "the command's verdict is its own");
+  assert.equal(result.stderr.text, quoted, "and its stderr reaches the model untouched");
+});
+
 check("the package entry points re-export the composed classes", () => {
   assert.equal(shellEntry, WslShellExecutor, "lib/shell.js forwards the shell executor");
   assert.equal(ShellEntryNamed, WslShellExecutor, "the named export is the same class");
@@ -3105,6 +3173,36 @@ check("distroForTarget falls back to the display path when the key names no dist
   const { fs } = makeFs();
   const target = { displayPath: "/home/x/f", targetKey: FsTargetKey("C:\\proj\\f") };
   assert.equal(await fs.distroForTarget(target), DISTRO, "the key names no distro: the pin answers");
+});
+
+check("a move between two distros is refused before any substrate runs it", async () => {
+  // A move is one rename inside ONE distro — the source's. Given a
+  // destination in another distro, the substrate used to apply that Linux
+  // path here and land the file at it in the WRONG distro.
+  const source = { displayPath: "/home/andy/a.ts", targetKey: FsTargetKey(`${WORKSPACE}\\a.ts`) };
+  const foreign = { displayPath: "/home/andy/a.ts", targetKey: FsTargetKey("\\\\wsl.localhost\\debian\\home\\andy\\a.ts") };
+  const escalated = /** @type {{ mode: "danger-full-access", workspaceRoot: string }} */ ({ mode: "danger-full-access", workspaceRoot: WORKSPACE });
+  for (const options of [{}, { policy: escalated }]) {
+    const { fs, substrate } = makeFs(options);
+    let moves = 0;
+    Object.assign(substrate, { moveFile: async () => { moves += 1; return {}; } });
+    await assert.rejects(
+      () => fs.moveFile(source, foreign, {}),
+      (error) => {
+        const failure = /** @type {{ code?: string, message?: string }} */ (error);
+        return failure.code === "FS_OUTSIDE_DISTRO" && /different WSL distros/.test(failure.message ?? "");
+      },
+      "under workspace-write the refusal comes before the fence's escalation offer; under danger-full-access, before the misdirected rename",
+    );
+    assert.equal(moves, 0, "the substrate never sees a cross-distro move");
+  }
+  // Both endpoints in one distro still move.
+  const { fs, substrate } = makeFs();
+  let moves = 0;
+  Object.assign(substrate, { moveFile: async () => { moves += 1; return {}; } });
+  const sameDistro = { displayPath: "/home/andy/b.ts", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\proj\\b.ts`) };
+  await fs.moveFile(source, sameDistro, {});
+  assert.equal(moves, 1, "a move inside one distro is not refused");
 });
 
 check("the v7 mutation wrappers fence through checkedTarget and ride the substrate", async () => {

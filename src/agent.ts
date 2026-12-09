@@ -12,7 +12,9 @@
  *    succeeded as a refusal — so it fails instead, and the caller re-reads
  *    before retrying. A failure that spends the rebuild leaves the agent
  *    `dead` with a bounded revival: the next call after a 2/4/8-second backoff
- *    gets a fresh transport and its own single rebuild; after three deaths the
+ *    gets a fresh transport and its own single rebuild — as does the
+ *    transport that replaces one which ended without failing a request, an
+ *    idle retirement or a close; after three deaths the
  *    state is permanent and every call rejects with a restart remedy. While
  *    dead, calls reject with {@link AgentUnavailableError} — the executor's cue
  *    to fall back to the one-shot `wsl.exe` path it shipped with, so the worst
@@ -127,6 +129,16 @@ interface PendingRequest {
   dispatchWatchdog: NodeJS.Timeout | null;
   /** Whether this request extends the resident's idle countdown. */
   touchIdle: boolean;
+  /**
+   * How long a request the EXECUTION LAYER stopped (its own timeout or
+   * `kill()`) waits for the agent's final answer before its caller is
+   * rejected; 0 rejects at once.
+   */
+  finalAnswerGraceMs: number;
+  /** Whether the abort in progress is the execution layer's own stop; asked at abort time. */
+  ownAbort: (() => boolean) | null;
+  /** The bounded wait of a deferred abort, so an answer or a teardown can drop it. */
+  finalTimer: NodeJS.Timeout | null;
 }
 /** One request the transport is asked to run. */
 interface TrackRequest {
@@ -148,6 +160,10 @@ interface TrackRequest {
   onAck?: () => void;
   /** Whether this request extends the resident's idle countdown. */
   touchIdle?: boolean;
+  /** The bounded wait for the final answer of a request the execution layer stopped. */
+  finalAnswerGraceMs?: number;
+  /** Whether the abort in progress is the execution layer's own stop. */
+  ownAbort?: () => boolean;
 }
 
 /** Per-kind request metrics. */
@@ -883,6 +899,9 @@ export class WslAgent {
         this.startSettler = null;
         this.startPromise = null;
         if (error) {
+          // A rebuilt transport that fails to come up is marked dead — with
+          // the backoff and the death budget — by `relayOverRebuild`'s own
+          // failure handler; this branch only records the state.
           this.state = this.rebuildUsed ? "dead" : "idle";
           if (this.rebuildUsed) this.lastError = this.lastError || String(error);
           // A close-settled start is the operator's outcome, not a verdict:
@@ -1203,6 +1222,12 @@ export class WslAgent {
     this.agentPid = undefined;
     this.teardownStreams(child);
     if (this.pending.size === 0) {
+      // Nothing was in flight, so no request was failed: this transport's end
+      // (an idle retirement, a clean shutdown) is not a failure, and the next
+      // transport starts with its own single rebuild. Left set, a rebuild
+      // spent hours earlier made every later transport's FIRST crash a
+      // "second" one — dead at once, and one death closer to permanent.
+      this.rebuildUsed = false;
       if (this.state !== "dead") this.state = "idle";
       return;
     }
@@ -1393,7 +1418,7 @@ export class WslAgent {
    * @param kind - the metric bucket, with the caller's default resolved.
    * @returns the entry, not yet registered.
    */
-  private newPendingRequest({ id, lines, resolve, reject, timeoutMs, signal, onAck, touchIdle = true }: TrackRequest, kind: "fs" | "exec"): PendingRequest {
+  private newPendingRequest({ id, lines, resolve, reject, timeoutMs, signal, onAck, touchIdle = true, finalAnswerGraceMs = 0, ownAbort }: TrackRequest, kind: "fs" | "exec"): PendingRequest {
     const pending: PendingRequest = {
       id,
       seq: Number(id.slice(1)),
@@ -1420,6 +1445,9 @@ export class WslAgent {
       signalTimer: null,
       dispatchWatchdog: null,
       touchIdle,
+      finalAnswerGraceMs,
+      ownAbort: ownAbort ?? null,
+      finalTimer: null,
       onAck: onAck ?? null,
       armWatchdog:
         timeoutMs > 0
@@ -1468,22 +1496,49 @@ export class WslAgent {
       // interrupts the command the agent is blocked on right now.
       this.writeLines([encodeKill(pending.id)], pending.touchIdle);
       if (pending.settled) return;
-      pending.settled = true;
-      // Keep the entry until the agent answers: a request cancelled while it
-      // was QUEUED is killed when its ACK arrives, and its late RES only
-      // cleans the map.
-      this.clearPending(pending);
-      pending.reject(signal.reason instanceof Error ? signal.reason : new Error("aborted"));
-      // Arm AFTER clearPending: the clear releases the per-request timers,
-      // and the signal is the one timer that must outlive this rejection.
       // A host timeout is excluded: the distro-side watcher already kills
       // that command, and a USR1 delivered after it settled would hit the
       // request that took its place (observed as an exit-138 "completed").
-      const reason = pending.signal?.reason;
-      const timedOut = reason instanceof Error && reason.message === BASH_TIMEOUT_REASON;
+      const reason = pending.signal?.reason instanceof Error ? pending.signal.reason : new Error("aborted");
+      const timedOut = reason.message === BASH_TIMEOUT_REASON;
+      // A request the EXECUTION LAYER stopped — its own timeout, its
+      // `kill()` — has output worth keeping, and the agent's final answer
+      // carries it: by then the command is dead and its whole capture rode
+      // the same RES. So the caller is not rejected yet; the entry waits,
+      // bounded by the grace, for that answer and resolves with it, exactly
+      // as the one-shot path settles a terminated command with what it
+      // printed first. The caller's own cancellation stays a rejection now:
+      // nothing was stopped on the caller's behalf, and upstream keeps
+      // cancellation as a rejection too.
+      if (pending.started && pending.finalAnswerGraceMs > 0 && pending.ownAbort?.() === true) {
+        if (!timedOut) this.armCancelSignal(pending);
+        pending.finalTimer = setTimeout(() => {
+          pending.finalTimer = null;
+          this.rejectAborted(pending, reason);
+        }, pending.finalAnswerGraceMs);
+        return;
+      }
+      this.rejectAborted(pending, reason);
+      // Arm AFTER the clear: `rejectAborted` releases the per-request timers,
+      // and the signal is the one timer that must outlive this rejection.
       if (pending.started && !timedOut) this.armCancelSignal(pending);
     };
     signal.addEventListener("abort", pending.onAbort, { once: true });
+  }
+
+  /**
+   * Settle a sent request its caller cancelled: rejected now, its entry kept
+   * until the agent answers — a request cancelled while it was QUEUED is
+   * killed when its ACK arrives, and its late RES only cleans the map.
+   *
+   * @param pending - the cancelled request.
+   * @param error - the cancellation to reject with.
+   */
+  private rejectAborted(pending: PendingRequest, error: Error): void {
+    if (pending.settled) return;
+    pending.settled = true;
+    this.clearPending(pending);
+    pending.reject(error);
   }
   /**
    * Send a tracked request, recording dispatch before synchronous responses.
@@ -1559,7 +1614,7 @@ export class WslAgent {
    * @returns the settled result.
    * @throws {AgentUnavailableError} when the agent is out for this process.
    */
-  async exec({ cwd, argv, timeoutMs = 0, maxOutputBytes = 0, env, stdin, signal, onAck, touchIdle = true }: {
+  async exec({ cwd, argv, timeoutMs = 0, maxOutputBytes = 0, env, stdin, signal, onAck, touchIdle = true, finalAnswerGraceMs, ownAbort }: {
     /** Linux path to run in. */
     cwd: string,
     /** The argv, already bwrap-wrapped when the caller confines. */
@@ -1596,6 +1651,19 @@ export class WslAgent {
     onAck?: () => void,
     /** Whether this request extends the resident's idle timer (default true). */
     touchIdle?: boolean,
+    /**
+     * When positive, a request stopped by the EXECUTION LAYER (see
+     * `ownAbort`) is not rejected at the abort: it waits up to this long for
+     * the agent's final answer and resolves with the output that answer
+     * carries. Omitted keeps the immediate rejection.
+     */
+    finalAnswerGraceMs?: number,
+    /**
+     * Asked at abort time whether THIS layer is the one stopping the request
+     * (its own timeout or `kill()`). Without a true answer the abort is the
+     * caller's cancellation and rejects at once, whatever the grace says.
+     */
+    ownAbort?: () => boolean,
   }): Promise<{ exitCode: number, stdout: Buffer, stderr: Buffer, truncated: { stdout: boolean, stderr: boolean } }> {
     const assignments = Object.entries(env ?? {}).map(([key, value]) => {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || value.includes("\0")) {
@@ -1610,7 +1678,7 @@ export class WslAgent {
     const requestArgv = assignments.length > 0 ? ["env", "--", ...assignments, ...commandArgv] : argv;
     const lines = encodeExecFrame({ id, cwd, argv: requestArgv, timeoutMs, maxOutputBytes, stdin });
     return new Promise((resolve, reject) => {
-      this.track({ id, kind: "exec", lines, resolve, reject, timeoutMs, signal, onAck, touchIdle });
+      this.track({ id, kind: "exec", lines, resolve, reject, timeoutMs, signal, onAck, touchIdle, finalAnswerGraceMs, ownAbort });
     });
   }
 
@@ -1824,6 +1892,9 @@ export class WslAgent {
     this.state = "idle";
     this.process = null;
     this.agentPid = undefined;
+    // An operator's close is a clean end, not a failure: the next transport
+    // starts with its own single rebuild.
+    this.rebuildUsed = false;
     if (this.pending.size > 0) {
       for (const pending of this.pending.values()) {
         this.clearPending(pending);
@@ -1964,6 +2035,8 @@ export class WslAgent {
     this.releaseDispatchWatchdog(pending);
     if (pending.signalTimer) clearTimeout(pending.signalTimer);
     pending.signalTimer = null;
+    if (pending.finalTimer) clearTimeout(pending.finalTimer);
+    pending.finalTimer = null;
     if (pending.signal && pending.onAbort) pending.signal.removeEventListener("abort", pending.onAbort);
   }
 

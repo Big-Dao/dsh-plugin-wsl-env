@@ -37,6 +37,21 @@ check("isWslUnc accepts both share spellings", () => {
   assert.equal(isWslUnc("/wsl.localhost/ubuntu/home"), false, "a single slash is a POSIX path, not a share");
 });
 
+check("the extended-length UNC spelling names the same distro share", () => {
+  // Windows APIs hand this form back for a UNC path (Node's
+  // `fs.realpath.native`): it must read as the distro, not as a host path the
+  // distro would be routed around for.
+  const extended = "\\\\?\\UNC\\wsl.localhost\\ubuntu\\home\\andy\\proj";
+  assert.equal(isWslUnc(extended), true);
+  assert.deepEqual(uncToPosix(extended), { distro: "ubuntu", linuxPath: "/home/andy/proj" });
+  assert.equal(isWslUnc("//?/UNC/wsl$/ubuntu/home"), true, "either separator style");
+  assert.equal(toLinuxPath(extended), "/home/andy/proj");
+  assert.equal(isAnotherDistrosUnc(extended, "debian"), true, "the cross-distro fences see it too");
+  assert.equal(isAnotherDistrosUnc(extended, "ubuntu"), false);
+  // An extended-length DRIVE path is the host's own, and stays one.
+  assert.equal(isWslUnc("\\\\?\\C:\\Users\\andy"), false);
+});
+
 check("uncToPosix extracts distro and Linux path", () => {
   assert.deepEqual(uncToPosix(UNC), { distro: "ubuntu", linuxPath: "/home/andy/proj" });
   assert.deepEqual(uncToPosix("\\\\wsl.localhost\\ubuntu"), { distro: "ubuntu", linuxPath: "/" });

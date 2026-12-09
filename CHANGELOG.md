@@ -16,6 +16,85 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Residents no longer delete each other's temporary directories.** Every
+  agent parks its working directory under the distro's `/tmp` with its pid in
+  the name and judges a sibling's directory with `kill -0 <pid>` — a test
+  that means something inside one PID namespace only. The confined write
+  resident binds the real `/tmp` (so a granted temp-area write lands where
+  every reader reads) but still carried the per-command profile's
+  `--unshare-pid`: inside its own namespace it was pid 2, it saw every
+  sibling's pid as dead, and it and a shell-backed plain or session resident
+  deleted each other's LIVE directory. The victim then failed to create its
+  next request's output file, or answered with an empty capture — a `read`
+  that reported a non-empty file as empty. The write resident's profile now
+  passes no `--unshare-pid`, like the session runtime's; the per-command
+  profile keeps its own. Reproduced with the real script under both profiles
+  and pinned in `test/agent.test.mjs`.
+- **A stopped command keeps the output it printed first, on the agent path
+  too.** The one-shot path settles a timed-out or killed command with what it
+  collected. The resident path rejected at the abort and dropped the agent's
+  final answer, which carries exactly that capture — the command is dead by
+  then. The execution handle now asks the agent to wait a bounded grace
+  (5 seconds) for that answer when the stop is its own, its timeout or
+  `kill()`, and resolves with it; an answer that misses the window settles
+  the command as before, with empty output. A caller's own cancellation still
+  rejects at once. Verified against the real agent script and pinned in
+  `test/agent.test.mjs` and `test/agent-exec.test.mjs`.
+- **A command's own output is no longer mistaken for `wsl.exe`'s.** The
+  relay's `chdir(...) failed` line counts only when it is on stderr and names
+  the directory THIS launch asked `--cd` for, so a command that prints a
+  captured relay line (a build log, a test fixture) keeps its result instead
+  of failing as "could not enter the working directory". A `WSL_E_*` code
+  counts only at the end of a line, the way the launcher writes it; a log
+  line that quotes one keeps the failed command's own verdict. Pinned in
+  `test/shell.test.mjs` and `test/provider.test.mjs`.
+- **The resident path runs commands with the upstream output defaults.**
+  One-shot, `wsl.exe` carries `dsh-bash-local`'s `ENV_OVERRIDES`
+  (`NO_COLOR=1`, `TERM=dumb`, `PAGER=cat`, `GIT_PAGER=cat`) and lists them
+  in `WSLENV`, so a distro command never colorizes or pages for the model.
+  The resident path sent none of the four: its own Windows environment is
+  pinned, and the per-command `env` was built from `forwardEnv`, the call's
+  `env` and the managed `DSH_*` facts alone, so a command's output depended
+  on whether the resident was up. The defaults now ride every agent command
+  with the one-shot precedence — forwarded host values, then the defaults,
+  then the call's `env` and the managed facts. Pinned in
+  `test/provider.test.mjs`.
+- **A move between two distros is refused instead of landing in the wrong
+  one.** A move is one rename inside one distro — the source's. Given a
+  destination spelled in another distro's share, the substrate applied that
+  path to the source's distro, created or overwrote a file there, and
+  reported success. `moveFile` now refuses such a pair with
+  `FS_OUTSIDE_DISTRO` before the write fence, whose denial would have
+  offered a wider permission that only reached the misdirected rename.
+  Pinned in `test/fs-decisions.test.mjs` and `test/provider.test.mjs`.
+- **`socketIsolation: strict` reaches the rootless container sockets.** The
+  strict probe listed the system-level daemon sockets under `/run` only. A
+  non-root WSL user's podman, docker and buildkit listen under
+  `$XDG_RUNTIME_DIR` instead, so on such a distro `strict` masked no
+  container socket while `podman --remote` still reached the user's own
+  daemon. The probe now covers those paths as well as `/run/buildkit` and
+  `/run/cri-dockerd`. Pinned in `test/socket-isolation.test.mjs` against
+  real sockets.
+- **A fresh transport gets its own single rebuild.** The agent's one-rebuild
+  allowance was reset only on a revival from `dead`, so after any rebuild
+  every later transport's first crash counted as a "second" one — dead at
+  once, with no rebuild for the read-only requests in flight — and each
+  such crash spent a death, four of which leave the agent permanently out
+  until the app restarts. A transport that ends without failing a request
+  (an idle retirement, a close) now leaves the next one its own rebuild. The
+  crash-loop bound is unchanged: a transport that takes a request down with
+  it never resets the allowance. Pinned in `test/agent.test.mjs`.
+- **The root filesystem routes the extended-length UNC spelling to the
+  distro.** `\\?\UNC\wsl.localhost\<distro>\…` is what a Windows API hands
+  back for a UNC path (Node's `fs.realpath.native`). `UNC_RE` did not know
+  it, so the root-plane router read it as a host path and served the
+  distro's files over the 9P share behind the distro backend's back — not
+  the fail-closed routing `root-fs-routing.md` promises. The spelling now
+  names the distro everywhere a UNC does. Pinned in `test/paths.test.mjs`
+  and `test/fs-routing.test.mjs`.
+
 ## [0.35.0] - 2026-12-08
 
 User and project skills are discovered inside WSL sessions again, and a skill

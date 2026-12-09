@@ -175,11 +175,19 @@ export declare function shellArgs(shellPath: string, login: boolean): string[];
  * run into an error. Verified against `wsl.exe -d <distro> --cd /missing --exec sh`:
  * exit 0, `hi` on stdout, this shape on stderr.
  *
+ * `expected` — the Linux directory this launch passed to `--cd` — closes the
+ * rest of that gap. Given it, only a relay line on STDERR naming THAT
+ * directory counts: the relay writes there before the command starts, while
+ * a command is free to print a captured relay line for some other directory
+ * (a build log, a test fixture) without having run anywhere but where it
+ * asked.
+ *
  * @param stdout - a command's captured stdout; absent reads as empty.
  * @param stderr - its captured stderr; absent reads as empty.
+ * @param expected - the Linux directory the launch asked for, when known.
  * @returns the directory that could not be entered, or undefined.
  */
-export declare function workdirFailure(stdout?: string, stderr?: string): string | undefined;
+export declare function workdirFailure(stdout?: string, stderr?: string, expected?: string): string | undefined;
 /**
  * The relay line for a program `wsl.exe --exec` could not start, when its
  * output carries one.
@@ -272,6 +280,12 @@ export declare function wslEnvValue(names: string[]): string;
  * finds the code under either encoding. Verified against a missing distro:
  * `wsl.exe -d nosuchdistro --exec …` exits 255 with an empty stderr and
  * `Wsl/Service/WSL_E_DISTRO_NOT_FOUND` on stdout.
+ *
+ * The code must END its line: that is how the launcher writes it, bare or
+ * after `Error code: `. The same code followed by more text —
+ * `…WSL_E_DISTRO_NOT_FOUND (retrying)` — is a command quoting a diagnostic
+ * (a log it reads, a test fixture it prints), and a failed command must keep
+ * its own verdict.
  *
  * @param stdout - a command's captured stdout; absent reads as empty.
  * @param stderr - its captured stderr; absent reads as empty.

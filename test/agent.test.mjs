@@ -17,7 +17,7 @@ import { PassThrough } from "node:stream";
 import { mock } from "node:test";
 import { newTally, runCheck, skip, summaryLine } from "./skip.mjs";
 import { AGENT_NAME, PROTOCOL_VERSION, encodeB64, MIN_PROTOCOL_VERSION } from "../lib/agent-protocol.js";
-import { AgentRequestStateUnknownError, AgentUnavailableError, CwdError, SpawnError } from "../lib/agent-errors.js";
+import { AgentRequestStateUnknownError, AgentUnavailableError, BASH_TIMEOUT_REASON, CwdError, SpawnError } from "../lib/agent-errors.js";
 import { WslAgent, agentLeaseEnv, pinnedWindowsEnv } from "../lib/agent.js";
 import { effectiveMaskWindowsDrive } from "../lib/index.js";
 import { confinedAgent, resetConfinedAgents, runSpawnChecklist, spawnChecklistScript } from "../lib/agent-confined.js";
@@ -803,6 +803,57 @@ checkReg("a second crash marks the agent dead and rejects in-flight and future c
   assert.equal(made.length, 2);
 });
 
+checkReg("a transport that retired without failing a request leaves the next one its own rebuild", async () => {
+  // The single rebuild belongs to a TRANSPORT, not to the agent's lifetime: a
+  // rebuild spent hours ago must not turn a fresh transport's first crash
+  // into a "second" one — dead at once, and one death closer to permanent.
+  const crashing = new FakeAgentProcess({ dieOnRequest: true });
+  const healthy = new FakeAgentProcess();
+  const laterCrash = new FakeAgentProcess({ dieOnRequest: true });
+  const rebuilt = new FakeAgentProcess();
+  const { transport, made } = scriptedTransport([crashing, healthy, laterCrash, rebuilt]);
+  const agent = new WslAgent({ ...CONFIG, spawnTransport: transport });
+  try {
+    await assert.rejects(() => agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 }), /state is unknown/);
+    assert.equal((await agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 })).exitCode, 0, "the rebuild's transport serves");
+    healthy.emit("exit", 0, null); // it retires with nothing in flight
+    await flush();
+    assert.equal(agent.state, "idle");
+    const inFlight = agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 }).then(() => null, (error) => error);
+    await flush(); // the next transport dies with the request aboard
+    assert.match(/** @type {Error} */ (await inFlight).message, /state is unknown/);
+    assert.equal(agent.unavailable, false, "a fresh transport's first crash is its own to rebuild from");
+    await agent.start();
+    assert.equal(made.length, 4, "and the rebuild spawned a replacement");
+    assert.equal((await agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 })).exitCode, 0);
+    assert.equal(agent.status().deaths, 0, "no death was counted for a first crash");
+  } finally {
+    await agent.close();
+  }
+});
+
+checkReg("a close leaves the next transport its own rebuild", async () => {
+  const crashing = new FakeAgentProcess({ dieOnRequest: true });
+  const healthy = new FakeAgentProcess();
+  const laterCrash = new FakeAgentProcess({ dieOnRequest: true });
+  const rebuilt = new FakeAgentProcess();
+  const { transport, made } = scriptedTransport([crashing, healthy, laterCrash, rebuilt]);
+  const agent = new WslAgent({ ...CONFIG, spawnTransport: transport });
+  try {
+    await assert.rejects(() => agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 }), /state is unknown/);
+    assert.equal((await agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 })).exitCode, 0);
+    await agent.close(); // an operator's close is a clean end
+    const inFlight = agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 }).then(() => null, (error) => error);
+    await flush();
+    assert.match(/** @type {Error} */ (await inFlight).message, /state is unknown/);
+    assert.equal(agent.unavailable, false, "the transport after a close starts afresh");
+    await agent.start();
+    assert.equal(made.length, 4, "its first crash rebuilt");
+  } finally {
+    await agent.close();
+  }
+});
+
 checkReg("an abort kills the request and rejects with the signal's reason", async () => {
   const child = new FakeAgentProcess();
   child.silent = true; // never answers, so the KILL path is what settles the test
@@ -821,6 +872,89 @@ checkReg("an abort kills the request and rejects with the signal's reason", asyn
   assert.equal(error.message, "caller cancelled");
   assert.ok(child.frames.includes("KILL|r0"), "the KILL frame must be sent");
   await agent.close();
+});
+
+checkReg("a request the execution layer stopped resolves with the agent's final answer", async () => {
+  // A timed-out command is dead by the time the agent answers, and that RES
+  // carries everything it printed first — the one-shot path's shape for a
+  // terminated command. So the caller is not rejected at the abort: the
+  // entry waits, bounded, for the answer and resolves with it.
+  const child = new FakeAgentProcess({ hangOnExec: true });
+  const { transport } = scriptedTransport([child]);
+  const agent = new WslAgent({ ...CONFIG, spawnTransport: transport });
+  try {
+    const controller = new AbortController();
+    const running = agent.exec({
+      cwd: "/",
+      argv: ["sleep", "30"],
+      timeoutMs: 30,
+      signal: controller.signal,
+      finalAnswerGraceMs: 5_000,
+      ownAbort: () => true,
+    });
+    await flush();
+    let settled = false;
+    void running.then(
+      () => { settled = true; },
+      () => { settled = true; },
+    );
+    controller.abort(new Error(BASH_TIMEOUT_REASON));
+    await flush();
+    assert.ok(child.frames.includes("KILL|r0"), "the stop still reaches the agent");
+    assert.equal(settled, false, "the abort alone does not settle the caller");
+    child.stdout.write(`RES|r0|143|${encodeB64(Buffer.from("printed before the cut\n"))}|\n`);
+    const result = await running;
+    assert.equal(result.exitCode, 143);
+    assert.equal(result.stdout.toString(), "printed before the cut\n", "the capture rode the final answer");
+  } finally {
+    await agent.close();
+  }
+});
+
+checkReg("a final answer that misses the grace rejects the stopped request after all", async () => {
+  const child = new FakeAgentProcess({ hangOnExec: true });
+  const { transport } = scriptedTransport([child]);
+  const agent = new WslAgent({ ...CONFIG, spawnTransport: transport });
+  try {
+    const controller = new AbortController();
+    const running = agent.exec({
+      cwd: "/",
+      argv: ["sleep", "30"],
+      timeoutMs: 0,
+      signal: controller.signal,
+      finalAnswerGraceMs: 30,
+      ownAbort: () => true,
+    });
+    await flush();
+    controller.abort(new Error(BASH_TIMEOUT_REASON));
+    await assert.rejects(running, /BASH_TIMEOUT/, "the wait is bounded");
+    child.stdout.write("RES|r0|143||\n"); // a late answer only cleans the map
+    await flush();
+  } finally {
+    await agent.close();
+  }
+});
+
+checkReg("the caller's own cancellation rejects at once, grace or not", async () => {
+  const child = new FakeAgentProcess({ hangOnExec: true });
+  const { transport } = scriptedTransport([child]);
+  const agent = new WslAgent({ ...CONFIG, spawnTransport: transport });
+  try {
+    const controller = new AbortController();
+    const running = agent.exec({
+      cwd: "/",
+      argv: ["sleep", "30"],
+      timeoutMs: 0,
+      signal: controller.signal,
+      finalAnswerGraceMs: 5_000,
+      ownAbort: () => false,
+    });
+    await flush();
+    controller.abort(new Error("caller cancelled"));
+    await assert.rejects(running, /caller cancelled/);
+  } finally {
+    await agent.close();
+  }
 });
 
 checkReg("a dead agent rejects at the door without spawning anything", async () => {
@@ -888,6 +1022,12 @@ checkReg("the confined factory builds a whole command: program, profile, separat
     "workspace-write binds the workspace AND the real temp areas the fence grants: a write the fence approved must land where every reader reads",
   );
   assert.equal(profile.includes("--tmpfs"), false, "the fs resident's temp areas stay real, not private tmpfses");
+  // The resident shares the real /tmp with every other agent, and the agents
+  // judge each other's temp dirs by pid — meaningful inside ONE PID
+  // namespace only. Pid-namespaced, this resident was pid 2, `kill -0` on
+  // any sibling failed for a process it could not see, and each agent
+  // deleted the other's live directory.
+  assert.equal(profile.includes("--unshare-pid"), false, "a resident that shares /tmp stays in the distro's PID namespace");
 
   resetConfinedAgents();
   const ephemeral = confinedAgent({
@@ -1234,7 +1374,7 @@ checkReg("a rebuild whose start fails marks the agent dead and fails the carried
   const dying = new FakeAgentProcess();
   dying.silent = true;
   const broken = new FakeAgentProcess({ noHello: true }); // the rebuild never completes its handshake
-  const { transport } = scriptedTransport([dying, broken]);
+  const { transport, made } = scriptedTransport([dying, broken]);
   const agent = new WslAgent({ ...CONFIG, spawnTransport: transport });
   const settled = agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 }).then(() => "resolved", (e) => e);
   await flush();
@@ -1247,6 +1387,11 @@ checkReg("a rebuild whose start fails marks the agent dead and fails the carried
   await flush();
   assert.equal(agent.unavailable, true, "a failed rebuild marks the agent dead");
   assert.equal(agent.state, "dead");
+  // ...with the dead state's backoff and budget, like any second failure: set
+  // dead without them, every later call retried the rebuild at once, for good.
+  assert.equal(agent.status().deaths, 1, "the failed rebuild is the failure that spends it");
+  await assert.rejects(() => agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 }), /reviving in/, "the next call waits out the backoff");
+  assert.equal(made.length, 2, "no third process before the revival window");
 });
 
 checkReg("a dead agent revives after its backoff and does not replay the failed request", async () => {

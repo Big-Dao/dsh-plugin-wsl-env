@@ -90,6 +90,29 @@ export declare function policyWorkspaceDistroRefusal({ workspace, distro }: {
     distro: string;
 }): Refusal | null;
 /**
+ * The moveFile decision for two endpoints in two distros: refused. A move is
+ * one rename inside ONE distro — the source's — and the destination's Linux
+ * path applied there lands the file at that path in the WRONG distro, over
+ * whatever already sat at it. No wider permission makes one rename cross
+ * distros, so, like the other distro fences, this is not `FS_SANDBOX_DENIED`.
+ *
+ * A target outside every distro share carries no distro; such a pair is not
+ * this decision's to refuse.
+ *
+ * @param input - the decision's inputs.
+ * @returns the refusal, or null to proceed.
+ */
+export declare function crossDistroMoveRefusal({ source, destination, sourceDistro, destinationDistro }: {
+    /** The source's display path, for the message. */
+    source: string;
+    /** The destination's display path, for the message. */
+    destination: string;
+    /** The distro the source resolves into, when it is a distro share path. */
+    sourceDistro: string | undefined;
+    /** The distro the destination resolves into, when it is a distro share path. */
+    destinationDistro: string | undefined;
+}): Refusal | null;
+/**
  * The mode-level mutation decision: `read-only` refuses every write outright;
  * `danger-full-access` is the approved escalation and refuses nothing.
  * `workspace-write` refuses nothing HERE — its containment check needs the

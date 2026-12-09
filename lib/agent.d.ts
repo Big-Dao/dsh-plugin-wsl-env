@@ -12,7 +12,9 @@
  *    succeeded as a refusal — so it fails instead, and the caller re-reads
  *    before retrying. A failure that spends the rebuild leaves the agent
  *    `dead` with a bounded revival: the next call after a 2/4/8-second backoff
- *    gets a fresh transport and its own single rebuild; after three deaths the
+ *    gets a fresh transport and its own single rebuild — as does the
+ *    transport that replaces one which ended without failing a request, an
+ *    idle retirement or a close; after three deaths the
  *    state is permanent and every call rejects with a restart remedy. While
  *    dead, calls reject with {@link AgentUnavailableError} — the executor's cue
  *    to fall back to the one-shot `wsl.exe` path it shipped with, so the worst
@@ -122,6 +124,16 @@ interface PendingRequest {
     dispatchWatchdog: NodeJS.Timeout | null;
     /** Whether this request extends the resident's idle countdown. */
     touchIdle: boolean;
+    /**
+     * How long a request the EXECUTION LAYER stopped (its own timeout or
+     * `kill()`) waits for the agent's final answer before its caller is
+     * rejected; 0 rejects at once.
+     */
+    finalAnswerGraceMs: number;
+    /** Whether the abort in progress is the execution layer's own stop; asked at abort time. */
+    ownAbort: (() => boolean) | null;
+    /** The bounded wait of a deferred abort, so an answer or a teardown can drop it. */
+    finalTimer: NodeJS.Timeout | null;
 }
 /** Per-kind request metrics. */
 interface RequestMetrics {
@@ -691,6 +703,15 @@ export declare class WslAgent {
      */
     private attachCancellation;
     /**
+     * Settle a sent request its caller cancelled: rejected now, its entry kept
+     * until the agent answers — a request cancelled while it was QUEUED is
+     * killed when its ACK arrives, and its late RES only cleans the map.
+     *
+     * @param pending - the cancelled request.
+     * @param error - the cancellation to reject with.
+     */
+    private rejectAborted;
+    /**
      * Send a tracked request, recording dispatch before synchronous responses.
      * A written frame starts the dispatch watchdog: the ACK that arms the
      * execution budget is not guaranteed to arrive at all.
@@ -722,7 +743,7 @@ export declare class WslAgent {
      * @returns the settled result.
      * @throws {AgentUnavailableError} when the agent is out for this process.
      */
-    exec({ cwd, argv, timeoutMs, maxOutputBytes, env, stdin, signal, onAck, touchIdle }: {
+    exec({ cwd, argv, timeoutMs, maxOutputBytes, env, stdin, signal, onAck, touchIdle, finalAnswerGraceMs, ownAbort }: {
         /** Linux path to run in. */
         cwd: string;
         /** The argv, already bwrap-wrapped when the caller confines. */
@@ -759,6 +780,19 @@ export declare class WslAgent {
         onAck?: () => void;
         /** Whether this request extends the resident's idle timer (default true). */
         touchIdle?: boolean;
+        /**
+         * When positive, a request stopped by the EXECUTION LAYER (see
+         * `ownAbort`) is not rejected at the abort: it waits up to this long for
+         * the agent's final answer and resolves with the output that answer
+         * carries. Omitted keeps the immediate rejection.
+         */
+        finalAnswerGraceMs?: number;
+        /**
+         * Asked at abort time whether THIS layer is the one stopping the request
+         * (its own timeout or `kill()`). Without a true answer the abort is the
+         * caller's cancellation and rejects at once, whatever the grace says.
+         */
+        ownAbort?: () => boolean;
     }): Promise<{
         exitCode: number;
         stdout: Buffer;

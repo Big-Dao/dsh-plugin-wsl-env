@@ -87,7 +87,13 @@ export function socketIsolationProbeScript(): string {
     'for p in "$rt/bus" "$rt/systemd/private"; do',
     '  [ -S "$p" ] && printf \'U %s\\n\' "$p"',
     "done",
-    'for p in /run/dbus/system_bus_socket /run/docker.sock /var/run/docker.sock /run/podman/podman.sock /var/run/podman/podman.sock /run/containerd/containerd.sock /var/run/containerd/containerd.sock /run/crio/crio.sock /run/k3s/containerd/containerd.sock; do',
+    // Two families, because the daemons listen in one or the other: the
+    // system-level sockets a rootful daemon owns under /run, and the ones a
+    // ROOTLESS daemon keeps in the user's runtime directory — where a
+    // non-root WSL user's podman, docker and buildkit live by default. A
+    // list of the first family alone masked nothing on such a distro while
+    // `podman --remote` still reached the user's own daemon.
+    'for p in /run/dbus/system_bus_socket /run/docker.sock /var/run/docker.sock /run/podman/podman.sock /var/run/podman/podman.sock /run/containerd/containerd.sock /var/run/containerd/containerd.sock /run/crio/crio.sock /run/k3s/containerd/containerd.sock /run/buildkit/buildkitd.sock /run/cri-dockerd.sock "$rt/podman/podman.sock" "$rt/docker.sock" "$rt/buildkit/buildkitd.sock" "$rt/containerd/containerd.sock"; do',
     '  [ -S "$p" ] || continue',
     '  [ -w "$p" ] || continue',
     '  t=$(readlink -f "$p" 2>/dev/null || true)',

@@ -39,6 +39,10 @@ targetKey（或 path/cwd）是 \\wsl.localhost\<distro> UNC
 正斜杠 UNC（//wsl.localhost/<distro>/...、//wsl$/...）
   → 同上：客户端资源地址把 UNC 归一化为正斜杠后再到 Host 文件系统，
     两种分隔符拼写指同一个 share（paths.ts 的 UNC_RE 双形态识别）
+扩展长度 UNC（\\?\UNC\wsl.localhost\<distro>\...）
+  → 同上：Windows API 对 UNC 路径返回的就是这一形态（Node 的
+    fs.realpath.native），它指向同一个 share；UNC_RE 一并识别，
+    否则它会被当成宿主路径，绕过发行版底座改走 9P 共享
 Windows 宿主上的 POSIX 绝对路径（displayPath 形态，如 /home/...）
   → 同上：它在宿主没有合法含义（宿主会解析到进程盘符 C:\home\...），
     是 distro 路径的坐标；POSIX 宿主上同一写法仍是宿主路径

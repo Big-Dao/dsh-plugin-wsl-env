@@ -4,7 +4,7 @@ import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
 import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
 import { hostJoinedPosixPath, isHostAsarPath, isRelativeWorldPath, isWorldPathUnder, posixToUnc, toWorldPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
-import { isConfinedMutation, modifyDeniedRefusal, mutationModeRefusal, outsideDistroRefusal, policyWorkspaceDistroRefusal, readDeniedRefusal, shareSubstrateRefusal, substrateFailure, workspaceWriteDenial, type Refusal } from "./fs-decisions.js";
+import { crossDistroMoveRefusal, isConfinedMutation, modifyDeniedRefusal, mutationModeRefusal, outsideDistroRefusal, policyWorkspaceDistroRefusal, readDeniedRefusal, shareSubstrateRefusal, substrateFailure, workspaceWriteDenial, type Refusal } from "./fs-decisions.js";
 import { isDefaultDistro, pinnedDistro, selectDistro } from "./distro-route.js";
 import { WslSandbox } from "./sandbox.js";
 import { bwrapFailure, missingBwrapRemedy } from "./sandbox-core.js";
@@ -1387,6 +1387,21 @@ export class WslFileSystem extends LocalFileSystem {
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(source, policy);
     await this.refuseDeniedModify(destination, policy);
+    // One rename cannot cross distros, and the substrate that runs the move
+    // is the SOURCE's: given a destination in another distro it would apply
+    // that path here, landing the file at it in the wrong distro. Refused
+    // before the fence, whose denial would offer a wider permission that only
+    // reaches the misdirected move.
+    const crossDistro = crossDistroMoveRefusal({
+      source: source.displayPath,
+      destination: destination.displayPath,
+      sourceDistro: uncToPosix(source.targetKey)?.distro,
+      destinationDistro: uncToPosix(destination.targetKey)?.distro,
+    });
+    if (crossDistro !== null) {
+      // crossDistroMoveRefusal returns a validated FsErrorCode literal from peer-free fs-decisions.
+      throw new FsError(crossDistro.message, crossDistro.code as FsErrorCode);
+    }
     const fencedSource = await this.checkedTarget(source, policy);
     const fencedDestination = await this.checkedTarget(destination, policy);
     this.rejectHostAsarMutation(fencedSource);

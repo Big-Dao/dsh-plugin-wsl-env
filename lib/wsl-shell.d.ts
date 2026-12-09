@@ -806,6 +806,10 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * or a build act on the wrong tree while every signal says it worked, so it becomes
      * an error naming the directory that could not be entered.
      *
+     * The relay line is matched against the directory THIS launch asked for, so
+     * a command that merely prints such a line for another directory (a build
+     * log, a test fixture) keeps its own result.
+     *
      * @param result - the settled shell result.
      * @param workdir - the Linux directory the request asked for.
      * @throws {Error} naming the directory and the fallback that happened.

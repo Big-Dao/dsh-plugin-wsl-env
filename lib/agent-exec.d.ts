@@ -19,6 +19,14 @@
  *   in-distro timeout and `kill()` both mean "we stopped it", and upstream
  *   reports its own kills the same way.
  *
+ * What a stopped command printed first is NOT a deviation: the one-shot
+ * path settles a terminated command with the output it collected, so the
+ * agent path keeps it too. The agent answers a stopped request once more —
+ * the command is dead by then and its whole capture rides that RES — and
+ * the handle waits a bounded grace for that answer instead of rejecting at
+ * the abort. Only a caller's own cancellation rejects at once, as upstream's
+ * does.
+ *
  * Pure shaping over an injected runner, so the handle semantics are
  * unit-testable without a distro.
  *
@@ -47,6 +55,14 @@ export interface AgentExecRequest {
     stdin?: Uint8Array;
     /** The caller's cancellation. */
     signal?: AbortSignal;
+    /**
+     * Bounded wait for the agent's final answer when the execution layer
+     * itself stopped the request (its timeout or `kill()`); the answer's
+     * captured output is kept. Omitted rejects at the abort.
+     */
+    finalAnswerGraceMs?: number;
+    /** Whether the abort in progress is the execution layer's own stop. */
+    ownAbort?: () => boolean;
     /** Fired once when the agent dequeues the request (its ACK). */
     onAck?: () => void;
     /**
@@ -133,7 +149,7 @@ export interface AgentExecutionHandle {
  * @returns the execution handle (`status`, `exitCode`, `signal`, `observed`,
  *   `done`, `readOutput`, `kill`, `result`).
  */
-export declare function agentExecutionHandle({ agent, cwd, argv, timeoutMs, maxOutputBytes, env, signal, onStarted, onSettled }: {
+export declare function agentExecutionHandle({ agent, cwd, argv, timeoutMs, maxOutputBytes, env, signal, finalAnswerGraceMs, onStarted, onSettled }: {
     /**
      * The {@link WslAgent}-like runner: `exec` accepting
      * `{cwd, argv, timeoutMs, env, signal}` and resolving `{exitCode, stdout, stderr}`;
@@ -162,6 +178,8 @@ export declare function agentExecutionHandle({ agent, cwd, argv, timeoutMs, maxO
     env?: Record<string, string>;
     /** The caller's cancellation. */
     signal?: AbortSignal;
+    /** The bounded wait for a stopped command's final answer; defaults to {@link FINAL_ANSWER_GRACE_MS}. */
+    finalAnswerGraceMs?: number;
     /**
      * Provider-facts hook, called synchronously before the handle can settle.
      */

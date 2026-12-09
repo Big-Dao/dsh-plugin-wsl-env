@@ -37,6 +37,10 @@ const runCheck = async (name, fn) => {
 check("targetIsDistro reads the target identity", () => {
   assert.equal(targetIsDistro("\\\\wsl.localhost\\ubuntu\\home\\x"), true);
   assert.equal(targetIsDistro("\\\\wsl$\\debian\\srv"), true);
+  // The extended-length spelling a Windows API hands back for the same share
+  // must route to the distro too: left as a "host path" it is served over 9P
+  // behind the distro backend's back.
+  assert.equal(targetIsDistro("\\\\?\\UNC\\wsl.localhost\\ubuntu\\home\\x"), true);
   assert.equal(targetIsDistro("C:\\proj\\a.ts"), false);
   assert.equal(targetIsDistro("/home/x"), false);
 });
@@ -57,6 +61,7 @@ check("distroContains checks the distro coordinate and normalizes segments", () 
 
 check("inputIsDistro names the distro for UNC inputs only", () => {
   assert.equal(inputIsDistro("\\\\wsl.localhost\\ubuntu\\home\\x"), true);
+  assert.equal(inputIsDistro("\\\\?\\UNC\\wsl.localhost\\ubuntu\\home\\x"), true);
   assert.equal(inputIsDistro(undefined), false);
   assert.equal(inputIsDistro("C:\\proj"), false);
   // The client's resource addresses normalize UNC to forward slashes; the

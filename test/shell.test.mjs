@@ -77,12 +77,36 @@ check("output without a WSL error code reports none", () => {
   assert.equal(wslErrorCode("WSL_E_", ""), undefined);
 });
 
+check("a WSL error code counts only at the end of a line", () => {
+  // The launcher ends a diagnostic line with its code, bare or after a prose
+  // line. A command may QUOTE one — a log it reads, a fixture it prints — and
+  // text after the code makes the line the command's own.
+  assert.equal(wslErrorCode("Error: Wsl/Service/WSL_E_DISTRO_NOT_FOUND (retrying)", ""), undefined);
+  assert.equal(wslErrorCode("retrying: WSL_E_DISTRO_NOT_FOUND, attempt 2", ""), undefined);
+  assert.equal(
+    wslErrorCode("There is no distribution with the supplied name.\r\nError code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND\r\n", ""),
+    "WSL_E_DISTRO_NOT_FOUND",
+    "the launcher's prose-then-code shape is still recognised",
+  );
+  assert.equal(wslErrorCode("", "wsl.exe: WSL_E_DISTRO_NOT_FOUND"), "WSL_E_DISTRO_NOT_FOUND");
+});
+
 check("the relay's workdir failure is recognised", () => {
   const stderr = "<3>WSL (269223 - Relay) ERROR: CreateProcessCommon:809: chdir(/definitely/not/here) failed 2";
   assert.equal(workdirFailure("hi", stderr), "/definitely/not/here");
   // Read as UTF-16 the same line arrives with NULs between the bytes.
   const utf16 = Buffer.from(stderr, "utf16le").toString("utf8");
   assert.equal(workdirFailure("", utf16), "/definitely/not/here");
+});
+
+check("against the directory the launch asked for, only its own relay line counts", () => {
+  const stderr = "<3>WSL (269223 - Relay) ERROR: CreateProcessCommon:809: chdir(/definitely/not/here) failed 2";
+  assert.equal(workdirFailure("", stderr, "/definitely/not/here"), "/definitely/not/here", "the requested directory is the relay's verdict");
+  assert.equal(workdirFailure("", stderr, "/definitely/not/here/"), "/definitely/not/here", "a trailing separator names the same directory");
+  // A command that prints a captured relay line — `cat build.log 1>&2`, a
+  // failing test's fixture dump — ran where it asked; the line is its output.
+  assert.equal(workdirFailure("", stderr, "/home/andy/proj"), undefined, "a line naming another directory is output");
+  assert.equal(workdirFailure(stderr, "", "/definitely/not/here"), undefined, "only stderr is the relay's channel");
 });
 
 check("a command's own chdir message is not mistaken for the relay's", () => {

@@ -127,7 +127,49 @@ await check("the probe script names the runtime directory and the strict sockets
   const script = socketIsolationProbeScript();
   assert.match(script, /XDG_RUNTIME_DIR/);
   assert.match(script, /\/run\/dbus\/system_bus_socket/);
+  assert.match(script, /"\$rt\/podman\/podman\.sock"/, "the rootless podman socket is probed");
+  assert.match(script, /"\$rt\/docker\.sock"/, "so is the rootless docker one");
   assert.match(script, /readlink -f/);
+});
+
+await check("the strict probe finds the rootless container sockets under the runtime directory", async () => {
+  // The sockets a non-root user's own daemons listen on. This one needs real
+  // unix sockets, so it runs everywhere but Windows.
+  if (process.platform === "win32") return;
+  const { mkdirSync, mkdtempSync, realpathSync, rmSync } = await import("node:fs");
+  const { createServer } = await import("node:net");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const runtimeDir = realpathSync(mkdtempSync(join(tmpdir(), "socket-isolation-")));
+  /** @type {import("node:net").Server[]} */
+  const servers = [];
+  try {
+    for (const dir of ["podman", "buildkit", "containerd"]) mkdirSync(join(runtimeDir, dir));
+    for (const relative of ["podman/podman.sock", "docker.sock", "buildkit/buildkitd.sock"]) {
+      const server = createServer();
+      servers.push(server);
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(join(runtimeDir, relative), () => resolve(undefined));
+      });
+    }
+    const probe = spawnSync("sh", ["-c", socketIsolationProbeScript()], {
+      env: { ...process.env, XDG_RUNTIME_DIR: runtimeDir },
+      encoding: "utf8",
+    });
+    assert.equal(probe.status, 0, probe.stderr);
+    const facts = parseSocketIsolationFacts(probe.stdout);
+    const found = facts.strictSockets.filter((path) => path.startsWith(runtimeDir)).sort();
+    assert.deepEqual(found, [
+      join(runtimeDir, "buildkit/buildkitd.sock"),
+      join(runtimeDir, "docker.sock"),
+      join(runtimeDir, "podman/podman.sock"),
+    ], "each rootless socket the user can reach is a strict mask");
+  } finally {
+    for (const server of servers) await new Promise((resolve) => server.close(() => resolve(undefined)));
+    rmSync(runtimeDir, { recursive: true, force: true });
+  }
 });
 
 await check("one caller aborting an in-flight probe rejects immediately without cancelling concurrent callers", async () => {

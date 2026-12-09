@@ -289,5 +289,115 @@ check("an out-of-service agent propagates for the executor's fallback", async ()
   await assert.rejects(() => proc.result(), (thrown) => thrown === error);
 });
 
+/**
+ * A runner behaving like the real agent for a request this layer stopped:
+ * once the command is dead it answers once more with what the command had
+ * printed. `silent` never answers and rejects when the grace runs out.
+ * @param {import("../lib/agent-exec.js").AgentExecResult} outcome - the final answer.
+ * @param {{silent?: boolean}} [options] - whether to answer at all.
+ * @returns {import("../lib/agent-exec.js").AgentExecRunner & {asked: number, grace?: number}} the fake runner.
+ */
+function answeringAgent(outcome, { silent = false } = {}) {
+  const runner = {
+    asked: 0,
+    /** @type {number | undefined} */
+    grace: undefined,
+    /**
+     * @param {Parameters<import("../lib/agent-exec.js").AgentExecRunner["exec"]>[0]} request - the request.
+     * @returns {Promise<import("../lib/agent-exec.js").AgentExecResult>} the final answer, or a rejection.
+     */
+    exec({ signal, onAck, finalAnswerGraceMs, ownAbort }) {
+      onAck?.();
+      runner.grace = finalAnswerGraceMs;
+      return new Promise((resolve, reject) => {
+        // The handle's own budget timer is unref'd, and a real transport's
+        // pipes are what keep this process alive until it fires. The fake has
+        // none, so one ref'd timer stands in until the request settles.
+        const alive = setTimeout(() => reject(new Error("the fake agent was never stopped")), 10_000);
+        signal?.addEventListener("abort", () => {
+          const reason = signal?.reason instanceof Error ? signal.reason : new Error("aborted");
+          // The contract: only a stop that is this layer's own AND carries a
+          // grace waits for the final answer; anything else rejects at once.
+          if (ownAbort?.() !== true || !(finalAnswerGraceMs !== undefined && finalAnswerGraceMs > 0)) {
+            clearTimeout(alive);
+            reject(reason);
+            return;
+          }
+          runner.asked += 1;
+          if (silent) {
+            setTimeout(() => {
+              clearTimeout(alive);
+              reject(reason);
+            }, finalAnswerGraceMs ?? 0);
+            return;
+          }
+          setTimeout(() => {
+            clearTimeout(alive);
+            resolve(outcome);
+          }, 5);
+        }, { once: true });
+      });
+    },
+  };
+  return runner;
+}
+
+check("a command stopped by the timeout keeps what its final answer captured", async () => {
+  // The one-shot path settles a terminated command with the output it
+  // collected; the agent path used to return nothing.
+  const agent = answeringAgent({ exitCode: 143, stdout: Buffer.from("error: boom\n"), stderr: Buffer.from("warning: deprecated\n") });
+  const proc = agentExecutionHandle({ agent, cwd: "/tmp", argv: ["sleep", "30"], timeoutMs: 30, finalAnswerGraceMs: 2_000 });
+  const result = await proc.result();
+  assert.equal(agent.grace, 2_000, "the grace reaches the runner");
+  assert.equal(agent.asked, 1, "the runner is told whose stop this is");
+  assert.equal(result.timedOut, true);
+  assert.equal(result.signal, "SIGTERM", "it is still a stopped command");
+  assert.equal(result.exitCode, null);
+  assert.equal(result.stdout.text, "error: boom\n", "what it printed first is kept");
+  assert.equal(result.stderr.text, "warning: deprecated\n");
+  assert.equal(proc.status, "killed");
+});
+
+check("a killed command keeps its captured output the same way, under the default grace", async () => {
+  const agent = answeringAgent({ exitCode: 143, stdout: Buffer.from("partial output"), stderr: Buffer.alloc(0) });
+  const proc = agentExecutionHandle({ agent, cwd: "/tmp", argv: ["sleep", "30"] });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(proc.kill(), true);
+  const result = await proc.result();
+  assert.equal(agent.grace, 5_000, "a caller naming no grace gets the default");
+  assert.equal(result.timedOut, false);
+  assert.equal(result.signal, "SIGTERM");
+  assert.equal(result.stdout.text, "partial output");
+});
+
+check("a final answer that misses the grace settles the command stopped, with empty output", async () => {
+  const agent = answeringAgent({ exitCode: 143, stdout: Buffer.from("too late"), stderr: Buffer.alloc(0) }, { silent: true });
+  const proc = agentExecutionHandle({ agent, cwd: "/tmp", argv: ["sleep", "30"], timeoutMs: 30, finalAnswerGraceMs: 40 });
+  const result = await proc.result();
+  assert.equal(result.timedOut, true);
+  assert.equal(result.signal, "SIGTERM");
+  assert.equal(result.stdout.text, "", "nothing was captured in time");
+});
+
+check("a caller's cancellation rejects at once even with a grace set", async () => {
+  const controller = new AbortController();
+  const agent = answeringAgent({ exitCode: 143, stdout: Buffer.from("ignored"), stderr: Buffer.alloc(0) });
+  const proc = agentExecutionHandle({ agent, cwd: "/tmp", argv: ["sleep", "30"], signal: controller.signal, finalAnswerGraceMs: 5_000 });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  controller.abort(new Error("caller cancelled"));
+  await assert.rejects(proc.result(), /caller cancelled/);
+  assert.equal(agent.asked, 0, "a caller's cancellation is never mistaken for this layer's stop");
+  assert.equal(proc.status, "killed", "and reads as the mid-run abort it is");
+});
+
+check("a grace of 0 keeps the immediate rejection", async () => {
+  const agent = answeringAgent({ exitCode: 143, stdout: Buffer.from("dropped"), stderr: Buffer.alloc(0) });
+  const proc = agentExecutionHandle({ agent, cwd: "/tmp", argv: ["sleep", "30"], timeoutMs: 30, finalAnswerGraceMs: 0 });
+  const result = await proc.result();
+  assert.equal(agent.grace, undefined, "0 opts the request out");
+  assert.equal(result.timedOut, true);
+  assert.equal(result.stdout.text, "");
+});
+
 for (const [name, fn] of checks) await runCheck(name, fn);
 console.log(`\n${passed} agent-exec checks pass`);

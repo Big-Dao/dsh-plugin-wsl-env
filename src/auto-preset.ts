@@ -173,6 +173,12 @@ interface CreatedAgentView {
   session?: {
     header?: {
       cwd?: string | undefined,
+      /**
+       * The preset the session is durably recorded under (upstream
+       * `SessionHeader.agentPreset`). Durable session data, and the authority
+       * a remount cannot contradict.
+       */
+      agentPreset?: string | undefined,
       /** A subagent session inherits its parent's environment; it gets no advisory of its own. */
       origin?: string | undefined,
       parentSession?: string | undefined,
@@ -267,6 +273,27 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
    * @param cwd - its workspace, a `\\wsl.localhost\…` path.
    * @param message - the already-localized advisory.
    */
+  /**
+   * The preset a created session is ACTUALLY running: the durable header
+   * first, then the live composition. The header is what survives a
+   * profile-layer reload — a settings change or the model picker rewrites
+   * `cordis.patch.yml`, which remounts this row, and during that remount
+   * `composedPreset` can still report the registry default for an agent that
+   * was composed as the target.
+   *
+   * @param agent - the created agent.
+   * @returns its preset id, or undefined when neither source names one.
+   */
+  const effectivePreset = (agent: CreatedAgentView): string | undefined => {
+    const recorded = agent.session?.header?.agentPreset;
+    if (typeof recorded === "string" && recorded.length > 0) return recorded;
+    try {
+      return ctx.agentPresets.composedPreset(agent.ctx);
+    } catch {
+      return undefined;
+    }
+  };
+
   const advised = new Set<string>();
   const adviseHostMode = (agent: CreatedAgentView, cwd: string, message: string): void => {
     if (advised.has(agent.id) || !isWslUnc(cwd)) return;
@@ -288,7 +315,12 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
     if (typeof inject !== "function" || context === undefined) return;
     try {
       inject.call(context, ["systemPrompt"], (scope) => {
-        scope.systemPrompt.context({ name: "wsl-access-mode", order: 200, text: () => message });
+        // The text re-checks the durable preset on every render: a session
+        // that later runs the target drops the advisory instead of carrying
+        // a false sentence for the rest of its life. An empty scoped
+        // contribution removes the entry from the snapshot — the same idiom
+        // `wsl-cwd-prompt` uses for the host source value.
+        scope.systemPrompt.context({ name: "wsl-access-mode", order: 200, text: () => (effectivePreset(agent) === target ? "" : message) });
       });
     } catch (error) {
       // A missing seam degrades to the log line above, never to a failed session.
@@ -309,6 +341,17 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
       return;
     }
     trace(`consider agent=${agent.id} cwd=${JSON.stringify(cwd)} current=${String(current)}`);
+
+    // A session already composed as the target needs no switch and must get
+    // no host-mode advisory. A profile-layer reload (the model picker and
+    // settings both rewrite `cordis.patch.yml`) remounts this row, and the
+    // remount sweeps the live agents: the decision below would then read a
+    // freshly composed registry that does not yet report the agent's preset.
+    // The durable header cannot be wrong about it.
+    if (agent.session?.header?.agentPreset === target) {
+      trace(`  -> already recorded as "${target}"; nothing to switch`);
+      return;
+    }
 
     // Only a workspace inside a distro, and only when the preset is still the
     // registry default (i.e. the operator did not ask for one). `undefined` means
@@ -339,6 +382,14 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
           // The session already started a turn: its preset is fixed, and that is
           // a legitimate outcome (the operator drove it before we got here).
           if (code === "agent-preset/locked") {
+            // Locked means only that the session can no longer switch. One
+            // already running the target needs no switch, and telling its
+            // model that commands run in PowerShell would be false: verify
+            // against the durable header before claiming host mode.
+            if (effectivePreset(agent) === target) {
+              trace(`"${workspace}" is already on "${target}"; the locked refusal is not host mode`);
+              return;
+            }
             warn(`"${workspace}" already began its first turn; leaving the preset as "${String(current)}"`);
             adviseHostMode(agent, workspace, t("hostModeLocked", { cwd: workspace, distro: distroOfUnc(workspace) ?? "WSL" }));
             return;

@@ -101,6 +101,12 @@ interface CreatedAgentView {
     session?: {
         header?: {
             cwd?: string | undefined;
+            /**
+             * The preset the session is durably recorded under (upstream
+             * `SessionHeader.agentPreset`). Durable session data, and the authority
+             * a remount cannot contradict.
+             */
+            agentPreset?: string | undefined;
             /** A subagent session inherits its parent's environment; it gets no advisory of its own. */
             origin?: string | undefined;
             parentSession?: string | undefined;

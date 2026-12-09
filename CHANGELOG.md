@@ -18,6 +18,20 @@ were part of the record.
 
 ### Fixed
 
+- **A locked preset refusal no longer claims the session runs Windows.** A
+  profile-layer reload — the model picker and the settings page both rewrite
+  `cordis.patch.yml` — remounts the bundle, and the remount sweeps the live
+  sessions. During that remount `composedPreset` can still report the
+  registry default for a session whose durable header records the WSL
+  preset, so the row asked for a switch it did not need, was refused as
+  `agent-preset/locked` (the session already had turns), and turned that
+  refusal into "commands run in PowerShell" — a false sentence that stayed
+  with the session, because the advisory text was frozen at injection. The
+  decision now reads the durable `SessionHeader.agentPreset` first, and a
+  session already on the target gets no switch attempt and no advisory; the
+  advisory's text also re-checks that header on every render, and an empty
+  contribution removes the entry, so a session that later runs the WSL
+  preset cannot keep the sentence. Pinned in `test/auto-preset.test.mjs`.
 - **Residents no longer delete each other's temporary directories.** Every
   agent parks its working directory under the distro's `/tmp` with its pid in
   the name and judges a sibling's directory with `kill -0 <pid>` — a test

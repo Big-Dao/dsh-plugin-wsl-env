@@ -111,10 +111,10 @@ const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true,
 
 /**
  * One created agent whose context records the runtime-context entries it gets.
- * @param {{ id: string, cwd?: string, origin?: string, parentSession?: string, injectMode?: "present" | "missing" | "throws" | "no-context" }} input - identity, workspace, and the advisory seam's availability.
- * @returns {{ agent: { id: string, session: { header: { cwd?: string, origin?: string, parentSession?: string } }, ctx?: { inject?: unknown } }, entries: Array<{ name: string, order: number, text: () => string }> }}
+ * @param {{ id: string, cwd?: string, origin?: string, parentSession?: string, agentPreset?: string, injectMode?: "present" | "missing" | "throws" | "no-context" }} input - identity, workspace, the durable preset, and the advisory seam's availability.
+ * @returns {{ agent: { id: string, session: { header: { cwd?: string, agentPreset?: string, origin?: string, parentSession?: string } }, ctx?: { inject?: unknown } }, entries: Array<{ name: string, order: number, text: () => string }> }}
  */
-const fakeAgent = ({ id, cwd, origin, parentSession, injectMode = "present" }) => {
+const fakeAgent = ({ id, cwd, origin, parentSession, agentPreset, injectMode = "present" }) => {
   /** @type {Array<{ name: string, order: number, text: () => string }>} */
   const entries = [];
   const inject = (
@@ -127,7 +127,7 @@ const fakeAgent = ({ id, cwd, origin, parentSession, injectMode = "present" }) =
   return {
     agent: {
       id,
-      session: { header: { cwd, ...(origin === undefined ? {} : { origin }), ...(parentSession === undefined ? {} : { parentSession }) } },
+      session: { header: { cwd, ...(agentPreset === undefined ? {} : { agentPreset }), ...(origin === undefined ? {} : { origin }), ...(parentSession === undefined ? {} : { parentSession }) } },
       ctx: injectMode === "no-context" ? undefined : injectMode === "missing" ? {} : { inject },
     },
     entries,
@@ -241,6 +241,44 @@ await check("a session locked by its first turn still gets the advisory", async 
   await settle();
   assert.equal(entries.length, 1, "the model is told its commands run in Windows");
   assert.equal(entries[0]?.text(), t("hostModeLocked", { cwd: DISTRO_UNC, distro: "Ubuntu" }));
+});
+
+await check("a locked session already recorded as wsl gets neither a switch nor an advisory", async () => {
+  // The remount that follows a profile-layer rewrite (the model picker rewrites
+  // cordis.patch.yml) sweeps live agents; `composedPreset` can report the
+  // registry default there for a session whose durable header says "wsl".
+  // `agent-preset/locked` then means "cannot switch", not "runs Windows".
+  const harness = fakeCtx({
+    composed: "standard",
+    select: async () => {
+      throw Object.assign(new Error("preset locked"), { code: "agent-preset/locked" });
+    },
+  });
+  const { agent, entries } = fakeAgent({ id: "a6b", cwd: DISTRO_UNC, agentPreset: "wsl" });
+  await apply(/** @type {never} */ (harness.ctx), {});
+  harness.handlers["agent/created"]?.({ agent });
+  await settle();
+  assert.deepEqual(entries, [], "the session already runs the WSL preset: no host-mode advisory");
+  assert.deepEqual(harness.switches, [], "and no switch is attempted on a session that needs none");
+  assert.deepEqual(harness.warns, [], "nor is the locked refusal logged as a host-mode fact");
+});
+
+await check("an advisory published before the switch disappears once the session runs wsl", async () => {
+  const harness = fakeCtx({
+    select: async () => {
+      throw Object.assign(new Error("preset locked"), { code: "agent-preset/locked" });
+    },
+  });
+  const { agent, entries } = fakeAgent({ id: "a6c", cwd: DISTRO_UNC });
+  await apply(/** @type {never} */ (harness.ctx), {});
+  harness.handlers["agent/created"]?.({ agent });
+  await settle();
+  assert.equal(entries.length, 1, "the session really was on the host preset when the advisory was published");
+  assert.match(entries[0]?.text() ?? "", /PowerShell/);
+  // The durable header is the authority at render time: an empty scoped
+  // contribution removes the entry, so the false sentence cannot outlive it.
+  agent.session.header.agentPreset = "wsl";
+  assert.equal(entries[0]?.text(), "", "a session that now runs the WSL preset carries no host-mode text");
 });
 
 await check("a profile without the WSL preset still tells the model it is in Windows mode", async () => {

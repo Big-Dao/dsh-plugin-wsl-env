@@ -1,4 +1,5 @@
 import z from "@deepseek-ai/schemastery";
+import type Schema from "@deepseek-ai/schemastery";
 import { LocalBashExecutor } from "@deepseek-ai/dsh-bash-local";
 import { WslSandbox } from "./sandbox.js";
 import type { WslAgent } from "./agent.js";
@@ -49,6 +50,11 @@ interface WslShellExecutorConfig {
     denyReads?: string[];
     /** Extra distro directories granted read-write under `workspace-write`. */
     writableRoots: string[];
+    /**
+     * Per-distro overrides of {@link writableRoots}: a distro named here grants
+     * exactly that list instead, and an empty list grants nothing extra there.
+     */
+    writableRootsByDistro?: Record<string, string[]>;
     /** The interop stance; set at all, it takes precedence over `maskWindowsDrive`. */
     interopVisibility?: "visible" | "masked" | "disabled";
     /** The volatile default workdir. */
@@ -278,6 +284,13 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          */
         writableRoots: z<string[], string[], "defined">;
         /**
+         * Per-distro overrides of `writableRoots`. A distro named here grants that
+         * list verbatim (an empty list grants nothing extra in it), so a cache list
+         * that only exists in one distro stops refusing every command in another.
+         * Default empty: every distro uses `writableRoots`.
+         */
+        writableRootsByDistro: Schema<Record<string, string[]>>;
+        /**
          * Default workdir for a request that names none; accepts `/home/andy/proj`,
          * a UNC path, or `C:\...`. Empty — the default — means the distro user's
          * home, resolved inside the distro.
@@ -460,6 +473,13 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          * the mode still grants only the workspace and the temp areas.
          */
         writableRoots: z<string[], string[], "defined">;
+        /**
+         * Per-distro overrides of `writableRoots`. A distro named here grants that
+         * list verbatim (an empty list grants nothing extra in it), so a cache list
+         * that only exists in one distro stops refusing every command in another.
+         * Default empty: every distro uses `writableRoots`.
+         */
+        writableRootsByDistro: Schema<Record<string, string[]>>;
         /**
          * Default workdir for a request that names none; accepts `/home/andy/proj`,
          * a UNC path, or `C:\...`. Empty — the default — means the distro user's

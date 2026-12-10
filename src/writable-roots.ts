@@ -59,6 +59,13 @@ export class WritableRootError extends Error {
 export interface WritableRootsInput {
   /** The plugin rows' `writableRoots` (distro paths; `~` expands to the distro home). */
   configured?: readonly string[] | undefined;
+  /**
+   * The plugin rows' `writableRootsByDistro`: per-distro overrides of
+   * {@link configured}. A distro named here uses its own list verbatim — an
+   * empty list means "no extra roots in that distro", which is what keeps a
+   * grant list written for one distro from refusing every command in another.
+   */
+  configuredByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
   /** The shared policy's `additionalWritableRoots` (UNC of this distro, or Linux paths). */
   policy?: readonly string[] | undefined;
   /** The resolved distro user's home, for `~` and `~/...` entries. */
@@ -136,6 +143,54 @@ export function validateWritableRootsConfig(values: readonly string[] | undefine
   }
 }
 
+/** The longest distro name a `writableRootsByDistro` key may carry. */
+const MAX_DISTRO_KEY_LENGTH = 128;
+const DISTRO_KEY_RE = /^[A-Za-z0-9._-]+$/u;
+
+/**
+ * Validate the shape of a row's `writableRootsByDistro` before any distro is
+ * known: every key names one distro and every value is a list the same rules
+ * accept.
+ *
+ * @param map - the configured per-distro overrides, if present.
+ * @throws {Error} naming the first key or entry that is not acceptable.
+ */
+export function validateWritableRootsByDistroConfig(map: Readonly<Record<string, readonly string[]>> | undefined): void {
+  for (const [distro, values] of Object.entries(map ?? {})) {
+    if (typeof distro !== "string" || distro.length === 0 || distro.length > MAX_DISTRO_KEY_LENGTH || !DISTRO_KEY_RE.test(distro)) {
+      throw new Error(`writableRootsByDistro: every key must be a distro name (letters, digits, ".", "_", "-"), got ${JSON.stringify(distro)}`);
+    }
+    if (!Array.isArray(values)) {
+      throw new Error(`writableRootsByDistro: the entry for ${JSON.stringify(distro)} must be a list of Linux paths`);
+    }
+    validateWritableRootsConfig(values);
+  }
+}
+
+/**
+ * The configured grants one distro sees: its own override when the row names
+ * it, the shared `writableRoots` list otherwise. Names match exactly first and
+ * case-insensitively after that, so `Ubuntu` in the config and `ubuntu` from
+ * `wsl.exe` name the same distro.
+ *
+ * @param input - the row's configured lists.
+ * @param distro - the distro the command runs in.
+ * @returns the list to grant in that distro.
+ */
+export function writableRootsForDistro(
+  input: Pick<WritableRootsInput, "configured" | "configuredByDistro">,
+  distro: string,
+): readonly string[] {
+  const byDistro = input.configuredByDistro ?? {};
+  const exact = byDistro[distro];
+  if (Array.isArray(exact)) return exact;
+  const lowered = distro.toLowerCase();
+  for (const [key, values] of Object.entries(byDistro)) {
+    if (key.toLowerCase() === lowered && Array.isArray(values)) return values;
+  }
+  return input.configured ?? [];
+}
+
 /**
  * Turn the configured and policy grants into the effective Linux roots.
  *
@@ -150,7 +205,10 @@ export function validateWritableRootsConfig(values: readonly string[] | undefine
  */
 export function resolveWritableRoots(input: WritableRootsInput): string[] {
   const candidates: string[] = [];
-  for (const value of input.configured ?? []) candidates.push(configuredRoot(value, input.home));
+  // A distro with its own list uses it verbatim: a grant written for one
+  // distro must not be demanded of another (the runtime refuses a root that
+  // does not exist, so the whole session would be denied there).
+  for (const value of writableRootsForDistro(input, input.distro)) candidates.push(configuredRoot(value, input.home));
   for (const value of input.policy ?? []) candidates.push(policyRoot(value, input.distro));
 
   const workspace = normalizeLinuxPath(input.workspaceRoot);

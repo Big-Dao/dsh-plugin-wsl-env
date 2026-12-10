@@ -23,6 +23,7 @@ import type { EnvironmentChannel, EnvironmentOpenContext, EnvironmentTransport }
 import { pinnedWindowsEnv } from "./agent.js";
 import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, validateDenyReadsConfig } from "./deny-reads.js";
+import { writableRootsForDistro } from "./writable-roots.js";
 import { toLinuxPath } from "./paths.js";
 import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js";
 import { probeSessionRuntime } from "./session-runtime.js";
@@ -462,6 +463,11 @@ export interface WslEnvironmentTransportOptions {
   networkIsolation?: "inherit" | "none";
   /** Extra physical Linux directories to bind read-write under `workspace-write`. */
   writableRoots?: readonly string[];
+  /**
+   * Per-distro overrides of {@link writableRoots}: a distro named here binds
+   * exactly that list instead, and an empty list binds nothing extra there.
+   */
+  writableRootsByDistro?: Readonly<Record<string, readonly string[]>>;
   /** Physical Linux subpaths to re-bind read-only under `workspace-write`. */
   readonlySubpaths?: readonly string[];
   /** Resolved socket paths to shadow with `/dev/null`. */
@@ -607,6 +613,12 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         }
         if (resolvedDenyMasks === undefined) {
           if ((options.denyReads?.length ?? 0) > 0) {
+            // The paths this distro actually binds: a per-distro override wins,
+            // and an explicit empty list binds nothing extra here.
+            const grantedRoots = writableRootsForDistro(
+              { configured: options.writableRoots, configuredByDistro: options.writableRootsByDistro },
+              options.distro,
+            );
             const denyRun = options.probeDenyReads ?? ((argv: string[]) => runCapture(wslProbeArgv(wslPath, argv), context.signal));
             const { masks } = await resolveDenyMasks({
               entries: options.denyReads ?? [],
@@ -615,7 +627,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
               run: denyRun,
               signal: context.signal,
             });
-            const conflict = denyReadsConflict(masks, [linuxWorkspaceRoot, ...(options.writableRoots ?? [])]);
+            const conflict = denyReadsConflict(masks, [linuxWorkspaceRoot, ...grantedRoots]);
             if (conflict !== undefined) {
               throw new Error(`environment-wsl: denyReads conflict — "${conflict}" lies inside a denied path`);
             }
@@ -644,13 +656,17 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         distroArgv.push(...sessionScopePrefix(unit, options.sessionLimits));
       }
       if (confined) {
+        const grantedRoots = writableRootsForDistro(
+          { configured: options.writableRoots, configuredByDistro: options.writableRootsByDistro },
+          options.distro,
+        );
         distroArgv.push(...bwrapArgvPrefix(
           { mode: sandboxMode, workspaceRoot: linuxWorkspaceRoot },
           {
             realTmp: true,
             pidNamespace: unit === undefined,
             maskWindowsDrive: effectiveMaskDrive,
-            writableRoots: options.writableRoots,
+            writableRoots: grantedRoots,
             readonlySubpaths: options.readonlySubpaths,
             socketMasks: resolvedSocketMasks,
             maskInterop: effectiveMaskInterop,

@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { composeBatch, distroPath, gitCredentialsVerdict, gitTrustVerdict, hostDiskVerdict, localizeCheckText, parseIni, parseWslConfig, parseWslVerbose, parseWslSize, peerSatisfied, setDoctorLocale, usernsBlocker } from "../scripts/doctor.mjs";
+import { rowRootsByDistro } from "../scripts/doctor/parsers.mjs";
 
 test("distroPath translates Windows drives through the distro's automount root", () => {
   assert.equal(distroPath("C:\\Users\\andy\\a.txt", "/mnt"), "/mnt/c/Users/andy/a.txt");
@@ -179,6 +180,17 @@ test("parseWslVerbose reads the default marker on both sides of the name", () =>
   assert.deepEqual(modern, [{ name: "ubuntu", isDefault: true, version: "2" }, { name: "Debian", isDefault: false, version: "2" }], "WSL 3.x puts the star before the name");
   const legacy = parseWslVerbose("  NAME            STATE           VERSION\n  ubuntu*         Running         2\n");
   assert.deepEqual(legacy, [{ name: "ubuntu", isDefault: true, version: "2" }], "WSL 2.x puts the star after the name");
+});
+
+test("rowRootsByDistro reads the one-line flow mapping and treats bad shapes as no override", () => {
+  const row = "- id: wsl-shell\n  config:\n    writableRootsByDistro: {\"ubuntu\":[\"~/.npm\",\"~/.cache\"],\"Debian\":[]}\n    writableRoots: ['~/.cargo']\n";
+  assert.deepEqual(rowRootsByDistro(row), { ubuntu: ["~/.npm", "~/.cache"], Debian: [] }, "an explicit empty list is kept, not dropped");
+  assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRoots: ['~/.npm']\n"), undefined, "a row without the key carries no override");
+  assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: {ubuntu: ['~/.npm']}\n"), undefined, "invalid JSON is no override, not an error");
+  assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: [\"~/.npm\"]\n"), undefined, "an array is not a distro map");
+  assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: {\"ubuntu\":\"~/.npm\"}\n"), undefined, "a value that is not a list is no override");
+  assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: {\"ub/untu\":[\"~/.npm\"]}\n"), undefined, "a key that is not a distro name is no override");
+  assert.deepEqual(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: {}\n"), {}, "an empty map is a real (empty) override map");
 });
 
 test("the check-text catalog is well-formed paired entries", () => {

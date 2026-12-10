@@ -1,4 +1,5 @@
 import z from "@deepseek-ai/schemastery";
+import type Schema from "@deepseek-ai/schemastery";
 import { randomUUID } from "node:crypto";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
@@ -19,7 +20,7 @@ import { ensureNativeSessionAgent } from "./native-agent.js";
 import { installMessagesLocale } from "./messages.js";
 import type { SessionRuntimeEntry } from "./session-runtime.js";
 import { defaultDistro, runCapture } from "./wsl.js";
-import { validateWritableRootsConfig } from "./writable-roots.js";
+import { validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
 import { EMPTY_DENY_MASKS, isDeniedReadPath, validateDenyReadsConfig, type DenyMasks } from "./deny-reads.js";
 import { SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import type { Context } from "@deepseek-ai/cordis";
@@ -63,6 +64,11 @@ interface WslFileSystemConfig {
   denyReads?: string[];
   /** Extra distro directories granted read-write under `workspace-write`. */
   writableRoots?: string[];
+  /**
+   * Per-distro overrides of {@link writableRoots}: a distro named here grants
+   * exactly that list instead, and an empty list grants nothing extra there.
+   */
+  writableRootsByDistro?: Record<string, string[]>;
   /** Whether paths leaving the distro are refused. */
   restrictToDistro: boolean;
   /** The in-distro watch scan depth bound. */
@@ -206,6 +212,12 @@ export class WslFileSystem extends LocalFileSystem {
      */
     writableRoots: z.array(z.string()).default([]),
     /**
+     * Per-distro overrides of `writableRoots`, the same shape and rules as
+     * `wsl-shell`'s key. Keep both rows carrying the same map so a command and
+     * its write still see one mount table in every distro.
+     */
+    writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
+    /**
      * Refuse any path that leaves the pinned distro. A WSL filesystem is a
      * whole-Linux view whose `/mnt/c` also reaches the Windows disk, so without
      * this the backend would silently widen the session far beyond the
@@ -301,6 +313,7 @@ export class WslFileSystem extends LocalFileSystem {
     if (refusal !== null) throw new Error(refusal.message);
     super(ctx, config);
     validateWritableRootsConfig(config.writableRoots);
+    validateWritableRootsByDistroConfig(config.writableRootsByDistro);
     validateDenyReadsConfig(config.denyReads);
     installMessagesLocale(ctx);
     this.resolvedDistro = pinnedDistro(config.distro) ?? "";
@@ -437,15 +450,17 @@ export class WslFileSystem extends LocalFileSystem {
   async writableRootsFor(distro: string, policy: { mode: string, workspaceRoot: string, additionalWritableRoots?: readonly string[] } | undefined, check = true): Promise<string[]> {
     const config = this.wslConfig;
     if (!config.sandbox || policy === undefined || policy.mode !== "workspace-write") return [];
-    if ((config.writableRoots?.length ?? 0) === 0 && (policy.additionalWritableRoots?.length ?? 0) === 0) return [];
+    const configured = writableRootsForDistro({ configured: config.writableRoots, configuredByDistro: config.writableRootsByDistro }, distro);
+    if (configured.length === 0 && (policy.additionalWritableRoots?.length ?? 0) === 0) return [];
     // Only a `~` entry needs the distro home. Policy entries are absolute
     // execution-world paths, and absolute row entries need no probe — which
     // keeps a policy-only grant (the composition tests' case) from spawning
     // `wsl.exe` on a machine that has none.
-    const needsHome = (config.writableRoots ?? []).some((root) => root === "~" || root.startsWith("~/"));
+    const needsHome = configured.some((root) => root === "~" || root.startsWith("~/"));
     const home = needsHome ? await distroHome(this, distro) : "";
     return effectiveWritableRoots({
       configured: config.writableRoots,
+      configuredByDistro: config.writableRootsByDistro,
       policy: policy as SandboxExecutionPolicy,
       distro,
       home,

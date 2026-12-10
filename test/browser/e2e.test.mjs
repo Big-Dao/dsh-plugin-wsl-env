@@ -810,7 +810,6 @@ test("the browser panel policy card configures postures, detects caches, warns o
     await page.getByText(/Detected in Ubuntu:/).waitFor({ state: "visible" });
 
     await page.getByRole("button", { name: "Create missing dirs", exact: true }).click();
-    await page.getByRole("button", { name: "Confirm create", exact: true }).click();
     await page.getByText(/Created in Ubuntu:/).waitFor({ state: "visible" });
     await page.waitForFunction(() => {
       const e2e = /** @type {any} */ (globalThis).__E2E__;
@@ -847,6 +846,22 @@ test("the browser panel policy card configures postures, detects caches, warns o
     assert.equal(savedBody.socketIsolation, "strict");
     assert.equal(savedBody.interopVisibility, "masked");
     assert.equal(savedBody.maskWindowsDrive, true);
+
+    // The scope selector edits one distro's own override: it starts as a copy
+    // of the shared list, and saving writes the per-distro map instead of
+    // demanding the same roots of every distro.
+    await page.getByLabel("Path scope", { exact: true }).selectOption("Ubuntu");
+    await page.getByRole("button", { name: "+ Go (~/go/pkg/mod)", exact: true }).click();
+    await page.getByRole("button", { name: "Save & sync policy", exact: true }).click();
+    await page.getByText(/Saved to/).waitFor({ state: "visible" });
+    const scoped = (await calls(page)).fetches
+      .filter((entry) => entry.url === "/api/wsl-env/policy" && entry.method === "POST")
+      .map((entry) => JSON.parse(entry.body))
+      .filter((body) => body.action === undefined)
+      .at(-1);
+    assert.deepEqual(scoped?.writableRootsByDistro, {
+      Ubuntu: ["~/.npm", "~/.cargo/registry", "~/.cargo/git", "~/go/pkg/mod"],
+    });
 
     await page.getByRole("button", { name: "Reset defaults", exact: true }).click();
     await page.getByRole("button", { name: "Confirm reset", exact: true }).click();

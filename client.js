@@ -516,6 +516,11 @@
     "policy.network.none": "none (--unshare-net)",
     "policy.cachesLabel": "Toolchain cache writable roots",
     "policy.cachesHint": "Allows npm, pnpm, cargo, pip/uv, or go caches under $HOME to stay writable inside workspace-write.",
+    "policy.scopeLabel": "Path scope",
+    "policy.scopeAll": "All distros (shared list)",
+    "policy.scopeDistro": "Only {distro}",
+    "policy.scopeHint": "A distro with its own list grants exactly that list; an empty list grants nothing extra there.",
+    "policy.scopeInherit": "Use the shared list",
     "policy.detect": "Detect caches",
     "policy.detecting": "Detecting…",
     "policy.detectDone": "Detected in {distro}: {paths}. Review and save below.",
@@ -915,6 +920,11 @@
     "policy.network.none": "断网（--unshare-net）",
     "policy.cachesLabel": "工具链缓存可写目录（writableRoots）",
     "policy.cachesHint": "允许受限命令与文件操作写入 $HOME 下的包管理器缓存，避免冷安装遇到 EROFS。",
+    "policy.scopeLabel": "路径作用域",
+    "policy.scopeAll": "所有发行版（共享列表）",
+    "policy.scopeDistro": "仅 {distro}",
+    "policy.scopeHint": "单独配置的发行版只授权该列表；列表为空表示该发行版不额外授权任何目录。",
+    "policy.scopeInherit": "改用共享列表",
     "policy.detect": "探测缓存目录",
     "policy.detecting": "探测中…",
     "policy.detectDone": "在 {distro} 中检测到：{paths}，已预勾选，请核对后点击保存。",
@@ -1877,6 +1887,7 @@
     sessionSandbox: "auto",
     agentBackend: "auto",
     writableRoots: [],
+    writableRootsByDistro: {},
     denyReads: [],
     socketIsolation: "off",
     interopVisibility: "visible",
@@ -1889,6 +1900,9 @@
       sessionSandbox: value?.sessionSandbox ?? "auto",
       agentBackend: value?.agentBackend ?? "auto",
       writableRoots: Array.isArray(value?.writableRoots) ? [...value.writableRoots] : [],
+      writableRootsByDistro: Object.fromEntries(
+        Object.entries(value?.writableRootsByDistro ?? {}).map(([name, paths]) => [name, Array.isArray(paths) ? [...paths] : []])
+      ),
       denyReads: Array.isArray(value?.denyReads) ? [...value.denyReads] : [],
       socketIsolation: value?.socketIsolation ?? "off",
       interopVisibility: value?.interopVisibility ?? "visible",
@@ -1909,8 +1923,19 @@
     }
     return "custom";
   }
+  function sameRootsByDistro(a, b) {
+    const aKeys = Object.keys(a).sort();
+    const bKeys = Object.keys(b).sort();
+    if (aKeys.length !== bKeys.length) return false;
+    return aKeys.every((key) => {
+      if (!bKeys.includes(key)) return false;
+      const aValues = a[key] ?? [];
+      const bValues = b[key] ?? [];
+      return aValues.length === bValues.length && aValues.every((value, index) => value === bValues[index]);
+    });
+  }
   function samePolicy(a, b) {
-    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.maskWindowsDrive === b.maskWindowsDrive && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
+    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.maskWindowsDrive === b.maskWindowsDrive && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && sameRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {}) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
   }
   function togglePresetPaths(list, paths) {
     const present = paths.every((p) => list.includes(p));
@@ -1948,6 +1973,8 @@
       disabled,
       headerActions,
       warning,
+      missingPaths = [],
+      scopeControl,
       t
     }) {
       const customs = customEntries(values, presets);
@@ -1966,11 +1993,13 @@
           headerActions ?? null
         ),
         h("div", { style: styles.hint }, hint),
+        scopeControl ?? null,
         h(
           "div",
           { style: styles.policyChips },
           presets.map((preset) => {
             const active = preset.paths.every((p) => values.includes(p));
+            const absent = active ? preset.paths.filter((p) => missingPaths.includes(p)) : [];
             return h(
               "button",
               {
@@ -1983,7 +2012,7 @@
                   onValuesChange(togglePresetPaths(values, preset.paths));
                 }
               },
-              active ? "✓ " : "+ ",
+              active ? absent.length > 0 ? "⚠ " : "✓ " : "+ ",
               t(`policy.preset.${preset.id}`)
             );
           }),
@@ -2063,9 +2092,13 @@
       const [customCache, setCustomCache] = useState("");
       const [customDeny, setCustomDeny] = useState("");
       const [detectDistro, setDetectDistro] = useState("");
+      const [scope, setScope] = useState("all");
       const [detecting, setDetecting] = useState(false);
       const [creatingDirs, setCreatingDirs] = useState(false);
-      const [confirmMkdir, setConfirmMkdir] = useState(false);
+      const [detectedPaths, setDetectedPaths] = useState(
+        /** @type {string[] | null} */
+        null
+      );
       const [saving, setSaving] = useState(false);
       const [confirmReset, setConfirmReset] = useState(false);
       const [notice, setNotice] = useState(
@@ -2106,11 +2139,43 @@
           setDetectDistro(distros[0] ?? "");
         }
       }, [distros]);
+      useEffect(() => {
+        if (scope !== "all" && !distros.includes(scope)) setScope("all");
+      }, [distros, scope]);
+      const refreshDetected = async (target) => {
+        if (target === "") return;
+        try {
+          const answer = await policyRequest(`?distro=${encodeURIComponent(target)}&detect=1`, "GET", t);
+          setDetectedPaths(Array.isArray(answer.detectedPaths) ? answer.detectedPaths : []);
+        } catch {
+          setDetectedPaths(null);
+        }
+      };
+      const probeDistro = scope !== "all" ? scope : detectDistro || distros[0] || "";
+      useEffect(() => {
+        if (phase !== "ready" || probeDistro === "") return;
+        void refreshDetected(probeDistro);
+      }, [phase, probeDistro]);
       const currentPosture = postureOf(draft);
       const needsSync = drifts.length > 0 || nestedRowIds.length > 0;
       const dirty = !samePolicy(draft, saved) || needsSync;
       const disabled = phase !== "ready" || !writable || saving || creatingDirs;
       const denyWeak = draft.denyReads.length > 0 && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
+      const scopePaths = scope === "all" ? draft.writableRoots : draft.writableRootsByDistro[scope] ?? draft.writableRoots;
+      const scopeIsOverride = scope !== "all" && Array.isArray(draft.writableRootsByDistro[scope]);
+      const scopeDistro = scope === "all" ? "" : scope;
+      const setScopePaths = (next) => {
+        setDraft((prev) => scope === "all" ? { ...prev, writableRoots: next } : { ...prev, writableRootsByDistro: { ...prev.writableRootsByDistro, [scope]: next } });
+      };
+      const useSharedList = () => {
+        if (scope === "all") return;
+        setDraft((prev) => {
+          const next = { ...prev.writableRootsByDistro };
+          delete next[scope];
+          return { ...prev, writableRootsByDistro: next };
+        });
+      };
+      const grantedMissing = detectedPaths === null ? [] : scopePaths.filter((path) => !detectedPaths.includes(path));
       const applyPosture = (name) => {
         const target = presets.postures[name] ?? FALLBACK_POSTURES[name];
         setDraft((prev) => ({
@@ -2122,23 +2187,22 @@
         }));
       };
       const detectCaches = async () => {
-        const target = detectDistro || distros[0];
+        const target = scopeDistro || detectDistro || distros[0];
         if (!target) return;
         setDetecting(true);
         setNotice(null);
         try {
           const answer = await policyRequest(`?distro=${encodeURIComponent(target)}&detect=1`, "GET", t);
           const found = Array.isArray(answer.detectedPaths) ? answer.detectedPaths : [];
+          setDetectedPaths(found);
           if (found.length === 0) {
             setNotice({ kind: "info", text: t("policy.detectNone", { distro: target }) });
           } else {
-            setDraft((prev) => {
-              const next = [...prev.writableRoots];
-              for (const p of found) {
-                if (!next.includes(p)) next.push(p);
-              }
-              return { ...prev, writableRoots: next };
-            });
+            const next = [...scopePaths];
+            for (const p of found) {
+              if (!next.includes(p)) next.push(p);
+            }
+            setScopePaths(next);
             setNotice({ kind: "ok", text: t("policy.detectDone", { distro: target, paths: found.join(", ") }) });
           }
         } catch (error) {
@@ -2150,7 +2214,6 @@
       const savePolicy = async () => {
         setSaving(true);
         setConfirmReset(false);
-        setConfirmMkdir(false);
         setNotice(null);
         try {
           const answer = await policyRequest("", "POST", t, draft);
@@ -2168,23 +2231,24 @@
         }
       };
       const mkdirDirs = async () => {
-        const target = detectDistro || distros[0];
-        if (!target || draft.writableRoots.length === 0) return;
+        const target = scopeDistro || detectDistro || distros[0];
+        if (!target || scopePaths.length === 0) return;
         setCreatingDirs(true);
-        setConfirmMkdir(false);
         setNotice(null);
         try {
           const answer = await policyRequest("", "POST", t, {
             action: "mkdir",
             distro: target,
-            paths: draft.writableRoots
+            paths: scopePaths
           });
           const created = Array.isArray(answer.created) ? answer.created : [];
           const existing = Array.isArray(answer.existing) ? answer.existing : [];
           const rejected = Array.isArray(answer.rejected) ? answer.rejected : [];
           if (rejected.length > 0) {
             setNotice({
-              kind: "warn",
+              // A refused entry leaves a granted path unusable, so it reads as a
+              // failure, not as advice the user can skip past.
+              kind: "error",
               text: t("policy.mkdirRejected", {
                 distro: target,
                 created: String(created.length),
@@ -2208,6 +2272,7 @@
             });
           }
           if (created.length > 0) onDirsCreated?.(target);
+          await refreshDetected(target);
         } catch (error) {
           setNotice({ kind: "error", text: messageOf(error) });
         } finally {
@@ -2217,7 +2282,6 @@
       const resetPolicy = async () => {
         setSaving(true);
         setConfirmReset(false);
-        setConfirmMkdir(false);
         setNotice(null);
         try {
           const answer = await policyRequest("", "POST", t, { action: "reset" });
@@ -2262,15 +2326,50 @@
             void detectCaches();
           }
         }),
-        draft.writableRoots.length > 0 ? h(Btn, {
+        scopePaths.length > 0 ? h(Btn, {
           label: creatingDirs ? t("policy.mkdirRunning") : t("policy.mkdirBtn"),
           small: true,
           disabled: disabled || detecting,
+          // One step on purpose: `mkdir -p` only adds missing directories
+          // under already-granted paths, and the hidden second confirmation
+          // was why the button looked like it did nothing.
           onClick: () => {
             setConfirmReset(false);
-            setConfirmMkdir(true);
+            void mkdirDirs();
           }
         }) : null
+      );
+      const scopeControl = distros.length === 0 ? null : h(
+        "div",
+        { style: { display: "flex", flexDirection: "column", gap: 6 } },
+        h(
+          "div",
+          { style: styles.titleRow },
+          h("span", { style: styles.hint }, t("policy.scopeLabel")),
+          h(
+            "select",
+            {
+              "aria-label": t("policy.scopeLabel"),
+              value: scope,
+              disabled,
+              style: styles.policySelect,
+              onChange: (event) => {
+                setScope(event.target?.value ?? "all");
+              }
+            },
+            h("option", { key: "all", value: "all" }, t("policy.scopeAll")),
+            distros.map((name) => h("option", { key: name, value: name }, t("policy.scopeDistro", { distro: name })))
+          ),
+          scopeIsOverride ? h(Btn, {
+            label: t("policy.scopeInherit"),
+            small: true,
+            disabled,
+            onClick: () => {
+              useSharedList();
+            }
+          }) : null
+        ),
+        h("div", { style: styles.hint }, t("policy.scopeHint"))
       );
       return h(
         Card,
@@ -2481,15 +2580,18 @@
           h(PathPresetSection, {
             heading: t("policy.cachesLabel"),
             hint: t("policy.cachesHint"),
-            values: draft.writableRoots,
+            values: scopePaths,
             presets: presets.caches,
             inputValue: customCache,
             onInputChange: setCustomCache,
             onValuesChange: (next) => {
-              setDraft((prev) => ({ ...prev, writableRoots: next }));
+              setScopePaths(next);
             },
             disabled,
+            scopeControl,
             headerActions: detectControl,
+            missingPaths: grantedMissing,
+            warning: grantedMissing.length > 0 ? `⚠ ${grantedMissing.join(" · ")}` : void 0,
             t
           }),
           h(PathPresetSection, {
@@ -2506,28 +2608,6 @@
             warning: denyWeak ? t("policy.denyStrictWarn") : void 0,
             t
           }),
-          confirmMkdir ? h(
-            "div",
-            { style: styles.confirmBar },
-            h("span", null, t("policy.mkdirConfirm", { distro: activeDistro, count: String(draft.writableRoots.length) })),
-            h(Btn, {
-              label: t("policy.confirmMkdir"),
-              small: true,
-              primary: true,
-              disabled: creatingDirs,
-              onClick: () => {
-                void mkdirDirs();
-              }
-            }),
-            h(Btn, {
-              label: t("btn.cancel"),
-              small: true,
-              disabled: creatingDirs,
-              onClick: () => {
-                setConfirmMkdir(false);
-              }
-            })
-          ) : null,
           confirmReset ? h(
             "div",
             { style: styles.confirmBar },
@@ -2573,7 +2653,6 @@
                 small: true,
                 disabled: disabled || saving,
                 onClick: () => {
-                  setConfirmMkdir(false);
                   setConfirmReset(true);
                 }
               }) : null

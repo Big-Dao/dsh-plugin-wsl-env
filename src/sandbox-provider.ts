@@ -46,6 +46,7 @@
  */
 
 import z from "@deepseek-ai/schemastery";
+import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { LocalSandboxProvider } from "@deepseek-ai/dsh-sandbox-local";
 import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
@@ -59,7 +60,7 @@ import { isGitProgram } from "./git-route.js";
 import { isPosixAbsolute } from "./paths.js";
 import { effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots } from "./provider-common.js";
 import { SOCKET_ISOLATION_VALUES, SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
-import { validateWritableRootsConfig } from "./writable-roots.js";
+import { validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
 import { linuxHomePath, runCapture } from "./wsl.js";
 
 /** The program git is launched as inside the distro. */
@@ -77,6 +78,11 @@ export interface SandboxProviderConfig {
   wslPath: string;
   /** Extra write grants under `workspace-write`, in distro spelling. */
   writableRoots: string[];
+  /**
+   * Per-distro overrides of {@link writableRoots}: a distro named here grants
+   * exactly that list instead, and an empty list grants nothing extra there.
+   */
+  writableRootsByDistro?: Record<string, string[]>;
   /** Distro paths hidden inside confined sessions. */
   denyReads?: string[];
   /** Socket masking stance inside distro `bwrap`. */
@@ -137,6 +143,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       probeTimeoutMs: config.probeTimeoutMs,
     });
     validateWritableRootsConfig(config.writableRoots);
+    validateWritableRootsByDistroConfig(config.writableRootsByDistro);
     const denyReads = config.denyReads ?? [];
     validateDenyReadsConfig(denyReads);
     this.config = config;
@@ -249,12 +256,14 @@ export class WslSandboxProvider extends LocalSandboxProvider {
    */
   private async writableRootsFor(distro: string, policy: SandboxPolicy, signal?: AbortSignal): Promise<string[]> {
     if (policy.mode !== "workspace-write") return [];
-    if (this.config.writableRoots.length === 0 && (policy.additionalWritableRoots?.length ?? 0) === 0) return [];
+    const configured = writableRootsForDistro({ configured: this.config.writableRoots, configuredByDistro: this.config.writableRootsByDistro }, distro);
+    if (configured.length === 0 && (policy.additionalWritableRoots?.length ?? 0) === 0) return [];
     // Only a `~` entry needs the distro home; absolute entries need no probe.
-    const needsHome = this.config.writableRoots.some((root) => root === "~" || root.startsWith("~/"));
+    const needsHome = configured.some((root) => root === "~" || root.startsWith("~/"));
     const home = needsHome ? await linuxHomePath(distro, { wslPath: this.config.wslPath, ...(signal === undefined ? {} : { signal }) }) : "";
     return effectiveWritableRoots({
       configured: this.config.writableRoots,
+      configuredByDistro: this.config.writableRootsByDistro,
       policy,
       distro,
       home,
@@ -282,6 +291,12 @@ export default class WslSandboxProviderRow {
     wslPath: z.string().default("wsl.exe"),
     /** Extra write grants under `workspace-write`, in distro spelling. */
     writableRoots: z.array(z.string()).default([]),
+    /**
+     * Per-distro overrides of `writableRoots`, the same shape and rules as
+     * `wsl-shell`'s key. A distro with its own list grants it verbatim, so a
+     * cache list written for one distro stops refusing commands in another.
+     */
+    writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
     /** Distro paths hidden inside confined sessions. */
     denyReads: z.array(z.string()).default([]),
     /** Socket masking stance inside distro `bwrap`. */

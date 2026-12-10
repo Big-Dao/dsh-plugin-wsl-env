@@ -1,4 +1,5 @@
 import z from "@deepseek-ai/schemastery";
+import type Schema from "@deepseek-ai/schemastery";
 import { randomUUID } from "node:crypto";
 import { ENV_OVERRIDES, LocalBashExecutor } from "@deepseek-ai/dsh-bash-local";
 import { classifyRunnerFailure, isRunnerSpawnFailure, matchesSignature, SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
@@ -16,7 +17,7 @@ import { installMessagesLocale, t } from "./messages.js";
 import type { AgentBackend } from "./native-agent.js";
 import type { SessionRuntimeEntry } from "./session-runtime.js";
 import { defaultDistro, defaultShell, runCapture, shellArgs, workdirFailure, wslErrorCode } from "./wsl.js";
-import { validateWritableRootsConfig } from "./writable-roots.js";
+import { validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
 import { SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import { EMPTY_DENY_MASKS, validateDenyReadsConfig, type DenyMasks } from "./deny-reads.js";
 import { ProviderRuntimeBook, SessionEndWatch, configuredCwd, denyReadsCommandPlaneWarning, distroHome, effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted } from "./provider-common.js";
@@ -105,6 +106,11 @@ interface WslShellExecutorConfig {
   denyReads?: string[];
   /** Extra distro directories granted read-write under `workspace-write`. */
   writableRoots: string[];
+  /**
+   * Per-distro overrides of {@link writableRoots}: a distro named here grants
+   * exactly that list instead, and an empty list grants nothing extra there.
+   */
+  writableRootsByDistro?: Record<string, string[]>;
   /** The interop stance; set at all, it takes precedence over `maskWindowsDrive`. */
   interopVisibility?: "visible" | "masked" | "disabled";
   /** The volatile default workdir. */
@@ -343,6 +349,13 @@ export class WslShellExecutor
      */
     writableRoots: z.array(z.string()).default([]),
     /**
+     * Per-distro overrides of `writableRoots`. A distro named here grants that
+     * list verbatim (an empty list grants nothing extra in it), so a cache list
+     * that only exists in one distro stops refusing every command in another.
+     * Default empty: every distro uses `writableRoots`.
+     */
+    writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
+    /**
      * Default workdir for a request that names none; accepts `/home/andy/proj`,
      * a UNC path, or `C:\...`. Empty — the default — means the distro user's
      * home, resolved inside the distro.
@@ -439,6 +452,7 @@ export class WslShellExecutor
   constructor(ctx: Context, config: WslShellExecutorConfig) {
     super(ctx, config);
     validateWritableRootsConfig(config.writableRoots);
+    validateWritableRootsByDistroConfig(config.writableRootsByDistro);
     validateDenyReadsConfig(config.denyReads);
     // Said once, here: a list that cannot hold for commands is never silent,
     // and the row still runs (see `denyReadsCommandPlaneWarning`).
@@ -979,15 +993,17 @@ export class WslShellExecutor
   async writableRootsFor(distro: string, policy: SandboxExecutionPolicy | undefined, signal?: AbortSignal): Promise<string[]> {
     const config = this.wslConfig;
     if (!config.sandbox || policy === undefined || policy.mode !== "workspace-write") return [];
-    if ((config.writableRoots?.length ?? 0) === 0 && (policy.additionalWritableRoots?.length ?? 0) === 0) return [];
+    const configured = writableRootsForDistro({ configured: config.writableRoots, configuredByDistro: config.writableRootsByDistro }, distro);
+    if (configured.length === 0 && (policy.additionalWritableRoots?.length ?? 0) === 0) return [];
     // Only a `~` entry needs the distro home. Policy entries are absolute
     // execution-world paths, and absolute row entries need no probe — which
     // keeps a policy-only grant (the composition tests' case) from spawning
     // `wsl.exe` on a machine that has none.
-    const needsHome = (config.writableRoots ?? []).some((root) => root === "~" || root.startsWith("~/"));
+    const needsHome = configured.some((root) => root === "~" || root.startsWith("~/"));
     const home = needsHome ? await distroHome(this, distro) : "";
     return effectiveWritableRoots({
       configured: config.writableRoots,
+      configuredByDistro: config.writableRootsByDistro,
       policy,
       distro,
       home,

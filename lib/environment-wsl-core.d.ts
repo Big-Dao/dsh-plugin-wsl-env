@@ -170,6 +170,11 @@ export interface WslEnvironmentTransportOptions {
     networkIsolation?: "inherit" | "none";
     /** Extra physical Linux directories to bind read-write under `workspace-write`. */
     writableRoots?: readonly string[];
+    /**
+     * Per-distro overrides of {@link writableRoots}: a distro named here binds
+     * exactly that list instead, and an empty list binds nothing extra there.
+     */
+    writableRootsByDistro?: Readonly<Record<string, readonly string[]>>;
     /** Physical Linux subpaths to re-bind read-only under `workspace-write`. */
     readonlySubpaths?: readonly string[];
     /** Resolved socket paths to shadow with `/dev/null`. */

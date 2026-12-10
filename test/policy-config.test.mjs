@@ -61,6 +61,7 @@ test("validatePolicyInput normalizes valid input and deduplicates lists", () => 
     sessionSandbox: "true",
     agentBackend: "native",
     writableRoots: ["~/.npm", "/opt/cache"],
+    writableRootsByDistro: {},
     denyReads: ["~/.ssh", "/etc/secret"],
     socketIsolation: "strict",
     interopVisibility: "masked",
@@ -68,6 +69,27 @@ test("validatePolicyInput normalizes valid input and deduplicates lists", () => 
     networkIsolation: "none",
   });
   assert.deepEqual(validatePolicyInput({}), DEFAULT_POLICY);
+});
+
+test("validatePolicyInput keeps per-distro writable roots sorted and validates every list", () => {
+  const valid = validatePolicyInput({
+    writableRoots: ["~/.npm"],
+    writableRootsByDistro: {
+      ubuntu: [" ~/.cache ", "~/.cache"],
+      Debian: [],
+    },
+  });
+  // Keys are sorted so the written YAML and the inspected state compare byte-for-byte.
+  assert.deepEqual(valid.writableRootsByDistro, { Debian: [], ubuntu: ["~/.cache"] });
+
+  // A distro entry naming a denied path conflicts even when the shared list does not.
+  assert.throws(
+    () => validatePolicyInput({ writableRootsByDistro: { ubuntu: ["~/.ssh"] }, denyReads: ["~/.ssh"] }),
+    /Conflict between writableRoots/,
+  );
+  assert.throws(() => validatePolicyInput({ writableRootsByDistro: [] }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRootsByDistro: { "bad name": ["~/.npm"] } }), PolicyValidationError);
+  assert.throws(() => validatePolicyInput({ writableRootsByDistro: { ubuntu: "nope" } }), PolicyValidationError);
 });
 
 test("validatePolicyInput rejects malformed payloads, paths, enums, and writable/deny conflicts", () => {
@@ -156,6 +178,7 @@ test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all
     sessionSandbox: "true",
     agentBackend: "native",
     writableRoots: ["~/.npm", "~/.cache"],
+    writableRootsByDistro: {},
     denyReads: ["~/.ssh"],
     socketIsolation: "strict",
     interopVisibility: "masked",
@@ -188,6 +211,7 @@ test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all
     sessionSandbox: "true",
     agentBackend: "native",
     writableRoots: ["~/.npm", "~/.cache"],
+    writableRootsByDistro: {},
     denyReads: ["~/.ssh"],
     socketIsolation: "strict",
     interopVisibility: "masked",
@@ -203,6 +227,28 @@ test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all
   const afterReset = inspectPolicyFromPatch(SHIPPED, reset);
   assert.deepEqual(afterReset.policy, DEFAULT_POLICY);
   assert.deepEqual(afterReset.drifts, []);
+});
+
+test("writableRootsByDistro round-trips as a one-line flow mapping and drifts like a list", () => {
+  const merged = mergePolicyIntoPatch(SHIPPED, "", {
+    writableRootsByDistro: { ubuntu: ["~/.npm", "~/.cache"], Debian: [] },
+  });
+  const mapping = '{"Debian":[],"ubuntu":["~/.npm","~/.cache"]}';
+  // One scalar line per row: the row editor, other YAML parsers and the reset
+  // path keep working exactly as they did for the list form.
+  assert.equal(merged.split(`writableRootsByDistro: ${mapping}`).length - 1, 3, "wsl-shell, wsl-fs and sandbox-wsl carry it");
+
+  const inspected = inspectPolicyFromPatch(SHIPPED, merged);
+  assert.deepEqual(inspected.policy.writableRootsByDistro, { Debian: [], ubuntu: ["~/.npm", "~/.cache"] });
+  assert.deepEqual(inspected.drifts, []);
+
+  // The two synced rows disagreeing is a drift, exactly like the shared list.
+  const drifted = merged.replace(`writableRootsByDistro: ${mapping}`, 'writableRootsByDistro: {"Debian":[]}');
+  const driftReport = inspectPolicyFromPatch(SHIPPED, drifted);
+  assert.ok(driftReport.drifts.includes("writableRootsByDistro: wsl-shell vs wsl-fs"));
+
+  const reset = removePolicyFromPatch(SHIPPED, merged);
+  assert.doesNotMatch(reset, /writableRootsByDistro/u);
 });
 
 test("mergePolicyIntoPatch from empty patch creates only needed rows and clean-resets to empty", () => {
@@ -293,13 +339,22 @@ test("detectDistroToolchainCaches runs a static probe script and maps returned p
     wslPath: "wsl.exe",
     run: async (argv) => {
       calls.push(argv);
-      return "npm\ncargo\ncargo\ngo\n";
+      return "npm|.npm\ncargo|.cargo/registry\ncargo|.cargo/git\ngo|go/pkg/mod\n";
     },
   });
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0]?.slice(0, 5), ["wsl.exe", "-d", "Ubuntu", "--exec", "sh"]);
   assert.deepEqual(res.detectedPresets, ["npm", "cargo", "go"]);
   assert.deepEqual(res.detectedPaths, ["~/.npm", "~/.cargo/registry", "~/.cargo/git", "~/go/pkg/mod"]);
+
+  // One sibling missing: the preset is not detected, and the absent path is
+  // never listed as a grant candidate.
+  const partial = await detectDistroToolchainCaches("Ubuntu", {
+    wslPath: "wsl.exe",
+    run: async () => "cargo|.cargo/registry\n",
+  });
+  assert.deepEqual(partial.detectedPresets, []);
+  assert.deepEqual(partial.detectedPaths, ["~/.cargo/registry"]);
 
   const dir = mkdtempSync(join(tmpdir(), "dsh-policy-detect-"));
   try {

@@ -502,6 +502,9 @@ export const QUICK_SECTIONS = ["host", "session", "sandbox"];
  * @property {string[]} writableRoots - the `wsl-shell` row's extra `workspace-write` grants (the command plane).
  * @property {string[]} writableRootsFs - the `wsl-fs` row's grants; the two rows must agree.
  * @property {string[] | undefined} [writableRootsSandbox] - the optional `sandbox-wsl` row's grants when configured.
+ * @property {Record<string, string[]> | undefined} [writableRootsByDistro] - the `wsl-shell` row's per-distro overrides of `writableRoots`; an entry (even `[]`) replaces the shared list for that distro.
+ * @property {Record<string, string[]> | undefined} [writableRootsFsByDistro] - the `wsl-fs` row's per-distro overrides.
+ * @property {Record<string, string[]> | undefined} [writableRootsSandboxByDistro] - the optional `sandbox-wsl` row's per-distro overrides.
  * @property {string[]} denyReads - the `wsl-shell` row's hidden paths (command plane).
  * @property {string[]} denyReadsFs - the `wsl-fs` row's hidden paths (file tools).
  * @property {string[]} denyReadsSubprocess - the `subprocess-wsl` row's hidden paths (search).
@@ -756,6 +759,41 @@ export function rowList(block, key) {
   return undefined;
 }
 
+/** The longest distro name a `writableRootsByDistro` key may carry (the runtime's own limit). */
+const MAX_DISTRO_KEY_LENGTH = 128;
+/** A distro name accepted as a `writableRootsByDistro` key (the runtime's own shape). */
+const DISTRO_KEY_RE = /^[A-Za-z0-9._-]+$/u;
+
+/**
+ * Read one row's `writableRootsByDistro` as the policy editor writes it: a
+ * one-line YAML flow mapping (JSON). Something unparsable, non-object or
+ * wrongly shaped reads as "the row carries no override" rather than as an
+ * error: the runtime refuses a malformed map on its own, and the doctor's
+ * job here is to answer for the config it can understand. An empty list is a
+ * real entry — it means that distro gets no extra roots and does NOT fall
+ * back to the shared `writableRoots` list.
+ * @param {string} block - the row block's text.
+ * @returns {Record<string, string[]> | undefined} the overrides, or undefined when the key is absent or unusable.
+ */
+export function rowRootsByDistro(block) {
+  const raw = rowKey(block, "writableRootsByDistro");
+  if (raw === undefined) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    /** @type {Record<string, string[]>} */
+    const overrides = {};
+    for (const [distro, values] of Object.entries(parsed)) {
+      if (distro.length === 0 || distro.length > MAX_DISTRO_KEY_LENGTH || !DISTRO_KEY_RE.test(distro)) return undefined;
+      if (!Array.isArray(values) || !values.every((value) => typeof value === "string")) return undefined;
+      overrides[distro] = [...values];
+    }
+    return overrides;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Read the configuration the blocking verdict must answer under: the shipped
  * preset's values, overlaid by every profile layer under `$DSH_HOME/profiles/*`
@@ -770,14 +808,20 @@ export function rowList(block, key) {
  */
 export function effectiveConfig(dshHome, root) {
   /** @type {EffectiveConfig} */
-  let config = { distro: "auto", sessionSandbox: "auto", agentBackend: "auto", sandbox: "true", maskWindowsDrive: "false", interopVisibility: "", writableRoots: [], writableRootsFs: [], denyReads: [], denyReadsFs: [], denyReadsSubprocess: [], socketIsolation: "off", source: "the shipped preset", overrides: [] };
+  let config = { distro: "auto", sessionSandbox: "auto", agentBackend: "auto", sandbox: "true", maskWindowsDrive: "false", interopVisibility: "", writableRoots: [], writableRootsFs: [], writableRootsByDistro: undefined, writableRootsFsByDistro: undefined, writableRootsSandboxByDistro: undefined, denyReads: [], denyReadsFs: [], denyReadsSubprocess: [], socketIsolation: "off", source: "the shipped preset", overrides: [] };
   let recognized = false;
   const shipped = readFileSync(join(root, "cordis.patch.yml"), "utf8");
   const preset = rowBlock(shipped, "preset-wsl");
   const routing = rowBlock(shipped, "fs-routing");
   const shippedSubprocess = rowBlock(shipped, "subprocess-wsl");
-  config.writableRoots = rowList(rowBlock(preset, "wsl-shell"), "writableRoots") ?? [];
-  config.writableRootsFs = rowList(rowBlock(preset, "wsl-fs"), "writableRoots") ?? [];
+  const shippedShell = rowBlock(preset, "wsl-shell");
+  const shippedFs = rowBlock(preset, "wsl-fs");
+  const shippedSandbox = rowBlock(shipped, "sandbox-wsl");
+  config.writableRoots = rowList(shippedShell, "writableRoots") ?? [];
+  config.writableRootsFs = rowList(shippedFs, "writableRoots") ?? [];
+  config.writableRootsByDistro = rowRootsByDistro(shippedShell);
+  config.writableRootsFsByDistro = rowRootsByDistro(shippedFs);
+  config.writableRootsSandboxByDistro = rowRootsByDistro(shippedSandbox);
   config.denyReads = rowList(rowBlock(preset, "wsl-shell"), "denyReads") ?? [];
   config.denyReadsFs = rowList(rowBlock(preset, "wsl-fs"), "denyReads") ?? [];
   config.denyReadsSubprocess = rowList(shippedSubprocess, "denyReads") ?? [];
@@ -805,6 +849,9 @@ export function effectiveConfig(dshHome, root) {
       interopVisibility: interopVisibility ?? "",
       writableRoots: config.writableRoots,
       writableRootsFs: config.writableRootsFs,
+      writableRootsByDistro: config.writableRootsByDistro,
+      writableRootsFsByDistro: config.writableRootsFsByDistro,
+      writableRootsSandboxByDistro: config.writableRootsSandboxByDistro,
       denyReads: config.denyReads,
       denyReadsFs: config.denyReadsFs,
       denyReadsSubprocess: config.denyReadsSubprocess,
@@ -830,6 +877,9 @@ export function effectiveConfig(dshHome, root) {
     const layerShellRoots = rowList(rowBlock(layerPreset, "wsl-shell"), "writableRoots");
     const layerFsRoots = rowList(rowBlock(layerPreset, "wsl-fs"), "writableRoots");
     const layerSandboxRoots = rowList(layerSandbox, "writableRoots");
+    const layerShellRootsByDistro = rowRootsByDistro(rowBlock(layerPreset, "wsl-shell"));
+    const layerFsRootsByDistro = rowRootsByDistro(rowBlock(layerPreset, "wsl-fs"));
+    const layerSandboxRootsByDistro = rowRootsByDistro(layerSandbox);
     if (layerShellRoots !== undefined && JSON.stringify(layerShellRoots) !== JSON.stringify(next.writableRoots)) {
       next.writableRoots = layerShellRoots;
       changed.push("writableRoots");
@@ -841,6 +891,18 @@ export function effectiveConfig(dshHome, root) {
     if (layerSandboxRoots !== undefined && JSON.stringify(layerSandboxRoots) !== JSON.stringify(next.writableRootsSandbox)) {
       next.writableRootsSandbox = layerSandboxRoots;
       changed.push("writableRoots (sandbox-wsl)");
+    }
+    if (layerShellRootsByDistro !== undefined && JSON.stringify(layerShellRootsByDistro) !== JSON.stringify(next.writableRootsByDistro)) {
+      next.writableRootsByDistro = layerShellRootsByDistro;
+      changed.push("writableRootsByDistro");
+    }
+    if (layerFsRootsByDistro !== undefined && JSON.stringify(layerFsRootsByDistro) !== JSON.stringify(next.writableRootsFsByDistro)) {
+      next.writableRootsFsByDistro = layerFsRootsByDistro;
+      changed.push("writableRootsByDistro (wsl-fs)");
+    }
+    if (layerSandboxRootsByDistro !== undefined && JSON.stringify(layerSandboxRootsByDistro) !== JSON.stringify(next.writableRootsSandboxByDistro)) {
+      next.writableRootsSandboxByDistro = layerSandboxRootsByDistro;
+      changed.push("writableRootsByDistro (sandbox-wsl)");
     }
     const layerShellDeny = rowList(rowBlock(layerPreset, "wsl-shell"), "denyReads");
     const layerFsDeny = rowList(rowBlock(layerPreset, "wsl-fs"), "denyReads");

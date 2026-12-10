@@ -45,6 +45,7 @@
  * @module dsh-plugin-wsl-env/sandbox-provider
  */
 import z from "@deepseek-ai/schemastery";
+import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { LocalSandboxProvider } from "@deepseek-ai/dsh-sandbox-local";
 import type { ConfinedArgv, SandboxPolicy } from "@deepseek-ai/dsh-sandbox";
@@ -62,6 +63,11 @@ export interface SandboxProviderConfig {
     wslPath: string;
     /** Extra write grants under `workspace-write`, in distro spelling. */
     writableRoots: string[];
+    /**
+     * Per-distro overrides of {@link writableRoots}: a distro named here grants
+     * exactly that list instead, and an empty list grants nothing extra there.
+     */
+    writableRootsByDistro?: Record<string, string[]>;
     /** Distro paths hidden inside confined sessions. */
     denyReads?: string[];
     /** Socket masking stance inside distro `bwrap`. */
@@ -135,6 +141,12 @@ export default class WslSandboxProviderRow {
         wslPath: z<string, string, "defined">;
         /** Extra write grants under `workspace-write`, in distro spelling. */
         writableRoots: z<string[], string[], "defined">;
+        /**
+         * Per-distro overrides of `writableRoots`, the same shape and rules as
+         * `wsl-shell`'s key. A distro with its own list grants it verbatim, so a
+         * cache list written for one distro stops refusing commands in another.
+         */
+        writableRootsByDistro: Schema<Record<string, string[]>>;
         /** Distro paths hidden inside confined sessions. */
         denyReads: z<string[], string[], "defined">;
         /** Socket masking stance inside distro `bwrap`. */
@@ -154,6 +166,12 @@ export default class WslSandboxProviderRow {
         wslPath: z<string, string, "defined">;
         /** Extra write grants under `workspace-write`, in distro spelling. */
         writableRoots: z<string[], string[], "defined">;
+        /**
+         * Per-distro overrides of `writableRoots`, the same shape and rules as
+         * `wsl-shell`'s key. A distro with its own list grants it verbatim, so a
+         * cache list written for one distro stops refusing commands in another.
+         */
+        writableRootsByDistro: Schema<Record<string, string[]>>;
         /** Distro paths hidden inside confined sessions. */
         denyReads: z<string[], string[], "defined">;
         /** Socket masking stance inside distro `bwrap`. */

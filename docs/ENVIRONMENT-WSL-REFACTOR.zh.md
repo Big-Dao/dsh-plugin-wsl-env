@@ -164,7 +164,9 @@ SSH 环境 + 可组合工具注册表是**工具向 environments 迁移的铺垫
      node <cached daemon.js> serve --stdio
    ```
    - bwrap profile 绑定会话工作区 + writableRoots（与 Layer A 同一策略
-     来源）；daemon 的全部 fs/exec 在进程级被 mount namespace 约束。
+     来源）；`writableRootsByDistro` 有该发行版条目时只绑定那份列表（空列表
+     表示该发行版不额外授权），未配置则回退共享 `writableRoots`。daemon 的
+     全部 fs/exec 在进程级被 mount namespace 约束。
    - scope + die-with-parent + 租约 → 比官方更强的监督（官方无远端监督）。
    - `sessionSandbox: auto` 回退按命令 profile（无 systemd 时），与
      Layer A 同语义。

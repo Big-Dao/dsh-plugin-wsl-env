@@ -18,7 +18,7 @@ profile 层可以按 `id` 指向顶层行。这一层的插件行包括 `fs-rout
 `preset-wsl.config.plugins` 内；直接按这些 id 配置的 profile 条目会被忽略，
 并产生 `patch: entry <id> not found` 警告。
 
-> **可视化配置入口**：日常修改默认发行版、`sessionSandbox`、`agentBackend`、安全档位、`writableRoots` 与 `denyReads`，可以直接在左侧边栏 **WSL 环境** 面板的 **沙箱与工具链缓存策略** 卡片中调整并保存（支持一键探测发行版内已存在的 npm / pnpm / yarn / cargo / pip-uv / go 缓存目录、二次确认一键创建缺失的 `writableRoots` 目录，以及一键同步 `preset-wsl`、`subprocess-wsl`、`fs-routing` 与 `sandbox-wsl` 四处配置并保留其他个人条目）。修改保存后重启 DeepSeek Harness 生效。
+> **可视化配置入口**：日常修改默认发行版、`sessionSandbox`、`agentBackend`、安全档位、`writableRoots` 与 `denyReads`，可以直接在左侧边栏 **WSL 环境** 面板的 **沙箱与工具链缓存策略** 卡片中调整并保存（支持一键探测发行版内已存在的 npm / pnpm / yarn / cargo / pip-uv / go 缓存目录（按每条路径如实上报，`cargo` 这类双路径预设不会把缺失的一条报为存在）、一键创建缺失的 `writableRoots` 目录（无需二次确认：`mkdir -p` 只补齐已授权路径，已授权但探测不到的路径会以 ⚠ 标出），以及一键同步 `preset-wsl`、`subprocess-wsl`、`fs-routing` 与 `sandbox-wsl` 四处配置并保留其他个人条目）。修改保存后重启 DeepSeek Harness 生效。
 
 根级的 `- id: wsl-shell` / `wsl-fs` 条目会去 patch 一个在随包组合里并不存在的
 顶层行，因此被忽略并给出告警；缩进在 `- insert:` 下的条目是另一回事——它会新增
@@ -64,7 +64,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 | `socketIsolation` | `off` | 受限进程不能触达的 socket 面：`off`、`session-bus` 或 `strict`。见 [Socket isolation](#socket-isolation)。 |
 | `networkIsolation` | `inherit` | 受限命令的网络命名空间策略：`inherit`（共享发行版网络栈）或 `none`（向 `bwrap` 传入 `--unshare-net`，沙箱内仅保留 loopback）。在按命令沙箱、一次性回退和会话 runtime 上行为一致；启用 `none` 且 `sessionSandbox` 激活时会按隔离网络派生独立 runtime；在 `danger-full-access` 或 `sandbox: false` 下不生效。若未关闭互操作，Windows 互操作进程仍拥有宿主网络，`enforcement` 仍为 `partial`。 |
 | `denyReads` | `[]` | 对受限会话隐藏的发行版路径（`~` 可用）。命令看到的是空的只读目录或读不出内容的文件——这一面以 `interopVisibility: masked` 加 `socketIsolation: strict` 为前提，默认配置下只挡得住直接读取；读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，搜索工具拒绝目标落在名单里的搜索。条目要落在发行版自己的文件系统上，Windows 盘上的路径会被拒绝。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
-| `writableRoots` | `[]` | `workspace-write` 下额外可写的发行版目录（`~` 可用），用于工具链缓存等。linked worktree 的共享 Git 目录自 2026-12-01 起由 `wsl-worktree-grants` 行自动授权（镜像上游 `sandbox-policy-git`），无需手工条目；手工条目仍有效。条目必须是已存在的物理目录；已在工作区、`/tmp`、`/dev/shm` 内或嵌套在另一条授权内的条目会被忽略。`wsl-fs` 上应配置同一列表。见[工具链缓存](#工具链缓存与额外可写目录)。 |
+| `writableRoots` | `[]` | `workspace-write` 下额外可写的发行版目录（`~` 可用），用于工具链缓存等。linked worktree 的共享 Git 目录自 2026-12-01 起由 `wsl-worktree-grants` 行自动授权（镜像上游 `sandbox-policy-git`），无需手工条目；手工条目仍有效。条目必须是已存在的物理目录；已在工作区、`/tmp`、`/dev/shm` 内或嵌套在另一条授权内的条目会被忽略。`wsl-fs` 上应配置同一列表。多发行版机器可用 `writableRootsByDistro` 按发行版覆盖（空列表表示该发行版不额外授权），同一映射也要写到 `wsl-fs` 与 `sandbox-wsl`。见[工具链缓存](#工具链缓存与额外可写目录)。 |
 | `cwd` | `''` | 默认工作目录。空则使用发行版用户家目录。 |
 | `timeoutMs` / `maxTimeoutMs` | `120000` / `600000`（shipped） | 默认的单次调用超时，以及一次调用可请求的最大超时。 |
 | `wslPath` | `wsl.exe` | `wsl.exe` 的路径。 |
@@ -83,7 +83,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 | `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。与 `wsl-shell` 的键同义，设置后优先于本行的 `maskWindowsDrive`；受限写入及其 session runtime 使用它。两行的有效值必须一致，否则命令与写入会各自拿到一个 runtime。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off` | 与 `wsl-shell` 同义的 socket 姿态；受限写入 resident 与其 session runtime 使用。命令、写入与路由三行应保持一致。见 [Socket isolation](#socket-isolation)。 |
 | `denyReads` | `[]` | 对本行的文件工具隐藏的发行版路径（`~` 可用）。读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，变更工具同样拒绝；列目录不列出名单内的子项。落在大小写不敏感文件系统（如 Windows 盘）上的条目会被拒绝。受限写入 resident 带上同一份遮蔽，与命令共用挂载表。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
-| `writableRoots` | `[]` | 与 `wsl-shell` 的键同义、同规则。受限写入与命令必须看到同一挂载表，因此两行应配置同一个列表。见[工具链缓存](#工具链缓存与额外可写目录)。 |
+| `writableRoots` | `[]` | 与 `wsl-shell` 的键同义、同规则。受限写入与命令必须看到同一挂载表，因此两行应配置同一个列表；按发行版覆盖的 `writableRootsByDistro` 也要与 `wsl-shell`（以及 `sandbox-wsl`）保持同一份映射。见[工具链缓存](#工具链缓存与额外可写目录)。 |
 | `substrate` | `agent`（shipped） | 文件操作使用发行版内 agent。旧值 `share` 在启动时被拒绝。 |
 | `cwd` | `''` | 相对路径的基准目录。空则使用发行版用户家目录。 |
 | `watchMaxDepth` | `0` | 监视整棵树。正值深度使用有界轮询，可能遗漏边界以下的变更，直到边界之上发生变更触发回调。 |
@@ -92,7 +92,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 
 ### 工具链缓存与额外可写目录
 
-`workspace-write` 默认仅授权会话工作区与临时目录（`/tmp`，开启会话 runtime 时使用发行版真实 `/tmp`）。npm、pnpm、cargo 等工具常将包缓存写入 `$HOME` 下，导致安装未缓存依赖时触发 `EROFS`。为**嵌套的** `wsl-shell` 与 `wsl-fs` 两行配置同一组额外目录即可解决（可通过 `pnpm run preset --writable-roots '~/.npm,~/.cache'` 生成，或手动填入）：
+`workspace-write` 默认仅授权会话工作区与临时目录（`/tmp`，开启会话 runtime 时使用发行版真实 `/tmp`）。npm、pnpm、cargo 等工具常将包缓存写入 `$HOME` 下，导致安装未缓存依赖时触发 `EROFS`。为**嵌套的** `wsl-shell` 与 `wsl-fs` 两行配置同一组额外目录即可解决（经 `ctx.sandbox` 下发的受限命令还要在 `sandbox-wsl` 上配置同一列表；可通过 `pnpm run preset --writable-roots '~/.npm,~/.cache'` 生成，或手动填入）：
 
 ```yaml
               - id: wsl-shell
@@ -113,7 +113,22 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 - 安全边界：授权目录内的可执行内容（如包缓存里的二进制或脚本）可被后续构建读取执行；这属于**显式收敛**的可写边界，并非关闭沙箱，`enforcement` 仍为 `partial`。
 - 宿主共享的 `sandboxPolicy.additionalWritableRoots` 同样有效（支持同发行版 UNC 或 Linux 路径），但作用域覆盖整个 profile；若同一 profile 并存 Windows 与 WSL 会话，优先使用上述插件键更为安全。
 
-`doctor` 的 `sandbox.grants` 会展示两行配置路径、展开后的绝对路径及物理目录校验结果，并在两行不一致时告警（不会主动建目录或改写配置）。`pnpm run probe:cache-write` 可在真机上同时覆盖 per-command profile 与 session runtime 两条链路，验证授权目录可写而兄弟目录保持 `EROFS`。
+**按发行版覆盖（`writableRootsByDistro`）。** 上面的 `writableRoots` 是共享列表：所有没有单独配置的发行版都用它。多发行版机器上，缓存通常只在一个发行版里存在，而运行时会对每个发行版逐一校验授权目录的物理存在性，缺一个就拒绝该发行版的全部受限命令与文件写入——共享列表会让其它发行版整会话不可用。因此三处可写根行都支持按发行版覆盖：
+
+```yaml
+writableRoots: ['~/.npm']                       # 共享列表：所有未单独配置的发行版
+writableRootsByDistro: {"ubuntu":["~/.npm","~/.cache"],"Debian":[]}
+```
+
+规则：
+
+- 键是发行版名（字母、数字、`.`、`_`、`-`）；值是 Linux 路径或 `~/...`，条目规则与 `writableRoots` 相同；名字先按精确匹配，再按大小写不敏感匹配。
+- 映射里有条目的发行版使用该列表**原样**生效，不再叠加共享列表；**空列表表示该发行版不额外授权任何目录**（工作区、`/tmp`、`/dev/shm` 仍可写）。
+- 没有条目的发行版回退到共享 `writableRoots`。
+- 同一份映射要同时写在 `wsl-shell`、`wsl-fs` 与 `sandbox-wsl` 三处（与 `writableRoots` 同规则）；每处解析出的该发行版列表不一致时，`doctor` 会像共享列表一样告警。
+- 侧栏策略卡片的缓存小节按同一语义提供「路径作用域」选择器：选「所有发行版（共享列表）」编辑共享列表，选「仅 `<发行版>`」编辑该发行版的覆盖列表，「改用共享列表」删除该发行版的覆盖。
+
+`doctor` 的 `sandbox.grants` 会按发行版解析可写根（该发行版有覆盖就用覆盖，否则用共享列表），展示各行配置路径、展开后的绝对路径及物理目录校验结果，并在各行不一致时告警（不会主动建目录或改写配置）。某个发行版缺授权目录时该项是 blocker（裁决 `blocked`），文案说明该发行版的受限命令与文件写入会被拒绝。`pnpm run probe:cache-write` 可在真机上同时覆盖 per-command profile 与 session runtime 两条链路，验证授权目录可写而兄弟目录保持 `EROFS`。
 
 ### `fs-routing`
 
@@ -191,7 +206,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | | `intervalMs` | `86400000` | 检查间隔，单位毫秒（启动后 2–10 分钟首查）；下限一分钟。 |
 | `wsl-plugin-update` | `cacheMs` | `600000` | 面板内版本答案的新鲜时间，单位毫秒。卡片显示已安装/运行中的插件版本与最新的可安装稳定版；「一键升级」只在点击时调用宿主插件管理器的 `updateBundle`。 |
 | `sandbox-wsl` | `wslPath` | `wsl.exe` | 发行版侧 `bwrap` 探测与工作区物理目录检查使用的 `wsl.exe`。 |
-| | `writableRoots` | `[]` | 发行版工作区在 `workspace-write` 下的额外可写目录；与 `wsl-shell`/`wsl-fs` 用同一列表。git 快照的 scratch 不在这里——它由 spawn 的环境声明并自动授予。 |
+| | `writableRoots` | `[]` | 发行版工作区在 `workspace-write` 下的额外可写目录；与 `wsl-shell`/`wsl-fs` 用同一列表，按发行版覆盖的 `writableRootsByDistro` 也用同一份映射。git 快照的 scratch 不在这里——它由 spawn 的环境声明并自动授予。 |
 | | `denyReads` | `[]` | 对经 `ctx.sandbox` 下发的受限命令隐藏的发行版路径；与 `wsl-shell`/`wsl-fs`/`subprocess-wsl` 保持同步。 |
 | | `socketIsolation` | `'off'` | 发行版 `bwrap` 的套接字掩蔽策略（`off` / `session-bus` / `strict`）。 |
 | | `interopVisibility` | —（跟随 `maskWindowsDrive`） | Windows interop 可见性（`visible` / `masked` / `disabled`）；设置后覆盖 `maskWindowsDrive`。 |

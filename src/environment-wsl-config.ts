@@ -12,9 +12,11 @@
  */
 
 import z from "@deepseek-ai/schemastery";
+import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { EnvironmentRegistry, EnvironmentTransport } from "@deepseek-ai/dsh-environment";
 import { validateDenyReadsConfig } from "./deny-reads.js";
+import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
 import { SOCKET_ISOLATION_VALUES, type SocketIsolation } from "./socket-isolation.js";
@@ -51,6 +53,8 @@ export interface WslEnvironmentDiscoveryConfig {
   networkIsolation: "inherit" | "none";
   /** Extra physical Linux directories granted read-write under `workspace-write`. */
   writableRoots: string[];
+  /** Per-distro overrides of {@link writableRoots}; see the schema comment. */
+  writableRootsByDistro?: Record<string, string[]>;
   /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
   readonlySubpaths: string[];
   /** Node binary name/path inside distros. */
@@ -80,6 +84,12 @@ export const Config = z.object({
   denyReads: z.array(z.string()).default([]),
   networkIsolation: z.union(["inherit", "none"]).default("inherit"),
   writableRoots: z.array(z.string()).default([]),
+  /**
+   * Per-distro overrides of `writableRoots`: a distro named here binds exactly
+   * that list instead, and an empty list binds nothing extra there. These rows
+   * bind physical Linux paths, so entries are used verbatim.
+   */
+  writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
   readonlySubpaths: z.array(z.string()).default([]),
   nodePath: z.string().default("node"),
   daemonPath: z.string().default(""),
@@ -210,6 +220,8 @@ export function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): Ws
  */
 export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void {
   validateDenyReadsConfig(config.denyReads);
+  validateWritableRootsConfig(config.writableRoots);
+  validateWritableRootsByDistroConfig(config.writableRootsByDistro);
   const environments = ctx.get("environments") as EnvironmentRegistry | undefined;
   if (environments === undefined) return;
   const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
@@ -224,6 +236,7 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     denyReads: config.denyReads,
     networkIsolation: config.networkIsolation,
     writableRoots: config.writableRoots,
+    writableRootsByDistro: config.writableRootsByDistro,
     readonlySubpaths: config.readonlySubpaths,
     nodePath: config.nodePath,
     daemonPath: config.daemonPath.trim() || undefined,

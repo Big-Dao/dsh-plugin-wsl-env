@@ -40,6 +40,7 @@ const EMPTY_POLICY = {
   sessionSandbox: "auto",
   agentBackend: "auto",
   writableRoots: [],
+  writableRootsByDistro: {},
   denyReads: [],
   socketIsolation: "off",
   interopVisibility: "visible",
@@ -58,6 +59,9 @@ function clonePolicy(value) {
     sessionSandbox: value?.sessionSandbox ?? "auto",
     agentBackend: value?.agentBackend ?? "auto",
     writableRoots: Array.isArray(value?.writableRoots) ? [...value.writableRoots] : [],
+    writableRootsByDistro: Object.fromEntries(
+      Object.entries(value?.writableRootsByDistro ?? {}).map(([name, paths]) => [name, Array.isArray(paths) ? [...paths] : []]),
+    ),
     denyReads: Array.isArray(value?.denyReads) ? [...value.denyReads] : [],
     socketIsolation: value?.socketIsolation ?? "off",
     interopVisibility: value?.interopVisibility ?? "visible",
@@ -87,6 +91,24 @@ function postureOf(policy) {
 }
 
 /**
+ * Compare two per-distro override maps by distro and by path order.
+ * @param {Record<string, string[]>} a - first map.
+ * @param {Record<string, string[]>} b - second map.
+ * @returns {boolean} true when they name the same distros and paths.
+ */
+function sameRootsByDistro(a, b) {
+  const aKeys = Object.keys(a).sort();
+  const bKeys = Object.keys(b).sort();
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((key) => {
+    if (!bKeys.includes(key)) return false;
+    const aValues = a[key] ?? [];
+    const bValues = b[key] ?? [];
+    return aValues.length === bValues.length && aValues.every((value, index) => value === bValues[index]);
+  });
+}
+
+/**
  * Compare two policy states field-by-field.
  * @param {WslPolicyState} a - first policy.
  * @param {WslPolicyState} b - second policy.
@@ -102,6 +124,7 @@ function samePolicy(a, b) {
     && a.networkIsolation === b.networkIsolation
     && a.writableRoots.length === b.writableRoots.length
     && a.writableRoots.every((v, i) => v === b.writableRoots[i])
+    && sameRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {})
     && a.denyReads.length === b.denyReads.length
     && a.denyReads.every((v, i) => v === b.denyReads[i]);
 }
@@ -172,6 +195,8 @@ export function createPolicyCard(react, ui) {
    *   disabled: boolean,
    *   headerActions?: unknown,
    *   warning?: string,
+   *   missingPaths?: readonly string[],
+   *   scopeControl?: unknown,
    *   t: ClientTranslate,
    * }} props - section properties.
    * @returns {unknown} section element.
@@ -187,6 +212,8 @@ export function createPolicyCard(react, ui) {
     disabled,
     headerActions,
     warning,
+    missingPaths = [],
+    scopeControl,
     t,
   }) {
     const customs = customEntries(values, presets);
@@ -205,11 +232,15 @@ export function createPolicyCard(react, ui) {
         headerActions ?? null,
       ),
       h("div", { style: styles.hint }, hint),
+      scopeControl ?? null,
       h(
         "div",
         { style: styles.policyChips },
         presets.map((preset) => {
           const active = preset.paths.every((p) => values.includes(p));
+          // Granted is not the same as present: a granted path the last probe
+          // did not see warns instead of reading as a green check.
+          const absent = active ? preset.paths.filter((p) => missingPaths.includes(p)) : [];
           return h(
             "button",
             {
@@ -220,7 +251,7 @@ export function createPolicyCard(react, ui) {
               style: active ? styles.policyChipActive : styles.policyChip,
               onClick: () => { onValuesChange(togglePresetPaths(values, preset.paths)); },
             },
-            active ? "✓ " : "+ ",
+            active ? (absent.length > 0 ? "⚠ " : "✓ ") : "+ ",
             t(`policy.preset.${preset.id}`),
           );
         }),
@@ -292,9 +323,10 @@ export function createPolicyCard(react, ui) {
     const [customCache, setCustomCache] = useState("");
     const [customDeny, setCustomDeny] = useState("");
     const [detectDistro, setDetectDistro] = useState("");
+    const [scope, setScope] = useState("all");
     const [detecting, setDetecting] = useState(false);
     const [creatingDirs, setCreatingDirs] = useState(false);
-    const [confirmMkdir, setConfirmMkdir] = useState(false);
+    const [detectedPaths, setDetectedPaths] = useState(/** @type {string[] | null} */ (null));
     const [saving, setSaving] = useState(false);
     const [confirmReset, setConfirmReset] = useState(false);
     const [notice, setNotice] = useState(/** @type {ClientNotice | null} */ (null));
@@ -336,12 +368,72 @@ export function createPolicyCard(react, ui) {
       }
     }, [distros]);
 
+    // A distro that disappears from the list must not leave the editor pinned
+    // to a scope that no longer exists.
+    useEffect(() => {
+      if (scope !== "all" && !distros.includes(scope)) setScope("all");
+    }, [distros, scope]);
+
+    /**
+     * Re-probe one distro so the card can tell a granted path from a present one.
+     * @param {string} target - distro name.
+     * @returns {Promise<void>} completion.
+     */
+    const refreshDetected = async (target) => {
+      if (target === "") return;
+      try {
+        const answer = await policyRequest(`?distro=${encodeURIComponent(target)}&detect=1`, "GET", t);
+        setDetectedPaths(Array.isArray(answer.detectedPaths) ? answer.detectedPaths : []);
+      } catch {
+        // An unreachable probe leaves the card at "unknown", never at "present".
+        setDetectedPaths(null);
+      }
+    };
+
+    // Probe the distro the editor is scoped to: a per-distro list is only
+    // meaningful against that distro's own directories.
+    const probeDistro = scope !== "all" ? scope : (detectDistro || distros[0] || "");
+    useEffect(() => {
+      if (phase !== "ready" || probeDistro === "") return;
+      void refreshDetected(probeDistro);
+    }, [phase, probeDistro]);
+
     const currentPosture = postureOf(draft);
     const needsSync = drifts.length > 0 || nestedRowIds.length > 0;
     const dirty = !samePolicy(draft, saved) || needsSync;
     const disabled = phase !== "ready" || !writable || saving || creatingDirs;
     const denyWeak = draft.denyReads.length > 0
       && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
+    // The scope decides which list the cache section edits: the shared list,
+    // or one distro's own override (which starts as a copy of the shared list
+    // and becomes an override on the first edit).
+    const scopePaths = scope === "all" ? draft.writableRoots : (draft.writableRootsByDistro[scope] ?? draft.writableRoots);
+    const scopeIsOverride = scope !== "all" && Array.isArray(draft.writableRootsByDistro[scope]);
+    const scopeDistro = scope === "all" ? "" : scope;
+    /**
+     * Replace the list the current scope edits: the shared list, or the scoped
+     * distro's own override.
+     * @param {string[]} next - the new path list.
+     * @returns {void}
+     */
+    const setScopePaths = (next) => {
+      setDraft((prev) => (scope === "all"
+        ? { ...prev, writableRoots: next }
+        : { ...prev, writableRootsByDistro: { ...prev.writableRootsByDistro, [scope]: next } }));
+    };
+    const useSharedList = () => {
+      if (scope === "all") return;
+      setDraft((prev) => {
+        const next = { ...prev.writableRootsByDistro };
+        delete next[scope];
+        return { ...prev, writableRootsByDistro: next };
+      });
+    };
+    // A granted path the probe did not see refuses every confined command and
+    // write, so the card names it instead of showing a green check.
+    const grantedMissing = detectedPaths === null
+      ? []
+      : scopePaths.filter((path) => !detectedPaths.includes(path));
 
     /** @param {"standard" | "balanced" | "strict"} name - selected security posture. */
     const applyPosture = (name) => {
@@ -356,23 +448,22 @@ export function createPolicyCard(react, ui) {
     };
 
     const detectCaches = async () => {
-      const target = detectDistro || distros[0];
+      const target = scopeDistro || detectDistro || distros[0];
       if (!target) return;
       setDetecting(true);
       setNotice(null);
       try {
         const answer = await policyRequest(`?distro=${encodeURIComponent(target)}&detect=1`, "GET", t);
         const found = Array.isArray(answer.detectedPaths) ? answer.detectedPaths : [];
+        setDetectedPaths(found);
         if (found.length === 0) {
           setNotice({ kind: "info", text: t("policy.detectNone", { distro: target }) });
         } else {
-          setDraft((prev) => {
-            const next = [...prev.writableRoots];
-            for (const p of found) {
-              if (!next.includes(p)) next.push(p);
-            }
-            return { ...prev, writableRoots: next };
-          });
+          const next = [...scopePaths];
+          for (const p of found) {
+            if (!next.includes(p)) next.push(p);
+          }
+          setScopePaths(next);
           setNotice({ kind: "ok", text: t("policy.detectDone", { distro: target, paths: found.join(", ") }) });
         }
       } catch (error) {
@@ -385,7 +476,6 @@ export function createPolicyCard(react, ui) {
     const savePolicy = async () => {
       setSaving(true);
       setConfirmReset(false);
-      setConfirmMkdir(false);
       setNotice(null);
       try {
         const answer = await policyRequest("", "POST", t, draft);
@@ -404,23 +494,24 @@ export function createPolicyCard(react, ui) {
     };
 
     const mkdirDirs = async () => {
-      const target = detectDistro || distros[0];
-      if (!target || draft.writableRoots.length === 0) return;
+      const target = scopeDistro || detectDistro || distros[0];
+      if (!target || scopePaths.length === 0) return;
       setCreatingDirs(true);
-      setConfirmMkdir(false);
       setNotice(null);
       try {
         const answer = await policyRequest("", "POST", t, {
           action: "mkdir",
           distro: target,
-          paths: draft.writableRoots,
+          paths: scopePaths,
         });
         const created = Array.isArray(answer.created) ? answer.created : [];
         const existing = Array.isArray(answer.existing) ? answer.existing : [];
         const rejected = Array.isArray(answer.rejected) ? answer.rejected : [];
         if (rejected.length > 0) {
           setNotice({
-            kind: "warn",
+            // A refused entry leaves a granted path unusable, so it reads as a
+            // failure, not as advice the user can skip past.
+            kind: "error",
             text: t("policy.mkdirRejected", {
               distro: target,
               created: String(created.length),
@@ -444,6 +535,7 @@ export function createPolicyCard(react, ui) {
           });
         }
         if (created.length > 0) onDirsCreated?.(target);
+        await refreshDetected(target);
       } catch (error) {
         setNotice({ kind: "error", text: messageOf(error) });
       } finally {
@@ -454,7 +546,6 @@ export function createPolicyCard(react, ui) {
     const resetPolicy = async () => {
       setSaving(true);
       setConfirmReset(false);
-      setConfirmMkdir(false);
       setNotice(null);
       try {
         const answer = await policyRequest("", "POST", t, { action: "reset" });
@@ -502,17 +593,55 @@ export function createPolicyCard(react, ui) {
           disabled: disabled || detecting,
           onClick: () => { void detectCaches(); },
         }),
-        draft.writableRoots.length > 0
+        scopePaths.length > 0
           ? h(Btn, {
             label: creatingDirs ? t("policy.mkdirRunning") : t("policy.mkdirBtn"),
             small: true,
             disabled: disabled || detecting,
+            // One step on purpose: `mkdir -p` only adds missing directories
+            // under already-granted paths, and the hidden second confirmation
+            // was why the button looked like it did nothing.
             onClick: () => {
               setConfirmReset(false);
-              setConfirmMkdir(true);
+              void mkdirDirs();
             },
           })
           : null,
+      );
+
+    const scopeControl = distros.length === 0
+      ? null
+      : h(
+        "div",
+        { style: { display: "flex", flexDirection: "column", gap: 6 } },
+        h(
+          "div",
+          { style: styles.titleRow },
+          h("span", { style: styles.hint }, t("policy.scopeLabel")),
+          h(
+            "select",
+            {
+              "aria-label": t("policy.scopeLabel"),
+              value: scope,
+              disabled,
+              style: styles.policySelect,
+              onChange: (/** @type {{ target?: { value?: string } }} */ event) => {
+                setScope(event.target?.value ?? "all");
+              },
+            },
+            h("option", { key: "all", value: "all" }, t("policy.scopeAll")),
+            distros.map((name) => h("option", { key: name, value: name }, t("policy.scopeDistro", { distro: name }))),
+          ),
+          scopeIsOverride
+            ? h(Btn, {
+              label: t("policy.scopeInherit"),
+              small: true,
+              disabled,
+              onClick: () => { useSharedList(); },
+            })
+            : null,
+        ),
+        h("div", { style: styles.hint }, t("policy.scopeHint")),
       );
 
     return h(
@@ -716,13 +845,16 @@ export function createPolicyCard(react, ui) {
             h(PathPresetSection, {
               heading: t("policy.cachesLabel"),
               hint: t("policy.cachesHint"),
-              values: draft.writableRoots,
+              values: scopePaths,
               presets: presets.caches,
               inputValue: customCache,
               onInputChange: setCustomCache,
-              onValuesChange: (/** @type {string[]} */ next) => { setDraft((prev) => ({ ...prev, writableRoots: next })); },
+              onValuesChange: (/** @type {string[]} */ next) => { setScopePaths(next); },
               disabled,
+              scopeControl,
               headerActions: detectControl,
+              missingPaths: grantedMissing,
+              warning: grantedMissing.length > 0 ? `⚠ ${grantedMissing.join(" · ")}` : undefined,
               t,
             }),
             h(PathPresetSection, {
@@ -737,26 +869,6 @@ export function createPolicyCard(react, ui) {
               warning: denyWeak ? t("policy.denyStrictWarn") : undefined,
               t,
             }),
-            confirmMkdir
-              ? h(
-                "div",
-                { style: styles.confirmBar },
-                h("span", null, t("policy.mkdirConfirm", { distro: activeDistro, count: String(draft.writableRoots.length) })),
-                h(Btn, {
-                  label: t("policy.confirmMkdir"),
-                  small: true,
-                  primary: true,
-                  disabled: creatingDirs,
-                  onClick: () => { void mkdirDirs(); },
-                }),
-                h(Btn, {
-                  label: t("btn.cancel"),
-                  small: true,
-                  disabled: creatingDirs,
-                  onClick: () => { setConfirmMkdir(false); },
-                }),
-              )
-              : null,
             confirmReset
               ? h(
                 "div",
@@ -801,7 +913,6 @@ export function createPolicyCard(react, ui) {
                     small: true,
                     disabled: disabled || saving,
                     onClick: () => {
-                      setConfirmMkdir(false);
                       setConfirmReset(true);
                     },
                   })

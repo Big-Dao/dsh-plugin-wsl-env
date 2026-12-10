@@ -233,6 +233,7 @@
   { "id": "fix.scopes", "field": "title", "en": "Swept stale scopes", "zh": "清理残留会话" },
   { "id": "fix.cache", "field": "title", "en": "Purged the agent cache", "zh": "清理 Agent 缓存" },
   { "id": "fix.linger", "field": "title", "en": "Linger", "zh": "开启后台驻留（Linger）" },
+  { "id": "sandbox.grants", "field": "detail", "en": "none for {distro} — workspace, /tmp and /dev/shm stay writable; this distro grants no extra roots", "zh": "{distro} 未配置额外可写目录 —— 仅允许写入当前工作区、/tmp 与 /dev/shm；该发行版不额外授权任何目录" },
   { "id": "fix.linger", "field": "detail", "en": "enabled for default user (Linger=yes)", "zh": "已为默认用户开启后台驻留（Linger=yes）" },
   { "id": "fix.linger", "field": "detail", "en": "declined", "zh": "已取消（未修改）" },
   { "id": "fix.linger", "field": "detail", "en": "enable-linger did not verify ({state}){tail}", "zh": "开启后台驻留后未验证生效（当前：{state}）{tail}" },

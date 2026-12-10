@@ -233,6 +233,16 @@ export const styles = {
     color: "inherit",
     fontSize: 12,
   },
+  // A native dropdown paints each row of its popup with the option's own colors. An option
+  // without them is transparent text over the popup's base, and that base follows the
+  // control's used color scheme — which the host's light theme resolves to the *system*
+  // preference (`body { color-scheme: light dark }`), not the app palette. The host's own
+  // palette tokens keep the rows in the app theme; the system colors are the fallback where
+  // those tokens are absent.
+  policyOption: {
+    color: "var(--dsw-alias-label-primary, CanvasText)",
+    backgroundColor: "var(--dsw-alias-bg-base, Canvas)",
+  },
   policyWarnBox: {
     padding: "6px 10px",
     borderRadius: 6,

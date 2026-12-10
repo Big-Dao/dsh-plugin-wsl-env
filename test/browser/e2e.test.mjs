@@ -870,3 +870,82 @@ test("the browser panel policy card configures postures, detects caches, warns o
     await page.close();
   }
 });
+
+test("the policy dropdowns stay readable when the system color scheme disagrees with the app theme", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: { distros: ["Ubuntu", "Debian"], cached: [], running: [] },
+    });
+    await page.getByText("Sandbox & toolchain cache policy", { exact: true }).waitFor({ state: "visible" });
+
+    /**
+     * The computed colors of every option of every dropdown, once the page is put in one
+     * palette. The Desktop host keeps `body { color-scheme: light dark }` under its light
+     * theme, so a control there resolves the *system* preference, and sets `color-scheme:
+     * dark` under its dark theme.
+     * @param {"light" | "dark"} palette - the app theme to reproduce.
+     * @param {boolean} tokens - whether the host provides its palette tokens.
+     * @returns {Promise<Array<{ background: string, color: string }>>} the CSS colors.
+     */
+    const optionColors = (palette, tokens) => page.evaluate(({ next, hasTokens }) => {
+       const { document, getComputedStyle } = /** @type {any} */ (globalThis);
+       document.body.style.cssText = next === "dark"
+        ? "margin:0;background:#1c1c21;color:#e6e6e6;color-scheme:dark;font-family:sans-serif"
+        : "margin:0;background:#ffffff;color:#1f2328;color-scheme:light dark;font-family:sans-serif";
+      if (hasTokens) {
+        document.body.style.setProperty("--dsw-alias-label-primary", next === "dark" ? "#e6e6e6" : "#1f2328");
+        document.body.style.setProperty("--dsw-alias-bg-base", next === "dark" ? "#1c1c21" : "#ffffff");
+      }
+      return [...document.querySelectorAll("select")].flatMap((select) => (
+        [...select.options].map((option) => {
+          const style = getComputedStyle(option);
+          return { background: style.backgroundColor, color: style.color };
+        })
+      ));
+    }, { next: palette, hasTokens: tokens });
+
+    /**
+     * @param {string} css - a computed `rgb()`/`rgba()` color.
+     * @returns {[number, number, number, number]} red, green, blue and alpha channels.
+     */
+    const channels = (css) => {
+      const parts = /^rgba?\(([^)]+)\)$/.exec(css)?.[1]?.split(",").map((part) => Number(part.trim()));
+      assert.ok(parts !== undefined && (parts.length === 3 || parts.length === 4), `a computed rgb() color, got ${css}`);
+      const [red, green, blue, alpha = 1] = parts;
+      assert.ok(red !== undefined && green !== undefined && blue !== undefined);
+      return [red, green, blue, alpha];
+    };
+    /** @param {[number, number, number, number]} rgb - red, green, blue and alpha channels. @returns {number} WCAG relative luminance. */
+    const luminance = (rgb) => {
+      const linear = (/** @type {number} */ value) => {
+        const channel = value / 255;
+        return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+    };
+
+    for (const [palette, system] of /** @type {const} */ ([["light", "dark"], ["dark", "light"]])) {
+      await page.emulateMedia({ colorScheme: system });
+      for (const tokens of [false, true]) {
+        const rows = await optionColors(palette, tokens);
+        assert.ok(rows.length >= 23, `${palette} palette: every dropdown contributes its options`);
+        for (const [index, row] of rows.entries()) {
+          const background = channels(row.background);
+          assert.equal(background[3], 1, `${palette} palette, option ${index}: paints its own opaque background (got ${row.background})`);
+          const foregroundLuminance = luminance(channels(row.color));
+          const backgroundLuminance = luminance(background);
+          const lighter = Math.max(foregroundLuminance, backgroundLuminance);
+          const darker = Math.min(foregroundLuminance, backgroundLuminance);
+          const contrast = (lighter + 0.05) / (darker + 0.05);
+          assert.ok(contrast >= 4.5, `${palette} palette, option ${index}: ${row.color} on ${row.background} reads at ${contrast.toFixed(1)}:1`);
+        }
+      }
+    }
+  } finally {
+    await page.close();
+  }
+});

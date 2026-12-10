@@ -183,6 +183,16 @@ export function createPolicyCard(react, ui) {
   const { Pill, Btn, Card } = ui;
 
   /**
+   * One dropdown row. Every option carries its own colors (`policyOption`): without them the
+   * row is transparent text over whatever the popup paints behind it.
+   * @param {string} value - the option value.
+   * @param {string} label - the visible label.
+   * @param {string} [key] - the React key, when it is not the value.
+   * @returns {unknown} the option element.
+   */
+  const option = (value, label, key = value) => h("option", { key, value, style: styles.policyOption }, label);
+
+  /**
    * Render one preset-backed path collection (writableRoots or denyReads).
    * @param {{
    *   heading: string,
@@ -584,7 +594,7 @@ export function createPolicyCard(react, ui) {
                 setDetectDistro(event.target?.value ?? "");
               },
             },
-            distros.map((name) => h("option", { key: name, value: name }, name)),
+            distros.map((name) => option(name, name)),
           )
           : null,
         h(Btn, {
@@ -629,8 +639,8 @@ export function createPolicyCard(react, ui) {
                 setScope(event.target?.value ?? "all");
               },
             },
-            h("option", { key: "all", value: "all" }, t("policy.scopeAll")),
-            distros.map((name) => h("option", { key: name, value: name }, t("policy.scopeDistro", { distro: name }))),
+            option("all", t("policy.scopeAll")),
+            distros.map((name) => option(name, t("policy.scopeDistro", { distro: name }))),
           ),
           scopeIsOverride
             ? h(Btn, {
@@ -715,7 +725,7 @@ export function createPolicyCard(react, ui) {
                         setDraft((prev) => ({ ...prev, socketIsolation: next }));
                       },
                     },
-                    (["off", "session-bus", "strict"]).map((v) => h("option", { key: v, value: v }, t(`policy.socket.${v}`))),
+                    (["off", "session-bus", "strict"]).map((v) => option(v, t(`policy.socket.${v}`))),
                   ),
                 ),
                 h(
@@ -734,7 +744,7 @@ export function createPolicyCard(react, ui) {
                         setDraft((prev) => ({ ...prev, interopVisibility: next }));
                       },
                     },
-                    (["visible", "masked", "disabled"]).map((v) => h("option", { key: v, value: v }, t(`policy.interop.${v}`))),
+                    (["visible", "masked", "disabled"]).map((v) => option(v, t(`policy.interop.${v}`))),
                   ),
                 ),
                 h(
@@ -753,7 +763,7 @@ export function createPolicyCard(react, ui) {
                         setDraft((prev) => ({ ...prev, networkIsolation: next }));
                       },
                     },
-                    (["inherit", "none"]).map((v) => h("option", { key: v, value: v }, t(`policy.network.${v}`))),
+                    (["inherit", "none"]).map((v) => option(v, t(`policy.network.${v}`))),
                   ),
                 ),
               ),
@@ -795,10 +805,10 @@ export function createPolicyCard(react, ui) {
                         setDraft((prev) => ({ ...prev, distro: next }));
                       },
                     },
-                    distroOptions.map((opt) => h(
-                      "option",
-                      { key: opt === "" ? "__auto__" : opt, value: opt },
+                    distroOptions.map((opt) => option(
+                      opt,
                       opt === "" ? t("policy.distro.auto") : opt === "default" ? t("policy.distro.default") : opt,
+                      opt === "" ? "__auto__" : opt,
                     )),
                   ),
                 ),
@@ -818,7 +828,7 @@ export function createPolicyCard(react, ui) {
                         setDraft((prev) => ({ ...prev, sessionSandbox: next }));
                       },
                     },
-                    (["auto", "true", "false"]).map((v) => h("option", { key: v, value: v }, t(`policy.sessionSandbox.${v}`))),
+                    (["auto", "true", "false"]).map((v) => option(v, t(`policy.sessionSandbox.${v}`))),
                   ),
                 ),
                 h(
@@ -837,7 +847,7 @@ export function createPolicyCard(react, ui) {
                         setDraft((prev) => ({ ...prev, agentBackend: next }));
                       },
                     },
-                    (["auto", "native", "shell"]).map((v) => h("option", { key: v, value: v }, t(`policy.agentBackend.${v}`))),
+                    (["auto", "native", "shell"]).map((v) => option(v, t(`policy.agentBackend.${v}`))),
                   ),
                 ),
               ),

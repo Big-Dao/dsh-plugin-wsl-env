@@ -1239,6 +1239,16 @@
       color: "inherit",
       fontSize: 12
     },
+    // A native dropdown paints each row of its popup with the option's own colors. An option
+    // without them is transparent text over the popup's base, and that base follows the
+    // control's used color scheme — which the host's light theme resolves to the *system*
+    // preference (`body { color-scheme: light dark }`), not the app palette. The host's own
+    // palette tokens keep the rows in the app theme; the system colors are the fallback where
+    // those tokens are absent.
+    policyOption: {
+      color: "var(--dsw-alias-label-primary, CanvasText)",
+      backgroundColor: "var(--dsw-alias-bg-base, Canvas)"
+    },
     policyWarnBox: {
       padding: "6px 10px",
       borderRadius: 6,
@@ -1962,6 +1972,7 @@
     const h = react.createElement;
     const { useState, useEffect } = react;
     const { Pill, Btn, Card } = ui;
+    const option = (value, label, key = value) => h("option", { key, value, style: styles.policyOption }, label);
     function PathPresetSection({
       heading,
       hint,
@@ -2316,7 +2327,7 @@
               setDetectDistro(event.target?.value ?? "");
             }
           },
-          distros.map((name) => h("option", { key: name, value: name }, name))
+          distros.map((name) => option(name, name))
         ) : null,
         h(Btn, {
           label: detecting ? t("policy.detecting") : t("policy.detect"),
@@ -2357,8 +2368,8 @@
                 setScope(event.target?.value ?? "all");
               }
             },
-            h("option", { key: "all", value: "all" }, t("policy.scopeAll")),
-            distros.map((name) => h("option", { key: name, value: name }, t("policy.scopeDistro", { distro: name })))
+            option("all", t("policy.scopeAll")),
+            distros.map((name) => option(name, t("policy.scopeDistro", { distro: name })))
           ),
           scopeIsOverride ? h(Btn, {
             label: t("policy.scopeInherit"),
@@ -2438,7 +2449,7 @@
                       setDraft((prev) => ({ ...prev, socketIsolation: next }));
                     }
                   },
-                  ["off", "session-bus", "strict"].map((v) => h("option", { key: v, value: v }, t(`policy.socket.${v}`)))
+                  ["off", "session-bus", "strict"].map((v) => option(v, t(`policy.socket.${v}`)))
                 )
               ),
               h(
@@ -2460,7 +2471,7 @@
                       setDraft((prev) => ({ ...prev, interopVisibility: next }));
                     }
                   },
-                  ["visible", "masked", "disabled"].map((v) => h("option", { key: v, value: v }, t(`policy.interop.${v}`)))
+                  ["visible", "masked", "disabled"].map((v) => option(v, t(`policy.interop.${v}`)))
                 )
               ),
               h(
@@ -2482,7 +2493,7 @@
                       setDraft((prev) => ({ ...prev, networkIsolation: next }));
                     }
                   },
-                  ["inherit", "none"].map((v) => h("option", { key: v, value: v }, t(`policy.network.${v}`)))
+                  ["inherit", "none"].map((v) => option(v, t(`policy.network.${v}`)))
                 )
               )
             ),
@@ -2524,10 +2535,10 @@
                       setDraft((prev) => ({ ...prev, distro: next }));
                     }
                   },
-                  distroOptions.map((opt) => h(
-                    "option",
-                    { key: opt === "" ? "__auto__" : opt, value: opt },
-                    opt === "" ? t("policy.distro.auto") : opt === "default" ? t("policy.distro.default") : opt
+                  distroOptions.map((opt) => option(
+                    opt,
+                    opt === "" ? t("policy.distro.auto") : opt === "default" ? t("policy.distro.default") : opt,
+                    opt === "" ? "__auto__" : opt
                   ))
                 )
               ),
@@ -2550,7 +2561,7 @@
                       setDraft((prev) => ({ ...prev, sessionSandbox: next }));
                     }
                   },
-                  ["auto", "true", "false"].map((v) => h("option", { key: v, value: v }, t(`policy.sessionSandbox.${v}`)))
+                  ["auto", "true", "false"].map((v) => option(v, t(`policy.sessionSandbox.${v}`)))
                 )
               ),
               h(
@@ -2572,7 +2583,7 @@
                       setDraft((prev) => ({ ...prev, agentBackend: next }));
                     }
                   },
-                  ["auto", "native", "shell"].map((v) => h("option", { key: v, value: v }, t(`policy.agentBackend.${v}`)))
+                  ["auto", "native", "shell"].map((v) => option(v, t(`policy.agentBackend.${v}`)))
                 )
               )
             )

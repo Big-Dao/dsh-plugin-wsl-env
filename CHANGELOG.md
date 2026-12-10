@@ -16,8 +16,15 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-10
+
 ### Fixed
 
+- **Native policy dropdowns stay readable across app and system themes.**
+  Policy option rows now carry explicit foreground and background colors from
+  the host palette. This keeps them readable when the Desktop host's
+  `color-scheme` disagrees with the app theme, including both light and dark
+  theme fallbacks. Pinned in `test/browser/e2e.test.mjs`.
 - **A locked preset refusal no longer claims the session runs Windows.** A
   profile-layer reload — the model picker and the settings page both rewrite
   `cordis.patch.yml` — remounts the bundle, and the remount sweeps the live

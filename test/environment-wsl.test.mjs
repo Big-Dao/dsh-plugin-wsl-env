@@ -430,6 +430,52 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
   assert.equal(spawned[0]?.args.includes("bwrap"), false);
   ch3.close();
 
+  // A per-distro override replaces the shared list verbatim, and an explicit
+  // empty list binds nothing extra — the same rule the policy rows use.
+  spawned.length = 0;
+  const scoped = createWslEnvironmentTransport({
+    distro: "ubuntu",
+    resolveHome: async () => "/home/andy",
+    checkNode: async () => "v24.22.3",
+    stageDaemon: async () => "/d/daemon.js",
+    resolveRipgrep: async () => undefined,
+    checkBwrap: async () => true,
+    checkWorkspaceRoot: async () => {},
+    probeScope: async () => "no-systemd\n",
+    writableRoots: ["/home/andy/.cache"],
+    writableRootsByDistro: { ubuntu: ["/home/andy/.npm"], Debian: [] },
+    spawnProcess: (cmd, args) => {
+      spawned.push({ cmd, args });
+      return asSpawned(new FakeChild());
+    },
+  });
+  const scopedCh = await scoped.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  const scopedArgs = [...(spawned[0]?.args ?? [])];
+  assert.ok(scopedArgs.join(" ").includes("--bind /home/andy/.npm /home/andy/.npm"), "ubuntu binds its own list");
+  assert.equal(scopedArgs.join(" ").includes("--bind /home/andy/.cache"), false, "the shared list does not apply too");
+  scopedCh.close();
+
+  spawned.length = 0;
+  const bare = createWslEnvironmentTransport({
+    distro: "Debian",
+    resolveHome: async () => "/home/andy",
+    checkNode: async () => "v24.22.3",
+    stageDaemon: async () => "/d/daemon.js",
+    resolveRipgrep: async () => undefined,
+    checkBwrap: async () => true,
+    checkWorkspaceRoot: async () => {},
+    probeScope: async () => "no-systemd\n",
+    writableRoots: ["/home/andy/.cache"],
+    writableRootsByDistro: { ubuntu: ["/home/andy/.npm"], Debian: [] },
+    spawnProcess: (cmd, args) => {
+      spawned.push({ cmd, args });
+      return asSpawned(new FakeChild());
+    },
+  });
+  const bareCh = await bare.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  assert.equal([...(spawned[0]?.args ?? [])].join(" ").includes("--bind /home/andy/.cache"), false, "an empty override binds nothing");
+  bareCh.close();
+
   // Pre-aborted signal rejects immediately before spawning.
   const aborted = new AbortController();
   aborted.abort(new Error("cancelled early"));

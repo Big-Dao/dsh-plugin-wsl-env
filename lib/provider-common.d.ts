@@ -46,6 +46,8 @@ export declare function wslWritableRoots(policy: SandboxExecutionPolicy, distro:
  */
 export declare function effectiveWritableRoots(input: {
     configured?: readonly string[] | undefined;
+    /** Per-distro overrides of `configured`; see `writableRootsForDistro`. */
+    configuredByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
     policy?: SandboxExecutionPolicy | undefined;
     distro: string;
     home: string;

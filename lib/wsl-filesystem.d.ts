@@ -1,4 +1,5 @@
 import z from "@deepseek-ai/schemastery";
+import type Schema from "@deepseek-ai/schemastery";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { FsError } from "@deepseek-ai/dsh-fs";
 import { WslSandbox } from "./sandbox.js";
@@ -46,6 +47,11 @@ interface WslFileSystemConfig {
     denyReads?: string[];
     /** Extra distro directories granted read-write under `workspace-write`. */
     writableRoots?: string[];
+    /**
+     * Per-distro overrides of {@link writableRoots}: a distro named here grants
+     * exactly that list instead, and an empty list grants nothing extra there.
+     */
+    writableRootsByDistro?: Record<string, string[]>;
     /** Whether paths leaving the distro are refused. */
     restrictToDistro: boolean;
     /** The in-distro watch scan depth bound. */
@@ -187,6 +193,12 @@ export declare class WslFileSystem extends LocalFileSystem {
          */
         writableRoots: z<string[], string[], "defined">;
         /**
+         * Per-distro overrides of `writableRoots`, the same shape and rules as
+         * `wsl-shell`'s key. Keep both rows carrying the same map so a command and
+         * its write still see one mount table in every distro.
+         */
+        writableRootsByDistro: Schema<Record<string, string[]>>;
+        /**
          * Refuse any path that leaves the pinned distro. A WSL filesystem is a
          * whole-Linux view whose `/mnt/c` also reaches the Windows disk, so without
          * this the backend would silently widen the session far beyond the
@@ -318,6 +330,12 @@ export declare class WslFileSystem extends LocalFileSystem {
          * a command and its write see one mount table.
          */
         writableRoots: z<string[], string[], "defined">;
+        /**
+         * Per-distro overrides of `writableRoots`, the same shape and rules as
+         * `wsl-shell`'s key. Keep both rows carrying the same map so a command and
+         * its write still see one mount table in every distro.
+         */
+        writableRootsByDistro: Schema<Record<string, string[]>>;
         /**
          * Refuse any path that leaves the pinned distro. A WSL filesystem is a
          * whole-Linux view whose `/mnt/c` also reaches the Windows disk, so without

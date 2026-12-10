@@ -48,6 +48,13 @@ export declare class WritableRootError extends Error {
 export interface WritableRootsInput {
     /** The plugin rows' `writableRoots` (distro paths; `~` expands to the distro home). */
     configured?: readonly string[] | undefined;
+    /**
+     * The plugin rows' `writableRootsByDistro`: per-distro overrides of
+     * {@link configured}. A distro named here uses its own list verbatim — an
+     * empty list means "no extra roots in that distro", which is what keeps a
+     * grant list written for one distro from refusing every command in another.
+     */
+    configuredByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
     /** The shared policy's `additionalWritableRoots` (UNC of this distro, or Linux paths). */
     policy?: readonly string[] | undefined;
     /** The resolved distro user's home, for `~` and `~/...` entries. */
@@ -66,6 +73,26 @@ export interface WritableRootsInput {
  * @throws {Error} naming the first entry that is not a distro path.
  */
 export declare function validateWritableRootsConfig(values: readonly string[] | undefined): void;
+/**
+ * Validate the shape of a row's `writableRootsByDistro` before any distro is
+ * known: every key names one distro and every value is a list the same rules
+ * accept.
+ *
+ * @param map - the configured per-distro overrides, if present.
+ * @throws {Error} naming the first key or entry that is not acceptable.
+ */
+export declare function validateWritableRootsByDistroConfig(map: Readonly<Record<string, readonly string[]>> | undefined): void;
+/**
+ * The configured grants one distro sees: its own override when the row names
+ * it, the shared `writableRoots` list otherwise. Names match exactly first and
+ * case-insensitively after that, so `Ubuntu` in the config and `ubuntu` from
+ * `wsl.exe` name the same distro.
+ *
+ * @param input - the row's configured lists.
+ * @param distro - the distro the command runs in.
+ * @returns the list to grant in that distro.
+ */
+export declare function writableRootsForDistro(input: Pick<WritableRootsInput, "configured" | "configuredByDistro">, distro: string): readonly string[];
 /**
  * Turn the configured and policy grants into the effective Linux roots.
  *

@@ -194,8 +194,10 @@ deployment pattern from [src/native-agent.ts](../src/native-agent.ts):
      node <cached daemon.js> serve --stdio
    ```
    - The bwrap profile binds the session workspace + writableRoots (the same
-     policy source as Layer A); all of the daemon's fs/exec is confined at
-     process level by the mount namespace.
+     policy source as Layer A); when `writableRootsByDistro` names this distro
+     it binds exactly that list (an empty list grants nothing extra), and the
+     shared `writableRoots` applies otherwise. All of the daemon's fs/exec is
+     confined at process level by the mount namespace.
    - scope + die-with-parent + lease → stronger supervision than upstream
      (which has no remote supervisor).
    - `sessionSandbox: auto` falls back to the per-command profile (without

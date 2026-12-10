@@ -12,9 +12,11 @@
  */
 
 import z from "@deepseek-ai/schemastery";
+import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { EnvironmentRegistry } from "@deepseek-ai/dsh-environment";
 import { validateDenyReadsConfig } from "./deny-reads.js";
+import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport } from "./environment-wsl-core.js";
 import { SOCKET_ISOLATION_VALUES, type SocketIsolation } from "./socket-isolation.js";
@@ -51,6 +53,8 @@ export interface WslEnvironmentConfig {
   networkIsolation: "inherit" | "none";
   /** Extra physical Linux directories granted read-write under `workspace-write`. */
   writableRoots: string[];
+  /** Per-distro overrides of {@link writableRoots}; see the schema comment. */
+  writableRootsByDistro?: Record<string, string[]>;
   /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
   readonlySubpaths: string[];
   /** Node binary name/path inside distro. */
@@ -82,6 +86,12 @@ export const Config = z.object({
   denyReads: z.array(z.string()).default([]),
   networkIsolation: z.union(["inherit", "none"]).default("inherit"),
   writableRoots: z.array(z.string()).default([]),
+  /**
+   * Per-distro overrides of `writableRoots`: a distro named here binds exactly
+   * that list instead, and an empty list binds nothing extra there. These rows
+   * bind physical Linux paths, so entries are used verbatim.
+   */
+  writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
   readonlySubpaths: z.array(z.string()).default([]),
   nodePath: z.string().default("node"),
   daemonPath: z.string().default(""),
@@ -102,6 +112,8 @@ export function apply(ctx: Context, config: WslEnvironmentConfig): void {
     throw new Error("environment-wsl: `distro` must be set to a non-empty WSL distro name (use environment-wsl-config for automatic distro discovery).");
   }
   validateDenyReadsConfig(config.denyReads);
+  validateWritableRootsConfig(config.writableRoots);
+  validateWritableRootsByDistroConfig(config.writableRootsByDistro);
   const environments = ctx.get("environments") as EnvironmentRegistry | undefined;
   if (environments === undefined) return;
   const handleName = config.handle.trim() || `wsl-${distro}`;
@@ -120,6 +132,7 @@ export function apply(ctx: Context, config: WslEnvironmentConfig): void {
     denyReads: config.denyReads,
     networkIsolation: config.networkIsolation,
     writableRoots: config.writableRoots,
+    writableRootsByDistro: config.writableRootsByDistro,
     readonlySubpaths: config.readonlySubpaths,
     nodePath: config.nodePath,
     daemonPath: config.daemonPath.trim() || undefined,

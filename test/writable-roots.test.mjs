@@ -5,7 +5,7 @@
  *   node test/writable-roots.test.mjs
  */
 import assert from "node:assert/strict";
-import { WritableRootError, ensureWritableRoots, resetWritableRootsChecks, resolveWritableRoots, validateWritableRootsConfig, writableRootsCheckArgv } from "../lib/writable-roots.js";
+import { WritableRootError, ensureWritableRoots, resetWritableRootsChecks, resolveWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsCheckArgv, writableRootsForDistro } from "../lib/writable-roots.js";
 
 const HOME = "/home/andy";
 const WORKSPACE = "/home/andy/proj";
@@ -169,3 +169,27 @@ await check("the constructor check accepts distro spelling and rejects host spel
 });
 
 console.log(`\n${passed} checks passed`);
+
+await check("a distro with its own list grants it verbatim, and an empty list grants nothing", () => {
+  const input = {
+    configured: ["~/.npm"],
+    configuredByDistro: { ubuntu: ["~/.npm", "~/.cache"], Debian: [] },
+    home: HOME,
+    distro: "ubuntu",
+    workspaceRoot: WORKSPACE,
+  };
+  assert.deepEqual(resolveWritableRoots(input), ["/home/andy/.npm", "/home/andy/.cache"]);
+  assert.deepEqual(resolveWritableRoots({ ...input, distro: "Debian" }), []);
+  // A distro without an override still sees the shared list.
+  assert.deepEqual(resolveWritableRoots({ ...input, distro: "FedoraLinux-44" }), ["/home/andy/.npm"]);
+  // Names match case-insensitively, because `wsl.exe` and a hand-written
+  // config do not agree on spelling.
+  assert.deepEqual(writableRootsForDistro({ configured: ["~/.npm"], configuredByDistro: { Ubuntu: ["~/.cache"] } }, "ubuntu"), ["~/.cache"]);
+});
+
+await check("writableRootsByDistro validates keys and entries at boot", () => {
+  validateWritableRootsByDistroConfig(undefined);
+  validateWritableRootsByDistroConfig({ ubuntu: ["~/.npm"], "Debian-12": [] });
+  assert.throws(() => validateWritableRootsByDistroConfig({ "bad name": ["~/.npm"] }), /distro name/u);
+  assert.throws(() => validateWritableRootsByDistroConfig({ ubuntu: ["relative"] }), /absolute Linux path/u);
+});

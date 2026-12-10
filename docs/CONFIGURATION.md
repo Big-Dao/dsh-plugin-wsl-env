@@ -20,7 +20,7 @@ include `fs-routing`, `directory-picker-wsl`, `subprocess-wsl`, `sandbox-wsl`,
 entry targeting those ids directly is ignored with a `patch: entry <id> not
 found` warning.
 
-> **Visual policy editor**: To configure default `distro`, `sessionSandbox`, `agentBackend`, sandbox postures, `writableRoots` toolchain caches, and `denyReads` without editing YAML by hand, use the **Sandbox & toolchain cache policy** card inside the **WSL Environment** sidebar panel (supports probing existing npm / pnpm / yarn / cargo / pip-uv / go caches in a distro, 2-step confirmed creation of missing `writableRoots` directories, and atomically synchronizing `preset-wsl`, `subprocess-wsl`, `fs-routing`, and `sandbox-wsl` while preserving unrelated entries). Restart DeepSeek Harness after saving for provider configs to reload.
+> **Visual policy editor**: To configure default `distro`, `sessionSandbox`, `agentBackend`, sandbox postures, `writableRoots` toolchain caches, and `denyReads` without editing YAML by hand, use the **Sandbox & toolchain cache policy** card inside the **WSL Environment** sidebar panel (supports probing existing npm / pnpm / yarn / cargo / pip-uv / go caches in a distro one path at a time — a two-path preset such as `cargo` never reports a missing sibling as present — one-click creation of missing `writableRoots` directories (no second confirmation: `mkdir -p` only completes already-granted paths, and a granted path the probe did not see is marked ⚠), and atomically synchronizing `preset-wsl`, `subprocess-wsl`, `fs-routing`, and `sandbox-wsl` while preserving unrelated entries). Restart DeepSeek Harness after saving for provider configs to reload.
 
 A root-level `- id: wsl-shell` / `wsl-fs` entry patches a top-level row that
 does not exist in the shipped composition, so it is ignored with a warning.
@@ -77,7 +77,7 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 | `socketIsolation` | `off` | Which socket surfaces a confined process cannot reach: `off`, `session-bus`, or `strict`. See [Socket isolation](#socket-isolation). |
 | `networkIsolation` | `inherit` | Network namespace policy for confined commands: `inherit` (share the distro network stack) or `none` (pass `--unshare-net` to `bwrap`, leaving loopback only). Applied identically across resident, one-shot fallback, and session-runtime profiles; with `sessionSandbox` active, `none` derives its own session runtime. Inert under `danger-full-access` and `sandbox: false`. While Windows interop stays reachable, `enforcement` remains `partial`. |
 | `denyReads` | `[]` | Distro paths hidden from a confined session (`~` allowed). Commands see an empty read-only directory or a file whose content cannot be read — a plane that takes `interopVisibility: masked` plus `socketIsolation: strict` as its precondition, so under the default configuration only the direct read is stopped; the read and list tools report `FS_READ_DENIED` for a listed path, and the search tool refuses a search whose target is one. The listed paths have to lie on the distro's own file system; a path on the Windows drive is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
-| `writableRoots` | `[]` | Extra distro directories granted read-write under `workspace-write` (`~` allowed), for toolchain caches and the like. A linked worktree's shared Git directory is granted automatically by the `wsl-worktree-grants` row since 2026-12-01 (mirroring upstream `sandbox-policy-git`); manual entries still work. Each entry must be an existing physical directory; entries already inside the workspace, `/tmp` or `/dev/shm`, or nested inside another grant, are ignored. Put the same list on `wsl-fs`. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
+| `writableRoots` | `[]` | Extra distro directories granted read-write under `workspace-write` (`~` allowed), for toolchain caches and the like. A linked worktree's shared Git directory is granted automatically by the `wsl-worktree-grants` row since 2026-12-01 (mirroring upstream `sandbox-policy-git`); manual entries still work. Each entry must be an existing physical directory; entries already inside the workspace, `/tmp` or `/dev/shm`, or nested inside another grant, are ignored. Put the same list on `wsl-fs`. On a multi-distro machine, `writableRootsByDistro` overrides this list per distro (an empty list grants that distro nothing extra); write the same mapping on `wsl-fs` and `sandbox-wsl`. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
 | `cwd` | `''` | Default workdir. Empty uses the distro user's home. |
 | `timeoutMs` / `maxTimeoutMs` | `120000` / `600000` (shipped) | Default per-call timeout and the maximum timeout a call may request. |
 | `wslPath` | `wsl.exe` | Path to `wsl.exe`. |
@@ -96,7 +96,7 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 | `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. Same key as on `wsl-shell`; when set it takes precedence over this row's `maskWindowsDrive` and applies to confined writes and their session runtime. Keep both rows' effective value equal, or the command and write planes get separate runtimes. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` | Same stance as on `wsl-shell`; the confined write resident and its session runtime use it. Keep the command, write and routing rows equal. See [Socket isolation](#socket-isolation). |
 | `denyReads` | `[]` | Distro paths hidden from this row's file tools (`~` allowed). The read and list tools report `FS_READ_DENIED` for a listed path and the mutation tools refuse it too; `listDir` omits listed children. The confined write resident carries the same masks, so it shares the command plane's mount table. An entry on a case-insensitive file system (a Windows drive, say) is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
-| `writableRoots` | `[]` | Same key and rules as on `wsl-shell`. Confined writes and commands must see one mount table, so configure the same list on both rows. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
+| `writableRoots` | `[]` | Same key and rules as on `wsl-shell`. Confined writes and commands must see one mount table, so configure the same list on both rows; the per-distro `writableRootsByDistro` mapping must also stay identical across `wsl-shell`, this row and `sandbox-wsl`. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
 | `substrate` | `agent` (shipped) | File operations use the in-distro agent. The legacy `share` value is refused at startup. |
 | `cwd` | `''` | Base directory for relative paths. Empty uses the distro user's home. |
 | `watchMaxDepth` | `0` | Watch the full tree. A positive depth uses bounded polling and can miss changes below the bound until a change above it triggers the callback. |
@@ -109,9 +109,10 @@ The default `workspace-write` grants only the session workspace and the temp
 areas (`/tmp`, the distro's real `/tmp` under the session runtime). npm, pnpm,
 cargo and friends keep their package caches under `$HOME`, so installing a
 dependency that is not already cached fails with `EROFS`. Configure the same
-list on the **nested** `wsl-shell` and `wsl-fs` rows; `pnpm run preset
---writable-roots '~/.npm,~/.cache'` writes both into the printed `preset-wsl`
-block, or edit the block by hand:
+list on the **nested** `wsl-shell` and `wsl-fs` rows (confined commands
+dispatched through `ctx.sandbox` also need the same list on `sandbox-wsl`);
+`pnpm run preset --writable-roots '~/.npm,~/.cache'` writes both into the
+printed `preset-wsl` block, or edit the block by hand:
 
 ```yaml
               - id: wsl-shell
@@ -144,12 +145,46 @@ Rules:
   UNC or Linux spelling), but it applies to the whole profile. When the same
   profile also serves Windows sessions, prefer the plugin key above.
 
-The doctor's `sandbox.grants` row lists both rows' configured roots, the
-`~`-expanded absolute paths, and the physical check result, and warns when the
-two lists differ; it creates no directory and edits no configuration.
-`pnpm run probe:cache-write` proves the same path on a real machine — the
-granted root is writable, an ungranted sibling stays `EROFS` — for both the
-per-command profile and the session runtime.
+**Per-distro overrides (`writableRootsByDistro`).** The `writableRoots` list
+above is shared: every distro without its own entry uses it. On a machine with
+several distros the cache usually exists in only one of them, while the runtime
+checks every granted root's physical presence in each distro and refuses that
+distro's entire set of confined commands and file writes when one is missing —
+a shared list would make the other distros unusable for the whole session. All
+three writable-root rows accept per-distro overrides:
+
+```yaml
+writableRoots: ['~/.npm']                       # shared list: every distro without its own entry
+writableRootsByDistro: {"ubuntu":["~/.npm","~/.cache"],"Debian":[]}
+```
+
+Rules:
+
+- The key is a distro name (letters, digits, `.`, `_`, `-`); the value is a list
+  of Linux paths or `~/...` under the same rules as `writableRoots`. Names
+  match exactly first and case-insensitively after that.
+- A distro named in the map uses its own list **verbatim**, with no merge into
+  the shared list; **an empty list grants that distro nothing extra** (the
+  workspace, `/tmp` and `/dev/shm` stay writable).
+- A distro without an entry falls back to the shared `writableRoots`.
+- Write the same mapping on `wsl-shell`, `wsl-fs` and `sandbox-wsl` (the same
+  rule as `writableRoots`); when the lists they resolve for that distro differ,
+  the doctor warns just as it does for the shared list.
+- The sidebar policy card's cache section applies the same semantics through
+  its **Path scope** selector: **All distros (shared list)** edits the shared
+  list, **Only `<distro>`** edits that distro's override, and **Use the shared
+  list** removes that distro's override.
+
+The doctor's `sandbox.grants` row resolves the roots per distro (a distro's
+own override when present, otherwise the shared list), lists each row's
+configured roots, the `~`-expanded absolute paths, and the physical check
+result, and warns when the rows differ; it creates no directory and edits no
+configuration. A distro missing one of its granted roots turns that check into
+a **blocker** (verdict `blocked`), and the message states that the distro's
+confined commands and file writes are refused. `pnpm run probe:cache-write`
+proves the same path on a real machine — the granted root is writable, an
+ungranted sibling stays `EROFS` — for both the per-command profile and the
+session runtime.
 
 ### `fs-routing`
 
@@ -228,7 +263,7 @@ takes no configuration.
 | | `intervalMs` | `86400000` | Check interval, in milliseconds (first check 2–10 minutes after startup); floored at one minute. |
 | `wsl-plugin-update` | `cacheMs` | `600000` | How long the panel's version answer stays fresh, in milliseconds. The card shows the installed/running plugin versions and the newest installable stable release; **一键升级** calls the host plugin manager's `updateBundle` only on a click. |
 | `sandbox-wsl` | `wslPath` | `wsl.exe` | The `wsl.exe` the distro-side `bwrap` probe and the workspace bind's physical check spawn. |
-| | `writableRoots` | `[]` | Extra write grants for a distro workspace under `workspace-write`; use the same list as `wsl-shell`/`wsl-fs`. A git snapshot's scratch is not here — the spawn's environment declares it and it is granted automatically. |
+| | `writableRoots` | `[]` | Extra write grants for a distro workspace under `workspace-write`; use the same list as `wsl-shell`/`wsl-fs`, and the same `writableRootsByDistro` mapping for per-distro overrides. A git snapshot's scratch is not here — the spawn's environment declares it and it is granted automatically. |
 | | `denyReads` | `[]` | Distro paths hidden from confined commands dispatched through `ctx.sandbox`; kept synchronized with `wsl-shell`/`wsl-fs`/`subprocess-wsl`. |
 | | `socketIsolation` | `'off'` | Socket masking stance inside distro `bwrap` (`off` / `session-bus` / `strict`). |
 | | `interopVisibility` | — (follows `maskWindowsDrive`) | WSL interop visibility (`visible` / `masked` / `disabled`); overrides `maskWindowsDrive` when set. |

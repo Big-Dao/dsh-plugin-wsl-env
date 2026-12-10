@@ -100,6 +100,8 @@ export function wslWritableRoots(policy: SandboxExecutionPolicy, distro: string,
  */
 export async function effectiveWritableRoots(input: {
   configured?: readonly string[] | undefined;
+  /** Per-distro overrides of `configured`; see `writableRootsForDistro`. */
+  configuredByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
   policy?: SandboxExecutionPolicy | undefined;
   distro: string;
   home: string;
@@ -111,6 +113,7 @@ export async function effectiveWritableRoots(input: {
   try {
     const roots = resolveWritableRoots({
       configured: input.configured,
+      configuredByDistro: input.configuredByDistro,
       policy: input.policy?.additionalWritableRoots,
       home: input.home,
       distro: input.distro,

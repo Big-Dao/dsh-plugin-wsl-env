@@ -36,6 +36,13 @@ export interface WslPolicyState {
     agentBackend: AgentBackendMode;
     /** Distro directories granted read-write access under `workspace-write`. */
     writableRoots: string[];
+    /**
+     * Per-distro overrides of {@link writableRoots}: a distro named here grants
+     * exactly that list instead of the shared one, and an empty list grants
+     * nothing extra in it. This is what keeps a cache list written for one
+     * distro from refusing every command in another.
+     */
+    writableRootsByDistro: Record<string, string[]>;
     /** Distro paths hidden inside confined sessions (`wsl-shell`, `wsl-fs`, `subprocess-wsl`). */
     denyReads: string[];
     /** Host/user/container socket masking stance. */
@@ -158,6 +165,10 @@ export declare function writePatchFileAtomic(patchPath: string, content: string)
 /**
  * Probe which curated toolchain cache directories exist inside `distro`'s `$HOME`.
  * Uses one static POSIX shell script with zero interpolated user arguments.
+ *
+ * The probe answers per *path*, not per preset: a preset whose registry exists
+ * but whose sibling (`~/.cargo/git`) does not must not be reported as a whole,
+ * or a grant list built from the answer names a directory that is not there.
  */
 export declare function detectDistroToolchainCaches(distro: string, options?: {
     wslPath?: string;

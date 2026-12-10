@@ -51,7 +51,7 @@ doctor 通过三个入口输出同源报告；侧边栏 **WSL 环境** 面板经
 |---|---|---|---|
 | `SANDBOX_UNAVAILABLE` | environment | `sandbox.bwrap`、`sandbox.bwrap-usable`、`sandbox.deny-reads`（探测失败或输出不完整）、`functional.sandbox` | 请求的沙箱隔离无法强制生效：缺少可用的 `bubblewrap`、配置的 `socketIsolation` 探测无法返回结果，或 `denyReads` 名单解析失败（读取不到发行版路径事实或返回行数与配置项数不符）；请修复发行版访问状态或清空 `denyReads` |
 | `FS_SANDBOX_DENIED` | policy | `functional.sandbox`（验证围栏形态） | 文件权限策略拒绝了写入，或被受限常驻 agent 的内核挂载表拦截 |
-| `SANDBOX_INVALID_ROOT` | configuration | `sandbox.grants`（`writableRoots` 语法与物理目录核验）、`sandbox.deny-reads`（名单格式、违规条目及与 `writableRoots` 重叠校验；`additionalWritableRoots` 与工作区物理判定在首次使用时检查） | 额外可写目录配置格式错误、指向跨环境路径或未通过物理目录存在性校验；或 `denyReads` 名单覆盖了工作区或某个 `writableRoots` 条目；或遮蔽条目未通过内核核对（位于大小写不敏感文件系统上，或发行版缺少校验能力）。不合规范的名单条目（UNC、盘符或相对路径）会在配置行启动与 `doctor` 检查中标出 |
+| `SANDBOX_INVALID_ROOT` | configuration | `sandbox.grants`（`writableRoots` 语法与按发行版的物理目录核验）、`sandbox.deny-reads`（名单格式、违规条目及与 `writableRoots` 重叠校验；`additionalWritableRoots` 与工作区物理判定在首次使用时检查） | 额外可写目录配置格式错误、指向跨环境路径或未通过物理目录存在性校验；或 `denyReads` 名单覆盖了工作区或某个 `writableRoots` 条目；或遮蔽条目未通过内核核对（位于大小写不敏感文件系统上，或发行版缺少校验能力）。不合规范的名单条目（UNC、盘符或相对路径）会在配置行启动与 `doctor` 检查中标出。可写根按发行版解析（`writableRootsByDistro` 覆盖共享 `writableRoots`），某发行版缺授权目录时 `doctor` 的 `sandbox.grants` 报 blocker（裁决 `blocked`） |
 | `FS_OUTSIDE_DISTRO` | policy | `config.effective`（生效的 `distro` 值） | 配置固定为特定发行版且启用隔离时，目标路径指向另一发行版共享；或变更请求携带的沙箱策略工作区归属另一发行版 |
 | `FS_READ_DENIED` | policy | —（每次调用按物理路径动态判定；配置同步与前置开关见 `sandbox.deny-reads`） | 该路径被 `denyReads` 名单隐藏：属于操作者配置策略，每次调用按物理路径实时比对，doctor 无法预先判定；具体含义与解除方式见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#错误码) |
 | `FS_PERMISSION_DENIED` | data | — | 发行版返回常规权限拒绝（`EACCES`/`EPERM`，与沙箱只读挂载导致的 `FS_SANDBOX_DENIED` 区分） |

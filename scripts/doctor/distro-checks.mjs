@@ -9,7 +9,7 @@ import { PROTOCOL_VERSION } from "../../lib/agent-protocol.js";
 import { denyReadsConflict, denyReadsProbeArgv, parseDenyReadsFacts, validateDenyReadsConfig } from "../../lib/deny-reads.js";
 import { DAEMON_NODE_RANGE, isSupportedDaemonNode } from "../../lib/environment-wsl-core.js";
 import { parseSocketIsolationFacts, socketMaskPaths } from "../../lib/socket-isolation.js";
-import { validateWritableRootsConfig, writableRootsCheckArgv } from "../../lib/writable-roots.js";
+import { validateWritableRootsConfig, writableRootsCheckArgv, writableRootsForDistro } from "../../lib/writable-roots.js";
 import { ROOT } from "./locale.mjs";
 import {
   FINDUTILS,
@@ -232,6 +232,21 @@ export async function collectDistroChecks(target, ctx) {
     return `/${parts.join("/")}`;
   };
 
+  /** Resolve one effective row's grants for the distro under check: the row's
+   * own `writableRootsByDistro` entry wins (exact name first, case-insensitively
+   * after that), the shared `writableRoots` list is the fallback. `overridden`
+   * distinguishes an explicit `[]` from "no roots configured at all".
+   * @param {string[]} configured - the row's shared list.
+   * @param {Record<string, string[]> | undefined} byDistro - the row's per-distro overrides.
+   * @returns {{ roots: readonly string[], overridden: boolean }} the resolved roots and whether this distro supplied them. */
+  const rootsForDistro = (configured, byDistro) => {
+    const roots = writableRootsForDistro({ configured, configuredByDistro: byDistro }, target);
+    const lowered = target.toLowerCase();
+    const overridden = Object.entries(byDistro ?? {}).some(([name, values]) =>
+      Array.isArray(values) && (name === target || name.toLowerCase() === lowered));
+    return { roots, overridden };
+  };
+
   // ---- writable roots ------------------------------------------------------
   // `workspace-write` grants the workspace and the temp areas; the toolchain
   // caches under `$HOME` need `writableRoots`. The bwrap rows above prove the
@@ -244,25 +259,48 @@ export async function collectDistroChecks(target, ctx) {
   } else if (sandboxDisabled) {
     check("sandbox.grants", "skipped", "Writable roots", "skipped: the sandbox is disabled; no extra roots are bound");
   } else {
-    const shellRoots = effective.writableRoots;
-    const fsRoots = effective.writableRootsFs;
-    const sandboxRoots = effective.writableRootsSandbox;
-    const mismatch = JSON.stringify([...shellRoots].sort()) !== JSON.stringify([...fsRoots].sort())
-      || (sandboxRoots !== undefined && JSON.stringify([...shellRoots].sort()) !== JSON.stringify([...sandboxRoots].sort()));
+    const shell = rootsForDistro(effective.writableRoots, effective.writableRootsByDistro);
+    const fs = rootsForDistro(effective.writableRootsFs, effective.writableRootsFsByDistro);
+    const sandbox = effective.writableRootsSandbox === undefined && effective.writableRootsSandboxByDistro === undefined
+      ? undefined
+      : rootsForDistro(effective.writableRootsSandbox ?? [], effective.writableRootsSandboxByDistro);
+    const shellRoots = shell.roots;
+    const fsRoots = fs.roots;
+    const sandboxRoots = sandbox?.roots;
+    /** Compare the rows' resolved lists; order is a presentation detail.
+     * @param {readonly string[]} a - one row's resolved roots.
+     * @param {readonly string[]} b - another row's resolved roots.
+     * @returns {boolean} whether the two rows grant the same set. */
+    const sameRoots = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    const mismatch = !sameRoots(shellRoots, fsRoots)
+      || (sandboxRoots !== undefined && !sameRoots(shellRoots, sandboxRoots));
     /** @type {string[]} */
     const configured = [...new Set([...shellRoots, ...fsRoots, ...(sandboxRoots ?? [])])];
     if (configured.length === 0) {
-      // An empty list is a real posture, not a pass: the fence still binds
-      // the workspace and the temp areas, but the toolchain caches under
-      // $HOME stay unwritable. `info` — not `ok` — keeps the advice out of
-      // the "nothing to look at" bucket while still never blocking a
-      // first command, since most sessions never write a cache.
-      check("sandbox.grants", "info", "Writable roots", "none configured — workspace, /tmp and /dev/shm only; toolchain caches under $HOME need writableRoots", "add writableRoots to both wsl-shell and wsl-fs (npm/pnpm/cargo caches), or accept that those writes fail closed inside the fence; see docs/CONFIGURATION.md#toolchain-caches-and-extra-writable-roots");
+      if (shell.overridden || fs.overridden || (sandbox?.overridden ?? false)) {
+        // A per-distro `[]` is an explicit posture: this distro gets no extra
+        // roots, while the workspace and the temp areas remain writable. That
+        // is exactly what the runtime does, so it passes instead of carrying
+        // the "toolchain caches are not configured" advice meant for the
+        // shared-list case.
+        check("sandbox.grants", "ok", "Writable roots", `none for ${target} — workspace, /tmp and /dev/shm stay writable; this distro grants no extra roots`);
+      } else {
+        // An empty shared list is a real posture, not a pass: the fence still
+        // binds the workspace and the temp areas, but the toolchain caches
+        // under $HOME stay unwritable. `info` — not `ok` — keeps the advice
+        // out of the "nothing to look at" bucket while still never blocking a
+        // first command, since most sessions never write a cache.
+        check("sandbox.grants", "info", "Writable roots", "none configured — workspace, /tmp and /dev/shm only; toolchain caches under $HOME need writableRoots", "add writableRoots to both wsl-shell and wsl-fs (npm/pnpm/cargo caches), or accept that those writes fail closed inside the fence; see docs/CONFIGURATION.md#toolchain-caches-and-extra-writable-roots");
+      }
     } else {
       /** @type {string | undefined} */
       let failure;
       /** @type {string | undefined} */
       let remedy;
+      // A physical-path problem with a bound root is not advice: the runtime
+      // refuses every confined command *and* every confined write until the
+      // entry exists, is readable and is its own physical directory.
+      let blocking = false;
       try {
         validateWritableRootsConfig(shellRoots);
         validateWritableRootsConfig(fsRoots);
@@ -301,6 +339,7 @@ export async function collectDistroChecks(target, ctx) {
                 : reason === "unreadable"
                   ? `${root} is unreadable`
                   : `${root} is a symlink to ${match?.[3] ?? "another path"}`;
+              blocking = true;
               remedy = reason === "missing"
                 ? `create the directory inside "${target}" (mkdir -p ${root}) or remove it from writableRoots`
                 : reason === "unreadable"
@@ -315,7 +354,10 @@ export async function collectDistroChecks(target, ctx) {
         ? `wsl-shell: ${shellRoots.length === 0 ? "(none)" : shellRoots.join(", ")}; wsl-fs: ${fsRoots.length === 0 ? "(none)" : fsRoots.join(", ")}${sandboxRoots === undefined ? "" : `; sandbox-wsl: ${sandboxRoots.length === 0 ? "(none)" : sandboxRoots.join(", ")}`}`
         : `${listed.length} root(s): ${listed.join(", ")}`;
       if (failure !== undefined) {
-        check("sandbox.grants", "warn", "Writable roots", `${detail} — ${failure}`, remedy);
+        const detailText = blocking
+          ? `${detail} — ${failure}; confined commands and file writes are refused until this is fixed`
+          : `${detail} — ${failure}`;
+        check("sandbox.grants", blocking ? "fail" : "warn", "Writable roots", detailText, remedy);
       } else if (mismatch) {
         check("sandbox.grants", "warn", "Writable roots", `${detail} — the command and write rows bind different roots`, "put the same writableRoots list on wsl-shell and wsl-fs; see docs/CONFIGURATION.md#toolchain-caches-and-extra-writable-roots");
       } else {
@@ -426,7 +468,11 @@ export async function collectDistroChecks(target, ctx) {
               "rerun the doctor; if it persists, repair distro access or clear denyReads");
           } else {
             const parsed = parseDenyReadsFacts(answer.stdout, configured);
-            const expandedRoots = effective.writableRoots.flatMap((root) => {
+            // The conflict is judged for THIS distro: its own writable-root
+            // override wins over the shared list, exactly as `sandbox.grants`
+            // resolves it above.
+            const grantRoots = writableRootsForDistro({ configured: effective.writableRoots, configuredByDistro: effective.writableRootsByDistro }, target);
+            const expandedRoots = grantRoots.flatMap((root) => {
               if (root === "~" || root.startsWith("~/")) {
                 return homeOk ? [normalize(root === "~" ? home : `${home}/${root.slice(2)}`)] : [];
               }

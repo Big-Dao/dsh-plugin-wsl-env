@@ -11,6 +11,7 @@
  * @module dsh-plugin-wsl-env/environment-wsl
  */
 import z from "@deepseek-ai/schemastery";
+import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { type SocketIsolation } from "./socket-isolation.js";
 /** Configuration schema for {@link apply}. */
@@ -45,6 +46,8 @@ export interface WslEnvironmentConfig {
     networkIsolation: "inherit" | "none";
     /** Extra physical Linux directories granted read-write under `workspace-write`. */
     writableRoots: string[];
+    /** Per-distro overrides of {@link writableRoots}; see the schema comment. */
+    writableRootsByDistro?: Record<string, string[]>;
     /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
     readonlySubpaths: string[];
     /** Node binary name/path inside distro. */
@@ -74,6 +77,12 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     denyReads: z<string[], string[], "defined">;
     networkIsolation: z<"inherit" | "none", "inherit" | "none", "defined">;
     writableRoots: z<string[], string[], "defined">;
+    /**
+     * Per-distro overrides of `writableRoots`: a distro named here binds exactly
+     * that list instead, and an empty list binds nothing extra there. These rows
+     * bind physical Linux paths, so entries are used verbatim.
+     */
+    writableRootsByDistro: Schema<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
     nodePath: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;
@@ -95,6 +104,12 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     denyReads: z<string[], string[], "defined">;
     networkIsolation: z<"inherit" | "none", "inherit" | "none", "defined">;
     writableRoots: z<string[], string[], "defined">;
+    /**
+     * Per-distro overrides of `writableRoots`: a distro named here binds exactly
+     * that list instead, and an empty list binds nothing extra there. These rows
+     * bind physical Linux paths, so entries are used verbatim.
+     */
+    writableRootsByDistro: Schema<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
     nodePath: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;

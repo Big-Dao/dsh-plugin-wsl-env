@@ -165,7 +165,7 @@ try {
     assert.equal(healthy.checks.find((entry) => entry.id === "sandbox.bwrap-usable")?.status, "ok");
   });
 
-  await check("sandbox.grants names the configured roots and warns on an unusable one", () => {
+  await check("sandbox.grants names the configured roots and blocks on an unusable one", () => {
     const profile = join(home, "profiles", "grants");
     mkdirSync(profile, { recursive: true });
     try {
@@ -177,11 +177,14 @@ try {
       assert.deepEqual(healthy.config?.writableRoots, ["/home/andy/.npm"]);
 
       const broken = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_GRANTS: "missing" }).stdout));
-      const warn = broken.checks.find((entry) => entry.id === "sandbox.grants");
-      assert.equal(warn?.status, "warn");
-      assert.match(String(warn?.detail), /missing/);
-      assert.match(String(warn?.detail), /home\/andy\/\.npm/);
-      assert.match(String(warn?.remedy), /mkdir -p/);
+      const blocked = broken.checks.find((entry) => entry.id === "sandbox.grants");
+      // A granted root that does not exist refuses every confined command and
+      // write, so it blocks the first command instead of reading as advice.
+      assert.equal(blocked?.status, "fail");
+      assert.match(String(blocked?.detail), /missing/);
+      assert.match(String(blocked?.detail), /home\/andy\/\.npm/);
+      assert.match(String(blocked?.detail), /refused until this is fixed/);
+      assert.match(String(blocked?.remedy), /mkdir -p/);
 
       writeFileSync(join(profile, "cordis.patch.yml"), "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          writableRoots: ['/home/andy/.npm']\n      - id: wsl-fs\n        config:\n          writableRoots:\n            - '/home/andy/.cargo'\n");
       const mismatchReport = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout));
@@ -199,6 +202,78 @@ try {
       const tilde = tildeReport.checks.find((entry) => entry.id === "sandbox.grants");
       assert.equal(tilde?.status, "ok");
       assert.match(String(tilde?.detail), /home\/andy\/\.npm/);
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
+  });
+
+  await check("sandbox.grants resolves writableRootsByDistro per distro and honors an explicit empty list", () => {
+    const profile = join(home, "profiles", "grants-by-distro");
+    mkdirSync(profile, { recursive: true });
+    try {
+      writeFileSync(join(profile, "cordis.patch.yml"),
+        "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          writableRoots: ['/home/andy/.shared']\n          writableRootsByDistro: {\"ubuntu\":[\"/home/andy/.npm\"],\"Debian\":[]}\n      - id: wsl-fs\n        config:\n          writableRoots: ['/home/andy/.shared']\n          writableRootsByDistro: {\"ubuntu\":[\"/home/andy/.npm\"],\"Debian\":[]}\n");
+      const report = /** @type {Report} */ (JSON.parse(doctor(["--json", "--all"], { FAKE_DISTROS: "ubuntu debian" }).stdout));
+      assert.deepEqual(report.config?.writableRootsByDistro, { ubuntu: ["/home/andy/.npm"], Debian: [] }, "the effective config carries the per-distro map, empty entry included");
+      /** @param {string} name - the distro. @returns {Check | undefined} its grants row. */
+      const grantsOf = (name) => report.checks.find((entry) => entry.id === "sandbox.grants" && entry.distro === name);
+      const ubuntu = grantsOf("ubuntu");
+      assert.equal(ubuntu?.status, "ok", ubuntu?.detail);
+      assert.match(String(ubuntu?.detail), /\/home\/andy\/\.npm/);
+      assert.doesNotMatch(String(ubuntu?.detail), /\.shared/, "an overridden distro never falls back to the shared list");
+      // "Debian" names "debian" case-insensitively, and [] is a real posture:
+      // no extra roots are bound while the workspace and /tmp stay writable.
+      const debian = grantsOf("debian");
+      assert.equal(debian?.status, "ok", debian?.detail);
+      assert.match(String(debian?.detail), /workspace/);
+      assert.match(String(debian?.detail), /\/tmp/);
+      assert.doesNotMatch(String(debian?.detail), /\.shared/);
+      // The strongest proof that [] grants nothing: the fake declares every
+      // checked root missing, and Debian still passes because its resolved list
+      // is empty — no probe runs and the shared list is never consulted.
+      const broken = /** @type {Report} */ (JSON.parse(doctor(["--json", "--all"], { FAKE_DISTROS: "ubuntu debian", FAKE_GRANTS: "missing" }).stdout));
+      /** @param {string} name - the distro. @returns {Check | undefined} its grants row. */
+      const brokenGrantsOf = (name) => broken.checks.find((entry) => entry.id === "sandbox.grants" && entry.distro === name);
+      assert.equal(brokenGrantsOf("ubuntu")?.status, "fail", "the overridden list is still checked");
+      assert.equal(brokenGrantsOf("debian")?.status, "ok", "an explicit [] leaves nothing to check and falls back to nothing");
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
+  });
+
+  await check("sandbox.grants blocks on a missing per-distro override and names that path", () => {
+    const profile = join(home, "profiles", "grants-missing-by-distro");
+    mkdirSync(profile, { recursive: true });
+    try {
+      writeFileSync(join(profile, "cordis.patch.yml"),
+        "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          writableRoots: ['/home/andy/.shared']\n          writableRootsByDistro: {\"ubuntu\":[\"~/.npm\"]}\n      - id: wsl-fs\n        config:\n          writableRoots: ['/home/andy/.shared']\n          writableRootsByDistro: {\"ubuntu\":[\"~/.npm\"]}\n");
+      const report = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DISTRO_HOME: "/home/andy", FAKE_GRANTS: "missing" }).stdout));
+      const blocked = report.checks.find((entry) => entry.id === "sandbox.grants");
+      assert.equal(blocked?.status, "fail", "a missing grant still blocks the first command");
+      assert.match(String(blocked?.detail), /\/home\/andy\/\.npm is missing/);
+      assert.match(String(blocked?.detail), /refused until this is fixed/);
+      assert.doesNotMatch(String(blocked?.detail), /\.shared/, "the shared fallback is not checked when this distro overrides it");
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
+  });
+
+  await check("sandbox.grants reports drift per distro when the rows resolve differently for it", () => {
+    const profile = join(home, "profiles", "grants-drift-by-distro");
+    mkdirSync(profile, { recursive: true });
+    try {
+      writeFileSync(join(profile, "cordis.patch.yml"),
+        "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          writableRoots: ['/home/andy/.shared']\n          writableRootsByDistro: {\"ubuntu\":[\"/home/andy/.npm\"]}\n      - id: wsl-fs\n        config:\n          writableRoots: ['/home/andy/.shared']\n");
+      const report = /** @type {Report} */ (JSON.parse(doctor(["--json", "--all"], { FAKE_DISTROS: "ubuntu debian" }).stdout));
+      /** @param {string} name - the distro. @returns {Check | undefined} its grants row. */
+      const grantsOf = (name) => report.checks.find((entry) => entry.id === "sandbox.grants" && entry.distro === name);
+      const ubuntu = grantsOf("ubuntu");
+      assert.equal(ubuntu?.status, "warn");
+      assert.match(String(ubuntu?.detail), /wsl-shell: \/home\/andy\/\.npm; wsl-fs: \/home\/andy\/\.shared/);
+      assert.match(String(ubuntu?.detail), /different roots/);
+      const debian = grantsOf("debian");
+      assert.equal(debian?.status, "ok", "the rows agree wherever neither row overrides the shared list");
+      assert.match(String(debian?.detail), /\/home\/andy\/\.shared/);
     } finally {
       rmSync(profile, { recursive: true, force: true });
     }

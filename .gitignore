@@ -63,3 +63,8 @@ RUN-LOG.md
 # Local timing notes and marketplace cache (never shipped).
 .timing/
 market/.plugin-market-cache/
+
+# Archify diagram and code-analysis output: per-run folders holding generated
+# HTML, receipts and screenshots, all carrying this machine's absolute paths.
+# Keep the diagram source and any exported SVG under docs/ instead.
+.archify/

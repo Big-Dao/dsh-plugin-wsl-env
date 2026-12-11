@@ -42,7 +42,7 @@ jobs:
       # version); the third-party pnpm action goes away with it. It runs
       # BEFORE setup-node so the cache flag below can resolve pnpm.
       - run: corepack enable pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: "pnpm"
@@ -91,7 +91,7 @@ jobs:
           persist-credentials: false
           path: upstream-harness
       - run: corepack enable pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: "pnpm"

@@ -16,6 +16,21 @@ were part of the record.
 
 ## [Unreleased]
 
+### Changed
+
+- **The optional WSL execution-host providers follow DSH 0.3.0-alpha.1's
+  environment → execution-host rename.** `environment-wsl` and
+  `environment-wsl-config` now inject `ctx.execHosts` and run
+  `@deepseek-ai/dsh-exec-host/daemon.js` (was
+  `@deepseek-ai/dsh-environment/daemon.js`); the daemon banner, the
+  `environment-watch` service lookup and the doctor detail text moved with
+  them, so the providers no longer wait on a service the host no longer
+  registers. The optional peer is now `@deepseek-ai/dsh-exec-host`, first
+  published in `0.3.0-alpha.1`, and the dev pins plus the standard-preset
+  snapshot moved to the `0.3.0-alpha.1` line; the peer floor stays
+  `>=0.2.3-alpha.3`. Recorded in `docs/PEER-PARITY.md` and pinned by
+  `test/environment-wsl.test.mjs`.
+
 ## [0.35.1] - 2026-12-10
 
 ### Fixed

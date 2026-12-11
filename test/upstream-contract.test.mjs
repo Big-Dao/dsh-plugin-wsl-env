@@ -16,8 +16,12 @@ import {
   packageNameOf,
   runAudit,
 } from "../scripts/check-upstream-contract.mjs";
+import { pinnedLine, snapshotPath } from "../scripts/preset-sync.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** The harness line this package pins, and therefore the snapshot it compares against. */
+const PINNED = pinnedLine(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
 
 /**
  * Create a minimal fake upstream checkout + plugin fixture pair so each audit
@@ -64,7 +68,7 @@ function createFixture(customize) {
     - id: workspace-files
       name: '@deepseek-ai/dsh-api-workspace-files'
 `);
-  cpSync(join(ROOT, "test", "fixtures", "standard.patch.dsh-0.2.3-alpha.4.yml"), join(upstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml"));
+  cpSync(snapshotPath(PINNED), join(upstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml"));
 
   for (const [pkgPath, name, hasClient] of /** @type {Array<[string[], string, boolean]>} */ ([
     [["subprocess", "local"], "@deepseek-ai/dsh-subprocess-local", false],
@@ -191,18 +195,19 @@ test("runAudit reports preset parity drift and unreviewed upgrade guides", () =>
   const fixture = createFixture(({ upstream }) => {
     const presetPath = join(upstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
     writeFileSync(presetPath, `${readFileSync(presetPath, "utf8")}          - id: brand-new-row\n            name: '@deepseek-ai/dsh-brand-new'\n`);
-    mkdirSync(join(upstream, "docs", "upgrade-guide", "v0.2.3-alpha.4", "brand-new-breaking-change"), { recursive: true });
+    mkdirSync(join(upstream, "docs", "upgrade-guide", `v${PINNED}`, "brand-new-breaking-change"), { recursive: true });
   });
   try {
+    const slug = `v${PINNED}/brand-new-breaking-change`;
     const lax = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin });
     assert.equal(lax.ok, false);
     assert.ok(lax.errors.some((err) => err.includes("brand-new-row")));
-    assert.deepEqual(lax.upgrades.unreviewed, ["v0.2.3-alpha.4/brand-new-breaking-change"]);
-    assert.ok(lax.warnings.some((warn) => warn.includes("v0.2.3-alpha.4/brand-new-breaking-change")));
+    assert.deepEqual(lax.upgrades.unreviewed, [slug]);
+    assert.ok(lax.warnings.some((warn) => warn.includes(slug)));
 
     const strict = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin, strictUpgrades: true });
     assert.equal(strict.ok, false);
-    assert.ok(strict.errors.some((err) => err.includes("v0.2.3-alpha.4/brand-new-breaking-change")));
+    assert.ok(strict.errors.some((err) => err.includes(slug)));
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

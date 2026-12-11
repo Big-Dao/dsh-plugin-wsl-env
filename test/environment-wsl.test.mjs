@@ -3,7 +3,7 @@
  * `environment-wsl-config`, `environment-wsl-core`, and `environment-watch`.
  *
  * Pure checks run on every platform and Node version. The live daemon
- * composition check boots `@deepseek-ai/dsh-environment` with its real staged
+ * composition check boots `@deepseek-ai/dsh-exec-host` with its real staged
  * `daemon.js` over a fake-`wsl.exe` seam when the host Node satisfies
  * `DAEMON_NODE_RANGE` (`^24.22.3 || >=26.13.1`).
  *
@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
-import EnvironmentRegistry, { EnvironmentError } from "@deepseek-ai/dsh-environment";
+import ExecHostRegistry, { ExecHostError } from "@deepseek-ai/dsh-exec-host";
 import {
   DAEMON_NODE_RANGE,
   DEFAULT_KILL_GRACE_MS,
@@ -45,7 +45,7 @@ import {
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
 const require = createRequire(import.meta.url);
-const envDir = dirname(require.resolve("@deepseek-ai/dsh-environment/package.json"));
+const envDir = dirname(require.resolve("@deepseek-ai/dsh-exec-host/package.json"));
 const zodEntry = require.resolve("zod", { paths: [envDir] });
 const { z: zod } = await import(pathToFileURL(zodEntry).href);
 
@@ -107,9 +107,9 @@ check("parseDaemonBanner parses real protocol 1.0 daemon.js banner and rejects m
   assert.equal(parsed.node, DAEMON_NODE_RANGE);
 
   assert.equal(parseDaemonBanner("// not-a-daemon-banner\n")?.protocolMajor, undefined);
-  assert.equal(parseDaemonBanner("// dsh-environment-daemon {broken"), undefined);
-  assert.equal(parseDaemonBanner("// dsh-environment-daemon []"), undefined);
-  assert.equal(parseDaemonBanner('// dsh-environment-daemon {"protocol":3}')?.protocolMajor, 3);
+  assert.equal(parseDaemonBanner("// dsh-exec-host-daemon {broken"), undefined);
+  assert.equal(parseDaemonBanner("// dsh-exec-host-daemon []"), undefined);
+  assert.equal(parseDaemonBanner('// dsh-exec-host-daemon {"protocol":3}')?.protocolMajor, 3);
 });
 
 check("environmentDaemonCacheScript validates sha256 digest and emits atomic cache steps", () => {
@@ -218,7 +218,7 @@ check("resolveDistroNode caches supported versions and retries after failure", a
     process.env.FAKE_NODE_VER = "v22.19.0";
     await assert.rejects(
       resolveDistroNode({ distro: "ubuntu", wslPath: fakeWsl }),
-      /incompatible with @deepseek-ai\/dsh-environment\/daemon\.js/,
+      /incompatible with @deepseek-ai\/dsh-exec-host\/daemon\.js/,
     );
 
     process.env.FAKE_NODE_VER = "v24.22.3";
@@ -493,17 +493,17 @@ check("environment-wsl plugin registers confined handles, tracks watch status, a
   );
 
   const ctx = new Context();
-  ctx.plugin(EnvironmentRegistry);
+  ctx.plugin(ExecHostRegistry);
   await new Promise((r) => setTimeout(r, 20));
   ctx.plugin(environmentWslPlugin, { distro: "ubuntu" });
   await new Promise((r) => setTimeout(r, 20));
 
-  const listed = ctx.environments.list();
+  const listed = ctx.execHosts.list();
   assert.equal(listed.length, 1);
   assert.equal(listed[0]?.displayName, "ubuntu");
   assert.equal(String(listed[0]?.handle), "wsl-ubuntu");
 
-  const snapConfined = environmentSnapshot({ get: (key) => key === "environments" ? ctx.environments : undefined });
+  const snapConfined = environmentSnapshot({ get: (key) => key === "execHosts" ? ctx.execHosts : undefined });
   assert.deepEqual(snapConfined.confinedHandles, ["wsl-ubuntu"]);
   assert.deepEqual(snapConfined.unconfinedHandles, []);
   /** @type {{ checks: Array<{ id: string, status: string, detail?: string }>, summary: Record<string, number> }} */
@@ -513,11 +513,11 @@ check("environment-wsl plugin registers confined handles, tracks watch status, a
   assert.equal(okReport.checks[0]?.status, "ok");
 
   // Coexistence with an unconfined handle switches watch back to warning.
-  const extraUnregister = ctx.environments.register(
-    { handle: ctx.environments.handle("local"), displayName: "Local" },
+  const extraUnregister = ctx.execHosts.register(
+    { handle: ctx.execHosts.handle("local"), displayName: "Local" },
     { open: async () => { throw new Error("unused"); } },
   );
-  const snapMixed = environmentSnapshot({ get: (key) => key === "environments" ? ctx.environments : undefined });
+  const snapMixed = environmentSnapshot({ get: (key) => key === "execHosts" ? ctx.execHosts : undefined });
   /** @type {{ checks: Array<{ id: string, status: string, detail?: string }>, summary: Record<string, number> }} */
   const warnSeed = { checks: [], summary: {} };
   const warnReport = mergeEnvironmentReport(warnSeed, snapMixed);
@@ -533,18 +533,18 @@ check("environment-wsl-config filters distros, avoids explicit handle collisions
   assert.deepEqual(filterDiscoveredDistros(["Ubuntu", "Debian", "Arch"], { include: ["Debian", "Arch"], exclude: ["Arch"] }), ["Debian"]);
 
   const ctx = new Context();
-  ctx.plugin(EnvironmentRegistry);
+  ctx.plugin(ExecHostRegistry);
   await new Promise((r) => setTimeout(r, 20));
   // Explicit registration on `wsl-ubuntu` must not be displaced by discovery.
-  const explicitDisposer = ctx.environments.register(
-    { handle: ctx.environments.handle("wsl-ubuntu"), displayName: "ubuntu (custom)" },
+  const explicitDisposer = ctx.execHosts.register(
+    { handle: ctx.execHosts.handle("wsl-ubuntu"), displayName: "ubuntu (custom)" },
     { open: async () => { throw new Error("custom"); } },
   );
-  const unmarkExplicit = markConfinedWslEnvironment(ctx.environments, "wsl-ubuntu");
+  const unmarkExplicit = markConfinedWslEnvironment(ctx.execHosts, "wsl-ubuntu");
 
   let distros = ["docker-desktop", "ubuntu", "debian"];
   const controller = createWslConfigDiscovery({
-    environments: ctx.environments,
+    execHosts: ctx.execHosts,
     discover: async () => distros,
     exclude: [...DEFAULT_EXCLUDED_DISTROS],
     confined: true,
@@ -554,7 +554,7 @@ check("environment-wsl-config filters distros, avoids explicit handle collisions
   await controller.refresh();
   assert.deepEqual(controller.handles(), ["wsl-debian"]);
   assert.deepEqual(
-    ctx.environments.list().map((entry) => [String(entry.handle), entry.displayName]),
+    ctx.execHosts.list().map((entry) => [String(entry.handle), entry.displayName]),
     [["wsl-ubuntu", "ubuntu (custom)"], ["wsl-debian", "debian"]],
   );
 
@@ -563,7 +563,7 @@ check("environment-wsl-config filters distros, avoids explicit handle collisions
   await controller.refresh();
   assert.deepEqual(controller.handles(), ["wsl-arch"]);
   assert.deepEqual(
-    ctx.environments.list().map((entry) => [String(entry.handle), entry.displayName]),
+    ctx.execHosts.list().map((entry) => [String(entry.handle), entry.displayName]),
     [["wsl-ubuntu", "ubuntu (custom)"], ["wsl-arch", "arch"]],
   );
 
@@ -580,17 +580,17 @@ check("environment-wsl-config filters distros, avoids explicit handle collisions
     writeFileSync(fakeWsl, 'process.stdout.write("alpine\\n");\n');
     ctx.plugin(environmentWslConfigPlugin, { wslPath: fakeWsl, pollIntervalMs: 50 });
     const deadline = Date.now() + 3000;
-    while (Date.now() < deadline && !ctx.environments.list().some((entry) => String(entry.handle) === "wsl-alpine")) {
+    while (Date.now() < deadline && !ctx.execHosts.list().some((entry) => String(entry.handle) === "wsl-alpine")) {
       await new Promise((r) => setTimeout(r, 20));
     }
-    assert.ok(ctx.environments.list().some((entry) => String(entry.handle) === "wsl-alpine"));
+    assert.ok(ctx.execHosts.list().some((entry) => String(entry.handle) === "wsl-alpine"));
   } finally {
     await ctx.fiber.dispose();
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin RPCs and reports ENVIRONMENT_OUTCOME_UNKNOWN on mid-run disconnect", async () => {
+check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin RPCs and reports EXEC_HOST_OUTCOME_UNKNOWN on mid-run disconnect", async () => {
   if (!isSupportedDaemonNode(process.version)) {
     skipped += 1;
     console.log(`SKIP  real daemon composition requires host Node ${DAEMON_NODE_RANGE} (got ${process.version})`);
@@ -646,10 +646,10 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
       ].join("\n"),
     );
 
-    ctx.plugin(EnvironmentRegistry);
+    ctx.plugin(ExecHostRegistry);
     await new Promise((r) => setTimeout(r, 40));
-    const unregister = ctx.environments.register(
-      { handle: ctx.environments.handle("wsl-ubuntu"), displayName: "ubuntu" },
+    const unregister = ctx.execHosts.register(
+      { handle: ctx.execHosts.handle("wsl-ubuntu"), displayName: "ubuntu" },
       createWslEnvironmentTransport({
         distro: "ubuntu",
         wslPath: fakeWsl,
@@ -661,7 +661,7 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
 
     /** @type {string[]} */
     const originCalls = [];
-    const runner = ctx.environments.define(
+    const runner = ctx.execHosts.define(
       async (/** @type {{ file: string, nodeBin: string }} */ { file, nodeBin }, env) => {
         const execOut = await env.exec([nodeBin, "-e", "process.stdout.write('ok-wsl')"]);
         const text = await env.fs.readFile(file, "utf8");
@@ -679,14 +679,14 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
       },
     );
 
-    const handle = ctx.environments.handle("wsl-ubuntu");
+    const handle = ctx.execHosts.handle("wsl-ubuntu");
     const outcome = await runner(handle, { file: sampleFile, nodeBin: process.execPath }, { signal: AbortSignal.timeout(15_000) });
     assert.deepEqual(outcome, { out: "ok-wsl", code: 0, text: "from-wsl-env", echoed: "pong:ping" });
     assert.deepEqual(originCalls, ["ping"]);
 
     // Signal abort during an active run cancels cleanly and keeps handle healthy.
     const cancelCtrl = new AbortController();
-    const slowRunner = ctx.environments.define(
+    const slowRunner = ctx.execHosts.define(
       async (/** @type {{ nodeBin: string }} */ { nodeBin }, env) => {
         await env.exec([nodeBin, "-e", "setTimeout(() => {}, 10000)"]);
         return { ok: true };
@@ -697,12 +697,12 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
     setTimeout(() => cancelCtrl.abort(new Error("user cancelled")), 150);
     await assert.rejects(
       slowPromise,
-      (error) => error instanceof Error && (error.name === "AbortError" || /user cancelled|abort|cancel/iu.test(error.message) || error instanceof EnvironmentError),
+      (error) => error instanceof Error && (error.name === "AbortError" || /user cancelled|abort|cancel/iu.test(error.message) || error instanceof ExecHostError),
     );
 
-    // Mid-run disconnect refuses replay and reports ENVIRONMENT_OUTCOME_UNKNOWN.
+    // Mid-run disconnect refuses replay and reports EXEC_HOST_OUTCOME_UNKNOWN.
     let dropChannel = () => {};
-    const dropHandle = ctx.environments.handle("wsl-drop");
+    const dropHandle = ctx.execHosts.handle("wsl-drop");
     const baseTransport = createWslEnvironmentTransport({
       distro: "ubuntu",
       wslPath: fakeWsl,
@@ -710,7 +710,7 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
       sandbox: false,
       sessionSandbox: false,
     });
-    const dropUnreg = ctx.environments.register(
+    const dropUnreg = ctx.execHosts.register(
       { handle: dropHandle, displayName: "ubuntu-drop" },
       {
         open: async (openCtx) => {
@@ -720,7 +720,7 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
         },
       },
     );
-    const hanging = ctx.environments.define(
+    const hanging = ctx.execHosts.define(
       async (_args, env) => {
         await env.origin.waitForDrop();
         return { done: true };
@@ -737,8 +737,8 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
     );
     await assert.rejects(
       hanging(dropHandle, undefined, { signal: AbortSignal.timeout(10_000) }),
-      (error) => error instanceof EnvironmentError && error.code === "ENVIRONMENT_OUTCOME_UNKNOWN",
-      "mid-run channel drop reports ENVIRONMENT_OUTCOME_UNKNOWN and never replays",
+      (error) => error instanceof ExecHostError && error.code === "EXEC_HOST_OUTCOME_UNKNOWN",
+      "mid-run channel drop reports EXEC_HOST_OUTCOME_UNKNOWN and never replays",
     );
 
     dropUnreg();

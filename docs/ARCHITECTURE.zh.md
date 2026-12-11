@@ -256,7 +256,7 @@ GUI 文件服务沿用内置 `workspace-files` 行，因此其接口拒绝报错
 
 `lib/` 与根目录 `client.js` 均为构建产物：服务端模块源码位于 `src/<name>.ts`，客户端模块源码位于 `client/<name>.js`（入口为 `client/index.js`），执行 `pnpm run build` 后分别生成 `lib/<name>.{js,d.ts}` 与 `client.js`。切勿直接手工编辑上述产物——若仓库提交字节与真实构建结果不一致，或 `lib/` 中出现残留孤立文件，`lint:build` 均会报错失败。
 
-模块按逻辑职责划分为五层（详见 R0 架构演进规划）：**core**（无运行时 peer 依赖的基础机制：路径转换、bwrap 参数构造、agent 协议、fsio 原语与 doctor 采集器）、**confinement**（沙箱、scope 与隔离边界）、**provider**（`ctx.shell`、`ctx.fs`、`ctx.subprocess` 等核心服务接管）、**environment**（官方 `ctx.environments` 扩展集成）与 **integration**（UI 面板、doctor 命令/工具与提示词适配）。`test/style.mjs` 中的图层门禁仅允许 `provider` 与 `integration` 层在运行时导入 `@deepseek-ai/*` 包；`core` 与 `confinement` 必须保持运行时 peer-free（允许不生成运行时导入的 `import type`）。物理目录拆分将留待 R3 monorepo 阶段推进，现阶段先通过静态规则门禁锁定依赖方向。
+模块按逻辑职责划分为五层（详见 R0 架构演进规划）：**core**（无运行时 peer 依赖的基础机制：路径转换、bwrap 参数构造、agent 协议、fsio 原语与 doctor 采集器）、**confinement**（沙箱、scope 与隔离边界）、**provider**（`ctx.shell`、`ctx.fs`、`ctx.subprocess` 等核心服务接管）、**environment**（官方 `ctx.execHosts` 扩展集成）与 **integration**（UI 面板、doctor 命令/工具与提示词适配）。`test/style.mjs` 中的图层门禁仅允许 `provider` 与 `integration` 层在运行时导入 `@deepseek-ai/*` 包；`core` 与 `confinement` 必须保持运行时 peer-free（允许不生成运行时导入的 `import type`）。物理目录拆分将留待 R3 monorepo 阶段推进，现阶段先通过静态规则门禁锁定依赖方向。
 
 ```text
 src/<name>.ts         the sources — edit THESE; each builds to lib/<name>.{js,d.ts}
@@ -301,13 +301,13 @@ src/doctor-live.ts           merges the live resident's status into a collected
 src/doctor-process.ts        the bounded doctor subprocess collector shared by the
                              report and command runners
 src/doctor-report.ts         in-process doctor collector used by the tool
-src/environment-watch.ts     in-app doctor watch for a mounted ctx.environments
+src/environment-watch.ts     in-app doctor watch for a mounted ctx.execHosts
                              registry with confined/unconfined handle status
 src/environment-wsl-config.ts automatic WSL distro discovery provider for
-                             ctx.environments (lazy registration + cleanup)
+                             ctx.execHosts (lazy registration + cleanup)
 src/environment-wsl-core.ts  peer-free environment daemon staging, distro
                              Node check, and confined bwrap+scope transport
-src/environment-wsl.ts       explicit single-distro ctx.environments provider
+src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
 src/file-reference-wsl.ts    the distro-side `@`-completion traversal — built,
                              tested, not yet wired (see above)
 src/fs-decisions.ts          the filesystem provider's policy decisions (pure,

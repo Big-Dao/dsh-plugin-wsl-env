@@ -1,6 +1,6 @@
 /**
  * Cordis provider `environment-wsl-config`: discovers installed WSL distros via
- * `wsl.exe -l -q` and lazily registers each as a confined `ctx.environments`
+ * `wsl.exe -l -q` and lazily registers each as a confined `ctx.execHosts`
  * handle (`wsl-<distro>`), tracking additions and removals without displacing
  * explicit `environment-wsl` registrations.
  *
@@ -14,7 +14,7 @@
 import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
-import type { EnvironmentRegistry, EnvironmentTransport } from "@deepseek-ai/dsh-environment";
+import type { ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import { validateDenyReadsConfig } from "./deny-reads.js";
 import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
@@ -68,7 +68,7 @@ export interface WslEnvironmentDiscoveryConfig {
 }
 
 export const name = "environment-wsl-config";
-export const inject = ["environments"];
+export const inject = ["execHosts"];
 
 export const Config = z.object({
   wslPath: z.string().default("wsl.exe"),
@@ -126,8 +126,8 @@ export function filterDiscoveredDistros(
 
 /** Options for {@link createWslConfigDiscovery}. */
 export interface WslConfigDiscoveryOptions {
-  /** Target registry (`ctx.environments`). */
-  environments: EnvironmentRegistry;
+  /** Target registry (`ctx.execHosts`). */
+  execHosts: ExecHostRegistry;
   /** Discovery function returning raw distro names. */
   discover: () => Promise<readonly string[]>;
   /** Include filter. */
@@ -137,7 +137,7 @@ export interface WslConfigDiscoveryOptions {
   /** Whether handles created by this discovery are confined. */
   confined?: boolean;
   /** Transport factory per discovered distro. */
-  createTransport: (distro: string) => EnvironmentTransport;
+  createTransport: (distro: string) => ExecHostTransport;
 }
 
 /** Handle lifecycle controller returned by {@link createWslConfigDiscovery}. */
@@ -151,7 +151,7 @@ export interface WslConfigDiscoveryController {
 }
 
 /**
- * Reconcile discovered WSL distros against `ctx.environments`. Leaves existing
+ * Reconcile discovered WSL distros against `ctx.execHosts`. Leaves existing
  * handles untouched, removes owned handles for vanished distros, and avoids
  * colliding with explicit registrations owned by other providers.
  *
@@ -188,15 +188,15 @@ export function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): Ws
       }
     }
 
-    const alreadyListed = new Set(options.environments.list().map((entry) => String(entry.handle)));
+    const alreadyListed = new Set(options.execHosts.list().map((entry) => String(entry.handle)));
     for (const [handleName, distro] of wantedHandles) {
       if (owned.has(handleName) || alreadyListed.has(handleName)) continue;
       const transport = options.createTransport(distro);
-      const unregister = options.environments.register(
-        { handle: options.environments.handle(handleName), displayName: distro },
+      const unregister = options.execHosts.register(
+        { handle: options.execHosts.handle(handleName), displayName: distro },
         transport,
       );
-      const unmark = options.confined === true ? markConfinedWslEnvironment(options.environments, handleName) : () => {};
+      const unmark = options.confined === true ? markConfinedWslEnvironment(options.execHosts, handleName) : () => {};
       owned.set(handleName, () => {
         unmark();
         unregister();
@@ -212,18 +212,18 @@ export function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): Ws
 }
 
 /**
- * Start automatic WSL distro discovery on `ctx.environments` and clean up
+ * Start automatic WSL distro discovery on `ctx.execHosts` and clean up
  * all discovered registrations on Cordis scope disposal.
  *
- * @param ctx - Cordis plugin context providing `environments` (and optional `logger`).
+ * @param ctx - Cordis plugin context providing `execHosts` (and optional `logger`).
  * @param config - validated discovery & confinement config.
  */
 export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void {
   validateDenyReadsConfig(config.denyReads);
   validateWritableRootsConfig(config.writableRoots);
   validateWritableRootsByDistroConfig(config.writableRootsByDistro);
-  const environments = ctx.get("environments") as EnvironmentRegistry | undefined;
-  if (environments === undefined) return;
+  const execHosts = ctx.get("execHosts") as ExecHostRegistry | undefined;
+  if (execHosts === undefined) return;
   const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
   const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = {
     wslPath: config.wslPath,
@@ -244,7 +244,7 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     killGraceMs: config.killGraceMs,
   };
   const controller = createWslConfigDiscovery({
-    environments,
+    execHosts,
     discover: async () => config.wslPath.endsWith(".mjs")
       ? parseDistroList(await runCapture([process.execPath, config.wslPath, "-l", "-q"]))
       : listDistros({ wslPath: config.wslPath }),

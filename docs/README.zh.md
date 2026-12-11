@@ -127,7 +127,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 
 如需通过 CLI 或手工配置覆盖高级选项，设置位于 `$DSH_HOME/profiles/<name>/cordis.patch.yml`：
 - `wsl-shell` 与 `wsl-fs` 嵌套在 `preset-wsl` 内，无法仅凭 `id` 局部覆盖，须整块替换（使用 `npx dsh-wsl-preset` 生成完整覆盖块，见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)）。
-- 如需按需启用官方 `ctx.environments` 受限 WSL 传输提供者，可参考最小示例 [`examples/environment-wsl.cordis.patch.yml`](../examples/environment-wsl.cordis.patch.yml)。
+- 如需按需启用官方 `ctx.execHosts` 受限 WSL 传输提供者，可参考最小示例 [`examples/environment-wsl.cordis.patch.yml`](../examples/environment-wsl.cordis.patch.yml)。
 - 全部配置键说明见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)，默认随包配置模板见 [`cordis.patch.yml`](../cordis.patch.yml)。
 
 ## 架构
@@ -138,7 +138,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 ├─ fs-routing：根级文件系统分流（WSL UNC 进发行版，盘符留在宿主）
 ├─ sandbox-wsl：宿主平面 Git / worktree 的发行版内 bwrap 约束
 ├─ auto-preset：打开 WSL 目录时自动绑定 wsl preset
-└─ environment-wsl / environment-wsl-config（可选）：注册受限 ctx.environments handle
+└─ environment-wsl / environment-wsl-config（可选，需 DSH ≥ 0.3.0-alpha.1）：注册受限 ctx.execHosts handle
 
 wsl preset（每会话隔离）
 ├─ wsl-shell：登录 shell 命令执行

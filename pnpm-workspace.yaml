@@ -89,6 +89,16 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-util-file-operations@0.2.3-alpha.4'
   - '@deepseek-ai/dsh-util-values@0.2.3-alpha.4'
   - '@deepseek-ai/dsh-win32-process@0.2.3-alpha.4'
+  - '@deepseek-ai/cosmokit@1.10.0-alpha.4'
+  - '@deepseek-ai/dsh-brand@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-exec-host@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-fs-patch@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-fs@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-sandbox@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-util-bwrap@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-util-file-operations@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-util-values@0.3.0-alpha.1'
+  - '@deepseek-ai/schemastery@3.20.0-alpha.4'
 
 # pnpm 11.7's verify-deps-before-run spawns a bare `pnpm install` whose
 # supply-chain re-verification ignores the minimumReleaseAgeExclude list

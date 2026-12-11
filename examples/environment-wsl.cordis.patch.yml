@@ -1,9 +1,9 @@
 # Minimal profile patch fragment (`$DSH_HOME/profiles/<name>/cordis.patch.yml`)
-# for opting into the official `@deepseek-ai/dsh-environment` WSL transports
+# for opting into the official `@deepseek-ai/dsh-exec-host` WSL transports
 # (`environment-wsl-config` auto-discovery OR explicit single-distro `environment-wsl`).
 #
 # Prerequisites:
-# 1. Your profile already loads `@deepseek-ai/dsh-environment`.
+# 1. Your profile already loads `@deepseek-ai/dsh-exec-host`.
 # 2. The target WSL distro provides Node `^24.22.3 || >=26.13.1` for `daemon.js`
 #    (checked automatically by `doctor` under `tools.node`).
 #

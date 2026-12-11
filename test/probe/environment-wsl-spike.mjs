@@ -15,14 +15,14 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
-import EnvironmentRegistry from "@deepseek-ai/dsh-environment";
+import ExecHostRegistry from "@deepseek-ai/dsh-exec-host";
 
 const require = createRequire(import.meta.url);
-const envDir = dirname(require.resolve("@deepseek-ai/dsh-environment/package.json"));
+const envDir = dirname(require.resolve("@deepseek-ai/dsh-exec-host/package.json"));
 const zodEntry = require.resolve("zod", { paths: [envDir] });
 const { z } = await import(pathToFileURL(zodEntry).href);
 
-const daemonPath = require.resolve("@deepseek-ai/dsh-environment/daemon.js");
+const daemonPath = require.resolve("@deepseek-ai/dsh-exec-host/daemon.js");
 const bytes = readFileSync(daemonPath);
 const digest = createHash("sha256").update(bytes).digest("hex");
 const dir = join("/tmp", "dsh-p11", digest);
@@ -42,7 +42,7 @@ const workspace = process.cwd();
 
 /**
  * Open a channel to a fresh daemon process (optionally inside bwrap).
- * @returns {import("@deepseek-ai/dsh-environment").EnvironmentChannel} the channel.
+ * @returns {import("@deepseek-ai/dsh-exec-host").ExecHostChannel} the channel.
  */
 function openChannel() {
   const argv = confined
@@ -78,13 +78,13 @@ function openChannel() {
 
 const ctx = new Context();
 console.error("[spike] booting registry");
-ctx.plugin(EnvironmentRegistry);
+ctx.plugin(ExecHostRegistry);
 await new Promise((resolve) => setTimeout(resolve, 100));
-const handle = ctx.environments.handle("wsl-ubuntu");
-ctx.environments.register({ handle, displayName: "ubuntu" }, { open: async () => openChannel() });
-console.error("[spike] registered:", handle, "confined:", confined, "list:", JSON.stringify(ctx.environments.list()));
+const handle = ctx.execHosts.handle("wsl-ubuntu");
+ctx.execHosts.register({ handle, displayName: "ubuntu" }, { open: async () => openChannel() });
+console.error("[spike] registered:", handle, "confined:", confined, "list:", JSON.stringify(ctx.execHosts.list()));
 
-const run = ctx.environments.define(async (/** @type {EchoArgs} */ { text }, env) => {
+const run = ctx.execHosts.define(async (/** @type {EchoArgs} */ { text }, env) => {
   console.error("[spike] function running in daemon");
   const result = await env.exec(["sh", "-c", `printf '%s' ${text}`]);
   const written = await env.fs.readFile("/etc/hostname", "utf8");
@@ -102,7 +102,7 @@ try {
   ]);
   console.log("RUN RESULT:", JSON.stringify(result));
   if (confined) {
-    const escape = ctx.environments.define(async (/** @type {EscapeArgs} */ { path }, env) => {
+    const escape = ctx.execHosts.define(async (/** @type {EscapeArgs} */ { path }, env) => {
       await env.fs.writeFile(path, "x");
       return { wrote: true };
     }, {

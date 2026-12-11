@@ -298,7 +298,7 @@ await check("a mounted environment registry is reported as unconfined", () => {
   const base = { checks: [], summary: { ok: 1 } };
   const merged = mergeEnvironmentReport(
     base,
-    environmentSnapshot({ get: (name) => name === "environments" ? {} : undefined }),
+    environmentSnapshot({ get: (name) => name === "execHosts" ? {} : undefined }),
   );
   const row = merged.checks.find((entry) => entry.id === "environment.unconfined");
   assert.equal(row?.status, "warn");
@@ -312,7 +312,7 @@ await check("the tool reports a mounted environment registry in its digest", asy
   const ctx = {
     get: (/** @type {string} */ name) => name === "doctor"
       ? async () => READY
-      : name === "environments" ? {} : undefined,
+      : name === "execHosts" ? {} : undefined,
     tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
     workingDirectory: { ensure: async () => DISTRO_UNC },
   };

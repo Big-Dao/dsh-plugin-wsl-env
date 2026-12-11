@@ -1,6 +1,6 @@
 /**
  * Cordis provider `environment-wsl-config`: discovers installed WSL distros via
- * `wsl.exe -l -q` and lazily registers each as a confined `ctx.environments`
+ * `wsl.exe -l -q` and lazily registers each as a confined `ctx.execHosts`
  * handle (`wsl-<distro>`), tracking additions and removals without displacing
  * explicit `environment-wsl` registrations.
  *
@@ -13,7 +13,7 @@
 import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
-import type { EnvironmentRegistry, EnvironmentTransport } from "@deepseek-ai/dsh-environment";
+import type { ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import { type SocketIsolation } from "./socket-isolation.js";
 /** Internal Docker Desktop helper distros excluded by default. */
 export declare const DEFAULT_EXCLUDED_DISTROS: readonly ["docker-desktop", "docker-desktop-data"];
@@ -125,8 +125,8 @@ export declare function filterDiscoveredDistros(distros: readonly string[], opti
 }): string[];
 /** Options for {@link createWslConfigDiscovery}. */
 export interface WslConfigDiscoveryOptions {
-    /** Target registry (`ctx.environments`). */
-    environments: EnvironmentRegistry;
+    /** Target registry (`ctx.execHosts`). */
+    execHosts: ExecHostRegistry;
     /** Discovery function returning raw distro names. */
     discover: () => Promise<readonly string[]>;
     /** Include filter. */
@@ -136,7 +136,7 @@ export interface WslConfigDiscoveryOptions {
     /** Whether handles created by this discovery are confined. */
     confined?: boolean;
     /** Transport factory per discovered distro. */
-    createTransport: (distro: string) => EnvironmentTransport;
+    createTransport: (distro: string) => ExecHostTransport;
 }
 /** Handle lifecycle controller returned by {@link createWslConfigDiscovery}. */
 export interface WslConfigDiscoveryController {
@@ -148,7 +148,7 @@ export interface WslConfigDiscoveryController {
     handles: () => string[];
 }
 /**
- * Reconcile discovered WSL distros against `ctx.environments`. Leaves existing
+ * Reconcile discovered WSL distros against `ctx.execHosts`. Leaves existing
  * handles untouched, removes owned handles for vanished distros, and avoids
  * colliding with explicit registrations owned by other providers.
  *
@@ -157,10 +157,10 @@ export interface WslConfigDiscoveryController {
  */
 export declare function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): WslConfigDiscoveryController;
 /**
- * Start automatic WSL distro discovery on `ctx.environments` and clean up
+ * Start automatic WSL distro discovery on `ctx.execHosts` and clean up
  * all discovered registrations on Cordis scope disposal.
  *
- * @param ctx - Cordis plugin context providing `environments` (and optional `logger`).
+ * @param ctx - Cordis plugin context providing `execHosts` (and optional `logger`).
  * @param config - validated discovery & confinement config.
  */
 export declare function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void;

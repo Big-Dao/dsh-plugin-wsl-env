@@ -610,7 +610,7 @@ The modules' logical layers (R0): **core** (mechanics with no runtime peer
 dependency: paths, bwrap, the agent protocol, the fsio mechanics, the doctor
 collectors), **confinement** (sandbox / scope / isolation), **provider** (the
 `ctx.shell`/`ctx.fs`/`ctx.subprocess` takeovers), **environment** (the official
-`ctx.environments` integration) and **integration** (panel, doctor, prompt
+`ctx.execHosts` integration) and **integration** (panel, doctor, prompt
 adapters). The style gate's layering check lets only provider/integration
 modules import `@deepseek-ai/*` at runtime; core/confinement runtime imports
 stay peer-free (`import type` is allowed — it creates no runtime dependency).
@@ -660,13 +660,13 @@ src/doctor-live.ts           merges the live resident's status into a collected
 src/doctor-process.ts        the bounded doctor subprocess collector shared by the
                              report and command runners
 src/doctor-report.ts         in-process doctor collector used by the tool
-src/environment-watch.ts     in-app doctor watch for a mounted ctx.environments
+src/environment-watch.ts     in-app doctor watch for a mounted ctx.execHosts
                              registry with confined/unconfined handle status
 src/environment-wsl-config.ts automatic WSL distro discovery provider for
-                             ctx.environments (lazy registration + cleanup)
+                             ctx.execHosts (lazy registration + cleanup)
 src/environment-wsl-core.ts  peer-free environment daemon staging, distro
                              Node check, and confined bwrap+scope transport
-src/environment-wsl.ts       explicit single-distro ctx.environments provider
+src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
 src/file-reference-wsl.ts    the distro-side `@`-completion traversal — built,
                              tested, not yet wired (see above)
 src/fs-decisions.ts          the filesystem provider's policy decisions (pure,

@@ -8,6 +8,13 @@
 官方冲突，并积极推动 WSL 被官方收纳**。中文页为权威；不是发布承诺。
 契约依据已核对上游 master 源码（§2）；裁决点见 §8。
 
+**2026-12-12 更新（命名变更）**：DSH `0.3.0-alpha.1` 已将
+`@deepseek-ai/dsh-environment` 更名为 `@deepseek-ai/dsh-exec-host`，Cordis
+服务 `ctx.environments` 更名为 `ctx.execHosts`，daemon banner 变为
+`dsh-exec-host-daemon`。下文保留 2026-11-30 的设计与取证原貌（包名/服务名
+按当时版本书写）；插件中的 `environment-wsl` 与 `environment-wsl-config`
+已迁移到新包。
+
 ## 0. 结论摘要
 
 1. **官方 environment provider 契约开放且简单**：`EnvironmentTransport`

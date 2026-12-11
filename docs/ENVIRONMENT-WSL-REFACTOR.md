@@ -10,6 +10,14 @@ and actively pushing WSL adoption upstream**. The Chinese page is the
 authority; this is not a release promise. The contract basis is checked
 against upstream master sources (§2); decision points are in §8.
 
+**2026-12-12 update (rename)**: DSH `0.3.0-alpha.1` renamed
+`@deepseek-ai/dsh-environment` to `@deepseek-ai/dsh-exec-host`, the Cordis
+service `ctx.environments` to `ctx.execHosts`, and the daemon banner to
+`dsh-exec-host-daemon`. The analysis below keeps its 2026-11-30 wording
+(package and service names as they were then); the plugin's
+`environment-wsl` and `environment-wsl-config` providers are migrated to the
+new package.
+
 ## 0. Summary
 
 1. **The official environment provider contract is open and simple**:

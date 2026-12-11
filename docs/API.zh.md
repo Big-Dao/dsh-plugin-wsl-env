@@ -17,7 +17,7 @@
 | `./subprocess` | `WslSubprocessRuntime` | 终端与子进程运行时 |
 | `./preflight` | `wsl-preflight` 行 | 会话启动预检提示（亦在插件加载时以 `startup: true` 执行一次） |
 | `./cwd-prompt` | `wsl-cwd-prompt` 行 | 将运行时上下文工作目录改写为发行版 POSIX 路径 |
-| `./environment-wsl` | `environment-wsl` 行（可选 `ctx.environments` 提供者） | 将单个 WSL 发行版注册到官方 `ctx.environments`，按协议 1.0 在 `bwrap` 与可选 systemd user scope 内运行 `@deepseek-ai/dsh-environment/daemon.js`（支持 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation` 与 `interopVisibility`） |
+| `./environment-wsl` | `environment-wsl` 行（可选 `ctx.execHosts` 提供者） | 将单个 WSL 发行版注册到官方 `ctx.execHosts`，按协议 1.0 在 `bwrap` 与可选 systemd user scope 内运行 `@deepseek-ai/dsh-exec-host/daemon.js`（支持 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation` 与 `interopVisibility`） |
 | `./environment-wsl-config` | `environment-wsl-config` 行（可选发现提供者） | 通过 `wsl.exe -l -q` 自动发现 WSL 发行版并惰性注册 `wsl-<distro>` 执行环境句柄（不覆盖显式 `environment-wsl` 行；透传 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation` 与 `interopVisibility`） |
 | `./file-reference-wsl` | `traversalArgv`、`parseTraversalListing`、`FileReferenceTraversal`、… | `@` 补全用的发行版侧文件遍历策略（纯库，已构建并测试但尚未接入组合行，详见 ARCHITECTURE） |
 | `./wsl-doctor-tool` | `wsl-doctor-tool` 行 | `wsl_doctor` 模型工具：支持按范围（`depth`、`section`）进行进程内诊断 |
@@ -35,5 +35,7 @@
 | `./update-check` | `wsl-update-check` 行 | 每日更新检查（事实存储与宿主委托检查） |
 
 `./<name>/locale/*.json` 子路径提供 Plugins 页面显示元数据及运行时消息目录；`./package.json` 导出包清单。
+
+可选 `environment-wsl` / `environment-wsl-config` 行依赖 `@deepseek-ai/dsh-exec-host`；该包自 DSH `0.3.0-alpha.1` 起才发布，因此这两行实际要求 DSH `>= 0.3.0-alpha.1`（清单中的 peer 下限与 `engines.dsh` 保持一致）。
 
 稳定性说明：工具名称与错误码属于对外 API（见 [MIGRATION.zh.md](MIGRATION.zh.md)）；各运行时行的配置项定义见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。

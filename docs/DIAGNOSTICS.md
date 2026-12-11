@@ -213,9 +213,9 @@ preset realm, the standalone run) adds no row.
 
 ### Environment registry (in-app only)
 
-The shipped `ctx.environments` transports are not sandboxes: a function's fs
+The shipped `ctx.execHosts` transports are not sandboxes: a function's fs
 and exec use the execution process's own permissions (upstream
-`docs/subsystems/environment.md`). A composition that mounts the registry
+`docs/subsystems/exec-host.md`). A composition that mounts the registry
 while a WSL session is active — and this plugin registers no confined WSL
 transport yet — lets tool I/O bypass the bwrap fence. The standalone CLI cannot
 see services, so the in-app surfaces append `environment.unconfined`: `warn`

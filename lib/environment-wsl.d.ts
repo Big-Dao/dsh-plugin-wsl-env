@@ -1,7 +1,7 @@
 /**
  * Cordis provider `environment-wsl`: registers one named WSL distro as an
- * official `ctx.environments` execution environment using
- * `@deepseek-ai/dsh-environment/daemon.js` inside a distro-side `bwrap`
+ * official `ctx.execHosts` execution host using
+ * `@deepseek-ai/dsh-exec-host/daemon.js` inside a distro-side `bwrap`
  * profile (and optional systemd user scope).
  *
  * This is a TypeScript source built to `lib/environment-wsl.js`; edit THIS
@@ -117,10 +117,10 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     killGraceMs: z<number, number, "defined">;
 }>>, "plain">;
 /**
- * Register a single configured WSL distro on `ctx.environments` and clean up
+ * Register a single configured WSL distro on `ctx.execHosts` and clean up
  * on Cordis scope disposal.
  *
- * @param ctx - Cordis plugin context providing `environments`.
+ * @param ctx - Cordis plugin context providing `execHosts`.
  * @param config - validated plugin config.
  */
 export declare function apply(ctx: Context, config: WslEnvironmentConfig): void;

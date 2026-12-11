@@ -1,8 +1,8 @@
 /**
  * Peer-free core for official-compatible `environment-wsl` and
- * `environment-wsl-config` providers (`@deepseek-ai/dsh-environment`).
+ * `environment-wsl-config` providers (`@deepseek-ai/dsh-exec-host`).
  *
- * Keeps protocol framing inside `@deepseek-ai/dsh-environment/daemon.js` while
+ * Keeps protocol framing inside `@deepseek-ai/dsh-exec-host/daemon.js` while
  * contributing what the upstream local/SSH transports explicitly leave out:
  * content-addressed daemon staging in distro cache, distro Node version
  * validation (`^24.22.3 || >=26.13.1`), distro-side `bwrap` confinement
@@ -19,7 +19,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import type { EnvironmentChannel, EnvironmentOpenContext, EnvironmentTransport } from "@deepseek-ai/dsh-environment";
+import type { ExecHostChannel, ExecHostOpenContext, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import { pinnedWindowsEnv } from "./agent.js";
 import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, validateDenyReadsConfig } from "./deny-reads.js";
@@ -32,19 +32,19 @@ import { socketMasksFor, type SocketIsolation } from "./socket-isolation.js";
 import { ensureWritableRoots } from "./writable-roots.js";
 import { DEFAULT_WSL_PATH, linuxHome, runCapture } from "./wsl.js";
 
-/** Upstream `dsh-environment/daemon.js` supported Node versions. */
+/** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
 export const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";
 
 const DIGEST_RE = /^[0-9a-f]{64}$/u;
 const NODE_SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)/u;
-const BANNER_RE = /^\/\/\s*dsh-environment-daemon\s+(\{.*\})\s*$/u;
+const BANNER_RE = /^\/\/\s*dsh-exec-host-daemon\s+(\{.*\})\s*$/u;
 const STDERR_CAP_BYTES = 4096;
 const STDERR_TAIL_CHARS = 512;
 const MIN_KILL_GRACE_MS = 100;
 export const DEFAULT_KILL_GRACE_MS = 2000;
 const MAX_NODE_TIMEOUT_MS = 2_147_483_647;
 
-/** Parsed metadata from line 1 of `@deepseek-ai/dsh-environment/daemon.js`. */
+/** Parsed metadata from line 1 of `@deepseek-ai/dsh-exec-host/daemon.js`. */
 export interface EnvironmentDaemonBanner {
   readonly version?: string;
   readonly protocol?: { readonly major: number; readonly minor: number } | number;
@@ -55,7 +55,7 @@ export interface EnvironmentDaemonBanner {
 
 /**
  * Parse the protocol-1.0 JSON banner carried on line 1 of `daemon.js`
- * (`// dsh-environment-daemon {...}`). Returns `undefined` when absent or
+ * (`// dsh-exec-host-daemon {...}`). Returns `undefined` when absent or
  * malformed so older/custom daemon bundles stay stageable.
  */
 export function parseDaemonBanner(source: string | Buffer): EnvironmentDaemonBanner | undefined {
@@ -117,7 +117,7 @@ function wslProbeArgv(wslPath: string, argv: readonly string[]): string[] {
 }
 
 /**
- * Check whether a `node -v` string satisfies `@deepseek-ai/dsh-environment/daemon.js`
+ * Check whether a `node -v` string satisfies `@deepseek-ai/dsh-exec-host/daemon.js`
  * (`^24.22.3 || >=26.13.1`).
  *
  * @param version - raw stdout from `node -v` (with or without leading `v`).
@@ -170,14 +170,14 @@ export function environmentDaemonCacheScript(digest: string, protocolMajor?: num
 }
 
 /**
- * Locate the official `@deepseek-ai/dsh-environment/daemon.js` bundle shipped by
+ * Locate the official `@deepseek-ai/dsh-exec-host/daemon.js` bundle shipped by
  * the peer package.
  *
  * @returns host path to `daemon.js`.
  */
 export function resolveDefaultDaemonPath(): string {
   const require = createRequire(import.meta.url);
-  return require.resolve("@deepseek-ai/dsh-environment/daemon.js");
+  return require.resolve("@deepseek-ai/dsh-exec-host/daemon.js");
 }
 
 const stagedDaemons = new Map<string, Promise<string>>();
@@ -358,7 +358,7 @@ export async function resolveDistroNode(options: ResolveNodeOptions): Promise<st
     if (!isSupportedDaemonNode(rawVersion)) {
       throw new Error(
         `environment-wsl: distro "${options.distro || "default"}" has Node "${rawVersion || "unknown"}" at "${nodePath}", ` +
-          `which is incompatible with @deepseek-ai/dsh-environment/daemon.js (require ${DAEMON_NODE_RANGE}).`,
+          `which is incompatible with @deepseek-ai/dsh-exec-host/daemon.js (require ${DAEMON_NODE_RANGE}).`,
       );
     }
     return rawVersion;
@@ -527,14 +527,14 @@ function defaultStopScope({ wslPath, distro, unit }: { wslPath: string; distro: 
 }
 
 /**
- * Create an official `EnvironmentTransport` that runs `@deepseek-ai/dsh-environment/daemon.js`
+ * Create an official `ExecHostTransport` that runs `@deepseek-ai/dsh-exec-host/daemon.js`
  * inside a WSL distro over stdio, wrapped in `bwrap` and (when usable/enabled)
  * a transient systemd user scope with `sessionLimits` and `killGraceMs` escalation.
  *
  * @param options - transport configuration and optional test seams.
- * @returns `EnvironmentTransport` ready to pass to `ctx.environments.register`.
+ * @returns `ExecHostTransport` ready to pass to `ctx.execHosts.register`.
  */
-export function createWslEnvironmentTransport(options: WslEnvironmentTransportOptions): EnvironmentTransport {
+export function createWslEnvironmentTransport(options: WslEnvironmentTransportOptions): ExecHostTransport {
   const wslPath = options.wslPath ?? DEFAULT_WSL_PATH;
   const nodePath = options.nodePath && options.nodePath.length > 0 ? options.nodePath : "node";
   const sandboxMode = options.sandboxMode ?? "workspace-write";
@@ -549,7 +549,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
   validateDenyReadsConfig(options.denyReads);
 
   return {
-    async open(context: EnvironmentOpenContext): Promise<EnvironmentChannel> {
+    async open(context: ExecHostOpenContext): Promise<ExecHostChannel> {
       context.signal.throwIfAborted();
 
       const checkNode = options.checkNode

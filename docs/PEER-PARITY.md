@@ -4,13 +4,17 @@ The agent substrate's text mechanics (`lib/fsio-text.js`) and its provider
 orchestration messages (`lib/fs-substrate.js`, `lib/fsio-agent.js`) are a
 deliberate replica of the pinned peer's fsio module, so the model reads the
 same refusal dialect on both substrates. Both the **read path** and the
-**edit path** now hold end to end against `dsh-fs-local@0.2.3-alpha.4`. This
-file records the verification against the real peers.
+**edit path** held end to end against `dsh-fs-local@0.2.3-alpha.4`. This
+file records the verification against the real peers. The dev pins moved to
+`0.3.0-alpha.1` on 2026-12-12; the bump note below records what was compared
+against that line and what was not.
 
 - Peers: `@deepseek-ai/dsh-fs-local@0.2.3-alpha.4` and
-  `@deepseek-ai/dsh-util-file-operations@0.2.3-alpha.4` (the exact versions the
-  devDependencies pin; since alpha.4 the shared file-operation rules live in
-  the latter), plus `@deepseek-ai/dsh-fs@0.2.3-alpha.4` for the `FsVersion`
+  `@deepseek-ai/dsh-util-file-operations@0.2.3-alpha.4` (the versions the
+  devDependencies pinned when this walk ran; the pins moved to
+  `0.3.0-alpha.1` on 2026-12-12 — see the bump note below — and since alpha.4
+  the shared file-operation rules live in the latter), plus
+  `@deepseek-ai/dsh-fs@0.2.3-alpha.4` for the `FsVersion`
   brand the local package imports. The peer range floor `>=0.2.3-alpha.3`
   was verified against the alpha.3 line on 2026-12-01 and shows no string or
   behavior difference to alpha.4 (see the re-walks below). Divergence 2 is
@@ -266,6 +270,36 @@ base rejection `:162`) and `dsh-bash-local` at 332 lines (spill anchors `:31`,
 `:110`). Every replicated string, guard and declared divergence survived
 verbatim; only the line anchors and the file that owns them moved. No source
 change was needed.
+
+## 0.3.0-alpha.1 pin bump (2026-12-12)
+
+The dev pins moved to `0.3.0-alpha.1` with the environment-provider migration
+(`@deepseek-ai/dsh-environment` → `@deepseek-ai/dsh-exec-host`); the peer
+range floor stays `>=0.2.3-alpha.3`. The four packages above were diffed
+between `dsh-v0.2.3-alpha.4` and `dsh-v0.3.0-alpha.1`:
+
+- `dsh-fs-local`: `src/` is unchanged, so the local lock ordering, the
+  windowed/streamed reads, the Win32 replace hooks and the self-move guard are
+  byte-identical and every replicated string still holds.
+- `dsh-util-file-operations`: adds the `readRegular` operation (compound
+  resolve, stat and bounded UTF-8 read) and renames `ctx.environments` to
+  `ctx.execHosts` in comments. It is additive: `readRegular` is not on the
+  `FileSystem` seam yet and no shipped consumer calls it, while `text`,
+  `bytes`, `edit` and the `FS_*` dialect are untouched, so the replica
+  (`lib/fsio-text.js`) still matches.
+- `dsh-fs`: comment-only wording (`environment` → `execution host`) plus
+  `HarnessError` now imported from `@deepseek-ai/dsh-error` instead of
+  `@deepseek-ai/dsh-llm`; `writeBytes`, `FS_ERROR_CODES` and `FsVersion`
+  stand.
+- `dsh-bash-local`: `LocalBashExecutor` now reports a `program`
+  (`{ dialect: 'bash', executable: 'bash' }`) and spawns through it; the
+  collect-budget/spill anchors named above are unchanged, and the plugin's
+  `WslShellExecutor` inherits both.
+
+The table's line anchors were not re-walked against the new tarballs; the
+string and divergence assertions that pin the replica
+(`test/fs-substrate.test.mjs`, `test/fsio-agent.test.mjs`) pass on the bumped
+pins.
 
 ## Maintenance
 

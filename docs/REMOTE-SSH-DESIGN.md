@@ -11,6 +11,11 @@ the rename evaluation stay open. This file is not a release promise; the
 Chinese page is the authority. The decision record is §10; items marked as
 assumptions must be re-verified per §5 before implementation.
 
+**2026-12-12 update (rename)**: DSH `0.3.0-alpha.1` renamed
+`@deepseek-ai/dsh-environment` to `@deepseek-ai/dsh-exec-host` and the Cordis
+service `ctx.environments` to `ctx.execHosts`; names below stay as they were
+written in this 2026-11-30 record.
+
 ## 0. Summary (with the 2026-11-30 decision)
 
 > **Decision: do not build SSH ourselves (§10).** Official SSH environment

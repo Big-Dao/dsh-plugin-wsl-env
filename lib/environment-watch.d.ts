@@ -1,8 +1,8 @@
 /**
  * The in-app doctor's environment-registry watch.
  *
- * The official `ctx.environments` service runs tool functions in a remote
- * execution process (upstream `docs/subsystems/environment.md`). Its shipped
+ * The official `ctx.execHosts` service runs tool functions in a remote
+ * execution process (upstream `docs/subsystems/exec-host.md`). Its shipped
  * transports are not sandboxes: a function's fs and exec use the execution
  * process's own permissions. A WSL session that mounts the registry without a
  * confined WSL transport therefore lets tool I/O bypass this plugin's bwrap
@@ -27,7 +27,7 @@ export interface EnvironmentWatchContext {
 }
 /** Whether the official environment registry is mounted in this context. */
 export interface EnvironmentWatchSnapshot {
-    /** The `ctx.environments` service is registered. */
+    /** The `ctx.execHosts` service is registered. */
     readonly mounted: boolean;
     /** Registered handles backed by confined WSL transports. */
     readonly confinedHandles?: readonly string[];
@@ -49,17 +49,17 @@ export interface EnvironmentMergeReport {
     summary?: Record<string, number>;
 }
 /**
- * Mark one `ctx.environments` handle as served by a confined WSL transport so
+ * Mark one `ctx.execHosts` handle as served by a confined WSL transport so
  * the in-app doctor can report `environment.confined` when every registered
  * handle is confined.
  *
- * @param environments - the live `ctx.environments` service object.
- * @param handle - string handle registered on `environments`.
+ * @param execHosts - the live `ctx.execHosts` service object.
+ * @param handle - string handle registered on `execHosts`.
  * @returns idempotent disposer removing `handle` on teardown.
  */
-export declare function markConfinedWslEnvironment(environments: object, handle: string): () => void;
+export declare function markConfinedWslEnvironment(execHosts: object, handle: string): () => void;
 /**
- * Read whether `ctx.environments` is mounted in this context and which of its
+ * Read whether `ctx.execHosts` is mounted in this context and which of its
  * handles are backed by confined WSL transports.
  *
  * A context that cannot look services up (a test seam, the standalone CLI

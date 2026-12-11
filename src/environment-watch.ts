@@ -1,8 +1,8 @@
 /**
  * The in-app doctor's environment-registry watch.
  *
- * The official `ctx.environments` service runs tool functions in a remote
- * execution process (upstream `docs/subsystems/environment.md`). Its shipped
+ * The official `ctx.execHosts` service runs tool functions in a remote
+ * execution process (upstream `docs/subsystems/exec-host.md`). Its shipped
  * transports are not sandboxes: a function's fs and exec use the execution
  * process's own permissions. A WSL session that mounts the registry without a
  * confined WSL transport therefore lets tool I/O bypass this plugin's bwrap
@@ -29,7 +29,7 @@ export interface EnvironmentWatchContext {
 
 /** Whether the official environment registry is mounted in this context. */
 export interface EnvironmentWatchSnapshot {
-  /** The `ctx.environments` service is registered. */
+  /** The `ctx.execHosts` service is registered. */
   readonly mounted: boolean;
   /** Registered handles backed by confined WSL transports. */
   readonly confinedHandles?: readonly string[];
@@ -49,15 +49,15 @@ const CONFINED_HANDLES_SYMBOL = Symbol.for("dsh-plugin-wsl-env.confinedHandles")
 
 /**
  * Read or initialize the confined-handles set stored directly on the underlying
- * `environments` service (traversing Cordis service proxies cleanly).
+ * `execHosts` service (traversing Cordis service proxies cleanly).
  */
-function confinedHandleSet(environments: object, create: boolean): Set<string> | undefined {
-  const carrier = environments as Record<symbol, Set<string> | undefined>;
+function confinedHandleSet(execHosts: object, create: boolean): Set<string> | undefined {
+  const carrier = execHosts as Record<symbol, Set<string> | undefined>;
   let handles = carrier[CONFINED_HANDLES_SYMBOL];
   if (handles === undefined && create) {
     handles = new Set<string>();
     try {
-      Object.defineProperty(environments, CONFINED_HANDLES_SYMBOL, {
+      Object.defineProperty(execHosts, CONFINED_HANDLES_SYMBOL, {
         value: handles,
         enumerable: false,
         configurable: true,
@@ -71,16 +71,16 @@ function confinedHandleSet(environments: object, create: boolean): Set<string> |
 }
 
 /**
- * Mark one `ctx.environments` handle as served by a confined WSL transport so
+ * Mark one `ctx.execHosts` handle as served by a confined WSL transport so
  * the in-app doctor can report `environment.confined` when every registered
  * handle is confined.
  *
- * @param environments - the live `ctx.environments` service object.
- * @param handle - string handle registered on `environments`.
+ * @param execHosts - the live `ctx.execHosts` service object.
+ * @param handle - string handle registered on `execHosts`.
  * @returns idempotent disposer removing `handle` on teardown.
  */
-export function markConfinedWslEnvironment(environments: object, handle: string): () => void {
-  const handles = confinedHandleSet(environments, true);
+export function markConfinedWslEnvironment(execHosts: object, handle: string): () => void {
+  const handles = confinedHandleSet(execHosts, true);
   handles?.add(handle);
   let active = true;
   return () => {
@@ -91,7 +91,7 @@ export function markConfinedWslEnvironment(environments: object, handle: string)
 }
 
 /**
- * Read whether `ctx.environments` is mounted in this context and which of its
+ * Read whether `ctx.execHosts` is mounted in this context and which of its
  * handles are backed by confined WSL transports.
  *
  * A context that cannot look services up (a test seam, the standalone CLI
@@ -105,7 +105,7 @@ export function environmentSnapshot(ctx: EnvironmentWatchContext): EnvironmentWa
   if (typeof lookup !== "function") return { mounted: false };
   let value: unknown;
   try {
-    value = lookup("environments");
+    value = lookup("execHosts");
   } catch {
     // A context that refuses the read contributes no evidence, exactly as an
     // absent service does; the doctor reports only what it could observe.
@@ -161,15 +161,15 @@ export function mergeEnvironmentReport<T extends EnvironmentMergeReport>(report:
         id: "environment.confined",
         status: "ok",
         title: "WSL environment registry",
-        detail: `ctx.environments is served by confined WSL transport(s): ${confined.join(", ")}`,
+        detail: `ctx.execHosts is served by confined WSL transport(s): ${confined.join(", ")}`,
       }
     : {
         id: "environment.unconfined",
         status: "warn",
         title: "WSL environment registry",
         detail: unconfined.length > 0
-          ? `ctx.environments has unconfined handle(s) (${unconfined.join(", ")}); tool functions outside confined WSL transports can bypass the bwrap fence`
-          : "ctx.environments is mounted; the shipped transports are not sandboxes, and this plugin registers no confined WSL transport, so tool functions can bypass the bwrap fence",
+          ? `ctx.execHosts has unconfined handle(s) (${unconfined.join(", ")}); tool functions outside confined WSL transports can bypass the bwrap fence`
+          : "ctx.execHosts is mounted; the shipped transports are not sandboxes, and this plugin registers no confined WSL transport, so tool functions can bypass the bwrap fence",
         remedy: "configure environment-wsl / environment-wsl-config with sandbox enabled, or remove unconfined environment providers from this profile (docs/DIAGNOSTICS.md)",
       };
   const checks = [...(report.checks ?? []), check];

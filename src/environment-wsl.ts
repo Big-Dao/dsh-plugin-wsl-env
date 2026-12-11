@@ -1,7 +1,7 @@
 /**
  * Cordis provider `environment-wsl`: registers one named WSL distro as an
- * official `ctx.environments` execution environment using
- * `@deepseek-ai/dsh-environment/daemon.js` inside a distro-side `bwrap`
+ * official `ctx.execHosts` execution host using
+ * `@deepseek-ai/dsh-exec-host/daemon.js` inside a distro-side `bwrap`
  * profile (and optional systemd user scope).
  *
  * This is a TypeScript source built to `lib/environment-wsl.js`; edit THIS
@@ -14,7 +14,7 @@
 import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
-import type { EnvironmentRegistry } from "@deepseek-ai/dsh-environment";
+import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 import { validateDenyReadsConfig } from "./deny-reads.js";
 import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
@@ -68,7 +68,7 @@ export interface WslEnvironmentConfig {
 }
 
 export const name = "environment-wsl";
-export const inject = ["environments"];
+export const inject = ["execHosts"];
 
 export const Config = z.object({
   distro: z.string().default(""),
@@ -100,10 +100,10 @@ export const Config = z.object({
 });
 
 /**
- * Register a single configured WSL distro on `ctx.environments` and clean up
+ * Register a single configured WSL distro on `ctx.execHosts` and clean up
  * on Cordis scope disposal.
  *
- * @param ctx - Cordis plugin context providing `environments`.
+ * @param ctx - Cordis plugin context providing `execHosts`.
  * @param config - validated plugin config.
  */
 export function apply(ctx: Context, config: WslEnvironmentConfig): void {
@@ -114,8 +114,8 @@ export function apply(ctx: Context, config: WslEnvironmentConfig): void {
   validateDenyReadsConfig(config.denyReads);
   validateWritableRootsConfig(config.writableRoots);
   validateWritableRootsByDistroConfig(config.writableRootsByDistro);
-  const environments = ctx.get("environments") as EnvironmentRegistry | undefined;
-  if (environments === undefined) return;
+  const execHosts = ctx.get("execHosts") as ExecHostRegistry | undefined;
+  if (execHosts === undefined) return;
   const handleName = config.handle.trim() || `wsl-${distro}`;
   const displayName = config.displayName.trim() || distro;
   const transport = createWslEnvironmentTransport({
@@ -141,11 +141,11 @@ export function apply(ctx: Context, config: WslEnvironmentConfig): void {
   });
   const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
   ctx.effect(() => {
-    const unregister = environments.register(
-      { handle: environments.handle(handleName), displayName },
+    const unregister = execHosts.register(
+      { handle: execHosts.handle(handleName), displayName },
       transport,
     );
-    const unmark = confined ? markConfinedWslEnvironment(environments, handleName) : () => {};
+    const unmark = confined ? markConfinedWslEnvironment(execHosts, handleName) : () => {};
     return () => {
       unmark();
       unregister();

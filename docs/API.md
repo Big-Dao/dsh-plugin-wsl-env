@@ -20,7 +20,7 @@ this page is the quick tour.
 | `./subprocess` | `WslSubprocessRuntime` | the terminal/subprocess runtime |
 | `./preflight` | the `wsl-preflight` row | session-start advisories (and once at plugin load with `startup: true`) |
 | `./cwd-prompt` | the `wsl-cwd-prompt` row | rewrites the runtime context's working directory to the distro's POSIX form |
-| `./environment-wsl` | the `environment-wsl` row (optional `ctx.environments` provider) | registers one WSL distro on official `ctx.environments`, running `@deepseek-ai/dsh-environment/daemon.js` under protocol 1.0 inside distro-side `bwrap` and optional systemd user scope (supports explicit/auto `ripgrepPath`, `killGraceMs`, `denyReads`, `socketIsolation`, and `interopVisibility`) |
+| `./environment-wsl` | the `environment-wsl` row (optional `ctx.execHosts` provider) | registers one WSL distro on official `ctx.execHosts`, running `@deepseek-ai/dsh-exec-host/daemon.js` under protocol 1.0 inside distro-side `bwrap` and optional systemd user scope (supports explicit/auto `ripgrepPath`, `killGraceMs`, `denyReads`, `socketIsolation`, and `interopVisibility`) |
 | `./environment-wsl-config` | the `environment-wsl-config` row (optional discovery provider) | discovers WSL distros via `wsl.exe -l -q` and lazily registers `wsl-<distro>` environment handles without displacing explicit `environment-wsl` rows (forwards `ripgrepPath`, `killGraceMs`, `denyReads`, `socketIsolation`, and `interopVisibility`) |
 | `./file-reference-wsl` | `traversalArgv`, `parseTraversalListing`, `FileReferenceTraversal`, … | the distro-side traversal strategy for `@` completion (pure library — built and tested, not yet wired to a row; see ARCHITECTURE) |
 | `./wsl-doctor-tool` | the `wsl-doctor-tool` row | the `wsl_doctor` model tool: in-process diagnosis with scoping (`depth`, `section`) |
@@ -39,6 +39,11 @@ this page is the quick tour.
 
 The `./<name>/locale/*.json` subpaths carry the Plugins-page display metadata
 and the runtime message catalogs; `./package.json` re-exports the manifest.
+
+The optional `environment-wsl` / `environment-wsl-config` rows depend on
+`@deepseek-ai/dsh-exec-host`, first published with DSH `0.3.0-alpha.1`, so
+those rows require DSH `>= 0.3.0-alpha.1` (the manifest's peer floor stays
+aligned with `engines.dsh`).
 
 Stability: tool names and error codes are API (docs/MIGRATION.md); the
 runtime rows' config keys are documented in docs/CONFIGURATION.md.

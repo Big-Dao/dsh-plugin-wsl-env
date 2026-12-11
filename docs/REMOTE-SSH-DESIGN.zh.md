@@ -8,6 +8,11 @@ environments-ssh 已发布并快速迭代（证据见 §7 / §8.5），重复投
 WSL 深度、方案 D 分层与改名评估仍开放。本文不是发布承诺，中文页为权威。
 裁决记录见 §10；实现前须按 §5 复核标注为假设的条目。
 
+**2026-12-12 更新（命名变更）**：DSH `0.3.0-alpha.1` 已将
+`@deepseek-ai/dsh-environment` 更名为 `@deepseek-ai/dsh-exec-host`，Cordis
+服务 `ctx.environments` 更名为 `ctx.execHosts`；下文保留 2026-11-30
+记录中的原始写法。
+
 ## 0. 结论摘要（含 2026-11-30 裁决）
 
 > **裁决：不再自建 SSH（§10）。** 官方 SSH environment 已活跃（§8.5），

@@ -8,6 +8,8 @@
 
 Turns a WSL 2 distro into the execution environment of a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) desktop session: commands, files and the terminal all run inside the distro, while the harness stays on Windows. DeepSeek Harness ships in two forms — an npm CLI with a web UI, and a desktop app for macOS and Windows; this plugin serves one combination only, the desktop app on Windows with the project in a WSL 2 distro. No service installed in the distro, no port opened; confined commands run under the `bubblewrap` sandbox.
 
+> **This is the legacy line for DeepSeek Harness `0.2.2-rc.5` (the public stable build).** Release versions read `<x.y.z>-legacy.<n>` and publish under the npm `legacy` dist-tag — `latest` and `next` are never moved by them. The main line moved to DSH `>=0.2.3-alpha.3` on 2026-12-01 and its releases are refused by 0.2.2-rc.5, so on the stable build install this branch's version (`dsh-plugin-wsl-env@0.31.1-legacy.1`, or the `legacy` tag) instead.
+
 ![Without the plugin: the desktop app runs entirely on Windows — commands land in CMD/PowerShell, files reach the distro over a 9p share](docs/screenshots/without-plugin.svg)
 
 ![With the plugin: the GUI and model calls stay on Windows, commands and files run in the distro, joined by one stdio pipe](docs/screenshots/with-plugin.svg)

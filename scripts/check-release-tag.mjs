@@ -12,7 +12,9 @@
  * `-prerelease`: a tag can match such a version exactly and still be something
  * no release step knows how to handle.
  *
- * The second form prints `next` for a prerelease and `latest` otherwise. The
+ * The second form prints `legacy` for a `-legacy.<n>` prerelease (the
+ * maintenance line for DSH 0.2.2-rc.5, which must never move `latest` or
+ * `next`), `next` for any other prerelease, and `latest` otherwise. The
  * dist-tag policy lives here rather than in a list of "known" prerelease
  * identifiers in the workflow: `0.30.0-preview.1` is a valid prerelease, and
  * under such a list it moved `latest`.
@@ -54,11 +56,12 @@ export function isPrerelease(version) {
  * `latest`, and "prerelease" is the semver definition — any `-segment` — not
  * a list of identifiers somebody remembered.
  * @param {string} version - a version {@link isReleaseVersion} accepts.
- * @returns {"latest" | "next"} the dist-tag.
+ * @returns {"latest" | "next" | "legacy"} the dist-tag.
  * @throws {Error} when the version is not a release version.
  */
 export function distTagFor(version) {
   if (!isReleaseVersion(version)) throw new Error(`${JSON.stringify(version)} is not a release version (MAJOR.MINOR.PATCH with an optional -prerelease)`);
+  if (version.split("-")[1]?.startsWith("legacy.") === true) return "legacy";
   return isPrerelease(version) ? "next" : "latest";
 }
 

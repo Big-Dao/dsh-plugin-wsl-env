@@ -104,9 +104,16 @@ check("check-release-tag answers the dist-tag for any prerelease, and refuses a 
     assert.equal(isReleaseVersion(bad), false, `${JSON.stringify(bad)} is not a release version`);
     assert.throws(() => distTagFor(bad), /is not a release version/, JSON.stringify(bad));
   }
+  // The legacy maintenance line (DSH 0.2.2-rc.5) publishes under its own tag:
+  // a `-legacy.n` prerelease must never move `latest` or `next`.
+  for (const version of ["0.31.1-legacy.1", "1.2.3-legacy.7"]) {
+    assert.equal(isPrerelease(version), true, `${version} is a prerelease`);
+    assert.equal(distTagFor(version), "legacy", `${version} publishes as legacy`);
+  }
   const current = run("check-release-tag.mjs", ["--dist-tag"]);
   assert.equal(current.status, 0, current.stderr);
-  assert.equal(current.stdout.trim(), isPrerelease(PKG.version) ? "next" : "latest", "the workflow's dist-tag comes from the script");
+  const expectedTag = PKG.version.includes("-legacy.") ? "legacy" : isPrerelease(PKG.version) ? "next" : "latest";
+  assert.equal(current.stdout.trim(), expectedTag, "the workflow's dist-tag comes from the script");
 
   // A tag can match its version exactly while the version is unusable; the
   // gate refuses that too, from a copy of the script over another manifest.

@@ -16,7 +16,16 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.31.1-legacy.1] - 2026-12-12
+
 ### Changed
+
+- **This is the legacy maintenance line for DeepSeek Harness 0.2.2-rc.5.**
+  The main line moved to DSH `>=0.2.3-alpha.3` on 2026-12-01 (the framework
+  line moved with it), so its releases are refused by the public stable build.
+  This branch keeps the rc.5 dev pins, peer floors and standard preset, and
+  publishes under the `legacy` npm dist-tag — `latest` and `next` are never
+  moved by it. No functional change from 0.31.0 beyond the release plumbing.
 
 - **The peer canary follows only the `@deepseek-ai/dsh-*` line and runs the
   peer-reading gates.** cordis and schemastery keep their dev pins — each dsh

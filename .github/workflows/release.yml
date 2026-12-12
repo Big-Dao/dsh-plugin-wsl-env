@@ -90,7 +90,7 @@ jobs:
       contents: read
     env:
       # Harness compatibility floor; keep in step with docs/PEER-PARITY.md.
-      DSH_OFFICIAL_HARNESS_VERSION: "0.2.2-rc.2"
+      DSH_OFFICIAL_HARNESS_VERSION: "0.2.2-rc.5"
       DSH_WSL_ENV_DISTRO: ${{ vars.DSH_WSL_ENV_DISTRO || 'Ubuntu-24.04' }}
       DSH_WSL_ENV_PROFILE: ${{ vars.DSH_WSL_ENV_PROFILE || 'wsl' }}
     steps:
@@ -312,7 +312,7 @@ jobs:
       contents: write
       issues: write
     env:
-      DSH_OFFICIAL_HARNESS_VERSION: "0.2.2-rc.2"
+      DSH_OFFICIAL_HARNESS_VERSION: "0.2.2-rc.5"
       DSH_WSL_ENV_DISTRO: ${{ vars.DSH_WSL_ENV_DISTRO || 'Ubuntu-24.04' }}
       DSH_WSL_ENV_PROFILE: ${{ vars.DSH_WSL_ENV_PROFILE || 'wsl' }}
       GH_TOKEN: ${{ github.token }}

@@ -240,6 +240,26 @@ release published to a mirror is not a release.
 
 A manual publish does not create the GitHub Release, so do step 7 by hand.
 
+## 5.1. The legacy line
+
+`legacy-dsh-0-2-2-rc5` is the maintenance branch for DeepSeek Harness
+`0.2.2-rc.5`, the public stable build. The main line moved to
+`>=0.2.3-alpha.3` on 2026-12-01 and its releases are refused by rc.5, so the
+stable build needs a version built from this branch.
+
+- Versions read `<x.y.z>-legacy.<n>` (currently `0.31.1-legacy.1`). The
+  `-legacy.` prerelease is what `scripts/check-release-tag.mjs --dist-tag`
+  maps to the `legacy` npm dist-tag; `latest` and `next` are never moved.
+- The branch keeps the rc.5 dev pins, the rc.5 peer floors (`>=0.2.2-rc.5`,
+  cordis `^4.1.0`, schemastery `^3.19.0`) and the rc.5 standard preset
+  (`tool-office`, where the main line's preset says `tool-document`).
+- `DSH_OFFICIAL_HARNESS_VERSION` in `release.yml` stays at the rc.5 pin; the
+  smoke installs the candidate into that harness.
+- Scope is security and blocker fixes only, cherry-picked from the main line
+  when the code is line-independent. New features land on the main line.
+- Publish exactly as below: tag `v0.31.1-legacy.1` and the workflow publishes
+  with `--tag legacy`.
+
 ## 6. Verify on the registry
 
 `npm publish` prints `+ dsh-plugin-wsl-env@x.y.z` when the upload is accepted. That

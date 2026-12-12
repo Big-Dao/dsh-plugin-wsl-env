@@ -8,6 +8,8 @@
 
 把 WSL 2 发行版变成 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 桌面会话的执行环境：命令、文件、终端都在发行版内运行，harness 留在 Windows。DeepSeek Harness 有两种形态——带 Web UI 的 npm CLI，与 macOS/Windows 桌面应用；本插件只服务其中一种组合：Windows 桌面应用 + WSL 2 中的项目。发行版内不装服务、不开端口；受限命令经 `bubblewrap` 沙箱。
 
+> **这是面向 DeepSeek Harness `0.2.2-rc.5`（公开稳定版）的 legacy 线。** 发行版本号形如 `<x.y.z>-legacy.<n>`，发布到 npm 的 `legacy` dist-tag——不会移动 `latest` 或 `next`。主线已于 2026-12-01 移到 DSH `>=0.2.3-alpha.3`，其发行版会被 0.2.2-rc.5 拒绝；因此在稳定版上请安装本分支的版本（`dsh-plugin-wsl-env@0.31.1-legacy.1`，或 `legacy` 标签）。
+
 ![没有插件：桌面应用全部运行在 Windows——命令落在 CMD/PowerShell，文件经 9p 共享访问发行版](screenshots/without-plugin.zh.svg)
 
 ![有插件：界面与模型调用留在 Windows，命令与文件进发行版，中间只有一条 stdio 管道](screenshots/with-plugin.zh.svg)

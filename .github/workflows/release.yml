@@ -289,6 +289,10 @@ jobs:
           [ "$CANDIDATE_INTEGRITY" = "$served_integrity" ] || { echo "integrity mismatch: the registry's tarball is not the smoke candidate" >&2; exit 1; }
           [ "$served_readme" = "README.md" ] || { echo "readmeFilename is '$served_readme', expected README.md" >&2; exit 1; }
       - name: GitHub Release, notes from the changelog
+        # This branch only ever ships `<x.y.z>-legacy.<n>` versions. GitHub must
+        # not call any of them the repository's Latest release: the main line
+        # owns that label, and the legacy line exists for hosts the main line
+        # refuses.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -296,6 +300,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
             --notes-file release-notes.md \
+            --prerelease \
             --verify-tag
   # Re-checks what npm actually serves: downloads the exact published version
   # (never `latest` or a dist tag), proves its integrity equals the registry's,

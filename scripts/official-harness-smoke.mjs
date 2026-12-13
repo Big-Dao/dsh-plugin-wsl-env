@@ -19,7 +19,13 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const RESULTS_FILE = join(ROOT, "test", "probe", ".scratch", "official-harness-smoke.results");
-export const CDN_BASE = "https://download.deepseek.com/dsh-desk/bin/win-x64";
+/**
+ * The official CDN splits desktop builds into `stable/`, `develop/` and
+ * `nightly/`; the un-channelled root still serves only old builds (0.2.x).
+ * Release evidence uses the published stable channel.
+ */
+export const CDN_CHANNEL = "stable";
+export const CDN_BASE = `https://download.deepseek.com/dsh-desk/bin/win-x64/${CDN_CHANNEL}`;
 export const PACKAGE_NAME = "dsh-plugin-wsl-env";
 /**
  * The signer the official Windows installer is expected to carry. The CDN

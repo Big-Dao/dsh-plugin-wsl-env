@@ -3,6 +3,8 @@
 The packaging proposal (layout, seam index, boot-test gaps) is
 [promotion-pack.md](promotion-pack.md). The remote-workspace proposal (POSIX identity for WSL/SSH on Windows) is
 [proposal-remote-workspaces.md](proposal-remote-workspaces.md).
+The rc.1 execution-host proposal (WSL provider plus the bound-tool surface) is
+[proposal-exec-host-wsl.md](proposal-exec-host-wsl.md).
 
 
 > 内部文档。记录"如果上游未来收编（或我们按其架构品味重构），本插件到

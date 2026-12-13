@@ -5,6 +5,12 @@ Status: filed upstream as
 (Ideas), 2026-12-01. The posted body is the English section first; the 中文版
 follows the divider. This file stays as the record.
 
+> 2026-12-14: the family was renamed `environment-*` → `exec-host-*` in
+> `0.3.0-alpha.1`, and the implementation now also covers managed
+> Node/ripgrep bootstrap and the execution-host tool surface. The current
+> shape is [proposal-exec-host-wsl.md](proposal-exec-host-wsl.md); this file
+> remains the record of the original filing.
+
 ---
 
 ## English

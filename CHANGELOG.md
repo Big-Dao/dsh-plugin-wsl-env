@@ -16,6 +16,13 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-14
+
+This release follows DSH `0.3.0-rc.1` and makes a WSL distro a first-class
+execution host: managed Node bootstrap, the official host-picker example, a
+pinned execution-host tool contract, and doctor coverage for the narrower
+Layer B tool surface.
+
 ### Changed
 
 - **The optional WSL execution-host providers follow DSH 0.3.0-alpha.1's

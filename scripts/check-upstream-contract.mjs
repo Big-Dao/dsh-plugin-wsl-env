@@ -29,6 +29,9 @@
  *      `inheritedSpawnSpec` from the upstream prototype.
  *   7. fsio-mirror check: asserts the upstream `fs-local` fsio module still
  *      exports the four helpers this plugin mirrors or calls.
+ *   8. Execution-host tool check: asserts the upstream tools this plugin's
+ *      WSL host example relies on still declare `host: 'bound'`, so a selected
+ *      execution host can route them.
  *
  *   node scripts/check-upstream-contract.mjs [--upstream <dir>] [--json] [--strict-upgrades]
  *
@@ -74,6 +77,25 @@ export const FSIO_MIRROR_EXPORTS = Object.freeze([
   "readByteWindow",
   "streamWholeText",
 ]);
+
+/**
+ * Tools that must keep `host: 'bound'` upstream for the WSL execution-host
+ * example to route them. Omitted tools are local-only under host selection;
+ * this list is the core machine-touching surface, not every tool.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+export const EXEC_HOST_BOUND_SOURCES = Object.freeze({
+  bash: "packages/shell/tool-bash/src/index.ts",
+  read: "packages/fs/tool-fs/src/read.ts",
+  write: "packages/fs/tool-fs/src/write.ts",
+  edit: "packages/fs/tool-fs/src/edit.ts",
+  apply_patch: "packages/fs/tool-fs/src/apply-patch.ts",
+  read_image: "packages/fs/tool-fs/src/read-image.ts",
+  glob: "packages/fs/tool-fs-search/src/glob.ts",
+  grep: "packages/fs/tool-fs-search/src/grep.ts",
+  run_code: "packages/core/tool-registry-ptc/src/index.ts",
+});
 
 /**
  * Upgrade-guide slugs (`<versionDir>/<slug>`) already audited against this
@@ -287,6 +309,40 @@ export function auditFsioMirror(upstreamDir) {
     else errors.push(`upstream fs-local/fsio.ts no longer exports ${name}; align src/fsio-text.ts — see docs/UPSTREAM-FSIO-EXPORT.md`);
   }
   return { errors, found };
+}
+
+/**
+ * Audit the tools the WSL execution-host example routes. A selected execution
+ * host only runs tools declaring `host: 'bound'`; if one of these drops the
+ * declaration (or moves), the example silently turns that call into
+ * `HOST_UNSUPPORTED`.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], bound: string[] }} execution-host tool verdict.
+ */
+export function auditExecHostTools(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @type {string[]} */
+  const bound = [];
+  for (const [name, relative] of Object.entries(EXEC_HOST_BOUND_SOURCES)) {
+    const path = join(upstreamDir, relative);
+    if (!existsSync(path)) {
+      errors.push(
+        `execution-host tool "${name}" source is missing at ${relative}; update scripts/check-upstream-contract.mjs — see docs/EXEC-HOST-TOOLS.md`,
+      );
+      continue;
+    }
+    const text = readFileSync(path, "utf8");
+    if (/\bhost:\s*['"]bound['"]/u.test(text)) bound.push(name);
+    else {
+      errors.push(
+        `execution-host tool "${name}" no longer declares host: 'bound' in ${relative}; ` +
+          "a selected WSL host would refuse it — see docs/EXEC-HOST-TOOLS.md",
+      );
+    }
+  }
+  return { errors, bound };
 }
 
 /**
@@ -674,7 +730,7 @@ function upstreamVersionOf(pkgIndex) {
 }
 
 /**
- * Run all seven upstream contract checks against `upstreamDir`.
+ * Run all eight upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
  * @returns {{
@@ -687,6 +743,7 @@ function upstreamVersionOf(pkgIndex) {
  *   clientContracts: { slots: string[], externalFactories: string[], contextMenuTargets: string[] },
  *   spawnSeam: { upstreamArity: number | undefined, pluginArity: number | undefined },
  *   fsioMirror: { found: string[] },
+ *   execHostTools: { bound: string[] },
  *   presetDiffs: string[],
  *   upgrades: { total: number, unreviewed: string[], warnings: string[] },
  * }} structured verdict.
@@ -710,6 +767,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const clientCheck = auditClientContracts(clientContracts, resolvedUpstream, { dualFaceActive });
   const spawnSeam = auditSpawnSeam(resolvedUpstream, pluginRoot);
   const fsioMirror = auditFsioMirror(resolvedUpstream);
+  const execHostTools = auditExecHostTools(resolvedUpstream);
 
   const presetPath = join(resolvedUpstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
   const presetDiffs = existsSync(presetPath)
@@ -723,6 +781,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     ...clientCheck.errors,
     ...spawnSeam.errors,
     ...fsioMirror.errors,
+    ...execHostTools.errors,
     ...presetDiffs.map((diff) => `preset parity: ${diff}`),
     ...(strictUpgrades ? upgrades.warnings : []),
   ];
@@ -741,6 +800,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     clientContracts,
     spawnSeam: { upstreamArity: spawnSeam.upstreamArity, pluginArity: spawnSeam.pluginArity },
     fsioMirror: { found: fsioMirror.found },
+    execHostTools: { bound: execHostTools.bound },
     presetDiffs,
     upgrades,
   };
@@ -790,7 +850,7 @@ export function main(argv) {
       `${label} upstream contract check against dsh ${result.upstreamVersion} (${result.upstreamDir})`,
     );
     console.log(
-      `  disabled rows checked: ${result.disabledRows.length}, client slots: ${result.clientContracts.slots.length}, external factories: ${result.clientContracts.externalFactories.length}, spawn seam: ${result.spawnSeam.upstreamArity ?? "?"}/${result.spawnSeam.pluginArity ?? "?"}, fsio mirror: ${result.fsioMirror.found.length}/${FSIO_MIRROR_EXPORTS.length}, upgrade guides reviewed: ${result.upgrades.total - result.upgrades.unreviewed.length}/${result.upgrades.total}`,
+      `  disabled rows checked: ${result.disabledRows.length}, client slots: ${result.clientContracts.slots.length}, external factories: ${result.clientContracts.externalFactories.length}, spawn seam: ${result.spawnSeam.upstreamArity ?? "?"}/${result.spawnSeam.pluginArity ?? "?"}, fsio mirror: ${result.fsioMirror.found.length}/${FSIO_MIRROR_EXPORTS.length}, exec-host tools: ${result.execHostTools.bound.length}/${Object.keys(EXEC_HOST_BOUND_SOURCES).length}, upgrade guides reviewed: ${result.upgrades.total - result.upgrades.unreviewed.length}/${result.upgrades.total}`,
     );
     for (const warning of result.warnings) console.log(`  WARN  ${warning}`);
     for (const error of result.errors) console.error(`  ERR   ${error}`);

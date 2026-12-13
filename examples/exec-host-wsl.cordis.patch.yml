@@ -26,6 +26,11 @@
 # distro. For a full WSL session, open a `\\wsl.localhost\<distro>\...` workspace
 # so `preset-wsl` targets the same distro; the host option alone leaves the
 # Session's local workspace where it was.
+#
+# Host-bound tools (the ones that move): bash, read, write, edit, apply_patch,
+# read_image, glob, grep, run_code. document_*, present and lsp are local-only
+# and fail with HOST_UNSUPPORTED while a host is selected; use the `preset-wsl`
+# Layer A path for those workflows. See docs/EXEC-HOST-TOOLS.md.
 
 - id: exec-host
   name: '@deepseek-ai/dsh-exec-host'

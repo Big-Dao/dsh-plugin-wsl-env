@@ -33,13 +33,13 @@ const renderedCwdLine = (/** @type {string} */ path) => `Current working directo
 /**
  * A stand-in cordis context: captures both listeners `apply` registers and
  * answers the live-agent sweep.
- * @param {Array<unknown>} events - captured [event, listener] pairs.
+ * @param {Array<unknown>} events - captured [event, listener, options] triples.
  * @param {{ list: () => unknown[] }} [agents] - the sweep's answer.
  * @returns {Record<string, unknown>} the context.
  */
 const fakeCtx = (events, agents) => ({
-  on: (/** @type {string} */ event, /** @type {unknown} */ listener) => {
-    events.push([event, listener]);
+  on: (/** @type {string} */ event, /** @type {unknown} */ listener, /** @type {unknown} */ options) => {
+    events.push([event, listener, options]);
     return () => true;
   },
   agents,
@@ -118,15 +118,20 @@ const checks = [];
 const check = (name, body) => checks.push([name, body]);
 
 check("apply registers the created hook and one waterfall listener", () => {
-  /** @type {Array<[string, unknown]>} */
+  /** @type {Array<[string, unknown, unknown]>} */
   const events = [];
   apply(/** @type {any} */ (fakeCtx(events)));
   assert.deepEqual(events.map(([event]) => event), ["agent/created", "system-prompt/assemble"]);
   assert.equal(events.filter(([event]) => event === "system-prompt/assemble").length, 1);
+  assert.deepEqual(
+    events.find(([event]) => event === "system-prompt/assemble")?.[2],
+    { prepend: true },
+    "the rewrite is outermost so the harness's own working-directory listener cannot overwrite it",
+  );
 });
 
 check("a distro agent installs a same-name scoped entry", () => {
-  /** @type {Array<[string, unknown]>} */
+  /** @type {Array<[string, unknown, unknown]>} */
   const events = [];
   apply(/** @type {any} */ (fakeCtx(events)));
   const hook = /** @type {(payload: unknown) => void} */ (events[0]?.[1]);
@@ -219,6 +224,23 @@ check("policyText covers the modes and never falls back to a Windows spelling", 
   assert.doesNotMatch(unknown, /wsl\.localhost|C:\\/u);
 });
 
+check("a selected execution host's directory wins over the local cwd", () => {
+  const agent = /** @type {any} */ ({ session: { header: { cwd: "C:\\Users\\you\\proj" } } });
+  const workingDirectory = {
+    get: () => "C:\\Users\\you\\proj",
+    host: () => ({ cwd: POSIX }),
+  };
+  assert.equal(entryText(agent, workingDirectory), renderedCwdLine(POSIX));
+
+  const policy = policyText(
+    { mode: "workspace-write", workspaceRoot: "C:\\Users\\you\\proj" },
+    "C:\\Users\\you\\proj",
+    POSIX,
+  );
+  assert.match(policy, /"\/home\/you\/proj"/u);
+  assert.doesNotMatch(policy, /C:\\/u);
+});
+
 check("posixPath translates UNC and refuses Windows spellings", () => {
   assert.equal(posixPath(UNC), POSIX);
   assert.equal(posixPath(POSIX), POSIX);
@@ -290,38 +312,41 @@ check("an agent without a context installs nothing", () => {
 });
 
 check("the sweep installs into already-live agents", () => {
-  /** @type {Array<[string, unknown]>} */
+  /** @type {Array<[string, unknown, unknown]>} */
   const events = [];
   const { agent, entry } = fakeAgent();
   apply(/** @type {any} */ (fakeCtx(events, { list: () => [agent] })));
   assert.ok(entry(), "the sweep installed the shadow entry");
 });
 
-check("the waterfall listener rewrites the assembled entry", async () => {
-  /** @type {Array<[string, unknown]>} */
+check("the waterfall listener rewrites the final assembly after inner listeners run", async () => {
+  /** @type {Array<[string, unknown, unknown]>} */
   const events = [];
   apply(/** @type {any} */ (fakeCtx(events)));
   const listener = /** @type {(assembly: unknown, context: unknown, next: () => Promise<unknown>) => Promise<unknown>} */ (events.find((/** @type {unknown[]} */ pair) => pair[0] === "system-prompt/assemble")?.[1]);
+  // The harness's own prepend listener writes the canonical host directory
+  // back after its next(); this next() models that final assembly.
   const entry = { name: "working-directory:current", text: renderedCwdLine(UNC), interpolate: false };
-  const out = await listener({ contexts: [entry] }, {}, async () => /** @type {any} */ ({ contexts: [entry] }));
+  const out = await listener({ contexts: [] }, {}, async () => /** @type {any} */ ({ contexts: [entry] }));
   assert.equal(entry.text, renderedCwdLine(POSIX));
   assert.deepEqual(/** @type {{contexts: unknown[]}} */ (out).contexts, [entry], "the rewrite is in place, not a copy");
 });
 
 check("the waterfall listener passes host paths and other contexts through", async () => {
-  /** @type {Array<[string, unknown]>} */
+  /** @type {Array<[string, unknown, unknown]>} */
   const events = [];
   apply(/** @type {any} */ (fakeCtx(events)));
   const listener = /** @type {(assembly: unknown, context: unknown, next: () => Promise<unknown>) => Promise<unknown>} */ (events.find((/** @type {unknown[]} */ pair) => pair[0] === "system-prompt/assemble")?.[1]);
   const drive = { name: "working-directory:current", text: renderedCwdLine("C:\\Users\\you\\proj") };
   const other = { name: "wsl-preflight", text: `preflight: "${UNC}" is confined` };
-  await listener({ contexts: [drive, other] }, {}, async () => /** @type {any} */ ({}));
+  const out = await listener({ contexts: [] }, {}, async () => /** @type {any} */ ({ contexts: [drive, other] }));
+  assert.deepEqual(/** @type {{contexts: unknown[]}} */ (out).contexts, [drive, other]);
   assert.equal(drive.text, renderedCwdLine("C:\\Users\\you\\proj"));
   assert.equal(other.text, `preflight: "${UNC}" is confined`);
 });
 
 check("the waterfall listener survives hostile shapes", async () => {
-  /** @type {Array<[string, unknown]>} */
+  /** @type {Array<[string, unknown, unknown]>} */
   const events = [];
   apply(/** @type {any} */ (fakeCtx(events)));
   const listener = /** @type {(assembly: unknown, context: unknown, next: () => Promise<unknown>) => Promise<unknown>} */ (events.find(([event]) => event === "system-prompt/assemble")?.[1]);

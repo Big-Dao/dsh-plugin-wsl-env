@@ -10,6 +10,12 @@ and actively pushing WSL adoption upstream**. The Chinese page is the
 authority; this is not a release promise. The contract basis is checked
 against upstream master sources (§2); decision points are in §8.
 
+**2026-12-13 update (managed Node)**: `environment-wsl` now installs the
+execution-host release's pinned Node 24.22.3 into the distro cache on demand,
+with a SHA-256 check and a host-download fallback; `bootstrapNode: false`
+restores the manual prerequisite. The Layer B Node cost is no longer a manual
+install step, while Layer A remains zero-Node.
+
 **2026-12-12 update (rename)**: DSH `0.3.0-alpha.1` renamed
 `@deepseek-ai/dsh-environment` to `@deepseek-ai/dsh-exec-host`, the Cordis
 service `ctx.environments` to `ctx.execHosts`, and the daemon banner to

@@ -134,6 +134,10 @@ interface CwdPromptAgent {
  */
 interface WorkingDirectorySlice {
     get?: (session: unknown) => string | undefined;
+    /** The execution host the Session selected, when the harness exposes it. */
+    host?: (session: unknown) => {
+        readonly cwd?: string;
+    } | undefined;
 }
 /** The cordis context slice this service consumes. */
 type CwdPromptContext = {
@@ -143,7 +147,9 @@ type CwdPromptContext = {
     agents?: {
         list: () => CwdPromptAgent[];
     };
-    on: ((event: "agent/created", listener: (payload: unknown) => unknown) => () => boolean) & ((event: "system-prompt/assemble", listener: AssembleListener) => () => boolean);
+    on: ((event: "agent/created", listener: (payload: unknown) => unknown) => () => boolean) & ((event: "system-prompt/assemble", listener: AssembleListener, options?: {
+        prepend?: boolean;
+    }) => () => boolean);
     get?: (name: string) => unknown;
 };
 /**
@@ -160,11 +166,12 @@ type CwdPromptContext = {
  */
 export declare function rewriteQuotedUnc(text: string): string;
 /**
- * The rewritten entry text for one assembly: ask the harness's service for the
- * CURRENT directory (a mid-session `cd` must show), fall back to the session
- * header's original cwd, and translate only WSL UNC spellings. Everything the
- * regex cannot see passes through untouched, so a host session receives the
- * shipped text byte for byte.
+ * The rewritten entry text for one assembly: prefer the selected execution
+ * host's directory, then ask the harness's service for the CURRENT local
+ * directory (a mid-session `cd` must show), fall back to the session header's
+ * original cwd, and translate only WSL UNC spellings. Everything the regex
+ * cannot see passes through untouched, so a host session receives the shipped
+ * text byte for byte.
  *
  * @param agent - the agent the assembly runs inside.
  * @param workingDirectory - the harness's service, when resolvable.
@@ -188,13 +195,14 @@ export declare function posixPath(value: string | undefined): string | undefined
  *
  * @param policy - the host policy resolution, when the service is available.
  * @param cwd - the session's workspace, used when the policy root is not POSIX.
+ * @param hostCwd - the selected execution host's directory, when one is selected.
  * @returns the model-facing policy text.
  */
 export declare function policyText(policy: {
     mode?: string;
     workspaceRoot?: string;
     additionalWritableRoots?: readonly string[];
-} | undefined, cwd: string): string;
+} | undefined, cwd: string, hostCwd?: string): string;
 /**
  * Mount the rewrite.
  *

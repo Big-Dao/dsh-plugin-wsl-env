@@ -56,7 +56,7 @@ Remove-VM dsh-a4-clean -Force; Remove-Item C:\Hyper-V\dsh-a4\* -Recurse -Force
 ## Known limits, stated up front
 
 - The harness measures the **npm `alpha` channel** (`@deepseek-ai/dsh@alpha`), because the
-  plugin's `engines.dsh` floor (`>=0.2.3-alpha.3`) is ahead of the desktop installer's
+  plugin's `engines.dsh` floor (`>=0.3.0-rc.1`) is ahead of the desktop installer's
   stable build (`0.2.2-rc.5`). A run against the stable desktop build is expected to stop at
   `incompatible-version`; that is a compatibility fact, not a harness failure.
 - The guest is LTSC evaluation media: 90-day licence, no Store. That is a feature here

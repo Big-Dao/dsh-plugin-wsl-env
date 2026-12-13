@@ -1,11 +1,12 @@
 /**
- * Peer-free core for official-compatible `environment-wsl` and
- * `environment-wsl-config` providers (`@deepseek-ai/dsh-exec-host`).
+ * Provider core for official-compatible `environment-wsl` and
+ * `environment-wsl-config` (`@deepseek-ai/dsh-exec-host`). It imports the
+ * peer at runtime for the daemon and its pinned bootstrap release.
  *
  * Keeps protocol framing inside `@deepseek-ai/dsh-exec-host/daemon.js` while
  * contributing what the upstream local/SSH transports explicitly leave out:
- * content-addressed daemon staging in distro cache, distro Node version
- * validation (`^24.22.3 || >=26.13.1`), distro-side `bwrap` confinement
+ * content-addressed daemon staging in distro cache, distro Node validation and
+ * managed bootstrap (`^24.22.3 || >=26.13.1`), distro-side `bwrap` confinement
  * (fail-closed), and systemd user scope supervision (`sessionSandbox: "auto"`).
  *
  * This is a TypeScript source built to `lib/environment-wsl-core.js`; edit THIS
@@ -21,6 +22,8 @@ import { type SessionLimits } from "./session-scope.js";
 import { type SocketIsolation } from "./socket-isolation.js";
 /** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
 export declare const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";
+/** The pinned Node release the managed bootstrap installs. */
+export declare const MANAGED_NODE_VERSION: string;
 export declare const DEFAULT_KILL_GRACE_MS = 2000;
 /** Parsed metadata from line 1 of `@deepseek-ai/dsh-exec-host/daemon.js`. */
 export interface EnvironmentDaemonBanner {
@@ -119,6 +122,94 @@ export interface ResolveNodeOptions {
  * @returns verified Node version string (trimmed).
  */
 export declare function resolveDistroNode(options: ResolveNodeOptions): Promise<string>;
+/** One target's pinned Node archive from the execution-host bootstrap release. */
+export interface ManagedNodeBuild {
+    /** Node's distribution target, such as `linux-x64`. */
+    readonly target: string;
+    /** Lowercase SHA-256 of the archive from the release's `SHASUMS256.txt`. */
+    readonly sha256: string;
+    /** Exact Node version. */
+    readonly version: string;
+}
+/**
+ * Resolve the pinned managed Node build for one distro architecture. Only the
+ * glibc Linux targets WSL distributions use are accepted; an unknown
+ * architecture falls back to the system Node with an explicit remedy.
+ *
+ * @param arch - `uname -m` output.
+ * @returns the pinned build.
+ * @throws {Error} when the release has no Linux build for this architecture.
+ */
+export declare function managedNodeBuildForArch(arch: string): ManagedNodeBuild;
+/**
+ * The distro-side installer script: reuse a verified managed Node, otherwise
+ * download the pinned archive with `curl`, verify its SHA-256, extract it into
+ * the content-addressed cache and print the binary path. No shell string is
+ * interpolated without quoting.
+ *
+ * @param build - pinned Node build.
+ * @param source - HTTPS distribution base.
+ * @returns `sh -c` script.
+ */
+export declare function managedNodeDownloadScript(build: ManagedNodeBuild, source: string): string;
+/**
+ * The host-upload fallback: read the verified archive from stdin, extract it
+ * into the same cache and print the binary path. Used when the distro cannot
+ * download directly (no `curl`, proxy, or network policy).
+ *
+ * @param build - pinned Node build.
+ * @returns `sh -c` script expecting the archive on stdin.
+ */
+export declare function managedNodeUploadScript(build: ManagedNodeBuild): string;
+/** Options for {@link installManagedNode}. */
+export interface InstallManagedNodeOptions {
+    /** Target WSL distro name (empty uses WSL default). */
+    distro: string;
+    /** `wsl.exe` path or `.mjs` test seam. */
+    wslPath?: string;
+    /** Cancellation signal. */
+    signal?: AbortSignal;
+    /** HTTPS distribution base; defaults to the upstream one. */
+    source?: string;
+    /** Override `uname -m` detection (tests). */
+    arch?: string;
+    /** Override the pinned build (tests). */
+    build?: ManagedNodeBuild;
+    /** Override distro shell runner (tests). */
+    runShell?: (script: string, signal?: AbortSignal) => Promise<string>;
+    /** Override the stdin archive upload (tests). */
+    copyArchive?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
+    /** Override HTTPS fetch (tests). */
+    fetchBytes?: (url: string, signal?: AbortSignal) => Promise<Buffer>;
+}
+/**
+ * Install the pinned execution-host Node into a distro's user cache and return
+ * its Linux path. Tries the distro's own `curl` first; if that fails (no
+ * curl/proxy/network), downloads on this host, verifies the upstream SHA-256,
+ * and streams the archive to the distro's `tar`.
+ *
+ * @param options - distro, source and test seams.
+ * @returns managed Node binary path inside the distro.
+ */
+export declare function installManagedNode(options: InstallManagedNodeOptions): Promise<string>;
+/** Options for {@link ensureDistroNode}. */
+export interface EnsureDistroNodeOptions extends ResolveNodeOptions {
+    /** Install the pinned managed Node when the system Node is missing or unsupported. Default true. */
+    bootstrap?: boolean;
+    /** HTTPS distribution base for the managed Node. */
+    source?: string;
+    /** Override the managed install (tests). */
+    install?: (signal?: AbortSignal) => Promise<string>;
+}
+/**
+ * Ensure a distro has a daemon-compatible Node. Uses the configured/system
+ * binary when it satisfies {@link DAEMON_NODE_RANGE}; otherwise installs the
+ * upstream-pinned managed Node (unless `bootstrap` is false) and verifies it.
+ *
+ * @param options - distro, node path, bootstrap and test seams.
+ * @returns the node path to launch the daemon with.
+ */
+export declare function ensureDistroNode(options: EnsureDistroNodeOptions): Promise<string>;
 /** Options for {@link resolveDistroRipgrep}. */
 export interface ResolveRipgrepOptions {
     /** Target WSL distro name. */
@@ -185,6 +276,10 @@ export interface WslEnvironmentTransportOptions {
     denyMasks?: BwrapDenyMasks;
     /** Node binary inside distro; defaults to `"node"`. */
     nodePath?: string;
+    /** Install the pinned managed Node when the distro Node is missing/unsupported; default true. */
+    bootstrapNode?: boolean;
+    /** HTTPS distribution base for the managed Node; default `https://nodejs.org/dist`. */
+    nodeSource?: string;
     /** Host path to `daemon.js`; resolves peer export when omitted. */
     daemonPath?: string;
     /** Optional explicit ripgrep binary path/command inside distro (`""` auto-probes `rg`). */
@@ -195,6 +290,8 @@ export interface WslEnvironmentTransportOptions {
     stageDaemon?: (signal?: AbortSignal) => Promise<string>;
     /** Override Node version check (tests). */
     checkNode?: (signal?: AbortSignal) => Promise<string>;
+    /** Override managed-Node resolution (tests); returns the Node path to launch. */
+    ensureNode?: (signal?: AbortSignal) => Promise<string>;
     /** Override ripgrep lookup (tests). */
     resolveRipgrep?: (signal?: AbortSignal) => Promise<string | undefined>;
     /** Override bwrap usability probe (tests). */

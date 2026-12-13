@@ -17,15 +17,20 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
 import ExecHostRegistry, { ExecHostError } from "@deepseek-ai/dsh-exec-host";
 import {
   DAEMON_NODE_RANGE,
   DEFAULT_KILL_GRACE_MS,
   createWslEnvironmentTransport,
+  ensureDistroNode,
   environmentDaemonCacheScript,
+  installManagedNode,
   isSupportedDaemonNode,
+  managedNodeBuildForArch,
+  managedNodeDownloadScript,
+  managedNodeUploadScript,
   parseDaemonBanner,
   resetDistroNodeCacheForTests,
   resetDistroRipgrepCacheForTests,
@@ -44,6 +49,7 @@ import {
 } from "../lib/environment-wsl-config.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
 const envDir = dirname(require.resolve("@deepseek-ai/dsh-exec-host/package.json"));
 const zodEntry = require.resolve("zod", { paths: [envDir] });
@@ -127,6 +133,137 @@ check("environmentDaemonCacheScript validates sha256 digest and emits atomic cac
 
   assert.throws(() => environmentDaemonCacheScript("not-a-digest"), RangeError);
   assert.throws(() => environmentDaemonCacheScript("a".repeat(64) + ";id"), RangeError);
+});
+
+check("managedNodeBuildForArch maps WSL architectures and rejects others", () => {
+  const x64 = managedNodeBuildForArch("x86_64");
+  assert.equal(x64.target, "linux-x64");
+  assert.match(x64.sha256, /^[0-9a-f]{64}$/);
+  const arm = managedNodeBuildForArch("aarch64");
+  assert.equal(arm.target, "linux-arm64");
+  assert.throws(() => managedNodeBuildForArch("i686"), /no managed Node build/u);
+});
+
+check("the execution-host example composes WSL without SSH discovery", () => {
+  const text = readFileSync(join(ROOT, "examples", "exec-host-wsl.cordis.patch.yml"), "utf8");
+  for (const id of ["exec-host", "environment-wsl-config", "tool-exec-host", "client-ui-exec-host"]) {
+    assert.match(text, new RegExp(`id: ${id}\\b`, "u"));
+  }
+  assert.doesNotMatch(text, /exec-host-ssh/u, "the SSH config provider is not part of the WSL composition");
+  assert.match(text, /bootstrapNode: true/u);
+});
+
+check("managed Node installer scripts pin the upstream archive and cache path", () => {
+  const build = managedNodeBuildForArch("x86_64");
+  const download = managedNodeDownloadScript(build, "https://nodejs.org/dist/");
+  assert.match(download, new RegExp(`/v${build.version}/node-v${build.version}-${build.target}\\.tar\\.gz`, "u"));
+  assert.match(download, new RegExp(build.sha256, "u"));
+  assert.match(download, /\.cache\/dsh-wsl\/environment\/node\//u);
+  assert.match(download, /sha256sum/u);
+  assert.match(download, /tar -xzf/u);
+  assert.match(managedNodeUploadScript(build), /cat > "\$tmp"/u);
+  assert.throws(() => managedNodeDownloadScript({ ...build, sha256: "bad" }, "https://x"), RangeError);
+});
+
+check("installManagedNode prefers the distro download and falls back to a verified upload", async () => {
+  const payload = Buffer.from("archive-bytes");
+  const digest = createHash("sha256").update(payload).digest("hex");
+  const build = { target: "linux-x64", sha256: digest, version: "9.9.9" };
+  const distroPath = "/home/u/.cache/dsh-wsl/environment/node/9.9.9/bin/node";
+
+  const downloaded = await installManagedNode({
+    distro: "ubuntu",
+    arch: "x86_64",
+    build,
+    runShell: async (script) => {
+      assert.match(script, /node-v9\.9\.9-linux-x64\.tar\.gz/u);
+      return `${distroPath}\n`;
+    },
+    fetchBytes: async () => { throw new Error("must not fetch when the distro installs"); },
+  });
+  assert.equal(downloaded, distroPath);
+
+  let uploadScript = "";
+  const uploaded = await installManagedNode({
+    distro: "ubuntu",
+    arch: "x86_64",
+    build,
+    runShell: async (script) => {
+      assert.match(script, /node-v9\.9\.9-linux-x64\.tar\.gz/u);
+      throw new Error("curl: not found");
+    },
+    fetchBytes: async (url) => {
+      assert.match(url, /\/v9\.9\.9\/node-v9\.9\.9-linux-x64\.tar\.gz/u);
+      return payload;
+    },
+    copyArchive: async (script, bytes) => {
+      uploadScript = script;
+      assert.deepEqual(bytes, payload);
+      return `${distroPath}\n`;
+    },
+  });
+  assert.equal(uploaded, distroPath);
+  assert.match(uploadScript, new RegExp(digest, "u"));
+  assert.match(uploadScript, /tar -xzf/u);
+});
+
+check("installManagedNode rejects a host archive whose digest differs", async () => {
+  const build = { target: "linux-x64", sha256: "a".repeat(64), version: "9.9.9" };
+  await assert.rejects(
+    () => installManagedNode({
+      distro: "ubuntu",
+      arch: "x86_64",
+      build,
+      runShell: async (script) => {
+        assert.match(script, /node-v9\.9\.9-linux-x64\.tar\.gz/u);
+        throw new Error("curl: not found");
+      },
+      fetchBytes: async () => Buffer.from("not-the-archive"),
+      copyArchive: async () => { throw new Error("must not upload a mismatched archive"); },
+    }),
+    /does not match/u,
+  );
+});
+
+check("ensureDistroNode keeps a compatible system Node and bootstraps only on failure", async () => {
+  resetDistroNodeCacheForTests();
+  /** @type {string[][]} */
+  const seen = [];
+  const run = async (/** @type {string[]} */ argv) => {
+    seen.push(argv);
+    return "v24.22.3";
+  };
+  assert.equal(await ensureDistroNode({ distro: "ubuntu", nodePath: "node", run }), "node");
+  assert.equal(seen.length, 1, "a compatible system Node is not bootstrapped");
+
+  resetDistroNodeCacheForTests();
+  let installCalls = 0;
+  const fallbackRun = async (/** @type {string[]} */ argv) => {
+    if (argv.includes("/managed/node")) return "v24.22.3";
+    throw new Error("node: not found");
+  };
+  const managed = await ensureDistroNode({
+    distro: "ubuntu",
+    nodePath: "node",
+    run: fallbackRun,
+    install: async () => {
+      installCalls += 1;
+      return "/managed/node";
+    },
+  });
+  assert.equal(managed, "/managed/node");
+  assert.equal(installCalls, 1);
+
+  resetDistroNodeCacheForTests();
+  await assert.rejects(
+    () => ensureDistroNode({
+      distro: "ubuntu",
+      nodePath: "node",
+      bootstrap: false,
+      run: async () => { throw new Error("missing"); },
+    }),
+    /Node .* is required|probing it failed/u,
+  );
 });
 
 check("stageEnvironmentDaemon caches success, rejects empty output, and forgets failures", async () => {
@@ -482,6 +619,31 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
   await assert.rejects(
     openEnv.open({ signal: aborted.signal, killGraceMs: 100 }),
     /cancelled early/,
+  );
+});
+
+check("the transport launches the managed Node path resolved by ensureNode", async () => {
+  /** @type {string[]} */
+  let argv = [];
+  const transport = createWslEnvironmentTransport({
+    distro: "ubuntu",
+    wslPath: "wsl.exe",
+    sandbox: false,
+    sessionSandbox: false,
+    nodePath: "node",
+    ensureNode: async () => "/home/u/.cache/dsh-wsl/environment/node/24.22.3/bin/node",
+    stageDaemon: async () => "/home/u/.cache/dsh-wsl/environment/p1/aa/daemon-1.js",
+    resolveRipgrep: async () => undefined,
+    spawnProcess: (_cmd, args) => {
+      argv = [...args];
+      return asSpawned(new FakeChild());
+    },
+  });
+  const channel = await transport.open({ signal: new AbortController().signal, killGraceMs: 25 });
+  channel.close();
+  assert.ok(
+    argv.includes("/home/u/.cache/dsh-wsl/environment/node/24.22.3/bin/node"),
+    "the daemon launches the managed binary, not the bare `node` name",
   );
 });
 

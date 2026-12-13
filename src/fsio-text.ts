@@ -54,6 +54,25 @@ export function notTextError(verb: string, displayPath: string): FsCodedError {
   return new FsCodedError(`cannot ${verb} "${displayPath}": invalid UTF-8 text`, "FS_NOT_TEXT");
 }
 
+/** The peer's stable code for a hunk that did not match its original text. */
+export const PATCH_MISMATCH_CODE = "FS_PATCH_MISMATCH";
+
+/**
+ * Translate the peer matcher's structured failure into the coded refusal the
+ * provider layer publishes, so consumers route on the same code the local
+ * peer emits.
+ *
+ * @param displayPath - the caller-facing path.
+ * @param failure - the peer's first unmatched hunk.
+ * @returns the coded refusal.
+ */
+export function patchMismatchError(displayPath: string, failure: { hunkLineNumber: number, stage: string }): FsCodedError {
+  return new FsCodedError(
+    `cannot patch "${displayPath}": hunk at patch line ${failure.hunkLineNumber} (${failure.stage}) does not match`,
+    PATCH_MISMATCH_CODE,
+  );
+}
+
 /**
  * Decode a buffer as strict UTF-8, rejecting invalid byte sequences the way
  * the peer's fsio does.

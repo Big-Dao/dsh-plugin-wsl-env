@@ -6,8 +6,8 @@ deliberate replica of the pinned peer's fsio module, so the model reads the
 same refusal dialect on both substrates. Both the **read path** and the
 **edit path** held end to end against `dsh-fs-local@0.2.3-alpha.4`. This
 file records the verification against the real peers. The dev pins moved to
-`0.3.0-alpha.1` on 2026-12-12; the bump note below records what was compared
-against that line and what was not.
+`0.3.0-rc.1` on 2026-12-13; the bump notes below record what was compared
+against each line and what was not.
 
 - Peers: `@deepseek-ai/dsh-fs-local@0.2.3-alpha.4` and
   `@deepseek-ai/dsh-util-file-operations@0.2.3-alpha.4` (the versions the
@@ -15,9 +15,12 @@ against that line and what was not.
   `0.3.0-alpha.1` on 2026-12-12 — see the bump note below — and since alpha.4
   the shared file-operation rules live in the latter), plus
   `@deepseek-ai/dsh-fs@0.2.3-alpha.4` for the `FsVersion`
-  brand the local package imports. The peer range floor `>=0.2.3-alpha.3`
-  was verified against the alpha.3 line on 2026-12-01 and shows no string or
-  behavior difference to alpha.4 (see the re-walks below). Divergence 2 is
+  brand the local package imports. The peer range floor was
+  `>=0.2.3-alpha.3` when this walk ran (verified against the alpha.3 line on
+  2026-12-01, with no string or behavior difference to alpha.4 — see the
+  re-walks below); it moved to `>=0.3.0-rc.1` on 2026-12-13 with the
+  `engines.dsh` bump, while the comparisons below stay anchored to the pinned
+  lines named here. Divergence 2 is
   measured against a third peer, `@deepseek-ai/dsh-bash-local@0.2.3-alpha.4` —
   the shell executor carries the collect-budget/spill machinery; `spill` and
   `maxSpillBytes` do not appear in `dsh-fs-local` at all.
@@ -300,6 +303,40 @@ The table's line anchors were not re-walked against the new tarballs; the
 string and divergence assertions that pin the replica
 (`test/fs-substrate.test.mjs`, `test/fsio-agent.test.mjs`) pass on the bumped
 pins.
+
+## 0.3.0-rc.1 pin bump (2026-12-13)
+
+The dev pins, peer floors and `engines.dsh` moved to `0.3.0-rc.1`. The line
+between `dsh-v0.3.0-alpha.1` and `dsh-v0.3.0-rc.1` is 21 commits; every
+package this replica depends on is source-identical:
+
+- `dsh-fs-local`, `dsh-util-file-operations`, `dsh-fs-patch`, `dsh-fs`,
+  `dsh-bash-local`, `dsh-shell`, `dsh-subprocess*`, `dsh-sandbox*` and
+  `dsh-exec-host` have zero `src/` changes between the two tags; only their
+  `package.json` versions moved.
+- `packages/bundle/base/cordis.patch.yml`, `packages/bundle/web-app/cordis.patch.yml`
+  and `packages/bundle/web-app/presets/standard.patch.yml` are byte-identical,
+  so `preset-wsl` needed no regeneration; the snapshot was renamed to
+  `test/fixtures/standard.patch.dsh-0.3.0-rc.1.yml`.
+- The user-visible changes are outside these seams: the
+  `@deepseek-ai/dsh-client-ui-rewind` bundle and `ctx.rewind` were removed
+  (audited in `REVIEWED_UPGRADE_GUIDES`), `ui-session-panel` gained the
+  `conversation.session.panel.activity.item.actions` slot (additive; this
+  plugin uses none of the session-panel activity slots), and the vendors
+  published stable `cordis@4.2.0` / `schemastery@3.20.0` with no source diff
+  from the `alpha.4` builds.
+
+No `src/` adaptation was required; the change is the pin/floor move plus the
+refreshed snapshot, and `test/fsio-parity.test.mjs` now runs against the
+`0.3.0-rc.1` tarballs.
+
+The manifest floor stays `>=0.3.0-rc.1`. The same contract check passes against
+a `dsh-v0.3.0-alpha.1` tree, and the seam sources are identical between the two
+tags, so the code is source-compatible with alpha.1; the floor is narrower on
+purpose because rc.1 is the official tested line. Lowering it would mean
+`engines.dsh` and the `dsh-*` peers back to `>=0.3.0-alpha.1`, the vendor peer
+ranges back to `^4.2.0-alpha.2` / `^3.20.0-alpha.2`, and an alpha.1 CI matrix;
+without that matrix the manifest would advertise an untested install target.
 
 ## Maintenance
 

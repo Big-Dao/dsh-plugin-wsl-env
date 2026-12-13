@@ -24,6 +24,9 @@ import { doctorReport } from "../lib/index.js";
 import { DOCTOR_PEERS_ENV, resolvedPeerVersion, resolvedPeerVersions, versionAbove, withHostPeerVersions } from "../lib/peer-versions.js";
 import { PEER_COUNT, ROOT, bin, doctor, disposeDoctorFixture } from "./doctor-fixture.mjs";
 
+/** The dsh peer floor this checkout declares; the peer check reports it verbatim. */
+const FLOOR = String(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).peerDependencies["@deepseek-ai/dsh-fs"]).replace(/^>=/u, "");
+
 /** @typedef {{ id: string, status: string, detail?: string, remedy?: string, distro?: string, blocksFirstCommand?: boolean }} Check */
 /** @typedef {{ schemaVersion: number, checks: Check[], summary: Record<string, number>, verdict?: string, blockers?: string[], distroVerdicts?: Array<{ name: string, verdict: string, blockers: string[] }>, config?: Record<string, string | string[]>, scope?: { sections: string[], quick: boolean } }} Report */
 
@@ -62,7 +65,7 @@ await check("the peer check prefers the host-resolved set over the plugin's phys
   }).stdout));
   const peers = report.checks.find((entry) => entry.id === "peers.versions");
   assert.equal(peers?.status, "fail", "a host-resolved floor miss fails the check");
-  assert.match(String(peers?.detail), /@deepseek-ai\/dsh-fs: 0\.0\.1 \(want >=0\.2\.3-alpha\.3\)/);
+  assert.match(String(peers?.detail), new RegExp(`@deepseek-ai/dsh-fs: 0\\.0\\.1 \\(want >=${FLOOR.replaceAll(".", "\\.")}\\)`));
 });
 
 await check("an authoritative host map is not backfilled from the plugin's tree", () => {
@@ -71,7 +74,7 @@ await check("an authoritative host map is not backfilled from the plugin's tree"
   // lookup would count this checkout's copies as if the host had loaded
   // them. The non-string entry is ignored the same way.
   const report = /** @type {Report} */ (JSON.parse(doctor(["--json", "--quick"], {
-    [DOCTOR_PEERS_ENV]: JSON.stringify({ "@deepseek-ai/dsh-fs": "0.2.3-alpha.3", "@deepseek-ai/dsh-tools": 42 }),
+    [DOCTOR_PEERS_ENV]: JSON.stringify({ "@deepseek-ai/dsh-fs": FLOOR, "@deepseek-ai/dsh-tools": 42 }),
   }).stdout));
   const peers = report.checks.find((entry) => entry.id === "peers.versions");
   assert.equal(peers?.status, "ok");

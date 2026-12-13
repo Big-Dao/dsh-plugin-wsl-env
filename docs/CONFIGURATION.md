@@ -32,6 +32,27 @@ A row's `config` is replaced as a whole. Include any non-default values from
 the bundled row that you want to retain. This matters most for `preset-wsl`,
 whose config contains the complete preset and its nested plugins.
 
+### WSL as an execution host (optional)
+
+[`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
+puts WSL distributions on the official `ctx.execHosts` axis: the `exec-host`
+registry, the `environment-wsl-config` provider, `tool-exec-host` routing, and
+the `client-ui-exec-host` New Session host option. The profile must resolve
+`@deepseek-ai/dsh-exec-host`, `@deepseek-ai/dsh-tool-exec-host` and
+`@deepseek-ai/dsh-client-ui-exec-host`, and the distro needs `bubblewrap`.
+When the distro has no compatible Node, the provider installs the upstream
+pinned Node 24.22.3 into `~/.cache/dsh-wsl/environment/node/`; set
+`bootstrapNode: false` to require the distro's own Node instead.
+
+`tool-exec-host` keeps `allowHostSwitch: false`: a person picks the WSL host in
+the New Session option and the model treats it as its only machine. Only tools
+that declare execution-host support run there. This is a separate path from the
+`preset-wsl` shell/fs takeover: the host serves host-aware tools, while the
+preset keeps the full WSL surface (shell, files, search, terminals) for the
+Session. Both can be mounted together, but the Session's workspace must still
+be a `\\wsl.localhost\<distro>\...` path for `preset-wsl` to select the same
+distro; the New Session host option alone does not move the local workspace.
+
 In the tables below, **shipped** marks a value explicitly set in the bundled
 row. Other values are schema defaults. An omitted key uses the schema default.
 

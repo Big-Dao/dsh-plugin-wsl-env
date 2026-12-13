@@ -1,11 +1,12 @@
 /**
- * Peer-free core for official-compatible `environment-wsl` and
- * `environment-wsl-config` providers (`@deepseek-ai/dsh-exec-host`).
+ * Provider core for official-compatible `environment-wsl` and
+ * `environment-wsl-config` (`@deepseek-ai/dsh-exec-host`). It imports the
+ * peer at runtime for the daemon and its pinned bootstrap release.
  *
  * Keeps protocol framing inside `@deepseek-ai/dsh-exec-host/daemon.js` while
  * contributing what the upstream local/SSH transports explicitly leave out:
- * content-addressed daemon staging in distro cache, distro Node version
- * validation (`^24.22.3 || >=26.13.1`), distro-side `bwrap` confinement
+ * content-addressed daemon staging in distro cache, distro Node validation and
+ * managed bootstrap (`^24.22.3 || >=26.13.1`), distro-side `bwrap` confinement
  * (fail-closed), and systemd user scope supervision (`sessionSandbox: "auto"`).
  *
  * This is a TypeScript source built to `lib/environment-wsl-core.js`; edit THIS
@@ -20,6 +21,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import type { ExecHostChannel, ExecHostOpenContext, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
+import { BOOTSTRAP_RELEASES } from "@deepseek-ai/dsh-exec-host/bootstrap-releases";
 import { pinnedWindowsEnv } from "./agent.js";
 import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, validateDenyReadsConfig } from "./deny-reads.js";
@@ -34,6 +36,9 @@ import { DEFAULT_WSL_PATH, linuxHome, runCapture } from "./wsl.js";
 
 /** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
 export const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";
+
+/** The pinned Node release the managed bootstrap installs. */
+export const MANAGED_NODE_VERSION = BOOTSTRAP_RELEASES[0].version;
 
 const DIGEST_RE = /^[0-9a-f]{64}$/u;
 const NODE_SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)/u;
@@ -372,6 +377,252 @@ export async function resolveDistroNode(options: ResolveNodeOptions): Promise<st
   return pending;
 }
 
+/** One target's pinned Node archive from the execution-host bootstrap release. */
+export interface ManagedNodeBuild {
+  /** Node's distribution target, such as `linux-x64`. */
+  readonly target: string;
+  /** Lowercase SHA-256 of the archive from the release's `SHASUMS256.txt`. */
+  readonly sha256: string;
+  /** Exact Node version. */
+  readonly version: string;
+}
+
+/** Quote one string for a POSIX shell's single-quoted word. */
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/**
+ * Resolve the pinned managed Node build for one distro architecture. Only the
+ * glibc Linux targets WSL distributions use are accepted; an unknown
+ * architecture falls back to the system Node with an explicit remedy.
+ *
+ * @param arch - `uname -m` output.
+ * @returns the pinned build.
+ * @throws {Error} when the release has no Linux build for this architecture.
+ */
+export function managedNodeBuildForArch(arch: string): ManagedNodeBuild {
+  const normalized = arch.trim().toLowerCase();
+  const target = normalized === "x86_64" || normalized === "amd64"
+    ? "linux-x64"
+    : normalized === "aarch64" || normalized === "arm64"
+      ? "linux-arm64"
+      : undefined;
+  if (target === undefined) {
+    throw new Error(
+      `environment-wsl: no managed Node build for distro architecture "${arch || "unknown"}"; ` +
+        `install Node ${DAEMON_NODE_RANGE} manually or set bootstrapNode: false.`,
+    );
+  }
+  const release = BOOTSTRAP_RELEASES[0];
+  const build = release.builds.find((candidate) => candidate.target === target
+    && candidate.artifact.source === "node-distribution"
+    && candidate.artifact.format === "tar.gz");
+  const artifact = build?.artifact;
+  if (artifact === undefined || artifact.source !== "node-distribution" || artifact.format !== "tar.gz") {
+    throw new Error(
+      `environment-wsl: the pinned execution-host release names no Node ${target} archive; ` +
+        `install Node ${DAEMON_NODE_RANGE} manually or set bootstrapNode: false.`,
+    );
+  }
+  return { target, sha256: artifact.sha256, version: release.version };
+}
+
+/**
+ * The distro-side installer script: reuse a verified managed Node, otherwise
+ * download the pinned archive with `curl`, verify its SHA-256, extract it into
+ * the content-addressed cache and print the binary path. No shell string is
+ * interpolated without quoting.
+ *
+ * @param build - pinned Node build.
+ * @param source - HTTPS distribution base.
+ * @returns `sh -c` script.
+ */
+export function managedNodeDownloadScript(build: ManagedNodeBuild, source: string): string {
+  if (!DIGEST_RE.test(build.sha256)) throw new RangeError(`Invalid Node sha256 digest "${build.sha256}".`);
+  const base = source.replace(/\/+$/u, "");
+  const url = `${base}/v${build.version}/node-v${build.version}-${build.target}.tar.gz`;
+  const dir = `"$HOME/.cache/dsh-wsl/environment/node/${build.version}"`;
+  return [
+    "set -e",
+    "umask 077",
+    `dir=${dir}`,
+    'target="$dir/bin/node"',
+    `if [ -x "$target" ] && [ "$("$target" -v 2>/dev/null)" = "v${build.version}" ]; then printf '%s' "$target"; exit 0; fi`,
+    'mkdir -p "$dir"',
+    'tmp="$dir/node.tmp.$$.tar.gz"',
+    `curl -fsSL --max-time 120 ${shellQuote(url)} -o "$tmp"`,
+    'got=$(sha256sum "$tmp" | cut -d\' \' -f1)',
+    `[ "$got" = "${build.sha256}" ] || { rm -f "$tmp"; echo digest-mismatch >&2; exit 1; }`,
+    'tar -xzf "$tmp" -C "$dir" --strip-components=1',
+    'rm -f "$tmp"',
+    'chmod 0755 "$target"',
+    'printf "%s" "$target"',
+  ].join("\n");
+}
+
+/**
+ * The host-upload fallback: read the verified archive from stdin, extract it
+ * into the same cache and print the binary path. Used when the distro cannot
+ * download directly (no `curl`, proxy, or network policy).
+ *
+ * @param build - pinned Node build.
+ * @returns `sh -c` script expecting the archive on stdin.
+ */
+export function managedNodeUploadScript(build: ManagedNodeBuild): string {
+  if (!DIGEST_RE.test(build.sha256)) throw new RangeError(`Invalid Node sha256 digest "${build.sha256}".`);
+  const dir = `"$HOME/.cache/dsh-wsl/environment/node/${build.version}"`;
+  return [
+    "set -e",
+    "umask 077",
+    `dir=${dir}`,
+    'target="$dir/bin/node"',
+    `if [ -x "$target" ] && [ "$("$target" -v 2>/dev/null)" = "v${build.version}" ]; then printf '%s' "$target"; exit 0; fi`,
+    'mkdir -p "$dir"',
+    'tmp="$dir/node.tmp.$$.tar.gz"',
+    'cat > "$tmp"',
+    'got=$(sha256sum "$tmp" | cut -d\' \' -f1)',
+    `[ "$got" = "${build.sha256}" ] || { rm -f "$tmp"; echo digest-mismatch >&2; exit 1; }`,
+    'tar -xzf "$tmp" -C "$dir" --strip-components=1',
+    'rm -f "$tmp"',
+    'chmod 0755 "$target"',
+    'printf "%s" "$target"',
+  ].join("\n");
+}
+
+/** Options for {@link installManagedNode}. */
+export interface InstallManagedNodeOptions {
+  /** Target WSL distro name (empty uses WSL default). */
+  distro: string;
+  /** `wsl.exe` path or `.mjs` test seam. */
+  wslPath?: string;
+  /** Cancellation signal. */
+  signal?: AbortSignal;
+  /** HTTPS distribution base; defaults to the upstream one. */
+  source?: string;
+  /** Override `uname -m` detection (tests). */
+  arch?: string;
+  /** Override the pinned build (tests). */
+  build?: ManagedNodeBuild;
+  /** Override distro shell runner (tests). */
+  runShell?: (script: string, signal?: AbortSignal) => Promise<string>;
+  /** Override the stdin archive upload (tests). */
+  copyArchive?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
+  /** Override HTTPS fetch (tests). */
+  fetchBytes?: (url: string, signal?: AbortSignal) => Promise<Buffer>;
+}
+
+/**
+ * Install the pinned execution-host Node into a distro's user cache and return
+ * its Linux path. Tries the distro's own `curl` first; if that fails (no
+ * curl/proxy/network), downloads on this host, verifies the upstream SHA-256,
+ * and streams the archive to the distro's `tar`.
+ *
+ * @param options - distro, source and test seams.
+ * @returns managed Node binary path inside the distro.
+ */
+export async function installManagedNode(options: InstallManagedNodeOptions): Promise<string> {
+  const wslPath = options.wslPath ?? DEFAULT_WSL_PATH;
+  const source = options.source ?? "https://nodejs.org/dist";
+  const runShell = options.runShell
+    ?? ((script: string, signal?: AbortSignal) => runCapture([
+      ...wslCommand(wslPath),
+      ...(options.distro.length > 0 ? ["-d", options.distro] : []),
+      "--exec",
+      "sh",
+      "-c",
+      script,
+    ], signal));
+  const arch = options.arch ?? (await runShell("uname -m", options.signal)).trim();
+  const build = options.build ?? managedNodeBuildForArch(arch);
+  const url = `${source.replace(/\/+$/u, "")}/v${build.version}/node-v${build.version}-${build.target}.tar.gz`;
+  let distroFailure: unknown;
+  try {
+    const installed = (await runShell(managedNodeDownloadScript(build, source), options.signal)).trim();
+    if (installed.length > 0) return installed;
+    distroFailure = new Error("the distro installer returned an empty path");
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    distroFailure = error;
+  }
+
+  const fetchBytes = options.fetchBytes ?? (async (target: string, signal?: AbortSignal) => {
+    const response = await fetch(target, signal === undefined ? {} : { signal });
+    if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`);
+    return Buffer.from(await response.arrayBuffer());
+  });
+  const copyArchive = options.copyArchive
+    ?? ((script: string, bytes: Buffer, signal?: AbortSignal) => copyStdinToDistro(wslPath, options.distro, script, bytes, signal));
+  try {
+    const bytes = await fetchBytes(url, options.signal);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    if (digest !== build.sha256) {
+      throw new Error(`downloaded archive sha256 ${digest} does not match ${build.sha256}`);
+    }
+    const installed = (await copyArchive(managedNodeUploadScript(build), bytes, options.signal)).trim();
+    if (installed.length === 0) throw new Error("the distro upload installer returned an empty path");
+    return installed;
+  } catch (hostFailure) {
+    if (options.signal?.aborted) throw hostFailure;
+    const detail = (error: unknown): string => error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `environment-wsl: could not install managed Node ${build.version} (${build.target}) in distro "${options.distro || "default"}"; ` +
+        `distro download: ${detail(distroFailure)}; host fallback: ${detail(hostFailure)}. ` +
+        `Install Node ${DAEMON_NODE_RANGE} manually or set bootstrapNode: false.`,
+    );
+  }
+}
+
+/** Options for {@link ensureDistroNode}. */
+export interface EnsureDistroNodeOptions extends ResolveNodeOptions {
+  /** Install the pinned managed Node when the system Node is missing or unsupported. Default true. */
+  bootstrap?: boolean;
+  /** HTTPS distribution base for the managed Node. */
+  source?: string;
+  /** Override the managed install (tests). */
+  install?: (signal?: AbortSignal) => Promise<string>;
+}
+
+/**
+ * Ensure a distro has a daemon-compatible Node. Uses the configured/system
+ * binary when it satisfies {@link DAEMON_NODE_RANGE}; otherwise installs the
+ * upstream-pinned managed Node (unless `bootstrap` is false) and verifies it.
+ *
+ * @param options - distro, node path, bootstrap and test seams.
+ * @returns the node path to launch the daemon with.
+ */
+export async function ensureDistroNode(options: EnsureDistroNodeOptions): Promise<string> {
+  const nodePath = options.nodePath && options.nodePath.length > 0 ? options.nodePath : "node";
+  let systemFailure: unknown;
+  try {
+    await resolveDistroNode({ ...options, nodePath });
+    return nodePath;
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    systemFailure = error;
+  }
+  if (options.bootstrap === false) throw systemFailure;
+  const install = options.install
+    ?? ((signal?: AbortSignal) => installManagedNode({
+      distro: options.distro,
+      wslPath: options.wslPath,
+      source: options.source,
+      signal,
+    }));
+  let managed: string;
+  try {
+    managed = await install(options.signal);
+  } catch (error) {
+    const detail = (value: unknown): string => value instanceof Error ? value.message : String(value);
+    throw new Error(
+      `environment-wsl: distro "${options.distro || "default"}" has no usable Node at "${nodePath}" and the managed Node bootstrap failed: ` +
+        `${detail(error)}. System check: ${detail(systemFailure)}`,
+    );
+  }
+  await resolveDistroNode({ ...options, nodePath: managed });
+  return managed;
+}
+
 /** Options for {@link resolveDistroRipgrep}. */
 export interface ResolveRipgrepOptions {
   /** Target WSL distro name. */
@@ -478,6 +729,10 @@ export interface WslEnvironmentTransportOptions {
   denyMasks?: BwrapDenyMasks;
   /** Node binary inside distro; defaults to `"node"`. */
   nodePath?: string;
+  /** Install the pinned managed Node when the distro Node is missing/unsupported; default true. */
+  bootstrapNode?: boolean;
+  /** HTTPS distribution base for the managed Node; default `https://nodejs.org/dist`. */
+  nodeSource?: string;
   /** Host path to `daemon.js`; resolves peer export when omitted. */
   daemonPath?: string;
   /** Optional explicit ripgrep binary path/command inside distro (`""` auto-probes `rg`). */
@@ -488,6 +743,8 @@ export interface WslEnvironmentTransportOptions {
   stageDaemon?: (signal?: AbortSignal) => Promise<string>;
   /** Override Node version check (tests). */
   checkNode?: (signal?: AbortSignal) => Promise<string>;
+  /** Override managed-Node resolution (tests); returns the Node path to launch. */
+  ensureNode?: (signal?: AbortSignal) => Promise<string>;
   /** Override ripgrep lookup (tests). */
   resolveRipgrep?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** Override bwrap usability probe (tests). */
@@ -552,8 +809,23 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
     async open(context: ExecHostOpenContext): Promise<ExecHostChannel> {
       context.signal.throwIfAborted();
 
-      const checkNode = options.checkNode
-        ?? ((signal?: AbortSignal) => resolveDistroNode({ distro: options.distro, wslPath, nodePath, signal }));
+      let nodeBinary = nodePath;
+      if (options.checkNode !== undefined) {
+        // Compatibility seam: older tests/tests substitute a version probe and
+        // keep launching the configured nodePath.
+        await options.checkNode(context.signal);
+      } else {
+        const ensureNode = options.ensureNode
+          ?? ((signal?: AbortSignal) => ensureDistroNode({
+            distro: options.distro,
+            wslPath,
+            nodePath,
+            signal,
+            bootstrap: options.bootstrapNode !== false,
+            source: options.nodeSource,
+          }));
+        nodeBinary = await ensureNode(context.signal);
+      }
       const stageDaemon = options.stageDaemon
         ?? ((signal?: AbortSignal) => stageEnvironmentDaemon({ distro: options.distro, wslPath, daemonPath: options.daemonPath, signal }));
       const resolveRipgrep = options.resolveRipgrep
@@ -564,7 +836,6 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
           signal,
         }));
 
-      await checkNode(context.signal);
       context.signal.throwIfAborted();
       const stagedDaemon = await stageDaemon(context.signal);
       context.signal.throwIfAborted();
@@ -676,7 +947,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         ));
       }
       distroArgv.push(
-        nodePath,
+        nodeBinary,
         stagedDaemon,
         "serve",
         "--stdio",

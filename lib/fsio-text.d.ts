@@ -43,6 +43,21 @@ export declare class FsCodedError extends Error {
  * @returns the refusal every decode failure raises.
  */
 export declare function notTextError(verb: string, displayPath: string): FsCodedError;
+/** The peer's stable code for a hunk that did not match its original text. */
+export declare const PATCH_MISMATCH_CODE = "FS_PATCH_MISMATCH";
+/**
+ * Translate the peer matcher's structured failure into the coded refusal the
+ * provider layer publishes, so consumers route on the same code the local
+ * peer emits.
+ *
+ * @param displayPath - the caller-facing path.
+ * @param failure - the peer's first unmatched hunk.
+ * @returns the coded refusal.
+ */
+export declare function patchMismatchError(displayPath: string, failure: {
+    hunkLineNumber: number;
+    stage: string;
+}): FsCodedError;
 /**
  * Decode a buffer as strict UTF-8, rejecting invalid byte sequences the way
  * the peer's fsio does.

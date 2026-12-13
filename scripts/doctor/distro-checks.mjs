@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "../../lib/agent-protocol.js";
 import { denyReadsConflict, denyReadsProbeArgv, parseDenyReadsFacts, validateDenyReadsConfig } from "../../lib/deny-reads.js";
-import { DAEMON_NODE_RANGE, isSupportedDaemonNode } from "../../lib/environment-wsl-core.js";
+import { DAEMON_NODE_RANGE, MANAGED_NODE_VERSION, isSupportedDaemonNode } from "../../lib/environment-wsl-core.js";
 import { parseSocketIsolationFacts, socketMaskPaths } from "../../lib/socket-isolation.js";
 import { validateWritableRootsConfig, writableRootsCheckArgv, writableRootsForDistro } from "../../lib/writable-roots.js";
 import { ROOT } from "./locale.mjs";
@@ -698,11 +698,11 @@ export async function collectDistroChecks(target, ctx) {
     }
     const nodeVer = (facts.NODE_VER ?? "").trim();
     if (nodeVer.length === 0) {
-      check("tools.node", "info", "node", `not installed in "${target}" — needed only if running the headless DSH daemon inside WSL (expects ${DAEMON_NODE_RANGE})`);
+      check("tools.node", "info", "node", `not installed in "${target}" — needed only if running the headless DSH daemon inside WSL; environment-wsl bootstraps pinned Node ${MANAGED_NODE_VERSION} on demand (set bootstrapNode: false to require this binary, ${DAEMON_NODE_RANGE})`);
     } else if (isSupportedDaemonNode(nodeVer)) {
-      check("tools.node", "ok", "node", `${nodeVer} (compatible with headless DSH daemon ${DAEMON_NODE_RANGE})`);
+      check("tools.node", "ok", "node", `${nodeVer} (compatible with headless DSH daemon ${DAEMON_NODE_RANGE}; managed Node bootstrap not needed)`);
     } else {
-      check("tools.node", "warn", "node", `${nodeVer} is unsupported for the headless DSH daemon (expects ${DAEMON_NODE_RANGE})`, `install Node ${DAEMON_NODE_RANGE} inside "${target}" when using the headless DSH daemon`);
+      check("tools.node", "warn", "node", `${nodeVer} is unsupported for the headless DSH daemon (expects ${DAEMON_NODE_RANGE}); environment-wsl bootstraps pinned Node ${MANAGED_NODE_VERSION} on demand`, `set bootstrapNode: false and install Node ${DAEMON_NODE_RANGE} inside "${target}" to require the distro's own Node`);
     }
 
     const credHelpers = (facts.GIT_CRED_B64 ?? "").split(/\r?\n/u).map((line) => line.trim()).filter((line) => line.length > 0);

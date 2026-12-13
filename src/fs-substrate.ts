@@ -34,7 +34,7 @@
 import { applyHunks } from "@deepseek-ai/dsh-fs-patch";
 import type { PatchHunk } from "@deepseek-ai/dsh-fs-patch";
 import { reasonToCode, type ResolvedTarget } from "./fsio-agent.js";
-import { applyLiteralEdit, FsCodedError, normalizeLineEndings, restoreLineEndings } from "./fsio-text.js";
+import { applyLiteralEdit, FsCodedError, normalizeLineEndings, patchMismatchError, restoreLineEndings } from "./fsio-text.js";
 import { DistroFs } from "./fsio-agent.js";
 import { posixToUnc, uncToPosix } from "./paths.js";
 import type { WslAgent } from "./agent.js";
@@ -398,7 +398,7 @@ export class AgentSubstrate {
       const original = await this.fs.readForEdit(target, signal);
       const result = applyHunks(original.content, hunks);
       if (!result.ok) {
-        throw new FsCodedError(`cannot patch "${target.displayPath}": hunk at patch line ${result.failure.hunkLineNumber} (${result.failure.stage}) does not match`, "FS_PATCH_MISMATCH");
+        throw patchMismatchError(target.displayPath, result.failure);
       }
       const content = restoreLineEndings(result.after, original.lineEndings);
       await this.fs.writeFileAtomic(linuxPath, content, { mode: existing.mode, expectedVersion: existing.version, signal, agent: mutationAgent });
@@ -506,7 +506,7 @@ export class AgentSubstrate {
       if (options.hunks !== undefined) {
         const patched = applyHunks(original.content, options.hunks);
         if (!patched.ok) {
-          throw new FsCodedError(`cannot patch "${source.displayPath}": hunk at patch line ${patched.failure.hunkLineNumber} (${patched.failure.stage}) does not match`, "FS_PATCH_MISMATCH");
+          throw patchMismatchError(source.displayPath, patched.failure);
         }
         after = patched.after;
         content = restoreLineEndings(after, original.lineEndings);

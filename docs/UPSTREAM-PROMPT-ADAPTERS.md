@@ -1,8 +1,8 @@
 # Upstream prompt adapters
 
-*Status: temporary plugin-side adapters, 2026-11-11. Host line: DeepSeek Harness
-0.2.2-rc.1. Remove each adapter once its upstream issue ships, then re-run the
-prompt checks and the WSL probe suite.*
+*Status: temporary plugin-side adapters, 2026-11-11; re-checked against DSH
+`0.3.0-alpha.1`/`0.3.0-rc.1` on 2026-12-13. Remove each adapter once its
+upstream issue ships, then re-run the prompt checks and the WSL probe suite.*
 
 The plugin can present the WSL session correctly without waiting for the host,
 because the host's generic prompt facts are written for a Windows workspace. The
@@ -75,6 +75,30 @@ visible channel. A ready verdict is not an action, so it is noise.
 the model's durable context. See
 [UPSTREAM-SESSION-NOTICE.md](UPSTREAM-SESSION-NOTICE.md). The plugin then drops
 the runtime-context entry.
+
+## 5. Working directory (`working-directory:current`)
+
+**Adapter.** A session-scoped `working-directory:current` entry re-reads the
+harness's `workingDirectory` service and renders the distro's POSIX spelling;
+when an execution host is selected, its directory wins over the local one. The
+`sandbox:policy` replacement makes the same choice for the workspace root.
+An outermost `system-prompt/assemble` listener (`prepend: true`) rewrites the
+final entry after the rest of the chain has run.
+
+**Why.** DSH `0.3.0-alpha.1` added the required
+`working-directory-context` row. It registers the same entry and a
+`system-prompt/assemble` listener with `prepend: true`; after its own `next()`
+it writes the canonical host directory (a `\\wsl.localhost\...` UNC) back into
+the entry. The plugin's earlier defense listener was an inner, append listener
+that rewrote before calling `next()`, so the host spelling won. The adapter is
+now outermost and rewrites after `next()`, which both covers the session-scoped
+entry and survives the harness's required write. The runtime-context snapshot
+path never used the waterfall and already read the scoped entry.
+
+**Upstream issue.** `dsh-working-directory-context` should accept a
+provider-supplied display path (or a transformer) instead of always writing
+`workingDirectory.get()` verbatim. The plugin then deletes this adapter's
+waterfall half and keeps the scoped entry only.
 
 ## Explicit diagnostic exception
 

@@ -50,7 +50,7 @@ import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { LocalSandboxProvider } from "@deepseek-ai/dsh-sandbox-local";
 import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
-import type { ConfinedArgv, SandboxPolicy } from "@deepseek-ai/dsh-sandbox";
+import type { ConfinedArgv, SandboxBackendDescription, SandboxPolicy } from "@deepseek-ai/dsh-sandbox";
 import { WslSandbox } from "./sandbox.js";
 import { PLUGIN_PROVIDER } from "./provider-marker.js";
 import { mountTakeover } from "./service-takeover.js";
@@ -239,6 +239,24 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       denialSignatures: confined.denialSignatures,
       runnerFailureRules: confined.runnerFailureRules,
     };
+  }
+
+  /**
+   * Report no single backend: this provider confines a distro workspace with
+   * `bwrap` inside the distro and a host workspace with the shipped platform
+   * chain. `describe()` carries no policy, so the inherited local
+   * implementation would name the host runner (for example `windows-acl`) even
+   * for a call that will run `bwrap` in the distro. Returning `undefined` is the
+   * seam's "not deterministically known" answer and never misreports the world.
+   *
+   * @param signal - checks cancellation before returning the unknown answer.
+   * @returns always `undefined`.
+   */
+  override describe(signal?: AbortSignal): Promise<SandboxBackendDescription | undefined> {
+    return Promise.resolve().then(() => {
+      signal?.throwIfAborted();
+      return undefined;
+    });
   }
 
   /**

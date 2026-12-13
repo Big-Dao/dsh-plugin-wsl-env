@@ -253,6 +253,7 @@ const runtimePeerAllowed = new Set([
   "src/cwd-prompt.ts", // integration: runtime-context and prompt adapters
   "src/environment-wsl.ts", // provider: official ctx.execHosts transport registration
   "src/environment-wsl-config.ts", // provider: automatic WSL distro discovery for ctx.execHosts
+  "src/environment-wsl-core.ts", // provider: daemon staging, managed Node bootstrap, and transport
   "src/fs-routing.ts", // provider: the root-plane routed filesystem
   "src/fs-substrate.ts", // provider: the agent filesystem substrate
   "src/open-in-app.ts", // integration: the session-header open route

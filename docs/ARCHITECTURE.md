@@ -664,8 +664,8 @@ src/environment-watch.ts     in-app doctor watch for a mounted ctx.execHosts
                              registry with confined/unconfined handle status
 src/environment-wsl-config.ts automatic WSL distro discovery provider for
                              ctx.execHosts (lazy registration + cleanup)
-src/environment-wsl-core.ts  peer-free environment daemon staging, distro
-                             Node check, and confined bwrap+scope transport
+src/environment-wsl-core.ts  provider environment daemon staging, distro
+                             Node check/bootstrap, and confined bwrap+scope transport
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
 src/file-reference-wsl.ts    the distro-side `@`-completion traversal — built,
                              tested, not yet wired (see above)

@@ -23,6 +23,12 @@
  *   5. Upgrade-guide ledger check: lists any `docs/upgrade-guide/v*` entries
  *      at or above the plugin's peer floor that are not yet in
  *      `REVIEWED_UPGRADE_GUIDES`.
+ *   6. Spawn-seam check: asserts upstream `LocalBashExecutor.spawnSpec` is
+ *      still a private method with the arity this plugin's `SpawnSeamExecutor`
+ *      bridge declares, and that the built artifact still derives
+ *      `inheritedSpawnSpec` from the upstream prototype.
+ *   7. fsio-mirror check: asserts the upstream `fs-local` fsio module still
+ *      exports the four helpers this plugin mirrors or calls.
  *
  *   node scripts/check-upstream-contract.mjs [--upstream <dir>] [--json] [--strict-upgrades]
  *
@@ -52,6 +58,23 @@ export const COMPENSATED_DUAL_FACE_DISABLES = Object.freeze({
   }),
 });
 
+/** The document a spawn-seam failure points the operator at. */
+export const SPAWN_SEAM_DOC = "docs/UPSTREAM-SPAWN-SEAM.md";
+
+/**
+ * The `fs-local` fsio exports this plugin's replica must stay aligned with.
+ * The text mechanics are mirrored in `src/fsio-text.ts`; the windowed and
+ * streamed reads are called through the distro's own substrate.
+ *
+ * @type {readonly string[]}
+ */
+export const FSIO_MIRROR_EXPORTS = Object.freeze([
+  "localFileOperation",
+  "expandHomePrefix",
+  "readByteWindow",
+  "streamWholeText",
+]);
+
 /**
  * Upgrade-guide slugs (`<versionDir>/<slug>`) already audited against this
  * plugin. Any new guide introduced at or above the peer floor is reported.
@@ -59,6 +82,7 @@ export const COMPENSATED_DUAL_FACE_DISABLES = Object.freeze({
  * @type {ReadonlySet<string>}
  */
 export const REVIEWED_UPGRADE_GUIDES = new Set([
+  "v0.3.0-alpha.1/client-ui-rewind-removed",
   "v0.2.3-alpha.3/chat-node-presentation-hook",
   "v0.2.3-alpha.3/cordis-emit-error-isolation",
   "v0.2.3-alpha.3/cordis-listener-removal-snapshot",
@@ -106,6 +130,163 @@ export function packageNameOf(specifier) {
   }
   const slash = specifier.indexOf("/");
   return slash === -1 ? specifier : specifier.slice(0, slash);
+}
+
+/**
+ * Extract the parenthesized body that starts at `openIndex`, matching nested
+ * parentheses so a parameter list is never truncated.
+ *
+ * @param {string} source - text containing the opening parenthesis.
+ * @param {number} openIndex - index of the opening `(`.
+ * @returns {string | undefined} the body without the outer parentheses, or
+ *   `undefined` when the list is unbalanced.
+ */
+function balancedParenBody(source, openIndex) {
+  let depth = 0;
+  for (let index = openIndex; index < source.length; index += 1) {
+    const char = source[index];
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth === 0) return source.slice(openIndex + 1, index);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Count a declaration's parameters without being fooled by commas inside
+ * nested types, tuples, or object type literals.
+ *
+ * @param {string} parameters - the parameter list without outer parentheses.
+ * @returns {number} top-level parameter count.
+ */
+function countParameters(parameters) {
+  let depth = 0;
+  let count = 0;
+  let hasToken = false;
+  for (const char of parameters) {
+    if (char === "(" || char === "[" || char === "{") depth += 1;
+    else if (char === ")" || char === "]" || char === "}") depth -= 1;
+    if (char === "," && depth === 0) {
+      count += 1;
+      hasToken = false;
+    } else if (!/\s/u.test(char)) {
+      hasToken = true;
+    }
+  }
+  if (hasToken) count += 1;
+  return count;
+}
+
+/**
+ * Audit the private `spawnSpec` seam this plugin subclasses and overrides.
+ *
+ * The upstream member is TypeScript-private and unexported, so the only
+ * durable contract is its source shape plus the arity of this plugin's
+ * type-level bridge. A signature change, an access-modifier change, or a
+ * generated artifact that no longer binds the inherited implementation would
+ * otherwise surface as a silent `lib/` mismatch at runtime.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @param {string} [pluginRoot] - plugin repository root.
+ * @returns {{ errors: string[], upstreamArity: number | undefined, pluginArity: number | undefined }} spawn-seam verdict.
+ */
+export function auditSpawnSeam(upstreamDir, pluginRoot = ROOT) {
+  /** @type {string[]} */
+  const errors = [];
+  const upstreamPath = join(upstreamDir, "packages", "shell", "bash-local", "src", "index.ts");
+  if (!existsSync(upstreamPath)) {
+    errors.push(`missing upstream bash-local source at ${upstreamPath}; see ${SPAWN_SEAM_DOC}`);
+    return { errors, upstreamArity: undefined, pluginArity: undefined };
+  }
+  const upstreamText = readFileSync(upstreamPath, "utf8");
+  const classAt = upstreamText.search(/export\s+class\s+LocalBashExecutor\b/u);
+  if (classAt === -1) {
+    errors.push(`upstream LocalBashExecutor class not found in ${upstreamPath}; see ${SPAWN_SEAM_DOC}`);
+    return { errors, upstreamArity: undefined, pluginArity: undefined };
+  }
+  const classText = upstreamText.slice(classAt);
+  const declaration = /^\s*(?:(private|protected|public)\s+)?spawnSpec\s*\(/mu.exec(classText);
+  if (declaration === null) {
+    errors.push(`upstream LocalBashExecutor.spawnSpec declaration not found; see ${SPAWN_SEAM_DOC}`);
+    return { errors, upstreamArity: undefined, pluginArity: undefined };
+  }
+  const modifier = declaration[1];
+  if (modifier !== "private") {
+    errors.push(
+      `upstream LocalBashExecutor.spawnSpec is declared ${modifier ?? "without an access modifier"} instead of private; ` +
+        `this plugin's override relies on the private seam — see ${SPAWN_SEAM_DOC}`,
+    );
+  }
+  const upstreamOpen = classText.indexOf("(", declaration.index);
+  const upstreamParams = upstreamOpen === -1 ? undefined : balancedParenBody(classText, upstreamOpen);
+  const upstreamArity = upstreamParams === undefined ? undefined : countParameters(upstreamParams);
+  if (upstreamArity === undefined) {
+    errors.push(`upstream LocalBashExecutor.spawnSpec parameter list is unbalanced; see ${SPAWN_SEAM_DOC}`);
+  }
+
+  const pluginSourcePath = join(pluginRoot, "src", "wsl-shell.ts");
+  let pluginArity;
+  if (!existsSync(pluginSourcePath)) {
+    errors.push(`missing plugin spawn bridge at ${pluginSourcePath}; see ${SPAWN_SEAM_DOC}`);
+  } else {
+    const pluginText = readFileSync(pluginSourcePath, "utf8");
+    const bridge = /export\s+type\s+SpawnSeamExecutor\b[\s\S]*?spawnSpec\s*:\s*\(/u.exec(pluginText);
+    const pluginOpen = bridge === null ? -1 : bridge.index + bridge[0].lastIndexOf("(");
+    const pluginParams = pluginOpen === -1 ? undefined : balancedParenBody(pluginText, pluginOpen);
+    if (pluginParams === undefined) {
+      errors.push(`plugin SpawnSeamExecutor.spawnSpec declaration not found in ${pluginSourcePath}; see ${SPAWN_SEAM_DOC}`);
+    } else {
+      pluginArity = countParameters(pluginParams);
+    }
+  }
+  if (upstreamArity !== undefined && pluginArity !== undefined && upstreamArity !== pluginArity) {
+    errors.push(
+      `upstream LocalBashExecutor.spawnSpec takes ${upstreamArity} parameter(s) but SpawnSeamExecutor declares ${pluginArity}; ` +
+        `update the bridge — see ${SPAWN_SEAM_DOC}`,
+    );
+  }
+
+  const artifactPath = join(pluginRoot, "lib", "wsl-shell.js");
+  if (!existsSync(artifactPath)) {
+    errors.push(`built artifact ${artifactPath} is missing (run pnpm run build); see ${SPAWN_SEAM_DOC}`);
+  } else {
+    const artifactText = readFileSync(artifactPath, "utf8");
+    if (!/const\s+inheritedSpawnSpec\s*=\s*LocalBashExecutor\.prototype\.spawnSpec\b/u.test(artifactText)) {
+      errors.push(
+        `built artifact ${artifactPath} does not bind inheritedSpawnSpec from LocalBashExecutor.prototype.spawnSpec; ` +
+          `run pnpm run build and inspect the override — see ${SPAWN_SEAM_DOC}`,
+      );
+    }
+  }
+  return { errors, upstreamArity, pluginArity };
+}
+
+/**
+ * Audit the upstream `fs-local` fsio module for the exports this plugin
+ * mirrors (`src/fsio-text.ts`) or calls through the distro substrate.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], found: string[] }} fsio-mirror verdict.
+ */
+export function auditFsioMirror(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @type {string[]} */
+  const found = [];
+  const fsioPath = join(upstreamDir, "packages", "fs", "fs-local", "src", "fsio.ts");
+  if (!existsSync(fsioPath)) {
+    errors.push(`missing upstream fsio module at ${fsioPath}; see docs/UPSTREAM-FSIO-EXPORT.md`);
+    return { errors, found };
+  }
+  const fsioText = readFileSync(fsioPath, "utf8");
+  for (const name of FSIO_MIRROR_EXPORTS) {
+    const exported = new RegExp(`export\\s+(?:async\\s+)?(?:function\\s*\\*?\\s+|const\\s+|let\\s+|class\\s+)${name}\\b`, "u");
+    if (exported.test(fsioText)) found.push(name);
+    else errors.push(`upstream fs-local/fsio.ts no longer exports ${name}; align src/fsio-text.ts — see docs/UPSTREAM-FSIO-EXPORT.md`);
+  }
+  return { errors, found };
 }
 
 /**
@@ -493,7 +674,7 @@ function upstreamVersionOf(pkgIndex) {
 }
 
 /**
- * Run all five upstream contract checks against `upstreamDir`.
+ * Run all seven upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
  * @returns {{
@@ -504,6 +685,8 @@ function upstreamVersionOf(pkgIndex) {
  *   warnings: string[],
  *   disabledRows: Array<{ id: string, packageName: string, hasClient: boolean, compensated: boolean }>,
  *   clientContracts: { slots: string[], externalFactories: string[], contextMenuTargets: string[] },
+ *   spawnSeam: { upstreamArity: number | undefined, pluginArity: number | undefined },
+ *   fsioMirror: { found: string[] },
  *   presetDiffs: string[],
  *   upgrades: { total: number, unreviewed: string[], warnings: string[] },
  * }} structured verdict.
@@ -525,6 +708,8 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const dualFaceActive = new Set(disabled.checked.filter((row) => row.hasClient).map((row) => row.id));
   const clientContracts = extractClientContracts(join(pluginRoot, "client"));
   const clientCheck = auditClientContracts(clientContracts, resolvedUpstream, { dualFaceActive });
+  const spawnSeam = auditSpawnSeam(resolvedUpstream, pluginRoot);
+  const fsioMirror = auditFsioMirror(resolvedUpstream);
 
   const presetPath = join(resolvedUpstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
   const presetDiffs = existsSync(presetPath)
@@ -536,6 +721,8 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     ...comp.errors,
     ...disabled.errors,
     ...clientCheck.errors,
+    ...spawnSeam.errors,
+    ...fsioMirror.errors,
     ...presetDiffs.map((diff) => `preset parity: ${diff}`),
     ...(strictUpgrades ? upgrades.warnings : []),
   ];
@@ -552,6 +739,8 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     warnings,
     disabledRows: disabled.checked,
     clientContracts,
+    spawnSeam: { upstreamArity: spawnSeam.upstreamArity, pluginArity: spawnSeam.pluginArity },
+    fsioMirror: { found: fsioMirror.found },
     presetDiffs,
     upgrades,
   };
@@ -581,6 +770,9 @@ export function main(argv) {
       json = true;
     } else if (arg === "--strict-upgrades") {
       strictUpgrades = true;
+    } else if (arg === "--") {
+      // `pnpm run <script> -- --flag` forwards the separator verbatim.
+      continue;
     } else {
       throw new UsageError(`unknown argument "${arg ?? ""}"`);
     }
@@ -598,7 +790,7 @@ export function main(argv) {
       `${label} upstream contract check against dsh ${result.upstreamVersion} (${result.upstreamDir})`,
     );
     console.log(
-      `  disabled rows checked: ${result.disabledRows.length}, client slots: ${result.clientContracts.slots.length}, external factories: ${result.clientContracts.externalFactories.length}, upgrade guides reviewed: ${result.upgrades.total - result.upgrades.unreviewed.length}/${result.upgrades.total}`,
+      `  disabled rows checked: ${result.disabledRows.length}, client slots: ${result.clientContracts.slots.length}, external factories: ${result.clientContracts.externalFactories.length}, spawn seam: ${result.spawnSeam.upstreamArity ?? "?"}/${result.spawnSeam.pluginArity ?? "?"}, fsio mirror: ${result.fsioMirror.found.length}/${FSIO_MIRROR_EXPORTS.length}, upgrade guides reviewed: ${result.upgrades.total - result.upgrades.unreviewed.length}/${result.upgrades.total}`,
     );
     for (const warning of result.warnings) console.log(`  WARN  ${warning}`);
     for (const error of result.errors) console.error(`  ERR   ${error}`);

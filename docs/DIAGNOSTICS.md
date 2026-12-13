@@ -163,7 +163,9 @@ fail/warn rows tinted by color.
 The quick profile carries the optional-tool probe (`tools.rg`, `tools.git`,
 `tools.inotifywait`), the `tools.node` compatibility check
 (`^24.22.3 || >=26.13.1` for headless DSH daemon mode: `info` when absent, `warn`
-when an unsupported version is installed), and `git.credentials` (checks whether
+when an unsupported version is installed; both name the managed Node 24.22.3
+bootstrap that `environment-wsl` performs on demand, and `bootstrapNode: false`
+as the way to require the distro binary), and `git.credentials` (checks whether
 a distro Git credential helper pointing to a Windows `.exe` / `/mnt/...` binary
 is unreachable under confined interop/socket settings or whether `~/.ssh` is
 hidden by `denyReads`: `warn`/`ok`/`info`) in one combined spawn, so a missing

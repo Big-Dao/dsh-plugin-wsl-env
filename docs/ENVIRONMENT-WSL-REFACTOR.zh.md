@@ -8,6 +8,11 @@
 官方冲突，并积极推动 WSL 被官方收纳**。中文页为权威；不是发布承诺。
 契约依据已核对上游 master 源码（§2）；裁决点见 §8。
 
+**2026-12-13 更新（托管 Node）**：`environment-wsl` 现在会按需把 execution-host
+release 固定的 Node 24.22.3 安装到发行版缓存，带 SHA-256 校验与宿主下载回退；
+`bootstrapNode: false` 可恢复手动前提。Layer B 的 Node 成本不再是手工安装步骤，
+Layer A 仍保持零 Node。
+
 **2026-12-12 更新（命名变更）**：DSH `0.3.0-alpha.1` 已将
 `@deepseek-ai/dsh-environment` 更名为 `@deepseek-ai/dsh-exec-host`，Cordis
 服务 `ctx.environments` 更名为 `ctx.execHosts`，daemon banner 变为

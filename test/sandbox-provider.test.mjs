@@ -92,6 +92,17 @@ check("a host workspace delegates to the shipped chain", async () => {
   assert.equal(confined.enforcement, "full", "the Linux bwrap rung reports full enforcement");
 });
 
+check("describe reports no single backend across the two worlds", async () => {
+  const { provider } = await makeProvider();
+  assert.equal(
+    await provider.describe(),
+    undefined,
+    "a policy-less description cannot choose between the host chain and distro bwrap",
+  );
+  const reason = new Error("cancelled");
+  await assert.rejects(() => provider.describe(AbortSignal.abort(reason)), (error) => error === reason);
+});
+
 check("a distro workspace is confined inside the distro, with the git program normalized", async () => {
   const wslPath = await fakeWsl("wsl-ok.mjs");
   const { provider } = await makeProvider({ wslPath });

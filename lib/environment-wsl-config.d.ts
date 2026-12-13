@@ -51,6 +51,10 @@ export interface WslEnvironmentDiscoveryConfig {
     readonlySubpaths: string[];
     /** Node binary name/path inside distros. */
     nodePath: string;
+    /** Install the pinned managed Node when a distro Node is missing/unsupported. */
+    bootstrapNode: boolean;
+    /** HTTPS distribution base for the managed Node. */
+    nodeSource: string;
     /** Optional host path override for `daemon.js`. */
     daemonPath: string;
     /** Optional in-distro ripgrep binary path or command name; empty auto-probes `rg`. */
@@ -82,6 +86,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     writableRootsByDistro: Schema<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
     nodePath: z<string, string, "defined">;
+    bootstrapNode: z<boolean, boolean, "defined">;
+    nodeSource: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;
     ripgrepPath: z<string, string, "defined">;
     killGraceMs: z<number, number, "defined">;
@@ -107,6 +113,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     writableRootsByDistro: Schema<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
     nodePath: z<string, string, "defined">;
+    bootstrapNode: z<boolean, boolean, "defined">;
+    nodeSource: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;
     ripgrepPath: z<string, string, "defined">;
     killGraceMs: z<number, number, "defined">;

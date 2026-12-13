@@ -138,6 +138,8 @@ interface CwdPromptAgent {
  */
 interface WorkingDirectorySlice {
   get?: (session: unknown) => string | undefined;
+  /** The execution host the Session selected, when the harness exposes it. */
+  host?: (session: unknown) => { readonly cwd?: string } | undefined;
 }
 
 /**
@@ -159,7 +161,7 @@ type CwdPromptContext = {
     debug?: (message: string) => void,
   },
   agents?: { list: () => CwdPromptAgent[] },
-  on: ((event: "agent/created", listener: (payload: unknown) => unknown) => () => boolean) & ((event: "system-prompt/assemble", listener: AssembleListener) => () => boolean),
+  on: ((event: "agent/created", listener: (payload: unknown) => unknown) => () => boolean) & ((event: "system-prompt/assemble", listener: AssembleListener, options?: { prepend?: boolean }) => () => boolean),
   get?: (name: string) => unknown,
 };
 
@@ -213,11 +215,12 @@ export function rewriteQuotedUnc(text: string): string {
 }
 
 /**
- * The rewritten entry text for one assembly: ask the harness's service for the
- * CURRENT directory (a mid-session `cd` must show), fall back to the session
- * header's original cwd, and translate only WSL UNC spellings. Everything the
- * regex cannot see passes through untouched, so a host session receives the
- * shipped text byte for byte.
+ * The rewritten entry text for one assembly: prefer the selected execution
+ * host's directory, then ask the harness's service for the CURRENT local
+ * directory (a mid-session `cd` must show), fall back to the session header's
+ * original cwd, and translate only WSL UNC spellings. Everything the regex
+ * cannot see passes through untouched, so a host session receives the shipped
+ * text byte for byte.
  *
  * @param agent - the agent the assembly runs inside.
  * @param workingDirectory - the harness's service, when resolvable.
@@ -227,7 +230,10 @@ export function entryText(agent: AssembleRequestContext["agent"], workingDirecto
   const session = agent?.session;
   let directory: string | undefined;
   try {
-    directory = session === undefined ? undefined : workingDirectory?.get?.(session);
+    directory = session === undefined ? undefined : workingDirectory?.host?.(session)?.cwd;
+    if (directory === undefined || directory.length === 0) {
+      directory = session === undefined ? undefined : workingDirectory?.get?.(session);
+    }
   } catch {
     directory = undefined;
   }
@@ -258,11 +264,12 @@ export function posixPath(value: string | undefined): string | undefined {
  *
  * @param policy - the host policy resolution, when the service is available.
  * @param cwd - the session's workspace, used when the policy root is not POSIX.
+ * @param hostCwd - the selected execution host's directory, when one is selected.
  * @returns the model-facing policy text.
  */
-export function policyText(policy: { mode?: string, workspaceRoot?: string, additionalWritableRoots?: readonly string[] } | undefined, cwd: string): string {
+export function policyText(policy: { mode?: string, workspaceRoot?: string, additionalWritableRoots?: readonly string[] } | undefined, cwd: string, hostCwd?: string): string {
   const mode = policy?.mode ?? "unknown";
-  const workspace = posixPath(policy?.workspaceRoot) ?? posixPath(cwd);
+  const workspace = posixPath(hostCwd) ?? posixPath(policy?.workspaceRoot) ?? posixPath(cwd);
   const roots = (policy?.additionalWritableRoots ?? [])
     .map((root) => posixPath(root))
     .filter((root): root is string => root !== undefined);
@@ -337,6 +344,13 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
         return undefined;
       }
     };
+    const hostCwd = (): string | undefined => {
+      try {
+        return workingDirectory?.host?.(agent.session)?.cwd;
+      } catch {
+        return undefined;
+      }
+    };
     try {
       agentCtx.inject(["systemPrompt"], (scope) => {
         const systemPrompt = scope.systemPrompt;
@@ -352,7 +366,7 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
           order: systemPrompt.getContextOrder?.("SANDBOX_POLICY") ?? 110,
           required: false,
           interpolate: false,
-          text: () => policyText(resolvePolicy(), cwd),
+          text: () => policyText(resolvePolicy(), cwd, hostCwd()),
         });
         // The host source value is a Windows/app.asar path in this deployment.
         // An empty scoped contribution removes it from the snapshot; a WSL
@@ -405,24 +419,32 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
 
   /**
    * Defense in depth for the PROMPT rendering on sessions where the inject
-   * seam is unavailable: rewrite the assembled entry in place, then continue
-   * the chain. Never throws; an unexpected shape skips the rewrite.
+   * seam is unavailable: rewrite the assembled entry in place AFTER the chain
+   * completes. The harness's own `working-directory-context` row (0.3.0-alpha.1+)
+   * registers this waterfall with `prepend: true` and, after its own `next()`,
+   * writes the canonical host directory back into `working-directory:current`.
+   * An inner listener that rewrote before calling `next()` would therefore be
+   * overwritten. Registering last with `prepend` puts this rewrite outermost,
+   * so it sees the final entry and restores the distro spelling. Never throws;
+   * an unexpected shape skips the rewrite.
    *
-   * @param assembly - the assembly built so far.
+   * @param _assembly - the assembly from the outer listeners (unused).
    * @param _context - the assembly context (unused).
    * @param next - the waterfall continuation.
-   * @returns the downstream assembly.
+   * @returns the final assembly, with any WSL UNC spelling rewritten.
    */
-  const listener = async (assembly: PromptAssembly, _context: unknown, next: AssembleNext): Promise<PromptAssembly> => {
+  const listener = async (_assembly: PromptAssembly, _context: unknown, next: AssembleNext): Promise<PromptAssembly> => {
+    const assembled = await next();
     try {
-      const entry = assembly?.contexts?.find((candidate) => candidate?.name === ENTRY_NAME);
-      if (entry !== undefined && typeof entry.text === "string") entry.text = rewriteQuotedUnc(entry.text);
+      for (const entry of assembled?.contexts ?? []) {
+        if (entry?.name === ENTRY_NAME && typeof entry.text === "string") entry.text = rewriteQuotedUnc(entry.text);
+      }
     } catch {
       // Display preference, not correctness: skip the rewrite rather than
       // fail the model step this assembly feeds.
     }
-    return next();
+    return assembled;
   };
 
-  ctx.on("system-prompt/assemble", listener);
+  ctx.on("system-prompt/assemble", listener, { prepend: true });
 }

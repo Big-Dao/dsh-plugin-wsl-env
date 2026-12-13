@@ -1,6 +1,6 @@
 /**
  * Unit tests for `scripts/check-upstream-contract.mjs`: client contract
- * extraction and all five upstream audit checks against synthetic fixtures.
+ * extraction and all seven upstream audit checks against synthetic fixtures.
  *
  *   node --test test/upstream-contract.test.mjs
  */
@@ -13,8 +13,10 @@ import { fileURLToPath } from "node:url";
 import {
   COMPENSATED_DUAL_FACE_DISABLES,
   extractClientContracts,
+  FSIO_MIRROR_EXPORTS,
   packageNameOf,
   runAudit,
+  SPAWN_SEAM_DOC,
 } from "../scripts/check-upstream-contract.mjs";
 import { pinnedLine, snapshotPath } from "../scripts/preset-sync.mjs";
 
@@ -46,6 +48,8 @@ function createFixture(customize) {
   mkdirSync(join(upstream, "packages", "extensions", "cordis-client-runner", "src", "client"), { recursive: true });
   mkdirSync(join(upstream, "packages", "client", "ui-directory-picker-browse", "src", "client"), { recursive: true });
   mkdirSync(join(upstream, "packages", "client", "ui-context-menu", "src", "client"), { recursive: true });
+  mkdirSync(join(upstream, "packages", "shell", "bash-local", "src"), { recursive: true });
+  mkdirSync(join(upstream, "packages", "fs", "fs-local", "src"), { recursive: true });
   mkdirSync(join(upstream, "docs", "upgrade-guide", "v0.2.3-alpha.3", "directory-picker-composition"), { recursive: true });
 
   writeFileSync(join(upstream, "packages", "bundle", "base", "cordis.patch.yml"), `- insert:
@@ -107,11 +111,59 @@ function createFixture(customize) {
     join(upstream, "packages", "client", "ui-context-menu", "src", "client", "index.ts"),
     "export type Target = 'sessionHeader';\n",
   );
+  writeFileSync(
+    join(upstream, "packages", "shell", "bash-local", "src", "index.ts"),
+    `export class LocalBashExecutor extends ShellExecutor {
+  private spawnSpec(
+    spec: ShellExecSpec,
+    argv: readonly string[],
+    stdoutMaxBytes: number,
+    signal: AbortSignal | undefined,
+  ): SubprocessSpawnSpec {
+    return spec as unknown as SubprocessSpawnSpec;
+  }
+}
+`,
+  );
+  writeFileSync(
+    join(upstream, "packages", "fs", "fs-local", "src", "fsio.ts"),
+    `export async function localFileOperation<R>(request: R): Promise<R> {
+  return request;
+}
+export function expandHomePrefix(requested: string): string {
+  return requested;
+}
+export async function readByteWindow(): Promise<Uint8Array> {
+  return new Uint8Array(0);
+}
+export async function* streamWholeText(): AsyncIterable<string> {
+  yield "";
+}
+`,
+  );
 
   mkdirSync(join(plugin, "client"), { recursive: true });
+  mkdirSync(join(plugin, "src"), { recursive: true });
+  mkdirSync(join(plugin, "lib"), { recursive: true });
   cpSync(join(ROOT, "package.json"), join(plugin, "package.json"));
   cpSync(join(ROOT, "cordis.patch.yml"), join(plugin, "cordis.patch.yml"));
   cpSync(join(ROOT, "client"), join(plugin, "client"), { recursive: true });
+  writeFileSync(
+    join(plugin, "src", "wsl-shell.ts"),
+    `export type SpawnSeamExecutor = Omit<LocalBashExecutor, "spawnSpec"> & {
+  spawnSpec: (
+    spec: ShellExecSpec,
+    argv: string[],
+    stdoutMaxBytes: number,
+    signal?: AbortSignal,
+  ) => SubprocessSpawnSpec;
+};
+`,
+  );
+  writeFileSync(
+    join(plugin, "lib", "wsl-shell.js"),
+    "const inheritedSpawnSpec = LocalBashExecutor.prototype.spawnSpec;\nexport class WslShellExecutor {}\n",
+  );
 
   customize?.({ upstream, plugin });
   return { root, upstream, plugin };
@@ -144,6 +196,8 @@ test("runAudit passes on a conforming upstream fixture", () => {
     assert.equal(result.disabledRows.length, 4);
     assert.equal(result.upgrades.total, 0);
     assert.deepEqual(result.upgrades.unreviewed, []);
+    assert.deepEqual(result.spawnSeam, { upstreamArity: 4, pluginArity: 4 });
+    assert.deepEqual(result.fsioMirror.found, [...FSIO_MIRROR_EXPORTS]);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
@@ -227,6 +281,56 @@ test("runAudit also passes on the 0.2.3-alpha.3 direct-slot picker layout", () =
   try {
     const result = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin });
     assert.equal(result.ok, true, result.errors.join("\n"));
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("runAudit fails when the private spawnSpec seam opens, changes arity, or loses its artifact bridge", () => {
+  const opened = createFixture(({ upstream }) => {
+    const index = join(upstream, "packages", "shell", "bash-local", "src", "index.ts");
+    writeFileSync(index, readFileSync(index, "utf8").replace("private spawnSpec(", "protected spawnSpec("));
+  });
+  const arity = createFixture(({ upstream }) => {
+    const index = join(upstream, "packages", "shell", "bash-local", "src", "index.ts");
+    writeFileSync(
+      index,
+      readFileSync(index, "utf8").replace("    signal: AbortSignal | undefined,", "    extra: number,\n    signal: AbortSignal | undefined,"),
+    );
+  });
+  const artifact = createFixture(({ plugin }) => {
+    writeFileSync(join(plugin, "lib", "wsl-shell.js"), "export class WslShellExecutor {}\n");
+  });
+  try {
+    const openedRes = runAudit({ upstreamDir: opened.upstream, pluginRoot: opened.plugin });
+    assert.equal(openedRes.ok, false);
+    assert.ok(openedRes.errors.some((err) => err.includes("protected") && err.includes("instead of private") && err.includes(SPAWN_SEAM_DOC)));
+
+    const arityRes = runAudit({ upstreamDir: arity.upstream, pluginRoot: arity.plugin });
+    assert.equal(arityRes.ok, false);
+    assert.equal(arityRes.spawnSeam.upstreamArity, 5);
+    assert.equal(arityRes.spawnSeam.pluginArity, 4);
+    assert.ok(arityRes.errors.some((err) => err.includes("5 parameter(s)") && err.includes("4") && err.includes(SPAWN_SEAM_DOC)));
+
+    const artifactRes = runAudit({ upstreamDir: artifact.upstream, pluginRoot: artifact.plugin });
+    assert.equal(artifactRes.ok, false);
+    assert.ok(artifactRes.errors.some((err) => err.includes("inheritedSpawnSpec") && err.includes(SPAWN_SEAM_DOC)));
+  } finally {
+    for (const fixture of [opened, arity, artifact]) rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("runAudit fails when fs-local drops one of the mirrored fsio exports", () => {
+  const fixture = createFixture(({ upstream }) => {
+    const fsio = join(upstream, "packages", "fs", "fs-local", "src", "fsio.ts");
+    writeFileSync(fsio, readFileSync(fsio, "utf8").replace("export async function* streamWholeText", "async function* streamWholeText"));
+  });
+  try {
+    const result = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin });
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((err) => err.includes("streamWholeText") && err.includes("docs/UPSTREAM-FSIO-EXPORT.md")));
+    assert.ok(!result.fsioMirror.found.includes("streamWholeText"));
+    assert.deepEqual(result.fsioMirror.found, ["localFileOperation", "expandHomePrefix", "readByteWindow"]);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

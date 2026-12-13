@@ -283,6 +283,8 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     else if (arg === "--apply") apply = true;
     else if (arg === "--json") json = true;
     else if (arg === "--check") apply = false;
+    // `pnpm run <script> -- --flag` forwards the separator verbatim.
+    else if (arg === "--") continue;
     else {
       console.error(`peer-canary: unknown option ${arg}`);
       process.exit(2);

@@ -1,0 +1,45 @@
+# WSL as an official execution host (opt-in profile patch)
+#
+# This is the full execution-host composition, not a shell/fs takeover:
+#   exec-host            the execution-host registry and protocol
+#   environment-wsl-config  one WSL host per discoverable distro
+#   tool-exec-host       records the Session's selected host and routes the
+#                        host-aware tools (read/write/edit/apply_patch/run_code)
+#   client-ui-exec-host  the New Session host option and Session-panel row
+#
+# Prerequisites:
+# 1. The profile has `@deepseek-ai/dsh-exec-host`, `@deepseek-ai/dsh-tool-exec-host`
+#    and `@deepseek-ai/dsh-client-ui-exec-host` available (install them alongside
+#    this plugin, or pin them in the profile).
+# 2. The distro has bubblewrap. Node is installed on demand from the pinned
+#    execution-host release (24.22.3) unless `bootstrapNode` is false.
+# 3. Add this file as a profile patch; do not repeat rows already present in
+#    the plugin's bundled cordis.patch.yml.
+#
+# `tool-exec-host` keeps `allowHostSwitch` at its default, false: a person picks
+# the WSL host in the New Session option and the model sees it as its only
+# machine. Set `allowHostSwitch: true` on the tool-exec-host row to also expose
+# `list_host` / `change_host` to the model.
+#
+# This is the forward-compatible execution-host path, not a replacement for the
+# `preset-wsl` shell/fs takeover: only host-aware tools run on the selected
+# distro. For a full WSL session, open a `\\wsl.localhost\<distro>\...` workspace
+# so `preset-wsl` targets the same distro; the host option alone leaves the
+# Session's local workspace where it was.
+
+- id: exec-host
+  name: '@deepseek-ai/dsh-exec-host'
+- id: environment-wsl-config
+  name: dsh-plugin-wsl-env/environment-wsl-config
+  config:
+    exclude:
+      - docker-desktop
+      - docker-desktop-data
+    sandbox: true
+    sandboxMode: workspace-write
+    sessionSandbox: auto
+    bootstrapNode: true
+- id: tool-exec-host
+  name: '@deepseek-ai/dsh-tool-exec-host'
+- id: client-ui-exec-host
+  name: '@deepseek-ai/dsh-client-ui-exec-host'

@@ -27,8 +27,43 @@ were part of the record.
   them, so the providers no longer wait on a service the host no longer
   registers. The optional peer is now `@deepseek-ai/dsh-exec-host`, first
   published in `0.3.0-alpha.1`, and the dev pins plus the standard-preset
-  snapshot moved to the `0.3.0-alpha.1` line; the peer floor stays
+  snapshot moved to the `0.3.0-alpha.1` line; the peer floor at that point stayed
   `>=0.2.3-alpha.3`. Recorded in `docs/PEER-PARITY.md` and pinned by
+  `test/environment-wsl.test.mjs`.
+- **The pins and floors follow DSH 0.3.0-rc.1.** `devDependencies`, the
+  `dsh-*` peer floors and `engines.dsh` moved to `0.3.0-rc.1`;
+  `cordis@4.2.0` and `schemastery@3.20.0` replace their alpha pins. The two
+  tags' seam packages (`bash-local`, `fs-local`, `fs-patch`, `fs`,
+  `subprocess*`, `sandbox*`, `exec-host`) are source-identical, and the
+  standard preset did not change, so no runtime `src/` adaptation was
+  required. The snapshot is now
+  `test/fixtures/standard.patch.dsh-0.3.0-rc.1.yml`; the analysis is recorded
+  in `docs/PEER-PARITY.md`.
+- **The working-directory prompt survives DSH 0.3.0's required context row.**
+  `working-directory-context` (added in `0.3.0-alpha.1`) overwrites
+  `working-directory:current` from an outermost `system-prompt/assemble`
+  listener after its own `next()`. The plugin's defense listener is now
+  registered with `prepend: true` and rewrites the final assembly, so a WSL
+  session keeps its POSIX path instead of the host UNC spelling in the system
+  prompt; a selected execution host's directory also wins over the local cwd
+  in both the working-directory and sandbox-policy entries. Pinned by
+  `test/cwd-prompt.test.mjs` and documented in
+  `docs/UPSTREAM-PROMPT-ADAPTERS.md`.
+- **`ctx.sandbox.describe()` no longer names one world's backend for both.**
+  `WslSandboxProvider` overrides the new `0.3.0-alpha.1` hook to return
+  `undefined`: a policy-less description cannot choose between the host
+  platform chain and distro-side `bwrap`, and the inherited local answer
+  (`windows-acl` on this host) would be wrong for a distro call.
+- **The WSL execution host bootstraps Node and can appear in the official
+  host picker.** When a distro's Node is missing or outside
+  `^24.22.3 || >=26.13.1`, `environment-wsl` installs the execution-host
+  release's pinned Node 24.22.3 into
+  `~/.cache/dsh-wsl/environment/node/`, verifying the upstream SHA-256 and
+  falling back to a host download + distro upload when the distro cannot reach
+  the network. `bootstrapNode: false` restores the old fail-closed behavior.
+  `examples/exec-host-wsl.cordis.patch.yml` composes `exec-host` +
+  `environment-wsl-config` + `tool-exec-host` + `client-ui-exec-host` so a WSL
+  distro is selectable in the New Session host option. Pinned by
   `test/environment-wsl.test.mjs`.
 
 ## [0.35.1] - 2026-12-10

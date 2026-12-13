@@ -70,7 +70,7 @@ Prerequisites and optional enhancements:
 | Prerequisite | Notes |
 |---|---|
 | Windows 10/11 + WSL 2 + ≥1 distro | `wsl.exe -l -v` shows `VERSION 2`; otherwise run `wsl.exe --install` |
-| DSH `>= 0.2.3-alpha.3` | The public desktop build and npm `latest` are still `0.2.2-rc.5`, which refuses this plugin with `incompatible-version` — the alpha channel is the one that carries the seams it needs (`npm i -g @deepseek-ai/dsh@alpha`, or the app's alpha channel when offered). Check with `dsh --version` before installing |
+| DSH `>= 0.3.0-rc.1` | The public desktop build and npm `latest` are still `0.2.2-rc.5`, which refuses this plugin with `incompatible-version` — the `ctx.execHosts` and fsio seams it needs live on `0.3.0-rc.1` and later alpha builds (`npm i -g @deepseek-ai/dsh@alpha`, or the app's alpha channel when offered). Check with `dsh --version` before installing |
 | Optional: systemd + Linger (persistent dev servers) | With the shipped `sessionSandbox: auto`, missing systemd/Linger falls back to per-command `bubblewrap` isolation; to keep background processes alive across commands, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, and run `loginctl enable-linger "$USER"` once |
 | Optional: `inotify-tools` (live file watching) | Not required; falls back to polling when absent |
 
@@ -127,6 +127,7 @@ The fastest way to configure settings is the visual **Policy Card** in the sideb
 For CLI or manual overrides in `$DSH_HOME/profiles/<name>/cordis.patch.yml`:
 - `wsl-shell` and `wsl-fs` live inside `preset-wsl`, so override the whole row block (generate it with `npx dsh-wsl-preset`; see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
 - To opt into the confined `ctx.execHosts` WSL providers, start from [`examples/environment-wsl.cordis.patch.yml`](examples/environment-wsl.cordis.patch.yml).
+- To run WSL as an official execution host (the New Session host option), start from [`examples/exec-host-wsl.cordis.patch.yml`](examples/exec-host-wsl.cordis.patch.yml).
 - Full key reference in [docs/CONFIGURATION.md](docs/CONFIGURATION.md); shipped defaults in [`cordis.patch.yml`](cordis.patch.yml).
 
 ## Architecture
@@ -137,7 +138,7 @@ app level (per process, coordinate-routed)
 ├─ fs-routing: root filesystem (distro UNC -> WSL, drive letters -> host)
 ├─ sandbox-wsl: confines host-plane Git/worktree calls inside the distro
 ├─ auto-preset: binds wsl preset when a session opens a distro folder
-└─ environment-wsl / environment-wsl-config (optional, DSH >= 0.3.0-alpha.1): confined ctx.execHosts handles
+└─ environment-wsl / environment-wsl-config (optional, DSH >= 0.3.0-rc.1): confined ctx.execHosts handles
 
 wsl preset (per session)
 ├─ wsl-shell: login shell execution

@@ -21,7 +21,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/env.sh"
 
 NAME="${HMR_GATE_NAME:-dsh-plugin-wsl-env}"
-# Both pins must carry the current peer floor (>=0.2.3-alpha.3): the hosted
+# Both pins must carry the current peer floor (>=0.3.0-rc.1): the hosted
 # desktop is built from the matching upstream tag, and a plugin whose peer range
 # excludes it is refused at load. Refresh the pins when the floor moves.
 FROM_SPEC="${HMR_GATE_FROM_SPEC:-github:Big-Dao/dsh-plugin-wsl-env#4422fee40923c2dc0e1cdaa50c8afee9851aabc7}"

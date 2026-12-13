@@ -4,8 +4,9 @@
 #
 # Prerequisites:
 # 1. Your profile already loads `@deepseek-ai/dsh-exec-host`.
-# 2. The target WSL distro provides Node `^24.22.3 || >=26.13.1` for `daemon.js`
-#    (checked automatically by `doctor` under `tools.node`).
+# 2. The target WSL distro has `bubblewrap`. Node `^24.22.3 || >=26.13.1` is
+#    installed on demand from the pinned execution-host release; set
+#    `bootstrapNode: false` to require the distro's own Node instead.
 #
 # Copy ONE of the two entries below into your profile's `cordis.patch.yml`
 # under `insert:` (do not repeat any row from this package's bundled `cordis.patch.yml`).
@@ -19,6 +20,7 @@
     sandbox: true
     sandboxMode: workspace-write
     sessionSandbox: auto
+    bootstrapNode: true
     maskWindowsDrive: false
     networkIsolation: inherit
 
@@ -29,5 +31,6 @@
     sandbox: true
     sandboxMode: workspace-write
     sessionSandbox: auto
+    bootstrapNode: true
     maskWindowsDrive: false
     networkIsolation: inherit

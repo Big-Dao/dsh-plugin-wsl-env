@@ -59,6 +59,10 @@ export interface WslEnvironmentConfig {
   readonlySubpaths: string[];
   /** Node binary name/path inside distro. */
   nodePath: string;
+  /** Install the pinned managed Node when the distro Node is missing/unsupported. */
+  bootstrapNode: boolean;
+  /** HTTPS distribution base for the managed Node. */
+  nodeSource: string;
   /** Optional host path override for `daemon.js`. */
   daemonPath: string;
   /** Optional in-distro ripgrep binary path or command name; empty auto-probes `rg`. */
@@ -94,6 +98,8 @@ export const Config = z.object({
   writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
   readonlySubpaths: z.array(z.string()).default([]),
   nodePath: z.string().default("node"),
+  bootstrapNode: z.boolean().default(true),
+  nodeSource: z.string().default("https://nodejs.org/dist"),
   daemonPath: z.string().default(""),
   ripgrepPath: z.string().default(""),
   killGraceMs: z.natural().min(1).default(2000),
@@ -135,6 +141,8 @@ export function apply(ctx: Context, config: WslEnvironmentConfig): void {
     writableRootsByDistro: config.writableRootsByDistro,
     readonlySubpaths: config.readonlySubpaths,
     nodePath: config.nodePath,
+    bootstrapNode: config.bootstrapNode,
+    nodeSource: config.nodeSource,
     daemonPath: config.daemonPath.trim() || undefined,
     ripgrepPath: config.ripgrepPath.trim() || undefined,
     killGraceMs: config.killGraceMs,

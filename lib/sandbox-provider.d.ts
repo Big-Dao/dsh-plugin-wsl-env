@@ -48,7 +48,7 @@ import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { LocalSandboxProvider } from "@deepseek-ai/dsh-sandbox-local";
-import type { ConfinedArgv, SandboxPolicy } from "@deepseek-ai/dsh-sandbox";
+import type { ConfinedArgv, SandboxBackendDescription, SandboxPolicy } from "@deepseek-ai/dsh-sandbox";
 import { PLUGIN_PROVIDER } from "./provider-marker.js";
 import { type SocketIsolation } from "./socket-isolation.js";
 /** The row's schema-validated configuration. */
@@ -109,6 +109,18 @@ export declare class WslSandboxProvider extends LocalSandboxProvider {
      *   program).
      */
     confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv>;
+    /**
+     * Report no single backend: this provider confines a distro workspace with
+     * `bwrap` inside the distro and a host workspace with the shipped platform
+     * chain. `describe()` carries no policy, so the inherited local
+     * implementation would name the host runner (for example `windows-acl`) even
+     * for a call that will run `bwrap` in the distro. Returning `undefined` is the
+     * seam's "not deterministically known" answer and never misreports the world.
+     *
+     * @param signal - checks cancellation before returning the unknown answer.
+     * @returns always `undefined`.
+     */
+    describe(signal?: AbortSignal): Promise<SandboxBackendDescription | undefined>;
     /**
      * The extra write grants for one distro call: the row's `writableRoots` plus
      * the policy's `additionalWritableRoots`, resolved to distro paths and

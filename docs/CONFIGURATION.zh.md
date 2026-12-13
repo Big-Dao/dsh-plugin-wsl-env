@@ -29,6 +29,24 @@ provider。doctor 的 `config.preset-trap` 只报告前者。
 必须把它们一并写入。这对 `preset-wsl` 尤其重要：
 它的 config 包含完整的 preset 及其嵌套插件。
 
+### WSL 作为 execution host（可选）
+
+[`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
+把 WSL 发行版接入官方 `ctx.execHosts` 轴：`exec-host` 注册表 +
+`environment-wsl-config` provider + `tool-exec-host` 路由 + `client-ui-exec-host`
+的 New Session 主机选择。前提是 profile 里能解析
+`@deepseek-ai/dsh-exec-host`、`@deepseek-ai/dsh-tool-exec-host` 和
+`@deepseek-ai/dsh-client-ui-exec-host`，发行版有 `bubblewrap`。发行版内没有兼容
+Node 时，provider 会按上游固定 release 安装 Node 24.22.3 到
+`~/.cache/dsh-wsl/environment/node/`；设置 `bootstrapNode: false` 可禁用该行为。
+
+`tool-exec-host` 默认 `allowHostSwitch: false`：由人在 New Session 里选 WSL 主机，
+模型把它当作唯一机器；只有声明支持 execution host 的工具会走该主机。它与
+`preset-wsl` 的 shell/fs takeover 是两条独立路径：前者服务宿主感知工具，后者继续
+为整个 WSL 会话提供 shell、文件、搜索、终端等完整表面。两者可以同时存在，但
+Session 的工作区仍须是 `\\wsl.localhost\<distro>\...` 路径，`preset-wsl` 才会选中
+同一发行版；New Session 的主机选项本身不会移动本地工作区。
+
 在下表中，**shipped** 表示该值在随包行中被显式设置。
 其他值是 schema 默认值。省略的键使用 schema 默认值。
 

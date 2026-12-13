@@ -1,0 +1,191 @@
+{
+  "displayPath": "notes.txt",
+  "lineEndings": [
+    {
+      "name": "LF file",
+      "text": "a\nb\n",
+      "detected": "LF",
+      "normalized": "a\nb\n",
+      "restored": "a\nb\n"
+    },
+    {
+      "name": "CRLF file",
+      "text": "a\r\nb\r\n",
+      "detected": "CRLF",
+      "normalized": "a\nb\n",
+      "restored": "a\r\nb\r\n"
+    },
+    {
+      "name": "mixed with a CRLF majority",
+      "text": "a\r\nb\r\nc\n",
+      "detected": "CRLF",
+      "normalized": "a\nb\nc\n",
+      "restored": "a\r\nb\r\nc\r\n"
+    },
+    {
+      "name": "a lone CR is not a line ending here",
+      "text": "a\rb\n",
+      "detected": "LF",
+      "normalized": "a\rb\n",
+      "restored": "a\rb\n"
+    }
+  ],
+  "edits": [
+    {
+      "name": "unique literal replacement",
+      "content": "alpha\nbeta\ngamma\n",
+      "oldString": "beta",
+      "newString": "BETA",
+      "replaceAll": false,
+      "expect": {
+        "content": "alpha\nBETA\ngamma\n",
+        "replacements": 1
+      }
+    },
+    {
+      "name": "CRLF needle and replacement normalize to the LF basis",
+      "content": "alpha\nbeta\n",
+      "oldString": "alpha\r\nbeta",
+      "newString": "ALPHA\r\nBETA",
+      "replaceAll": false,
+      "expect": {
+        "content": "ALPHA\nBETA\n",
+        "replacements": 1
+      }
+    },
+    {
+      "name": "replace-all rewrites every occurrence",
+      "content": "x x x",
+      "oldString": "x",
+      "newString": "y",
+      "replaceAll": true,
+      "expect": {
+        "content": "y y y",
+        "replacements": 3
+      }
+    },
+    {
+      "name": "empty needle is refused",
+      "content": "alpha\n",
+      "oldString": "",
+      "newString": "x",
+      "replaceAll": false,
+      "expect": {
+        "code": "FS_EDIT_NOT_FOUND",
+        "message": "old_string must be a non-empty string"
+      }
+    },
+    {
+      "name": "missing needle is refused",
+      "content": "alpha\n",
+      "oldString": "zz",
+      "newString": "x",
+      "replaceAll": false,
+      "expect": {
+        "code": "FS_EDIT_NOT_FOUND",
+        "message": "old_string was not found in \"notes.txt\""
+      }
+    },
+    {
+      "name": "ambiguous needle is refused unless replace-all is set",
+      "content": "a\nb\na\n",
+      "oldString": "a",
+      "newString": "c",
+      "replaceAll": false,
+      "expect": {
+        "code": "FS_AMBIGUOUS_EDIT",
+        "message": "old_string matched 2 times in \"notes.txt\"; provide a more specific old_string or set replace_all to true"
+      }
+    }
+  ],
+  "patches": [
+    {
+      "name": "single hunk replacement on a CRLF file",
+      "content": "line1\r\nline2\r\nline3\r\n",
+      "patch": "*** Begin Patch\n*** Update File: notes.txt\n@@\n line1\n-line2\n+LINE2\n line3\n*** End Patch\n",
+      "expect": {
+        "ok": true,
+        "after": "line1\nLINE2\nline3\n",
+        "restored": "line1\r\nLINE2\r\nline3\r\n"
+      }
+    },
+    {
+      "name": "insertion hunk adds a final newline",
+      "content": "line1\nline2",
+      "patch": "*** Begin Patch\n*** Update File: notes.txt\n@@\n line1\n+inserted\n line2\n*** End Patch\n",
+      "expect": {
+        "ok": true,
+        "after": "line1\ninserted\nline2\n",
+        "restored": "line1\ninserted\nline2\n"
+      }
+    },
+    {
+      "name": "end-of-file hunk matches only the tail",
+      "content": "a\nb\n",
+      "patch": "*** Begin Patch\n*** Update File: notes.txt\n@@\n-b\n+B\n*** End of File\n*** End Patch\n",
+      "expect": {
+        "ok": true,
+        "after": "a\nB\n",
+        "restored": "a\nB\n"
+      }
+    },
+    {
+      "name": "whitespace-tolerant match finds a trimmed line",
+      "content": "  indented\nnext\n",
+      "patch": "*** Begin Patch\n*** Update File: notes.txt\n@@\n-indented\n+INDENTED\n next\n*** End Patch\n",
+      "expect": {
+        "ok": true,
+        "after": "INDENTED\nnext\n",
+        "restored": "INDENTED\nnext\n"
+      }
+    },
+    {
+      "name": "an unmatched old line reports the hunk position",
+      "content": "line1\nline2\n",
+      "patch": "*** Begin Patch\n*** Update File: notes.txt\n@@\n-missing\n+x\n*** End Patch\n",
+      "expect": {
+        "ok": false,
+        "code": "FS_PATCH_MISMATCH",
+        "message": "cannot patch \"notes.txt\": hunk at patch line 3 (oldLines) does not match",
+        "failure": {
+          "stage": "oldLines",
+          "lineNumber": 3,
+          "searchStart": 0,
+          "pattern": [
+            "missing"
+          ]
+        }
+      }
+    },
+    {
+      "name": "an unmatched anchor reports the context stage",
+      "content": "line1\nline2\n",
+      "patch": "*** Begin Patch\n*** Update File: notes.txt\n@@ nope\n line1\n*** End Patch\n",
+      "expect": {
+        "ok": false,
+        "code": "FS_PATCH_MISMATCH",
+        "message": "cannot patch \"notes.txt\": hunk at patch line 3 (context) does not match",
+        "failure": {
+          "stage": "context",
+          "lineNumber": 3,
+          "searchStart": 0,
+          "pattern": [
+            "nope"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a patch without the begin marker fails at parse time",
+      "content": "x\n",
+      "patch": "nope\n",
+      "expect": {
+        "parseError": {
+          "name": "PatchParseError",
+          "lineNumber": 1,
+          "reason": "Expected '*** Begin Patch'"
+        }
+      }
+    }
+  ]
+}

@@ -41,7 +41,7 @@ Node 时，provider 会按上游固定 release 安装 Node 24.22.3 到
 `~/.cache/dsh-wsl/environment/node/`；设置 `bootstrapNode: false` 可禁用该行为。
 
 `tool-exec-host` 默认 `allowHostSwitch: false`：由人在 New Session 里选 WSL 主机，
-模型把它当作唯一机器；只有声明支持 execution host 的工具会走该主机。它与
+模型把它当作唯一机器；只有声明支持 execution host 的工具会走该主机，具体清单与仅本地工具（`document_*`、`present`、`lsp`）见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。它与
 `preset-wsl` 的 shell/fs takeover 是两条独立路径：前者服务宿主感知工具，后者继续
 为整个 WSL 会话提供 shell、文件、搜索、终端等完整表面。两者可以同时存在，但
 Session 的工作区仍须是 `\\wsl.localhost\<distro>\...` 路径，`preset-wsl` 才会选中

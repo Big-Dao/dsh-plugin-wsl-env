@@ -1,0 +1,64 @@
+# Execution host 工具面：选中 WSL 主机后哪些工具会真正过去
+
+[English](EXEC-HOST-TOOLS.md)
+
+状态：基于 DSH `0.3.0-rc.1` 的审计，2026-12-14。
+
+`tool-exec-host` 不会把每个工具都搬到选中的主机。它只改写声明了
+`host: 'bound'` 的条目；省略 `host` 的条目是本地工具，选中远端后会在 policy
+之前以 `HOST_UNSUPPORTED` 拒绝。`host: 'explicit'` / `'independent'` 不接收目标
+机器，在选择任何主机时都能运行。判定逻辑见上游
+[`packages/core/tools/src/pipeline.ts`](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/core/tools/src/pipeline.ts)，
+工具侧声明见
+[`packages/core/tools/src/contracts.ts`](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/core/tools/src/contracts.ts)。
+
+## 会随主机走的工具
+
+| 工具 | 上游位置 | 选中 WSL 主机后 |
+|---|---|---|
+| `bash` | `packages/shell/tool-bash` | 在发行版内执行 |
+| `read`、`write`、`edit`、`apply_patch`、`read_image` | `packages/fs/tool-fs` | 读写发行版文件系统 |
+| `glob`、`grep` | `packages/fs/tool-fs-search` | 在发行版内搜索 |
+| `run_code` | `packages/core/tool-registry-ptc` | PTC 根在主机上运行 |
+
+这正是 WSL execution-host 示例覆盖的核心工具集。`check:upstream` 的 Leg 8
+会读取上述源码并要求 `host: 'bound'` 仍在；上游若把其中任何一个改成仅本地，
+门禁会失败并指向本文。
+
+## independent 工具
+
+不碰目标机器的工具——提问、todo、jobs、skill、web search/fetch、workflow、
+goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis 工具、
+插件市场等——通常声明 `host: 'independent'`，在任何主机选择下都继续工作。
+它们能运行不代表选中的主机可用，只是不消费主机。
+
+## 仅本地工具
+
+随包 preset 中这些工具**没有**声明 `host: 'bound'`：
+
+| 工具 | 选中 WSL 主机后的行为 |
+|---|---|
+| `document_render`、`document_convert`、`document_recalculate` | `HOST_UNSUPPORTED` |
+| `present` | `HOST_UNSUPPORTED` |
+| `lsp`（挂载时） | `HOST_UNSUPPORTED` |
+| `pwsh`（WSL preset 已禁用） | `HOST_UNSUPPORTED` |
+
+`tool-exec-host` 在插件 Layer A provider 有机会接手之前就拒绝了调用。因此
+“选中 WSL 主机”的 Session 工具面比 `preset-wsl` Session 更窄，即使两者指向同一
+个发行版。
+
+## 对本插件的含义
+
+- **Layer A 模式**（`\\wsl.localhost\<distro>\...` 工作区 + `preset-wsl`，不选
+  execution host）仍是完整 WSL 面：shell、文件、搜索、终端、git、picker、
+  preview、端口、document 与 `present` 都由插件 provider 提供。
+- **Layer B 模式**（`examples/exec-host-wsl.cordis.patch.yml` 的 New Session
+  主机选择）是官方 execution-host 路径，覆盖 bound 工具和所有 independent
+  工具，适合 read/write/edit/bash/glob/grep/run_code 的主力循环。
+- 两者可以同时挂载，但 Session 仍要打开 WSL 工作区，`preset-wsl` 才会选中同一
+  发行版；选主机不会移动本地工作区，也不会让仅本地工具回退到 Layer A。
+- 不要由插件去 patch 上游工具定义。仅本地工具要么在上游获得 `host: 'bound'`，
+  要么就不进入 Layer B。
+
+结论：document/LSP/present 工作流用 Layer A + `preset-wsl`；核心生产循环用
+Layer B；不要把两种模式的工具面当成同一个。

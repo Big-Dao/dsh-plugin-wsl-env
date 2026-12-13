@@ -1,6 +1,6 @@
 /**
  * Unit tests for `scripts/check-upstream-contract.mjs`: client contract
- * extraction and all seven upstream audit checks against synthetic fixtures.
+ * extraction and all eight upstream audit checks against synthetic fixtures.
  *
  *   node --test test/upstream-contract.test.mjs
  */
@@ -12,6 +12,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   COMPENSATED_DUAL_FACE_DISABLES,
+  EXEC_HOST_BOUND_SOURCES,
   extractClientContracts,
   FSIO_MIRROR_EXPORTS,
   packageNameOf,
@@ -141,6 +142,11 @@ export async function* streamWholeText(): AsyncIterable<string> {
 }
 `,
   );
+  for (const relative of Object.values(EXEC_HOST_BOUND_SOURCES)) {
+    const path = join(upstream, relative);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "export const tool = { host: 'bound' };\n");
+  }
 
   mkdirSync(join(plugin, "client"), { recursive: true });
   mkdirSync(join(plugin, "src"), { recursive: true });
@@ -198,6 +204,7 @@ test("runAudit passes on a conforming upstream fixture", () => {
     assert.deepEqual(result.upgrades.unreviewed, []);
     assert.deepEqual(result.spawnSeam, { upstreamArity: 4, pluginArity: 4 });
     assert.deepEqual(result.fsioMirror.found, [...FSIO_MIRROR_EXPORTS]);
+    assert.deepEqual(result.execHostTools.bound, Object.keys(EXEC_HOST_BOUND_SOURCES));
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
@@ -331,6 +338,27 @@ test("runAudit fails when fs-local drops one of the mirrored fsio exports", () =
     assert.ok(result.errors.some((err) => err.includes("streamWholeText") && err.includes("docs/UPSTREAM-FSIO-EXPORT.md")));
     assert.ok(!result.fsioMirror.found.includes("streamWholeText"));
     assert.deepEqual(result.fsioMirror.found, ["localFileOperation", "expandHomePrefix", "readByteWindow"]);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("runAudit fails when an execution-host tool drops host: 'bound'", () => {
+  const fixture = createFixture(({ upstream }) => {
+    writeFileSync(
+      join(upstream, "packages", "fs", "tool-fs", "src", "read.ts"),
+      "export const tool = { name: 'read' };\n",
+    );
+  });
+  try {
+    const result = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin });
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.errors.some((err) => err.includes('execution-host tool "read"')
+        && err.includes("host: 'bound'")
+        && err.includes("docs/EXEC-HOST-TOOLS.md")),
+    );
+    assert.ok(!result.execHostTools.bound.includes("read"));
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

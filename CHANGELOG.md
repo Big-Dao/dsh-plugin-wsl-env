@@ -65,6 +65,14 @@ were part of the record.
   `environment-wsl-config` + `tool-exec-host` + `client-ui-exec-host` so a WSL
   distro is selectable in the New Session host option. Pinned by
   `test/environment-wsl.test.mjs`.
+- **The execution-host tool surface is audited and pinned.** Upstream
+  `tool-exec-host` moves only `host: 'bound'` tools: bash, read, write, edit,
+  apply_patch, read_image, glob, grep and run_code. `document_*`, `present` and
+  `lsp` stay local-only and fail with `HOST_UNSUPPORTED` while a WSL host is
+  selected, so the guide now separates the full Layer A surface from the
+  host-bound Layer B loop. Leg 8 of `check:upstream` reads each bound tool's
+  source and fails if the declaration disappears; see
+  `docs/EXEC-HOST-TOOLS.md`.
 
 ## [0.35.1] - 2026-12-10
 

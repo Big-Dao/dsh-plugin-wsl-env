@@ -46,7 +46,8 @@ pinned Node 24.22.3 into `~/.cache/dsh-wsl/environment/node/`; set
 
 `tool-exec-host` keeps `allowHostSwitch: false`: a person picks the WSL host in
 the New Session option and the model treats it as its only machine. Only tools
-that declare execution-host support run there. This is a separate path from the
+that declare execution-host support run there; [EXEC-HOST-TOOLS.md](EXEC-HOST-TOOLS.md)
+lists the bound surface and the local-only tools (`document_*`, `present`, `lsp`). This is a separate path from the
 `preset-wsl` shell/fs takeover: the host serves host-aware tools, while the
 preset keeps the full WSL surface (shell, files, search, terminals) for the
 Session. Both can be mounted together, but the Session's workspace must still

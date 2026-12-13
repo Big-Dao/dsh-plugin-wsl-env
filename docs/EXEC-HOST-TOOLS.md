@@ -69,4 +69,5 @@ The recommendation is therefore explicit: use Layer A for document/LSP/present
 workflows and `preset-wsl`; use Layer B for the bound production loop; don't
 pretend the two modes have the same tool surface. `wsl_doctor` reports this gap
 as `exec-host.tool-surface` when a confined WSL host is selected, naming the
-affected tools and both ways out.
+affected tools and both ways out; it also resolves the doctor distro from that
+host (`wsl-<distro>` or the display name) when the workspace is local.

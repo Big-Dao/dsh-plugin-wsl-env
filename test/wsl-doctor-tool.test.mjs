@@ -372,6 +372,85 @@ await check("the doctor stays quiet when the WSL host selection has only bound t
   assert.doesNotMatch(result.report, /exec-host\.tool-surface/u);
 });
 
+await check("execute resolves a distro from a selected WSL execution host", async () => {
+  /** @type {unknown[]} */
+  const registered = [];
+  /** @type {string[]} */
+  const calls = [];
+  /** @type {Record<string, unknown>} */
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "ubuntu" }] };
+  markConfinedWslEnvironment(execHosts, "wsl-ubuntu");
+  const ctx = {
+    get: (/** @type {string} */ name) => {
+      if (name === "execHosts") return execHosts;
+      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      return undefined;
+    },
+    tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+    workingDirectory: { ensure: async () => "C:\\Users\\you\\proj" },
+    doctor: async (/** @type {string} */ distro) => {
+      calls.push(distro);
+      return READY;
+    },
+  };
+  await apply(/** @type {any} */ (ctx));
+  const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ verdict: string }> }} */ (registered[0]);
+  const result = await tool.execute({}, { agent: { id: "a1", session: { id: "s1" } } });
+  assert.deepEqual(calls, ["ubuntu"], "the wsl-<distro> handle names the distro without an explicit argument");
+  assert.equal(result.verdict, "ready");
+});
+
+await check("execute falls back to the selected host's display name", async () => {
+  /** @type {unknown[]} */
+  const registered = [];
+  /** @type {string[]} */
+  const calls = [];
+  /** @type {Record<string, unknown>} */
+  const execHosts = { list: () => [{ handle: "build-wsl", displayName: "Ubuntu-24.04" }] };
+  markConfinedWslEnvironment(execHosts, "build-wsl");
+  const ctx = {
+    get: (/** @type {string} */ name) => {
+      if (name === "execHosts") return execHosts;
+      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "build-wsl", cwd: "/home/andy/proj" }) };
+      return undefined;
+    },
+    tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+    workingDirectory: { ensure: async () => "C:\\Users\\you\\proj" },
+    doctor: async (/** @type {string} */ distro) => {
+      calls.push(distro);
+      return READY;
+    },
+  };
+  await apply(/** @type {any} */ (ctx));
+  const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ verdict: string }> }} */ (registered[0]);
+  await tool.execute({}, { agent: { id: "a1", session: { id: "s1" } } });
+  assert.deepEqual(calls, ["Ubuntu-24.04"]);
+});
+
+await check("execute refuses a selected host whose label cannot name a distro", async () => {
+  /** @type {unknown[]} */
+  const registered = [];
+  /** @type {Record<string, unknown>} */
+  const execHosts = { list: () => [{ handle: "build-wsl", displayName: "Build machine" }] };
+  markConfinedWslEnvironment(execHosts, "build-wsl");
+  const ctx = {
+    get: (/** @type {string} */ name) => {
+      if (name === "execHosts") return execHosts;
+      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "build-wsl", cwd: "/home/andy/proj" }) };
+      return undefined;
+    },
+    tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+    workingDirectory: { ensure: async () => "C:\\Users\\you\\proj" },
+    doctor: async () => READY,
+  };
+  await apply(/** @type {any} */ (ctx));
+  const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<unknown> }} */ (registered[0]);
+  await assert.rejects(
+    () => tool.execute({}, { agent: { id: "a1", session: { id: "s1" } } }),
+    /could not resolve the session's distro/u,
+  );
+});
+
 await check("CHECK_CATALOG covers every check id the doctor CLI can emit", () => {
   const scriptsRoot = fileURLToPath(new URL("../scripts/", import.meta.url));
   const doctorDir = join(scriptsRoot, "doctor");

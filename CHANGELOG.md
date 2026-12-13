@@ -80,6 +80,12 @@ were part of the record.
   (`document_*`, `present`, `lsp`, `pwsh`) and the two remedies: switch to the
   local host, or use the `preset-wsl` Layer A path. Pinned by
   `test/wsl-doctor-tool.test.mjs`.
+- **`wsl_doctor` resolves the distro from a selected WSL execution host.**
+  With a local (non-UNC) workspace, the tool now falls back to the Session's
+  `toolExecHosts` selection: a default `wsl-<distro>` handle or the host's
+  display name supplies the doctor distro, so the `exec-host.tool-surface`
+  guard is reachable without an explicit `distro` argument. A custom label
+  that cannot name a distro still asks for `distro` explicitly.
 
 ## [0.35.1] - 2026-12-10
 

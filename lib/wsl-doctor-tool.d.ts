@@ -189,6 +189,17 @@ export declare function execHostToolSurface(ctx: ToolSurfaceContext, agent: unkn
     tools: string[];
 } | undefined;
 /**
+ * Best-effort distro name for the WSL execution host a Session selected. The
+ * default providers name handles `wsl-<distro>` and display names after the
+ * distro; a custom handle/display name that cannot be tied to a distro yields
+ * undefined, so the caller still asks for an explicit `distro`.
+ *
+ * @param ctx - the tool's context.
+ * @param agent - the Agent whose Session selection is read.
+ * @returns the distro name, or undefined.
+ */
+export declare function selectedWslDistro(ctx: ToolSurfaceContext, agent: unknown): string | undefined;
+/**
  * Every check id the doctor can emit — the CLI's whole probing surface,
  * including the ids that only appear conditionally (`distro.present` for a
  * configured-but-missing distro, `fix.git-trust` for a `--fix` run) and the

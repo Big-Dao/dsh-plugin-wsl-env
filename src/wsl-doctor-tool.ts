@@ -237,6 +237,42 @@ function withToolSurface(report: DoctorReportLike, surface: { host: string, tool
   };
 }
 
+/**
+ * Best-effort distro name for the WSL execution host a Session selected. The
+ * default providers name handles `wsl-<distro>` and display names after the
+ * distro; a custom handle/display name that cannot be tied to a distro yields
+ * undefined, so the caller still asks for an explicit `distro`.
+ *
+ * @param ctx - the tool's context.
+ * @param agent - the Agent whose Session selection is read.
+ * @returns the distro name, or undefined.
+ */
+export function selectedWslDistro(ctx: ToolSurfaceContext, agent: unknown): string | undefined {
+  try {
+    const session = (agent as { session?: unknown } | undefined)?.session;
+    if (session === undefined) return undefined;
+    const lookup = ctx.get;
+    if (typeof lookup !== "function") return undefined;
+    const selection = lookup("toolExecHosts") as { selectionOf?: (session: unknown) => { host?: string } | undefined } | undefined;
+    const host = selection?.selectionOf?.(session)?.host;
+    if (host === undefined || host.length === 0) return undefined;
+    if (!environmentSnapshot(ctx).confinedHandles?.includes(host)) return undefined;
+    const registry = lookup("execHosts") as { list?: () => Array<{ handle?: unknown, displayName?: unknown }> } | undefined;
+    const entry = registry?.list?.().find((candidate) => String(candidate.handle) === host);
+    const display = typeof entry?.displayName === "string" ? entry.displayName.trim() : "";
+    const suffix = host.startsWith("wsl-") ? host.slice("wsl-".length) : "";
+    // The default provider names both the handle and its display label after
+    // the distro; a custom label is trusted only when the handle does not
+    // already name a distro consistently.
+    if (suffix.length > 0 && (display.length === 0 || display.toLowerCase() === suffix.toLowerCase())) return suffix;
+    // A display name is the default provider's distro label; reject
+    // whitespace-bearing labels rather than guess a distro name.
+    return display.length > 0 && !/\s/u.test(display) ? display : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The pseudo-distro a check lands under when this run's scope never executed it. */
 const NOT_RUN = "(not run)";
 /** The detail a scope-filtered skip row carries; the marker the renderer buckets on. */
@@ -522,9 +558,8 @@ async function doctorCollector(
   if (typeof ctx.get === "function") {
     const provided = ctx.get("doctor");
     if (typeof provided === "function") return provided as DoctorCollector; // the provided service's contract is this module's `doctor` slice
-  } else if (typeof ctx.doctor === "function") {
-    return ctx.doctor;
   }
+  if (typeof ctx.doctor === "function") return ctx.doctor;
   return doctorReport;
 }
 
@@ -537,7 +572,7 @@ async function doctorCollector(
 export async function apply(ctx: WslDoctorToolContext): Promise<void> {
   ctx.tools.register(defineTool({
     name: "wsl_doctor",
-    description: "Run the WSL environment doctor for this session's distro. Default depth \"quick\" (~10 s); use \"full\" only when the user asks for a complete diagnosis. Returns the verdict, blockers, and report.",
+    description: "Run the WSL environment doctor for this session's distro or selected WSL execution host. Default depth \"quick\" (~10 s); use \"full\" only when the user asks for a complete diagnosis. Returns the verdict, blockers, and report.",
     parameters: {
       distro: {
         type: "string",
@@ -571,11 +606,20 @@ export async function apply(ctx: WslDoctorToolContext): Promise<void> {
       let distro = argv.distro ?? "";
       if (distro.length === 0) {
         if (exec.agent === undefined) throw new Error("wsl_doctor requires an agent Session (or an explicit distro)");
-        const cwd = await ctx.workingDirectory.ensure(exec.agent, exec.signal);
-        distro = distroOfUnc(cwd) ?? "";
+        let cwd: string | undefined;
+        try {
+          cwd = await ctx.workingDirectory.ensure(exec.agent, exec.signal);
+        } catch {
+          // A local workspace that cannot be validated is not fatal when a
+          // selected execution host names the machine this run should examine.
+          cwd = undefined;
+        }
+        distro = (cwd === undefined ? undefined : distroOfUnc(cwd))
+          ?? selectedWslDistro(ctx, exec.agent)
+          ?? "";
       }
       if (distro.length === 0) {
-        throw new Error("wsl_doctor could not resolve the session's distro from its working directory — pass one explicitly");
+        throw new Error("wsl_doctor could not resolve the session's distro from its working directory or selected execution host — pass one explicitly");
       }
       const quick = argv.section === undefined || argv.section.length === 0 ? argv.depth !== "full" : false;
       const sections = argv.section !== undefined && argv.section.length > 0 ? [argv.section] : undefined;

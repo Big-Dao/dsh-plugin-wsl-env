@@ -61,4 +61,5 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
   要么就不进入 Layer B。
 
 结论：document/LSP/present 工作流用 Layer A + `preset-wsl`；核心生产循环用
-Layer B；不要把两种模式的工具面当成同一个。
+Layer B；不要把两种模式的工具面当成同一个。选中受限 WSL host 时，`wsl_doctor`
+会以 `exec-host.tool-surface` 报告该缺口，列出受影响工具和两条出路。

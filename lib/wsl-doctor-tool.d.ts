@@ -165,6 +165,30 @@ export declare function sectionOf(id: string): "host" | "sandbox" | "session" | 
 /** The sections in report order, matching the doctor CLI's SECTIONS list. */
 export declare const SECTIONS: string[];
 /**
+ * Shipped tools that declare no execution-host mode. While a WSL host is
+ * selected, `tool-exec-host` refuses them before the plugin's providers can
+ * serve them. Keep this list in step with docs/EXEC-HOST-TOOLS.md.
+ */
+export declare const LOCAL_ONLY_TOOLS: readonly string[];
+/** The execution-host selection and tool surface, read structurally. */
+interface ToolSurfaceContext {
+    get?: (name: string) => unknown;
+    tools?: unknown;
+}
+/**
+ * Whether this Agent's Session selected a confined WSL execution host while
+ * local-only tools are registered. A finding means those tool calls will fail
+ * with `HOST_UNSUPPORTED`; the doctor renders the list and the remedy.
+ *
+ * @param ctx - the tool's context (optional live services).
+ * @param agent - the Agent whose Session selection is read.
+ * @returns the selected host and offending tool names, or undefined.
+ */
+export declare function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): {
+    host: string;
+    tools: string[];
+} | undefined;
+/**
  * Every check id the doctor can emit — the CLI's whole probing surface,
  * including the ids that only appear conditionally (`distro.present` for a
  * configured-but-missing distro, `fix.git-trust` for a `--fix` run) and the

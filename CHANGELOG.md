@@ -73,6 +73,13 @@ were part of the record.
   host-bound Layer B loop. Leg 8 of `check:upstream` reads each bound tool's
   source and fails if the declaration disappears; see
   `docs/EXEC-HOST-TOOLS.md`.
+- **`wsl_doctor` reports a narrowed tool surface on a selected WSL host.**
+  When the Session's `toolExecHosts` selection is a confined WSL handle and
+  local-only tools are registered, the report gains a
+  `exec-host.tool-surface` warning naming the affected tools
+  (`document_*`, `present`, `lsp`, `pwsh`) and the two remedies: switch to the
+  local host, or use the `preset-wsl` Layer A path. Pinned by
+  `test/wsl-doctor-tool.test.mjs`.
 
 ## [0.35.1] - 2026-12-10
 

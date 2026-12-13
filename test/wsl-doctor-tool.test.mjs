@@ -14,7 +14,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digestReport, renderDigest, apply, inject, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
-import { environmentSnapshot, mergeEnvironmentReport } from "../lib/environment-watch.js";
+import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
 const DISTRO_UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
 
@@ -320,6 +320,56 @@ await check("the tool reports a mounted environment registry in its digest", asy
   const tool = /** @type {{ name: string, execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ verdict: string, report: string }> }} */ (registered[0]);
   const result = await tool.execute({}, { agent: { id: "a1" } });
   assert.match(result.report, /\[WARN\] environment\.unconfined/);
+});
+
+await check("the doctor warns when a WSL host is selected beside local-only tools", async () => {
+  /** @type {unknown[]} */
+  const registered = [];
+  /** @type {Record<string, unknown>} */
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "ubuntu" }] };
+  markConfinedWslEnvironment(execHosts, "wsl-ubuntu");
+  const ctx = {
+    get: (/** @type {string} */ name) => {
+      if (name === "execHosts") return execHosts;
+      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      if (name === "tools") return { getAll: () => [{ name: "bash" }, { name: "document_render" }, { name: "present" }] };
+      return undefined;
+    },
+    tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+    workingDirectory: { ensure: async () => DISTRO_UNC },
+    doctor: async () => READY,
+  };
+  await apply(/** @type {any} */ (ctx));
+  const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ report: string }> }} */ (registered[0]);
+  const result = await tool.execute({ distro: "ubuntu" }, { agent: { id: "a1", session: { id: "s1" } } });
+  assert.match(result.report, /\[WARN\] exec-host\.tool-surface/u);
+  assert.match(result.report, /document_render/u);
+  assert.match(result.report, /present/u);
+  assert.doesNotMatch(result.report, /exec-host\.tool-surface[^\n]*bash/u, "bound tools are not named as unsupported");
+  assert.match(result.report, /preset-wsl/u);
+});
+
+await check("the doctor stays quiet when the WSL host selection has only bound tools", async () => {
+  /** @type {unknown[]} */
+  const registered = [];
+  /** @type {Record<string, unknown>} */
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "ubuntu" }] };
+  markConfinedWslEnvironment(execHosts, "wsl-ubuntu");
+  const ctx = {
+    get: (/** @type {string} */ name) => {
+      if (name === "execHosts") return execHosts;
+      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      if (name === "tools") return { getAll: () => [{ name: "bash" }, { name: "read" }] };
+      return undefined;
+    },
+    tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+    workingDirectory: { ensure: async () => DISTRO_UNC },
+    doctor: async () => READY,
+  };
+  await apply(/** @type {any} */ (ctx));
+  const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ report: string }> }} */ (registered[0]);
+  const result = await tool.execute({ distro: "ubuntu" }, { agent: { id: "a1", session: { id: "s1" } } });
+  assert.doesNotMatch(result.report, /exec-host\.tool-surface/u);
 });
 
 await check("CHECK_CATALOG covers every check id the doctor CLI can emit", () => {

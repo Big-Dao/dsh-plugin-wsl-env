@@ -39,7 +39,7 @@ doctor 通过三个入口输出同源报告；侧边栏 **WSL 环境** 面板经
 
 官方 `ctx.execHosts` 的随包默认传输未加沙箱（直接以宿主/执行进程权限读写运行，见上游 `docs/subsystems/exec-host.md`）。若当前组合挂载了该注册表而尚未配备受限 WSL 传输，工具 I/O 可能绕过 `bwrap` 围栏。仅应用内入口会追加 `environment.unconfined` 行：检测到未受限挂载时记 `warn` 并提示移除该 bundle 或等待受限 `environment-wsl` 传输接入；未挂载时隐藏该行。
 
-当 Session 选中了受限 WSL execution host 时，`wsl_doctor` 还会检查已注册工具集：`exec-host.tool-surface`（`warn`）列出在该选择下会以 `HOST_UNSUPPORTED` 失败的仅本地工具（`document_*`、`present`、`lsp`、`pwsh`），并给出两条出路——把 Session 切回本地主机，或这些工具改用 `preset-wsl` 的 Layer A 路径。未选中 WSL host、或工具集只含 bound/independent 工具时不出现该行。详见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。
+当 Session 选中了受限 WSL execution host 时，`wsl_doctor` 还会检查已注册工具集：`exec-host.tool-surface`（`warn`）列出在该选择下会以 `HOST_UNSUPPORTED` 失败的仅本地工具（`document_*`、`present`、`lsp`、`pwsh`），并给出两条出路——把 Session 切回本地主机，或这些工具改用 `preset-wsl` 的 Layer A 路径。未选中 WSL host、或工具集只含 bound/independent 工具时不出现该行。本地工作区不是 WSL 路径时，`wsl_doctor` 还会从选中的 WSL host 解析 distro：默认 `wsl-<distro>` handle 或 host 的 displayName 提供名称；无法命名 distro 的自定义标签仍要求显式传 `distro`。详见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。
 
 ## 地图
 

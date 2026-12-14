@@ -218,32 +218,47 @@ check("test-watchdog forwards a caller's signal to the command", async () => {
 // ── coverage-gate ────────────────────────────────────────────────────────────
 
 /**
- * One fake coverage command printing the given table.
- * @param {string[]} lines - the table rows.
+ * One lcov record with the requested line percentage (100% is the compact
+ * one-line form; a failing fixture uses 100 lines so every 1% is exact).
+ * @param {string} name - module basename under lib/.
+ * @param {number} [line] - line coverage percentage.
+ * @returns {string} the lcov record.
+ */
+const lcovRecord = (name, line = 100) => {
+  const found = line === 100 ? 1 : 100;
+  const hit = Math.round((found * line) / 100);
+  const da = Array.from({ length: found }, (_, index) => `DA:${index + 1},${index < hit ? 1 : 0}`).join("\n");
+  return `TN:\nSF:lib/${name}\n${da}\nLF:${found}\nLH:${hit}\nend_of_record`;
+};
+/**
+ * One fake coverage command writing the given lcov records to the gate's
+ * reporter destination.
+ * @param {string[]} records - lcov records.
  * @returns {string[]} the coverage-gate command tail.
  */
-const fakeCoverage = (lines) => [process.execPath, "-e", `process.stdout.write(${JSON.stringify(`${lines.join("\n")}\n`)})`];
+const fakeCoverage = (records) => [process.execPath, "-e", `require("node:fs").writeFileSync(process.env.DSH_COVERAGE_LCOV, ${JSON.stringify(`${records.join("\n")}\n`)})`];
 
-/** A complete, passing table for every measured module. */
-const PASSING_TABLE = MEASURED.map((name) => `ℹ  ${name} | 100.00 | 100.00 | 100.00 |`);
+/** A complete, passing lcov report for every measured module. */
+const PASSING_LCOV = MEASURED.map((name) => lcovRecord(name));
 
-check("coverage-gate accepts a complete table and writes no summary without one", () => {
-  const out = run("coverage-gate.mjs", ["--", ...fakeCoverage(PASSING_TABLE)]);
+check("coverage-gate accepts a complete lcov report and writes no summary without one", () => {
+  const out = run("coverage-gate.mjs", ["--", ...fakeCoverage(PASSING_LCOV)]);
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /every shipped module is measured or allowlisted/);
   assert.match(out.stdout, new RegExp(`${MEASURED.length} of ${MEASURED.length + Object.keys(ALLOWLIST).length} shipped module\\(s\\) measured, ${Object.keys(ALLOWLIST).length} allowlisted`));
 });
 
 check("coverage-gate fails a module below the per-module floors", () => {
-  const broken = PASSING_TABLE.map((line, index) => index === 0 ? line.replace(/100\.00 \| 100\.00 \| 100\.00/, "10.00 | 10.00 | 10.00") : line);
+  const first = MEASURED[0] ?? "";
+  const broken = [lcovRecord(first, 10), ...PASSING_LCOV.slice(1)];
   const out = run("coverage-gate.mjs", ["--", ...fakeCoverage(broken)]);
   assert.equal(out.status, 1);
   assert.match(out.stderr, /FAIL/);
-  assert.match(out.stderr, new RegExp(`${MEASURED[0]}: line 10\\.00% < 85% floor`));
+  assert.match(out.stderr, new RegExp(`${first}: line 10\\.00% < 85% floor`));
 });
 
 check("coverage-gate fails a shipped module the run never measured", () => {
-  const omitted = PASSING_TABLE.slice(1);
+  const omitted = PASSING_LCOV.slice(1);
   const out = run("coverage-gate.mjs", ["--", ...fakeCoverage(omitted)]);
   assert.equal(out.status, 1);
   assert.match(out.stderr, new RegExp(`${MEASURED[0]}: not measured`));
@@ -259,7 +274,7 @@ check("coverage-gate refuses no command and an empty report", () => {
   assert.equal(none.status, 2);
   assert.match(none.stderr, /no command given/);
 
-  const empty = run("coverage-gate.mjs", ["--", process.execPath, "-e", "process.stdout.write('nothing here\\n')"]);
+  const empty = run("coverage-gate.mjs", ["--", ...fakeCoverage([])]);
   assert.equal(empty.status, 1);
   assert.match(empty.stderr, /no coverage rows found/);
 });
@@ -267,7 +282,7 @@ check("coverage-gate refuses no command and an empty report", () => {
 check("coverage-gate publishes the table to GITHUB_STEP_SUMMARY", () => {
   const summary = join(SCRATCH, `coverage-summary-${process.pid}.md`);
   try {
-    const out = run("coverage-gate.mjs", ["--", ...fakeCoverage(PASSING_TABLE)], { GITHUB_STEP_SUMMARY: summary });
+    const out = run("coverage-gate.mjs", ["--", ...fakeCoverage(PASSING_LCOV)], { GITHUB_STEP_SUMMARY: summary });
     assert.equal(out.status, 0, out.stderr);
     const text = readFileSync(summary, "utf8");
     assert.match(text, /\| module \| lines % \| branches % \| functions % \|/);

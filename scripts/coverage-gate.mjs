@@ -30,9 +30,11 @@
  * through unchanged.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import lcovParse from "lcov-parse";
 
 /**
  * Per-module floors. Lines sit above the global floor in package.json; branch
@@ -43,18 +45,34 @@ import { fileURLToPath } from "node:url";
 const FLOORS = /** @type {const} */ ({ line: 85, branch: 70, function: 60 });
 
 /**
- * Parse the rows of Node's coverage table.
+ * Read the lcov report written by Node's `lcov` test reporter and turn each
+ * module's hit/found counts into the line, branch and function percentages the
+ * gate polices. Parsing lcov itself is delegated to `lcov-parse`.
  *
- * @param {string} output - everything the coverage command wrote to stdout.
- * @returns {Map<string, { line: number, branch: number, function: number }>} rows by module basename.
+ * @param {string} path - the temporary lcov file.
+ * @param {Set<string>} knownModules - shipped lib/*.js basenames to keep.
+ * @returns {Promise<Map<string, { line: number, branch: number, function: number }>>} rows by module basename.
  */
-function parseReport(output) {
+async function parseReport(path, knownModules) {
+  /** @type {import("lcov-parse").LcovFile[]} */
+  const entries = await new Promise((resolve, reject) => {
+    lcovParse(path, (error, data) => {
+      if (error) reject(error);
+      else resolve(data ?? []);
+    });
+  });
   /** @type {Map<string, { line: number, branch: number, function: number }>} */
   const rows = new Map();
-  for (const line of output.split("\n")) {
-    const match = /^ℹ\s+([\w.-]+\.js)\s+\|\s+([\d.]+)\s+\|\s+([\d.]+)\s+\|\s+([\d.]+)\s+\|/u.exec(line);
-    if (match === null) continue;
-    rows.set(match[1], { line: Number(match[2]), branch: Number(match[3]), function: Number(match[4]) });
+  /** @param {{ hit: number, found: number }} block @returns {number} percentage. */
+  const percent = (block) => (block.found === 0 ? 100 : (block.hit / block.found) * 100);
+  for (const entry of entries) {
+    const name = basename(entry.file);
+    if (!knownModules.has(name)) continue;
+    rows.set(name, {
+      line: percent(entry.lines),
+      branch: percent(entry.branches),
+      function: percent(entry.functions),
+    });
   }
   return rows;
 }
@@ -132,16 +150,26 @@ const allowlist = new Map(Object.entries(allowlistFile.modules ?? {}));
 const excludedScripts = allowlistFile.excludedScripts ?? {};
 const libs = new Set(readdirSync(libDirectory).filter((name) => name.endsWith(".js")));
 
-const child = spawn(process.execPath, [watchdog, "--", ...command], {
+const lcovPath = join(tmpdir(), `dsh-coverage-${process.pid}-${Date.now()}.lcov`);
+const coverageRun = command.includes("--experimental-test-coverage");
+const reporterArgs = [
+  "--test-reporter=spec", "--test-reporter-destination=stdout",
+  "--test-reporter=lcov", `--test-reporter-destination=${lcovPath}`,
+];
+// Node stops parsing flags at the first positional (the test glob), so the
+// reporter destination must ride before it — appending after the glob silently
+// runs no lcov reporter.
+const testIndex = command.indexOf("--test");
+const instrumented = coverageRun && testIndex >= 0
+  ? [...command.slice(0, testIndex + 1), ...reporterArgs, ...command.slice(testIndex + 1)]
+  : command;
+const childArgs = [watchdog, "--", ...instrumented];
+const child = spawn(process.execPath, childArgs, {
   stdio: ["ignore", "pipe", "pipe"],
-  env: process.env,
+  env: { ...process.env, DSH_COVERAGE_LCOV: lcovPath },
 });
-let report = "";
 child.stdout.setEncoding("utf8");
-child.stdout.on("data", (chunk) => {
-  report += chunk;
-  process.stdout.write(chunk);
-});
+child.stdout.on("data", (chunk) => process.stdout.write(chunk));
 child.stderr.on("data", (chunk) => process.stderr.write(chunk));
 
 child.on("error", (error) => {
@@ -149,39 +177,54 @@ child.on("error", (error) => {
   process.exit(1);
 });
 
-child.on("close", (code) => {
-  if (code !== 0) {
-    // A failed coverage command (global threshold, wedged file, test failure)
-    // is already the verdict; do not bury it under a gate message.
-    process.exitCode = code ?? 1;
-    return;
-  }
-  const rows = parseReport(report);
-  if (rows.size === 0) {
-    console.error("coverage-gate: no coverage rows found in the command's output");
-    process.exitCode = 1;
-    return;
-  }
-  const problems = violations(rows, libs, allowlist, excludedScripts);
-  console.log(
-    `coverage-gate: ${rows.size} of ${libs.size} shipped module(s) measured, ${allowlist.size} allowlisted ` +
-      `(floors ${FLOORS.line}/${FLOORS.branch}/${FLOORS.function})`,
-  );
-  // On CI, the per-module table belongs on the run page, not just in the logs.
-  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
-  if (summaryPath !== undefined && summaryPath.length > 0) {
-    const table = ["| module | lines % | branches % | functions % |", "|---|---|---|---|"];
-    for (const [name, row] of [...rows.entries()].sort()) {
-      table.push(`| ${name} | ${row.line.toFixed(2)} | ${row.branch.toFixed(2)} | ${row.function.toFixed(2)} |`);
+child.on("close", async (code) => {
+  try {
+    if (code !== 0) {
+      // A failed coverage command (global threshold, wedged file, test failure)
+      // is already the verdict; do not bury it under a gate message.
+      process.exitCode = code ?? 1;
+      return;
     }
-    const verdict = problems.length === 0 ? "all floors met" : `violations: ${problems.join("; ")}`;
-    writeFileSync(summaryPath, `${table.join("\n")}\n\n${verdict}\n`);
+    /** @type {Map<string, { line: number, branch: number, function: number }>} */
+    let rows = new Map();
+    if (existsSync(lcovPath) && readFileSync(lcovPath, "utf8").trim().length > 0) {
+      try {
+        rows = await parseReport(lcovPath, libs);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.error(`coverage-gate: cannot read the lcov report: ${detail}`);
+        process.exitCode = 1;
+        return;
+      }
+    }
+    if (rows.size === 0) {
+      console.error("coverage-gate: no coverage rows found in the command's output");
+      process.exitCode = 1;
+      return;
+    }
+    const problems = violations(rows, libs, allowlist, excludedScripts);
+    console.log(
+      `coverage-gate: ${rows.size} of ${libs.size} shipped module(s) measured, ${allowlist.size} allowlisted ` +
+        `(floors ${FLOORS.line}/${FLOORS.branch}/${FLOORS.function})`,
+    );
+    // On CI, the per-module table belongs on the run page, not just in the logs.
+    const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+    if (summaryPath !== undefined && summaryPath.length > 0) {
+      const table = ["| module | lines % | branches % | functions % |", "|---|---|---|---|"];
+      for (const [name, row] of [...rows.entries()].sort()) {
+        table.push(`| ${name} | ${row.line.toFixed(2)} | ${row.branch.toFixed(2)} | ${row.function.toFixed(2)} |`);
+      }
+      const verdict = problems.length === 0 ? "all floors met" : `violations: ${problems.join("; ")}`;
+      writeFileSync(summaryPath, `${table.join("\n")}\n\n${verdict}\n`);
+    }
+    if (problems.length > 0) {
+      console.error("coverage-gate: FAIL");
+      for (const problem of problems) console.error(`  ${problem}`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log("coverage-gate: every shipped module is measured or allowlisted, and every measured module clears the floors");
+  } finally {
+    rmSync(lcovPath, { force: true });
   }
-  if (problems.length > 0) {
-    console.error("coverage-gate: FAIL");
-    for (const problem of problems) console.error(`  ${problem}`);
-    process.exitCode = 1;
-    return;
-  }
-  console.log("coverage-gate: every shipped module is measured or allowlisted, and every measured module clears the floors");
 });

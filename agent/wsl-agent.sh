@@ -131,6 +131,19 @@ if [ "$AGENT_FS_WORKER" = 0 ]; then
   trap 'exit_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null); [ -z "$exit_staging" ] || rm -rf -- "$exit_staging"; rm -rf "$TMPDIR_AGENT"; [ -z "${WATCHDOG_PID:-}" ] || kill "$WATCHDOG_PID" 2>/dev/null; exit 0' EXIT
 fi
 
+# The handshake binds this process to the script bytes. FS workers re-exec a
+# private snapshot of those verified bytes, never the mutable source path: a
+# plugin sync that replaces or removes the script mid-session must not change
+# the code a running agent executes.
+WORKER_SCRIPT=$AGENT_SELF
+if [ "$AGENT_FS_WORKER" = 0 ]; then
+  WORKER_SCRIPT="$TMPDIR_AGENT/agent-snapshot.sh"
+  if ! cp -- "$AGENT_SELF" "$WORKER_SCRIPT" 2>/dev/null; then
+    printf 'ERR||startup|%s\n' "$(printf '%s' "cannot snapshot agent script" | base64 | tr -d '\n')"
+    exit 1
+  fi
+fi
+
 # The content identity of this script file, reported in the handshake: the
 # host hashes its own shipped copy and refuses an agent whose file differs.
 # cut with an explicit space: sha256sum separates hash and file with spaces,
@@ -176,15 +189,31 @@ done
 # traffic is silence, not absence. Unset (an older host, a manual run)
 # disables the lease: the host keeps the lifetime it always had.
 LEASE_S=0
+: >"$TMPDIR_AGENT/activity"
+ACTIVITY_SEQ=0
 case ${DSH_AGENT_LEASE_MS:-} in
   ''|*[!0-9]*) ;;
   *) if [ "$DSH_AGENT_LEASE_MS" -gt 0 ]; then
+       # The lease is idle-since-last-activity, not a fixed lifetime: every
+       # host frame (including PING and multi-line payloads) bumps the
+       # activity token, and an in-flight request also resets the idle count.
        LEASE_S=$(( (DSH_AGENT_LEASE_MS + 999) / 1000 ))
        (
+         last=$(cat "$TMPDIR_AGENT/activity" 2>/dev/null || printf 0)
+         idle=0
          while :; do
-           sleep "$LEASE_S" || exit 0
+           sleep 0.25 || exit 0
            kill -0 "$$" 2>/dev/null || exit 0
-           [ -f "$TMPDIR_AGENT/inflight" ] || kill -s TERM "$$"
+           current=$(cat "$TMPDIR_AGENT/activity" 2>/dev/null || printf 0)
+           if [ -f "$TMPDIR_AGENT/inflight" ] || [ "$current" != "$last" ]; then
+             last=$current
+             idle=0
+             continue
+           fi
+           idle=$((idle + 250))
+           if [ "$idle" -ge "$DSH_AGENT_LEASE_MS" ]; then
+             kill -s TERM "$$"
+           fi
          done
        ) </dev/null >/dev/null 2>&1 &
        WATCHDOG_PID=$!
@@ -360,7 +389,7 @@ run_capture() {
       for worker_arg in "$@"; do
         printf '%s\n' "$worker_arg" >>"$TMPDIR_AGENT/worker.args"
       done
-      ( exec setsid sh "$AGENT_SELF" --fs-worker "$TMPDIR_AGENT" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
+      ( exec setsid sh "$WORKER_SCRIPT" --fs-worker "$TMPDIR_AGENT" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
     else
       ( "$@" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
     fi
@@ -1054,6 +1083,8 @@ fi
 printf 'HELLO|wsl-agent|%s|%s|%s|%s\n' "$PROTO_VERSION" "$AGENT_DIGEST" "$$" batch
 
 while IFS= read -r line; do
+  ACTIVITY_SEQ=$((ACTIVITY_SEQ + 1))
+  printf '%s\n' "$ACTIVITY_SEQ" >"$TMPDIR_AGENT/activity"
   case $line in
     PING)
       printf 'PONG\n'

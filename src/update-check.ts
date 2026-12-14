@@ -154,12 +154,11 @@ interface UpdateFact {
 let fact: UpdateFact | undefined;
 
 /**
- * Bumped when an owning row is disposed. An in-flight check captures this
- * before its registry read and skips publishing if it changed — a disposed
- * row's late answer must not republish a stale fact (or clobber a newer
- * row's own answer).
+ * The row that currently owns the published fact. A newer `apply` replaces
+ * it; a disposed old row compares identity before clearing or publishing,
+ * so its cleanup cannot wipe or invalidate the replacement's fact/check.
  */
-let factEpoch = 0;
+let currentOwner: object | undefined;
 
 /**
  * The newest update fact this process has published, or undefined when no
@@ -240,8 +239,9 @@ export async function inspectVersions(
   manager: PluginManagerSlice | undefined,
   installed: string,
   now: number = Date.now(),
+  owner?: object,
 ): Promise<VersionCheck> {
-  const epoch = factEpoch;
+  const canPublish = () => owner === undefined || owner === currentOwner;
   if (manager === undefined) {
     return {
       status: "unavailable",
@@ -286,14 +286,14 @@ export async function inspectVersions(
       ...(target.deprecated === undefined ? {} : { deprecated: target.deprecated }),
       checkedAt: now,
     };
-    if (epoch === factEpoch) setUpdateFact(next);
+    if (canPublish()) setUpdateFact(next);
     return { status: "available", installed: list.installed, checkedAt: now, registry: list.registry, latest: target };
   }
   // A `latest` tag the update could not install is a registry state worth
   // naming: saying "up to date" would imply the installed version is newest.
   const latest = list.versions.find((version) => version.tags.includes("latest"));
   if (latest !== undefined && !latest.bundle) {
-    if (epoch === factEpoch) setUpdateFact(undefined);
+    if (canPublish()) setUpdateFact(undefined);
     return {
       status: "unavailable",
       installed: list.installed,
@@ -302,7 +302,7 @@ export async function inspectVersions(
       reason: `the registry's latest release ${latest.version} declares no dsh.bundle`,
     };
   }
-  if (epoch === factEpoch) setUpdateFact(undefined);
+  if (canPublish()) setUpdateFact(undefined);
   return { status: "current", installed: list.installed, checkedAt: now, registry: list.registry };
 }
 
@@ -311,24 +311,34 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The one registry read in flight, shared by concurrent callers. */
-let inflight: Promise<UpdateFact | undefined> | undefined;
+/** Registry reads in flight, one per owning row (plus one owner-less key). */
+const inflightByOwner = new Map<object, Promise<UpdateFact | undefined>>();
+const UNOWNED = {};
 
 /**
  * Run one check against the host's plugin-manager and publish the fact.
- * Concurrent callers share the one in-flight read, so a slow listing is never
- * queried twice and no stale result overwrites the newer fact.
+ * Concurrent callers for the same owner share the one in-flight read, so a
+ * slow listing is never queried twice and no stale result overwrites the
+ * newer fact. A replacement row has its own map key and is never made to
+ * join a disposed owner's old registry read.
  *
  * @param manager - the host plugin-manager, or undefined when the host has none.
+ * @param owner - the owning row; defaults to the current row when one is mounted.
  * @returns the published fact, or undefined when the check learned nothing.
  */
-export async function checkForUpdate(manager: PluginManagerSlice | undefined): Promise<UpdateFact | undefined> {
-  if (inflight !== undefined) return inflight;
-  inflight = (async () => {
-    const check = await inspectVersions(manager, "unknown");
+export async function checkForUpdate(manager: PluginManagerSlice | undefined, owner?: object): Promise<UpdateFact | undefined> {
+  const effectiveOwner = owner ?? currentOwner;
+  const key = effectiveOwner ?? UNOWNED;
+  const existing = inflightByOwner.get(key);
+  if (existing !== undefined) return existing;
+  const pending = (async () => {
+    const check = await inspectVersions(manager, "unknown", Date.now(), effectiveOwner);
     return check.status === "available" ? currentUpdateFact() : undefined;
-  })().finally(() => { inflight = undefined; });
-  return inflight;
+  })().finally(() => {
+    if (inflightByOwner.get(key) === pending) inflightByOwner.delete(key);
+  });
+  inflightByOwner.set(key, pending);
+  return pending;
 }
 
 /**
@@ -371,6 +381,8 @@ export async function apply(ctx: UpdateCheckContext, config: UpdateCheckConfig =
   if (!(config.enabled ?? true)) return;
   const intervalMs = clampInterval(config.intervalMs);
   const debug = (message: string) => ctx.logger?.debug?.(message);
+  const owner = {};
+  currentOwner = owner;
 
   const tick = async (): Promise<void> => {
     try {
@@ -383,7 +395,7 @@ export async function apply(ctx: UpdateCheckContext, config: UpdateCheckConfig =
         debug("wsl-update-check: the host has no plugin-manager; the check is skipped");
         return;
       }
-      const published = await checkForUpdate(manager);
+      const published = await checkForUpdate(manager, owner);
       if (published === undefined) {
         debug("wsl-update-check: no newer stable release (or the registry was unreachable)");
         return;
@@ -408,7 +420,9 @@ export async function apply(ctx: UpdateCheckContext, config: UpdateCheckConfig =
   ctx.effect(() => () => {
     clearTimeout(first);
     clearInterval(repeat);
-    factEpoch += 1;
-    setUpdateFact(undefined);
+    if (currentOwner === owner) {
+      currentOwner = undefined;
+      setUpdateFact(undefined);
+    }
   });
 }

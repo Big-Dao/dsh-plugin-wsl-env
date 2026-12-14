@@ -72,9 +72,11 @@ export interface DenyRefused {
   entry: string;
   /**
    * `case`: another ASCII letter case of the physical path names the same
-   * file system object. `unverified`: the probe could not run that check.
+   * file system object. `unicode`: a segment has non-ASCII letters the
+   * probe's ASCII-only fold cannot verify. `unverified`: the probe could not
+   * run the case check at all.
    */
-  reason: "case" | "unverified";
+  reason: "case" | "unicode" | "unverified";
 }
 
 /** What one probe round produced. */
@@ -183,8 +185,10 @@ export function validateDenyReadsConfig(values: readonly string[] | undefined): 
  *     number, or the physical path cannot be reported truthfully on one line
  *     (it contains a line break, or begins or ends with a space or tab — the
  *     parser would read it back altered), or the fold's `tr` fails partway.
- *     A check that did not run is never
- *     reported as "nothing found".
+ *     `n` is a separate refusal for non-ASCII letters: ASCII case folding
+ *     cannot prove such a segment has no case alias, and naming that cause is
+ *     more useful than lumping it with missing tools. A check that did not
+ *     run is never reported as "nothing found".
  *
  * A symlink resolves through `readlink -f`, so a reported path is the one a
  * reader actually reaches. The body is POSIX `sh` — the distro's may be dash
@@ -222,15 +226,15 @@ export function denyReadsProbeScript(): string {
     "  return 0",
     "}",
     // folds <physical> <identity>: succeeds when another ASCII letter case of one segment names the same object,
-    // and returns 2 when the check cannot cover the segment — a `tr` dies partway or a segment carries a
-    // non-ASCII byte that ASCII case folding cannot verify — read as cannot-check, never as masked.
+    // returns 3 for a non-ASCII segment (ASCII folding cannot verify it), and returns 2 when the check cannot
+    // run (a `tr` dies partway) — both are refused, never treated as masked.
     "folds() {",
     '  _r="${1#/}"; _p=""',
     '  while [ -n "$_r" ]; do',
     '    _c="${_r%%/*}"',
     '    if [ "$_c" = "$_r" ]; then _r=""; else _r="${_r#*/}"; fi',
     "    _nonascii=$(printf '%s' \"$_c\" | tr -d '\\000-\\177') || return 2",
-    '    [ -z "$_nonascii" ] || return 2',
+    '    [ -z "$_nonascii" ] || return 3',
     "    _x=$(printf '%s' \"$_c\" | tr '[:lower:]' '[:upper:]') || return 2",
     "    [ \"$_x\" != \"$_c\" ] || _x=$(printf '%s' \"$_c\" | tr '[:upper:]' '[:lower:]') || return 2",
     '    if [ "$_x" != "$_c" ]; then',
@@ -254,7 +258,8 @@ export function denyReadsProbeScript(): string {
     "      if [ -z \"$tools\" ] || ! reportable \"$t\" || ! identity \"$t\"; then printf 'u %s\\n' \"$i\"",
     "      else",
     "        r=0; folds \"$t\" \"$id\" || r=$?",
-    "        if [ \"$r\" = 2 ]; then printf 'u %s\\n' \"$i\"",
+    "        if [ \"$r\" = 3 ]; then printf 'n %s\\n' \"$i\"",
+    "        elif [ \"$r\" = 2 ]; then printf 'u %s\\n' \"$i\"",
     "        elif [ \"$r\" = 0 ]; then printf 'c %s\\n' \"$i\"",
     "        elif [ -d \"$t\" ]; then printf 'd %s\\n' \"$t\"",
     "        else printf 'f %s\\n' \"$t\"",
@@ -307,7 +312,7 @@ function factLine(raw: string): FactLine | undefined {
   const tag = line.slice(0, space);
   const value = line.slice(space + 1).trim();
   if (value.length === 0) return undefined;
-  if (tag === "d" || tag === "f" || tag === "m" || tag === "o" || tag === "h" || tag === "c" || tag === "u") return { tag, value };
+  if (tag === "d" || tag === "f" || tag === "m" || tag === "o" || tag === "h" || tag === "c" || tag === "u" || tag === "n") return { tag, value };
   return undefined;
 }
 
@@ -340,7 +345,9 @@ export function parseDenyReadsFacts(text: string, entries: readonly string[]): D
       const index = Number(fact.value);
       const entry = Number.isInteger(index) ? entries[index] : undefined;
       if (entry === undefined) continue;
-      if (fact.tag === "c" || fact.tag === "u") refused.push({ entry, reason: fact.tag === "c" ? "case" : "unverified" });
+      if (fact.tag === "c" || fact.tag === "u" || fact.tag === "n") {
+        refused.push({ entry, reason: fact.tag === "c" ? "case" : fact.tag === "n" ? "unicode" : "unverified" });
+      }
       else skipped.push({ entry, reason: fact.tag === "m" ? "missing" : fact.tag === "o" ? "type" : "home" });
     }
   }
@@ -365,9 +372,13 @@ export function parseDenyReadsFacts(text: string, entries: readonly string[]): D
  * @returns the reason.
  */
 function refusalReason(refused: DenyRefused): string {
-  return refused.reason === "case"
-    ? "it resolves to a path on a case-insensitive file system (a Windows drive mounted under /mnt, exFAT, NTFS, a network share), where the same files stay reachable under another letter case: a mask on this exact spelling hides nothing from commands, file tools or search. Move the path into the distro's own file system or remove the entry; to keep a Windows drive from commands, set interopVisibility: masked on the wsl-shell row, which hides the whole drive"
-    : "the distro could not confirm that no other letter case of the path names the same file: it may lack the stat or tr command, the file system may report no device and inode number, or the path may contain a line break or leading or trailing whitespace. On a case-insensitive file system a mask would then hide nothing. Install the distro's stat and tr commands, or remove the entry";
+  if (refused.reason === "case") {
+    return "it resolves to a path on a case-insensitive file system (a Windows drive mounted under /mnt, exFAT, NTFS, a network share), where the same files stay reachable under another letter case: a mask on this exact spelling hides nothing from commands, file tools or search. Move the path into the distro's own file system or remove the entry; to keep a Windows drive from commands, set interopVisibility: masked on the wsl-shell row, which hides the whole drive";
+  }
+  if (refused.reason === "unicode") {
+    return "it contains non-ASCII letters that the probe's ASCII-only case check cannot verify, so another letter-case spelling might bypass the mask on a case-insensitive file system. Rename or move the path to an ASCII-only spelling, or remove the entry; to keep an entire Windows drive from commands, set interopVisibility: masked on the wsl-shell row";
+  }
+  return "the distro could not confirm that no other letter case of the path names the same file: it may lack the stat or tr command, the file system may report no device and inode number, or the path may contain a line break or leading or trailing whitespace. On a case-insensitive file system a mask would then hide nothing. Install the distro's stat and tr commands, or remove the entry";
 }
 
 /**

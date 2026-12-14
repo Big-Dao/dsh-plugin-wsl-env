@@ -172,11 +172,12 @@ await check("parseDenyReadsFacts splits directories, files and the skipped entri
 });
 
 await check("parseDenyReadsFacts reports a refused entry apart from masks and skipped, and throws nothing", async () => {
-  const parsed = parseDenyReadsFacts(`c 0\nf /etc/hosts\nu 2\nm 3\n`, [DRIVE, "/etc/hosts", "/mnt/data/key", "/absent"]);
+  const parsed = parseDenyReadsFacts(`c 0\nf /etc/hosts\nu 2\nm 3\nn 4\n`, [DRIVE, "/etc/hosts", "/mnt/data/key", "/absent", "/home/u/café"]);
   assert.deepEqual(parsed.masks, { dirs: [], files: ["/etc/hosts"] }, "a refused entry adds no mask");
   assert.deepEqual(parsed.refused, [
     { entry: DRIVE, reason: "case" },
     { entry: "/mnt/data/key", reason: "unverified" },
+    { entry: "/home/u/café", reason: "unicode" },
   ], "each refusal names its entry and why the probe refused it");
   assert.deepEqual(parsed.skipped, [{ entry: "/absent", reason: "missing" }], "a refusal is not a skipped entry");
   // An index the list does not have names no entry, exactly as for a skipped one.
@@ -485,7 +486,7 @@ await check("the probe body reports a directory as d and a file as f on a case-s
   }
 });
 
-await check("the probe refuses to verify a path with non-ASCII letters as unverified (u)", async () => {
+await check("the probe refuses to verify a path with non-ASCII letters as unicode (n)", async () => {
   needPosix();
   needStandIn();
   const scratch = scratchDir();
@@ -494,7 +495,7 @@ await check("the probe refuses to verify a path with non-ASCII letters as unveri
     mkdirSync(dir);
     const result = probeLocally([dir]);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, "u 0\n", "ASCII-only case folding cannot prove a non-ASCII segment has no case alias");
+    assert.equal(result.stdout, "n 0\n", "ASCII-only case folding cannot prove a non-ASCII segment has no case alias");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

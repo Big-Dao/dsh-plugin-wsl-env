@@ -198,16 +198,19 @@ export declare function updateTarget(list: Extract<VersionList, {
  * @param now - the check's timestamp, injectable for tests.
  * @returns what the check learned.
  */
-export declare function inspectVersions(manager: PluginManagerSlice | undefined, installed: string, now?: number): Promise<VersionCheck>;
+export declare function inspectVersions(manager: PluginManagerSlice | undefined, installed: string, now?: number, owner?: object): Promise<VersionCheck>;
 /**
  * Run one check against the host's plugin-manager and publish the fact.
- * Concurrent callers share the one in-flight read, so a slow listing is never
- * queried twice and no stale result overwrites the newer fact.
+ * Concurrent callers for the same owner share the one in-flight read, so a
+ * slow listing is never queried twice and no stale result overwrites the
+ * newer fact. A replacement row has its own map key and is never made to
+ * join a disposed owner's old registry read.
  *
  * @param manager - the host plugin-manager, or undefined when the host has none.
+ * @param owner - the owning row; defaults to the current row when one is mounted.
  * @returns the published fact, or undefined when the check learned nothing.
  */
-export declare function checkForUpdate(manager: PluginManagerSlice | undefined): Promise<UpdateFact | undefined>;
+export declare function checkForUpdate(manager: PluginManagerSlice | undefined, owner?: object): Promise<UpdateFact | undefined>;
 /**
  * The fact as one line, for the managed `DSH_*` variable and the log. The
  * wording is the same the doctor's section reuses, so "available" never

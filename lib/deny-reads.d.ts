@@ -66,9 +66,11 @@ export interface DenyRefused {
     entry: string;
     /**
      * `case`: another ASCII letter case of the physical path names the same
-     * file system object. `unverified`: the probe could not run that check.
+     * file system object. `unicode`: a segment has non-ASCII letters the
+     * probe's ASCII-only fold cannot verify. `unverified`: the probe could not
+     * run the case check at all.
      */
-    reason: "case" | "unverified";
+    reason: "case" | "unicode" | "unverified";
 }
 /** What one probe round produced. */
 export interface DenyResolved {
@@ -135,8 +137,10 @@ export declare function validateDenyReadsConfig(values: readonly string[] | unde
  *     number, or the physical path cannot be reported truthfully on one line
  *     (it contains a line break, or begins or ends with a space or tab — the
  *     parser would read it back altered), or the fold's `tr` fails partway.
- *     A check that did not run is never
- *     reported as "nothing found".
+ *     `n` is a separate refusal for non-ASCII letters: ASCII case folding
+ *     cannot prove such a segment has no case alias, and naming that cause is
+ *     more useful than lumping it with missing tools. A check that did not
+ *     run is never reported as "nothing found".
  *
  * A symlink resolves through `readlink -f`, so a reported path is the one a
  * reader actually reaches. The body is POSIX `sh` — the distro's may be dash

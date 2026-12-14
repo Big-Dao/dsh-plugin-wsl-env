@@ -482,8 +482,8 @@ export async function collectDistroChecks(target, ctx) {
             if (parsed.refused.length > 0) {
               const refusalText = parsed.refused.map((entry) => `${entry.entry} (${entry.reason})`).join(", ");
               check("sandbox.deny-reads", "warn", "Hidden paths",
-                `refused entry: ${refusalText} — the mask cannot hold on case-insensitive or unverified mounts, so confined commands fail closed with SANDBOX_INVALID_ROOT`,
-                "move the path onto the distro's own file system (or install stat and tr), or remove it from denyReads; see docs/CONFIGURATION.md#hidden-paths-denyreads");
+                `refused entry: ${refusalText} — the mask cannot hold on case-insensitive mounts or an unverifiable path, so confined commands fail closed with SANDBOX_INVALID_ROOT`,
+                "use an ASCII-only path on the distro's own file system (or install stat and tr), or remove it from denyReads; see docs/CONFIGURATION.md#hidden-paths-denyreads");
             } else if (conflict !== undefined) {
               check("sandbox.deny-reads", "warn", "Hidden paths",
                 `${conflict} lies inside a denyReads path — confined commands fail closed with SANDBOX_INVALID_ROOT`,

@@ -494,6 +494,7 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
    */
   const inflight = new Map<string, Promise<DistroStatusView>>();
   const inflightMode = new Map<string, string>();
+  const inflightEpoch = new Map<string, number>();
   /**
    * Invalidation epochs, bumped by `clear()`. A run only commits its verdict
    * (and writes the store) when its distro's epoch is still the one captured
@@ -652,12 +653,16 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
   ): Promise<DistroStatusView> => {
     const epoch = epochOf(distro);
     const running = inflight.get(distro);
-    if (running !== undefined && inflightMode.get(distro) === mode) return running;
+    // A run started before a clear is stale for joining as well as for
+    // committing: a fresh request must start a new epoch's run after it,
+    // not receive the cleared run's answer.
+    if (running !== undefined && inflightMode.get(distro) === mode && inflightEpoch.get(distro) === epoch) return running;
     const pending = running === undefined
       ? run(distro, refresh, mode, source, epoch)
       : running.catch(() => undefined).then(() => run(distro, refresh, mode, source, epoch));
     inflight.set(distro, pending);
     inflightMode.set(distro, mode);
+    inflightEpoch.set(distro, epoch);
     // The entry leaves with the run whatever its outcome; the promise stored
     // is the one later callers join, never a derived one. A later mode's
     // queued promise has replaced the map entry, so this forget leaves it be.
@@ -665,6 +670,7 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
       if (inflight.get(distro) === pending) {
         inflight.delete(distro);
         inflightMode.delete(distro);
+        inflightEpoch.delete(distro);
       }
     };
     void pending.then(forget, forget);

@@ -189,33 +189,15 @@ check(
   readmeCandidates.join(", "),
 );
 
-// The unit and coverage lists in package.json must name the same test files:
-// a test added to one list silently skips coverage or CI in the other.
+// The unit and coverage gates auto-discover every test file through the same
+// glob: a newly added test is wired without editing two long script lists, and
+// the two gates cannot drift apart.
 const pkgScripts = /** @type {Record<string, string>} */ (pkg.scripts);
-/**
- * The test-file names one package.json script enumerates.
- * @param {string} script - the script key.
- * @returns {string[]} the sorted list.
- */
-const listFrom = (script) => (String(pkgScripts[script]).match(/test\/[\w./-]+\.test\.mjs/g) ?? []).sort();
-const unitList = listFrom("test:unit");
-const coverageList = listFrom("test:coverage");
-/** @type {string[]} */
-const listDrift = unitList.length === coverageList.length && unitList.every((name, i) => name === coverageList[i])
-  ? []
-  : [
-      ...unitList.filter((name) => !coverageList.includes(name)).map((name) => `in test:unit, missing from test:coverage: ${name}`),
-      ...coverageList.filter((name) => !unitList.includes(name)).map((name) => `in test:coverage, missing from test:unit: ${name}`),
-    ];
-check("test:unit and test:coverage name the same files", listDrift, listDrift.join("; "));
-// The lists must also cover every test file on disk: a new test/*.test.mjs
-// that neither script names would never run, and nothing else notices.
-const onDisk = readdirSync(join(ROOT, "test")).filter((name) => name.endsWith(".test.mjs")).map((name) => `test/${name}`).sort();
-const diskDrift = [
-  ...onDisk.filter((name) => !unitList.includes(name)).map((name) => `on disk, missing from test:unit/test:coverage: ${name}`),
-  ...unitList.filter((name) => !onDisk.includes(name)).map((name) => `listed but not on disk: ${name}`),
-];
-check("every test file on disk is listed in test:unit and test:coverage", diskDrift, diskDrift.join("; "));
+const glob = "test/*.test.mjs";
+const globDrift = ["test:unit", "test:coverage"]
+  .filter((script) => !String(pkgScripts[script]).includes(glob))
+  .map((script) => `${script} does not run ${glob}`);
+check("test:unit and test:coverage auto-discover test/*.test.mjs", globDrift, globDrift.join("; "));
 
 // The manifest's fail-open direction: a new docs/*.md that nothing ships.
 // The manifest is a curated list — user-facing docs ship, maintainer and

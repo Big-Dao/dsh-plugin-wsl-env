@@ -30,7 +30,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, parseArgs as parseNodeArgs } from "node:util";
 import { Document, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { validateDenyReadsConfig } from "../lib/deny-reads.js";
 
@@ -290,54 +290,86 @@ export function applyEdits(block, edits) {
  * @returns {{ edits: Record<string, string | boolean | string[]>, out?: string, check?: string, force: boolean }} the options.
  */
 function parseArgs(argv) {
+  const USAGE = "dsh-wsl-preset / node scripts/profile-preset.mjs [--distro NAME] [--session-sandbox true|false|auto] [--sandbox true|false] [--mask-windows-drive true|false] [--interop-visibility visible|masked|disabled] [--network-isolation inherit|none] [--socket-isolation off|session-bus|strict] [--strict] [--agent-backend auto|native|shell] [--writable-roots 'PATH,...'] [--deny-reads 'PATH,...'] [--out FILE] [--check FILE] [--force]";
+  let parsed;
+  try {
+    parsed = parseNodeArgs({
+      args: argv,
+      strict: true,
+      allowPositionals: false,
+      options: {
+        distro: { type: "string" },
+        "session-sandbox": { type: "string" },
+        sandbox: { type: "string" },
+        "mask-windows-drive": { type: "string" },
+        "agent-backend": { type: "string" },
+        "socket-isolation": { type: "string" },
+        "network-isolation": { type: "string" },
+        "interop-visibility": { type: "string" },
+        "writable-roots": { type: "string" },
+        "deny-reads": { type: "string" },
+        out: { type: "string" },
+        check: { type: "string" },
+        strict: { type: "boolean" },
+        force: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+  } catch (error) {
+    throw new Error(`profile-preset: ${/** @type {Error} */ (error).message}`);
+  }
+  const values = /** @type {Record<string, string | boolean | undefined>} */ (parsed.values);
+  if (values.help === true) {
+    console.log(USAGE);
+    process.exit(0);
+  }
   /** @type {Record<string, string | boolean | string[]>} */
   const edits = {};
   /** @type {{ edits: Record<string, string | boolean | string[]>, out?: string, check?: string, force: boolean }} */
-  const options = { edits, force: false };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i] ?? "";
-    const [flag, inline] = arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined];
-    const value = inline ?? argv[++i] ?? "";
-    if (flag === "--distro") {
-      if (value.length === 0) throw new Error("profile-preset: --distro needs a name");
-      edits.distro = value;
-    } else if (flag === "--session-sandbox") edits.sessionSandbox = parseSandboxMode(flag, value);
-    else if (flag === "--sandbox") edits.sandbox = parseBoolean(flag, value);
-    else if (flag === "--mask-windows-drive") edits.maskWindowsDrive = parseBoolean(flag, value);
-    else if (flag === "--agent-backend") {
-      if (!["auto", "native", "shell"].includes(value)) throw new Error(`profile-preset: --agent-backend must be auto, native or shell (got "${value}")`);
-      edits.agentBackend = value;
-    } else if (flag === "--socket-isolation") {
-      if (!["off", "session-bus", "strict"].includes(value)) throw new Error(`profile-preset: --socket-isolation must be off, session-bus or strict (got "${value}")`);
-      edits.socketIsolation = value;
-    } else if (flag === "--network-isolation") {
-      if (!["inherit", "none"].includes(value)) throw new Error(`profile-preset: --network-isolation must be inherit or none (got "${value}")`);
-      edits.networkIsolation = value;
-    } else if (flag === "--interop-visibility") {
-      if (!["visible", "masked", "disabled"].includes(value)) throw new Error(`profile-preset: --interop-visibility must be visible, masked or disabled (got "${value}")`);
-      edits.interopVisibility = value;
-    } else if (flag === "--strict") {
-      edits.socketIsolation = "strict";
-      edits.maskWindowsDrive = true;
-      i -= 1;
-    } else if (flag === "--writable-roots") {
-      const roots = value.split(",").map((root) => root.trim()).filter((root) => root.length > 0);
-      if (roots.length === 0) throw new Error("profile-preset: --writable-roots needs a comma-separated list of distro paths");
-      edits.writableRoots = roots;
-    } else if (flag === "--deny-reads") {
-      const paths = value.split(",").map((entry) => entry.trim()).filter((entry) => entry.length > 0);
-      if (paths.length === 0) throw new Error("profile-preset: --deny-reads needs a comma-separated list of distro paths");
-      validateDenyReadsConfig(paths);
-      edits.denyReads = paths;
-    } else if (flag === "--out") options.out = value;
-    else if (flag === "--check") options.check = value;
-    else if (flag === "--force") {
-      options.force = true;
-      i -= 1;
-    } else if (flag === "--help" || flag === "-h") {
-      console.log("dsh-wsl-preset / node scripts/profile-preset.mjs [--distro NAME] [--session-sandbox true|false|auto] [--sandbox true|false] [--mask-windows-drive true|false] [--interop-visibility visible|masked|disabled] [--network-isolation inherit|none] [--socket-isolation off|session-bus|strict] [--strict] [--agent-backend auto|native|shell] [--writable-roots 'PATH,...'] [--deny-reads 'PATH,...'] [--out FILE] [--check FILE] [--force]");
-      process.exit(0);
-    } else throw new Error(`profile-preset: unknown option "${arg}"`);
+  const options = { edits, force: values.force === true };
+  if (values.out !== undefined) options.out = /** @type {string} */ (values.out);
+  if (values.check !== undefined) options.check = /** @type {string} */ (values.check);
+  if (values.distro !== undefined) {
+    if (values.distro === "") throw new Error("profile-preset: --distro needs a name");
+    edits.distro = String(values.distro);
+  }
+  if (values["session-sandbox"] !== undefined) edits.sessionSandbox = parseSandboxMode("--session-sandbox", String(values["session-sandbox"]));
+  if (values.sandbox !== undefined) edits.sandbox = parseBoolean("--sandbox", String(values.sandbox));
+  if (values["mask-windows-drive"] !== undefined) edits.maskWindowsDrive = parseBoolean("--mask-windows-drive", String(values["mask-windows-drive"]));
+  if (values["agent-backend"] !== undefined) {
+    const value = String(values["agent-backend"]);
+    if (!["auto", "native", "shell"].includes(value)) throw new Error(`profile-preset: --agent-backend must be auto, native or shell (got "${value}")`);
+    edits.agentBackend = value;
+  }
+  if (values["socket-isolation"] !== undefined) {
+    const value = String(values["socket-isolation"]);
+    if (!["off", "session-bus", "strict"].includes(value)) throw new Error(`profile-preset: --socket-isolation must be off, session-bus or strict (got "${value}")`);
+    edits.socketIsolation = value;
+  }
+  if (values["network-isolation"] !== undefined) {
+    const value = String(values["network-isolation"]);
+    if (!["inherit", "none"].includes(value)) throw new Error(`profile-preset: --network-isolation must be inherit or none (got "${value}")`);
+    edits.networkIsolation = value;
+  }
+  if (values["interop-visibility"] !== undefined) {
+    const value = String(values["interop-visibility"]);
+    if (!["visible", "masked", "disabled"].includes(value)) throw new Error(`profile-preset: --interop-visibility must be visible, masked or disabled (got "${value}")`);
+    edits.interopVisibility = value;
+  }
+  if (values.strict === true) {
+    edits.socketIsolation = "strict";
+    edits.maskWindowsDrive = true;
+  }
+  if (values["writable-roots"] !== undefined) {
+    const roots = String(values["writable-roots"]).split(",").map((root) => root.trim()).filter((root) => root.length > 0);
+    if (roots.length === 0) throw new Error("profile-preset: --writable-roots needs a comma-separated list of distro paths");
+    edits.writableRoots = roots;
+  }
+  if (values["deny-reads"] !== undefined) {
+    const paths = String(values["deny-reads"]).split(",").map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+    if (paths.length === 0) throw new Error("profile-preset: --deny-reads needs a comma-separated list of distro paths");
+    validateDenyReadsConfig(paths);
+    edits.denyReads = paths;
   }
   return options;
 }

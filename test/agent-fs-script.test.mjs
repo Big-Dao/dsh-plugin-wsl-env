@@ -362,6 +362,87 @@ checks.push(["a cancelled write leaves no staging dir behind", async () => {
   }
 }]);
 
+checks.push(["an FS timeout kills a TERM-ignoring descendant of the worker", async () => {
+  const shimDir = mkdtempSync(join(tmpdir(), "wsl-agent-shim-"));
+  const pidFile = join(shimDir, "stubborn.pid");
+  const realBase64 = spawnSync("sh", ["-c", "command -v base64"], { encoding: "utf8" }).stdout.trim();
+  assert.ok(realBase64.length > 0, "the host has a real base64");
+  // The first decode hangs and leaves a descendant that ignores TERM. The
+  // FS worker must own a process group and the timeout's KILL must still land
+  // after the worker shell itself has exited.
+  writeFileSync(join(shimDir, "base64"), [
+    "#!/bin/sh",
+    `if [ "\${1:-}" = "-d" ] && [ ! -f '${pidFile}' ]; then`,
+    "  sh -c 'trap \"\" TERM; while :; do sleep 1; done' </dev/null >/dev/null 2>&1 &",
+    `  printf '%s' "$!" > '${pidFile}'`,
+    "  sleep 30",
+    "  exit 0",
+    "fi",
+    `exec '${realBase64}' "$@"`,
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const agent = new Harness({ PATH: `${shimDir}:${process.env.PATH ?? ""}` });
+  try {
+    await agent.hello();
+    const target = join(agent.dir, "stat.txt");
+    writeFileSync(target, "x");
+    const id = "fs-timeout";
+    for (const line of encodeFsFrame({ id, op: "stat", args: [target], timeoutMs: 1000 })) agent.child.stdin.write(`${line}\n`);
+    for (;;) {
+      const message = /** @type {AgentMessage} */ (parseAgentLine(await agent.nextLine()));
+      if ((message.type === "result" || message.type === "fsError") && message.id === id) break;
+    }
+    const pidDeadline = Date.now() + 8000;
+    let pid = Number.NaN;
+    while (Date.now() < pidDeadline) {
+      try {
+        pid = Number(readFileSync(pidFile, "utf8"));
+        if (Number.isInteger(pid) && pid > 0) break;
+      } catch {
+        // The shim writes the file just after spawning the descendant.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(Number.isInteger(pid) && pid > 0, "the stubborn descendant started");
+    let alive = true;
+    const cleanupDeadline = Date.now() + 8000;
+    while (Date.now() < cleanupDeadline) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        alive = false;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(alive, false, "no TERM-ignoring descendant of the timed-out FS worker may survive the KILL grace");
+  } finally {
+    await agent.close();
+    rmSync(shimDir, { recursive: true, force: true });
+  }
+}]);
+
+checks.push(["a cwd-failed EXEC consumes its payload so the next frame stays in sync", async () => {
+  const agent = new Harness();
+  try {
+    await agent.hello();
+    for (const line of encodeExecFrame({
+      id: "badcwd",
+      cwd: join(agent.dir, "does-not-exist"),
+      argv: ["sh", "-c", "printf should-not-run"],
+      timeoutMs: 5000,
+      stdin: Buffer.from("SHUTDOWN\n"),
+    })) agent.child.stdin.write(`${line}\n`);
+    agent.child.stdin.write("PING\n");
+    const first = await agent.nextLine();
+    const second = await agent.nextLine();
+    assert.match(first, /^ERR\|badcwd\|cwd\|/, "the missing cwd is still reported as its own ERR");
+    assert.equal(second, "PONG", "the leftover payload lines must not turn into protocol errors or frames");
+  } finally {
+    await agent.close();
+  }
+}]);
+
 checks.push(["the shell agent strips NUL bytes from a stdin payload (command substitution)", async () => {
   // Characterization, not aspiration: dash and bash command substitution
   // cannot carry NUL, so the shell backend delivers "a\0b" as "ab". The

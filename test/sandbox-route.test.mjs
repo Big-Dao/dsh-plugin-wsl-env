@@ -19,7 +19,7 @@
  */
 import assert from "node:assert/strict";
 import { bwrapProfileArgs } from "../lib/bwrap.js";
-import { isSandboxArgv, sandboxScratchBinds, sandboxSpawnRewrite } from "../lib/sandbox-route.js";
+import { SANDBOX_DISTRO_ENV, isSandboxArgv, markSandboxProfileDistro, sandboxScratchBinds, sandboxSpawnRewrite } from "../lib/sandbox-route.js";
 import { newTally, runCheck, summaryLine } from "./skip.mjs";
 
 /** The distro workspace a routed spawn's cwd names. */
@@ -64,6 +64,23 @@ check("a host cwd or a plain argv does not route", () => {
   assert.equal(sandboxSpawnRewrite({ argv: profile(), cwd: "/home/andy", wslPath: "wsl.exe" }), undefined);
   assert.equal(sandboxSpawnRewrite({ argv: ["git", "status"], cwd: UNC, wslPath: "wsl.exe" }), undefined);
   assert.equal(sandboxSpawnRewrite({ argv: undefined, cwd: UNC, wslPath: "wsl.exe" }), undefined);
+});
+
+check("a profile's distro provenance rejects a different launch distro and is stripped before execution", () => {
+  const marked = markSandboxProfileDistro(profile(), "ubuntu");
+  const route = sandboxSpawnRewrite({ argv: marked, cwd: UNC, wslPath: "wsl.exe" });
+  assert.ok(route);
+  assert.ok(!route.argv.includes("--setenv") && !route.argv.includes(SANDBOX_DISTRO_ENV), "the transport marker is stripped before bwrap runs");
+  assert.deepEqual(route.argv, profile(), "the remaining argv is the original profile");
+  assert.throws(
+    () => sandboxSpawnRewrite({
+      argv: marked,
+      cwd: "\\\\wsl.localhost\\debian\\home\\andy\\proj",
+      wslPath: "wsl.exe",
+    }),
+    /built for distro "ubuntu".*"debian"/s,
+    "a profile checked in one distro must not run in another",
+  );
 });
 
 check("whole-argument host coordinates in the program argv translate; data and profile args do not", () => {

@@ -39,7 +39,7 @@
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { WslAgent, pinnedWindowsEnv } from "./agent.js";
+import { WslAgent, agentLeaseEnv, pinnedWindowsEnv } from "./agent.js";
 import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
 import { freshNativeVerdict, nativeEntryAllowed, recordStart, type NativeVerdict } from "./native-verdict.js";
 import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
@@ -255,11 +255,11 @@ const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefi
             expectedDigest: native.digest,
             signalable: false,
             serialRequests: false,
-            spawnTransport: ({ wslPath, distro, argvPrefix }) =>
+            spawnTransport: ({ wslPath, distro, argvPrefix, leaseMs }) =>
               spawn(wslPath, ["-d", distro, "--exec", ...argvPrefix, native.path], {
                 stdio: ["pipe", "pipe", "pipe"],
                 windowsHide: true,
-                env: pinnedWindowsEnv(process.env),
+                env: agentLeaseEnv(pinnedWindowsEnv(process.env), leaseMs),
               }),
           }
         : undefined,

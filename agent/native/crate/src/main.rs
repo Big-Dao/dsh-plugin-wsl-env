@@ -185,10 +185,50 @@ fn cancel_group(active: &Active, id: &str, pgid: i32) {
     let id = id.to_string();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(3000));
-        if active.lock().unwrap().get(&id).and_then(|request| request.pgid) == Some(pgid) {
-            unsafe { kill(-pgid, SIGKILL) };
-        }
+        // The leader may have exited on TERM well before the grace ends; a
+        // descendant that ignores TERM is still in the captured group and
+        // must get the KILL. The shell agent's detached killee behaves the
+        // same way. Checking the active map here used to skip the KILL once
+        // the leader cleared its pgid.
+        let _ = active;
+        let _ = id;
+        unsafe { kill(-pgid, SIGKILL) };
     });
+}
+
+/// Whether an optional FS/EXEC deadline has passed.
+fn timed_out(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|at| Instant::now() >= at)
+}
+
+/// The structured refusal an expired FS request answers with.
+fn timeout_error() -> (String, String) {
+    ("io".to_string(), "request timed out".to_string())
+}
+
+/// Wait for the mutation lock while honoring cancellation and the request
+/// deadline. `Mutex::lock` blocked forever behind a slow write, so a timed-out
+/// FS/FSB frame could never answer.
+fn lock_fs<'a>(
+    lock: &'a Mutex<()>,
+    deadline: Option<Instant>,
+    cancelled: &Arc<AtomicBool>,
+) -> Result<std::sync::MutexGuard<'a, ()>, (String, String)> {
+    loop {
+        match lock.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if cancelled.load(Ordering::Acquire) {
+                    return Err(("io".to_string(), "request cancelled".to_string()));
+                }
+                if timed_out(deadline) {
+                    return Err(timeout_error());
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
 }
 
 fn exit_code(status: std::process::ExitStatus) -> i32 {
@@ -524,10 +564,21 @@ fn sync_dir(directory: &Path) {
     let _ = File::open(dir).and_then(|entry| entry.sync_all());
 }
 
-fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result<Vec<u8>, (String, String)> {
+fn fs_execute(
+    op: &str,
+    args: &[Vec<u8>],
+    cancelled: &Arc<AtomicBool>,
+    deadline: Option<Instant>,
+) -> Result<Vec<u8>, (String, String)> {
     // One FS op: stat/lstat/read/write/list/realpath plus protocol 7's
     // delete/move. Returns the op's payload, or the (reason, message) the
     // structured FSERR/OK-BAD record carries.
+    if cancelled.load(Ordering::Acquire) {
+        return Err(("io".to_string(), "request cancelled".to_string()));
+    }
+    if timed_out(deadline) {
+        return Err(timeout_error());
+    }
     let text = |index: usize| -> String {
         args.get(index)
             .map(|v| String::from_utf8_lossy(v).into_owned())
@@ -649,6 +700,10 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
                 let _ = fs::remove_dir_all(&staging);
                 return Err(("io".to_string(), "request cancelled".to_string()));
             }
+            if timed_out(deadline) {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(timeout_error());
+            }
             let published = if publish == "no-replace" {
                 if fs::symlink_metadata(&path).is_ok() {
                     Err(("exists".to_string(), format!("cannot write \"{path}\": it already exists")))
@@ -750,7 +805,20 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
             let staged = (|| -> io::Result<()> {
                 let mut src_file = File::open(&source)?;
                 let mut dst_file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
-                io::copy(&mut src_file, &mut dst_file)?;
+                let mut buffer = [0u8; 256 * 1024];
+                loop {
+                    if cancelled.load(Ordering::Acquire) {
+                        return Err(io::Error::other("request cancelled"));
+                    }
+                    if timed_out(deadline) {
+                        return Err(io::Error::new(io::ErrorKind::TimedOut, "request timed out"));
+                    }
+                    let read = src_file.read(&mut buffer)?;
+                    if read == 0 {
+                        break;
+                    }
+                    dst_file.write_all(&buffer[..read])?;
+                }
                 dst_file.sync_all()?;
                 if mode != "-" {
                     if let Ok(parsed) = u32::from_str_radix(&mode, 8) {
@@ -763,10 +831,29 @@ fn fs_execute(op: &str, args: &[Vec<u8>], cancelled: &Arc<AtomicBool>) -> Result
                 let _ = fs::remove_dir_all(&staging);
                 return Err((reason_for(&error).to_string(), format!("cannot move \"{source}\": {error}")));
             }
+            // Re-verify the destination guard right before publication: the
+            // check above ran before the whole copy, so a concurrent change
+            // during staging could otherwise be overwritten.
+            if destination_expected != "-" {
+                let current = version_of(&destination);
+                if current.as_deref() != Some(destination_expected.as_str()) {
+                    let _ = fs::remove_dir_all(&staging);
+                    let message = if current.is_none() {
+                        format!("cannot move \"{source}\" to \"{destination}\": file no longer exists")
+                    } else {
+                        format!("cannot move \"{source}\" to \"{destination}\": file changed since it was read")
+                    };
+                    return Err(("stale".to_string(), message));
+                }
+            }
             // Same pre-publish cancellation check as the write arm.
             if cancelled.load(Ordering::Acquire) {
                 let _ = fs::remove_dir_all(&staging);
                 return Err(("io".to_string(), "request cancelled".to_string()));
+            }
+            if timed_out(deadline) {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(timeout_error());
             }
             let published = if guard == "no-replace" {
                 if fs::symlink_metadata(&destination).is_ok() {
@@ -802,6 +889,7 @@ fn is_mutation(op: &str) -> bool {
 fn handle_fs(
     id: String,
     op: String,
+    timeout_secs: u64,
     args: Vec<Vec<u8>>,
     out: Out,
     fs_lock: Arc<Mutex<()>>,
@@ -813,14 +901,30 @@ fn handle_fs(
     // execution watchdog on it. Taken after the lock, a read-only op queued
     // behind a slow write announced itself only when it started to run.
     write_line(&out, &format!("ACK|{id}"));
+    let deadline = (timeout_secs > 0).then(|| Instant::now() + Duration::from_secs(timeout_secs));
     // Only mutations serialize, with each other. Behind one lock, every
     // stat and read waited for the slowest write or move in front of them.
-    let _serial = is_mutation(&op).then(|| fs_lock.lock().unwrap());
+    let _serial = if is_mutation(&op) {
+        match lock_fs(&fs_lock, deadline, &cancelled) {
+            Ok(guard) => Some(guard),
+            Err((reason, message)) => {
+                fs_fail(&out, &id, &reason, &message);
+                return;
+            }
+        }
+    } else {
+        None
+    };
     if cancelled.load(Ordering::Acquire) {
         fs_fail(&out, &id, "io", "request cancelled");
         return;
     }
-    match fs_execute(&op, &args, &cancelled) {
+    if timed_out(deadline) {
+        let (reason, message) = timeout_error();
+        fs_fail(&out, &id, &reason, &message);
+        return;
+    }
+    match fs_execute(&op, &args, &cancelled, deadline) {
         Ok(payload) => write_line(&out, &format!("RES|{id}|0|{}||0|0", b64_encode(&payload))),
         Err((reason, message)) => fs_fail(&out, &id, &reason, &message),
     }
@@ -828,6 +932,7 @@ fn handle_fs(
 
 fn handle_fsb(
     id: String,
+    timeout_secs: u64,
     ops: Vec<(String, Vec<Vec<u8>>)>,
     out: Out,
     fs_lock: Arc<Mutex<()>>,
@@ -839,9 +944,20 @@ fn handle_fsb(
     // payload, so the host gets N op answers for one round trip.
     let _guard = RequestGuard { active, id: id.clone() };
     write_line(&out, &format!("ACK|{id}"));
+    let deadline = (timeout_secs > 0).then(|| Instant::now() + Duration::from_secs(timeout_secs));
     // A batch holding one mutation is a mutation: its reads run under the
     // same lock, in order, with that mutation.
-    let _serial = ops.iter().any(|(op, _)| is_mutation(op)).then(|| fs_lock.lock().unwrap());
+    let _serial = if ops.iter().any(|(op, _)| is_mutation(op)) {
+        match lock_fs(&fs_lock, deadline, &cancelled) {
+            Ok(guard) => Some(guard),
+            Err((reason, message)) => {
+                fs_fail(&out, &id, &reason, &message);
+                return;
+            }
+        }
+    } else {
+        None
+    };
     if cancelled.load(Ordering::Acquire) {
         fs_fail(&out, &id, "io", "request cancelled");
         return;
@@ -849,11 +965,26 @@ fn handle_fsb(
     let mut records = String::new();
     for (index, (op, args)) in ops.iter().enumerate() {
         let number = index + 1;
-        match fs_execute(op, args, &cancelled) {
+        if timed_out(deadline) {
+            let (reason, message) = timeout_error();
+            fs_fail(&out, &id, &reason, &message);
+            return;
+        }
+        match fs_execute(op, args, &cancelled, deadline) {
             Ok(payload) => {
+                if timed_out(deadline) {
+                    let (reason, message) = timeout_error();
+                    fs_fail(&out, &id, &reason, &message);
+                    return;
+                }
                 records.push_str(&format!("OK {number}|{}\n", b64_encode(&payload)));
             }
             Err((reason, message)) => {
+                if timed_out(deadline) {
+                    let (reason, message) = timeout_error();
+                    fs_fail(&out, &id, &reason, &message);
+                    return;
+                }
                 records.push_str(&format!("BAD {number}|{reason}|{}\n", b64_encode(message.as_bytes())));
             }
         }
@@ -1009,6 +1140,23 @@ fn main() {
     let out: Out = Arc::new(Mutex::new(()));
     let fs_lock: Arc<Mutex<()>> = Arc::new(Mutex::new(()));
     let active: Active = Arc::new(Mutex::new(HashMap::new()));
+    // The client lease, matching the shell agent's DSH_AGENT_LEASE_MS: a host
+    // that wedges without closing the pipe would otherwise leave this agent
+    // and its temp resources behind. Checked only while no request is active;
+    // an in-flight request pauses the lease.
+    if let Ok(raw) = std::env::var("DSH_AGENT_LEASE_MS") {
+        if let Ok(lease_ms) = raw.parse::<u64>() {
+            if lease_ms > 0 {
+                let lease_active = Arc::clone(&active);
+                thread::spawn(move || loop {
+                    thread::sleep(Duration::from_millis(lease_ms));
+                    if lease_active.lock().unwrap().is_empty() {
+                        std::process::exit(0);
+                    }
+                });
+            }
+        }
+    }
     let envs: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
     // The host binds the running process to the binary it copied: the digest
     // is the sha256 of this executable, read through `/proc/self/exe`.
@@ -1087,6 +1235,7 @@ fn main() {
             }
             "FSB" => {
                 let id = fields.get(1).copied().unwrap_or("").to_string();
+                let timeout_secs: u64 = fields.get(2).and_then(|v| v.parse().ok()).unwrap_or(0);
                 let nops: usize = fields.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
                 let mut ops: Vec<(String, Vec<Vec<u8>>)> = Vec::with_capacity(nops);
                 let mut truncated = false;
@@ -1125,11 +1274,12 @@ fn main() {
                 let active = Arc::clone(&active);
                 let cancelled = Arc::new(AtomicBool::new(false));
                 active.lock().unwrap().insert(id.clone(), ActiveRequest { cancelled: Arc::clone(&cancelled), pgid: None });
-                thread::spawn(move || handle_fsb(id, ops, out, fs_lock, active, cancelled));
+                thread::spawn(move || handle_fsb(id, timeout_secs, ops, out, fs_lock, active, cancelled));
             }
             "FS" => {
                 let id = fields.get(1).copied().unwrap_or("").to_string();
                 let op = fields.get(2).copied().unwrap_or("").to_string();
+                let timeout_secs: u64 = fields.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
                 let nargs: usize = fields.get(4).and_then(|v| v.parse().ok()).unwrap_or(0);
                 let mut args = Vec::with_capacity(nargs);
                 let mut truncated = false;
@@ -1153,7 +1303,7 @@ fn main() {
                 let active = Arc::clone(&active);
                 let cancelled = Arc::new(AtomicBool::new(false));
                 active.lock().unwrap().insert(id.clone(), ActiveRequest { cancelled: Arc::clone(&cancelled), pgid: None });
-                thread::spawn(move || handle_fs(id, op, args, out, fs_lock, active, cancelled));
+                thread::spawn(move || handle_fs(id, op, timeout_secs, args, out, fs_lock, active, cancelled));
             }
             _ => write_line(&out, &format!("ERR||protocol|{}", b64_encode(b"unknown frame"))),
         }
@@ -1162,5 +1312,42 @@ fn main() {
         if let Some(pgid) = request.pgid {
             unsafe { kill(-pgid, SIGTERM) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_expired_fs_deadline_refuses_before_io() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let error = fs_execute("stat", &[b"/".to_vec()], &cancelled, Some(Instant::now()))
+            .expect_err("an expired deadline must refuse the op");
+        assert_eq!(error.0, "io");
+        assert!(error.1.contains("timed out"), "{}", error.1);
+        let error = fs_execute("write", &[], &cancelled, Some(Instant::now()))
+            .expect_err("an expired deadline must refuse even an empty write");
+        assert!(error.1.contains("timed out"), "{}", error.1);
+    }
+
+    #[test]
+    fn waiting_for_the_fs_lock_honors_the_deadline_and_cancellation() {
+        let lock = Mutex::new(());
+        let guard = lock.lock().unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let started = Instant::now();
+        let error = lock_fs(&lock, Some(started + Duration::from_millis(30)), &cancelled)
+            .expect_err("a waiter must not block past its deadline");
+        assert_eq!(error.0, "io");
+        assert!(error.1.contains("timed out"), "{}", error.1);
+        assert!(started.elapsed() >= Duration::from_millis(20), "it waited for the lock instead of failing immediately");
+        assert!(started.elapsed() < Duration::from_secs(2), "the wait is bounded");
+        cancelled.store(true, Ordering::Release);
+        let error = lock_fs(&lock, Some(Instant::now() + Duration::from_secs(30)), &cancelled)
+            .expect_err("a cancelled waiter must refuse even with time left");
+        assert!(error.1.contains("cancelled"), "{}", error.1);
+        drop(guard);
+        assert!(lock_fs(&lock, None, &Arc::new(AtomicBool::new(false))).is_ok(), "a free lock still acquires");
     }
 }

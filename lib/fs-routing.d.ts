@@ -67,6 +67,8 @@ interface RoutingConfig {
     sandbox?: boolean;
     /** Whether confined profiles shadow `/mnt`. */
     maskWindowsDrive?: boolean;
+    /** The interop stance; when set at all it overrides `maskWindowsDrive`. */
+    interopVisibility?: "visible" | "masked" | "disabled";
     /** Which socket surfaces the routed backend's confined resident cannot reach. */
     socketIsolation?: SocketIsolation;
     /** Whether the routed backend refuses paths outside the distro. */

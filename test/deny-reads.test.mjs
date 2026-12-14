@@ -485,6 +485,21 @@ await check("the probe body reports a directory as d and a file as f on a case-s
   }
 });
 
+await check("the probe refuses to verify a path with non-ASCII letters as unverified (u)", async () => {
+  needPosix();
+  needStandIn();
+  const scratch = scratchDir();
+  try {
+    const dir = join(scratch, "café");
+    mkdirSync(dir);
+    const result = probeLocally([dir]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "u 0\n", "ASCII-only case folding cannot prove a non-ASCII segment has no case alias");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 await check("the probe body refuses a physical path that cannot be reported on one line (u)", async () => {
   needPosix();
   const scratch = mkdtempSync(join(tmpdir(), "wsl-deny-reads-"));

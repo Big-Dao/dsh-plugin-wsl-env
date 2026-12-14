@@ -163,6 +163,23 @@ check("a separate control channel is refused by name", async () => {
   }
 });
 
+check("an explicit subprocess distro pin refuses a routed sandbox spawn for another distro", async () => {
+  const ctx = new Context();
+  ctx.provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: UNC }) });
+  const fiber = ctx.plugin(WslSubprocessRuntime, { distro: "debian" });
+  await fiber.await();
+  const pinned = /** @type {WslSubprocessRuntime} */ (ctx.get("subprocess"));
+  try {
+    assert.throws(
+      () => pinned.spawn(spec()),
+      /pins its WSL distro to "debian".*names "ubuntu"/s,
+      "the configured pin must bound routed sandbox spawns too",
+    );
+  } finally {
+    await fiber.dispose();
+  }
+});
+
 for (const [name, fn] of checks) await runCheck(name, fn, tally);
 console.log(`\n${summaryLine(tally, "sandbox spawn")}`);
 if (tally.passed < checks.length) process.exitCode = 1;

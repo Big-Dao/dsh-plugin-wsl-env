@@ -134,7 +134,10 @@ const handlerFor = (overrides = {}) => {
  * @returns {Promise<{status: number, body: any}>} the status and decoded body.
  */
 const send = async (handler, query = "", method = "GET") => {
-  const response = await handler(new Request(`http://host${STATUS_PATH}${query}`, { method }));
+  const response = await handler(new Request(
+    `http://host${STATUS_PATH}${query}`,
+    method === "GET" ? { method } : { method, headers: { "content-type": "application/json" } },
+  ));
   return { status: response.status, body: await response.json() };
 };
 
@@ -541,7 +544,7 @@ await check("a failed full run is not protected from the background refresh", as
   assert.equal(refreshed.body.verdict, "ready");
 });
 
-await check("requests for the same distro and mode share one run", async () => {
+await check("requests for the same distro and mode share one run; another mode queues behind it", async () => {
   /** @type {string[][]} */
   const calls = [];
   /** @type {() => void} */
@@ -559,12 +562,58 @@ await check("requests for the same distro and mode share one run", async () => {
   const full = get(handler, "?distro=Ubuntu&full=1");
   // Let each request reach its run before anything is released.
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls, [["--json", "--quick", "--probe-timeout", "28999", "--distro", "Ubuntu", "--locale", "en"], ["--json", "--probe-timeout", "28999", "--distro", "Ubuntu", "--locale", "en"]], "one quick run for both quick requests; the full diagnosis is its own run");
+  assert.deepEqual(calls, [["--json", "--quick", "--probe-timeout", "28999", "--distro", "Ubuntu", "--locale", "en"]], "one quick run for both quick requests; the full diagnosis waits for it instead of racing its verdict");
   release();
   const [a, b, c] = await Promise.all([first, second, full]);
   assert.equal(a.body.verdict, "ready");
   assert.equal(b.body.verdict, "ready");
   assert.equal(c.body.full, true);
+  assert.equal(calls.length, 2, "the queued full diagnosis ran after the quick one settled");
+  assert.ok(calls[1]?.includes("--quick") !== true, "the second run is the full scope");
+});
+
+await check("state-changing status requests require the JSON content-type", async () => {
+  const { handler, calls } = handlerFor();
+  for (const method of ["POST", "DELETE"]) {
+    const response = await handler(new Request(`http://host${STATUS_PATH}?distro=Ubuntu`, { method }));
+    assert.equal(response.status, 415, `${method} without application/json is refused`);
+  }
+  assert.equal(calls.length, 0, "a refused simple-request POST never runs the doctor");
+  const allowed = await handler(new Request(`http://host${STATUS_PATH}?distro=Ubuntu`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json; charset=utf-8" },
+  }));
+  assert.equal(allowed.status, 200, "the panel's JSON-content-type request still works");
+});
+
+await check("an in-flight check cannot resurrect a verdict the user cleared", async () => {
+  const statePath = join(scratch, "clear-inflight.json");
+  /** @type {() => void} */
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = /** @type {() => void} */ (resolve); });
+  let starts = 0;
+  const { handler } = handlerFor({
+    statePath,
+    runCli: async () => {
+      starts += 1;
+      await gate;
+      return JSON.stringify(READY);
+    },
+  });
+  const running = get(handler, "?distro=Ubuntu&refresh=1");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(starts, 1, "the doctor is in flight");
+  const cleared = await send(handler, "?distro=Ubuntu", "DELETE");
+  assert.deepEqual(cleared.body, { cleared: 0, distro: "Ubuntu" });
+  release();
+  await running;
+  const list = await get(handler);
+  assert.deepEqual(list.body.cached, [], "the late completion must not write the cleared verdict back");
+  assert.equal(starts, 1, "listing does not run the doctor");
+  const fresh = await get(handler, "?distro=Ubuntu&refresh=1");
+  assert.equal(fresh.body.cached, false);
+  assert.equal(starts, 2, "a new check after the clear commits normally");
+  assert.equal((await get(handler)).body.cached.length, 1);
 });
 
 await check("a shared run that fails answers every caller and leaves no entry behind", async () => {

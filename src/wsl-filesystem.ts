@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
 import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
-import { hostJoinedPosixPath, isHostAsarPath, isRelativeWorldPath, isWorldPathUnder, posixToUnc, toWorldPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
+import { hostJoinedPosixPath, isHostAsarPath, isRelativeWorldPath, isWorldPathUnder, posixToUnc, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
 import { crossDistroMoveRefusal, isConfinedMutation, modifyDeniedRefusal, mutationModeRefusal, outsideDistroRefusal, policyWorkspaceDistroRefusal, readDeniedRefusal, shareSubstrateRefusal, substrateFailure, workspaceWriteDenial, type Refusal } from "./fs-decisions.js";
 import { isDefaultDistro, pinnedDistro, selectDistro } from "./distro-route.js";
 import { WslSandbox } from "./sandbox.js";
@@ -682,6 +682,13 @@ export class WslFileSystem extends LocalFileSystem {
       );
     }
     if (await this.wantsSessionRuntime(distro)) {
+      // The session runtime binds the workspace itself, so this branch owns the
+      // same physical-directory check the per-command profile runs inside
+      // `confinedAgent`: a symlinked root would otherwise make bwrap bind its
+      // target read-write without ever reaching that checklist.
+      if (confinedPolicy.mode === "workspace-write") {
+        await this.sandbox.checkWorkspaceRoot(distro, toLinuxPath(confinedPolicy.workspaceRoot));
+      }
       const runtime = this.sessionRuntimeFor(confinedPolicy, distro, writableRoots, socketMasks, maskInterop, denyMasks);
       if (runtime !== undefined) return runtime.agent;
     }

@@ -597,8 +597,16 @@ function rowList(block: string, key: string): string[] | undefined {
     const match = pattern.exec(line);
     if (match === null) continue;
     const indent = (match[1] ?? "").length;
-    const value = (match[2] ?? "").replace(/\s+#.*$/u, "").trim();
+    let value = (match[2] ?? "").replace(/\s+#.*$/u, "").trim();
     if (value.startsWith("[")) {
+      let depth = flowDepthDelta(value);
+      let probe = i + 1;
+      while (depth > 0 && probe < lines.length) {
+        const continuation = (lines[probe] ?? "").replace(/\s+#.*$/u, "").trim();
+        depth += flowDepthDelta(continuation);
+        value += ` ${continuation}`;
+        probe += 1;
+      }
       try {
         const parsed = JSON.parse(value) as unknown;
         if (Array.isArray(parsed)) {
@@ -642,24 +650,113 @@ function sameStringList(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
- * Read one row's `writableRootsByDistro` as written by the policy editor: a
- * one-line YAML flow mapping (JSON). A row without the key inherits the shared
- * list, which is `undefined` here; a malformed value reads as no overrides
+ * Parse one flow sequence value (JSON first, then single/double-quoted YAML
+ * items) the same way {@link rowList} does.
+ *
+ * @param value - a value starting with `[`.
+ * @returns the string items, or undefined when the value is not a flow list.
+ */
+function parseFlowStringItems(value: string): string[] | undefined {
+  if (!value.startsWith("[")) return undefined;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed.map((entry) => String(entry).trim()).filter((entry) => entry.length > 0);
+    }
+  } catch {
+    // Fall through to single-quoted YAML flow list parsing.
+  }
+  const inner = value.slice(1, value.endsWith("]") ? -1 : undefined);
+  const items: string[] = [];
+  for (const item of inner.matchAll(/'([^']*)'|"([^"]*)"|([^,\s][^,]*)/gu)) {
+    const raw = (item[1] ?? item[2] ?? item[3] ?? "").trim();
+    if (raw.length > 0) items.push(raw.replace(/^['"]|['"]$/gu, ""));
+  }
+  return items;
+}
+
+/**
+ * Read one row's `writableRootsByDistro`. The policy editor writes a one-line
+ * JSON flow mapping, but a hand-written profile may use a YAML block mapping
+ * whose distro entries carry block or flow sequences; both shapes parse here
+ * so a later save does not silently drop them. A row without the key inherits
+ * the shared list (`undefined`); a malformed value reads as no overrides
  * rather than failing the whole inspection.
  *
  * @param block - the row's YAML text.
  * @returns the parsed overrides, or undefined when the row does not carry the key.
  */
 function rowRootsByDistro(block: string): Record<string, string[]> | undefined {
-  const raw = rowKey(block, "writableRootsByDistro");
-  if (raw === undefined) return undefined;
-  if (raw.length === 0) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return normalizeWritableRootsByDistro(parsed);
-  } catch {
-    return undefined;
+  if (block.length === 0) return undefined;
+  const lines = block.split("\n");
+  const pattern = /^(\s*)writableRootsByDistro:\s*(.*)$/u;
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = pattern.exec(lines[i] ?? "");
+    if (match === null) continue;
+    const indent = (match[1] ?? "").length;
+    const raw = (match[2] ?? "").replace(/\s+#.*$/u, "").trim();
+    try {
+      if (raw.length > 0) {
+        let value = raw;
+        let depth = flowDepthDelta(raw);
+        let probe = i + 1;
+        while (depth > 0 && probe < lines.length) {
+          const continuation = (lines[probe] ?? "").replace(/\s+#.*$/u, "").trim();
+          depth += flowDepthDelta(continuation);
+          value += ` ${continuation}`;
+          probe += 1;
+        }
+        return normalizeWritableRootsByDistro(JSON.parse(value));
+      }
+      const result: Record<string, string[]> = {};
+      let entryIndent: number | undefined;
+      let j = i + 1;
+      while (j < lines.length) {
+        const line = lines[j] ?? "";
+        const text = line.trim();
+        if (text.length === 0 || text.startsWith("#")) {
+          j += 1;
+          continue;
+        }
+        const lineIndent = line.length - line.trimStart().length;
+        if (lineIndent <= indent) break;
+        if (entryIndent === undefined) entryIndent = lineIndent;
+        if (lineIndent !== entryIndent) return undefined;
+        const entry = /^\s*(['"]?)([A-Za-z0-9._-]+)\1:\s*(.*)$/u.exec(line);
+        if (entry?.[2] === undefined) return undefined;
+        const name = entry[2];
+        const value = (entry[3] ?? "").replace(/\s+#.*$/u, "").trim();
+        j += 1;
+        if (value.length > 0) {
+          const values = parseFlowStringItems(value);
+          if (values === undefined) return undefined;
+          result[name] = values;
+          continue;
+        }
+        const values: string[] = [];
+        while (j < lines.length) {
+          const itemLine = lines[j] ?? "";
+          const itemText = itemLine.trim();
+          if (itemText.length === 0 || itemText.startsWith("#")) {
+            j += 1;
+            continue;
+          }
+          const itemIndent = itemLine.length - itemLine.trimStart().length;
+          if (itemIndent <= lineIndent) break;
+          const item = /^\s*-\s+(.*)$/u.exec(itemLine);
+          if (item === null) return undefined;
+          const valueText = (item[1] ?? "").replace(/\s+#.*$/u, "").trim().replace(/^['"]|['"]$/gu, "");
+          if (valueText.length > 0) values.push(valueText);
+          j += 1;
+        }
+        result[name] = values;
+      }
+      return normalizeWritableRootsByDistro(result);
+    } catch {
+      return undefined;
+    }
   }
+  return undefined;
 }
 
 function parseBoolScalar(raw: string | undefined, fallback: boolean): boolean {
@@ -857,6 +954,82 @@ function rowRangeInLines(lines: readonly string[], rowId: string): { start: numb
   return { start, end };
 }
 
+/**
+ * Net flow-collection depth of one YAML line, ignoring brackets inside quotes.
+ * A multiline flow sequence/mapping continues while this is positive.
+ *
+ * @param text - one line of YAML.
+ * @returns `[`/`{` count minus `]`/`}` count outside quoted scalars.
+ */
+function flowDepthDelta(text: string): number {
+  let depth = 0;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote === '"') {
+      if (ch === "\\") i += 1;
+      else if (ch === '"') quote = null;
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'") {
+        if (text[i + 1] === "'") i += 1;
+        else quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "[" || ch === "{") depth += 1;
+    else if (ch === "]" || ch === "}") depth -= 1;
+  }
+  return depth;
+}
+
+/**
+ * Index just past the value that begins on `lines[index]` for one managed key.
+ * Handles scalar/one-line flow values, multiline flow collections, block
+ * sequences and block mappings (any deeper-indented children), and literal or
+ * folded block scalars. Comments and blank lines between the key and a
+ * sibling are left alone.
+ *
+ * @param lines - the full line array being edited.
+ * @param index - the key's line index.
+ * @param value - the key's stripped inline value (empty for a block value).
+ * @param indent - the key's indentation width.
+ * @param end - exclusive range end.
+ * @returns exclusive index after the key's complete value.
+ */
+function yamlValueEnd(lines: readonly string[], index: number, value: string, indent: number, end: number): number {
+  let valueEnd = index + 1;
+  if (value.length === 0 || /^[|>][+-]?\d*$/u.test(value)) {
+    let probe = valueEnd;
+    while (probe < end) {
+      const line = lines[probe] ?? "";
+      const trimmed = line.trim();
+      if (trimmed.length === 0 || trimmed.startsWith("#")) {
+        probe += 1;
+        continue;
+      }
+      const lineIndent = line.length - line.trimStart().length;
+      if (lineIndent <= indent) break;
+      valueEnd = probe + 1;
+      probe += 1;
+    }
+    return valueEnd;
+  }
+  let depth = flowDepthDelta(value);
+  let probe = valueEnd;
+  while (depth > 0 && probe < end) {
+    depth += flowDepthDelta(lines[probe] ?? "");
+    probe += 1;
+    valueEnd = probe;
+  }
+  return valueEnd;
+}
+
 function deleteKeyInRange(lines: string[], start: number, end: number, key: string): void {
   const keyPattern = new RegExp(`^(\\s*)${key}:\\s*(.*)$`, "u");
   for (let i = start; i < end; i += 1) {
@@ -865,23 +1038,7 @@ function deleteKeyInRange(lines: string[], start: number, end: number, key: stri
     if (match === null) continue;
     const indent = (match[1] ?? "").length;
     const value = (match[2] ?? "").replace(/\s+#.*$/u, "").trim();
-    let deleteEnd = i + 1;
-    if (value.length === 0) {
-      while (deleteEnd < end) {
-        const nextLine = lines[deleteEnd] ?? "";
-        const trimmed = nextLine.trim();
-        if (trimmed.length === 0 || trimmed.startsWith("#")) {
-          deleteEnd += 1;
-          continue;
-        }
-        const item = /^(\s*)-\s+/u.exec(nextLine);
-        if (item !== null && (item[1] ?? "").length > indent) {
-          deleteEnd += 1;
-          continue;
-        }
-        break;
-      }
-    }
+    const deleteEnd = yamlValueEnd(lines, i, value, indent, end);
     lines.splice(i, deleteEnd - i);
     return;
   }
@@ -894,23 +1051,7 @@ function setKeyInRange(lines: string[], start: number, end: number, key: string,
     if (match === null) continue;
     const indent = match[1] ?? "";
     const oldVal = (match[2] ?? "").replace(/\s+#.*$/u, "").trim();
-    let removeUntil = i + 1;
-    if (oldVal.length === 0) {
-      while (removeUntil < end) {
-        const nextLine = lines[removeUntil] ?? "";
-        const trimmed = nextLine.trim();
-        if (trimmed.length === 0 || trimmed.startsWith("#")) {
-          removeUntil += 1;
-          continue;
-        }
-        const item = /^(\s*)-\s+/u.exec(nextLine);
-        if (item !== null && (item[1] ?? "").length > indent.length) {
-          removeUntil += 1;
-          continue;
-        }
-        break;
-      }
-    }
+    const removeUntil = yamlValueEnd(lines, i, oldVal, indent.length, end);
     lines.splice(i, removeUntil - i, `${indent}${key}: ${value}`);
     return;
   }

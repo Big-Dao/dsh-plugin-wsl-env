@@ -19,6 +19,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { definitions } from "mdast-util-definitions";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -53,36 +54,52 @@ function walk(directory) {
   return found;
 }
 
-const files = [...ROOT_MARKDOWN.map((name) => join(ROOT, name)), ...walk(join(ROOT, "docs"))];
+/**
+ * One node in an mdast tree (the root or any content node).
+ * @typedef {ReturnType<typeof fromMarkdown> | ReturnType<typeof fromMarkdown>["children"][number]} MarkdownNode
+ */
+/**
+ * Extract every real Markdown link URL. Code spans, fenced code blocks, HTML
+ * comments and escaped brackets are not link nodes in mdast, so they cannot
+ * produce a false target the way the old regex did; reference-style links
+ * resolve through their definitions here as well. Images are not links.
+ * @param {string} text - one Markdown document.
+ * @returns {string[]} link URLs in document order.
+ */
+export function markdownLinkTargets(text) {
+  const tree = fromMarkdown(text);
+  const lookup = definitions(tree);
+  /** @type {string[]} */
+  const targets = [];
+  /** @param {MarkdownNode} node - a Markdown tree node. */
+  const visit = (node) => {
+    if (node.type === "link") targets.push(node.url);
+    else if (node.type === "linkReference") {
+      const definition = lookup(node.identifier);
+      if (definition !== undefined) targets.push(definition.url);
+    }
+    if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
+  };
+  visit(tree);
+  return targets;
+}
 
+function main() {
+const files = [...ROOT_MARKDOWN.map((name) => join(ROOT, name)), ...walk(join(ROOT, "docs"))];
 /** @type {string[]} */
 const broken = [];
 let checked = 0;
-/**
- * Visit every real Markdown link node. Code spans, fenced code blocks, HTML
- * comments and escaped brackets are not link nodes in mdast, so they cannot
- * produce a false target the way the old regex did; reference-style links
- * resolve through their definitions here as well.
- * @param {ReturnType<typeof fromMarkdown>} node - a Markdown tree node.
- * @param {(target: string) => void} visit - receives each link URL.
- */
-function visitLinks(node, visit) {
-  if (node.type === "link") visit(node.url);
-  if ("children" in node) {
-    for (const child of node.children) visitLinks(child, visit);
-  }
-}
-
 for (const file of files) {
-  const tree = fromMarkdown(readFileSync(file, "utf8"));
-  visitLinks(tree, (target) => {
-    if (/^(https?:|mailto:|#)/.test(target)) return;
+  for (const target of markdownLinkTargets(readFileSync(file, "utf8"))) {
+    if (/^(https?:|mailto:|#)/.test(target)) continue;
     const path = target.split("#")[0] ?? "";
-    if (path === "") return;
+    if (path === "") continue;
     checked += 1;
     const resolved = resolve(dirname(file), decodeURIComponent(path));
     if (!existsSync(resolved)) broken.push(`${file.slice(ROOT.length + 1)}: ${target}`);
-  });
+  }
 }
 
 for (const line of broken) console.log(`BROKEN  ${line}`);
@@ -101,6 +118,10 @@ const CHINESE_ONLY = new Map([
 ]);
 // The repo rule keeps one README at the package root and its Chinese
 // translation under `docs/`, so that pair maps across directories.
+/**
+ * @param {string} name - repo-relative forward-slash path.
+ * @returns {string} its English counterpart.
+ */
 const ENGLISH_COUNTERPART = (name) =>
   name === "docs/README.zh.md" ? "README.md" : name.replace(/\.zh\.md$/, ".md");
 // Pairing compares forward-slash names on every platform: on Windows the
@@ -121,3 +142,8 @@ for (const line of staleExemptions) console.log(`BROKEN  ${line}`);
 const failures = broken.length + unpaired.length + staleExemptions.length;
 console.log(`${checked} relative links checked in ${files.length} files (${ROOT_MARKDOWN.length} at the root); ${failures} broken`);
 process.exit(failures === 0 ? 0 : 1);
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

@@ -386,6 +386,7 @@
     "esbuild": "0.25.8",
     "js-yaml": "4.3.2",
     "lcov-parse": "1.0.0",
+    "mdast-util-definitions": "6.0.0",
     "mdast-util-from-markdown": "2.1.0",
     "playwright": "1.65.0",
     "react": "19.3.1",

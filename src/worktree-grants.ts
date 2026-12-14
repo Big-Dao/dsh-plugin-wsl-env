@@ -34,7 +34,9 @@
 
 import { win32 } from "node:path";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
-import { isWslUnc } from "./paths.js";
+import { isWslUnc, posixToUnc } from "./paths.js";
+import { distroOfUnc } from "./distro-route.js";
+import { configuredWritableRootsForDistro } from "./writable-roots.js";
 
 export const name = "wsl-worktree-grants";
 
@@ -235,6 +237,20 @@ export function apply(ctx: WorktreeGrantsContext): void {
     for (const granted of ctx.sandboxPolicy.resolve({ session }).additionalWritableRoots ?? []) {
       const directory = await directoryAt(ctx.fs, granted, granted, signal);
       if (directory !== undefined && within(directory, found.administration)) return true;
+    }
+    const distro = distroOfUnc(found.common);
+    if (distro !== undefined) {
+      // Row-level `writableRoots` / `writableRootsByDistro` grants are part of
+      // the command plane's effective writable set too. If one of them
+      // already covers the shared Git directory (or its administering child),
+      // the session can rewrite the pointer files and forging is possible;
+      // do not add a grant that makes the attack indistinguishable from a
+      // legitimate one — the same refusal applies as for policy grants.
+      for (const linuxRoot of await configuredWritableRootsForDistro(distro, signal)) {
+        const granted = posixToUnc(distro, linuxRoot);
+        const directory = await directoryAt(ctx.fs, granted, granted, signal);
+        if (directory !== undefined && within(directory, found.administration)) return true;
+      }
     }
     return false;
   }

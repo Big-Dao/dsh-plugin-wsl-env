@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { win32 } from "node:path";
 import { apply, inject, name } from "../lib/worktree-grants.js";
+import { registerConfiguredWritableRoots } from "../lib/writable-roots.js";
 
 const DISTRO = "\\\\wsl.localhost\\ubuntu";
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -218,6 +219,59 @@ check("an existing grant covering the administration directory suppresses regist
   await h.emit("agent/created", { agent: { session: {} }, signal: undefined });
   await flush();
   assert.deepEqual(h.registrations, [], "the operator's grant already covers the pointer files");
+});
+
+check("a configured row writableRoots grant covering the shared Git directory suppresses registration", async () => {
+  const checkout = win32.join(DISTRO, "home\\andy\\proj\\wt");
+  const common = win32.join(DISTRO, "home\\andy\\proj\\repo\\.git");
+  const fs = fakeFs([]);
+  addWorktree(fs.map, checkout, common, "wt");
+  const unregister = registerConfiguredWritableRoots({ writableRoots: ["/home/andy/proj/repo/.git"], wslPath: "wsl.exe" });
+  try {
+    const h = harness({ entries: [...fs.map], directory: checkout });
+    await h.emit("agent/created", { agent: { session: {} }, signal: undefined });
+    await flush();
+    assert.deepEqual(h.registrations, [], "the row-level grant already lets the session write the shared Git directory");
+  } finally {
+    unregister();
+  }
+});
+
+check("configured writableRootsByDistro follows the distro and unregister restores granting", async () => {
+  const checkout = win32.join(DISTRO, "home\\andy\\proj\\wt");
+  const common = win32.join(DISTRO, "home\\andy\\proj\\repo\\.git");
+  const fs = fakeFs([]);
+  addWorktree(fs.map, checkout, common, "wt");
+  const otherDistro = registerConfiguredWritableRoots({
+    writableRoots: [],
+    writableRootsByDistro: { debian: ["/home/andy/proj/repo/.git"] },
+    wslPath: "wsl.exe",
+  });
+  try {
+    const h = harness({ entries: [...fs.map], directory: checkout });
+    await h.emit("agent/created", { agent: { session: {} }, signal: undefined });
+    await flush();
+    assert.equal(h.registrations.length, 1, "another distro's override must not suppress the ubuntu grant");
+  } finally {
+    otherDistro();
+  }
+  const active = registerConfiguredWritableRoots({
+    writableRoots: [],
+    writableRootsByDistro: { ubuntu: ["/home/andy/proj/repo/.git"] },
+    wslPath: "wsl.exe",
+  });
+  try {
+    const h = harness({ entries: [...fs.map], directory: checkout });
+    await h.emit("agent/created", { agent: { session: {} }, signal: undefined });
+    await flush();
+    assert.deepEqual(h.registrations, [], "the active distro's override covers the shared Git directory");
+  } finally {
+    active();
+  }
+  const h = harness({ entries: [...fs.map], directory: checkout });
+  await h.emit("agent/created", { agent: { session: {} }, signal: undefined });
+  await flush();
+  assert.equal(h.registrations.length, 1, "after the row unregisters, a linked worktree is granted again");
 });
 
 check("a layout that proves nothing grants nothing, silently", async () => {

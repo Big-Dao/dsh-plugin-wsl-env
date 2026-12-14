@@ -17,7 +17,7 @@ import { installMessagesLocale, t } from "./messages.js";
 import type { AgentBackend } from "./native-agent.js";
 import type { SessionRuntimeEntry } from "./session-runtime.js";
 import { defaultDistro, defaultShell, runCapture, shellArgs, workdirFailure, wslErrorCode } from "./wsl.js";
-import { validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
+import { registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
 import { SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import { EMPTY_DENY_MASKS, validateDenyReadsConfig, type DenyMasks } from "./deny-reads.js";
 import { ProviderRuntimeBook, SessionEndWatch, configuredCwd, denyReadsCommandPlaneWarning, distroHome, effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted } from "./provider-common.js";
@@ -453,6 +453,7 @@ export class WslShellExecutor
     super(ctx, config);
     validateWritableRootsConfig(config.writableRoots);
     validateWritableRootsByDistroConfig(config.writableRootsByDistro);
+    ctx.effect(() => registerConfiguredWritableRoots({ writableRoots: config.writableRoots ?? [], writableRootsByDistro: config.writableRootsByDistro, wslPath: config.wslPath }));
     validateDenyReadsConfig(config.denyReads);
     // Said once, here: a list that cannot hold for commands is never silent,
     // and the row still runs (see `denyReadsCommandPlaneWarning`).

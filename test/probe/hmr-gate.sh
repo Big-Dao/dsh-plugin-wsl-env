@@ -26,7 +26,8 @@ NAME="${HMR_GATE_NAME:-dsh-plugin-wsl-env}"
 # excludes it is refused at load. Refresh the pins when the floor moves.
 FROM_SPEC="${HMR_GATE_FROM_SPEC:-github:Big-Dao/dsh-plugin-wsl-env#4422fee40923c2dc0e1cdaa50c8afee9851aabc7}"
 TO_VERSION="${HMR_GATE_TO_VERSION:-0.32.0}"
-TO_SPEC="${HMR_GATE_TO_SPEC:-github:Big-Dao/dsh-plugin-wsl-env#6e6dbba5bd5ef4c8c092e9a64bf6307177d94f55}"
+# An empty override selects the registry path for a registry-installed bundle.
+TO_SPEC="${HMR_GATE_TO_SPEC-github:Big-Dao/dsh-plugin-wsl-env#6e6dbba5bd5ef4c8c092e9a64bf6307177d94f55}"
 
 [ -x "$APP/DeepSeek Harness.exe" ] || {
   echo "hmr-gate: no harness at $APP; set DSH_WSL_ENV_APP" >&2
@@ -125,10 +126,10 @@ OVERLAY_DIR="$DSH_HOME_DIR/overlays"
 mkdir -p "$OVERLAY_DIR"
 export WRITE_OVERLAY_DIR="$OVERLAY_DIR"
 UPDATE_OVERLAY="$(write_overlay hmr-gate-probe.yml .generated-hmr-gate-update.yml \
-  MODE update NAME "$NAME" VERSION "$TO_VERSION" SPEC "$TO_SPEC" \
+  MODE update NAME "$NAME" VERSION "$TO_VERSION" SPEC "$TO_SPEC" REGISTRY "${HMR_GATE_REGISTRY:-}" \
   WORKSPACE "$WORKSPACE_WIN" REPORT "$(wslpath -w "$REPORT_UPDATE")" PROBE "$PROBE_UNC")"
 VERIFY_OVERLAY="$(write_overlay hmr-gate-probe.yml .generated-hmr-gate-verify.yml \
-  MODE verify NAME "$NAME" VERSION "$TO_VERSION" SPEC "$TO_SPEC" \
+  MODE verify NAME "$NAME" VERSION "$TO_VERSION" SPEC "$TO_SPEC" REGISTRY "${HMR_GATE_REGISTRY:-}" \
   WORKSPACE "$WORKSPACE_WIN" REPORT "$(wslpath -w "$REPORT_VERIFY")" PROBE "$PROBE_UNC")"
 
 rm -f "$REPORT_UPDATE"

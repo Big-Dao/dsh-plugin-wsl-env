@@ -33,6 +33,7 @@ import { tmpdir } from "node:os";
 import { isDeepStrictEqual, parseArgs as parseNodeArgs } from "node:util";
 import { Document, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { validateDenyReadsConfig } from "../lib/deny-reads.js";
+import { findRowDeep } from "./yaml-scan.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = join(ROOT, "cordis.patch.yml");
@@ -55,28 +56,6 @@ function parseYamlDocument(text, label) {
     throw new Error(`profile-preset: ${label} is not valid YAML: ${doc.errors[0]?.message ?? "parse error"}`);
   }
   return doc;
-}
-
-/**
- * Depth-first search for the first mapping with the given `id`.
- * @param {unknown} node - a YAML node.
- * @param {string} id - the row id.
- * @returns {import("yaml").YAMLMap | undefined} the mapping.
- */
-function findRowDeep(node, id) {
-  if (isMap(node)) {
-    if (node.get("id") === id) return node;
-    for (const pair of node.items) {
-      const found = findRowDeep(pair.value, id);
-      if (found !== undefined) return found;
-    }
-  } else if (isSeq(node)) {
-    for (const item of node.items) {
-      const found = findRowDeep(item, id);
-      if (found !== undefined) return found;
-    }
-  }
-  return undefined;
 }
 
 /**

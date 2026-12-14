@@ -442,8 +442,8 @@ Feasible, but a breaking migration that must ship with:
 **Option C — a separate sibling plugin `dsh-plugin-ssh-env` (rejected).**
 The root-plane rows (`fs-routing`, `subprocess`, the picker) can have only one
 owner; two plugins disabling/inserting the same shipped rows would collide.
-Sharing the core would require publishing a zero-dependency core package
-(breaking the current single-package zero-dependency shape) or duplicating
+Sharing the core would require publishing a separate core package
+(breaking the current single-package shape) or duplicating
 code (against the byte-for-byte parity gates). Not recommended. Note the
 difference from option D: C is two **independently composed full plugins**
 fighting over the same rows; D is **one composition owner plus internal
@@ -486,8 +486,8 @@ Three stages:
   probe-cache, …), backends (`wsl.ts` / the new `ssh.ts` + target facts),
   providers (peer-bound service implementations) and integration (patch,
   preset, panel, doctor, client). Add an import-boundary gate (core must not
-  import peers or backends). Single package, zero dependencies, mirror
-  unchanged. The target abstraction in §3.1 is D0's first step; the boundaries
+  import peers or backends). Single package with runtime dependencies declared
+  normally, mirror unchanged. The target abstraction in §3.1 is D0's first step; the boundaries
   align with the `packages/wsl/*` split already recorded in the
   [promotion pack](upstream/promotion-pack.md), so a later promotion moves
   packages directly.

@@ -1,6 +1,6 @@
 # Native in-distro agent (`dsh-wsl-agent`, ADR 0002)
 
-Std-only Rust crate for the shipped static-musl `dsh-wsl-agent` binaries
+Rust crate for the shipped static-musl `dsh-wsl-agent` binaries
 (`agent/native/linux-x86_64/dsh-wsl-agent` and
 `agent/native/linux-aarch64/dsh-wsl-agent`). Under `agentBackend: auto` (the
 shipped default), both the session runtime and the shared per-distro agent
@@ -28,13 +28,15 @@ and `EXEC` requests execute concurrently with all of them.
 
 ## Build and verify
 
-The crate is std-only (no third-party crates, no network). Keep Cargo's local
-state out of read-only distro mounts when building inside a session:
+The crate's dependencies (`base64`, `sha2`, `rustix`) are pinned in
+`Cargo.lock`; run `cargo fetch --locked` once (or build online) before an
+offline build. Keep Cargo's local state out of read-only distro mounts when
+building inside a session:
 
 ```sh
 CARGO_HOME="$PWD/.cargo-home" \
 CARGO_TARGET_DIR="$PWD/agent/native/crate/target" \
-cargo build --release --manifest-path agent/native/crate/Cargo.toml
+cargo build --locked --release --manifest-path agent/native/crate/Cargo.toml
 
 node agent/native/crate/test.mjs
 ```
@@ -46,10 +48,10 @@ binaries for functional verification:
 CARGO_HOME="$PWD/.cargo-home" \
 CARGO_TARGET_DIR="$PWD/agent/native/crate/target" \
 RUSTFLAGS="-C link-self-contained=yes" \
-cargo build --release --target x86_64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
+cargo build --locked --release --target x86_64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
 
 RUSTFLAGS="-C link-self-contained=yes -C linker=aarch64-linux-gnu-gcc" \
-cargo build --release --target aarch64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
+cargo build --locked --release --target aarch64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
 
 DSH_NATIVE_TEST_RUNNER=qemu-aarch64 node agent/native/crate/test.mjs agent/native/crate/target/aarch64-unknown-linux-musl/release/dsh-wsl-agent
 ```
@@ -57,7 +59,7 @@ DSH_NATIVE_TEST_RUNNER=qemu-aarch64 node agent/native/crate/test.mjs agent/nativ
 The CI `native-package` job is the release verification gate: it checks
 `agent/native/SHASUMS256.txt`, rebuilds both targets with the pinned recipe
 (`rust-toolchain.toml` `1.99.1` + `rust-src`, `cargo-zigbuild 0.24.1`, `zig 0.17.1`,
-and `--remap-path-prefix` for sysroot/workspace), and requires byte-for-byte
+and `--remap-path-prefix` for sysroot/workspace/Cargo home), and requires byte-for-byte
 reproducibility against `agent/native/linux-*/dsh-wsl-agent` (#118).
 
 `pnpm run native:rebuild` (`scripts/native-rebuild.sh`) runs that exact pinned

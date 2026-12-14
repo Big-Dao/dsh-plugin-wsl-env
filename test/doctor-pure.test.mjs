@@ -15,12 +15,15 @@
  *   node test/doctor-pure.test.mjs
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { composeBatch, distroPath, gitCredentialsVerdict, gitTrustVerdict, hostDiskVerdict, localizeCheckText, parseIni, parseWslConfig, parseWslVerbose, parseWslSize, peerSatisfied, setDoctorLocale, usernsBlocker } from "../scripts/doctor.mjs";
-import { rowRootsByDistro } from "../scripts/doctor/parsers.mjs";
+import { compareVersions, composeBatch, distroPath, effectiveConfig, gitCredentialsVerdict, gitTrustVerdict, hostDiskVerdict, localizeCheckText, parseIni, parseWslConfig, parseWslVerbose, parseWslSize, peerSatisfied, setDoctorLocale, usernsBlocker } from "../scripts/doctor.mjs";
+import { rowBlock, rowKey, rowList, rowRootsByDistro } from "../scripts/doctor/parsers.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("distroPath translates Windows drives through the distro's automount root", () => {
   assert.equal(distroPath("C:\\Users\\andy\\a.txt", "/mnt"), "/mnt/c/Users/andy/a.txt");
@@ -171,8 +174,18 @@ test("peerSatisfied understands exact pins, floor ranges and caret ranges", () =
   // The caret ranges this package actually declares stay inside their major line.
   assert.equal(peerSatisfied("4.2.0-alpha.2", "^4.2.0-alpha.2"), true);
   assert.equal(peerSatisfied("5.0.0", "^4.2.0-alpha.2"), false);
+  assert.equal(peerSatisfied("4.2.0-alpha.1", "^4.2.0-alpha.2"), false);
+  assert.equal(peerSatisfied("0.3.0", "^0.2.1"), false, "a caret on 0.x locks the minor");
+  assert.equal(peerSatisfied("4.0.5", ">=4"), true, "a bare major floor parses as 4.0.0");
+  assert.equal(peerSatisfied("3.9.9", ">=4"), false);
   // A range shape it cannot read is unchecked, never a pass or a failure.
   assert.equal(peerSatisfied("1.0.0", "~1.0.0"), undefined);
+  assert.equal(peerSatisfied("4.0.5", "<4.0.0"), undefined);
+  assert.equal(peerSatisfied("4.0.5", "*"), undefined);
+  assert.equal(peerSatisfied("1.0.0", ">=not-a-range"), undefined, "an invalid supported shape is unchecked, not a throw");
+  assert.equal(compareVersions("0.2.1-rc.10", "0.2.1-rc.9") > 0, true, "numeric prerelease identifiers compare numerically");
+  assert.equal(compareVersions("0.2.1", "0.2.1-rc.10") > 0, true, "a release sorts above its prerelease");
+  assert.equal(compareVersions("1.2.3", "1.2.3+build"), 0, "build metadata does not affect precedence");
 });
 
 test("parseWslVerbose reads the default marker on both sides of the name", () => {
@@ -182,11 +195,25 @@ test("parseWslVerbose reads the default marker on both sides of the name", () =>
   assert.deepEqual(legacy, [{ name: "ubuntu", isDefault: true, version: "2" }], "WSL 2.x puts the star after the name");
 });
 
-test("rowRootsByDistro reads the one-line flow mapping and treats bad shapes as no override", () => {
+test("rowBlock, rowKey and rowList read YAML and ignore malformed input", () => {
+  const text = "- id: first\n  config:\n    name: 'quoted value' # trailing comment\n    list:\n      - '/a'\n      - /b\n    empty:\n- id: second\n  config:\n    name: other\n";
+  const block = rowBlock(text, "first");
+  assert.ok(block.startsWith("- id: first"), "the row text starts at its sequence entry");
+  assert.equal(rowKey(block, "name"), "quoted value");
+  assert.deepEqual(rowList(block, "list"), ["/a", "/b"]);
+  assert.deepEqual(rowList(block, "empty"), []);
+  assert.equal(rowKey(block, "missing"), undefined);
+  assert.equal(rowBlock("malformed: [", "first"), "");
+  assert.equal(rowKey("- id: first\n  config: [unclosed", "name"), undefined);
+  assert.equal(rowList("- id: first\n  config: [unclosed", "list"), undefined);
+});
+
+test("rowRootsByDistro reads the YAML flow mapping and treats bad shapes as no override", () => {
   const row = "- id: wsl-shell\n  config:\n    writableRootsByDistro: {\"ubuntu\":[\"~/.npm\",\"~/.cache\"],\"Debian\":[]}\n    writableRoots: ['~/.cargo']\n";
   assert.deepEqual(rowRootsByDistro(row), { ubuntu: ["~/.npm", "~/.cache"], Debian: [] }, "an explicit empty list is kept, not dropped");
   assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRoots: ['~/.npm']\n"), undefined, "a row without the key carries no override");
-  assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: {ubuntu: ['~/.npm']}\n"), undefined, "invalid JSON is no override, not an error");
+  assert.deepEqual(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: {ubuntu: ['~/.npm']}\n"), { ubuntu: ["~/.npm"] }, "YAML flow mapping spelling is accepted");
+  assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: {ubuntu: ['~/.npm']\n"), undefined, "malformed YAML is no override, not an error");
   assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: [\"~/.npm\"]\n"), undefined, "an array is not a distro map");
   assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: {\"ubuntu\":\"~/.npm\"}\n"), undefined, "a value that is not a list is no override");
   assert.equal(rowRootsByDistro("- id: wsl-fs\n  config:\n    writableRootsByDistro: {\"ub/untu\":[\"~/.npm\"]}\n"), undefined, "a key that is not a distro name is no override");
@@ -240,5 +267,51 @@ test("localizeCheckText renders Chinese for the active language and keeps Englis
     assert.equal(localizeCheckText("runtime.scopes", "detail", "a wording no pattern matches"), "a wording no pattern matches", "an unmatched output stays English");
   } finally {
     setDoctorLocale("en");
+  }
+});
+
+test("effectiveConfig merges layered YAML lists/maps and ignores a malformed profile layer", () => {
+  const home = mkdtempSync(join(tmpdir(), "dsh-doctor-config-"));
+  try {
+    const good = join(home, "profiles", "a-good");
+    mkdirSync(good, { recursive: true });
+    writeFileSync(join(good, "cordis.patch.yml"), [
+      "- id: preset-wsl",
+      "  config:",
+      "    plugins:",
+      "      - id: group",
+      "        config:",
+      "          - id: wsl-shell",
+      "            config:",
+      "              writableRoots: [~/.npm, '~/.cache']",
+      "              writableRootsByDistro: {Ubuntu: [~/.npm]}",
+      "              denyReads:",
+      "                - '~/.ssh'",
+      "              socketIsolation: strict",
+      "              maskWindowsDrive: true",
+      "          - id: wsl-fs",
+      "            config:",
+      "              writableRoots: [~/.npm, '~/.cache']",
+      "              writableRootsByDistro: {Ubuntu: [~/.npm]}",
+      "              denyReads: ['~/.ssh']",
+      "",
+    ].join("\n"));
+    const broken = join(home, "profiles", "b-broken");
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, "cordis.patch.yml"), "- id: preset-wsl\n  config: [broken\n");
+    const { config, recognized } = effectiveConfig(home, ROOT);
+    assert.equal(recognized, true);
+    assert.equal(config.source, 'profile "a-good"');
+    assert.deepEqual(config.writableRoots, ["~/.npm", "~/.cache"]);
+    assert.deepEqual(config.writableRootsFs, ["~/.npm", "~/.cache"]);
+    assert.deepEqual(config.writableRootsByDistro, { Ubuntu: ["~/.npm"] });
+    assert.deepEqual(config.denyReads, ["~/.ssh"]);
+    assert.deepEqual(config.denyReadsFs, ["~/.ssh"]);
+    assert.equal(config.socketIsolation, "strict");
+    assert.equal(config.maskWindowsDrive, "true");
+    assert.equal(config.overrides.length, 1, "the malformed layer contributed nothing and did not abort the merge");
+    assert.match(config.overrides[0] ?? "", /^a-good: /u);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

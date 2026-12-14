@@ -193,6 +193,32 @@ test("extractClientContracts captures all client slots, external factories, and 
   assert.equal(COMPENSATED_DUAL_FACE_DISABLES["directory-picker"]?.compensatedBy, "client/directory-flow.js");
 });
 
+test("extractClientContracts ignores lookalike AST contracts in comments, strings and regexes", () => {
+  const clientDir = mkdtempSync(join(tmpdir(), "dsh-client-contract-ast-"));
+  try {
+    writeFileSync(join(clientDir, "index.js"), [
+      "// ctx.slots.inject('comment.slot')",
+      "/* ctx.contextMenus.register({ target: 'comment-target' }) */",
+      "const a = \"renderFactorySlot('string.factory')\";",
+      "const b = `ctx.slots.inject('template.slot')`;",
+      "const c = /ctx\\.slots\\.inject\\('regex.slot'\\)/;",
+      "// const DIRECTORY_FLOW_SLOTS = ['comment.slot'];",
+      "export function real(ctx) {",
+      "  ctx.slots.inject('real.slot');",
+      "  renderFactorySlot('real.factory');",
+      "  ctx.contextMenus.register({ target: 'real-target' });",
+      "}",
+      "",
+    ].join("\n"));
+    const contracts = extractClientContracts(clientDir);
+    assert.deepEqual(contracts.slots, ["real.slot"]);
+    assert.deepEqual(contracts.externalFactories, ["real.factory"]);
+    assert.deepEqual(contracts.contextMenuTargets, ["real-target"]);
+  } finally {
+    rmSync(clientDir, { recursive: true, force: true });
+  }
+});
+
 test("runAudit passes on a conforming upstream fixture", () => {
   const fixture = createFixture();
   try {
@@ -324,6 +350,45 @@ test("runAudit fails when the private spawnSpec seam opens, changes arity, or lo
     assert.ok(artifactRes.errors.some((err) => err.includes("inheritedSpawnSpec") && err.includes(SPAWN_SEAM_DOC)));
   } finally {
     for (const fixture of [opened, arity, artifact]) rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("auditSpawnSeam counts parameters via the TypeScript AST, not punctuation in types or comments", () => {
+  const fixture = createFixture(({ upstream, plugin }) => {
+    writeFileSync(
+      join(upstream, "packages", "shell", "bash-local", "src", "index.ts"),
+      `export class LocalBashExecutor extends ShellExecutor {
+  /*
+    private spawnSpec(decoy: string) {}
+  */
+  private spawnSpec(
+    spec: { argv: readonly string[]; marker: string },
+    argv: Map<string, number>,
+    label = "),(",
+  ): SubprocessSpawnSpec {
+    return spec as unknown as SubprocessSpawnSpec;
+  }
+}
+`,
+    );
+    writeFileSync(
+      join(plugin, "src", "wsl-shell.ts"),
+      `export type SpawnSeamExecutor = Omit<LocalBashExecutor, "spawnSpec"> & {
+  spawnSpec: (
+    spec: Record<string, readonly string[]>,
+    argv: Map<string, number>,
+    label?: string,
+  ) => SubprocessSpawnSpec;
+};
+`,
+    );
+  });
+  try {
+    const result = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin, strictUpgrades: true });
+    assert.equal(result.ok, true, result.errors.join("\n"));
+    assert.deepEqual(result.spawnSeam, { upstreamArity: 3, pluginArity: 3 });
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
   }
 });
 

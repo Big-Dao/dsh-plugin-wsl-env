@@ -26,11 +26,12 @@ for tool in cargo rustc cargo-zigbuild zig; do
 done
 
 SYSROOT="$(rustc --print sysroot)"
-export RUSTFLAGS="--remap-path-prefix=$SYSROOT=/rustc --remap-path-prefix=$PWD=/build"
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+export RUSTFLAGS="--remap-path-prefix=$SYSROOT=/rustc --remap-path-prefix=$PWD=/build --remap-path-prefix=$CARGO_HOME_DIR=/cargo"
 
 for arch in x86_64 aarch64; do
   echo "== build $arch-unknown-linux-musl"
-  cargo zigbuild --release --target "$arch-unknown-linux-musl" --manifest-path agent/native/crate/Cargo.toml
+  cargo zigbuild --locked --release --target "$arch-unknown-linux-musl" --manifest-path agent/native/crate/Cargo.toml
   cp "agent/native/crate/target/$arch-unknown-linux-musl/release/dsh-wsl-agent" "agent/native/linux-$arch/dsh-wsl-agent"
 done
 

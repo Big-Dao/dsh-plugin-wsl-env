@@ -1,7 +1,7 @@
 /**
  * Style and packaging checks, with no dependencies.
  *
- * This repository ships zero runtime dependencies and no third-party linter
+ * Runtime dependencies are declared in package.json; there is no third-party linter
  * or formatter; devDependencies are pinned only for TypeScript, Playwright,
  * and real-peer composition tests. What the editor config promises, and what
  * npm will actually pack, is checked here instead:

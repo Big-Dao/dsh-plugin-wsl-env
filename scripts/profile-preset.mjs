@@ -30,12 +30,169 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
+import { Document, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { validateDenyReadsConfig } from "../lib/deny-reads.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = join(ROOT, "cordis.patch.yml");
-/** The shipped row's first line: four spaces deep inside the second `insert:` list. */
-const ROW_START = /^ {4}- id: preset-wsl\s*$/m;
+
+/**
+ * Parse YAML through the `yaml` Document API, rejecting syntax errors while
+ * leaving unresolved application tags (`!!js`) intact as warnings.
+ * @param {string} text - the YAML source.
+ * @param {string} label - the file/block name for error messages.
+ * @returns {ReturnType<typeof parseDocument>} the parsed document.
+ */
+function parseYamlDocument(text, label) {
+  let doc;
+  try {
+    doc = parseDocument(text.replace(/\r\n/gu, "\n"), { prettyErrors: true });
+  } catch (error) {
+    throw new Error(`profile-preset: ${label} could not be parsed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (doc.errors.length > 0) {
+    throw new Error(`profile-preset: ${label} is not valid YAML: ${doc.errors[0]?.message ?? "parse error"}`);
+  }
+  return doc;
+}
+
+/**
+ * Depth-first search for the first mapping with the given `id`.
+ * @param {unknown} node - a YAML node.
+ * @param {string} id - the row id.
+ * @returns {import("yaml").YAMLMap | undefined} the mapping.
+ */
+function findRowDeep(node, id) {
+  if (isMap(node)) {
+    if (node.get("id") === id) return node;
+    for (const pair of node.items) {
+      const found = findRowDeep(pair.value, id);
+      if (found !== undefined) return found;
+    }
+  } else if (isSeq(node)) {
+    for (const item of node.items) {
+      const found = findRowDeep(item, id);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Render a document with stable formatting and no trailing newline.
+ * @param {Document} doc - the document.
+ * @returns {string} the YAML text.
+ */
+function renderDocument(doc) {
+  return doc.toString({ lineWidth: 0, flowCollectionPadding: false }).replace(/\s+$/u, "");
+}
+
+/**
+ * Build a compact YAML node for one config value; arrays use flow style like
+ * the policy editor's output.
+ * @param {Document} doc - the target document.
+ * @param {unknown} value - the plain JavaScript value.
+ * @returns {import("yaml").Node} the created node.
+ */
+function valueNode(doc, value) {
+  const node = doc.createNode(value);
+  if (isSeq(node) || isMap(node)) {
+    node.flow = true;
+    if (isMap(node)) {
+      for (const pair of node.items) {
+        if (isSeq(pair.value) || isMap(pair.value)) pair.value.flow = true;
+      }
+    }
+  }
+  return node;
+}
+
+/**
+ * A row's `config` mapping for editing, creating an empty mapping when absent
+ * and refusing a non-mapping config instead of rewriting it.
+ * @param {Document} doc - the target document.
+ * @param {import("yaml").YAMLMap} row - the row mapping.
+ * @param {string} id - the row id, for the error.
+ * @returns {import("yaml").YAMLMap} the editable config mapping.
+ */
+function editableConfig(doc, row, id) {
+  let config = row.get("config");
+  if (config === undefined) {
+    config = doc.createNode({});
+    row.set("config", config);
+  }
+  if (!isMap(config)) {
+    throw new Error(`profile-preset: the "${id}" row's config is not a YAML mapping; edit it manually`);
+  }
+  return config;
+}
+
+/**
+ * Set one config key, skipping no-op writes and replacing only the value node.
+ * @param {Document} doc - the target document.
+ * @param {import("yaml").YAMLMap} config - the config mapping.
+ * @param {string} key - the config key.
+ * @param {unknown} value - the plain JavaScript value.
+ */
+function setConfigValue(doc, config, key, value) {
+  const current = config.get(key, true);
+  if (current !== undefined) {
+    const currentValue = isScalar(current) ? current.value : typeof current?.toJSON === "function" ? current.toJSON() : current;
+    if (isDeepStrictEqual(currentValue, value)) return;
+  }
+  const next = valueNode(doc, value);
+  if (isScalar(current) || isSeq(current) || isMap(current)) {
+    if (current.comment !== undefined) next.comment = current.comment;
+    if (current.commentBefore !== undefined) next.commentBefore = current.commentBefore;
+    if (current.spaceBefore !== undefined) next.spaceBefore = current.spaceBefore;
+  }
+  config.set(key, next);
+}
+
+/**
+ * Build a top-level patch row with a compact `config` mapping.
+ * @param {Document} doc - the target document.
+ * @param {string} id - the row id.
+ * @param {Array<[string, unknown]>} entries - config keys and values in order.
+ * @returns {import("yaml").YAMLMap} the row mapping.
+ */
+function topLevelRow(doc, id, entries) {
+  const row = /** @type {import("yaml").YAMLMap<unknown, unknown>} */ (doc.createNode({ id }));
+  if (!isMap(row)) throw new Error("profile-preset: could not create a YAML row");
+  const config = /** @type {import("yaml").YAMLMap<unknown, unknown>} */ (doc.createNode({}));
+  if (!isMap(config)) throw new Error("profile-preset: could not create a YAML config mapping");
+  for (const [key, value] of entries) config.set(key, valueNode(doc, value));
+  row.set("config", config);
+  return row;
+}
+
+/**
+ * The top-level nested-row ids a profile layer wrongly targets.
+ * @param {Document} doc - a parsed profile patch document.
+ * @returns {string[]} the offending ids, in file order.
+ */
+function topLevelNestedRowIds(doc) {
+  /** @type {string[]} */
+  const found = [];
+  if (!isSeq(doc.contents)) return found;
+  for (const item of doc.contents.items) {
+    if (!isMap(item)) continue;
+    const id = item.get("id");
+    if ((id === "wsl-shell" || id === "wsl-fs") && !found.includes(id)) found.push(id);
+  }
+  return found;
+}
+
+/**
+ * Whether a parsed profile patch carries a top-level `preset-wsl` row.
+ * @param {Document} doc - a parsed profile patch document.
+ * @returns {boolean} true when the row exists.
+ */
+function hasTopLevelPreset(doc) {
+  if (!isSeq(doc.contents)) return false;
+  return doc.contents.items.some((item) => isMap(item) && item.get("id") === "preset-wsl");
+}
 
 /**
  * Extract the shipped `preset-wsl` row, dedented to a top-level patch entry.
@@ -43,9 +200,15 @@ const ROW_START = /^ {4}- id: preset-wsl\s*$/m;
  * @returns {string} the block, without a trailing newline.
  */
 export function presetBlock(source) {
-  const match = ROW_START.exec(source);
-  if (match === null) throw new Error("profile-preset: cordis.patch.yml carries no `- id: preset-wsl` row");
-  return source.slice(match.index).replace(/^ {4}/gm, "").replace(/\s+$/u, "");
+  const doc = parseYamlDocument(source, "cordis.patch.yml");
+  const row = findRowDeep(doc.contents, "preset-wsl");
+  if (row === undefined) throw new Error("profile-preset: cordis.patch.yml carries no `- id: preset-wsl` row");
+  const blockDoc = new Document();
+  const seq = /** @type {import("yaml").YAMLSeq} */ (blockDoc.createNode([]));
+  if (!isSeq(seq)) throw new Error("profile-preset: could not render the `preset-wsl` block");
+  seq.items.push(row.clone());
+  blockDoc.contents = seq;
+  return renderDocument(blockDoc);
 }
 
 /**
@@ -54,63 +217,8 @@ export function presetBlock(source) {
  * @returns {string[]} the offending ids, in file order.
  */
 export function nestedRowIds(text) {
-  /** @type {string[]} */
-  const found = [];
-  for (const line of text.split("\n")) {
-    const match = /^ {0,4}-\s*id:\s*(wsl-shell|wsl-fs)\s*$/u.exec(line);
-    if (match?.[1] !== undefined && !found.includes(match[1])) found.push(match[1]);
-  }
-  return found;
-}
-
-/**
- * The line range of one nested row inside the block.
- * @param {string[]} lines - the block's lines.
- * @param {string} id - `wsl-shell` or `wsl-fs`.
- * @returns {{ start: number, end: number }} the range, end exclusive.
- */
-function rowRange(lines, id) {
-  const start = lines.findIndex((line) => line.trim() === `- id: ${id}`);
-  if (start < 0) throw new Error(`profile-preset: the preset block carries no "${id}" row`);
-  const indent = /^\s*/u.exec(lines[start] ?? "")?.[0].length ?? 0;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i += 1) {
-    const head = /^(\s*)- id: /u.exec(lines[i] ?? "");
-    if (head !== null && head[1]?.length === indent) {
-      end = i;
-      break;
-    }
-  }
-  return { start, end };
-}
-
-/**
- * Set one config key inside one nested row, keeping every other line byte-for-byte.
- * @param {string[]} lines - the block's lines.
- * @param {string} id - the nested row.
- * @param {string} key - the config key.
- * @param {string} value - the rendered YAML value.
- */
-function setKey(lines, id, key, value) {
-  const { start, end } = rowRange(lines, id);
-  const keyLine = new RegExp(`^(\\s*)${key}:\\s`, "u");
-  for (let i = start; i < end; i += 1) {
-    const match = keyLine.exec(lines[i] ?? "");
-    if (match !== null) {
-      lines[i] = `${match[1]}${key}: ${value}`;
-      return;
-    }
-  }
-  // Absent keys go under `distro:` (or `config:`), at the same depth as the
-  // keys around them.
-  const anchor = lines.slice(start, end).findIndex((line) => /^\s*distro:/u.test(line));
-  const config = lines.slice(start, end).findIndex((line) => /^\s*config:\s*$/u.test(line));
-  const offset = anchor >= 0 ? start + anchor : start + config;
-  const base = /^\s*/u.exec(lines[offset] ?? "")?.[0] ?? "";
-  // Alongside `distro:` the new key takes the same depth; under a bare
-  // `config:` it takes the next level.
-  const indent = anchor >= 0 ? base : `${base}  `;
-  lines.splice(offset + 1, 0, `${indent}${key}: ${value}`);
+  const doc = parseYamlDocument(text, "Profile cordis.patch.yml");
+  return topLevelNestedRowIds(doc);
 }
 
 /**
@@ -120,58 +228,60 @@ function setKey(lines, id, key, value) {
  * @returns {string} the edited block (plus a matching top-level `subprocess-wsl` row when `denyReads` is set).
  */
 export function applyEdits(block, edits) {
-  const lines = block.split("\n");
-  const both = /** @type {Array<[string, string | undefined]>} */ ([
+  const doc = parseYamlDocument(block, "preset block");
+  if (!isSeq(doc.contents)) {
+    throw new Error("profile-preset: the preset block is not a top-level YAML sequence; edit it manually");
+  }
+  const shellRow = findRowDeep(doc.contents, "wsl-shell");
+  if (shellRow === undefined) throw new Error('profile-preset: the preset block carries no "wsl-shell" row');
+  const fsRow = findRowDeep(doc.contents, "wsl-fs");
+  if (fsRow === undefined) throw new Error('profile-preset: the preset block carries no "wsl-fs" row');
+  const shellConfig = editableConfig(doc, shellRow, "wsl-shell");
+  const fsConfig = editableConfig(doc, fsRow, "wsl-fs");
+  const both = /** @type {Array<[string, unknown]>} */ ([
     ["distro", edits.distro],
-    ["sessionSandbox", edits.sessionSandbox === undefined ? undefined : String(edits.sessionSandbox)],
-    ["sandbox", edits.sandbox === undefined ? undefined : String(edits.sandbox)],
-    ["maskWindowsDrive", edits.maskWindowsDrive === undefined ? undefined : String(edits.maskWindowsDrive)],
+    ["sessionSandbox", edits.sessionSandbox],
+    ["sandbox", edits.sandbox],
+    ["maskWindowsDrive", edits.maskWindowsDrive],
     ["socketIsolation", edits.socketIsolation],
     ["interopVisibility", edits.interopVisibility],
   ]);
   for (const [key, value] of both) {
     if (value === undefined) continue;
-    setKey(lines, "wsl-shell", key, value);
-    setKey(lines, "wsl-fs", key, value);
+    setConfigValue(doc, shellConfig, key, value);
+    setConfigValue(doc, fsConfig, key, value);
   }
-  if (edits.agentBackend !== undefined) setKey(lines, "wsl-shell", "agentBackend", edits.agentBackend);
-  if (edits.networkIsolation !== undefined) setKey(lines, "wsl-shell", "networkIsolation", edits.networkIsolation);
+  if (edits.agentBackend !== undefined) setConfigValue(doc, shellConfig, "agentBackend", edits.agentBackend);
+  if (edits.networkIsolation !== undefined) setConfigValue(doc, shellConfig, "networkIsolation", edits.networkIsolation);
   if (edits.writableRoots !== undefined) {
-    // A flow sequence is valid YAML and keeps the helper's one-line-per-key
-    // edit shape; the rows themselves take a real list once the block is merged.
-    const value = JSON.stringify(edits.writableRoots);
-    setKey(lines, "wsl-shell", "writableRoots", value);
-    setKey(lines, "wsl-fs", "writableRoots", value);
+    setConfigValue(doc, shellConfig, "writableRoots", edits.writableRoots);
+    setConfigValue(doc, fsConfig, "writableRoots", edits.writableRoots);
   }
   if (edits.denyReads !== undefined) {
     validateDenyReadsConfig(edits.denyReads);
-    const value = JSON.stringify(edits.denyReads);
-    setKey(lines, "wsl-shell", "denyReads", value);
-    setKey(lines, "wsl-fs", "denyReads", value);
+    setConfigValue(doc, shellConfig, "denyReads", edits.denyReads);
+    setConfigValue(doc, fsConfig, "denyReads", edits.denyReads);
   }
-  const extraRows = [];
   if (edits.denyReads !== undefined) {
-    const denyValue = JSON.stringify(edits.denyReads);
-    extraRows.push([
-      "- id: subprocess-wsl",
-      "  config:",
-      // Omit `distro` when unset rather than writing `distro: ''`, which doctor's
-      // `config.deprecated` scan flags and which schema default already provides.
-      ...(edits.distro !== undefined ? [`    distro: ${edits.distro}`] : []),
-      `    denyReads: ${denyValue}`,
-    ].join("\n"));
+    /** @type {Array<[string, unknown]>} */
+    const entries = [];
+    // Omit `distro` when unset rather than writing `distro: ''`, which doctor's
+    // `config.deprecated` scan flags and which schema default already provides.
+    if (edits.distro !== undefined) entries.push(["distro", edits.distro]);
+    entries.push(["denyReads", edits.denyReads]);
+    doc.contents.items.push(topLevelRow(doc, "subprocess-wsl", entries));
   }
-  const sandboxLines = [
-    ...(edits.writableRoots !== undefined ? [`    writableRoots: ${JSON.stringify(edits.writableRoots)}`] : []),
-    ...(edits.denyReads !== undefined ? [`    denyReads: ${JSON.stringify(edits.denyReads)}`] : []),
-    ...(edits.socketIsolation !== undefined ? [`    socketIsolation: ${edits.socketIsolation}`] : []),
-    ...(edits.interopVisibility !== undefined ? [`    interopVisibility: ${edits.interopVisibility}`] : []),
-    ...(edits.maskWindowsDrive !== undefined ? [`    maskWindowsDrive: ${String(edits.maskWindowsDrive)}`] : []),
-  ];
-  if (sandboxLines.length > 0) {
-    extraRows.push(["- id: sandbox-wsl", "  config:", ...sandboxLines].join("\n"));
+  /** @type {Array<[string, unknown]>} */
+  const sandboxEntries = [];
+  if (edits.writableRoots !== undefined) sandboxEntries.push(["writableRoots", edits.writableRoots]);
+  if (edits.denyReads !== undefined) sandboxEntries.push(["denyReads", edits.denyReads]);
+  if (edits.socketIsolation !== undefined) sandboxEntries.push(["socketIsolation", edits.socketIsolation]);
+  if (edits.interopVisibility !== undefined) sandboxEntries.push(["interopVisibility", edits.interopVisibility]);
+  if (edits.maskWindowsDrive !== undefined) sandboxEntries.push(["maskWindowsDrive", edits.maskWindowsDrive]);
+  if (sandboxEntries.length > 0) {
+    doc.contents.items.push(topLevelRow(doc, "sandbox-wsl", sandboxEntries));
   }
-  return extraRows.length === 0 ? lines.join("\n") : `${lines.join("\n")}\n\n${extraRows.join("\n\n")}`;
+  return renderDocument(doc);
 }
 
 /**
@@ -291,9 +401,10 @@ function main(argv) {
   if (options.out !== undefined) {
     if (existsSync(options.out)) {
       const existing = readFileSync(options.out, "utf8");
-      const ids = nestedRowIds(existing);
+      const existingDoc = parseYamlDocument(existing, "Profile cordis.patch.yml");
+      const ids = topLevelNestedRowIds(existingDoc);
       if (ids.length > 0) return nestedFailure(options.out, ids, block);
-      if (!existing.includes("- id: preset-wsl") && !options.force) {
+      if (!hasTopLevelPreset(existingDoc) && !options.force) {
         console.error(`profile-preset: ${options.out} exists and has no preset-wsl row; refusing to replace its other overrides (pass --force to overwrite)`);
         return 1;
       }

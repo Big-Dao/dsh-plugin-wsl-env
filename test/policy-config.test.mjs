@@ -195,7 +195,7 @@ test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all
   assert.match(merged, /wslPath: wsl\.exe/);
   // sandbox-wsl receives all synchronized posture & denyReads keys.
   assert.ok(merged.includes("- id: sandbox-wsl"));
-  assert.match(merged, /sandbox-wsl[\s\S]*denyReads: \["~\/\.ssh"\]/);
+  assert.match(merged, /sandbox-wsl[\s\S]*denyReads: \[~\/\.ssh\]/);
   assert.match(merged, /sandbox-wsl[\s\S]*socketIsolation: strict/);
   assert.match(merged, /sandbox-wsl[\s\S]*interopVisibility: masked/);
   assert.match(merged, /sandbox-wsl[\s\S]*maskWindowsDrive: true/);
@@ -229,13 +229,13 @@ test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all
   assert.deepEqual(afterReset.drifts, []);
 });
 
-test("writableRootsByDistro round-trips as a one-line flow mapping and drifts like a list", () => {
+test("writableRootsByDistro round-trips as a compact flow mapping and drifts like a list", () => {
   const merged = mergePolicyIntoPatch(SHIPPED, "", {
     writableRootsByDistro: { ubuntu: ["~/.npm", "~/.cache"], Debian: [] },
   });
-  const mapping = '{"Debian":[],"ubuntu":["~/.npm","~/.cache"]}';
-  // One scalar line per row: the row editor, other YAML parsers and the reset
-  // path keep working exactly as they did for the list form.
+  const mapping = "{Debian: [], ubuntu: [~/.npm, ~/.cache]}";
+  // One flow collection per row keeps the panel-written layer compact while
+  // the YAML library owns quoting and nesting.
   assert.equal(merged.split(`writableRootsByDistro: ${mapping}`).length - 1, 3, "wsl-shell, wsl-fs and sandbox-wsl carry it");
 
   const inspected = inspectPolicyFromPatch(SHIPPED, merged);
@@ -243,12 +243,51 @@ test("writableRootsByDistro round-trips as a one-line flow mapping and drifts li
   assert.deepEqual(inspected.drifts, []);
 
   // The two synced rows disagreeing is a drift, exactly like the shared list.
-  const drifted = merged.replace(`writableRootsByDistro: ${mapping}`, 'writableRootsByDistro: {"Debian":[]}');
+  const drifted = merged.replace(`writableRootsByDistro: ${mapping}`, "writableRootsByDistro: {Debian: []}");
   const driftReport = inspectPolicyFromPatch(SHIPPED, drifted);
   assert.ok(driftReport.drifts.includes("writableRootsByDistro: wsl-shell vs wsl-fs"));
 
   const reset = removePolicyFromPatch(SHIPPED, merged);
   assert.doesNotMatch(reset, /writableRootsByDistro/u);
+});
+
+test("valid YAML comments, apostrophes, and same-indent block sequences round-trip through the editor", async () => {
+  const yaml = await import("js-yaml");
+  const existing = [
+    "- id: preset-wsl",
+    "  config:",
+    "    - id: wsl-shell",
+    "      config:",
+    "        writableRootsByDistro:",
+    "          Ubuntu:",
+    "          - ~/.npm",
+    "        denyReads: [/home/o'neil/.ssh, # ] comment bracket",
+    "          '~/.aws']",
+    "        socketIsolation: strict",
+    "    - id: wsl-fs",
+    "      config:",
+    "        writableRootsByDistro:",
+    "          Ubuntu:",
+    "          - ~/.npm",
+    "        denyReads: [/home/o'neil/.ssh, '~/.aws']",
+    "        socketIsolation: strict",
+  ].join("\n");
+  assert.doesNotThrow(() => yaml.load(existing), "the fixture itself is valid YAML");
+  const before = inspectPolicyFromPatch(SHIPPED, existing);
+  assert.equal(before.editable, true);
+  assert.deepEqual(before.policy.writableRootsByDistro, { Ubuntu: ["~/.npm"] });
+  assert.deepEqual(before.policy.denyReads, ["/home/o'neil/.ssh", "~/.aws"]);
+  assert.equal(before.policy.socketIsolation, "strict");
+
+  const merged = mergePolicyIntoPatch(SHIPPED, existing, {
+    ...before.policy,
+    denyReads: ["~/.aws"],
+  });
+  assert.doesNotThrow(() => yaml.load(merged), "the edited profile must stay valid YAML");
+  const after = inspectPolicyFromPatch(SHIPPED, merged);
+  assert.deepEqual(after.policy.writableRootsByDistro, { Ubuntu: ["~/.npm"] });
+  assert.deepEqual(after.policy.denyReads, ["~/.aws"]);
+  assert.equal(after.policy.socketIsolation, "strict");
 });
 
 test("block-style writableRootsByDistro and multiline flow lists parse and save without corrupting YAML", async () => {
@@ -300,6 +339,36 @@ test("block-style writableRootsByDistro and multiline flow lists parse and save 
   assert.deepEqual(inspectPolicyFromPatch(SHIPPED, reset).policy, DEFAULT_POLICY);
 });
 
+test("invalid YAML stays readonly, comment-only patches survive, and duplicate managed rows collapse", () => {
+  const broken = "- id: [broken\n";
+  const readonly = inspectPolicyFromPatch(SHIPPED, broken);
+  assert.equal(readonly.editable, false);
+  assert.match(readonly.readonlyReason ?? "", /not valid YAML/);
+  assert.deepEqual(readonly.policy, DEFAULT_POLICY);
+  assert.throws(() => mergePolicyIntoPatch(SHIPPED, broken, DEFAULT_POLICY), PolicyPatchFormatError);
+  assert.throws(() => removePolicyFromPatch(SHIPPED, broken), PolicyPatchFormatError);
+
+  const commentOnly = mergePolicyIntoPatch(SHIPPED, "# profile header\n", DEFAULT_POLICY);
+  assert.match(commentOnly, /^# profile header/u);
+  assert.deepEqual(inspectPolicyFromPatch(SHIPPED, commentOnly).policy, DEFAULT_POLICY);
+
+  const duplicated = [
+    "- id: fs-routing",
+    "  config:",
+    "    socketIsolation: strict",
+    "- id: auto-preset",
+    "  config: {}",
+    "- id: fs-routing",
+    "  config:",
+    "    socketIsolation: off",
+    "",
+  ].join("\n");
+  const merged = mergePolicyIntoPatch(SHIPPED, duplicated, { ...DEFAULT_POLICY, socketIsolation: "strict" });
+  assert.equal(merged.split("- id: fs-routing").length - 1, 1, "the earlier duplicate managed row is dropped");
+  assert.match(merged, /- id: auto-preset/u, "unrelated rows stay in place");
+  assert.equal(inspectPolicyFromPatch(SHIPPED, merged).policy.socketIsolation, "strict");
+});
+
 test("mergePolicyIntoPatch from empty patch creates only needed rows and clean-resets to empty", () => {
   const merged = mergePolicyIntoPatch(SHIPPED, "", {
     writableRoots: ["~/.npm"],
@@ -324,19 +393,19 @@ test("inspectPolicyFromPatch detects cross-row drifts, block YAML lists, broken 
     "  config:",
     "    distro: Debian",
     "",
-    extractShippedPresetBlock(SHIPPED).replace(
-      "agentBackend: auto",
-      [
-        "agentBackend: auto",
-        "                  writableRoots:",
-        "                    - ~/.npm",
-        "                  denyReads:",
-        "                    - ~/.ssh",
-        "                  socketIsolation: strict",
-        "                  interopVisibility: masked",
-        "                  maskWindowsDrive: true",
-      ].join("\n"),
-    ),
+    "- id: preset-wsl",
+    "  config:",
+    "      - id: wsl-shell",
+    "        config:",
+    "          writableRoots:",
+    "            - ~/.npm",
+    "          denyReads:",
+    "            - ~/.ssh",
+    "          socketIsolation: strict",
+    "          interopVisibility: masked",
+    "          maskWindowsDrive: true",
+    "      - id: wsl-fs",
+    "        config: {}",
   ].join("\n");
 
   const inspected = inspectPolicyFromPatch(SHIPPED, drifted);

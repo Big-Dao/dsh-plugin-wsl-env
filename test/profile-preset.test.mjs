@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyEdits, nestedRowIds, presetBlock } from "../scripts/profile-preset.mjs";
 import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
+import { parseDocument } from "yaml";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const source = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
@@ -35,6 +36,40 @@ const helper = (args) => spawnSync(process.execPath, ["scripts/profile-preset.mj
 const section = (block, id, next) => {
   const text = block.slice(block.indexOf(`- id: ${id}`));
   return text.slice(0, text.indexOf(`- id: ${next}`));
+};
+
+/**
+ * Parse a generated preset block as YAML.
+ * @param {string} block - the preset block.
+ * @returns {Array<Record<string, any>>} the plain JavaScript value.
+ */
+const parseBlock = (block) => {
+  const doc = parseDocument(block, { prettyErrors: true });
+  assert.deepEqual(doc.errors, []);
+  return doc.toJS();
+};
+
+/**
+ * Find a row with the given id anywhere in a parsed block.
+ * @param {unknown} node - a parsed YAML value.
+ * @param {string} id - the row id.
+ * @returns {Record<string, any> | undefined} the row, when found.
+ */
+const findRow = (node, id) => {
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findRow(item, id);
+      if (found !== undefined) return found;
+    }
+  } else if (node !== null && typeof node === "object") {
+    const record = /** @type {Record<string, any>} */ (node);
+    if (record.id === id) return record;
+    for (const value of Object.values(record)) {
+      const found = findRow(value, id);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
 };
 
 let passed = 0;
@@ -114,25 +149,74 @@ check("only the requested keys change", () => {
 
   check("--writable-roots writes the same list into both rows", () => {
     const block = applyEdits(presetBlock(source), { writableRoots: ["~/.npm", "~/.cache"] });
-    const shell = section(block, "wsl-shell", "wsl-fs");
-    const fs = section(block, "wsl-fs", "persona");
-    assert.match(shell, /^ {14}writableRoots: \["~\/.npm","~\/.cache"\]$/m);
-    assert.match(fs, /^ {14}writableRoots: \["~\/.npm","~\/.cache"\]$/m);
-    const sandboxTail = block.slice(block.indexOf("- id: sandbox-wsl"));
-    assert.match(sandboxTail, /writableRoots: \["~\/.npm","~\/.cache"\]/);
+    const parsed = parseBlock(block);
+    assert.deepEqual(findRow(parsed, "wsl-shell")?.config?.writableRoots, ["~/.npm", "~/.cache"]);
+    assert.deepEqual(findRow(parsed, "wsl-fs")?.config?.writableRoots, ["~/.npm", "~/.cache"]);
+    const sandbox = parsed.find((row) => row.id === "sandbox-wsl");
+    assert.deepEqual(sandbox?.config?.writableRoots, ["~/.npm", "~/.cache"]);
   });
 
   check("--deny-reads writes the same list into wsl-shell, wsl-fs and a top-level subprocess-wsl row", () => {
     const block = applyEdits(presetBlock(source), { denyReads: ["~/.ssh", "~/.aws"] });
-    const shell = section(block, "wsl-shell", "wsl-fs");
-    const fs = section(block, "wsl-fs", "persona");
-    const tail = block.slice(block.indexOf("- id: subprocess-wsl"), block.indexOf("- id: sandbox-wsl"));
-    const sandboxTail = block.slice(block.indexOf("- id: sandbox-wsl"));
-    assert.match(shell, /^ {14}denyReads: \["~\/.ssh","~\/.aws"\]$/m);
-    assert.match(fs, /^ {14}denyReads: \["~\/.ssh","~\/.aws"\]$/m);
-    assert.match(tail, /^- id: subprocess-wsl\n {2}config:\n {4}denyReads: \["~\/.ssh","~\/.aws"\]\n*$/);
-    assert.doesNotMatch(tail, /distro:/, "omit distro when unset instead of writing deprecated distro: ''");
-    assert.match(sandboxTail, /^- id: sandbox-wsl\n {2}config:\n {4}denyReads: \["~\/.ssh","~\/.aws"\]$/);
+    const parsed = parseBlock(block);
+    assert.deepEqual(findRow(parsed, "wsl-shell")?.config?.denyReads, ["~/.ssh", "~/.aws"]);
+    assert.deepEqual(findRow(parsed, "wsl-fs")?.config?.denyReads, ["~/.ssh", "~/.aws"]);
+    const subprocess = parsed.find((row) => row.id === "subprocess-wsl");
+    assert.deepEqual(subprocess?.config, { denyReads: ["~/.ssh", "~/.aws"] });
+    assert.equal("distro" in (subprocess?.config ?? {}), false, "omit distro when unset instead of writing deprecated distro: ''");
+    const sandbox = parsed.find((row) => row.id === "sandbox-wsl");
+    assert.deepEqual(sandbox?.config, { denyReads: ["~/.ssh", "~/.aws"] });
+  });
+
+  check("edits preserve comments, unrelated keys, multiline and flow forms", () => {
+    const input = [
+      "# header comment",
+      "- id: preset-wsl",
+      "  config:",
+      "    plugins:",
+      "      - id: wsl-shell",
+      "        config:",
+      "          # keep shell note",
+      "          distro: old # inline note",
+      "          script: |",
+      "            line one",
+      "            line two",
+      "          flowList: [a, b]",
+      "      - id: wsl-fs",
+      "        config: {",
+      "          distro: old,",
+      "          keepMe: { nested: [1, 2] }",
+      "        }",
+      "- id: unrelated",
+      "  config:",
+      "    note: keep",
+    ].join("\n");
+    const block = applyEdits(input, { distro: "Debian", denyReads: ["~/.ssh"] });
+    const parsed = parseBlock(block);
+    const shell = findRow(parsed, "wsl-shell");
+    const fs = findRow(parsed, "wsl-fs");
+    assert.equal(shell?.config?.distro, "Debian");
+    assert.equal(fs?.config?.distro, "Debian");
+    assert.deepEqual(shell?.config?.denyReads, ["~/.ssh"]);
+    assert.deepEqual(fs?.config?.denyReads, ["~/.ssh"]);
+    assert.equal(shell?.config?.script, "line one\nline two\n");
+    assert.deepEqual(shell?.config?.flowList, ["a", "b"]);
+    assert.deepEqual(fs?.config?.keepMe, { nested: [1, 2] });
+    assert.equal(parsed.find((row) => row.id === "unrelated")?.config?.note, "keep");
+    assert.match(block, /# header comment/u);
+    assert.match(block, /# keep shell note/u);
+    assert.match(block, /# inline note/u);
+    assert.match(block, /config: \{[^}]*keepMe:/u, "flow mapping stays a flow mapping");
+  });
+
+  check("invalid or unsupported YAML is refused instead of rewritten", () => {
+    assert.throws(() => applyEdits("- id: [broken\n", {}), /not valid YAML/u);
+    assert.throws(() => applyEdits("id: preset-wsl\nconfig: {}\n", {}), /not a top-level YAML sequence/u);
+    assert.throws(
+      () => applyEdits("- id: wsl-shell\n  config: scalar\n- id: wsl-fs\n  config: {}\n", { distro: "Debian" }),
+      /not a YAML mapping/u,
+    );
+    assert.throws(() => nestedRowIds("- id: [broken\n"), /not valid YAML/u);
   });
 
   check("--strict --distro --deny-reads composes cleanly with zero warnings onto cordis.patch.yml", () => {
@@ -187,6 +271,7 @@ check("only the requested keys change", () => {
   check("nestedRowIds catches a top-level id patch and ignores the full block", () => {
     assert.deepEqual(nestedRowIds("- id: wsl-shell\n  config:\n    distro: Ubuntu\n"), ["wsl-shell"]);
     assert.deepEqual(nestedRowIds("  - id: wsl-fs\n    config: {}\n"), ["wsl-fs"]);
+    assert.deepEqual(nestedRowIds("- {id: wsl-fs, config: {}}\n"), ["wsl-fs"]);
     assert.deepEqual(nestedRowIds(presetBlock(source)), []);
   });
 
@@ -215,6 +300,15 @@ check("only the requested keys change", () => {
     assert.equal(run.status, 1);
     assert.match(run.stderr, /refusing to replace its other overrides/);
     assert.equal(readFileSync(other, "utf8"), "- id: some-other-row\n  config: {}\n");
+  });
+
+  check("--out refuses to overwrite an existing file that is not valid YAML, even with --force", () => {
+    const broken = join(scratch, "broken-existing.yml");
+    writeFileSync(broken, "- id: [broken\n");
+    const run = helper(["--out", broken, "--force", "--distro", "Debian"]);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /not valid YAML/u);
+    assert.equal(readFileSync(broken, "utf8"), "- id: [broken\n", "the unreadable file is left untouched");
   });
 
   check("--network-isolation writes wsl-shell only and --interop-visibility updates both wsl-shell and wsl-fs", () => {

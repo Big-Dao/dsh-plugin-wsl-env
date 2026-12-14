@@ -15,7 +15,7 @@
 
 ## 工具链
 
-运行时包刻意省略了 `dependencies` 字段：插件运行在 DSH 宿主进程内，所需运行依赖全部由宿主提供的 peer 包承担，因此从检出目录直接加载插件无需安装步骤。
+插件运行在 DSH 宿主进程内：DSH 相关服务由 `peerDependencies` 声明并交给宿主解析；第三方运行依赖在 `dependencies` 中显式声明（当前为 YAML 解析与编辑库 `yaml`、版本比较库 `semver`），由包管理器正常安装。仓库不再维持“零运行时依赖”约束。
 
 但本地开发与运行测试检查仍需安装依赖。测试需要引入固定版本的 `@deepseek-ai/*` 包——例如组合测试会执行 Loader 的真实 patch 算法，启动测试会通过真实 Loader 加载插件行（line）——因此在全新检出仓库后、运行检查前须先执行 `pnpm install`。
 
@@ -25,7 +25,7 @@
 
 本仓库的脚本统一通过 pnpm 执行，版本号由 `packageManager` 字段锁定并经 Corepack 解析，请以 `pnpm run <script>` 作为标准命令入口。
 
-基于上述不引入运行时依赖的原则，仓库也未配置 ESLint 或 Prettier，代码风格与包结构校验均由 Node 原生能力实现：`test/style.mjs` 负责校验 `.editorconfig` 规则、验证 `files` 条目是否均有受控文件匹配，以及核对每个 `exports` 目标文件是否存在；`pnpm test` 中的语法检查则直接调用 Node 原生解析器。
+仓库未配置 ESLint 或 Prettier，代码风格与包结构校验均由 Node 原生能力实现：`test/style.mjs` 负责校验 `.editorconfig` 规则、验证 `files` 条目是否均有受控文件匹配，以及核对每个 `exports` 目标文件是否存在；`pnpm test` 中的语法检查则直接调用 Node 原生解析器。
 
 整个依赖树中仅有三个包需要执行安装脚本（`@deepseek-ai/dsh-subprocess-local`、`koffi`、`node-pty` 的原生模块部分），它们均已列入 `pnpm-workspace.yaml` 的允许列表，其余依赖不涉及原生构建步骤。
 

@@ -41,6 +41,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
+import ts from "typescript";
 import { compareVersions } from "./doctor.mjs";
 import { parityDiffs, parsePatch, pinnedLine } from "./preset-sync.mjs";
 
@@ -155,50 +156,268 @@ export function packageNameOf(specifier) {
 }
 
 /**
- * Extract the parenthesized body that starts at `openIndex`, matching nested
- * parentheses so a parameter list is never truncated.
+ * Pick the TypeScript parser mode from a source file extension.
  *
- * @param {string} source - text containing the opening parenthesis.
- * @param {number} openIndex - index of the opening `(`.
- * @returns {string | undefined} the body without the outer parentheses, or
- *   `undefined` when the list is unbalanced.
+ * @param {string} fileName - path or synthetic filename.
+ * @returns {ts.ScriptKind} parser mode for that extension.
  */
-function balancedParenBody(source, openIndex) {
-  let depth = 0;
-  for (let index = openIndex; index < source.length; index += 1) {
-    const char = source[index];
-    if (char === "(") depth += 1;
-    else if (char === ")") {
-      depth -= 1;
-      if (depth === 0) return source.slice(openIndex + 1, index);
+function scriptKindOf(fileName) {
+  if (fileName.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (fileName.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (fileName.endsWith(".js") || fileName.endsWith(".mjs") || fileName.endsWith(".cjs")) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
+}
+
+/**
+ * Parse a source file through the TypeScript compiler instead of scanning text.
+ *
+ * @param {string} fileName - path or synthetic filename.
+ * @param {string} text - source text.
+ * @returns {ts.SourceFile} parsed AST with parent links.
+ */
+function parseSourceFile(fileName, text) {
+  return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, scriptKindOf(fileName));
+}
+
+/**
+ * Visit every node below `root` in source order; returning `true` from the
+ * visitor stops the walk.
+ *
+ * @param {ts.Node} root - subtree root.
+ * @param {(node: ts.Node) => boolean | void} visitor - called for each node.
+ * @returns {void}
+ */
+function visitNodes(root, visitor) {
+  let stopped = false;
+  /** @param {ts.Node} node - current node. */
+  const visit = (node) => {
+    if (stopped) return;
+    if (visitor(node) === true) {
+      stopped = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+}
+
+/**
+ * Whether a declaration carries a specific modifier.
+ *
+ * @param {ts.Node} node - declaration or statement.
+ * @param {ts.SyntaxKind} kind - modifier keyword kind.
+ * @returns {boolean} true when present.
+ */
+function hasModifier(node, kind) {
+  if (!ts.canHaveModifiers(node)) return false;
+  return ts.getModifiers(node)?.some((modifier) => modifier.kind === kind) ?? false;
+}
+
+/**
+ * Read an explicit `private` / `protected` / `public` access modifier.
+ *
+ * @param {ts.Node} node - class member.
+ * @returns {"private" | "protected" | "public" | undefined} the modifier, if any.
+ */
+function accessModifierOf(node) {
+  if (!ts.canHaveModifiers(node)) return undefined;
+  const modifiers = ts.getModifiers(node) ?? [];
+  if (modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.PrivateKeyword)) return "private";
+  if (modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.ProtectedKeyword)) return "protected";
+  if (modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.PublicKeyword)) return "public";
+  return undefined;
+}
+
+/**
+ * Unwrap parentheses and type-only assertions around an expression.
+ *
+ * @param {ts.Expression} expression - expression to unwrap.
+ * @returns {ts.Expression} the underlying expression.
+ */
+function unwrapExpression(expression) {
+  let current = expression;
+  while (
+    ts.isParenthesizedExpression(current)
+    || ts.isAsExpression(current)
+    || ts.isTypeAssertionExpression(current)
+    || ts.isSatisfiesExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+/**
+ * Read a string literal (including a plain template literal) value.
+ *
+ * @param {ts.Expression | undefined} expression - candidate expression.
+ * @returns {string | undefined} its text, or undefined for non-literals.
+ */
+function stringLiteralText(expression) {
+  if (expression === undefined) return undefined;
+  const unwrapped = unwrapExpression(expression);
+  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) return unwrapped.text;
+  return undefined;
+}
+
+/**
+ * Read a top-level string property from an object literal.
+ *
+ * @param {ts.ObjectLiteralExpression} objectLiteral - object literal to inspect.
+ * @param {string} propertyName - identifier property name.
+ * @returns {string | undefined} the string value, when present.
+ */
+function objectStringProperty(objectLiteral, propertyName) {
+  for (const property of objectLiteral.properties) {
+    if (
+      ts.isPropertyAssignment(property)
+      && ts.isIdentifier(property.name)
+      && property.name.text === propertyName
+    ) {
+      return stringLiteralText(property.initializer);
     }
   }
   return undefined;
 }
 
 /**
- * Count a declaration's parameters without being fooled by commas inside
- * nested types, tuples, or object type literals.
+ * Resolve an identifier or property access callee to its final member name.
  *
- * @param {string} parameters - the parameter list without outer parentheses.
- * @returns {number} top-level parameter count.
+ * @param {ts.Expression} callee - call expression callee.
+ * @returns {string | undefined} final identifier name.
  */
-function countParameters(parameters) {
-  let depth = 0;
-  let count = 0;
-  let hasToken = false;
-  for (const char of parameters) {
-    if (char === "(" || char === "[" || char === "{") depth += 1;
-    else if (char === ")" || char === "]" || char === "}") depth -= 1;
-    if (char === "," && depth === 0) {
-      count += 1;
-      hasToken = false;
-    } else if (!/\s/u.test(char)) {
-      hasToken = true;
+function calleeName(callee) {
+  if (ts.isIdentifier(callee)) return callee.text;
+  if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name)) return callee.name.text;
+  return undefined;
+}
+
+/**
+ * Find an exported top-level class declaration by name.
+ *
+ * @param {ts.SourceFile} sourceFile - parsed module.
+ * @param {string} name - class identifier.
+ * @returns {ts.ClassDeclaration | undefined} declaration when found.
+ */
+function findExportedClass(sourceFile, name) {
+  /** @type {ts.ClassDeclaration | undefined} */
+  let found;
+  visitNodes(sourceFile, (node) => {
+    if (!ts.isClassDeclaration(node) || node.name?.text !== name) return;
+    if (!hasModifier(node, ts.SyntaxKind.ExportKeyword) || hasModifier(node, ts.SyntaxKind.DefaultKeyword)) return;
+    found = node;
+    return true;
+  });
+  return found;
+}
+
+/**
+ * Find an exported top-level type alias by name.
+ *
+ * @param {ts.SourceFile} sourceFile - parsed module.
+ * @param {string} name - type alias identifier.
+ * @returns {ts.TypeAliasDeclaration | undefined} declaration when found.
+ */
+function findExportedTypeAlias(sourceFile, name) {
+  /** @type {ts.TypeAliasDeclaration | undefined} */
+  let found;
+  for (const statement of sourceFile.statements) {
+    if (!ts.isTypeAliasDeclaration(statement) || statement.name.text !== name) continue;
+    if (!hasModifier(statement, ts.SyntaxKind.ExportKeyword) || hasModifier(statement, ts.SyntaxKind.DefaultKeyword)) continue;
+    found = statement;
+    break;
+  }
+  return found;
+}
+
+/**
+ * Find an identifier-named method declaration on a class.
+ *
+ * @param {ts.ClassDeclaration} classDeclaration - class to inspect.
+ * @param {string} name - method name.
+ * @returns {ts.MethodDeclaration | undefined} first matching method.
+ */
+function findMethodDeclaration(classDeclaration, name) {
+  for (const member of classDeclaration.members) {
+    if (ts.isMethodDeclaration(member) && ts.isIdentifier(member.name) && member.name.text === name) return member;
+  }
+  return undefined;
+}
+
+/**
+ * Find an identifier-named property signature anywhere in a type declaration.
+ *
+ * @param {ts.Node} root - type subtree.
+ * @param {string} name - property name.
+ * @returns {ts.PropertySignature | undefined} first matching property.
+ */
+function findPropertySignature(root, name) {
+  /** @type {ts.PropertySignature | undefined} */
+  let found;
+  visitNodes(root, (node) => {
+    if (ts.isPropertySignature(node) && ts.isIdentifier(node.name) && node.name.text === name) {
+      found = node;
+      return true;
+    }
+  });
+  return found;
+}
+
+/**
+ * Whether a parsed callable declaration has a closing `)` token after its
+ * parameter list. The TypeScript parser emits that token as a direct child
+ * only when the parameter list is balanced.
+ *
+ * @param {ts.Node} declaration - method declaration or function type node.
+ * @param {ts.SourceFile} sourceFile - source file owning the node.
+ * @returns {boolean} true when the closing parenthesis is present.
+ */
+function hasClosedParameterList(declaration, sourceFile) {
+  return declaration.getChildren(sourceFile).some((child) => child.kind === ts.SyntaxKind.CloseParenToken);
+}
+
+/**
+ * Read the exported declaration names of a TypeScript/JavaScript module.
+ *
+ * @param {ts.SourceFile} sourceFile - parsed module.
+ * @returns {Set<string>} exported identifier names.
+ */
+function exportedDeclarationNames(sourceFile) {
+  /** @type {Set<string>} */
+  const names = new Set();
+  for (const statement of sourceFile.statements) {
+    if (!hasModifier(statement, ts.SyntaxKind.ExportKeyword) || hasModifier(statement, ts.SyntaxKind.DefaultKeyword)) continue;
+    if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name !== undefined) {
+      names.add(statement.name.text);
+    } else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name)) names.add(declaration.name.text);
+      }
+    } else if (
+      ts.isExportDeclaration(statement)
+      && statement.exportClause !== undefined
+      && ts.isNamedExports(statement.exportClause)
+    ) {
+      for (const element of statement.exportClause.elements) names.add(element.name.text);
     }
   }
-  if (hasToken) count += 1;
-  return count;
+  return names;
+}
+
+/**
+ * Whether a variable initializer is exactly
+ * `LocalBashExecutor.prototype.spawnSpec`.
+ *
+ * @param {ts.Expression} expression - initializer expression.
+ * @returns {boolean} true on the expected prototype member access.
+ */
+function isInheritedSpawnSpecExpression(expression) {
+  const unwrapped = unwrapExpression(expression);
+  if (!ts.isPropertyAccessExpression(unwrapped) || !ts.isIdentifier(unwrapped.name) || unwrapped.name.text !== "spawnSpec") return false;
+  const prototype = unwrapExpression(unwrapped.expression);
+  if (!ts.isPropertyAccessExpression(prototype) || !ts.isIdentifier(prototype.name) || prototype.name.text !== "prototype") return false;
+  const base = prototype.expression;
+  return ts.isIdentifier(base) && base.text === "LocalBashExecutor";
 }
 
 /**
@@ -223,27 +442,27 @@ export function auditSpawnSeam(upstreamDir, pluginRoot = ROOT) {
     return { errors, upstreamArity: undefined, pluginArity: undefined };
   }
   const upstreamText = readFileSync(upstreamPath, "utf8");
-  const classAt = upstreamText.search(/export\s+class\s+LocalBashExecutor\b/u);
-  if (classAt === -1) {
+  const upstreamSource = parseSourceFile(upstreamPath, upstreamText);
+  const classDeclaration = findExportedClass(upstreamSource, "LocalBashExecutor");
+  if (classDeclaration === undefined) {
     errors.push(`upstream LocalBashExecutor class not found in ${upstreamPath}; see ${SPAWN_SEAM_DOC}`);
     return { errors, upstreamArity: undefined, pluginArity: undefined };
   }
-  const classText = upstreamText.slice(classAt);
-  const declaration = /^\s*(?:(private|protected|public)\s+)?spawnSpec\s*\(/mu.exec(classText);
-  if (declaration === null) {
+  const declaration = findMethodDeclaration(classDeclaration, "spawnSpec");
+  if (declaration === undefined) {
     errors.push(`upstream LocalBashExecutor.spawnSpec declaration not found; see ${SPAWN_SEAM_DOC}`);
     return { errors, upstreamArity: undefined, pluginArity: undefined };
   }
-  const modifier = declaration[1];
+  const modifier = accessModifierOf(declaration);
   if (modifier !== "private") {
     errors.push(
       `upstream LocalBashExecutor.spawnSpec is declared ${modifier ?? "without an access modifier"} instead of private; ` +
         `this plugin's override relies on the private seam — see ${SPAWN_SEAM_DOC}`,
     );
   }
-  const upstreamOpen = classText.indexOf("(", declaration.index);
-  const upstreamParams = upstreamOpen === -1 ? undefined : balancedParenBody(classText, upstreamOpen);
-  const upstreamArity = upstreamParams === undefined ? undefined : countParameters(upstreamParams);
+  const upstreamArity = hasClosedParameterList(declaration, upstreamSource)
+    ? declaration.parameters.length
+    : undefined;
   if (upstreamArity === undefined) {
     errors.push(`upstream LocalBashExecutor.spawnSpec parameter list is unbalanced; see ${SPAWN_SEAM_DOC}`);
   }
@@ -254,13 +473,19 @@ export function auditSpawnSeam(upstreamDir, pluginRoot = ROOT) {
     errors.push(`missing plugin spawn bridge at ${pluginSourcePath}; see ${SPAWN_SEAM_DOC}`);
   } else {
     const pluginText = readFileSync(pluginSourcePath, "utf8");
-    const bridge = /export\s+type\s+SpawnSeamExecutor\b[\s\S]*?spawnSpec\s*:\s*\(/u.exec(pluginText);
-    const pluginOpen = bridge === null ? -1 : bridge.index + bridge[0].lastIndexOf("(");
-    const pluginParams = pluginOpen === -1 ? undefined : balancedParenBody(pluginText, pluginOpen);
-    if (pluginParams === undefined) {
+    const pluginSource = parseSourceFile(pluginSourcePath, pluginText);
+    const bridge = findExportedTypeAlias(pluginSource, "SpawnSeamExecutor");
+    const signature = bridge === undefined ? undefined : findPropertySignature(bridge, "spawnSpec");
+    const functionType = signature?.type !== undefined && ts.isFunctionTypeNode(signature.type)
+      ? signature.type
+      : undefined;
+    if (
+      functionType === undefined
+      || !hasClosedParameterList(functionType, pluginSource)
+    ) {
       errors.push(`plugin SpawnSeamExecutor.spawnSpec declaration not found in ${pluginSourcePath}; see ${SPAWN_SEAM_DOC}`);
     } else {
-      pluginArity = countParameters(pluginParams);
+      pluginArity = functionType.parameters.length;
     }
   }
   if (upstreamArity !== undefined && pluginArity !== undefined && upstreamArity !== pluginArity) {
@@ -275,7 +500,23 @@ export function auditSpawnSeam(upstreamDir, pluginRoot = ROOT) {
     errors.push(`built artifact ${artifactPath} is missing (run pnpm run build); see ${SPAWN_SEAM_DOC}`);
   } else {
     const artifactText = readFileSync(artifactPath, "utf8");
-    if (!/const\s+inheritedSpawnSpec\s*=\s*LocalBashExecutor\.prototype\.spawnSpec\b/u.test(artifactText)) {
+    const artifactSource = parseSourceFile(artifactPath, artifactText);
+    let inheritedBindingFound = false;
+    visitNodes(artifactSource, (node) => {
+      if (
+        ts.isVariableDeclaration(node)
+        && ts.isIdentifier(node.name)
+        && node.name.text === "inheritedSpawnSpec"
+        && node.initializer !== undefined
+        && ts.isVariableDeclarationList(node.parent)
+        && (node.parent.flags & ts.NodeFlags.Const) !== 0
+        && isInheritedSpawnSpecExpression(node.initializer)
+      ) {
+        inheritedBindingFound = true;
+        return true;
+      }
+    });
+    if (!inheritedBindingFound) {
       errors.push(
         `built artifact ${artifactPath} does not bind inheritedSpawnSpec from LocalBashExecutor.prototype.spawnSpec; ` +
           `run pnpm run build and inspect the override — see ${SPAWN_SEAM_DOC}`,
@@ -303,9 +544,9 @@ export function auditFsioMirror(upstreamDir) {
     return { errors, found };
   }
   const fsioText = readFileSync(fsioPath, "utf8");
+  const exported = exportedDeclarationNames(parseSourceFile(fsioPath, fsioText));
   for (const name of FSIO_MIRROR_EXPORTS) {
-    const exported = new RegExp(`export\\s+(?:async\\s+)?(?:function\\s*\\*?\\s+|const\\s+|let\\s+|class\\s+)${name}\\b`, "u");
-    if (exported.test(fsioText)) found.push(name);
+    if (exported.has(name)) found.push(name);
     else errors.push(`upstream fs-local/fsio.ts no longer exports ${name}; align src/fsio-text.ts — see docs/UPSTREAM-FSIO-EXPORT.md`);
   }
   return { errors, found };
@@ -334,7 +575,20 @@ export function auditExecHostTools(upstreamDir) {
       continue;
     }
     const text = readFileSync(path, "utf8");
-    if (/\bhost:\s*['"]bound['"]/u.test(text)) bound.push(name);
+    const sourceFile = parseSourceFile(path, text);
+    let declaresBoundHost = false;
+    visitNodes(sourceFile, (node) => {
+      if (!ts.isPropertyAssignment(node) || !ts.isIdentifier(node.name) || node.name.text !== "host") return;
+      const initializer = unwrapExpression(node.initializer);
+      if (
+        ts.isStringLiteral(initializer)
+        && initializer.text === "bound"
+      ) {
+        declaresBoundHost = true;
+        return true;
+      }
+    });
+    if (declaresBoundHost) bound.push(name);
     else {
       errors.push(
         `execution-host tool "${name}" no longer declares host: 'bound' in ${relative}; ` +
@@ -547,26 +801,76 @@ export function extractClientContracts(clientDir = CLIENT_DIR) {
 
   for (const name of readdirSync(clientDir)) {
     if (!name.endsWith(".js")) continue;
-    const text = readFileSync(join(clientDir, name), "utf8");
-
-    for (const match of text.matchAll(/ctx\.slots\.inject\(\s*["']([^"']+)["']/gu)) {
-      if (match[1] !== undefined) slots.add(match[1]);
-    }
-    for (const arrayMatch of text.matchAll(/DIRECTORY_FLOW_SLOTS\s*=\s*\[([^\]]+)\]/gu)) {
-      const body = arrayMatch[1] ?? "";
-      for (const itemMatch of body.matchAll(/["']([^"']+)["']/gu)) {
-        if (itemMatch[1] !== undefined) slots.add(itemMatch[1]);
+    const filePath = join(clientDir, name);
+    const sourceFile = parseSourceFile(filePath, readFileSync(filePath, "utf8"));
+    visitNodes(sourceFile, (node) => {
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        if (
+          ts.isPropertyAccessExpression(callee)
+          && ts.isIdentifier(callee.name)
+          && callee.name.text === "inject"
+          && ts.isPropertyAccessExpression(callee.expression)
+          && ts.isIdentifier(callee.expression.name)
+          && callee.expression.name.text === "slots"
+          && ts.isIdentifier(callee.expression.expression)
+          && callee.expression.expression.text === "ctx"
+        ) {
+          const slot = stringLiteralText(node.arguments[0]);
+          if (slot !== undefined) slots.add(slot);
+        }
+        if (calleeName(callee) === "renderFactorySlot") {
+          const factory = stringLiteralText(node.arguments[0]);
+          if (factory !== undefined) renderedFactories.add(factory);
+        }
+        if (calleeName(callee) === "registerFactory") {
+          const first = node.arguments[0];
+          if (first !== undefined) {
+            const unwrapped = unwrapExpression(first);
+            if (ts.isObjectLiteralExpression(unwrapped)) {
+              const name = objectStringProperty(unwrapped, "name");
+              if (name !== undefined) registeredFactories.add(name);
+            }
+          }
+        }
+        if (
+          ts.isPropertyAccessExpression(callee)
+          && ts.isIdentifier(callee.name)
+          && callee.name.text === "register"
+          && (
+            (ts.isIdentifier(callee.expression) && callee.expression.text === "contextMenus")
+            || (
+              ts.isPropertyAccessExpression(callee.expression)
+              && ts.isIdentifier(callee.expression.name)
+              && callee.expression.name.text === "contextMenus"
+            )
+          )
+        ) {
+          const first = node.arguments[0];
+          if (first !== undefined) {
+            const unwrapped = unwrapExpression(first);
+            if (ts.isObjectLiteralExpression(unwrapped)) {
+              const target = objectStringProperty(unwrapped, "target");
+              if (target !== undefined) contextMenuTargets.add(target);
+            }
+          }
+        }
       }
-    }
-    for (const match of text.matchAll(/registerFactory\(\s*\{[^}]*\bname:\s*["']([^"']+)["']/gu)) {
-      if (match[1] !== undefined) registeredFactories.add(match[1]);
-    }
-    for (const match of text.matchAll(/renderFactorySlot\(\s*["']([^"']+)["']/gu)) {
-      if (match[1] !== undefined) renderedFactories.add(match[1]);
-    }
-    for (const match of text.matchAll(/contextMenus\.register\(\s*\{[^}]*\btarget:\s*["']([^"']+)["']/gu)) {
-      if (match[1] !== undefined) contextMenuTargets.add(match[1]);
-    }
+      if (
+        ts.isVariableDeclaration(node)
+        && ts.isIdentifier(node.name)
+        && node.name.text === "DIRECTORY_FLOW_SLOTS"
+        && node.initializer !== undefined
+      ) {
+        const initializer = unwrapExpression(node.initializer);
+        if (ts.isArrayLiteralExpression(initializer)) {
+          for (const element of initializer.elements) {
+            const slot = stringLiteralText(element);
+            if (slot !== undefined) slots.add(slot);
+          }
+        }
+      }
+    });
   }
 
   const externalFactories = [...renderedFactories].filter((factory) => !registeredFactories.has(factory)).sort();
@@ -621,11 +925,14 @@ export function auditClientContracts(contracts, upstreamDir, options = {}) {
     };
   }
   const catalogText = readFileSync(catalogPath, "utf8");
+  const catalogSource = parseSourceFile(catalogPath, catalogText);
   /** @type {Set<string>} */
   const catalogSlots = new Set();
-  for (const match of catalogText.matchAll(/^\s*key:\s*['"]([^'"]+)['"],/gmu)) {
-    if (match[1] !== undefined) catalogSlots.add(match[1]);
-  }
+  visitNodes(catalogSource, (node) => {
+    if (!ts.isPropertyAssignment(node) || !ts.isIdentifier(node.name) || node.name.text !== "key") return;
+    const key = stringLiteralText(node.initializer);
+    if (key !== undefined) catalogSlots.add(key);
+  });
   for (const slot of contracts.slots) {
     if (!catalogSlots.has(slot)) {
       errors.push(`client slot "${slot}" is absent from upstream slot-catalog.ts`);
@@ -635,7 +942,7 @@ export function auditClientContracts(contracts, upstreamDir, options = {}) {
   /** @type {Set<string>} */
   const upstreamFactories = new Set();
   /** @type {Set<string>} */
-  const browseClientFiles = new Set();
+  const browseClientStrings = new Set();
   for (const group of ["client", "host"]) {
     const groupDir = join(upstreamDir, "packages", group);
     if (!existsSync(groupDir)) continue;
@@ -650,16 +957,26 @@ export function auditClientContracts(contracts, upstreamDir, options = {}) {
           : [];
       for (const file of files) {
         const text = readFileSync(file, "utf8");
-        if (pkgEntry.name === "ui-directory-picker-browse") browseClientFiles.add(text);
-        for (const match of text.matchAll(/registerFactory(?:<[^>]+>)?\(\s*\{[^}]*\bname:\s*[`'"]([^`'"]+)[`'"]/gu)) {
-          if (match[1] !== undefined) upstreamFactories.add(match[1]);
-        }
+        const sourceFile = parseSourceFile(file, text);
+        const isPickerBrowse = pkgEntry.name === "ui-directory-picker-browse";
+        visitNodes(sourceFile, (node) => {
+          if (isPickerBrowse && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))) {
+            browseClientStrings.add(node.text);
+          }
+          if (!ts.isCallExpression(node) || calleeName(node.expression) !== "registerFactory") return;
+          const first = node.arguments[0];
+          if (first === undefined) return;
+          const unwrapped = unwrapExpression(first);
+          if (!ts.isObjectLiteralExpression(unwrapped)) return;
+          const factoryName = objectStringProperty(unwrapped, "name");
+          if (factoryName !== undefined) upstreamFactories.add(factoryName);
+        });
       }
     }
   }
   const pickerIsDualFace = options.dualFaceActive?.has("directory-picker") ?? true;
   const browseDirectSlotFallback = !pickerIsDualFace
-    && [...browseClientFiles].some((text) => text.includes("sidebar.workspaces.directoryFlow"));
+    && browseClientStrings.has("sidebar.workspaces.directoryFlow");
   for (const factory of contracts.externalFactories) {
     if (factory === "directory.browser.web" && browseDirectSlotFallback) continue;
     if (!upstreamFactories.has(factory)) {
@@ -671,9 +988,16 @@ export function auditClientContracts(contracts, upstreamDir, options = {}) {
     ...collectFiles(join(upstreamDir, "packages", "client", "ui-context-menu"), [".ts", ".tsx", ".js"], 4),
     ...collectFiles(join(upstreamDir, "packages", "client", "ui-conversation"), [".ts", ".tsx", ".js"], 4),
   ];
-  const menuCorpus = menuFiles.map((file) => readFileSync(file, "utf8")).join("\n");
+  /** @type {Set<string>} */
+  const menuStrings = new Set();
+  for (const file of menuFiles) {
+    const sourceFile = parseSourceFile(file, readFileSync(file, "utf8"));
+    visitNodes(sourceFile, (node) => {
+      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) menuStrings.add(node.text);
+    });
+  }
   for (const target of contracts.contextMenuTargets) {
-    if (!menuCorpus.includes(`'${target}'`) && !menuCorpus.includes(`"${target}"`)) {
+    if (!menuStrings.has(target)) {
       errors.push(`context-menu target "${target}" was not found in upstream ui-context-menu / ui-conversation`);
     }
   }

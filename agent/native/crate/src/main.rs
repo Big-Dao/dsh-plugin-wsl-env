@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -15,78 +15,24 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-
-mod sha256;
 use std::time::{Duration, Instant};
 
-const SIGTERM: i32 = 15;
-const SIGKILL: i32 = 9;
-
-extern "C" {
-    fn kill(pid: i32, sig: i32) -> i32;
-    fn fcntl(fd: i32, command: i32, ...) -> i32;
-    fn ioctl(fd: i32, request: u64, ...) -> i32;
-    fn syscall(number: i64, ...) -> i64;
-}
-
-/// `AT_FDCWD`: the path arguments are absolute or relative to the cwd.
-const AT_FDCWD: i32 = -100;
-/// `renameat2` flag: fail with `EEXIST` instead of replacing the target.
-const RENAME_NOREPLACE: i32 = 1;
-/// The `renameat2` system call's number. It is called by number rather than
-/// through a libc wrapper: the wrapper only exists in newer libcs (the musl
-/// this toolchain links against has none), the call does.
-#[cfg(target_arch = "x86_64")]
-const SYS_RENAMEAT2: i64 = 316;
-#[cfg(target_arch = "aarch64")]
-const SYS_RENAMEAT2: i64 = 276;
-/// `ESRCH`: no such process — what `kill(pid, 0)` reports for a dead pid.
-const ESRCH: i32 = 3;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+use rustix::fs::{fcntl_getfl, fcntl_setfl, renameat_with, OFlags, RenameFlags, CWD};
+use rustix::io::{ioctl_fionread, Errno};
+use rustix::process::{kill_process_group, test_kill_process, Pid, Signal};
+use sha2::{Digest, Sha256};
 /// The largest read window a host may request. Whole reads are chunked at the
 /// host's `FS_READ_CHUNK_BYTES` (1 MiB); a much larger frame is a broken or
 /// hostile request, and allocating it blindly would abort the agent.
 const MAX_READ_BYTES: usize = 16 * 1024 * 1024;
-/// `O_NONBLOCK`: the `regular`-hinted read opens under it, so the open cannot
-/// hang on a path swapped to a FIFO between the host's stat and this read
-/// (a FIFO answers `EAGAIN` instead of waiting for a writer). Linux's
-/// generic value; both musl targets share it.
-const O_NONBLOCK: i32 = 0o4000;
-
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
 fn b64_decode(text: &str) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut buf: u32 = 0;
-    let mut bits = 0u32;
-    for &c in text.as_bytes() {
-        if c == b'=' {
-            break;
-        }
-        let value = match B64.iter().position(|&x| x == c) {
-            Some(v) => v as u32,
-            None => continue,
-        };
-        buf = (buf << 6) | value;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-        }
-    }
-    out
+    STANDARD.decode(text).unwrap_or_default()
 }
 
 fn b64_encode(data: &[u8]) -> String {
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
-    for chunk in data.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
-        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
-        out.push(B64[(n >> 18) as usize & 63] as char);
-        out.push(B64[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { B64[n as usize & 63] as char } else { '=' });
-    }
-    out
+    STANDARD.encode(data)
 }
 
 type Out = Arc<Mutex<()>>;
@@ -118,9 +64,14 @@ fn write_line(out: &Out, line: &str) {
 }
 
 fn read_bounded<R: Read + AsRawFd>(mut reader: R, cap: usize, finished: Arc<AtomicBool>) -> (Vec<u8>, bool) {
-    let fd = reader.as_raw_fd();
-    let flags = unsafe { fcntl(fd, 3) };
-    if flags < 0 || unsafe { fcntl(fd, 4, flags | 0x800) } < 0 {
+    let raw_fd = reader.as_raw_fd();
+    // SAFETY: `reader` owns this open fd for the duration of the borrow.
+    let fd = unsafe { BorrowedFd::borrow_raw(raw_fd) };
+    let flags = match fcntl_getfl(fd) {
+        Ok(flags) => flags,
+        Err(_) => return (Vec::new(), false),
+    };
+    if fcntl_setfl(fd, flags | OFlags::NONBLOCK).is_err() {
         return (Vec::new(), false);
     }
     let mut buffer = Vec::new();
@@ -129,11 +80,11 @@ fn read_bounded<R: Read + AsRawFd>(mut reader: R, cap: usize, finished: Arc<Atom
     let mut remaining = None;
     loop {
         if remaining.is_none() && finished.load(Ordering::Acquire) {
-            let mut available = 0i32;
-            if unsafe { ioctl(fd, 0x541b, &mut available) } < 0 {
-                break;
-            }
-            remaining = Some(available.max(0) as usize);
+            let available = match ioctl_fionread(fd) {
+                Ok(available) => available,
+                Err(_) => break,
+            };
+            remaining = Some(available.min(usize::MAX as u64) as usize);
         }
         let limit = remaining.unwrap_or(chunk.len()).min(chunk.len());
         if limit == 0 {
@@ -173,16 +124,23 @@ fn read_bounded<R: Read + AsRawFd>(mut reader: R, cap: usize, finished: Arc<Atom
     (buffer, cut)
 }
 
+fn signal_group(pgid: i32, signal: Signal) {
+    if pgid <= 0 {
+        return;
+    }
+    if let Some(group) = Pid::from_raw(pgid) {
+        let _ = kill_process_group(group, signal);
+    }
+}
+
 fn cancel_group(active: &Active, id: &str, pgid: i32) {
     {
         let requests = active.lock().unwrap();
         if requests.get(id).and_then(|request| request.pgid) != Some(pgid) {
             return;
         }
-        unsafe { kill(-pgid, SIGTERM) };
+        signal_group(pgid, Signal::TERM);
     }
-    let active = Arc::clone(active);
-    let id = id.to_string();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(3000));
         // The leader may have exited on TERM well before the grace ends; a
@@ -190,9 +148,7 @@ fn cancel_group(active: &Active, id: &str, pgid: i32) {
         // must get the KILL. The shell agent's detached killee behaves the
         // same way. Checking the active map here used to skip the KILL once
         // the leader cleared its pgid.
-        let _ = active;
-        let _ = id;
-        unsafe { kill(-pgid, SIGKILL) };
+        signal_group(pgid, Signal::KILL);
     });
 }
 
@@ -441,8 +397,13 @@ fn process_exists(pid: i32) -> bool {
     if pid <= 0 {
         return false;
     }
-    let result = unsafe { kill(pid, 0) };
-    result == 0 || std::io::Error::last_os_error().raw_os_error() != Some(ESRCH)
+    let Some(pid) = Pid::from_raw(pid) else {
+        return false;
+    };
+    match test_kill_process(pid) {
+        Ok(()) => true,
+        Err(errno) => errno != Errno::SRCH,
+    }
 }
 
 /// Remove this target's leftover staging directories whose creating process
@@ -513,33 +474,12 @@ fn create_staging(directory: &Path, base: &str) -> io::Result<std::path::PathBuf
 fn rename_move(source: &str, destination: &str, mode: &str, no_replace: bool) -> Result<bool, (String, String)> {
     let failed = |error: &io::Error| (reason_for(error).to_string(), format!("cannot move \"{source}\" to \"{destination}\": {error}"));
     let renamed = if no_replace {
-        let (Ok(source), Ok(destination)) = (std::ffi::CString::new(source), std::ffi::CString::new(destination)) else {
-            return Err(("io".to_string(), "path contains a NUL byte".to_string()));
-        };
         // The flag is refused as unsupported on some filesystems (and by the
-        // system call on old kernels): `EINVAL`/`ENOSYS` are the cue to copy.
-        // Every argument is passed at the call's full word width: a variadic
-        // caller's `int` leaves the upper half of the register undefined, and
-        // the kernel reads whole words.
-        let result = unsafe {
-            syscall(
-                SYS_RENAMEAT2,
-                i64::from(AT_FDCWD),
-                source.as_ptr() as usize,
-                i64::from(AT_FDCWD),
-                destination.as_ptr() as usize,
-                i64::from(RENAME_NOREPLACE),
-            )
-        };
-        match result {
-            0 => true,
-            _ => {
-                let error = std::io::Error::last_os_error();
-                match error.raw_os_error() {
-                    Some(22) | Some(38) => return Ok(false),
-                    _ => return Err(failed(&error)),
-                }
-            }
+        // kernel on old versions): `EINVAL`/`ENOSYS` are the cue to copy.
+        match renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE) {
+            Ok(()) => true,
+            Err(Errno::INVAL) | Err(Errno::NOSYS) => return Ok(false),
+            Err(errno) => return Err(failed(&io::Error::from(errno))),
         }
     } else {
         match fs::rename(source, destination) {
@@ -627,7 +567,7 @@ fn fs_execute(
             let hinted_regular = args.get(3).is_some_and(|value| value.as_slice() == b"regular");
             let mut file = OpenOptions::new()
                 .read(true)
-                .custom_flags(if hinted_regular { O_NONBLOCK } else { 0 })
+                .custom_flags(if hinted_regular { OFlags::NONBLOCK.bits() as i32 } else { 0 })
                 .open(&path)
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
             if hinted_regular
@@ -1160,7 +1100,7 @@ fn main() {
     let envs: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
     // The host binds the running process to the binary it copied: the digest
     // is the sha256 of this executable, read through `/proc/self/exe`.
-    let hello_digest = fs::read("/proc/self/exe").map(|bytes| sha256::sha256_hex(&bytes)).unwrap_or_default();
+    let hello_digest = fs::read("/proc/self/exe").map(|bytes| format!("{:x}", Sha256::digest(&bytes))).unwrap_or_default();
     write_line(&out, &format!("HELLO|wsl-agent|7|{}|{}|conc,batch", hello_digest, std::process::id()));
     let stdin = io::stdin();
     let mut lines = stdin.lock().lines();
@@ -1310,7 +1250,7 @@ fn main() {
     }
     for request in active.lock().unwrap().values() {
         if let Some(pgid) = request.pgid {
-            unsafe { kill(-pgid, SIGTERM) };
+            signal_group(pgid, Signal::TERM);
         }
     }
 }
@@ -1349,5 +1289,23 @@ mod tests {
         assert!(error.1.contains("cancelled"), "{}", error.1);
         drop(guard);
         assert!(lock_fs(&lock, None, &Arc::new(AtomicBool::new(false))).is_ok(), "a free lock still acquires");
+    }
+
+    #[test]
+    fn base64_codec_round_trips_and_rejects_malformed_input() {
+        let bytes: Vec<u8> = (0..=255).collect();
+        let encoded = b64_encode(&bytes);
+        assert_eq!(b64_decode(&encoded), bytes);
+        assert_eq!(b64_decode(&b64_encode(b"SHUTDOWN\n")), b"SHUTDOWN\n");
+        assert!(b64_decode("not base64!!").is_empty(), "malformed input fails closed as empty bytes");
+        assert_eq!(b64_encode(b"ab"), "YWI=");
+    }
+
+    #[test]
+    fn process_exists_sees_the_current_process_and_rejects_impossible_pids() {
+        assert!(process_exists(std::process::id() as i32));
+        assert!(!process_exists(0));
+        assert!(!process_exists(-1));
+        assert!(!process_exists(i32::MAX));
     }
 }

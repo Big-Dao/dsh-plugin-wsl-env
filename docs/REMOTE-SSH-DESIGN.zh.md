@@ -342,8 +342,8 @@ keywords 增加 ssh/remote/linux；README/VALUE 更新定位。内部泛化
 
 **方案 C — 独立兄弟插件 `dsh-plugin-ssh-env`（否决）。**
 根平面行（`fs-routing`、`subprocess`、picker）只能有一个所有者；两个插件
-disable/insert 同一批随包行会相撞。共享核心需要发布零依赖 core 包（打破
-当前单包零依赖形态）或复制代码（违背逐字节对拍门禁）。不推荐。
+disable/insert 同一批随包行会相撞。共享核心需要发布独立 core 包（打破
+当前单包形态）或复制代码（违背逐字节对拍门禁）。不推荐。
 注意与方案 D 的区别：C 是两个**独立组合的完整插件**争抢同一批行；
 D 是**单一组合所有者 + 内部能力分层**，不相撞。
 
@@ -374,14 +374,14 @@ D 是**单一组合所有者 + 内部能力分层**，不相撞。
   paths、agent-protocol、bwrap、fsio-text、probe-cache 等）、backends
   （`wsl.ts` / 新增 `ssh.ts` + target 事实）、providers（peer-bound 服务
   实现）、integration（patch、preset、面板、doctor、client）。新增 import
-  边界门禁（core 不得导入 peer 或 backend）。单包、零依赖、镜像不变。
+  边界门禁（core 不得导入 peer 或 backend）。单包（运行时依赖正常声明）、镜像不变。
   §3.1 的 target 抽象就是 D0 的第一步；边界与
   [晋升包](upstream/promotion-pack.md) 已记录的 `packages/wsl/*` 拆分对齐，
   将来晋升直接搬包。
 - **D1 monorepo 单产物**：pnpm workspace 拆 `packages/*`（core /
   remote-wsl / remote-ssh / providers / integration），各包独立 manifest、
   `exports`、测试与 `lint:build`；发布的 integration 产物**打包成员代码**，
-  保持运行时零依赖与单 tarball 安装。发布仍单 tag；覆盖率、
+  保持单 tarball 安装。发布仍单 tag；覆盖率、
   peer-canary、style 门禁按包拆分或聚合。
 - **D2 成员独立发布（条件触发）**：core 与 backend 发布到 npm，integration
   以 dependencies 带入（pnpm 解析，形状已核对）；版本 lockstep，pack 钉死

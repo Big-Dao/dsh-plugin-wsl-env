@@ -176,7 +176,7 @@ More error codes in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#error-codes); no
 ## Development
 
 ```bash
-pnpm install           # dev & peer test dependencies (runtime package has zero dependencies)
+pnpm install           # dev, test, and runtime dependencies (including the yaml parser/editor)
 pnpm run build         # compile src/ to lib/ and bundle client/ into client.js (committed)
 pnpm test              # style, links, requirements, doc consistency, syntax, build, types, unit tests
 pnpm run test:coverage # unit tests with per-module & global coverage thresholds

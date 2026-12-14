@@ -16,9 +16,11 @@ the conventions this repository uses.
 
 ## Toolchain
 
-The runtime package ships no `dependencies` field at all, on purpose: it is
-loaded into the DSH process and everything it needs arrives as a peer package.
-Running the plugin from a checkout has no install step.
+The plugin is loaded into the DSH process: DSH services are declared in
+`peerDependencies` and resolved by the host, while third-party runtime
+dependencies are declared in `dependencies` (currently the `yaml` parser/editor and
+`semver`) and installed by the package manager normally. The repository
+no longer keeps a zero-runtime-dependency rule.
 
 Developing and running the gates do have dependencies. The tests import pinned
 `@deepseek-ai/*` packages — the composition test runs the loader's real patch
@@ -49,12 +51,11 @@ pnpm runs the scripts in this repository, pinned through the `packageManager`
 field (corepack resolves it). Treat `pnpm run <script>` as the reference
 toolchain.
 
-Do not add a runtime dependency — see above. Style tooling is kept out for the
-same reason: there is no ESLint and no Prettier. The checks that would normally
-need them are built from Node builtins instead. `test/style.mjs` verifies the
-rules `.editorconfig` states, and it checks that every `files` entry still
-matches tracked content and every `exports` target still exists. The syntax pass
-inside `pnpm test` uses Node's own parser.
+There is no ESLint and no Prettier. The checks that would normally need them
+are built from Node builtins instead. `test/style.mjs` verifies the rules
+`.editorconfig` states, and it checks that every `files` entry still matches
+tracked content and every `exports` target still exists. The syntax pass inside
+`pnpm test` uses Node's own parser.
 
 Exactly three dependencies run install scripts (`@deepseek-ai/dsh-subprocess-local`,
 `koffi`, `node-pty` — the native pieces); they are allow-listed in

@@ -148,8 +148,10 @@ export declare function splitTopLevelPatchEntries(text: string): ParsedPatchDocu
  */
 export declare function inspectPolicyFromPatch(shippedSource: string, existingPatchText: string): PolicyInspection;
 /**
- * Surgically merge validated WSL policy settings into `existingPatchText`,
- * keeping every unrelated entry, comment preamble, and non-policy WSL key.
+ * Merge validated WSL policy settings into `existingPatchText`, keeping every
+ * unrelated entry, comment, and non-policy WSL key. Reads and edits go through
+ * the `yaml` Document API; malformed or non-block-list profiles are refused
+ * instead of being partially rewritten.
  */
 export declare function mergePolicyIntoPatch(shippedSource: string, existingPatchText: string, rawInput: unknown): string;
 /**

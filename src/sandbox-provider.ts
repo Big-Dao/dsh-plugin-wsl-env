@@ -60,7 +60,7 @@ import { isGitProgram } from "./git-route.js";
 import { isPosixAbsolute } from "./paths.js";
 import { effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots } from "./provider-common.js";
 import { SOCKET_ISOLATION_VALUES, SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
-import { validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
+import { registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
 import { linuxHomePath, runCapture } from "./wsl.js";
 import { markSandboxProfileDistro } from "./sandbox-route.js";
 
@@ -145,6 +145,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
     });
     validateWritableRootsConfig(config.writableRoots);
     validateWritableRootsByDistroConfig(config.writableRootsByDistro);
+    ctx.effect(() => registerConfiguredWritableRoots({ writableRoots: config.writableRoots ?? [], writableRootsByDistro: config.writableRootsByDistro, wslPath: config.wslPath }));
     const denyReads = config.denyReads ?? [];
     validateDenyReadsConfig(denyReads);
     this.config = config;

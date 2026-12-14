@@ -44,6 +44,35 @@ export declare class WritableRootError extends Error {
      */
     constructor(root: string, reason: string);
 }
+/** One mounted row's configured grants, recorded for the worktree-grant forgeability check. */
+export interface ConfiguredWritableRootsSource {
+    /** The row's shared `writableRoots` list. */
+    writableRoots: readonly string[];
+    /** The row's per-distro overrides. */
+    writableRootsByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
+    /** The row's WSL executable, used only to expand a leading `~`. */
+    wslPath: string;
+}
+/**
+ * Register one live row's configured `writableRoots` so
+ * `worktree-grants` can treat a grant covering the shared Git directory as
+ * already forgeable — the same rule it applies to the shared policy's
+ * `additionalWritableRoots`. The returned disposer removes the record.
+ *
+ * @param source - the row's root configuration.
+ * @returns the unregister function.
+ */
+export declare function registerConfiguredWritableRoots(source: ConfiguredWritableRootsSource): () => void;
+/**
+ * The physical Linux roots configured by every live row for one distro.
+ * `~` entries are expanded with their own row's distro home; per-distro
+ * overrides use the same precedence as command confinement.
+ *
+ * @param distro - the distro the Session works in.
+ * @param signal - optional cancellation for the home lookup.
+ * @returns the resolved absolute Linux roots, deduplicated.
+ */
+export declare function configuredWritableRootsForDistro(distro: string, signal?: AbortSignal): Promise<string[]>;
 /** The inputs of {@link resolveWritableRoots}. */
 export interface WritableRootsInput {
     /** The plugin rows' `writableRoots` (distro paths; `~` expands to the distro home). */

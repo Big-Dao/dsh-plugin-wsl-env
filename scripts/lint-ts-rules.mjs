@@ -9,14 +9,36 @@
  *      upstream interface seam, and EVERY occurrence must include a same-line reason.
  *
  *   node scripts/lint-ts-rules.mjs
+ *
+ * The AST rules (1 and 2) run through ESLint's `Linter` with the
+ * `typescript-eslint` parser and rules. The comment-directive/JSDoc checks
+ * remain a small line scan because they enforce this repository's allowlist
+ * and wording policy rather than a general TypeScript rule.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import { Linter } from "eslint";
+import tseslint from "typescript-eslint";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
+
+const hygienicLinter = new Linter({ configType: "flat" });
+/** Flat ESLint config for the two TypeScript syntax hygiene rules.
+ * @type {import("eslint").Linter.Config[]} */
+const HYGIENE_CONFIG = [{
+  files: ["**/*.ts"],
+  languageOptions: {
+    parser: tseslint.parser,
+    parserOptions: { ecmaVersion: "latest", sourceType: "module" },
+  },
+  plugins: { "@typescript-eslint": tseslint.plugin },
+  rules: {
+    "@typescript-eslint/no-explicit-any": "error",
+    "@typescript-eslint/no-non-null-assertion": "error",
+  },
+}];
 
 /** Files explicitly allowed to contain `@ts-expect-error` (must stay bidirectional). */
 export const ALLOWED_TS_EXPECT_ERROR = new Set([
@@ -34,20 +56,17 @@ export const ALLOWED_TS_EXPECT_ERROR = new Set([
 export function lintTypeScriptSource(relPath, text, allowedExpectError = ALLOWED_TS_EXPECT_ERROR) {
   /** @type {string[]} */
   const violations = [];
-  const sourceFile = ts.createSourceFile(relPath, text, ts.ScriptTarget.ES2023, true);
-
-  /** @param {ts.Node} node */
-  const visit = (node) => {
-    if (node.kind === ts.SyntaxKind.AnyKeyword) {
-      const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-      violations.push(`${relPath}:${line + 1}: explicit \`any\` type is forbidden`);
-    } else if (node.kind === ts.SyntaxKind.NonNullExpression) {
-      const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-      violations.push(`${relPath}:${line + 1}: non-null assertion \`!\` is forbidden`);
+  const lintMessages = hygienicLinter.verify(text, HYGIENE_CONFIG, { filename: relPath });
+  for (const message of lintMessages) {
+    const line = message.line ?? 1;
+    if (message.ruleId === "@typescript-eslint/no-explicit-any") {
+      violations.push(`${relPath}:${line}: explicit \`any\` type is forbidden`);
+    } else if (message.ruleId === "@typescript-eslint/no-non-null-assertion") {
+      violations.push(`${relPath}:${line}: non-null assertion \`!\` is forbidden`);
+    } else if (message.fatal === true) {
+      violations.push(`${relPath}:${line}: ${message.message}`);
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  }
 
   let hasTsExpectError = false;
   const lines = text.split("\n");

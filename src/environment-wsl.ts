@@ -16,7 +16,7 @@ import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 import { validateDenyReadsConfig } from "./deny-reads.js";
-import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
+import { registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport } from "./environment-wsl-core.js";
 import { SOCKET_ISOLATION_VALUES, type SocketIsolation } from "./socket-isolation.js";
@@ -122,6 +122,7 @@ export function apply(ctx: Context, config: WslEnvironmentConfig): void {
   validateWritableRootsByDistroConfig(config.writableRootsByDistro);
   const execHosts = ctx.get("execHosts") as ExecHostRegistry | undefined;
   if (execHosts === undefined) return;
+  ctx.effect(() => registerConfiguredWritableRoots({ writableRoots: config.writableRoots, writableRootsByDistro: config.writableRootsByDistro, wslPath: config.wslPath }));
   const handleName = config.handle.trim() || `wsl-${distro}`;
   const displayName = config.displayName.trim() || distro;
   const transport = createWslEnvironmentTransport({

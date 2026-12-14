@@ -276,6 +276,7 @@
     "scripts/doctor/*.mjs",
     "scripts/open-wsl-vscode.ps1",
     "scripts/profile-preset.mjs",
+    "scripts/yaml-scan.mjs",
     "docs/ARCHITECTURE.zh.md",
     "docs/API.zh.md",
     "docs/COMPATIBILITY.zh.md",

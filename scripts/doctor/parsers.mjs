@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import * as semver from "semver";
 import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
+import { findPairDeep, findRowItem, scalarText } from "../yaml-scan.mjs";
 import { socketIsolationProbeScript } from "../../lib/socket-isolation.js";
 import { ROOT } from "./locale.mjs";
 
@@ -705,69 +706,6 @@ function parseDoctorYaml(text) {
  */
 function parseBlockContents(block) {
   return parseDoctorYaml(block)?.contents;
-}
-
-/**
- * Render one YAML scalar as the string vocabulary doctor compares against.
- * `null`/`undefined` (an empty value or an unresolved tag) reads as absent.
- * @param {unknown} node - a YAML node.
- * @returns {string | undefined} the scalar text, or undefined when not a readable scalar.
- */
-function scalarText(node) {
-  if (!isScalar(node)) return undefined;
-  const value = node.value;
-  if (value === null || value === undefined) return undefined;
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
-  return undefined;
-}
-
-/**
- * Depth-first search for the first sequence item mapping with `id: <rowId>`,
- * matching the `- id: <rowId>` line discipline the old text reader applied.
- * @param {unknown} node - a YAML node.
- * @param {string} rowId - the row id.
- * @returns {import("yaml").YAMLMap | undefined} the row mapping.
- */
-function findRowItem(node, rowId) {
-  if (isSeq(node)) {
-    for (const item of node.items) {
-      if (isMap(item) && scalarText(item.get("id", true)) === rowId) return item;
-      const found = findRowItem(item, rowId);
-      if (found !== undefined) return found;
-    }
-  } else if (isMap(node)) {
-    for (const pair of node.items) {
-      const found = findRowItem(pair.value, rowId);
-      if (found !== undefined) return found;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Find the first mapping pair named `key` in document order, including nested
- * rows (the old anchor matched the first line anywhere in the block at any
- * indent). Returning the pair keeps "present with an empty value" distinct
- * from "absent".
- * @param {unknown} node - a YAML node.
- * @param {string} key - the YAML key.
- * @returns {import("yaml").Pair | undefined} the pair.
- */
-function findPairDeep(node, key) {
-  if (isMap(node)) {
-    for (const pair of node.items) {
-      if (isScalar(pair.key) && pair.key.value === key) return pair;
-      const found = findPairDeep(pair.value, key);
-      if (found !== undefined) return found;
-    }
-  } else if (isSeq(node)) {
-    for (const item of node.items) {
-      const found = findPairDeep(item, key);
-      if (found !== undefined) return found;
-    }
-  }
-  return undefined;
 }
 
 /**

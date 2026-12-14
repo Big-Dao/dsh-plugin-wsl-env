@@ -542,9 +542,12 @@ The Windows copy at `default-workspace/dsh-plugin-wsl` is a runtime mirror.
 [`test/probe/sync-to-windows.sh`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/probe/sync-to-windows.sh) keeps it in
 step with the checkout, and `pnpm run sync:windows` runs that script.
 
-The mirror carries no `node_modules` by design: the harness's linked-plugin
-resolution projects the peers the manifest declares onto the installation's
-single copies, so the mirror and the running app share one peer set. A separate
+The mirror carries no development `node_modules` by design: the harness's
+linked-plugin resolution projects the peers the manifest declares onto the
+installation's single copies, so the mirror and the running app share one peer
+set; third-party runtime `dependencies` (currently `yaml` and `semver`) are copied into the
+mirror's own `node_modules` by the sync script because the host routes only
+peer packages. A separate
 process (the doctor child, `DSH_WSL_DOCTOR`) has no such resolution, so the
 in-app surfaces hand the peer versions this process resolved to the doctor.
 That hand-off is authoritative even when only some peers resolved: a missing
@@ -582,7 +585,8 @@ The unit tests come in two kinds: most import only Node builtins, while
 [`test/provider.test.mjs`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/test/provider.test.mjs) import
 pinned `@deepseek-ai/*` development dependencies (the composition and boot tests run
 the loader's real patch algorithm). One `pnpm install` reproduces that tree before
-the first run; the runtime package itself still ships zero dependencies. CI runs
+the first run; the runtime `dependencies` include the `yaml` parser/editor and
+are installed with the package. CI runs
 `pnpm test` on Linux and Windows, on Node 22 and 24, and `pnpm run test:coverage` on
 Node 24 only — the threshold flags need Node 22.8. Node 20 is absent on purpose:
 `engines` requires `^22.19.0 || >=24.0.0`, the harness host's own floor. Local

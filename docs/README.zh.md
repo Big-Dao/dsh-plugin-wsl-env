@@ -177,7 +177,7 @@ wsl preset（每会话隔离）
 ## 开发
 
 ```bash
-pnpm install           # 安装开发与测试依赖（发布产物本身零运行时依赖）
+pnpm install           # 安装开发、测试与运行时依赖（含 yaml 解析/编辑库）
 pnpm run build         # 编译 src/ 到 lib/，并打包 client/ 到 client.js（产物提交进仓）
 pnpm test              # 运行风格、链接、需求矩阵、文档一致性、语法、构建一致性、类型与单测门禁
 pnpm run test:coverage # 运行单元测试并校验覆盖率阈值

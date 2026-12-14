@@ -45,16 +45,17 @@
  *     extra hidden i18n link loose max min pattern push required role set
  *     simplify step toJSON toString volatile
  *
- * The chained half is read with a balanced walk rather than a regex, so nested
- * call arguments, string literals and template interpolations cannot end a
- * chain early or splice two statements into one.
+ * Both halves are read from the TypeScript compiler's AST, so nested call
+ * arguments, string literals, template interpolations, and comments cannot end
+ * a chain early, splice two statements into one, or be mistaken for a call.
  *
  *   node test/syntax.mjs
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LIB = join(HERE, "..", "lib");
@@ -126,136 +127,70 @@ const modules = readdirSync(LIB)
   .filter((name) => name.endsWith(".js"))
   .sort();
 
-/** Source with comments blanked, so a mention in prose is not read as a call. */
 /**
+ * Parse one built module so comments, strings, nested calls and template
+ * interpolations are interpreted by the TypeScript parser instead of text
+ * scanning.
  * @param {string} name - the module's file name under `lib/`.
- * @returns {string} its source with comments blanked.
+ * @returns {ts.SourceFile} its parsed JavaScript AST.
  */
-function codeOf(name) {
-  return readFileSync(join(LIB, name), "utf8")
-    .replace(/\/\*[\s\S]*?\*\//gu, " ")
-    .replace(/(^|[^:])\/\/[^\n]*/gu, "$1 ");
+function sourceFileOf(name) {
+  const text = readFileSync(join(LIB, name), "utf8");
+  return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
 }
 
 /**
- * Index just past the `)` that closes the group opening at `start` — the caller
- * points `start` at a `(`. Walks the three string literals and template
- * interpolations so a quoted paren cannot close the group early; an
- * interpolation's `${...}` is code again, so it recurses through the same
- * rules. A file whose groups never balance (truncation) ends at `code.length`.
- * @param {string} code - the source to walk.
- * @param {number} start - the index of the opening `(`.
- * @returns {number} the index just past the matching `)`.
+ * Collect every schemastery reference in one module: each `z.<member>` access
+ * (calls and bare references) and each chain of called instance members after
+ * a `z.<factory>(...)` call, as one flat list per match site
+ * (`z.natural().min(1).default(1)` reads `["min", "default"]`).
+ * @param {ts.SourceFile} sourceFile - the module's parsed AST.
+ * @returns {{ staticMembers: string[], chains: string[][] }} source-order references.
  */
-function endOfGroup(code, start) {
-  let depth = 0;
-  for (let i = start; i < code.length; i += 1) {
-    const ch = code[i];
-    if (ch === "(") {
-      depth += 1;
-    } else if (ch === ")") {
-      depth -= 1;
-      if (depth === 0) return i + 1;
-    } else if (ch === '"' || ch === "'") {
-      i = endOfQuoted(code, i, ch);
-    } else if (ch === "`") {
-      i = endOfTemplate(code, i);
-    }
-  }
-  return code.length;
-}
-
-/**
- * Index of the closing quote at or after `start`; a trailing escape is tolerated.
- * @param {string} code - the source to walk.
- * @param {number} start - the index of the opening quote.
- * @param {string} quote - the quote character to close on.
- * @returns {number} the index of the closing quote, or `code.length`.
- */
-function endOfQuoted(code, start, quote) {
-  for (let i = start + 1; i < code.length; i += 1) {
-    if (code[i] === "\\") {
-      i += 1;
-    } else if (code[i] === quote) {
-      return i;
-    }
-  }
-  return code.length;
-}
-
-/**
- * Index of the closing backtick at or after `start`, interpolations included.
- * @param {string} code - the source to walk.
- * @param {number} start - the index of the opening backtick.
- * @returns {number} the index of the closing backtick, or `code.length`.
- */
-function endOfTemplate(code, start) {
-  for (let i = start + 1; i < code.length; i += 1) {
-    if (code[i] === "\\") {
-      i += 1;
-    } else if (code[i] === "`") {
-      return i;
-    } else if (code[i] === "$" && code[i + 1] === "{") {
-      i = endOfBraces(code, i + 1);
-    }
-  }
-  return code.length;
-}
-
-/**
- * Index of the `}` closing the `${` whose `{` sits at `start`, code rules inside.
- * @param {string} code - the source to walk.
- * @param {number} start - the index of the `${`'s `{`.
- * @returns {number} the index of the matching `}`.
- */
-function endOfBraces(code, start) {
-  let depth = 0;
-  for (let i = start; i < code.length; i += 1) {
-    const ch = code[i];
-    if (ch === "{") {
-      depth += 1;
-    } else if (ch === "}") {
-      depth -= 1;
-      if (depth === 0) return i;
-    } else if (ch === '"' || ch === "'") {
-      i = endOfQuoted(code, i, ch);
-    } else if (ch === "`") {
-      i = endOfTemplate(code, i);
-    }
-  }
-  return code.length;
-}
-
-/**
- * The members chained after each `z.<factory>(...)` call, as one flat list per
- * match site: `z.natural().min(1).default(1)` reads `["min", "default"]`. The
- * lookbehind keeps `wsl.exe (`-shaped prose and `a.z.foo()` out; the balanced
- * walk keeps nested-call arguments from ending a chain early.
- * @param {string} code - the source to walk.
- * @returns {string[][]} one flat member list per match site.
- */
-function chainedMembers(code) {
+export function schemasteryUsage(sourceFile) {
+  /** @type {string[]} */
+  const staticMembers = [];
   /** @type {string[][]} */
-  const found = [];
-  const opener = /(?<![\w$."'])z\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g;
-  for (;;) {
-    const open = opener.exec(code);
-    if (open === null) break;
-    let at = endOfGroup(code, opener.lastIndex - 1);
-    const chain = [];
-    for (;;) {
-      const next = /^\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/.exec(code.slice(at, at + 200));
-      if (next === null) break;
-      const member = next[1];
-      if (member === undefined) break;
-      chain.push(member);
-      at = endOfGroup(code, at + next[0].length - 1);
+  const chains = [];
+  /** @param {ts.Node} node - current traversal node. */
+  const visit = (node) => {
+    if (
+      ts.isPropertyAccessExpression(node)
+      && node.questionDotToken === undefined
+      && ts.isIdentifier(node.expression)
+      && node.expression.text === "z"
+    ) {
+      staticMembers.push(node.name.text);
     }
-    if (chain.length > 0) found.push(chain);
-  }
-  return found;
+    if (
+      ts.isCallExpression(node)
+      && node.questionDotToken === undefined
+      && ts.isPropertyAccessExpression(node.expression)
+      && node.expression.questionDotToken === undefined
+      && ts.isIdentifier(node.expression.expression)
+      && node.expression.expression.text === "z"
+    ) {
+      /** @type {string[]} */
+      const chain = [];
+      /** @type {ts.Expression} */
+      let current = node;
+      for (;;) {
+        const access = current.parent;
+        if (!ts.isPropertyAccessExpression(access) || access.expression !== current || access.questionDotToken !== undefined) break;
+        const call = access.parent;
+        if (!ts.isCallExpression(call) || call.expression !== access || call.questionDotToken !== undefined) break;
+        chain.push(access.name.text);
+        current = call;
+      }
+      if (chain.length > 0) chains.push(chain);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return { staticMembers, chains };
 }
 
+function main() {
 let failed = 0;
 for (const name of modules) {
   try {
@@ -285,13 +220,21 @@ try {
 
 /** @type {Map<string, string[]>} */
 const members = new Map();
+/** @type {Map<string, string[]>} */
+const chainedFiles = new Map();
 for (const name of modules) {
-  for (const match of codeOf(name).matchAll(/\bz\.([A-Za-z_$][A-Za-z0-9_$]*)/gu)) {
-    const member = match[1];
-    if (member === undefined) continue;
+  const usage = schemasteryUsage(sourceFileOf(name));
+  for (const member of usage.staticMembers) {
     const callers = members.get(member) ?? [];
     if (!callers.includes(name)) callers.push(name);
     members.set(member, callers);
+  }
+  for (const chain of usage.chains) {
+    for (const member of chain) {
+      const callers = chainedFiles.get(member) ?? [];
+      if (!callers.includes(name)) callers.push(name);
+      chainedFiles.set(member, callers);
+    }
   }
 }
 
@@ -305,18 +248,6 @@ const called = [...members.keys()].sort();
 console.log(`\n${unknown.length === 0 ? "PASS" : "FAIL"}  schemastery members used: ${called.join(", ")}`);
 console.log(`${called.length - unknown.length}/${called.length} members exist on the pinned peer`);
 
-/** @type {Map<string, string[]>} */
-const chainedFiles = new Map();
-for (const name of modules) {
-  for (const chain of chainedMembers(codeOf(name))) {
-    for (const member of chain) {
-      const callers = chainedFiles.get(member) ?? [];
-      if (!callers.includes(name)) callers.push(name);
-      chainedFiles.set(member, callers);
-    }
-  }
-}
-
 const chainUnknown = [...chainedFiles].filter(([member]) => !SCHEMASTERY_INSTANCE_SURFACE.has(member));
 for (const [member, files] of chainUnknown) {
   failed += 1;
@@ -327,3 +258,8 @@ const chained = [...chainedFiles.keys()].sort();
 console.log(`\n${chainUnknown.length === 0 ? "PASS" : "FAIL"}  chained members used: ${chained.join(", ")}`);
 console.log(`${chained.length - chainUnknown.length}/${chained.length} chained members exist on the pinned peer`);
 if (failed > 0) process.exitCode = 1;
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

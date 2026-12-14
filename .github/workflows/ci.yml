@@ -206,15 +206,15 @@ jobs:
       # prefixes so both builds embed identical canonical paths.
       - name: Pin embedded build paths
         run: |
-          echo "RUSTFLAGS=--remap-path-prefix=$(rustc --print sysroot)=/rustc --remap-path-prefix=$PWD=/build" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=--remap-path-prefix=$(rustc --print sysroot)=/rustc --remap-path-prefix=$PWD=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" >> "$GITHUB_ENV"
       - name: Build x86_64 musl
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          cargo zigbuild --release --target x86_64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
+          cargo zigbuild --locked --release --target x86_64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
       - name: Build aarch64 musl
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          cargo zigbuild --release --target aarch64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
+          cargo zigbuild --locked --release --target aarch64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
       # The pinned recipe (rust-src component + the path remap above) reproduces
       # the committed bytes across runners (#118). Require the match: a drift
       # means the committed artifact was not built with this recipe, so rebuild
@@ -396,4 +396,3 @@ jobs:
           path: probe-evidence.txt
           if-no-files-found: ignore
           retention-days: 30
-

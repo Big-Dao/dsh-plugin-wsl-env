@@ -106,6 +106,19 @@ DOCS_RUNTIME=(
   docs/preview.svg
   docs/preview.zh.svg
 )
+
+# Runtime npm dependencies are not peers: the harness loader routes only
+# peerDependencies from the installation, so the mirror needs its own
+# node_modules copy of each package listed in package.json "dependencies".
+# Keep this list in step with that field; yaml currently has no transitive
+# dependencies, so a direct copy of each directory is complete.
+RUNTIME_DEPS=(semver yaml)
+for dep in "${RUNTIME_DEPS[@]}"; do
+  [ -d "$SRC/node_modules/$dep" ] || {
+    echo "sync-to-windows: runtime dependency node_modules/$dep is missing; run pnpm install" >&2
+    exit 1
+  }
+done
 for entry in "${DOCS_RUNTIME[@]}"; do
   TAR_EX+=("--exclude=$entry")
 done
@@ -129,6 +142,16 @@ for entry in "${DOCS_RUNTIME[@]}"; do
   install -D -m 644 "$SRC/$entry" "$DST/$entry"
 done
 
+# Copy runtime dependencies separately: node_modules is excluded from the main
+# tar/diff pass (it also holds the dev tree), but the mirror must be able to
+# resolve these bare imports on its own.
+set +e
+for dep in "${RUNTIME_DEPS[@]}"; do
+  mkdir -p "$DST/node_modules/$dep"
+  tar -C "$SRC/node_modules/$dep" -cf - . 2>>"$TAR_ERR" | tar -C "$DST/node_modules/$dep" -xf - --no-overwrite-dir --touch --no-same-owner --no-same-permissions 2>>"$TAR_ERR"
+done
+set -e
+
 # The mirror is additive: files only in the destination are allowed. A file
 # that the source has but the mirror lacks or differs from is a real failure,
 # even when tar reported only drvfs metadata errors.
@@ -136,6 +159,14 @@ DIFF="$(diff -rq "${DIFF_EX[@]}" "$SRC" "$DST" 2>&1 || true)"
 for entry in "${DOCS_RUNTIME[@]}"; do
   cmp -s "$SRC/$entry" "$DST/$entry" || DIFF="$DIFF
 Files differ: $entry"
+done
+for dep in "${RUNTIME_DEPS[@]}"; do
+  DEP_DIFF="$(diff -rq "$SRC/node_modules/$dep" "$DST/node_modules/$dep" 2>&1 || true)"
+  if [ -n "$DEP_DIFF" ]; then
+    DIFF="$DIFF
+Runtime dependency differs: $dep
+$DEP_DIFF"
+  fi
 done
 PROBLEMS="$(printf '%s\n' "$DIFF" | grep -v -F "Only in $DST" || true)"
 if [ -n "$PROBLEMS" ]; then

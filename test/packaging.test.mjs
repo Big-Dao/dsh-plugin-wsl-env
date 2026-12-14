@@ -61,6 +61,28 @@ const files = manifest.files.map((entry) => entry.path);
 const has = (path) => files.includes(path);
 
 try {
+  check("the Windows mirror sync lists every runtime dependency from package.json", () => {
+    const manifest = /** @type {{ dependencies?: Record<string, string> }} */ (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
+    const sync = readFileSync(join(ROOT, "test", "probe", "sync-to-windows.sh"), "utf8");
+    const match = /^RUNTIME_DEPS=\(([^)]*)\)/mu.exec(sync);
+    assert.ok(match !== null, "sync-to-windows.sh declares RUNTIME_DEPS");
+    const listed = (match[1] ?? "").trim().split(/\s+/u).filter((name) => name.length > 0).sort();
+    assert.deepEqual(listed, Object.keys(manifest.dependencies ?? {}).sort(), "every runtime dependency is copied into the mirror's own node_modules");
+    assert.match(sync, /diff -rq "\$SRC\/node_modules\/\$dep" "\$DST\/node_modules\/\$dep"/u, "the copied runtime dependencies are content-verified");
+  });
+
+  check("native agent rebuilds stay locked and normalize the Cargo home path", () => {
+    const rebuild = readFileSync(join(ROOT, "scripts", "native-rebuild.sh"), "utf8");
+    const ci = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+    /** @type {Array<[string, string]>} */
+    const scripts = [["native-rebuild.sh", rebuild], ["ci.yml", ci]];
+    for (const [name, text] of scripts) {
+      assert.match(text, /cargo zigbuild --locked --release --target/u, `${name} builds both targets with --locked`);
+      assert.match(text, /--remap-path-prefix=.*CARGO_HOME.*=\/cargo/u, `${name} normalizes Cargo registry paths for reproducible binaries`);
+    }
+    assert.ok(readFileSync(join(ROOT, "agent", "native", "crate", "Cargo.lock"), "utf8").includes('name = "rustix"'), "the crate lockfile is committed");
+  });
+
   check("the tarball carries the runtime entrypoints and the CLI scripts", () => {
     for (const path of [
       "lib/index.js",

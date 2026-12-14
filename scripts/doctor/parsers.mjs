@@ -6,6 +6,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import * as semver from "semver";
+import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import { socketIsolationProbeScript } from "../../lib/socket-isolation.js";
 import { ROOT } from "./locale.mjs";
 
@@ -679,42 +681,215 @@ export function parseIni(text) {
 }
 
 /**
+ * Parse one YAML patch/row block through the `yaml` Document API. Syntax
+ * errors make the layer unreadable (undefined), so doctor ignores it and keeps
+ * its conservative defaults; unresolved application tags such as `!!js` are
+ * only warnings and do not reject the document.
+ * @param {string} text - the YAML source.
+ * @returns {ReturnType<typeof parseDocument> | undefined} the document, or undefined when unreadable.
+ */
+function parseDoctorYaml(text) {
+  try {
+    const doc = parseDocument(text.replace(/\r\n/gu, "\n"), { prettyErrors: true });
+    if (doc.errors.length > 0) return undefined;
+    return doc;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Parse a row block string into its root node.
+ * @param {string} block - the YAML text.
+ * @returns {unknown} the root node, or undefined when unreadable.
+ */
+function parseBlockContents(block) {
+  return parseDoctorYaml(block)?.contents;
+}
+
+/**
+ * Render one YAML scalar as the string vocabulary doctor compares against.
+ * `null`/`undefined` (an empty value or an unresolved tag) reads as absent.
+ * @param {unknown} node - a YAML node.
+ * @returns {string | undefined} the scalar text, or undefined when not a readable scalar.
+ */
+function scalarText(node) {
+  if (!isScalar(node)) return undefined;
+  const value = node.value;
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
+  return undefined;
+}
+
+/**
+ * Depth-first search for the first sequence item mapping with `id: <rowId>`,
+ * matching the `- id: <rowId>` line discipline the old text reader applied.
+ * @param {unknown} node - a YAML node.
+ * @param {string} rowId - the row id.
+ * @returns {import("yaml").YAMLMap | undefined} the row mapping.
+ */
+function findRowItem(node, rowId) {
+  if (isSeq(node)) {
+    for (const item of node.items) {
+      if (isMap(item) && scalarText(item.get("id", true)) === rowId) return item;
+      const found = findRowItem(item, rowId);
+      if (found !== undefined) return found;
+    }
+  } else if (isMap(node)) {
+    for (const pair of node.items) {
+      const found = findRowItem(pair.value, rowId);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Find the first mapping pair named `key` in document order, including nested
+ * rows (the old anchor matched the first line anywhere in the block at any
+ * indent). Returning the pair keeps "present with an empty value" distinct
+ * from "absent".
+ * @param {unknown} node - a YAML node.
+ * @param {string} key - the YAML key.
+ * @returns {import("yaml").Pair | undefined} the pair.
+ */
+function findPairDeep(node, key) {
+  if (isMap(node)) {
+    for (const pair of node.items) {
+      if (isScalar(pair.key) && pair.key.value === key) return pair;
+      const found = findPairDeep(pair.value, key);
+      if (found !== undefined) return found;
+    }
+  } else if (isSeq(node)) {
+    for (const item of node.items) {
+      const found = findPairDeep(item, key);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * One key's scalar value as text.
+ * @param {unknown} node - a row/block YAML node.
+ * @param {string} key - the YAML key.
+ * @returns {string | undefined} the scalar, or undefined when unset.
+ */
+function rowKeyFromNode(node, key) {
+  const pair = findPairDeep(node, key);
+  if (pair === undefined) return undefined;
+  const value = pair.value;
+  if (value === null || value === undefined) return undefined;
+  if (isScalar(value)) return scalarText(value);
+  return stringify(value).trim();
+}
+
+/**
+ * One key's list value from the YAML node. Both flow and block sequences are
+ * sequences; a scalar stays a one-item list so a mistaken single value still
+ * reaches validation instead of disappearing.
+ * @param {unknown} node - a row/block YAML node.
+ * @param {string} key - the YAML key.
+ * @returns {string[] | undefined} the items (`[]` for an empty list), or undefined when unset.
+ */
+function rowListFromNode(node, key) {
+  const pair = findPairDeep(node, key);
+  if (pair === undefined) return undefined;
+  const value = pair.value;
+  if (value === null || value === undefined) return [];
+  if (isScalar(value)) {
+    const text = scalarText(value);
+    return text === undefined || text.length === 0 ? [] : [text];
+  }
+  if (isSeq(value)) {
+    /** @type {string[]} */
+    const items = [];
+    for (const item of value.items) {
+      if (isScalar(item)) {
+        const text = scalarText(item);
+        if (text === undefined || text.trim().length === 0) continue;
+        items.push(text);
+      } else if (item !== null && item !== undefined) {
+        const text = stringify(item).trim();
+        if (text.length > 0) items.push(text);
+      }
+    }
+    return items;
+  }
+  return [stringify(value).trim()];
+}
+
+/**
+ * Read and validate `writableRootsByDistro` from a YAML node.
+ * @param {unknown} node - a row/block YAML node.
+ * @returns {Record<string, string[]> | undefined} the overrides, or undefined when absent or unusable.
+ */
+function rowRootsByDistroFromNode(node) {
+  const pair = findPairDeep(node, "writableRootsByDistro");
+  if (pair === undefined) return undefined;
+  const value = pair.value;
+  if (!isMap(value)) return undefined;
+  /** @type {Record<string, string[]>} */
+  const overrides = {};
+  for (const entry of value.items) {
+    const distro = scalarText(entry.key);
+    if (distro === undefined || distro.length === 0 || distro.length > MAX_DISTRO_KEY_LENGTH || !DISTRO_KEY_RE.test(distro)) return undefined;
+    if (!isSeq(entry.value)) return undefined;
+    /** @type {string[]} */
+    const values = [];
+    for (const item of entry.value.items) {
+      if (!isScalar(item) || typeof item.value !== "string") return undefined;
+      values.push(item.value);
+    }
+    overrides[distro] = values;
+  }
+  return overrides;
+}
+
+/**
  * The text of one patch row (`- id: <rowId>` down to the next row at the same
- * or shallower indent). This is the same line discipline the preset helper
- * applies to the shipped patch, so both tools read rows identically by
- * construction.
+ * or shallower indent). The row is located through the YAML document, then
+ * returned with its original formatting and comments intact.
  * @param {string} text - the patch file's text.
  * @param {string} rowId - the row id to extract.
  * @returns {string} the row's text, or "" when the file names no such row.
  */
 export function rowBlock(text, rowId) {
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((line) => new RegExp(`^\\s*- id: ${rowId}\\s*$`).test(line));
-  if (start < 0) return "";
-  const header = /** @type {string} */ (lines[start]);
+  const doc = parseDoctorYaml(text);
+  if (doc === undefined) return "";
+  const row = findRowItem(doc.contents, rowId);
+  if (row === undefined) return "";
+  const normalized = text.replace(/\r\n/gu, "\n");
+  const range = row.range;
+  if (range === undefined || range === null) return stringify([row]).replace(/\s+$/u, "");
+  const startOffset = range[0];
+  const lineStart = startOffset === 0 ? 0 : normalized.lastIndexOf("\n", startOffset - 1) + 1;
+  const lineEnd = normalized.indexOf("\n", lineStart);
+  const header = normalized.slice(lineStart, lineEnd === -1 ? normalized.length : lineEnd);
   const indent = header.length - header.trimStart().length;
-  let end = start + 1;
+  const lines = normalized.split("\n");
+  const startLine = normalized.slice(0, lineStart).split("\n").length - 1;
+  let end = startLine + 1;
   while (end < lines.length) {
-    const line = /** @type {string} */ (lines[end]);
+    const line = lines[end] ?? "";
     if (line.trim().length > 0 && line.length - line.trimStart().length <= indent) break;
     end += 1;
   }
-  return lines.slice(start, end).join("\n");
+  return lines.slice(startLine, end).join("\n");
 }
 
 /**
  * The value one key sets inside a row block: the FIRST occurrence wins, which
  * inside `preset-wsl` means the `wsl-shell` row's value (the command plane is
- * the first-command gate this verdict answers for). Comment lines never match
- * — the anchor requires the key at line start after indent.
+ * the first-command gate this verdict answers for). Comments are ignored by
+ * the YAML parser.
  * @param {string} block - the row block's text.
  * @param {string} key - the YAML key.
- * @returns {string | undefined} the scalar with quotes stripped, or undefined when unset.
+ * @returns {string | undefined} the scalar with quotes resolved, or undefined when unset.
  */
 export function rowKey(block, key) {
-  const match = new RegExp(`^\\s*${key}: (.*)$`, "m").exec(block);
-  if (match === null) return undefined;
-  return (/** @type {RegExpExecArray} */ (match)[1] ?? "").trim().replace(/^['"]|['"]$/g, "");
+  return rowKeyFromNode(parseBlockContents(block), key);
 }
 
 /**
@@ -728,35 +903,7 @@ export function rowKey(block, key) {
  * @returns {string[] | undefined} the items (`[]` for an empty list), or undefined when unset.
  */
 export function rowList(block, key) {
-  const lines = block.split(/\r?\n/);
-  for (let index = 0; index < lines.length; index += 1) {
-    const match = new RegExp(`^(\\s*)${key}:\\s*(.*)$`).exec(/** @type {string} */ (lines[index]));
-    if (match === null) continue;
-    const indent = (match[1] ?? "").length;
-    const value = (match[2] ?? "").replace(/\s+#.*$/u, "").trim();
-    if (value.startsWith("[")) {
-      const inner = value.slice(1, value.endsWith("]") ? -1 : undefined);
-      /** @type {string[]} */
-      const items = [];
-      for (const item of inner.matchAll(/'([^']*)'|"([^"]*)"|([^,\s][^,]*)/gu)) {
-        const raw = (item[1] ?? item[2] ?? item[3] ?? "").trim();
-        if (raw.length > 0) items.push(raw.replace(/^['"]|['"]$/g, ""));
-      }
-      return items;
-    }
-    if (value.length > 0) return [value.replace(/^['"]|['"]$/g, "")];
-    /** @type {string[]} */
-    const items = [];
-    for (let next = index + 1; next < lines.length; next += 1) {
-      const line = /** @type {string} */ (lines[next]);
-      if (line.trim().length === 0 || line.trim().startsWith("#")) continue;
-      const item = /^(\s*)-\s+(.*)$/.exec(line);
-      if (item === null || (item[1] ?? "").length <= indent) break;
-      items.push((item[2] ?? "").trim().replace(/^['"]|['"]$/g, ""));
-    }
-    return items;
-  }
-  return undefined;
+  return rowListFromNode(parseBlockContents(block), key);
 }
 
 /** The longest distro name a `writableRootsByDistro` key may carry (the runtime's own limit). */
@@ -766,7 +913,7 @@ const DISTRO_KEY_RE = /^[A-Za-z0-9._-]+$/u;
 
 /**
  * Read one row's `writableRootsByDistro` as the policy editor writes it: a
- * one-line YAML flow mapping (JSON). Something unparsable, non-object or
+ * one-line YAML flow mapping. Something unparsable, non-object or
  * wrongly shaped reads as "the row carries no override" rather than as an
  * error: the runtime refuses a malformed map on its own, and the doctor's
  * job here is to answer for the config it can understand. An empty list is a
@@ -776,22 +923,7 @@ const DISTRO_KEY_RE = /^[A-Za-z0-9._-]+$/u;
  * @returns {Record<string, string[]> | undefined} the overrides, or undefined when the key is absent or unusable.
  */
 export function rowRootsByDistro(block) {
-  const raw = rowKey(block, "writableRootsByDistro");
-  if (raw === undefined) return undefined;
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-    /** @type {Record<string, string[]>} */
-    const overrides = {};
-    for (const [distro, values] of Object.entries(parsed)) {
-      if (distro.length === 0 || distro.length > MAX_DISTRO_KEY_LENGTH || !DISTRO_KEY_RE.test(distro)) return undefined;
-      if (!Array.isArray(values) || !values.every((value) => typeof value === "string")) return undefined;
-      overrides[distro] = [...values];
-    }
-    return overrides;
-  } catch {
-    return undefined;
-  }
+  return rowRootsByDistroFromNode(parseBlockContents(block));
 }
 
 /**
@@ -810,34 +942,35 @@ export function effectiveConfig(dshHome, root) {
   /** @type {EffectiveConfig} */
   let config = { distro: "auto", sessionSandbox: "auto", agentBackend: "auto", sandbox: "true", maskWindowsDrive: "false", interopVisibility: "", writableRoots: [], writableRootsFs: [], writableRootsByDistro: undefined, writableRootsFsByDistro: undefined, writableRootsSandboxByDistro: undefined, denyReads: [], denyReadsFs: [], denyReadsSubprocess: [], socketIsolation: "off", source: "the shipped preset", overrides: [] };
   let recognized = false;
-  const shipped = readFileSync(join(root, "cordis.patch.yml"), "utf8");
-  const preset = rowBlock(shipped, "preset-wsl");
-  const routing = rowBlock(shipped, "fs-routing");
-  const shippedSubprocess = rowBlock(shipped, "subprocess-wsl");
-  const shippedShell = rowBlock(preset, "wsl-shell");
-  const shippedFs = rowBlock(preset, "wsl-fs");
-  const shippedSandbox = rowBlock(shipped, "sandbox-wsl");
-  config.writableRoots = rowList(shippedShell, "writableRoots") ?? [];
-  config.writableRootsFs = rowList(shippedFs, "writableRoots") ?? [];
-  config.writableRootsByDistro = rowRootsByDistro(shippedShell);
-  config.writableRootsFsByDistro = rowRootsByDistro(shippedFs);
-  config.writableRootsSandboxByDistro = rowRootsByDistro(shippedSandbox);
-  config.denyReads = rowList(rowBlock(preset, "wsl-shell"), "denyReads") ?? [];
-  config.denyReadsFs = rowList(rowBlock(preset, "wsl-fs"), "denyReads") ?? [];
-  config.denyReadsSubprocess = rowList(shippedSubprocess, "denyReads") ?? [];
-  const distro = rowKey(preset, "distro");
-  const sessionSandbox = rowKey(preset, "sessionSandbox");
-  const agentBackend = rowKey(preset, "agentBackend");
+  const shippedDoc = parseDoctorYaml(readFileSync(join(root, "cordis.patch.yml"), "utf8"));
+  const shipped = shippedDoc?.contents;
+  const preset = findRowItem(shipped, "preset-wsl");
+  const routing = findRowItem(shipped, "fs-routing");
+  const shippedSubprocess = findRowItem(shipped, "subprocess-wsl");
+  const shippedShell = findRowItem(preset, "wsl-shell");
+  const shippedFs = findRowItem(preset, "wsl-fs");
+  const shippedSandbox = findRowItem(shipped, "sandbox-wsl");
+  config.writableRoots = rowListFromNode(shippedShell, "writableRoots") ?? [];
+  config.writableRootsFs = rowListFromNode(shippedFs, "writableRoots") ?? [];
+  config.writableRootsByDistro = rowRootsByDistroFromNode(shippedShell);
+  config.writableRootsFsByDistro = rowRootsByDistroFromNode(shippedFs);
+  config.writableRootsSandboxByDistro = rowRootsByDistroFromNode(shippedSandbox);
+  config.denyReads = rowListFromNode(shippedShell, "denyReads") ?? [];
+  config.denyReadsFs = rowListFromNode(shippedFs, "denyReads") ?? [];
+  config.denyReadsSubprocess = rowListFromNode(shippedSubprocess, "denyReads") ?? [];
+  const distro = rowKeyFromNode(preset, "distro");
+  const sessionSandbox = rowKeyFromNode(preset, "sessionSandbox");
+  const agentBackend = rowKeyFromNode(preset, "agentBackend");
   // Confinement is on when ANY surface turns it on: the command row
   // (`wsl-shell`), the file row (`wsl-fs`), or the mutation fence
   // (`fs-routing`). The single effective key answers "does anything need
   // bubblewrap", which is the question the sandbox checks and the verdict ask.
-  const shellSandbox = rowKey(rowBlock(preset, "wsl-shell"), "sandbox");
-  const fsSandbox = rowKey(rowBlock(preset, "wsl-fs"), "sandbox");
-  const routingSandbox = rowKey(routing, "sandbox");
+  const shellSandbox = rowKeyFromNode(shippedShell, "sandbox");
+  const fsSandbox = rowKeyFromNode(shippedFs, "sandbox");
+  const routingSandbox = rowKeyFromNode(routing, "sandbox");
   const sandbox = shellSandbox ?? fsSandbox ?? routingSandbox;
-  const maskWindowsDrive = rowKey(preset, "maskWindowsDrive") ?? rowKey(routing, "maskWindowsDrive");
-  const interopVisibility = rowKey(preset, "interopVisibility") ?? rowKey(routing, "interopVisibility");
+  const maskWindowsDrive = rowKeyFromNode(preset, "maskWindowsDrive") ?? rowKeyFromNode(routing, "maskWindowsDrive");
+  const interopVisibility = rowKeyFromNode(preset, "interopVisibility") ?? rowKeyFromNode(routing, "interopVisibility");
   if (sessionSandbox !== undefined) {
     recognized = true;
     config = {
@@ -855,7 +988,7 @@ export function effectiveConfig(dshHome, root) {
       denyReads: config.denyReads,
       denyReadsFs: config.denyReadsFs,
       denyReadsSubprocess: config.denyReadsSubprocess,
-      socketIsolation: rowKey(preset, "socketIsolation") ?? rowKey(routing, "socketIsolation") ?? "off",
+      socketIsolation: rowKeyFromNode(preset, "socketIsolation") ?? rowKeyFromNode(routing, "socketIsolation") ?? "off",
       source: "the shipped preset",
       overrides: [],
     };
@@ -870,16 +1003,20 @@ export function effectiveConfig(dshHome, root) {
     /** @type {string[]} */
     const changed = [];
     const next = { ...config };
-    const layerPreset = rowBlock(text, "preset-wsl");
-    const layerRouting = rowBlock(text, "fs-routing");
-    const layerSubprocess = rowBlock(text, "subprocess-wsl");
-    const layerSandbox = rowBlock(text, "sandbox-wsl");
-    const layerShellRoots = rowList(rowBlock(layerPreset, "wsl-shell"), "writableRoots");
-    const layerFsRoots = rowList(rowBlock(layerPreset, "wsl-fs"), "writableRoots");
-    const layerSandboxRoots = rowList(layerSandbox, "writableRoots");
-    const layerShellRootsByDistro = rowRootsByDistro(rowBlock(layerPreset, "wsl-shell"));
-    const layerFsRootsByDistro = rowRootsByDistro(rowBlock(layerPreset, "wsl-fs"));
-    const layerSandboxRootsByDistro = rowRootsByDistro(layerSandbox);
+    const layerDoc = parseDoctorYaml(text);
+    const layerRoot = layerDoc?.contents;
+    const layerPreset = findRowItem(layerRoot, "preset-wsl");
+    const layerRouting = findRowItem(layerRoot, "fs-routing");
+    const layerSubprocess = findRowItem(layerRoot, "subprocess-wsl");
+    const layerSandbox = findRowItem(layerRoot, "sandbox-wsl");
+    const layerShell = findRowItem(layerPreset, "wsl-shell");
+    const layerFs = findRowItem(layerPreset, "wsl-fs");
+    const layerShellRoots = rowListFromNode(layerShell, "writableRoots");
+    const layerFsRoots = rowListFromNode(layerFs, "writableRoots");
+    const layerSandboxRoots = rowListFromNode(layerSandbox, "writableRoots");
+    const layerShellRootsByDistro = rowRootsByDistroFromNode(layerShell);
+    const layerFsRootsByDistro = rowRootsByDistroFromNode(layerFs);
+    const layerSandboxRootsByDistro = rowRootsByDistroFromNode(layerSandbox);
     if (layerShellRoots !== undefined && JSON.stringify(layerShellRoots) !== JSON.stringify(next.writableRoots)) {
       next.writableRoots = layerShellRoots;
       changed.push("writableRoots");
@@ -904,10 +1041,10 @@ export function effectiveConfig(dshHome, root) {
       next.writableRootsSandboxByDistro = layerSandboxRootsByDistro;
       changed.push("writableRootsByDistro (sandbox-wsl)");
     }
-    const layerShellDeny = rowList(rowBlock(layerPreset, "wsl-shell"), "denyReads");
-    const layerFsDeny = rowList(rowBlock(layerPreset, "wsl-fs"), "denyReads");
-    const layerSubDeny = rowList(layerSubprocess, "denyReads");
-    const layerSandboxDeny = rowList(layerSandbox, "denyReads");
+    const layerShellDeny = rowListFromNode(layerShell, "denyReads");
+    const layerFsDeny = rowListFromNode(layerFs, "denyReads");
+    const layerSubDeny = rowListFromNode(layerSubprocess, "denyReads");
+    const layerSandboxDeny = rowListFromNode(layerSandbox, "denyReads");
     if (layerShellDeny !== undefined && JSON.stringify(layerShellDeny) !== JSON.stringify(next.denyReads)) {
       next.denyReads = layerShellDeny;
       changed.push("denyReads");
@@ -928,11 +1065,11 @@ export function effectiveConfig(dshHome, root) {
       [layerPreset, ["distro", "sessionSandbox", "agentBackend", "sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]],
       [layerRouting, ["sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]],
     ]) {
-      const source = /** @type {string} */ (block);
+      const source = block;
       /** The scalar keys the overlay may change; `source`/`overrides` are bookkeeping, not overlay inputs. */
       const scalar = /** @type {const} */ (["distro", "sessionSandbox", "agentBackend", "sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]);
       for (const key of /** @type {string[]} */ (keys)) {
-        const value = rowKey(source, key);
+        const value = rowKeyFromNode(source, key);
         if (value === undefined || value === next[/** @type {keyof EffectiveConfig} */ (key)]) continue;
         const normalized = key === "distro" && value === "" ? "auto" : key === "sessionSandbox" ? (value === "false" ? "false" : value === "auto" ? "auto" : "true") : value;
         if (normalized === next[/** @type {keyof EffectiveConfig} */ (key)]) continue;
@@ -954,79 +1091,55 @@ export function effectiveConfig(dshHome, root) {
  * ranges are floor ranges (`>=`) and caret ranges (`^`), and the
  * devDependencies carry exact pins — those three shapes are all this
  * understands; anything else is reported as unchecked rather than guessed at.
- * The floor is the plugin's own compatibility claim, so it compares plainly
- * against the floor version; the semver gate that excludes other lines'
- * prereleases is an installer concern, not this check's.
+ * `includePrerelease` keeps the old policy: every prerelease on the supported
+ * line is ordered against the floor, including another patch's prerelease.
  * @param {string} installed - the installed version.
  * @param {string} range - the declared peer range.
  * @returns {boolean | undefined} true/false, or undefined for an unsupported shape.
  */
 export function peerSatisfied(installed, range) {
-  if (range.startsWith(">=")) return compareVersions(installed, range.slice(2)) >= 0;
-  if (range.startsWith("^")) {
-    const [major, minor, patch] = range.slice(1).split(".");
-    return compareVersions(installed, `${major}.${minor}.${patch ?? "0"}`) >= 0
-      && installed.split(".")[0] === major
-      && (major !== "0" || installed.split(".")[1] === minor);
+  if (range.startsWith(">=") || range.startsWith("^")) {
+    if (semver.validRange(range) === null) return undefined;
+    return semver.satisfies(installed, range, { includePrerelease: true });
   }
-  if (/^[0-9]/.test(range)) return installed === range;
+  if (/^[0-9]/.test(range)) {
+    const pinned = normalizeVersion(range);
+    const actual = normalizeVersion(installed);
+    if (pinned === undefined || actual === undefined) return undefined;
+    return semver.eq(actual, pinned);
+  }
   return undefined;
 }
 
 /**
- * Compare two semver-ish versions (prerelease sorts below its release).
+ * Normalize a version through `semver`, accepting the loose partial forms the
+ * old tolerant parser handled (for example `4` or `4.0`) as well as full
+ * versions with prerelease/build parts.
+ * @param {string} value - one version.
+ * @returns {string | undefined} the canonical semver, or undefined when unreadable.
+ */
+function normalizeVersion(value) {
+  const valid = semver.valid(value);
+  if (valid !== null) return valid;
+  return semver.coerce(value, { includePrerelease: true })?.version;
+}
+
+/**
+ * Compare two versions with semver precedence (prerelease sorts below its
+ * release, prerelease identifiers compare per semver §11). Invalid values do
+ * not throw: they sort below readable versions.
  * @param {string} left - the first version.
  * @param {string} right - the second version.
  * @returns {number} negative, zero or positive like a comparator.
  */
 export function compareVersions(left, right) {
-  /**
-   * @param {string} value - one version.
-   * @returns {{ major: number, minor: number, patch: number, pre: string }} its parts.
-   */
-  const split = (value) => {
-    const [rawBase, pre = ""] = value.split("-", 2);
-    const base = rawBase ?? "";
-    const parts = base.split(".").map((part) => Number(part.replace(/\D.*$/u, "")) || 0);
-    return { major: parts[0] ?? 0, minor: parts[1] ?? 0, patch: parts[2] ?? 0, pre };
-  };
-  const a = split(left);
-  const b = split(right);
-  if (a.major !== b.major) return a.major - b.major;
-  if (a.minor !== b.minor) return a.minor - b.minor;
-  if (a.patch !== b.patch) return a.patch - b.patch;
-  if (a.pre === b.pre) return 0;
-  if (a.pre === "") return 1;
-  if (b.pre === "") return -1;
-  return comparePrerelease(a.pre, b.pre);
-}
-
-/**
- * Compare two prerelease strings by semver §11: dot-separated identifiers,
- * numeric ones numerically and below alphanumeric ones, the rest lexically,
- * a longer list above its own prefix. Plain `localeCompare` would order
- * `rc.10` below `rc.9`.
- * @param {string} left - the first prerelease.
- * @param {string} right - the second prerelease.
- * @returns {number} negative, zero or positive like a comparator.
- */
-function comparePrerelease(left, right) {
-  const a = left.split(".");
-  const b = right.split(".");
-  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-    const x = a[i];
-    const y = b[i];
-    if (x === undefined) return -1;
-    if (y === undefined) return 1;
-    if (x === y) continue;
-    const numericX = /^\d+$/.test(x);
-    const numericY = /^\d+$/.test(y);
-    if (numericX && numericY) return Number(x) - Number(y);
-    if (numericX) return -1;
-    if (numericY) return 1;
-    return x < y ? -1 : 1;
+  const a = normalizeVersion(left);
+  const b = normalizeVersion(right);
+  if (a === undefined || b === undefined) {
+    if (a === b) return 0;
+    return a === undefined ? -1 : 1;
   }
-  return 0;
+  return semver.compare(a, b);
 }
 
 /** The private env contract: the peer set the spawning host process resolved. */

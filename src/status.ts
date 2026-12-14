@@ -487,12 +487,21 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
   const statePath = options.statePath ?? defaultStatePath();
   const verdicts = new Map<string, CachedVerdict>();
   /**
-   * The runs in flight, by distro and mode. A second request for the same
-   * run joins it instead of starting another doctor: two concurrent sweeps
-   * of one distro saturate `wsl.exe`, and whichever answer landed second
-   * used to win the stored result.
+   * The run currently owning each distro (one at a time, whatever its mode)
+   * and the mode that run serves. A second request for the same mode joins
+   * it; a different mode queues behind it, so a background quick result can
+   * never overwrite a repair that is still running.
    */
   const inflight = new Map<string, Promise<DistroStatusView>>();
+  const inflightMode = new Map<string, string>();
+  /**
+   * Invalidation epochs, bumped by `clear()`. A run only commits its verdict
+   * (and writes the store) when its distro's epoch is still the one captured
+   * when the request arrived — a cleared result must not be resurrected by a
+   * late completion.
+   */
+  const epochs = new Map<string, number>();
+  const epochOf = (distro: string): number => epochs.get(distro) ?? 0;
   let list: { at: number; names: string[] } | undefined;
 
   // Restore the last successful results before the first request. The stored
@@ -545,6 +554,7 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
     refresh: boolean,
     mode: "quick" | "full" | "repair" | "install" | "system",
     source: "user" | "background",
+    epoch: number,
   ): Promise<DistroStatusView> => {
     const cached = verdicts.get(distro);
     // A background refresh is the page load's courtesy re-check of a QUICK
@@ -616,8 +626,10 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
     // background refresh must overwrite the last good result rather than
     // leave a stale success on screen. The store keeps the truth; the panel
     // shows the error and offers the retry.
-    verdicts.set(distro, { at, view });
-    writeStored(statePath, verdicts);
+    if (epochOf(distro) === epoch) {
+      verdicts.set(distro, { at, view });
+      writeStored(statePath, verdicts);
+    }
     return present(view, false);
   };
 
@@ -638,15 +650,22 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
     mode: "quick" | "full" | "repair" | "install" | "system" = "quick",
     source: "user" | "background" = "user",
   ): Promise<DistroStatusView> => {
-    const key = `${distro}\u0000${mode}`;
-    const running = inflight.get(key);
-    if (running !== undefined) return running;
-    const pending = run(distro, refresh, mode, source);
-    inflight.set(key, pending);
+    const epoch = epochOf(distro);
+    const running = inflight.get(distro);
+    if (running !== undefined && inflightMode.get(distro) === mode) return running;
+    const pending = running === undefined
+      ? run(distro, refresh, mode, source, epoch)
+      : running.catch(() => undefined).then(() => run(distro, refresh, mode, source, epoch));
+    inflight.set(distro, pending);
+    inflightMode.set(distro, mode);
     // The entry leaves with the run whatever its outcome; the promise stored
-    // is the one later callers join, never a derived one.
+    // is the one later callers join, never a derived one. A later mode's
+    // queued promise has replaced the map entry, so this forget leaves it be.
     const forget = () => {
-      if (inflight.get(key) === pending) inflight.delete(key);
+      if (inflight.get(distro) === pending) {
+        inflight.delete(distro);
+        inflightMode.delete(distro);
+      }
     };
     void pending.then(forget, forget);
     return pending;
@@ -662,10 +681,13 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
   const clear = (distro: string | null): ClearReply => {
     let cleared: number;
     if (distro === null) {
+      const touched = new Set<string>([...epochs.keys(), ...inflight.keys(), ...verdicts.keys()]);
       cleared = verdicts.size;
       verdicts.clear();
+      for (const name of touched) epochs.set(name, epochOf(name) + 1);
     } else {
       cleared = verdicts.delete(distro) ? 1 : 0;
+      epochs.set(distro, epochOf(distro) + 1);
     }
     writeStored(statePath, verdicts);
     return distro === null ? { cleared } : { cleared, distro };
@@ -674,6 +696,15 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
   return async (request: Request): Promise<Response> => {
     if (request.method !== "GET" && request.method !== "POST" && request.method !== "DELETE") {
       return json({ error: t("statusMethodNotAllowed", {}) }, 405);
+    }
+    // State-changing routes demand the JSON content-type the panel sends.
+    // A cross-origin form POST cannot set it, so a simple-request CSRF cannot
+    // trigger the repair/install/system actions or clear stored results.
+    if (request.method === "POST" || request.method === "DELETE") {
+      const essence = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+      if (essence !== "application/json") {
+        return json({ error: "state-changing status requests require an application/json content-type" }, 415);
+      }
     }
     const url = new URL(request.url);
     const requested = url.searchParams.get("distro");

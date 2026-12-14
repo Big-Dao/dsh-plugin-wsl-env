@@ -105,19 +105,37 @@ set -u
 # NUL-bearing feeds (docs/LIMITATIONS.md). Every known consumer parses
 # line-oriented stdin that tolerates a missing final newline.
 PROTO_VERSION=7
+AGENT_FS_WORKER=0
+AGENT_SELF=$0
+case $AGENT_SELF in /*) ;; *) AGENT_SELF=$(pwd)/$AGENT_SELF ;; esac
+if [ "${1:-}" = "--fs-worker" ]; then
+  # A filesystem request's worker is this same script re-executed under
+  # `setsid`, so it is its own process-group leader and a timeout/cancel's
+  # group signal reaches the coreutils it spawned (mv, ln, base64, ...), not
+  # only the shell that forked them. The parent owns the shared temp dir.
+  AGENT_FS_WORKER=1
+  shift
+  TMPDIR_AGENT=${1:-}
+  [ -n "$TMPDIR_AGENT" ] && [ -d "$TMPDIR_AGENT" ] || exit 2
+  shift
+else
 # The pid rides the dir name so the boot sweep can ask the kernel whether
 # the owner is alive instead of guessing from mtimes.
-TMPDIR_AGENT=$(mktemp -d "${TMPDIR:-/tmp}/wsl-agent.$$.XXXXXX")
+  TMPDIR_AGENT=$(mktemp -d "${TMPDIR:-/tmp}/wsl-agent.$$.XXXXXX")
+fi
 OUT_FILE="$TMPDIR_AGENT/out"
 ERR_FILE="$TMPDIR_AGENT/err"
 # The staging path rides a file, not a variable: FS handlers run in a forked
 # subshell, whose assignments never reach this shell's EXIT trap.
-trap 'exit_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null); [ -z "$exit_staging" ] || rm -rf -- "$exit_staging"; rm -rf "$TMPDIR_AGENT"; [ -z "${WATCHDOG_PID:-}" ] || kill "$WATCHDOG_PID" 2>/dev/null; exit 0' EXIT
+if [ "$AGENT_FS_WORKER" = 0 ]; then
+  trap 'exit_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null); [ -z "$exit_staging" ] || rm -rf -- "$exit_staging"; rm -rf "$TMPDIR_AGENT"; [ -z "${WATCHDOG_PID:-}" ] || kill "$WATCHDOG_PID" 2>/dev/null; exit 0' EXIT
+fi
 
 # The content identity of this script file, reported in the handshake: the
 # host hashes its own shipped copy and refuses an agent whose file differs.
 # cut with an explicit space: sha256sum separates hash and file with spaces,
 # and the default tab delimiter would leave the whole line in the field.
+if [ "$AGENT_FS_WORKER" = 0 ]; then
 AGENT_DIGEST=$(sha256sum -- "$0" 2>/dev/null | cut -d' ' -f1)
 
 # Bounded cleanup: temp dirs from agents whose host died without giving them
@@ -172,6 +190,7 @@ case ${DSH_AGENT_LEASE_MS:-} in
        WATCHDOG_PID=$!
      fi ;;
 esac
+fi
 
 # The request currently in flight, for KILL and for the exit trap.
 CURRENT_PID=
@@ -238,6 +257,9 @@ cancel_current() {
 
 trap shutdown TERM INT HUP
 trap cancel_current USR1
+if [ "$AGENT_FS_WORKER" = 1 ]; then
+  trap - TERM INT HUP USR1
+fi
 
 # Whether EXEC requests can run as their own session. `setsid` makes the
 # request process a session AND process-group leader (pid = pgid), which is
@@ -259,8 +281,11 @@ timeout_watcher() {
   # stuck command cannot hang the request forever.
   sleep "$1"
   kill_request TERM "$2"
-  sleep "${3:-3}"
-  kill_request KILL "$2"
+  # The KILL rides a detached sleeper: the foreground wait returns as soon as
+  # the request's leader dies, and the caller used to cancel THIS watcher
+  # right there — taking the pending KILL with it. A descendant that ignored
+  # TERM (now reachable in the FS worker's own group too) would survive.
+  ( sleep "${3:-3}"; kill_request KILL "$2" ) </dev/null >/dev/null 2>&1 &
 }
 
 # Capture one request's output and answer with RES. $1 = request id, $2 =
@@ -328,7 +353,17 @@ run_capture() {
   CANCELLED=0
   [ "$mode" = subshell ] && rm -f -- "$TMPDIR_AGENT/staging"
   if [ "$mode" = subshell ]; then
-    ( "$@" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
+    if [ -n "$SETSID" ]; then
+      # One argument per line: a write's content can exceed argv's limit, and
+      # the job file keeps the worker re-exec free of the payload size.
+      : >"$TMPDIR_AGENT/worker.args"
+      for worker_arg in "$@"; do
+        printf '%s\n' "$worker_arg" >>"$TMPDIR_AGENT/worker.args"
+      done
+      ( exec setsid sh "$AGENT_SELF" --fs-worker "$TMPDIR_AGENT" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
+    else
+      ( "$@" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
+    fi
   elif [ -n "$SETSID" ]; then
     ( exec setsid "$@" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
   else
@@ -365,6 +400,7 @@ run_capture() {
   CURRENT_PID=
   CURRENT_ID=
   CANCELLED=0
+  [ "$mode" = subshell ] && rm -f -- "$TMPDIR_AGENT/worker.args"
   if [ -n "$watcher_pid" ]; then
     kill "$watcher_pid" 2>/dev/null
     wait "$watcher_pid" 2>/dev/null
@@ -867,6 +903,19 @@ fs_move() {
       fs_fail io "$err"
     }
   fi
+  # The destination guard was checked before the copy; re-verify it one
+  # syscall before publication, the same window `fs_write` closes.
+  if [ "$dexp" != "-" ]; then
+    if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
+      drop_staging
+      fs_fail stale "cannot move \"$src\" to \"$dst\": file no longer exists"
+    fi
+    version=$(fs_version "$dst")
+    if [ "$version" != "$dexp" ]; then
+      drop_staging
+      fs_fail stale "cannot move \"$src\" to \"$dst\": file changed since it was read"
+    fi
+  fi
   if [ "$guard" = "no-replace" ]; then
     if [ -e "$dst" ] || [ -L "$dst" ]; then
       drop_staging
@@ -988,6 +1037,20 @@ fs_dispatch() {
   esac
 }
 
+if [ "$AGENT_FS_WORKER" = 1 ]; then
+  set --
+  while IFS= read -r worker_arg; do
+    set -- "$@" "$worker_arg"
+  done <"$TMPDIR_AGENT/worker.args"
+  worker_fn=${1:-}
+  [ "$#" -gt 0 ] && shift
+  case $worker_fn in
+    fs_dispatch|fs_batch_runner) "$worker_fn" "$@" ;;
+    *) exit 2 ;;
+  esac
+  exit $?
+fi
+
 printf 'HELLO|wsl-agent|%s|%s|%s|%s\n' "$PROTO_VERSION" "$AGENT_DIGEST" "$$" batch
 
 while IFS= read -r line; do
@@ -1051,6 +1114,18 @@ while IFS= read -r line; do
       EXEC_STDIN=
       cwd=$(b64dec "$cwd_b64")
       if ! cd "$cwd" 2>/dev/null; then
+        # The frame's argv (and optional stdin) lines still follow on the
+        # wire. Consume every declared one; leaving them in the top-level
+        # read loop turned payload base64 into bogus frames and could even
+        # dispatch a line that happens to spell PING/SHUTDOWN.
+        n=0
+        while [ "$n" -lt "$nargs" ]; do
+          IFS= read -r arg_b64 || exit 0
+          n=$((n + 1))
+        done
+        if [ "$stdin_flag" = 1 ]; then
+          IFS= read -r stdin_b64 || exit 0
+        fi
         printf 'ERR|%s|cwd|%s\n' "$req_id" "$(printf '%s' "$cwd" | base64 | tr -d '\n')"
         continue
       fi

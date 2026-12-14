@@ -28,6 +28,7 @@ import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { SandboxInvalidRootError, SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
 import { WslShellExecutor, WslFileSystem } from "../lib/index.js";
+import { WslRoutingFileSystem } from "../lib/fs-routing.js";
 import { resetDenyReadsCache } from "../lib/deny-reads.js";
 import { resetSocketIsolationCache } from "../lib/socket-isolation.js";
 import { newTally, runCheck, skip, skipNote } from "./skip.mjs";
@@ -154,7 +155,10 @@ const listRow = (name, type, linuxPath) => ({ name, type, target: { displayPath:
  * @param {boolean} verdict - what `usable` resolves to.
  * @returns {WslFileSystem["sandbox"]} the stub, as the property's declared core.
  */
-const coreStub = (verdict) => /** @type {WslFileSystem["sandbox"]} */ (/** @type {unknown} */ ({ usable: async () => verdict }));
+const coreStub = (verdict) => /** @type {WslFileSystem["sandbox"]} */ (/** @type {unknown} */ ({
+  usable: async () => verdict,
+  checkWorkspaceRoot: async () => {},
+}));
 
 /**
  * The sandbox facts the executor stamps at settlement: the upstream
@@ -359,6 +363,16 @@ check("sandboxMode reports the policy while the sandbox is on, undefined when of
   assert.equal(off.fs.sandboxMode, undefined);
 });
 
+check("fs-routing carries interopVisibility into its distro backend profile", () => {
+  const ctx = new Context();
+  const router = new WslRoutingFileSystem(ctx, WslRoutingFileSystem.Config({ interopVisibility: "masked" }));
+  const routed = /** @type {{ distroConfig?: { maskWindowsDrive?: boolean } }} */ (/** @type {unknown} */ (router));
+  assert.equal(routed.distroConfig?.maskWindowsDrive, true, "masked interop must mask /mnt for the routed distro backend");
+  const visible = new WslRoutingFileSystem(new Context(), WslRoutingFileSystem.Config({ interopVisibility: "visible", maskWindowsDrive: true }));
+  const visibleRouted = /** @type {{ distroConfig?: { maskWindowsDrive?: boolean } }} */ (/** @type {unknown} */ (visible));
+  assert.equal(visibleRouted.distroConfig?.maskWindowsDrive, false, "an explicit visible stance overrides the legacy maskWindowsDrive flag");
+});
+
 check("the real agentSubstrate wiring builds over the shared agent and keeps stage-two routing", async () => {
   const { fs } = makeFs();
   delete (/** @type {{ agentSubstrate?: unknown }} */ (/** @type {unknown} */ (fs))).agentSubstrate; // undo the test override: exercise the REAL wiring
@@ -407,6 +421,36 @@ check("with sessionSandbox, a confined mutation runs in the shared session runti
   assert.equal(acquired.length, 1, "one runtime per session key");
   await fs.disposeSessionRuntimes();
   assert.deepEqual(released, ["fs-runtime"], "disposing the provider releases the runtime");
+});
+
+check("with sessionSandbox, a workspace symlink is refused before the runtime is acquired", async () => {
+  const { fs } = makeFs({ sessionSandbox: true });
+  /** @type {{ distro: string, root: string } | undefined} */
+  let checked;
+  fs.sandbox = /** @type {WslFileSystem["sandbox"]} */ (/** @type {unknown} */ ({
+    usable: async () => true,
+    checkWorkspaceRoot: async (/** @type {string} */ distro, /** @type {string} */ root) => {
+      checked = { distro, root };
+      throw new Error("use the physical directory path \"/real\"; symlinked grants are not supported");
+    },
+  }));
+  fs.sessionScopeProbe = async () => "ok";
+  let acquired = 0;
+  fs.sessionRuntimes = /** @type {WslFileSystem["sessionRuntimes"]} */ (/** @type {unknown} */ ({
+    /** @param {{ distro: string, wslPath: string, workspaceRoot: string, mode: string, sessionId?: string }} request - the runtime request. */
+    acquire: (request) => {
+      acquired += 1;
+      return { key: "fs-runtime", unit: "u", agent: asAgent({ exec: async () => ({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } }) }), distro: request.distro, wslPath: "wsl.exe", refs: 1, sessionId: request.sessionId ?? "" };
+    },
+    holds: () => true,
+    release: async () => {},
+  }));
+  await assert.rejects(
+    () => fs.mutationAgent({ mode: "workspace-write", workspaceRoot: WORKSPACE, sessionId: "session-a" }),
+    /symlinked grants are not supported/,
+  );
+  assert.deepEqual(checked, { distro: DISTRO, root: "/home/andy/proj" });
+  assert.equal(acquired, 0, "a symlinked workspace never reaches the writable bind");
 });
 
 check("with sessionSandbox, a failed preflight refuses the mutation with the remedy", async () => {

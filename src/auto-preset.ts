@@ -472,8 +472,13 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
       // Restore only what is still ours: with two wrappers live (a hot reload
       // that outlived its predecessor), the late disposer used to clobber the
       // newer wrapper and silently disable the fix.
-      if (facade.createSession === wrapped) facade.createSession = original;
-      publishAutoPresetSeam("inactive", "the auto-preset row was disposed");
+      if (facade.createSession === wrapped) {
+        facade.createSession = original;
+        // Publishing is part of the ownership check too: an old disposer
+        // running after the replacement mounted must not mark the live seam
+        // inactive in the doctor.
+        publishAutoPresetSeam("inactive", "the auto-preset row was disposed");
+      }
     });
   });
   // Mount order is not a guarantee: a runner that creates its session during

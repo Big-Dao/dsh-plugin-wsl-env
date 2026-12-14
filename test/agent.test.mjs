@@ -935,6 +935,43 @@ checkReg("a final answer that misses the grace rejects the stopped request after
   }
 });
 
+checkReg("a transport that exits during the final-answer grace rejects the stopped request", async () => {
+  // A timeout/kill defers the request's rejection to the grace timer. If the
+  // transport dies inside that window, the old rebuild partition dropped the
+  // aborted entry without settling it — its caller then waited forever.
+  const child = new FakeAgentProcess({ hangOnExec: true });
+  const replacement = new FakeAgentProcess();
+  const { transport } = scriptedTransport([child, replacement]);
+  const agent = new WslAgent({ ...CONFIG, spawnTransport: transport });
+  try {
+    const controller = new AbortController();
+    const running = agent.exec({
+      cwd: "/",
+      argv: ["sleep", "30"],
+      timeoutMs: 0,
+      signal: controller.signal,
+      finalAnswerGraceMs: 5_000,
+      ownAbort: () => true,
+    });
+    await flush();
+    controller.abort(new Error(BASH_TIMEOUT_REASON));
+    await flush();
+    child.emit("exit", 1, null);
+    /** @type {string} */
+    let outcome = "pending";
+    void running.then(
+      () => { outcome = "resolved"; },
+      () => { outcome = "rejected"; },
+    );
+    await flush();
+    assert.notEqual(outcome, "pending", "the crash must settle the stopped request instead of stranding it");
+    assert.equal(outcome, "rejected");
+    assert.equal(agent.pending.size, 0, "the dead transport leaves no pending entry behind");
+  } finally {
+    await agent.close();
+  }
+});
+
 checkReg("the caller's own cancellation rejects at once, grace or not", async () => {
   const child = new FakeAgentProcess({ hangOnExec: true });
   const { transport } = scriptedTransport([child]);

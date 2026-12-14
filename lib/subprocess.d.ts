@@ -330,6 +330,16 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
     /** Windows directory the `wsl.exe` process is started from. */
     hostCwd(): string;
     /**
+     * Refuse a routed launch whose distro contradicts the row's explicit
+     * `distro` pin. Terminal launches already enforce the pin in
+     * {@link terminalTarget}; this closes the same gap for the sandbox, git and
+     * search spawns, which only look at the launch directory.
+     *
+     * @param distro - the distro the routed launch selected.
+     * @param cwd - the launch directory, for the refusal message.
+     */
+    private refuseForeignPinnedDistro;
+    /**
      * The distro and Linux directory one terminal request names.
      *
      * The Session workspace the terminal controller passes in is the coordinate

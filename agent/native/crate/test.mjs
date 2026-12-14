@@ -1149,4 +1149,23 @@ await check("FS read rejects malformed or non-positive window arguments as proto
   }
 });
 
+await check("the native agent honors the client lease while idle", async () => {
+  const child = spawn(binary, [], { stdio: "ignore", env: { ...process.env, DSH_AGENT_LEASE_MS: "250" } });
+  try {
+    const code = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error("a leased idle native agent lingered past its window"));
+      }, 5000);
+      child.on("exit", (exitCode) => {
+        clearTimeout(timer);
+        resolve(exitCode);
+      });
+    });
+    assert.equal(code, 0, "the lease exits cleanly instead of lingering with an open pipe");
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
+});
+
 console.log(`\n${passed} native agent checks pass`);

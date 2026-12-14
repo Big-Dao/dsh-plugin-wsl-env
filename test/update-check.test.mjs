@@ -270,5 +270,27 @@ check("disposing the row clears the published fact", async () => {
   assert.equal(currentUpdateFact(), undefined, "a hot reload must not serve the old row's fact until its own first check");
 });
 
+check("an in-flight check from a disposed row does not republish a stale fact", async () => {
+  setUpdateFact(undefined);
+  /** @type {() => void} */
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = /** @type {() => void} */ (resolve); });
+  const manager = {
+    /** @param {string} name - the package asked for. */
+    listVersions: async (name) => {
+      void name;
+      await gate;
+      return LISTED_FRESH;
+    },
+  };
+  const ctx = new Context();
+  const fiber = /** @type {{ dispose: () => Promise<void> }} */ (await ctx.plugin(rowModule, { enabled: true }));
+  const pending = checkForUpdate(manager);
+  await fiber.dispose();
+  release();
+  await pending;
+  assert.equal(currentUpdateFact(), undefined, "the disposed row's late answer must not publish after cleanup");
+});
+
 for (const [name, fn] of checks) await runCheck(name, fn);
 console.log(`\n${passed} update-check checks pass`);

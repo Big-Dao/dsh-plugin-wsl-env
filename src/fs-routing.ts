@@ -37,6 +37,7 @@ import { PLUGIN_PROVIDER } from "./provider-marker.js";
 import z from "@deepseek-ai/schemastery";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { WslFileSystem } from "./wsl-filesystem.js";
+import { effectiveMaskWindowsDrive } from "./provider-common.js";
 import type { Context } from "@deepseek-ai/cordis";
 import type { FileSystem, FsEditRequest, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
@@ -72,6 +73,8 @@ interface RoutingConfig {
   sandbox?: boolean;
   /** Whether confined profiles shadow `/mnt`. */
   maskWindowsDrive?: boolean;
+  /** The interop stance; when set at all it overrides `maskWindowsDrive`. */
+  interopVisibility?: "visible" | "masked" | "disabled";
   /** Which socket surfaces the routed backend's confined resident cannot reach. */
   socketIsolation?: SocketIsolation;
   /** Whether the routed backend refuses paths outside the distro. */
@@ -169,6 +172,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
       distroCwd: z.string().default(""),
       sandbox: z.boolean().default(true),
       maskWindowsDrive: z.boolean().default(false),
+      interopVisibility: z.union(["visible", "masked", "disabled"]),
       socketIsolation: z.union(["off", "session-bus", "strict"]).default("off"),
       restrictToDistro: z.boolean().default(true),
       watchMaxDepth: z.natural().default(0),
@@ -221,7 +225,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
       cwd: config.distroCwd ?? "",
       diffBasisMaxBytes: config.diffBasisMaxBytes,
       sandbox: config.sandbox ?? true,
-      maskWindowsDrive: config.maskWindowsDrive ?? false,
+      maskWindowsDrive: effectiveMaskWindowsDrive(config),
       socketIsolation: config.socketIsolation ?? "off",
       restrictToDistro: config.restrictToDistro ?? true,
       watchMaxDepth: config.watchMaxDepth ?? 0,

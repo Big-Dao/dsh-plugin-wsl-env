@@ -251,6 +251,55 @@ test("writableRootsByDistro round-trips as a one-line flow mapping and drifts li
   assert.doesNotMatch(reset, /writableRootsByDistro/u);
 });
 
+test("block-style writableRootsByDistro and multiline flow lists parse and save without corrupting YAML", async () => {
+  const yaml = await import("js-yaml");
+  const existing = [
+    "- id: preset-wsl",
+    "  config:",
+    "    - id: wsl-shell",
+    "      config:",
+    "        writableRootsByDistro:",
+    "          Ubuntu:",
+    "            - ~/.npm",
+    "            - ~/.cache",
+    "        denyReads: [",
+    "          '~/.ssh',",
+    "          '~/.aws'",
+    "        ]",
+    "    - id: wsl-fs",
+    "      config:",
+    "        writableRootsByDistro:",
+    "          Ubuntu:",
+    "            - ~/.npm",
+    "            - ~/.cache",
+    "        denyReads:",
+    "          - ~/.ssh",
+    "          - ~/.aws",
+  ].join("\n");
+  const before = inspectPolicyFromPatch(SHIPPED, existing);
+  assert.equal(before.editable, true);
+  assert.deepEqual(before.policy.writableRootsByDistro, { Ubuntu: ["~/.npm", "~/.cache"] });
+  assert.deepEqual(before.policy.denyReads, ["~/.ssh", "~/.aws"]);
+  assert.ok(!before.drifts.some((drift) => drift.startsWith("writableRootsByDistro")));
+
+  const merged = mergePolicyIntoPatch(SHIPPED, existing, {
+    ...before.policy,
+    writableRootsByDistro: { Ubuntu: ["~/.npm"] },
+    denyReads: ["~/.aws"],
+  });
+  assert.doesNotThrow(() => yaml.load(merged), "the edited patch must stay valid YAML");
+  assert.ok(!/^\s+Ubuntu:\s*$/mu.test(merged), "no orphaned block-mapping line may survive the replacement");
+  const after = inspectPolicyFromPatch(SHIPPED, merged);
+  assert.equal(after.editable, true);
+  assert.deepEqual(after.policy.writableRootsByDistro, { Ubuntu: ["~/.npm"] });
+  assert.deepEqual(after.policy.denyReads, ["~/.aws"]);
+  assert.ok(!after.drifts.some((drift) => drift.startsWith("writableRootsByDistro")));
+
+  const reset = removePolicyFromPatch(SHIPPED, existing);
+  assert.doesNotThrow(() => yaml.load(reset), "resetting the policy must not orphan nested value lines either");
+  assert.deepEqual(inspectPolicyFromPatch(SHIPPED, reset).policy, DEFAULT_POLICY);
+});
+
 test("mergePolicyIntoPatch from empty patch creates only needed rows and clean-resets to empty", () => {
   const merged = mergePolicyIntoPatch(SHIPPED, "", {
     writableRoots: ["~/.npm"],

@@ -36,7 +36,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { toLinuxPath } from "./paths.js";
-import { pinnedWindowsEnv, WslAgent, type WslAgentPrepared } from "./agent.js";
+import { agentLeaseEnv, pinnedWindowsEnv, WslAgent, type WslAgentPrepared } from "./agent.js";
 import { configuredAgentBackend, ensureNativeBackend } from "./native-agent.js";
 import { freshNativeVerdict, nativeEntryAllowed, recordStart, type NativeVerdict } from "./native-verdict.js";
 
@@ -111,11 +111,11 @@ async function prepareSharedEntry(distro: string, wslPath: string): Promise<WslA
     expectedDigest: prepared.digest,
     signalable: false,
     serialRequests: false,
-    spawnTransport: ({ wslPath, distro: target, argvPrefix }) =>
+    spawnTransport: ({ wslPath, distro: target, argvPrefix, leaseMs }) =>
       spawn(wslPath, ["-d", target, "--exec", ...argvPrefix, prepared.path], {
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
-        env: pinnedWindowsEnv(process.env),
+        env: agentLeaseEnv(pinnedWindowsEnv(process.env), leaseMs),
       }),
   };
 }

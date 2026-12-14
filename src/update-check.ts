@@ -154,6 +154,14 @@ interface UpdateFact {
 let fact: UpdateFact | undefined;
 
 /**
+ * Bumped when an owning row is disposed. An in-flight check captures this
+ * before its registry read and skips publishing if it changed — a disposed
+ * row's late answer must not republish a stale fact (or clobber a newer
+ * row's own answer).
+ */
+let factEpoch = 0;
+
+/**
  * The newest update fact this process has published, or undefined when no
  * check ran, the registry said "up to date", or the last check learned
  * nothing actionable.
@@ -233,6 +241,7 @@ export async function inspectVersions(
   installed: string,
   now: number = Date.now(),
 ): Promise<VersionCheck> {
+  const epoch = factEpoch;
   if (manager === undefined) {
     return {
       status: "unavailable",
@@ -277,14 +286,14 @@ export async function inspectVersions(
       ...(target.deprecated === undefined ? {} : { deprecated: target.deprecated }),
       checkedAt: now,
     };
-    setUpdateFact(next);
+    if (epoch === factEpoch) setUpdateFact(next);
     return { status: "available", installed: list.installed, checkedAt: now, registry: list.registry, latest: target };
   }
   // A `latest` tag the update could not install is a registry state worth
   // naming: saying "up to date" would imply the installed version is newest.
   const latest = list.versions.find((version) => version.tags.includes("latest"));
   if (latest !== undefined && !latest.bundle) {
-    setUpdateFact(undefined);
+    if (epoch === factEpoch) setUpdateFact(undefined);
     return {
       status: "unavailable",
       installed: list.installed,
@@ -293,7 +302,7 @@ export async function inspectVersions(
       reason: `the registry's latest release ${latest.version} declares no dsh.bundle`,
     };
   }
-  setUpdateFact(undefined);
+  if (epoch === factEpoch) setUpdateFact(undefined);
   return { status: "current", installed: list.installed, checkedAt: now, registry: list.registry };
 }
 
@@ -399,6 +408,7 @@ export async function apply(ctx: UpdateCheckContext, config: UpdateCheckConfig =
   ctx.effect(() => () => {
     clearTimeout(first);
     clearInterval(repeat);
+    factEpoch += 1;
     setUpdateFact(undefined);
   });
 }

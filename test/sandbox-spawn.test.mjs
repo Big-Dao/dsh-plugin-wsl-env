@@ -13,9 +13,12 @@
  *   node test/sandbox-spawn.test.mjs
  */
 import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { WslSubprocessRuntime } from "../lib/subprocess.js";
-import { newTally, runCheck, summaryLine } from "./skip.mjs";
+import { newTally, runCheck, skip, summaryLine } from "./skip.mjs";
 
 /** The distro workspace the routed spawn runs in. */
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
@@ -177,6 +180,29 @@ check("an explicit subprocess distro pin refuses a routed sandbox spawn for anot
     );
   } finally {
     await fiber.dispose();
+  }
+});
+
+check("an explicit subprocess distro: default pin refuses a routed sandbox spawn for another distro", async () => {
+  if (process.platform === "win32") skip("the fake wsl.exe is a POSIX script");
+  const scratch = mkdtempSync(join(tmpdir(), "dsh-default-pin-"));
+  const fakeWsl = join(scratch, "wsl.exe");
+  writeFileSync(fakeWsl, "#!/bin/sh\nprintf 'alpine\\n'\n");
+  chmodSync(fakeWsl, 0o755);
+  const ctx = new Context();
+  ctx.provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: UNC }) });
+  const fiber = ctx.plugin(WslSubprocessRuntime, { distro: "default", wslPath: fakeWsl });
+  await fiber.await();
+  const pinned = /** @type {WslSubprocessRuntime} */ (ctx.get("subprocess"));
+  try {
+    assert.throws(
+      () => pinned.spawn(spec()),
+      /pins its WSL distro to "default" \(currently "alpine"\).*names "ubuntu"/s,
+      "a default-mode pin must resolve WSL's default synchronously and bound routed spawns too",
+    );
+  } finally {
+    await fiber.dispose();
+    rmSync(scratch, { recursive: true, force: true });
   }
 });
 

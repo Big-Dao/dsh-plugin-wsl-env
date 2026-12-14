@@ -9,8 +9,8 @@
  *
  * Checked per matrix row:
  *   - every cited `<name>.test.mjs` exists under `test/`;
- *   - every cited test is listed in BOTH the `test:unit` and the `test:coverage`
- *     npm scripts (the two lists are the shipped gates);
+ *   - every cited test is covered by BOTH the `test:unit` and the `test:coverage`
+ *     npm scripts (their auto-discovery glob, or an explicit file name);
  *   - a row citing no test is reported (not failed): documented-manual and
  *     document-only rows are allowed, but the count must stay visible.
  *
@@ -60,7 +60,8 @@ for (const row of rows) {
     }
     for (const script of ["test:unit", "test:coverage"]) {
       const command = PACKAGE.scripts[script] ?? "";
-      if (!command.split(" ").includes(`test/${name}`)) {
+      const covered = command.includes("test/*.test.mjs") || command.split(" ").includes(`test/${name}`);
+      if (!covered) {
         problems.push(`${id}: cited test test/${name} is missing from the "${script}" script`);
       }
     }

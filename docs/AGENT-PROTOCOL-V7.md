@@ -121,10 +121,14 @@ of a text read, where the stat answer is still in flight and a blocking FIFO
 read would otherwise pin a worker. Because both hinted opens are
 non-blocking, a target swapped to a FIFO between the check and the open
 answers EAGAIN as the io failure it is instead of hanging the worker. Older
-agents ignore the extra argument. Low-level callers that omit the hint keep
-the historical streaming read, blocking open included: continuation windows
-and the streaming/byte-window reads still open after their own stat, so a
-target replaced between that stat and the open is not covered by the hint.
+agents ignore the extra argument. On the native entry a low-level read that
+carries a deadline is opened non-blocking and judged regular as well, so a
+FIFO substitution cannot hold a timed request past its deadline; the shell
+entry keeps its streaming tail for un-hinted reads. Deadline-less low-level
+reads on the native entry keep the historical blocking streaming open:
+continuation windows and the streaming/byte-window reads still open after
+their own stat, so a target replaced between that stat and the open is not
+covered by the hint.
 
 The native entry also refuses a `read` whose `max` exceeds its 16 MiB
 allocation cap, while the shell entry streams any window. The host keeps every

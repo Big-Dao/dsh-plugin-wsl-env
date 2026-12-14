@@ -210,6 +210,14 @@ interface SessionAgentFacade {
   createSession?: (request: SessionCreateRequestLike) => Promise<unknown>;
 }
 
+/** One live createSession wrapper in a facade's install stack. */
+interface SeamRecord {
+  /** The method this wrapper forwards to; rewired when an older entry is disposed out of order. */
+  original: NonNullable<SessionAgentFacade["createSession"]>;
+  readonly wrapped: NonNullable<SessionAgentFacade["createSession"]>;
+}
+const activeSeams = new WeakMap<SessionAgentFacade, SeamRecord[]>();
+
 /**
  * The cordis context extended with the agent-service slices this plugin
  * consumes. `agents` and `agentPresets` come from the harness's agent
@@ -465,18 +473,34 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
         return original.call(this, request);
       }
     };
+    const stack = activeSeams.get(facade) ?? [];
+    if (stack.length > 0 && stack[stack.length - 1]?.wrapped !== original) stack.length = 0;
+    const record: SeamRecord = { original, wrapped };
     facade.createSession = wrapped;
+    stack.push(record);
+    activeSeams.set(facade, stack);
     publishAutoPresetSeam("active", "agents.createSession is wrapped; distro sessions mount the WSL preset first", "createSession");
     trace("creation-time preset fix installed");
     controllerCtx.effect(() => () => {
-      // Restore only what is still ours: with two wrappers live (a hot reload
-      // that outlived its predecessor), the late disposer used to clobber the
-      // newer wrapper and silently disable the fix.
+      const records = activeSeams.get(facade);
+      const index = records?.indexOf(record) ?? -1;
+      if (records === undefined || index < 0) return;
       if (facade.createSession === wrapped) {
-        facade.createSession = original;
-        // Publishing is part of the ownership check too: an old disposer
-        // running after the replacement mounted must not mark the live seam
-        // inactive in the doctor.
+        // LIFO: restore exactly the wrapper installed beneath this one, or
+        // the true original when this was the outermost live wrapper.
+        facade.createSession = record.original;
+      } else {
+        // Out-of-order teardown (an old row disposed after its replacement):
+        // splice this wrapper out of the chain so the next disposer restores
+        // the true original instead of a dead closure.
+        const next = records[index + 1];
+        if (next !== undefined && next.original === wrapped) next.original = record.original;
+      }
+      records.splice(index, 1);
+      if (records.length === 0) activeSeams.delete(facade);
+      if (records.length > 0) {
+        publishAutoPresetSeam("active", "agents.createSession is wrapped; distro sessions mount the WSL preset first", "createSession");
+      } else {
         publishAutoPresetSeam("inactive", "the auto-preset row was disposed");
       }
     });

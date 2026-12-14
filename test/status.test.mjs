@@ -616,6 +616,35 @@ await check("an in-flight check cannot resurrect a verdict the user cleared", as
   assert.equal((await get(handler)).body.cached.length, 1);
 });
 
+await check("a refresh arriving after a clear waits for and reruns past the stale run", async () => {
+  const statePath = join(scratch, "clear-then-refresh.json");
+  /** @type {() => void} */
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = /** @type {() => void} */ (resolve); });
+  let starts = 0;
+  const { handler } = handlerFor({
+    statePath,
+    runCli: async () => {
+      starts += 1;
+      await gate;
+      return JSON.stringify(READY);
+    },
+  });
+  const stale = get(handler, "?distro=Ubuntu&refresh=1");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(starts, 1, "the first refresh is in flight");
+  await send(handler, "?distro=Ubuntu", "DELETE");
+  const fresh = get(handler, "?distro=Ubuntu&refresh=1");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(starts, 1, "the post-clear request queues behind the old run instead of joining or overlapping it");
+  release();
+  await stale;
+  const result = await fresh;
+  assert.equal(result.body.verdict, "ready");
+  assert.equal(starts, 2, "the post-clear request ran its own check");
+  assert.equal((await get(handler)).body.cached.length, 1, "the fresh result is persisted for later reads");
+});
+
 await check("a shared run that fails answers every caller and leaves no entry behind", async () => {
   let attempts = 0;
   const { handler } = handlerFor({

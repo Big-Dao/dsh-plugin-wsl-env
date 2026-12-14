@@ -635,8 +635,11 @@ Rules:
   no longer be told apart; every search is refused. All three name the entry
   (`Invalid denyReads entry "<entry>": …`). The remedy: move the path into the
   distro's own file system (ext4 and the like), or remove the entry; install
-  `stat` and `tr` where the distro lacks them. In other words, **a credential
-  path on the Windows side cannot be hidden with `denyReads` in this version**.
+  `stat` and `tr` where the distro lacks them. A physical path containing
+  non-ASCII letters is refused separately as `unicode`: the probe folds ASCII
+  case only, so it cannot prove that such a segment has no case alias; rename
+  or move it to a pure ASCII spelling. In other words, **a credential path on
+  the Windows side cannot be hidden with `denyReads` in this version**.
   To keep it from commands, hide the whole drive with
   `interopVisibility: masked`; the file tools and the search tool do not hide
   paths on the Windows drive.
@@ -866,7 +869,7 @@ Use `scripts/bootstrap.sh <distro>` to inspect distro prerequisites.
 | Confined write unavailable | `FS_IO_ERROR` with the `bwrap` remedy. | Install or repair `bubblewrap`; to disable the fence, set `sandbox: false` on `wsl-fs` or `fs-routing`. |
 | A read or a mutation targets a path in the `denyReads` list | `FS_READ_DENIED`; the text starts with `cannot read` or `cannot modify`. | It is the operator's list, not a workspace fence: a wider permission mode is not the remedy. Ask the user to run the step themselves, or to change `denyReads`. |
 | With `denyReads` configured, commands, reads or searches fail | A command reports `SANDBOX_UNAVAILABLE`, the read and mutation tools report `FS_IO_ERROR`, with a message carrying `denyReads: could not read the distro's path facts`; the search is refused. | Repair the distro access, or clear `denyReads`. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
-| A `denyReads` entry lies on a case-insensitive file system (a Windows drive, say), or the distro cannot check it | A command reports `SANDBOX_INVALID_ROOT` with `Invalid denyReads entry "<entry>": it resolves to a path on a case-insensitive file system…` (`…could not confirm…` when the check could not run); the read and mutation tools report `FS_IO_ERROR` with the same sentence in the message, for paths outside the list too; the search is refused. | Move the path into the distro's own file system, or remove the entry; the distro needs `stat` and `tr`. |
+| A `denyReads` entry lies on a case-insensitive file system (a Windows drive, say), contains non-ASCII letters, or the distro cannot check it | A command reports `SANDBOX_INVALID_ROOT` with `Invalid denyReads entry "<entry>": it resolves to a path on a case-insensitive file system…` (for non-ASCII letters the message explains the ASCII-only check cannot verify it; `…could not confirm…` when the check could not run); the read and mutation tools report `FS_IO_ERROR` with the same sentence in the message, for paths outside the list too; the search is refused. | Move the path into the distro's own file system under a pure ASCII spelling, or remove the entry; the distro needs `stat` and `tr`. |
 | A confined command reports `SANDBOX_INVALID_ROOT` and the message mentions `denyReads` | The workspace or a `writableRoots` entry lies inside a listed path (the message starts with `Invalid workspace directory` or `Invalid additional writable directory`). | Remove that `denyReads` entry, or that grant. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
 | The app log carries `wsl-shell: denyReads is set, but the list does not hold for commands` | This is the `wsl-shell` row's warning at start, not a failure: a list is configured, but `interopVisibility` is not `masked`/`disabled` or `socketIsolation` is not `strict`, so a command can still read the distro's files through a Windows program. | Set the pair as the recipe at the top of [Hidden paths (denyReads)](#hidden-paths-denyreads) does, or accept the narrowing. |
 | File operations fail while the distro is stopped | `FS_IO_ERROR`: distro substrate unavailable. | Start the distro. If the agent remains unavailable, restart the session. |

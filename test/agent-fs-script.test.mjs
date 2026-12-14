@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,9 +61,9 @@ class Harness {
    * @param {Record<string, string>} [env] - environment entries laid over the
    *   test's own, for the checks that put a stand-in tool on the PATH.
    */
-  constructor(env = {}) {
+  constructor(env = {}, scriptPath = SCRIPT) {
     this.dir = mkdtempSync(join(tmpdir(), "wsl-agent-fs-"));
-    this.child = spawn("sh", [SCRIPT], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
+    this.child = spawn("sh", [scriptPath], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
     this.lines = createInterface({ input: this.child.stdout });
     /** @type {string[]} */
     this.queue = [];
@@ -359,6 +359,24 @@ checks.push(["a cancelled write leaves no staging dir behind", async () => {
   } finally {
     await agent.close();
     rmSync(shimDir, { recursive: true, force: true });
+  }
+}]);
+
+checks.push(["FS workers run the verified startup snapshot after the source script changes", async () => {
+  if (!POSIX) return;
+  const scratch = mkdtempSync(join(tmpdir(), "wsl-agent-snapshot-"));
+  const copy = join(scratch, "agent.sh");
+  copyFileSync(SCRIPT, copy);
+  const agent = new Harness({}, copy);
+  try {
+    await agent.hello();
+    writeFileSync(copy, "printf 'tampered source ran\\n' >&2\nexit 99\n");
+    const result = await agent.call("stat", [agent.dir]);
+    assert.equal(result.exitCode, 0, "the worker kept running the verified snapshot");
+    assert.match(result.stdout.toString(), new RegExp(`^d\\t`, "u"));
+  } finally {
+    await agent.close();
+    rmSync(scratch, { recursive: true, force: true });
   }
 }]);
 
@@ -826,6 +844,52 @@ checks.push(["a background descendant does not delay the answer", async () => {
     assert.ok(Date.now() - startedAt < 4000, "the capture ends with the command, not the background sleep");
   } finally {
     await agent.close();
+  }
+}]);
+
+checks.push(["the shell lease is refreshed by PING traffic and expires after silence", async () => {
+  if (!POSIX) return;
+  const leaseMs = 900;
+  const child = spawn("sh", [SCRIPT], {
+    env: { ...process.env, DSH_AGENT_LEASE_MS: String(leaseMs) },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const lines = createInterface({ input: child.stdout });
+  try {
+    const hello = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("the leased shell agent sent no HELLO")), 3000);
+      lines.once("line", (line) => {
+        clearTimeout(timer);
+        resolve(line);
+      });
+    });
+    assert.match(String(hello), /^HELLO\|/);
+    let exited = false;
+    child.once("exit", () => { exited = true; });
+    for (let index = 0; index < 12; index += 1) {
+      child.stdin.write("PING\n");
+      const line = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("the leased shell agent sent no PONG")), 2000);
+        lines.once("line", (reply) => {
+          clearTimeout(timer);
+          resolve(reply);
+        });
+      });
+      assert.equal(line, "PONG");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(exited, false, "PING traffic must extend the lease past its original window");
+    }
+    const code = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("the shell lease did not expire after silence")), 4000);
+      child.once("exit", (exitCode) => {
+        clearTimeout(timer);
+        resolve(exitCode);
+      });
+    });
+    assert.equal(code, 0, "the idle agent exits cleanly once the last activity is older than the lease");
+  } finally {
+    child.kill("SIGKILL");
+    lines.close();
   }
 }]);
 

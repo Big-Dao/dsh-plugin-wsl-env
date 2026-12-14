@@ -162,6 +162,16 @@ fn timeout_error() -> (String, String) {
     ("io".to_string(), "request timed out".to_string())
 }
 
+/// A bounded request deadline. Huge timeout args are clamped instead of
+/// overflowing `Instant`; the host's own maximum is well below the clamp.
+fn deadline_from(timeout_secs: u64) -> Option<Instant> {
+    if timeout_secs == 0 {
+        None
+    } else {
+        Some(Instant::now() + Duration::from_secs(timeout_secs.min(86_400)))
+    }
+}
+
 /// Wait for the mutation lock while honoring cancellation and the request
 /// deadline. `Mutex::lock` blocked forever behind a slow write, so a timed-out
 /// FS/FSB frame could never answer.
@@ -478,7 +488,7 @@ fn rename_move(source: &str, destination: &str, mode: &str, no_replace: bool) ->
         // kernel on old versions): `EINVAL`/`ENOSYS` are the cue to copy.
         match renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE) {
             Ok(()) => true,
-            Err(Errno::INVAL) | Err(Errno::NOSYS) => return Ok(false),
+            Err(Errno::INVAL) | Err(Errno::NOSYS) | Err(Errno::XDEV) => return Ok(false),
             Err(errno) => return Err(failed(&io::Error::from(errno))),
         }
     } else {
@@ -553,24 +563,18 @@ fn fs_execute(
             if max > MAX_READ_BYTES {
                 return Err(("io".to_string(), format!("cannot read \"{path}\": requested window {max} exceeds the {MAX_READ_BYTES}-byte cap")));
             }
-            // The host sends `regular` on the speculative first window of a
-            // text read. Open before judging, and judge the opened fd: the
-            // old metadata-then-open left a window where a path swapped to a
-            // FIFO answered the check and then blocked the open until a
-            // writer showed up. Under `O_NONBLOCK` that open cannot hang, and
-            // a regular file neither notices the flag nor reads differently
-            // under it, so the hint now refuses a non-regular fd — same
-            // dialect, after the open, with no check-then-open gap left.
-            // Low-level callers that omit the hint keep the old streaming
-            // behaviour, blocking open included: the host only sends that
-            // road after its own stat confirmed a regular file.
+            // A hinted read must open non-blocking and judge the opened fd.
+            // A low-level read carrying a deadline gets the same guard so a
+            // path swapped to a FIFO cannot pin this worker past its timeout.
+            // Deadline-less historical reads keep the blocking streaming open.
             let hinted_regular = args.get(3).is_some_and(|value| value.as_slice() == b"regular");
+            let enforce_regular = hinted_regular || deadline.is_some();
             let mut file = OpenOptions::new()
                 .read(true)
-                .custom_flags(if hinted_regular { OFlags::NONBLOCK.bits() as i32 } else { 0 })
+                .custom_flags(if enforce_regular { OFlags::NONBLOCK.bits() as i32 } else { 0 })
                 .open(&path)
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
-            if hinted_regular
+            if enforce_regular
                 && !file
                     .metadata()
                     .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?
@@ -743,7 +747,13 @@ fn fs_execute(
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot move \"{source}\": {error}")))?;
             let temp = staging.join("content");
             let staged = (|| -> io::Result<()> {
-                let mut src_file = File::open(&source)?;
+                let mut src_file = OpenOptions::new()
+                    .read(true)
+                    .custom_flags(OFlags::NONBLOCK.bits() as i32)
+                    .open(&source)?;
+                if !src_file.metadata()?.is_file() {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+                }
                 let mut dst_file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
                 let mut buffer = [0u8; 256 * 1024];
                 loop {
@@ -841,7 +851,7 @@ fn handle_fs(
     // execution watchdog on it. Taken after the lock, a read-only op queued
     // behind a slow write announced itself only when it started to run.
     write_line(&out, &format!("ACK|{id}"));
-    let deadline = (timeout_secs > 0).then(|| Instant::now() + Duration::from_secs(timeout_secs));
+    let deadline = deadline_from(timeout_secs);
     // Only mutations serialize, with each other. Behind one lock, every
     // stat and read waited for the slowest write or move in front of them.
     let _serial = if is_mutation(&op) {
@@ -865,7 +875,14 @@ fn handle_fs(
         return;
     }
     match fs_execute(&op, &args, &cancelled, deadline) {
-        Ok(payload) => write_line(&out, &format!("RES|{id}|0|{}||0|0", b64_encode(&payload))),
+        Ok(payload) => {
+            if timed_out(deadline) {
+                let (reason, message) = timeout_error();
+                fs_fail(&out, &id, &reason, &message);
+                return;
+            }
+            write_line(&out, &format!("RES|{id}|0|{}||0|0", b64_encode(&payload)));
+        }
         Err((reason, message)) => fs_fail(&out, &id, &reason, &message),
     }
 }
@@ -884,7 +901,7 @@ fn handle_fsb(
     // payload, so the host gets N op answers for one round trip.
     let _guard = RequestGuard { active, id: id.clone() };
     write_line(&out, &format!("ACK|{id}"));
-    let deadline = (timeout_secs > 0).then(|| Instant::now() + Duration::from_secs(timeout_secs));
+    let deadline = deadline_from(timeout_secs);
     // A batch holding one mutation is a mutation: its reads run under the
     // same lock, in order, with that mutation.
     let _serial = if ops.iter().any(|(op, _)| is_mutation(op)) {
@@ -1076,21 +1093,46 @@ fn handle_exec(
     );
 }
 
+struct ActivityLines<R: io::BufRead> {
+    inner: io::Lines<R>,
+    last: Arc<Mutex<Instant>>,
+}
+
+impl<R: io::BufRead> Iterator for ActivityLines<R> {
+    type Item = io::Result<String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let next = self.inner.next();
+        if matches!(next, Some(Ok(_))) {
+            *self.last.lock().unwrap() = Instant::now();
+        }
+        next
+    }
+}
+
 fn main() {
     let out: Out = Arc::new(Mutex::new(()));
     let fs_lock: Arc<Mutex<()>> = Arc::new(Mutex::new(()));
     let active: Active = Arc::new(Mutex::new(HashMap::new()));
+    let last_activity = Arc::new(Mutex::new(Instant::now()));
     // The client lease, matching the shell agent's DSH_AGENT_LEASE_MS: a host
     // that wedges without closing the pipe would otherwise leave this agent
-    // and its temp resources behind. Checked only while no request is active;
-    // an in-flight request pauses the lease.
+    // and its temp resources behind. It is idle-since-last-activity: every
+    // received line refreshes the clock, and an active request keeps it fresh
+    // until it settles.
     if let Ok(raw) = std::env::var("DSH_AGENT_LEASE_MS") {
         if let Ok(lease_ms) = raw.parse::<u64>() {
             if lease_ms > 0 {
                 let lease_active = Arc::clone(&active);
+                let lease_last = Arc::clone(&last_activity);
+                let tick = lease_ms.min(200).max(1);
                 thread::spawn(move || loop {
-                    thread::sleep(Duration::from_millis(lease_ms));
-                    if lease_active.lock().unwrap().is_empty() {
+                    thread::sleep(Duration::from_millis(tick));
+                    if !lease_active.lock().unwrap().is_empty() {
+                        *lease_last.lock().unwrap() = Instant::now();
+                        continue;
+                    }
+                    if lease_last.lock().unwrap().elapsed() >= Duration::from_millis(lease_ms) {
                         std::process::exit(0);
                     }
                 });
@@ -1103,7 +1145,7 @@ fn main() {
     let hello_digest = fs::read("/proc/self/exe").map(|bytes| format!("{:x}", Sha256::digest(&bytes))).unwrap_or_default();
     write_line(&out, &format!("HELLO|wsl-agent|7|{}|{}|conc,batch", hello_digest, std::process::id()));
     let stdin = io::stdin();
-    let mut lines = stdin.lock().lines();
+    let mut lines = ActivityLines { inner: stdin.lock().lines(), last: Arc::clone(&last_activity) };
     while let Some(Ok(line)) = lines.next() {
         let fields: Vec<&str> = line.split('|').collect();
         match fields.get(0).copied().unwrap_or("") {
@@ -1299,6 +1341,13 @@ mod tests {
         assert_eq!(b64_decode(&b64_encode(b"SHUTDOWN\n")), b"SHUTDOWN\n");
         assert!(b64_decode("not base64!!").is_empty(), "malformed input fails closed as empty bytes");
         assert_eq!(b64_encode(b"ab"), "YWI=");
+    }
+
+    #[test]
+    fn huge_timeouts_are_clamped_instead_of_overflowing_instant() {
+        assert!(deadline_from(0).is_none());
+        assert!(deadline_from(1).is_some());
+        assert!(deadline_from(u64::MAX).is_some(), "a huge frame timeout must not panic");
     }
 
     #[test]

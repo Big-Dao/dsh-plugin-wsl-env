@@ -1,2 +1,2 @@
-cbd792337abf47824139059b5f53fd0357469b1c881d124d68b72c14be11d225  agent/native/linux-x86_64/dsh-wsl-agent
-0bddcefaeaa6ec0ae74fd2a60b8131a51dfbdb04b1f6daa6c44acca323bcacce  agent/native/linux-aarch64/dsh-wsl-agent
+aac622c4817a67d3aa7c0b9a01abcaf573adb8063c244b74e40bb4b9ccb015cb  agent/native/linux-x86_64/dsh-wsl-agent
+4bf84dcd9257d977ff87b4f161e61603c82f9dcbb40e8ec9101c5bcdf5fc4081  agent/native/linux-aarch64/dsh-wsl-agent

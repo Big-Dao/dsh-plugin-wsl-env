@@ -401,8 +401,9 @@ await check("the creation-time seam is removed on dispose", async () => {
   assert.equal(autoPresetSeam().state, "inactive");
 });
 
-await check("a stale disposer does not mark the replacement seam inactive", async () => {
+await check("a stale disposer does not mark the replacement seam inactive or leave the old wrapper restored", async () => {
   const harness = fakeCtx();
+  const trueOriginal = harness.agents.createSession;
   await apply(/** @type {never} */ (harness.ctx), {});
   const firstWrapper = harness.agents.createSession;
   const disposeFirst = harness.disposers.shift();
@@ -413,6 +414,8 @@ await check("a stale disposer does not mark the replacement seam inactive", asyn
   assert.equal(harness.agents.createSession, secondWrapper, "the live wrapper stays installed");
   assert.equal(autoPresetSeam().state, "active", "the old disposer must not override the replacement's seam state");
   for (const dispose of harness.disposers.splice(0)) dispose();
+  assert.equal(harness.agents.createSession, trueOriginal, "disposing the replacement restores the true original, not the old wrapper");
+  assert.equal(autoPresetSeam().state, "inactive");
 });
 
 await check("the doctor reports the creation-time seam", async () => {

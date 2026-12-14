@@ -19,6 +19,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fromMarkdown } from "mdast-util-from-markdown";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /**
@@ -57,19 +58,31 @@ const files = [...ROOT_MARKDOWN.map((name) => join(ROOT, name)), ...walk(join(RO
 /** @type {string[]} */
 const broken = [];
 let checked = 0;
+/**
+ * Visit every real Markdown link node. Code spans, fenced code blocks, HTML
+ * comments and escaped brackets are not link nodes in mdast, so they cannot
+ * produce a false target the way the old regex did; reference-style links
+ * resolve through their definitions here as well.
+ * @param {ReturnType<typeof fromMarkdown>} node - a Markdown tree node.
+ * @param {(target: string) => void} visit - receives each link URL.
+ */
+function visitLinks(node, visit) {
+  if (node.type === "link") visit(node.url);
+  if ("children" in node) {
+    for (const child of node.children) visitLinks(child, visit);
+  }
+}
+
 for (const file of files) {
-  const text = readFileSync(file, "utf8");
-  const links = /\[[^\]]*\]\(([^)\s]+)\)/g;
-  let match;
-  while ((match = links.exec(text)) !== null) {
-    const target = match[1];
-    if (/^(https?:|mailto:|#)/.test(target)) continue;
-    const path = target.split("#")[0];
-    if (path === "") continue;
+  const tree = fromMarkdown(readFileSync(file, "utf8"));
+  visitLinks(tree, (target) => {
+    if (/^(https?:|mailto:|#)/.test(target)) return;
+    const path = target.split("#")[0] ?? "";
+    if (path === "") return;
     checked += 1;
     const resolved = resolve(dirname(file), decodeURIComponent(path));
     if (!existsSync(resolved)) broken.push(`${file.slice(ROOT.length + 1)}: ${target}`);
-  }
+  });
 }
 
 for (const line of broken) console.log(`BROKEN  ${line}`);

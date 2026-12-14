@@ -270,6 +270,20 @@ check("disposing the row clears the published fact", async () => {
   assert.equal(currentUpdateFact(), undefined, "a hot reload must not serve the old row's fact until its own first check");
 });
 
+check("an old disposer does not clear the replacement row's fact or invalidate its owner", async () => {
+  setUpdateFact(undefined);
+  const firstCtx = new Context();
+  const first = /** @type {{ dispose: () => Promise<void> }} */ (await firstCtx.plugin(rowModule, { enabled: true }));
+  const secondCtx = new Context();
+  const second = /** @type {{ dispose: () => Promise<void> }} */ (await secondCtx.plugin(rowModule, { enabled: true }));
+  const staged = { installed: "0.19.0", latest: "0.20.0", incompatible: false, checkedAt: 2 };
+  setUpdateFact(staged);
+  await first.dispose();
+  assert.equal(currentUpdateFact(), staged, "the disposed predecessor must not clear the live replacement's fact");
+  await second.dispose();
+  assert.equal(currentUpdateFact(), undefined, "the live owner's own disposal clears the fact");
+});
+
 check("an in-flight check from a disposed row does not republish a stale fact", async () => {
   setUpdateFact(undefined);
   /** @type {() => void} */

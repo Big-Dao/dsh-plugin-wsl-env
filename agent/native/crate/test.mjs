@@ -118,9 +118,9 @@ class Session {
     this.send([encodeSetEnv(key, value)]);
   }
 
-  fs({ op, args }) {
+  fs({ op, args, timeoutMs = 0 }) {
     const id = `r${this.next += 1}`;
-    this.send(encodeFsFrame({ id, op, args }));
+    this.send(encodeFsFrame({ id, op, args, timeoutMs }));
     return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
   }
 
@@ -431,7 +431,7 @@ await check("the hinted read opens non-blocking and judges the opened fd", async
   // blocking streaming open.
   const source = readFileSync(join(repo, "agent", "native", "crate", "src", "main.rs"), "utf8");
   const readBody = source.slice(source.indexOf('"read" => {'), source.indexOf('"write" => {'));
-  assert.match(readBody, /custom_flags\(if hinted_regular \{ OFlags::NONBLOCK\.bits\(\) as i32 \} else \{ 0 \}\)/, "the hinted open cannot hang");
+  assert.match(readBody, /custom_flags\(if enforce_regular \{ OFlags::NONBLOCK\.bits\(\) as i32 \} else \{ 0 \}\)/, "hinted and deadline-carrying reads open non-blocking");
   assert.match(readBody, /file\s*\.\s*metadata\(\)/, "the type is judged on the opened fd");
 });
 
@@ -1146,6 +1146,86 @@ await check("FS read rejects malformed or non-positive window arguments as proto
     }
   } finally {
     await session.close();
+  }
+});
+
+await check("a FIFO cannot hang a low-level read or a cross-filesystem move past its deadline", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "spike-fifo-"));
+  const fifo = join(dir, "pipe");
+  const made = spawnSync("mkfifo", [fifo]);
+  if (made.status !== 0) throw new Error(`mkfifo failed: ${made.stderr?.toString() ?? made.error}`);
+  const session = new Session(binary, []);
+  try {
+    await session.hello;
+    const read = await within(
+      session.fs({ op: "read", args: [fifo, "0", "16"], timeoutMs: 1000 }),
+      4000,
+      "a low-level read of a FIFO must not hang the worker",
+    );
+    assert.equal(read.exitCode, 1);
+    const readMessage = decodeB64(read.stderr.toString().trim().split("|")[2] ?? "").toString("utf8");
+    assert.match(readMessage, /not a regular file/);
+
+    if (existsSync("/dev/shm") && statSync("/dev/shm").dev !== statSync(dir).dev) {
+      const shared = mkdtempSync("/dev/shm/spike-fifo-");
+      try {
+        const source = join(shared, "pipe");
+        const created = spawnSync("mkfifo", [source]);
+        assert.equal(created.status, 0, "mkfifo on /dev/shm");
+        const destination = join(dir, "moved");
+        const started = Date.now();
+        const moved = await within(
+          session.fs({
+            op: "move",
+            args: [source, destination, "-", "replace", "-", "-"],
+            timeoutMs: 1000,
+          }),
+          4000,
+          "a cross-filesystem move of a FIFO must not hang",
+        );
+        assert.equal(moved.exitCode, 1);
+        const movedMessage = decodeB64(moved.stderr.toString().trim().split("|")[2] ?? "").toString("utf8");
+        assert.match(movedMessage, /not a regular file/);
+        assert.ok(Date.now() - started < 4000, "the move answered within its timeout budget");
+        assert.equal(existsSync(destination), false);
+      } finally {
+        rmSync(shared, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    await session.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await check("the native lease is refreshed by PING traffic and expires after silence", async () => {
+  const leaseMs = 900;
+  const child = spawn(binary, [], { stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, DSH_AGENT_LEASE_MS: String(leaseMs) } });
+  /** @type {string} */
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += chunk.toString(); });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    for (let index = 0; index < 12; index += 1) {
+      child.stdin.write("PING\n");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(child.exitCode, null, "PING traffic must extend the native lease past its original window");
+    }
+    assert.match(output, /^HELLO\|/);
+    assert.match(output, /(^|\n)PONG\n/, "the native agent answered the traffic while leased");
+    const code = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error("the native lease did not expire after silence"));
+      }, 4000);
+      child.once("exit", (exitCode) => {
+        clearTimeout(timer);
+        resolve(exitCode);
+      });
+    });
+    assert.equal(code, 0, "the idle native agent exits cleanly after the lease window");
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
   }
 });
 

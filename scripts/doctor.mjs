@@ -60,6 +60,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statfsSync } from "node:fs";
+import { parseArgs as parseNodeArgs } from "node:util";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -169,63 +170,67 @@ export {
  * @returns {{ distro: string, wsl: string, cmd: string, json: boolean, fix: boolean, fixOwned: boolean, install: boolean, yes: boolean, readOnly: boolean, all: boolean, bundle: string, redact: boolean, sections: string, quick: boolean, help: boolean, locale: string, probeTimeout: number }} the options.
  */
 function parseArgs(argv) {
-  const options = {
-    distro: "",
-    wsl: "",
-    cmd: "",
-    json: false,
-    fix: false,
-    fixOwned: false,
-    install: false,
-    yes: false,
-    readOnly: false,
-    all: false,
-    bundle: "",
-    redact: false,
-    sections: "",
-    quick: false,
-    help: false,
-    locale: "",
-    probeTimeout: 0,
-  };
+  let parsed;
+  try {
+    parsed = parseNodeArgs({
+      args: argv,
+      strict: true,
+      allowPositionals: true,
+      options: {
+        distro: { type: "string" },
+        wsl: { type: "string" },
+        cmd: { type: "string" },
+        json: { type: "boolean" },
+        fix: { type: "boolean" },
+        "fix-owned": { type: "boolean" },
+        install: { type: "boolean" },
+        yes: { type: "boolean", short: "y" },
+        "read-only": { type: "boolean" },
+        all: { type: "boolean" },
+        bundle: { type: "string" },
+        redact: { type: "boolean" },
+        sections: { type: "string" },
+        quick: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+        locale: { type: "string" },
+        "probe-timeout": { type: "string" },
+      },
+    });
+  } catch (error) {
+    throw new Error(`doctor: ${/** @type {Error} */ (error).message}`);
+  }
+  const v = /** @type {Record<string, string | boolean | undefined>} */ (parsed.values);
+  /** @param {string} name - option name. @returns {string} its string value or "". */
+  const str = (name) => (typeof v[name] === "string" ? /** @type {string} */ (v[name]) : "");
   /** Reads a positive-integer millisecond value, rejecting the rest.
    * @param {string} value - the raw flag value.
    * @returns {number} the milliseconds. */
   const ms = (value) => {
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed <= 0) throw new Error(`doctor: --probe-timeout needs a positive integer of milliseconds, got "${value}"`);
-    return parsed;
+    const parsedCount = Number(value);
+    if (!Number.isInteger(parsedCount) || parsedCount <= 0) throw new Error(`doctor: --probe-timeout needs a positive integer of milliseconds, got "${value}"`);
+    return parsedCount;
   };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i] ?? "";
-    if (arg === "--json") options.json = true;
-    else if (arg === "--locale") options.locale = argv[++i] ?? "";
-    else if (arg.startsWith("--locale=")) options.locale = arg.slice("--locale=".length);
-    else if (arg === "--fix") options.fix = true;
-    else if (arg === "--fix-owned") options.fixOwned = true;
-    else if (arg === "--install") options.install = true;
-    else if (arg === "--yes" || arg === "-y") options.yes = true;
-    else if (arg === "--read-only") options.readOnly = true;
-    else if (arg === "--all") options.all = true;
-    else if (arg === "--quick") options.quick = true;
-    else if (arg === "--sections") options.sections = argv[++i] ?? "";
-    else if (arg.startsWith("--sections=")) options.sections = arg.slice("--sections=".length);
-    else if (arg === "--bundle") options.bundle = argv[++i] ?? "";
-    else if (arg.startsWith("--bundle=")) options.bundle = arg.slice("--bundle=".length);
-    else if (arg === "--redact") options.redact = true;
-    else if (arg === "--help" || arg === "-h") options.help = true;
-    else if (arg === "--probe-timeout") options.probeTimeout = ms(argv[++i] ?? "");
-    else if (arg.startsWith("--probe-timeout=")) options.probeTimeout = ms(arg.slice("--probe-timeout=".length));
-    else if (arg === "--distro") options.distro = argv[++i] ?? "";
-    else if (arg.startsWith("--distro=")) options.distro = arg.slice("--distro=".length);
-    else if (arg === "--wsl") options.wsl = argv[++i] ?? "";
-    else if (arg.startsWith("--wsl=")) options.wsl = arg.slice("--wsl=".length);
-    else if (arg === "--cmd") options.cmd = argv[++i] ?? "";
-    else if (arg.startsWith("--cmd=")) options.cmd = arg.slice("--cmd=".length);
-    else if (arg.startsWith("-")) throw new Error(`doctor: unknown option "${arg}"`);
-    else options.distro = arg;
-  }
-  return options;
+  const positional = parsed.positionals.at(-1);
+  const flagDistro = str("distro");
+  return {
+    distro: flagDistro.length > 0 ? flagDistro : positional ?? "",
+    wsl: str("wsl"),
+    cmd: str("cmd"),
+    json: v.json === true,
+    fix: v.fix === true,
+    fixOwned: v["fix-owned"] === true,
+    install: v.install === true,
+    yes: v.yes === true,
+    readOnly: v["read-only"] === true,
+    all: v.all === true,
+    bundle: str("bundle"),
+    redact: v.redact === true,
+    sections: str("sections"),
+    quick: v.quick === true,
+    help: v.help === true,
+    locale: str("locale"),
+    probeTimeout: v["probe-timeout"] === undefined ? 0 : ms(str("probe-timeout")),
+  };
 }
 
 /**

@@ -16,5 +16,6 @@
         name: '@NAME@'
         version: '@VERSION@'
         spec: '@SPEC@'
+        registry: '@REGISTRY@'
         workspace: '@WORKSPACE@'
         report: '@REPORT@'

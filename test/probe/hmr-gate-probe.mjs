@@ -33,7 +33,8 @@ export const inject = ["pluginManager"];
  * @property {"update" | "verify"} mode - update the Git copy, or read providers only.
  * @property {string} name - installed bundle name.
  * @property {string} version - target version.
- * @property {string} spec - target Git spec pinned to a full commit.
+ * @property {string} spec - target Git spec pinned to a full commit; empty for a registry update.
+ * @property {string} [registry] - registry URL the panel passes to a registry update.
  * @property {string} workspace - directory the probe's session is created in.
  * @property {string} report - where the probe appends its lines.
  */
@@ -118,7 +119,11 @@ async function update(scoped, config, emit) {
     emit("HMRPROBE update starting");
     const manager = /** @type {any} */ (scoped.get("pluginManager"));
     if (manager === undefined) throw new Error("no pluginManager in the hmr child");
-    const updated = await manager.updateBundle(config.name, config.version, { spec: config.spec });
+    const options = {
+      ...(config.spec.length > 0 ? { spec: config.spec } : {}),
+      ...(config.registry !== undefined && config.registry.length > 0 ? { registry: config.registry } : {}),
+    };
+    const updated = await manager.updateBundle(config.name, config.version, options);
     emit(`HMRPROBE update from=${updated.from} to=${updated.to} step=${updated.step}`);
     emit(
       `HMRPROBE result application=${updated.result.application} changed=${updated.result.changed} `

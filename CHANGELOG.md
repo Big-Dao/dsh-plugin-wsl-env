@@ -16,6 +16,66 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-15
+
+This release hardens long-lived agents and runtime lifecycle boundaries, closes
+a worktree-grant privilege gap, and replaces more hand-written parsing with
+maintained libraries.
+
+### Changed
+
+- **Runtime dependencies are now `yaml` and `semver` for the policy editor,
+  profile helper and doctor parsers.** The policy/profile YAML editor preserves
+  comments, flow lists and block mappings without corrupting YAML; doctor keeps
+  its tolerant parsing and prerelease/range semantics. After upgrading on
+  Windows, rerun `pnpm run sync:windows` so its runtime mirror includes the new
+  dependencies (the sync copies them and content-verifies the copy).
+- **The native agent uses `base64`, `sha2` and `rustix` instead of hand-written
+  codecs, SHA-256 and libc FFI.** `Cargo.lock` is committed and rebuilds run
+  with `--locked` and a normalized Cargo home path; both shipped musl agents and
+  `agent/native/SHASUMS256.txt` were rebuilt.
+- **Developer gates use maintained libraries and automatic discovery.** Unit
+  and coverage scripts auto-discover `test/*.test.mjs`; `profile-preset` and
+  `doctor` CLI parsing uses `node:util.parseArgs`; Markdown links are extracted
+  with `mdast`; coverage is read from Node's `lcov` reporter with `lcov-parse`;
+  TypeScript hygiene runs through ESLint and `typescript-eslint`. Shared YAML
+  row scanners now live in `scripts/yaml-scan.mjs` (included in the package).
+
+### Fixed
+
+- **Agent leases now measure idle time since the last host activity, not a
+  fixed lifetime.** Continuous PING traffic or a long-running request no longer
+  lets the shell or native agent exit underneath a live host.
+- **Shell FS workers execute a private startup snapshot of the verified agent
+  script.** Replacing or deleting the source script during a session no longer
+  changes the code a worker runs or defeats the HELLO digest.
+- **Native FS deadlines are enforced through blocking edge cases.** Expired
+  operations are refused after completion, huge timeout arguments are clamped,
+  timed reads and cross-filesystem moves open non-blocking and reject FIFO
+  sources, and no-replace moves fall back to copy on `EXDEV`.
+- **Lifecycle races are closed.** Status refreshes after clear run against a new
+  epoch; update-check state is per owning row and old disposers cannot clear a
+  replacement's fact or join its registry read; auto-preset wrappers unwind in
+  the right order; `distro: "default"` pins are enforced for routed sandbox
+  spawns as well.
+- **Additional runtime hardening from the review pass.** Workspace roots are
+  validated before `wsl-fs` session-runtime binds; aborted agent requests settle
+  when a transport exits during final-answer grace; FS workers run in their own
+  process group; explicit distro pins cover sandbox, git and search spawns;
+  status mutations require JSON and invalidate in-flight commits; update-check
+  and auto-preset hot reload state, cwd-failed EXEC framing, and move destination
+  guards before publish are fixed.
+- **Deny-reads non-ASCII refusals now report a distinct `unicode` reason** with
+  an accurate remedy instead of being grouped with unverified mounts.
+
+### Security
+
+- **Worktree auto-grants check row-level `writableRoots` and
+  `writableRootsByDistro`.** If an operator-configured root already covers the
+  shared Git directory, `wsl-worktree-grants` adds no automatic grant, so a
+  session cannot use an existing writable root to forge worktree pointer files.
+  The registry follows mounted-row lifetime and per-distro overrides.
+
 ## [0.36.0] - 2026-12-14
 
 This release follows DSH `0.3.0-rc.1` and makes a WSL distro a first-class

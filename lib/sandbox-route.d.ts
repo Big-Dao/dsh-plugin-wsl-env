@@ -31,15 +31,6 @@
  *
  * @module dsh-plugin-wsl-env/sandbox-route
  */
-/**
- * The bwrap `--setenv` name carrying which distro a root-plane profile was
- * built for. `confine()` resolves deny/socket masks, writable roots and the
- * workspace check inside ONE distro; the spawn side must run the profile in
- * that same distro rather than trusting the launch directory, which a caller
- * may point at another distro. `sandboxSpawnRewrite` reads and strips the
- * marker before launching, so the confined program never sees it.
- */
-export declare const SANDBOX_DISTRO_ENV = "DSH_WSL_SANDBOX_DISTRO";
 /** One routed sandbox spawn. */
 export interface SandboxSpawnRewrite {
     /** The distro the profile runs in. */
@@ -67,14 +58,6 @@ export interface SandboxSpawnRewrite {
  * @returns true when the argv starts with bwrap and carries a separator.
  */
 export declare function isSandboxArgv(argv: readonly unknown[] | undefined): boolean;
-/**
- * Attach the provenance marker to a profile `confine()` built for `distro`.
- *
- * @param argv - the confined argv (`bwrap ... -- program ...`).
- * @param distro - the distro the profile was resolved and checked in.
- * @returns a copy carrying the marker before the separator.
- */
-export declare function markSandboxProfileDistro(argv: readonly string[], distro: string): string[];
 /**
  * The scratch directories a routed spawn's environment names, translated into
  * distro paths.

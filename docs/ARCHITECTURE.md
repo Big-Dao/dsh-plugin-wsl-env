@@ -62,6 +62,19 @@ providers immediately when the service name is free, and otherwise stay active
 until the outgoing provision releases, so a live enable or HMR upgrade
 completes instead of colliding (see [UPSTREAM-SERVICE-SWAP.md](UPSTREAM-SERVICE-SWAP.md)).
 
+Live upgrades carry a second constraint, on module exports: an active WSL
+session can keep the previous release's loaded modules alive, and the host's
+HMR recomposition does not evict them immediately. If a module reloaded by the
+incoming release imports, by name, an export that the old module did not have,
+ESM fails at link time with `does not provide an export named ...`, the affected
+rows enter FAILED, and the update rolls back. **An already published module
+that may be cached must not gain a named export for a new module in the same
+release**; new runtime APIs belong in a new module file, as with
+[`lib/configured-writable-roots.js`](../lib/configured-writable-roots.js) and
+[`lib/sandbox-profile-distro.js`](../lib/sandbox-profile-distro.js).
+`test/hmr-export-compat.test.mjs` checks named imports and value re-exports
+from `src/` against the v0.36.0 runtime export baseline.
+
 One further module ships built but deliberately unwired:
 [`lib/file-reference-wsl.js`](../lib/file-reference-wsl.js), the distro-side
 traversal strategy for `@` completion. It is built and tested, but **not** wired
@@ -653,6 +666,9 @@ src/bwrap.ts                 the bwrap command line every confinement site
                              assert it)
 src/client-host.ts           the bare-name host half — a deliberate no-op that
                              anchors the browser client
+src/configured-writable-roots.ts
+                             live row registration of configured writableRoots,
+                             split out for HMR export compatibility
 src/cwd-prompt.ts            rewrites the working directory; applies the temporary
                              prompt adapters to the distro's POSIX form
 src/deny-reads.ts            in-distro denyReads resolution, case-folding check,
@@ -710,6 +726,9 @@ src/provider-marker.ts       Symbol.for prototype brand identifying plugin-owned
 src/sandbox-core.ts          the probe-and-confinement core, free of DSH peers
 src/sandbox-exec.ts          agent-backed collected handle (with one-shot
                              fallback) for routed root-plane bwrap spawns
+src/sandbox-profile-distro.ts
+                             the bwrap provenance marker for a confined
+                             profile's distro (HMR-safe module)
 src/sandbox-provider.ts      WslSandboxProvider (ctx.sandbox), two-world root-plane
                              sandbox routing host vs distro UNC roots
 src/sandbox-route.ts         pure rewrite and GIT_* scratch-bind injection for

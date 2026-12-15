@@ -1,0 +1,587 @@
+{
+  "agent-confined.js": [
+    "confinedAgent",
+    "resetConfinedAgents",
+    "runSpawnChecklist",
+    "spawnChecklistScript"
+  ],
+  "agent-errors.js": [
+    "AgentRequestStateUnknownError",
+    "AgentUnavailableError",
+    "BASH_TIMEOUT_REASON",
+    "CwdError",
+    "SpawnError"
+  ],
+  "agent-exec.js": [
+    "agentExecutionHandle"
+  ],
+  "agent-protocol.js": [
+    "AGENT_NAME",
+    "FS_READ_CHUNK_BYTES",
+    "MAX_FRAME_BYTES",
+    "MIN_PROTOCOL_VERSION",
+    "PROTOCOL_VERSION",
+    "decodeB64",
+    "encodeB64",
+    "encodeExecFrame",
+    "encodeFsFrame",
+    "encodeFsbFrame",
+    "encodeKill",
+    "encodeSetEnv",
+    "parseAgentLine"
+  ],
+  "agent-shared.js": [
+    "NATIVE_DEMOTION_MS",
+    "agentScriptDigest",
+    "agentScriptPath",
+    "freshNativeVerdict",
+    "nativeEntryAllowed",
+    "recordStart",
+    "resetSharedAgents",
+    "sharedAgent",
+    "sharedAgentNativeNote"
+  ],
+  "agent.js": [
+    "WslAgent",
+    "agentLeaseEnv",
+    "default",
+    "pinnedWindowsEnv",
+    "relabelFrame"
+  ],
+  "auto-preset-seam.js": [
+    "autoPresetSeam",
+    "publishAutoPresetSeam"
+  ],
+  "auto-preset.js": [
+    "Config",
+    "apply",
+    "inject",
+    "name"
+  ],
+  "bwrap.js": [
+    "bwrapArgvPrefix",
+    "bwrapProfileArgs"
+  ],
+  "client-host.js": [
+    "apply"
+  ],
+  "cwd-prompt.js": [
+    "Config",
+    "apply",
+    "entryText",
+    "name",
+    "policyText",
+    "posixPath",
+    "rewriteQuotedUnc"
+  ],
+  "deny-reads.js": [
+    "DENY_FACTS_TTL_MS",
+    "DenyReadError",
+    "DenyReadsProbeError",
+    "EMPTY_DENY_MASKS",
+    "denyReadsConflict",
+    "denyReadsProbeArgv",
+    "denyReadsProbeScript",
+    "isDeniedReadPath",
+    "parseDenyReadsFacts",
+    "resetDenyReadsCache",
+    "resolveDenyMasks",
+    "validateDenyReadsConfig"
+  ],
+  "distro-route.js": [
+    "distroOfUnc",
+    "isAutoDistro",
+    "isDefaultDistro",
+    "pinnedDistro",
+    "selectDistro"
+  ],
+  "doctor-live.js": [
+    "mergeAutoPresetSeam",
+    "mergeLiveResidentStatus"
+  ],
+  "doctor-process.js": [
+    "DOCTOR_DRAIN_GRACE_MS",
+    "DOCTOR_OUTPUT_LIMIT_BYTES",
+    "runDoctorProcess"
+  ],
+  "doctor-report.js": [
+    "doctorNativeNote",
+    "doctorReport",
+    "joinPathEnv"
+  ],
+  "environment-watch.js": [
+    "environmentSnapshot",
+    "markConfinedWslEnvironment",
+    "mergeEnvironmentReport"
+  ],
+  "environment-wsl-config.js": [
+    "Config",
+    "DEFAULT_EXCLUDED_DISTROS",
+    "apply",
+    "createWslConfigDiscovery",
+    "filterDiscoveredDistros",
+    "inject",
+    "name"
+  ],
+  "environment-wsl-core.js": [
+    "DAEMON_NODE_RANGE",
+    "DEFAULT_KILL_GRACE_MS",
+    "MANAGED_NODE_VERSION",
+    "createWslEnvironmentTransport",
+    "ensureDistroNode",
+    "environmentDaemonCacheScript",
+    "installManagedNode",
+    "isSupportedDaemonNode",
+    "managedNodeBuildForArch",
+    "managedNodeDownloadScript",
+    "managedNodeUploadScript",
+    "parseDaemonBanner",
+    "resetDistroNodeCacheForTests",
+    "resetDistroRipgrepCacheForTests",
+    "resetEnvironmentDaemonCacheForTests",
+    "resolveDefaultDaemonPath",
+    "resolveDistroNode",
+    "resolveDistroRipgrep",
+    "stageEnvironmentDaemon"
+  ],
+  "environment-wsl.js": [
+    "Config",
+    "apply",
+    "inject",
+    "name"
+  ],
+  "file-reference-wsl.js": [
+    "default",
+    "hostFileReferenceTraversal",
+    "normalizeDisplaySegments",
+    "parseTraversalListing",
+    "resolveDirectoryArgv",
+    "traversalArgv",
+    "wslFileReferenceTraversal"
+  ],
+  "fs-decisions.js": [
+    "crossDistroMoveRefusal",
+    "isConfinedMutation",
+    "modifyDeniedRefusal",
+    "mutationModeRefusal",
+    "outsideDistroRefusal",
+    "policyWorkspaceDistroRefusal",
+    "readDeniedRefusal",
+    "shareSubstrateRefusal",
+    "substrateFailure",
+    "workspaceWriteDenial"
+  ],
+  "fs-routing.js": [
+    "WslRoutingFileSystem",
+    "default",
+    "distroContains",
+    "inputIsDistro",
+    "targetIsDistro"
+  ],
+  "fs-substrate.js": [
+    "AgentSubstrate"
+  ],
+  "fs.js": [
+    "WslFileSystem",
+    "default"
+  ],
+  "fsio-agent.js": [
+    "DistroFs",
+    "nanoseconds",
+    "parseStatRecord",
+    "reasonToCode",
+    "versionOf"
+  ],
+  "fsio-text.js": [
+    "BINARY_SAMPLE_BYTES",
+    "FsCodedError",
+    "PATCH_MISMATCH_CODE",
+    "applyLiteralEdit",
+    "decodeUtf8",
+    "decodeUtf8Stream",
+    "detectLineEndings",
+    "normalizeLineEndings",
+    "notTextError",
+    "patchMismatchError",
+    "restoreLineEndings",
+    "throwIfAborted"
+  ],
+  "git-exec.js": [
+    "gitExecutionHandle"
+  ],
+  "git-route.js": [
+    "DISTRO_GIT_SENTINEL",
+    "gitSpawnRewrite",
+    "isGitProgram",
+    "translateDiscoveryOutput",
+    "translateGitEnv",
+    "translateGitEnvValue"
+  ],
+  "index.js": [
+    "WslFileSystem",
+    "WslSandboxProvider",
+    "WslShellExecutor",
+    "doctorReport",
+    "effectiveMaskWindowsDrive"
+  ],
+  "listing.js": [
+    "ancestryCrumbs",
+    "boundedInsert",
+    "breadcrumbs",
+    "dirListingArgv",
+    "distroMkdirArgv",
+    "fullyQualified",
+    "parseDirListing"
+  ],
+  "messages.js": [
+    "configureMessagesLocale",
+    "hostFallbackLocale",
+    "installMessagesLocale",
+    "messagesLocale",
+    "resetMessagesLocaleForTests",
+    "resolveMessagesLocale",
+    "t"
+  ],
+  "native-agent.js": [
+    "NATIVE_AGENT_ENV",
+    "clearNativeBackendCache",
+    "configureAgentBackend",
+    "configuredAgentBackend",
+    "copyBinary",
+    "ensureNativeBackend",
+    "ensureNativeSessionAgent",
+    "nativeBackendFailure",
+    "nativeCacheScript"
+  ],
+  "native-verdict.js": [
+    "NATIVE_DEMOTION_MS",
+    "freshNativeVerdict",
+    "nativeEntryAllowed",
+    "recordStart"
+  ],
+  "open-in-app.js": [
+    "Config",
+    "OPEN_IN_APP_PATH",
+    "apply",
+    "createLauncher",
+    "createOpenInAppHandler",
+    "dropElectronRunAsNode",
+    "editorCandidates",
+    "editorUri",
+    "launchDetached",
+    "launchEnvironment",
+    "name",
+    "resolveEditor"
+  ],
+  "paths.js": [
+    "UNC_PROVIDER_ROOT",
+    "distroRoot",
+    "hostJoinedPosixPath",
+    "isAnotherDistrosUnc",
+    "isHostAsarPath",
+    "isPosixAbsolute",
+    "isProviderRoot",
+    "isRelativeWorldPath",
+    "isUnderDistro",
+    "isWorldPathUnder",
+    "isWslUnc",
+    "linuxJoin",
+    "linuxPathContains",
+    "normalizeLinuxPath",
+    "posixToUnc",
+    "toDisplayPath",
+    "toLinuxPath",
+    "toWorldPath",
+    "uncToPosix",
+    "windowsToLinuxMount"
+  ],
+  "peer-versions.js": [
+    "DOCTOR_PEERS_ENV",
+    "resolvedPeerVersion",
+    "resolvedPeerVersions",
+    "versionAbove",
+    "withHostPeerVersions"
+  ],
+  "picker.js": [
+    "HOST_ROOT",
+    "PICKER_ROOT",
+    "WslDirectoryPicker",
+    "default"
+  ],
+  "plugin-update.js": [
+    "Config",
+    "DEFAULT_CACHE_MS",
+    "PLUGIN_UPDATE_PATH",
+    "apply",
+    "createPluginUpdateHandler",
+    "installedVersion",
+    "name",
+    "runningVersion"
+  ],
+  "policy-config.js": [
+    "DEFAULT_POLICY",
+    "DENY_READS_PRESETS",
+    "PolicyPatchFormatError",
+    "PolicyValidationError",
+    "SECURITY_POSTURES",
+    "TOOLCHAIN_CACHE_PRESETS",
+    "clonePolicy",
+    "derivePosture",
+    "detectDistroToolchainCaches",
+    "ensureDistroWritableRoots",
+    "extractShippedPresetBlock",
+    "findNestedRowIds",
+    "inspectPolicyFromPatch",
+    "mergePolicyIntoPatch",
+    "readPatchFileSafe",
+    "removePolicyFromPatch",
+    "splitTopLevelPatchEntries",
+    "validatePolicyInput",
+    "writePatchFileAtomic"
+  ],
+  "policy-route.js": [
+    "Config",
+    "POLICY_PATH",
+    "apply",
+    "createPolicyHandler",
+    "name"
+  ],
+  "ports.js": [
+    "listeningPorts",
+    "parseListeningPorts",
+    "procNetScript",
+    "scanListeningPorts"
+  ],
+  "preflight.js": [
+    "Config",
+    "apply",
+    "name",
+    "skillRootProblems"
+  ],
+  "preset-choice.js": [
+    "isDefaultPresetChoice",
+    "isWindowsAccessWorkspace",
+    "shouldAdoptWslPreset"
+  ],
+  "probe-cache.js": [
+    "createProbeCache"
+  ],
+  "provider-common.js": [
+    "ORPHAN_RUNTIME_IDLE_MS",
+    "ORPHAN_SWEEP_MS",
+    "ProviderRuntimeBook",
+    "SessionEndWatch",
+    "configuredCwd",
+    "denyReadsCommandPlaneWarning",
+    "distroHome",
+    "effectiveDenyMasks",
+    "effectiveMaskWindowsDrive",
+    "effectiveWritableRoots",
+    "orphanedSessions",
+    "resolveOperationDistro",
+    "sessionRuntimeWanted",
+    "wslWritableRoots"
+  ],
+  "provider-marker.js": [
+    "PLUGIN_PROVIDER"
+  ],
+  "sandbox-core.js": [
+    "bwrapFailure",
+    "bwrapUsable",
+    "createSandboxCore",
+    "missingBwrapRemedy",
+    "withBwrapHint"
+  ],
+  "sandbox-exec.js": [
+    "sandboxExecutionHandle"
+  ],
+  "sandbox-provider.js": [
+    "WslSandboxProvider",
+    "default"
+  ],
+  "sandbox-route.js": [
+    "isSandboxArgv",
+    "sandboxScratchBinds",
+    "sandboxSpawnRewrite"
+  ],
+  "sandbox.js": [
+    "WslSandbox",
+    "default"
+  ],
+  "search-deny.js": [
+    "searchDenyGuard"
+  ],
+  "search-exec.js": [
+    "searchExecutionHandle"
+  ],
+  "search-route.js": [
+    "inspectSearchArgv",
+    "isSearchProgram",
+    "searchDenyDecision",
+    "searchSpawnRewrite",
+    "searchSpellingRefusal",
+    "searchTargetSpelling",
+    "searchTargets",
+    "withSearchGlobs"
+  ],
+  "service-takeover.js": [
+    "mountTakeover"
+  ],
+  "session-runtime.js": [
+    "SessionRuntimes",
+    "probeSessionRuntime",
+    "resetSessionNativeVerdicts",
+    "sessionRuntimes",
+    "setSessionNativeAgent"
+  ],
+  "session-scope.js": [
+    "SCOPE_STARTUP_GRACE_SECONDS",
+    "sessionLimitProperties",
+    "sessionScopePrefix",
+    "sessionScopeProbeArgv",
+    "sessionScopeProbeScript",
+    "sessionScopeProblem",
+    "sessionScopeStopArgv",
+    "sessionScopeSweepScript",
+    "sessionScopeUnit"
+  ],
+  "shell-env.js": [
+    "Config",
+    "apply",
+    "doctorFact",
+    "inject",
+    "name",
+    "windowsToPosix"
+  ],
+  "shell.js": [
+    "WslShellExecutor",
+    "default"
+  ],
+  "socket-isolation.js": [
+    "SOCKET_FACTS_TTL_MS",
+    "SOCKET_ISOLATION_VALUES",
+    "SocketIsolationError",
+    "parseSocketIsolationFacts",
+    "resetSocketIsolationCache",
+    "socketIsolationProbeScript",
+    "socketMaskPaths",
+    "socketMasksFor"
+  ],
+  "status.js": [
+    "Config",
+    "STATUS_PATH",
+    "apply",
+    "createStatusHandler",
+    "name"
+  ],
+  "subprocess.js": [
+    "WslSubprocessRuntime",
+    "default"
+  ],
+  "takeover-report.js": [
+    "TAKEOVER_SERVICES",
+    "mergeTakeoverReport",
+    "takeoverSnapshot"
+  ],
+  "terminal-activity.js": [
+    "TERMINAL_ID_ENV",
+    "parseTerminalActivity",
+    "terminalActivityProbe",
+    "wrapTerminalHandle"
+  ],
+  "terminal-route.js": [
+    "terminalRoute"
+  ],
+  "update-check.js": [
+    "Config",
+    "DEFAULT_INTERVAL_MS",
+    "MIN_INTERVAL_MS",
+    "PACKAGE",
+    "apply",
+    "checkForUpdate",
+    "clampInterval",
+    "currentUpdateFact",
+    "firstDelayMs",
+    "inspectVersions",
+    "name",
+    "setUpdateFact",
+    "updateFactMessage",
+    "updateTarget"
+  ],
+  "watcher.js": [
+    "armDistroWatcher",
+    "watchLoopScript"
+  ],
+  "worktree-grants.js": [
+    "apply",
+    "inject",
+    "name"
+  ],
+  "writable-roots.js": [
+    "WritableRootError",
+    "ensureWritableRoots",
+    "resetWritableRootsChecks",
+    "resolveWritableRoots",
+    "validateWritableRootsByDistroConfig",
+    "validateWritableRootsConfig",
+    "writableRootsCheckArgv",
+    "writableRootsForDistro"
+  ],
+  "wsl-doctor-command.js": [
+    "DOCTOR_CLI_SWEEP_TIMEOUT_MS",
+    "DOCTOR_CLI_TIMEOUT_MS",
+    "DOCTOR_SCRIPT",
+    "apply",
+    "doctorUsage",
+    "formatDoctorReport",
+    "inject",
+    "name",
+    "parseDoctorInput",
+    "runDoctorCli"
+  ],
+  "wsl-doctor-tool.js": [
+    "CHECK_CATALOG",
+    "LOCAL_ONLY_TOOLS",
+    "SECTIONS",
+    "apply",
+    "digestReport",
+    "execHostToolSurface",
+    "inject",
+    "name",
+    "renderDigest",
+    "sectionOf",
+    "selectedWslDistro"
+  ],
+  "wsl-filesystem.js": [
+    "WslFileSystem"
+  ],
+  "wsl-shell.js": [
+    "WslShellExecutor"
+  ],
+  "wsl.js": [
+    "DEFAULT_WSL_DEADLINE_MS",
+    "DEFAULT_WSL_PATH",
+    "INTERNAL_WSL_DISTROS",
+    "defaultDistro",
+    "defaultShell",
+    "execProgramFailure",
+    "interactiveShellArgs",
+    "isInternalWslDistro",
+    "linuxHome",
+    "linuxHomePath",
+    "listDistros",
+    "listRunningDistros",
+    "parseDistroList",
+    "parseHomePath",
+    "partitionWslDistros",
+    "raceProbeAbort",
+    "resetWslProbeCacheForTests",
+    "runCapture",
+    "runCaptureRaw",
+    "shellArgs",
+    "workdirFailure",
+    "wslEnvValue",
+    "wslErrorCode",
+    "wslTerminalArgv"
+  ]
+}

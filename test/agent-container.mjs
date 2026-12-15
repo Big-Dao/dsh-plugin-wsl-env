@@ -1,12 +1,15 @@
 /**
  * Container checks for the shell agent (`agent/wsl-agent.sh`), the static musl
  * native agent (`agent/native/linux-x86_64/dsh-wsl-agent`), and `bootstrap.sh`
- * package-manager family detection across non-Ubuntu distro containers.
+ * package-manager family detection plus its `--install` leg across non-Ubuntu
+ * distro containers.
  *
  *   node test/agent-container.mjs <image> [image...]
  *
  * Requires docker and a pulled image per argument. Exit status is 0 only when
- * every image passed every check.
+ * every image passed every check. The `--install` leg needs network from
+ * inside the container (30–60 s per family on a fresh image); a runner without
+ * it sets `DSH_CONTAINER_SKIP_INSTALL=1` and the leg prints SKIP instead.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -29,6 +32,24 @@ const scriptPath = join(repo, "agent", "wsl-agent.sh");
 const nativePath = join(repo, "agent", "native", "linux-x86_64", "dsh-wsl-agent");
 const scriptDigest = createHash("sha256").update(readFileSync(scriptPath)).digest("hex");
 const nativeDigest = createHash("sha256").update(readFileSync(nativePath)).digest("hex");
+
+/**
+ * Stands in for `wsl.exe` inside a container: `bootstrap.sh` only reaches the
+ * distro through `wsl.exe -d <name> [--exec | -u root] -- sh -c "<cmd>" [sh "<arg>"]`,
+ * and inside the container that command is the local shell. The `-d <name>`
+ * pair and the mode flags are dropped; the rest is `sh -c` as written.
+ */
+const WSL_SHIM = `#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -d) shift 2 ;;
+    --exec|-u) shift ;;
+    root|--|sh|-c) shift ;;
+    *) break ;;
+  esac
+done
+exec sh -c "$1" sh "\${3:-}"
+`;
 
 const images = process.argv.slice(2);
 if (images.length === 0) {
@@ -171,6 +192,7 @@ async function runFsbRoundTrip(agent, tag) {
 }
 
 let failures = 0;
+let skips = 0;
 for (const image of images) {
   console.log(`═══ ${image} ═══`);
   let passed = 0;
@@ -231,6 +253,35 @@ for (const image of images) {
     const expectedFamily = EXPECTED_FAMILIES.find(([re]) => re.test(image))?.[1];
     check("bootstrap package-manager family detected accurately", expectedFamily !== undefined ? detectedFamily === expectedFamily : detectedFamily.length > 0, detectedFamily || familyRun.stderr.trim());
 
+    // 4. bootstrap.sh --install, for real: as root, through the network, with
+    //    a wsl.exe shim that runs the distro command locally. The script's own
+    //    verdict is the contract (exit 0 iff bwrap is present), so the leg
+    //    asserts that verdict and the two required executables it stands for;
+    //    ripgrep and inotify-tools are optional and are not asserted.
+    if (process.env.DSH_CONTAINER_SKIP_INSTALL === "1") {
+      skips += 1;
+      console.log("SKIP  bootstrap.sh --install (DSH_CONTAINER_SKIP_INSTALL=1)");
+    } else {
+      const startedAt = Date.now();
+      const installRun = spawnSync("docker", [
+        "run", "--rm", "-v", `${repo}:/repo:ro`, "-w", "/tmp", image, "sh", "-c",
+        `mkdir -p /shim && printf '%s' '${WSL_SHIM}' > /shim/wsl.exe && chmod +x /shim/wsl.exe
+         PATH="/shim:$PATH"; export PATH; export WSL_DISTRO_NAME=container
+         if command -v bash >/dev/null 2>&1; then B=bash; else B=sh; fi
+         "$B" /repo/scripts/bootstrap.sh --install; echo "BOOTSTRAP_EXIT=$?"
+         bwrap --version 2>&1 | head -n 1 | sed 's/^/BWRAP=/'
+         git --version 2>&1 | head -n 1 | sed 's/^/GIT=/'`,
+      ], { encoding: "utf8", timeout: 10 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 });
+      const elapsed = `${((Date.now() - startedAt) / 1000).toFixed(1)} s`;
+      const exitLine = installRun.stdout.match(/^BOOTSTRAP_EXIT=(\d+)$/m)?.[1];
+      const bwrapLine = installRun.stdout.match(/^BWRAP=(.+)$/m)?.[1] ?? "";
+      const gitLine = installRun.stdout.match(/^GIT=(.+)$/m)?.[1] ?? "";
+      const tail = `${installRun.stdout.trim().split("\n").slice(-3).join(" | ").slice(0, 200)}${installRun.stderr.trim() ? ` | ${installRun.stderr.trim().slice(0, 200)}` : ""}`;
+      check("bootstrap.sh --install exits 0 (bubblewrap present after the install)", exitLine === "0", `exit=${exitLine ?? "?"} ${elapsed} ${tail}`);
+      check("bwrap is executable and prints a version", /^bubblewrap \d/.test(bwrapLine), bwrapLine || "no output");
+      check("git is executable and prints a version", /^git version \d/.test(gitLine), gitLine || "no output");
+    }
+
     console.log(`${passed} checks pass on ${image}`);
   } catch (error) {
     failures += 1;
@@ -238,5 +289,5 @@ for (const image of images) {
   }
 }
 
-console.log(failures === 0 ? "\nall container checks pass" : `\n${failures} failure(s)`);
+console.log(failures === 0 ? `\nall container checks pass${skips > 0 ? ` (${skips} skipped)` : ""}` : `\n${failures} failure(s)`);
 process.exitCode = failures === 0 ? 0 : 1;

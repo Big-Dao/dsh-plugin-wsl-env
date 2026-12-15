@@ -102,6 +102,7 @@ pnpm run sync:windows
 | `pnpm run lint:style` | 代码风格与包结构 lint 规则 | 否 |
 | `pnpm run lint:build` | 构建一致性校验：每个 `src/` 与 `client/` 源码均有对应产物，且已提交的 `lib/` 与 `client.js` 与现时构建结果逐字节一致 | 否 |
 | `pnpm run lint:types` | 对 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs`、`scripts/doctor/**/*.mjs` 与 `client/**` 执行 TypeScript 检查（`tsc --noEmit`） | 否 |
+| `node test/shipped-scripts.test.mjs` | 交付脚本的执行层测试：shell 脚本 `bash -n`、`open-wsl-vscode.ps1` 的 PowerShell 解析与参数拒绝、`diagnose.sh` 的只读报告与 `--fix` 拒绝、`bootstrap-import.sh` 的参数门与导入前拒绝；`bootstrap.sh --install` 在 `test/agent-container.mjs` 的容器矩阵里真实执行 | 是（含在 `test:unit`）；PowerShell 用例需 WSL interop，否则 SKIP |
 | `pnpm run preset:sync` | `preset-wsl` 与固定版本对应的标准 preset 快照逐行比对；`pnpm test` 已包含此项检查 | 否 |
 | `pnpm run e2e:install` | 在临时 `DSH_HOME` 中测试打包 tarball 的安装、升级与卸载；“最新已发布版 → 当前版本”测试分支通过 overlay 探针启动 profile，验证三项服务接管均已实际挂载 | 是；Windows + WSL |
 | `pnpm run doctor` | 检查环境前置条件、peer 依赖与缓存（脚本请使用 `--json`；`diagnose` 为只读别名） | 否；在发行版内运行 |
@@ -124,6 +125,7 @@ pnpm run sync:windows
 | `pnpm run probe:sandbox-off` | 验证两个 provider 各自关闭沙箱选项的行为 | 是 |
 | `pnpm run probe:session-sandbox` | ADR 0001 原语探针：systemd 用户管理器、transient scope 生命周期、`/tmp` 共享与 `--unshare-pid` 行为 | 否；须在真实 WSL 终端（非 DSH 内）运行 |
 | `pnpm run probe:electron-doctor` | 以面板拉起 doctor 的方式——Desktop 的 Electron（`ELECTRON_RUN_AS_NODE=1`）与 npm 安装态布局——对真实发行版运行 `doctor --quick`，要求与纯 Node 运行同一布局的检查集合一致、无 `error`；找不到 Electron 时 SKIP（闭应用套件视为失败） | 是；已安装 DeepSeek Harness Desktop |
+| `pnpm run probe:peripheral-routes` | 真机只读探针：plugin-update 版本路由、policy detect、open-in-app 拒绝分支与 `@` 文件引用遍历；无 launch token 时路由步骤 SKIP（宿主 auth 契约）并 exit 0，在 cloud gate 中与 web-ui-smoke 共用带 token 的启动 URL | 是；DSH Web GUI 可达时 |
 
 以上脚本均在 `package.json` 中定义。`pnpm test` 按顺序执行 `lint:style`、`lint:links`、`lint:requirements`、`lint:docs`、`test:syntax`、`lint:build`、`lint:types` 与 `test:unit`。`prepublishOnly` 钩子会在发布前再次运行 `pnpm test`，确保任何检查失败均可在上传前阻断发布。
 

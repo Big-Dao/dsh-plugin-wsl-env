@@ -229,6 +229,7 @@ terminal if you would rather not see the prompt.
 | `pnpm run lint:style` | style and lint rules | no |
 | `pnpm run lint:build` | the build-freshness check: `src/` and `client/` artifacts exist and committed `lib/` and `client.js` bytes match a real build | no |
 | `pnpm run lint:types` | the TypeScript check over `test/**`, `types/*.d.ts`, `scripts/doctor*.mjs`, `scripts/doctor/**/*.mjs`, and `client/**` (`tsc --noEmit`) | no |
+| `node test/shipped-scripts.test.mjs` | executing tests for the shipped scripts: `bash -n` over every shell script, PowerShell parse and argument refusal for `open-wsl-vscode.ps1`, the read-only report and `--fix` refusal for `diagnose.sh`, the argument gate and pre-import refusal for `bootstrap-import.sh`; `bootstrap.sh --install` runs for real in the `test/agent-container.mjs` container matrix | yes (part of `test:unit`); the PowerShell case needs the WSL interop and skips without it |
 | `pnpm run preset:sync` | `preset-wsl` against the snapshot of the pinned line's standard preset, row by row; `pnpm test` runs the same check | no |
 | `pnpm run e2e:install` | packed-tarball install/upgrade/uninstall into a temporary `DSH_HOME`; the newest published → current leg boots the profile with an overlay probe and asserts the three takeovers mount | yes; Windows + WSL |
 | `pnpm run doctor` | the environment prerequisites, peers and caches (`--json` for scripts; `diagnose` is the read-only alias) | no; inside the distro |
@@ -251,6 +252,7 @@ terminal if you would rather not see the prompt.
 | `pnpm run probe:sandbox-off` | the documented opt-out on both providers | yes |
 | `pnpm run probe:session-sandbox` | the ADR 0001 primitives: user manager, transient scope lifetime, `/tmp` sharing and `--unshare-pid` behavior | no; from a real WSL terminal, not inside DSH |
 | `pnpm run probe:electron-doctor` | the doctor launched the way the panel launches it — the Desktop's Electron (`ELECTRON_RUN_AS_NODE=1`) over an npm-installed layout — against a real distro, requiring the same check set as a plain-Node run of that layout and no `error`; SKIP when no Electron is found (the closed-app suite treats that as a failure) | yes; DeepSeek Harness Desktop installed |
+| `pnpm run probe:peripheral-routes` | real-host read-only probe: the plugin-update version route, policy detect, open-in-app refusal branches and `@` file-reference traversal; without a launch token the route steps SKIP (host auth contract) and exit 0 — the cloud gate passes the same tokened launch URL as web-ui-smoke | yes; with a reachable DSH Web GUI |
 
 Every script above is wired in `package.json`. `pnpm test` runs `lint:style`,
 `lint:links`, `lint:requirements`, `lint:docs`, `test:syntax`, `lint:build`,

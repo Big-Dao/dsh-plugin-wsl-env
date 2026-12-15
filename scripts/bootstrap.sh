@@ -69,7 +69,7 @@ family() {
 install_command() {
   case "$(family)" in
     dnf) echo 'dnf install -y bubblewrap git ripgrep inotify-tools' ;;
-    pacman) echo 'pacman -S --noconfirm --needed bubblewrap git ripgrep inotify-tools' ;;
+    pacman) echo 'pacman -Sy --noconfirm --needed bubblewrap git ripgrep inotify-tools' ;;
     zypper) echo 'zypper --non-interactive install bubblewrap git ripgrep inotify-tools' ;;
     apk) echo 'apk add --no-cache bubblewrap git ripgrep inotify-tools' ;;
     *) echo 'apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools' ;;
@@ -106,7 +106,7 @@ else
   echo "MISSING   bubblewrap (REQUIRED; every command fails closed without it)"
 fi
 report "ripgrep (in-distro search backend)" "rg"
-  report "git (workspace-changes snapshot backend)" "git"
+report "git (workspace-changes snapshot backend)" "git"
 report "inotifywait (watcher primary backend)" "inotifywait"
 
 CMD="$(install_command)"

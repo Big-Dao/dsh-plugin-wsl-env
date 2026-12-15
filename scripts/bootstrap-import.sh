@@ -54,6 +54,7 @@ step "1. tarball architecture"
 # "./usr/bin/…" — and some candidates are directories whose extraction yields
 # no bytes, so walk the list until one produces an ELF header.
 FIRST_BIN=""
+header=""
 for candidate in $(tar ${TOPT:-} -tf "$TARBALL" | grep -E '^\.{0,2}/?(usr/)?bin/[^/]+$' | head -10); do
   # dd exits after two bytes, which SIGPIPEs tar — pipefail would kill this
   # script for the expected behaviour, so the pipeline is tolerated and only

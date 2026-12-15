@@ -13,6 +13,8 @@
  *
  *   node test/auto-preset.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { apply } from "../lib/auto-preset.js";
 import { autoPresetSeam, publishAutoPresetSeam } from "../lib/auto-preset-seam.js";
@@ -137,22 +139,7 @@ const fakeAgent = ({ id, cwd, origin, parentSession, agentPreset, injectMode = "
 /** Let the deferred adoption path run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
-let passed = 0;
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 await check("the seam is unknown until published, and drops the method when inactive", () => {
   const initial = autoPresetSeam();
@@ -305,7 +292,6 @@ await check("the advisory is published once per session", async () => {
   assert.equal(harness.warns.length, 1);
 });
 
-
 await check("the creation-time seam fills the preset in the create request", async () => {
   const harness = fakeCtx();
   await apply(/** @type {never} */ (harness.ctx), {});
@@ -448,7 +434,6 @@ await check("the doctor reports the creation-time seam", async () => {
   assert.match(String(unknownRow?.detail), /has not initialized in this process/);
   publishAutoPresetSeam("active", "test reset", "createSession");
 });
-
 
 await check("a create request without a usable cwd is forwarded untouched", async () => {
   const harness = fakeCtx();
@@ -804,4 +789,4 @@ await check("a late disposer does not clobber a newer wrapper", async () => {
   assert.equal(lifo.agents.createSession, pristine2, "LIFO disposal restores the pristine method");
 });
 
-console.log(`\n${passed} auto-preset checks pass`);
+summary("auto-preset");

@@ -5,26 +5,13 @@
  *
  *   node test/agent-shared.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { NATIVE_DEMOTION_MS, agentScriptDigest, freshNativeVerdict, nativeEntryAllowed, recordStart, resetSharedAgents, sharedAgent, sharedAgentNativeNote } from "../lib/agent-shared.js";
 import { configureAgentBackend } from "../lib/native-agent.js";
 
-let passed = 0;
-/**
- * Runs one check now.
- * @param {string} name - the check name.
- * @param {() => void | Promise<void>} fn - the check body.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 await check("agentBackend shell keeps the shared reads on the shell script", async () => {
   configureAgentBackend("shell");
@@ -111,4 +98,4 @@ await check("the native entry is demoted only by failing where the shell entry s
   assert.equal(nativeEntryAllowed(shellOnly, t0), true);
 });
 
-console.log(`\n${passed} agent-shared checks pass`);
+summary("agent-shared");

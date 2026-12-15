@@ -6,6 +6,8 @@
  *
  *   node test/messages.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import {
   configureMessagesLocale,
@@ -19,30 +21,7 @@ import {
 import { sessionScopeProblem } from "../lib/session-scope.js";
 import { missingBwrapRemedy } from "../lib/sandbox-core.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 check("the preference resolver maps zh tags to zh and every other id to en", () => {
   assert.equal(resolveMessagesLocale("zh"), "zh");
@@ -272,5 +251,4 @@ check("the host-mode advisories name the real environment in both languages", ()
   }
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-console.log(`\n${passed}/${checks.length} checks passed`);
+await runChecks("messages");

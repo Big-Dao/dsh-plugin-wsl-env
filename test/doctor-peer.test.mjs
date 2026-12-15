@@ -13,12 +13,13 @@
  *
  *   node test/doctor-peer.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Skipped } from "./skip.mjs";
 import { peerPackageDir } from "../scripts/doctor.mjs";
 import { doctorReport } from "../lib/index.js";
 import { DOCTOR_PEERS_ENV, resolvedPeerVersion, resolvedPeerVersions, versionAbove, withHostPeerVersions } from "../lib/peer-versions.js";
@@ -30,33 +31,7 @@ const FLOOR = String(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")
 /** @typedef {{ id: string, status: string, detail?: string, remedy?: string, distro?: string, blocksFirstCommand?: boolean }} Check */
 /** @typedef {{ schemaVersion: number, checks: Check[], summary: Record<string, number>, verdict?: string, blockers?: string[], distroVerdicts?: Array<{ name: string, verdict: string, blockers: string[] }>, config?: Record<string, string | string[]>, scope?: { sections: string[], quick: boolean } }} Report */
 
-let passed = 0;
-let skippedCount = 0;
-/**
- * Run one named check, awaiting an async body before it can pass.
- *
- * The body may be async (`doctorReport` spawns the real script), so the
- * helper awaits it: a synchronous `fn()` call would print PASS before any
- * assertion ran and turn a rejection into an unhandled one.
- *
- * @param {string} name - the check name.
- * @param {() => void | Promise<void>} fn - the assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    if (error instanceof Skipped) {
-      skippedCount += 1;
-      console.log(`SKIP  ${name}: ${error.reason}`);
-      return;
-    }
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 try {
 await check("the peer check prefers the host-resolved set over the plugin's physical tree", () => {
@@ -169,4 +144,4 @@ await check("doctorReport hands the doctor the peer set this process resolved", 
   disposeDoctorFixture();
 }
 
-console.log(skippedCount > 0 ? `${passed} doctor peer checks pass, ${skippedCount} skipped` : `${passed} doctor peer checks pass`);
+summary("doctor-peer");

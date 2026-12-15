@@ -4,25 +4,12 @@
  *
  *   node test/probe-cache.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { createProbeCache } from "../lib/probe-cache.js";
 
-let passed = 0;
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 await check("a failure is not remembered, so the fix is believed next time", async () => {
   const cache = createProbeCache();
@@ -82,4 +69,4 @@ await check("keys do not share verdicts", async () => {
   assert.equal(cache.size, 1, "only the successful key stays");
 });
 
-console.log(`\n${passed} checks passed`);
+summary("probe-cache");

@@ -4,33 +4,12 @@
  *
  *   node test/ports.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { listeningPorts, parseListeningPorts, procNetScript, scanListeningPorts } from "../lib/ports.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 const SAMPLE = [
   "  sl  local_address                        rem_address              st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
@@ -43,7 +22,6 @@ const SAMPLE = [
 check("state 0A (LISTEN) is the only state collected", () => {
   assert.deepEqual(parseListeningPorts(SAMPLE), [53, 8080]);
 });
-
 
 check("a failed scan is undefined, while an empty successful scan is []", async () => {
   assert.equal(
@@ -106,5 +84,4 @@ check("a non-zero exit yields an empty snapshot too", async () => {
   assert.deepEqual(ports, []);
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-console.log(`\n${passed} ports checks pass`);
+await runChecks("ports");

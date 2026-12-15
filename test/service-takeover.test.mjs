@@ -5,25 +5,12 @@
  *
  *   node test/service-takeover.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { mountTakeover } from "../lib/service-takeover.js";
 
-let passed = 0;
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 /**
  * A context whose service store holds one name until released.
@@ -77,4 +64,4 @@ await check("a release mounts the takeover exactly once and detaches the listene
   assert.equal(mounted, 1, "a later same-name release cannot mount a second provider");
 });
 
-console.log(`\n${passed} service-takeover checks pass`);
+summary("service-takeover");

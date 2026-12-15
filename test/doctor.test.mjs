@@ -9,12 +9,14 @@
  *
  *   node test/doctor.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Skipped, skip } from "./skip.mjs";
+import { skip } from "./skip.mjs";
 // The pure parsers and verdict helpers are exercised in doctor-pure.test.mjs,
 // which spawns nothing and therefore runs concurrently with this suite.
 import { effectiveMaskWindowsDrive, run } from "../scripts/doctor.mjs";
@@ -27,35 +29,7 @@ import { ROOT, bin, doctor, home, scratch, stateDir, disposeDoctorFixture } from
 /** @typedef {{ id: string, status: string, detail?: string, remedy?: string, distro?: string, blocksFirstCommand?: boolean }} Check */
 /** @typedef {{ schemaVersion: number, checks: Check[], summary: Record<string, number>, verdict?: string, blockers?: string[], distroVerdicts?: Array<{ name: string, verdict: string, blockers: string[] }>, config?: Record<string, string | string[]>, scope?: { sections: string[], quick: boolean } }} Report */
 
-let passed = 0;
-let skippedCount = 0;
-/**
- * Run one named check, awaiting an async body before it can pass.
- *
- * The body may be async — `doctorReport` spawns the real script — so the
- * helper awaits it. A synchronous `fn()` call used to print PASS before any
- * assertion ran, turn a rejection into an unhandled one, and let the fixture
- * cleanup below the loop delete the fake `wsl.exe` while the subprocess was
- * still using it.
- *
- * @param {string} name - the check name.
- * @param {() => void | Promise<void>} fn - the assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    if (error instanceof Skipped) {
-      skippedCount += 1;
-      console.log(`SKIP  ${name}: ${error.reason}`);
-      return;
-    }
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 try {
   await check("the ports survey lists listeners with their URL and the LAN line", () => {
@@ -658,7 +632,7 @@ try {
   disposeDoctorFixture();
 }
 
-console.log(skippedCount > 0 ? `${passed} doctor checks pass, ${skippedCount} skipped` : `${passed} doctor checks pass`);
+summary("doctor");
 
 // ── Peer-free inlining parity ────────────────────────────────────────────────
 // The doctor inlines the one helper that lives behind a peer-tainted lib

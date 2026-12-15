@@ -18,6 +18,8 @@
  *
  *   node test/locales-examples.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -48,22 +50,7 @@ function flatten(value, prefix = "", out = []) {
   return out;
 }
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/** @param {string} name @param {() => void | Promise<void>} fn */
-const check = (name, fn) => checks.push([name, fn]);
-/** @param {string} name @param {() => void | Promise<void>} fn */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 check("every metadata locale namespace ships all eight languages with the same keys", () => {
   const METADATA_LANGS = ["en", "zh", "ja", "es", "fr", "de", "ru", "pt"];
@@ -134,6 +121,4 @@ check("every example patch parses, is addressable, and leaves the bundle rows al
   }
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-console.log(`\n${passed}/${checks.length} locale/example checks pass`);
-if (passed < checks.length) process.exitCode = 1;
+await runChecks("locales-examples");

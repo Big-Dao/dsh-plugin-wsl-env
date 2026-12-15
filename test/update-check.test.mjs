@@ -10,6 +10,8 @@
  *
  *   node test/update-check.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { Context } from "@deepseek-ai/cordis";
 import * as rowModule from "../lib/update-check.js";
@@ -25,30 +27,7 @@ import {
   updateTarget,
 } from "../lib/update-check.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 /**
  * A `listVersions` stand-in from one answer shape.
@@ -306,5 +285,4 @@ check("an in-flight check from a disposed row does not republish a stale fact", 
   assert.equal(currentUpdateFact(), undefined, "the disposed row's late answer must not publish after cleanup");
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-console.log(`\n${passed} update-check checks pass`);
+await runChecks("update-check");

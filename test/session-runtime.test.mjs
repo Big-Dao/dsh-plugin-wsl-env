@@ -6,6 +6,8 @@
  *
  *   node test/session-runtime.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { Context } from "@deepseek-ai/cordis";
@@ -14,30 +16,7 @@ import { NATIVE_DEMOTION_MS } from "../lib/native-verdict.js";
 import { ORPHAN_RUNTIME_IDLE_MS, ORPHAN_SWEEP_MS, ProviderRuntimeBook, SessionEndWatch, orphanedSessions, wslWritableRoots } from "../lib/provider-common.js";
 import { posixToUnc } from "../lib/paths.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 /**
  * A registry over recording fakes.
@@ -270,7 +249,6 @@ check("disposeAll tears down every runtime, and an unknown release is a no-op", 
   await registry.release("not-a-key");
   assert.equal(stops.length, 2, "releasing an unknown key changes nothing");
 });
-
 
 check("a different wslPath is a different runtime", async () => {
   const { registry, spawns } = harness();
@@ -647,6 +625,4 @@ check("an empty workspaceRoot grants nothing: no slot, no whole-distro root", ()
   assert.ok(roots.includes(posixToUnc("ubuntu", "/tmp")), "the temp areas stay granted: an empty workspace narrows, it does not widen");
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-
-console.log(`\n${passed} session-runtime checks pass`);
+await runChecks("session-runtime");

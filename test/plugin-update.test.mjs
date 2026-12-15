@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { Context } from "@deepseek-ai/cordis";
+import { createImmediateChecks } from "./check-harness.mjs";
 
 import {
   apply,
@@ -19,22 +20,7 @@ import {
 } from "../lib/plugin-update.js";
 import { currentUpdateFact, setUpdateFact } from "../lib/update-check.js";
 
-let passed = 0;
-/**
- * Run one named check.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    console.log(`not ok - ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 /** A listed answer with a newer stable release. */
 /** @type {Extract<import("../lib/update-check.js").VersionList, { status: "listed" }>} */
@@ -471,4 +457,4 @@ await check("apply is inert without a cordis inject", () => {
   apply({}, {});
 });
 
-console.log(`\n${passed} plugin-update checks pass`);
+summary("plugin-update");

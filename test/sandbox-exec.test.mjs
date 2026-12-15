@@ -12,6 +12,7 @@
  *   node test/sandbox-exec.test.mjs
  */
 import assert from "node:assert/strict";
+import { createCheckHarness } from "./check-harness.mjs";
 import { AgentRequestStateUnknownError, AgentUnavailableError } from "../lib/agent-errors.js";
 import { sandboxExecutionHandle } from "../lib/sandbox-exec.js";
 
@@ -22,15 +23,7 @@ const CWD = "/home/andy/proj";
 /** Per-stream budgets: stdout is the wire cap, stderr is a narrower tail. */
 const CAPS = { stdout: 64_000, stderr: 16_384 };
 
-let passed = 0;
-/** @type {Array<[string, () => Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check.
- * @param {string} name - the check's name.
- * @param {() => Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
+const { check, runChecks } = createCheckHarness();
 
 /**
  * A fake resident: records exec options, then resolves or rejects from a script.
@@ -212,22 +205,4 @@ check("killing after delegation terminates the one-shot handle", async () => {
   assert.equal(fallback.terminated, 1, "the delegate's termination verb is the one used");
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-console.log(`\n${passed}/${checks.length} sandbox exec checks pass`);
-if (passed < checks.length) process.exitCode = 1;
-
-/**
- * Runs one check, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => Promise<void>} fn - the check's assertions.
- */
-async function runCheck(name, fn) {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-}
+await runChecks("sandbox-exec");

@@ -6,6 +6,8 @@
  *
  *   node test/session-scope.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import {
   SCOPE_STARTUP_GRACE_SECONDS,
@@ -20,30 +22,7 @@ import {
 } from "../lib/session-scope.js";
 import { configureMessagesLocale, resetMessagesLocaleForTests } from "../lib/messages.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 check("the unit name is deterministic, sanitized and component-capped", () => {
   assert.equal(sessionScopeUnit("ubuntu", "abc123"), "dsh-wsl-ubuntu-abc123");
@@ -94,7 +73,6 @@ check("the preflight argv runs that script through the distro's sh", () => {
   assert.deepEqual(bare.slice(0, 4), ["wsl.exe", "--exec", "sh", "-c"]);
 });
 
-
 check("the preflight verdict maps to a remedy", () => {
   assert.equal(sessionScopeProblem({ output: { stdout: "ok\n" }, distro: "ubuntu" }), null);
   assert.match(sessionScopeProblem({ output: { stdout: "no-systemd" }, distro: "ubuntu" }) ?? "", /wsl\.conf/);
@@ -117,7 +95,6 @@ check("the no-linger remedy keeps its command verbatim in the configured languag
     resetMessagesLocaleForTests();
   }
 });
-
 
 check("the stale-scope sweep only stops scopes without a live agent", () => {
   const script = sessionScopeSweepScript();
@@ -165,6 +142,4 @@ check("sessionLimitProperties validates bounds and places --property= flags befo
   }
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-
-console.log(`\n${passed} session-scope checks pass`);
+await runChecks("session-scope");

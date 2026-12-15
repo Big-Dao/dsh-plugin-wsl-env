@@ -392,7 +392,7 @@ check("release publish requires the candidate official-harness package smoke", (
     "--shutdown",
     '"--set-default", $distro',
     '"bubblewrap", "dbus", "git", "ca-certificates", "curl", "build-essential"',
-    '"enable-linger", "root"',
+    '"enable-linger", $user',
     "inputs.distro",
     // Hosted-runner WSL provisioning hangs (runs 44916280237, 44920649147):
     // every call runs under a watchdog with a retry.

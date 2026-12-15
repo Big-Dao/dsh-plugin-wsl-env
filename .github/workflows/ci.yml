@@ -305,6 +305,33 @@ jobs:
       - run: docker pull ${{ matrix.image }}
       - run: node test/agent-container.mjs ${{ matrix.image }}
 
+  # Real Linux kernel bubblewrap negative security checks: exercises the
+  # compiled bwrapArgvPrefix, denyReads, socketIsolation, private run-dir
+  # tmpfs, writableRoots, and hostile path handling against a real bwrap binary.
+  bwrap-security:
+    name: bwrap kernel security tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: corepack enable pnpm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Run bwrap security suite
+        env:
+          DSH_REQUIRE_BWRAP_TESTS: "1"
+        run: node --test test/bwrap-security.test.mjs
+
   # The real-machine probes need Windows + WSL2 + the harness app, which
   # GitHub-hosted Windows does not have. This job is manual-only; `runs-on` is
   # hosted `windows-latest`, so its preflight fails rather than skips unless a

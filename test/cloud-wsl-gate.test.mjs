@@ -37,11 +37,12 @@ assert.match(workflow, /runs-on:\s*windows-latest/);
 // copy of that sequence (#88).
 assert.match(workflow, /uses:\s*\.\/plugin\/\.github\/actions\/provision-wsl/);
 assert.match(workflow, /distro:\s*Ubuntu-24\.04/);
+assert.match(workflow, /user:\s*wsluser/);
 assert.match(workflow, /extra-packages:\s*unzip/);
 const provision = readFileSync(resolve(ROOT, ".github/actions/provision-wsl/action.yml"), "utf8");
 assert.match(provision, /--install", "-d", \$distro/);
 assert.match(provision, /"bubblewrap", "dbus", "git", "ca-certificates", "curl", "build-essential"/);
-assert.match(provision, /"enable-linger", "root"/);
+assert.match(provision, /"enable-linger", \$user/);
 assert.match(provision, /Wait-Job \$job -Timeout \$timeoutSec/);
 // A docs-only change cannot move the gate's inputs; the Desktop build is
 // cached on the pinned upstream ref plus this workflow's recipe (#88).
@@ -74,7 +75,7 @@ assert.match(workflow, /plugin\/test\/probe\/\.scratch\/full-probe\.\*\.log/);
 assert.match(workflow, /plugin\/test\/probe\/\.scratch\/full-probe\.\*\.results/);
 assert.match(workflow, /include-hidden-files:\s*true/);
 assert.match(workflow, /pnpm install --frozen-lockfile/);
-assert.match(workflow, /loginctl enable-linger root/);
+assert.match(workflow, /loginctl enable-linger wsluser/);
 assert.match(workflow, /Join-Path \$env:USERPROFILE "\.dsh"/);
 assert.match(workflow, /dsh-hosted-plugin/);
 assert.match(workflow, /distro: 'Ubuntu-24\.04'/);
@@ -89,7 +90,8 @@ assert.match(workflow, /NOT RUN/);
 assert.match(workflow, /if-no-files-found:\s*error/);
 assert.match(provision, /"bubblewrap", "dbus"/);
 assert.match(workflow, /\$fenceOutput\s*=/);
-assert.match(workflow, /\$hostedRepoLinux\s*=\s*"\/root\/dsh-hosted-plugin"/);
+assert.match(workflow, /\$hostedRepoLinux\s*=\s*\(wsl\.exe/);
+assert.doesNotMatch(workflow, /enable-linger root|\/root\/dsh-hosted-plugin/);
 assert.match(workflow, /SUITE_COUNT/);
 assert.doesNotMatch(workflow, /passCount\s+-ne\s+19|expected\s+19/);
 
@@ -112,4 +114,5 @@ assert.match(workflow, /playwright install chromium/);
 assert.match(workflow, /web-ui-smoke\.mjs/);
 assert.match(workflow, /cloud-web-ui-smoke\.txt/);
 assert.match(workflow, /profiles\\desktop/);
-assert.match(workflow, /-ItemType Junction/);
+assert.match(workflow, /npm\.cmd pack \$plugin/);
+assert.match(workflow, /foreach \(\$dep in @\("semver", "yaml"\)\)/);

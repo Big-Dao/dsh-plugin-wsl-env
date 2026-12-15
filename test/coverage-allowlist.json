@@ -1,6 +1,11 @@
 {
   "modules": {
-    "agent-shared.js": "the shared resident's spawn/cache arms need a live distro; fs.boot.test.mjs covers the resident path, but only on a machine with a distro",
+    "agent-shared.js": {
+      "reason": "the remaining uncovered spawnTransport lambda requires executing an extracted native binary inside a live WSL distro (covered by test/probe/native-session.sh); prepare/verdict/singleton paths are measured and policed",
+      "line": 90,
+      "branch": 60,
+      "function": 70
+    },
     "picker.js": {
       "reason": "the uncovered lines and branches are the Windows-only host/UNC listing paths, which need win32 path semantics the Ubuntu coverage job cannot exercise; the shared listing, distro listing (agent and one-shot), mkdir, cache and refusal branches are covered by test/provider-takeover.test.mjs and stay policed",
       "line": 78,

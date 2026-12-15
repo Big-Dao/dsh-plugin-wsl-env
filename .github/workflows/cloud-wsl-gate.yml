@@ -44,7 +44,7 @@ permissions:
 env:
   HARNESS_REF: dsh-v0.3.0-rc.1
   HARNESS_VERSION: "0.3.0-rc.1"
-  NODE_VERSION: "24.9.0"
+  NODE_VERSION: "24.22.3"
   PNPM_VERSION: "11.28.5"
   # Bump this whenever the Desktop build inputs below change (the .env.windows
   # content, the package script or the toolchain). It is the cache recipe's
@@ -144,6 +144,7 @@ jobs:
         uses: ./plugin/.github/actions/provision-wsl
         with:
           distro: Ubuntu-24.04
+          user: wsluser
           extra-packages: unzip
 
       - name: Import the second probe distro
@@ -160,7 +161,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "second Ubuntu distro import failed: exit=$LASTEXITCODE" }
           & wsl.exe -d $secondDistro --exec true
           if ($LASTEXITCODE -ne 0) { throw "second Ubuntu distro verification failed: exit=$LASTEXITCODE" }
-          & wsl.exe -d $secondDistro -u root --exec loginctl enable-linger root
+          & wsl.exe -d $secondDistro -u root --exec loginctl enable-linger wsluser
           if ($LASTEXITCODE -ne 0) { throw "second Ubuntu linger setup failed: exit=$LASTEXITCODE" }
 
       - name: Install and compose local WSL plugin
@@ -176,7 +177,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "wsl profile initialization failed" }
 
           $plugin = (Resolve-Path "${{ github.workspace }}\plugin").Path
-          & "$env:DESKTOP_DSH" plugin --profile wsl add "link:$plugin"
+          $packDir = Join-Path $env:GITHUB_WORKSPACE "cloud-desktop-pack"
+          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+          $packJson = & npm.cmd pack $plugin --json --ignore-scripts --pack-destination $packDir
+          if ($LASTEXITCODE -ne 0) { throw "npm pack failed: exit=$LASTEXITCODE" }
+          $tarballName = ($packJson | ConvertFrom-Json)[0].filename
+          $tarball = Join-Path $packDir $tarballName
+          & "$env:DESKTOP_DSH" plugin --profile wsl add $tarball
           if ($LASTEXITCODE -ne 0) { throw "desktop plugin installation failed" }
 
           $dump = & "$env:DESKTOP_DSH" --profile wsl --dump-config
@@ -191,20 +198,18 @@ jobs:
           }
 
           # `dsh` CLI reserves profile "desktop" exclusively for Electron, while
-          # DeepSeek Harness.exe always boots `$DSH_HOME\profiles\desktop`. Seed
-          # it from the verified `wsl` profile with an explicit plugin junction.
+          # DeepSeek Harness.exe always boots `$DSH_HOME\profiles\desktop`. Copy
+          # the tarball-installed `wsl` profile verbatim so the desktop app runs
+          # with zero devDependencies / zero host peers beside the plugin.
           $wslProfile = Join-Path $dshHome "profiles\wsl"
           $desktopProfile = Join-Path $dshHome "profiles\desktop"
           if (Test-Path $desktopProfile) { Remove-Item -Recurse -Force $desktopProfile }
           & robocopy $wslProfile $desktopProfile /E /XJ | Out-Null
           if ($LASTEXITCODE -gt 7) { throw "desktop profile seed copy failed: exit=$LASTEXITCODE" }
           $global:LASTEXITCODE = 0
-          $desktopPkgLink = Join-Path $desktopProfile "node_modules\dsh-plugin-wsl-env"
-          New-Item -ItemType Directory -Force -Path (Split-Path $desktopPkgLink -Parent) | Out-Null
-          if (Test-Path $desktopPkgLink) { Remove-Item -Recurse -Force $desktopPkgLink }
-          New-Item -ItemType Junction -Path $desktopPkgLink -Target $plugin | Out-Null
-          if (-not (Test-Path (Join-Path $desktopPkgLink "package.json"))) {
-            throw "desktop profile plugin junction verification failed: $desktopPkgLink"
+          $desktopPkgDir = Join-Path $desktopProfile "node_modules\dsh-plugin-wsl-env"
+          if (-not (Test-Path (Join-Path $desktopPkgDir "package.json"))) {
+            throw "desktop profile installed plugin verification failed: $desktopPkgDir"
           }
 
       - name: Prepare hosted probe runtime
@@ -228,6 +233,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path $mirror | Out-Null
           & robocopy $source $mirror /E /XD .git node_modules test\probe\.scratch .v2c .video_agent
           if ($LASTEXITCODE -gt 7) { throw "runtime mirror copy failed: exit=$LASTEXITCODE" }
+          foreach ($dep in @("semver", "yaml")) {
+            $depDst = Join-Path $mirror "node_modules\$dep"
+            New-Item -ItemType Directory -Force -Path $depDst | Out-Null
+            & robocopy (Join-Path $source "node_modules\$dep") $depDst /E | Out-Null
+            if ($LASTEXITCODE -gt 7) { throw "runtime dependency copy failed for ${dep}: exit=$LASTEXITCODE" }
+          }
 
           # Pin the installer instead of `curl | bash`: v1.39.0, sha256 from the
           # release asset. The archive holds a bare `fnm` binary.
@@ -339,7 +350,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Desktop app directory translation failed: exit=$LASTEXITCODE" }
           $appDirLinux = $appDirLinux.TrimEnd("`r", "`n")
           $cliPath = Join-Path $appDir "resources\app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js"
-          $hostedRepoLinux = "/root/dsh-hosted-plugin"
+          $hostedRepoLinux = (wsl.exe -d Ubuntu-24.04 --exec bash -lc 'printf %s "$HOME/dsh-hosted-plugin"').TrimEnd("`r", "`n")
+          "HOSTED_REPO_LINUX=$hostedRepoLinux" >> $env:GITHUB_ENV
 
           $env:DSH_WSL_ENV_DISTRO = "Ubuntu-24.04"
           $env:DSH_WSL_ENV_PROFILE = $profile
@@ -356,10 +368,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "hosted terminal distro prewarm failed" }
           if ($prewarmOutput -join "`n" -notmatch "HOSTED-TERMINAL-PREWARM-OK") { throw "hosted terminal distro prewarm lacked marker" }
 
-          & wsl.exe -d Ubuntu-24.04 -u root --exec bash -lc "set -euo pipefail; echo HOSTED-PROBE-STAGING-OK; hosted_repo=`"`$HOME/dsh-hosted-plugin`"; rm -rf `"`$hosted_repo`"; mkdir -p `"`$hosted_repo`"; tar -C '$workspace' --exclude=./.git --exclude=./test/probe/.scratch -cf - . | tar -C `"`$hosted_repo`" -xf -; cd `"`$hosted_repo`"; export FNM_DIR=`"`$HOME/.local/share/fnm`"; eval `"`$(`"`$FNM_DIR/fnm`" env --shell bash)`"; `$FNM_DIR/fnm use ${{ env.NODE_VERSION }} >/dev/null; bash test/probe/run-all-when-closed.sh --include-fs --wait-only"
+          & wsl.exe -d Ubuntu-24.04 --exec bash -lc "set -euo pipefail; echo HOSTED-PROBE-STAGING-OK; hosted_repo='$hostedRepoLinux'; rm -rf `"`$hosted_repo`"; mkdir -p `"`$hosted_repo`"; tar -C '$workspace' --exclude=./.git --exclude=./test/probe/.scratch -cf - . | tar -C `"`$hosted_repo`" -xf -; cd `"`$hosted_repo`"; export FNM_DIR=`"`$HOME/.local/share/fnm`"; eval `"`$(`"`$FNM_DIR/fnm`" env --shell bash)`"; `$FNM_DIR/fnm use ${{ env.NODE_VERSION }} >/dev/null; bash test/probe/run-all-when-closed.sh --include-fs --wait-only"
           $probeStatus = $LASTEXITCODE
 
-          & wsl.exe -d Ubuntu-24.04 -u root --exec bash -lc "set -eu; hosted_repo=`"`$HOME/dsh-hosted-plugin`"; log=`"`$(ls -t `"`$hosted_repo`"/test/probe/.scratch/full-probe.*.log 2>/dev/null | head -1)`"; results=`"`$(ls -t `"`$hosted_repo`"/test/probe/.scratch/full-probe.*.results 2>/dev/null | head -1)`"; test -n `"`$log`"; test -n `"`$results`"; cp -f `"`$log`" '$workspace/cloud-probe-full.log'; cp -f `"`$results`" '$workspace/cloud-probe-results.txt'; cp -a `"`$hosted_repo`"/test/probe/*-report.txt '$workspace/test/probe/' 2>/dev/null || true"
+          & wsl.exe -d Ubuntu-24.04 --exec bash -lc "set -eu; hosted_repo='$hostedRepoLinux'; log=`"`$(ls -t `"`$hosted_repo`"/test/probe/.scratch/full-probe.*.log 2>/dev/null | head -1)`"; results=`"`$(ls -t `"`$hosted_repo`"/test/probe/.scratch/full-probe.*.results 2>/dev/null | head -1)`"; test -n `"`$log`"; test -n `"`$results`"; cp -f `"`$log`" '$workspace/cloud-probe-full.log'; cp -f `"`$results`" '$workspace/cloud-probe-results.txt'; cp -a `"`$hosted_repo`"/test/probe/*-report.txt '$workspace/test/probe/' 2>/dev/null || true"
           $copyStatus = $LASTEXITCODE
 
           if ($probeStatus -ne 0) { throw "hosted closed-app probe suite failed: exit=$probeStatus" }
@@ -391,19 +403,20 @@ jobs:
           $appDir = Split-Path $env:DESKTOP_EXE -Parent
           $appDirLinux = (wsl.exe -d Ubuntu-24.04 --exec wslpath -u "$appDir").TrimEnd("`r","`n")
           $cliPath = Join-Path $appDir "resources\app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js"
+          $hostedRepoLinux = $env:HOSTED_REPO_LINUX
           $env:DSH_WSL_ENV_DISTRO = "Ubuntu-24.04"
           $env:DSH_WSL_ENV_PROFILE = $profile
           $env:DSH_WSL_ENV_RUNTIME_COPY = $mirror
           $env:DSH_WSL_ENV_APP = $appDirLinux
           $env:DSH_WSL_ENV_CLI = $cliPath
-          $env:DSH_WSL_ENV_WORKSPACE_LINUX = "/root/dsh-hosted-plugin"
+          $env:DSH_WSL_ENV_WORKSPACE_LINUX = $hostedRepoLinux
           $env:ELECTRON_RUN_AS_NODE = "1"
           $env:WSLENV = "ELECTRON_RUN_AS_NODE:DSH_WSL_ENV_PROFILE:DSH_WSL_ENV_APP:DSH_WSL_ENV_CLI:DSH_WSL_ENV_RUNTIME_COPY:DSH_WSL_ENV_DISTRO:DSH_WSL_ENV_WORKSPACE_LINUX"
 
           $runnerLines = @(
             '#!/usr/bin/env bash',
             'set -uo pipefail',
-            'cd /root/dsh-hosted-plugin || exit 1',
+            "cd '$hostedRepoLinux' || exit 1",
             'export FNM_DIR="$HOME/.local/share/fnm"',
             'eval "$("$FNM_DIR/fnm" env --shell bash)"',
             'fnm use ${{ env.NODE_VERSION }} >/dev/null 2>&1 || true',
@@ -421,10 +434,10 @@ jobs:
           # argument (exit 2) even when every gate passed.
           [System.IO.File]::WriteAllText($runnerPath, $runner)
           $runnerLinux = (wsl.exe -d Ubuntu-24.04 --exec wslpath -u "$runnerPath").TrimEnd("`r","`n")
-          & wsl.exe -d Ubuntu-24.04 -u root --exec bash -lc "bash '$runnerLinux' > /root/hosted-release-gates.log 2>&1"
+          & wsl.exe -d Ubuntu-24.04 --exec bash -lc "bash '$runnerLinux' > `$HOME/hosted-release-gates.log 2>&1"
           $gateStatus = $LASTEXITCODE
-          & wsl.exe -d Ubuntu-24.04 -u root --exec bash -lc "cat /root/hosted-release-gates.log"
-          & wsl.exe -d Ubuntu-24.04 -u root --exec bash -lc "cp -f /root/hosted-release-gates.log '$workspaceLinux/cloud-release-gates.log'; cp -f /root/dsh-hosted-plugin/test/probe/hmr-gate-report.txt '$workspaceLinux/test/probe/' 2>/dev/null || true"
+          & wsl.exe -d Ubuntu-24.04 --exec bash -lc "cat `$HOME/hosted-release-gates.log"
+          & wsl.exe -d Ubuntu-24.04 --exec bash -lc "cp -f `$HOME/hosted-release-gates.log '$workspaceLinux/cloud-release-gates.log'; cp -f '$hostedRepoLinux/test/probe/hmr-gate-report.txt' '$workspaceLinux/test/probe/' 2>/dev/null || true"
           if ($gateStatus -ne 0) { throw "hosted release gates failed: exit=$gateStatus" }
 
       - name: Upload desktop gate evidence

@@ -632,6 +632,7 @@ test("web-ui-smoke helpers extract web URL, parse args, and format reports", () 
   assert.match(smokeSource, /name:\s*"panel-diagnosis"/);
   assert.match(smokeSource, /Quick check\|快速检查/);
   assert.match(smokeSource, /name:\s*"policy-card"/);
+  assert.match(smokeSource, /name:\s*"policy-save"/);
 });
 
 test("dismissOnboardingModals clicks onboarding buttons until #root.inert clears and ignores picker dialogs", async () => {

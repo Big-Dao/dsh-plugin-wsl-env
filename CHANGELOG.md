@@ -18,6 +18,17 @@ were part of the record.
 
 ### Gates
 
+- **The host contract behind the panel's `DELETE` is a canary, not a note.**
+  The status row registers `DELETE` for the panel's clear action, while the
+  upstream `ConnectionFetchMethod` union is typed `'GET' | 'HEAD' | 'POST'`.
+  Verified on 2026-12-15: the runtime takes it (`/api` is a prefix route with
+  no method allow-list; the shared handler selects by plain
+  `methods.has(request.method)`). `scripts/check-upstream-contract.mjs` gained
+  a ninth audit, `auditConnectionFetch`, that goes red the day upstream
+  enforces the union at registration — a constant typed with
+  `ConnectionFetchMethod` and initialized, the type's name in a value
+  position, membership dispatch gone, or `/api` no longer a prefix route —
+  so the clear action breaks in a canary instead of in a release.
 - **The doctor is exercised under the Desktop's Electron, not only under
   Node.** The panel spawns `process.execPath` — Electron with
   `ELECTRON_RUN_AS_NODE=1` — and every test had run the doctor under plain

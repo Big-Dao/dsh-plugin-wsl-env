@@ -11,3 +11,7 @@
 # reproduced by the native-package CI job and compared byte for byte.
 agent/native/linux-*/dsh-wsl-agent binary
 agent/native/crate/target/** binary
+# Vendored crate sources are stored byte for byte: each carries a .cargo-checksum.json
+# that Cargo verifies, and converting the CRLF in some of them to LF would make the
+# vendor directory unusable. Third-party text is also outside the style rules.
+agent/native/crate/vendor/** -text

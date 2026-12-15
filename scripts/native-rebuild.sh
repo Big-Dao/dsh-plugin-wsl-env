@@ -11,12 +11,27 @@
 #   - the rustup toolchain from rust-toolchain.toml (1.99.1, the musl targets
 #     and the rust-src component);
 #   - cargo-zigbuild 0.24.1 and zig 0.17.1 on PATH.
+# Dependencies come from the committed vendor directory (see .cargo/config.toml):
+# a registry source directory carries its index hash into the binary, so a
+# mirror-built agent never matched the crates.io-built CI bytes. The script
+# regenerates the directory and refuses to build when the committed copy is out
+# of step with Cargo.lock.
 # The path remap keeps the std panic-location paths machine-independent, so the
 # bytes match across machines and the CI gate. After rebuilding, run the native
 # suites (agent/native/crate/test.mjs, aarch64 under qemu) and commit the
 # binaries together with SHASUMS256.txt.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+[ -f .cargo/config.toml ] || {
+  echo "native-rebuild: .cargo/config.toml (vendored sources) is missing; the agent must be built from the committed vendor directory" >&2
+  exit 1
+}
+echo "== vendor sync"
+cargo vendor --versioned-dirs agent/native/crate/vendor --manifest-path agent/native/crate/Cargo.toml >/dev/null
+if [ -n "$(git status --porcelain --untracked-files=all -- agent/native/crate/vendor)" ]; then
+  echo "native-rebuild: agent/native/crate/vendor is out of step with Cargo.lock; commit the regenerated directory (or restore it) before building" >&2
+  exit 1
+fi
 
 for tool in cargo rustc cargo-zigbuild zig; do
   command -v "$tool" >/dev/null 2>&1 || {

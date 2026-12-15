@@ -16,6 +16,25 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The shipped musl agents reproduce from the pinned recipe again.** The
+  `native packages` CI job had been red on every push from 0.37.1 through
+  0.38.0: the committed `dsh-wsl-agent` binaries were rebuilt from a Cargo
+  registry mirror, and the registry source directory carries its index hash
+  into the binary through panic locations — `mirrors.ustc.edu.cn-<hash>` on a
+  mirrored machine, `index.crates.io-<hash>` on the runner — where no
+  `--remap-path-prefix` can reach. The crate now builds from a committed
+  vendor directory (`.cargo/config.toml`, `agent/native/crate/vendor/`,
+  stored byte for byte), which the `$PWD=/build` remap covers completely and
+  which no mirror can change. `scripts/native-rebuild.sh` regenerates the
+  directory and refuses to build when it is out of step with `Cargo.lock`,
+  the CI job verifies the same before building, and `cargo install` runs from
+  `$HOME` so the source replacement cannot hide a tool. Both agents were
+  rebuilt with the pinned toolchain (rust 1.99.1 + rust-src, cargo-zigbuild
+  0.24.1, Zig 0.17.1), pass the 46-check native suite (x86_64 natively,
+  aarch64 under qemu), and reproduce byte for byte across build directories.
+
 ## [0.38.0] - 2026-12-15
 
 This release hardens the standalone doctor, the confined launch path and the

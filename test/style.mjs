@@ -90,7 +90,13 @@ function extension(file) {
 
 /** @type {Map<string, string>} */
 const texts = new Map();
+// Vendored crate sources are third-party bytes stored verbatim (each carries a
+// .cargo-checksum.json Cargo verifies); the text rules below are for this
+// repository's own files and would either fail them or, if "fixed", corrupt
+// them.
+const VENDORED = "agent/native/crate/vendor/";
 for (const file of tracked) {
+  if (file.startsWith(VENDORED)) continue;
   const text = readText(file);
   if (text !== undefined) texts.set(file, text);
 }

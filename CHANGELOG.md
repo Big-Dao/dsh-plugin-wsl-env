@@ -115,6 +115,15 @@ were part of the record.
   `scripts/peer-graph.mjs`, the four modules are listed as the layer they
   are, and the packaging check imports every peer-free `lib/*.js` in the
   isolated zero-peer directory so the real loader confirms the analyser.
+- **The panel routes' mount layer is exercised on a real cordis `Context`.**
+  `test/mount-contract.test.mjs` calls the `status`, `policy` and
+  `plugin-update` rows' `apply()` through `ctx.inject(["connection"])` with a
+  `connection` service that follows the host's registry contract, dispatches
+  by the registered path and method (never a hand-written pathname test), and
+  reaches the real doctor subprocess through a `PATH`-staged `wsl.exe`
+  wrapper — no stubbed handler options. Breaking the registered path or the
+  `connection.fetch.register` call turns it red. The same file records the
+  verified fate of the status row's `DELETE` under the host's `/api` channel.
 
 ## [0.37.1] - 2026-12-15
 

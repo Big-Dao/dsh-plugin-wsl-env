@@ -317,7 +317,14 @@ cancel_current() {
   CANCELLED=1
   cancel_pid=$CURRENT_PID
   kill_request TERM "$cancel_pid"
-  ( sleep 3; kill_request KILL "$cancel_pid" ) </dev/null >/dev/null 2>&1 &
+  # Double fork: the grace killer is orphaned to PID 1, which reaps it when it
+  # exits, so it never sits in THIS shell's table as a zombie between requests
+  # (the soak test counted one `Z sh` per idle cancel). It must not be `wait`ed
+  # here — that would stall the next request for up to the grace — and it must
+  # not be killed when a new request arrives: a cancelled command that ignores
+  # TERM still needs it. The middle subshell exits at once and is reaped as
+  # any synchronous subshell.
+  ( ( sleep 3; kill_request KILL "$cancel_pid" ) </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
 }
 
 trap shutdown TERM INT HUP

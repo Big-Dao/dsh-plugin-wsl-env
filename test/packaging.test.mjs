@@ -12,10 +12,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { peerReachable } from "../scripts/peer-graph.mjs";
 import { bin, home, stateDir, disposeDoctorFixture } from "./doctor-fixture.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -230,7 +231,7 @@ try {
     assert.ok(files.length < 400, `expected <400 files, got ${files.length}`);
   });
 
-  check("packaged standalone CLIs execute in an isolated zero-peer directory", () => {
+  check("packaged CLIs execute and peer-free lib modules import in an isolated zero-peer directory", () => {
     const pkgJson = /** @type {{ dependencies?: Record<string, string> }} */ (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
     const dir = mkdtempSync(join(tmpdir(), "dsh-pack-isolated-"));
     try {
@@ -307,6 +308,37 @@ try {
         { cwd: unpackedPkg, encoding: "utf8", env: isolatedEnv },
       );
       assert.equal(importAllRun.status, 0, `isolated module import failed: ${importAllRun.stderr}`);
+
+      // Every lib module that is NOT peer-bound must import in this same
+      // zero-peer directory. The peer-bound set comes from the shared
+      // transitive reachability (scripts/peer-graph.mjs), the same rule the
+      // style gate applies to src/, so a core module that reaches a provider
+      // module through a re-export or a borrowed helper is classified
+      // honestly rather than assumed clean — and the real loader then
+      // confirms the static analysis missed no dynamic form. The browser
+      // bundle is the one exclusion: the host's web runtime loads it, never
+      // Node. A failure names the chain, which is the diagnosis.
+      const libFiles = readdirSync(join(unpackedPkg, "lib"))
+        .filter((name) => name.endsWith(".js"))
+        .map((name) => `lib/${name}`);
+      /** @param {string} file - a `lib/` path. @returns {string | undefined} its text. */
+      const readLib = (file) => {
+        try {
+          return readFileSync(join(unpackedPkg, file), "utf8");
+        } catch {
+          return undefined;
+        }
+      };
+      const peerBound = peerReachable(libFiles, readLib, (pkg) => pkg.startsWith("@deepseek-ai/"));
+      const peerFree = libFiles.filter((file) => !peerBound.has(file) && file !== "lib/client-host.js");
+      assert.ok(peerFree.length > 30, `expected a large peer-free set, got ${peerFree.length}`);
+      assert.ok(peerBound.size > 20, `expected the provider facades to be peer-bound, got ${peerBound.size}`);
+      const importCoreRun = spawnSync(
+        process.execPath,
+        ["--input-type=module", "-e", `for (const m of ${JSON.stringify(peerFree.map((file) => `./${file}`))}) { await import(m); }`],
+        { cwd: unpackedPkg, encoding: "utf8", env: isolatedEnv },
+      );
+      assert.equal(importCoreRun.status, 0, `a peer-free lib module reached a peer:\n${importCoreRun.stderr}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

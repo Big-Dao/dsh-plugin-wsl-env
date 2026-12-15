@@ -26,8 +26,9 @@
  */
 import { execFileSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, extname, join, posix } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { barePackageName, peerReachable, walk } from "../scripts/peer-graph.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -260,24 +261,31 @@ const runtimePeerAllowed = new Set([
   "src/wsl-doctor-tool.ts", // integration: the wsl_doctor tool
   "src/wsl-filesystem.ts", // provider: the ctx.fs provider
   "src/wsl-shell.ts", // provider: the ctx.shell executor
+  "src/fs.ts", // facade: re-exports the ctx.fs provider row
+  "src/index.ts", // facade: re-exports the provider rows the host loads
+  "src/shell.ts", // facade: re-exports the ctx.shell executor row
+  "src/wsl-doctor-command.ts", // integration: the status route's doctor runner borrows the digest from wsl-doctor-tool.ts
 ]);
 const srcFiles = readdirSync(join(ROOT, "src"))
   .filter((name) => name.endsWith(".ts"))
   .map((name) => `src/${name}`);
-const runtimePeer = srcFiles.filter((file) =>
-  readFileSync(join(ROOT, file), "utf8")
-    .split("\n")
-    .some((line) => /^\s*import\s+(?!type\b)[^;]*from\s+"@deepseek-ai\//.test(line))
-);
+// Transitive: a re-export facade (`export … from "./provider.js"`) or a core
+// module borrowing one helper from a provider module is peer-bound just like a
+// direct import. The direct-only match missed fs.ts, shell.ts, index.ts and
+// wsl-doctor-command.ts, so the list below was describing a layering that did
+// not exist. A `.js` specifier in a `.ts` source names the file it emits.
+/** @param {string} file - a `src/` path or a `.js` specifier naming a `.ts` source. @returns {string | undefined} its text. */
+const readSrc = (file) => (file.endsWith(".js") ? readText(file.replace(/\.js$/u, ".ts")) : readText(file));
+const runtimePeer = [...peerReachable(srcFiles, readSrc, (pkg) => pkg.startsWith("@deepseek-ai/"))];
 const layering = [
   ...runtimePeer
     .filter((file) => !runtimePeerAllowed.has(file))
-    .map((file) => `${file} imports a peer at runtime but is not in the provider/integration layer list`),
+    .map((file) => `${file} reaches a peer at runtime (imports or re-exports) but is not in the provider/integration layer list`),
   ...[...runtimePeerAllowed]
     .filter((file) => !runtimePeer.includes(file))
-    .map((file) => `${file} is listed as a provider/integration module but has no runtime peer import`),
+    .map((file) => `${file} is listed as a provider/integration module but cannot reach a peer at runtime`),
 ];
-check("runtime peer imports stay in the provider and integration layers", layering, layering.join("; "));
+check("runtime peer reachability stays in the provider and integration layers", layering, `${runtimePeer.length} of ${srcFiles.length} src modules`);
 
 // Unit tests always exercise the built, shipped artifacts (`lib/*.js`), never raw `src/*.ts`.
 const srcImportInTests = [...texts]
@@ -296,51 +304,14 @@ const standaloneEntries = [
   ]),
 ];
 /**
- * Extract static runtime ESM specifiers from JS text (ignoring comments and `import type`).
- * @param {string} text - module source.
- * @returns {string[]} referenced module specifiers.
+ * @type {string[]}
  */
-function staticModuleSpecifiers(text) {
-  const clean = text.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
-  /** @type {string[]} */
-  const specs = [];
-  for (const match of clean.matchAll(/(?:^|\n)\s*(?:import|export)\s+(?!type\b)(?:[^"';]*?\bfrom\s+)?["']([^"']+)["']/gu)) {
-    if (match[1] !== undefined) specs.push(match[1]);
-  }
-  return specs;
-}
-/** @param {string} spec - bare specifier. @returns {string} package name. */
-function barePackageName(spec) {
-  if (spec.startsWith("@")) {
-    const [scope, name] = spec.split("/");
-    return name === undefined ? spec : `${scope}/${name}`;
-  }
-  return spec.split("/")[0] ?? spec;
-}
-/** @type {string[]} */
 const standalonePeerOffenders = [];
 for (const entry of standaloneEntries) {
-  /** @type {Set<string>} */
-  const seen = new Set();
-  const queue = [entry];
-  while (queue.length > 0) {
-    const file = queue.shift();
-    if (file === undefined || seen.has(file)) continue;
-    seen.add(file);
-    const source = texts.get(file);
-    if (source === undefined) {
-      standalonePeerOffenders.push(`${file} referenced from ${entry} is missing`);
-      continue;
-    }
-    for (const spec of staticModuleSpecifiers(source)) {
-      if (spec.startsWith("node:")) continue;
-      if (spec.startsWith("./") || spec.startsWith("../")) {
-        queue.push(posix.normalize(posix.join(posix.dirname(file), spec)));
-      } else if (!standaloneDeps.has(barePackageName(spec))) {
-        standalonePeerOffenders.push(`${file} -> ${spec} (from ${entry})`);
-      }
-    }
-  }
+  const { missing } = walk([entry], (file) => texts.get(file), (file, spec) => {
+    if (!standaloneDeps.has(barePackageName(spec))) standalonePeerOffenders.push(`${file} -> ${spec} (from ${entry})`);
+  });
+  for (const file of missing) standalonePeerOffenders.push(`${file} referenced from ${entry} is missing`);
 }
 check("doctor and standalone CLI modules stay peer-free", standalonePeerOffenders, `${standaloneEntries.length} entries`);
 

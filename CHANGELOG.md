@@ -16,6 +16,18 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-15
+
+This release hardens the standalone doctor, the confined launch path and the
+shell agent against host-side substitution, aligns the shell and native
+agents, surfaces filesystem and lifecycle errors the peer can understand, and
+adds gates that answer the question the 2026-12-15 panel outage left open:
+would the tests a fix brought along have caught the bug? Every `fix:` commit
+must now ship a test that is red on its parent, peer reachability is judged
+transitively and loaded for real in a zero-peer directory, and the panel
+routes are mounted on a real `Context` with the doctor subprocess reached
+end to end.
+
 ### Security
 
 - **`wsl_doctor` can no longer be pointed at a host option.** The `distro`

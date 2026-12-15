@@ -26,6 +26,8 @@
 
 随后 `sandbox.sh` 新增了 6 条 `denyReads` 测试（遮蔽 4 条、解析器 1 条、搜索守卫 1 条），于 2026-12-04 在 Ubuntu 宿主机上 37/37 全部通过；表格其余数据仍保持 2026-10-26 实测值未重跑。
 
+**2026-12-15 预检复核**（`node scripts/doctor.mjs --distro <name> --quick --json`，自 Windows 入口对本机 6 个发行版逐个运行，每个 5–15 s）：Debian 13、Fedora 44、openSUSE Tumbleweed、Arch、Alpine 3.22 全部 `ready`，均为 WSL 2，`bwrap` 在每个发行版都存在且只读 profile 可运行（路径 `/usr/bin/bwrap` 或 `/usr/sbin/bwrap`）。会话作用域的差异与矩阵一致：Debian / Fedora / openSUSE 的 systemd 用户管理器在运行（Fedora 为 `degraded`，仍可用，`Linger=yes`）；Alpine 与本机的 Arch 实例没有 systemd，`sessionSandbox: auto` 回退到逐命令 bwrap profile，判定仍为 `ready`——矩阵里 Arch 列的 systemd 结论来自另一个启用了 systemd 的实例，两者并不矛盾。工具层面只有 openSUSE 预装了 `rg` 与 `inotifywait`，其余为 `warn`（搜索回退到 shell `grep`、监听回退到轮询），不阻塞。各发行版内的 Node 版本均不满足 headless 守护进程的要求（`^24.22.3 || >=26.13.1`），该检查为 `info`/`warn`，与插件本身无关。**探针套件本次未重跑**，表格中的通过数仍以原日期为准。
+
 ## 首次运行陷阱：工作区根目录缺失
 
 Debian 的 harness 级验证暴露出一个实际问题：**当工作区根目录尚不存在时，受限常驻进程会拒绝启动**。`bwrap` 配置通过 `--bind <root> <root>` 挂载工作区根目录并要求挂载源预先存在，而刚导入的发行版尚未建立探针工作区目录（`~/.dsh-fsprobe`），执行 `mkdir -p` 创建后十项失败步骤随即通过（此前 Ubuntu 未触发仅因早期探针已遗留该目录）。任何依赖首次写入才惰性创建根目录的工作区，在全新发行版上都会遇到同类问题。该问题已于提交 `aa12b49` 修复：受限工厂的 `prepare` 钩子会在启动 `bwrap` 前预先执行 `mkdir -p`；若握手仍失败则会透传常驻进程 `stderr`，同时 `substrate.sh` 已补充全新根目录用例并在 Debian（glibc）和 Alpine（musl）上通过验证。

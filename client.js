@@ -522,6 +522,7 @@
     "policy.scopeHint": "A distro with its own list grants exactly that list; an empty list grants nothing extra there.",
     "policy.scopeInherit": "Use the shared list",
     "policy.detect": "Detect caches",
+    "policy.detectTarget": "Distro to detect caches in",
     "policy.detecting": "Detecting…",
     "policy.detectDone": "Detected in {distro}: {paths}. Review and save below.",
     "policy.detectNone": "No preset cache directories found in {distro} yet (they are created on first install).",
@@ -926,6 +927,7 @@
     "policy.scopeHint": "单独配置的发行版只授权该列表；列表为空表示该发行版不额外授权任何目录。",
     "policy.scopeInherit": "改用共享列表",
     "policy.detect": "探测缓存目录",
+    "policy.detectTarget": "探测缓存目录的发行版",
     "policy.detecting": "探测中…",
     "policy.detectDone": "在 {distro} 中检测到：{paths}，已预勾选，请核对后点击保存。",
     "policy.detectNone": "在 {distro} 中暂未检测到常见预设缓存目录（首次安装包后会自动创建）。",
@@ -1839,18 +1841,36 @@
     return props.renderFactorySlot("directory.browser", forwardOwner(props), { fallback: null });
   }
   function registerDirectoryFlow(ctx) {
-    if (typeof ctx.slots.registerFactory !== "function") return;
+    if (typeof ctx.slots.registerFactory !== "function") return () => {
+    };
+    let disposeFactory = () => {
+    };
     try {
-      ctx.slots.registerFactory({ name: "directory.browser", scope: "root" }, DirectoryFlow);
+      const disposed = ctx.slots.registerFactory({ name: "directory.browser", scope: "root" }, DirectoryFlow);
+      if (typeof disposed === "function") disposeFactory = /** @type {() => void} */
+      disposed;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!/already has a definition/.test(message)) throw error;
     }
+    const disposers = (
+      /** @type {Array<() => void>} */
+      [disposeFactory]
+    );
     for (const name of DIRECTORY_FLOW_SLOTS) {
-      ctx.slots.inject(name, function* () {
+      const injected = ctx.slots.inject(name, function* () {
         yield ctx.slots.register({ name, priority: DIRECTORY_FLOW_PRIORITY }, DirectoryFlowOutlet);
       });
+      if (typeof injected === "function") disposers.push(injected);
     }
+    return () => {
+      for (const dispose of disposers.reverse()) {
+        try {
+          dispose();
+        } catch {
+        }
+      }
+    };
   }
   function inspectDirectoryFlowHealth(ctx) {
     if (typeof ctx.slots.snapshot !== "function") {
@@ -1965,12 +1985,14 @@
     return [...list, trimmed];
   }
   function customEntries(list, presets) {
-    const presetOwned = new Set(presets.flatMap((preset) => [...preset.paths]));
-    return list.filter((entry) => !presetOwned.has(entry));
+    const ownedByActivePreset = new Set(
+      presets.filter((preset) => preset.paths.every((p) => list.includes(p))).flatMap((preset) => [...preset.paths])
+    );
+    return list.filter((entry) => !ownedByActivePreset.has(entry));
   }
   function createPolicyCard(react, ui) {
     const h = react.createElement;
-    const { useState, useEffect } = react;
+    const { useState, useEffect, useRef } = react;
     const { Pill, Btn, Card } = ui;
     const option = (value, label, key = value) => h("option", { key, value, style: styles.policyOption }, label);
     function PathPresetSection({
@@ -2110,6 +2132,14 @@
         /** @type {string[] | null} */
         null
       );
+      const probeSeq = useRef(0);
+      const alive = useRef(true);
+      useEffect(() => {
+        alive.current = true;
+        return () => {
+          alive.current = false;
+        };
+      }, []);
       const [saving, setSaving] = useState(false);
       const [confirmReset, setConfirmReset] = useState(false);
       const [notice, setNotice] = useState(
@@ -2120,6 +2150,7 @@
         setPhase("loading");
         try {
           const reply = await policyRequest("", "GET", t);
+          if (!alive.current) return;
           const loaded = clonePolicy(reply.policy);
           setSaved(loaded);
           setDraft(clonePolicy(loaded));
@@ -2146,7 +2177,11 @@
         void loadPolicy();
       }, []);
       useEffect(() => {
-        if (distros.length > 0 && (detectDistro === "" || !distros.includes(detectDistro))) {
+        if (distros.length === 0) {
+          if (detectDistro !== "") setDetectDistro("");
+          return;
+        }
+        if (detectDistro === "" || !distros.includes(detectDistro)) {
           setDetectDistro(distros[0] ?? "");
         }
       }, [distros]);
@@ -2155,22 +2190,24 @@
       }, [distros, scope]);
       const refreshDetected = async (target) => {
         if (target === "") return;
+        const seq = ++probeSeq.current;
         try {
           const answer = await policyRequest(`?distro=${encodeURIComponent(target)}&detect=1`, "GET", t);
+          if (!alive.current || seq !== probeSeq.current) return;
           setDetectedPaths(Array.isArray(answer.detectedPaths) ? answer.detectedPaths : []);
         } catch {
+          if (!alive.current || seq !== probeSeq.current) return;
           setDetectedPaths(null);
         }
       };
-      const probeDistro = scope !== "all" ? scope : detectDistro || distros[0] || "";
       useEffect(() => {
-        if (phase !== "ready" || probeDistro === "") return;
-        void refreshDetected(probeDistro);
-      }, [phase, probeDistro]);
+        probeSeq.current += 1;
+        setDetectedPaths(null);
+      }, [scope, detectDistro]);
       const currentPosture = postureOf(draft);
       const needsSync = drifts.length > 0 || nestedRowIds.length > 0;
       const dirty = !samePolicy(draft, saved) || needsSync;
-      const disabled = phase !== "ready" || !writable || saving || creatingDirs;
+      const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
       const denyWeak = draft.denyReads.length > 0 && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
       const scopePaths = scope === "all" ? draft.writableRoots : draft.writableRootsByDistro[scope] ?? draft.writableRoots;
       const scopeIsOverride = scope !== "all" && Array.isArray(draft.writableRootsByDistro[scope]);
@@ -2186,7 +2223,8 @@
           return { ...prev, writableRootsByDistro: next };
         });
       };
-      const grantedMissing = detectedPaths === null ? [] : scopePaths.filter((path) => !detectedPaths.includes(path));
+      const probedPaths = new Set(presets.caches.flatMap((preset) => preset.paths));
+      const grantedMissing = detectedPaths === null ? [] : scopePaths.filter((path) => probedPaths.has(path) && !detectedPaths.includes(path));
       const applyPosture = (name) => {
         const target = presets.postures[name] ?? FALLBACK_POSTURES[name];
         setDraft((prev) => ({
@@ -2200,26 +2238,32 @@
       const detectCaches = async () => {
         const target = scopeDistro || detectDistro || distros[0];
         if (!target) return;
+        const seq = ++probeSeq.current;
+        const scopeNow = scope;
         setDetecting(true);
         setNotice(null);
         try {
           const answer = await policyRequest(`?distro=${encodeURIComponent(target)}&detect=1`, "GET", t);
+          if (!alive.current || seq !== probeSeq.current) return;
           const found = Array.isArray(answer.detectedPaths) ? answer.detectedPaths : [];
           setDetectedPaths(found);
           if (found.length === 0) {
             setNotice({ kind: "info", text: t("policy.detectNone", { distro: target }) });
           } else {
-            const next = [...scopePaths];
-            for (const p of found) {
-              if (!next.includes(p)) next.push(p);
-            }
-            setScopePaths(next);
+            setDraft((prev) => {
+              const current = scopeNow === "all" ? prev.writableRoots : prev.writableRootsByDistro[scopeNow] ?? prev.writableRoots;
+              const next = [...current];
+              for (const p of found) {
+                if (!next.includes(p)) next.push(p);
+              }
+              return scopeNow === "all" ? { ...prev, writableRoots: next } : { ...prev, writableRootsByDistro: { ...prev.writableRootsByDistro, [scopeNow]: next } };
+            });
             setNotice({ kind: "ok", text: t("policy.detectDone", { distro: target, paths: found.join(", ") }) });
           }
         } catch (error) {
-          setNotice({ kind: "error", text: messageOf(error) });
+          if (alive.current && seq === probeSeq.current) setNotice({ kind: "error", text: messageOf(error) });
         } finally {
-          setDetecting(false);
+          if (alive.current && seq === probeSeq.current) setDetecting(false);
         }
       };
       const savePolicy = async () => {
@@ -2317,9 +2361,12 @@
       const detectControl = distros.length === 0 ? null : h(
         "div",
         { style: styles.titleRow },
-        distros.length > 1 ? h(
+        // Scoped to one distro, the probe targets THAT distro: the picker
+        // would offer a choice the request ignores.
+        distros.length > 1 && scope === "all" ? h(
           "select",
           {
+            "aria-label": t("policy.detectTarget"),
             value: activeDistro,
             disabled: disabled || detecting,
             style: styles.policySelect,
@@ -3493,7 +3540,9 @@
               () => h(AccessPrompt, { ctx })
             );
           });
-          registerDirectoryFlow(ctx);
+          ctx.inject([], (scope) => {
+            scope.effect(() => registerDirectoryFlow(ctx), "wsl-env: directory browser");
+          });
           ctx.inject(["contextMenus", "sessions"], (scope) => {
             scope.effect(() => scope.contextMenus.register({
               id: "wsl-env.openInVSCode",

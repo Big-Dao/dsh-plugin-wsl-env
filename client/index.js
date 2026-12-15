@@ -159,7 +159,11 @@ platform.window.__ModuleLoader__.load({
           () => h(AccessPrompt, { ctx }),
         );
       });
-      registerDirectoryFlow(ctx);
+      // The flow's disposers ride the plugin's own lifetime: a hot reload
+      // unregisters the factory and slots instead of leaking the old closure.
+      ctx.inject([], (scope) => {
+        scope.effect(() => registerDirectoryFlow(ctx), "wsl-env: directory browser");
+      });
       // Session-header menu: open a distro workspace in VS Code through
       // Remote-WSL. The shipped "Open in app" item launches the same editor,
       // but a WSL UNC workspace opens there as a plain 9p folder; this route

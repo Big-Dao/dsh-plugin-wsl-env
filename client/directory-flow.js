@@ -58,18 +58,33 @@ function DirectoryFlowOutlet(props) {
  * @param {ClientContext} ctx - client root context.
  */
 export function registerDirectoryFlow(ctx) {
-  if (typeof ctx.slots.registerFactory !== "function") return;
+  if (typeof ctx.slots.registerFactory !== "function") return () => {};
+  let disposeFactory = () => {};
   try {
-    ctx.slots.registerFactory({ name: "directory.browser", scope: "root" }, DirectoryFlow);
+    const disposed = ctx.slots.registerFactory({ name: "directory.browser", scope: "root" }, DirectoryFlow);
+    // The registry hands back the factory's disposer: without it a hot
+    // reload left the old closure registered under the same name.
+    if (typeof disposed === "function") disposeFactory = /** @type {() => void} */ (disposed);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (!/already has a definition/.test(message)) throw error;
   }
+  const disposers = /** @type {Array<() => void>} */ ([disposeFactory]);
   for (const name of DIRECTORY_FLOW_SLOTS) {
-    ctx.slots.inject(name, function* () {
+    const injected = ctx.slots.inject(name, function* () {
       yield ctx.slots.register({ name, priority: DIRECTORY_FLOW_PRIORITY }, DirectoryFlowOutlet);
     });
+    if (typeof injected === "function") disposers.push(injected);
   }
+  return () => {
+    for (const dispose of disposers.reverse()) {
+      try {
+        dispose();
+      } catch {
+        // A slot the host already tore down: nothing left to undo.
+      }
+    }
+  };
 }
 
 /**

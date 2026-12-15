@@ -11,11 +11,12 @@
  * change the file list under test.
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bin, home, stateDir, disposeDoctorFixture } from "./doctor-fixture.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Windows resolves `npm` to npm.cmd, which execFile cannot spawn without a shell.
@@ -228,8 +229,91 @@ try {
     assert.ok(files.length > 100, `expected >100 files, got ${files.length}`);
     assert.ok(files.length < 400, `expected <400 files, got ${files.length}`);
   });
+
+  check("packaged standalone CLIs execute in an isolated zero-peer directory", () => {
+    const pkgJson = /** @type {{ dependencies?: Record<string, string> }} */ (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
+    const dir = mkdtempSync(join(tmpdir(), "dsh-pack-isolated-"));
+    try {
+      const packRaw = execFileSync(NPM, ["pack", "--json", "--ignore-scripts", "--pack-destination", dir], {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: { ...process.env, npm_config_cache: cache, npm_config_logs_dir: join(cache, "logs") },
+        shell: process.platform === "win32",
+      });
+      const packInfo = /** @type {Array<{ filename: string }>} */ (JSON.parse(packRaw))[0];
+      assert.ok(packInfo !== undefined && packInfo.filename.length > 0, "npm pack emitted a tarball filename");
+
+      mkdirSync(join(dir, "isolated"), { recursive: true });
+      // Pass relative tarball and destination paths so GNU tar and Windows bsdtar do not treat `C:` as a remote host.
+      execFileSync("tar", ["-xzf", packInfo.filename, "-C", "isolated"], { cwd: dir, encoding: "utf8" });
+
+      const unpackedPkg = join(dir, "isolated", "package");
+      const unpackedNodeModules = join(unpackedPkg, "node_modules");
+      mkdirSync(unpackedNodeModules, { recursive: true });
+      for (const dep of Object.keys(pkgJson.dependencies ?? {})) {
+        cpSync(join(ROOT, "node_modules", dep), join(unpackedNodeModules, dep), { recursive: true, dereference: true });
+      }
+
+      const isolatedEnv = {
+        ...process.env,
+        NODE_PATH: "",
+        DSH_HOME: home,
+        FAKE_STATE_DIR: stateDir,
+        DSH_WSL_DOCTOR_SETTLE_MS: "0",
+        DSH_WSL_DOCTOR_SEAM: "1",
+      };
+
+      const helpRun = spawnSync(process.execPath, ["scripts/doctor.mjs", "--help"], {
+        cwd: unpackedPkg,
+        encoding: "utf8",
+        env: isolatedEnv,
+      });
+      assert.equal(helpRun.status, 0, `doctor --help failed: ${helpRun.stderr}`);
+      assert.match(helpRun.stdout, /--quick/u);
+      assert.match(helpRun.stdout, /--json/u);
+
+      const doctorRun = spawnSync(
+        process.execPath,
+        ["scripts/doctor.mjs", "--json", "--wsl", join(bin, "fake-wsl.mjs"), "--cmd", join(bin, "fake-cmd.mjs")],
+        { cwd: unpackedPkg, encoding: "utf8", env: isolatedEnv },
+      );
+      assert.doesNotMatch(doctorRun.stderr, /ERR_MODULE_NOT_FOUND/u);
+      assert.equal(doctorRun.status, 0, `doctor --json failed (${doctorRun.status}): ${doctorRun.stderr}`);
+      const report = /** @type {{ schemaVersion?: number, verdict?: string, checks?: Array<{ id: string }> }} */ (JSON.parse(doctorRun.stdout));
+      assert.equal(report.schemaVersion, 2);
+      assert.equal(report.verdict, "ready");
+      assert.ok(Array.isArray(report.checks) && report.checks.some((entry) => entry.id === "tools.node"), "doctor emitted tools.node check without peers");
+
+      const presetRun = spawnSync(process.execPath, ["scripts/profile-preset.mjs", "--distro", "Debian"], {
+        cwd: unpackedPkg,
+        encoding: "utf8",
+        env: isolatedEnv,
+      });
+      assert.equal(presetRun.status, 0, `profile-preset failed: ${presetRun.stderr}`);
+      assert.match(presetRun.stdout, /preset-wsl/u);
+      assert.match(presetRun.stdout, /Debian/u);
+
+      const importAllRun = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          [
+            'for (const m of ["./scripts/doctor.mjs", "./scripts/doctor/distro-checks.mjs", "./scripts/doctor/fixes.mjs", "./scripts/doctor/locale.mjs", "./scripts/doctor/parsers.mjs", "./scripts/doctor/report.mjs", "./scripts/doctor/transport.mjs", "./scripts/yaml-scan.mjs", "./scripts/profile-preset.mjs"]) {',
+            "  await import(m);",
+            "}",
+          ].join("\n"),
+        ],
+        { cwd: unpackedPkg, encoding: "utf8", env: isolatedEnv },
+      );
+      assert.equal(importAllRun.status, 0, `isolated module import failed: ${importAllRun.stderr}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 } finally {
   rmSync(cache, { recursive: true, force: true });
+  disposeDoctorFixture();
 }
 
-console.log(`${passed}/11 packaging checks pass`);
+console.log(`${passed}/12 packaging checks pass`);

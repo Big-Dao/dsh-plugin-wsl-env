@@ -156,6 +156,21 @@ else
   ok "the composed patch applied without skipped entries"
 fi
 
+# Exercise the installed standalone doctor CLI in the real zero-peer package layout.
+env -u DSH_HOME -u DSH_PROFILE -u DSH_PROFILE_DIR -u DSH_SESSION_ID -u DSH_SHELL -u DSH_WEB_URL \
+  DSH_HOME="$HOME_A" WSLENV="DSH_HOME:ELECTRON_RUN_AS_NODE" ELECTRON_RUN_AS_NODE=1 \
+  "$APP/DeepSeek Harness.exe" "$HOME_A\\profiles\\e2e\\node_modules\\$PKG_NAME\\scripts\\doctor.mjs" --quick --json \
+  >"$LOGS/installed-doctor.json" 2>"$LOGS/installed-doctor.err" || true
+if grep -q 'ERR_MODULE_NOT_FOUND' "$LOGS/installed-doctor.err"; then
+  bad "installed doctor CLI failed with ERR_MODULE_NOT_FOUND"
+  tail -20 "$LOGS/installed-doctor.err" >&2
+elif node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); if (r.schemaVersion !== 2 || !Array.isArray(r.checks)) process.exit(1);' "$LOGS/installed-doctor.json" 2>/dev/null; then
+  ok "installed doctor CLI emitted a schema v2 JSON report"
+else
+  bad "installed doctor CLI did not emit a valid schema v2 JSON report"
+  tail -20 "$LOGS/installed-doctor.err" >&2
+fi
+
 if run_cli "$HOME_A" plugin --profile e2e remove "$PKG_NAME" >"$LOGS/remove.log" 2>&1; then
   run_cli "$HOME_A" --profile e2e --dump-config >"$LOGS/dump-removed.yml" 2>"$LOGS/dump-removed.err"
   if [ "$(grep -c 'dsh-plugin-wsl-env' "$LOGS/dump-removed.yml")" -eq 0 ]; then

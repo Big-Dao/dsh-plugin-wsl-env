@@ -224,6 +224,7 @@ terminal if you would rather not see the prompt.
 | `pnpm test` | style checks, relative links, requirement citations, doc consistency, syntax pass, build consistency, type check, and unit tests | no |
 | `pnpm run lint:links` | relative Markdown links in README, CONTRIBUTING, AGENTS and `docs/**` | no |
 | `pnpm run test:coverage` | unit tests with coverage, then the per-module gate: every `lib/*.js` measured or allowlisted, per-module floors 85/70/60 | no |
+| `pnpm run test:red-before` | the red-before gate: for a `fix:` commit, checks the parent out into a throwaway worktree, overlays the commit's `test/` paths, and requires at least one test that is red on the parent and green on the commit; red on both sides is an error, never a catcher. CI runs it on pull requests and pushes to `main` with the whole range as one unit | no; needs full git history (not a shallow clone) |
 | `pnpm run test:browser` | the web client rendered in headless Chromium: layout, visibility, clicks, badge effect timing, panel list | no; `pnpm exec playwright install chromium` once |
 | `pnpm run lint:style` | style and lint rules | no |
 | `pnpm run lint:build` | the build-freshness check: `src/` and `client/` artifacts exist and committed `lib/` and `client.js` bytes match a real build | no |
@@ -487,7 +488,11 @@ Windows + WSL machine; unit tests, docs and packaging changes do not.
 ## Commit and pull request conventions
 
 - Write an imperative subject line: `Fix the npm readme`, not `Fixed` or `Fixes`.
-- Do not use conventional-commit prefixes. No `feat:`, `fix:`, or `chore:`.
+- Do not use conventional-commit prefixes. No `feat:` or `chore:`. The one
+  exception is a bug fix: use `fix:` or `fix(scope):`, because that prefix
+  turns on the red-before gate — the commit must carry at least one test that
+  fails on its parent and passes on itself, or CI fails. When the fix and its
+  test sit in two commits, the whole pull request is judged as one unit.
 - Explain why in the body. What changed is already visible in the diff.
 - Add a `CHANGELOG.md` entry under `## [Unreleased]` for a behaviour change. A
   change to documentation or to comments does not need one.

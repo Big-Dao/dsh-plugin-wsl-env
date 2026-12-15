@@ -115,6 +115,35 @@ jobs:
       # (scripts/coverage-gate.mjs), so the report is readable on the run page
       # without opening the logs.
 
+  # A fix is only evidence-backed when the test it brought along was red
+  # before it (scripts/assert-red-before.mjs). The unit suite answers "is the
+  # tree green now?"; this answers "would the new tests have caught the bug?".
+  # On 2026-12-15 the panel's detection went dark while every gate stayed
+  # green, because the fix's tests had never been run against the broken
+  # parent. The gate checks that parent out, so it needs full history; the
+  # worktrees it creates live under the runner's temp directory and are
+  # removed when it exits. A pull request is judged as one unit: a fix and
+  # its test may sit in two commits.
+  red-before:
+    name: red-before (fixes ship a test that was red)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: corepack enable pnpm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      # A pull request names its base commit; a push names the commit it
+      # replaced; a manual run has neither and judges the tip commit alone.
+      - name: Every fix in the range ships a test that was red before it
+        run: node scripts/assert-red-before.mjs --scope range --format markdown --range "${{ github.event.pull_request.base.sha || github.event.before || 'HEAD~1' }}..HEAD" | tee -a "$GITHUB_STEP_SUMMARY"
+
   # The web bundle needs a real DOM, computed layout and effect timing that the
   # Node suite cannot provide. This job is separate from `test` so a checkout
   # without a downloaded browser still runs the ordinary gate; the plugin's

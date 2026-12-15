@@ -294,6 +294,7 @@
     "test:browser": "node --test --test-timeout=240000 test/browser/e2e.test.mjs",
     "test:coverage": "node scripts/coverage-gate.mjs -- node --test --test-timeout=240000 --experimental-test-coverage --test-coverage-lines=85 --test-coverage-branches=84 --test-coverage-functions=70 --test-coverage-exclude='scripts/build.mjs' --test-coverage-exclude='scripts/changelog-section.mjs' --test-coverage-exclude='scripts/check-doc-consistency.mjs' --test-coverage-exclude='scripts/check-links.mjs' --test-coverage-exclude='scripts/check-requirements.mjs' --test-coverage-exclude='scripts/check-upstream-contract.mjs' --test-coverage-exclude='scripts/coverage-gate.mjs' --test-coverage-exclude='scripts/doctor.mjs' --test-coverage-exclude='scripts/doctor/*.mjs' --test-coverage-exclude='scripts/native-wiring-check.mjs' --test-coverage-exclude='scripts/test-watchdog.mjs' --test-coverage-exclude='client/**' --test-coverage-exclude='test/**' \"test/*.test.mjs\"",
     "test:syntax": "node test/syntax.mjs",
+    "test:red-before": "node scripts/assert-red-before.mjs",
     "test:unit": "node scripts/test-watchdog.mjs -- node --test --test-timeout=240000 \"test/*.test.mjs\"",
     "lint:style": "node test/style.mjs && node scripts/lint-ts-rules.mjs",
     "lint:links": "node scripts/check-links.mjs",

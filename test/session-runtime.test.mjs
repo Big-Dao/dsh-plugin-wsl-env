@@ -70,10 +70,11 @@ check("writableRoots are part of the key and bind inside the scope", async () =>
   const prefix = spawns[1]?.argvPrefix ?? [];
   const bwrap = prefix.indexOf("bwrap");
   assert.ok(bwrap > 0, "the mount profile follows the scope prefix");
-  assert.deepEqual(prefix.slice(-10), [
+  assert.deepEqual(prefix.slice(-12), [
     "--bind", "/home/andy/proj", "/home/andy/proj",
     "--bind", "/home/andy/.npm", "/home/andy/.npm",
     "--bind", "/home/andy/.cache", "/home/andy/.cache",
+    "--tmpfs", "/tmp/.dsh-wsl-agent",
     "--",
   ]);
   assert.equal(registry.acquire({ ...request, writableRoots: ["/home/andy/.npm", "/home/andy/.cache"] }), granted, "the same roots reuse the runtime");
@@ -105,7 +106,7 @@ check("maskInterop is part of the key and shadows /run/WSL", async () => {
   const prefix = spawns[1]?.argvPrefix ?? [];
   const index = prefix.indexOf("/run/WSL");
   assert.ok(index > 0, "the interop transport is in the profile");
-  assert.deepEqual(prefix.slice(index - 1, index + 1), ["--tmpfs", "/run/WSL"]);
+  assert.deepEqual(prefix.slice(index - 1, index + 3), ["--tmpfs", "/run/WSL", "--remount-ro", "/run/WSL"]);
   assert.equal(registry.acquire({ ...request, maskInterop: true }), masked, "the same mask reuses the runtime");
 });
 
@@ -166,7 +167,7 @@ check("the same key is one runtime, refcounted, with the scope + mount prefix", 
   assert.equal(prefix.includes("--unshare-pid"), false, "the session runtime has no PID namespace");
   assert.deepEqual(prefix.slice(bwrap), [
     "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--die-with-parent",
-    "--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/andy/proj", "/home/andy/proj", "--",
+    "--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/andy/proj", "/home/andy/proj", "--tmpfs", "/tmp/.dsh-wsl-agent", "--",
   ]);
   await registry.release(first.key);
   assert.equal(events.length, 0, "one holder still keeps the runtime alive");
@@ -261,7 +262,7 @@ check("a different wslPath is a different runtime", async () => {
 });
 
 check("the native entry is registered per transport", async () => {
-  const native = "/home/u/.cache/dsh-wsl/agent/transport/dsh-wsl-agent";
+  const native = "/home/u/.local/lib/dsh-wsl/agent/transport/dsh-wsl-agent";
   const digest = "e".repeat(64);
   const custom = "C:\\custom\\wsl.exe";
   setSessionNativeAgent("ze-transport-native", native, digest, custom);
@@ -278,7 +279,7 @@ check("the native entry is registered per transport", async () => {
 });
 
 check("a distro with a native entry spawns it without sh and with USR1 off", async () => {
-  const native = "/home/u/.cache/dsh-wsl/agent/abc/dsh-wsl-agent";
+  const native = "/home/u/.local/lib/dsh-wsl/agent/abc/dsh-wsl-agent";
   const digest = "c".repeat(64);
   setSessionNativeAgent("ubuntu", native, digest, "wsl.exe");
   try {
@@ -299,7 +300,7 @@ check("a distro with a native entry spawns it without sh and with USR1 off", asy
 });
 
 check("the session runtime demotes native on evidence and retries after the window", async () => {
-  const native = "/home/u/.cache/dsh-wsl/agent/verdict/dsh-wsl-agent";
+  const native = "/home/u/.local/lib/dsh-wsl/agent/verdict/dsh-wsl-agent";
   let now = 1_000_000;
   setSessionNativeAgent("ze-verdict-session", native, "f".repeat(64), "wsl.exe");
   try {
@@ -326,7 +327,7 @@ check("sibling session runtimes share one verdict per (transport, distro)", asyn
   // shared reader's: sibling runtimes on the same pair inherit the suspicion
   // and its demotion instead of each paying the broken native handshake
   // again, and a released-then-reacquired runtime does not retry it either.
-  const native = "/home/u/.cache/dsh-wsl/agent/sibling/dsh-wsl-agent";
+  const native = "/home/u/.local/lib/dsh-wsl/agent/sibling/dsh-wsl-agent";
   let now = 2_000_000;
   setSessionNativeAgent("ze-shared-verdict", native, "f".repeat(64), "wsl.exe");
   try {

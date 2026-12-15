@@ -145,6 +145,23 @@ check("a doctor that exits with no report names the exit, not a parse error", as
   );
 });
 
+check("the distro travels as --distro, never as a positional the option parser could read", async () => {
+  const script = fakeDoctor("echo-argv.mjs", `console.log(JSON.stringify({ ...JSON.parse(${JSON.stringify(REPORT)}), argv: process.argv.slice(2) }));`);
+  const report = /** @type {{ argv?: string[] }} */ (await doctorReport("Ubuntu-22.04", { doctorPath: script, timeoutMs: 10_000 }));
+  assert.deepEqual(report.argv, ["--distro", "Ubuntu-22.04", "--json"], "the name is an option value");
+});
+
+check("a distro that reads as a doctor option is refused before any subprocess starts", async () => {
+  for (const distro of ["--wsl=\\\\wsl.localhost\\Ubuntu\\tmp\\evil.mjs", "--bundle=C:\\Users\\x\\target", "--fix", "-y", "--distro=other", ""]) {
+    await assert.rejects(
+      doctorReport(distro, { doctorPath: fakeDoctor("never.mjs", "process.exit(1);"), timeoutMs: 10_000 }),
+      /invalid distro name/,
+      `${JSON.stringify(distro)} must be refused`,
+    );
+  }
+  await assert.rejects(doctorReport("ubuntu;rm -rf /", { doctorPath: fakeDoctor("never.mjs", "process.exit(1);") }), /invalid distro name/, "non-token characters are refused");
+});
+
 let failed = 0;
 for (const [name, fn] of checks) await runCheck(name, fn);
 failed = checks.length - passed;

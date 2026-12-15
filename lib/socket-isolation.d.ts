@@ -39,6 +39,14 @@
 export type SocketIsolation = "off" | "session-bus" | "strict";
 /** The values the config schema accepts, in display order. */
 export declare const SOCKET_ISOLATION_VALUES: readonly SocketIsolation[];
+/**
+ * The WSL interop transport's directory, the one DIRECTORY a strict profile
+ * shadows (with an empty tmpfs; the sockets take the `/dev/null` bind). It is
+ * a mask like the sockets — present in the list only when the distro has it,
+ * because bwrap must create the mount point on the host and fails the whole
+ * start when it is missing (`[interop] enabled=false` distros).
+ */
+export declare const INTEROP_DIR = "/run/WSL";
 /** What one in-distro probe learned about the socket surfaces. */
 export interface SocketIsolationFacts {
     /** The distro user's runtime directory (`$XDG_RUNTIME_DIR` or `/run/user/<uid>`). */
@@ -47,6 +55,8 @@ export interface SocketIsolationFacts {
     userSockets: string[];
     /** The strict-mode sockets that exist and the distro user can connect to. */
     strictSockets: string[];
+    /** Whether the interop transport's directory exists to be shadowed. */
+    interopDir: boolean;
 }
 /** A configured isolation that could not be resolved; the provider turns this into a fail-closed sandbox refusal. */
 export declare class SocketIsolationError extends Error {
@@ -84,6 +94,15 @@ export declare function parseSocketIsolationFacts(text: string): SocketIsolation
  * @returns the masks, deduplicated; empty for `off`.
  */
 export declare function socketMaskPaths(mode: SocketIsolation, facts: SocketIsolationFacts): string[];
+/**
+ * Whether a mask list shadows the interop transport — the fact the callers
+ * keyed their `maskInterop` on, now read from the list itself so a distro
+ * without the directory never asks bwrap for a mount point it cannot make.
+ *
+ * @param masks - the resolved socket masks.
+ * @returns true when `/run/WSL` is among them.
+ */
+export declare function masksInterop(masks: readonly string[]): boolean;
 /**
  * How long resolved facts stay fresh. A daemon started after the first
  * confined command (docker, podman, the user manager) adds a socket that a

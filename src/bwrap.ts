@@ -32,8 +32,27 @@
  */
 export interface BwrapDenyMasks { readonly dirs: readonly string[]; readonly files: readonly string[] }
 
+/**
+ * The confined resident's private run directory, inside its profile a tmpfs
+ * nothing else can see (see {@link BwrapProfileOptions.privateRunDir}). It
+ * sits under `/tmp` on purpose: bwrap must create the mount point on the
+ * host before mounting over it, and `/tmp` is the one directory every
+ * profile that runs a resident binds writable — a mount point under a
+ * read-only root fails the start (`Can't mkdir …: Read-only file system`).
+ * The host-side directory stays empty; the resident's files live in the
+ * tmpfs, which dies with the namespace.
+ */
+export const AGENT_PRIVATE_RUN_DIR = "/tmp/.dsh-wsl-agent";
+
 /** Profile options shared by the two confinement sites. */
 export interface BwrapProfileOptions {
+  /**
+   * Mount a private tmpfs at this path for a RESIDENT's run directory (the
+   * script snapshot its filesystem workers execute, their argv files, the
+   * staging pointer). Inert under `read-only` (no resident runs there). The
+   * caller forwards the same path to the script as `DSH_AGENT_RUN_DIR`.
+   */
+  privateRunDir?: string;
   /** Shadow `/mnt` with an empty tmpfs. */
   maskWindowsDrive?: boolean;
   /**
@@ -177,6 +196,9 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
     // deterministic order the resolver returned. They are already filtered to
     // roots with a read-only parent and checked to be physical directories.
     for (const root of options.writableRoots ?? []) args.push("--bind", root, root);
+    // After the `/tmp` bind, so the mount point can be created in the real
+    // directory; before the masks, which take precedence over everything.
+    if (options.privateRunDir !== undefined) args.push("--tmpfs", options.privateRunDir);
     // Read-only subpaths come after every writable bind so a protected file or
     // directory inside the workspace (or inside an extra writable root) stays
     // non-writable while masks below still take precedence over them.
@@ -187,12 +209,22 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
   // otherwise re-expose the socket the mask just shadowed. They still land
   // after `--dev /dev`, so `/dev/null` exists to bind from, and after the
   // read-only root. The paths are existing sockets the caller verified.
-  for (const socket of options.socketMasks ?? []) args.push("--ro-bind", "/dev/null", socket);
+  // (The interop directory, when listed, is a tmpfs — see below.)
   // `/run/WSL` is the interop bridge's directory, so it takes a tmpfs (a
   // directory cannot be shadowed with the `/dev/null` bind used for sockets).
-  if (options.maskInterop) args.push("--tmpfs", "/run/WSL");
+  // The directory masks take `--remount-ro` like the deny masks below: a
+  // writable tmpfs would answer a write with success where the profile
+  // promised the path is gone — and an unlimited one is a memory hog. The
+  // interop directory is a socket mask like the rest (the caller adds it only
+  // when the distro has it), so bwrap is never asked for a mount point it
+  // cannot create under the read-only root.
+  const interopMasked = options.maskInterop === true || (options.socketMasks ?? []).includes("/run/WSL");
+  for (const socket of options.socketMasks ?? []) {
+    if (socket !== "/run/WSL") args.push("--ro-bind", "/dev/null", socket);
+  }
+  if (interopMasked) args.push("--tmpfs", "/run/WSL", "--remount-ro", "/run/WSL");
   if (options.maskWindowsDrive) {
-    args.push("--tmpfs", "/mnt");
+    args.push("--tmpfs", "/mnt", "--remount-ro", "/mnt");
   }
   // The deny masks come after every writable bind, like the socket masks: a
   // grant that is an ancestor of a denied path must not re-expose it. A
@@ -220,4 +252,16 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
  */
 export function bwrapArgvPrefix(policy: { mode: string, workspaceRoot: string }, options: BwrapProfileOptions = {}): string[] {
   return ["bwrap", ...bwrapProfileArgs(policy, options), "--"];
+}
+
+/**
+ * Whether an argv prefix built by {@link bwrapArgvPrefix} confines a
+ * resident with a private run directory — the transport then names that
+ * directory for the script.
+ *
+ * @param argvPrefix - the transport's prefix (`bwrap … --`), possibly empty.
+ * @returns the private run directory, or undefined.
+ */
+export function prefixPrivateRunDir(argvPrefix: readonly string[]): string | undefined {
+  return argvPrefix[0] === "bwrap" && argvPrefix.includes(AGENT_PRIVATE_RUN_DIR) ? AGENT_PRIVATE_RUN_DIR : undefined;
 }

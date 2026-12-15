@@ -92,7 +92,7 @@ const CACHE_BROKEN = {
   verdict: "blocked",
   blockers: ["agent.handshake"],
   checks: [
-    { id: "agent.cache", status: "warn", detail: "1 cached, 1 not executable", remedy: "rm -rf ~/.cache/dsh-wsl/agent" },
+    { id: "agent.cache", status: "warn", detail: "1 cached, 1 not executable", remedy: "rm -rf ~/.local/lib/dsh-wsl/agent" },
     { id: "agent.handshake", status: "fail", detail: "the resident exited before its HELLO", remedy: "restart the app" },
   ],
   summary: { warn: 1, fail: 1, skipped: 0 },
@@ -248,7 +248,7 @@ await check("a native-pinned cache failure is repairable too", async () => {
     verdict: "blocked",
     blockers: ["agent.cache"],
     checks: [
-      { id: "agent.cache", status: "fail", detail: "1 cached, 1 not executable", remedy: "rm -rf ~/.cache/dsh-wsl/agent" },
+      { id: "agent.cache", status: "fail", detail: "1 cached, 1 not executable", remedy: "rm -rf ~/.local/lib/dsh-wsl/agent" },
     ],
     summary: { fail: 1, skipped: 0 },
   };

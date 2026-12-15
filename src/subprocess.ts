@@ -573,7 +573,9 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
     return {
       ...translated,
       WSL_UTF8: "1",
-      ...(route.wslenv.length === 0 ? {} : { WSLENV: wslEnvValue(route.wslenv) }),
+      // Always named, even empty: an inherited host WSLENV would otherwise
+      // import its secrets (a `GITHUB_TOKEN/u`, say) into the sandboxed command.
+      WSLENV: wslEnvValue(route.wslenv),
     };
   }
 
@@ -622,7 +624,7 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
           // snapshot handle reads the `chdir(...) failed` / `execvpe(git)
           // failed` lines to turn a broken distro into git's own failure
           // shape instead of a silent "not a repository".
-          env: { ...(wslenv.length > 0 ? { ...env, WSLENV: wslEnvValue(wslenv) } : env), WSL_UTF8: "1" },
+          env: { ...env, WSLENV: wslEnvValue(wslenv), WSL_UTF8: "1" },
         });
       // Agent-first: the warm resident answers a git call in ~2 ms where a
       // one-shot `wsl.exe` spends ~230 ms of process startup, and a snapshot
@@ -792,7 +794,9 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
     const imported = Object.keys(spec.env ?? {}).filter(
       (name) => forward.has(name) || name.startsWith(DSH_ENV_PREFIX),
     );
-    return imported.length > 0 ? { ...spec.env, WSLENV: wslEnvValue(imported) } : spec.env;
+    // WSLENV is always named — empty when nothing is imported — so the
+    // host's own list never reaches the distro through inheritance.
+    return { ...(spec.env ?? process.env), WSLENV: wslEnvValue(imported) };
   }
 
   /**

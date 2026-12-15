@@ -23,9 +23,18 @@ const check = async (name, fn) => {
 check("the cache script derives the path from the digest and verifies it", () => {
   const digest = "a".repeat(64);
   const script = nativeCacheScript(digest);
-  assert.match(script, new RegExp(`\\$HOME/\\.cache/dsh-wsl/agent/${digest}`));
-  assert.match(script, /chmod 0755/);
+  // Outside `~/.cache` — a one-click writable root — so a confined command
+  // cannot rewrite the binary the unsandboxed resident executes next (#148).
+  assert.match(script, new RegExp(`\\$HOME/\\.local/lib/dsh-wsl/agent/${digest}`));
+  assert.doesNotMatch(script, /\.cache\//);
+  assert.match(script, /chmod 0700/, "the entry is executable by its owner only");
   assert.match(script, /sha256sum/);
+  // The payload is verified BEFORE it is executable or in place.
+  assert.ok(script.indexOf('cat > "$tmp"') < script.indexOf('chmod 0700 "$tmp"'), "the temp file is hashed before the chmod");
+  assert.ok(script.indexOf('chmod 0700 "$tmp"') < script.indexOf('mv -f -- "$tmp" "$target"'), "the move into place follows the chmod");
+  assert.match(script, /rm -f -- "\$tmp"' EXIT/, "a failed verify removes the temp file");
+  assert.throws(() => nativeCacheScript("not-a-digest"), /64 lowercase hex/);
+  assert.throws(() => nativeCacheScript(`${digest}"; rm -rf /`), /64 lowercase hex/, "the digest is never interpolated unchecked");
   assert.match(script, /cannot-execute/);
   assert.match(script, /exit 0/, "a valid cache is reused instead of overwritten");
   assert.match(script, new RegExp(`\\[ "\\$got" = "${digest}" \\]`));
@@ -48,10 +57,10 @@ await check("the backend reads, hashes, checks the arch and copies once", async 
    */
   const copy = async (script, bytes) => {
     calls.push({ script, bytes });
-    return "/home/u/.cache/dsh-wsl/agent/x/dsh-wsl-agent";
+    return "/home/u/.local/lib/dsh-wsl/agent/x/dsh-wsl-agent";
   };
   const result = await ensureNativeBackend({ wslPath: "wsl.exe", distro: "ubuntu", source: "C:\\native", readSource: read, run, copy });
-  assert.equal(result?.path, "/home/u/.cache/dsh-wsl/agent/x/dsh-wsl-agent");
+  assert.equal(result?.path, "/home/u/.local/lib/dsh-wsl/agent/x/dsh-wsl-agent");
   assert.equal(result?.digest, createHash("sha256").update(binary).digest("hex"));
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0]?.argv, ["wsl.exe", "-d", "ubuntu", "--exec", "uname", "-m"]);
@@ -255,7 +264,7 @@ if (process.platform !== "win32") {
     const dir = mkdtempSync(join(tmpdir(), "dsh-native-copy-"));
     try {
       const fixture = join(dir, "cached.sh");
-      const cachePath = "/home/u/.cache/dsh-wsl/agent/x/dsh-wsl-agent";
+      const cachePath = "/home/u/.local/lib/dsh-wsl/agent/x/dsh-wsl-agent";
       // Exactly the warm-cache shape: print the path and exit without reading
       // stdin. The payload is larger than any pipe buffer, so the write is
       // still in flight when the script exits — the ordering that produced the

@@ -237,9 +237,9 @@ else if (all.includes("--exec sh -c")) {
     out("NODE_VER=" + (env.FAKE_NODE_VER ?? "") + "\\n");
     out("ARCH=x86_64\\n");
     let cache;
-    if (env.FAKE_CACHE === "noexec" && !existsSync(join(state, "cache-purged"))) cache = "noexec " + home + "/.cache/dsh-wsl/agent/${CACHE_DIGEST}/dsh-wsl-agent";
+    if (env.FAKE_CACHE === "noexec" && !existsSync(join(state, "cache-purged"))) cache = "noexec " + home + "/.local/lib/dsh-wsl/agent/${CACHE_DIGEST}/dsh-wsl-agent";
     else if (env.FAKE_CACHE === "noexec") cache = "none";
-    else cache = "exec " + home + "/.cache/dsh-wsl/agent/${CACHE_DIGEST}/dsh-wsl-agent";
+    else cache = "exec " + home + "/.local/lib/dsh-wsl/agent/${CACHE_DIGEST}/dsh-wsl-agent";
     out("CACHE_B64=" + b64(cache) + "\\n");
     out("HOMEEXEC=" + (env.FAKE_HOME_PROBE ?? "ok") + "\\n");
     process.exit(0);
@@ -318,12 +318,12 @@ else if (all.includes("--exec sh -c")) {
     else out(readable === "no" ? "no" : "yes");
     process.exit(0);
   }
-  if (all.includes('rm -rf "$HOME/.cache/dsh-wsl/agent"')) { writeFileSync(join(state, "cache-purged"), ""); process.exit(0); }
-  if (all.includes(".cache/dsh-wsl/agent")) {
+  if (all.includes('rm -rf "$HOME/.local/lib/dsh-wsl/agent"')) { writeFileSync(join(state, "cache-purged"), ""); process.exit(0); }
+  if (all.includes(".local/lib/dsh-wsl/agent")) {
     if (existsSync(join(state, "cache-purged")) && env.FAKE_RECHECK === "cache") { err(FLAKE); process.exit(1); }
     if (env.FAKE_CACHE === "noexec") {
-      out(existsSync(join(state, "cache-purged")) ? "none" : "noexec " + home + "/.cache/dsh-wsl/agent/${CACHE_DIGEST}/dsh-wsl-agent");
-    } else out("exec " + home + "/.cache/dsh-wsl/agent/${CACHE_DIGEST}/dsh-wsl-agent");
+      out(existsSync(join(state, "cache-purged")) ? "none" : "noexec " + home + "/.local/lib/dsh-wsl/agent/${CACHE_DIGEST}/dsh-wsl-agent");
+    } else out("exec " + home + "/.local/lib/dsh-wsl/agent/${CACHE_DIGEST}/dsh-wsl-agent");
     process.exit(0);
   }
   if (all.includes("mktemp -d")) { out("/tmp/dsh-doctor-smoke-fixed"); process.exit(0); }
@@ -382,7 +382,7 @@ export const doctor = (args, env = {}) => spawnSync(process.execPath, ["scripts/
   // The retry settle is a wall-clock wait for a wedged transport; the fakes
   // answer instantly, so waiting it out measures nothing. The seam is the
   // doctor's own, and a case that cares about the delay can override it.
-  env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, DSH_HOME: home, FAKE_STATE_DIR: stateDir, DSH_WSL_DOCTOR_SETTLE_MS: "0", ...env },
+  env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, DSH_HOME: home, FAKE_STATE_DIR: stateDir, DSH_WSL_DOCTOR_SETTLE_MS: "0", DSH_WSL_DOCTOR_SEAM: "1", ...env },
 });
 
 /**

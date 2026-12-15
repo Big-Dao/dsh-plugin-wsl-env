@@ -27,7 +27,7 @@
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { distroOfUnc } from "./distro-route.js";
 import { t } from "./messages.js";
-import { doctorReport } from "./doctor-report.js";
+import { assertDoctorDistro, doctorReport } from "./doctor-report.js";
 import { environmentSnapshot, mergeEnvironmentReport } from "./environment-watch.js";
 import { mergeTakeoverReport, takeoverSnapshot } from "./takeover-report.js";
 
@@ -604,6 +604,10 @@ export async function apply(ctx: WslDoctorToolContext): Promise<void> {
     async execute(args, exec): Promise<{ verdict: string, blockers: string, report: string }> {
       const argv = args as { distro?: string, depth?: string, section?: string };
       let distro = argv.distro ?? "";
+      // A model-supplied name is validated before it reaches the CLI, so it
+      // can never be read back as a doctor option (the collector validates
+      // again; this keeps the tool's own error first).
+      if (distro.length > 0) distro = assertDoctorDistro(distro);
       if (distro.length === 0) {
         if (exec.agent === undefined) throw new Error("wsl_doctor requires an agent Session (or an explicit distro)");
         let cwd: string | undefined;

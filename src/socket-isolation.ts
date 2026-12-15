@@ -44,6 +44,15 @@ export type SocketIsolation = "off" | "session-bus" | "strict";
 /** The values the config schema accepts, in display order. */
 export const SOCKET_ISOLATION_VALUES: readonly SocketIsolation[] = ["off", "session-bus", "strict"];
 
+/**
+ * The WSL interop transport's directory, the one DIRECTORY a strict profile
+ * shadows (with an empty tmpfs; the sockets take the `/dev/null` bind). It is
+ * a mask like the sockets — present in the list only when the distro has it,
+ * because bwrap must create the mount point on the host and fails the whole
+ * start when it is missing (`[interop] enabled=false` distros).
+ */
+export const INTEROP_DIR = "/run/WSL";
+
 /** What one in-distro probe learned about the socket surfaces. */
 export interface SocketIsolationFacts {
   /** The distro user's runtime directory (`$XDG_RUNTIME_DIR` or `/run/user/<uid>`). */
@@ -52,6 +61,8 @@ export interface SocketIsolationFacts {
   userSockets: string[];
   /** The strict-mode sockets that exist and the distro user can connect to. */
   strictSockets: string[];
+  /** Whether the interop transport's directory exists to be shadowed. */
+  interopDir: boolean;
 }
 
 /** A configured isolation that could not be resolved; the provider turns this into a fail-closed sandbox refusal. */
@@ -84,6 +95,7 @@ export function socketIsolationProbeScript(): string {
   return [
     'rt="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"',
     'printf \'R %s\\n\' "$rt"',
+    '[ -d /run/WSL ] && printf \'I %s\\n\' /run/WSL',
     'for p in "$rt/bus" "$rt/systemd/private"; do',
     '  [ -S "$p" ] && printf \'U %s\\n\' "$p"',
     "done",
@@ -110,7 +122,7 @@ export function socketIsolationProbeScript(): string {
  * @returns the facts; empty lists when a section is absent.
  */
 export function parseSocketIsolationFacts(text: string): SocketIsolationFacts {
-  const facts: SocketIsolationFacts = { runtimeDir: "", userSockets: [], strictSockets: [] };
+  const facts: SocketIsolationFacts = { runtimeDir: "", userSockets: [], strictSockets: [], interopDir: false };
   for (const raw of text.split(/\r?\n/u)) {
     const line = raw.trim();
     if (line.length === 0) continue;
@@ -120,6 +132,7 @@ export function parseSocketIsolationFacts(text: string): SocketIsolationFacts {
     const value = line.slice(space + 1).trim();
     if (value.length === 0 || !value.startsWith("/")) continue;
     if (tag === "R") facts.runtimeDir = value;
+    else if (tag === "I") facts.interopDir = true;
     else if (tag === "U" && !facts.userSockets.includes(value)) facts.userSockets.push(value);
     else if (tag === "S" && !facts.strictSockets.includes(value)) facts.strictSockets.push(value);
   }
@@ -136,8 +149,23 @@ export function parseSocketIsolationFacts(text: string): SocketIsolationFacts {
 export function socketMaskPaths(mode: SocketIsolation, facts: SocketIsolationFacts): string[] {
   if (mode === "off") return [];
   const paths = [...facts.userSockets];
-  if (mode === "strict") paths.push(...facts.strictSockets);
+  if (mode === "strict") {
+    paths.push(...facts.strictSockets);
+    if (facts.interopDir) paths.push(INTEROP_DIR);
+  }
   return [...new Set(paths)];
+}
+
+/**
+ * Whether a mask list shadows the interop transport — the fact the callers
+ * keyed their `maskInterop` on, now read from the list itself so a distro
+ * without the directory never asks bwrap for a mount point it cannot make.
+ *
+ * @param masks - the resolved socket masks.
+ * @returns true when `/run/WSL` is among them.
+ */
+export function masksInterop(masks: readonly string[]): boolean {
+  return masks.includes(INTEROP_DIR);
 }
 
 /**

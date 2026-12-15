@@ -7,7 +7,7 @@
  *
  *   1. read the binary from a host path (`DSH_WSL_AGENT_NATIVE`);
  *   2. sha256 it and refuse an architecture the binary was not built for;
- *   3. stream it into `~/.cache/dsh-wsl/agent/<sha>/dsh-wsl-agent` inside the
+ *   3. stream it into `~/.local/lib/dsh-wsl/agent/<sha>/dsh-wsl-agent` inside the
  *      distro, chmod 0755, and verify the distro-side digest;
  *   4. hand the resulting Linux path to the session-runtime factory.
  *
@@ -35,6 +35,12 @@ export declare const NATIVE_AGENT_ENV = "DSH_WSL_AGENT_NATIVE";
  * The in-distro copy/verify script. The digest is embedded so `sh` needs no
  * second argument and the cache path is derived from the content; stdout is
  * the final Linux path the session runtime should execute.
+ *
+ * The binary lands OUTSIDE `~/.cache`: that directory is a one-click writable
+ * root, and a confined command that could rewrite the cached agent (and its
+ * self-reported digest) would run unsandboxed on the next resident start.
+ * The write goes to a private temp file, is verified, and only then is moved
+ * into place — a mismatched or partial file never becomes the cache entry.
  *
  * @param digest - lowercase hex sha256 of the binary.
  * @returns the `sh -c` body (binary on stdin).

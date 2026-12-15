@@ -284,6 +284,9 @@ await check("the handshake retries a transport flake once, and only a transport 
   const spawns = () => (existsSync(spawnLog) ? readFileSync(spawnLog, "utf8").split("\n").filter(Boolean).length : 0);
   const savedState = process.env.FAKE_STATE_DIR;
   const savedMode = process.env.FAKE_HANDSHAKE;
+  // The `.mjs` transport seam is armed only by this flag (tests only).
+  const savedSeam = process.env.DSH_WSL_DOCTOR_SEAM;
+  process.env.DSH_WSL_DOCTOR_SEAM = "1";
   process.env.FAKE_STATE_DIR = handshakeState;
   const probe = (/** @type {number} */ helloMs) => probeHandshake("ubuntu", "/mnt/c/agent/wsl-agent.sh", wsl, shipped, { helloMs, settleMs: 20 });
   try {
@@ -323,6 +326,8 @@ await check("the handshake retries a transport flake once, and only a transport 
     process.env.FAKE_STATE_DIR = savedState;
     if (savedMode === undefined) delete process.env.FAKE_HANDSHAKE;
     else process.env.FAKE_HANDSHAKE = savedMode;
+    if (savedSeam === undefined) delete process.env.DSH_WSL_DOCTOR_SEAM;
+    else process.env.DSH_WSL_DOCTOR_SEAM = savedSeam;
   }
 });
 

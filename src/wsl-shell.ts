@@ -19,7 +19,7 @@ import type { SessionRuntimeEntry } from "./session-runtime.js";
 import { defaultDistro, defaultShell, runCapture, shellArgs, workdirFailure, wslErrorCode } from "./wsl.js";
 import { registerConfiguredWritableRoots } from "./configured-writable-roots.js";
 import { validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
-import { SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
+import { masksInterop, SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import { EMPTY_DENY_MASKS, validateDenyReadsConfig, type DenyMasks } from "./deny-reads.js";
 import { ProviderRuntimeBook, SessionEndWatch, configuredCwd, denyReadsCommandPlaneWarning, distroHome, effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted } from "./provider-common.js";
 import type { Context } from "@deepseek-ai/cordis";
@@ -85,6 +85,30 @@ const PATH_TRANSLATED = new Set([`${DSH_ENV_PREFIX}HOME`, `${DSH_ENV_PREFIX}PROF
 
 /** Env names that are meaningful on the Linux side and safe to forward. */
 const SAFE_FORWARD = ["NO_COLOR", "TERM", "PAGER", "GIT_PAGER", "LANG", "LC_ALL"];
+
+/**
+ * Move one confined command's environment into bwrap's own `--setenv`
+ * options, before the `--` separator, so the variables are applied INSIDE
+ * the namespace. The alternative — the agent's `env -- K=V … bwrap …` —
+ * runs `env` on the plain distro, where a forwarded `PATH` or `LD_PRELOAD`
+ * would name the program that builds the sandbox (#148). An invalid name or
+ * a NUL-bearing value is dropped, as the agent would have refused it.
+ *
+ * @param argv - the confined argv: `bwrap`, the profile, `--`, the command.
+ * @param env - the command's environment.
+ * @returns the argv with `--setenv` pairs ahead of the separator.
+ */
+export function withBwrapSetenv(argv: readonly string[], env: Record<string, string>): string[] {
+  const separator = argv.indexOf("--");
+  const program = argv[0] ?? "";
+  if (program.slice(program.lastIndexOf("/") + 1) !== "bwrap" || separator < 0) return [...argv];
+  const setenv: string[] = [];
+  for (const [key, value] of Object.entries(env)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || value.includes("\0")) continue;
+    setenv.push("--setenv", key, value);
+  }
+  return [...argv.slice(0, separator), ...setenv, ...argv.slice(separator)];
+}
 
 interface WslShellExecutorConfig {
   /** The pinned distro; empty means WSL's default. */
@@ -821,7 +845,9 @@ export class WslShellExecutor
         // never listed: putting it here would replace the distro's PATH with
         // the Windows one instead of appending the interop entries WSL adds
         // on its own.
-        ...(forwarded.length > 0 ? { WSLENV: forwarded.map((name) => (PATH_TRANSLATED.has(name) ? `${name}/p` : name)).join(":") } : {}),
+        // Always named, empty when nothing is forwarded: an inherited host
+        // WSLENV would import its secrets into the distro otherwise.
+        WSLENV: forwarded.map((name) => (PATH_TRANSLATED.has(name) ? `${name}/p` : name)).join(":"),
       },
     };
   }
@@ -1107,10 +1133,9 @@ export class WslShellExecutor
     this.throwIfPolicyWorkspaceInAnotherDistro(resolved.sandboxPolicy, distro);
     const writableRoots = await this.writableRootsFor(distro, resolved.sandboxPolicy, resolved.signal);
     const socketMasks = await this.socketMasksFor(distro, resolved.sandboxPolicy?.mode, resolved.signal);
-    const maskInterop = config.sandbox
-      && config.socketIsolation === "strict"
-      && resolved.sandboxPolicy !== undefined
-      && resolved.sandboxPolicy.mode !== "danger-full-access";
+    // The interop mask follows the probe: strict lists `/run/WSL` only when
+    // the distro has it, so bwrap never fails a start on a missing mount point.
+    const maskInterop = masksInterop(socketMasks);
     const denyMasks = await this.denyMasksFor(distro, resolved.sandboxPolicy?.mode, resolved.sandboxPolicy?.workspaceRoot, writableRoots, resolved.signal);
     const unshareNet = config.sandbox
       && config.networkIsolation === "none"
@@ -1210,6 +1235,16 @@ export class WslShellExecutor
     // forwarded host values, then the defaults, then the call's own `env` and
     // the managed `DSH_*` facts last — the one-shot precedence exactly.
     Object.assign(env, ENV_OVERRIDES, resolved.env, resolved.dshEnv);
+    // The one-shot path's WSLENV admits only the safe list, the configured
+    // `forwardEnv` and the managed `DSH_*` names into the distro; the
+    // resident forwards exactly those too, so the two paths hand a command
+    // the same environment. A non-string value (an `undefined` a caller left
+    // on the spec) is dropped rather than sent, where the agent would refuse
+    // the whole request.
+    const forwardSet = new Set([...SAFE_FORWARD, ...config.forwardEnv]);
+    for (const name of Object.keys(env)) {
+      if (typeof env[name] !== "string" || !(forwardSet.has(name) || name.startsWith(DSH_ENV_PREFIX))) delete env[name];
+    }
     for (const name of PATH_TRANSLATED) {
       const value = env[name];
       if (typeof value === "string") {
@@ -1217,6 +1252,13 @@ export class WslShellExecutor
         if (mounted !== undefined) env[name] = mounted;
       }
     }
+    // A per-command confinement runs `bwrap` as argv[0]. The agent's `env --`
+    // prefix would then run OUTSIDE the namespace, where a forwarded `PATH`
+    // or `LD_PRELOAD` names the program that builds the sandbox. The
+    // assignments become bwrap's own `--setenv` (applied inside, after the
+    // mounts), and no env prefix is sent. A session runtime's profile wraps
+    // the RESIDENT, so its commands keep the plain prefix.
+    const sandboxedArgv = confined !== undefined && runtime === undefined ? withBwrapSetenv(argv, env) : argv;
     const execution = agentExecutionHandle({
       agent,
       // The one-shot path converts the spec's workdir into the distro's
@@ -1224,8 +1266,8 @@ export class WslShellExecutor
       // field, so the SAME conversion happens here — a raw UNC must never
       // reach `chdir` (that is the bug this line fixes).
       cwd: toLinuxPath(resolved.workdir),
-      argv,
-      env: Object.keys(env).length > 0 ? env : undefined,
+      argv: sandboxedArgv,
+      env: confined !== undefined && runtime === undefined ? undefined : Object.keys(env).length > 0 ? env : undefined,
       timeoutMs: resolved.timeoutMs,
       // The agent enforces the collect budget distro-side (the EXEC frame
       // carries it); `maxSpillBytes` stays one-shot-only — the agent path has

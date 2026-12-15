@@ -174,7 +174,7 @@ check("sandbox-wsl enforces maskWindowsDrive, socketIsolation, and denyReads and
     "if (args.includes('wsl-deny-reads')) {",
     "  process.stdout.write('d /home/andy/.ssh\\nf /home/andy/.npmrc\\n');",
     "} else if (script.includes('XDG_RUNTIME_DIR')) {",
-    "  process.stdout.write('R /run/user/1000\\nU /run/user/1000/bus\\nS /run/dbus/system_bus_socket\\n');",
+    "  process.stdout.write('R /run/user/1000\\nU /run/user/1000/bus\\nS /run/dbus/system_bus_socket\\nI /run/WSL\\n');",
     "}",
   ].join("\n"));
   const { provider } = await makeProvider({

@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { AGENT_NAME, PROTOCOL_VERSION, encodeExecFrame, encodeFsbFrame, parseAgentLine } from "../../lib/agent-protocol.js";
 import { bwrapArgvPrefix } from "../../lib/bwrap.js";
-import { wslErrorClass } from "./parsers.mjs";
+import { shQuote, wslErrorClass } from "./parsers.mjs";
 
 let WSL = "wsl.exe";
 let CMD = "cmd.exe";
@@ -66,9 +66,12 @@ export function run(argv, timeoutMs = TIMEOUT_MS) {
     };
     // The test seam (`--wsl <script.mjs>` / `--cmd <script.mjs>`): Windows
     // resolves the real `System32\wsl.exe`/`cmd.exe` before PATH, so the
-    // cross-platform fakes are Node scripts run under this runtime. No
-    // production path names a `.mjs`; a nonsensical value fails closed.
-    const scripted = file.endsWith(".mjs");
+    // cross-platform fakes are Node scripts run under this runtime. The seam
+    // only arms when the caller set `DSH_WSL_DOCTOR_SEAM=1` (the plugin's
+    // collector does, for a scripted fake it pinned itself): a stray `.mjs`
+    // reaching this path otherwise runs nothing — it fails closed as a
+    // non-executable instead of being executed as Node on the host.
+    const scripted = file.endsWith(".mjs") && process.env.DSH_WSL_DOCTOR_SEAM === "1";
     // Some spawn failures throw synchronously rather than reaching `done`:
     // Windows returns UV_UNKNOWN for a file that is not a PE executable, and
     // Node throws it from spawn() instead of emitting a deferred 'error'.
@@ -83,7 +86,7 @@ export function run(argv, timeoutMs = TIMEOUT_MS) {
 }
 
 /**
- * The spawn argv for one `wsl.exe` invocation, honouring the `.mjs` test seam
+ * The spawn argv for one `wsl.exe` invocation, honouring the armed `.mjs` test seam
  * `run()` honours — the two direct `spawn()` sites (the resident handshake and
  * the smoke legs) go through here so every wsl.exe path shares one convention.
  *
@@ -92,7 +95,7 @@ export function run(argv, timeoutMs = TIMEOUT_MS) {
  * @returns {{ file: string, args: string[] }} the spawn's program and argv.
  */
 function wslSpawn(wslExe, rest) {
-  return wslExe.endsWith(".mjs") ? { file: process.execPath, args: [wslExe, ...rest] } : { file: wslExe, args: rest };
+  return wslExe.endsWith(".mjs") && process.env.DSH_WSL_DOCTOR_SEAM === "1" ? { file: process.execPath, args: [wslExe, ...rest] } : { file: wslExe, args: rest };
 }
 
 /**
@@ -121,6 +124,7 @@ export function unreadReason(answer) {
 export function inDistro(distro, script, timeoutMs = TIMEOUT_MS) {
   return run([WSL, "-d", distro, "--exec", "sh", "-c", script], timeoutMs);
 }
+
 
 /**
  * Whether one capture smells like a `wsl.exe` transport flake rather than an
@@ -508,10 +512,15 @@ export async function runSandboxSmoke(distro) {
   const dirAnswer = await askDistro(distro, 'd=$(mktemp -d /tmp/dsh-doctor-smoke-XXXXXXXX) && printf %s "$d"');
   const dir = dirAnswer.stdout.trim();
   if (dir.length === 0) return { ok: false, flaked: !dirAnswer.ok && dirAnswer.flaked, detail: "the temp dir for the fence leg could not be created" };
+  // The cleanup below runs `rm -rf` on this value: only the shape mktemp
+  // prints for the pattern above is ever accepted.
+  if (!/^\/tmp\/dsh-doctor-smoke-[A-Za-z0-9]+$/u.test(dir)) {
+    return { ok: false, flaked: false, detail: "the temp dir for the fence leg came back malformed" };
+  }
   const prefix = bwrapArgvPrefix({ mode: "workspace-write", workspaceRoot: dir }, {});
   const inside = await run([WSL, "-d", distro, "--exec", ...prefix, "sh", "-c", 'printf ok > "$0" && cat "$0"', `${dir}/inside`]);
   const outside = await run([WSL, "-d", distro, "--exec", ...prefix, "sh", "-c", 'printf no > "$0" 2>/dev/null', "/etc/dsh-doctor-smoke-refuse"]);
-  const cleanup = await askDistro(distro, `rm -rf "${dir}"`);
+  const cleanup = await askDistro(distro, `rm -rf -- ${shQuote(dir)}`);
   const flaked = [inside, outside, cleanup].some((answer) => isFlake(answer));
   const insideOk = inside.ok && inside.stdout.trim() === "ok";
   const outsideRefused = !outside.ok;

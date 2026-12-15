@@ -12,6 +12,19 @@ import { findPairDeep, findRowItem, scalarText } from "../yaml-scan.mjs";
 import { socketIsolationProbeScript } from "../../lib/socket-isolation.js";
 import { ROOT } from "./locale.mjs";
 
+/**
+ * Quote one value for interpolation into a `sh -c` body: single quotes keep
+ * every metacharacter (`$`, backtick, `"`, whitespace) literal, and a
+ * single quote inside the value is spelled `'\''`. A Windows user name or a
+ * repository path with such a character used to break — or inject into —
+ * the probe that read it.
+ * @param {string} value - the value to quote.
+ * @returns {string} the quoted spelling.
+ */
+export function shQuote(value) {
+  return `'${String(value).replaceAll("'", `'\\''`)}'`;
+}
+
 // ── Peer-free inlining of the one peer-tainted helper ─────────────────────────
 //
 // The doctor must start even when the plugin's runtime is the thing that is
@@ -298,7 +311,7 @@ export const STALE_SCOPE_REPORT = [
 ].join("\n");
 /** The agent-cache inventory: one `state digest` line per cached binary. */
 export const CACHE_REPORT = [
-  'd="$HOME/.cache/dsh-wsl/agent"',
+  'd="$HOME/.local/lib/dsh-wsl/agent"',
   '[ -d "$d" ] || { echo none; exit 0; }',
   'for f in "$d"/*/dsh-wsl-agent; do',
   "  [ -e \"$f\" ] || continue",
@@ -428,7 +441,7 @@ export function composeSystemdBatch(include, agentReadPath) {
     );
   }
   if (include.agent && agentReadPath.length > 0) {
-    lines.push(`printf 'AGENT_READ=%s\\n' "$([ -f "${agentReadPath}" ] && printf yes || printf no)"`);
+    lines.push(`printf 'AGENT_READ=%s\\n' "$([ -f ${shQuote(agentReadPath)} ] && printf yes || printf no)"`);
   }
   return lines.join("\n");
 }

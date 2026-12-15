@@ -107,7 +107,7 @@ await check("maskInterop shadows the WSL interop transport", async () => {
   const confined = await flipping.confine(["sh", "-c", "true"], policy, { distro: "ubuntu", maskInterop: true });
   const index = confined.argv.indexOf("/run/WSL");
   assert.ok(index > 0, "the interop transport is in the profile");
-  assert.deepEqual(confined.argv.slice(index - 1, index + 1), ["--tmpfs", "/run/WSL"]);
+  assert.deepEqual(confined.argv.slice(index - 1, index + 3), ["--tmpfs", "/run/WSL", "--remount-ro", "/run/WSL"], "shadowed read-only, like the deny masks");
 });
 
 await check("deny masks shadow directories read-only and files with /dev/null", async () => {

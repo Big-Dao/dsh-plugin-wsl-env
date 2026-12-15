@@ -33,8 +33,26 @@ export interface BwrapDenyMasks {
     readonly dirs: readonly string[];
     readonly files: readonly string[];
 }
+/**
+ * The confined resident's private run directory, inside its profile a tmpfs
+ * nothing else can see (see {@link BwrapProfileOptions.privateRunDir}). It
+ * sits under `/tmp` on purpose: bwrap must create the mount point on the
+ * host before mounting over it, and `/tmp` is the one directory every
+ * profile that runs a resident binds writable — a mount point under a
+ * read-only root fails the start (`Can't mkdir …: Read-only file system`).
+ * The host-side directory stays empty; the resident's files live in the
+ * tmpfs, which dies with the namespace.
+ */
+export declare const AGENT_PRIVATE_RUN_DIR = "/tmp/.dsh-wsl-agent";
 /** Profile options shared by the two confinement sites. */
 export interface BwrapProfileOptions {
+    /**
+     * Mount a private tmpfs at this path for a RESIDENT's run directory (the
+     * script snapshot its filesystem workers execute, their argv files, the
+     * staging pointer). Inert under `read-only` (no resident runs there). The
+     * caller forwards the same path to the script as `DSH_AGENT_RUN_DIR`.
+     */
+    privateRunDir?: string;
     /** Shadow `/mnt` with an empty tmpfs. */
     maskWindowsDrive?: boolean;
     /**
@@ -171,3 +189,12 @@ export declare function bwrapArgvPrefix(policy: {
     mode: string;
     workspaceRoot: string;
 }, options?: BwrapProfileOptions): string[];
+/**
+ * Whether an argv prefix built by {@link bwrapArgvPrefix} confines a
+ * resident with a private run directory — the transport then names that
+ * directory for the script.
+ *
+ * @param argvPrefix - the transport's prefix (`bwrap … --`), possibly empty.
+ * @returns the private run directory, or undefined.
+ */
+export declare function prefixPrivateRunDir(argvPrefix: readonly string[]): string | undefined;

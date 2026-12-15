@@ -365,7 +365,9 @@ async function main(options) {
   // works from Windows and from a WSL with interop regardless of where the
   // automount root sits — the route's own failure is reported, not guessed.
   const userProfile = (await run([CMD, "/c", "echo %USERPROFILE%"])).stdout.replace(/\0/g, "").trim();
-  if (!/^[A-Za-z]:\\/.test(userProfile)) {
+  // The path is interpolated into a `cmd.exe /c type` command line: refuse
+  // any value carrying a cmd metacharacter rather than trusting the variable.
+  if (!/^[A-Za-z]:\\[^"&|<>^%]*$/u.test(userProfile)) {
     check("config.wslconfig", "info", ".wslconfig", "USERPROFILE unreadable through cmd.exe — run the doctor from Windows or a WSL with interop to inspect the global VM config");
   } else {
     const answer = await run([CMD, "/c", `type "${userProfile}\\.wslconfig"`]);

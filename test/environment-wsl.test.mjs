@@ -932,7 +932,7 @@ check("environment-wsl honors interopVisibility, socketIsolation, and denyReads 
     resolveRipgrep: async () => "/usr/bin/rg",
     checkBwrap: async () => true,
     checkWorkspaceRoot: async () => {},
-    probeSockets: async () => "R /run/user/1000\nU /run/user/1000/bus\nS /run/dbus/system_bus_socket\n",
+    probeSockets: async () => "R /run/user/1000\nU /run/user/1000/bus\nS /run/dbus/system_bus_socket\nI /run/WSL\n",
     probeDenyReads: async () => "d /home/andy/.ssh\nf /home/andy/.npmrc\n",
     spawnProcess: (_cmd, args) => {
       spawnedArgs.push([...args]);

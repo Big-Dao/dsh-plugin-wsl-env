@@ -56,6 +56,21 @@ were part of the record.
 
 ### Fixed
 
+- **The shell agent no longer leaves a zombie per cancelled request.**
+  `cancel_current` armed its TERM-grace killer as `( sleep 3; kill -KILL ) &`
+  and never reaped it: the killer exited after its grace and sat as `Z sh`
+  under the resident until the next request's `wait` happened to collect it,
+  so an idle agent kept one zombie per cancel (four after the soak). It is now
+  double-forked — orphaned to PID 1, which reaps it — because it can neither
+  be waited for (that stalls the next request by up to the grace) nor killed
+  when a new request arrives (a cancelled command that ignores TERM still
+  needs it). Found by `test/agent-soak.test.mjs`, the new soak: a 32-deep
+  pipeline of EXEC / FS / FSB / write-delete / timed-out EXEC frames with an
+  abandoned `sleep 30` cancel every ten frames and a host-style restart in
+  the middle, against the shell agent and the native binary alike; it
+  requires a stable fd table, an unchanged run dir and work tree, no scope of
+  its own, and — strictly, with no further request — an empty child list
+  after the flood. Measured at 120 frames (~21 s): fds 4→4 and 3→3.
 - **`bootstrap.sh --install` works on a fresh Arch.** The pacman branch ran
   `pacman -S --noconfirm --needed …` without `-Sy`, so on an imported Arch
   WSL image or a container — an empty package database — it failed with

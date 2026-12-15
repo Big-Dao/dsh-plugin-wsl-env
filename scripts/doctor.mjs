@@ -119,7 +119,7 @@ import {
   setWslExe,
 } from "./doctor/transport.mjs";
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
-import { findPairDeep } from "./yaml-scan.mjs";
+import { findPairsDeep } from "./yaml-scan.mjs";
 import { collectDistroChecks } from "./doctor/distro-checks.mjs";
 import { applyFixes } from "./doctor/fixes.mjs";
 import { report } from "./doctor/report.mjs";
@@ -694,10 +694,12 @@ async function main(options) {
           if (isScalar(id) && (id.value === "wsl-shell" || id.value === "wsl-fs")) trapped.push(entry.name);
         }
       }
-      const substrate = findPairDeep(doc.contents, "substrate");
-      if (substrate !== undefined && isScalar(substrate.value) && String(substrate.value.value).trim() === "share") retired.push(entry.name);
-      const distroRow = findPairDeep(doc.contents, "distro");
-      if (distroRow !== undefined && isScalar(distroRow.value) && String(distroRow.value.value) === "") emptyDistro.push(entry.name);
+      const hasRetiredSubstrate = findPairsDeep(doc.contents, "substrate")
+        .some((pair) => isScalar(pair.value) && pair.value.value !== null && String(pair.value.value).trim() === "share");
+      if (hasRetiredSubstrate) retired.push(entry.name);
+      const hasEmptyDistro = findPairsDeep(doc.contents, "distro")
+        .some((pair) => isScalar(pair.value) && pair.value.value === "");
+      if (hasEmptyDistro) emptyDistro.push(entry.name);
     }
     if (trapped.length > 0) {
       check("config.preset-trap", "warn", "Nested row patches",

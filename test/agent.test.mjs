@@ -18,10 +18,10 @@ import { mock } from "node:test";
 import { newTally, runCheck, skip, summaryLine } from "./skip.mjs";
 import { AGENT_NAME, PROTOCOL_VERSION, encodeB64, MIN_PROTOCOL_VERSION } from "../lib/agent-protocol.js";
 import { AgentRequestStateUnknownError, AgentUnavailableError, BASH_TIMEOUT_REASON, CwdError, SpawnError } from "../lib/agent-errors.js";
-import { WslAgent, agentLeaseEnv, pinnedWindowsEnv } from "../lib/agent.js";
+import { WslAgent, agentLeaseEnv, agentRunDirEnv, pinnedWindowsEnv } from "../lib/agent.js";
 import { effectiveMaskWindowsDrive } from "../lib/index.js";
 import { confinedAgent, resetConfinedAgents, runSpawnChecklist, spawnChecklistScript } from "../lib/agent-confined.js";
-import { AGENT_PRIVATE_RUN_DIR, bwrapProfileArgs } from "../lib/bwrap.js";
+import { AGENT_PRIVATE_RUN_DIR, bwrapProfileArgs, prefixPrivateRunDir } from "../lib/bwrap.js";
 
 /** The suite's totals: a check this host cannot run counts as skipped, never as passed. */
 const tally = newTally();
@@ -1089,6 +1089,20 @@ checkReg("the confined factory builds a whole command: program, profile, separat
   assert.equal(readOnly.argvPrefix.includes("--tmpfs"), false, "read-only grants no temp area");
   assert.equal(readOnly.argvPrefix.includes("/tmp"), false, "read-only mounts no /tmp at all");
   resetConfinedAgents();
+});
+
+checkReg("prefixPrivateRunDir detects privateRunDir across both bwrap and systemd-run prefixes", () => {
+  const profile = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/home/u/ws" }, { realTmp: true, privateRunDir: AGENT_PRIVATE_RUN_DIR });
+  const direct = ["bwrap", ...profile, "--"];
+  const scoped = ["systemd-run", "--user", "--scope", "--unit=dsh-wsl-u-1", "--", "bwrap", ...profile, "--"];
+  assert.equal(prefixPrivateRunDir(direct), AGENT_PRIVATE_RUN_DIR);
+  assert.equal(prefixPrivateRunDir(scoped), AGENT_PRIVATE_RUN_DIR);
+  const env = agentRunDirEnv({ WSLENV: "DSH_HOME/p", WSL_UTF8: "1" }, scoped);
+  assert.equal(env.DSH_AGENT_RUN_DIR, AGENT_PRIVATE_RUN_DIR);
+  assert.equal(env.WSLENV, "DSH_HOME/p:DSH_AGENT_RUN_DIR");
+  const afterSeparator = ["bwrap", "--ro-bind", "/", "/", "--", "sh", "--tmpfs", AGENT_PRIVATE_RUN_DIR];
+  assert.equal(prefixPrivateRunDir(afterSeparator), undefined);
+  assert.equal(prefixPrivateRunDir(["systemd-run", "--user", "--scope", "--", "sh"]), undefined);
 });
 
 checkReg("a non-boolean realShm caches the profile it binds, not the one it tests as", () => {

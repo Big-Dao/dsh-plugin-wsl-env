@@ -5,4 +5,4 @@
  *
  * @module dsh-plugin-wsl-env/scripts/yaml-scan
  */
-export { findPairDeep, findRowDeep, findRowItem, scalarText } from "../lib/yaml-scan.js";
+export { findPairDeep, findPairsDeep, findRowDeep, findRowItem, scalarText } from "../lib/yaml-scan.js";

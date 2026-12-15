@@ -312,7 +312,7 @@ checks.push(["boot sweep leaves a live sibling's temp dir alone and takes a dead
     mkdirSync(legacy);
     const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
     for (const p of [live, marker, orphan, legacy]) utimesSync(p, old, old);
-    const agent = new Harness({ TMPDIR: scratch });
+    const agent = new Harness({ TMPDIR: scratch, DSH_AGENT_RUN_DIR: scratch });
     try {
       await agent.hello();
       assert.equal(existsSync(live), true, "a live pid's dir survives the boot sweep");
@@ -952,6 +952,38 @@ checks.push(["a malformed read window is a protocol refusal, not an empty answer
       assert.equal(failure.reason, "protocol", `the class is protocol for ${fragment}`);
       assert.match(failure.message, new RegExp(fragment));
     }
+  } finally {
+    await agent.close();
+  }
+}]);
+
+checks.push(["long UTF-8 filenames write cleanly and truncate staging_base at UTF-8 boundaries", async () => {
+  if (!POSIX) return;
+  const agent = new Harness();
+  try {
+    await agent.hello();
+    // 61 ASCII + 3-byte "中" = 64 bytes exact before "x", and 62 ASCII + "中" crosses byte 64.
+    const exact64 = `${"a".repeat(61)}中x.txt`;
+    const split64 = `${"a".repeat(62)}中x.txt`;
+    for (const name of [exact64, split64]) {
+      const target = join(agent.dir, name);
+      const result = await agent.call("write", [target, "644", "replace", "-", "ok\n"]);
+      assert.equal(result.exitCode, 0, result.stderr.toString("utf8"));
+      assert.equal(readdirSync(agent.dir).filter((entry) => entry.includes(".tmpdir")).length, 0, "staging dir must be cleaned up");
+    }
+    const stagingProbe = spawnSync("sh", [
+      "-c",
+      'eval "$(sed -n "/^staging_base()/,/^}/p" "$1")"; printf "%s\\n%s\\n" "$(staging_base "$2")" "$(staging_base "$3")"',
+      "sh",
+      SCRIPT,
+      exact64,
+      split64,
+    ], { encoding: "utf8" });
+    assert.equal(stagingProbe.status, 0, stagingProbe.stderr);
+    const [cutExact, cutSplit] = stagingProbe.stdout.trim().split(/\r?\n/);
+    assert.equal(Buffer.byteLength(cutExact ?? "", "utf8"), 64, "exact 64-byte UTF-8 boundary keeps all 64 bytes");
+    assert.equal(cutExact, `${"a".repeat(61)}中`);
+    assert.equal(cutSplit, "a".repeat(62), "mid-character boundary drops the partial UTF-8 character");
   } finally {
     await agent.close();
   }

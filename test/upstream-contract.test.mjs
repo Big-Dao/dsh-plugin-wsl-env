@@ -12,7 +12,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   COMPENSATED_DUAL_FACE_DISABLES,
+  CONNECTION_SOURCES,
   EXEC_HOST_BOUND_SOURCES,
+  auditConnectionFetch,
   extractClientContracts,
   FSIO_MIRROR_EXPORTS,
   packageNameOf,
@@ -151,6 +153,30 @@ export async function* streamWholeText(): AsyncIterable<string> {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "export const tool = { host: 'bound' };\n");
   }
+  // The connection fetch channel the panel routes register through (#153 item 10).
+  for (const relative of Object.values(CONNECTION_SOURCES)) mkdirSync(dirname(join(upstream, relative)), { recursive: true });
+  writeFileSync(
+    join(upstream, CONNECTION_SOURCES.rpcTypes),
+    "export type ConnectionFetchMethod = 'GET' | 'HEAD' | 'POST'\n",
+  );
+  writeFileSync(
+    join(upstream, CONNECTION_SOURCES.rpcHost),
+    [
+      "import type { ConnectionFetchMethod } from './rpc';",
+      "export interface Route { readonly methods: readonly ConnectionFetchMethod[]; fetch(request: Request): Promise<Response> }",
+      "export function assertFetchRoute(route: Route): void { void route.methods; }",
+      "export function dispatch(route: Route | undefined, request: Request): Promise<Response> {",
+      "  const method = request.method;",
+      "  if (route?.methods.has(method)) return route.fetch(request);",
+      "  return Promise.resolve(new Response('not found', { status: 404 }));",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(upstream, CONNECTION_SOURCES.index),
+    "export const route = { kind: 'prefix', path: '/api' };\n",
+  );
 
   mkdirSync(join(plugin, "client"), { recursive: true });
   mkdirSync(join(plugin, "src"), { recursive: true });
@@ -428,6 +454,63 @@ test("runAudit fails when an execution-host tool drops host: 'bound'", () => {
         && err.includes("docs/EXEC-HOST-TOOLS.md")),
     );
     assert.ok(!result.execHostTools.bound.includes("read"));
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("auditConnectionFetch accepts the current host: plain membership dispatch, prefix route, type-only union", () => {
+  const fixture = createFixture();
+  try {
+    const result = auditConnectionFetch(fixture.upstream);
+    assert.deepEqual(result.errors, []);
+    assert.match(result.dispatch, /\.methods\.has\(/u);
+    assert.deepEqual(result.typedMethods, ["GET", "HEAD", "POST"]);
+    const full = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin, strictUpgrades: true });
+    assert.equal(full.ok, true, full.errors.join("\n"));
+    assert.deepEqual(full.connectionFetch.typedMethods, ["GET", "HEAD", "POST"]);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("auditConnectionFetch goes red when the host enforces the method union at runtime", () => {
+  // The clear action is a DELETE, which the union does not list. A value
+  // position is how enforcement would be written; the type-only references in
+  // the fixture above (a type annotation and an `import type` specifier) pass.
+  const fixture = createFixture(({ upstream }) => {
+    writeFileSync(
+      join(upstream, CONNECTION_SOURCES.rpcHost),
+      [
+        "import { ConnectionFetchMethod } from './rpc';",
+        "const KNOWN: readonly ConnectionFetchMethod[] = ['GET', 'HEAD', 'POST'];",
+        "export function assertFetchRoute(route: { methods: string[] }): void {",
+        "  if (!KNOWN.includes(route.methods[0] as ConnectionFetchMethod)) throw new Error('bad method');",
+        "}",
+        "export function dispatch(route: { methods: Set<string> } | undefined, request: Request) {",
+        "  if (route?.methods.has(request.method)) return route;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+  try {
+    const result = auditConnectionFetch(fixture.upstream);
+    assert.ok(result.errors.some((err) => err.includes("allow-list") && err.includes("DELETE")), result.errors.join("\n"));
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("auditConnectionFetch goes red when dispatch or the prefix route changes", () => {
+  const fixture = createFixture(({ upstream }) => {
+    writeFileSync(join(upstream, CONNECTION_SOURCES.rpcHost), "export const dispatch = (method: string) => method === 'GET' || method === 'POST';\n");
+    writeFileSync(join(upstream, CONNECTION_SOURCES.index), "export const route = { kind: 'exact', path: '/api' };\n");
+  });
+  try {
+    const result = auditConnectionFetch(fixture.upstream);
+    assert.ok(result.errors.some((err) => err.includes("plain method membership")), result.errors.join("\n"));
+    assert.ok(result.errors.some((err) => err.includes("prefix route")), result.errors.join("\n"));
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

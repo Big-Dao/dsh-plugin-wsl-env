@@ -32,6 +32,10 @@
  *   8. Execution-host tool check: asserts the upstream tools this plugin's
  *      WSL host example relies on still declare `host: 'bound'`, so a selected
  *      execution host can route them.
+ *   9. connection fetch-route check: asserts the host's `/api` channel still
+ *      dispatches by plain method membership and registers as a prefix route,
+ *      and that `ConnectionFetchMethod` (typed without `DELETE`) is still a
+ *      compile-time-only union — the panel's clear action is a `DELETE`.
  *
  *   node scripts/check-upstream-contract.mjs [--upstream <dir>] [--json] [--strict-upgrades]
  *
@@ -599,6 +603,120 @@ export function auditExecHostTools(upstreamDir) {
   return { errors, bound };
 }
 
+/** Upstream sources the panel routes depend on (connection fetch channel). */
+export const CONNECTION_SOURCES = Object.freeze({
+  rpcHost: "packages/client/connection/src/rpc-host.ts",
+  rpcTypes: "packages/client/connection/src/rpc.ts",
+  index: "packages/client/connection/src/index.ts",
+});
+
+/**
+ * The panel routes meet the host through `connection.fetch.register`, and the
+ * status row declares `DELETE` for the panel's clear action. Upstream types
+ * `ConnectionFetchMethod` as `'GET' | 'HEAD' | 'POST'` — no `DELETE` — yet the
+ * runtime takes it: `/api` is a prefix route with no method allow-list
+ * (index.ts), `assertFetchRoute` checks path shape and duplicates only, and
+ * the shared handler selects with `route.methods.has(request.method)` on
+ * plain strings. Verified against the source and by the real-host probes on
+ * 2026-12-15. The day upstream enforces the union at registration, the clear
+ * action breaks; this audit makes that day a red canary.
+ *
+ * Red when: the handler no longer selects by method membership; `/api` is no
+ * longer registered as a prefix route; or `ConnectionFetchMethod` is used in
+ * a VALUE position in the host (a runtime allow-list), which is how such
+ * enforcement would be written.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], dispatch: string, typedMethods: string[] }} the verdict.
+ */
+export function auditConnectionFetch(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @type {string[]} */
+  const typedMethods = [];
+  /** @param {string} relative @returns {string | undefined} */
+  const read = (relative) => {
+    const path = join(upstreamDir, relative);
+    if (!existsSync(path)) {
+      errors.push(`connection source is missing at ${relative}; update scripts/check-upstream-contract.mjs (auditConnectionFetch)`);
+      return undefined;
+    }
+    return readFileSync(path, "utf8");
+  };
+
+  const rpcHost = read(CONNECTION_SOURCES.rpcHost);
+  let dispatch = "";
+  if (rpcHost !== undefined) {
+    const match = /\.methods\.has\(\s*(?:request\.)?method\s*\)/u.exec(rpcHost);
+    if (match === null) {
+      errors.push(
+        `${CONNECTION_SOURCES.rpcHost}: the /api handler no longer selects a route by plain method membership; ` +
+          "the status row's DELETE may be refused — see test/mount-contract.test.mjs's header",
+      );
+    } else {
+      dispatch = match[0];
+    }
+    // A value-position use of the type is how a runtime allow-list is written.
+    const sourceFile = parseSourceFile(CONNECTION_SOURCES.rpcHost, rpcHost);
+    /** @type {Set<ts.Node>} */
+    const typePositions = new Set();
+    visitNodes(sourceFile, (node) => {
+      if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) typePositions.add(node.typeName);
+      if (ts.isImportSpecifier(node)) typePositions.add(node.name);
+    });
+    visitNodes(sourceFile, (node) => {
+      const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+      // The type's name in a value position (an enum-like object, a `Object.values`).
+      if (ts.isIdentifier(node) && node.text === "ConnectionFetchMethod" && !typePositions.has(node)) {
+        errors.push(
+          `${CONNECTION_SOURCES.rpcHost}: ConnectionFetchMethod is used in a value position (line ${line}); ` +
+            "the host may enforce the method union at registration, and DELETE is not in it",
+        );
+        return true;
+      }
+      // The realistic form: `const KNOWN: readonly ConnectionFetchMethod[] = [...]`, a
+      // typed CONSTANT with an initializer — a runtime allow-list waiting for `.includes`.
+      if (ts.isVariableDeclaration(node) && node.initializer !== undefined && node.type !== undefined) {
+        let namesTheUnion = false;
+        visitNodes(node.type, (inner) => {
+          if (ts.isTypeReferenceNode(inner) && ts.isIdentifier(inner.typeName) && inner.typeName.text === "ConnectionFetchMethod") {
+            namesTheUnion = true;
+            return true;
+          }
+        });
+        if (namesTheUnion) {
+          errors.push(
+            `${CONNECTION_SOURCES.rpcHost}: a constant is typed with ConnectionFetchMethod and initialized (line ${line}) — a runtime allow-list; ` +
+              "DELETE is not in the union, so the panel's clear action would be refused",
+          );
+          return true;
+        }
+      }
+    });
+  }
+
+  const rpcTypes = read(CONNECTION_SOURCES.rpcTypes);
+  if (rpcTypes !== undefined) {
+    const sourceFile = parseSourceFile(CONNECTION_SOURCES.rpcTypes, rpcTypes);
+    const alias = findExportedTypeAlias(sourceFile, "ConnectionFetchMethod");
+    if (alias === undefined) {
+      errors.push(`${CONNECTION_SOURCES.rpcTypes}: ConnectionFetchMethod is no longer an exported type alias; update auditConnectionFetch`);
+    } else if (ts.isUnionTypeNode(alias.type)) {
+      for (const member of alias.type.types) {
+        if (ts.isLiteralTypeNode(member) && ts.isStringLiteral(member.literal)) typedMethods.push(member.literal.text);
+      }
+    }
+  }
+
+  const index = read(CONNECTION_SOURCES.index);
+  if (index !== undefined && !/kind:\s*'prefix'/u.test(index)) {
+    errors.push(
+      `${CONNECTION_SOURCES.index}: the /api channel is no longer registered as a prefix route; a method allow-list may have appeared in front of it`,
+    );
+  }
+  return { errors, dispatch, typedMethods };
+}
+
 /**
  * Format cordis `applyEntryPatches`'s `%C` warning template into plain text.
  * @param {string} message - template string.
@@ -1054,7 +1172,7 @@ function upstreamVersionOf(pkgIndex) {
 }
 
 /**
- * Run all eight upstream contract checks against `upstreamDir`.
+ * Run all nine upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
  * @returns {{
@@ -1068,6 +1186,7 @@ function upstreamVersionOf(pkgIndex) {
  *   spawnSeam: { upstreamArity: number | undefined, pluginArity: number | undefined },
  *   fsioMirror: { found: string[] },
  *   execHostTools: { bound: string[] },
+ *   connectionFetch: { dispatch: string, typedMethods: string[] },
  *   presetDiffs: string[],
  *   upgrades: { total: number, unreviewed: string[], warnings: string[] },
  * }} structured verdict.
@@ -1092,6 +1211,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const spawnSeam = auditSpawnSeam(resolvedUpstream, pluginRoot);
   const fsioMirror = auditFsioMirror(resolvedUpstream);
   const execHostTools = auditExecHostTools(resolvedUpstream);
+  const connectionFetch = auditConnectionFetch(resolvedUpstream);
 
   const presetPath = join(resolvedUpstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
   const presetDiffs = existsSync(presetPath)
@@ -1106,6 +1226,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     ...spawnSeam.errors,
     ...fsioMirror.errors,
     ...execHostTools.errors,
+    ...connectionFetch.errors,
     ...presetDiffs.map((diff) => `preset parity: ${diff}`),
     ...(strictUpgrades ? upgrades.warnings : []),
   ];
@@ -1125,6 +1246,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     spawnSeam: { upstreamArity: spawnSeam.upstreamArity, pluginArity: spawnSeam.pluginArity },
     fsioMirror: { found: fsioMirror.found },
     execHostTools: { bound: execHostTools.bound },
+    connectionFetch: { dispatch: connectionFetch.dispatch, typedMethods: connectionFetch.typedMethods },
     presetDiffs,
     upgrades,
   };

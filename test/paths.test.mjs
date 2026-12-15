@@ -155,7 +155,10 @@ check("isWorldPathUnder compares UNC targets case-insensitively", () => {
   const root = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
   assert.equal(isWorldPathUnder(`${root}\\src\\a.ts`, root), true);
   assert.equal(isWorldPathUnder(root, root), true);
-  assert.equal(isWorldPathUnder(root.toUpperCase(), root), true);
+  // Only the SHARE is folded; the Linux path behind it is case-sensitive (ext4).
+  assert.equal(isWorldPathUnder("\\\\WSL.LOCALHOST\\UBUNTU\\home\\andy\\proj", root), true);
+  assert.equal(isWorldPathUnder(root.toUpperCase(), root), false, "/home/andy/proj and /HOME/ANDY/PROJ are two directories");
+  assert.equal(isWorldPathUnder("\\\\wsl.localhost\\ubuntu\\home\\andy\\Proj\\a.ts", root), false, "a same-spelled directory in another case is not under the grant");
   assert.equal(isWorldPathUnder("\\\\wsl.localhost\\ubuntu\\home\\andy\\proj2\\a.ts", root), false);
   assert.equal(isWorldPathUnder("\\\\wsl.localhost\\ubuntu\\home\\andy", root), false);
   assert.equal(isWorldPathUnder("C:\\Users\\andyz\\x", root), false);

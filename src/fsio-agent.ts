@@ -94,7 +94,9 @@ interface AgentFsResult {
  * @returns seconds followed by nine fractional digits.
  */
 export function nanoseconds(value: string): string {
-  const [seconds, fraction = ""] = String(value).split(".");
+  // Trimmed first: the record's LAST field carries the line's newline, which
+  // would otherwise make stat's version differ from listDir's for one file.
+  const [seconds, fraction = ""] = String(value).trim().split(".");
   return `${seconds}${fraction.padEnd(9, "0").slice(0, 9)}`;
 }
 
@@ -869,7 +871,18 @@ export class DistroFs {
    * @returns one record per op, in order.
    */
   async batch(ops: Array<{ op: string, args: string[] }>, signal: AbortSignal | undefined, agent: WslAgent = this.agent): Promise<Array<{ ok: true, payload: Buffer } | { ok: false, reason: string, message: string }>> {
-    const result = await agent.fsb({ ops, timeoutMs: FS_OP_TIMEOUT_MS, signal });
+    let result;
+    try {
+      result = await agent.fsb({ ops, timeoutMs: FS_OP_TIMEOUT_MS, signal });
+    } catch (error) {
+      // The caller's cancellation is the batch's own to report, in the same
+      // dialect as `request`: read as a substrate failure it would instead
+      // look like the agent died.
+      if (signal?.aborted) {
+        throw new FsCodedError("batch aborted", "FS_ABORTED", error instanceof Error ? error : undefined);
+      }
+      throw error;
+    }
     if (result.exitCode !== 0) throw this.fail("batch", result, ops.map((op) => op.op).join(","));
     const records: Array<{ ok: true, payload: Buffer } | { ok: false, reason: string, message: string }> = [];
     let expected = 1;
@@ -1018,4 +1031,3 @@ export class DistroFs {
     }
   }
 }
-

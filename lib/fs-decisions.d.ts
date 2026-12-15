@@ -113,6 +113,20 @@ export declare function crossDistroMoveRefusal({ source, destination, sourceDist
     destinationDistro: string | undefined;
 }): Refusal | null;
 /**
+ * A move endpoint the distro substrate cannot name: the Windows-side spelling
+ * of a path that is neither a distro share nor a drive letter (another UNC
+ * share, a relative word). A drive letter IS translatable (`C:\\x` →
+ * `/mnt/c/x`) and is not refused here; the provider translates it.
+ *
+ * @param endpoint - `source` or `destination`, for the message.
+ * @param path - the endpoint's display path.
+ * @returns the refusal.
+ */
+export declare function unnamedMoveEndpointRefusal({ endpoint, path }: {
+    endpoint: "source" | "destination";
+    path: string;
+}): Refusal;
+/**
  * The mode-level mutation decision: `read-only` refuses every write outright;
  * `danger-full-access` is the approved escalation and refuses nothing.
  * `workspace-write` refuses nothing HERE — its containment check needs the

@@ -106,7 +106,10 @@ export function searchSpawnRewrite({ argv, cwd, wslPath }: { argv: readonly stri
   // walking the directory. `.` is the working directory — the same directory
   // the packaged binary walked when the host spawned it directly.
   const forwarded = argv.slice(1);
-  const tool = forwarded.includes("--") ? forwarded : [...forwarded, "--", "."];
+  // The terminator is the one the option grammar leaves: a `--` that is an
+  // option's VALUE (`rg -e -- pattern`) is consumed by that option, not a
+  // separator, and the tool then named no path.
+  const tool = inspectSearchArgv(forwarded).separator >= 0 ? forwarded : [...forwarded, "--", "."];
   const rgArgv = [SEARCH_PROGRAM, ...tool];
   return {
     distro: named.distro,

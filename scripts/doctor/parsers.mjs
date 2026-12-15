@@ -26,14 +26,15 @@ export function shQuote(value) {
   return `'${String(value).replaceAll("'", `'\\''`)}'`;
 }
 
-// ── Peer-free inlining of the one peer-tainted helper ─────────────────────────
+// ── Peer-free inlining of peer-tainted helpers ────────────────────────────────
 //
 // The doctor must start even when the plugin's runtime is the thing that is
-// broken. `lib/index.js` pulls the whole plugin graph and every
-// `@deepseek-ai/dsh-*` peer dependency at load time, and the helper below is a
-// pure two-liner, so it is inlined here instead. A test in
-// `test/doctor.test.mjs` compares the copy against the lib export to pin it
-// against drift.
+// broken (and when no `@deepseek-ai/dsh-*` peer dependency is installed beside
+// it). `lib/index.js` and `lib/environment-wsl-core.js` pull `@deepseek-ai/*`
+// peers at load time, while the helpers below are tiny and pure, so they are
+// inlined here instead. Tests in `test/doctor.test.mjs` compare these copies
+// against the lib exports (`src/provider-common.ts`, `src/environment-wsl-core.ts`)
+// to pin them against drift.
 //
 // Inlined from `src/provider-common.ts` `effectiveMaskWindowsDrive`:
 /**
@@ -45,6 +46,31 @@ export function shQuote(value) {
 export function effectiveMaskWindowsDrive(config) {
   if (config.interopVisibility !== undefined) return config.interopVisibility !== "visible";
   return config.maskWindowsDrive === true;
+}
+
+// Inlined from `src/environment-wsl-core.ts`:
+/** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
+export const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";
+/** The pinned Node release the managed bootstrap installs. */
+export const MANAGED_NODE_VERSION = "24.22.3";
+const DAEMON_NODE_SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)/u;
+
+/**
+ * Check whether a `node -v` string satisfies `@deepseek-ai/dsh-exec-host/daemon.js`
+ * (`^24.22.3 || >=26.13.1`).
+ *
+ * @param {string} version - raw stdout from `node -v` (with or without leading `v`).
+ * @returns {boolean} true when the runtime satisfies the daemon requirement.
+ */
+export function isSupportedDaemonNode(version) {
+  const match = DAEMON_NODE_SEMVER_RE.exec(version.trim());
+  if (match === null) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (major === 24) return minor > 22 || (minor === 22 && patch >= 3);
+  if (major === 26) return minor > 13 || (minor === 13 && patch >= 1);
+  return major > 26;
 }
 
 /**

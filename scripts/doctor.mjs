@@ -76,6 +76,8 @@ import {
   setDoctorLocale,
 } from "./doctor/locale.mjs";
 import {
+  DAEMON_NODE_RANGE,
+  MANAGED_NODE_VERSION,
   QUICK_SECTIONS,
   SECTIONS,
   STALE_SCOPE_REPORT,
@@ -91,6 +93,7 @@ import {
   hostPeerVersions,
   installRemedy,
   installedPeer,
+  isSupportedDaemonNode,
   outputTail,
   parseBatchFacts,
   parseIni,
@@ -129,6 +132,8 @@ import { report } from "./doctor/report.mjs";
 /** @typedef {import("./doctor/distro-checks.mjs").DistroCheckOutcome} DistroCheckOutcome */
 
 export {
+  DAEMON_NODE_RANGE,
+  MANAGED_NODE_VERSION,
   STALE_SCOPE_REPORT,
   SECTIONS,
   compareVersions,
@@ -143,6 +148,7 @@ export {
   hostDiskVerdict,
   installRemedy,
   isFlake,
+  isSupportedDaemonNode,
   localeFromTag,
   localeNameFromReg,
   localizeCheckText,

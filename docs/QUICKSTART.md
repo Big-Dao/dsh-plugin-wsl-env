@@ -161,16 +161,16 @@ In the desktop GUI, the Session header menu also carries
 and launches the editor with a cleaned environment, so it does not depend on a
 patched `app.asar`.
 
-![The directory picker listing a WSL distro's folders](screenshots/picker.png)
+![The directory picker listing a WSL distro's folders](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/picker.png)
 
 The terminal panel runs in the same distro — `uname -a` answers with the
 distro's kernel, not Windows':
 
-![The GUI terminal running inside the distro](screenshots/terminal.png)
+![The GUI terminal running inside the distro](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/terminal.png)
 
 And the Sidebar's preview renders WSL files in place:
 
-![The GUI preview rendering a WSL file](screenshots/preview.png)
+![The GUI preview rendering a WSL file](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/preview.png)
 
 **Where skills live.** A WSL session's skill catalog is served by this plugin's preset, which
 scans: the project's `.agents/skills/` or `.dsh/skills/` (inside the repository, in the distro),
@@ -200,7 +200,7 @@ the strict profile hides `/mnt` entirely
 This is partial isolation, not a Windows security boundary: Windows interop
 can still launch executables outside `/mnt`. See [LIMITATIONS.md](LIMITATIONS.md).
 
-![The sandbox probe: every expectation holds, the kernel refuses what the profile does not grant](screenshots/sandbox.png)
+![The sandbox probe: every expectation holds, the kernel refuses what the profile does not grant](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/sandbox.png)
 
 ## Recipes
 

@@ -80,16 +80,16 @@ Remote-WSL 扩展。
 转换成同一个 URI，并在清理过的环境里启动编辑器，因此不依赖打过补丁的
 `app.asar`。
 
-![The directory picker listing a WSL distro's folders](screenshots/picker.png)
+![The directory picker listing a WSL distro's folders](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/picker.png)
 
 终端面板运行在同一个发行版中——`uname -a` 返回的是
 发行版的内核，而不是 Windows 的：
 
-![The GUI terminal running inside the distro](screenshots/terminal.png)
+![The GUI terminal running inside the distro](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/terminal.png)
 
 侧边栏的预览也能就地渲染 WSL 文件：
 
-![The GUI preview rendering a WSL file](screenshots/preview.png)
+![The GUI preview rendering a WSL file](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/preview.png)
 
 **技能（skills）放在哪里。** WSL 会话里的技能目录由本插件的预设提供，扫描的是：项目内的
 `.agents/skills/` 或 `.dsh/skills/`（随仓库，位于发行版内），以及 **Windows 侧** 的
@@ -108,7 +108,7 @@ Remote-WSL 扩展。
 
 该隔离属于部分隔离，而非针对 Windows 宿主的硬边界：Windows interop 仍可从发行版内调用 `/mnt` 之外的宿主程序，详见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)。
 
-![The sandbox probe: every expectation holds, the kernel refuses what the profile does not grant](screenshots/sandbox.png)
+![The sandbox probe: every expectation holds, the kernel refuses what the profile does not grant](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/sandbox.png)
 
 ## 常见配置示例
 

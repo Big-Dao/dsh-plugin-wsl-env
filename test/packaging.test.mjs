@@ -39,7 +39,7 @@ const check = (name, fn) => {
   }
 };
 
-/** @type {{ files: Array<{ path: string }> } | undefined} */
+/** @type {{ files: Array<{ path: string }>, unpackedSize?: number } | undefined} */
 let manifest;
 try {
   const raw = execFileSync(NPM, ["pack", "--dry-run", "--json", "--ignore-scripts"], {
@@ -49,7 +49,7 @@ try {
     // `.cmd` shims cannot be spawned directly on Windows; the shell resolves it.
     shell: process.platform === "win32",
   });
-  const parsed = /** @type {Array<{ files: Array<{ path: string }> }>} */ (JSON.parse(raw));
+  const parsed = /** @type {Array<{ files: Array<{ path: string }>, unpackedSize?: number }>} */ (JSON.parse(raw));
   manifest = parsed[0];
 } finally {
   rmSync(cache, { recursive: true, force: true });
@@ -132,6 +132,12 @@ try {
     ]) {
       assert.ok(has(path), `${path} is in the tarball`);
     }
+  });
+
+  check("presentation screenshots stay out of the tarball", () => {
+    const bundled = files.filter((path) => path.startsWith("docs/screenshots/"));
+    assert.deepEqual(bundled, [], "demo screenshots and recordings stay on GitHub, not in the npm package");
+    assert.ok((manifest?.unpackedSize ?? 0) < 6_500_000, `unpacked tarball stays compact (${manifest?.unpackedSize} bytes)`);
   });
 
   check("relative links in packaged Markdown resolve inside the tarball", () => {
@@ -225,4 +231,4 @@ try {
   rmSync(cache, { recursive: true, force: true });
 }
 
-console.log(`${passed}/8 packaging checks pass`);
+console.log(`${passed}/11 packaging checks pass`);

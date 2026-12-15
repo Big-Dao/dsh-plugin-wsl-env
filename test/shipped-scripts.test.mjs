@@ -43,7 +43,6 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { Skipped } from "./skip.mjs";
 import { bin, home, stateDir, disposeDoctorFixture } from "./doctor-fixture.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -74,18 +73,6 @@ function windowsPath(posixPath) {
   if (WINDOWS) return posixPath;
   const translated = spawnSync("wslpath", ["-w", posixPath], { encoding: "utf8" });
   return translated.status === 0 ? translated.stdout.trim() : undefined;
-}
-
-/**
- * The Windows path or a skip: a host that cannot translate it cannot run
- * the PowerShell case at all.
- * @param {string} posixPath
- * @returns {string}
- */
-function windowsPathOrSkip(posixPath) {
-  const translated = windowsPath(posixPath);
-  if (translated === undefined) throw new Skipped("no wslpath on this host");
-  return translated;
 }
 
 /**
@@ -130,11 +117,16 @@ test("every shipped and probe shell script parses (bash -n)", () => {
   }
 });
 
-test("open-wsl-vscode.ps1 parses in PowerShell and refuses bad paths before launching VS Code", async () => {
+test("open-wsl-vscode.ps1 parses in PowerShell and refuses bad paths before launching VS Code", async (t) => {
   const script = join(ROOT, "scripts", "open-wsl-vscode.ps1");
-  const scriptWin = windowsPathOrSkip(script);
+  // node:test's own skip: a thrown Skipped reads as a failure on every host
+  // without the interop (the first CI run after this file landed).
+  const scriptWin = windowsPath(script);
   const probe = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.Major"], { encoding: "utf8", timeout: 60_000 });
-  if (probe.error !== undefined || probe.status !== 0) throw new Skipped("powershell.exe is not reachable through the interop");
+  if (scriptWin === undefined || probe.error !== undefined || probe.status !== 0) {
+    t.skip("powershell.exe is not reachable through the WSL interop");
+    return;
+  }
 
   // 1. The parser's verdict on the file's own text.
   const parsed = parseInPowerShell(scriptWin);
@@ -147,7 +139,7 @@ test("open-wsl-vscode.ps1 parses in PowerShell and refuses bad paths before laun
   const bad = join(scratch, "broken.ps1");
   writeFileSync(bad, "param(\n$x = 1\n");
   try {
-    const refused = parseInPowerShell(windowsPathOrSkip(bad));
+    const refused = parseInPowerShell(windowsPath(bad) ?? bad);
     assert.notEqual(refused.status, 0, "PowerShell must refuse a broken script");
     assert.doesNotMatch(refused.stdout, /parsed/);
   } finally {
@@ -172,8 +164,11 @@ test("open-wsl-vscode.ps1 parses in PowerShell and refuses bad paths before laun
   assert.equal(noDistro.stdout.trim(), "", "nothing is opened");
 });
 
-test("diagnose.sh is the read-only doctor: a schemaVersion 2 report, and --fix refused with exit 2", () => {
-  if (WINDOWS) throw new Skipped(WIN32_REASON);
+test("diagnose.sh is the read-only doctor: a schemaVersion 2 report, and --fix refused with exit 2", (t) => {
+  if (WINDOWS) {
+    t.skip(WIN32_REASON);
+    return;
+  }
   // The doctor child resolves `wsl.exe`/`cmd.exe` by name, so the wrappers go
   // first on PATH — the staging mount-contract.test.mjs uses. The `.mjs`
   // seam stays disarmed: the child is production-shaped.

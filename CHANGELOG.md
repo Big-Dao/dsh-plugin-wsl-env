@@ -16,6 +16,22 @@ were part of the record.
 
 ## [Unreleased]
 
+### Gates
+
+- **The Cloud Desktop WSL gate is unblinded.** Every run from `118dc87`
+  (2026-12-13) to `dd851a1` died at "Build unsigned Windows Desktop" before
+  any probe ran: the hosted runner's MSVC moved to 14.52, whose STL
+  hard-errors on the `<experimental/coroutine>` include that the pinned
+  `dsh-v0.3.0-rc.1`'s `experimental/app-cast` still uses (STL1011). The STL
+  guard is a preprocessor macro, which `cl` takes from its `CL` environment
+  variable, so the build step now defines it and the cache recipe is bumped to
+  2; `test/cloud-wsl-gate.test.mjs` pins both. The real fix remains bumping
+  `HARNESS_REF` to a tag that carries upstream's removal of the include (its
+  HEAD already has) — MSVC says the option "will be REMOVED SOON". The gate
+  is the only leg that runs the real-host probes added this release
+  (`electron-doctor`, `peripheral-routes`), so its three blind days are also
+  why those probes have no hosted evidence yet.
+
 ## [0.38.1] - 2026-12-16
 
 This patch release repairs three defects the new tests found — a shell

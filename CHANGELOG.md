@@ -16,6 +16,18 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-16
+
+This patch release repairs three defects the new tests found — a shell
+agent that left a zombie per cancelled request, `bootstrap.sh --install`
+failing on a freshly imported Arch, and the shipped musl agents no longer
+reproducing from the pinned recipe — and closes the testing gaps the
+2026-12-15 panel outage exposed: fixes must now ship a test that was red
+before them, peer reachability is judged transitively and loaded for real,
+the panel routes are mounted on a real `Context`, the doctor runs under the
+Desktop's Electron, and the workflows and the host's `DELETE` contract are
+asserted instead of assumed.
+
 ### Gates
 
 - **The host contract behind the panel's `DELETE` is a canary, not a note.**

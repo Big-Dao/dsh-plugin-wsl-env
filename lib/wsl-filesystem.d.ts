@@ -1000,6 +1000,18 @@ export declare class WslFileSystem extends LocalFileSystem {
         version: FsVersion;
     }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsDeleteOutcome>;
     /**
+     * One endpoint of a move spelled for the distro: a distro share path is
+     * returned as is, a Windows drive path becomes the distro's `/mnt/<drive>`
+     * target (re-resolved there so symlinks and the identity are the distro's),
+     * and any other host path is refused.
+     *
+     * @param target - the endpoint as the caller resolved it.
+     * @param distro - the distro the move runs in.
+     * @returns the endpoint's distro target.
+     * @throws {FsError} with `FS_OUTSIDE_DISTRO` when the path names no drive.
+     */
+    private targetInsideDistro;
+    /**
      * Move one regular file (protocol 7) after fencing BOTH endpoints by the
      * per-call policy — the destination publishes and the source is removed, so
      * each must be writable under the same roots.

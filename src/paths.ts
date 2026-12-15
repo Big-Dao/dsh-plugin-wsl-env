@@ -161,7 +161,10 @@ function toWindowsKey(value: string, distro?: string): string | undefined {
     const parsed = uncToPosix(text);
     if (parsed !== undefined) {
       const normalized = normalizeLinuxPath(parsed.linuxPath);
-      return trimTrailingSeparators(toWindowsSlashes(posixToUnc(parsed.distro, normalized))).toLowerCase();
+      // Only the SHARE (host + distro name) is case-insensitive. The Linux
+      // path behind it is ext4: `/home/u/proj` and `/home/u/Proj` are two
+      // directories, and folding the whole key made one pass for the other.
+      return trimTrailingSeparators(uncShareKey(parsed.distro, toWindowsSlashes(normalized)));
     }
     return trimTrailingSeparators(toWindowsSlashes(text)).toLowerCase();
   }
@@ -172,9 +175,21 @@ function toWindowsKey(value: string, distro?: string): string | undefined {
     return `${drive}${toWindowsSlashes(normalized)}`.toLowerCase();
   }
   if (distro !== undefined && distro !== "" && isPosixAbsolute(text)) {
-    return trimTrailingSeparators(toWindowsSlashes(posixToUnc(distro, normalizeLinuxPath(text)))).toLowerCase();
+    return trimTrailingSeparators(uncShareKey(distro, toWindowsSlashes(normalizeLinuxPath(text))));
   }
   return undefined;
+}
+
+/**
+ * The share key of a distro path: the lowercased `\\wsl.localhost\<distro>`
+ * prefix followed by the Linux path spelled with backslashes, case intact.
+ *
+ * @param distro - the distro name (compared case-insensitively by Windows).
+ * @param linuxPathAsWindows - the Linux path with `\` separators.
+ * @returns the key.
+ */
+function uncShareKey(distro: string, linuxPathAsWindows: string): string {
+  return `\\\\wsl.localhost\\${String(distro).toLowerCase()}${linuxPathAsWindows.startsWith("\\") ? "" : "\\"}${linuxPathAsWindows}`;
 }
 
 /**

@@ -5,7 +5,7 @@ import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
 import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
 import { hostJoinedPosixPath, isHostAsarPath, isRelativeWorldPath, isWorldPathUnder, posixToUnc, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
-import { crossDistroMoveRefusal, isConfinedMutation, modifyDeniedRefusal, mutationModeRefusal, outsideDistroRefusal, policyWorkspaceDistroRefusal, readDeniedRefusal, shareSubstrateRefusal, substrateFailure, workspaceWriteDenial, type Refusal } from "./fs-decisions.js";
+import { crossDistroMoveRefusal, unnamedMoveEndpointRefusal, isConfinedMutation, modifyDeniedRefusal, mutationModeRefusal, outsideDistroRefusal, policyWorkspaceDistroRefusal, readDeniedRefusal, shareSubstrateRefusal, substrateFailure, workspaceWriteDenial, type Refusal } from "./fs-decisions.js";
 import { isDefaultDistro, pinnedDistro, selectDistro } from "./distro-route.js";
 import { WslSandbox } from "./sandbox.js";
 import { bwrapFailure, missingBwrapRemedy } from "./sandbox-core.js";
@@ -820,15 +820,18 @@ export class WslFileSystem extends LocalFileSystem {
     // came from (see hostJoinedPosixPath) before the world translation.
     const callerPath = hostJoinedPosixPath(path);
     if (isHostAsarPath(callerPath, opts?.cwd)) return super.resolve(callerPath, opts);
+    try {
     const world = await this.worldPath(callerPath, opts?.cwd);
     const linux = uncToPosix(world)?.linuxPath ?? windowsToLinuxMount(world);
     if (linux === undefined) throw new FsError(`cannot serve "${callerPath}" from inside the distro`, "FS_IO_ERROR");
     const distro = uncToPosix(world)?.distro ?? await this.distroForPath(callerPath, opts?.cwd);
-    try {
       // The substrate's resolved shape carries plain-string keys; the seam's
       // branded tokens ride one type-level cast (runtime shape unchanged).
       return (await (await this.agentSubstrateFor(distro)).resolve(linux, opts?.signal)) as FsTarget;
     } catch (error) {
+      // The world translation and the distro lookup run inside the guard: a
+      // WSL that cannot answer them is the same substrate failure as a read.
+      if (error instanceof FsError) throw error;
       throw this.peerError(error);
     }
   }
@@ -862,12 +865,22 @@ export class WslFileSystem extends LocalFileSystem {
       throw new FsError(modeRefusal.message, modeRefusal.code as FsErrorCode);
     }
     if (policy.mode !== "workspace-write") return target;
-    const distro = await this.distroForTarget(target);
-    // The fence decision needs the roots' spelling, not the one-time physical
-    // check: that check belongs to the agent that will actually bind them, and
-    // running it here would spawn `wsl.exe` for a decision that may never write.
-    const extraRoots = await this.writableRootsFor(distro, policy, false);
-    const fresh = await this.resolve(target.targetKey);
+    // The distro lookup, the roots and the re-resolution are substrate work:
+    // a WSL that cannot answer is an `FS_IO_ERROR`, never a bare Error.
+    const [distro, extraRoots, fresh] = await (async () => {
+      try {
+        const distro = await this.distroForTarget(target);
+        // The fence decision needs the roots' spelling, not the one-time
+        // physical check: that check belongs to the agent that will actually
+        // bind them, and running it here would spawn `wsl.exe` for a decision
+        // that may never write.
+        const extraRoots = await this.writableRootsFor(distro, policy, false);
+        return [distro, extraRoots, await this.resolve(target.targetKey)] as const;
+      } catch (error) {
+        if (error instanceof FsError) throw error;
+        throw this.peerError(error);
+      }
+    })();
     for (const root of wslWritableRoots(policy, distro, extraRoots)) {
       if (isWorldPathUnder(fresh.targetKey, root, { distro })) return fresh;
     }
@@ -905,9 +918,9 @@ export class WslFileSystem extends LocalFileSystem {
    */
   private async refuseDeniedPath(target: FsTarget, mode: string | undefined, refusalOf: (displayPath: string) => Refusal): Promise<DenyMasks> {
     if (isHostAsarPath(target.targetKey)) return EMPTY_DENY_MASKS;
-    const distro = await this.distroForTarget(target);
     let masks: DenyMasks;
     try {
+      const distro = await this.distroForTarget(target);
       masks = await this.denyMasksFor(distro, mode, undefined);
     } catch (error) {
       // The resolver speaks the command plane's dialect — a probe that cannot
@@ -1024,15 +1037,18 @@ export class WslFileSystem extends LocalFileSystem {
    *   lies under a `denyReads` entry.
    */
   async lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal): Promise<FsPathInfo | undefined> {
-    if (isHostAsarPath(path, opts?.cwd)) return super.lstat(path, opts, signal);
-    const world = await this.worldPath(path, opts?.cwd);
-    const linux = uncToPosix(world)?.linuxPath ?? windowsToLinuxMount(world);
-    if (linux === undefined) throw new FsError(`cannot inspect "${path}" from inside the distro`, "FS_IO_ERROR");
-    const distro = uncToPosix(world)?.distro ?? await this.distroForPath(path, opts?.cwd);
-    await this.refuseDeniedRead({ targetKey: FsTargetKey(posixToUnc(distro, linux)), displayPath: linux }, signal);
+    // The same host-joined spelling `resolve` reads back (`\home\andy\...`).
+    const callerPath = hostJoinedPosixPath(path);
+    if (isHostAsarPath(callerPath, opts?.cwd)) return super.lstat(callerPath, opts, signal);
     try {
+    const world = await this.worldPath(callerPath, opts?.cwd);
+    const linux = uncToPosix(world)?.linuxPath ?? windowsToLinuxMount(world);
+    if (linux === undefined) throw new FsError(`cannot inspect "${callerPath}" from inside the distro`, "FS_IO_ERROR");
+    const distro = uncToPosix(world)?.distro ?? await this.distroForPath(callerPath, opts?.cwd);
+    await this.refuseDeniedRead({ targetKey: FsTargetKey(posixToUnc(distro, linux)), displayPath: linux }, signal);
       return (await (await this.agentSubstrateFor(distro)).lstat(linux, signal)) as FsPathInfo | undefined;
     } catch (error) {
+      if (error instanceof FsError) throw error;
       throw this.peerError(error);
     }
   }
@@ -1069,7 +1085,18 @@ export class WslFileSystem extends LocalFileSystem {
     if (isHostAsarPath(target.targetKey)) return super.streamText(target, signal);
     await this.refuseDeniedRead(target, signal);
     try {
-      return await (await this.substrateForTarget(target)).streamText(target, signal);
+      const inner = await (await this.substrateForTarget(target)).streamText(target, signal);
+      // The substrate hands back a generator that has not STARTED: its stat,
+      // read and decode run when the caller iterates, outside this try. Wrap
+      // the iteration so every error still leaves as the peer's FsError shape.
+      const peerError = (error: unknown): FsError => this.peerError(error);
+      return (async function * streamed(): AsyncIterable<string> {
+        try {
+          yield* inner;
+        } catch (error) {
+          throw peerError(error);
+        }
+      })();
     } catch (error) {
       throw this.peerError(error);
     }
@@ -1203,14 +1230,15 @@ export class WslFileSystem extends LocalFileSystem {
    *   `denyReads` entry.
    */
   async watch(target: FsTarget, changed: (error?: Error) => void, signal: AbortSignal): Promise<() => Promise<void>> {
-    signal.throwIfAborted();
+    // The seam's own dialect for a cancelled call, not a bare AbortError.
+    if (signal.aborted) throw new FsError("watch aborted", "FS_ABORTED", { cause: signal.reason });
     const config = this.wslConfig;
     const parsed = uncToPosix(target.targetKey);
     if (parsed === undefined) {
       throw new FsError(`cannot watch "${target.displayPath}": not a path inside the distro`, "FS_IO_ERROR");
     }
     const pinned = pinnedDistro(config.distro);
-    const configuredName = pinned ?? (isDefaultDistro(config.distro) ? await this.distro() : undefined);
+    const configuredName = pinned ?? (isDefaultDistro(config.distro) ? await this.distro().catch((error: unknown) => { throw this.peerError(error); }) : undefined);
     if (configuredName !== undefined) {
       const refusal = outsideDistroRefusal({
         path: target.displayPath,
@@ -1225,15 +1253,20 @@ export class WslFileSystem extends LocalFileSystem {
     // host-side facts alone, and must not probe that distro's deny list first.
     await this.refuseDeniedRead(target, signal);
     const distro = parsed.distro;
-    return armDistroWatcher({
-      wslPath: config.wslPath,
-      distro,
-      linuxPath: parsed.linuxPath,
-      onChange: changed,
-      onError: (error) => changed(error),
-      signal,
-      maxDepth: config.watchMaxDepth,
-    });
+    try {
+      return await armDistroWatcher({
+        wslPath: config.wslPath,
+        distro,
+        linuxPath: parsed.linuxPath,
+        onChange: changed,
+        onError: (error) => changed(error),
+        signal,
+        maxDepth: config.watchMaxDepth,
+      });
+    } catch (error) {
+      if (error instanceof FsError) throw error;
+      throw this.peerError(error);
+    }
   }
 
   /**
@@ -1394,6 +1427,32 @@ export class WslFileSystem extends LocalFileSystem {
   }
 
   /**
+   * One endpoint of a move spelled for the distro: a distro share path is
+   * returned as is, a Windows drive path becomes the distro's `/mnt/<drive>`
+   * target (re-resolved there so symlinks and the identity are the distro's),
+   * and any other host path is refused.
+   *
+   * @param target - the endpoint as the caller resolved it.
+   * @param distro - the distro the move runs in.
+   * @returns the endpoint's distro target.
+   * @throws {FsError} with `FS_OUTSIDE_DISTRO` when the path names no drive.
+   */
+  private async targetInsideDistro(target: FsTarget, distro: string): Promise<FsTarget> {
+    if (uncToPosix(target.targetKey) !== undefined) return target;
+    const mounted = windowsToLinuxMount(target.targetKey);
+    if (mounted === undefined) {
+      const refusal = unnamedMoveEndpointRefusal({ endpoint: "destination", path: target.displayPath });
+      throw new FsError(refusal.message, refusal.code as FsErrorCode);
+    }
+    try {
+      return await this.resolve(posixToUnc(distro, mounted));
+    } catch (error) {
+      if (error instanceof FsError) throw error;
+      throw this.peerError(error);
+    }
+  }
+
+  /**
    * Move one regular file (protocol 7) after fencing BOTH endpoints by the
    * per-call policy — the destination publishes and the source is removed, so
    * each must be writable under the same roots.
@@ -1416,18 +1475,31 @@ export class WslFileSystem extends LocalFileSystem {
     // that path here, landing the file at it in the wrong distro. Refused
     // before the fence, whose denial would offer a wider permission that only
     // reaches the misdirected move.
+    const sourceDistro = uncToPosix(source.targetKey)?.distro;
+    if (sourceDistro === undefined) {
+      // The substrate that runs the move is the source's; a source outside
+      // every distro has none.
+      const refusal = unnamedMoveEndpointRefusal({ endpoint: "source", path: source.displayPath });
+      throw new FsError(refusal.message, refusal.code as FsErrorCode);
+    }
+    // A Windows drive endpoint reaches the distro as its `/mnt/<drive>/...`
+    // spelling. Unfenced (`sandbox: false`, `danger-full-access`) the fence
+    // hands the host target back verbatim, and the Linux agent used to
+    // receive the literal `C:\\...` — creating a file by that name and
+    // removing the source. Translated here, whatever the fence decided.
+    const destinationInDistro = await this.targetInsideDistro(destination, sourceDistro);
     const crossDistro = crossDistroMoveRefusal({
       source: source.displayPath,
       destination: destination.displayPath,
-      sourceDistro: uncToPosix(source.targetKey)?.distro,
-      destinationDistro: uncToPosix(destination.targetKey)?.distro,
+      sourceDistro,
+      destinationDistro: uncToPosix(destinationInDistro.targetKey)?.distro,
     });
     if (crossDistro !== null) {
       // crossDistroMoveRefusal returns a validated FsErrorCode literal from peer-free fs-decisions.
       throw new FsError(crossDistro.message, crossDistro.code as FsErrorCode);
     }
     const fencedSource = await this.checkedTarget(source, policy);
-    const fencedDestination = await this.checkedTarget(destination, policy);
+    const fencedDestination = await this.checkedTarget(destinationInDistro, policy);
     this.rejectHostAsarMutation(fencedSource);
     this.rejectHostAsarMutation(fencedDestination);
     try {

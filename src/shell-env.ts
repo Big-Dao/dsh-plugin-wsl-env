@@ -165,6 +165,13 @@ export type ShellEnvContext = Context & {
  * @param config - the schema-validated plugin config.
  */
 export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): Promise<void> {
+  // Registered FIRST: the distro lookups below can take tens of seconds, and a
+  // fiber deactivated (hot reload) meanwhile must not come back and register
+  // listeners, timers or a second `shellEnv` contributor on a dead context.
+  let disposed = false;
+  ctx.effect(() => () => {
+    disposed = true;
+  });
   // `resolve` is called synchronously by the registry (`Object.entries` of its
   // result), so a fact that needs `wsl.exe` cannot be fetched there. The
   // default/pinned distro's facts are warmed at mount WITHOUT blocking
@@ -198,6 +205,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
       }
     }
   }
+  if (disposed) return;
   const defaultName = distros[0];
 
   /**
@@ -217,7 +225,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
   const facts = new Map<string, { shell?: string, home?: string }>();
   const inflight = new Set<string>();
   const ensureFacts = async (distro: string): Promise<void> => {
-    if (facts.has(distro) || inflight.has(distro)) return;
+    if (disposed || facts.has(distro) || inflight.has(distro)) return;
     inflight.add(distro);
     try {
       const [shell, home] = await Promise.all([
@@ -247,6 +255,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
     void (async () => {
       try {
         const running = await listRunningDistros({ wslPath });
+        if (disposed) return;
         if (running.some((name) => name.toLowerCase() === initial.toLowerCase())) await ensureFacts(initial);
       } catch {
         // WSL did not answer which distros run: leave the facts absent rather
@@ -352,7 +361,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
    * running-distro check so a stopped distro is never booted.
    */
   const tick = async (): Promise<void> => {
-    if (ticking) return;
+    if (disposed || ticking) return;
     ticking = true;
     try {
       const active = sessionDistros();
@@ -406,6 +415,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
 
   const lifecycle = ctx as unknown as ShellEnvLifecycle;
   const consider = (agent: ShellEnvAgent | undefined) => {
+    if (disposed) return;
     const parsed = uncToPosix(String(agent?.session?.header?.cwd ?? ""));
     if (parsed === undefined) return;
     if (pinned !== undefined && parsed.distro.toLowerCase() !== pinned.toLowerCase()) return;
@@ -414,6 +424,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
     void ensureFacts(distro);
     ensurePorts(distro);
   };
+  if (disposed) return;
   const off = lifecycle.on?.("agent/created", (payload) => consider(payload?.agent));
   // The live-agent sweep is a convenience, not a dependency: `inject` names
   // only `shellEnv`, so reading `ctx.agents` as a property makes cordis 4

@@ -1860,8 +1860,17 @@ check("the read and write delegations ride the substrate and map refusals", asyn
     const result = await method(...args);
     // The wrapper is a pass-through: the substrate's own answer (by identity,
     // so a transformed or reconstructed result fails too) is what the route
-    // returns.
-    assert.equal(result, expected, `${name} returns the substrate's answer`);
+    // returns. `streamText` alone is wrapped in a relay generator so errors
+    // raised DURING iteration still leave in the peer's shape.
+    if (name === "streamText") {
+      assert.notEqual(result, expected, "the stream is relayed, not handed out raw");
+      const chunks = [];
+      const stream = /** @type {AsyncIterable<unknown>} */ (result);
+      for await (const chunk of stream) chunks.push(chunk);
+      assert.deepEqual(chunks, [], "the relay yields the substrate's chunks");
+    } else {
+      assert.equal(result, expected, `${name} returns the substrate's answer`);
+    }
   }
   assert.deepEqual(calls, ["stat", "lstat", "readText", "streamText", "readBytes", "readByteRange", "listDir", "writeText", "editText"]);
   // A refusal from the substrate surfaces in the peer dialect, on EVERY route:
@@ -1885,7 +1894,16 @@ check("the read and write delegations ride the substrate and map refusals", asyn
     substrateMethods[name] = async () => {
       throw new FsCodedError(`cannot ${name} "/x": stale`, "FS_STALE_VERSION");
     };
-    await assert.rejects(() => method(...refusalArgs), (error) => /** @type {{ code?: string }} */ (error).code === "FS_STALE_VERSION", `${name} maps refusals`);
+    await assert.rejects(
+      () => (name === "streamText"
+        ? (async () => {
+          const stream = /** @type {AsyncIterable<unknown>} */ (await method(...refusalArgs));
+          for await (const chunk of stream) void chunk;
+        })()
+        : method(...refusalArgs)),
+      (error) => /** @type {{ code?: string }} */ (error).code === "FS_STALE_VERSION",
+      `${name} maps refusals`,
+    );
   }
 });
 
@@ -3286,6 +3304,41 @@ check("a move between two distros is refused before any substrate runs it", asyn
   const sameDistro = { displayPath: "/home/andy/b.ts", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\proj\\b.ts`) };
   await fs.moveFile(source, sameDistro, {});
   assert.equal(moves, 1, "a move inside one distro is not refused");
+});
+
+check("a move into a Windows drive path reaches the substrate as the distro's /mnt spelling, unfenced or not", async () => {
+  // Under `sandbox: false` the fence returns the host target verbatim; the
+  // Linux agent used to receive the literal `C:\...` and create a file by
+  // that name (then remove the source).
+  const source = { displayPath: "/home/andy/a.ts", targetKey: FsTargetKey(`${WORKSPACE}\\a.ts`) };
+  const hostDestination = { displayPath: "C:\\Users\\x\\out.txt", targetKey: FsTargetKey("C:\\Users\\x\\out.txt") };
+  const { fs, substrate } = makeFs({ sandbox: false });
+  /** @type {Array<{ targetKey: string }>} */
+  const seen = [];
+  /** @type {(from: unknown, to: { targetKey: string }) => Promise<Record<string, never>>} */
+  const recordMove = async (_from, to) => { seen.push(to); return {}; };
+  Object.assign(substrate, { moveFile: recordMove });
+  await fs.moveFile(source, hostDestination, {});
+  assert.equal(seen.length, 1, "the move runs");
+  assert.match(String(seen[0]?.targetKey), /\\mnt\\c\\Users\\x\\out\.txt$/, `the destination is translated (${String(seen[0]?.targetKey)})`);
+  assert.doesNotMatch(String(seen[0]?.targetKey), /^C:/, "never the literal drive path");
+  // Under workspace-write the same destination is simply outside the roots —
+  // refused by the fence as the distro path it now is, never misnamed.
+  const fenced = makeFs();
+  /** @type {Array<{ targetKey: string }>} */
+  const fencedSeen = [];
+  /** @type {(from: unknown, to: { targetKey: string }) => Promise<Record<string, never>>} */
+  const recordFencedMove = async (_from, to) => { fencedSeen.push(to); return {}; };
+  Object.assign(fenced.substrate, { moveFile: recordFencedMove });
+  await assert.rejects(() => fenced.fs.moveFile(source, hostDestination, {}), (error) => /** @type {{ code?: string }} */ (error).code === "FS_SANDBOX_DENIED");
+  assert.equal(fencedSeen.length, 0, "the fence refuses before any substrate runs");
+  const { fs: unfencedFs } = makeFs({ sandbox: false });
+  const elsewhere = { displayPath: "\\\\fileserver\\share\\out.txt", targetKey: FsTargetKey("\\\\fileserver\\share\\out.txt") };
+  await assert.rejects(
+    () => unfencedFs.moveFile(source, elsewhere, {}),
+    (error) => /** @type {{ code?: string }} */ (error).code === "FS_OUTSIDE_DISTRO",
+    "a host share the distro does not mount is refused, not misnamed",
+  );
 });
 
 check("the v7 mutation wrappers fence through checkedTarget and ride the substrate", async () => {

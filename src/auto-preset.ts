@@ -445,6 +445,11 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
       return;
     }
     const original = facade.createSession;
+    // The record exists before the closure so the closure can read
+    // `record.original` LIVE: an out-of-order teardown splices a disposed
+    // wrapper by repointing its successor's `original`, and a closure that
+    // had captured its own `original` kept calling the dead wrapper anyway.
+    const record: { -readonly [K in keyof SeamRecord]: SeamRecord[K] } = { original, wrapped: undefined as unknown as SeamRecord["wrapped"] };
     const wrapped = async function (this: unknown, request: SessionCreateRequestLike) {
       // A non-default preset id always wins; the default id (or no id) is
       // automatic. Only a distro workspace is affected. A workspace the operator
@@ -453,16 +458,16 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
       // choice means.
       const candidate = request as unknown as { cwd?: unknown, agentPreset?: unknown, sessionId?: unknown } | null;
       if (candidate === null || typeof candidate !== "object" || typeof candidate.cwd !== "string") {
-        return original.call(this, request);
+        return record.original.call(this, request);
       }
       const requested = typeof candidate.agentPreset === "string" ? candidate.agentPreset : undefined;
       const fallback = defaultPresetId(ctx);
       if (!isDefaultPresetChoice(requested, fallback) || !isWslUnc(candidate.cwd)
         || isWindowsAccessWorkspace(candidate.cwd, windowsAccessList(config.windowsWorkspaces))) {
-        return original.call(this, request);
+        return record.original.call(this, request);
       }
       try {
-        return await original.call(this, { ...request, agentPreset: target });
+        return await record.original.call(this, { ...request, agentPreset: target });
       } catch (error) {
         // A session already stored under another preset, or a profile without
         // the WSL preset, must not turn adoption into a failed creation: retry
@@ -470,12 +475,12 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
         if (!isPresetAdoptionError(error)) throw error;
         const named = typeof candidate.sessionId === "string" ? candidate.sessionId : "(new session)";
         trace(`creation-time preset "${target}" refused for ${named}; falling back to the recorded one`);
-        return original.call(this, request);
+        return record.original.call(this, request);
       }
     };
     const stack = activeSeams.get(facade) ?? [];
     if (stack.length > 0 && stack[stack.length - 1]?.wrapped !== original) stack.length = 0;
-    const record: SeamRecord = { original, wrapped };
+    record.wrapped = wrapped;
     facade.createSession = wrapped;
     stack.push(record);
     activeSeams.set(facade, stack);

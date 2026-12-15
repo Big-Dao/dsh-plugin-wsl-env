@@ -30,6 +30,22 @@ check("the options that run a program or load a config are unsafe on the unsandb
   assert.equal(inspectSearchArgv(["--pre-glob", "*.md", "--", "."]).unsafe, undefined, "a glob alone runs nothing");
 });
 
+check("a `--` that is an option's value is not the terminator", () => {
+  const rewrite = /** @type {NonNullable<ReturnType<typeof searchSpawnRewrite>>} */ (searchSpawnRewrite({
+    argv: [PACKAGED_RG, "-e", "--", "src"],
+    cwd: WORKSPACE,
+    wslPath: "wsl.exe",
+  }));
+  assert.deepEqual(rewrite.rgArgv.slice(1), ["-e", "--", "src", "--", "."], "the tool named no path, so the working directory is walked");
+  const explicit = /** @type {NonNullable<ReturnType<typeof searchSpawnRewrite>>} */ (searchSpawnRewrite({
+    argv: [PACKAGED_RG, "-e", "--", "--", "src"],
+    cwd: WORKSPACE,
+    wslPath: "wsl.exe",
+  }));
+  assert.deepEqual(explicit.rgArgv.slice(1), ["-e", "--", "--", "src"], "the real terminator is kept");
+});
+
+
 check("isSearchProgram judges the program by its own name", () => {
   assert.equal(isSearchProgram("rg"), true);
   assert.equal(isSearchProgram(PACKAGED_RG), true, "the packaged binary's absolute path matches");

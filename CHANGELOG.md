@@ -56,6 +56,36 @@ were part of the record.
 
 ### Fixed
 
+- **`bootstrap.sh --install` works on a fresh Arch.** The pacman branch ran
+  `pacman -S --noconfirm --needed …` without `-Sy`, so on an imported Arch
+  WSL image or a container — an empty package database — it failed with
+  "target not found: bubblewrap" and exit 1: the repair path broken on the
+  family it claims. `bootstrap-import.sh` had the right form. Found by the
+  new `--install` leg of `test/agent-container.mjs`, which now executes the
+  script for real in all five distro containers through a `wsl.exe` shim.
+  `bootstrap-import.sh` also initializes `header` before its candidate loop,
+  so a tarball with no ELF candidate reaches the "unknown ELF machine"
+  message instead of dying on `set -u`.
+- **The shipped operator scripts have executing tests**
+  (`test/shipped-scripts.test.mjs`): `bash -n` over every shell script under
+  `scripts/` and `test/probe/` (36 files, none parsed anywhere before);
+  `open-wsl-vscode.ps1` through PowerShell's own parser via the WSL interop
+  — with `$ErrorActionPreference = 'Stop'`, without which a parse error
+  exits 0 — plus its two argument-refusal branches; `diagnose.sh` producing a
+  schemaVersion 2 report and refusing `--fix`/`--install` with exit 2; and
+  `bootstrap-import.sh`'s argument gate and pre-import refusals, stopping
+  before the first side effect.
+- **A read-only real-host probe for the peripheral routes**
+  (`test/probe/peripheral-routes.mjs`, wired into the cloud gate next to
+  `web-ui-smoke` with the same launch URL): the plugin-update GET equals the
+  checkout's version, `policy?detect=1` answers with real presets and paths,
+  `open-in-app` refuses every malformed request before its launch seam (the
+  real "open VS Code" path is deliberately not driven), and `@` references
+  traverse through the real shell agent — list, byte-exact read, and a
+  missing path answered as null instead of a hang. Without a launch token
+  the route steps SKIP (the host's auth contract) and exit 0. Found on the
+  way: the open-in-app route answers `GET` with 404, not 405 — the host's
+  dispatcher rejects an unregistered method before the handler runs.
 - **A skipped check no longer exits 1 on the Windows CI leg.** Four
   script-style suites closed with `if (tally.passed < checks.length)
   process.exitCode = 1`, which ignored the skip count: on Windows, where the

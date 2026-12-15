@@ -312,6 +312,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) {
               throw "real-host web-ui-smoke failed: exit=$LASTEXITCODE"
             }
+            # Read-only peripheral routes with the same launch URL: plugin-update
+            # version, policy detect, open-in-app refusals, @ file references.
+            # A SKIP (no token / host auth) exits 0; a FAIL is a real regression.
+            node "${{ github.workspace }}\plugin\test\probe\peripheral-routes.mjs" --url $webUrl --distro Ubuntu-24.04 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\cloud-peripheral-routes.txt"
+            if ($LASTEXITCODE -ne 0) {
+              throw "real-host peripheral-routes failed: exit=$LASTEXITCODE"
+            }
           } finally {
             if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
           }
@@ -452,6 +459,7 @@ jobs:
             cloud-desktop.stdout.log
             cloud-desktop.stderr.log
             cloud-web-ui-smoke.txt
+            cloud-peripheral-routes.txt
             plugin/test/probe/.scratch/full-probe.*.log
             plugin/test/probe/.scratch/full-probe.*.results
             plugin/test/probe/*-report.txt

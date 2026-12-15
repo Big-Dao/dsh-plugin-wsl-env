@@ -36,6 +36,20 @@ pnpm run test:browser   # once: pnpm exec playwright install chromium
 
 The release workflow runs all three before it publishes.
 
+The local gates are not the hosted ones. Before cutting a release, read the
+conclusion of the latest `CI` run on `main`: a green checkout on top of a red
+branch is how 0.37.1 and 0.38.0 shipped while the `native packages` and the
+Windows `unit` jobs had been failing on every push for a day, and nobody was
+looking at the branch.
+
+```bash
+gh run list --workflow=ci.yml --branch main --limit 3
+gh run view <run-id> --json jobs -q '.jobs[] | select(.conclusion != "success") | .name'
+```
+
+A red `main` is not a release base. Fix the job first, or record the exception
+in the release notes the same way an unrun manual gate is recorded below.
+
 Release evidence is split into three gates:
 
 ```text

@@ -8,17 +8,19 @@ import { join } from "node:path";
 import { PROTOCOL_VERSION } from "../../lib/agent-protocol.js";
 import { parseDenyReadsFactLine } from "../../lib/deny-reads-fact.js";
 import { denyReadsConflict, denyReadsProbeArgv, parseDenyReadsFacts, validateDenyReadsConfig } from "../../lib/deny-reads.js";
-import { DAEMON_NODE_RANGE, MANAGED_NODE_VERSION, isSupportedDaemonNode } from "../../lib/environment-wsl-core.js";
 import { parseSocketIsolationFacts, socketMaskPaths } from "../../lib/socket-isolation.js";
 import { validateWritableRootsConfig, writableRootsCheckArgv, writableRootsForDistro } from "../../lib/writable-roots.js";
 import { ROOT } from "./locale.mjs";
 import {
+  DAEMON_NODE_RANGE,
   FINDUTILS,
+  MANAGED_NODE_VERSION,
   composeBatch,
   composeSystemdBatch,
   distroPath,
   gitCredentialsVerdict,
   installRemedy,
+  isSupportedDaemonNode,
   outputTail,
   parseBatchFacts,
   parseIni,

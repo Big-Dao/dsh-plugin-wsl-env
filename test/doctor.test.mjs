@@ -19,11 +19,22 @@ import { join } from "node:path";
 import { skip } from "./skip.mjs";
 // The pure parsers and verdict helpers are exercised in doctor-pure.test.mjs,
 // which spawns nothing and therefore runs concurrently with this suite.
-import { effectiveMaskWindowsDrive, run } from "../scripts/doctor.mjs";
+import {
+  DAEMON_NODE_RANGE,
+  MANAGED_NODE_VERSION,
+  effectiveMaskWindowsDrive,
+  isSupportedDaemonNode,
+  run,
+} from "../scripts/doctor.mjs";
 import { applyEdits, presetBlock } from "../scripts/profile-preset.mjs";
 import { doctorReport } from "../lib/index.js";
 import { joinPathEnv } from "../lib/doctor-report.js";
 import { effectiveMaskWindowsDrive as libEffectiveMaskWindowsDrive } from "../lib/index.js";
+import {
+  DAEMON_NODE_RANGE as libDaemonNodeRange,
+  MANAGED_NODE_VERSION as libManagedNodeVersion,
+  isSupportedDaemonNode as libIsSupportedDaemonNode,
+} from "../lib/environment-wsl-core.js";
 import { ROOT, bin, doctor, home, scratch, stateDir, disposeDoctorFixture } from "./doctor-fixture.mjs";
 
 /** @typedef {{ id: string, status: string, detail?: string, remedy?: string, distro?: string, blocksFirstCommand?: boolean }} Check */
@@ -655,5 +666,10 @@ summary("doctor");
     assert.equal(effectiveMaskWindowsDrive(config), expected, `inline mask ${JSON.stringify(config)}`);
     assert.equal(effectiveMaskWindowsDrive(config), libEffectiveMaskWindowsDrive(config), `parity mask ${JSON.stringify(config)}`);
   }
-  console.log("doctor inlined helper matches the lib export");
+  assert.equal(DAEMON_NODE_RANGE, libDaemonNodeRange, "parity DAEMON_NODE_RANGE");
+  assert.equal(MANAGED_NODE_VERSION, libManagedNodeVersion, "parity MANAGED_NODE_VERSION");
+  for (const ver of ["", "invalid", "v20.11.0", "v24.22.2", "v24.22.3", "24.22.3", "v24.23.0", "v25.0.0", "v26.13.0", "v26.13.1", "v27.0.0"]) {
+    assert.equal(isSupportedDaemonNode(ver), libIsSupportedDaemonNode(ver), `parity isSupportedDaemonNode ${JSON.stringify(ver)}`);
+  }
+  console.log("doctor inlined helpers match the lib exports");
 }

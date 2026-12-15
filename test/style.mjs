@@ -26,7 +26,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, extname, join } from "node:path";
+import { dirname, extname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -285,12 +285,64 @@ const srcImportInTests = [...texts]
   .map(([file]) => `${file} imports from src/ instead of lib/`);
 check("unit tests import built lib/, not src/", srcImportInTests, srcImportInTests.join("; "));
 
-// Standalone doctor CLI modules stay peer-free so `npx dsh-plugin-wsl-env` runs with zero DSH host peers.
-const doctorPeerImports = [...texts]
-  .filter(([file]) => file === "scripts/doctor.mjs" || (file.startsWith("scripts/doctor/") && file.endsWith(".mjs")))
-  .filter(([, text]) => text.split("\n").some((line) => /^\s*(?:import|export)\b[^;]*from\s+["']@deepseek-ai\//.test(line)))
-  .map(([file]) => `${file} imports @deepseek-ai/*`);
-check("doctor CLI modules stay peer-free", doctorPeerImports, doctorPeerImports.join("; "));
+// Standalone CLI modules (`pkg.bin` + `scripts/doctor/*.mjs`) must stay
+// peer-free transitively so `npx dsh-plugin-wsl-env` and the Windows runtime
+// mirror run without `@deepseek-ai/*` host peers installed.
+const standaloneDeps = new Set(Object.keys(pkg.dependencies ?? {}));
+const standaloneEntries = [
+  ...new Set([
+    ...Object.values(/** @type {Record<string, string>} */ (pkg.bin ?? {})).map((entry) => entry.replace(/^\.\//u, "")),
+    ...[...texts.keys()].filter((file) => file.startsWith("scripts/doctor/") && file.endsWith(".mjs")),
+  ]),
+];
+/**
+ * Extract static runtime ESM specifiers from JS text (ignoring comments and `import type`).
+ * @param {string} text - module source.
+ * @returns {string[]} referenced module specifiers.
+ */
+function staticModuleSpecifiers(text) {
+  const clean = text.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
+  /** @type {string[]} */
+  const specs = [];
+  for (const match of clean.matchAll(/(?:^|\n)\s*(?:import|export)\s+(?!type\b)(?:[^"';]*?\bfrom\s+)?["']([^"']+)["']/gu)) {
+    if (match[1] !== undefined) specs.push(match[1]);
+  }
+  return specs;
+}
+/** @param {string} spec - bare specifier. @returns {string} package name. */
+function barePackageName(spec) {
+  if (spec.startsWith("@")) {
+    const [scope, name] = spec.split("/");
+    return name === undefined ? spec : `${scope}/${name}`;
+  }
+  return spec.split("/")[0] ?? spec;
+}
+/** @type {string[]} */
+const standalonePeerOffenders = [];
+for (const entry of standaloneEntries) {
+  /** @type {Set<string>} */
+  const seen = new Set();
+  const queue = [entry];
+  while (queue.length > 0) {
+    const file = queue.shift();
+    if (file === undefined || seen.has(file)) continue;
+    seen.add(file);
+    const source = texts.get(file);
+    if (source === undefined) {
+      standalonePeerOffenders.push(`${file} referenced from ${entry} is missing`);
+      continue;
+    }
+    for (const spec of staticModuleSpecifiers(source)) {
+      if (spec.startsWith("node:")) continue;
+      if (spec.startsWith("./") || spec.startsWith("../")) {
+        queue.push(posix.normalize(posix.join(posix.dirname(file), spec)));
+      } else if (!standaloneDeps.has(barePackageName(spec))) {
+        standalonePeerOffenders.push(`${file} -> ${spec} (from ${entry})`);
+      }
+    }
+  }
+}
+check("doctor and standalone CLI modules stay peer-free", standalonePeerOffenders, `${standaloneEntries.length} entries`);
 
 // Update notices delegate through the host `pluginManager`; runtime `src/` and doctor CLI never contact npm directly.
 const directNpmCalls = [...texts]

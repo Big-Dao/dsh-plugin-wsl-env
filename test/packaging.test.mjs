@@ -12,7 +12,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -373,6 +373,31 @@ try {
         { cwd: unpackedPkg, encoding: "utf8", env: isolatedEnv },
       );
       assert.equal(importCoreRun.status, 0, `a peer-free lib module reached a peer:\n${importCoreRun.stderr}`);
+
+      // npm does not leave a package's dependencies inside the package when
+      // it can hoist them: a plugin installed into a profile's node_modules/
+      // resolves `semver` and `yaml` from the profile's own node_modules one
+      // level up, while the Windows runtime mirror (sync:windows) copies them
+      // into the package instead. Both layouts ship, so both are executed: the
+      // dependencies move up one level and the CLIs and the imports run again.
+      renameSync(unpackedNodeModules, join(dir, "isolated", "node_modules"));
+      /** @param {string[]} args @returns {{ status: number | null, stdout: string, stderr: string }} */
+      const hoisted = (args) => {
+        const run = spawnSync(process.execPath, args, { cwd: unpackedPkg, encoding: "utf8", env: isolatedEnv, maxBuffer: 32 * 1024 * 1024 });
+        return { status: run.status, stdout: run.stdout ?? "", stderr: run.stderr ?? "" };
+      };
+      const hoistedDoctor = hoisted(["scripts/doctor.mjs", "--json", "--wsl", join(bin, "fake-wsl.mjs"), "--cmd", join(bin, "fake-cmd.mjs")]);
+      assert.equal(hoistedDoctor.status, 0, `hoisted layout: doctor --json failed: ${hoistedDoctor.stderr}`);
+      assert.equal((/** @type {{ verdict?: string }} */ (JSON.parse(hoistedDoctor.stdout))).verdict, "ready", "hoisted layout: the doctor reaches its dependencies one level up");
+      const hoistedPreset = hoisted(["scripts/profile-preset.mjs", "--distro", "Debian"]);
+      assert.equal(hoistedPreset.status, 0, `hoisted layout: profile-preset failed: ${hoistedPreset.stderr}`);
+      assert.match(hoistedPreset.stdout, /preset-wsl/u);
+      const hoistedImports = hoisted(["--input-type=module", "-e", [
+        'for (const m of ["./scripts/doctor.mjs", "./scripts/profile-preset.mjs", "./lib/yaml-scan.js", "./lib/peer-versions.js"]) {',
+        "  await import(m);",
+        "}",
+      ].join("\n")]);
+      assert.equal(hoistedImports.status, 0, `hoisted layout: module import failed: ${hoistedImports.stderr}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

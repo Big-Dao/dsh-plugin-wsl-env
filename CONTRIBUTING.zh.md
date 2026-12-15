@@ -123,6 +123,7 @@ pnpm run sync:windows
 | `pnpm run probe:mode` | 验证跨文件系统共享时能够保留的 POSIX 权限位属性 | 否；Windows Node |
 | `pnpm run probe:sandbox-off` | 验证两个 provider 各自关闭沙箱选项的行为 | 是 |
 | `pnpm run probe:session-sandbox` | ADR 0001 原语探针：systemd 用户管理器、transient scope 生命周期、`/tmp` 共享与 `--unshare-pid` 行为 | 否；须在真实 WSL 终端（非 DSH 内）运行 |
+| `pnpm run probe:electron-doctor` | 以面板拉起 doctor 的方式——Desktop 的 Electron（`ELECTRON_RUN_AS_NODE=1`）与 npm 安装态布局——对真实发行版运行 `doctor --quick`，要求与纯 Node 运行同一布局的检查集合一致、无 `error`；找不到 Electron 时 SKIP（闭应用套件视为失败） | 是；已安装 DeepSeek Harness Desktop |
 
 以上脚本均在 `package.json` 中定义。`pnpm test` 按顺序执行 `lint:style`、`lint:links`、`lint:requirements`、`lint:docs`、`test:syntax`、`lint:build`、`lint:types` 与 `test:unit`。`prepublishOnly` 钩子会在发布前再次运行 `pnpm test`，确保任何检查失败均可在上传前阻断发布。
 

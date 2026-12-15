@@ -18,6 +18,22 @@ were part of the record.
 
 ### Gates
 
+- **The doctor is exercised under the Desktop's Electron, not only under
+  Node.** The panel spawns `process.execPath` — Electron with
+  `ELECTRON_RUN_AS_NODE=1` — and every test had run the doctor under plain
+  Node from a checkout. `test/probe/electron-doctor.mjs` (new to the
+  closed-app suite) packs the checkout into an npm layout under the Windows
+  temp directory, runs `doctor --quick` under the real Electron against the
+  real `wsl.exe`, and requires parity with a Node run of the same layout.
+  Measured 2026-12-15: 26 checks, `ready`, identical ids, and the two
+  Windows-only legs (`host.disk`, `distro.unc`) `ok` under Electron where a
+  distro-side Node reports `info`. Recorded with it: a LINKED pnpm checkout
+  over `\\wsl.localhost` cannot be loaded by the host's Electron —
+  `node_modules/<dep>` is a symlink into `.pnpm` that a Windows process
+  cannot follow across the share — so a linked checkout must be npm-installed
+  or live on the Windows filesystem. The packaging check now also executes
+  the shipped CLIs and imports under npm's hoisted layout, not only inside
+  the package.
 - **The workflows are read as YAML and their decisions asserted**
   (`test/workflows.test.mjs`). A publish only after the candidate smoke and
   only on a tag push; a release never cancelled by a newer tag while an

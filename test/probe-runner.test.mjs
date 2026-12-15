@@ -629,6 +629,8 @@ test("web-ui-smoke helpers extract web URL, parse args, and format reports", () 
   assert.match(failReport, /RESULT: 1 step\(s\) failed/);
 
   const smokeSource = readFileSync(resolve(root, "test/probe/web-ui-smoke.mjs"), "utf8");
+  assert.match(smokeSource, /name:\s*"panel-diagnosis"/);
+  assert.match(smokeSource, /Quick check\|快速检查/);
   assert.match(smokeSource, /name:\s*"policy-card"/);
 });
 

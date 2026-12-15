@@ -307,6 +307,24 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
     }
 
     try {
+      const quickBtn = page.getByRole("button", { name: /^(Quick check|快速检查)$/u }).first();
+      await quickBtn.waitFor({ state: "visible", timeout: timeoutMs });
+      await clickThroughOnboarding(page, quickBtn, timeoutMs);
+      const verdictOrSummary = page.getByText(/^(Ready|就绪|Blocked|受阻|Warnings|有警告|Cannot check|无法检查|Check failed|检查失败)|Last check:|上次检查/u).first();
+      await verdictOrSummary.waitFor({ state: "visible", timeout: timeoutMs });
+      const panelText = await page.locator("body").innerText();
+      if (/ERR_MODULE_NOT_FOUND|doctor CLI 未能给出报告|doctor CLI failed/u.test(panelText)) {
+        throw new Error(`panel diagnosis hit CLI crash: ${panelText.slice(0, 300)}`);
+      }
+      if (/^(?:Cannot check|无法检查)$/mu.test(panelText)) {
+        throw new Error(`panel diagnosis reported error verdict: ${panelText.slice(0, 300)}`);
+      }
+      results.push({ name: "panel-diagnosis", ok: true, detail: "Quick check completed with a valid doctor report" });
+    } catch (error) {
+      results.push({ name: "panel-diagnosis", ok: false, detail: messageOf(error) });
+    }
+
+    try {
       const policyTitle = page.getByText(/^(Sandbox & toolchain cache policy|沙箱与工具链缓存策略)$/u).first();
       await policyTitle.waitFor({ state: "visible", timeout: timeoutMs });
       const postureBtn = page.getByRole("button", {

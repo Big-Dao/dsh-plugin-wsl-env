@@ -6,6 +6,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "../../lib/agent-protocol.js";
+import { parseDenyReadsFactLine } from "../../lib/deny-reads-fact.js";
 import { denyReadsConflict, denyReadsProbeArgv, parseDenyReadsFacts, validateDenyReadsConfig } from "../../lib/deny-reads.js";
 import { DAEMON_NODE_RANGE, MANAGED_NODE_VERSION, isSupportedDaemonNode } from "../../lib/environment-wsl-core.js";
 import { parseSocketIsolationFacts, socketMaskPaths } from "../../lib/socket-isolation.js";
@@ -461,7 +462,7 @@ export async function collectDistroChecks(target, ctx) {
               "rerun the doctor; if it persists, repair distro access or clear denyReads");
           }
         } else {
-          const recognized = answer.stdout.split(/\r?\n/u).filter((raw) => /^[dfmohcu] \S/u.test(raw.trim())).length;
+          const recognized = answer.stdout.split(/\r?\n/u).filter((raw) => parseDenyReadsFactLine(raw) !== undefined).length;
           if (recognized !== configured.length) {
             check("sandbox.deny-reads", "warn", "Hidden paths",
               `the deny-reads probe reported ${recognized} of ${configured.length} entries — confined commands fail closed with SANDBOX_UNAVAILABLE`,

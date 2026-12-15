@@ -309,6 +309,12 @@ try {
       assert.equal(refusedRow?.status, "warn");
       assert.match(String(refusedRow?.detail), /SANDBOX_INVALID_ROOT/);
 
+      const unicodeReport = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DISTRO_HOME: "/home/andy", FAKE_DENY: "unicode" }).stdout));
+      const unicodeRow = unicodeReport.checks.find((entry) => entry.id === "sandbox.deny-reads");
+      assert.equal(unicodeRow?.status, "warn");
+      assert.match(String(unicodeRow?.detail), /refused entry: ~\/\.ssh \(unicode\).*SANDBOX_INVALID_ROOT/);
+      assert.doesNotMatch(String(unicodeRow?.detail), /reported 1 of 2 entries/);
+
       const shortReport = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DISTRO_HOME: "/home/andy", FAKE_DENY: "short" }).stdout));
       const shortRow = shortReport.checks.find((entry) => entry.id === "sandbox.deny-reads");
       assert.equal(shortRow?.status, "warn");

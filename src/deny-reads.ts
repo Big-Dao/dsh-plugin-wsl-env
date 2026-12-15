@@ -43,6 +43,7 @@
  * @module dsh-plugin-wsl-env/deny-reads
  */
 
+import { parseDenyReadsFactLine } from "./deny-reads-fact.js";
 import { isPosixAbsolute, linuxPathContains, normalizeLinuxPath } from "./paths.js";
 import { raceProbeAbort } from "./wsl.js";
 
@@ -288,34 +289,6 @@ export function denyReadsProbeArgv(wslPath: string, distro: string, entries: rea
   return [wslPath, ...(distro.length > 0 ? ["-d", distro] : []), "--exec", "sh", "-c", denyReadsProbeScript(), "wsl-deny-reads", ...entries];
 }
 
-/** One fact the parser recognizes: a `d`/`f`/`m`/`o`/`h`/`c`/`u` tag followed by a value. */
-interface FactLine {
-  /** The probe's tag. */
-  tag: string;
-  /** The physical path (`d`, `f`) or the entry's index (`m`, `o`, `h`, `c`, `u`). */
-  value: string;
-}
-
-/**
- * The probe fact on one output line, or undefined for a line the parser
- * ignores: blank, no tag-value separator, or a foreign tag — foreign text
- * stays ignored rather than becoming a fact.
- *
- * @param raw - one line of the probe's stdout.
- * @returns the tag and value, or undefined when the line is not a fact.
- */
-function factLine(raw: string): FactLine | undefined {
-  const line = raw.trim();
-  if (line.length === 0) return undefined;
-  const space = line.indexOf(" ");
-  if (space < 0) return undefined;
-  const tag = line.slice(0, space);
-  const value = line.slice(space + 1).trim();
-  if (value.length === 0) return undefined;
-  if (tag === "d" || tag === "f" || tag === "m" || tag === "o" || tag === "h" || tag === "c" || tag === "u" || tag === "n") return { tag, value };
-  return undefined;
-}
-
 /**
  * Parse the probe's lines into masks, skipped entries and refused entries,
  * then keep only the outermost mask of a nested or duplicated run:
@@ -337,7 +310,7 @@ export function parseDenyReadsFacts(text: string, entries: readonly string[]): D
   const skipped: DenySkipped[] = [];
   const refused: DenyRefused[] = [];
   for (const raw of text.split(/\r?\n/u)) {
-    const fact = factLine(raw);
+    const fact = parseDenyReadsFactLine(raw);
     if (fact === undefined) continue;
     if (fact.tag === "d") dirs.push(normalizeLinuxPath(fact.value));
     else if (fact.tag === "f") files.push(normalizeLinuxPath(fact.value));
@@ -471,7 +444,7 @@ export async function resolveDenyMasks(options: {
       // shrink the deny list. Failing closed keeps such an output out of the
       // cache: every caller sharing this key runs un-denied for a whole TTL
       // otherwise, and the loss would carry no signal at all.
-      const recognized = text.split(/\r?\n/u).filter((raw) => factLine(raw) !== undefined).length;
+      const recognized = text.split(/\r?\n/u).filter((raw) => parseDenyReadsFactLine(raw) !== undefined).length;
       if (recognized !== options.entries.length) {
         throw new Error(`the probe reported ${recognized} of ${options.entries.length} entries`);
       }

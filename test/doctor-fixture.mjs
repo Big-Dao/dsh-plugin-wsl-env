@@ -284,6 +284,7 @@ else if (all.includes("--exec sh -c")) {
       const entry = entries[index] ?? "";
       if (index === 0 && shape === "case") out("c " + index + "\\n");
       else if (index === 0 && shape === "unverified") out("u " + index + "\\n");
+      else if (index === 0 && shape === "unicode") out("n " + index + "\\n");
       else if (index === 0 && shape === "missing") out("m " + index + "\\n");
       else out("d " + expand(entry) + "\\n");
     }

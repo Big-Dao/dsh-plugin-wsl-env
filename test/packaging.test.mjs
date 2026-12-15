@@ -12,7 +12,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -231,6 +231,40 @@ try {
     assert.ok(files.length < 400, `expected <400 files, got ${files.length}`);
   });
 
+  check("the native agent builds from the committed vendor directory, and the shipped bytes carry no registry path", () => {
+    // The `native packages` CI job compares the committed musl agents with a
+    // rebuild under the pinned recipe. A Cargo registry source directory
+    // carries its index hash into the binary (`mirrors.ustc.edu.cn-<hash>` on
+    // a mirrored machine, `index.crates.io-<hash>` on the runner), past any
+    // --remap-path-prefix, and the job was red on every push from 0.37.1 to
+    // 0.38.0 because the agents had been rebuilt from a mirror. The vendor
+    // directory fixes that; these assertions keep it fixed where `pnpm test`
+    // can see it, before CI.
+    const config = readFileSync(join(ROOT, ".cargo", "config.toml"), "utf8");
+    assert.match(config, /replace-with\s*=\s*"vendored-sources"/u, "crates.io is replaced by the vendor directory");
+    assert.match(config, /directory\s*=\s*"agent\/native\/crate\/vendor"/u, "the vendor directory is the committed one");
+    const lock = readFileSync(join(ROOT, "agent", "native", "crate", "Cargo.lock"), "utf8");
+    const locked = [...lock.matchAll(/\[\[package\]\]\s*\nname\s*=\s*"([^"]+)"\s*\nversion\s*=\s*"([^"]+)"/gu)]
+      .map((match) => /** @type {[string, string]} */ ([match[1], match[2]]))
+      .filter(([name]) => name !== "dsh-wsl-agent");
+    const vendored = readdirSync(join(ROOT, "agent", "native", "crate", "vendor")).sort();
+    const expected = locked.map(([name, version]) => `${name}-${version}`).sort();
+    assert.ok(locked.length > 0, "Cargo.lock lists dependencies");
+    assert.deepEqual(vendored, expected, "the vendor directory is exactly what Cargo.lock resolves to");
+    for (const [name, version] of locked) {
+      const checksum = join(ROOT, "agent", "native", "crate", "vendor", `${name}-${version}`, ".cargo-checksum.json");
+      assert.ok(existsSync(checksum), `${name}-${version} carries its .cargo-checksum.json`);
+    }
+    const attributes = readFileSync(join(ROOT, ".gitattributes"), "utf8");
+    assert.match(attributes, /^agent\/native\/crate\/vendor\/\*\* -text$/mu, "vendored sources are stored byte for byte (no line-ending conversion)");
+    for (const arch of ["x86_64", "aarch64"]) {
+      const bytes = readFileSync(join(ROOT, "agent", "native", `linux-${arch}`, "dsh-wsl-agent"));
+      const text = bytes.toString("latin1");
+      assert.ok(!text.includes("/cargo/registry/src/"), `linux-${arch}: the shipped agent embeds a Cargo registry path — rebuilt from a registry, not from the vendor directory`);
+      assert.ok(text.includes("/build/agent/native/crate/vendor/"), `linux-${arch}: the shipped agent embeds the vendored dependency paths`);
+    }
+  });
+
   check("packaged CLIs execute and peer-free lib modules import in an isolated zero-peer directory", () => {
     const pkgJson = /** @type {{ dependencies?: Record<string, string> }} */ (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
     const dir = mkdtempSync(join(tmpdir(), "dsh-pack-isolated-"));
@@ -348,4 +382,4 @@ try {
   disposeDoctorFixture();
 }
 
-console.log(`${passed}/12 packaging checks pass`);
+console.log(`${passed}/13 packaging checks pass`);

@@ -214,6 +214,15 @@ jobs:
           persist-credentials: false
       - name: Verify the committed artifacts against the tracked checksums
         run: sha256sum -c agent/native/SHASUMS256.txt
+      # Dependencies come from the committed vendor directory (.cargo/config.toml
+      # replaces crates.io): a registry source path carries its index hash into
+      # the binary, and an agent rebuilt from a mirror never matched this job's
+      # bytes. The directory must be exactly what Cargo.lock resolves to.
+      - name: Verify the vendor directory matches Cargo.lock
+        run: |
+          cargo vendor --versioned-dirs agent/native/crate/vendor --manifest-path agent/native/crate/Cargo.toml >/dev/null
+          git diff --exit-code --stat -- agent/native/crate/vendor
+          test -z "$(git status --porcelain --untracked-files=all -- agent/native/crate/vendor)"
       # The toolchain is pinned so the shipped bytes do not drift with runner
       # images: the Rust version and musl targets come from the repository-root
       # rust-toolchain.toml (rustup walks up from the invocation directory), and
@@ -227,6 +236,9 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           pip install --user ziglang==0.17.1
+          # From $HOME: under the repository's source replacement, a package
+          # that is not in the vendor directory cannot be installed.
+          cd "$HOME"
           cargo install cargo-zigbuild --locked --version 0.24.1
       # Both targets link through Zig, deliberately. The x86_64 target used to
       # link with the runner's own musl-gcc, and its bytes changed whenever the

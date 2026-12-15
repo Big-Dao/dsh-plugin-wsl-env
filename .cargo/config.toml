@@ -1,0 +1,25 @@
+# Build the native agent from the sources committed under agent/native/crate/vendor.
+#
+# `--remap-path-prefix` normalizes CARGO_HOME, but the registry source directory
+# still carries the registry index hash (`mirrors.ustc.edu.cn-<hash>` on a machine
+# with a mirror, `index.crates.io-<hash>` on crates.io), and that path reaches the
+# binary through panic locations. The committed musl agents were rebuilt from a
+# mirror, so they stopped matching the pinned CI recipe (#118): the
+# `native packages` job was red on every push from 0.37.1 through 0.38.0.
+#
+# Vendoring makes the dependency path `/build/agent/native/crate/vendor/<crate>`,
+# which the `$PWD=/build` remap covers completely and which does not depend on
+# any mirror. `scripts/native-rebuild.sh` regenerates the directory and fails if
+# the committed copy is out of step with Cargo.lock.
+#
+# This file sits at the repository root because cargo discovers configuration
+# from the invocation directory, never from `--manifest-path`. `cargo install`
+# must therefore run from another directory (CI does `cd "$HOME"` first): a
+# package absent from the vendor directory cannot be installed under source
+# replacement.
+
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "agent/native/crate/vendor"

@@ -49,7 +49,7 @@ env:
   # Bump this whenever the Desktop build inputs below change (the .env.windows
   # content, the package script or the toolchain). It is the cache recipe's
   # identity, separate from this workflow's unrelated steps.
-  DESKTOP_BUILD_RECIPE: "1"
+  DESKTOP_BUILD_RECIPE: "2"
 
 concurrency:
   group: cloud-desktop-wsl-${{ github.ref }}
@@ -121,6 +121,15 @@ jobs:
           DSH_DESKTOP_WINDOWS_COMPRESSION_LEVEL=3
           "@
           Set-Content -LiteralPath "apps/desktop/.env.windows" -Value $envFile -Encoding utf8
+          # The runner's MSVC (14.52 since 2026-12-13) hard-errors on the
+          # <experimental/coroutine> include that the pinned rc.1's
+          # experimental/app-cast still uses (STL1011); every gate run from
+          # 118dc87 to dd851a1 died here, before any probe ran. The STL guard
+          # is a preprocessor macro, which `cl` takes from its CL environment
+          # variable. Upstream HEAD has dropped the include; the real fix is to
+          # bump HARNESS_REF to a tag that carries that, and MSVC says the
+          # option "will be REMOVED SOON" — this unblinds the gate until then.
+          $env:CL = "/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS"
           pnpm run package:desktop:win:x64:dir -- --unsigned --build-version ${{ env.HARNESS_VERSION }}
 
       # Runs on a cache hit too: the cached target is the build output, while

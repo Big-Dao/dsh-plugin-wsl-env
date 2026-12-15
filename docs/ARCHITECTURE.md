@@ -763,6 +763,8 @@ src/wsl-doctor-tool.ts       the `wsl_doctor` model tool row (in-process diagnos
 src/wsl-filesystem.ts        WslFileSystem (ctx.fs)
 src/wsl-shell.ts             WslShellExecutor (ctx.shell)
 src/wsl.ts                   wsl.exe interop primitives (no DSH imports)
+src/yaml-scan.ts             read-only YAML AST row scanners shared by the
+                             preset helper, doctor and policy editor
 ```
 
 `package.json` publishes a subset of this tree: the `files` list is the contract, and

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseDocument } from "yaml";
-import { findPairDeep, findRowDeep, findRowItem, scalarText } from "../scripts/yaml-scan.mjs";
+import { findPairDeep, findPairsDeep, findRowDeep, findRowItem, scalarText } from "../scripts/yaml-scan.mjs";
 
 test("findRowDeep and findRowItem find nested rows in block and flow YAML", () => {
   const doc = parseDocument([
@@ -39,4 +39,21 @@ test("findPairDeep and scalarText read values without turning empty values into 
   assert.equal(scalarText(findPairDeep(row, "empty")?.value), undefined);
   assert.ok(findPairDeep(row, "writableRoots") !== undefined, "an empty value still has a pair");
   assert.equal(scalarText(row.get("id", true)), "a");
+});
+
+test("findPairsDeep collects every matching pair in document order", () => {
+  const doc = parseDocument([
+    "- id: first",
+    "  config: { substrate: agent, distro: Ubuntu }",
+    "- id: second",
+    "  config: { substrate: share, distro: '' }",
+  ].join("\n"));
+  assert.deepEqual(
+    findPairsDeep(doc.contents, "substrate").map((pair) => scalarText(pair.value)),
+    ["agent", "share"],
+  );
+  assert.deepEqual(
+    findPairsDeep(doc.contents, "distro").map((pair) => scalarText(pair.value)),
+    ["Ubuntu", ""],
+  );
 });

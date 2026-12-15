@@ -81,17 +81,29 @@ export function findRowItem(node: unknown, rowId: string): YAMLMap | undefined {
  * @returns the pair.
  */
 export function findPairDeep(node: unknown, key: string): Pair | undefined {
-  if (isMap(node)) {
-    for (const pair of node.items) {
-      if (isScalar(pair.key) && pair.key.value === key) return pair;
-      const found = findPairDeep(pair.value, key);
-      if (found !== undefined) return found;
+  return findPairsDeep(node, key)[0];
+}
+
+/**
+ * Collect every mapping pair named `key` in document order, including nested
+ * rows. Used when a multi-row file may carry a valid value on an earlier row
+ * and a deprecated value on a later one.
+ * @param node - a YAML node.
+ * @param key - the YAML key.
+ * @returns every matching pair in traversal order.
+ */
+export function findPairsDeep(node: unknown, key: string): Pair[] {
+  const matches: Pair[] = [];
+  const visit = (current: unknown): void => {
+    if (isMap(current)) {
+      for (const pair of current.items) {
+        if (isScalar(pair.key) && pair.key.value === key) matches.push(pair);
+        visit(pair.value);
+      }
+    } else if (isSeq(current)) {
+      for (const item of current.items) visit(item);
     }
-  } else if (isSeq(node)) {
-    for (const item of node.items) {
-      const found = findPairDeep(item, key);
-      if (found !== undefined) return found;
-    }
-  }
-  return undefined;
+  };
+  visit(node);
+  return matches;
 }

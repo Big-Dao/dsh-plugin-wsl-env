@@ -173,7 +173,8 @@ export function sandboxScratchBinds(env: Record<string, string | undefined> | un
  * @returns true when a bind is narrow enough.
  */
 function isScratchDir(directory: string): boolean {
-  return /^\/(tmp|var\/tmp|dev\/shm)\/[^/]/u.test(directory) || /^\/mnt\/[^/]+\/[^/]/u.test(directory);
+  return /^\/(tmp|var\/tmp|dev\/shm)\/[^/]/u.test(directory)
+    || /^\/mnt\/[A-Za-z]\/(?:.*\/)?(?:temp|tmp)(?:\/|$)/iu.test(directory);
 }
 
 /**

@@ -209,6 +209,7 @@ check("a read-only profile grants no scratch bind, another distro's UNC is left 
   assert.ok(foreign);
   assert.deepEqual(foreign.binds, [], "a path in another distro is not translated into a bind here");
   assert.deepEqual(sandboxScratchBinds({ GIT_INDEX_FILE: "C:\\index", GIT_OBJECT_DIRECTORY: "\\wsl.localhost\\ubuntu\\tmp\\index" }, { distro: "ubuntu" }), [], "an area root (`/mnt/c`, `/tmp`) is never the bind");
+  assert.deepEqual(sandboxScratchBinds({ GIT_INDEX_FILE: "C:\\Users\\alice\\.ssh\\index", GIT_OBJECT_DIRECTORY: "C:\\Windows\\System32\\objects" }), [], "a non-temp host drive path is not scratch");
   assert.deepEqual(sandboxScratchBinds({ GIT_INDEX_FILE: "\\wsl.localhost\\ubuntu\\etc\\index" }), [], "a non-temp distro path is not scratch");
   assert.deepEqual(sandboxScratchBinds({ GIT_INDEX_FILE: "\\wsl.localhost\\ubuntu\\tmp\\dsh\\index" }, { grantsTemp: false }), [], "a profile without a writable mount binds nothing");
 });

@@ -743,20 +743,29 @@ drop_staging() {
 # native agent's STAGING_BASE_BYTES, so both agents name and sweep a long
 # file's staging dir the same way (and never exceed NAME_MAX).
 staging_base() {
-  local full b last
+  local full b b65 next last
   full=$1
   b=$(printf '%s' "$full" | LC_ALL=C cut -c1-64)
-  [ "$b" = "$full" ] && { printf '%s' "$full"; return 0; }
-  # Drop trailing continuation bytes (10xxxxxx), then the lead byte they
-  # belonged to: the cut landed inside one character.
-  while :; do
-    last=$(printf '%s' "$b" | LC_ALL=C tail -c 1 | od -An -tu1 | tr -d ' \n')
-    case $last in ''|*[!0-9]*) break ;; esac
-    [ "$last" -ge 128 ] && [ "$last" -lt 192 ] || break
-    b=${b%?}
-  done
-  last=$(printf '%s' "$b" | LC_ALL=C tail -c 1 | od -An -tu1 | tr -d ' \n')
-  case $last in ''|*[!0-9]*) ;; *) [ "$last" -ge 192 ] && b=${b%?} ;; esac
+  b65=$(printf '%s' "$full" | LC_ALL=C cut -c1-65)
+  [ "$b65" = "$b" ] && { printf '%s' "$full"; return 0; }
+  next=$(printf '%s' "$b65" | LC_ALL=C tail -c 1 | od -An -tu1 | tr -d ' \n')
+  case $next in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$next" -ge 128 ] && [ "$next" -lt 192 ]; then
+        # The 64-byte cut landed mid-character (byte 65 is a UTF-8 continuation
+        # byte 10xxxxxx): drop trailing continuation bytes and their lead byte.
+        while :; do
+          last=$(printf '%s' "$b" | LC_ALL=C tail -c 1 | od -An -tu1 | tr -d ' \n')
+          case $last in ''|*[!0-9]*) break ;; esac
+          [ "$last" -ge 128 ] && [ "$last" -lt 192 ] || break
+          b=${b%?}
+        done
+        last=$(printf '%s' "$b" | LC_ALL=C tail -c 1 | od -An -tu1 | tr -d ' \n')
+        case $last in ''|*[!0-9]*) ;; *) [ "$last" -ge 192 ] && b=${b%?} ;; esac
+      fi
+      ;;
+  esac
   printf '%s' "$b"
 }
 

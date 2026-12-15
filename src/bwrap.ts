@@ -263,5 +263,14 @@ export function bwrapArgvPrefix(policy: { mode: string, workspaceRoot: string },
  * @returns the private run directory, or undefined.
  */
 export function prefixPrivateRunDir(argvPrefix: readonly string[]): string | undefined {
-  return argvPrefix[0] === "bwrap" && argvPrefix.includes(AGENT_PRIVATE_RUN_DIR) ? AGENT_PRIVATE_RUN_DIR : undefined;
+  const bwrapAt = argvPrefix.findIndex((arg) => arg === "bwrap" || arg.endsWith("/bwrap"));
+  if (bwrapAt < 0) return undefined;
+  const separator = argvPrefix.indexOf("--", bwrapAt + 1);
+  const limit = separator < 0 ? argvPrefix.length : separator;
+  for (let index = bwrapAt + 1; index + 1 < limit; index += 1) {
+    if (argvPrefix[index] === "--tmpfs" && argvPrefix[index + 1] === AGENT_PRIVATE_RUN_DIR) {
+      return AGENT_PRIVATE_RUN_DIR;
+    }
+  }
+  return undefined;
 }

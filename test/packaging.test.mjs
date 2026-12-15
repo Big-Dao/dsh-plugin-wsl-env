@@ -22,6 +22,20 @@ import { bin, home, stateDir, disposeDoctorFixture } from "./doctor-fixture.mjs"
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Windows resolves `npm` to npm.cmd, which execFile cannot spawn without a shell.
 const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
+/**
+ * The one entry of `npm pack --json`. npm 11 prints an array; npm 12 prints
+ * an object keyed by package name (seen on 2026-12-16 with npm 12.2.0, where
+ * the array read made every packaging check fail locally while CI's npm 11
+ * stayed green). Either way this package packs exactly one entry.
+ * @param {string} raw - the command's stdout.
+ * @returns {unknown} the manifest entry.
+ */
+function firstPackEntry(raw) {
+  const parsed = /** @type {unknown} */ (JSON.parse(raw));
+  if (Array.isArray(parsed)) return parsed[0];
+  if (parsed !== null && typeof parsed === "object") return Object.values(parsed)[0];
+  return undefined;
+}
 const cache = mkdtempSync(join(tmpdir(), "dsh-pack-cache-"));
 
 let passed = 0;
@@ -51,8 +65,7 @@ try {
     // `.cmd` shims cannot be spawned directly on Windows; the shell resolves it.
     shell: process.platform === "win32",
   });
-  const parsed = /** @type {Array<{ files: Array<{ path: string }>, unpackedSize?: number }>} */ (JSON.parse(raw));
-  manifest = parsed[0];
+  manifest = /** @type {{ files: Array<{ path: string }>, unpackedSize?: number }} */ (firstPackEntry(raw));
 } finally {
   rmSync(cache, { recursive: true, force: true });
 }
@@ -193,8 +206,7 @@ try {
         encoding: "utf8",
         env: { ...process.env, npm_config_cache: cache, npm_config_logs_dir: join(cache, "logs") },
       });
-      const parsed = /** @type {Array<{ filename: string }>} */ (JSON.parse(raw));
-      const manifest = parsed[0];
+      const manifest = /** @type {{ filename: string }} */ (firstPackEntry(raw));
       assert.ok(manifest !== undefined, "npm pack printed one manifest");
       const tarball = join(dir, manifest.filename);
       const listing = execFileSync("tar", ["-tvf", tarball], { encoding: "utf8" });
@@ -275,7 +287,7 @@ try {
         env: { ...process.env, npm_config_cache: cache, npm_config_logs_dir: join(cache, "logs") },
         shell: process.platform === "win32",
       });
-      const packInfo = /** @type {Array<{ filename: string }>} */ (JSON.parse(packRaw))[0];
+      const packInfo = /** @type {{ filename: string }} */ (firstPackEntry(packRaw));
       assert.ok(packInfo !== undefined && packInfo.filename.length > 0, "npm pack emitted a tarball filename");
 
       mkdirSync(join(dir, "isolated"), { recursive: true });

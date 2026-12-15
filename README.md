@@ -20,11 +20,11 @@
 
 | Before: commands hit CMD/PowerShell and files cross a 9p share | After: desktop UI stays on Windows; commands, files & sandbox live in ext4 |
 |---|---|
-| ![Without the plugin: the desktop app runs entirely on Windows — commands land in CMD/PowerShell, files reach the distro over a 9p share](docs/screenshots/without-plugin.svg) | ![With the plugin: the GUI and model calls stay on Windows, commands and files run in the distro, joined by one stdio pipe](docs/screenshots/with-plugin.svg) |
+| ![Without the plugin: the desktop app runs entirely on Windows — commands land in CMD/PowerShell, files reach the distro over a 9p share](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/without-plugin.svg) | ![With the plugin: the GUI and model calls stay on Windows, commands and files run in the distro, joined by one stdio pipe](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/with-plugin.svg) |
 
 ---
 
-**See it in 22 seconds** — a real capture: open a WSL folder, ask for one command, then read the raw `bash` tool call in **Trajectory** (a POSIX command, not PowerShell) and the distro login shell behind the session: [GIF](docs/screenshots/demo.gif) · [Chinese GIF](docs/screenshots/demo.zh.gif) · [MP4](docs/screenshots/demo.mp4)
+**See it in 22 seconds** — a real capture: open a WSL folder, ask for one command, then read the raw `bash` tool call in **Trajectory** (a POSIX command, not PowerShell) and the distro login shell behind the session: [GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.gif) · [Chinese GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.zh.gif) · [MP4](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.mp4)
 
 - **Native ext4 speed without the 9p tax** ([benchmarks](docs/PERFORMANCE.md)): the built-in static musl resident agent reads and writes ext4 directly — `stat` p95 **2.7 ms**, `listDir` **5.1 ms**, 16 concurrent reads **2.4–4.1 ms**, 200-symlink listing **6.1 ms**; Git snapshot calls drop from **~232 ms → ~1.6 ms** (saving >1.4 s per snapshot).
 - **In-distro kernel sandboxing & credential hiding**: confined sessions run under `bubblewrap` + a `systemd` user scope (`sessionSandbox: auto`, failing back to per-command isolation automatically and failing closed if `bwrap` is missing). Supports `denyReads` (hide `~/.ssh`, `.env`, etc.), `socketIsolation`, `interopVisibility`, and `networkIsolation` (`--unshare-net`), while honestly reporting `enforcement: partial`.
@@ -43,11 +43,11 @@ Developing a WSL 2 repository with a Windows desktop coding agent normally trigg
 
 | Visual sandbox & cache policy card | Sidebar one-click diagnostics & health |
 |---|---|
-| ![Sidebar sandbox and toolchain cache policy card: posture presets, writableRoots, and denyReads](docs/screenshots/policy-card.png) | ![Sidebar WSL environment panel showing distro health and full diagnostic check details](docs/screenshots/wsl-panel.png) |
+| ![Sidebar sandbox and toolchain cache policy card: posture presets, writableRoots, and denyReads](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/policy-card.png) | ![Sidebar WSL environment panel showing distro health and full diagnostic check details](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/wsl-panel.png) |
 | **Picker lists installed WSL distros** | **Native Linux terminal opens in the session** |
-| ![The directory picker listing Windows paths and installed WSL distros](docs/screenshots/picker.png) | ![The GUI terminal running native Linux toolchains inside the distro workspace](docs/screenshots/terminal.png) |
+| ![The directory picker listing Windows paths and installed WSL distros](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/picker.png) | ![The GUI terminal running native Linux toolchains inside the distro workspace](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/terminal.png) |
 | **Sidebar file tree & code preview from ext4** | **`probe:sandbox` kernel confinement verified** |
-| ![The GUI file tree and code preview served directly from distro ext4](docs/screenshots/preview.png) | ![Live bubblewrap sandbox probe passing all checks and blocking out-of-workspace writes](docs/screenshots/sandbox.png) |
+| ![The GUI file tree and code preview served directly from distro ext4](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/preview.png) | ![Live bubblewrap sandbox probe passing all checks and blocking out-of-workspace writes](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/sandbox.png) |
 
 The full value case and trade-offs are in [docs/VALUE.md](docs/VALUE.md).
 

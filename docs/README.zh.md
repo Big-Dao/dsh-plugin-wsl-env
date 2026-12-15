@@ -20,9 +20,9 @@
 
 | 安装前：命令落入 CMD/PowerShell，文件经 9p 跨界共享 | 安装后：界面留在 Windows，命令、文件与沙箱留在发行版 ext4 |
 |---|---|
-| ![没有插件：桌面应用全部运行在 Windows——命令落在 CMD/PowerShell，文件经 9p 共享访问发行版](screenshots/without-plugin.zh.svg) | ![有插件：界面与模型调用留在 Windows，命令与文件进发行版，中间只有一条 stdio 管道](screenshots/with-plugin.zh.svg) |
+| ![没有插件：桌面应用全部运行在 Windows——命令落在 CMD/PowerShell，文件经 9p 共享访问发行版](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/without-plugin.zh.svg) | ![有插件：界面与模型调用留在 Windows，命令与文件进发行版，中间只有一条 stdio 管道](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/with-plugin.zh.svg) |
 
-**先看 22 秒**：真实录屏——打开 WSL 目录、让模型跑一条命令，再在**轨迹**里看原始 `bash` 工具调用（POSIX 命令，不是 PowerShell）和会话背后的发行版登录 shell： [中文 GIF](screenshots/demo.zh.gif) · [英文 GIF](screenshots/demo.gif) · [MP4](screenshots/demo.zh.mp4)
+**先看 22 秒**：真实录屏——打开 WSL 目录、让模型跑一条命令，再在**轨迹**里看原始 `bash` 工具调用（POSIX 命令，不是 PowerShell）和会话背后的发行版登录 shell： [中文 GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.zh.gif) · [英文 GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.gif) · [MP4](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.zh.mp4)
 
 ---
 
@@ -43,11 +43,11 @@
 
 | 可视化沙箱与工具链缓存策略 | 侧边栏一键诊断与环境健康度 |
 |---|---|
-| ![侧边栏沙箱与工具链缓存策略卡片：一键切换安全档位、配置 writableRoots 与 denyReads](screenshots/policy-card.png) | ![侧边栏 WSL 环境面板：发行版诊断状态与 39 项环境检查明细](screenshots/wsl-panel.png) |
+| ![侧边栏沙箱与工具链缓存策略卡片：一键切换安全档位、配置 writableRoots 与 denyReads](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/policy-card.png) | ![侧边栏 WSL 环境面板：发行版诊断状态与 39 项环境检查明细](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/wsl-panel.png) |
 | **目录选择器原生识别 WSL 发行版** | **在当前发行版目录打开 Linux 终端** |
-| ![目录选择器直接列出 Windows 路径与已安装 WSL 发行版](screenshots/picker.png) | ![GUI 终端直接在发行版会话工作区中运行原生 Linux 工具链](screenshots/terminal.png) |
+| ![目录选择器直接列出 Windows 路径与已安装 WSL 发行版](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/picker.png) | ![GUI 终端直接在发行版会话工作区中运行原生 Linux 工具链](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/terminal.png) |
 | **侧边栏直连 ext4 文件树与代码预览** | **`probe:sandbox` 实测沙箱越界拦截** |
-| ![GUI 文件树与代码预览通过经路由的根文件系统直连发行版 ext4](screenshots/preview.png) | ![bubblewrap 沙箱实测全部校验项通过，内核拒绝工作区外越界写入](screenshots/sandbox.png) |
+| ![GUI 文件树与代码预览通过经路由的根文件系统直连发行版 ext4](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/preview.png) | ![bubblewrap 沙箱实测全部校验项通过，内核拒绝工作区外越界写入](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/sandbox.png) |
 
 完整价值论证与权衡分析见 [VALUE.zh.md](VALUE.zh.md)。
 

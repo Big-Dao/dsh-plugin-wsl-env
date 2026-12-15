@@ -1,10 +1,10 @@
 /**
  * Style and packaging checks, with no dependencies.
  *
- * Runtime dependencies are declared in package.json; there is no third-party linter
- * or formatter; devDependencies are pinned only for TypeScript, Playwright,
- * and real-peer composition tests. What the editor config promises, and what
- * npm will actually pack, is checked here instead:
+ * Runtime dependencies are declared in package.json. TypeScript is linted by
+ * ESLint (`scripts/lint-ts-rules.mjs`); there is no formatter, and the checks
+ * below stay on Node builtins. What the editor config promises, and what npm
+ * will actually pack, is checked here instead:
  *
  *   1. LF line endings, a final newline, no trailing whitespace (Markdown excepted,
  *      where two trailing spaces are a hard line break), no tabs in code or YAML,
@@ -26,7 +26,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -70,18 +70,21 @@ function check(name, offenders, total) {
 }
 
 const BOM = "\uFEFF";
-const CRLF_EXTENSIONS = [".js", ".mjs", ".json", ".yml", ".yaml", ".sh", ".md", ".editorconfig", ""];
+const CRLF_EXTENSIONS = [".js", ".mjs", ".json", ".yml", ".yaml", ".sh", ".md", ".ts", ".rs", ".toml", ""];
 /** @param {string} file - the tracked path. @returns {boolean} whether it is code/config. */
-const isSource = (file) => [".js", ".mjs", ".json", ".yml", ".yaml"].includes(extension(file));
+const isSource = (file) => [".js", ".mjs", ".json", ".yml", ".yaml", ".ts", ".rs"].includes(extension(file));
 /** @param {string} file - the tracked path. @returns {boolean} whether it is Markdown. */
 const isMarkdown = (file) => file.endsWith(".md");
 /**
+ * The LAST suffix, as `path.extname` reads it: `.test.mjs` is `.mjs`,
+ * `cordis.patch.yml` is `.yml`, `main.d.ts` is `.ts`. The first-dot reading
+ * returned `.test.mjs` and `.patch.yml`, which matched no list, and silently
+ * exempted most of the tree from the LF and tab checks.
  * @param {string} file - the tracked path.
  * @returns {string} its extension, dot included, or "" when it has none.
  */
 function extension(file) {
-  const base = file.slice(file.lastIndexOf("/") + 1);
-  return base.startsWith(".") ? base : base.includes(".") ? base.slice(base.indexOf(".")) : "";
+  return extname(file);
 }
 
 /** @type {Map<string, string>} */
@@ -108,7 +111,9 @@ check(
 );
 check(
   "no tab characters in code or YAML",
-  [...texts].filter(([file, text]) => isSource(file) && text.includes("\t")).map(([file]) => file),
+  // `docs/upstream/` holds extracted upstream sources kept verbatim for
+  // reference, not plugin-authored text.
+  [...texts].filter(([file, text]) => isSource(file) && !file.startsWith("docs/upstream/") && text.includes("\t")).map(([file]) => file),
 );
 check(
   "no UTF-8 BOM",
@@ -313,4 +318,3 @@ check("peer and dev dependency version policy holds", peerPolicyDrift, peerPolic
 const failed = results.filter((result) => result.offenders.length > 0).length;
 console.log(`\n${results.length - failed}/${results.length} style and packaging checks pass`);
 if (failed > 0) process.exit(1);
-if (failed > 0) process.exitCode = 1;

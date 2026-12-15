@@ -57,12 +57,22 @@ const PAIRS = [
   ["docs/API.md", "docs/API.zh.md"],
   ["docs/ARCHITECTURE.md", "docs/ARCHITECTURE.zh.md"],
   ["docs/VALUE.md", "docs/VALUE.zh.md"],
+  ["docs/RELEASING.md", "docs/RELEASING.zh.md"],
+  ["docs/DETAIL.md", "docs/DETAIL.zh.md"],
+  ["docs/EXEC-HOST-TOOLS.md", "docs/EXEC-HOST-TOOLS.zh.md"],
   ["CONTRIBUTING.md", "CONTRIBUTING.zh.md"],
   ["SECURITY.md", "SECURITY.zh.md"],
   ["SUPPORT.md", "SUPPORT.zh.md"],
   ["CODE_OF_CONDUCT.md", "CODE_OF_CONDUCT.zh.md"],
 ];
 const SCOPE_FILES = PAIRS.flat();
+
+/**
+ * Pairs whose Chinese side is an explicit SUMMARY of the English document (it
+ * says so in its first lines) rather than a translation. They take every
+ * rule but R5 heading parity, which only a full translation can satisfy.
+ */
+const SUMMARY_ZH = new Set(["docs/RELEASING.zh.md"]);
 
 /**
  * The value sets CONFIGURATION.zh.md owns, one entry per checked key. Values
@@ -237,7 +247,9 @@ const scanVarsIn = (directory) => {
     for (const m of text.matchAll(/DSH_[A-Z_]+/g)) truthVars.add(m[0]);
   }
 };
-for (const dir of ["src", "scripts"]) scanVarsIn(join(ROOT, dir));
+// `test/probe/` too: the probe scripts define the `DSH_*` knobs the release
+// checklist names, and a checklist that cannot mention them is not a checklist.
+for (const dir of ["src", "scripts", "test/probe"]) scanVarsIn(join(ROOT, dir));
 for (const name of SCOPE_FILES) {
   const text = read(join(ROOT, name));
   for (const m of text.matchAll(/DSH_[A-Z_]+/g)) {
@@ -268,6 +280,7 @@ for (const name of SCOPE_FILES) {
 // R5 — the pairs stay complete against each other.
 const headingCount = (text) => stripFences(text).match(/^## /gm)?.length ?? 0;
 for (const [en, zh] of PAIRS) {
+  if (SUMMARY_ZH.has(zh)) continue;
   const enText = read(join(ROOT, en));
   const zhText = read(join(ROOT, zh));
   const [enHeadings, zhHeadings] = [headingCount(enText), headingCount(zhText)];

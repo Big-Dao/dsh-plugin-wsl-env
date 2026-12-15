@@ -75,7 +75,7 @@ jobs:
       # tests run the loader's REAL patch algorithm (`@deepseek-ai/cordis-plugin-include`)
       # and the fake agent runners exercise the service shapes. `pnpm install
       # --frozen-lockfile` reproduces the locked tree; the runtime package itself
-      # still ships zero dependencies.
+      # still ships only its declared runtime dependencies.
       #
       # pnpm 11.7's lockfile supply-chain re-verification ignores the
       # minimumReleaseAgeExclude entries (see release.yml and
@@ -156,8 +156,12 @@ jobs:
         with:
           node-version: "24"
           # no pnpm install in this job: no store to cache
+      # The crate's own unit tests (deadline/lock/base64/frame-count/read
+      # window) never ran in CI before: only the integration suite did.
+      - name: Unit-test the crate
+        run: cargo test --locked --manifest-path agent/native/crate/Cargo.toml
       - name: Build the native agent
-        run: cargo build --release --manifest-path agent/native/crate/Cargo.toml
+        run: cargo build --release --locked --manifest-path agent/native/crate/Cargo.toml
       - name: Test the source-built binary
         run: node agent/native/crate/test.mjs agent/native/crate/target/release/dsh-wsl-agent
       - name: Test the committed package binary

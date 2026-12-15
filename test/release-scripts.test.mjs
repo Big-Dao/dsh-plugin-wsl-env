@@ -26,9 +26,13 @@ const SCRATCH = join(ROOT, "test", "probe", ".scratch");
 mkdirSync(SCRATCH, { recursive: true });
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const ALLOWLIST = JSON.parse(readFileSync(join(ROOT, "test", "coverage-allowlist.json"), "utf8")).modules ?? {};
-/** Modules the gate must see: every lib/*.js that is not allowlisted. */
+/** Modules exempt ENTIRELY (string entries); a scoped object entry stays measured and policed. */
+const EXEMPT = Object.entries(ALLOWLIST).filter(([, entry]) => typeof entry === "string").map(([name]) => name);
+/** Scoped entries: measured on their own floors. */
+const SCOPED = /** @type {Record<string, { line?: number, branch?: number, function?: number }>} */ (Object.fromEntries(Object.entries(ALLOWLIST).filter(([, entry]) => typeof entry === "object")));
+/** Modules the gate must see: every lib/*.js that is not exempt. */
 const MEASURED = readdirSync(join(ROOT, "lib"))
-  .filter((name) => name.endsWith(".js") && !(name in ALLOWLIST))
+  .filter((name) => name.endsWith(".js") && !EXEMPT.includes(name))
   .sort();
 
 /**
@@ -245,7 +249,22 @@ check("coverage-gate accepts a complete lcov report and writes no summary withou
   const out = run("coverage-gate.mjs", ["--", ...fakeCoverage(PASSING_LCOV)]);
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /every shipped module is measured or allowlisted/);
-  assert.match(out.stdout, new RegExp(`${MEASURED.length} of ${MEASURED.length + Object.keys(ALLOWLIST).length} shipped module\\(s\\) measured, ${Object.keys(ALLOWLIST).length} allowlisted`));
+  assert.match(out.stdout, new RegExp(`${MEASURED.length} of ${MEASURED.length + EXEMPT.length} shipped module\\(s\\) measured, ${EXEMPT.length} allowlisted`));
+});
+
+check("coverage-gate polices a scoped allowlist entry on its own floors, and still requires it measured", () => {
+  const [scoped, floors] = Object.entries(SCOPED)[0] ?? [];
+  assert.ok(scoped !== undefined && floors !== undefined, "the allowlist carries a scoped entry");
+  // Above its floors: accepted. Below the line floor it named: refused.
+  const passing = [lcovRecord(scoped, 90), ...PASSING_LCOV.filter((record) => !record.includes(`SF:lib/${scoped}`))];
+  assert.equal(run("coverage-gate.mjs", ["--", ...fakeCoverage(passing)]).status, 0);
+  const low = [lcovRecord(scoped, Math.max(1, (floors.line ?? 85) - 10)), ...PASSING_LCOV.filter((record) => !record.includes(`SF:lib/${scoped}`))];
+  const refused = run("coverage-gate.mjs", ["--", ...fakeCoverage(low)]);
+  assert.equal(refused.status, 1, "a scoped entry is not a blank cheque");
+  assert.match(refused.stderr, new RegExp(`${scoped}: line \\d+\\.\\d\\d% < ${floors.line ?? 85}% floor`));
+  const unmeasured = run("coverage-gate.mjs", ["--", ...fakeCoverage(PASSING_LCOV.filter((record) => !record.includes(`SF:lib/${scoped}`)))]);
+  assert.equal(unmeasured.status, 1);
+  assert.match(unmeasured.stderr, new RegExp(`${scoped}: not measured`));
 });
 
 check("coverage-gate fails a module below the per-module floors", () => {

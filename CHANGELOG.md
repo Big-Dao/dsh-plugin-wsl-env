@@ -16,6 +16,88 @@ were part of the record.
 
 ## [Unreleased]
 
+### Security
+
+- **`wsl_doctor` can no longer be pointed at a host option.** The `distro`
+  argument travels as `--distro <name>` and is validated as a plain distro
+  token before any subprocess starts; the doctor's `.mjs` transport seam only
+  arms under `DSH_WSL_DOCTOR_SEAM=1` (#148).
+- **The shell agent's private run directory left the shared `/tmp`.** The
+  script snapshot its filesystem workers execute, their argv files and the
+  staging pointer now live under the user's runtime/state directory (a
+  private tmpfs inside a confined resident), and every worker re-verifies its
+  snapshot's digest before running; the staging pointer is shape-checked
+  before any `rm -rf` (#148).
+- **A per-command confined launch applies its environment inside bwrap** (as
+  `--setenv`) instead of through an `env` prefix that ran outside the
+  namespace, where a forwarded `PATH`/`LD_PRELOAD` could substitute the
+  program that builds the sandbox; the resident path forwards exactly the
+  names the one-shot path's `WSLENV` admits (#148).
+- **The interop and drive masks are read-only tmpfses**, and `/run/WSL` is
+  masked only when the distro has it (the probe reports it), so a strict
+  profile no longer fails to start on an interop-disabled distro (#148).
+- **One-shot launches always name `WSLENV`** — empty when nothing is
+  forwarded — so the host's own list never imports its secrets (#148).
+- **`rg --pre`, `--hostname-bin` and `--config-path` are refused** on the
+  routed search, and `rg -e --` no longer reads `--` as the terminator
+  (#148).
+- **Scratch binds are narrow:** only below `/tmp`, `/var/tmp`, `/dev/shm` or
+  a `/mnt/<drive>` directory, never an area root, never another distro's UNC,
+  and never in a `read-only` profile; a foreign-distro UNC argument is left
+  untranslated (#148).
+- **The native agent cache moved to `~/.local/lib/dsh-wsl/agent/`** (outside
+  the one-click `~/.cache` writable root); the binary lands as a non-executable
+  temp file, is verified, then moved into place; the copy has a deadline and
+  an empty answer is not cached forever (#148).
+- **Doctor quoting:** paths interpolated into `sh -c` are single-quoted, the
+  smoke temp dir is shape-checked before `rm -rf`, `USERPROFILE` is refused
+  when it carries a cmd metacharacter, and `--redact` now also matches the
+  JSON-escaped spelling of every home (#148).
+
+### Fixed
+
+- **Shell agent:** the output capture reads at most `maxout + 1` BYTES
+  (`iflag=count_bytes`), so line-buffered output is no longer cut short
+  while reported untruncated; a failed argv decode consumes the frame's
+  stdin line; `cd --` and silenced stdout for the request cwd; `foo..bar`
+  is an ordinary name for `realpath`; staging names are cut to 64 bytes on a
+  UTF-8 boundary like the native agent (#149).
+- **Native agent:** frame item counts are capped before any reservation,
+  `EXEC`/`FS`/`FSB` payloads decode strictly, `SETENV` validates its name,
+  `read` fills the window across short reads and retries `EINTR`, and a
+  poisoned lock no longer cascades. `cargo test` now runs in CI, the release
+  gates and `native:rebuild` (#149, #152).
+- **Stale session scopes:** the sweep and the doctor report count the
+  `environment-wsl` daemon as a live owner, and both run under a `degraded`
+  user manager (#149).
+- **Lifecycle:** the daemon/Node/ripgrep staging promises are no longer bound
+  to the first caller's abort; the stdin copy handles `EPIPE`, has a deadline
+  and bounded capture; the archive download is bounded; the doctor collector
+  escalates to `SIGKILL` and stops buffering past the cap; the watcher uses a
+  `mktemp -d` state dir, kills its heartbeat first and exits when the host
+  stops reading; `collectedAgentExec` treats a `0` cap as unbounded and
+  releases a cancelled `waitForExit`; `FSB` frames relabel and replay
+  read-only batches (#149).
+- **Filesystem contract:** `streamText` errors raised during iteration,
+  `resolve`/`lstat`/`checkedTarget`/`watch` translation failures and a
+  cancelled batch all surface as the peer's `FsError` dialect; `lstat` reads
+  host-joined spellings; Linux paths behind a UNC stay case-sensitive in
+  world-key comparisons; a move into a Windows drive path reaches the
+  substrate as the distro's `/mnt` spelling; `shell-env` and the auto-preset
+  wrapper respect teardown (#150).
+- **Policy card:** opening the sidebar no longer boots a stopped distro to
+  detect caches; probe answers are sequenced and dropped when superseded;
+  custom paths no longer wear the missing mark; a partially configured preset
+  stays removable; the directory flow's disposers ride the plugin lifetime
+  (#151).
+- **Doctor:** profile patch scanning parses YAML instead of matching regular
+  expressions; the duplicate `runtime.scopes` row and the inverted sandbox
+  retry condition are fixed (#151).
+- **Gates:** a scoped coverage allowlist entry is policed on its own floors
+  and must be measured; `test/style.mjs` reads the LAST suffix (`.ts`, `.rs`,
+  `.test.mjs`, `.patch.yml` are checked now); `client/**` triggers the cloud
+  gate; three bilingual doc pairs joined the consistency gate (#152).
+
 ## [0.37.1] - 2026-12-15
 
 This patch release fixes live plugin upgrades failing during enable when an

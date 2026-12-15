@@ -51,8 +51,9 @@ pnpm runs the scripts in this repository, pinned through the `packageManager`
 field (corepack resolves it). Treat `pnpm run <script>` as the reference
 toolchain.
 
-There is no ESLint and no Prettier. The checks that would normally need them
-are built from Node builtins instead. `test/style.mjs` verifies the rules
+Lint is ESLint with typescript-eslint (`pnpm run lint:style` runs
+`scripts/lint-ts-rules.mjs` over `src/`); there is no Prettier. The remaining
+checks are built from Node builtins: `test/style.mjs` verifies the rules
 `.editorconfig` states, and it checks that every `files` entry still matches
 tracked content and every `exports` target still exists. The syntax pass inside
 `pnpm test` uses Node's own parser.

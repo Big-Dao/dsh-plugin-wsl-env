@@ -66,7 +66,7 @@ closed without a published advisory.
 
 In scope:
 
-- the plugin's own code under `lib/`;
+- the plugin's own code (`src/`, `client/`) and its compiled, shipped artifacts (`lib/`, `client.js`);
 - the published package `dsh-plugin-wsl-env`.
 
 Out of scope:
@@ -86,7 +86,7 @@ process inside the distro can still start a Windows program through WSL interop,
 for example `/mnt/c/.../*.exe`. That program runs outside the Linux sandbox.
 
 This is a documented design boundary, not a vulnerability by itself. The command
-`npm run probe:sandbox` demonstrates it on your machine when run from inside the
+`pnpm run probe:sandbox` demonstrates it on your machine when run from inside the
 distro, where `bubblewrap` and `node` must be installed; the README states it in
 its Sandbox section.
 
@@ -171,7 +171,8 @@ The remaining boundaries, listed as they are:
 - **`/proc`**: the session runtime builds no PID namespace, so `/proc` lists
   every process. Measured on WSL kernel 6.18.58.1, a process inside the sandbox
   cannot read an outside same-user process's `/proc/<pid>/root`, `cwd` or
-  `environ`; older WSL kernels are unverified. This is the sandbox's existing
+  `environ` (the `cmdline` and `fd` listings stay readable); older WSL kernels
+  are unverified. This is the sandbox's existing
   boundary as a whole, not `denyReads`' alone.
 - **Out of scope**: the list does not touch tokens in environment variables and
   does not reach the root plane (the GUI file tree, the directory picker, a

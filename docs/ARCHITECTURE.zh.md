@@ -395,6 +395,8 @@ src/wsl-doctor-tool.ts       the `wsl_doctor` model tool row (in-process diagnos
 src/wsl-filesystem.ts        WslFileSystem (ctx.fs)
 src/wsl-shell.ts             WslShellExecutor (ctx.shell)
 src/wsl.ts                   wsl.exe interop primitives (no DSH imports)
+src/yaml-scan.ts             read-only YAML AST row scanners shared by the
+                             preset helper, doctor and policy editor
 ```
 
 `package.json` 仅随包发布仓库树中的指定子集；`files` 列表即发布契约，一旦其中条目不再匹配任何受跟踪文件，`pnpm run lint:style` 将直接报错失败。

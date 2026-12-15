@@ -35,7 +35,7 @@ test("findPairDeep and scalarText read values without turning empty values into 
   const doc = parseDocument("rows:\n  - id: a\n    writableRoots: []\n    mode: strict\n    empty:\n");
   const row = findRowDeep(doc.contents, "a");
   assert.ok(row !== undefined);
-  assert.equal(findPairDeep(row, "mode")?.value?.value, "strict");
+  assert.equal(scalarText(findPairDeep(row, "mode")?.value), "strict");
   assert.equal(scalarText(findPairDeep(row, "empty")?.value), undefined);
   assert.ok(findPairDeep(row, "writableRoots") !== undefined, "an empty value still has a pair");
   assert.equal(scalarText(row.get("id", true)), "a");

@@ -22,6 +22,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, isSeq, parseDocument, type Node, type YAMLMap, type YAMLSeq } from "yaml";
 import { validateDenyReadsConfig } from "./deny-reads.js";
 import { DEFAULT_WSL_PATH, runCapture } from "./wsl.js";
+import { findRowDeep } from "./yaml-scan.js";
 
 /** Socket masking mode on `wsl-shell`, `wsl-fs`, and `fs-routing`. */
 export type SocketIsolationMode = "off" | "session-bus" | "strict";
@@ -593,27 +594,6 @@ function findTopLevelRow(doc: YamlDoc, id: string): RowMap | undefined {
   for (let index = seq.items.length - 1; index >= 0; index -= 1) {
     const item = seq.items[index];
     if (isMap(item) && item.get("id") === id) return item;
-  }
-  return undefined;
-}
-
-/**
- * Depth-first search for the first mapping with the given `id`, including rows
- * nested inside `- insert:` lists (the shipped bundle layer and the preset's
- * plugin list).
- */
-function findRowDeep(node: unknown, id: string): RowMap | undefined {
-  if (isMap(node)) {
-    if (node.get("id") === id) return node;
-    for (const pair of node.items) {
-      const found = findRowDeep(pair.value, id);
-      if (found !== undefined) return found;
-    }
-  } else if (isSeq(node)) {
-    for (const item of node.items) {
-      const found = findRowDeep(item, id);
-      if (found !== undefined) return found;
-    }
   }
   return undefined;
 }

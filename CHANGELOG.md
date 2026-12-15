@@ -18,6 +18,16 @@ were part of the record.
 
 ### Fixed
 
+- **A skipped check no longer exits 1 on the Windows CI leg.** Four
+  script-style suites closed with `if (tally.passed < checks.length)
+  process.exitCode = 1`, which ignored the skip count: on Windows, where the
+  `#!/bin/sh` fake is skipped, a clean "5 checks pass (1 skipped)" exited 1,
+  and the Windows unit job was red on every push from 0.37.1 to 0.38.0 while
+  nothing had failed. `test/skip.mjs` now owns the exit code
+  (`exitCodeFor`: a skip is a verdict, only a check that neither passed nor
+  skipped fails), and `test/skip.test.mjs` pins the contract and refuses the
+  bare comparison anywhere in the suite.
+
 - **The shipped musl agents reproduce from the pinned recipe again.** The
   `native packages` CI job had been red on every push from 0.37.1 through
   0.38.0: the committed `dsh-wsl-agent` binaries were rebuilt from a Cargo

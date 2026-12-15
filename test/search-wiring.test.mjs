@@ -24,7 +24,7 @@ import { DenyReadError, resetDenyReadsCache, resolveDenyMasks } from "../lib/den
 import { t } from "../lib/messages.js";
 import { searchSpawnRewrite } from "../lib/search-route.js";
 import { WslSubprocessRuntime } from "../lib/subprocess.js";
-import { newTally, summaryLine } from "./skip.mjs";
+import { exitCodeFor, newTally, summaryLine } from "./skip.mjs";
 
 /** The distro workspace the search tool searches from. */
 const DISTRO = "ubuntu";
@@ -305,4 +305,4 @@ check("a refused denyReads entry refuses the search through the real wiring, car
 for (const [name, fn] of checks) await runNow(name, fn);
 
 console.log(`\n${summaryLine(tally, "search guard wiring")}`);
-if (tally.passed < checks.length) process.exitCode = 1;
+process.exitCode = exitCodeFor(tally, checks.length);

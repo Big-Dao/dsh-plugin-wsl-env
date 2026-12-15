@@ -21,7 +21,7 @@ import assert from "node:assert/strict";
 import { bwrapProfileArgs } from "../lib/bwrap.js";
 import { isSandboxArgv, sandboxScratchBinds, sandboxSpawnRewrite } from "../lib/sandbox-route.js";
 import { SANDBOX_DISTRO_ENV, markSandboxProfileDistro } from "../lib/sandbox-profile-distro.js";
-import { newTally, runCheck, summaryLine } from "./skip.mjs";
+import { exitCodeFor, newTally, runCheck, summaryLine } from "./skip.mjs";
 
 /** The distro workspace a routed spawn's cwd names. */
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
@@ -280,4 +280,4 @@ check("bwrapProfileArgs output with readonly subpaths, /mnt mask, and denyReads 
 
 for (const [name, fn] of checks) await runCheck(name, fn, tally);
 console.log(`\n${summaryLine(tally, "sandbox route")}`);
-if (tally.passed < checks.length) process.exitCode = 1;
+process.exitCode = exitCodeFor(tally, checks.length);

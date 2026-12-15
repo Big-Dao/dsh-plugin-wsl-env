@@ -105,6 +105,16 @@ were part of the record.
   is red on both sides is reported as an error and never counted as a
   catcher. It exists because the panel detection outage above passed every
   gate: the fix's tests had never been run against the broken parent.
+- **Peer layering is transitive, and the peer-free set is loaded for real.**
+  The layering rule only matched `import … from` on a module's own lines, so
+  the three re-export facades (`fs.ts`, `shell.ts`, `index.ts`) and
+  `wsl-doctor-command.ts` (which borrows the digest from the tool module)
+  were classified as core while reaching a peer one hop away — the same
+  shape as the outage, one import away from repeating it. Reachability now
+  follows imports and re-exports transitively through the shared
+  `scripts/peer-graph.mjs`, the four modules are listed as the layer they
+  are, and the packaging check imports every peer-free `lib/*.js` in the
+  isolated zero-peer directory so the real loader confirms the analyser.
 
 ## [0.37.1] - 2026-12-15
 

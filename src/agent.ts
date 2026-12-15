@@ -2107,6 +2107,12 @@ const REPLAYABLE_FS_OPS = new Set(["stat", "lstat", "list", "realpath", "read"])
  */
 function isReplayableFrame(lines: string[]): boolean {
   const header = lines[0] ?? "";
+  if (header.startsWith("FSB|")) {
+    // A batch is replayable only when EVERY op is: one write among the reads
+    // makes the whole frame a mutation.
+    const ops = lines.slice(1).filter((line) => line.startsWith("OP|"));
+    return ops.length > 0 && ops.every((line) => REPLAYABLE_FS_OPS.has(line.split("|")[1] ?? ""));
+  }
   if (!header.startsWith("FS|")) return false;
   const op = header.split("|")[2];
   return op !== undefined && REPLAYABLE_FS_OPS.has(op);
@@ -2125,7 +2131,7 @@ export function relabelFrame(lines: string[], newId: string): string[] {
     const separator = line.indexOf("|");
     if (separator === -1) return line;
     const kind = line.slice(0, separator);
-    if (kind !== "EXEC" && kind !== "FS" && kind !== "KILL") return line;
+    if (kind !== "EXEC" && kind !== "FS" && kind !== "FSB" && kind !== "KILL") return line;
     const rest = line.slice(separator + 1);
     const pipe = rest.indexOf("|");
     const tail = pipe === -1 ? "" : rest.slice(pipe);

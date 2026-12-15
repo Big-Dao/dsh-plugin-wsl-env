@@ -162,6 +162,14 @@ check("a distro that reads as a doctor option is refused before any subprocess s
   await assert.rejects(doctorReport("ubuntu;rm -rf /", { doctorPath: fakeDoctor("never.mjs", "process.exit(1);") }), /invalid distro name/, "non-token characters are refused");
 });
 
+check("a child that ignores SIGTERM is escalated to SIGKILL and the run still settles", async () => {
+  const script = fakeDoctor("stubborn.mjs", `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); console.log(${JSON.stringify(REPORT)});`);
+  const started = Date.now();
+  const run = await doctorReport("ubuntu", { doctorPath: script, timeoutMs: 300 });
+  assert.ok(Date.now() - started < 10_000, "the collector did not wait for the stubborn child forever");
+  assert.ok(Array.isArray(run.checks), "the report the child printed before the deadline is still parsed");
+});
+
 let failed = 0;
 for (const [name, fn] of checks) await runCheck(name, fn);
 failed = checks.length - passed;

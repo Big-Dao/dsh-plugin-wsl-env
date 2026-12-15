@@ -10,6 +10,7 @@ import * as semver from "semver";
 import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import { findPairDeep, findRowItem, scalarText } from "../yaml-scan.mjs";
 import { socketIsolationProbeScript } from "../../lib/socket-isolation.js";
+import { SCOPE_LIVENESS_GREP, USER_MANAGER_GATE, USER_MANAGER_STATES } from "../../lib/session-scope.js";
 import { ROOT } from "./locale.mjs";
 
 /**
@@ -292,7 +293,10 @@ export const FINDUTILS = /** @type {Record<string, string>} */ ({
  * Exported for the test that runs it against a fake `systemctl`.
  */
 export const STALE_SCOPE_REPORT = [
-  "systemctl --user is-system-running >/dev/null 2>&1 || { echo none; exit 0; }",
+  // `running` or `degraded` only: a degraded user manager still lists units,
+  // and `is-system-running` exits 1 for it.
+  USER_MANAGER_GATE,
+  `case "$state" in ${USER_MANAGER_STATES}) ;; *) echo none; exit 0;; esac`,
   "systemctl --user list-units 'dsh-wsl-*.scope' --all --plain --no-legend --no-pager 2>/dev/null | while read -r unit _; do",
   '  [ -n "$unit" ] || continue',
   '  cg=$(systemctl --user show -p ControlGroup --value "$unit" 2>/dev/null)',
@@ -303,7 +307,7 @@ export const STALE_SCOPE_REPORT = [
   // WSL's own cgroup for non-systemd sessions lists a `0` no process owns;
   // reading its cmdline is noise on stderr, not a finding.
   '      case "$pid" in ""|0|*[!0-9]*) continue ;; esac',
-  "      if tr '\\0' ' ' < \"/proc/$pid/cmdline\" 2>/dev/null | grep -q -e 'wsl-agent.sh' -e 'dsh-wsl-agent'; then alive=1; pids=\"$pids $pid\"; fi",
+      `      if tr '\\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | ${SCOPE_LIVENESS_GREP}; then alive=1; pids="$pids $pid"; fi`,
   '    done < "/sys/fs/cgroup$cg/cgroup.procs"',
   "  fi",
   '  echo "$unit $([ "$alive" -eq 1 ] && echo active || echo stale) pids:${pids:-none}"',

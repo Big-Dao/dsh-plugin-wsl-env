@@ -32,7 +32,7 @@ import { probeSessionRuntime } from "./session-runtime.js";
 import { sessionScopePrefix, sessionScopeStopArgv, sessionScopeUnit, type SessionLimits } from "./session-scope.js";
 import { masksInterop, socketMasksFor, type SocketIsolation } from "./socket-isolation.js";
 import { ensureWritableRoots } from "./writable-roots.js";
-import { DEFAULT_WSL_PATH, linuxHome, runCapture } from "./wsl.js";
+import { DEFAULT_WSL_PATH, linuxHome, raceProbeAbort, runCapture } from "./wsl.js";
 
 /** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
 export const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";
@@ -241,10 +241,21 @@ async function copyStdinToDistro(
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
-    child.stdout?.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr?.on("data", (chunk: Buffer) => err.push(chunk));
-    child.on("error", reject);
+    // A wedged `wsl.exe` would otherwise hang the open (and every concurrent
+    // caller sharing the staged promise) for good.
+    const deadline = setTimeout(() => {
+      child.kill();
+      reject(new Error(`the distro copy did not finish within ${COPY_TIMEOUT_MS}ms`));
+    }, COPY_TIMEOUT_MS);
+    deadline.unref();
+    child.stdout?.on("data", (chunk: Buffer) => { if (out.length < CAPTURE_CHUNKS) out.push(chunk); });
+    child.stderr?.on("data", (chunk: Buffer) => { if (err.length < CAPTURE_CHUNKS) err.push(chunk); });
+    child.on("error", (error) => {
+      clearTimeout(deadline);
+      reject(error);
+    });
     child.on("close", (code) => {
+      clearTimeout(deadline);
       if (code === 0) {
         resolve(Buffer.concat(out).toString("utf8").trim());
       } else {
@@ -252,9 +263,23 @@ async function copyStdinToDistro(
         reject(new Error(`failed to stage environment daemon in distro "${distro || "default"}" (exit ${String(code)})${tail.length > 0 ? `: ${tail}` : ""}`));
       }
     });
+    // The cache script exits WITHOUT reading stdin when its digest already
+    // matches; finishing the payload write against that closed pipe is EPIPE
+    // on stdin, and an unhandled stream error would take the host process
+    // down. The exit code and stdout above already decide the result.
+    child.stdin?.on("error", () => {});
     child.stdin?.end(payload);
   });
 }
+
+/** How long one stdin copy into the distro may take before it is abandoned. */
+const COPY_TIMEOUT_MS = 120_000;
+
+/** How long the managed Node archive download may take before it is abandoned. */
+const FETCH_TIMEOUT_MS = 10 * 60_000;
+
+/** The most stdout/stderr chunks kept from a copy's `sh -c` (diagnostics only). */
+const CAPTURE_CHUNKS = 64;
 
 /** Options for {@link stageEnvironmentDaemon}. */
 export interface StageDaemonOptions {
@@ -295,7 +320,10 @@ export async function stageEnvironmentDaemon(options: StageDaemonOptions): Promi
   const existing = customHooks ? undefined : stagedDaemons.get(cacheKey);
   if (existing !== undefined) return existing;
   const script = environmentDaemonCacheScript(digest, banner?.protocolMajor);
-  const copy = options.copy ?? ((body: string, data: Buffer) => copyStdinToDistro(wslPath, options.distro, body, data, options.signal));
+  // The staged promise is shared by every concurrent caller, so it must not
+  // carry the FIRST caller's signal: its cancellation would kill the copy
+  // under the others. Each caller races its own abort against the shared work.
+  const copy = options.copy ?? ((body: string, data: Buffer, signal?: AbortSignal) => copyStdinToDistro(wslPath, options.distro, body, data, signal));
   const pending = copy(script, bytes).then((linuxPath) => {
     const trimmed = linuxPath.trim();
     if (trimmed.length === 0) {
@@ -309,7 +337,7 @@ export async function stageEnvironmentDaemon(options: StageDaemonOptions): Promi
       if (stagedDaemons.get(cacheKey) === pending) stagedDaemons.delete(cacheKey);
     });
   }
-  return pending;
+  return raceProbeAbort(pending, options.signal);
 }
 
 /** Options for {@link resolveDistroNode}. */
@@ -352,7 +380,7 @@ export async function resolveDistroNode(options: ResolveNodeOptions): Promise<st
   const pending = (async () => {
     let rawVersion = "";
     try {
-      rawVersion = (await runner(probeArgv, options.signal)).trim();
+      rawVersion = (await runner(probeArgv)).trim();
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       throw new Error(
@@ -374,7 +402,7 @@ export async function resolveDistroNode(options: ResolveNodeOptions): Promise<st
       if (verifiedNodes.get(cacheKey) === pending) verifiedNodes.delete(cacheKey);
     });
   }
-  return pending;
+  return raceProbeAbort(pending, options.signal);
 }
 
 /** One target's pinned Node archive from the execution-host bootstrap release. */
@@ -547,7 +575,9 @@ export async function installManagedNode(options: InstallManagedNodeOptions): Pr
   }
 
   const fetchBytes = options.fetchBytes ?? (async (target: string, signal?: AbortSignal) => {
-    const response = await fetch(target, signal === undefined ? {} : { signal });
+    // Bounded: a stalled archive download must not hang the bootstrap for good.
+    const deadline = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+    const response = await fetch(target, { signal: signal === undefined ? deadline : AbortSignal.any([signal, deadline]) });
     if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`);
     return Buffer.from(await response.arrayBuffer());
   });
@@ -651,7 +681,7 @@ export async function resolveDistroRipgrep(options: ResolveRipgrepOptions): Prom
   const customRun = options.run !== undefined;
   if (!customRun) {
     const cached = resolvedRipgreps.get(cacheKey);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) return raceProbeAbort(cached, options.signal);
   }
   const runner = options.run ?? ((argv: string[], signal?: AbortSignal) => runCapture(argv, signal));
   const probeArgv = [
@@ -664,7 +694,9 @@ export async function resolveDistroRipgrep(options: ResolveRipgrepOptions): Prom
     "sh",
     target,
   ];
-  const pending = runner(probeArgv, options.signal)
+  // Shared by concurrent callers: the first one's cancellation must not
+  // kill the probe under the others.
+  const pending = runner(probeArgv)
     .then((raw) => {
       const firstLine = raw.split(/\r?\n/u)[0]?.trim() ?? "";
       return firstLine.length > 0 ? firstLine : undefined;
@@ -678,7 +710,7 @@ export async function resolveDistroRipgrep(options: ResolveRipgrepOptions): Prom
       }
     });
   }
-  return pending;
+  return raceProbeAbort(pending, options.signal);
 }
 
 /** Subset of `ChildProcess` required by {@link WslEnvironmentTransportOptions.spawnProcess}. */

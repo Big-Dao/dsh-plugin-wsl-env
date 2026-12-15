@@ -393,9 +393,13 @@ run_capture() {
     err_fifo="$TMPDIR_AGENT/err.fifo"
     rm -f -- "$out_fifo" "$err_fifo"
     if mkfifo -- "$out_fifo" "$err_fifo" 2>/dev/null; then
-      ( dd bs=4096 count="$((maxout / 4096 + 2))" of="$OUT_FILE" 2>/dev/null; cat >/dev/null ) <"$out_fifo" 2>/dev/null &
+      # Byte-exact: `count_bytes` reads at most maxout+1 BYTES, so a stream of
+      # short reads (line-buffered output) is not cut after a few lines the
+      # way a block-counting dd was, and `wc -c` below still sees the one
+      # extra byte that marks truncation.
+      ( dd bs=4096 iflag=count_bytes count="$((maxout + 1))" of="$OUT_FILE" 2>/dev/null; cat >/dev/null ) <"$out_fifo" 2>/dev/null &
       out_reader=$!
-      ( dd bs=4096 count="$((maxout / 4096 + 2))" of="$ERR_FILE" 2>/dev/null; cat >/dev/null ) <"$err_fifo" 2>/dev/null &
+      ( dd bs=4096 iflag=count_bytes count="$((maxout + 1))" of="$ERR_FILE" 2>/dev/null; cat >/dev/null ) <"$err_fifo" 2>/dev/null &
       err_reader=$!
       spawn_out=$out_fifo
       spawn_err=$err_fifo
@@ -632,9 +636,11 @@ fs_realpath() {
     if r=$(realpath -e -- "$anc" 2>/dev/null); then
       suffix=${p#"$anc"}
       case $suffix in
-        # Mirrors fsio's substring check, ".." inside the missing suffix is a
-        # traversal across a missing directory, refused rather than joined.
-        *..*) fs_fail notfound "cannot resolve \"$p\": parent traversal crosses a missing directory" ;;
+        # Mirrors fsio's segment check: a `..` SEGMENT inside the missing
+        # suffix is a traversal across a missing directory, refused rather
+        # than joined. A name that merely contains two dots (`foo..bar.txt`)
+        # is an ordinary name.
+        */../*|*/..) fs_fail notfound "cannot resolve \"$p\": parent traversal crosses a missing directory" ;;
       esac
       printf '%s' "$r$suffix"
       return 0
@@ -733,6 +739,27 @@ drop_staging() {
   rm -f -- "$TMPDIR_AGENT/staging"
 }
 
+# The first 64 BYTES of a name, cut on a UTF-8 character boundary — the
+# native agent's STAGING_BASE_BYTES, so both agents name and sweep a long
+# file's staging dir the same way (and never exceed NAME_MAX).
+staging_base() {
+  local full b last
+  full=$1
+  b=$(printf '%s' "$full" | LC_ALL=C cut -c1-64)
+  [ "$b" = "$full" ] && { printf '%s' "$full"; return 0; }
+  # Drop trailing continuation bytes (10xxxxxx), then the lead byte they
+  # belonged to: the cut landed inside one character.
+  while :; do
+    last=$(printf '%s' "$b" | LC_ALL=C tail -c 1 | od -An -tu1 | tr -d ' \n')
+    case $last in ''|*[!0-9]*) break ;; esac
+    [ "$last" -ge 128 ] && [ "$last" -lt 192 ] || break
+    b=${b%?}
+  done
+  last=$(printf '%s' "$b" | LC_ALL=C tail -c 1 | od -An -tu1 | tr -d ' \n')
+  case $last in ''|*[!0-9]*) ;; *) [ "$last" -ge 192 ] && b=${b%?} ;; esac
+  printf '%s' "$b"
+}
+
 sweep_staging() {
   # $1 = directory, $2 = base name. Remove this directory's leftover staging
   # dirs whose creating agent is gone — the PID rides the name, and a process
@@ -770,7 +797,7 @@ fs_write() {
   # sit in the target's directory forever and show up in listings. The creating
   # agent's PID rides the name: one whose process is gone is an orphan, so
   # sweep it before staging this write.
-  sweep_staging "$dir" "$base"
+  sweep_staging "$dir" "$(staging_base "$base")"
   if [ ! -d "$dir" ]; then
     # Deliberately NO `mkdir -p`: a typo'd parent chain must refuse (the peer's
     # Node-fs publication fails ENOENT there), not materialize silently. An
@@ -782,7 +809,7 @@ fs_write() {
     }
   fi
   u=$(head -c 8 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
-  staging="$dir/.$base.$$.${u:-0}.tmpdir"
+  staging="$dir/.$(staging_base "$base").$$.${u:-0}.tmpdir"
   printf '%s' "$staging" >"$TMPDIR_AGENT/staging"
   mkdir -- "$staging" 2>"$ERR_FILE" || {
     # A read-only bind names itself here — the kernel refusing what the policy
@@ -945,9 +972,9 @@ fs_move() {
       fs_fail stale "cannot move \"$src\" to \"$dst\": file no longer exists"
     fi
   fi
-  sweep_staging "$ddir" "$dbase"
+  sweep_staging "$ddir" "$(staging_base "$dbase")"
   u=$(head -c 8 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
-  staging="$ddir/.$dbase.$$.${u:-0}.tmpdir"
+  staging="$ddir/.$(staging_base "$dbase").$$.${u:-0}.tmpdir"
   printf '%s' "$staging" >"$TMPDIR_AGENT/staging"
   mkdir -- "$staging" 2>"$ERR_FILE" || {
     err=$(cat "$ERR_FILE")
@@ -1184,7 +1211,9 @@ while IFS= read -r line; do
       case $stdin_flag in ''|*[!01]*) stdin_flag=0 ;; esac
       EXEC_STDIN=
       cwd=$(b64dec "$cwd_b64")
-      if ! cd "$cwd" 2>/dev/null; then
+      # `--` so a cwd spelled like an option is a path; stdout silenced
+      # because a set CDPATH makes `cd` print the directory it chose.
+      if ! cd -- "$cwd" >/dev/null 2>&1; then
         # The frame's argv (and optional stdin) lines still follow on the
         # wire. Consume every declared one; leaving them in the top-level
         # read loop turned payload base64 into bogus frames and could even
@@ -1220,6 +1249,12 @@ while IFS= read -r line; do
         set -- "$@" "$DEC"
       done
       if [ "$bad_decode" -ne 0 ]; then
+        # Consume the payload line the frame still carries, or the next loop
+        # would parse it as a top-level frame (the cwd refusal above does
+        # the same).
+        if [ "$stdin_flag" = 1 ]; then
+          IFS= read -r stdin_b64 || :
+        fi
         printf 'ERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "an argv payload failed to decode" | base64 | tr -d '\n')"
         continue
       fi

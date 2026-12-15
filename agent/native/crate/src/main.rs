@@ -13,7 +13,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,36 @@ use sha2::{Digest, Sha256};
 const MAX_READ_BYTES: usize = 16 * 1024 * 1024;
 fn b64_decode(text: &str) -> Vec<u8> {
     STANDARD.decode(text).unwrap_or_default()
+}
+
+/// Decode a protocol field that MUST be well-formed: a malformed value is
+/// refused, never turned into an empty word the command would then run with
+/// (the shell agent's `b64dec_strict` contract).
+fn b64_decode_strict(text: &str) -> Option<Vec<u8>> {
+    STANDARD.decode(text).ok()
+}
+
+/// The most argv words, batch ops or op arguments one frame may declare. The
+/// host bounds a frame by bytes already; the cap keeps a malformed count from
+/// reserving gigabytes before the first line is even read.
+const MAX_FRAME_ITEMS: usize = 4096;
+
+fn frame_item_count(text: Option<&str>) -> Option<usize> {
+    match text.and_then(|v| v.parse::<usize>().ok()) {
+        Some(n) if n <= MAX_FRAME_ITEMS => Some(n),
+        _ => None,
+    }
+}
+
+/// A POSIX environment variable name, as `Command::envs` requires: anything
+/// else would fail every later EXEC with `InvalidInput`.
+fn is_env_name(text: &str) -> bool {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if first == '_' || first.is_ascii_alphabetic() => {}
+        _ => return false,
+    }
+    chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
 
 fn b64_encode(data: &[u8]) -> String {
@@ -51,12 +81,12 @@ struct RequestGuard {
 
 impl Drop for RequestGuard {
     fn drop(&mut self) {
-        self.active.lock().unwrap().remove(&self.id);
+        self.active.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.id);
     }
 }
 
 fn write_line(out: &Out, line: &str) {
-    let _guard = out.lock().unwrap();
+    let _guard = out.lock().unwrap_or_else(PoisonError::into_inner);
     let mut stdout = io::stdout().lock();
     let _ = stdout.write_all(line.as_bytes());
     let _ = stdout.write_all(b"\n");
@@ -135,7 +165,7 @@ fn signal_group(pgid: i32, signal: Signal) {
 
 fn cancel_group(active: &Active, id: &str, pgid: i32) {
     {
-        let requests = active.lock().unwrap();
+        let requests = active.lock().unwrap_or_else(PoisonError::into_inner);
         if requests.get(id).and_then(|request| request.pgid) != Some(pgid) {
             return;
         }
@@ -584,11 +614,23 @@ fn fs_execute(
             }
             file.seek(SeekFrom::Start(offset))
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
+            // Fill the window: one `read(2)` may return fewer bytes than asked
+            // (9P/DrvFs/FUSE do, line-buffered pipes do), and the host reads
+            // a short chunk as end-of-file — a silent truncation. Loop until
+            // the window is full, the file ends, or an error other than EINTR.
             let mut buffer = vec![0u8; max];
-            let read = file
-                .read(&mut buffer)
-                .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
-            buffer.truncate(read);
+            let mut filled = 0usize;
+            while filled < max {
+                match file.read(&mut buffer[filled..]) {
+                    Ok(0) => break,
+                    Ok(n) => filled += n,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => {
+                        return Err((reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")));
+                    }
+                }
+            }
+            buffer.truncate(filled);
             Ok(buffer)
         }
         "write" => {
@@ -986,7 +1028,7 @@ fn handle_exec(
     if !cwd.is_empty() {
         command.current_dir(&cwd);
     }
-    let pairs: Vec<(String, String)> = envs.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let pairs: Vec<(String, String)> = envs.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     command.envs(pairs);
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -997,7 +1039,7 @@ fn handle_exec(
     };
     let pgid = child.id() as i32;
     let cancel_after_spawn = {
-        let mut requests = active.lock().unwrap();
+        let mut requests = active.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(request) = requests.get_mut(&id) {
             request.pgid = Some(pgid);
             request.cancelled.load(Ordering::Acquire)
@@ -1035,7 +1077,7 @@ fn handle_exec(
     let started = Instant::now();
     let status = loop {
         let result = {
-            let mut requests = active.lock().unwrap();
+            let mut requests = active.lock().unwrap_or_else(PoisonError::into_inner);
             let result = child.try_wait();
             if matches!(result, Ok(Some(_))) {
                 if let Some(request) = requests.get_mut(&id) {
@@ -1054,7 +1096,7 @@ fn handle_exec(
                     // skipped the cleanup the shell agent's grace allows.
                     cancel_group(&active, &id, pgid);
                     let status = child.wait().unwrap_or_else(|_| std::process::ExitStatus::default());
-                    if let Some(request) = active.lock().unwrap().get_mut(&id) {
+                    if let Some(request) = active.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&id) {
                         request.pgid = None;
                     }
                     break status;
@@ -1104,7 +1146,7 @@ impl<R: io::BufRead> Iterator for ActivityLines<R> {
     fn next(&mut self) -> Option<Self::Item> {
         let next = self.inner.next();
         if matches!(next, Some(Ok(_))) {
-            *self.last.lock().unwrap() = Instant::now();
+            *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
         }
         next
     }
@@ -1128,11 +1170,11 @@ fn main() {
                 let tick = lease_ms.min(200).max(1);
                 thread::spawn(move || loop {
                     thread::sleep(Duration::from_millis(tick));
-                    if !lease_active.lock().unwrap().is_empty() {
-                        *lease_last.lock().unwrap() = Instant::now();
+                    if !lease_active.lock().unwrap_or_else(PoisonError::into_inner).is_empty() {
+                        *lease_last.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
                         continue;
                     }
-                    if lease_last.lock().unwrap().elapsed() >= Duration::from_millis(lease_ms) {
+                    if lease_last.lock().unwrap_or_else(PoisonError::into_inner).elapsed() >= Duration::from_millis(lease_ms) {
                         std::process::exit(0);
                     }
                 });
@@ -1153,7 +1195,7 @@ fn main() {
             "SHUTDOWN" => break,
             "KILL" => {
                 if let Some(id) = fields.get(1) {
-                    let pgid = active.lock().unwrap().get(*id).and_then(|request| {
+                    let pgid = active.lock().unwrap_or_else(PoisonError::into_inner).get(*id).and_then(|request| {
                         request.cancelled.store(true, Ordering::Release);
                         request.pgid
                     });
@@ -1163,15 +1205,27 @@ fn main() {
                 }
             }
             "SETENV" => {
-                if let (Some(key), Some(value)) = (fields.get(1), fields.get(2)) {
-                    envs.lock().unwrap().insert((*key).to_string(), String::from_utf8_lossy(&b64_decode(value)).into_owned());
+                match (fields.get(1), fields.get(2)) {
+                    (Some(key), Some(value)) if is_env_name(key) => match b64_decode_strict(value) {
+                        Some(decoded) => {
+                            envs.lock().unwrap_or_else(PoisonError::into_inner).insert((*key).to_string(), String::from_utf8_lossy(&decoded).into_owned());
+                        }
+                        None => write_line(&out, &format!("ERR||protocol|{}", b64_encode(b"SETENV value failed to decode"))),
+                    },
+                    _ => write_line(&out, &format!("ERR||protocol|{}", b64_encode(b"SETENV needs a valid name and value"))),
                 }
             }
             "EXEC" => {
                 let id = fields.get(1).copied().unwrap_or("").to_string();
                 let cwd = fields.get(2).map(|v| String::from_utf8_lossy(&b64_decode(v)).into_owned()).unwrap_or_default();
                 let timeout_secs = fields.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
-                let nargs: usize = fields.get(4).and_then(|v| v.parse().ok()).unwrap_or(0);
+                let nargs = match frame_item_count(fields.get(4).copied()) {
+                    Some(n) => n,
+                    None => {
+                        write_line(&out, &format!("ERR|{id}|protocol|{}", b64_encode(b"EXEC declares too many arguments")));
+                        break;
+                    }
+                };
                 let cap: usize = fields.get(5).and_then(|v| v.parse().ok()).unwrap_or(0);
                 // Protocol v6: an optional seventh header field flags one
                 // stdin payload line after the argv words. Absent (a stale
@@ -1184,9 +1238,13 @@ fn main() {
                     .unwrap_or(false);
                 let mut argv = Vec::with_capacity(nargs);
                 let mut truncated = false;
+                let mut bad_decode = false;
                 for _ in 0..nargs {
                     match lines.next() {
-                        Some(Ok(arg)) => argv.push(String::from_utf8_lossy(&b64_decode(&arg)).into_owned()),
+                        Some(Ok(arg)) => match b64_decode_strict(&arg) {
+                            Some(decoded) => argv.push(String::from_utf8_lossy(&decoded).into_owned()),
+                            None => bad_decode = true,
+                        },
                         _ => {
                             truncated = true;
                             break;
@@ -1196,9 +1254,19 @@ fn main() {
                 let mut stdin_payload: Vec<u8> = Vec::new();
                 if stdin_flag && !truncated {
                     match lines.next() {
-                        Some(Ok(payload)) => stdin_payload = b64_decode(&payload),
+                        Some(Ok(payload)) if !bad_decode => match b64_decode_strict(&payload) {
+                            Some(decoded) => stdin_payload = decoded,
+                            None => bad_decode = true,
+                        },
+                        // The payload line is consumed even when the frame is
+                        // already refused, so the loop stays in step.
+                        Some(Ok(_)) => {}
                         _ => truncated = true,
                     }
+                }
+                if bad_decode && !truncated {
+                    write_line(&out, &format!("ERR|{id}|protocol|{}", b64_encode(b"an argv payload failed to decode")));
+                    continue;
                 }
                 // A frame whose lines ran out mid-read is a host that died
                 // writing it: dispatching the partial request would run a
@@ -1212,13 +1280,19 @@ fn main() {
                 let active = Arc::clone(&active);
                 let out = Arc::clone(&out);
                 let cancelled = Arc::new(AtomicBool::new(false));
-                active.lock().unwrap().insert(id.clone(), ActiveRequest { cancelled: Arc::clone(&cancelled), pgid: None });
+                active.lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), ActiveRequest { cancelled: Arc::clone(&cancelled), pgid: None });
                 thread::spawn(move || handle_exec(id, cwd, argv, timeout_secs, cap, stdin_payload, envs, active, cancelled, out));
             }
             "FSB" => {
                 let id = fields.get(1).copied().unwrap_or("").to_string();
                 let timeout_secs: u64 = fields.get(2).and_then(|v| v.parse().ok()).unwrap_or(0);
-                let nops: usize = fields.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
+                let nops = match frame_item_count(fields.get(3).copied()) {
+                    Some(n) => n,
+                    None => {
+                        write_line(&out, &format!("FSERR|{id}|protocol|{}", b64_encode(b"FSB declares too many operations")));
+                        break;
+                    }
+                };
                 let mut ops: Vec<(String, Vec<Vec<u8>>)> = Vec::with_capacity(nops);
                 let mut truncated = false;
                 for _ in 0..nops {
@@ -1231,11 +1305,23 @@ fn main() {
                     };
                     let spec_fields: Vec<&str> = spec.split('|').collect();
                     let op = spec_fields.get(1).copied().unwrap_or("").to_string();
-                    let nargs: usize = spec_fields.get(2).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    let nargs = match frame_item_count(spec_fields.get(2).copied()) {
+                        Some(n) => n,
+                        None => {
+                            truncated = true;
+                            break;
+                        }
+                    };
                     let mut args = Vec::with_capacity(nargs);
                     for _ in 0..nargs {
                         match lines.next() {
-                            Some(Ok(arg)) => args.push(b64_decode(&arg)),
+                            Some(Ok(arg)) => match b64_decode_strict(&arg) {
+                                Some(decoded) => args.push(decoded),
+                                None => {
+                                    truncated = true;
+                                    break;
+                                }
+                            },
                             _ => {
                                 truncated = true;
                                 break;
@@ -1255,19 +1341,31 @@ fn main() {
                 let fs_lock = Arc::clone(&fs_lock);
                 let active = Arc::clone(&active);
                 let cancelled = Arc::new(AtomicBool::new(false));
-                active.lock().unwrap().insert(id.clone(), ActiveRequest { cancelled: Arc::clone(&cancelled), pgid: None });
+                active.lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), ActiveRequest { cancelled: Arc::clone(&cancelled), pgid: None });
                 thread::spawn(move || handle_fsb(id, timeout_secs, ops, out, fs_lock, active, cancelled));
             }
             "FS" => {
                 let id = fields.get(1).copied().unwrap_or("").to_string();
                 let op = fields.get(2).copied().unwrap_or("").to_string();
                 let timeout_secs: u64 = fields.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
-                let nargs: usize = fields.get(4).and_then(|v| v.parse().ok()).unwrap_or(0);
+                let nargs = match frame_item_count(fields.get(4).copied()) {
+                    Some(n) => n,
+                    None => {
+                        write_line(&out, &format!("FSERR|{id}|protocol|{}", b64_encode(b"FS declares too many arguments")));
+                        break;
+                    }
+                };
                 let mut args = Vec::with_capacity(nargs);
                 let mut truncated = false;
                 for _ in 0..nargs {
                     match lines.next() {
-                        Some(Ok(arg)) => args.push(b64_decode(&arg)),
+                        Some(Ok(arg)) => match b64_decode_strict(&arg) {
+                            Some(decoded) => args.push(decoded),
+                            None => {
+                                truncated = true;
+                                break;
+                            }
+                        },
                         _ => {
                             truncated = true;
                             break;
@@ -1284,13 +1382,13 @@ fn main() {
                 let fs_lock = Arc::clone(&fs_lock);
                 let active = Arc::clone(&active);
                 let cancelled = Arc::new(AtomicBool::new(false));
-                active.lock().unwrap().insert(id.clone(), ActiveRequest { cancelled: Arc::clone(&cancelled), pgid: None });
+                active.lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), ActiveRequest { cancelled: Arc::clone(&cancelled), pgid: None });
                 thread::spawn(move || handle_fs(id, op, timeout_secs, args, out, fs_lock, active, cancelled));
             }
             _ => write_line(&out, &format!("ERR||protocol|{}", b64_encode(b"unknown frame"))),
         }
     }
-    for request in active.lock().unwrap().values() {
+    for request in active.lock().unwrap_or_else(PoisonError::into_inner).values() {
         if let Some(pgid) = request.pgid {
             signal_group(pgid, Signal::TERM);
         }
@@ -1316,7 +1414,7 @@ mod tests {
     #[test]
     fn waiting_for_the_fs_lock_honors_the_deadline_and_cancellation() {
         let lock = Mutex::new(());
-        let guard = lock.lock().unwrap();
+        let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let cancelled = Arc::new(AtomicBool::new(false));
         let started = Instant::now();
         let error = lock_fs(&lock, Some(started + Duration::from_millis(30)), &cancelled)
@@ -1348,6 +1446,45 @@ mod tests {
         assert!(deadline_from(0).is_none());
         assert!(deadline_from(1).is_some());
         assert!(deadline_from(u64::MAX).is_some(), "a huge frame timeout must not panic");
+    }
+
+    #[test]
+    fn strict_decoding_frame_counts_and_env_names_fail_closed() {
+        assert_eq!(b64_decode_strict(&b64_encode(b"echo hi")).as_deref(), Some(&b"echo hi"[..]));
+        assert!(b64_decode_strict("not base64!!").is_none(), "malformed input is refused, not emptied");
+        assert_eq!(frame_item_count(Some("0")), Some(0));
+        assert_eq!(frame_item_count(Some("4096")), Some(4096));
+        assert_eq!(frame_item_count(Some("4097")), None, "a count over the cap is refused before any reservation");
+        assert_eq!(frame_item_count(Some("99999999999999999999")), None);
+        assert_eq!(frame_item_count(None), None);
+        assert!(is_env_name("PATH"));
+        assert!(is_env_name("_dsh_x1"));
+        assert!(!is_env_name("1PATH"));
+        assert!(!is_env_name("A=B"));
+        assert!(!is_env_name(""));
+        assert!(!is_env_name("A B"));
+    }
+
+    #[test]
+    fn a_read_returns_the_whole_window_or_the_whole_file() {
+        let dir = std::env::temp_dir().join(format!("dsh-wsl-agent-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("bytes");
+        std::fs::write(&path, b"hello world").expect("fixture");
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let read = |offset: &str, max: &str| {
+            fs_execute(
+                "read",
+                &[path.to_string_lossy().into_owned().into_bytes(), offset.as_bytes().to_vec(), max.as_bytes().to_vec()],
+                &cancelled,
+                None,
+            )
+            .expect("read succeeds")
+        };
+        assert_eq!(read("0", "64"), b"hello world", "a short file ends the window with its bytes intact");
+        assert_eq!(read("6", "64"), b"world", "the offset is honoured");
+        assert_eq!(read("0", "5"), b"hello", "the window is capped");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -19,6 +19,14 @@
  *   if (process.platform === "win32") skip("the fake wsl.exe is a POSIX script");
  *   for (const [name, fn] of checks) await runCheck(name, fn, tally);
  *   console.log(summaryLine(tally, "agent lifecycle"));
+ *   process.exitCode = exitCodeFor(tally, checks.length);
+ *
+ * The exit code must count a skip as a verdict. Four suites closed with
+ * `if (tally.passed < checks.length) process.exitCode = 1`, which on the
+ * Windows leg — where the `#!/bin/sh` fake is skipped — turned a clean
+ * "5 checks pass (1 skipped)" into exit 1 and kept the Windows unit job red
+ * on every push from 0.37.1 to 0.38.0 while nothing had failed.
+ * {@link exitCodeFor} is that line done right.
  *
  * @module dsh-plugin-wsl-env/test/skip
  */
@@ -120,4 +128,16 @@ export function summaryLine(tally, label) {
   const base = `${tally.passed} ${label} checks pass`;
   const note = skipNote(tally);
   return note.length === 0 ? base : `${base} (${note})`;
+}
+
+/**
+ * The process exit code for a finished run: 1 only when a check neither
+ * passed nor was skipped — that is, it failed ({@link runCheck} has already
+ * set `process.exitCode` for that case) or the loop did not reach it.
+ * @param {{ passed: number, skipped: number }} tally - the run's counters.
+ * @param {number} total - how many checks were registered.
+ * @returns {0 | 1} the exit code.
+ */
+export function exitCodeFor(tally, total) {
+  return tally.passed + tally.skipped < total ? 1 : 0;
 }

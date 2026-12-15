@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { WslSubprocessRuntime } from "../lib/subprocess.js";
-import { newTally, runCheck, skip, summaryLine } from "./skip.mjs";
+import { exitCodeFor, newTally, runCheck, skip, summaryLine } from "./skip.mjs";
 
 /** The distro workspace the routed spawn runs in. */
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
@@ -208,4 +208,4 @@ check("an explicit subprocess distro: default pin refuses a routed sandbox spawn
 
 for (const [name, fn] of checks) await runCheck(name, fn, tally);
 console.log(`\n${summaryLine(tally, "sandbox spawn")}`);
-if (tally.passed < checks.length) process.exitCode = 1;
+process.exitCode = exitCodeFor(tally, checks.length);

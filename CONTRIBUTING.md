@@ -492,7 +492,10 @@ Windows + WSL machine; unit tests, docs and packaging changes do not.
   exception is a bug fix: use `fix:` or `fix(scope):`, because that prefix
   turns on the red-before gate — the commit must carry at least one test that
   fails on its parent and passes on itself, or CI fails. When the fix and its
-  test sit in two commits, the whole pull request is judged as one unit.
+  test sit in two commits, the whole pull request is judged as one unit. The
+  gate cannot judge a fix to test code alone (it overlays every `test/` change
+  onto the parent, carrying the fix along); such a commit takes no `fix:`
+  prefix and its body names the CI leg that arbitrates it.
 - Explain why in the body. What changed is already visible in the diff.
 - Add a `CHANGELOG.md` entry under `## [Unreleased]` for a behaviour change. A
   change to documentation or to comments does not need one.

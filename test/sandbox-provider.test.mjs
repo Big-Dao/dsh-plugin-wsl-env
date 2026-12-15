@@ -29,7 +29,7 @@ import { SandboxInvalidRootError, SandboxUnavailableError } from "@deepseek-ai/d
 import { WslSandboxProvider } from "../lib/index.js";
 import sandboxProviderRow from "../lib/sandbox-provider.js";
 import { sandboxSpawnRewrite } from "../lib/sandbox-route.js";
-import { newTally, runCheck, summaryLine } from "./skip.mjs";
+import { exitCodeFor, newTally, runCheck, summaryLine } from "./skip.mjs";
 
 const dir = await mkdtemp(join(tmpdir(), "dsh-wsl-sandbox-provider-"));
 /** The distro workspace every distro-side check uses. */
@@ -229,7 +229,7 @@ try {
   if (tally.skipped > 0) {
     for (const { name, reason } of tally.skipReasons) console.log(`SKIP  ${name}: ${reason}`);
   }
-  if (tally.passed < checks.length) process.exitCode = 1;
+  process.exitCode = exitCodeFor(tally, checks.length);
 } finally {
   await rm(dir, { recursive: true, force: true });
 }

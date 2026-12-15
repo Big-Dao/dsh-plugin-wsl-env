@@ -31,7 +31,7 @@
  *
  * @module dsh-plugin-wsl-env/agent-confined
  */
-import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
+import { AGENT_PRIVATE_RUN_DIR, bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { toLinuxPath } from "./paths.js";
 import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
 import { WslAgent } from "./agent.js";
@@ -214,6 +214,9 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
         maskWindowsDrive,
         realTmp: realTmpProfile,
         realShm: realShmProfile,
+        // The resident's own run directory: a private tmpfs, so no confined
+        // command can reach the snapshot its workers execute (#148).
+        privateRunDir: AGENT_PRIVATE_RUN_DIR,
         writableRoots,
         socketMasks,
         maskInterop,

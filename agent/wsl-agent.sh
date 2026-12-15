@@ -117,18 +117,54 @@ if [ "${1:-}" = "--fs-worker" ]; then
   shift
   TMPDIR_AGENT=${1:-}
   [ -n "$TMPDIR_AGENT" ] && [ -d "$TMPDIR_AGENT" ] || exit 2
+  # The snapshot must still be the bytes the parent verified against the
+  # host's digest: the worker executes whatever file it was handed, and a
+  # directory another process could write to would hand it anything. The
+  # digest rides as the worker's second argument; a mismatch refuses the op.
+  [ "$(sha256sum -- "$0" 2>/dev/null | cut -d' ' -f1)" = "${2:-}" ] || exit 2
+  shift
   shift
 else
-# The pid rides the dir name so the boot sweep can ask the kernel whether
-# the owner is alive instead of guessing from mtimes.
-  TMPDIR_AGENT=$(mktemp -d "${TMPDIR:-/tmp}/wsl-agent.$$.XXXXXX")
+  # The private run directory holds the verified script snapshot, the worker
+  # argv files and the staging pointer, so it must never live somewhere a
+  # confined command can write: a shared /tmp did, and a sandboxed process
+  # overwriting the snapshot ran unsandboxed on the next filesystem op. The
+  # host names the directory (DSH_AGENT_RUN_DIR) — a confined resident's
+  # profile mounts a private tmpfs there, which nothing else can see. An
+  # unconfined resident parks under the user's state directory, which no
+  # profile binds writable; /tmp is the last resort for a distro whose home
+  # is not writable, and the worker's digest check above is then the fence.
+  # The pid rides the dir name so the boot sweep can ask the kernel whether
+  # the owner is alive instead of guessing from mtimes.
+  if [ -n "${DSH_AGENT_RUN_DIR:-}" ]; then
+    AGENT_RUN_ROOT=$DSH_AGENT_RUN_DIR
+  else
+    # The user's runtime dir (tmpfs, 0700, swept at logout) first, then the
+    # state dir; whichever is created first wins, and /tmp is the last resort.
+    AGENT_RUN_ROOT=
+    for candidate in "${XDG_RUNTIME_DIR:-}" "${HOME:-}/.local/state"; do
+      [ -n "$candidate" ] || continue
+      if mkdir -p -m 700 -- "$candidate/dsh-wsl" 2>/dev/null; then
+        AGENT_RUN_ROOT=$candidate/dsh-wsl
+        break
+      fi
+    done
+    [ -n "$AGENT_RUN_ROOT" ] || AGENT_RUN_ROOT=${TMPDIR:-/tmp}
+  fi
+  TMPDIR_AGENT=$(mktemp -d "$AGENT_RUN_ROOT/wsl-agent.$$.XXXXXX") || {
+    printf 'ERR||startup|%s\n' "$(printf '%s' "cannot create the agent run directory under $AGENT_RUN_ROOT" | base64 | tr -d '\n')"
+    exit 1
+  }
 fi
 OUT_FILE="$TMPDIR_AGENT/out"
 ERR_FILE="$TMPDIR_AGENT/err"
 # The staging path rides a file, not a variable: FS handlers run in a forked
 # subshell, whose assignments never reach this shell's EXIT trap.
 if [ "$AGENT_FS_WORKER" = 0 ]; then
-  trap 'exit_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null); [ -z "$exit_staging" ] || rm -rf -- "$exit_staging"; rm -rf "$TMPDIR_AGENT"; [ -z "${WATCHDOG_PID:-}" ] || kill "$WATCHDOG_PID" 2>/dev/null; exit 0' EXIT
+  # The staging pointer is a file in this directory, so a stray value is
+  # still refused: only an absolute path shaped like a staging dir this
+  # script creates (`<dir>/.<base>.<pid>.<hex>.tmpdir`) is ever removed.
+  trap 'exit_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null); rm -rf -- "$TMPDIR_AGENT"; case $exit_staging in /*/.*.*.*.tmpdir) rm -rf -- "$exit_staging" ;; esac; [ -z "${WATCHDOG_PID:-}" ] || kill "$WATCHDOG_PID" 2>/dev/null; exit 0' EXIT
 fi
 
 # The handshake binds this process to the script bytes. FS workers re-exec a
@@ -164,7 +200,7 @@ AGENT_DIGEST=$(sha256sum -- "$0" 2>/dev/null | cut -d' ' -f1)
 # its profile therefore passes no `--unshare-pid`: inside a namespace of its
 # own it would be pid 2, `kill -0` on a sibling's pid would fail for a
 # process it cannot see, and each agent would delete the other's LIVE dir.
-for stale in "${TMPDIR:-/tmp}"/wsl-agent.*; do
+for stale in "$AGENT_RUN_ROOT"/wsl-agent.*; do
   [ -d "$stale" ] || continue
   [ "$stale" = "$TMPDIR_AGENT" ] && continue
   stale_pid=${stale##*/wsl-agent.}
@@ -389,7 +425,7 @@ run_capture() {
       for worker_arg in "$@"; do
         printf '%s\n' "$worker_arg" >>"$TMPDIR_AGENT/worker.args"
       done
-      ( exec setsid sh "$WORKER_SCRIPT" --fs-worker "$TMPDIR_AGENT" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
+      ( exec setsid sh "$WORKER_SCRIPT" --fs-worker "$TMPDIR_AGENT" "$AGENT_DIGEST" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
     else
       ( "$@" ) >"$spawn_out" 2>"$spawn_err" <"$spawn_in" &
     fi
@@ -421,6 +457,10 @@ run_capture() {
   fi
   if [ "$mode" = subshell ]; then
     leftover_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null)
+    case $leftover_staging in
+      ''|/*/.*.*.*.tmpdir) ;;
+      *) leftover_staging= ;;
+    esac
     if [ -n "$leftover_staging" ]; then
       rm -rf -- "$leftover_staging" 2>/dev/null || { sleep 0.05; rm -rf -- "$leftover_staging" 2>/dev/null || :; }
       rm -f -- "$TMPDIR_AGENT/staging"

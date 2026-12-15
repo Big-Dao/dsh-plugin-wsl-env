@@ -42,7 +42,7 @@ import { randomUUID } from "node:crypto";
 import { WslAgent, agentLeaseEnv, pinnedWindowsEnv } from "./agent.js";
 import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
 import { freshNativeVerdict, nativeEntryAllowed, recordStart, type NativeVerdict } from "./native-verdict.js";
-import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
+import { AGENT_PRIVATE_RUN_DIR, bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { toLinuxPath } from "./paths.js";
 import { sessionScopePrefix, sessionScopeProblem, sessionScopeProbeArgv, sessionScopeStopArgv, sessionScopeUnit, type SessionLimits } from "./session-scope.js";
 
@@ -366,6 +366,7 @@ export class SessionRuntimes {
         {
           maskWindowsDrive: request.maskWindowsDrive,
           realTmp: true,
+          privateRunDir: AGENT_PRIVATE_RUN_DIR,
           pidNamespace: false,
           writableRoots: request.writableRoots,
           socketMasks: request.socketMasks,

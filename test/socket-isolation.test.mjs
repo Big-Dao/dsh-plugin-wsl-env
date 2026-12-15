@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import {
   SOCKET_FACTS_TTL_MS,
   SocketIsolationError,
+  masksInterop,
   parseSocketIsolationFacts,
   resetSocketIsolationCache,
   socketIsolationProbeScript,
@@ -33,6 +34,17 @@ await check("socketMaskPaths maps the stance, deduplicating the union", async ()
   assert.deepEqual(socketMaskPaths("off", facts), []);
   assert.deepEqual(socketMaskPaths("session-bus", facts), ["/run/user/1000/bus", "/run/user/1000/systemd/private"]);
   assert.deepEqual(socketMaskPaths("strict", facts), ["/run/user/1000/bus", "/run/user/1000/systemd/private", "/run/dbus/system_bus_socket"]);
+  assert.equal(facts.interopDir, false, "no interop directory was reported");
+  assert.equal(masksInterop(socketMaskPaths("strict", facts)), false, "so the interop transport is not asked to be shadowed");
+});
+
+await check("the interop directory is a strict mask only when the distro has it", async () => {
+  const withDir = parseSocketIsolationFacts(`${FACTS}I /run/WSL\n`);
+  assert.equal(withDir.interopDir, true);
+  assert.deepEqual(socketMaskPaths("strict", withDir), ["/run/user/1000/bus", "/run/user/1000/systemd/private", "/run/dbus/system_bus_socket", "/run/WSL"]);
+  assert.equal(masksInterop(socketMaskPaths("strict", withDir)), true);
+  assert.deepEqual(socketMaskPaths("session-bus", withDir), ["/run/user/1000/bus", "/run/user/1000/systemd/private"], "session-bus never shadows the transport");
+  assert.match(socketIsolationProbeScript(), /\[ -d \/run\/WSL \]/, "the probe asks before listing it");
 });
 
 await check("socketMasksFor probes once per distro and caches the facts", async () => {
@@ -109,6 +121,7 @@ await check("the probe script names the runtime directory and the strict sockets
   assert.match(script, /"\$rt\/podman\/podman\.sock"/, "the rootless podman socket is probed");
   assert.match(script, /"\$rt\/docker\.sock"/, "so is the rootless docker one");
   assert.match(script, /readlink -f/);
+  assert.match(script, /\[ -d \/run\/WSL \]/, "the interop directory is probed, not assumed");
 });
 
 await check("the strict probe finds the rootless container sockets under the runtime directory", async () => {

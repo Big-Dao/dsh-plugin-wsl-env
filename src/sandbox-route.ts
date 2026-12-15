@@ -63,10 +63,13 @@ const SCRATCH_BIND_ENV_NAMES = new Set(["GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"
  * @param value - one program argument after the profile's separator.
  * @returns the distro spelling, or the input unchanged.
  */
-function translateArgCoordinate(value: string): string {
+function translateArgCoordinate(value: string, distro?: string): string {
   if (isWslUnc(value)) {
     const parsed = uncToPosix(value);
-    return parsed === undefined ? value : parsed.linuxPath.length > 0 ? parsed.linuxPath : "/";
+    // A path in ANOTHER distro is not this distro's coordinate: stripping
+    // the name would point the command at a same-spelled path here.
+    if (parsed === undefined || (distro !== undefined && parsed.distro.toLowerCase() !== distro.toLowerCase())) return value;
+    return parsed.linuxPath.length > 0 ? parsed.linuxPath : "/";
   }
   if (/^[A-Za-z]:[\\/]/.test(value) && !value.includes(";")) {
     const mounted = windowsToLinuxMount(value);
@@ -131,19 +134,58 @@ function bindFor(translated: string): string | undefined {
  * The scratch directories a routed spawn's environment names, translated into
  * distro paths.
  *
+ * The bind is a WRITABLE grant, so it is narrow: only a temp area the
+ * profile already treats as scratch (`/tmp`, `/var/tmp`, `/dev/shm`, a
+ * Windows drive's temp under `/mnt`), never a path in another distro, and never when the
+ * profile grants no temp area at all (read-only) — a bind there would be
+ * the one writable path in a profile that promised none.
+ *
  * @param env - the spawn's environment.
+ * @param options - `distro` refuses another distro's UNC; `grantsTemp` (default
+ *   true) says whether the profile mounts anything writable at all.
  * @returns the directories to bind read-write, in first-seen order.
  */
-export function sandboxScratchBinds(env: Record<string, string | undefined> | undefined): string[] {
+export function sandboxScratchBinds(env: Record<string, string | undefined> | undefined, options: { distro?: string, grantsTemp?: boolean } = {}): string[] {
   const binds: string[] = [];
+  if (options.grantsTemp === false) return binds;
   for (const [name, value] of Object.entries(env ?? {})) {
     if (!SCRATCH_BIND_ENV_NAMES.has(name) || typeof value !== "string" || value.includes(";")) continue;
+    if (isWslUnc(value)) {
+      const parsed = uncToPosix(value);
+      if (parsed === undefined || (options.distro !== undefined && parsed.distro.toLowerCase() !== options.distro.toLowerCase())) continue;
+    }
     const translated = translateGitEnvValue(value);
     if (translated === undefined || translated === value) continue;
     const directory = bindFor(translated);
-    if (directory !== undefined && !binds.includes(directory)) binds.push(directory);
+    if (directory === undefined || !isScratchDir(directory)) continue;
+    if (!binds.includes(directory)) binds.push(directory);
   }
   return binds;
+}
+
+/**
+ * Whether a directory is a scratch location a writable bind may name: strictly
+ * BELOW a temp area (`/tmp/…`, `/var/tmp/…`, `/dev/shm/…`) or below a drive under `/mnt`
+ * (`/mnt/c/…`). The area roots themselves are refused — binding `/mnt` or
+ * `/tmp` would hand the command a whole tree the profile never granted.
+ *
+ * @param directory - the normalized directory.
+ * @returns true when a bind is narrow enough.
+ */
+function isScratchDir(directory: string): boolean {
+  return /^\/(tmp|var\/tmp|dev\/shm)\/[^/]/u.test(directory) || /^\/mnt\/[^/]+\/[^/]/u.test(directory);
+}
+
+/**
+ * Whether a confined profile mounts anything writable: `read-only` mounts
+ * only the read-only root and its masks, so nothing in it is scratch. A
+ * `--tmpfs` followed by `--remount-ro` is a deny mask, not a grant.
+ *
+ * @param argv - the profile argv (`bwrap … --`).
+ * @returns true when `/tmp` is a tmpfs or a real bind.
+ */
+export function profileGrantsTemp(argv: readonly string[]): boolean {
+  return argv.some((arg, index) => arg === "--bind" || (arg === "--tmpfs" && argv[index + 2] !== "--remount-ro"));
 }
 
 const TWO_ARG_BWRAP_OPTS = new Set([
@@ -249,13 +291,13 @@ export function sandboxSpawnRewrite({ argv, cwd, wslPath, env }: {
     );
   }
   const linuxCwd = target.linuxPath.length > 0 ? target.linuxPath : "/";
-  const binds = sandboxScratchBinds(env);
+  const binds = sandboxScratchBinds(env, { distro: target.distro, grantsTemp: profileGrantsTemp(provenance.argv) });
   const routedArgv = withBinds(provenance.argv, binds);
   // The profile's own arguments are already distro coordinates; the program
   // arguments after the separator may carry host-canonical paths (the
   // worktree service's git/node argv), translated whole-argument only.
   const separator = routedArgv.indexOf(SEPARATOR);
-  const argvInDistro = routedArgv.map((arg, index) => index > separator ? translateArgCoordinate(arg) : arg);
+  const argvInDistro = routedArgv.map((arg, index) => index > separator ? translateArgCoordinate(arg, target.distro) : arg);
   const translated: Record<string, string | undefined> = {};
   const wslenv: string[] = [];
   for (const [name, value] of Object.entries(env ?? {})) {

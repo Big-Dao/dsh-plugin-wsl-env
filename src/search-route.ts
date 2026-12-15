@@ -136,8 +136,13 @@ const RG_LONG_VALUE_FLAGS = new Set([
   "--threads", "--type", "--type-add", "--type-clear", "--type-not",
 ]);
 
-/** Long options that widen traversal or read arbitrary files from disk. */
-const RG_UNSAFE_LONG_FLAGS = new Set(["--follow", "--file", "--ignore-file"]);
+/**
+ * Long options that widen traversal, read arbitrary files from disk, or run
+ * a program: `--pre`/`--hostname-bin` execute their value (unsandboxed — the
+ * routed rg runs on the plain resident), `--config-path` reads a file that
+ * may configure any of these.
+ */
+const RG_UNSAFE_LONG_FLAGS = new Set(["--follow", "--file", "--ignore-file", "--pre", "--hostname-bin", "--config-path"]);
 
 /** Summary of one rg argument vector (program omitted) up to its option terminator. */
 export interface SearchArgvInspection {

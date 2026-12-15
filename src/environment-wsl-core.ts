@@ -30,7 +30,7 @@ import { toLinuxPath } from "./paths.js";
 import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js";
 import { probeSessionRuntime } from "./session-runtime.js";
 import { sessionScopePrefix, sessionScopeStopArgv, sessionScopeUnit, type SessionLimits } from "./session-scope.js";
-import { socketMasksFor, type SocketIsolation } from "./socket-isolation.js";
+import { masksInterop, socketMasksFor, type SocketIsolation } from "./socket-isolation.js";
 import { ensureWritableRoots } from "./writable-roots.js";
 import { DEFAULT_WSL_PATH, linuxHome, runCapture } from "./wsl.js";
 
@@ -846,7 +846,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
       let linuxWorkspaceRoot = "";
       let resolvedSocketMasks = options.socketMasks;
       let resolvedDenyMasks = options.denyMasks;
-      const effectiveMaskInterop = options.maskInterop ?? (socketIsolation === "strict");
+      let effectiveMaskInterop = options.maskInterop === true;
       if (confined) {
         const checkBwrap = options.checkBwrap
           ?? ((signal?: AbortSignal) => bwrapUsable({ wslPath, distro: options.distro, signal }));
@@ -907,6 +907,12 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
             resolvedDenyMasks = EMPTY_DENY_MASKS;
           }
         }
+      }
+
+      // An explicit `maskInterop` wins; otherwise the interop mask follows
+      // the probe's list (strict lists `/run/WSL` only when it exists).
+      if (options.maskInterop === undefined && resolvedSocketMasks !== undefined) {
+        effectiveMaskInterop = masksInterop(resolvedSocketMasks);
       }
 
       let useScope = false;

@@ -74,7 +74,7 @@ aarch64) and commit the binaries together with `SHASUMS256.txt`.
 prefers the native binary and falls back on evidence; `native` requires it;
 `shell` forces `agent/wsl-agent.sh`. For x86_64 and aarch64 distros, the host
 hashes the packaged static-musl binary (or `DSH_WSL_AGENT_NATIVE`), copies it
-into `~/.cache/dsh-wsl/agent/<sha>/dsh-wsl-agent`, verifies the digest
+into `~/.local/lib/dsh-wsl/agent/<sha>/dsh-wsl-agent`, verifies the digest
 distro-side, probes execution once under `</dev/null`, and passes the digest as
 `expectedDigest` on `HELLO`. Run the opt-in live-distro smoke check with:
 

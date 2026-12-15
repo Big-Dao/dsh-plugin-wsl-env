@@ -175,7 +175,7 @@ check("non-scratch GIT_* variables do not receive writable binds, and .. segment
 check("an inner command carrying its own -- separator keeps binds and coordinate translation on the bwrap separator", () => {
   const route = sandboxSpawnRewrite({
     argv: [
-      "bwrap", "--ro-bind", "/", "/", SEPARATOR,
+      "bwrap", "--ro-bind", "/", "/", "--tmpfs", "/tmp", SEPARATOR,
       "git", "-C", "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj", "diff", SEPARATOR, "src/index.ts",
     ],
     cwd: UNC,
@@ -184,11 +184,33 @@ check("an inner command carrying its own -- separator keeps binds and coordinate
   });
   assert.ok(route);
   assert.deepEqual(route.argv, [
-    "bwrap", "--ro-bind", "/", "/",
+    "bwrap", "--ro-bind", "/", "/", "--tmpfs", "/tmp",
     "--bind", "/mnt/c/Users/you/Temp/idx", "/mnt/c/Users/you/Temp/idx",
     SEPARATOR,
     "git", "-C", "/home/andy/proj", "diff", SEPARATOR, "src/index.ts",
   ], "binds land before the first -- and host coordinates between the two -- separators still translate");
+});
+
+check("a read-only profile grants no scratch bind, another distro's UNC is left alone, and a whole area is never bound", () => {
+  const readOnly = sandboxSpawnRewrite({
+    argv: ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", SEPARATOR, "git", "status"],
+    cwd: UNC,
+    wslPath: "wsl.exe",
+    env: { GIT_INDEX_FILE: "C:\\Users\\you\\Temp\\idx\\index", GIT_OBJECT_DIRECTORY: "\\wsl.localhost\\ubuntu\\tmp\\dsh-obj\\objects" },
+  });
+  assert.ok(readOnly);
+  assert.deepEqual(readOnly.binds, [], "read-only promises no writable path; the scratch stays read-only like everything else");
+  const foreign = sandboxSpawnRewrite({
+    argv: profile(),
+    cwd: UNC,
+    wslPath: "wsl.exe",
+    env: { GIT_INDEX_FILE: "\\wsl.localhost\\debian\\tmp\\idx\\index" },
+  });
+  assert.ok(foreign);
+  assert.deepEqual(foreign.binds, [], "a path in another distro is not translated into a bind here");
+  assert.deepEqual(sandboxScratchBinds({ GIT_INDEX_FILE: "C:\\index", GIT_OBJECT_DIRECTORY: "\\wsl.localhost\\ubuntu\\tmp\\index" }, { distro: "ubuntu" }), [], "an area root (`/mnt/c`, `/tmp`) is never the bind");
+  assert.deepEqual(sandboxScratchBinds({ GIT_INDEX_FILE: "\\wsl.localhost\\ubuntu\\etc\\index" }), [], "a non-temp distro path is not scratch");
+  assert.deepEqual(sandboxScratchBinds({ GIT_INDEX_FILE: "\\wsl.localhost\\ubuntu\\tmp\\dsh\\index" }, { grantsTemp: false }), [], "a profile without a writable mount binds nothing");
 });
 
 check("scratch binds are inserted before post-root readonly subpaths, drive masks, socket masks, and denyReads", () => {
@@ -201,7 +223,7 @@ check("scratch binds are inserted before post-root readonly subpaths, drive mask
     "--tmpfs", "/dev/shm",
     "--bind", "/home/andy/proj", "/home/andy/proj",
     "--ro-bind", "/home/andy/proj/.git", "/home/andy/proj/.git",
-    "--tmpfs", "/mnt",
+    "--tmpfs", "/mnt", "--remount-ro", "/mnt",
     "--tmpfs", "/home/andy/.ssh",
     "--remount-ro", "/home/andy/.ssh",
     SEPARATOR,
@@ -211,10 +233,10 @@ check("scratch binds are inserted before post-root readonly subpaths, drive mask
     argv: maskedProfile,
     cwd: UNC,
     wslPath: "wsl.exe",
-    env: { GIT_INDEX_FILE: "\\\\wsl.localhost\\ubuntu\\home\\andy\\scratch\\index" },
+    env: { GIT_INDEX_FILE: "\\\\wsl.localhost\\ubuntu\\tmp\\andy\\scratch\\index" },
   });
   assert.ok(route);
-  const scratchIdx = route.argv.indexOf("/home/andy/scratch");
+  const scratchIdx = route.argv.indexOf("/tmp/andy/scratch");
   const roGitIdx = route.argv.indexOf("/home/andy/proj/.git");
   const driveMaskIdx = route.argv.indexOf("/mnt");
   const denyMaskIdx = route.argv.indexOf("/home/andy/.ssh");

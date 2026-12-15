@@ -38,6 +38,7 @@ import { FsCodedError } from "../lib/fsio-text.js";
 import { modifyDeniedRefusal, readDeniedRefusal } from "../lib/fs-decisions.js";
 import { WslAgent } from "../lib/agent.js";
 import { SessionRuntimes } from "../lib/session-runtime.js";
+import { withBwrapSetenv } from "../lib/wsl-shell.js";
 
 /** The suite's totals: a check this host cannot run counts as skipped, never as passed. */
 const tally = newTally();
@@ -90,6 +91,26 @@ const spec = (request) => /** @type {Parameters<WslShellExecutor["withDefaultWor
  * @returns {WslAgent} the same object, as the seam's declared agent type.
  */
 const asAgent = (fake) => /** @type {WslAgent} */ (fake);
+
+/**
+ * The environment a resident request hands the command, whichever form it
+ * took: the frame's `env` on the plain path, or bwrap's `--setenv` pairs on
+ * a per-command confined one (the variables are applied inside the sandbox).
+ * @param {{ env?: Record<string, string>, argv: readonly string[] }} request - the exec request.
+ * @returns {Record<string, string> | undefined} the environment.
+ */
+const envOf = ({ env, argv }) => {
+  if (env !== undefined) return env;
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--setenv") {
+      out[argv[i + 1] ?? ""] = argv[i + 2] ?? "";
+      i += 2;
+    } else if (argv[i] === "--") break;
+  }
+  return out;
+};
 
 /**
  * A `wsl.exe` transport the REAL `WslAgent` drives with no distro: an emitter
@@ -511,9 +532,9 @@ check("the filesystem's socketIsolation resolves masks and keeps the default off
   const calls = [];
   fs.socketIsolationProbe = async (argv) => {
     calls.push(argv);
-    return "R /run/user/1000\nU /run/user/1000/bus\nS /run/dbus/system_bus_socket\n";
+    return "R /run/user/1000\nU /run/user/1000/bus\nS /run/dbus/system_bus_socket\nI /run/WSL\n";
   };
-  assert.deepEqual(await fs.socketMasksFor(DISTRO, "workspace-write"), ["/run/user/1000/bus", "/run/dbus/system_bus_socket"]);
+  assert.deepEqual(await fs.socketMasksFor(DISTRO, "workspace-write"), ["/run/user/1000/bus", "/run/dbus/system_bus_socket", "/run/WSL"]);
   assert.equal(calls.length, 1, "the configured stance probes once");
   const { fs: off } = makeFs();
   assert.deepEqual(await off.socketMasksFor(DISTRO, "workspace-write"), [], "the default stance is off");
@@ -2313,13 +2334,31 @@ check("the agent frame carries the resolved maxOutputBytes, not the volatile wra
   assert.equal(frame.maxOutputBytes, budget.get(), "and it is the configured budget, resolved");
 });
 
+check("a per-command confined request carries its environment as bwrap --setenv, never as an env prefix outside the sandbox", async () => {
+  const argv = withBwrapSetenv(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--", "sh", "-lc", "true"], {
+    PATH: "/mnt/c/tools/bin:/usr/bin",
+    LD_PRELOAD: "/tmp/x.so",
+    "BAD-NAME": "x",
+    NUL: "a\0b",
+    TERM: "dumb",
+  });
+  assert.deepEqual(argv.slice(0, 5), ["bwrap", "--ro-bind", "/", "/", "--dev"], "the profile is untouched");
+  const separator = argv.indexOf("--");
+  // LD_PRELOAD rides too — applied INSIDE the namespace, where it can only
+  // reach what the profile already shows the command.
+  assert.deepEqual(argv.slice(separator - 9, separator), ["--setenv", "PATH", "/mnt/c/tools/bin:/usr/bin", "--setenv", "LD_PRELOAD", "/tmp/x.so", "--setenv", "TERM", "dumb"], "the valid names ride as --setenv ahead of the separator; an invalid name or a NUL value is dropped");
+  assert.deepEqual(argv.slice(separator), ["--", "sh", "-lc", "true"], "the command follows the separator verbatim");
+  assert.equal(argv.some((arg) => arg === "env"), false, "no `env` program runs outside the namespace");
+  assert.deepEqual(withBwrapSetenv(["sh", "-c", "true"], { TERM: "dumb" }), ["sh", "-c", "true"], "an unconfined argv is returned as is");
+});
+
 check("the managed DSH_* snapshot reaches the command frame's environment", async () => {
   const { executor } = makeExecutor();
   /** @type {Record<string, string> | undefined} */
   let seen;
   executor.executionAgent = () => asAgent({
-    exec: async ({ env }) => {
-      seen = env;
+    exec: async ({ env, argv }) => {
+      seen = envOf({ env, argv });
       return { exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } };
     },
   });
@@ -2359,8 +2398,8 @@ check("a name in forwardEnv reaches the command's environment on the resident pa
     const run = async (/** @type {Partial<Pick<Parameters<WslShellExecutor["execute"]>[0], "env" | "dshEnv">>} */ request, /** @type {string[]} */ forwardEnv) => {
       const { executor } = makeExecutor({ forwardEnv });
       executor.executionAgent = () => asAgent({
-        exec: async ({ env }) => {
-          seen = env;
+        exec: async ({ env, argv }) => {
+          seen = envOf({ env, argv });
           return { exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } };
         },
       });
@@ -2398,8 +2437,8 @@ check("the resident path injects the upstream output defaults exactly as the one
     let seen;
     const { executor } = makeExecutor({ forwardEnv: [name, "TERM"] });
     executor.executionAgent = () => asAgent({
-      exec: async ({ env }) => {
-        seen = env;
+      exec: async ({ env, argv }) => {
+        seen = envOf({ env, argv });
         return { exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } };
       },
     });

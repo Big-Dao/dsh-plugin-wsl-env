@@ -23,7 +23,7 @@ import { defaultDistro, runCapture } from "./wsl.js";
 import { registerConfiguredWritableRoots } from "./configured-writable-roots.js";
 import { validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
 import { EMPTY_DENY_MASKS, isDeniedReadPath, validateDenyReadsConfig, type DenyMasks } from "./deny-reads.js";
-import { SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
+import { masksInterop, SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import type { Context } from "@deepseek-ai/cordis";
 import type { FileSystem, FsDeleteOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsErrorCode, FsInfo, FsMoveOutcome, FsPathInfo, FsTarget, FsVersion, FsWriteBytesOutcome, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
 import type { ConfinedSandboxMode, SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
@@ -673,7 +673,7 @@ export class WslFileSystem extends LocalFileSystem {
     const confinedPolicy = policy as { mode: ConfinedSandboxMode, workspaceRoot: string, sessionId?: string };
     const socketMasks = await this.socketMasksFor(distro, confinedPolicy.mode);
     const denyMasks = await this.denyMasksFor(distro, confinedPolicy.mode, confinedPolicy.workspaceRoot, writableRoots);
-    const maskInterop = config.sandbox && config.socketIsolation === "strict";
+    const maskInterop = masksInterop(socketMasks);
     if (!(await this.sandbox.usable(distro))) {
       // The probe's classified remedy — missing vs present-but-broken, with the
       // distro's own package family — is what every other refusal surfaces;

@@ -149,7 +149,7 @@ English output into that language through a paired catalog
 (`locale/doctor/checks.json` — an English match pattern plus its Chinese render,
 with `{param}` holes capturing the dynamic values); the panel displays the result
 directly. Commands, paths, and config key names (such as `wsl.exe`,
-`socketIsolation`, `~/.cache/dsh-wsl/agent`) stay verbatim inside the translation;
+`socketIsolation`, `~/.local/lib/dsh-wsl/agent`) stay verbatim inside the translation;
 an output no pattern matches falls back to English, so a call-site wording change
 degrades to English rather than to a wrong translation. The model-tool path passes
 no `--locale` and stays English. Chinese and English ship; any other language falls

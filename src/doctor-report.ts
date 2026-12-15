@@ -45,6 +45,28 @@ const DOCTOR_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "scrip
 const DOCTOR_TIMEOUT_MS = 120_000;
 
 /**
+ * A distro name the doctor may be pointed at. WSL names are plain tokens
+ * (`[A-Za-z0-9._-]+`); a value starting with `-` is refused outright so a
+ * model-supplied name can never be re-parsed as a doctor option (`--wsl`,
+ * `--bundle`, `--fix`, ...) on the host. The name travels as `--distro <name>`
+ * for the same reason: a positional is what the option parser reads first.
+ *
+ * @param distro - the raw distro argument.
+ * @returns the trimmed name.
+ * @throws {Error} when the name is empty or not a plain distro token.
+ */
+export function assertDoctorDistro(distro: string): string {
+  const name = distro.trim();
+  if (name.length === 0 || name.length > 128 || !/^[A-Za-z0-9._-]+$/u.test(name) || name.startsWith("-")) {
+    throw new Error(`invalid distro name for the doctor: ${JSON.stringify(distro)}`);
+  }
+  return name;
+}
+
+/** The env flag that lets the doctor's `.mjs` transport seam run (tests only). */
+export const DOCTOR_SEAM_ENV = "DSH_WSL_DOCTOR_SEAM";
+
+/**
  * Collect the doctor's versioned JSON report and merge the live resident's
  * own lifecycle facts when this process holds one (WSL-313).
  *
@@ -93,7 +115,8 @@ export async function doctorReport(distro: string, options?: {
   liveStatus?: AgentStatus;
 }): Promise<DoctorReport> {
   const script = options?.doctorPath ?? DOCTOR_SCRIPT;
-  const argv = [script, distro, "--json"];
+  const target = assertDoctorDistro(distro);
+  const argv = [script, "--distro", target, "--json"];
   if (options?.quick === true) argv.push("--quick");
   if (options?.sections !== undefined && options.sections.length > 0) argv.push("--sections", [...options.sections].join(","));
   if (options?.wslPath !== undefined) argv.push("--wsl", options.wslPath);
@@ -105,9 +128,17 @@ export async function doctorReport(distro: string, options?: {
   // The child inherits this process's environment either way; the overlay adds
   // the peer set this host actually resolved, which the child cannot look up
   // itself (a separate Node process has no profile interception).
-  const env = withHostPeerVersions(options?.envPath === undefined
-    ? process.env
-    : { ...process.env, PATH: joinPathEnv(options.envPath, process.env.PATH ?? "") });
+  // The child runs under this runtime (`process.execPath`): inside Electron
+  // that spawns a second GUI unless it is told to run as Node (the command
+  // route already sets this). The `.mjs` transport seam is only armed for a
+  // caller that pinned a scripted fake; production never names one.
+  const seam = options?.wslPath !== undefined && options.wslPath.endsWith(".mjs");
+  const env = withHostPeerVersions({
+    ...process.env,
+    ELECTRON_RUN_AS_NODE: "1",
+    ...(seam ? { [DOCTOR_SEAM_ENV]: "1" } : {}),
+    ...(options?.envPath === undefined ? {} : { PATH: joinPathEnv(options.envPath, process.env.PATH ?? "") }),
+  });
   const run = await runDoctorProcess(argv, {
     timeoutMs,
     env,

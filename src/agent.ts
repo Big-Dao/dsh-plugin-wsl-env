@@ -56,6 +56,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess, ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Writable } from "node:stream";
 import { AgentRequestStateUnknownError, AgentUnavailableError, BASH_TIMEOUT_REASON, CwdError, SpawnError } from "./agent-errors.js";
+import { prefixPrivateRunDir } from "./bwrap.js";
 import { AGENT_NAME, MAX_FRAME_BYTES, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, encodeExecFrame, encodeFsbFrame, encodeFsFrame, encodeKill, parseAgentLine } from "./agent-protocol.js";
 import type { AckMessage, AgentErrorMessage, AgentMessage, FsErrorMessage, HelloMessage, ResultMessage } from "./agent-protocol.js";
 
@@ -442,6 +443,27 @@ export function agentLeaseEnv(env: Record<string, string>, leaseMs: number): Rec
 }
 
 /**
+ * Name the resident's private run directory for the script when its profile
+ * mounts one (`lib/bwrap.js`): the path rides `DSH_AGENT_RUN_DIR` the same
+ * way the lease rides `DSH_AGENT_LEASE_MS` — value on the variable, name on
+ * `WSLENV`. Without a private directory (the plain resident) the script
+ * picks one itself and the environment is the pin's.
+ *
+ * @param env - the pinned environment.
+ * @param argvPrefix - the transport's confinement prefix, possibly empty.
+ * @returns the environment to spawn with.
+ */
+export function agentRunDirEnv(env: Record<string, string>, argvPrefix: readonly string[]): Record<string, string> {
+  const runDir = prefixPrivateRunDir(argvPrefix);
+  if (runDir === undefined) return env;
+  return {
+    ...env,
+    DSH_AGENT_RUN_DIR: runDir,
+    WSLENV: [env.WSLENV, "DSH_AGENT_RUN_DIR"].filter(Boolean).join(":"),
+  };
+}
+
+/**
  * The default transport: `wsl.exe -d <distro> --exec [prefix] sh <script>`.
  *
  * @param options - the spawn spec.
@@ -463,7 +485,7 @@ function spawnDefault({ wslPath, distro, scriptPath, argvPrefix = [], leaseMs = 
   leaseMs?: number,
 }): ChildProcess {
   return spawn(wslPath, ["-d", distro, "--exec", ...argvPrefix, "sh", scriptPath], {
-    env: agentLeaseEnv(pinnedWindowsEnv(process.env), leaseMs),
+    env: agentRunDirEnv(agentLeaseEnv(pinnedWindowsEnv(process.env), leaseMs), argvPrefix),
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -771,7 +793,7 @@ export class WslAgent {
     if (this.state === "dead") {
       if (this.deaths > MAX_REVIVALS) {
         return Promise.reject(new AgentUnavailableError(
-          `agent is permanently out after ${this.deaths} deaths (${this.lastError}); restart the DSH app, and delete ~/.cache/dsh-wsl/agent inside the distro if a stale binary is suspected`,
+          `agent is permanently out after ${this.deaths} deaths (${this.lastError}); restart the DSH app, and delete ~/.local/lib/dsh-wsl/agent inside the distro if a stale binary is suspected`,
         ));
       }
       const wait = this.deadUntil - Date.now();

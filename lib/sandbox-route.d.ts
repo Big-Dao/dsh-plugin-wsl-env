@@ -62,10 +62,30 @@ export declare function isSandboxArgv(argv: readonly unknown[] | undefined): boo
  * The scratch directories a routed spawn's environment names, translated into
  * distro paths.
  *
+ * The bind is a WRITABLE grant, so it is narrow: only a temp area the
+ * profile already treats as scratch (`/tmp`, `/var/tmp`, `/dev/shm`, a
+ * Windows drive's temp under `/mnt`), never a path in another distro, and never when the
+ * profile grants no temp area at all (read-only) — a bind there would be
+ * the one writable path in a profile that promised none.
+ *
  * @param env - the spawn's environment.
+ * @param options - `distro` refuses another distro's UNC; `grantsTemp` (default
+ *   true) says whether the profile mounts anything writable at all.
  * @returns the directories to bind read-write, in first-seen order.
  */
-export declare function sandboxScratchBinds(env: Record<string, string | undefined> | undefined): string[];
+export declare function sandboxScratchBinds(env: Record<string, string | undefined> | undefined, options?: {
+    distro?: string;
+    grantsTemp?: boolean;
+}): string[];
+/**
+ * Whether a confined profile mounts anything writable: `read-only` mounts
+ * only the read-only root and its masks, so nothing in it is scratch. A
+ * `--tmpfs` followed by `--remount-ro` is a deny mask, not a grant.
+ *
+ * @param argv - the profile argv (`bwrap … --`).
+ * @returns true when `/tmp` is a tmpfs or a real bind.
+ */
+export declare function profileGrantsTemp(argv: readonly string[]): boolean;
 /**
  * Rewrite one sandbox spawn into the calls that run it inside the distro.
  *

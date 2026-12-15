@@ -21,7 +21,7 @@ import { AgentRequestStateUnknownError, AgentUnavailableError, BASH_TIMEOUT_REAS
 import { WslAgent, agentLeaseEnv, pinnedWindowsEnv } from "../lib/agent.js";
 import { effectiveMaskWindowsDrive } from "../lib/index.js";
 import { confinedAgent, resetConfinedAgents, runSpawnChecklist, spawnChecklistScript } from "../lib/agent-confined.js";
-import { bwrapProfileArgs } from "../lib/bwrap.js";
+import { AGENT_PRIVATE_RUN_DIR, bwrapProfileArgs } from "../lib/bwrap.js";
 
 /** The suite's totals: a check this host cannot run counts as skipped, never as passed. */
 const tally = newTally();
@@ -1054,11 +1054,14 @@ checkReg("the confined factory builds a whole command: program, profile, separat
     "the read-only base of the profile follows the program",
   );
   assert.deepEqual(
-    profile.slice(-9),
-    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws"],
+    profile.slice(-11),
+    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
     "workspace-write binds the workspace AND the real temp areas the fence grants: a write the fence approved must land where every reader reads",
   );
-  assert.equal(profile.includes("--tmpfs"), false, "the fs resident's temp areas stay real, not private tmpfses");
+  // The ONE tmpfs is the resident's private run directory (#148): the script
+  // snapshot its workers execute must not sit in the shared, sandbox-writable
+  // /tmp. The temp areas themselves stay real.
+  assert.deepEqual(profile.flatMap((arg, index) => (arg === "--tmpfs" ? [profile[index + 1]] : [])), [AGENT_PRIVATE_RUN_DIR], "the only tmpfs is the private run dir; the temp areas stay real");
   // The resident shares the real /tmp with every other agent, and the agents
   // judge each other's temp dirs by pid — meaningful inside ONE PID
   // namespace only. Pid-namespaced, this resident was pid 2, `kill -0` on
@@ -1074,8 +1077,8 @@ checkReg("the confined factory builds a whole command: program, profile, separat
   });
   const ephemeralProfile = ephemeral.argvPrefix.slice(1, -1);
   assert.deepEqual(
-    ephemeralProfile.slice(-7),
-    ["--tmpfs", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws"],
+    ephemeralProfile.slice(-9),
+    ["--tmpfs", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
     "realTmp: false restores the ephemeral temp area (tests and probes only)",
   );
 
@@ -1107,21 +1110,21 @@ checkReg("a non-boolean realShm caches the profile it binds, not the one it test
   const one = /** @type {boolean | undefined} */ (/** @type {unknown} */ (1));
   const real = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" }, realTmp: true, realShm: nullShm });
   assert.deepEqual(
-    profileOf(real).slice(-9),
-    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws"],
+    profileOf(real).slice(-11),
+    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
     "a nullish realShm follows the real realTmp",
   );
   const distinct = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" }, realTmp: true, realShm: false });
   assert.notEqual(distinct, real, "an explicit realShm:false is a different profile, not the cached nullish slot");
   assert.deepEqual(
-    profileOf(distinct).slice(-8),
-    ["--bind", "/tmp", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws"],
+    profileOf(distinct).slice(-10),
+    ["--bind", "/tmp", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
     "the explicit false keeps the real /tmp and makes /dev/shm private: realTmp governs only /tmp",
   );
   const numeric = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" }, realTmp: one });
   assert.deepEqual(
-    profileOf(numeric).slice(-9),
-    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws"],
+    profileOf(numeric).slice(-11),
+    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
     "a truthy realTmp keeps /tmp AND /dev/shm real, as the default promises",
   );
   resetConfinedAgents();
@@ -1135,7 +1138,7 @@ checkReg("the profile option shadows /mnt after the read-only root", () => {
   const unmasked = bwrapProfileArgs({ mode: "read-only", workspaceRoot: "/" });
   assert.equal(unmasked.includes("/mnt"), false, "the default leaves the drive visible");
   const write = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" }, { maskWindowsDrive: true });
-  assert.deepEqual(write.slice(-2), ["--tmpfs", "/mnt"], "the mask is last, shadowing whatever the root bind mounted");
+  assert.deepEqual(write.slice(-4), ["--tmpfs", "/mnt", "--remount-ro", "/mnt"], "the mask is last, shadowing whatever the root bind mounted, and read-only so a write names the refusal");
 });
 
 checkReg("realTmp binds the real temp areas the fence grants instead of ephemeral tmpfses", () => {

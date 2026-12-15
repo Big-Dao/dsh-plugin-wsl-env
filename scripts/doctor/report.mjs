@@ -129,9 +129,20 @@ export function report(checks, options, runInfo = {}) {
       const distroHome = checks
         .filter((entry) => entry.id === "distro.identity")
         .map((entry) => /^[^,]+, (\/[^,]*)$/.exec(String(entry.detail ?? ""))?.[1] ?? "")
-        .find((value) => value.length > 1);
-      payload = payload.split(homeReal).join("<redacted-home>").split(dshReal).join("<redacted-dsh-home>");
-      if (distroHome !== undefined) payload = payload.split(distroHome).join("<redacted-home>");
+        .filter((value) => value.length > 1);
+      // The payload is JSON: a Windows path appears with its backslashes
+      // doubled (`C:\\Users\\alice`), so the raw spelling never matched. Each
+      // path is replaced in both spellings, longest first, so a home that
+      // prefixes another (a distro home under the DSH home) is not cut short.
+      /** @type {Array<[string, string]>} */
+      const targets = distroHome.map((value) => /** @type {[string, string]} */ ([value, "<redacted-home>"]));
+      targets.push([dshReal, "<redacted-dsh-home>"], [homeReal, "<redacted-home>"]);
+      targets.sort((a, b) => b[0].length - a[0].length);
+      for (const [path, token] of targets) {
+        for (const spelling of new Set([path, JSON.stringify(path).slice(1, -1)])) {
+          payload = payload.split(spelling).join(token);
+        }
+      }
     }
     writeFileSync(runInfo.bundle.path, payload);
     // A note about a file, not report content: `--json` keeps stdout to the report.

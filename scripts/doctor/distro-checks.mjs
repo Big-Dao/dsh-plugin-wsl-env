@@ -761,12 +761,12 @@ export async function collectDistroChecks(target, ctx) {
       cacheExecPath = entries.find((line) => line.startsWith("exec "))?.slice("exec ".length).trim() ?? "";
       const badNote = bad > 0 ? `, ${bad} not executable or not runnable` : "";
       const cacheTone = bad === 0 ? "ok" : nativeRequired ? "fail" : effective.agentBackend === "shell" ? "info" : "warn";
-      check("agent.cache", cacheTone, "Agent cache", `${entries.length} cached binary(ies)${badNote}${bad > 0 && effective.agentBackend === "shell" ? " (agentBackend: shell does not use the cache)" : ""}`, bad > 0 ? `rm -rf ~/.cache/dsh-wsl/agent inside "${target}"; the next command repopulates it` : undefined);
+      check("agent.cache", cacheTone, "Agent cache", `${entries.length} cached binary(ies)${badNote}${bad > 0 && effective.agentBackend === "shell" ? " (agentBackend: shell does not use the cache)" : ""}`, bad > 0 ? `rm -rf ~/.local/lib/dsh-wsl/agent inside "${target}"; the next command repopulates it` : undefined);
     }
   }
 
   // ---- home writability and execution -------------------------------------
-  // The native agent is streamed into `$HOME/.cache/dsh-wsl/agent` and
+  // The native agent is streamed into `$HOME/.local/lib/dsh-wsl/agent` and
   // executed from there; a read-only home, or a home on a `noexec` mount
   // (DrvFs when HOME points at /mnt/c), breaks that before any command runs.
   // One temp dir answers both facts and is removed again.
@@ -831,7 +831,7 @@ export async function collectDistroChecks(target, ctx) {
           `probed: a fresh resident, pid ${handshake.pid}, protocol ${PROTOCOL_VERSION}, digest ${handshake.digestMatches ? "matches" : "MISMATCH — the distro reads a different script than this package"}${live}${handshake.detail === undefined ? "" : `; ${handshake.detail}`}`,
           handshake.digestMatches ? undefined : "resync the runtime copy (pnpm run sync:windows), then restart the app");
       } else {
-        check("agent.handshake", "fail", "Agent handshake", handshake.detail, "restart the DSH app; if it persists, delete ~/.cache/dsh-wsl/agent inside the distro and rerun the doctor");
+        check("agent.handshake", "fail", "Agent handshake", handshake.detail, "restart the DSH app; if it persists, delete ~/.local/lib/dsh-wsl/agent inside the distro and rerun the doctor");
       }
     }
   }
@@ -880,9 +880,9 @@ export async function collectDistroChecks(target, ctx) {
     const fallbackNote = shellFallback ? ` (the shell agent is the fallback; agentBackend: ${effective.agentBackend} runs the native agent)` : "";
     const findutilsHint = smoke.fsError !== undefined && /find: unrecognized: -printf|BusyBox/i.test(smoke.fsError.message)
       ? `the shell agent needs GNU findutils (BusyBox find lacks -printf): wsl.exe -d ${target} -u root -- ${FINDUTILS[family] ?? FINDUTILS["apt-get"]}; or set agentBackend: auto/native`
-      : "restart the DSH app; if it persists, delete ~/.cache/dsh-wsl/agent inside the distro and rerun the doctor";
+      : "restart the DSH app; if it persists, delete ~/.local/lib/dsh-wsl/agent inside the distro and rerun the doctor";
     shellSmoke = smoke;
-    check("functional.exec", smoke.execOk ? "ok" : shellTone, "Smoke: EXEC", `shell agent: ${smoke.execDetail}${smoke.execOk ? "" : fallbackNote}`, smoke.execOk ? undefined : "restart the DSH app; if it persists, delete ~/.cache/dsh-wsl/agent inside the distro and rerun the doctor");
+    check("functional.exec", smoke.execOk ? "ok" : shellTone, "Smoke: EXEC", `shell agent: ${smoke.execDetail}${smoke.execOk ? "" : fallbackNote}`, smoke.execOk ? undefined : "restart the DSH app; if it persists, delete ~/.local/lib/dsh-wsl/agent inside the distro and rerun the doctor");
     check("functional.fs", smoke.fsOk ? "ok" : shellTone, "Smoke: FSB batch", `shell agent: ${smoke.fsDetail}${smoke.fsOk ? "" : fallbackNote}`, smoke.fsOk ? undefined : findutilsHint);
   }
 
@@ -899,7 +899,7 @@ export async function collectDistroChecks(target, ctx) {
   } else if (effective.agentBackend === "shell") {
     check("functional.native", "skipped", "Smoke: native agent", "skipped: agentBackend: shell");
   } else if (cacheExecPath === "") {
-    check("functional.native", "skipped", "Smoke: native agent", "skipped: no executable native binary in ~/.cache/dsh-wsl/agent yet — the first command extracts one");
+    check("functional.native", "skipped", "Smoke: native agent", "skipped: no executable native binary in ~/.local/lib/dsh-wsl/agent yet — the first command extracts one");
   } else {
     const cachedDigest = cacheExecPath.split("/").slice(-2)[0] ?? "";
     let native = await runSmokeLegs(target, [cacheExecPath], wslExe, cachedDigest);
@@ -915,10 +915,10 @@ export async function collectDistroChecks(target, ctx) {
     if (nativeOk) {
       check("functional.native", "ok", "Smoke: native agent", `native agent: ${native.execDetail}; ${native.fsDetail}`);
     } else if (!native.digestMatches) {
-      check("functional.native", nativeRequired ? "fail" : "warn", "Smoke: native agent", "native agent: the HELLO self-digest does not match the cache directory — the entry is stale or corrupt", "purge ~/.cache/dsh-wsl/agent inside the distro; the next command re-extracts it");
+      check("functional.native", nativeRequired ? "fail" : "warn", "Smoke: native agent", "native agent: the HELLO self-digest does not match the cache directory — the entry is stale or corrupt", "purge ~/.local/lib/dsh-wsl/agent inside the distro; the next command re-extracts it");
     } else {
       const nativeTone = nativeRequired || (effective.agentBackend === "auto" && !shellWorks) ? "fail" : "warn";
-      check("functional.native", nativeTone, "Smoke: native agent", `native agent: ${native.execDetail}; ${native.fsDetail}${nativeTone === "fail" && !nativeRequired ? " (the shell fallback failed too — neither backend answers the chain)" : ""}`, nativeTone === "fail" ? "agentBackend: native cannot fall back; use auto/shell, or reinstall the plugin" : "auto falls back to the shell agent; purge ~/.cache/dsh-wsl/agent to re-extract");
+      check("functional.native", nativeTone, "Smoke: native agent", `native agent: ${native.execDetail}; ${native.fsDetail}${nativeTone === "fail" && !nativeRequired ? " (the shell fallback failed too — neither backend answers the chain)" : ""}`, nativeTone === "fail" ? "agentBackend: native cannot fall back; use auto/shell, or reinstall the plugin" : "auto falls back to the shell agent; purge ~/.local/lib/dsh-wsl/agent to re-extract");
     }
   }
   if (!sandboxSmokeWanted) {

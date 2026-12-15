@@ -25,6 +25,20 @@ export declare function doctorNativeNote(distro: string, wslPath?: string): stri
  */
 export declare function joinPathEnv(envPath: string, current: string, delim?: string): string;
 /**
+ * A distro name the doctor may be pointed at. WSL names are plain tokens
+ * (`[A-Za-z0-9._-]+`); a value starting with `-` is refused outright so a
+ * model-supplied name can never be re-parsed as a doctor option (`--wsl`,
+ * `--bundle`, `--fix`, ...) on the host. The name travels as `--distro <name>`
+ * for the same reason: a positional is what the option parser reads first.
+ *
+ * @param distro - the raw distro argument.
+ * @returns the trimmed name.
+ * @throws {Error} when the name is empty or not a plain distro token.
+ */
+export declare function assertDoctorDistro(distro: string): string;
+/** The env flag that lets the doctor's `.mjs` transport seam run (tests only). */
+export declare const DOCTOR_SEAM_ENV = "DSH_WSL_DOCTOR_SEAM";
+/**
  * Collect the doctor's versioned JSON report and merge the live resident's
  * own lifecycle facts when this process holds one (WSL-313).
  *

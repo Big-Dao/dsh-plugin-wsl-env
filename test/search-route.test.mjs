@@ -16,12 +16,19 @@
 
 import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
-import { isSearchProgram, searchDenyDecision, searchSpawnRewrite, searchSpellingRefusal, searchTargetSpelling, searchTargets, withSearchGlobs } from "../lib/search-route.js";
+import { inspectSearchArgv, isSearchProgram, searchDenyDecision, searchSpawnRewrite, searchSpellingRefusal, searchTargetSpelling, searchTargets, withSearchGlobs } from "../lib/search-route.js";
 
 const { check, runChecks } = createCheckHarness();
 
 const PACKAGED_RG = "C:\\app\\resources\\@vscode\\ripgrep\\bin\\rg.exe";
 const WORKSPACE = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
+
+check("the options that run a program or load a config are unsafe on the unsandboxed rg", () => {
+  for (const token of ["--pre", "--hostname-bin", "--config-path", "--pre=sh", "--hostname-bin=/bin/sh"]) {
+    assert.equal(inspectSearchArgv([token, "x"]).unsafe, token, `${token} is flagged`);
+  }
+  assert.equal(inspectSearchArgv(["--pre-glob", "*.md", "--", "."]).unsafe, undefined, "a glob alone runs nothing");
+});
 
 check("isSearchProgram judges the program by its own name", () => {
   assert.equal(isSearchProgram("rg"), true);

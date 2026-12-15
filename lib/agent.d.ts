@@ -234,6 +234,18 @@ export declare function pinnedWindowsEnv(parent: Record<string, string | undefin
  * @returns the environment to spawn with.
  */
 export declare function agentLeaseEnv(env: Record<string, string>, leaseMs: number): Record<string, string>;
+/**
+ * Name the resident's private run directory for the script when its profile
+ * mounts one (`lib/bwrap.js`): the path rides `DSH_AGENT_RUN_DIR` the same
+ * way the lease rides `DSH_AGENT_LEASE_MS` — value on the variable, name on
+ * `WSLENV`. Without a private directory (the plain resident) the script
+ * picks one itself and the environment is the pin's.
+ *
+ * @param env - the pinned environment.
+ * @param argvPrefix - the transport's confinement prefix, possibly empty.
+ * @returns the environment to spawn with.
+ */
+export declare function agentRunDirEnv(env: Record<string, string>, argvPrefix: readonly string[]): Record<string, string>;
 /** The resident agent for one distro. */
 export declare class WslAgent {
     /** The distro this agent serves. */

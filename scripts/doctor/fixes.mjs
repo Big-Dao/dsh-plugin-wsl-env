@@ -15,6 +15,7 @@ import {
   PACKAGES,
   STALE_SCOPE_REPORT,
   installRemedy,
+  shQuote,
   outputTail,
 } from "./parsers.mjs";
 import {
@@ -99,7 +100,7 @@ export async function applyFixes(ctx) {
       // it is safe and reversible. The after-state is a fresh inventory, and
       // a failed handshake is re-probed because a corrupt cache is one of its
       // causes.
-      const purged = await inDistro(target, 'rm -rf "$HOME/.cache/dsh-wsl/agent"');
+      const purged = await inDistro(target, 'rm -rf "$HOME/.local/lib/dsh-wsl/agent"');
       // Same guard as the scope recheck: an inventory that did not answer is
       // not "0 invalid". The before-state row keeps its verdict here — an
       // invalid cache blocks the native backend, and stays a blocker until a
@@ -109,7 +110,7 @@ export async function applyFixes(ctx) {
       if (!after.ok || after.flaked) {
         fixCheck("fix.cache", purged.ok ? "unknown" : "warn", "Purged the agent cache",
           `the purge ${purged.ok ? "ran" : `did not complete${outputTail(purged)}`}, but its recheck did not answer (${unreadReason(after)}); ${state.cacheEntries} cached, ${state.cacheBad} invalid before → unknown after`,
-          `rerun the doctor; rm -rf ~/.cache/dsh-wsl/agent inside "${target}" is safe to repeat, and the next command repopulates it`);
+          `rerun the doctor; rm -rf ~/.local/lib/dsh-wsl/agent inside "${target}" is safe to repeat, and the next command repopulates it`);
         reviseCheck("agent.cache", target, { remedy: "the purge above ran, but its recheck did not answer — rerun the doctor; until a read says otherwise this row keeps its before-the-fix verdict" });
       } else {
         const afterRaw = after.stdout.trim();
@@ -119,15 +120,15 @@ export async function applyFixes(ctx) {
         const cacheTone = fixed ? "ok" : effective.agentBackend === "native" ? "fail" : "warn";
         fixCheck("fix.cache", fixed ? "ok" : "warn", "Purged the agent cache",
           `${state.cacheEntries} cached, ${state.cacheBad} invalid before → ${afterLines.length} cached, ${afterBad} invalid after${fixed ? "" : outputTail(purged)}`,
-          fixed ? undefined : `rm -rf ~/.cache/dsh-wsl/agent inside "${target}"; the next command repopulates it`);
+          fixed ? undefined : `rm -rf ~/.local/lib/dsh-wsl/agent inside "${target}"; the next command repopulates it`);
         reviseCheck("agent.cache", target, afterLines.length === 0
           ? { status: cacheTone === "ok" ? "info" : cacheTone, detail: "empty after the fix (the next command repopulates it)", remedy: undefined }
-          : { status: cacheTone, detail: `${afterLines.length} cached binary(ies)${afterBad > 0 ? `, ${afterBad} not executable or not runnable after the fix` : ""}`, remedy: fixed ? undefined : `rm -rf ~/.cache/dsh-wsl/agent inside "${target}"; the next command repopulates it` });
+          : { status: cacheTone, detail: `${afterLines.length} cached binary(ies)${afterBad > 0 ? `, ${afterBad} not executable or not runnable after the fix` : ""}`, remedy: fixed ? undefined : `rm -rf ~/.local/lib/dsh-wsl/agent inside "${target}"; the next command repopulates it` });
       }
       const handshakeEntry = checks.find((entry) => entry.id === "agent.handshake" && entry.distro === target);
       const scriptPath = state.agentScriptDistro;
       const scriptProbe = scriptPath !== undefined && existsSync(join(ROOT, "agent", "wsl-agent.sh"))
-        ? (await inDistro(target, `[ -f "${scriptPath}" ] && printf yes || printf no`)).stdout.trim()
+        ? (await inDistro(target, `[ -f ${shQuote(scriptPath)} ] && printf yes || printf no`)).stdout.trim()
         : "no";
       if (handshakeEntry !== undefined && handshakeEntry.status === "fail" && scriptProbe === "yes" && scriptPath !== undefined) {
         const again = await probeHandshake(target, scriptPath, wslExe, join(ROOT, "agent", "wsl-agent.sh"));

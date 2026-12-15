@@ -34,7 +34,7 @@
  */
 
 import { isPosixAbsolute, isWslUnc, linuxPathContains, normalizeLinuxPath, uncToPosix } from "./paths.js";
-import { linuxHomePath, raceProbeAbort, runCapture } from "./wsl.js";
+import { raceProbeAbort, runCapture } from "./wsl.js";
 
 /** A configured grant that cannot be used, with the reason the model-facing error carries. */
 export class WritableRootError extends Error {
@@ -53,55 +53,6 @@ export class WritableRootError extends Error {
     this.root = root;
     this.reason = reason;
   }
-}
-
-/** One mounted row's configured grants, recorded for the worktree-grant forgeability check. */
-export interface ConfiguredWritableRootsSource {
-  /** The row's shared `writableRoots` list. */
-  writableRoots: readonly string[];
-  /** The row's per-distro overrides. */
-  writableRootsByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
-  /** The row's WSL executable, used only to expand a leading `~`. */
-  wslPath: string;
-}
-
-const configuredSources = new Set<ConfiguredWritableRootsSource>();
-
-/**
- * Register one live row's configured `writableRoots` so
- * `worktree-grants` can treat a grant covering the shared Git directory as
- * already forgeable — the same rule it applies to the shared policy's
- * `additionalWritableRoots`. The returned disposer removes the record.
- *
- * @param source - the row's root configuration.
- * @returns the unregister function.
- */
-export function registerConfiguredWritableRoots(source: ConfiguredWritableRootsSource): () => void {
-  configuredSources.add(source);
-  return () => { configuredSources.delete(source); };
-}
-
-/**
- * The physical Linux roots configured by every live row for one distro.
- * `~` entries are expanded with their own row's distro home; per-distro
- * overrides use the same precedence as command confinement.
- *
- * @param distro - the distro the Session works in.
- * @param signal - optional cancellation for the home lookup.
- * @returns the resolved absolute Linux roots, deduplicated.
- */
-export async function configuredWritableRootsForDistro(distro: string, signal?: AbortSignal): Promise<string[]> {
-  const roots = new Set<string>();
-  for (const source of configuredSources) {
-    const configured = writableRootsForDistro({ configured: source.writableRoots, configuredByDistro: source.writableRootsByDistro }, distro);
-    if (configured.length === 0) continue;
-    const needsHome = configured.some((root) => root === "~" || root.startsWith("~/"));
-    const home = needsHome
-      ? await linuxHomePath(distro, { wslPath: source.wslPath, ...(signal === undefined ? {} : { signal }) })
-      : "";
-    for (const value of configured) roots.add(configuredRoot(value, home));
-  }
-  return [...roots];
 }
 
 /** The inputs of {@link resolveWritableRoots}. */

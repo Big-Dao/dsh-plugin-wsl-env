@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { win32 } from "node:path";
 import { apply, inject, name } from "../lib/worktree-grants.js";
-import { registerConfiguredWritableRoots } from "../lib/writable-roots.js";
+import { registerConfiguredWritableRoots } from "../lib/configured-writable-roots.js";
 
 const DISTRO = "\\\\wsl.localhost\\ubuntu";
 const tick = () => new Promise((resolve) => setImmediate(resolve));

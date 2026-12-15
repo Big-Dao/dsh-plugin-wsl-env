@@ -60,9 +60,10 @@ import { isGitProgram } from "./git-route.js";
 import { isPosixAbsolute } from "./paths.js";
 import { effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots } from "./provider-common.js";
 import { SOCKET_ISOLATION_VALUES, SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
-import { registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
+import { registerConfiguredWritableRoots } from "./configured-writable-roots.js";
+import { validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
 import { linuxHomePath, runCapture } from "./wsl.js";
-import { markSandboxProfileDistro } from "./sandbox-route.js";
+import { markSandboxProfileDistro } from "./sandbox-profile-distro.js";
 
 /** The program git is launched as inside the distro. */
 const DISTRO_GIT = "git";

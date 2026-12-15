@@ -97,6 +97,14 @@ were part of the record.
   and must be measured; `test/style.mjs` reads the LAST suffix (`.ts`, `.rs`,
   `.test.mjs`, `.patch.yml` are checked now); `client/**` triggers the cloud
   gate; three bilingual doc pairs joined the consistency gate (#152).
+- **Red-before gate:** every `fix:` commit in a pull request must ship at
+  least one test that is red on its parent and green on itself. The gate
+  (`scripts/assert-red-before.mjs`, CI job `red-before`) checks the parent
+  out into a throwaway worktree with the same `node_modules`, overlays the
+  commit's `test/` paths and runs each candidate on both sides; a test that
+  is red on both sides is reported as an error and never counted as a
+  catcher. It exists because the panel detection outage above passed every
+  gate: the fix's tests had never been run against the broken parent.
 
 ## [0.37.1] - 2026-12-15
 

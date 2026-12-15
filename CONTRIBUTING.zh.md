@@ -97,6 +97,7 @@ pnpm run sync:windows
 | `pnpm test` | 风格检查、相对链接、需求引用、文档一致性、语法检查、构建一致性、类型检查与单元测试 | 否 |
 | `pnpm run lint:links` | README、CONTRIBUTING、AGENTS 与 `docs/**` 中的相对 Markdown 链接 | 否 |
 | `pnpm run test:coverage` | 带覆盖率采集的单元测试及逐模块门槛校验：每个 `lib/*.js` 均须被覆盖或列入允许列表，逐模块最低要求为 85 行 / 70 分支 / 60 函数 | 否 |
+| `pnpm run test:red-before` | "修复前为红"门禁：对 `fix:` 提交，在临时 worktree 检出父提交并覆盖该提交的 `test/` 路径，要求至少一个测试"父提交上红、本提交上绿"；两侧都红记为错误而非捕获。CI 在 PR 与 `main` 推送时以整个区间为一个单元执行 | 否；需要完整 git 历史（非浅克隆） |
 | `pnpm run test:browser` | 无头 Chromium 下的 Web 客户端测试：布局、可见性、点击交互、badge 状态交接与面板列表 | 否；首次需运行 `pnpm exec playwright install chromium` |
 | `pnpm run lint:style` | 代码风格与包结构 lint 规则 | 否 |
 | `pnpm run lint:build` | 构建一致性校验：每个 `src/` 与 `client/` 源码均有对应产物，且已提交的 `lib/` 与 `client.js` 与现时构建结果逐字节一致 | 否 |
@@ -204,7 +205,7 @@ CI 在 `ubuntu-latest` 与 `windows-latest` 上分别使用 Node 22 与 Node 24 
 
 ## 提交与 pull request 约定
 
-- 使用祈使句英文标题（如 `Fix the npm readme`），不使用 `Fixed` / `Fixes` 等过去式或第三人称单数，也不添加 conventional-commit 前缀（不写 `feat:`、`fix:`、`chore:`）。
+- 使用祈使句英文标题（如 `Fix the npm readme`），不使用 `Fixed` / `Fixes` 等过去式或第三人称单数，也不添加 conventional-commit 前缀（不写 `feat:`、`chore:`）。唯一的例外是 bug 修复：使用 `fix:` 或 `fix(scope):` 前缀，因为它会触发"修复前为红"门禁——该提交必须至少附带一个在父提交上失败、在本提交上通过的测试，否则 CI 失败。修复与测试分属两个提交时，以整个 PR 为一个单元判定。
 - 正文重点说明修改原因、设计权衡与检验方法（具体改了哪些文件从 diff 可直接查看）。
 - 涉及运行行为或配置变更时，须同步在 `CHANGELOG.md` 的 `## [Unreleased]` 节添加条目（纯文档与注释改动无需添加）。
 - 每次提交保持单一逻辑主题。

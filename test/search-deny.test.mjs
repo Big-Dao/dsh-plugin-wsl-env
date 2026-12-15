@@ -7,34 +7,13 @@
  *
  *   node test/search-deny.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { resetDenyReadsCache } from "../lib/deny-reads.js";
 import { searchDenyGuard } from "../lib/search-deny.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 const CWD = "/home/u/proj";
 const ARGV = ["rg", "--json", "--regexp=hole", "--", "."];
@@ -308,5 +287,4 @@ await check("aborting while the denyReads probe is in flight settles immediately
   }
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-console.log(`\n${passed} search-deny checks pass`);
+await runChecks("search-deny");

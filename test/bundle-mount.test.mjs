@@ -17,6 +17,8 @@
  *
  *   node test/bundle-mount.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -109,28 +111,7 @@ const registeredTools = [];
 /** @type {unknown[]} */
 const registeredShellEnv = [];
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 check("the patch inserts exactly the rows this test mounts", () => {
   assert.deepEqual(
@@ -238,6 +219,4 @@ check("every inserted row imports, applies and stays active", async () => {
   }
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-console.log(`\n${passed}/${checks.length} bundle-mount checks pass`);
-if (passed < checks.length) process.exitCode = 1;
+await runChecks("bundle-mount");

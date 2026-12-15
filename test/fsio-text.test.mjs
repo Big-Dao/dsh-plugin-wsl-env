@@ -6,6 +6,8 @@
  *
  *   node test/fsio-text.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import {
   decodeUtf8,
@@ -17,30 +19,7 @@ import {
   throwIfAborted,
 } from "../lib/fsio-text.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 check("decodeUtf8 accepts valid UTF-8 and rejects invalid byte sequences", () => {
   assert.equal(decodeUtf8(Buffer.from("héllo"), "read", "/a.txt"), "héllo");
@@ -90,6 +69,4 @@ check("throwIfAborted refuses an aborted signal with the structured code", () =>
   );
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-
-console.log(`\n${passed} fsio-text checks pass`);
+await runChecks("fsio-text");

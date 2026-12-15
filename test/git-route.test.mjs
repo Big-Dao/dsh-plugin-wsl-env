@@ -8,33 +8,12 @@
  *
  *   node test/git-route.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { DISTRO_GIT_SENTINEL, gitSpawnRewrite, isGitProgram, translateDiscoveryOutput, translateGitEnv, translateGitEnvValue } from "../lib/git-route.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 const WORKSPACE = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
 const HOST_GIT = "C:\\Program Files\\Git\\cmd\\git.exe";
@@ -170,6 +149,4 @@ check("only GIT_* names ride WSLENV: host variables must not leak into the distr
   assert.equal(env.PATH, "C:\\Windows", "the copy keeps every key; WSLENV decides what crosses");
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-
-console.log(`\n${passed} git-route checks pass`);
+await runChecks("git-route");

@@ -11,6 +11,8 @@
  *
  *   node test/preflight.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -107,7 +109,6 @@ const wireCtx = (f) => ({
   on: f.on,
 });
 
-
 /**
  * A fake `wsl.exe` whose session-runtime probe prints one verdict word while
  * every other probe (the bwrap usability one included) succeeds.
@@ -121,7 +122,8 @@ const scriptedWsl = async (name, word) => {
   return path;
 };
 
-let passed = 0;
+const { check, summary } = createImmediateChecks();
+
 /**
  * Poll until a predicate holds or a deadline expires.
  * @param {() => boolean} predicate - condition to wait for.
@@ -132,21 +134,6 @@ const waitFor = async (predicate, timeoutMs = 2000) => {
   const deadline = Date.now() + timeoutMs;
   while (!predicate() && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-};
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
   }
 };
 
@@ -384,7 +371,6 @@ await check("a warn-only logger still warns; a debug-only logger still debugs", 
   assert.equal(debugOnly.debugs.length > 0, true, "debug lands without a warn method beside it");
 });
 
-
 await check("a usable bwrap but no Linger warns with the session remedy and fallback note under auto", async () => {
   const wslPath = await scriptedWsl("wsl-prelinger.exe", "no-linger");
   const f = fakeCtx();
@@ -606,4 +592,4 @@ await check("an absent skill root announces nothing", async () => {
 });
 
 await rm(dir, { recursive: true, force: true });
-console.log(`\n${passed} checks passed`);
+summary("preflight");

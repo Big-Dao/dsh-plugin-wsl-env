@@ -15,6 +15,8 @@
  *
  *   node test/sandbox.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -59,22 +61,7 @@ const fakeWsl = async (name, markerPath = marker) => {
 /** @type {{mode: "workspace-write", workspaceRoot: string}} */
 const policy = { mode: "workspace-write", workspaceRoot: "/tmp" };
 
-let passed = 0;
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 const flipping = new WslSandbox({ wslPath: await fakeWsl("wsl-flipping.mjs") });
 
@@ -364,4 +351,4 @@ await check("unshareNet adds --unshare-net only when requested, and readonlySubp
 });
 
 await rm(dir, { recursive: true, force: true });
-console.log(`\n${passed} checks passed`);
+summary("sandbox");

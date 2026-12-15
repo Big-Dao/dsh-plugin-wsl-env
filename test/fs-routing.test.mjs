@@ -5,34 +5,13 @@
  *
  *   node test/fs-routing.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { distroContains, targetIsDistro, inputIsDistro } from "../lib/fs-routing.js";
 import { linuxJoin } from "../lib/paths.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 check("targetIsDistro reads the target identity", () => {
   assert.equal(targetIsDistro("\\\\wsl.localhost\\ubuntu\\home\\x"), true);
@@ -44,7 +23,6 @@ check("targetIsDistro reads the target identity", () => {
   assert.equal(targetIsDistro("C:\\proj\\a.ts"), false);
   assert.equal(targetIsDistro("/home/x"), false);
 });
-
 
 check("distroContains checks the distro coordinate and normalizes segments", () => {
   const parent = "\\\\wsl.localhost\\ubuntu\\home\\you\\proj";
@@ -88,6 +66,4 @@ check("linuxJoin resolves UNC absolutes, POSIX absolutes, and relatives", () => 
   assert.equal(linuxJoin("/", "etc"), "/etc", "the root mount joins without a double slash");
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-
-console.log(`\n${passed} fs-routing checks pass`);
+await runChecks("fs-routing");

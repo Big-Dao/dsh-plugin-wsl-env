@@ -13,11 +13,13 @@
  *
  *   node test/doctor-agent.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Skipped, skip } from "./skip.mjs";
+import { skip } from "./skip.mjs";
 import { STALE_SCOPE_REPORT, probeHandshake } from "../scripts/doctor.mjs";
 import { mergeLiveResidentStatus } from "../lib/doctor-live.js";
 import { doctorNativeNote } from "../lib/doctor-report.js";
@@ -27,33 +29,7 @@ import { ROOT, bin, doctor, home, stateDir, disposeDoctorFixture } from "./docto
 /** @typedef {{ id: string, status: string, detail?: string, remedy?: string, distro?: string, blocksFirstCommand?: boolean }} Check */
 /** @typedef {{ schemaVersion: number, checks: Check[], summary: Record<string, number>, verdict?: string, blockers?: string[], distroVerdicts?: Array<{ name: string, verdict: string, blockers: string[] }>, config?: Record<string, string | string[]>, scope?: { sections: string[], quick: boolean } }} Report */
 
-let passed = 0;
-let skippedCount = 0;
-/**
- * Run one named check, awaiting an async body before it can pass.
- *
- * The body may be async (`doctorReport` spawns the real script), so the
- * helper awaits it: a synchronous `fn()` call would print PASS before any
- * assertion ran and turn a rejection into an unhandled one.
- *
- * @param {string} name - the check name.
- * @param {() => void | Promise<void>} fn - the assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    if (error instanceof Skipped) {
-      skippedCount += 1;
-      console.log(`SKIP  ${name}: ${error.reason}`);
-      return;
-    }
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 try {
 await check("the smoke legs ride the real protocol shapes", () => {
@@ -418,4 +394,4 @@ esac
   disposeDoctorFixture();
 }
 
-console.log(skippedCount > 0 ? `${passed} doctor agent checks pass, ${skippedCount} skipped` : `${passed} doctor agent checks pass`);
+summary("doctor-agent");

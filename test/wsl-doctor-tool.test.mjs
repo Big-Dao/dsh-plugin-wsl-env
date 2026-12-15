@@ -9,6 +9,8 @@
  * The doctor itself is faked at the context seam (`ctx.doctor`); its
  * collection and merge are the doctor suite's business.
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -42,23 +44,7 @@ const READY = {
   checks: [{ id: "sandbox.bwrap", status: "ok" }],
 };
 
-let passed = 0;
-/**
- * Run one named check.
- * @param {string} name - the check name.
- * @param {() => void} fn - the assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    console.error(`FAIL - ${name}`);
-    console.error(error);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 await check("digestReport lists every failing check with its remedy and counts the rest", () => {
   const digest = digestReport(BLOCKED);
@@ -531,4 +517,4 @@ await check("the skip summary names the scope profile that left checks unrun", (
   assert.match(renderDigest(digestReport(READY)), /wsl doctor verdict: READY/u, "the default is English again");
 }
 
-console.log(`${passed} wsl-doctor-tool checks pass`);
+summary("wsl-doctor-tool");

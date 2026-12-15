@@ -4,6 +4,8 @@
  *
  *   node test/socket-isolation.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import {
   SOCKET_FACTS_TTL_MS,
@@ -15,30 +17,7 @@ import {
   socketMasksFor,
 } from "../lib/socket-isolation.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 const FACTS = "R /run/user/1000\nU /run/user/1000/bus\nU /run/user/1000/systemd/private\nS /run/dbus/system_bus_socket\nS /run/user/1000/bus\n";
 
@@ -200,5 +179,4 @@ await check("one caller aborting an in-flight probe rejects immediately without 
   assert.equal(calls, 1, "the settled probe remains cached for later callers");
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-console.log(`\n${passed} socket-isolation checks pass`);
+await runChecks("socket-isolation");

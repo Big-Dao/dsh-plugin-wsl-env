@@ -8,34 +8,13 @@
  *
  *   node test/agent-exec.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { AgentUnavailableError, CwdError } from "../lib/agent-errors.js";
 import { agentExecutionHandle } from "../lib/agent-exec.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 /**
  * A runner resolving after `ms` with the given outcome.
@@ -399,5 +378,4 @@ check("a grace of 0 keeps the immediate rejection", async () => {
   assert.equal(result.stdout.text, "");
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-console.log(`\n${passed} agent-exec checks pass`);
+await runChecks("agent-exec");

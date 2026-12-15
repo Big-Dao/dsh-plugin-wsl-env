@@ -13,43 +13,19 @@
  *
  *   node test/doctor-fix.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Skipped, skip } from "./skip.mjs";
+import { skip } from "./skip.mjs";
 import { doctorT, localeNameFromReg, localeFromTag, overrideLocale, setDoctorLocale } from "../scripts/doctor.mjs";
 import { ROOT, doctor, home, scratch, stateDir, disposeDoctorFixture } from "./doctor-fixture.mjs";
 
 /** @typedef {{ id: string, status: string, detail?: string, remedy?: string, distro?: string, blocksFirstCommand?: boolean }} Check */
 /** @typedef {{ schemaVersion: number, checks: Check[], summary: Record<string, number>, verdict?: string, blockers?: string[], distroVerdicts?: Array<{ name: string, verdict: string, blockers: string[] }>, config?: Record<string, string | string[]>, scope?: { sections: string[], quick: boolean } }} Report */
 
-let passed = 0;
-let skippedCount = 0;
-/**
- * Run one named check, awaiting an async body before it can pass.
- *
- * The body may be async (`doctorReport` spawns the real script), so the
- * helper awaits it: a synchronous `fn()` call would print PASS before any
- * assertion ran and turn a rejection into an unhandled one.
- *
- * @param {string} name - the check name.
- * @param {() => void | Promise<void>} fn - the assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    if (error instanceof Skipped) {
-      skippedCount += 1;
-      console.log(`SKIP  ${name}: ${error.reason}`);
-      return;
-    }
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 try {
 await check("--fix-owned implies --fix and never touches git or installs packages", () => {
@@ -310,4 +286,4 @@ console.log("doctor locale catalog, detection, and overrides pass");
   disposeDoctorFixture();
 }
 
-console.log(skippedCount > 0 ? `${passed} doctor fix checks pass, ${skippedCount} skipped` : `${passed} doctor fix checks pass`);
+summary("doctor-fix");

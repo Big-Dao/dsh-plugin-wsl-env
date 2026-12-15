@@ -11,6 +11,7 @@
  *   node test/git-exec.test.mjs
  */
 import assert from "node:assert/strict";
+import { createCheckHarness } from "./check-harness.mjs";
 import { AgentUnavailableError, CwdError, SpawnError } from "../lib/agent-errors.js";
 import { gitExecutionHandle } from "../lib/git-exec.js";
 
@@ -32,30 +33,7 @@ import { gitExecutionHandle } from "../lib/git-exec.js";
  * @typedef {Omit<Parameters<typeof gitExecutionHandle>[0], "spawnFallback">} AgentGitOptions
  */
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 const CWD = "/home/andy/proj";
 const DISTRO = "ubuntu";
@@ -394,10 +372,4 @@ check("the collected reader answers empty before the streams exist, and kill is 
   assert.deepEqual(outcome, { exitCode: null, signal: "SIGTERM" }, "the kill aborts the in-flight exec");
 });
 
-const run = async () => {
-  for (const [name, fn] of checks) await runCheck(name, fn);
-  console.log(`\n${passed} git-exec checks pass`);
-  if (process.exitCode !== undefined && process.exitCode !== 0) return;
-  process.exitCode = 0;
-};
-await run();
+await runChecks("git-exec");

@@ -7,34 +7,13 @@
  *
  *   node test/terminal-activity.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { parseTerminalActivity, TERMINAL_ID_ENV, terminalActivityProbe, wrapTerminalHandle } from "../lib/terminal-activity.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void | Promise<void>]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void | Promise<void>} fn - the check's assertions.
- */
-const runCheck = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 /**
  * @param {number} ms - how long to wait.
@@ -123,6 +102,4 @@ if (process.platform !== "win32") {
   });
 }
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-
-console.log(`\n${passed} terminal-activity checks pass`);
+await runChecks("terminal-activity");

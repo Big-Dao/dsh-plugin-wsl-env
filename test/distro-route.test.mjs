@@ -3,33 +3,12 @@
  *
  *   node test/distro-route.test.mjs
  */
+
+import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { distroOfUnc, isAutoDistro, isDefaultDistro, pinnedDistro, selectDistro } from "../lib/distro-route.js";
 
-let passed = 0;
-/** @type {Array<[string, () => void]>} */
-const checks = [];
-/**
- * Defers one check; the loop at the bottom runs each through `runCheck`.
- * @param {string} name - the check's name.
- * @param {() => void} fn - the check's assertions.
- */
-const check = (name, fn) => checks.push([name, fn]);
-/**
- * Runs one check now, printing its verdict; a throw fails the process exit code.
- * @param {string} name - the check's name.
- * @param {() => void} fn - the check's assertions.
- */
-const runCheck = (name, fn) => {
-  try {
-    fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, runChecks } = createCheckHarness();
 
 const UBUNTU = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
 const DEBIAN = "\\\\wsl.localhost\\Debian\\home\\andy\\proj";
@@ -104,6 +83,4 @@ check("a relative candidate does not steal the choice", () => {
   );
 });
 
-for (const [name, fn] of checks) await runCheck(name, fn);
-
-console.log(`\n${passed} distro-route checks pass`);
+await runChecks("distro-route");

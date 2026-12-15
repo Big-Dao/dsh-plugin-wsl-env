@@ -12,6 +12,8 @@
  *
  *   node test/preset-sync.test.mjs
  */
+
+import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -134,22 +136,7 @@ const diffsOf = (mutate) => {
  */
 const script = (args) => spawnSync(process.execPath, ["scripts/preset-sync.mjs", ...args], { cwd: ROOT, encoding: "utf8" });
 
-let passed = 0;
-/**
- * Run one named check.
- * @param {string} name - the check name.
- * @param {() => void | Promise<void>} fn - the assertions.
- */
-const check = async (name, fn) => {
-  try {
-    await fn();
-    passed += 1;
-    console.log(`PASS  ${name}`);
-  } catch (error) {
-    console.log(`FAIL  ${name}\n      ${/** @type {Error} */ (error).message}`);
-    process.exitCode = 1;
-  }
-};
+const { check, summary } = createImmediateChecks();
 
 await check("preset-wsl is the pinned line's standard preset plus the documented changes", () => {
   assert.deepEqual(parityDiffs({ upstream, actual: freshCopy() }), []);
@@ -375,4 +362,4 @@ await check("the bundled skill root resolves from the root Include's base, where
   }
 });
 
-console.log(`\n${passed}/19 preset-sync checks pass`);
+summary("preset-sync");

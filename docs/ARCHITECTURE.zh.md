@@ -36,8 +36,6 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 
 热升级还有一条模块导出面的约束：活跃的 WSL 会话可能继续持有旧版本已加载的模块，宿主 HMR 在本次重组合中不会立即淘汰它们。若新版本重新加载的模块从这些旧模块按名导入旧版本尚不存在的导出，ESM 会在链接阶段报 `does not provide an export named ...`，对应配置行进入 FAILED，升级随之回滚。因此，**已发布且可能被缓存的模块不得为同一版本的新模块新增具名导出**；新的运行时 API 要放进全新的模块文件，例如 [`lib/configured-writable-roots.js`](../lib/configured-writable-roots.js) 与 [`lib/sandbox-profile-distro.js`](../lib/sandbox-profile-distro.js)。`test/hmr-export-compat.test.mjs` 对照 v0.36.0 的运行时导出基线检查 `src/` 的具名导入与值再导出。
 
-另有模块 [`lib/file-reference-wsl.js`](../lib/file-reference-wsl.js) 随包构建但暂未启用，负责实现 `@` 文件引用的发行版内遍历策略。该模块已完成构建与单元测试，但**尚未**接入 `cordis.patch.yml`：其依赖的上游接口边界仍处于提案阶段（[`upstream/rfc-wsl-workspaces.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/rfc-wsl-workspaces.md)），目前在不修改宿主的前提下需通过子类绕过内部私有函数才能触达对应调用入口。
-
 ## 较小的集成
 
 | 子路径 | 类或名称 | 文件 | 作用 |
@@ -317,8 +315,6 @@ src/environment-wsl-config.ts automatic WSL distro discovery provider for
 src/environment-wsl-core.ts  provider environment daemon staging, distro
                              Node check/bootstrap, and confined bwrap+scope transport
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
-src/file-reference-wsl.ts    the distro-side `@`-completion traversal — built,
-                             tested, not yet wired (see above)
 src/fs-decisions.ts          the filesystem provider's policy decisions (pure,
                              unit-testable in a bare checkout)
 src/fs-routing.ts            WslRoutingFileSystem, the root-plane ctx.fs

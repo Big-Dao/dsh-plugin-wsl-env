@@ -76,9 +76,6 @@ R33 的基线为 0.33.0（2026-12-06）；同版复核了 `R12`、`OI-4` 与 `OI
 | R37 | WSL 面板可视化安全与缓存策略管理、Git 凭据诊断与云端真机 Web UI 门禁：`GET`/`POST /api/wsl-env/policy` 与侧栏策略卡片支持无损编辑/重置默认发行版、`sessionSandbox`、`agentBackend`、安全档位、`writableRoots`（支持按发行版覆盖 `writableRootsByDistro`，空列表表示该发行版不额外授权）与 `denyReads`（跨 `preset-wsl`/`subprocess-wsl`/`fs-routing`/`sandbox-wsl` 对齐并按每条路径探测发行版缓存，已授权但缺失的路径以 ⚠ 标出且不会由探测虚报为存在），一键经静态 `sh -c` 位置参数创建缺失 `writableRoots` 目录并自动重探测与刷新发行版状态（缺失的可写根在 doctor 中按 blocker 报告）；doctor `git.credentials` 检测受限 interop/socket 下的 Windows 凭据助手与被 `denyReads` 隐藏的 `~/.ssh`；`cloud-wsl-gate.yml` 在真实桌面 Web UI 上运行 `web-ui-smoke.mjs`（含策略卡片与目录选择器） | API；CONFIGURATION；DIAGNOSTICS；ARCHITECTURE | ①②③④⑤：输入校验、路径冲突拒绝、非破坏性 YAML 合并与原子写入、`mkdir` 符号链接拒止、凭据兼容性裁决与托管 Web UI 冒烟流程均成文 | `policy-config.test.mjs`、`policy-route.test.mjs`、`doctor-pure.test.mjs`、`cloud-wsl-gate.test.mjs`、`probe-runner.test.mjs`、`client.test.mjs`；`test/browser/` Chromium E2E 套件 | 托管桌面 Web UI 冒烟依赖云端 GitHub Actions Windows+WSL 环境实际跑完 |
 
 登记覆盖面：上表登记 README 与 docs/ 中对外成文的行为承诺（含随发的服务面）。
-**有意未接线**的模块不设条目——`lib/file-reference-wsl.js`（`@` 补全的发行版侧
-遍历）按 ARCHITECTURE 的说明 built but deliberately unwired，没有对外承诺可登记；
-其单测仍留在 `test:unit` 与 `test:coverage` 清单内。
 
 ## 开放事项
 

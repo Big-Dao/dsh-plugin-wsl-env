@@ -65,10 +65,6 @@
       "types": "./lib/environment-wsl-config.d.ts",
       "default": "./lib/environment-wsl-config.js"
     },
-    "./file-reference-wsl": {
-      "types": "./lib/file-reference-wsl.d.ts",
-      "default": "./lib/file-reference-wsl.js"
-    },
     "./fs": {
       "types": "./lib/fs.d.ts",
       "default": "./lib/fs.js"

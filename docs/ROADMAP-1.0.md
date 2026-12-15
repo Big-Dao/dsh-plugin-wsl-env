@@ -525,14 +525,14 @@ silently leave an obsolete workaround behind.
 cost (20 dirs / 520 files: 9p walk median 84.7 ms vs ext4 1.5 ms, ~56×; 9p
 samples 63–192 ms) measured by `pnpm run probe:file-reference`. The seam
 contract (three functions, Dirent/error/coordinate semantics) is already
-written in [rfc-wsl-workspaces.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/rfc-wsl-workspaces.md); the
-consumer [`src/file-reference-wsl.ts`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/src/file-reference-wsl.ts) is built
-and unit-tested but deliberately unwired. The fallback is to keep the 9p walk
-until upstream exposes the funnel; the trigger and the follow-up probe are
-recorded.
+written in [rfc-wsl-workspaces.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/rfc-wsl-workspaces.md).
+The experimental consumer was removed from the main tree on 2026-12-15 while
+the seam remains unimplemented; recover it from Git history when upstream
+exposes the funnel. The fallback is to keep the 9p walk, and the cost probe
+remains available.
 
-**Why:** `@` completion still walks the 9p share; the WSL traversal module is
-built but unwired.
+**Why:** `@` completion still walks the 9p share; no WSL traversal ships while
+the upstream seam is unavailable.
 
 **Acceptance:**
 
@@ -541,10 +541,11 @@ built but unwired.
       function contract and the coordinate/error semantics.
 - [x] The seam did not land, so the limitation is stated with the measured cost
       and a fallback decision (keep the 9p walk; wire on the trigger).
+- [x] The unpromoted consumer was removed from the main build, tests and
+      package exports while the seam is unavailable.
 
-**Tests/probes:** `probe:file-reference` (9p-vs-ext4 walk);
-`test/file-reference-wsl.test.mjs` (the consumer); no live completion probe
-until the seam exists.
+**Tests/probes:** `probe:file-reference` (9p-vs-ext4 walk); no live completion
+probe until the seam exists.
 
 **Depends on:** upstream seam; no hard block for 1.0 if documented.
 

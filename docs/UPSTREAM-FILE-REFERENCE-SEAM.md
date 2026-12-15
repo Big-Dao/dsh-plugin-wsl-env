@@ -10,9 +10,9 @@ in `package.json`). Online check 2026-11-06: upstream `v0.2.2-rc.1` (2026-11-04)
 `@deepseek-ai/dsh-file-reference-local` walks the workspace with
 `node:fs/promises` (`readdir` + `lstat`) from the **Windows** harness process.
 For a WSL workspace that walk crosses the 9p share on every directory; the
-plugin already has a distro-side traversal, but it cannot be wired until
-upstream exposes the funnel. This note records the cost, the seam, and the
-decision.
+plugin had an experimental distro-side traversal, removed from the main tree
+on 2026-12-15 because it cannot be wired until upstream exposes the funnel.
+This note records the cost, the seam, and the decision.
 
 ## The measured cost
 
@@ -59,15 +59,15 @@ with three semantics that matter for a remote world:
   system (UNC for a distro workspace), because upstream joins children with the
   host `node:path` — a POSIX path from the distro layer would be mangled.
 
-## The plugin side is ready
+## Plugin-side prototype (removed from main)
 
-[`src/file-reference-wsl.ts`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/src/file-reference-wsl.ts) implements that
-interface over the resident agent: one `find -printf` per directory, a
-single-exec segment walk for `resolveDisplayDirectory` (instead of N sequential
-`lstat`s), and the UNC/POSIX conversions. It is unit-tested against a fake
-agent and deliberately **not** wired into `cordis.patch.yml`: the funnel
-functions are module-internal, so wiring today would mean subclassing past them
-or re-implementing the ranking engine — the regression path the RFC rules out.
+An experimental consumer implemented that interface over the resident agent
+(`find -printf` per directory, a single-exec segment walk for
+`resolveDisplayDirectory`, and the UNC/POSIX conversions) and was unit-tested
+against a fake agent. It was deliberately not wired into `cordis.patch.yml`,
+and was removed from the main source, tests, build and package exports on
+2026-12-15 while the seam stays unimplemented. Recover it from Git history if
+the trigger below lands; do not resurrect it as a shipped module beforehand.
 
 ## Decision and trigger
 
@@ -80,7 +80,7 @@ walk, so the measured 56× is not the pain point. The seam stays a passive
 wire-up when it lands (the canary watches the peer line); no active upstream
 push is planned.
 
-Wire `file-reference-wsl` when either happens:
+Recover and wire the traversal when either happens:
 
 - upstream exposes the traversal strategy (or an equivalent injectable funnel);
 - the plugin's own composition gains a way to supply the strategy without

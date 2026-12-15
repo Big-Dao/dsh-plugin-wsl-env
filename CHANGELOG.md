@@ -16,6 +16,22 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.37.1] - 2026-12-15
+
+This patch release fixes live plugin upgrades failing during enable when an
+active WSL session keeps the previous release's modules cached.
+
+### Fixed
+
+- **Live plugin upgrades survive a retained old WSL session.** An active WSL
+  preset can keep the previous release's modules in the host's module cache;
+  new modules that imported exports added to `writable-roots.js` and
+  `sandbox-route.js` failed to link (`does not provide an export named ...`),
+  so enable failed and the update rolled back. The live-root registration and
+  sandbox provenance APIs now live in new modules instead of adding exports to
+  modules the old release already loaded, and an export-baseline test guards
+  the upgrade rule.
+
 ## [0.37.0] - 2026-12-15
 
 This release hardens long-lived agents and runtime lifecycle boundaries, closes

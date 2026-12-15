@@ -675,6 +675,8 @@ src/cwd-prompt.ts            rewrites the working directory; applies the tempora
                              prompt adapters to the distro's POSIX form
 src/deny-reads.ts            in-distro denyReads resolution, case-folding check,
                              mask deduplication, and TTL cache
+src/deny-reads-fact.ts       the probe fact-line recognizer shared by the
+                             runtime resolver and the standalone doctor
 src/distro-route.ts          the pure distro-mode selector (pinned / workspace /
                              default) shared by shell, fs, preflight and env
 src/doctor-live.ts           merges the live resident's status into a collected

@@ -837,8 +837,9 @@ export async function collectDistroChecks(target, ctx) {
   }
 
   // ---- stale session scopes ------------------------------------------------
-  if (!want("session")) {
-    // session section out of scope
+  if (!want("session") || batchBFlaked) {
+    // session section out of scope, or the batch flaked: `runtime.scopes`
+    // (unknown) was already reported above and must not be reported twice.
   } else if (scopeLines.length === 0) check("runtime.scopes", "info", "Session scopes", "no leftover session scopes — this distro has no systemd user manager, or every past run cleaned up after itself; nothing to sweep");
   else if (stale === 0) check("runtime.scopes", "ok", "Session scopes", `${scopeLines.length} session scope(s) in use, none leftover`);
   else check("runtime.scopes", "warn", "Session scopes", `${stale} leftover (stale) session scope(s) of ${scopeLines.length} — a past run ended without cleaning up`, "the repair (--fix) sweeps them; they are safe to stop when no agent process is inside");
@@ -929,7 +930,9 @@ export async function collectDistroChecks(target, ctx) {
     check("functional.sandbox", "skipped", "Smoke: confined profile", `skipped: blocked by ${bwrapPath.length === 0 ? "sandbox.bwrap" : "sandbox.bwrap-usable"}`);
   } else {
     let sandbox = await runSandboxSmoke(target);
-    if (!sandbox.ok && !sandbox.flaked) {
+    // Only a transport FLAKE is worth a second try: a deterministic refusal
+    // answers the same way twice, and a flake is what a retry can clear.
+    if (!sandbox.ok && sandbox.flaked) {
       await new Promise((resolve) => setTimeout(resolve, FLAKE_SETTLE_MS));
       sandbox = await runSandboxSmoke(target);
     }

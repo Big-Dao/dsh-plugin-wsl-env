@@ -172,6 +172,17 @@ const makeCtx = ({ sessions = {}, snapshot = { phase: "loading", items: [] }, se
      * @param {(scope: any) => void} install
      */
     inject(names, install) {
+      if (names.length === 0) {
+        // A lifetime-only scope (the directory flow's disposers ride it).
+        install({
+          effect(/** @type {() => unknown} */ callback) {
+            const dispose = callback();
+            if (typeof dispose === "function") disposers.push(/** @type {() => void} */ (dispose));
+            return dispose;
+          },
+        });
+        return;
+      }
       if (names.includes("contextMenus")) {
         install({
           contextMenus: {

@@ -118,6 +118,8 @@ import {
   setCmdExe,
   setWslExe,
 } from "./doctor/transport.mjs";
+import { isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { findPairDeep } from "./yaml-scan.mjs";
 import { collectDistroChecks } from "./doctor/distro-checks.mjs";
 import { applyFixes } from "./doctor/fixes.mjs";
 import { report } from "./doctor/report.mjs";
@@ -673,13 +675,29 @@ async function main(options) {
       if (!existsSync(patch)) continue;
       seen += 1;
       const text = readFileSync(patch, "utf8");
-      // Only a ROOT-level `- id:` entry is a patch by id. An entry indented
-      // under `insert:` adds a real top-level row (the probe profiles do
-      // exactly that), so matching it would warn about a patch that is not
-      // there.
-      if (/^-\s*id:\s*(wsl-shell|wsl-fs)\s*(?:#.*)?$/m.test(text)) trapped.push(entry.name);
-      if (/substrate:\s*["']?share["']?/m.test(text)) retired.push(entry.name);
-      if (/^\s*distro:\s*['"]['"]\s*$/m.test(text)) emptyDistro.push(entry.name);
+      // Parsed, not pattern-matched: a comment reading `# substrate: share`
+      // used to trip the retired check, and a quoted id, a block-format row or
+      // a trailing comment used to slip past the others. The patch document
+      // is a sequence of `- id:` rows; only a ROOT-level row is a patch by id
+      // (an entry indented under `insert:` adds a real top-level row).
+      let doc;
+      try {
+        doc = parseDocument(text);
+      } catch {
+        // A patch the parser rejects is reported by the app, not by this scan.
+        continue;
+      }
+      if (isSeq(doc.contents)) {
+        for (const item of doc.contents.items) {
+          if (!isMap(item)) continue;
+          const id = item.items.find((pair) => isScalar(pair.key) && pair.key.value === "id")?.value;
+          if (isScalar(id) && (id.value === "wsl-shell" || id.value === "wsl-fs")) trapped.push(entry.name);
+        }
+      }
+      const substrate = findPairDeep(doc.contents, "substrate");
+      if (substrate !== undefined && isScalar(substrate.value) && String(substrate.value.value).trim() === "share") retired.push(entry.name);
+      const distroRow = findPairDeep(doc.contents, "distro");
+      if (distroRow !== undefined && isScalar(distroRow.value) && String(distroRow.value.value) === "") emptyDistro.push(entry.name);
     }
     if (trapped.length > 0) {
       check("config.preset-trap", "warn", "Nested row patches",

@@ -49,7 +49,11 @@ assert.match(provision, /Wait-Job \$job -Timeout \$timeoutSec/);
 assert.match(workflow, /paths:\s*&gate-paths/);
 assert.match(workflow, /actions\/cache@[0-9a-f]{40}/);
 assert.match(workflow, /key:\s*dsh-desktop-win-x64-\$\{\{ runner\.os \}\}-\$\{\{ env\.HARNESS_REF \}\}-r\$\{\{ env\.DESKTOP_BUILD_RECIPE \}\}/);
-assert.match(workflow, /DESKTOP_BUILD_RECIPE: "1"/, "the cache recipe is bumped deliberately");
+// Recipe 2: the Desktop build injects the MSVC macro that keeps the pinned
+// rc.1's <experimental/coroutine> include compiling on the runner's 14.52 STL
+// (every run from 118dc87 to dd851a1 died at that step before any probe).
+assert.match(workflow, /DESKTOP_BUILD_RECIPE: "2"/, "the cache recipe is bumped deliberately, with the CL macro in the build step");
+assert.match(workflow, /\$env:CL = "\/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS"/, "the build step defines the STL guard for cl");
 assert.match(workflow, /if:\s*steps\.desktop-cache\.outputs\.cache-hit != 'true'/);
 assert.match(workflow, /resources\\app\.asar/);
 assert.match(workflow, /resources\\runtime\\cli\\bin\\dsh\.cmd/);

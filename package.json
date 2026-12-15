@@ -324,6 +324,7 @@
     "probe:file-reference": "bash test/probe/file-reference-9p.sh",
     "probe:web-ui": "bash test/probe/web-ui-smoke.sh",
     "probe:electron-doctor": "bash test/probe/electron-doctor.sh",
+    "probe:peripheral-routes": "bash test/probe/peripheral-routes.sh",
     "bootstrap": "bash scripts/bootstrap.sh",
     "diagnose": "bash scripts/diagnose.sh",
     "doctor": "node scripts/doctor.mjs",

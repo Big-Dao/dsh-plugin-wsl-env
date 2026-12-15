@@ -323,6 +323,7 @@
     "probe:gui-preview-batch": "bash test/probe/gui-preview-batch.sh",
     "probe:file-reference": "bash test/probe/file-reference-9p.sh",
     "probe:web-ui": "bash test/probe/web-ui-smoke.sh",
+    "probe:electron-doctor": "bash test/probe/electron-doctor.sh",
     "bootstrap": "bash scripts/bootstrap.sh",
     "diagnose": "bash scripts/diagnose.sh",
     "doctor": "node scripts/doctor.mjs",

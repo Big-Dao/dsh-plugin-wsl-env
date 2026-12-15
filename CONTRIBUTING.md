@@ -250,6 +250,7 @@ terminal if you would rather not see the prompt.
 | `pnpm run probe:mode` | which POSIX-mode facts survive the share | no; Windows Node |
 | `pnpm run probe:sandbox-off` | the documented opt-out on both providers | yes |
 | `pnpm run probe:session-sandbox` | the ADR 0001 primitives: user manager, transient scope lifetime, `/tmp` sharing and `--unshare-pid` behavior | no; from a real WSL terminal, not inside DSH |
+| `pnpm run probe:electron-doctor` | the doctor launched the way the panel launches it — the Desktop's Electron (`ELECTRON_RUN_AS_NODE=1`) over an npm-installed layout — against a real distro, requiring the same check set as a plain-Node run of that layout and no `error`; SKIP when no Electron is found (the closed-app suite treats that as a failure) | yes; DeepSeek Harness Desktop installed |
 
 Every script above is wired in `package.json`. `pnpm test` runs `lint:style`,
 `lint:links`, `lint:requirements`, `lint:docs`, `test:syntax`, `lint:build`,

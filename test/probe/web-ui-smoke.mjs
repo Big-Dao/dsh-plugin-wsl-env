@@ -338,6 +338,35 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
         throw new Error(`policy card rendered fatal alert: ${await policyAlert.first().innerText()}`);
       }
       results.push({ name: "policy-card", ok: true, detail: "Policy card loaded and rendered security postures" });
+
+      try {
+        const balancedBtn = page.getByRole("button", {
+          name: /^(Balanced \(bus isolated\)|平衡（隔离总线）)$/u,
+        }).first();
+        await balancedBtn.waitFor({ state: "visible", timeout: timeoutMs });
+        await clickThroughOnboarding(page, balancedBtn, timeoutMs);
+        const saveBtn = page.getByRole("button", {
+          name: /^(Save & sync policy|保存并同步配置)$/u,
+        }).first();
+        await saveBtn.waitFor({ state: "visible", timeout: timeoutMs });
+        await clickThroughOnboarding(page, saveBtn, timeoutMs);
+        await page.getByText(/Saved to |已写入 /u).first().waitFor({ state: "visible", timeout: timeoutMs });
+
+        const resetBtn = page.getByRole("button", {
+          name: /^(Reset defaults|恢复默认)$/u,
+        }).first();
+        await resetBtn.waitFor({ state: "visible", timeout: timeoutMs });
+        await clickThroughOnboarding(page, resetBtn, timeoutMs);
+        const confirmResetBtn = page.getByRole("button", {
+          name: /^(Confirm reset|确认恢复)$/u,
+        }).first();
+        await confirmResetBtn.waitFor({ state: "visible", timeout: timeoutMs });
+        await clickThroughOnboarding(page, confirmResetBtn, timeoutMs);
+        await page.getByText(/Reset policy overrides|已恢复默认策略|已在 .* 中恢复默认策略/u).first().waitFor({ state: "visible", timeout: timeoutMs });
+        results.push({ name: "policy-save", ok: true, detail: "Policy posture save and reset round-trip persisted" });
+      } catch (error) {
+        results.push({ name: "policy-save", ok: false, detail: messageOf(error) });
+      }
     } catch (error) {
       results.push({ name: "policy-card", ok: false, detail: messageOf(error) });
     }

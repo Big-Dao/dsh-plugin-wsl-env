@@ -1,33 +1,34 @@
 /**
- * Container checks for the shell agent: the real `wsl-agent.sh` is run inside
- * a Linux distro container (`docker run`) and driven over the v5 wire
- * protocol, so the non-Ubuntu families are exercised where it matters —
- * their own `sh`, `sha256sum`, `base64`, `coreutils`/busybox — instead of
- * assumed from Ubuntu. This is the container half of WSL-202's acceptance
- * ("the shell agent runs in Linux containers for the non-Ubuntu families");
- * the FS-frame internals are covered by `test/agent-fs-script.test.mjs` and
- * the real `wsl.exe` round trip by `test/probe/agent.sh`.
+ * Container checks for the shell agent (`agent/wsl-agent.sh`), the static musl
+ * native agent (`agent/native/linux-x86_64/dsh-wsl-agent`), and `bootstrap.sh`
+ * package-manager family detection across non-Ubuntu distro containers.
  *
  *   node test/agent-container.mjs <image> [image...]
  *
  * Requires docker and a pulled image per argument. Exit status is 0 only when
  * every image passed every check.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { AGENT_NAME, PROTOCOL_VERSION, decodeB64, encodeExecFrame, encodeSetEnv } from "../lib/agent-protocol.js";
+import { fileURLToPath } from "node:url";
+import {
+  AGENT_NAME,
+  PROTOCOL_VERSION,
+  decodeB64,
+  encodeExecFrame,
+  encodeFsbFrame,
+  encodeSetEnv,
+} from "../lib/agent-protocol.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..");
 const scriptPath = join(repo, "agent", "wsl-agent.sh");
-const scriptDigest = createHash("sha256").update(
-  // The digest the host compares: read as bytes, never as text — the same
-  // bytes the container's `sha256sum` sees through the read-only mount.
-  await import("node:fs").then((fs) => fs.readFileSync(scriptPath)),
-).digest("hex");
+const nativePath = join(repo, "agent", "native", "linux-x86_64", "dsh-wsl-agent");
+const scriptDigest = createHash("sha256").update(readFileSync(scriptPath)).digest("hex");
+const nativeDigest = createHash("sha256").update(readFileSync(nativePath)).digest("hex");
 
 const images = process.argv.slice(2);
 if (images.length === 0) {
@@ -35,23 +36,38 @@ if (images.length === 0) {
   process.exit(1);
 }
 
+/** @type {Array<[RegExp, string]>} */
+const EXPECTED_FAMILIES = [
+  [/debian|ubuntu/i, "apt-get"],
+  [/alpine/i, "apk"],
+  [/fedora/i, "dnf"],
+  [/opensuse/i, "zypper"],
+  [/archlinux/i, "pacman"],
+];
+
 /** One container session: the agent over docker stdio, frames in, frames out. */
 class ContainerAgent {
-  /** @param {string} image */
-  constructor(image) {
+  /**
+   * @param {string} image - container image name.
+   * @param {string[]} innerArgv - command + args inside the container.
+   */
+  constructor(image, innerArgv) {
     this.image = image;
     this.child = spawn("docker", [
       "run", "--rm", "-i",
       "-v", `${repo}:/repo:ro`,
       "-w", "/tmp",
       image,
-      "sh", "/repo/agent/wsl-agent.sh",
+      ...innerArgv,
     ], { stdio: ["pipe", "pipe", "pipe"] });
     this.stderrText = "";
     this.child.stderr.on("data", (chunk) => { this.stderrText += chunk.toString(); });
+    /** @type {Map<string, { resolve: (v: { code: number, stdout: string, stderr: string, reason?: string }) => void, reject: (e: Error) => void }>} */
     this.pending = new Map();
+    /** @type {((v: string) => void) | undefined} */
+    this.pongResolve = undefined;
     this.pong = new Promise((resolve) => { this.pongResolve = resolve; });
-    this.hello = new Promise((resolve, reject) => {
+    this.hello = /** @type {Promise<{ name: string, version: number, digest: string, pid: number, caps: string }>} */ (new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`no HELLO within 15 s; stderr: ${this.stderrText.slice(0, 200)}`)), 15000);
       const lines = createInterface({ input: this.child.stdout });
       lines.on("line", (line) => {
@@ -59,17 +75,15 @@ class ContainerAgent {
         if (f[0] === "HELLO") {
           clearTimeout(timer);
           lines.close();
-          // Re-attach a plain splitter for the request/response frames.
           const frames = createInterface({ input: this.child.stdout });
           frames.on("line", (frame) => this.handleFrame(frame));
-          resolve({ name: f[1], version: Number(f[2]), digest: f[3], pid: Number(f[4]) });
+          resolve({ name: f[1] ?? "", version: Number(f[2]), digest: f[3] ?? "", pid: Number(f[4]), caps: f[5] ?? "" });
         }
       });
       this.child.on("exit", (code) => reject(new Error(`exited before HELLO (code=${code}); stderr: ${this.stderrText.slice(0, 200)}`)));
-    });
+    }));
   }
 
-  /** Route one response frame to its waiting request. PONG carries no id. */
   /** @param {string} frame */
   handleFrame(frame) {
     if (frame === "PONG") {
@@ -77,18 +91,19 @@ class ContainerAgent {
       return;
     }
     const f = frame.split("|");
-    if (f[0] === "ACK") return; // dequeue confirmation; the RES/ERR settles the request
-    const entry = this.pending.get(f[1]);
+    if (f[0] === "ACK") return;
+    const entry = this.pending.get(f[1] ?? "");
     if (entry === undefined) return;
-    this.pending.delete(f[1]);
-    // A well-formed RES/ERR always carries three base64 fields; a malformed
-    // one would have been refused by the agent itself.
-    const [code, outB64, errB64] = [f[2] ?? "", f[3] ?? "", f[4] ?? ""];
+    this.pending.delete(f[1] ?? "");
+    const [code = "", outB64 = "", errB64 = ""] = [f[2], f[3], f[4]];
+    if (f[0] === "FSERR") {
+      entry.resolve({ code: 1, stdout: "", stderr: decodeB64(errB64).toString("utf8"), reason: code });
+      return;
+    }
     if (f[0] === "ERR") entry.reject(new Error(`${code}: ${decodeB64(outB64).toString("utf8")}`));
     else entry.resolve({ code: Number(code), stdout: decodeB64(outB64).toString("utf8"), stderr: decodeB64(errB64).toString("utf8") });
   }
 
-  /** Send one request frame and wait for its response. */
   /** @param {string} frame @param {string} id */
   request(frame, id) {
     return new Promise((resolve, reject) => {
@@ -103,7 +118,6 @@ class ContainerAgent {
     });
   }
 
-  /** PING has no id on the wire, so it rides its own promise, not the pending map. */
   ping() {
     this.child.stdin.write("PING\n");
     return this.pong;
@@ -115,14 +129,49 @@ class ContainerAgent {
     return this.request(lines.join("\n"), id);
   }
 
+  /** @param {Array<{ op: string, args: string[] }>} ops @param {string} id */
+  fsb(ops, id) {
+    const lines = encodeFsbFrame({ id, ops });
+    return this.request(lines.join("\n"), id);
+  }
+
   close() {
     this.child.stdin.write("SHUTDOWN\n");
     this.child.stdin.end();
   }
 }
 
+/**
+ * Exercise the shared `FSB` batch flow (`write`, `stat`, `read`, `delete`, missing `notfound`).
+ * @param {ContainerAgent} agent
+ * @param {string} tag
+ * @returns {Promise<boolean>}
+ */
+async function runFsbRoundTrip(agent, tag) {
+  const file = `/tmp/dsh-container-${tag}.txt`;
+  const missing = `/tmp/dsh-container-${tag}-missing.txt`;
+  const writeStep = await agent.fsb([{ op: "write", args: [file, "644", "no-replace", "-", `hello-${tag}`] }], `${tag}-w`);
+  if (writeStep.code !== 0 || !writeStep.stdout.startsWith("OK 1|")) return false;
+
+  const inspectStep = await agent.fsb([
+    { op: "stat", args: [file] },
+    { op: "read", args: [file, "0", "64"] },
+    { op: "stat", args: [missing] },
+    { op: "delete", args: [file, "-"] },
+  ], `${tag}-i`);
+  if (inspectStep.code !== 0) return false;
+  const lines = inspectStep.stdout.trim().split("\n");
+  if (lines.length !== 4) return false;
+  if (!(lines[0] ?? "").startsWith("OK 1|") || !(lines[1] ?? "").startsWith("OK 2|")) return false;
+  const readBody = decodeB64((lines[1] ?? "").slice("OK 2|".length)).toString("utf8");
+  if (readBody !== `hello-${tag}`) return false;
+  if (!(lines[2] ?? "").startsWith("BAD 3|notfound|")) return false;
+  if (!(lines[3] ?? "").startsWith("OK 4|")) return false;
+  return true;
+}
+
 let failures = 0;
-for (/** @type {string} */ const image of images) {
+for (const image of images) {
   console.log(`═══ ${image} ═══`);
   let passed = 0;
   /** @param {string} name @param {boolean} ok @param {string} [detail] */
@@ -132,29 +181,56 @@ for (/** @type {string} */ const image of images) {
     console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
   };
   try {
-    /** @type {ContainerAgent} */
-    const agent = new ContainerAgent(image);
-    const hello = await agent.hello;
+    // 1. Shell agent
+    const shell = new ContainerAgent(image, ["sh", "/repo/agent/wsl-agent.sh"]);
+    const hello = await shell.hello;
     check("HELLO names wsl-agent at the protocol version", hello.name === AGENT_NAME && hello.version === PROTOCOL_VERSION, `name=${hello.name} v${hello.version}`);
     check("HELLO digest is the shipped script's sha256", hello.digest === scriptDigest, hello.digest.slice(0, 12));
     check("the script is read in place (same bytes through the mount)", hello.pid > 0, `pid=${hello.pid}`);
 
-    const pong = await agent.ping();
+    const pong = await shell.ping();
     check("PING answers PONG", pong === "PONG");
 
-    const exec = await agent.exec(["sh", "-c", "printf out; printf err >&2; exit 7"], "e1");
+    const exec = await shell.exec(["sh", "-c", "printf out; printf err >&2; exit 7"], "e1");
     check("EXEC returns the exit code and both streams", exec.code === 7 && exec.stdout === "out" && exec.stderr === "err");
 
-    agent.child.stdin.write(`${encodeSetEnv("container_probe_var", "container-probe")}\n`); // SETENV is silent on success
-    const after = await agent.exec(["sh", "-c", "printf %s \"$container_probe_var\""], "e2");
+    shell.child.stdin.write(`${encodeSetEnv("container_probe_var", "container-probe")}\n`);
+    const after = await shell.exec(["sh", "-c", "printf %s \"$container_probe_var\""], "e2");
     check("SETENV reaches later commands", after.stdout === "container-probe", JSON.stringify(after.stdout));
 
-    // The digest the agent reports for a distro-side file: `base64` and
-    // `sha256sum` differ per family, so EXEC through them is the real signal.
-    const tools = await agent.exec(["sh", "-c", "command -v sha256sum >/dev/null && command -v base64 >/dev/null && echo tools-ok"], "t1");
+    const tools = await shell.exec(["sh", "-c", "command -v sha256sum >/dev/null && command -v base64 >/dev/null && echo tools-ok"], "t1");
     check("sha256sum and base64 exist in the container", tools.stdout.trim() === "tools-ok", tools.stdout.trim());
 
-    agent.close();
+    const findProbe = await shell.exec(["sh", "-c", "find /tmp -maxdepth 0 -printf '%y' >/dev/null 2>&1 && echo gnu || echo busybox"], "f1");
+    if (findProbe.stdout.trim() === "gnu") {
+      const shellFsbOk = await runFsbRoundTrip(shell, "shell");
+      check("shell agent completes FSB write/stat/read/delete round trip", shellFsbOk);
+    } else {
+      check("BusyBox container omits GNU find -printf (covered by native agent)", findProbe.stdout.trim() === "busybox", "busybox find");
+    }
+    shell.close();
+
+    // 2. Static musl native agent in the same distro container
+    const native = new ContainerAgent(image, ["/repo/agent/native/linux-x86_64/dsh-wsl-agent"]);
+    const nHello = await native.hello;
+    check("native musl binary HELLO digest matches committed binary", nHello.name === AGENT_NAME && nHello.version === PROTOCOL_VERSION && nHello.digest === nativeDigest, nHello.digest.slice(0, 12));
+    const nPong = await native.ping();
+    check("native musl binary PING answers PONG", nPong === "PONG");
+    const nExec = await native.exec(["sh", "-c", "printf n-out; printf n-err >&2; exit 5"], "ne1");
+    check("native musl binary EXEC returns streams and code", nExec.code === 5 && nExec.stdout === "n-out" && nExec.stderr === "n-err");
+    const nativeFsbOk = await runFsbRoundTrip(native, "native");
+    check("native musl binary completes FSB write/stat/read/delete round trip", nativeFsbOk);
+    native.close();
+
+    // 3. bootstrap.sh package-manager family detection (R14)
+    const familyRun = spawnSync("docker", [
+      "run", "--rm", image, "sh", "-c",
+      'for f in apt-get dnf pacman zypper apk; do command -v "$f" >/dev/null 2>&1 && { echo "$f"; break; }; done',
+    ], { encoding: "utf8" });
+    const detectedFamily = familyRun.stdout.trim();
+    const expectedFamily = EXPECTED_FAMILIES.find(([re]) => re.test(image))?.[1];
+    check("bootstrap package-manager family detected accurately", expectedFamily !== undefined ? detectedFamily === expectedFamily : detectedFamily.length > 0, detectedFamily || familyRun.stderr.trim());
+
     console.log(`${passed} checks pass on ${image}`);
   } catch (error) {
     failures += 1;

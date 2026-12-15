@@ -98,4 +98,47 @@ await check("the native entry is demoted only by failing where the shell entry s
   assert.equal(nativeEntryAllowed(shellOnly, t0), true);
 });
 
+await check("prepareSharedEntry respects shell mode, suspicion/demotion, and missing native path", async () => {
+  const savedNative = process.env.DSH_WSL_AGENT_NATIVE;
+  try {
+    resetSharedAgents();
+    configureAgentBackend("shell");
+    const shellAgent = sharedAgent("ze-prep-shell");
+    assert.equal(await shellAgent.prepare?.(), undefined, "shell mode returns undefined without preparing native");
+
+    resetSharedAgents();
+    configureAgentBackend("auto");
+    const suspectAgent = sharedAgent("ze-prep-suspect");
+    suspectAgent.onStart?.({ ok: false, native: true });
+    assert.match(sharedAgentNativeNote("ze-prep-suspect") ?? "", /failed its last start/u);
+    assert.equal(await suspectAgent.prepare?.(), undefined, "suspected native skips prepare until shell outcome lands");
+
+    suspectAgent.onStart?.({ ok: true, native: false });
+    assert.match(sharedAgentNativeNote("ze-prep-suspect") ?? "", /demoted|tried again in \d+s/u);
+    assert.equal(await suspectAgent.prepare?.(), undefined, "demoted native skips prepare during cooldown");
+
+    resetSharedAgents();
+    configureAgentBackend("auto");
+    process.env.DSH_WSL_AGENT_NATIVE = "/nonexistent/dsh-wsl-agent-missing";
+    const missingNative = sharedAgent("ze-prep-missing");
+    assert.equal(await missingNative.prepare?.(), undefined, "missing native binary falls back to undefined");
+  } finally {
+    if (savedNative === undefined) delete process.env.DSH_WSL_AGENT_NATIVE;
+    else process.env.DSH_WSL_AGENT_NATIVE = savedNative;
+    configureAgentBackend("shell");
+    resetSharedAgents();
+  }
+});
+
+await check("concurrent sharedAgent calls return the exact same singleton", async () => {
+  configureAgentBackend("shell");
+  resetSharedAgents();
+  const instances = await Promise.all(Array.from({ length: 12 }, async () => sharedAgent("ze-concurrent")));
+  for (const instance of instances) {
+    assert.equal(instance, instances[0]);
+  }
+  await instances[0]?.close();
+  resetSharedAgents();
+});
+
 summary("agent-shared");

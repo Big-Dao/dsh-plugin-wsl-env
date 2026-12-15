@@ -1,0 +1,433 @@
+/**
+ * Shared protocol differential suite between the shell agent (`agent/wsl-agent.sh`)
+ * and the committed Rust native agent (`agent/native/linux-x86_64/dsh-wsl-agent`).
+ *
+ * Drives both residents through identical wire frames (`HELLO`, `PING`, `SETENV`,
+ * `EXEC`, `FS`, and `FSB`) over separate temporary trees and compares results,
+ * structured `FSERR` codes, and boundary behavior side by side.
+ *
+ * Skips cleanly off Linux x86_64 so Windows CI and ARM hosts stay green while
+ * Ubuntu CI and local WSL enforce cross-implementation parity on every `pnpm test`.
+ *
+ *   node --test test/agent-parity.test.mjs
+ */
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  AGENT_NAME,
+  PROTOCOL_VERSION,
+  decodeB64,
+  encodeExecFrame,
+  encodeFsFrame,
+  encodeFsbFrame,
+  encodeSetEnv,
+  parseAgentLine,
+} from "../lib/agent-protocol.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SHELL_AGENT = join(ROOT, "agent", "wsl-agent.sh");
+const NATIVE_AGENT = join(ROOT, "agent", "native", "linux-x86_64", "dsh-wsl-agent");
+const CAN_RUN = process.platform === "linux" && process.arch === "x64" && existsSync(NATIVE_AGENT);
+
+/** @typedef {import("../lib/agent-protocol.js").HelloMessage} HelloMessage */
+/** @typedef {{ exitCode: number, stdout: Buffer, stderr: Buffer, truncated: { stdout: boolean, stderr: boolean }, reason?: string }} AgentResult */
+
+/** Minimal protocol driver over stdio for comparing both resident binaries. */
+class AgentSession {
+  /**
+   * @param {string} command - executable path.
+   * @param {string[]} args - command arguments.
+   * @param {Record<string, string>} env - isolated environment.
+   */
+  constructor(command, args, env) {
+    this.child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
+    this.stderrChunks = /** @type {Buffer[]} */ ([]);
+    this.child.stderr.on("data", (chunk) => this.stderrChunks.push(chunk));
+    this.nextId = 0;
+    /** @type {Map<string, { resolve: (r: AgentResult) => void, reject: (e: Error) => void }>} */
+    this.pending = new Map();
+    /** @type {Array<() => void>} */
+    this.pongWaiters = [];
+    this.lines = createInterface({ input: this.child.stdout });
+    this.hello = /** @type {Promise<HelloMessage>} */ (new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`agent did not emit HELLO within 5s: ${Buffer.concat(this.stderrChunks).toString("utf8")}`));
+      }, 5_000);
+      timer.unref();
+      this.lines.on("line", (line) => {
+        if (line.startsWith("FSERR|")) {
+          const [, id = "", reason = "", msgB64 = ""] = line.split("|");
+          const entry = this.pending.get(id);
+          if (entry === undefined) return;
+          this.pending.delete(id);
+          entry.resolve({
+            exitCode: 1,
+            stdout: Buffer.alloc(0),
+            stderr: Buffer.from(`dsh-fs|${reason}|${msgB64}\n`),
+            truncated: { stdout: false, stderr: false },
+            reason,
+          });
+          return;
+        }
+        const msg = parseAgentLine(line);
+        if (msg === undefined) return;
+        if (msg.type === "hello") {
+          clearTimeout(timer);
+          resolve(msg);
+        } else if (msg.type === "pong") {
+          const waiter = this.pongWaiters.shift();
+          waiter?.();
+        } else if (msg.type === "result") {
+          const entry = this.pending.get(msg.id);
+          if (entry === undefined) return;
+          this.pending.delete(msg.id);
+          entry.resolve({
+            exitCode: msg.exitCode,
+            stdout: msg.stdout,
+            stderr: msg.stderr,
+            truncated: msg.truncated,
+          });
+        } else if (msg.type === "agentError") {
+          const entry = this.pending.get(msg.id);
+          if (entry === undefined) return;
+          this.pending.delete(msg.id);
+          entry.reject(new Error(`${msg.reason}: ${msg.message}`));
+        }
+      });
+      this.child.once("error", (err) => { clearTimeout(timer); reject(err); });
+      this.child.once("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`agent exited (${code}) before HELLO`));
+      });
+    }));
+  }
+
+  /**
+   * Wait until one unsolicited `ERR||protocol|...` frame is observed or timeout passes.
+   * @param {string} line - frame line to send.
+   * @returns {Promise<string | undefined>} raw stderr/protocol line message when emitted.
+   */
+  sendProtocolExpectError(line) {
+    return new Promise((resolve) => {
+      /** @param {string} raw */
+      const onLine = (raw) => {
+        const msg = parseAgentLine(raw);
+        if (msg?.type === "agentError" && msg.id === "") {
+          clearTimeout(timer);
+          this.lines.off("line", onLine);
+          resolve(msg.reason);
+        }
+      };
+      const timer = setTimeout(() => {
+        this.lines.off("line", onLine);
+        resolve(undefined);
+      }, 1_000);
+      timer.unref();
+      this.lines.on("line", onLine);
+      this.child.stdin.write(`${line}\n`);
+    });
+  }
+
+  /** @returns {Promise<void>} */
+  ping() {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("PING timed out")), 3_000);
+      timer.unref();
+      this.pongWaiters.push(() => { clearTimeout(timer); resolve(); });
+      this.child.stdin.write("PING\n");
+    });
+  }
+
+  /** @param {string[]} lines @param {string} id @returns {Promise<AgentResult>} */
+  sendRequest(lines, id) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`request ${id} timed out`));
+      }, 10_000);
+      timer.unref();
+      this.pending.set(id, {
+        resolve: (res) => { clearTimeout(timer); resolve(res); },
+        reject: (err) => { clearTimeout(timer); reject(err); },
+      });
+      this.child.stdin.write(`${lines.join("\n")}\n`);
+    });
+  }
+
+  /**
+   * @param {string} cwd
+   * @param {string[]} argv
+   * @param {number} [timeoutMs]
+   * @returns {Promise<AgentResult>}
+   */
+  exec(cwd, argv, timeoutMs = 0) {
+    const id = `r${++this.nextId}`;
+    return this.sendRequest(encodeExecFrame({ id, cwd, argv, timeoutMs }), id);
+  }
+
+  /**
+   * @param {string} op
+   * @param {string[]} args
+   * @returns {Promise<AgentResult>}
+   */
+  fs(op, args) {
+    const id = `r${++this.nextId}`;
+    return this.sendRequest(encodeFsFrame({ id, op, args }), id);
+  }
+
+  /**
+   * @param {Array<{ op: string, args: string[] }>} ops
+   * @returns {Promise<AgentResult>}
+   */
+  fsb(ops) {
+    const id = `r${++this.nextId}`;
+    return this.sendRequest(encodeFsbFrame({ id, ops }), id);
+  }
+
+  /** @param {string} key @param {string} value */
+  setEnv(key, value) {
+    this.child.stdin.write(`${encodeSetEnv(key, value)}\n`);
+  }
+
+  /** @returns {Promise<void>} */
+  async close() {
+    if (this.child.exitCode === null && this.child.signalCode === null) {
+      this.child.stdin.end("SHUTDOWN\n");
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          this.child.kill("SIGKILL");
+          resolve(undefined);
+        }, 2_000);
+        timer.unref();
+        this.child.once("exit", () => { clearTimeout(timer); resolve(undefined); });
+      });
+    }
+    this.lines.close();
+  }
+}
+
+/**
+ * Pad a decimal timestamp string to integer nanoseconds (removing the dot), matching `fs_version`.
+ * @param {string} time
+ * @returns {string}
+ */
+function nsNoDot(time) {
+  const [seconds = "0", fraction = ""] = time.split(".");
+  return `${seconds}${(fraction + "000000000").slice(0, 9)}`;
+}
+
+/**
+ * Parse a shell/native `stat` output line (`type\tmode\tsize\tdev\tino\tmtime\tctime`).
+ * @param {string} text
+ * @returns {{ type: string, mode: string, size: string, dev: string, ino: string, version: string }}
+ */
+function parseStatFields(text) {
+  const parts = text.trim().split("\t");
+  const type = parts[0] ?? "";
+  const mode = parts[1] ?? "";
+  const size = parts[2] ?? "";
+  const dev = parts[3] ?? "";
+  const ino = parts[4] ?? "";
+  const mtime = parts[5] ?? "";
+  const ctime = parts[6] ?? "";
+  return { type, mode, size, dev, ino, version: `${dev}:${ino}:${size}:${nsNoDot(mtime)}:${nsNoDot(ctime)}` };
+}
+
+/**
+ * Parse a `list` NUL-separated payload into sorted `[type, name]` pairs so FS ordering never causes noise.
+ * @param {string} text
+ * @returns {Array<[string, string]>}
+ */
+function parseListEntries(text) {
+  return text
+    .split("\0")
+    .filter((record) => record.length > 0)
+    .map((record) => {
+      const fields = record.split("\t");
+      const type = fields[0] ?? "";
+      const fullPath = fields[6] ?? "";
+      const name = fullPath.split("/").at(-1) ?? fullPath;
+      return /** @type {[string, string]} */ ([type, name]);
+    })
+    .sort((a, b) => a[1].localeCompare(b[1]));
+}
+
+/**
+ * Parse `FSB` batch output lines (`OK <i>|<b64>` / `BAD <i>|<reason>|<b64>`).
+ * @param {string} text
+ * @returns {Array<{ ok: boolean, reason?: string, body: string }>}
+ */
+function parseBatchOutput(text) {
+  return text
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const parts = line.split("|");
+      const head = parts[0] ?? "";
+      if (head.startsWith("OK ")) {
+        return { ok: true, body: decodeB64(parts[1] ?? "").toString("utf8") };
+      }
+      return { ok: false, reason: parts[1] ?? "", body: decodeB64(parts[2] ?? "").toString("utf8") };
+    });
+}
+
+test("shell and native residents agree across wire protocol and filesystem corpus", { skip: CAN_RUN ? false : "Linux x86_64 native binary required" }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-agent-parity-"));
+  const shellRunDir = join(root, "run-shell");
+  const nativeRunDir = join(root, "run-native");
+  const shellWork = join(root, "work-shell");
+  const nativeWork = join(root, "work-native");
+  mkdirSync(shellRunDir, { recursive: true });
+  mkdirSync(nativeRunDir, { recursive: true });
+  mkdirSync(shellWork, { recursive: true });
+  mkdirSync(nativeWork, { recursive: true });
+
+  const shell = new AgentSession("sh", [SHELL_AGENT], { DSH_AGENT_RUN_DIR: shellRunDir });
+  const native = new AgentSession(NATIVE_AGENT, [], { DSH_AGENT_RUN_DIR: nativeRunDir });
+
+  try {
+    // 1. Handshake & PING
+    const [shHello, naHello] = await Promise.all([shell.hello, native.hello]);
+    assert.equal(shHello.name, AGENT_NAME);
+    assert.equal(naHello.name, AGENT_NAME);
+    assert.equal(shHello.version, PROTOCOL_VERSION);
+    assert.equal(naHello.version, PROTOCOL_VERSION);
+    assert.equal(shHello.digest, createHash("sha256").update(readFileSync(SHELL_AGENT)).digest("hex"));
+    assert.equal(naHello.digest, createHash("sha256").update(readFileSync(NATIVE_AGENT)).digest("hex"));
+    assert.ok((shHello.caps ?? []).includes("batch"));
+    assert.ok((naHello.caps ?? []).includes("batch"));
+
+    await Promise.all([shell.ping(), native.ping()]);
+
+    // 2. SETENV validation & propagation
+    for (const badKey of ["1BAD", "A=B"]) {
+      const [shErr, naErr] = await Promise.all([
+        shell.sendProtocolExpectError(encodeSetEnv(badKey, "x")),
+        native.sendProtocolExpectError(encodeSetEnv(badKey, "x")),
+      ]);
+      assert.equal(shErr, "protocol", `shell rejects invalid SETENV key ${badKey}`);
+      assert.equal(naErr, "protocol", `native rejects invalid SETENV key ${badKey}`);
+    }
+    shell.setEnv("PARITY_TOKEN", "val-123");
+    native.setEnv("PARITY_TOKEN", "val-123");
+
+    // 3. EXEC parity (stdout, stderr, exit code, UTF-8, missing cwd, timeout)
+    const [shExec, naExec] = await Promise.all([
+      shell.exec(shellWork, ["sh", "-c", 'printf "%s:%s" "$PARITY_TOKEN" "你好"; printf "err" >&2; exit 9']),
+      native.exec(nativeWork, ["sh", "-c", 'printf "%s:%s" "$PARITY_TOKEN" "你好"; printf "err" >&2; exit 9']),
+    ]);
+    assert.equal(shExec.exitCode, naExec.exitCode);
+    assert.equal(shExec.stdout.toString("utf8"), "val-123:你好");
+    assert.equal(naExec.stdout.toString("utf8"), shExec.stdout.toString("utf8"));
+    assert.equal(shExec.stderr.toString("utf8"), "err");
+    assert.equal(naExec.stderr.toString("utf8"), shExec.stderr.toString("utf8"));
+
+    await assert.rejects(() => shell.exec(join(shellWork, "missing-cwd"), ["true"]), /^Error: (?:cwd|spawn):/u);
+    await assert.rejects(() => native.exec(join(nativeWork, "missing-cwd"), ["true"]), /^Error: (?:cwd|spawn):/u);
+
+    const [shTimeout, naTimeout] = await Promise.all([
+      shell.exec(shellWork, ["sh", "-c", "sleep 5"], 1_000),
+      native.exec(nativeWork, ["sh", "-c", "sleep 5"], 1_000),
+    ]);
+    assert.notEqual(shTimeout.exitCode, 0);
+    assert.notEqual(naTimeout.exitCode, 0);
+
+    // 4. FS write, UTF-8 64-byte boundary filename, stat, read, move, delete & structured FSERR parity
+    const boundaryName = `${"测".repeat(21)}a.txt`; // 64+ bytes UTF-8 boundary
+    for (const [label, sess, work] of /** @type {Array<[string, AgentSession, string]>} */ ([["shell", shell, shellWork], ["native", native, nativeWork]])) {
+      const target = join(work, boundaryName);
+      const created = await sess.fs("write", [target, "644", "no-replace", "-", "alpha-beta"]);
+      assert.equal(created.exitCode, 0, `${label} create failed: ${created.stderr.toString("utf8")}`);
+
+      const noReplace = await sess.fs("write", [target, "644", "no-replace", "-", "dup"]);
+      assert.equal(noReplace.reason, "exists", `${label} duplicate no-replace`);
+
+      const missingParent = await sess.fs("write", [join(work, "nope", "grand", "child.txt"), "644", "no-replace", "-", "x"]);
+      assert.equal(missingParent.reason, "notfound", `${label} missing parent chain`);
+
+      const st = parseStatFields((await sess.fs("stat", [target])).stdout.toString("utf8"));
+      assert.equal(st.type, "f", `${label} stat type`);
+      assert.equal(st.mode, "644", `${label} stat mode`);
+      assert.equal(st.size, "10", `${label} stat size`);
+
+      const winRead = await sess.fs("read", [target, "6", "4"]);
+      assert.equal(winRead.stdout.toString("utf8"), "beta", `${label} read window`);
+
+      const movedDst = join(work, "moved.txt");
+      const mv = await sess.fs("move", [target, movedDst, "640", "no-replace", st.version, "-"]);
+      assert.equal(mv.exitCode, 0, `${label} move failed: ${mv.stderr.toString("utf8")}`);
+      const mvStat = parseStatFields(mv.stdout.toString("utf8"));
+      assert.equal(mvStat.mode, "640", `${label} moved mode`);
+
+      const missingStat = await sess.fs("stat", [target]);
+      assert.equal(missingStat.reason, "notfound", `${label} moved source gone`);
+
+      // Delete directory refused as notdir, missing file refused as stale, real file deletes cleanly
+      mkdirSync(join(work, "subdir"));
+      const delDir = await sess.fs("delete", [join(work, "subdir"), "-"]);
+      assert.equal(delDir.reason, "notdir", `${label} delete dir reason`);
+
+      const delMissing = await sess.fs("delete", [join(work, "gone.txt"), "-"]);
+      assert.equal(delMissing.reason, "stale", `${label} delete missing reason`);
+
+      const delOk = await sess.fs("delete", [movedDst, mvStat.version]);
+      assert.equal(delOk.exitCode, 0, `${label} delete ok`);
+
+      // FIFO regular-only refusal
+      const fifo = join(work, "pipe.fifo");
+      assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+      const fifoRes = await sess.fs("read", [fifo, "0", "8", "regular"]);
+      assert.equal(fifoRes.exitCode, 1, `${label} FIFO rejected`);
+      assert.equal(fifoRes.reason, "io", `${label} FIFO reason`);
+
+      // Symlink list + realpath + dangling link + unknown FS op
+      const linkSource = join(work, "real.txt");
+      writeFileSync(linkSource, "ok");
+      symlinkSync(linkSource, join(work, "sym.txt"));
+      symlinkSync(join(work, "dangling-target"), join(work, "dangling.txt"));
+
+      const entries = parseListEntries((await sess.fs("list", [work])).stdout.toString("utf8"));
+      assert.deepEqual(
+        entries,
+        [
+          ["l", "dangling.txt"],
+          ["p", "pipe.fifo"],
+          ["f", "real.txt"],
+          ["d", "subdir"],
+          ["l", "sym.txt"],
+        ],
+        `${label} list entries`,
+      );
+      const rp = await sess.fs("realpath", [join(work, "sym.txt")]);
+      assert.equal(rp.stdout.toString("utf8").trim(), linkSource, `${label} realpath`);
+
+      // FSB batch: stat valid + read valid + stat missing inside one batch
+      const batchRes = await sess.fsb([
+        { op: "stat", args: [linkSource] },
+        { op: "read", args: [linkSource, "0", "16"] },
+        { op: "stat", args: [join(work, "missing-in-batch")] },
+      ]);
+      assert.equal(batchRes.exitCode, 0, `${label} fsb exited 0`);
+      const rows = parseBatchOutput(batchRes.stdout.toString("utf8"));
+      assert.equal(rows.length, 3);
+      assert.equal(rows[0]?.ok, true);
+      assert.equal(rows[1]?.ok, true);
+      assert.equal(rows[1]?.body, "ok");
+      assert.equal(rows[2]?.ok, false);
+      assert.equal(rows[2]?.reason, "notfound", `${label} fsb missing item`);
+
+      const unknown = await sess.fs("bogus-op", [work]);
+      assert.equal(unknown.reason, "protocol", `${label} unknown fs op`);
+    }
+  } finally {
+    await Promise.all([shell.close(), native.close()]);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

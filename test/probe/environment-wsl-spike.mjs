@@ -40,6 +40,9 @@ const workspace = process.cwd();
  * @typedef {{ path: string }} EscapeArgs
  */
 
+/** @type {Set<import("node:child_process").ChildProcess>} */
+const children = new Set();
+
 /**
  * Open a channel to a fresh daemon process (optionally inside bwrap).
  * @returns {import("@deepseek-ai/dsh-exec-host").ExecHostChannel} the channel.
@@ -53,6 +56,8 @@ function openChannel() {
   const child = spawn(confined ? "bwrap" : process.execPath, confined ? argv.slice(1) : argv.slice(1), {
     stdio: ["pipe", "pipe", "pipe"],
   });
+  children.add(child);
+  child.once("exit", () => children.delete(child));
   console.error("[spike] spawned daemon", child.pid, "confined:", confined);
   /** @type {Buffer[]} */
   const stderr = [];
@@ -121,4 +126,9 @@ try {
 } catch (error) {
   console.error("SPIKE: FAIL —", error instanceof Error ? `${error.name}: ${error.message}` : String(error));
   process.exitCode = 1;
+} finally {
+  for (const child of children) {
+    try { child.kill("SIGTERM"); } catch {}
+  }
+  process.exit(process.exitCode ?? 0);
 }

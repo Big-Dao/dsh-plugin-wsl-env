@@ -29,6 +29,9 @@ SYSROOT="$(rustc --print sysroot)"
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
 export RUSTFLAGS="--remap-path-prefix=$SYSROOT=/rustc --remap-path-prefix=$PWD=/build --remap-path-prefix=$CARGO_HOME_DIR=/cargo"
 
+echo "== unit tests (host toolchain)"
+cargo test --locked --manifest-path agent/native/crate/Cargo.toml
+
 for arch in x86_64 aarch64; do
   echo "== build $arch-unknown-linux-musl"
   cargo zigbuild --locked --release --target "$arch-unknown-linux-musl" --manifest-path agent/native/crate/Cargo.toml

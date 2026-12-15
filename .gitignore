@@ -1,4 +1,5 @@
-# Dependencies — this package ships none, but a profile that links it may
+# Dependencies — this package ships only its few declared runtime ones
+# (`semver`, `yaml`), but a profile that links it may
 # materialize a node_modules next to a checkout.
 node_modules/
 
@@ -68,3 +69,7 @@ market/.plugin-market-cache/
 # HTML, receipts and screenshots, all carrying this machine's absolute paths.
 # Keep the diagram source and any exported SVG under docs/ instead.
 .archify/
+
+# Local agent tooling state
+.agents/
+.superpowers/

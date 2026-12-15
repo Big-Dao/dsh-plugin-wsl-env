@@ -252,7 +252,7 @@ test("writableRootsByDistro round-trips as a compact flow mapping and drifts lik
 });
 
 test("valid YAML comments, apostrophes, and same-indent block sequences round-trip through the editor", async () => {
-  const yaml = await import("js-yaml");
+  const yaml = await import("yaml");
   const existing = [
     "- id: preset-wsl",
     "  config:",
@@ -272,7 +272,7 @@ test("valid YAML comments, apostrophes, and same-indent block sequences round-tr
     "        denyReads: [/home/o'neil/.ssh, '~/.aws']",
     "        socketIsolation: strict",
   ].join("\n");
-  assert.doesNotThrow(() => yaml.load(existing), "the fixture itself is valid YAML");
+  assert.doesNotThrow(() => yaml.parse(existing), "the fixture itself is valid YAML");
   const before = inspectPolicyFromPatch(SHIPPED, existing);
   assert.equal(before.editable, true);
   assert.deepEqual(before.policy.writableRootsByDistro, { Ubuntu: ["~/.npm"] });
@@ -283,7 +283,7 @@ test("valid YAML comments, apostrophes, and same-indent block sequences round-tr
     ...before.policy,
     denyReads: ["~/.aws"],
   });
-  assert.doesNotThrow(() => yaml.load(merged), "the edited profile must stay valid YAML");
+  assert.doesNotThrow(() => yaml.parse(merged), "the edited profile must stay valid YAML");
   const after = inspectPolicyFromPatch(SHIPPED, merged);
   assert.deepEqual(after.policy.writableRootsByDistro, { Ubuntu: ["~/.npm"] });
   assert.deepEqual(after.policy.denyReads, ["~/.aws"]);
@@ -291,7 +291,7 @@ test("valid YAML comments, apostrophes, and same-indent block sequences round-tr
 });
 
 test("block-style writableRootsByDistro and multiline flow lists parse and save without corrupting YAML", async () => {
-  const yaml = await import("js-yaml");
+  const yaml = await import("yaml");
   const existing = [
     "- id: preset-wsl",
     "  config:",
@@ -326,7 +326,7 @@ test("block-style writableRootsByDistro and multiline flow lists parse and save 
     writableRootsByDistro: { Ubuntu: ["~/.npm"] },
     denyReads: ["~/.aws"],
   });
-  assert.doesNotThrow(() => yaml.load(merged), "the edited patch must stay valid YAML");
+  assert.doesNotThrow(() => yaml.parse(merged), "the edited patch must stay valid YAML");
   assert.ok(!/^\s+Ubuntu:\s*$/mu.test(merged), "no orphaned block-mapping line may survive the replacement");
   const after = inspectPolicyFromPatch(SHIPPED, merged);
   assert.equal(after.editable, true);
@@ -335,7 +335,7 @@ test("block-style writableRootsByDistro and multiline flow lists parse and save 
   assert.ok(!after.drifts.some((drift) => drift.startsWith("writableRootsByDistro")));
 
   const reset = removePolicyFromPatch(SHIPPED, existing);
-  assert.doesNotThrow(() => yaml.load(reset), "resetting the policy must not orphan nested value lines either");
+  assert.doesNotThrow(() => yaml.parse(reset), "resetting the policy must not orphan nested value lines either");
   assert.deepEqual(inspectPolicyFromPatch(SHIPPED, reset).policy, DEFAULT_POLICY);
 });
 

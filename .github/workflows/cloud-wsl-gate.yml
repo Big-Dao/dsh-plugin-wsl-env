@@ -12,6 +12,7 @@ on:
       - "src/**"
       - "lib/**"
       - "agent/**"
+      - "client/**"
       - "client.js"
       - "client.d.ts"
       - "cordis.patch.yml"

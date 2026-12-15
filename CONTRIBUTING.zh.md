@@ -25,7 +25,7 @@
 
 本仓库的脚本统一通过 pnpm 执行，版本号由 `packageManager` 字段锁定并经 Corepack 解析，请以 `pnpm run <script>` 作为标准命令入口。
 
-仓库未配置 ESLint 或 Prettier，代码风格与包结构校验均由 Node 原生能力实现：`test/style.mjs` 负责校验 `.editorconfig` 规则、验证 `files` 条目是否均有受控文件匹配，以及核对每个 `exports` 目标文件是否存在；`pnpm test` 中的语法检查则直接调用 Node 原生解析器。
+仓库使用 ESLint（typescript-eslint，`pnpm run lint:style` 通过 `scripts/lint-ts-rules.mjs` 检查 `src/`），未配置 Prettier；其余代码风格与包结构校验由 Node 原生能力实现：`test/style.mjs` 负责校验 `.editorconfig` 规则、验证 `files` 条目是否均有受控文件匹配，以及核对每个 `exports` 目标文件是否存在；`pnpm test` 中的语法检查则直接调用 Node 原生解析器。
 
 整个依赖树中仅有三个包需要执行安装脚本（`@deepseek-ai/dsh-subprocess-local`、`koffi`、`node-pty` 的原生模块部分），它们均已列入 `pnpm-workspace.yaml` 的允许列表，其余依赖不涉及原生构建步骤。
 

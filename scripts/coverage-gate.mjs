@@ -30,7 +30,7 @@
  * through unchanged.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,7 +51,7 @@ const FLOORS = /** @type {const} */ ({ line: 85, branch: 70, function: 60 });
  *
  * @param {string} path - the temporary lcov file.
  * @param {Set<string>} knownModules - shipped lib/*.js basenames to keep.
- * @returns {Promise<Map<string, { line: number, branch: number, function: number }>>} rows by module basename.
+ * @returns {Promise<Map<string, { file: string, line: number, branch: number, function: number }>>} rows by module basename.
  */
 async function parseReport(path, knownModules) {
   /** @type {import("lcov-parse").LcovFile[]} */
@@ -61,14 +61,22 @@ async function parseReport(path, knownModules) {
       else resolve(data ?? []);
     });
   });
-  /** @type {Map<string, { line: number, branch: number, function: number }>} */
+  /** @type {Map<string, { file: string, line: number, branch: number, function: number }>} */
   const rows = new Map();
   /** @param {{ hit: number, found: number }} block @returns {number} percentage. */
   const percent = (block) => (block.found === 0 ? 100 : (block.hit / block.found) * 100);
   for (const entry of entries) {
     const name = basename(entry.file);
     if (!knownModules.has(name)) continue;
+    // Two records for one basename (a `lib/` module and a same-named test
+    // helper, say) would silently overwrite each other; the first wins and
+    // the collision is named rather than averaged.
+    if (rows.has(name)) {
+      console.error(`coverage-gate: two lcov records for ${name} (${rows.get(name)?.file} and ${entry.file}); keeping the first`);
+      continue;
+    }
     rows.set(name, {
+      file: entry.file,
       line: percent(entry.lines),
       branch: percent(entry.branches),
       function: percent(entry.functions),
@@ -120,13 +128,16 @@ function violations(rows, libs, allowlist, excludedScripts) {
     if (!existsSync(join(ROOT, name))) problems.push(`${name}: listed in coverage-allowlist.json's excludedScripts but no such file — drop the stale entry`);
   }
   for (const name of libs) {
-    if (allowlist.has(name)) continue;
+    const entry = allowlist.get(name);
+    // Only a STRING entry is the full exemption. A scoped (object) entry is
+    // still policed — on its own floors — and must be measured at all.
+    if (typeof entry === "string") continue;
     const row = rows.get(name);
     if (row === undefined) {
       problems.push(`${name}: not measured — no gated test loads it; add a test, or allowlist it in test/coverage-allowlist.json with the reason`);
       continue;
     }
-    for (const problem of floorViolations(row, {})) problems.push(`${name}: ${problem}`);
+    for (const problem of floorViolations(row, entry ?? {})) problems.push(`${name}: ${problem}`);
   }
   return problems;
 }
@@ -204,7 +215,7 @@ child.on("close", async (code) => {
     }
     const problems = violations(rows, libs, allowlist, excludedScripts);
     console.log(
-      `coverage-gate: ${rows.size} of ${libs.size} shipped module(s) measured, ${allowlist.size} allowlisted ` +
+      `coverage-gate: ${rows.size} of ${libs.size} shipped module(s) measured, ${[...allowlist.values()].filter((entry) => typeof entry === "string").length} allowlisted ` +
         `(floors ${FLOORS.line}/${FLOORS.branch}/${FLOORS.function})`,
     );
     // On CI, the per-module table belongs on the run page, not just in the logs.
@@ -215,7 +226,8 @@ child.on("close", async (code) => {
         table.push(`| ${name} | ${row.line.toFixed(2)} | ${row.branch.toFixed(2)} | ${row.function.toFixed(2)} |`);
       }
       const verdict = problems.length === 0 ? "all floors met" : `violations: ${problems.join("; ")}`;
-      writeFileSync(summaryPath, `${table.join("\n")}\n\n${verdict}\n`);
+      // Appended: an earlier step already wrote its part of the run page.
+      appendFileSync(summaryPath, `${table.join("\n")}\n\n${verdict}\n`);
     }
     if (problems.length > 0) {
       console.error("coverage-gate: FAIL");

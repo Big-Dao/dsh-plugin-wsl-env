@@ -204,7 +204,7 @@ pnpm run sync:windows  # 同步到桌面端加载的 Windows 运行时镜像
 | [CONTRIBUTING.zh.md](../CONTRIBUTING.zh.md) | 开发循环、质量门禁与真机探针指南 |
 | [SECURITY.zh.md](../SECURITY.zh.md) | 安全策略、隔离边界声明与漏洞报告 |
 | [SUPPORT.zh.md](../SUPPORT.zh.md) | 版本支持范围与问题反馈渠道 |
-| [RELEASING.md](RELEASING.md) | 发版核对清单与发布流程 |
+| [RELEASING.zh.md](RELEASING.zh.md) | 发版核对清单与发布流程 |
 
 ## 许可
 

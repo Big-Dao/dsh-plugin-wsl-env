@@ -75,40 +75,12 @@
  * @module dsh-plugin-wsl-env/git-exec
  */
 import type { AgentExecRunner } from "./agent-exec.js";
-/** One collected-stream reader with the seam's standard shape. */
-interface GitStreamReader {
-    /** Read the stream from a byte offset; `lossy` says the cap cut it. */
-    readFrom: (from: number) => {
-        text: string;
-        lossy: boolean;
-        nextOffset: number;
-    };
-}
+import { type CollectedRouteHandle, type CollectedStreamCaps } from "./collected-exec.js";
 /**
  * The slice of the subprocess handle `GitRunner` consumes: settle on `done`,
  * then read the collected streams.
  */
-export interface GitExecutionHandle {
-    /** Settles with the exit code and signal; rejects on a genuine failure. */
-    done: Promise<{
-        exitCode: number | null;
-        signal: string | null;
-    }>;
-    /** The collected stream readers; a delegated handle's own on fallback. */
-    collected: {
-        stdout?: GitStreamReader | undefined;
-        stderr?: GitStreamReader | undefined;
-    };
-    /** Cooperative kill; the runner relies on its `signal` for cancellation. */
-    kill?: () => boolean | void;
-}
-/** Per-stream capture budgets the caller declared on its `stdio` spec. */
-interface GitStreamCaps {
-    /** The stdout budget in bytes; the snapshot's `outputMaxBytes`. */
-    stdout: number;
-    /** The stderr tail budget in bytes. */
-    stderr: number;
-}
+export type GitExecutionHandle = CollectedRouteHandle;
 /**
  * Run one git command through the agent and present it as a git-snapshot
  * handle.
@@ -144,7 +116,7 @@ export declare function gitExecutionHandle({ agent, cwd, argv, env, stdin, caps,
     /** The child's entire stdin, or undefined for an empty one. */
     stdin?: Uint8Array;
     /** Per-stream capture budgets from the caller's `stdio` spec. */
-    caps: GitStreamCaps;
+    caps: CollectedStreamCaps;
     /** The caller's cancellation (its own timeout races in through `AbortSignal.any`). */
     signal?: AbortSignal;
     /**
@@ -153,4 +125,3 @@ export declare function gitExecutionHandle({ agent, cwd, argv, env, stdin, caps,
      */
     spawnFallback: () => GitExecutionHandle;
 }): GitExecutionHandle;
-export {};

@@ -80,41 +80,14 @@
  * @module dsh-plugin-wsl-env/search-exec
  */
 import type { AgentExecRunner } from "./agent-exec.js";
+import { type CollectedRouteHandle } from "./collected-exec.js";
 import type { SearchDenyVerdict } from "./search-deny.js";
-/**
- * The output-stream reader the search tool consumes: `handle.collected.stdout`
- * / `stderr` expose `readFrom(offset)` with the seam's standard shape.
- */
-interface SearchCollectedReader {
-    /** Read the stream from a byte offset. */
-    readFrom: (from: number) => {
-        text: string;
-        lossy: boolean;
-        nextOffset: number;
-    };
-}
 /**
  * The slice of the subprocess handle the file-search tool consumes
  * (`dsh-tool-fs-search` `runRipgrep`): settle on `done`, then read the
  * collected streams. Nothing else of the handle is contract.
  */
-export interface SearchExecutionHandle {
-    /** Settles with the exit code and signal; rejects on a genuine failure. */
-    done: Promise<{
-        exitCode: number | null;
-        signal: string | null;
-    }>;
-    /** The collected stream readers; a delegated handle's own on fallback. */
-    collected: {
-        stdout?: SearchCollectedReader | undefined;
-        stderr?: SearchCollectedReader | undefined;
-    };
-    /**
-     * Optional cooperative kill; the tool relies on its `signal` for
-     * cancellation instead.
-     */
-    kill?: () => boolean | void;
-}
+export type SearchExecutionHandle = CollectedRouteHandle;
 /**
  * Run one search command through the agent and present it as a search handle.
  *
@@ -160,4 +133,3 @@ export declare function searchExecutionHandle({ agent, cwd, argv, distro, maxOut
      */
     spawnFallback: (argv: string[]) => SearchExecutionHandle;
 }): SearchExecutionHandle;
-export {};

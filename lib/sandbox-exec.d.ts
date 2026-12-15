@@ -22,51 +22,17 @@
  * @module dsh-plugin-wsl-env/sandbox-exec
  */
 import type { AgentExecRunner } from "./agent-exec.js";
+import { type CollectedExecutionHandle, type CollectedStreamReader } from "./collected-exec.js";
 import type { SubprocessHandle } from "@deepseek-ai/dsh-subprocess";
 /** One collected stream reader. */
-export interface SandboxStreamReader {
-    /**
-     * Read from a byte offset.
-     * @param from - the first byte to return.
-     * @returns the text, its lossiness, and the next offset.
-     */
-    readFrom: (from: number) => {
-        text: string;
-        lossy: boolean;
-        nextOffset: number;
-    };
-}
+export type SandboxStreamReader = CollectedStreamReader;
 /**
  * The slice of a subprocess handle the routed callers read.
  *
  * Structurally the seam's collected slice; the full `SubprocessHandle` is the
  * one-shot fallback's, so the route's declarable type stays this narrow.
  */
-export interface SandboxExecutionHandle {
-    /** Settles with the exit code and signal; rejects on a genuine failure. */
-    done: Promise<{
-        exitCode: number | null;
-        signal: string | null;
-    }>;
-    /** The collected stream readers; the one-shot fallback's own while it runs. */
-    collected: {
-        stdout?: SandboxStreamReader | undefined;
-        stderr?: SandboxStreamReader | undefined;
-    };
-    /** Cooperative kill. */
-    kill?: () => boolean | void;
-    /** The seam's own termination verb; the same channel as {@link kill}. */
-    terminate?: () => void;
-    /**
-     * The seam's drain wait. A routed command is one foreground exec, so a
-     * settled outcome means the managed range is empty; a delegated one-shot
-     * handle answers for its own range.
-     *
-     * @param signal - optional bound for the wait.
-     * @returns true when the range is empty, false when the signal aborted first.
-     */
-    waitForExit: (signal?: AbortSignal) => Promise<boolean>;
-}
+export type SandboxExecutionHandle = CollectedExecutionHandle;
 /** Per-stream capture budgets the caller declared on its `stdio` spec. */
 interface SandboxStreamCaps {
     /** The stdout budget in bytes. */

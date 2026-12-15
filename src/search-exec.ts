@@ -82,6 +82,10 @@
 
 import { AgentUnavailableError, CwdError, SpawnError } from "./agent-errors.js";
 import type { AgentExecRunner } from "./agent-exec.js";
+import {
+  collectedAgentExec,
+  type CollectedRouteHandle,
+} from "./collected-exec.js";
 import { execProgramFailure, workdirFailure } from "./wsl.js";
 import { t } from "./messages.js";
 import type { SearchDenyVerdict } from "./search-deny.js";
@@ -100,30 +104,11 @@ const SEARCH_ERROR_EXIT = 2;
 const COMMAND_NOT_FOUND_EXIT = 127;
 
 /**
- * The output-stream reader the search tool consumes: `handle.collected.stdout`
- * / `stderr` expose `readFrom(offset)` with the seam's standard shape.
- */
-interface SearchCollectedReader {
-  /** Read the stream from a byte offset. */
-  readFrom: (from: number) => { text: string, lossy: boolean, nextOffset: number };
-}
-
-/**
  * The slice of the subprocess handle the file-search tool consumes
  * (`dsh-tool-fs-search` `runRipgrep`): settle on `done`, then read the
  * collected streams. Nothing else of the handle is contract.
  */
-export interface SearchExecutionHandle {
-  /** Settles with the exit code and signal; rejects on a genuine failure. */
-  done: Promise<{ exitCode: number | null, signal: string | null }>;
-  /** The collected stream readers; a delegated handle's own on fallback. */
-  collected: { stdout?: SearchCollectedReader | undefined, stderr?: SearchCollectedReader | undefined };
-  /**
-   * Optional cooperative kill; the tool relies on its `signal` for
-   * cancellation instead.
-   */
-  kill?: () => boolean | void;
-}
+export type SearchExecutionHandle = CollectedRouteHandle;
 
 /**
  * The synthesized failure one search settles with when the program could not
@@ -211,150 +196,60 @@ export function searchExecutionHandle({ agent, cwd, argv, distro, maxOutputBytes
    */
   spawnFallback: (argv: string[]) => SearchExecutionHandle,
 }): SearchExecutionHandle {
-  const state: {
-    delegate: SearchExecutionHandle | undefined,
-    stdout: Buffer | undefined,
-    stderr: Buffer | undefined,
-    /** Per stream: the agent cut it at the capture cap. */
-    lossy: { stdout: boolean, stderr: boolean },
-  } = { delegate: undefined, stdout: undefined, stderr: undefined, lossy: { stdout: false, stderr: false } };
-  const controller = new AbortController();
-  const onCallerAbort = (): void => { controller.abort(signal?.reason); };
-  if (signal?.aborted) controller.abort(signal.reason);
-  else signal?.addEventListener("abort", onCallerAbort, { once: true });
-
   const program = argv[0] ?? SEARCH_PROGRAM;
-
-  const reader = (slot: "stdout" | "stderr"): SearchCollectedReader => ({
-    readFrom(from) {
-      const buffer = state[slot] ?? Buffer.alloc(0);
-      const start = Math.min(from, buffer.length);
-      return { text: buffer.subarray(start).toString("utf8"), lossy: state.lossy[slot], nextOffset: buffer.length };
-    },
-  });
-
-  /**
-   * Settle on a synthesized failure: drop any delegate so `collected` serves
-   * the buffers this facade owns, and keep the streams empty on stdout.
-   *
-   * @param exitCode - rg's dialect exit code for the failure.
-   * @param stderr - the model-facing diagnostic, remedy included.
-   * @returns the settled outcome.
-   */
-  const settleFailure = (exitCode: number, stderr: string): { exitCode: number, signal: null } => {
-    state.delegate = undefined;
-    state.stdout = Buffer.alloc(0);
-    state.stderr = Buffer.from(stderr, "utf8");
-    state.lossy = { stdout: false, stderr: false };
-    return { exitCode, signal: null };
-  };
-
-  /**
-   * The 127 result for a program the distro could not start.
-   *
-   * @param detail - the agent's or the relay's own spawn diagnostic.
-   * @returns the settled outcome.
-   */
-  const settleProgramMissing = (detail: string): { exitCode: number, signal: null } =>
-    settleFailure(COMMAND_NOT_FOUND_EXIT, programFailureText({ program, distro, detail }));
-
-  /**
-   * The rg-error result for a directory the distro could not enter.
-   *
-   * @param linuxPath - the directory that could not be entered.
-   * @returns the settled outcome.
-   */
-  const settleWorkdirMissing = (linuxPath: string): { exitCode: number, signal: null } =>
-    settleFailure(SEARCH_ERROR_EXIT, workdirFailureText(linuxPath));
-
-  /**
-   * Delegate one agent-unavailable request to the one-shot handle, translating
-   * the relay's missing-program failure into the documented 127 shape. A
-   * delegated outcome that names no missing program passes through verbatim
-   * (its collected streams stay the delegate's). The delegate runs the argv
-   * this search was told to run — the guarded one, when a guard supplied it —
-   * so the transport a broken environment falls back to sees no more than the
-   * resident would have.
-   *
-   * @param execArgv - the distro-side argv the search is running.
-   * @returns the settled outcome.
-   */
-  const settleDelegate = async (execArgv: string[]): Promise<{ exitCode: number | null, signal: string | null }> => {
-    const delegate = spawnFallback(execArgv);
-    state.delegate = delegate;
-    const outcome = await delegate.done;
-    if (outcome.exitCode === null) return outcome;
-    const text = delegate.collected.stderr?.readFrom(0).text ?? "";
-    // `wsl.exe --cd <missing>` warns, then runs the command in `/` and exits
-    // 0/1 — a silent wrong-directory search. The relay warning is the only
-    // evidence, so it becomes the same explicit failure the agent's CwdError
-    // produces.
-    const missingDir = workdirFailure("", text);
-    if (missingDir !== undefined) return settleWorkdirMissing(missingDir);
-    // A missing program surfaces as `execvpe(rg) failed` at exit 1 — the
-    // tool's no-matches dialect. Translate it into the documented 127.
-    const relayFailure = execProgramFailure("", text);
-    if (relayFailure !== undefined) return settleProgramMissing(relayFailure);
-    return outcome;
-  };
-
-  /** The distro-side argv the search ends up running: the caller's, or the guard's. */
-  let execArgv = argv;
-  const handle: SearchExecutionHandle = {
-    get collected() {
-      if (state.delegate !== undefined) return state.delegate.collected;
-      return { stdout: reader("stdout"), stderr: reader("stderr") };
-    },
-    done: (async () => {
-      let result;
-      try {
+  return collectedAgentExec<SearchExecutionHandle>({
+    agent,
+    cwd,
+    argv,
+    maxOutputBytes,
+    ...(signal === undefined ? {} : { signal }),
+    spawnFallback,
+    ...(guard === undefined ? {} : {
+      async prepare(execSignal, { settleFailure }) {
         // The deny check comes first: a refused search must not reach the
         // resident, and an excluding one changes what both transports run. A
-        // search that is already cancelled skips it — it would only probe the
-        // distro for a result nobody reads.
-        if (guard !== undefined && !controller.signal.aborted) {
-          const verdict = await guard(controller.signal);
-          if (controller.signal.aborted) {
-            // Killed or cancelled while the guard was asking the distro: the
-            // killed outcome, not a refusal the model would act on.
-            return { exitCode: null, signal: "SIGTERM" };
-          }
-          if ("refuse" in verdict) return settleFailure(SEARCH_ERROR_EXIT, guardRefusalText(verdict, distro));
-          execArgv = verdict.argv;
-        }
-        result = await agent.exec({ cwd, argv: execArgv, maxOutputBytes, signal: controller.signal });
-        state.stdout = result.stdout;
-        state.stderr = result.stderr;
-        state.lossy = { stdout: result.truncated?.stdout === true, stderr: result.truncated?.stderr === true };
-      } catch (error) {
-        if (controller.signal.aborted) {
-          // Our kill() or the caller's cancellation: the killed outcome the
-          // one-shot path reports, not a failure.
-          return { exitCode: null, signal: "SIGTERM" };
-        }
-        if (error instanceof CwdError) {
-          // The directory is gone. Synthesize rg's own error code with the
-          // relay-shaped line, so the tool reports a failure that names the
-          // path instead of rejecting as a provider failure.
-          return settleWorkdirMissing(error.linuxPath);
-        }
-        if (error instanceof SpawnError) {
-          // The agent could not start the program. The native agent reports
-          // both a missing executable and a missing workdir this way, so the
-          // message names both and the remedy makes it actionable.
-          return settleProgramMissing(error.message);
-        }
-        if (!(error instanceof AgentUnavailableError)) throw error;
-        return await settleDelegate(execArgv);
-      } finally {
-        signal?.removeEventListener("abort", onCallerAbort);
+        // search that is already cancelled skips the guard entirely (the
+        // shared lifecycle checks the signal before prepare). Check it again
+        // after the guard before settling a refusal, so cancellation never
+        // leaves refusal text for a caller that reads the streams.
+        const verdict = await guard(execSignal);
+        if (execSignal.aborted) return;
+        if ("refuse" in verdict) return { outcome: settleFailure(SEARCH_ERROR_EXIT, guardRefusalText(verdict, distro)) };
+        return { argv: verdict.argv };
+      },
+    }),
+    onError(error, { fallback, settleFailure }) {
+      if (error instanceof CwdError) {
+        // The directory is gone. Synthesize rg's own error code with the
+        // relay-shaped line, so the tool reports a failure that names the
+        // path instead of rejecting as a provider failure.
+        return settleFailure(SEARCH_ERROR_EXIT, workdirFailureText(error.linuxPath));
       }
-      return { exitCode: result.exitCode, signal: null };
-    })(),
-    kill() {
-      controller.abort(new Error("killed"));
-      state.delegate?.kill?.();
+      if (error instanceof SpawnError) {
+        // The agent could not start the program. The native agent reports
+        // both a missing executable and a missing workdir this way, so the
+        // message names both and the remedy makes it actionable.
+        return settleFailure(COMMAND_NOT_FOUND_EXIT, programFailureText({ program, distro, detail: error.message }));
+      }
+      if (error instanceof AgentUnavailableError) return fallback();
+      throw error;
     },
-  };
-  return handle;
+    onDelegate(delegate, outcome, { settleFailure }) {
+      if (outcome.exitCode === null) return outcome;
+      const text = delegate.collected.stderr?.readFrom(0).text ?? "";
+      // `wsl.exe --cd <missing>` warns, then runs the command in `/` and exits
+      // 0/1 — a silent wrong-directory search. The relay warning is the only
+      // evidence, so it becomes the same explicit failure the agent's CwdError
+      // produces.
+      const missingDir = workdirFailure("", text);
+      if (missingDir !== undefined) return settleFailure(SEARCH_ERROR_EXIT, workdirFailureText(missingDir));
+      // A missing program surfaces as `execvpe(rg) failed` at exit 1 — the
+      // tool's no-matches dialect. Translate it into the documented 127.
+      const relayFailure = execProgramFailure("", text);
+      if (relayFailure !== undefined) {
+        return settleFailure(COMMAND_NOT_FOUND_EXIT, programFailureText({ program, distro, detail: relayFailure }));
+      }
+      return outcome;
+    },
+  });
 }

@@ -12,7 +12,7 @@
  *   node test/sandbox-exec.test.mjs
  */
 import assert from "node:assert/strict";
-import { AgentUnavailableError } from "../lib/agent-errors.js";
+import { AgentRequestStateUnknownError, AgentUnavailableError } from "../lib/agent-errors.js";
 import { sandboxExecutionHandle } from "../lib/sandbox-exec.js";
 
 /** The profile every check routes. */
@@ -136,6 +136,22 @@ check("an agent that is out delegates once to the one-shot handle", async () => 
   assert.equal(built, 1, "the fallback is built at most once");
   assert.equal(handle.collected.stdout?.readFrom(0).text, "fallback stdout", "the delegate's own reader serves the streams");
   assert.equal(handle.collected.stderr?.readFrom(0).text, "fallback stderr");
+});
+
+check("a request whose in-flight state is unknown is never replayed one-shot", async () => {
+  const unknown = new AgentRequestStateUnknownError("the resident died with the request in flight");
+  const agent = fakeAgent([unknown]);
+  let built = 0;
+  const handle = sandboxExecutionHandle({
+    agent,
+    cwd: CWD,
+    argv: ARGV,
+    env: {},
+    caps: CAPS,
+    spawnFallback: () => { built += 1; return fakeFallback(); },
+  });
+  await assert.rejects(handle.done, (error) => error === unknown);
+  assert.equal(built, 0, "a command that may already have run must not be replayed");
 });
 
 check("the drain wait answers true once the routed command settled", async () => {

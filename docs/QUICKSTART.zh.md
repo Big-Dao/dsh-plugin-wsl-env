@@ -165,6 +165,26 @@ python -m pytest
 使用发行版的解释器，而不是 Windows 的：会话的 `python3` 是
 发行版 `PATH` 上的那个（包括 pyenv/conda shim）。
 
+#### 用 uv 固定 Python 版本（实测，无 shim）
+
+pyenv 的 shim 只在交互式 shell 里生效（见上面 Node 小节的 `~/.profile` 说明）。`uv` 不需要 shim：它装到 `~/.local/bin`（登录 shell 默认可见），自己管理解释器，会话里直接用项目内的 `.venv/bin/python`。2026-12-15 在 Ubuntu（WSL 2）实测：
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh   # 48 s；装到 ~/.local/bin，无需改 ~/.profile
+uv init --name demo --python 3.11                 # --python 决定 requires-python；省略它会钉到系统解释器（实测 >=3.14）
+uv venv --python 3.11                             # 1 s；解释器首次下载另计
+uv add requests                                   # 7 s
+```
+
+在 DSH 会话里**无需 activate**：
+
+```bash
+.venv/bin/python -c "import sys; print(sys.executable)"   # 实测：项目内 .venv/bin/python
+uv run python -c "import sys; print(sys.executable)"      # 实测：同上
+```
+
+`uv` 的缓存在 `~/.cache/uv`、解释器在 `~/.local/share/uv/python`——冷缓存时要把这两个目录加进 `writableRoots`，否则 `workspace-write` 会以 `EROFS` 拒绝下载。
+
 ### Rust
 
 ```bash

@@ -270,6 +270,32 @@ python -m pytest
 Use the distro's interpreter, not a Windows one: the session's `python3` is the
 one on the distro `PATH` (pyenv/conda shims included).
 
+#### Pinning Python with uv (tested, no shims)
+
+pyenv's shims live on the interactive shell's `PATH` (see the `~/.profile` note
+in the Node recipe above). `uv` needs no shim: it installs to `~/.local/bin`
+(visible to the login shell by default), manages interpreters itself, and a
+session uses the project's own `.venv/bin/python`. Measured on 2026-12-15 on
+Ubuntu (WSL 2):
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh   # 48 s; installs to ~/.local/bin, no ~/.profile change
+uv init --name demo --python 3.11                 # --python sets requires-python; omitted, it pins the system interpreter (measured: >=3.14)
+uv venv --python 3.11                             # 1 s; the interpreter's first download is extra
+uv add requests                                   # 7 s
+```
+
+Inside a DSH session there is **nothing to activate**:
+
+```bash
+.venv/bin/python -c "import sys; print(sys.executable)"   # measured: the project's .venv/bin/python
+uv run python -c "import sys; print(sys.executable)"      # measured: the same
+```
+
+`uv` keeps its cache in `~/.cache/uv` and interpreters in
+`~/.local/share/uv/python` — on a cold cache both belong in `writableRoots`,
+or `workspace-write` refuses the download with `EROFS`.
+
 ### Rust
 
 ```bash

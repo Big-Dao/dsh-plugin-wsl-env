@@ -292,6 +292,8 @@ src/bwrap.ts                 the bwrap command line every confinement site
                              assert it)
 src/client-host.ts           the bare-name host half — a deliberate no-op that
                              anchors the browser client
+src/collected-exec.ts        the shared collected-handle lifecycle: lazy
+                             fallback, tail readers, cancellation and drain
 src/configured-writable-roots.ts
                              live row registration of configured writableRoots,
                              split out for HMR export compatibility

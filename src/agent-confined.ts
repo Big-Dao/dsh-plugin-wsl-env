@@ -242,6 +242,9 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
       // another `wsl.exe` round trip; the agent's own start path calls
       // `prepare` on every revival, and the checklist's other facts cannot
       // change under a running resident.
+      // No PID namespace for this resident (above), so the agent pid the HELLO
+      // reports is visible to the signal helper: cancellation reaches it.
+      signalable: true,
       prepare: policy.mode === "workspace-write" ? prepareRoot : undefined,
     });
     confinedAgents.set(key, agent);

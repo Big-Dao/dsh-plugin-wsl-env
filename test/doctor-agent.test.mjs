@@ -24,6 +24,7 @@ import { STALE_SCOPE_REPORT, probeHandshake } from "../scripts/doctor.mjs";
 import { mergeLiveResidentStatus } from "../lib/doctor-live.js";
 import { doctorNativeNote } from "../lib/doctor-report.js";
 import { clearNativeBackendCache, ensureNativeBackend } from "../lib/native-agent.js";
+import { sessionScopeSweepScript } from "../lib/session-scope.js";
 import { ROOT, bin, doctor, home, stateDir, disposeDoctorFixture } from "./doctor-fixture.mjs";
 
 /** @typedef {{ id: string, status: string, detail?: string, remedy?: string, distro?: string, blocksFirstCommand?: boolean }} Check */
@@ -364,7 +365,7 @@ await check("one scope's pids stay its own in the stale-scope report", async () 
   assert.equal(existsSync(procs), true, "this session's control group lists its processes");
   writeFileSync(join(fakeBin, "systemctl"), `#!/bin/sh
 case "$*" in
-"--user is-system-running") exit 0 ;;
+"--user is-system-running") printf '%s\\n' "\${FAKE_MANAGER_STATE:-running}" ;;
 "--user list-units"*) printf 'dsh-wsl-a.scope loaded active running\\ndsh-wsl-b.scope loaded active running\\n' ;;
 "--user show"*) case "$*" in *dsh-wsl-a.scope*) printf '%s\\n' "$FAKE_CGROUP_A" ;; *) printf '/init.scope\\n' ;; esac ;;
 *) exit 0 ;;
@@ -391,6 +392,22 @@ esac
     const pids = /pids:([0-9 ]+)$/.exec(lineA ?? "")?.[1]?.trim().split(/\s+/).map(Number) ?? [];
     assert.ok(pids.includes(pid), `the stand-in resident (${pid}) is among A's pids ${JSON.stringify(pids)}`);
     assert.equal(lineB, "dsh-wsl-b.scope stale pids:none", "a scope with no agent reports none, not the previous scope's pids");
+    // A degraded user manager (is-system-running exits 1) still lists units;
+    // the report must run under it, not report `none`.
+    const degraded = spawnSync("sh", ["-c", STALE_SCOPE_REPORT], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ""}`, FAKE_CGROUP_A: own, FAKE_MANAGER_STATE: "degraded" },
+    });
+    assert.match(degraded.stdout, /dsh-wsl-a\.scope active/, "a degraded manager's scopes are still reported");
+    const stopped = spawnSync("sh", ["-c", STALE_SCOPE_REPORT], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ""}`, FAKE_CGROUP_A: own, FAKE_MANAGER_STATE: "stopped" },
+    });
+    assert.equal(stopped.stdout.trim(), "none", "no user manager means nothing to list");
+    // The environment-wsl daemon is a live owner too: its cmdline names the
+    // staged daemon under dsh-wsl/environment/.
+    assert.match(STALE_SCOPE_REPORT, /dsh-wsl\/environment\//, "the liveness matcher knows the daemon");
+    assert.match(sessionScopeSweepScript(), /dsh-wsl\/environment\//, "and so does the sweep");
   } finally {
     resident.kill();
   }

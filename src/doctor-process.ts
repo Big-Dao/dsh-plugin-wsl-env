@@ -38,6 +38,12 @@ export const DOCTOR_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024;
  */
 export const DOCTOR_DRAIN_GRACE_MS = 500;
 
+/** How long a killed child gets to honor SIGTERM before the collector escalates. */
+const KILL_ESCALATION_MS = 2_000;
+
+/** How long after the SIGKILL the collector settles even if no exit is reported. */
+const FORCE_SETTLE_MS = 5_000;
+
 /** One finished doctor subprocess, as the collector hands it to the parser. */
 export interface DoctorRun {
   stdout: string;
@@ -76,6 +82,9 @@ export function runDoctorProcess(argv: string[], options: { env?: NodeJS.Process
     let spawnError: Error | undefined;
     let exit: { status: number | null; signal: string | null } | undefined;
     let drainTimer: NodeJS.Timeout | undefined;
+    let escalateTimer: NodeJS.Timeout | undefined;
+    let forceTimer: NodeJS.Timeout | undefined;
+    let killed = false;
     let settled = false;
 
     const child = spawn(process.execPath, argv, {
@@ -90,6 +99,8 @@ export function runDoctorProcess(argv: string[], options: { env?: NodeJS.Process
       settled = true;
       clearTimeout(deadlineTimer);
       if (drainTimer !== undefined) clearTimeout(drainTimer);
+      if (escalateTimer !== undefined) clearTimeout(escalateTimer);
+      if (forceTimer !== undefined) clearTimeout(forceTimer);
       resolvePromise({
         stdout,
         stderr,
@@ -100,12 +111,23 @@ export function runDoctorProcess(argv: string[], options: { env?: NodeJS.Process
         ...(spawnError === undefined ? {} : { spawnError }),
       });
     };
+    // A child that ignores SIGTERM must not hang the collector: escalate to
+    // SIGKILL, and settle regardless if even that goes unreported.
     const kill = (): void => {
-      try {
-        child.kill();
-      } catch {
-        // An already-exited child: the exit handler settles the run.
-      }
+      if (killed) return;
+      killed = true;
+      const signal = (name: NodeJS.Signals): void => {
+        try {
+          child.kill(name);
+        } catch {
+          // An already-exited child: the exit handler settles the run.
+        }
+      };
+      signal("SIGTERM");
+      escalateTimer = setTimeout(() => signal("SIGKILL"), KILL_ESCALATION_MS);
+      escalateTimer.unref();
+      forceTimer = setTimeout(settle, KILL_ESCALATION_MS + FORCE_SETTLE_MS);
+      forceTimer.unref();
     };
     const deadlineTimer = setTimeout(() => {
       timedOut = true;
@@ -119,11 +141,15 @@ export function runDoctorProcess(argv: string[], options: { env?: NodeJS.Process
      * @param which - the stream it came from.
      */
     const capture = (chunk: string, which: "stdout" | "stderr"): void => {
-      if (settled) return;
+      // Past the cap nothing more is kept: the run is already refused, and a
+      // runaway stream must not grow the buffers while the child dies.
+      if (settled || overLimit) return;
       if (which === "stdout") stdout += chunk;
       else stderr += chunk;
       if (stdout.length + stderr.length > DOCTOR_OUTPUT_LIMIT_BYTES) {
         overLimit = true;
+        stdout = stdout.slice(0, DOCTOR_OUTPUT_LIMIT_BYTES);
+        stderr = "";
         kill();
       }
     };

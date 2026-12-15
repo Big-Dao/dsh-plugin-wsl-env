@@ -179,6 +179,27 @@ export function sessionScopeStopArgv({ wslPath, distro, unit }: {
 }
 
 /**
+ * `running` OR `degraded`: a user manager in `degraded` still lists and stops
+ * units, and `is-system-running` exits 1 for it — a gate that only accepted a
+ * zero exit never swept a degraded distro's stale scopes.
+ */
+export const USER_MANAGER_GATE = 'state=$(systemctl --user is-system-running 2>/dev/null || true)';
+
+/**
+ * The user-manager states a scope sweep runs under.
+ */
+export const USER_MANAGER_STATES = 'running|degraded';
+
+/**
+ * The processes whose presence in a `dsh-wsl-*.scope` cgroup means a live
+ * owner: the shell agent, the native agent, or the `environment-wsl` daemon
+ * (`node …/dsh-wsl/environment/…/daemon-N.js serve --stdio`). Only the first
+ * two used to count, so the sweep read a healthy daemon's scope as stale and
+ * stopped it from under a running session.
+ */
+export const SCOPE_LIVENESS_GREP = "grep -q -e 'wsl-agent.sh' -e 'dsh-wsl-agent' -e 'dsh-wsl/environment/'";
+
+/**
  * The script the preflight runs inside the distro before the session runtime
  * is enabled. It answers one word so the host can map the answer to a remedy:
  *
@@ -198,7 +219,7 @@ export function sessionScopeStopArgv({ wslPath, distro, unit }: {
 export function sessionScopeProbeScript(): string {
   return [
     '[ -d /run/systemd/system ] || { echo no-systemd; exit 0; }',
-    'state=$(systemctl --user is-system-running 2>/dev/null || true)',
+    USER_MANAGER_GATE,
     'case "$state" in running|degraded) ;; *) echo no-user-manager; exit 0;; esac',
     'command -v systemd-run >/dev/null 2>&1 || { echo no-systemd-run; exit 0; }',
     'loginctl show-user "$(id -un)" -p Linger 2>/dev/null | grep -q "^Linger=yes$" || { echo no-linger; exit 0; }',
@@ -226,8 +247,9 @@ export function sessionScopeProbeScript(): string {
  */
 export function sessionScopeSweepScript(): string {
   return [
-    // Without a user manager there is nothing to list.
-    'systemctl --user is-system-running >/dev/null 2>&1 || exit 0',
+    // Without a user manager (running or degraded) there is nothing to list.
+    USER_MANAGER_GATE,
+    `case "$state" in ${USER_MANAGER_STATES}) ;; *) exit 0;; esac`,
     "systemctl --user list-units 'dsh-wsl-*.scope' --all --plain --no-legend --no-pager 2>/dev/null | while read -r unit _; do",
     '  [ -n "$unit" ] || continue',
     '  cg=$(systemctl --user show -p ControlGroup --value "$unit" 2>/dev/null)',
@@ -242,7 +264,7 @@ export function sessionScopeSweepScript(): string {
     '  alive=0',
     '  while read -r pid; do',
     '    [ -n "$pid" ] || continue',
-    "    if tr '\\0' ' ' < \"/proc/$pid/cmdline\" 2>/dev/null | grep -q -e 'wsl-agent.sh' -e 'dsh-wsl-agent'; then alive=1; break; fi",
+    `    if tr '\\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | ${SCOPE_LIVENESS_GREP}; then alive=1; break; fi`,
     '  done < "/sys/fs/cgroup$cg/cgroup.procs"',
     '  [ "$alive" -eq 1 ] || systemctl --user stop "$unit" >/dev/null 2>&1 || true',
     'done',

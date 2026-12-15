@@ -57,7 +57,10 @@ checks.push(["the loop prefers inotify for a directory and keeps the polling fal
 
 checks.push(["the loop script removes its stamp on every way out", () => {
   const script = watchLoopScript(2);
-  assert.match(script, /rm -f "\$FIFO" "\$S" 2>\/dev\/null' EXIT/, "the EXIT trap removes the FIFO and stamp");
+  assert.match(script, /rm -rf "\$W" 2>\/dev\/null' EXIT/, "the EXIT trap removes the private state directory (stamp and FIFO)");
+  assert.match(script, /kill "\$HB" "\$IW" 2>\/dev\/null/, "the heartbeat dies first, so it cannot re-create the FIFO path");
+  assert.match(script, /mktemp -d "\$\{TMPDIR:-\/tmp\}\/wsl-watch\.XXXXXX"/, "the state lives in a private mktemp directory, not a predictable /tmp path");
+  assert.match(script, /\[ -p "\$FIFO" \] \|\| exit 0/, "the heartbeat stops once the FIFO is gone");
   assert.match(script, /trap 'exit 0' TERM INT HUP PIPE/, "signals route through a plain exit so the EXIT trap runs");
 }]);
 

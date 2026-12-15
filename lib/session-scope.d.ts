@@ -101,6 +101,24 @@ export declare function sessionScopeStopArgv({ wslPath, distro, unit }: {
     unit: string;
 }): string[];
 /**
+ * `running` OR `degraded`: a user manager in `degraded` still lists and stops
+ * units, and `is-system-running` exits 1 for it — a gate that only accepted a
+ * zero exit never swept a degraded distro's stale scopes.
+ */
+export declare const USER_MANAGER_GATE = "state=$(systemctl --user is-system-running 2>/dev/null || true)";
+/**
+ * The user-manager states a scope sweep runs under.
+ */
+export declare const USER_MANAGER_STATES = "running|degraded";
+/**
+ * The processes whose presence in a `dsh-wsl-*.scope` cgroup means a live
+ * owner: the shell agent, the native agent, or the `environment-wsl` daemon
+ * (`node …/dsh-wsl/environment/…/daemon-N.js serve --stdio`). Only the first
+ * two used to count, so the sweep read a healthy daemon's scope as stale and
+ * stopped it from under a running session.
+ */
+export declare const SCOPE_LIVENESS_GREP = "grep -q -e 'wsl-agent.sh' -e 'dsh-wsl-agent' -e 'dsh-wsl/environment/'";
+/**
  * The script the preflight runs inside the distro before the session runtime
  * is enabled. It answers one word so the host can map the answer to a remedy:
  *

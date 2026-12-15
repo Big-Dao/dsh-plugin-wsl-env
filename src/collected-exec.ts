@@ -201,11 +201,13 @@ export function collectedAgentExec<TDelegate extends CollectedDelegate>(
   const reader = (slot: "stdout" | "stderr"): CollectedStreamReader => ({
     readFrom(from) {
       const buffer = state[slot] ?? Buffer.alloc(0);
-      if (options.caps === undefined) {
+      // A cap of `0` means NO cap (the subprocess and git routes spell it so);
+      // read literally it emptied every non-empty stream and flagged it lossy.
+      const cap = options.caps === undefined ? 0 : slot === "stdout" ? options.caps.stdout : options.caps.stderr;
+      if (!(cap > 0)) {
         const start = Math.min(from, buffer.length);
         return { text: buffer.subarray(start).toString("utf8"), lossy: state.lossy[slot], nextOffset: buffer.length };
       }
-      const cap = slot === "stdout" ? options.caps.stdout : options.caps.stderr;
       const lossy = state.lossy[slot] || buffer.length > cap;
       const visible = lossy ? buffer.subarray(Math.max(0, buffer.length - cap)) : buffer;
       const start = Math.min(from, visible.length);
@@ -311,8 +313,20 @@ export function collectedAgentExec<TDelegate extends CollectedDelegate>(
       if (state.delegate !== undefined) {
         return state.delegate.waitForExit === undefined ? true : await state.delegate.waitForExit(waitSignal);
       }
-      await settled.catch(() => {});
-      return true;
+      if (waitSignal === undefined) {
+        await settled.catch(() => {});
+        return true;
+      }
+      // The resident path settles when the agent answers; a caller that stops
+      // waiting meanwhile must be released at once, not at the agent's pace.
+      return await new Promise<boolean>((resolveWait) => {
+        const onAbort = (): void => resolveWait(false);
+        waitSignal.addEventListener("abort", onAbort, { once: true });
+        settled.catch(() => {}).then(() => {
+          waitSignal.removeEventListener("abort", onAbort);
+          resolveWait(true);
+        });
+      });
     },
   };
 }

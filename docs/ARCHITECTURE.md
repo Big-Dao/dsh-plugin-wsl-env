@@ -75,14 +75,6 @@ release**; new runtime APIs belong in a new module file, as with
 `test/hmr-export-compat.test.mjs` checks named imports and value re-exports
 from `src/` against the v0.36.0 runtime export baseline.
 
-One further module ships built but deliberately unwired:
-[`lib/file-reference-wsl.js`](../lib/file-reference-wsl.js), the distro-side
-traversal strategy for `@` completion. It is built and tested, but **not** wired
-into `cordis.patch.yml` — the seam it consumes is an upstream proposal
-([`upstream/rfc-wsl-workspaces.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/rfc-wsl-workspaces.md)), and
-reaching the funnels without it would mean subclassing past module-internal
-functions.
-
 ## The smaller integrations
 
 | Subpath | Class or name | File | What it does |
@@ -691,8 +683,6 @@ src/environment-wsl-config.ts automatic WSL distro discovery provider for
 src/environment-wsl-core.ts  provider environment daemon staging, distro
                              Node check/bootstrap, and confined bwrap+scope transport
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
-src/file-reference-wsl.ts    the distro-side `@`-completion traversal — built,
-                             tested, not yet wired (see above)
 src/fs-decisions.ts          the filesystem provider's policy decisions (pure,
                              unit-testable in a bare checkout)
 src/fs-routing.ts            WslRoutingFileSystem, the root-plane ctx.fs

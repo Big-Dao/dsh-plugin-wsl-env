@@ -313,11 +313,22 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
       const verdictOrSummary = page.getByText(/^(Ready|就绪|Blocked|受阻|Warnings|有警告|Cannot check|无法检查|Check failed|检查失败)|Last check:|上次检查/u).first();
       await verdictOrSummary.waitFor({ state: "visible", timeout: timeoutMs });
       const panelText = await page.locator("body").innerText();
-      if (/ERR_MODULE_NOT_FOUND|doctor CLI 未能给出报告|doctor CLI failed/u.test(panelText)) {
-        throw new Error(`panel diagnosis hit CLI crash: ${panelText.slice(0, 300)}`);
-      }
-      if (/^(?:Cannot check|无法检查)$/mu.test(panelText)) {
-        throw new Error(`panel diagnosis reported error verdict: ${panelText.slice(0, 300)}`);
+      if (/ERR_MODULE_NOT_FOUND|doctor CLI 未能给出报告|doctor CLI failed/u.test(panelText) || /^(?:Cannot check|无法检查)$/mu.test(panelText)) {
+        // The panel shows one line; the status route holds the verdict and the
+        // failing checks' evidence. Read it from the page (it carries the host's
+        // auth cookie) so the hosted log names the cause instead of the window
+        // title — the first hosted run of this check printed "DSH Local Build".
+        let diagnosis = "";
+        try {
+          const reply = await page.evaluate(async (name) => {
+            const response = await fetch(`/api/wsl-env/status?distro=${encodeURIComponent(name)}`, { headers: { accept: "application/json" } });
+            return { status: response.status, body: await response.text() };
+          }, distro);
+          diagnosis = ` — status route ${reply.status}: ${reply.body.slice(0, 1500)}`;
+        } catch (error) {
+          diagnosis = ` — status route unreadable: ${messageOf(error)}`;
+        }
+        throw new Error(`panel diagnosis failed${diagnosis}`);
       }
       results.push({ name: "panel-diagnosis", ok: true, detail: "Quick check completed with a valid doctor report" });
     } catch (error) {

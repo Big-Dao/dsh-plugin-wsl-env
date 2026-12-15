@@ -16,6 +16,17 @@ were part of the record.
 
 ## [Unreleased]
 
+### Gates
+
+- **The workflows are read as YAML and their decisions asserted**
+  (`test/workflows.test.mjs`). A publish only after the candidate smoke and
+  only on a tag push; a release never cancelled by a newer tag while an
+  ordinary CI run is; the red-before job's full history; the vendor check in
+  the native job; every action pinned to a commit; every checkout declaring
+  `persist-credentials`, kept only by the one job that pushes to the
+  repository; a time budget on every job. Its first run found the
+  `pages-market.yml` checkout leaving its token behind; fixed.
+
 ### Fixed
 
 - **A skipped check no longer exits 1 on the Windows CI leg.** Four

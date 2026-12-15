@@ -1,0 +1,139 @@
+/**
+ * The workflows' own semantics, read as YAML instead of regexes.
+ *
+ * `test/cloud-wsl-gate.test.mjs` asserts a handful of lines of
+ * `cloud-wsl-gate.yml` by pattern; `release.yml`, `peer-canary.yml` and the
+ * rest of `ci.yml` had no content assertions at all. A workflow is code the
+ * repository ships to itself, and 2026-12-15 showed what an unread one costs:
+ * the branch's CI had been red for nine runs, a release shipped on top of it,
+ * and nothing in the suite would have noticed a gated publish losing its gate.
+ *
+ * These checks parse every workflow with the `yaml` library and assert the
+ * decisions the documents rely on: a publish only after the candidate smoke
+ * passed, and only on a tag push; a release never cancelled by a newer tag
+ * while an ordinary CI run is; the red-before job's full history; the vendor
+ * check in the native job; pinned actions and no persisted credentials
+ * anywhere; a time budget on every job.
+ *
+ *   node --test test/workflows.test.mjs
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const DIR = join(ROOT, ".github", "workflows");
+const FILES = readdirSync(DIR).filter((name) => name.endsWith(".yml")).sort();
+
+/**
+ * Parse one workflow.
+ * @param {string} name - the file name under .github/workflows.
+ * @returns {any} the parsed document.
+ */
+const load = (name) => parse(readFileSync(join(DIR, name), "utf8"));
+/** @type {Map<string, any>} */
+const workflows = new Map(FILES.map((name) => [name, load(name)]));
+
+/**
+ * The `uses:` values of every step in a job list.
+ * @param {any[]} jobs - parsed jobs.
+ * @returns {string[]} the action references.
+ */
+/** @param {any} job @returns {string[]} the `uses:` values of one job's steps. */
+const stepUses = (job) => /** @type {any[]} */ (job.steps ?? []).map((/** @type {any} */ step) => String(step.uses ?? ""));
+/** @param {any[]} jobs @returns {string[]} */
+const usesOf = (jobs) => jobs.flatMap(stepUses).filter((uses) => uses.length > 0);
+
+/**
+ * Every checkout step's `with` block.
+ * @param {any[]} jobs - parsed jobs.
+ * @returns {any[]} the `with` blocks.
+ */
+/** @param {any} job @returns {any[]} */
+const jobCheckouts = (job) => /** @type {any[]} */ (job.steps ?? []).filter((/** @type {any} */ step) => String(step.uses ?? "").startsWith("actions/checkout")).map((/** @type {any} */ step) => step.with ?? {});
+/** @param {any[]} jobs @returns {any[]} */
+const checkouts = (jobs) => jobs.flatMap(jobCheckouts);
+/** @param {any} job @returns {string[]} the `run:` scripts of a job's steps. */
+const runsOf = (job) => /** @type {any[]} */ (job.steps ?? []).map((/** @type {any} */ step) => String(step.run ?? ""));
+
+test("every workflow parses and every job has a time budget", () => {
+  for (const [name, doc] of workflows) {
+    assert.ok(doc && typeof doc === "object", `${name} parses`);
+    assert.ok(doc.jobs && Object.keys(doc.jobs).length > 0, `${name} has jobs`);
+    for (const [id, job] of Object.entries(doc.jobs)) {
+      assert.ok(typeof job["timeout-minutes"] === "number", `${name}: job ${id} declares timeout-minutes`);
+    }
+  }
+});
+
+test("actions are pinned by commit, and only a job that pushes to the repository keeps its checkout credentials", () => {
+  for (const [name, doc] of workflows) {
+    /** @type {any[]} */
+    const jobs = Object.values(doc.jobs);
+    for (const uses of usesOf(jobs)) {
+      // A local composite action (`./.github/actions/...`) is this repository's own file.
+      if (uses.startsWith(".")) continue;
+      assert.match(uses, /@[0-9a-f]{40}(?:\s+#|$)/u, `${name}: ${uses} is pinned to a full commit sha`);
+    }
+    for (const [id, job] of Object.entries(doc.jobs)) {
+      const pushes = runsOf(job).some((run) => /\bgit push\b/u.test(run));
+      for (const withBlock of jobCheckouts(job)) {
+        const declared = withBlock["persist-credentials"];
+        assert.ok(declared === true || declared === false, `${name}: ${id} declares persist-credentials explicitly`);
+        if (declared === true) assert.ok(pushes, `${name}: ${id} persists credentials but never pushes — the token only widens the job`);
+      }
+    }
+  }
+});
+
+test("release: publish waits for the candidate smoke and only a tag push publishes", () => {
+  const release = workflows.get("release.yml");
+  assert.ok(release);
+  assert.ok(Array.isArray(release.on.push.tags), "a tag push triggers the release");
+  assert.ok(release.on.workflow_dispatch !== undefined, "a manual dispatch is the dry run");
+  assert.equal(release.concurrency["cancel-in-progress"], false, "a newer tag never cancels a release in flight");
+
+  const publish = release.jobs.publish;
+  assert.match(String(publish.if), /github\.event_name == 'push'/u, "a dispatch never publishes");
+  for (const needed of ["candidate-package-smoke", "pack-candidate", "gates"]) {
+    assert.ok(publish.needs.includes(needed), `publish needs ${needed}`);
+  }
+  assert.ok(release.jobs["candidate-package-smoke"].needs.includes("pack-candidate"), "the smoke tests the very tarball that will be published");
+  for (const id of ["market-index", "post-release-package-smoke"]) {
+    assert.match(String(release.jobs[id].if), /github\.event_name == 'push'/u, `${id} runs only on a tag push`);
+    assert.ok(release.jobs[id].needs.includes("publish"), `${id} follows publish`);
+  }
+});
+
+test("ci: a newer push obsoletes the older run, and the Windows leg stays in the matrix", () => {
+  const ci = workflows.get("ci.yml");
+  assert.ok(ci);
+  assert.equal(ci.concurrency["cancel-in-progress"], true, "an ordinary CI run yields to a newer push");
+  const matrix = JSON.stringify(ci.jobs.test.strategy.matrix);
+  assert.match(matrix, /windows-latest/u, "the Windows unit leg is kept: the plugin runs on a Windows host");
+  assert.match(matrix, /ubuntu-latest/u);
+});
+
+test("ci: the red-before job has full history and judges the range as one unit", () => {
+  const ci = workflows.get("ci.yml");
+  const job = ci.jobs["red-before"];
+  assert.ok(job, "the red-before job exists");
+  assert.equal(checkouts([job])[0]["fetch-depth"], 0, "the parent of a fix commit must be present");
+  const run = runsOf(job).join("\n");
+  assert.match(run, /assert-red-before\.mjs --scope range/u, "a pull request is judged as one unit");
+});
+
+test("ci: the native job verifies the vendor directory and installs zigbuild outside the source replacement", () => {
+  const ci = workflows.get("ci.yml");
+  const job = ci.jobs["native-package"];
+  const steps = runsOf(job);
+  assert.ok(steps.some((run) => /cargo vendor --versioned-dirs agent\/native\/crate\/vendor/u.test(run)), "the vendor directory is checked against Cargo.lock before building");
+  const install = steps.find((run) => run.includes("cargo install cargo-zigbuild"));
+  assert.ok(install, "the pinned zigbuild is installed");
+  assert.ok(install.includes("cd \"$HOME\""), "cargo install runs outside the vendored source replacement");
+  assert.ok(steps.some((run) => /--remap-path-prefix=.*\/rustc/u.test(run)), "embedded paths are remapped");
+});

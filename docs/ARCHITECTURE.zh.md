@@ -41,6 +41,7 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 | 子路径 | 类或名称 | 文件 | 作用 |
 |---|---|---|---|
 | `dsh-plugin-wsl-env/picker` | `WslDirectoryPicker` | [`lib/picker.js`](../lib/picker.js) | 双环境目录选择器：呈现聚合根视图，包含 Windows 分支（各磁盘盘符）与 WSL 分支（各已安装发行版）；发行版目录层级在内部直接枚举（优先调用驻留 agent 的目录遍历能力，不可用时回退单次 `wsl.exe`）。 |
+| `dsh-plugin-wsl-env/file-reference-wsl` | `WslFileReferenceService` | [`lib/file-reference-wsl.js`](../lib/file-reference-wsl.js) | 替换随发的 `file-reference-local` 行：宿主机工作区委托给上游 `LocalFileReferenceService`；WSL 工作区经路由后的 `ctx.fs`（发行版内驻留 agent 读取 ext4）维护有界、可失效的索引，沿用上游排序以及符号链接、隐藏项与排除目录规则。 |
 | `dsh-plugin-wsl-env/auto-preset` | `auto-preset` | [`lib/auto-preset.js`](../lib/auto-preset.js) | 当新会话的工作区位于 WSL 发行版内时，自动绑定 `wsl` agent preset。 |
 | `dsh-plugin-wsl-env/shell-env` | `wsl-shell-env` | [`lib/shell-env.js`](../lib/shell-env.js) | 向受管 `DSH_*` 命名空间注入 `DSH_WSL_DISTRO`、`DSH_WSL_SHELL`、`DSH_WSL_HOME` 与 `DSH_WSL_PORTS`，并按工作区确定目标发行版（默认及固定发行版信息在挂载时探测，其余发行版在相应会话创建时按需预热）。端口列表为各活跃发行版的快照，按 `portsRefreshMs`（默认 10000 ms）周期刷新，刚启动的监听端口可能存在短暂延迟。 |
 | `dsh-plugin-wsl-env/preflight` | `wsl-preflight` | [`lib/preflight.js`](../lib/preflight.js) | 在会话启动时运行环境检查——若 `startup: true`（默认开启），也会在插件加载时运行一次——将 doctor 检查结果作为非阻断警告输出。 |
@@ -315,6 +316,8 @@ src/environment-wsl-config.ts automatic WSL distro discovery provider for
 src/environment-wsl-core.ts  provider environment daemon staging, distro
                              Node check/bootstrap, and confined bwrap+scope transport
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
+src/file-reference-wsl.ts    WSL-aware ctx.fileReferences provider: host
+                             workspaces use upstream local search, WSL uses routed fs
 src/fs-decisions.ts          the filesystem provider's policy decisions (pure,
                              unit-testable in a bare checkout)
 src/fs-routing.ts            WslRoutingFileSystem, the root-plane ctx.fs

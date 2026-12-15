@@ -1,18 +1,22 @@
 # Upstream seam: `@` references over a WSL workspace
 
-Status: measured and deferred (2026-10-19; checked against a
+Status: the traversal seam remains unexposed, but the plugin-side provider is
+implemented against upstream's public service-level contract (2026-12-15,
+checked against `0.3.0-rc.1` source). The earlier traversal-only experiment
+was measured and deferred (2026-10-19; checked against a
 `dsh-v0.2.1-rc.2`-era upstream — the checked version was not recorded at
 the time. Plugin-side behavior re-verified 2026-11-02 against the peer floor
-then in force, `>=0.2.1-rc.3`; the floor has since moved to `>=0.2.3-alpha.3`
-in `package.json`). Online check 2026-11-06: upstream `v0.2.2-rc.1` (2026-11-04) still mounts no
+then in force, `>=0.2.1-rc.3`). Upstream still has no exported
 `FileReferenceTraversal`; the interface lives in open discussion
 [#10264](https://github.com/deepseek-ai/deepseek-harness/discussions/10264) with no implementation. The `@` completion in
 `@deepseek-ai/dsh-file-reference-local` walks the workspace with
 `node:fs/promises` (`readdir` + `lstat`) from the **Windows** harness process.
 For a WSL workspace that walk crosses the 9p share on every directory; the
-plugin had an experimental distro-side traversal, removed from the main tree
-on 2026-12-15 because it cannot be wired until upstream exposes the funnel.
-This note records the cost, the seam, and the decision.
+plugin now replaces the service row instead of hooking the local traversal:
+`src/file-reference-wsl.ts` extends `LocalFileReferenceService`, keeps its
+host-workspace behavior, and routes WSL workspaces through the plugin's
+routed `ctx.fs` (the resident agent on ext4). This note records the cost, the
+remaining upstream seam, and the decision.
 
 ## The measured cost
 
@@ -59,33 +63,25 @@ with three semantics that matter for a remote world:
   system (UNC for a distro workspace), because upstream joins children with the
   host `node:path` — a POSIX path from the distro layer would be mangled.
 
-## Plugin-side prototype (removed from main)
+## Plugin-side provider
 
-An experimental consumer implemented that interface over the resident agent
-(`find -printf` per directory, a single-exec segment walk for
-`resolveDisplayDirectory`, and the UNC/POSIX conversions) and was unit-tested
-against a fake agent. It was deliberately not wired into `cordis.patch.yml`,
-and was removed from the main source, tests, build and package exports on
-2026-12-15 while the seam stays unimplemented. Recover it from Git history if
-the trigger below lands; do not resurrect it as a shipped module beforehand.
+The traversal-only prototype (eventually removed from main on 2026-12-15)
+could not attach to the upstream local search helpers because those helpers
+remain module-private. The shipped provider instead uses upstream's public
+`FileReferenceService` contract: it subclasses `LocalFileReferenceService` so
+host workspaces, prompt guidance and lifecycle stay upstream-owned, and
+implements the WSL branch over the plugin's routed `ctx.fs`. The bounded
+index, invalidation, hidden/excluded filtering, symlink skipping and ranking
+mirror the upstream `0.3.0-rc.1` local implementation.
 
-## Decision and trigger
+## Decision
 
-**Fallback: keep the 9p walk.** `@` completion works today; it pays the
-per-directory share cost above. There is no plugin-side optimization that is
-safe without the seam, and the plugin does not replace the upstream module.
-Maintainer observation (2026-11-06, real use): completion latency is
-acceptable in practice — the human scanning the candidate list dominates the
-walk, so the measured 56× is not the pain point. The seam stays a passive
-wire-up when it lands (the canary watches the peer line); no active upstream
-push is planned.
+The service-level replacement is the shipped path: host workspaces still use
+upstream's local implementation, and WSL workspaces search through the routed
+filesystem instead of walking the 9p share. The earlier maintainer observation
+(2026-11-06: completion latency was acceptable in practice) remains useful
+context, but it is no longer the only safe deployment choice.
 
-Recover and wire the traversal when either happens:
-
-- upstream exposes the traversal strategy (or an equivalent injectable funnel);
-- the plugin's own composition gains a way to supply the strategy without
-  patching module internals.
-
-At that point: wire the consumer, add an `@`-completion latency probe (the
-traversal probe above is the baseline), and only then claim a speed-up. Until
-then neither the README nor the roadmap promises one.
+If upstream later exposes the traversal strategy, the provider's WSL search
+can be simplified to consume it. Until a live `@`-completion latency probe is
+recorded, neither the README nor the roadmap claims a specific speed-up.

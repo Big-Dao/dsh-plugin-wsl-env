@@ -80,6 +80,7 @@ from `src/` against the v0.36.0 runtime export baseline.
 | Subpath | Class or name | File | What it does |
 |---|---|---|---|
 | `dsh-plugin-wsl-env/picker` | `WslDirectoryPicker` | [`lib/picker.js`](../lib/picker.js) | The folder picker's two worlds: a category root with a Windows branch (starting at the drives) and a WSL branch (one row per installed distro); distro levels list from inside the distro (the resident's `find`, one-shot `wsl.exe` when it is out). |
+| `dsh-plugin-wsl-env/file-reference-wsl` | `WslFileReferenceService` | [`lib/file-reference-wsl.js`](../lib/file-reference-wsl.js) | Replaces the shipped `file-reference-local` row: host workspaces delegate to upstream `LocalFileReferenceService`; WSL workspaces use a bounded, invalidatable index over the routed `ctx.fs` (the resident agent on ext4), preserving upstream ranking and symlink/hidden/excluded rules. |
 | `dsh-plugin-wsl-env/auto-preset` | `auto-preset` | [`lib/auto-preset.js`](../lib/auto-preset.js) | Binds the `wsl` agent preset when a new session's workspace is inside a distro. |
 | `dsh-plugin-wsl-env/shell-env` | `wsl-shell-env` | [`lib/shell-env.js`](../lib/shell-env.js) | Contributes `DSH_WSL_DISTRO`, `DSH_WSL_SHELL`, `DSH_WSL_HOME` and `DSH_WSL_PORTS` to the managed `DSH_*` namespace, choosing the session workspace's distro (default/pinned facts are probed at mount; other distros are warmed when their session appears). The port list is a snapshot per active distro, refreshed every `portsRefreshMs` (10000 by default), so a server started moments ago may not be listed yet. |
 | `dsh-plugin-wsl-env/preflight` | `wsl-preflight` | [`lib/preflight.js`](../lib/preflight.js) | Runs the environment advisory at session start — and, with `startup: true` (the default), once at plugin load — surfacing the doctor-style verdict as a non-gating warning. |
@@ -683,6 +684,8 @@ src/environment-wsl-config.ts automatic WSL distro discovery provider for
 src/environment-wsl-core.ts  provider environment daemon staging, distro
                              Node check/bootstrap, and confined bwrap+scope transport
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
+src/file-reference-wsl.ts    WSL-aware ctx.fileReferences provider: host
+                             workspaces use upstream local search, WSL uses routed fs
 src/fs-decisions.ts          the filesystem provider's policy decisions (pure,
                              unit-testable in a bare checkout)
 src/fs-routing.ts            WslRoutingFileSystem, the root-plane ctx.fs

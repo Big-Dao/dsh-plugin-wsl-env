@@ -232,6 +232,7 @@ check("only the requested keys change", () => {
       { id: "directory-picker", name: "@deepseek-ai/dsh-host-directory-picker-auto", config: {} },
       { id: "workspace-files", name: "@deepseek-ai/dsh-api-workspace-files", config: { maxEntries: 100 } },
       { id: "fs-sandbox", name: "@deepseek-ai/dsh-fs-sandbox", config: { cwd: "" } },
+      { id: "file-reference-local", name: "@deepseek-ai/dsh-file-reference-local", config: {} },
     ];
     /** @type {string[]} */
     const warnings = [];

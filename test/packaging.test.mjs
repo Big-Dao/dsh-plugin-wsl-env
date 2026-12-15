@@ -88,6 +88,7 @@ try {
       "lib/index.js",
       "lib/index.d.ts",
       "lib/fs-routing.js",
+      "lib/file-reference-wsl.js",
       "lib/preflight.js",
       "lib/agent.js",
       "lib/agent-protocol.js",

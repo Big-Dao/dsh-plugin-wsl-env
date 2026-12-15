@@ -46,6 +46,7 @@ function createFixture(customize) {
   mkdirSync(join(upstream, "packages", "host", "directory-picker-auto"), { recursive: true });
   mkdirSync(join(upstream, "packages", "api", "terminal-controller"), { recursive: true });
   mkdirSync(join(upstream, "packages", "api", "workspace-files"), { recursive: true });
+  mkdirSync(join(upstream, "packages", "context", "file-reference-local"), { recursive: true });
   mkdirSync(join(upstream, "packages", "extensions", "cordis-client-runner", "src", "client"), { recursive: true });
   mkdirSync(join(upstream, "packages", "client", "ui-directory-picker-browse", "src", "client"), { recursive: true });
   mkdirSync(join(upstream, "packages", "client", "ui-context-menu", "src", "client"), { recursive: true });
@@ -72,6 +73,8 @@ function createFixture(customize) {
       name: '@deepseek-ai/dsh-api-terminal-controller'
     - id: workspace-files
       name: '@deepseek-ai/dsh-api-workspace-files'
+    - id: file-reference-local
+      name: '@deepseek-ai/dsh-file-reference-local'
 `);
   cpSync(snapshotPath(PINNED), join(upstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml"));
 
@@ -82,6 +85,7 @@ function createFixture(customize) {
     [["host", "directory-picker-auto"], "@deepseek-ai/dsh-host-directory-picker-auto", true],
     [["api", "terminal-controller"], "@deepseek-ai/dsh-api-terminal-controller", false],
     [["api", "workspace-files"], "@deepseek-ai/dsh-api-workspace-files", false],
+    [["context", "file-reference-local"], "@deepseek-ai/dsh-file-reference-local", false],
   ])) {
     writeFileSync(join(upstream, "packages", ...pkgPath, "package.json"), JSON.stringify({
       name,
@@ -225,7 +229,7 @@ test("runAudit passes on a conforming upstream fixture", () => {
     const result = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin, strictUpgrades: true });
     assert.equal(result.ok, true, result.errors.join("\n"));
     assert.deepEqual(result.errors, []);
-    assert.equal(result.disabledRows.length, 4);
+    assert.equal(result.disabledRows.length, 5);
     assert.equal(result.upgrades.total, 0);
     assert.deepEqual(result.upgrades.unreviewed, []);
     assert.deepEqual(result.spawnSeam, { upstreamArity: 4, pluginArity: 4 });

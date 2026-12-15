@@ -93,6 +93,7 @@ const UPSTREAM = [
   { id: "directory-picker", name: "@deepseek-ai/dsh-host-directory-picker-auto", config: {} },
   { id: "workspace-files", name: "@deepseek-ai/dsh-api-workspace-files", config: { maxEntries: 100 } },
   { id: "fs-sandbox", name: "@deepseek-ai/dsh-fs-sandbox", config: { cwd: "" } },
+  { id: "file-reference-local", name: "@deepseek-ai/dsh-file-reference-local", config: {} },
 ];
 
 /** @type {string[]} */
@@ -143,6 +144,13 @@ check("fs-routing is mounted as a real top-level row", () => {
 check("wsl-preflight is mounted as a real top-level row", () => {
   const row = byId.get("wsl-preflight");
   assert.equal(row?.name, "dsh-plugin-wsl-env/preflight");
+  assert.equal(row?.disabled, undefined);
+});
+
+check("file-reference-local is replaced by the WSL-aware provider", () => {
+  assert.equal(byId.get("file-reference-local")?.disabled, true);
+  const row = byId.get("file-reference-wsl");
+  assert.equal(row?.name, "dsh-plugin-wsl-env/file-reference-wsl");
   assert.equal(row?.disabled, undefined);
 });
 

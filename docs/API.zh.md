@@ -19,6 +19,7 @@
 | `./cwd-prompt` | `wsl-cwd-prompt` 行 | 将运行时上下文工作目录改写为发行版 POSIX 路径 |
 | `./environment-wsl` | `environment-wsl` 行（可选 `ctx.execHosts` 提供者） | 将单个 WSL 发行版注册到官方 `ctx.execHosts`，按协议 1.0 在 `bwrap` 与可选 systemd user scope 内运行 `@deepseek-ai/dsh-exec-host/daemon.js`（支持 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation`、`interopVisibility`，以及 `bootstrapNode`/`nodeSource` 托管 Node 引导） |
 | `./environment-wsl-config` | `environment-wsl-config` 行（可选发现提供者） | 通过 `wsl.exe -l -q` 自动发现 WSL 发行版并惰性注册 `wsl-<distro>` 执行环境句柄（不覆盖显式 `environment-wsl` 行；透传 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation`、`interopVisibility` 与托管 Node 引导） |
+| `./file-reference-wsl` | `file-reference-wsl` 行 | 替换默认 `file-reference-local` 行：宿主机工作区继续走上游本地实现，WSL 工作区经路由后的 `ctx.fs` 由驻留 agent 搜索，沿用相同的索引上限与排序规则 |
 | `./wsl-doctor-tool` | `wsl-doctor-tool` 行 | `wsl_doctor` 模型工具：支持按范围（`depth`、`section`）进行进程内诊断 |
 | `./wsl-doctor-command` | `wsl-doctor-command` 行 | `/wsl-doctor` UI 命令：启动独立 doctor CLI 并直接在界面渲染结果，不进入模型历史 |
 | `./status` | `wsl-status` 行 | 侧边栏面板 `/api` 状态路由：查询已安装发行版、执行单发行版快速检查、`?distro=<name>&full=1` 完整只读诊断及显式 `POST` 的 `--fix-owned` 插件状态修复；最近结果跨重载持久化，加载时后台复核运行中发行版；`DELETE` 仅清除单个（`?distro=<name>`）或全部本地缓存结果，不探测发行版 |

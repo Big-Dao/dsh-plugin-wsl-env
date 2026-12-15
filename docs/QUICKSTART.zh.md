@@ -123,6 +123,33 @@ pnpm test
 pnpm dev            # a dev server survives the command that started it with sessionSandbox: true
 ```
 
+#### 让 Node 与 pnpm 进入登录 shell 的 PATH（实测：fnm / nvm）
+
+DSH 在发行版里通过**登录 shell**（`bash -l`）执行命令：它读 `~/.profile`，不读 `~/.zshrc`。只在交互式终端里生效的工具链配置，在会话里就是"命令找不到"——这是本页最容易踩的坑。下面是 2026-12-15 在 Ubuntu（WSL 2）上从零实测的序列。
+
+**版本管理器**：`~/.bashrc` 里的 `eval "$(fnm env)"` 在会话里也生效，只因为 Ubuntu 的 `~/.profile` 会 source `~/.bashrc`——换发行版不要假设这一点。nvm 用户把启动行放进 `~/.profile`：
+
+```bash
+export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+```
+
+**pnpm**：Node 25 起不再捆绑 `corepack`，`corepack enable pnpm` 在新版本上不可用；用 npm 直接装，然后确认它的 bin 目录在**登录 shell** 的 PATH 上：
+
+```bash
+npm install -g pnpm        # 实测 21 s
+npm config get prefix      # 实测 ~/.npm-global；若其 bin 只在 ~/.zshrc / ~/.bashrc 里，会话里仍找不到 pnpm
+echo 'export PATH="'"$HOME"'/.npm-global/bin:$PATH"' >> ~/.profile
+```
+
+验证必须在 DSH 会话里做，而不是在终端里：
+
+```bash
+command -v node pnpm       # 实测：fnm 的 multishell 路径 / ~/.npm-global/bin/pnpm
+node -v && pnpm -v         # 实测 v26.14.0 / 11.7.0
+```
+
+两者都指向发行版内的路径后，再回到上面的 `pnpm install`。
+
 冷缓存或安装新依赖时，`workspace-write` 会拦截对 `~/.npm` 或 pnpm store 等工作区外部目录的写入（`EROFS`）。请在 `wsl-shell` 与 `wsl-fs` 上配置相同的 `writableRoots`（如 `~/.npm`、`~/.cache`、`~/.local/share/pnpm`），见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#工具链缓存与额外可写目录)。
 
 端口扫描（默认每 10 秒刷新一次）捕获到监听端口后，相应端口号会出现在 `DSH_WSL_PORTS` 中；在 Windows 浏览器通过 `http://localhost:<port>` 即可访问。

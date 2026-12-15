@@ -215,6 +215,41 @@ pnpm test
 pnpm dev            # a dev server survives the command that started it with sessionSandbox: true
 ```
 
+#### Getting Node and pnpm onto the login shell's PATH (tested: fnm / nvm)
+
+DSH runs commands in the distro through a **login shell** (`bash -l`): it reads
+`~/.profile`, not `~/.zshrc`. Toolchain configuration that only works in an
+interactive terminal is "command not found" inside a session — the easiest trap
+on this page. This is the from-zero sequence as measured on 2026-12-15 on
+Ubuntu (WSL 2).
+
+**Version manager**: the `eval "$(fnm env)"` in `~/.bashrc` works in a session
+only because Ubuntu's `~/.profile` sources `~/.bashrc` — do not assume another
+distro does. nvm users put its bootstrap in `~/.profile`:
+
+```bash
+export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+```
+
+**pnpm**: Node 25 stopped bundling `corepack`, so `corepack enable pnpm` is not
+available on current Node; install it with npm, then make sure its bin directory
+is on the **login shell's** PATH:
+
+```bash
+npm install -g pnpm        # measured: 21 s
+npm config get prefix      # measured: ~/.npm-global; if its bin is only in ~/.zshrc / ~/.bashrc, a session still cannot find pnpm
+echo 'export PATH="'"$HOME"'/.npm-global/bin:$PATH"' >> ~/.profile
+```
+
+Verify inside a DSH session, not in a terminal:
+
+```bash
+command -v node pnpm       # measured: fnm's multishell path / ~/.npm-global/bin/pnpm
+node -v && pnpm -v         # measured: v26.14.0 / 11.7.0
+```
+
+With both resolving inside the distro, continue with `pnpm install` above.
+
 On a cold cache or a new dependency, `workspace-write` blocks the
 `~/.npm`/pnpm-store writes (`EROFS`). Configure the same `writableRoots` list on
 `wsl-shell` and `wsl-fs` (e.g. `~/.npm`, `~/.cache`, `~/.local/share/pnpm`);

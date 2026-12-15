@@ -41,6 +41,24 @@ the full stack, not just the in-distro half.
 and the full suite ran 37/37 on Ubuntu (host) that day; the other counts in
 the table are still the 2026-10-26 measurements, not re-run.
 
+**Preflight re-verification, 2026-12-15** (`node scripts/doctor.mjs
+--distro <name> --quick --json` from the Windows entry against the six
+distros on the maintainer's host, 5–15 s each): Debian 13, Fedora 44,
+openSUSE Tumbleweed, Arch and Alpine 3.22 all report `ready`; every one is
+WSL 2 with `bwrap` present and a read-only profile running (`/usr/bin/bwrap`
+or `/usr/sbin/bwrap`). The session-scope split matches the matrix: the
+systemd user manager runs on Debian, Fedora (`degraded` yet usable,
+`Linger=yes`) and openSUSE; Alpine and the local Arch instance have no
+systemd, so `sessionSandbox: auto` falls back to the per-command bwrap
+profile and still reports `ready` — the matrix's Arch column was measured on
+a different, systemd-enabled instance, and the two do not disagree. Only
+openSUSE ships `rg` and `inotifywait`; elsewhere both are `warn` (search
+falls back to shell `grep`, watching to polling), never blockers. The Node
+version inside each distro misses the headless daemon's range
+(`^24.22.3 || >=26.13.1`); that check is `info`/`warn` and does not concern
+the plugin itself. **The probe suites were not re-run**; the pass counts in
+the table keep their original dates.
+
 ## The found first-run trap: missing workspace root
 
 The Debian harness-level runs surfaced one real finding: **the confined

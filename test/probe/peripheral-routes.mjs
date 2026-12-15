@@ -45,7 +45,7 @@
  *
  * @module dsh-plugin-wsl/test/probe/peripheral-routes
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -340,11 +340,30 @@ function probeOpenInAppInProcess(report) {
   })();
 }
 
-/** An agent-like transport backed by the real script under the local `sh`. */
+/**
+ * An agent-like transport backed by the real script. Inside a distro it is
+ * `sh <script>` in a temp dir. From a Windows-side node (the hosted gate runs
+ * this probe next to the Desktop, not inside the distro) `sh` on PATH is Git's
+ * MSYS shell and the script sits on `/mnt/d` — the agent's startup snapshot of
+ * its own script fails there ("cannot snapshot agent script"), so the script
+ * is copied into the distro's /tmp first and launched through `wsl.exe --cd`.
+ */
 class ScriptAgent {
-  constructor() {
-    this.dir = mkdtempSync(join(tmpdir(), "wsl-peripheral-"));
-    this.child = spawn("sh", [SCRIPT], { stdio: ["pipe", "pipe", "pipe"], cwd: this.dir });
+  /** @param {string} distro */
+  constructor(distro) {
+    this.windows = process.platform === "win32";
+    this.distro = distro;
+    if (this.windows) {
+      const mk = spawnSync("wsl.exe", ["-d", distro, "--exec", "mktemp", "-d", "/tmp/wsl-peripheral-XXXXXX"], { encoding: "utf8" });
+      if (mk.status !== 0) throw new Error(`cannot create a work dir in ${distro}: ${(mk.stderr ?? "").trim()}`);
+      this.dir = mk.stdout.trim();
+      const put = spawnSync("wsl.exe", ["-d", distro, "--exec", "sh", "-c", `cat > "${this.dir}/wsl-agent.sh"`], { input: readFileSync(SCRIPT), encoding: "utf8" });
+      if (put.status !== 0) throw new Error(`cannot stage the agent script in ${distro}: ${(put.stderr ?? "").trim()}`);
+      this.child = spawn("wsl.exe", ["-d", distro, "--cd", this.dir, "--exec", "sh", `${this.dir}/wsl-agent.sh`], { stdio: ["pipe", "pipe", "pipe"] });
+    } else {
+      this.dir = mkdtempSync(join(tmpdir(), "wsl-peripheral-"));
+      this.child = spawn("sh", [SCRIPT], { stdio: ["pipe", "pipe", "pipe"], cwd: this.dir });
+    }
     this.lines = createInterface({ input: this.child.stdout });
     /** @type {string[]} */
     this.queue = [];
@@ -353,7 +372,9 @@ class ScriptAgent {
     /** @type {Map<string, (line: string) => void>} */
     this.answers = new Map();
     this.n = 0;
-    this.lines.on("line", (line) => {
+    this.lines.on("line", (raw) => {
+      // wsl.exe relays stdout with CRLF; the protocol is LF.
+      const line = raw.replace(/\r$/u, "");
       const answer = this.answers.get(line.split("|")[1] ?? "");
       if (answer !== undefined && !line.startsWith("ACK|")) {
         this.answers.delete(line.split("|")[1] ?? "");
@@ -392,8 +413,31 @@ class ScriptAgent {
     throw new Error(`unexpected answer for ${id}`);
   }
 
+  /** @param {...string} parts @returns {string} a POSIX path under the work dir. */
+  path(...parts) {
+    return [this.dir, ...parts].join("/");
+  }
+
+  /**
+   * Write a file under the work dir (through `wsl.exe` from a Windows host).
+   * @param {...string} parts - the relative path; the last item is the content.
+   * @returns {void}
+   */
+  write(...parts) {
+    const content = /** @type {string} */ (parts.pop());
+    const target = this.path(...parts);
+    if (this.windows) {
+      const put = spawnSync("wsl.exe", ["-d", /** @type {string} */ (this.distro ?? process.env.DSH_WSL_ENV_DISTRO), "--exec", "sh", "-c", `mkdir -p "$(dirname "${target}")" && cat > "${target}"`], { input: content, encoding: "utf8" });
+      if (put.status !== 0) throw new Error(`cannot write ${target}: ${(put.stderr ?? "").trim()}`);
+      return;
+    }
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
+
   async close() {
     await closeResident(this.child, this.dir);
+    if (this.windows) spawnSync("wsl.exe", ["-d", /** @type {string} */ (this.distro ?? process.env.DSH_WSL_ENV_DISTRO), "--exec", "rm", "-rf", this.dir]);
   }
 }
 
@@ -404,34 +448,33 @@ class ScriptAgent {
  * @param {string} distro - the distro name for the UNC identity.
  */
 async function probeFileReferences(report, distro) {
-  const agent = new ScriptAgent();
+  const agent = new ScriptAgent(distro);
   try {
     await agent.hello();
     const fs = new DistroFs({ agent: /** @type {import("../../lib/agent.js").WslAgent} */ (/** @type {unknown} */ (agent)), distro });
-    const dir = join(agent.dir, "tree", "docs");
-    mkdirSync(dir, { recursive: true });
+    const dir = agent.path("tree", "docs");
     const content = "peripheral-routes @ reference payload — 9f\n";
-    writeFileSync(join(dir, "readme.txt"), content);
-    writeFileSync(join(agent.dir, "tree", "top.txt"), "top\n");
+    agent.write("tree", "docs", "readme.txt", content);
+    agent.write("tree", "top.txt", "top\n");
 
     const listed = (await fs.listChildren(await fs.resolveTarget(dir))).map((entry) => entry.name);
     report.pass("file-reference/list", JSON.stringify(listed) === JSON.stringify(["readme.txt"]), `list ${dir} -> ${JSON.stringify(listed)}`);
 
-    const text = await fs.readWholeText(await fs.resolveTarget(join(dir, "readme.txt")));
+    const text = await fs.readWholeText(await fs.resolveTarget(`${dir}/readme.txt`));
     report.pass("file-reference/read", text === content, text === content ? `read ${Buffer.byteLength(text)} bytes through the agent; content identical` : `content mismatch: ${JSON.stringify(text)}`);
 
-    const target = await fs.resolveTarget(join(dir, "missing.txt"));
+    const target = await fs.resolveTarget(`${dir}/missing.txt`);
     report.pass("file-reference/missing-resolve", target.targetKey.endsWith("missing.txt"), `resolveTarget on a missing path -> ${target.targetKey} (nearest real ancestor + suffix, no throw)`);
 
     const started = Date.now();
     const missing = await Promise.race([
-      fs.stat(join(dir, "missing.txt")),
+      fs.stat(`${dir}/missing.txt`),
       new Promise((resolveRace) => { setTimeout(() => resolveRace("HANG"), 10_000).unref(); }),
     ]);
     report.pass("file-reference/missing-stat", missing === null, missing === null ? `stat missing.txt -> null in ${Date.now() - started} ms (error-class answer, no hang)` : `expected null, got ${JSON.stringify(missing)}`);
   } finally {
     await agent.close();
-    rmSync(agent.dir, { recursive: true, force: true });
+    if (!agent.windows) rmSync(agent.dir, { recursive: true, force: true });
   }
 }
 

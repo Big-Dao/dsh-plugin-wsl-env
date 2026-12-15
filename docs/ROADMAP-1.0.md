@@ -520,19 +520,26 @@ silently leave an obsolete workaround behind.
 **Priority:** P1 · **Size:** L · **Labels:** `area:file-reference`,
 `type:feature`, `priority:P1`
 
-**Status:** measured and deferred (2026-10-19):
+**Status:** implemented through the public service contract (2026-12-15):
+upstream `0.3.0-rc.1` exposes `FileReferenceService` / `ctx.fileReferences`
+(`src/file-reference-wsl.ts`); the plugin replaces the shipped
+`file-reference-local` row, delegates host workspaces to upstream's
+`LocalFileReferenceService`, and serves WSL workspaces through the routed
+filesystem instead of the 9p walk. Upstream's internal traversal helpers
+remain unexported, so the service-level provider is the supported path.
+
+Measured and deferred history (2026-10-19):
 [UPSTREAM-FILE-REFERENCE-SEAM.md](UPSTREAM-FILE-REFERENCE-SEAM.md) records the
 cost (20 dirs / 520 files: 9p walk median 84.7 ms vs ext4 1.5 ms, ~56×; 9p
 samples 63–192 ms) measured by `pnpm run probe:file-reference`. The seam
 contract (three functions, Dirent/error/coordinate semantics) is already
 written in [rfc-wsl-workspaces.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/upstream/rfc-wsl-workspaces.md).
-The experimental consumer was removed from the main tree on 2026-12-15 while
-the seam remains unimplemented; recover it from Git history when upstream
-exposes the funnel. The fallback is to keep the 9p walk, and the cost probe
+The original traversal-only experiment was removed from the main tree; its
+useful behavior now lives in the service-level provider. The cost probe
 remains available.
 
-**Why:** `@` completion still walks the 9p share; no WSL traversal ships while
-the upstream seam is unavailable.
+**Why:** WSL workspaces should not pay the per-directory 9p walk for `@`
+completion while the resident agent already reads the same tree on ext4.
 
 **Acceptance:**
 
@@ -541,11 +548,11 @@ the upstream seam is unavailable.
       function contract and the coordinate/error semantics.
 - [x] The seam did not land, so the limitation is stated with the measured cost
       and a fallback decision (keep the 9p walk; wire on the trigger).
-- [x] The unpromoted consumer was removed from the main build, tests and
-      package exports while the seam is unavailable.
+- [x] The service-level provider replaces `file-reference-local` for WSL
+      workspaces, preserving the upstream host path and bounded search rules.
 
-**Tests/probes:** `probe:file-reference` (9p-vs-ext4 walk); no live completion
-probe until the seam exists.
+**Tests/probes:** `file-reference-wsl.test.mjs` (provider routing, search
+semantics, invalidation); `probe:file-reference` (9p-vs-ext4 baseline walk).
 
 **Depends on:** upstream seam; no hard block for 1.0 if documented.
 

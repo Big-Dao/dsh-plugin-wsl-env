@@ -171,6 +171,12 @@
 # through the real patch algorithm to keep the shape honest.
 # ═════════════════════════════════════════════════════════════════════════════
 
+# @ file references: upstream's local provider walks the session cwd from the
+# Windows host. Replace it with a router that keeps that provider for host
+# workspaces while WSL workspaces search through the resident agent's ext4 fs.
+- id: file-reference-local
+  disabled: true
+
 # The GUI file service keeps the shipped `workspace-files` row: its client half
 # is the browser `file` resource provider the Sidebar previews need, and a
 # server-only replacement drops it (docs/LIMITATIONS.md). The shipped service
@@ -333,6 +339,14 @@
       config:
         enabled: true
         intervalMs: 86400000
+
+    # `@` file-reference provider for both worlds: host workspaces delegate to
+    # the upstream LocalFileReferenceService, WSL workspaces use the resident
+    # agent through the routed root filesystem. The shipped local row is
+    # disabled above so the service name is free on a cold boot; mountTakeover
+    # handles a live recomposition while the outgoing provider drains.
+    - id: file-reference-wsl
+      name: 'dsh-plugin-wsl-env/file-reference-wsl'
 
 - insert:
     # ═════════════════════════════════════════════════════════════════════════════

@@ -375,6 +375,38 @@ No `src/` adaptation was required for the release. The floor is not raised:
 the code is identical on rc.1 and rc.2, and `engines.dsh` alone decides
 admission, so a higher floor would refuse rc.1 installs for no gain.
 
+## 0.3.0-rc.3 pin bump (2026-12-17)
+
+The dev pins and the `pnpm-workspace.yaml` override list moved to
+`0.3.0-rc.3` (with the vendor pins at cordis 4.2.1, include/loader 1.2.1 and
+schemastery 3.20.1); the peer floors and `engines.dsh` stay at
+`>=0.3.0-rc.1`. The line between `dsh-v0.3.0-rc.2` and `dsh-v0.3.0-rc.3` is 98
+commits (84 non-merge). Most changes are in Computer Use (`cua`,
+`cua-windows`, `cua-macos`, `app-cast`, `cua-animations`), user
+questions/approval, and the Chat preset and native tool registry.
+
+- `dsh-bash-local`, `dsh-exec-host`, `dsh-file-reference*`, `dsh-fs*`,
+  `dsh-host-directory-picker`, `dsh-llm`, `dsh-sandbox*`,
+  `dsh-skill-filesystem`, `dsh-subprocess*` and `dsh-tools` have no `src/`
+  changes and no manifest changes beyond their version strings. The fsio,
+  spawn, exec-host and tool seams this plugin reads therefore stand unchanged.
+  The vendor packages only move their package versions in the tag.
+- `packages/bundle/web-app/presets/standard.patch.yml` is byte-identical to
+  the rc.2 snapshot, so `preset-wsl` needed no regeneration; the committed
+  copy is `test/fixtures/standard.patch.dsh-0.3.0-rc.3.yml`.
+- The three new guides under `upgrade-guide/v0.3.0-rc.2/` — `chat-tools`,
+  `computer-use-skill` and `cua-default-enabled` — were reviewed and added to
+  `REVIEWED_UPGRADE_GUIDES`. Computer Use is now enabled by default upstream,
+  and Chat offers only web search/fetch without optional runtime context;
+  this plugin sets none of those rows. Its WSL working-directory adapter now
+  renders an empty entry while the live preset is `chat`, so it does not
+  override Chat's optional working-directory context even when a blank Session
+  switches preset after the agent-scoped registration was installed.
+
+The shell/fs/sandbox/exec-host seams needed no adaptation; only the prompt
+adapter above changed. The floor is not raised: those seams are unchanged
+from rc.1 through rc.3, and `engines.dsh` alone decides admission.
+
 ## Maintenance
 
 When a peer floor or dev pin moves in `package.json`, re-run the comparison

@@ -16,6 +16,41 @@ were part of the record.
 
 ## [Unreleased]
 
+### Changed
+
+- **The dev pins follow DSH `0.3.0-rc.3`.** The sixteen `dsh-*`
+  `devDependencies`, the vendor pins (`cordis` 4.2.1, `cordis-plugin-include`
+  and `cordis-plugin-loader` 1.2.1, `schemastery` 3.20.1) and the
+  `pnpm-workspace.yaml` override list moved to the `0.3.0-rc.3` line; the
+  peer floors and `engines.dsh` stay `>=0.3.0-rc.1`. The line between
+  `dsh-v0.3.0-rc.2` and `dsh-v0.3.0-rc.3` is 98 commits (84 non-merge),
+  almost all in Computer Use, user questions/approval, and the Chat preset
+  and native tool registry. The sixteen packages this plugin reads have no
+  `src/` or manifest changes beyond their version strings, and the vendor
+  packages only move their package versions. The `standard.patch.yml` preset
+  is byte-identical to the rc.2 snapshot, so `preset-wsl` needed no
+  regeneration; the fixture is `standard.patch.dsh-0.3.0-rc.3.yml`. The three
+  new rc.2-line upgrade guides (`chat-tools`, `computer-use-skill`,
+  `cua-default-enabled`) join `REVIEWED_UPGRADE_GUIDES`, and three stale
+  slugs no longer present upstream are removed. Upstream now enables
+  Computer Use by default and limits Chat to web tools without optional
+  runtime context; this plugin sets none of those rows. See
+  `docs/PEER-PARITY.md`.
+
+### Fixed
+
+- **WSL Chat sessions no longer get a forced working-directory context.**
+  `wsl-cwd-prompt` registered a `required: true` session-scoped
+  `working-directory:current` for every WSL UNC agent. DSH `0.3.0-rc.3` makes
+  that context optional in Chat and suppresses optional runtime context
+  there, but the plugin's narrower required entry overrode it — including
+  after a blank Session switched presets, because the registration persists
+  in the agent's scope. The entry now renders empty while the live preset is
+  `chat` (reading the preset registry first and the Session header as the
+  fallback), so the renderer drops it there while standard, WSL and minimal
+  presets keep the POSIX working-directory spelling. Pinned by
+  `test/cwd-prompt.test.mjs`.
+
 ## [0.38.3] - 2026-12-16
 
 This patch release removes a settings read storm that delayed DSH startup and

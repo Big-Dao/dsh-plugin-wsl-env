@@ -1,8 +1,9 @@
 # Upstream prompt adapters
 
 *Status: temporary plugin-side adapters, 2026-11-11; re-checked against DSH
-`0.3.0-alpha.1`/`0.3.0-rc.1` on 2026-12-13. Remove each adapter once its
-upstream issue ships, then re-run the prompt checks and the WSL probe suite.*
+`0.3.0-alpha.1`/`0.3.0-rc.1` on 2026-12-13 and `0.3.0-rc.3` on 2026-12-17.
+Remove each adapter once its upstream issue ships, then re-run the prompt
+checks and the WSL probe suite.*
 
 The plugin can present the WSL session correctly without waiting for the host,
 because the host's generic prompt facts are written for a Windows workspace. The
@@ -95,10 +96,19 @@ now outermost and rewrites after `next()`, which both covers the session-scoped
 entry and survives the harness's required write. The runtime-context snapshot
 path never used the waterfall and already read the scoped entry.
 
+DSH `0.3.0-rc.3` lets a preset configure the working-directory context as
+optional and uses that to omit it in Chat mode. The adapter therefore follows
+the live preset: while it is `chat`, the entry renders empty (empty runtime
+context contributions are dropped by the renderer). This also covers a blank
+Session that switches preset after the agent-scoped registration was
+installed, since the registration stays in the agent's scope across the
+switch.
+
 **Upstream issue.** `dsh-working-directory-context` should accept a
 provider-supplied display path (or a transformer) instead of always writing
 `workingDirectory.get()` verbatim. The plugin then deletes this adapter's
-waterfall half and keeps the scoped entry only.
+waterfall half and keeps the scoped entry only. The rc.3 `required` option
+only addresses Chat's omission; it does not supply a display path.
 
 ## Explicit diagnostic exception
 

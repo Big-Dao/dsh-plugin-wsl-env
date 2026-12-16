@@ -144,7 +144,12 @@ else
     AGENT_RUN_ROOT=
     for candidate in "${XDG_RUNTIME_DIR:-}" "${HOME:-}/.local/state"; do
       [ -n "$candidate" ] || continue
-      if mkdir -p -m 700 -- "$candidate/dsh-wsl" 2>/dev/null; then
+      # `mkdir -p` on a directory that already exists succeeds even where the
+      # filesystem is read-only — a confined profile binds /run/user ro — and
+      # the failure then surfaced from mktemp below, killing the resident's
+      # handshake (the hosted substrate probe, 2026-12-16). Writability is the
+      # test; the state dir or /tmp takes over when the runtime dir refuses.
+      if mkdir -p -m 700 -- "$candidate/dsh-wsl" 2>/dev/null && [ -w "$candidate/dsh-wsl" ]; then
         AGENT_RUN_ROOT=$candidate/dsh-wsl
         break
       fi

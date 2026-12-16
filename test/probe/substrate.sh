@@ -115,13 +115,18 @@ await check("listDir walks a real tree with native symlink identities", async ()
 // comes from the production builder (`lib/bwrap.js`), which imports nothing, so
 // this probe asserts the very command the provider hands its resident instead of
 // a second copy of it that can drift.
-const { bwrapArgvPrefix } = await import(`${REPO}/lib/bwrap.js`);
+const { AGENT_PRIVATE_RUN_DIR, bwrapArgvPrefix } = await import(`${REPO}/lib/bwrap.js`);
 const { WslAgent } = await import(`${REPO}/lib/agent.js`);
 const { DistroFs } = await import(`${REPO}/lib/fsio-agent.js`);
+// The private run dir is part of the production profile since #148: the
+// resident's tmpfs, named to the script through DSH_AGENT_RUN_DIR. Without it
+// the script falls back on its own candidates, and a confined /run/user is
+// read-only — the resident died at its handshake on the hosted gate from
+// 2026-12-13 (blind) until the gate was unblinded on 2026-12-16.
 const confined = new WslAgent({
   distro,
   scriptPath: `${REPO}/agent/wsl-agent.sh`,
-  argvPrefix: bwrapArgvPrefix({ mode: "workspace-write", workspaceRoot: root }),
+  argvPrefix: bwrapArgvPrefix({ mode: "workspace-write", workspaceRoot: root, privateRunDir: AGENT_PRIVATE_RUN_DIR }),
 });
 const confinedFs = new DistroFs({ agent: confined, distro });
 

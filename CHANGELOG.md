@@ -16,6 +16,29 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A confined shell resident no longer dies at its handshake when its
+  runtime dir is read-only.** Left to pick its own run directory
+  (`DSH_AGENT_RUN_DIR` unset), the script chose a candidate with
+  `mkdir -p -m 700`, which succeeds on a directory that already exists even
+  on a read-only filesystem; a confined profile binds `/run/user` read-only,
+  so the resident picked the runtime dir and then failed at `mktemp` with
+  EROFS. The candidate test is now writability (`[ -w ]`), with the state dir
+  and `/tmp` as the fallbacks. Found when the unblinded Cloud Desktop gate
+  ran `substrate.sh` for the first time since #148: the probe's confined
+  profile also lacked the private run dir production mounts
+  (`AGENT_PRIVATE_RUN_DIR`) and now carries it. `test/agent-run-dir.test.mjs`
+  pins the fallback with a mode-555 runtime dir (red on the old script).
+- **Hosted probe fixes the unblinded gate surfaced:** `sandbox.sh` no longer
+  expects `test -c` to hold for `/run/WSL` — since #148 strict gives the
+  interop directory an empty read-only tmpfs, not `/dev/null`, and the `ls -A`
+  check is its contract; `electron-doctor.mjs` accepts the gate's
+  `DESKTOP_EXE` (a Windows path, translated to its `/mnt` spelling) and the
+  cloud workflow hands that path into the closed-app suite as
+  `DSH_DESKTOP_EXE`, so the probe runs instead of skipping on the hosted
+  Desktop.
+
 ### Gates
 
 - **The Cloud Desktop WSL gate is unblinded.** Every run from `118dc87`

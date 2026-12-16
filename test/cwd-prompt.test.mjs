@@ -56,9 +56,11 @@ const fakeCtx = (events, agents) => ({
  * @param {unknown} [workingDirectory] - what ctx.get("workingDirectory") answers.
  * @param {boolean} [withSection] - whether the fake scope exposes the system-prompt section seam.
  * @param {unknown} [sandboxPolicy] - what ctx.get("sandboxPolicy") answers.
+ * @param {string} [preset] - the durable header's agentPreset, when recorded.
+ * @param {unknown} [agentPresets] - what ctx.get("agentPresets") answers.
  * @returns {{ agent: Record<string, unknown>, entry: () => Record<string, unknown> | undefined, entries: () => Array<Record<string, unknown>>, sections: () => Array<Record<string, unknown>>, section: (name: string) => Record<string, unknown> | undefined, policy: () => Record<string, unknown> | undefined, sourceContext: () => Record<string, unknown> | undefined }} the agent and accessors.
  */
-const fakeAgent = (cwd = UNC, workingDirectory = { get: () => UNC }, withSection = true, sandboxPolicy = undefined) => {
+const fakeAgent = (cwd = UNC, workingDirectory = { get: () => UNC }, withSection = true, sandboxPolicy = undefined, preset = undefined, agentPresets = undefined) => {
   /** @type {Array<Record<string, unknown>>} */
   const entries = [];
   /** @type {Array<Record<string, unknown>>} */
@@ -68,7 +70,7 @@ const fakeAgent = (cwd = UNC, workingDirectory = { get: () => UNC }, withSection
   /** @type {Record<string, number>} */
   const sectionOrders = { TOOL_BASH: 1000, HARNESS_SOURCE: 10000 };
   const agent = {
-    session: { header: { cwd } },
+    session: { header: { cwd, ...(preset === undefined ? {} : { agentPreset: preset }) } },
     ctx: {
       inject: (/** @type {string[]} */ names, /** @type {(scope: unknown) => void} */ install) => {
         assert.deepEqual(names, ["systemPrompt"]);
@@ -90,6 +92,7 @@ const fakeAgent = (cwd = UNC, workingDirectory = { get: () => UNC }, withSection
       get: (/** @type {string} */ name) => {
         if (name === "workingDirectory") return workingDirectory;
         if (name === "sandboxPolicy") return sandboxPolicy;
+        if (name === "agentPresets" && agentPresets !== undefined) return agentPresets;
         throw new Error(`undeclared service: ${name}`);
       },
     },
@@ -276,6 +279,47 @@ check("a mid-session cd is honored (service value wins over header)", () => {
   assert.equal(text({ agent }), renderedCwdLine("/opt/moved"));
   current = "\\\\wsl.localhost\\ubuntu\\srv\\data";
   assert.equal(text({ agent }), renderedCwdLine("/srv/data"));
+});
+
+check("the Chat preset omits the working-directory context even after a live preset switch", () => {
+  /** @type {Array<[string, unknown]>} */
+  const events = [];
+  apply(/** @type {any} */ (fakeCtx(events)));
+  const hook = /** @type {(payload: unknown) => void} */ (events[0]?.[1]);
+  let composed = "chat";
+  const { agent, entry } = fakeAgent(
+    UNC,
+    { get: () => UNC },
+    true,
+    undefined,
+    "standard",
+    { composedPreset: (/** @type {unknown} */ ctx) => {
+      assert.equal(ctx, agent.ctx, "the live preset comes from the agent's own scope");
+      return composed;
+    } },
+  );
+  hook({ agent });
+  const text = /** @type {(context: unknown) => string} */ (entry()?.text);
+  assert.equal(text({ agent }), "", "Chat suppresses the regular working-directory hint");
+  composed = "standard";
+  assert.equal(text({ agent }), renderedCwdLine(POSIX), "leaving Chat restores the POSIX spelling");
+  composed = "chat";
+  assert.equal(text({ agent }), "", "returning to Chat omits it again");
+
+  const offline = fakeAgent(UNC, { get: () => UNC }, true, undefined, "chat");
+  hook({ agent: offline.agent });
+  assert.equal(
+    /** @type {(context: unknown) => string} */ (offline.entry()?.text)({ agent: offline.agent }),
+    "",
+    "a profile without the preset registry falls back to the durable header",
+  );
+  const minimal = fakeAgent(UNC, { get: () => UNC }, true, undefined, "minimal");
+  hook({ agent: minimal.agent });
+  assert.equal(
+    /** @type {(context: unknown) => string} */ (minimal.entry()?.text)({ agent: minimal.agent }),
+    renderedCwdLine(POSIX),
+    "the minimal preset keeps its required working-directory line",
+  );
 });
 
 check("a broken service degrades to the session header cwd", () => {

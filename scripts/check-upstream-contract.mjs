@@ -110,6 +110,11 @@ export const EXEC_HOST_BOUND_SOURCES = Object.freeze({
  */
 export const REVIEWED_UPGRADE_GUIDES = new Set([
   "v0.3.0-alpha.1/client-ui-rewind-removed",
+  "v0.3.0-rc.1/cua-bundle-retired",
+  "v0.3.0-rc.2/agent-testing-register",
+  "v0.3.0-rc.2/cua-native-cleanup",
+  "v0.3.0-rc.2/pi-ai-1-10-model-catalog",
+  "v0.3.0-rc.2/pi-image-dimensions",
   "v0.2.3-alpha.3/chat-node-presentation-hook",
   "v0.2.3-alpha.3/cordis-emit-error-isolation",
   "v0.2.3-alpha.3/cordis-listener-removal-snapshot",

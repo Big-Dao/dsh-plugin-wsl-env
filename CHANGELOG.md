@@ -16,6 +16,52 @@ were part of the record.
 
 ## [Unreleased]
 
+### Changed
+
+- **The dev pins follow DSH `0.3.0-rc.2`.** The sixteen `dsh-*`
+  `devDependencies` and the `pnpm-workspace.yaml` override list moved to the
+  `0.3.0-rc.2` npm line. The seam packages this plugin reads are unchanged
+  between `dsh-v0.3.0-rc.1` and `dsh-v0.3.0-rc.2`: `bash-local`, `fs-local`,
+  `fs-patch`, `fs`, `subprocess*`, `sandbox*`, `file-reference*`,
+  `host-directory-picker`, `skill-filesystem` and `llm` have zero `src/`
+  changes; `dsh-tools/src/contracts.ts` and
+  `dsh-subprocess-local/src/index.ts` each rename one comment link, and
+  `dsh-exec-host/lib/daemon.js` changes its banner version only (protocol
+  1.0, capabilities `[]`). `check:upstream` passes against an rc.2 tree with
+  zero errors: the `spawnSpec` seam is still private at arity 4, the four
+  fsio exports stand, the nine `host: 'bound'` tools still route, and the
+  standard preset is byte-identical to the rc.1 snapshot, which is replaced by
+  `test/fixtures/standard.patch.dsh-0.3.0-rc.2.yml`. The release's one
+  upgrade guide (`v0.3.0-rc.1/cua-bundle-retired`) retires a bundle this
+  plugin never referenced; the four post-rc.2 guides
+  (`agent-testing-register`, `cua-native-cleanup`,
+  `pi-ai-1-10-model-catalog`, `pi-image-dimensions`) touch no surface it
+  uses. All five join `REVIEWED_UPGRADE_GUIDES`. The manifest floor stays
+  `>=0.3.0-rc.1` on purpose: the code is identical on both lines, and a
+  higher floor would refuse installs that still run rc.1. Recorded in
+  `docs/PEER-PARITY.md`.
+- **Six upstream note links follow the `dsh-v0.3.0-rc.2` archive move.**
+  The release moved `.agents/notes/implemented/*` to `archived/*`; the
+  links in `docs/ENVIRONMENT-WSL-REFACTOR.md` and
+  `docs/REMOTE-SSH-DESIGN.md` that pointed at the moved notes (404 on
+  `master` since the release) now point at `archived/`.
+
+### Fixed
+
+- **`wsl_doctor` no longer fails with
+  `cannot get property "doctor" without inject`.** The collector resolver
+  read the plain `doctor` property after `ctx.get("doctor")` had reported
+  the service absent (the `8917d5c` test seam), but a mounted cordis Context
+  answers an undeclared service property by throwing, and `doctor` is
+  deliberately not injected, so every call on a real profile died at the
+  resolver. The property is now read off a plain-object context only;
+  a mounted context falls through to the package's own `doctorReport`.
+  The unit contexts were plain objects, which is why 24 checks stayed
+  green while production failed — found while verifying this plugin on
+  `0.3.0-rc.2`, and independent of that release (cordis is byte-identical
+  between rc.1 and rc.2). `test/wsl-doctor-tool.test.mjs` pins the
+  mounted-context fallback with a context whose `doctor` getter throws.
+
 ## [0.38.2] - 2026-12-16
 
 This patch release ships what the unblinded Cloud Desktop gate found on its

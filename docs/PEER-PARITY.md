@@ -317,7 +317,7 @@ package this replica depends on is source-identical:
 - `packages/bundle/base/cordis.patch.yml`, `packages/bundle/web-app/cordis.patch.yml`
   and `packages/bundle/web-app/presets/standard.patch.yml` are byte-identical,
   so `preset-wsl` needed no regeneration; the snapshot was renamed to
-  `test/fixtures/standard.patch.dsh-0.3.0-rc.1.yml`.
+  `test/fixtures/standard.patch.dsh-0.3.0-rc.1.yml` (since replaced; see the rc.2 bump below).
 - The user-visible changes are outside these seams: the
   `@deepseek-ai/dsh-client-ui-rewind` bundle and `ctx.rewind` were removed
   (audited in `REVIEWED_UPGRADE_GUIDES`), `ui-session-panel` gained the
@@ -337,6 +337,43 @@ purpose because rc.1 is the official tested line. Lowering it would mean
 `engines.dsh` and the `dsh-*` peers back to `>=0.3.0-alpha.1`, the vendor peer
 ranges back to `^4.2.0-alpha.2` / `^3.20.0-alpha.2`, and an alpha.1 CI matrix;
 without that matrix the manifest would advertise an untested install target.
+
+## 0.3.0-rc.2 pin bump (2026-12-16)
+
+The dev pins and the `pnpm-workspace.yaml` override list moved to
+`0.3.0-rc.2`; the peer floors and `engines.dsh` stay at `>=0.3.0-rc.1`. The
+line between `dsh-v0.3.0-rc.1` and `dsh-v0.3.0-rc.2` is 68 commits, almost
+all of them the Computer Use packages leaving the experimental group and the
+`.agents/notes` archive move. What the plugin reads is unchanged:
+
+- `dsh-bash-local`, `dsh-fs-local`, `dsh-fs-patch`, `dsh-fs`,
+  `dsh-subprocess*`, `dsh-sandbox*`, `dsh-file-reference*`,
+  `dsh-host-directory-picker`, `dsh-skill-filesystem` and `dsh-llm` have
+  zero `src/` changes between the two tags; only their `package.json`
+  versions moved. `dsh-tools/src/contracts.ts` and
+  `dsh-subprocess-local/src/index.ts` each rename one comment link, and
+  `dsh-exec-host/lib/daemon.js` changes its banner version only (protocol
+  1.0, capabilities `[]`, the same node range).
+- The seams `check:upstream` audits all stand on an rc.2 tree: the
+  `spawnSpec` seam is private at arity 4, `fs-local/fsio.ts` still exports
+  the four mirrored helpers, the nine `host: 'bound'` tools still declare
+  it, the `/api` fetch route still dispatches by method membership, and the
+  composition produces no warning.
+- `packages/bundle/web-app/presets/standard.patch.yml` is byte-identical to
+  the rc.1 snapshot, so `preset-wsl` needed no regeneration; the copy is
+  `test/fixtures/standard.patch.dsh-0.3.0-rc.2.yml`.
+  `packages/bundle/base/cordis.patch.yml` changes one comment line.
+- The release's one upgrade guide retires `@deepseek-ai/dsh-cua-bundle`
+  into the built-in `ui-cua` setting; this plugin never referenced it, and
+  the startup migration only rewrites a profile that had selected the
+  bundle. The post-rc.2 guides (`agent-testing-register`,
+  `cua-native-cleanup`, `pi-ai-1-10-model-catalog`, `pi-image-dimensions`)
+  touch no surface this plugin uses. All five are now in
+  `REVIEWED_UPGRADE_GUIDES`.
+
+No `src/` adaptation was required for the release. The floor is not raised:
+the code is identical on rc.1 and rc.2, and `engines.dsh` alone decides
+admission, so a higher floor would refuse rc.1 installs for no gain.
 
 ## Maintenance
 

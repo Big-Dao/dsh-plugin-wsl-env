@@ -16,6 +16,11 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.38.4] - 2026-12-17
+
+This patch release follows DSH `0.3.0-rc.3` and keeps Chat sessions free of
+the WSL working-directory prompt.
+
 ### Changed
 
 - **The dev pins follow DSH `0.3.0-rc.3`.** The sixteen `dsh-*`

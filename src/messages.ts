@@ -546,16 +546,83 @@ type SettingsScope = Context & {
 };
 
 /**
+ * Whether `current` was resolved from a settings service in this process.
+ * Every plugin row calls {@link installMessagesLocale}, but all rows render
+ * from this module's single catalog: only the first one pays for the
+ * `settings.describe()` read, and later rows share its result.
+ */
+let localeResolved = false;
+
+/** One queued refresh, shared by every row's update listener. */
+let localeReadQueued = false;
+
+/** Whether a `settings.describe()` started by this module is on the stack. */
+let localeReading = false;
+
+/** Bumped by the test reset so a refresh queued before it is ignored. */
+let localeEpoch = 0;
+
+/**
+ * Read the stored locale preference through the settings service.
+ *
+ * @param settings - the injected settings service view.
+ */
+function readMessagesLocale(settings: SettingsFormsView): void {
+  localeReading = true;
+  try {
+    const row = settings.describe().find((entry) => entry.ns === "locale");
+    if (row === undefined) {
+      // No stored preference (the provisional-UI case): the OS fallback
+      // stands. It was already applied above; keep it.
+      configureMessagesLocale(hostFallbackLocale());
+    } else {
+      // The descriptor's value is the entry's projected volatile form —
+      // `{ preference?: string }` for the locale entry.
+      const preference = (row.value as { preference?: unknown } | undefined)?.preference;
+      configureMessagesLocale(resolveMessagesLocale(preference));
+    }
+    localeResolved = true;
+  } catch {
+    // A describe failure must never fail a row's load; keep the last language.
+  } finally {
+    localeReading = false;
+  }
+}
+
+/**
+ * Coalesce a settings update burst into one read after the synchronous emit
+ * returns. `settings.describe()` reloads and parses the profile patches on
+ * every call, and emits `settings/document-updated` from inside that work;
+ * describing synchronously in the listener re-enters the emitter for every
+ * row and every changed entry, multiplying the startup cost.
+ *
+ * @param settings - the injected settings service view.
+ */
+function queueMessagesLocaleRead(settings: SettingsFormsView): void {
+  if (localeReadQueued) return;
+  localeReadQueued = true;
+  const epoch = localeEpoch;
+  queueMicrotask(() => {
+    if (epoch !== localeEpoch) return;
+    localeReadQueued = false;
+    readMessagesLocale(settings);
+  });
+}
+
+/**
  * Follow the harness locale for the caller's composition. Every row wires its
  * own injection (the shell executor, the fs provider and the preflight all
  * call this), so a hot-reloaded row re-wires too; the redundant reads converge
- * on the same app-wide preference and the events are rare.
+ * on the same app-wide preference. Only the first row reads the settings on
+ * install; later rows reuse the process-wide language, and update bursts are
+ * coalesced into a single deferred read.
  *
  * The `settings` service is optional — a profile without it (some CLI
  * compositions) keeps English. When it is present, the preference is read once
- * the service resolves and again on every `settings/document-updated` event,
- * which also covers the `locale` entry activating after this row did. A read
- * that throws keeps the previous language: this is presentation, not gating.
+ * the service resolves and again when the `locale` entry's
+ * `settings/document-updated` event fires, which also covers the `locale` entry
+ * activating after this row did. A read that throws keeps the previous
+ * language: this is presentation, not gating.
  *
  * A browser whose user never picked a language in Settings has NO persisted
  * `locale.preference` — its Chinese UI came from the navigator's provisional
@@ -569,37 +636,28 @@ type SettingsScope = Context & {
 export function installMessagesLocale(ctx: Context): void {
   // Provisional fallback first: the settings read below is asynchronous (it
   // waits for the injection), and the OS language is the best guess until a
-  // stored preference replaces it.
-  configureMessagesLocale(hostFallbackLocale());
+  // stored preference replaces it. After a row resolved the preference, a
+  // later row's install must not reset it to the fallback while sharing it.
+  if (!localeResolved) configureMessagesLocale(hostFallbackLocale());
   if (typeof ctx.inject !== "function") return;
   ctx.inject(["settings"], (scope) => {
     // Narrow once to the shape this module reads; see `SettingsScope`.
     const view = scope as SettingsScope;
     const settings = view.settings;
     if (settings?.describe === undefined) return;
-    const read = (): void => {
-      try {
-        const row = settings.describe().find((entry) => entry.ns === "locale");
-        if (row === undefined) {
-          // No stored preference (the provisional-UI case): the OS fallback
-          // stands. It was already applied above; keep it.
-          configureMessagesLocale(hostFallbackLocale());
-          return;
-        }
-        // The descriptor's value is the entry's projected volatile form —
-        // `{ preference?: string }` for the locale entry.
-        const preference = (row.value as { preference?: unknown } | undefined)?.preference;
-        configureMessagesLocale(resolveMessagesLocale(preference));
-      } catch {
-        // A describe failure must never fail a row's load; keep the last language.
-      }
-    };
-    read();
+    if (!localeResolved) readMessagesLocale(settings);
     // The event name lives in the host's own `Events` augmentation, which this
-    // plugin's typings do not carry; widen the registration to a plain string.
-    (view.on as unknown as (event: string, listener: () => void) => unknown)(
+    // plugin's typings do not carry; widen the registration. The harness emits
+    // `(namespace, revision)`; keep accepting an argument-less call in case a
+    // narrow fake or older host omits it.
+    (view.on as unknown as (event: string, listener: (ns?: unknown) => void) => unknown)(
       "settings/document-updated",
-      () => read(),
+      (ns?: unknown) => {
+        if (ns !== undefined && ns !== "locale") return;
+        // Our own describe emits while it is already computing the fresh row.
+        if (localeReading) return;
+        queueMessagesLocaleRead(settings);
+      },
     );
   });
 }
@@ -609,6 +667,9 @@ export function installMessagesLocale(ctx: Context): void {
  */
 export function resetMessagesLocaleForTests(): void {
   current = "en";
+  localeResolved = false;
+  localeReadQueued = false;
+  localeEpoch += 1;
 }
 
 /**

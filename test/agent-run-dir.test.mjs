@@ -50,7 +50,8 @@ async function greet(env) {
   }
 }
 
-test("a read-only runtime dir is skipped for the state dir, not picked and failed on", async () => {
+const LINUX_ONLY = process.platform === "linux" ? false : "the shell agent needs a POSIX shell inside WSL (Windows resolves sh to Git's MSYS shell)";
+test("a read-only runtime dir is skipped for the state dir, not picked and failed on", { skip: LINUX_ONLY }, async () => {
   const root = mkdtempSync(join(tmpdir(), "agent-run-dir-"));
   try {
     const runtime = join(root, "runtime");
@@ -69,7 +70,7 @@ test("a read-only runtime dir is skipped for the state dir, not picked and faile
   }
 });
 
-test("a writable runtime dir is used", async () => {
+test("a writable runtime dir is used", { skip: LINUX_ONLY }, async () => {
   const root = mkdtempSync(join(tmpdir(), "agent-run-dir-"));
   try {
     const runtime = join(root, "runtime");

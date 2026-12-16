@@ -16,6 +16,11 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.38.3] - 2026-12-16
+
+This patch release removes a settings read storm that delayed DSH startup and
+fixes `wsl_doctor` on a real mounted context.
+
 ### Changed
 
 - **The dev pins follow DSH `0.3.0-rc.2`.** The sixteen `dsh-*`
@@ -48,6 +53,18 @@ were part of the record.
 
 ### Fixed
 
+- **DSH startup no longer stalls on repeated settings profile reads.** Every
+  mounted plugin row read the locale through `settings.describe()` while
+  installing and again synchronously on every `settings/document-updated`
+  event. `describe()` reloads and parses the profile patches and emits those
+  events from inside that work, so the callbacks re-entered it across rows.
+  The locale wiring now reads settings once per process, listens only for the
+  `locale` namespace, and coalesces refresh events into one deferred read.
+  Measured on the same Windows host, time from desktop process creation to CUA
+  runner creation fell from 55.3 s to 15.2 s, and the startup Inspector
+  captures no longer contain the plugin's locale stack.
+  `test/messages.test.mjs` pins the single initial read, namespace filter and
+  coalesced refresh across rows.
 - **`wsl_doctor` no longer fails with
   `cannot get property "doctor" without inject`.** The collector resolver
   read the plain `doctor` property after `ctx.get("doctor")` had reported

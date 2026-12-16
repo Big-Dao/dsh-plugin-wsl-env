@@ -218,7 +218,11 @@ if [ -n "$SESSION_MASKS" ] && run SOCKET_BASE systemd-run --user --scope --quiet
       report SKIP "strict system bus leg skipped" "the system bus socket is absent outside strict"
     fi
     while IFS= read -r socket; do
-      [ -n "$socket" ] && expect_status "strict masks $socket" zero STRICT test -c "$socket"
+      # /run/WSL is the interop DIRECTORY, not a socket: since #148 strict gives
+      # it an empty read-only tmpfs instead of /dev/null, so `test -c` is false
+      # by design — the `ls -A` check below is its contract. Every other mask
+      # is a socket bound to /dev/null.
+      [ -n "$socket" ] && [ "$socket" != "/run/WSL" ] && expect_status "strict masks $socket" zero STRICT test -c "$socket"
     done <<< "$STRICT_MASKS"
     if [ -x "$CMD_EXE" ]; then
       expect_status "strict masks the interop transport" zero STRICT sh -c 'test -z "$(ls -A /run/WSL)"'

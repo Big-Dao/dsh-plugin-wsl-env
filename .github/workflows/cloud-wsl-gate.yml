@@ -384,7 +384,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "hosted terminal distro prewarm failed" }
           if ($prewarmOutput -join "`n" -notmatch "HOSTED-TERMINAL-PREWARM-OK") { throw "hosted terminal distro prewarm lacked marker" }
 
-          & wsl.exe -d Ubuntu-24.04 --exec bash -lc "set -euo pipefail; echo HOSTED-PROBE-STAGING-OK; hosted_repo='$hostedRepoLinux'; rm -rf `"`$hosted_repo`"; mkdir -p `"`$hosted_repo`"; tar -C '$workspace' --exclude=./.git --exclude=./test/probe/.scratch -cf - . | tar -C `"`$hosted_repo`" -xf -; cd `"`$hosted_repo`"; export FNM_DIR=`"`$HOME/.local/share/fnm`"; eval `"`$(`"`$FNM_DIR/fnm`" env --shell bash)`"; `$FNM_DIR/fnm use ${{ env.NODE_VERSION }} >/dev/null; bash test/probe/run-all-when-closed.sh --include-fs --wait-only"
+          # The built Desktop lives under the workspace, not the per-user install
+          # path; electron-doctor.sh (in the suite) must be told where, in the
+          # distro's spelling.
+          $desktopLinux = ((wsl.exe -d Ubuntu-24.04 --exec wslpath -u "$env:DESKTOP_EXE") -join "").Replace("`r", "").Trim()
+          & wsl.exe -d Ubuntu-24.04 --exec bash -lc "set -euo pipefail; echo HOSTED-PROBE-STAGING-OK; hosted_repo='$hostedRepoLinux'; rm -rf `"`$hosted_repo`"; mkdir -p `"`$hosted_repo`"; tar -C '$workspace' --exclude=./.git --exclude=./test/probe/.scratch -cf - . | tar -C `"`$hosted_repo`" -xf -; cd `"`$hosted_repo`"; export FNM_DIR=`"`$HOME/.local/share/fnm`"; eval `"`$(`"`$FNM_DIR/fnm`" env --shell bash)`"; `$FNM_DIR/fnm use ${{ env.NODE_VERSION }} >/dev/null; export DSH_DESKTOP_EXE='$desktopLinux'; bash test/probe/run-all-when-closed.sh --include-fs --wait-only"
           $probeStatus = $LASTEXITCODE
 
           & wsl.exe -d Ubuntu-24.04 --exec bash -lc "set -eu; hosted_repo='$hostedRepoLinux'; log=`"`$(ls -t `"`$hosted_repo`"/test/probe/.scratch/full-probe.*.log 2>/dev/null | head -1)`"; results=`"`$(ls -t `"`$hosted_repo`"/test/probe/.scratch/full-probe.*.results 2>/dev/null | head -1)`"; test -n `"`$log`"; test -n `"`$results`"; cp -f `"`$log`" '$workspace/cloud-probe-full.log'; cp -f `"`$results`" '$workspace/cloud-probe-results.txt'; cp -a `"`$hosted_repo`"/test/probe/*-report.txt '$workspace/test/probe/' 2>/dev/null || true"

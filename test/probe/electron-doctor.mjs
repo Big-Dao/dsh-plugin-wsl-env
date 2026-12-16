@@ -64,10 +64,26 @@ if (process.platform !== "linux" || !existsSync("/mnt/c") || !existsSync("/proc/
   skip("needs WSL interop to reach the Windows Desktop binary");
 }
 
-// 1. Locate the Desktop's Electron.
+/**
+ * A Windows path (`D:\a\…\DeepSeek Harness.exe`, as the hosted gate's
+ * DESKTOP_EXE spells it) in its /mnt spelling; a POSIX path passes through.
+ * @param {string} path - either spelling.
+ * @returns {string} the path this side can exec.
+ */
+const toWslPath = (path) => {
+  const match = /^([A-Za-z]):\\(.*)$/u.exec(path);
+  const [, drive, rest] = match ?? [];
+  if (drive === undefined || rest === undefined) return path;
+  return `/mnt/${drive.toLowerCase()}/${rest.replace(/\\/gu, "/")}`;
+};
+
+// 1. Locate the Desktop's Electron: --exe, then the hosted gate's variables
+// (DESKTOP_EXE from the cloud workflow, DSH_DESKTOP_EXE by hand), then the
+// default per-user install.
 const DEFAULT_GLOB = "/mnt/c/Users";
 /** @type {string | undefined} */
-let exe = option("--exe") ?? process.env.DSH_DESKTOP_EXE;
+let exe = option("--exe") ?? process.env.DSH_DESKTOP_EXE ?? process.env.DESKTOP_EXE;
+if (exe !== undefined) exe = toWslPath(exe);
 if (exe === undefined) {
   for (const user of readdirSync(DEFAULT_GLOB)) {
     const candidate = join(DEFAULT_GLOB, user, "AppData", "Local", "Programs", "DeepSeek Harness", "DeepSeek Harness.exe");

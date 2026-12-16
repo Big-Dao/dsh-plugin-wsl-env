@@ -16,6 +16,13 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.38.2] - 2026-12-16
+
+This patch release ships what the unblinded Cloud Desktop gate found on its
+first run in three days: a confined shell resident that could die at its
+handshake when left to pick a run directory on a read-only runtime dir, and
+the hosted probes that had drifted from the profiles #148 introduced.
+
 ### Fixed
 
 - **A confined shell resident no longer dies at its handshake when its

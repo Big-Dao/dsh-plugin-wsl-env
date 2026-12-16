@@ -22,6 +22,8 @@ import { sessionScopeProblem } from "../lib/session-scope.js";
 import { missingBwrapRemedy } from "../lib/sandbox-core.js";
 
 const { check, runChecks } = createCheckHarness();
+/** Let a queued locale microtask run before asserting its effect. */
+const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
 check("the preference resolver maps zh tags to zh and every other id to en", () => {
   assert.equal(resolveMessagesLocale("zh"), "zh");
@@ -155,9 +157,9 @@ check("the public builders render in the configured language", () => {
   }
 });
 
-check("the wiring reads locale.preference through an optional settings service", () => {
+check("the wiring reads locale.preference through an optional settings service", async () => {
   resetMessagesLocaleForTests();
-  /** @type {Array<[string, () => void]>} */
+  /** @type {Array<[string, (ns?: string) => void]>} */
   const listeners = [];
   const describe = () => [{ ns: "locale", value: { preference: "zh-CN" } }];
   const scope = {
@@ -177,15 +179,72 @@ check("the wiring reads locale.preference through an optional settings service",
   assert.equal(messagesLocale(), "zh", "the initial read maps the stored preference");
   assert.equal(listeners.length, 1, "one event listener refreshes the language");
   assert.equal(listeners[0]?.[0], "settings/document-updated");
-  listeners[0]?.[1]();
+  listeners[0]?.[1]("locale");
+  await flushMicrotasks();
   assert.equal(messagesLocale(), "zh", "a re-read of the same preference keeps the language");
   scope.settings.describe = () => [{ ns: "locale", value: { preference: "fr" } }];
-  listeners[0]?.[1]();
+  listeners[0]?.[1]("locale");
+  await flushMicrotasks();
   assert.equal(messagesLocale(), "en", "a switch to an unshipped language falls back to en");
   scope.settings.describe = () => [{ ns: "other", value: { preference: "zh" } }];
-  listeners[0]?.[1]();
+  listeners[0]?.[1]("locale");
+  await flushMicrotasks();
   assert.equal(messagesLocale(), "en", "a section that is not the locale entry is ignored");
   resetMessagesLocaleForTests();
+});
+
+check("locale updates are namespace-filtered and coalesced across rows", async () => {
+  resetMessagesLocaleForTests();
+  try {
+    let describes = 0;
+    let active = false;
+    let preference = "en";
+    /** @type {Set<(ns?: string) => void>} */
+    const listeners = new Set();
+    const scope = {
+      settings: {
+        describe: () => {
+          describes += 1;
+          if (active) throw new Error("describe must not run re-entrantly");
+          active = true;
+          try {
+            // The host emits one event per changed entry from inside describe,
+            // before it returns the new projected value.
+            for (const listener of listeners) listener("locale");
+            for (const listener of listeners) listener("ui-settings");
+            return [{ ns: "locale", value: { preference } }];
+          } finally {
+            active = false;
+          }
+        },
+      },
+      on: (/** @type {string} */ event, /** @type {(ns?: string) => void} */ listener) => {
+        assert.equal(event, "settings/document-updated");
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+    const ctx = {
+      inject: (/** @type {string[]} */ _names, /** @type {(scope: unknown) => void} */ cb) => cb(scope),
+    };
+    for (let row = 0; row < 3; row += 1) installMessagesLocale(/** @type {never} */ (ctx));
+    assert.equal(describes, 1, "only the first row's initial read calls describe");
+
+    for (const listener of listeners) listener("ui-settings");
+    for (const listener of listeners) listener("settings");
+    await flushMicrotasks();
+    assert.equal(describes, 1, "events for other namespaces do not call describe");
+
+    preference = "zh";
+    for (const listener of [...listeners]) listener("locale");
+    assert.equal(describes, 1, "the refresh is deferred until the emitting stack returns");
+    await flushMicrotasks();
+    assert.equal(describes, 2, "all rows and events coalesce into one describe");
+    assert.equal(messagesLocale(), "zh", "the coalesced read applies the new preference");
+    assert.equal(describes, 2, "a describe that emits during the refresh does not schedule another read");
+  } finally {
+    resetMessagesLocaleForTests();
+  }
 });
 
 check("a profile without the settings service falls back to the OS language", () => {
@@ -203,10 +262,10 @@ check("the OS fallback maps tags onto the catalog languages", () => {
   assert.ok(hostFallbackLocale() === "en" || hostFallbackLocale() === "zh", "the fallback is always a shipped language");
 });
 
-check("a describe failure keeps the previous language", () => {
+check("a describe failure keeps the previous language", async () => {
   resetMessagesLocaleForTests();
   configureMessagesLocale(hostFallbackLocale());
-  /** @type {Array<() => void>} */
+  /** @type {Array<(ns?: string) => void>} */
   const listeners = [];
   const scope = {
     settings: {
@@ -222,7 +281,8 @@ check("a describe failure keeps the previous language", () => {
   installMessagesLocale(/** @type {never} */ ({
     inject: (/** @type {string[]} */ _names, /** @type {(scope: unknown) => void} */ cb) => cb(scope),
   }));
-  listeners[0]?.();
+  listeners[0]?.("locale");
+  await flushMicrotasks();
   assert.equal(messagesLocale(), hostFallbackLocale(), "presentation must never gate the row");
   resetMessagesLocaleForTests();
 });

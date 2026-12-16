@@ -362,13 +362,16 @@ export declare function resolveMessagesLocale(preference: unknown): MessagesLoca
  * Follow the harness locale for the caller's composition. Every row wires its
  * own injection (the shell executor, the fs provider and the preflight all
  * call this), so a hot-reloaded row re-wires too; the redundant reads converge
- * on the same app-wide preference and the events are rare.
+ * on the same app-wide preference. Only the first row reads the settings on
+ * install; later rows reuse the process-wide language, and update bursts are
+ * coalesced into a single deferred read.
  *
  * The `settings` service is optional — a profile without it (some CLI
  * compositions) keeps English. When it is present, the preference is read once
- * the service resolves and again on every `settings/document-updated` event,
- * which also covers the `locale` entry activating after this row did. A read
- * that throws keeps the previous language: this is presentation, not gating.
+ * the service resolves and again when the `locale` entry's
+ * `settings/document-updated` event fires, which also covers the `locale` entry
+ * activating after this row did. A read that throws keeps the previous
+ * language: this is presentation, not gating.
  *
  * A browser whose user never picked a language in Settings has NO persisted
  * `locale.preference` — its Chinese UI came from the navigator's provisional

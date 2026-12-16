@@ -100,17 +100,40 @@ const DISTRO = option("--distro") ?? process.env.DSH_WSL_ENV_DISTRO ?? "ubuntu";
 // 2. An npm layout under the Windows temp directory: the tarball, plus the
 // runtime dependencies as real directories (dereferenced, not pnpm symlinks).
 const pkg = /** @type {{ dependencies?: Record<string, string> }} */ (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
-// The scratch lives under the SAME Windows user that installed the Desktop
-// (the user named by the Electron path), so it is writable from this side.
-const userMatch = /^\/mnt\/c\/Users\/([^/]+)\//u.exec(EXE);
-const user = userMatch?.[1];
-if (user === undefined) skip(`cannot tell the Windows user from ${EXE}; pass --exe under /mnt/c/Users/<name>/`);
-const winTemp = join("/mnt/c/Users", user, "AppData", "Local", "Temp");
-if (!existsSync(winTemp)) skip(`${winTemp} is not reachable`);
+// The scratch must be a Windows temp directory this side can write to. The
+// Desktop's path does not name the user (the hosted gate builds it under the
+// workspace on D:), so the directory is found by trying: a user's
+// AppData/Local/Temp that lets us create a directory wins. DSH_WINDOWS_TEMP
+// (a /mnt/c path) overrides the search.
+/**
+ * @returns {string | undefined} a writable Windows temp directory in its /mnt spelling.
+ */
+function windowsTempDir() {
+  if (process.env.DSH_WINDOWS_TEMP) return process.env.DSH_WINDOWS_TEMP;
+  for (const user of readdirSync("/mnt/c/Users")) {
+    if (/^(Default|Public|All Users)$/iu.test(user)) continue;
+    const candidate = join("/mnt/c/Users", user, "AppData", "Local", "Temp");
+    if (!existsSync(candidate)) continue;
+    try {
+      const probe = mkdtempSync(join(candidate, "dsh-electron-probe-"));
+      rmSync(probe, { recursive: true, force: true });
+      return candidate;
+    } catch {
+      // Not this user's directory (EACCES): try the next one.
+    }
+  }
+  return undefined;
+}
+const winTemp = windowsTempDir();
+if (winTemp === undefined) skip("no writable Windows temp directory under /mnt/c/Users/*/AppData/Local/Temp (set DSH_WINDOWS_TEMP)");
 const scratch = mkdtempSync(join(winTemp, "dsh-electron-doctor-"));
 const home = mkdtempSync(join(winTemp, "dsh-electron-home-"));
 /** @param {string} p - a /mnt/c path. @returns {string} its C:\ spelling. */
-const toWin = (p) => `C:\\${p.slice("/mnt/c/".length).replace(/\//gu, "\\")}`;
+const toWin = (p) => {
+  const match = /^\/mnt\/([a-z])\/(.*)$/u.exec(p);
+  const [, drive, rest] = match ?? [];
+  return drive === undefined || rest === undefined ? p : `${drive.toUpperCase()}:\\${rest.replace(/\//gu, "\\")}`;
+};
 
 try {
   const packRaw = execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", scratch], { cwd: ROOT, encoding: "utf8" });

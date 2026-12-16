@@ -241,6 +241,25 @@ export declare function digestReport(report: DoctorReportLike, sessionDistro?: s
  */
 export declare function renderDigest(digest: DoctorDigest): string;
 /**
+ * The doctor collector this run uses. No host row provides a `doctor`
+ * service, so a required inject would fail the whole preset mount; the
+ * collector resolves per call instead: a provided `doctor` service through
+ * the optional `ctx.get` (cordis answers undefined for an absent name, and a
+ * `get` needs no inject), else the plain `doctor` property of a plain-object
+ * context (the test seam), else the package's own `doctorReport` — the
+ * sanctioned in-process collector, imported from the composition root.
+ *
+ * The property is read off a plain object only. A mounted cordis Context
+ * answers an undeclared service property by throwing
+ * (`cannot get property "doctor" without inject`), so after `ctx.get` has
+ * said the service is absent, reading `ctx.doctor` there would turn the
+ * fallback into a refusal on every call.
+ *
+ * @param ctx - the cordis context the row mounted in.
+ * @returns the collector: distro in, versioned doctor report out.
+ */
+export declare function doctorCollector(ctx: WslDoctorToolContext): Promise<DoctorCollector>;
+/**
  * Mount the tool.
  *
  * @param ctx - the cordis context (the preset realm, where the tools

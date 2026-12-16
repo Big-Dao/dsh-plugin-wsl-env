@@ -15,7 +15,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { digestReport, renderDigest, apply, inject, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
+import { digestReport, renderDigest, apply, inject, doctorCollector, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
+import { doctorReport } from "../lib/doctor-report.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
 const DISTRO_UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
@@ -265,6 +266,18 @@ await check("a provided doctor service wins through ctx.get without an inject", 
   const result = await tool.execute({}, { agent: { id: "a1" } });
   assert.deepEqual(calls, ["ubuntu"], "the provided service collects, the digest is its report's");
   assert.equal(result.verdict, "ready");
+});
+
+await check("a mounted context without a doctor service falls back to the package report", async () => {
+  // A cordis Context answers an undeclared service property by throwing, and
+  // `doctor` is deliberately not injected (no host row provides it). After
+  // `get` reports the service absent the resolver must not read the property.
+  class CordisLike {
+    get() { return undefined; }
+    get doctor() { throw new Error('cannot get property "doctor" without inject'); }
+  }
+  const collector = await doctorCollector(/** @type {any} */ (new CordisLike()));
+  assert.equal(collector, doctorReport, "the package's own collector is the fallback");
 });
 
 /**

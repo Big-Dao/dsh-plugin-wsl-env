@@ -152,7 +152,7 @@ Findings:
   adds `writeBytes`, supporting byte writes in local, sandbox and **SSH
   environments**"; and "tool executors become **composable Native/PTC
   registries**"
-  ([the 11-19 note](https://github.com/deepseek-ai/deepseek-harness/blob/master/.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.md)).
+  ([the 11-19 note](https://github.com/deepseek-ai/deepseek-harness/blob/master/.agents/notes/archived/architecture/2026-11-19-composable-tool-registries.md)).
 - **But the default desktop composition does not mount the registry**: the
   "environment" hits in that tag's web-app / base `cordis.patch.yml` are all
   Python/process env and the prompt Environment section, **not

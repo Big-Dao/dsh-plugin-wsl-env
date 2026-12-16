@@ -120,6 +120,7 @@ interface CwdPromptAgent {
     session?: {
         header?: {
             cwd?: string | undefined;
+            agentPreset?: string | undefined;
         };
     } | undefined;
     /** The agent's own context, when the harness exposes it. */

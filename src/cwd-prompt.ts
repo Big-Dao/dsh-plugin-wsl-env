@@ -124,12 +124,17 @@ interface AssembleRequestContext {
 /** The slice of a created agent this service inspects and injects into. */
 interface CwdPromptAgent {
   /** The session stub, when mounted. */
-  session?: { header?: { cwd?: string | undefined } } | undefined;
+  session?: { header?: { cwd?: string | undefined, agentPreset?: string | undefined } } | undefined;
   /** The agent's own context, when the harness exposes it. */
   ctx?: {
     inject?: (names: string[], install: (scope: CwdPromptScope) => void) => unknown,
     get?: (name: string) => unknown,
   } | undefined;
+}
+
+/** The optional preset-registry slice this module reads to identify a live preset. */
+interface AgentPresetsSlice {
+  composedPreset?: (ctx: unknown) => string | undefined;
 }
 
 /**
@@ -239,6 +244,30 @@ export function entryText(agent: AssembleRequestContext["agent"], workingDirecto
   }
   if (directory === undefined || directory.length === 0) directory = session?.header?.cwd ?? "";
   return rewriteQuotedUnc(`Current working directory: ${JSON.stringify(directory)}.`);
+}
+
+/**
+ * The preset an agent currently runs.
+ *
+ * Prefer the live composition over the Session header: a blank Session can
+ * switch presets without being recreated (`agentPresets.select` rebinds the
+ * same agent scope), so a registration made under the old preset remains in
+ * that scope and must follow the new one. A profile without the preset
+ * registry falls back to the durable header.
+ *
+ * @param agent - the live agent.
+ * @returns the preset id, or undefined when neither source names one.
+ */
+function effectivePreset(agent: CwdPromptAgent): string | undefined {
+  try {
+    const presets = agent.ctx?.get?.("agentPresets") as AgentPresetsSlice | undefined;
+    const composed = presets?.composedPreset?.(agent.ctx);
+    if (typeof composed === "string" && composed.length > 0) return composed;
+  } catch {
+    // A host without a live registry falls back to the header below.
+  }
+  const recorded = agent.session?.header?.agentPreset;
+  return typeof recorded === "string" && recorded.length > 0 ? recorded : undefined;
 }
 
 /**
@@ -359,7 +388,15 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
           order: systemPrompt.getContextOrder?.("WORKING_DIRECTORY") ?? 200,
           required: true,
           interpolate: false,
-          text: (context) => entryText(context?.agent, workingDirectory),
+          text: (context) => {
+            // Chat's persona suppresses optional runtime context and its
+            // optional-working-directory-context row keeps the working
+            // directory out. This scoped entry keeps the required slot so
+            // standard/WSL/minimal sessions remain covered, but renders empty
+            // for Chat; the snapshot renderer drops empty contributions.
+            if (effectivePreset(agent) === "chat") return "";
+            return entryText(context?.agent, workingDirectory);
+          },
         });
         systemPrompt.context({
           name: POLICY_CONTEXT,

@@ -69,11 +69,21 @@
           "bubblewrap"
         ],
         "sortKeys": {
-          "github_stars": 21,
-          "npm_weekly_downloads": 3270
+          "github_stars": 22,
+          "npm_weekly_downloads": 3878
         }
       },
       "versions": [
+        {
+          "version": "0.39.0",
+          "publishTimestamp": 1797527473,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.1"
+          }
+        },
         {
           "version": "0.38.4",
           "publishTimestamp": 1797439142,

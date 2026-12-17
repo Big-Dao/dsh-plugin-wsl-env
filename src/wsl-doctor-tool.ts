@@ -182,6 +182,41 @@ interface ToolSurfaceContext {
 }
 
 /**
+ * The execution host selected for one Session's tool calls, across the
+ * upstream policy-service rename. DSH 0.3.0-rc.4 still exposes
+ * `ctx.toolExecHosts.selectionOf(session)` returning `{ host }`; upstream
+ * master renames it to `ctx.execHostPolicy.currentHost(session)`, returning
+ * `{ kind: 'local' }` or `{ kind: 'exec-host', id, cwd }` (upgrade guide
+ * `v0.3.0-rc.3/exec-host-policy-rename`). The new service is preferred when
+ * present, so a local selection never falls back to a stale legacy reading;
+ * the legacy shape stays supported until the old service is removed.
+ *
+ * @param ctx - the tool's context (optional live services).
+ * @param session - the Session whose selection is read.
+ * @returns the selected execution host's id, or undefined for the local host
+ *   or an unavailable/malformed service.
+ */
+function selectedToolHost(ctx: ToolSurfaceContext, session: unknown): { host: string } | undefined {
+  const lookup = ctx.get;
+  if (typeof lookup !== "function") return undefined;
+  const policy = lookup("execHostPolicy") as { currentHost?: (session: unknown) => unknown } | undefined;
+  if (typeof policy?.currentHost === "function") {
+    const current = policy.currentHost(session);
+    if (typeof current !== "object" || current === null) return undefined;
+    const selected = current as { kind?: unknown; id?: unknown };
+    return selected.kind === "exec-host" && typeof selected.id === "string" && selected.id.length > 0
+      ? { host: selected.id }
+      : undefined;
+  }
+  const legacy = lookup("toolExecHosts") as { selectionOf?: (session: unknown) => unknown } | undefined;
+  if (typeof legacy?.selectionOf !== "function") return undefined;
+  const selected = legacy.selectionOf(session);
+  if (typeof selected !== "object" || selected === null) return undefined;
+  const host = (selected as { host?: unknown }).host;
+  return typeof host === "string" && host.length > 0 ? { host } : undefined;
+}
+
+/**
  * Whether this Agent's Session selected a confined WSL execution host while
  * local-only tools are registered. A finding means those tool calls will fail
  * with `HOST_UNSUPPORTED`; the doctor renders the list and the remedy.
@@ -194,13 +229,11 @@ export function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): { 
   try {
     const session = (agent as { session?: unknown } | undefined)?.session;
     if (session === undefined) return undefined;
+    const host = selectedToolHost(ctx, session)?.host;
+    if (host === undefined) return undefined;
+    if (!environmentSnapshot(ctx).confinedHandles?.includes(host)) return undefined;
     const lookup = ctx.get;
     if (typeof lookup !== "function") return undefined;
-    const selection = lookup("toolExecHosts") as { selectionOf?: (session: unknown) => { host?: string } | undefined } | undefined;
-    const selected = selection?.selectionOf?.(session);
-    const host = selected?.host;
-    if (host === undefined || host.length === 0) return undefined;
-    if (!environmentSnapshot(ctx).confinedHandles?.includes(host)) return undefined;
     const registry = (lookup("tools") ?? ctx.tools) as { getAll?: () => Array<{ name?: string }> } | undefined;
     const names = new Set((registry?.getAll?.() ?? []).map((tool) => tool.name).filter((name): name is string => typeof name === "string"));
     const localOnly = LOCAL_ONLY_TOOLS.filter((name) => names.has(name));
@@ -251,12 +284,11 @@ export function selectedWslDistro(ctx: ToolSurfaceContext, agent: unknown): stri
   try {
     const session = (agent as { session?: unknown } | undefined)?.session;
     if (session === undefined) return undefined;
+    const host = selectedToolHost(ctx, session)?.host;
+    if (host === undefined) return undefined;
+    if (!environmentSnapshot(ctx).confinedHandles?.includes(host)) return undefined;
     const lookup = ctx.get;
     if (typeof lookup !== "function") return undefined;
-    const selection = lookup("toolExecHosts") as { selectionOf?: (session: unknown) => { host?: string } | undefined } | undefined;
-    const host = selection?.selectionOf?.(session)?.host;
-    if (host === undefined || host.length === 0) return undefined;
-    if (!environmentSnapshot(ctx).confinedHandles?.includes(host)) return undefined;
     const registry = lookup("execHosts") as { list?: () => Array<{ handle?: unknown, displayName?: unknown }> } | undefined;
     const entry = registry?.list?.().find((candidate) => String(candidate.handle) === host);
     const display = typeof entry?.displayName === "string" ? entry.displayName.trim() : "";

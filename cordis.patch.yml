@@ -367,7 +367,7 @@
     # Generated from the shipped standard preset so the embedded plan-mode
     # section and every nested group survive byte-for-byte: this copy is
     # `packages/bundle/web-app/presets/standard.patch.yml` of the
-    # `dsh-v0.3.0-rc.3` source tree — the line the dev pins name — changed
+    # `dsh-v0.3.0-rc.4` source tree — the line the dev pins name — changed
     # in exactly four ways:
     #   1. every shipped row mounts inside `wsl-env`, so the preset's tools see
     #      the distro's shell and fs (the realm is declared on the group);
@@ -382,9 +382,10 @@
     # (`pnpm run preset:sync`) holds the copy to it against a snapshot of that
     # file (test/fixtures/standard.patch.dsh-<version>.yml).
     # Regenerate it when an app update changes the preset: replace the
-    # snapshot with the new tag's file, run the check to see what moved,
-    # replace this row to the end of the file with the upstream content, then
-    # re-apply changes 1–4 by hand.
+    # snapshot with the new tag's file, then run `node scripts/preset-sync.mjs
+    # --write` (`pnpm run preset:sync -- --write`). The script regenerates
+    # this row from the snapshot, re-applies changes 1–4 and refuses to write
+    # unless parity holds.
     # ═════════════════════════════════════════════════════════════════════════════
     - id: preset-wsl
       name: '@deepseek-ai/dsh-agent-preset'

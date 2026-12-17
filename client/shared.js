@@ -20,6 +20,8 @@ export const PANEL_ORDER = 25;
 /** Profile entry id of the row whose volatile field carries the access choice. */
 export const AUTO_PRESET_ENTRY = "auto-preset";
 export const WINDOWS_FIELD = "windowsWorkspaces";
+/** Settings field listing native Windows directories explicitly approved for WSL mode. */
+export const WSL_WINDOWS_FIELD = "wslWindowsWorkspaces";
 export const UNC_RE = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(?:\\([\s\S]*))?$/i;
 
 /**
@@ -134,7 +136,7 @@ export const policyRequest = (query, method = "GET", t, body) => jsonRequest(POL
 /**
  * Find the auto-preset settings view and its Windows-access paths.
  * @param {ClientSettingsReply} describe - the `settings.describe` answer.
- * @returns {{ entry: ClientSettingsNamespace, paths: string[], preset: string } | undefined} the namespace view and the paths it currently carries.
+ * @returns {{ entry: ClientSettingsNamespace, paths: string[], wslWindows: string[], preset: string } | undefined} the namespace view and the directory lists it currently carries.
  */
 export const accessViewOf = (describe) => {
   if (!describe || describe.ok !== true) return undefined;
@@ -146,10 +148,16 @@ export const accessViewOf = (describe) => {
     && (row.ns === AUTO_PRESET_ENTRY || row.ns.endsWith("/" + AUTO_PRESET_ENTRY)));
   if (entry === undefined) return undefined;
   const configured = /** @type {unknown[]} */ (entry.value && Array.isArray(entry.value[WINDOWS_FIELD]) ? entry.value[WINDOWS_FIELD] : []);
+  const approved = /** @type {unknown[]} */ (entry.value && Array.isArray(entry.value[WSL_WINDOWS_FIELD]) ? entry.value[WSL_WINDOWS_FIELD] : []);
   // The row's `preset` field is the preset auto-preset adopts for distro
   // workspaces; the reminder compares the session's projection against it.
   const preset = entry.value && typeof entry.value.preset === "string" ? entry.value.preset : "";
-  return { entry, paths: /** @type {string[]} */ (configured.filter((path) => typeof path === "string")), preset };
+  return {
+    entry,
+    paths: /** @type {string[]} */ (configured.filter((path) => typeof path === "string")),
+    wslWindows: /** @type {string[]} */ (approved.filter((path) => typeof path === "string")),
+    preset,
+  };
 };
 
 /** The preset auto-preset adopts when the row does not name one. */

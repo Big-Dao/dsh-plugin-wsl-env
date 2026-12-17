@@ -63,14 +63,14 @@
 
 `cordis.patch.yml` 中的 `preset-wsl` 是宿主内置标准 preset（`packages/bundle/web-app/presets/standard.patch.yml`）的派生副本，负责将标准模式下的各服务行挂载到 WSL 发行版的 shell 与文件系统上。若宿主在标准 preset 中新增条目，WSL 会话在同步更新前就会缺少该条目；由于固定版本依赖树中不包含该 preset 文件，此前 `rc.2` 新增的 office 工具、内置 skill 根目录与 subagent 开关便曾漏同步整条版本线。
 
-`pnpm run preset:sync`（`scripts/preset-sync.mjs`）将该副本锁定在可复现的基线版本上。`test/fixtures/standard.patch.dsh-<版本>.yml` 保存了当前 `devDependencies` 固定版本对应的上游文件快照；脚本使用附带的 `!!js` YAML 方言解析两份文件，对上游条目套用副本中注明的所有定制规则（本插件新增行与固定的 shell 工具选择），然后按顺序逐行比对所有配置及嵌套分组。`pnpm test` 也会执行同一校验。快照文件名中的版本号必须与 `devDependencies` 中 `@deepseek-ai/dsh-fs` 的精确版本一致，因此若仅升级固定版本而未更新快照文件，检查将会失败；在调整固定版本前，可通过 `--upstream <文件>` 指定 Harness 源码树中的任意 preset 文件以预览差异。
+`pnpm run preset:sync`（`scripts/preset-sync.mjs`）将该副本锁定在可复现的基线版本上。`test/fixtures/standard.patch.dsh-<版本>.yml` 保存了当前 `devDependencies` 固定版本对应的上游文件快照；脚本使用附带的 `!!js` YAML 方言解析两份文件，对上游条目套用副本中注明的所有定制规则（本插件新增行与固定的 shell 工具选择），然后按顺序逐行比对所有配置及嵌套分组。`pnpm test` 也会执行同一校验。快照文件名中的版本号必须与 `devDependencies` 中 `@deepseek-ai/dsh-fs` 的精确版本一致，因此若仅升级固定版本而未更新快照文件，检查将会失败；在调整固定版本前，可通过 `--upstream <文件>` 指定 Harness 源码树中的任意 preset 文件以预览差异。`--write` 会从快照重新生成 `preset-wsl`（保留 realm 包装、插件自有行与说明注释），只有解析回读通过同一套 `parityDiffs` 校验时才写盘。
 
 同步上游新版本的步骤如下：
 
 1. 将快照替换为目标 tag 对应的 `standard.patch.yml`（可取自 Harness 源码树的 `git show <tag>:packages/bundle/web-app/presets/standard.patch.yml`，或直接提取自 `@deepseek-ai/dsh-web-app` 发布包）。
-2. 执行 `pnpm run preset:sync` 查看上游变更差异。
-3. 参照 `preset-wsl` 上方的注释说明重新生成该段配置。
-4. 在同一提交中同步更新固定版本与快照文件。
+2. 执行 `pnpm run preset:sync -- --upstream <文件>` 预览上游变更差异；对固定快照执行 `pnpm run preset:sync` 查看当前差异。
+3. 执行 `pnpm run preset:sync -- --write` 从快照重新生成 `preset-wsl`；脚本校验失败时会拒绝写盘。
+4. 在同一提交中同步更新固定版本、快照文件与 `preset-wsl` 注释里的版本号。
 
 ## 开发循环
 
@@ -103,7 +103,7 @@ pnpm run sync:windows
 | `pnpm run lint:build` | 构建一致性校验：每个 `src/` 与 `client/` 源码均有对应产物，且已提交的 `lib/` 与 `client.js` 与现时构建结果逐字节一致 | 否 |
 | `pnpm run lint:types` | 对 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs`、`scripts/doctor/**/*.mjs` 与 `client/**` 执行 TypeScript 检查（`tsc --noEmit`） | 否 |
 | `node test/shipped-scripts.test.mjs` | 交付脚本的执行层测试：shell 脚本 `bash -n`、`open-wsl-vscode.ps1` 的 PowerShell 解析与参数拒绝、`diagnose.sh` 的只读报告与 `--fix` 拒绝、`bootstrap-import.sh` 的参数门与导入前拒绝；`bootstrap.sh --install` 在 `test/agent-container.mjs` 的容器矩阵里真实执行 | 是（含在 `test:unit`）；PowerShell 用例需 WSL interop，否则 SKIP |
-| `pnpm run preset:sync` | `preset-wsl` 与固定版本对应的标准 preset 快照逐行比对；`pnpm test` 已包含此项检查 | 否 |
+| `pnpm run preset:sync` | `preset-wsl` 与固定版本对应的标准 preset 快照逐行比对；`--write` 从快照重新生成并校验通过后才写盘；`pnpm test` 已包含比对检查 | 否 |
 | `pnpm run e2e:install` | 在临时 `DSH_HOME` 中测试打包 tarball 的安装、升级与卸载；“最新已发布版 → 当前版本”测试分支通过 overlay 探针启动 profile，验证三项服务接管均已实际挂载 | 是；Windows + WSL |
 | `pnpm run doctor` | 检查环境前置条件、peer 依赖与缓存（脚本请使用 `--json`；`diagnose` 为只读别名） | 否；在发行版内运行 |
 | `pnpm run probe` | 针对真实发行版的文件系统行为探针 | 是 |

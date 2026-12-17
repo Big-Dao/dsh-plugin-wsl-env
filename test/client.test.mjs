@@ -207,6 +207,16 @@ const makeCtx = ({ sessions = {}, snapshot = { phase: "loading", items: [] }, se
             return dispose;
           },
         });
+        return;
+      }
+      if (names.includes("sessions")) {
+        install({
+          effect(/** @type {() => unknown} */ callback) {
+            const dispose = callback();
+            if (typeof dispose === "function") disposers.push(/** @type {() => void} */ (dispose));
+            return dispose;
+          },
+        });
       }
     },
   };
@@ -530,6 +540,7 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
     "conversation.input.dock",
     "conversation.session.header.utilities",
     "shell.overlay",
+    "shell.overlay",
   ]);
   /** @param {string} name */
   const byName = (name) => specs.find((spec) => spec.name === name);
@@ -542,6 +553,10 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
   assert.equal(byName("conversation.session.header.utilities")?.order, 90);
   assert.equal(byName("shell.overlay")?.id, "wsl-access-choice");
   assert.equal(byName("shell.overlay")?.order, 100);
+  assert.deepEqual(
+    specs.filter((spec) => spec.name === "shell.overlay").map((spec) => [spec.id, spec.order]),
+    [["wsl-access-choice", 100], ["wsl-preset-consent", 110]],
+  );
 });
 
 test("the session-header menu posts a WSL workspace to the route the host registers", async () => {

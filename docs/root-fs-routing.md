@@ -67,20 +67,21 @@ home 缓存，所以同一个根平面可以同时服务多个发行版；`distr
 | watch | targetKey 坐标 | distro inotify 或轮询（粗粒度失效） | chokidar |
 | writeText / editText | targetKey 坐标 | distro 写（substrate 守卫 + confined agent 内核强制） | super |
 | patchText / deleteFile / moveFile（v7） | targetKey 坐标；move 任一端为 distro 即整体路由 | distro 写（同一守卫 + confined agent；move 两端版本复核） | super |
-| contains / processPath | parent/targetKey 坐标 | `contains` 按两个 UNC 的 POSIX 坐标判定；`processPath` 返回 UNC 宿主拼写 | super |
+| contains / processPath | parent/targetKey 坐标 | `contains` 按两个 UNC 的 POSIX 坐标判定；`processPath` 对发行版自有路径返回 UNC，对 `/mnt/<drive>` 盘符挂载返回 Windows 盘符路径 | super |
 
-未覆写的出口：本类覆写的是上表这 16 个方法，`fileUrl` 与
-`processPathFromHostPath` 沿用宿主实现——「按坐标路由」不等于接口全覆盖。
+未覆写的出口：本类覆写的是上表这 16 个方法，另加
+`processPathFromHostPath` 的盘符规范化；`fileUrl` 仍沿用宿主实现——
+「按坐标路由」不等于接口全覆盖。
 
 - `fileUrl` 由继承的实现从 `processPath` 派生
   （`pathToFileURL(this.processPath(target)).href`，`dsh-fs-local/lib/index.js:795-796`）：
-  `processPath` 现在返回 UNC 宿主拼写，Windows 上得到
-  `file://wsl.localhost/<distro>/<path>`。它仍不是客户端媒体 URL 的形态——
-  客户端 `fileMediaUrl` 拒绝 `\\` 开头的路径（§2.2）——真有消费者时需要
-  按需覆写。
-- `processPathFromHostPath` 也是宿主实现（绝对宿主路径取 `resolve`）。被路由的
-  `WslFileSystem` 自己有一份 distro 映射（`src/wsl-filesystem.ts:530`），那份映射不经
-  本路由。
+  发行版自有路径在 Windows 上得到 `file://wsl.localhost/<distro>/<path>`；
+  `/mnt/<drive>` 目标得到 `file:///C:/...` 的宿主盘符 URL。UNC 形态仍不是
+  客户端媒体 URL 的形态——客户端 `fileMediaUrl` 拒绝 `\\` 开头的路径
+  （§2.2）——真有消费者时需要按需覆写。
+- `processPathFromHostPath` 在继承实现之上把 `\\wsl.localhost\<distro>\mnt\<drive>\...`
+  归一化回 `C:\...`，其余绝对宿主路径取 `resolve`。被路由的 `WslFileSystem`
+  也有同样的宿主路径还原与 `processPathFromHostPath` 归一化。
 
 ### 2.2 有意的行为差异（对照原根 fs-sandbox）
 
@@ -89,16 +90,21 @@ home 缓存，所以同一个根平面可以同时服务多个发行版；`distr
   distro 侧写入自带更强的围栏（Linux 前缀包含 + confined agent 内核强制）。
   文档明示：若未来出现根平面写消费者，围栏语义需随行。
 - **UNC 目标的 `processPath` 返回宿主拼写（UNC）**：与随包宿主后端和会话后端
-  `WslFileSystem`（继承 `LocalFileSystem`）一致——它们都回答 `String(targetKey)`。
-  这是宿主路径消费者的硬契约：`session.openWorkspacePath` 与
+  `WslFileSystem` 一致——发行版自有路径回答 `String(targetKey)`，根与 `WslFileSystem`
+  都如此。这是宿主路径消费者的硬契约：`session.openWorkspacePath` 与
   `session.workspacePathApplications` 的 `verifyDesktopPath` 要求
-  `processPath(resolve(processPathFromHostPath(hostPath))) === hostPath`，而
-  `processPathFromHostPath` 是宿主实现（UNC 输入原样返回）。此前返回 Linux
+  `processPath(resolve(processPathFromHostPath(hostPath))) === hostPath`。此前返回 Linux
   形态时该往返永不闭合，WSL 工作区里「在应用中打开 / 在文件管理器中显示」对
   任何 distro 文件都以 `Path has no verified Host path` 拒绝（issue #37）；
   `ui-deliverables` 的交付物打开路由（`present-open.ts`）用同一等式，一并失败。
   workspace-files 的 change feed 与 `stat.absolutePath` 因此同为 UNC 形态，两者
-  一致；Linux 形态保留在目标的 `displayPath`（模型看到的那一面）。共享根
+  一致；Linux 形态保留在目标的 `displayPath`（模型看到的那一面）。
+  **Windows 盘符挂载是唯一例外**：`/mnt/<drive>/...` 物理上属于 Windows，
+  `processPath` 与 `processPathFromHostPath` 都还原成 `C:\...`；否则在 WSL preset
+  中打开 Windows 原生目录工作区时，工具结果、预览与 `present` 文件路径都是
+  `\\wsl.localhost\<distro>\mnt\c\...`，原生「在应用中打开」会把它当 WSL 共享
+  路径而不是 Windows 盘符路径，且 `verifyDesktopPath` 的往返无法闭合。
+  内部 `targetKey` 仍是 UNC，只改变宿主可见拼写。共享根
   （distro 根）保留 substrate 的尾分隔符：宿主 `resolve` 会去掉它，因此根目标
   通不过宿主路径校验；根目录本身不可 open/reveal（Windows 的 opener 也不接受
   共享根 URL），根下面的路径不受影响。
@@ -183,9 +189,9 @@ export `./fs-routing`）。config 承载两侧旋钮：宿主侧 `cwd`/`diffBasi
 （`wsl.exe --terminate <distro>`），根级对 UNC 目标的调用应 fail-closed 报
 `FS_IO_ERROR`（§2.3），而不是回落到 9P；同一次验证里宿主盘符路径照常工作。
 
-`changes` 与 `stat` 的 `absolutePath` 都来自 `ctx.fs.processPath`，现在同为
-UNC 宿主形态；两者一致，客户端归一化后可比对。Linux 形态只保留在目标的
-`displayPath`（模型读到的那一面）。
+`changes` 与 `stat` 的 `absolutePath` 都来自 `ctx.fs.processPath`：发行版自有
+路径同为 UNC 宿主形态，`/mnt/<drive>` 目标同为 Windows 盘符形态；两者一致，
+客户端归一化后可比对。Linux 形态只保留在目标的 `displayPath`（模型读到的那一面）。
 
 回退：`fs-routing` 是顶层行，可以在你自己的 profile 层
 （`$DSH_HOME/profiles/<name>/cordis.patch.yml`，按 id 覆盖插件行）里恢复随发的

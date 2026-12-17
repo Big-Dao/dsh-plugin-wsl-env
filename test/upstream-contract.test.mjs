@@ -313,18 +313,21 @@ test("runAudit reports preset parity drift and unreviewed upgrade guides", () =>
     const presetPath = join(upstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
     writeFileSync(presetPath, `${readFileSync(presetPath, "utf8")}          - id: brand-new-row\n            name: '@deepseek-ai/dsh-brand-new'\n`);
     mkdirSync(join(upstream, "docs", "upgrade-guide", `v${PINNED}`, "brand-new-breaking-change"), { recursive: true });
+    mkdirSync(join(upstream, "docs", "upgrade-guide", "v0.3.0-rc.3", "older-line-breaking-change"), { recursive: true });
   });
   try {
     const slug = `v${PINNED}/brand-new-breaking-change`;
+    const olderLineSlug = "v0.3.0-rc.3/older-line-breaking-change";
     const lax = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin });
     assert.equal(lax.ok, false);
     assert.ok(lax.errors.some((err) => err.includes("brand-new-row")));
-    assert.deepEqual(lax.upgrades.unreviewed, [slug]);
+    assert.deepEqual(lax.upgrades.unreviewed, [olderLineSlug, slug], "audit from engines.dsh, not the dev pin");
     assert.ok(lax.warnings.some((warn) => warn.includes(slug)));
 
     const strict = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin, strictUpgrades: true });
     assert.equal(strict.ok, false);
     assert.ok(strict.errors.some((err) => err.includes(slug)));
+    assert.ok(strict.errors.some((err) => err.includes(olderLineSlug)));
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

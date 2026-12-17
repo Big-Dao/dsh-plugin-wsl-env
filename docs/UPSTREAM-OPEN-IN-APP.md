@@ -1,11 +1,16 @@
 # Upstream: Host "Open in app" inherits `ELECTRON_RUN_AS_NODE`
 
-Status: observed on DSH Desktop `0.2.1-rc.3` (Windows x64, 2026-10-30);
-**not a defect of this plugin.** The Host process's open-in-app launcher
-inherits `ELECTRON_RUN_AS_NODE=1`, so Electron editors (VS Code, Cursor)
-start as Node, exit 1, and the UI reports launch-failed. File Explorer and
-other non-Electron launchers work. The failure is the same on a Windows
-folder and on a WSL UNC workspace.
+Status: historical incident, fixed upstream on the line this plugin now pins.
+Observed on DSH Desktop `0.2.1-rc.3` (Windows x64, 2026-10-30): the Host
+process's open-in-app launcher inherited `ELECTRON_RUN_AS_NODE=1`, so Electron
+editors (VS Code, Cursor) started as Node, exited 1, and the UI reported
+launch-failed; File Explorer and other non-Electron launchers worked. The
+current `0.3.0-rc` line (verified on `0.3.0-rc.4`'s resolver and installed
+`app.asar`) filters `ELECTRON_RUN_AS_NODE` from the editor child, so the
+shipped "Open in app" launches Electron editors normally on Windows-native
+workspaces. It still hands a WSL UNC workspace to the editor as that UNC
+folder instead of resolving it to `vscode-remote`, which is why the plugin
+bridge remains for WSL workspaces.
 
 Update 2026-11-06: the `0.2.1-rc.5` line cleared the flag in
 `launchDetachedApp` (`clearedElectronFlag`, extracted in
@@ -15,7 +20,8 @@ rc-line runtime.
 
 Update 2026-12-01: upstream re-fixed the regression on 2026-11-07
 (`a8ea5fcf81`, test `374ab6172a`), **first released in `0.2.3-alpha.1`**;
-the rc line (including rc.5) does not carry the fix. The installed
+the `0.2.x` rc line (including rc.5) did not carry the fix; the `0.3.0-rc`
+line does (`0.3.0-rc.4` verified). The installed
 application is now `0.2.3-alpha.3`, and its `app.asar` carries the new
 scrub shape — the open-in-app resolver filters the child environment with
 `name.toUpperCase() !== 'ELECTRON_RUN_AS_NODE'` (byte-verified against the
@@ -41,10 +47,10 @@ bridge remains the only path that lands in Remote-WSL.
 row (below) registers its own authenticated launch route and scrubs
 the editor child's environment (including `ELECTRON_RUN_AS_NODE`), so the plugin's
 **在 VS Code 中打开（WSL）** menu item works on an unpatched archive and lands in
-Remote-WSL. On the rc line the shipped "Open in app" item still inherits the
-flag and fails; the alpha line carries the upstream flag fix (see the
-2026-12-01 update above), but not the WSL URI resolution. The local archive
-patches described below are historical. `test/probe/open-in-app-patch.sh` now reports the plugin
+Remote-WSL. The `0.3.0-rc` line carries the upstream flag fix (see the
+2026-12-01 update above; verified on `0.3.0-rc.4`), but not the WSL URI
+resolution. The local archive patches described below are historical.
+`test/probe/open-in-app-patch.sh` now reports the plugin
 bridge's presence and the archive's state as diagnostic facts; it no longer
 prescribes re-patching, because an app upgrade cannot drop the plugin row.
 
@@ -89,6 +95,16 @@ first step becomes a no-op.
 Upstream ask, extended: besides clearing `ELECTRON_RUN_AS_NODE`, resolve a
 WSL UNC workspace to its `vscode-remote` URI for Electron editors, so the
 launched window is already in Remote-WSL.
+
+Plugin-side path correction (2026-12-17): when a Windows-native workspace is
+opened with the WSL preset, `WslFileSystem` maps `C:\...` to `/mnt/c/...` and
+its internal `targetKey` is `\\wsl.localhost\<distro>\mnt\c\...`. Inherited
+`processPath` handed that UNC spelling to host consumers, so tool results,
+presented files and the native open route sent the WSL share path instead of
+the Windows drive path (and `processPathFromHostPath` could not close the
+`verifyDesktopPath` round trip). `WslFileSystem` and `WslRoutingFileSystem`
+now answer the native `C:\...` path for `/mnt/<drive>` targets and normalize
+the UNC alias in `processPathFromHostPath`; internal `targetKey` stays UNC.
 
 User-facing note: [LIMITATIONS.md](LIMITATIONS.md#host-open-in-app).
 

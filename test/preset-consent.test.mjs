@@ -1,0 +1,239 @@
+/**
+ * Client-level explicit-consent checks for WSL mode on native Windows folders:
+ * session creation and preset selection block on the consent queue, the safe
+ * choice continues on the native preset, and only an explicit WSL approval
+ * writes the path to auto-preset.wslWindowsWorkspaces before continuing.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  createConsentStore, installPresetConsentGuards, isWindowsNativePath,
+} from "../client/preset-consent.js";
+
+const WINDOWS = "C:\\Users\\you\\proj";
+const WINDOWS_CHILD = "C:\\Users\\you\\proj\\sub";
+const OTHER = "C:\\Users\\you\\other";
+const WSL = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("isWindowsNativePath accepts drive and ordinary UNC paths, never WSL shares", () => {
+  assert.equal(isWindowsNativePath(WINDOWS), true);
+  assert.equal(isWindowsNativePath("D:/work"), true);
+  assert.equal(isWindowsNativePath("\\\\server\\share\\folder"), true);
+  assert.equal(isWindowsNativePath(WSL), false);
+  assert.equal(isWindowsNativePath("\\\\wsl$\\Ubuntu\\home"), false);
+  assert.equal(isWindowsNativePath("/home/you"), false);
+  assert.equal(isWindowsNativePath(undefined), false);
+});
+
+test("the consent store queues requests and only settles from an explicit answer", async () => {
+  const store = createConsentStore();
+  assert.equal(store.get(), null);
+  /** @type {string[]} */
+  const seen = [];
+  const first = store.ask({ kind: "create", path: WINDOWS }).then((choice) => { seen.push("first:" + choice); });
+  const second = store.ask({ kind: "select", path: OTHER }).then((choice) => { seen.push("second:" + choice); });
+  assert.equal(store.get()?.path, WINDOWS);
+  store.answer(999, "wsl");
+  assert.deepEqual(seen, [], "an answer for an unknown id is ignored");
+  const firstRequest = store.get();
+  assert.ok(firstRequest !== null);
+  store.answer(firstRequest.id, "native");
+  await first;
+  assert.equal(store.get()?.path, OTHER);
+  const secondRequest = store.get();
+  assert.ok(secondRequest !== null);
+  store.answer(secondRequest.id, "wsl");
+  await second;
+  assert.deepEqual(seen, ["first:native", "second:wsl"]);
+  assert.equal(store.get(), null);
+});
+
+/**
+ * Fake client services around one mutable auto-preset settings namespace.
+ * @param {{ sessions?: Record<string, { cwd?: string }> }} [options] - session summary map.
+ */
+const harness = ({ sessions: summaries = {} } = {}) => {
+  const state = { windowsWorkspaces: /** @type {string[]} */ ([]), wslWindowsWorkspaces: /** @type {string[]} */ ([]), preset: "wsl" };
+  let revision = 1;
+  /** @type {any[]} */
+  const updates = [];
+  /** @type {any[]} */
+  const created = [];
+  /** @type {any[][]} */
+  const selected = [];
+  /** @type {Set<string>} */
+  const seenSettings = new Set();
+  const sessions = {
+    list: { getSnapshot: () => ({ byId: summaries }) },
+    create: async (/** @type {any} */ opts) => { created.push(opts); return "new-session"; },
+  };
+  const presets = {
+    list: async () => ({ ok: true, value: { presets: [{ id: "wsl", isDefault: true }, { id: "standard" }, { id: "minimal" }] } }),
+  };
+  // Like the real RemoteNamespaceService, select is an own getter-only
+  // accessor returning a fresh function per read; plain assignment throws.
+  Object.defineProperty(presets, "select", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return async (/** @type {string} */ id, /** @type {string} */ preset) => {
+        selected.push([id, preset]);
+        return { ok: true, value: preset };
+      };
+    },
+  });
+  const settings = {
+    describe: async () => ({
+      ok: true,
+      value: { writable: true, namespaces: [{ ns: "auto-preset", revision, value: { ...state } }] },
+    }),
+    update: async (/** @type {string} */ ns, /** @type {Record<string, unknown>} */ patch, /** @type {number} */ rev) => {
+      updates.push([ns, patch, rev]);
+      seenSettings.add(ns);
+      Object.assign(state, patch);
+      revision += 1;
+      return { ok: true };
+    },
+  };
+  const services = {
+    sessions,
+    "remote.agentPresets": presets,
+    "remote.settings": settings,
+    workspaces: { list: { getSnapshot: () => ({ phase: "ready", items: [{ workspaceId: "ws", path: WINDOWS, sessionIds: [] }] }) } },
+  };
+  // Cordis exposes traceable proxies: writes through the proxy land on a
+  // per-call shadow receiver, not the real implementation object.
+  /** @param {object} target */
+  const traceable = (target) => {
+    const shadow = {};
+    return new Proxy(target, {
+      get(t, prop, receiver) {
+        if (prop === Symbol.for("cordis.original")) return t;
+        const value = Reflect.get(t, prop, receiver);
+        return typeof value === "function" ? value.bind(t) : value;
+      },
+      set(t, prop, value) {
+        return Reflect.set(t, prop, value, shadow);
+      },
+    });
+  };
+  const views = Object.fromEntries(Object.entries(services).map(([name, value]) => [name, traceable(value)]));
+  const ctx = /** @type {any} */ ({ get: (/** @type {string} */ name) => views[name] });
+  return { ctx, state, updates, created, selected, sessions, presets };
+};
+
+test("creating a session on a Windows folder with WSL default blocks until native is chosen", async () => {
+  const h = harness();
+  const prompt = createConsentStore();
+  const restore = installPresetConsentGuards(h.ctx, { prompt });
+  const pendingCreate = h.ctx.get("sessions").create({ workspaceId: "ws" });
+  await tick();
+  assert.equal(h.created.length, 0, "the original create must wait for consent");
+  const request = prompt.get();
+  assert.ok(request !== null);
+  assert.equal(request?.kind, "create");
+  assert.equal(request?.path, WINDOWS);
+  prompt.answer(request.id, "native");
+  assert.equal(await pendingCreate, "new-session");
+  assert.equal(h.created.length, 1);
+  assert.equal(h.created[0].agentPreset, "standard", "the safe choice continues on the host preset");
+  assert.deepEqual(h.state.wslWindowsWorkspaces, [], "native choice records no WSL approval");
+  restore();
+});
+
+test("WSL is used on a Windows folder only after explicit approval, then remembered and revocable in settings", async () => {
+  const h = harness();
+  const prompt = createConsentStore();
+  const restore = installPresetConsentGuards(h.ctx, { prompt });
+  const pending = h.ctx.get("sessions").create({ cwd: WINDOWS, agentPreset: "wsl" });
+  await tick();
+  assert.equal(h.created.length, 0);
+  const request = prompt.get();
+  assert.ok(request !== null);
+  assert.equal(request?.kind, "create");
+  assert.equal(h.updates.length, 0, "opening the modal alone never writes consent");
+  prompt.answer(request.id, "wsl");
+  assert.equal(await pending, "new-session");
+  assert.deepEqual(h.state.wslWindowsWorkspaces, [WINDOWS]);
+  assert.equal(h.updates.length, 1);
+  assert.equal(h.created[0].agentPreset, "wsl");
+  assert.equal(h.created[0].cwd, WINDOWS);
+
+  const child = h.ctx.get("sessions").create({ cwd: WINDOWS_CHILD, agentPreset: "wsl" });
+  assert.equal(await child, "new-session", "an approved folder covers its children without asking again");
+  assert.equal(h.created[1].agentPreset, "wsl");
+  assert.equal(prompt.get(), null);
+
+  h.state.wslWindowsWorkspaces = [];
+  const again = h.ctx.get("sessions").create({ cwd: WINDOWS_CHILD, agentPreset: "wsl" });
+  await tick();
+  assert.equal(h.created.length, 2, "revoking the approval in settings makes the prompt return");
+  const current = prompt.get();
+  assert.ok(current !== null);
+  prompt.answer(current.id, "native");
+  await again;
+  assert.equal(h.created[2].agentPreset, "standard");
+  restore();
+});
+
+test("an explicitly selected WSL preset on a blank Windows session also requires consent", async () => {
+  const h = harness({ sessions: { s1: { cwd: WINDOWS } } });
+  const prompt = createConsentStore();
+  const restore = installPresetConsentGuards(h.ctx, { prompt });
+  const first = h.ctx.get("remote.agentPresets").select("s1", "wsl");
+  await tick();
+  assert.deepEqual(h.selected, [], "select waits for consent");
+  const request = prompt.get();
+  assert.ok(request !== null);
+  assert.equal(request?.kind, "select");
+  prompt.answer(request.id, "native");
+  assert.deepEqual(await first, { ok: true, value: "standard" });
+  assert.deepEqual(h.selected, [["s1", "standard"]]);
+  assert.deepEqual(h.state.wslWindowsWorkspaces, []);
+
+  const second = h.ctx.get("remote.agentPresets").select("s1", "wsl");
+  await tick();
+  const secondRequest = prompt.get();
+  assert.ok(secondRequest !== null);
+  prompt.answer(secondRequest.id, "wsl");
+  assert.deepEqual(await second, { ok: true, value: "wsl" });
+  assert.deepEqual(h.selected[1], ["s1", "wsl"]);
+  assert.deepEqual(h.state.wslWindowsWorkspaces, [WINDOWS]);
+  restore();
+});
+
+test("non-WSL paths, other presets, and approved folders bypass the prompt", async () => {
+  const h = harness({ sessions: { distro: { cwd: WSL }, native: { cwd: WINDOWS } } });
+  h.state.wslWindowsWorkspaces = [WINDOWS];
+  const prompt = createConsentStore();
+  const restore = installPresetConsentGuards(h.ctx, { prompt });
+  await h.sessions.create({ cwd: WSL, agentPreset: "wsl" });
+  await h.sessions.create({ cwd: WINDOWS, agentPreset: "wsl" });
+  await h.sessions.create({ cwd: WINDOWS, agentPreset: "minimal" });
+  await h.ctx.get("remote.agentPresets").select("distro", "wsl");
+  await h.ctx.get("remote.agentPresets").select("native", "wsl");
+  await h.ctx.get("remote.agentPresets").select("native", "minimal");
+  assert.equal(prompt.get(), null, "none of these actions prompts");
+  assert.equal(h.created.length, 3);
+  assert.equal(h.selected.length, 3);
+  restore();
+});
+
+test("disposing the guard restores both original client methods", async () => {
+  const h = harness();
+  const sessions = h.sessions;
+  const presets = h.presets;
+  const originalCreate = sessions.create;
+  const originalSelect = Object.getOwnPropertyDescriptor(presets, "select");
+  const prompt = createConsentStore();
+  const restore = installPresetConsentGuards(h.ctx, { prompt });
+  assert.notEqual(sessions.create, originalCreate);
+  const replaced = Object.getOwnPropertyDescriptor(presets, "select");
+  assert.equal(typeof replaced?.value, "function", "the getter-only remote method was replaced with a data method");
+  assert.equal(replaced?.get, undefined);
+  restore();
+  assert.equal(sessions.create, originalCreate);
+  assert.equal(Object.getOwnPropertyDescriptor(presets, "select")?.get, originalSelect?.get);
+  assert.equal(Object.getOwnPropertyDescriptor(presets, "select")?.value, undefined);
+});

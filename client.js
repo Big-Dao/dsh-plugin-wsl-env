@@ -18,6 +18,7 @@
   var PANEL_ORDER = 25;
   var AUTO_PRESET_ENTRY = "auto-preset";
   var WINDOWS_FIELD = "windowsWorkspaces";
+  var WSL_WINDOWS_FIELD = "wslWindowsWorkspaces";
   var UNC_RE = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(?:\\([\s\S]*))?$/i;
   var IN_FLIGHT = /* @__PURE__ */ new Set(["checking", "fullChecking", "repairing", "installing", "systemFixing", "refreshing"]);
   var service = (ctx, name) => {
@@ -65,11 +66,23 @@
       /** @type {unknown[]} */
       entry.value && Array.isArray(entry.value[WINDOWS_FIELD]) ? entry.value[WINDOWS_FIELD] : []
     );
+    const approved = (
+      /** @type {unknown[]} */
+      entry.value && Array.isArray(entry.value[WSL_WINDOWS_FIELD]) ? entry.value[WSL_WINDOWS_FIELD] : []
+    );
     const preset = entry.value && typeof entry.value.preset === "string" ? entry.value.preset : "";
-    return { entry, paths: (
-      /** @type {string[]} */
-      configured.filter((path) => typeof path === "string")
-    ), preset };
+    return {
+      entry,
+      paths: (
+        /** @type {string[]} */
+        configured.filter((path) => typeof path === "string")
+      ),
+      wslWindows: (
+        /** @type {string[]} */
+        approved.filter((path) => typeof path === "string")
+      ),
+      preset
+    };
   };
   var PRESET_FALLBACK = "wsl";
   var isWindowsAccessPath = (cwd, paths) => {
@@ -373,6 +386,18 @@
     "prompt.remote": "Remote WSL (recommended)",
     "prompt.windows": "Windows access (via the 9p share)",
     "prompt.foot": "Windows access opens the folder as a plain Windows share: it does not enable the distro execution environment, reads and writes cross 9p and are slower, but suit using only the Windows toolchain. The choice is recorded in the plugin config and applies to new sessions in this workspace too.",
+    "consent.aria": "Confirm using WSL mode on a Windows folder",
+    "consent.title": "Use WSL mode on a Windows folder?",
+    "consent.lead": "High-impact environment choice — explicit approval required",
+    "consent.body": "This workspace is on the native Windows filesystem:",
+    "consent.point1": "WSL mode runs commands, file operations, and terminals in the Linux distro instead of Windows.",
+    "consent.point2": "The Windows folder is reached through /mnt/<drive>: access is slower, and Windows tools or external-app opening may fail.",
+    "consent.point3": "Approval is remembered for this folder in auto-preset → wslWindowsWorkspaces until you remove it.",
+    "consent.recommended": "Use Windows native mode (recommended)",
+    "consent.or": "Only continue with WSL if you explicitly agree:",
+    "consent.check": "I understand the impact and explicitly agree to use WSL mode for this Windows folder.",
+    "consent.wsl": "I agree — continue with WSL mode",
+    "consent.foot": "Esc or clicking the backdrop chooses Windows native mode. No WSL session is created on Windows until you tick the box and press the agree button.",
     "menu.open": "Open in VS Code (WSL)",
     "menu.openFailed": "Opening in VS Code failed",
     "menu.openHttpFailed": "Open failed (HTTP {status})",
@@ -778,6 +803,18 @@
     "prompt.remote": "Remote WSL（推荐）",
     "prompt.windows": "Windows 访问（经 9p 共享）",
     "prompt.foot": "Windows 访问把该文件夹当作普通 Windows 共享打开：不启用发行版执行环境，读写经过 9p，较慢，但适合只想用 Windows 工具链的场景。选择会记录到插件配置，之后在该工作区新建的会话同样生效。",
+    "consent.aria": "确认在 Windows 文件夹上使用 WSL 模式",
+    "consent.title": "要在 Windows 文件系统上使用 WSL 模式吗？",
+    "consent.lead": "影响很大的环境选择，必须由你明确同意",
+    "consent.body": "这个工作区位于 Windows 原生文件系统，而不是 WSL 发行版目录：",
+    "consent.point1": "WSL 模式下，命令、文件读写和终端都进入 Linux 发行版，而不是 Windows。",
+    "consent.point2": "Windows 文件夹要经 /mnt/<盘符> 访问，速度较慢，Windows 工具或外部应用打开可能失败。",
+    "consent.point3": "同意后会按此文件夹记录在 auto-preset → wslWindowsWorkspaces 中，直到你手动移除。",
+    "consent.recommended": "使用 Windows 原生模式（推荐）",
+    "consent.or": "只有你明确同意，才继续使用 WSL：",
+    "consent.check": "我已了解上述影响，并明确同意在这个 Windows 文件夹上使用 WSL 模式。",
+    "consent.wsl": "我已知晓并同意，继续用 WSL 模式",
+    "consent.foot": "按 Esc 或点击遮罩都会选择 Windows 原生模式。未勾选同意并点击确认前，不会在 Windows 路径上创建 WSL 会话。",
     "menu.open": "在 VS Code 中打开（WSL）",
     "menu.openFailed": "在 VS Code 中打开失败",
     "menu.openHttpFailed": "打开失败（HTTP {status}）",
@@ -1595,7 +1632,7 @@
     const describe = await settings.describe();
     const view = accessViewOf(describe);
     if (view === void 0) return { ok: false, message: t("service.autoPresetUnwritable") };
-    return { ok: true, paths: view.paths, preset: view.preset };
+    return { ok: true, paths: view.paths, wslWindows: view.wslWindows, preset: view.preset };
   };
   var writeAccess = async (ctx, paths) => {
     const t = makeT(ctx);
@@ -1606,6 +1643,17 @@
     if (view === void 0) return t("service.autoPresetUnwritable");
     const patch = { [WINDOWS_FIELD]: paths };
     const answer = await settings.update(view.entry.ns, patch, view.entry.revision);
+    if (answer.ok !== true) return answer.error?.message ?? t("service.settingsWriteRefused");
+    return void 0;
+  };
+  var writeWslConsent = async (ctx, paths) => {
+    const t = makeT(ctx);
+    const settings = service(ctx, "remote.settings");
+    if (settings === void 0) return t("service.settingsUnavailable");
+    const describe = await settings.describe();
+    const view = accessViewOf(describe);
+    if (view === void 0) return t("service.autoPresetUnwritable");
+    const answer = await settings.update(view.entry.ns, { [WSL_WINDOWS_FIELD]: paths }, view.entry.revision);
     if (answer.ok !== true) return answer.error?.message ?? t("service.settingsWriteRefused");
     return void 0;
   };
@@ -3463,6 +3511,340 @@
     return { accessPrompt, AccessPrompt };
   }
 
+  // client/preset-consent.js
+  function rawService(value) {
+    let current = value;
+    for (let depth = 0; depth < 8; depth += 1) {
+      const inner = current === null || typeof current !== "object" && typeof current !== "function" ? void 0 : Reflect.get(current, Symbol.for("cordis.original"));
+      if (inner === void 0 || inner === current) return current;
+      current = inner;
+    }
+    return current;
+  }
+  function replaceMethod(target, name, wrapped) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, name);
+    if (descriptor === void 0 || "value" in descriptor && descriptor.writable === true) {
+      const original = Reflect.get(target, name);
+      if (typeof original !== "function") return void 0;
+      Reflect.set(target, name, wrapped);
+      return () => {
+        if (Reflect.get(target, name) === wrapped) Reflect.set(target, name, original);
+      };
+    }
+    if (descriptor.configurable !== true) return void 0;
+    Object.defineProperty(target, name, {
+      configurable: true,
+      enumerable: descriptor.enumerable ?? true,
+      writable: true,
+      value: wrapped
+    });
+    return () => {
+      Object.defineProperty(target, name, descriptor);
+    };
+  }
+  function isWindowsNativePath(value) {
+    if (typeof value !== "string" || value.length === 0 || isWslUnc(value)) return false;
+    return /^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]+\\[^\\]+/.test(value);
+  }
+  function createConsentStore() {
+    const queue = [];
+    let sequence = 0;
+    const listeners = /* @__PURE__ */ new Set();
+    let current = null;
+    const emit = () => {
+      current = queue[0] ?? null;
+      for (const listener of listeners) listener();
+    };
+    return {
+      ask(request) {
+        return new Promise((resolve) => {
+          sequence += 1;
+          queue.push({ ...request, id: sequence, resolve });
+          emit();
+        });
+      },
+      answer(id, choice) {
+        const head = queue[0];
+        if (head === void 0 || head.id !== id) return;
+        const item = queue.shift();
+        if (item === void 0) return;
+        item.resolve(choice === "wsl" ? "wsl" : "native");
+        emit();
+      },
+      get() {
+        return current;
+      },
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      }
+    };
+  }
+  async function defaultPresetId(ctx) {
+    const presets = service(ctx, "remote.agentPresets");
+    if (presets === void 0) return void 0;
+    try {
+      const roster = await presets.list();
+      if (roster.ok !== true) return void 0;
+      const entries = Array.isArray(roster.value?.presets) ? roster.value.presets : [];
+      return entries.find((entry) => entry && entry.isDefault === true)?.id;
+    } catch {
+      return void 0;
+    }
+  }
+  function workspacePath(ctx, opts) {
+    if (typeof opts.cwd === "string") return opts.cwd;
+    if (typeof opts.workspaceId !== "string") return void 0;
+    const workspaces = service(ctx, "workspaces");
+    const snapshot = workspaces?.list.getSnapshot();
+    return snapshot?.items?.find((item) => item.workspaceId === opts.workspaceId)?.path;
+  }
+  async function rememberConsent(ctx, cwd) {
+    const access = await readAccess(ctx);
+    if (access.ok !== true) throw new Error(access.message);
+    const paths = Array.isArray(access.wslWindows) ? access.wslWindows : [];
+    if (paths.some((entry) => samePath(entry, cwd))) return;
+    const failure = await writeWslConsent(ctx, [...paths, cwd]);
+    if (failure !== void 0) throw new Error(failure);
+  }
+  function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard" }) {
+    const restore = [];
+    const sessions = (
+      /** @type {ClientSessionsService | undefined} */
+      rawService(service(ctx, "sessions"))
+    );
+    const originalCreate = sessions?.create;
+    if (sessions !== void 0 && typeof originalCreate === "function") {
+      const wrappedCreate = async (opts = {}) => {
+        const cwd = workspacePath(ctx, opts);
+        if (cwd === void 0 || !isWindowsNativePath(cwd)) return originalCreate.call(sessions, opts);
+        const access = await readAccess(ctx);
+        const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;
+        const resolved = typeof opts.agentPreset === "string" ? opts.agentPreset : await defaultPresetId(ctx);
+        if (resolved !== target) return originalCreate.call(sessions, opts);
+        if (access.ok === true && Array.isArray(access.wslWindows) && isWindowsAccessPath(cwd, access.wslWindows)) {
+          return originalCreate.call(sessions, opts);
+        }
+        const choice = await prompt.ask({ kind: "create", path: cwd, target, hostPreset });
+        if (choice === "wsl") {
+          await rememberConsent(ctx, cwd);
+          return originalCreate.call(sessions, { ...opts, agentPreset: target });
+        }
+        return originalCreate.call(sessions, { ...opts, agentPreset: hostPreset });
+      };
+      const undo = replaceMethod(sessions, "create", wrappedCreate);
+      if (undo !== void 0) restore.push(undo);
+    }
+    const presets = (
+      /** @type {ClientPresetService | undefined} */
+      rawService(service(ctx, "remote.agentPresets"))
+    );
+    const originalSelect = presets?.select;
+    if (presets !== void 0 && typeof originalSelect === "function") {
+      const wrappedSelect = async (sessionId, presetId) => {
+        const summaries = (
+          /** @type {ClientSessionsService | undefined} */
+          rawService(service(ctx, "sessions"))?.list.getSnapshot()?.byId
+        );
+        const cwd = summaries?.[sessionId]?.cwd;
+        if (cwd === void 0 || !isWindowsNativePath(cwd) || presetId !== PRESET_FALLBACK) return originalSelect.call(presets, sessionId, presetId);
+        const access = await readAccess(ctx);
+        const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;
+        if (presetId !== target) return originalSelect.call(presets, sessionId, presetId);
+        if (access.ok === true && Array.isArray(access.wslWindows) && isWindowsAccessPath(cwd, access.wslWindows)) {
+          return originalSelect.call(presets, sessionId, presetId);
+        }
+        const choice = await prompt.ask({ kind: "select", path: cwd, target, hostPreset, sessionId });
+        if (choice === "wsl") {
+          await rememberConsent(ctx, cwd);
+          return originalSelect.call(presets, sessionId, presetId);
+        }
+        return originalSelect.call(presets, sessionId, hostPreset);
+      };
+      const undo = replaceMethod(presets, "select", wrappedSelect);
+      if (undo !== void 0) restore.push(undo);
+    }
+    return () => {
+      for (const undo of restore.splice(0)) undo();
+    };
+  }
+  function createPresetConsent(react, { useTranslate, Btn }) {
+    const h = react.createElement;
+    const { useState, useEffect, useRef } = react;
+    const prompt = createConsentStore();
+    function PresetConsentPrompt({ ctx }) {
+      const t = useTranslate(ctx);
+      const [request, setRequest] = useState(prompt.get());
+      const [agreed, setAgreed] = useState(false);
+      const dialogRef = useRef(
+        /** @type {ClientElement | null} */
+        null
+      );
+      useEffect(() => prompt.subscribe(() => {
+        setRequest(prompt.get());
+        setAgreed(false);
+      }), []);
+      useEffect(() => {
+        if (request === null) return void 0;
+        const previous = platform.document.activeElement ?? null;
+        dialogRef.current?.querySelector?.("button:not([disabled])")?.focus?.();
+        const onKey = (event) => {
+          if (event.key === "Escape") {
+            event.preventDefault?.();
+            prompt.answer(
+              /** @type {number} */
+              request.id,
+              "native"
+            );
+          }
+        };
+        platform.document.addEventListener("keydown", onKey);
+        return () => {
+          platform.document.removeEventListener("keydown", onKey);
+          previous?.focus?.();
+        };
+      }, [request]);
+      if (request === null) return null;
+      const id = (
+        /** @type {number} */
+        request.id
+      );
+      const chooseNative = () => {
+        prompt.answer(id, "native");
+      };
+      return h(
+        "div",
+        {
+          "data-wsl-consent-backdrop": "",
+          /** @param {ClientMouseEvent} event - backdrop click. */
+          onClick: (event) => {
+            if (event.target === event.currentTarget) chooseNative();
+          },
+          style: {
+            position: "fixed",
+            inset: 0,
+            zIndex: 1100,
+            pointerEvents: "auto",
+            background: "rgba(0, 0, 0, 0.68)",
+            backdropFilter: "blur(3px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 24
+          }
+        },
+        h(
+          "div",
+          {
+            ref: dialogRef,
+            role: "alertdialog",
+            "aria-modal": "true",
+            "aria-label": t("consent.aria"),
+            "data-wsl-consent-dialog": "",
+            style: {
+              width: 580,
+              maxWidth: "100%",
+              boxSizing: "border-box",
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              padding: "20px 22px 18px",
+              borderRadius: 16,
+              background: "var(--dsh-bg, #1f1f1f)",
+              color: "inherit",
+              border: "2px solid #f59e0b",
+              boxShadow: "0 0 0 4px rgba(245, 158, 11, 0.2), 0 24px 72px rgba(0, 0, 0, 0.7)",
+              fontSize: 13
+            }
+          },
+          h(
+            "div",
+            { style: { display: "flex", alignItems: "center", gap: 10 } },
+            h("span", {
+              "aria-hidden": true,
+              style: {
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 34,
+                height: 34,
+                borderRadius: "50%",
+                flex: "0 0 auto",
+                background: "#f59e0b",
+                color: "#1a1300",
+                fontSize: 22,
+                fontWeight: 800
+              }
+            }, "!"),
+            h("div", { style: { fontSize: 18, fontWeight: 700, lineHeight: 1.3 } }, t("consent.title"))
+          ),
+          h("div", { style: { color: "#fbbf24", fontSize: 13, fontWeight: 600 } }, t("consent.lead")),
+          h("div", {
+            style: {
+              fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+              fontSize: 12,
+              wordBreak: "break-all",
+              padding: "8px 10px",
+              borderRadius: 8,
+              borderLeft: "4px solid #f59e0b",
+              background: "rgba(245, 158, 11, 0.12)"
+            }
+          }, String(request.path)),
+          h("div", { style: { fontSize: 13, fontWeight: 600 } }, t("consent.body")),
+          h(
+            "div",
+            { style: { display: "flex", flexDirection: "column", gap: 6, fontSize: 12.5, opacity: 0.92 } },
+            h("div", null, "• " + t("consent.point1")),
+            h("div", null, "• " + t("consent.point2")),
+            h("div", null, "• " + t("consent.point3"))
+          ),
+          h(
+            "div",
+            { style: { display: "flex", flexDirection: "column", gap: 8, marginTop: 4 } },
+            h(Btn, { label: t("consent.recommended"), primary: true, onClick: chooseNative }),
+            h("div", { style: { fontSize: 12.5, fontWeight: 600, marginTop: 4 } }, t("consent.or")),
+            h(
+              "label",
+              {
+                style: {
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 8,
+                  cursor: "pointer",
+                  padding: "9px 10px",
+                  borderRadius: 8,
+                  border: "1px solid rgba(245, 158, 11, 0.55)",
+                  background: agreed ? "rgba(245, 158, 11, 0.14)" : "transparent",
+                  fontSize: 12.5
+                }
+              },
+              h("input", {
+                type: "checkbox",
+                checked: agreed,
+                "data-wsl-consent-check": "",
+                style: { marginTop: 2 },
+                /** @param {{ target?: { checked?: boolean } }} event - checkbox change. */
+                onChange: (event) => setAgreed(Boolean(event?.target?.checked))
+              }),
+              t("consent.check")
+            ),
+            h(Btn, {
+              label: t("consent.wsl"),
+              disabled: !agreed,
+              onClick: () => {
+                if (agreed) prompt.answer(id, "wsl");
+              }
+            })
+          ),
+          h("div", { style: { fontSize: 11.5, opacity: 0.6, lineHeight: 1.5 } }, t("consent.foot"))
+        )
+      );
+    }
+    return { consentPrompt: prompt, PresetConsentPrompt, installPresetConsentGuards };
+  }
+
   // client/index.js
   platform.window.__ModuleLoader__.load({
     id: "dsh-plugin-wsl-env",
@@ -3478,6 +3860,7 @@
       const { AccessModeBanner, AccessModeBadge } = createAccessMode(react, { useTranslate, Btn });
       const WslPanel = createWslPanel(react, ui, { useTranslate });
       const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
+      const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards: installPresetConsentGuards2 } = createPresetConsent(react, { useTranslate, Btn });
       const watchWorkspaces = (ctx) => {
         const workspaces = service(ctx, "workspaces");
         if (workspaces === void 0) return void 0;
@@ -3539,9 +3922,16 @@
               { name: "shell.overlay", id: "wsl-access-choice", order: 100 },
               () => h(AccessPrompt, { ctx })
             );
+            yield ctx.slots.register(
+              { name: "shell.overlay", id: "wsl-preset-consent", order: 110 },
+              () => h(PresetConsentPrompt, { ctx })
+            );
           });
           ctx.inject([], (scope) => {
             scope.effect(() => registerDirectoryFlow(ctx), "wsl-env: directory browser");
+          });
+          ctx.inject(["sessions"], (scope) => {
+            scope.effect(() => installPresetConsentGuards2(ctx, { prompt: consentPrompt }), "wsl-env: Windows WSL consent guard");
           });
           ctx.inject(["contextMenus", "sessions"], (scope) => {
             scope.effect(() => scope.contextMenus.register({

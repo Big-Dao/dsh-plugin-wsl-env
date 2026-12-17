@@ -407,6 +407,44 @@ The shell/fs/sandbox/exec-host seams needed no adaptation; only the prompt
 adapter above changed. The floor is not raised: those seams are unchanged
 from rc.1 through rc.3, and `engines.dsh` alone decides admission.
 
+## 0.3.0-rc.4 pin bump (2026-12-17)
+
+The dev pins and the `pnpm-workspace.yaml` override list moved to
+`0.3.0-rc.4`; the vendor pins (cordis 4.2.1, include/loader 1.2.1,
+schemastery 3.20.1) and the `>=0.3.0-rc.1` peer floors/`engines.dsh` stay
+where they were. The line is four commits past rc.3. All 450 changed
+`package.json` files differ only in `version`; the other twelve changed files
+are docs, tests, a session snapshot, and two runtime files.
+
+- `dsh-tool-bash` now accepts an omitted `description` during execution and
+  replays while keeping it required in the model-facing schema; the terminal
+  card model classifies a description-less bash call as a persistent shell
+  unless its recorded `meta.cwd` identifies a one-shot call. This plugin
+  mounts the upstream `tool-bash` row unchanged and reads neither
+  `terminal-card-model` nor `dsh-tool-bash`; `bash-local`, `fs-local`,
+  `dsh-util-file-operations`, `dsh-exec-host` and the shell executor
+  interface are unchanged in rc.4.
+- `packages/bundle/web-app/presets/standard.patch.yml` is byte-identical to
+  the rc.3 snapshot, so `preset-wsl` needed no regeneration; the fixture is
+  renamed to `test/fixtures/standard.patch.dsh-0.3.0-rc.4.yml`.
+- There is no `upgrade-guide/v0.3.0-rc.3/` directory in this tag and no new
+  guide at or above the peer floor; `REVIEWED_UPGRADE_GUIDES` is unchanged.
+
+`scripts/check-upstream-contract.mjs --upstream <rc.4 tree>` passes every leg.
+The next-line preparation from the same day is separate from this release:
+`wsl_doctor` now reads both the rc.4 `toolExecHosts.selectionOf(session)`
+shape and the master `execHostPolicy.currentHost(session)` shape (preferring
+the new service when mounted), `scripts/preset-sync.mjs --write` can
+regenerate `preset-wsl` from a newer snapshot with byte-level parity
+validation, and the weekly upstream-contract canary fails on unreviewed
+guides as well as preset drift, auditing from the declared `engines.dsh` floor
+instead of the dev pin so guides filed under an earlier version directory are
+not missed. The master-only guides (including the five under
+`v0.3.0-rc.3/`) and master preset changes are not part of rc.4; they will be
+landed with the next upstream release that ships them. The optional
+exec-host example and its prose still name the rc.4 `tool-exec-host` row and
+`allowHostSwitch`; update them with the rename once that release ships.
+
 ## Maintenance
 
 When a peer floor or dev pin moves in `package.json`, re-run the comparison

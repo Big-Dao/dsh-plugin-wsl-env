@@ -310,6 +310,14 @@ export declare class WslRoutingFileSystem extends LocalFileSystem {
      * and `contains` still compares POSIX coordinates; only this accessor — the
      * one the Host's path-taking consumers read — speaks host spelling.
      *
+     * A target under the Windows drive automount (`/mnt/<drive>/...`) is the
+     * exception to the UNC answer: it physically belongs to Windows, so this
+     * accessor answers its native `C:\...` spelling (and
+     * `processPathFromHostPath` normalizes the UNC alias the same way). Native
+     * openers and `verifyDesktopPath` need that drive spelling for files in a
+     * Windows-native workspace opened through the WSL preset; the internal
+     * `targetKey` still stays UNC for substrate I/O.
+     *
      * The share root is deliberately left alone: `posixToUnc(distro, "/")`
      * renders `\\wsl.localhost\<distro>\` with a trailing separator, and the
      * Host's `path.resolve` drops it, so the Host-path check refuses the root
@@ -318,9 +326,24 @@ export declare class WslRoutingFileSystem extends LocalFileSystem {
      * `file://wsl.localhost/<distro>`). Paths inside the distro are unaffected.
      *
      * @param target - the resolved target.
-     * @returns the canonical UNC for a distro target, the host path otherwise.
+     * @returns the Windows drive path for a drive-mounted distro target, the
+     *   canonical UNC for other distro targets, and the host path otherwise.
      */
     processPath(target: FsTarget): string;
+    /**
+     * Normalize a Windows drive's UNC alias back to its native Windows spelling
+     * before handing the path to a host consumer.
+     *
+     * `\\wsl.localhost\<distro>\mnt\c\...` names the same file as `C:\...`
+     * through the distro view; returning the drive path keeps the
+     * `processPath(resolve(processPathFromHostPath(hostPath))) === hostPath`
+     * round trip closed for a Windows-native file. Other WSL paths keep the
+     * inherited host resolution unchanged.
+     *
+     * @param hostPath - an absolute host path.
+     * @returns the normalized host path, or undefined when it cannot be mapped.
+     */
+    processPathFromHostPath(hostPath: string): string | undefined;
 }
 /**
  * The row the loader mounts: registers {@link WslRoutingFileSystem} under the

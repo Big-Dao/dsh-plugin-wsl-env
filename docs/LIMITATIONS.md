@@ -547,25 +547,30 @@ sandbox's security statement: `enforcement: partial` is untouched.
 
 ## Host "Open in app"
 
-- **The plugin's "Open in VS Code (WSL)" menu item works; the shipped "Open in
-  app" item still does not.** The `wsl-open-in-app` row scrubs the **editor
-  child's** environment with the host `scrubbedParentEnv()` rule — keys
-  matching `KEY`/`PASSWORD`/`SECRET`/`TOKEN` (case-insensitive) and the `DSH_*`
-  namespace — and drops `ELECTRON_RUN_AS_NODE`, so VS Code starts as an
-  application; the route converts a WSL UNC workspace to its
-  `vscode-remote` URI and the editor lands in Remote-WSL. The scrub is
+- **Native “Open in app” works for Windows-native workspaces; WSL workspaces
+  keep the plugin bridge.** Upstream clears `ELECTRON_RUN_AS_NODE` in the
+  editor child from `0.3.0-rc.1` (including `rc.4`), so the shipped item starts
+  Electron apps normally on a Windows folder. The `wsl-open-in-app` row keeps
+  the **Open in VS Code (WSL)** item for WSL UNC workspaces: it scrubs the
+  **editor child's** environment with the host `scrubbedParentEnv()` rule —
+  keys matching `KEY`/`PASSWORD`/`SECRET`/`TOKEN` (case-insensitive) and the
+  `DSH_*` namespace — plus `ELECTRON_RUN_AS_NODE`, and converts a WSL UNC
+  workspace to its `vscode-remote` URI so it lands in Remote-WSL. The scrub is
   deliberately child-scoped: deleting the name from the Host process
-  environment breaks Node-mode helpers such as the Windows Job runner. The
-  shipped item keeps inheriting the flag and still fails; that half belongs
-  upstream: [UPSTREAM-OPEN-IN-APP.md](UPSTREAM-OPEN-IN-APP.md). Nothing patches
-  `app.asar`, so an app upgrade cannot drop the plugin's half.
-- **WSL files open again, but relative Markdown images no longer render in the
-  WSL preview.** The router's `processPath` now answers in UNC host spelling —
-  the shape `session.openWorkspacePath` / `workspacePathApplications` verify
-  (issue #37) — and the client's `fileMediaUrl` rejects a `\\`-prefixed path, so
-  a Markdown preview's relative image does not resolve. Chat images already had
-  that gap (the Session cwd is UNC). The same spelling is why the GUI change
-  feed, `stat.absolutePath`, and the preview header's path label carry UNC.
+  environment breaks Node-mode helpers such as the Windows Job runner. For a
+  Windows-native directory opened in the WSL preset, `WslFileSystem` and the
+  root router restore `/mnt/<drive>/...` host paths to `C:\...`, so preview,
+  deliverables and native opening receive the Windows drive path instead of
+  `\\wsl.localhost\<distro>\mnt\c\...`; the internal `targetKey` stays UNC.
+  Neither half patches `app.asar`; background is in
+  [UPSTREAM-OPEN-IN-APP.md](UPSTREAM-OPEN-IN-APP.md).
+- **Relative Markdown images still do not render in a distro-owned path's WSL
+  preview** (paths outside `/mnt/<drive>`): the router's `processPath` answers
+  in UNC host spelling for those targets — the shape `session.openWorkspacePath`
+  / `workspacePathApplications` verify (issue #37) — and the client's
+  `fileMediaUrl` rejects a `\\`-prefixed path. Chat images already had that gap
+  (the Session cwd is UNC). The same spelling is why the GUI change feed,
+  `stat.absolutePath`, and the preview header's path label carry UNC for them.
 
 ## Sidebar terminal font
 

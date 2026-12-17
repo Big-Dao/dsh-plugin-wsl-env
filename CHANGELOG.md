@@ -16,6 +16,12 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-18
+
+This release makes WSL mode on native Windows folders an explicit opt-in,
+restores native drive paths from WSL-routed Windows workspaces, and follows
+DSH `0.3.0-rc.4`.
+
 ### Changed
 
 - **The dev pins follow DSH `0.3.0-rc.4`.** The sixteen `dsh-*`

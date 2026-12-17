@@ -129,8 +129,9 @@ it("the candidate's instruction file is the entry the consumer re-resolved, and 
   // The provider lists the root, joins each entry's displayPath with the HOST
   // `path.join`, resolves that again and records `processPath` of the result.
   // Whatever the host did to the spelling, the identity must come back whole:
-  // this is the round trip that failed on Windows hosts. The plugin's
-  // processPath answers the UNC identity, which must resolve yet again.
+  // this is the round trip that failed on Windows hosts. On a POSIX host
+  // processPath answers the UNC identity; for a `/mnt/<drive>` project root on
+  // Windows it answers the native drive spelling. Either must resolve again.
   //
   // On a Windows host the POSIX cwd resolves to `C:\home\andy\proj`, which
   // the filesystem maps to `/mnt/c/home/andy/proj` — the documented
@@ -139,11 +140,18 @@ it("the candidate's instruction file is the entry the consumer re-resolved, and 
   const projectLinux = (/** @type {string} */ rest) => `${HOST_MOUNT_PREFIX}/home/andy/proj${rest}`;
   const userLinux = (/** @type {string} */ rest) => `${HOST_MOUNT_PREFIX}/home/andy/.agents${rest}`;
   const uncOf = (/** @type {string} */ linux) => `\\\\wsl.localhost\\ubuntu${linux.replaceAll("/", "\\")}`;
+  const processPathOf = (/** @type {string} */ linux) => {
+    const driven = /^\/mnt\/([a-z])\/([\s\S]*)$/.exec(linux);
+    const drive = driven?.[1];
+    const rest = driven?.[2];
+    if (drive === undefined || rest === undefined) return uncOf(linux);
+    return `${drive.toUpperCase()}:\\${rest.replaceAll("/", "\\")}`;
+  };
   const { provider, fs } = boot();
   const found = await provider.list({ cwd: PROJECT });
   const byName = new Map((Array.isArray(found) ? found : found.candidates).map((c) => [c.name, c]));
-  assert.equal(byName.get("probe-skill")?.path, uncOf(projectLinux("/.agents/skills/probe-skill/SKILL.md")));
-  assert.equal(byName.get("user-skill")?.path, uncOf(userLinux("/skills/user-skill/SKILL.md")));
+  assert.equal(byName.get("probe-skill")?.path, processPathOf(projectLinux("/.agents/skills/probe-skill/SKILL.md")));
+  assert.equal(byName.get("user-skill")?.path, processPathOf(userLinux("/skills/user-skill/SKILL.md")));
   /** @type {[string, string][]} */
   const expected = [["probe-skill", projectLinux("/.agents/skills/probe-skill/SKILL.md")], ["user-skill", userLinux("/skills/user-skill/SKILL.md")]];
   for (const [name, linux] of expected) {

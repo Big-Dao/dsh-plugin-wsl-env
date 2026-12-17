@@ -68,6 +68,7 @@ import { createUi } from "./ui.js";
 import { createAccessMode } from "./access-mode.js";
 import { createWslPanel } from "./panel.js";
 import { createAccessPrompt } from "./access-prompt.js";
+import { createPresetConsent } from "./preset-consent.js";
 import { registerDirectoryFlow } from "./directory-flow.js";
 
 platform.window.__ModuleLoader__.load({
@@ -81,6 +82,7 @@ platform.window.__ModuleLoader__.load({
     const { AccessModeBanner, AccessModeBadge } = createAccessMode(react, { useTranslate, Btn });
     const WslPanel = createWslPanel(react, ui, { useTranslate });
     const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
+    const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards } = createPresetConsent(react, { useTranslate, Btn });
 
   /**
    * Watch for newly added WSL workspaces and raise the access-mode prompt.
@@ -158,11 +160,22 @@ platform.window.__ModuleLoader__.load({
           { name: "shell.overlay", id: "wsl-access-choice", order: 100 },
           () => h(AccessPrompt, { ctx }),
         );
+        yield ctx.slots.register(
+          { name: "shell.overlay", id: "wsl-preset-consent", order: 110 },
+          () => h(PresetConsentPrompt, { ctx }),
+        );
       });
       // The flow's disposers ride the plugin's own lifetime: a hot reload
       // unregisters the factory and slots instead of leaking the old closure.
       ctx.inject([], (scope) => {
         scope.effect(() => registerDirectoryFlow(ctx), "wsl-env: directory browser");
+      });
+      // Before a native Windows folder can become a WSL-mode session, the
+      // explicit consent modal must be acknowledged. Both the session-create
+      // and preset-select client seams are guarded; the host allowlist is the
+      // enforcement backstop for approved paths.
+      ctx.inject(["sessions"], (scope) => {
+        scope.effect(() => installPresetConsentGuards(ctx, { prompt: consentPrompt }), "wsl-env: Windows WSL consent guard");
       });
       // Session-header menu: open a distro workspace in VS Code through
       // Remote-WSL. The shipped "Open in app" item launches the same editor,

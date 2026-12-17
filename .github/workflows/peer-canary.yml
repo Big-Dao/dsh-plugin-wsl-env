@@ -99,12 +99,12 @@ jobs:
       - name: Install plugin dependencies
         working-directory: plugin
         run: pnpm install --frozen-lockfile --config.minimum-release-age=0
-      - name: Verify upstream composition, dual-face disables, slots, and presets
+      - name: Verify upstream composition, dual-face disables, slots, presets, and guides
         id: contract
         working-directory: plugin
         run: |
           set -o pipefail
-          node scripts/check-upstream-contract.mjs --upstream ../upstream-harness | tee upstream-contract-summary.md
+          node scripts/check-upstream-contract.mjs --upstream ../upstream-harness --strict-upgrades | tee upstream-contract-summary.md
       - name: Publish upstream contract summary
         if: always()
         working-directory: plugin

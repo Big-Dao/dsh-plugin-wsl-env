@@ -5,7 +5,7 @@
  *   node test/paths.test.mjs
  */
 import assert from "node:assert/strict";
-import { hostJoinedPosixPath, isAnotherDistrosUnc, isHostAsarPath, isRelativeWorldPath, isUnderDistro, isWorldPathUnder, isWslUnc, linuxPathContains, normalizeLinuxPath, toDisplayPath, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "../lib/paths.js";
+import { hostJoinedPosixPath, isAnotherDistrosUnc, isHostAsarPath, isRelativeWorldPath, isUnderDistro, isWorldPathUnder, isWslUnc, linuxMountToWindows, linuxPathContains, normalizeLinuxPath, toDisplayPath, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "../lib/paths.js";
 
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
 let passed = 0;
@@ -69,6 +69,17 @@ check("isUnderDistro is case-insensitive and scoped", () => {
 check("windowsToLinuxMount maps drive paths", () => {
   assert.equal(windowsToLinuxMount("C:\\Users\\andyz\\Documents"), "/mnt/c/Users/andyz/Documents");
   assert.equal(windowsToLinuxMount("/home/andy"), undefined);
+});
+
+check("linuxMountToWindows restores Windows drive paths and leaves other mounts alone", () => {
+  assert.equal(linuxMountToWindows("/mnt/c/Users/andyz/Documents"), "C:\\Users\\andyz\\Documents");
+  assert.equal(linuxMountToWindows("/mnt/d/"), "D:\\");
+  assert.equal(linuxMountToWindows("/mnt/c"), "C:\\");
+  assert.equal(linuxMountToWindows("/mnt/c/Users/andyz/Documents/"), "C:\\Users\\andyz\\Documents");
+  assert.equal(linuxMountToWindows("/home/andy"), undefined);
+  assert.equal(linuxMountToWindows("/mnt/wsl/docker-desktop-data"), undefined);
+  assert.equal(linuxMountToWindows("/mnt/cdrom/file"), undefined);
+  assert.equal(linuxMountToWindows("C:\\Users"), undefined);
 });
 
 check("toLinuxPath handles every coordinate system", () => {

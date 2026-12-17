@@ -34,10 +34,10 @@ const HOST_UNC = "C:\\Users\\you\\proj";
  * A stand-in cordis context for this row: captures the `agent/created`
  * listener, the preset switches, the create-session wrapper's calls, and the
  * disposers; the `settings` edge is inert (optional at this layer).
- * @param {{ composed?: string, select?: (agent: unknown, preset: string) => Promise<string>, controller?: FakeFacade | null, hasDefault?: boolean, defaultThrows?: boolean, sessionController?: boolean, settings?: { describe: () => Array<{ ns: string, value?: unknown }> }, liveAgents?: any[], logger?: boolean, inspectThrows?: boolean }} [options] - the composed preset, the switch's answer, the session controller's `agents` facade (null for none), and the mount-time seams.
+ * @param {{ composed?: string, select?: (agent: unknown, preset: string) => Promise<string>, controller?: FakeFacade | null, hasDefault?: boolean, defaultThrows?: boolean, sessionController?: boolean, settings?: { describe: () => Array<{ ns: string, value?: unknown }> }, liveAgents?: any[], logger?: boolean, inspectThrows?: boolean, defaultId?: string, registryDefault?: string }} [options] - the composed preset, the switch's answer, the session controller's `agents` facade (null for none), and the mount-time seams.
  * @returns {{ ctx: Record<string, unknown>, warns: string[], switches: Array<[string, string]>, handlers: Record<string, (payload: unknown) => void>, calls: Array<Record<string, unknown>>, disposers: Array<() => void>, agents: FakeFacade }}
  */
-const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true, defaultThrows = false, sessionController = true, settings, liveAgents = [], logger = true, inspectThrows = false } = {}) => {
+const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true, defaultThrows = false, sessionController = true, settings, liveAgents = [], logger = true, inspectThrows = false, defaultId = "standard", registryDefault = "standard" } = {}) => {
   /** @type {string[]} */
   const warns = [];
   /** @type {Array<[string, string]>} */
@@ -57,8 +57,9 @@ const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true,
       },
     }
     : controller ?? {};
-  /** @type {{ composedPreset: () => string, defaultId?: string, select: (agent: { id: string }, preset: string) => Promise<string> }} */
+  /** @type {{ config: { default: string }, composedPreset: () => string, defaultId?: string, select: (agent: { id: string }, preset: string) => Promise<string> }} */
   const agentPresets = {
+    config: { default: registryDefault },
     composedPreset: () => {
       if (inspectThrows) throw new Error("compose failed");
       return composed;
@@ -75,7 +76,7 @@ const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true,
       configurable: true,
     });
   } else {
-    agentPresets.defaultId = hasDefault ? "standard" : undefined;
+    agentPresets.defaultId = hasDefault ? defaultId : undefined;
   }
   const ctx = {
     logger: logger
@@ -204,6 +205,46 @@ await check("a Windows workspace gets neither an advisory nor a preset switch", 
   await settle();
   assert.deepEqual(harness.switches, []);
   assert.deepEqual(entries, []);
+  assert.deepEqual(harness.warns, []);
+});
+
+await check("a Windows workspace accidentally on the selected-default WSL preset is corrected to the host preset", async () => {
+  const harness = fakeCtx({ composed: "wsl", defaultId: "wsl", registryDefault: "standard" });
+  const { agent, entries } = fakeAgent({ id: "wrong-default", cwd: HOST_UNC, agentPreset: "wsl" });
+  await apply(/** @type {never} */ (harness.ctx), {});
+  harness.handlers["agent/created"]?.({ agent });
+  await settle();
+  assert.deepEqual(harness.switches, [["wrong-default", "standard"]]);
+  assert.deepEqual(harness.warns, []);
+  assert.deepEqual(entries, [], "a local Windows workspace needs no WSL host-mode advisory");
+});
+
+await check("a Windows workspace composed as wsl without a durable header is also corrected", async () => {
+  const harness = fakeCtx({ composed: "wsl", defaultId: "wsl", registryDefault: "standard" });
+  const { agent } = fakeAgent({ id: "wrong-composed", cwd: HOST_UNC });
+  await apply(/** @type {never} */ (harness.ctx), {});
+  harness.handlers["agent/created"]?.({ agent });
+  await settle();
+  assert.deepEqual(harness.switches, [["wrong-composed", "standard"]]);
+  assert.deepEqual(harness.warns, []);
+});
+
+await check("a deliberate non-WSL preset on a Windows workspace is left alone", async () => {
+  const harness = fakeCtx({ composed: "minimal" });
+  const { agent } = fakeAgent({ id: "windows-minimal", cwd: HOST_UNC, agentPreset: "minimal" });
+  await apply(/** @type {never} */ (harness.ctx), {});
+  harness.handlers["agent/created"]?.({ agent });
+  await settle();
+  assert.deepEqual(harness.switches, []);
+});
+
+await check("a Windows-access distro workspace wrongly on wsl is corrected to the host preset", async () => {
+  const harness = fakeCtx({ composed: "wsl", defaultId: "wsl", registryDefault: "standard" });
+  const { agent } = fakeAgent({ id: "wrong-access", cwd: DISTRO_UNC, agentPreset: "wsl" });
+  await apply(/** @type {never} */ (harness.ctx), { windowsWorkspaces: [DISTRO_UNC] });
+  harness.handlers["agent/created"]?.({ agent });
+  await settle();
+  assert.deepEqual(harness.switches, [["wrong-access", "standard"]]);
   assert.deepEqual(harness.warns, []);
 });
 
@@ -343,6 +384,69 @@ await check("a Windows workspace keeps the host preset at creation", async () =>
   assert.ok(createSession);
   await createSession({ cwd: HOST_UNC });
   assert.equal(harness.calls[0]?.agentPreset, undefined);
+});
+
+await check("a Windows workspace does not inherit a registry selected-default of wsl at creation", async () => {
+  const harness = fakeCtx({ defaultId: "wsl", registryDefault: "standard" });
+  await apply(/** @type {never} */ (harness.ctx), {});
+  const createSession = harness.agents.createSession;
+  assert.ok(createSession);
+  const result = await createSession({ cwd: HOST_UNC });
+  assert.equal(harness.calls.length, 1);
+  assert.equal(harness.calls[0]?.agentPreset, "standard", "the first mount must already be the host preset");
+  assert.equal(result.agentPreset, "standard");
+  assert.deepEqual(harness.warns, []);
+});
+
+await check("an explicit wsl choice on a Windows workspace is replaced by the host preset at creation", async () => {
+  const harness = fakeCtx();
+  await apply(/** @type {never} */ (harness.ctx), {});
+  const createSession = harness.agents.createSession;
+  assert.ok(createSession);
+  const result = await createSession({ cwd: HOST_UNC, agentPreset: "wsl" });
+  assert.equal(harness.calls[0]?.agentPreset, "standard");
+  assert.equal(result.agentPreset, "standard");
+});
+
+await check("a Windows-access workspace ignores a selected-default wsl at creation too", async () => {
+  const harness = fakeCtx({ defaultId: "wsl", registryDefault: "standard" });
+  await apply(/** @type {never} */ (harness.ctx), { windowsWorkspaces: [DISTRO_UNC] });
+  const createSession = harness.agents.createSession;
+  assert.ok(createSession);
+  const result = await createSession({ cwd: DISTRO_UNC });
+  assert.equal(harness.calls[0]?.agentPreset, "standard");
+  assert.equal(result.agentPreset, "standard");
+});
+
+await check("a non-WSL explicit preset on a Windows workspace remains the operator's choice at creation", async () => {
+  const harness = fakeCtx({ defaultId: "wsl", registryDefault: "standard" });
+  await apply(/** @type {never} */ (harness.ctx), {});
+  const createSession = harness.agents.createSession;
+  assert.ok(createSession);
+  const result = await createSession({ cwd: HOST_UNC, agentPreset: "minimal" });
+  assert.equal(harness.calls[0]?.agentPreset, "minimal");
+  assert.equal(result.agentPreset, "minimal");
+});
+
+await check("an explicitly approved Windows workspace may use the selected-default wsl at creation", async () => {
+  const harness = fakeCtx({ defaultId: "wsl", registryDefault: "standard" });
+  await apply(/** @type {never} */ (harness.ctx), { wslWindowsWorkspaces: [HOST_UNC] });
+  const createSession = harness.agents.createSession;
+  assert.ok(createSession);
+  await createSession({ cwd: HOST_UNC });
+  assert.equal(harness.calls[0]?.agentPreset, undefined, "the request is passed through to the wsl default");
+  await createSession({ cwd: "C:\\Users\\you\\proj\\sub", agentPreset: "wsl" });
+  assert.equal(harness.calls[1]?.agentPreset, "wsl", "a child of an approved folder is covered too");
+});
+
+await check("approval from the client allowlist is honored by the live-session correction", async () => {
+  const harness = fakeCtx({ composed: "wsl", defaultId: "wsl", registryDefault: "standard" });
+  const { agent } = fakeAgent({ id: "approved-wsl", cwd: HOST_UNC, agentPreset: "wsl" });
+  await apply(/** @type {never} */ (harness.ctx), { wslWindowsWorkspaces: [HOST_UNC] });
+  harness.handlers["agent/created"]?.({ agent });
+  await settle();
+  assert.deepEqual(harness.switches, []);
+  assert.deepEqual(harness.warns, []);
 });
 
 await check("a preset refusal falls back to the caller's request", async () => {

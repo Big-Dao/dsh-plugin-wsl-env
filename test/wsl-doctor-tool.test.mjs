@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { digestReport, renderDigest, apply, inject, doctorCollector, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
+import { digestReport, renderDigest, apply, inject, doctorCollector, execHostToolSurface, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
 import { doctorReport } from "../lib/doctor-report.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
@@ -346,6 +346,59 @@ await check("the doctor warns when a WSL host is selected beside local-only tool
   assert.match(result.report, /present/u);
   assert.doesNotMatch(result.report, /exec-host\.tool-surface[^\n]*bash/u, "bound tools are not named as unsupported");
   assert.match(result.report, /preset-wsl/u);
+});
+
+await check("the doctor reads a selected WSL host from execHostPolicy.currentHost", async () => {
+  /** @type {unknown[]} */
+  const registered = [];
+  /** @type {string[]} */
+  const calls = [];
+  /** @type {Record<string, unknown>} */
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "ubuntu" }] };
+  markConfinedWslEnvironment(execHosts, "wsl-ubuntu");
+  const ctx = {
+    get: (/** @type {string} */ name) => {
+      if (name === "execHosts") return execHosts;
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      if (name === "tools") return { getAll: () => [{ name: "bash" }, { name: "document_render" }] };
+      return undefined;
+    },
+    tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+    workingDirectory: { ensure: async () => "C:\\Users\\you\\proj" },
+    doctor: async (/** @type {string} */ distro) => {
+      calls.push(distro);
+      return READY;
+    },
+  };
+  await apply(/** @type {any} */ (ctx));
+  const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ report: string }> }} */ (registered[0]);
+  const result = await tool.execute({}, { agent: { id: "a1", session: { id: "s1" } } });
+  assert.deepEqual(calls, ["ubuntu"], "the new host id still names the selected distro");
+  assert.match(result.report, /\[WARN\] exec-host\.tool-surface/u);
+  assert.match(result.report, /document_render/u);
+});
+
+await check("execHostPolicy's local selection does not fall back to a stale legacy reading", () => {
+  /** @type {Record<string, unknown>} */
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "ubuntu" }] };
+  markConfinedWslEnvironment(execHosts, "wsl-ubuntu");
+  /** @type {Record<string, unknown>} */
+  const ctx = {
+    get: (/** @type {string} */ name) => {
+      if (name === "execHosts") return execHosts;
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "local" }) };
+      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      if (name === "tools") return { getAll: () => [{ name: "document_render" }] };
+      return undefined;
+    },
+  };
+  assert.equal(execHostToolSurface(ctx, { session: { id: "s1" } }), undefined);
+  const malformed = {
+    get: (/** @type {string} */ name) => name === "execHostPolicy"
+      ? { currentHost: () => ({ kind: "exec-host", id: "" }) }
+      : name === "toolExecHosts" ? { selectionOf: () => ({ host: "wsl-ubuntu" }) } : undefined,
+  };
+  assert.equal(execHostToolSurface(malformed, { session: { id: "s1" } }), undefined, "a malformed new-shape selection is not a legacy fallback");
 });
 
 await check("the doctor stays quiet when the WSL host selection has only bound tools", async () => {

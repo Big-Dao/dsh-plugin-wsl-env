@@ -16,6 +16,67 @@ were part of the record.
 
 ## [Unreleased]
 
+### Changed
+
+- **The dev pins follow DSH `0.3.0-rc.4`.** The sixteen `dsh-*`
+  `devDependencies` and the `pnpm-workspace.yaml` override list moved to
+  `0.3.0-rc.4`; the vendor pins and the `>=0.3.0-rc.1` peer floors and
+  `engines.dsh` stay unchanged. The release is four commits past rc.3: all
+  450 changed manifests differ only in their version, and the only runtime
+  changes are `dsh-tool-bash` accepting an omitted `description` at execution
+  time and the terminal card model using recorded `meta.cwd` to classify
+  description-less bash calls. This plugin reads neither surface directly,
+  and `bash-local`, `fs-local`, `dsh-util-file-operations`, `dsh-exec-host`
+  and `standard.patch.yml` are unchanged, so no source adaptation was needed.
+  The preset snapshot is now
+  `test/fixtures/standard.patch.dsh-0.3.0-rc.4.yml`; no new upgrade guides
+  ship in this tag. See `docs/PEER-PARITY.md`.
+- **`wsl_doctor` accepts both execution-host policy service shapes.** It
+  reads the master `execHostPolicy.currentHost(session)` result
+  (`{ kind: "exec-host", id, cwd }`) when that service is mounted and keeps
+  the rc.4 `toolExecHosts.selectionOf(session)` `{ host }` path as the
+  fallback, so the upcoming upstream rename does not silently drop the
+  selected-host tool-surface warning or the selected distro resolution.
+- **`preset:sync --write` regenerates `preset-wsl` and refuses unverified
+  output.** The script renders the upstream standard preset rows with the
+  plugin's realm wrapper, own rows and comments intact, then parses the
+  result and writes it only when `parityDiffs` is empty. The weekly
+  upstream-contract canary now also runs `--strict-upgrades`, so an
+  unreviewed upgrade guide is reported as a failure alongside preset drift.
+
+### Fixed
+
+- **Native “Open in app” receives Windows drive paths for Windows-native
+  workspaces opened in the WSL preset.** `WslFileSystem.resolve` maps
+  `C:\...` to `/mnt/c/...` and its internal `targetKey` is the distro UNC
+  `\\wsl.localhost\<distro>\mnt\c\...`; the inherited `processPath` returned
+  that UNC to host consumers, so tool results, presented files and the native
+  open route sent `\\wsl.localhost\...\mnt\c\...` instead of `C:\...`, and
+  `processPathFromHostPath` could not close the `verifyDesktopPath` round
+  trip. `WslFileSystem` and `WslRoutingFileSystem` now restore `/mnt/<drive>`
+  targets to their native drive spelling via `linuxMountToWindows` (and
+  normalize the UNC alias in `processPathFromHostPath`); the internal
+  `targetKey` stays UNC for substrate I/O. Covers preview, deliverables and
+  native open-in-app on Windows-native workspaces; distro-owned UNC paths keep
+  their existing spelling. Pinned by `test/paths.test.mjs` and
+  `test/fs-routing.test.mjs`.
+- **WSL mode on a native Windows folder now requires a prominent explicit
+  consent; the safe default is the host preset.** With `agent-preset-registry`
+  `selectedDefault: wsl`, the registry's `defaultId` is `wsl`; the old
+  `auto-preset` guard only added WSL to distro folders and passed an omitted
+  request through for `C:\...` folders, so a new aivspw session mounted the WSL
+  environment and its external-tool opening failed. The client now intercepts
+  both session creation and manual WSL-preset selection on a native Windows
+  path and shows a blocking amber alert dialog. The WSL button stays disabled
+  until the operator ticks the acknowledgement box; the primary button,
+  Escape, and the backdrop choose the recommended native preset. Only the
+  explicit acknowledgement writes the folder to the new volatile
+  `auto-preset.wslWindowsWorkspaces` allowlist, which the host honors and which
+  can be revoked in Settings. Without an entry, creation and the live-session
+  sweep still rewrite `wsl` to the host preset and respect the registry's
+  lock/retry rules; explicit non-WSL choices are kept. Pinned by
+  `test/preset-consent.test.mjs` and new `test/auto-preset.test.mjs` cases.
+
 ## [0.38.4] - 2026-12-17
 
 This patch release follows DSH `0.3.0-rc.3` and keeps Chat sessions free of

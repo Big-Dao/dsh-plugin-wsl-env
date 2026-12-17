@@ -145,6 +145,18 @@ export declare function isAnotherDistrosUnc(value: string, distro: string): bool
  */
 export declare function windowsToLinuxMount(winPath: string): string | undefined;
 /**
+ * Translate a Windows drive's WSL interop mount back to its Windows spelling.
+ *
+ * Only the conventional single-letter drive automount is reversed; other
+ * mounts such as `/mnt/wsl` or a directory named `/mnt/cdrom` stay Linux
+ * paths. The result uses the uppercase drive letter and Windows separators,
+ * matching `node:path`'s drive form on Windows.
+ *
+ * @param linuxPath - a Linux path such as `/mnt/c/Users/andyz/Documents`.
+ * @returns e.g. `C:\Users\andyz\Documents`, or undefined when not a drive mount.
+ */
+export declare function linuxMountToWindows(linuxPath: string): string | undefined;
+/**
  * Resolve a caller-supplied workdir into a path `wsl.exe --cd` accepts.
  *
  * Accepts every coordinate system, because the tool layer passes whatever the

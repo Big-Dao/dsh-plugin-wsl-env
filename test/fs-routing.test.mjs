@@ -8,7 +8,8 @@
 
 import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
-import { distroContains, targetIsDistro, inputIsDistro } from "../lib/fs-routing.js";
+import { distroContains, targetIsDistro, inputIsDistro, WslRoutingFileSystem } from "../lib/fs-routing.js";
+import { WslFileSystem } from "../lib/wsl-filesystem.js";
 import { linuxJoin } from "../lib/paths.js";
 
 const { check, runChecks } = createCheckHarness();
@@ -64,6 +65,39 @@ check("linuxJoin resolves UNC absolutes, POSIX absolutes, and relatives", () => 
   assert.equal(linuxJoin("/home/andy/proj", ""), "/home/andy/proj");
   assert.equal(linuxJoin("/home/andy/proj", "."), "/home/andy/proj", "dot segments normalize to the root");
   assert.equal(linuxJoin("/", "etc"), "/etc", "the root mount joins without a double slash");
+});
+
+check("drive-mounted targets answer Windows paths while distro paths keep UNC", () => {
+  const router = Object.create(WslRoutingFileSystem.prototype);
+  const wslFs = Object.create(WslFileSystem.prototype);
+  const drive = {
+    targetKey: "\\\\wsl.localhost\\ubuntu\\mnt\\c\\Users\\andyz\\proj\\on-app.dsh",
+    displayPath: "/mnt/c/Users/andyz/proj/on-app.dsh",
+  };
+  const home = {
+    targetKey: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj\\main.ts",
+    displayPath: "/home/andy/proj/main.ts",
+  };
+  assert.equal(router.processPath(drive), "C:\\Users\\andyz\\proj\\on-app.dsh");
+  assert.equal(wslFs.processPath(drive), "C:\\Users\\andyz\\proj\\on-app.dsh");
+  assert.equal(router.processPath(home), home.targetKey);
+  assert.equal(wslFs.processPath(home), home.targetKey);
+  assert.equal(router.processPath({ targetKey: "C:\\Users\\andyz\\proj", displayPath: "C:\\Users\\andyz\\proj" }), "C:\\Users\\andyz\\proj");
+  assert.equal(router.processPath({ targetKey: "\\\\wsl.localhost\\ubuntu\\mnt\\wsl\\x", displayPath: "/mnt/wsl/x" }), "\\\\wsl.localhost\\ubuntu\\mnt\\wsl\\x");
+
+  // The session filesystem's synchronous host-path mapping must round-trip a
+  // Windows-native file the same way (this seam does not need a live distro).
+  const hostMapper = Object.create(WslFileSystem.prototype);
+  for (const [key, value] of Object.entries({
+    wslConfig: { distro: "", cwd: "", wslPath: "wsl.exe", restrictToDistro: true },
+    resolvedDistro: "ubuntu",
+    resolvedHome: "/home/andy",
+    resolvedHomes: new Map([["ubuntu", "/home/andy"]]),
+  })) Object.defineProperty(hostMapper, key, { value, writable: true });
+  assert.equal(hostMapper.processPathFromHostPath(drive.targetKey), "C:\\Users\\andyz\\proj\\on-app.dsh");
+  assert.equal(hostMapper.processPathFromHostPath("C:\\Users\\andyz\\proj\\on-app.dsh"), "C:\\Users\\andyz\\proj\\on-app.dsh");
+  assert.equal(hostMapper.processPathFromHostPath(home.targetKey), home.targetKey);
+  assert.equal(hostMapper.processPathFromHostPath("\\\\wsl.localhost\\ubuntu\\mnt\\wsl\\x"), "\\\\wsl.localhost\\ubuntu\\mnt\\wsl\\x");
 });
 
 await runChecks("fs-routing");

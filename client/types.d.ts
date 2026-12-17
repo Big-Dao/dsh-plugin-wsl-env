@@ -145,7 +145,7 @@ type ClientCheckTable = Record<string, ClientCheckRow | undefined>;
 type ClientFinding = { id: string; detail?: string; remedy?: string };
 type ClientNotice = { kind: "ok" | "info" | "warn" | "error"; text: string };
 type ClientAccess = { target: string; paths: string[] };
-type ClientAccessRead = { ok: true; paths: string[]; preset: string } | { ok: false; message?: string };
+type ClientAccessRead = { ok: true; paths: string[]; wslWindows: string[]; preset: string } | { ok: false; message?: string };
 
 interface ClientPluginReply {
   installed?: string;
@@ -217,7 +217,11 @@ interface ClientPresetService {
 
 type ClientSessionSummary = { cwd?: string; parentId?: string; origin?: string; blank?: boolean };
 type ClientSessionSnapshot = { byId: Record<string, ClientSessionSummary> };
-type ClientSessionsService = { list: { getSnapshot: () => ClientSessionSnapshot } };
+type ClientSessionCreateOptions = { workspaceId?: string; cwd?: string; sessionId?: string; agentPreset?: string };
+type ClientSessionsService = {
+  list: { getSnapshot: () => ClientSessionSnapshot };
+  create?: (opts?: ClientSessionCreateOptions) => Promise<string>;
+};
 type ClientWorkspaceEntry = { workspaceId: string; path: string; sessionIds: string[] };
 type ClientWorkspaceSnapshot = { phase?: string; items: ClientWorkspaceEntry[] };
 

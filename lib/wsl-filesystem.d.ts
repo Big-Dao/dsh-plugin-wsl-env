@@ -606,6 +606,21 @@ export declare class WslFileSystem extends LocalFileSystem {
      */
     linuxOf(target: FsTarget): string;
     /**
+     * Answer the Host-facing spelling of one resolved target.
+     *
+     * Distro files keep their UNC identity, but a file on a Windows drive
+     * automount (`/mnt/<drive>/...`) belongs to the Windows filesystem: the
+     * native OS openers, the preview and the deliverable routes must receive
+     * `C:\...`, not `\\wsl.localhost\<distro>\mnt\c\...`. The internal
+     * `targetKey` still keys the substrate; only this host-facing accessor is
+     * translated.
+     *
+     * @param target - the resolved target.
+     * @returns a Windows drive path for `/mnt/<drive>` targets, else the host
+     *   implementation's identity answer.
+     */
+    processPath(target: FsTarget): string;
+    /**
      * The distro used when no path supplies evidence: the pinned name, WSL's
      * default, or the default for the automatic modes.
      *
@@ -865,10 +880,12 @@ export declare class WslFileSystem extends LocalFileSystem {
      * a path it cannot map.
      *
      * The VALUE is the world spelling the backend keys on (the UNC identity for a
-     * distro path), so the consumers' round trip — map, `resolve`, `processPath`,
-     * compare with the original host path — closes exactly as it does for the
-     * host backend. Real operations are unaffected: they take the async
-     * {@link WslFileSystem.worldPath} and its loud refusals.
+     * distro path, a Windows drive path for a drive path), normalized back to
+     * the Windows spelling for `/mnt/<drive>` targets so the consumers' round
+     * trip — map, `resolve`, `processPath`, compare with the original host path —
+     * closes exactly as it does for the host backend. Real operations are
+     * unaffected: they take the async {@link WslFileSystem.worldPath} and its
+     * loud refusals.
      *
      * @param hostPath - an absolute host path (a relative one maps only when the
      *   configured `cwd` or a known home gives it a base).

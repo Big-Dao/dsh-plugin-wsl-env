@@ -181,15 +181,18 @@ test` runs the same check. The snapshot's name must equal the exact version
 `devDependencies` pins `@deepseek-ai/dsh-fs` at, so raising the pins without
 refreshing it fails the check; `--upstream <file>` takes any preset from a
 harness source tree, to preview the differences before the pins move.
+`--write` regenerates `preset-wsl` from the snapshot (keeping the realm
+wrapper, plugin-authored rows and explanatory comments) and writes only after
+the parsed result passes the same `parityDiffs` check.
 
 To follow a newer line:
 
 1. Replace the snapshot with the new tag's `standard.patch.yml`: in a harness
    source tree, `git show <tag>:packages/bundle/web-app/presets/standard.patch.yml`;
    the published `@deepseek-ai/dsh-web-app` tarball carries the same file.
-2. Run `pnpm run preset:sync` to see what moved upstream.
-3. Regenerate the row as the comment above `preset-wsl` describes.
-4. Raise the pins in the same commit.
+2. Run `pnpm run preset:sync -- --upstream <file>` to preview what moved upstream; run without `--upstream` to compare the pinned snapshot.
+3. Run `pnpm run preset:sync -- --write` to regenerate `preset-wsl`; the script refuses to write when validation fails.
+4. Raise the pins, rename the snapshot's pinned-line comment and commit both together.
 
 ## The development loop
 
@@ -230,7 +233,7 @@ terminal if you would rather not see the prompt.
 | `pnpm run lint:build` | the build-freshness check: `src/` and `client/` artifacts exist and committed `lib/` and `client.js` bytes match a real build | no |
 | `pnpm run lint:types` | the TypeScript check over `test/**`, `types/*.d.ts`, `scripts/doctor*.mjs`, `scripts/doctor/**/*.mjs`, and `client/**` (`tsc --noEmit`) | no |
 | `node test/shipped-scripts.test.mjs` | executing tests for the shipped scripts: `bash -n` over every shell script, PowerShell parse and argument refusal for `open-wsl-vscode.ps1`, the read-only report and `--fix` refusal for `diagnose.sh`, the argument gate and pre-import refusal for `bootstrap-import.sh`; `bootstrap.sh --install` runs for real in the `test/agent-container.mjs` container matrix | yes (part of `test:unit`); the PowerShell case needs the WSL interop and skips without it |
-| `pnpm run preset:sync` | `preset-wsl` against the snapshot of the pinned line's standard preset, row by row; `pnpm test` runs the same check | no |
+| `pnpm run preset:sync` | `preset-wsl` against the snapshot of the pinned line's standard preset, row by row; `--write` regenerates from the snapshot only after validation; `pnpm test` runs the comparison | no |
 | `pnpm run e2e:install` | packed-tarball install/upgrade/uninstall into a temporary `DSH_HOME`; the newest published → current leg boots the profile with an overlay probe and asserts the three takeovers mount | yes; Windows + WSL |
 | `pnpm run doctor` | the environment prerequisites, peers and caches (`--json` for scripts; `diagnose` is the read-only alias) | no; inside the distro |
 | `pnpm run probe` | filesystem behaviour against a real distro | yes |

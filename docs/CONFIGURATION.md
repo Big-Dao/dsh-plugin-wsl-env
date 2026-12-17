@@ -263,10 +263,11 @@ takes no configuration.
 
 | Row | Key | Default | Description |
 |---|---|---|---|
-| `auto-preset` | `preset` | `wsl` | Preset to bind when a session workspace is inside a distro. An explicit operator selection is preserved. |
+| `auto-preset` | `preset` | `wsl` | Preset to bind when a session workspace is inside a distro. Only an eligible distro directory, or a native Windows directory explicitly approved by the user in the client's prominent consent dialog, may use it; unapproved paths are rewritten to the host preset even when the registry's selected default is `wsl`. Explicit non-WSL choices are preserved. |
 | | `attempts` | `6` | Number of attempts to bind the preset. |
 | | `retryMs` | `150` | Delay between attempts, in milliseconds. |
 | | `windowsWorkspaces` | `[]` | Distro directories opened for Windows access (UNC paths). Sessions under them keep the host preset; the add-workspace prompt writes here, and Settings can change it back. A session in one of them is called out above the composer and in the **WSL environment** panel, with the way back to the distro environment. |
+| | `wslWindowsWorkspaces` | `[]` | Native Windows directories explicitly approved for WSL mode after ticking the acknowledgement in the blocking consent dialog. Only the client's explicit WSL choice writes here; remove an entry in Settings to revoke approval and make the prompt appear again. |
 | `wsl-status` | `cacheMs` | `15000` | How long one distro's verdict stays fresh in memory, in milliseconds (the last result is persisted separately). |
 | | `timeoutMs` | `90000` | Deadline for one check or repair run, in milliseconds. The doctor's `--probe-timeout` is derived from it (`2T + 2s` below the budget), so a stuck probe settles into its own verdict instead of vanishing under the outer kill. |
 | | `wslPath` | `wsl.exe` | `wsl.exe` used to list the distros. |

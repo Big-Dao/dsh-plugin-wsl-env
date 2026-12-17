@@ -55,6 +55,14 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
      * Settings service, and this row must observe it without a remount.
      */
     windowsWorkspaces: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
+    /**
+     * Native Windows directories the operator explicitly approved for WSL mode
+     * through the prominent confirmation. A path is added only by that manual
+     * approval; without an entry here a WSL request for a Windows path is
+     * rewritten to the host preset. The client settings row exposes this so an
+     * approval can be reviewed and revoked.
+     */
+    wslWindowsWorkspaces: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     /** Preset to bind for a WSL workspace. */
     preset: z<string, string, "defined">;
@@ -71,6 +79,14 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
      * Settings service, and this row must observe it without a remount.
      */
     windowsWorkspaces: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
+    /**
+     * Native Windows directories the operator explicitly approved for WSL mode
+     * through the prominent confirmation. A path is added only by that manual
+     * approval; without an entry here a WSL request for a Windows path is
+     * rewritten to the host preset. The client settings row exposes this so an
+     * approval can be reviewed and revoked.
+     */
+    wslWindowsWorkspaces: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
 }>>, "plain">;
 /** The config schema's validated output. */
 interface AutoPresetConfig {
@@ -87,6 +103,10 @@ interface AutoPresetConfig {
      * contexts.
      */
     windowsWorkspaces?: readonly string[] | {
+        get: () => readonly string[];
+    };
+    /** Paths explicitly approved for WSL mode on the Windows filesystem. */
+    wslWindowsWorkspaces?: readonly string[] | {
         get: () => readonly string[];
     };
 }

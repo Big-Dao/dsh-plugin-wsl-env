@@ -17,7 +17,7 @@
  * result is compared with `preset-wsl` row by row, in order, nested groups
  * included.
  *
- *   node scripts/preset-sync.mjs [--upstream <standard.patch.yml>] [--json]
+ *   node scripts/preset-sync.mjs [--upstream <standard.patch.yml>] [--json] [--write]
  *
  * With no `--upstream`, the upstream side is the committed snapshot of the
  * line the dev pins name (`test/fixtures/standard.patch.dsh-<version>.yml`):
@@ -27,12 +27,14 @@
  * parity, 1 on a difference or a missing snapshot, 2 on a usage error.
  *
  * To move to a newer line: replace the snapshot with that tag's file, run
- * this script, regenerate `preset-wsl` (see the comment above the row), and
- * raise the pins in the same commit.
+ * `--write` to regenerate `preset-wsl` from it (the script keeps the plugin's
+ * realm wrapper, own rows and explanatory comments and refuses to write
+ * unless the parsed result is at parity), and raise the pins in the same
+ * commit.
  *
  * @module dsh-plugin-wsl/scripts/preset-sync
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -334,6 +336,118 @@ export function parityDiffs({ upstream, actual }) {
 }
 
 /**
+ * The explanatory comment above the bundled skill-root insertion in
+ * `preset-wsl`. The upstream row itself carries no prose for it.
+ * @type {readonly string[]}
+ */
+const SKILL_ROOT_COMMENT = Object.freeze([
+  "                  # The preset package's own skills directory, as the shipped",
+  "                  # preset names it. The expression is upstream's, unchanged:",
+  "                  # `baseUrl` is the root Include's base for every row of the",
+  "                  # composition — this bundle's rows included — so it resolves",
+  "                  # to the installation's copy wherever this package is",
+  "                  # installed. The directory is then read through THIS preset's",
+  "                  # filesystem, i.e. inside the distro; docs/LIMITATIONS.md",
+  "                  # names the one installation shape where it is not readable.",
+]);
+
+/**
+ * The explanatory comment above the plugin's doctor row inserted after
+ * `tool-jobs` in `preset-wsl`.
+ * @type {readonly string[]}
+ */
+const DOCTOR_ROW_COMMENT = Object.freeze([
+  "",
+  "              # The model runs the environment doctor itself: the verdict",
+  "              # lands in the transcript (ready, or blocked with per-failure",
+  "              # copy-paste remedies). In-process via doctorReport(), so the",
+  "              # live resident's state merges in; mounts inside this preset",
+  "              # because a host-preset agent has no distro to examine.",
+]);
+
+/**
+ * Regenerate this repository's `preset-wsl` row from an upstream standard
+ * preset, keeping the plugin's realm wrapper, own rows and explanatory
+ * comments. The upstream YAML rows are used verbatim (indented one level
+ * deeper) so upstream comments and `!!js` expressions survive. The result is
+ * parsed again and returned only when {@link parityDiffs} reports no
+ * difference.
+ *
+ * @param {string} upstreamText - the upstream `standard.patch.yml` content.
+ * @param {string} actualText - the current `cordis.patch.yml` content.
+ * @returns {{ text: string | undefined, differences: string[] }} the
+ *   regenerated file, or the differences that prevented it.
+ * @throws {Error} when the preset anchors cannot be found or a row is missing.
+ */
+export function renderPreset(upstreamText, actualText) {
+  const upstream = parsePatch(upstreamText);
+  const shipped = presetOf(upstream, "preset-standard").plugins;
+  const firstId = String(shipped[0]?.id ?? "");
+  if (firstId.length === 0) throw new Error("preset-sync: the upstream standard preset has no plugin rows");
+  const actualLines = actualText.split("\n");
+  const presetStart = actualLines.findIndex((line) => line === "    - id: preset-wsl");
+  const bodyStart = actualLines.findIndex((line, index) => index > presetStart && line === `              - id: ${firstId}`);
+  if (presetStart < 0 || bodyStart < 0) {
+    throw new Error(`preset-sync: cannot find the "${firstId}" row after preset-wsl in cordis.patch.yml`);
+  }
+  const upstreamLines = upstreamText.split("\n");
+  const upstreamStart = upstreamLines.findIndex((line) => line === `          - id: ${firstId}`);
+  if (upstreamStart < 0) throw new Error(`preset-sync: cannot find the first plugin row "${firstId}" in the upstream preset`);
+  /** @type {string[]} */
+  const body = upstreamLines.slice(upstreamStart).map((line) => (line.length === 0 ? line : `    ${line}`));
+  /**
+   * Where the plugin row starting at `start` ends: the next 14-space row id.
+   * @param {number} start - index of the row's `- id:` line.
+   * @returns {number} the exclusive end index.
+   */
+  const rowEnd = (start) => {
+    const next = body.findIndex((line, index) => index > start && /^ {14}- id: /.test(line));
+    return next < 0 ? body.length : next;
+  };
+
+  for (const [id, fixed] of Object.entries(FIXED_KEYS)) {
+    const start = body.findIndex((line) => line === `              - id: ${id}`);
+    if (start < 0) continue;
+    const end = rowEnd(start);
+    for (const [key, value] of Object.entries(fixed)) {
+      const at = body.findIndex((line, index) => index > start && index < end && line.startsWith(`                ${key}:`));
+      if (at >= 0) {
+        body[at] = `                ${key}: ${String(value)}`;
+      } else {
+        const nameAt = body.findIndex((line, index) => index > start && index < end && line.startsWith("                name:"));
+        if (nameAt < 0) throw new Error(`preset-sync: the "${id}" row has no name line to attach "${key}" to`);
+        body.splice(nameAt + 1, 0, `                ${key}: ${String(value)}`);
+      }
+    }
+  }
+
+  for (const [after, ids] of Object.entries(OWN_ROWS.after)) {
+    for (const id of ids) {
+      const anchor = body.findIndex((line) => line === `              - id: ${after}`);
+      if (anchor < 0) throw new Error(`preset-sync: cannot insert "${id}" because "${after}" is missing upstream`);
+      /** @type {string[]} */
+      const block = [];
+      if (id === "wsl-doctor-tool") block.push(...DOCTOR_ROW_COMMENT);
+      const name = OWN_NAMES[id];
+      if (name === undefined) throw new Error(`preset-sync: the plugin row "${id}" has no declared name`);
+      block.push(`              - id: ${id}`, `                name: '${name}'`);
+      body.splice(rowEnd(anchor), 0, ...block);
+    }
+  }
+
+  const skillStart = body.findIndex((line) => line === "              - id: skill-filesystem");
+  if (skillStart >= 0) {
+    const skillEnd = rowEnd(skillStart);
+    const customAt = body.findIndex((line, index) => index > skillStart && index < skillEnd && line === "                  customSkillDirs:");
+    if (customAt >= 0) body.splice(customAt, 0, ...SKILL_ROOT_COMMENT);
+  }
+
+  const candidate = [...actualLines.slice(0, bodyStart), ...body].join("\n");
+  const differences = parityDiffs({ upstream, actual: parsePatch(candidate) });
+  return { text: differences.length === 0 ? candidate : undefined, differences };
+}
+
+/**
  * The harness line the dev pins name.
  * @param {{ devDependencies?: Record<string, unknown> }} manifest - this package's manifest.
  * @returns {string} the exact version `LINE_PEER` is pinned at.
@@ -390,6 +504,7 @@ export function main(argv) {
   /** @type {string | undefined} */
   let upstreamFile;
   let json = false;
+  let write = false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--upstream") {
@@ -399,14 +514,34 @@ export function main(argv) {
       index += 1;
     } else if (arg === "--json") {
       json = true;
+    } else if (arg === "--write") {
+      write = true;
     } else {
       throw new UsageError(`unknown argument "${arg}"`);
     }
   }
+  if (write && json) throw new UsageError("--write and --json cannot be combined");
   const upstream = resolveUpstream(upstreamFile);
+  const upstreamText = readFileSync(upstream.path, "utf8");
+  const actualText = readFileSync(PATCH, "utf8");
+  if (write) {
+    const rendered = renderPreset(upstreamText, actualText);
+    if (rendered.text === undefined) {
+      console.log(`preset-wsl cannot be regenerated from ${upstream.label}:`);
+      for (const difference of rendered.differences) console.log(`  - ${difference}`);
+      return 1;
+    }
+    if (rendered.text === actualText) {
+      console.log(`ok: preset-wsl is up to date with ${upstream.label}`);
+      return 0;
+    }
+    writeFileSync(PATCH, rendered.text);
+    console.log(`wrote preset-wsl from ${upstream.label}; parity verified`);
+    return 0;
+  }
   const differences = parityDiffs({
-    upstream: parsePatch(readFileSync(upstream.path, "utf8")),
-    actual: parsePatch(readFileSync(PATCH, "utf8")),
+    upstream: parsePatch(upstreamText),
+    actual: parsePatch(actualText),
   });
   if (json) {
     process.stdout.write(`${JSON.stringify({ upstream: upstream.label, differences }, null, 2)}\n`);

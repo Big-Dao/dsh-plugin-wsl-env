@@ -3,7 +3,7 @@
  * `windowsWorkspaces` list and blank-session preset switcher.
  */
 
-import { WINDOWS_FIELD, accessViewOf, service } from "./shared.js";
+import { WINDOWS_FIELD, WSL_WINDOWS_FIELD, accessViewOf, service } from "./shared.js";
 import { makeT } from "./i18n.js";
 
 // ── Access-mode records ────────────────────────────────────────────────
@@ -24,7 +24,7 @@ export const readAccess = async (ctx) => {
   const describe = await settings.describe();
   const view = accessViewOf(describe);
   if (view === undefined) return { ok: false, message: t("service.autoPresetUnwritable") };
-  return { ok: true, paths: view.paths, preset: view.preset };
+  return { ok: true, paths: view.paths, wslWindows: view.wslWindows, preset: view.preset };
 };
 
 /**
@@ -42,6 +42,25 @@ export const writeAccess = async (ctx, paths) => {
   if (view === undefined) return t("service.autoPresetUnwritable");
   const patch = { [WINDOWS_FIELD]: paths };
   const answer = await settings.update(view.entry.ns, patch, view.entry.revision);
+  if (answer.ok !== true) return answer.error?.message ?? t("service.settingsWriteRefused");
+  return undefined;
+};
+
+/**
+ * Persist the complete list of native Windows directories for which the
+ * operator explicitly approved WSL mode.
+ * @param {ClientServiceHost} ctx - client root context.
+ * @param {string[]} paths - the approved directories.
+ * @returns {Promise<string | undefined>} undefined on success, or the failure message.
+ */
+export const writeWslConsent = async (ctx, paths) => {
+  const t = makeT(ctx);
+  const settings = service(ctx, "remote.settings");
+  if (settings === undefined) return t("service.settingsUnavailable");
+  const describe = await settings.describe();
+  const view = accessViewOf(describe);
+  if (view === undefined) return t("service.autoPresetUnwritable");
+  const answer = await settings.update(view.entry.ns, { [WSL_WINDOWS_FIELD]: paths }, view.entry.revision);
   if (answer.ok !== true) return answer.error?.message ?? t("service.settingsWriteRefused");
   return undefined;
 };

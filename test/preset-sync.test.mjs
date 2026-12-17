@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
 import Include from "@deepseek-ai/cordis-plugin-include";
 import Loader from "@deepseek-ai/cordis-plugin-loader";
-import { LINE_PEER, expectedSlots, parityDiffs, parsePatch, pinnedLine, presetOf, snapshotPath, valueDiffs } from "../scripts/preset-sync.mjs";
+import { LINE_PEER, expectedSlots, parityDiffs, parsePatch, pinnedLine, presetOf, renderPreset, snapshotPath, valueDiffs } from "../scripts/preset-sync.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -291,6 +291,28 @@ await check("valueDiffs reports an extra key and a shorter list under their path
   assert.deepEqual(valueDiffs("a", { x: 1 }, { x: 1, y: { z: 2 } }), ["a.y: not upstream's (preset-wsl has {\"z\":2})"]);
 });
 
+await check("renderPreset reproduces the committed copy and follows an upstream row addition", () => {
+  const upstreamText = readFileSync(snapshot, "utf8");
+  const actualText = read("cordis.patch.yml");
+  const unchanged = renderPreset(upstreamText, actualText);
+  assert.deepEqual(unchanged.differences, []);
+  assert.equal(unchanged.text, actualText, "the generator is byte-stable on the committed copy");
+
+  const persona = [
+    "          - id: persona",
+    "            name: '@deepseek-ai/dsh-persona'",
+    "            config:",
+    "              prefix: You are a coding agent powered by the {{model}} model.",
+  ].join("\n");
+  assert.ok(upstreamText.includes(persona));
+  const changedText = upstreamText.replace(persona, `${persona}\n          - id: progress-updates\n            name: '@deepseek-ai/dsh-progress-updates'`);
+  const rendered = renderPreset(changedText, actualText);
+  assert.deepEqual(rendered.differences, []);
+  assert.ok(rendered.text !== undefined);
+  assert.deepEqual(parityDiffs({ upstream: parsePatch(changedText), actual: parsePatch(rendered.text) }), []);
+  assert.ok(rendered.text.includes("              - id: progress-updates\n                name: '@deepseek-ai/dsh-progress-updates'"));
+});
+
 await check("the script passes the committed files and reports a drifted upstream file", () => {
   const ok = script([]);
   assert.equal(ok.status, 0, `${ok.stdout}${ok.stderr}`);
@@ -311,10 +333,12 @@ await check("the script passes the committed files and reports a drifted upstrea
     const report = /** @type {{ upstream: string, differences: string[] }} */ (JSON.parse(json.stdout));
     assert.equal(report.upstream, "standard.patch.yml");
     assert.equal(report.differences.length, 1);
+
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 
+  assert.equal(script(["--write", "--json"]).status, 2, "--write does not mix with the JSON report");
   assert.equal(script(["--nope"]).status, 2, "a usage error is not a parity failure");
   assert.equal(script(["--upstream"]).status, 2);
   assert.equal(script(["--upstream", join(ROOT, "no-such-preset.yml")]).status, 1, "an unreadable file fails the run");

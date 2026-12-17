@@ -1177,6 +1177,25 @@ function upstreamVersionOf(pkgIndex) {
 }
 
 /**
+ * The lowest DSH version this plugin admits, from `engines.dsh`. Upgrade
+ * guides are named for the release they leave, so a guide in the version
+ * directory just below the dev pin can still describe a break new to that
+ * pin's checkout: audit from the declared floor, not the pin. Fall back to
+ * the pin only for a manifest without a readable engine range.
+ *
+ * @param {{ devDependencies?: Record<string, unknown>, engines?: { dsh?: unknown } }} manifest - plugin manifest.
+ * @returns {string} the declared floor version.
+ */
+function declaredFloor(manifest) {
+  const range = manifest.engines?.dsh;
+  if (typeof range === "string") {
+    const match = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/u.exec(range);
+    if (match?.[1] !== undefined) return match[1];
+  }
+  return pinnedLine(manifest);
+}
+
+/**
  * Run all nine upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
@@ -1198,10 +1217,10 @@ function upstreamVersionOf(pkgIndex) {
  */
 export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = false }) {
   const resolvedUpstream = resolve(upstreamDir);
-  const manifest = /** @type {{ devDependencies?: Record<string, unknown> }} */ (
+  const manifest = /** @type {{ devDependencies?: Record<string, unknown>, engines?: { dsh?: unknown } }} */ (
     JSON.parse(readFileSync(join(pluginRoot, "package.json"), "utf8"))
   );
-  const floor = pinnedLine(manifest);
+  const floor = declaredFloor(manifest);
   const pluginPatchPath = join(pluginRoot, "cordis.patch.yml");
   const pluginPatch = /** @type {PatchList} */ (parseEntryYaml(readFileSync(pluginPatchPath, "utf8")));
 

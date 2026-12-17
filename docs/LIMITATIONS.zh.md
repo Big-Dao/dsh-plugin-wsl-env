@@ -358,18 +358,20 @@ Windows git `safe.directory` 白名单）。`--fix-owned` 把运行收窄到插�
 
 ## 宿主的"在应用中打开"
 
-- **插件的"在 VS Code 中打开（WSL）"菜单项可用；随包的"在应用中打开"仍然
-  失败。** `wsl-open-in-app` 行按宿主 `scrubbedParentEnv()` 的同一规则清理
-  **编辑器子进程**的环境——剔除名含 `KEY`/`PASSWORD`/`SECRET`/`TOKEN`
-  （不区分大小写）的变量和 `DSH_*` 命名空间——并删除
-  `ELECTRON_RUN_AS_NODE`，VS Code 因此按应用启动；路由把 WSL UNC 工作区转换为
-  `vscode-remote` URI，编辑器直接进入 Remote-WSL。这个清理刻意只作用于子进程：
-  从 Host 进程环境删除会破坏 Windows Job runner 这类需要继承该变量的
-  Node 模式辅助进程。随包入口仍继承该变量，所以仍然失败；那一半属于上游：
-  [UPSTREAM-OPEN-IN-APP.md](UPSTREAM-OPEN-IN-APP.md)。两半都不修改
-  `app.asar`，应用升级不会丢掉插件这一半。
-- **WSL 文件可以正常打开，但预览里的相对 Markdown 图片不再渲染** ——
-  路由的 `processPath` 现在返回 UNC 宿主拼写，这是
+- **原生「在应用中打开」：Windows 原生工作区可用；WSL 工作区仍由插件桥接。**
+  上游自 `0.3.0-rc.1`（含 `rc.4`）在编辑器子进程中剔除
+  `ELECTRON_RUN_AS_NODE`，所以随包菜单在 Windows 原生目录上按 `C:\...` 正常启动
+  应用。`wsl-open-in-app` 行继续为 WSL UNC 工作区提供「在 VS Code 中打开（WSL）」：
+  它按宿主 `scrubbedParentEnv()` 的同一规则清理**编辑器子进程**环境（去掉名含
+  `KEY`/`PASSWORD`/`SECRET`/`TOKEN` 的变量、`DSH_*` 与 `ELECTRON_RUN_AS_NODE`），
+  再把 WSL UNC 工作区转成 `vscode-remote` URI；清理刻意只作用于子进程，从 Host
+  进程环境删除会破坏 Windows Job runner 等 Node 模式辅助进程。对以 WSL preset
+  打开 Windows 原生目录的会话，`WslFileSystem` 与根路由把 `/mnt/<drive>/...` 的
+  宿主可见路径还原为 `C:\...`，因此预览、交付文件和原生打开拿到 Windows 盘符
+  路径而不是 `\\wsl.localhost\<distro>\mnt\c\...`；内部 `targetKey` 仍为 UNC。
+  两半都不修改 `app.asar`；历史背景见 [UPSTREAM-OPEN-IN-APP.md](UPSTREAM-OPEN-IN-APP.md)。
+- **发行版自有路径在预览里的相对 Markdown 图片不再渲染**（`/mnt/<drive>` 外的
+  WSL 路径）：路由的 `processPath` 对这些目标返回 UNC 宿主拼写，这是
   `session.openWorkspacePath` / `workspacePathApplications` 校验所要求的形态
   （issue #37）；客户端 `fileMediaUrl` 拒绝 `\\` 开头的路径，因此 Markdown
   预览中的相对图片无法解析。聊天侧因 cwd 本就是 UNC，此前已有同一缺口。

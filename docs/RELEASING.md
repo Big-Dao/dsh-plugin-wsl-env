@@ -50,6 +50,36 @@ gh run view <run-id> --json jobs -q '.jobs[] | select(.conclusion != "success") 
 A red `main` is not a release base. Fix the job first, or record the exception
 in the release notes the same way an unrun manual gate is recorded below.
 
+### Security statement review
+
+Once per release, before the tag, on the checkout that will ship. The sandbox
+reports `enforcement: "partial"` and the point of this list is that no
+sentence in the package claims more than the probes exercise.
+
+1. **`enforcement` is still `partial`, in code and in prose.**
+   `src/sandbox-core.ts` reports it; every doc that names `enforcement` says
+   `partial`. A new isolation claim needs a probe behind it first.
+2. **The isolation claims match the latest probe.** Run
+   `pnpm run probe:sandbox` (the visible, masked and strict profiles,
+   `denyReads`, `networkIsolation`, `readonlySubpath`) and compare its
+   expectations with SECURITY.md's "Sandbox enforcement" section and the
+   sandbox list in LIMITATIONS.md: a claim the probe does not exercise is a
+   claim to delete, not to keep.
+3. **The residuals are still written down.** The `denyReads` two-step window,
+   the interop bypass under the default profile, case-insensitive mounts and
+   `/proc` stay in LIMITATIONS; a residual leaves only with the probe that
+   closed it.
+4. **Confinement keys stay synchronized.** `denyReads`, `socketIsolation`,
+   `interopVisibility`, `maskWindowsDrive` and `networkIsolation` agree
+   across the `wsl-shell`, `wsl-fs`, `subprocess-wsl` and `sandbox-wsl` rows;
+   `doctor`'s `sandbox.deny-reads` row reports the drift when they do not.
+5. **SECURITY.md names the line being released** in its supported-version
+   row.
+
+`lint:docs` (R10) does not let an unqualified "full isolation" / "完全隔离"
+stand in the user-facing docs; the rest of this list is a reading duty, not a
+script.
+
 Release evidence is split into three gates:
 
 ```text

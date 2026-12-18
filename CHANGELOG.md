@@ -18,6 +18,18 @@ were part of the record.
 
 ### Documentation
 
+- **A release gains a security statement review, with one mechanical guard.**
+  RELEASING §3 now carries a five-point list to run once per release before
+  the tag: `enforcement` is still `partial` in code and prose; the isolation
+  claims match the latest `probe:sandbox` run; the `denyReads` residuals stay
+  written down in LIMITATIONS; the confinement keys agree across the four
+  rows; SECURITY.md names the line being released. MIGRATION's gate table has
+  the row. The one scriptable part is new: `lint:docs` **R10** fails an
+  isolation overclaim ("full isolation", "完全隔离", "air-gapped", …) that
+  sits in a sentence without a negation or a refusal — the sandbox reports
+  `enforcement: partial`, and a sentence that forgets the "not" is a claim
+  nobody probed. The guard is red on an injected overclaim and green on the
+  current tree, whose existing mentions are all negations.
 - **The three execution backends are mapped side by side.** `docs/BACKEND-PARITY.md`
   is the inside-the-plugin counterpart of PEER-PARITY: the native resident, the
   shell resident and the one-shot `wsl.exe --exec` path, one row per behavior

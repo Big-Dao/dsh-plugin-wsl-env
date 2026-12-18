@@ -45,6 +45,10 @@
  *   `audit*` of `scripts/check-upstream-contract.mjs`, every `UPSTREAM-*.md`
  *   record, and only files that exist; every numbered row names a detector.
  *   A seam without a detector is a behavior that disappears in silence.
+ *   - R10 overclaim guard — an isolation overclaim ("full isolation",
+ *   "完全隔离", "air-gapped", …) in a user-facing doc must sit in a sentence
+ *   that negates or qualifies it. The sandbox reports `enforcement: partial`;
+ *   a sentence that forgets the "not" is a security claim nobody probed.
  *
  *   node scripts/check-doc-consistency.mjs
  *
@@ -256,6 +260,27 @@ for (const name of SCOPE_FILES) {
     const cells = row.split("|").map((cell) => cell.trim());
     if (!/`audit|`test\/|`doctor: |`probe: /u.test(cells[4] ?? "")) {
       report("R9", `${registryName}: row ${cells[1]} names no detector`);
+    }
+  }
+}
+
+// R10 — isolation overclaims are negated or they are drift.
+{
+  const overclaim =
+    /full(?:y)?[ -](?:isolation|isolated|sandbox)|complete(?:ly)?[ -]isolation|完全隔离|完全沙箱|彻底隔离|air-?gap|不可逃逸|escape-?proof|unbreakable/giu;
+  // Sentence-ish units: the claim must be negated where it is made.
+  const negation = /\b(?:not|never|no|nor|neither|without|rather than|instead of)\b|n't|而非|并非|不是|不能|不会|不可|绝不|拒绝|不得|禁止|不|非/iu;
+  for (const name of SCOPE_FILES) {
+    const units = stripFences(read(join(ROOT, name))).split(/(?<=[.!?;。；！？])\s+|\n+/u);
+    for (const unit of units) {
+      for (const match of unit.matchAll(overclaim)) {
+        if (!negation.test(unit)) {
+          report(
+            "R10",
+            `${name}: "${match[0]}" is stated without a negation; the sandbox reports enforcement: partial — qualify the claim`,
+          );
+        }
+      }
     }
   }
 }

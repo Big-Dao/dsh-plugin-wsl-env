@@ -56,6 +56,7 @@
 | 真机探针套件 | `pnpm run probe:all-closed`（本地脱离式运行）或 `test/probe/run-all-when-closed.sh --include-fs --wait-only`（手动关闭兼容模式） | 本机及托管均可运行。本地默认关闭普通 Harness 进程、拒绝残留的 `--profile wslfs` probe 实例并运行全部 19 项；2026-10-31 与 2026-11-05 均为 15/15（docs/superpowers/probe-runs/）；套件在 2026-11-06 增至 17 项并于本机通过；2026-11-12 针对 rc.2 宿主再次 17/17；`auto-preset.sh` 于 2026-11-17 加入，随后 `cache-write.sh` 于 2026-11-19 加入。托管 GitHub `windows-latest` Gate 在 run [44850105713](https://github.com/Big-Dao/dsh-plugin-wsl-env/actions/runs/44850105713) 首次产出可证伪的真实 FULL PASS artifact：19 项全部 PASS、0 FAIL/SKIP/NOT RUN。 |
 | 干净 Win11 + Ubuntu 首次运行 ≤ 5 分钟 | 干净机器、秒表 | **未运行**（项目机器已配置） |
 | `aarch64` 原生校验 | CI 中 `qemu` 下运行原生 agent 检查套件 | **已在 CI 运行**（物理 `aarch64` WSL 不在支持范围内，见 [COMPATIBILITY.zh.md](COMPATIBILITY.zh.md)） |
+| 安全声明复核 | [RELEASING.md](RELEASING.md#security-statement-review) 的五点清单：代码与文档中的 `enforcement` 仍为 `partial`；隔离声明与最近一次 `probe:sandbox` 一致；`denyReads` 的残余旁路仍在 LIMITATIONS；隔离相关配置键跨行同步；SECURITY 的支持版本行与本次发布一致 | 每次发布手动执行；`lint:docs` R10 守卫过度承诺措辞 |
 | 30 天内无未关闭的 P0 bug | issue tracker | 基于时间；无法从代码检出中断言 |
 
 干净机器首次运行的计时与 30 天 P0 窗口在有人实际测量前保持未运行；

@@ -30,6 +30,7 @@ Post-release gate: 每个 stable/next tag 在 registry 传播后
 - smoke 使用 `dsh --version` 校验实际安装版本与目标版本一致；两个 Windows 任务在执行 smoke 前均先通过 `.github/actions/provision-wsl` 安装发行版与 WSL 前置依赖。
 - smoke 以 tarball / registry 身份（包名、版本、sha512）标识验证包；`--dump-config` 证明 profile 组合正确挂载插件且无被跳过行；`test/probe/official-smoke-probe.mjs` 在官方 CLI 无头启动下测试经由插件的命令执行、文件操作与沙箱拒绝（覆及挂载插件的 WSL shell 执行器即 provider 级证据，session 运行时路径仍以源码门禁为准），任一失败即 FAIL。
 - 发布 dist-tag 由 `scripts/check-release-tag.mjs --dist-tag` 判定：带预发布后缀的版本发往 `next`，其余发往 `latest`；非 `MAJOR.MINOR.PATCH[-pre]` 形式的 tag 将被拒绝。
-- 发版前先读 `main` 上最近一次 CI 的结论（`gh run list --workflow=ci.yml --branch main --limit 3`，再用 `gh run view <id> --json jobs` 列出非 success 的 job）：本地门禁绿不代表宿主 CI 绿——0.37.1 与 0.38.0 都是在 `native packages` 与 Windows `unit` 持续红的情况下发出的。`main` 红着不是发版基线：先修 job，或在发版说明里像未运行的手动门禁一样登记例外。
+- 发版前先读 `main` 上最近一次 CI 的结论（`gh run list --workflow=ci.yml --branch main --limit 3`，再用 `gh run view <id> --json jobs` 列出非 success 的 job）：本地门禁绿不代表宿主 CI
+- 打 tag 前做一次安全声明复核（五点清单见英文版 §3 "Security statement review"）：`enforcement` 在代码与文档中仍是 `partial`；隔离声明与最近一次 `probe:sandbox` 一致；`denyReads` 的残余旁路仍写在 LIMITATIONS；隔离相关配置键跨行同步；SECURITY 的支持版本行与本次发布一致。`lint:docs` R10 会拒绝无限定的「full isolation / 完全隔离」 绿——0.37.1 与 0.38.0 都是在 `native packages` 与 Windows `unit` 持续红的情况下发出的。`main` 红着不是发版基线：先修 job，或在发版说明里像未运行的手动门禁一样登记例外。
 
 其余发版步骤（版本号判定、切分变更日志、完整本地验证、真机探针与发布后核验）见 [RELEASING.md](RELEASING.md)。

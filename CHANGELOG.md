@@ -18,6 +18,18 @@ were part of the record.
 
 ### Documentation
 
+- **The three execution backends are mapped side by side.** `docs/BACKEND-PARITY.md`
+  is the inside-the-plugin counterpart of PEER-PARITY: the native resident, the
+  shell resident and the one-shot `wsl.exe --exec` path, one row per behavior
+  with the differential or per-backend evidence behind it, the four
+  divergences LIMITATIONS owns, and the gaps that have no test. One structural
+  fact it records: the confined write resident starts the *shell* script under
+  bwrap and never the native binary, so every kernel-enforced mutation goes
+  through the shell agent whatever `agentBackend` says — the concrete reason
+  shell retirement stays "not planned" (ROADMAP now says so). The declared
+  stdin difference is now asserted as a difference in
+  `test/agent-parity.test.mjs` (`a\0b\n` verbatim from native, `ab` from the
+  shell), so a fix on either side moves a test.
 - **The non-root probe path has real-run evidence, and three "not re-checked
   on the `0.3.0` line" statements are settled.** The hosted Cloud WSL Gate
   runs the suite as the distro's root user (#88), so the ordinary-user path —

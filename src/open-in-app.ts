@@ -185,7 +185,10 @@ export function dropElectronRunAsNode(env: NodeJS.ProcessEnv): boolean {
 export function launchEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const copy: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(env)) {
-    if (/KEY|PASSWORD|SECRET|TOKEN/i.test(key) || key.startsWith("DSH_")) continue;
+    // Both tests fold case, as the host's scrub does: Windows environment
+    // names are case-insensitive, so a lowercase `dsh_*` entry reads back as
+    // `$DSH_*` in the child.
+    if (/KEY|PASSWORD|SECRET|TOKEN/i.test(key) || key.toUpperCase().startsWith("DSH_")) continue;
     copy[key] = value;
   }
   dropElectronRunAsNode(copy);

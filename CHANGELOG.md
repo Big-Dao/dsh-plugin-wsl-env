@@ -18,6 +18,20 @@ were part of the record.
 
 ### Documentation
 
+- **The eleven master-only upgrade guides are reviewed, and the next pin bump
+  has a checklist.** Read against this plugin's sources on 2026-12-18: ten
+  touch no plugin surface (model catalog and image defaults, the three fork
+  changes, the per-Session allowed-host list, the exec-host bundle's
+  workspace change, `session/page`, the testkit register and the chat
+  snapshot); `exec-host-policy-rename` has been served since 0.39.0; and
+  `workflow-ralph-removal` is the one that changes `preset-wsl` — master
+  dissolves the `delegation` group, drops `workflow-ptc` / `tool-workflow`
+  and adds `progress-updates`, which makes the sandbox's `ptc-runtime`
+  refusal dead code at the bump. All eleven enter
+  `REVIEWED_UPGRADE_GUIDES` (17/17 against master, zero unreviewed under
+  `--strict-upgrades`), the verdicts are in PEER-PARITY's next-line review,
+  and `docs/superpowers/plans/2026-12-18-next-line-prep.md` is the
+  step-by-step for the day the pins move. No pin changes here.
 - **Adoption gets a public-data snapshot, still with no telemetry.** `pnpm run
   adoption:snapshot` (`scripts/adoption-snapshot.mjs`) reads the npm
   downloads API — last week, last month, and the `latest` version's share of

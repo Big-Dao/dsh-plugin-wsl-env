@@ -131,6 +131,14 @@ test("launchEnvironment strips credential-shaped and DSH_ keys like the host scr
   assert.equal(source.API_KEY, "k", "the source copy is untouched");
 });
 
+test("launchEnvironment folds case on the DSH_ prefix like the host scrub", () => {
+  // Windows environment names are case-insensitive, so the host's
+  // scrubbedParentEnv drops a lowercase `dsh_*` entry too; a case-sensitive
+  // copy would hand the editor child a managed name the host would drop.
+  const source = { PATH: "x", dsh_session: "leak", Dsh_Home: "leak", DSH_SESSION: "d" };
+  assert.deepEqual(launchEnvironment(source), { PATH: "x" });
+});
+
 test("launchDetached classifies exit, error, throw, and the watch window", async () => {
   const launchedChild = new FakeChild();
   const success = launchDetached("Code.exe", ["--folder-uri", "u"], { watchMs: 1000, env: {} }, spawnOf(launchedChild));

@@ -275,9 +275,18 @@ export function armDistroWatcher({ wslPath, distro, linuxPath, onChange, onError
       child.kill();
       if (pid !== undefined) {
         // A second wsl.exe reaches the same distro namespace; the loop's TERM
-        // trap exits through the EXIT cleanup, which removes the stamp.
+        // trap exits through the EXIT cleanup, which removes the stamp. The
+        // pid was recorded at READY — if the loop already exited, the number
+        // may name an unrelated process by now, so the kill is gated on the
+        // loop's own cmdline still carrying its `wsl-watch` marker and the
+        // watched path. Where /proc is absent the check degrades to the old
+        // unconditional kill.
         try {
-          const stopper = doSpawn(wslPath, ["-d", distro, "--exec", "sh", "-c", 'kill -TERM "$1" 2>/dev/null', "sh", String(pid)]);
+          const stopper = doSpawn(wslPath, [
+            "-d", distro, "--exec", "sh", "-c",
+            'P=$1; W=$2; D=$3; if [ -r "/proc/$P/cmdline" ]; then C=$(tr "\\0" "\\n" <"/proc/$P/cmdline" 2>/dev/null) || exit 0; printf "%s\\n" "$C" | grep -qxF "$W" || exit 0; printf "%s\\n" "$C" | grep -qxF "$D" || exit 0; fi; kill -TERM "$P" 2>/dev/null',
+            "sh", String(pid), "wsl-watch", linuxPath,
+          ]);
           stopper.stdout?.destroy();
           stopper.stderr?.destroy();
           stopper.on("error", () => {});

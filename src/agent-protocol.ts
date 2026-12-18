@@ -148,8 +148,11 @@ interface FsFrameRequest {
   id: string;
   /** One of the op names `encodeFsFrame` documents. */
   op: string;
-  /** Op arguments, base64-line encoded by the frame. */
-  args: string[];
+  /**
+   * Op arguments, base64-line encoded by the frame. `Uint8Array` words carry
+   * raw bytes (a write's binary content); strings encode as UTF-8.
+   */
+  args: Array<string | Uint8Array>;
   /**
    * In-distro timeout; sub-second remainders round up, and `<= 0` disables the
    * timeout.
@@ -189,8 +192,8 @@ export function encodeFsFrame({ id, op, args, timeoutMs = 0 }: FsFrameRequest): 
 interface FsBatchOp {
   /** The op name (`stat`, `lstat`, `list`, `read`, … — the FS vocabulary). */
   op: string;
-  /** Op arguments, one wire line each. */
-  args: string[];
+  /** Op arguments, one wire line each; `Uint8Array` words carry raw bytes. */
+  args: Array<string | Uint8Array>;
 }
 
 /**

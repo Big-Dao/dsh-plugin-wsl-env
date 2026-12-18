@@ -41,6 +41,13 @@ operations never use the 9p share.
 - **A Linux filename containing a backslash cannot be addressed** — the backslash is
   the UNC separator, so `a\b.ts` round-trips to `a/b.ts`. Rename away from backslash
   names; this is the coordinate system's own limit.
+- **A Linux filename that is not valid UTF-8 cannot be addressed** — listings and
+  realpath results cross the host as UTF-8 text, so an invalid byte is replaced
+  before it can be sent back, and operations on the entry fail `notfound`. The wire
+  protocol itself is byte-transparent (base64); the limit lives in the host's
+  string layer and the UNC coordinate system, identically for both resident agents.
+  Rename the file inside the distro (`mv $'bad\xffname' goodname`) to make it
+  reachable.
 - **Confined writes run on their own bwrap-confined resident** — kernel-enforced,
   refusing outside the workspace with `FS_SANDBOX_DENIED`. Costs: `bubblewrap`
   required; a policy change pays one agent startup; a write granted to `/tmp`

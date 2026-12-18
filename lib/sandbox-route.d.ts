@@ -82,8 +82,9 @@ export declare function sandboxScratchBinds(env: Record<string, string | undefin
  * only the read-only root and its masks, so nothing in it is scratch. A
  * `--tmpfs` followed by `--remount-ro` is a deny mask, not a grant.
  *
- * @param argv - the profile argv (`bwrap … --`).
- * @returns true when `/tmp` is a tmpfs or a real bind.
+ * @param argv - the profile argv (`bwrap … --`), scanned only up to its
+ *   closing separator.
+ * @returns true when the profile's own options grant a writable mount.
  */
 export declare function profileGrantsTemp(argv: readonly string[]): boolean;
 /**

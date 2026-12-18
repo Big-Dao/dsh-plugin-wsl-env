@@ -382,6 +382,30 @@ test("shell and native residents agree across wire protocol and filesystem corpu
       const missingStat = await sess.fs("stat", [target]);
       assert.equal(missingStat.reason, "notfound", `${label} moved source gone`);
 
+      // Move preserves a symlink's own identity (rename semantics, not a
+      // copy of the target's bytes) and replaces a destination that is a
+      // symlink to a directory instead of descending into it.
+      const linkSrc = join(work, "move-link.txt");
+      writeFileSync(linkSrc, "link-target");
+      const linkPath = join(work, "move-link");
+      symlinkSync("move-link.txt", linkPath);
+      const linkSt = parseStatFields((await sess.fs("lstat", [linkPath])).stdout.toString("utf8"));
+      const linkMv = await sess.fs("move", [linkPath, join(work, "move-link-2"), "-", "replace", linkSt.version, "-"]);
+      assert.equal(linkMv.exitCode, 0, `${label} symlink move failed: ${linkMv.stderr.toString("utf8")}`);
+      assert.equal((await sess.fs("lstat", [join(work, "move-link-2")])).stdout.toString("utf8").trim().split("\t")[0], "l", `${label} moved entry stays a symlink`);
+
+      const dirTarget = join(work, "dir-target");
+      mkdirSync(dirTarget);
+      const dirLink = join(work, "dir-link");
+      symlinkSync(dirTarget, dirLink);
+      const payload = join(work, "payload.txt");
+      writeFileSync(payload, "P");
+      const payloadSt = parseStatFields((await sess.fs("lstat", [payload])).stdout.toString("utf8"));
+      const dirMv = await sess.fs("move", [payload, dirLink, "-", "replace", payloadSt.version, "-"]);
+      assert.equal(dirMv.exitCode, 0, `${label} move onto link-to-dir failed: ${dirMv.stderr.toString("utf8")}`);
+      assert.equal(existsSync(join(dirTarget, "payload.txt")), false, `${label} mv must not descend into the linked directory`);
+      assert.equal((await sess.fs("lstat", [dirLink])).stdout.toString("utf8").trim().split("\t")[0], "f", `${label} the link name was replaced by the file`);
+
       // Delete directory refused as notdir, missing file refused as stale, real file deletes cleanly
       mkdirSync(join(work, "subdir"));
       const delDir = await sess.fs("delete", [join(work, "subdir"), "-"]);
@@ -411,6 +435,10 @@ test("shell and native residents agree across wire protocol and filesystem corpu
         entries,
         [
           ["l", "dangling.txt"],
+          ["f", "dir-link"],
+          ["d", "dir-target"],
+          ["l", "move-link-2"],
+          ["f", "move-link.txt"],
           ["p", "pipe.fifo"],
           ["f", "real.txt"],
           ["d", "subdir"],

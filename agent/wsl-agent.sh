@@ -941,18 +941,20 @@ fs_delete() {
 
 fs_move() {
   # $1 = base64 source, $2 = base64 destination, $3 = base64 destination mode
-  # (`-` keeps the default), $4 = base64 destination publish (`no-replace`
-  # for a guarded create, anything else = `replace`), $5 = base64 source
-  # expected version (`-` for none), $6 = base64 destination expected version
-  # (`-` for none). The peer's moveFile shape: the source passes requireFile,
-  # the destination passes writeTarget, the bytes publish through the write
-  # machinery's staging (atomic rename, or the no-replace link for a guarded
-  # create), and the source is removed last. The stdout carries the
+  # (`-` keeps the source's own permissions), $4 = base64 destination
+  # publish (`no-replace` for a guarded create, anything else = `replace`),
+  # $5 = base64 source expected version (`-` for none), $6 = base64
+  # destination expected version (`-` for none). The peer's moveFile shape:
+  # the source passes requireFile, the destination passes writeTarget, and
+  # the move itself is the kernel's — `mv` renames inside one filesystem
+  # (the inode, its other links and a symlink's own identity survive, the
+  # native agent's rename_move semantics) and copies across one — then the
+  # requested mode lands on the destination. The stdout carries the
   # destination's fresh stat record (the host turns it into the outcome's
-  # version) and — when the source survived — one
+  # version) and — when the source survived a published destination — one
   # SRCFAIL|<reason>|<b64 message> line: the two effects are separate, and
   # the peer's `sourceDeleted=false` shape must stay observable.
-  local src dst mode guard sexp dexp ddir dbase staging tmp err version u src_err
+  local src dst mode guard sexp dexp dbase err version src_err dst_before dst_now same_file
   src=$(b64dec "$1")
   dst=$(b64dec "$2")
   mode=$(b64dec "$3")
@@ -961,10 +963,11 @@ fs_move() {
   dexp=$(b64dec "$6")
   LC_ALL=C
   export LC_ALL=C
-  ddir=$(dirname -- "$dst")
   dbase=$(basename -- "$dst")
   [ -n "$dbase" ] && [ "$dbase" != "/" ] || fs_fail notfound "empty file name"
-  # Source: requireFile's dialect.
+  # Source: requireFile's dialect. A directory is refused unless it is a
+  # symlink — the link itself is the move's subject, never its target, and
+  # `mv` carries it without following.
   if [ ! -e "$src" ] && [ ! -L "$src" ]; then
     fs_fail stale "cannot move \"$src\": file changed since it was read"
   fi
@@ -993,78 +996,83 @@ fs_move() {
       fs_fail stale "cannot move \"$src\" to \"$dst\": file no longer exists"
     fi
   fi
-  sweep_staging "$ddir" "$(staging_base "$dbase")"
-  u=$(head -c 8 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
-  staging="$ddir/.$(staging_base "$dbase").$$.${u:-0}.tmpdir"
-  printf '%s' "$staging" >"$TMPDIR_AGENT/staging"
-  mkdir -- "$staging" 2>"$ERR_FILE" || {
-    err=$(cat "$ERR_FILE")
-    rm -f -- "$TMPDIR_AGENT/staging"
-    fs_fail "$(fs_classify "$err")" "$err"
-  }
-  chmod 700 -- "$staging" 2>/dev/null
-  tmp="$staging/$dbase.tmp"
-  # The bytes travel kernel-side (cat to the staged temp) — no base64 round
-  # trip for a move's payload.
-  cat -- "$src" >"$tmp" 2>"$ERR_FILE" || {
-    err=$(cat "$ERR_FILE")
-    drop_staging
-    fs_fail io "$err"
-  }
-  chmod 600 -- "$tmp"
-  sync -f -- "$tmp" 2>/dev/null || :
-  if [ "$mode" != "-" ]; then
-    chmod "$mode" -- "$tmp" 2>"$ERR_FILE" || {
-      err=$(cat "$ERR_FILE")
-      drop_staging
-      fs_fail io "$err"
-    }
+  # What the destination looked like before the move, so a failed `mv` can
+  # tell "published, then the source unlink failed" (the SRCFAIL shape) from
+  # "never touched" — a pre-existing destination keeps its version.
+  dst_before=
+  if [ -e "$dst" ] || [ -L "$dst" ]; then
+    dst_before=$(fs_version "$dst")
   fi
-  # The destination guard was checked before the copy; re-verify it one
-  # syscall before publication, the same window `fs_write` closes.
-  if [ "$dexp" != "-" ]; then
-    if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
-      drop_staging
-      fs_fail stale "cannot move \"$src\" to \"$dst\": file no longer exists"
-    fi
-    version=$(fs_version "$dst")
-    if [ "$version" != "$dexp" ]; then
-      drop_staging
-      fs_fail stale "cannot move \"$src\" to \"$dst\": file changed since it was read"
-    fi
-  fi
-  if [ "$guard" = "no-replace" ]; then
-    if [ -e "$dst" ] || [ -L "$dst" ]; then
-      drop_staging
+  # `mv` reads a destination that resolves to a directory as "move inside
+  # it" — but only a symlink can resolve that way here (real directories
+  # were refused above), and rename(2) would replace the link's own name.
+  # A guarded create refuses the existing name outright; a replace removes
+  # the link first so `mv` sees a plain missing destination. The window is
+  # the same check-then-act gap every guard here already accepts.
+  if [ -L "$dst" ] && [ -d "$dst" ]; then
+    if [ "$guard" = "no-replace" ]; then
       fs_fail exists "cannot move \"$src\" to \"$dst\": it already exists"
     fi
-    ln -- "$tmp" "$dst" 2>"$ERR_FILE" || {
+    rm -f -- "$dst" 2>"$ERR_FILE" || {
       err=$(cat "$ERR_FILE")
-      drop_staging
-      fs_fail "$(fs_classify "$err")" "$err"
-    }
-    if ! [ "$tmp" -ef "$dst" ]; then
-      rm -f -- "$dst/$dbase.tmp"
-      drop_staging
-      fs_fail exists "cannot move \"$src\" to \"$dst\": it was created concurrently"
-    fi
-  else
-    mv -f -- "$tmp" "$dst" 2>"$ERR_FILE" || {
-      err=$(cat "$ERR_FILE")
-      drop_staging
       fs_fail "$(fs_classify "$err")" "$err"
     }
   fi
-  # Same directory-entry durability as the write's publish above.
-  sync -d -- "$(dirname -- "$dst")" 2>/dev/null || :
-  drop_staging
-  # The destination's fresh identity, then the source's fate.
-  fs_stat -L "$(printf '%s' "$dst" | base64 | tr -d '\n')"
-  if rm -f -- "$src" 2>"$ERR_FILE"; then
+  src_err=
+  same_file=0
+  # Publish: the kernel's own move. `mv -n` for a guarded create declines a
+  # destination that appeared since the check — where the platform's mv lacks
+  # an atomic no-clobber, the post-check on the surviving source still
+  # catches it — and `mv -f` for a replace. A non-zero exit is classified; a
+  # cross-device copy that already published the destination and then failed
+  # to unlink the source falls through to the SRCFAIL record instead.
+  if [ "$guard" = "no-replace" ]; then
+    if ! mv -n -- "$src" "$dst" 2>"$ERR_FILE"; then
+      err=$(cat "$ERR_FILE")
+      dst_now=$(fs_version "$dst")
+      if [ -n "$dst_now" ] && [ "$dst_now" != "$dst_before" ]; then
+        src_err=$err
+      else
+        fs_fail "$(fs_classify "$err")" "$err"
+      fi
+    elif [ -e "$src" ] || [ -L "$src" ]; then
+      fs_fail exists "cannot move \"$src\" to \"$dst\": it already exists"
+    fi
+  elif [ "$src" -ef "$dst" ] 2>/dev/null; then
+    # Replace onto the same file: rename(2) is a successful no-op (the
+    # native agent's rename_move answers Ok the same way), where `mv`
+    # would refuse "are the same file". A no-replace guard still refuses
+    # above, matching RENAME_NOREPLACE's EEXIST. The source legitimately
+    # survives — it IS the destination — so no SRCFAIL may follow.
+    same_file=1
+  elif mv -f -- "$src" "$dst" 2>"$ERR_FILE"; then
     :
   else
-    src_err=$(cat "$ERR_FILE")
-    printf 'SRCFAIL|%s|%s\n' "$(fs_classify "$src_err")" "$(printf '%s' "$src_err" | base64 | tr -d '\n')"
+    err=$(cat "$ERR_FILE")
+    dst_now=$(fs_version "$dst")
+    if [ -n "$dst_now" ] && [ "$dst_now" != "$dst_before" ]; then
+      src_err=$err
+    else
+      fs_fail "$(fs_classify "$err")" "$err"
+    fi
+  fi
+  if [ "$mode" != "-" ]; then
+    # Best effort, the native agent's own posture on its rename path (it
+    # ignores set_permissions' result): the move already happened, so a
+    # refused chmod must not report a failed move.
+    chmod "$mode" -- "$dst" 2>/dev/null || :
+  fi
+  # The published name is only as durable as its directory entries: fsync
+  # both containing directories (on one filesystem they are usually one).
+  sync -d -- "$(dirname -- "$dst")" 2>/dev/null || :
+  [ "$(dirname -- "$src")" = "$(dirname -- "$dst")" ] || sync -d -- "$(dirname -- "$src")" 2>/dev/null || :
+  # The destination's fresh identity, then the source's fate.
+  fs_stat -L "$(printf '%s' "$dst" | base64 | tr -d '\n')"
+  if [ "$same_file" != 1 ]; then
+    if [ -e "$src" ] || [ -L "$src" ]; then
+      [ -n "$src_err" ] || src_err="the source could not be removed"
+      printf 'SRCFAIL|%s|%s\n' "$(fs_classify "$src_err")" "$(printf '%s' "$src_err" | base64 | tr -d '\n')"
+    fi
   fi
 }
 
@@ -1200,9 +1208,15 @@ while IFS= read -r line; do
           ;;
       esac
       # Command substitution strips trailing newlines from the decoded value;
-      # acceptable for environment values, documented in the protocol.
-      decoded=$(b64dec "$b64")
-      export "$key=$decoded"
+      # acceptable for environment values, documented in the protocol. A
+      # payload that does not decode is refused outright — exporting an empty
+      # value would silently lie about what the host sent (the native agent's
+      # strict decode answers the same protocol error).
+      if ! b64dec_strict "$b64"; then
+        printf 'ERR||protocol|%s\n' "$(printf '%s' "SETENV value failed to decode" | base64 | tr -d '\n')"
+        continue
+      fi
+      export "$key=$DEC"
       ;;
     EXEC\|*)
       header=${line#EXEC|}
@@ -1221,6 +1235,13 @@ while IFS= read -r line; do
       case $nargs in
         ''|*[!0-9]*) nargs=0 ;;
       esac
+      # The native agent's frame-item cap (MAX_FRAME_ITEMS): a count over it
+      # is a protocol breach — refuse and exit rather than parse a frame the
+      # peer would never send.
+      if [ "$nargs" -gt 4096 ]; then
+        printf 'ERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "EXEC declares too many arguments" | base64 | tr -d '\n')"
+        exit 0
+      fi
       # Protocol v6: an optional seventh field flags one stdin payload line
       # after the argv words. Absent (a stale peer) or 0 keeps the v5 shape —
       # the child reads an empty stdin and immediate EOF.
@@ -1308,6 +1329,10 @@ while IFS= read -r line; do
       case $nargs in
         ''|*[!0-9]*) nargs=0 ;;
       esac
+      if [ "$nargs" -gt 4096 ]; then
+        printf 'FSERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "FS declares too many arguments" | base64 | tr -d '\n')"
+        exit 0
+      fi
       # Arguments stay base64 (write's content must never become a shell
       # variable of raw bytes); handlers decode what they treat as a path.
       # A frame that ends before its declared argument count must never run
@@ -1337,6 +1362,10 @@ while IFS= read -r line; do
       case $nops in
         ''|*[!0-9]*) nops=0 ;;
       esac
+      if [ "$nops" -gt 4096 ]; then
+        printf 'FSERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "FSB declares too many operations" | base64 | tr -d '\n')"
+        exit 0
+      fi
       batch=
       n=0
       while [ "$n" -lt "$nops" ]; do

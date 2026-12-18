@@ -16,6 +16,25 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The editor child's environment folds case on the `DSH_` prefix like the
+  host.** The host's `scrubbedParentEnv` drops a lowercase `dsh_*` entry too
+  (Windows environment names are case-insensitive); the copy `open-in-app`
+  applied to the editor child was case-sensitive, so a managed name could
+  reach VS Code. Found by the new environment-scrub audit against the real
+  harness tree; red-before-green test included.
+- **The clean-VM first-run harness would have failed for the wrong reason.**
+  `scripts/win11-vm/provision-in-vm.ps1` installed `@deepseek-ai/dsh@alpha`,
+  whose current build (`0.3.0-alpha.1`) is *below* the plugin's
+  `engines.dsh` floor (`>=0.3.0-rc.1`); the run would have stopped at
+  `incompatible-version`, and the README called that "a compatibility fact".
+  The guest now installs npm `latest` (which has satisfied the floor since
+  `0.3.0-rc.3`), the README says why, and it no longer claims the clock stops
+  at a session's first command — the harness ends at doctor `ready`; the
+  first model command needs a credential a clean machine does not have and
+  stays with the first-use record template.
+
 ### Documentation
 
 - **The eleven master-only upgrade guides are reviewed, and the next pin bump

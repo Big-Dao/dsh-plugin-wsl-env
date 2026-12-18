@@ -34,11 +34,16 @@ The guest never talks to the network share: results come back over **PowerShell 
 ## What "first run" means here, exactly
 
 `t0` is written by the guest's first logon (the desktop is up, nothing else installed).
-The clock stops when the doctor reports `ready` *and* a command has round-tripped through
-`wsl.exe` inside the session. Steps are recorded individually, so a report can say
+The clock stops when the plugin's doctor reports `ready`. Steps are recorded individually,
+so a report can say
 "install: 41 s, distro: 96 s, plugin: 23 s, first command: 12 s" instead of one opaque
 number. Anything the guest downloads is inside the measurement — that is the point of a
 clean machine, and it is also why the number is reported with the line speed.
+
+**What it does not measure:** the first *model* command inside a DSH session. That needs a
+credential, and a clean machine by definition has none; the time from doctor `ready` to a
+an answered command is the maintainer self-test in `docs/superpowers/first-use/record-template.md`
+(§4), reported separately and never folded into this number.
 
 ## Usage
 
@@ -55,10 +60,11 @@ Remove-VM dsh-a4-clean -Force; Remove-Item C:\Hyper-V\dsh-a4\* -Recurse -Force
 
 ## Known limits, stated up front
 
-- The harness measures the **npm `alpha` channel** (`@deepseek-ai/dsh@alpha`), because the
-  plugin's `engines.dsh` floor (`>=0.3.0-rc.1`) is ahead of the desktop installer's
-  stable build (`0.2.2-rc.5`). A run against the stable desktop build is expected to stop at
-  `incompatible-version`; that is a compatibility fact, not a harness failure.
+- The guest installs DSH from **npm `latest`** (`@deepseek-ai/dsh@latest`). The
+  plugin's `engines.dsh` floor is `>=0.3.0-rc.1`; `latest` has satisfied it since
+  `0.3.0-rc.3` (2026-12-18), whereas `@alpha` (`0.3.0-alpha.1`) is *below* the floor — a
+  run against `@alpha` stops at `incompatible-version`, which is a harness bug, not a
+  compatibility fact. The installed `dsh --version` is in the report.
 - The guest is LTSC evaluation media: 90-day licence, no Store. That is a feature here
   (fewer background installs), but it means the number reflects an LTSC desktop.
 - Times include ISO-independent downloads (Node, distro rootfs, npm packages) at whatever

@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { decodeB64, encodeExecFrame, encodeFsbFrame, encodeFsFrame, encodeKill, encodeSetEnv } from "../../../lib/agent-protocol.js";
 import { WslAgent } from "../../../lib/agent.js";
+import { shutdownChild, swallowStdinErrors } from "../../../test/child-lifecycle.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..");
@@ -45,6 +46,7 @@ const check = async (name, fn) => {
 class Session {
   constructor(command, args) {
     this.child = spawnAgent(command, args);
+    swallowStdinErrors(this.child);
     this.stderrText = "";
     this.child.stderr.on("data", (chunk) => { this.stderrText += chunk.toString(); });
     this.next = 0;
@@ -135,8 +137,9 @@ class Session {
   }
 
   async close() {
-    this.send(["SHUTDOWN"]);
-    await new Promise((resolve) => this.child.once("exit", resolve));
+    // SHUTDOWN is the same bytes send(["SHUTDOWN"]) writes; shutdownChild
+    // also covers a resident a protocol breach already ended.
+    await shutdownChild(this.child);
     this.lines.close();
   }
 }
@@ -788,6 +791,69 @@ await check("FS move publishes the destination, guards the source and removes it
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+await check("FS ops carry non-UTF-8 path bytes losslessly on both agents", async () => {
+  // A Linux name may hold any non-NUL byte; the wire fields are base64, so a
+  // Buffer argument must reach the syscall unchanged — `from_utf8_lossy`
+  // used to answer notfound for exactly this name on the native side.
+  const root = mkdtempSync(join(tmpdir(), "spike-u8name-"));
+  try {
+    const badBytes = Buffer.concat([Buffer.from(root, "utf8"), Buffer.from("/bad\xffname", "latin1")]);
+    const goodBytes = Buffer.concat([Buffer.from(root, "utf8"), Buffer.from("/goodname", "utf8")]);
+    for (const [name, command, args] of [["native", binary, []], ["shell", "sh", [shellAgent]]]) {
+      writeFileSync(badBytes, "bytes");
+      const session = new Session(command, args);
+      await session.hello;
+      const stat = await session.fs({ op: "stat", args: [badBytes] });
+      assert.equal(stat.exitCode, 0, `${name}: stat of a non-UTF-8 name: ${stat.stderr}`);
+      assert.equal(parseStat(stat.stdout).type, "f", `${name}: the stat row`);
+      const listed = await session.fs({ op: "list", args: [Buffer.from(root, "utf8")] });
+      assert.equal(listed.exitCode, 0, `${name}: list: ${listed.stderr}`);
+      assert.ok(listed.stdout.includes(0xff), `${name}: the listing carries the raw name byte`);
+      const moved = await session.fs({ op: "move", args: [badBytes, goodBytes, "-", "replace", versionOf(parseStat(stat.stdout)), "-"] });
+      assert.equal(moved.exitCode, 0, `${name}: move of a non-UTF-8 name: ${moved.stderr}`);
+      assert.equal(existsSync(goodBytes), true, `${name}: the destination exists`);
+      assert.equal(existsSync(badBytes), false, `${name}: the source is gone`);
+      await session.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+await check("FS write refuses a mode that is not octal instead of publishing 0600", async () => {
+  const root = mkdtempSync(join(tmpdir(), "spike-badmode-"));
+  try {
+    const session = new Session(binary, []);
+    try {
+      await session.hello;
+      const target = join(root, "target.txt");
+      const result = await session.fs({ op: "write", args: [target, "xyz", "no-replace", "-", "x"] });
+      assert.equal(result.exitCode, 1, "an unparseable mode is refused, not silently defaulted");
+      assert.equal(result.reason, "io");
+      const [, , messageB64 = ""] = result.stderr.toString("utf8").trim().split("|");
+      assert.match(decodeB64(messageB64).toString("utf8"), /invalid mode/);
+      assert.equal(existsSync(target), false, "the refused write published nothing");
+    } finally {
+      await session.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+await check("an FS frame declaring more arguments than the cap is refused as protocol and ends the agent", async () => {
+  const session = new Session(binary, []);
+  try {
+    await session.hello;
+    const result = await session.fs({ op: "list", args: Array.from({ length: 4097 }, () => "/") });
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.reason, "protocol");
+    if (session.child.exitCode === null) await new Promise((resolve) => session.child.once("exit", resolve));
+  } finally {
+    await session.close();
   }
 });
 

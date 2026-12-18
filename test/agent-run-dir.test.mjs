@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { shutdownChild } from "./child-lifecycle.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const SCRIPT = join(ROOT, "agent", "wsl-agent.sh");
@@ -42,11 +43,7 @@ async function greet(env) {
     });
     return String(line);
   } finally {
-    child.stdin.write("SHUTDOWN\n");
-    await new Promise((done) => {
-      child.once("exit", done);
-      setTimeout(done, 2000).unref();
-    });
+    await shutdownChild(child);
   }
 }
 

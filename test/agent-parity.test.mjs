@@ -30,6 +30,7 @@ import {
   encodeSetEnv,
   parseAgentLine,
 } from "../lib/agent-protocol.js";
+import { shutdownChild, swallowStdinErrors } from "./child-lifecycle.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHELL_AGENT = join(ROOT, "agent", "wsl-agent.sh");
@@ -48,6 +49,7 @@ class AgentSession {
    */
   constructor(command, args, env) {
     this.child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
+    swallowStdinErrors(this.child);
     this.stderrChunks = /** @type {Buffer[]} */ ([]);
     this.child.stderr.on("data", (chunk) => this.stderrChunks.push(chunk));
     this.nextId = 0;
@@ -199,17 +201,7 @@ class AgentSession {
 
   /** @returns {Promise<void>} */
   async close() {
-    if (this.child.exitCode === null && this.child.signalCode === null) {
-      this.child.stdin.end("SHUTDOWN\n");
-      await new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          this.child.kill("SIGKILL");
-          resolve(undefined);
-        }, 2_000);
-        timer.unref();
-        this.child.once("exit", () => { clearTimeout(timer); resolve(undefined); });
-      });
-    }
+    await shutdownChild(this.child, "SHUTDOWN\n", { end: true });
     this.lines.close();
   }
 }
@@ -316,6 +308,14 @@ test("shell and native residents agree across wire protocol and filesystem corpu
       assert.equal(shErr, "protocol", `shell rejects invalid SETENV key ${badKey}`);
       assert.equal(naErr, "protocol", `native rejects invalid SETENV key ${badKey}`);
     }
+    // A value that is not base64 at all is refused by the strict decode on
+    // both agents — exporting an empty string would silently lie.
+    const [shBadB64, naBadB64] = await Promise.all([
+      shell.sendProtocolExpectError("SETENV|PARITY_BAD|@@@not-base64@@@"),
+      native.sendProtocolExpectError("SETENV|PARITY_BAD|@@@not-base64@@@"),
+    ]);
+    assert.equal(shBadB64, "protocol", "shell rejects an undecodable SETENV value");
+    assert.equal(naBadB64, "protocol", "native rejects an undecodable SETENV value");
     shell.setEnv("PARITY_TOKEN", "val-123");
     native.setEnv("PARITY_TOKEN", "val-123");
 
@@ -464,8 +464,24 @@ test("shell and native residents agree across wire protocol and filesystem corpu
       assert.equal(rows[2]?.ok, false);
       assert.equal(rows[2]?.reason, "notfound", `${label} fsb missing item`);
 
+      const badMode = await sess.fs("write", [join(work, "bad-mode.txt"), "xyz", "no-replace", "-", "x"]);
+      assert.equal(badMode.reason, "io", `${label} write with an unparseable mode`);
+      assert.equal(existsSync(join(work, "bad-mode.txt")), false, `${label} refused write publishes nothing`);
+
       const unknown = await sess.fs("bogus-op", [work]);
       assert.equal(unknown.reason, "protocol", `${label} unknown fs op`);
+    }
+
+    // 5. A frame declaring more items than the protocol cap is a breach: both
+    // agents answer protocol and terminate rather than parse it. This kills
+    // the residents, so it runs last.
+    for (const [label, sess, work] of /** @type {Array<[string, AgentSession, string]>} */ ([["shell", shell, shellWork], ["native", native, nativeWork]])) {
+      const oversize = Array.from({ length: 4097 }, () => "x");
+      await assert.rejects(
+        sess.exec(work, oversize),
+        /too many|agent exited/,
+        `${label} EXEC over the item cap is refused`,
+      );
     }
   } finally {
     await Promise.all([shell.close(), native.close()]);

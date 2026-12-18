@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, BorrowedFd};
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -255,7 +255,7 @@ fn fs_fail(out: &Out, id: &str, reason: &str, message: &str) {
     write_line(out, &format!("FSERR|{id}|{reason}|{}", b64_encode(message.as_bytes())));
 }
 
-fn stat_record(path: &str, follow: bool) -> Result<String, (String, String)> {
+fn stat_record(path: &Path, follow: bool) -> Result<String, (String, String)> {
     let metadata = if follow { fs::metadata(path) } else { fs::symlink_metadata(path) };
     match metadata {
         Ok(m) => {
@@ -293,12 +293,12 @@ fn stat_record(path: &str, follow: bool) -> Result<String, (String, String)> {
         }
         Err(error) => Err((
             reason_for(&error).to_string(),
-            format!("cannot stat \"{path}\": {error}"),
+            format!("cannot stat \"{}\": {error}", path.display()),
         )),
     }
 }
 
-fn version_of(path: &str) -> Option<String> {
+fn version_of(path: &Path) -> Option<String> {
     let m = fs::symlink_metadata(path).ok()?;
     Some(format!(
         "{}:{}:{}:{}{:09}:{}{:09}",
@@ -313,16 +313,16 @@ fn version_of(path: &str) -> Option<String> {
 }
 
 
-fn list_records(directory: &str) -> Result<Vec<u8>, (String, String)> {
+fn list_records(directory: &Path) -> Result<Vec<u8>, (String, String)> {
     let resolved = fs::canonicalize(directory).map_err(|error| {
-        (reason_for(&error).to_string(), format!("cannot list \"{directory}\": {error}"))
+        (reason_for(&error).to_string(), format!("cannot list \"{}\": {error}", directory.display()))
     })?;
     let entries = fs::read_dir(&resolved).map_err(|error| {
-        (reason_for(&error).to_string(), format!("cannot list \"{directory}\": {error}"))
+        (reason_for(&error).to_string(), format!("cannot list \"{}\": {error}", directory.display()))
     })?;
     let mut output = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|error| (reason_for(&error).to_string(), format!("cannot list \"{directory}\": {error}")))?;
+        let entry = entry.map_err(|error| (reason_for(&error).to_string(), format!("cannot list \"{}\": {error}", directory.display())))?;
         let path = entry.path();
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
@@ -334,7 +334,7 @@ fn list_records(directory: &str) -> Result<Vec<u8>, (String, String)> {
             // "notfound" while the directory itself never went away.
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
-                return Err((reason_for(&error).to_string(), format!("cannot list \"{directory}\": {error}")));
+                return Err((reason_for(&error).to_string(), format!("cannot list \"{}\": {error}", directory.display())));
             }
         };
         let file_type = metadata.file_type();
@@ -355,9 +355,13 @@ fn list_records(directory: &str) -> Result<Vec<u8>, (String, String)> {
         } else {
             "o"
         };
+        // The path rides as raw bytes: a Linux name may hold any non-NUL byte,
+        // and `to_string_lossy` would replace them before the host ever saw
+        // the real name. TAB inside a name is safe — the record's path is the
+        // last field and the host rejoins the tail.
         output.extend_from_slice(
             format!(
-                "{}\t{}\t{}\t{}\t{}.{:09}\t{}.{:09}\t{}\0",
+                "{}\t{}\t{}\t{}\t{}.{:09}\t{}.{:09}\t",
                 kind,
                 metadata.size(),
                 metadata.dev(),
@@ -366,19 +370,20 @@ fn list_records(directory: &str) -> Result<Vec<u8>, (String, String)> {
                 metadata.mtime_nsec(),
                 metadata.ctime(),
                 metadata.ctime_nsec(),
-                path.to_string_lossy()
             )
             .as_bytes(),
         );
+        output.extend_from_slice(path.as_os_str().as_bytes());
+        output.push(0);
     }
     Ok(output)
 }
 
-fn resolve_path(path: &str) -> Result<String, (String, String)> {
+fn resolve_path(path: &Path) -> Result<String, (String, String)> {
     if let Ok(resolved) = fs::canonicalize(path) {
         return Ok(resolved.to_string_lossy().into_owned());
     }
-    let mut current = Path::new(path).to_path_buf();
+    let mut current = path.to_path_buf();
     let mut missing: Vec<String> = Vec::new();
     loop {
         match fs::canonicalize(&current) {
@@ -386,7 +391,7 @@ fn resolve_path(path: &str) -> Result<String, (String, String)> {
                 if missing.iter().any(|part| part == "..") {
                     return Err((
                         "notfound".to_string(),
-                        format!("cannot resolve \"{path}\": parent traversal crosses a missing directory"),
+                        format!("cannot resolve \"{}\": parent traversal crosses a missing directory", path.display()),
                     ));
                 }
                 let mut result = resolved.to_string_lossy().into_owned();
@@ -400,15 +405,15 @@ fn resolve_path(path: &str) -> Result<String, (String, String)> {
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let Some(name) = current.file_name() else {
-                    return Err((reason_for(&error).to_string(), format!("cannot resolve \"{path}\": {error}")));
+                    return Err((reason_for(&error).to_string(), format!("cannot resolve \"{}\": {error}", path.display())));
                 };
                 missing.push(name.to_string_lossy().into_owned());
                 if !current.pop() {
-                    return Err((reason_for(&error).to_string(), format!("cannot resolve \"{path}\": {error}")));
+                    return Err((reason_for(&error).to_string(), format!("cannot resolve \"{}\": {error}", path.display())));
                 }
             }
             Err(error) => {
-                return Err((reason_for(&error).to_string(), format!("cannot resolve \"{path}\": {error}")));
+                return Err((reason_for(&error).to_string(), format!("cannot resolve \"{}\": {error}", path.display())));
             }
         }
     }
@@ -513,8 +518,10 @@ fn create_staging(directory: &Path, base: &str) -> io::Result<std::path::PathBuf
 /// new file. `Ok(false)` is "not this way": the two paths are on different
 /// filesystems, or this filesystem lacks the flag — a cross-filesystem move
 /// has to copy, and a replace-rename needs nothing special.
-fn rename_move(source: &str, destination: &str, mode: &str, no_replace: bool) -> Result<bool, (String, String)> {
-    let failed = |error: &io::Error| (reason_for(error).to_string(), format!("cannot move \"{source}\" to \"{destination}\": {error}"));
+fn rename_move(source: &Path, destination: &Path, mode: &str, no_replace: bool) -> Result<bool, (String, String)> {
+    let failed = |error: &io::Error| {
+        (reason_for(error).to_string(), format!("cannot move \"{}\" to \"{}\": {error}", source.display(), destination.display()))
+    };
     let renamed = if no_replace {
         // The flag is refused as unsupported on some filesystems (and by the
         // kernel on old versions): `EINVAL`/`ENOSYS` are the cue to copy.
@@ -566,13 +573,23 @@ fn fs_execute(
             .map(|v| String::from_utf8_lossy(v).into_owned())
             .unwrap_or_default()
     };
+    // Path arguments are raw bytes end to end: a Linux name may hold any
+    // non-NUL byte, and `from_utf8_lossy` would silently rename the target.
+    // Error messages render them with `Path::display`, which is allowed to
+    // lossy-decode — the syscall always sees the real bytes.
+    let path_arg = |index: usize| -> std::path::PathBuf {
+        args.get(index)
+            .map(|v| std::path::PathBuf::from(OsString::from_vec(v.clone())))
+            .unwrap_or_default()
+    };
     match op {
         "stat" | "lstat" => {
-            let path = text(0);
+            let path = path_arg(0);
             stat_record(&path, op == "stat").map(String::into_bytes)
         }
         "read" => {
-            let path = text(0);
+            let path = path_arg(0);
+            let pd = path.display();
             let offset_text = text(1);
             let max_text = text(2);
             let offset: u64 = if offset_text.bytes().all(|b| b.is_ascii_digit()) {
@@ -593,7 +610,7 @@ fn fs_execute(
                 return Err(("protocol".to_string(), format!("fs read: max must be positive, got {max}")));
             }
             if max > MAX_READ_BYTES {
-                return Err(("io".to_string(), format!("cannot read \"{path}\": requested window {max} exceeds the {MAX_READ_BYTES}-byte cap")));
+                return Err(("io".to_string(), format!("cannot read \"{pd}\": requested window {max} exceeds the {MAX_READ_BYTES}-byte cap")));
             }
             // A hinted read must open non-blocking and judge the opened fd.
             // A low-level read carrying a deadline gets the same guard so a
@@ -605,17 +622,17 @@ fn fs_execute(
                 .read(true)
                 .custom_flags(if enforce_regular { OFlags::NONBLOCK.bits() as i32 } else { 0 })
                 .open(&path)
-                .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
+                .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{pd}\": {error}")))?;
             if enforce_regular
                 && !file
                     .metadata()
-                    .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?
+                    .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{pd}\": {error}")))?
                     .is_file()
             {
-                return Err(("io".to_string(), format!("cannot read \"{path}\": not a regular file")));
+                return Err(("io".to_string(), format!("cannot read \"{pd}\": not a regular file")));
             }
             file.seek(SeekFrom::Start(offset))
-                .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")))?;
+                .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{pd}\": {error}")))?;
             // Fill the window: one `read(2)` may return fewer bytes than asked
             // (9P/DrvFs/FUSE do, line-buffered pipes do), and the host reads
             // a short chunk as end-of-file — a silent truncation. Loop until
@@ -628,7 +645,7 @@ fn fs_execute(
                     Ok(n) => filled += n,
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                     Err(error) => {
-                        return Err((reason_for(&error).to_string(), format!("cannot read \"{path}\": {error}")));
+                        return Err((reason_for(&error).to_string(), format!("cannot read \"{pd}\": {error}")));
                     }
                 }
             }
@@ -636,17 +653,18 @@ fn fs_execute(
             Ok(buffer)
         }
         "write" => {
-            let path = text(0);
+            let path = path_arg(0);
+            let pd = path.display();
             let mode = text(1);
             let publish = text(2);
             let expected = text(3);
             let content = args.get(4).cloned().unwrap_or_default();
-            let target = Path::new(&path);
+            let target = path.as_path();
             let directory = target.parent().unwrap_or_else(|| Path::new("."));
             if !directory.is_dir() {
                 if let Err(error) = fs::create_dir(directory) {
                     if !directory.is_dir() {
-                        return Err((reason_for(&error).to_string(), format!("cannot write \"{path}\": {error}")));
+                        return Err((reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")));
                     }
                 }
             }
@@ -655,7 +673,7 @@ fn fs_execute(
                 return Err(("notfound".to_string(), "empty file name".to_string()));
             }
             let staging = create_staging(directory, &base)
-                .map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{path}\": {error}")))?;
+                .map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")))?;
             let temp = staging.join("content");
             let staged = (|| {
                 let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
@@ -665,7 +683,7 @@ fn fs_execute(
             })();
             if let Err(error) = staged {
                 let _ = fs::remove_dir_all(&staging);
-                return Err((reason_for(&error).to_string(), format!("cannot write \"{path}\": {error}")));
+                return Err((reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")));
             }
             if mode != "-" {
                 // The shell agent's `chmod "$mode"` fails loudly on a mode it
@@ -673,19 +691,19 @@ fn fs_execute(
                 // instead would silently lie about the requested permissions.
                 let parsed = u32::from_str_radix(&mode, 8).map_err(|_| {
                     let _ = fs::remove_dir_all(&staging);
-                    ("io".to_string(), format!("cannot write \"{path}\": invalid mode \"{mode}\""))
+                    ("io".to_string(), format!("cannot write \"{pd}\": invalid mode \"{mode}\""))
                 })?;
                 fs::set_permissions(&temp, fs::Permissions::from_mode(parsed & 0o7777))
                     .map_err(|error| {
                         let _ = fs::remove_dir_all(&staging);
-                        (reason_for(&error).to_string(), format!("cannot write \"{path}\": {error}"))
+                        (reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}"))
                     })?;
             }
             if publish == "replace" && expected != "-" {
                 let current = version_of(&path);
                 if current.as_deref() != Some(expected.as_str()) {
                     let _ = fs::remove_dir_all(&staging);
-                    return Err(("stale".to_string(), format!("cannot write \"{path}\": file changed since it was read")));
+                    return Err(("stale".to_string(), format!("cannot write \"{pd}\": file changed since it was read")));
                 }
             }
             // Last cancellation check BEFORE the publish: a KILL that arrived
@@ -703,12 +721,12 @@ fn fs_execute(
             }
             let published = if publish == "no-replace" {
                 if fs::symlink_metadata(&path).is_ok() {
-                    Err(("exists".to_string(), format!("cannot write \"{path}\": it already exists")))
+                    Err(("exists".to_string(), format!("cannot write \"{pd}\": it already exists")))
                 } else {
-                    fs::hard_link(&temp, &path).map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{path}\": {error}")))
+                    fs::hard_link(&temp, &path).map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")))
                 }
             } else {
-                fs::rename(&temp, &path).map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{path}\": {error}")))
+                fs::rename(&temp, &path).map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")))
             };
             let _ = fs::remove_dir_all(&staging);
             if published.is_ok() {
@@ -717,62 +735,65 @@ fn fs_execute(
             published.map(|()| Vec::new())
         }
         "list" => {
-            let path = text(0);
+            let path = path_arg(0);
             list_records(&path)
         }
         "realpath" => {
-            let path = text(0);
+            let path = path_arg(0);
             resolve_path(&path).map(String::into_bytes)
         }
         "delete" => {
-            let path = text(0);
+            let path = path_arg(0);
+            let pd = path.display();
             let expected = text(1);
             let metadata = match fs::symlink_metadata(&path) {
                 Ok(metadata) => metadata,
-                Err(_) => return Err(("stale".to_string(), format!("cannot delete \"{path}\": file changed since it was read"))),
+                Err(_) => return Err(("stale".to_string(), format!("cannot delete \"{pd}\": file changed since it was read"))),
             };
             if metadata.is_dir() {
-                return Err(("notdir".to_string(), format!("cannot delete \"{path}\": not a regular file")));
+                return Err(("notdir".to_string(), format!("cannot delete \"{pd}\": not a regular file")));
             }
             if expected != "-" && version_of(&path).as_deref() != Some(expected.as_str()) {
-                return Err(("stale".to_string(), format!("cannot delete \"{path}\": file changed since it was read")));
+                return Err(("stale".to_string(), format!("cannot delete \"{pd}\": file changed since it was read")));
             }
             fs::remove_file(&path)
-                .map_err(|error| (reason_for(&error).to_string(), format!("cannot delete \"{path}\": {error}")))?;
-            sync_dir(Path::new(&path).parent().unwrap_or_else(|| Path::new(".")));
+                .map_err(|error| (reason_for(&error).to_string(), format!("cannot delete \"{pd}\": {error}")))?;
+            sync_dir(path.parent().unwrap_or_else(|| Path::new(".")));
             Ok(Vec::new())
         }
         "move" => {
-            let source = text(0);
-            let destination = text(1);
+            let source = path_arg(0);
+            let destination = path_arg(1);
+            let sd = source.display();
+            let dd = destination.display();
             let mode = text(2);
             let guard = text(3);
             let source_expected = text(4);
             let destination_expected = text(5);
             let metadata = match fs::symlink_metadata(&source) {
                 Ok(metadata) => metadata,
-                Err(_) => return Err(("stale".to_string(), format!("cannot move \"{source}\": file changed since it was read"))),
+                Err(_) => return Err(("stale".to_string(), format!("cannot move \"{sd}\": file changed since it was read"))),
             };
             if metadata.is_dir() {
-                return Err(("notdir".to_string(), format!("cannot move \"{source}\": not a regular file")));
+                return Err(("notdir".to_string(), format!("cannot move \"{sd}\": not a regular file")));
             }
             if source_expected != "-" && version_of(&source).as_deref() != Some(source_expected.as_str()) {
-                return Err(("stale".to_string(), format!("cannot move \"{source}\": file changed since it was read")));
+                return Err(("stale".to_string(), format!("cannot move \"{sd}\": file changed since it was read")));
             }
-            let target = Path::new(&destination);
+            let target = destination.as_path();
             let directory = target.parent().unwrap_or_else(|| Path::new("."));
             match fs::symlink_metadata(&destination) {
                 Ok(existing) => {
                     if existing.is_dir() {
-                        return Err(("notdir".to_string(), format!("cannot move \"{source}\" to \"{destination}\": not a regular file")));
+                        return Err(("notdir".to_string(), format!("cannot move \"{sd}\" to \"{dd}\": not a regular file")));
                     }
                     if destination_expected != "-" && version_of(&destination).as_deref() != Some(destination_expected.as_str()) {
-                        return Err(("stale".to_string(), format!("cannot move \"{source}\" to \"{destination}\": file changed since it was read")));
+                        return Err(("stale".to_string(), format!("cannot move \"{sd}\" to \"{dd}\": file changed since it was read")));
                     }
                 }
                 Err(_) => {
                     if destination_expected != "-" {
-                        return Err(("stale".to_string(), format!("cannot move \"{source}\" to \"{destination}\": file no longer exists")));
+                        return Err(("stale".to_string(), format!("cannot move \"{sd}\" to \"{dd}\": file no longer exists")));
                     }
                 }
             }
@@ -786,7 +807,7 @@ fn fs_execute(
             match rename_move(&source, &destination, &mode, guard == "no-replace") {
                 Ok(true) => {
                     sync_dir(directory);
-                    let source_dir = Path::new(&source).parent().unwrap_or_else(|| Path::new("."));
+                    let source_dir = source.parent().unwrap_or_else(|| Path::new("."));
                     if source_dir != directory {
                         sync_dir(source_dir);
                     }
@@ -797,7 +818,7 @@ fn fs_execute(
             }
             let dbase = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let staging = create_staging(directory, &dbase)
-                .map_err(|error| (reason_for(&error).to_string(), format!("cannot move \"{source}\": {error}")))?;
+                .map_err(|error| (reason_for(&error).to_string(), format!("cannot move \"{sd}\": {error}")))?;
             let temp = staging.join("content");
             let staged = (|| -> io::Result<()> {
                 let mut src_file = OpenOptions::new()
@@ -836,7 +857,7 @@ fn fs_execute(
             })();
             if let Err(error) = staged {
                 let _ = fs::remove_dir_all(&staging);
-                return Err((reason_for(&error).to_string(), format!("cannot move \"{source}\": {error}")));
+                return Err((reason_for(&error).to_string(), format!("cannot move \"{sd}\": {error}")));
             }
             // Re-verify the destination guard right before publication: the
             // check above ran before the whole copy, so a concurrent change
@@ -846,9 +867,9 @@ fn fs_execute(
                 if current.as_deref() != Some(destination_expected.as_str()) {
                     let _ = fs::remove_dir_all(&staging);
                     let message = if current.is_none() {
-                        format!("cannot move \"{source}\" to \"{destination}\": file no longer exists")
+                        format!("cannot move \"{sd}\" to \"{dd}\": file no longer exists")
                     } else {
-                        format!("cannot move \"{source}\" to \"{destination}\": file changed since it was read")
+                        format!("cannot move \"{sd}\" to \"{dd}\": file changed since it was read")
                     };
                     return Err(("stale".to_string(), message));
                 }
@@ -864,22 +885,22 @@ fn fs_execute(
             }
             let published = if guard == "no-replace" {
                 if fs::symlink_metadata(&destination).is_ok() {
-                    Err(("exists".to_string(), format!("cannot move \"{source}\" to \"{destination}\": it already exists")))
+                    Err(("exists".to_string(), format!("cannot move \"{sd}\" to \"{dd}\": it already exists")))
                 } else {
-                    fs::hard_link(&temp, &destination).map_err(|error| (reason_for(&error).to_string(), format!("cannot move \"{source}\" to \"{destination}\": {error}")))
+                    fs::hard_link(&temp, &destination).map_err(|error| (reason_for(&error).to_string(), format!("cannot move \"{sd}\" to \"{dd}\": {error}")))
                 }
             } else {
-                fs::rename(&temp, &destination).map_err(|error| (reason_for(&error).to_string(), format!("cannot move \"{source}\" to \"{destination}\": {error}")))
+                fs::rename(&temp, &destination).map_err(|error| (reason_for(&error).to_string(), format!("cannot move \"{sd}\" to \"{dd}\": {error}")))
             };
             let _ = fs::remove_dir_all(&staging);
             published?;
             sync_dir(directory);
             let mut payload = stat_record(&destination, true)?;
             match fs::remove_file(&source) {
-                Ok(()) => sync_dir(Path::new(&source).parent().unwrap_or_else(|| Path::new("."))),
+                Ok(()) => sync_dir(source.parent().unwrap_or_else(|| Path::new("."))),
                 Err(error) => {
                     payload.push('\n');
-                    payload.push_str(&format!("SRCFAIL|{}|{}", reason_for(&error), b64_encode(format!("cannot remove \"{source}\": {error}").as_bytes())));
+                    payload.push_str(&format!("SRCFAIL|{}|{}", reason_for(&error), b64_encode(format!("cannot remove \"{sd}\": {error}").as_bytes())));
                 }
             }
             Ok(payload.into_bytes())

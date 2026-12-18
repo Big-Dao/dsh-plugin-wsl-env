@@ -17,9 +17,10 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AGENT_NAME, PROTOCOL_VERSION, encodeB64, encodeExecFrame, encodeFsFrame, parseAgentLine } from "../lib/agent-protocol.js";
+import { AGENT_NAME, PROTOCOL_VERSION, encodeB64, encodeExecFrame, encodeFsFrame, encodeFsbFrame, parseAgentLine } from "../lib/agent-protocol.js";
 import { WslAgent } from "../lib/agent.js";
 import { closeResident } from "./resident-close.mjs";
+import { swallowStdinErrors } from "./child-lifecycle.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../agent/wsl-agent.sh", import.meta.url));
 const POSIX = process.platform !== "win32";
@@ -64,6 +65,7 @@ class Harness {
   constructor(env = {}, scriptPath = SCRIPT) {
     this.dir = mkdtempSync(join(tmpdir(), "wsl-agent-fs-"));
     this.child = spawn("sh", [scriptPath], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
+    swallowStdinErrors(this.child);
     this.lines = createInterface({ input: this.child.stdout });
     /** @type {string[]} */
     this.queue = [];
@@ -984,6 +986,49 @@ checks.push(["long UTF-8 filenames write cleanly and truncate staging_base at UT
     assert.equal(Buffer.byteLength(cutExact ?? "", "utf8"), 64, "exact 64-byte UTF-8 boundary keeps all 64 bytes");
     assert.equal(cutExact, `${"a".repeat(61)}中`);
     assert.equal(cutSplit, "a".repeat(62), "mid-character boundary drops the partial UTF-8 character");
+  } finally {
+    await agent.close();
+  }
+}]);
+
+checks.push(["an FS frame declaring more arguments than the cap is refused as protocol and ends the agent", async () => {
+  const agent = new Harness();
+  try {
+    await agent.hello();
+    const id = "t-over";
+    // Header only, same as the FSB check: the count trips the cap before any
+    // argument line is read.
+    const header = encodeFsFrame({ id, op: "list", args: Array.from({ length: 4097 }, () => "x") })[0];
+    agent.child.stdin.write(`${header}\n`);
+    const message = /** @type {AgentMessage} */ (parseAgentLine(await agent.nextLine()));
+    assert.equal(message.type, "fsError");
+    if (message.type !== "fsError") return;
+    assert.equal(message.id, id);
+    assert.equal(message.reason, "protocol");
+    // The breach ends the resident, matching the native agent's `break` —
+    // but it may already be gone by the time the FSERR line is read.
+    if (agent.child.exitCode === null) await new Promise((resolve) => agent.child.once("exit", resolve));
+  } finally {
+    await agent.close();
+  }
+}]);
+
+checks.push(["an FSB frame declaring more operations than the cap is refused as protocol and ends the agent", async () => {
+  const agent = new Harness();
+  try {
+    await agent.hello();
+    const id = "t-over";
+    // Only the header is needed: the declared count trips the cap before the
+    // agent reads a single OP record, so the payload lines never have to fit
+    // the pipe.
+    const header = encodeFsbFrame({ id, ops: Array.from({ length: 4097 }, () => ({ op: "stat", args: ["/"] })) })[0];
+    agent.child.stdin.write(`${header}\n`);
+    const message = /** @type {AgentMessage} */ (parseAgentLine(await agent.nextLine()));
+    assert.equal(message.type, "fsError");
+    if (message.type !== "fsError") return;
+    assert.equal(message.id, id);
+    assert.equal(message.reason, "protocol");
+    if (agent.child.exitCode === null) await new Promise((resolve) => agent.child.once("exit", resolve));
   } finally {
     await agent.close();
   }

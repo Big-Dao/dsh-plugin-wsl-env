@@ -14,7 +14,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -177,7 +177,7 @@ class AgentSession {
 
   /**
    * @param {string} op
-   * @param {string[]} args
+   * @param {Array<string | Uint8Array>} args
    * @returns {Promise<AgentResult>}
    */
   fs(op, args) {
@@ -406,6 +406,15 @@ test("shell and native residents agree across wire protocol and filesystem corpu
       assert.equal(existsSync(join(dirTarget, "payload.txt")), false, `${label} mv must not descend into the linked directory`);
       assert.equal((await sess.fs("lstat", [dirLink])).stdout.toString("utf8").trim().split("\t")[0], "f", `${label} the link name was replaced by the file`);
 
+      // A real directory as the move SOURCE is refused identically on both
+      // agents — the peer's moveFile never sends one (requireFile's dialect),
+      // and `mv`'s recursive copy must never get the chance to run.
+      const dirSrc = join(work, "move-src-dir");
+      mkdirSync(dirSrc);
+      const dirSrcMv = await sess.fs("move", [dirSrc, join(work, "move-src-dst"), "-", "replace", "-", "-"]);
+      assert.equal(dirSrcMv.reason, "notdir", `${label} move directory source`);
+      assert.equal(existsSync(join(work, "move-src-dst")), false, `${label} refused directory move publishes nothing`);
+
       // Delete directory refused as notdir, missing file refused as stale, real file deletes cleanly
       mkdirSync(join(work, "subdir"));
       const delDir = await sess.fs("delete", [join(work, "subdir"), "-"]);
@@ -439,6 +448,7 @@ test("shell and native residents agree across wire protocol and filesystem corpu
           ["d", "dir-target"],
           ["l", "move-link-2"],
           ["f", "move-link.txt"],
+          ["d", "move-src-dir"],
           ["p", "pipe.fifo"],
           ["f", "real.txt"],
           ["d", "subdir"],
@@ -467,6 +477,37 @@ test("shell and native residents agree across wire protocol and filesystem corpu
       const badMode = await sess.fs("write", [join(work, "bad-mode.txt"), "xyz", "no-replace", "-", "x"]);
       assert.equal(badMode.reason, "io", `${label} write with an unparseable mode`);
       assert.equal(existsSync(join(work, "bad-mode.txt")), false, `${label} refused write publishes nothing`);
+
+      // Binary content rides the same base64 field as text: NUL and high
+      // bytes must reach the file and come back byte-identical. The shell
+      // agent keeps the payload encoded precisely so it never becomes a
+      // shell variable of raw bytes — this pins that promise.
+      const blob = Buffer.from([0x00, 0xff, 0x61, 0x00, 0xc3, 0x28, 0x0a, 0x80]);
+      const blobPath = join(work, "blob.bin");
+      const blobWrite = await sess.fs("write", [blobPath, "-", "no-replace", "-", blob]);
+      assert.equal(blobWrite.exitCode, 0, `${label} binary write: ${blobWrite.stderr.toString("utf8")}`);
+      const blobRead = await sess.fs("read", [blobPath, "0", String(blob.length)]);
+      assert.deepEqual([...blobRead.stdout], [...blob], `${label} binary read returns the same bytes`);
+
+      // A permission refusal classifies identically on both agents: the
+      // shell matches coreutils' English stderr, the native maps errno —
+      // `perm` is the token the host's FS_* dialect expects either way.
+      const locked = join(work, "locked");
+      mkdirSync(locked);
+      chmodSync(locked, 0o000);
+      try {
+        const deniedList = await sess.fs("list", [locked]);
+        const deniedStat = await sess.fs("stat", [join(locked, "inner")]);
+        if (typeof process.getuid === "function" && process.getuid() === 0) {
+          // Root bypasses permission bits, so there is nothing to classify;
+          // the fs-script suite's stubbed-diagnostic case covers `perm` there.
+        } else {
+          assert.equal(deniedList.reason, "perm", `${label} list of an unreadable directory`);
+          assert.equal(deniedStat.reason, "perm", `${label} stat through an unreadable directory`);
+        }
+      } finally {
+        chmodSync(locked, 0o755);
+      }
 
       const unknown = await sess.fs("bogus-op", [work]);
       assert.equal(unknown.reason, "protocol", `${label} unknown fs op`);

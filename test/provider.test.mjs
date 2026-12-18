@@ -3457,8 +3457,16 @@ checkPosix("watch arms the distro watcher for an in-distro target", async () => 
       await new Promise((resolve) => setTimeout(resolve, 20));
       stopper = spawns()[1] ?? [];
     }
-    assert.deepEqual(stopper.slice(0, -1), ["-d", "ubuntu", "--exec", "sh", "-c", 'kill -TERM "$1" 2>/dev/null', "sh"], "closing stops the loop inside the distro");
-    assert.match(stopper.at(-1) ?? "", /^[1-9][0-9]*$/, "by the pid the loop reported");
+    assert.deepEqual(stopper.slice(0, 5), ["-d", "ubuntu", "--exec", "sh", "-c"], "closing stops the loop inside the distro");
+    // The stopper re-verifies the announced PID's cmdline still carries the
+    // wsl-watch marker and the watched path before it signals — a recycled
+    // PID must not take the TERM meant for the loop.
+    const stopperScript = stopper[5] ?? "";
+    assert.match(stopperScript, /\/proc\/\$P\/cmdline/, "the pid is re-verified against the loop's cmdline");
+    assert.match(stopperScript, /kill -TERM "\$P"/, "the verified pid is the signal target");
+    assert.equal(stopper[6], "sh", "the script's arguments follow the sh -c convention");
+    assert.match(stopper[7] ?? "", /^[1-9][0-9]*$/, "by the pid the loop reported");
+    assert.deepEqual(stopper.slice(8), ["wsl-watch", "/home/andy/proj"], "with the loop's marker and watched path as its checks");
     assert.deepEqual(reports, [], "a closed watch reports no error");
   } finally {
     if (savedLog === undefined) delete process.env.DSH_FAKE_LOG;

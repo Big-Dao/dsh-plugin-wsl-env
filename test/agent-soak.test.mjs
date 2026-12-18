@@ -67,6 +67,7 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { encodeExecFrame, encodeFsbFrame, encodeFsFrame, encodeKill, parseAgentLine } from "../lib/agent-protocol.js";
+import { shutdownChild, swallowStdinErrors } from "./child-lifecycle.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHELL_AGENT = join(ROOT, "agent", "wsl-agent.sh");
@@ -102,6 +103,7 @@ class SoakSession {
    */
   constructor(command, args, env) {
     this.child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
+    swallowStdinErrors(this.child);
     this.stderrChunks = /** @type {Buffer[]} */ ([]);
     this.child.stderr.on("data", (chunk) => this.stderrChunks.push(chunk));
     /** @type {Map<string, { resolve: (r: AgentResult) => void, reject: (e: Error) => void, ack: () => void }>} */
@@ -214,14 +216,7 @@ class SoakSession {
 
   /** Close host-style: SHUTDOWN, then SIGKILL after a grace. @returns {Promise<void>} */
   async close() {
-    if (this.child.exitCode === null && this.child.signalCode === null) {
-      this.child.stdin.end("SHUTDOWN\n");
-      await new Promise((resolve) => {
-        const timer = setTimeout(() => { this.child.kill("SIGKILL"); resolve(undefined); }, 2_000);
-        timer.unref();
-        this.child.once("exit", () => { clearTimeout(timer); resolve(undefined); });
-      });
-    }
+    await shutdownChild(this.child, "SHUTDOWN\n", { end: true });
     this.lines.close();
   }
 }

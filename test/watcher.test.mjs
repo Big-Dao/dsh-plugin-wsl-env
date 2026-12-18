@@ -422,6 +422,13 @@ checks.push(["close stops the loop by the PID it announced, not just by killing 
   assert.deepEqual(stopper.args.slice(0, 3), ["-d", "ubuntu", "--exec"]);
   assert.ok(stopper.args.includes("4242"), "the announced PID is the signal target");
   assert.match(stopper.args.join(" "), /kill -TERM/);
+  // The PID is only a hint: between READY and close the loop may have exited
+  // and the number reused, so the stopper must re-verify /proc/<pid>/cmdline
+  // still carries the wsl-watch marker and the watched path before signalling.
+  const stopperScript = stopper.args.join(" ");
+  assert.match(stopperScript, /\/proc\/\$P\/cmdline/, "the PID is re-verified against the loop's cmdline");
+  assert.match(stopperScript, /grep -qxF "\$W"/, "the wsl-watch marker must match");
+  assert.match(stopperScript, /grep -qxF "\$D"/, "the watched path must match");
   assert.equal(child.killed, true, "the transport is killed too");
 }]);
 

@@ -19,7 +19,7 @@
  */
 import assert from "node:assert/strict";
 import { bwrapProfileArgs } from "../lib/bwrap.js";
-import { isSandboxArgv, sandboxScratchBinds, sandboxSpawnRewrite } from "../lib/sandbox-route.js";
+import { isSandboxArgv, profileGrantsTemp, sandboxScratchBinds, sandboxSpawnRewrite } from "../lib/sandbox-route.js";
 import { SANDBOX_DISTRO_ENV, markSandboxProfileDistro } from "../lib/sandbox-profile-distro.js";
 import { exitCodeFor, newTally, runCheck, summaryLine } from "./skip.mjs";
 
@@ -245,6 +245,36 @@ check("scratch binds are inserted before post-root readonly subpaths, drive mask
   assert.ok(scratchIdx < roGitIdx, "scratch bind lands before readonly subpath --ro-bind");
   assert.ok(scratchIdx < driveMaskIdx, "scratch bind lands before /mnt mask");
   assert.ok(scratchIdx < denyMaskIdx, "scratch bind lands before denyReads mask and --remount-ro");
+});
+
+check("profileGrantsTemp reads only the bwrap option region, never the caller's argv", () => {
+  // The caller's program arguments sit after the profile's `--`; a `--tmpfs`
+  // or `--bind` spelled there is data, not a mount the profile made.
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", SEPARATOR, "git", "--tmpfs", "x", "status"]), false,
+    "a --tmpfs in the command argv is not a grant");
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", SEPARATOR, "git", "--bind", "/a", "/a"]), false,
+    "a --bind in the command argv is not a grant");
+  assert.equal(profileGrantsTemp(["bwrap", "--setenv", "FOO", "--tmpfs", SEPARATOR, "true"]), false,
+    "an option VALUE that spells --tmpfs is not an option");
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/tmp", SEPARATOR, "true"]), true,
+    "a real tmpfs grant before the separator still counts");
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/run/WSL", "--remount-ro", "/run/WSL", SEPARATOR, "true"]), false,
+    "a remounted read-only tmpfs mask is not a grant");
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", "--bind", "/w", "/w", SEPARATOR, "true"]), true,
+    "a writable bind before the separator counts");
+});
+
+check("a read-only profile whose command argv spells --tmpfs still grants no scratch bind", () => {
+  const route = sandboxSpawnRewrite({
+    argv: ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", SEPARATOR, "git", "--tmpfs", "sneaky", "status"],
+    cwd: UNC,
+    wslPath: "wsl.exe",
+    env: { GIT_INDEX_FILE: "C:\\Users\\you\\Temp\\idx\\index" },
+  });
+  assert.ok(route);
+  assert.deepEqual(route.binds, [], "the command's own --tmpfs argument must not open a writable bind in a read-only profile");
+  assert.deepEqual(route.argv, ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", SEPARATOR, "git", "--tmpfs", "sneaky", "status"],
+    "the argv passes through untouched");
 });
 
 check("bwrapProfileArgs output with readonly subpaths, /mnt mask, and denyReads keeps all masks after scratch binds", () => {

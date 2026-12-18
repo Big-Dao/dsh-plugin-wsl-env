@@ -5,9 +5,11 @@
 //! command execution, per-request process groups (`setsid`), and atomic
 //! ext4 filesystem operations.
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -666,9 +668,18 @@ fn fs_execute(
                 return Err((reason_for(&error).to_string(), format!("cannot write \"{path}\": {error}")));
             }
             if mode != "-" {
-                if let Ok(parsed) = u32::from_str_radix(&mode, 8) {
-                    let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(parsed & 0o7777));
-                }
+                // The shell agent's `chmod "$mode"` fails loudly on a mode it
+                // cannot parse; publishing the staged file at its 0600 default
+                // instead would silently lie about the requested permissions.
+                let parsed = u32::from_str_radix(&mode, 8).map_err(|_| {
+                    let _ = fs::remove_dir_all(&staging);
+                    ("io".to_string(), format!("cannot write \"{path}\": invalid mode \"{mode}\""))
+                })?;
+                fs::set_permissions(&temp, fs::Permissions::from_mode(parsed & 0o7777))
+                    .map_err(|error| {
+                        let _ = fs::remove_dir_all(&staging);
+                        (reason_for(&error).to_string(), format!("cannot write \"{path}\": {error}"))
+                    })?;
             }
             if publish == "replace" && expected != "-" {
                 let current = version_of(&path);
@@ -993,12 +1004,12 @@ fn handle_fsb(
 
 fn handle_exec(
     id: String,
-    cwd: String,
-    argv: Vec<String>,
+    cwd: OsString,
+    argv: Vec<OsString>,
     timeout_secs: u64,
     cap: usize,
     stdin_payload: Vec<u8>,
-    envs: Arc<Mutex<HashMap<String, String>>>,
+    envs: Arc<Mutex<HashMap<String, OsString>>>,
     active: Active,
     cancelled: Arc<AtomicBool>,
     out: Out,
@@ -1026,9 +1037,9 @@ fn handle_exec(
     command.stderr(Stdio::piped());
     command.process_group(0);
     if !cwd.is_empty() {
-        command.current_dir(&cwd);
+        command.current_dir(Path::new(&cwd));
     }
-    let pairs: Vec<(String, String)> = envs.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let pairs: Vec<(String, OsString)> = envs.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     command.envs(pairs);
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -1181,7 +1192,7 @@ fn main() {
             }
         }
     }
-    let envs: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
+    let envs: Arc<Mutex<HashMap<String, OsString>>> = Arc::new(Mutex::new(HashMap::new()));
     // The host binds the running process to the binary it copied: the digest
     // is the sha256 of this executable, read through `/proc/self/exe`.
     let hello_digest = fs::read("/proc/self/exe").map(|bytes| format!("{:x}", Sha256::digest(&bytes))).unwrap_or_default();
@@ -1208,7 +1219,7 @@ fn main() {
                 match (fields.get(1), fields.get(2)) {
                     (Some(key), Some(value)) if is_env_name(key) => match b64_decode_strict(value) {
                         Some(decoded) => {
-                            envs.lock().unwrap_or_else(PoisonError::into_inner).insert((*key).to_string(), String::from_utf8_lossy(&decoded).into_owned());
+                            envs.lock().unwrap_or_else(PoisonError::into_inner).insert((*key).to_string(), OsString::from_vec(decoded));
                         }
                         None => write_line(&out, &format!("ERR||protocol|{}", b64_encode(b"SETENV value failed to decode"))),
                     },
@@ -1217,7 +1228,10 @@ fn main() {
             }
             "EXEC" => {
                 let id = fields.get(1).copied().unwrap_or("").to_string();
-                let cwd = fields.get(2).map(|v| String::from_utf8_lossy(&b64_decode(v)).into_owned()).unwrap_or_default();
+                // cwd and argv words are raw bytes end to end: a Linux path
+                // or argument may hold any non-NUL byte, and `Command` takes
+                // OsStr — lossy UTF-8 would silently rename the target.
+                let cwd = fields.get(2).map(|v| OsString::from_vec(b64_decode(v))).unwrap_or_default();
                 let timeout_secs = fields.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
                 let nargs = match frame_item_count(fields.get(4).copied()) {
                     Some(n) => n,
@@ -1242,7 +1256,7 @@ fn main() {
                 for _ in 0..nargs {
                     match lines.next() {
                         Some(Ok(arg)) => match b64_decode_strict(&arg) {
-                            Some(decoded) => argv.push(String::from_utf8_lossy(&decoded).into_owned()),
+                            Some(decoded) => argv.push(OsString::from_vec(decoded)),
                             None => bad_decode = true,
                         },
                         _ => {

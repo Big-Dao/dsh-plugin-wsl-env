@@ -107,7 +107,7 @@
   下通过不等于普通用户下通过。普通用户路径已有一台机器的真机证据：
   2026-12-18 以普通用户 `andy` 在 DSH 沙箱之外运行，`probe:session-sandbox`
   11/11、`probe:sandbox` 42/42（记录：
-  [2026-12-18-non-root-probes.md](superpowers/probe-runs/2026-12-18-non-root-probes.md)）；
+  `docs/superpowers/probe-runs/2026-12-18-non-root-probes.md`）；
   该门禁本身仍不声称覆盖它（见 #88）。
 - **会话 runtime（开启 `sessionSandbox: true` 时）需要 systemd 和带 linger 的 user manager** —— 否则在
   第一条命令时被拒绝并给出补救方法；随包默认 `sessionSandbox: auto` 在缺少 systemd 时自动回退至按命令 `bwrap` 隔离并报告更窄的 `sessionScope`，`false` 始终保持按命令形态。应用硬崩溃

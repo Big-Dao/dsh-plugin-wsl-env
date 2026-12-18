@@ -185,7 +185,7 @@ the distro's:
   real-run evidence: on 2026-12-18 the ordinary user `andy` ran
   `probe:session-sandbox` 11/11 and `probe:sandbox` 42/42 outside the DSH
   sandbox (record:
-  [2026-12-18-non-root-probes.md](superpowers/probe-runs/2026-12-18-non-root-probes.md));
+  `docs/superpowers/probe-runs/2026-12-18-non-root-probes.md`);
   the hosted gate itself still does not claim to cover it (#88).
 - **The session runtime (when `sessionSandbox: true` is set) needs systemd and a lingering user manager** — refused on the
   first command with the remedy otherwise; the shipped `sessionSandbox: auto`

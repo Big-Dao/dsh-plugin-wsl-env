@@ -242,6 +242,8 @@
     "docs/adr/0002-native-agent.md",
     "docs/PARITY.md",
     "docs/PEER-PARITY.md",
+    "docs/BACKEND-PARITY.md",
+    "docs/UPSTREAM-SEAMS.md",
     "docs/UPSTREAM-FSIO-EXPORT.md",
     "docs/EXEC-HOST-TOOLS.md",
     "docs/EXEC-HOST-TOOLS.zh.md",

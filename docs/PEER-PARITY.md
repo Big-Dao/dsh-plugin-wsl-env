@@ -445,6 +445,32 @@ landed with the next upstream release that ships them. The optional
 exec-host example and its prose still name the rc.4 `tool-exec-host` row and
 `allowHostSwitch`; update them with the rename once that release ships.
 
+## Next-line review (2026-12-18): the master guides after rc.4
+
+The harness `master` tree at `9e7a095561` (the rc.4 release merged, package
+version still `0.3.0-rc.4`) carries eleven upgrade guides that no release has
+shipped yet; `--strict-upgrades` reported every one of them against the
+plugin's floor. Each was read against this plugin's sources on 2026-12-18 and enters
+`REVIEWED_UPGRADE_GUIDES` with its verdict. Nothing below changes a pin: these
+land with the next upstream release that ships them.
+
+| Guide | Verdict |
+|---|---|
+| `v0.3.0-rc.2/agent-testing-register` | No surface: nothing under `src/`, `client/`, `test/` or `scripts/` calls `ctx.agents.register()`; the plugin creates no Agent. |
+| `v0.3.0-rc.2/chat-session-stats` | No surface: the plugin's `client/` imports neither `ChatSnapshot` nor `LegacyConversationSlice` and reads no `turnTimings`. |
+| `v0.3.0-rc.2/pi-ai-1-10-model-catalog`, `pi-image-dimensions` | No surface: the plugin names no model id, no `modelOverrides`, no `requestImageMaxDimension`. |
+| `v0.3.0-rc.2/session-fork-origin-removed`, `session-fork-stored-cut`, `session-persistence-fork-continuation` | No surface: `src/` calls neither `session.fork` / `forkSession` nor `SessionPersistence.create`; the plugin ships no persistence backend. |
+| `v0.3.0-rc.3/exec-host-policy-rename` | Already served since 0.39.0: `wsl_doctor` reads `execHostPolicy.currentHost(session)` first and the rc.4 `toolExecHosts.selectionOf(session)` as the fallback; `auditExecHostSelection` (seam registry row 12) is the detector. The optional exec-host example and its prose still name the rc.4 `tool-exec-host` row and change at the pin bump, not before. |
+| `v0.3.0-rc.3/exec-host-allowed-hosts` | No `allowHostSwitch` anywhere in the plugin; the plugin registers no execution host, so the per-Session allowed list does not touch it. |
+| `v0.3.0-rc.3/exec-host-workspaces` | Client-bundle change; the plugin's `client/` calls none of the removed `execHostOption` methods. Product note for later: a folder added as a workspace on a host now pins that workspace's new Sessions to that host — the WSL preset's creation-time binding (`auto-preset`) is the shape that will meet it. |
+| `v0.3.0-rc.3/session-history-events` | No surface: neither `src/` nor `client/` calls `session/page`. |
+| `v0.3.0-rc.3/workflow-ralph-removal` | **Preset-affecting at the pin bump.** Master's `standard.patch.yml` dissolves the `delegation` group (`tool-subagent-control`, `tool-subagent`, `tool-subagent-fork` become top-level rows), drops `workflow-ptc` and `tool-workflow`, and adds `progress-updates`. `preset-wsl` wraps the standard rows, so the bump regenerates it (`preset:sync --write`); the `ptc-runtime` refusal in the sandbox's `stdio.control` path and its LIMITATIONS paragraphs become dead and are removed with the same commit. |
+
+Against that master tree `check:upstream --strict-upgrades` is clean on
+guides and reports the preset rows above as parity drift — the expected
+signal until the pins move. The checklist for the bump is in
+`docs/superpowers/plans/2026-12-18-next-line-prep.md`.
+
 ## Maintenance
 
 When a peer floor or dev pin moves in `package.json`, re-run the comparison

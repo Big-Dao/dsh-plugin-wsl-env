@@ -17,6 +17,7 @@
 - **shell agent 依赖 GNU 工具链**：需要 coreutils、GNU `find`（支持 `-printf`）、`realpath`、`od` 与 GNU `dd`（支持 `iflag` 用于常规文件非阻塞读取）。精简 BusyBox 系统（如未装 `findutils` 的 Alpine）在切换至 shell agent 时会在列举与读取上报错；`auto` 默认选用的原生二进制无此依赖，仅显式配置 `agentBackend: shell` 时须安装 `findutils`。
 
 - **含反斜杠的 Linux 文件名无法寻址**：反斜杠作为 UNC 路径分隔符，形如 `a\b.ts` 在坐标往返后会被解读为 `a/b.ts`，唯一解决办法是修改文件名避免使用反斜杠。
+- **文件名不是合法 UTF-8 的 Linux 条目无法寻址**：目录列表与 realpath 结果经宿主按 UTF-8 文本传递，非法字节在回送前即被替换，后续操作一律 `notfound`。协议本身是字节透明的（base64），限制在宿主字符串层与 UNC 坐标系，两种驻留 agent 表现一致。在发行版内重命名该文件（如 `mv $'bad\xffname' goodname`）即可恢复可达。
 - **受限写入运行在独立的 `bwrap` 常驻 agent 中**：由内核强制拦截工作区外写入（返回 `FS_SANDBOX_DENIED`）。开启此保护需依赖 `bubblewrap`，策略切换需拉起对应常驻进程；授予 `/tmp` 或 `/dev/shm` 的写入均落在发行版真实临时目录中。
 - **`glob` / `grep` 直接调用发行版自带 `rg`**：缺少 `rg` 时显式以退出码 127 报错并给出安装指引，绝不静默降级为不遵守 `.gitignore` 的 `grep`；工作目录缺失返回 `rg` 退出码 2（区分于“无匹配”的 `1`）。命令与 agent 继承 `wsl.exe` 默认 `PATH`，因此 `~/.local/bin` 等用户级安装通常不在默认 `PATH` 上，建议装至系统路径或配置 `PATH`。安装参考：`wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"`（注：`--install` 仅在缺少 `bubblewrap` 时执行装包）。
 - **`watch()` 提供粗粒度失效而非逐文件事件**：条件允许时使用 0.5 秒合并的递归 `inotify`，否则退回 `find -newer` 轮询（轮询会遗漏保持既有 `mtime` 的就地覆盖如 `cp -p` 或旧时间戳解压）；单文件目标监视 `mtime:size`。从 Windows 侧对 9p 共享监听仍不受支持。

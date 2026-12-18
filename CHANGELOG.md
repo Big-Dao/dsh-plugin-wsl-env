@@ -16,8 +16,55 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.39.1] - 2026-12-19
+
 ### Fixed
 
+- **`fs_move` now honors `mv` semantics on both resident agents.** Issue
+  #154: the shell agent's move published a copy of a symlink's target bytes
+  — the link's own identity was lost — and a same-filesystem move was not a
+  real rename, so hardlink relations broke. The rewrite makes the move the
+  kernel's `rename(2)` inside one filesystem (inode, other links and a
+  symlink's identity survive) with a copy+remove fallback across one, the
+  requested mode applied best-effort, and `SRCFAIL` still reporting a
+  published destination whose source unlink failed. The native agent's
+  `rename_move` already had these semantics; parity tests now pin the
+  symlink move, the link-to-directory destination, the FIFO and the
+  directory-source refusal on both agents.
+- **Protocol edge cases fail closed on both agents.** A SETENV value that
+  is not strict base64 and any frame declaring more than 4096 items are
+  protocol refusals: the shell agent decoded leniently and had no item cap,
+  and the native agent now matches. Found by the #154 review; parity tests
+  assert the resident terminates on the breach rather than parsing it.
+- **The sandbox temp-grant scan is bounded to the bwrap option region.**
+  Issue #155: `profileGrantsTemp` scanned the whole command line for
+  `--tmpfs`-family literals, so a read-only profile could pick up a writable
+  scratch bind from an argument that was never a sandbox option. The scan
+  now stops at the option region, and `--remount-ro` still falls back
+  correctly.
+- **The native agent keeps argument bytes and reports bad write modes.**
+  EXEC argv/env words go through `OsString` instead of a lossy UTF-8 decode,
+  the FS helpers take `&Path` so file names round-trip without replacement
+  characters, and a write mode that does not parse is refused as `io`
+  instead of silently defaulting. Parity tests cover non-UTF-8 names, a
+  binary write/read round-trip and the refusal itself.
+- **Closing a distro watch verifies the loop before signalling it.** The
+  watcher recorded the loop's PID at READY and sent TERM unconditionally on
+  close; a loop that had already exited left the number free for reuse by
+  an unrelated process. The stopper now checks `/proc/<pid>/cmdline` still
+  carries the `wsl-watch` marker and the watched path first, degrading to
+  the old unconditional kill where `/proc` is absent.
+- **The native move's post-publish chmod is best-effort like its peers.** A
+  chmod failure after a cross-filesystem copy no longer fails the move —
+  matching the shell agent and the native rename path.
+- **An idle shell agent no longer accumulates zombie children after a
+  cancel.** `wait` returns early when the USR1 cancel trap fires mid-reap —
+  even when `CURRENT_PID` is already clear and there is nothing left to
+  cancel — so a reader or killer subshell could stay in the agent's table as
+  `Z sh` until the next request happened to reap it. The post-command reaps
+  now retry through the interruption; the dispatch wait itself is untouched,
+  because that interruption IS the cancellation. Found by the soak test's
+  idle-children assertion flaking inside the coverage gate.
 - **The editor child's environment folds case on the `DSH_` prefix like the
   host.** The host's `scrubbedParentEnv` drops a lowercase `dsh_*` entry too
   (Windows environment names are case-insensitive); the copy `open-in-app`
@@ -37,6 +84,14 @@ were part of the record.
 
 ### Documentation
 
+- **LIMITATIONS declares non-UTF-8 file names unaddressable.** Issue #156:
+  the wire protocol is already byte-transparent — every payload is base64 —
+  so the boundary is not the agents but the host decoding `list`/`realpath`
+  payloads as UTF-8 and the `\\wsl.localhost` UNC namespace itself, which
+  cannot represent such names. That is the same class as the documented
+  backslash limitation, and the survey of how VS Code Remote and similar
+  products handle it says recording the boundary is the standard answer
+  when the target namespace cannot express the data.
 - **The eleven master-only upgrade guides are reviewed, and the next pin bump
   has a checklist.** Read against this plugin's sources on 2026-12-18: ten
   touch no plugin surface (model catalog and image defaults, the three fork

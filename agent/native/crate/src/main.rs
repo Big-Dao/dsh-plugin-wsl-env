@@ -823,9 +823,13 @@ fn fs_execute(
                     dst_file.write_all(&buffer[..read])?;
                 }
                 dst_file.sync_all()?;
+                // Best-effort, matching the shell agent's `chmod ... || :` on
+                // the published move and rename_move's ignored set_permissions:
+                // the move already happened by publish time, so a refused
+                // chmod must not report a failed move.
                 if mode != "-" {
                     if let Ok(parsed) = u32::from_str_radix(&mode, 8) {
-                        fs::set_permissions(&temp, fs::Permissions::from_mode(parsed & 0o7777))?;
+                        let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(parsed & 0o7777));
                     }
                 }
                 Ok(())

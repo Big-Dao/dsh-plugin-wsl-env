@@ -166,8 +166,11 @@ upstream-ready, not upstream-dependent）。
 - 代价（必须文档化）：
   - 继承四方言问题：`grep` 收到绝对 POSIX 路径仍会被宿主 win32 规范化
     （提案实测表中的 `C:\home\...` 症状）；GUI 标题/最近列表显示 stub 路径。
-  - **`@` 补全不可用**：上游遍历走宿主 `node:fs`，只会走到空 stub——比
-    WSL 的 9p 慢走更糟，是硬限制，直到 `FileReferenceTraversal` 接缝落地
+  - **`@` 补全需要自己的服务级 provider**：上游遍历走宿主 `node:fs`，只会
+    走到空 stub——比 WSL 的 9p 慢走更糟。WSL 插件自 0.38.1 起的
+    `file-reference-wsl` 行给出了形状：继承上游 `LocalFileReferenceService`，
+    把 WSL 工作区改经插件 fs 检索；Remote-SSH 变体要在自己的 fs 上做同样的事，
+    在此之前 `@` 补全不可用
     （[UPSTREAM-FILE-REFERENCE-SEAM](UPSTREAM-FILE-REFERENCE-SEAM.md)）。
   - stub 目录被用户删除 → 会话以命名错误失败关闭，给重建补救。
 

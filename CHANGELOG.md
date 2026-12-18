@@ -16,6 +16,62 @@ were part of the record.
 
 ## [Unreleased]
 
+### Documentation
+
+- **The non-root probe path has real-run evidence, and three "not re-checked
+  on the `0.3.0` line" statements are settled.** The hosted Cloud WSL Gate
+  runs the suite as the distro's root user (#88), so the ordinary-user path —
+  unprivileged user namespaces, the user systemd manager and its linger —
+  had no run behind it. On 2026-12-18 the ordinary user `andy` ran
+  `pnpm run probe:session-sandbox` (11/11) and `pnpm run probe:sandbox`
+  (42/42) outside the DSH sandbox on the development machine; the record is
+  `docs/superpowers/probe-runs/2026-12-18-non-root-probes.md`, and LIMITATIONS
+  and the MIGRATION gate table cite it without letting the hosted gate claim
+  more than it does. Against the `0.3.0-rc.4` release commit a source read
+  confirms that closing a session view still does not dispose an agent (the
+  host controller has no close method; an archive with `stopActivity` stops
+  work without disposing), that no notice / banner / toast seam exists by
+  name, and that `ui-theme.terminalFontFamily` is still the terminal font
+  setting — each stated as what it is: a read or a name search, not a runtime
+  measurement.
+- **Four upstream seams gain a real-tree audit, and the editor-child scrub
+  folds case like the host.** `scripts/check-upstream-contract.mjs` grows
+  from nine audits to thirteen. The new ones read a harness checkout for
+  seams that until now had only mocked unit tests, which cannot see upstream
+  drift: the `sessionController.agents.createSession(request)` frame that
+  `auto-preset` wraps (10); the `scrubbedParentEnv` rule `open-in-app` mirrors
+  (11); the execution-host selection `wsl_doctor` reads through two shapes
+  (12); and the `LocalFileReferenceService` contract `file-reference-wsl`
+  subclasses (13). Run against the real tree, audit 11 was red on the plugin
+  side: the host drops a lowercase `dsh_*` entry (`key.toUpperCase()`), the
+  copy did not, so a managed name could reach the editor child — fixed in
+  `launchEnvironment`, with the red-before-green test. The registry
+  `docs/UPSTREAM-SEAMS.md` lists every seam with its detector and separates
+  the thirteen audited seams from the twelve detected only at runtime, by a
+  real-peer test or by a probe; `lint:docs` gained **R9** so an audit without
+  a row, a `UPSTREAM-*.md` record outside the registry, a named file that
+  does not exist, or a row without a detector fails `pnpm test`.
+- **Six stale claims about the DSH peer line are corrected, and `lint:docs`
+  now catches the class.** The `@` completion section of LIMITATIONS still
+  said references walk the 9p share, although the `file-reference-wsl`
+  service-level provider has served WSL workspaces since 0.38.1; it now
+  describes the provider, its mirrored index semantics and the disabled
+  `file-reference-local` row (likewise in the seam index of
+  `docs/upstream/promotion-pack.md` and `promotion-map.md`, and in the
+  Remote-SSH design's `@` note). The README install row said npm `latest` is
+  still `0.2.2-rc.5` and recommended `@alpha`; on 2026-12-18 `latest` is
+  `0.3.0-rc.3` (it satisfies the floor) and the `@alpha` build
+  (`0.3.0-alpha.1`) is **below** it. Three LIMITATIONS statements that named
+  `0.2.x` as the current harness ("no notice seam in DSH 0.2.1", the terminal
+  font on `0.2.2-rc.2`, agent disposal measured through `0.2.2-rc.5`) now say
+  what was measured where, and that the `0.3.0` line has not been re-checked.
+  `scripts/check-doc-consistency.mjs` gained **R8**: a DSH version literal
+  (any prerelease tag, or a stable version right after DSH/dsh/Harness) must
+  sit on the `engines.dsh` floor's `major.minor` line unless its paragraph is
+  visibly a record (says historical/历史, carries a date, or pins a commit).
+  Against the pre-fix tree R8 reports exactly these ten lines; after the fix,
+  zero.
+
 ## [0.39.0] - 2026-12-18
 
 This release makes WSL mode on native Windows folders an explicit opt-in,

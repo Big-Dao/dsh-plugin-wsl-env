@@ -70,7 +70,7 @@ Prerequisites and optional enhancements:
 | Prerequisite | Notes |
 |---|---|
 | Windows 10/11 + WSL 2 + ≥1 distro | `wsl.exe -l -v` shows `VERSION 2`; otherwise run `wsl.exe --install` |
-| DSH `>= 0.3.0-rc.1` | The public desktop build and npm `latest` are still `0.2.2-rc.5`, which refuses this plugin with `incompatible-version` — the `ctx.execHosts` and fsio seams it needs live on `0.3.0-rc.1` and later alpha builds (`npm i -g @deepseek-ai/dsh@alpha`, or the app's alpha channel when offered). Check with `dsh --version` before installing |
+| DSH `>= 0.3.0-rc.1` | npm `latest` is `0.3.0-rc.3` (checked 2026-12-18), which satisfies the floor; a `dsh --version` still on the `0.2.x` line (a desktop build that has not updated, say) refuses this plugin with `incompatible-version` — the `ctx.execHosts` and fsio seams it needs live on `0.3.0-rc.1` and later (`npm i -g @deepseek-ai/dsh@latest` or `@next`; note that the `@alpha` channel's `0.3.0-alpha.1` is below the floor; or the app's update channel when offered). Check with `dsh --version` before installing |
 | Optional: systemd + Linger (persistent dev servers) | With the shipped `sessionSandbox: auto`, missing systemd/Linger falls back to per-command `bubblewrap` isolation; to keep background processes alive across commands, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, and run `loginctl enable-linger "$USER"` once |
 | Optional: `inotify-tools` (live file watching) | Not required; falls back to polling when absent |
 

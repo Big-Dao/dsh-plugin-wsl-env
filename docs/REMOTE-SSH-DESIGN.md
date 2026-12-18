@@ -218,9 +218,13 @@ a dependency** (design principle 5: upstream-ready, not upstream-dependent).
   - The four-dialect problem is inherited: an absolute POSIX path handed to
     `grep` is still win32-normalized by the host (the `C:\home\...` symptom
     in the proposal's measured table); GUI titles/recents show the stub path.
-  - **`@` completion is unavailable**: upstream's traversal walks the host
-    `node:fs` and would only see the empty stub — worse than WSL's slow 9p
-    walk; a hard limitation until the `FileReferenceTraversal` seam lands
+  - **`@` completion needs its own service-level provider**: upstream's
+    traversal walks the host `node:fs` and would only see the empty stub —
+    worse than WSL's slow 9p walk. The WSL plugin's `file-reference-wsl` row
+    (since 0.38.1) shows the shape: it subclasses upstream's
+    `LocalFileReferenceService` and routes WSL workspaces through the plugin
+    fs; a Remote-SSH variant would do the same over its own fs, and until then
+    `@` completion is unavailable
     ([UPSTREAM-FILE-REFERENCE-SEAM](UPSTREAM-FILE-REFERENCE-SEAM.md)).
   - A user-deleted stub directory fails the session closed with a named
     error and a rebuild remedy.

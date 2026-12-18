@@ -39,10 +39,22 @@
 
 ## `@` 补全
 
-- **`@` 引用走 9p 共享**（在已探针的目录树上比 ext4 慢约 56 倍，
-  2026-10-19）。发行版侧的遍历已经写好，但尚未挂载——它需要上游的
-  `FileReferenceTraversal` 接缝：
+- **WSL 工作区的 `@` 引用在发行版内检索。** `file-reference-wsl` 行自 0.38.1
+  （2026-12-16）起替换随包的 `file-reference-local` 服务：宿主工作区沿用上游的
+  `LocalFileReferenceService`，WSL 工作区经插件路由的 `ctx.fs`（ext4 上的驻留
+  agent）检索，不再从 Windows 侧走 9p 遍历（2026-10-19 在探针目录树上实测：
+  9p 84.7 ms 对 ext4 1.5 ms，约 56 倍；`pnpm run probe:file-reference` 可复现）。
+- **该 provider 镜像上游的索引与排序语义，而不是导入它们。** 上游仍未导出
+  `FileReferenceTraversal` 接缝
+  （[#10264](https://github.com/deepseek-ai/deepseek-harness/discussions/10264)），
+  因此 `src/file-reference-wsl.ts` 继承 `LocalFileReferenceService`，按同一套语义
+  重新实现 WSL 侧遍历（对照 `0.3.0-rc.1` 源码：目录直查实时作答、裸模糊查询
+  共享一个有界索引、跳过符号链接、旧索引先作答而替换索引在光标后台重建）。
+  上游改动这些内部实现不会被类型门禁发现：`test/file-reference-wsl.test.mjs`
+  与 peer canary 是探测器，剩余接缝记录在
   [UPSTREAM-FILE-REFERENCE-SEAM.md](UPSTREAM-FILE-REFERENCE-SEAM.md)。
+- **随包的 `file-reference-local` 行在 `cordis.patch.yml` 中已被禁用。**
+  只关掉 `file-reference-wsl` 而不重新启用那一行，会话将没有任何 `@` 补全。
 
 ## 内置 skill
 
@@ -92,17 +104,23 @@
   `.github/workflows/cloud-wsl-gate.yml` 以 `-u root` 执行
   `run-all-when-closed.sh`，并只为 root 开启 linger。真实部署使用普通 distro
   用户：非特权 user namespace、用户级 systemd 与 linger 是另一条路径，root
-  下通过不等于普通用户下通过。普通用户路径仍以真机探针为准，该门禁不声称
-  覆盖它（见 #88）。
+  下通过不等于普通用户下通过。普通用户路径已有一台机器的真机证据：
+  2026-12-18 以普通用户 `andy` 在 DSH 沙箱之外运行，`probe:session-sandbox`
+  11/11、`probe:sandbox` 42/42（记录：
+  [2026-12-18-non-root-probes.md](superpowers/probe-runs/2026-12-18-non-root-probes.md)）；
+  该门禁本身仍不声称覆盖它（见 #88）。
 - **会话 runtime（开启 `sessionSandbox: true` 时）需要 systemd 和带 linger 的 user manager** —— 否则在
   第一条命令时被拒绝并给出补救方法；随包默认 `sessionSandbox: auto` 在缺少 systemd 时自动回退至按命令 `bwrap` 隔离并报告更窄的 `sessionScope`，`false` 始终保持按命令形态。应用硬崩溃
   可能留下过期的 `dsh-wsl-*.scope`；预检会在下一个
   WSL 会话时清扫过期 scope（从不清扫其他活跃会话的）。
 - **会话 runtime 随会话的 agent 释放** —— 会话的 agent 被处置（上游的
   `agent/disposed`）时，两个 provider 各自放掉该会话的引用，scope 被停止，
-  其中的后台进程一并回收。实测的 Harness（≤ 0.2.2-rc.5）在关闭会话视图时并不
-  处置 agent，而是保留到应用退出，所以每个跑过命令的会话各有一个
-  runtime；0.2.3-alpha.3 peer 线未复测该行为。
+  其中的后台进程一并回收。实测的 Harness（≤ `0.2.2-rc.5`，历史版本线）在关闭
+  会话视图时并不处置 agent，而是保留到应用退出，所以每个跑过命令的会话各有一个
+  runtime；2026-12-18 对 `0.3.0-rc.4` 发布提交的源码阅读确认形态未变：宿主
+  session-controller 没有 close / dispose 方法，`agent/disposed` 只在注册它的
+  owner 卸载时发出，带 `stopActivity` 的归档只停止运行中的工作、不释放 agent
+  （阅读而非运行时测量）。
   另有一层兜底清扫：runtime 连续 10 分钟没有任何交换、且已没有活跃
   agent 属于该会话（或它从未指明会话）时，该会话结束；会话仍活跃的 runtime
   不设空闲时限。
@@ -253,7 +271,12 @@ Windows git `safe.directory` 白名单）。`--fix-owned` 把运行收窄到插�
 
 ## 会话启动建议
 
-- **DSH 0.2.1 没有会话 UI 通知接缝。** `wsl-preflight` 的阻塞裁决进入宿主日志
+- **本插件跟踪的 DSH 版本线没有会话 UI 通知接缝。**（上游讨论
+  [#10263](https://github.com/deepseek-ai/deepseek-harness/discussions/10263)，
+  最近一次在线核对为 2026-11-06 对 `0.2.2-rc.1`；2026-12-18 在 `0.3.0-rc.4`
+  的 api / sdk / core 源码中按名称搜索 notice / banner / toast 无命中——按名称
+  搜索，不是运行时检查。）
+  `wsl-preflight` 的阻塞裁决进入宿主日志
   和会话的 runtime context（下次组装时对模型可见）——仅供参考，从不安装、
   从不取消。ready 裁决只写日志：“前置项可用”不是模型的动作。对上游的请求见：
   [UPSTREAM-SESSION-NOTICE.md](UPSTREAM-SESSION-NOTICE.md)。
@@ -379,4 +402,4 @@ Windows git `safe.directory` 白名单）。`--fix-owned` 把运行收窄到插�
 
 ## 侧栏终端字体
 
-- **终端字体属于 DSH 全局用户设置，非插件配置**：在 `0.2.2-rc.2` 上，侧栏终端渲染 `ui-theme.terminalFontFamily`（空值回退至内置 `ui-monospace`/Consolas 栈），该字段保存在 profile 的 `cordis.patch.yml`。建议直接在 **设置 → 通用 → 字体 → 终端字体** 中设置而避免手改 profile（Desktop 致命错误恢复流程会将损坏的 profile patch 重命名为 `.bak-*` 导致手工条目丢失）。若希望该配置在恢复后仍保留，可将完整 `ui-theme` 行写入 `$DSH_HOME/cordis.patch.yml`（home 层不会被重命名，但整行替换 `config` 时须重述保留字段）。插件不管理渲染层字体，也不修改此设置。
+- **终端字体属于 DSH 全局用户设置，非插件配置**：在 `0.2.2-rc.2`（历史版本线）上实测，并于 2026-12-18 在 `0.3.0-rc.4` 源码中确认（`ui-theme` 仍声明 `terminalFontFamily`，侧栏终端渲染 `theme.fontFamilies.terminal`）：侧栏终端渲染 `ui-theme.terminalFontFamily`（空值回退至内置 `ui-monospace`/Consolas 栈），该字段保存在 profile 的 `cordis.patch.yml`。建议直接在 **设置 → 通用 → 字体 → 终端字体** 中设置而避免手改 profile（Desktop 致命错误恢复流程会将损坏的 profile patch 重命名为 `.bak-*` 导致手工条目丢失）。若希望该配置在恢复后仍保留，可将完整 `ui-theme` 行写入 `$DSH_HOME/cordis.patch.yml`（home 层不会被重命名，但整行替换 `config` 时须重述保留字段）。插件不管理渲染层字体，也不修改此设置。

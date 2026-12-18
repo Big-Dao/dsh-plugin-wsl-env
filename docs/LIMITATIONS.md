@@ -94,10 +94,27 @@ operations never use the 9p share.
 
 ## `@` completion
 
-- **`@` references walk the 9p share** (~56× slower than ext4 on a probed tree,
-  2026-10-19). The distro-side traversal is built but not mounted — it needs the
-  upstream `FileReferenceTraversal` seam:
+- **`@` references for a WSL workspace search inside the distro.** The
+  `file-reference-wsl` row replaces the shipped `file-reference-local` service
+  (since 0.38.1, 2026-12-16): host workspaces keep upstream's
+  `LocalFileReferenceService`, and WSL workspaces search through the plugin's
+  routed `ctx.fs` — the resident agent on ext4 — instead of the Windows-side
+  9p walk (measured 2026-10-19 on the probe tree: 84.7 ms over 9p vs 1.5 ms
+  on ext4, ~56×; `pnpm run probe:file-reference` reproduces it).
+- **The provider mirrors upstream's index and ranking semantics rather than
+  importing them.** Upstream still exports no `FileReferenceTraversal` seam
+  ([#10264](https://github.com/deepseek-ai/deepseek-harness/discussions/10264)),
+  so `src/file-reference-wsl.ts` subclasses `LocalFileReferenceService` and
+  re-implements the WSL traversal with the same semantics (checked against
+  the `0.3.0-rc.1` source: direct directory queries answered live, bare fuzzy
+  queries sharing a bounded index, symlinks skipped, a stale index answering
+  while its replacement builds behind the caret). An upstream change to those
+  internals is not caught by the type gate: `test/file-reference-wsl.test.mjs`
+  and the peer canary are the detectors, and the remaining seam is recorded in
   [UPSTREAM-FILE-REFERENCE-SEAM.md](UPSTREAM-FILE-REFERENCE-SEAM.md).
+- **The shipped `file-reference-local` row is disabled in `cordis.patch.yml`.**
+  Turning the plugin's row off without re-enabling that one leaves the session
+  with no `@` completion at all.
 
 ## Bundled skills
 
@@ -164,9 +181,12 @@ the distro's:
   `run-all-when-closed.sh` through `-u root` and enables linger for root only. A
   real deployment uses an ordinary distro user: the unprivileged user namespace,
   the user-level systemd manager and its linger are a different path, so passing
-  as root does not prove the non-root path. That path stays with the
-  maintainer-run real-machine probes; this gate does not claim to cover it
-  (#88).
+  as root does not prove the non-root path. That path has one machine's
+  real-run evidence: on 2026-12-18 the ordinary user `andy` ran
+  `probe:session-sandbox` 11/11 and `probe:sandbox` 42/42 outside the DSH
+  sandbox (record:
+  [2026-12-18-non-root-probes.md](superpowers/probe-runs/2026-12-18-non-root-probes.md));
+  the hosted gate itself still does not claim to cover it (#88).
 - **The session runtime (when `sessionSandbox: true` is set) needs systemd and a lingering user manager** — refused on the
   first command with the remedy otherwise; the shipped `sessionSandbox: auto`
   falls back to per-command `bwrap` confinement when systemd is unavailable and reports the narrower `sessionScope`, while `false` always keeps the per-command shape.
@@ -176,10 +196,14 @@ the distro's:
 - **A session runtime is released with the session's agent** — when the agent is
   disposed (upstream's `agent/disposed`), both providers drop their references
   for that session, the scope stops, and the background processes inside it are
-  reaped. The measured harness lines (≤ 0.2.2-rc.5) do not dispose an agent
-  when a session view is closed — agents live until the app exits — so every
-  session that ran a command keeps one runtime; the 0.2.3-alpha.3 peer line
-  has not been re-measured for this behavior. A fallback sweep underneath ends
+  reaped. The measured harness lines (≤ `0.2.2-rc.5`, a historical line) do
+  not dispose an agent when a session view is closed — agents live until the
+  app exits — so every session that ran a command keeps one runtime. A source
+  read of the `0.3.0-rc.4` release commit (2026-12-18) confirms the same
+  shape: the host session controller exposes no close or dispose method,
+  `agent/disposed` fires only when the registering owner unloads, and an
+  archive with `stopActivity` stops running work without disposing the agent
+  (a read, not a runtime measurement). A fallback sweep underneath ends
   a session whose runtimes have been quiet for ten minutes with no live agent
   behind them (or that never named a session); a live session's runtime has no
   idle limit.
@@ -417,7 +441,12 @@ sandbox's security statement: `enforcement: partial` is untouched.
 
 ## Session-start advisories
 
-- **There is no session-UI notice seam in DSH 0.2.1.** A blocked `wsl-preflight`
+- **There is no session-UI notice seam in the DSH line this plugin tracks.**
+  (Filed upstream as
+  [#10263](https://github.com/deepseek-ai/deepseek-harness/discussions/10263);
+  last checked online on 2026-11-06 against `0.2.2-rc.1`; a name search of
+  the `0.3.0-rc.4` api / sdk / core sources on 2026-12-18 found no notice,
+  banner or toast seam — a search by name, not a runtime check.) A blocked `wsl-preflight`
   verdict goes to the host log and the session's runtime context (model-visible
   next assembly) — advisory only, never installing or cancelling. A ready
   verdict is log-only: "the prerequisite is usable" is not a model action. The
@@ -574,8 +603,11 @@ sandbox's security statement: `enforcement: partial` is untouched.
 
 ## Sidebar terminal font
 
-- **The terminal font is a DSH user setting, not a plugin setting.** On
-  `0.2.2-rc.2` the sidebar terminal renders `ui-theme.terminalFontFamily` (an
+- **The terminal font is a DSH user setting, not a plugin setting.** Last
+  measured on `0.2.2-rc.2` (a historical line) and confirmed in the
+  `0.3.0-rc.4` source on 2026-12-18 (`ui-theme` still declares
+  `terminalFontFamily`; the sidebar terminal renders `theme.fontFamilies.terminal`):
+  the sidebar terminal renders `ui-theme.terminalFontFamily` (an
   empty value falls back to the built-in `ui-monospace`/Consolas stack), and
   that field lives in the profile's `cordis.patch.yml`. Set it once in
   **Settings → General → Fonts → terminal font** rather than hand-editing the

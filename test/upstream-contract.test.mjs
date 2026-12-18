@@ -1,6 +1,6 @@
 /**
  * Unit tests for `scripts/check-upstream-contract.mjs`: client contract
- * extraction and all eight upstream audit checks against synthetic fixtures.
+ * extraction and all thirteen upstream audit checks against synthetic fixtures.
  *
  *   node --test test/upstream-contract.test.mjs
  */
@@ -13,8 +13,18 @@ import { fileURLToPath } from "node:url";
 import {
   COMPENSATED_DUAL_FACE_DISABLES,
   CONNECTION_SOURCES,
+  ENV_SCRUB_MIRROR,
+  ENV_SCRUB_SOURCES,
   EXEC_HOST_BOUND_SOURCES,
+  EXEC_HOST_SELECTION_SOURCES,
+  FILE_REFERENCE_CONFIG_KEYS,
+  FILE_REFERENCE_SOURCES,
+  SESSION_CREATE_SOURCES,
+  auditEnvScrubMirror,
+  auditExecHostSelection,
   auditConnectionFetch,
+  auditFileReferenceContract,
+  auditSessionCreateSeam,
   extractClientContracts,
   FSIO_MIRROR_EXPORTS,
   packageNameOf,
@@ -199,6 +209,74 @@ export async function* streamWholeText(): AsyncIterable<string> {
   writeFileSync(
     join(plugin, "lib", "wsl-shell.js"),
     "const inheritedSpawnSpec = LocalBashExecutor.prototype.spawnSpec;\nexport class WslShellExecutor {}\n",
+  );
+
+  // Audits 10–13: the session-create seam, the environment scrub the plugin
+  // mirrors, the execution-host selection and the `@` provider's base class.
+  const sessionController = join(upstream, "packages", "api", "session-controller", "src");
+  const subprocess = join(upstream, "packages", "subprocess", "subprocess", "src");
+  const execHostPolicy = join(upstream, "packages", "experimental", "exec-host-policy", "src");
+  for (const dir of [sessionController, subprocess, execHostPolicy, dirname(join(upstream, FILE_REFERENCE_SOURCES.index))]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  writeFileSync(join(sessionController, "agent.ts"), [
+    "export interface ApiSessionCreateRequest {",
+    "  readonly sessionId?: SessionId",
+    "  readonly cwd: string",
+    "  readonly agentPreset?: string",
+    "}",
+    "export class ApiSessionAgentController {",
+    "  async createSession(request: ApiSessionCreateRequest): Promise<ApiSessionCreated> {",
+    "    return this.created(request.cwd, request.agentPreset)",
+    "  }",
+    "}",
+    "",
+  ].join("\n"));
+  writeFileSync(
+    join(sessionController, "index.ts"),
+    "export class SessionController {\n  constructor(ctx: Context) {\n    this.agents = new ApiSessionAgentController(ctx)\n  }\n}\n",
+  );
+  writeFileSync(
+    join(subprocess, "index.ts"),
+    [
+      "export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i",
+      "export function scrubbedParentEnv(): Record<string, string> {",
+      "  for (const [key, value] of Object.entries(process.env)) {",
+      "    if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value",
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(join(subprocess, "types.ts"), "export const DSH_ENV_PREFIX = 'DSH_' as const\n");
+  writeFileSync(
+    join(execHostPolicy, "service.ts"),
+    "export class ExecHostPolicyService { currentHost(session: Session): AllowedHost { return this.holds(session) } }\n",
+  );
+  writeFileSync(
+    join(execHostPolicy, "selection.ts"),
+    "export type AllowedHost = { readonly kind: 'local' } | { readonly kind: 'exec-host'; readonly id: string; readonly cwd: string }\n",
+  );
+  writeFileSync(
+    join(upstream, FILE_REFERENCE_SOURCES.index),
+    [
+      "export class LocalFileReferenceService extends FileReferenceService {",
+      "  static Config = Schema.object({ maxResults: Schema.number(), maxEntries: Schema.number(), excludedDirectories: Schema.array(Schema.string()) })",
+      "  override async list(agent: ReferenceAgent, query: string, signal: AbortSignal) { return [] }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(plugin, ENV_SCRUB_MIRROR),
+    [
+      "export function launchEnvironment(env = process.env) {",
+      "  for (const [key, value] of Object.entries(env)) {",
+      '    if (/KEY|PASSWORD|SECRET|TOKEN/i.test(key) || key.toUpperCase().startsWith("DSH_")) continue;',
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
   );
 
   customize?.({ upstream, plugin });
@@ -514,6 +592,138 @@ test("auditConnectionFetch goes red when dispatch or the prefix route changes", 
     const result = auditConnectionFetch(fixture.upstream);
     assert.ok(result.errors.some((err) => err.includes("plain method membership")), result.errors.join("\n"));
     assert.ok(result.errors.some((err) => err.includes("prefix route")), result.errors.join("\n"));
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("audits 10–13 accept the current seams on a conforming upstream", () => {
+  const fixture = createFixture();
+  try {
+    assert.deepEqual(auditSessionCreateSeam(fixture.upstream), { errors: [], requestFields: ["cwd", "agentPreset"] });
+    const scrub = auditEnvScrubMirror(fixture.upstream, fixture.plugin);
+    assert.deepEqual(scrub.errors, []);
+    assert.equal(scrub.mirror?.fold, "toUpperCase");
+    assert.deepEqual(auditExecHostSelection(fixture.upstream), { errors: [], shape: "currentHost" });
+    assert.deepEqual(auditFileReferenceContract(fixture.upstream), { errors: [], configKeys: [...FILE_REFERENCE_CONFIG_KEYS] });
+    const full = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin, strictUpgrades: true });
+    assert.equal(full.ok, true, full.errors.join("\n"));
+    assert.deepEqual(full.sessionCreateSeam.requestFields, ["cwd", "agentPreset"]);
+    assert.equal(full.execHostSelection.shape, "currentHost");
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("auditSessionCreateSeam goes red when the createSession frame or the facade changes", () => {
+  const fixture = createFixture(({ upstream }) => {
+    writeFileSync(
+      join(upstream, SESSION_CREATE_SOURCES.agent),
+      [
+        "export interface ApiSessionCreateRequest { readonly cwd: string }",
+        "export class ApiSessionAgentController {",
+        "  async createSession(cwd: string, agentPreset?: string): Promise<ApiSessionCreated> { return this.created(cwd) }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(join(upstream, SESSION_CREATE_SOURCES.index), "export class SessionController { sessions = new SessionList(ctx) }\n");
+  });
+  try {
+    const result = auditSessionCreateSeam(fixture.upstream);
+    assert.ok(result.errors.some((err) => err.includes("frame changed")), result.errors.join("\n"));
+    assert.ok(result.errors.some((err) => err.includes("no longer names `agentPreset`")), result.errors.join("\n"));
+    assert.ok(result.errors.some((err) => err.includes("ApiSessionAgentController")), result.errors.join("\n"));
+    assert.equal(runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin, strictUpgrades: true }).ok, false);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("auditEnvScrubMirror goes red when the plugin copy stops folding case or the host widens its pattern", () => {
+  const caseSensitive = createFixture(({ plugin }) => {
+    writeFileSync(
+      join(plugin, ENV_SCRUB_MIRROR),
+      [
+        "export function launchEnvironment(env = process.env) {",
+        "  for (const [key, value] of Object.entries(env)) {",
+        '    if (/KEY|PASSWORD|SECRET|TOKEN/i.test(key) || key.startsWith("DSH_")) continue;',
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+  try {
+    const result = auditEnvScrubMirror(caseSensitive.upstream, caseSensitive.plugin);
+    assert.ok(result.errors.some((err) => err.includes("does not fold case")), result.errors.join("\n"));
+    assert.equal(result.mirror?.fold, undefined);
+  } finally {
+    rmSync(caseSensitive.root, { recursive: true, force: true });
+  }
+
+  const widened = createFixture(({ upstream }) => {
+    writeFileSync(
+      join(upstream, ENV_SCRUB_SOURCES.index),
+      "export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN|CREDENTIAL/i\nexport const scrub = key => !SENSITIVE_ENV_PATTERN.test(key) && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)\n",
+    );
+  });
+  try {
+    const result = auditEnvScrubMirror(widened.upstream, widened.plugin);
+    assert.ok(result.errors.some((err) => err.includes("CREDENTIAL") && err.includes("keeps a name the host would drop")), result.errors.join("\n"));
+  } finally {
+    rmSync(widened.root, { recursive: true, force: true });
+  }
+});
+
+test("auditExecHostSelection accepts the legacy shape alone and goes red when neither shape exists", () => {
+  const legacy = createFixture(({ upstream }) => {
+    writeFileSync(join(upstream, EXEC_HOST_SELECTION_SOURCES.policyService), "export class ExecHostPolicyService { allowedHosts(session: Session) { return [] } }\n");
+    const hostPackage = join(upstream, "packages", "host", "tool-exec-hosts", "src");
+    mkdirSync(hostPackage, { recursive: true });
+    writeFileSync(
+      join(hostPackage, "index.ts"),
+      "export const toolExecHosts = {\n  selectionOf(session: Session) { return { host: 'wsl' } },\n}\n",
+    );
+  });
+  try {
+    assert.deepEqual(auditExecHostSelection(legacy.upstream), { errors: [], shape: "selectionOf" });
+  } finally {
+    rmSync(legacy.root, { recursive: true, force: true });
+  }
+
+  const neither = createFixture(({ upstream }) => {
+    writeFileSync(join(upstream, EXEC_HOST_SELECTION_SOURCES.policyService), "export class ExecHostPolicyService { allowedHosts(session: Session) { return [] } }\n");
+  });
+  try {
+    const result = auditExecHostSelection(neither.upstream);
+    assert.equal(result.shape, undefined);
+    assert.ok(result.errors.some((err) => err.includes("neither ctx.execHostPolicy.currentHost(session)")), result.errors.join("\n"));
+    assert.equal(runAudit({ upstreamDir: neither.upstream, pluginRoot: neither.plugin, strictUpgrades: true }).ok, false);
+  } finally {
+    rmSync(neither.root, { recursive: true, force: true });
+  }
+});
+
+test("auditFileReferenceContract goes red when the base class seals list or drops a config key", () => {
+  const fixture = createFixture(({ upstream }) => {
+    writeFileSync(
+      join(upstream, FILE_REFERENCE_SOURCES.index),
+      [
+        "export class LocalFileReferenceService extends FileReferenceService {",
+        "  static Config = Schema.object({ maxResults: Schema.number() })",
+        "  private async list(agent: ReferenceAgent, query: string, signal: AbortSignal) { return [] }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+  try {
+    const result = auditFileReferenceContract(fixture.upstream);
+    assert.ok(result.errors.some((err) => err.includes("no longer an async override")), result.errors.join("\n"));
+    assert.ok(result.errors.some((err) => err.includes("`maxEntries`")), result.errors.join("\n"));
+    assert.ok(result.errors.some((err) => err.includes("`excludedDirectories`")), result.errors.join("\n"));
+    assert.deepEqual(result.configKeys, ["maxResults"]);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

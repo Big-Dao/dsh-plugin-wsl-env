@@ -33,6 +33,18 @@
  *   to stay complete.
  * - R7 architecture module list — both `ARCHITECTURE.md` and
  *   `ARCHITECTURE.zh.md` enumerate the exact set of `src/*.ts` modules on disk.
+ *   - R8 peer version lines — a DSH version literal in scope (any prerelease
+ *   tag, or a stable version right after "DSH"/"dsh"/"Harness") must sit on
+ *   the `engines.dsh` floor's `major.minor` line, unless its paragraph is
+ *   visibly a record: it says historical/历史, carries a `YYYY-MM-DD` date,
+ *   or pins a backticked commit hash. A peer line that moves on strands every
+ *   "the harness does X on 0.2.1" claim; this rule makes each one a choice.
+ *   The plugin's own versions are never prerelease-tagged in practice, so the
+ *   one historical `0.26.3-rc.0` is dated where it appears.
+ *   - R9 seam registry — `docs/UPSTREAM-SEAMS.md` names every exported
+ *   `audit*` of `scripts/check-upstream-contract.mjs`, every `UPSTREAM-*.md`
+ *   record, and only files that exist; every numbered row names a detector.
+ *   A seam without a detector is a behavior that disappears in silence.
  *
  *   node scripts/check-doc-consistency.mjs
  *
@@ -41,6 +53,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import semver from "semver";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -176,6 +189,73 @@ for (const name of SCOPE_FILES) {
       if (!floors.has(match[1])) {
         report("R6", `${name}: peer version ${match[1]} is not the package.json floor (${[...floors].join(", ")})`);
       }
+    }
+  }
+}
+
+// R8 — DSH version literals stay on the peer floor's line, or say why not.
+// Line-based comparison of `major.minor` (not semver ordering): a reference
+// below the floor on the same line is a legitimate "since rc.1" statement,
+// while another line is a claim about a harness this plugin no longer tests.
+{
+  const pkg = JSON.parse(read(join(ROOT, "package.json")));
+  const floor = semver.minVersion(String(pkg.engines?.dsh ?? ""));
+  if (floor === null) {
+    report("R8", "package.json: `engines.dsh` has no parseable floor");
+  } else {
+    const floorLine = `${floor.major}.${floor.minor}`;
+    const lineOf = (text, offset) => text.slice(0, offset).split("\n").length;
+    const prereleaseRe = /\b(0\.\d+\.\d+-[a-z]+\.\d+)\b/g;
+    const anchoredRe = /\b(?:DSH|dsh|Harness|harness)\s*[`(（]?\s*(0\.\d+\.\d+)\b/g;
+    const evidenceRe = /historical|历史|\d{4}-\d{2}-\d{2}|`[0-9a-f]{7,40}`/i;
+    for (const name of SCOPE_FILES) {
+      const text = stripFences(read(join(ROOT, name)));
+      for (const paragraph of text.split(/\n\s*\n/u)) {
+        const literals = [
+          ...paragraph.matchAll(prereleaseRe),
+          ...paragraph.matchAll(anchoredRe),
+        ].map((m) => ({ version: m[1], index: m.index }));
+        const offLine = literals.filter(({ version }) => {
+          const parsed = semver.parse(version);
+          return parsed !== null && `${parsed.major}.${parsed.minor}` !== floorLine;
+        });
+        if (offLine.length === 0) continue;
+        if (evidenceRe.test(paragraph)) continue;
+        const at = lineOf(text, text.indexOf(paragraph) + offLine[0].index);
+        report(
+          "R8",
+          `${name}:${at}: DSH version ${offLine[0].version} is on another peer line than the ` +
+            `floor (${floor.version}); update it, or mark the paragraph historical, date it, or pin a commit`,
+        );
+      }
+    }
+  }
+}
+
+// R9 — the seam registry stays complete against the audits and the records.
+{
+  const registryName = "docs/UPSTREAM-SEAMS.md";
+  const registry = read(join(ROOT, registryName));
+  const contract = read(join(ROOT, "scripts", "check-upstream-contract.mjs"));
+  const audits = [...contract.matchAll(/^export function (audit[A-Z]\w*)\(/gm)].map((m) => m[1]);
+  if (audits.length === 0) report("R9", "scripts/check-upstream-contract.mjs: no exported audit function was found");
+  for (const audit of audits) {
+    if (!registry.includes(`\`${audit}\``)) report("R9", `${registryName}: \`${audit}\` has no row`);
+  }
+  const records = readdirSync(join(ROOT, "docs")).filter(
+    (file) => /^UPSTREAM-.*\.md$/u.test(file) && file !== "UPSTREAM-SEAMS.md",
+  );
+  for (const record of records) {
+    if (!registry.includes(record)) report("R9", `${registryName}: docs/${record} is not registered`);
+  }
+  for (const match of registry.matchAll(/`((?:src|test|scripts|client|examples)\/[A-Za-z0-9._/-]+)`/gu)) {
+    if (!existsSync(join(ROOT, match[1]))) report("R9", `${registryName}: \`${match[1]}\` does not exist`);
+  }
+  const rows = registry.split("\n").filter((line) => /^\|\s*\d+\s*\|/u.test(line));
+  for (const row of rows) {
+    const cells = row.split("|").map((cell) => cell.trim());
+    if (!/`audit|`test\/|`doctor: |`probe: /u.test(cells[4] ?? "")) {
+      report("R9", `${registryName}: row ${cells[1]} names no detector`);
     }
   }
 }

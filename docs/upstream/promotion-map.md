@@ -160,7 +160,7 @@ git 自己的 "command not found"（exit 127）——与搜索同样是**拒绝�
 
 | 消费者 | 源码事实 | 接管评估 |
 |---|---|---|
-| `file-reference-local`（`@` 补全） | `inject=['agents']`，**不走 ctx.fs**——`search.ts:9,273,286` 直接 `node:fs/promises` readdir/lstat | 🟡 **预就绪**（RFC 增补①已成文：`FileReferenceTraversal` 三函数接口 + Dirent/错误/坐标系三条语义）：遍历漏斗在模块内函数里，插件无法从子类到达——排序引擎（代际/陈旧即答/排名）必须留给上游。消费侧原型 `lib/file-reference-wsl.js` 已测（agent `find -printf '%y'` 保 Dirent 语义、单次 exec 走段替代逐段 lstat、UNC↔POSIX 换算），seam 落地即接管 |
+| `file-reference-local`（`@` 补全） | `inject=['agents']`，**不走 ctx.fs**——`search.ts:9,273,286` 直接 `node:fs/promises` readdir/lstat | 🟡 **预就绪**（RFC 增补①已成文：`FileReferenceTraversal` 三函数接口 + Dirent/错误/坐标系三条语义）：遍历漏斗在模块内函数里，插件无法从子类到达——排序引擎（代际/陈旧即答/排名）必须留给上游。消费侧原型 `lib/file-reference-wsl.js` 已测（agent `find -printf '%y'` 保 Dirent 语义、单次 exec 走段替代逐段 lstat、UNC↔POSIX 换算），seam 落地即接管。2026-12-15 起改走服务级接管：`file-reference-wsl` 行（0.38.1）替换 `file-reference-local` 服务，WSL 工作区经插件路由 fs 检索；traversal seam 本身仍未暴露 |
 | `workspace-files`（GUI 文件树/预览） | `inject=['fs','sandboxPolicy','sessions','typert']`（`index.ts:184`）——消费**根 ctx.fs**（fs-sandbox，host fs） | 两层结论：①行替换可行但拿到的是根 ctx.fs，要配一个**按坐标路由的 fs facade**（UNC→agent，盘符→host）；②战略终局 = 把该 facade 提升为根平面 `fs-sandbox` 行的替换（所有根消费者自动正确），但根 fs 是 session-less 的，facade 必须纯坐标判定（UNC→distro、盘符→host）且放弃 per-session 语义——需要单独的评审 |
 | `workspace-changes`（git 快照） | `git.ts:58` 经根 `ctx.subprocess` spawn host git | ✅ **已接管**（git-route，见附录 A） |
 
@@ -266,7 +266,7 @@ fs-sandbox 围栏）。一次替换，**所有根消费者自动正确**（works
 |---|---|---|---|
 | `dsh-skill-filesystem` | `listDir` 条目的 `displayPath` 经宿主 `path.join` 拼上 `SKILL.md` 再 `resolve`，`stat` 要求 `type === "file"`，再 `readText` / `processPath` | 已修复（`resolve` 接受 win32 拼接形式），已覆盖 | `test/skill-filesystem.test.mjs`（真实 provider 经插件 fs）、`test/provider.test.mjs` 往返检查、`test/probe/skills.sh` 真机探针 |
 | `worktree-grants`（插件自有） | `fs.resolve` → `stat` 为目录后 `processPath`，与 `win32.join` 的 checkout 路径比较 | 插件自己处理坐标，已覆盖 | `test/worktree-grants.test.mjs` |
-| `@` 引用补全（`FileReferenceTraversal` seam） | 目前仍走 9p，未接入插件 fs；接入时需按本不变量验证 | 未接入 | `docs/UPSTREAM-FILE-REFERENCE-SEAM.md` |
+| `@` 引用补全（`FileReferenceTraversal` seam） | 服务级 provider `file-reference-wsl`（0.38.1）替换 `file-reference-local`：宿主工作区委托上游 `LocalFileReferenceService`，WSL 工作区经插件路由 fs（驻留 agent）检索，不再走 9p；索引/排序语义为镜像实现，上游内部改动靠单测与 peer canary 探测 | 已覆盖 | `test/file-reference-wsl.test.mjs`、`docs/UPSTREAM-FILE-REFERENCE-SEAM.md` |
 | `workspace-files` 预览（根平面 `fs-routing`） | 经路由 facade 读 distro UNC；宿主侧坐标，不经 win32 拼接 POSIX 显示路径 | 已覆盖 | `test/fs-routing.test.mjs`、`test/listing.test.mjs` |
 
 `wsl-preflight` 在会话开启时读一次这四个技能根（见 CONFIGURATION「沙箱与预检」），

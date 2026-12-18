@@ -37,9 +37,13 @@ for a plugin release. A floor is still raised on purpose, not by drift: it
 moves in the commit that matches a harness release, with the parity comparison
 and the gate chain re-run, and the weekly peer-canary
 (`.github/workflows/peer-canary.yml`) resolves the `next` dist-tag into a
-scratch tree and flags when the line has moved past the floor. One semver
+scratch tree and flags when the line has moved past the floor. Its companion
+is `pnpm run check:upstream`, which reads a real harness checkout
+for the seams the types do not promise; every seam and its detector is listed
+in `docs/UPSTREAM-SEAMS.md`, and `lint:docs` (R9) keeps that registry
+complete. One semver
 limit is worth knowing: a floor range cannot name future prerelease lines —
-`0.2.2-rc.1` does not satisfy `>=0.2.1-rc.3`, because the spec admits a
+the first rc of a future line does not satisfy `>=0.3.0-rc.1`, because the spec admits a
 prerelease only against a comparator on its own `[major, minor, patch]` tuple
 — so a brand-new rc line warns until the floor rises; same-line rcs and every
 stable release never do.

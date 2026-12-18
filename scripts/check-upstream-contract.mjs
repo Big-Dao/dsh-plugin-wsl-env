@@ -36,6 +36,22 @@
  *      dispatches by plain method membership and registers as a prefix route,
  *      and that `ConnectionFetchMethod` (typed without `DELETE`) is still a
  *      compile-time-only union — the panel's clear action is a `DELETE`.
+ *  10. session-create seam: the `sessionController.agents` facade still takes
+ *      one `ApiSessionCreateRequest` object naming `cwd` and `agentPreset`, the
+ *      frame `auto-preset` wraps so a distro session mounts the WSL preset at
+ *      creation. A changed frame makes the wrapper inactive silently.
+ *  11. environment-scrub mirror: the host's `scrubbedParentEnv` rule (the
+ *      sensitive-name pattern, the `DSH_` prefix and its case folding) still
+ *      equals the copy `open-in-app` applies to the editor child.
+ *  12. execution-host selection: at least one of `execHostPolicy.currentHost`
+ *      (`{ kind, id }`) and the rc.4 `toolExecHosts.selectionOf` (`{ host }`)
+ *      still exists — `wsl_doctor` reads both and resolves nothing without them.
+ *  13. file-reference contract: `LocalFileReferenceService` is still an
+ *      exported class extending `FileReferenceService` with an overridable
+ *      `list` and the three config keys `file-reference-wsl` passes through.
+ *
+ *      The registry of every seam and its detector is docs/UPSTREAM-SEAMS.md;
+ *      `lint:docs` (R9) checks that registry against this file's audits.
  *
  *   node scripts/check-upstream-contract.mjs [--upstream <dir>] [--json] [--strict-upgrades]
  *
@@ -614,6 +630,35 @@ export const CONNECTION_SOURCES = Object.freeze({
   rpcTypes: "packages/client/connection/src/rpc.ts",
   index: "packages/client/connection/src/index.ts",
 });
+
+/** Upstream sources behind the session-create seam (audit 10). */
+export const SESSION_CREATE_SOURCES = Object.freeze({
+  agent: "packages/api/session-controller/src/agent.ts",
+  index: "packages/api/session-controller/src/index.ts",
+});
+
+/** Upstream sources behind the environment scrub (audit 11). */
+export const ENV_SCRUB_SOURCES = Object.freeze({
+  index: "packages/subprocess/subprocess/src/index.ts",
+  types: "packages/subprocess/subprocess/src/types.ts",
+});
+
+/** The plugin source that mirrors the scrub; read relative to `pluginRoot`. */
+export const ENV_SCRUB_MIRROR = "src/open-in-app.ts";
+
+/** Upstream sources behind the execution-host selection (audit 12). */
+export const EXEC_HOST_SELECTION_SOURCES = Object.freeze({
+  policyService: "packages/experimental/exec-host-policy/src/service.ts",
+  selection: "packages/experimental/exec-host-policy/src/selection.ts",
+});
+
+/** Upstream source behind the `@` provider's base class (audit 13). */
+export const FILE_REFERENCE_SOURCES = Object.freeze({
+  index: "packages/context/file-reference-local/src/index.ts",
+});
+
+/** The config keys `file-reference-wsl` hands to the upstream base class. */
+export const FILE_REFERENCE_CONFIG_KEYS = Object.freeze(["maxResults", "maxEntries", "excludedDirectories"]);
 
 /**
  * The panel routes meet the host through `connection.fetch.register`, and the
@@ -1196,7 +1241,244 @@ function declaredFloor(manifest) {
 }
 
 /**
- * Run all nine upstream contract checks against `upstreamDir`.
+ * Read one upstream source for an audit, recording a missing file as an error
+ * that names the audit to update.
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @param {string[]} errors - the audit's error sink.
+ * @param {string} audit - the audit's name, for the message.
+ * @param {string} relative - the source path under `upstreamDir`.
+ * @returns {string | undefined} the file text, or undefined when missing.
+ */
+function readUpstream(upstreamDir, errors, audit, relative) {
+  const path = join(upstreamDir, relative);
+  if (!existsSync(path)) {
+    errors.push(`${relative} is missing; update scripts/check-upstream-contract.mjs (${audit})`);
+    return undefined;
+  }
+  return readFileSync(path, "utf8");
+}
+
+/**
+ * Audit 10 — the session-create seam.
+ *
+ * `auto-preset` (src/auto-preset.ts) wraps `ctx.sessionController.agents
+ * .createSession` so a distro workspace's first mount is already the WSL
+ * preset. The wrapper reads `request.cwd` and fills `request.agentPreset`
+ * before delegating with one request object. When the host changes that frame
+ * the wrapper publishes `inactive` at runtime and sessions adopt the preset
+ * only after creation — a window no unit test with a mock facade can see.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], requestFields: string[] }} the verdict and the request fields found.
+ */
+export function auditSessionCreateSeam(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @type {string[]} */
+  const requestFields = [];
+  const agent = readUpstream(upstreamDir, errors, "auditSessionCreateSeam", SESSION_CREATE_SOURCES.agent);
+  if (agent !== undefined) {
+    if (!/async createSession\(\s*request: ApiSessionCreateRequest\s*\)/u.test(agent)) {
+      errors.push(
+        `${SESSION_CREATE_SOURCES.agent}: the agents facade's createSession(request: ApiSessionCreateRequest) frame changed; ` +
+          "auto-preset's creation-time wrapper (src/auto-preset.ts) goes inactive and a distro session adopts the WSL preset only after creation",
+      );
+    }
+    const request = /export interface ApiSessionCreateRequest\s*\{([\s\S]*?)\n\}/u.exec(agent);
+    if (request === null) {
+      errors.push(`${SESSION_CREATE_SOURCES.agent}: ApiSessionCreateRequest is no longer an exported interface; update auditSessionCreateSeam`);
+    } else {
+      for (const field of ["cwd", "agentPreset"]) {
+        if (new RegExp(`readonly ${field}\\??\\s*:`, "u").test(request[1] ?? "")) requestFields.push(field);
+        else {
+          errors.push(
+            `${SESSION_CREATE_SOURCES.agent}: ApiSessionCreateRequest no longer names \`${field}\`; ` +
+              "auto-preset fills the preset from the request's cwd and agentPreset",
+          );
+        }
+      }
+    }
+  }
+  const index = readUpstream(upstreamDir, errors, "auditSessionCreateSeam", SESSION_CREATE_SOURCES.index);
+  if (index !== undefined && !/this\.agents\s*=\s*new ApiSessionAgentController\(/u.test(index)) {
+    errors.push(
+      `${SESSION_CREATE_SOURCES.index}: sessionController no longer exposes its agents facade as ApiSessionAgentController; ` +
+        "the ctx.inject([\"sessionController\"]) wrapper in src/auto-preset.ts finds nothing to wrap",
+    );
+  }
+  return { errors, requestFields };
+}
+
+/**
+ * Audit 11 — the environment-scrub mirror.
+ *
+ * The host's `scrubbedParentEnv` drops credential-shaped names
+ * (`SENSITIVE_ENV_PATTERN`) and the managed `DSH_*` namespace, folding case on
+ * both because Windows environment names are case-insensitive. `open-in-app`
+ * copies that rule for the editor child (src/open-in-app.ts) instead of calling
+ * the host function, so a changed pattern, prefix or fold diverges silently.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @param {string} [pluginRoot] - the plugin checkout holding the mirror source.
+ * @returns {{
+ *   errors: string[],
+ *   upstream: { pattern: string | undefined, prefix: string | undefined, fold: string | undefined },
+ *   mirror: { pattern: string, prefix: string, fold: string | undefined } | undefined,
+ * }} the verdict and both rules as read.
+ */
+export function auditEnvScrubMirror(upstreamDir, pluginRoot = ROOT) {
+  /** @type {string[]} */
+  const errors = [];
+  const index = readUpstream(upstreamDir, errors, "auditEnvScrubMirror", ENV_SCRUB_SOURCES.index);
+  const types = readUpstream(upstreamDir, errors, "auditEnvScrubMirror", ENV_SCRUB_SOURCES.types);
+  const mirrorPath = join(pluginRoot, ENV_SCRUB_MIRROR);
+  const mirror = existsSync(mirrorPath) ? readFileSync(mirrorPath, "utf8") : undefined;
+  if (mirror === undefined) errors.push(`${ENV_SCRUB_MIRROR} is missing on the plugin side; update auditEnvScrubMirror`);
+
+  const upstreamPattern = index === undefined ? undefined : /SENSITIVE_ENV_PATTERN\s*=\s*\/([^\/\n]+)\/i/u.exec(index)?.[1];
+  const upstreamFold = index === undefined ? undefined : /key\.(\w+)\(\)\.startsWith\(DSH_ENV_PREFIX\)/u.exec(index)?.[1];
+  const upstreamPrefix = types === undefined ? undefined : /DSH_ENV_PREFIX\s*=\s*['"]([^'"]+)['"]/u.exec(types)?.[1];
+  const mirrorMatch =
+    mirror === undefined
+      ? undefined
+      : /\/([^\/\n]+)\/i\.test\(key\)\s*\|\|\s*key(?:\.(\w+)\(\))?\.startsWith\(["']([^'"]+)["']\)/u.exec(mirror);
+
+  if (index !== undefined && upstreamPattern === undefined) {
+    errors.push(`${ENV_SCRUB_SOURCES.index}: SENSITIVE_ENV_PATTERN is no longer a case-insensitive literal; update auditEnvScrubMirror`);
+  }
+  if (index !== undefined && upstreamFold === undefined) {
+    errors.push(`${ENV_SCRUB_SOURCES.index}: the DSH_ prefix check no longer folds case through key.<method>(); update auditEnvScrubMirror`);
+  }
+  if (types !== undefined && upstreamPrefix === undefined) {
+    errors.push(`${ENV_SCRUB_SOURCES.types}: DSH_ENV_PREFIX is no longer a string literal; update auditEnvScrubMirror`);
+  }
+  if (mirror !== undefined && mirrorMatch === null) {
+    errors.push(`${ENV_SCRUB_MIRROR}: the child-environment scrub no longer has the shape this audit reads; update auditEnvScrubMirror`);
+  }
+  if (mirrorMatch !== undefined && mirrorMatch !== null) {
+    const [, pattern, fold, prefix] = mirrorMatch;
+    if (upstreamPattern !== undefined && pattern !== upstreamPattern) {
+      errors.push(
+        `${ENV_SCRUB_MIRROR}: scrubs /${pattern}/i but the host scrubs /${upstreamPattern}/i — the editor child keeps a name the host would drop`,
+      );
+    }
+    if (upstreamPrefix !== undefined && prefix !== upstreamPrefix) {
+      errors.push(`${ENV_SCRUB_MIRROR}: scrubs the ${prefix} namespace but the host scrubs ${upstreamPrefix}`);
+    }
+    if (upstreamFold !== undefined && fold !== upstreamFold) {
+      errors.push(
+        `${ENV_SCRUB_MIRROR}: ${fold === undefined ? "does not fold case on" : `folds case with key.${fold}() on`} the ${prefix} prefix ` +
+          `but the host uses key.${upstreamFold}() — a lowercase dsh_* name reaches the editor child`,
+      );
+    }
+  }
+  return {
+    errors,
+    upstream: { pattern: upstreamPattern, prefix: upstreamPrefix, fold: upstreamFold },
+    mirror: mirrorMatch === undefined || mirrorMatch === null
+      ? undefined
+      : { pattern: mirrorMatch[1] ?? "", fold: mirrorMatch[2], prefix: mirrorMatch[3] ?? "" },
+  };
+}
+
+/**
+ * Audit 12 — the execution-host selection.
+ *
+ * `wsl_doctor` resolves the session's selected execution host from the first
+ * of two shapes that answers: `ctx.execHostPolicy.currentHost(session)`
+ * returning `{ kind: "exec-host", id }` (upstream master), or the rc.4
+ * `ctx.toolExecHosts.selectionOf(session)` returning `{ host }`
+ * (src/wsl-doctor-tool.ts). When neither exists the resolution answers
+ * undefined and the selected-host tool-surface warning goes dark without an
+ * error anywhere.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], shape: "currentHost" | "selectionOf" | undefined }} the verdict and the shape found.
+ */
+export function auditExecHostSelection(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @param {string} relative */
+  const soft = (relative) => {
+    const path = join(upstreamDir, relative);
+    return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  };
+  const service = soft(EXEC_HOST_SELECTION_SOURCES.policyService);
+  const selection = soft(EXEC_HOST_SELECTION_SOURCES.selection);
+  const currentHost = service !== undefined && /currentHost\(\s*session: Session\s*\)\s*:\s*AllowedHost/u.test(service);
+  const execHostShape =
+    selection !== undefined && /kind:\s*['"]exec-host['"]\s*;\s*readonly id:\s*string/u.test(selection);
+  // The rc.4 shape: a service under any package declaring toolExecHosts and selectionOf(session).
+  const sources = collectFiles(join(upstreamDir, "packages"), [".ts"], 7).filter(
+    (file) => !/\/(lib|node_modules|test|tests|__tests__|fixtures)\//u.test(file) && !file.endsWith(".d.ts"),
+  );
+  const legacy = sources.some((file) => {
+    const text = readFileSync(file, "utf8");
+    return /toolExecHosts/u.test(text) && /selectionOf\(\s*session/u.test(text);
+  });
+
+  if (currentHost && !execHostShape) {
+    errors.push(
+      `${EXEC_HOST_SELECTION_SOURCES.selection}: AllowedHost's exec-host variant no longer carries kind and id; ` +
+        "wsl_doctor reads { kind, id } from currentHost (src/wsl-doctor-tool.ts)",
+    );
+  }
+  if (!currentHost && !legacy) {
+    errors.push(
+      "neither ctx.execHostPolicy.currentHost(session) (packages/experimental/exec-host-policy) nor a toolExecHosts service with " +
+        "selectionOf(session) exists upstream; wsl_doctor's selected-host resolution answers undefined and the selected-host warning goes dark",
+    );
+  }
+  return { errors, shape: currentHost ? "currentHost" : legacy ? "selectionOf" : undefined };
+}
+
+/**
+ * Audit 13 — the file-reference contract.
+ *
+ * `file-reference-wsl` (src/file-reference-wsl.ts) subclasses upstream's
+ * `LocalFileReferenceService`, overrides `list(agent, query, signal)` and
+ * passes `maxResults` / `maxEntries` / `excludedDirectories` to its
+ * constructor. A renamed class, a non-overridable `list` or a dropped key
+ * compiles only if the types still line up — and the peer types lag the
+ * source the canary reads.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], configKeys: string[] }} the verdict and the config keys found.
+ */
+export function auditFileReferenceContract(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @type {string[]} */
+  const configKeys = [];
+  const index = readUpstream(upstreamDir, errors, "auditFileReferenceContract", FILE_REFERENCE_SOURCES.index);
+  if (index !== undefined) {
+    if (!/export class LocalFileReferenceService extends FileReferenceService\b/u.test(index)) {
+      errors.push(
+        `${FILE_REFERENCE_SOURCES.index}: LocalFileReferenceService is no longer an exported class extending FileReferenceService; ` +
+          "file-reference-wsl (src/file-reference-wsl.ts) subclasses it and the `@` provider goes inactive",
+      );
+    }
+    if (!/\boverride\s+async\s+list\s*\(/u.test(index)) {
+      errors.push(
+        `${FILE_REFERENCE_SOURCES.index}: LocalFileReferenceService.list is no longer an async override; ` +
+          "file-reference-wsl overrides list(agent, query, signal)",
+      );
+    }
+    for (const key of FILE_REFERENCE_CONFIG_KEYS) {
+      if (new RegExp(`\\b${key}\\??:`, "u").test(index)) configKeys.push(key);
+      else {
+        errors.push(
+          `${FILE_REFERENCE_SOURCES.index}: the service Config no longer names \`${key}\`; ` +
+            "file-reference-wsl passes it to the base constructor",
+        );
+      }
+    }
+  }
+  return { errors, configKeys };
+}
+
+/**
+ * Run all thirteen upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
  * @returns {{
@@ -1211,6 +1493,10 @@ function declaredFloor(manifest) {
  *   fsioMirror: { found: string[] },
  *   execHostTools: { bound: string[] },
  *   connectionFetch: { dispatch: string, typedMethods: string[] },
+ *   sessionCreateSeam: { requestFields: string[] },
+ *   envScrubMirror: { upstream: object, mirror: object | undefined },
+ *   execHostSelection: { shape: string | undefined },
+ *   fileReferenceContract: { configKeys: string[] },
  *   presetDiffs: string[],
  *   upgrades: { total: number, unreviewed: string[], warnings: string[] },
  * }} structured verdict.
@@ -1236,6 +1522,10 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const fsioMirror = auditFsioMirror(resolvedUpstream);
   const execHostTools = auditExecHostTools(resolvedUpstream);
   const connectionFetch = auditConnectionFetch(resolvedUpstream);
+  const sessionCreateSeam = auditSessionCreateSeam(resolvedUpstream);
+  const envScrubMirror = auditEnvScrubMirror(resolvedUpstream, pluginRoot);
+  const execHostSelection = auditExecHostSelection(resolvedUpstream);
+  const fileReferenceContract = auditFileReferenceContract(resolvedUpstream);
 
   const presetPath = join(resolvedUpstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
   const presetDiffs = existsSync(presetPath)
@@ -1251,6 +1541,10 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     ...fsioMirror.errors,
     ...execHostTools.errors,
     ...connectionFetch.errors,
+    ...sessionCreateSeam.errors,
+    ...envScrubMirror.errors,
+    ...execHostSelection.errors,
+    ...fileReferenceContract.errors,
     ...presetDiffs.map((diff) => `preset parity: ${diff}`),
     ...(strictUpgrades ? upgrades.warnings : []),
   ];
@@ -1271,6 +1565,10 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     fsioMirror: { found: fsioMirror.found },
     execHostTools: { bound: execHostTools.bound },
     connectionFetch: { dispatch: connectionFetch.dispatch, typedMethods: connectionFetch.typedMethods },
+    sessionCreateSeam: { requestFields: sessionCreateSeam.requestFields },
+    envScrubMirror: { upstream: envScrubMirror.upstream, mirror: envScrubMirror.mirror },
+    execHostSelection: { shape: execHostSelection.shape },
+    fileReferenceContract: { configKeys: fileReferenceContract.configKeys },
     presetDiffs,
     upgrades,
   };

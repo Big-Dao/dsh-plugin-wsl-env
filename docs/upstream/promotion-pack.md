@@ -38,7 +38,7 @@ manifests and per-package `exports`, not new code.
 | Seam | Upstream package | State in this repo | Document |
 |---|---|---|---|
 | Session environment resolver | agent preset registry | works via the `preset-wsl` isolate realm; a first-class resolver is proposed | [promotion-map.md](promotion-map.md) §4–5 |
-| `FileReferenceTraversal` | `dsh-file-reference-local` | RFC addendum ① written; consumer built, unwired (9p walk measured) | [`UPSTREAM-FILE-REFERENCE-SEAM.md`](../UPSTREAM-FILE-REFERENCE-SEAM.md) |
+| `FileReferenceTraversal` | `dsh-file-reference-local` | service-level provider shipped in 0.38.1 (`file-reference-wsl`, through `ctx.fileReferences`); the traversal seam itself is still unexposed (9p walk measured) | [`UPSTREAM-FILE-REFERENCE-SEAM.md`](../UPSTREAM-FILE-REFERENCE-SEAM.md) |
 | Search provider | `dsh-tool-search` / host search | argv-shape interception today; provider seam proposed | [promotion-map.md](promotion-map.md) |
 | LSP pair (`fs` + `subprocess` in one world) | `dsh-lsp` / `dsh-lsp-stdio` | composition does not mount LSP; needs a preset-scoped subprocess provider | [`UPSTREAM-LSP-SEAM.md`](../UPSTREAM-LSP-SEAM.md) |
 | Session notice | none | no plugin-facing notice seam; runtime-context workaround | [`UPSTREAM-SESSION-NOTICE.md`](../UPSTREAM-SESSION-NOTICE.md) |

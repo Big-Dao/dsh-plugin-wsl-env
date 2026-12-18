@@ -306,6 +306,20 @@ kill_request() {
   kill -s "$1" -- "-$2" 2>/dev/null || kill -s "$1" "$2" 2>/dev/null || :
 }
 
+# `wait` returns early when a trapped signal lands mid-wait — the USR1 cancel
+# trap is armed for the agent's whole life, and it interrupts the reaps below
+# even when cancel_current itself has nothing to kill. The child then stays
+# in the table as a zombie under an idle agent (the soak counts them). Reap
+# with retries instead: an already-reaped pid answers instantly, a live one
+# blocks exactly as the first wait would have. Never wrap the dispatch wait
+# on CURRENT_PID — that interruption IS the cancellation.
+reap_child() {
+  local p=$1 _
+  for _ in 1 2 3; do
+    wait "$p" 2>/dev/null
+  done
+}
+
 shutdown() {
   kill_current
   exit 0
@@ -469,7 +483,7 @@ run_capture() {
     # POSIX wait returns immediately when SIGUSR1 is trapped while the
     # subshell is still dying; reap it before removing its staging dir so
     # it cannot finish mkdir/rename after the sweep.
-    wait "$CURRENT_PID" 2>/dev/null || :
+    reap_child "$CURRENT_PID"
   fi
   if [ "$mode" = subshell ]; then
     leftover_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null)
@@ -488,7 +502,7 @@ run_capture() {
   [ "$mode" = subshell ] && rm -f -- "$TMPDIR_AGENT/worker.args"
   if [ -n "$watcher_pid" ]; then
     kill "$watcher_pid" 2>/dev/null
-    wait "$watcher_pid" 2>/dev/null
+    reap_child "$watcher_pid"
   fi
   # Wait for the bounded readers to drain what the request wrote, but not for
   # a background descendant that still holds the FIFO: after a short grace the
@@ -503,10 +517,10 @@ run_capture() {
       [ -z "$err_reader" ] || kill "$err_reader" 2>/dev/null
     ) </dev/null >/dev/null 2>&1 &
     killer_pid=$!
-    [ -z "$out_reader" ] || wait "$out_reader" 2>/dev/null
-    [ -z "$err_reader" ] || wait "$err_reader" 2>/dev/null
+    [ -z "$out_reader" ] || reap_child "$out_reader"
+    [ -z "$err_reader" ] || reap_child "$err_reader"
     kill "$killer_pid" 2>/dev/null
-    wait "$killer_pid" 2>/dev/null
+    reap_child "$killer_pid"
   fi
   # The cap is what keeps a chatty command from becoming a multi-gigabyte
   # base64 blob inside THIS shell's command substitution: only the first

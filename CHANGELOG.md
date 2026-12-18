@@ -18,6 +18,17 @@ were part of the record.
 
 ### Documentation
 
+- **Adoption gets a public-data snapshot, still with no telemetry.** `pnpm run
+  adoption:snapshot` (`scripts/adoption-snapshot.mjs`) reads the npm
+  downloads API — last week, last month, and the `latest` version's share of
+  the month — and appends one dated row to `docs/superpowers/adoption.md`,
+  idempotent per day; a failed fetch exits 1 and writes nothing. The count is
+  registry fetches (CI and mirrors included), so the log is for trends and
+  release pick-up, never a user count. First row, 2026-12-18: 3 878 last
+  week, 9 143 last month, `0.39.0` published the same day with no bucket yet.
+  The registry's `next` dist-tag still points at the plugin's own
+  `0.26.3-rc.0` from 2026-11-17 — a stale tag noted here, left for the
+  maintainer to drop.
 - **A release gains a security statement review, with one mechanical guard.**
   RELEASING §3 now carries a five-point list to run once per release before
   the tag: `enforcement` is still `partial` in code and prose; the isolation

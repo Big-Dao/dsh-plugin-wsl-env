@@ -81,7 +81,11 @@ real aarch64 hardware is not planned.
   the inotify watcher satisfies it; terminal activity and ports poll.
 - **Shell retirement.** Not planned. The shell agent remains the fallback
   (`agentBackend: shell`, and after a native HELLO/prepare failure) and the
-  protocol/script stays supported.
+  protocol/script stays supported. It is also the only backend behind the
+  confined write resident (`src/agent-confined.ts` starts the script under
+  bwrap, never the native binary), so the question does not open before a
+  confined native resident exists; the three backends are mapped in
+  [BACKEND-PARITY.md](BACKEND-PARITY.md).
 
 ## Not planned
 

@@ -165,11 +165,12 @@ class AgentSession {
    * @param {string} cwd
    * @param {string[]} argv
    * @param {number} [timeoutMs]
+   * @param {Uint8Array} [stdin]
    * @returns {Promise<AgentResult>}
    */
-  exec(cwd, argv, timeoutMs = 0) {
+  exec(cwd, argv, timeoutMs = 0, stdin) {
     const id = `r${++this.nextId}`;
-    return this.sendRequest(encodeExecFrame({ id, cwd, argv, timeoutMs }), id);
+    return this.sendRequest(encodeExecFrame({ id, cwd, argv, timeoutMs, stdin }), id);
   }
 
   /**
@@ -338,6 +339,18 @@ test("shell and native residents agree across wire protocol and filesystem corpu
     ]);
     assert.notEqual(shTimeout.exitCode, 0);
     assert.notEqual(naTimeout.exitCode, 0);
+
+    // 3b. The declared stdin difference (LIMITATIONS): the native agent
+    // delivers the bytes verbatim; the shell agent decodes through command
+    // substitution, so a NUL is dropped and trailing newlines are stripped.
+    // Asserted as a difference so a change on either side moves this test.
+    const payload = Buffer.from("a\0b\n", "latin1");
+    const [shStdin, naStdin] = await Promise.all([
+      shell.exec(shellWork, ["cat"], 0, payload),
+      native.exec(nativeWork, ["cat"], 0, payload),
+    ]);
+    assert.deepEqual([...naStdin.stdout], [0x61, 0x00, 0x62, 0x0a], "native keeps NUL and trailing newlines");
+    assert.equal(shStdin.stdout.toString("latin1"), "ab", "shell drops the NUL and trailing newlines");
 
     // 4. FS write, UTF-8 64-byte boundary filename, stat, read, move, delete & structured FSERR parity
     const boundaryName = `${"测".repeat(21)}a.txt`; // 64+ bytes UTF-8 boundary

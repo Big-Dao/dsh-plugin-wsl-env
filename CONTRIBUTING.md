@@ -41,7 +41,10 @@ scratch tree and flags when the line has moved past the floor. Its companion
 is `pnpm run check:upstream`, which reads a real harness checkout
 for the seams the types do not promise; every seam and its detector is listed
 in `docs/UPSTREAM-SEAMS.md`, and `lint:docs` (R9) keeps that registry
-complete. One semver
+complete. Adoption has no telemetry behind it by design; `pnpm run
+adoption:snapshot` reads the public npm downloads API and appends a dated
+row to `docs/superpowers/adoption.md`, a count of registry fetches (CI and
+mirrors included) whose trend — not its absolute value — is the signal. One semver
 limit is worth knowing: a floor range cannot name future prerelease lines —
 the first rc of a future line does not satisfy `>=0.3.0-rc.1`, because the spec admits a
 prerelease only against a comparator on its own `[major, minor, patch]` tuple

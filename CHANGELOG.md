@@ -16,6 +16,19 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.39.2] - 2026-12-20
+
+This release lets the doctor name two first-run network failures — a Windows
+hosts entry that redirects a name the first run needs, and a mirrored-mode
+distro left without a route by a VPN adapter — and keeps a confined command
+working when the login shell exports `TMPDIR=/var/tmp`. Gates run for it:
+the local unit, coverage and browser suites, `pnpm run probe:sandbox`
+(42/42), a green `CI` on `main`, and the hosted Cloud Desktop WSL Gate on
+`705759b` (the commit this release ships, apart from a test-only commit and
+the version bump): 22 closed-app probes, the install, HMR-update and
+session-sandbox gates. The local closed-app suite was not re-run; that
+hosted run stands for it.
+
 ### Added
 
 - **The doctor names a redirected first-run name and the mirrored-with-VPN

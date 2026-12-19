@@ -133,8 +133,8 @@ export interface BwrapProfileOptions {
  * `/dev/null` sink a shell needs, `--unshare-pid` keeps the sandbox's process
  * view its own, and `--proc /proc` gives it a matching `/proc`. Under
  * `workspace-write` the workspace is bound read-write, and the temp areas the
- * mode's write fence grants are made writable: `/tmp` and `/dev/shm` become
- * ephemeral tmpfses, or the real directories under `realTmp` / `realShm`.
+ * mode's write fence grants are made writable: `/tmp`, `/var/tmp` and `/dev/shm`
+ * become ephemeral tmpfses, or the real directories under `realTmp` / `realShm`.
  *
  * `options.maskWindowsDrive` mounts an empty tmpfs over `/mnt` AFTER the
  * read-only root, shadowing the Windows drive: the drive's files disappear
@@ -180,6 +180,20 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
       args.push("--bind", "/tmp", "/tmp");
     } else {
       args.push("--tmpfs", "/tmp");
+    }
+    // `/var/tmp` is the other FHS temp area, and the one a distro's login
+    // shell may well export as `TMPDIR`. It is mounted exactly like `/tmp`
+    // rather than left read-only: a `TMPDIR=/var/tmp` the user configured then
+    // writes into the sandbox's own area — honored, and still confined —
+    // instead of dying on EROFS. This is the mount-level answer (systemd's
+    // `PrivateTmp` shape): the variable is never touched, so a login shell
+    // re-sourcing the user's profile cannot undo it the way an `--setenv`
+    // could. bwrap fails a start when the mount point is missing on the host
+    // (see LIMITATIONS, with `/dev/shm`).
+    if (options.realTmp) {
+      args.push("--bind", "/var/tmp", "/var/tmp");
+    } else {
+      args.push("--tmpfs", "/var/tmp");
     }
     // The write fence grants /dev/shm as a temp area. The file-write resident
     // binds the real one so its write is visible to the plain stat/read agents;

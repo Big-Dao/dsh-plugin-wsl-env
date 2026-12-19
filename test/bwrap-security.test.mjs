@@ -9,13 +9,15 @@
  * private run dir isolation, and hostile path/shell-metacharacter safety.
  *
  * When `DSH_REQUIRE_BWRAP_TESTS=1` (as in the CI `bwrap-security` job), an
- * unusable `bwrap` fails loudly instead of skipping.
+ * unusable `bwrap` — or a host with no writable directory outside `/tmp` (a
+ * sandbox granting only the temp area, where the workspace cannot be placed
+ * off it) — fails loudly instead of skipping.
  *
  *   node --test test/bwrap-security.test.mjs
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,7 +48,28 @@ if (!BWRAP.ok && process.env.DSH_REQUIRE_BWRAP_TESTS === "1") {
 }
 
 const SKIP = BWRAP.ok ? false : BWRAP.reason;
-const NON_TMP_BASE = existsSync("/var/tmp") ? "/var/tmp" : tmpdir();
+// These tests need a writable directory OUTSIDE `/tmp`: the workspace and its
+// "outside" sibling both live there, so a refused write proves the profile
+// grants the workspace rather than the whole temp area. `/var/tmp` is the
+// usual choice, but a sandbox running these very tests (this plugin's own, or
+// a CI container) may leave it read-only while granting only `/tmp` — then the
+// premise does not hold, and a test that "passed" by accident (an `outside`
+// under the tmpfs failing for another reason) would be a lie. Such a host
+// skips with a named reason; `DSH_REQUIRE_BWRAP_TESTS=1` (CI) refuses to.
+const NON_TMP_BASE = (() => {
+  const base = "/var/tmp";
+  try {
+    accessSync(base, constants.W_OK | constants.X_OK);
+    return { path: base, skip: false };
+  } catch {
+    return { path: base, skip: `no writable directory outside /tmp (EROFS on ${base}): the workspace cannot be placed off the temp area` };
+  }
+})();
+if (NON_TMP_BASE.skip && process.env.DSH_REQUIRE_BWRAP_TESTS === "1") {
+  assert.fail(`DSH_REQUIRE_BWRAP_TESTS=1 requires a writable non-/tmp directory: ${NON_TMP_BASE.skip}`);
+}
+const SKIP_OFF_TMP = BWRAP.ok ? NON_TMP_BASE.skip : SKIP;
+const NON_TMP = NON_TMP_BASE.path;
 
 /**
  * Execute one command inside `bwrap` built by `bwrapArgvPrefix`.
@@ -63,8 +86,43 @@ function runConfined(prefix, inner, env) {
   });
 }
 
-test("kernel bwrap confines workspace-write and rejects host-side writes", { skip: SKIP }, () => {
-  const root = mkdtempSync(join(NON_TMP_BASE, "dsh-bwrap-ws-"));
+test("kernel bwrap mounts /var/tmp like /tmp: an inherited TMPDIR=/var/tmp writes into the sandbox's own area, and a login shell cannot undo it", { skip: SKIP }, () => {
+  // This one needs no workspace off /tmp: the temp areas are the subject.
+  // The ephemeral (default) profile is the one this host can prove end to
+  // end: a real-bind /var/tmp needs the host's own to be writable, which a
+  // sandbox running these tests may deny (EROFS on /var/tmp).
+  const workspace = mkdtempSync(join(tmpdir(), "dsh-bwrap-tmpdir-"));
+  try {
+    const prefix = bwrapArgvPrefix({ mode: "workspace-write", workspaceRoot: workspace });
+    const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+    // 1. The inherited value survives untouched and points at a writable area.
+    const inherited = runConfined(prefix, ["sh", "-c", 'printf "%s\\n" "$TMPDIR"; printf ok > "$TMPDIR/dsh-probe.txt" && echo written'], { ...env, TMPDIR: "/var/tmp" });
+    assert.equal(inherited.status, 0, inherited.stderr);
+    assert.equal(inherited.stdout, "/var/tmp\nwritten\n", "TMPDIR=/var/tmp is honored as-is and is writable inside");
+    // 2. The write landed in the sandbox's own area: nothing reached the host.
+    assert.equal(existsSync("/var/tmp/dsh-probe.txt"), false, "the ephemeral /var/tmp is private to the namespace");
+    // 3. A login shell re-exporting TMPDIR cannot undo the mount — the exact
+    //    gap a --setenv would have had under `-lc`. The re-export happens in
+    //    an inner shell, after bwrap applied everything it had.
+    const reexported = runConfined(prefix, ["sh", "-c", 'TMPDIR=/var/tmp; export TMPDIR; printf again > "$TMPDIR/dsh-probe2.txt" && echo written'], env);
++    assert.equal(reexported.status, 0, reexported.stderr);
++    assert.equal(reexported.stdout.trim(), "written", "a shell-level re-export still lands on the mounted /var/tmp");
+    // 4. /var/tmp is confined like /tmp: the host's real files are not visible.
+    const hidden = runConfined(prefix, ["sh", "-c", 'ls /var/tmp | wc -l'], env);
+    assert.equal(hidden.status, 0, hidden.stderr);
+    assert.equal(hidden.stdout.trim(), "0", "the ephemeral /var/tmp is empty: the host's contents are shadowed");
+    // 5. Read-only mounts no temp area: a write to /var/tmp is refused.
+    const readOnly = bwrapArgvPrefix({ mode: "read-only", workspaceRoot: "/" });
+    const ro = runConfined(readOnly, ["sh", "-c", 'printf x > /var/tmp/dsh-ro-probe.txt'], env);
+    assert.notEqual(ro.status, 0, "read-only leaves /var/tmp read-only");
+    assert.equal(existsSync("/var/tmp/dsh-ro-probe.txt"), false);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("kernel bwrap confines workspace-write and rejects host-side writes", { skip: SKIP_OFF_TMP }, () => {
+  const root = mkdtempSync(join(NON_TMP, "dsh-bwrap-ws-"));
   const workspace = join(root, "ws");
   const outside = join(root, "outside");
   mkdirSync(workspace, { recursive: true });
@@ -78,15 +136,20 @@ test("kernel bwrap confines workspace-write and rejects host-side writes", { ski
 
     const outsideWrite = runConfined(prefix, ["sh", "-c", `printf escape > "${outside}/escape.txt"`]);
     assert.notEqual(outsideWrite.status, 0, "write outside workspace must fail");
-    assert.match(outsideWrite.stderr, /Read-only file system|Permission denied/iu);
+    // Two honest refusals, both the fence: EROFS where the path is visible
+    // under the read-only root, and "Directory nonexistent" where the parent
+    // is one of the mounted temp areas (`/var/tmp` is a scratch area like
+    // `/tmp`, so a sibling under it is shadowed by the private tmpfs — the
+    // stricter outcome: not even the directory is reachable).
+    assert.match(outsideWrite.stderr, /Read-only file system|Permission denied|Directory nonexistent/iu);
     assert.equal(existsSync(join(outside, "escape.txt")), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("kernel bwrap enforces denyReads across files, directories, and symlinks", { skip: SKIP }, () => {
-  const root = mkdtempSync(join(NON_TMP_BASE, "dsh-bwrap-deny-"));
+test("kernel bwrap enforces denyReads across files, directories, and symlinks", { skip: SKIP_OFF_TMP }, () => {
+  const root = mkdtempSync(join(NON_TMP, "dsh-bwrap-deny-"));
   const workspace = join(root, "ws");
   const home = join(root, "home");
   const secretDir = join(home, ".ssh");
@@ -139,8 +202,8 @@ test("kernel bwrap enforces denyReads across files, directories, and symlinks", 
   }
 });
 
-test("kernel bwrap shadows sockets and enforces strict socket isolation", { skip: SKIP }, async () => {
-  const root = mkdtempSync(join(NON_TMP_BASE, "dsh-bwrap-sock-"));
+test("kernel bwrap shadows sockets and enforces strict socket isolation", { skip: SKIP_OFF_TMP }, async () => {
+  const root = mkdtempSync(join(NON_TMP, "dsh-bwrap-sock-"));
   const workspace = join(root, "ws");
   const sockPath = join(root, "bus.sock");
   mkdirSync(workspace, { recursive: true });
@@ -171,8 +234,8 @@ test("kernel bwrap shadows sockets and enforces strict socket isolation", { skip
   }
 });
 
-test("kernel bwrap isolates private run dir and stripped environment", { skip: SKIP }, () => {
-  const root = mkdtempSync(join(NON_TMP_BASE, "dsh-bwrap-env-"));
+test("kernel bwrap isolates private run dir and stripped environment", { skip: SKIP_OFF_TMP }, () => {
+  const root = mkdtempSync(join(NON_TMP, "dsh-bwrap-env-"));
   const workspace = join(root, "ws");
   mkdirSync(workspace, { recursive: true });
   const prefix = [
@@ -210,8 +273,8 @@ test("kernel bwrap isolates private run dir and stripped environment", { skip: S
   }
 });
 
-test("kernel bwrap writableRoots grants only configured cache directories", { skip: SKIP }, () => {
-  const root = mkdtempSync(join(NON_TMP_BASE, "dsh-bwrap-roots-"));
+test("kernel bwrap writableRoots grants only configured cache directories", { skip: SKIP_OFF_TMP }, () => {
+  const root = mkdtempSync(join(NON_TMP, "dsh-bwrap-roots-"));
   const workspace = join(root, "ws");
   const granted = join(root, "cache-ok");
   const ungranted = join(root, "cache-no");
@@ -236,8 +299,8 @@ test("kernel bwrap writableRoots grants only configured cache directories", { sk
   }
 });
 
-test("kernel bwrap keeps hostile workspace names and metacharacters literal", { skip: SKIP }, () => {
-  const root = mkdtempSync(join(NON_TMP_BASE, "dsh-bwrap-hostile-"));
+test("kernel bwrap keeps hostile workspace names and metacharacters literal", { skip: SKIP_OFF_TMP }, () => {
+  const root = mkdtempSync(join(NON_TMP, "dsh-bwrap-hostile-"));
   const workspace = join(root, "ws 'quote' $(touch pwn) `id` 中文");
   const sentinel = join(root, "pwn");
   mkdirSync(workspace, { recursive: true });

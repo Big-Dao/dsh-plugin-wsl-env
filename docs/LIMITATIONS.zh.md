@@ -23,6 +23,7 @@
 - **`watch()` 提供粗粒度失效而非逐文件事件**：条件允许时使用 0.5 秒合并的递归 `inotify`，否则退回 `find -newer` 轮询（轮询会遗漏保持既有 `mtime` 的就地覆盖如 `cp -p` 或旧时间戳解压）；单文件目标监视 `mtime:size`。从 Windows 侧对 9p 共享监听仍不受支持。
 - **按命令隔离时命令与写入工具的 `/tmp` 隔离**：当 `sessionSandbox: false` 或 `sessionSandbox: auto` 回退到按命令沙箱时，命令所见 `/tmp` 为私有 `tmpfs` 而写入工具使用发行版真实 `/tmp`，跨端共享临时文件应放入工作区；当会话 runtime（systemd scope）启用时两者共享同一发行版真实临时区，无此分裂。
 - **发行版内须存在 `/dev/shm`**：会话 runtime 与受限写入均绑定挂载真实 `/dev/shm` 使写工具产物对后续读取可见，缺失挂载源会导致 `bwrap` 启动失败（标准 WSL 发行版自带，极简镜像须手动挂载 tmpfs）。
+- **发行版内须存在 `/var/tmp`，受限 profile 会把它当临时区挂载**：`workspace-write` 下 `/var/tmp` 与 `/tmp` 同样挂载（真实绑定或私有 tmpfs），这样登录 shell 导出的 `TMPDIR=/var/tmp` 在沙箱内可写且仍受隔离，不会撞上只读根的 `EROFS`。缺失挂载点同样会导致 `bwrap` 启动失败（标准 WSL 发行版自带）。这是挂载级的处理：profile 不改写 `TMPDIR` 变量，所以 `-lc` 登录 shell 重新 source 用户配置也无法撤销它。
 - **`editText` 会将整个待编辑文件读入内存处理**。
 - **发行版在请求在途期间重启或宕机** 会直接消耗当前常驻 agent 的唯一一次即时重建额度，若退避重试仍失败则直至重启应用才恢复。
 
@@ -85,7 +86,7 @@
   `ptc-runtime` 的 worker 协议）的调用方被明确拒绝——`wsl.exe` 不转发额外
   文件描述符，control 管道到不了发行版内的程序，与其静默失效不如报错。git 快照的私有 index/object store 位于宿主临时目录，spawn 时
   以 `--bind` 插入 profile——只授调用方自己声明的目录，不是整个临时根；因此
-  这些命令在 `workspace-write` 下可写发行版工作区、`/tmp`、`/dev/shm` 与这份
+  这些命令在 `workspace-write` 下可写发行版工作区、`/tmp`、`/var/tmp`、`/dev/shm` 与这份
   scratch，仍不授予 `$HOME` 下的工具链缓存（用 `writableRoots`），`enforcement`
   仍是 `partial`。终端控制器的 agent 终端送的是宿主 shell，仍会被拒绝；GUI 里
   用户自己打开的终端不走这条约束。

@@ -70,10 +70,20 @@
         ],
         "sortKeys": {
           "github_stars": 22,
-          "npm_weekly_downloads": 3959
+          "npm_weekly_downloads": 4213
         }
       },
       "versions": [
+        {
+          "version": "0.39.2",
+          "publishTimestamp": 1797696630,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.1"
+          }
+        },
         {
           "version": "0.39.1",
           "publishTimestamp": 1797629407,

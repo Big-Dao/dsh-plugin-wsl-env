@@ -459,6 +459,12 @@ function soakCase(kind, command, args, canRun, reason) {
 
       const half = Math.ceil(FRAMES * RESTART_AT);
       await flood(session, work, half, 0, kind);
+      // The flood returns on the last answer, and the shell resident answers
+      // one command before it removes its inflight marker, so a run dir read
+      // right then can show the marker of a request that is already answered.
+      // A PONG is read only after that dispatch returned. Native stages
+      // nothing, so the barrier costs it one frame.
+      await session.ping();
       assert.deepEqual(tree(runDir), runBefore, "the run dir did not grow during the first half");
       assert.deepEqual(tree(work), ["seed.txt"], "work tree clean after the first half");
 

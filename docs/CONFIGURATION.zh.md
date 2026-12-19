@@ -361,6 +361,74 @@ pnpm run preset --sandbox true --mask-windows-drive true
 由 `test/probe/interop-shell.sh` 对常驻与一次性两种命令都有覆盖。
 发行版级的 disabled 状态需要手动检查，因为它会改动 WSL 配置。
 
+## WSL 网络
+
+发行版的网络由两份 WSL 自己的文件决定：发行版里的 `/etc/wsl.conf`
+（`[network]` 段）和 Windows 用户目录下的 `.wslconfig`（`[wsl2]` 段）。插件不修改
+这两份文件，doctor 只读取并报告；它们出问题时却最先表现成插件故障——首次运行的
+`npm install`、`git clone` 与 bootstrap 安装失败。doctor 的 `distro.dns` 与
+`config.wslconfig` 两行的修复命令指向本节。
+
+两份文件的生效时机不同：`/etc/wsl.conf` 在发行版启动时读取，
+`wsl.exe --terminate <发行版>` 后重新进入即可；`.wslconfig` 在 VM 启动时读取，
+要运行 `wsl.exe --shutdown`（它会结束所有正在运行的发行版）。
+
+### 某个域名解析到回环地址
+
+Windows 的 hosts 文件（`C:\Windows\System32\drivers\etc\hosts`）里的条目对发行版
+同样生效。代理、加速器、去广告一类的工具常往里写 `127.0.0.1` 或 `0.0.0.0` 的条目，
+其中恰好有 `github.com`、`nodejs.org` 或发行版的镜像域名时，故障形态是
+**只有个别域名不通**：其他域名照常解析，连到它的请求却失败——默认的 NAT 模式下，
+发行版里的 `127.0.0.1` 是发行版自己，那里没有东西在监听。
+
+在发行版里看应答：
+
+```bash
+getent hosts github.com
+getent hosts nodejs.org
+```
+
+应答是 `127.x.x.x`、`::1` 或 `0.0.0.0`，就是 hosts 里有一条把它指向了发行版自己。
+到 Windows 的 hosts 文件里删掉或改正那一条，再运行 `wsl.exe --shutdown`。
+`networkingMode=mirrored` 下这条记录不出现在发行版的 `/etc/hosts` 里，但照样生效
+（2026-12-19 实测），所以以应答为准，不以 `/etc/hosts` 里有没有为准。
+
+WSL 默认为发行版生成 `/etc/hosts` 与 `/etc/resolv.conf`，由 `/etc/wsl.conf` 的
+`[network]` 段控制。要完全自己维护 `/etc/hosts`，关掉生成：
+
+```ini
+[network]
+generateHosts=false
+```
+
+doctor 的 `distro.dns` 行做的是同一个判断：先解析 `deb.debian.org`，有应答后再解析
+`github.com` 与 `nodejs.org`（托管 Node 的下载源），按应答的地址类别判定，点名被重定向的
+域名。
+
+### `mirrored` 模式下发行版没有路由
+
+`%USERPROFILE%\.wslconfig` 的 `[wsl2]` 段里，`networkingMode` 决定发行版的接入方式，
+默认 `NAT`。`mirrored`（Windows 11 22H2 起）把宿主的网卡镜像进发行版；宿主连着 VPN
+时，VPN 的虚拟网卡一并镜像进来，发行版可能因此没有路由——Windows 本身在线，
+发行版里却任何域名都解析不了。先确认 Windows 能上网，再在发行版里运行
+`getent hosts deb.debian.org`：前者通、后者不通，就是这一类。切回默认模式：
+
+```ini
+[wsl2]
+networkingMode=NAT
+```
+
+同样要运行 `wsl.exe --shutdown` 才生效。值写成 `none`、`nat`、`mirrored`、`consomme`
+以外的内容时 WSL 不报错，直接按 NAT 运行（`bridged` 已弃用）；doctor 的
+`config.wslconfig` 行会指出这样的值。`distro.dns` 行在文件写的是 `mirrored` 而探测
+域名解析不了时，会把这一类连同上面的补救一起给出。
+
+### DNS 隧道
+
+Windows 11 22H2 起 `dnsTunneling` 默认开启：发行版里的 DNS 请求不走网络包，交给
+Windows 解析，`/etc/resolv.conf` 里的 nameserver 因此是 `10.255.255.254`
+（`[experimental]` 段的 `dnsTunnelingIpAddress` 可改）。看到它不必怀疑被劫持。
+
 ## Socket isolation
 
 受限行上的 `socketIsolation`——`wsl-shell`（命令）、`wsl-fs`（受限写入）与
@@ -518,7 +586,7 @@ profile 不使用会话 runtime 时，设置 `sessionSandbox: false`。
 
 插件自有界面与提示文案遵循 Harness 应用的语言设置，涵盖：状态面板路由错误、`open-in-app` 路由拒绝信息、目录选择器标签、`/wsl-doctor` 命令输出，以及预检、安装、`bwrap` 修复与发行版/工作目录错误提示。系统通过宿主 `settings` 服务的 `locale` 条目读取偏好，切换后立即生效无需重启；内置支持中文（含 `zh-CN`、`zh-Hans`）与英文，其余语言回退为英文。若 profile 未挂载 `settings` 服务或未手动选过语言，则自动回退至进程 ICU 默认区域设置（桌面端即系统界面语言），显式配置始终优先于回退值。
 
-Web 客户端（状态面板、主机模式提示与访问方式弹窗）同样通过宿主 `locale` 服务跟随应用语言（内置 `client/catalogs.js` 中英词典，缺失该服务时保留中文以兼容独立测试替身）。消息文本中的命令行、配置键名与文件路径保持不译；`fs-decisions` 中的 `FS_*` 错误文本与 `fsio` 复刻信息按设计固定为英文（工具层会逐字节匹配）。独立诊断 CLI（`scripts/doctor.mjs`）的固定输出骨架依据 Windows 区域设置渲染（可通过 `--locale <tag>` 或 `DSH_WSL_DOCTOR_LOCALE` 覆盖），而具体检查标题、依据与可复制修复命令保持英文（`--json` 与 `wsl_doctor` 模型工具始终输出语言无关结构）。
+Web 客户端（状态面板、主机模式提示与访问方式弹窗）同样通过宿主 `locale` 服务跟随应用语言（内置 `client/catalogs.js` 中英词典，缺失该服务时保留中文以兼容独立测试替身）。消息文本中的命令行、配置键名与文件路径保持不译；`fs-decisions` 中的 `FS_*` 错误文本与 `fsio` 复刻信息按设计固定为英文（工具层会逐字节匹配）。独立诊断 CLI（`scripts/doctor.mjs`）跟随 Windows 区域设置，中文渲染中文、其余语言渲染英文（可通过 `--locale <tag>` 或 `DSH_WSL_DOCTOR_LOCALE` 覆盖）：固定输出骨架来自 `locale/doctor/` 下的词典，逐项检查的标题、依据与修复命令按 `locale/doctor/checks.json` 的成对模式匹配后渲染，对不上任何模式的条目保持英文。`--json` 只在给出 `--locale` 覆盖时按该语言渲染（面板会传入当前语言），`wsl_doctor` 模型工具不传覆盖、始终输出英文。
 
 ## 诊断配置问题与拒绝
 

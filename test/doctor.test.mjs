@@ -607,6 +607,19 @@ try {
     assert.match(run.stdout, /fix: wsl\.exe -d ubuntu -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"/);
   });
 
+  await check("a human run takes its language from the registry the test seam answers", () => {
+    // The seam is the only registry these tests may read. The locale probe is
+    // the first cmd.exe call of a human run; wired after it, the probe reached
+    // the real registry and a zh-CN Windows rendered these cases Chinese.
+    const english = doctor([], { FAKE_BWRAP: "no", FAKE_LOCALE: "en-US" });
+    assert.match(english.stdout, /fail {2}bubblewrap/u, "an en-US registry renders English");
+    const silent = doctor([], { FAKE_BWRAP: "no", FAKE_LOCALE: "" });
+    assert.match(silent.stdout, /fail {2}bubblewrap/u, "a registry that names no locale falls back to English");
+    const chinese = doctor([], { FAKE_BWRAP: "no", FAKE_LOCALE: "zh-CN" });
+    assert.doesNotMatch(chinese.stdout, /fail {2}bubblewrap/u);
+    assert.match(chinese.stdout, /失败 {2}bubblewrap/u, "a zh-CN registry renders Chinese");
+  });
+
   await check("a stopped distro is classified with a recovery remedy", () => {
     const run = doctor(["--json"], { FAKE_STOPPED: "yes" });
     assert.equal(run.status, 1);

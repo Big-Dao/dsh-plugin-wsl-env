@@ -439,6 +439,87 @@ is covered by `test/probe/interop-shell.sh` for both resident and one-shot
 commands. The distro-level disabled state requires a manual check because it
 changes WSL configuration.
 
+## WSL networking
+
+The distro's network is decided by two files WSL owns: `/etc/wsl.conf` inside
+the distro (the `[network]` section) and `.wslconfig` in the Windows user
+profile (the `[wsl2]` section). The plugin does not edit either — the doctor
+reads them and reports — but their faults show up as plugin faults first: the
+first run's `npm install`, `git clone` and bootstrap installs fail. The
+remedies on the doctor's `distro.dns` and `config.wslconfig` rows point here.
+
+The two files take effect at different moments: `/etc/wsl.conf` is read when
+the distro starts, so `wsl.exe --terminate <distro>` and re-entering is
+enough; `.wslconfig` is read when the VM starts, so run `wsl.exe --shutdown`
+(it ends every running distro).
+
+### One name resolves to a loopback address
+
+Entries in the Windows hosts file (`C:\Windows\System32\drivers\etc\hosts`)
+apply inside the distro too. Proxies, download accelerators and ad-blocking
+tools often write `127.0.0.1` or `0.0.0.0` entries there; when one of them
+names `github.com`, `nodejs.org` or the distro's mirror, the shape of
+the fault is **one name unreachable**: every other name resolves, connections
+to that one fail — under the default NAT mode the distro's `127.0.0.1` is the
+distro itself, where nothing listens.
+
+Read the answer inside the distro:
+
+```bash
+getent hosts github.com
+getent hosts nodejs.org
+```
+
+An answer of `127.x.x.x`, `::1` or `0.0.0.0` means a hosts entry points the
+name at the distro itself. Remove or correct that entry in the Windows hosts
+file, then run `wsl.exe --shutdown`. Under `networkingMode=mirrored` the entry
+does not appear in the distro's `/etc/hosts` and applies anyway (measured
+2026-12-19), so go by the answer, not by whether `/etc/hosts` carries it.
+
+WSL generates `/etc/hosts` and `/etc/resolv.conf` for the distro by default,
+governed by the `[network]` section of `/etc/wsl.conf`. To maintain
+`/etc/hosts` yourself, turn generation off:
+
+```ini
+[network]
+generateHosts=false
+```
+
+The doctor's `distro.dns` row makes the same judgment: it resolves
+`deb.debian.org`, then — once that answers — `github.com` and `nodejs.org`
+(the managed Node download host), judges each by the address class of its
+answer, and names the redirected one.
+
+### No route under `mirrored` mode
+
+In the `[wsl2]` section of `%USERPROFILE%\.wslconfig`, `networkingMode`
+decides how the distro joins the network; the default is `NAT`. `mirrored`
+(Windows 11 22H2 and later) mirrors the host's network interfaces into the
+distro; with a VPN up, the VPN's virtual adapter is mirrored too and the
+distro can be left without a route — Windows is online while no name resolves
+inside the distro. Confirm that Windows is online, then run
+`getent hosts deb.debian.org` in the distro: the first working and the second
+failing is this class. Switch back to the default:
+
+```ini
+[wsl2]
+networkingMode=NAT
+```
+
+This too takes effect only after `wsl.exe --shutdown`. A value other than
+`none`, `nat`, `mirrored` or `consomme` is not an error — WSL runs NAT
+(`bridged` is deprecated) — and the doctor's `config.wslconfig` row names
+such a value. When the file asks for `mirrored` and the probe name does not
+resolve, the `distro.dns` row names this class together with the remedy above.
+
+### DNS tunneling
+
+Since Windows 11 22H2 `dnsTunneling` is on by default: DNS requests from the
+distro do not travel as network packets but are answered by Windows, so the
+nameserver in `/etc/resolv.conf` is `10.255.255.254` (changeable through
+`dnsTunnelingIpAddress` in `[experimental]`). Seeing it is not a sign of a
+hijack.
+
 ## Socket isolation
 
 `socketIsolation` on the confined rows — `wsl-shell` (commands), `wsl-fs`
@@ -783,11 +864,14 @@ to Chinese when the service is absent). Commands, config keys and file paths
 inside a message are never translated. Two message groups stay English by
 design: the `FS_*` refusal texts in `fs-decisions` and the fsio replica (the
 tool layer matches on those strings byte-for-byte). The standalone
-`scripts/doctor.mjs` carries its own catalogs: its fixed skeleton renders in
-the host language — detected from the Windows locale, overridable with
-`--locale <tag>` or `DSH_WSL_DOCTOR_LOCALE` — while per-check titles, details
-and remedies stay English (remedies carry copy-paste commands), and `--json`
-stays language-independent.
+`scripts/doctor.mjs` follows the Windows locale — Chinese renders Chinese,
+every other language English; override with `--locale <tag>` or
+`DSH_WSL_DOCTOR_LOCALE`: its fixed skeleton comes from the catalogs under
+`locale/doctor/`, and each check's title, detail and remedy is rendered after
+matching the paired patterns in `locale/doctor/checks.json` — a text no
+pattern matches stays English. `--json` renders in that language only when a
+`--locale` override is given (the panel passes its active language); the
+`wsl_doctor` model tool passes none and always outputs English.
 
 ## Diagnose configuration and refusals
 

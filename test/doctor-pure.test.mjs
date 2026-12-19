@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { compareVersions, composeBatch, distroPath, effectiveConfig, gitCredentialsVerdict, gitTrustVerdict, hostDiskVerdict, localizeCheckText, parseIni, parseWslConfig, parseWslVerbose, parseWslSize, peerSatisfied, setDoctorLocale, usernsBlocker } from "../scripts/doctor.mjs";
+import { compareVersions, composeBatch, distroPath, effectiveConfig, gitCredentialsVerdict, gitTrustVerdict, hostDiskVerdict, isLoopbackOrUnspecified, judgeDnsAnswers, localizeCheckText, parseIni, parseWslConfig, parseWslVerbose, parseWslSize, peerSatisfied, setDoctorLocale, usernsBlocker, wslConfigNetworkingMode } from "../scripts/doctor.mjs";
 import { rowBlock, rowKey, rowList, rowRootsByDistro } from "../scripts/doctor/parsers.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -149,6 +149,53 @@ test("parseWslConfig names the silent-ignore trap and the range problems", () =>
   assert.ok(bad.problems.some((problem) => /unknown section \[mystery\]/.test(problem)));
 });
 
+test("parseWslConfig knows every key the current WSL documents, and the modes networkingMode takes", () => {
+  // The key sets follow learn.microsoft.com/windows/wsl/wsl-config (updated
+  // 2026-10-16). A key the validator does not know is reported as ignored by
+  // WSL, which sends a user to "fix" a setting that works — dnsProxy=false is
+  // the common VPN remedy.
+  const current = parseWslConfig("[wsl2]\ndnsProxy=false\nkernelModules=C:\\k.vhd\nmaxCrashDumpCount=5\ngpuSupport=true\nloadKernelModules=ip_vs\nisolateDistroCgroup=true\nvirtiofs=true\n[experimental]\nbestEffortDnsParsing=true\ndnsTunnelingIpAddress=10.255.255.254\ninitialAutoProxyTimeout=2000\nignoredPorts=53\n[general]\ninstanceIdleTimeout=-1\ndistributionInstallPath=D:\\wsl\n");
+  assert.deepEqual(current.problems, [], `no false "unknown key" findings: ${current.problems.join("; ")}`);
+  assert.equal(current.keyCount, 13);
+  const typo = parseWslConfig("[wsl2]\nnetworkingMode=mirroed\n");
+  assert.ok(typo.problems.some((problem) => /networkingMode="mirroed" is not one of none, nat, mirrored, consomme — WSL silently uses NAT/u), String(typo.problems));
+  assert.deepEqual(parseWslConfig("[wsl2]\nnetworkingMode=Mirrored\n").problems, [], "the value compares without case");
+});
+
+test("wslConfigNetworkingMode reads the mode the file asks for, where WSL reads it", () => {
+  assert.equal(wslConfigNetworkingMode("[wsl2]\nnetworkingMode=mirrored\nswap=8GB\n"), "mirrored");
+  assert.equal(wslConfigNetworkingMode("[wsl2]\nnetworkingMode = NAT\n"), "nat", "case and spacing do not matter");
+  assert.equal(wslConfigNetworkingMode("[experimental]\nnetworkingMode=mirrored\n"), "", "a mode under the wrong section is not one WSL reads");
+  assert.equal(wslConfigNetworkingMode(""), "");
+  assert.equal(wslConfigNetworkingMode("[wsl2]\nnetworkingMode=mirroed\n"), "mirroed", "the value is reported as written; parseWslConfig is what flags it");
+});
+
+test("a hosts redirect is judged by the answer's address, for both address families", () => {
+  for (const address of ["127.0.0.1", "127.8.8.8", "::1", "::ffff:127.0.0.1", "0.0.0.0", "::"]) {
+    assert.equal(isLoopbackOrUnspecified(address), true, `${address} is a local-only answer`);
+  }
+  for (const address of ["20.27.177.113", "198.18.1.169", "2606:50c0::1", "fe80::1", "169.254.10.1", "10.255.255.254", "192.168.0.105", ""]) {
+    assert.equal(isLoopbackOrUnspecified(address), false, `"${address}" is not a local-only answer (a fake-IP or link-local one included)`);
+  }
+});
+
+test("judgeDnsAnswers reads the three first-run answers out of the batch facts", () => {
+  const healthy = judgeDnsAnswers({ DNS: "1.2.3.4 deb.debian.org", DNS_GITHUB: "20.27.177.113 github.com", DNS_NODE: "104.106.104.77 nodejs.org" });
+  assert.deepEqual(healthy.redirected, []);
+  assert.deepEqual(healthy.unresolved, []);
+  assert.deepEqual(healthy.answers.map((answer) => answer.name), ["deb.debian.org", "github.com", "nodejs.org"]);
+  const hijacked = judgeDnsAnswers({ DNS: "1.2.3.4 deb.debian.org", DNS_GITHUB: "127.0.0.1 github.com", DNS_NODE: "" });
+  assert.deepEqual(hijacked.redirected, [{ name: "github.com", address: "127.0.0.1" }]);
+  assert.deepEqual(hijacked.unresolved, ["nodejs.org"]);
+  // The extra probes ride only when the probe name answered: a dead resolver
+  // pays one timeout, and the missing facts read as unresolved.
+  assert.deepEqual(judgeDnsAnswers({}).unresolved, ["deb.debian.org", "github.com", "nodejs.org"]);
+  assert.deepEqual(judgeDnsAnswers({}).answers, []);
+  // The retired `DNS_NPM` fact is not read: the npm registry is no longer a
+  // probe name.
+  assert.deepEqual(judgeDnsAnswers({ DNS: "1.2.3.4 deb.debian.org", DNS_GITHUB: "20.27.177.113 github.com", DNS_NPM: "127.0.0.1 registry.npmjs.org" }).redirected, []);
+});
+
 test("parseIni reads wsl.conf sections for the cross-checks", () => {
   const conf = parseIni("[boot]\nsystemd=true\n\n[interop]\nEnabled=false\n# comment\nappendWindowsPath=false\n[automount]\nroot=/windir\n");
   assert.equal(conf.boot?.systemd, "true");
@@ -265,6 +312,9 @@ test("localizeCheckText renders Chinese for the active language and keeps Englis
     assert.match(String(localizeCheckText("git.credentials", "detail", "~/.ssh is present but hidden from confined commands by denyReads")), /对受限命令隐藏/u);
     assert.match(String(localizeCheckText("git.credentials", "detail", "helper=store; ssh=dir+sock")), /凭据助手=store；ssh=dir\+sock/u);
     assert.equal(localizeCheckText("runtime.scopes", "detail", "a wording no pattern matches"), "a wording no pattern matches", "an unmatched output stays English");
+    assert.match(String(localizeCheckText("distro.dns", "detail", "resolv.conf present (365 bytes) but github.com resolves to 127.0.0.1 — a hosts entry points it at the distro itself; connections to it fail while other names resolve")), /hosts 里有一条把它指向了发行版自己/u, "the redirect warning localizes");
+    assert.match(String(localizeCheckText("distro.dns", "remedy", '"getent hosts github.com" names the entry; look for it in C:\\Windows\\System32\\drivers\\etc\\hosts and /etc/hosts, then remove or correct it — see "WSL networking" in docs/CONFIGURATION.md')), /System32\\drivers\\etc\\hosts/u, "the redirect remedy keeps the Windows path verbatim");
+    assert.match(String(localizeCheckText("distro.dns", "remedy", 'check the network first; if Windows is online, set "networkingMode=NAT" under [wsl2] in %USERPROFILE%\\.wslconfig and run "wsl.exe --shutdown" — the mode is read when the VM starts, so ending only the distro keeps the broken one; see "WSL networking" in docs/CONFIGURATION.md')), /切回 NAT/u, "the mirrored-mode remedy localizes");
   } finally {
     setDoctorLocale("en");
   }

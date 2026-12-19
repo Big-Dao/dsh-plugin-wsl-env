@@ -16,6 +16,26 @@ were part of the record.
 
 ## [Unreleased]
 
+### Added
+
+- **The doctor names a redirected first-run name and the mirrored-with-VPN
+  class.** Community report (upstream discussion #11251): a Windows hosts
+  entry for `github.com` reaches the distro's answers, so `git clone` fails
+  on port 443 while every other name resolves; and under
+  `networkingMode=mirrored` a VPN virtual adapter can leave the distro with
+  no route at all. `distro.dns` now resolves `github.com` and `nodejs.org`
+  (the managed Node download host) after the probe name answers and judges
+  each by the address class of its answer — loopback or unspecified means a
+  hosts entry points the name at the distro — and when `.wslconfig` asks for
+  `mirrored` a dead probe names that class with the NAT switch and
+  `wsl.exe --shutdown` as its remedy. The extra lookups sit behind the first
+  answer, so a dead resolver still pays one timeout.
+- **`.wslconfig` validation follows the WSL documentation as of 2026-12.** The
+  known-key lists cover every key the `.wslconfig` reference carries today —
+  `kernelModules`, `dnsProxy`, `loadKernelModules`, the `[general]` section
+  and the rest — so a documented key no longer warns as unknown, and a
+  `networkingMode` value WSL would silently replace with NAT is named.
+
 ### Fixed
 
 - **A confined command no longer dies on `EROFS` when the distro's login shell
@@ -33,6 +53,33 @@ were part of the record.
   directory outside `/tmp` (such as this plugin's own sandbox running the
   tests): those six tests skip with a named reason, and
   `DSH_REQUIRE_BWRAP_TESTS=1` refuses the skip.
+
+- **The doctor reads `.wslconfig` and the Windows locale again when it runs
+  from inside WSL.** Both `cmd.exe` calls embedded a quoted path inside one
+  argument; reached through WSL interop the quote comes backslash-escaped
+  and cmd.exe fails the command, so a `.wslconfig` that exists was reported
+  as "no content (WSL defaults apply)" and the locale fell back to English.
+  Paths now travel as their own argv words, and a read that fails is
+  reported as unreadable instead of as an empty file.
+- **The dead-probe DNS remedy points at a section the document carries.** It
+  sent readers to "DNS tunneling notes" in `docs/CONFIGURATION.md`, which
+  never existed; it now names the "WSL networking" section.
+- **The doctor test suite no longer reads the machine's real Windows
+  locale.** The locale probe is the first `cmd.exe` call of a human run, and
+  it ran before the `--cmd` test seam was wired, so every human-output case
+  consulted the real registry — invisible on an en-US runner, Chinese output
+  on a zh-CN Windows. The seam is wired first now, the fake `cmd.exe` answers
+  the query (`FAKE_LOCALE`), and a test pins the detected-language path.
+
+### Documentation
+
+- CONFIGURATION gains a "WSL networking" section: hosts entries that reach
+  the distro, `networkingMode=mirrored` with a VPN adapter, DNS tunneling,
+  and when each of the two WSL files takes effect. LIMITATIONS records that
+  a confined command gets only the basic `/dev` nodes and so cannot reach
+  the GPU. The CONFIGURATION, LIMITATIONS and REQUIREMENTS notes on the
+  doctor's localization said per-check text stays English; they had trailed
+  the paired check-text catalog since 2026-12-02 and now describe it.
 
 ## [0.39.1] - 2026-12-19
 

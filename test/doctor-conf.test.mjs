@@ -40,6 +40,14 @@ await check("config.wslconfig reads through the cmd.exe route and warns, never b
   assert.equal(healthy.checks.find((entry) => entry.id === "config.wslconfig")?.distro, undefined, "the global VM config is host-level");
 });
 
+await check("a .wslconfig read that fails is reported, not read as 'no content'", () => {
+  const failed = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_WSLCONFIG: "[wsl2]\nnetworkingMode=mirrored\n", FAKE_CMD_TYPE: "fail" }).stdout));
+  const row = failed.checks.find((entry) => entry.id === "config.wslconfig");
+  assert.equal(row?.status, "info", "a failed read is not a pass");
+  assert.match(String(row?.detail), /\.wslconfig could not be read through cmd\.exe/u);
+  assert.doesNotMatch(String(row?.detail), /WSL defaults apply/u, "a file that could not be read is not a file without content");
+});
+
 await check("/etc/wsl.conf defaults read as informative rows", () => {
   const report = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout));
   assert.equal(report.checks.find((entry) => entry.id === "distro.wsl-conf-boot")?.status, "info");
@@ -122,6 +130,41 @@ await check("dns degrades honestly: a missing resolv.conf and a failed probe are
   assert.equal(deadDns?.status, "warn");
   assert.match(String(deadDns?.detail), /did not resolve/);
   assert.equal(/** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout)).checks.find((entry) => entry.id === "distro.dns")?.status, "ok");
+});
+
+await check("distro.dns names a redirected first-run name instead of passing it", () => {
+  const redirected = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DNS_GITHUB: "127.0.0.1 github.com" }).stdout));
+  const redirectedDns = redirected.checks.find((entry) => entry.id === "distro.dns");
+  assert.equal(redirectedDns?.status, "warn", "a loopback answer for a name the first run needs is a warning, not a pass");
+  assert.match(String(redirectedDns?.detail), /github\.com resolves to 127\.0\.0\.1/u);
+  assert.match(String(redirectedDns?.detail), /a hosts entry points it at the distro itself/u);
+  assert.match(String(redirectedDns?.remedy), /drivers\\etc\\hosts/u);
+  const blocked = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DNS_NODE: "0.0.0.0 nodejs.org" }).stdout));
+  const blockedDns = blocked.checks.find((entry) => entry.id === "distro.dns");
+  assert.equal(blockedDns?.status, "warn");
+  assert.match(String(blockedDns?.detail), /nodejs\.org resolves to 0\.0\.0\.0 — a hosts entry blocks it/u);
+  const dropped = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DNS_NODE: "no" }).stdout));
+  const droppedDns = dropped.checks.find((entry) => entry.id === "distro.dns");
+  assert.equal(droppedDns?.status, "warn", "a name the first run needs that stays silent while the probe name answers is named");
+  assert.match(String(droppedDns?.detail), /nodejs\.org did not resolve while deb\.debian\.org did/u);
+  const healthy = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout)).checks.find((entry) => entry.id === "distro.dns");
+  assert.equal(healthy?.status, "ok");
+  assert.match(String(healthy?.detail), /github\.com and nodejs\.org are not redirected/u);
+});
+
+await check("a dead probe's remedy follows .wslconfig's networkingMode", () => {
+  const mirrored = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DNS: "no", FAKE_WSLCONFIG: "[wsl2]\nnetworkingMode=mirrored\n" }).stdout));
+  const mirroredDns = mirrored.checks.find((entry) => entry.id === "distro.dns");
+  assert.equal(mirroredDns?.status, "warn");
+  assert.match(String(mirroredDns?.detail), /networkingMode=mirrored; a VPN virtual adapter can leave the distro without a route/u);
+  assert.match(String(mirroredDns?.remedy), /networkingMode=NAT/u);
+  assert.match(String(mirroredDns?.remedy), /wsl\.exe --shutdown/u);
+  const nat = /** @type {Report} */ (JSON.parse(doctor(["--json"], { FAKE_DNS: "no" }).stdout));
+  const natDns = nat.checks.find((entry) => entry.id === "distro.dns");
+  assert.equal(natDns?.status, "warn");
+  assert.doesNotMatch(String(natDns?.detail), /networkingMode=mirrored/u, "the mirrored class is named only when the file asks for it");
+  assert.match(String(natDns?.remedy), /WSL networking.*docs\/CONFIGURATION\.md/u, "the remedy points at a section the document carries");
+  assert.doesNotMatch(String(natDns?.remedy), /DNS tunneling notes/u, "the old pointer named notes CONFIGURATION never had");
 });
 
 await check("deprecated profile keys are named with their migration", () => {

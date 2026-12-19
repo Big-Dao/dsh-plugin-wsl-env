@@ -386,6 +386,57 @@ const SYSTEMD_TIMEOUT_S = 10;
 const withTimeout = (seconds, command) => `if command -v timeout >/dev/null 2>&1; then timeout ${seconds} ${command}; else ${command}; fi`;
 
 /**
+ * The names `distro.dns` resolves, in the order a failure hurts: the mirror
+ * family the bootstrap installs from, the git host a clone needs, the host
+ * the managed Node release is downloaded from. The npm registry is not among
+ * them — the style gate keeps that host out of runtime and doctor code. The
+ * batch answers them as the fact keys `DNS`, `DNS_GITHUB` and `DNS_NODE`, in
+ * this order.
+ */
+export const DNS_PROBE_NAMES = Object.freeze(["deb.debian.org", "github.com", "nodejs.org"]);
+
+/** The fact key each probe name's first answer line rides in, by the same index as `DNS_PROBE_NAMES`. */
+const DNS_FACT_KEYS = Object.freeze(["DNS", "DNS_GITHUB", "DNS_NODE"]);
+
+/**
+ * Whether a resolved address can only be the distro itself: an IPv4 or IPv6
+ * loopback (a hosts entry redirecting the name, or a proxy's local listener)
+ * or the unspecified address (a hosts blocklist line). An IPv4-mapped IPv6
+ * spelling counts as its IPv4 address; everything else is a routable answer,
+ * a fake-IP range (198.18.0.0/15) and link-local addresses included.
+ * @param {string} address - the first field of a `getent hosts` answer.
+ * @returns {boolean} whether the answer names no other machine.
+ */
+export function isLoopbackOrUnspecified(address) {
+  const bare = address.trim().toLowerCase().replace(/^\[([^\]]*)\]$/u, "$1").replace(/^::ffff:/u, "");
+  return bare === "::" || bare === "::1" || bare === "0.0.0.0" || /^127\./u.test(bare);
+}
+
+/**
+ * Read the first-run name answers out of the batch facts. A name whose fact is
+ * missing or empty is unresolved — as is every name behind a probe name that
+ * did not answer, because the batch runs the extra probes only after the
+ * probe name has answered.
+ * @param {Record<string, string>} facts - the parsed batch facts.
+ * @returns {{ answers: Array<{ name: string, address: string }>, redirected: Array<{ name: string, address: string }>, unresolved: string[] }} the answers in probe order, the ones that point at the distro itself, and the names with no answer.
+ */
+export function judgeDnsAnswers(facts) {
+  /** @type {Array<{ name: string, address: string }>} */
+  const answers = [];
+  /** @type {string[]} */
+  const unresolved = [];
+  DNS_PROBE_NAMES.forEach((name, index) => {
+    const line = (facts[/** @type {string} */ (DNS_FACT_KEYS[index])] ?? "").trim();
+    if (line.length === 0) {
+      unresolved.push(name);
+      return;
+    }
+    answers.push({ name, address: line.split(/\s+/)[0] ?? "" });
+  });
+  return { answers, redirected: answers.filter((answer) => isLoopbackOrUnspecified(answer.address)), unresolved };
+}
+
+/**
  * The pure-read batch: one `wsl.exe` spawn answers every fact that cannot
  * hang, each emitter producing one `KEY=value` line. Multiline readings ride
  * base64 (`*_B64`), and every emitter is guarded so one failing command costs
@@ -429,10 +480,14 @@ export function composeBatch(include) {
     lines.push(`printf 'BINFMT=%s\\n' "$([ -e /proc/sys/fs/binfmt_misc/WSLInterop ] && printf yes || printf no)"`);
   }
   if (include.net) {
-    lines.push(
-      `printf 'RESOLV=%s\\n' "$(wc -c < /etc/resolv.conf 2>/dev/null || printf 0)"`,
-      `printf 'DNS=%s\\n' "$( ${withTimeout(String(DNS_TIMEOUT_S), "getent hosts deb.debian.org 2>/dev/null")} | head -n 1 )"`,
-    );
+    lines.push(`printf 'RESOLV=%s\\n' "$(wc -c < /etc/resolv.conf 2>/dev/null || printf 0)"`);
+    // The probe name, then the two names the first run cannot do without. A
+    // hosts entry that points one of them at the distro itself answers "the
+    // network is broken" for a resolver that works, so `distro.dns` judges
+    // these answers by address class. The extra probes sit behind the first
+    // answer: a dead resolver then pays one timeout, not three.
+    lines.push(`d="$( ${withTimeout(String(DNS_TIMEOUT_S), "getent hosts deb.debian.org 2>/dev/null")} | head -n 1 )"; printf 'DNS=%s\\n' "$d"`);
+    lines.push(`if [ -n "$d" ]; then printf 'DNS_GITHUB=%s\\n' "$( ${withTimeout(String(DNS_TIMEOUT_S), "getent hosts github.com 2>/dev/null")} | head -n 1 )"; printf 'DNS_NODE=%s\\n' "$( ${withTimeout(String(DNS_TIMEOUT_S), "getent hosts nodejs.org 2>/dev/null")} | head -n 1 )"; fi`);
   }
   if (include.host) {
     lines.push(`printf 'TOOLS_B64=%s\\n' "$(for t in rg git inotifywait; do if p=$(command -v "$t" 2>/dev/null); then printf 'found %s %s\\n' "$t" "$p"; else printf 'missing %s\\n' "$t"; fi; done | base64 | tr -d '\\n')"`);
@@ -620,15 +675,30 @@ export function parseWslVerbose(stdout) {
   return entries;
 }
 
-/** The `[wsl2]` keys the `.wslconfig` validator knows; anything else is reported as ignored by WSL. */
+/**
+ * The `[wsl2]` keys the `.wslconfig` validator knows; anything else is reported as ignored by WSL.
+ * The list follows the settings table at learn.microsoft.com/windows/wsl/wsl-config
+ * (read 2026-12-19); `pageReporting` and `earlyBootLogging` stay because older
+ * WSL builds accepted them. A key missing here is a false "WSL ignores it".
+ */
 const WSLCONFIG_KEYS = new Set([
-  "kernel", "kernelCommandLine", "memory", "processors", "swap", "swapFile", "pageReporting",
-  "localhostForwarding", "nestedVirtualization", "guiApplications", "debugConsole",
-  "earlyBootLogging", "vmIdleTimeout", "safeMode", "defaultVhdSize", "networkingMode",
-  "dnsTunneling", "firewall", "autoProxy",
+  "kernel", "kernelModules", "kernelCommandLine", "memory", "processors", "swap", "swapFile", "pageReporting",
+  "localhostForwarding", "nestedVirtualization", "guiApplications", "debugConsole", "debugConsoleLogFile",
+  "earlyBootLogging", "vmIdleTimeout", "safeMode", "defaultVhdSize", "networkingMode", "dnsProxy", "dnsTunneling",
+  "firewall", "autoProxy", "maxCrashDumpCount", "virtiofs", "kernelDebugPort", "gpuSupport", "systemDistro",
+  "telemetry", "kernelBootTimeout", "distributionStartTimeout", "mountDeviceTimeout", "crashDumpFolder",
+  "loadDefaultKernelModules", "loadKernelModules", "isolateDistroCgroup",
 ]);
 /** The `[experimental]` keys the validator knows. */
-const WSLCONFIG_EXPERIMENTAL_KEYS = new Set(["sparseVhd", "autoMemoryReclaim", "hostAddressLoopback", "guiApplications"]);
+const WSLCONFIG_EXPERIMENTAL_KEYS = new Set(["sparseVhd", "autoMemoryReclaim", "hostAddressLoopback", "guiApplications", "bestEffortDnsParsing", "dnsTunnelingIpAddress", "initialAutoProxyTimeout", "ignoredPorts"]);
+/** The `[general]` keys the validator knows. */
+const WSLCONFIG_GENERAL_KEYS = new Set(["instanceIdleTimeout", "distributionInstallPath"]);
+/**
+ * The modes `networkingMode` takes. WSL answers a value outside this set with
+ * NAT and no message. `bridged` is deprecated and `virtioproxy` the former
+ * name of `consomme`; both stay accepted so neither is a false alarm.
+ */
+const WSL_NETWORKING_MODES = new Set(["none", "nat", "bridged", "mirrored", "consomme", "virtioproxy"]);
 
 /**
  * Byte-parse one WSL size scalar ("4GB", "512MB", "8368805888", "0").
@@ -674,7 +744,7 @@ export function parseWslConfig(text) {
     const key = line.slice(0, eq).trim();
     const value = line.slice(eq + 1).trim();
     keyCount += 1;
-    const known = section === "wsl2" ? WSLCONFIG_KEYS : section === "experimental" ? WSLCONFIG_EXPERIMENTAL_KEYS : null;
+    const known = section === "wsl2" ? WSLCONFIG_KEYS : section === "experimental" ? WSLCONFIG_EXPERIMENTAL_KEYS : section === "general" ? WSLCONFIG_GENERAL_KEYS : null;
     if (known === null) {
       problems.push(`line ${index + 1}: unknown section [${section}] — WSL ignores it`);
       continue;
@@ -692,8 +762,23 @@ export function parseWslConfig(text) {
     if (key === "localhostForwarding" && section === "wsl2" && value === "false") {
       problems.push(`line ${index + 1}: localhostForwarding=false — the port survey's http://localhost:<port> URLs will not resolve on the Windows side`);
     }
+    if (key === "networkingMode" && section === "wsl2" && !WSL_NETWORKING_MODES.has(value.toLowerCase())) {
+      problems.push(`line ${index + 1}: networkingMode="${value}" is not one of none, nat, mirrored, consomme — WSL silently uses NAT`);
+    }
   }
   return { problems, keyCount };
+}
+
+/**
+ * The networking mode `.wslconfig` asks for, as WSL reads it: the `[wsl2]`
+ * key's value, lowercased, or "" when the file sets none (NAT is then the
+ * default) or sets it under another section. The value comes back as
+ * written — `parseWslConfig` is what flags a spelling WSL would not know.
+ * @param {string} text - the file's text.
+ * @returns {string} the mode, trimmed and lowercased.
+ */
+export function wslConfigNetworkingMode(text) {
+  return (parseIni(text).wsl2?.networkingmode ?? "").trim().toLowerCase();
 }
 
 /**

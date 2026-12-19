@@ -21,6 +21,7 @@ import {
   gitCredentialsVerdict,
   installRemedy,
   isSupportedDaemonNode,
+  judgeDnsAnswers,
   outputTail,
   parseBatchFacts,
   parseIni,
@@ -57,11 +58,12 @@ import {
  *   interopMasked: boolean,
  *   sessionStatus: () => Check["status"],
  *   withScopeNote: (detail: string) => string,
+ *   networkingMode: string,
  * }} ctx - run configuration from main().
  * @returns {Promise<DistroCheckOutcome>} the distro's checks and state for fixes.
  */
 export async function collectDistroChecks(target, ctx) {
-  const { probeTimeout: probeTimeoutOverride, effective, wslTable, want, quick, interopMasked, sessionStatus, withScopeNote } = ctx;
+  const { probeTimeout: probeTimeoutOverride, effective, wslTable, want, quick, interopMasked, sessionStatus, withScopeNote, networkingMode = "" } = ctx;
   const WSL = getWslExe();
   const wslExe = WSL;
   /** @type {Check[]} */
@@ -655,21 +657,44 @@ export async function collectDistroChecks(target, ctx) {
   }
 
   // ---- dns ------------------------------------------------------------------
-  // Name resolution breaks in two WSL-specific ways: the auto-generated
-  // /etc/resolv.conf lost its nameserver (or generation was disabled), and
-  // the VPN-tunnel class where the file looks fine but queries die. The
-  // probe is warn-grade and honest about offline — a machine without a
-  // network answers the same as a broken resolver.
+  // Name resolution breaks in four WSL-specific ways: the auto-generated
+  // /etc/resolv.conf lost its nameserver (or generation was disabled); the
+  // VPN-tunnel class where the file looks fine but queries die — under
+  // `networkingMode=mirrored` a VPN virtual adapter can leave the distro with
+  // no route at all; a hosts entry that points a name the first run needs at
+  // the distro itself (WSL's generated /etc/hosts inherits the Windows hosts
+  // entries, and under mirrored mode the Windows entry applies through the
+  // host resolver without ever reaching that file — so the answer is judged,
+  // not the file);
+  // and one name that stays silent while others answer. The probes are
+  // warn-grade and honest about offline — a machine without a network answers
+  // the same as a broken resolver.
   if (want("net")) {
     const resolvBytes = Number((facts.RESOLV ?? "").trim());
     if (!Number.isFinite(resolvBytes) || resolvBytes === 0) {
       check("distro.dns", "warn", "DNS", "/etc/resolv.conf is missing or empty — name resolution fails (npm, git fetch, bootstrap installs)", `wsl.conf [network] generateResolvConf controls the file; "wsl.exe --shutdown" regenerates it unless disabled`);
     } else {
-      const resolved = (facts.DNS ?? "").trim();
-      if (resolved.length > 0) {
-        check("distro.dns", "ok", "DNS", `resolv.conf present (${resolvBytes} bytes); ${(resolved.split(/\s+/)[0] ?? "?")} resolved the probe name`);
+      const { answers, redirected, unresolved } = judgeDnsAnswers(facts);
+      const first = redirected[0];
+      const windowsHosts = "C:\\Windows\\System32\\drivers\\etc\\hosts";
+      const networkingNote = 'see "WSL networking" in docs/CONFIGURATION.md';
+      // Every redirected name is named: the first decides the sentence, the
+      // rest ride its tail, so one pattern still localizes the whole line.
+      const tail = redirected.length > 1 ? `; also ${redirected.slice(1).map((hit) => `${hit.name} (${hit.address})`).join(", ")}` : "";
+      if (first !== undefined && (first.address === "0.0.0.0" || first.address === "::")) {
+        check("distro.dns", "warn", "DNS", `resolv.conf present (${resolvBytes} bytes) but ${first.name} resolves to ${first.address} — a hosts entry blocks it; connections to it fail while other names resolve${tail}`, `"getent hosts ${first.name}" names the entry; a "${first.address}" line for it in ${windowsHosts} or /etc/hosts is a blocklist entry — remove it; ${networkingNote}`);
+      } else if (first !== undefined) {
+        check("distro.dns", "warn", "DNS", `resolv.conf present (${resolvBytes} bytes) but ${first.name} resolves to ${first.address} — a hosts entry points it at the distro itself; connections to it fail while other names resolve${tail}`, `"getent hosts ${first.name}" names the entry; look for it in ${windowsHosts} and /etc/hosts, then remove or correct it; ${networkingNote}`);
+      } else if (answers.length === 0) {
+        if (networkingMode === "mirrored") {
+          check("distro.dns", "warn", "DNS", `resolv.conf present (${resolvBytes} bytes) but the probe name did not resolve — offline, the resolver is broken, or the mirrored-mode class (.wslconfig sets networkingMode=mirrored; a VPN virtual adapter can leave the distro without a route while Windows itself is online)`, `check the network first; if Windows is online, set "networkingMode=NAT" under [wsl2] in %USERPROFILE%\\.wslconfig and run "wsl.exe --shutdown" — the mode is read when the VM starts, so ending only the distro keeps the broken one; ${networkingNote}`);
+        } else {
+          check("distro.dns", "warn", "DNS", `resolv.conf present (${resolvBytes} bytes) but the probe name did not resolve — offline, or the resolver is broken (the VPN-tunnel class)`, `check the network; with a VPN up, ${networkingNote}`);
+        }
+      } else if (unresolved.length > 0) {
+        check("distro.dns", "warn", "DNS", `resolv.conf present (${resolvBytes} bytes); ${unresolved.join(", ")} did not resolve while ${answers[0]?.name ?? "the probe name"} did — a hosts entry, a DNS filter or a split-horizon resolver is dropping ${unresolved.length === 1 ? "it" : "them"}`, `"getent hosts <name>" inside the distro names what answers for it; check ${windowsHosts} and /etc/hosts, then the network's DNS filter; ${networkingNote}`);
       } else {
-        check("distro.dns", "warn", "DNS", `resolv.conf present (${resolvBytes} bytes) but the probe name did not resolve — offline, or the resolver is broken (the VPN-tunnel class)`, "check the network; with a VPN up, see the WSL DNS tunneling notes in docs/CONFIGURATION.md");
+        check("distro.dns", "ok", "DNS", `resolv.conf present (${resolvBytes} bytes); ${(answers[0]?.address ?? "?")} resolved the probe name; github.com and nodejs.org are not redirected`);
       }
     }
   }

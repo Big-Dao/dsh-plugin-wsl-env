@@ -230,6 +230,10 @@ else if (all.includes("--exec sh -c")) {
     if (env.FAKE_BINFMT !== "no") out("BINFMT=yes\\n");
     out("RESOLV=" + (env.FAKE_RESOLV ?? "365") + "\\n");
     if (env.FAKE_DNS !== "no") out("DNS=1.2.3.4 deb.debian.org\\n");
+    // The first-run names ride only when the probe name answered, like the batch;
+    // "no" is a name that stays silent (an empty fact), as it is for FAKE_DNS.
+    if (env.FAKE_DNS !== "no") out("DNS_GITHUB=" + (env.FAKE_DNS_GITHUB === "no" ? "" : env.FAKE_DNS_GITHUB ?? "20.27.177.113 github.com") + "\\n");
+    if (env.FAKE_DNS !== "no") out("DNS_NODE=" + (env.FAKE_DNS_NODE === "no" ? "" : env.FAKE_DNS_NODE ?? "104.106.104.77 nodejs.org") + "\\n");
     const tools = (env.FAKE_RG === "no" ? "missing rg\\n" : "found rg /usr/bin/rg\\n")
       + (env.FAKE_GIT_TOOL === "no" ? "missing git\\n" : "found git /usr/bin/git\\n")
       + "found inotifywait /usr/bin/inotifywait\\n";
@@ -347,8 +351,14 @@ main();
  */
 const FAKE_CMD = `const argv = process.argv.slice(2).join(" ");
 const env = process.env;
+// cmd.exe reached through WSL interop: a double quote embedded in one argv
+// word arrives backslash-escaped and cmd.exe then fails the command. A path
+// handed over as its own word is quoted by the spawner and reads fine.
+if (process.argv.slice(2).some((word) => word.includes('"'))) { process.stderr.write("CMD.EXE was started with a UNC path as the current directory.\\r\\nThe filename, directory name, or volume label syntax is incorrect.\\r\\n"); process.exit(1); }
 if (argv.includes("echo %USERPROFILE%")) { process.stdout.write("C:\\\\\\\\Users\\\\\\\\andy\\n"); process.exit(0); }
-if (argv.includes("type")) { process.stdout.write(env.FAKE_WSLCONFIG ?? ""); process.exit(0); }
+// The registry locale the human run detects; FAKE_LOCALE="" is a registry that names none.
+if (argv.includes("reg query")) { if (env.FAKE_LOCALE !== "") process.stdout.write("\\r\\nHKEY_CURRENT_USER\\Control Panel\\International\\r\\n    LocaleName    REG_SZ    " + (env.FAKE_LOCALE ?? "en-US") + "\\r\\n\\r\\n"); process.exit(0); }
+if (argv.includes("type")) { if (env.FAKE_CMD_TYPE === "fail") { process.stderr.write("Access is denied.\\r\\n"); process.exit(1); } process.stdout.write(env.FAKE_WSLCONFIG ?? ""); process.exit(0); }
 process.stdout.write("Microsoft Windows [Version 10.0." + (env.FAKE_WINBUILD ?? "26300.9711") + "]\\n");
 process.exit(0);
 `;

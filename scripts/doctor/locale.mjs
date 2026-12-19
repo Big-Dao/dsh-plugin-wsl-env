@@ -12,11 +12,11 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 //
 // The human output renders in the host's language: the doctor detects the
 // Windows locale through the registry (fast, no PowerShell startup), the
-// `--locale` flag and `DSH_WSL_DOCTOR_LOCALE` override it, and `--json` stays
-// language-independent. Only the fixed skeleton is cataloged (verdict,
-// summary, section marks, hints); per-check titles/details/remedies stay
-// English — remedies carry copy-paste commands. The catalogs live in
-// `locale/doctor/{en,zh}.json`; a test pins their key parity.
+// `--locale` flag and `DSH_WSL_DOCTOR_LOCALE` override it, and `--json`
+// honors the same override (it stays English without one). This block
+// catalogs the fixed skeleton (verdict, summary, section marks, hints) in
+// `locale/doctor/{en,zh}.json`; a test pins their key parity. The per-check
+// titles/details/remedies go through the paired patterns further down.
 
 /** The languages the doctor's own catalogs ship. @type {Record<string, Record<string, string> | undefined>} */
 const CATALOGS = {};

@@ -348,16 +348,28 @@ the distro's:
   `partial`. Entries must be existing physical directories; entries already
   covered by the workspace, `/tmp` or `/dev/shm`, or nested inside another
   grant, are not bound.
+- **Confined commands do not see the GPU devices** — the profile's bwrap
+  `--dev /dev` supplies only the basic device nodes (14 on this machine,
+  measured 2026-12-19: `null`, `zero`, `full`, `random`, `urandom`, `tty`,
+  `pts`/`ptmx`, `shm` and the standard streams), and the distro's GPU nodes —
+  `/dev/dxg`, and `/dev/dri` where the distro has one — are not among them:
+  CUDA-style compute and the hardware video codecs that open these nodes find
+  no device inside a confined command (`workspace-write`/`read-only`) and
+  work in a terminal the user opened. No setting grants device nodes in this
+  version (`writableRoots` takes directories only); run GPU steps in a
+  terminal you opened yourself for now.
 - **Message localization is partial by design** — the preflight verdicts, `bwrap`
   remedies and distro/workdir errors follow the app's Language setting
   ([CONFIGURATION.md](CONFIGURATION.md#message-language)); the `FS_*` refusal texts
   in `fs-decisions` and the fsio replica stay byte-identical English because the
   tool layer matches on those strings. The standalone `scripts/doctor.mjs`
-  localizes only its fixed skeleton — verdict, marks, summary, hints — through
-  its own catalogs, detected from the Windows locale (`--locale <tag>` /
-  `DSH_WSL_DOCTOR_LOCALE` override); per-check titles, details and remedies
-  stay English because remedies carry copy-paste commands, and `--json` stays
-  language-independent.
+  follows the Windows locale — Chinese renders Chinese, every other language
+  English (`--locale <tag>` / `DSH_WSL_DOCTOR_LOCALE` override): its fixed
+  skeleton comes from its own catalogs, and each check's title, detail and
+  remedy is rendered after matching the paired patterns in
+  `locale/doctor/checks.json` — a text no pattern matches stays English.
+  `--json` renders in that language only when a `--locale` override is given;
+  otherwise it stays language-independent.
 - A workspace directory deleted mid-session fails with a runner error; the plugin
   does not recreate it. A configured `cwd` that does not exist is reported as an
   error naming the directory.

@@ -37,13 +37,23 @@ await check("the composed batches carry exactly the groups they are asked for", 
   assert.match(bare, /CONF_B64=/u);
   assert.doesNotMatch(bare, /BWRAP=|BWTEST=|SOCK_B64=|USERNS=|USERNS_CLONE=|USERNS_APPARMOR=/u, "sandbox facts must not ride a run without the sandbox group");
   assert.doesNotMatch(bare, /PID1=|SYSTEMD_RUN=/u, "session facts must not ride a run without the session group");
-  assert.doesNotMatch(bare, /BINFMT=|RESOLV=|DNS=|TOOLS_B64=|ARCH=|CACHE_B64=|HOMEEXEC=/u);
+  assert.doesNotMatch(bare, /BINFMT=|RESOLV=|DNS=|DNS_GITHUB=|DNS_NODE=|TOOLS_B64=|ARCH=|CACHE_B64=|HOMEEXEC=/u);
   const full = composeBatch({ sandbox: true, session: true, conf: true, net: true, host: true, agent: true });
-  for (const key of ["BWRAP=", "BWTEST=", "USERNS=", "USERNS_CLONE=", "USERNS_APPARMOR=", "SOCK_B64=", "PID1=", "SYSTEMD_RUN=", "BINFMT=", "RESOLV=", "DNS=", "TOOLS_B64=", "ARCH=", "CACHE_B64=", "HOMEEXEC="]) {
+  for (const key of ["BWRAP=", "BWTEST=", "USERNS=", "USERNS_CLONE=", "USERNS_APPARMOR=", "SOCK_B64=", "PID1=", "SYSTEMD_RUN=", "BINFMT=", "RESOLV=", "DNS=", "DNS_GITHUB=", "DNS_NODE=", "TOOLS_B64=", "ARCH=", "CACHE_B64=", "HOMEEXEC="]) {
     assert.match(full, new RegExp(key.replace(/[$]/gu, "\\$"), "u"), `${key} missing from the full batch`);
   }
   // getent rides its own timeout so a dead resolver cannot hold the batch.
   assert.match(full, /timeout 5 getent hosts/u);
+  // The names the first run needs resolve in the same spawn as the probe name,
+  // each on its own timeout, and only once the probe name answered: a dead
+  // resolver pays one timeout, not three. The third name is the host the
+  // managed Node release is downloaded from — not the npm registry, which the
+  // style gate keeps out of runtime and doctor code.
+  assert.match(full, /getent hosts github\.com/u);
+  assert.match(full, /getent hosts nodejs\.org/u);
+  assert.doesNotMatch(full, /registry\.npmjs\.org/u, "the doctor never names the npm registry");
+  assert.equal((full.match(/timeout 5 getent hosts/gu) ?? []).length, 3, "each name rides its own timeout");
+  assert.ok(full.indexOf("getent hosts github.com") > full.indexOf("if [ -n \"$d\" ]; then"), "the first-run probes sit inside the guard the probe name opens");
   const systemdBatch = composeSystemdBatch({ sandbox: false, session: true, conf: false, net: false, host: false, agent: true }, "/mnt/c/agent/wsl-agent.sh");
   assert.match(systemdBatch, /timeout 10 systemctl --user is-system-running/u);
   assert.match(systemdBatch, /timeout 10 loginctl show-user/u);

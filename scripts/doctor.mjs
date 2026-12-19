@@ -93,7 +93,9 @@ import {
   hostPeerVersions,
   installRemedy,
   installedPeer,
+  isLoopbackOrUnspecified,
   isSupportedDaemonNode,
+  judgeDnsAnswers,
   outputTail,
   parseBatchFacts,
   parseIni,
@@ -107,6 +109,7 @@ import {
   rowList,
   sectionOf,
   usernsBlocker,
+  wslConfigNetworkingMode,
   wslErrorClass,
 } from "./doctor/parsers.mjs";
 import {
@@ -148,7 +151,9 @@ export {
   hostDiskVerdict,
   installRemedy,
   isFlake,
+  isLoopbackOrUnspecified,
   isSupportedDaemonNode,
+  judgeDnsAnswers,
   localeFromTag,
   localeNameFromReg,
   localizeCheckText,
@@ -169,6 +174,7 @@ export {
   sectionOf,
   setDoctorLocale,
   usernsBlocker,
+  wslConfigNetworkingMode,
   wslErrorClass,
 };
 
@@ -262,6 +268,16 @@ function rejectReadOnly() {
  * @returns {Promise<number>} 0 when the verdict is `ready`, 1 when `blocked`.
  */
 async function main(options) {
+  // One rebinding covers every probe below (`-l -q`, `inDistro`, the
+  // resident handshake, the sessions survey): an explicit `--wsl` replaces
+  // the module-level default for this whole run, and `--cmd` does the same
+  // for the Windows-side reads (registry locale, build, .wslconfig). It
+  // comes before the locale probe on purpose — that probe is the first
+  // cmd.exe call of a human run, and the test suite answers it through the
+  // seam like every other Windows-side read.
+  const wslExe = options.wsl.length > 0 ? options.wsl : getWslExe();
+  setWslExe(wslExe);
+  if (options.cmd.length > 0) setCmdExe(options.cmd);
   // The output language: an explicit `--locale` / `DSH_WSL_DOCTOR_LOCALE`
   // wins without probing; otherwise a human run detects the Windows locale
   // through the registry (fast, no PowerShell startup) — the refusals below
@@ -270,7 +286,11 @@ async function main(options) {
   // English and pays no extra subprocess.
   setDoctorLocale(overrideLocale(options.locale));
   if (!options.json && options.locale.length === 0 && (process.env.DSH_WSL_DOCTOR_LOCALE ?? "").length === 0) {
-    const query = await run([getCmdExe(), "/c", "reg query \"HKCU\\Control Panel\\International\" /v LocaleName"]);
+    // The key path travels as its own argv word, never quoted inside one
+    // argument: reached through WSL interop, an embedded double quote comes
+    // backslash-escaped and cmd.exe fails the command (the same reason the
+    // `.wslconfig` read below hands its path over the same way).
+    const query = await run([getCmdExe(), "/c", "reg", "query", "HKCU\\Control Panel\\International", "/v", "LocaleName"]);
     setDoctorLocale(localeFromTag(localeNameFromReg(query.stdout)));
   }
   if (options.fixOwned && options.install) {
@@ -281,13 +301,6 @@ async function main(options) {
   // read-only gate below then still refuses it.
   if (options.fixOwned) options.fix = true;
   if (options.readOnly && (options.fix || options.install)) return rejectReadOnly();
-  // One rebinding covers every probe below (`-l -q`, `inDistro`, the
-  // resident handshake, the sessions survey): an explicit `--wsl` replaces
-  // the module-level default for this whole run, and `--cmd` does the same
-  // for the Windows-side reads (build, registry, .wslconfig).
-  const wslExe = options.wsl.length > 0 ? options.wsl : getWslExe();
-  setWslExe(wslExe);
-  if (options.cmd.length > 0) setCmdExe(options.cmd);
   const WSL = wslExe;
   const CMD = getCmdExe();
   /** @type {Check[]} */
@@ -373,14 +386,32 @@ async function main(options) {
   // works from Windows and from a WSL with interop regardless of where the
   // automount root sits — the route's own failure is reported, not guessed.
   const userProfile = (await run([CMD, "/c", "echo %USERPROFILE%"])).stdout.replace(/\0/g, "").trim();
-  // The path is interpolated into a `cmd.exe /c type` command line: refuse
-  // any value carrying a cmd metacharacter rather than trusting the variable.
+  // The mode the file asks for travels to `distro.dns`: a probe that dies
+  // under `networkingMode=mirrored` names the class and its remedy instead of
+  // the generic one. Empty when the file is unreadable or sets no mode (NAT).
+  let networkingMode = "";
+  // The path reaches cmd.exe as its own argv word: refused here when it
+  // carries a cmd metacharacter, and never quoted inside one argument —
+  // reached through WSL interop, an embedded double quote comes
+  // backslash-escaped and cmd.exe then fails the read, which this block used
+  // to report as "no content (WSL defaults apply)" for a file that exists.
   if (!/^[A-Za-z]:\\[^"&|<>^%]*$/u.test(userProfile)) {
     check("config.wslconfig", "info", ".wslconfig", "USERPROFILE unreadable through cmd.exe — run the doctor from Windows or a WSL with interop to inspect the global VM config");
   } else {
-    const answer = await run([CMD, "/c", `type "${userProfile}\\.wslconfig"`]);
+    const wslConfigPath = `${userProfile}\\.wslconfig`;
+    // `if exist` tells an absent file — the common case, where WSL defaults
+    // apply — from a read that failed for any other reason, whatever the UI
+    // language: the route's failure is reported instead of read as "no
+    // content". A path carrying parentheses would close cmd's blocks unquoted,
+    // so that shape falls back to the bare read.
+    const answer = await run(/[()]/u.test(wslConfigPath)
+      ? [CMD, "/c", "type", wslConfigPath]
+      : [CMD, "/c", "if", "exist", wslConfigPath, "(type", wslConfigPath, ")", "else", "(echo", "DSH_WSLCONFIG_ABSENT", ")"]);
     const text = answer.ok ? answer.stdout.replace(/\0/g, "") : "";
-    if (text.trim().length === 0) {
+    networkingMode = wslConfigNetworkingMode(text);
+    if (!answer.ok) {
+      check("config.wslconfig", "info", ".wslconfig", `${wslConfigPath} could not be read through cmd.exe — run the doctor from Windows or a WSL with interop to inspect the global VM config`);
+    } else if (text.trim().length === 0 || text.includes("DSH_WSLCONFIG_ABSENT")) {
       check("config.wslconfig", "ok", ".wslconfig", `no content in ${userProfile}\\.wslconfig (WSL defaults apply)`);
     } else {
       const { problems, keyCount } = parseWslConfig(text);
@@ -500,7 +531,7 @@ async function main(options) {
   const states = new Map();
   const outcomes = await mapWithConcurrency(targets, DISTRO_CONCURRENCY, async (target) => {
     const distroStart = Date.now();
-    const outcome = await collectDistroChecks(target, { probeTimeout: options.probeTimeout, effective, wslTable, want, quick, interopMasked, sessionStatus, withScopeNote });
+    const outcome = await collectDistroChecks(target, { probeTimeout: options.probeTimeout, effective, wslTable, want, quick, interopMasked, sessionStatus, withScopeNote, networkingMode });
     return { target, outcome, ms: Date.now() - distroStart };
   });
   for (const { target, outcome, ms } of outcomes) {

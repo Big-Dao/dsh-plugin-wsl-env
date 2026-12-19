@@ -132,8 +132,8 @@ export interface BwrapProfileOptions {
  * `/dev/null` sink a shell needs, `--unshare-pid` keeps the sandbox's process
  * view its own, and `--proc /proc` gives it a matching `/proc`. Under
  * `workspace-write` the workspace is bound read-write, and the temp areas the
- * mode's write fence grants are made writable: `/tmp` and `/dev/shm` become
- * ephemeral tmpfses, or the real directories under `realTmp` / `realShm`.
+ * mode's write fence grants are made writable: `/tmp`, `/var/tmp` and `/dev/shm`
+ * become ephemeral tmpfses, or the real directories under `realTmp` / `realShm`.
  *
  * `options.maskWindowsDrive` mounts an empty tmpfs over `/mnt` AFTER the
  * read-only root, shadowing the Windows drive: the drive's files disappear

@@ -167,7 +167,7 @@ check("the same key is one runtime, refcounted, with the scope + mount prefix", 
   assert.equal(prefix.includes("--unshare-pid"), false, "the session runtime has no PID namespace");
   assert.deepEqual(prefix.slice(bwrap), [
     "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--die-with-parent",
-    "--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/andy/proj", "/home/andy/proj", "--tmpfs", "/tmp/.dsh-wsl-agent", "--",
+    "--bind", "/tmp", "/tmp", "--bind", "/var/tmp", "/var/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/andy/proj", "/home/andy/proj", "--tmpfs", "/tmp/.dsh-wsl-agent", "--",
   ]);
   await registry.release(first.key);
   assert.equal(events.length, 0, "one holder still keeps the runtime alive");

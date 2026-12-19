@@ -16,6 +16,24 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A confined command no longer dies on `EROFS` when the distro's login shell
+  exports `TMPDIR=/var/tmp`.** The `workspace-write` profile left `/var/tmp`
+  under the read-only root, so a `TMPDIR`-following tool (pnpm, node, rustc,
+  `mktemp`) that inherited the common `/var/tmp` value failed inside a sandbox
+  that had granted a perfectly good `/tmp`. The profile now mounts `/var/tmp`
+  exactly like `/tmp` — a real bind under `realTmp`, a private tmpfs otherwise —
+  the mount-level shape systemd's `PrivateTmp` uses: the inherited value points
+  at a writable, confined area, honored and still sandboxed. The variable is
+  never rewritten, so the `-lc` login shell re-sourcing the user's profile
+  cannot undo it the way an `--setenv` would. Kernel tests cover the inherited
+  value, a shell-level re-export, the private tmpfs and the read-only refusal.
+  The `bwrap-security` suite also stops lying on a host with no writable
+  directory outside `/tmp` (such as this plugin's own sandbox running the
+  tests): those six tests skip with a named reason, and
+  `DSH_REQUIRE_BWRAP_TESTS=1` refuses the skip.
+
 ## [0.39.1] - 2026-12-19
 
 ### Fixed

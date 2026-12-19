@@ -74,6 +74,14 @@ operations never use the 9p share.
   visible to the plain reader; bwrap refuses a missing bind source, so a distro
   without it fails the resident start. Standard WSL installs provide it; a
   minimal import must mount a tmpfs on `/dev/shm`.
+- **`/var/tmp` must exist inside the distro; the confined profile mounts it as a temp area.**
+  Under `workspace-write`, `/var/tmp` is mounted like `/tmp` (a real bind or a
+  private tmpfs), so a `TMPDIR=/var/tmp` the login shell exports is writable
+  inside the sandbox and still confined instead of hitting the read-only root's
+  `EROFS`. A missing mount point fails the `bwrap` start the same way (standard
+  WSL installs provide it). This is a mount-level answer: the profile never
+  rewrites the `TMPDIR` variable, so a `-lc` login shell re-sourcing the user's
+  profile cannot undo it.
 - `editText` reads the whole file into memory before writing it back.
 - A distro that dies with a request in flight spends the resident's one rebuild;
   still down, the resident stays out until the app restarts.
@@ -165,7 +173,7 @@ the distro's:
   index/object store lives under the host temp root and is inserted into the
   profile as `--bind`s at spawn time — only the directories the caller declared
   are granted, never the whole temp root — so under `workspace-write` these
-  commands can write the distro workspace, `/tmp`, `/dev/shm` and that scratch,
+  commands can write the distro workspace, `/tmp`, `/var/tmp`, `/dev/shm` and that scratch,
   while `$HOME` toolchain caches still need `writableRoots`; `enforcement` stays
   `partial`. The terminal controller's agent terminals send a host shell and are
   still refused; a terminal the person opens in the GUI does not take this path.

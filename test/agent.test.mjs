@@ -1055,7 +1055,7 @@ checkReg("the confined factory builds a whole command: program, profile, separat
   );
   assert.deepEqual(
     profile.slice(-11),
-    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
+    ["--bind", "/var/tmp", "/var/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
     "workspace-write binds the workspace AND the real temp areas the fence grants: a write the fence approved must land where every reader reads",
   );
   // The ONE tmpfs is the resident's private run directory (#148): the script
@@ -1077,9 +1077,9 @@ checkReg("the confined factory builds a whole command: program, profile, separat
   });
   const ephemeralProfile = ephemeral.argvPrefix.slice(1, -1);
   assert.deepEqual(
-    ephemeralProfile.slice(-9),
-    ["--tmpfs", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
-    "realTmp: false restores the ephemeral temp area (tests and probes only)",
+    ephemeralProfile.slice(-11),
+    ["--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
+    "realTmp: false restores the ephemeral temp area (tests and probes only); TMPDIR still names it",
   );
 
   resetConfinedAgents();
@@ -1125,20 +1125,20 @@ checkReg("a non-boolean realShm caches the profile it binds, not the one it test
   const real = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" }, realTmp: true, realShm: nullShm });
   assert.deepEqual(
     profileOf(real).slice(-11),
-    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
+    ["--bind", "/var/tmp", "/var/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
     "a nullish realShm follows the real realTmp",
   );
   const distinct = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" }, realTmp: true, realShm: false });
   assert.notEqual(distinct, real, "an explicit realShm:false is a different profile, not the cached nullish slot");
   assert.deepEqual(
     profileOf(distinct).slice(-10),
-    ["--bind", "/tmp", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
+    ["--bind", "/var/tmp", "/var/tmp", "--tmpfs", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
     "the explicit false keeps the real /tmp and makes /dev/shm private: realTmp governs only /tmp",
   );
   const numeric = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" }, realTmp: one });
   assert.deepEqual(
     profileOf(numeric).slice(-11),
-    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
+    ["--bind", "/var/tmp", "/var/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/home/u/ws", "/home/u/ws", "--tmpfs", AGENT_PRIVATE_RUN_DIR],
     "a truthy realTmp keeps /tmp AND /dev/shm real, as the default promises",
   );
   resetConfinedAgents();
@@ -1159,16 +1159,48 @@ checkReg("realTmp binds the real temp areas the fence grants instead of ephemera
   const real = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" }, { realTmp: true });
   assert.deepEqual(
     real.slice(9),
-    ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/w", "/w"],
+    ["--bind", "/tmp", "/tmp", "--bind", "/var/tmp", "/var/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/w", "/w"],
     "the real /tmp and /dev/shm are bound read-write where the ephemeral tmpfses used to sit",
   );
   assert.equal(real.includes("--tmpfs"), false, "realTmp defaults realShm to the same visibility");
   const sharedTmp = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" }, { realTmp: true, realShm: false });
-  assert.deepEqual(sharedTmp.slice(9), ["--bind", "/tmp", "/tmp", "--tmpfs", "/dev/shm", "--bind", "/w", "/w"], "realShm: false keeps a private shm beside the real /tmp");
+  assert.deepEqual(sharedTmp.slice(9), ["--bind", "/tmp", "/tmp", "--bind", "/var/tmp", "/var/tmp", "--tmpfs", "/dev/shm", "--bind", "/w", "/w"], "realShm: false keeps a private shm beside the real /tmp");
   const ephemeral = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" });
   assert.deepEqual(ephemeral.slice(9, 10), ["--tmpfs"], "the default keeps the ephemeral temp area");
   const readOnly = bwrapProfileArgs({ mode: "read-only", workspaceRoot: "/" }, { realTmp: true });
   assert.equal(readOnly.includes("/tmp"), false, "realTmp is inert under read-only: no /tmp mount exists to change");
+});
+
+checkReg("workspace-write mounts /var/tmp exactly like /tmp — the mount-level TMPDIR answer; read-only mounts none", () => {
+  // A distro's login shell may export `TMPDIR=/var/tmp`, and the sandbox's
+  // `-lc` re-sources it AFTER bwrap's --setenv would apply — so the variable
+  // cannot be declared away. Mounting `/var/tmp` the same way as `/tmp` is
+  // the answer that survives that: the inherited value points at a writable,
+  // confined area, honored and still sandboxed (systemd's PrivateTmp shape).
+  /**
+   * The option that mounts `path`, or undefined when it is not mounted.
+   * @param {string[]} args - a profile.
+   * @param {string} path - the mount point.
+   * @returns {string | undefined} the preceding option.
+   */
+  const mountOf = (args, path) => {
+    const at = args.indexOf(path);
+    return at < 0 ? undefined : args[at - 1];
+  };
+  for (const options of [undefined, { realTmp: true }, { realTmp: true, realShm: false }]) {
+    const args = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" }, options);
+    const tmp = mountOf(args, "/tmp");
+    const varTmp = mountOf(args, "/var/tmp");
+    assert.ok(tmp === "--tmpfs" || tmp === "--bind", "the /tmp mount is the reference");
+    assert.equal(varTmp, tmp, "/var/tmp is mounted exactly like /tmp (real or ephemeral), never left read-only");
+    const tmpAt = args.indexOf("/tmp");
+    const varAt = args.indexOf("/var/tmp");
+    assert.equal(varAt, tmpAt + (tmp === "--bind" ? 3 : 2), "/var/tmp follows /tmp directly");
+    assert.equal(args.includes("--setenv"), false, "no variable is declared: a login shell cannot undo a mount");
+    assert.equal(args.includes("--"), false, "the profile never carries the separator");
+  }
+  const readOnly = bwrapProfileArgs({ mode: "read-only", workspaceRoot: "/" });
+  assert.equal(readOnly.includes("/var/tmp"), false, "read-only grants no temp area and mounts none: no false promise");
 });
 
 checkReg("writableRoots binds each effective root after the workspace", () => {
@@ -1200,7 +1232,7 @@ checkReg("pidNamespace: false keeps the mounts and lets background processes sur
   const session = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" }, { pidNamespace: false, realTmp: true });
   assert.equal(session.includes("--unshare-pid"), false, "the session runtime has no PID namespace");
   assert.ok(session.includes("--proc"), "the /proc mount stays");
-  assert.deepEqual(session.slice(-9), ["--bind", "/tmp", "/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/w", "/w"]);
+  assert.deepEqual(session.slice(-12), ["--bind", "/tmp", "/tmp", "--bind", "/var/tmp", "/var/tmp", "--bind", "/dev/shm", "/dev/shm", "--bind", "/w", "/w"]);
   const perCommand = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" });
   assert.equal(perCommand.includes("--unshare-pid"), true, "the default stays the per-command shape");
 });

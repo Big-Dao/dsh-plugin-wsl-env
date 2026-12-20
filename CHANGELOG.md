@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **Zero-configuration defaults for the remote workspace route.**
+  `defaultRemoteWorkspaceStore()` resolves `$DSH_HOME/remote-workspaces` (or
+  `~/.dsh/remote-workspaces`), and the opt-in creation route defaults its
+  allowlist to `wsl-*` hosts actually registered in `ctx.execHosts`; explicit
+  `allowedHosts` still narrows it. Bridge rows must still share this store and
+  ordinary profiles do not mount the route yet.
 - **Experimental Remote WSL workspace wizard UI (first pass).**
   `client/remote-workspace-entry.js` exposes a dedicated sidebar entry only
   when `remote.execHostOption` is mounted. It asks for a WSL distro and native

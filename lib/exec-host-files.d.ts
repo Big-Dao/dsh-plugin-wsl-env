@@ -36,10 +36,20 @@ declare const textSchema: zod.ZodUnion<readonly [zod.ZodObject<{
     path: zod.ZodString;
     size: zod.ZodNumber;
 }, zod.core.$strip>]>;
+declare const commandSchema: zod.ZodObject<{
+    exitCode: zod.ZodNullable<zod.ZodNumber>;
+    signal: zod.ZodNullable<zod.ZodString>;
+    stdout: zod.ZodString;
+    stderr: zod.ZodString;
+    stdoutTruncated: zod.ZodBoolean;
+    stderrTruncated: zod.ZodBoolean;
+}, zod.core.$strip>;
 /** Simplified row of one remote directory listing. */
 export type WslRemoteFilesEntry = zod.infer<typeof entrySchema>;
 /** Result of reading a remote WSL text file for preview. */
 export type WslRemoteTextResult = zod.infer<typeof textSchema>;
+/** Collected read-only command facts for remote workspace searches. */
+export type WslRemoteCommandResult = zod.infer<typeof commandSchema>;
 /**
  * Resolve a workspace-relative or absolute WSL path against a validated root
  * and refuse any path that escapes the root.
@@ -58,6 +68,7 @@ export declare class WslRemoteWorkspaceFiles {
     private readonly lstatRun;
     private readonly textRun;
     private readonly bytesRun;
+    private readonly commandRun;
     /**
      * @param execHosts - official execution-host registry.
      * @param handleName - registered WSL execution-host handle.
@@ -96,5 +107,17 @@ export declare class WslRemoteWorkspaceFiles {
         path: string;
         bytes: Uint8Array;
     }>;
+    /**
+     * Run one read-only command inside this workspace root (used by the
+     * workspace-files ripgrep search bridge).
+     *
+     * @param argv - program and arguments inside the WSL distro.
+     * @param cwd - absolute or workspace-relative remote working directory.
+     * @param options - cancellation.
+     * @returns collected daemon output and exit facts.
+     */
+    runCommand(argv: readonly string[], cwd: string, options: {
+        signal: AbortSignal;
+    }): Promise<WslRemoteCommandResult>;
 }
 export {};

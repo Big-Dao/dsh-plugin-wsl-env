@@ -10,6 +10,7 @@
  * @module dsh-plugin-wsl-env/remote-workspace-files
  */
 
+import { readFileSync, realpathSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
@@ -109,6 +110,59 @@ export async function mapRemoteWorkspaceLocalPath(store: string, localPath: stri
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(join(canonicalStore, `${id}.json`), "utf8"));
+  } catch {
+    throw new RemoteWorkspaceMarkerError(
+      `remote workspace marker ${id}.json is missing or unreadable; add the folder on its host again`,
+      "REMOTE_WORKSPACE_UNKNOWN",
+    );
+  }
+  const marker = parseMarker(raw);
+  if (marker.directory !== directory) {
+    throw new RemoteWorkspaceMarkerError(
+      `placeholder directory ${JSON.stringify(directory)} does not match marker directory ${JSON.stringify(marker.directory)}`,
+      "REMOTE_WORKSPACE_UNKNOWN",
+    );
+  }
+  const relativePath = parts.slice(2).join("/");
+  return {
+    ...marker,
+    relativePath,
+    remotePath: resolveWslWorkspaceFilePath(marker.cwd, relativePath.length === 0 ? "." : relativePath),
+  };
+}
+
+/**
+ * Synchronous counterpart of {@link mapRemoteWorkspaceLocalPath}. `spawn()` is
+ * synchronous, so the subprocess router must identify a remote placeholder cwd
+ * before it can return a live handle.
+ *
+ * @param store - absolute remote-workspace placeholder store.
+ * @param localPath - local cwd a subprocess asks to start in.
+ * @returns mapped metadata, or undefined outside the remote store.
+ */
+export function mapRemoteWorkspaceLocalPathSync(store: string, localPath: string): RemoteWorkspaceFileLocation | undefined {
+  let canonicalStore: string;
+  try {
+    canonicalStore = realpathSync(store);
+  } catch {
+    return undefined;
+  }
+  const absolute = resolve(localPath);
+  const rel = relative(canonicalStore, absolute);
+  if (rel.length === 0) return undefined;
+  if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) return undefined;
+  const parts = rel.split(sep);
+  const id = parts[0] ?? "";
+  const directory = parts[1];
+  if (!ID_RE.test(id) || directory === undefined || directory.length === 0) {
+    throw new RemoteWorkspaceMarkerError(
+      `${JSON.stringify(localPath)} is inside the remote workspace store but is not a workspace placeholder`,
+      "REMOTE_WORKSPACE_UNKNOWN",
+    );
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(join(canonicalStore, `${id}.json`), "utf8"));
   } catch {
     throw new RemoteWorkspaceMarkerError(
       `remote workspace marker ${id}.json is missing or unreadable; add the folder on its host again`,

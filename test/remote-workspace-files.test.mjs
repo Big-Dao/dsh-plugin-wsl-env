@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { mapRemoteWorkspaceLocalPath, RemoteWorkspaceFilesRouter, RemoteWorkspaceMarkerError } from "../lib/remote-workspace-files.js";
+import { mapRemoteWorkspaceLocalPath, mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceFilesRouter, RemoteWorkspaceMarkerError } from "../lib/remote-workspace-files.js";
 
 const SIGNAL = new AbortController().signal;
 
@@ -80,6 +80,8 @@ test("maps placeholder paths to their remote WSL paths and rejects invalid marke
     });
     assert.equal(await mapRemoteWorkspaceLocalPath(f.store, f.store), undefined);
     assert.equal(await mapRemoteWorkspaceLocalPath(f.store, f.root), undefined);
+    assert.deepEqual(mapRemoteWorkspaceLocalPathSync(f.store, join(f.placeholder, "src", "app.ts")), await mapRemoteWorkspaceLocalPath(f.store, join(f.placeholder, "src", "app.ts")));
+    assert.equal(mapRemoteWorkspaceLocalPathSync(f.store, f.root), undefined);
 
     writeFileSync(join(f.store, `${f.id}.json`), JSON.stringify({
       host: "wsl-ubuntu", cwd: "/mnt/c/project", directory: "project",

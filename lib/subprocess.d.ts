@@ -126,6 +126,8 @@ interface WslSubprocessConfig {
     terminalIdleReclaim: boolean;
     /** Distro paths hidden from this row's searches; `~` entries hit the distro home. */
     denyReads: string[];
+    /** Official remote-workspace placeholder store; empty disables remote search routing. */
+    remoteWorkspaceStore: string;
 }
 /**
  * Subprocess provider that serves a WSL distro as the composition's terminal
@@ -231,6 +233,8 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
          * unchanged.
          */
         denyReads: z<string[], string[], "defined">;
+        /** Same placeholder store configured on fs-routing; searches there run rg on the WSL exec host. */
+        remoteWorkspaceStore: z<string, string, "defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         /**
          * Distro mode: empty/`"auto"` follows the launch directory, `"default"`
@@ -310,6 +314,8 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
          * unchanged.
          */
         denyReads: z<string[], string[], "defined">;
+        /** Same placeholder store configured on fs-routing; searches there run rg on the WSL exec host. */
+        remoteWorkspaceStore: z<string, string, "defined">;
     }>>, "plain">;
     /** The schema-validated config. */
     config: WslSubprocessConfig;
@@ -438,6 +444,15 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
      * @returns the execution handle.
      */
     spawn(spec: SubprocessSpawnSpec): SubprocessHandle;
+    /**
+     * Route a workspace-files ripgrep spawn whose cwd is an official remote
+     * workspace placeholder to rg inside that WSL execution host. Other spawns
+     * and ordinary local workspaces return undefined and keep existing routing.
+     *
+     * @param spec - the original spawn request.
+     * @returns a synthetic handle, or undefined when this is not a remote search.
+     */
+    private spawnRemoteSearch;
     /**
      * Guarded git fallback: when the HOST has no git, resolve the name to the
      * distro sentinel so the change-review pipeline's every spawn (discovery
@@ -570,6 +585,8 @@ export default class WslSubprocessRow {
          * unchanged.
          */
         denyReads: z<string[], string[], "defined">;
+        /** Same placeholder store configured on fs-routing; searches there run rg on the WSL exec host. */
+        remoteWorkspaceStore: z<string, string, "defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         /**
          * Distro mode: empty/`"auto"` follows the launch directory, `"default"`
@@ -649,6 +666,8 @@ export default class WslSubprocessRow {
          * unchanged.
          */
         denyReads: z<string[], string[], "defined">;
+        /** Same placeholder store configured on fs-routing; searches there run rg on the WSL exec host. */
+        remoteWorkspaceStore: z<string, string, "defined">;
     }>>, "plain">;
     /**
      * @param ctx - the row's context; it owns the provider's provision.

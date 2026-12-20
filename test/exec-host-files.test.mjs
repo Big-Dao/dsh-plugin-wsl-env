@@ -36,6 +36,8 @@ function fakeRegistry() {
     },
     async readText() { return "hello"; },
     async readBytes() { return Uint8Array.from([1, 2, 3]); },
+    /** @param {string[]} argv @param {{ cwd?: string }} options */
+    async exec(argv, options) { return { exitCode: 0, signal: null, stdout: `${options.cwd}|${argv.join(" ")}`, stderr: "", stdoutTruncated: false, stderrTruncated: false }; },
   };
   const execHosts = {
     /** @param {string} name */
@@ -52,7 +54,7 @@ function fakeRegistry() {
        */
       return async (handle, args, runOptions) => {
         calls.push({ handle, args, options: runOptions });
-        return options.result.parse(await fn(args, { files, signal: runOptions.signal }));
+        return options.result.parse(await fn(args, { files, exec: files.exec, signal: runOptions.signal }));
       };
     },
   };
@@ -94,13 +96,16 @@ test("read-only adapter lists, stats, reads text and bytes with a read-only poli
   assert.deepEqual(await files.readBytes("readme.md", { maxBytes: 10, signal: SIGNAL }), {
     path: "/home/u/project/readme.md", bytes: Uint8Array.from([1, 2, 3]),
   });
-  assert.equal(calls.length, 9);
+  assert.deepEqual(await files.runCommand(["rg", "--files"], "src", { signal: SIGNAL }), {
+    exitCode: 0, signal: null, stdout: "/home/u/project/src|rg --files", stderr: "", stdoutTruncated: false, stderrTruncated: false,
+  });
+  assert.equal(calls.length, 10);
   for (const call of calls) {
     assert.equal(call.handle, "wsl-ubuntu");
     assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: ROOT });
     assert.equal(call.options.signal, SIGNAL);
   }
   await assert.rejects(() => files.listDirectory("../escape", SIGNAL), /escapes workspace/u);
-  assert.equal(calls.length, 9, "a refused path never reaches the remote runner");
+  assert.equal(calls.length, 10, "a refused path never reaches the remote runner");
   assert.throws(() => new WslRemoteWorkspaceFiles(/** @type {any} */ (execHosts), "wsl-ubuntu", "/mnt/c/project"), /WSL-native/u);
 });

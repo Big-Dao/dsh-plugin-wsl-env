@@ -18,6 +18,13 @@ were part of the record.
 
 ### Added
 
+- **Remote workspace search through the WSL execution host.** `subprocess-wsl` /
+  `subprocess` accepts `remoteWorkspaceStore`; ripgrep spawns whose cwd is an
+  official remote-workspace placeholder run `rg` read-only through the mapped
+  WSL `ctx.execHosts` handle via a synthetic `SubprocessHandle` (stdout stream,
+  collected stderr, exit/signal facts, truncation marked incomplete). The
+  adapter also exposes `runCommand` over the official daemon `env.exec` API;
+  workspace search no longer walks the empty Windows placeholder.
 - **Root `ctx.fs` reads remote-workspace placeholders from WSL.** The top-level
   `fs-routing` row accepts `remoteWorkspaceStore` (same path as the official
   `client-ui-exec-host.workspaces`). For placeholder paths it now routes

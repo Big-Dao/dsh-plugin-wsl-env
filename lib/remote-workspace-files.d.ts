@@ -44,6 +44,16 @@ export interface RemoteWorkspaceFileLocation extends RemoteWorkspaceMarker {
  */
 export declare function mapRemoteWorkspaceLocalPath(store: string, localPath: string): Promise<RemoteWorkspaceFileLocation | undefined>;
 /**
+ * Synchronous counterpart of {@link mapRemoteWorkspaceLocalPath}. `spawn()` is
+ * synchronous, so the subprocess router must identify a remote placeholder cwd
+ * before it can return a live handle.
+ *
+ * @param store - absolute remote-workspace placeholder store.
+ * @param localPath - local cwd a subprocess asks to start in.
+ * @returns mapped metadata, or undefined outside the remote store.
+ */
+export declare function mapRemoteWorkspaceLocalPathSync(store: string, localPath: string): RemoteWorkspaceFileLocation | undefined;
+/**
  * Read-only router from local placeholder paths to per-workspace WSL file
  * adapters. One adapter is cached per (host, remote cwd) pair.
  */

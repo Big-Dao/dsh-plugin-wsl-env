@@ -96,10 +96,9 @@ Layer A 是当前完整的 WSL 集成。Layer B 是基于官方 `ctx.execHosts` 
   `compareRemoteText` / `diff()`（`50cdfab`）用 `diff@9.0.0` 生成与上游
   `WorkspaceFileDiff` 同形的 unified hunk，并区分 binary / oversized /
   timeout coarse。
-- 还未替换上游 `workspace-changes` 服务：它在 rc.4 由独立包提供、插件当前
-  未依赖该包，且直接 `ctx.provide('workspaceChanges')` 会和本地会话实现冲突。
-  接线需要插件侧可注入的远程 recorder/service（或下一版上游提供注入点），
-  同时保留 Host 本地会话的原实现。
+- 后续用户已明确授权插件替代上游服务；`bd0401b` 通过捕获代理调用上游
+  `apply()` 保留 Host/Layer A recorder，并注册合并服务，远程占位会话走
+  `RemoteChangeRecorder`；`1d9a651` 验证了 turn 事件到 summary/diff 的链路。
 
 ### B2–B5 的外部依赖
 
@@ -115,3 +114,17 @@ Layer A 是当前完整的 WSL 集成。Layer B 是基于官方 `ctx.execHosts` 
 - 不预写针对未发布 master API 的生产代码；只记录目标契约。
 - 不 monkey patch 上游工具或将 local-only 工具强行回退到 Windows。
 - 不在 B1-B4 验收前默认启用 Layer B。
+
+## 授权替代后的当前状态（2026-12-20，第 18 轮）
+
+- B1：远程文件 list/stat/lstat/read/search/watch、turn summary/diff 内核与
+  `workspaceChanges` 合并服务已经实现，并通过真 daemon、git 与事件流单测；
+  仍缺真实远程工作区的 Desktop/Web 端到端验收。
+- B2：已实现远程终端（`a9708a4`）、`@` 文件引用（`f04f921`）、`present`
+  放行（`1b1f4c9`）、WSL 环境事实（`148f817`）、启动预检（`66bcad9`）、
+  模型上下文 POSIX cwd/策略根（`7674433`、`f217a3b` 及可写根映射）。
+- B3：`run_code`、`lsp`、`document_*` 在远程会话中 fail-closed
+  （`9365765`、`66fdd21`、`1b1f4c9`）；真正把 PTC/文档/LSP 执行迁入 WSL
+  尚未实现；subagent/worktree 继承未实现。
+- B4/B5：已有第 14 轮远程快照索引确定性修复、pending baseline 清理与
+  真 daemon 测试，但还缺完整真机矩阵、性能与默认切换。

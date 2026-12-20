@@ -75,6 +75,7 @@ function routerFixture() {
   fs.remoteWorkspaceStore = STORE;
   fs.remoteFilesRegistry = registry;
   fs.remoteFiles = router;
+  fs.files = { processPath: (/** @type {{ targetKey: string }} */ item) => String(item.targetKey) };
   fs.routeContext = { get: (/** @type {string} */ name) => name === "execHosts" ? registry : undefined };
   return { fs, calls, state };
 }
@@ -103,6 +104,14 @@ test("root fs routes remote placeholder stat/lstat/list/read through the remote 
   assert.deepEqual(Array.from(await fs.readByteRange(target(join(PLACEHOLDER, "hello.md")), { offset: 3, length: 3 }, SIGNAL)), [3, 4, 5]);
   assert.ok(calls.length >= 7);
   assert.ok(calls.every((call) => call.path.startsWith(PLACEHOLDER)));
+});
+
+test("remote placeholder processPath stays the Host placeholder so sessions can attach", () => {
+  const { fs } = routerFixture();
+  assert.equal(fs.processPath(target(PLACEHOLDER)), PLACEHOLDER);
+  assert.equal(fs.processPath(target(join(PLACEHOLDER, "hello.py"))), join(PLACEHOLDER, "hello.py"));
+  assert.notEqual(fs.processPath(target(PLACEHOLDER)), REMOTE_ROOT);
+  assert.equal(fs.processPathFromHostPath(PLACEHOLDER), PLACEHOLDER);
 });
 
 test("root fs refuses writes to remote workspace placeholders and ignores non-placeholder paths", async () => {

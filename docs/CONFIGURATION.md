@@ -70,6 +70,8 @@ references for a remote placeholder workspace use the routed root `ctx.fs`
 index; keep that store equal to `client-ui-exec-host.workspaces`.
 `wsl-shell-env` reads the same key to derive the distro from the placeholder
 marker and contributes `DSH_WSL_DISTRO`/home/shell/ports facts.
+`wsl-preflight` reads the same key and runs the same bwrap/session-sandbox
+startup advisories for remote-placeholder sessions.
 
 In the tables below, **shipped** marks a value explicitly set in the bundled
 row. Other values are schema defaults. An omitted key uses the schema default.

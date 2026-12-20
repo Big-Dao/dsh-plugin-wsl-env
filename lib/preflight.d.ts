@@ -68,6 +68,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
      * session's runtime-context entry.
      */
     startup: z<boolean, boolean, "defined">;
+    /** Same remote-workspace placeholder store as fs-routing; empty ignores placeholders. */
+    remoteWorkspaceStore: z<string, string, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     /**
      * Distro to preflight. Empty/`"auto"` follows the session workspace; an
@@ -99,6 +101,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
      * session's runtime-context entry.
      */
     startup: z<boolean, boolean, "defined">;
+    /** Same remote-workspace placeholder store as fs-routing; empty ignores placeholders. */
+    remoteWorkspaceStore: z<string, string, "defined">;
 }>>, "plain">;
 /** The config schema's validated output. */
 interface PreflightConfig {
@@ -112,6 +116,8 @@ interface PreflightConfig {
     sessionSandbox?: boolean | "auto";
     /** Whether the checks also run once at plugin load, before any session. */
     startup?: boolean;
+    /** Remote-workspace placeholder store. */
+    remoteWorkspaceStore?: string;
 }
 /**
  * The slice of a created agent this service inspects; the harness's agent

@@ -60,6 +60,8 @@ Layer B 只接受 WSL 原生目录：显式 `environment-wsl` 的 `cwd` 与
 `client-ui-exec-host.workspaces` 保持一致。
 `wsl-shell-env` 的同名键也会从占位 marker 推导发行版，为远程会话提供
 `DSH_WSL_DISTRO` / home / shell / ports 等环境事实。
+`wsl-preflight` 读取同名键，对远程占位会话执行与 WSL UNC 会话相同的
+bwrap / session-sandbox 启动前检查。
 
 在下表中，**shipped** 表示该值在随包行中被显式设置。
 其他值是 schema 默认值。省略的键使用 schema 默认值。

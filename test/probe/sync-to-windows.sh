@@ -111,8 +111,8 @@ DOCS_RUNTIME=(
 # peerDependencies from the installation, so the mirror needs its own
 # node_modules copy of each package listed in package.json "dependencies".
 # Keep this list in step with that field; yaml currently has no transitive
-# dependencies (including zod), so a direct copy of each directory is complete.
-RUNTIME_DEPS=(semver yaml zod)
+# dependencies (including zod and diff), so a direct copy of each directory is complete.
+RUNTIME_DEPS=(semver yaml zod diff)
 for dep in "${RUNTIME_DEPS[@]}"; do
   [ -d "$SRC/node_modules/$dep" ] || {
     echo "sync-to-windows: runtime dependency node_modules/$dep is missing; run pnpm install" >&2

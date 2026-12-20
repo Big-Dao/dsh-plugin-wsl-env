@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **Remote file diff hunks using jsdiff.** `compareRemoteText` mirrors
+  upstream's unified-hunk shape with three context lines, added/deleted counts
+  and timeout-to-coarse fallback using the mature `diff@9.0.0` library.
+  `RemoteChangeRecorder.diff` reads both sides remotely, returns binary or
+  oversized no-lines variants, and produces hunks for modified/added files;
+  a real daemon test validates before/after booleans and hunk bodies.
 - **Remote turn-change records and file-side content (B1 diff).** `RemoteChangeRecorder`
   builds baseline/after snapshots on the WSL host, parses `diff-tree --numstat -z`
   including binary and rename records, locates each changed path in its private

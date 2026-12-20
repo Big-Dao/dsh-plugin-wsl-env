@@ -9,6 +9,7 @@
  */
 
 import type { RemoteGitSnapshot, RemoteGitSnapshots } from "./remote-git.js";
+import { structuredPatch } from "diff";
 
 /** One changed path between two remote snapshots. */
 export interface RemoteChangeEntry {
@@ -36,6 +37,93 @@ export type RemoteChangeContent =
   | { kind: "other" }
   | { kind: "too-large"; size: number; oid: string }
   | { kind: "text"; size: number; oid: string; text: string };
+
+/** One unified-diff hunk with three context lines. */
+export interface RemoteDiffHunk {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: string[];
+}
+
+/** Coarse-fallback facts and changed-line totals of two texts. */
+export interface RemoteTextComparison {
+  hunks: RemoteDiffHunk[];
+  coarse: boolean;
+  added: number;
+  deleted: number;
+}
+
+/** File-level remote comparison shaped like upstream WorkspaceFileDiff. */
+export type RemoteFileDiff =
+  | {
+    kind: "text";
+    path: string;
+    display: string;
+    before: boolean;
+    after: boolean;
+    hunks: RemoteDiffHunk[];
+    coarse: boolean;
+  }
+  | { kind: "binary"; path: string; display: string }
+  | { kind: "oversized"; path: string; display: string };
+
+/** A side's text with every line terminated, so the last line compares by content alone. */
+function terminated(text: string): string {
+  return text === "" || text.endsWith("\n") ? text : `${text}\n`;
+}
+
+/** Content lines of a terminated text; empty text is zero lines. */
+function diffLines(text: string): string[] {
+  return text === "" ? [] : text.slice(0, -1).split("\n");
+}
+
+/**
+ * Compare two full-file texts with jsdiff's mature structuredPatch. A null
+ * side means the file was absent. Exceeding `timeoutMs` degrades to one hunk
+ * that deletes every old line and adds every new line.
+ *
+ * @param before - turn-start text, or null when absent.
+ * @param after - turn-end text, or null when absent.
+ * @param timeoutMs - line-comparison timeout in milliseconds.
+ */
+export function compareRemoteText(before: string | null, after: string | null, timeoutMs = 100): RemoteTextComparison {
+  const oldText = terminated(before ?? "");
+  const newText = terminated(after ?? "");
+  const patch = structuredPatch("", "", oldText, newText, undefined, undefined, { context: 3, timeout: timeoutMs });
+  let hunks: RemoteDiffHunk[];
+  let coarse = false;
+  if (patch === undefined) {
+    coarse = true;
+    const oldLines = diffLines(oldText);
+    const newLines = diffLines(newText);
+    hunks = [{
+      oldStart: 1,
+      oldLines: oldLines.length,
+      newStart: 1,
+      newLines: newLines.length,
+      lines: [...oldLines.map((line) => `-${line}`), ...newLines.map((line) => `+${line}`)],
+    }];
+  } else {
+    hunks = patch.hunks.map(({ oldStart, oldLines, newStart, newLines, lines }) => ({
+      oldStart,
+      oldLines,
+      newStart,
+      newLines,
+      lines: [...lines],
+    }));
+  }
+  let added = 0;
+  let deleted = 0;
+  for (const hunk of hunks) {
+    for (const line of hunk.lines) {
+      if (line.startsWith("+")) added += 1;
+      else if (line.startsWith("-")) deleted += 1;
+    }
+  }
+  return { hunks, coarse, added, deleted };
+}
 
 /**
  * Parse complete `git diff-tree -r -M -z --numstat` stdout. Rename records
@@ -129,6 +217,45 @@ export class RemoteChangeRecorder {
     const blob = await this.git.blobText(root, snapshot, location.oid, options.maxBytes, options.signal);
     if (blob.truncated) return { kind: "too-large", size: location.size, oid: location.oid };
     return { kind: "text", size: location.size, oid: location.oid, text: blob.stdout };
+  }
+
+  /**
+   * Compare both sides of one changed file into unified-diff hunks. Binary,
+   * NUL-containing, or oversized sides return the corresponding no-lines
+   * variant instead of decoding arbitrary data.
+   *
+   * @param root - repository root on the execution host.
+   * @param record - baseline/after record.
+   * @param entry - changed-file entry from {@link record.entries}.
+   * @param options - max file bytes, line-diff timeout and cancellation.
+   */
+  async diff(
+    root: string,
+    record: RemoteChangeRecord,
+    entry: RemoteChangeEntry,
+    options: { maxBytes: number; diffTimeoutMs?: number; signal: AbortSignal },
+  ): Promise<RemoteFileDiff> {
+    const display = entry.path;
+    if (entry.binary) return { kind: "binary", path: entry.path, display };
+    const before = await this.content(root, record, entry, "before", options);
+    const after = await this.content(root, record, entry, "after", options);
+    if (before.kind === "too-large" || after.kind === "too-large") return { kind: "oversized", path: entry.path, display };
+    if (before.kind === "binary" || after.kind === "binary" || before.kind === "other" || after.kind === "other") {
+      return { kind: "binary", path: entry.path, display };
+    }
+    const beforeText = before.kind === "text" ? before.text : null;
+    const afterText = after.kind === "text" ? after.text : null;
+    if (beforeText?.includes("\0") || afterText?.includes("\0")) return { kind: "binary", path: entry.path, display };
+    const comparison = compareRemoteText(beforeText, afterText, options.diffTimeoutMs ?? 100);
+    return {
+      kind: "text",
+      path: entry.path,
+      display,
+      before: beforeText !== null,
+      after: afterText !== null,
+      hunks: comparison.hunks,
+      coarse: comparison.coarse,
+    };
   }
 
   /** Remove both private snapshot scratch directories after the record is no longer needed. */

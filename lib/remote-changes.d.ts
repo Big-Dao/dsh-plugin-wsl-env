@@ -42,6 +42,49 @@ export type RemoteChangeContent = {
     oid: string;
     text: string;
 };
+/** One unified-diff hunk with three context lines. */
+export interface RemoteDiffHunk {
+    oldStart: number;
+    oldLines: number;
+    newStart: number;
+    newLines: number;
+    lines: string[];
+}
+/** Coarse-fallback facts and changed-line totals of two texts. */
+export interface RemoteTextComparison {
+    hunks: RemoteDiffHunk[];
+    coarse: boolean;
+    added: number;
+    deleted: number;
+}
+/** File-level remote comparison shaped like upstream WorkspaceFileDiff. */
+export type RemoteFileDiff = {
+    kind: "text";
+    path: string;
+    display: string;
+    before: boolean;
+    after: boolean;
+    hunks: RemoteDiffHunk[];
+    coarse: boolean;
+} | {
+    kind: "binary";
+    path: string;
+    display: string;
+} | {
+    kind: "oversized";
+    path: string;
+    display: string;
+};
+/**
+ * Compare two full-file texts with jsdiff's mature structuredPatch. A null
+ * side means the file was absent. Exceeding `timeoutMs` degrades to one hunk
+ * that deletes every old line and adds every new line.
+ *
+ * @param before - turn-start text, or null when absent.
+ * @param after - turn-end text, or null when absent.
+ * @param timeoutMs - line-comparison timeout in milliseconds.
+ */
+export declare function compareRemoteText(before: string | null, after: string | null, timeoutMs?: number): RemoteTextComparison;
 /**
  * Parse complete `git diff-tree -r -M -z --numstat` stdout. Rename records
  * carry an empty path followed by old and new paths; binary records use "-".
@@ -72,6 +115,21 @@ export declare class RemoteChangeRecorder {
         maxBytes: number;
         signal: AbortSignal;
     }): Promise<RemoteChangeContent>;
+    /**
+     * Compare both sides of one changed file into unified-diff hunks. Binary,
+     * NUL-containing, or oversized sides return the corresponding no-lines
+     * variant instead of decoding arbitrary data.
+     *
+     * @param root - repository root on the execution host.
+     * @param record - baseline/after record.
+     * @param entry - changed-file entry from {@link record.entries}.
+     * @param options - max file bytes, line-diff timeout and cancellation.
+     */
+    diff(root: string, record: RemoteChangeRecord, entry: RemoteChangeEntry, options: {
+        maxBytes: number;
+        diffTimeoutMs?: number;
+        signal: AbortSignal;
+    }): Promise<RemoteFileDiff>;
     /** Remove both private snapshot scratch directories after the record is no longer needed. */
     dispose(record: RemoteChangeRecord, signal: AbortSignal): Promise<void>;
 }

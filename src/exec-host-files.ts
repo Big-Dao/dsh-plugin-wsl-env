@@ -1,0 +1,164 @@
+/**
+ * Read-only WSL workspace file adapter over the official exec-host protocol.
+ *
+ * Uses only `ctx.execHosts.define` and the daemon-side `env.files` API that
+ * exist in the supported rc.4 line, so file-tree/preview work can start before
+ * the next upstream release exposes its host-side `ExecHostFiles` helper.
+ * Every run is read-only and every request is contained under one validated
+ * WSL-native workspace root.
+ *
+ * @module dsh-plugin-wsl-env/exec-host-files
+ */
+
+import { posix } from "node:path";
+import { z as zod } from "zod";
+import type { ExecHostHandle, ExecHostRegistry, ExecHostRunner } from "@deepseek-ai/dsh-exec-host";
+import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
+import { isPosixAbsolute, linuxPathContains } from "./paths.js";
+
+const entrySchema = zod.object({
+  name: zod.string(),
+  type: zod.enum(["file", "directory", "other"]),
+  size: zod.number().optional(),
+});
+
+const listingSchema = zod.object({
+  path: zod.string(),
+  entries: zod.array(entrySchema),
+});
+
+const statSchema = zod.object({
+  path: zod.string(),
+  exists: zod.boolean(),
+  type: zod.enum(["file", "directory", "other"]).optional(),
+  size: zod.number().optional(),
+});
+
+const textSchema = zod.union([
+  zod.object({ kind: zod.literal("text"), path: zod.string(), text: zod.string() }),
+  zod.object({ kind: zod.literal("missing"), path: zod.string() }),
+  zod.object({ kind: zod.literal("not-file"), path: zod.string(), type: zod.string() }),
+  zod.object({ kind: zod.literal("too-large"), path: zod.string(), size: zod.number() }),
+]);
+
+const bytesSchema = zod.object({
+  path: zod.string(),
+  bytes: zod.array(zod.number().int().min(0).max(255)),
+});
+
+/** Simplified row of one remote directory listing. */
+export type WslRemoteFilesEntry = zod.infer<typeof entrySchema>;
+
+/** Result of reading a remote WSL text file for preview. */
+export type WslRemoteTextResult = zod.infer<typeof textSchema>;
+
+/**
+ * Resolve a workspace-relative or absolute WSL path against a validated root
+ * and refuse any path that escapes the root.
+ *
+ * @param workspaceRoot - WSL-native workspace root.
+ * @param requested - absolute remote path or relative path below the root.
+ * @returns normalized absolute WSL path inside the workspace.
+ */
+export function resolveWslWorkspaceFilePath(workspaceRoot: string, requested: string): string {
+  const root = normalizeWslNativeDirectoryPath(workspaceRoot, "", "workspaceRoot");
+  if (root === undefined) throw new RangeError("exec-host-files: workspaceRoot is required");
+  if (requested.includes("\0")) throw new RangeError("exec-host-files: path contains NUL");
+  const candidate = isPosixAbsolute(requested) ? posix.normalize(requested) : posix.normalize(posix.join(root, requested));
+  if (!isPosixAbsolute(candidate) || !linuxPathContains(candidate, root)) {
+    throw new RangeError(`exec-host-files: path ${JSON.stringify(requested)} escapes workspace ${JSON.stringify(root)}`);
+  }
+  return candidate;
+}
+
+/** Read-only remote workspace files for one registered WSL execution host. */
+export class WslRemoteWorkspaceFiles {
+  readonly handle: ExecHostHandle;
+  readonly workspaceRoot: string;
+  private readonly listRun: ExecHostRunner<{ path: string }, { path: string; entries: WslRemoteFilesEntry[] }>;
+  private readonly statRun: ExecHostRunner<{ path: string }, { path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number }>;
+  private readonly textRun: ExecHostRunner<{ path: string; maxBytes: number }, WslRemoteTextResult>;
+  private readonly bytesRun: ExecHostRunner<{ path: string; maxBytes: number }, { path: string; bytes: number[] }>;
+
+  /**
+   * @param execHosts - official execution-host registry.
+   * @param handleName - registered WSL execution-host handle.
+   * @param workspaceRoot - WSL-native workspace root on that host.
+   */
+  constructor(execHosts: Pick<ExecHostRegistry, "define" | "handle">, handleName: string, workspaceRoot: string) {
+    const root = normalizeWslNativeDirectoryPath(workspaceRoot, "", "workspaceRoot");
+    if (root === undefined) throw new RangeError("exec-host-files: workspaceRoot is required");
+    this.handle = execHosts.handle(handleName);
+    this.workspaceRoot = root;
+    this.listRun = execHosts.define(async ({ path }, env) => {
+      const target = await env.files.resolve(path, { signal: env.signal });
+      const entries = await env.files.listDir(target, env.signal);
+      return {
+        path: env.files.processPath(target),
+        entries: entries.map((entry) => ({
+          name: entry.name,
+          type: entry.type,
+          ...(entry.size === undefined ? {} : { size: entry.size }),
+        })),
+      };
+    }, { result: listingSchema });
+    this.statRun = execHosts.define(async ({ path }, env) => {
+      const target = await env.files.resolve(path, { signal: env.signal });
+      const info = await env.files.stat(target, env.signal);
+      if (info === undefined) return { path: env.files.processPath(target), exists: false };
+      return {
+        path: env.files.processPath(target),
+        exists: true,
+        type: info.type,
+        ...(info.size === undefined ? {} : { size: info.size }),
+      };
+    }, { result: statSchema });
+    this.textRun = execHosts.define(async ({ path, maxBytes }, env) => {
+      const target = await env.files.resolve(path, { signal: env.signal });
+      const canonical = env.files.processPath(target);
+      const info = await env.files.stat(target, env.signal);
+      if (info === undefined) return { kind: "missing" as const, path: canonical };
+      if (info.type !== "file") return { kind: "not-file" as const, path: canonical, type: info.type };
+      if (info.size !== undefined && info.size > maxBytes) return { kind: "too-large" as const, path: canonical, size: info.size };
+      return { kind: "text" as const, path: canonical, text: await env.files.readText(target, env.signal) };
+    }, { result: textSchema });
+    this.bytesRun = execHosts.define(async ({ path, maxBytes }, env) => {
+      const target = await env.files.resolve(path, { signal: env.signal });
+      const bytes = await env.files.readBytes(target, env.signal, maxBytes);
+      return { path: env.files.processPath(target), bytes: Array.from(bytes) };
+    }, { result: bytesSchema });
+  }
+
+  /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
+  async listDirectory(path: string, signal: AbortSignal): Promise<{ path: string; entries: WslRemoteFilesEntry[] }> {
+    return this.listRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path) }, {
+      signal,
+      sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
+    });
+  }
+
+  /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
+  async statPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number }> {
+    return this.statRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path) }, {
+      signal,
+      sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
+    });
+  }
+
+  /** @param path - remote absolute or workspace-relative path. @param options - byte cap and cancellation. */
+  async readText(path: string, options: { maxBytes: number; signal: AbortSignal }): Promise<WslRemoteTextResult> {
+    return this.textRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path), maxBytes: options.maxBytes }, {
+      signal: options.signal,
+      sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
+    });
+  }
+
+  /** @param path - remote absolute or workspace-relative path. @param options - byte cap and cancellation. */
+  async readBytes(path: string, options: { maxBytes: number; signal: AbortSignal }): Promise<{ path: string; bytes: Uint8Array }> {
+    const result = await this.bytesRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path), maxBytes: options.maxBytes }, {
+      signal: options.signal,
+      sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
+    });
+    return { path: result.path, bytes: Uint8Array.from(result.bytes) };
+  }
+}

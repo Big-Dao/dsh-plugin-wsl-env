@@ -1,0 +1,99 @@
+/**
+ * Tests for the read-only WSL remote workspace file adapter.
+ *
+ *   node --test test/exec-host-files.test.mjs
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { resolveWslWorkspaceFilePath, WslRemoteWorkspaceFiles } from "../lib/exec-host-files.js";
+
+const ROOT = "/home/u/project";
+const SIGNAL = new AbortController().signal;
+
+function fakeRegistry() {
+  /** @type {Array<{ handle: string, args: any, options: any }>} */
+  const calls = [];
+  const files = {
+    /** @param {string} path */
+    async resolve(path) { return { targetKey: `k:${path}`, displayPath: path }; },
+    /** @param {{ displayPath: string }} target */
+    processPath(target) { return target.displayPath; },
+    async listDir() {
+      return [
+        { name: "src", type: "directory", target: { targetKey: "k", displayPath: "src" } },
+        { name: "readme.md", type: "file", size: 12, target: { targetKey: "k", displayPath: "readme.md" } },
+      ];
+    },
+    /** @param {{ displayPath: string }} target */
+    async stat(target) {
+      if (target.displayPath.endsWith("missing")) return undefined;
+      return { version: "v1", type: "file", size: target.displayPath.endsWith("big") ? 99 : 5 };
+    },
+    async readText() { return "hello"; },
+    async readBytes() { return Uint8Array.from([1, 2, 3]); },
+  };
+  const execHosts = {
+    /** @param {string} name */
+    handle(name) { return name; },
+    /**
+     * @param {(...args: any[]) => Promise<unknown>} fn
+     * @param {{ result: { parse: (value: unknown) => any } }} options
+     */
+    define(fn, options) {
+      /**
+       * @param {string} handle
+       * @param {any} args
+       * @param {any} runOptions
+       */
+      return async (handle, args, runOptions) => {
+        calls.push({ handle, args, options: runOptions });
+        return options.result.parse(await fn(args, { files, signal: runOptions.signal }));
+      };
+    },
+  };
+  return { execHosts, calls };
+}
+
+test("workspace-relative paths stay inside the WSL root and reject traversal", () => {
+  assert.equal(resolveWslWorkspaceFilePath(ROOT, "src/app.ts"), "/home/u/project/src/app.ts");
+  assert.equal(resolveWslWorkspaceFilePath(ROOT, "/home/u/project/src/../readme.md"), "/home/u/project/readme.md");
+  assert.throws(() => resolveWslWorkspaceFilePath(ROOT, "../secret"), /escapes workspace/u);
+  assert.throws(() => resolveWslWorkspaceFilePath(ROOT, "/home/u/other/file"), /escapes workspace/u);
+  assert.throws(() => resolveWslWorkspaceFilePath(ROOT, "/home/u/project-other/file"), /escapes workspace/u);
+  assert.throws(() => resolveWslWorkspaceFilePath(ROOT, "a\0b"), /NUL/u);
+  assert.throws(() => resolveWslWorkspaceFilePath("/mnt/c/project", "a"), /WSL-native/u);
+});
+
+test("read-only adapter lists, stats, reads text and bytes with a read-only policy", async () => {
+  const { execHosts, calls } = fakeRegistry();
+  const files = new WslRemoteWorkspaceFiles(/** @type {any} */ (execHosts), "wsl-ubuntu", ROOT);
+  const listed = await files.listDirectory("src", SIGNAL);
+  assert.equal(listed.path, "/home/u/project/src");
+  assert.deepEqual(listed.entries, [
+    { name: "src", type: "directory" },
+    { name: "readme.md", type: "file", size: 12 },
+  ]);
+  assert.equal((await files.statPath("missing", SIGNAL)).exists, false);
+  assert.equal((await files.statPath("readme.md", SIGNAL)).type, "file");
+  assert.deepEqual(await files.readText("readme.md", { maxBytes: 10, signal: SIGNAL }), {
+    kind: "text", path: "/home/u/project/readme.md", text: "hello",
+  });
+  assert.deepEqual(await files.readText("big", { maxBytes: 10, signal: SIGNAL }), {
+    kind: "too-large", path: "/home/u/project/big", size: 99,
+  });
+  assert.deepEqual(await files.readText("missing", { maxBytes: 10, signal: SIGNAL }), {
+    kind: "missing", path: "/home/u/project/missing",
+  });
+  assert.deepEqual(await files.readBytes("readme.md", { maxBytes: 10, signal: SIGNAL }), {
+    path: "/home/u/project/readme.md", bytes: Uint8Array.from([1, 2, 3]),
+  });
+  assert.equal(calls.length, 7);
+  for (const call of calls) {
+    assert.equal(call.handle, "wsl-ubuntu");
+    assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: ROOT });
+    assert.equal(call.options.signal, SIGNAL);
+  }
+  await assert.rejects(() => files.listDirectory("../escape", SIGNAL), /escapes workspace/u);
+  assert.equal(calls.length, 7, "a refused path never reaches the remote runner");
+  assert.throws(() => new WslRemoteWorkspaceFiles(/** @type {any} */ (execHosts), "wsl-ubuntu", "/mnt/c/project"), /WSL-native/u);
+});

@@ -46,8 +46,13 @@ targetKey（或 path/cwd）是 \\wsl.localhost\<distro> UNC
 Windows 宿主上的 POSIX 绝对路径（displayPath 形态，如 /home/...）
   → 同上：它在宿主没有合法含义（宿主会解析到进程盘符 C:\home\...），
     是 distro 路径的坐标；POSIX 宿主上同一写法仍是宿主路径
-否则（盘符、相对路径解析到盘符）
-  → super（宿主 LocalFileSystem：NTFS 原生，含 chokidar watch）
+显式宿主路径（盘符 Z:\…、C:\… 或非 WSL UNC 共享，哪怕 cwd 是 WSL UNC）
+  → super（宿主 LocalFileSystem）：发行版里没有 Windows 盘符；显式宿主坐标
+    优先于 cwd，否则 WSL 会话中指向映射盘的原生 Windows 路径会被送进
+    Linux 后端并报 no entry
+相对路径（其余无自身坐标的输入）
+  → 继承 cwd 的坐标系：cwd 是 WSL UNC 或 Windows 上的 POSIX 绝对 → distro；
+    否则 super（宿主 LocalFileSystem：NTFS 原生，含 chokidar watch）
 ```
 
 一个 `WslFileSystem` 实例内部再按 UNC 的 distro 选择自己的 substrate、agent 与
@@ -62,7 +67,7 @@ home 缓存，所以同一个根平面可以同时服务多个发行版；`distr
 
 | 操作 | 判据 | distro 侧 | 宿主侧 |
 |---|---|---|---|
-| resolve / lstat | path 或 cwd 的坐标 | substrate resolve/lstat | super |
+| resolve / lstat | path 的显式坐标优先（WSL → distro，宿主盘符/非 WSL UNC → super）；否则继承 cwd 的坐标 | substrate resolve/lstat | super |
 | stat / listDir / readText / streamText / readBytes / readByteRange | targetKey 坐标 | substrate 对应操作 | super |
 | watch | targetKey 坐标 | distro inotify 或轮询（粗粒度失效） | chokidar |
 | writeText / editText | targetKey 坐标 | distro 写（substrate 守卫 + confined agent 内核强制） | super |
@@ -177,7 +182,7 @@ export `./fs-routing`）。config 承载两侧旋钮：宿主侧 `cwd`/`diffBasi
   抛错，缺 `sandboxPolicy` 注入会让构造抛错，三处回归都由该检查钉住。
   12/12 通过。
 - `node test/fs-routing.test.mjs`：覆盖纯谓词与路径助手（`targetIsDistro`/
-  `distroContains`/`inputIsDistro`/`linuxJoin`）；类本体改由上一项的组合测试经
+  `distroContains`/`inputIsDistro`/`inputIsExplicitHostPath`/`rawPathRoutesToDistro`/`linuxJoin`）；类本体改由上一项的组合测试经
   服务代理覆盖。该文件自 2026-10-19 起已在 `test:unit` 与 `test:coverage`
   清单里（`docs/REQUIREMENTS.zh.md` 的 OI-7，已解决）。
 - 真机探针全套（`test/probe/run-all-when-closed.sh --include-fs`，含

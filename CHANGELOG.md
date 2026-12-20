@@ -254,13 +254,12 @@ were part of the record.
   distinguish network/proxy failures, insufficient disk space, and checksum
   mismatches while retaining the original diagnostic message.
 
-- **Preview tabs use native WSL absolute paths, including resource metadata.**
-  `WslRoutingFileSystem.processPath` now returns the mapped remote POSIX path
-  for targets under the remote placeholder store. `workspaceFiles.stat/read/
-  readBytes/changes` and the independent `file` resource provider therefore
-  yield `/home/...` absolute paths at the Host source; client display wrappers
-  no longer need to catch up before a preview tab opens. Ordinary host and
-  WSL-UNC paths keep their existing behavior.
+- **Host `processPath` remains the placeholder path.** A temporary change made
+  it return the remote POSIX path to fix preview metadata, but real wizard
+  acceptance showed `session/workspace-attach-failed`: new sessions derived
+  `/home/...` and could not attach to the registered placeholder workspace.
+  The global override was reverted; native remote paths stay in the display
+  adapter and marker layer instead.
 
 - **Remote path mapping works for cold sessions too.** The resolve route now
   accepts the placeholder cwd from the client snapshot as a fallback hint;

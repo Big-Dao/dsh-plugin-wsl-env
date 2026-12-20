@@ -8,6 +8,9 @@ import {
   managedElectronUploadScript,
   installManagedElectron,
   ensureElectronRuntime,
+  reportRuntimeProgress,
+  runtimePreparationSnapshots,
+  resetRuntimePreparation,
 } from "../lib/environment-wsl-core.js";
 
 test("managed Electron build pins official Linux archives and validates overrides", () => {
@@ -78,4 +81,28 @@ test("ensureElectronRuntime can provision the Host's pinned Electron release", a
   const result = await ensureElectronRuntime({ distro: "ubuntu", expectedV8, run, install: async () => { installed = true; return "/home/u/.cache/electron"; } });
   assert.equal(installed, true);
   assert.equal(result, "/home/u/.cache/electron");
+});
+
+test("managed Electron preparation reports phase progress and latest per-distro state", async () => {
+  resetRuntimePreparation();
+  const payload = Buffer.from("verified archive placeholder");
+  const sha256 = createHash("sha256").update(payload).digest("hex");
+  const build = managedElectronBuildForArch("x86_64", "45.0.0", sha256);
+  /** @type {string[]} */
+  const phases = [];
+  const onProgress = (/** @type {{ phase: string }} */ event) => phases.push(event.phase);
+  const installed = await installManagedElectron({
+    distro: "ubuntu", build, runShell: async () => "", fetchBytes: async () => payload,
+    copyArchive: async () => "/home/u/.cache/electron/45.0.0/electron", onProgress,
+  });
+  assert.equal(installed, "/home/u/.cache/electron/45.0.0/electron");
+  assert.deepEqual(phases, ["verifying", "installing", "ready"]);
+  reportRuntimeProgress({ distro: "ubuntu", phase: "downloading", loadedBytes: 42, totalBytes: 100, timestamp: 1 });
+  reportRuntimeProgress({ distro: "ubuntu", phase: "error", message: "offline", timestamp: 2 });
+  reportRuntimeProgress({ distro: "debian", phase: "ready", timestamp: 3 });
+  assert.deepEqual(runtimePreparationSnapshots(), [
+    { distro: "ubuntu", phase: "error", message: "offline", timestamp: 2 },
+    { distro: "debian", phase: "ready", timestamp: 3 },
+  ]);
+  resetRuntimePreparation();
 });

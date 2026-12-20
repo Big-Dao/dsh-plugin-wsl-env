@@ -844,6 +844,7 @@ export async function installManagedElectron(options: InstallManagedElectronOpti
     emit({ phase: "installing", loadedBytes: bytes.length, totalBytes: bytes.length });
     const installed = (await copyArchive(managedElectronUploadScript(build), bytes, options.signal)).trim();
     if (installed.length === 0) throw new Error("the Electron upload installer returned an empty path");
+    emit({ phase: "ready", loadedBytes: bytes.length, totalBytes: bytes.length });
     return installed;
   } catch (error) {
     if (options.signal?.aborted) throw error;

@@ -108,6 +108,9 @@ importers:
       mdast-util-from-markdown:
         specifier: 2.1.0
         version: 2.1.0
+      micromark-util-decode-string:
+        specifier: 2.0.1
+        version: 2.0.1
       playwright:
         specifier: 1.65.0
         version: 1.65.0

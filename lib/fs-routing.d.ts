@@ -104,6 +104,31 @@ export declare function targetIsDistro(targetKey: string): boolean;
  */
 export declare function inputIsDistro(value: string | undefined, platform?: NodeJS.Platform): boolean;
 /**
+ * Whether a raw path is explicitly in the Windows host's coordinate system,
+ * independent of the working directory: a drive-letter path or a non-WSL UNC
+ * share. A mapped WSL drive (`Z:\home\…`) is such a host path even when the
+ * Session's working directory is a distro UNC; sending it to the Linux
+ * backend would ask the distro to resolve a drive letter it cannot see.
+ *
+ * @param value - a path in any coordinate system, or undefined.
+ * @returns true for an explicit host drive or foreign UNC path.
+ */
+export declare function inputIsExplicitHostPath(value: string | undefined): boolean;
+/**
+ * Choose the backend for a raw path or a relative path under `cwd`.
+ *
+ * An explicit distro path wins, and an explicit host path wins over a distro
+ * `cwd`; only a relative path inherits its working directory's world. This is
+ * the resolve/lstat routing rule; resolved targets continue to follow their
+ * `targetKey`.
+ *
+ * @param path - caller-supplied path.
+ * @param cwd - optional caller-supplied base directory.
+ * @param platform - host platform, injectable for tests.
+ * @returns true when the distro backend must serve the call.
+ */
+export declare function rawPathRoutesToDistro(path: string | undefined, cwd: string | undefined, platform?: NodeJS.Platform): boolean;
+/**
  * The root-plane filesystem with coordinate routing.
  *
  * The distro backend is built lazily on the first routed target, sharing this

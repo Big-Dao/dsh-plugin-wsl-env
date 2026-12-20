@@ -56,6 +56,7 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env/status",
   "dsh-plugin-wsl-env/subprocess",
   "dsh-plugin-wsl-env/update-check",
+  "dsh-plugin-wsl-env/windows-paths",
   "dsh-plugin-wsl-env/wsl-doctor-command",
   "dsh-plugin-wsl-env/worktree-grants",
 ];

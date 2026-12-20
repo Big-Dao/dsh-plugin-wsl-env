@@ -91,6 +91,12 @@ function buildClient(destDir) {
     format: "iife",
     platform: "browser",
     target: ["es2022"],
+    // The Markdown link parser shares micromark's entity decoder. Its browser
+    // export creates an element at import time, which breaks plain loader
+    // sandboxes and is unnecessary here: bundle its pure data-table decoder.
+    alias: {
+      "decode-named-character-reference": join(ROOT, "node_modules", "decode-named-character-reference", "index.js"),
+    },
     charset: "utf8",
     banner: {
       js: [
@@ -106,6 +112,10 @@ function buildClient(destDir) {
   const normalized = first.text
     .replace(/\r\n/g, "\n")
     .replace(/^(\s*\/\/ )client\\[^\n]*/gm, (line) => line.replace(/\\/g, "/"))
+    // Bundled character-entity tables carry a literal tab in one string
+    // literal. Escaping it keeps the generated file within the repository's
+    // no-tab text rule without changing the runtime value.
+    .replace(/\t/g, "\\t")
     .replace(/[ \t]+$/gm, "");
   writeFileSync(join(destDir, "client.js"), normalized.endsWith("\n") ? normalized : `${normalized}\n`, "utf8");
 }

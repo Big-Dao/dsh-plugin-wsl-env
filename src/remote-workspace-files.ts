@@ -11,6 +11,7 @@
  */
 
 import { readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
@@ -18,6 +19,19 @@ import { resolveWslWorkspaceFilePath, WslRemoteWorkspaceFiles } from "./exec-hos
 import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 
 const ID_RE = /^[0-9a-f]{16}$/u;
+
+/** Internal default placeholder store beneath the DSH home (no user config needed). */
+export function defaultRemoteWorkspaceStore(env: Readonly<Record<string, string | undefined>> = process.env, home: string = homedir()): string {
+  const dshHome = env.DSH_HOME?.trim() || join(home, ".dsh");
+  return join(dshHome, "remote-workspaces");
+}
+
+/** Empty config means the internal default store; an explicit path overrides it. */
+export function resolveRemoteWorkspaceStore(configured: string | undefined): string {
+  const explicit = (configured ?? "").trim();
+  return explicit.length > 0 ? explicit : defaultRemoteWorkspaceStore();
+}
+
 
 /** Why a local path inside the remote workspace store cannot be mapped. */
 export type RemoteWorkspaceMarkerErrorCode = "REMOTE_WORKSPACE_UNKNOWN" | "REMOTE_WORKSPACE_INVALID";

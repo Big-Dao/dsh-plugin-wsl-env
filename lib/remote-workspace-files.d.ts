@@ -10,6 +10,10 @@
  * @module dsh-plugin-wsl-env/remote-workspace-files
  */
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
+/** Internal default placeholder store beneath the DSH home (no user config needed). */
+export declare function defaultRemoteWorkspaceStore(env?: Readonly<Record<string, string | undefined>>, home?: string): string;
+/** Empty config means the internal default store; an explicit path overrides it. */
+export declare function resolveRemoteWorkspaceStore(configured: string | undefined): string;
 /** Why a local path inside the remote workspace store cannot be mapped. */
 export type RemoteWorkspaceMarkerErrorCode = "REMOTE_WORKSPACE_UNKNOWN" | "REMOTE_WORKSPACE_INVALID";
 /** A local path inside the remote workspace store has no usable marker. */

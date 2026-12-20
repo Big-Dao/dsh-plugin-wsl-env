@@ -39,7 +39,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import z from "@deepseek-ai/schemastery";
-import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { installMessagesLocale, t } from "./messages.js";
@@ -298,9 +298,9 @@ export function createOpenInAppHandler(deps: OpenInAppDeps): (request: Request) 
     const path = (body as { path?: unknown }).path;
     if (typeof path !== "string") return json({ error: t("openInAppPathMustBeString", {}) }, 400);
     let uri = editorUri(path);
-    if (uri === undefined && deps.remoteWorkspaceStore !== undefined && deps.resolveRemoteDistro !== undefined) {
+    if (uri === undefined && deps.resolveRemoteDistro !== undefined) {
       try {
-        const mapped = mapRemoteWorkspaceLocalPathSync(deps.remoteWorkspaceStore, path);
+        const mapped = mapRemoteWorkspaceLocalPathSync(deps.remoteWorkspaceStore ?? resolveRemoteWorkspaceStore(undefined), path);
         if (mapped !== undefined) {
           const distro = deps.resolveRemoteDistro(mapped.host);
           if (distro !== undefined && distro.length > 0) uri = remoteEditorUri(distro, mapped.remotePath);
@@ -401,7 +401,7 @@ export function apply(ctx: OpenInAppContext, config: OpenInAppConfig = {}): void
     if (connection === undefined) return;
     const handler = createOpenInAppHandler({
       launch: createLauncher(config),
-      remoteWorkspaceStore: config.remoteWorkspaceStore,
+      remoteWorkspaceStore: resolveRemoteWorkspaceStore(config.remoteWorkspaceStore),
       resolveRemoteDistro: (host) => {
         const registry = scope.get?.("execHosts") as { handle?: (name: string) => string; get?: (handle: string) => { displayName?: string } | undefined } | undefined;
         try {

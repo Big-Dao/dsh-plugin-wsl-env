@@ -446,7 +446,8 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 - 远程 turn 变更摘要依赖 git 仓库的私有 snapshot；非 git 工作区或 ignored
   文件的捕获语义尚未与上游 Layer A 完全对齐。
 - `workspaceChanges` 合并服务、`wsl-cwd-prompt`、`wsl-shell-env`、
-  `wsl-preflight`、`subprocess-wsl`、`fs-routing`、`file-reference-wsl` 都须
-  配置同一 `remoteWorkspaceStore`；默认空值不启用这些桥接。
+  `wsl-preflight`、`subprocess-wsl`、`fs-routing`、`file-reference-wsl` 统一解析
+  `remoteWorkspaceStore`：空值使用 `$DSH_HOME/remote-workspaces`，显式路径可覆盖；
+  只匹配该 store 下的占位路径，普通路径不受影响。
 - B2–B5 的完整能力（后台任务、Host-only 工具真正远程执行、subagent/worktree
   继承、多发行版矩阵和默认切换）仍未完成，不能宣称 Layer B 已可替代 Layer A。

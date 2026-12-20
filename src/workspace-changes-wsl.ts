@@ -18,6 +18,7 @@ import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 import { RemoteGitSnapshots, type RemoteGitSnapshot } from "./remote-git.js";
 import { RemoteChangeRecorder, type RemoteChangeEntry, type RemoteChangeRecord } from "./remote-changes.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /** Upstream config plus the placeholder store whose sessions use remote recording. */
 export interface Config extends upstream.Config {
@@ -94,7 +95,7 @@ export function apply(ctx: Context, config: Config): void {
   });
   upstream.apply(capture, config as upstream.Config);
 
-  const store = config.remoteWorkspaceStore.trim();
+  const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
   const lifetime = new AbortController();
   const states = new Map<object, SessionState>();
   const byId = new Map<string, SessionState>();

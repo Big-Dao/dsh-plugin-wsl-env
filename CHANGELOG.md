@@ -18,6 +18,14 @@ were part of the record.
 
 ### Added
 
+- **Internal default remote workspace store across bridge rows.**
+  Empty `remoteWorkspaceStore` now resolves to `$DSH_HOME/remote-workspaces`
+  (or `~/.dsh/remote-workspaces`) for fs routing, subprocess search/terminal,
+  workspace changes, file references, shell env, preflight, cwd prompt,
+  open-in-app and run-code guard; only paths under that placeholder store are
+  affected. The guard schema defaults to the same store, while explicit empty
+  on a direct guard call still disables it. Ordinary local/WSL UNC behavior is
+  unchanged.
 - **Zero-configuration defaults for the remote workspace route.**
   `defaultRemoteWorkspaceStore()` resolves `$DSH_HOME/remote-workspaces` (or
   `~/.dsh/remote-workspaces`), and the opt-in creation route defaults its

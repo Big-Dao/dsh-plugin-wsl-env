@@ -20,7 +20,7 @@ import {
   checkLegacyWslRemotePlaceholderWorkspace,
   type WslExecHostWorkspaceIssue,
 } from "./exec-host-workspace.js";
-import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { defaultRemoteWorkspaceStore, mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 
 /** Refused Layer B host selection: carries the stable workspace issue code. */
 export class WslExecHostWorkspaceError extends Error {
@@ -149,7 +149,7 @@ export const inject = ["workingDirectory"];
  *
  * @param ctx - Cordis Host context.
  */
-export const Config = z.object({ remoteWorkspaceStore: z.string().default("") });
+export const Config = z.object({ remoteWorkspaceStore: z.string().default(defaultRemoteWorkspaceStore()) });
 export function apply(ctx: Context, config: { remoteWorkspaceStore?: string } = {}): void {
   ctx.inject(["toolExecHosts", "execHosts"], (scope) => {
     const service = scope.get("toolExecHosts") as LegacyExecHostService | undefined;

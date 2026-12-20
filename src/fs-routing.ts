@@ -113,8 +113,8 @@ function normalizeLinuxPath(path: string): string {
 }
 
 /** Stable metadata token for a remote-workspace file at the read-only seam. */
-function remoteVersion(path: string, type?: string, size?: number): FsVersion {
-  return `remote:${type ?? "missing"}:${size ?? "-"}:${path}` as FsVersion;
+function remoteVersion(path: string, type?: string, size?: number, version?: string): FsVersion {
+  return (version !== undefined ? `remote:${version}:${path}` : `remote:${type ?? "missing"}:${size ?? "-"}:${path}`) as FsVersion;
 }
 
 /**
@@ -308,7 +308,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
       const info = await router.lstatPath(absolute, signal ?? new AbortController().signal);
       if (info !== undefined) {
         return info.exists
-          ? { version: remoteVersion(info.path, info.type, info.size), type: info.type ?? "other", ...(info.size === undefined ? {} : { size: info.size }) } satisfies FsPathInfo
+          ? { version: remoteVersion(info.path, info.type, info.size, info.version), type: info.type ?? "other", ...(info.size === undefined ? {} : { size: info.size }) } satisfies FsPathInfo
           : undefined;
       }
     }
@@ -326,7 +326,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
       const info = await router.statPath(String(target.targetKey), signal ?? new AbortController().signal);
       if (info !== undefined) {
         return info.exists
-          ? { version: remoteVersion(info.path, info.type, info.size), type: info.type ?? "other", ...(info.size === undefined ? {} : { size: info.size }) } satisfies FsInfo
+          ? { version: remoteVersion(info.path, info.type, info.size, info.version), type: info.type ?? "other", ...(info.size === undefined ? {} : { size: info.size }) } satisfies FsInfo
           : undefined;
       }
     }
@@ -423,7 +423,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
             name: entry.name,
             type: entry.type,
             target: { targetKey: child as FsTarget["targetKey"], displayPath: child },
-            version: remoteVersion(join(result.location.remotePath, entry.name), entry.type, entry.size),
+            version: remoteVersion(join(result.location.remotePath, entry.name), entry.type, entry.size, entry.version),
             ...(entry.size === undefined ? {} : { size: entry.size }),
           };
         });
@@ -554,14 +554,14 @@ export class WslRoutingFileSystem extends LocalFileSystem {
       const local = String(target.targetKey);
       if (await router.resolve(local) !== undefined) {
         const initial = await router.statPath(local, signal);
-        let last = initial === undefined ? "missing" : String(remoteVersion(initial.path, initial.type, initial.size));
+        let last = initial === undefined ? "missing" : String(remoteVersion(initial.path, initial.type, initial.size, initial.version));
         let busy = false;
         let disposed = false;
         const timer = setInterval(() => {
           if (busy || disposed) return;
           busy = true;
           void router.statPath(local, AbortSignal.timeout(10_000)).then((next) => {
-            const current = next === undefined ? "missing" : String(remoteVersion(next.path, next.type, next.size));
+            const current = next === undefined ? "missing" : String(remoteVersion(next.path, next.type, next.size, next.version));
             if (!disposed && current !== last) {
               last = current;
               changed();

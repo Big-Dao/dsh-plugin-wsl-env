@@ -27,7 +27,7 @@ function remoteInfo(localPath) {
 function routerFixture() {
   /** @type {Array<{ op: string, path: string }>} */
   const calls = [];
-  const state = { size: 5 };
+  const state = { size: 5, version: "v1" };
   const router = {
     /** @param {string} localPath */
     async resolve(localPath) {
@@ -38,7 +38,7 @@ function routerFixture() {
       calls.push({ op: "stat", path: localPath });
       const mapped = remoteInfo(localPath);
       if (localPath.endsWith("/missing")) return { location: mapped, path: mapped.remotePath, exists: false };
-      return { path: mapped.remotePath, exists: true, type: localPath === PLACEHOLDER ? "directory" : "file", size: state.size };
+      return { path: mapped.remotePath, exists: true, type: localPath === PLACEHOLDER ? "directory" : "file", size: state.size, version: state.version };
     },
     /** @param {string} localPath */
     async lstatPath(localPath) {
@@ -85,7 +85,7 @@ test("root fs routes remote placeholder stat/lstat/list/read through the remote 
   const { fs, calls } = routerFixture();
   const dir = await fs.stat(target(PLACEHOLDER), SIGNAL);
   assert.equal(dir?.type, "directory");
-  assert.match(String(dir?.version), /^remote:directory:/u);
+  assert.match(String(dir?.version), /^remote:v1:/u);
   const link = await fs.lstat(join(PLACEHOLDER, "link"), { cwd: STORE }, SIGNAL);
   assert.equal(link?.type, "symlink");
   assert.equal(await fs.stat(target(join(PLACEHOLDER, "missing")), SIGNAL), undefined);
@@ -134,7 +134,8 @@ test("remote workspace watch polls metadata and invalidates on a changed remote 
     assert.equal(error, undefined);
     resolveChanged();
   }, controller.signal);
-  state.size = 6;
+  // Same size, only the backend freshness token changes; watch must use it.
+  state.version = "v2";
   await Promise.race([
     changed,
     new Promise((_resolve, reject) => setTimeout(() => reject(new Error("remote watch did not invalidate")), 2500)),

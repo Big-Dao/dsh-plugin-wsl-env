@@ -19,6 +19,7 @@ declare const entrySchema: zod.ZodObject<{
         other: "other";
     }>;
     size: zod.ZodOptional<zod.ZodNumber>;
+    version: zod.ZodOptional<zod.ZodString>;
 }, zod.core.$strip>;
 declare const textSchema: zod.ZodUnion<readonly [zod.ZodObject<{
     kind: zod.ZodLiteral<"text">;
@@ -86,6 +87,7 @@ export declare class WslRemoteWorkspaceFiles {
         exists: boolean;
         type?: "file" | "directory" | "other";
         size?: number;
+        version?: string;
     }>;
     /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
     lstatPath(path: string, signal: AbortSignal): Promise<{
@@ -93,6 +95,7 @@ export declare class WslRemoteWorkspaceFiles {
         exists: boolean;
         type?: "file" | "directory" | "symlink" | "other";
         size?: number;
+        version?: string;
     }>;
     /** @param path - remote absolute or workspace-relative path. @param options - byte cap and cancellation. */
     readText(path: string, options: {

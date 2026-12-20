@@ -20,6 +20,7 @@ const entrySchema = zod.object({
   name: zod.string(),
   type: zod.enum(["file", "directory", "other"]),
   size: zod.number().optional(),
+  version: zod.string().optional(),
 });
 
 const listingSchema = zod.object({
@@ -32,6 +33,7 @@ const statSchema = zod.object({
   exists: zod.boolean(),
   type: zod.enum(["file", "directory", "other"]).optional(),
   size: zod.number().optional(),
+  version: zod.string().optional(),
 });
 
 const pathInfoSchema = zod.object({
@@ -39,6 +41,7 @@ const pathInfoSchema = zod.object({
   exists: zod.boolean(),
   type: zod.enum(["file", "directory", "symlink", "other"]).optional(),
   size: zod.number().optional(),
+  version: zod.string().optional(),
 });
 
 const textSchema = zod.union([
@@ -95,8 +98,8 @@ export class WslRemoteWorkspaceFiles {
   readonly handle: ExecHostHandle;
   readonly workspaceRoot: string;
   private readonly listRun: ExecHostRunner<{ path: string }, { path: string; entries: WslRemoteFilesEntry[] }>;
-  private readonly statRun: ExecHostRunner<{ path: string }, { path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number }>;
-  private readonly lstatRun: ExecHostRunner<{ path: string }, { path: string; exists: boolean; type?: "file" | "directory" | "symlink" | "other"; size?: number }>;
+  private readonly statRun: ExecHostRunner<{ path: string }, { path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number; version?: string }>;
+  private readonly lstatRun: ExecHostRunner<{ path: string }, { path: string; exists: boolean; type?: "file" | "directory" | "symlink" | "other"; size?: number; version?: string }>;
   private readonly textRun: ExecHostRunner<{ path: string; maxBytes: number }, WslRemoteTextResult>;
   private readonly bytesRun: ExecHostRunner<{ path: string; maxBytes: number }, { path: string; bytes: number[] }>;
   private readonly commandRun: ExecHostRunner<{ argv: string[]; cwd: string }, WslRemoteCommandResult>;
@@ -120,6 +123,7 @@ export class WslRemoteWorkspaceFiles {
           name: entry.name,
           type: entry.type,
           ...(entry.size === undefined ? {} : { size: entry.size }),
+          ...(entry.version === undefined ? {} : { version: String(entry.version) }),
         })),
       };
     }, { result: listingSchema });
@@ -132,6 +136,7 @@ export class WslRemoteWorkspaceFiles {
         exists: true,
         type: info.type,
         ...(info.size === undefined ? {} : { size: info.size }),
+        ...(info.version === undefined ? {} : { version: String(info.version) }),
       };
     }, { result: statSchema });
     this.lstatRun = execHosts.define(async ({ path }, env) => {
@@ -142,6 +147,7 @@ export class WslRemoteWorkspaceFiles {
         exists: true,
         type: info.type,
         ...(info.size === undefined ? {} : { size: info.size }),
+        ...(info.version === undefined ? {} : { version: String(info.version) }),
       };
     }, { result: pathInfoSchema });
     this.textRun = execHosts.define(async ({ path, maxBytes }, env) => {
@@ -180,7 +186,7 @@ export class WslRemoteWorkspaceFiles {
   }
 
   /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
-  async statPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number }> {
+  async statPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number; version?: string }> {
     return this.statRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path) }, {
       signal,
       sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
@@ -188,7 +194,7 @@ export class WslRemoteWorkspaceFiles {
   }
 
   /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
-  async lstatPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "symlink" | "other"; size?: number }> {
+  async lstatPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "symlink" | "other"; size?: number; version?: string }> {
     return this.lstatRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path) }, {
       signal,
       sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },

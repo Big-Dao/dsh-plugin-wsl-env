@@ -80,6 +80,7 @@ export declare class RemoteWorkspaceFilesRouter {
         exists: boolean;
         type?: "file" | "directory" | "other";
         size?: number;
+        version?: string;
         location: RemoteWorkspaceFileLocation;
     } | undefined>;
     /** @param localPath - local placeholder file or directory path. @param signal - cancellation. */
@@ -88,6 +89,7 @@ export declare class RemoteWorkspaceFilesRouter {
         exists: boolean;
         type?: "file" | "directory" | "symlink" | "other";
         size?: number;
+        version?: string;
         location: RemoteWorkspaceFileLocation;
     } | undefined>;
     /** @param localPath - local placeholder file path. @param options - byte cap and cancellation. */

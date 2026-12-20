@@ -32,7 +32,7 @@ import { readAccess, writeWslConsent } from "./access-store.js";
  * @param {unknown} value - a raw value or a Cordis proxy.
  * @returns {unknown} the raw implementation object.
  */
-function rawService(value) {
+export function rawService(value) {
   let current = value;
   for (let depth = 0; depth < 8; depth += 1) {
     const inner = current === null || (typeof current !== "object" && typeof current !== "function")
@@ -54,7 +54,7 @@ function rawService(value) {
  * @param {Function} wrapped - replacement function.
  * @returns {(() => void) | undefined} disposer, or undefined when not replaceable.
  */
-function replaceMethod(target, name, wrapped) {
+export function replaceMethod(target, name, wrapped) {
   const descriptor = Object.getOwnPropertyDescriptor(target, name);
   if (descriptor === undefined || ("value" in descriptor && descriptor.writable === true)) {
     const original = Reflect.get(target, name);

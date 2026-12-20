@@ -4006,6 +4006,151 @@
     return { RemoteWorkspaceEntry };
   }
 
+  // client/remote-workspace-display.js
+  var RESOLVE_PATH = "/api/wsl-env/remote-workspaces/resolve";
+  function remoteToLocalPath(m, path) {
+    if (path === m.remoteCwd) return m.localPath;
+    if (path.startsWith(m.remoteCwd + "/")) return m.localPath + "\\" + path.slice(m.remoteCwd.length + 1).split("/").join("\\");
+    return path;
+  }
+  function localToRemotePath(m, path) {
+    if (path === m.localPath) return m.remoteCwd;
+    if (path.toLowerCase().startsWith(m.localPath.toLowerCase() + "\\")) return m.remoteCwd + "/" + path.slice(m.localPath.length + 1).split("\\").join("/");
+    return path;
+  }
+  function installRemoteWorkspaceDisplay(ctx) {
+    const rawSessions = rawService(service(ctx, "sessions"));
+    const rawFiles = rawService(service(ctx, "remote.workspaceFiles"));
+    if (rawSessions === void 0 || rawSessions === null || typeof rawSessions !== "object" || rawFiles === void 0 || rawFiles === null || typeof rawFiles !== "object") return () => {
+    };
+    const mappings = /* @__PURE__ */ new Map();
+    const pending = /* @__PURE__ */ new Map();
+    const listeners = /* @__PURE__ */ new Set();
+    const originalGetSnapshot = Reflect.get(Reflect.get(rawSessions, "list"), "getSnapshot");
+    function ensureMapping(sessionId) {
+      if (mappings.has(sessionId) || pending.has(sessionId)) return;
+      const p = fetch(RESOLVE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId }) }).then((r) => r.ok ? r.json() : void 0).then((v) => {
+        const value = (
+          /** @type {Record<string, unknown>} */
+          v
+        );
+        if (value && value.sessionId === sessionId && typeof value.localPath === "string" && typeof value.remoteCwd === "string") mappings.set(sessionId, { localPath: value.localPath, remoteCwd: value.remoteCwd });
+      }).catch(() => {
+      }).finally(() => {
+        pending.delete(sessionId);
+        for (const listener of listeners) {
+          try {
+            listener();
+          } catch {
+          }
+        }
+      });
+      pending.set(sessionId, p);
+    }
+    const disposers = [];
+    const list = Reflect.get(rawSessions, "list");
+    const snapshotWrap = (original) => function() {
+      const snap = original.call(list);
+      if (snap === null || typeof snap !== "object") return snap;
+      const byId = {};
+      let changed = false;
+      for (const [id, row] of Object.entries(snap.byId ?? {})) {
+        const r = (
+          /** @type {Record<string, unknown>} */
+          row
+        );
+        const cwd = r.cwd;
+        if (isRemoteWorkspacePlaceholderPath(cwd)) {
+          ensureMapping(id);
+          const m = mappings.get(id);
+          if (m !== void 0) {
+            byId[id] = { ...r, cwd: m.remoteCwd, projectionValues: { ...r.projectionValues ?? {}, workingDirectory: m.remoteCwd } };
+            changed = true;
+            continue;
+          }
+        }
+        byId[id] = r;
+      }
+      if (!changed) return snap;
+      const projections = (
+        /** @type {Record<string, unknown>} */
+        { ...snap.projectionsBySession ?? {} }
+      );
+      for (const [id, val] of Object.entries(projections)) {
+        const m = mappings.get(id);
+        if (m === void 0) continue;
+        const v = (
+          /** @type {Record<string, unknown>} */
+          val
+        );
+        const vals = v?.values;
+        projections[id] = { ...v, values: { ...vals !== null && typeof vals === "object" ? vals : {}, workingDirectory: m.remoteCwd } };
+      }
+      return { ...snap, byId, projectionsBySession: projections };
+    };
+    let d = replaceMethod(list, "getSnapshot", snapshotWrap(originalGetSnapshot));
+    if (d) disposers.push(d);
+    d = replaceMethod(list, "subscribe", (original) => function(listener) {
+      listeners.add(listener);
+      const unsub = original.call(list, listener);
+      return () => {
+        listeners.delete(listener);
+        if (typeof unsub === "function") unsub();
+      };
+    });
+    if (d) disposers.push(d);
+    const mapObject = (value, m, fn) => {
+      if (typeof value === "string") return fn(m, value);
+      if (value !== null && typeof value === "object") {
+        let out = value;
+        for (const key of ["absolutePath", "path"]) {
+          const field = (
+            /** @type {Record<string, unknown>} */
+            value[key]
+          );
+          if (typeof field === "string") {
+            if (out === value) out = { ...value };
+            out[key] = fn(m, field);
+          }
+        }
+        return out;
+      }
+      return value;
+    };
+    for (const name of ["stat", "read", "readBytes", "list"]) {
+      d = replaceMethod(rawFiles, name, (original) => {
+        const wrapped = async function(sessionId, path, ...rest) {
+          ensureMapping(sessionId);
+          const waiting = pending.get(sessionId);
+          if (waiting !== void 0) await waiting;
+          let p = path;
+          const m = mappings.get(sessionId);
+          if (m !== void 0 && typeof path === "string") p = remoteToLocalPath(m, path);
+          const result = await original.call(rawFiles, sessionId, p, ...rest);
+          return m === void 0 ? result : mapObject(result, m, localToRemotePath);
+        };
+        return wrapped;
+      });
+      if (d) disposers.push(d);
+    }
+    d = replaceMethod(rawFiles, "changes", (original) => async function* (sessionId, path, lifetime) {
+      ensureMapping(sessionId);
+      const waiting = pending.get(sessionId);
+      if (waiting !== void 0) await waiting;
+      const m = mappings.get(sessionId);
+      const p = m && typeof path === "string" ? remoteToLocalPath(m, path) : path;
+      const stream = await original.call(rawFiles, sessionId, p, lifetime);
+      for await (const frame of stream) yield m === void 0 ? frame : mapObject(frame, m, localToRemotePath);
+    });
+    if (d) disposers.push(d);
+    return () => {
+      for (const undo of disposers.reverse()) undo();
+      listeners.clear();
+      mappings.clear();
+      pending.clear();
+    };
+  }
+
   // client/index.js
   platform.window.__ModuleLoader__.load({
     id: "dsh-plugin-wsl-env",
@@ -4103,6 +4248,9 @@
           });
           ctx.inject(["sessions"], (scope) => {
             scope.effect(() => installPresetConsentGuards2(ctx, { prompt: consentPrompt }), "wsl-env: Windows WSL consent guard");
+          });
+          ctx.inject(["sessions", "remote.workspaceFiles"], (scope) => {
+            scope.effect(() => installRemoteWorkspaceDisplay(ctx), "wsl-env: remote workspace path display");
           });
           ctx.inject(["contextMenus", "sessions"], (scope) => {
             scope.effect(() => scope.contextMenus.register({

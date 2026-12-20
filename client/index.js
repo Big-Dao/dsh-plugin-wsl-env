@@ -71,6 +71,7 @@ import { createAccessPrompt } from "./access-prompt.js";
 import { createPresetConsent } from "./preset-consent.js";
 import { registerDirectoryFlow } from "./directory-flow.js";
 import { createRemoteWorkspaceEntry } from "./remote-workspace-entry.js";
+import { installRemoteWorkspaceDisplay } from "./remote-workspace-display.js";
 
 platform.window.__ModuleLoader__.load({
   id: "dsh-plugin-wsl-env",
@@ -189,6 +190,9 @@ platform.window.__ModuleLoader__.load({
       // enforcement backstop for approved paths.
       ctx.inject(["sessions"], (scope) => {
         scope.effect(() => installPresetConsentGuards(ctx, { prompt: consentPrompt }), "wsl-env: Windows WSL consent guard");
+      });
+      ctx.inject(["sessions", "remote.workspaceFiles"], (scope) => {
+        scope.effect(() => installRemoteWorkspaceDisplay(ctx), "wsl-env: remote workspace path display");
       });
       // Session-header menu: open a distro workspace in VS Code through
       // Remote-WSL. The shipped "Open in app" item launches the same editor,

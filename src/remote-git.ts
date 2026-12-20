@@ -117,7 +117,9 @@ export class RemoteGitSnapshots {
         if (!/^[0-9a-f]{40,64}$/u.test(tree)) throw new Error("remote snapshot: git write-tree returned no tree id");
         return { root: repoRoot, gitDir, objects, scratch, tree };
       } catch (error) {
-        await cleanup();
+        // Preserve the original snapshot failure even when cancellation or a
+        // dropped daemon also makes the best-effort scratch cleanup fail.
+        await cleanup().catch(() => {});
         throw error;
       }
     }, { result: snapshotSchema });

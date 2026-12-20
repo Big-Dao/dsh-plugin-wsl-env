@@ -274,6 +274,7 @@ were part of the record.
 
 ### Fixed
 
+- **Explicit Windows paths keep the host backend under a WSL cwd.** Root `fs-routing` now sends a drive-letter path (`Z:\…`, `C:\…`) or a non-WSL UNC share to the host `LocalFileSystem` even when the Session cwd is a distro UNC; only a relative path inherits the cwd. Previously `resolve` / `lstat` sent those explicit host paths to the distro backend, which cannot resolve drive letters, so a mapped-drive file path failed with `no entry` in a WSL workspace.
 - **Remote change recording passes the native WSL cwd to snapshot finish.**
   Desktop diagnostics showed baseline succeeded, then `finish-starting` failed
   with `workspaceRoot "C:\\Users\\...\\remote-workspaces\\..." is a Windows

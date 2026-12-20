@@ -31,6 +31,7 @@ async function waitFor(ready) {
 
 test("real daemon snapshots git worktree into private objects, diffs and reads blobs remotely", { skip }, async () => {
   const root = mkdtempSync(join(tmpdir(), "dsh-remote-git-"));
+  let nonGit;
   const ctx = new Context();
   /** @type {Set<import("node:child_process").ChildProcess>} */
   const children = new Set();
@@ -133,9 +134,50 @@ test("real daemon snapshots git worktree into private objects, diffs and reads b
     await git.disposeSnapshot(after.scratch, signal);
     assert.equal(existsSync(before.scratch), false);
     assert.equal(existsSync(after.scratch), false);
+
+    // A plain non-git folder is captured into a private bare gitdir under the
+    // scratch directory. Its own filesystem must never gain a .git directory.
+    nonGit = mkdtempSync(join(tmpdir(), "dsh-remote-nongit-"));
+    writeFileSync(join(nonGit, "a.txt"), "one\n");
+    const plainBefore = await git.snapshot(nonGit, signal);
+    assert.equal(existsSync(join(nonGit, ".git")), false, "snapshot must not create .git in the user folder");
+    assert.equal(plainBefore.root, nonGit);
+    assert.ok(plainBefore.gitDir.startsWith(plainBefore.scratch));
+    writeFileSync(join(nonGit, "a.txt"), "two\n");
+    writeFileSync(join(nonGit, "b.txt"), "new\n");
+    const plainAfter = await git.snapshot(nonGit, signal);
+    assert.notEqual(plainAfter.tree, plainBefore.tree);
+    const plainDiff = await git.diffTrees(nonGit, plainBefore, plainAfter, signal);
+    assert.equal(plainDiff.truncated, false);
+    assert.ok(plainDiff.stdout.includes("a.txt"), plainDiff.stdout);
+    assert.ok(plainDiff.stdout.includes("b.txt"), plainDiff.stdout);
+    const located = await git.findBlob(nonGit, plainBefore, "a.txt", signal);
+    assert.equal(located.kind, "blob");
+    assert.deepEqual(await git.blobText(nonGit, plainBefore, located.kind === "blob" ? located.oid : "", 1024, signal), { stdout: "one\n", truncated: false, size: 4 });
+    assert.equal(existsSync(join(nonGit, ".git")), false, "diff and blob reads also leave the folder non-git");
+    const plainRecorder = new RemoteChangeRecorder(git);
+    const plainBaseline = await plainRecorder.begin(nonGit, signal);
+    writeFileSync(join(nonGit, "a.txt"), "three\n");
+    writeFileSync(join(nonGit, "c.txt"), "created\n");
+    const plainRecord = await plainRecorder.finish(nonGit, plainBaseline, signal);
+    assert.deepEqual(plainRecord.entries.map((entry) => entry.path).sort(), ["a.txt", "c.txt"]);
+    const plainModified = plainRecord.entries.find((entry) => entry.path === "a.txt");
+    assert.ok(plainModified !== undefined);
+    const plainHunk = await plainRecorder.diff(nonGit, plainRecord, plainModified, { maxBytes: 1024, signal });
+    assert.equal(plainHunk.kind, "text");
+    assert.deepEqual(plainHunk.kind === "text" ? plainHunk.hunks[0]?.lines : [], ["-two", "+three"]);
+    await plainRecorder.dispose(plainRecord, signal);
+    assert.equal(existsSync(plainRecord.before.scratch), false);
+    assert.equal(existsSync(plainRecord.after.scratch), false);
+    assert.equal(existsSync(join(nonGit, ".git")), false);
+    await git.disposeSnapshot(plainBefore.scratch, signal);
+    await git.disposeSnapshot(plainAfter.scratch, signal);
+    assert.equal(existsSync(plainBefore.scratch), false);
+    assert.equal(existsSync(plainAfter.scratch), false);
   } finally {
     await ctx.fiber.dispose();
     for (const child of children) child.kill("SIGTERM");
     rmSync(root, { recursive: true, force: true });
+    if (nonGit !== undefined) rmSync(nonGit, { recursive: true, force: true });
   }
 });

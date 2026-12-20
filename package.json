@@ -150,6 +150,10 @@
       "types": "./lib/status.d.ts",
       "default": "./lib/status.js"
     },
+    "./run-code-guard": {
+      "types": "./lib/run-code-guard.d.ts",
+      "default": "./lib/run-code-guard.js"
+    },
     "./workspace-changes-wsl": {
       "types": "./lib/workspace-changes-wsl.d.ts",
       "default": "./lib/workspace-changes-wsl.js"

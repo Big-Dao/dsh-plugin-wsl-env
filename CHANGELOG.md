@@ -18,6 +18,11 @@ were part of the record.
 
 ### Added
 
+- **Fail-closed `run_code` guard for remote WSL workspaces (B3).**
+  The new `run-code-guard` row uses `tools/pre-execute` to deny `run_code`
+  only when the Session's placeholder cwd maps into `remoteWorkspaceStore`;
+  host sessions and every other tool pass unchanged. This avoids model-authored
+  PTC code running on Windows before PTC can execute inside the execution host.
 - **Plugin-owned `workspaceChanges` replacement for rc.4 (authorized).**
   Disables the shipped `workspace-changes` row and mounts
   `workspace-changes-wsl`: upstream `apply()` is executed behind a capture

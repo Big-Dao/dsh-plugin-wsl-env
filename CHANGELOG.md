@@ -595,6 +595,11 @@ DSH `0.3.0-rc.4`.
 
 ### Changed
 
+- **Remote wizard recovery decisions are independently tested.**
+  Placeholder path normalization/existing-workspace lookup and rollback
+  selection (delete a newly created workspace, archive the new session under a
+  pre-existing workspace, report rollback failure) now live in a pure client
+  module with regression tests and are used by the wizard.
 - **The dev pins follow DSH `0.3.0-rc.4`.** The sixteen `dsh-*`
   `devDependencies` and the `pnpm-workspace.yaml` override list moved to
   `0.3.0-rc.4`; the vendor pins and the `>=0.3.0-rc.1` peer floors and

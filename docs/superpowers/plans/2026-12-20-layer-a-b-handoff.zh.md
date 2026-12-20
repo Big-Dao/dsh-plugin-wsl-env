@@ -2,6 +2,8 @@
 
 日期：2026-12-20。状态：规划，不改变当前默认行为。
 
+> **UX 优先修订**：普通用户不选择 Layer A/B，也不配置 `runtimeMode`。只选择工作区；系统按工作区类型自动、不可混用地选择内部引擎。此节取代文中任何用户模式开关草案。
+
 ## 目标与原则
 
 Layer A（`preset-wsl` / `wsl-shell` / `wsl-fs`）与 Layer B（官方
@@ -55,7 +57,7 @@ profile、同一个会话只能启用一个执行模式**。共享的只是底�
 
 ### H0 — 模式守卫与术语（先行）
 
-- 新增 profile 级 `runtimeMode: layer-a | layer-b` 配置行（默认 `layer-a`）。
+- 保留内部引擎枚举，但不提供用户开关；由工作区类型在创建会话时原子决定。
 - `layer-a`：要求 `remoteWorkspaceStore` 为空，B-only 行（exec-host、provider、tool-exec-host、client-ui-exec-host）禁用或不加载。
 - `layer-b`：要求非空 store，禁用 `preset-wsl` 与 auto-preset 的 WSL 选择，B-only 行由 mode 统一挂载。
 - doctor 增加 `mode.mixed`：发现两套执行面同时启用即 fail。
@@ -94,26 +96,12 @@ profile、同一个会话只能启用一个执行模式**。共享的只是底�
 - Layer A 继续作为 WSL UNC 原生工作区模式；不作为 B 的自动回退。
 - 默认切换需单独立项验收，不在 H0–H4 中顺手改默认。
 
-## 配置草案（尚未实现）
+## 用户交互（唯一入口）
 
-```yaml
-# 默认 Layer A
-- insert:
-    - id: wsl-runtime-mode
-      name: dsh-plugin-wsl-env/runtime-mode
-      config:
-        mode: layer-a
-```
+用户只看到“打开 WSL 文件夹”和通过正式入口创建“远程 WSL 工作区”两种工作区。
+工作区类型自动选择内部引擎，会话创建后不可切换；UI 不出现 A/B 模式开关、preset
+双选、Electron/V8/remoteWorkspaceStore 等技术项。高级配置仅作为开发者诊断，不进
+普通用户路径。远程 WSL 入口在主工作流齐全前只存在于实验门禁，普通 profile 不展示。
 
-```yaml
-# Layer B
-- insert:
-    - id: wsl-runtime-mode
-      name: dsh-plugin-wsl-env/runtime-mode
-      config:
-        mode: layer-b
-        remoteWorkspaceStore: 'C:\Users\andyz\.dsh\remote-workspaces'
-        electronRuntime: true
-```
-
-在模式守卫实现前，现有 profile 仍须手动只挂一套；真机已验证的 Electron runtime 与占位桥接不会自动把混合 profile 变成受支持配置。
+当前已落地的第一道互斥守卫：配置 Layer B `remoteWorkspaceStore` 后，旧 host 选择器
+拒绝 Layer A 的 WSL UNC 工作区绑定，不再允许两套执行面混用。

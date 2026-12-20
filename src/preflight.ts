@@ -42,8 +42,8 @@ import { dirname, join } from "node:path";
 import { isWslUnc } from "./paths.js";
 import { defaultDistro, listRunningDistros, runCapture } from "./wsl.js";
 import { distroOfUnc, isDefaultDistro, pinnedDistro } from "./distro-route.js";
-import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
+import { workspaceWslDistro } from "./shell-env.js";
 import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js";
 import { sessionScopeProblem, sessionScopeProbeScript, sessionScopeSweepScript } from "./session-scope.js";
 import { installMessagesLocale } from "./messages.js";
@@ -395,21 +395,19 @@ export async function apply(ctx: PreflightContext, config: PreflightConfig = {})
     // warn about a sandbox it never uses.
     const cwd = agent?.session?.header?.cwd;
     if (agent === undefined || cwd === undefined) return;
-    let remoteDistro: string | undefined;
-    if (!isWslUnc(cwd)) {
-      const store = (config.remoteWorkspaceStore ?? "").trim();
-      if (store.length === 0) return;
-      let mapped;
-      try { mapped = mapRemoteWorkspaceLocalPathSync(store, cwd); } catch { return; }
-      if (mapped === undefined) return;
+    const store = (config.remoteWorkspaceStore ?? "").trim();
+    const isLocalUnc = isWslUnc(cwd);
+    if (!isLocalUnc && store.length === 0) return;
+    const remoteDistro = isLocalUnc ? undefined : workspaceWslDistro(cwd, store, (host) => {
       const registry = ctx.get("execHosts") as { handle?: (name: string) => string; get?: (handle: string) => { displayName?: string } | undefined } | undefined;
       try {
-        const handle = registry?.handle?.(mapped.host) ?? mapped.host;
-        remoteDistro = registry?.get?.(handle)?.displayName?.trim();
+        const handle = registry?.handle?.(host) ?? host;
+        const display = registry?.get?.(handle)?.displayName?.trim();
+        if (display !== undefined && display.length > 0) return display;
       } catch { /* use the default handle naming below */ }
-      remoteDistro = remoteDistro && remoteDistro.length > 0 ? remoteDistro : distroFromWslHandle(mapped.host);
-      if (remoteDistro === undefined || remoteDistro.length === 0) return;
-    }
+      return distroFromWslHandle(host);
+    });
+    if (!isLocalUnc && remoteDistro === undefined) return;
     const pinned = pinnedDistro(config.distro);
     let distro = pinned ?? "";
     if (distro.length === 0) {

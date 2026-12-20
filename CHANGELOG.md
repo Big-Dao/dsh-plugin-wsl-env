@@ -23,7 +23,9 @@ were part of the record.
   functions through the official rc.4 `execHosts.define` + `env.files` API,
   validates WSL-native roots, confines relative/absolute requests to the
   workspace, caps text/byte reads and always runs with a read-only sandbox
-  policy. This is the transport-ready base for file-tree/preview/diff wiring.
+  policy. A real `dsh-exec-host/daemon.js` stdio composition test now proves
+  list/stat/text/bytes round-trips, truncation and traversal refusal without a
+  fake registry. This is the transport-ready base for file-tree/preview/diff wiring.
 - **B0 Layer B workspace-guard composition probe.** The closed-app suite now
   mounts the compiled `exec-host-workspace-guard` row in a real Cordis Context
   with the real `ExecHostRegistry`, proving a Windows workspace is refused

@@ -18,6 +18,15 @@ were part of the record.
 
 ### Added
 
+- **Opt-in matching-Electron V8 runtime for rc.4 WSL execution hosts.**
+  `environment-wsl-config` and `environment-wsl` accept `daemonRuntime:
+  "electron"`, `electronPath`, `electronVersion`, `electronSha256` and
+  `electronSource`. Electron mode runs daemon.js under a Linux Electron binary
+  with `ELECTRON_RUN_AS_NODE=1` and fails closed unless its V8 build exactly
+  matches the Desktop Host (and its Node satisfies the daemon range). Missing
+  runtimes can be downloaded from official Electron releases with SHA-256
+  verification (44.11.5 linux-x64/arm64 pinned) and extracted into the WSL
+  cache. Default `daemonRuntime: "node"` behavior is unchanged.
 - **Legacy WSL host selector can bind remote-workspace placeholders (B0 bridge).**
   `exec-host-workspace-guard` accepts `remoteWorkspaceStore`; a placeholder
   marker matching the selected confined WSL host and a remote cwd inside the

@@ -58,6 +58,16 @@ export interface WslEnvironmentConfig {
   writableRootsByDistro?: Record<string, string[]>;
   /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
   readonlySubpaths: string[];
+  /** Daemon runtime: official Node or Electron's matching Node mode. */
+  daemonRuntime: "node" | "electron";
+  /** Preinstalled Electron binary path inside distro; empty downloads pinned release. */
+  electronPath: string;
+  /** Electron release to use; empty follows the Host Electron version. */
+  electronVersion: string;
+  /** Explicit archive SHA-256 for a non-pinned release. */
+  electronSha256: string;
+  /** Release download base; default GitHub Electron releases. */
+  electronSource: string;
   /** Node binary name/path inside distro. */
   nodePath: string;
   /** Install the pinned managed Node when the distro Node is missing/unsupported. */
@@ -98,6 +108,11 @@ export const Config = z.object({
    */
   writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
   readonlySubpaths: z.array(z.string()).default([]),
+  daemonRuntime: z.union(["node", "electron"]).default("node"),
+  electronPath: z.string().default(""),
+  electronVersion: z.string().default(""),
+  electronSha256: z.string().default(""),
+  electronSource: z.string().default("https://github.com/electron/electron/releases/download"),
   nodePath: z.string().default("node"),
   bootstrapNode: z.boolean().default(true),
   nodeSource: z.string().default("https://nodejs.org/dist"),
@@ -142,6 +157,11 @@ export function apply(ctx: Context, config: WslEnvironmentConfig): void {
     writableRoots: config.writableRoots,
     writableRootsByDistro: config.writableRootsByDistro,
     readonlySubpaths: config.readonlySubpaths,
+    daemonRuntime: config.daemonRuntime,
+    electronPath: config.electronPath.trim() || undefined,
+    electronVersion: config.electronVersion.trim() || undefined,
+    electronSha256: config.electronSha256.trim() || undefined,
+    electronSource: config.electronSource,
     nodePath: config.nodePath,
     bootstrapNode: config.bootstrapNode,
     nodeSource: config.nodeSource,

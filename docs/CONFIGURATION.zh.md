@@ -43,6 +43,20 @@ Remote 与浏览器端选项，并插入官方的 `exec-host`、SSH 发现和 `t
 release 安装 Node 24.22.3 到 `~/.cache/dsh-wsl/environment/node/`；设置
 `bootstrapNode: false` 可禁用该行为。
 
+**rc.4 Desktop 的 V8 兼容运行时（opt-in）**：rc.4 `dsh-exec-host` 用
+`node:v8` 传帧，Windows Desktop 的 Electron V8 与官方 Linux Node 不兼容；
+若选择 execution host 后出现 `Unable to deserialize cloned data`，可在
+`environment-wsl-config` 上设置 `daemonRuntime: electron`。默认仍是 `node`。
+Electron 模式用官方 Linux Electron 的 `ELECTRON_RUN_AS_NODE=1` 运行 daemon，
+启动前强制比较其 `process.versions.v8` 与 Host 完全一致；不匹配会 fail-closed，
+不会伪装版本。`electronVersion` 为空时跟随 Host Electron 版本（当前
+44.11.5 的 linux-x64/arm64 包校验和内置）；其他版本需提供 `electronSha256`。
+`electronPath` 可指定发行版内已安装的 Electron 可执行文件；否则从
+`electronSource`（默认 GitHub Electron releases）下载 zip、校验 SHA-256 后解压到
+`~/.cache/dsh-wsl/environment/electron/<version>/<arch>/electron`（目标发行版需有
+`unzip`，约 220 MB 解压体积）。该模式只在需要跨 Electron/node:v8 的 rc.4
+Desktop 上 opt-in。
+
 `tool-exec-host` 默认 `allowHostSwitch: false`：由人在 New Session 里选 WSL 主机，
 模型把它当作唯一机器；只有声明支持 execution host 的工具会走该主机，具体清单与仅本地工具（`document_*`、`present`、`lsp`）见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。它与
 `preset-wsl` 的 shell/fs takeover 是两条独立路径：前者服务宿主感知工具，后者继续

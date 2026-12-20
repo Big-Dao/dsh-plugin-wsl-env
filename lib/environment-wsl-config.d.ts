@@ -49,6 +49,16 @@ export interface WslEnvironmentDiscoveryConfig {
     writableRootsByDistro?: Record<string, string[]>;
     /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
     readonlySubpaths: string[];
+    /** Daemon runtime: official Node or Electron's matching Node mode. */
+    daemonRuntime: "node" | "electron";
+    /** Preinstalled Electron binary path inside distro; empty downloads pinned release. */
+    electronPath: string;
+    /** Electron release to use; empty follows the Host Electron version. */
+    electronVersion: string;
+    /** Explicit archive SHA-256 for a non-pinned release. */
+    electronSha256: string;
+    /** Release download base; default GitHub Electron releases. */
+    electronSource: string;
     /** Node binary name/path inside distros. */
     nodePath: string;
     /** Install the pinned managed Node when a distro Node is missing/unsupported. */
@@ -85,6 +95,11 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
      */
     writableRootsByDistro: Schema<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
+    daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;
+    electronPath: z<string, string, "defined">;
+    electronVersion: z<string, string, "defined">;
+    electronSha256: z<string, string, "defined">;
+    electronSource: z<string, string, "defined">;
     nodePath: z<string, string, "defined">;
     bootstrapNode: z<boolean, boolean, "defined">;
     nodeSource: z<string, string, "defined">;
@@ -112,6 +127,11 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
      */
     writableRootsByDistro: Schema<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
+    daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;
+    electronPath: z<string, string, "defined">;
+    electronVersion: z<string, string, "defined">;
+    electronSha256: z<string, string, "defined">;
+    electronSource: z<string, string, "defined">;
     nodePath: z<string, string, "defined">;
     bootstrapNode: z<boolean, boolean, "defined">;
     nodeSource: z<string, string, "defined">;

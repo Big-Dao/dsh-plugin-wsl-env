@@ -62,6 +62,8 @@ Layer B 只接受 WSL 原生目录：显式 `environment-wsl` 的 `cwd` 与
 `DSH_WSL_DISTRO` / home / shell / ports 等环境事实。
 `wsl-preflight` 读取同名键，对远程占位会话执行与 WSL UNC 会话相同的
 bwrap / session-sandbox 启动前检查。
+`wsl-cwd-prompt` 读取同名键，把远程会话的模型上下文 cwd/策略根显示为
+marker 指定的远端 POSIX 路径。
 
 在下表中，**shipped** 表示该值在随包行中被显式设置。
 其他值是 schema 默认值。省略的键使用 schema 默认值。

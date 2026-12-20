@@ -70,7 +70,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     exclude: z<string[], string[], "defined">;
     pollIntervalMs: z<number, number, "defined">;
     sandbox: z<boolean, boolean, "defined">;
-    sandboxMode: z<"workspace-write" | "danger-full-access" | "read-only", "workspace-write" | "danger-full-access" | "read-only", "defined">;
+    sandboxMode: z<"workspace-write" | "read-only" | "danger-full-access", "workspace-write" | "read-only" | "danger-full-access", "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
     maskWindowsDrive: z<boolean, boolean, "defined">;
     interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
@@ -97,7 +97,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     exclude: z<string[], string[], "defined">;
     pollIntervalMs: z<number, number, "defined">;
     sandbox: z<boolean, boolean, "defined">;
-    sandboxMode: z<"workspace-write" | "danger-full-access" | "read-only", "workspace-write" | "danger-full-access" | "read-only", "defined">;
+    sandboxMode: z<"workspace-write" | "read-only" | "danger-full-access", "workspace-write" | "read-only" | "danger-full-access", "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
     maskWindowsDrive: z<boolean, boolean, "defined">;
     interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;

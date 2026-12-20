@@ -50,18 +50,23 @@
 
 import z from "@deepseek-ai/schemastery";
 import { isPosixAbsolute, isWslUnc, uncToPosix } from "./paths.js";
+import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 
 export const name = "wsl-cwd-prompt";
 
 export const Config = z.object({
   /** Whether the runtime-context rewrite runs at all. */
   enabled: z.boolean().default(true),
+  /** Official remote-workspace placeholder store; empty leaves placeholders as Host paths. */
+  remoteWorkspaceStore: z.string().default(""),
 });
 
 /** The config schema's validated output. */
 interface CwdPromptConfig {
   /** Whether the runtime-context rewrite runs at all. */
   enabled?: boolean;
+  /** Remote-workspace placeholder store. */
+  remoteWorkspaceStore?: string;
 }
 
 /** One named contribution to the assembled system prompt. */
@@ -331,6 +336,7 @@ export function policyText(policy: { mode?: string, workspaceRoot?: string, addi
 export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void {
   const enabled = config.enabled ?? true;
   if (!enabled) return;
+  const remoteStore = (config.remoteWorkspaceStore ?? "").trim();
   const debug = (message: string) => ctx.logger?.debug?.(message);
 
   /**
@@ -343,7 +349,13 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
    */
   const install = (agent: CwdPromptAgent): void => {
     const cwd = agent.session?.header?.cwd;
-    if (cwd === undefined || !isWslUnc(cwd)) return;
+    if (cwd === undefined) return;
+    let remoteCwd: string | undefined;
+    if (!isWslUnc(cwd)) {
+      if (remoteStore.length === 0) return;
+      try { remoteCwd = mapRemoteWorkspaceLocalPathSync(remoteStore, cwd)?.remotePath; } catch { return; }
+      if (remoteCwd === undefined) return;
+    }
     const agentCtx = agent.ctx;
     if (agentCtx === undefined || typeof agentCtx.inject !== "function") return;
     let workingDirectory: WorkingDirectorySlice | undefined;
@@ -395,7 +407,9 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
             // standard/WSL/minimal sessions remain covered, but renders empty
             // for Chat; the snapshot renderer drops empty contributions.
             if (effectivePreset(agent) === "chat") return "";
-            return entryText(context?.agent, workingDirectory);
+            return remoteCwd !== undefined
+              ? `Current working directory: ${JSON.stringify(remoteCwd)}.`
+              : entryText(context?.agent, workingDirectory);
           },
         });
         systemPrompt.context({
@@ -403,7 +417,7 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
           order: systemPrompt.getContextOrder?.("SANDBOX_POLICY") ?? 110,
           required: false,
           interpolate: false,
-          text: () => policyText(resolvePolicy(), cwd, hostCwd()),
+          text: () => policyText(resolvePolicy(), remoteCwd ?? cwd, remoteCwd ?? hostCwd()),
         });
         // The host source value is a Windows/app.asar path in this deployment.
         // An empty scoped contribution removes it from the snapshot; a WSL

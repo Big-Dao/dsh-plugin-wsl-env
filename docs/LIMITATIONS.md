@@ -716,9 +716,11 @@ directories proceed.
   `+2 -0` card, and the right-side Turn 5 diff displayed `@@ -1,0 +1,2 @@`
   with `+alpha`/`+beta`; the project had no `.git`. Scratch for an active record
   is retained to serve diff/recovery and should be cleaned when released.
-  Recovery actions, huge-directory truncation, special-file semantics and an
-  explicit "not captured" UI are not yet fully accepted; capture failure must
-  never be presented as "no changes".
+  Huge-directory truncation and special-file semantics are not yet fully
+  accepted. The rc.4 `WorkspaceChanges` interface exposes only `summary` and
+  `diff` (no restore/revert method), both implemented by the replacement. An
+  explicit "not captured" UI is still pending; capture failure must never be
+  presented as "no changes".
 - The wizard now has four preparation phases, same-directory workspace reuse,
   rollback/archival on bind failure and automatic `uiWorkspace.openSession` on
   success. These paths have automated tests and fixes from observed real

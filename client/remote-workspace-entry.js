@@ -24,7 +24,10 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
         if (!response.ok || typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
         const workspaces = service(ctx, "workspaces");
         if (workspaces === undefined || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-        await workspaces.create({ path: body.path });
+        const workspace = await workspaces.create({ path: body.path });
+        const sessions = service(ctx, "sessions");
+        if (sessions === undefined || typeof sessions.create !== "function") throw new Error(t("remoteEntry.sessionsUnavailable"));
+        await sessions.create({ workspaceId: workspace.workspaceId, agentPreset: "wsl-exec-host" });
         setDone(t("remoteEntry.done"));
       } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
       finally { setBusy(false); }

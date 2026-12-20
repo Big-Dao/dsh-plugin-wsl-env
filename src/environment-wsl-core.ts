@@ -25,6 +25,7 @@ import { BOOTSTRAP_RELEASES } from "@deepseek-ai/dsh-exec-host/bootstrap-release
 import { pinnedWindowsEnv } from "./agent.js";
 import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, validateDenyReadsConfig } from "./deny-reads.js";
+import { homeSubpathSymlinkGuardLines } from "./owned-path.js";
 import { writableRootsForDistro } from "./writable-roots.js";
 import { toLinuxPath } from "./paths.js";
 import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js";
@@ -157,9 +158,17 @@ export function environmentDaemonCacheScript(digest: string, protocolMajor?: num
   const majorScoped = typeof protocolMajor === "number" && Number.isInteger(protocolMajor) && protocolMajor >= 1;
   const relDir = majorScoped ? `p${protocolMajor}/${digest}` : digest;
   const fileName = majorScoped ? `daemon-${protocolMajor}.js` : "daemon.js";
+  const segments = [
+    ".cache",
+    "dsh-wsl",
+    "environment",
+    ...(majorScoped ? [`p${protocolMajor}`] : []),
+    digest,
+  ];
   return [
     "set -e",
     "umask 077",
+    ...homeSubpathSymlinkGuardLines("dsh_owned_cache", segments, "dsh-environment-daemon-cache"),
     `dir="$HOME/.cache/dsh-wsl/environment/${relDir}"`,
     `target="$dir/${fileName}"`,
     `if [ -r "$target" ] && [ "$(sha256sum "$target" | cut -d' ' -f1)" = "${digest}" ]; then printf '%s' "$target"; exit 0; fi`,
@@ -468,12 +477,19 @@ export function managedNodeBuildForArch(arch: string): ManagedNodeBuild {
  */
 export function managedNodeDownloadScript(build: ManagedNodeBuild, source: string): string {
   if (!DIGEST_RE.test(build.sha256)) throw new RangeError(`Invalid Node sha256 digest "${build.sha256}".`);
+  if (!/^\d+\.\d+\.\d+$/u.test(build.version)) throw new RangeError(`Invalid managed Node version "${build.version}".`);
   const base = source.replace(/\/+$/u, "");
   const url = `${base}/v${build.version}/node-v${build.version}-${build.target}.tar.gz`;
   const dir = `"$HOME/.cache/dsh-wsl/environment/node/${build.version}"`;
+  const guard = homeSubpathSymlinkGuardLines(
+    "dsh_owned_cache",
+    [".cache", "dsh-wsl", "environment", "node", build.version],
+    "dsh-managed-node-cache",
+  );
   return [
     "set -e",
     "umask 077",
+    ...guard,
     `dir=${dir}`,
     'target="$dir/bin/node"',
     `if [ -x "$target" ] && [ "$("$target" -v 2>/dev/null)" = "v${build.version}" ]; then printf '%s' "$target"; exit 0; fi`,
@@ -499,10 +515,17 @@ export function managedNodeDownloadScript(build: ManagedNodeBuild, source: strin
  */
 export function managedNodeUploadScript(build: ManagedNodeBuild): string {
   if (!DIGEST_RE.test(build.sha256)) throw new RangeError(`Invalid Node sha256 digest "${build.sha256}".`);
+  if (!/^\d+\.\d+\.\d+$/u.test(build.version)) throw new RangeError(`Invalid managed Node version "${build.version}".`);
   const dir = `"$HOME/.cache/dsh-wsl/environment/node/${build.version}"`;
+  const guard = homeSubpathSymlinkGuardLines(
+    "dsh_owned_cache",
+    [".cache", "dsh-wsl", "environment", "node", build.version],
+    "dsh-managed-node-cache",
+  );
   return [
     "set -e",
     "umask 077",
+    ...guard,
     `dir=${dir}`,
     'target="$dir/bin/node"',
     `if [ -x "$target" ] && [ "$("$target" -v 2>/dev/null)" = "v${build.version}" ]; then printf '%s' "$target"; exit 0; fi`,

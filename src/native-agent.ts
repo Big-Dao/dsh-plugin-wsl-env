@@ -36,6 +36,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pinnedWindowsEnv } from "./agent.js";
+import { homeSubpathSymlinkGuardLines } from "./owned-path.js";
 import { runCapture } from "./wsl.js";
 
 /** The host environment variable naming the native binary to opt in. */
@@ -71,6 +72,7 @@ export function nativeCacheScript(digest: string): string {
   return [
     "set -e",
     "umask 077",
+    ...homeSubpathSymlinkGuardLines("dsh_owned_cache", [".local", "lib", "dsh-wsl", "agent", digest], "dsh-native-agent-cache"),
     `dir="$HOME/.local/lib/dsh-wsl/agent/${digest}"`,
     'target="$dir/dsh-wsl-agent"',
     // A live session already runs this exact binary; rewriting it would fail

@@ -469,6 +469,13 @@ linked ancestor refuses the purge and keeps the cache; no link target is ever
 traversed. The verdict never upgrades the
 sandbox's security statement: `enforcement: partial` is untouched.
 
+The same segment-by-segment guard protects the plugin's own distro cache writes:
+the native-agent cache, the environment daemon cache and the managed Node
+directory refuse symbolic links before reuse or write. A link at any segment,
+including the final cache directory, fails preparation without reading the old
+target, creating a directory or writing through the link; only physical
+directories proceed.
+
 ## Session-start advisories
 
 - **There is no session-UI notice seam in the DSH line this plugin tracks.**

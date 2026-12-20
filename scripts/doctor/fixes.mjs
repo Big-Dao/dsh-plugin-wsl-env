@@ -7,6 +7,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "../../lib/agent-protocol.js";
+import { agentCachePurgeScript } from "../../lib/owned-path.js";
 import { sessionScopeSweepScript } from "../../lib/session-scope.js";
 import { ROOT, doctorT } from "./locale.mjs";
 import {
@@ -29,21 +30,8 @@ import {
   unreadReason,
 } from "./transport.mjs";
 
-/**
- * Purge only the physical plugin-owned agent cache. `rm -rf` does not follow
- * the final symlink, but it does resolve symlinked parent directories; refuse
- * when any segment below HOME is a link before deleting anything.
- */
-export const AGENT_CACHE_PURGE_SCRIPT = [
-  'home=${HOME:-}',
-  'case "$home" in /*) ;; *) echo "dsh-agent-cache-purge: HOME is not absolute" >&2; exit 1 ;; esac',
-  'probe="$home"',
-  'for part in .local lib dsh-wsl agent; do',
-  '  probe="${probe%/}/$part"',
-  '  if [ -L "$probe" ]; then echo "dsh-agent-cache-purge: refusing symlink path: $probe" >&2; exit 1; fi',
-  'done',
-  'rm -rf -- "$probe"',
-].join("\n");
+/** Purge only the physical plugin-owned agent cache (shared guard implementation). */
+export const AGENT_CACHE_PURGE_SCRIPT = agentCachePurgeScript();
 
 /** @typedef {import("./parsers.mjs").Check} Check */
 /** @typedef {import("./parsers.mjs").EffectiveConfig} EffectiveConfig */

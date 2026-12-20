@@ -684,6 +684,7 @@ src/environment-wsl-config.ts automatic WSL distro discovery provider for
 src/environment-wsl-core.ts  provider environment daemon staging, distro
                              Node check/bootstrap, and confined bwrap+scope transport
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
+src/exec-host-workspace.ts   legacy Layer B WSL workspace binding checks (pure)
 src/file-reference-wsl.ts    WSL-aware ctx.fileReferences provider: host
                              workspaces use upstream local search, WSL uses routed fs
 src/fs-decisions.ts          the filesystem provider's policy decisions (pure,

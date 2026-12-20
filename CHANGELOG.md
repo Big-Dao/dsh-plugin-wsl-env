@@ -16,6 +16,16 @@ were part of the record.
 
 ## [Unreleased]
 
+### Added
+
+- **Layer B convergence plan and the first WSL-workspace guard diagnostic.**
+  Added the staged A→B convergence plan and pure workspace-binding checks.
+  On the legacy host-selection shape, `wsl_doctor` now reports
+  `exec-host.workspace` when a confined WSL execution host is paired with a
+  Windows workspace, an `/mnt/<drive>` project, a different distro, or a
+  non-POSIX remote cwd; the newer remote-workspace policy shape owns that
+  binding itself and is not misreported. Layer A is unchanged.
+
 ### Fixed
 
 - **All plugin-owned distro cache writes now refuse symlinked ancestors.** A

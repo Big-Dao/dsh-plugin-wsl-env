@@ -176,6 +176,23 @@ interface ToolSurfaceContext {
     tools?: unknown;
 }
 /**
+ * Find a legacy host selection whose confined WSL execution host is paired
+ * with the wrong Session workspace. Upstream's remote-workspace policy shape
+ * (`execHostPolicy`) binds the workspace itself, so only the old
+ * `toolExecHosts` selection needs this plugin-side diagnostic.
+ *
+ * @param ctx - the tool's context (optional live services).
+ * @param agent - the Agent whose Session workspace and selection are read.
+ * @returns the offending local workspace and reason, or undefined when aligned.
+ */
+export declare function execHostWorkspaceFinding(ctx: ToolSurfaceContext, agent: unknown): {
+    host: string;
+    workspace: string;
+    code: string;
+    detail: string;
+    remedy: string;
+} | undefined;
+/**
  * Whether this Agent's Session selected a confined WSL execution host while
  * local-only tools are registered. A finding means those tool calls will fail
  * with `HOST_UNSUPPORTED`; the doctor renders the list and the remedy.

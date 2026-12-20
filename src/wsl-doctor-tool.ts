@@ -29,6 +29,7 @@ import { distroOfUnc } from "./distro-route.js";
 import { t } from "./messages.js";
 import { assertDoctorDistro, doctorReport } from "./doctor-report.js";
 import { environmentSnapshot, mergeEnvironmentReport } from "./environment-watch.js";
+import { checkLegacyWslExecHostWorkspace } from "./exec-host-workspace.js";
 import { mergeTakeoverReport, takeoverSnapshot } from "./takeover-report.js";
 
 export const name = "wsl-doctor-tool";
@@ -196,24 +197,69 @@ interface ToolSurfaceContext {
  * @returns the selected execution host's id, or undefined for the local host
  *   or an unavailable/malformed service.
  */
-function selectedToolHost(ctx: ToolSurfaceContext, session: unknown): { host: string } | undefined {
+function selectedToolHost(ctx: ToolSurfaceContext, session: unknown): { host: string; cwd?: string; source: "legacy" | "policy" } | undefined {
   const lookup = ctx.get;
   if (typeof lookup !== "function") return undefined;
   const policy = lookup("execHostPolicy") as { currentHost?: (session: unknown) => unknown } | undefined;
   if (typeof policy?.currentHost === "function") {
     const current = policy.currentHost(session);
     if (typeof current !== "object" || current === null) return undefined;
-    const selected = current as { kind?: unknown; id?: unknown };
+    const selected = current as { kind?: unknown; id?: unknown; cwd?: unknown };
     return selected.kind === "exec-host" && typeof selected.id === "string" && selected.id.length > 0
-      ? { host: selected.id }
+      ? { host: selected.id, ...(typeof selected.cwd === "string" ? { cwd: selected.cwd } : {}), source: "policy" as const }
       : undefined;
   }
   const legacy = lookup("toolExecHosts") as { selectionOf?: (session: unknown) => unknown } | undefined;
   if (typeof legacy?.selectionOf !== "function") return undefined;
   const selected = legacy.selectionOf(session);
   if (typeof selected !== "object" || selected === null) return undefined;
-  const host = (selected as { host?: unknown }).host;
-  return typeof host === "string" && host.length > 0 ? { host } : undefined;
+  const { host, cwd } = selected as { host?: unknown; cwd?: unknown };
+  return typeof host === "string" && host.length > 0
+    ? { host, ...(typeof cwd === "string" ? { cwd } : {}), source: "legacy" as const }
+    : undefined;
+}
+
+/**
+ * Find a legacy host selection whose confined WSL execution host is paired
+ * with the wrong Session workspace. Upstream's remote-workspace policy shape
+ * (`execHostPolicy`) binds the workspace itself, so only the old
+ * `toolExecHosts` selection needs this plugin-side diagnostic.
+ *
+ * @param ctx - the tool's context (optional live services).
+ * @param agent - the Agent whose Session workspace and selection are read.
+ * @returns the offending local workspace and reason, or undefined when aligned.
+ */
+export function execHostWorkspaceFinding(ctx: ToolSurfaceContext, agent: unknown): {
+  host: string;
+  workspace: string;
+  code: string;
+  detail: string;
+  remedy: string;
+} | undefined {
+  try {
+    const session = (agent as { session?: { header?: { cwd?: unknown } } } | undefined)?.session;
+    const workspace = session?.header?.cwd;
+    if (typeof workspace !== "string" || workspace.length === 0) return undefined;
+    const selected = selectedToolHost(ctx, session);
+    if (selected === undefined || selected.source !== "legacy") return undefined;
+    if (!environmentSnapshot(ctx).confinedHandles?.includes(selected.host)) return undefined;
+    const hostDistro = selectedWslDistro(ctx, agent);
+    const verdict = checkLegacyWslExecHostWorkspace({
+      host: selected.host,
+      ...(hostDistro === undefined ? {} : { hostDistro }),
+      localWorkspace: workspace,
+      ...(selected.cwd === undefined ? {} : { remoteCwd: selected.cwd }),
+    });
+    return verdict.ok ? undefined : {
+      host: selected.host,
+      workspace,
+      code: verdict.code,
+      detail: verdict.detail,
+      remedy: verdict.remedy,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -264,6 +310,36 @@ function withToolSurface(report: DoctorReportLike, surface: { host: string, tool
         title: "WSL execution host tool surface",
         detail: `execution host "${surface.host}" is selected; ${list} ${surface.tools.length === 1 ? "is" : "are"} local-only and will fail with HOST_UNSUPPORTED — switch this Session to the local host or use the preset-wsl (Layer A) path for these tools`,
         remedy: "switch this Session to the local host, or use the preset-wsl (Layer A) path for these tools; see docs/EXEC-HOST-TOOLS.md",
+      },
+    ],
+    summary: { ...(report.summary ?? {}), warn: (report.summary?.warn ?? 0) + 1 },
+  };
+}
+
+/**
+ * Append a legacy execution-host workspace mismatch as a visible warning.
+ *
+ * @param report - the collected report.
+ * @param finding - selected host and its rejected local workspace.
+ * @returns a report carrying one more warn check.
+ */
+function withWorkspaceFinding(report: DoctorReportLike, finding: {
+  host: string;
+  workspace: string;
+  code: string;
+  detail: string;
+  remedy: string;
+}): DoctorReportLike {
+  return {
+    ...report,
+    checks: [
+      ...(report.checks ?? []),
+      {
+        id: "exec-host.workspace",
+        status: "warn",
+        title: "WSL execution workspace",
+        detail: `${finding.code}: ${finding.detail}`,
+        remedy: finding.remedy,
       },
     ],
     summary: { ...(report.summary ?? {}), warn: (report.summary?.warn ?? 0) + 1 },
@@ -678,8 +754,10 @@ export async function apply(ctx: WslDoctorToolContext): Promise<void> {
       // and the environment-registry watch.
       const collected = mergeEnvironmentReport(mergeTakeoverReport(report, takeoverSnapshot(ctx)), environmentSnapshot(ctx));
       const surface = execHostToolSurface(ctx, exec.agent);
+      const workspaceFinding = execHostWorkspaceFinding(ctx, exec.agent);
+      const withSurface = surface === undefined ? collected : withToolSurface(collected, surface);
       const digest = digestReport(
-        surface === undefined ? collected : withToolSurface(collected, surface),
+        workspaceFinding === undefined ? withSurface : withWorkspaceFinding(withSurface, workspaceFinding),
         distro,
       );
       return { verdict: digest.verdict, blockers: digest.blockers.join(", "), report: renderDigest(digest) };

@@ -100,7 +100,10 @@ import type { SubprocessCollect, SubprocessHandle, SubprocessSpawnSpec, Subproce
 import { isPosixAbsolute, toLinuxPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
 import { DEFAULT_WSL_PATH, defaultDistro, raceProbeAbort, runCapture, wslEnvValue, wslTerminalArgv } from "./wsl.js";
 import { validateDenyReadsConfig } from "./deny-reads.js";
-import { searchSpawnRewrite } from "./search-route.js";
+import { inspectSearchArgv, isSearchProgram, searchSpawnRewrite } from "./search-route.js";
+import { WslRemoteWorkspaceFiles } from "./exec-host-files.js";
+import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { createRemoteSearchHandle } from "./remote-search.js";
 import { DISTRO_GIT_SENTINEL, gitSpawnRewrite, translateGitEnv } from "./git-route.js";
 import { searchExecutionHandle } from "./search-exec.js";
 import { gitExecutionHandle } from "./git-exec.js";
@@ -161,6 +164,8 @@ interface WslSubprocessConfig {
   terminalIdleReclaim: boolean;
   /** Distro paths hidden from this row's searches; `~` entries hit the distro home. */
   denyReads: string[];
+  /** Official remote-workspace placeholder store; empty disables remote search routing. */
+  remoteWorkspaceStore: string;
 }
 
 /**
@@ -273,6 +278,8 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
      * unchanged.
      */
     denyReads: z.array(z.string()).default([]),
+    /** Same placeholder store configured on fs-routing; searches there run rg on the WSL exec host. */
+    remoteWorkspaceStore: z.string().default(""),
   });
 
   /** The schema-validated config. */
@@ -654,6 +661,8 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
         spawnFallback: oneShot,
       }) as SubprocessHandle;
     }
+    const remoteSearch = this.spawnRemoteSearch(spec);
+    if (remoteSearch !== undefined) return remoteSearch;
     const rewrite = searchSpawnRewrite({ argv: spec.argv, cwd: spec.cwd, wslPath: this.config.wslPath });
     if (rewrite === undefined) return super.spawn(spec);
     this.refuseForeignPinnedDistro(rewrite.distro, spec.cwd);
@@ -713,6 +722,36 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
           env: { ...this.forwardedEnv(spec), WSL_UTF8: "1" },
         }),
     }) as SubprocessHandle;
+  }
+
+  /**
+   * Route a workspace-files ripgrep spawn whose cwd is an official remote
+   * workspace placeholder to rg inside that WSL execution host. Other spawns
+   * and ordinary local workspaces return undefined and keep existing routing.
+   *
+   * @param spec - the original spawn request.
+   * @returns a synthetic handle, or undefined when this is not a remote search.
+   */
+  private spawnRemoteSearch(spec: SubprocessSpawnSpec): SubprocessHandle | undefined {
+    const store = this.config.remoteWorkspaceStore.trim();
+    if (store.length === 0 || !isSearchProgram(spec.argv[0])) return undefined;
+    const mapped = mapRemoteWorkspaceLocalPathSync(store, spec.cwd);
+    if (mapped === undefined) return undefined;
+    const execHosts = this.ctx.get("execHosts") as ConstructorParameters<typeof WslRemoteWorkspaceFiles>[0] | undefined;
+    if (execHosts === undefined) {
+      throw new Error("wsl-subprocess: a remote workspace search needs ctx.execHosts; mount the execution-host registry or remove remoteWorkspaceStore");
+    }
+    const files = new WslRemoteWorkspaceFiles(execHosts, mapped.host, mapped.cwd);
+    const forwarded = spec.argv.slice(1);
+    // As in the UNC route: without an explicit path, relay stdin makes rg
+    // search an empty stdin instead of walking the directory.
+    const args = inspectSearchArgv(forwarded).separator >= 0 ? forwarded : [...forwarded, "--", "."];
+    return createRemoteSearchHandle(
+      spec,
+      (argv, cwd, signal) => files.runCommand(argv, cwd, { signal }),
+      ["rg", ...args],
+      mapped.remotePath,
+    );
   }
 
   /**

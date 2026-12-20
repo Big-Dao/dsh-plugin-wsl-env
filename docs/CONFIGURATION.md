@@ -268,6 +268,7 @@ The root router is app-level, not session-owned, so it does not use
 | | `hostCwd` | Unset | Windows workdir for the `wsl.exe` process. Defaults to `%SystemRoot%` when available. |
 | | `forwardEnv` | `[]` | Additional host environment names to forward through `WSLENV`. |
 | | `denyReads` | `[]` | The list the search tool uses; write the same one as `wsl-shell` and `wsl-fs`. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
+| | `remoteWorkspaceStore` | `''` | Same official remote-workspace placeholder store as `fs-routing`; when non-empty, `workspace-files.search` runs `rg` for a placeholder cwd read-only through that workspace's registered WSL execution host instead of searching the empty Windows placeholder. Requires the mounted `execHosts` registry. |
 
 The bundle also inserts the host row `directory-picker-browse-surface`
 (`@deepseek-ai/dsh-client-ui-directory-picker-browse`). It supplies the

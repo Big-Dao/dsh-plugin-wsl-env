@@ -202,6 +202,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | | `hostCwd` | 未设置 | `wsl.exe` 进程的 Windows 工作目录。可用时默认为 `%SystemRoot%`。 |
 | | `forwardEnv` | `[]` | 额外通过 `WSLENV` 转发的宿主环境变量名。 |
 | | `denyReads` | `[]` | 搜索工具用的名单；与 `wsl-shell`、`wsl-fs` 写同一份。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
+| | `remoteWorkspaceStore` | `''` | 与 `fs-routing` 相同的官方远程工作区占位目录仓库路径；非空时 `workspace-files.search` 对占位 cwd 的 `rg` 通过该工作区注册的 WSL execution host 只读执行，不会在 Windows 空占位目录搜索。需同时挂载 `execHosts`。 |
 
 随包还会注入宿主行 `directory-picker-browse-surface`
 （`@deepseek-ai/dsh-client-ui-directory-picker-browse`）。它提供浏览器里的

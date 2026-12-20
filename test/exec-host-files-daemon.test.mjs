@@ -92,6 +92,9 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
     assert.deepEqual(Array.from(bytes.bytes), [0, 1, 2, 255]);
     const nested = await files.listDirectory("src", signal);
     assert.deepEqual(nested.entries.map((entry) => entry.name), ["app.ts"]);
+    const rg = await files.runCommand(["rg", "--files", "--null", "--path-separator=/"], root, { signal });
+    assert.equal(rg.exitCode, 0);
+    assert.ok(rg.stdout.split("\0").includes("hello.md"));
     await assert.rejects(() => files.readText("../outside", { maxBytes: 10, signal }), /escapes workspace/u);
   } finally {
     await ctx.fiber.dispose();

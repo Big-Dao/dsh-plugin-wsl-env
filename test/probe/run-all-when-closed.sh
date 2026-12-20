@@ -51,7 +51,7 @@ for arg in "$@"; do
   esac
 done
 
-declare -a SUITE=(terminal.sh mode.sh missing-wsl.sh sandbox.sh cache-write.sh sandbox-shell.sh interop-shell.sh sandbox-off.sh picker.sh two-distro.sh fs-routing.sh agent.sh agent-restart.sh watch.sh substrate.sh skills.sh exec.sh native-session.sh auto-preset.sh environment-wsl.sh electron-doctor.sh)
+declare -a SUITE=(terminal.sh mode.sh missing-wsl.sh sandbox.sh cache-write.sh sandbox-shell.sh interop-shell.sh sandbox-off.sh picker.sh two-distro.sh fs-routing.sh agent.sh agent-restart.sh watch.sh substrate.sh skills.sh exec.sh native-session.sh auto-preset.sh environment-wsl.sh exec-host-workspace-guard.sh electron-doctor.sh)
 if [ "$INCLUDE_FS" = "1" ]; then
   SUITE=("run.sh" "${SUITE[@]}")
 fi

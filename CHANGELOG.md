@@ -18,6 +18,11 @@ were part of the record.
 
 ### Added
 
+- **B0 Layer B workspace-guard composition probe.** The closed-app suite now
+  mounts the compiled `exec-host-workspace-guard` row in a real Cordis Context
+  with the real `ExecHostRegistry`, proving a Windows workspace is refused
+  before `toolExecHosts.set()` records it, an aligned WSL workspace is
+  accepted, and local/non-WSL selections stay outside the guard.
 - **Layer B convergence plan and the first WSL-workspace admission guard.**
   Added the staged A→B convergence plan and pure workspace-binding checks.
   On the legacy host-selection shape, the new `exec-host-workspace-guard`

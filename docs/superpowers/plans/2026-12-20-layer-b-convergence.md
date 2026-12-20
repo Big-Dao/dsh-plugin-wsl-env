@@ -70,9 +70,12 @@ Invariants:
 3. At the next pin, move the example to the remote-workspace API and add the
    real admission guard (reject wrong host+workspace at Session start and on
    working-directory changes).
-4. Add the B0 real-machine probe: a local Windows workspace + WSL host is
-   rejected or clearly switched away; a WSL workspace executes; host/cwd/
-   distro mismatch never falls back locally.
+4. The B0 plugin-composition probe is now in the closed-app suite
+   (`exec-host-workspace-guard.sh`: real Cordis + real `ExecHostRegistry` +
+   compiled guard row). The full Desktop/Web end-to-end probe follows once
+   the next pin brings official remote workspaces: a local Windows workspace
+   + WSL host is rejected or clearly switched away; a WSL workspace executes;
+   host/cwd/distro mismatch never falls back locally.
 
 ## Out of scope for this round
 

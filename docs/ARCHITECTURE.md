@@ -705,6 +705,7 @@ src/native-verdict.ts        pure clock-injected cooldown policy deciding when a
                              demoted native agent may be retried
 src/open-in-app.ts           authenticated route launching VS Code via
                              vscode-remote URI with ELECTRON_RUN_AS_NODE scrubbed
+src/owned-path.ts            HOME-subpath symlink guards for plugin caches
 src/paths.ts                 pure conversion between the three path formats
 src/peer-versions.ts         host-resolved peer versions handed to the standalone
                              doctor CLI

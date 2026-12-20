@@ -18,6 +18,12 @@ were part of the record.
 
 ### Fixed
 
+- **All plugin-owned distro cache writes now refuse symlinked ancestors.** A
+  shared HOME-subpath guard covers native-agent staging, environment daemon
+  staging and managed Node download/upload caches, not only the doctor purge.
+  Real POSIX tests prove a linked ancestor fails before any cache file is
+  created and a physical cache still installs; managed Node versions and
+  guard identifiers are validated before shell interpolation.
 - **Destructive plugin cleanup refuses symlinked ancestors.** The doctor's
   `--fix-owned` cache purge now checks every segment below `$HOME` before
   removing `~/.local/lib/dsh-wsl/agent`; a link at any segment refuses the

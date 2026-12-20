@@ -62,13 +62,13 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
     const handler = createRemoteWorkspaceEntryHandler({
       store: (config.remoteWorkspaceStore ?? "").trim() || defaultRemoteWorkspaceStore(),
       allowedHosts: configuredHosts.length > 0 ? configuredHosts : () => {
-        const registry = scope.get?.("execHosts") as { list?: () => { handle?: unknown }[] } | undefined;
+        const registry = (ctx.get?.("execHosts") ?? scope.get?.("execHosts")) as { list?: () => { handle?: unknown }[] } | undefined;
         return (registry?.list?.() ?? []).map((entry) => String(entry.handle)).filter((handle) => handle.startsWith("wsl-"));
       },
     });
     const allowedHosts = config.allowedHosts ?? [];
     const hostList = allowedHosts.length > 0 ? allowedHosts : () => {
-      const registry = scope.get?.("execHosts") as { list?: () => { handle?: unknown }[] } | undefined;
+      const registry = (ctx.get?.("execHosts") ?? scope.get?.("execHosts")) as { list?: () => { handle?: unknown }[] } | undefined;
       return (registry?.list?.() ?? []).map((entry) => String(entry.handle)).filter((handle) => handle.startsWith("wsl-"));
     };
     const dispose = connection.fetch.register({ path: REMOTE_WORKSPACE_ENTRY_PATH, methods: ["POST"], requestBody: "buffered", fetch: handler });

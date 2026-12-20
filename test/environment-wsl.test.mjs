@@ -144,18 +144,12 @@ check("managedNodeBuildForArch maps WSL architectures and rejects others", () =>
   assert.throws(() => managedNodeBuildForArch("i686"), /no managed Node build/u);
 });
 
-check("the execution-host example relies on the official bundle and inserts plugin-owned rows", async () => {
-  const { parse: parseYaml } = await import("yaml");
-  const text = readFileSync(join(ROOT, "examples", "exec-host-wsl.cordis.patch.yml"), "utf8");
-  assert.match(text, /@deepseek-ai\/dsh-client-ui-exec-host/u);
-  assert.match(text, /dsh\.profile\.bundles/u, "rc.4 needs the browser bundle, not only Cordis Host rows");
-  const entries = /** @type {any[]} */ (parseYaml(text));
-  assert.ok(Array.isArray(entries));
-  assert.ok(entries.every((entry) => Array.isArray(entry.insert)), "new rows must be inserted, not targeted at missing top-level ids");
-  const inserted = entries.flatMap((entry) => entry.insert.map((/** @type {any} */ row) => row.id));
-  assert.deepEqual(inserted, ["environment-wsl-config", "exec-host-workspace-guard"]);
-  assert.doesNotMatch(text, /^\s*-?\s*id: exec-host-ssh-config/mu, "the SSH config provider is not manually added by this WSL example");
-  assert.match(text, /bootstrapNode: true/u);
+check("the execution-host example no longer duplicates rows now shipped by default", () => {
+  const path = join(ROOT, "examples", "exec-host-wsl.cordis.patch.yml");
+  const text = readFileSync(path, "utf8");
+  assert.match(text, /shipped bundle now mounts the experimental ExecHost WSL interface/u);
+  assert.doesNotMatch(text, /^- insert:/mu, "example is explanatory only after default activation");
+  assert.match(text, /Do not insert those rows again/u);
 });
 
 check("managed Node installer scripts pin the upstream archive and cache path", () => {

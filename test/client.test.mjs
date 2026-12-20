@@ -539,6 +539,8 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
     "main",
     "conversation.input.dock",
     "conversation.session.header.utilities",
+    "sidebar.panellist",
+    "main",
     "shell.overlay",
     "shell.overlay",
   ]);

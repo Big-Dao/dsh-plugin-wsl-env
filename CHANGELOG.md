@@ -18,6 +18,15 @@ were part of the record.
 
 ### Added
 
+- **Experimental ExecHost interface is installed and discoverable by default.**
+  The shipped bundle now mounts `exec-host`, `environment-wsl-config` with
+  `daemonRuntime: electron`, `tool-exec-host`, the remote-workspace creation/
+  binding routes, the marker guard, and the dedicated `wsl-exec-host` preset.
+  The plugin's own client shows a "Remote WSL (experimental)" sidebar page in
+  ordinary installs (no upstream `client-ui-exec-host` browser bundle, hence no
+  global host dropdown polluting Layer A). Stable WSL folders still use the
+  plugin's default WSL-ENV path. Directory-picker UX and real install-state
+  desktop validation remain in progress.
 - **Automatic exec-host binding for wizard-created Sessions.**
   The opt-in route adds `POST /api/wsl-env/remote-workspaces/bind`; it looks up
   the live Session and commits `toolExecHosts.set(session,{host,cwd})` under

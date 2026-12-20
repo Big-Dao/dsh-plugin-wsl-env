@@ -29,7 +29,11 @@ provider。doctor 的 `config.preset-trap` 只报告前者。
 必须把它们一并写入。这对 `preset-wsl` 尤其重要：
 它的 config 包含完整的 preset 及其嵌套插件。
 
-### WSL 作为 execution host（可选）
+### WSL 作为 execution host（实验，默认已安装）
+
+当前 shipped bundle 默认提供实验性的 ExecHost 接口与独立侧栏入口「远程 WSL（实验）」，不再要求用户手改 profile、安装 `client-ui-exec-host` bundle 或填 `remoteWorkspaceStore`。稳定 WSL 文件夹继续使用 WSL-ENV 接口；ExecHost 行与专用 preset 只在用户通过实验入口创建远程工作区并绑定会话后生效。普通新会话不挂载上游全局 host 下拉。
+
+### WSL 作为 execution host（实验，高级覆盖）
 
 [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
 把 WSL 发行版接入官方 `ctx.execHosts` 轴：`exec-host` 注册表 +

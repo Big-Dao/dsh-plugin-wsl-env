@@ -1,43 +1,13 @@
-# WSL as an official execution host (opt-in profile patch for DSH 0.3.0-rc.4)
+# The shipped bundle now mounts the experimental ExecHost WSL interface:
+# exec-host, environment-wsl-config (Electron runtime), tool-exec-host, the
+# remote-workspace creation/bind routes, the placeholder guard, and the
+# dedicated `wsl-exec-host` preset.
 #
-# rc.4's client option is a browser bundle as well as a Host plugin. Enable the
-# official package by adding `@deepseek-ai/dsh-client-ui-exec-host` to the
-# profile package.json `dsh.profile.bundles` list. That bundle inserts its Host
-# registry, SSH discovery, tool routing and browser option rows; the official
-# `exec-host-ssh-config` row is harmless when the user has no concrete SSH hosts.
+# Do not insert those rows again in a profile patch. The ordinary UI entry is
+# the plugin's own "Remote WSL workspace (experimental)" page; it creates a
+# placeholder and a Session bound to the selected WSL host without mounting
+# the upstream client-ui-exec-host browser bundle.
 #
-# This example then adds the plugin-owned WSL provider and admission guard as
-# NEW rows under `insert:`. Top-level entries in a profile patch only override
-# rows that already exist; putting brand-new rows at top level silently leaves
-# them unloaded. The guard also carries the same `remoteWorkspaceStore` as the
-# `fs-routing` override when testing a remote-workspace placeholder.
-#
-# Prerequisites:
-# 1. Add `@deepseek-ai/dsh-client-ui-exec-host` to `dsh.profile.bundles` in the
-#    target profile's package.json and restart DSH.
-# 2. `@deepseek-ai/dsh-exec-host` etc. come from that bundle; the target distro
-#    has bubblewrap and Node is bootstrapped on demand (24.22.3) unless
-#    `bootstrapNode` is false.
-# 3. The bundle's `tool-exec-host` keeps `allowHostSwitch` false by default.
-#
-# Host-bound tools include bash, read, write, edit, apply_patch, read_image,
-# glob, grep and run_code. document_*, present and lsp remain local-only; use
-# Layer A preset-wsl for those workflows. See docs/EXEC-HOST-TOOLS.md.
-
-- insert:
-    - id: environment-wsl-config
-      name: dsh-plugin-wsl-env/environment-wsl-config
-      config:
-        exclude:
-          - docker-desktop
-          - docker-desktop-data
-        sandbox: true
-        sandboxMode: workspace-write
-        sessionSandbox: auto
-        bootstrapNode: true
-    - id: exec-host-workspace-guard
-      name: dsh-plugin-wsl-env/exec-host-workspace-guard
-      config:
-        # 与 fs-routing 的 remoteWorkspaceStore 一致；非空时允许 rc.4 旧选择器
-        # 绑定到匹配的官方占位 marker，而普通 Windows 工作区仍被拒绝。
-        remoteWorkspaceStore: ''
+# A profile may still override an existing row's complete config by id, or
+# explicitly disable an experimental row when a deployment wants only the
+# stable WSL-ENV interface.

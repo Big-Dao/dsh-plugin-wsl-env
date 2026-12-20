@@ -74,3 +74,20 @@ desktop session's file-edit path. `apply_patch` completed without the previous
 `cannot get property "fs" without inject` failure, confirming that the
 captured upstream `fs/write-intent` path now reads `ctx.fs` through the proxy's
 sanctioned `ctx.get(...)` lookup.
+
+## rc.4 legacy-host smoke overlay (prepared, pending restart)
+
+Backed up desktop profile:
+`cordis.patch.yml.bak-layer-b-smoke-20261220-1625`.
+Appended a marked, removable block enabling only `ubuntu` through
+`environment-wsl-config`, plus the rc.4 `tool-exec-host`,
+`client-ui-exec-host` and placeholder-aware `exec-host-workspace-guard`.
+All bridging rows were pointed at the isolated Windows store
+`C:\Users\andyz\.dsh\layer-b-smoke-store`.
+
+Placeholder created for marker id `2b90864b3ac67074`:
+`C:\Users\andyz\.dsh\layer-b-smoke-store\2b90864b3ac67074\dsh-plugin-wsl-env`,
+standing for `wsl-ubuntu` cwd
+`/home/andy/Projects/dsh/plugins/dsh-plugin-wsl-env`. The WSL repository was
+not modified. Rollback is restoring the backup profile and removing the smoke
+store (and its workspace entry after the test).

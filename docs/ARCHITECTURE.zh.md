@@ -359,6 +359,7 @@ src/provider-marker.ts       Symbol.for prototype brand identifying plugin-owned
                              root-plane providers
 src/remote-workspace-files.ts map official placeholder paths to WSL reads
 src/remote-search.ts         remote-workspace rg SubprocessHandle bridge
+src/remote-terminal.ts       remote-workspace placeholder → WSL terminal route
 src/remote-git.ts            WSL-hosted private git snapshots/diff/blob reads
 src/remote-changes.ts        remote turn-change records and numstat parsing
 src/sandbox-core.ts          the probe-and-confinement core, free of DSH peers

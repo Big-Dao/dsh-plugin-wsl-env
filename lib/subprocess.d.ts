@@ -378,6 +378,8 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
      * @returns the live terminal handle.
      */
     spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle>;
+    /** Map an official remote-workspace placeholder cwd to its WSL terminal target. */
+    private remoteTerminalTarget;
     /**
      * The replacement `inspectActivity` for one distro terminal: ask the
      * resident agent whether the marked shell is at its prompt.

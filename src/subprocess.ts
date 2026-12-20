@@ -104,6 +104,7 @@ import { inspectSearchArgv, isSearchProgram, searchSpawnRewrite } from "./search
 import { WslRemoteWorkspaceFiles } from "./exec-host-files.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 import { createRemoteSearchHandle } from "./remote-search.js";
+import { distroFromWslHandle, remoteTerminalRoute } from "./remote-terminal.js";
 import { DISTRO_GIT_SENTINEL, gitSpawnRewrite, translateGitEnv } from "./git-route.js";
 import { searchExecutionHandle } from "./search-exec.js";
 import { gitExecutionHandle } from "./git-exec.js";
@@ -425,15 +426,16 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
    * @returns the live terminal handle.
    */
   async spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle> {
-    if (!this.launchesDistro(spec.argv)) return super.spawnTerminal(spec);
+    const remote = this.remoteTerminalTarget(spec.cwd);
+    if (remote === undefined && !this.launchesDistro(spec.argv)) return super.spawnTerminal(spec);
     // A session on a Windows folder is a HOST session: it gets the host shell
     // in its own directory, not the distro's shell at `/mnt/<drive>/…`. The
     // wsl.exe argv still names this provider's launch, so the substitution
     // stays inside the override — every other consumer is untouched.
-    if (this.config.hostSessions && terminalRoute(spec.cwd) === "host") {
+    if (remote === undefined && this.config.hostSessions && terminalRoute(spec.cwd) === "host") {
       return super.spawnTerminal({ ...spec, argv: ["powershell.exe", "-NoLogo"] });
     }
-    const target = await this.terminalTarget(spec.cwd);
+    const target = remote ?? await this.terminalTarget(spec.cwd);
     const argv = wslTerminalArgv({
       wslPath: this.config.wslPath,
       distro: target.distro,
@@ -457,6 +459,26 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
     });
     if (terminalId === undefined) return handle;
     return wrapTerminalHandle(handle, this.distroActivity(target.distro, terminalId));
+  }
+
+  /** Map an official remote-workspace placeholder cwd to its WSL terminal target. */
+  private remoteTerminalTarget(cwd: string): { distro: string; linuxCwd: string } | undefined {
+    const store = this.config.remoteWorkspaceStore.trim();
+    if (store.length === 0) return undefined;
+    return remoteTerminalRoute(store, cwd, (host) => {
+      const registry = this.ctx.get("execHosts") as {
+        get?: (handle: string) => { displayName?: string } | undefined;
+        handle?: (name: string) => string;
+      } | undefined;
+      try {
+        const handle = registry?.handle?.(host) ?? host;
+        const displayName = registry?.get?.(handle)?.displayName?.trim();
+        if (displayName !== undefined && displayName.length > 0) return displayName;
+      } catch {
+        // Fall through to the default handle convention.
+      }
+      return distroFromWslHandle(host);
+    });
   }
 
   /**

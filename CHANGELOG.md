@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **Remote workspace terminal routing (B2).** `WslSubprocessRuntime.spawnTerminal`
+  now maps an official remote-workspace placeholder cwd through its marker to
+  the registered WSL distro and real remote directory instead of opening a
+  host PowerShell/empty placeholder terminal. The distro comes from the
+  execution-host displayName or the default `wsl-<distro>` handle; an
+  unresolvable host fails loud.
 - **Remote file diff hunks using jsdiff.** `compareRemoteText` mirrors
   upstream's unified-hunk shape with three context lines, added/deleted counts
   and timeout-to-coarse fallback using the mature `diff@9.0.0` library.

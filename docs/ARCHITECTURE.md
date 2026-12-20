@@ -725,6 +725,7 @@ src/probe-cache.ts           which probe verdicts may be remembered (pure)
 src/provider-common.ts       distro, home, runtime and writable-root helpers
 src/provider-marker.ts       Symbol.for prototype brand identifying plugin-owned
                              root-plane providers
+src/remote-workspace-files.ts map official placeholder paths to WSL reads
 src/sandbox-core.ts          the probe-and-confinement core, free of DSH peers
 src/sandbox-exec.ts          agent-backed collected handle (with one-shot
                              fallback) for routed root-plane bwrap spawns

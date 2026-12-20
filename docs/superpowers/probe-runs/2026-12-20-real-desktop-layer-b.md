@@ -53,3 +53,16 @@ bridge build artifacts are present in the loaded mirror. It does **not**
 establish real remote-workspace UI E2E, turn summary/diff UI, or B3 remote
 Host-only tool execution; those still need a plugin-owned remote-workspace
 entry/session policy or the next upstream release exposing the official API.
+
+## Regression found and fixed during this desktop smoke
+
+While writing this report through the live desktop session, the `apply_patch`
+tool failed with `cannot get property "fs" without inject`. The new
+`workspace-changes-wsl` row declared `inject = []` (to keep its bundle-mount
+shape minimal), while upstream's captured `workspace-changes` handlers close
+over the proxy and read `ctx.fs` / `ctx.subprocess` during
+`fs/write-intent`. Those reads now go through the sanctioned `ctx.get(...)`
+path in commit `ac52cd5`, with a strict Cordis-style regression test
+(`test/workspace-changes-wsl-strict.test.mjs`). Full `pnpm test` is 358/358.
+The desktop process must be re-synced and restarted once more to load this
+fix; this report records the state observed before that restart.

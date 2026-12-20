@@ -4026,6 +4026,8 @@
     const mappings = /* @__PURE__ */ new Map();
     const pending = /* @__PURE__ */ new Map();
     const listeners = /* @__PURE__ */ new Set();
+    let mappingVersion = 0;
+    const cachedSnapshots = /* @__PURE__ */ new WeakMap();
     const originalGetSnapshot = Reflect.get(Reflect.get(rawSessions, "list"), "getSnapshot");
     function ensureMapping(sessionId) {
       if (mappings.has(sessionId) || pending.has(sessionId)) return;
@@ -4034,7 +4036,10 @@
           /** @type {Record<string, unknown>} */
           v
         );
-        if (value && value.sessionId === sessionId && typeof value.localPath === "string" && typeof value.remoteCwd === "string") mappings.set(sessionId, { localPath: value.localPath, remoteCwd: value.remoteCwd });
+        if (value && value.sessionId === sessionId && typeof value.localPath === "string" && typeof value.remoteCwd === "string") {
+          if (!mappings.has(sessionId)) mappingVersion += 1;
+          mappings.set(sessionId, { localPath: value.localPath, remoteCwd: value.remoteCwd });
+        }
       }).catch(() => {
       }).finally(() => {
         pending.delete(sessionId);
@@ -4052,6 +4057,8 @@
     const snapshotWrap = (original) => function() {
       const snap = original.call(list);
       if (snap === null || typeof snap !== "object") return snap;
+      const cached = cachedSnapshots.get(snap);
+      if (cached !== void 0 && cached.version === mappingVersion) return cached.snapshot;
       const byId = {};
       let changed = false;
       for (const [id, row] of Object.entries(snap.byId ?? {})) {
@@ -4071,7 +4078,10 @@
         }
         byId[id] = r;
       }
-      if (!changed) return snap;
+      if (!changed) {
+        cachedSnapshots.set(snap, { version: mappingVersion, snapshot: snap });
+        return snap;
+      }
       const projections = (
         /** @type {Record<string, unknown>} */
         { ...snap.projectionsBySession ?? {} }
@@ -4086,7 +4096,9 @@
         const vals = v?.values;
         projections[id] = { ...v, values: { ...vals !== null && typeof vals === "object" ? vals : {}, workingDirectory: m.remoteCwd } };
       }
-      return { ...snap, byId, projectionsBySession: projections };
+      const result = { ...snap, byId, projectionsBySession: projections };
+      cachedSnapshots.set(snap, { version: mappingVersion, snapshot: result });
+      return result;
     };
     let d = replaceMethod(list, "getSnapshot", snapshotWrap(originalGetSnapshot));
     if (d) disposers.push(d);
@@ -4118,31 +4130,35 @@
       return value;
     };
     for (const name of ["stat", "read", "readBytes", "list"]) {
-      d = replaceMethod(rawFiles, name, (original) => {
-        const wrapped = async function(sessionId, path, ...rest) {
-          ensureMapping(sessionId);
-          const waiting = pending.get(sessionId);
-          if (waiting !== void 0) await waiting;
-          let p = path;
-          const m = mappings.get(sessionId);
-          if (m !== void 0 && typeof path === "string") p = remoteToLocalPath(m, path);
-          const result = await original.call(rawFiles, sessionId, p, ...rest);
-          return m === void 0 ? result : mapObject(result, m, localToRemotePath);
-        };
-        return wrapped;
-      });
+      const original = Reflect.get(rawFiles, name);
+      if (typeof original !== "function") continue;
+      const wrapped = async function(sessionId, path, ...rest) {
+        ensureMapping(sessionId);
+        const waiting = pending.get(sessionId);
+        if (waiting !== void 0) await waiting;
+        let p = path;
+        const m = mappings.get(sessionId);
+        if (m !== void 0 && typeof path === "string") p = remoteToLocalPath(m, path);
+        const result = await original.call(rawFiles, sessionId, p, ...rest);
+        return m === void 0 ? result : mapObject(result, m, localToRemotePath);
+      };
+      d = replaceMethod(rawFiles, name, wrapped);
       if (d) disposers.push(d);
     }
-    d = replaceMethod(rawFiles, "changes", (original) => async function* (sessionId, path, lifetime) {
-      ensureMapping(sessionId);
-      const waiting = pending.get(sessionId);
-      if (waiting !== void 0) await waiting;
-      const m = mappings.get(sessionId);
-      const p = m && typeof path === "string" ? remoteToLocalPath(m, path) : path;
-      const stream = await original.call(rawFiles, sessionId, p, lifetime);
-      for await (const frame of stream) yield m === void 0 ? frame : mapObject(frame, m, localToRemotePath);
-    });
-    if (d) disposers.push(d);
+    const originalChanges = Reflect.get(rawFiles, "changes");
+    if (typeof originalChanges === "function") {
+      const wrappedChanges = async function* (sessionId, path, lifetime) {
+        ensureMapping(sessionId);
+        const waiting = pending.get(sessionId);
+        if (waiting !== void 0) await waiting;
+        const m = mappings.get(sessionId);
+        const p = m && typeof path === "string" ? remoteToLocalPath(m, path) : path;
+        const stream = await originalChanges.call(rawFiles, sessionId, p, lifetime);
+        for await (const frame of stream) yield m === void 0 ? frame : mapObject(frame, m, localToRemotePath);
+      };
+      d = replaceMethod(rawFiles, "changes", wrappedChanges);
+      if (d) disposers.push(d);
+    }
     return () => {
       for (const undo of disposers.reverse()) undo();
       listeners.clear();

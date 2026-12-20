@@ -55,6 +55,7 @@ export declare class WslRemoteWorkspaceFiles {
     readonly workspaceRoot: string;
     private readonly listRun;
     private readonly statRun;
+    private readonly lstatRun;
     private readonly textRun;
     private readonly bytesRun;
     /**
@@ -73,6 +74,13 @@ export declare class WslRemoteWorkspaceFiles {
         path: string;
         exists: boolean;
         type?: "file" | "directory" | "other";
+        size?: number;
+    }>;
+    /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
+    lstatPath(path: string, signal: AbortSignal): Promise<{
+        path: string;
+        exists: boolean;
+        type?: "file" | "directory" | "symlink" | "other";
         size?: number;
     }>;
     /** @param path - remote absolute or workspace-relative path. @param options - byte cap and cancellation. */

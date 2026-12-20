@@ -166,6 +166,13 @@ export class RemoteWorkspaceFilesRouter {
     return { location: mapped, ...(await this.adapter(mapped).statPath(mapped.remotePath, signal)) };
   }
 
+  /** @param localPath - local placeholder file or directory path. @param signal - cancellation. */
+  async lstatPath(localPath: string, signal: AbortSignal) {
+    const mapped = await this.resolve(localPath);
+    if (mapped === undefined) return undefined;
+    return { location: mapped, ...(await this.adapter(mapped).lstatPath(mapped.remotePath, signal)) };
+  }
+
   /** @param localPath - local placeholder file path. @param options - byte cap and cancellation. */
   async readText(localPath: string, options: { maxBytes: number; signal: AbortSignal }) {
     const mapped = await this.resolve(localPath);

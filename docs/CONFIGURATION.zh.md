@@ -175,6 +175,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `socketIsolation` | `off`（shipped） | 路由根平面按策略创建的受限 resident 使用同一 socket 姿态。见 [Socket isolation](#socket-isolation)。 |
 | `restrictToDistro` | `true`（shipped） | `distro` 被固定时，拒绝属于其他发行版共享的路径。 |
 | `watchMaxDepth` | `0`（shipped） | 监视整棵树。正值深度使用有界轮询。 |
+| `remoteWorkspaceStore` | `''` | 官方远程工作区占位目录的绝对路径（与 `client-ui-exec-host` 的 `workspaces` 相同）；非空时根 `ctx.fs` 对其中占位路径的 stat/lstat/list/读取改走 WSL execution host，写操作拒绝，watch 使用有界轮询。 |
 | `distroCwd` | `''` | 默认发行版工作目录；空则使用发行版用户家目录。 |
 | `cwd` | `process.cwd()` | 宿主文件系统后端的工作目录。 |
 | `diffBasisMaxBytes` | `10485760` | 宿主与被路由后端共享的覆盖写入 diff 上限。 |

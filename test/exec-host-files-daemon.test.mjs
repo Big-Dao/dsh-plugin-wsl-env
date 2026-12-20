@@ -39,6 +39,7 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
     writeFileSync(join(root, "hello.md"), "hello from the real daemon\n");
     writeFileSync(join(root, "src", "app.ts"), "export const value = 1\n");
     writeFileSync(join(root, "binary.bin"), Buffer.from([0, 1, 2, 255]));
+    await import("node:fs/promises").then(({ symlink }) => symlink("hello.md", join(root, "hello-link")));
 
     ctx.plugin(ExecHostRegistry);
     await waitFor(() => ctx.get("execHosts") !== undefined);
@@ -75,11 +76,14 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
     const listed = await files.listDirectory(".", signal);
     assert.deepEqual(listed.entries.map((entry) => [entry.name, entry.type]), [
       ["binary.bin", "file"],
+      ["hello-link", "file"],
       ["hello.md", "file"],
       ["src", "directory"],
     ]);
     assert.equal((await files.statPath("src", signal)).type, "directory");
     assert.equal((await files.statPath("missing", signal)).exists, false);
+    assert.equal((await files.lstatPath("hello-link", signal)).type, "symlink");
+    assert.equal((await files.statPath("hello-link", signal)).type, "file");
     const text = await files.readText("hello.md", { maxBytes: 1024, signal });
     assert.deepEqual(text, { kind: "text", path: join(root, "hello.md"), text: "hello from the real daemon\n" });
     const truncated = await files.readText("hello.md", { maxBytes: 4, signal });

@@ -29,6 +29,11 @@ function fakeRegistry() {
       if (target.displayPath.endsWith("missing")) return undefined;
       return { version: "v1", type: "file", size: target.displayPath.endsWith("big") ? 99 : 5 };
     },
+    /** @param {string} path */
+    async lstat(path) {
+      if (path.endsWith("missing")) return undefined;
+      return { version: "v1", type: path.endsWith("link") ? "symlink" : "file", size: 5 };
+    },
     async readText() { return "hello"; },
     async readBytes() { return Uint8Array.from([1, 2, 3]); },
   };
@@ -75,6 +80,8 @@ test("read-only adapter lists, stats, reads text and bytes with a read-only poli
   ]);
   assert.equal((await files.statPath("missing", SIGNAL)).exists, false);
   assert.equal((await files.statPath("readme.md", SIGNAL)).type, "file");
+  assert.equal((await files.lstatPath("link", SIGNAL)).type, "symlink");
+  assert.equal((await files.lstatPath("missing", SIGNAL)).exists, false);
   assert.deepEqual(await files.readText("readme.md", { maxBytes: 10, signal: SIGNAL }), {
     kind: "text", path: "/home/u/project/readme.md", text: "hello",
   });
@@ -87,13 +94,13 @@ test("read-only adapter lists, stats, reads text and bytes with a read-only poli
   assert.deepEqual(await files.readBytes("readme.md", { maxBytes: 10, signal: SIGNAL }), {
     path: "/home/u/project/readme.md", bytes: Uint8Array.from([1, 2, 3]),
   });
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 9);
   for (const call of calls) {
     assert.equal(call.handle, "wsl-ubuntu");
     assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: ROOT });
     assert.equal(call.options.signal, SIGNAL);
   }
   await assert.rejects(() => files.listDirectory("../escape", SIGNAL), /escapes workspace/u);
-  assert.equal(calls.length, 7, "a refused path never reaches the remote runner");
+  assert.equal(calls.length, 9, "a refused path never reaches the remote runner");
   assert.throws(() => new WslRemoteWorkspaceFiles(/** @type {any} */ (execHosts), "wsl-ubuntu", "/mnt/c/project"), /WSL-native/u);
 });

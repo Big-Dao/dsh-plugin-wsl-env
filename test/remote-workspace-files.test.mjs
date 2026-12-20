@@ -34,6 +34,8 @@ function fakeRegistry() {
     processPath(target) { return target.displayPath; },
     async listDir() { return [{ name: "app.ts", type: "file", size: 3, target: { targetKey: "k", displayPath: "app.ts" } }]; },
     async stat() { return { version: "v1", type: "file", size: 3 }; },
+    /** @param {string} path */
+    async lstat(path) { return { version: "v1", type: path.endsWith("link") ? "symlink" : "file", size: 3 }; },
     async readText() { return "app"; },
     async readBytes() { return Uint8Array.from([97, 112, 112]); },
   };
@@ -113,8 +115,9 @@ test("router sends placeholder file operations to the mapped WSL host and root",
     assert.equal(text?.text, "app");
     assert.deepEqual(Array.from((await router.readBytes(localFile, { maxBytes: 10, signal: SIGNAL }))?.bytes ?? []), [97, 112, 112]);
     assert.equal((await router.statPath(localFile, SIGNAL))?.exists, true);
+    assert.equal((await router.lstatPath(join(f.placeholder, "src", "link"), SIGNAL))?.type, "symlink");
     assert.equal(await router.listDirectory(f.root, SIGNAL), undefined);
-    assert.equal(registry.calls.length, 4);
+    assert.equal(registry.calls.length, 5);
     for (const call of registry.calls) {
       assert.equal(call.handle, "wsl-ubuntu");
       assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: "/home/u/project" });

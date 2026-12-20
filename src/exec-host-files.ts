@@ -34,6 +34,13 @@ const statSchema = zod.object({
   size: zod.number().optional(),
 });
 
+const pathInfoSchema = zod.object({
+  path: zod.string(),
+  exists: zod.boolean(),
+  type: zod.enum(["file", "directory", "symlink", "other"]).optional(),
+  size: zod.number().optional(),
+});
+
 const textSchema = zod.union([
   zod.object({ kind: zod.literal("text"), path: zod.string(), text: zod.string() }),
   zod.object({ kind: zod.literal("missing"), path: zod.string() }),
@@ -77,6 +84,7 @@ export class WslRemoteWorkspaceFiles {
   readonly workspaceRoot: string;
   private readonly listRun: ExecHostRunner<{ path: string }, { path: string; entries: WslRemoteFilesEntry[] }>;
   private readonly statRun: ExecHostRunner<{ path: string }, { path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number }>;
+  private readonly lstatRun: ExecHostRunner<{ path: string }, { path: string; exists: boolean; type?: "file" | "directory" | "symlink" | "other"; size?: number }>;
   private readonly textRun: ExecHostRunner<{ path: string; maxBytes: number }, WslRemoteTextResult>;
   private readonly bytesRun: ExecHostRunner<{ path: string; maxBytes: number }, { path: string; bytes: number[] }>;
 
@@ -113,6 +121,16 @@ export class WslRemoteWorkspaceFiles {
         ...(info.size === undefined ? {} : { size: info.size }),
       };
     }, { result: statSchema });
+    this.lstatRun = execHosts.define(async ({ path }, env) => {
+      const info = await env.files.lstat(path, undefined, env.signal);
+      if (info === undefined) return { path, exists: false };
+      return {
+        path,
+        exists: true,
+        type: info.type,
+        ...(info.size === undefined ? {} : { size: info.size }),
+      };
+    }, { result: pathInfoSchema });
     this.textRun = execHosts.define(async ({ path, maxBytes }, env) => {
       const target = await env.files.resolve(path, { signal: env.signal });
       const canonical = env.files.processPath(target);
@@ -140,6 +158,14 @@ export class WslRemoteWorkspaceFiles {
   /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
   async statPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number }> {
     return this.statRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path) }, {
+      signal,
+      sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
+    });
+  }
+
+  /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
+  async lstatPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "symlink" | "other"; size?: number }> {
+    return this.lstatRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path) }, {
       signal,
       sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
     });

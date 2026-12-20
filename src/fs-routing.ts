@@ -32,6 +32,7 @@
  */
 
 import { isPosixAbsolute, isWslUnc, linuxMountToWindows, uncToPosix } from "./paths.js";
+import { isAbsolute, join } from "node:path";
 import type { SocketIsolation } from "./socket-isolation.js";
 import { PLUGIN_PROVIDER } from "./provider-marker.js";
 import z from "@deepseek-ai/schemastery";
@@ -39,9 +40,11 @@ import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { WslFileSystem } from "./wsl-filesystem.js";
 import { effectiveMaskWindowsDrive } from "./provider-common.js";
 import type { Context } from "@deepseek-ai/cordis";
-import type { FileSystem, FsEditRequest, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
+import { FsError } from "@deepseek-ai/dsh-fs";
+import type { FileSystem, FsDirEntry, FsEditRequest, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import { mountTakeover } from "./service-takeover.js";
+import { RemoteWorkspaceFilesRouter } from "./remote-workspace-files.js";
 
 /**
  * The 0.2.2-rc.1 patch/move parameter shapes, derived from the peer's abstract
@@ -81,6 +84,8 @@ interface RoutingConfig {
   restrictToDistro?: boolean;
   /** How deep the in-distro watch scan walks. */
   watchMaxDepth?: number;
+  /** Official remote-workspace placeholder store; empty disables remote file routing. */
+  remoteWorkspaceStore?: string;
 }
 
 /**
@@ -105,6 +110,11 @@ function normalizeLinuxPath(path: string): string {
     else segments.push(segment);
   }
   return `/${segments.join("/")}`;
+}
+
+/** Stable metadata token for a remote-workspace file at the read-only seam. */
+function remoteVersion(path: string, type?: string, size?: number): FsVersion {
+  return `remote:${type ?? "missing"}:${size ?? "-"}:${path}` as FsVersion;
 }
 
 /**
@@ -176,6 +186,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
       socketIsolation: z.union(["off", "session-bus", "strict"]).default("off"),
       restrictToDistro: z.boolean().default(true),
       watchMaxDepth: z.natural().default(0),
+      remoteWorkspaceStore: z.string().default(""),
     }),
   ]);
   /**
@@ -211,6 +222,12 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    * from any consumer fiber.
    */
   private routeContext: Context;
+  /** Official remote-workspace store; empty leaves root-plane reads local. */
+  private remoteWorkspaceStore: string;
+  /** Lazy router for local placeholder paths that stand for a remote WSL workspace. */
+  private remoteFiles: RemoteWorkspaceFilesRouter | undefined;
+  /** Registry identity used to build {@link remoteFiles}; a reload creates a new router. */
+  private remoteFilesRegistry: unknown;
 
   /**
    * @param ctx - the cordis context.
@@ -219,6 +236,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
   constructor(ctx: Context, config: RoutingConfig) {
     super(ctx, config);
     this.routeContext = ctx;
+    this.remoteWorkspaceStore = config.remoteWorkspaceStore?.trim() ?? "";
     this.distroConfig = {
       distro: config.distro ?? "",
       wslPath: config.wslPath ?? "wsl.exe",
@@ -247,6 +265,27 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     return (this.distroBackend ??= new WslFileSystem(this.routeContext.isolate("fs"), this.distroConfig));
   }
 
+  /** Lazy remote-workspace router once both the store config and exec-host registry exist. */
+  private remoteWorkspaceFiles(): RemoteWorkspaceFilesRouter | undefined {
+    if (this.remoteWorkspaceStore.length === 0) return undefined;
+    const registry = this.routeContext.get("execHosts") as { define?: unknown; handle?: unknown } | undefined;
+    if (registry === undefined || typeof registry.define !== "function" || typeof registry.handle !== "function") return undefined;
+    if (this.remoteFilesRegistry !== registry || this.remoteFiles === undefined) {
+      this.remoteFiles = new RemoteWorkspaceFilesRouter(registry as never, this.remoteWorkspaceStore);
+      this.remoteFilesRegistry = registry;
+    }
+    return this.remoteFiles;
+  }
+
+  /** Read-only refusal for writes aimed at a local placeholder of a remote workspace. */
+  private async refuseRemoteMutation(target: FsTarget): Promise<void> {
+    const router = this.remoteWorkspaceFiles();
+    if (router === undefined) return;
+    if (await router.resolve(String(target.targetKey)) !== undefined) {
+      throw new FsError(`"${target.displayPath}" is a read-only WSL remote workspace; mutate it through the execution-host file tools`, "FS_PERMISSION_DENIED");
+    }
+  }
+
   /**
    * @param path - the requested path.
    * @param opts - the resolve options.
@@ -263,6 +302,16 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    */
   async lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal) {
     if (inputIsDistro(path) || inputIsDistro(opts?.cwd)) return (await this.distro()).lstat(path, opts, signal);
+    const router = this.remoteWorkspaceFiles();
+    if (router !== undefined) {
+      const absolute = isAbsolute(path) ? path : join(opts?.cwd ?? process.cwd(), path);
+      const info = await router.lstatPath(absolute, signal ?? new AbortController().signal);
+      if (info !== undefined) {
+        return info.exists
+          ? { version: remoteVersion(info.path, info.type, info.size), type: info.type ?? "other", ...(info.size === undefined ? {} : { size: info.size }) } satisfies FsPathInfo
+          : undefined;
+      }
+    }
     return super.lstat(path, opts, signal);
   }
 
@@ -272,6 +321,15 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    */
   async stat(target: FsTarget, signal?: AbortSignal) {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).stat(target, signal);
+    const router = this.remoteWorkspaceFiles();
+    if (router !== undefined) {
+      const info = await router.statPath(String(target.targetKey), signal ?? new AbortController().signal);
+      if (info !== undefined) {
+        return info.exists
+          ? { version: remoteVersion(info.path, info.type, info.size), type: info.type ?? "other", ...(info.size === undefined ? {} : { size: info.size }) } satisfies FsInfo
+          : undefined;
+      }
+    }
     return super.stat(target, signal);
   }
 
@@ -281,6 +339,19 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    */
   async readText(target: FsTarget, signal?: AbortSignal) {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).readText(target, signal);
+    const router = this.remoteWorkspaceFiles();
+    if (router !== undefined) {
+      const result = await router.readText(String(target.targetKey), {
+        maxBytes: Number.MAX_SAFE_INTEGER,
+        signal: signal ?? new AbortController().signal,
+      });
+      if (result !== undefined) {
+        if (result.kind === "text") return result.text;
+        if (result.kind === "missing") throw new FsError(`no file at "${target.displayPath}"`, "FS_NOT_FOUND");
+        if (result.kind === "not-file") throw new FsError(`"${target.displayPath}" is a ${result.type}, not a regular file`, "FS_NOT_REGULAR_FILE");
+        throw new FsError(`"${target.displayPath}" is too large to read as text (${result.size} bytes)`, "FS_TOO_LARGE");
+      }
+    }
     return super.readText(target, signal);
   }
 
@@ -290,6 +361,13 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    */
   async streamText(target: FsTarget, signal?: AbortSignal) {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).streamText(target, signal);
+    if (this.remoteWorkspaceFiles() !== undefined) {
+      const mapped = await this.remoteWorkspaceFiles()?.resolve(String(target.targetKey));
+      if (mapped !== undefined) {
+        const text = await this.readText(target, signal);
+        return (async function* () { yield text; })();
+      }
+    }
     return super.streamText(target, signal);
   }
 
@@ -300,6 +378,14 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    */
   async readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number) {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).readBytes(target, signal, maxBytes);
+    const router = this.remoteWorkspaceFiles();
+    if (router !== undefined) {
+      const result = await router.readBytes(String(target.targetKey), {
+        maxBytes,
+        signal: signal ?? new AbortController().signal,
+      });
+      if (result !== undefined) return result.bytes;
+    }
     return super.readBytes(target, signal, maxBytes);
   }
 
@@ -310,6 +396,14 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    */
   async readByteRange(target: FsTarget, range: { offset: number, length: number }, signal?: AbortSignal) {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).readByteRange(target, range, signal);
+    const router = this.remoteWorkspaceFiles();
+    if (router !== undefined && range.offset >= 0 && range.length >= 0) {
+      const result = await router.readBytes(String(target.targetKey), {
+        maxBytes: range.offset + range.length,
+        signal: signal ?? new AbortController().signal,
+      });
+      if (result !== undefined) return result.bytes.slice(range.offset, range.offset + range.length);
+    }
     return super.readByteRange(target, range, signal);
   }
 
@@ -319,6 +413,22 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    */
   async listDir(target: FsTarget, signal?: AbortSignal) {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).listDir(target, signal);
+    const router = this.remoteWorkspaceFiles();
+    if (router !== undefined) {
+      const result = await router.listDirectory(String(target.targetKey), signal ?? new AbortController().signal);
+      if (result !== undefined) {
+        return result.entries.map((entry): FsDirEntry => {
+          const child = join(String(target.targetKey), entry.name);
+          return {
+            name: entry.name,
+            type: entry.type,
+            target: { targetKey: child as FsTarget["targetKey"], displayPath: child },
+            version: remoteVersion(join(result.location.remotePath, entry.name), entry.type, entry.size),
+            ...(entry.size === undefined ? {} : { size: entry.size }),
+          };
+        });
+      }
+    }
     return super.listDir(target, signal);
   }
 
@@ -334,6 +444,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) {
       return (await this.distro()).writeText(target, content, expected, signal, sandboxPolicy);
     }
+    await this.refuseRemoteMutation(target);
     return super.writeText(target, content, expected, signal);
   }
 
@@ -349,6 +460,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) {
       return (await this.distro()).writeBytes(target, data, expected, signal, sandboxPolicy);
     }
+    await this.refuseRemoteMutation(target);
     return super.writeBytes(target, data, expected, signal);
   }
 
@@ -364,6 +476,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) {
       return (await this.distro()).editText(target, edit, expected, signal, sandboxPolicy);
     }
+    await this.refuseRemoteMutation(target);
     return super.editText(target, edit, expected, signal);
   }
 
@@ -384,6 +497,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) {
       return (await this.distro()).patchText(target, hunks, expected, signal, sandboxPolicy);
     }
+    await this.refuseRemoteMutation(target);
     return super.patchText(target, hunks, expected, signal);
   }
 
@@ -402,6 +516,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) {
       return (await this.distro()).deleteFile(target, expected, signal, sandboxPolicy);
     }
+    await this.refuseRemoteMutation(target);
     return super.deleteFile(target, expected, signal);
   }
 
@@ -422,6 +537,8 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(source.targetKey) || targetIsDistro(destination.targetKey)) {
       return (await this.distro()).moveFile(source, destination, options, signal, sandboxPolicy);
     }
+    await this.refuseRemoteMutation(source);
+    await this.refuseRemoteMutation(destination);
     return super.moveFile(source, destination, options, signal);
   }
 
@@ -432,6 +549,38 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    */
   async watch(target: FsTarget, changed: (error?: Error) => void, signal: AbortSignal) {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).watch(target, changed, signal);
+    const router = this.remoteWorkspaceFiles();
+    if (router !== undefined) {
+      const local = String(target.targetKey);
+      if (await router.resolve(local) !== undefined) {
+        const initial = await router.statPath(local, signal);
+        let last = initial === undefined ? "missing" : String(remoteVersion(initial.path, initial.type, initial.size));
+        let busy = false;
+        let disposed = false;
+        const timer = setInterval(() => {
+          if (busy || disposed) return;
+          busy = true;
+          void router.statPath(local, AbortSignal.timeout(10_000)).then((next) => {
+            const current = next === undefined ? "missing" : String(remoteVersion(next.path, next.type, next.size));
+            if (!disposed && current !== last) {
+              last = current;
+              changed();
+            }
+          }, (error: unknown) => {
+            if (!disposed) changed(error instanceof Error ? error : new Error(String(error)));
+          }).finally(() => { busy = false; });
+        }, 1_000);
+        timer.unref?.();
+        const dispose = () => {
+          if (disposed) return;
+          disposed = true;
+          clearInterval(timer);
+        };
+        signal.addEventListener("abort", dispose, { once: true });
+        if (signal.aborted) dispose();
+        return async () => { dispose(); };
+      }
+    }
     return super.watch(target, changed, signal);
   }
 

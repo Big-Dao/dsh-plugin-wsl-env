@@ -18,6 +18,13 @@ were part of the record.
 
 ### Added
 
+- **Root `ctx.fs` reads remote-workspace placeholders from WSL.** The top-level
+  `fs-routing` row accepts `remoteWorkspaceStore` (same path as the official
+  `client-ui-exec-host.workspaces`). For placeholder paths it now routes
+  stat/lstat/listDir/readText/streamText/readBytes/readByteRange through
+  `RemoteWorkspaceFilesRouter`, synthesizes stable versions, watches by
+  bounded polling, and refuses all root-plane mutations with
+  `FS_PERMISSION_DENIED` so files never appear only on the Windows placeholder.
 - **Remote-workspace placeholder router for WSL file reads (B1).** Reads the
   official `<store>/<id>.json` marker, rejects missing/malformed markers,
   mismatched placeholder directories and non-WSL native cwd, maps local

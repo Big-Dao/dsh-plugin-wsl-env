@@ -53,7 +53,7 @@
  */
 import z from "@deepseek-ai/schemastery";
 import { type DoctorDigest } from "./wsl-doctor-tool.js";
-import { type RuntimePreparationEvent } from "./environment-wsl-core.js";
+import { type RuntimePreparationEvent, type WorkspaceChangesDiagnostic } from "./environment-wsl-core.js";
 import { type TakeoverSnapshot } from "./takeover-report.js";
 export declare const name = "wsl-status";
 /** The one route the panel fetches; it must live under the `/api` channel. */
@@ -218,6 +218,8 @@ export interface RemoteWorkspaceHealth {
     fileBridge: boolean;
     /** Bound official execution-host tools can be selected and assigned. */
     toolBridge: boolean;
+    /** Latest non-secret workspace-change recorder stage per Session. */
+    workspaceChanges: WorkspaceChangesDiagnostic[];
 }
 /** The answer to a clear request. */
 export interface ClearReply {

@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **Status health now includes workspace-change recorder diagnostics.**
+  The optional `remoteWorkspaces` summary returned by `/api/wsl-env/status`
+  carries `workspaceChanges` (latest stage/error/entry count per Session), in
+  addition to hosts, runtime preparation and file/tool bridge availability.
+  This exposes a failed or skipped remote turn capture through the existing
+  health data source instead of only a separate runtime route.
 - **Desktop workspace-change diagnostics are readable without Host memory access.**
   On Electron Host, the recorder's latest non-secret stages are atomically
   written to `$DSH_HOME/cache/dsh-plugin-wsl-env/workspace-changes-status.json`

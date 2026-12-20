@@ -110,6 +110,18 @@ test("real daemon snapshots git worktree into private objects, diffs and reads b
     assert.deepEqual(await recorder.content(root, record, added, "before", { maxBytes: 1024, signal }), { kind: "absent" });
     const afterAdded = await recorder.content(root, record, added, "after", { maxBytes: 1024, signal });
     assert.equal(afterAdded.kind === "text" ? afterAdded.text : "", "added\n");
+    const modifiedDiff = await recorder.diff(root, record, modified, { maxBytes: 1024, signal });
+    assert.equal(modifiedDiff.kind, "text");
+    assert.equal(modifiedDiff.kind === "text" ? modifiedDiff.before : false, true);
+    assert.equal(modifiedDiff.kind === "text" ? modifiedDiff.after : false, true);
+    assert.deepEqual(modifiedDiff.kind === "text" ? modifiedDiff.hunks[0]?.lines : [], ["-new", "+changed new"]);
+    const addedDiff = await recorder.diff(root, record, added, { maxBytes: 1024, signal });
+    assert.equal(addedDiff.kind, "text");
+    assert.equal(addedDiff.kind === "text" ? addedDiff.before : true, false);
+    assert.equal(addedDiff.kind === "text" ? addedDiff.after : false, true);
+    assert.deepEqual(addedDiff.kind === "text" ? addedDiff.hunks[0]?.lines : [], ["+added"]);
+    const oversizedDiff = await recorder.diff(root, record, modified, { maxBytes: 2, signal });
+    assert.deepEqual(oversizedDiff, { kind: "oversized", path: "new.txt", display: "new.txt" });
     await recorder.dispose(record, signal);
     assert.equal(existsSync(record.before.scratch), false);
     assert.equal(existsSync(record.after.scratch), false);

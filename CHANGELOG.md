@@ -18,6 +18,10 @@ were part of the record.
 
 ### Added
 
+- **Remote workspaceChanges releases records when a Session moves local (B4).**
+  `workspace-root/change` out of `remoteWorkspaceStore` forgets the remote
+  recorder, disposes recorded and pending snapshots and prevents remote
+  re-creation for that Session until another remote cwd is observed.
 - **Remote workspace POSIX cwd/policy prompt (B2).** `wsl-cwd-prompt` accepts
   `remoteWorkspaceStore`; remote placeholder sessions get the marker's real
   remote POSIX path in the working-directory and sandbox-policy context

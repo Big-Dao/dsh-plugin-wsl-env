@@ -135,12 +135,25 @@ test("remote workspace turn events produce a summary and file diff", async () =>
     assert.equal(diff.kind === "text" ? diff.before : false, true);
     assert.deepEqual(diff.kind === "text" ? diff.hunks[0]?.lines : [], ["-old", "+new"]);
 
+    const beforeMove = cleanupCalls;
+    for (const callback of listeners["session/event"] ?? []) callback(session, { type: "workspace-root/change", data: { cwd: root } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(service.summary("remote-session", announcement.seq), undefined);
+    assert.ok(cleanupCalls - beforeMove >= 2, "moving out of the remote store releases recorded snapshots");
+
     const beforeDispose = cleanupCalls;
     for (const callback of listeners["session/event"] ?? []) callback(session, { type: "turn/start", data: { turn: 2 } });
     for (const callback of listeners["session/disposed"] ?? []) callback(session);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    // Recorded before/after snapshots plus the unrecorded turn-2 baseline.
-    assert.ok(cleanupCalls - beforeDispose >= 3, "recorded snapshots and the unrecorded baseline must be cleaned");
+    assert.equal(cleanupCalls - beforeDispose, 0, "a session moved to a local directory is not recorded remotely again");
+    const session2 = { ...session, id: "remote-session-2", events: 0,
+      /** @param {string} type @param {any} data */
+      append(type, data) { const event = { type, data, seq: 100 + this.events++ }; events.push(event); return event; } };
+    const beforeSecond = cleanupCalls;
+    for (const callback of listeners["session/event"] ?? []) callback(session2, { type: "turn/start", data: { turn: 1 } });
+    for (const callback of listeners["session/disposed"] ?? []) callback(session2);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(cleanupCalls - beforeSecond >= 1, "the unrecorded baseline is cleaned on dispose");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

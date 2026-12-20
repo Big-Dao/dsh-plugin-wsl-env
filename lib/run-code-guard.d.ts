@@ -1,5 +1,6 @@
 /**
- * Fail-closed guard for `run_code` in remote workspaces.
+ * Fail-closed guard for Host-only tools (`run_code`, `present`, `lsp`,
+ * `document_*`) in remote workspaces.
  *
  * Until the PTC program itself can run inside the execution host, allowing
  * `run_code` from a remote placeholder session would execute model-authored
@@ -23,11 +24,13 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
 export interface RunCodeGuardConfig {
     remoteWorkspaceStore: string;
 }
+/** Tools that still operate on the Host process and cannot yet target a remote workspace. */
+export declare const REMOTE_LOCAL_ONLY_TOOLS: ReadonlySet<string>;
 /**
  * @param config - remote workspace store path.
  * @param toolName - model tool being invoked.
  * @param cwd - session working directory.
- * @returns denial reason for a remote `run_code`, otherwise undefined.
+ * @returns denial reason for a Host-only tool in a remote workspace, otherwise undefined.
  */
 export declare function remoteRunCodeDenial(config: RunCodeGuardConfig, toolName: string, cwd: string): string | undefined;
 /**

@@ -18,6 +18,10 @@ were part of the record.
 
 ### Added
 
+- **Fail-closed guard extended to all Host-only tools for remote WSL sessions
+  (B3).** Besides `run_code`, `present`, `lsp` and `document_*` now return the
+  explicit deny decision for remote placeholder Sessions instead of running
+  against the Host; Host sessions and all other tools remain unchanged.
 - **Fail-closed `run_code` guard for remote WSL workspaces (B3).**
   The new `run-code-guard` row uses `tools/pre-execute` to deny `run_code`
   only when the Session's placeholder cwd maps into `remoteWorkspaceStore`;

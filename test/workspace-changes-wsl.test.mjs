@@ -6,6 +6,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as row from "../lib/workspace-changes-wsl.js";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 test("workspace-changes-wsl captures the upstream service and registers one merged service", () => {
   /** @type {Record<string, Function[]>} */
@@ -41,4 +44,95 @@ test("workspace-changes-wsl captures the upstream service and registers one merg
   // Upstream listeners stayed attached (turn lifecycle and capture waterfalls).
   assert.ok((listeners["session/event"]?.length ?? 0) >= 1);
   assert.ok((listeners["agent/turn-stopping"]?.length ?? 0) >= 1);
+});
+
+test("remote workspace turn events produce a summary and file diff", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-wchg-remote-"));
+  const store = join(root, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({
+    host: "wsl-test", cwd: "/home/u/project", directory: "project",
+  }));
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const OLD = "1".repeat(40);
+  const NEW = "2".repeat(40);
+  let snapshots = 0;
+  const registry = {
+    handle(/** @type {string} */ name) { return name; },
+    define(/** @type {Function} */ fn, /** @type {any} */ options) {
+      return async (/** @type {string} */ handle, /** @type {any} */ args, /** @type {any} */ opts) => {
+        const env = {
+          signal: opts.signal,
+          async exec(/** @type {string[]} */ argv) {
+            const cmd = argv.join(" ");
+            const ok = (/** @type {string} */ stdout = "") => ({ exitCode: 0, signal: null, stdout, stderr: "", stdoutTruncated: false, stderrTruncated: false });
+            if (cmd.startsWith("mktemp")) return ok("/tmp/dsh-wsl-snapshot-test\n");
+            if (cmd.startsWith("git rev-parse")) return ok("/tmp/repo\n/tmp/repo/.git\n/tmp/repo/.git/objects\n");
+            if (cmd.includes("git write-tree")) return ok(`${snapshots++ === 0 ? A : B}\n`);
+            if (cmd.includes("git update-index")) return { ...ok(), exitCode: 1 };
+            if (cmd.includes("git diff-tree")) return ok("1\t0\tfile.txt\0");
+            if (cmd.includes("git ls-tree")) return ok(`100644 blob ${args.tree === A ? OLD : NEW} 4\tfile.txt\0`);
+            if (cmd.includes("git cat-file -s")) return ok("4\n");
+            if (cmd.includes("git cat-file blob")) return ok(args.oid === OLD ? "old\n" : "new\n");
+            return ok();
+          },
+        };
+        return options.result.parse(await fn(args, env));
+      };
+    },
+  };
+  /** @type {Record<string, Function[]>} */
+  const listeners = {};
+  /** @type {any} */
+  let service;
+  const ctx = {
+    on(/** @type {string} */ name, /** @type {Function} */ callback) { (listeners[name] ??= []).push(callback); return () => {}; },
+    effect() { return () => {}; },
+    get(/** @type {string} */ name) { return name === "execHosts" ? registry : undefined; },
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+    provide(/** @type {string} */ name, /** @type {any} */ value) { if (name === "workspaceChanges") service = value; },
+    subprocess: { async resolveExecutable() { throw new Error("host git unavailable in fixture"); } },
+    fs: {},
+  };
+  try {
+    row.apply(/** @type {any} */ (ctx), {
+      timeoutMs: 3000, outputMaxBytes: 8 * 1024 * 1024, maxFiles: 500,
+      maxFileBytes: 1024, diffTimeoutMs: 100, remoteWorkspaceStore: store,
+    });
+    /** @type {Array<{type: string, data: any, seq: number}>} */
+    const events = [];
+    const session = {
+      id: "remote-session",
+      header: { cwd: placeholder },
+      append(/** @type {string} */ type, /** @type {any} */ data) {
+        const event = { type, data, seq: events.length + 1 };
+        events.push(event);
+        return event;
+      },
+    };
+    for (const callback of listeners["session/event"] ?? []) callback(session, { type: "turn/start", data: { turn: 1 } });
+    for (const callback of listeners["session/event"] ?? []) callback(session, { type: "tool/result", seq: 2, data: { turn: 1 } });
+    for (const callback of listeners["agent/turn-stopping"] ?? []) await callback({ agent: { session }, turn: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const announcement = events.find((event) => event.type === "workspace/changes");
+    assert.ok(announcement !== undefined);
+    const summary = service.summary("remote-session", announcement.seq);
+    assert.deepEqual(summary, {
+      turn: 1,
+      cwd: placeholder,
+      files: [{ path: "file.txt", display: "file.txt", added: 1, deleted: 0 }],
+      total: 1,
+      added: 1,
+      deleted: 0,
+      snapshot: { before: A, after: B },
+    });
+    const diff = await service.diff("remote-session", announcement.seq, 0, new AbortController().signal);
+    assert.equal(diff.kind, "text");
+    assert.equal(diff.kind === "text" ? diff.before : false, true);
+    assert.deepEqual(diff.kind === "text" ? diff.hunks[0]?.lines : [], ["-old", "+new"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

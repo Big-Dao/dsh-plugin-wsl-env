@@ -41,6 +41,24 @@ await check("--fix-owned implies --fix and never touches git or installs package
   assert.equal(existsSync(join(ownedState, "git-whitelisted")), false, "the Windows git whitelist is left alone");
 });
 
+await check("--fix-owned refuses a symlinked cache ancestor and keeps the cache verdict honest", () => {
+  const linkedState = join(stateDir, "cache-linked-parent");
+  mkdirSync(linkedState, { recursive: true });
+  const run = doctor(["--json", "--fix-owned"], {
+    FAKE_CACHE: "noexec",
+    FAKE_CACHE_SYMLINK: "parent",
+    FAKE_STATE_DIR: linkedState,
+  });
+  const report = /** @type {Report} */ (JSON.parse(run.stdout));
+  const fix = report.checks.find((entry) => entry.id === "fix.cache");
+  assert.equal(fix?.status, "warn", "a refused purge is not reported as verified");
+  assert.match(String(fix?.detail), /refusing symlink path/);
+  assert.match(String(fix?.remedy), /inspect.*symlinks/);
+  assert.doesNotMatch(String(fix?.remedy), /^rm -rf/u, "the remedy never recommends deleting through a link");
+  assert.equal(report.checks.find((entry) => entry.id === "agent.cache")?.status, "warn");
+  assert.equal(existsSync(join(linkedState, "cache-purged")), false);
+});
+
 await check("--fix-owned refuses --install", () => {
   const run = doctor(["--fix-owned", "--install"]);
   assert.equal(run.status, 2);

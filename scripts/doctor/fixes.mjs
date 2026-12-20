@@ -29,6 +29,22 @@ import {
   unreadReason,
 } from "./transport.mjs";
 
+/**
+ * Purge only the physical plugin-owned agent cache. `rm -rf` does not follow
+ * the final symlink, but it does resolve symlinked parent directories; refuse
+ * when any segment below HOME is a link before deleting anything.
+ */
+export const AGENT_CACHE_PURGE_SCRIPT = [
+  'home=${HOME:-}',
+  'case "$home" in /*) ;; *) echo "dsh-agent-cache-purge: HOME is not absolute" >&2; exit 1 ;; esac',
+  'probe="$home"',
+  'for part in .local lib dsh-wsl agent; do',
+  '  probe="${probe%/}/$part"',
+  '  if [ -L "$probe" ]; then echo "dsh-agent-cache-purge: refusing symlink path: $probe" >&2; exit 1; fi',
+  'done',
+  'rm -rf -- "$probe"',
+].join("\n");
+
 /** @typedef {import("./parsers.mjs").Check} Check */
 /** @typedef {import("./parsers.mjs").EffectiveConfig} EffectiveConfig */
 /** @typedef {import("./distro-checks.mjs").DistroCheckOutcome} DistroCheckOutcome */
@@ -100,7 +116,8 @@ export async function applyFixes(ctx) {
       // it is safe and reversible. The after-state is a fresh inventory, and
       // a failed handshake is re-probed because a corrupt cache is one of its
       // causes.
-      const purged = await inDistro(target, 'rm -rf "$HOME/.local/lib/dsh-wsl/agent"');
+      const purged = await inDistro(target, AGENT_CACHE_PURGE_SCRIPT);
+      const inspectCache = `inspect ~/.local/lib/dsh-wsl/agent and every parent for symlinks inside "${target}"; never purge through a symlink, then rerun the doctor`;
       // Same guard as the scope recheck: an inventory that did not answer is
       // not "0 invalid". The before-state row keeps its verdict here — an
       // invalid cache blocks the native backend, and stays a blocker until a
@@ -110,7 +127,7 @@ export async function applyFixes(ctx) {
       if (!after.ok || after.flaked) {
         fixCheck("fix.cache", purged.ok ? "unknown" : "warn", "Purged the agent cache",
           `the purge ${purged.ok ? "ran" : `did not complete${outputTail(purged)}`}, but its recheck did not answer (${unreadReason(after)}); ${state.cacheEntries} cached, ${state.cacheBad} invalid before → unknown after`,
-          `rerun the doctor; rm -rf ~/.local/lib/dsh-wsl/agent inside "${target}" is safe to repeat, and the next command repopulates it`);
+          `rerun the doctor; if the purge still fails, ${inspectCache}`);
         reviseCheck("agent.cache", target, { remedy: "the purge above ran, but its recheck did not answer — rerun the doctor; until a read says otherwise this row keeps its before-the-fix verdict" });
       } else {
         const afterRaw = after.stdout.trim();
@@ -120,10 +137,12 @@ export async function applyFixes(ctx) {
         const cacheTone = fixed ? "ok" : effective.agentBackend === "native" ? "fail" : "warn";
         fixCheck("fix.cache", fixed ? "ok" : "warn", "Purged the agent cache",
           `${state.cacheEntries} cached, ${state.cacheBad} invalid before → ${afterLines.length} cached, ${afterBad} invalid after${fixed ? "" : outputTail(purged)}`,
-          fixed ? undefined : `rm -rf ~/.local/lib/dsh-wsl/agent inside "${target}"; the next command repopulates it`);
+          fixed ? undefined : purged.ok
+            ? `rerun pnpm run doctor --fix-owned for "${target}" after checking the cache path has no symlinked ancestors; the next command repopulates it`
+            : `the purge did not complete; ${inspectCache}`);
         reviseCheck("agent.cache", target, afterLines.length === 0
           ? { status: cacheTone === "ok" ? "info" : cacheTone, detail: "empty after the fix (the next command repopulates it)", remedy: undefined }
-          : { status: cacheTone, detail: `${afterLines.length} cached binary(ies)${afterBad > 0 ? `, ${afterBad} not executable or not runnable after the fix` : ""}`, remedy: fixed ? undefined : `rm -rf ~/.local/lib/dsh-wsl/agent inside "${target}"; the next command repopulates it` });
+          : { status: cacheTone, detail: `${afterLines.length} cached binary(ies)${afterBad > 0 ? `, ${afterBad} not executable or not runnable after the fix` : ""}`, remedy: fixed ? undefined : `the cache is still invalid; ${inspectCache}` });
       }
       const handshakeEntry = checks.find((entry) => entry.id === "agent.handshake" && entry.distro === target);
       const scriptPath = state.agentScriptDistro;

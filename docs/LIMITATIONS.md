@@ -463,7 +463,10 @@ narrows a repair to the plugin-owned two (stale scopes and the cache); the
 sidebar's **修复插件状态** action is exactly that run, while full diagnosis
 itself is read-only. It can never install a package or write Windows-owned
 configuration, and it never implies that a remedy-only warning is auto-fixable.
-The verdict never upgrades the
+Cache cleanup removes only the plugin-owned `~/.local/lib/dsh-wsl/agent` tree
+after confirming that every segment below `$HOME` is not a symbolic link. A
+linked ancestor refuses the purge and keeps the cache; no link target is ever
+traversed. The verdict never upgrades the
 sandbox's security statement: `enforcement: partial` is untouched.
 
 ## Session-start advisories

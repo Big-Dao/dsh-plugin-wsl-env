@@ -16,6 +16,25 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Destructive plugin cleanup refuses symlinked ancestors.** The doctor's
+  `--fix-owned` cache purge now checks every segment below `$HOME` before
+  removing `~/.local/lib/dsh-wsl/agent`; a link at any segment refuses the
+  purge, preserves the cache and reports a link-safe remedy instead of
+  recommending `rm -rf` through it.
+- **Creating missing `writableRoots` directories now checks every ancestor.**
+  A symlink at an intermediate segment rejects the path without creating
+  anything beneath it; the final target is no longer the only checked segment.
+  Real POSIX-shell tests also caught and fixed `~/...` failing to strip its
+  prefix, which previously created a literal `~` directory below `$HOME`
+  instead of expanding to the user's home.
+- **An empty cache probe now gives actionable guidance for a cold install.** When
+  no preset cache directory exists yet, the policy card tells the operator to select
+  the needed toolchain presets, create the missing directories, then save. The old
+  wording claimed the first install would create them, which fails because those
+  `$HOME` paths are read-only under the default `workspace-write` profile.
+
 ## [0.39.2] - 2026-12-20
 
 This release lets the doctor name two first-run network failures — a Windows

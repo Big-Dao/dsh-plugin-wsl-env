@@ -24,6 +24,7 @@ were part of the record.
   and idempotently creates the empty local placeholder with an atomically
   written marker; conflicting mappings fail without overwriting. UI wizard,
   workspace registration and session binding are not wired yet.
+- **Opt-in remote workspace creation route.** `remote-workspace-entry-route` registers authenticated `POST /api/wsl-env/remote-workspaces` only when explicitly mounted; it accepts `{host, remoteCwd}` for configured allowlisted WSL hosts, creates the placeholder via the entry service, and returns the local path for the client to register with `workspaces.create({path})`.
 - **Experimental Layer B dedicated preset.** `examples/layer-b-preset.cordis.patch.yml`
   derives from the pinned rc.4 standard preset with bound `tool-bash` enabled
   and `tool-pwsh` disabled, and contains no plugin `wsl-shell`/`wsl-fs`/doctor

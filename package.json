@@ -197,6 +197,10 @@
     "./worktree-grants": {
       "types": "./lib/worktree-grants.d.ts",
       "default": "./lib/worktree-grants.js"
+    },
+    "./remote-workspace-entry-route": {
+      "types": "./lib/remote-workspace-entry-route.d.ts",
+      "default": "./lib/remote-workspace-entry-route.js"
     }
   },
   "dsh": {

@@ -36,7 +36,7 @@ import z from "@deepseek-ai/schemastery";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { WslFileSystem } from "./wsl-filesystem.js";
 import type { Context } from "@deepseek-ai/cordis";
-import type { FileSystem, FsEditRequest, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
+import type { FileSystem, FsDirEntry, FsEditRequest, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 /**
  * The 0.2.2-rc.1 patch/move parameter shapes, derived from the peer's abstract
@@ -75,6 +75,8 @@ interface RoutingConfig {
     restrictToDistro?: boolean;
     /** How deep the in-distro watch scan walks. */
     watchMaxDepth?: number;
+    /** Official remote-workspace placeholder store; empty disables remote file routing. */
+    remoteWorkspaceStore?: string;
 }
 /**
  * Whether a distro target contains another, comparing BOTH the distro
@@ -146,6 +148,12 @@ export declare class WslRoutingFileSystem extends LocalFileSystem {
      * from any consumer fiber.
      */
     private routeContext;
+    /** Official remote-workspace store; empty leaves root-plane reads local. */
+    private remoteWorkspaceStore;
+    /** Lazy router for local placeholder paths that stand for a remote WSL workspace. */
+    private remoteFiles;
+    /** Registry identity used to build {@link remoteFiles}; a reload creates a new router. */
+    private remoteFilesRegistry;
     /**
      * @param ctx - the cordis context.
      * @param config - the row config, host knobs plus distro knobs.
@@ -153,6 +161,10 @@ export declare class WslRoutingFileSystem extends LocalFileSystem {
     constructor(ctx: Context, config: RoutingConfig);
     /** The distro backend for routed targets, built on first use. */
     distro(): WslFileSystem;
+    /** Lazy remote-workspace router once both the store config and exec-host registry exist. */
+    private remoteWorkspaceFiles;
+    /** Read-only refusal for writes aimed at a local placeholder of a remote workspace. */
+    private refuseRemoteMutation;
     /**
      * @param path - the requested path.
      * @param opts - the resolve options.
@@ -168,12 +180,12 @@ export declare class WslRoutingFileSystem extends LocalFileSystem {
      */
     lstat(path: string, opts?: {
         cwd?: string;
-    }, signal?: AbortSignal): Promise<import("@deepseek-ai/dsh-fs").FsPathInfo | undefined>;
+    }, signal?: AbortSignal): Promise<FsPathInfo | undefined>;
     /**
      * @param target - the resolved target.
      * @param signal - cancels the round trip.
      */
-    stat(target: FsTarget, signal?: AbortSignal): Promise<import("@deepseek-ai/dsh-fs").FsInfo | undefined>;
+    stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined>;
     /**
      * @param target - the resolved target.
      * @param signal - cancels the round trip.
@@ -203,7 +215,7 @@ export declare class WslRoutingFileSystem extends LocalFileSystem {
      * @param target - the resolved directory.
      * @param signal - cancels the listing.
      */
-    listDir(target: FsTarget, signal?: AbortSignal): Promise<import("@deepseek-ai/dsh-fs").FsDirEntry[]>;
+    listDir(target: FsTarget, signal?: AbortSignal): Promise<FsDirEntry[]>;
     /**
      * @param target - the resolved target.
      * @param content - the full new content.

@@ -72,6 +72,14 @@ export declare class RemoteWorkspaceFilesRouter {
         size?: number;
         location: RemoteWorkspaceFileLocation;
     } | undefined>;
+    /** @param localPath - local placeholder file or directory path. @param signal - cancellation. */
+    lstatPath(localPath: string, signal: AbortSignal): Promise<{
+        path: string;
+        exists: boolean;
+        type?: "file" | "directory" | "symlink" | "other";
+        size?: number;
+        location: RemoteWorkspaceFileLocation;
+    } | undefined>;
     /** @param localPath - local placeholder file path. @param options - byte cap and cancellation. */
     readText(localPath: string, options: {
         maxBytes: number;

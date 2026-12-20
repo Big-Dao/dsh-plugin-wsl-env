@@ -151,7 +151,10 @@ Rules:
   be an absolute Linux path.
 - The directory must already exist and must be a physical directory (symlinks
   are refused). Create it with `mkdir -p` first, or let one unconfined command
-  create it.
+  create it. The Policy Card's **Create missing dirs** action likewise requires
+  every path segment from the expanded root to the target to be a real
+  directory; a link on the final segment or any ancestor is refused and no
+  directory is created through it.
 - Entries already inside the workspace, `/tmp` or `/dev/shm`, or nested inside
   another grant, are ignored: they are already writable, and binding them would
   only add a symlink-redirection risk.

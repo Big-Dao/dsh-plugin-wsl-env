@@ -322,7 +322,14 @@ else if (all.includes("--exec sh -c")) {
     else out(readable === "no" ? "no" : "yes");
     process.exit(0);
   }
-  if (all.includes('rm -rf "$HOME/.local/lib/dsh-wsl/agent"')) { writeFileSync(join(state, "cache-purged"), ""); process.exit(0); }
+  if (all.includes("dsh-agent-cache-purge")) {
+    if (env.FAKE_CACHE_SYMLINK === "parent") {
+      err("dsh-agent-cache-purge: refusing symlink path: " + home + "/.local/lib/dsh-wsl");
+      process.exit(1);
+    }
+    writeFileSync(join(state, "cache-purged"), "");
+    process.exit(0);
+  }
   if (all.includes(".local/lib/dsh-wsl/agent")) {
     if (existsSync(join(state, "cache-purged")) && env.FAKE_RECHECK === "cache") { err(FLAKE); process.exit(1); }
     if (env.FAKE_CACHE === "noexec") {

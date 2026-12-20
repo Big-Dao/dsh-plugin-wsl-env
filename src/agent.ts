@@ -793,7 +793,7 @@ export class WslAgent {
     if (this.state === "dead") {
       if (this.deaths > MAX_REVIVALS) {
         return Promise.reject(new AgentUnavailableError(
-          `agent is permanently out after ${this.deaths} deaths (${this.lastError}); restart the DSH app, and delete ~/.local/lib/dsh-wsl/agent inside the distro if a stale binary is suspected`,
+          `agent is permanently out after ${this.deaths} deaths (${this.lastError}); restart the DSH app, and run pnpm run doctor --fix-owned to purge a physical agent cache if a stale binary is suspected`,
         ));
       }
       const wait = this.deadUntil - Date.now();

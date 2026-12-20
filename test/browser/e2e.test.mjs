@@ -792,6 +792,45 @@ test("the browser panel offers copyable remedy commands and 2-step confirmed ins
   }
 });
 
+test("an empty cache probe tells a cold install how to authorize and create its first cache root", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: { distros: ["Ubuntu"], cached: [], running: [] },
+      policyDetect: { distro: "Ubuntu", detectedPresets: [], detectedPaths: [] },
+    });
+
+    await page.getByText("Sandbox & toolchain cache policy", { exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Detect caches", exact: true }).click();
+    const notice = page.getByRole("status").filter({
+      hasText: "No preset cache directories exist in Ubuntu yet.",
+    });
+    await notice.waitFor({ state: "visible" });
+    assert.match(await notice.innerText(), /select the presets your toolchains need.*create missing dirs.*then save/i);
+
+    const npmPreset = page.getByRole("button", { name: /npm \(~\/\.npm\)/ });
+    assert.equal(await npmPreset.getAttribute("aria-pressed"), "false");
+    await npmPreset.click();
+    await page.waitForFunction(() => {
+      const button = [.../** @type {any} */ (globalThis).document.querySelectorAll("button")].find((candidate) =>
+        candidate.textContent?.includes("npm (~/.npm)"));
+      return button?.getAttribute("aria-pressed") === "true";
+    });
+    await page.getByRole("button", { name: "Create missing dirs", exact: true }).click();
+    await page.getByText(/Created in Ubuntu:/).waitFor({ state: "visible" });
+    const mkdir = (await calls(page)).fetches
+      .filter((entry) => entry.url === "/api/wsl-env/policy" && entry.method === "POST")
+      .map((entry) => JSON.parse(entry.body))
+      .find((body) => body.action === "mkdir");
+    assert.deepEqual(mkdir, { action: "mkdir", distro: "Ubuntu", paths: ["~/.npm"] });
+  } finally {
+    await page.close();
+  }
+});
+
 test("the browser panel policy card configures postures, detects caches, warns on denyReads, and saves/resets", async () => {
   const page = await open();
   try {

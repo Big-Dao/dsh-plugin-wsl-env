@@ -10,6 +10,7 @@ import z from "@deepseek-ai/schemastery";
 export declare const name = "wsl-remote-workspaces";
 export declare const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 export declare const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
+export declare const REMOTE_WORKSPACE_BROWSE_PATH = "/api/wsl-env/remote-workspaces/browse";
 interface ConnectionRoute {
     readonly path: string;
     readonly methods: readonly string[];
@@ -45,6 +46,16 @@ export interface EntryBindOptions {
 export declare function createRemoteWorkspaceEntryHandler(options: EntryRouteOptions): (request: Request) => Promise<Response>;
 /** Build the exact-Fetch session-binding handler. */
 export declare function createRemoteWorkspaceBindHandler(options: EntryBindOptions): (request: Request) => Promise<Response>;
+/** Read-only listing contribution for the wizard directory picker. */
+export interface EntryBrowseOptions {
+    readonly allowedHosts: readonly string[] | (() => readonly string[]);
+    readonly list: (host: string, path: string | undefined) => Promise<{
+        path: string;
+        directories: readonly string[];
+    }>;
+}
+/** Build the exact-Fetch directory listing handler. */
+export declare function createRemoteWorkspaceBrowseHandler(options: EntryBrowseOptions): (request: Request) => Promise<Response>;
 /** Mount the opt-in row when a Host connection exposes the route registry. */
 export declare function apply(ctx: ContextFace, config?: {
     remoteWorkspaceStore?: string;

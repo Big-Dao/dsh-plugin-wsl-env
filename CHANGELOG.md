@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **Remote turn-change records and file-side content (B1 diff).** `RemoteChangeRecorder`
+  builds baseline/after snapshots on the WSL host, parses `diff-tree --numstat -z`
+  including binary and rename records, locates each changed path in its private
+  snapshot tree, reads before/after text with byte caps, and cleans both scratch
+  directories. Real-daemon tests verify added/modified sides and absent-before
+  semantics without any Host filesystem access.
 - **WSL-hosted private git snapshot/diff core (B1 diff foundation).**
   `RemoteGitSnapshots` defines daemon-side snapshot/diff/blob/cleanup functions
   over official exec-host runs. Snapshot creates a private `/tmp` index/object

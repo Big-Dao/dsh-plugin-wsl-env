@@ -17,6 +17,7 @@ import {
   ENV_SCRUB_SOURCES,
   EXEC_HOST_BOUND_SOURCES,
   EXEC_HOST_SELECTION_SOURCES,
+  REMOTE_WORKSPACE_CONTRACT_SOURCES,
   FILE_REFERENCE_CONFIG_KEYS,
   FILE_REFERENCE_SOURCES,
   SESSION_CREATE_SOURCES,
@@ -24,6 +25,7 @@ import {
   auditExecHostSelection,
   auditConnectionFetch,
   auditFileReferenceContract,
+  auditRemoteWorkspaceContract,
   auditSessionCreateSeam,
   extractClientContracts,
   FSIO_MIRROR_EXPORTS,
@@ -726,5 +728,73 @@ test("auditFileReferenceContract goes red when the base class seals list or drop
     assert.deepEqual(result.configKeys, ["maxResults"]);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("auditRemoteWorkspaceContract accepts legacy rc.4 and checks the next-line marker/policy/files contract", () => {
+  const legacy = createFixture();
+  try {
+    assert.deepEqual(auditRemoteWorkspaceContract(legacy.upstream), { errors: [], shape: "legacy", execHostFiles: false });
+  } finally {
+    rmSync(legacy.root, { recursive: true, force: true });
+  }
+
+  const modern = createFixture(({ upstream }) => {
+    for (const relative of Object.values(REMOTE_WORKSPACE_CONTRACT_SOURCES)) {
+      mkdirSync(dirname(join(upstream, relative)), { recursive: true });
+    }
+    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex), [
+      "export interface Config { readonly workspaces: string }",
+      "const Config = z.object({ workspaces: z.string().required() })",
+    ].join("\n"));
+    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.workspaces), [
+      "export interface RemoteWorkspace { readonly host: string; readonly cwd: string; readonly directory: string }",
+      "const id = createHash('sha256').update(JSON.stringify([host, cwd])).digest('hex').slice(0, 16)",
+      "const marker = join(root, `${id}.json`)",
+      "const path = join(root, id, workspace.directory)",
+    ].join("\n"));
+    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.policyService), [
+      "class Policy {",
+      "  setAllowedHosts(session: Session, hosts: readonly AllowedHost[]): void {}",
+      "  async setCurrentHost(agent: Agent, host: AllowedHost): Promise<void> {}",
+      "  currentHost(session: Session): AllowedHost { return { kind: 'local' } }",
+      "}",
+    ].join("\n"));
+    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.files), [
+      "export class ExecHostFiles {",
+      "  files(handle: ExecHostHandle): ExecHostFileOperations { return this.filesOf(handle) }",
+      "}",
+    ].join("\n"));
+  });
+  try {
+    assert.deepEqual(auditRemoteWorkspaceContract(modern.upstream), { errors: [], shape: "remote-workspaces", execHostFiles: true });
+    const drifted = createFixture(({ upstream }) => {
+      for (const relative of Object.values(REMOTE_WORKSPACE_CONTRACT_SOURCES)) {
+        mkdirSync(dirname(join(upstream, relative)), { recursive: true });
+      }
+      writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex), "const Config = z.object({ workspaces: z.string() })\n");
+      writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.workspaces), [
+        "export interface RemoteWorkspace { readonly host: string; readonly cwd: string }",
+        "const id = createHash('sha256').update(value).digest('hex').slice(0, 12)",
+        "const marker = join(root, `${id}.json`)",
+        "const path = join(root, id)",
+      ].join("\n"));
+      writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.policyService), "class Policy { currentHost(session: Session) {} }\n");
+      writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.files), "export class OtherFiles {}\n");
+    });
+    try {
+      const result = auditRemoteWorkspaceContract(drifted.upstream);
+      assert.equal(result.shape, "remote-workspaces");
+      assert.equal(result.execHostFiles, false);
+      assert.ok(result.errors.some((error) => error.includes("Config.workspaces")), result.errors.join("\n"));
+      assert.ok(result.errors.some((error) => error.includes("marker field directory")), result.errors.join("\n"));
+      assert.ok(result.errors.some((error) => error.includes("marker id length 16")), result.errors.join("\n"));
+      assert.ok(result.errors.some((error) => error.includes("setAllowedHosts")), result.errors.join("\n"));
+      assert.ok(result.errors.some((error) => error.includes("ExecHostFiles.files")), result.errors.join("\n"));
+    } finally {
+      rmSync(drifted.root, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(modern.root, { recursive: true, force: true });
   }
 });

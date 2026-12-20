@@ -49,6 +49,11 @@
  *  13. file-reference contract: `LocalFileReferenceService` is still an
  *      exported class extending `FileReferenceService` with an overridable
  *      `list` and the three config keys `file-reference-wsl` passes through.
+ *  14. next-line remote workspace contract: when upstream carries remote
+ *      workspaces, their marker store shape and /id.json fields stay aligned
+ *      with this plugin's placeholder router, while exec-host-policy exposes
+ *      setAllowedHosts/setCurrentHost/currentHost and fs-exec-host exposes
+ *      ExecHostFiles.files(handle).
  *
  *      The registry of every seam and its detector is docs/UPSTREAM-SEAMS.md;
  *      `lint:docs` (R9) checks that registry against this file's audits.
@@ -662,6 +667,14 @@ export const ENV_SCRUB_MIRROR = "src/open-in-app.ts";
 export const EXEC_HOST_SELECTION_SOURCES = Object.freeze({
   policyService: "packages/experimental/exec-host-policy/src/service.ts",
   selection: "packages/experimental/exec-host-policy/src/selection.ts",
+});
+
+/** Upstream sources behind the next-line remote workspace contract (audit 14). */
+export const REMOTE_WORKSPACE_CONTRACT_SOURCES = Object.freeze({
+  clientIndex: "packages/experimental/client-ui-exec-host/src/index.ts",
+  workspaces: "packages/experimental/client-ui-exec-host/src/workspaces.ts",
+  policyService: "packages/experimental/exec-host-policy/src/service.ts",
+  files: "packages/fs/fs-exec-host/src/index.ts",
 });
 
 /** Upstream source behind the `@` provider's base class (audit 13). */
@@ -1445,6 +1458,82 @@ export function auditExecHostSelection(upstreamDir) {
 }
 
 /**
+ * Audit 14 — the next-line remote workspace contract.
+ *
+ * The plugin's B1 bridge (`src/remote-workspace-files.ts`) reads markers at
+ * `<store>/<id>.json`, expects the JSON fields host/cwd/directory and the
+ * placeholder layout `<store>/<id>/<directory>`. Upstream rc.4 has no remote
+ * workspaces, so its absence is the legacy shape and is not an error. Once
+ * upstream carries these sources, a changed marker/layout/config shape goes
+ * red before the plugin pins it. The same audit records the ExecHostFiles
+ * helper this plugin can use instead of its current rc.4-compatible define
+ * wrappers.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], shape: "remote-workspaces" | "legacy", execHostFiles: boolean }} verdict.
+ */
+export function auditRemoteWorkspaceContract(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @param {string} relative */
+  const soft = (relative) => {
+    const path = join(upstreamDir, relative);
+    return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  };
+  const clientIndex = soft(REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex);
+  const workspaces = soft(REMOTE_WORKSPACE_CONTRACT_SOURCES.workspaces);
+  const policy = soft(REMOTE_WORKSPACE_CONTRACT_SOURCES.policyService);
+  const files = soft(REMOTE_WORKSPACE_CONTRACT_SOURCES.files);
+  const execHostFiles = files !== undefined && /export\s+class\s+ExecHostFiles\b/u.test(files)
+    && /files\(\s*handle:\s*ExecHostHandle\s*\)\s*:\s*ExecHostFileOperations/u.test(files);
+  const modern = clientIndex !== undefined || workspaces !== undefined;
+  if (!modern) return { errors, shape: "legacy", execHostFiles };
+  if (clientIndex === undefined) {
+    errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex} is missing while remote workspace sources exist; the next-line client-ui-exec-host config cannot be verified`);
+  } else {
+    if (!/(?:readonly\s+)?workspaces\s*:\s*string/u.test(clientIndex) || !/workspaces\s*:\s*z\.string\(\)\.required\(\)/u.test(clientIndex)) {
+      errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex}: client-ui-exec-host no longer requires Config.workspaces: string; the plugin's fs-routing/subprocess remoteWorkspaceStore must follow the new store setting`);
+    }
+  }
+  if (workspaces === undefined) {
+    errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.workspaces} is missing; the plugin's placeholder marker/layout contract cannot be verified`);
+    return { errors, shape: "remote-workspaces", execHostFiles };
+  }
+  /** @type {Array<[RegExp, string]>} */
+  const markerChecks = [
+    [/readonly\s+host\s*:\s*string/u, "marker field host"],
+    [/readonly\s+cwd\s*:\s*string/u, "marker field cwd"],
+    [/readonly\s+directory\s*:\s*string/u, "marker field directory"],
+    [/\$\{id\}\.json/u, "marker path <store>/<id>.json"],
+    [/createHash\(\s*['"]sha256['"]\s*\)/u, "marker id hash"],
+    [/slice\(\s*0\s*,\s*16\s*\)/u, "marker id length 16"],
+    [/join\(\s*root\s*,\s*id\s*,\s*workspace\.directory\s*\)/u, "placeholder layout <store>/<id>/<directory>"],
+  ];
+  for (const [pattern, label] of markerChecks) {
+    if (!pattern.test(workspaces)) {
+      errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.workspaces}: ${label} changed; src/remote-workspace-files.ts will mis-map or reject the official placeholder`);
+    }
+  }
+  if (policy === undefined) {
+    errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.policyService} is missing while remote workspaces exist; exec-host-policy methods used by the next-line guard are unavailable`);
+  } else {
+    /** @type {Array<[RegExp, string]>} */
+    const policyChecks = [
+      [/setAllowedHosts\(\s*session\s*:/u, "setAllowedHosts(session, ...)"],
+      [/setCurrentHost\(\s*agent\s*:/u, "setCurrentHost(agent, ...)"],
+      [/currentHost\(\s*session\s*:/u, "currentHost(session)"],
+    ];
+    for (const [pattern, label] of policyChecks) {
+      if (!pattern.test(policy)) errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.policyService}: ${label} changed; the next-line Layer B admission/wiring guard must be rechecked`);
+    }
+  }
+  if (!execHostFiles) {
+    errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.files}: ExecHostFiles.files(handle: ExecHostHandle): ExecHostFileOperations changed; the next-line file adapter migration must be rechecked`);
+  }
+  return { errors, shape: "remote-workspaces", execHostFiles };
+}
+
+/**
  * Audit 13 — the file-reference contract.
  *
  * `file-reference-wsl` (src/file-reference-wsl.ts) subclasses upstream's
@@ -1490,7 +1579,7 @@ export function auditFileReferenceContract(upstreamDir) {
 }
 
 /**
- * Run all thirteen upstream contract checks against `upstreamDir`.
+ * Run all fourteen upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
  * @returns {{
@@ -1508,6 +1597,7 @@ export function auditFileReferenceContract(upstreamDir) {
  *   sessionCreateSeam: { requestFields: string[] },
  *   envScrubMirror: { upstream: object, mirror: object | undefined },
  *   execHostSelection: { shape: string | undefined },
+ *   remoteWorkspaceContract: { shape: "remote-workspaces" | "legacy", execHostFiles: boolean },
  *   fileReferenceContract: { configKeys: string[] },
  *   presetDiffs: string[],
  *   upgrades: { total: number, unreviewed: string[], warnings: string[] },
@@ -1537,6 +1627,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const sessionCreateSeam = auditSessionCreateSeam(resolvedUpstream);
   const envScrubMirror = auditEnvScrubMirror(resolvedUpstream, pluginRoot);
   const execHostSelection = auditExecHostSelection(resolvedUpstream);
+  const remoteWorkspaceContract = auditRemoteWorkspaceContract(resolvedUpstream);
   const fileReferenceContract = auditFileReferenceContract(resolvedUpstream);
 
   const presetPath = join(resolvedUpstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
@@ -1556,6 +1647,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     ...sessionCreateSeam.errors,
     ...envScrubMirror.errors,
     ...execHostSelection.errors,
+    ...remoteWorkspaceContract.errors,
     ...fileReferenceContract.errors,
     ...presetDiffs.map((diff) => `preset parity: ${diff}`),
     ...(strictUpgrades ? upgrades.warnings : []),
@@ -1580,6 +1672,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     sessionCreateSeam: { requestFields: sessionCreateSeam.requestFields },
     envScrubMirror: { upstream: envScrubMirror.upstream, mirror: envScrubMirror.mirror },
     execHostSelection: { shape: execHostSelection.shape },
+    remoteWorkspaceContract: { shape: remoteWorkspaceContract.shape, execHostFiles: remoteWorkspaceContract.execHostFiles },
     fileReferenceContract: { configKeys: fileReferenceContract.configKeys },
     presetDiffs,
     upgrades,

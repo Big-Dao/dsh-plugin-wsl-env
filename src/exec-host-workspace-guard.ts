@@ -106,6 +106,14 @@ export function installWslExecHostWorkspaceGuard(options: WslExecHostWorkspaceGu
           });
         }
       }
+      if (placeholder === undefined && store.length > 0) {
+        throw new WslExecHostWorkspaceError({
+          ok: false,
+          code: "WSL_WORKSPACE_REQUIRED",
+          detail: `this profile enables Layer B remote workspaces (${JSON.stringify(store)}), but Session workspace ${JSON.stringify(workspace)} is not a Layer B placeholder; Layer A WSL workspaces cannot also bind an execution host`,
+          remedy: "open a remote-workspace placeholder from the configured store for Layer B, or remove the Layer B store/host rows to keep using Layer A preset-wsl for WSL UNC workspaces",
+        });
+      }
       const verdict = placeholder === undefined
         ? checkLegacyWslExecHostWorkspace({
           host: target.host,

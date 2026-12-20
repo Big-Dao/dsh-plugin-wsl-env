@@ -2,6 +2,10 @@
 
 Date: 2026-12-20. Status: plan; current defaults are unchanged.
 
+> **UX-first revision**: ordinary users do not choose Layer A/B or configure
+> `runtimeMode`. They choose only a workspace; its type selects one internal
+> engine atomically. This supersedes any user-facing mode-switch draft below.
+
 ## Goals and principles
 
 Layer A (`preset-wsl` / `wsl-shell` / `wsl-fs`) and Layer B (official
@@ -55,7 +59,7 @@ transport and observability, not two model-facing execution surfaces.
 
 ### H0 — mode guard and vocabulary first
 
-- Add profile-level `runtimeMode: layer-a | layer-b` (default `layer-a`).
+- Keep the internal engine enum, but expose no user switch; workspace type selects one engine atomically at Session creation.
 - `layer-a`: require an empty `remoteWorkspaceStore`; disable or omit B-only
   rows (`exec-host`, provider, `tool-exec-host`, `client-ui-exec-host`).
 - `layer-b`: require a non-empty store; disable `preset-wsl` and auto-preset's
@@ -108,28 +112,15 @@ transport and observability, not two model-facing execution surfaces.
   fallback.
 - Default cutover is a separate project, not an incidental H0–H4 change.
 
-## Config draft (not implemented)
+## User interaction (the only entry)
 
-```yaml
-# default Layer A
-- insert:
-    - id: wsl-runtime-mode
-      name: dsh-plugin-wsl-env/runtime-mode
-      config:
-        mode: layer-a
-```
+Users see only "open a WSL folder" and a properly launched "create remote WSL
+workspace". Workspace type selects the internal engine and cannot switch during
+a Session. UI exposes no A/B mode switch, dual preset choice, Electron/V8 or
+`remoteWorkspaceStore` knobs. Developer diagnostics remain out of the normal
+path. The remote WSL entry stays behind an experimental gate and is not shown
+in ordinary profiles until the main workflow is complete.
 
-```yaml
-# Layer B
-- insert:
-    - id: wsl-runtime-mode
-      name: dsh-plugin-wsl-env/runtime-mode
-      config:
-        mode: layer-b
-        remoteWorkspaceStore: 'C:\Users\andyz\.dsh\remote-workspaces'
-        electronRuntime: true
-```
-
-Until the mode guard exists, profiles must still mount only one surface
-manually; the verified Electron runtime and placeholder bridges do not turn a
-mixed profile into a supported configuration.
+First exclusivity guard now landed: once Layer B `remoteWorkspaceStore` is
+configured, the legacy host selector refuses a Layer A WSL UNC workspace bound
+to an execution host.

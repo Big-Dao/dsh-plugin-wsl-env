@@ -166,3 +166,18 @@ test("legacy guard admits a matching remote placeholder host and contained cwd o
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("Layer B store rejects binding a Layer A WSL UNC workspace to a WSL host", async () => {
+  const { installWslExecHostWorkspaceGuard } = await import("../lib/exec-host-workspace-guard.js");
+  let called = false;
+  const service = { async set(/** @type {any} */ _session, /** @type {any} */ _target) { called = true; } };
+  const restore = installWslExecHostWorkspaceGuard({
+    service,
+    workspaceOf: () => "\\\\wsl.localhost\\ubuntu\\home\\u\\project",
+    confinedHandles: () => ["wsl-ubuntu"],
+    remoteWorkspaceStore: "C:\\store-that-is-not-used-for-unc",
+  });
+  await assert.rejects(() => service.set({ id: "s" }, { host: "wsl-ubuntu", cwd: "/home/u/project" }), /Layer A WSL workspaces cannot also bind/u);
+  assert.equal(called, false);
+  restore();
+});

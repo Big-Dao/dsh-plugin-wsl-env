@@ -435,13 +435,20 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   Host 流式下载、校验并写入 WSL，向导显示阶段与字节/百分比进度，常见网络/
   磁盘/校验错误带重试建议。该路径需要额外约 220 MB Linux Electron；真实
   真机仅验证 Windows x64 + Ubuntu + linux-x64，其他发行版、架构与 Desktop
-  升级场景仍需验证。
+  升级场景仍需验证。最新真机向导在已有缓存上显示“运行环境已就绪”，但完整首次
+  下载进度与失败重试的真实桌面路径仍待专项验收。
 - **2026-12-20 真机验证了实验模式的核心闭环**：默认组合注册 `wsl-ubuntu`；
   向导创建占位/工作区/会话并绑定 host；`bash pwd/hostname/ls` 经匹配的
   Electron daemon 执行，实际创建并运行 `hello.py`；右侧工作区文件树显示
   真实 `/home/...` 路径，可列出并预览文件，cold session 有 marker 路径回退。
-  自动测试覆盖客户端显示适配与预设强制；桌面升级后的最终预览副标题、文件
-  watch/搜索和外围消费者仍需按版本继续真机验收。
+  自动测试覆盖客户端显示适配与预设强制。最新重启后的真机补充确认：
+  `hello.py` 预览标签副标题为真实 `/home/andy/Tests/remote-wsl/hello.py`；
+  `Ctrl+P` 立即发现 WSL 新文件并预览，删除后已打开文件自动显示不存在且
+  搜索列表移除；向导提交同一目录复用唯一工作区、显示阶段与就绪状态、成功后
+  自动打开新实验会话，新会话 header 仍为 `wsl-exec-host` 且绑定日志正确。
+  预览元数据映射只在客户端 `file` resource provider 做显示转换，不得全局改写
+  Host `processPath`（那会破坏 Session/Workspace attach）。外围消费者与多发行版
+  仍需继续验收。
 - **部分本地工具不会自动变成远端工具**：`pwsh`、`terminal_open`、桌面控制等
   仅本地 Host 工具在绑定 `wsl-ubuntu` 的会话中会被拒绝，模型应使用 bound
   `bash` 和 host-bound 文件工具。模式菜单仍可能显示其他预设，插件客户端会把
@@ -449,8 +456,11 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 - `run_code`、`lsp` 与 `document_*` 目前 **fail-closed 拒绝**，这是安全边界而不是
   完整功能；`present` 通过路由后的 `ctx.fs` 可用。后台任务、subagent/worktree
   继承和完整终端侧栏尚未与标准 WSL 模式对齐。
-- 远程 turn 变更摘要依赖 git 仓库的私有 snapshot；非 git 工作区、ignored 文件、
-  恢复与上游 Layer A 的完全对齐仍未验收。`workspaceChanges`、`wsl-cwd-prompt`、
+- **远程 turn 变更摘要依赖 git 仓库的私有 snapshot；非 git 工作区不会产生
+  summary/diff 事件或变更卡片。** 真机已证实 bound bash 在非 git 目录实际创建
+  文件后，会话日志只有 `tool/call`、`tool/result` 与 `turn/end`，没有
+  `workspace/changes`。这是尚未实现的捕获能力，不能解释为“没有改动”。ignored
+  文件、恢复与上游 Layer A 的完全对齐也仍未验收。`workspaceChanges`、`wsl-cwd-prompt`、
   `wsl-shell-env`、`wsl-preflight`、`subprocess-wsl`、`fs-routing`、
   `file-reference-wsl` 统一解析 `remoteWorkspaceStore`：空值使用
   `$DSH_HOME/remote-workspaces`，显式路径覆盖；只匹配该 store 下带 marker 的

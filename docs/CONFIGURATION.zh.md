@@ -65,6 +65,7 @@ bwrap / session-sandbox 启动前检查。
 `wsl-cwd-prompt` 读取同名键，把远程会话的模型上下文 cwd/策略根显示为
 marker 指定的远端 POSIX 路径。
 `wsl-open-in-app` 读取同名键，把远程占位路径映射为对应的 Remote-WSL 编辑器 URI。
+`exec-host-workspace-guard`（`exec-host-wsl` 示例中的可选行）也读取同名键：配置后允许 rc.4 旧 host 选择器绑定到 host 与 cwd 都匹配的远程占位 marker；普通 Windows 工作区仍拒绝。
 
 在下表中，**shipped** 表示该值在随包行中被显式设置。
 其他值是 schema 默认值。省略的键使用 schema 默认值。

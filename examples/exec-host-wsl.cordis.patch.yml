@@ -54,5 +54,9 @@
   name: '@deepseek-ai/dsh-tool-exec-host'
 - id: exec-host-workspace-guard
   name: dsh-plugin-wsl-env/exec-host-workspace-guard
+  config:
+    # 与 fs-routing 的 remoteWorkspaceStore 一致；非空时允许旧选择器
+    # 绑定到匹配的官方占位 marker，而普通 Windows 工作区仍被拒绝。
+    remoteWorkspaceStore: ''
 - id: client-ui-exec-host
   name: '@deepseek-ai/dsh-client-ui-exec-host'

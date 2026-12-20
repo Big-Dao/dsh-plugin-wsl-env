@@ -18,6 +18,11 @@ were part of the record.
 
 ### Added
 
+- **Legacy WSL host selector can bind remote-workspace placeholders (B0 bridge).**
+  `exec-host-workspace-guard` accepts `remoteWorkspaceStore`; a placeholder
+  marker matching the selected confined WSL host and a remote cwd inside the
+  marker root are admitted for rc.4's old host selector, while ordinary
+  Windows workspaces, wrong hosts and escaping cwds remain refused.
 - **Open in app for remote workspaces (B2).** `wsl-open-in-app` accepts
   `remoteWorkspaceStore`; a placeholder path inside the store maps to its
   marker host's `vscode-remote://wsl+<distro>/<remotePath>` folder URI while

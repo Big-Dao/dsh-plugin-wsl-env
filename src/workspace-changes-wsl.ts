@@ -90,6 +90,7 @@ export function apply(ctx: Context, config: Config): void {
   const lifetime = new AbortController();
   const states = new Map<object, SessionState>();
   const byId = new Map<string, SessionState>();
+  const localized = new WeakSet<object>();
   const gitByHost = new Map<string, RemoteGitSnapshots>();
   const warn = (error: unknown): void => {
     ctx.logger?.warn?.(`workspace-changes-wsl: ${error instanceof Error ? error.message : String(error)}`);
@@ -107,6 +108,7 @@ export function apply(ctx: Context, config: Config): void {
   };
 
   const stateFor = (session: RemoteSessionLike): SessionState | undefined => {
+    if (localized.has(session)) return undefined;
     let state = states.get(session);
     if (state !== undefined) return state;
     const cwd = String(session.header?.cwd ?? "");
@@ -123,6 +125,25 @@ export function apply(ctx: Context, config: Config): void {
   const enqueue = (state: SessionState, task: () => Promise<void>): Promise<void> => {
     state.chain = state.chain.then(task, task).catch(warn);
     return state.chain;
+  };
+
+  const forget = (owner: RemoteSessionLike): void => {
+    const state = states.get(owner);
+    if (state === undefined) return;
+    states.delete(owner);
+    byId.delete(String(owner.id));
+    state.lifetime.abort();
+    void Promise.all([...state.records.values()].map((entry) =>
+      entry.recorder.dispose(entry.record, lifetime.signal).catch(() => {})));
+    for (const pending of state.pendingBaselines) {
+      void pending.promise.then(async (baseline) => {
+        if (baseline !== undefined) {
+          await pending.recorder.dispose({ root: baseline.root, before: baseline, after: baseline, entries: [] }, lifetime.signal).catch(() => {});
+        }
+      });
+    }
+    state.pendingBaselines.clear();
+    state.records.clear();
   };
 
   const record = async (session: RemoteSessionLike, state: SessionState, turn: TurnState): Promise<void> => {
@@ -172,7 +193,12 @@ export function apply(ctx: Context, config: Config): void {
     const owner = session as unknown as RemoteSessionLike;
     if (event.type === "workspace-root/change") {
       const state = states.get(owner);
-      if (state !== undefined && typeof event.data?.cwd === "string") state.cwd = event.data.cwd;
+      if (state !== undefined && typeof event.data?.cwd === "string") {
+        let stillRemote = false;
+        try { stillRemote = store.length > 0 && mapRemoteWorkspaceLocalPathSync(store, event.data.cwd) !== undefined; } catch { stillRemote = false; }
+        if (stillRemote) { localized.delete(owner); state.cwd = event.data.cwd; }
+        else { localized.add(owner); forget(owner); }
+      }
       return;
     }
     if (event.type === "tool/result") {
@@ -228,22 +254,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on("session/disposed", (session) => {
     const owner = session as unknown as RemoteSessionLike;
-    const state = states.get(owner);
-    if (state === undefined) return;
-    states.delete(owner);
-    byId.delete(String(owner.id));
-    state.lifetime.abort();
-    void Promise.all([...state.records.values()].map((entry) =>
-      entry.recorder.dispose(entry.record, lifetime.signal).catch(() => {})));
-    for (const pending of state.pendingBaselines) {
-      void pending.promise.then(async (baseline) => {
-        if (baseline !== undefined) {
-          await pending.recorder.dispose({ root: baseline.root, before: baseline, after: baseline, entries: [] }, lifetime.signal).catch(() => {});
-        }
-      });
-    }
-    state.pendingBaselines.clear();
-    state.records.clear();
+    forget(owner);
   });
 
   ctx.effect(() => async () => {

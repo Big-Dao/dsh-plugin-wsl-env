@@ -19,6 +19,7 @@ import { RemoteGitSnapshots, type RemoteGitSnapshot } from "./remote-git.js";
 import { RemoteChangeRecorder, type RemoteChangeEntry, type RemoteChangeRecord } from "./remote-changes.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 import { resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+import { reportWorkspaceChangesDiagnostic } from "./environment-wsl-core.js";
 
 /** Upstream config plus the placeholder store whose sessions use remote recording. */
 export interface Config extends upstream.Config {
@@ -102,12 +103,14 @@ export function apply(ctx: Context, config: Config): void {
   const localized = new WeakSet<object>();
   const gitByHost = new Map<string, RemoteGitSnapshots>();
   const warn = (error: unknown): void => {
-    ctx.logger?.warn?.(`workspace-changes-wsl: ${error instanceof Error ? error.message : String(error)}`);
+    const message = error instanceof Error ? error.message : String(error);
+    reportWorkspaceChangesDiagnostic("global", "error", message);
+    ctx.logger?.warn?.(`workspace-changes-wsl: ${message}`);
   };
 
   const recorderFor = (host: string): RemoteChangeRecorder | undefined => {
     const registry = ctx.get("execHosts") as Pick<ExecHostRegistry, "define" | "handle"> | undefined;
-    if (registry === undefined) return undefined;
+    if (registry === undefined) { reportWorkspaceChangesDiagnostic("global", "execHosts-unavailable"); return undefined; }
     let git = gitByHost.get(host);
     if (git === undefined) {
       git = new RemoteGitSnapshots(registry, host);
@@ -128,6 +131,7 @@ export function apply(ctx: Context, config: Config): void {
     state = { cwd, lifetime: new AbortController(), chain: Promise.resolve(), current: undefined, records: new Map(), pendingBaselines: new Set() };
     states.set(session, state);
     byId.set(String(session.id), state);
+    reportWorkspaceChangesDiagnostic(String(session.id), "state-created", `host=${mapped.host}`);
     return state;
   };
 
@@ -160,7 +164,8 @@ export function apply(ctx: Context, config: Config): void {
     turn.attemptedAfterSeq = turn.lastToolSeq;
     const before = await turn.baseline;
     if (turn.pendingBaseline !== undefined) state.pendingBaselines.delete(turn.pendingBaseline);
-    if (before === undefined) return;
+    if (before === undefined) { reportWorkspaceChangesDiagnostic(String(session.id), "record-skipped-no-baseline"); return; }
+    reportWorkspaceChangesDiagnostic(String(session.id), "finish-starting");
     const signal = AbortSignal.any([lifetime.signal, state.lifetime.signal]);
     let finished;
     try { finished = await turn.recorder.finish(turn.cwd, before, signal); }
@@ -175,6 +180,7 @@ export function apply(ctx: Context, config: Config): void {
     }
     const kept = record.entries.slice(0, config.maxFiles);
     const event = session.append("workspace/changes", { turn: turn.turn });
+    reportWorkspaceChangesDiagnostic(String(session.id), "record-appended", record.entries.length);
     const files: WorkspaceChangesSummary["files"] = kept.map((entry) => ({
       path: entry.path,
       display: entry.path,
@@ -218,14 +224,16 @@ export function apply(ctx: Context, config: Config): void {
     if (event.type === "turn/start") {
       const turnNumber = event.data?.turn;
       if (typeof turnNumber !== "number") return;
+      reportWorkspaceChangesDiagnostic(String(owner.id), "turn-start-seen");
       const state = stateFor(owner);
       const cwd = state?.cwd ?? String(owner.header?.cwd ?? "");
-      if (state === undefined || store.length === 0) return;
+      if (state === undefined || store.length === 0) { reportWorkspaceChangesDiagnostic(String(owner.id), "state-unavailable"); return; }
       let mapped;
       try { mapped = mapRemoteWorkspaceLocalPathSync(store, cwd); } catch (error) { warn(error); return; }
       if (mapped === undefined) return;
       const recorder = recorderFor(mapped.host);
-      if (recorder === undefined) { warn("execHosts is unavailable for a remote workspace turn"); return; }
+      if (recorder === undefined) { reportWorkspaceChangesDiagnostic(String(owner.id), "record-created", `host=${mapped.host}`); warn("execHosts is unavailable for a remote workspace turn"); return; }
+      reportWorkspaceChangesDiagnostic(String(owner.id), "baseline-starting", `host=${mapped.host}`);
       const signal = AbortSignal.any([lifetime.signal, state.lifetime.signal]);
       const turn: TurnState = {
         turn: turnNumber,
@@ -236,7 +244,7 @@ export function apply(ctx: Context, config: Config): void {
         attemptedAfterSeq: -1,
       };
       turn.baseline = (async () => {
-        try { return await recorder.begin(mapped.cwd, signal); } catch (error) { warn(error); return undefined; }
+        try { const baseline = await recorder.begin(mapped.cwd, signal); reportWorkspaceChangesDiagnostic(String(owner.id), "baseline-ready"); return baseline; } catch (error) { reportWorkspaceChangesDiagnostic(String(owner.id), "baseline-failed", error instanceof Error ? error.message : String(error)); warn(error); return undefined; }
       })();
       turn.pendingBaseline = { promise: turn.baseline, recorder };
       state.pendingBaselines.add(turn.pendingBaseline);

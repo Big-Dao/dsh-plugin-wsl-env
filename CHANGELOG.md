@@ -18,6 +18,13 @@ were part of the record.
 
 ### Added
 
+- **Status reports experimental remote-workspace bridge health.**
+  The distro-list response of `/api/wsl-env/status` optionally includes
+  `remoteWorkspaces`: registered `wsl-*` host handles, the latest managed
+  Electron runtime preparation state per distro, and booleans for root file
+  routing and bound-tool selection. It reads in-process state only and never
+  starts a daemon or runs doctor probes. Unit checks cover present and missing
+  optional services.
 - **Successful remote workspace creation opens the bound session.** After
   marker, workspace, Session, and host binding all succeed, the wizard uses
   the public `uiWorkspace.openSession(sessionId)` navigation seam. If that

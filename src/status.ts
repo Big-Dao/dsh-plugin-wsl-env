@@ -61,6 +61,7 @@ import { listDistros, listRunningDistros, partitionWslDistros } from "./wsl.js";
 import { digestReport, sectionOf, type DoctorDigest, type DoctorReportLike } from "./wsl-doctor-tool.js";
 import { runDoctorCli } from "./wsl-doctor-command.js";
 import { mergeAutoPresetSeam } from "./doctor-live.js";
+import { runtimePreparationSnapshots, type RuntimePreparationEvent } from "./environment-wsl-core.js";
 import { installMessagesLocale, messagesLocale, t } from "./messages.js";
 import { mergeTakeoverReport, takeoverSnapshot, type TakeoverSnapshot } from "./takeover-report.js";
 
@@ -222,6 +223,20 @@ export interface DistroListReply {
   running: string[];
   /** The last stored verdict per installed distro, complete so a reload keeps its details. */
   cached: DistroStatusView[];
+  /** Optional experimental remote-workspace health summary; absent on older callers. */
+  remoteWorkspaces?: RemoteWorkspaceHealth;
+}
+
+/** Non-secret in-process health for the experimental remote-workspace bridge. */
+export interface RemoteWorkspaceHealth {
+  /** Registered execution-host handles; only `wsl-*` entries are included. */
+  hosts: string[];
+  /** Latest managed Electron preparation event per distro. */
+  runtime: RuntimePreparationEvent[];
+  /** Root filesystem routing is available for placeholder workspaces. */
+  fileBridge: boolean;
+  /** Bound official execution-host tools can be selected and assigned. */
+  toolBridge: boolean;
 }
 
 /** The answer to a clear request. */
@@ -350,6 +365,8 @@ export interface StatusHandlerOptions {
    * shape (the route tests and the standalone CLI path).
    */
   providers?: () => readonly TakeoverSnapshot[];
+  /** Optional live experimental remote-workspace health, added only when wired. */
+  remoteWorkspaces?: () => RemoteWorkspaceHealth;
 }
 
 /**
@@ -749,6 +766,7 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
         cached: [...verdicts.entries()]
           .filter(([distro]) => userDistros.includes(distro))
           .map(([, entry]) => present(entry.view, true)),
+        ...(options.remoteWorkspaces === undefined ? {} : { remoteWorkspaces: options.remoteWorkspaces() }),
       };
       return json(reply);
     }
@@ -781,6 +799,30 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
  * @param config - the schema-validated config.
  * @returns handler options.
  */
+/** Read optional Host services without letting an unmounted sibling fail the status route. */
+function optionalService(ctx: StatusContext, name: string): Record<string, unknown> | undefined {
+  try { const value = ctx.get?.(name); return value !== null && typeof value === "object" ? value as Record<string, unknown> : undefined; } catch { return undefined; }
+}
+
+/**
+ * Summarize experimental remote-workspace health without starting daemons or
+ * running doctor probes. Missing optional rows are reported as false.
+ * @param ctx - status row context with optional service lookup.
+ * @returns health summary for the distro-list reply.
+ */
+export function remoteWorkspaceHealth(ctx: StatusContext): RemoteWorkspaceHealth {
+  const registry = optionalService(ctx, "execHosts");
+  const hosts = typeof registry?.list === "function" ? (registry.list as () => Array<{ handle?: unknown }>)().map((entry) => String(entry.handle)).filter((handle) => handle.startsWith("wsl-")) : [];
+  const fs = optionalService(ctx, "fs");
+  const tools = optionalService(ctx, "toolExecHosts");
+  return {
+    hosts,
+    runtime: runtimePreparationSnapshots(),
+    fileBridge: hosts.length > 0 && typeof fs?.listDir === "function" && typeof fs?.resolve === "function",
+    toolBridge: typeof tools?.set === "function" && typeof tools?.selectionOf === "function",
+  };
+}
+
 function optionsFor(config: StatusConfig, providers?: () => readonly TakeoverSnapshot[]): StatusHandlerOptions {
   const wslPath = config.wslPath ?? "wsl.exe";
   return {
@@ -809,7 +851,9 @@ export function apply(ctx: StatusContext, config: StatusConfig = {}): void {
   ctx.inject(["connection"], (scope) => {
     const connection = scope.connection ?? (scope.get?.("connection") as ConnectionFace | undefined);
     if (connection === undefined) return;
-    const handler = createStatusHandler(optionsFor(config, () => takeoverSnapshot(ctx)));
+    const statusOptions = optionsFor(config, () => takeoverSnapshot(ctx));
+    statusOptions.remoteWorkspaces = () => remoteWorkspaceHealth(ctx);
+    const handler = createStatusHandler(statusOptions);
     const dispose = connection.fetch.register({
       path: STATUS_PATH,
       methods: ["GET", "POST", "DELETE"],

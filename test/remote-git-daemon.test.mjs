@@ -14,6 +14,7 @@ import { Context } from "@deepseek-ai/cordis";
 import ExecHostRegistry from "@deepseek-ai/dsh-exec-host";
 import { isSupportedDaemonNode } from "../lib/environment-wsl-core.js";
 import { RemoteGitSnapshots } from "../lib/remote-git.js";
+import { RemoteChangeRecorder } from "../lib/remote-changes.js";
 
 const require = createRequire(import.meta.url);
 const daemonPath = require.resolve("@deepseek-ai/dsh-exec-host/daemon.js");
@@ -88,6 +89,30 @@ test("real daemon snapshots git worktree into private objects, diffs and reads b
     assert.deepEqual(blob, { stdout: "one\n", truncated: false, size: 4 });
     const huge = await git.blobText(root, before, baseOid, 2, signal);
     assert.deepEqual(huge, { stdout: "", truncated: true, size: 4 });
+
+    const recorder = new RemoteChangeRecorder(git);
+    const baseline = await recorder.begin(root, signal);
+    writeFileSync(join(root, "new.txt"), "changed new\n");
+    writeFileSync(join(root, "added-in-turn.txt"), "added\n");
+    const record = await recorder.finish(root, baseline, signal);
+    assert.deepEqual(record.entries.map((entry) => entry.path).sort(), ["added-in-turn.txt", "new.txt"]);
+    const modified = record.entries.find((entry) => entry.path === "new.txt");
+    const added = record.entries.find((entry) => entry.path === "added-in-turn.txt");
+    assert.ok(modified !== undefined && added !== undefined);
+    const beforeLocation = await git.findBlob(root, record.before, "new.txt", signal);
+    assert.equal(beforeLocation.kind, "blob");
+    assert.deepEqual(await recorder.content(root, record, modified, "before", { maxBytes: 1024, signal }), {
+      kind: "text", size: 4, oid: beforeLocation.kind === "blob" ? beforeLocation.oid : "", text: "new\n",
+    });
+    const afterModified = await recorder.content(root, record, modified, "after", { maxBytes: 1024, signal });
+    assert.equal(afterModified.kind, "text");
+    assert.equal(afterModified.kind === "text" ? afterModified.text : "", "changed new\n");
+    assert.deepEqual(await recorder.content(root, record, added, "before", { maxBytes: 1024, signal }), { kind: "absent" });
+    const afterAdded = await recorder.content(root, record, added, "after", { maxBytes: 1024, signal });
+    assert.equal(afterAdded.kind === "text" ? afterAdded.text : "", "added\n");
+    await recorder.dispose(record, signal);
+    assert.equal(existsSync(record.before.scratch), false);
+    assert.equal(existsSync(record.after.scratch), false);
 
     // The repository's own index and objects stay untouched: worktree edits
     // remain unstaged after both snapshots.

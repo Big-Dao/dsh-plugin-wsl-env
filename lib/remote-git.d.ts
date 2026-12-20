@@ -24,16 +24,28 @@ declare const diffSchema: zod.ZodObject<{
     stdout: zod.ZodString;
     truncated: zod.ZodBoolean;
 }, zod.core.$strip>;
+declare const blobLocationSchema: zod.ZodUnion<readonly [zod.ZodObject<{
+    kind: zod.ZodLiteral<"blob">;
+    oid: zod.ZodString;
+    size: zod.ZodNumber;
+}, zod.core.$strip>, zod.ZodObject<{
+    kind: zod.ZodLiteral<"absent">;
+}, zod.core.$strip>, zod.ZodObject<{
+    kind: zod.ZodLiteral<"other">;
+}, zod.core.$strip>]>;
 /** Private snapshot locations and resulting tree id on one WSL host. */
 export type RemoteGitSnapshot = zod.infer<typeof snapshotSchema>;
 /** Collected diff output and truncation fact. */
 export type RemoteGitDiff = zod.infer<typeof diffSchema>;
+/** Location of one path in a remote snapshot tree. */
+export type RemoteGitBlobLocation = zod.infer<typeof blobLocationSchema>;
 /** Remote snapshot/diff engine bound to one registered execution host. */
 export declare class RemoteGitSnapshots {
     private readonly handle;
     private readonly snapshotRun;
     private readonly diffRun;
     private readonly blobRun;
+    private readonly locateRun;
     private readonly cleanupRun;
     /**
      * @param execHosts - official execution-host registry.
@@ -50,6 +62,8 @@ export declare class RemoteGitSnapshots {
         truncated: boolean;
         size?: number | undefined;
     }>;
+    /** Locate one path in a remote snapshot tree and return its blob id/size or absent/other. */
+    findBlob(root: string, snapshot: RemoteGitSnapshot, path: string, signal: AbortSignal): Promise<RemoteGitBlobLocation>;
     /** Delete one private snapshot scratch directory after diffing. */
     disposeSnapshot(scratch: string, signal: AbortSignal): Promise<{
         removed: boolean;

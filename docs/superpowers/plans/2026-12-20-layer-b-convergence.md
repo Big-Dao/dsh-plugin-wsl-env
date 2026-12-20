@@ -122,12 +122,11 @@ already read the WSL source.
   file sides; `compareRemoteText` / `diff()` (`50cdfab`) use `diff@9.0.0` to
   emit unified hunks shaped like upstream `WorkspaceFileDiff`, distinguishing
   binary, oversized and coarse timeout fallback.
-- The upstream `workspace-changes` service is not replaced yet: it is a
-  separate package in rc.4 that this plugin does not currently depend on, and
-  directly `ctx.provide('workspaceChanges')` would conflict with the local
-  session implementation. Wiring needs an injectable remote recorder/service
-  seam (or the next upstream release exposing one) while preserving Host-local
-  sessions.
+- After explicit user authorization the plugin now replaces that service:
+  `bd0401b` captures upstream `apply()` behind a proxy (Host/Layer A keeps its
+  recorder) and provides one merged service whose remote-placeholder sessions
+  use `RemoteChangeRecorder`; `1d9a651` verifies the turn-event to summary/diff
+  chain.
 
 ### External dependencies of B2–B5
 
@@ -148,3 +147,19 @@ already read the WSL source.
 - Do not monkey-patch upstream tools or force local-only tools back onto
   Windows.
 - Do not default-enable Layer B before B1-B4 acceptance.
+
+## Current status after authorized replacement (2026-12-20, round 18)
+
+- B1: remote file list/stat/lstat/read/search/watch, turn summary/diff core
+  and the merged `workspaceChanges` service are implemented and tested with a
+  real daemon/git repository plus event-flow tests. Real remote-workspace
+  Desktop/Web end-to-end acceptance is still outstanding.
+- B2: remote terminal (`a9708a4`), `@` references (`f04f921`), `present`
+  allowlist (`1b1f4c9`), WSL environment facts (`148f817`), startup preflight
+  (`66bcad9`) and model POSIX cwd/policy roots (`7674433`, `f217a3b`).
+- B3: `run_code`, `lsp`, `document_*` fail closed in remote sessions
+  (`9365765`, `66fdd21`, `1b1f4c9`); true remote PTC/document/LSP execution
+  and subagent/worktree inheritance are still unimplemented.
+- B4/B5: deterministic remote snapshot index refresh and pending-baseline
+  cleanup landed, but full real-machine matrix, performance and default
+  cutover remain.

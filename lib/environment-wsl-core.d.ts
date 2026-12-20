@@ -252,6 +252,20 @@ export declare function reportRuntimeProgress(event: RuntimePreparationEvent): v
 export declare function runtimePreparationSnapshots(): RuntimePreparationEvent[];
 /** Clear all in-memory preparation state (tests / plugin reload). */
 export declare function resetRuntimePreparation(): void;
+/** Last diagnostic stage observed for one remote Session's workspace-changes recorder. */
+export interface WorkspaceChangesDiagnostic {
+    sessionId: string;
+    stage: string;
+    error?: string;
+    entries?: number;
+    timestamp: number;
+}
+/** Record the latest non-secret recorder diagnostic stage. @param sessionId - Session or "global". @param stage - stable stage/error marker. @param detail - optional error text or entry count. */
+export declare function reportWorkspaceChangesDiagnostic(sessionId: string, stage: string, detail?: string | number): void;
+/** Return latest workspace-changes diagnostics per Session. */
+export declare function workspaceChangesDiagnosticSnapshots(): WorkspaceChangesDiagnostic[];
+/** Clear diagnostics (tests). */
+export declare function resetWorkspaceChangesDiagnostics(): void;
 /** Options for {@link installManagedElectron}. */
 export interface InstallManagedElectronOptions {
     distro: string;

@@ -786,6 +786,20 @@ export function runtimePreparationSnapshots(): RuntimePreparationEvent[] { retur
 /** Clear all in-memory preparation state (tests / plugin reload). */
 export function resetRuntimePreparation(): void { runtimePreparationStates.clear(); }
 
+/** Last diagnostic stage observed for one remote Session's workspace-changes recorder. */
+export interface WorkspaceChangesDiagnostic { sessionId: string; stage: string; error?: string; entries?: number; timestamp: number }
+const workspaceChangesDiagnostics = new Map<string, WorkspaceChangesDiagnostic>();
+/** Record the latest non-secret recorder diagnostic stage. @param sessionId - Session or "global". @param stage - stable stage/error marker. @param detail - optional error text or entry count. */
+export function reportWorkspaceChangesDiagnostic(sessionId: string, stage: string, detail?: string | number): void {
+  const prior = workspaceChangesDiagnostics.get(sessionId);
+  workspaceChangesDiagnostics.set(sessionId, { sessionId, stage, timestamp: Date.now(), ...(typeof detail === "string" ? { error: detail.slice(0, 500) } : {}), ...(typeof detail === "number" ? { entries: detail } : {}) });
+  void prior;
+}
+/** Return latest workspace-changes diagnostics per Session. */
+export function workspaceChangesDiagnosticSnapshots(): WorkspaceChangesDiagnostic[] { return [...workspaceChangesDiagnostics.values()].map((entry) => ({ ...entry })); }
+/** Clear diagnostics (tests). */
+export function resetWorkspaceChangesDiagnostics(): void { workspaceChangesDiagnostics.clear(); }
+
 /** Options for {@link installManagedElectron}. */
 export interface InstallManagedElectronOptions {
   distro: string;

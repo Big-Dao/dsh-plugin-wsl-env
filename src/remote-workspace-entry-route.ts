@@ -9,7 +9,7 @@
 import z from "@deepseek-ai/schemastery";
 import { createRemoteWorkspacePlaceholder, defaultRemoteWorkspaceStore, planRemoteWorkspaceEntry, RemoteWorkspaceEntryError } from "./remote-workspace-entry.js";
 import { WslRemoteWorkspaceFiles } from "./exec-host-files.js";
-import { runtimePreparationSnapshots } from "./environment-wsl-core.js";
+import { runtimePreparationSnapshots, workspaceChangesDiagnosticSnapshots } from "./environment-wsl-core.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 export const name = "wsl-remote-workspaces";
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
@@ -151,7 +151,7 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
     const disposeResolve = connection.fetch.register({ path: REMOTE_WORKSPACE_RESOLVE_PATH, methods: ["POST"], requestBody: "buffered", fetch: resolveHandler });
     const runtimeHandler = async (request: Request) => {
       if (request.method !== "GET") return Response.json({ error: "method not allowed" }, { status: 405 });
-      return Response.json({ runtime: runtimePreparationSnapshots() }, { headers: { "cache-control": "no-store" } });
+      return Response.json({ runtime: runtimePreparationSnapshots(), workspaceChanges: workspaceChangesDiagnosticSnapshots() }, { headers: { "cache-control": "no-store" } });
     };
     const disposeRuntime = connection.fetch.register({ path: REMOTE_WORKSPACE_RUNTIME_PATH, methods: ["GET"], requestBody: "buffered", fetch: runtimeHandler });
     scope.effect?.(() => () => { void dispose(); void disposeBind(); void disposeBrowse(); void disposeResolve(); void disposeRuntime(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);

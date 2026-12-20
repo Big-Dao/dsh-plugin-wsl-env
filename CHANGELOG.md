@@ -18,6 +18,13 @@ were part of the record.
 
 ### Added
 
+- **Remote workspace-change recorder exposes its latest diagnostic stage.**
+  `GET /api/wsl-env/remote-workspaces/runtime` now also returns
+  `workspaceChanges`: per-Session latest in-memory stage among turn-start-seen,
+  state-created/state-unavailable, baseline-starting/ready/failed,
+  finish-starting, record-appended(entry count), or a bounded error message.
+  This makes a silent missing turn card diagnosable without reading Host logs;
+  no file contents or credentials are stored, and nothing is written to disk.
 - **Status reports experimental remote-workspace bridge health.**
   The distro-list response of `/api/wsl-env/status` optionally includes
   `remoteWorkspaces`: registered `wsl-*` host handles, the latest managed

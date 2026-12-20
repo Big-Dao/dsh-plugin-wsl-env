@@ -674,7 +674,9 @@ directories proceed.
   byte/percentage progress, and common network/disk/checksum failures carry
   retry advice. This path needs an extra ~220 MB Linux Electron. Real desktop
   validation covers Windows x64 + Ubuntu + linux-x64 only; other distros,
-  architectures and Desktop-upgrade scenarios still need validation.
+  architectures and Desktop-upgrade scenarios still need validation. The
+  latest real wizard displayed "runtime ready" on an existing cache; the full
+  first-download progress/retry path still needs dedicated real-desktop tests.
 - **Real Desktop validation on 2026-12-20 covered the core experimental
   loop**: the default composition registered `wsl-ubuntu`; the wizard created
   the placeholder/workspace/session and bound the host; `bash pwd/hostname/ls`
@@ -682,8 +684,17 @@ directories proceed.
   `hello.py`; the right workspace-files tree showed the native `/home/...`
   path, listed entries and previewed the file, and cold sessions have a marker
   path fallback. Automated tests cover client display adapters and preset
-  forcing. Final preview subtitle, file watch/search and peripheral consumers
-  still need real-desktop acceptance on each release.
+  forcing. Later restarted-desktop acceptance additionally verified: the
+  `hello.py` preview subtitle reads `/home/andy/Tests/remote-wsl/hello.py`;
+  `Ctrl+P` immediately finds a newly created WSL file and previews it, and
+  deleting it makes the open preview report absence and removes it from the
+  search list; submitting the same directory reuses the single workspace,
+  shows preparation phases/readiness, and auto-opens the new experimental
+  session whose header stays `wsl-exec-host` with a correct host-binding log.
+  Preview metadata mapping lives only in the client `file` resource provider;
+  never override Host `processPath` globally, because that breaks
+  Session/Workspace attachment. Peripheral consumers and more distros still
+  need acceptance.
 - **Some local tools do not become remote automatically**: `pwsh`,
   `terminal_open`, desktop-control and similar local-Host-only tools are
   refused for a session bound to `wsl-ubuntu`; use bound `bash` and host-bound
@@ -694,8 +705,13 @@ directories proceed.
   sessions: this is a safety boundary, not full support. `present` works
   through routed `ctx.fs`. Background jobs, subagent/worktree inheritance and
   the full terminal sidebar are not yet at standard WSL mode parity.
-- Remote turn summaries depend on private git snapshots; non-git workspaces,
-  ignored-file capture, recovery and full Layer A parity are not yet accepted.
+- **Remote turn summaries depend on private git snapshots; non-git
+  workspaces produce no summary/diff events or change cards.** Real-desktop
+  logs confirmed that after bound bash actually created a file in a non-git
+  folder, the session contained only `tool/call`, `tool/result` and
+  `turn/end`, with no `workspace/changes`. This capture capability is not yet
+  implemented and must not be read as "no changes". Ignored-file capture,
+  recovery and full Layer A parity also remain unaccepted.
   `workspaceChanges`, `wsl-cwd-prompt`, `wsl-shell-env`, `wsl-preflight`,
   `subprocess-wsl`, `fs-routing` and `file-reference-wsl` share one
   `remoteWorkspaceStore` contract: empty selects `$DSH_HOME/remote-workspaces`,

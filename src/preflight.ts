@@ -47,6 +47,7 @@ import { workspaceWslDistro } from "./shell-env.js";
 import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js";
 import { sessionScopeProblem, sessionScopeProbeScript, sessionScopeSweepScript } from "./session-scope.js";
 import { installMessagesLocale } from "./messages.js";
+import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 export const name = "wsl-preflight";
 
@@ -395,9 +396,9 @@ export async function apply(ctx: PreflightContext, config: PreflightConfig = {})
     // warn about a sandbox it never uses.
     const cwd = agent?.session?.header?.cwd;
     if (agent === undefined || cwd === undefined) return;
-    const store = (config.remoteWorkspaceStore ?? "").trim();
+    const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
     const isLocalUnc = isWslUnc(cwd);
-    if (!isLocalUnc && store.length === 0) return;
+    if (!isLocalUnc && mapRemoteWorkspaceLocalPathSync(store, cwd) === undefined) return;
     const remoteDistro = isLocalUnc ? undefined : workspaceWslDistro(cwd, store, (host) => {
       const registry = ctx.get("execHosts") as { handle?: (name: string) => string; get?: (handle: string) => { displayName?: string } | undefined } | undefined;
       try {

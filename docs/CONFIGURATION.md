@@ -277,7 +277,7 @@ field value uses its schema default.
 | `socketIsolation` | `off` (shipped) | Same stance for the routed root's per-policy confined resident. See [Socket isolation](#socket-isolation). |
 | `restrictToDistro` | `true` (shipped) | Refuse paths in another distro's share when `distro` is pinned. |
 | `watchMaxDepth` | `0` (shipped) | Watch the full tree. A positive depth uses bounded polling. |
-| `remoteWorkspaceStore` | `''` | Absolute path of the official remote-workspace placeholder store (the same value as `client-ui-exec-host`'s `workspaces`). When non-empty, root `ctx.fs` routes stat/lstat/list/reads under its placeholders to the WSL execution host, refuses writes and polls watch with a bounded interval. |
+| `remoteWorkspaceStore` | `''` | Remote-workspace placeholder store. Empty selects `$DSH_HOME/remote-workspaces` (or `~/.dsh/remote-workspaces`); set an explicit path to override. Root `ctx.fs` routes stat/lstat/list/reads under its placeholders to the WSL execution host, refuses writes and polls watch with a bounded interval; ordinary local paths and WSL UNC are unaffected. |
 | `distroCwd` | `''` | Default distro workdir; empty uses the distro user's home. |
 | `cwd` | `process.cwd()` | Working directory for the host filesystem backend. |
 | `diffBasisMaxBytes` | `10485760` | Shared overwrite-diff limit for the host and routed backends. |

@@ -39,6 +39,7 @@ import { scanListeningPorts } from "./ports.js";
 import { currentUpdateFact, updateFactMessage } from "./update-check.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
+import { resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /**
  * One Windows path as the POSIX side sees it through the default automount
@@ -444,7 +445,7 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
   };
 
   const lifecycle = ctx as unknown as ShellEnvLifecycle;
-  const remoteStore = (config.remoteWorkspaceStore ?? "").trim();
+  const remoteStore = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
   const distroOf = (cwd: string): string | undefined => {
     return workspaceWslDistro(cwd, remoteStore, (host) => {
       const registry = ctx.get("execHosts") as { handle?: (name: string) => string; get?: (handle: string) => { displayName?: string } | undefined } | undefined;

@@ -15,6 +15,7 @@
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /** Loader row identity. */
 export const name = "run-code-guard";
@@ -43,9 +44,9 @@ export const REMOTE_LOCAL_ONLY_TOOLS: ReadonlySet<string> = new Set([
  * @returns denial reason for a Host-only tool in a remote workspace, otherwise undefined.
  */
 export function remoteRunCodeDenial(config: RunCodeGuardConfig, toolName: string, cwd: string): string | undefined {
-  const store = config.remoteWorkspaceStore.trim();
+  const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
   const localOnly = REMOTE_LOCAL_ONLY_TOOLS.has(toolName) || toolName.startsWith("document_");
-  if (store.length === 0 || !localOnly) return undefined;
+  if (!localOnly) return undefined;
   const mapped = mapRemoteWorkspaceLocalPathSync(store, cwd);
   if (mapped === undefined) return undefined;
   return `${toolName} is disabled for remote WSL workspace ${JSON.stringify(cwd)} because it still runs on the Windows Host; use Layer A or individual host-bound tools for this workspace.`;

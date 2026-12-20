@@ -688,8 +688,9 @@ directories proceed.
   ignored-file capture semantics are not yet at Layer A parity.
 - Every bridging row (`workspace-changes-wsl`, `wsl-cwd-prompt`,
   `wsl-shell-env`, `wsl-preflight`, `subprocess-wsl`, `fs-routing` and
-  `file-reference-wsl`) must receive the same `remoteWorkspaceStore`; the empty
-  default disables these bridges.
+  `file-reference-wsl`) resolve one `remoteWorkspaceStore` contract: empty selects
+  `$DSH_HOME/remote-workspaces`, an explicit path overrides it, and only
+  placeholder paths under that store are affected.
 - Full B2–B5 capabilities (background tasks, genuinely remote Host-only tools,
   subagent/worktree inheritance, multi-distro matrix and default cutover)
   remain incomplete. Do not treat Layer B as a full Layer A replacement yet.

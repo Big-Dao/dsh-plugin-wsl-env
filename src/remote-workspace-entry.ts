@@ -8,20 +8,10 @@
  */
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { isAbsolute, join, posix } from "node:path";
 import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 
-/**
- * Internal store ordinary profiles use without exposing a configuration key.
- * @param env - environment (DSH_HOME may be a Windows path on the Desktop Host).
- * @param home - fallback user home.
- * @returns absolute default placeholder store beneath the DSH home.
- */
-export function defaultRemoteWorkspaceStore(env: Readonly<Record<string, string | undefined>> = process.env, home: string = homedir()): string {
-  const dshHome = env.DSH_HOME?.trim() || join(home, ".dsh");
-  return join(dshHome, "remote-workspaces");
-}
+export { defaultRemoteWorkspaceStore, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /** One planned placeholder for a native WSL project directory. */
 export interface RemoteWorkspaceEntryPlan {

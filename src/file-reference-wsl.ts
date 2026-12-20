@@ -27,7 +27,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { FileSystem, FsDirEntry, FsTarget } from "@deepseek-ai/dsh-fs";
 import { isWslUnc, linuxPathContains, normalizeLinuxPath, posixToUnc, uncToPosix } from "./paths.js";
 import { mountTakeover } from "./service-takeover.js";
-import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /** Upstream defaults, which its package entrypoint does not export as values. */
 const DEFAULT_MAX_RESULTS = 20;
@@ -475,7 +475,7 @@ export class WslFileReferenceService extends LocalFileReferenceService {
    */
   constructor(ctx: Context, config: WslFileReferenceConfig = {}) {
     super(ctx, config);
-    this.remoteWorkspaceStore = config.remoteWorkspaceStore?.trim() ?? "";
+    this.remoteWorkspaceStore = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
     this.wslConfig = {
       maxResults: config.maxResults ?? DEFAULT_MAX_RESULTS,
       maxEntries: config.maxEntries ?? DEFAULT_MAX_ENTRIES,
@@ -503,8 +503,7 @@ export class WslFileReferenceService extends LocalFileReferenceService {
       throw new Error("file-reference-wsl: workingDirectory service is unavailable");
     }
     const cwd = await workingDirectory.ensure(agent, signal);
-    const remotePlaceholder = this.remoteWorkspaceStore.length > 0
-      && mapRemoteWorkspaceLocalPathSync(this.remoteWorkspaceStore, cwd) !== undefined;
+    const remotePlaceholder = mapRemoteWorkspaceLocalPathSync(this.remoteWorkspaceStore, cwd) !== undefined;
     if (!isWslUnc(cwd) && !remotePlaceholder) {
       const stale = this.wslSearches.get(agent);
       if (stale !== undefined) {

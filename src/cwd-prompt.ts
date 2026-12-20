@@ -51,6 +51,7 @@
 import z from "@deepseek-ai/schemastery";
 import { isPosixAbsolute, isWslUnc, uncToPosix } from "./paths.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 export const name = "wsl-cwd-prompt";
 
@@ -336,7 +337,7 @@ export function policyText(policy: { mode?: string, workspaceRoot?: string, addi
 export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void {
   const enabled = config.enabled ?? true;
   if (!enabled) return;
-  const remoteStore = (config.remoteWorkspaceStore ?? "").trim();
+  const remoteStore = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
   const debug = (message: string) => ctx.logger?.debug?.(message);
 
   /**

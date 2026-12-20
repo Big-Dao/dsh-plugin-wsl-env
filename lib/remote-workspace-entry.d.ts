@@ -1,10 +1,4 @@
-/**
- * Internal store ordinary profiles use without exposing a configuration key.
- * @param env - environment (DSH_HOME may be a Windows path on the Desktop Host).
- * @param home - fallback user home.
- * @returns absolute default placeholder store beneath the DSH home.
- */
-export declare function defaultRemoteWorkspaceStore(env?: Readonly<Record<string, string | undefined>>, home?: string): string;
+export { defaultRemoteWorkspaceStore, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 /** One planned placeholder for a native WSL project directory. */
 export interface RemoteWorkspaceEntryPlan {
     readonly id: string;

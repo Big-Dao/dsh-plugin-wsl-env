@@ -44,7 +44,7 @@ import { FsError } from "@deepseek-ai/dsh-fs";
 import type { FileSystem, FsDirEntry, FsEditRequest, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import { mountTakeover } from "./service-takeover.js";
-import { RemoteWorkspaceFilesRouter } from "./remote-workspace-files.js";
+import { RemoteWorkspaceFilesRouter, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /**
  * The 0.2.2-rc.1 patch/move parameter shapes, derived from the peer's abstract
@@ -236,7 +236,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
   constructor(ctx: Context, config: RoutingConfig) {
     super(ctx, config);
     this.routeContext = ctx;
-    this.remoteWorkspaceStore = config.remoteWorkspaceStore?.trim() ?? "";
+    this.remoteWorkspaceStore = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
     this.distroConfig = {
       distro: config.distro ?? "",
       wslPath: config.wslPath ?? "wsl.exe",
@@ -267,7 +267,6 @@ export class WslRoutingFileSystem extends LocalFileSystem {
 
   /** Lazy remote-workspace router once both the store config and exec-host registry exist. */
   private remoteWorkspaceFiles(): RemoteWorkspaceFilesRouter | undefined {
-    if (this.remoteWorkspaceStore.length === 0) return undefined;
     const registry = this.routeContext.get("execHosts") as { define?: unknown; handle?: unknown } | undefined;
     if (registry === undefined || typeof registry.define !== "function" || typeof registry.handle !== "function") return undefined;
     if (this.remoteFilesRegistry !== registry || this.remoteFiles === undefined) {

@@ -223,6 +223,13 @@ were part of the record.
 
 ### Fixed
 
+- **Remote workspace file sidebar displays the native WSL path.**
+  A client display adapter resolves each remote placeholder Session's real
+  `workingDirectoryHost` through the authenticated resolve route, projects the
+  Session working directory as `/home/...`, and translates `workspaceFiles`
+  inputs/outputs between that displayed path and the internal Windows
+  placeholder. Ordinary local and WSL UNC Sessions are untouched.
+
 - **Remote placeholder sessions automatically select the experimental
   ExecHost preset.** Client guards recognize DSH-managed `remote-workspaces`
   placeholders: creation forces `agentPreset: "wsl-exec-host"`, and UI preset

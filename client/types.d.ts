@@ -298,6 +298,7 @@ type ClientTranslate = (key: string, params?: Record<string, unknown>) => string
 type ClientServiceMap = {
   "remote.settings": ClientSettingsService;
   "remote.agentPresets": ClientPresetService;
+  "remote.workspaceFiles": Record<string, unknown>;
   sessions: ClientSessionsService;
   workspaces: ClientWorkspacesService;
   locale: ClientLocaleService;

@@ -13,6 +13,7 @@ export const name = "wsl-remote-workspaces";
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 export const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
 export const REMOTE_WORKSPACE_BROWSE_PATH = "/api/wsl-env/remote-workspaces/browse";
+export const REMOTE_WORKSPACE_RESOLVE_PATH = "/api/wsl-env/remote-workspaces/resolve";
 interface ConnectionRoute { readonly path: string; readonly methods: readonly string[]; readonly requestBody: "buffered" | "streaming"; readonly fetch: (request: Request) => Promise<Response> }
 interface ContextFace { get?: (name: string) => unknown; inject?: (deps: readonly string[], cb: (scope: ContextFace) => void) => unknown; effect?: (callback: () => () => void, label?: string) => unknown; connection?: { readonly fetch?: { register?: (route: ConnectionRoute) => () => Promise<void> | void } } }
 export const Config = z.object({ remoteWorkspaceStore: z.string().default(""), allowedHosts: z.array(z.string()).default([]) });
@@ -71,6 +72,21 @@ export function createRemoteWorkspaceBrowseHandler(options: EntryBrowseOptions):
   };
 }
 
+/** Resolve the local placeholder and selected remote directory for one live Session. */
+export interface EntryResolveResult { readonly sessionId: string; readonly localPath: string; readonly host: string; readonly remoteCwd: string }
+/** Build the exact-Fetch session path lookup handler. */
+export function createRemoteWorkspaceResolveHandler(options: { resolve: (sessionId: string) => Promise<EntryResolveResult | undefined> }): (request: Request) => Promise<Response> {
+  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  return async (request) => {
+    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    let input: unknown; try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
+    const { sessionId } = (input ?? {}) as { sessionId?: unknown };
+    if (typeof sessionId !== "string") return json({ error: "sessionId must be a string" }, 400);
+    try { const value = await options.resolve(sessionId); return json(value ?? { session: null }); }
+    catch (error) { return json({ error: error instanceof Error ? error.message : String(error) }, 500); }
+  };
+}
+
 /** Mount the opt-in row when a Host connection exposes the route registry. */
 export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string; allowedHosts?: string[] } = {}): void {
   if (typeof ctx.inject !== "function") return;
@@ -114,6 +130,15 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
       return { path: listing.path, directories: listing.entries.filter((entry) => entry.type === "directory").map((entry) => entry.name).sort((a, b) => a.localeCompare(b)) };
     } });
     const disposeBrowse = connection.fetch.register({ path: REMOTE_WORKSPACE_BROWSE_PATH, methods: ["POST"], requestBody: "buffered", fetch: browseHandler });
-    scope.effect?.(() => () => { void dispose(); void disposeBind(); void disposeBrowse(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);
+    const resolveHandler = createRemoteWorkspaceResolveHandler({ resolve: async (sessionId) => {
+      const sessions = (ctx.get?.("sessions") ?? scope.get?.("sessions")) as { get?: (id: string) => unknown } | undefined;
+      const wd = (ctx.get?.("workingDirectory") ?? scope.get?.("workingDirectory")) as { get?: (session: unknown) => string | undefined; host?: (session: unknown) => { id?: string; cwd?: string } | undefined } | undefined;
+      const session = sessions?.get?.(sessionId); if (session === undefined) return undefined;
+      const host = wd?.host?.(session); const localPath = wd?.get?.(session);
+      if (host?.id === undefined || typeof host.cwd !== "string" || typeof localPath !== "string" || !host.id.startsWith("wsl-")) return undefined;
+      return { sessionId, localPath, host: host.id, remoteCwd: host.cwd };
+    } });
+    const disposeResolve = connection.fetch.register({ path: REMOTE_WORKSPACE_RESOLVE_PATH, methods: ["POST"], requestBody: "buffered", fetch: resolveHandler });
+    scope.effect?.(() => () => { void dispose(); void disposeBind(); void disposeBrowse(); void disposeResolve(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);
   });
 }

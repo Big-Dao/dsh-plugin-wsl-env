@@ -11,6 +11,7 @@ export declare const name = "wsl-remote-workspaces";
 export declare const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 export declare const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
 export declare const REMOTE_WORKSPACE_BROWSE_PATH = "/api/wsl-env/remote-workspaces/browse";
+export declare const REMOTE_WORKSPACE_RESOLVE_PATH = "/api/wsl-env/remote-workspaces/resolve";
 interface ConnectionRoute {
     readonly path: string;
     readonly methods: readonly string[];
@@ -56,6 +57,17 @@ export interface EntryBrowseOptions {
 }
 /** Build the exact-Fetch directory listing handler. */
 export declare function createRemoteWorkspaceBrowseHandler(options: EntryBrowseOptions): (request: Request) => Promise<Response>;
+/** Resolve the local placeholder and selected remote directory for one live Session. */
+export interface EntryResolveResult {
+    readonly sessionId: string;
+    readonly localPath: string;
+    readonly host: string;
+    readonly remoteCwd: string;
+}
+/** Build the exact-Fetch session path lookup handler. */
+export declare function createRemoteWorkspaceResolveHandler(options: {
+    resolve: (sessionId: string) => Promise<EntryResolveResult | undefined>;
+}): (request: Request) => Promise<Response>;
 /** Mount the opt-in row when a Host connection exposes the route registry. */
 export declare function apply(ctx: ContextFace, config?: {
     remoteWorkspaceStore?: string;

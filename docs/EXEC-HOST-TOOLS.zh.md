@@ -59,6 +59,13 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
   发行版；选主机不会移动本地工作区，也不会让仅本地工具回退到 Layer A。
 - 不要由插件去 patch 上游工具定义。仅本地工具要么在上游获得 `host: 'bound'`，
   要么就不进入 Layer B。
+- 在 0.3.0-rc.4 的旧式主机选择下，`exec-host-workspace-guard` 行要求受限 WSL
+  host 只能绑定同发行版的 WSL 原生工作区（拒绝 Windows 路径、`/mnt/<drive>`、
+  跨发行版和非法远端 cwd），并在 `toolExecHosts.set()` 记录前失败；
+  `wsl_doctor` 同时报告 `exec-host.workspace`。上游下一线的
+  `execHostPolicy` 远程工作区自己完成绑定。上述工具面与界面差异是走向
+  Layer A 对等的阶段缺口，不是 Layer B 的终局定义；收敛计划保存在仓库
+  `docs/superpowers/plans/2026-12-20-layer-b-convergence.zh.md`（不随 npm 包分发）。
 
 结论：document/LSP/present 工作流用 Layer A + `preset-wsl`；核心生产循环用
 Layer B；不要把两种模式的工具面当成同一个。选中受限 WSL host 时，`wsl_doctor`

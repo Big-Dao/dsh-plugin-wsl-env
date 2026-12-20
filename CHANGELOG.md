@@ -18,13 +18,15 @@ were part of the record.
 
 ### Added
 
-- **Layer B convergence plan and the first WSL-workspace guard diagnostic.**
+- **Layer B convergence plan and the first WSL-workspace admission guard.**
   Added the staged A→B convergence plan and pure workspace-binding checks.
-  On the legacy host-selection shape, `wsl_doctor` now reports
-  `exec-host.workspace` when a confined WSL execution host is paired with a
-  Windows workspace, an `/mnt/<drive>` project, a different distro, or a
-  non-POSIX remote cwd; the newer remote-workspace policy shape owns that
-  binding itself and is not misreported. Layer A is unchanged.
+  On the legacy host-selection shape, the new `exec-host-workspace-guard`
+  row rejects a confined WSL host paired with a Windows workspace, an
+  `/mnt/<drive>` project, a different distro, or a non-POSIX remote cwd
+  before `toolExecHosts.set()` records it; `wsl_doctor` also reports the same
+  `exec-host.workspace` issue. The opt-in exec-host example mounts the guard.
+  The newer remote-workspace policy shape owns that binding itself and is not
+  misreported. Layer A is unchanged.
 
 ### Fixed
 

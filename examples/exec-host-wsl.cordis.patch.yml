@@ -21,6 +21,12 @@
 # machine. Set `allowHostSwitch: true` on the tool-exec-host row to also expose
 # `list_host` / `change_host` to the model.
 #
+# `exec-host-workspace-guard` enforces the Layer B workspace invariant on the
+# rc.4 legacy host-selection service: a WSL host may only be selected for a
+# WSL-native workspace of the same distro. Windows workspaces, /mnt/<drive>
+# projects and cross-distro selections are rejected before the selection is
+# recorded. Upstream's next-line remote-workspace policy owns that binding.
+#
 # This is the forward-compatible execution-host path, not a replacement for the
 # `preset-wsl` shell/fs takeover: only host-aware tools run on the selected
 # distro. For a full WSL session, open a `\\wsl.localhost\<distro>\...` workspace
@@ -46,5 +52,7 @@
     bootstrapNode: true
 - id: tool-exec-host
   name: '@deepseek-ai/dsh-tool-exec-host'
+- id: exec-host-workspace-guard
+  name: dsh-plugin-wsl-env/exec-host-workspace-guard
 - id: client-ui-exec-host
   name: '@deepseek-ai/dsh-client-ui-exec-host'

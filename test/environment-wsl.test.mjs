@@ -144,12 +144,17 @@ check("managedNodeBuildForArch maps WSL architectures and rejects others", () =>
   assert.throws(() => managedNodeBuildForArch("i686"), /no managed Node build/u);
 });
 
-check("the execution-host example composes WSL without SSH discovery", () => {
+check("the execution-host example relies on the official bundle and inserts plugin-owned rows", async () => {
+  const { parse: parseYaml } = await import("yaml");
   const text = readFileSync(join(ROOT, "examples", "exec-host-wsl.cordis.patch.yml"), "utf8");
-  for (const id of ["exec-host", "environment-wsl-config", "tool-exec-host", "exec-host-workspace-guard", "client-ui-exec-host"]) {
-    assert.match(text, new RegExp(`id: ${id}\\b`, "u"));
-  }
-  assert.doesNotMatch(text, /exec-host-ssh/u, "the SSH config provider is not part of the WSL composition");
+  assert.match(text, /@deepseek-ai\/dsh-client-ui-exec-host/u);
+  assert.match(text, /dsh\.profile\.bundles/u, "rc.4 needs the browser bundle, not only Cordis Host rows");
+  const entries = /** @type {any[]} */ (parseYaml(text));
+  assert.ok(Array.isArray(entries));
+  assert.ok(entries.every((entry) => Array.isArray(entry.insert)), "new rows must be inserted, not targeted at missing top-level ids");
+  const inserted = entries.flatMap((entry) => entry.insert.map((/** @type {any} */ row) => row.id));
+  assert.deepEqual(inserted, ["environment-wsl-config", "exec-host-workspace-guard"]);
+  assert.doesNotMatch(text, /^\s*-?\s*id: exec-host-ssh-config/mu, "the SSH config provider is not manually added by this WSL example");
   assert.match(text, /bootstrapNode: true/u);
 });
 

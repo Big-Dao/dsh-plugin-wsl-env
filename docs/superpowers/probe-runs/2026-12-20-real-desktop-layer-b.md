@@ -103,3 +103,17 @@ from the patch overlay. The placeholder was added through the real UI as
 workspace `f880a19e-0a48-4c8a-8aef-7372358c4974`, which created
 `session-577f5102-b414-4157-bc20-ee4e2256ce8e`. A second restart is required
 to load the browser bundle.
+
+Second restart loaded the browser bundle: the real new-session composer showed
+the execution-host dropdown (initially `本机`), and Session environment panel
+showed a host row. Opening the menu listed only SSH-config hosts plus `本机`,
+not `wsl-ubuntu`. Root cause: profile patch top-level entries only override an
+existing row; the newly named `environment-wsl-config` and
+`exec-host-workspace-guard` entries were ignored because new rows must be
+under `- insert:`. The smoke profile now uses two proper insert blocks.
+Repository examples carried the same mistake; `examples/environment-wsl...`
+and `examples/exec-host-wsl...` were corrected, the execution-host example now
+documents adding `@deepseek-ai/dsh-client-ui-exec-host` to
+`dsh.profile.bundles`, bilingual configuration/exec-host-tools docs were
+updated, and the example composition/style tests now enforce inserted rows.
+A third restart is required to load the inserted WSL provider and guard.

@@ -8,29 +8,35 @@
 #    installed on demand from the pinned execution-host release; set
 #    `bootstrapNode: false` to require the distro's own Node instead.
 #
-# Copy ONE of the two entries below into your profile's `cordis.patch.yml`
-# under `insert:` (do not repeat any row from this package's bundled `cordis.patch.yml`).
+# Profile-patch top-level entries only override rows that already exist. New
+# rows MUST live under `insert:` as shown. Keep exactly ONE of the two insert
+# blocks below (do not repeat rows already present in this package's bundled
+# `cordis.patch.yml`).
 
-- id: environment-wsl-config
-  name: dsh-plugin-wsl-env/environment-wsl-config
-  config:
-    exclude:
-      - docker-desktop
-      - docker-desktop-data
-    sandbox: true
-    sandboxMode: workspace-write
-    sessionSandbox: auto
-    bootstrapNode: true
-    maskWindowsDrive: false
-    networkIsolation: inherit
+# Option A: automatic discovery provider (`wsl-<distro>` handles).
+- insert:
+    - id: environment-wsl-config
+      name: dsh-plugin-wsl-env/environment-wsl-config
+      config:
+        exclude:
+          - docker-desktop
+          - docker-desktop-data
+        sandbox: true
+        sandboxMode: workspace-write
+        sessionSandbox: auto
+        bootstrapNode: true
+        maskWindowsDrive: false
+        networkIsolation: inherit
 
-- id: environment-wsl-ubuntu
-  name: dsh-plugin-wsl-env/environment-wsl
-  config:
-    distro: Ubuntu
-    sandbox: true
-    sandboxMode: workspace-write
-    sessionSandbox: auto
-    bootstrapNode: true
-    maskWindowsDrive: false
-    networkIsolation: inherit
+# Option B: one explicit distro. Delete Option A if you use this block.
+# - insert:
+#     - id: environment-wsl-ubuntu
+#       name: dsh-plugin-wsl-env/environment-wsl
+#       config:
+#         distro: Ubuntu
+#         sandbox: true
+#         sandboxMode: workspace-write
+#         sessionSandbox: auto
+#         bootstrapNode: true
+#         maskWindowsDrive: false
+#         networkIsolation: inherit

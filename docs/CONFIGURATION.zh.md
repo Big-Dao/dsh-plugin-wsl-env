@@ -34,11 +34,14 @@ provider。doctor 的 `config.preset-trap` 只报告前者。
 [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
 把 WSL 发行版接入官方 `ctx.execHosts` 轴：`exec-host` 注册表 +
 `environment-wsl-config` provider + `tool-exec-host` 路由 + `client-ui-exec-host`
-的 New Session 主机选择。前提是 profile 里能解析
-`@deepseek-ai/dsh-exec-host`、`@deepseek-ai/dsh-tool-exec-host` 和
-`@deepseek-ai/dsh-client-ui-exec-host`，发行版有 `bubblewrap`。发行版内没有兼容
-Node 时，provider 会按上游固定 release 安装 Node 24.22.3 到
-`~/.cache/dsh-wsl/environment/node/`；设置 `bootstrapNode: false` 可禁用该行为。
+的 New Session 主机选择。**rc.4 中必须先把 `@deepseek-ai/dsh-client-ui-exec-host`
+加入 profile `package.json` 的 `dsh.profile.bundles`**；该 bundle 同时加载 Host
+Remote 与浏览器端选项，并插入官方的 `exec-host`、SSH 发现和 `tool-exec-host` 行。
+随后把示例中插件自有的 `environment-wsl-config` / `exec-host-workspace-guard`
+放在 `- insert:` 下新增；profile patch 顶层 `- id:` 只覆盖已存在的行，顶层写新行
+会被忽略。发行版需要 `bubblewrap`；没有兼容 Node 时，provider 会按上游固定
+release 安装 Node 24.22.3 到 `~/.cache/dsh-wsl/environment/node/`；设置
+`bootstrapNode: false` 可禁用该行为。
 
 `tool-exec-host` 默认 `allowHostSwitch: false`：由人在 New Session 里选 WSL 主机，
 模型把它当作唯一机器；只有声明支持 execution host 的工具会走该主机，具体清单与仅本地工具（`document_*`、`present`、`lsp`）见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。它与

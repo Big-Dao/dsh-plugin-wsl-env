@@ -87,7 +87,8 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
     const field = { width: "100%", boxSizing: "border-box", padding: "7px 9px", borderRadius: 8, border: "1px solid rgba(128,128,128,.4)", background: "transparent", color: "inherit", fontSize: 13 };
     return h("div", { style: { padding: "24px 28px", maxWidth: 620 } },
       h("div", { style: { fontSize: 20, fontWeight: 600 } }, t("remoteEntry.title")),
-      h("div", { style: { fontSize: 12.5, opacity: .65, marginTop: 4, marginBottom: 18 } }, t("remoteEntry.subtitle")),
+      h("div", { style: { fontSize: 12.5, opacity: .65, marginTop: 4, marginBottom: 12 } }, t("remoteEntry.subtitle")),
+      h("div", { role: "note", style: { fontSize: 12.5, lineHeight: 1.55, marginBottom: 16, padding: "8px 10px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, background: "rgba(128,128,128,.08)" } }, t("remoteEntry.nativeInfo")),
       h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.distro"), h("input", { value: distro, onChange: (/** @type {{ target: { value: string } }} */ e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } })),
       h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, h("input", { value: cwd, placeholder: "/home/you/project", onChange: (/** @type {{ target: { value: string } }} */ e) => setCwd(e.target.value), style: { ...field, flex: 1 } }), h(Btn, { label: browsing ? t("remoteEntry.browsing") : t("remoteEntry.browse"), disabled: browsing || distro.trim().length === 0, onClick: () => { void browse(undefined); } }))),
       listingPath === null ? null : h("div", { role: "group", "aria-label": t("remoteEntry.browseTitle"), style: { border: "1px solid rgba(128,128,128,.35)", borderRadius: 8, padding: 10, marginBottom: 12 } },

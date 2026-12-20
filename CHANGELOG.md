@@ -646,6 +646,11 @@ DSH `0.3.0-rc.4`.
 
 ### Changed
 
+- **Remote WSL page explains what the mode calls.** A concise notice below
+  the page heading states that this mode calls DSH's native execution-host and
+  tool capabilities, while the plugin connects WSL, prepares the runtime and
+  adds experimental bridges. English and Chinese copy are provided; no
+  internal host/preset/V8 terminology is shown to ordinary users.
 - **Remote wizard recovery decisions are independently tested.**
   Placeholder path normalization/existing-workspace lookup and rollback
   selection (delete a newly created workspace, archive the new session under a

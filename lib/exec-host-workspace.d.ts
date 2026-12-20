@@ -25,6 +25,18 @@ export interface WslExecHostWorkspaceOk {
     readonly workspaceLinuxPath: string;
 }
 /**
+ * Validate and normalize one configured Layer B execution directory. A Linux
+ * absolute path or a WSL UNC path of the same distro is accepted; Windows
+ * drive paths, foreign UNC shares and `/mnt/<drive>` are rejected because
+ * they represent a Windows filesystem, not a WSL-native workspace.
+ *
+ * @param value - configured cwd or workspaceRoot; empty/undefined is unset.
+ * @param distro - target WSL distro (empty means the default distro).
+ * @param field - configuration key named in the error.
+ * @returns Linux absolute path, or undefined when the input is empty.
+ */
+export declare function normalizeWslNativeDirectoryPath(value: string | undefined, distro: string, field: string): string | undefined;
+/**
  * Check the legacy `toolExecHosts` combination: a Session stays in its local
  * workspace while tool calls run on an execution host and its remote cwd.
  * The workspace must be the selected WSL distro's own UNC directory, and the

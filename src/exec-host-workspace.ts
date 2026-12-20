@@ -10,7 +10,7 @@
  * @module dsh-plugin-wsl-env/exec-host-workspace
  */
 
-import { isPosixAbsolute, isWslUnc, uncToPosix } from "./paths.js";
+import { isPosixAbsolute, isWslUnc, toLinuxPath, uncToPosix } from "./paths.js";
 
 /** A Layer B WSL workspace binding failure. */
 export type WslExecHostWorkspaceIssueCode =
@@ -37,6 +37,47 @@ export interface WslExecHostWorkspaceOk {
 /** Whether path is a WSL UNC path backed by a Windows drive mount. */
 function isWindowsDriveBackedLinuxPath(path: string): boolean {
   return /^\/mnt\/[a-zA-Z](?:\/|$)/u.test(path);
+}
+
+/**
+ * Validate and normalize one configured Layer B execution directory. A Linux
+ * absolute path or a WSL UNC path of the same distro is accepted; Windows
+ * drive paths, foreign UNC shares and `/mnt/<drive>` are rejected because
+ * they represent a Windows filesystem, not a WSL-native workspace.
+ *
+ * @param value - configured cwd or workspaceRoot; empty/undefined is unset.
+ * @param distro - target WSL distro (empty means the default distro).
+ * @param field - configuration key named in the error.
+ * @returns Linux absolute path, or undefined when the input is empty.
+ */
+export function normalizeWslNativeDirectoryPath(
+  value: string | undefined,
+  distro: string,
+  field: string,
+): string | undefined {
+  const raw = value?.trim() ?? "";
+  if (raw.length === 0) return undefined;
+  let linuxPath: string;
+  if (isWslUnc(raw)) {
+    const parsed = uncToPosix(raw);
+    if (parsed === undefined) throw new RangeError(`environment-wsl: ${field} ${JSON.stringify(raw)} is not a valid WSL directory`);
+    const targetDistro = distro.trim();
+    if (targetDistro.length > 0 && targetDistro.toLowerCase() !== parsed.distro.toLowerCase()) {
+      throw new RangeError(`environment-wsl: ${field} ${JSON.stringify(raw)} belongs to distro "${parsed.distro}", not "${targetDistro}"`);
+    }
+    linuxPath = parsed.linuxPath;
+  } else if (/^[A-Za-z]:[\\/]/u.test(raw) || raw.startsWith("\\\\") || raw.startsWith("//")) {
+    throw new RangeError(`environment-wsl: ${field} ${JSON.stringify(raw)} is a Windows path, not a WSL-native directory`);
+  } else {
+    if (!isPosixAbsolute(raw)) {
+      throw new RangeError(`environment-wsl: ${field} ${JSON.stringify(raw)} is not a WSL-native absolute directory`);
+    }
+    linuxPath = toLinuxPath(raw);
+  }
+  if (!isPosixAbsolute(linuxPath) || isWindowsDriveBackedLinuxPath(linuxPath)) {
+    throw new RangeError(`environment-wsl: ${field} ${JSON.stringify(raw)} resolves to ${JSON.stringify(linuxPath)}, which is not a WSL-native directory (Windows drive mounts under /mnt/<drive> are refused)`);
+  }
+  return linuxPath;
 }
 
 /**

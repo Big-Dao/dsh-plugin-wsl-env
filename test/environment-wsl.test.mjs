@@ -622,6 +622,19 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
   );
 });
 
+check("environment-wsl refuses Windows-backed configured cwd and workspaceRoot", () => {
+  assert.throws(() => createWslEnvironmentTransport({ distro: "ubuntu", cwd: "C:\\Users\\u\\proj" }), /Windows path/u);
+  assert.throws(() => createWslEnvironmentTransport({ distro: "ubuntu", workspaceRoot: "/mnt/d/proj" }), /WSL-native/u);
+  assert.throws(() => createWslEnvironmentTransport({
+    distro: "ubuntu",
+    cwd: "\\\\wsl.localhost\\Debian\\home\\u\\proj",
+  }), /belongs to distro/u);
+  assert.equal(typeof createWslEnvironmentTransport({
+    distro: "ubuntu",
+    cwd: "\\\\wsl.localhost\\ubuntu\\home\\u\\proj",
+  }).open, "function");
+});
+
 check("the transport launches the managed Node path resolved by ensureNode", async () => {
   /** @type {string[]} */
   let argv = [];

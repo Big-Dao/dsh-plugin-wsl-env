@@ -237,13 +237,13 @@ export interface WslEnvironmentTransportOptions {
     distro: string;
     /** Path to `wsl.exe` or `.mjs` fake. */
     wslPath?: string;
-    /** Working directory inside the distro (Linux or UNC); defaults to distro home. */
+    /** WSL-native working directory inside the distro (Linux or same-distro UNC); defaults to distro home. */
     cwd?: string;
     /** Whether to wrap the daemon in `bwrap`; fail-closed when true. Default true. */
     sandbox?: boolean;
     /** Sandbox mode; defaults to `"workspace-write"`. `"danger-full-access"` skips `bwrap`. */
     sandboxMode?: "workspace-write" | "read-only" | "danger-full-access";
-    /** Workspace root to bind read-write under `workspace-write`; defaults to `cwd` or home. */
+    /** WSL-native workspace root to bind read-write under `workspace-write`; defaults to `cwd` or home. */
     workspaceRoot?: string;
     /** Session systemd user scope stance: `"auto"` (default), `true` (require), or `false`. */
     sessionSandbox?: boolean | "auto";

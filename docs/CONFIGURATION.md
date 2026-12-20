@@ -54,6 +54,18 @@ Session. Both can be mounted together, but the Session's workspace must still
 be a `\\wsl.localhost\<distro>\...` path for `preset-wsl` to select the same
 distro; the New Session host option alone does not move the local workspace.
 
+Layer B accepts only WSL-native directories: the explicit `environment-wsl`
+`cwd` and `workspaceRoot` take an absolute Linux path inside the distro or a
+same-distro WSL UNC path; Windows drive paths, foreign UNC shares and
+`/mnt/<drive>` are rejected while the transport is created, and same-distro
+UNC is normalized to its Linux path. The example also mounts
+`exec-host-workspace-guard`, which rejects a Windows workspace,
+`/mnt/<drive>`, a different distro or a non-POSIX remote cwd before
+`toolExecHosts.set()` records the selection; `wsl_doctor` reports the same
+mismatch as `exec-host.workspace`. The target and stages are in the repository
+Layer B plan `docs/superpowers/plans/2026-12-20-layer-b-convergence.md` (not
+shipped in the npm package).
+
 In the tables below, **shipped** marks a value explicitly set in the bundled
 row. Other values are schema defaults. An omitted key uses the schema default.
 

@@ -32,13 +32,13 @@ export interface WslEnvironmentConfig {
   displayName: string;
   /** Path to `wsl.exe` (or `.mjs` test fake). */
   wslPath: string;
-  /** Working directory inside the distro; empty defaults to distro home. */
+  /** WSL-native working directory inside the distro (Linux or same-distro UNC); empty defaults to distro home. */
   cwd: string;
   /** Wrap daemon inside distro `bwrap`; fail closed when true. */
   sandbox: boolean;
   /** Sandbox mode for `bwrap`. */
   sandboxMode: "workspace-write" | "read-only" | "danger-full-access";
-  /** Explicit Linux/UNC workspace root for `workspace-write`; defaults to cwd/home. */
+  /** Explicit WSL-native Linux/same-distro UNC workspace root; defaults to cwd/home. */
   workspaceRoot: string;
   /** Transient systemd user scope stance (`"auto"`, `true`, or `false`). */
   sessionSandbox: boolean | "auto";

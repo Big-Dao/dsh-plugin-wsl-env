@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createRemoteWorkspacePlaceholder, planRemoteWorkspaceEntry } from "../lib/remote-workspace-entry.js";
+import { createRemoteWorkspacePlaceholder, defaultRemoteWorkspaceStore, planRemoteWorkspaceEntry } from "../lib/remote-workspace-entry.js";
 test("remote workspace entry plans native WSL directory and creates idempotent placeholder", async () => {
   const root = mkdtempSync(join(tmpdir(), "dsh-rw-entry-")); const store = join(root, "store");
   try {
@@ -25,4 +25,9 @@ test("remote workspace entry rejects Windows/non-WSL inputs and conflicting mapp
     const conflict = { ...plan, remoteCwd: "/home/andy/b" };
     await assert.rejects(() => createRemoteWorkspacePlaceholder(conflict), /different mapping/u);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("default remote workspace store stays under DSH_HOME or user home", () => {
+  assert.equal(defaultRemoteWorkspaceStore({ DSH_HOME: "/tmp/dsh-home" }, "/ignored"), "/tmp/dsh-home/remote-workspaces");
+  assert.equal(defaultRemoteWorkspaceStore({ DSH_HOME: "  " }, "/home/u"), "/home/u/.dsh/remote-workspaces");
 });

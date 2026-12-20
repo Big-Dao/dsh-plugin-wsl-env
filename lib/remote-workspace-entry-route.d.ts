@@ -34,7 +34,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
 }>>, "plain">;
 export interface EntryRouteOptions {
     readonly store: string;
-    readonly allowedHosts: readonly string[];
+    readonly allowedHosts: readonly string[] | (() => readonly string[]);
 }
 /** Build the exact-Fetch POST handler; exported for route-level tests. */
 export declare function createRemoteWorkspaceEntryHandler(options: EntryRouteOptions): (request: Request) => Promise<Response>;

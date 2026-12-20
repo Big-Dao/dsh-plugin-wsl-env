@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **Plugin-owned `workspaceChanges` replacement for rc.4 (authorized).**
+  Disables the shipped `workspace-changes` row and mounts
+  `workspace-changes-wsl`: upstream `apply()` is executed behind a capture
+  proxy so Host/Layer A sessions keep the exact shipped recorder, while a
+  merged service serves remote workspace placeholder sessions from
+  `RemoteChangeRecorder` (git snapshots, summaries, file diffs, cleanup).
 - **Remote fs freshness tokens fixed for same-size edits (B1).** The WSL file
   adapter now preserves the daemon's FsInfo/FsPathInfo/listing version token.
   Root `ctx.fs` remote-versions and the polling remote watch use that token

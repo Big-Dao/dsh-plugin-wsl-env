@@ -150,6 +150,10 @@
       "types": "./lib/status.d.ts",
       "default": "./lib/status.js"
     },
+    "./workspace-changes-wsl": {
+      "types": "./lib/workspace-changes-wsl.d.ts",
+      "default": "./lib/workspace-changes-wsl.js"
+    },
     "./shell-env/locale/en.json": "./locale/shell-env/en.json",
     "./shell-env/locale/zh.json": "./locale/shell-env/zh.json",
     "./shell-env/locale/ja.json": "./locale/shell-env/ja.json",
@@ -471,6 +475,7 @@
     }
   },
   "dependencies": {
+    "@deepseek-ai/dsh-workspace-changes": "0.3.0-rc.4",
     "diff": "9.0.0",
     "semver": "7.8.6",
     "yaml": "2.9.1",

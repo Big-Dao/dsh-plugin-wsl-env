@@ -112,7 +112,7 @@ DOCS_RUNTIME=(
 # node_modules copy of each package listed in package.json "dependencies".
 # Keep this list in step with that field; yaml currently has no transitive
 # dependencies (including zod and diff), so a direct copy of each directory is complete.
-RUNTIME_DEPS=(semver yaml zod diff)
+RUNTIME_DEPS=(semver yaml zod diff @deepseek-ai/dsh-workspace-changes)
 for dep in "${RUNTIME_DEPS[@]}"; do
   [ -d "$SRC/node_modules/$dep" ] || {
     echo "sync-to-windows: runtime dependency node_modules/$dep is missing; run pnpm install" >&2

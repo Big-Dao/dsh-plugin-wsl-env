@@ -257,6 +257,7 @@ const runtimePeerAllowed = new Set([
   "src/policy-route.ts", // integration: the panel's security/cache policy route
   "src/preflight.ts", // integration: session-start advisories
   "src/provider-common.ts", // provider: the shared provider glue
+  "src/workspace-changes-wsl.ts", // provider: merged local/remote ctx.workspaceChanges service
   "src/sandbox.ts", // provider: the distro-side confinement binding
   "src/sandbox-provider.ts", // provider: the two-world ctx.sandbox provider
   "src/service-takeover.ts", // integration: the same-name service mount

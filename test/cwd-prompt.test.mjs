@@ -433,6 +433,7 @@ check("the patch layer mounts the row", async () => {
     { id: "terminal-controller", name: "@deepseek-ai/dsh-api-terminal-controller", config: {} },
     { id: "directory-picker", name: "@deepseek-ai/dsh-host-directory-picker-auto", config: {} },
     { id: "workspace-files", name: "@deepseek-ai/dsh-api-workspace-files", config: { maxEntries: 100 } },
+    { id: "workspace-changes", name: "@deepseek-ai/dsh-workspace-changes", config: {} },
     { id: "fs-sandbox", name: "@deepseek-ai/dsh-fs-sandbox", config: { cwd: "" } },
     { id: "file-reference-local", name: "@deepseek-ai/dsh-file-reference-local", config: {} },
   ];

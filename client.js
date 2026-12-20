@@ -3578,6 +3578,12 @@
       Object.defineProperty(target, name, descriptor);
     };
   }
+  var WSL_EXEC_HOST_PRESET = "wsl-exec-host";
+  function isRemoteWorkspacePlaceholderPath(value) {
+    if (typeof value !== "string") return false;
+    const normalized = value.trim().replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
+    return /(?:^|\\)remote-workspaces\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
+  }
   function isWindowsNativePath(value) {
     if (typeof value !== "string" || value.length === 0 || isWslUnc(value)) return false;
     return /^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]+\\[^\\]+/.test(value);
@@ -3655,6 +3661,7 @@
     if (sessions !== void 0 && typeof originalCreate === "function") {
       const wrappedCreate = async (opts = {}) => {
         const cwd = workspacePath(ctx, opts);
+        if (isRemoteWorkspacePlaceholderPath(cwd)) return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
         if (cwd === void 0 || !isWindowsNativePath(cwd)) return originalCreate.call(sessions, opts);
         const access = await readAccess(ctx);
         const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;
@@ -3685,6 +3692,7 @@
           rawService(service(ctx, "sessions"))?.list.getSnapshot()?.byId
         );
         const cwd = summaries?.[sessionId]?.cwd;
+        if (isRemoteWorkspacePlaceholderPath(cwd) && presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
         if (cwd === void 0 || !isWindowsNativePath(cwd) || presetId !== PRESET_FALLBACK) return originalSelect.call(presets, sessionId, presetId);
         const access = await readAccess(ctx);
         const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;

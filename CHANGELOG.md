@@ -223,6 +223,13 @@ were part of the record.
 
 ### Fixed
 
+- **Remote placeholder sessions automatically select the experimental
+  ExecHost preset.** Client guards recognize DSH-managed `remote-workspaces`
+  placeholders: creation forces `agentPreset: "wsl-exec-host"`, and UI preset
+  selections for `standard`/`wsl` are redirected to it. This prevents the
+  Desktop frontend default from reverting a bound remote session to Windows
+  `pwsh`. Regression tests cover create and select paths.
+
 - **Wizard session binding no longer captures Host services too early.**
   The bind route now resolves `sessions` and `toolExecHosts` from the Host
   context per request instead of caching their values when the route mounts;

@@ -1,5 +1,6 @@
 /**
- * Fail-closed guard for `run_code` in remote workspaces.
+ * Fail-closed guard for Host-only tools (`run_code`, `present`, `lsp`,
+ * `document_*`) in remote workspaces.
  *
  * Until the PTC program itself can run inside the execution host, allowing
  * `run_code` from a remote placeholder session would execute model-authored
@@ -24,18 +25,29 @@ export interface RunCodeGuardConfig {
   remoteWorkspaceStore: string;
 }
 
+/** Tools that still operate on the Host process and cannot yet target a remote workspace. */
+export const REMOTE_LOCAL_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "run_code",
+  "present",
+  "lsp",
+  "document_render",
+  "document_convert",
+  "document_recalculate",
+]);
+
 /**
  * @param config - remote workspace store path.
  * @param toolName - model tool being invoked.
  * @param cwd - session working directory.
- * @returns denial reason for a remote `run_code`, otherwise undefined.
+ * @returns denial reason for a Host-only tool in a remote workspace, otherwise undefined.
  */
 export function remoteRunCodeDenial(config: RunCodeGuardConfig, toolName: string, cwd: string): string | undefined {
   const store = config.remoteWorkspaceStore.trim();
-  if (store.length === 0 || toolName !== "run_code") return undefined;
+  const localOnly = REMOTE_LOCAL_ONLY_TOOLS.has(toolName) || toolName.startsWith("document_");
+  if (store.length === 0 || !localOnly) return undefined;
   const mapped = mapRemoteWorkspaceLocalPathSync(store, cwd);
   if (mapped === undefined) return undefined;
-  return `run_code is disabled for remote WSL workspace ${JSON.stringify(cwd)} until PTC programs execute inside the execution host; use the individual host-bound tools or Layer A for this workspace.`;
+  return `${toolName} is disabled for remote WSL workspace ${JSON.stringify(cwd)} because it still runs on the Windows Host; use Layer A or individual host-bound tools for this workspace.`;
 }
 
 /**

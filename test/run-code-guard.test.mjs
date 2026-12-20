@@ -14,8 +14,11 @@ test("run_code is denied only for remote workspace placeholders", () => {
   writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-test", cwd: "/home/u/project", directory: "project" }));
   try {
     const config = { remoteWorkspaceStore: store };
-    assert.match(remoteRunCodeDenial(config, "run_code", placeholder) ?? "", /disabled for remote WSL workspace/u);
+    for (const tool of ["run_code", "present", "lsp", "document_render", "document_convert", "document_recalculate"]) {
+      assert.match(remoteRunCodeDenial(config, tool, placeholder) ?? "", new RegExp(`${tool} is disabled for remote WSL workspace`, "u"));
+    }
     assert.equal(remoteRunCodeDenial(config, "read", placeholder), undefined);
+    assert.equal(remoteRunCodeDenial(config, "present", root), undefined);
     assert.equal(remoteRunCodeDenial(config, "run_code", root), undefined);
     assert.equal(remoteRunCodeDenial({ remoteWorkspaceStore: "" }, "run_code", placeholder), undefined);
   } finally {

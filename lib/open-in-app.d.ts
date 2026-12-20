@@ -48,6 +48,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     executable: z<string, string, "defined">;
     /** Early-failure watch window per launch, in milliseconds. */
     watchMs: z<number, number, "defined">;
+    /** Remote-workspace placeholder store; non-empty allows placeholder paths. */
+    remoteWorkspaceStore: z<string, string, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     /**
      * Editor executable to launch. Empty resolves VS Code from its usual
@@ -56,6 +58,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     executable: z<string, string, "defined">;
     /** Early-failure watch window per launch, in milliseconds. */
     watchMs: z<number, number, "defined">;
+    /** Remote-workspace placeholder store; non-empty allows placeholder paths. */
+    remoteWorkspaceStore: z<string, string, "defined">;
 }>>, "plain">;
 /** The config schema's validated output. */
 export interface OpenInAppConfig {
@@ -63,6 +67,8 @@ export interface OpenInAppConfig {
     executable?: string;
     /** Early-failure watch window per launch, in milliseconds. */
     watchMs?: number;
+    /** Remote-workspace placeholder store. */
+    remoteWorkspaceStore?: string;
 }
 /** How one detached launch ended. */
 export type LaunchOutcome = "launched" | "missing" | "failed";
@@ -147,6 +153,10 @@ export declare function launchDetached(command: string, args: readonly string[],
 export interface OpenInAppDeps {
     /** Launch one editor URI and report how the attempt ended. */
     launch: (uri: string) => Promise<LaunchOutcome>;
+    /** Official remote-workspace placeholder store. */
+    remoteWorkspaceStore?: string;
+    /** Resolve one execution-host handle to its WSL distro name. */
+    resolveRemoteDistro?: (host: string) => string | undefined;
 }
 /**
  * The route handler: validate one POST body and launch the editor for its WSL

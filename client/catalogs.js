@@ -455,6 +455,10 @@ export const en = {
   "remoteEntry.runtime.installing": "Installing the verified runtime into WSL…",
   "remoteEntry.runtime.ready": "WSL runtime is ready.",
   "remoteEntry.runtime.error": "WSL runtime preparation failed:",
+  "remoteEntry.runtime.hintNetwork": "Check network or proxy access to GitHub, then retry.",
+  "remoteEntry.runtime.hintSpace": "Free disk space in WSL or the Windows cache drive, then retry.",
+  "remoteEntry.runtime.hintChecksum": "The download failed its integrity check; retry to download it again.",
+
   "remoteEntry.stage.placeholder": "1/4 · Preparing the workspace placeholder…",
   "remoteEntry.stage.workspace": "2/4 · Registering the workspace…",
   "remoteEntry.stage.session": "3/4 · Creating the experimental remote session…",
@@ -905,6 +909,10 @@ export const zh = {
   "remoteEntry.runtime.installing": "正在把已校验的运行环境安装到 WSL…",
   "remoteEntry.runtime.ready": "WSL 运行环境已就绪。",
   "remoteEntry.runtime.error": "WSL 运行环境准备失败：",
+  "remoteEntry.runtime.hintNetwork": "请检查访问 GitHub 的网络或代理，然后重试。",
+  "remoteEntry.runtime.hintSpace": "请释放 WSL 或 Windows 缓存所在磁盘的空间，然后重试。",
+  "remoteEntry.runtime.hintChecksum": "下载文件未通过完整性校验，请重试重新下载。",
+
   "remoteEntry.stage.placeholder": "1/4 · 正在准备远程工作区占位…",
   "remoteEntry.stage.workspace": "2/4 · 正在注册工作区…",
   "remoteEntry.stage.session": "3/4 · 正在创建远程实验会话…",

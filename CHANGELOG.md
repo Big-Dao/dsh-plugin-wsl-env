@@ -241,6 +241,12 @@ were part of the record.
 
 ### Fixed
 
+- **Runtime preparation reports final ready state and actionable failures.**
+  Managed installer now emits `ready` after verified installation completes;
+  regression test covers phases and per-distro snapshots. Wizard error hints
+  distinguish network/proxy failures, insufficient disk space, and checksum
+  mismatches while retaining the original diagnostic message.
+
 - **Preview tabs use native WSL absolute paths, including resource metadata.**
   `WslRoutingFileSystem.processPath` now returns the mapped remote POSIX path
   for targets under the remote placeholder store. `workspaceFiles.stat/read/

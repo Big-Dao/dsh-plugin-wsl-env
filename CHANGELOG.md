@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **Remote WSL workspace entry service foundation.** New internal
+  `remote-workspace-entry` module plans a deterministic placeholder from a
+  WSL host and native project directory, rejects Windows/`/mnt`/foreign hosts,
+  and idempotently creates the empty local placeholder with an atomically
+  written marker; conflicting mappings fail without overwriting. UI wizard,
+  workspace registration and session binding are not wired yet.
 - **Experimental Layer B dedicated preset.** `examples/layer-b-preset.cordis.patch.yml`
   derives from the pinned rc.4 standard preset with bound `tool-bash` enabled
   and `tool-pwsh` disabled, and contains no plugin `wsl-shell`/`wsl-fs`/doctor

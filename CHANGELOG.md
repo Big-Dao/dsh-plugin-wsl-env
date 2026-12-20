@@ -262,6 +262,14 @@ were part of the record.
 
 ### Fixed
 
+- **Remote change recording passes the native WSL cwd to snapshot finish.**
+  Desktop diagnostics showed baseline succeeded, then `finish-starting` failed
+  with `workspaceRoot "C:\\Users\\...\\remote-workspaces\\..." is a Windows
+  path, not a WSL-native directory`: `record()` passed the placeholder
+  `turn.cwd` to `RemoteChangeRecorder.finish`. `TurnState` now keeps the mapped
+  `remoteCwd`, baseline and finish both use it, while the summary keeps the
+  placeholder cwd for the client display adapter.
+
 - **Remote turn snapshots now capture non-git workspaces without touching the project.**
   When `git rev-parse` reports that the remote workspace is not a repository,
   `RemoteGitSnapshots` creates a private bare gitdir inside its existing

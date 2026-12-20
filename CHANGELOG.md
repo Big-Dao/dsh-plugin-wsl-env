@@ -223,6 +223,19 @@ were part of the record.
 
 ### Fixed
 
+- **Remote workspace file listing returned the real directory entries.**
+  The display adapter now passes actual wrapped functions to `replaceMethod`
+  for `workspaceFiles.list/stat/read/readBytes/changes` (it previously assigned
+  the wrapper factory itself, so the UI awaited a function instead of a
+  listing). Regression test runs the installed adapter and asserts entries and
+  bidirectional paths.
+
+- **Remote workspace display no longer blanks the sidebar workspace list.**
+  The transformed Sessions snapshot is now cached per underlying snapshot and
+  mapping resolution, so `getSnapshot` stays referentially stable for
+  `useSyncExternalStore`. Rebuilding it on every read after a remote mapping
+  resolved made the workspace browser re-render indefinitely.
+
 - **Remote workspace file sidebar displays the native WSL path.**
   A client display adapter resolves each remote placeholder Session's real
   `workingDirectoryHost` through the authenticated resolve route, projects the

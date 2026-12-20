@@ -40,6 +40,7 @@ interface TurnState {
   lastToolSeq: number;
   attemptedAfterSeq: number;
   lastSeq?: number;
+  pendingBaseline?: { promise: Promise<RemoteGitSnapshot | undefined>; recorder: RemoteChangeRecorder };
 }
 
 interface SessionState {
@@ -48,6 +49,7 @@ interface SessionState {
   chain: Promise<void>;
   current: TurnState | undefined;
   records: Map<number, StoredRemoteRecord>;
+  pendingBaselines: Set<{ promise: Promise<RemoteGitSnapshot | undefined>; recorder: RemoteChangeRecorder }>;
 }
 
 interface RemoteSessionLike {
@@ -112,7 +114,7 @@ export function apply(ctx: Context, config: Config): void {
     let mapped;
     try { mapped = mapRemoteWorkspaceLocalPathSync(store, cwd); } catch (error) { warn(error); return undefined; }
     if (mapped === undefined) return undefined;
-    state = { cwd, lifetime: new AbortController(), chain: Promise.resolve(), current: undefined, records: new Map() };
+    state = { cwd, lifetime: new AbortController(), chain: Promise.resolve(), current: undefined, records: new Map(), pendingBaselines: new Set() };
     states.set(session, state);
     byId.set(String(session.id), state);
     return state;
@@ -127,6 +129,7 @@ export function apply(ctx: Context, config: Config): void {
     if (state.current !== turn || turn.lastToolSeq < 0 || turn.attemptedAfterSeq >= turn.lastToolSeq) return;
     turn.attemptedAfterSeq = turn.lastToolSeq;
     const before = await turn.baseline;
+    if (turn.pendingBaseline !== undefined) state.pendingBaselines.delete(turn.pendingBaseline);
     if (before === undefined) return;
     const signal = AbortSignal.any([lifetime.signal, state.lifetime.signal]);
     let finished;
@@ -200,6 +203,8 @@ export function apply(ctx: Context, config: Config): void {
       turn.baseline = (async () => {
         try { return await recorder.begin(mapped.cwd, signal); } catch (error) { warn(error); return undefined; }
       })();
+      turn.pendingBaseline = { promise: turn.baseline, recorder };
+      state.pendingBaselines.add(turn.pendingBaseline);
       state.current = turn;
       return;
     }
@@ -230,6 +235,14 @@ export function apply(ctx: Context, config: Config): void {
     state.lifetime.abort();
     void Promise.all([...state.records.values()].map((entry) =>
       entry.recorder.dispose(entry.record, lifetime.signal).catch(() => {})));
+    for (const pending of state.pendingBaselines) {
+      void pending.promise.then(async (baseline) => {
+        if (baseline !== undefined) {
+          await pending.recorder.dispose({ root: baseline.root, before: baseline, after: baseline, entries: [] }, lifetime.signal).catch(() => {});
+        }
+      });
+    }
+    state.pendingBaselines.clear();
     state.records.clear();
   });
 

@@ -59,6 +59,7 @@ test("remote workspace turn events produce a summary and file diff", async () =>
   const OLD = "1".repeat(40);
   const NEW = "2".repeat(40);
   let snapshots = 0;
+  let cleanupCalls = 0;
   const registry = {
     handle(/** @type {string} */ name) { return name; },
     define(/** @type {Function} */ fn, /** @type {any} */ options) {
@@ -76,6 +77,7 @@ test("remote workspace turn events produce a summary and file diff", async () =>
             if (cmd.includes("git ls-tree")) return ok(`100644 blob ${args.tree === A ? OLD : NEW} 4\tfile.txt\0`);
             if (cmd.includes("git cat-file -s")) return ok("4\n");
             if (cmd.includes("git cat-file blob")) return ok(args.oid === OLD ? "old\n" : "new\n");
+            if (cmd.startsWith("rm -rf /tmp/dsh-wsl-snapshot-")) cleanupCalls += 1;
             return ok();
           },
         };
@@ -132,6 +134,13 @@ test("remote workspace turn events produce a summary and file diff", async () =>
     assert.equal(diff.kind, "text");
     assert.equal(diff.kind === "text" ? diff.before : false, true);
     assert.deepEqual(diff.kind === "text" ? diff.hunks[0]?.lines : [], ["-old", "+new"]);
+
+    const beforeDispose = cleanupCalls;
+    for (const callback of listeners["session/event"] ?? []) callback(session, { type: "turn/start", data: { turn: 2 } });
+    for (const callback of listeners["session/disposed"] ?? []) callback(session);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Recorded before/after snapshots plus the unrecorded turn-2 baseline.
+    assert.ok(cleanupCalls - beforeDispose >= 3, "recorded snapshots and the unrecorded baseline must be cleaned");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

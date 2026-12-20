@@ -598,7 +598,12 @@
     "remoteEntry.keepFiles": "Files stay in their WSL directory; nothing is copied or moved.",
     "remoteEntry.create": "Create and add workspace",
     "remoteEntry.busy": "Creating…",
-    "remoteEntry.done": "Workspace and remote session created. Open the new session in the workspace list.",
+    "remoteEntry.done": "Workspace and remote session created.",
+    "remoteEntry.stage.placeholder": "1/4 · Preparing the workspace placeholder…",
+    "remoteEntry.stage.workspace": "2/4 · Registering the workspace…",
+    "remoteEntry.stage.session": "3/4 · Creating the experimental remote session…",
+    "remoteEntry.stage.binding": "4/4 · Binding the WSL execution host…",
+    "remoteEntry.rolledBack": "The partial registration was rolled back; you can retry safely.",
     "remoteEntry.failed": "Could not create the remote workspace.",
     "remoteEntry.workspacesUnavailable": "Workspace service is unavailable.",
     "remoteEntry.sessionsUnavailable": "Session service is unavailable.",
@@ -1033,7 +1038,12 @@
     "remoteEntry.keepFiles": "文件留在 WSL 原目录，不复制、不移动。",
     "remoteEntry.create": "创建并添加工作区",
     "remoteEntry.busy": "正在创建…",
-    "remoteEntry.done": "工作区和远程会话已创建。请从工作区列表打开新会话。",
+    "remoteEntry.done": "工作区和远程会话已创建。",
+    "remoteEntry.stage.placeholder": "1/4 · 正在准备远程工作区占位…",
+    "remoteEntry.stage.workspace": "2/4 · 正在注册工作区…",
+    "remoteEntry.stage.session": "3/4 · 正在创建远程实验会话…",
+    "remoteEntry.stage.binding": "4/4 · 正在绑定 WSL 执行主机…",
+    "remoteEntry.rolledBack": "已回滚本次部分注册，可以安全重试。",
     "remoteEntry.failed": "无法创建远程工作区。",
     "remoteEntry.workspacesUnavailable": "工作区服务不可用。",
     "remoteEntry.sessionsUnavailable": "会话服务不可用。",
@@ -3901,6 +3911,10 @@
       const [distro, setDistro] = useState("ubuntu");
       const [cwd, setCwd] = useState("");
       const [busy, setBusy] = useState(false);
+      const [stage, setStage] = useState(
+        /** @type {string | null} */
+        null
+      );
       const [error, setError] = useState(
         /** @type {string | null} */
         null
@@ -3942,30 +3956,60 @@
         setBusy(true);
         setError(null);
         setDone(null);
+        const workspaces = service(ctx, "workspaces");
+        let workspaceId;
+        let createdWorkspace = false;
+        let createdSession;
         try {
+          setStage(t("remoteEntry.stage.placeholder"));
           const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
           const body = (
             /** @type {{ path?: string, error?: string }} */
             await response.json().catch(() => ({}))
           );
           if (!response.ok || typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
-          const workspaces = service(ctx, "workspaces");
+          const workspacePath2 = body.path;
+          setStage(t("remoteEntry.stage.workspace"));
           if (workspaces === void 0 || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-          const workspace = await workspaces.create({ path: body.path });
+          const normalize2 = (p) => p.replace(/[\\/]+$/u, "").toLowerCase();
+          const existing = (workspaces.list?.getSnapshot?.().items ?? []).find((item) => normalize2(item.path) === normalize2(workspacePath2));
+          if (existing !== void 0) workspaceId = existing.workspaceId;
+          else {
+            const workspace = await workspaces.create({ path: workspacePath2 });
+            workspaceId = workspace.workspaceId;
+            createdWorkspace = true;
+          }
+          setStage(t("remoteEntry.stage.session"));
           const sessions = service(ctx, "sessions");
           if (sessions === void 0 || typeof sessions.create !== "function") throw new Error(t("remoteEntry.sessionsUnavailable"));
-          const sessionId = await sessions.create({ workspaceId: workspace.workspaceId, agentPreset: "wsl-exec-host" });
-          const bind = await fetch("/api/wsl-env/remote-workspaces/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, host, remoteCwd: cwd.trim() }) });
+          createdSession = await sessions.create({ workspaceId, agentPreset: "wsl-exec-host" });
+          setStage(t("remoteEntry.stage.binding"));
+          const bind = await fetch("/api/wsl-env/remote-workspaces/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: createdSession, host, remoteCwd: cwd.trim() }) });
           const bound = (
             /** @type {{ error?: string }} */
             await bind.json().catch(() => ({}))
           );
           if (!bind.ok) throw new Error(bound.error ?? t("remoteEntry.failed"));
-          setDone(t("remoteEntry.done"));
+          setDone(`${t("remoteEntry.done")} ${cwd.trim()}`);
         } catch (failure) {
-          setError(failure instanceof Error ? failure.message : String(failure));
+          let rolledBack = false;
+          try {
+            if (workspaces !== void 0) {
+              if (createdWorkspace && workspaceId !== void 0 && typeof workspaces.delete === "function") {
+                rolledBack = Boolean(await workspaces.delete(workspaceId));
+              } else if (!createdWorkspace && createdSession !== void 0 && typeof workspaces.archiveSession === "function") {
+                await workspaces.archiveSession(createdSession);
+                rolledBack = true;
+              }
+            }
+          } catch {
+            rolledBack = false;
+          }
+          const message = failure instanceof Error ? failure.message : String(failure);
+          setError(rolledBack ? `${message} · ${t("remoteEntry.rolledBack")}` : message);
         } finally {
           setBusy(false);
+          setStage(null);
         }
       };
       const field = { width: "100%", boxSizing: "border-box", padding: "7px 9px", borderRadius: 8, border: "1px solid rgba(128,128,128,.4)", background: "transparent", color: "inherit", fontSize: 13 };
@@ -3995,7 +4039,8 @@
           )
         ),
         h("div", { style: { fontSize: 12, opacity: 0.65, marginBottom: 14 } }, t("remoteEntry.keepFiles")),
-        error === null ? null : h("div", { style: { color: "var(--dsh-danger, #e06c75)", marginBottom: 12, fontSize: 12.5 } }, error),
+        busy && stage !== null ? h("div", { role: "status", "aria-live": "polite", style: { marginBottom: 10, fontSize: 12.5, opacity: 0.8 } }, stage) : null,
+        error === null ? null : h("div", { role: "alert", style: { color: "var(--dsh-danger, #e06c75)", marginBottom: 12, fontSize: 12.5 } }, error),
         done === null ? null : h("div", { style: { color: "var(--dsh-success, #98c379)", marginBottom: 12, fontSize: 12.5 } }, done),
         h(Btn, { label: busy ? t("remoteEntry.busy") : t("remoteEntry.create"), primary: true, disabled: busy || cwd.trim().length === 0 || distro.trim().length === 0, onClick: () => {
           void submit();

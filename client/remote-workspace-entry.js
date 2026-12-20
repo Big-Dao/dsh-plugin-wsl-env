@@ -13,6 +13,7 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
     const [distro, setDistro] = useState("ubuntu");
     const [cwd, setCwd] = useState("");
     const [busy, setBusy] = useState(false);
+    const [stage, setStage] = useState(/** @type {string | null} */ (null));
     const [error, setError] = useState(/** @type {string | null} */ (null));
     const [done, setDone] = useState(/** @type {string | null} */ (null));
     const [listingPath, setListingPath] = useState(/** @type {string | null} */ (null));
@@ -31,22 +32,45 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
     };
     const submit = async () => {
       setBusy(true); setError(null); setDone(null);
+      const workspaces = service(ctx, "workspaces");
+      /** @type {string | undefined} */
+      let workspaceId;
+      let createdWorkspace = false;
+      /** @type {string | undefined} */
+      let createdSession;
       try {
+        setStage(t("remoteEntry.stage.placeholder"));
         const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
         const body = /** @type {{ path?: string, error?: string }} */ (await response.json().catch(() => ({})));
         if (!response.ok || typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
-        const workspaces = service(ctx, "workspaces");
+        const workspacePath = body.path;
+        setStage(t("remoteEntry.stage.workspace"));
         if (workspaces === undefined || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-        const workspace = await workspaces.create({ path: body.path });
+        const normalize = (/** @type {string} */ p) => p.replace(/[\\/]+$/u, "").toLowerCase();
+        const existing = (workspaces.list?.getSnapshot?.().items ?? []).find((item) => normalize(item.path) === normalize(workspacePath));
+        if (existing !== undefined) workspaceId = existing.workspaceId;
+        else { const workspace = await workspaces.create({ path: workspacePath }); workspaceId = workspace.workspaceId; createdWorkspace = true; }
+        setStage(t("remoteEntry.stage.session"));
         const sessions = service(ctx, "sessions");
         if (sessions === undefined || typeof sessions.create !== "function") throw new Error(t("remoteEntry.sessionsUnavailable"));
-        const sessionId = await sessions.create({ workspaceId: workspace.workspaceId, agentPreset: "wsl-exec-host" });
-        const bind = await fetch("/api/wsl-env/remote-workspaces/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, host, remoteCwd: cwd.trim() }) });
+        createdSession = await sessions.create({ workspaceId, agentPreset: "wsl-exec-host" });
+        setStage(t("remoteEntry.stage.binding"));
+        const bind = await fetch("/api/wsl-env/remote-workspaces/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: createdSession, host, remoteCwd: cwd.trim() }) });
         const bound = /** @type {{ error?: string }} */ (await bind.json().catch(() => ({})));
         if (!bind.ok) throw new Error(bound.error ?? t("remoteEntry.failed"));
-        setDone(t("remoteEntry.done"));
-      } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
-      finally { setBusy(false); }
+        setDone(`${t("remoteEntry.done")} ${cwd.trim()}`);
+      } catch (failure) {
+        let rolledBack = false;
+        try {
+          if (workspaces !== undefined) {
+            if (createdWorkspace && workspaceId !== undefined && typeof workspaces.delete === "function") { rolledBack = Boolean(await workspaces.delete(workspaceId)); }
+            else if (!createdWorkspace && createdSession !== undefined && typeof workspaces.archiveSession === "function") { await workspaces.archiveSession(createdSession); rolledBack = true; }
+          }
+        } catch { rolledBack = false; }
+        const message = failure instanceof Error ? failure.message : String(failure);
+        setError(rolledBack ? `${message} · ${t("remoteEntry.rolledBack")}` : message);
+      }
+      finally { setBusy(false); setStage(null); }
     };
     const field = { width: "100%", boxSizing: "border-box", padding: "7px 9px", borderRadius: 8, border: "1px solid rgba(128,128,128,.4)", background: "transparent", color: "inherit", fontSize: 13 };
     return h("div", { style: { padding: "24px 28px", maxWidth: 620 } },
@@ -61,7 +85,8 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
           directories.map((name) => h("button", { key: name, type: "button", onClick: () => { void browse(`${listingPath.replace(/\/$/u, "")}/${name}`); }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: "pointer" } }, `📁 ${name}`))),
       ),
       h("div", { style: { fontSize: 12, opacity: .65, marginBottom: 14 } }, t("remoteEntry.keepFiles")),
-      error === null ? null : h("div", { style: { color: "var(--dsh-danger, #e06c75)", marginBottom: 12, fontSize: 12.5 } }, error),
+      busy && stage !== null ? h("div", { role: "status", "aria-live": "polite", style: { marginBottom: 10, fontSize: 12.5, opacity: .8 } }, stage) : null,
+      error === null ? null : h("div", { role: "alert", style: { color: "var(--dsh-danger, #e06c75)", marginBottom: 12, fontSize: 12.5 } }, error),
       done === null ? null : h("div", { style: { color: "var(--dsh-success, #98c379)", marginBottom: 12, fontSize: 12.5 } }, done),
       h(Btn, { label: busy ? t("remoteEntry.busy") : t("remoteEntry.create"), primary: true, disabled: busy || cwd.trim().length === 0 || distro.trim().length === 0, onClick: () => { void submit(); } }),
       h("div", { style: { fontSize: 11.5, opacity: .5, marginTop: 14 } }, t("remoteEntry.betaNote")),

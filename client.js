@@ -590,6 +590,11 @@
     "remoteEntry.subtitle": "Connect a project in WSL to DSH. Files stay in their original directory; tools run inside WSL.",
     "remoteEntry.distro": "WSL distro",
     "remoteEntry.cwd": "WSL project directory",
+    "remoteEntry.browse": "Browse…",
+    "remoteEntry.browsing": "Loading…",
+    "remoteEntry.browseTitle": "Choose a WSL directory",
+    "remoteEntry.browseFailed": "Could not read remote directories.",
+    "remoteEntry.parent": "Parent directory",
     "remoteEntry.keepFiles": "Files stay in their WSL directory; nothing is copied or moved.",
     "remoteEntry.create": "Create and add workspace",
     "remoteEntry.busy": "Creating…",
@@ -1020,6 +1025,11 @@
     "remoteEntry.subtitle": "把 WSL 里的项目接入 DSH：文件仍在原目录，工具在 WSL 中运行。",
     "remoteEntry.distro": "WSL 发行版",
     "remoteEntry.cwd": "WSL 项目目录",
+    "remoteEntry.browse": "浏览…",
+    "remoteEntry.browsing": "加载中…",
+    "remoteEntry.browseTitle": "选择 WSL 目录",
+    "remoteEntry.browseFailed": "无法读取远程目录。",
+    "remoteEntry.parent": "上一级目录",
     "remoteEntry.keepFiles": "文件留在 WSL 原目录，不复制、不移动。",
     "remoteEntry.create": "创建并添加工作区",
     "remoteEntry.busy": "正在创建…",
@@ -3891,12 +3901,40 @@
         /** @type {string | null} */
         null
       );
+      const [listingPath, setListingPath] = useState(
+        /** @type {string | null} */
+        null
+      );
+      const [directories, setDirectories] = useState(
+        /** @type {string[]} */
+        []
+      );
+      const [browsing, setBrowsing] = useState(false);
+      const host = `wsl-${distro.trim()}`;
+      const browse = async (path) => {
+        setBrowsing(true);
+        setError(null);
+        try {
+          const response = await fetch("/api/wsl-env/remote-workspaces/browse", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(path === void 0 ? { host } : { host, path }) });
+          const body = (
+            /** @type {{ path?: string, directories?: unknown, error?: string }} */
+            await response.json().catch(() => ({}))
+          );
+          if (!response.ok || typeof body.path !== "string" || !Array.isArray(body.directories)) throw new Error(body.error ?? t("remoteEntry.browseFailed"));
+          setListingPath(body.path);
+          setDirectories(body.directories.filter((entry) => typeof entry === "string"));
+          setCwd(body.path);
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : String(failure));
+        } finally {
+          setBrowsing(false);
+        }
+      };
       const submit = async () => {
         setBusy(true);
         setError(null);
         setDone(null);
         try {
-          const host = `wsl-${distro.trim()}`;
           const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
           const body = (
             /** @type {{ path?: string, error?: string }} */
@@ -3929,7 +3967,25 @@
         h("div", { style: { fontSize: 20, fontWeight: 600 } }, t("remoteEntry.title")),
         h("div", { style: { fontSize: 12.5, opacity: 0.65, marginTop: 4, marginBottom: 18 } }, t("remoteEntry.subtitle")),
         h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.distro"), h("input", { value: distro, onChange: (e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } })),
-        h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("input", { value: cwd, placeholder: "/home/you/project", onChange: (e) => setCwd(e.target.value), style: { ...field, marginTop: 4 } })),
+        h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, h("input", { value: cwd, placeholder: "/home/you/project", onChange: (e) => setCwd(e.target.value), style: { ...field, flex: 1 } }), h(Btn, { label: browsing ? t("remoteEntry.browsing") : t("remoteEntry.browse"), disabled: browsing || distro.trim().length === 0, onClick: () => {
+          void browse(void 0);
+        } }))),
+        listingPath === null ? null : h(
+          "div",
+          { role: "group", "aria-label": t("remoteEntry.browseTitle"), style: { border: "1px solid rgba(128,128,128,.35)", borderRadius: 8, padding: 10, marginBottom: 12 } },
+          h("div", { style: { fontFamily: "monospace", fontSize: 12, marginBottom: 8, wordBreak: "break-all" } }, listingPath),
+          h(
+            "div",
+            { style: { display: "flex", flexDirection: "column", gap: 4, maxHeight: 220, overflowY: "auto" } },
+            h("button", { type: "button", onClick: () => {
+              const parent = listingPath.replace(/\/[^/]+\/?$/u, "") || "/";
+              void browse(parent);
+            }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: "pointer" } }, `↩ ${t("remoteEntry.parent")}`),
+            directories.map((name) => h("button", { key: name, type: "button", onClick: () => {
+              void browse(`${listingPath.replace(/\/$/u, "")}/${name}`);
+            }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: "pointer" } }, `📁 ${name}`))
+          )
+        ),
         h("div", { style: { fontSize: 12, opacity: 0.65, marginBottom: 14 } }, t("remoteEntry.keepFiles")),
         error === null ? null : h("div", { style: { color: "var(--dsh-danger, #e06c75)", marginBottom: 12, fontSize: 12.5 } }, error),
         done === null ? null : h("div", { style: { color: "var(--dsh-success, #98c379)", marginBottom: 12, fontSize: 12.5 } }, done),

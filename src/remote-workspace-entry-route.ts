@@ -8,9 +8,11 @@
  */
 import z from "@deepseek-ai/schemastery";
 import { createRemoteWorkspacePlaceholder, defaultRemoteWorkspaceStore, planRemoteWorkspaceEntry, RemoteWorkspaceEntryError } from "./remote-workspace-entry.js";
+import { WslRemoteWorkspaceFiles } from "./exec-host-files.js";
 export const name = "wsl-remote-workspaces";
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 export const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
+export const REMOTE_WORKSPACE_BROWSE_PATH = "/api/wsl-env/remote-workspaces/browse";
 interface ConnectionRoute { readonly path: string; readonly methods: readonly string[]; readonly requestBody: "buffered" | "streaming"; readonly fetch: (request: Request) => Promise<Response> }
 interface ContextFace { get?: (name: string) => unknown; inject?: (deps: readonly string[], cb: (scope: ContextFace) => void) => unknown; effect?: (callback: () => () => void, label?: string) => unknown; connection?: { readonly fetch?: { register?: (route: ConnectionRoute) => () => Promise<void> | void } } }
 export const Config = z.object({ remoteWorkspaceStore: z.string().default(""), allowedHosts: z.array(z.string()).default([]) });
@@ -52,6 +54,23 @@ export function createRemoteWorkspaceBindHandler(options: EntryBindOptions): (re
   };
 }
 
+/** Read-only listing contribution for the wizard directory picker. */
+export interface EntryBrowseOptions { readonly allowedHosts: readonly string[] | (() => readonly string[]); readonly list: (host: string, path: string | undefined) => Promise<{ path: string; directories: readonly string[] }> }
+/** Build the exact-Fetch directory listing handler. */
+export function createRemoteWorkspaceBrowseHandler(options: EntryBrowseOptions): (request: Request) => Promise<Response> {
+  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  return async (request) => {
+    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    let input: unknown; try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
+    const { host, path } = (input ?? {}) as { host?: unknown; path?: unknown };
+    if (typeof host !== "string" || (path !== undefined && typeof path !== "string")) return json({ error: "host must be a string and path a string when given" }, 400);
+    const allowedHosts = typeof options.allowedHosts === "function" ? options.allowedHosts() : options.allowedHosts;
+    if (!allowedHosts.includes(host)) return json({ error: `execution host ${JSON.stringify(host)} is not enabled for remote workspaces` }, 403);
+    try { return json(await options.list(host, path)); }
+    catch (error) { return json({ error: error instanceof Error ? error.message : String(error) }, 400); }
+  };
+}
+
 /** Mount the opt-in row when a Host connection exposes the route registry. */
 export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string; allowedHosts?: string[] } = {}): void {
   if (typeof ctx.inject !== "function") return;
@@ -80,6 +99,20 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
       await hosts.set(session, { host, cwd: remoteCwd });
     } });
     const disposeBind = connection.fetch.register({ path: REMOTE_WORKSPACE_BIND_PATH, methods: ["POST"], requestBody: "buffered", fetch: bindHandler });
-    scope.effect?.(() => () => { void dispose(); void disposeBind(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);
+    const browseHandler = createRemoteWorkspaceBrowseHandler({ allowedHosts: hostList, list: async (host, path) => {
+      const registry = (ctx.get?.("execHosts") ?? scope.get?.("execHosts")) as { list?: () => { handle?: unknown }[]; handle?: (name: string) => unknown; capabilities?: (handle: unknown, options: { signal: AbortSignal }) => Promise<{ home?: string }> } | undefined;
+      if (registry === undefined || typeof registry.handle !== "function") throw new Error("execution-host registry is unavailable");
+      const root = "/";
+      const files = new WslRemoteWorkspaceFiles(registry as never, host, root);
+      let target = path?.trim() ?? "";
+      if (target.length === 0) {
+        const caps = await registry.capabilities?.(registry.handle(host), { signal: AbortSignal.timeout(30000) });
+        target = caps?.home ?? "/";
+      }
+      const listing = await files.listDirectory(target, AbortSignal.timeout(30000));
+      return { path: listing.path, directories: listing.entries.filter((entry) => entry.type === "directory").map((entry) => entry.name).sort((a, b) => a.localeCompare(b)) };
+    } });
+    const disposeBrowse = connection.fetch.register({ path: REMOTE_WORKSPACE_BROWSE_PATH, methods: ["POST"], requestBody: "buffered", fetch: browseHandler });
+    scope.effect?.(() => () => { void dispose(); void disposeBind(); void disposeBrowse(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);
   });
 }

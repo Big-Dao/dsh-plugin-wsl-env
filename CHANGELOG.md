@@ -18,6 +18,11 @@ were part of the record.
 
 ### Added
 
+- **Remote workspace directory browsing route and wizard picker.**
+  Authenticated `POST /api/wsl-env/remote-workspaces/browse` lists direct
+  subdirectories on an enabled WSL host through the read-only execution-host
+  adapter, starting from its home. The experimental wizard adds a Browse button
+  to navigate child folders and parent directory, filling the chosen path.
 - **Experimental ExecHost interface is installed and discoverable by default.**
   The shipped bundle now mounts `exec-host`, `environment-wsl-config` with
   `daemonRuntime: electron`, `tool-exec-host`, the remote-workspace creation/

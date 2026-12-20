@@ -705,22 +705,20 @@ directories proceed.
   sessions: this is a safety boundary, not full support. `present` works
   through routed `ctx.fs`. Background jobs, subagent/worktree inheritance and
   the full terminal sidebar are not yet at standard WSL mode parity.
-- **Remote turn summaries were limited to real git repositories; a non-git
-  fallback is now implemented but desktop card acceptance is pending.** On an
-  older build, real-desktop logs showed only `tool/call`, `tool/result` and
-  `turn/end` after bound bash created a file in a non-git folder, with no
-  `workspace/changes`. Current source adds a private bare gitdir fallback under
-  `/tmp/dsh-wsl-snapshot-*` (no `.git` in the user's folder). An isolated real-WSL
-  command probe detected modification/addition and read the before blob; a
-  restarted desktop still needs to confirm turn summary/diff cards and scratch
-  cleanup for non-git projects. Ignored/binary/large-directory semantics,
-  recovery and full Layer A parity remain unaccepted; capture failures must be
-  shown as "not captured", never as "no changes".
-  `workspaceChanges`, `wsl-cwd-prompt`, `wsl-shell-env`, `wsl-preflight`,
-  `subprocess-wsl`, `fs-routing` and `file-reference-wsl` share one
-  `remoteWorkspaceStore` contract: empty selects `$DSH_HOME/remote-workspaces`,
-  an explicit path overrides it, and only marked placeholders under that store
-  are affected.
+- **Remote turn summaries now support real git repositories and a non-git
+  fallback.** Non-git folders are captured into a private bare gitdir/index
+  under `/tmp/dsh-wsl-snapshot-*`, with no `.git` written into the user project.
+  Real-daemon automated tests cover modify/add, before blobs, hunks,
+  `.gitignore`, binary classification and scratch cleanup on record disposal.
+  On the latest real desktop (`60381`), after bound bash created a two-line file
+  in the non-git `remote-wsl` project, diagnostics reached `record-appended`,
+  the Session emitted `workspace/changes`, the message showed an edited
+  `+2 -0` card, and the right-side Turn 5 diff displayed `@@ -1,0 +1,2 @@`
+  with `+alpha`/`+beta`; the project had no `.git`. Scratch for an active record
+  is retained to serve diff/recovery and should be cleaned when released.
+  Recovery actions, huge-directory truncation, special-file semantics and an
+  explicit "not captured" UI are not yet fully accepted; capture failure must
+  never be presented as "no changes".
 - The wizard now has four preparation phases, same-directory workspace reuse,
   rollback/archival on bind failure and automatic `uiWorkspace.openSession` on
   success. These paths have automated tests and fixes from observed real

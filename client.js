@@ -3908,7 +3908,13 @@
           const workspace = await workspaces.create({ path: body.path });
           const sessions = service(ctx, "sessions");
           if (sessions === void 0 || typeof sessions.create !== "function") throw new Error(t("remoteEntry.sessionsUnavailable"));
-          await sessions.create({ workspaceId: workspace.workspaceId, agentPreset: "wsl-exec-host" });
+          const sessionId = await sessions.create({ workspaceId: workspace.workspaceId, agentPreset: "wsl-exec-host" });
+          const bind = await fetch("/api/wsl-env/remote-workspaces/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, host, remoteCwd: cwd.trim() }) });
+          const bound = (
+            /** @type {{ error?: string }} */
+            await bind.json().catch(() => ({}))
+          );
+          if (!bind.ok) throw new Error(bound.error ?? t("remoteEntry.failed"));
           setDone(t("remoteEntry.done"));
         } catch (failure) {
           setError(failure instanceof Error ? failure.message : String(failure));

@@ -18,6 +18,11 @@ were part of the record.
 
 ### Added
 
+- **Automatic exec-host binding for wizard-created Sessions.**
+  The opt-in route adds `POST /api/wsl-env/remote-workspaces/bind`; it looks up
+  the live Session and commits `toolExecHosts.set(session,{host,cwd})` under
+  the marker guard and registered `wsl-*` host allowlist. The browser wizard
+  calls it after creating the `wsl-exec-host` Session.
 - **Internal default remote workspace store across bridge rows.**
   Empty `remoteWorkspaceStore` now resolves to `$DSH_HOME/remote-workspaces`
   (or `~/.dsh/remote-workspaces`) for fs routing, subprocess search/terminal,

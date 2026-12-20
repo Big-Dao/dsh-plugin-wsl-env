@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **Read-only WSL remote workspace file adapter (B1 foundation).** A new
+  `exec-host-files` module defines daemon-side list/stat/readText/readBytes
+  functions through the official rc.4 `execHosts.define` + `env.files` API,
+  validates WSL-native roots, confines relative/absolute requests to the
+  workspace, caps text/byte reads and always runs with a read-only sandbox
+  policy. This is the transport-ready base for file-tree/preview/diff wiring.
 - **B0 Layer B workspace-guard composition probe.** The closed-app suite now
   mounts the compiled `exec-host-workspace-guard` row in a real Cordis Context
   with the real `ExecHostRegistry`, proving a Windows workspace is refused

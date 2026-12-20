@@ -73,8 +73,10 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
   const files = {
     async list(/** @type {string} */ id, /** @type {string} */ p) { calls.push(["list", id, p]); return { path: "", entries: [{ name: "hello.py", type: "file" }], truncated: false }; },
     async stat(/** @type {string} */ _id, /** @type {string} */ p) { calls.push(["stat", p]); return { absolutePath: local + "\\hello.py" }; },
+    async read(/** @type {string} */ _id, /** @type {string} */ p) { calls.push(["read", p]); return { absolutePath: local + "\\hello.py", text: "print(1)" }; },
+    async readBytes(/** @type {string} */ _id, /** @type {string} */ p) { calls.push(["readBytes", p]); return { absolutePath: local + "\\hello.py", data: new Uint8Array([1]) }; },
+    async *changes(/** @type {string} */ _id, /** @type {string} */ p, /** @type {AbortSignal} */ _lifetime) { calls.push(["changes", p]); yield { absolutePath: local + "\\hello.py", version: "v1" }; },
   };
-  /** @type {Map<string, unknown>} */
   /** @type {Map<string, unknown>} */
   const services = new Map();
   services.set("sessions", sessions);
@@ -90,6 +92,13 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
     assert.deepEqual(listing.entries, [{ name: "hello.py", type: "file" }]);
     const stat = await files.stat("s1", remote + "/hello.py");
     assert.equal(stat.absolutePath, remote + "/hello.py");
-    assert.deepEqual(calls, [["list", "s1", local], ["stat", local + "\\hello.py"]]);
+    assert.equal((await files.read("s1", remote + "/hello.py")).absolutePath, remote + "/hello.py");
+    const bytes = await files.readBytes("s1", remote + "/hello.py");
+    assert.equal(bytes.absolutePath, remote + "/hello.py");
+    assert.deepEqual([...bytes.data], [1]);
+    const frames = [];
+    for await (const frame of files.changes("s1", remote + "/hello.py", new AbortController().signal)) frames.push(frame);
+    assert.deepEqual(frames, [{ absolutePath: remote + "/hello.py", version: "v1" }]);
+    assert.deepEqual(calls, [["list", "s1", local], ["stat", local + "\\hello.py"], ["read", local + "\\hello.py"], ["readBytes", local + "\\hello.py"], ["changes", local + "\\hello.py"]]);
   } finally { undo(); globalThis.fetch = previous; }
 });

@@ -110,13 +110,25 @@ check("every example patch parses, is addressable, and leaves the bundle rows al
     assert.ok(Array.isArray(entries), `${file}: a top-level patch array`);
     /** @type {Set<string>} */
     const seen = new Set();
+    /** @param {any} row */
+    const validateRow = (row) => {
+      assert.equal(typeof row.id, "string", `${file}: every row is addressable (id)`);
+      assert.ok(!seen.has(row.id), `${file}: id ${row.id} appears once`);
+      seen.add(row.id);
+      assert.ok(!bundleRowIds.has(row.id), `${file}: ${row.id} is the bundle's row, not a profile addition`);
+      assert.equal(typeof row.name, "string", `${file}: inserted row ${row.id} names its plugin`);
+    };
     for (const entry of /** @type {any[]} */ (entries)) {
-      assert.equal(typeof entry.id, "string", `${file}: every entry is addressable (id)`);
-      assert.ok(!seen.has(entry.id), `${file}: id ${entry.id} appears once`);
-      seen.add(entry.id);
-      assert.ok(!bundleRowIds.has(entry.id), `${file}: ${entry.id} is the bundle's row, not a profile override`);
-      if (entry.name !== undefined) assert.equal(typeof entry.name, "string", `${file}: ${entry.id} names a string`);
-      if (entry.insert !== undefined) assert.ok(Array.isArray(entry.insert), `${file}: ${entry.id} insert is a list`);
+      if (entry.insert !== undefined) {
+        assert.ok(Array.isArray(entry.insert), `${file}: insert is a list`);
+        for (const row of entry.insert) validateRow(row);
+      } else {
+        assert.equal(typeof entry.id, "string", `${file}: every override is addressable (id)`);
+        assert.ok(!seen.has(entry.id), `${file}: id ${entry.id} appears once`);
+        seen.add(entry.id);
+        assert.ok(!bundleRowIds.has(entry.id), `${file}: ${entry.id} is the bundle's row, not a profile override`);
+        if (entry.name !== undefined) assert.equal(typeof entry.name, "string", `${file}: ${entry.id} names a string`);
+      }
     }
   }
 });

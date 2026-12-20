@@ -159,6 +159,13 @@ were part of the record.
   misreported. Layer A is unchanged.
 
 ### Fixed
+- **Example profile patches now use rc.4 `insert:` syntax.** New rows in
+  `examples/environment-wsl.cordis.patch.yml` and
+  `examples/exec-host-wsl.cordis.patch.yml` are inserted properly instead of
+  being ignored as missing top-level overrides. The execution-host example now
+  documents adding `@deepseek-ai/dsh-client-ui-exec-host` to
+  `dsh.profile.bundles`, because rc.4 needs both its Host Remote and browser
+  option; the example test validates inserted rows as well as overrides.
 
 - **All plugin-owned distro cache writes now refuse symlinked ancestors.** A
   shared HOME-subpath guard covers native-agent staging, environment daemon

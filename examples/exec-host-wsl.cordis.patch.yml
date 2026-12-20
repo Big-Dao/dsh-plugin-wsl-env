@@ -1,62 +1,43 @@
-# WSL as an official execution host (opt-in profile patch)
+# WSL as an official execution host (opt-in profile patch for DSH 0.3.0-rc.4)
 #
-# This is the full execution-host composition, not a shell/fs takeover:
-#   exec-host            the execution-host registry and protocol
-#   environment-wsl-config  one WSL host per discoverable distro
-#   tool-exec-host       records the Session's selected host and routes the
-#                        host-aware tools (read/write/edit/apply_patch/run_code)
-#   client-ui-exec-host  the New Session host option and Session-panel row
+# rc.4's client option is a browser bundle as well as a Host plugin. Enable the
+# official package by adding `@deepseek-ai/dsh-client-ui-exec-host` to the
+# profile package.json `dsh.profile.bundles` list. That bundle inserts its Host
+# registry, SSH discovery, tool routing and browser option rows; the official
+# `exec-host-ssh-config` row is harmless when the user has no concrete SSH hosts.
+#
+# This example then adds the plugin-owned WSL provider and admission guard as
+# NEW rows under `insert:`. Top-level entries in a profile patch only override
+# rows that already exist; putting brand-new rows at top level silently leaves
+# them unloaded. The guard also carries the same `remoteWorkspaceStore` as the
+# `fs-routing` override when testing a remote-workspace placeholder.
 #
 # Prerequisites:
-# 1. The profile has `@deepseek-ai/dsh-exec-host`, `@deepseek-ai/dsh-tool-exec-host`
-#    and `@deepseek-ai/dsh-client-ui-exec-host` available (install them alongside
-#    this plugin, or pin them in the profile).
-# 2. The distro has bubblewrap. Node is installed on demand from the pinned
-#    execution-host release (24.22.3) unless `bootstrapNode` is false.
-# 3. Add this file as a profile patch; do not repeat rows already present in
-#    the plugin's bundled cordis.patch.yml.
+# 1. Add `@deepseek-ai/dsh-client-ui-exec-host` to `dsh.profile.bundles` in the
+#    target profile's package.json and restart DSH.
+# 2. `@deepseek-ai/dsh-exec-host` etc. come from that bundle; the target distro
+#    has bubblewrap and Node is bootstrapped on demand (24.22.3) unless
+#    `bootstrapNode` is false.
+# 3. The bundle's `tool-exec-host` keeps `allowHostSwitch` false by default.
 #
-# `tool-exec-host` keeps `allowHostSwitch` at its default, false: a person picks
-# the WSL host in the New Session option and the model sees it as its only
-# machine. Set `allowHostSwitch: true` on the tool-exec-host row to also expose
-# `list_host` / `change_host` to the model.
-#
-# `exec-host-workspace-guard` enforces the Layer B workspace invariant on the
-# rc.4 legacy host-selection service: a WSL host may only be selected for a
-# WSL-native workspace of the same distro. Windows workspaces, /mnt/<drive>
-# projects and cross-distro selections are rejected before the selection is
-# recorded. Upstream's next-line remote-workspace policy owns that binding.
-#
-# This is the forward-compatible execution-host path, not a replacement for the
-# `preset-wsl` shell/fs takeover: only host-aware tools run on the selected
-# distro. For a full WSL session, open a `\\wsl.localhost\<distro>\...` workspace
-# so `preset-wsl` targets the same distro; the host option alone leaves the
-# Session's local workspace where it was.
-#
-# Host-bound tools (the ones that move): bash, read, write, edit, apply_patch,
-# read_image, glob, grep, run_code. document_*, present and lsp are local-only
-# and fail with HOST_UNSUPPORTED while a host is selected; use the `preset-wsl`
-# Layer A path for those workflows. See docs/EXEC-HOST-TOOLS.md.
+# Host-bound tools include bash, read, write, edit, apply_patch, read_image,
+# glob, grep and run_code. document_*, present and lsp remain local-only; use
+# Layer A preset-wsl for those workflows. See docs/EXEC-HOST-TOOLS.md.
 
-- id: exec-host
-  name: '@deepseek-ai/dsh-exec-host'
-- id: environment-wsl-config
-  name: dsh-plugin-wsl-env/environment-wsl-config
-  config:
-    exclude:
-      - docker-desktop
-      - docker-desktop-data
-    sandbox: true
-    sandboxMode: workspace-write
-    sessionSandbox: auto
-    bootstrapNode: true
-- id: tool-exec-host
-  name: '@deepseek-ai/dsh-tool-exec-host'
-- id: exec-host-workspace-guard
-  name: dsh-plugin-wsl-env/exec-host-workspace-guard
-  config:
-    # 与 fs-routing 的 remoteWorkspaceStore 一致；非空时允许旧选择器
-    # 绑定到匹配的官方占位 marker，而普通 Windows 工作区仍被拒绝。
-    remoteWorkspaceStore: ''
-- id: client-ui-exec-host
-  name: '@deepseek-ai/dsh-client-ui-exec-host'
+- insert:
+    - id: environment-wsl-config
+      name: dsh-plugin-wsl-env/environment-wsl-config
+      config:
+        exclude:
+          - docker-desktop
+          - docker-desktop-data
+        sandbox: true
+        sandboxMode: workspace-write
+        sessionSandbox: auto
+        bootstrapNode: true
+    - id: exec-host-workspace-guard
+      name: dsh-plugin-wsl-env/exec-host-workspace-guard
+      config:
+        # 与 fs-routing 的 remoteWorkspaceStore 一致；非空时允许 rc.4 旧选择器
+        # 绑定到匹配的官方占位 marker，而普通 Windows 工作区仍被拒绝。
+        remoteWorkspaceStore: ''

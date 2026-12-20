@@ -37,12 +37,17 @@ whose config contains the complete preset and its nested plugins.
 [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
 puts WSL distributions on the official `ctx.execHosts` axis: the `exec-host`
 registry, the `environment-wsl-config` provider, `tool-exec-host` routing, and
-the `client-ui-exec-host` New Session host option. The profile must resolve
-`@deepseek-ai/dsh-exec-host`, `@deepseek-ai/dsh-tool-exec-host` and
-`@deepseek-ai/dsh-client-ui-exec-host`, and the distro needs `bubblewrap`.
-When the distro has no compatible Node, the provider installs the upstream
-pinned Node 24.22.3 into `~/.cache/dsh-wsl/environment/node/`; set
-`bootstrapNode: false` to require the distro's own Node instead.
+the `client-ui-exec-host` New Session host option. **On rc.4, first add
+`@deepseek-ai/dsh-client-ui-exec-host` to the profile `package.json`
+`dsh.profile.bundles`.** That bundle carries both the Host Remote and the
+browser option, and inserts the official `exec-host`, SSH discovery and
+`tool-exec-host` rows. Then add the plugin-owned `environment-wsl-config` and
+`exec-host-workspace-guard` rows under `- insert:` in the example. A top-level
+`- id:` profile entry only overrides an existing row; a new row at top level is
+ignored. The distro needs `bubblewrap`. When it has no compatible Node, the
+provider installs the upstream pinned Node 24.22.3 into
+`~/.cache/dsh-wsl/environment/node/`; set `bootstrapNode: false` to require the
+distro's own Node instead.
 
 `tool-exec-host` keeps `allowHostSwitch: false`: a person picks the WSL host in
 the New Session option and the model treats it as its only machine. Only tools

@@ -57,8 +57,10 @@ serve it. A host-selected Session therefore has a narrower surface than a
   all go through the plugin's providers.
 - **Layer B mode** (the New Session host option from
   `examples/exec-host-wsl.cordis.patch.yml`) is the official execution-host
-  path. It covers the bound tools plus every independent tool, and is the right
-  choice when the workflow is read/write/edit/bash/glob/grep/run_code.
+  path. On rc.4 first add `@deepseek-ai/dsh-client-ui-exec-host` to
+  `dsh.profile.bundles`, then add this plugin's WSL provider and guard under
+  `insert:`. It covers the bound tools plus every independent tool, and is the
+  right choice when the workflow is read/write/edit/bash/glob/grep/run_code.
 - Mounting both works, but the Session must still open a WSL workspace for
   `preset-wsl` to select the same distro. Selecting the host does not move the
   local workspace, and it does not make local-only tools fall back to Layer A.

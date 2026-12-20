@@ -117,3 +117,41 @@ documents adding `@deepseek-ai/dsh-client-ui-exec-host` to
 `dsh.profile.bundles`, bilingual configuration/exec-host-tools docs were
 updated, and the example composition/style tests now enforce inserted rows.
 A third restart is required to load the inserted WSL provider and guard.
+
+## Final real-desktop result and upstream blocker
+
+After the third restart the inserted rows loaded: the host menu listed
+`ubuntu` (display name) as well as the SSH hosts. Selecting `ubuntu` opened
+rc.4's remote directory browser but it reported `无法连接 ubuntu。请确认它正在运行且可访问`.
+A direct plugin transport open from WSL Node succeeded, and Windows Electron
+Node direct transport open also succeeded until full ExecHostFiles RPCs were
+used. Reproducing `capabilities -> files.resolve -> files.listDir` with the
+desktop's own app.asar rc4 packages (`ExecHostRegistry`, `ExecHostFiles`) under
+Windows Electron Node gave the concrete error:
+
+`ExecHostError: ... environment-wsl daemon exited with code 1 ...
+Unable to deserialize cloned data due to invalid or unsupported version.`
+
+Version evidence:
+- Windows Desktop Electron Node: Node 24.22.3, V8
+  `15.2.124.45-electron.0`.
+- WSL managed official Node: Node 24.22.3, V8 `13.6.233.17-node.63`.
+- WSL system Node: Node 26.14.0, V8 14.6; from Windows Electron Node it
+  still failed; inside WSL Node, the same transport + ExecHostFiles succeeded
+  (`capabilities`, `resolve`, `listDir` returned 206 entries in a probe).
+- app.asar and WSL `dsh-exec-host/lib/daemon.js` and the WSL cached
+  `daemon-1.js` all have SHA-256
+  `87e0bdb9998ba25c3d3fd9f4b68c228c70eb8bfb57e8bb920e58913e712acede`.
+- rc.4 `dsh-exec-host/lib/index.js` and `daemon.js` use `node:v8`
+  serialize/deserialize for their frames.
+
+Thus the WSL provider, daemon and bwrap transport work; the failure is the
+upstream rc.4 exec-host wire encoding not being compatible between Electron's
+V8 and official Linux Node V8. This is not fixable in the current plugin rows
+without replacing the upstream protocol/transport. The rc.4 legacy host
+selector therefore cannot be used as a real Desktop Layer B entry yet.
+
+Cleanup: restored desktop `cordis.patch.yml` and `package.json` from the
+saved backups, removed the generated test workspace entry and test session,
+removed the smoke placeholder store, removed the temporary mirror shim and
+probe scripts. Backups are kept under the profile directory.

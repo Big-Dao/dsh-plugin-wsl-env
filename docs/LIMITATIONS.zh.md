@@ -426,6 +426,19 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   `remoteWorkspaceStore` marker 桥接文件读写、搜索、终端、引用、环境事实、
   启动预检、POSIX 提示和 turn diff。真实远程工作区的 Desktop/Web 端到端验收
   尚未完成。
+- **2026-12-20 真实 Desktop 复验发现 rc.4 上游 V8 协议阻塞**：把
+  `@deepseek-ai/dsh-client-ui-exec-host` 加入 `dsh.profile.bundles`，并以
+  `insert:` 挂载 `environment-wsl-config` 后，桌面新会话主机菜单能列出
+  `ubuntu`；选择后目录浏览器报“无法连接 ubuntu”。实测 Windows Desktop 的
+  Electron Node 为 Node 24.22.3 / V8 15.2.124.45-electron.0，而 WSL 官方
+  Node 24.22.3 为 V8 13.6、系统 Node 26.14 为 V8 14.6；rc.4
+  `dsh-exec-host` 用 `node:v8` 的 serialize/deserialize 传帧，Electron Host
+  与官方 Linux Node 间报 `Unable to deserialize cloned data due to invalid or
+  unsupported version`（用 app.asar 自带 rc4 `ExecHostFiles` 复现）。同一
+  transport 在 WSL Node 内直连可正常完成 capabilities 与 listDir，插件 daemon
+  与 bwrap 本身可用。因此 rc.4 旧 host 选择器目前在 Desktop 上不能作为可用
+  Layer B 入口，需要上游改用跨运行时稳定的线协议或提供兼容的 Host 序列化；
+  在此之前不能把旧选择器 + 占位 marker 当作真实远程工作区可用性的替代。
 - 远程会话中的 `run_code`、`lsp` 与 `document_*` 目前 **fail-closed 拒绝**，
   这是安全边界而不是完整功能；`present` 通过路由后的 `ctx.fs` 可用。
 - 远程 turn 变更摘要依赖 git 仓库的私有 snapshot；非 git 工作区或 ignored

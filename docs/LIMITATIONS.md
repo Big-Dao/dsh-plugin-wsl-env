@@ -661,6 +661,22 @@ directories proceed.
   The plugin bridges files, search, terminal, references, environment facts,
   preflight, POSIX prompt context and turn diff through `remoteWorkspaceStore`
   markers. Real Desktop/Web acceptance of a remote workspace is still pending.
+- **Real Desktop check on 2026-12-20 found an rc.4 upstream V8 protocol
+  blocker**: after adding `@deepseek-ai/dsh-client-ui-exec-host` to
+  `dsh.profile.bundles` and mounting `environment-wsl-config` under
+  `insert:`, the desktop new-session host menu listed `ubuntu`, but selecting
+  it showed "cannot connect to ubuntu" in the directory browser. The Windows
+  Desktop Electron Node is Node 24.22.3 / V8 15.2.124.45-electron.0, while
+  the official WSL Node 24.22.3 uses V8 13.6 and system Node 26.14 uses V8
+  14.6. rc.4 `dsh-exec-host` sends frames with `node:v8` serialize/deserialize;
+  Electron Host and official Linux Node fail with `Unable to deserialize
+  cloned data due to invalid or unsupported version` (reproduced with the
+  app.asar rc4 `ExecHostFiles`). The same transport from WSL Node completes
+  capabilities and listDir, so the plugin daemon and bwrap work. The rc.4
+  legacy host selector is therefore not a usable Layer B entry on Desktop
+  until upstream adopts a wire encoding stable across runtimes or provides a
+  compatible Host serializer; do not treat it plus placeholder markers as
+  real remote-workspace availability.
 - `run_code`, `lsp` and `document_*` are currently **fail-closed** in remote
   sessions: this is a safety boundary, not full support. `present` works
   through the routed `ctx.fs`.

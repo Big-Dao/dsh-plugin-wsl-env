@@ -53,6 +53,7 @@
  */
 import z from "@deepseek-ai/schemastery";
 import { type DoctorDigest } from "./wsl-doctor-tool.js";
+import { type RuntimePreparationEvent } from "./environment-wsl-core.js";
 import { type TakeoverSnapshot } from "./takeover-report.js";
 export declare const name = "wsl-status";
 /** The one route the panel fetches; it must live under the `/api` channel. */
@@ -204,6 +205,19 @@ export interface DistroListReply {
     running: string[];
     /** The last stored verdict per installed distro, complete so a reload keeps its details. */
     cached: DistroStatusView[];
+    /** Optional experimental remote-workspace health summary; absent on older callers. */
+    remoteWorkspaces?: RemoteWorkspaceHealth;
+}
+/** Non-secret in-process health for the experimental remote-workspace bridge. */
+export interface RemoteWorkspaceHealth {
+    /** Registered execution-host handles; only `wsl-*` entries are included. */
+    hosts: string[];
+    /** Latest managed Electron preparation event per distro. */
+    runtime: RuntimePreparationEvent[];
+    /** Root filesystem routing is available for placeholder workspaces. */
+    fileBridge: boolean;
+    /** Bound official execution-host tools can be selected and assigned. */
+    toolBridge: boolean;
 }
 /** The answer to a clear request. */
 export interface ClearReply {
@@ -266,6 +280,8 @@ export interface StatusHandlerOptions {
      * shape (the route tests and the standalone CLI path).
      */
     providers?: () => readonly TakeoverSnapshot[];
+    /** Optional live experimental remote-workspace health, added only when wired. */
+    remoteWorkspaces?: () => RemoteWorkspaceHealth;
 }
 /**
  * Build the route handler.
@@ -277,6 +293,13 @@ export interface StatusHandlerOptions {
  * @returns the request handler.
  */
 export declare function createStatusHandler(options: StatusHandlerOptions): StatusHandler;
+/**
+ * Summarize experimental remote-workspace health without starting daemons or
+ * running doctor probes. Missing optional rows are reported as false.
+ * @param ctx - status row context with optional service lookup.
+ * @returns health summary for the distro-list reply.
+ */
+export declare function remoteWorkspaceHealth(ctx: StatusContext): RemoteWorkspaceHealth;
 /**
  * Mount the row: register the route once the Host connection is available.
  *

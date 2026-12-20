@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 
-import { apply, createStatusHandler, STATUS_PATH } from "../lib/status.js";
+import { apply, createStatusHandler, remoteWorkspaceHealth, STATUS_PATH } from "../lib/status.js";
 
 /** A scratch directory so no test touches the real status store. */
 const scratch = mkdtempSync(join(tmpdir(), "dsh-status-"));
@@ -832,4 +832,21 @@ await check("POST routes ?action=install and ?action=system to doctor fix modes 
   assert.deepEqual(calls[1]?.argv.slice(0, 3), ["--json", "--fix", "--yes"]);
   assert.equal(calls[1]?.argv.includes("--install"), false);
   assert.equal(calls[1]?.argv.includes("--fix-owned"), false);
+});
+
+await check("remote workspace health reports hosts and optional bridge availability", async () => {
+  const { reportRuntimeProgress, resetRuntimePreparation } = await import("../lib/environment-wsl-core.js");
+  resetRuntimePreparation(); reportRuntimeProgress({ distro: "ubuntu", phase: "ready", timestamp: 7 });
+  /** @type {Record<string, unknown>} */
+  const services = {
+    execHosts: { list: () => [{ handle: "wsl-ubuntu" }, { handle: "ssh-other" }] },
+    fs: { listDir: async () => [], resolve: async () => ({}) },
+    toolExecHosts: { set: async () => undefined, selectionOf: () => undefined },
+  };
+  const health = remoteWorkspaceHealth({ get: (name) => services[name] });
+  assert.deepEqual(health.hosts, ["wsl-ubuntu"]);
+  assert.equal(health.fileBridge, true); assert.equal(health.toolBridge, true);
+  assert.deepEqual(health.runtime, [{ distro: "ubuntu", phase: "ready", timestamp: 7 }]);
+  assert.deepEqual(remoteWorkspaceHealth({ get: () => undefined }), { hosts: [], runtime: [{ distro: "ubuntu", phase: "ready", timestamp: 7 }], fileBridge: false, toolBridge: false });
+  resetRuntimePreparation();
 });

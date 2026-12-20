@@ -1,0 +1,132 @@
+/**
+ * Layer B workspace admission guard for the legacy `toolExecHosts` service.
+ *
+ * `0.3.0-rc.4` records a host and a remote cwd without moving the Session's
+ * local workspace. This plugin row wraps the public service write so a
+ * confined WSL host cannot be selected for a Windows workspace, a different
+ * distro or a non-native remote directory. The newer `execHostPolicy` remote
+ * workspace records both host and workspace itself, so this guard is scoped
+ * to the legacy service and does not double-enforce that shape.
+ *
+ * @module dsh-plugin-wsl-env/exec-host-workspace-guard
+ */
+
+import type { Context } from "@deepseek-ai/cordis";
+import type {} from "@deepseek-ai/dsh-exec-host";
+import { environmentSnapshot } from "./environment-watch.js";
+import {
+  checkLegacyWslExecHostWorkspace,
+  type WslExecHostWorkspaceIssue,
+} from "./exec-host-workspace.js";
+
+/** Refused Layer B host selection: carries the stable workspace issue code. */
+export class WslExecHostWorkspaceError extends Error {
+  readonly code: WslExecHostWorkspaceIssue["code"];
+  readonly remedy: string;
+
+  /** @param issue - the failed workspace binding check. */
+  constructor(issue: WslExecHostWorkspaceIssue) {
+    super(`${issue.code}: ${issue.detail}. ${issue.remedy}`);
+    this.name = "WslExecHostWorkspaceError";
+    this.code = issue.code;
+    this.remedy = issue.remedy;
+  }
+}
+
+/** The subset of a legacy legacy execution-host selection the guard reads. */
+export interface LegacyExecHostSelection {
+  readonly host: string;
+  readonly cwd: string;
+}
+
+/** The writable public method installed by the legacy host service. */
+export interface LegacyExecHostService {
+  set(session: unknown, target: LegacyExecHostSelection | undefined): Promise<unknown>;
+}
+
+/** Structural Host dependencies used by the Cordis row and pure tests. */
+export interface WslExecHostWorkspaceGuardOptions {
+  readonly service: LegacyExecHostService;
+  readonly workspaceOf: (session: unknown) => string | undefined;
+  readonly confinedHandles: () => readonly string[];
+  readonly hostEntries?: () => readonly { handle?: unknown; displayName?: unknown }[];
+}
+
+/** Resolve the distro a WSL handle names, or the default provider's display name. */
+function hostDistro(host: string, entries: readonly { handle?: unknown; displayName?: unknown }[] | undefined): string | undefined {
+  const explicit = host.startsWith("wsl-") ? host.slice("wsl-".length) : "";
+  if (explicit.length > 0) return explicit;
+  const display = entries?.find((entry) => String(entry.handle) === host)?.displayName;
+  return typeof display === "string" && display.trim().length > 0 && !/\s/u.test(display.trim())
+    ? display.trim()
+    : undefined;
+}
+
+/**
+ * Install an idempotent wrapper around one legacy `toolExecHosts.set`.
+ * Only writes targeting a currently confined WSL handle are checked; clearing
+ * the selection and non-WSL hosts pass through unchanged.
+ *
+ * @param options - service, Session workspace and confined-handle lookups.
+ * @returns disposer restoring the original method if still wrapped.
+ */
+export function installWslExecHostWorkspaceGuard(options: WslExecHostWorkspaceGuardOptions): () => void {
+  const original = options.service.set;
+  const guarded = async function guardedSet(
+    this: LegacyExecHostService,
+    session: unknown,
+    target: LegacyExecHostSelection | undefined,
+  ): Promise<unknown> {
+    if (target !== undefined && options.confinedHandles().includes(target.host)) {
+      const workspace = options.workspaceOf(session);
+      if (typeof workspace !== "string" || workspace.length === 0) {
+        throw new WslExecHostWorkspaceError({
+          ok: false,
+          code: "WSL_WORKSPACE_REQUIRED",
+          detail: `execution host "${target.host}" is a WSL host, but this Session has no local workspace to validate`,
+          remedy: "open a \\\\wsl.localhost\\<distro>\\... workspace of the same distro, or use preset-wsl (Layer A) instead",
+        });
+      }
+      const distro = hostDistro(target.host, options.hostEntries?.());
+      const verdict = checkLegacyWslExecHostWorkspace({
+        host: target.host,
+        ...(distro === undefined ? {} : { hostDistro: distro }),
+        localWorkspace: workspace,
+        remoteCwd: target.cwd,
+      });
+      if (!verdict.ok) throw new WslExecHostWorkspaceError(verdict);
+    }
+    return original.call(this, session, target);
+  };
+  options.service.set = guarded;
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    if (options.service.set === guarded) options.service.set = original;
+  };
+}
+
+export const name = "exec-host-workspace-guard";
+export const inject = ["workingDirectory"];
+
+/**
+ * Mount the legacy-service guard when `toolExecHosts` and `execHosts` exist.
+ * Newer hosts exposing only `execHostPolicy` simply leave this row dormant.
+ *
+ * @param ctx - Cordis Host context.
+ */
+export function apply(ctx: Context): void {
+  ctx.inject(["toolExecHosts", "execHosts"], (scope) => {
+    const service = scope.get("toolExecHosts") as LegacyExecHostService | undefined;
+    const execHosts = scope.get("execHosts") as { list?: () => { handle?: unknown; displayName?: unknown }[] } | undefined;
+    const workingDirectory = scope.get("workingDirectory") as { get?: (session: unknown) => string | undefined } | undefined;
+    if (service === undefined || typeof service.set !== "function" || typeof workingDirectory?.get !== "function") return;
+    scope.effect(() => installWslExecHostWorkspaceGuard({
+      service,
+      workspaceOf: (session) => workingDirectory.get?.(session),
+      confinedHandles: () => environmentSnapshot(scope).confinedHandles ?? [],
+      hostEntries: () => execHosts?.list?.() ?? [],
+    }), "exec-host-workspace-guard");
+  });
+}

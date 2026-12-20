@@ -146,7 +146,7 @@ check("managedNodeBuildForArch maps WSL architectures and rejects others", () =>
 
 check("the execution-host example composes WSL without SSH discovery", () => {
   const text = readFileSync(join(ROOT, "examples", "exec-host-wsl.cordis.patch.yml"), "utf8");
-  for (const id of ["exec-host", "environment-wsl-config", "tool-exec-host", "client-ui-exec-host"]) {
+  for (const id of ["exec-host", "environment-wsl-config", "tool-exec-host", "exec-host-workspace-guard", "client-ui-exec-host"]) {
     assert.match(text, new RegExp(`id: ${id}\\b`, "u"));
   }
   assert.doesNotMatch(text, /exec-host-ssh/u, "the SSH config provider is not part of the WSL composition");

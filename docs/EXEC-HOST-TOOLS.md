@@ -64,6 +64,16 @@ serve it. A host-selected Session therefore has a narrower surface than a
   local workspace, and it does not make local-only tools fall back to Layer A.
 - Do not patch upstream tool definitions from this plugin. A local-only tool
   becomes host-capable upstream (`host: 'bound'`) or it stays out of Layer B.
+- On the rc.4 legacy host-selection shape, the `exec-host-workspace-guard` row
+  permits a confined WSL host only with a WSL-native workspace of the same
+  distro (rejecting Windows paths, `/mnt/<drive>`, cross-distro workspaces and
+  non-POSIX remote cwd), before `toolExecHosts.set()` records the selection;
+  `wsl_doctor` also reports `exec-host.workspace`. The next-line
+  `execHostPolicy` remote workspace owns this binding itself. The tool-surface
+  and UI differences above are staged gaps on the way to Layer A parity, not
+  the final definition of Layer B; the convergence plan lives at
+  `docs/superpowers/plans/2026-12-20-layer-b-convergence.md` in the repository
+  (not shipped in the npm package).
 
 The recommendation is therefore explicit: use Layer A for document/LSP/present
 workflows and `preset-wsl`; use Layer B for the bound production loop; don't

@@ -18,6 +18,13 @@ were part of the record.
 
 ### Added
 
+- **Desktop workspace-change diagnostics are readable without Host memory access.**
+  On Electron Host, the recorder's latest non-secret stages are atomically
+  written to `$DSH_HOME/cache/dsh-plugin-wsl-env/workspace-changes-status.json`
+  (or an explicit `DSH_WSL_DIAGNOSTIC_FILE` override). Node test processes stay
+  in memory unless the override is set. The file contains only Session id,
+  stage, bounded error text, optional entry count and timestamps. Write failures
+  are advisory and never fail a turn.
 - **Remote workspace-change recorder exposes its latest diagnostic stage.**
   `GET /api/wsl-env/remote-workspaces/runtime` now also returns
   `workspaceChanges`: per-Session latest in-memory stage among turn-start-seen,

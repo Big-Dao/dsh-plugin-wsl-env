@@ -19,6 +19,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import type { ExecHostChannel, ExecHostOpenContext, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import { BOOTSTRAP_RELEASES } from "@deepseek-ai/dsh-exec-host/bootstrap-releases";
@@ -794,6 +797,18 @@ export function reportWorkspaceChangesDiagnostic(sessionId: string, stage: strin
   const prior = workspaceChangesDiagnostics.get(sessionId);
   workspaceChangesDiagnostics.set(sessionId, { sessionId, stage, timestamp: Date.now(), ...(typeof detail === "string" ? { error: detail.slice(0, 500) } : {}), ...(typeof detail === "number" ? { entries: detail } : {}) });
   void prior;
+  // Desktop Host has Electron in process.versions; automated Node tests stay
+  // in memory unless they opt into a temporary diagnostic file explicitly.
+  const override = (process.env.DSH_WSL_DIAGNOSTIC_FILE ?? "").trim();
+  if (override.length === 0 && typeof process.versions.electron !== "string") return;
+  try {
+    const home = (process.env.DSH_HOME ?? "").trim() || join(homedir(), ".dsh");
+    const file = override || join(home, "cache", "dsh-plugin-wsl-env", "workspace-changes-status.json");
+    mkdirSync(dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify({ version: 1, updatedAt: Date.now(), sessions: workspaceChangesDiagnosticSnapshots() }), "utf8");
+    renameSync(temp, file);
+  } catch { /* diagnostics are advisory and never fail a turn */ }
 }
 /** Return latest workspace-changes diagnostics per Session. */
 export function workspaceChangesDiagnosticSnapshots(): WorkspaceChangesDiagnostic[] { return [...workspaceChangesDiagnostics.values()].map((entry) => ({ ...entry })); }

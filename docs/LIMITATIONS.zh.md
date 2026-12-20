@@ -422,32 +422,43 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 
 ## Layer B 远程工作区（rc.4 插件桥接）
 
-- 当前 pin 仍是 `0.3.0-rc.4`；上游没有正式远程工作区入口，插件通过
-  `remoteWorkspaceStore` marker 桥接文件读写、搜索、终端、引用、环境事实、
-  启动预检、POSIX 提示和 turn diff。真实远程工作区的 Desktop/Web 端到端验收
-  尚未完成。
-- **rc.4 Desktop 的 Electron Node ↔ 官方 Linux Node V8 不兼容已有 opt-in 解法**：
-  未配置时 rc.4 `dsh-exec-host` 的 `node:v8` 帧会让 Windows Electron Host
-  与官方 Linux Node 24/26 报 `Unable to deserialize cloned data due to invalid
-  or unsupported version`。插件现已提供 `environment-wsl-config.daemonRuntime:
-  electron`：使用匹配 Host Electron 的 Linux Electron Node 模式并严格校验
-  V8 相同（默认跟随 Host 版本，44.11.5 官方校验和内置）。2026-12-20 真实
-  Desktop 验证：`ubuntu` host 可打开远程目录浏览器、选择 marker 路径并启动
-  真实占位会话；`read`/`grep`/`glob` 返回远端 `package.json` 与源码内容，
-  daemon scope 确实运行 `env ELECTRON_RUN_AS_NODE=1 …/electron …/daemon-1.js`。
-  该模式默认关闭并需额外约 220 MB Linux Electron；其他发行版/架构仍需验证。
-- **rc.4 Desktop 标准模式仍缺可用的 bound shell**：上述真实会话暴露的工具是
-  `pwsh`、`terminal_open`、`run_code` 等本地/仅 Host 工具，对 `wsl-ubuntu`
-  被拒绝；模型只能用 `read`/`grep`/`glob` 只读验证，不能用 bash 执行
-  `pwd/hostname/ls`。因此文件桥接可用不等于完整 shell/终端面完成。
-
-- 远程会话中的 `run_code`、`lsp` 与 `document_*` 目前 **fail-closed 拒绝**，
-  这是安全边界而不是完整功能；`present` 通过路由后的 `ctx.fs` 可用。
-- 远程 turn 变更摘要依赖 git 仓库的私有 snapshot；非 git 工作区或 ignored
-  文件的捕获语义尚未与上游 Layer A 完全对齐。
-- `workspaceChanges` 合并服务、`wsl-cwd-prompt`、`wsl-shell-env`、
-  `wsl-preflight`、`subprocess-wsl`、`fs-routing`、`file-reference-wsl` 统一解析
-  `remoteWorkspaceStore`：空值使用 `$DSH_HOME/remote-workspaces`，显式路径可覆盖；
-  只匹配该 store 下的占位路径，普通路径不受影响。
-- B2–B5 的完整能力（后台任务、Host-only 工具真正远程执行、subagent/worktree
-  继承、多发行版矩阵和默认切换）仍未完成，不能宣称 Layer B 已可替代 Layer A。
+- 当前 pin 仍是 `0.3.0-rc.4`；上游没有正式远程工作区入口。shipped bundle
+  默认挂载实验性的官方 `execHosts` / bound tools 接口和插件自己的
+  「远程 WSL（实验）」侧栏入口；不挂载上游 `client-ui-exec-host`，普通新会话
+  不会出现全局 host 下拉。稳定 WSL 文件夹仍使用 WSL-ENV 接口，一个会话不混用
+  两个执行面。
+- **Electron Node ↔ Linux Node V8 兼容由默认配置处理**：未配置时 rc.4
+  `dsh-exec-host` 的 `node:v8` 帧可能因 Windows Electron Host 与官方 Linux
+  Node V8 不一致而失败。插件提供 `environment-wsl-config.daemonRuntime:
+  electron`，默认组合启用；使用与 Host 匹配的 Linux Electron Node 模式并严格
+  校验 V8。当前固定 44.11.5 官方校验和，已有缓存时直接复用；首次缺失时由
+  Host 流式下载、校验并写入 WSL，向导显示阶段与字节/百分比进度，常见网络/
+  磁盘/校验错误带重试建议。该路径需要额外约 220 MB Linux Electron；真实
+  真机仅验证 Windows x64 + Ubuntu + linux-x64，其他发行版、架构与 Desktop
+  升级场景仍需验证。
+- **2026-12-20 真机验证了实验模式的核心闭环**：默认组合注册 `wsl-ubuntu`；
+  向导创建占位/工作区/会话并绑定 host；`bash pwd/hostname/ls` 经匹配的
+  Electron daemon 执行，实际创建并运行 `hello.py`；右侧工作区文件树显示
+  真实 `/home/...` 路径，可列出并预览文件，cold session 有 marker 路径回退。
+  自动测试覆盖客户端显示适配与预设强制；桌面升级后的最终预览副标题、文件
+  watch/搜索和外围消费者仍需按版本继续真机验收。
+- **部分本地工具不会自动变成远端工具**：`pwsh`、`terminal_open`、桌面控制等
+  仅本地 Host 工具在绑定 `wsl-ubuntu` 的会话中会被拒绝，模型应使用 bound
+  `bash` 和 host-bound 文件工具。模式菜单仍可能显示其他预设，插件客户端会把
+  占位工作区的创建/选择重定向到实验 preset；把不适用选项从 UI 隐藏仍是待办。
+- `run_code`、`lsp` 与 `document_*` 目前 **fail-closed 拒绝**，这是安全边界而不是
+  完整功能；`present` 通过路由后的 `ctx.fs` 可用。后台任务、subagent/worktree
+  继承和完整终端侧栏尚未与标准 WSL 模式对齐。
+- 远程 turn 变更摘要依赖 git 仓库的私有 snapshot；非 git 工作区、ignored 文件、
+  恢复与上游 Layer A 的完全对齐仍未验收。`workspaceChanges`、`wsl-cwd-prompt`、
+  `wsl-shell-env`、`wsl-preflight`、`subprocess-wsl`、`fs-routing`、
+  `file-reference-wsl` 统一解析 `remoteWorkspaceStore`：空值使用
+  `$DSH_HOME/remote-workspaces`，显式路径覆盖；只匹配该 store 下带 marker 的
+  占位路径。
+- 向导已有四阶段进度、同目录工作区复用、绑定失败时新工作区回滚或预存在工作区
+  下新会话归档、成功后自动 `uiWorkspace.openSession`。这些路径已有自动测试与
+  真机前的失败根因修复，但最新构建的失败回滚真机验收仍待完成；`--delete`
+  类的存储清理不在自动回滚范围。
+- Full B2–B5 capabilities（后台 jobs、真正远程的 Host-only 工具、subagent/worktree
+  继承、LSP/document、多发行版架构矩阵和默认替代）仍未完成。不能把 Layer B
+  宣称成完整替代 Layer A。

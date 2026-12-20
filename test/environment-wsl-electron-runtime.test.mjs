@@ -106,3 +106,30 @@ test("managed Electron preparation reports phase progress and latest per-distro 
   ]);
   resetRuntimePreparation();
 });
+
+test("default Electron download streams byte progress through verification and install", async () => {
+  const payload = Buffer.from("streamed-electron-archive-progress-fixture");
+  const sha256 = createHash("sha256").update(payload).digest("hex");
+  const build = managedElectronBuildForArch("x86_64", "45.0.0", sha256);
+  /** @type {Array<{ phase: string, loadedBytes?: number, totalBytes?: number }>} */
+  const events = [];
+  const previousFetch = globalThis.fetch;
+  const half = Math.floor(payload.length / 2);
+  globalThis.fetch = /** @type {any} */ (async () => new Response(new ReadableStream({
+    start(/** @type {ReadableStreamDefaultController<Uint8Array>} */ controller) { controller.enqueue(new Uint8Array(payload.subarray(0, half))); controller.enqueue(new Uint8Array(payload.subarray(half))); controller.close(); },
+  }), { status: 200, headers: { "content-length": String(payload.length) } }));
+  try {
+    let received;
+    const installed = await installManagedElectron({
+      distro: "ubuntu", build, runShell: async () => "",
+      copyArchive: async (_script, bytes) => { received = bytes; return "/home/u/.cache/electron/45.0.0/electron"; },
+      onProgress: (event) => { events.push(event); },
+    });
+    assert.equal(installed, "/home/u/.cache/electron/45.0.0/electron");
+    assert.deepEqual(received, payload);
+    const downloading = events.filter((event) => event.phase === "downloading");
+    assert.ok(downloading.length >= 1);
+    assert.deepEqual(downloading.at(-1), { phase: "downloading", loadedBytes: payload.length, totalBytes: payload.length });
+    assert.deepEqual(events.slice(-3).map((event) => event.phase), ["verifying", "installing", "ready"]);
+  } finally { globalThis.fetch = previousFetch; }
+});

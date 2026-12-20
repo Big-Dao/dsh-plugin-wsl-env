@@ -705,13 +705,17 @@ directories proceed.
   sessions: this is a safety boundary, not full support. `present` works
   through routed `ctx.fs`. Background jobs, subagent/worktree inheritance and
   the full terminal sidebar are not yet at standard WSL mode parity.
-- **Remote turn summaries depend on private git snapshots; non-git
-  workspaces produce no summary/diff events or change cards.** Real-desktop
-  logs confirmed that after bound bash actually created a file in a non-git
-  folder, the session contained only `tool/call`, `tool/result` and
-  `turn/end`, with no `workspace/changes`. This capture capability is not yet
-  implemented and must not be read as "no changes". Ignored-file capture,
-  recovery and full Layer A parity also remain unaccepted.
+- **Remote turn summaries were limited to real git repositories; a non-git
+  fallback is now implemented but desktop card acceptance is pending.** On an
+  older build, real-desktop logs showed only `tool/call`, `tool/result` and
+  `turn/end` after bound bash created a file in a non-git folder, with no
+  `workspace/changes`. Current source adds a private bare gitdir fallback under
+  `/tmp/dsh-wsl-snapshot-*` (no `.git` in the user's folder). An isolated real-WSL
+  command probe detected modification/addition and read the before blob; a
+  restarted desktop still needs to confirm turn summary/diff cards and scratch
+  cleanup for non-git projects. Ignored/binary/large-directory semantics,
+  recovery and full Layer A parity remain unaccepted; capture failures must be
+  shown as "not captured", never as "no changes".
   `workspaceChanges`, `wsl-cwd-prompt`, `wsl-shell-env`, `wsl-preflight`,
   `subprocess-wsl`, `fs-routing` and `file-reference-wsl` share one
   `remoteWorkspaceStore` contract: empty selects `$DSH_HOME/remote-workspaces`,

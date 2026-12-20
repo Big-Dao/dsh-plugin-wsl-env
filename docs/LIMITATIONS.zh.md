@@ -456,11 +456,13 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 - `run_code`、`lsp` 与 `document_*` 目前 **fail-closed 拒绝**，这是安全边界而不是
   完整功能；`present` 通过路由后的 `ctx.fs` 可用。后台任务、subagent/worktree
   继承和完整终端侧栏尚未与标准 WSL 模式对齐。
-- **远程 turn 变更摘要依赖 git 仓库的私有 snapshot；非 git 工作区不会产生
-  summary/diff 事件或变更卡片。** 真机已证实 bound bash 在非 git 目录实际创建
-  文件后，会话日志只有 `tool/call`、`tool/result` 与 `turn/end`，没有
-  `workspace/changes`。这是尚未实现的捕获能力，不能解释为“没有改动”。ignored
-  文件、恢复与上游 Layer A 的完全对齐也仍未验收。`workspaceChanges`、`wsl-cwd-prompt`、
+- **远程 turn 变更摘要原先依赖真实 git 仓库；非 git 回退已实现，桌面卡片验收待完成。**
+  旧构建真机证实：bound bash 在非 git 目录实际创建文件后，日志只有 `tool/call`、
+  `tool/result` 与 `turn/end`，没有 `workspace/changes`。当前源码增加私有 bare
+  gitdir 回退（在 `/tmp/dsh-wsl-snapshot-*` 内，不向用户目录写 `.git`），真实 WSL
+  隔离命令已验证发现修改/新增并读取 before blob；仍需重启桌面确认非 git 项目出现
+  turn summary/diff 卡片并清理 scratch。ignored/二进制/大目录、恢复与上游 Layer A
+  完全对齐仍未验收；任何捕获失败仍必须明确显示“未捕获”，不能当作“没有改动”。`workspaceChanges`、`wsl-cwd-prompt`、
   `wsl-shell-env`、`wsl-preflight`、`subprocess-wsl`、`fs-routing`、
   `file-reference-wsl` 统一解析 `remoteWorkspaceStore`：空值使用
   `$DSH_HOME/remote-workspaces`，显式路径覆盖；只匹配该 store 下带 marker 的

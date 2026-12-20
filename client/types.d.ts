@@ -301,6 +301,7 @@ type ClientServiceMap = {
   "remote.settings": ClientSettingsService;
   "remote.agentPresets": ClientPresetService;
   "remote.workspaceFiles": Record<string, unknown>;
+  resources: Record<string, unknown>;
   sessions: ClientSessionsService;
   workspaces: ClientWorkspacesService;
   locale: ClientLocaleService;

@@ -104,5 +104,34 @@ export function installRemoteWorkspaceDisplay(ctx) {
     };
     d = replaceMethod(rawFiles, "changes", wrappedChanges); if (d) disposers.push(d);
   }
+  // Preview tabs consume a separate `file` resource provider that may have
+  // captured the original stat accessor before this adapter installed. Wrap
+  // its metadata stream locally; Host processPath and Session cwd stay on the
+  // placeholder so workspace attachment continues to validate.
+  const rawResources = rawService(service(ctx, "resources"));
+  const providers = rawResources === null || rawResources === undefined ? undefined : Reflect.get(rawResources, "providers");
+  if (providers instanceof Map && providers.has("file")) {
+    const fileProvider = providers.get("file");
+    if (fileProvider !== null && typeof fileProvider === "object" && typeof Reflect.get(fileProvider, "open") === "function") {
+      const originalOpen = Reflect.get(fileProvider, "open");
+      const wrappedProvider = { ...fileProvider, open: (/** @type {string} */ address, /** @type {unknown} */ openContext) => {
+        const match = /^dsh-resource:\/\/file\/session\/([^/]+)\//u.exec(address);
+        const stream = originalOpen.call(fileProvider, address, openContext);
+        if (match === null) return stream;
+        const sessionId = decodeURIComponent(match[1] ?? ""); ensureMapping(sessionId);
+        return (async function* () {
+          const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting;
+          const m = mappings.get(sessionId);
+          for await (const frame of stream) {
+            const value = frame !== null && typeof frame === "object" ? /** @type {Record<string, unknown>} */ (frame).value : undefined;
+            if (m !== undefined && frame?.ok === true && value !== null && typeof value === "object" && typeof /** @type {Record<string, unknown>} */ (value).absolutePath === "string") yield { ...frame, value: mapObject(value, m, localToRemotePath) };
+            else yield frame;
+          }
+        })();
+      } };
+      providers.set("file", wrappedProvider);
+      disposers.push(() => { if (providers.get("file") === wrappedProvider) providers.set("file", fileProvider); });
+    }
+  }
   return () => { for (const undo of disposers.reverse()) undo(); listeners.clear(); mappings.clear(); pending.clear(); };
 }

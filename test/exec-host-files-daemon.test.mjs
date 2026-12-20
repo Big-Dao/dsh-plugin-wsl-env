@@ -88,6 +88,12 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
     assert.deepEqual(text, { kind: "text", path: join(root, "hello.md"), text: "hello from the real daemon\n" });
     const truncated = await files.readText("hello.md", { maxBytes: 4, signal });
     assert.equal(truncated.kind, "too-large");
+    const beforeVersion = (await files.statPath("hello.md", signal)).version;
+    assert.ok(beforeVersion !== undefined && beforeVersion.length > 0);
+    writeFileSync(join(root, "hello.md"), "HELLO from the real daemon\n");
+    const afterVersion = (await files.statPath("hello.md", signal)).version;
+    assert.ok(afterVersion !== undefined);
+    assert.notEqual(afterVersion, beforeVersion, "same-size content change must change the remote fs version token");
     const bytes = await files.readBytes("binary.bin", { maxBytes: 10, signal });
     assert.deepEqual(Array.from(bytes.bytes), [0, 1, 2, 255]);
     const nested = await files.listDirectory("src", signal);

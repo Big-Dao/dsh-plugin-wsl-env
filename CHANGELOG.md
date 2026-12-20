@@ -18,6 +18,11 @@ were part of the record.
 
 ### Added
 
+- **Remote fs freshness tokens fixed for same-size edits (B1).** The WSL file
+  adapter now preserves the daemon's FsInfo/FsPathInfo/listing version token.
+  Root `ctx.fs` remote-versions and the polling remote watch use that token
+  instead of path/type/size, so a same-size content rewrite invalidates
+  previews and change feeds; real-daemon and watch tests cover it.
 - **Remote workspace `@` file references (B2).** `file-reference-wsl` accepts
   `remoteWorkspaceStore`; placeholder cwds now use the routed fuzzy index via
   root `ctx.fs` instead of the upstream local traversal over the empty

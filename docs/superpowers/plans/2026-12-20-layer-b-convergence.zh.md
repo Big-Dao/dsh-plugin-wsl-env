@@ -58,6 +58,35 @@ Layer A 是当前完整的 WSL 集成。Layer B 是基于官方 `ctx.execHosts` 
    探针在下一版 pin 带入官方远程工作区后补：本机 Windows 工作区 + WSL host
    必须被拒或明确切换；WSL 工作区正常执行；host/cwd/distro 不一致不落回本机。
 
+## B1 当前进展（2026-12-20）
+
+已完成并验证的基础：
+
+- `WslRemoteWorkspaceFiles` 通过官方 rc.4 `execHosts.define` + daemon
+  `env.files` 提供只读 list/lstat/stat/readText/readBytes/runCommand；真实
+  `dsh-exec-host/daemon.js` 组合测试覆盖结果校验、symlink、截断与 rg 输出。
+- `RemoteWorkspaceFilesRouter` 解析官方 `<store>/<id>.json`，把本地占位路径
+  映射到同发行版 WSL 路径；`fs-routing.remoteWorkspaceStore` 已接入根
+  `ctx.fs` 的 stat/lstat/listDir/read/readBytes/readByteRange/streamText，
+  写入一律拒绝，watch 以 1 秒轮询远程元数据并触发 `fs/observed`。
+- `subprocess-wsl.remoteWorkspaceStore` 已把 `workspace-files.search` 的
+  placeholder rg spawn 通过 `exec-host-files.runCommand` 发到 WSL execution
+  host；合成 `SubprocessHandle` 暴露 stdout 流、collected stderr 与退出事实。
+- 这些路径仅依赖 rc.4 已有 API；官方远程工作区入口仍待下一版 pin。
+
+### 尚未闭合：turn change summary / diff 的宿主依赖
+
+上游 `packages/deliverables/workspace-changes` 不只是 `git` 子进程：
+`locateGitWorkspace` 在 Host Node 中 `copyFile`/`mkdtemp`/`rm`，`recorder`
+在 Host `fs` 中写 scratch、复制 capture，并直接读取 `workspace.root`；
+`capture`/`compare` 也按 Host 路径打开文件。即使把 git spawn 改发到 WSL，
+这些 Host `fs` 调用面对远程 Linux 路径仍会失败或退回只读的 Windows 占位。
+
+因此 turn change summary / 交付物 diff 需要专门的远程快照设计（例如插件
+拥有的远程 snapshot 服务，或上游提供可注入的远程 workspace-changes 后端），
+不能只扩展现有 `gitSpawnRewrite`。在完成前，应把这部分列为 B1 的已知缺口；
+文件树、文件预览、搜索与 file-watch 刷新已经走 WSL 真源。
+
 ## 不在本轮
 
 - 不预写针对未发布 master API 的生产代码；只记录目标契约。

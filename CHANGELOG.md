@@ -21,7 +21,8 @@ were part of the record.
 - **Remote workspace POSIX cwd/policy prompt (B2).** `wsl-cwd-prompt` accepts
   `remoteWorkspaceStore`; remote placeholder sessions get the marker's real
   remote POSIX path in the working-directory and sandbox-policy context
-  instead of the Windows placeholder spelling.
+  instead of the Windows placeholder spelling. Additional writable roots
+  under the same placeholder store are mapped to their remote POSIX paths too.
 - **Remote workspace startup preflight (B2).** `wsl-preflight` accepts
   `remoteWorkspaceStore`; sessions opening on a remote placeholder resolve
   their WSL distro from the marker/execution host and run the same bwrap and

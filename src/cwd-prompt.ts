@@ -392,6 +392,14 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
         return undefined;
       }
     };
+    const resolveRemotePolicy = () => {
+      const policy = resolvePolicy();
+      if (policy === undefined || remoteCwd === undefined) return policy;
+      const roots = (policy.additionalWritableRoots ?? []).map((root) => {
+        try { return mapRemoteWorkspaceLocalPathSync(remoteStore, root)?.remotePath ?? root; } catch { return root; }
+      });
+      return { ...policy, workspaceRoot: remoteCwd, additionalWritableRoots: roots };
+    };
     try {
       agentCtx.inject(["systemPrompt"], (scope) => {
         const systemPrompt = scope.systemPrompt;
@@ -417,7 +425,7 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
           order: systemPrompt.getContextOrder?.("SANDBOX_POLICY") ?? 110,
           required: false,
           interpolate: false,
-          text: () => policyText(resolvePolicy(), remoteCwd ?? cwd, remoteCwd ?? hostCwd()),
+          text: () => policyText(remoteCwd === undefined ? resolvePolicy() : resolveRemotePolicy(), remoteCwd ?? cwd, remoteCwd ?? hostCwd()),
         });
         // The host source value is a Windows/app.asar path in this deployment.
         // An empty scoped contribution removes it from the snapshot; a WSL

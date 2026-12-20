@@ -52,14 +52,20 @@ export declare const name = "wsl-cwd-prompt";
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     /** Whether the runtime-context rewrite runs at all. */
     enabled: z<boolean, boolean, "defined">;
+    /** Official remote-workspace placeholder store; empty leaves placeholders as Host paths. */
+    remoteWorkspaceStore: z<string, string, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     /** Whether the runtime-context rewrite runs at all. */
     enabled: z<boolean, boolean, "defined">;
+    /** Official remote-workspace placeholder store; empty leaves placeholders as Host paths. */
+    remoteWorkspaceStore: z<string, string, "defined">;
 }>>, "plain">;
 /** The config schema's validated output. */
 interface CwdPromptConfig {
     /** Whether the runtime-context rewrite runs at all. */
     enabled?: boolean;
+    /** Remote-workspace placeholder store. */
+    remoteWorkspaceStore?: string;
 }
 /** One named contribution to the assembled system prompt. */
 interface PromptContextEntry {

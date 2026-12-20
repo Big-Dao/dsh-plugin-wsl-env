@@ -72,7 +72,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     wslPath: z<string, string, "defined">;
     cwd: z<string, string, "defined">;
     sandbox: z<boolean, boolean, "defined">;
-    sandboxMode: z<"workspace-write" | "danger-full-access" | "read-only", "workspace-write" | "danger-full-access" | "read-only", "defined">;
+    sandboxMode: z<"workspace-write" | "read-only" | "danger-full-access", "workspace-write" | "read-only" | "danger-full-access", "defined">;
     workspaceRoot: z<string, string, "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
     maskWindowsDrive: z<boolean, boolean, "defined">;
@@ -101,7 +101,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     wslPath: z<string, string, "defined">;
     cwd: z<string, string, "defined">;
     sandbox: z<boolean, boolean, "defined">;
-    sandboxMode: z<"workspace-write" | "danger-full-access" | "read-only", "workspace-write" | "danger-full-access" | "read-only", "defined">;
+    sandboxMode: z<"workspace-write" | "read-only" | "danger-full-access", "workspace-write" | "read-only" | "danger-full-access", "defined">;
     workspaceRoot: z<string, string, "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
     maskWindowsDrive: z<boolean, boolean, "defined">;

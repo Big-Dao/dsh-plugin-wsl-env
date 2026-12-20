@@ -155,3 +155,16 @@ Cleanup: restored desktop `cordis.patch.yml` and `package.json` from the
 saved backups, removed the generated test workspace entry and test session,
 removed the smoke placeholder store, removed the temporary mirror shim and
 probe scripts. Backups are kept under the profile directory.
+
+## Follow-up: matching Electron V8 runtime works without a custom V8 fork
+
+The Electron incompatibility can be avoided by running the WSL daemon under
+the official Linux Electron binary's Node mode instead of an official Node
+distribution. A cached Linux Electron 44.10.2 reports Node 24.22.2 / V8
+`15.2.124.45-electron.0`, the exact V8 build reported by the Desktop
+Electron 44.11.5 Host. A temporary `ELECTRON_RUN_AS_NODE=1` wrapper around
+that binary, used as `nodePath` in an isolated reproducer, made the Windows
+Host's full `ExecHostRegistry.capabilities -> ExecHostFiles.resolve ->
+listDir` flow succeed and return 206 entries for `/home/andy`. The probe was
+removed afterwards; normal plugin runtime support for a pinned Electron
+runtime is not implemented yet and must not spoof Node's version gate.

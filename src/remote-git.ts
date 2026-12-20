@@ -98,12 +98,14 @@ export class RemoteGitSnapshots {
           `GIT_OBJECT_DIRECTORY=${objects}`,
           `GIT_ALTERNATE_OBJECT_DIRECTORIES=${repoObjects}`,
         ];
-        // The copied index may carry cached stat data from the host repo. A
-        // same-size edit within the timestamp granularity is racily clean;
-        // force Git to refresh that metadata before the content add pass.
-        const refreshed = await env.exec([...base, "git", "update-index", "--really-refresh"], { cwd: repoRoot });
-        if (refreshed.exitCode !== 0 && refreshed.exitCode !== 1) {
-          throw new Error(`remote snapshot: git update-index refresh failed: ${refreshed.stderr.trim()}`);
+        // The copied index carries cached stat data from the host repo. A
+        // same-size edit in the same timestamp tick can still look clean even
+        // after --really-refresh. Clear only the private index's entries; the
+        // following add hashes every worktree file fresh, while the repo's
+        // own index is untouched.
+        const cleared = await env.exec([...base, "git", "rm", "--cached", "-r", "--quiet", "--ignore-unmatch", "."], { cwd: repoRoot });
+        if (cleared.exitCode !== 0) {
+          throw new Error(`remote snapshot: clearing the private index failed: ${cleared.stderr.trim()}`);
         }
         const added = await env.exec([...base, "git", "add", "--all", "--ignore-errors"], { cwd: repoRoot });
         if (added.exitCode !== 0 && added.exitCode !== 1) {

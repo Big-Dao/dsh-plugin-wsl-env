@@ -42,6 +42,8 @@ import { dirname, join } from "node:path";
 import { isWslUnc } from "./paths.js";
 import { defaultDistro, listRunningDistros, runCapture } from "./wsl.js";
 import { distroOfUnc, isDefaultDistro, pinnedDistro } from "./distro-route.js";
+import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
 import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js";
 import { sessionScopeProblem, sessionScopeProbeScript, sessionScopeSweepScript } from "./session-scope.js";
 import { installMessagesLocale } from "./messages.js";
@@ -79,6 +81,8 @@ export const Config = z.object({
    * session's runtime-context entry.
    */
   startup: z.boolean().default(true),
+  /** Same remote-workspace placeholder store as fs-routing; empty ignores placeholders. */
+  remoteWorkspaceStore: z.string().default(""),
 });
 
 /** The config schema's validated output. */
@@ -93,6 +97,8 @@ interface PreflightConfig {
   sessionSandbox?: boolean | "auto";
   /** Whether the checks also run once at plugin load, before any session. */
   startup?: boolean;
+  /** Remote-workspace placeholder store. */
+  remoteWorkspaceStore?: string;
 }
 
 /** Distros whose stale-scope sweep has already run in this process. */
@@ -388,12 +394,27 @@ export async function apply(ctx: PreflightContext, config: PreflightConfig = {})
     // Only a distro workspace has commands that confine: a host session would
     // warn about a sandbox it never uses.
     const cwd = agent?.session?.header?.cwd;
-    if (agent === undefined || cwd === undefined || !isWslUnc(cwd)) return;
+    if (agent === undefined || cwd === undefined) return;
+    let remoteDistro: string | undefined;
+    if (!isWslUnc(cwd)) {
+      const store = (config.remoteWorkspaceStore ?? "").trim();
+      if (store.length === 0) return;
+      let mapped;
+      try { mapped = mapRemoteWorkspaceLocalPathSync(store, cwd); } catch { return; }
+      if (mapped === undefined) return;
+      const registry = ctx.get("execHosts") as { handle?: (name: string) => string; get?: (handle: string) => { displayName?: string } | undefined } | undefined;
+      try {
+        const handle = registry?.handle?.(mapped.host) ?? mapped.host;
+        remoteDistro = registry?.get?.(handle)?.displayName?.trim();
+      } catch { /* use the default handle naming below */ }
+      remoteDistro = remoteDistro && remoteDistro.length > 0 ? remoteDistro : distroFromWslHandle(mapped.host);
+      if (remoteDistro === undefined || remoteDistro.length === 0) return;
+    }
     const pinned = pinnedDistro(config.distro);
     let distro = pinned ?? "";
     if (distro.length === 0) {
       if (!isDefaultDistro(config.distro)) {
-        distro = distroOfUnc(cwd) ?? "";
+        distro = remoteDistro ?? distroOfUnc(cwd) ?? "";
       }
       if (distro.length === 0) {
         try {

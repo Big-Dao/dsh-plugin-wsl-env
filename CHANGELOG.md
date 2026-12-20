@@ -18,6 +18,10 @@ were part of the record.
 
 ### Added
 
+- **Remote workspace startup preflight (B2).** `wsl-preflight` accepts
+  `remoteWorkspaceStore`; sessions opening on a remote placeholder resolve
+  their WSL distro from the marker/execution host and run the same bwrap and
+  session-sandbox advisories as WSL UNC sessions.
 - **Remote workspace WSL environment facts (B2).** `wsl-shell-env` accepts
   `remoteWorkspaceStore`; placeholder cwds resolve their distro from the
   execution-host displayName/default handle, so `DSH_WSL_DISTRO`, home/shell,

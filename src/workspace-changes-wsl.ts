@@ -80,6 +80,14 @@ export function apply(ctx: Context, config: Config): void {
           return Reflect.apply(target.provide as (...args: unknown[]) => unknown, target, [key, value]);
         };
       }
+      // The row declares no inject list so it can mount in minimal
+      // compositions; upstream handlers close over this proxy and access
+      // `ctx.fs`/`ctx.subprocess`. Read those through the sanctioned get(),
+      // which also works without Cordis inject declarations.
+      if (property === "fs" || property === "subprocess") {
+        const service = target.get(property);
+        if (service !== undefined) return service;
+      }
       const value = Reflect.get(target, property, target);
       return typeof value === "function" ? value.bind(target) : value;
     },

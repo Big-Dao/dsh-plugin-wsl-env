@@ -73,6 +73,8 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
         const bound = /** @type {{ error?: string }} */ (await bind.json().catch(() => ({})));
         if (!bind.ok) throw new Error(bound.error ?? t("remoteEntry.failed"));
         setDone(`${t("remoteEntry.done")} ${cwd.trim()}`);
+        const ui = /** @type {ClientServiceMap["uiWorkspace"] | undefined} */ (service(ctx, "uiWorkspace"));
+        try { if (typeof ui?.openSession === "function") ui.openSession(createdSession); } catch { /* the session remains available in the workspace list */ }
       } catch (failure) {
         let rolledBack = false;
         try {

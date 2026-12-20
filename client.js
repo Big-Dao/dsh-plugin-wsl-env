@@ -4036,6 +4036,14 @@
           );
           if (!bind.ok) throw new Error(bound.error ?? t("remoteEntry.failed"));
           setDone(`${t("remoteEntry.done")} ${cwd.trim()}`);
+          const ui = (
+            /** @type {ClientServiceMap["uiWorkspace"] | undefined} */
+            service(ctx, "uiWorkspace")
+          );
+          try {
+            if (typeof ui?.openSession === "function") ui.openSession(createdSession);
+          } catch {
+          }
         } catch (failure) {
           let rolledBack = false;
           try {

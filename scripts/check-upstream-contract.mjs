@@ -1486,7 +1486,11 @@ export function auditRemoteWorkspaceContract(upstreamDir) {
   const files = soft(REMOTE_WORKSPACE_CONTRACT_SOURCES.files);
   const execHostFiles = files !== undefined && /export\s+class\s+ExecHostFiles\b/u.test(files)
     && /files\(\s*handle:\s*ExecHostHandle\s*\)\s*:\s*ExecHostFileOperations/u.test(files);
-  const modern = clientIndex !== undefined || workspaces !== undefined;
+  // rc.4 already ships ExecHostFiles, but its client-ui-exec-host is the old
+  // explicit-host selector with no Config.workspaces and no workspaces.ts.
+  // Only remote-workspace sources/config make the modern contract active.
+  const modern = workspaces !== undefined
+    || (clientIndex !== undefined && /workspaces\s*:\s*string/u.test(clientIndex));
   if (!modern) return { errors, shape: "legacy", execHostFiles };
   if (clientIndex === undefined) {
     errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex} is missing while remote workspace sources exist; the next-line client-ui-exec-host config cannot be verified`);

@@ -54,6 +54,15 @@ export declare function windowsToPosix(p: string): string;
  */
 export declare function doctorFact(execPath: string, pluginRoot: string, isWindows?: boolean): string | undefined;
 export declare const name = "wsl-shell-env";
+/**
+ * Resolve the WSL distro a Session cwd belongs to: UNC directly, or a remote
+ * workspace placeholder through its marker and execution-host displayName.
+ *
+ * @param cwd - Session working directory.
+ * @param remoteStore - official remote-workspace placeholder store.
+ * @param resolveHost - host handle to distro; defaults to `wsl-<distro>` naming.
+ */
+export declare function workspaceWslDistro(cwd: string, remoteStore: string, resolveHost?: (host: string) => string): string | undefined;
 export declare const inject: string[];
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     /**

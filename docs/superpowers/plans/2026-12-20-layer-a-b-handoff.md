@@ -117,14 +117,14 @@ transport and observability, not two model-facing execution surfaces.
 The add-workspace menu shows two small cards with one line each:
 
 - **WSL folder**: Open an existing WSL directory directly; full features, recommended for daily use.
-- **Remote WSL workspace (experimental)**: DSH-managed workspace whose tools run inside WSL; some features are not supported yet.
+- **Remote WSL workspace (experimental)**: Connect a project in WSL to DSH; files stay in their original directory and tools run inside WSL. Some features are not supported yet.
 
 After selection, the new-session page keeps only one current-type line, with no internal engine name:
 
 - `WSL folder · tools run in WSL`
-- `Remote WSL (experimental) · managed by DSH · tools run in WSL`
+- `Remote WSL (experimental) · files stay in WSL · tools run in WSL`
 
-The create wizard can add one line below its title: `Tools run inside WSL; your project directory stays where it is.` Never show marker, Layer A/B, preset, host or V8 terms.
+The create wizard can add one line below its title: `Files stay in their WSL directory (no copy or move); tools run inside WSL.` Never show marker, Layer A/B, preset, host or V8 terms.
 
 ## User interaction (the only entry)
 

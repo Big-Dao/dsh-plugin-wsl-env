@@ -113,6 +113,34 @@ by extending the existing `gitSpawnRewrite`. Until that lands, record this as
 the remaining B1 gap: file tree, preview, search and file-watch refresh
 already read the WSL source.
 
+### Remote diff core landed; service wiring remains (2026-12-20)
+
+- `RemoteGitSnapshots` (`5912bc8`) performs snapshot, tree-diff, blob reads and
+  cleanup inside a WSL daemon using a private `/tmp` index/object store; a real
+  daemon + git test covers it and fixed the racily-clean same-size edit case.
+- `RemoteChangeRecorder` (`c06925a`) produces changed-file entries and both
+  file sides; `compareRemoteText` / `diff()` (`50cdfab`) use `diff@9.0.0` to
+  emit unified hunks shaped like upstream `WorkspaceFileDiff`, distinguishing
+  binary, oversized and coarse timeout fallback.
+- The upstream `workspace-changes` service is not replaced yet: it is a
+  separate package in rc.4 that this plugin does not currently depend on, and
+  directly `ctx.provide('workspaceChanges')` would conflict with the local
+  session implementation. Wiring needs an injectable remote recorder/service
+  seam (or the next upstream release exposing one) while preserving Host-local
+  sessions.
+
+### External dependencies of B2–B5
+
+- The pinned rc.4 has no remote-workspace entry point; upstream master has also
+  not published a release that promises `exec-host-policy` / remote
+  `workspaces` compatibility.
+- `terminal-controller`, local-only tools (`document_*`, `present`, `lsp`),
+  `run_code` PTC host execution and subagent/worktree inheritance are still
+  designed around Host sessions. Each needs implementation against the target
+  pin or an upstream injectable seam; the current rc.4 cannot honestly finish
+  them.
+- Therefore B5 default cutover cannot be enabled before B2–B4 acceptance.
+
 ## Out of scope for this round
 
 - Do not pre-write production code against unpublished master APIs; record

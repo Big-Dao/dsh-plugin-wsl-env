@@ -599,6 +599,13 @@
     "remoteEntry.create": "Create and add workspace",
     "remoteEntry.busy": "Creating…",
     "remoteEntry.done": "Workspace and remote session created.",
+    "remoteEntry.runtime.checking": "Checking the WSL runtime for this Desktop…",
+    "remoteEntry.runtime.probing": "Verifying the WSL runtime…",
+    "remoteEntry.runtime.downloading": "Preparing the WSL runtime download:",
+    "remoteEntry.runtime.verifying": "Verifying the downloaded runtime checksum…",
+    "remoteEntry.runtime.installing": "Installing the verified runtime into WSL…",
+    "remoteEntry.runtime.ready": "WSL runtime is ready.",
+    "remoteEntry.runtime.error": "WSL runtime preparation failed:",
     "remoteEntry.stage.placeholder": "1/4 · Preparing the workspace placeholder…",
     "remoteEntry.stage.workspace": "2/4 · Registering the workspace…",
     "remoteEntry.stage.session": "3/4 · Creating the experimental remote session…",
@@ -1039,6 +1046,13 @@
     "remoteEntry.create": "创建并添加工作区",
     "remoteEntry.busy": "正在创建…",
     "remoteEntry.done": "工作区和远程会话已创建。",
+    "remoteEntry.runtime.checking": "正在检查此桌面版本的 WSL 运行环境…",
+    "remoteEntry.runtime.probing": "正在验证 WSL 运行环境…",
+    "remoteEntry.runtime.downloading": "正在准备 WSL 运行环境下载：",
+    "remoteEntry.runtime.verifying": "正在校验下载的运行环境…",
+    "remoteEntry.runtime.installing": "正在把已校验的运行环境安装到 WSL…",
+    "remoteEntry.runtime.ready": "WSL 运行环境已就绪。",
+    "remoteEntry.runtime.error": "WSL 运行环境准备失败：",
     "remoteEntry.stage.placeholder": "1/4 · 正在准备远程工作区占位…",
     "remoteEntry.stage.workspace": "2/4 · 正在注册工作区…",
     "remoteEntry.stage.session": "3/4 · 正在创建远程实验会话…",
@@ -3902,7 +3916,7 @@
   // client/remote-workspace-entry.js
   function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
     const h = react.createElement;
-    const { useState } = react;
+    const { useState, useEffect } = react;
     function RemoteWorkspaceEntry({ ctx }) {
       const t = (
         /** @type {(key: string) => string} */
@@ -3915,6 +3929,36 @@
         /** @type {string | null} */
         null
       );
+      const [runtime, setRuntime] = useState(
+        /** @type {{ phase?: string, loadedBytes?: number, totalBytes?: number, message?: string } | null} */
+        null
+      );
+      useEffect(() => {
+        if (!busy) return void 0;
+        let cancelled = false;
+        let timer;
+        const poll = async () => {
+          try {
+            const r = await fetch("/api/wsl-env/remote-workspaces/runtime");
+            const v = (
+              /** @type {{ runtime?: Array<{distro?: string, phase?: string, loadedBytes?: number, totalBytes?: number, message?: string}> }} */
+              await r.json()
+            );
+            const current = (v.runtime ?? []).find((entry) => entry.distro === (distro.trim() || "default"));
+            if (!cancelled) setRuntime(current ?? null);
+          } catch {
+          }
+          if (!cancelled) timer = setTimeout(() => {
+            void poll();
+          }, 500);
+        };
+        void poll();
+        return () => {
+          cancelled = true;
+          if (timer !== void 0) clearTimeout(timer);
+        };
+      }, [busy, distro]);
+      const runtimeLabel = runtime === null ? null : runtime.phase === "downloading" ? `${t("remoteEntry.runtime.downloading")} ${runtime.loadedBytes === void 0 ? "" : (runtime.loadedBytes / 1048576).toFixed(1)}${runtime.totalBytes === void 0 ? "" : ` / ${(runtime.totalBytes / 1048576).toFixed(1)}`} MB${runtime.totalBytes ? ` (${Math.min(100, Math.floor((runtime.loadedBytes ?? 0) * 100 / runtime.totalBytes))}%)` : ""}` : runtime.phase === "error" ? `${t("remoteEntry.runtime.error")} ${runtime.message ?? ""}` : runtime.phase === "ready" ? t("remoteEntry.runtime.ready") : t(`remoteEntry.runtime.${runtime.phase ?? "checking"}`);
       const [error, setError] = useState(
         /** @type {string | null} */
         null
@@ -3956,6 +4000,7 @@
         setBusy(true);
         setError(null);
         setDone(null);
+        setRuntime(null);
         const workspaces = service(ctx, "workspaces");
         let workspaceId;
         let createdWorkspace = false;
@@ -4040,6 +4085,7 @@
         ),
         h("div", { style: { fontSize: 12, opacity: 0.65, marginBottom: 14 } }, t("remoteEntry.keepFiles")),
         busy && stage !== null ? h("div", { role: "status", "aria-live": "polite", style: { marginBottom: 10, fontSize: 12.5, opacity: 0.8 } }, stage) : null,
+        busy && runtimeLabel !== null ? h("div", { role: "status", "aria-live": "polite", style: { marginBottom: 10, fontSize: 12.5, opacity: 0.8 } }, runtimeLabel) : null,
         error === null ? null : h("div", { role: "alert", style: { color: "var(--dsh-danger, #e06c75)", marginBottom: 12, fontSize: 12.5 } }, error),
         done === null ? null : h("div", { style: { color: "var(--dsh-success, #98c379)", marginBottom: 12, fontSize: 12.5 } }, done),
         h(Btn, { label: busy ? t("remoteEntry.busy") : t("remoteEntry.create"), primary: true, disabled: busy || cwd.trim().length === 0 || distro.trim().length === 0, onClick: () => {

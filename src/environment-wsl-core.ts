@@ -773,6 +773,19 @@ export function managedElectronCheckScript(build: ManagedElectronBuild): string 
   return `dir=${dir}; target="$dir/electron"; stamp="$dir/archive.sha256"; if [ -x "$target" ] && [ "$(cat "$stamp" 2>/dev/null || true)" = "${build.sha256}" ]; then printf '%s' "$target"; fi`;
 }
 
+/** User-facing preparation phase for the managed Electron runtime. */
+export type RuntimePreparationPhase = "checking" | "downloading" | "verifying" | "installing" | "probing" | "ready" | "error";
+/** Progress event emitted while preparing a distro's Electron runtime. */
+export interface RuntimePreparationEvent { distro: string; phase: RuntimePreparationPhase; loadedBytes?: number; totalBytes?: number; message?: string; timestamp: number }
+/** Latest in-memory preparation state per distro. Never persists credentials or file contents. */
+const runtimePreparationStates = new Map<string, RuntimePreparationEvent>();
+/** Record and publish one runtime preparation event. @param event - progress to store. */
+export function reportRuntimeProgress(event: RuntimePreparationEvent): void { runtimePreparationStates.set(event.distro || "default", event); }
+/** Return the latest runtime preparation state for each distro. */
+export function runtimePreparationSnapshots(): RuntimePreparationEvent[] { return [...runtimePreparationStates.values()].map((entry) => ({ ...entry })); }
+/** Clear all in-memory preparation state (tests / plugin reload). */
+export function resetRuntimePreparation(): void { runtimePreparationStates.clear(); }
+
 /** Options for {@link installManagedElectron}. */
 export interface InstallManagedElectronOptions {
   distro: string;
@@ -786,6 +799,7 @@ export interface InstallManagedElectronOptions {
   runShell?: (script: string, signal?: AbortSignal) => Promise<string>;
   copyArchive?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
   fetchBytes?: (url: string, signal?: AbortSignal) => Promise<Buffer>;
+  onProgress?: (event: Omit<RuntimePreparationEvent, "distro" | "timestamp">) => void;
 }
 
 /**
@@ -803,9 +817,10 @@ export async function installManagedElectron(options: InstallManagedElectronOpti
   const arch = options.arch ?? (await runShell("uname -m", options.signal)).trim();
   const build = options.build ?? managedElectronBuildForArch(arch, options.version, options.sha256);
   const url = managedElectronDownloadUrl(build, options.source);
+  const emit = (event: Omit<RuntimePreparationEvent, "distro" | "timestamp">) => { try { options.onProgress?.(event); } catch { /* progress is advisory */ } };
   try {
     const existing = (await runShell(managedElectronCheckScript(build), options.signal)).trim();
-    if (existing.length > 0) return existing;
+    if (existing.length > 0) { emit({ phase: "ready" }); return existing; }
   } catch {
     // A failed cache check falls through to the verified download/upload path.
   }
@@ -813,14 +828,20 @@ export async function installManagedElectron(options: InstallManagedElectronOpti
     const deadline = AbortSignal.timeout(FETCH_TIMEOUT_MS);
     const response = await fetch(target, { signal: signal === undefined ? deadline : AbortSignal.any([signal, deadline]) });
     if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`);
-    return Buffer.from(await response.arrayBuffer());
+    const totalHeader = Number(response.headers.get("content-length") ?? ""); const totalBytes = Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : undefined;
+    if (response.body === null) { const whole = Buffer.from(await response.arrayBuffer()); emit({ phase: "downloading", loadedBytes: whole.length, ...(totalBytes === undefined ? {} : { totalBytes }) }); return whole; }
+    const reader = response.body.getReader(); const chunks: Buffer[] = []; let loadedBytes = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; if (value !== undefined) { const chunk = Buffer.from(value); chunks.push(chunk); loadedBytes += chunk.length; emit({ phase: "downloading", loadedBytes, ...(totalBytes === undefined ? {} : { totalBytes }) }); } }
+    return Buffer.concat(chunks);
   });
   const copyArchive = options.copyArchive
     ?? ((script: string, bytes: Buffer, signal?: AbortSignal) => copyStdinToDistro(wslPath, options.distro, script, bytes, signal));
   try {
     const bytes = await fetchBytes(url, options.signal);
+    emit({ phase: "verifying", loadedBytes: bytes.length, totalBytes: bytes.length });
     const digest = createHash("sha256").update(bytes).digest("hex");
     if (digest !== build.sha256) throw new Error(`downloaded archive sha256 ${digest} does not match ${build.sha256}`);
+    emit({ phase: "installing", loadedBytes: bytes.length, totalBytes: bytes.length });
     const installed = (await copyArchive(managedElectronUploadScript(build), bytes, options.signal)).trim();
     if (installed.length === 0) throw new Error("the Electron upload installer returned an empty path");
     return installed;
@@ -844,6 +865,7 @@ export interface EnsureElectronOptions {
   signal?: AbortSignal;
   run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
   install?: (signal?: AbortSignal) => Promise<string>;
+  onProgress?: InstallManagedElectronOptions["onProgress"];
 }
 
 /**
@@ -863,6 +885,7 @@ export async function ensureElectronRuntime(options: EnsureElectronOptions): Pro
       sha256: options.electronSha256,
       source: options.electronSource,
       signal: options.signal,
+      onProgress: options.onProgress,
     })))(options.signal);
   if (options.signal?.aborted) throw options.signal.reason;
   const expectedV8 = (options.expectedV8 ?? String(process.versions.v8 ?? "")).trim();
@@ -1031,6 +1054,8 @@ export interface WslEnvironmentTransportOptions {
   ensureNode?: (signal?: AbortSignal) => Promise<string>;
   /** Override Electron runtime verification/provision (tests); returns the Electron path. */
   ensureElectron?: (signal?: AbortSignal) => Promise<string>;
+  /** Progress reporter for managed Electron runtime checks/downloads. */
+  onRuntimeProgress?: (event: RuntimePreparationEvent) => void;
   /** Override ripgrep lookup (tests). */
   resolveRipgrep?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** Override bwrap usability probe (tests). */
@@ -1100,6 +1125,8 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
       let nodeBinary = nodePath;
       let runtimePrefix: string[] = [];
       if (options.daemonRuntime === "electron") {
+        const progress = (event: Omit<RuntimePreparationEvent, "distro" | "timestamp">) => { const full = { ...event, distro: options.distro || "default", timestamp: Date.now() }; reportRuntimeProgress(full); options.onRuntimeProgress?.(full); };
+        progress({ phase: "checking" });
         const ensureElectron = options.ensureElectron
           ?? ((signal?: AbortSignal) => ensureElectronRuntime({
             distro: options.distro,
@@ -1110,8 +1137,10 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
             electronSource: options.electronSource,
             expectedV8: options.hostV8,
             signal,
+            onProgress: progress,
           }));
-        nodeBinary = await ensureElectron(context.signal);
+        try { progress({ phase: "probing" }); nodeBinary = await ensureElectron(context.signal); progress({ phase: "ready" }); }
+        catch (error) { progress({ phase: "error", message: error instanceof Error ? error.message : String(error) }); throw error; }
         runtimePrefix = ["env", "ELECTRON_RUN_AS_NODE=1"];
       } else if (options.checkNode !== undefined) {
         // Compatibility seam: older tests/tests substitute a version probe and

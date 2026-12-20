@@ -9,12 +9,14 @@
 import z from "@deepseek-ai/schemastery";
 import { createRemoteWorkspacePlaceholder, defaultRemoteWorkspaceStore, planRemoteWorkspaceEntry, RemoteWorkspaceEntryError } from "./remote-workspace-entry.js";
 import { WslRemoteWorkspaceFiles } from "./exec-host-files.js";
+import { runtimePreparationSnapshots } from "./environment-wsl-core.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 export const name = "wsl-remote-workspaces";
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 export const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
 export const REMOTE_WORKSPACE_BROWSE_PATH = "/api/wsl-env/remote-workspaces/browse";
 export const REMOTE_WORKSPACE_RESOLVE_PATH = "/api/wsl-env/remote-workspaces/resolve";
+export const REMOTE_WORKSPACE_RUNTIME_PATH = "/api/wsl-env/remote-workspaces/runtime";
 interface ConnectionRoute { readonly path: string; readonly methods: readonly string[]; readonly requestBody: "buffered" | "streaming"; readonly fetch: (request: Request) => Promise<Response> }
 interface ContextFace { get?: (name: string) => unknown; inject?: (deps: readonly string[], cb: (scope: ContextFace) => void) => unknown; effect?: (callback: () => () => void, label?: string) => unknown; connection?: { readonly fetch?: { register?: (route: ConnectionRoute) => () => Promise<void> | void } } }
 export const Config = z.object({ remoteWorkspaceStore: z.string().default(""), allowedHosts: z.array(z.string()).default([]) });
@@ -147,6 +149,11 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
       return undefined;
     } });
     const disposeResolve = connection.fetch.register({ path: REMOTE_WORKSPACE_RESOLVE_PATH, methods: ["POST"], requestBody: "buffered", fetch: resolveHandler });
-    scope.effect?.(() => () => { void dispose(); void disposeBind(); void disposeBrowse(); void disposeResolve(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);
+    const runtimeHandler = async (request: Request) => {
+      if (request.method !== "GET") return Response.json({ error: "method not allowed" }, { status: 405 });
+      return Response.json({ runtime: runtimePreparationSnapshots() }, { headers: { "cache-control": "no-store" } });
+    };
+    const disposeRuntime = connection.fetch.register({ path: REMOTE_WORKSPACE_RUNTIME_PATH, methods: ["GET"], requestBody: "buffered", fetch: runtimeHandler });
+    scope.effect?.(() => () => { void dispose(); void disposeBind(); void disposeBrowse(); void disposeResolve(); void disposeRuntime(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);
   });
 }

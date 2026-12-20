@@ -730,3 +730,10 @@ directories proceed.
   subagent/worktree inheritance, LSP/document, multi-distro/architecture matrix
   and default replacement) remain incomplete. Do not treat Layer B as a full
   Layer A replacement yet.
+
+- The "WSL environment" client panel reads the optional `remoteWorkspaces`
+  summary from `/api/wsl-env/status`, showing registered WSL hosts, the latest
+  Electron runtime phase, file/bound-tool bridge availability and each
+  Session's latest `workspaceChanges` stage/error. The data is in-process, runs
+  no extra probes, exposes no file contents or credentials, and the region is
+  omitted when an older Host does not provide the field.

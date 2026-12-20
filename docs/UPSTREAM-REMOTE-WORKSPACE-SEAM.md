@@ -1,9 +1,18 @@
 # Upstream seam: next-line remote workspaces
 
-Status: 2026-12-20, checked against the local upstream `master` source
-(`9e7a095561`) while this plugin stays pinned to `0.3.0-rc.4`. The rc.4
-surface has no remote workspace API, so the audit treats its absence as the
-legacy shape and does not fail.
+Status: 2026-12-20, verified against the explicit `dsh-v0.3.0-rc.4` commit
+`22a53e17f6b4c38096bfa655da76c46f2f9887b3` and local `master` source
+`9e7a095561` while this plugin stays pinned to `0.3.0-rc.4`.
+
+rc.4 **does ship** `@deepseek-ai/dsh-fs-exec-host` with
+`ExecHostFiles.files(handle)`; `tool-fs` and `client-ui-exec-host` already use
+it. It is only absent from this plugin's direct dev install graph. rc.4 does
+**not** ship `exec-host-policy` or official remote workspaces: its
+`client-ui-exec-host` has no `workspaces.ts`, no `Config.workspaces` and drives
+the legacy `ctx.toolExecHosts` selection. The audit therefore treats rc.4 as
+the legacy remote-workspace shape while still detecting `ExecHostFiles`, and
+only requires the modern marker/policy contract when upstream remote
+workspace sources exist.
 
 ## What the plugin assumes when upstream carries remote workspaces
 
@@ -21,9 +30,10 @@ legacy shape and does not fail.
   service / its official session policy while keeping a compatibility layer
   for the rc.4 line.
 - `@deepseek-ai/dsh-fs-exec-host` exposes
-  `ExecHostFiles.files(handle): ExecHostFileOperations`. The next pin can
-  replace the plugin's rc.4-compatible `execHosts.define` wrappers or keep
-  them as the fallback; either way the contract is audited.
+  `ExecHostFiles.files(handle): ExecHostFileOperations` in rc.4 too. The
+  plugin currently keeps its narrower `execHosts.define` read-only wrappers;
+  a later cleanup can migrate to `ExecHostFiles` or keep them as fallback,
+  with the contract audited either way.
 
 ## Detector
 

@@ -739,6 +739,23 @@ test("auditRemoteWorkspaceContract accepts legacy rc.4 and checks the next-line 
     rmSync(legacy.root, { recursive: true, force: true });
   }
 
+  const rc4Like = createFixture(({ upstream }) => {
+    for (const relative of [REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex, REMOTE_WORKSPACE_CONTRACT_SOURCES.files]) {
+      mkdirSync(dirname(join(upstream, relative)), { recursive: true });
+    }
+    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex), "const service = this.host.get('toolExecHosts')\n");
+    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.files), [
+      "export class ExecHostFiles {",
+      "  files(handle: ExecHostHandle): ExecHostFileOperations { return this.filesOf(handle) }",
+      "}",
+    ].join("\n"));
+  });
+  try {
+    assert.deepEqual(auditRemoteWorkspaceContract(rc4Like.upstream), { errors: [], shape: "legacy", execHostFiles: true });
+  } finally {
+    rmSync(rc4Like.root, { recursive: true, force: true });
+  }
+
   const modern = createFixture(({ upstream }) => {
     for (const relative of Object.values(REMOTE_WORKSPACE_CONTRACT_SOURCES)) {
       mkdirSync(dirname(join(upstream, relative)), { recursive: true });

@@ -223,6 +223,14 @@ were part of the record.
 
 ### Fixed
 
+- **Preview tabs use native WSL absolute paths, including resource metadata.**
+  `WslRoutingFileSystem.processPath` now returns the mapped remote POSIX path
+  for targets under the remote placeholder store. `workspaceFiles.stat/read/
+  readBytes/changes` and the independent `file` resource provider therefore
+  yield `/home/...` absolute paths at the Host source; client display wrappers
+  no longer need to catch up before a preview tab opens. Ordinary host and
+  WSL-UNC paths keep their existing behavior.
+
 - **Remote path mapping works for cold sessions too.** The resolve route now
   accepts the placeholder cwd from the client snapshot as a fallback hint;
   when the Session is not live it reads the marker's host and native cwd.

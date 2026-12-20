@@ -44,7 +44,7 @@ import { FsError } from "@deepseek-ai/dsh-fs";
 import type { FileSystem, FsDirEntry, FsEditRequest, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import { mountTakeover } from "./service-takeover.js";
-import { RemoteWorkspaceFilesRouter, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+import { RemoteWorkspaceFilesRouter, mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /**
  * The 0.2.2-rc.1 patch/move parameter shapes, derived from the peer's abstract
@@ -634,6 +634,14 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    *   canonical UNC for other distro targets, and the host path otherwise.
    */
   processPath(target: FsTarget): string {
+    if (typeof this.remoteWorkspaceStore === "string" && this.remoteWorkspaceStore.trim().length > 0) {
+      try {
+        const mapped = mapRemoteWorkspaceLocalPathSync(this.remoteWorkspaceStore, String(target.targetKey));
+        if (mapped !== undefined) return mapped.remotePath;
+      } catch {
+        // Not a readable placeholder marker: keep the inherited host path.
+      }
+    }
     if (targetIsDistro(target.targetKey)) {
       const parsed = uncToPosix(target.targetKey);
       const windows = parsed === undefined ? undefined : linuxMountToWindows(parsed.linuxPath);

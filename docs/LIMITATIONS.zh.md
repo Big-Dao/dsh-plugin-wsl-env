@@ -474,3 +474,8 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 - Full B2–B5 capabilities（后台 jobs、真正远程的 Host-only 工具、subagent/worktree
   继承、LSP/document、多发行版架构矩阵和默认替代）仍未完成。不能把 Layer B
   宣称成完整替代 Layer A。
+
+- 「WSL 环境」客户端面板会读取 `/api/wsl-env/status` 的可选 `remoteWorkspaces`
+  摘要，显示已注册 WSL hosts、Electron 运行环境最后阶段、文件/bound 工具桥接及
+  每个 Session 最近的 `workspaceChanges` 阶段/错误。数据来自内存，不执行额外
+  探测，不显示文件内容或凭据；旧 Host 缺少该字段时不渲染此区域。

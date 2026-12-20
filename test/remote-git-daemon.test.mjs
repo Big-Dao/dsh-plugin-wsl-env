@@ -1,0 +1,104 @@
+/**
+ * Real daemon + real git repository test for the remote snapshot/diff core.
+ *
+ *   node --test test/remote-git-daemon.test.mjs
+ */
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { Context } from "@deepseek-ai/cordis";
+import ExecHostRegistry from "@deepseek-ai/dsh-exec-host";
+import { isSupportedDaemonNode } from "../lib/environment-wsl-core.js";
+import { RemoteGitSnapshots } from "../lib/remote-git.js";
+
+const require = createRequire(import.meta.url);
+const daemonPath = require.resolve("@deepseek-ai/dsh-exec-host/daemon.js");
+const skip = !isSupportedDaemonNode(process.version);
+
+/** @param {() => boolean} ready */
+async function waitFor(ready) {
+  for (let i = 0; i < 200; i += 1) {
+    if (ready()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("condition did not become ready");
+}
+
+test("real daemon snapshots git worktree into private objects, diffs and reads blobs remotely", { skip }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-remote-git-"));
+  const ctx = new Context();
+  /** @type {Set<import("node:child_process").ChildProcess>} */
+  const children = new Set();
+  try {
+    mkdirSync(join(root, "src"));
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["config", "user.email", "test@example.invalid"], { cwd: root });
+    execFileSync("git", ["config", "user.name", "test"], { cwd: root });
+    writeFileSync(join(root, "a.txt"), "one\n");
+    writeFileSync(join(root, "removed.txt"), "bye\n");
+    writeFileSync(join(root, "src", "base.ts"), "base\n");
+    execFileSync("git", ["add", "."], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "base"], { cwd: root });
+    const baseOid = execFileSync("git", ["rev-parse", "HEAD:a.txt"], { cwd: root, encoding: "utf8" }).trim();
+
+    ctx.plugin(ExecHostRegistry);
+    await waitFor(() => ctx.get("execHosts") !== undefined);
+    const transport = {
+      /** @returns {Promise<any>} */
+      async open() {
+        const child = spawn(process.execPath, [daemonPath, "serve", "--stdio"], { stdio: ["pipe", "pipe", "pipe"] });
+        children.add(child);
+        /** @type {Buffer[]} */
+        const stderr = [];
+        child.stderr.on("data", (chunk) => stderr.push(chunk));
+        const ended = new Promise((resolve) => {
+          child.on("exit", (code, signal) => {
+            children.delete(child);
+            const tail = Buffer.concat(stderr).toString("utf8").trim().slice(-300);
+            resolve(new Error(`real daemon exited ${signal ?? `code ${code}`}${tail.length > 0 ? `: ${tail}` : ""}`));
+          });
+        });
+        return { input: child.stdout, output: child.stdin, security: { kind: "authenticated-transport" }, ended, close: () => { child.kill("SIGTERM"); } };
+      },
+    };
+    ctx.execHosts.register({ handle: ctx.execHosts.handle("wsl-real"), displayName: "real" }, transport);
+    const git = new RemoteGitSnapshots(ctx.execHosts, "wsl-real");
+    const signal = AbortSignal.timeout(30_000);
+
+    const before = await git.snapshot(root, signal);
+    assert.match(before.tree, /^[0-9a-f]{40,64}$/u);
+    assert.ok(before.objects.startsWith("/tmp/dsh-wsl-snapshot-"));
+    assert.ok(existsSync(before.objects));
+
+    writeFileSync(join(root, "a.txt"), "two\n");
+    writeFileSync(join(root, "new.txt"), "new\n");
+    const after = await git.snapshot(root, signal);
+    assert.notEqual(after.tree, before.tree);
+    const diff = await git.diffTrees(root, before, after, signal);
+    assert.equal(diff.truncated, false);
+    assert.ok(diff.stdout.includes("a.txt"), diff.stdout);
+    assert.ok(diff.stdout.includes("new.txt"), diff.stdout);
+    assert.ok(!diff.stdout.includes("removed.txt"), diff.stdout);
+
+    const blob = await git.blobText(root, before, baseOid, 1024, signal);
+    assert.deepEqual(blob, { stdout: "one\n", truncated: false, size: 4 });
+    const huge = await git.blobText(root, before, baseOid, 2, signal);
+    assert.deepEqual(huge, { stdout: "", truncated: true, size: 4 });
+
+    // The repository's own index and objects stay untouched: worktree edits
+    // remain unstaged after both snapshots.
+    assert.match(execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }), /a\.txt/u);
+    await git.disposeSnapshot(before.scratch, signal);
+    await git.disposeSnapshot(after.scratch, signal);
+    assert.equal(existsSync(before.scratch), false);
+    assert.equal(existsSync(after.scratch), false);
+  } finally {
+    await ctx.fiber.dispose();
+    for (const child of children) child.kill("SIGTERM");
+    rmSync(root, { recursive: true, force: true });
+  }
+});

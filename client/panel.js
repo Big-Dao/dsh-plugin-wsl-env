@@ -53,6 +53,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
     const [notice, setNotice] = useState(/** @type {ClientNotice | null} */ (null));
     const [accessPaths, setAccessPaths] = useState(/** @type {string[] | null} */ (null));
     const [plugin, setPlugin] = useState(/** @type {ClientPluginState} */ ({ phase: "loading" }));
+    const [remoteHealth, setRemoteHealth] = useState(/** @type {{ hosts?: unknown, runtime?: unknown, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */ (null));
 
     /** Re-read the Windows-access record (best effort; the panel still works without it). */
     const loadAccessPaths = async () => {
@@ -177,6 +178,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
         const answer = await statusRequest("", "GET", t);
         setDistros(Array.isArray(answer.distros) ? answer.distros : []);
         setInternalDistros(Array.isArray(answer.internalDistros) ? answer.internalDistros : []);
+        setRemoteHealth(answer.remoteWorkspaces !== null && typeof answer.remoteWorkspaces === "object" ? answer.remoteWorkspaces : null);
         const stored = Array.isArray(answer.cached) ? answer.cached : [];
         // The list read MERGES into the rows: one whose check is still in
         // flight keeps its state. Replacing the whole table reset such a
@@ -518,6 +520,13 @@ export function createWslPanel(react, ui, { useTranslate }) {
           h("details", null,
             h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("hint.envHelpSummary")),
             h("div", { style: styles.hint }, t("hint.envHelp")),
+          ),
+          remoteHealth === null ? null : h("div", { style: { marginTop: 12, padding: "10px 12px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, fontSize: 12.5 }, role: "region", "aria-label": t("remoteHealth.title") },
+            h("div", { style: { fontWeight: 600, marginBottom: 6 } }, t("remoteHealth.title")),
+            h("div", null, `${t("remoteHealth.hosts")}: ${Array.isArray(remoteHealth.hosts) && remoteHealth.hosts.length > 0 ? remoteHealth.hosts.join(", ") : t("remoteHealth.none")}`),
+            h("div", null, `${t("remoteHealth.runtime")}: ${Array.isArray(remoteHealth.runtime) && remoteHealth.runtime.length > 0 ? remoteHealth.runtime.map((entry) => `${String(entry.distro)} ${String(entry.phase)}`).join(", ") : t("remoteHealth.none")}`),
+            h("div", null, `${t("remoteHealth.fileBridge")}: ${remoteHealth.fileBridge === true ? t("remoteHealth.available") : t("remoteHealth.unavailable")} · ${t("remoteHealth.toolBridge")}: ${remoteHealth.toolBridge === true ? t("remoteHealth.available") : t("remoteHealth.unavailable")}`),
+            Array.isArray(remoteHealth.workspaceChanges) && remoteHealth.workspaceChanges.length > 0 ? h("div", { style: { marginTop: 6, wordBreak: "break-word" } }, `${t("remoteHealth.changes")}: ${remoteHealth.workspaceChanges.map((entry) => `${String(entry.sessionId)} → ${String(entry.stage)}${typeof entry.error === "string" ? ` (${entry.error})` : ""}`).join(" | ")}`) : null,
           ),
           phase === "ready" && (!hasAnyResult || distros.length === 0)
             ? h(

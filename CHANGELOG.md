@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **WSL environment panel displays experimental remote-workspace health.**
+  When the status list response carries `remoteWorkspaces`, the panel shows
+  registered WSL hosts, latest Electron runtime phase, file/bound-tool bridge
+  availability and latest workspace-change recorder stages/errors. Labels are
+  localized in English and Chinese; older hosts without the optional field
+  render no extra region.
 - **Status health now includes workspace-change recorder diagnostics.**
   The optional `remoteWorkspaces` summary returned by `/api/wsl-env/status`
   carries `workspaceChanges` (latest stage/error/entry count per Session), in

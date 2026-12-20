@@ -1,0 +1,125 @@
+/**
+ * Tests for mapping official local remote-workspace placeholders to WSL reads.
+ *
+ *   node --test test/remote-workspace-files.test.mjs
+ */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { mapRemoteWorkspaceLocalPath, RemoteWorkspaceFilesRouter, RemoteWorkspaceMarkerError } from "../lib/remote-workspace-files.js";
+
+const SIGNAL = new AbortController().signal;
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "dsh-remote-workspace-files-"));
+  const store = join(root, "store");
+  const id = "0123456789abcdef";
+  const placeholder = join(store, id, "project");
+  mkdirSync(join(placeholder, "src"), { recursive: true });
+  writeFileSync(join(store, `${id}.json`), JSON.stringify({
+    host: "wsl-ubuntu", cwd: "/home/u/project", directory: "project",
+  }));
+  return { root, store, id, placeholder };
+}
+
+function fakeRegistry() {
+  /** @type {Array<{ handle: string, args: any, options: any }>} */
+  const calls = [];
+  const files = {
+    /** @param {string} path */
+    async resolve(path) { return { targetKey: path, displayPath: path }; },
+    /** @param {{ displayPath: string }} target */
+    processPath(target) { return target.displayPath; },
+    async listDir() { return [{ name: "app.ts", type: "file", size: 3, target: { targetKey: "k", displayPath: "app.ts" } }]; },
+    async stat() { return { version: "v1", type: "file", size: 3 }; },
+    async readText() { return "app"; },
+    async readBytes() { return Uint8Array.from([97, 112, 112]); },
+  };
+  return {
+    calls,
+    /** @param {string} name */
+    handle(name) { return name; },
+    /**
+     * @param {(...args: any[]) => Promise<unknown>} fn
+     * @param {{ result: { parse: (value: unknown) => any } }} options
+     */
+    define(fn, options) {
+      /**
+       * @param {string} handle
+       * @param {any} args
+       * @param {any} runOptions
+       */
+      return async (handle, args, runOptions) => {
+        calls.push({ handle, args, options: runOptions });
+        return options.result.parse(await fn(args, { files, signal: runOptions.signal }));
+      };
+    },
+  };
+}
+
+test("maps placeholder paths to their remote WSL paths and rejects invalid markers", async () => {
+  const f = fixture();
+  try {
+    assert.deepEqual(await mapRemoteWorkspaceLocalPath(f.store, f.placeholder), {
+      host: "wsl-ubuntu",
+      cwd: "/home/u/project",
+      directory: "project",
+      relativePath: "",
+      remotePath: "/home/u/project",
+    });
+    assert.deepEqual(await mapRemoteWorkspaceLocalPath(f.store, join(f.placeholder, "src", "app.ts")), {
+      host: "wsl-ubuntu",
+      cwd: "/home/u/project",
+      directory: "project",
+      relativePath: "src/app.ts",
+      remotePath: "/home/u/project/src/app.ts",
+    });
+    assert.equal(await mapRemoteWorkspaceLocalPath(f.store, f.store), undefined);
+    assert.equal(await mapRemoteWorkspaceLocalPath(f.store, f.root), undefined);
+
+    writeFileSync(join(f.store, `${f.id}.json`), JSON.stringify({
+      host: "wsl-ubuntu", cwd: "/mnt/c/project", directory: "project",
+    }));
+    await assert.rejects(() => mapRemoteWorkspaceLocalPath(f.store, f.placeholder),
+      (error) => error instanceof RemoteWorkspaceMarkerError && error.code === "REMOTE_WORKSPACE_INVALID");
+
+    writeFileSync(join(f.store, `${f.id}.json`), JSON.stringify({
+      host: "wsl-ubuntu", cwd: "/home/u/project", directory: "other",
+    }));
+    await assert.rejects(() => mapRemoteWorkspaceLocalPath(f.store, f.placeholder),
+      (error) => error instanceof RemoteWorkspaceMarkerError && error.code === "REMOTE_WORKSPACE_UNKNOWN");
+
+    rmSync(join(f.store, `${f.id}.json`));
+    await assert.rejects(() => mapRemoteWorkspaceLocalPath(f.store, f.placeholder),
+      (error) => error instanceof RemoteWorkspaceMarkerError && error.code === "REMOTE_WORKSPACE_UNKNOWN");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("router sends placeholder file operations to the mapped WSL host and root", async () => {
+  const f = fixture();
+  try {
+    const registry = fakeRegistry();
+    const router = new RemoteWorkspaceFilesRouter(/** @type {any} */ (registry), f.store);
+    const localFile = join(f.placeholder, "src", "app.ts");
+    const listed = await router.listDirectory(join(f.placeholder, "src"), SIGNAL);
+    assert.equal(listed?.location?.remotePath, "/home/u/project/src");
+    assert.deepEqual(listed?.entries.map((entry) => entry.name), ["app.ts"]);
+    const text = await router.readText(localFile, { maxBytes: 10, signal: SIGNAL });
+    assert.equal(text?.kind, "text");
+    assert.equal(text?.text, "app");
+    assert.deepEqual(Array.from((await router.readBytes(localFile, { maxBytes: 10, signal: SIGNAL }))?.bytes ?? []), [97, 112, 112]);
+    assert.equal((await router.statPath(localFile, SIGNAL))?.exists, true);
+    assert.equal(await router.listDirectory(f.root, SIGNAL), undefined);
+    assert.equal(registry.calls.length, 4);
+    for (const call of registry.calls) {
+      assert.equal(call.handle, "wsl-ubuntu");
+      assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: "/home/u/project" });
+    }
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});

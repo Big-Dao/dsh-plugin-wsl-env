@@ -18,6 +18,13 @@ were part of the record.
 
 ### Added
 
+- **Remote-workspace placeholder router for WSL file reads (B1).** Reads the
+  official `<store>/<id>.json` marker, rejects missing/malformed markers,
+  mismatched placeholder directories and non-WSL native cwd, maps local
+  placeholder-relative paths to the same WSL host root and forwards
+  list/stat/readText/readBytes through the read-only adapter with one adapter
+  cached per host+cwd. Paths outside the store return undefined so local
+  workspaces keep their normal reader.
 - **Read-only WSL remote workspace file adapter (B1 foundation).** A new
   `exec-host-files` module defines daemon-side list/stat/readText/readBytes
   functions through the official rc.4 `execHosts.define` + `env.files` API,

@@ -248,6 +248,13 @@ were part of the record.
 
 ### Fixed
 
+- **Preview metadata is mapped in the client resource provider, not Host processPath.**
+  The display adapter now wraps the `file` resource provider's metadata stream
+  for remote-placeholder sessions and maps `value.absolutePath` to the native
+  WSL path. Host `processPath` and Session cwd remain the placeholder, so
+  workspace attachment validation stays intact while preview tabs no longer
+  display the internal Windows path. Regression covers the installed stream.
+
 - **Runtime preparation reports final ready state and actionable failures.**
   Managed installer now emits `ready` after verified installation completes;
   regression test covers phases and per-distro snapshots. Wizard error hints

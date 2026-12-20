@@ -81,6 +81,8 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
   const services = new Map();
   services.set("sessions", sessions);
   services.set("remote.workspaceFiles", files);
+  const providers = new Map([["file", { protocol: "file", async *open(/** @type {string} */ _address, /** @type {unknown} */ _context) { yield { ok: true, value: { absolutePath: local + "\\hello.py", version: "v1" } }; } }]]);
+  services.set("resources", { providers });
   const previous = globalThis.fetch;
   globalThis.fetch = /** @type {any} */ (async () => ({ ok: true, json: async () => ({ sessionId: "s1", localPath: local, remoteCwd: remote }) }));
   const undo = installRemoteWorkspaceDisplay(/** @type {any} */ ({ get: (/** @type {string} */ name) => services.get(name) }));
@@ -100,5 +102,9 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
     for await (const frame of files.changes("s1", remote + "/hello.py", new AbortController().signal)) frames.push(frame);
     assert.deepEqual(frames, [{ absolutePath: remote + "/hello.py", version: "v1" }]);
     assert.deepEqual(calls, [["list", "s1", local], ["stat", local + "\\hello.py"], ["read", local + "\\hello.py"], ["readBytes", local + "\\hello.py"], ["changes", local + "\\hello.py"]]);
+    const metadata = [];
+    const provider = providers.get("file"); assert.ok(provider !== undefined);
+    for await (const frame of provider.open("dsh-resource://file/session/s1/hello.py", {})) metadata.push(frame);
+    assert.deepEqual(metadata, [{ ok: true, value: { absolutePath: remote + "/hello.py", version: "v1" } }]);
   } finally { undo(); globalThis.fetch = previous; }
 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -30,4 +30,34 @@ test("remote workspace entry rejects Windows/non-WSL inputs and conflicting mapp
 test("default remote workspace store stays under DSH_HOME or user home", () => {
   assert.equal(defaultRemoteWorkspaceStore({ DSH_HOME: "/tmp/dsh-home" }, "/ignored"), "/tmp/dsh-home/remote-workspaces");
   assert.equal(defaultRemoteWorkspaceStore({ DSH_HOME: "  " }, "/home/u"), "/home/u/.dsh/remote-workspaces");
+});
+
+test("remote workspace entry rejects a malformed marker and cleans up a failed placeholder", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-rw-entry-edge-")); const store = join(root, "store");
+  try {
+    assert.throws(() => planRemoteWorkspaceEntry({ store, host: "wsl-ubuntu", remoteCwd: "/" }), /project directory below/u);
+
+    mkdirSync(store, { recursive: true });
+    const malformed = planRemoteWorkspaceEntry({ store, host: "wsl-ubuntu", remoteCwd: "/home/andy/malformed" });
+    writeFileSync(malformed.markerPath, "{not-json", "utf8");
+    await assert.rejects(() => createRemoteWorkspacePlaceholder(malformed), /different mapping/u);
+
+    const blocked = planRemoteWorkspaceEntry({ store, host: "wsl-ubuntu", remoteCwd: "/home/andy/blocked" });
+    mkdirSync(join(store, blocked.id), { recursive: true });
+    writeFileSync(blocked.placeholderPath, "blocker", "utf8");
+    await assert.rejects(() => createRemoteWorkspacePlaceholder(blocked), /created concurrently/u);
+    assert.equal(existsSync(blocked.markerPath), false, "no marker was written for the failed placeholder");
+    assert.equal(existsSync(join(store, blocked.id)), false, "the partial placeholder directory was removed");
+
+    const collision = planRemoteWorkspaceEntry({ store, host: "wsl-ubuntu", remoteCwd: "/home/andy/collision" });
+    const tmpPath = `${collision.markerPath}.tmp.${process.pid}.424242`;
+    const realNow = Date.now;
+    Date.now = () => 424242;
+    try {
+      mkdirSync(tmpPath, { recursive: true });
+      await assert.rejects(() => createRemoteWorkspacePlaceholder(collision), /created concurrently/u);
+    } finally {
+      Date.now = realNow;
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -39,6 +39,8 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import z from "@deepseek-ai/schemastery";
+import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { installMessagesLocale, t } from "./messages.js";
 import { uncToPosix } from "./paths.js";
@@ -57,6 +59,8 @@ export const Config = z.object({
   executable: z.string().default(""),
   /** Early-failure watch window per launch, in milliseconds. */
   watchMs: z.natural().min(1).default(1_500),
+  /** Remote-workspace placeholder store; non-empty allows placeholder paths. */
+  remoteWorkspaceStore: z.string().default(""),
 });
 
 /** The config schema's validated output. */
@@ -65,6 +69,8 @@ export interface OpenInAppConfig {
   executable?: string;
   /** Early-failure watch window per launch, in milliseconds. */
   watchMs?: number;
+  /** Remote-workspace placeholder store. */
+  remoteWorkspaceStore?: string;
 }
 
 /** How one detached launch ended. */
@@ -95,13 +101,18 @@ export interface LaunchOptions {
 export function editorUri(uncPath: string): string | undefined {
   const target = uncToPosix(uncPath);
   if (target === undefined) return undefined;
+  return remoteEditorUri(target.distro, target.linuxPath);
+}
+
+/** Build a VS Code Remote-WSL folder URI from one POSIX path. */
+function remoteEditorUri(distro: string, linuxPath: string): string | undefined {
   try {
-    const encodedPath = target.linuxPath
+    const encodedPath = linuxPath
       .split("/")
       .map((segment) => encodeURIComponent(segment))
       .join("/");
     const path = encodedPath.startsWith("/") ? encodedPath : `/${encodedPath}`;
-    return `vscode-remote://wsl%2B${encodeURIComponent(target.distro)}${path}`;
+    return `vscode-remote://wsl%2B${encodeURIComponent(distro)}${path}`;
   } catch {
     // `encodeURIComponent` throws URIError on a lone surrogate. The route must
     // answer a classified 400, not reject the request, for such a body.
@@ -250,6 +261,10 @@ export function launchDetached(
 export interface OpenInAppDeps {
   /** Launch one editor URI and report how the attempt ended. */
   launch: (uri: string) => Promise<LaunchOutcome>;
+  /** Official remote-workspace placeholder store. */
+  remoteWorkspaceStore?: string;
+  /** Resolve one execution-host handle to its WSL distro name. */
+  resolveRemoteDistro?: (host: string) => string | undefined;
 }
 
 /** JSON response with no-store caching. */
@@ -282,7 +297,18 @@ export function createOpenInAppHandler(deps: OpenInAppDeps): (request: Request) 
     if (typeof body !== "object" || body === null) return json({ error: t("openInAppBodyNotObject", {}) }, 400);
     const path = (body as { path?: unknown }).path;
     if (typeof path !== "string") return json({ error: t("openInAppPathMustBeString", {}) }, 400);
-    const uri = editorUri(path);
+    let uri = editorUri(path);
+    if (uri === undefined && deps.remoteWorkspaceStore !== undefined && deps.resolveRemoteDistro !== undefined) {
+      try {
+        const mapped = mapRemoteWorkspaceLocalPathSync(deps.remoteWorkspaceStore, path);
+        if (mapped !== undefined) {
+          const distro = deps.resolveRemoteDistro(mapped.host);
+          if (distro !== undefined && distro.length > 0) uri = remoteEditorUri(distro, mapped.remotePath);
+        }
+      } catch {
+        uri = undefined;
+      }
+    }
     if (uri === undefined) return json({ error: t("openInAppNotWslWorkspacePath", {}) }, 400);
     let outcome: LaunchOutcome;
     try {
@@ -373,7 +399,19 @@ export function apply(ctx: OpenInAppContext, config: OpenInAppConfig = {}): void
   ctx.inject(["connection"], (scope) => {
     const connection = scope.connection ?? (scope.get?.("connection") as ConnectionFace | undefined);
     if (connection === undefined) return;
-    const handler = createOpenInAppHandler({ launch: createLauncher(config) });
+    const handler = createOpenInAppHandler({
+      launch: createLauncher(config),
+      remoteWorkspaceStore: config.remoteWorkspaceStore,
+      resolveRemoteDistro: (host) => {
+        const registry = scope.get?.("execHosts") as { handle?: (name: string) => string; get?: (handle: string) => { displayName?: string } | undefined } | undefined;
+        try {
+          const handle = registry?.handle?.(host) ?? host;
+          const display = registry?.get?.(handle)?.displayName?.trim();
+          if (display !== undefined && display.length > 0) return display;
+        } catch { /* default handle naming */ }
+        return distroFromWslHandle(host) || undefined;
+      },
+    });
     const dispose = connection.fetch.register({
       path: OPEN_IN_APP_PATH,
       methods: ["POST"],

@@ -74,6 +74,8 @@ marker and contributes `DSH_WSL_DISTRO`/home/shell/ports facts.
 startup advisories for remote-placeholder sessions.
 `wsl-cwd-prompt` reads the same key to render the remote POSIX cwd and policy
 root in model context instead of the Windows placeholder spelling.
+`wsl-open-in-app` reads the same key to map a remote placeholder path to its
+Remote-WSL editor URI.
 
 In the tables below, **shipped** marks a value explicitly set in the bundled
 row. Other values are schema defaults. An omitted key uses the schema default.

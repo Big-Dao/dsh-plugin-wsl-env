@@ -18,6 +18,10 @@ were part of the record.
 
 ### Added
 
+- **Open in app for remote workspaces (B2).** `wsl-open-in-app` accepts
+  `remoteWorkspaceStore`; a placeholder path inside the store maps to its
+  marker host's `vscode-remote://wsl+<distro>/<remotePath>` folder URI while
+  ordinary host paths keep the previous allow-list.
 - **Remote workspaceChanges releases records when a Session moves local (B4).**
   `workspace-root/change` out of `remoteWorkspaceStore` forgets the remote
   recorder, disposes recorded and pending snapshots and prevents remote

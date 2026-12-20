@@ -255,6 +255,7 @@ const runtimePeerAllowed = new Set([
   "src/open-in-app.ts", // integration: the session-header open route
   "src/picker.ts", // provider: the directory picker
   "src/plugin-update.ts", // integration: the panel's upgrade route
+  "src/remote-workspace-entry-route.ts", // integration: opt-in remote workspace creation route
   "src/policy-route.ts", // integration: the panel's security/cache policy route
   "src/preflight.ts", // integration: session-start advisories
   "src/provider-common.ts", // provider: the shared provider glue

@@ -44,7 +44,9 @@ export function planRemoteWorkspaceEntry(input: { readonly store: string; readon
   const host = input.host.trim();
   if (!/^wsl-[A-Za-z0-9._-]+$/u.test(host)) throw new RemoteWorkspaceEntryError(`execution host ${JSON.stringify(host)} is not a WSL handle`, "REMOTE_WORKSPACE_INPUT");
   const distro = host.slice(4);
-  const normalized = normalizeWslNativeDirectoryPath(input.remoteCwd.trim(), distro, "remoteCwd");
+  let normalized: string | undefined;
+  try { normalized = normalizeWslNativeDirectoryPath(input.remoteCwd.trim(), distro, "remoteCwd"); }
+  catch (error) { throw new RemoteWorkspaceEntryError(error instanceof Error ? error.message : String(error), "REMOTE_WORKSPACE_INPUT"); }
   const remoteCwd = normalized === undefined ? undefined : (posix.normalize(normalized).replace(/\/+$/u, "") || "/");
   if (remoteCwd === undefined || remoteCwd === "/") throw new RemoteWorkspaceEntryError("choose a project directory below the distro root", "REMOTE_WORKSPACE_INPUT");
   const directory = posix.basename(remoteCwd);

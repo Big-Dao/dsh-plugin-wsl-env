@@ -16,6 +16,18 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-21
+
+This release is new development against DSH's new experimental interfaces —
+the official `execHosts` / bound-tools execution-host protocol and its
+remote-workspace seams exposed in DSH `0.3.0-rc.4`. The plugin now ships an
+opt-in "Remote WSL (experimental)" workspace flow with a staged wizard, remote
+file/search/terminal/change bridges, and a managed Linux Electron runtime,
+while the stable WSL-ENV path is unchanged. Because these DSH interfaces are
+experimental, the remote-workspace flow stays opt-in and labelled
+experimental; its validation scope and remaining limits are recorded in
+[LIMITATIONS.md](docs/LIMITATIONS.md).
+
 ### Added
 
 - **WSL environment panel displays experimental remote-workspace health.**

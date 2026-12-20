@@ -357,6 +357,7 @@ src/probe-cache.ts           which probe verdicts may be remembered (pure)
 src/provider-common.ts       distro, home, runtime and writable-root helpers
 src/provider-marker.ts       Symbol.for prototype brand identifying plugin-owned
                              root-plane providers
+src/remote-workspace-entry.ts plan/create idempotent remote-workplace placeholders
 src/remote-workspace-files.ts map official placeholder paths to WSL reads
 src/remote-search.ts         remote-workspace rg SubprocessHandle bridge
 src/remote-terminal.ts       remote-workspace placeholder → WSL terminal route

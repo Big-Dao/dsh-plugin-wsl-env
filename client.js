@@ -3919,6 +3919,28 @@
     return { consentPrompt: prompt, PresetConsentPrompt, installPresetConsentGuards };
   }
 
+  // client/remote-workspace-recovery.js
+  function normalizeRemoteWorkspacePath(path) {
+    return path.trim().replace(/[\\/]+$/u, "").replace(/\//gu, "\\").toLowerCase();
+  }
+  function findExistingRemoteWorkspace(snapshot, path) {
+    const wanted = normalizeRemoteWorkspacePath(path);
+    return (snapshot?.items ?? []).find((item) => normalizeRemoteWorkspacePath(item.path) === wanted);
+  }
+  async function rollbackRemoteWorkspaceWizard({ workspaces, createdWorkspace, workspaceId, createdSession }) {
+    try {
+      if (createdWorkspace) {
+        if (workspaceId === void 0 || typeof workspaces?.delete !== "function") return false;
+        return Boolean(await workspaces.delete(workspaceId));
+      }
+      if (createdSession === void 0 || typeof workspaces?.archiveSession !== "function") return false;
+      await workspaces.archiveSession(createdSession);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // client/remote-workspace-entry.js
   function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
     const h = react.createElement;
@@ -4024,8 +4046,7 @@
           const workspacePath2 = body.path;
           setStage(t("remoteEntry.stage.workspace"));
           if (workspaces === void 0 || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-          const normalize2 = (p) => p.replace(/[\\/]+$/u, "").toLowerCase();
-          const existing = (workspaces.list?.getSnapshot?.().items ?? []).find((item) => normalize2(item.path) === normalize2(workspacePath2));
+          const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath2);
           if (existing !== void 0) workspaceId = existing.workspaceId;
           else {
             const workspace = await workspaces.create({ path: workspacePath2 });
@@ -4053,19 +4074,7 @@
           } catch {
           }
         } catch (failure) {
-          let rolledBack = false;
-          try {
-            if (workspaces !== void 0) {
-              if (createdWorkspace && workspaceId !== void 0 && typeof workspaces.delete === "function") {
-                rolledBack = Boolean(await workspaces.delete(workspaceId));
-              } else if (!createdWorkspace && createdSession !== void 0 && typeof workspaces.archiveSession === "function") {
-                await workspaces.archiveSession(createdSession);
-                rolledBack = true;
-              }
-            }
-          } catch {
-            rolledBack = false;
-          }
+          const rolledBack = await rollbackRemoteWorkspaceWizard({ workspaces, createdWorkspace, workspaceId, createdSession });
           const message = failure instanceof Error ? failure.message : String(failure);
           setError(rolledBack ? `${message} · ${t("remoteEntry.rolledBack")}` : message);
         } finally {

@@ -1,6 +1,7 @@
 /** Experimental Remote WSL workspace entry. Visible only when the client
  * injects the exec-host browser service, so ordinary profiles stay clean. */
 import { service } from "./shared.js";
+import { findExistingRemoteWorkspace, rollbackRemoteWorkspaceWizard } from "./remote-workspace-recovery.js";
 /**
  * @param {ReactApi} react - harness React API.
  * @param {{ useTranslate: (ctx: ClientContext) => ClientTranslate, Btn: (props: ClientBtnProps) => unknown }} deps - translate hook and button.
@@ -62,8 +63,7 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
         const workspacePath = body.path;
         setStage(t("remoteEntry.stage.workspace"));
         if (workspaces === undefined || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-        const normalize = (/** @type {string} */ p) => p.replace(/[\\/]+$/u, "").toLowerCase();
-        const existing = (workspaces.list?.getSnapshot?.().items ?? []).find((item) => normalize(item.path) === normalize(workspacePath));
+        const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath);
         if (existing !== undefined) workspaceId = existing.workspaceId;
         else { const workspace = await workspaces.create({ path: workspacePath }); workspaceId = workspace.workspaceId; createdWorkspace = true; }
         setStage(t("remoteEntry.stage.session"));
@@ -78,13 +78,7 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
         const ui = /** @type {ClientServiceMap["uiWorkspace"] | undefined} */ (service(ctx, "uiWorkspace"));
         try { if (typeof ui?.openSession === "function") ui.openSession(createdSession); } catch { /* the session remains available in the workspace list */ }
       } catch (failure) {
-        let rolledBack = false;
-        try {
-          if (workspaces !== undefined) {
-            if (createdWorkspace && workspaceId !== undefined && typeof workspaces.delete === "function") { rolledBack = Boolean(await workspaces.delete(workspaceId)); }
-            else if (!createdWorkspace && createdSession !== undefined && typeof workspaces.archiveSession === "function") { await workspaces.archiveSession(createdSession); rolledBack = true; }
-          }
-        } catch { rolledBack = false; }
+        const rolledBack = await rollbackRemoteWorkspaceWizard({ workspaces, createdWorkspace, workspaceId, createdSession });
         const message = failure instanceof Error ? failure.message : String(failure);
         setError(rolledBack ? `${message} · ${t("remoteEntry.rolledBack")}` : message);
       }

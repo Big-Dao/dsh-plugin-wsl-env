@@ -4015,16 +4015,14 @@
               (props) => h(AccessModeBadge, Object.assign({}, props, { ctx }))
             );
           });
-          ctx.inject(["remote.execHostOption"], (scope) => {
-            scope.slots.inject("sidebar.panellist", function* () {
-              yield scope.slots.register(
-                { name: "sidebar.panellist", id: "wsl-remote-workspace-entry", order: 91, label: makeT(ctx)("remoteEntry.nav") },
-                ({ size, active }) => h(WslIcon, { size, active })
-              );
-            });
-            scope.slots.inject("main", function* () {
-              yield scope.slots.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
-            });
+          ctx.slots.inject("sidebar.panellist", function* () {
+            yield ctx.slots.register(
+              { name: "sidebar.panellist", id: "wsl-remote-workspace-entry", order: 91, label: makeT(ctx)("remoteEntry.nav") },
+              ({ size, active }) => h(WslIcon, { size, active })
+            );
+          });
+          ctx.slots.inject("main", function* () {
+            yield ctx.slots.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
           });
           ctx.slots.inject("shell.overlay", function* () {
             yield ctx.slots.register(

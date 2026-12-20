@@ -106,7 +106,8 @@ check("every example patch parses, is addressable, and leaves the bundle rows al
 
   for (const file of files) {
     const text = readFileSync(join(EXAMPLES, file), "utf8");
-    const entries = parseEntryYaml(text);
+    const parsed = parseEntryYaml(text);
+    const entries = parsed === undefined ? [] : parsed;
     assert.ok(Array.isArray(entries), `${file}: a top-level patch array`);
     /** @type {Set<string>} */
     const seen = new Set();

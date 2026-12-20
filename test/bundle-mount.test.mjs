@@ -44,6 +44,9 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env",
   "dsh-plugin-wsl-env/auto-preset",
   "dsh-plugin-wsl-env/cwd-prompt",
+  "dsh-plugin-wsl-env/environment-wsl-config",
+  "dsh-plugin-wsl-env/exec-host-workspace-guard",
+  "dsh-plugin-wsl-env/remote-workspace-entry-route",
   "dsh-plugin-wsl-env/file-reference-wsl",
   "dsh-plugin-wsl-env/fs-routing",
   "dsh-plugin-wsl-env/open-in-app",
@@ -66,6 +69,9 @@ const EXPECTED_ROWS = [
 const HOST_ROWS = [
   "@deepseek-ai/dsh-client-ui-directory-picker-browse",
   "@deepseek-ai/dsh-agent-preset",
+  "@deepseek-ai/dsh-agent-preset",
+  "@deepseek-ai/dsh-exec-host",
+  "@deepseek-ai/dsh-tool-exec-host",
 ];
 
 /** @type {Array<Record<string, any>>} */
@@ -155,6 +161,9 @@ check("every inserted row imports, applies and stays active", async () => {
         /** @param {string} name @param {unknown} value */
         const provide = (name, value) => pluginCtx.provide(name, value);
         provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: "/" }), registerWritableRoot: () => () => {} });
+        provide("execHosts", { list: () => [], handle: (/** @type {string} */ name) => name, register: () => () => {} });
+        provide("toolExecHosts", { selectionOf: () => undefined, set: async () => undefined, hosts: () => [] });
+
         provide("agents", { list: () => [] });
         provide("agentPresets", { defaultId: "standard", get: () => undefined });
         provide("sessionController", { agents: { createSession: async () => ({}) } });
@@ -210,6 +219,7 @@ check("every inserted row imports, applies and stays active", async () => {
     assert.equal(registeredRoutes.includes("/api/wsl-env/status"), true, "the status row registered its route");
     assert.equal(registeredRoutes.includes("/api/wsl-env/plugin-update"), true, "the plugin-update row registered its route");
     assert.equal(registeredRoutes.includes("/api/wsl-env/policy"), true, "the policy row registered its route");
+    assert.equal(registeredRoutes.includes("/api/wsl-env/remote-workspaces"), true, "the experimental remote workspace route registered");
     assert.equal(registeredRoutes.length >= 2, true, "the open-in-app row registered its route too");
     assert.equal(registeredCommands.length, 1, "the /wsl-doctor command registered");
     assert.equal(registeredTools.length, 0, "no model tool registers at the composition root (the doctor tool rides the preset; the working_directory replacement was removed 2026-12-01)");

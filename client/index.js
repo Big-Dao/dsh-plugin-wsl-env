@@ -156,19 +156,16 @@ platform.window.__ModuleLoader__.load({
           (props) => h(AccessModeBadge, Object.assign({}, props, { ctx })),
         );
       });
-      // Experimental remote workspace entry: only visible when the official
-      // exec-host browser service is mounted. Ordinary Layer A profiles never
-      // get this sidebar item.
-      ctx.inject(["remote.execHostOption"], (scope) => {
-        scope.slots.inject("sidebar.panellist", function* () {
-          yield scope.slots.register(
-            { name: "sidebar.panellist", id: "wsl-remote-workspace-entry", order: 91, label: makeT(ctx)("remoteEntry.nav") },
-            ({ size, active }) => h(WslIcon, { size, active }),
-          );
-        });
-        scope.slots.inject("main", function* () {
-          yield scope.slots.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
-        });
+      // Experimental remote workspace entry: owned by this plugin's client,
+      // so ordinary installs need no upstream client-ui-exec-host bundle.
+      ctx.slots.inject("sidebar.panellist", function* () {
+        yield ctx.slots.register(
+          { name: "sidebar.panellist", id: "wsl-remote-workspace-entry", order: 91, label: makeT(ctx)("remoteEntry.nav") },
+          ({ size, active }) => h(WslIcon, { size, active }),
+        );
+      });
+      ctx.slots.inject("main", function* () {
+        yield ctx.slots.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
       });
       // The post-add prompt rides the frame-wide overlay seat.
       ctx.slots.inject("shell.overlay", function* () {

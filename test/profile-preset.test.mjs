@@ -94,7 +94,7 @@ try {
   check("the printed block is the shipped row, dedented and complete", () => {
     const block = presetBlock(source);
     assert.ok(block.startsWith("- id: preset-wsl"));
-    assert.equal(`${block}\n`, source.slice(source.indexOf("    - id: preset-wsl")).replace(/^ {4}/gm, ""));
+    assert.equal(`${block}\n`, source.slice(source.indexOf("    - id: preset-wsl\n")).replace(/^ {4}/gm, ""));
     for (const id of ["wsl-env", "wsl-shell", "wsl-fs", "persona"]) assert.ok(block.includes(`- id: ${id}`), `missing ${id}`);
   });
 

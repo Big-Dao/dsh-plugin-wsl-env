@@ -32,7 +32,11 @@ A row's `config` is replaced as a whole. Include any non-default values from
 the bundled row that you want to retain. This matters most for `preset-wsl`,
 whose config contains the complete preset and its nested plugins.
 
-### WSL as an execution host (optional)
+### WSL as an execution host (experimental, installed by default)
+
+The shipped bundle now provides the experimental ExecHost interface and its own sidebar page, "Remote WSL (experimental)". Ordinary users no longer edit the profile, add `client-ui-exec-host`, or fill `remoteWorkspaceStore` by hand. Stable WSL folders keep using the WSL-ENV interface; rows and the dedicated preset affect a Session only after the experimental remote-workspace entry creates and binds it. No global host dropdown is added to ordinary new sessions.
+
+### WSL as an execution host (experimental, advanced overrides)
 
 [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
 puts WSL distributions on the official `ctx.execHosts` axis: the `exec-host`

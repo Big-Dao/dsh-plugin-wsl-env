@@ -21,6 +21,13 @@ transport and observability, not two model-facing execution surfaces.
    an exit condition and is removed once an upstream native feature takes over.
 4. Fail-closed is a valid stage, not a claim of support.
 
+## Interface names (internal technical docs only)
+
+- **WSL-ENV API**: the plugin-owned WSL provider service contract (such as `wsl-shell`, `wsl-fs`); stable and the default path.
+- **DSH ExecHost API (experimental)**: the official `ctx.execHosts` / `tool-exec-host` execution-host protocol; on rc.4 it still needs plugin adapters for the Electron runtime, placeholder markers and remote bridges.
+
+Use these names in architecture diagrams, technical notes and troubleshooting only. The ordinary UI keeps "WSL folder" and "Remote WSL workspace (experimental)" and never shows interface names.
+
 ## Mode boundary
 
 | Dimension | Layer A `layer-a` | Layer B `layer-b` |

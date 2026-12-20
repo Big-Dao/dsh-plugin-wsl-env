@@ -19,6 +19,13 @@ profile、同一个会话只能启用一个执行模式**。共享的只是底�
    能力接管后删除。
 4. `fail-closed` 是合法阶段状态，不得把“拒绝”写成“已支持”。
 
+## 接口名称（仅内部技术文档）
+
+- **WSL-ENV 接口**：插件自有的 WSL provider 服务合同（如 `wsl-shell`、`wsl-fs`）；稳定、默认路径。
+- **DSH ExecHost 接口（实验）**：官方 `ctx.execHosts` / `tool-exec-host` 执行主机协议；在 rc.4 上仍需插件提供 Electron runtime、占位 marker 与远程桥接适配。
+
+这两个名字用于架构图、技术说明与排障；普通用户界面不显示接口名，仍使用“WSL 文件夹”与“远程 WSL 工作区（实验）”。
+
 ## 模式边界
 
 | 维度 | Layer A `layer-a` | Layer B `layer-b` |

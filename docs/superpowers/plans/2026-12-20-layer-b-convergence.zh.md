@@ -87,6 +87,29 @@ Layer A 是当前完整的 WSL 集成。Layer B 是基于官方 `ctx.execHosts` 
 不能只扩展现有 `gitSpawnRewrite`。在完成前，应把这部分列为 B1 的已知缺口；
 文件树、文件预览、搜索与 file-watch 刷新已经走 WSL 真源。
 
+### 远程差异内核已落地，尚待服务接线（2026-12-20）
+
+- `RemoteGitSnapshots`（`5912bc8`）已在 WSL daemon 内用私有 `/tmp` index /
+  object store 完成 snapshot、tree diff、blob 读取与清理；真实 daemon + git
+  仓库测试覆盖并修复了同尺寸即时编辑的 racily-clean 问题。
+- `RemoteChangeRecorder`（`c06925a`）生成 before/after 变更条目与双侧文件内容；
+  `compareRemoteText` / `diff()`（`50cdfab`）用 `diff@9.0.0` 生成与上游
+  `WorkspaceFileDiff` 同形的 unified hunk，并区分 binary / oversized /
+  timeout coarse。
+- 还未替换上游 `workspace-changes` 服务：它在 rc.4 由独立包提供、插件当前
+  未依赖该包，且直接 `ctx.provide('workspaceChanges')` 会和本地会话实现冲突。
+  接线需要插件侧可注入的远程 recorder/service（或下一版上游提供注入点），
+  同时保留 Host 本地会话的原实现。
+
+### B2–B5 的外部依赖
+
+- 当前 pin 的 rc.4 没有远程工作区入口；上游 master 也还没有发布版本包含
+  `exec-host-policy` / 远程 `workspaces` 的兼容承诺。
+- `terminal-controller`、local-only 工具（`document_*`、`present`、`lsp`）、
+  `run_code` PTC 宿主执行、subagent/worktree 继承仍主要按 Host 会话设计；
+  必须在目标 pin 上逐项实现或等待上游可注入 seam，不能靠当前 rc.4 假完成。
+- 因此 B5 默认切换（让用户无需理解 A/B）不能在 B2–B4 验收前启用。
+
 ## 不在本轮
 
 - 不预写针对未发布 master API 的生产代码；只记录目标契约。

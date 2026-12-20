@@ -210,6 +210,70 @@ export interface EnsureDistroNodeOptions extends ResolveNodeOptions {
  * @returns the node path to launch the daemon with.
  */
 export declare function ensureDistroNode(options: EnsureDistroNodeOptions): Promise<string>;
+/** Execution runtime that hosts the WSL daemon process. */
+export type DaemonRuntime = "node" | "electron";
+/** One official Electron Linux archive used as the Linux daemon runtime. */
+export interface ManagedElectronBuild {
+    readonly version: string;
+    readonly target: "linux-x64" | "linux-arm64";
+    readonly sha256: string;
+}
+/**
+ * Select the pinned Linux Electron archive for the distro architecture.
+ * Electron's Node mode uses the same V8 build as the Desktop Host, so
+ * `node:v8` exec-host frames stay compatible across Windows and Linux.
+ *
+ * @param arch - `uname -m` output.
+ * @param version - Electron version; empty uses the Host's Electron version.
+ * @param sha256 - optional explicit checksum for a non-pinned version/target.
+ * @returns archive identity.
+ */
+export declare function managedElectronBuildForArch(arch: string, version?: string, sha256?: string): ManagedElectronBuild;
+/** Official Electron release archive URL for one build. */
+export declare function managedElectronDownloadUrl(build: ManagedElectronBuild, source?: string): string;
+/** Distro-side extraction script expecting the verified Electron zip on stdin. */
+export declare function managedElectronUploadScript(build: ManagedElectronBuild): string;
+/** Cheap no-network check for an already verified Electron archive in the distro. */
+export declare function managedElectronCheckScript(build: ManagedElectronBuild): string;
+/** Options for {@link installManagedElectron}. */
+export interface InstallManagedElectronOptions {
+    distro: string;
+    wslPath?: string;
+    version?: string;
+    sha256?: string;
+    source?: string;
+    signal?: AbortSignal;
+    arch?: string;
+    build?: ManagedElectronBuild;
+    runShell?: (script: string, signal?: AbortSignal) => Promise<string>;
+    copyArchive?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
+    fetchBytes?: (url: string, signal?: AbortSignal) => Promise<Buffer>;
+}
+/**
+ * Download the verified official Linux Electron zip on the Host and stream it
+ * into the distro's owned cache. Returns the Electron executable path.
+ */
+export declare function installManagedElectron(options: InstallManagedElectronOptions): Promise<string>;
+/** Options for {@link ensureElectronRuntime}. */
+export interface EnsureElectronOptions {
+    distro: string;
+    wslPath?: string;
+    electronPath?: string;
+    electronVersion?: string;
+    electronSha256?: string;
+    electronSource?: string;
+    /** Expected Host V8 build; defaults to this process's V8 (Electron Host). */
+    expectedV8?: string;
+    signal?: AbortSignal;
+    run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
+    install?: (signal?: AbortSignal) => Promise<string>;
+}
+/**
+ * Prepare and verify the Linux Electron Node-mode runtime. Refuses a runtime
+ * whose V8 build differs from the Host, because rc.4 exec-host frames use
+ * `node:v8` serialization and cannot cross incompatible V8 builds.
+ */
+export declare function ensureElectronRuntime(options: EnsureElectronOptions): Promise<string>;
 /** Options for {@link resolveDistroRipgrep}. */
 export interface ResolveRipgrepOptions {
     /** Target WSL distro name. */
@@ -274,6 +338,18 @@ export interface WslEnvironmentTransportOptions {
     maskInterop?: boolean;
     /** Physical paths to hide inside `bwrap`. */
     denyMasks?: BwrapDenyMasks;
+    /** Daemon runtime: official Node (default) or Linux Electron's matching Node mode. */
+    daemonRuntime?: DaemonRuntime;
+    /** Preinstalled Electron binary inside distro; empty provisions the pinned release. */
+    electronPath?: string;
+    /** Electron release to provision; empty follows the Host Electron version. */
+    electronVersion?: string;
+    /** Explicit archive SHA-256 for a non-pinned Electron release. */
+    electronSha256?: string;
+    /** Release download base; default GitHub Electron releases. */
+    electronSource?: string;
+    /** Expected Host V8 build (tests override; defaults to process.versions.v8). */
+    hostV8?: string;
     /** Node binary inside distro; defaults to `"node"`. */
     nodePath?: string;
     /** Install the pinned managed Node when the distro Node is missing/unsupported; default true. */
@@ -292,6 +368,8 @@ export interface WslEnvironmentTransportOptions {
     checkNode?: (signal?: AbortSignal) => Promise<string>;
     /** Override managed-Node resolution (tests); returns the Node path to launch. */
     ensureNode?: (signal?: AbortSignal) => Promise<string>;
+    /** Override Electron runtime verification/provision (tests); returns the Electron path. */
+    ensureElectron?: (signal?: AbortSignal) => Promise<string>;
     /** Override ripgrep lookup (tests). */
     resolveRipgrep?: (signal?: AbortSignal) => Promise<string | undefined>;
     /** Override bwrap usability probe (tests). */

@@ -677,6 +677,222 @@ export async function ensureDistroNode(options: EnsureDistroNodeOptions): Promis
   return managed;
 }
 
+
+/** Execution runtime that hosts the WSL daemon process. */
+export type DaemonRuntime = "node" | "electron";
+
+/** Known official Electron Linux archives with V8 15.2.124.45-electron.0 (DSH Electron 44.11.5). */
+const PINNED_ELECTRON_SHA256: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "44.11.5": {
+    "linux-x64": "765b846228245704d7796aaa8621b753cc5bbb9aec8d7ccd32c5fc268aa0348a",
+    "linux-arm64": "0bf637f2cecbd000a158d25b956b7982e30fd720a7537084f024a1a367f6cb11",
+  },
+};
+
+/** One official Electron Linux archive used as the Linux daemon runtime. */
+export interface ManagedElectronBuild {
+  readonly version: string;
+  readonly target: "linux-x64" | "linux-arm64";
+  readonly sha256: string;
+}
+
+/**
+ * Select the pinned Linux Electron archive for the distro architecture.
+ * Electron's Node mode uses the same V8 build as the Desktop Host, so
+ * `node:v8` exec-host frames stay compatible across Windows and Linux.
+ *
+ * @param arch - `uname -m` output.
+ * @param version - Electron version; empty uses the Host's Electron version.
+ * @param sha256 - optional explicit checksum for a non-pinned version/target.
+ * @returns archive identity.
+ */
+export function managedElectronBuildForArch(
+  arch: string,
+  version = "",
+  sha256 = "",
+): ManagedElectronBuild {
+  const normalized = arch.trim().toLowerCase();
+  const target = normalized === "x86_64" || normalized === "amd64"
+    ? "linux-x64"
+    : normalized === "aarch64" || normalized === "arm64"
+      ? "linux-arm64"
+      : undefined;
+  if (target === undefined) throw new RangeError(`environment-wsl: Electron runtime is not available for architecture "${arch || "unknown"}"`);
+  const resolvedVersion = version.trim() || String(process.versions.electron ?? "").trim();
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(resolvedVersion)) {
+    throw new RangeError(`environment-wsl: electronVersion must be an Electron release version when daemonRuntime is "electron" (Host Electron: ${JSON.stringify(process.versions.electron ?? null)})`);
+  }
+  const pinned = sha256.trim() || PINNED_ELECTRON_SHA256[resolvedVersion]?.[target] || "";
+  if (!DIGEST_RE.test(pinned)) {
+    throw new RangeError(`environment-wsl: no pinned Electron ${resolvedVersion} ${target} checksum is known; set electronSha256 from the official SHASUMS256.txt`);
+  }
+  return { version: resolvedVersion, target, sha256: pinned };
+}
+
+/** Official Electron release archive URL for one build. */
+export function managedElectronDownloadUrl(build: ManagedElectronBuild, source = "https://github.com/electron/electron/releases/download"): string {
+  return `${source.replace(/\/+$/u, "")}/v${build.version}/electron-v${build.version}-${build.target}.zip`;
+}
+
+/** Distro-side extraction script expecting the verified Electron zip on stdin. */
+export function managedElectronUploadScript(build: ManagedElectronBuild): string {
+  if (!DIGEST_RE.test(build.sha256)) throw new RangeError(`Invalid managed Electron sha256 digest "${build.sha256}".`);
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(build.version)) throw new RangeError(`Invalid managed Electron version "${build.version}".`);
+  const dir = `"$HOME/.cache/dsh-wsl/environment/electron/${build.version}/${build.target}"`;
+  const guard = homeSubpathSymlinkGuardLines(
+    "dsh_owned_cache",
+    [".cache", "dsh-wsl", "environment", "electron", build.version, build.target],
+    "dsh-managed-electron-cache",
+  );
+  return [
+    "set -e",
+    "umask 077",
+    ...guard,
+    `dir=${dir}`,
+    'target="$dir/electron"',
+    'stamp="$dir/archive.sha256"',
+    `if [ -x "$target" ] && [ "$(cat "$stamp" 2>/dev/null || true)" = "${build.sha256}" ]; then printf '%s' "$target"; exit 0; fi`,
+    'command -v unzip >/dev/null 2>&1 || { echo "environment-wsl: unzip is required to install the Electron runtime" >&2; exit 1; }',
+    'mkdir -p "$dir"',
+    'tmp="$dir/electron.tmp.$$.zip"',
+    'cat > "$tmp"',
+    'got=$(sha256sum "$tmp" | cut -d\' \' -f1)',
+    `[ "$got" = "${build.sha256}" ] || { rm -f "$tmp"; echo digest-mismatch >&2; exit 1; }`,
+    'unzip -q -o "$tmp" -d "$dir" >/dev/null',
+    'rm -f "$tmp"',
+    'chmod 0755 "$target"',
+    `printf '%s\\n' "${build.sha256}" > "$stamp"`,
+    'printf "%s" "$target"',
+  ].join("\n");
+}
+
+/** Cheap no-network check for an already verified Electron archive in the distro. */
+export function managedElectronCheckScript(build: ManagedElectronBuild): string {
+  if (!DIGEST_RE.test(build.sha256)) throw new RangeError(`Invalid managed Electron sha256 digest "${build.sha256}".`);
+  const dir = `"$HOME/.cache/dsh-wsl/environment/electron/${build.version}/${build.target}"`;
+  return `dir=${dir}; target="$dir/electron"; stamp="$dir/archive.sha256"; if [ -x "$target" ] && [ "$(cat "$stamp" 2>/dev/null || true)" = "${build.sha256}" ]; then printf '%s' "$target"; fi`;
+}
+
+/** Options for {@link installManagedElectron}. */
+export interface InstallManagedElectronOptions {
+  distro: string;
+  wslPath?: string;
+  version?: string;
+  sha256?: string;
+  source?: string;
+  signal?: AbortSignal;
+  arch?: string;
+  build?: ManagedElectronBuild;
+  runShell?: (script: string, signal?: AbortSignal) => Promise<string>;
+  copyArchive?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
+  fetchBytes?: (url: string, signal?: AbortSignal) => Promise<Buffer>;
+}
+
+/**
+ * Download the verified official Linux Electron zip on the Host and stream it
+ * into the distro's owned cache. Returns the Electron executable path.
+ */
+export async function installManagedElectron(options: InstallManagedElectronOptions): Promise<string> {
+  const wslPath = options.wslPath ?? DEFAULT_WSL_PATH;
+  const runShell = options.runShell
+    ?? ((script: string, signal?: AbortSignal) => runCapture([
+      ...wslCommand(wslPath),
+      ...(options.distro.length > 0 ? ["-d", options.distro] : []),
+      "--exec", "sh", "-c", script,
+    ], signal));
+  const arch = options.arch ?? (await runShell("uname -m", options.signal)).trim();
+  const build = options.build ?? managedElectronBuildForArch(arch, options.version, options.sha256);
+  const url = managedElectronDownloadUrl(build, options.source);
+  try {
+    const existing = (await runShell(managedElectronCheckScript(build), options.signal)).trim();
+    if (existing.length > 0) return existing;
+  } catch {
+    // A failed cache check falls through to the verified download/upload path.
+  }
+  const fetchBytes = options.fetchBytes ?? (async (target: string, signal?: AbortSignal) => {
+    const deadline = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+    const response = await fetch(target, { signal: signal === undefined ? deadline : AbortSignal.any([signal, deadline]) });
+    if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`);
+    return Buffer.from(await response.arrayBuffer());
+  });
+  const copyArchive = options.copyArchive
+    ?? ((script: string, bytes: Buffer, signal?: AbortSignal) => copyStdinToDistro(wslPath, options.distro, script, bytes, signal));
+  try {
+    const bytes = await fetchBytes(url, options.signal);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    if (digest !== build.sha256) throw new Error(`downloaded archive sha256 ${digest} does not match ${build.sha256}`);
+    const installed = (await copyArchive(managedElectronUploadScript(build), bytes, options.signal)).trim();
+    if (installed.length === 0) throw new Error("the Electron upload installer returned an empty path");
+    return installed;
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`environment-wsl: could not install Electron ${build.version} (${build.target}) in distro "${options.distro || "default"}": ${detail}. Install it manually and set electronPath.`);
+  }
+}
+
+/** Options for {@link ensureElectronRuntime}. */
+export interface EnsureElectronOptions {
+  distro: string;
+  wslPath?: string;
+  electronPath?: string;
+  electronVersion?: string;
+  electronSha256?: string;
+  electronSource?: string;
+  /** Expected Host V8 build; defaults to this process's V8 (Electron Host). */
+  expectedV8?: string;
+  signal?: AbortSignal;
+  run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
+  install?: (signal?: AbortSignal) => Promise<string>;
+}
+
+/**
+ * Prepare and verify the Linux Electron Node-mode runtime. Refuses a runtime
+ * whose V8 build differs from the Host, because rc.4 exec-host frames use
+ * `node:v8` serialization and cannot cross incompatible V8 builds.
+ */
+export async function ensureElectronRuntime(options: EnsureElectronOptions): Promise<string> {
+  const configured = options.electronPath?.trim() ?? "";
+  const runner = options.run ?? ((argv: string[], signal?: AbortSignal) => runCapture(argv, signal));
+  const electronPath = configured.length > 0
+    ? configured
+    : await (options.install ?? (() => installManagedElectron({
+      distro: options.distro,
+      wslPath: options.wslPath,
+      version: options.electronVersion,
+      sha256: options.electronSha256,
+      source: options.electronSource,
+      signal: options.signal,
+    })))(options.signal);
+  if (options.signal?.aborted) throw options.signal.reason;
+  const expectedV8 = (options.expectedV8 ?? String(process.versions.v8 ?? "")).trim();
+  let raw: string;
+  try {
+    raw = await runner([
+      ...wslCommand(options.wslPath ?? DEFAULT_WSL_PATH),
+      ...(options.distro.length > 0 ? ["-d", options.distro] : []),
+      "--exec", "env", "ELECTRON_RUN_AS_NODE=1", electronPath,
+      "-p", "JSON.stringify(process.versions)",
+    ], options.signal);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`environment-wsl: could not probe the Electron runtime at "${electronPath}": ${detail}`);
+  }
+  let versions: { electron?: unknown; v8?: unknown; node?: unknown };
+  try { versions = JSON.parse(raw.trim().split(/\r?\n/u).at(-1) ?? ""); }
+  catch { throw new Error(`environment-wsl: Electron runtime probe at "${electronPath}" did not return process.versions JSON: ${raw.trim().slice(0, 200)}`); }
+  if (typeof versions.electron !== "string" || typeof versions.v8 !== "string" || typeof versions.node !== "string") {
+    throw new Error(`environment-wsl: runtime at "${electronPath}" is not an Electron Node-mode executable`);
+  }
+  if (expectedV8.length === 0 || versions.v8 !== expectedV8) {
+    throw new Error(`environment-wsl: Electron runtime V8 ${JSON.stringify(versions.v8)} does not match Host V8 ${JSON.stringify(expectedV8)}; rc.4 exec-host node:v8 frames require the same V8 build. Use the Electron release matching the Desktop Host or keep daemonRuntime "node" where official Node is compatible.`);
+  }
+  if (!isSupportedDaemonNode(`v${versions.node}`)) {
+    throw new Error(`environment-wsl: Electron ${versions.electron} runtime Node v${versions.node} is outside the daemon range ${DAEMON_NODE_RANGE}`);
+  }
+  return electronPath;
+}
+
 /** Options for {@link resolveDistroRipgrep}. */
 export interface ResolveRipgrepOptions {
   /** Target WSL distro name. */
@@ -783,6 +999,18 @@ export interface WslEnvironmentTransportOptions {
   maskInterop?: boolean;
   /** Physical paths to hide inside `bwrap`. */
   denyMasks?: BwrapDenyMasks;
+  /** Daemon runtime: official Node (default) or Linux Electron's matching Node mode. */
+  daemonRuntime?: DaemonRuntime;
+  /** Preinstalled Electron binary inside distro; empty provisions the pinned release. */
+  electronPath?: string;
+  /** Electron release to provision; empty follows the Host Electron version. */
+  electronVersion?: string;
+  /** Explicit archive SHA-256 for a non-pinned Electron release. */
+  electronSha256?: string;
+  /** Release download base; default GitHub Electron releases. */
+  electronSource?: string;
+  /** Expected Host V8 build (tests override; defaults to process.versions.v8). */
+  hostV8?: string;
   /** Node binary inside distro; defaults to `"node"`. */
   nodePath?: string;
   /** Install the pinned managed Node when the distro Node is missing/unsupported; default true. */
@@ -801,6 +1029,8 @@ export interface WslEnvironmentTransportOptions {
   checkNode?: (signal?: AbortSignal) => Promise<string>;
   /** Override managed-Node resolution (tests); returns the Node path to launch. */
   ensureNode?: (signal?: AbortSignal) => Promise<string>;
+  /** Override Electron runtime verification/provision (tests); returns the Electron path. */
+  ensureElectron?: (signal?: AbortSignal) => Promise<string>;
   /** Override ripgrep lookup (tests). */
   resolveRipgrep?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** Override bwrap usability probe (tests). */
@@ -868,7 +1098,22 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
       context.signal.throwIfAborted();
 
       let nodeBinary = nodePath;
-      if (options.checkNode !== undefined) {
+      let runtimePrefix: string[] = [];
+      if (options.daemonRuntime === "electron") {
+        const ensureElectron = options.ensureElectron
+          ?? ((signal?: AbortSignal) => ensureElectronRuntime({
+            distro: options.distro,
+            wslPath,
+            electronPath: options.electronPath,
+            electronVersion: options.electronVersion,
+            electronSha256: options.electronSha256,
+            electronSource: options.electronSource,
+            expectedV8: options.hostV8,
+            signal,
+          }));
+        nodeBinary = await ensureElectron(context.signal);
+        runtimePrefix = ["env", "ELECTRON_RUN_AS_NODE=1"];
+      } else if (options.checkNode !== undefined) {
         // Compatibility seam: older tests/tests substitute a version probe and
         // keep launching the configured nodePath.
         await options.checkNode(context.signal);
@@ -1011,6 +1256,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         ));
       }
       distroArgv.push(
+        ...runtimePrefix,
         nodeBinary,
         stagedDaemon,
         "serve",

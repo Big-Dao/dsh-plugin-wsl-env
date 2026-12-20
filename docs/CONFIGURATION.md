@@ -49,6 +49,22 @@ provider installs the upstream pinned Node 24.22.3 into
 `~/.cache/dsh-wsl/environment/node/`; set `bootstrapNode: false` to require the
 distro's own Node instead.
 
+**V8-compatible runtime for rc.4 Desktop (opt-in)**: rc.4 `dsh-exec-host`
+sends frames with `node:v8`; the Windows Desktop Electron V8 is incompatible
+with official Linux Node. If selecting an execution host reports
+`Unable to deserialize cloned data`, set `daemonRuntime: electron` on the
+`environment-wsl-config` row (default remains `node`). Electron mode runs the
+daemon through the official Linux Electron executable with
+`ELECTRON_RUN_AS_NODE=1`, and fails closed unless its `process.versions.v8`
+exactly matches the Host's. `electronVersion` empty follows the Host Electron
+version (checksums for 44.11.5 linux-x64/arm64 are built in); other releases
+need `electronSha256`. `electronPath` may name an already-installed Electron
+binary inside the distro; otherwise the zip is downloaded from `electronSource`
+(default GitHub Electron releases), SHA-256 verified, and extracted to
+`~/.cache/dsh-wsl/environment/electron/<version>/<arch>/electron` (needs
+`unzip` in the distro; about 220 MB extracted). Use this only as an opt-in on
+rc.4 Desktop where Electron/node:v8 crosses the Host boundary.
+
 `tool-exec-host` keeps `allowHostSwitch: false`: a person picks the WSL host in
 the New Session option and the model treats it as its only machine. Only tools
 that declare execution-host support run there; [EXEC-HOST-TOOLS.md](EXEC-HOST-TOOLS.md)

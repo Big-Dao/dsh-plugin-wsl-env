@@ -91,9 +91,10 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
       return (registry?.list?.() ?? []).map((entry) => String(entry.handle)).filter((handle) => handle.startsWith("wsl-"));
     };
     const dispose = connection.fetch.register({ path: REMOTE_WORKSPACE_ENTRY_PATH, methods: ["POST"], requestBody: "buffered", fetch: handler });
-    const sessions = (ctx.get?.("sessions") ?? scope.get?.("sessions")) as { get?: (id: string) => unknown } | undefined;
-    const hosts = (ctx.get?.("toolExecHosts") ?? scope.get?.("toolExecHosts")) as { set?: (session: unknown, target: { host: string; cwd: string }) => Promise<unknown> } | undefined;
     const bindHandler = createRemoteWorkspaceBindHandler({ allowedHosts: hostList, bind: async (sessionId, host, remoteCwd) => {
+      // Resolve lazily: the Host services may mount after this route row.
+      const sessions = (ctx.get?.("sessions") ?? scope.get?.("sessions")) as { get?: (id: string) => unknown } | undefined;
+      const hosts = (ctx.get?.("toolExecHosts") ?? scope.get?.("toolExecHosts")) as { set?: (session: unknown, target: { host: string; cwd: string }) => Promise<unknown> } | undefined;
       if (typeof sessions?.get !== "function" || typeof hosts?.set !== "function") throw new Error("execution-host session binding is unavailable");
       const session = sessions.get(sessionId); if (session === undefined) throw new Error(`Session ${JSON.stringify(sessionId)} is not live`);
       await hosts.set(session, { host, cwd: remoteCwd });

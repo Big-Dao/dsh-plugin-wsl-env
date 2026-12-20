@@ -36,3 +36,27 @@ test("remote workspace browse route lists directories only for enabled WSL hosts
   assert.deepEqual(seen, [["wsl-ubuntu", undefined]]);
   response = await request({ host: "wsl-debian", path: "/" }); assert.equal(response.status, 403);
 });
+
+test("bind route resolves sessions and toolExecHosts lazily after the route mounts", async () => {
+  const mod = await import("../lib/remote-workspace-entry-route.js");
+  let ready = false;
+  /** @type {Array<[string, string, string]>} */
+  const calls = [];
+  /** @type {Map<string, any>} */
+  const routes = new Map();
+  const connection = { fetch: { register: (/** @type {any} */ route) => { routes.set(route.path, route); return () => {}; } } };
+  const root = {
+    get(/** @type {string} */ name) {
+      if (!ready) return undefined;
+      if (name === "sessions") return { get: (/** @type {string} */ id) => id === "live-session" ? { id } : undefined };
+      if (name === "toolExecHosts") return { set: async (/** @type {any} */ session, /** @type {any} */ target) => { calls.push([session.id, target.host, target.cwd]); } };
+      return undefined;
+    },
+    inject(/** @type {any} */ _deps, /** @type {any} */ cb) { cb({ get: (/** @type {string} */ name) => name === "connection" ? connection : root.get(name) }); },
+  };
+  mod.apply(root, { allowedHosts: ["wsl-ubuntu"] });
+  ready = true;
+  const route = routes.get(mod.REMOTE_WORKSPACE_BIND_PATH); assert.ok(route !== undefined);
+  const response = await route.fetch(new Request("http://local/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: "live-session", host: "wsl-ubuntu", remoteCwd: "/home/andy/Tests/remote-wsl" }) }));
+  assert.equal(response.status, 200); assert.deepEqual(calls, [["live-session", "wsl-ubuntu", "/home/andy/Tests/remote-wsl"]]);
+});

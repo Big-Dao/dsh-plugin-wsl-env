@@ -18,6 +18,11 @@ were part of the record.
 
 ### Added
 
+- **Experimental Layer B dedicated preset.** `examples/layer-b-preset.cordis.patch.yml`
+  derives from the pinned rc.4 standard preset with bound `tool-bash` enabled
+  and `tool-pwsh` disabled, and contains no plugin `wsl-shell`/`wsl-fs`/doctor
+  rows. Opt in only with the official exec-host bundle for remote WSL
+  placeholders; the ordinary Layer A default is unchanged.
 - **Opt-in matching-Electron V8 runtime for rc.4 WSL execution hosts.**
   `environment-wsl-config` and `environment-wsl` accept `daemonRuntime:
   "electron"`, `electronPath`, `electronVersion`, `electronSha256` and

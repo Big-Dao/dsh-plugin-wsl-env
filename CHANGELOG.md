@@ -18,6 +18,10 @@ were part of the record.
 
 ### Added
 
+- **`present` enabled for remote WSL workspaces (B2).** rc.4 present reads
+  through routed `ctx.fs` and records artifacts served via `workspaceFiles`, so
+  it no longer enters the Host-only deny set; `run_code`, `lsp` and
+  `document_*` remain fail-closed.
 - **Fail-closed guard extended to all Host-only tools for remote WSL sessions
   (B3).** Besides `run_code`, `present`, `lsp` and `document_*` now return the
   explicit deny decision for remote placeholder Sessions instead of running

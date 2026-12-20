@@ -14,10 +14,11 @@ test("run_code is denied only for remote workspace placeholders", () => {
   writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-test", cwd: "/home/u/project", directory: "project" }));
   try {
     const config = { remoteWorkspaceStore: store };
-    for (const tool of ["run_code", "present", "lsp", "document_render", "document_convert", "document_recalculate"]) {
+    for (const tool of ["run_code", "lsp", "document_render", "document_convert", "document_recalculate"]) {
       assert.match(remoteRunCodeDenial(config, tool, placeholder) ?? "", new RegExp(`${tool} is disabled for remote WSL workspace`, "u"));
     }
     assert.equal(remoteRunCodeDenial(config, "read", placeholder), undefined);
+    assert.equal(remoteRunCodeDenial(config, "present", placeholder), undefined);
     assert.equal(remoteRunCodeDenial(config, "present", root), undefined);
     assert.equal(remoteRunCodeDenial(config, "run_code", root), undefined);
     assert.equal(remoteRunCodeDenial({ remoteWorkspaceStore: "" }, "run_code", placeholder), undefined);
@@ -40,11 +41,12 @@ test("pre-execute hook returns deny for Host-only tools on remote sessions only"
     const call = (/** @type {string} */ name, /** @type {string} */ cwd) => ({ name, agent: { session: { header: { cwd } } } });
     let forwarded = 0;
     const next = async () => { forwarded += 1; return { kind: "allow" }; };
-    assert.equal((await hook(call("present", placeholder), next)).kind, "deny");
+    assert.equal((await hook(call("present", placeholder), next)).kind, "allow");
+    assert.equal((await hook(call("lsp", placeholder), next)).kind, "deny");
     assert.equal((await hook(call("document_render", placeholder), next)).kind, "deny");
     assert.equal((await hook(call("read", placeholder), next)).kind, "allow");
     assert.equal((await hook(call("present", root), next)).kind, "allow");
-    assert.equal(forwarded, 2);
+    assert.equal(forwarded, 3);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

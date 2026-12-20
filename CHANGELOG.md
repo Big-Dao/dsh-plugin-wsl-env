@@ -18,6 +18,14 @@ were part of the record.
 
 ### Added
 
+- **WSL-hosted private git snapshot/diff core (B1 diff foundation).**
+  `RemoteGitSnapshots` defines daemon-side snapshot/diff/blob/cleanup functions
+  over official exec-host runs. Snapshot creates a private `/tmp` index/object
+  store inside the distro, seeds it from the repository index, captures the
+  whole worktree and returns the tree id; diff-tree reads from both private
+  object sets; blob reads enforce a byte cap. Repository index/objects remain
+  untouched; a real daemon + git repository test verifies snapshots, numstat
+  diff, blob text and scratch cleanup.
 - **Next-line remote-workspace contract canary.** `check-upstream-contract`
   now audits upstream's remote workspace sources when present: `Config.workspaces`,
   the `<store>/<id>.json` marker/layout used by the placeholder router,

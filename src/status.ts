@@ -61,7 +61,7 @@ import { listDistros, listRunningDistros, partitionWslDistros } from "./wsl.js";
 import { digestReport, sectionOf, type DoctorDigest, type DoctorReportLike } from "./wsl-doctor-tool.js";
 import { runDoctorCli } from "./wsl-doctor-command.js";
 import { mergeAutoPresetSeam } from "./doctor-live.js";
-import { runtimePreparationSnapshots, type RuntimePreparationEvent } from "./environment-wsl-core.js";
+import { runtimePreparationSnapshots, workspaceChangesDiagnosticSnapshots, type RuntimePreparationEvent, type WorkspaceChangesDiagnostic } from "./environment-wsl-core.js";
 import { installMessagesLocale, messagesLocale, t } from "./messages.js";
 import { mergeTakeoverReport, takeoverSnapshot, type TakeoverSnapshot } from "./takeover-report.js";
 
@@ -237,6 +237,8 @@ export interface RemoteWorkspaceHealth {
   fileBridge: boolean;
   /** Bound official execution-host tools can be selected and assigned. */
   toolBridge: boolean;
+  /** Latest non-secret workspace-change recorder stage per Session. */
+  workspaceChanges: WorkspaceChangesDiagnostic[];
 }
 
 /** The answer to a clear request. */
@@ -820,6 +822,7 @@ export function remoteWorkspaceHealth(ctx: StatusContext): RemoteWorkspaceHealth
     runtime: runtimePreparationSnapshots(),
     fileBridge: hosts.length > 0 && typeof fs?.listDir === "function" && typeof fs?.resolve === "function",
     toolBridge: typeof tools?.set === "function" && typeof tools?.selectionOf === "function",
+    workspaceChanges: workspaceChangesDiagnosticSnapshots(),
   };
 }
 

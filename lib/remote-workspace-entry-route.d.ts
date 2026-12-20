@@ -12,6 +12,7 @@ export declare const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspac
 export declare const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
 export declare const REMOTE_WORKSPACE_BROWSE_PATH = "/api/wsl-env/remote-workspaces/browse";
 export declare const REMOTE_WORKSPACE_RESOLVE_PATH = "/api/wsl-env/remote-workspaces/resolve";
+export declare const REMOTE_WORKSPACE_RUNTIME_PATH = "/api/wsl-env/remote-workspaces/runtime";
 interface ConnectionRoute {
     readonly path: string;
     readonly methods: readonly string[];

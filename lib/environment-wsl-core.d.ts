@@ -235,6 +235,23 @@ export declare function managedElectronDownloadUrl(build: ManagedElectronBuild, 
 export declare function managedElectronUploadScript(build: ManagedElectronBuild): string;
 /** Cheap no-network check for an already verified Electron archive in the distro. */
 export declare function managedElectronCheckScript(build: ManagedElectronBuild): string;
+/** User-facing preparation phase for the managed Electron runtime. */
+export type RuntimePreparationPhase = "checking" | "downloading" | "verifying" | "installing" | "probing" | "ready" | "error";
+/** Progress event emitted while preparing a distro's Electron runtime. */
+export interface RuntimePreparationEvent {
+    distro: string;
+    phase: RuntimePreparationPhase;
+    loadedBytes?: number;
+    totalBytes?: number;
+    message?: string;
+    timestamp: number;
+}
+/** Record and publish one runtime preparation event. @param event - progress to store. */
+export declare function reportRuntimeProgress(event: RuntimePreparationEvent): void;
+/** Return the latest runtime preparation state for each distro. */
+export declare function runtimePreparationSnapshots(): RuntimePreparationEvent[];
+/** Clear all in-memory preparation state (tests / plugin reload). */
+export declare function resetRuntimePreparation(): void;
 /** Options for {@link installManagedElectron}. */
 export interface InstallManagedElectronOptions {
     distro: string;
@@ -248,6 +265,7 @@ export interface InstallManagedElectronOptions {
     runShell?: (script: string, signal?: AbortSignal) => Promise<string>;
     copyArchive?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
     fetchBytes?: (url: string, signal?: AbortSignal) => Promise<Buffer>;
+    onProgress?: (event: Omit<RuntimePreparationEvent, "distro" | "timestamp">) => void;
 }
 /**
  * Download the verified official Linux Electron zip on the Host and stream it
@@ -267,6 +285,7 @@ export interface EnsureElectronOptions {
     signal?: AbortSignal;
     run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
     install?: (signal?: AbortSignal) => Promise<string>;
+    onProgress?: InstallManagedElectronOptions["onProgress"];
 }
 /**
  * Prepare and verify the Linux Electron Node-mode runtime. Refuses a runtime
@@ -370,6 +389,8 @@ export interface WslEnvironmentTransportOptions {
     ensureNode?: (signal?: AbortSignal) => Promise<string>;
     /** Override Electron runtime verification/provision (tests); returns the Electron path. */
     ensureElectron?: (signal?: AbortSignal) => Promise<string>;
+    /** Progress reporter for managed Electron runtime checks/downloads. */
+    onRuntimeProgress?: (event: RuntimePreparationEvent) => void;
     /** Override ripgrep lookup (tests). */
     resolveRipgrep?: (signal?: AbortSignal) => Promise<string | undefined>;
     /** Override bwrap usability probe (tests). */

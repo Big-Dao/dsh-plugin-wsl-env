@@ -18,6 +18,13 @@ were part of the record.
 
 ### Added
 
+- **Managed Electron runtime preparation is observable in the wizard.**
+  The transport now reports checking/downloading byte progress/verifying/
+  installing/probing/ready/error events; `GET /api/wsl-env/remote-workspaces/runtime`
+  exposes them. While creating, the remote workspace wizard polls and shows
+  download MB/percentage and phase-specific failures. Default fetch streams
+  the archive so progress is live; cache hits report ready without download.
+  Progress is advisory in-memory state and never blocks preparation.
 - **Remote workspace wizard shows stages and recovers from partial failure.**
   Creation reports placeholder → workspace registration → session creation →
   host binding. Retrying reuses an existing workspace at the same placeholder

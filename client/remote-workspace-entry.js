@@ -6,7 +6,7 @@ import { service } from "./shared.js";
  * @param {{ useTranslate: (ctx: ClientContext) => ClientTranslate, Btn: (props: ClientBtnProps) => unknown }} deps - translate hook and button.
  */
 export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
-  const h = react.createElement; const { useState } = react;
+  const h = react.createElement; const { useState, useEffect } = react;
   /** @param {{ ctx: ClientContext }} props */
   function RemoteWorkspaceEntry({ ctx }) {
     const t = /** @type {(key: string) => string} */ (useTranslate(ctx));
@@ -14,6 +14,20 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
     const [cwd, setCwd] = useState("");
     const [busy, setBusy] = useState(false);
     const [stage, setStage] = useState(/** @type {string | null} */ (null));
+    const [runtime, setRuntime] = useState(/** @type {{ phase?: string, loadedBytes?: number, totalBytes?: number, message?: string } | null} */ (null));
+    useEffect(() => {
+      if (!busy) return undefined;
+      let cancelled = false;
+      /** @type {ReturnType<typeof setTimeout> | undefined} */
+      let timer;
+      const poll = async () => {
+        try { const r = await fetch("/api/wsl-env/remote-workspaces/runtime"); const v = /** @type {{ runtime?: Array<{distro?: string, phase?: string, loadedBytes?: number, totalBytes?: number, message?: string}> }} */ (await r.json()); const current = (v.runtime ?? []).find((entry) => entry.distro === (distro.trim() || "default")); if (!cancelled) setRuntime(current ?? null); } catch { /* progress is advisory */ }
+        if (!cancelled) timer = setTimeout(() => { void poll(); }, 500);
+      };
+      void poll();
+      return () => { cancelled = true; if (timer !== undefined) clearTimeout(timer); };
+    }, [busy, distro]);
+    const runtimeLabel = runtime === null ? null : runtime.phase === "downloading" ? `${t("remoteEntry.runtime.downloading")} ${runtime.loadedBytes === undefined ? "" : (runtime.loadedBytes / 1048576).toFixed(1)}${runtime.totalBytes === undefined ? "" : ` / ${(runtime.totalBytes / 1048576).toFixed(1)}`} MB${runtime.totalBytes ? ` (${Math.min(100, Math.floor((runtime.loadedBytes ?? 0) * 100 / runtime.totalBytes))}%)` : ""}` : runtime.phase === "error" ? `${t("remoteEntry.runtime.error")} ${runtime.message ?? ""}` : runtime.phase === "ready" ? t("remoteEntry.runtime.ready") : t(`remoteEntry.runtime.${runtime.phase ?? "checking"}`);
     const [error, setError] = useState(/** @type {string | null} */ (null));
     const [done, setDone] = useState(/** @type {string | null} */ (null));
     const [listingPath, setListingPath] = useState(/** @type {string | null} */ (null));
@@ -31,7 +45,7 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
       finally { setBrowsing(false); }
     };
     const submit = async () => {
-      setBusy(true); setError(null); setDone(null);
+      setBusy(true); setError(null); setDone(null); setRuntime(null);
       const workspaces = service(ctx, "workspaces");
       /** @type {string | undefined} */
       let workspaceId;
@@ -86,6 +100,7 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
       ),
       h("div", { style: { fontSize: 12, opacity: .65, marginBottom: 14 } }, t("remoteEntry.keepFiles")),
       busy && stage !== null ? h("div", { role: "status", "aria-live": "polite", style: { marginBottom: 10, fontSize: 12.5, opacity: .8 } }, stage) : null,
+      busy && runtimeLabel !== null ? h("div", { role: "status", "aria-live": "polite", style: { marginBottom: 10, fontSize: 12.5, opacity: .8 } }, runtimeLabel) : null,
       error === null ? null : h("div", { role: "alert", style: { color: "var(--dsh-danger, #e06c75)", marginBottom: 12, fontSize: 12.5 } }, error),
       done === null ? null : h("div", { style: { color: "var(--dsh-success, #98c379)", marginBottom: 12, fontSize: 12.5 } }, done),
       h(Btn, { label: busy ? t("remoteEntry.busy") : t("remoteEntry.create"), primary: true, disabled: busy || cwd.trim().length === 0 || distro.trim().length === 0, onClick: () => { void submit(); } }),

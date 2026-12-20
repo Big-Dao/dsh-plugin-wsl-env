@@ -18,6 +18,11 @@ were part of the record.
 
 ### Added
 
+- **Remote file-watch refresh test and recorded B1 diff gap.** The root fs
+  remote route now has a polling invalidation test. The convergence plan
+  records that upstream workspace-changes still performs Host `fs` scratch
+  writes/captures around git, so remote turn change summaries/diffs need a
+  dedicated remote snapshot design rather than a git spawn rewrite alone.
 - **Remote workspace search through the WSL execution host.** `subprocess-wsl` /
   `subprocess` accepts `remoteWorkspaceStore`; ripgrep spawns whose cwd is an
   official remote-workspace placeholder run `rg` read-only through the mapped

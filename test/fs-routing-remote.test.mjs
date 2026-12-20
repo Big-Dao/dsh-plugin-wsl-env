@@ -27,6 +27,7 @@ function remoteInfo(localPath) {
 function routerFixture() {
   /** @type {Array<{ op: string, path: string }>} */
   const calls = [];
+  const state = { size: 5 };
   const router = {
     /** @param {string} localPath */
     async resolve(localPath) {
@@ -37,7 +38,7 @@ function routerFixture() {
       calls.push({ op: "stat", path: localPath });
       const mapped = remoteInfo(localPath);
       if (localPath.endsWith("/missing")) return { location: mapped, path: mapped.remotePath, exists: false };
-      return { path: mapped.remotePath, exists: true, type: localPath === PLACEHOLDER ? "directory" : "file", size: 5 };
+      return { path: mapped.remotePath, exists: true, type: localPath === PLACEHOLDER ? "directory" : "file", size: state.size };
     },
     /** @param {string} localPath */
     async lstatPath(localPath) {
@@ -75,7 +76,7 @@ function routerFixture() {
   fs.remoteFilesRegistry = registry;
   fs.remoteFiles = router;
   fs.routeContext = { get: (/** @type {string} */ name) => name === "execHosts" ? registry : undefined };
-  return { fs, calls };
+  return { fs, calls, state };
 }
 
 const target = (/** @type {string} */ local) => ({ targetKey: local, displayPath: local });
@@ -121,4 +122,23 @@ test("root fs refuses writes to remote workspace placeholders and ignores non-pl
   // Non-remote stat falls through to the inherited LocalFileSystem path; this
   // fixture has no real backend state, so reaching that path is not asserted.
   assert.equal(await fs.remoteFiles.resolve("/tmp/not-remote"), undefined);
+});
+
+test("remote workspace watch polls metadata and invalidates on a changed remote version", async () => {
+  const { fs, state } = routerFixture();
+  const controller = new AbortController();
+  /** @type {() => void} */
+  let resolveChanged = () => {};
+  const changed = new Promise((resolve) => { resolveChanged = () => { resolve(undefined); }; });
+  const dispose = await fs.watch(target(join(PLACEHOLDER, "hello.md")), (/** @type {Error | undefined} */ error) => {
+    assert.equal(error, undefined);
+    resolveChanged();
+  }, controller.signal);
+  state.size = 6;
+  await Promise.race([
+    changed,
+    new Promise((_resolve, reject) => setTimeout(() => reject(new Error("remote watch did not invalidate")), 2500)),
+  ]);
+  await dispose();
+  controller.abort();
 });

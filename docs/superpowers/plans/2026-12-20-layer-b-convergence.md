@@ -77,6 +77,42 @@ Invariants:
    + WSL host is rejected or clearly switched away; a WSL workspace executes;
    host/cwd/distro mismatch never falls back locally.
 
+## B1 progress (2026-12-20)
+
+Implemented and verified:
+
+- `WslRemoteWorkspaceFiles` uses the official rc.4 `execHosts.define` +
+  daemon `env.files` APIs for read-only list/lstat/stat/readText/readBytes and
+  `runCommand`; the real `dsh-exec-host/daemon.js` composition test covers
+  result validation, symlinks, truncation and rg output.
+- `RemoteWorkspaceFilesRouter` reads the official `<store>/<id>.json` marker
+  and maps local placeholder paths to the same distro's WSL paths.
+  `fs-routing.remoteWorkspaceStore` now serves root `ctx.fs`
+  stat/lstat/listDir/read/readBytes/readByteRange/streamText, refuses every
+  mutation and watches remote metadata by 1-second polling into `fs/observed`.
+- `subprocess-wsl.remoteWorkspaceStore` routes `workspace-files.search`
+  placeholder rg spawns through `exec-host-files.runCommand` on the WSL
+  execution host; the synthetic `SubprocessHandle` exposes a stdout stream,
+  collected stderr and exit facts.
+- These paths use only APIs available in rc.4; the official remote-workspace
+  entry still waits for the next pin.
+
+### Open gap: host coupling in turn change summaries / diffs
+
+Upstream `packages/deliverables/workspace-changes` is not just a `git`
+subprocess: `locateGitWorkspace` performs Host Node `copyFile`/`mkdtemp`/`rm`,
+`recorder` writes scratch and captured copies with Host `fs` and opens
+`workspace.root` directly, and capture/compare open Host paths. Routing git
+spawns to WSL alone does not fix those Host filesystem calls, which still fail
+or fall back to the read-only Windows placeholder for remote Linux roots.
+
+Turn change summaries and deliverable diffs therefore need a dedicated remote
+snapshot design (for example a plugin-owned remote snapshot service, or an
+upstream-injectable remote workspace-changes backend). They cannot be fixed
+by extending the existing `gitSpawnRewrite`. Until that lands, record this as
+the remaining B1 gap: file tree, preview, search and file-watch refresh
+already read the WSL source.
+
 ## Out of scope for this round
 
 - Do not pre-write production code against unpublished master APIs; record

@@ -37,6 +37,8 @@ import { isDefaultDistro, pinnedDistro } from "./distro-route.js";
 import { sharedAgent } from "./agent-shared.js";
 import { scanListeningPorts } from "./ports.js";
 import { currentUpdateFact, updateFactMessage } from "./update-check.js";
+import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
 
 /**
  * One Windows path as the POSIX side sees it through the default automount
@@ -107,6 +109,8 @@ export const Config = z.object({
    * and so a machine whose stock `wsl.exe` is gone can still answer.
    */
   wslPath: z.string().default("wsl.exe"),
+  /** Official remote-workspace placeholder store; empty ignores placeholder cwds. */
+  remoteWorkspaceStore: z.string().default(""),
 });
 
 /** The config schema's validated output. */
@@ -117,6 +121,8 @@ interface ShellEnvConfig {
   portsRefreshMs?: number;
   /** The transport this row's probes and scans run through. */
   wslPath?: string;
+  /** Official remote-workspace placeholder store. */
+  remoteWorkspaceStore?: string;
 }
 
 /**
@@ -414,13 +420,29 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
   };
 
   const lifecycle = ctx as unknown as ShellEnvLifecycle;
+  const remoteStore = (config.remoteWorkspaceStore ?? "").trim();
+  const distroOf = (cwd: string): string | undefined => {
+    const parsed = uncToPosix(cwd);
+    if (parsed !== undefined) return parsed.distro;
+    if (remoteStore.length === 0) return undefined;
+    let mapped;
+    try { mapped = mapRemoteWorkspaceLocalPathSync(remoteStore, cwd); } catch { return undefined; }
+    if (mapped === undefined) return undefined;
+    const registry = ctx.get("execHosts") as { handle?: (name: string) => string; get?: (handle: string) => { displayName?: string } | undefined } | undefined;
+    try {
+      const handle = registry?.handle?.(mapped.host) ?? mapped.host;
+      const display = registry?.get?.(handle)?.displayName?.trim();
+      if (display !== undefined && display.length > 0) return display;
+    } catch { /* fall through to the default handle convention */ }
+    return distroFromWslHandle(mapped.host) || undefined;
+  };
   const consider = (agent: ShellEnvAgent | undefined) => {
     if (disposed) return;
-    const parsed = uncToPosix(String(agent?.session?.header?.cwd ?? ""));
-    if (parsed === undefined) return;
-    if (pinned !== undefined && parsed.distro.toLowerCase() !== pinned.toLowerCase()) return;
-    if (isDefaultDistro(configured) && defaultName !== undefined && parsed.distro.toLowerCase() !== defaultName.toLowerCase()) return;
-    const distro = canonicalDistro(parsed.distro);
+    const named = distroOf(String(agent?.session?.header?.cwd ?? ""));
+    if (named === undefined) return;
+    if (pinned !== undefined && named.toLowerCase() !== pinned.toLowerCase()) return;
+    if (isDefaultDistro(configured) && defaultName !== undefined && named.toLowerCase() !== defaultName.toLowerCase()) return;
+    const distro = canonicalDistro(named);
     void ensureFacts(distro);
     ensurePorts(distro);
   };
@@ -440,9 +462,8 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
     variables,
     resolve: (execution) => {
       const cwd = execution?.agent?.session?.header?.cwd;
-      const parsed = uncToPosix(String(cwd ?? ""));
-      if (parsed === undefined) return {};
-      const named = parsed.distro;
+      const named = distroOf(String(cwd ?? ""));
+      if (named === undefined) return {};
       if (pinned !== undefined && named.toLowerCase() !== pinned.toLowerCase()) return {};
       if (isDefaultDistro(configured) && defaultName !== undefined && named.toLowerCase() !== defaultName.toLowerCase()) return {};
       const canonical = canonicalDistro(named);

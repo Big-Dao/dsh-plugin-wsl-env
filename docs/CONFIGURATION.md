@@ -68,6 +68,8 @@ shipped in the npm package).
 `file-reference-wsl` also reads the same `remoteWorkspaceStore`, so `@` file
 references for a remote placeholder workspace use the routed root `ctx.fs`
 index; keep that store equal to `client-ui-exec-host.workspaces`.
+`wsl-shell-env` reads the same key to derive the distro from the placeholder
+marker and contributes `DSH_WSL_DISTRO`/home/shell/ports facts.
 
 In the tables below, **shipped** marks a value explicitly set in the bundled
 row. Other values are schema defaults. An omitted key uses the schema default.

@@ -18,6 +18,13 @@ were part of the record.
 
 ### Added
 
+- **Experimental Remote WSL workspace wizard UI (first pass).**
+  `client/remote-workspace-entry.js` exposes a dedicated sidebar entry only
+  when `remote.execHostOption` is mounted. It asks for a WSL distro and native
+  project directory, calls `POST /api/wsl-env/remote-workspaces`, then registers
+  the returned placeholder with official `workspaces.create({path})`. Slots
+  are not exposed in ordinary Layer A profiles; directory picker integration,
+  automatic remote session preset binding and real UI validation remain TODO.
 - **Remote WSL workspace entry service foundation.** New internal
   `remote-workspace-entry` module plans a deterministic placeholder from a
   WSL host and native project directory, rejects Windows/`/mnt`/foreign hosts,

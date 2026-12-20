@@ -177,6 +177,15 @@
 - id: file-reference-local
   disabled: true
 
+- id: workspace-changes
+  disabled: true
+
+- insert:
+    - id: workspace-changes-wsl
+      name: 'dsh-plugin-wsl-env/workspace-changes-wsl'
+      config:
+        remoteWorkspaceStore: ''
+
 # The GUI file service keeps the shipped `workspace-files` row: its client half
 # is the browser `file` resource provider the Sidebar previews need, and a
 # server-only replacement drops it (docs/LIMITATIONS.md). The shipped service

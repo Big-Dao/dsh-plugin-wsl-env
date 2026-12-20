@@ -91,7 +91,9 @@ function diffLines(text: string): string[] {
 export function compareRemoteText(before: string | null, after: string | null, timeoutMs = 100): RemoteTextComparison {
   const oldText = terminated(before ?? "");
   const newText = terminated(after ?? "");
-  const patch = structuredPatch("", "", oldText, newText, undefined, undefined, { context: 3, timeout: timeoutMs });
+  const patch = timeoutMs <= 0
+    ? undefined
+    : structuredPatch("", "", oldText, newText, undefined, undefined, { context: 3, timeout: timeoutMs });
   let hunks: RemoteDiffHunk[];
   let coarse = false;
   if (patch === undefined) {

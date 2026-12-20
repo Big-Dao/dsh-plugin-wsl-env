@@ -435,6 +435,19 @@ export const en = {
   "policy.preset.kube": "Kubernetes (~/.kube)",
   "policy.preset.docker": "Docker (~/.docker)",
   "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)",
+  "remoteEntry.title": "Remote WSL workspace (experimental)",
+  "remoteEntry.subtitle": "Connect a project in WSL to DSH. Files stay in their original directory; tools run inside WSL.",
+  "remoteEntry.distro": "WSL distro",
+  "remoteEntry.cwd": "WSL project directory",
+  "remoteEntry.keepFiles": "Files stay in their WSL directory; nothing is copied or moved.",
+  "remoteEntry.create": "Create and add workspace",
+  "remoteEntry.busy": "Creating…",
+  "remoteEntry.done": "Workspace added. Open it from the workspace list; experimental remote mode is selected automatically.",
+  "remoteEntry.failed": "Could not create the remote workspace.",
+  "remoteEntry.workspacesUnavailable": "Workspace service is unavailable.",
+  "remoteEntry.betaNote": "Experimental: shell and file tools run in WSL; some features are not supported yet.",
+  "remoteEntry.nav": "Remote WSL (experimental)",
+
 };
 
 /** The Chinese catalog; every key mirrors `en`. @type {Record<string, string>} */
@@ -854,4 +867,17 @@ export const zh = {
   "policy.preset.kube": "Kubernetes (~/.kube)",
   "policy.preset.docker": "Docker (~/.docker)",
   "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)",
+  "remoteEntry.title": "远程 WSL 工作区（实验）",
+  "remoteEntry.subtitle": "把 WSL 里的项目接入 DSH：文件仍在原目录，工具在 WSL 中运行。",
+  "remoteEntry.distro": "WSL 发行版",
+  "remoteEntry.cwd": "WSL 项目目录",
+  "remoteEntry.keepFiles": "文件留在 WSL 原目录，不复制、不移动。",
+  "remoteEntry.create": "创建并添加工作区",
+  "remoteEntry.busy": "正在创建…",
+  "remoteEntry.done": "工作区已添加。请从工作区列表打开；实验远程模式会自动选中。",
+  "remoteEntry.failed": "无法创建远程工作区。",
+  "remoteEntry.workspacesUnavailable": "工作区服务不可用。",
+  "remoteEntry.betaNote": "实验功能：shell 与文件工具在 WSL 中运行，部分功能暂未支持。",
+  "remoteEntry.nav": "远程 WSL（实验）",
+
 };

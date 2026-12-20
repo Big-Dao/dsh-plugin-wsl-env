@@ -226,6 +226,7 @@ type ClientWorkspaceEntry = { workspaceId: string; path: string; sessionIds: str
 type ClientWorkspaceSnapshot = { phase?: string; items: ClientWorkspaceEntry[] };
 
 interface ClientWorkspacesService {
+  create?: (input: { path: string }) => Promise<unknown>;
   list: {
     getSnapshot: () => ClientWorkspaceSnapshot;
     subscribe: (listener: () => void) => () => void;
@@ -279,7 +280,7 @@ interface ClientMenuDefinition {
 }
 
 type ClientContextMenuRegistry = { register: (definition: ClientMenuDefinition) => unknown };
-type ClientScope = { get: (name: string) => unknown; effect: (callback: () => unknown, label?: string) => unknown; contextMenus: ClientContextMenuRegistry; sessions: ClientSessionsService };
+type ClientScope = { get: (name: string) => unknown; effect: (callback: () => unknown, label?: string) => unknown; contextMenus: ClientContextMenuRegistry; sessions: ClientSessionsService; slots: ClientSlots };
 type ClientContext = ClientServiceHost & { slots: ClientSlots; inject: (dependencies: readonly string[], callback: (scope: ClientScope) => void) => unknown };
 type ClientPromptRequest = { workspaceId: string; path: string };
 

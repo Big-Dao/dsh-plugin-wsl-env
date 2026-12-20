@@ -585,7 +585,19 @@
     "policy.preset.gh": "GitHub CLI (~/.config/gh)",
     "policy.preset.kube": "Kubernetes (~/.kube)",
     "policy.preset.docker": "Docker (~/.docker)",
-    "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)"
+    "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)",
+    "remoteEntry.title": "Remote WSL workspace (experimental)",
+    "remoteEntry.subtitle": "Connect a project in WSL to DSH. Files stay in their original directory; tools run inside WSL.",
+    "remoteEntry.distro": "WSL distro",
+    "remoteEntry.cwd": "WSL project directory",
+    "remoteEntry.keepFiles": "Files stay in their WSL directory; nothing is copied or moved.",
+    "remoteEntry.create": "Create and add workspace",
+    "remoteEntry.busy": "Creating…",
+    "remoteEntry.done": "Workspace added. Open it from the workspace list; experimental remote mode is selected automatically.",
+    "remoteEntry.failed": "Could not create the remote workspace.",
+    "remoteEntry.workspacesUnavailable": "Workspace service is unavailable.",
+    "remoteEntry.betaNote": "Experimental: shell and file tools run in WSL; some features are not supported yet.",
+    "remoteEntry.nav": "Remote WSL (experimental)"
   };
   var zh = {
     "panel.title": "WSL 环境",
@@ -1002,7 +1014,19 @@
     "policy.preset.gh": "GitHub CLI (~/.config/gh)",
     "policy.preset.kube": "Kubernetes (~/.kube)",
     "policy.preset.docker": "Docker (~/.docker)",
-    "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)"
+    "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)",
+    "remoteEntry.title": "远程 WSL 工作区（实验）",
+    "remoteEntry.subtitle": "把 WSL 里的项目接入 DSH：文件仍在原目录，工具在 WSL 中运行。",
+    "remoteEntry.distro": "WSL 发行版",
+    "remoteEntry.cwd": "WSL 项目目录",
+    "remoteEntry.keepFiles": "文件留在 WSL 原目录，不复制、不移动。",
+    "remoteEntry.create": "创建并添加工作区",
+    "remoteEntry.busy": "正在创建…",
+    "remoteEntry.done": "工作区已添加。请从工作区列表打开；实验远程模式会自动选中。",
+    "remoteEntry.failed": "无法创建远程工作区。",
+    "remoteEntry.workspacesUnavailable": "工作区服务不可用。",
+    "remoteEntry.betaNote": "实验功能：shell 与文件工具在 WSL 中运行，部分功能暂未支持。",
+    "remoteEntry.nav": "远程 WSL（实验）"
   };
 
   // client/i18n.js
@@ -3845,6 +3869,68 @@
     return { consentPrompt: prompt, PresetConsentPrompt, installPresetConsentGuards };
   }
 
+  // client/remote-workspace-entry.js
+  function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
+    const h = react.createElement;
+    const { useState } = react;
+    function RemoteWorkspaceEntry({ ctx }) {
+      const t = (
+        /** @type {(key: string) => string} */
+        useTranslate(ctx)
+      );
+      const [distro, setDistro] = useState("ubuntu");
+      const [cwd, setCwd] = useState("");
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState(
+        /** @type {string | null} */
+        null
+      );
+      const [done, setDone] = useState(
+        /** @type {string | null} */
+        null
+      );
+      const submit = async () => {
+        setBusy(true);
+        setError(null);
+        setDone(null);
+        try {
+          const host = `wsl-${distro.trim()}`;
+          const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
+          const body = (
+            /** @type {{ path?: string, error?: string }} */
+            await response.json().catch(() => ({}))
+          );
+          if (!response.ok || typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
+          const workspaces = service(ctx, "workspaces");
+          if (workspaces === void 0 || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
+          await workspaces.create({ path: body.path });
+          setDone(t("remoteEntry.done"));
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : String(failure));
+        } finally {
+          setBusy(false);
+        }
+      };
+      const field = { width: "100%", boxSizing: "border-box", padding: "7px 9px", borderRadius: 8, border: "1px solid rgba(128,128,128,.4)", background: "transparent", color: "inherit", fontSize: 13 };
+      return h(
+        "div",
+        { style: { padding: "24px 28px", maxWidth: 620 } },
+        h("div", { style: { fontSize: 20, fontWeight: 600 } }, t("remoteEntry.title")),
+        h("div", { style: { fontSize: 12.5, opacity: 0.65, marginTop: 4, marginBottom: 18 } }, t("remoteEntry.subtitle")),
+        h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.distro"), h("input", { value: distro, onChange: (e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } })),
+        h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("input", { value: cwd, placeholder: "/home/you/project", onChange: (e) => setCwd(e.target.value), style: { ...field, marginTop: 4 } })),
+        h("div", { style: { fontSize: 12, opacity: 0.65, marginBottom: 14 } }, t("remoteEntry.keepFiles")),
+        error === null ? null : h("div", { style: { color: "var(--dsh-danger, #e06c75)", marginBottom: 12, fontSize: 12.5 } }, error),
+        done === null ? null : h("div", { style: { color: "var(--dsh-success, #98c379)", marginBottom: 12, fontSize: 12.5 } }, done),
+        h(Btn, { label: busy ? t("remoteEntry.busy") : t("remoteEntry.create"), primary: true, disabled: busy || cwd.trim().length === 0 || distro.trim().length === 0, onClick: () => {
+          void submit();
+        } }),
+        h("div", { style: { fontSize: 11.5, opacity: 0.5, marginTop: 14 } }, t("remoteEntry.betaNote"))
+      );
+    }
+    return { RemoteWorkspaceEntry };
+  }
+
   // client/index.js
   platform.window.__ModuleLoader__.load({
     id: "dsh-plugin-wsl-env",
@@ -3861,6 +3947,7 @@
       const WslPanel = createWslPanel(react, ui, { useTranslate });
       const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
       const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards: installPresetConsentGuards2 } = createPresetConsent(react, { useTranslate, Btn });
+      const { RemoteWorkspaceEntry } = createRemoteWorkspaceEntry(react, { useTranslate, Btn });
       const watchWorkspaces = (ctx) => {
         const workspaces = service(ctx, "workspaces");
         if (workspaces === void 0) return void 0;
@@ -3916,6 +4003,17 @@
               { name: "conversation.session.header.utilities", id: "wsl-env.access-mode-badge", order: 90 },
               (props) => h(AccessModeBadge, Object.assign({}, props, { ctx }))
             );
+          });
+          ctx.inject(["remote.execHostOption"], (scope) => {
+            scope.slots.inject("sidebar.panellist", function* () {
+              yield scope.slots.register(
+                { name: "sidebar.panellist", id: "wsl-remote-workspace-entry", order: 91, label: makeT(ctx)("remoteEntry.nav") },
+                ({ size, active }) => h(WslIcon, { size, active })
+              );
+            });
+            scope.slots.inject("main", function* () {
+              yield scope.slots.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
+            });
           });
           ctx.slots.inject("shell.overlay", function* () {
             yield ctx.slots.register(

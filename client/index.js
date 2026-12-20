@@ -70,6 +70,7 @@ import { createWslPanel } from "./panel.js";
 import { createAccessPrompt } from "./access-prompt.js";
 import { createPresetConsent } from "./preset-consent.js";
 import { registerDirectoryFlow } from "./directory-flow.js";
+import { createRemoteWorkspaceEntry } from "./remote-workspace-entry.js";
 
 platform.window.__ModuleLoader__.load({
   id: "dsh-plugin-wsl-env",
@@ -83,6 +84,7 @@ platform.window.__ModuleLoader__.load({
     const WslPanel = createWslPanel(react, ui, { useTranslate });
     const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
     const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards } = createPresetConsent(react, { useTranslate, Btn });
+    const { RemoteWorkspaceEntry } = createRemoteWorkspaceEntry(react, { useTranslate, Btn });
 
   /**
    * Watch for newly added WSL workspaces and raise the access-mode prompt.
@@ -153,6 +155,20 @@ platform.window.__ModuleLoader__.load({
           { name: "conversation.session.header.utilities", id: "wsl-env.access-mode-badge", order: 90 },
           (props) => h(AccessModeBadge, Object.assign({}, props, { ctx })),
         );
+      });
+      // Experimental remote workspace entry: only visible when the official
+      // exec-host browser service is mounted. Ordinary Layer A profiles never
+      // get this sidebar item.
+      ctx.inject(["remote.execHostOption"], (scope) => {
+        scope.slots.inject("sidebar.panellist", function* () {
+          yield scope.slots.register(
+            { name: "sidebar.panellist", id: "wsl-remote-workspace-entry", order: 91, label: makeT(ctx)("remoteEntry.nav") },
+            ({ size, active }) => h(WslIcon, { size, active }),
+          );
+        });
+        scope.slots.inject("main", function* () {
+          yield scope.slots.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
+        });
       });
       // The post-add prompt rides the frame-wide overlay seat.
       ctx.slots.inject("shell.overlay", function* () {

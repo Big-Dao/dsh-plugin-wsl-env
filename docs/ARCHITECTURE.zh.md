@@ -388,6 +388,8 @@ src/terminal-route.ts        which execution world a terminal launch belongs to 
 src/update-check.ts          the once-a-day update notice (fact store +
                              host-delegated check)
 src/watcher.ts               in-distro file watching for WslFileSystem.watch
+src/windows-path-core.ts     pure WSL <-> mapped Windows drive conversion shared by host and browser
+src/windows-paths.ts         mapped-drive detection, authenticated view route, and prompt guidance
 src/worktree-grants.ts       distro-side linked-worktree shared .git writable-root
                              grants via ctx.sandboxPolicy
 src/writable-roots.ts        writableRoots / additionalWritableRoots resolution,

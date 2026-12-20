@@ -16,6 +16,10 @@ were part of the record.
 
 ## [Unreleased]
 
+### Added
+
+- **Mapped Windows drives become clickable preview links.** The new `wsl-windows-paths` row detects drive letters mapped to WSL distribution roots, serves the live view at `GET /api/wsl-env/windows-paths`, and gives WSL sessions one runtime-context note naming the mapped drive for user-facing Markdown links. The chat adds an additive strip under each completed reply for links whose WSL spellings were not rewritten: each chip shows the mapped `Z:\…` path and opens it in the ordinary right-sidebar document preview. The root `fs-routing` resolver now also keeps explicit Windows drive/UNC inputs on the host backend when the session cwd is a WSL UNC, so a mapped preview path does not get sent to the Linux backend. No mapping or a failed probe leaves links unchanged.
+
 ## [0.39.2] - 2026-12-20
 
 This release lets the doctor name two first-run network failures — a Windows

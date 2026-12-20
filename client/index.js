@@ -70,6 +70,7 @@ import { createWslPanel } from "./panel.js";
 import { createAccessPrompt } from "./access-prompt.js";
 import { createPresetConsent } from "./preset-consent.js";
 import { registerDirectoryFlow } from "./directory-flow.js";
+import { createWindowsPathsPreview } from "./windows-paths.js";
 
 platform.window.__ModuleLoader__.load({
   id: "dsh-plugin-wsl-env",
@@ -83,6 +84,7 @@ platform.window.__ModuleLoader__.load({
     const WslPanel = createWslPanel(react, ui, { useTranslate });
     const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
     const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards } = createPresetConsent(react, { useTranslate, Btn });
+    const WindowsPathsPreview = createWindowsPathsPreview(react, { useTranslate });
 
   /**
    * Watch for newly added WSL workspaces and raise the access-mode prompt.
@@ -163,6 +165,16 @@ platform.window.__ModuleLoader__.load({
         yield ctx.slots.register(
           { name: "shell.overlay", id: "wsl-preset-consent", order: 110 },
           () => h(PresetConsentPrompt, { ctx }),
+        );
+      });
+      // Existing replies keep their original Markdown. This additive tail
+      // entry lists file links whose WSL paths have a Windows mapped-drive
+      // spelling; a click opens that spelling in the normal document preview.
+      // It never shadows the shipped deliverables or assistant renderers.
+      ctx.slots.inject("conversation.chat.turnTail", function* () {
+        yield ctx.slots.register(
+          { name: "conversation.chat.turnTail", id: "wsl-env.windows-paths", order: 5 },
+          (props) => h(WindowsPathsPreview, Object.assign({}, props, { ctx })),
         );
       });
       // The flow's disposers ride the plugin's own lifetime: a hot reload

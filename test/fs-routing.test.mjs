@@ -8,7 +8,14 @@
 
 import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
-import { distroContains, targetIsDistro, inputIsDistro, WslRoutingFileSystem } from "../lib/fs-routing.js";
+import {
+  distroContains,
+  targetIsDistro,
+  inputIsDistro,
+  inputIsExplicitHostPath,
+  rawPathRoutesToDistro,
+  WslRoutingFileSystem,
+} from "../lib/fs-routing.js";
 import { WslFileSystem } from "../lib/wsl-filesystem.js";
 import { linuxJoin } from "../lib/paths.js";
 
@@ -56,6 +63,42 @@ check("inputIsDistro reads POSIX absolutes as distro coordinates on a Windows ho
   assert.equal(inputIsDistro("src/a.ts", "win32"), false, "a relative stays with the cwd's coordinate");
   assert.equal(inputIsDistro("C:\\proj", "win32"), false);
   assert.equal(inputIsDistro("\\\\wsl.localhost\\ubuntu\\home\\x", "linux"), true, "a UNC names the distro on every host");
+});
+
+check("inputIsExplicitHostPath names explicit host coordinates, not WSL or relative paths", () => {
+  assert.equal(inputIsExplicitHostPath("Z:\\home\\alice\\a.md", "win32"), true);
+  assert.equal(inputIsExplicitHostPath("c:/Users/alice/a.md", "win32"), true);
+  assert.equal(inputIsExplicitHostPath("\\\\server\\share\\a.md", "win32"), true);
+  assert.equal(inputIsExplicitHostPath("//server/share/a.md", "win32"), true, "the client normalizes UNC to forward slashes");
+  assert.equal(inputIsExplicitHostPath("\\\\?\\UNC\\server\\share\\a.md", "win32"), true);
+  assert.equal(inputIsExplicitHostPath("\\\\wsl.localhost\\ubuntu\\home\\x", "win32"), false);
+  assert.equal(inputIsExplicitHostPath("//wsl.localhost/ubuntu/home/x", "win32"), false);
+  assert.equal(inputIsExplicitHostPath("\\\\?\\UNC\\wsl.localhost\\ubuntu\\home\\x", "win32"), false);
+  assert.equal(inputIsExplicitHostPath("/home/x", "win32"), false, "a POSIX absolute is the distro coordinate on Windows");
+  assert.equal(inputIsExplicitHostPath("/home/x", "linux"), false);
+  assert.equal(inputIsExplicitHostPath("docs\\a.md", "win32"), false, "a relative path inherits its cwd");
+  assert.equal(inputIsExplicitHostPath("C:relative", "win32"), false, "drive-relative is not an explicit absolute host path");
+  assert.equal(inputIsExplicitHostPath(undefined, "win32"), false);
+  assert.equal(inputIsExplicitHostPath("", "win32"), false);
+});
+
+check("rawPathRoutesToDistro gives explicit host paths the host even under a WSL cwd", () => {
+  const cwd = "\\\\wsl.localhost\\ubuntu\\home\\alice\\project";
+  assert.equal(rawPathRoutesToDistro("Z:\\home\\alice\\a.md", cwd, "win32"), false, "a mapped drive is a host coordinate");
+  assert.equal(rawPathRoutesToDistro("D:/work/a.md", cwd, "win32"), false);
+  assert.equal(rawPathRoutesToDistro("\\\\server\\share\\a.md", cwd, "win32"), false);
+  assert.equal(rawPathRoutesToDistro("//server/share/a.md", cwd, "win32"), false);
+  assert.equal(rawPathRoutesToDistro("docs\\a.md", cwd, "win32"), true, "a relative path inherits the WSL cwd");
+  assert.equal(rawPathRoutesToDistro("docs/a.md", cwd, "win32"), true);
+  assert.equal(rawPathRoutesToDistro("/home/alice/a.md", cwd, "win32"), true);
+  assert.equal(rawPathRoutesToDistro("\\\\wsl.localhost\\ubuntu\\home\\a.md", "F:\\project", "win32"), true, "a WSL UNC wins over a host cwd");
+  assert.equal(rawPathRoutesToDistro("\\\\wsl$\\ubuntu\\home\\a.md", "F:\\project", "win32"), true);
+  assert.equal(rawPathRoutesToDistro("\\\\?\\UNC\\wsl.localhost\\ubuntu\\home\\a.md", cwd, "win32"), true);
+  assert.equal(rawPathRoutesToDistro("//wsl.localhost/ubuntu/home/a.md", cwd, "win32"), true);
+  assert.equal(rawPathRoutesToDistro("Z:\\home\\a.md", "F:\\project", "win32"), false, "an explicit host path stays on the host");
+  assert.equal(rawPathRoutesToDistro("relative.md", undefined, "win32"), false);
+  assert.equal(rawPathRoutesToDistro("relative.md", "F:\\project", "win32"), false);
+  assert.equal(rawPathRoutesToDistro("/home/a.md", "/proj/linux", "linux"), false, "on a POSIX host /home/x is a host path");
 });
 
 check("linuxJoin resolves UNC absolutes, POSIX absolutes, and relatives", () => {

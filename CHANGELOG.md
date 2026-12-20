@@ -16,6 +16,10 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Explicit Windows paths keep the host backend under a WSL cwd.** Root `fs-routing` now sends a drive-letter path (`Z:\…`, `C:\…`) or a non-WSL UNC share to the host `LocalFileSystem` even when the Session cwd is a distro UNC; only a relative path inherits the cwd. Previously `resolve` / `lstat` sent those explicit host paths to the distro backend, which cannot resolve drive letters, so a mapped-drive file path failed with `no entry` in a WSL workspace.
+
 ## [0.39.2] - 2026-12-20
 
 This release lets the doctor name two first-run network failures — a Windows

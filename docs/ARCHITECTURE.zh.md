@@ -363,6 +363,7 @@ src/remote-terminal.ts       remote-workspace placeholder → WSL terminal route
 src/remote-git.ts            WSL-hosted private git snapshots/diff/blob reads
 src/remote-changes.ts        remote turn-change records and numstat parsing
 src/workspace-changes-wsl.ts upstream local recorder + remote WSL workspaceChanges
+src/run-code-guard.ts        fail-closed run_code denial for remote placeholders
 src/sandbox-core.ts          the probe-and-confinement core, free of DSH peers
 src/sandbox-exec.ts          agent-backed collected handle (with one-shot
                              fallback) for routed root-plane bwrap spawns

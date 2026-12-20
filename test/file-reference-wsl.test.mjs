@@ -260,3 +260,56 @@ test("provider routes WSL workspaces through the routed fs and host workspaces t
     await rm(hostDir, { recursive: true, force: true });
   }
 });
+
+test("WSL workspace search accepts local placeholder targets through generic fs containment", async () => {
+  const ROOT_LOCAL = "/tmp/remote-store/0123456789abcdef/project";
+  const dirs = new Set([ROOT_LOCAL, `${ROOT_LOCAL}/src`]);
+  const files = new Set([`${ROOT_LOCAL}/src/app.ts`, `${ROOT_LOCAL}/README.md`]);
+  /** @param {string} path */
+  const target = (path) => ({ targetKey: path, displayPath: path });
+  /** @param {string} path @param {string | undefined} cwd */
+  const normalizeLocal = (path, cwd) => path.startsWith("/") ? normalize(path) : normalize(`${cwd ?? ROOT_LOCAL}/${path}`);
+  const fs = {
+    /** @param {string} path @param {{ cwd?: string } | undefined} opts */
+    async resolve(path, opts) {
+      const resolved = normalizeLocal(path, opts?.cwd);
+      if (!dirs.has(resolved) && !files.has(resolved)) throw new Error(`ENOENT ${resolved}`);
+      return target(resolved);
+    },
+    /** @param {string} path @param {{ cwd?: string } | undefined} opts */
+    async lstat(path, opts) {
+      const resolved = normalizeLocal(path, opts?.cwd);
+      if (dirs.has(resolved)) return { type: "directory", version: "v" };
+      if (files.has(resolved)) return { type: "file", version: "v" };
+      return undefined;
+    },
+    /** @param {{ targetKey: string }} dir */
+    async listDir(dir) {
+      const base = String(dir.targetKey);
+      const prefix = `${base}/`;
+      const names = new Set();
+      for (const path of [...dirs, ...files]) {
+        if (!path.startsWith(prefix)) continue;
+        const rest = path.slice(prefix.length);
+        if (rest.length > 0 && !rest.includes("/")) names.add(rest);
+      }
+      return [...names].map((name) => ({ name, type: dirs.has(`${base}/${name}`) ? "directory" : "file", target: target(`${base}/${name}`) }));
+    },
+    /** @param {{ targetKey: string }} parent @param {{ targetKey: string }} child */
+    contains(parent, child) {
+      const base = String(parent.targetKey);
+      const full = String(child.targetKey);
+      return full === base || full.startsWith(`${base}/`);
+    },
+  };
+  const search = new WslWorkspaceFileSearch(/** @type {any} */ (fs), ROOT_LOCAL, {
+    maxResults: 20, maxEntries: 1000, excludedDirectories: ["node_modules"],
+  });
+  try {
+    const signal = new AbortController().signal;
+    assert.deepEqual(await search.list("src/", signal), [{ path: "src/app.ts", kind: "file" }]);
+    assert.deepEqual(await search.list("README", signal), [{ path: "README.md", kind: "file" }]);
+  } finally {
+    search.dispose();
+  }
+});

@@ -20,6 +20,7 @@
  * @module dsh-plugin-wsl-env/file-reference-wsl
  */
 import LocalFileReferenceService, { type Config as LocalFileReferenceConfig } from "@deepseek-ai/dsh-file-reference-local";
+import z from "@deepseek-ai/schemastery";
 import type { FileReferenceCandidate } from "@deepseek-ai/dsh-file-reference";
 import type { Context } from "@deepseek-ai/cordis";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
@@ -32,8 +33,15 @@ export interface WslFileSearchConfig {
     /** Directory basenames never traversed or offered. */
     excludedDirectories: readonly string[];
 }
+/** Upstream-compatible config plus the optional remote-workspace placeholder store. */
+export interface WslFileReferenceConfig extends LocalFileReferenceConfig {
+    /** Same official remote-workspace store as fs-routing/subprocess; empty leaves upstream local service in charge. */
+    remoteWorkspaceStore?: string;
+}
 /** The subset of `ctx.fs` the WSL search uses. */
-type ReferenceFs = Pick<FileSystem, "resolve" | "listDir" | "lstat">;
+type ReferenceFs = Pick<FileSystem, "resolve" | "listDir" | "lstat"> & {
+    contains?: FileSystem["contains"];
+};
 /**
  * Lexically normalize a `/`-separated display directory against the root.
  * Internal `..` segments fold, while escaping above the root is refused.
@@ -115,12 +123,13 @@ type ReferenceAgent = Parameters<LocalFileReferenceService["list"]>[0];
 export declare class WslFileReferenceService extends LocalFileReferenceService {
     static inject: string[];
     private readonly wslConfig;
+    private readonly remoteWorkspaceStore;
     private readonly wslSearches;
     /**
      * @param ctx - the row's context.
      * @param config - upstream-compatible discovery tunables.
      */
-    constructor(ctx: Context, config?: LocalFileReferenceConfig);
+    constructor(ctx: Context, config?: WslFileReferenceConfig);
     list(agent: ReferenceAgent, query: string, signal: AbortSignal): Promise<FileReferenceCandidate[]>;
 }
 /**
@@ -129,12 +138,12 @@ export declare class WslFileReferenceService extends LocalFileReferenceService {
  * recomposition.
  */
 export default class WslFileReferenceRow {
-    static Config: import("@deepseek-ai/schemastery").default<LocalFileReferenceConfig>;
+    static Config: z<WslFileReferenceConfig>;
     static inject: string[];
     /**
      * @param ctx - the row's context.
      * @param config - upstream-compatible discovery tunables.
      */
-    constructor(ctx: Context, config?: LocalFileReferenceConfig);
+    constructor(ctx: Context, config?: WslFileReferenceConfig);
 }
 export {};

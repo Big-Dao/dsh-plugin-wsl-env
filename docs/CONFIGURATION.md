@@ -65,6 +65,9 @@ UNC is normalized to its Linux path. The example also mounts
 mismatch as `exec-host.workspace`. The target and stages are in the repository
 Layer B plan `docs/superpowers/plans/2026-12-20-layer-b-convergence.md` (not
 shipped in the npm package).
+`file-reference-wsl` also reads the same `remoteWorkspaceStore`, so `@` file
+references for a remote placeholder workspace use the routed root `ctx.fs`
+index; keep that store equal to `client-ui-exec-host.workspaces`.
 
 In the tables below, **shipped** marks a value explicitly set in the bundled
 row. Other values are schema defaults. An omitted key uses the schema default.

@@ -593,9 +593,10 @@
     "remoteEntry.keepFiles": "Files stay in their WSL directory; nothing is copied or moved.",
     "remoteEntry.create": "Create and add workspace",
     "remoteEntry.busy": "Creating…",
-    "remoteEntry.done": "Workspace added. Open it from the workspace list; experimental remote mode is selected automatically.",
+    "remoteEntry.done": "Workspace and remote session created. Open the new session in the workspace list.",
     "remoteEntry.failed": "Could not create the remote workspace.",
     "remoteEntry.workspacesUnavailable": "Workspace service is unavailable.",
+    "remoteEntry.sessionsUnavailable": "Session service is unavailable.",
     "remoteEntry.betaNote": "Experimental: shell and file tools run in WSL; some features are not supported yet.",
     "remoteEntry.nav": "Remote WSL (experimental)"
   };
@@ -1022,9 +1023,10 @@
     "remoteEntry.keepFiles": "文件留在 WSL 原目录，不复制、不移动。",
     "remoteEntry.create": "创建并添加工作区",
     "remoteEntry.busy": "正在创建…",
-    "remoteEntry.done": "工作区已添加。请从工作区列表打开；实验远程模式会自动选中。",
+    "remoteEntry.done": "工作区和远程会话已创建。请从工作区列表打开新会话。",
     "remoteEntry.failed": "无法创建远程工作区。",
     "remoteEntry.workspacesUnavailable": "工作区服务不可用。",
+    "remoteEntry.sessionsUnavailable": "会话服务不可用。",
     "remoteEntry.betaNote": "实验功能：shell 与文件工具在 WSL 中运行，部分功能暂未支持。",
     "remoteEntry.nav": "远程 WSL（实验）"
   };
@@ -3903,7 +3905,10 @@
           if (!response.ok || typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
           const workspaces = service(ctx, "workspaces");
           if (workspaces === void 0 || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-          await workspaces.create({ path: body.path });
+          const workspace = await workspaces.create({ path: body.path });
+          const sessions = service(ctx, "sessions");
+          if (sessions === void 0 || typeof sessions.create !== "function") throw new Error(t("remoteEntry.sessionsUnavailable"));
+          await sessions.create({ workspaceId: workspace.workspaceId, agentPreset: "wsl-exec-host" });
           setDone(t("remoteEntry.done"));
         } catch (failure) {
           setError(failure instanceof Error ? failure.message : String(failure));

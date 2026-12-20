@@ -22,6 +22,9 @@
  *   node test/cwd-prompt.test.mjs
  */
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { apply, entryText, policyText, posixPath, rewriteQuotedUnc } from "../lib/cwd-prompt.js";
 
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\you\\proj";
@@ -144,6 +147,36 @@ check("a distro agent installs a same-name scoped entry", () => {
   assert.equal(registered?.name, "working-directory:current");
   assert.equal(registered?.required, true, "the shadow entry must survive runtime-context suppression");
   assert.equal(registered?.order, 42, "the order follows the harness's WORKING_DIRECTORY constant");
+});
+
+check("a remote placeholder agent renders the marker's remote POSIX cwd and policy root", () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-cwd-prompt-remote-"));
+  const store = join(root, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({
+    host: "wsl-test", cwd: "/home/u/project", directory: "project",
+  }));
+  try {
+    /** @type {Array<[string, unknown, unknown]>} */
+    const events = [];
+    apply(/** @type {any} */ (fakeCtx(events)), { remoteWorkspaceStore: store });
+    const hook = /** @type {(payload: unknown) => void} */ (events[0]?.[1]);
+    const { agent, entry, policy } = fakeAgent(placeholder, { get: () => placeholder }, true,
+      { resolve: () => ({ mode: "workspace-write", workspaceRoot: placeholder, additionalWritableRoots: [placeholder] }) });
+    hook({ agent });
+    const text = /** @type {(context: unknown) => string} */ (entry()?.text);
+    assert.equal(text({ agent }), renderedCwdLine("/home/u/project"));
+    const policyTextOut = /** @type {() => string} */ (policy()?.text)();
+    assert.match(policyTextOut, /WSL workspace: "\/home\/u\/project"/u);
+    assert.doesNotMatch(policyTextOut, /0123456789abcdef/u);
+    // An ordinary Host workspace under the same store setting installs nothing.
+    const host = fakeAgent(join(root, "ordinary"));
+    hook({ agent: host.agent });
+    assert.equal(host.entry(), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 check("a distro agent adds the one-sentence shell note", () => {

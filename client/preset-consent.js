@@ -74,6 +74,21 @@ function replaceMethod(target, name, wrapped) {
   return () => { Object.defineProperty(target, name, descriptor); };
 }
 
+/** Experimental preset bound automatically for placeholder workspaces under the internal remote store. */
+export const WSL_EXEC_HOST_PRESET = "wsl-exec-host";
+
+/**
+ * Whether cwd is a DSH-managed remote workspace placeholder. Only the default
+ * internal store name is inferred here; the Host route validates markers.
+ * @param {unknown} value - candidate workspace path.
+ * @returns {boolean} true for a remote placeholder path.
+ */
+export function isRemoteWorkspacePlaceholderPath(value) {
+  if (typeof value !== "string") return false;
+  const normalized = value.trim().replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
+  return /(?:^|\\)remote-workspaces\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
+}
+
 /**
  * Native Windows drive or non-WSL UNC path (never a WSL distro share).
  * @param {unknown} value - candidate workspace path.
@@ -191,6 +206,7 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
     /** @type {NonNullable<ClientSessionsService["create"]>} */
     const wrappedCreate = async (opts = {}) => {
       const cwd = workspacePath(ctx, opts);
+      if (isRemoteWorkspacePlaceholderPath(cwd)) return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
       if (cwd === undefined || !isWindowsNativePath(cwd)) return originalCreate.call(sessions, opts);
       const access = await readAccess(ctx);
       const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;
@@ -216,6 +232,7 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
     const wrappedSelect = async (sessionId, presetId) => {
       const summaries = /** @type {ClientSessionsService | undefined} */ (rawService(service(ctx, "sessions")))?.list.getSnapshot()?.byId;
       const cwd = summaries?.[sessionId]?.cwd;
+      if (isRemoteWorkspacePlaceholderPath(cwd) && presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
       if (cwd === undefined || !isWindowsNativePath(cwd) || presetId !== PRESET_FALLBACK) return originalSelect.call(presets, sessionId, presetId);
       const access = await readAccess(ctx);
       const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;

@@ -53,8 +53,10 @@ Layer A 是当前完整的 WSL 集成。Layer B 是基于官方 `ctx.execHosts` 
    `execHostPolicy` 远程工作区由上游绑定，避免误报。
 3. 下一版 pin 时把示例切到远程工作区 API，并加入真正入站守卫（会话启动/工作目录
    变更时拒绝错误 host+workspace）。
-4. 为 B0 补真机探针：本机 Windows 工作区 + WSL host 必须被拒或明确切换；
-   WSL 工作区正常执行；host/cwd/distro 不一致不落回本机。
+4. B0 插件组合探针已加入闭合套件（`exec-host-workspace-guard.sh`：真实
+   Cordis + 真实 `ExecHostRegistry` + 编译守卫行）。完整 Desktop/Web 端到端
+   探针在下一版 pin 带入官方远程工作区后补：本机 Windows 工作区 + WSL host
+   必须被拒或明确切换；WSL 工作区正常执行；host/cwd/distro 不一致不落回本机。
 
 ## 不在本轮
 

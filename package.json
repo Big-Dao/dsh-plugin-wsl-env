@@ -324,6 +324,7 @@
     "probe:agent": "bash test/probe/agent.sh",
     "probe:substrate": "bash test/probe/substrate.sh",
     "probe:exec": "bash test/probe/exec.sh",
+    "probe:exec-host-workspace": "bash test/probe/exec-host-workspace-guard.sh",
     "probe:fs-routing": "bash test/probe/fs-routing.sh",
     "probe:gui-preview": "bash test/probe/gui-preview.sh",
     "probe:gui-preview-batch": "bash test/probe/gui-preview-batch.sh",

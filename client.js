@@ -599,6 +599,10 @@
     "remoteEntry.subtitle": "Connect a project in WSL to DSH. Files stay in their original directory; tools run inside WSL.",
     "remoteEntry.nativeInfo": "This mode calls DSH’s native execution-host and tool capabilities. The plugin connects WSL, prepares the runtime, and adds experimental bridges.",
     "remoteEntry.distro": "WSL distro",
+    "remoteEntry.distroLoading": "Reading installed WSL distros from this host…",
+    "remoteEntry.distroFailed": "Could not read installed WSL distros.",
+    "remoteEntry.distroNone": "No installed WSL distros were found on this host.",
+    "remoteEntry.retry": "Retry",
     "remoteEntry.cwd": "WSL project directory",
     "remoteEntry.browse": "Browse…",
     "remoteEntry.browsing": "Loading…",
@@ -1059,6 +1063,10 @@
     "remoteEntry.subtitle": "把 WSL 里的项目接入 DSH：文件仍在原目录，工具在 WSL 中运行。",
     "remoteEntry.nativeInfo": "此模式调用 DSH 原生的执行主机与工具能力；插件负责接入 WSL、准备运行环境，并补充实验性桥接。",
     "remoteEntry.distro": "WSL 发行版",
+    "remoteEntry.distroLoading": "正在读取主机上已安装的 WSL 发行版…",
+    "remoteEntry.distroFailed": "无法读取主机上已安装的 WSL 发行版。",
+    "remoteEntry.distroNone": "主机上没有检测到已安装的 WSL 发行版。",
+    "remoteEntry.retry": "重试",
     "remoteEntry.cwd": "WSL 项目目录",
     "remoteEntry.browse": "浏览…",
     "remoteEntry.browsing": "加载中…",
@@ -3984,7 +3992,42 @@
         /** @type {(key: string) => string} */
         useTranslate(ctx)
       );
-      const [distro, setDistro] = useState("ubuntu");
+      const [distro, setDistro] = useState("");
+      const [installedDistros, setInstalledDistros] = useState(
+        /** @type {string[]} */
+        []
+      );
+      const [distroPhase, setDistroPhase] = useState("loading");
+      const [distroReload, setDistroReload] = useState(0);
+      useEffect(() => {
+        let cancelled = false;
+        const load = async () => {
+          setDistroPhase("loading");
+          try {
+            const response = await fetch("/api/wsl-env/status");
+            const body = (
+              /** @type {{ distros?: unknown }} */
+              await response.json().catch(() => ({}))
+            );
+            if (!response.ok || !Array.isArray(body.distros)) throw new Error("installed distro list unavailable");
+            const names = body.distros.filter((entry) => typeof entry === "string" && entry.length > 0);
+            if (cancelled) return;
+            setInstalledDistros(names);
+            setDistro((previous) => names.includes(previous) ? previous : names[0] ?? "");
+            setDistroPhase("ready");
+          } catch {
+            if (!cancelled) {
+              setInstalledDistros([]);
+              setDistro("");
+              setDistroPhase("error");
+            }
+          }
+        };
+        void load();
+        return () => {
+          cancelled = true;
+        };
+      }, [distroReload]);
       const [cwd, setCwd] = useState("");
       const [busy, setBusy] = useState(false);
       const [stage, setStage] = useState(
@@ -4123,7 +4166,12 @@
         h("div", { style: { fontSize: 20, fontWeight: 600 } }, t("remoteEntry.title")),
         h("div", { style: { fontSize: 12.5, opacity: 0.65, marginTop: 4, marginBottom: 12 } }, t("remoteEntry.subtitle")),
         h("div", { role: "note", style: { fontSize: 12.5, lineHeight: 1.55, marginBottom: 16, padding: "8px 10px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, background: "rgba(128,128,128,.08)" } }, t("remoteEntry.nativeInfo")),
-        h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.distro"), h("input", { value: distro, onChange: (e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } })),
+        h(
+          "label",
+          { style: { display: "block", marginBottom: 12 } },
+          t("remoteEntry.distro"),
+          distroPhase === "loading" ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: 0.65 } }, t("remoteEntry.distroLoading")) : distroPhase === "error" ? h("div", { role: "alert", style: { marginTop: 4, fontSize: 12.5, color: "var(--dsh-danger, #e06c75)" } }, t("remoteEntry.distroFailed"), " ", h(Btn, { label: t("remoteEntry.retry"), onClick: () => setDistroReload((n) => n + 1) })) : installedDistros.length === 0 ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: 0.65 } }, t("remoteEntry.distroNone")) : h("select", { value: distro, "aria-label": t("remoteEntry.distro"), onChange: (e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } }, installedDistros.map((name) => h("option", { key: name, value: name }, name)))
+        ),
         h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, h("input", { value: cwd, placeholder: "/home/you/project", onChange: (e) => setCwd(e.target.value), style: { ...field, flex: 1 } }), h(Btn, { label: browsing ? t("remoteEntry.browsing") : t("remoteEntry.browse"), disabled: browsing || distro.trim().length === 0, onClick: () => {
           void browse(void 0);
         } }))),

@@ -646,6 +646,12 @@ DSH `0.3.0-rc.4`.
 
 ### Changed
 
+- **Remote WSL wizard lists installed host distros instead of free text.**
+  The distro field loads `distros` from `GET /api/wsl-env/status` (installed
+  user distros, no doctor run) and renders a select, auto-selecting the first
+  when the previous value is unavailable. Loading disables creation; read
+  failure shows Retry, and an empty list explains no installed distros were
+  found rather than silently offering `ubuntu`. Localized in English/Chinese.
 - **Remote WSL page explains what the mode calls.** A concise notice below
   the page heading states that this mode calls DSH's native execution-host and
   tool capabilities, while the plugin connects WSL, prepares the runtime and

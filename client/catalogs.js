@@ -449,6 +449,11 @@ export const en = {
   "remoteEntry.subtitle": "Connect a project in WSL to DSH. Files stay in their original directory; tools run inside WSL.",
   "remoteEntry.nativeInfo": "This mode calls DSH’s native execution-host and tool capabilities. The plugin connects WSL, prepares the runtime, and adds experimental bridges.",
   "remoteEntry.distro": "WSL distro",
+  "remoteEntry.distroLoading": "Reading installed WSL distros from this host…",
+  "remoteEntry.distroFailed": "Could not read installed WSL distros.",
+  "remoteEntry.distroNone": "No installed WSL distros were found on this host.",
+  "remoteEntry.retry": "Retry",
+
   "remoteEntry.cwd": "WSL project directory",
   "remoteEntry.browse": "Browse…",
   "remoteEntry.browsing": "Loading…",
@@ -914,6 +919,11 @@ export const zh = {
   "remoteEntry.subtitle": "把 WSL 里的项目接入 DSH：文件仍在原目录，工具在 WSL 中运行。",
   "remoteEntry.nativeInfo": "此模式调用 DSH 原生的执行主机与工具能力；插件负责接入 WSL、准备运行环境，并补充实验性桥接。",
   "remoteEntry.distro": "WSL 发行版",
+  "remoteEntry.distroLoading": "正在读取主机上已安装的 WSL 发行版…",
+  "remoteEntry.distroFailed": "无法读取主机上已安装的 WSL 发行版。",
+  "remoteEntry.distroNone": "主机上没有检测到已安装的 WSL 发行版。",
+  "remoteEntry.retry": "重试",
+
   "remoteEntry.cwd": "WSL 项目目录",
   "remoteEntry.browse": "浏览…",
   "remoteEntry.browsing": "加载中…",

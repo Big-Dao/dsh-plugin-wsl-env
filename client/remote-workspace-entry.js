@@ -11,7 +11,30 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
   /** @param {{ ctx: ClientContext }} props */
   function RemoteWorkspaceEntry({ ctx }) {
     const t = /** @type {(key: string) => string} */ (useTranslate(ctx));
-    const [distro, setDistro] = useState("ubuntu");
+    const [distro, setDistro] = useState("");
+    const [installedDistros, setInstalledDistros] = useState(/** @type {string[]} */ ([]));
+    const [distroPhase, setDistroPhase] = useState("loading");
+    const [distroReload, setDistroReload] = useState(0);
+    useEffect(() => {
+      let cancelled = false;
+      const load = async () => {
+        setDistroPhase("loading");
+        try {
+          const response = await fetch("/api/wsl-env/status");
+          const body = /** @type {{ distros?: unknown }} */ (await response.json().catch(() => ({})));
+          if (!response.ok || !Array.isArray(body.distros)) throw new Error("installed distro list unavailable");
+          const names = body.distros.filter((/** @type {unknown} */ entry) => typeof entry === "string" && entry.length > 0);
+          if (cancelled) return;
+          setInstalledDistros(names);
+          setDistro((previous) => names.includes(previous) ? previous : (names[0] ?? ""));
+          setDistroPhase("ready");
+        } catch {
+          if (!cancelled) { setInstalledDistros([]); setDistro(""); setDistroPhase("error"); }
+        }
+      };
+      void load();
+      return () => { cancelled = true; };
+    }, [distroReload]);
     const [cwd, setCwd] = useState("");
     const [busy, setBusy] = useState(false);
     const [stage, setStage] = useState(/** @type {string | null} */ (null));
@@ -89,7 +112,15 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
       h("div", { style: { fontSize: 20, fontWeight: 600 } }, t("remoteEntry.title")),
       h("div", { style: { fontSize: 12.5, opacity: .65, marginTop: 4, marginBottom: 12 } }, t("remoteEntry.subtitle")),
       h("div", { role: "note", style: { fontSize: 12.5, lineHeight: 1.55, marginBottom: 16, padding: "8px 10px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, background: "rgba(128,128,128,.08)" } }, t("remoteEntry.nativeInfo")),
-      h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.distro"), h("input", { value: distro, onChange: (/** @type {{ target: { value: string } }} */ e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } })),
+      h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.distro"),
+        distroPhase === "loading"
+          ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: .65 } }, t("remoteEntry.distroLoading"))
+          : distroPhase === "error"
+            ? h("div", { role: "alert", style: { marginTop: 4, fontSize: 12.5, color: "var(--dsh-danger, #e06c75)" } }, t("remoteEntry.distroFailed"), " ", h(Btn, { label: t("remoteEntry.retry"), onClick: () => setDistroReload((n) => n + 1) }))
+            : installedDistros.length === 0
+              ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: .65 } }, t("remoteEntry.distroNone"))
+              : h("select", { value: distro, "aria-label": t("remoteEntry.distro"), onChange: (/** @type {{ target: { value: string } }} */ e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } }, installedDistros.map((name) => h("option", { key: name, value: name }, name)))),
+
       h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, h("input", { value: cwd, placeholder: "/home/you/project", onChange: (/** @type {{ target: { value: string } }} */ e) => setCwd(e.target.value), style: { ...field, flex: 1 } }), h(Btn, { label: browsing ? t("remoteEntry.browsing") : t("remoteEntry.browse"), disabled: browsing || distro.trim().length === 0, onClick: () => { void browse(undefined); } }))),
       listingPath === null ? null : h("div", { role: "group", "aria-label": t("remoteEntry.browseTitle"), style: { border: "1px solid rgba(128,128,128,.35)", borderRadius: 8, padding: 10, marginBottom: 12 } },
         h("div", { style: { fontFamily: "monospace", fontSize: 12, marginBottom: 8, wordBreak: "break-all" } }, listingPath),

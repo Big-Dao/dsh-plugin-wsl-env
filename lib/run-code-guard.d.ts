@@ -1,6 +1,8 @@
 /**
- * Fail-closed guard for Host-only tools (`run_code`, `present`, `lsp`,
- * `document_*`) in remote workspaces.
+ * Fail-closed guard for Host-only tools (`run_code`, `lsp`, `document_*`)
+ * in remote workspaces. `present` is allowed: rc.4 present reads through
+ * `ctx.fs` (routed to WSL by this plugin) and its artifact is served through
+ * `workspaceFiles`, so it does not open the remote file on the Host.
  *
  * Until the PTC program itself can run inside the execution host, allowing
  * `run_code` from a remote placeholder session would execute model-authored

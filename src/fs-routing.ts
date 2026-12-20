@@ -152,6 +152,41 @@ export function inputIsDistro(value: string | undefined, platform: NodeJS.Platfo
 }
 
 /**
+ * Whether a raw path is explicitly in the Windows host's coordinate system,
+ * independent of the working directory: a drive-letter path or a non-WSL UNC
+ * share. A mapped WSL drive (`Z:\home\…`) is such a host path even when the
+ * Session's working directory is a distro UNC; sending it to the Linux
+ * backend would ask the distro to resolve a drive letter it cannot see.
+ *
+ * @param value - a path in any coordinate system, or undefined.
+ * @param platform - the host platform; defaults to this process's.
+ * @returns true for an explicit host drive or foreign UNC path.
+ */
+export function inputIsExplicitHostPath(value: string | undefined, platform: NodeJS.Platform = process.platform): boolean {
+  if (typeof value !== "string" || value.length === 0 || inputIsDistro(value, platform)) return false;
+  return /^[A-Za-z]:[\\/]/u.test(value) || /^[\\/]{2}/u.test(value);
+}
+
+/**
+ * Choose the backend for a raw path or a relative path under `cwd`.
+ *
+ * An explicit distro path wins, and an explicit host path wins over a distro
+ * `cwd`; only a relative path inherits its working directory's world. This is
+ * the resolve/lstat routing rule; resolved targets continue to follow their
+ * `targetKey`.
+ *
+ * @param path - caller-supplied path.
+ * @param cwd - optional caller-supplied base directory.
+ * @param platform - host platform, injectable for tests.
+ * @returns true when the distro backend must serve the call.
+ */
+export function rawPathRoutesToDistro(path: string | undefined, cwd: string | undefined, platform: NodeJS.Platform = process.platform): boolean {
+  if (inputIsDistro(path, platform)) return true;
+  if (inputIsExplicitHostPath(path, platform)) return false;
+  return inputIsDistro(cwd, platform);
+}
+
+/**
  * The root-plane filesystem with coordinate routing.
  *
  * The distro backend is built lazily on the first routed target, sharing this
@@ -252,7 +287,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    * @param opts - the resolve options.
    */
   async resolve(path: string, opts?: { cwd?: string, signal?: AbortSignal }) {
-    if (inputIsDistro(path) || inputIsDistro(opts?.cwd)) return (await this.distro()).resolve(path, opts);
+    if (rawPathRoutesToDistro(path, opts?.cwd)) return (await this.distro()).resolve(path, opts);
     return super.resolve(path, opts);
   }
 
@@ -262,7 +297,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    * @param signal - cancels the round trip.
    */
   async lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal) {
-    if (inputIsDistro(path) || inputIsDistro(opts?.cwd)) return (await this.distro()).lstat(path, opts, signal);
+    if (rawPathRoutesToDistro(path, opts?.cwd)) return (await this.distro()).lstat(path, opts, signal);
     return super.lstat(path, opts, signal);
   }
 

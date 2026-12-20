@@ -654,3 +654,22 @@ directories proceed.
   home-level layer is not renamed, and a patch replaces the row's whole config,
   so restate every field you keep. The plugin does not own renderer typography
   and never writes this setting.
+
+## Layer B remote workspaces (rc.4 plugin bridge)
+
+- The pin remains `0.3.0-rc.4`; upstream has no released remote-workspace entry.
+  The plugin bridges files, search, terminal, references, environment facts,
+  preflight, POSIX prompt context and turn diff through `remoteWorkspaceStore`
+  markers. Real Desktop/Web acceptance of a remote workspace is still pending.
+- `run_code`, `lsp` and `document_*` are currently **fail-closed** in remote
+  sessions: this is a safety boundary, not full support. `present` works
+  through the routed `ctx.fs`.
+- Remote turn summaries depend on private git snapshots; non-git workspaces and
+  ignored-file capture semantics are not yet at Layer A parity.
+- Every bridging row (`workspace-changes-wsl`, `wsl-cwd-prompt`,
+  `wsl-shell-env`, `wsl-preflight`, `subprocess-wsl`, `fs-routing` and
+  `file-reference-wsl`) must receive the same `remoteWorkspaceStore`; the empty
+  default disables these bridges.
+- Full B2–B5 capabilities (background tasks, genuinely remote Host-only tools,
+  subagent/worktree inheritance, multi-distro matrix and default cutover)
+  remain incomplete. Do not treat Layer B as a full Layer A replacement yet.

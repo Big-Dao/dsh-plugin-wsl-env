@@ -419,3 +419,19 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 ## 侧栏终端字体
 
 - **终端字体属于 DSH 全局用户设置，非插件配置**：在 `0.2.2-rc.2`（历史版本线）上实测，并于 2026-12-18 在 `0.3.0-rc.4` 源码中确认（`ui-theme` 仍声明 `terminalFontFamily`，侧栏终端渲染 `theme.fontFamilies.terminal`）：侧栏终端渲染 `ui-theme.terminalFontFamily`（空值回退至内置 `ui-monospace`/Consolas 栈），该字段保存在 profile 的 `cordis.patch.yml`。建议直接在 **设置 → 通用 → 字体 → 终端字体** 中设置而避免手改 profile（Desktop 致命错误恢复流程会将损坏的 profile patch 重命名为 `.bak-*` 导致手工条目丢失）。若希望该配置在恢复后仍保留，可将完整 `ui-theme` 行写入 `$DSH_HOME/cordis.patch.yml`（home 层不会被重命名，但整行替换 `config` 时须重述保留字段）。插件不管理渲染层字体，也不修改此设置。
+
+## Layer B 远程工作区（rc.4 插件桥接）
+
+- 当前 pin 仍是 `0.3.0-rc.4`；上游没有正式远程工作区入口，插件通过
+  `remoteWorkspaceStore` marker 桥接文件读写、搜索、终端、引用、环境事实、
+  启动预检、POSIX 提示和 turn diff。真实远程工作区的 Desktop/Web 端到端验收
+  尚未完成。
+- 远程会话中的 `run_code`、`lsp` 与 `document_*` 目前 **fail-closed 拒绝**，
+  这是安全边界而不是完整功能；`present` 通过路由后的 `ctx.fs` 可用。
+- 远程 turn 变更摘要依赖 git 仓库的私有 snapshot；非 git 工作区或 ignored
+  文件的捕获语义尚未与上游 Layer A 完全对齐。
+- `workspaceChanges` 合并服务、`wsl-cwd-prompt`、`wsl-shell-env`、
+  `wsl-preflight`、`subprocess-wsl`、`fs-routing`、`file-reference-wsl` 都须
+  配置同一 `remoteWorkspaceStore`；默认空值不启用这些桥接。
+- B2–B5 的完整能力（后台任务、Host-only 工具真正远程执行、subagent/worktree
+  继承、多发行版矩阵和默认切换）仍未完成，不能宣称 Layer B 已可替代 Layer A。

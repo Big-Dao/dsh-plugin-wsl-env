@@ -79,6 +79,9 @@
         # 发行版自己的文件系统上。命令面要同时设 interopVisibility: masked 与
         # socketIsolation: strict 才成立，见 CONFIGURATION「Hidden paths (denyReads)」。默认空。
         # denyReads: ['~/.ssh', '~/.aws']
+        # 官方远程工作区占位仓库（与 client-ui-exec-host.workspaces 同路径）；
+        # 空值不启用远程 rg/终端路由。启用时所有相关行写同一路径。
+        remoteWorkspaceStore: ''
 
 # ═════════════════════════════════════════════════════════════════════════════
 # `ctx.sandbox` serves both worlds, chosen per call by the policy's workspace.
@@ -297,11 +300,16 @@
         maskWindowsDrive: false
         restrictToDistro: true
         watchMaxDepth: 0
+        # 远程工作区占位仓库；非空时根 ctx.fs 读取其占位路径的 WSL 真源。
+        remoteWorkspaceStore: ''
     # Contributes the WSL environment's facts (distro / real shell / home) to the
     # managed DSH_* namespace that dsh-shell-env injects into every model shell
     # call. That is DSH's sanctioned channel for shell-environment facts.
     - id: wsl-shell-env
       name: 'dsh-plugin-wsl-env/shell-env'
+      config:
+        # 远程占位仓库；同一 store 为远程会话提供 DSH_WSL_* 事实。
+        remoteWorkspaceStore: ''
 
     # Per-session environment selection from the workspace directory. It only
     # rewrites a preset that still equals the registry default, so an operator's
@@ -326,6 +334,9 @@
     # never changes the providers' fail-closed semantics.
     - id: wsl-preflight
       name: 'dsh-plugin-wsl-env/preflight'
+      config:
+        # 远程占位仓库；非空时远程占位会话也运行 bwrap/会话预检。
+        remoteWorkspaceStore: ''
 
     # Distro-native working directory in the runtime context: rewrite the
     # `working-directory:current` entry so a distro session reads its cwd as
@@ -337,6 +348,8 @@
       name: 'dsh-plugin-wsl-env/cwd-prompt'
       config:
         enabled: true
+        # 远程占位仓库；非空时模型上下文显示 marker 的远端 POSIX cwd。
+        remoteWorkspaceStore: ''
 
     # Update check: on a slow timer (first check 2-10 minutes after boot, then
     # once a day) ask the host's plugin-manager whether a newer stable release
@@ -360,6 +373,9 @@
     # handles a live recomposition while the outgoing provider drains.
     - id: file-reference-wsl
       name: 'dsh-plugin-wsl-env/file-reference-wsl'
+      config:
+        # 远程占位仓库；非空时远程会话的 @ 引用读取 WSL 真源索引。
+        remoteWorkspaceStore: ''
 
 - insert:
     # ═════════════════════════════════════════════════════════════════════════════

@@ -41,10 +41,11 @@ export function installRemoteWorkspaceDisplay(ctx) {
   /** @type {WeakMap<object, { version: number, snapshot: unknown }>} */
   const cachedSnapshots = new WeakMap();
   const originalGetSnapshot = Reflect.get(Reflect.get(rawSessions, "list"), "getSnapshot");
-  /** @param {string} sessionId */
-  function ensureMapping(sessionId) {
+  /** @param {string} sessionId @param {string} [localPathHint] */
+  function ensureMapping(sessionId, localPathHint) {
     if (mappings.has(sessionId) || pending.has(sessionId)) return;
-    const p = fetch(RESOLVE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId }) })
+    const request = typeof localPathHint === "string" ? { sessionId, localPath: localPathHint } : { sessionId };
+    const p = fetch(RESOLVE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) })
       .then((r) => r.ok ? r.json() : undefined)
       .then((v) => { const value = /** @type {Record<string, unknown>} */ (v); if (value && value.sessionId === sessionId && typeof value.localPath === "string" && typeof value.remoteCwd === "string") { if (!mappings.has(sessionId)) mappingVersion += 1; mappings.set(sessionId, { localPath: value.localPath, remoteCwd: value.remoteCwd }); } })
       .catch(() => {}).finally(() => { pending.delete(sessionId); for (const listener of listeners) { try { listener(); } catch {} } });
@@ -63,7 +64,7 @@ export function installRemoteWorkspaceDisplay(ctx) {
       const r = /** @type {Record<string, unknown>} */ (row);
       const cwd = r.cwd;
       if (isRemoteWorkspacePlaceholderPath(cwd)) {
-        ensureMapping(id); const m = mappings.get(id);
+        ensureMapping(id, typeof cwd === "string" ? cwd : undefined); const m = mappings.get(id);
         if (m !== undefined) { byId[id] = { ...r, cwd: m.remoteCwd, projectionValues: { ...(r.projectionValues ?? {}), workingDirectory: m.remoteCwd } }; changed = true; continue; }
       }
       byId[id] = r;

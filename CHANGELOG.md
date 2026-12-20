@@ -223,6 +223,11 @@ were part of the record.
 
 ### Fixed
 
+- **Remote path mapping works for cold sessions too.** The resolve route now
+  accepts the placeholder cwd from the client snapshot as a fallback hint;
+  when the Session is not live it reads the marker's host and native cwd.
+  Live Sessions still use the Host `workingDirectory.host` projection first.
+
 - **Remote workspace file listing returned the real directory entries.**
   The display adapter now passes actual wrapped functions to `replaceMethod`
   for `workspaceFiles.list/stat/read/readBytes/changes` (it previously assigned

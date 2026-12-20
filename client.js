@@ -4029,9 +4029,10 @@
     let mappingVersion = 0;
     const cachedSnapshots = /* @__PURE__ */ new WeakMap();
     const originalGetSnapshot = Reflect.get(Reflect.get(rawSessions, "list"), "getSnapshot");
-    function ensureMapping(sessionId) {
+    function ensureMapping(sessionId, localPathHint) {
       if (mappings.has(sessionId) || pending.has(sessionId)) return;
-      const p = fetch(RESOLVE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId }) }).then((r) => r.ok ? r.json() : void 0).then((v) => {
+      const request = typeof localPathHint === "string" ? { sessionId, localPath: localPathHint } : { sessionId };
+      const p = fetch(RESOLVE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) }).then((r) => r.ok ? r.json() : void 0).then((v) => {
         const value = (
           /** @type {Record<string, unknown>} */
           v
@@ -4068,7 +4069,7 @@
         );
         const cwd = r.cwd;
         if (isRemoteWorkspacePlaceholderPath(cwd)) {
-          ensureMapping(id);
+          ensureMapping(id, typeof cwd === "string" ? cwd : void 0);
           const m = mappings.get(id);
           if (m !== void 0) {
             byId[id] = { ...r, cwd: m.remoteCwd, projectionValues: { ...r.projectionValues ?? {}, workingDirectory: m.remoteCwd } };

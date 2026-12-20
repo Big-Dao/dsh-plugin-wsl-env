@@ -9,6 +9,7 @@
 import z from "@deepseek-ai/schemastery";
 import { createRemoteWorkspacePlaceholder, defaultRemoteWorkspaceStore, planRemoteWorkspaceEntry, RemoteWorkspaceEntryError } from "./remote-workspace-entry.js";
 import { WslRemoteWorkspaceFiles } from "./exec-host-files.js";
+import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 export const name = "wsl-remote-workspaces";
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 export const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
@@ -75,14 +76,14 @@ export function createRemoteWorkspaceBrowseHandler(options: EntryBrowseOptions):
 /** Resolve the local placeholder and selected remote directory for one live Session. */
 export interface EntryResolveResult { readonly sessionId: string; readonly localPath: string; readonly host: string; readonly remoteCwd: string }
 /** Build the exact-Fetch session path lookup handler. */
-export function createRemoteWorkspaceResolveHandler(options: { resolve: (sessionId: string) => Promise<EntryResolveResult | undefined> }): (request: Request) => Promise<Response> {
+export function createRemoteWorkspaceResolveHandler(options: { resolve: (sessionId: string, localPath?: string) => Promise<EntryResolveResult | undefined> }): (request: Request) => Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
     let input: unknown; try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
-    const { sessionId } = (input ?? {}) as { sessionId?: unknown };
-    if (typeof sessionId !== "string") return json({ error: "sessionId must be a string" }, 400);
-    try { const value = await options.resolve(sessionId); return json(value ?? { session: null }); }
+    const { sessionId, localPath } = (input ?? {}) as { sessionId?: unknown; localPath?: unknown };
+    if (typeof sessionId !== "string" || (localPath !== undefined && typeof localPath !== "string")) return json({ error: "sessionId must be a string and localPath a string when given" }, 400);
+    try { const value = await options.resolve(sessionId, localPath); return json(value ?? { session: null }); }
     catch (error) { return json({ error: error instanceof Error ? error.message : String(error) }, 500); }
   };
 }
@@ -94,8 +95,9 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
     const connection = scope.connection ?? (scope.get?.("connection") as ContextFace["connection"] | undefined);
     if (connection?.fetch === undefined || typeof connection.fetch.register !== "function") return;
     const configuredHosts = config.allowedHosts ?? [];
+    const store = (config.remoteWorkspaceStore ?? "").trim() || defaultRemoteWorkspaceStore();
     const handler = createRemoteWorkspaceEntryHandler({
-      store: (config.remoteWorkspaceStore ?? "").trim() || defaultRemoteWorkspaceStore(),
+      store,
       allowedHosts: configuredHosts.length > 0 ? configuredHosts : () => {
         const registry = (ctx.get?.("execHosts") ?? scope.get?.("execHosts")) as { list?: () => { handle?: unknown }[] } | undefined;
         return (registry?.list?.() ?? []).map((entry) => String(entry.handle)).filter((handle) => handle.startsWith("wsl-"));
@@ -130,13 +132,19 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
       return { path: listing.path, directories: listing.entries.filter((entry) => entry.type === "directory").map((entry) => entry.name).sort((a, b) => a.localeCompare(b)) };
     } });
     const disposeBrowse = connection.fetch.register({ path: REMOTE_WORKSPACE_BROWSE_PATH, methods: ["POST"], requestBody: "buffered", fetch: browseHandler });
-    const resolveHandler = createRemoteWorkspaceResolveHandler({ resolve: async (sessionId) => {
+    const resolveHandler = createRemoteWorkspaceResolveHandler({ resolve: async (sessionId, hint) => {
       const sessions = (ctx.get?.("sessions") ?? scope.get?.("sessions")) as { get?: (id: string) => unknown } | undefined;
       const wd = (ctx.get?.("workingDirectory") ?? scope.get?.("workingDirectory")) as { get?: (session: unknown) => string | undefined; host?: (session: unknown) => { id?: string; cwd?: string } | undefined } | undefined;
-      const session = sessions?.get?.(sessionId); if (session === undefined) return undefined;
-      const host = wd?.host?.(session); const localPath = wd?.get?.(session);
-      if (host?.id === undefined || typeof host.cwd !== "string" || typeof localPath !== "string" || !host.id.startsWith("wsl-")) return undefined;
-      return { sessionId, localPath, host: host.id, remoteCwd: host.cwd };
+      const session = sessions?.get?.(sessionId);
+      if (session !== undefined) {
+        const host = wd?.host?.(session); const localPath = wd?.get?.(session);
+        if (host?.id !== undefined && typeof host.cwd === "string" && typeof localPath === "string" && host.id.startsWith("wsl-")) return { sessionId, localPath, host: host.id, remoteCwd: host.cwd };
+      }
+      // Cold sessions are not live yet. Their header cwd still names the placeholder; the marker is authoritative for host/remote cwd.
+      if (typeof hint === "string") {
+        try { const mapped = mapRemoteWorkspaceLocalPathSync(store, hint); if (mapped !== undefined && mapped.host.startsWith("wsl-")) return { sessionId, localPath: hint, host: mapped.host, remoteCwd: mapped.cwd }; } catch { return undefined; }
+      }
+      return undefined;
     } });
     const disposeResolve = connection.fetch.register({ path: REMOTE_WORKSPACE_RESOLVE_PATH, methods: ["POST"], requestBody: "buffered", fetch: resolveHandler });
     scope.effect?.(() => () => { void dispose(); void disposeBind(); void disposeBrowse(); void disposeResolve(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);

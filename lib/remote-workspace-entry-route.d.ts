@@ -66,7 +66,7 @@ export interface EntryResolveResult {
 }
 /** Build the exact-Fetch session path lookup handler. */
 export declare function createRemoteWorkspaceResolveHandler(options: {
-    resolve: (sessionId: string) => Promise<EntryResolveResult | undefined>;
+    resolve: (sessionId: string, localPath?: string) => Promise<EntryResolveResult | undefined>;
 }): (request: Request) => Promise<Response>;
 /** Mount the opt-in row when a Host connection exposes the route registry. */
 export declare function apply(ctx: ContextFace, config?: {

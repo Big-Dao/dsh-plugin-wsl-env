@@ -597,6 +597,7 @@
     "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)",
     "remoteEntry.title": "Remote WSL workspace (experimental)",
     "remoteEntry.subtitle": "Connect a project in WSL to DSH. Files stay in their original directory; tools run inside WSL.",
+    "remoteEntry.nativeInfo": "This mode calls DSH’s native execution-host and tool capabilities. The plugin connects WSL, prepares the runtime, and adds experimental bridges.",
     "remoteEntry.distro": "WSL distro",
     "remoteEntry.cwd": "WSL project directory",
     "remoteEntry.browse": "Browse…",
@@ -1056,6 +1057,7 @@
     "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)",
     "remoteEntry.title": "远程 WSL 工作区（实验）",
     "remoteEntry.subtitle": "把 WSL 里的项目接入 DSH：文件仍在原目录，工具在 WSL 中运行。",
+    "remoteEntry.nativeInfo": "此模式调用 DSH 原生的执行主机与工具能力；插件负责接入 WSL、准备运行环境，并补充实验性桥接。",
     "remoteEntry.distro": "WSL 发行版",
     "remoteEntry.cwd": "WSL 项目目录",
     "remoteEntry.browse": "浏览…",
@@ -4119,7 +4121,8 @@
         "div",
         { style: { padding: "24px 28px", maxWidth: 620 } },
         h("div", { style: { fontSize: 20, fontWeight: 600 } }, t("remoteEntry.title")),
-        h("div", { style: { fontSize: 12.5, opacity: 0.65, marginTop: 4, marginBottom: 18 } }, t("remoteEntry.subtitle")),
+        h("div", { style: { fontSize: 12.5, opacity: 0.65, marginTop: 4, marginBottom: 12 } }, t("remoteEntry.subtitle")),
+        h("div", { role: "note", style: { fontSize: 12.5, lineHeight: 1.55, marginBottom: 16, padding: "8px 10px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, background: "rgba(128,128,128,.08)" } }, t("remoteEntry.nativeInfo")),
         h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.distro"), h("input", { value: distro, onChange: (e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } })),
         h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, h("input", { value: cwd, placeholder: "/home/you/project", onChange: (e) => setCwd(e.target.value), style: { ...field, flex: 1 } }), h(Btn, { label: browsing ? t("remoteEntry.browsing") : t("remoteEntry.browse"), disabled: browsing || distro.trim().length === 0, onClick: () => {
           void browse(void 0);

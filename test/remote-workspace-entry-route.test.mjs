@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import test from "node:test";
-import { createRemoteWorkspaceEntryHandler } from "../lib/remote-workspace-entry-route.js";
+import { createRemoteWorkspaceBindHandler, createRemoteWorkspaceEntryHandler } from "../lib/remote-workspace-entry-route.js";
 test("remote workspace route creates only allowlisted WSL placeholders and reports conflicts", async () => {
   const root = mkdtempSync(join(tmpdir(), "dsh-rw-route-")); const store = join(root, "store");
   try {
@@ -14,4 +14,15 @@ test("remote workspace route creates only allowlisted WSL placeholders and repor
     // Same id with a conflicting on-disk mapping cannot be reached through a different cwd (different id); direct service test covers collision.
     assert.equal(typeof conflict, "function");
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("remote workspace bind route calls Host binding only for enabled WSL hosts", async () => {
+  /** @type {Array<[string, string, string]>} */
+  const calls = [];
+  const handler = createRemoteWorkspaceBindHandler({ allowedHosts: ["wsl-ubuntu"], bind: async (...args) => { calls.push(args); } });
+  const request = (/** @type {any} */ body) => handler(new Request("http://local/api/wsl-env/remote-workspaces/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  let response = await request({ sessionId: "session-1", host: "wsl-ubuntu", remoteCwd: "/home/andy/app" });
+  assert.equal(response.status, 200); assert.deepEqual(calls, [["session-1", "wsl-ubuntu", "/home/andy/app"]]);
+  response = await request({ sessionId: "session-1", host: "ssh-box", remoteCwd: "/home/andy/app" }); assert.equal(response.status, 403);
+  assert.equal(calls.length, 1);
 });

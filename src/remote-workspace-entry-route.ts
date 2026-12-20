@@ -10,10 +10,12 @@ import z from "@deepseek-ai/schemastery";
 import { createRemoteWorkspacePlaceholder, defaultRemoteWorkspaceStore, planRemoteWorkspaceEntry, RemoteWorkspaceEntryError } from "./remote-workspace-entry.js";
 export const name = "wsl-remote-workspaces";
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
+export const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
 interface ConnectionRoute { readonly path: string; readonly methods: readonly string[]; readonly requestBody: "buffered" | "streaming"; readonly fetch: (request: Request) => Promise<Response> }
 interface ContextFace { get?: (name: string) => unknown; inject?: (deps: readonly string[], cb: (scope: ContextFace) => void) => unknown; effect?: (callback: () => () => void, label?: string) => unknown; connection?: { readonly fetch?: { register?: (route: ConnectionRoute) => () => Promise<void> | void } } }
 export const Config = z.object({ remoteWorkspaceStore: z.string().default(""), allowedHosts: z.array(z.string()).default([]) });
 export interface EntryRouteOptions { readonly store: string; readonly allowedHosts: readonly string[] | (() => readonly string[]) }
+export interface EntryBindOptions { readonly allowedHosts: readonly string[] | (() => readonly string[]); readonly bind: (sessionId: string, host: string, remoteCwd: string) => Promise<void> }
 /** Build the exact-Fetch POST handler; exported for route-level tests. */
 export function createRemoteWorkspaceEntryHandler(options: EntryRouteOptions): (request: Request) => Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -35,6 +37,21 @@ export function createRemoteWorkspaceEntryHandler(options: EntryRouteOptions): (
     }
   };
 }
+/** Build the exact-Fetch session-binding handler. */
+export function createRemoteWorkspaceBindHandler(options: EntryBindOptions): (request: Request) => Promise<Response> {
+  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  return async (request) => {
+    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    let input: unknown; try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
+    const { sessionId, host, remoteCwd } = (input ?? {}) as { sessionId?: unknown; host?: unknown; remoteCwd?: unknown };
+    if (typeof sessionId !== "string" || typeof host !== "string" || typeof remoteCwd !== "string") return json({ error: "sessionId, host and remoteCwd must be strings" }, 400);
+    const allowedHosts = typeof options.allowedHosts === "function" ? options.allowedHosts() : options.allowedHosts;
+    if (!allowedHosts.includes(host)) return json({ error: `execution host ${JSON.stringify(host)} is not enabled for remote workspaces` }, 403);
+    try { await options.bind(sessionId, host, remoteCwd); return json({ ok: true }); }
+    catch (error) { return json({ error: error instanceof Error ? error.message : String(error) }, 409); }
+  };
+}
+
 /** Mount the opt-in row when a Host connection exposes the route registry. */
 export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string; allowedHosts?: string[] } = {}): void {
   if (typeof ctx.inject !== "function") return;
@@ -49,7 +66,20 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
         return (registry?.list?.() ?? []).map((entry) => String(entry.handle)).filter((handle) => handle.startsWith("wsl-"));
       },
     });
+    const allowedHosts = config.allowedHosts ?? [];
+    const hostList = allowedHosts.length > 0 ? allowedHosts : () => {
+      const registry = scope.get?.("execHosts") as { list?: () => { handle?: unknown }[] } | undefined;
+      return (registry?.list?.() ?? []).map((entry) => String(entry.handle)).filter((handle) => handle.startsWith("wsl-"));
+    };
     const dispose = connection.fetch.register({ path: REMOTE_WORKSPACE_ENTRY_PATH, methods: ["POST"], requestBody: "buffered", fetch: handler });
-    scope.effect?.(() => () => { void dispose(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);
+    const sessions = (ctx.get?.("sessions") ?? scope.get?.("sessions")) as { get?: (id: string) => unknown } | undefined;
+    const hosts = (ctx.get?.("toolExecHosts") ?? scope.get?.("toolExecHosts")) as { set?: (session: unknown, target: { host: string; cwd: string }) => Promise<unknown> } | undefined;
+    const bindHandler = createRemoteWorkspaceBindHandler({ allowedHosts: hostList, bind: async (sessionId, host, remoteCwd) => {
+      if (typeof sessions?.get !== "function" || typeof hosts?.set !== "function") throw new Error("execution-host session binding is unavailable");
+      const session = sessions.get(sessionId); if (session === undefined) throw new Error(`Session ${JSON.stringify(sessionId)} is not live`);
+      await hosts.set(session, { host, cwd: remoteCwd });
+    } });
+    const disposeBind = connection.fetch.register({ path: REMOTE_WORKSPACE_BIND_PATH, methods: ["POST"], requestBody: "buffered", fetch: bindHandler });
+    scope.effect?.(() => () => { void dispose(); void disposeBind(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);
   });
 }

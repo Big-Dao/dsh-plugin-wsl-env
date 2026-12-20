@@ -9,6 +9,7 @@
 import z from "@deepseek-ai/schemastery";
 export declare const name = "wsl-remote-workspaces";
 export declare const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
+export declare const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
 interface ConnectionRoute {
     readonly path: string;
     readonly methods: readonly string[];
@@ -36,8 +37,14 @@ export interface EntryRouteOptions {
     readonly store: string;
     readonly allowedHosts: readonly string[] | (() => readonly string[]);
 }
+export interface EntryBindOptions {
+    readonly allowedHosts: readonly string[] | (() => readonly string[]);
+    readonly bind: (sessionId: string, host: string, remoteCwd: string) => Promise<void>;
+}
 /** Build the exact-Fetch POST handler; exported for route-level tests. */
 export declare function createRemoteWorkspaceEntryHandler(options: EntryRouteOptions): (request: Request) => Promise<Response>;
+/** Build the exact-Fetch session-binding handler. */
+export declare function createRemoteWorkspaceBindHandler(options: EntryBindOptions): (request: Request) => Promise<Response>;
 /** Mount the opt-in row when a Host connection exposes the route registry. */
 export declare function apply(ctx: ContextFace, config?: {
     remoteWorkspaceStore?: string;

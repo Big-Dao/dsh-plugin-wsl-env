@@ -1,0 +1,55 @@
+# Real desktop Layer B bridge smoke — 2026-12-20
+
+## Environment
+
+- Host: Windows 10.0.26300.10253, WSL 3.0.5.0.
+- Desktop: running `DeepSeek Harness` window, profile `desktop`,
+  `DSH_HOME=C:\Users\andyz\.dsh`.
+- Installed bundle dependency is the local link
+  `dsh-plugin-wsl-env` 0.39.2 under
+  `C:\Users\andyz\Documents\deepseek-harness\default-workspace\dsh-plugin-wsl`.
+- That mirror contains the latest local build files including
+  `lib/workspace-changes-wsl.js` and `lib/run-code-guard.js`, and its
+  `cordis.patch.yml` lists the `remoteWorkspaceStore: ''` defaults.
+- The desktop plugin cache was refreshed after the restart:
+  `.dsh/cache/dsh-plugin-wsl-env/status.json` timestamp 2026-12-20 15:59 local.
+
+## Observed in the real desktop UI
+
+The DSH window is healthy and the current session is a Layer A WSL session
+(header `标准模式（WSL）`). Using the desktop UI, the `WSL 环境` sidebar panel
+opened successfully. It showed:
+
+- installed `dsh-plugin-wsl-env` **0.39.2** (local-link build, update check
+  unavailable by design for this profile dependency);
+- `ubuntu` status **正常**, checked 2026-12-20 15:59:08;
+- full diagnosis: **38 ok / 1 warning / 0 failed / 4 info**;
+- warning: `sandbox.isolation` is `off`, listing user/system/podman sockets
+  (existing security warning, not caused by the Layer B changes);
+- host, sandbox, session, config, network and Agent sections all have zero
+  failures.
+
+The plugin status cache agrees with the panel: `verdict: "ready"`,
+`full: true`, `source: "user"`, counts `ok 38 / warn 1 / fail 0 / info 4`.
+The existing Layer A session and its composer remain responsive.
+
+## What was not claimed
+
+A real remote-workspace session could not be created from this desktop:
+
+- rc.4's `client-ui-exec-host` has the old explicit execution-host selector,
+  not official remote-workspace creation (`workspaces.ts` / `Config.workspaces`
+  absent; confirmed against tag commit `22a53e17f6b4c38096bfa655da76c46f2f9887b3`).
+- The profile patch currently has no remote workspace store overrides; all
+  bridge rows therefore have `remoteWorkspaceStore: ''` (the shipped default).
+- Manually creating a placeholder and opening it as a normal Windows folder
+  would run the Host preset for model shell/file tools, not the official
+  remote-workspace binding. That would not be a valid Layer B end-to-end test,
+  so no such synthetic session was created or reported as passing.
+
+Therefore this run establishes: the synced plugin loads in the real desktop,
+its existing WSL environment and diagnostics remain healthy, and the latest
+bridge build artifacts are present in the loaded mirror. It does **not**
+establish real remote-workspace UI E2E, turn summary/diff UI, or B3 remote
+Host-only tool execution; those still need a plugin-owned remote-workspace
+entry/session policy or the next upstream release exposing the official API.

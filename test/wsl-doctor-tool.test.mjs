@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { digestReport, renderDigest, apply, inject, doctorCollector, execHostToolSurface, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
+import { digestReport, renderDigest, apply, inject, doctorCollector, execHostToolSurface, execHostWorkspaceFinding, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
 import { doctorReport } from "../lib/doctor-report.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
@@ -346,6 +346,32 @@ await check("the doctor warns when a WSL host is selected beside local-only tool
   assert.match(result.report, /present/u);
   assert.doesNotMatch(result.report, /exec-host\.tool-surface[^\n]*bash/u, "bound tools are not named as unsupported");
   assert.match(result.report, /preset-wsl/u);
+});
+
+await check("the doctor flags a legacy WSL host paired with a Windows workspace", async () => {
+  /** @type {Record<string, unknown>} */
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "ubuntu" }] };
+  markConfinedWslEnvironment(execHosts, "wsl-ubuntu");
+  const ctx = {
+    get: (/** @type {string} */ name) => {
+      if (name === "execHosts") return execHosts;
+      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      return undefined;
+    },
+  };
+  const windowsAgent = { session: { id: "s1", header: { cwd: "C:\\Users\\you\\proj" } } };
+  const finding = execHostWorkspaceFinding(ctx, windowsAgent);
+  assert.equal(finding?.code, "WSL_WORKSPACE_REQUIRED");
+  assert.equal(finding?.host, "wsl-ubuntu");
+  assert.match(String(finding?.remedy), /preset-wsl/u);
+  assert.equal(execHostWorkspaceFinding(ctx, {
+    session: { id: "s1", header: { cwd: DISTRO_UNC } },
+  }), undefined, "a same-distro WSL UNC workspace is aligned");
+  assert.equal(execHostWorkspaceFinding({
+    get: (/** @type {string} */ name) => name === "execHostPolicy"
+      ? { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/andy/proj" }) }
+      : name === "execHosts" ? execHosts : undefined,
+  }, windowsAgent), undefined, "the newer remote-workspace policy owns its own binding");
 });
 
 await check("the doctor reads a selected WSL host from execHostPolicy.currentHost", async () => {

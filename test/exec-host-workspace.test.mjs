@@ -1,0 +1,67 @@
+/**
+ * Pure checks for the legacy Layer B workspace invariant.
+ *
+ *   node --test test/exec-host-workspace.test.mjs
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { checkLegacyWslExecHostWorkspace } from "../lib/exec-host-workspace.js";
+
+test("accepts a WSL-native workspace of the selected host's distro", () => {
+  assert.deepEqual(checkLegacyWslExecHostWorkspace({
+    host: "wsl-Ubuntu",
+    hostDistro: "Ubuntu",
+    localWorkspace: "\\\\wsl.localhost\\Ubuntu\\home\\u\\project",
+    remoteCwd: "/home/u/project",
+  }), {
+    ok: true,
+    distro: "Ubuntu",
+    workspaceLinuxPath: "/home/u/project",
+  });
+});
+
+test("rejects a Windows project directory paired with a WSL execution host", () => {
+  const result = checkLegacyWslExecHostWorkspace({
+    host: "wsl-Ubuntu",
+    hostDistro: "Ubuntu",
+    localWorkspace: "C:\\Users\\u\\project",
+    remoteCwd: "/home/u/project",
+  });
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.equal(result.code, "WSL_WORKSPACE_REQUIRED");
+  assert.match(result.detail, /requires a WSL workspace/);
+  assert.match(result.remedy, /preset-wsl/);
+});
+
+test("rejects cross-distro and Windows-drive-backed workspaces", () => {
+  const mismatch = checkLegacyWslExecHostWorkspace({
+    host: "wsl-Ubuntu",
+    hostDistro: "Ubuntu",
+    localWorkspace: "\\\\wsl.localhost\\Debian\\home\\u\\project",
+  });
+  assert.equal(mismatch.ok, false);
+  if (!mismatch.ok) assert.equal(mismatch.code, "WSL_WORKSPACE_DISTRO_MISMATCH");
+
+  const drive = checkLegacyWslExecHostWorkspace({
+    host: "wsl-Ubuntu",
+    hostDistro: "Ubuntu",
+    localWorkspace: "\\\\wsl.localhost\\Ubuntu\\mnt\\c\\project",
+    remoteCwd: "/mnt/c/project",
+  });
+  assert.equal(drive.ok, false);
+  if (!drive.ok) assert.equal(drive.code, "WSL_WORKSPACE_WINDOWS_DRIVE");
+});
+
+test("rejects a remote cwd outside WSL-native POSIX paths", () => {
+  for (const remoteCwd of ["C:\\Users\\u\\project", "/mnt/d/project", "relative/project"]) {
+    const result = checkLegacyWslExecHostWorkspace({
+      host: "wsl-Ubuntu",
+      hostDistro: "Ubuntu",
+      localWorkspace: "\\\\wsl.localhost\\Ubuntu\\home\\u\\project",
+      remoteCwd,
+    });
+    assert.equal(result.ok, false, remoteCwd);
+    if (!result.ok) assert.equal(result.code, "WSL_WORKSPACE_REMOTE_CWD_INVALID");
+  }
+});

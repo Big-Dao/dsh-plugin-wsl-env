@@ -1,0 +1,63 @@
+# Layer B 演进计划：基于官方底座逐步追平 Layer A
+
+状态：已启动（2026-12-20）。本计划取代把 Layer B 永久限定为“核心工具子集”的旧口径。
+
+## 目标与不可变约束
+
+Layer A 是当前完整的 WSL 集成。Layer B 是基于官方 `ctx.execHosts` /
+`ctx.exec-host` / `exec-host-policy` / `client-ui-exec-host` 重建的下一代 WSL
+集成，最终目标是在 WSL 工作区中完整具备 Layer A 当前的能力，再成为默认实现；
+当前能力缺口只记为阶段限制，不再写成永久产品边界。
+
+不可变约束：
+
+1. **真实 WSL 工作区**：Layer B 的工作区、文件、命令、搜索与 Git 都以目标发行版
+   中的真实目录为唯一真源，不接受 Windows 本地项目目录作为 Layer B 工作区；
+   Windows 侧只允许上游 workspace registry 必需的空占位目录与元数据。
+2. **同一发行版**：历史兼容阶段也要求工作区发行版与 execution host 对应同一发行版；
+   不允许跨发行版混用。
+3. **不回退到 Windows**：工作区/主机不匹配、host 不可达、发行版停止或提供者卸载时
+   必须明确失败或切回 Layer A，不静默在 Windows 执行。
+4. **官方底座为骨架**：复用上游 daemon、registry、远程工作区与 host policy；
+   插件只补 WSL 特有传输、沙箱、监督、发现、诊断与能力适配，不 fork 协议。
+5. **不把上游当前缺口写成终局**：文件树、终端、local-only 工具、`run_code` 本机
+   执行边界等全部进入收敛矩阵，逐项关闭或用真实验收门说明进度。
+
+## 上游基线勘误
+
+- `0.3.0-rc.4` 的 `client-ui-exec-host` 仍只是会话主机选项：Session 本地目录不变，
+  host 与目录另行选择；该版本无法在插件外强制“工作区就是 WSL 远程目录”。
+- 上游 `master` 的 `client-ui-exec-host` 已演进为远程工作区：在 host 上选目录，
+  本地只建空占位与 `<id>.json`，该工作区的 Session 只允许这台 host，并在 WSL
+  目录执行。插件下一版 pin 应优先消费该模型。
+- 因此 B0 先用诊断与路径校验封住错误组合；正式启用强制入口要等下一版 pin 带入
+  远程工作区 API，或由插件对旧版明确拒绝并引导使用 Layer A。
+
+## 阶段
+
+| 阶段 | 目标 | 关键交付 | 验收 |
+|---|---|---|---|
+| B0 当前 | 基线与错误组合封口 | 收敛矩阵；Layer B 路径/工作区诊断；目标 pin 的远程工作区适配；opt-in 组合 | 非 WSL 工作区或跨发行版被报告/拒绝；Layer A 默认行为不变 |
+| B1 | 核心文件工作区对齐 | 文件树/预览/diff 读取 WSL 真源；变更/监听；策略统一 | 核心开发流不再需要 Layer A 文件视图 |
+| B2 | 界面与终端对齐 | 远程终端、picker、present、端口、后台任务 | UI 体感与 Layer A 对齐 |
+| B3 | 模型工具面与安全对齐 | document/LSP/present 的 host-aware 实现；`run_code` 程序本体不落本机；subagent/worktree 继承 | 安全探针证明无静默本机执行 |
+| B4 | 稳定性与性能对齐 | 生命周期、升级、性能、多发行版、真机矩阵 | parity matrix 全绿 |
+| B5 | 切默认 | Layer B 成默认，Layer A 为兼容回退 | 用户无需选择 A/B |
+
+## B0 工作拆分
+
+1. 新增 `src/exec-host-workspace.ts`：解析 WSL UNC/远端 Linux 路径，识别 Windows
+   盘或 `/mnt/<drive>` 真源，给出结构化 `WSL_WORKSPACE_*` 结论。
+2. 在 `wsl_doctor` 中报告 `exec-host.workspace`：旧版 host 选择器阶段，选中受限
+   WSL host 但 Session 工作区不在同一发行版 WSL 目录时给出可操作告警；新版
+   `execHostPolicy` 远程工作区由上游绑定，避免误报。
+3. 下一版 pin 时把示例切到远程工作区 API，并加入真正入站守卫（会话启动/工作目录
+   变更时拒绝错误 host+workspace）。
+4. 为 B0 补真机探针：本机 Windows 工作区 + WSL host 必须被拒或明确切换；
+   WSL 工作区正常执行；host/cwd/distro 不一致不落回本机。
+
+## 不在本轮
+
+- 不预写针对未发布 master API 的生产代码；只记录目标契约。
+- 不 monkey patch 上游工具或将 local-only 工具强行回退到 Windows。
+- 不在 B1-B4 验收前默认启用 Layer B。

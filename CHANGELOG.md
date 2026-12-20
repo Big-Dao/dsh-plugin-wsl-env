@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **Next-line remote-workspace contract canary.** `check-upstream-contract`
+  now audits upstream's remote workspace sources when present: `Config.workspaces`,
+  the `<store>/<id>.json` marker/layout used by the placeholder router,
+  `exec-host-policy` `setAllowedHosts`/`setCurrentHost`/`currentHost`, and
+  `ExecHostFiles.files(handle)`. rc.4 remains the accepted legacy shape; the
+  first upstream release carrying remote workspaces gets checked before pin.
 - **Remote file-watch refresh test and recorded B1 diff gap.** The root fs
   remote route now has a polling invalidation test. The convergence plan
   records that upstream workspace-changes still performs Host `fs` scratch

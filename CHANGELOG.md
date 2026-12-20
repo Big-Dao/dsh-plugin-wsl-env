@@ -222,6 +222,12 @@ were part of the record.
   misreported. Layer A is unchanged.
 
 ### Fixed
+
+- **Wizard session binding no longer captures Host services too early.**
+  The bind route now resolves `sessions` and `toolExecHosts` from the Host
+  context per request instead of caching their values when the route mounts;
+  this fixes `execution-host session binding is unavailable` in the real
+  Desktop wizard. Regression test covers services becoming ready after mount.
 - **Example profile patches now use rc.4 `insert:` syntax.** New rows in
   `examples/environment-wsl.cordis.patch.yml` and
   `examples/exec-host-wsl.cordis.patch.yml` are inserted properly instead of

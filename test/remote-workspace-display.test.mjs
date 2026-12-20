@@ -82,6 +82,7 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
   services.set("sessions", sessions);
   services.set("remote.workspaceFiles", files);
   const providers = new Map([["file", { protocol: "file", async *open(/** @type {string} */ _address, /** @type {unknown} */ _context) { yield { ok: true, value: { absolutePath: local + "\\hello.py", version: "v1" } }; } }]]);
+  const originalProvider = providers.get("file");
   services.set("resources", { providers });
   const previous = globalThis.fetch;
   globalThis.fetch = /** @type {any} */ (async () => ({ ok: true, json: async () => ({ sessionId: "s1", localPath: local, remoteCwd: remote }) }));
@@ -107,4 +108,5 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
     for await (const frame of provider.open("dsh-resource://file/session/s1/hello.py", {})) metadata.push(frame);
     assert.deepEqual(metadata, [{ ok: true, value: { absolutePath: remote + "/hello.py", version: "v1" } }]);
   } finally { undo(); globalThis.fetch = previous; }
+  assert.equal(providers.get("file"), originalProvider, "disposal restores the original file resource provider");
 });

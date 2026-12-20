@@ -97,6 +97,7 @@ interface ClientStatusReply {
   internalDistros?: string[];
   running?: string[];
   cached?: DistroStatusView[] | boolean;
+  remoteWorkspaces?: { hosts?: unknown[]; runtime?: unknown[]; fileBridge?: boolean; toolBridge?: boolean; workspaceChanges?: unknown[] };
   cleared?: number;
   distro?: string;
   verdict?: DistroStatusView["verdict"];

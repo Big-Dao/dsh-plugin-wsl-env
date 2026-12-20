@@ -240,6 +240,15 @@
     "hint.loading": "Loading…",
     "hint.envUnavailable": "The status route is unavailable (a Web connection is required).",
     "hint.noDistros": "No distros found.",
+    "remoteHealth.title": "Experimental remote workspaces — live health",
+    "remoteHealth.hosts": "Registered WSL hosts",
+    "remoteHealth.runtime": "Electron runtime",
+    "remoteHealth.fileBridge": "File bridge",
+    "remoteHealth.toolBridge": "Bound tools",
+    "remoteHealth.changes": "Last change-recorder stages",
+    "remoteHealth.none": "none",
+    "remoteHealth.available": "available",
+    "remoteHealth.unavailable": "unavailable",
     "hint.emptyInstallGuide": "No Linux distro is available yet. Install one in Windows PowerShell or Command Prompt (e.g. wsl --install), then click Refresh above.",
     "hint.internalSkipped": "Automatically hidden internal helper distro(s) not meant for workspaces (such as Docker Desktop): {names}.",
     "onboarding.summary": "First-time setup guide (3 steps)",
@@ -690,6 +699,15 @@
     "hint.loading": "加载中…",
     "hint.envUnavailable": "状态接口不可用（需要 Web 连接）。",
     "hint.noDistros": "未检测到可用于工作的 Linux 发行版。",
+    "remoteHealth.title": "远程 WSL 实验能力 · 当前健康",
+    "remoteHealth.hosts": "已注册 WSL host",
+    "remoteHealth.runtime": "Electron 运行环境",
+    "remoteHealth.fileBridge": "文件桥接",
+    "remoteHealth.toolBridge": "Bound 工具",
+    "remoteHealth.changes": "最近变更记录阶段",
+    "remoteHealth.none": "无",
+    "remoteHealth.available": "可用",
+    "remoteHealth.unavailable": "不可用",
     "hint.emptyInstallGuide": "请先在 Windows PowerShell 或命令提示符中安装 Linux 发行版（例如运行：wsl --install），完成后点击上方“刷新”。",
     "hint.internalSkipped": "已自动隐藏非工作区用途的内部专用发行版（如 Docker Desktop）：{names}。",
     "onboarding.summary": "首次上手引导（3 步）",
@@ -2884,6 +2902,10 @@
         /** @type {ClientPluginState} */
         { phase: "loading" }
       );
+      const [remoteHealth, setRemoteHealth] = useState(
+        /** @type {{ hosts?: unknown, runtime?: unknown, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */
+        null
+      );
       const loadAccessPaths = async () => {
         try {
           const current = await readAccess(ctx);
@@ -2964,6 +2986,7 @@
           const answer = await statusRequest("", "GET", t);
           setDistros(Array.isArray(answer.distros) ? answer.distros : []);
           setInternalDistros(Array.isArray(answer.internalDistros) ? answer.internalDistros : []);
+          setRemoteHealth(answer.remoteWorkspaces !== null && typeof answer.remoteWorkspaces === "object" ? answer.remoteWorkspaces : null);
           const stored = Array.isArray(answer.cached) ? answer.cached : [];
           setChecks((previous) => {
             const next = {};
@@ -3219,6 +3242,15 @@
               null,
               h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("hint.envHelpSummary")),
               h("div", { style: styles.hint }, t("hint.envHelp"))
+            ),
+            remoteHealth === null ? null : h(
+              "div",
+              { style: { marginTop: 12, padding: "10px 12px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, fontSize: 12.5 }, role: "region", "aria-label": t("remoteHealth.title") },
+              h("div", { style: { fontWeight: 600, marginBottom: 6 } }, t("remoteHealth.title")),
+              h("div", null, `${t("remoteHealth.hosts")}: ${Array.isArray(remoteHealth.hosts) && remoteHealth.hosts.length > 0 ? remoteHealth.hosts.join(", ") : t("remoteHealth.none")}`),
+              h("div", null, `${t("remoteHealth.runtime")}: ${Array.isArray(remoteHealth.runtime) && remoteHealth.runtime.length > 0 ? remoteHealth.runtime.map((entry) => `${String(entry.distro)} ${String(entry.phase)}`).join(", ") : t("remoteHealth.none")}`),
+              h("div", null, `${t("remoteHealth.fileBridge")}: ${remoteHealth.fileBridge === true ? t("remoteHealth.available") : t("remoteHealth.unavailable")} · ${t("remoteHealth.toolBridge")}: ${remoteHealth.toolBridge === true ? t("remoteHealth.available") : t("remoteHealth.unavailable")}`),
+              Array.isArray(remoteHealth.workspaceChanges) && remoteHealth.workspaceChanges.length > 0 ? h("div", { style: { marginTop: 6, wordBreak: "break-word" } }, `${t("remoteHealth.changes")}: ${remoteHealth.workspaceChanges.map((entry) => `${String(entry.sessionId)} → ${String(entry.stage)}${typeof entry.error === "string" ? ` (${entry.error})` : ""}`).join(" | ")}`) : null
             ),
             phase === "ready" && (!hasAnyResult || distros.length === 0) ? h(
               "div",

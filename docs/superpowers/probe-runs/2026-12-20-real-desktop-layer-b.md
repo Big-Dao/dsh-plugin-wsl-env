@@ -66,3 +66,11 @@ path in commit `ac52cd5`, with a strict Cordis-style regression test
 (`test/workspace-changes-wsl-strict.test.mjs`). Full `pnpm test` is 358/358.
 The desktop process must be re-synced and restarted once more to load this
 fix; this report records the state observed before that restart.
+
+## Post-restart verification
+
+After the user restarted DSH, this paragraph was written through the real
+desktop session's file-edit path. `apply_patch` completed without the previous
+`cannot get property "fs" without inject` failure, confirming that the
+captured upstream `fs/write-intent` path now reads `ctx.fs` through the proxy's
+sanctioned `ctx.get(...)` lookup.

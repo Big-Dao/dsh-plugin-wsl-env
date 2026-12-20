@@ -71,6 +71,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
      * and so a machine whose stock `wsl.exe` is gone can still answer.
      */
     wslPath: z<string, string, "defined">;
+    /** Official remote-workspace placeholder store; empty ignores placeholder cwds. */
+    remoteWorkspaceStore: z<string, string, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     /**
      * Distro these facts describe. Empty/`"auto"` follows each session's
@@ -87,6 +89,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
      * and so a machine whose stock `wsl.exe` is gone can still answer.
      */
     wslPath: z<string, string, "defined">;
+    /** Official remote-workspace placeholder store; empty ignores placeholder cwds. */
+    remoteWorkspaceStore: z<string, string, "defined">;
 }>>, "plain">;
 /** The config schema's validated output. */
 interface ShellEnvConfig {
@@ -96,6 +100,8 @@ interface ShellEnvConfig {
     portsRefreshMs?: number;
     /** The transport this row's probes and scans run through. */
     wslPath?: string;
+    /** Official remote-workspace placeholder store. */
+    remoteWorkspaceStore?: string;
 }
 /**
  * The execution slice the shell-env registry hands a contributor's `resolve`;

@@ -18,6 +18,10 @@ were part of the record.
 
 ### Added
 
+- **Remote workspace WSL environment facts (B2).** `wsl-shell-env` accepts
+  `remoteWorkspaceStore`; placeholder cwds resolve their distro from the
+  execution-host displayName/default handle, so `DSH_WSL_DISTRO`, home/shell,
+  ports and doctor facts are contributed just like a WSL UNC workspace.
 - **`present` enabled for remote WSL workspaces (B2).** rc.4 present reads
   through routed `ctx.fs` and records artifacts served via `workspaceFiles`, so
   it no longer enters the Host-only deny set; `run_code`, `lsp` and

@@ -58,6 +58,8 @@ Layer B 只接受 WSL 原生目录：显式 `environment-wsl` 的 `cwd` 与
 `file-reference-wsl` 也读取同名的 `remoteWorkspaceStore`，使远程占位工作区的
 `@` 文件引用通过根 `ctx.fs` 的远程索引取数；三处 store 应与官方
 `client-ui-exec-host.workspaces` 保持一致。
+`wsl-shell-env` 的同名键也会从占位 marker 推导发行版，为远程会话提供
+`DSH_WSL_DISTRO` / home / shell / ports 等环境事实。
 
 在下表中，**shipped** 表示该值在随包行中被显式设置。
 其他值是 schema 默认值。省略的键使用 schema 默认值。

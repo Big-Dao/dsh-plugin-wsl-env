@@ -91,3 +91,15 @@ standing for `wsl-ubuntu` cwd
 `/home/andy/Projects/dsh/plugins/dsh-plugin-wsl-env`. The WSL repository was
 not modified. Rollback is restoring the backup profile and removing the smoke
 store (and its workspace entry after the test).
+
+First restart with only the manual rows loaded the Host half but not the
+browser client: the new-session mode menu still showed only built-in presets.
+rc.4's README confirms `@deepseek-ai/dsh-client-ui-exec-host` is a profile
+bundle carrying both the Host Remote and the browser option. The profile
+`package.json` was backed up as `package.json.bak-layer-b-smoke-20261220-1640`
+and that package was appended to `dsh.profile.bundles`; the duplicate manual
+rows for `exec-host`, `tool-exec-host` and `client-ui-exec-host` were removed
+from the patch overlay. The placeholder was added through the real UI as
+workspace `f880a19e-0a48-4c8a-8aef-7372358c4974`, which created
+`session-577f5102-b414-4157-bc20-ee4e2256ce8e`. A second restart is required
+to load the browser bundle.

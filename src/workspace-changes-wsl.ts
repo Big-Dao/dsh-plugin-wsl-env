@@ -37,6 +37,8 @@ interface StoredRemoteRecord {
 interface TurnState {
   turn: number;
   cwd: string;
+  /** Native WSL cwd passed to the remote snapshot engine; the summary keeps the placeholder cwd for display mapping. */
+  remoteCwd: string;
   recorder: RemoteChangeRecorder;
   baseline: Promise<RemoteGitSnapshot | undefined>;
   lastToolSeq: number;
@@ -168,7 +170,7 @@ export function apply(ctx: Context, config: Config): void {
     reportWorkspaceChangesDiagnostic(String(session.id), "finish-starting");
     const signal = AbortSignal.any([lifetime.signal, state.lifetime.signal]);
     let finished;
-    try { finished = await turn.recorder.finish(turn.cwd, before, signal); }
+    try { finished = await turn.recorder.finish(turn.remoteCwd, before, signal); }
     catch (error) {
       await turn.recorder.dispose({ root: before.root, before, after: before, entries: [] }, signal).catch(() => {});
       throw error;
@@ -238,6 +240,7 @@ export function apply(ctx: Context, config: Config): void {
       const turn: TurnState = {
         turn: turnNumber,
         cwd,
+        remoteCwd: mapped.cwd,
         recorder,
         baseline: Promise.resolve(undefined),
         lastToolSeq: -1,

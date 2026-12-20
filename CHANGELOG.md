@@ -248,6 +248,17 @@ were part of the record.
 
 ### Fixed
 
+- **Remote turn snapshots now capture non-git workspaces without touching the project.**
+  When `git rev-parse` reports that the remote workspace is not a repository,
+  `RemoteGitSnapshots` creates a private bare gitdir inside its existing
+  `/tmp/dsh-wsl-snapshot-*` scratch directory and snapshots with
+  `--git-dir/--work-tree` plus the private index/object directory. diff-tree,
+  cat-file and ls-tree use that private GIT_DIR. No `.git` is created in the
+  user's folder and ordinary git repositories keep the original path.
+  Isolated real-WSL validation found modified a.txt and added b.txt, read the
+  before blob, and confirmed no project `.git`; desktop turn-card acceptance
+  still required.
+
 - **Preview metadata is mapped in the client resource provider, not Host processPath.**
   The display adapter now wraps the `file` resource provider's metadata stream
   for remote-placeholder sessions and maps `value.absolutePath` to the native

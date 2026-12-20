@@ -11,13 +11,16 @@
  * @module dsh-plugin-wsl-env/exec-host-workspace-guard
  */
 
+import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type {} from "@deepseek-ai/dsh-exec-host";
 import { environmentSnapshot } from "./environment-watch.js";
 import {
   checkLegacyWslExecHostWorkspace,
+  checkLegacyWslRemotePlaceholderWorkspace,
   type WslExecHostWorkspaceIssue,
 } from "./exec-host-workspace.js";
+import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 
 /** Refused Layer B host selection: carries the stable workspace issue code. */
 export class WslExecHostWorkspaceError extends Error {
@@ -50,6 +53,8 @@ export interface WslExecHostWorkspaceGuardOptions {
   readonly workspaceOf: (session: unknown) => string | undefined;
   readonly confinedHandles: () => readonly string[];
   readonly hostEntries?: () => readonly { handle?: unknown; displayName?: unknown }[];
+  /** Remote-workspace placeholder store; when non-empty, placeholders are admitted. */
+  readonly remoteWorkspaceStore?: string;
 }
 
 /** Resolve the distro a WSL handle names, or the default provider's display name. */
@@ -88,12 +93,32 @@ export function installWslExecHostWorkspaceGuard(options: WslExecHostWorkspaceGu
         });
       }
       const distro = hostDistro(target.host, options.hostEntries?.());
-      const verdict = checkLegacyWslExecHostWorkspace({
-        host: target.host,
-        ...(distro === undefined ? {} : { hostDistro: distro }),
-        localWorkspace: workspace,
-        remoteCwd: target.cwd,
-      });
+      const store = options.remoteWorkspaceStore?.trim() ?? "";
+      let placeholder;
+      if (store.length > 0) {
+        try { placeholder = mapRemoteWorkspaceLocalPathSync(store, workspace); }
+        catch (error) {
+          throw new WslExecHostWorkspaceError({
+            ok: false,
+            code: "WSL_WORKSPACE_REQUIRED",
+            detail: `execution host "${target.host}" received an invalid remote-workspace placeholder: ${error instanceof Error ? error.message : String(error)}`,
+            remedy: "repair the remote-workspace marker or open a valid placeholder from the configured store",
+          });
+        }
+      }
+      const verdict = placeholder === undefined
+        ? checkLegacyWslExecHostWorkspace({
+          host: target.host,
+          ...(distro === undefined ? {} : { hostDistro: distro }),
+          localWorkspace: workspace,
+          remoteCwd: target.cwd,
+        })
+        : checkLegacyWslRemotePlaceholderWorkspace({
+          host: target.host,
+          ...(distro === undefined ? {} : { hostDistro: distro }),
+          marker: placeholder,
+          remoteCwd: target.cwd,
+        });
       if (!verdict.ok) throw new WslExecHostWorkspaceError(verdict);
     }
     return original.call(this, session, target);
@@ -116,7 +141,8 @@ export const inject = ["workingDirectory"];
  *
  * @param ctx - Cordis Host context.
  */
-export function apply(ctx: Context): void {
+export const Config = z.object({ remoteWorkspaceStore: z.string().default("") });
+export function apply(ctx: Context, config: { remoteWorkspaceStore?: string } = {}): void {
   ctx.inject(["toolExecHosts", "execHosts"], (scope) => {
     const service = scope.get("toolExecHosts") as LegacyExecHostService | undefined;
     const execHosts = scope.get("execHosts") as { list?: () => { handle?: unknown; displayName?: unknown }[] } | undefined;
@@ -127,6 +153,7 @@ export function apply(ctx: Context): void {
       workspaceOf: (session) => workingDirectory.get?.(session),
       confinedHandles: () => environmentSnapshot(scope).confinedHandles ?? [],
       hostEntries: () => execHosts?.list?.() ?? [],
+      remoteWorkspaceStore: config.remoteWorkspaceStore ?? "",
     }), "exec-host-workspace-guard");
   });
 }

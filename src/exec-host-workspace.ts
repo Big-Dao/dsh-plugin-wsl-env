@@ -10,7 +10,7 @@
  * @module dsh-plugin-wsl-env/exec-host-workspace
  */
 
-import { isPosixAbsolute, isWslUnc, toLinuxPath, uncToPosix } from "./paths.js";
+import { isPosixAbsolute, isWslUnc, linuxPathContains, toLinuxPath, uncToPosix } from "./paths.js";
 
 /** A Layer B WSL workspace binding failure. */
 export type WslExecHostWorkspaceIssueCode =
@@ -141,4 +141,53 @@ export function checkLegacyWslExecHostWorkspace(input: {
     };
   }
   return { ok: true, distro: parsed.distro, workspaceLinuxPath: parsed.linuxPath };
+}
+
+
+/**
+ * Validate an rc.4 legacy host selection whose Session workspace is an
+ * official remote-workspace placeholder. The marker must name the selected
+ * execution host and the chosen remote cwd must be inside the marker's cwd.
+ *
+ * @param input - selected host, validated marker and chosen remote cwd.
+ * @returns success with marker root, or a stable refusal.
+ */
+export function checkLegacyWslRemotePlaceholderWorkspace(input: {
+  readonly host: string;
+  readonly hostDistro?: string;
+  readonly marker: { readonly host: string; readonly cwd: string };
+  readonly remoteCwd?: string;
+}): WslExecHostWorkspaceOk | WslExecHostWorkspaceIssue {
+  if (input.marker.host !== input.host) {
+    return {
+      ok: false,
+      code: "WSL_WORKSPACE_DISTRO_MISMATCH",
+      detail: `execution host "${input.host}" does not match remote-workspace marker host ${JSON.stringify(input.marker.host)}`,
+      remedy: "select the WSL host recorded by this remote-workspace placeholder",
+    };
+  }
+  const markerHostDistro = input.marker.host.startsWith("wsl-") ? input.marker.host.slice(4) : "";
+  if (markerHostDistro.length > 0 && input.hostDistro !== undefined && input.hostDistro.length > 0
+    && markerHostDistro.toLowerCase() !== input.hostDistro.toLowerCase()) {
+    return {
+      ok: false,
+      code: "WSL_WORKSPACE_DISTRO_MISMATCH",
+      detail: `execution host "${input.host}" is distro ${JSON.stringify(input.hostDistro)}, but its marker records ${JSON.stringify(markerHostDistro)}`,
+      remedy: "select the WSL host for the marker's distro",
+    };
+  }
+  const remoteCwd = input.remoteCwd?.trim() ?? "";
+  if (remoteCwd.length > 0) {
+    let normalized: string | undefined;
+    try { normalized = normalizeWslNativeDirectoryPath(remoteCwd, input.hostDistro ?? "", "remoteCwd"); } catch { normalized = undefined; }
+    if (normalized === undefined || !linuxPathContains(normalized, input.marker.cwd)) {
+      return {
+        ok: false,
+        code: "WSL_WORKSPACE_REMOTE_CWD_INVALID",
+        detail: `execution host "${input.host}" selected remote cwd ${JSON.stringify(remoteCwd)}, which is not inside remote-workspace root ${JSON.stringify(input.marker.cwd)}`,
+        remedy: "choose a directory inside the remote-workspace marker's root on the same WSL host",
+      };
+    }
+  }
+  return { ok: true, distro: input.hostDistro ?? markerHostDistro ?? "", workspaceLinuxPath: input.marker.cwd };
 }

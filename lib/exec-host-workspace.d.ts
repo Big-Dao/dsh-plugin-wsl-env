@@ -52,3 +52,20 @@ export declare function checkLegacyWslExecHostWorkspace(input: {
     readonly localWorkspace: string;
     readonly remoteCwd?: string;
 }): WslExecHostWorkspaceOk | WslExecHostWorkspaceIssue;
+/**
+ * Validate an rc.4 legacy host selection whose Session workspace is an
+ * official remote-workspace placeholder. The marker must name the selected
+ * execution host and the chosen remote cwd must be inside the marker's cwd.
+ *
+ * @param input - selected host, validated marker and chosen remote cwd.
+ * @returns success with marker root, or a stable refusal.
+ */
+export declare function checkLegacyWslRemotePlaceholderWorkspace(input: {
+    readonly host: string;
+    readonly hostDistro?: string;
+    readonly marker: {
+        readonly host: string;
+        readonly cwd: string;
+    };
+    readonly remoteCwd?: string;
+}): WslExecHostWorkspaceOk | WslExecHostWorkspaceIssue;

@@ -10,6 +10,7 @@
  *
  * @module dsh-plugin-wsl-env/exec-host-workspace-guard
  */
+import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { type WslExecHostWorkspaceIssue } from "./exec-host-workspace.js";
 /** Refused Layer B host selection: carries the stable workspace issue code. */
@@ -37,6 +38,8 @@ export interface WslExecHostWorkspaceGuardOptions {
         handle?: unknown;
         displayName?: unknown;
     }[];
+    /** Remote-workspace placeholder store; when non-empty, placeholders are admitted. */
+    readonly remoteWorkspaceStore?: string;
 }
 /**
  * Install an idempotent wrapper around one legacy `toolExecHosts.set`.
@@ -55,4 +58,11 @@ export declare const inject: string[];
  *
  * @param ctx - Cordis Host context.
  */
-export declare function apply(ctx: Context): void;
+export declare const Config: z<Schemastery.ObjectS<NoInfer<{
+    remoteWorkspaceStore: z<string, string, "defined">;
+}>>, Schemastery.ObjectT<NoInfer<{
+    remoteWorkspaceStore: z<string, string, "defined">;
+}>>, "plain">;
+export declare function apply(ctx: Context, config?: {
+    remoteWorkspaceStore?: string;
+}): void;

@@ -76,6 +76,10 @@ startup advisories for remote-placeholder sessions.
 root in model context instead of the Windows placeholder spelling.
 `wsl-open-in-app` reads the same key to map a remote placeholder path to its
 Remote-WSL editor URI.
+The optional `exec-host-workspace-guard` row in the `exec-host-wsl` example
+reads the same key: when set, rc.4's legacy host selector may bind a remote
+placeholder whose host and contained cwd match its marker; ordinary Windows
+workspaces remain refused.
 
 In the tables below, **shipped** marks a value explicitly set in the bundled
 row. Other values are schema defaults. An omitted key uses the schema default.

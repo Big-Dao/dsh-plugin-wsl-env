@@ -134,3 +134,35 @@ test("legacy host selection guard accepts the aligned WSL workspace and honors c
   assert.equal(recorded, 2);
   dispose();
 });
+
+test("legacy guard admits a matching remote placeholder host and contained cwd only", async () => {
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { installWslExecHostWorkspaceGuard } = await import("../lib/exec-host-workspace-guard.js");
+  const root = mkdtempSync(join(tmpdir(), "dsh-legacy-placeholder-"));
+  const store = join(root, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/u/project", directory: "project" }));
+  try {
+    const calls = [];
+    /** @type {{ set: (...args: any[]) => Promise<unknown> }} */
+    const service = { async set(...args) { calls.push(args); return args[1]; } };
+    const restore = installWslExecHostWorkspaceGuard({
+      service,
+      workspaceOf: () => placeholder,
+      confinedHandles: () => ["wsl-ubuntu", "wsl-test"],
+      remoteWorkspaceStore: store,
+    });
+    const session = { id: "s" };
+    assert.deepEqual(await service.set(session, { host: "wsl-ubuntu", cwd: "/home/u/project/src" }), { host: "wsl-ubuntu", cwd: "/home/u/project/src" });
+    await assert.rejects(() => service.set(session, { host: "wsl-ubuntu", cwd: "/home/u/other" }), /remote-workspace root/u);
+    await assert.rejects(() => service.set(session, { host: "wsl-test", cwd: "/home/u/project" }), /marker host/u);
+    await assert.rejects(() => service.set(session, { host: "wsl-ubuntu", cwd: "/mnt/c/project" }), /remote-workspace root|WSL-native/u);
+    assert.equal(calls.length, 1);
+    restore();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -18,6 +18,11 @@ were part of the record.
 
 ### Added
 
+- **Successful remote workspace creation opens the bound session.** After
+  marker, workspace, Session, and host binding all succeed, the wizard uses
+  the public `uiWorkspace.openSession(sessionId)` navigation seam. If that
+  optional service is unavailable the success result remains and the session
+  stays reachable from the workspace list.
 - **Managed Electron runtime preparation is observable in the wizard.**
   The transport now reports checking/downloading byte progress/verifying/
   installing/probing/ready/error events; `GET /api/wsl-env/remote-workspaces/runtime`

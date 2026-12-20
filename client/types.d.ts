@@ -304,4 +304,5 @@ type ClientServiceMap = {
   sessions: ClientSessionsService;
   workspaces: ClientWorkspacesService;
   locale: ClientLocaleService;
+  uiWorkspace?: { openSession?: (sessionId: string) => void };
 };

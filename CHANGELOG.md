@@ -18,6 +18,12 @@ were part of the record.
 
 ### Added
 
+- **Remote workspace wizard shows stages and recovers from partial failure.**
+  Creation reports placeholder → workspace registration → session creation →
+  host binding. Retrying reuses an existing workspace at the same placeholder
+  path. If binding fails, a workspace newly created by this attempt is deleted;
+  if the workspace pre-existed, the new session is archived/hidden. Errors and
+  rollback outcome are surfaced without leaking internals.
 - **Remote workspace directory browsing route and wizard picker.**
   Authenticated `POST /api/wsl-env/remote-workspaces/browse` lists direct
   subdirectories on an enabled WSL host through the read-only execution-host

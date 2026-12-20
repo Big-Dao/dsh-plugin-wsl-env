@@ -227,6 +227,8 @@ type ClientWorkspaceSnapshot = { phase?: string; items: ClientWorkspaceEntry[] }
 
 interface ClientWorkspacesService {
   create?: (input: { path: string }) => Promise<ClientWorkspaceEntry>;
+  delete?: (workspaceId: string) => Promise<unknown>;
+  archiveSession?: (sessionId: string) => Promise<unknown>;
   list: {
     getSnapshot: () => ClientWorkspaceSnapshot;
     subscribe: (listener: () => void) => () => void;

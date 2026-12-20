@@ -112,6 +112,20 @@ transport and observability, not two model-facing execution surfaces.
   fallback.
 - Default cutover is a separate project, not an incidental H0–H4 change.
 
+### Minimal user-visible copy
+
+The add-workspace menu shows two small cards with one line each:
+
+- **WSL folder**: Open an existing WSL directory directly; full features, recommended for daily use.
+- **Remote WSL workspace (experimental)**: DSH-managed workspace whose tools run inside WSL; some features are not supported yet.
+
+After selection, the new-session page keeps only one current-type line, with no internal engine name:
+
+- `WSL folder · tools run in WSL`
+- `Remote WSL (experimental) · managed by DSH · tools run in WSL`
+
+The create wizard can add one line below its title: `Tools run inside WSL; your project directory stays where it is.` Never show marker, Layer A/B, preset, host or V8 terms.
+
 ## User interaction (the only entry)
 
 Users see only "open a WSL folder" and a properly launched "create remote WSL

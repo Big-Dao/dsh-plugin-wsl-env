@@ -18,6 +18,11 @@ were part of the record.
 
 ### Added
 
+- **Remote workspace `@` file references (B2).** `file-reference-wsl` accepts
+  `remoteWorkspaceStore`; placeholder cwds now use the routed fuzzy index via
+  root `ctx.fs` instead of the upstream local traversal over the empty
+  directory. Directory-scoped queries use generic fs containment for local
+  placeholder targets while UNC targets keep distro-coordinate checks.
 - **Remote workspace terminal routing (B2).** `WslSubprocessRuntime.spawnTerminal`
   now maps an official remote-workspace placeholder cwd through its marker to
   the registered WSL distro and real remote directory instead of opening a

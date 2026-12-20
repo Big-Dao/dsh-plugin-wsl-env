@@ -21,11 +21,13 @@
  */
 
 import LocalFileReferenceService, { type Config as LocalFileReferenceConfig } from "@deepseek-ai/dsh-file-reference-local";
+import z from "@deepseek-ai/schemastery";
 import type { FileReferenceCandidate } from "@deepseek-ai/dsh-file-reference";
 import type { Context } from "@deepseek-ai/cordis";
 import type { FileSystem, FsDirEntry, FsTarget } from "@deepseek-ai/dsh-fs";
 import { isWslUnc, linuxPathContains, normalizeLinuxPath, posixToUnc, uncToPosix } from "./paths.js";
 import { mountTakeover } from "./service-takeover.js";
+import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 
 /** Upstream defaults, which its package entrypoint does not export as values. */
 const DEFAULT_MAX_RESULTS = 20;
@@ -58,8 +60,14 @@ export interface WslFileSearchConfig {
   excludedDirectories: readonly string[];
 }
 
+/** Upstream-compatible config plus the optional remote-workspace placeholder store. */
+export interface WslFileReferenceConfig extends LocalFileReferenceConfig {
+  /** Same official remote-workspace store as fs-routing/subprocess; empty leaves upstream local service in charge. */
+  remoteWorkspaceStore?: string;
+}
+
 /** The subset of `ctx.fs` the WSL search uses. */
-type ReferenceFs = Pick<FileSystem, "resolve" | "listDir" | "lstat">;
+type ReferenceFs = Pick<FileSystem, "resolve" | "listDir" | "lstat"> & { contains?: FileSystem["contains"] };
 
 interface IndexedPath extends FileReferenceCandidate {}
 
@@ -131,6 +139,12 @@ function containsWslTarget(root: FsTarget, candidate: FsTarget): boolean {
   const child = uncToPosix(candidate.targetKey);
   if (parent === undefined || child === undefined || parent.distro.toLowerCase() !== child.distro.toLowerCase()) return false;
   return linuxPathContains(normalizeLinuxPath(child.linuxPath), normalizeLinuxPath(parent.linuxPath));
+}
+
+/** Generic containment for local placeholder targets; UNC targets keep distro-coordinate checking. */
+function containsSearchTarget(fs: ReferenceFs, root: FsTarget, candidate: FsTarget): boolean {
+  if (uncToPosix(root.targetKey) !== undefined) return containsWslTarget(root, candidate);
+  return fs.contains?.(root, candidate) ?? false;
 }
 
 /**
@@ -331,7 +345,7 @@ export class WslWorkspaceFileSearch {
     }
     try {
       const target = await this.fs.resolve(relative, { cwd: this.root, signal });
-      return containsWslTarget(rootTarget, target) ? target : undefined;
+      return containsSearchTarget(this.fs, rootTarget, target) ? target : undefined;
     } catch {
       signal.throwIfAborted();
       return undefined;
@@ -452,14 +466,16 @@ export class WslFileReferenceService extends LocalFileReferenceService {
   static inject = ["agents", "workingDirectory", "fs"];
 
   private readonly wslConfig: WslFileSearchConfig;
+  private readonly remoteWorkspaceStore: string;
   private readonly wslSearches = new Map<ReferenceAgent, { cwd: string; search: WslWorkspaceFileSearch }>();
 
   /**
    * @param ctx - the row's context.
    * @param config - upstream-compatible discovery tunables.
    */
-  constructor(ctx: Context, config: LocalFileReferenceConfig = {}) {
+  constructor(ctx: Context, config: WslFileReferenceConfig = {}) {
     super(ctx, config);
+    this.remoteWorkspaceStore = config.remoteWorkspaceStore?.trim() ?? "";
     this.wslConfig = {
       maxResults: config.maxResults ?? DEFAULT_MAX_RESULTS,
       maxEntries: config.maxEntries ?? DEFAULT_MAX_ENTRIES,
@@ -487,7 +503,9 @@ export class WslFileReferenceService extends LocalFileReferenceService {
       throw new Error("file-reference-wsl: workingDirectory service is unavailable");
     }
     const cwd = await workingDirectory.ensure(agent, signal);
-    if (!isWslUnc(cwd)) {
+    const remotePlaceholder = this.remoteWorkspaceStore.length > 0
+      && mapRemoteWorkspaceLocalPathSync(this.remoteWorkspaceStore, cwd) !== undefined;
+    if (!isWslUnc(cwd) && !remotePlaceholder) {
       const stale = this.wslSearches.get(agent);
       if (stale !== undefined) {
         stale.search.dispose();
@@ -510,14 +528,17 @@ export class WslFileReferenceService extends LocalFileReferenceService {
  * recomposition.
  */
 export default class WslFileReferenceRow {
-  static Config = LocalFileReferenceService.Config;
+  static Config: z<WslFileReferenceConfig> = z.intersect([
+    LocalFileReferenceService.Config,
+    z.object({ remoteWorkspaceStore: z.string().default("") }),
+  ]);
   static inject = WslFileReferenceService.inject;
 
   /**
    * @param ctx - the row's context.
    * @param config - upstream-compatible discovery tunables.
    */
-  constructor(ctx: Context, config: LocalFileReferenceConfig = {}) {
+  constructor(ctx: Context, config: WslFileReferenceConfig = {}) {
     mountTakeover(ctx, "fileReferences", () => { new WslFileReferenceService(ctx, config); });
   }
 }

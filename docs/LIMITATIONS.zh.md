@@ -456,17 +456,16 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 - `run_code`、`lsp` 与 `document_*` 目前 **fail-closed 拒绝**，这是安全边界而不是
   完整功能；`present` 通过路由后的 `ctx.fs` 可用。后台任务、subagent/worktree
   继承和完整终端侧栏尚未与标准 WSL 模式对齐。
-- **远程 turn 变更摘要原先依赖真实 git 仓库；非 git 回退已实现，桌面卡片验收待完成。**
-  旧构建真机证实：bound bash 在非 git 目录实际创建文件后，日志只有 `tool/call`、
-  `tool/result` 与 `turn/end`，没有 `workspace/changes`。当前源码增加私有 bare
-  gitdir 回退（在 `/tmp/dsh-wsl-snapshot-*` 内，不向用户目录写 `.git`），真实 WSL
-  隔离命令已验证发现修改/新增并读取 before blob；仍需重启桌面确认非 git 项目出现
-  turn summary/diff 卡片并清理 scratch。ignored/二进制/大目录、恢复与上游 Layer A
-  完全对齐仍未验收；任何捕获失败仍必须明确显示“未捕获”，不能当作“没有改动”。`workspaceChanges`、`wsl-cwd-prompt`、
-  `wsl-shell-env`、`wsl-preflight`、`subprocess-wsl`、`fs-routing`、
-  `file-reference-wsl` 统一解析 `remoteWorkspaceStore`：空值使用
-  `$DSH_HOME/remote-workspaces`，显式路径覆盖；只匹配该 store 下带 marker 的
-  占位路径。
+- **远程 turn 变更摘要支持真实 git 仓库和非 git 回退。** 非 git 目录在
+  `/tmp/dsh-wsl-snapshot-*` 内使用私有 bare gitdir/index 捕获，不向用户项目写
+  `.git`；真实 daemon 自动测试覆盖修改/新增、before blob、hunk、`.gitignore`、
+  binary 与记录器 dispose 清理。最新真机（`60381`）在非 git 的 `remote-wsl`
+  项目由 bound bash 创建两行临时文件后，诊断到 `record-appended`、Session 产生
+  `workspace/changes`，消息出现“已编辑 +2 -0”卡片，右侧“第5轮改动”显示
+  `@@ -1,0 +1,2 @@` 与 `+alpha`/`+beta`，项目无 `.git`。活动记录期间会保留其
+  before/after scratch 供 diff/恢复读取，记录释放时应清理。恢复动作、超大目录/
+  截断、忽略规则之外的特殊文件与“捕获失败时显式未捕获”UI 仍未完整验收；不能把
+  捕获失败当作“没有改动”。
 - 向导已有四阶段进度、同目录工作区复用、绑定失败时新工作区回滚或预存在工作区
   下新会话归档、成功后自动 `uiWorkspace.openSession`。这些路径已有自动测试与
   真机前的失败根因修复，但最新构建的失败回滚真机验收仍待完成；`--delete`

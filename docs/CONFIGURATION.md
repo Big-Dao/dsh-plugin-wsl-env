@@ -289,6 +289,8 @@ takes no configuration.
 
 | Row | Key | Default | Description |
 |---|---|---|---|
+| `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | Official remote-workspace placeholder store. When non-empty, remote-placeholder sessions record turns, summaries and file diffs with the WSL-hosted `RemoteChangeRecorder`; Host sessions keep the upstream `workspace-changes` recorder. Upstream limits (`timeoutMs`, `outputMaxBytes`, `maxFiles`, `maxFileBytes`, `diffTimeoutMs`) keep their defaults. |
+| `run-code-guard` | `remoteWorkspaceStore` | `''` | Fail-closed denial of `run_code`, `lsp` and `document_*` for remote-placeholder sessions; `present` works through the routed `ctx.fs`. Host sessions are unchanged. |
 | `auto-preset` | `preset` | `wsl` | Preset to bind when a session workspace is inside a distro. Only an eligible distro directory, or a native Windows directory explicitly approved by the user in the client's prominent consent dialog, may use it; unapproved paths are rewritten to the host preset even when the registry's selected default is `wsl`. Explicit non-WSL choices are preserved. |
 | | `attempts` | `6` | Number of attempts to bind the preset. |
 | | `retryMs` | `150` | Delay between attempts, in milliseconds. |

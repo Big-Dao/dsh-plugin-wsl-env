@@ -658,39 +658,55 @@ directories proceed.
 ## Layer B remote workspaces (rc.4 plugin bridge)
 
 - The pin remains `0.3.0-rc.4`; upstream has no released remote-workspace entry.
-  The plugin bridges files, search, terminal, references, environment facts,
-  preflight, POSIX prompt context and turn diff through `remoteWorkspaceStore`
-  markers. Real Desktop/Web acceptance of a remote workspace is still pending.
-- **The rc.4 Desktop Electron Node ↔ official Linux Node V8 mismatch now has
-  an opt-in workaround**: without it, rc.4 `dsh-exec-host`'s `node:v8` frames
-  fail between Windows Electron Host and official Linux Node 24/26 with
-  `Unable to deserialize cloned data due to invalid or unsupported version`.
-  The plugin now offers `environment-wsl-config.daemonRuntime: electron`,
-  which uses a Linux Electron Node-mode runtime matching the Host and verifies
-  the V8 build is identical (empty version follows the Host; official 44.11.5
-  checksums are pinned). Real Desktop validation on 2026-12-20 opened the
-  `ubuntu` remote directory browser, chose the marker path, and ran a real
-  placeholder session whose `read`/`grep`/`glob` returned remote
-  `package.json` and source content; the daemon scope ran
-  `env ELECTRON_RUN_AS_NODE=1 …/electron …/daemon-1.js`. This mode is opt-in
-  and needs an extra ~220 MB Linux Electron; other distros/architectures still
-  need validation.
-- **rc.4 Desktop's standard mode still lacks a usable bound shell**: the real
-  session exposed `pwsh`, `terminal_open`, `run_code` and similar local-only
-  tools, all refused for `wsl-ubuntu`; the model could only verify with
-  `read`/`grep`/`glob`, not run bash `pwd`/`hostname`/`ls`. Working file
-  bridges therefore do not mean the full shell/terminal surface is complete.
-
+  The shipped bundle mounts an experimental official `execHosts` / bound-tools
+  interface and the plugin's own "Remote WSL (experimental)" sidebar page. It
+  does not mount upstream `client-ui-exec-host`, so ordinary new sessions do
+  not gain a global host dropdown. Stable WSL folders still use the WSL-ENV
+  interface; one session never mixes both execution planes.
+- **Electron Node ↔ Linux Node V8 compatibility is handled by the default
+  configuration.** Without it, rc.4 `dsh-exec-host` `node:v8` frames can fail
+  between Windows Electron Host and official Linux Node. The plugin provides
+  `environment-wsl-config.daemonRuntime: electron`, enabled by the shipped
+  composition; it uses a Linux Electron Node-mode runtime matching the Host
+  and verifies the V8 build is identical. Official 44.11.5 checksums are
+  pinned; an existing cache is reused. A missing runtime is streamed/downloaded
+  by the Host, verified and installed into WSL; the wizard shows phase and
+  byte/percentage progress, and common network/disk/checksum failures carry
+  retry advice. This path needs an extra ~220 MB Linux Electron. Real desktop
+  validation covers Windows x64 + Ubuntu + linux-x64 only; other distros,
+  architectures and Desktop-upgrade scenarios still need validation.
+- **Real Desktop validation on 2026-12-20 covered the core experimental
+  loop**: the default composition registered `wsl-ubuntu`; the wizard created
+  the placeholder/workspace/session and bound the host; `bash pwd/hostname/ls`
+  ran through the matching Electron daemon and actually created and executed
+  `hello.py`; the right workspace-files tree showed the native `/home/...`
+  path, listed entries and previewed the file, and cold sessions have a marker
+  path fallback. Automated tests cover client display adapters and preset
+  forcing. Final preview subtitle, file watch/search and peripheral consumers
+  still need real-desktop acceptance on each release.
+- **Some local tools do not become remote automatically**: `pwsh`,
+  `terminal_open`, desktop-control and similar local-Host-only tools are
+  refused for a session bound to `wsl-ubuntu`; use bound `bash` and host-bound
+  file tools. The mode menu may still show other presets; client guards redirect
+  placeholder-workspace creation/selection to the experimental preset. Hiding
+  inapplicable choices from the UI remains pending.
 - `run_code`, `lsp` and `document_*` are currently **fail-closed** in remote
   sessions: this is a safety boundary, not full support. `present` works
-  through the routed `ctx.fs`.
-- Remote turn summaries depend on private git snapshots; non-git workspaces and
-  ignored-file capture semantics are not yet at Layer A parity.
-- Every bridging row (`workspace-changes-wsl`, `wsl-cwd-prompt`,
-  `wsl-shell-env`, `wsl-preflight`, `subprocess-wsl`, `fs-routing` and
-  `file-reference-wsl`) resolve one `remoteWorkspaceStore` contract: empty selects
-  `$DSH_HOME/remote-workspaces`, an explicit path overrides it, and only
-  placeholder paths under that store are affected.
-- Full B2–B5 capabilities (background tasks, genuinely remote Host-only tools,
-  subagent/worktree inheritance, multi-distro matrix and default cutover)
-  remain incomplete. Do not treat Layer B as a full Layer A replacement yet.
+  through routed `ctx.fs`. Background jobs, subagent/worktree inheritance and
+  the full terminal sidebar are not yet at standard WSL mode parity.
+- Remote turn summaries depend on private git snapshots; non-git workspaces,
+  ignored-file capture, recovery and full Layer A parity are not yet accepted.
+  `workspaceChanges`, `wsl-cwd-prompt`, `wsl-shell-env`, `wsl-preflight`,
+  `subprocess-wsl`, `fs-routing` and `file-reference-wsl` share one
+  `remoteWorkspaceStore` contract: empty selects `$DSH_HOME/remote-workspaces`,
+  an explicit path overrides it, and only marked placeholders under that store
+  are affected.
+- The wizard now has four preparation phases, same-directory workspace reuse,
+  rollback/archival on bind failure and automatic `uiWorkspace.openSession` on
+  success. These paths have automated tests and fixes from observed real
+  failures, but real-desktop acceptance of failure rollback on the latest build
+  is pending. Automatic rollback does not delete arbitrary stored session logs.
+- Full B2–B5 capabilities (background jobs, genuinely remote Host-only tools,
+  subagent/worktree inheritance, LSP/document, multi-distro/architecture matrix
+  and default replacement) remain incomplete. Do not treat Layer B as a full
+  Layer A replacement yet.

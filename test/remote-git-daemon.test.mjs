@@ -170,6 +170,20 @@ test("real daemon snapshots git worktree into private objects, diffs and reads b
     assert.equal(existsSync(plainRecord.before.scratch), false);
     assert.equal(existsSync(plainRecord.after.scratch), false);
     assert.equal(existsSync(join(nonGit, ".git")), false);
+
+    // Ignore rules and binary classification come from the same private git
+    // index; ignored files are not captured and binary files stay flagged.
+    writeFileSync(join(nonGit, ".gitignore"), "ignored.txt\n");
+    const filteredBaseline = await plainRecorder.begin(nonGit, signal);
+    writeFileSync(join(nonGit, "ignored.txt"), "must not be captured\n");
+    writeFileSync(join(nonGit, "binary.bin"), Buffer.from([0, 1, 2, 255]));
+    const filteredRecord = await plainRecorder.finish(nonGit, filteredBaseline, signal);
+    assert.deepEqual(filteredRecord.entries.map((entry) => entry.path), ["binary.bin"]);
+    assert.equal(filteredRecord.entries[0]?.binary, true);
+    await plainRecorder.dispose(filteredRecord, signal);
+    assert.equal(existsSync(filteredRecord.before.scratch), false);
+    assert.equal(existsSync(filteredRecord.after.scratch), false);
+    assert.equal(existsSync(join(nonGit, ".git")), false);
     await git.disposeSnapshot(plainBefore.scratch, signal);
     await git.disposeSnapshot(plainAfter.scratch, signal);
     assert.equal(existsSync(plainBefore.scratch), false);

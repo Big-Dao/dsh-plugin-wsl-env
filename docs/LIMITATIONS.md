@@ -661,22 +661,26 @@ directories proceed.
   The plugin bridges files, search, terminal, references, environment facts,
   preflight, POSIX prompt context and turn diff through `remoteWorkspaceStore`
   markers. Real Desktop/Web acceptance of a remote workspace is still pending.
-- **Real Desktop check on 2026-12-20 found an rc.4 upstream V8 protocol
-  blocker**: after adding `@deepseek-ai/dsh-client-ui-exec-host` to
-  `dsh.profile.bundles` and mounting `environment-wsl-config` under
-  `insert:`, the desktop new-session host menu listed `ubuntu`, but selecting
-  it showed "cannot connect to ubuntu" in the directory browser. The Windows
-  Desktop Electron Node is Node 24.22.3 / V8 15.2.124.45-electron.0, while
-  the official WSL Node 24.22.3 uses V8 13.6 and system Node 26.14 uses V8
-  14.6. rc.4 `dsh-exec-host` sends frames with `node:v8` serialize/deserialize;
-  Electron Host and official Linux Node fail with `Unable to deserialize
-  cloned data due to invalid or unsupported version` (reproduced with the
-  app.asar rc4 `ExecHostFiles`). The same transport from WSL Node completes
-  capabilities and listDir, so the plugin daemon and bwrap work. The rc.4
-  legacy host selector is therefore not a usable Layer B entry on Desktop
-  until upstream adopts a wire encoding stable across runtimes or provides a
-  compatible Host serializer; do not treat it plus placeholder markers as
-  real remote-workspace availability.
+- **The rc.4 Desktop Electron Node ↔ official Linux Node V8 mismatch now has
+  an opt-in workaround**: without it, rc.4 `dsh-exec-host`'s `node:v8` frames
+  fail between Windows Electron Host and official Linux Node 24/26 with
+  `Unable to deserialize cloned data due to invalid or unsupported version`.
+  The plugin now offers `environment-wsl-config.daemonRuntime: electron`,
+  which uses a Linux Electron Node-mode runtime matching the Host and verifies
+  the V8 build is identical (empty version follows the Host; official 44.11.5
+  checksums are pinned). Real Desktop validation on 2026-12-20 opened the
+  `ubuntu` remote directory browser, chose the marker path, and ran a real
+  placeholder session whose `read`/`grep`/`glob` returned remote
+  `package.json` and source content; the daemon scope ran
+  `env ELECTRON_RUN_AS_NODE=1 …/electron …/daemon-1.js`. This mode is opt-in
+  and needs an extra ~220 MB Linux Electron; other distros/architectures still
+  need validation.
+- **rc.4 Desktop's standard mode still lacks a usable bound shell**: the real
+  session exposed `pwsh`, `terminal_open`, `run_code` and similar local-only
+  tools, all refused for `wsl-ubuntu`; the model could only verify with
+  `read`/`grep`/`glob`, not run bash `pwd`/`hostname`/`ls`. Working file
+  bridges therefore do not mean the full shell/terminal surface is complete.
+
 - `run_code`, `lsp` and `document_*` are currently **fail-closed** in remote
   sessions: this is a safety boundary, not full support. `present` works
   through the routed `ctx.fs`.

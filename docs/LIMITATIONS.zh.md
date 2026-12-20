@@ -426,19 +426,21 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   `remoteWorkspaceStore` marker 桥接文件读写、搜索、终端、引用、环境事实、
   启动预检、POSIX 提示和 turn diff。真实远程工作区的 Desktop/Web 端到端验收
   尚未完成。
-- **2026-12-20 真实 Desktop 复验发现 rc.4 上游 V8 协议阻塞**：把
-  `@deepseek-ai/dsh-client-ui-exec-host` 加入 `dsh.profile.bundles`，并以
-  `insert:` 挂载 `environment-wsl-config` 后，桌面新会话主机菜单能列出
-  `ubuntu`；选择后目录浏览器报“无法连接 ubuntu”。实测 Windows Desktop 的
-  Electron Node 为 Node 24.22.3 / V8 15.2.124.45-electron.0，而 WSL 官方
-  Node 24.22.3 为 V8 13.6、系统 Node 26.14 为 V8 14.6；rc.4
-  `dsh-exec-host` 用 `node:v8` 的 serialize/deserialize 传帧，Electron Host
-  与官方 Linux Node 间报 `Unable to deserialize cloned data due to invalid or
-  unsupported version`（用 app.asar 自带 rc4 `ExecHostFiles` 复现）。同一
-  transport 在 WSL Node 内直连可正常完成 capabilities 与 listDir，插件 daemon
-  与 bwrap 本身可用。因此 rc.4 旧 host 选择器目前在 Desktop 上不能作为可用
-  Layer B 入口，需要上游改用跨运行时稳定的线协议或提供兼容的 Host 序列化；
-  在此之前不能把旧选择器 + 占位 marker 当作真实远程工作区可用性的替代。
+- **rc.4 Desktop 的 Electron Node ↔ 官方 Linux Node V8 不兼容已有 opt-in 解法**：
+  未配置时 rc.4 `dsh-exec-host` 的 `node:v8` 帧会让 Windows Electron Host
+  与官方 Linux Node 24/26 报 `Unable to deserialize cloned data due to invalid
+  or unsupported version`。插件现已提供 `environment-wsl-config.daemonRuntime:
+  electron`：使用匹配 Host Electron 的 Linux Electron Node 模式并严格校验
+  V8 相同（默认跟随 Host 版本，44.11.5 官方校验和内置）。2026-12-20 真实
+  Desktop 验证：`ubuntu` host 可打开远程目录浏览器、选择 marker 路径并启动
+  真实占位会话；`read`/`grep`/`glob` 返回远端 `package.json` 与源码内容，
+  daemon scope 确实运行 `env ELECTRON_RUN_AS_NODE=1 …/electron …/daemon-1.js`。
+  该模式默认关闭并需额外约 220 MB Linux Electron；其他发行版/架构仍需验证。
+- **rc.4 Desktop 标准模式仍缺可用的 bound shell**：上述真实会话暴露的工具是
+  `pwsh`、`terminal_open`、`run_code` 等本地/仅 Host 工具，对 `wsl-ubuntu`
+  被拒绝；模型只能用 `read`/`grep`/`glob` 只读验证，不能用 bash 执行
+  `pwd/hostname/ls`。因此文件桥接可用不等于完整 shell/终端面完成。
+
 - 远程会话中的 `run_code`、`lsp` 与 `document_*` 目前 **fail-closed 拒绝**，
   这是安全边界而不是完整功能；`present` 通过路由后的 `ctx.fs` 可用。
 - 远程 turn 变更摘要依赖 git 仓库的私有 snapshot；非 git 工作区或 ignored

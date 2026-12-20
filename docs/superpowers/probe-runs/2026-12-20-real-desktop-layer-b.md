@@ -168,3 +168,43 @@ Host's full `ExecHostRegistry.capabilities -> ExecHostFiles.resolve ->
 listDir` flow succeed and return 206 entries for `/home/andy`. The probe was
 removed afterwards; normal plugin runtime support for a pinned Electron
 runtime is not implemented yet and must not spoof Node's version gate.
+
+## Electron runtime resolves the V8 blocker in a real Desktop session
+
+The opt-in `daemonRuntime: electron` implementation (commit `b506692`) was
+provisioned with official Linux Electron 44.11.5 (SHA-256 checked, extracted
+at `~/.cache/dsh-wsl/environment/electron/44.11.5/linux-x64/electron`) and
+loaded through a rollback-safe desktop smoke overlay.
+
+Real desktop results after restart:
+
+- The host menu listed `ubuntu`; selecting it opened the remote directory
+  browser at `/home/andy`, showing real directories (`Documents`, `Projects`,
+  etc.) instead of "cannot connect".
+- Entering `/home/andy/Projects/dsh/plugins/dsh-plugin-wsl-env` in the browser
+  listed the real repository files. Clicking Open committed the selection;
+  the draft header showed `ubuntu · /home/andy/Projects/dsh/plugins/…`.
+- The placeholder-aware guard accepted the matching `wsl-ubuntu` marker.
+- A real session titled `Layer B Desktop Smoke Test` was created in workspace
+  `9ff54b5b-8bc3-4f82-ae18-ba09e657fdb7`; session file
+  `session-c1b685b3-fd42-41c2-90f9-940288848fc9/session.v4.jsonl.zstd` persisted.
+- The model's read-only report confirmed: remote cwd
+  `/home/andy/Projects/dsh/plugins/dsh-plugin-wsl-env`, hostname `AZLW` from
+  remote `/proc/sys/kernel/hostname`, repository inventory via glob/read,
+  `package.json` name `dsh-plugin-wsl-env` version `0.39.2`, and grep found
+  `daemonRuntime` in `src/environment-wsl-config.ts`. No files were modified.
+- Active systemd scope command evidence:
+  `bwrap ... -- env ELECTRON_RUN_AS_NODE=1
+  /home/andy/.cache/dsh-wsl/environment/electron/44.11.5/linux-x64/electron
+  /home/andy/.cache/dsh-wsl/environment/p1/87e0.../daemon-1.js serve --stdio --ripgrep /usr/bin/rg`.
+
+Remaining real UI gap found by the same session: the rc.4 desktop standard
+preset exposes `pwsh`, `terminal_open`, `run_code` and other local-only tools,
+not a bound `bash`; those calls were refused for host `wsl-ubuntu`, so the
+requested bash `pwd/hostname/ls` portion did not run. The model succeeded with
+bound `read`/`grep`/`glob`. This is a tool-surface gap, separate from the now
+working Electron V8 file transport.
+
+At the time of writing the smoke overlay/profile edits remain loaded only for
+inspection of this live session; restore the `.bak-electron-runtime-20261220`
+files and remove the smoke store/workspace/session when done.

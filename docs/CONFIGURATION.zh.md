@@ -222,6 +222,8 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 
 | 行 | 键 | 默认值 | 说明 |
 |---|---|---|---|
+| `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；非空时远程占位会话的 turn 变更记录、summary 与文件 diff 使用 WSL 内 `RemoteChangeRecorder`，Host 本地会话仍使用上游 `workspace-changes` recorder。其余 `timeoutMs`、`outputMaxBytes`、`maxFiles`、`maxFileBytes`、`diffTimeoutMs` 继续按上游默认值生效。 |
+| `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`lsp` 与 `document_*`；`present` 通过已路由的 `ctx.fs` 可用。Host 会话不受影响。 |
 | `auto-preset` | `preset` | `wsl` | 会话工作区位于发行版内时绑定的 preset。只有合规的发行版目录，或用户在客户端醒目的同意对话框中明确批准的 Windows 原生目录，才可以使用它；未批准的路径即使注册表选中默认是 `wsl` 也会改用宿主 preset。显式选择的其他非 WSL preset 保持不变。 |
 | | `attempts` | `6` | 绑定 preset 的尝试次数。 |
 | | `retryMs` | `150` | 两次尝试之间的延迟，单位毫秒。 |

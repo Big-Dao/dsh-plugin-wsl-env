@@ -8,6 +8,9 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   apply, createLauncher, createOpenInAppHandler, dropElectronRunAsNode, editorCandidates,
   editorUri, launchDetached, launchEnvironment, resolveEditor, OPEN_IN_APP_PATH,
@@ -261,6 +264,35 @@ test("apply leaves the Host environment alone and registers the route", () => {
   } finally {
     if (previous === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
     else process.env.ELECTRON_RUN_AS_NODE = previous;
+  }
+});
+
+test("the route maps a remote-workspace placeholder to its Remote-WSL URI", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-open-remote-"));
+  const store = join(root, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({
+    host: "wsl-Ubuntu-24.04", cwd: "/home/u/my project", directory: "project",
+  }));
+  try {
+    /** @type {string[]} */
+    const launched = [];
+    const handler = createOpenInAppHandler({
+      launch: async (uri) => { launched.push(uri); return "launched"; },
+      remoteWorkspaceStore: store,
+      resolveRemoteDistro: (host) => host === "wsl-Ubuntu-24.04" ? "Ubuntu-24.04" : undefined,
+    });
+    const result = await handler(post({ path: placeholder }));
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), {
+      ok: true, uri: "vscode-remote://wsl%2BUbuntu-24.04/home/u/my%20project",
+    });
+    assert.deepEqual(launched, ["vscode-remote://wsl%2BUbuntu-24.04/home/u/my%20project"]);
+    assert.equal((await handler(post({ path: "C:\\outside" }))).status, 400);
+    assert.equal((await handler(post({ path: join(store, "missing-marker", "x") }))).status, 400);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

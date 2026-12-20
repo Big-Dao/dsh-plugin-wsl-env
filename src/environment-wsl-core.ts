@@ -25,6 +25,7 @@ import { BOOTSTRAP_RELEASES } from "@deepseek-ai/dsh-exec-host/bootstrap-release
 import { pinnedWindowsEnv } from "./agent.js";
 import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, validateDenyReadsConfig } from "./deny-reads.js";
+import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 import { homeSubpathSymlinkGuardLines } from "./owned-path.js";
 import { writableRootsForDistro } from "./writable-roots.js";
 import { toLinuxPath } from "./paths.js";
@@ -745,13 +746,13 @@ export interface WslEnvironmentTransportOptions {
   distro: string;
   /** Path to `wsl.exe` or `.mjs` fake. */
   wslPath?: string;
-  /** Working directory inside the distro (Linux or UNC); defaults to distro home. */
+  /** WSL-native working directory inside the distro (Linux or same-distro UNC); defaults to distro home. */
   cwd?: string;
   /** Whether to wrap the daemon in `bwrap`; fail-closed when true. Default true. */
   sandbox?: boolean;
   /** Sandbox mode; defaults to `"workspace-write"`. `"danger-full-access"` skips `bwrap`. */
   sandboxMode?: "workspace-write" | "read-only" | "danger-full-access";
-  /** Workspace root to bind read-write under `workspace-write`; defaults to `cwd` or home. */
+  /** WSL-native workspace root to bind read-write under `workspace-write`; defaults to `cwd` or home. */
   workspaceRoot?: string;
   /** Session systemd user scope stance: `"auto"` (default), `true` (require), or `false`. */
   sessionSandbox?: boolean | "auto";
@@ -848,6 +849,8 @@ function defaultStopScope({ wslPath, distro, unit }: { wslPath: string; distro: 
  */
 export function createWslEnvironmentTransport(options: WslEnvironmentTransportOptions): ExecHostTransport {
   const wslPath = options.wslPath ?? DEFAULT_WSL_PATH;
+  const configuredCwd = normalizeWslNativeDirectoryPath(options.cwd, options.distro, "cwd");
+  const configuredWorkspaceRoot = normalizeWslNativeDirectoryPath(options.workspaceRoot, options.distro, "workspaceRoot");
   const nodePath = options.nodePath && options.nodePath.length > 0 ? options.nodePath : "node";
   const sandboxMode = options.sandboxMode ?? "workspace-write";
   const sandboxEnabled = options.sandbox !== false;
@@ -908,10 +911,10 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         if (!(await checkBwrap(context.signal))) {
           throw new Error(bwrapFailure(wslPath, options.distro) ?? missingBwrapRemedy(options.distro));
         }
-        const rawWorkspace = options.workspaceRoot && options.workspaceRoot.length > 0
-          ? options.workspaceRoot
-          : options.cwd && options.cwd.length > 0
-            ? options.cwd
+        const rawWorkspace = configuredWorkspaceRoot !== undefined
+          ? configuredWorkspaceRoot
+          : configuredCwd !== undefined
+            ? configuredCwd
             : await (options.resolveHome
               ? options.resolveHome(context.signal)
               : linuxHome(options.distro, { wslPath, signal: context.signal }));
@@ -1019,7 +1022,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
       if (cmd === undefined) throw new Error("environment-wsl: missing wsl executable");
       const hostArgs = [...cmdPrefix];
       if (options.distro.length > 0) hostArgs.push("-d", options.distro);
-      if (options.cwd && options.cwd.length > 0) hostArgs.push("--cd", toLinuxPath(options.cwd));
+      if (configuredCwd !== undefined) hostArgs.push("--cd", configuredCwd);
       hostArgs.push("--exec", ...distroArgv);
 
       context.signal.throwIfAborted();

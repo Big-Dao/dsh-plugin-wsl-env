@@ -47,6 +47,15 @@ Node 时，provider 会按上游固定 release 安装 Node 24.22.3 到
 Session 的工作区仍须是 `\\wsl.localhost\<distro>\...` 路径，`preset-wsl` 才会选中
 同一发行版；New Session 的主机选项本身不会移动本地工作区。
 
+Layer B 只接受 WSL 原生目录：显式 `environment-wsl` 的 `cwd` 与
+`workspaceRoot` 可用发行版内 Linux 绝对路径或同发行版 WSL UNC；Windows 盘路径、
+跨发行版 UNC 和 `/mnt/<drive>` 会在创建 transport 时被拒绝，同发行版 UNC 会
+归一化回 Linux 路径。示例同时挂载 `exec-host-workspace-guard`，在
+`toolExecHosts.set()` 记录选择前拒绝 Windows 工作区、`/mnt/<drive>`、跨发行版
+以及非 POSIX 的远端 cwd；`wsl_doctor` 也会以 `exec-host.workspace` 报告同样的
+不匹配。收敛目标与阶段见仓库内的 Layer B 计划
+`docs/superpowers/plans/2026-12-20-layer-b-convergence.zh.md`（不随 npm 包分发）。
+
 在下表中，**shipped** 表示该值在随包行中被显式设置。
 其他值是 schema 默认值。省略的键使用 schema 默认值。
 

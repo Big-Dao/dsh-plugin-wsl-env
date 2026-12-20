@@ -23,6 +23,10 @@ were part of the record.
   with the real `ExecHostRegistry`, proving a Windows workspace is refused
   before `toolExecHosts.set()` records it, an aligned WSL workspace is
   accepted, and local/non-WSL selections stay outside the guard.
+- **`environment-wsl` rejects Windows-backed configured directories.** Explicit
+  `cwd` and `workspaceRoot` must be WSL-native Linux paths or same-distro WSL
+  UNC paths; Windows drive paths and `/mnt/<drive>` fail before the transport
+  is created. Same-distro UNC is normalized to its Linux path.
 - **Layer B convergence plan and the first WSL-workspace admission guard.**
   Added the staged A→B convergence plan and pure workspace-binding checks.
   On the legacy host-selection shape, the new `exec-host-workspace-guard`

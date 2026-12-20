@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkLegacyWslExecHostWorkspace } from "../lib/exec-host-workspace.js";
+import { checkLegacyWslExecHostWorkspace, normalizeWslNativeDirectoryPath } from "../lib/exec-host-workspace.js";
 import { installWslExecHostWorkspaceGuard, WslExecHostWorkspaceError } from "../lib/exec-host-workspace-guard.js";
 
 test("accepts a WSL-native workspace of the selected host's distro", () => {
@@ -65,6 +65,16 @@ test("rejects a remote cwd outside WSL-native POSIX paths", () => {
     assert.equal(result.ok, false, remoteCwd);
     if (!result.ok) assert.equal(result.code, "WSL_WORKSPACE_REMOTE_CWD_INVALID");
   }
+});
+
+test("normalizes WSL-native configured directories and rejects Windows-backed paths", () => {
+  assert.equal(normalizeWslNativeDirectoryPath("", "ubuntu", "cwd"), undefined);
+  assert.equal(normalizeWslNativeDirectoryPath("/home/u/project", "ubuntu", "cwd"), "/home/u/project");
+  assert.equal(normalizeWslNativeDirectoryPath("\\\\wsl.localhost\\Ubuntu\\home\\u\\project", "ubuntu", "workspaceRoot"), "/home/u/project");
+  assert.throws(() => normalizeWslNativeDirectoryPath("C:\\Users\\u\\project", "ubuntu", "cwd"), /Windows path/u);
+  assert.throws(() => normalizeWslNativeDirectoryPath("/mnt/d/project", "ubuntu", "workspaceRoot"), /WSL-native/u);
+  assert.throws(() => normalizeWslNativeDirectoryPath("\\\\wsl.localhost\\Debian\\home\\u\\project", "ubuntu", "cwd"), /belongs to distro/u);
+  assert.throws(() => normalizeWslNativeDirectoryPath("relative/project", "ubuntu", "cwd"), /WSL-native/u);
 });
 
 test("legacy host selection guard rejects bad WSL bindings before recording them", async () => {

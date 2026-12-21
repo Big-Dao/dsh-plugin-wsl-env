@@ -471,22 +471,19 @@ guides and reports the preset rows above as parity drift — the expected
 signal until the pins move. The checklist for the bump is in
 `docs/superpowers/plans/2026-12-18-next-line-prep.md`.
 
-## 0.3.0-rc.4 peer floor bump and master preset refresh (2026-12-21)
+## 0.3.0-rc.4 peer floor bump (2026-12-21)
 
-The weekly canary (`#162`, `#163`) caught two drifts from the rc.4 pins.
-First, the committed `standard.patch.dsh-0.3.0-rc.4.yml` fixture was a rename
-of the rc.3 snapshot while the upstream `master` file at `9e7a095561`
-(version still `0.3.0-rc.4`) now dissolves the `delegation` group into
-top-level `tool-subagent-control` / `tool-subagent` / `tool-subagent-fork`
-rows, adds `progress-updates`, and drops `workflow-ptc` / `tool-workflow`.
-Second, while the dev pins were already rc.4, the peer floor and the hosted
-gate/smoke pins were still rc.1, so the peer canary's rc.4 rewrite failed the
-pin-consistency gates.
+The weekly canary (`#162`, `#163`) reported that, while the dev pins were
+already `0.3.0-rc.4`, the peer floor and the hosted gate/smoke pins were still
+`0.3.0-rc.1`, so the peer canary's rc.4 rewrite failed the pin-consistency
+gates. It also reported the expected preset drift from unreleased upstream
+`master` (`9e7a095561`, package version still `0.3.0-rc.4`): master dissolves
+the `delegation` group into top-level `tool-subagent-control` /
+`tool-subagent` / `tool-subagent-fork` rows, adds `progress-updates`, and drops
+`workflow-ptc` / `tool-workflow`. **That master tree is not rc.4**: the
+`dsh-v0.3.0-rc.4` release line does not carry `progress-updates` or any of
+those other preset rows.
 
-- Replaced the rc.4 fixture with upstream `9e7a095561`'s
-  `packages/bundle/web-app/presets/standard.patch.yml` and ran
-  `node scripts/preset-sync.mjs --write`; `preset-wsl` now carries
-  `progress-updates` and the three top-level subagent rows.
 - Moved `engines.dsh` and every `@deepseek-ai/dsh-*` `peerDependencies` floor
   from `>=0.3.0-rc.1` to `>=0.3.0-rc.4`; the exact dev pins were already
   `0.3.0-rc.4`.
@@ -494,12 +491,37 @@ pin-consistency gates.
   official-harness smoke pins in `release.yml` to `0.3.0-rc.4`, plus the
   user-facing floor statements in `SUPPORT`, `README`, `MIGRATION`,
   `COMPATIBILITY` and `API`.
-- `node scripts/check-upstream-contract.mjs --upstream <rc.4 master tree>
-  --strict-upgrades` passes every leg: preset parity is clean and no
-  upgrade-guide directory exists at or above rc.4. No new guide needed review.
-- The `ptc-runtime` control-pipe refusal in `src/subprocess.ts` remains a
-  generic transport rule for any caller that requests `stdio.control: "pipe"`
-  over `wsl.exe`; the plugin no longer mounts the removed workflow tools.
+- `test/fixtures/standard.patch.dsh-0.3.0-rc.4.yml`, `preset-wsl` and
+  `preset-wsl-exec-host` stay on the released rc.4 row set: the
+  `delegation` group with `workflow-ptc` / `tool-workflow`, the three nested
+  subagent rows, no `progress-updates`. The `ptc-runtime` control-pipe
+  refusal in `src/subprocess.ts` remains a generic transport rule for any
+  caller that requests `stdio.control: "pipe"` over `wsl.exe`.
+- A short-lived refresh from master HEAD briefly put those unreleased rows
+  into both WSL presets. The rc.4 app does not contain
+  `@deepseek-ai/dsh-progress-updates`, so mounting `wsl-exec-host` failed
+  with `agent-preset/invalid: progress-updates
+  (@deepseek-ai/dsh-progress-updates): never started` and creating a remote
+  WSL workspace failed at session creation. The refresh was reverted; adopt
+  the master-only rows only with the next published release line
+  (`docs/superpowers/plans/2026-12-18-next-line-prep.md`).
+- `node scripts/check-upstream-contract.mjs --upstream <rc.4 release tree>
+  --strict-upgrades` passes every leg: preset parity is clean and no new
+  upgrade guide exists at or above rc.4. Against upstream master HEAD the
+  preset leg keeps reporting the rows above as drift — the expected
+  next-line signal until a release ships them; do not regenerate the WSL
+  presets from that tree early.
+- `pnpm run check:preset-release` checks the other direction: it fetches the
+  **published** `@deepseek-ai/dsh-web-app@0.3.0-rc.4` tarball and requires
+  the committed snapshot to be byte-identical to its
+  `presets/standard.patch.yml`, its committed manifest metadata to match the
+  tarball, and every enabled non-plugin row of both WSL presets to belong to
+  a package that `dsh-web-app` depends on. CI runs it on pushes and pull
+  requests; `test/published-preset.test.mjs` runs the offline digest and
+  dependency guard against the committed manifest extracted from that
+  tarball. The local snapshot/parity tests alone could not catch the rc.4
+  failure because the snapshot and both presets had been refreshed from the
+  same unreleased master tree.
 
 
 ## Maintenance

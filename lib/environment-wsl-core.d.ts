@@ -63,6 +63,48 @@ export declare function isSupportedDaemonNode(version: string): boolean;
  */
 export declare function environmentDaemonCacheScript(digest: string, protocolMajor?: number): string;
 /**
+ * The distro-side `bwrap` wrapper the transport puts first on the daemon's
+ * PATH when it runs inside a persistent systemd user scope.
+ *
+ * The official exec-host daemon confines every command with its own
+ * `bwrap --unshare-pid` runner. A new PID namespace makes the user manager's
+ * local-transport authentication fail with ENODATA, so `systemctl --user`
+ * (and `systemd-run --user`) cannot reach it even though the socket is
+ * reachable. The persistent scope's cgroup already owns cleanup, so for a
+ * `bwrap` whose parent is that staged daemon the wrapper drops only
+ * `--unshare-pid` and runs the distro's real `bwrap`. Ordinary user `bwrap`
+ * calls (and without a scope, every call) pass through untouched.
+ */
+export declare const BWRAP_SCOPE_SHIM_SOURCE: string;
+/**
+ * Build the distro-side `sh -c` script that stages {@link BWRAP_SCOPE_SHIM_SOURCE}
+ * under the content-addressed user cache and prints the directory to prepend
+ * to `PATH`.
+ *
+ * @param digest - lowercase 64-char hex sha256 digest of the shim source.
+ * @returns shell script expecting the shim bytes on stdin.
+ */
+export declare function environmentBwrapShimCacheScript(digest: string): string;
+/** Options for {@link stageBwrapShim}. */
+export interface StageBwrapShimOptions {
+    /** Target WSL distro name (empty uses WSL default). */
+    distro: string;
+    /** `wsl.exe` path or `.mjs` test seam. */
+    wslPath?: string;
+    /** Cancellation signal. */
+    signal?: AbortSignal;
+    /** Injectable distro copy runner (tests substitute). */
+    copy?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
+}
+/**
+ * Deploy {@link BWRAP_SCOPE_SHIM_SOURCE} into the distro and return the
+ * directory that must precede the daemon's original `PATH`.
+ *
+ * @param options - distro and transport settings, plus a test seam.
+ * @returns the shim directory inside the distro.
+ */
+export declare function stageBwrapShim(options: StageBwrapShimOptions): Promise<string>;
+/**
  * Locate the official `@deepseek-ai/dsh-exec-host/daemon.js` bundle shipped by
  * the peer package.
  *
@@ -413,6 +455,8 @@ export interface WslEnvironmentTransportOptions {
     checkWorkspaceRoot?: (root: string, signal?: AbortSignal) => Promise<void>;
     /** Override systemd scope probe runner (tests). */
     probeScope?: (argv: string[]) => Promise<string>;
+    /** Override bwrap scope-shim staging (tests); returns the directory to put first on the daemon's PATH. */
+    stageBwrapShim?: (signal?: AbortSignal) => Promise<string>;
     /** Override socket isolation probe runner (tests). */
     probeSockets?: (argv: string[]) => Promise<string>;
     /** Override denyReads physical probe runner (tests). */

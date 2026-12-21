@@ -93,6 +93,29 @@ export function isRemoteWorkspacePlaceholderPath(value) {
 }
 
 /**
+ * Whether value is the native POSIX cwd the display adapter shows for a
+ * remote execution-host workspace. The sidebar receives this in place of the
+ * stored Windows placeholder after the mapping resolves.
+ * @param {unknown} value - candidate workspace cwd.
+ * @returns {boolean} true for a POSIX-absolute (not UNC) path.
+ */
+export function isRemoteWorkspaceDisplayPath(value) {
+  return typeof value === "string" && /^\/(?!\/)/u.test(value.trim());
+}
+
+/**
+ * Whether value names a remote execution-host workspace in either its stored
+ * placeholder form or the displayed native WSL form. The preset guard must
+ * treat both the same or the display adapter would hide the placeholder it
+ * relies on.
+ * @param {unknown} value - candidate workspace or Session cwd.
+ * @returns {boolean} true for a remote execution-host cwd in either form.
+ */
+export function isExecHostWorkspacePath(value) {
+  return isRemoteWorkspacePlaceholderPath(value) || isRemoteWorkspaceDisplayPath(value);
+}
+
+/**
  * Native Windows drive or non-WSL UNC path (never a WSL distro share).
  * @param {unknown} value - candidate workspace path.
  * @returns {boolean} true for a native Windows path.
@@ -210,7 +233,7 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
     /** @type {NonNullable<ClientSessionsService["create"]>} */
     const wrappedCreate = async (opts = {}) => {
       const cwd = workspacePath(ctx, opts);
-      if (isRemoteWorkspacePlaceholderPath(cwd)) return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
+      if (isExecHostWorkspacePath(cwd)) return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
       // The experimental preset is only valid for a remote-workspace
       // placeholder. On a real WSL UNC workspace it cannot bind an execution
       // host. Refuse the explicit choice instead of quietly substituting a
@@ -243,7 +266,7 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
     const wrappedSelect = async (sessionId, presetId) => {
       const summaries = /** @type {ClientSessionsService | undefined} */ (rawService(service(ctx, "sessions")))?.list.getSnapshot()?.byId;
       const cwd = summaries?.[sessionId]?.cwd;
-      if (isRemoteWorkspacePlaceholderPath(cwd) && presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
+      if (isExecHostWorkspacePath(cwd) && presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
       // A real WSL UNC workspace runs through the configured Layer A preset;
       // the experimental exec-host preset is only usable on placeholders.
       // Keep the operator's choice visible: report the refusal rather than

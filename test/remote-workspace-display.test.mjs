@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   installRemoteWorkspaceDisplay,
   localToRemotePath,
+  remoteToWindowsPath,
   remoteToLocalPath,
 } from "../client/remote-workspace-display.js";
 test("remote workspace display paths map placeholder prefix to native WSL path and back", () => {
@@ -14,6 +15,16 @@ test("remote workspace display paths map placeholder prefix to native WSL path a
   assert.equal(remoteToLocalPath(m, "/home/you/proj/src/index.ts"), m.localPath + "\\src\\index.ts");
   assert.equal(localToRemotePath(m, "C:\\other\\folder"), "C:\\other\\folder");
   assert.equal(remoteToLocalPath(m, "/other/path"), "/other/path");
+});
+
+test("remoteToWindowsPath builds the host UNC spelling for a displayed WSL path", () => {
+  const m = { localPath: "C:\\placeholder", remoteCwd: "/home/you/proj", host: "wsl-ubuntu" };
+  assert.equal(remoteToWindowsPath(m, "/home/you/proj"), "\\\\wsl.localhost\\ubuntu\\home\\you\\proj");
+  assert.equal(remoteToWindowsPath(m, "/home/you/proj/src/index.ts"), "\\\\wsl.localhost\\ubuntu\\home\\you\\proj\\src\\index.ts");
+  assert.equal(remoteToWindowsPath({ ...m, distro: "Ubuntu-24.04" }, "/home/you/proj"), "\\\\wsl.localhost\\Ubuntu-24.04\\home\\you\\proj");
+  assert.equal(remoteToWindowsPath(m, "/home/you/proj-other/file.ts"), undefined);
+  assert.equal(remoteToWindowsPath(m, "C:\\placeholder"), undefined);
+  assert.equal(remoteToWindowsPath({ localPath: m.localPath, remoteCwd: m.remoteCwd }, m.remoteCwd), undefined);
 });
 
 test("a resolved remote mapping keeps the wrapped sessions snapshot referentially stable", async () => {
@@ -109,4 +120,156 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
     assert.deepEqual(metadata, [{ ok: true, value: { absolutePath: remote + "/hello.py", version: "v1" } }]);
   } finally { undo(); globalThis.fetch = previous; }
   assert.equal(providers.get("file"), originalProvider, "disposal restores the original file resource provider");
+});
+
+test("a resolved remote mapping shows the native path in the workspace snapshot and wakes its subscribers", async () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const remote = "/home/you/proj";
+  const previousFetch = globalThis.fetch;
+  /** @type {unknown[]} */
+  const requests = [];
+  globalThis.fetch = /** @type {typeof fetch} */ (async (/** @type {string | URL | Request} */ _url, /** @type {RequestInit | undefined} */ init) => {
+    const body = JSON.parse(String(init?.body));
+    requests.push(body);
+    return new Response(JSON.stringify({ sessionId: body.sessionId, localPath: body.localPath, remoteCwd: remote, host: "wsl-ubuntu" }), {
+      headers: { "content-type": "application/json" },
+    });
+  });
+  const rawWorkspace = {
+    phase: "ready",
+    items: [{ workspaceId: "w1", path: placeholder, title: "proj", sessionIds: [], createdAt: "2026-01-01T00:00:00.000Z" }],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+  };
+  let notifications = 0;
+  const workspaces = {
+    list: {
+      getSnapshot: () => rawWorkspace,
+      subscribe: (/** @type {() => void} */ _listener) => () => {},
+    },
+  };
+  const sessions = { list: { getSnapshot: () => ({ byId: {}, projectionsBySession: {} }), subscribe: () => () => {} } };
+  const files = {};
+  const ctx = {
+    get: (/** @type {string} */ name) => (name === "sessions" ? sessions : name === "remote.workspaceFiles" ? files : name === "workspaces" ? workspaces : undefined),
+  };
+  const restore = installRemoteWorkspaceDisplay(/** @type {any} */ (ctx));
+  try {
+    const first = workspaces.list.getSnapshot();
+    const firstItem = first.items[0];
+    assert.ok(firstItem !== undefined);
+    assert.equal(firstItem.path, placeholder, "before resolution the raw placeholder remains");
+    workspaces.list.subscribe(() => { notifications += 1; });
+    /** @type {any} */
+    let mapped = workspaces.list.getSnapshot();
+    for (let attempt = 0; attempt < 20 && mapped.items[0].path !== remote; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      mapped = workspaces.list.getSnapshot();
+    }
+    assert.equal(mapped.items[0].path, remote, "the workspace hover path becomes the native WSL cwd");
+    assert.equal(mapped.items[0].title, "proj", "other workspace fields survive");
+    assert.equal(workspaces.list.getSnapshot(), mapped, "the wrapped workspace snapshot stays referentially stable");
+    assert.ok(notifications > 0, "mapping resolution wakes workspace subscribers");
+    assert.deepEqual(requests, [{ sessionId: "workspace:w1", localPath: placeholder }]);
+  } finally {
+    restore();
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("official open-in-app requests receive a host-resolvable UNC path for a displayed WSL directory", async () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const remote = "/home/you/proj";
+  const previousFetch = globalThis.fetch;
+  /** @type {Array<{ url: string, body?: string }>} */
+  const calls = [];
+  globalThis.fetch = /** @type {typeof fetch} */ (async (/** @type {string | URL | Request} */ input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    calls.push({ url, ...(typeof init?.body === "string" ? { body: init.body } : {}) });
+    if (url === "open-in-app/open") return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    const request = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ sessionId: request.sessionId, localPath: request.localPath, host: "wsl-ubuntu", remoteCwd: remote }), {
+      headers: { "content-type": "application/json" },
+    });
+  });
+  const snapshot = { byId: { s1: { cwd: placeholder } }, projectionsBySession: {} };
+  const sessions = { list: { getSnapshot: () => snapshot, subscribe: () => () => {} } };
+  const files = {};
+  const restore = installRemoteWorkspaceDisplay(/** @type {any} */ ({ get: (/** @type {string} */ name) => name === "sessions" ? sessions : name === "remote.workspaceFiles" ? files : undefined }));
+  try {
+    sessions.list.getSnapshot();
+    /** @type {any} */
+    let mapped = sessions.list.getSnapshot();
+    for (let attempt = 0; attempt < 20 && mapped.byId.s1.cwd !== remote; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      mapped = sessions.list.getSnapshot();
+    }
+    assert.equal(mapped.byId.s1.cwd, remote);
+    await globalThis.fetch("open-in-app/open", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ app: "vscode", path: remote + "/src" }),
+    });
+    await globalThis.fetch("open-in-app/open", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ app: "vscode", path: "/home/you/other" }),
+    });
+    const openCalls = calls.filter((call) => call.url === "open-in-app/open");
+    assert.equal(JSON.parse(openCalls[0]?.body ?? "{}").path, "\\\\wsl.localhost\\ubuntu\\home\\you\\proj\\src");
+    assert.equal(JSON.parse(openCalls[1]?.body ?? "{}").path, "/home/you/other", "unmapped paths pass through");
+  } finally {
+    restore();
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("desktopFiles file actions receive the UNC path for a displayed WSL file", async () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const remote = "/home/you/proj";
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = /** @type {typeof fetch} */ (async (/** @type {string | URL | Request} */ input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === "/api/wsl-env/remote-workspaces/resolve") {
+      const request = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ sessionId: request.sessionId, localPath: request.localPath, host: "wsl-ubuntu", remoteCwd: remote }), {
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ ok: true }));
+  });
+  const snapshot = { byId: { s1: { cwd: placeholder } }, projectionsBySession: {} };
+  const sessions = { list: { getSnapshot: () => snapshot, subscribe: () => () => {} } };
+  const files = {};
+  /** @type {unknown[][]} */
+  const calls = [];
+  const desktopFiles = {
+    async open(/** @type {Record<string, unknown>} */ request) { calls.push(["open", request]); return { ok: true }; },
+    async applications(/** @type {Record<string, unknown>} */ request, /** @type {AbortSignal | undefined} */ _signal) { calls.push(["applications", request]); return { ok: true, value: [] }; },
+  };
+  const ctx = {
+    get: (/** @type {string} */ name) => name === "sessions" ? sessions
+      : name === "remote.workspaceFiles" ? files
+        : name === "remote.desktopFiles" ? desktopFiles : undefined,
+  };
+  const restore = installRemoteWorkspaceDisplay(/** @type {any} */ (ctx));
+  try {
+    sessions.list.getSnapshot();
+    /** @type {any} */
+    let mapped = sessions.list.getSnapshot();
+    for (let attempt = 0; attempt < 20 && mapped.byId.s1.cwd !== remote; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      mapped = sessions.list.getSnapshot();
+    }
+    assert.equal(mapped.byId.s1.cwd, remote);
+    await desktopFiles.open({ path: remote + "/src/index.ts", action: "reveal" });
+    await desktopFiles.applications({ path: remote + "/README.md" }, undefined);
+    await desktopFiles.open({ path: "C:\\Windows\\notepad.exe" });
+    assert.deepEqual(calls[0], ["open", { path: "\\\\wsl.localhost\\ubuntu\\home\\you\\proj\\src\\index.ts", action: "reveal" }]);
+    assert.deepEqual(calls[1], ["applications", { path: "\\\\wsl.localhost\\ubuntu\\home\\you\\proj\\README.md" }]);
+    assert.deepEqual(calls[2], ["open", { path: "C:\\Windows\\notepad.exe" }], "non-remote paths pass through");
+  } finally {
+    restore();
+    globalThis.fetch = previousFetch;
+  }
 });

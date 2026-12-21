@@ -273,12 +273,12 @@ test("apply installs the default host listing, browse, resolve, runtime handlers
     const resolve = routes.get(route.REMOTE_WORKSPACE_RESOLVE_PATH)?.fetch;
     response = await send(resolve, "/resolve", { sessionId: "live" });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { sessionId: "live", localPath: placeholder, host: "wsl-ubuntu", remoteCwd: "/home/u/proj" });
+    assert.deepEqual(await response.json(), { sessionId: "live", localPath: placeholder, host: "wsl-ubuntu", remoteCwd: "/home/u/proj", distro: "ubuntu" });
     hostResult = { id: "ssh-other", cwd: "/srv" };
     response = await send(resolve, "/resolve", { sessionId: "live", localPath: placeholder });
-    assert.deepEqual(await response.json(), { sessionId: "live", localPath: placeholder, host: "wsl-ubuntu", remoteCwd: "/home/u/proj" });
+    assert.deepEqual(await response.json(), { sessionId: "live", localPath: placeholder, host: "wsl-ubuntu", remoteCwd: "/home/u/proj", distro: "ubuntu" });
     response = await send(resolve, "/resolve", { sessionId: "cold", localPath: placeholder });
-    assert.deepEqual(await response.json(), { sessionId: "cold", localPath: placeholder, host: "wsl-ubuntu", remoteCwd: "/home/u/proj" });
+    assert.deepEqual(await response.json(), { sessionId: "cold", localPath: placeholder, host: "wsl-ubuntu", remoteCwd: "/home/u/proj", distro: "ubuntu" });
     response = await send(resolve, "/resolve", { sessionId: "cold", localPath: join(store, "badid", "x") });
     assert.deepEqual(await response.json(), { session: null });
     response = await send(resolve, "/resolve", { sessionId: "cold" });

@@ -600,6 +600,41 @@ test("the official remote-workspace entry replaces the plugin entry only when cr
     "an older execHostOption without createWorkspace keeps the plugin fallback");
 });
 
+test("the remote-workspace distro dropdown paints its options with the app palette", async () => {
+  const { module: client, sandbox } = loadClient();
+  sandbox.fetch = async (/** @type {string} */ url) => {
+    if (url === "/api/wsl-env/status") {
+      return new Response(JSON.stringify({ distros: ["Ubuntu", "Debian"] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const harness = makeCtx({ services: { "remote.execHostOption": {} } });
+  client.apply(harness.ctx);
+  const entry = harness.registrations.find((candidate) => candidate.spec.name === "main" && candidate.spec.key === "wsl-remote-workspace-entry");
+  assert.ok(entry !== undefined, "the fallback remote-workspace page registers");
+  const element = entry.render({});
+  assert.equal(typeof element?.type, "function");
+  const mounted = mountComponent(element.type, element.props);
+  try {
+    await mounted.settle(20);
+    const select = findElement(mounted.current(), (/** @type {any} */ candidate) => candidate?.type === "select");
+    assert.ok(select !== undefined, "the installed distro list renders a select");
+    assert.deepEqual(texts(select), ["Ubuntu", "Debian"]);
+    const options = /** @type {any[]} */ (select.props.children).flat(Infinity).filter((/** @type {any} */ option) => option?.type === "option");
+    assert.equal(options.length, 2);
+    for (const option of options) {
+      assert.equal(option.props.style.color, "var(--dsw-alias-label-primary, CanvasText)");
+      assert.equal(option.props.style.backgroundColor, "var(--dsw-alias-bg-base, Canvas)");
+    }
+    const note = findElement(mounted.current(), (/** @type {any} */ candidate) => candidate?.props?.role === "note");
+    assert.ok(note !== undefined, "the remote-workspace page renders its note");
+    assert.equal(note.props.style.whiteSpace, "pre-line", "the note keeps its intentional paragraph break");
+    assert.match(String(note.props.children), /\n本插件（WSL 桥，dsh-plugin-wsl-env）/u);
+  } finally {
+    mounted.unmount();
+  }
+});
+
 test("the session-header menu posts a WSL workspace to the route the host registers", async () => {
   const { module: client, sandbox } = loadClient();
   /** @type {Array<{ url: string, init: any }>} */

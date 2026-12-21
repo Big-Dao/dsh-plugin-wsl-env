@@ -38,10 +38,11 @@ import { PLUGIN_PROVIDER } from "./provider-marker.js";
 import z from "@deepseek-ai/schemastery";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { WslFileSystem } from "./wsl-filesystem.js";
+import { FsCodedError } from "./fsio-text.js";
 import { effectiveMaskWindowsDrive } from "./provider-common.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { FsError } from "@deepseek-ai/dsh-fs";
-import type { FileSystem, FsDirEntry, FsEditRequest, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
+import type { FileSystem, FsDirEntry, FsEditRequest, FsErrorCode, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import { mountTakeover } from "./service-takeover.js";
 import { RemoteWorkspaceFilesRouter, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
@@ -115,6 +116,28 @@ function normalizeLinuxPath(path: string): string {
 /** Stable metadata token for a remote-workspace file at the read-only seam. */
 function remoteVersion(path: string, type?: string, size?: number, version?: string): FsVersion {
   return (version !== undefined ? `remote:${version}:${path}` : `remote:${type ?? "missing"}:${size ?? "-"}:${path}`) as FsVersion;
+}
+
+/**
+ * Give a peer-free remote filesystem refusal the peer's `FsError` identity at
+ * the provider boundary; callers of `ctx.fs` route on that dialect.
+ *
+ * @param error - the value a remote file operation rejected with.
+ * @returns the peer-facing error.
+ */
+function asPeerFsError(error: unknown): unknown {
+  return error instanceof FsCodedError
+    ? new FsError(error.message, error.code as FsErrorCode, { cause: error })
+    : error;
+}
+
+/** Await one remote file operation, mapping its peer-free refusal to `FsError`. */
+async function peerFs<T>(call: Promise<T>): Promise<T> {
+  try {
+    return await call;
+  } catch (error) {
+    throw asPeerFsError(error);
+  }
 }
 
 /**
@@ -339,7 +362,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     const router = this.remoteWorkspaceFiles();
     if (router !== undefined) {
       const absolute = isAbsolute(path) ? path : join(opts?.cwd ?? process.cwd(), path);
-      const info = await router.lstatPath(absolute, signal ?? new AbortController().signal);
+      const info = await peerFs(router.lstatPath(absolute, signal ?? new AbortController().signal));
       if (info !== undefined) {
         return info.exists
           ? { version: remoteVersion(info.path, info.type, info.size, info.version), type: info.type ?? "other", ...(info.size === undefined ? {} : { size: info.size }) } satisfies FsPathInfo
@@ -357,7 +380,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).stat(target, signal);
     const router = this.remoteWorkspaceFiles();
     if (router !== undefined) {
-      const info = await router.statPath(String(target.targetKey), signal ?? new AbortController().signal);
+      const info = await peerFs(router.statPath(String(target.targetKey), signal ?? new AbortController().signal));
       if (info !== undefined) {
         return info.exists
           ? { version: remoteVersion(info.path, info.type, info.size, info.version), type: info.type ?? "other", ...(info.size === undefined ? {} : { size: info.size }) } satisfies FsInfo
@@ -375,10 +398,10 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).readText(target, signal);
     const router = this.remoteWorkspaceFiles();
     if (router !== undefined) {
-      const result = await router.readText(String(target.targetKey), {
+      const result = await peerFs(router.readText(String(target.targetKey), {
         maxBytes: Number.MAX_SAFE_INTEGER,
         signal: signal ?? new AbortController().signal,
-      });
+      }));
       if (result !== undefined) {
         if (result.kind === "text") return result.text;
         if (result.kind === "missing") throw new FsError(`no file at "${target.displayPath}"`, "FS_NOT_FOUND");
@@ -414,10 +437,10 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).readBytes(target, signal, maxBytes);
     const router = this.remoteWorkspaceFiles();
     if (router !== undefined) {
-      const result = await router.readBytes(String(target.targetKey), {
+      const result = await peerFs(router.readBytes(String(target.targetKey), {
         maxBytes,
         signal: signal ?? new AbortController().signal,
-      });
+      }));
       if (result !== undefined) return result.bytes;
     }
     return super.readBytes(target, signal, maxBytes);
@@ -432,10 +455,10 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).readByteRange(target, range, signal);
     const router = this.remoteWorkspaceFiles();
     if (router !== undefined && range.offset >= 0 && range.length >= 0) {
-      const result = await router.readBytes(String(target.targetKey), {
+      const result = await peerFs(router.readBytes(String(target.targetKey), {
         maxBytes: range.offset + range.length,
         signal: signal ?? new AbortController().signal,
-      });
+      }));
       if (result !== undefined) return result.bytes.slice(range.offset, range.offset + range.length);
     }
     return super.readByteRange(target, range, signal);
@@ -449,7 +472,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).listDir(target, signal);
     const router = this.remoteWorkspaceFiles();
     if (router !== undefined) {
-      const result = await router.listDirectory(String(target.targetKey), signal ?? new AbortController().signal);
+      const result = await peerFs(router.listDirectory(String(target.targetKey), signal ?? new AbortController().signal));
       if (result !== undefined) {
         return result.entries.map((entry): FsDirEntry => {
           const child = join(String(target.targetKey), entry.name);
@@ -587,7 +610,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (router !== undefined) {
       const local = String(target.targetKey);
       if (await router.resolve(local) !== undefined) {
-        const initial = await router.statPath(local, signal);
+        const initial = await peerFs(router.statPath(local, signal));
         let last = initial === undefined ? "missing" : String(remoteVersion(initial.path, initial.type, initial.size, initial.version));
         let busy = false;
         let disposed = false;
@@ -601,7 +624,8 @@ export class WslRoutingFileSystem extends LocalFileSystem {
               changed();
             }
           }, (error: unknown) => {
-            if (!disposed) changed(error instanceof Error ? error : new Error(String(error)));
+            const peerError = asPeerFsError(error);
+            if (!disposed) changed(peerError instanceof Error ? peerError : new Error(String(peerError)));
           }).finally(() => { busy = false; });
         }, 1_000);
         timer.unref?.();

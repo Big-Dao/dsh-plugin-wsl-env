@@ -64,6 +64,7 @@ export interface EntryResolveResult {
     readonly localPath: string;
     readonly host: string;
     readonly remoteCwd: string;
+    readonly distro?: string;
 }
 /** Build the exact-Fetch session path lookup handler. */
 export declare function createRemoteWorkspaceResolveHandler(options: {

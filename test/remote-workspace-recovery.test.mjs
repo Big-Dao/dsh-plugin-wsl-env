@@ -10,6 +10,15 @@ test("remote wizard finds an existing workspace by normalized placeholder path",
   assert.equal(findExistingRemoteWorkspace({ items: [] }, path), undefined);
 });
 
+test("remote wizard finds an existing workspace by its displayed native WSL cwd", () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const remote = "/home/you/proj";
+  const existing = { workspaceId: "ws-old", path: remote };
+  const snapshot = { items: [{ workspaceId: "other", path: "/home/you/other" }, existing] };
+  assert.equal(findExistingRemoteWorkspace(snapshot, placeholder, remote + "/"), existing);
+  assert.equal(findExistingRemoteWorkspace({ items: [{ workspaceId: "other", path: "/home/you/other" }] }, placeholder, remote), undefined);
+});
+
 test("failed wizard attempt deletes only a newly created workspace and reports rollback result", async () => {
   /** @type {string[]} */
   const calls = [];

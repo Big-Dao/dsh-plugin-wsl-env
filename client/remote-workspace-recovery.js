@@ -8,14 +8,15 @@ export function normalizeRemoteWorkspacePath(path) {
   return path.trim().replace(/[\\/]+$/u, "").replace(/\//gu, "\\").toLowerCase();
 }
 
-/** Find an already registered workspace for the same placeholder path.
+/** Find an already registered workspace for the same placeholder or displayed native path.
  * @param {{ items?: Array<{workspaceId: string, path: string}> } | undefined} snapshot - workspace list snapshot.
  * @param {string} path - placeholder path returned by the creation route.
+ * @param {string} [remotePath] - native WSL cwd shown for this workspace after display mapping.
  * @returns {{workspaceId: string, path: string} | undefined} existing registration.
  */
-export function findExistingRemoteWorkspace(snapshot, path) {
-  const wanted = normalizeRemoteWorkspacePath(path);
-  return (snapshot?.items ?? []).find((item) => normalizeRemoteWorkspacePath(item.path) === wanted);
+export function findExistingRemoteWorkspace(snapshot, path, remotePath) {
+  const wanted = new Set([path, ...(typeof remotePath === "string" && remotePath.length > 0 ? [remotePath] : [])].map(normalizeRemoteWorkspacePath));
+  return (snapshot?.items ?? []).find((item) => wanted.has(normalizeRemoteWorkspacePath(item.path)));
 }
 
 /**

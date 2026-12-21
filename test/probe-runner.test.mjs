@@ -604,11 +604,15 @@ test("web-ui-smoke helpers extract web URL, parse args, and format reports", () 
 
   assert.deepEqual(
     parseSmokeArgs(["--url", " http://127.0.0.1:3080 ", "--distro", "ubuntu", "--timeout-ms", "15000"], {}),
-    { url: "http://127.0.0.1:3080", distro: "ubuntu", timeoutMs: 15000 },
+    { url: "http://127.0.0.1:3080", distro: "ubuntu", timeoutMs: 15000, remoteWorkspace: false },
   );
   assert.deepEqual(
     parseSmokeArgs([], { DSH_WEB_URL: "http://127.0.0.1:3080", DSH_WSL_ENV_DISTRO: "Debian" }),
-    { url: "http://127.0.0.1:3080", distro: "Debian", timeoutMs: 30000 },
+    { url: "http://127.0.0.1:3080", distro: "Debian", timeoutMs: 30000, remoteWorkspace: false },
+  );
+  assert.deepEqual(
+    parseSmokeArgs(["--url", "http://127.0.0.1:3080", "--remote-workspace"], {}),
+    { url: "http://127.0.0.1:3080", distro: "", timeoutMs: 30000, remoteWorkspace: true },
   );
   assert.throws(() => parseSmokeArgs([], {}), /--url/);
   assert.throws(() => parseSmokeArgs(["--url", "http://127.0.0.1:3080", "--timeout-ms", "0"], {}), /positive number/);
@@ -633,6 +637,8 @@ test("web-ui-smoke helpers extract web URL, parse args, and format reports", () 
   assert.match(smokeSource, /Quick check\|快速检查/);
   assert.match(smokeSource, /name:\s*"policy-card"/);
   assert.match(smokeSource, /name:\s*"policy-save"/);
+  assert.match(smokeSource, /name:\s*"remote-workspace-flow"/);
+  assert.match(smokeSource, /Add a folder on another machine\|添加其他机器上的文件夹/);
 });
 
 test("dismissOnboardingModals clicks onboarding buttons until #root.inert clears and ignores picker dialogs", async () => {

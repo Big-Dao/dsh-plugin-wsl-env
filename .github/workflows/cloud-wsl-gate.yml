@@ -198,6 +198,8 @@ jobs:
           $tarball = Join-Path $packDir $tarballName
           & "$env:DESKTOP_DSH" plugin --profile wsl add $tarball
           if ($LASTEXITCODE -ne 0) { throw "desktop plugin installation failed" }
+          & "$env:DESKTOP_DSH" plugin --profile wsl add "@deepseek-ai/dsh-client-ui-exec-host@0.3.0-rc.4"
+          if ($LASTEXITCODE -ne 0) { throw "official exec-host UI bundle installation failed" }
 
           $dump = & "$env:DESKTOP_DSH" --profile wsl --dump-config
           if ($LASTEXITCODE -ne 0) { throw "desktop composed profile dump failed" }
@@ -321,7 +323,10 @@ jobs:
             if (-not $ready) {
               throw "DeepSeek Harness desktop did not become ready; webUrl: $webUrl"
             }
-            node "${{ github.workspace }}\plugin\test\probe\web-ui-smoke.mjs" --url $webUrl --distro Ubuntu-24.04 --timeout-ms 45000 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\cloud-web-ui-smoke.txt"
+            & wsl.exe -d Ubuntu-24.04 -u wsluser --exec bash -lc "rm -rf ~/dsh-remote-smoke && mkdir -p ~/dsh-remote-smoke/probe-child && printf hello > ~/dsh-remote-smoke/probe-child/hello.txt"
+            if ($LASTEXITCODE -ne 0) { throw "remote-workspace probe folder setup failed" }
+            $env:DSH_WEB_REMOTE_WORKSPACE_PATH = "/home/wsluser/dsh-remote-smoke"
+            node "${{ github.workspace }}\plugin\test\probe\web-ui-smoke.mjs" --url $webUrl --distro Ubuntu-24.04 --remote-workspace --timeout-ms 90000 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\cloud-web-ui-smoke.txt"
             if ($LASTEXITCODE -ne 0) {
               throw "real-host web-ui-smoke failed: exit=$LASTEXITCODE"
             }

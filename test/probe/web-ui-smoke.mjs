@@ -42,13 +42,14 @@ export function parseWebUrl(logText) {
  * Parse CLI arguments for the real-host Web UI smoke runner.
  * @param {string[]} argv - CLI arguments after the script path.
  * @param {Record<string, string | undefined>} [env] - fallback environment variables.
- * @returns {{ url: string, distro: string, timeoutMs: number }} validated options.
+ * @returns {{ url: string, distro: string, timeoutMs: number, remoteWorkspace: boolean }} validated options.
  * @throws {Error} when `--url` / `DSH_WEB_URL` is missing or an option is invalid.
  */
 export function parseSmokeArgs(argv, env = process.env) {
   let url = env.DSH_WEB_URL ?? "";
   let distro = env.DSH_WSL_ENV_DISTRO ?? "";
   let timeoutMs = 30_000;
+  let remoteWorkspace = env.DSH_WEB_REMOTE_WORKSPACE === "1";
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -67,12 +68,14 @@ export function parseSmokeArgs(argv, env = process.env) {
       if (!Number.isFinite(next) || next <= 0) throw new Error("--timeout-ms requires a positive number");
       timeoutMs = next;
       index += 1;
+    } else if (arg === "--remote-workspace") {
+      remoteWorkspace = true;
     } else {
       throw new Error(`unknown argument "${arg ?? ""}"`);
     }
   }
   if (url.trim() === "") throw new Error("--url (or DSH_WEB_URL) is required");
-  return { url: url.trim(), distro: distro.trim(), timeoutMs };
+  return { url: url.trim(), distro: distro.trim(), timeoutMs, remoteWorkspace };
 }
 
 /**
@@ -249,10 +252,10 @@ async function collectFailureDiagnostics(page, consoleErrors, httpErrors) {
 
 /**
  * Run the Playwright verification against a running DeepSeek Harness Web GUI.
- * @param {{ url: string, distro?: string, timeoutMs?: number }} options - target URL, optional expected distro, and timeout.
+ * @param {{ url: string, distro?: string, timeoutMs?: number, remoteWorkspace?: boolean }} options - target URL, optional expected distro, and timeout.
  * @returns {Promise<{ ok: boolean, results: SmokeRow[], diagnostics: string[] }>} structured smoke verdict.
  */
-export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
+export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remoteWorkspace = false }) {
   /** @type {SmokeRow[]} */
   const results = [];
   /** @type {string[]} */
@@ -419,6 +422,54 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000 }) {
       }
     } else {
       results.push({ name: "picker-dialog", ok: false, detail: "skipped because add-workspace button was unavailable" });
+    }
+
+    if (remoteWorkspace) {
+      try {
+        // The picker check above leaves its dialog open; the remote flow needs a clean page.
+        for (let attempt = 0; attempt < 4 && (await page.locator('[role="dialog"]').count()) > 0; attempt += 1) {
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(150);
+        }
+        await dismissOnboardingModals(page, timeoutMs);
+        const action = page.getByRole("button", {
+          name: /^(Add a folder on another machine|添加其他机器上的文件夹)$/u,
+        }).first();
+        await action.waitFor({ state: "visible", timeout: timeoutMs });
+        await clickThroughOnboarding(page, action, timeoutMs);
+        const flowTitle = /^(Add a folder on another machine|添加其他机器上的文件夹)$/u;
+        const workspacePath = process.env.DSH_WEB_REMOTE_WORKSPACE_PATH?.trim() || "/home/wsluser/dsh-remote-smoke";
+        const leaf = workspacePath.split("/").filter(Boolean).at(-1) ?? "dsh-remote-smoke";
+        const openButton = page.getByRole("button", { name: /^(Open|打开)$/u }).first();
+        const deadline = Date.now() + timeoutMs;
+        let browserReady = false;
+        while (Date.now() < deadline) {
+          if (await openButton.isVisible().catch(() => false)) {
+            browserReady = true;
+            break;
+          }
+          const hostList = page.getByRole("dialog", { name: flowTitle, exact: true });
+          if (await hostList.isVisible().catch(() => false)) {
+            const hostButton = hostList.locator("li button").first();
+            if (await hostButton.count() > 0) await clickThroughOnboarding(page, hostButton, timeoutMs);
+          }
+          await page.waitForTimeout(200);
+        }
+        if (!browserReady) throw new Error("the execution-host folder browser did not open");
+        const browser = page.locator('[role="dialog"]').filter({ has: openButton }).first();
+        await browser.getByRole("button", { name: /^(Edit path|编辑路径)$/u }).click();
+        const pathInput = browser.getByRole("textbox", { name: /^(Edit path|编辑路径)$/u });
+        await pathInput.fill(workspacePath);
+        await pathInput.press("Enter");
+        await browser.getByRole("button", { name: "probe-child", exact: true }).waitFor({ state: "visible", timeout: timeoutMs });
+        await openButton.click();
+        await browser.waitFor({ state: "detached", timeout: timeoutMs });
+        await page.getByRole("treeitem").filter({ hasText: new RegExp(leaf, "u") }).first().waitFor({ state: "visible", timeout: timeoutMs });
+        await page.locator("[data-exec-host-mark]").first().waitFor({ state: "visible", timeout: timeoutMs });
+        results.push({ name: "remote-workspace-flow", ok: true, detail: `created and opened ${workspacePath} through the official execution-host flow` });
+      } catch (error) {
+        results.push({ name: "remote-workspace-flow", ok: false, detail: messageOf(error) });
+      }
     }
 
     results.push({

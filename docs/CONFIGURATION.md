@@ -32,23 +32,30 @@ A row's `config` is replaced as a whole. Include any non-default values from
 the bundled row that you want to retain. This matters most for `preset-wsl`,
 whose config contains the complete preset and its nested plugins.
 
-### WSL as an execution host (experimental, installed by default)
+### WSL as an execution host (experimental)
 
-The shipped bundle now provides the experimental ExecHost interface and its own sidebar page, "Remote WSL (experimental)". Ordinary users no longer edit the profile, add `client-ui-exec-host`, or fill `remoteWorkspaceStore` by hand. Stable WSL folders keep using the WSL-ENV interface; rows and the dedicated preset affect a Session only after the experimental remote-workspace entry creates and binds it. No global host dropdown is added to ordinary new sessions.
+Experimental Layer B relies on the official Execution Host bundle
+`@deepseek-ai/dsh-client-ui-exec-host`: the plugin no longer repeats the
+official generic rows `exec-host`, `tool-exec-host` or `exec-host-policy`, and
+only provides the WSL transport, `environment-wsl-config`, placeholder routing
+and guards. With the newer official bundle enabled, the official
+remote-workspace entry creates placeholders and Sessions and the plugin's
+"Remote WSL (experimental)" page hides itself. With the older rc.4 official
+bundle, whose `execHostOption` has no `createWorkspace`, that page remains as
+a compatibility fallback. Without the official bundle the experimental entry
+is hidden; stable WSL folders keep using the WSL-ENV interface (Layer A). No
+global host dropdown is added to ordinary new sessions.
 
 ### WSL as an execution host (experimental, advanced overrides)
 
 [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
-puts WSL distributions on the official `ctx.execHosts` axis: the `exec-host`
-registry, the `environment-wsl-config` provider, `tool-exec-host` routing, and
-the `client-ui-exec-host` New Session host option. **On rc.4, first add
+puts WSL distributions on the official `ctx.execHosts` axis. First add
 `@deepseek-ai/dsh-client-ui-exec-host` to the profile `package.json`
-`dsh.profile.bundles`.** That bundle carries both the Host Remote and the
-browser option, and inserts the official `exec-host`, SSH discovery and
-`tool-exec-host` rows. Then add the plugin-owned `environment-wsl-config` and
-`exec-host-workspace-guard` rows under `- insert:` in the example. A top-level
-`- id:` profile entry only overrides an existing row; a new row at top level is
-ignored. The distro needs `bubblewrap`. When it has no compatible Node, the
+`dsh.profile.bundles`: that official bundle provides the `exec-host` registry,
+SSH discovery, and the `tool-exec-host` (older) or `exec-host-policy` (newer)
+routing. The plugin only contributes the `environment-wsl-config` /
+`exec-host-workspace-guard` and other WSL rows and no longer repeats those
+generic rows. The distro needs `bubblewrap`. When it has no compatible Node, the
 provider installs the upstream pinned Node 24.22.3 into
 `~/.cache/dsh-wsl/environment/node/`; set `bootstrapNode: false` to require the
 distro's own Node instead.

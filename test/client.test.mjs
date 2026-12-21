@@ -198,6 +198,19 @@ const makeCtx = ({ sessions = {}, snapshot = { phase: "loading", items: [] }, se
         });
         return;
       }
+      if (names.includes("remote.execHostOption")) {
+        if (/** @type {any} */ (services)["remote.execHostOption"] !== undefined) {
+          install({
+            get: (/** @type {string} */ name) => /** @type {any} */ (services)[name],
+            effect(/** @type {() => unknown} */ callback) {
+              const dispose = callback();
+              if (typeof dispose === "function") disposers.push(/** @type {() => void} */ (dispose));
+              return dispose;
+            },
+          });
+        }
+        return;
+      }
       if (names.includes("workspaces")) {
         install({
           get: (/** @type {string} */ name) => (name === "workspaces" ? services.workspaces : undefined),
@@ -539,8 +552,6 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
     "main",
     "conversation.input.dock",
     "conversation.session.header.utilities",
-    "sidebar.panellist",
-    "main",
     "shell.overlay",
     "shell.overlay",
     "conversation.chat.turnTail",
@@ -554,6 +565,8 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
   assert.equal(byName("conversation.input.dock")?.order, 90);
   assert.equal(byName("conversation.session.header.utilities")?.id, "wsl-env.access-mode-badge");
   assert.equal(byName("conversation.session.header.utilities")?.order, 90);
+  assert.ok(!specs.some((spec) => spec.id === "wsl-remote-workspace-entry" || spec.key === "wsl-remote-workspace-entry"),
+    "the plugin entry stays hidden until the old official Execution Host bundle is present");
   assert.equal(byName("shell.overlay")?.id, "wsl-access-choice");
   assert.equal(byName("shell.overlay")?.order, 100);
   const tail = specs.find((spec) => spec.name === "conversation.chat.turnTail");
@@ -563,6 +576,25 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
     specs.filter((spec) => spec.name === "shell.overlay").map((spec) => [spec.id, spec.order]),
     [["wsl-access-choice", 100], ["wsl-preset-consent", 110]],
   );
+});
+
+test("the official remote-workspace entry replaces the plugin entry only when createWorkspace exists", () => {
+  const { module: client } = loadClient();
+  const official = makeCtx({
+    services: { "remote.execHostOption": { createWorkspace: async () => ({ ok: true }) } },
+  });
+  client.apply(official.ctx);
+  /** @param {{ spec: any }} entry */
+  const idOf = (entry) => entry.spec.id ?? entry.spec.key;
+  assert.ok(official.registrations.some((entry) => idOf(entry) === "wsl-env"), "the WSL panel remains");
+  assert.ok(!official.registrations.some((entry) => idOf(entry) === "wsl-remote-workspace-entry"), "both plugin entry seats withdraw");
+
+  const older = makeCtx({
+    services: { "remote.execHostOption": { list: async () => ({ ok: true, value: [] }) } },
+  });
+  client.apply(older.ctx);
+  assert.equal(older.registrations.filter((entry) => idOf(entry) === "wsl-remote-workspace-entry").length, 2,
+    "an older execHostOption without createWorkspace keeps the plugin fallback");
 });
 
 test("the session-header menu posts a WSL workspace to the route the host registers", async () => {

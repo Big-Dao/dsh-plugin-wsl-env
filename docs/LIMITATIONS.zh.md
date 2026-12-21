@@ -422,11 +422,13 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 
 ## Layer B 远程工作区（rc.4 插件桥接）
 
-- 当前 pin 仍是 `0.3.0-rc.4`；上游没有正式远程工作区入口。shipped bundle
-  默认挂载实验性的官方 `execHosts` / bound tools 接口和插件自己的
-  「远程 WSL（实验）」侧栏入口；不挂载上游 `client-ui-exec-host`，普通新会话
-  不会出现全局 host 下拉。稳定 WSL 文件夹仍使用 WSL-ENV 接口，一个会话不混用
-  两个执行面。
+- 当前 pin 仍是 `0.3.0-rc.4`。实验 Layer B 需要启用官方
+  `@deepseek-ai/dsh-client-ui-exec-host` bundle 来提供 `exec-host` 注册表与
+  `tool-exec-host` / `exec-host-policy` 路由；插件只补充 WSL provider、占位
+  路由与守卫，不再自带这些官方通用行。新版官方 bundle 自带远程工作区入口，
+  插件「远程 WSL（实验）」侧栏入口会自动隐藏；旧版 rc.4 bundle 没有该入口时，
+  插件入口作为兼容回退出现。未启用官方 bundle 时实验入口不显示。稳定 WSL
+  文件夹仍使用 WSL-ENV 接口，一个会话不混用两个执行面。
 - **Electron Node ↔ Linux Node V8 兼容由默认配置处理**：未配置时 rc.4
   `dsh-exec-host` 的 `node:v8` 帧可能因 Windows Electron Host 与官方 Linux
   Node V8 不一致而失败。插件提供 `environment-wsl-config.daemonRuntime:
@@ -437,7 +439,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   真机仅验证 Windows x64 + Ubuntu + linux-x64，其他发行版、架构与 Desktop
   升级场景仍需验证。最新真机向导在已有缓存上显示“运行环境已就绪”，但完整首次
   下载进度与失败重试的真实桌面路径仍待专项验收。
-- **2026-12-20 真机验证了实验模式的核心闭环**：默认组合注册 `wsl-ubuntu`；
+- **2026-12-20 真机验证了实验模式的核心闭环**：实验组合注册 `wsl-ubuntu`；
   向导创建占位/工作区/会话并绑定 host；`bash pwd/hostname/ls` 经匹配的
   Electron daemon 执行，实际创建并运行 `hello.py`；右侧工作区文件树显示
   真实 `/home/...` 路径，可列出并预览文件，cold session 有 marker 路径回退。

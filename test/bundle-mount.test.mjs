@@ -72,8 +72,6 @@ const HOST_ROWS = [
   "@deepseek-ai/dsh-client-ui-directory-picker-browse",
   "@deepseek-ai/dsh-agent-preset",
   "@deepseek-ai/dsh-agent-preset",
-  "@deepseek-ai/dsh-exec-host",
-  "@deepseek-ai/dsh-tool-exec-host",
 ];
 
 /** @type {Array<Record<string, any>>} */

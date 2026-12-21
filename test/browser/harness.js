@@ -38,6 +38,7 @@ const records = {
   openedSessions: [],
   desktopOpens: [],
   desktopApplications: [],
+  openedFiles: [],
 };
 
 /** Live React roots, unmounted before the next scenario. */
@@ -54,6 +55,7 @@ const SLOTS = {
   panel: "main",
   overlay: "shell.overlay",
   remoteEntry: { name: "main", key: "wsl-remote-workspace-entry" },
+  turnTail: "conversation.chat.turnTail",
 };
 
 const REMOTE_PLACEHOLDER = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
@@ -268,6 +270,7 @@ const clear = () => {
   records.openedSessions.length = 0;
   records.desktopOpens.length = 0;
   records.desktopApplications.length = 0;
+  records.openedFiles.length = 0;
   activeServices = undefined;
 };
 
@@ -288,6 +291,14 @@ const render = (config = {}) => {
     sessionId,
     useSessions: (/** @type {(state: any) => any} */ selector) => selector({ byId: { [sessionId]: summary } }),
     useProjection: (/** @type {string} */ name) => name === "workingDirectoryHost" ? execHostProjection.value : projection.value,
+    turn: config.turnText === undefined ? undefined : {
+      data: {
+        get: (/** @type {string} */ key) => key === "turn-tail"
+          ? { closing: { blocks: [{ kind: "text", text: config.turnText }] } }
+          : undefined,
+      },
+    },
+    openFile: (/** @type {string} */ path) => records.openedFiles.push(path),
   };
   /** @type {{ url: string, method: string, body: unknown }[]} */
   window.fetch = async (/** @type {any} */ input, /** @type {any} */ init = {}) => {
@@ -341,6 +352,9 @@ const render = (config = {}) => {
       return json(config.status ?? WINDOWS_STATUS);
     }
     if (url === "/api/wsl-env/open-in-app") return json(config.openInApp ?? { ok: true });
+    if (url === "/api/wsl-env/windows-paths") {
+      return json(config.windowsPaths ?? { checkedAt: 42, mappings: [] });
+    }
     if (url === "/api/wsl-env/remote-workspaces/browse") {
       const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
       if (config.browse === "refuse") return json({ error: "browse refused" }, 500);

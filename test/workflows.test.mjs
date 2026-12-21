@@ -166,3 +166,13 @@ test("ci and release retry Chromium's shared-library install and fall back to la
     assert.match(run, /chromium\.launch\(\)/u, `${name} checks that the host libraries can launch Chromium when apt fails`);
   }
 });
+
+test("cloud WSL gate has a weekly scheduled drift check as well as push and pull-request triggers", () => {
+  const cloud = workflows.get("cloud-wsl-gate.yml");
+  assert.ok(cloud);
+  const schedule = cloud.on.schedule;
+  assert.ok(Array.isArray(schedule) && schedule.length > 0, "the real-machine gate is scheduled");
+  assert.equal(schedule[0].cron, "23 4 * * 1", "the weekly drift check stays at one named off-peak time");
+  assert.ok(cloud.on.push !== undefined, "pushes still run the real-machine gate");
+  assert.ok(cloud.on.pull_request !== undefined, "pull requests still run the real-machine gate");
+});

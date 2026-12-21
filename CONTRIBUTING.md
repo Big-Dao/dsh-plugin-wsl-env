@@ -422,7 +422,9 @@ two mounted components (the “收起” handoff from banner to header badge). T
 inline source map also feeds V8 coverage into per-file line/function floors for
 every `client/*.js`, including the Remote WSL wizard, display adapter and
 mapped-drive previews. It does not boot the Desktop shell; a failure names the
-plugin's web bundle, not the host.
+plugin's web bundle, not the host. CI also uploads `coverage-lcov` and
+`browser-client-coverage` artifacts and writes the client totals to the run
+summary, so a coverage movement is inspectable after a red or green run.
 
 Run `pnpm exec playwright install chromium` once, then run the suite: `pnpm run test:browser`
 The CI `browser` job does the same on `ubuntu-latest`; `pnpm test` stays

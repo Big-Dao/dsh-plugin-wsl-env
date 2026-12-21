@@ -311,6 +311,17 @@ check("coverage-gate publishes the table to GITHUB_STEP_SUMMARY", () => {
   }
 });
 
+check("coverage-gate preserves lcov evidence when DSH_COVERAGE_LCOV_OUT names a path", () => {
+  const evidence = join(SCRATCH, `coverage-evidence-${process.pid}`, "lcov.info");
+  try {
+    const out = run("coverage-gate.mjs", ["--", ...fakeCoverage(PASSING_LCOV)], { DSH_COVERAGE_LCOV_OUT: evidence });
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(readFileSync(evidence, "utf8"), /SF:lib\//u);
+  } finally {
+    rmSync(dirname(evidence), { recursive: true, force: true });
+  }
+});
+
 // The smoke's pinned Harness must satisfy the plugin's own peer floor: `dsh
 // plugin` refuses an install whose peer range excludes the running host, so a
 // pin behind the floor fails the candidate smoke at plugin-add before anything

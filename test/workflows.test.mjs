@@ -117,6 +117,8 @@ test("release: publishing waits for the tagged commit's CI push run and checks t
   assert.ok(job, "the CI status gate job exists");
   assert.match(String(job.if), /github\.event_name == 'push'/u, "the dry run does not require a main push run");
   assert.equal(job.permissions.actions, "read", "the status gate may only read Actions runs");
+  assert.equal(jobCheckouts(job).length, 1, "the status gate checks out the script it runs");
+  assert.equal(jobCheckouts(job)[0]?.["persist-credentials"], false, "the status gate never needs write credentials");
   const run = runsOf(job).join("\n");
   assert.match(run, /node scripts\/check-release-ci\.mjs --sha "\$GITHUB_SHA" --branch main --workflow ci\.yml/u);
   assert.match(runsOf(release.jobs.gates).join("\n"), /pnpm run check:preset-release/u);

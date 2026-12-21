@@ -4,25 +4,26 @@
  *   node --test test/fs-routing-remote.test.mjs
  */
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { join, posix, sep } from "node:path";
 import test from "node:test";
 import { FsError } from "@deepseek-ai/dsh-fs";
 import { WslRoutingFileSystem } from "../lib/fs-routing.js";
 import { FsCodedError } from "../lib/fsio-text.js";
 
-const STORE = join("/tmp", "remote-store");
+const STORE = join(process.platform === "win32" ? "C:\\tmp" : "/tmp", "remote-store");
 const PLACEHOLDER = join(STORE, "0123456789abcdef", "project");
 const REMOTE_ROOT = "/home/u/project";
 const SIGNAL = new AbortController().signal;
+const PLACEHOLDER_PREFIX = PLACEHOLDER + sep;
 
 /** @param {string} localPath */
 function remoteInfo(localPath) {
   let rel = "";
   if (localPath !== PLACEHOLDER) {
-    assert.ok(localPath.startsWith(`${PLACEHOLDER}/`), `unexpected local path ${localPath}`);
-    rel = localPath.slice(PLACEHOLDER.length + 1);
+    assert.ok(localPath.startsWith(PLACEHOLDER_PREFIX), `unexpected local path ${localPath}`);
+    rel = localPath.slice(PLACEHOLDER_PREFIX.length).split(sep).join("/");
   }
-  return { host: "wsl-ubuntu", cwd: REMOTE_ROOT, directory: "project", relativePath: rel, remotePath: join(REMOTE_ROOT, rel) };
+  return { host: "wsl-ubuntu", cwd: REMOTE_ROOT, directory: "project", relativePath: rel, remotePath: posix.join(REMOTE_ROOT, rel) };
 }
 
 function routerFixture() {
@@ -32,13 +33,13 @@ function routerFixture() {
   const router = {
     /** @param {string} localPath */
     async resolve(localPath) {
-      return localPath === PLACEHOLDER || localPath.startsWith(`${PLACEHOLDER}/`) ? remoteInfo(localPath) : undefined;
+      return localPath === PLACEHOLDER || localPath.startsWith(PLACEHOLDER_PREFIX) ? remoteInfo(localPath) : undefined;
     },
     /** @param {string} localPath */
     async statPath(localPath) {
       calls.push({ op: "stat", path: localPath });
       const mapped = remoteInfo(localPath);
-      if (localPath.endsWith("/missing")) return { location: mapped, path: mapped.remotePath, exists: false };
+      if (localPath.endsWith(`${sep}missing`)) return { location: mapped, path: mapped.remotePath, exists: false };
       return { path: mapped.remotePath, exists: true, type: localPath === PLACEHOLDER ? "directory" : "file", size: state.size, version: state.version };
     },
     /** @param {string} localPath */

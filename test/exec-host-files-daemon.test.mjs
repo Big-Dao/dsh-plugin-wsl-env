@@ -18,7 +18,11 @@ import { isSupportedDaemonNode } from "../lib/environment-wsl-core.js";
 
 const require = createRequire(import.meta.url);
 const daemonPath = require.resolve("@deepseek-ai/dsh-exec-host/daemon.js");
-const skip = !isSupportedDaemonNode(process.version);
+const skip = !isSupportedDaemonNode(process.version)
+  ? `host Node ${process.version} is outside the exec-host daemon range`
+  : process.platform === "win32"
+    ? "WslRemoteWorkspaceFiles validates WSL-native POSIX roots; the local daemon fixture cannot use a Windows temp directory"
+    : false;
 
 /** @param {() => boolean} ready */
 async function waitFor(ready) {

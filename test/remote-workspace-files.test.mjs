@@ -4,7 +4,7 @@
  *   node --test test/remote-workspace-files.test.mjs
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -16,7 +16,7 @@ import { mapRemoteWorkspaceLocalPath, mapRemoteWorkspaceLocalPathSync, RemoteWor
 const SIGNAL = new AbortController().signal;
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "dsh-remote-workspace-files-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "dsh-remote-workspace-files-")));
   const store = join(root, "store");
   const id = "0123456789abcdef";
   const placeholder = join(store, id, "project");
@@ -125,7 +125,7 @@ test("maps placeholder paths to their remote WSL paths and rejects invalid marke
 });
 
 test("reads placeholders from the legacy plugin store as a fallback", async () => {
-  const root = mkdtempSync(join(tmpdir(), "dsh-remote-workspace-legacy-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "dsh-remote-workspace-legacy-")));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = root;
   try {

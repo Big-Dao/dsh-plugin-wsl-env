@@ -40,6 +40,15 @@ were part of the record.
 
 - **Mapped Windows drives become clickable preview links.** The new `wsl-windows-paths` row detects drive letters mapped to WSL distribution roots, serves the live view at `GET /api/wsl-env/windows-paths`, and gives WSL sessions one runtime-context note naming the mapped drive for user-facing Markdown links. The chat adds an additive strip under each completed reply for links whose WSL spellings were not rewritten: each chip shows the mapped `Z:\…` path and opens it in the ordinary right-sidebar document preview. The root `fs-routing` resolver now also keeps explicit Windows drive/UNC inputs on the host backend when the session cwd is a WSL UNC, so a mapped preview path does not get sent to the Linux backend. No mapping or a failed probe leaves links unchanged.
 
+- **WSL preset follows the rc.4 standard preset and the peer floor matches the rc.4 pins.**
+  The weekly canary (#162/#163) found that the committed rc.4 snapshot was
+  still the rc.3 preset without upstream's `progress-updates` row, flattened
+  subagent rows and removed workflow tools, and that the peer floor and hosted
+  gate/smoke pins lagged the rc.4 dev pins. The fixture and `preset-wsl` were
+  regenerated from upstream master `9e7a095561`, `engines.dsh` and every
+  `dsh-*` peer floor moved to `>=0.3.0-rc.4`, and the gate, release smoke and
+  docs pins were aligned to rc.4.
+
 ## [0.40.0] - 2026-12-21
 
 This release is new development against DSH's new experimental interfaces —

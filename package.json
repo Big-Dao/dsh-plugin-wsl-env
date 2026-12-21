@@ -374,7 +374,7 @@
   "packageManager": "pnpm@11.7.0+sha512.19cc852c120c7125760f2443ee6be0ca5b40f9f50598de1a09a1f177503e010e57c23c77646e01e761de59bf874fb22a3398c33ab9691fc13eb946b6f0f4d620",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.3.0-rc.1"
+    "dsh": ">=0.3.0-rc.4"
   },
   "author": {
     "name": "Andy Zhao",
@@ -434,19 +434,19 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.2.0",
-    "@deepseek-ai/dsh-bash-local": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-exec-host": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-file-reference": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-file-reference-local": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-fs": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-fs-local": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-fs-patch": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-host-directory-picker": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-sandbox": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-sandbox-local": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-subprocess": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-subprocess-local": ">=0.3.0-rc.1",
-    "@deepseek-ai/dsh-tools": ">=0.3.0-rc.1",
+    "@deepseek-ai/dsh-bash-local": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-exec-host": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-file-reference": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-file-reference-local": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-fs": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-fs-local": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-fs-patch": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-host-directory-picker": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-sandbox": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-sandbox-local": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-subprocess": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-subprocess-local": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": ">=0.3.0-rc.4",
     "@deepseek-ai/schemastery": "^3.20.0"
   },
   "peerDependenciesMeta": {

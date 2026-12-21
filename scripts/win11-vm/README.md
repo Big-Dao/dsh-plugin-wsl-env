@@ -61,7 +61,7 @@ Remove-VM dsh-a4-clean -Force; Remove-Item C:\Hyper-V\dsh-a4\* -Recurse -Force
 ## Known limits, stated up front
 
 - The guest installs DSH from **npm `latest`** (`@deepseek-ai/dsh@latest`). The
-  plugin's `engines.dsh` floor is `>=0.3.0-rc.1`; `latest` has satisfied it since
+  plugin's `engines.dsh` floor is `>=0.3.0-rc.4`; `latest` has satisfied it since
   `0.3.0-rc.3` (2026-12-18), whereas `@alpha` (`0.3.0-alpha.1`) is *below* the floor — a
   run against `@alpha` stops at `incompatible-version`, which is a harness bug, not a
   compatibility fact. The installed `dsh --version` is in the report.

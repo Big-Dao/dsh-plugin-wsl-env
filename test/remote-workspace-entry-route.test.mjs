@@ -60,3 +60,47 @@ test("bind route resolves sessions and toolExecHosts lazily after the route moun
   const response = await route.fetch(new Request("http://local/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: "live-session", host: "wsl-ubuntu", remoteCwd: "/home/andy/Tests/remote-wsl" }) }));
   assert.equal(response.status, 200); assert.deepEqual(calls, [["live-session", "wsl-ubuntu", "/home/andy/Tests/remote-wsl"]]);
 });
+
+test("bind route prefers official execHostPolicy and records allowed and current host", async () => {
+  const mod = await import("../lib/remote-workspace-entry-route.js");
+  /** @type {Map<string, any>} */
+  const routes = new Map();
+  const connection = { fetch: { register: (/** @type {any} */ route) => { routes.set(route.path, route); return () => {}; } } };
+  const session = { id: "live-session" };
+  const agent = { session };
+  /** @type {any[]} */
+  const allowed = [];
+  /** @type {any[]} */
+  const selected = [];
+  /** @type {any[]} */
+  const legacy = [];
+  const policy = {
+    /** @param {any} targetSession @param {any[]} hosts */
+    setAllowedHosts(targetSession, hosts) { allowed.push([targetSession, hosts]); },
+    /** @param {any} targetAgent @param {any} host */
+    async setCurrentHost(targetAgent, host) { selected.push([targetAgent, host]); },
+  };
+  const ctx = {
+    /** @param {string} name */
+    get(name) {
+      if (name === "sessions") return { get: (/** @type {string} */ id) => id === session.id ? session : undefined };
+      if (name === "agents") return { get: (/** @type {string} */ id) => id === session.id ? agent : undefined };
+      if (name === "execHostPolicy") return policy;
+      if (name === "toolExecHosts") return { set: async (/** @type {any} */ _session, /** @type {any} */ target) => { legacy.push(target); } };
+      return undefined;
+    },
+    /** @param {string[]} _deps @param {(scope: any) => void} callback */
+    inject(_deps, callback) {
+      callback({ get: (/** @type {string} */ name) => name === "connection" ? connection : ctx.get(name), effect: () => {} });
+    },
+  };
+  mod.apply(/** @type {any} */ (ctx), { allowedHosts: ["wsl-ubuntu"] });
+  const route = routes.get(mod.REMOTE_WORKSPACE_BIND_PATH); assert.ok(route !== undefined);
+  const target = { kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/andy/Tests/remote-wsl" };
+  const response = await route.fetch(new Request("http://local/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: "live-session", host: "wsl-ubuntu", remoteCwd: target.cwd }) }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.deepEqual(allowed, [[session, [target]]]);
+  assert.deepEqual(selected, [[agent, target]]);
+  assert.deepEqual(legacy, [], "the legacy binding is not called when official execHostPolicy is available");
+});

@@ -402,6 +402,12 @@ test("runAudit reports preset parity drift and unreviewed upgrade guides", () =>
     mkdirSync(join(upstream, "docs", "upgrade-guide", "v0.3.0-rc.3", "older-line-breaking-change"), { recursive: true });
   });
   try {
+    // Exercise the declared-floor rule independently of the exact dev pin:
+    // the fixture claims an rc.3 floor while its dev dependencies stay on PINNED.
+    const manifestPath = join(fixture.plugin, "package.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    manifest.engines.dsh = ">=0.3.0-rc.3";
+    writeFileSync(manifestPath, JSON.stringify(manifest));
     const slug = `v${PINNED}/brand-new-breaking-change`;
     const olderLineSlug = "v0.3.0-rc.3/older-line-breaking-change";
     const lax = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin });

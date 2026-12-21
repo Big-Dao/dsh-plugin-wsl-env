@@ -471,6 +471,37 @@ guides and reports the preset rows above as parity drift — the expected
 signal until the pins move. The checklist for the bump is in
 `docs/superpowers/plans/2026-12-18-next-line-prep.md`.
 
+## 0.3.0-rc.4 peer floor bump and master preset refresh (2026-12-21)
+
+The weekly canary (`#162`, `#163`) caught two drifts from the rc.4 pins.
+First, the committed `standard.patch.dsh-0.3.0-rc.4.yml` fixture was a rename
+of the rc.3 snapshot while the upstream `master` file at `9e7a095561`
+(version still `0.3.0-rc.4`) now dissolves the `delegation` group into
+top-level `tool-subagent-control` / `tool-subagent` / `tool-subagent-fork`
+rows, adds `progress-updates`, and drops `workflow-ptc` / `tool-workflow`.
+Second, while the dev pins were already rc.4, the peer floor and the hosted
+gate/smoke pins were still rc.1, so the peer canary's rc.4 rewrite failed the
+pin-consistency gates.
+
+- Replaced the rc.4 fixture with upstream `9e7a095561`'s
+  `packages/bundle/web-app/presets/standard.patch.yml` and ran
+  `node scripts/preset-sync.mjs --write`; `preset-wsl` now carries
+  `progress-updates` and the three top-level subagent rows.
+- Moved `engines.dsh` and every `@deepseek-ai/dsh-*` `peerDependencies` floor
+  from `>=0.3.0-rc.1` to `>=0.3.0-rc.4`; the exact dev pins were already
+  `0.3.0-rc.4`.
+- Updated the hosted gate (`HARNESS_REF`/`HARNESS_VERSION`) and both
+  official-harness smoke pins in `release.yml` to `0.3.0-rc.4`, plus the
+  user-facing floor statements in `SUPPORT`, `README`, `MIGRATION`,
+  `COMPATIBILITY` and `API`.
+- `node scripts/check-upstream-contract.mjs --upstream <rc.4 master tree>
+  --strict-upgrades` passes every leg: preset parity is clean and no
+  upgrade-guide directory exists at or above rc.4. No new guide needed review.
+- The `ptc-runtime` control-pipe refusal in `src/subprocess.ts` remains a
+  generic transport rule for any caller that requests `stdio.control: "pipe"`
+  over `wsl.exe`; the plugin no longer mounts the removed workflow tools.
+
+
 ## Maintenance
 
 When a peer floor or dev pin moves in `package.json`, re-run the comparison

@@ -71,7 +71,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 | 前置条件 | 说明 |
 |---|---|
 | Windows 10/11 + WSL 2 + 至少 1 个发行版 | `wsl.exe -l -v` 应显示 `VERSION 2`；未安装可执行 `wsl.exe --install` |
-| DSH `>= 0.3.0-rc.1` | npm `latest` 为 `0.3.0-rc.3`（2026-12-18 核对），满足下限；若 `dsh --version` 报告的仍是 `0.2.x` 线（例如尚未更新的桌面安装包），会以 `incompatible-version` 拒绝安装本插件——本插件需要的 `ctx.execHosts` 与 fsio seam 都在 `0.3.0-rc.1` 及之后版本上（`npm i -g @deepseek-ai/dsh@latest` 或 `@next`；注意 `@alpha` 通道的 `0.3.0-alpha.1` 低于该下限，或在应用提供更新通道时切换）。安装前先用 `dsh --version` 确认 |
+| DSH `>= 0.3.0-rc.4` | npm `latest` 为 `0.3.0-rc.4`（2026-12-21 核对），满足下限；若 `dsh --version` 报告的仍是 `0.2.x` 线（例如尚未更新的桌面安装包），会以 `incompatible-version` 拒绝安装本插件——本插件需要的 `ctx.execHosts` 与 fsio seam 都在 `0.3.0-rc.1` 及之后版本上（`npm i -g @deepseek-ai/dsh@latest` 或 `@next`；注意 `@alpha` 通道的 `0.3.0-alpha.1` 低于该下限，或在应用提供更新通道时切换）。安装前先用 `dsh --version` 确认 |
 | 可选：systemd + Linger（保留后台 dev server） | 默认 `sessionSandbox: auto` 在缺少 systemd/Linger 时自动回退为单命令 `bubblewrap` 隔离；若需后台服务跨命令存活，请在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，执行 `wsl --shutdown` 后运行一次 `loginctl enable-linger "$USER"` |
 | 可选：`inotify-tools`（实时文件监听） | 非必须；未安装时自动回退轮询监听 |
 
@@ -140,7 +140,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 ├─ fs-routing：根级文件系统分流（WSL UNC 进发行版，盘符留在宿主）
 ├─ sandbox-wsl：宿主平面 Git / worktree 的发行版内 bwrap 约束
 ├─ auto-preset：打开 WSL 目录时自动绑定 wsl preset
-└─ environment-wsl / environment-wsl-config（可选，需 DSH ≥ 0.3.0-rc.1）：注册受限 ctx.execHosts handle
+└─ environment-wsl / environment-wsl-config（可选，需 DSH ≥ 0.3.0-rc.4）：注册受限 ctx.execHosts handle
 
 wsl preset（每会话隔离）
 ├─ wsl-shell：登录 shell 命令执行

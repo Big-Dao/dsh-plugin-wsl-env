@@ -117,6 +117,7 @@ function createFixture(customize) {
     "main",
     "conversation.input.dock",
     "conversation.session.header.utilities",
+    "conversation.chat.turnTail",
     "shell.overlay",
     "conversation.hero.workspace.directoryFlow",
     "sidebar.workspaces.directoryFlow",
@@ -292,6 +293,7 @@ export async function* streamWholeText(): AsyncIterable<string> {
 test("extractClientContracts captures all client slots, external factories, and menu targets", () => {
   const contracts = extractClientContracts(join(ROOT, "client"));
   assert.deepEqual(contracts.slots, [
+    "conversation.chat.turnTail",
     "conversation.hero.workspace.directoryFlow",
     "conversation.input.dock",
     "conversation.session.header.utilities",

@@ -13,7 +13,7 @@ profile 设置存放在 `$DSH_HOME/profiles/<name>/cordis.patch.yml`。可以用
 profile 层可以按 `id` 指向顶层行。这一层的插件行包括 `fs-routing`、
 `directory-picker-wsl`、`subprocess-wsl`、`sandbox-wsl`、`wsl-shell-env`、`wsl-preflight`、
 `auto-preset`、`wsl-cwd-prompt`、`wsl-worktree-grants`、`wsl-update-check`、
-`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-env-client-host` 和 `preset-wsl`。
+`wsl-preset-meta`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-env-client-host` 和 `preset-wsl`。
 `wsl-shell`、`wsl-fs` 与 `wsl-doctor-tool` 嵌套在
 `preset-wsl.config.plugins` 内；直接按这些 id 配置的 profile 条目会被忽略，
 并产生 `patch: entry <id> not found` 警告。
@@ -103,9 +103,19 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 
 支持的修改选项包括 `--distro`、`--session-sandbox`、`--sandbox`、
 `--mask-windows-drive`、`--interop-visibility`、`--network-isolation`、`--socket-isolation`、`--strict`、`--agent-backend`、
-`--writable-roots` 与 `--deny-reads`。不带 `--out` 时，脚本将完整的 `preset-wsl` 配置块打印到标准输出，供手动合并进 profile。使用 `pnpm run preset --check <file>` 可检测直接按 `id` 指向嵌套行的常见错误并输出修正建议。注意：`--out` 会整体替换目标文件并覆盖其他无关配置（若目标文件已存在且未包含 `preset-wsl`，须额外传入 `--force`），已有配置建议手动合并。
+`--writable-roots`、`--deny-reads`、`--display-name` 与 `--description`。不带 `--out` 时，脚本将完整的 `preset-wsl` 配置块打印到标准输出，供手动合并进 profile。使用 `pnpm run preset --check <file>` 可检测直接按 `id` 指向嵌套行的常见错误并输出修正建议。注意：`--out` 会整体替换目标文件并覆盖其他无关配置（若目标文件已存在且未包含 `preset-wsl`，须额外传入 `--force`），已有配置建议手动合并。
 
 手动编辑 preset 时必须整行替换 `preset-wsl`，其 `config` 不会做深度合并：须完整保留 `id`、`order` 与 `plugins` 数组中的所有条目。推荐先从当前 profile 的 `cordis.patch.yml` 复制完整块后再调整嵌套值，且每次插件升级更新默认 preset 后都应重新对齐。
+
+### Preset 显示名
+
+`preset-wsl` 与实验性的 `preset-wsl-exec-host` 在声明中带有中文 `name`/`description`。
+上游 preset registry 不会翻译用户声明的元数据，因此插件自带的 `wsl-preset-meta` 行会在
+非中文界面把这两组**随包中文文案**显示为英文（例如 `Standard mode (WSL)`）；
+中文界面保持原样，切换语言后无需重启即可刷新选择器与会话标题。
+操作者自行写入的定制 `name`/`description` 不会被改写，如需固定自定义显示文案，
+可运行 `pnpm run preset --display-name 'Standard mode (WSL)' --description '…'`
+生成整行覆盖块（其余键仍按上文要求完整保留）。
 
 ### `wsl-shell`
 
@@ -119,7 +129,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 | `sessionSandbox` | `false`；shipped 为 `auto` | `auto`（shipped 默认）在 systemd 与 Linger 就绪时把会话跑在持久的 systemd user scope 中，否则自动回退为按命令 `bwrap` 隔离。`true` 严格要求会话 scope（要求 `agent: true`、systemd 为 PID 1、`systemd-run` 与 `loginctl enable-linger <user>`）。`false` 始终使用按命令沙箱。结果会报告 `sessionScope: 'session'` 或 `'per-command'`。 |
 | `sandbox` | `true` | 用 `bwrap` 约束命令。`bwrap` 缺失或不可用时关闭（fail closed）。`false` 则不加约束地运行命令。 |
 | `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。设置后优先于 `maskWindowsDrive`。见 [Windows interop](#windows-interop)。 |
-| `maskWindowsDrive` | `false` | 对受限命令，在 `/mnt` 上挂载空的 tmpfs。见 [Windows interop](#windows-interop)。 |
+| `maskWindowsDrive` | `false` | 对受限命令，用空的 tmpfs 遮蔽 `/mnt` 下的 Windows 盘，仅只读保留 WSL 生成的 `/mnt/wsl/resolv.conf`。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off` | 受限进程不能触达的 socket 面：`off`、`session-bus` 或 `strict`。见 [Socket isolation](#socket-isolation)。 |
 | `networkIsolation` | `inherit` | 受限命令的网络命名空间策略：`inherit`（共享发行版网络栈）或 `none`（向 `bwrap` 传入 `--unshare-net`，沙箱内仅保留 loopback）。在按命令沙箱、一次性回退和会话 runtime 上行为一致；启用 `none` 且 `sessionSandbox` 激活时会按隔离网络派生独立 runtime；在 `danger-full-access` 或 `sandbox: false` 下不生效。若未关闭互操作，Windows 互操作进程仍拥有宿主网络，`enforcement` 仍为 `partial`。 |
 | `denyReads` | `[]` | 对受限会话隐藏的发行版路径（`~` 可用）。命令看到的是空的只读目录或读不出内容的文件——这一面以 `interopVisibility: masked` 加 `socketIsolation: strict` 为前提，默认配置下只挡得住直接读取；读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，搜索工具拒绝目标落在名单里的搜索。条目要落在发行版自己的文件系统上，Windows 盘上的路径会被拒绝。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
@@ -138,7 +148,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 | `restrictToDistro` | `true`（shipped） | 固定发行版时，以 `FS_OUTSIDE_DISTRO` 拒绝属于其他发行版共享的路径。 |
 | `sandbox` | `true` | 按沙箱策略检查写入。`bwrap` 不可用时，受限写入关闭（fail closed）。 |
 | `sessionSandbox` | `false`; shipped 为 `auto` | 使用与 `wsl-shell` 相同的会话 runtime。`auto`（shipped 默认）在会话 runtime 不可用时回退到按策略约束的常驻 agent。 |
-| `maskWindowsDrive` | `false` | 对受限变更隐藏 `/mnt`。读取不受影响。 |
+| `maskWindowsDrive` | `false` | 对受限变更隐藏 `/mnt` 下的 Windows 盘（仅只读保留 `/mnt/wsl/resolv.conf`）。读取不受影响。 |
 | `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。与 `wsl-shell` 的键同义，设置后优先于本行的 `maskWindowsDrive`；受限写入及其 session runtime 使用它。两行的有效值必须一致，否则命令与写入会各自拿到一个 runtime。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off` | 与 `wsl-shell` 同义的 socket 姿态；受限写入 resident 与其 session runtime 使用。命令、写入与路由三行应保持一致。见 [Socket isolation](#socket-isolation)。 |
 | `denyReads` | `[]` | 对本行的文件工具隐藏的发行版路径（`~` 可用）。读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，变更工具同样拒绝；列目录不列出名单内的子项。落在大小写不敏感文件系统（如 Windows 盘）上的条目会被拒绝。受限写入 resident 带上同一份遮蔽，与命令共用挂载表。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
@@ -203,7 +213,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `distro` | `''`（shipped） | 空或 `auto` 把每条 UNC 路径路由到其命名的发行版。`default` 选择 WSL 默认发行版；给出名字则固定路由。 |
 | `wslPath` | `wsl.exe`（shipped） | `wsl.exe` 的路径，用于解析默认发行版。 |
 | `sandbox` | `true`（shipped） | 按 `ctx.sandboxPolicy` 检查被路由的变更；`bwrap` 不可用时关闭（fail closed）。无论该围栏启用与否，该行都报告 `sandboxMode: undefined`。 |
-| `maskWindowsDrive` | `false`（shipped） | 对受限的被路由变更隐藏 `/mnt`。 |
+| `maskWindowsDrive` | `false`（shipped） | 对受限的被路由变更隐藏 `/mnt` 下的 Windows 盘（仅只读保留 `/mnt/wsl/resolv.conf`）。 |
 | `socketIsolation` | `off`（shipped） | 路由根平面按策略创建的受限 resident 使用同一 socket 姿态。见 [Socket isolation](#socket-isolation)。 |
 | `restrictToDistro` | `true`（shipped） | `distro` 被固定时，拒绝属于其他发行版共享的路径。 |
 | `watchMaxDepth` | `0`（shipped） | 监视整棵树。正值深度使用有界轮询。 |
@@ -266,6 +276,9 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | | `portsRefreshMs` | `10000` | 监听端口快照的刷新间隔，单位毫秒；下限 1000，更小的值按 1000 处理。 |
 | | `wslPath` | `wsl.exe` | 本行探测与端口扫描使用的 `wsl.exe`。与 `wsl-shell`/`wsl-fs` 行的自定义 transport 保持一致时，扫描复用同一驻留，而不是在默认可执行文件下每个 distro 再起一个。 |
 | `wsl-cwd-prompt` | `enabled` | `true`（shipped） | 把 runtime context 的工作目录条目改写为发行版的 POSIX 形式。 |
+| `wsl-windows-paths` | `enabled` | `true` | 自动发现 Windows 映射到 WSL 根目录的盘符（`Win32_MappedLogicalDisk`），在 `GET /api/wsl-env/windows-paths` 发布当前视图；为 WSL 会话追加一条运行上下文提示，并让正文下方的预览条列出旧链接对应的 Windows 盘路径。关闭后不改写提示、不列出映射链接。 |
+| | `refreshMs` | `5000` | 映射表在 Host 内存中的复用时间，单位毫秒；浏览器请求带 `refresh=1` 时强制重新探测。 |
+| | `probeTimeoutMs` | `8000` | 单次 PowerShell 探测的超时，单位毫秒。探测失败保留上一次成功的映射，只记录 `error`；没有映射时不显示预览条。 |
 | `wsl-update-check` | `enabled` | `true` | 插件是否向应用的插件管理器查询更新的稳定版。结果经 `DSH_WSL_PLUGIN_UPDATE` 送达；后台检查从不安装（面板的一键升级是独立的显式 POST）。 |
 | | `intervalMs` | `86400000` | 检查间隔，单位毫秒（启动后 2–10 分钟首查）；下限一分钟。 |
 | `wsl-plugin-update` | `cacheMs` | `600000` | 面板内版本答案的新鲜时间，单位毫秒。卡片显示已安装/运行中的插件版本与最新的可安装稳定版；「一键升级」只在点击时调用宿主插件管理器的 `updateBundle`。 |
@@ -274,7 +287,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | | `denyReads` | `[]` | 对经 `ctx.sandbox` 下发的受限命令隐藏的发行版路径；与 `wsl-shell`/`wsl-fs`/`subprocess-wsl` 保持同步。 |
 | | `socketIsolation` | `'off'` | 发行版 `bwrap` 的套接字掩蔽策略（`off` / `session-bus` / `strict`）。 |
 | | `interopVisibility` | —（跟随 `maskWindowsDrive`） | Windows interop 可见性（`visible` / `masked` / `disabled`）；设置后覆盖 `maskWindowsDrive`。 |
-| | `maskWindowsDrive` | `false` | 是否在发行版 `bwrap` 中遮蔽 `/mnt` Windows 盘符。 |
+| | `maskWindowsDrive` | `false` | 是否在发行版 `bwrap` 中遮蔽 `/mnt` Windows 盘符（仅只读保留 `/mnt/wsl/resolv.conf`）。 |
 | | `runnerCommand` | `[]` | 宿主链的 runner 覆盖，原样转发给随包的 `LocalSandboxProvider`；非空时跳过平台链选择与探测，此时 `runnerFailureSignatures` 必须同时给出。 |
 | | `runnerFailureSignatures` | `[]` | 宿主 runner 自行拒绝 profile 时打印的 stderr 子串，与 `runnerCommand` 配套。 |
 | | `probeTimeoutMs` | `5000` | 宿主链每次功能性探测的超时，单位毫秒。 |
@@ -347,13 +360,19 @@ unset _fnm_env
 | 值 | 效果 |
 |---|---|
 | `visible` | 保持 `/mnt` 可见。受限命令可以读取 Windows 文件，并通过 WSL interop 启动 Windows 可执行文件。 |
-| `masked` | 在受限 profile 中，把空的 tmpfs 挂载到 `/mnt` 上。命令无法访问 `/mnt` 下的路径；其他挂载与不受限的文件读取不在覆盖范围内。 |
+| `masked` | 在受限 profile 中，把空的 tmpfs 挂载到 `/mnt` 上，并只读回绑 WSL 生成的 `/mnt/wsl/resolv.conf`。命令无法访问 `/mnt` 下的 Windows 盘与其他挂载，但默认的 `/etc/resolv.conf` 软链仍可解析；不受限的文件读取不在覆盖范围内。 |
 | `disabled` | 施加与 `masked` 相同的 `/mnt` 遮蔽；它不会禁用 interop，也不会修改 `wsl.conf`。请按下文单独配置发行版。 |
 
-**遮蔽是命令路径的边界，不是文件系统的边界。** 受限命令看不见 `/mnt`，
+**遮蔽是命令路径的边界，不是文件系统的边界。** 受限命令看不见 `/mnt` 下的 Windows 盘与其他挂载（仅 WSL 的 `/mnt/wsl/resolv.conf` 例外），
 但文件工具的非受限读取面仍会经共享读 agent 访问 `/mnt/c`（下文“非受限
 文件读取”一行是同一事实的分面表述）。不要把 `masked` 理解为“发行版无法
 触达 Windows”。
+
+`/mnt/wsl/resolv.conf` 是 WSL 自己生成的 DNS 配置，不是 Windows 盘。默认
+`/etc/resolv.conf` 是指向它的软链，整棵 `/mnt` 都被空 tmpfs 遮住时软链会
+悬空，受限命令因而全部丢失域名解析。受限 profile 因此会在空的 `/mnt/wsl`
+目录里以只读方式回绑这个文件；`/mnt/wsl` 里的其他内容、`/mnt/wslg` 以及
+各 Windows 盘仍然不可见，无法读取或启动其中的 Windows 程序。
 
 反过来看 `visible`（默认）：它意味着受限命令可以借 Windows 程序读发行版里的任何
 文件，配了 `denyReads` 的路径也不例外——名单要在命令面成立，前提见
@@ -374,7 +393,7 @@ agent，不受沙箱管辖；Windows 侧宿主操作指最终在 Windows 上执�
 
 | 作用面 | `visible`（默认） | `masked` | 发行版级 `enabled=false` |
 |---|---|---|---|
-| 受限命令（`wsl-shell`） | 可读 Windows 文件、经 `/mnt` 启动 Windows 可执行文件 | profile 中 `/mnt` 是空 tmpfs：其下的路径操作失败 | interop 由发行版自身拒绝；`/mnt` 可见性仍遵循上方的遮蔽设置 |
+| 受限命令（`wsl-shell`） | 可读 Windows 文件、经 `/mnt` 启动 Windows 可执行文件 | profile 中 `/mnt` 是空 tmpfs（仅只读保留 `/mnt/wsl/resolv.conf`）：Windows 盘路径操作失败，DNS 仍可用 | interop 由发行版自身拒绝；`/mnt` 可见性仍遵循上方的遮蔽设置 |
 | 受限写入（`wsl-fs`） | 写入策略检查目标；`/mnt` 可见性不起作用 | 同样的遮蔽作用于写入 profile | 不变——写入边界从来不依赖 interop |
 | 非受限读取（共享读 agent） | 自由读 `/mnt` | **不在覆盖范围**：遮蔽只存在于受限 profile 中，读 agent 仍能看到 `/mnt` | **不归插件管辖** |
 | Windows 侧宿主操作 | 可经 `/mnt` 到达 | **仍然可达**：`binfmt_misc` 按文件内容分发，被拷进工作区的 Windows 可执行文件照样运行（`enforcement: partial`） | 唯一真正的关闭手段——且是手工的 `wsl.conf` 步骤 |

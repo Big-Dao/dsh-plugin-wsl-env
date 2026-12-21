@@ -16,6 +16,30 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Confined sessions keep DNS when the Windows drive is masked.**
+  `interopVisibility: masked` / `maskWindowsDrive: true` shadowed all of
+  `/mnt` with an empty tmpfs, including WSL's own generated
+  `/mnt/wsl/resolv.conf`. The default `/etc/resolv.conf` symlink then dangled
+  and every confined command lost name resolution. The profile now re-binds
+  that generated file read-only after masking `/mnt`; the Windows drives and
+  the rest of `/mnt/wsl` stay hidden (#161).
+
+- **The WSL presets show English copy on a non-Chinese UI.**
+  The preset registry returns user-authored `name`/`description` verbatim, so
+  `preset-wsl` and `preset-wsl-exec-host` appeared in Chinese in an English
+  Harness. The new `wsl-preset-meta` row presents their shipped Chinese labels
+  in English when the app locale is not Chinese (for example
+  `Standard mode (WSL)`) and asks the client to reload the roster when the
+  language changes. Operator-customized metadata stays untouched, and
+  `pnpm run preset` now accepts `--display-name` and `--description` to pin
+  that copy while replacing the whole preset row (#160).
+
+### Added
+
+- **Mapped Windows drives become clickable preview links.** The new `wsl-windows-paths` row detects drive letters mapped to WSL distribution roots, serves the live view at `GET /api/wsl-env/windows-paths`, and gives WSL sessions one runtime-context note naming the mapped drive for user-facing Markdown links. The chat adds an additive strip under each completed reply for links whose WSL spellings were not rewritten: each chip shows the mapped `Z:\…` path and opens it in the ordinary right-sidebar document preview. The root `fs-routing` resolver now also keeps explicit Windows drive/UNC inputs on the host backend when the session cwd is a WSL UNC, so a mapped preview path does not get sent to the Linux backend. No mapping or a failed probe leaves links unchanged.
+
 ## [0.40.0] - 2026-12-21
 
 This release is new development against DSH's new experimental interfaces —

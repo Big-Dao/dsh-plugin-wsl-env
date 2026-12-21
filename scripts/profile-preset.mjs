@@ -13,6 +13,7 @@
  *   node scripts/profile-preset.mjs [--distro Debian] [--session-sandbox false|auto]
  *        [--sandbox false] [--mask-windows-drive true] [--agent-backend native]
  *        [--writable-roots '~/.npm,~/.cache'] [--deny-reads '~/.ssh,~/.aws']
+ *        [--display-name 'Standard mode (WSL)'] [--description '...']
  *        [--out <profile/cordis.patch.yml>] [--check <file>] [--force]
  *
  * When `--deny-reads` is passed, the helper also appends a matching top-level
@@ -203,7 +204,7 @@ export function nestedRowIds(text) {
 /**
  * Apply the supported edits to a preset block.
  * @param {string} block - the block from {@link presetBlock}.
- * @param {{ distro?: string, sessionSandbox?: boolean | "auto", sandbox?: boolean, maskWindowsDrive?: boolean, agentBackend?: string, writableRoots?: string[], denyReads?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", interopVisibility?: "visible" | "masked" | "disabled" }} edits - the edits.
+ * @param {{ distro?: string, sessionSandbox?: boolean | "auto", sandbox?: boolean, maskWindowsDrive?: boolean, agentBackend?: string, writableRoots?: string[], denyReads?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", interopVisibility?: "visible" | "masked" | "disabled", displayName?: string, description?: string }} edits - the edits.
  * @returns {string} the edited block (plus a matching top-level `subprocess-wsl` row when `denyReads` is set).
  */
 export function applyEdits(block, edits) {
@@ -229,6 +230,13 @@ export function applyEdits(block, edits) {
     if (value === undefined) continue;
     setConfigValue(doc, shellConfig, key, value);
     setConfigValue(doc, fsConfig, key, value);
+  }
+  if (edits.displayName !== undefined || edits.description !== undefined) {
+    const presetRow = findRowDeep(doc.contents, "preset-wsl");
+    if (presetRow === undefined) throw new Error("profile-preset: the preset block carries no \"preset-wsl\" row");
+    const presetConfig = editableConfig(doc, presetRow, "preset-wsl");
+    if (edits.displayName !== undefined) setConfigValue(doc, presetConfig, "name", edits.displayName);
+    if (edits.description !== undefined) setConfigValue(doc, presetConfig, "description", edits.description);
   }
   if (edits.agentBackend !== undefined) setConfigValue(doc, shellConfig, "agentBackend", edits.agentBackend);
   if (edits.networkIsolation !== undefined) setConfigValue(doc, shellConfig, "networkIsolation", edits.networkIsolation);
@@ -269,7 +277,7 @@ export function applyEdits(block, edits) {
  * @returns {{ edits: Record<string, string | boolean | string[]>, out?: string, check?: string, force: boolean }} the options.
  */
 function parseArgs(argv) {
-  const USAGE = "dsh-wsl-preset / node scripts/profile-preset.mjs [--distro NAME] [--session-sandbox true|false|auto] [--sandbox true|false] [--mask-windows-drive true|false] [--interop-visibility visible|masked|disabled] [--network-isolation inherit|none] [--socket-isolation off|session-bus|strict] [--strict] [--agent-backend auto|native|shell] [--writable-roots 'PATH,...'] [--deny-reads 'PATH,...'] [--out FILE] [--check FILE] [--force]";
+  const USAGE = "dsh-wsl-preset / node scripts/profile-preset.mjs [--distro NAME] [--session-sandbox true|false|auto] [--sandbox true|false] [--mask-windows-drive true|false] [--interop-visibility visible|masked|disabled] [--network-isolation inherit|none] [--socket-isolation off|session-bus|strict] [--strict] [--agent-backend auto|native|shell] [--writable-roots 'PATH,...'] [--deny-reads 'PATH,...'] [--display-name 'TEXT'] [--description 'TEXT'] [--out FILE] [--check FILE] [--force]";
   let parsed;
   try {
     parsed = parseNodeArgs({
@@ -287,6 +295,8 @@ function parseArgs(argv) {
         "interop-visibility": { type: "string" },
         "writable-roots": { type: "string" },
         "deny-reads": { type: "string" },
+        "display-name": { type: "string" },
+        description: { type: "string" },
         out: { type: "string" },
         check: { type: "string" },
         strict: { type: "boolean" },
@@ -311,6 +321,16 @@ function parseArgs(argv) {
   if (values.distro !== undefined) {
     if (values.distro === "") throw new Error("profile-preset: --distro needs a name");
     edits.distro = String(values.distro);
+  }
+  if (values["display-name"] !== undefined) {
+    const name = String(values["display-name"]).trim();
+    if (name === "") throw new Error("profile-preset: --display-name needs non-empty text");
+    edits.displayName = name;
+  }
+  if (values.description !== undefined) {
+    const description = String(values.description).trim();
+    if (description === "") throw new Error("profile-preset: --description needs non-empty text");
+    edits.description = description;
   }
   if (values["session-sandbox"] !== undefined) edits.sessionSandbox = parseSandboxMode("--session-sandbox", String(values["session-sandbox"]));
   if (values.sandbox !== undefined) edits.sandbox = parseBoolean("--sandbox", String(values.sandbox));

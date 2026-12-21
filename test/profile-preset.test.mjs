@@ -140,6 +140,24 @@ check("only the requested keys change", () => {
     assert.match(cli.stdout, /socketIsolation: strict/);
   });
 
+  check("--display-name and --description write the preset's own display metadata", () => {
+    const block = applyEdits(presetBlock(source), { displayName: "Standard mode (WSL)", description: "Run in Linux." });
+    const parsed = parseBlock(block);
+    const preset = parsed.find((row) => row.id === "preset-wsl");
+    assert.equal(preset?.config?.name, "Standard mode (WSL)");
+    assert.equal(preset?.config?.description, "Run in Linux.");
+    assert.equal(preset?.config?.id, "wsl", "the identity stays untouched");
+    assert.equal(findRow(parsed, "wsl-shell")?.config?.name, undefined, "nested rows are not renamed");
+    assert.equal(presetBlock(source).includes("name: Standard mode (WSL)"), false, "the shipped helper source is unchanged");
+    const cli = helper(["--display-name", "My WSL", "--description", "My description"]);
+    assert.equal(cli.status, 0, cli.stderr);
+    const cliParsed = parseBlock(cli.stdout);
+    assert.equal(cliParsed.find((row) => row.id === "preset-wsl")?.config?.name, "My WSL");
+    assert.equal(cliParsed.find((row) => row.id === "preset-wsl")?.config?.description, "My description");
+    assert.notEqual(helper(["--display-name", ""]).status, 0);
+    assert.notEqual(helper(["--description", ""]).status, 0);
+  });
+
   check("--strict writes the strict stance and the drive mask", () => {
     const cli = helper(["--strict"]);
     assert.equal(cli.status, 0, cli.stderr);

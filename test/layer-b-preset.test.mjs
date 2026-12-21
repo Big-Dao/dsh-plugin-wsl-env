@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
+import { expectedSlots, parsePatch, presetOf, slotDiffs } from "../scripts/preset-sync.mjs";
 const B = /** @type {any[]} */ (parseEntryYaml(readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8")));
-const U = /** @type {any[]} */ (parseEntryYaml(readFileSync(new URL("./fixtures/standard.patch.dsh-0.3.0-rc.4.yml", import.meta.url), "utf8")));
+const U = parsePatch(readFileSync(new URL("./fixtures/standard.patch.dsh-0.3.0-rc.4.yml", import.meta.url), "utf8"));
 test("Layer B preset mirrors rc.4 standard with bound bash enabled and no Layer A rows", () => {
   const shipped = B.flatMap((entry) => Array.isArray(entry.insert) ? entry.insert : []);
   const row = shipped.find((entry) => entry.id === "preset-wsl-exec-host");
@@ -12,8 +13,8 @@ test("Layer B preset mirrors rc.4 standard with bound bash enabled and no Layer 
   assert.equal(row.id, "preset-wsl-exec-host");
   assert.equal(row.config.id, "wsl-exec-host");
   const plugins = /** @type {any[]} */ (row.config.plugins);
-  const upstream = /** @type {any[]} */ (U[0].insert[0].config.plugins);
-  assert.deepEqual(plugins.map((r) => r.id), upstream.map((r) => r.id));
+  const upstream = presetOf(U, "preset-standard").plugins;
+  assert.deepEqual(slotDiffs("wsl-exec-host", expectedSlots(upstream), plugins), []);
   for (const id of ["tool-bash", "tool-pwsh"]) {
     const actual = plugins.find((r) => r.id === id);
     assert.equal(typeof actual.disabled, "boolean");

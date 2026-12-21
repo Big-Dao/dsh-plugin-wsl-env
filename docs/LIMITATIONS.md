@@ -630,6 +630,16 @@ directories proceed.
   `\\wsl.localhost\<distro>\mnt\c\...`; the internal `targetKey` stays UNC.
   Neither half patches `app.asar`; background is in
   [UPSTREAM-OPEN-IN-APP.md](UPSTREAM-OPEN-IN-APP.md).
+- **Native Open in app on an execution-host workspace uses its WSL UNC path.**
+  While the display adapter shows workspace and file paths as `/home/...`, it
+  translates them back to `\\wsl.localhost\<distro>\...` before the official
+  `/open-in-app/open` route and the `desktopFiles` `open`/`applications`
+  Remote calls. VS Code, Explorer and default file associations therefore open
+  the real WSL directory or file instead of an empty placeholder directory;
+  local Windows paths and ordinary WSL UNC paths are untouched. The
+  remote-workspace resolve route supplies the distro name, so custom
+  execution-host handles map too. The `wsl-open-in-app` "Open in VS Code (WSL)"
+  item remains specific to WSL UNC sessions and uses a `vscode-remote` URI.
 - **Relative Markdown images still do not render in a distro-owned path's WSL
   preview** (paths outside `/mnt/<drive>`): the router's `processPath` answers
   in UNC host spelling for those targets — the shape `session.openWorkspacePath`
@@ -730,6 +740,18 @@ directories proceed.
   success. These paths have automated tests and fixes from observed real
   failures, but real-desktop acceptance of failure rollback on the latest build
   is pending. Automatic rollback does not delete arbitrary stored session logs.
+- **With a persistent systemd user scope, Layer B `bash` commands share the
+  distro's PID view with the daemon.** The official rc.4 daemon wraps every
+  command in its own `bwrap --unshare-pid`; inside the persistent scope, that
+  new PID namespace makes the user manager's local-transport authentication fail
+  with `No data available`, breaking `systemctl --user` and `systemd-run --user`.
+  When the scope is usable, the plugin puts a `bwrap` wrapper first on the
+  daemon's PATH; only a call from the official daemon's own command runner
+  loses `--unshare-pid` (every other mount in the profile stays intact), while
+  a user's own `bwrap` invocation passes through untouched. Cleanup rides the
+  scope cgroup. The per-command fallback without a scope keeps the upstream
+  profile. As in Layer A's session runtime, commands can therefore see other
+  distro processes with `ps`.
 - Full B2–B5 capabilities (background jobs, genuinely remote Host-only tools,
   subagent/worktree inheritance, LSP/document, multi-distro/architecture matrix
   and default replacement) remain incomplete. Do not treat Layer B as a full

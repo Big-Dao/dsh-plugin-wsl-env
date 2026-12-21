@@ -188,6 +188,137 @@ export function environmentDaemonCacheScript(digest: string, protocolMajor?: num
 }
 
 /**
+ * The distro-side `bwrap` wrapper the transport puts first on the daemon's
+ * PATH when it runs inside a persistent systemd user scope.
+ *
+ * The official exec-host daemon confines every command with its own
+ * `bwrap --unshare-pid` runner. A new PID namespace makes the user manager's
+ * local-transport authentication fail with ENODATA, so `systemctl --user`
+ * (and `systemd-run --user`) cannot reach it even though the socket is
+ * reachable. The persistent scope's cgroup already owns cleanup, so for a
+ * `bwrap` whose parent is that staged daemon the wrapper drops only
+ * `--unshare-pid` and runs the distro's real `bwrap`. Ordinary user `bwrap`
+ * calls (and without a scope, every call) pass through untouched.
+ */
+export const BWRAP_SCOPE_SHIM_SOURCE: string = [
+  "#!/bin/bash",
+  "# dsh-wsl-env: only the official exec-host daemon's command runner is wrapped;",
+  "# in a persistent systemd user scope its bwrap must not create a PID namespace",
+  "# (systemd's local transport authentication fails there). User bwrap calls pass through.",
+  "shim_source=${BASH_SOURCE[0]}",
+  'case "$shim_source" in',
+  '  */*) shim_dir=$(cd -- "${shim_source%/*}" 2>/dev/null && pwd -P) || shim_dir=${shim_source%/*} ;;',
+  "  *) shim_dir=$(pwd -P) ;;",
+  "esac",
+  'rest=""',
+  "old_ifs=$IFS",
+  "IFS=:",
+  "for dir in $PATH; do",
+  '  [ -n "$dir" ] || continue',
+  '  [ "$dir" = "$shim_dir" ] && continue',
+  "  rest=${rest:+$rest:}$dir",
+  "done",
+  "IFS=$old_ifs",
+  'real=$(PATH=$rest type -P bwrap) || { echo "bwrap scope shim: bwrap not found on PATH" >&2; exit 127; }',
+  'parent_cmd=""',
+  'if [ -r "/proc/$PPID/cmdline" ]; then',
+  '  while IFS= read -r -d "" part; do parent_cmd+="$part "; done < "/proc/$PPID/cmdline"',
+  "fi",
+  'case "$parent_cmd" in',
+  "  *dsh-wsl/environment/*daemon-*.js*serve*--stdio*)",
+  "    args=()",
+  '    for arg in "$@"; do',
+  '      case "$arg" in --unshare-pid) continue ;; esac',
+  '      args+=("$arg")',
+  "    done",
+  '    exec "$real" "${args[@]}"',
+  "    ;;",
+  "esac",
+  'exec "$real" "$@"',
+  "",
+].join("\n");
+
+const BWRAP_SHIM_DIGEST = createHash("sha256").update(BWRAP_SCOPE_SHIM_SOURCE).digest("hex");
+
+/**
+ * Build the distro-side `sh -c` script that stages {@link BWRAP_SCOPE_SHIM_SOURCE}
+ * under the content-addressed user cache and prints the directory to prepend
+ * to `PATH`.
+ *
+ * @param digest - lowercase 64-char hex sha256 digest of the shim source.
+ * @returns shell script expecting the shim bytes on stdin.
+ */
+export function environmentBwrapShimCacheScript(digest: string): string {
+  if (!DIGEST_RE.test(digest)) throw new RangeError(`Invalid bwrap shim sha256 digest "${digest}".`);
+  const guard = homeSubpathSymlinkGuardLines(
+    "dsh_owned_cache",
+    [".cache", "dsh-wsl", "environment", "bwrap-shim", digest],
+    "dsh-environment-bwrap-shim",
+  );
+  return [
+    "set -e",
+    "umask 077",
+    ...guard,
+    `dir="$HOME/.cache/dsh-wsl/environment/bwrap-shim/${digest}"`,
+    'target="$dir/bwrap"',
+    `if [ -x "$target" ] && [ "$(sha256sum "$target" | cut -d' ' -f1)" = "${digest}" ]; then printf '%s' "$dir"; exit 0; fi`,
+    'mkdir -p "$dir"',
+    'tmp="$target.$$.tmp"',
+    'cat > "$tmp"',
+    "chmod 0755 \"$tmp\"",
+    "got=$(sha256sum \"$tmp\" | cut -d' ' -f1)",
+    `[ "$got" = "${digest}" ] || { rm -f "$tmp"; echo digest-mismatch >&2; exit 1; }`,
+    'mv -f "$tmp" "$target"',
+    'printf "%s" "$dir"',
+  ].join("\n");
+}
+
+/** Options for {@link stageBwrapShim}. */
+export interface StageBwrapShimOptions {
+  /** Target WSL distro name (empty uses WSL default). */
+  distro: string;
+  /** `wsl.exe` path or `.mjs` test seam. */
+  wslPath?: string;
+  /** Cancellation signal. */
+  signal?: AbortSignal;
+  /** Injectable distro copy runner (tests substitute). */
+  copy?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
+}
+
+const stagedBwrapShims = new Map<string, Promise<string>>();
+
+/**
+ * Deploy {@link BWRAP_SCOPE_SHIM_SOURCE} into the distro and return the
+ * directory that must precede the daemon's original `PATH`.
+ *
+ * @param options - distro and transport settings, plus a test seam.
+ * @returns the shim directory inside the distro.
+ */
+export async function stageBwrapShim(options: StageBwrapShimOptions): Promise<string> {
+  const wslPath = options.wslPath ?? DEFAULT_WSL_PATH;
+  const cacheKey = `${wslPath}\u0000${options.distro}\u0000${BWRAP_SHIM_DIGEST}`;
+  const existing = options.copy === undefined ? stagedBwrapShims.get(cacheKey) : undefined;
+  if (existing !== undefined) return existing;
+  const copy = options.copy ?? ((body: string, data: Buffer, signal?: AbortSignal) => copyStdinToDistro(wslPath, options.distro, body, data, signal));
+  const pending = copy(
+    environmentBwrapShimCacheScript(BWRAP_SHIM_DIGEST),
+    Buffer.from(BWRAP_SCOPE_SHIM_SOURCE),
+    options.signal,
+  ).then((dir) => {
+    const trimmed = dir.trim();
+    if (trimmed.length === 0) throw new Error(`distro "${options.distro || "default"}" returned an empty bwrap shim directory`);
+    return trimmed;
+  });
+  if (options.copy === undefined) {
+    stagedBwrapShims.set(cacheKey, pending);
+    pending.catch(() => {
+      if (stagedBwrapShims.get(cacheKey) === pending) stagedBwrapShims.delete(cacheKey);
+    });
+  }
+  return raceProbeAbort(pending, options.signal);
+}
+
+/**
  * Locate the official `@deepseek-ai/dsh-exec-host/daemon.js` bundle shipped by
  * the peer package.
  *
@@ -205,6 +336,7 @@ const resolvedRipgreps = new Map<string, Promise<string | undefined>>();
 /** Forget cached staged-daemon lookups (for tests). */
 export function resetEnvironmentDaemonCacheForTests(): void {
   stagedDaemons.clear();
+  stagedBwrapShims.clear();
 }
 
 /** Forget cached distro Node version checks (for tests). */
@@ -1094,6 +1226,8 @@ export interface WslEnvironmentTransportOptions {
   checkWorkspaceRoot?: (root: string, signal?: AbortSignal) => Promise<void>;
   /** Override systemd scope probe runner (tests). */
   probeScope?: (argv: string[]) => Promise<string>;
+  /** Override bwrap scope-shim staging (tests); returns the directory to put first on the daemon's PATH. */
+  stageBwrapShim?: (signal?: AbortSignal) => Promise<string>;
   /** Override socket isolation probe runner (tests). */
   probeSockets?: (argv: string[]) => Promise<string>;
   /** Override denyReads physical probe runner (tests). */
@@ -1290,6 +1424,13 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
 
       const token = (options.token ?? (() => randomUUID().replace(/-/gu, "").slice(0, 12)))();
       const unit = useScope ? sessionScopeUnit(options.distro, token) : undefined;
+      const bwrapShimDir = unit === undefined
+        ? undefined
+        : (await (options.stageBwrapShim
+          ?? ((signal?: AbortSignal) => stageBwrapShim({ distro: options.distro, wslPath, signal })))(context.signal)).trim();
+      if (bwrapShimDir !== undefined && bwrapShimDir.length === 0) {
+        throw new Error("environment-wsl: the bwrap scope shim directory is empty");
+      }
       const distroArgv: string[] = [];
       if (unit !== undefined) {
         distroArgv.push(...sessionScopePrefix(unit, options.sessionLimits));
@@ -1314,14 +1455,29 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
           },
         ));
       }
-      distroArgv.push(
+      const daemonArgv = [
         ...runtimePrefix,
         nodeBinary,
         stagedDaemon,
         "serve",
         "--stdio",
         ...(ripgrepBinary !== undefined && ripgrepBinary.length > 0 ? ["--ripgrep", ripgrepBinary] : []),
-      );
+      ];
+      if (bwrapShimDir === undefined) {
+        distroArgv.push(...daemonArgv);
+      } else {
+        // The inner official bwrap runner must not create a PID namespace
+        // inside the persistent scope: systemd's user manager rejects its
+        // local-transport authentication there. The scope cgroup owns cleanup.
+        distroArgv.push(
+          "sh",
+          "-c",
+          'PATH="$1:$PATH"; export PATH; shift; exec "$@"',
+          "dsh-wsl-scope",
+          bwrapShimDir,
+          ...daemonArgv,
+        );
+      }
 
       const [cmd, ...cmdPrefix] = wslCommand(wslPath);
       if (cmd === undefined) throw new Error("environment-wsl: missing wsl executable");

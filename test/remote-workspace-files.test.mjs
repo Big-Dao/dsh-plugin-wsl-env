@@ -8,6 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { ExecHostError } from "@deepseek-ai/dsh-exec-host";
+import { FsCodedError } from "../lib/fsio-text.js";
 import { mapRemoteWorkspaceLocalPath, mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceFilesRouter, RemoteWorkspaceMarkerError } from "../lib/remote-workspace-files.js";
 
 const SIGNAL = new AbortController().signal;
@@ -24,7 +26,10 @@ function fixture() {
   return { root, store, id, placeholder };
 }
 
-function fakeRegistry() {
+/**
+ * @param {{ listDirError?: unknown }} [hooks]
+ */
+function fakeRegistry(hooks = {}) {
   /** @type {Array<{ handle: string, args: any, options: any }>} */
   const calls = [];
   const files = {
@@ -32,7 +37,10 @@ function fakeRegistry() {
     async resolve(path) { return { targetKey: path, displayPath: path }; },
     /** @param {{ displayPath: string }} target */
     processPath(target) { return target.displayPath; },
-    async listDir() { return [{ name: "app.ts", type: "file", size: 3, target: { targetKey: "k", displayPath: "app.ts" } }]; },
+    async listDir() {
+      if (hooks.listDirError !== undefined) throw hooks.listDirError;
+      return [{ name: "app.ts", type: "file", size: 3, target: { targetKey: "k", displayPath: "app.ts" } }];
+    },
     async stat() { return { version: "v1", type: "file", size: 3 }; },
     /** @param {string} path */
     async lstat(path) { return { version: "v1", type: path.endsWith("link") ? "symlink" : "file", size: 3 }; },
@@ -166,6 +174,26 @@ test("router sends placeholder file operations to the mapped WSL host and root",
       assert.equal(call.handle, "wsl-ubuntu");
       assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: "/home/u/project" });
     }
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a missing remote file is FS_NOT_FOUND after an exec-host run fails remotely", async () => {
+  const f = fixture();
+  try {
+    const remote = new ExecHostError("cannot list the remote directory", "EXEC_HOST_RUN_FAILED", {
+      remote: { name: "FsError", message: "ENOENT: no such file or directory", code: "FS_NOT_FOUND" },
+    });
+    const registry = fakeRegistry({ listDirError: remote });
+    const router = new RemoteWorkspaceFilesRouter(/** @type {any} */ (registry), f.store);
+    await assert.rejects(
+      () => router.listDirectory(join(f.placeholder, ".dsh", "skills"), SIGNAL),
+      (error) => error instanceof FsCodedError
+        && error.code === "FS_NOT_FOUND"
+        && error.cause === remote,
+      "callers must see the remote filesystem code, not the transport wrapper",
+    );
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

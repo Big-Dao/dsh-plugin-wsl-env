@@ -624,8 +624,8 @@
     "policy.preset.docker": "Docker (~/.docker)",
     "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)",
     "remoteEntry.title": "Remote WSL workspace (experimental)",
-    "remoteEntry.subtitle": "Connect a project in WSL to DSH. Files stay in their original directory; tools run inside WSL.",
-    "remoteEntry.nativeInfo": "This mode calls DSH’s native execution-host and tool capabilities. The plugin connects WSL, prepares the runtime, and adds experimental bridges.",
+    "remoteEntry.subtitle": "Set the workspace folder in the lightweight Linux VM managed by WSL 2, and use a full, real Linux environment for system development and task execution.",
+    "remoteEntry.nativeInfo": "Note: DSH is refactoring the Remote Workspace feature set (such as workspaces on SSH hosts), and the underlying APIs are evolving experimentally.\nThis plugin (WSL bridge, dsh-plugin-wsl-env) is intended to open up WSL remote-host development environments for developers using the Windows desktop. To accelerate this evolution, the new version of this plugin rewrites the old version using experimental APIs that are not yet finalized; we appreciate your understanding for any uncertain adjustments during this period.",
     "remoteEntry.distro": "WSL distro",
     "remoteEntry.distroLoading": "Reading installed WSL distros from this host…",
     "remoteEntry.distroFailed": "Could not read installed WSL distros.",
@@ -1095,8 +1095,8 @@
     "policy.preset.docker": "Docker (~/.docker)",
     "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)",
     "remoteEntry.title": "远程 WSL 工作区（实验）",
-    "remoteEntry.subtitle": "把 WSL 里的项目接入 DSH：文件仍在原目录，工具在 WSL 中运行。",
-    "remoteEntry.nativeInfo": "此模式调用 DSH 原生的执行主机与工具能力；插件负责接入 WSL、准备运行环境，并补充实验性桥接。",
+    "remoteEntry.subtitle": "将工作区文件夹设置在 WSL 2 托管的轻量 Linux 虚拟机中，使用完整、真实的 Linux 环境进行系统开发、任务执行。",
+    "remoteEntry.nativeInfo": "注意：DSH 官方正在对远程工作空间（Remote Workspace，比如位于 SSH 主机等）功能特性进行重构，底层支撑 API 正在实验性演进。\n本插件（WSL 桥，dsh-plugin-wsl-env）旨在为使用 Windows 桌面环境的开发者打通 WSL 远程主机开发环境。为加快演进，本插件新版本使用尚未定版的实验性 API 对旧版本进行重写，期间出现的不确定性调整，敬请谅解。",
     "remoteEntry.distro": "WSL 发行版",
     "remoteEntry.distroLoading": "正在读取主机上已安装的 WSL 发行版…",
     "remoteEntry.distroFailed": "无法读取主机上已安装的 WSL 发行版。",
@@ -3697,6 +3697,12 @@
     const normalized = value.trim().replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
     return /(?:^|\\)(?:remote-workspaces|data\\client-ui-exec-host\\workspaces)\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
   }
+  function isRemoteWorkspaceDisplayPath(value) {
+    return typeof value === "string" && /^\/(?!\/)/u.test(value.trim());
+  }
+  function isExecHostWorkspacePath(value) {
+    return isRemoteWorkspacePlaceholderPath(value) || isRemoteWorkspaceDisplayPath(value);
+  }
   function isWindowsNativePath(value) {
     if (typeof value !== "string" || value.length === 0 || isWslUnc(value)) return false;
     return /^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]+\\[^\\]+/.test(value);
@@ -3775,7 +3781,7 @@
     if (sessions !== void 0 && typeof originalCreate === "function") {
       const wrappedCreate = async (opts = {}) => {
         const cwd = workspacePath(ctx, opts);
-        if (isRemoteWorkspacePlaceholderPath(cwd)) return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
+        if (isExecHostWorkspacePath(cwd)) return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
         if (isWslUnc(cwd) && opts.agentPreset === WSL_EXEC_HOST_PRESET) {
           throw new Error(t("preset.execHostUncDenied"));
         }
@@ -3809,7 +3815,7 @@
           rawService(service(ctx, "sessions"))?.list.getSnapshot()?.byId
         );
         const cwd = summaries?.[sessionId]?.cwd;
-        if (isRemoteWorkspacePlaceholderPath(cwd) && presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
+        if (isExecHostWorkspacePath(cwd) && presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
         if (isWslUnc(cwd) && presetId === WSL_EXEC_HOST_PRESET) {
           return {
             ok: false,
@@ -4016,9 +4022,9 @@
   function normalizeRemoteWorkspacePath(path) {
     return path.trim().replace(/[\\/]+$/u, "").replace(/\//gu, "\\").toLowerCase();
   }
-  function findExistingRemoteWorkspace(snapshot, path) {
-    const wanted = normalizeRemoteWorkspacePath(path);
-    return (snapshot?.items ?? []).find((item) => normalizeRemoteWorkspacePath(item.path) === wanted);
+  function findExistingRemoteWorkspace(snapshot, path, remotePath) {
+    const wanted = new Set([path, ...typeof remotePath === "string" && remotePath.length > 0 ? [remotePath] : []].map(normalizeRemoteWorkspacePath));
+    return (snapshot?.items ?? []).find((item) => wanted.has(normalizeRemoteWorkspacePath(item.path)));
   }
   async function rollbackRemoteWorkspaceWizard({ workspaces, createdWorkspace, workspaceId, createdSession }) {
     try {
@@ -4167,14 +4173,14 @@
           setStage(t("remoteEntry.stage.placeholder"));
           const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
           const body = (
-            /** @type {{ path?: string, error?: string }} */
+            /** @type {{ path?: string, remoteCwd?: string, error?: string }} */
             await response.json().catch(() => ({}))
           );
           if (!response.ok || typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
           const workspacePath2 = body.path;
           setStage(t("remoteEntry.stage.workspace"));
           if (workspaces === void 0 || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-          const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath2);
+          const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath2, typeof body.remoteCwd === "string" ? body.remoteCwd : cwd.trim());
           if (existing !== void 0) workspaceId = existing.workspaceId;
           else {
             const workspace = await workspaces.create({ path: workspacePath2 });
@@ -4211,17 +4217,18 @@
         }
       };
       const field = { width: "100%", boxSizing: "border-box", padding: "7px 9px", borderRadius: 8, border: "1px solid rgba(128,128,128,.4)", background: "transparent", color: "inherit", fontSize: 13 };
+      const optionStyle = { color: "var(--dsw-alias-label-primary, CanvasText)", backgroundColor: "var(--dsw-alias-bg-base, Canvas)" };
       return h(
         "div",
         { style: { padding: "24px 28px", maxWidth: 620 } },
         h("div", { style: { fontSize: 20, fontWeight: 600 } }, t("remoteEntry.title")),
         h("div", { style: { fontSize: 12.5, opacity: 0.65, marginTop: 4, marginBottom: 12 } }, t("remoteEntry.subtitle")),
-        h("div", { role: "note", style: { fontSize: 12.5, lineHeight: 1.55, marginBottom: 16, padding: "8px 10px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, background: "rgba(128,128,128,.08)" } }, t("remoteEntry.nativeInfo")),
+        h("div", { role: "note", style: { fontSize: 12.5, lineHeight: 1.55, marginBottom: 16, padding: "8px 10px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, background: "rgba(128,128,128,.08)", whiteSpace: "pre-line" } }, t("remoteEntry.nativeInfo")),
         h(
           "label",
           { style: { display: "block", marginBottom: 12 } },
           t("remoteEntry.distro"),
-          distroPhase === "loading" ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: 0.65 } }, t("remoteEntry.distroLoading")) : distroPhase === "error" ? h("div", { role: "alert", style: { marginTop: 4, fontSize: 12.5, color: "var(--dsh-danger, #e06c75)" } }, t("remoteEntry.distroFailed"), " ", h(Btn, { label: t("remoteEntry.retry"), onClick: () => setDistroReload((n) => n + 1) })) : installedDistros.length === 0 ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: 0.65 } }, t("remoteEntry.distroNone")) : h("select", { value: distro, "aria-label": t("remoteEntry.distro"), onChange: (e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } }, installedDistros.map((name) => h("option", { key: name, value: name }, name)))
+          distroPhase === "loading" ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: 0.65 } }, t("remoteEntry.distroLoading")) : distroPhase === "error" ? h("div", { role: "alert", style: { marginTop: 4, fontSize: 12.5, color: "var(--dsh-danger, #e06c75)" } }, t("remoteEntry.distroFailed"), " ", h(Btn, { label: t("remoteEntry.retry"), onClick: () => setDistroReload((n) => n + 1) })) : installedDistros.length === 0 ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: 0.65 } }, t("remoteEntry.distroNone")) : h("select", { value: distro, "aria-label": t("remoteEntry.distro"), onChange: (e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } }, installedDistros.map((name) => h("option", { key: name, value: name, style: optionStyle }, name)))
         ),
         h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, h("input", { value: cwd, placeholder: "/home/you/project", onChange: (e) => setCwd(e.target.value), style: { ...field, flex: 1 } }), h(Btn, { label: browsing ? t("remoteEntry.browsing") : t("remoteEntry.browse"), disabled: browsing || distro.trim().length === 0, onClick: () => {
           void browse(void 0);
@@ -4268,9 +4275,21 @@
     if (path.toLowerCase().startsWith(m.localPath.toLowerCase() + "\\")) return m.remoteCwd + "/" + path.slice(m.localPath.length + 1).split("\\").join("/");
     return path;
   }
+  function remoteToWindowsPath(m, path) {
+    if (typeof path !== "string" || path.length === 0) return void 0;
+    const base = m.remoteCwd.length > 1 ? m.remoteCwd.replace(/\/+$/u, "") : m.remoteCwd;
+    if (base.length === 0) return void 0;
+    if (path !== base && !path.startsWith(base === "/" ? "/" : base + "/")) return void 0;
+    const distro = typeof m.distro === "string" && m.distro.length > 0 ? m.distro : typeof m.host === "string" ? m.host.replace(/^wsl-/iu, "") : "";
+    if (distro.length === 0) return void 0;
+    const rel = path === base ? "" : path.slice(base.length).replace(/^\/+/u, "");
+    const winBase = base.split("/").join("\\");
+    return `\\\\wsl.localhost\\${distro}${winBase}${rel.length > 0 ? "\\" + rel.split("/").join("\\") : ""}`;
+  }
   function installRemoteWorkspaceDisplay(ctx) {
     const rawSessions = rawService(service(ctx, "sessions"));
     const rawFiles = rawService(service(ctx, "remote.workspaceFiles"));
+    const rawWorkspaces = rawService(service(ctx, "workspaces"));
     if (rawSessions === void 0 || rawSessions === null || typeof rawSessions !== "object" || rawFiles === void 0 || rawFiles === null || typeof rawFiles !== "object") return () => {
     };
     const mappings = /* @__PURE__ */ new Map();
@@ -4289,7 +4308,7 @@
         );
         if (value && value.sessionId === sessionId && typeof value.localPath === "string" && typeof value.remoteCwd === "string") {
           if (!mappings.has(sessionId)) mappingVersion += 1;
-          mappings.set(sessionId, { localPath: value.localPath, remoteCwd: value.remoteCwd });
+          mappings.set(sessionId, { localPath: value.localPath, remoteCwd: value.remoteCwd, ...typeof value.host === "string" ? { host: value.host } : {}, ...typeof value.distro === "string" && value.distro.length > 0 ? { distro: value.distro } : {} });
         }
       }).catch(() => {
       }).finally(() => {
@@ -4353,15 +4372,135 @@
     };
     let d = replaceMethod(list2, "getSnapshot", snapshotWrap(originalGetSnapshot));
     if (d) disposers.push(d);
-    d = replaceMethod(list2, "subscribe", (original) => function(listener) {
-      listeners.add(listener);
-      const unsub = original.call(list2, listener);
-      return () => {
-        listeners.delete(listener);
-        if (typeof unsub === "function") unsub();
+    const originalSubscribe = Reflect.get(list2, "subscribe");
+    if (typeof originalSubscribe === "function") {
+      d = replaceMethod(list2, "subscribe", function(listener) {
+        listeners.add(listener);
+        const unsub = originalSubscribe.call(list2, listener);
+        return () => {
+          listeners.delete(listener);
+          if (typeof unsub === "function") unsub();
+        };
+      });
+      if (d) disposers.push(d);
+    }
+    const workspacesList = rawWorkspaces === void 0 || rawWorkspaces === null || typeof rawWorkspaces !== "object" ? void 0 : Reflect.get(rawWorkspaces, "list");
+    if (workspacesList !== void 0 && workspacesList !== null && typeof workspacesList === "object") {
+      const cachedWorkspaceSnapshots = /* @__PURE__ */ new WeakMap();
+      const originalWorkspaceGetSnapshot = Reflect.get(workspacesList, "getSnapshot");
+      if (typeof originalWorkspaceGetSnapshot === "function") {
+        const workspaceSnapshotWrap = (original) => function() {
+          const snap = original.call(workspacesList);
+          if (snap === null || typeof snap !== "object") return snap;
+          const cached = cachedWorkspaceSnapshots.get(snap);
+          if (cached !== void 0 && cached.version === mappingVersion) return cached.snapshot;
+          const items = Reflect.get(snap, "items");
+          if (!Array.isArray(items)) return snap;
+          let changed = false;
+          const translated = (
+            /** @type {unknown[]} */
+            items.map((item) => {
+              if (item === null || typeof item !== "object") return item;
+              const row = (
+                /** @type {Record<string, unknown>} */
+                item
+              );
+              if (typeof row.path !== "string" || !isRemoteWorkspacePlaceholderPath(row.path)) return item;
+              const key = `workspace:${String(row.workspaceId)}`;
+              ensureMapping(key, row.path);
+              const m = mappings.get(key);
+              if (m === void 0) return item;
+              changed = true;
+              return { ...row, path: m.remoteCwd };
+            })
+          );
+          if (!changed) {
+            cachedWorkspaceSnapshots.set(snap, { version: mappingVersion, snapshot: snap });
+            return snap;
+          }
+          const result = { ...snap, items: translated };
+          cachedWorkspaceSnapshots.set(snap, { version: mappingVersion, snapshot: result });
+          return result;
+        };
+        d = replaceMethod(workspacesList, "getSnapshot", workspaceSnapshotWrap(originalWorkspaceGetSnapshot));
+        if (d) disposers.push(d);
+        const originalWorkspaceSubscribe = Reflect.get(workspacesList, "subscribe");
+        if (typeof originalWorkspaceSubscribe === "function") {
+          d = replaceMethod(workspacesList, "subscribe", function(listener) {
+            listeners.add(listener);
+            const unsub = originalWorkspaceSubscribe.call(workspacesList, listener);
+            return () => {
+              listeners.delete(listener);
+              if (typeof unsub === "function") unsub();
+            };
+          });
+          if (d) disposers.push(d);
+        }
+      }
+    }
+    function windowsPathForDisplay(path) {
+      let best;
+      let bestLength = -1;
+      for (const m of mappings.values()) {
+        const unc = remoteToWindowsPath(m, path);
+        if (unc !== void 0 && m.remoteCwd.length > bestLength) {
+          best = unc;
+          bestLength = m.remoteCwd.length;
+        }
+      }
+      return best;
+    }
+    const rawRemote = rawService(service(ctx, "remote"));
+    const desktopFiles = rawService(service(ctx, "remote.desktopFiles") ?? (rawRemote !== null && rawRemote !== void 0 && typeof rawRemote === "object" ? Reflect.get(rawRemote, "desktopFiles") : void 0));
+    if (desktopFiles !== void 0 && desktopFiles !== null && typeof desktopFiles === "object") {
+      for (const name of ["open", "applications"]) {
+        const original = Reflect.get(desktopFiles, name);
+        if (typeof original !== "function") continue;
+        const wrapped = async function(request, ...rest) {
+          let target = request;
+          if (request !== null && typeof request === "object") {
+            const row = (
+              /** @type {Record<string, unknown>} */
+              request
+            );
+            if (typeof row.path === "string") {
+              const windowsPath = windowsPathForDisplay(row.path);
+              if (windowsPath !== void 0) target = { ...row, path: windowsPath };
+            }
+          }
+          return original.call(desktopFiles, target, ...rest);
+        };
+        d = replaceMethod(desktopFiles, name, wrapped);
+        if (d) disposers.push(d);
+      }
+    }
+    const originalFetch = platform.fetch;
+    if (typeof originalFetch === "function") {
+      const wrappedFetch = async function(input, init) {
+        if (typeof init?.method === "string" && init.method.toUpperCase() === "POST" && typeof init.body === "string") {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (/(?:^|\/)open-in-app\/open(?:[?#]|$)/u.test(url)) {
+            try {
+              const payload = (
+                /** @type {Record<string, unknown>} */
+                JSON.parse(init.body)
+              );
+              if (payload !== null && typeof payload === "object" && typeof payload.path === "string") {
+                const windowsPath = windowsPathForDisplay(payload.path);
+                if (windowsPath !== void 0) return originalFetch.call(platform, input, { ...init, body: JSON.stringify({ ...payload, path: windowsPath }) });
+              }
+            } catch {
+            }
+          }
+        }
+        return originalFetch.call(platform, input, init);
       };
-    });
-    if (d) disposers.push(d);
+      platform.fetch = /** @type {typeof fetch} */
+      wrappedFetch;
+      disposers.push(() => {
+        if (platform.fetch === wrappedFetch) platform.fetch = originalFetch;
+      });
+    }
     const mapObject = (value, m, fn) => {
       if (typeof value === "string") return fn(m, value);
       if (value !== null && typeof value === "object") {

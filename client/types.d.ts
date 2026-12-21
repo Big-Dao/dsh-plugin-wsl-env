@@ -48,6 +48,7 @@ interface ClientPlatform {
   window: ClientWindow;
   document: ClientDocument;
   navigator?: { clipboard?: { writeText?: (text: string) => Promise<void> } };
+  fetch?: typeof fetch;
 }
 
 /**
@@ -299,9 +300,14 @@ type ClientLocaleSnapshot = { active: string; revision: number };
 type ClientLocaleService = { getLocale: () => ClientLocaleSnapshot; subscribe: (listener: () => void) => () => void };
 type ClientTranslate = (key: string, params?: Record<string, unknown>) => string;
 type ClientServiceMap = {
+  remote?: { desktopFiles?: unknown };
   "remote.settings": ClientSettingsService;
   "remote.agentPresets": ClientPresetService;
   "remote.workspaceFiles": Record<string, unknown>;
+  "remote.desktopFiles"?: {
+    open?: (request: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
+    applications?: (request: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
+  };
   /** Official Execution Host client Remote; `createWorkspace` marks the remote-workspace capable release. */
   "remote.execHostOption"?: { createWorkspace?: unknown };
   resources: Record<string, unknown>;

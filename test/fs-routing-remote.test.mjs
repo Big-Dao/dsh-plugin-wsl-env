@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { FsError } from "@deepseek-ai/dsh-fs";
 import { WslRoutingFileSystem } from "../lib/fs-routing.js";
+import { FsCodedError } from "../lib/fsio-text.js";
 
 const STORE = join("/tmp", "remote-store");
 const PLACEHOLDER = join(STORE, "0123456789abcdef", "project");
@@ -151,4 +152,15 @@ test("remote workspace watch polls metadata and invalidates on a changed remote 
   ]);
   await dispose();
   controller.abort();
+});
+
+test("root fs surfaces a remote filesystem refusal as the peer FsError dialect", async () => {
+  const { fs } = routerFixture();
+  const refusal = new FsCodedError("ENOENT: no such file or directory", "FS_NOT_FOUND");
+  fs.remoteFiles.listDirectory = async () => { throw refusal; };
+  await assert.rejects(
+    () => fs.listDir(target(join(PLACEHOLDER, ".dsh", "skills")), SIGNAL),
+    (error) => error instanceof FsError && error.code === "FS_NOT_FOUND" && error.cause === refusal,
+  );
+  assert.equal(await fs.remoteFiles.resolve(join(PLACEHOLDER, ".dsh", "skills")) !== undefined, true);
 });

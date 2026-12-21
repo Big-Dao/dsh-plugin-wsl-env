@@ -81,12 +81,12 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
       try {
         setStage(t("remoteEntry.stage.placeholder"));
         const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
-        const body = /** @type {{ path?: string, error?: string }} */ (await response.json().catch(() => ({})));
+        const body = /** @type {{ path?: string, remoteCwd?: string, error?: string }} */ (await response.json().catch(() => ({})));
         if (!response.ok || typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
         const workspacePath = body.path;
         setStage(t("remoteEntry.stage.workspace"));
         if (workspaces === undefined || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-        const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath);
+        const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath, typeof body.remoteCwd === "string" ? body.remoteCwd : cwd.trim());
         if (existing !== undefined) workspaceId = existing.workspaceId;
         else { const workspace = await workspaces.create({ path: workspacePath }); workspaceId = workspace.workspaceId; createdWorkspace = true; }
         setStage(t("remoteEntry.stage.session"));
@@ -108,10 +108,13 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
       finally { setBusy(false); setStage(null); }
     };
     const field = { width: "100%", boxSizing: "border-box", padding: "7px 9px", borderRadius: 8, border: "1px solid rgba(128,128,128,.4)", background: "transparent", color: "inherit", fontSize: 13 };
+    // Native option rows paint with their own colors; follow the app palette
+    // explicitly rather than the popup's system color scheme.
+    const optionStyle = { color: "var(--dsw-alias-label-primary, CanvasText)", backgroundColor: "var(--dsw-alias-bg-base, Canvas)" };
     return h("div", { style: { padding: "24px 28px", maxWidth: 620 } },
       h("div", { style: { fontSize: 20, fontWeight: 600 } }, t("remoteEntry.title")),
       h("div", { style: { fontSize: 12.5, opacity: .65, marginTop: 4, marginBottom: 12 } }, t("remoteEntry.subtitle")),
-      h("div", { role: "note", style: { fontSize: 12.5, lineHeight: 1.55, marginBottom: 16, padding: "8px 10px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, background: "rgba(128,128,128,.08)" } }, t("remoteEntry.nativeInfo")),
+      h("div", { role: "note", style: { fontSize: 12.5, lineHeight: 1.55, marginBottom: 16, padding: "8px 10px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, background: "rgba(128,128,128,.08)", whiteSpace: "pre-line" } }, t("remoteEntry.nativeInfo")),
       h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.distro"),
         distroPhase === "loading"
           ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: .65 } }, t("remoteEntry.distroLoading"))
@@ -119,7 +122,7 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
             ? h("div", { role: "alert", style: { marginTop: 4, fontSize: 12.5, color: "var(--dsh-danger, #e06c75)" } }, t("remoteEntry.distroFailed"), " ", h(Btn, { label: t("remoteEntry.retry"), onClick: () => setDistroReload((n) => n + 1) }))
             : installedDistros.length === 0
               ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: .65 } }, t("remoteEntry.distroNone"))
-              : h("select", { value: distro, "aria-label": t("remoteEntry.distro"), onChange: (/** @type {{ target: { value: string } }} */ e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } }, installedDistros.map((name) => h("option", { key: name, value: name }, name)))),
+              : h("select", { value: distro, "aria-label": t("remoteEntry.distro"), onChange: (/** @type {{ target: { value: string } }} */ e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } }, installedDistros.map((name) => h("option", { key: name, value: name, style: optionStyle }, name)))),
 
       h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, h("input", { value: cwd, placeholder: "/home/you/project", onChange: (/** @type {{ target: { value: string } }} */ e) => setCwd(e.target.value), style: { ...field, flex: 1 } }), h(Btn, { label: browsing ? t("remoteEntry.browsing") : t("remoteEntry.browse"), disabled: browsing || distro.trim().length === 0, onClick: () => { void browse(undefined); } }))),
       listingPath === null ? null : h("div", { role: "group", "aria-label": t("remoteEntry.browseTitle"), style: { border: "1px solid rgba(128,128,128,.35)", borderRadius: 8, padding: 10, marginBottom: 12 } },

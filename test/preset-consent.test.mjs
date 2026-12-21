@@ -66,9 +66,9 @@ test("the consent store queues requests and only settles from an explicit answer
 
 /**
  * Fake client services around one mutable auto-preset settings namespace.
- * @param {{ sessions?: Record<string, { cwd?: string }> }} [options] - session summary map.
+ * @param {{ sessions?: Record<string, { cwd?: string }>, workspacePath?: string }} [options] - session summary map and workspace path.
  */
-const harness = ({ sessions: summaries = {} } = {}) => {
+const harness = ({ sessions: summaries = {}, workspacePath = WINDOWS } = {}) => {
   const state = { windowsWorkspaces: /** @type {string[]} */ ([]), wslWindowsWorkspaces: /** @type {string[]} */ ([]), preset: "wsl" };
   let revision = 1;
   /** @type {any[]} */
@@ -115,7 +115,7 @@ const harness = ({ sessions: summaries = {} } = {}) => {
     sessions,
     "remote.agentPresets": presets,
     "remote.settings": settings,
-    workspaces: { list: { getSnapshot: () => ({ phase: "ready", items: [{ workspaceId: "ws", path: WINDOWS, sessionIds: [] }] }) } },
+    workspaces: { list: { getSnapshot: () => ({ phase: "ready", items: [{ workspaceId: "ws", path: workspacePath, sessionIds: [] }] }) } },
   };
   // Cordis exposes traceable proxies: writes through the proxy land on a
   // per-call shadow receiver, not the real implementation object.
@@ -135,7 +135,7 @@ const harness = ({ sessions: summaries = {} } = {}) => {
   };
   const views = Object.fromEntries(Object.entries(services).map(([name, value]) => [name, traceable(value)]));
   const ctx = /** @type {any} */ ({ get: (/** @type {string} */ name) => views[name] });
-  return { ctx, state, updates, created, selected, sessions, presets };
+  return { ctx, state, updates, created, selected, sessions, presets, workspaces: services.workspaces };
 };
 
 test("creating a session on a Windows folder with WSL default blocks until native is chosen", async () => {
@@ -294,4 +294,19 @@ test("remote placeholder workspaces always create and select the experimental Ex
     assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "Layer A preset cannot be chosen on a managed placeholder");
     restore();
   }
+});
+
+test("displayed native WSL paths keep the ExecHost preset guards for remote workspaces", async () => {
+  const remote = "/home/you/proj";
+  const h = harness({ sessions: { blank: { cwd: remote } }, workspacePath: remote });
+  const prompt = createConsentStore();
+  const restore = installPresetConsentGuards(h.ctx, { prompt });
+  assert.equal(await h.ctx.get("sessions").create({ workspaceId: "ws" }), "new-session");
+  assert.equal(h.created.at(-1)?.agentPreset, "wsl-exec-host", "a workspaceId whose displayed path is POSIX still selects the remote preset");
+  assert.equal(prompt.get(), null, "no Windows-access consent question for a displayed remote path");
+  await h.ctx.get("remote.agentPresets").select("blank", "standard");
+  assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "the UI's standard default is redirected on a displayed remote path");
+  await h.ctx.get("remote.agentPresets").select("blank", "wsl");
+  assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "the Layer A preset stays redirected on a displayed remote path");
+  restore();
 });

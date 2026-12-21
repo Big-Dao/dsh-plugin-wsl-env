@@ -11,6 +11,7 @@ import { createRemoteWorkspacePlaceholder, defaultRemoteWorkspaceStore, planRemo
 import { WslRemoteWorkspaceFiles } from "./exec-host-files.js";
 import { runtimePreparationSnapshots, workspaceChangesDiagnosticSnapshots } from "./environment-wsl-core.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
 export const name = "wsl-remote-workspaces";
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 export const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
@@ -76,7 +77,7 @@ export function createRemoteWorkspaceBrowseHandler(options: EntryBrowseOptions):
 }
 
 /** Resolve the local placeholder and selected remote directory for one live Session. */
-export interface EntryResolveResult { readonly sessionId: string; readonly localPath: string; readonly host: string; readonly remoteCwd: string }
+export interface EntryResolveResult { readonly sessionId: string; readonly localPath: string; readonly host: string; readonly remoteCwd: string; readonly distro?: string }
 /** Build the exact-Fetch session path lookup handler. */
 export function createRemoteWorkspaceResolveHandler(options: { resolve: (sessionId: string, localPath?: string) => Promise<EntryResolveResult | undefined> }): (request: Request) => Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -156,14 +157,28 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
     const resolveHandler = createRemoteWorkspaceResolveHandler({ resolve: async (sessionId, hint) => {
       const sessions = (ctx.get?.("sessions") ?? scope.get?.("sessions")) as { get?: (id: string) => unknown } | undefined;
       const wd = (ctx.get?.("workingDirectory") ?? scope.get?.("workingDirectory")) as { get?: (session: unknown) => string | undefined; host?: (session: unknown) => { id?: string; cwd?: string } | undefined } | undefined;
+      /** Resolve the distribution name for a Host desktop handoff (the default handle is `wsl-<distro>`). */
+      const distroOf = (host: string): string | undefined => {
+        try {
+          const registry = (ctx.get?.("execHosts") ?? scope.get?.("execHosts")) as { handle?: (name: string) => unknown; get?: (handle: unknown) => { displayName?: string } | undefined } | undefined;
+          const handle = registry?.handle?.(host) ?? host;
+          const display = registry?.get?.(handle)?.displayName?.trim();
+          if (display !== undefined && display.length > 0) return display;
+        } catch { /* fall back to the default handle naming */ }
+        return distroFromWslHandle(host) || undefined;
+      };
+      const resolved = (localPath: string, host: string, remoteCwd: string): EntryResolveResult => {
+        const distro = distroOf(host);
+        return distro === undefined ? { sessionId, localPath, host, remoteCwd } : { sessionId, localPath, host, remoteCwd, distro };
+      };
       const session = sessions?.get?.(sessionId);
       if (session !== undefined) {
         const host = wd?.host?.(session); const localPath = wd?.get?.(session);
-        if (host?.id !== undefined && typeof host.cwd === "string" && typeof localPath === "string" && host.id.startsWith("wsl-")) return { sessionId, localPath, host: host.id, remoteCwd: host.cwd };
+        if (host?.id !== undefined && typeof host.cwd === "string" && typeof localPath === "string" && host.id.startsWith("wsl-")) return resolved(localPath, host.id, host.cwd);
       }
       // Cold sessions are not live yet. Their header cwd still names the placeholder; the marker is authoritative for host/remote cwd.
       if (typeof hint === "string") {
-        try { const mapped = mapRemoteWorkspaceLocalPathSync(store, hint); if (mapped !== undefined && mapped.host.startsWith("wsl-")) return { sessionId, localPath: hint, host: mapped.host, remoteCwd: mapped.cwd }; } catch { return undefined; }
+        try { const mapped = mapRemoteWorkspaceLocalPathSync(store, hint); if (mapped !== undefined && mapped.host.startsWith("wsl-")) return resolved(hint, mapped.host, mapped.cwd); } catch { return undefined; }
       }
       return undefined;
     } });

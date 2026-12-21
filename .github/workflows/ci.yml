@@ -85,6 +85,14 @@ jobs:
         if: ${{ matrix.os != 'windows-latest' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
       - run: pnpm test
         if: ${{ matrix.os != 'windows-latest' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+      # Unit tests compare the WSL presets with a local snapshot; they stayed
+      # green when both were refreshed from upstream master while the released
+      # rc.4 app did not ship progress-updates. Check against the published
+      # @deepseek-ai/dsh-web-app tarball for the pinned line as well, so the
+      # snapshot and every mounted row's package are verified against the
+      # artifact users actually run. One leg is enough; it needs the registry.
+      - run: pnpm run check:preset-release
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.node == '24' }}
 
   coverage:
     name: coverage (node 24)

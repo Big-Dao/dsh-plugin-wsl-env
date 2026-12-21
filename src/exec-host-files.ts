@@ -14,6 +14,7 @@
 import { posix } from "node:path";
 import { z as zod } from "zod";
 import type { ExecHostHandle, ExecHostRegistry, ExecHostRunner } from "@deepseek-ai/dsh-exec-host";
+import { FsCodedError } from "./fsio-text.js";
 import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 import { isPosixAbsolute, linuxPathContains } from "./paths.js";
 
@@ -92,6 +93,39 @@ export function resolveWslWorkspaceFilePath(workspaceRoot: string, requested: st
     throw new RangeError(`exec-host-files: path ${JSON.stringify(requested)} escapes workspace ${JSON.stringify(root)}`);
   }
   return candidate;
+}
+
+/**
+ * Unwrap an exec-host filesystem run back into the filesystem error the
+ * daemon raised. The registry wraps every remote throw in an
+ * `ExecHostError` (`EXEC_HOST_RUN_FAILED`) whose `remote.code` carries the
+ * daemon's own code; passing that wrapper on hides an absent directory
+ * (`FS_NOT_FOUND`) behind the transport code, so callers such as the
+ * skill-root preflight cannot tell "missing" from "unreadable". Mirrors the
+ * official `ExecHostFiles.runError` mapping.
+ *
+ * @param error - the value a run rejected with.
+ * @param verb - the filesystem verb for the fallback diagnostic.
+ * @param path - the requested remote path for the fallback diagnostic.
+ * @param signal - cancellation signal of the operation.
+ * @returns an `FsCodedError` when the failure is a remote filesystem failure, else the original error.
+ */
+function normalizeRemoteFsError(error: unknown, verb: string, path: string, signal?: AbortSignal): unknown {
+  if (signal?.aborted === true) return new FsCodedError(`${verb} aborted`, "FS_ABORTED", error instanceof Error ? error : undefined);
+  if (!(error instanceof Error)) return error;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code !== "string") return error;
+  // Already a filesystem failure, or a policy the exec host could not enforce.
+  if (code === "SANDBOX_UNAVAILABLE" || code.startsWith("FS_")) return error;
+  if (code !== "EXEC_HOST_RUN_FAILED") return error;
+  const remote = (error as Error & { remote?: { message?: unknown; code?: unknown } }).remote;
+  const remoteCode = typeof remote?.code === "string" ? remote.code : "";
+  const message = typeof remote?.message === "string" && remote.message.length > 0 ? remote.message : error.message;
+  if (remoteCode === "SANDBOX_DENIED") return new FsCodedError(message, "FS_SANDBOX_DENIED", error);
+  if (remoteCode.startsWith("FS_")) {
+    return new FsCodedError(message, remoteCode, error);
+  }
+  return new FsCodedError(`cannot ${verb} "${path}": ${error.message}`, "FS_IO_ERROR", error);
 }
 
 /** Read-only remote workspace files for one registered WSL execution host. */
@@ -180,43 +214,68 @@ export class WslRemoteWorkspaceFiles {
 
   /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
   async listDirectory(path: string, signal: AbortSignal): Promise<{ path: string; entries: WslRemoteFilesEntry[] }> {
-    return this.listRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path) }, {
-      signal,
-      sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
-    });
+    const remotePath = resolveWslWorkspaceFilePath(this.workspaceRoot, path);
+    try {
+      return await this.listRun(this.handle, { path: remotePath }, {
+        signal,
+        sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
+      });
+    } catch (error) {
+      throw normalizeRemoteFsError(error, "list", remotePath, signal);
+    }
   }
 
   /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
   async statPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number; version?: string }> {
-    return this.statRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path) }, {
-      signal,
-      sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
-    });
+    const remotePath = resolveWslWorkspaceFilePath(this.workspaceRoot, path);
+    try {
+      return await this.statRun(this.handle, { path: remotePath }, {
+        signal,
+        sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
+      });
+    } catch (error) {
+      throw normalizeRemoteFsError(error, "stat", remotePath, signal);
+    }
   }
 
   /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
   async lstatPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "symlink" | "other"; size?: number; version?: string }> {
-    return this.lstatRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path) }, {
-      signal,
-      sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
-    });
+    const remotePath = resolveWslWorkspaceFilePath(this.workspaceRoot, path);
+    try {
+      return await this.lstatRun(this.handle, { path: remotePath }, {
+        signal,
+        sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
+      });
+    } catch (error) {
+      throw normalizeRemoteFsError(error, "lstat", remotePath, signal);
+    }
   }
 
   /** @param path - remote absolute or workspace-relative path. @param options - byte cap and cancellation. */
   async readText(path: string, options: { maxBytes: number; signal: AbortSignal }): Promise<WslRemoteTextResult> {
-    return this.textRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path), maxBytes: options.maxBytes }, {
-      signal: options.signal,
-      sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
-    });
+    const remotePath = resolveWslWorkspaceFilePath(this.workspaceRoot, path);
+    try {
+      return await this.textRun(this.handle, { path: remotePath, maxBytes: options.maxBytes }, {
+        signal: options.signal,
+        sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
+      });
+    } catch (error) {
+      throw normalizeRemoteFsError(error, "read", remotePath, options.signal);
+    }
   }
 
   /** @param path - remote absolute or workspace-relative path. @param options - byte cap and cancellation. */
   async readBytes(path: string, options: { maxBytes: number; signal: AbortSignal }): Promise<{ path: string; bytes: Uint8Array }> {
-    const result = await this.bytesRun(this.handle, { path: resolveWslWorkspaceFilePath(this.workspaceRoot, path), maxBytes: options.maxBytes }, {
-      signal: options.signal,
-      sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
-    });
-    return { path: result.path, bytes: Uint8Array.from(result.bytes) };
+    const remotePath = resolveWslWorkspaceFilePath(this.workspaceRoot, path);
+    try {
+      const result = await this.bytesRun(this.handle, { path: remotePath, maxBytes: options.maxBytes }, {
+        signal: options.signal,
+        sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
+      });
+      return { path: result.path, bytes: Uint8Array.from(result.bytes) };
+    } catch (error) {
+      throw normalizeRemoteFsError(error, "read", remotePath, options.signal);
+    }
   }
 
   /**

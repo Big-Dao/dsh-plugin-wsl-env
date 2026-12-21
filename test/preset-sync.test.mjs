@@ -197,16 +197,16 @@ await check("a row upstream adds is demanded wherever it lands", () => {
 
 await check("a changed config is reported under its path", () => {
   const diffs = diffsOf((copy) => {
-    /** @type {Row} */ (rowById(realmRows(copy), "tool-subagent-control").config).interrupt = true;
+    /** @type {Row} */ (rowById(nestedOf(realmRows(copy), "delegation"), "tool-subagent-control").config).interrupt = true;
   });
-  assert.deepEqual(diffs, ["wsl-env.tool-subagent-control.config.interrupt: upstream has false, preset-wsl has true"]);
+  assert.deepEqual(diffs, ["wsl-env.delegation.config.tool-subagent-control.config.interrupt: upstream has false, preset-wsl has true"]);
 });
 
 await check("a config upstream drops is reported too", () => {
   const diffs = diffsOf((copy) => {
-    delete rowById(realmRows(copy), "tool-subagent-control").config;
+    delete rowById(nestedOf(realmRows(copy), "delegation"), "tool-subagent-control").config;
   });
-  assert.deepEqual(diffs, ["wsl-env.tool-subagent-control.config: upstream has {\"interrupt\":false}, preset-wsl has (absent)"]);
+  assert.deepEqual(diffs, ["wsl-env.delegation.config.tool-subagent-control.config: upstream has {\"interrupt\":false}, preset-wsl has (absent)"]);
 });
 
 await check("a rewritten !!js expression is a difference, by its text", () => {
@@ -237,10 +237,10 @@ await check("a row the copy does not document is reported", () => {
 
 await check("nested groups are compared row by row", () => {
   const diffs = diffsOf((copy) => {
-    const nested = nestedOf(realmRows(copy), "compaction");
-    nested.splice(nested.findIndex((row) => row.id === "command-compact"), 1);
+    const nested = nestedOf(realmRows(copy), "delegation");
+    nested.splice(nested.findIndex((row) => row.id === "tool-subagent-fork"), 1);
   });
-  assert.deepEqual(diffs, ["wsl-env.compaction.config: \"command-compact\" is missing (an upstream row, after \"compaction-basic\")"]);
+  assert.deepEqual(diffs, ["wsl-env.delegation.config: \"tool-subagent-fork\" is missing (an upstream row, after \"tool-subagent\")"]);
 });
 
 await check("the plan-mode section text is upstream's, byte for byte", () => {
@@ -305,12 +305,12 @@ await check("renderPreset reproduces the committed copy and follows an upstream 
     "              prefix: You are a coding agent powered by the {{model}} model.",
   ].join("\n");
   assert.ok(upstreamText.includes(persona));
-  const changedText = upstreamText.replace(persona, `${persona}\n          - id: tool-newcomer\n            name: '@deepseek-ai/dsh-tool-newcomer'`);
+  const changedText = upstreamText.replace(persona, `${persona}\n          - id: progress-updates\n            name: '@deepseek-ai/dsh-progress-updates'`);
   const rendered = renderPreset(changedText, actualText);
   assert.deepEqual(rendered.differences, []);
   assert.ok(rendered.text !== undefined);
   assert.deepEqual(parityDiffs({ upstream: parsePatch(changedText), actual: parsePatch(rendered.text) }), []);
-  assert.ok(rendered.text.includes("              - id: tool-newcomer\n                name: '@deepseek-ai/dsh-tool-newcomer'"));
+  assert.ok(rendered.text.includes("              - id: progress-updates\n                name: '@deepseek-ai/dsh-progress-updates'"));
 });
 
 await check("the script passes the committed files and reports a drifted upstream file", () => {

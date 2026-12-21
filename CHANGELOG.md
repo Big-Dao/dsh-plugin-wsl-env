@@ -18,6 +18,67 @@ were part of the record.
 
 ### Fixed
 
+- **The Remote WSL distro dropdown follows the app palette.** Its native
+  `<option>` rows inherited the popup's system color scheme, so option text
+  and background clashed with the app's light/dark theme. Each option now sets
+  the host `--dsw-alias-label-primary` text and `--dsw-alias-bg-base` background
+  tokens, matching the policy card's dropdowns.
+
+- **Native Open in app actions work on execution-host workspaces again.** The
+  display adapter shows remote workspaces and their files with native WSL
+  paths, but the official `/open-in-app/open` route and `desktopFiles` Remote
+  require a path the Windows Host can resolve; they failed with
+  `path.openError`. The adapter now translates a displayed remote path back to
+  its `\\wsl.localhost\<distro>\...` UNC spelling before those calls, while
+  leaving local and ordinary WSL UNC paths untouched. The remote-workspace
+  resolve route reports the distro name so custom execution-host handles map
+  correctly too.
+
+- **Execution-host workspace hover cards show the native WSL folder.** The
+  remote-workspace display adapter mapped each Session's `cwd`, but the
+  sidebar's workspace row reads `workspaces.list`; its hover card kept showing
+  the internal Windows placeholder. The adapter now maps that snapshot too,
+  caches it for `useSyncExternalStore`, and notifies workspace subscribers when
+  the mapping resolves. The preset guards and remote-workspace wizard accept
+  both the stored placeholder and the displayed POSIX path.
+
+- **Missing WSL skill roots stay silent, and real failures keep their code.**
+  `WslRemoteWorkspaceFiles` passed the registry's `EXEC_HOST_RUN_FAILED`
+  wrapper through unchanged, so the preflight treated an absent
+  `<project>/.dsh/skills` as an unreadable root and announced that user and
+  project skills were undiscoverable. The adapter now unwraps the daemon's
+  remote code into a coded filesystem error (the root router maps it to the
+  peer's `FsError`), mirroring upstream `ExecHostFiles.runError`:
+  `FS_NOT_FOUND` / `FS_NOT_DIRECTORY` mean "no skills there", while other
+  remote filesystem failures keep their own `FS_*` code and `cause`.
+
+- **`systemctl --user` works inside scoped WSL execution-host commands.** The
+  official daemon wraps each command in `bwrap --unshare-pid`; inside the
+  persistent systemd user scope, the new PID namespace made the user manager's
+  local-transport authentication fail with `No data available`. When the
+  transport runs under that scope it now stages a content-addressed `bwrap`
+  shim first on the daemon's PATH; only the daemon's own command runner loses
+  `--unshare-pid` (ordinary user `bwrap` calls pass through), and the scope
+  cgroup owns cleanup. The per-command fallback without a scope keeps the
+  upstream PID namespace.
+
+- **Creating a remote WSL workspace works on DSH 0.3.0-rc.4 again.**
+  A short-lived preset refresh had copied `progress-updates` and the
+  flattened subagent rows from upstream `master`, which is ahead of the
+  released rc.4 app. The rc.4 app does not ship
+  `@deepseek-ai/dsh-progress-updates`, so mounting `wsl-exec-host` failed
+  with `agent-preset/invalid: progress-updates
+  (@deepseek-ai/dsh-progress-updates): never started`. `preset-wsl`,
+  `preset-wsl-exec-host` and the rc.4 snapshot now mirror the released
+  `dsh-v0.3.0-rc.4` standard preset again (the `delegation` group with
+  `workflow-ptc` / `tool-workflow`, no `progress-updates`); master-only
+  preset rows wait for the next published line. A new
+  `check:preset-release` CI gate compares the snapshot and both WSL
+  presets' mounted modules with the published `@deepseek-ai/dsh-web-app`
+  tarball for the pinned line; `test/published-preset.test.mjs` keeps an
+  offline manifest-backed guard so a preset row that the released host
+  cannot resolve fails the unit suite.
+
 - **Confined sessions keep DNS when the Windows drive is masked.**
   `interopVisibility: masked` / `maskWindowsDrive: true` shadowed all of
   `/mnt` with an empty tmpfs, including WSL's own generated
@@ -90,14 +151,13 @@ were part of the record.
 
 - **Mapped Windows drives become clickable preview links.** The new `wsl-windows-paths` row detects drive letters mapped to WSL distribution roots, serves the live view at `GET /api/wsl-env/windows-paths`, and gives WSL sessions one runtime-context note naming the mapped drive for user-facing Markdown links. The chat adds an additive strip under each completed reply for links whose WSL spellings were not rewritten: each chip shows the mapped `Z:\…` path and opens it in the ordinary right-sidebar document preview. The root `fs-routing` resolver now also keeps explicit Windows drive/UNC inputs on the host backend when the session cwd is a WSL UNC, so a mapped preview path does not get sent to the Linux backend. No mapping or a failed probe leaves links unchanged.
 
-- **WSL preset follows the rc.4 standard preset and the peer floor matches the rc.4 pins.**
-  The weekly canary (#162/#163) found that the committed rc.4 snapshot was
-  still the rc.3 preset without upstream's `progress-updates` row, flattened
-  subagent rows and removed workflow tools, and that the peer floor and hosted
-  gate/smoke pins lagged the rc.4 dev pins. The fixture and `preset-wsl` were
-  regenerated from upstream master `9e7a095561`, `engines.dsh` and every
-  `dsh-*` peer floor moved to `>=0.3.0-rc.4`, and the gate, release smoke and
-  docs pins were aligned to rc.4.
+- **Peer floor and hosted pins match the rc.4 dev pins.**
+  The weekly canary (#162/#163) found that, while the dev pins were already
+  rc.4, `engines.dsh` and every `dsh-*` peer floor still said
+  `>=0.3.0-rc.1` and the hosted gate/smoke pins lagged behind. The floors
+  moved to `>=0.3.0-rc.4`; the gate, release smoke and docs pins were aligned
+  to rc.4. The rc.4 snapshot and WSL presets stay on the released rc.4 row
+  set (see Fixed above).
 
 ## [0.40.0] - 2026-12-21
 

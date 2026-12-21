@@ -363,6 +363,7 @@
     "preset": "node scripts/profile-preset.mjs",
     "preset:sync": "node scripts/preset-sync.mjs",
     "check:upstream": "node scripts/check-upstream-contract.mjs",
+    "check:preset-release": "node scripts/check-preset-release.mjs",
     "adoption:snapshot": "node scripts/adoption-snapshot.mjs",
     "e2e:install": "bash test/e2e/install.sh",
     "canary:peers": "node scripts/peer-canary.mjs",

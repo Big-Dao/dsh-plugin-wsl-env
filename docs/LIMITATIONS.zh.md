@@ -409,6 +409,14 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   宿主可见路径还原为 `C:\...`，因此预览、交付文件和原生打开拿到 Windows 盘符
   路径而不是 `\\wsl.localhost\<distro>\mnt\c\...`；内部 `targetKey` 仍为 UNC。
   两半都不修改 `app.asar`；历史背景见 [UPSTREAM-OPEN-IN-APP.md](UPSTREAM-OPEN-IN-APP.md)。
+- **远端执行主机工作区的原生「在应用中打开」走 WSL UNC。** 客户端显示适配器
+  把工作区和文件路径显示为 `/home/...` 的同时，会在调用官方
+  `/open-in-app/open` 与 `desktopFiles` 的 `open`/`applications` 前，把它们
+  还原为 `\\wsl.localhost\<distro>\...`。这样 VS Code、资源管理器及默认关联
+  应用打开的是真实 WSL 目录或文件，而不是空占位目录；本地 Windows 路径和
+  普通 WSL UNC 不受影响。`distro` 由 remote-workspace resolve 路由返回，
+  自定义 execution-host 句柄也一样可映射。`wsl-open-in-app` 的「在 VS Code
+  中打开（WSL）」仍面向 WSL UNC 会话并使用 `vscode-remote` URI。
 - **发行版自有路径在预览里的相对 Markdown 图片不再渲染**（`/mnt/<drive>` 外的
   WSL 路径）：路由的 `processPath` 对这些目标返回 UNC 宿主拼写，这是
   `session.openWorkspacePath` / `workspacePathApplications` 校验所要求的形态
@@ -473,6 +481,17 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   下新会话归档、成功后自动 `uiWorkspace.openSession`。这些路径已有自动测试与
   真机前的失败根因修复，但最新构建的失败回滚真机验收仍待完成；`--delete`
   类的存储清理不在自动回滚范围。
+- **有持久 systemd 用户 scope 时，Layer B 的 `bash` 命令与 daemon 共享发行版的
+  PID 视图。** 官方 rc.4 daemon 给每条命令再套的 `bwrap` 固定带
+  `--unshare-pid`；在持久 scope 内新建 PID 命名空间会让用户管理器的本地传输
+  认证失败，导致 `systemctl --user` / `systemd-run --user` 报
+  `No data available`。插件只在 scope 可用时把一个 `bwrap` 包装器放在 daemon
+  的 PATH 首位；仅当调用者是官方 daemon 自身的命令执行器时去掉
+  `--unshare-pid`，其余挂载 profile 不变，用户自己的 `bwrap` 调用原样透传。
+  清理依赖该 scope 的 cgroup。没有持久 scope、按命令回退时仍使用原生
+  `--unshare-pid`。
+  因此有 scope 时命令可以用 `ps` 看见同发行版其他进程，这是与 Layer A 会话
+  运行时相同的取舍。
 - Full B2–B5 capabilities（后台 jobs、真正远程的 Host-only 工具、subagent/worktree
   继承、LSP/document、多发行版架构矩阵和默认替代）仍未完成。不能把 Layer B
   宣称成完整替代 Layer A。

@@ -10,9 +10,10 @@
  *   node test/environment-wsl.test.mjs
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,9 +24,11 @@ import ExecHostRegistry, { ExecHostError } from "@deepseek-ai/dsh-exec-host";
 import {
   DAEMON_NODE_RANGE,
   DEFAULT_KILL_GRACE_MS,
+  BWRAP_SCOPE_SHIM_SOURCE,
   createWslEnvironmentTransport,
   ensureDistroNode,
   environmentDaemonCacheScript,
+  environmentBwrapShimCacheScript,
   installManagedNode,
   isSupportedDaemonNode,
   managedNodeBuildForArch,
@@ -134,6 +137,60 @@ check("environmentDaemonCacheScript validates sha256 digest and emits atomic cac
   assert.throws(() => environmentDaemonCacheScript("not-a-digest"), RangeError);
   assert.throws(() => environmentDaemonCacheScript("a".repeat(64) + ";id"), RangeError);
 });
+
+if (process.platform !== "win32") {
+  check("the scope bwrap shim stages by digest and drops only --unshare-pid", () => {
+    const root = mkdtempSync(join(tmpdir(), "dsh-wsl-bwrap-shim-"));
+    try {
+      const home = join(root, "home");
+      mkdirSync(home, { recursive: true });
+      const payload = Buffer.from(BWRAP_SCOPE_SHIM_SOURCE);
+      const digest = createHash("sha256").update(payload).digest("hex");
+      const staged = spawnSync("/bin/sh", ["-c", environmentBwrapShimCacheScript(digest)], {
+        input: payload, encoding: "utf8", env: { ...process.env, HOME: home },
+      });
+      assert.equal(staged.status, 0, staged.stderr);
+      const shimDir = staged.stdout.trim();
+      assert.equal(shimDir, join(home, ".cache", "dsh-wsl", "environment", "bwrap-shim", digest));
+      assert.equal(readFileSync(join(shimDir, "bwrap"), "utf8"), BWRAP_SCOPE_SHIM_SOURCE);
+
+      const realDir = join(root, "real-bin");
+      mkdirSync(realDir, { recursive: true });
+      writeFileSync(join(realDir, "bwrap"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n", { mode: 0o755 });
+      chmodSync(join(realDir, "bwrap"), 0o755);
+      const prefixedBin = join(root, "fnm-bin");
+      mkdirSync(prefixedBin, { recursive: true });
+      const args = ["--ro-bind", "/", "/", "--unshare-pid", "--die-with-parent", "--", "bash", "-c", "true"];
+      const env = { ...process.env, PATH: `${prefixedBin}:${shimDir}:${realDir}:/usr/bin:/bin` };
+      const run = spawnSync(join(shimDir, "bwrap"), args, {
+        encoding: "utf8",
+        env,
+        timeout: 10_000,
+      });
+      assert.equal(run.status, 0, run.stderr);
+      assert.deepEqual(run.stdout.trim().split("\n"), args, "an ordinary user bwrap call keeps --unshare-pid");
+
+      const daemonDir = join(root, "dsh-wsl", "environment", "p1", "test");
+      mkdirSync(daemonDir, { recursive: true });
+      const daemonScript = join(daemonDir, "daemon-1.js");
+      writeFileSync(daemonScript, "#!/bin/bash\nshift 2\n\"$@\"\nstatus=$?\nexit $status\n", { mode: 0o755 });
+      chmodSync(daemonScript, 0o755);
+      const daemonRun = spawnSync(daemonScript, ["serve", "--stdio", join(shimDir, "bwrap"), ...args], {
+        encoding: "utf8",
+        env,
+        timeout: 10_000,
+      });
+      assert.equal(daemonRun.status, 0, daemonRun.stderr);
+      assert.deepEqual(
+        daemonRun.stdout.trim().split("\n"),
+        ["--ro-bind", "/", "/", "--die-with-parent", "--", "bash", "-c", "true"],
+        "the official daemon's command runner loses only --unshare-pid",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
 
 check("managedNodeBuildForArch maps WSL architectures and rejects others", () => {
   const x64 = managedNodeBuildForArch("x86_64");
@@ -444,6 +501,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
     checkBwrap: async () => true,
     checkWorkspaceRoot: async () => {},
     probeScope: async () => "ok\n",
+    stageBwrapShim: async () => "/home/andy/.cache/dsh-wsl/environment/bwrap-shim/ab",
     spawnProcess: (cmd, args) => {
       spawned.push({ cmd, args });
       lastChild = new FakeChild();
@@ -462,6 +520,10 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
   assert.equal(argv.includes("--unshare-net"), true);
   assert.equal(argv.includes("--unshare-pid"), false, "session scope owns PID cleanup");
   assert.equal(argv.includes("--tmpfs"), true);
+  const pathScript = argv.findIndex((arg) => arg.includes('PATH="$1:$PATH"'));
+  assert.ok(pathScript >= 0, "the scoped daemon starts through a PATH-prefixing shell");
+  assert.equal(argv[pathScript + 2], "/home/andy/.cache/dsh-wsl/environment/bwrap-shim/ab");
+  assert.deepEqual(argv.slice(pathScript + 3, pathScript + 6), ["/usr/bin/node", "/home/andy/.cache/dsh-wsl/environment/p1/aa/daemon-1.js", "serve"]);
   const hookIdx = argv.indexOf("/home/andy/proj/.git/hooks");
   assert.deepEqual(argv.slice(hookIdx - 1, hookIdx + 2), ["--ro-bind", "/home/andy/proj/.git/hooks", "/home/andy/proj/.git/hooks"]);
   assert.deepEqual(argv.slice(-6), ["/usr/bin/node", "/home/andy/.cache/dsh-wsl/environment/p1/aa/daemon-1.js", "serve", "--stdio", "--ripgrep", "/usr/bin/rg"]);
@@ -518,6 +580,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
   const args2 = [...(spawned[0]?.args ?? [])];
   assert.equal(args2.includes("systemd-run"), false);
   assert.equal(args2.includes("--unshare-pid"), true, "per-command fallback adds --unshare-pid");
+  assert.equal(args2.some((arg) => arg.includes('PATH="$1:$PATH"')), false, "without a persistent scope the per-command runner keeps its PID namespace");
   ch2.close();
 
   // Strict sessionSandbox: true fails closed when scope probe fails.

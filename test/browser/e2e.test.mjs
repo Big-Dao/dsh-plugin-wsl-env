@@ -1094,6 +1094,44 @@ test("the installed display adapter maps remote snapshots and rewrites Open in a
   }
 });
 
+test("the browser maps closing-reply WSL links through a detected Windows drive and opens the mapped path", async () => {
+  const page = await open();
+  try {
+    const mapping = { drive: "Z:", root: "Z:\\", distro: "Ubuntu-24.04", unc: "\\\\wsl.localhost\\Ubuntu-24.04" };
+    await render(page, {
+      slots: ["turnTail"],
+      locale: "en",
+      summary: { cwd: "\\\\wsl.localhost\\Ubuntu-24.04\\home\\alice\\project\\demo" },
+      turnText: "See [guide](/home/alice/project/demo/docs/guide.md) and [notes](docs/notes.md).",
+      windowsPaths: { checkedAt: 42, mappings: [mapping] },
+    });
+    const strip = page.locator("section[data-wsl-windows-paths]");
+    await strip.waitFor({ state: "visible" });
+    assert.match(await strip.innerText(), /Preview through Windows drive/u);
+    assert.match(await strip.innerText(), /WSL file links from this reply, addressed through the mapped Windows drive\./u);
+    const buttons = strip.getByRole("button");
+    assert.equal(await buttons.count(), 2);
+    const guide = "Z:\\home\\alice\\project\\demo\\docs\\guide.md";
+    const notes = "Z:\\home\\alice\\project\\demo\\docs\\notes.md";
+    assert.deepEqual(
+      await buttons.evaluateAll((rows) => rows.map((button) => button.getAttribute("data-wsl-windows-path"))),
+      [guide, notes],
+    );
+    await buttons.first().click();
+    const recorded = await page.evaluate(() => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      return {
+        opened: e2e.records.openedFiles,
+        fetches: e2e.records.fetches.filter((/** @type {any} */ entry) => entry.url === "/api/wsl-env/windows-paths"),
+      };
+    });
+    assert.deepEqual(recorded.opened, [guide]);
+    assert.equal(recorded.fetches.length, 1, "the mapped-drive view is fetched once for the strip");
+  } finally {
+    await page.close();
+  }
+});
+
 test("the policy dropdowns stay readable when the system color scheme disagrees with the app theme", async () => {
   const page = await open();
   try {

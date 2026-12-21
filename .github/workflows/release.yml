@@ -149,10 +149,22 @@ jobs:
           cache: "pnpm"
       - name: Install
         run: pnpm install --frozen-lockfile --config.minimum-release-age=0
-      # The browser gate needs a downloaded browser; --with-deps installs its
-      # shared libraries on the hosted runner.
+      # The browser gate needs a downloaded browser. Install shared libraries
+      # separately with retries so a flaky apt repository does not block the
+      # release before tests run; a real Chromium launch covers the case where
+      # the hosted image already provides them.
       - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: |
+          pnpm exec playwright install chromium
+          deps_ok=false
+          for attempt in 1 2 3; do
+            if pnpm exec playwright install-deps chromium; then deps_ok=true; break; fi
+            if [ "$attempt" -lt 3 ]; then sleep 10; fi
+          done
+          if [ "$deps_ok" != true ]; then
+            echo "::warning::playwright install-deps failed after 3 attempts; checking the host's existing Chromium libraries"
+            node --input-type=module -e "import { chromium } from 'playwright'; const browser = await chromium.launch(); await browser.close();"
+          fi
       - name: Gates
         run: pnpm test && pnpm run test:coverage && pnpm run test:browser
       - name: Preset snapshot matches the published DSH preset

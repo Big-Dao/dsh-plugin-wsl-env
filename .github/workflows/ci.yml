@@ -170,9 +170,23 @@ jobs:
           node-version: "24"
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
-      # --with-deps installs Chromium's shared libraries on the hosted runner;
-      # a local checkout only needs `pnpm exec playwright install chromium`.
-      - run: pnpm exec playwright install --with-deps chromium
+      # Download the browser first, then install shared libraries separately.
+      # `--with-deps` chains apt update against every configured repository;
+      # a transient third-party repo 403 must not redden the job before a test
+      # runs. Retry apt, and if the hosted image already has the libraries let
+      # a real Chromium launch be the fallback instead of failing on apt alone.
+      - name: Install Chromium
+        run: |
+          pnpm exec playwright install chromium
+          deps_ok=false
+          for attempt in 1 2 3; do
+            if pnpm exec playwright install-deps chromium; then deps_ok=true; break; fi
+            if [ "$attempt" -lt 3 ]; then sleep 10; fi
+          done
+          if [ "$deps_ok" != true ]; then
+            echo "::warning::playwright install-deps failed after 3 attempts; checking the runner's existing Chromium libraries"
+            node --input-type=module -e "import { chromium } from 'playwright'; const browser = await chromium.launch(); await browser.close();"
+          fi
       - run: pnpm run test:browser
 
   # The native agent is a separate codebase (std-only Rust) with its own wire

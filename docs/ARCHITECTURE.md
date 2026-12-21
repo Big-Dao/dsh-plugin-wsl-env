@@ -82,6 +82,7 @@ from `src/` against the v0.36.0 runtime export baseline.
 | `dsh-plugin-wsl-env/picker` | `WslDirectoryPicker` | [`lib/picker.js`](../lib/picker.js) | The folder picker's two worlds: a category root with a Windows branch (starting at the drives) and a WSL branch (one row per installed distro); distro levels list from inside the distro (the resident's `find`, one-shot `wsl.exe` when it is out). |
 | `dsh-plugin-wsl-env/file-reference-wsl` | `WslFileReferenceService` | [`lib/file-reference-wsl.js`](../lib/file-reference-wsl.js) | Replaces the shipped `file-reference-local` row: host workspaces delegate to upstream `LocalFileReferenceService`; WSL workspaces use a bounded, invalidatable index over the routed `ctx.fs` (the resident agent on ext4), preserving upstream ranking and symlink/hidden/excluded rules. |
 | `dsh-plugin-wsl-env/auto-preset` | `auto-preset` | [`lib/auto-preset.js`](../lib/auto-preset.js) | Chooses the environment preset by workspace coordinate: binds `wsl` for an eligible distro directory; for a native Windows directory or Windows-access directory it permits `wsl` only when the operator explicitly approved that path in the client's blocking consent dialog (`wslWindowsWorkspaces`), otherwise it replaces `wsl` with the host preset before the first mount and corrects live sessions. Explicit non-WSL choices are preserved. |
+| `dsh-plugin-wsl-env/preset-meta` | `wsl-preset-meta` | [`lib/preset-meta.js`](../lib/preset-meta.js) | Localizes the shipped display copy of the two WSL presets: on a non-Chinese UI `preset-wsl` / `preset-wsl-exec-host` show their shipped Chinese name and description in English, operator-authored metadata passes through untouched, and a locale switch emits `settings/document-updated` so the client re-reads the roster. |
 | `dsh-plugin-wsl-env/shell-env` | `wsl-shell-env` | [`lib/shell-env.js`](../lib/shell-env.js) | Contributes `DSH_WSL_DISTRO`, `DSH_WSL_SHELL`, `DSH_WSL_HOME` and `DSH_WSL_PORTS` to the managed `DSH_*` namespace, choosing the session workspace's distro (default/pinned facts are probed at mount; other distros are warmed when their session appears). The port list is a snapshot per active distro, refreshed every `portsRefreshMs` (10000 by default), so a server started moments ago may not be listed yet. |
 | `dsh-plugin-wsl-env/preflight` | `wsl-preflight` | [`lib/preflight.js`](../lib/preflight.js) | Runs the environment advisory at session start — and, with `startup: true` (the default), once at plugin load — surfacing the doctor-style verdict as a non-gating warning. |
 | `dsh-plugin-wsl-env/worktree-grants` | `wsl-worktree-grants` | [`lib/worktree-grants.js`](../lib/worktree-grants.js) | Linked-worktree shared Git-directory grants for WSL sessions: the distro-side mirror of upstream `sandbox-policy-git` (whose win32 gate skips Windows hosts while this plugin's distro bwrap honors additional writable roots). Registers through `ctx.sandboxPolicy.registerWritableRoot`, following and releasing with the Session's directory; advisory, never blocks a command. |
@@ -119,7 +120,7 @@ The environment is per session, not per process:
 | `subprocess-wsl` | at the app level, called the composition; the shipped `subprocess` row is disabled | because no session identity reaches the terminal controller, see below |
 | `workspace-files` | shipped, not replaced | its client half is the browser `file` resource provider the Sidebar previews need; it reads WSL paths through the routed root filesystem |
 | `fs-routing` | at the app level; the shipped `fs-sandbox` row is disabled | the root `ctx.fs` is session-less, and its write fence has no root-plane consumers |
-| `directory-picker-wsl`, `wsl-shell-env`, `auto-preset`, `wsl-preflight`, `wsl-update-check`, `wsl-cwd-prompt`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`, `wsl-policy`, `wsl-env-client-host` | at the app level | they answer questions that are not scoped to a single preset; `shell-env` resolves its facts per session workspace, and the advisory/diagnosis rows must answer even when a session never opens |
+| `directory-picker-wsl`, `wsl-shell-env`, `auto-preset`, `wsl-preset-meta`, `wsl-preflight`, `wsl-update-check`, `wsl-cwd-prompt`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`, `wsl-policy`, `wsl-env-client-host` | at the app level | they answer questions that are not scoped to a single preset; `shell-env` resolves its facts per session workspace, and the advisory/diagnosis rows must answer even when a session never opens |
 | `wsl-doctor-tool` | inside `preset-wsl` (model-facing) | the tool surface follows the preset: a session on a Windows folder keeps the shipped tools |
 
 The preset mount requires the isolate realms. Without them the registry rejects the
@@ -255,7 +256,7 @@ distro, and the argv is the same either way:
 ```text
 wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
   --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent \
-  [--tmpfs /tmp --tmpfs /dev/shm --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt]  [--tmpfs <dir> --remount-ro <dir> ...] [--ro-bind /dev/null <file> ...]  --  <shell> -lc <cmd>
+  [--tmpfs /tmp --tmpfs /dev/shm --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt --dir /mnt/wsl --ro-bind-try /mnt/wsl/resolv.conf /mnt/wsl/resolv.conf --remount-ro /mnt]  [--tmpfs <dir> --remount-ro <dir> ...] [--ro-bind /dev/null <file> ...]  --  <shell> -lc <cmd>
 ```
 
 By default the profile wraps the session's resident agent ONCE, under
@@ -270,11 +271,14 @@ These are the same arguments DSH's Linux runner uses (`dsh-sandbox-local`), so t
 behaviour and the error messages match a Linux host. The function
 `bwrapProfileArgs` in [`lib/bwrap.js`](../lib/bwrap.js) builds them — the
 peer-free builder every confinement site composes from. The trailing
-`[--tmpfs /mnt]` is the `maskWindowsDrive` option: when it is on, the Windows
-drive is shadowed by an empty tmpfs in every confined profile, so its files
-cannot be read or exfiltrated and its executables cannot be launched through
-interop. The option is off by default; [CONFIGURATION.md](CONFIGURATION.md) lists
-the row keys, and `lib/sandbox-core.js` states its honest ceiling.
+`[--tmpfs /mnt …]` is the `maskWindowsDrive` option: when it is on, the Windows
+drives are shadowed by an empty tmpfs in every confined profile, and only
+WSL's generated `/mnt/wsl/resolv.conf` is re-bound read-only so the default
+`/etc/resolv.conf` symlink keeps resolving and confined commands keep DNS. The
+Windows drive files cannot be read or exfiltrated and its executables cannot
+be launched through interop. The option is off by default;
+[CONFIGURATION.md](CONFIGURATION.md) lists the row keys, and
+`lib/sandbox-core.js` states its honest ceiling.
 
 The optional `--bind <root> <root>` pairs come from the row's `writableRoots`
 and the shared policy's `additionalWritableRoots`. `lib/writable-roots.js`
@@ -434,8 +438,9 @@ distro can still run a Windows program through WSL interop, for example
 `/mnt/c/.../*.exe`. Bubblewrap does not govern that process.
 
 `maskWindowsDrive` or the `masked` and `disabled` `interopVisibility` stances
-shadow `/mnt` in confined commands, a narrowing rather than a closure. Other
-mounts and unrestricted file reads are not covered by the mask, and `binfmt`
+shadow the Windows drives under `/mnt` in confined commands (only WSL's
+`/mnt/wsl/resolv.conf` stays readable), a narrowing rather than a closure. Other
+surfaces and unrestricted file reads are not covered by the mask, and `binfmt`
 interop dispatches on file *content*, so a command
 that can write the workspace can still write a PE there and have it launched as
 a Windows process. Either way the provider reports `partial`. Disabling WSL
@@ -721,6 +726,7 @@ src/policy-route.ts          the panel's security/cache policy route over /api
 src/ports.ts                 the listening-port snapshot behind DSH_WSL_PORTS
 src/preflight.ts             session-start environment advisories
 src/preset-choice.ts         whether a new session adopts the WSL preset (pure)
+src/preset-meta.ts           localized display metadata for the WSL presets
 src/probe-cache.ts           which probe verdicts may be remembered (pure)
 src/provider-common.ts       distro, home, runtime and writable-root helpers
 src/provider-marker.ts       Symbol.for prototype brand identifying plugin-owned
@@ -770,6 +776,8 @@ src/terminal-route.ts        which execution world a terminal launch belongs to 
 src/update-check.ts          the once-a-day update notice (fact store +
                              host-delegated check)
 src/watcher.ts               in-distro file watching for WslFileSystem.watch
+src/windows-path-core.ts     pure WSL <-> mapped Windows drive conversion shared by host and browser
+src/windows-paths.ts         mapped-drive detection, authenticated view route, and prompt guidance
 src/worktree-grants.ts       distro-side linked-worktree shared .git writable-root
                              grants via ctx.sandboxPolicy
 src/writable-roots.ts        writableRoots / additionalWritableRoots resolution,

@@ -87,6 +87,7 @@ Open any WSL distro folder as the workspace, e.g. `\\wsl.localhost\ubuntu\home\y
 
 - **Session-scoped routing**: directory picker, shell commands, file tools, and search route into that distro, while Windows folders opened in another session stay on the host.
 - **Login shell & unified coordinates**: commands execute in the distro's login shell; `/home/you/x` and `\\wsl.localhost\ubuntu\home\you\x` address the exact same file.
+- **Windows mapped-drive previews**: when Windows maps a drive letter (for example `Z:`) to the distribution's root, the plugin detects it and gives WSL sessions the mapped spelling for user-facing file links. Existing replies whose WSL links were not rewritten also get a row below the answer listing each `Z:\…` target; clicking one opens it in the regular right-sidebar document preview. With no mapping, ordinary WSL links stay unchanged.
 - **In-distro GUI terminal**: **New terminal** opens a Linux shell in the matching distro and workspace directory.
 - **Dev-server awareness**: listening ports are surfaced in `DSH_WSL_PORTS` so the model can return clickable localhost URLs (forwarded by WSL 2).
 - **Three permission modes**: `read-only`, `workspace-write` (default), and `danger-full-access`; only `danger-full-access` runs unconfined.

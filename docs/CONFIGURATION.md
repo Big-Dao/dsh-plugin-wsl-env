@@ -14,7 +14,7 @@ A profile layer can target a top-level row by `id`. Plugin rows at that level
 include `fs-routing`, `directory-picker-wsl`, `subprocess-wsl`, `sandbox-wsl`,
 `wsl-shell-env`,
 `wsl-preflight`, `auto-preset`, `wsl-cwd-prompt`, `wsl-worktree-grants`,
-`wsl-update-check`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`,
+`wsl-update-check`, `wsl-preset-meta`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`,
 `wsl-policy`, `wsl-env-client-host`, and `preset-wsl`. The `wsl-shell`, `wsl-fs` and
 `wsl-doctor-tool` rows are nested inside `preset-wsl.config.plugins`; a profile
 entry targeting those ids directly is ignored with a `patch: entry <id> not
@@ -122,7 +122,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 
 Supported edits are `--distro`, `--session-sandbox`, `--sandbox`,
 `--mask-windows-drive`, `--interop-visibility`, `--network-isolation`, `--socket-isolation`, `--strict`, `--agent-backend`, `--deny-reads` and
-`--writable-roots`. Without `--out`, the helper
+`--writable-roots`, `--display-name`, and `--description`. Without `--out`, the helper
 prints the full `preset-wsl` block to merge into the profile manually. Use
 `pnpm run preset --check <file>` to detect profile layers that target nested
 rows directly; on detecting them it prints the block to use. `--out` replaces
@@ -134,6 +134,19 @@ To edit the preset manually, replace the entire `preset-wsl` row. Its config is
 not deep-merged: preserve `id`, `order`, and every item in `plugins`. Copy the
 current block from the profile's `cordis.patch.yml`, then change the nested
 values. Re-copy it after a plugin upgrade that changes the preset.
+
+### Preset display name
+
+`preset-wsl` and the experimental `preset-wsl-exec-host` declarations carry
+Chinese `name`/`description` copy. The upstream preset registry does not translate
+user-authored metadata, so the plugin's own `wsl-preset-meta` row displays those
+**shipped Chinese labels** in English on a non-Chinese UI (for example
+`Standard mode (WSL)`); a Chinese UI keeps them as declared, and switching the
+language refreshes the picker and session header without a restart. Operator-authored
+`name`/`description` values are never rewritten. To pin custom display copy, run
+`pnpm run preset --display-name 'Standard mode (WSL)' --description '…'` to generate
+the full-row override block (all other keys still need to carry the preset's complete
+config as described above).
 
 ### `wsl-shell`
 
@@ -147,7 +160,7 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 | `sessionSandbox` | `false`; shipped `auto` | `auto` (shipped default) runs the session in a persistent systemd user scope when systemd and Linger are ready, and falls back to per-command `bwrap` confinement otherwise. `true` requires the scope strictly (`agent: true`, systemd as PID 1, `systemd-run`, and `loginctl enable-linger <user>`). `false` always uses a per-command sandbox. The result reports `sessionScope: 'session'` or `'per-command'`. |
 | `sandbox` | `true` | Confine commands with `bwrap`. A missing or unusable `bwrap` fails closed. `false` runs commands without confinement. |
 | `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. When set, this takes precedence over `maskWindowsDrive`. See [Windows interop](#windows-interop). |
-| `maskWindowsDrive` | `false` | For confined commands, mount an empty tmpfs over `/mnt`. See [Windows interop](#windows-interop). |
+| `maskWindowsDrive` | `false` | For confined commands, shadow the Windows drives under `/mnt` with an empty tmpfs, re-binding only WSL's generated `/mnt/wsl/resolv.conf` read-only. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` | Which socket surfaces a confined process cannot reach: `off`, `session-bus`, or `strict`. See [Socket isolation](#socket-isolation). |
 | `networkIsolation` | `inherit` | Network namespace policy for confined commands: `inherit` (share the distro network stack) or `none` (pass `--unshare-net` to `bwrap`, leaving loopback only). Applied identically across resident, one-shot fallback, and session-runtime profiles; with `sessionSandbox` active, `none` derives its own session runtime. Inert under `danger-full-access` and `sandbox: false`. While Windows interop stays reachable, `enforcement` remains `partial`. |
 | `denyReads` | `[]` | Distro paths hidden from a confined session (`~` allowed). Commands see an empty read-only directory or a file whose content cannot be read — a plane that takes `interopVisibility: masked` plus `socketIsolation: strict` as its precondition, so under the default configuration only the direct read is stopped; the read and list tools report `FS_READ_DENIED` for a listed path, and the search tool refuses a search whose target is one. The listed paths have to lie on the distro's own file system; a path on the Windows drive is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
@@ -166,7 +179,7 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 | `restrictToDistro` | `true` (shipped) | With a pinned distro, refuse paths in another distro's share with `FS_OUTSIDE_DISTRO`. |
 | `sandbox` | `true` | Check writes against the sandbox policy. Confined writes fail closed if `bwrap` is unavailable. |
 | `sessionSandbox` | `false`; shipped `auto` | Use the same session runtime as `wsl-shell`. `auto` (shipped default) falls back to a per-policy confined resident when the session runtime is unavailable. |
-| `maskWindowsDrive` | `false` | Hide `/mnt` from confined mutations. Reads are unaffected. |
+| `maskWindowsDrive` | `false` | Hide the Windows drives under `/mnt` from confined mutations (only `/mnt/wsl/resolv.conf` is re-bound read-only). Reads are unaffected. |
 | `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. Same key as on `wsl-shell`; when set it takes precedence over this row's `maskWindowsDrive` and applies to confined writes and their session runtime. Keep both rows' effective value equal, or the command and write planes get separate runtimes. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` | Same stance as on `wsl-shell`; the confined write resident and its session runtime use it. Keep the command, write and routing rows equal. See [Socket isolation](#socket-isolation). |
 | `denyReads` | `[]` | Distro paths hidden from this row's file tools (`~` allowed). The read and list tools report `FS_READ_DENIED` for a listed path and the mutation tools refuse it too; `listDir` omits listed children. The confined write resident carries the same masks, so it shares the command plane's mount table. An entry on a case-insensitive file system (a Windows drive, say) is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
@@ -277,7 +290,7 @@ field value uses its schema default.
 | `distro` | `''` (shipped) | Empty or `auto` routes each UNC path to its named distro. `default` selects WSL's default distro; a name pins the route. |
 | `wslPath` | `wsl.exe` (shipped) | Path to `wsl.exe`, used to resolve the default distro. |
 | `sandbox` | `true` (shipped) | Check routed mutations against `ctx.sandboxPolicy`; fail closed if `bwrap` is unavailable. The row reports `sandboxMode: undefined` whether the fence is enabled or disabled. |
-| `maskWindowsDrive` | `false` (shipped) | Hide `/mnt` from confined routed mutations. |
+| `maskWindowsDrive` | `false` (shipped) | Hide the Windows drives under `/mnt` from confined routed mutations (only `/mnt/wsl/resolv.conf` is re-bound read-only). |
 | `socketIsolation` | `off` (shipped) | Same stance for the routed root's per-policy confined resident. See [Socket isolation](#socket-isolation). |
 | `restrictToDistro` | `true` (shipped) | Refuse paths in another distro's share when `distro` is pinned. |
 | `watchMaxDepth` | `0` (shipped) | Watch the full tree. A positive depth uses bounded polling. |
@@ -341,6 +354,9 @@ takes no configuration.
 | | `portsRefreshMs` | `10000` | Listening-port snapshot interval, in milliseconds; floored at 1000 — smaller values are treated as 1000. |
 | | `wslPath` | `wsl.exe` | The `wsl.exe` this row's probes and port scans run through. Set it to the same transport the `wsl-shell`/`wsl-fs` rows use, so the scans share those rows' resident instead of forking a second one per distro under the stock executable. |
 | `wsl-cwd-prompt` | `enabled` | `true` (shipped) | Rewrite the runtime context's working-directory entry to the distro's POSIX form. |
+| `wsl-windows-paths` | `enabled` | `true` | Detect Windows drive letters mapped to WSL roots (`Win32_MappedLogicalDisk`), publish the current view at `GET /api/wsl-env/windows-paths`, add one runtime-context note for WSL sessions, and let the below-answer preview strip list the Windows drive spelling of links in existing replies. Disabling it removes both the note and the mapped-link strip. |
+| | `refreshMs` | `5000` | How long the Host reuses one detection result, in milliseconds; the browser's `refresh=1` forces a probe. |
+| | `probeTimeoutMs` | `8000` | Timeout for one PowerShell probe, in milliseconds. A failed probe keeps the previous good mappings and records `error`; with no mapping the strip stays hidden. |
 | `wsl-update-check` | `enabled` | `true` | Whether the plugin checks the app's plugin manager for a newer stable release. The result is served as `DSH_WSL_PLUGIN_UPDATE`; the background check never installs (the panel's one-click upgrade is a separate explicit POST). |
 | | `intervalMs` | `86400000` | Check interval, in milliseconds (first check 2–10 minutes after startup); floored at one minute. |
 | `wsl-plugin-update` | `cacheMs` | `600000` | How long the panel's version answer stays fresh, in milliseconds. The card shows the installed/running plugin versions and the newest installable stable release; **一键升级** calls the host plugin manager's `updateBundle` only on a click. |
@@ -349,7 +365,7 @@ takes no configuration.
 | | `denyReads` | `[]` | Distro paths hidden from confined commands dispatched through `ctx.sandbox`; kept synchronized with `wsl-shell`/`wsl-fs`/`subprocess-wsl`. |
 | | `socketIsolation` | `'off'` | Socket masking stance inside distro `bwrap` (`off` / `session-bus` / `strict`). |
 | | `interopVisibility` | — (follows `maskWindowsDrive`) | WSL interop visibility (`visible` / `masked` / `disabled`); overrides `maskWindowsDrive` when set. |
-| | `maskWindowsDrive` | `false` | Whether `/mnt` Windows drives are masked inside distro `bwrap`. |
+| | `maskWindowsDrive` | `false` | Whether `/mnt` Windows drives are masked inside distro `bwrap` (only `/mnt/wsl/resolv.conf` is re-bound read-only). |
 | | `runnerCommand` | `[]` | The host chain's runner override, forwarded unchanged to the shipped `LocalSandboxProvider`; non-empty skips the platform-chain selection and its probes, and then `runnerFailureSignatures` is required. |
 | | `runnerFailureSignatures` | `[]` | The stderr substrings a host runner prints when it refuses its own profile; required with `runnerCommand`. |
 | | `probeTimeoutMs` | `5000` | Per-probe timeout for the host chain, in milliseconds. |
@@ -432,14 +448,23 @@ and confined writes; it does not itself disable Windows interop. If unset,
 | Value | Effect |
 |---|---|
 | `visible` | Leaves `/mnt` visible. Confined commands can read Windows files and launch Windows executables through WSL interop. |
-| `masked` | Mounts an empty tmpfs over `/mnt` in confined profiles. Commands cannot access paths under `/mnt`; other mounts and unrestricted file reads are not covered. |
+| `masked` | Mounts an empty tmpfs over `/mnt` in confined profiles and re-binds WSL's generated `/mnt/wsl/resolv.conf` read-only. Commands cannot access the Windows drives or other mounts under `/mnt`, while the default `/etc/resolv.conf` symlink still resolves; unrestricted file reads are not covered. |
 | `disabled` | Applies the same `/mnt` mask as `masked`; it does not disable interop or edit `wsl.conf`. Configure the distro separately as described below. |
 
 **The mask is a command-path boundary, not a filesystem boundary.** Confined
-commands cannot see `/mnt`; the file tools' unrestricted read side still
+commands cannot see the Windows drives or other mounts under `/mnt` (only WSL's
+`/mnt/wsl/resolv.conf` is the exception); the file tools' unrestricted read side still
 reaches `/mnt/c` through the shared read agent (the "Unrestricted read" row
 below is the same fact, stated per surface). Do not read `masked` as "the
 distro cannot reach Windows".
+
+`/mnt/wsl/resolv.conf` is WSL's own generated DNS configuration, not a Windows
+drive. The default `/etc/resolv.conf` is a symlink to it, so a bare tmpfs over
+all of `/mnt` made the link dangle and every confined command lost name
+resolution. The confined profile therefore re-binds just that file read-only
+inside an empty `/mnt/wsl` directory; the rest of `/mnt/wsl`, `/mnt/wslg`, and
+every Windows drive stay hidden, so their Windows programs cannot be read or
+launched.
 
 The other way round, `visible` (the default) means a confined command can read
 any file of the distro through a Windows program, a path on the `denyReads`
@@ -462,7 +487,7 @@ ends up executing on Windows.
 
 | Surface | `visible` (default) | `masked` | distro-level `enabled=false` |
 |---|---|---|---|
-| Confined command (`wsl-shell`) | reads Windows files and launches Windows executables under `/mnt` | `/mnt` is an empty tmpfs in the profile: path operations under it fail | interop is refused by the distro itself; `/mnt` visibility still follows the mask above |
+| Confined command (`wsl-shell`) | reads Windows files and launches Windows executables under `/mnt` | `/mnt` is an empty tmpfs in the profile (only `/mnt/wsl/resolv.conf` is re-bound read-only): Windows drive path operations fail while DNS keeps working | interop is refused by the distro itself; `/mnt` visibility still follows the mask above |
 | Confined write (`wsl-fs`) | the write policy checks the target; `/mnt` visibility plays no role | the same mask applies to the write profile | unchanged — the write boundary was never interop-dependent |
 | Unrestricted read (shared read agent) | reads `/mnt` freely | **not covered**: the mask lives in confined profiles only, the read agent still sees `/mnt` | **not governed by the plugin** |
 | Windows-side host operation | reachable through `/mnt` | **still reachable**: `binfmt_misc` dispatches by file content, so a Windows executable copied into the workspace runs anyway (`enforcement: partial`) | the only real closure — and it is a manual `wsl.conf` step |
@@ -661,7 +686,7 @@ file checks reach it. Measured: in a profile that masks a key directory, `cat`
 reports `No such file` while `powershell.exe` in the same profile prints the
 file. The list holds for commands only when both of these are true:
 
-- `interopVisibility: masked` — `/mnt` is hidden as a whole, so the drive's
+- `interopVisibility: masked` — the Windows drives under `/mnt` are hidden as a whole (only WSL's generated `/mnt/wsl/resolv.conf` stays readable), so the drive's
   `.exe` files are out of reach. Or interop is closed in the distro
   (`[interop] enabled=false` in `/etc/wsl.conf`, then `wsl.exe --shutdown`)
   and this row declares `interopVisibility: disabled`;

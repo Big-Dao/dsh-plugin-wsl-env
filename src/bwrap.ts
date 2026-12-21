@@ -53,7 +53,10 @@ export interface BwrapProfileOptions {
    * caller forwards the same path to the script as `DSH_AGENT_RUN_DIR`.
    */
   privateRunDir?: string;
-  /** Shadow `/mnt` with an empty tmpfs. */
+  /**
+   * Shadow the Windows drives under `/mnt` with an empty tmpfs while keeping
+   * WSL's generated `/mnt/wsl/resolv.conf` readable inside the profile.
+   */
   maskWindowsDrive?: boolean;
   /**
    * Workspace-write binds the real `/tmp` read-write instead of mounting an
@@ -140,7 +143,11 @@ export interface BwrapProfileOptions {
  * read-only root, shadowing the Windows drive: the drive's files disappear
  * from the command's view, which severs interop as a side effect — a Windows
  * executable on the drive can no longer be reached to launch, and the drive's
- * data cannot be read or exfiltrated. It is a narrowing, not a closure: a
+ * data cannot be read or exfiltrated. Only WSL's generated
+ * `/mnt/wsl/resolv.conf` is re-bound read-only, because the default
+ * `/etc/resolv.conf` symlink points at it and a bare tmpfs over `/mnt` made
+ * every confined command lose DNS (#161); the rest of `/mnt` stays hidden. It
+ * is a narrowing, not a closure: a
  * command may still WRITE an executable into the workspace and run it
  * (binfmt interop dispatches on file content, not location), so `enforcement`
  * stays `partial` — see `lib/sandbox.js`.
@@ -238,7 +245,14 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
   }
   if (interopMasked) args.push("--tmpfs", "/run/WSL", "--remount-ro", "/run/WSL");
   if (options.maskWindowsDrive) {
-    args.push("--tmpfs", "/mnt", "--remount-ro", "/mnt");
+    // A bare tmpfs over `/mnt` also hides WSL's own `/mnt/wsl/resolv.conf`;
+    // the default `/etc/resolv.conf` symlink then dangles and confined
+    // commands lose name resolution (#161). `bwrap` resolves bind sources
+    // from the original root, so the generated file can be re-bound after
+    // the tmpfs is mounted. Keep just that file (not the rest of
+    // `/mnt/wsl`, which may carry other mounts) and skip it when this distro
+    // has no generated resolver file (`--ro-bind-try`).
+    args.push("--tmpfs", "/mnt", "--dir", "/mnt/wsl", "--ro-bind-try", "/mnt/wsl/resolv.conf", "/mnt/wsl/resolv.conf", "--remount-ro", "/mnt");
   }
   // The deny masks come after every writable bind, like the socket masks: a
   // grant that is an ancestor of a denied path must not re-expose it. A

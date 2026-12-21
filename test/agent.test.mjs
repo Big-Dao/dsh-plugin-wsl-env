@@ -1149,10 +1149,19 @@ checkReg("the profile option shadows /mnt after the read-only root", () => {
   const mnt = masked.indexOf("/mnt");
   assert.ok(mnt > masked.indexOf("--ro-bind"), "the mask must follow the root bind to shadow the drive");
   assert.equal(masked[mnt - 1], "--tmpfs", "the mask is an empty tmpfs, not a bind");
+  assert.deepEqual(
+    masked.slice(mnt - 1),
+    ["--tmpfs", "/mnt", "--dir", "/mnt/wsl", "--ro-bind-try", "/mnt/wsl/resolv.conf", "/mnt/wsl/resolv.conf", "--remount-ro", "/mnt"],
+    "only WSL's generated resolv.conf is re-bound read-only after the mask, so confined DNS keeps working (#161)",
+  );
   const unmasked = bwrapProfileArgs({ mode: "read-only", workspaceRoot: "/" });
   assert.equal(unmasked.includes("/mnt"), false, "the default leaves the drive visible");
   const write = bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/w" }, { maskWindowsDrive: true });
-  assert.deepEqual(write.slice(-4), ["--tmpfs", "/mnt", "--remount-ro", "/mnt"], "the mask is last, shadowing whatever the root bind mounted, and read-only so a write names the refusal");
+  assert.deepEqual(
+    write.slice(-9),
+    ["--tmpfs", "/mnt", "--dir", "/mnt/wsl", "--ro-bind-try", "/mnt/wsl/resolv.conf", "/mnt/wsl/resolv.conf", "--remount-ro", "/mnt"],
+    "the mask is last, shadowing whatever the root bind mounted, keeps the WSL resolver file readable, and is read-only so a write names the refusal",
+  );
 });
 
 checkReg("realTmp binds the real temp areas the fence grants instead of ephemeral tmpfses", () => {

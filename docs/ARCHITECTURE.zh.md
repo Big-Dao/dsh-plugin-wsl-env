@@ -43,6 +43,7 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 | `dsh-plugin-wsl-env/picker` | `WslDirectoryPicker` | [`lib/picker.js`](../lib/picker.js) | 双环境目录选择器：呈现聚合根视图，包含 Windows 分支（各磁盘盘符）与 WSL 分支（各已安装发行版）；发行版目录层级在内部直接枚举（优先调用驻留 agent 的目录遍历能力，不可用时回退单次 `wsl.exe`）。 |
 | `dsh-plugin-wsl-env/file-reference-wsl` | `WslFileReferenceService` | [`lib/file-reference-wsl.js`](../lib/file-reference-wsl.js) | 替换随发的 `file-reference-local` 行：宿主机工作区委托给上游 `LocalFileReferenceService`；WSL 工作区经路由后的 `ctx.fs`（发行版内驻留 agent 读取 ext4）维护有界、可失效的索引，沿用上游排序以及符号链接、隐藏项与排除目录规则。 |
 | `dsh-plugin-wsl-env/auto-preset` | `auto-preset` | [`lib/auto-preset.js`](../lib/auto-preset.js) | 按工作区坐标选择环境 preset：合规发行版目录绑定 `wsl`；Windows 原生目录或 Windows 访问目录只有在操作者通过客户端阻塞式同意对话框明确批准该路径（`wslWindowsWorkspaces`）后才允许 `wsl`，否则在首次挂载前改用宿主 preset 并纠正实时会话。显式选择的其他非 WSL preset 保持不变。 |
+| `dsh-plugin-wsl-env/preset-meta` | `wsl-preset-meta` | [`lib/preset-meta.js`](../lib/preset-meta.js) | 本地化两个 WSL preset 的随包显示文案：非中文界面把 `preset-wsl` / `preset-wsl-exec-host` 的随包中文名称与描述显示为英文，操作者自定义的元数据保持原样；语言切换时通过 `settings/document-updated` 触发客户端重读 roster。 |
 | `dsh-plugin-wsl-env/shell-env` | `wsl-shell-env` | [`lib/shell-env.js`](../lib/shell-env.js) | 向受管 `DSH_*` 命名空间注入 `DSH_WSL_DISTRO`、`DSH_WSL_SHELL`、`DSH_WSL_HOME` 与 `DSH_WSL_PORTS`，并按工作区确定目标发行版（默认及固定发行版信息在挂载时探测，其余发行版在相应会话创建时按需预热）。端口列表为各活跃发行版的快照，按 `portsRefreshMs`（默认 10000 ms）周期刷新，刚启动的监听端口可能存在短暂延迟。 |
 | `dsh-plugin-wsl-env/preflight` | `wsl-preflight` | [`lib/preflight.js`](../lib/preflight.js) | 在会话启动时运行环境检查——若 `startup: true`（默认开启），也会在插件加载时运行一次——将 doctor 检查结果作为非阻断警告输出。 |
 | `dsh-plugin-wsl-env/worktree-grants` | `wsl-worktree-grants` | [`lib/worktree-grants.js`](../lib/worktree-grants.js) | 为 WSL 会话中的 Git linked worktree 授权共享 Git 目录写入权限：对应上游 `sandbox-policy-git` 在发行版侧的实现（上游受 `win32` 平台判断限制跳过宿主执行，而本插件的发行版 bwrap 支持登记额外可写根）。通过 `ctx.sandboxPolicy.registerWritableRoot` 注册并随会话生命周期同步释放；该机制仅作权限建议，不阻断命令运行。 |
@@ -74,7 +75,7 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 | `subprocess-wsl` | 位于应用层（组合根平面），禁用内置 `subprocess` 行 | 会话上下文无法传递至终端控制器（见下文） |
 | `workspace-files` | 保留宿主内置行不替换 | 其客户端半边提供侧边栏预览所需的浏览器 `file` 资源服务；后端通过经路由的根文件系统读取 WSL 路径 |
 | `fs-routing` | 位于应用层，禁用内置 `fs-sandbox` 行 | 根平面 `ctx.fs` 无会话归属，且内置写围栏在根平面无调用方 |
-| `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preflight`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-env-client-host` | 位于应用层 | 服务职责跨越单一 preset 边界：`shell-env` 按会话工作区动态解析环境变量，而提示、诊断与面板入口在无活跃会话时也必须可用 |
+| `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preset-meta`、`wsl-preflight`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-env-client-host` | 位于应用层 | 服务职责跨越单一 preset 边界：`shell-env` 按会话工作区动态解析环境变量，而提示、诊断与面板入口在无活跃会话时也必须可用 |
 | `wsl-doctor-tool` | 位于 `preset-wsl` 内（面向模型） | 工具面随 preset 切换：Windows 目录会话继续保留宿主内置工具集 |
 
 preset 挂载依赖隔离域支持；若缺失隔离域，registry 会以 `Preset services require isolate realms: shell, fs` 报错拒绝注册。
@@ -128,14 +129,14 @@ agent preset 在各自隔离域中运行服务：preset registry 通过 `createS
 ```text
 wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
   --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent \
-  [--tmpfs /tmp --tmpfs /dev/shm --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt]  [--tmpfs <dir> --remount-ro <dir> ...] [--ro-bind /dev/null <file> ...]  --  <shell> -lc <cmd>
+  [--tmpfs /tmp --tmpfs /dev/shm --bind <workspace> <workspace> [--bind <root> <root> ...]]  [--tmpfs /mnt --dir /mnt/wsl --ro-bind-try /mnt/wsl/resolv.conf /mnt/wsl/resolv.conf --remount-ro /mnt]  [--tmpfs <dir> --remount-ro <dir> ...] [--ro-bind /dev/null <file> ...]  --  <shell> -lc <cmd>
 ```
 
 在默认配置下，该 profile 仅在 `systemd-run --user --scope` 下包裹会话驻留 agent 一次，命令执行时的实际 argv 仅为：
 `bwrap … --die-with-parent --bind /tmp /tmp --bind /dev/shm /dev/shm --bind <workspace> <workspace> -- sh agent.sh`。
 此时不再启用 `--unshare-pid` 与单命令隔离的 tmpfs，因此后台进程可以存活，`/tmp` 与 `/dev/shm` 直接对应发行版真实的临时目录，且 `ps` 可观测同会话进程；而上述单命令 `argv` 形式仍用于 `sessionSandbox: false` 及一次性回退路径。
 
-上述挂载与命名空间参数对齐 DSH Linux runner（`dsh-sandbox-local`），从而确保沙箱行为及拒绝提示与 Linux 原生环境一致。参数统一由无 peer 依赖的 [`lib/bwrap.js`](../lib/bwrap.js) 中的 `bwrapProfileArgs` 构造，供所有隔离入口共享调用。末尾的 `[--tmpfs /mnt]` 对应 `maskWindowsDrive` 选项：启用后将在每个受限 profile 中以空 tmpfs 遮蔽 `/mnt`，阻止受限命令读取或外泄 Windows 盘符数据以及通过互操作启动 `.exe`（默认关闭；配置项详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)，真实有效上限详见 `lib/sandbox-core.js`）。
+上述挂载与命名空间参数对齐 DSH Linux runner（`dsh-sandbox-local`），从而确保沙箱行为及拒绝提示与 Linux 原生环境一致。参数统一由无 peer 依赖的 [`lib/bwrap.js`](../lib/bwrap.js) 中的 `bwrapProfileArgs` 构造，供所有隔离入口共享调用。末尾的 `[--tmpfs /mnt …]` 对应 `maskWindowsDrive` 选项：启用后将在每个受限 profile 中以空 tmpfs 遮蔽 `/mnt`，并只读回绑 WSL 生成的 `/mnt/wsl/resolv.conf`——否则默认的 `/etc/resolv.conf` 软链会悬空、受限命令全部丢失 DNS；Windows 盘符里的数据仍被遮蔽，受限命令无法读取或外泄，也不能通过互操作启动其中的 `.exe`（默认关闭；配置项详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)，真实有效上限详见 `lib/sandbox-core.js`）。
 
 可选参数 `--bind <root> <root>` 来自配置项 `writableRoots` 与共享策略的 `additionalWritableRoots`。[`lib/writable-roots.js`](../lib/writable-roots.js) 负责解析所有条目（支持 `~` 展开及 UNC/Linux 路径格式）、剔除已位于工作区、`/tmp` 或 `/dev/shm` 内或被其他授权包含的冗余路径，并对每个进程执行一次物理目录存在性校验。最终生成同一份有效可写根列表，分别注入命令 profile、受限写入驻留 agent 与会话运行时，并纳入后两者的缓存键中（因为挂载视图在 agent 生命周期内固定不变）。
 
@@ -168,7 +169,7 @@ wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
 
 `WslSandbox` 始终对外上报 `enforcement: partial` 而非 `full`，原因在于发行版内部进程仍可通过 WSL interop 执行 `/mnt/c/.../*.exe` 等 Windows 可执行文件，`bubblewrap` 无法管辖宿主侧创建的 Windows 进程。
 
-配置 `maskWindowsDrive` 或将 `interopVisibility` 设为 `masked`/`disabled` 会在受限命令的挂载视图中遮蔽 `/mnt`，但这仅收窄暴露面而非彻底封锁：其余挂载路径与非受限的文件读取不受影响，且 Linux 内核的 `binfmt` 互操作依据文件*内容*分派执行，具备工作区写权限的命令仍可写入 PE 可执行文件并作为 Windows 进程启动。因此，提供者均保持上报 `partial`。彻底禁用 WSL 互操作需修改发行版级配置文件 `wsl.conf`（`[interop] enabled=false`），`disabled` 选项不会代为修改该系统配置。遮蔽状态会在执行结果的 sandbox 信息中上报为 `windowsDrive: "masked"`（或 `"visible"`），但该扩展字段仅存在于结果对象与测试断言中——当前固定版本 Harness 的 sandbox 类型及模型侧注记仅传递 `mode`、`denied`、`enforcement` 与 `runnerFailed`，不会传入模型上下文。
+配置 `maskWindowsDrive` 或将 `interopVisibility` 设为 `masked`/`disabled` 会在受限命令的挂载视图中遮蔽 `/mnt` 下的 Windows 盘（仅只读保留 WSL 的 `/mnt/wsl/resolv.conf`），但这仅收窄暴露面而非彻底封锁：其他访问面与非受限的文件读取不受影响，且 Linux 内核的 `binfmt` 互操作依据文件*内容*分派执行，具备工作区写权限的命令仍可写入 PE 可执行文件并作为 Windows 进程启动。因此，提供者均保持上报 `partial`。彻底禁用 WSL 互操作需修改发行版级配置文件 `wsl.conf`（`[interop] enabled=false`），`disabled` 选项不会代为修改该系统配置。遮蔽状态会在执行结果的 sandbox 信息中上报为 `windowsDrive: "masked"`（或 `"visible"`），但该扩展字段仅存在于结果对象与测试断言中——当前固定版本 Harness 的 sandbox 类型及模型侧注记仅传递 `mode`、`denied`、`enforcement` 与 `runnerFailed`，不会传入模型上下文。
 
 执行 `pnpm run probe:sandbox` 可在本地环境中演示该能力边界，并以 `INFO` 级别记录互操作逃逸行为。
 
@@ -353,6 +354,7 @@ src/policy-route.ts          the panel's security/cache policy route over /api
 src/ports.ts                 the listening-port snapshot behind DSH_WSL_PORTS
 src/preflight.ts             session-start environment advisories
 src/preset-choice.ts         whether a new session adopts the WSL preset (pure)
+src/preset-meta.ts           localized display metadata for the WSL presets
 src/probe-cache.ts           which probe verdicts may be remembered (pure)
 src/provider-common.ts       distro, home, runtime and writable-root helpers
 src/provider-marker.ts       Symbol.for prototype brand identifying plugin-owned
@@ -402,6 +404,8 @@ src/terminal-route.ts        which execution world a terminal launch belongs to 
 src/update-check.ts          the once-a-day update notice (fact store +
                              host-delegated check)
 src/watcher.ts               in-distro file watching for WslFileSystem.watch
+src/windows-path-core.ts     pure WSL <-> mapped Windows drive conversion shared by host and browser
+src/windows-paths.ts         mapped-drive detection, authenticated view route, and prompt guidance
 src/worktree-grants.ts       distro-side linked-worktree shared .git writable-root
                              grants via ctx.sandboxPolicy
 src/writable-roots.ts        writableRoots / additionalWritableRoots resolution,

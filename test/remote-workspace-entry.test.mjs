@@ -28,8 +28,8 @@ test("remote workspace entry rejects Windows/non-WSL inputs and conflicting mapp
 });
 
 test("default remote workspace store stays under DSH_HOME or user home", () => {
-  assert.equal(defaultRemoteWorkspaceStore({ DSH_HOME: "/tmp/dsh-home" }, "/ignored"), "/tmp/dsh-home/remote-workspaces");
-  assert.equal(defaultRemoteWorkspaceStore({ DSH_HOME: "  " }, "/home/u"), "/home/u/.dsh/remote-workspaces");
+  assert.equal(defaultRemoteWorkspaceStore({ DSH_HOME: "/tmp/dsh-home" }, "/ignored"), "/tmp/dsh-home/data/client-ui-exec-host/workspaces");
+  assert.equal(defaultRemoteWorkspaceStore({ DSH_HOME: "  " }, "/home/u"), "/home/u/.dsh/data/client-ui-exec-host/workspaces");
 });
 
 test("remote workspace entry rejects a malformed marker and cleans up a failed placeholder", async () => {

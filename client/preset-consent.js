@@ -78,17 +78,17 @@ export function replaceMethod(target, name, wrapped) {
 export const WSL_EXEC_HOST_PRESET = "wsl-exec-host";
 
 /**
- * Whether cwd is a DSH-managed remote workspace placeholder. Only the default
- * internal store name is inferred here; the Host route validates markers.
+ * Whether cwd is a DSH-managed remote workspace placeholder under either the
+ * official client-ui-exec-host store or the plugin's legacy store. The Host
+ * route still validates the marker; this is only the client-side shape check.
  * @param {unknown} value - candidate workspace path.
  * @returns {boolean} true for a remote placeholder path.
  */
 export function isRemoteWorkspacePlaceholderPath(value) {
   if (typeof value !== "string") return false;
   const normalized = value.trim().replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
-  return /(?:^|\\)remote-workspaces\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
+  return /(?:^|\\)(?:remote-workspaces|data\\client-ui-exec-host\\workspaces)\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
 }
-
 /**
  * Native Windows drive or non-WSL UNC path (never a WSL distro share).
  * @param {unknown} value - candidate workspace path.

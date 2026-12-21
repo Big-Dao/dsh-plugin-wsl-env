@@ -10,7 +10,7 @@
  * @module dsh-plugin-wsl-env/remote-workspace-files
  */
 
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -20,10 +20,22 @@ import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 
 const ID_RE = /^[0-9a-f]{16}$/u;
 
-/** Internal default placeholder store beneath the DSH home (no user config needed). */
+/** Placeholder store shared with the official remote-workspace entry. */
 export function defaultRemoteWorkspaceStore(env: Readonly<Record<string, string | undefined>> = process.env, home: string = homedir()): string {
   const dshHome = env.DSH_HOME?.trim() || join(home, ".dsh");
+  return join(dshHome, "data", "client-ui-exec-host", "workspaces");
+}
+
+/** Previous plugin-local store, still read so already-registered workspaces keep working. */
+export function legacyRemoteWorkspaceStore(env: Readonly<Record<string, string | undefined>> = process.env, home: string = homedir()): string {
+  const dshHome = env.DSH_HOME?.trim() || join(home, ".dsh");
   return join(dshHome, "remote-workspaces");
+}
+
+/** Configured store first, then the legacy plugin default for existing placeholders. */
+function remoteWorkspaceReadStores(store: string): string[] {
+  const legacy = legacyRemoteWorkspaceStore();
+  return legacy === store ? [store] : [store, legacy];
 }
 
 /** Empty config means the internal default store; an explicit path overrides it. */
@@ -102,47 +114,62 @@ function parseMarker(value: unknown): RemoteWorkspaceMarker {
  *   its marker is missing, malformed or names another placeholder directory.
  */
 export async function mapRemoteWorkspaceLocalPath(store: string, localPath: string): Promise<RemoteWorkspaceFileLocation | undefined> {
-  let canonicalStore: string;
-  try {
-    canonicalStore = await realpath(store);
-  } catch {
-    return undefined;
-  }
   const absolute = resolve(localPath);
-  const rel = relative(canonicalStore, absolute);
-  if (rel.length === 0) return undefined;
-  if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) return undefined;
-  const parts = rel.split(sep);
-  const id = parts[0] ?? "";
-  const directory = parts[1];
-  if (!ID_RE.test(id) || directory === undefined || directory.length === 0) {
-    throw new RemoteWorkspaceMarkerError(
-      `${JSON.stringify(localPath)} is inside the remote workspace store but is not a workspace placeholder`,
-      "REMOTE_WORKSPACE_UNKNOWN",
-    );
+  for (const candidate of remoteWorkspaceReadStores(store)) {
+    let canonicalStore: string;
+    try {
+      canonicalStore = await realpath(candidate);
+    } catch {
+      continue;
+    }
+    const rel = relative(canonicalStore, absolute);
+    if (rel.length === 0 || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) continue;
+    const parts = rel.split(sep);
+    const id = parts[0] ?? "";
+    const directory = parts[1];
+    // Consumers such as git-root walks probe ancestors like <store>/<id>/.git
+    // or <store>/.git. Those are inside the store but are not placeholders;
+    // only an existing candidate directory can be a broken placeholder.
+    if (directory === undefined || directory.length === 0) continue;
+    if (!ID_RE.test(id)) {
+      throw new RemoteWorkspaceMarkerError(
+        `${JSON.stringify(localPath)} is inside the remote workspace store but is not a workspace placeholder`,
+        "REMOTE_WORKSPACE_UNKNOWN",
+      );
+    }
+    const candidateDirectory = join(canonicalStore, id, directory);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(await readFile(join(canonicalStore, `${id}.json`), "utf8"));
+    } catch {
+      if (!existsSync(candidateDirectory)) continue;
+      throw new RemoteWorkspaceMarkerError(
+        `remote workspace marker ${id}.json is missing or unreadable; add the folder on its host again`,
+        "REMOTE_WORKSPACE_UNKNOWN",
+      );
+    }
+    let marker;
+    try {
+      marker = parseMarker(raw);
+    } catch (error) {
+      if (!existsSync(candidateDirectory)) continue;
+      throw error;
+    }
+    if (marker.directory !== directory) {
+      if (!existsSync(candidateDirectory)) continue;
+      throw new RemoteWorkspaceMarkerError(
+        `placeholder directory ${JSON.stringify(directory)} does not match marker directory ${JSON.stringify(marker.directory)}`,
+        "REMOTE_WORKSPACE_UNKNOWN",
+      );
+    }
+    const relativePath = parts.slice(2).join("/");
+    return {
+      ...marker,
+      relativePath,
+      remotePath: resolveWslWorkspaceFilePath(marker.cwd, relativePath.length === 0 ? "." : relativePath),
+    };
   }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(await readFile(join(canonicalStore, `${id}.json`), "utf8"));
-  } catch {
-    throw new RemoteWorkspaceMarkerError(
-      `remote workspace marker ${id}.json is missing or unreadable; add the folder on its host again`,
-      "REMOTE_WORKSPACE_UNKNOWN",
-    );
-  }
-  const marker = parseMarker(raw);
-  if (marker.directory !== directory) {
-    throw new RemoteWorkspaceMarkerError(
-      `placeholder directory ${JSON.stringify(directory)} does not match marker directory ${JSON.stringify(marker.directory)}`,
-      "REMOTE_WORKSPACE_UNKNOWN",
-    );
-  }
-  const relativePath = parts.slice(2).join("/");
-  return {
-    ...marker,
-    relativePath,
-    remotePath: resolveWslWorkspaceFilePath(marker.cwd, relativePath.length === 0 ? "." : relativePath),
-  };
+  return undefined;
 }
 
 /**
@@ -155,47 +182,61 @@ export async function mapRemoteWorkspaceLocalPath(store: string, localPath: stri
  * @returns mapped metadata, or undefined outside the remote store.
  */
 export function mapRemoteWorkspaceLocalPathSync(store: string, localPath: string): RemoteWorkspaceFileLocation | undefined {
-  let canonicalStore: string;
-  try {
-    canonicalStore = realpathSync(store);
-  } catch {
-    return undefined;
-  }
   const absolute = resolve(localPath);
-  const rel = relative(canonicalStore, absolute);
-  if (rel.length === 0) return undefined;
-  if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) return undefined;
-  const parts = rel.split(sep);
-  const id = parts[0] ?? "";
-  const directory = parts[1];
-  if (!ID_RE.test(id) || directory === undefined || directory.length === 0) {
-    throw new RemoteWorkspaceMarkerError(
-      `${JSON.stringify(localPath)} is inside the remote workspace store but is not a workspace placeholder`,
-      "REMOTE_WORKSPACE_UNKNOWN",
-    );
+  for (const candidate of remoteWorkspaceReadStores(store)) {
+    let canonicalStore: string;
+    try {
+      canonicalStore = realpathSync(candidate);
+    } catch {
+      continue;
+    }
+    const rel = relative(canonicalStore, absolute);
+    if (rel.length === 0 || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) continue;
+    const parts = rel.split(sep);
+    const id = parts[0] ?? "";
+    const directory = parts[1];
+    // Keep ancestor probes for .git (or any other sibling) on the ordinary
+    // local path instead of turning them into a failed Session turn.
+    if (directory === undefined || directory.length === 0) continue;
+    if (!ID_RE.test(id)) {
+      throw new RemoteWorkspaceMarkerError(
+        `${JSON.stringify(localPath)} is inside the remote workspace store but is not a workspace placeholder`,
+        "REMOTE_WORKSPACE_UNKNOWN",
+      );
+    }
+    const candidateDirectory = join(canonicalStore, id, directory);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(join(canonicalStore, `${id}.json`), "utf8"));
+    } catch {
+      if (!existsSync(candidateDirectory)) continue;
+      throw new RemoteWorkspaceMarkerError(
+        `remote workspace marker ${id}.json is missing or unreadable; add the folder on its host again`,
+        "REMOTE_WORKSPACE_UNKNOWN",
+      );
+    }
+    let marker;
+    try {
+      marker = parseMarker(raw);
+    } catch (error) {
+      if (!existsSync(candidateDirectory)) continue;
+      throw error;
+    }
+    if (marker.directory !== directory) {
+      if (!existsSync(candidateDirectory)) continue;
+      throw new RemoteWorkspaceMarkerError(
+        `placeholder directory ${JSON.stringify(directory)} does not match marker directory ${JSON.stringify(marker.directory)}`,
+        "REMOTE_WORKSPACE_UNKNOWN",
+      );
+    }
+    const relativePath = parts.slice(2).join("/");
+    return {
+      ...marker,
+      relativePath,
+      remotePath: resolveWslWorkspaceFilePath(marker.cwd, relativePath.length === 0 ? "." : relativePath),
+    };
   }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(join(canonicalStore, `${id}.json`), "utf8"));
-  } catch {
-    throw new RemoteWorkspaceMarkerError(
-      `remote workspace marker ${id}.json is missing or unreadable; add the folder on its host again`,
-      "REMOTE_WORKSPACE_UNKNOWN",
-    );
-  }
-  const marker = parseMarker(raw);
-  if (marker.directory !== directory) {
-    throw new RemoteWorkspaceMarkerError(
-      `placeholder directory ${JSON.stringify(directory)} does not match marker directory ${JSON.stringify(marker.directory)}`,
-      "REMOTE_WORKSPACE_UNKNOWN",
-    );
-  }
-  const relativePath = parts.slice(2).join("/");
-  return {
-    ...marker,
-    relativePath,
-    remotePath: resolveWslWorkspaceFilePath(marker.cwd, relativePath.length === 0 ? "." : relativePath),
-  };
+  return undefined;
 }
 
 /**

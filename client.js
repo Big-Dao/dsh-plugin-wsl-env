@@ -3667,7 +3667,7 @@
   function isRemoteWorkspacePlaceholderPath(value) {
     if (typeof value !== "string") return false;
     const normalized = value.trim().replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
-    return /(?:^|\\)remote-workspaces\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
+    return /(?:^|\\)(?:remote-workspaces|data\\client-ui-exec-host\\workspaces)\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
   }
   function isWindowsNativePath(value) {
     if (typeof value !== "string" || value.length === 0 || isWslUnc(value)) return false;

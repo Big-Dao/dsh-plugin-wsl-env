@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  createConsentStore, installPresetConsentGuards, isWindowsNativePath,
+  createConsentStore, installPresetConsentGuards, isRemoteWorkspacePlaceholderPath, isWindowsNativePath,
 } from "../client/preset-consent.js";
 
 const WINDOWS = "C:\\Users\\you\\proj";
@@ -24,6 +24,21 @@ test("isWindowsNativePath accepts drive and ordinary UNC paths, never WSL shares
   assert.equal(isWindowsNativePath("\\\\wsl$\\Ubuntu\\home"), false);
   assert.equal(isWindowsNativePath("/home/you"), false);
   assert.equal(isWindowsNativePath(undefined), false);
+});
+
+test("isRemoteWorkspacePlaceholderPath recognizes both official and legacy stores", () => {
+  const id = "0123456789abcdef";
+  for (const path of [
+    `C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\${id}\\proj`,
+    `C:\\Users\\you\\.dsh\\remote-workspaces\\${id}\\proj`,
+    `c:/users/you/.dsh/data/client-ui-exec-host/workspaces/${id}/proj/`,
+  ]) assert.equal(isRemoteWorkspacePlaceholderPath(path), true, path);
+  for (const path of [
+    "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces",
+    `C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\${id}`,
+    `C:\\Users\\you\\projects\\${id}\\proj`,
+    undefined,
+  ]) assert.equal(isRemoteWorkspacePlaceholderPath(path), false, String(path));
 });
 
 test("the consent store queues requests and only settles from an explicit answer", async () => {

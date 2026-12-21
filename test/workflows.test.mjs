@@ -151,3 +151,19 @@ test("ci: the native job verifies the vendor directory and installs zigbuild out
   assert.ok(install.includes("cd \"$HOME\""), "cargo install runs outside the vendored source replacement");
   assert.ok(steps.some((run) => /--remap-path-prefix=.*\/rustc/u.test(run)), "embedded paths are remapped");
 });
+
+test("ci and release retry Chromium's shared-library install and fall back to launching the browser", () => {
+  for (const { name, jobId } of /** @type {const} */ ([
+    { name: "ci.yml", jobId: "browser" },
+    { name: "release.yml", jobId: "gates" },
+  ])) {
+    const workflow = workflows.get(name);
+    assert.ok(workflow);
+    const run = runsOf(workflow.jobs[jobId]).join("\n");
+    assert.match(run, /pnpm exec playwright install chromium/u, `${name} downloads Chromium separately`);
+    assert.doesNotMatch(run, /playwright install --with-deps chromium/u, `${name} does not couple the browser download to apt update`);
+    assert.match(run, /playwright install-deps chromium/u, `${name} installs shared libraries separately`);
+    assert.match(run, /for attempt in 1 2 3/u, `${name} retries the apt-backed dependency step`);
+    assert.match(run, /chromium\.launch\(\)/u, `${name} checks that the host libraries can launch Chromium when apt fails`);
+  }
+});

@@ -46,7 +46,7 @@ adoption:snapshot` reads the public npm downloads API and appends a dated
 row to `docs/superpowers/adoption.md`, a count of registry fetches (CI and
 mirrors included) whose trend — not its absolute value — is the signal. One semver
 limit is worth knowing: a floor range cannot name future prerelease lines —
-the first rc of a future line does not satisfy `>=0.3.0-rc.1`, because the spec admits a
+the first rc of a future line does not satisfy `>=0.3.0-rc.4`, because the spec admits a
 prerelease only against a comparator on its own `[major, minor, patch]` tuple
 — so a brand-new rc line warns until the floor rises; same-line rcs and every
 stable release never do.

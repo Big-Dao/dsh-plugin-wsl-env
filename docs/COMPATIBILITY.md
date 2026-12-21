@@ -107,7 +107,7 @@ not, and `auto` prefers it. Install `findutils` only when pinning
 `agentBackend: shell` — the doctor decodes the failure and names that package.
 
 Dependencies used everywhere: `bash bubblewrap git nodejs` (node 20–26 all
-pass; the plugin's `engines` floor (`>=0.3.0-rc.1`) applies to the harness host, not to probe
+pass; the plugin's `engines` floor (`>=0.3.0-rc.4`) applies to the harness host, not to probe
 nodes). The probe runner per distro, from inside the distro:
 
 ```sh

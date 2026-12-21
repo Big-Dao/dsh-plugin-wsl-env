@@ -8,7 +8,7 @@
 |---|---|
 | 操作系统 | Windows 10 与 Windows 11 |
 | Linux 侧 | WSL 2 及至少一个发行版；默认会话 runtime 要求 `systemd` 作为 PID 1 且用户管理器已启用 lingering（`loginctl enable-linger`）。若需使用按命令沙箱，请将 `wsl-shell` 与 `wsl-fs` 的 `sessionSandbox` 均设为 `false` |
-| DSH 核心包 | `engines.dsh` 与 `peerDependencies` 均声明 `0.3.0-rc.1` 下限；更高版本需经兼容性验证 |
+| DSH 核心包 | `engines.dsh` 与 `peerDependencies` 均声明 `0.3.0-rc.4` 下限；更高版本需经兼容性验证 |
 | 插件版本 | 仅最新正式发布版 |
 | Node.js | `^22.19.0 \|\| >=24.0.0`（对齐宿主最低要求） |
 
@@ -44,7 +44,7 @@ https://github.com/Big-Dao/dsh-plugin-wsl-env/issues/new/choose
 
 ## 兼容性预期
 
-DSH 宿主下限为 `0.3.0-rc.1`（`engines.dsh`，即 `ctx.execHosts` 改名那版；开发依赖固定于同一版本用于可复现验证），`peerDependencies` 下限与之对齐；Cordis 与 Schemastery 使用 caret 范围。兼容范围下限不自动等同于未来所有大版本均无需适配；若上游接口演进，本插件将发布对应更新版本。
+DSH 宿主下限为 `0.3.0-rc.4`（`engines.dsh`；开发依赖固定于同一版本用于可复现验证），`peerDependencies` 下限与之对齐；Cordis 与 Schemastery 使用 caret 范围。兼容范围下限不自动等同于未来所有大版本均无需适配；若上游接口演进，本插件将发布对应更新版本。
 
 本项目不维护旧版本长期支持（LTS）分支，所有修复仅合入最新版本。
 

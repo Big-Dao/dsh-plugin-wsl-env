@@ -300,6 +300,8 @@ const render = (config = {}) => {
     },
     openFile: (/** @type {string} */ path) => records.openedFiles.push(path),
   };
+  let statusFailuresRemaining = config.statusFailures ?? 0;
+  let windowsPathsFailuresRemaining = config.windowsPathsFailures ?? 0;
   /** @type {{ url: string, method: string, body: unknown }[]} */
   window.fetch = async (/** @type {any} */ input, /** @type {any} */ init = {}) => {
     const url = String(input);
@@ -329,6 +331,10 @@ const render = (config = {}) => {
       });
     }
     if (url.startsWith("/api/wsl-env/status")) {
+      if (statusFailuresRemaining > 0) {
+        statusFailuresRemaining -= 1;
+        return json({ error: "status unavailable" }, 503);
+      }
       const method = String(init.method ?? "GET").toUpperCase();
       const distro = new URL(url, "http://harness").searchParams.get("distro");
       // A DELETE clears the stored verdict; a POST is the explicit repair; a
@@ -352,7 +358,11 @@ const render = (config = {}) => {
       return json(config.status ?? WINDOWS_STATUS);
     }
     if (url === "/api/wsl-env/open-in-app") return json(config.openInApp ?? { ok: true });
-    if (url === "/api/wsl-env/windows-paths") {
+    if (url === "/api/wsl-env/windows-paths" || url.startsWith("/api/wsl-env/windows-paths?")) {
+      if (windowsPathsFailuresRemaining > 0) {
+        windowsPathsFailuresRemaining -= 1;
+        return json({ error: "mapping route unavailable" }, 503);
+      }
       return json(config.windowsPaths ?? { checkedAt: 42, mappings: [] });
     }
     if (url === "/api/wsl-env/remote-workspaces/browse") {

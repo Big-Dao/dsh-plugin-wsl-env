@@ -4225,12 +4225,12 @@
         h("div", { style: { fontSize: 12.5, opacity: 0.65, marginTop: 4, marginBottom: 12 } }, t("remoteEntry.subtitle")),
         h("div", { role: "note", style: { fontSize: 12.5, lineHeight: 1.55, marginBottom: 16, padding: "8px 10px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, background: "rgba(128,128,128,.08)", whiteSpace: "pre-line" } }, t("remoteEntry.nativeInfo")),
         h(
-          "label",
+          "div",
           { style: { display: "block", marginBottom: 12 } },
           t("remoteEntry.distro"),
           distroPhase === "loading" ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: 0.65 } }, t("remoteEntry.distroLoading")) : distroPhase === "error" ? h("div", { role: "alert", style: { marginTop: 4, fontSize: 12.5, color: "var(--dsh-danger, #e06c75)" } }, t("remoteEntry.distroFailed"), " ", h(Btn, { label: t("remoteEntry.retry"), onClick: () => setDistroReload((n) => n + 1) })) : installedDistros.length === 0 ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: 0.65 } }, t("remoteEntry.distroNone")) : h("select", { value: distro, "aria-label": t("remoteEntry.distro"), onChange: (e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } }, installedDistros.map((name) => h("option", { key: name, value: name, style: optionStyle }, name)))
         ),
-        h("label", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, h("input", { value: cwd, placeholder: "/home/you/project", onChange: (e) => setCwd(e.target.value), style: { ...field, flex: 1 } }), h(Btn, { label: browsing ? t("remoteEntry.browsing") : t("remoteEntry.browse"), disabled: browsing || distro.trim().length === 0, onClick: () => {
+        h("div", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, h("input", { value: cwd, "aria-label": t("remoteEntry.cwd"), placeholder: "/home/you/project", onChange: (e) => setCwd(e.target.value), style: { ...field, flex: 1 } }), h(Btn, { label: browsing ? t("remoteEntry.browsing") : t("remoteEntry.browse"), disabled: browsing || distro.trim().length === 0, onClick: () => {
           void browse(void 0);
         } }))),
         listingPath === null ? null : h(

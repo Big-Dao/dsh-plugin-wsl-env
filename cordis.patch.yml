@@ -317,6 +317,17 @@
     - id: auto-preset
       name: 'dsh-plugin-wsl-env/auto-preset'
 
+    # Localized display metadata for the two WSL agent presets (#160). The
+    # preset registry never translates user-authored metadata, so the shipped
+    # Chinese preset-wsl copy leaked into the English UI. This row wraps the
+    # registry's read methods and presents only the shipped Chinese labels in
+    # English when the app language is not Chinese; operator-customized names
+    # and descriptions pass through untouched. A locale switch emits the
+    # existing settings/document-updated notification for the preset registry
+    # namespace so the client re-reads the roster live.
+    - id: wsl-preset-meta
+      name: 'dsh-plugin-wsl-env/preset-meta'
+
     # Linked-worktree Git-directory grants for WSL sessions: the distro-side
     # mirror of upstream sandbox-policy-git, whose win32 gate skips Windows
     # hosts while this plugin's distro bwrap DOES honor additional writable

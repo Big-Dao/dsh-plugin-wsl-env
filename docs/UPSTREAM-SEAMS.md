@@ -63,6 +63,7 @@ promoting one to `audit*` is the work when its record says upstream is moving.
 | 24 | The host's "Open in app" clears `ELECTRON_RUN_AS_NODE` for the editor child | `src/open-in-app.ts` | `test/open-in-app.test.mjs`; `probe: peripheral-routes` | [UPSTREAM-DESKTOP-VERIFY.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/UPSTREAM-DESKTOP-VERIFY.md) |
 | 25 | Policy Card / `policy-config` writes keep `denyReads`, `socketIsolation`, `interopVisibility` and `maskWindowsDrive` aligned across rows | `src/policy-config.ts`, `src/policy-route.ts` | `test/policy-config.test.mjs`, `test/policy-route.test.mjs`; `probe: peripheral-routes` | — |
 | 26 | Mount-time row order: `workspace-files-*`, `file-reference-wsl`, `fs-routing`, then `index` | `src/index.ts`, `src/fs-routing.ts` | `test/mount-contract.test.mjs`, `test/bundle-mount.test.mjs` | — |
+| 27 | `agentPresets.list` / `remoteExportList` / `readDocument` / `compositionInventory` return the declared metadata and are plain instance methods the row can wrap; `settings/document-updated` for `agent-preset-registry` makes the client re-read the roster | `src/preset-meta.ts` | `test/preset-meta.test.mjs` | — |
 
 ## Documented, not detected
 

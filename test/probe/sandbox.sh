@@ -17,8 +17,10 @@
 #   DSH_WSL_ENV_CMD         cmd.exe as this shell sees it (default:
 #                           /mnt/c/Windows/System32/cmd.exe, for the interop check)
 #
-# The strict profile (`maskWindowsDrive`) is covered too: /mnt is hidden, the
-# Windows binary is unreachable, and the workspace stays writable. The
+# The strict profile (`maskWindowsDrive`) is covered too: the Windows drives
+# under /mnt are hidden, WSL's own /mnt/wsl/resolv.conf stays readable (the
+# default /etc/resolv.conf symlink keeps resolving), the Windows binary is
+# unreachable, and the workspace stays writable. The
 # `writableRoots` grant is measured as well: a directory outside the workspace
 # becomes writable only when the profile binds it, and its sibling stays EROFS.
 # The socket-isolation stances are measured through the shipped resolver: the
@@ -250,7 +252,8 @@ expect_denied "the Windows mount is read-only" WW sh -c 'echo x > /mnt/c/dsh-san
 #    escape has nothing to launch from /mnt. This is a narrowing, not a closure:
 #    a Linux process can still run a Windows executable written into the
 #    workspace, because WSL's binfmt dispatches on content, not location.
-expect_status "the strict profile hides /mnt" zero MASKED sh -c 'test -z "$(ls -A /mnt)"'
+expect_status "the strict profile hides the Windows drives but keeps /mnt/wsl" zero MASKED sh -c 'test "$(ls -A /mnt)" = wsl'
+expect_status "the strict profile keeps WSL resolv.conf readable" zero MASKED sh -c 'if [ -L /etc/resolv.conf ] && [ "$(readlink /etc/resolv.conf)" = /mnt/wsl/resolv.conf ]; then test -r /etc/resolv.conf; fi'
 expect_status "the strict profile makes the Windows binary unreachable" nonzero MASKED test -x "$CMD_EXE"
 expect_status "the strict profile still writes the workspace" zero MASKED sh -c "echo probe > $SCRATCH/masked.txt"
 [ -f "$SCRATCH/masked.txt" ] && report PASS "the strict profile's workspace write reached the disk" || report FAIL "the strict profile's workspace write reached the disk"

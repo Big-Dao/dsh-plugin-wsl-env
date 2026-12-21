@@ -53,7 +53,10 @@ export interface BwrapProfileOptions {
      * caller forwards the same path to the script as `DSH_AGENT_RUN_DIR`.
      */
     privateRunDir?: string;
-    /** Shadow `/mnt` with an empty tmpfs. */
+    /**
+     * Shadow the Windows drives under `/mnt` with an empty tmpfs while keeping
+     * WSL's generated `/mnt/wsl/resolv.conf` readable inside the profile.
+     */
     maskWindowsDrive?: boolean;
     /**
      * Workspace-write binds the real `/tmp` read-write instead of mounting an
@@ -139,7 +142,11 @@ export interface BwrapProfileOptions {
  * read-only root, shadowing the Windows drive: the drive's files disappear
  * from the command's view, which severs interop as a side effect — a Windows
  * executable on the drive can no longer be reached to launch, and the drive's
- * data cannot be read or exfiltrated. It is a narrowing, not a closure: a
+ * data cannot be read or exfiltrated. Only WSL's generated
+ * `/mnt/wsl/resolv.conf` is re-bound read-only, because the default
+ * `/etc/resolv.conf` symlink points at it and a bare tmpfs over `/mnt` made
+ * every confined command lose DNS (#161); the rest of `/mnt` stays hidden. It
+ * is a narrowing, not a closure: a
  * command may still WRITE an executable into the workspace and run it
  * (binfmt interop dispatches on file content, not location), so `enforcement`
  * stays `partial` — see `lib/sandbox.js`.

@@ -4,6 +4,12 @@
  */
 "use strict";
 (() => {
+  var __defProp = Object.defineProperty;
+  var __export = (target, all2) => {
+    for (var name in all2)
+      __defProp(target, name, { get: all2[name], enumerable: true });
+  };
+
   // client/shared.js
   var platform = (
     /** @type {ClientPlatform} */
@@ -14,6 +20,7 @@
   var PLUGIN_UPDATE_PATH = "/api/wsl-env/plugin-update";
   var POLICY_PATH = "/api/wsl-env/policy";
   var OPEN_IN_APP_PATH = "/api/wsl-env/open-in-app";
+  var WINDOWS_PATHS_PATH = "/api/wsl-env/windows-paths";
   var PANEL_ID = "wsl-env";
   var PANEL_ORDER = 25;
   var AUTO_PRESET_ENTRY = "auto-preset";
@@ -119,16 +126,16 @@
     if (trimmed === "") return "";
     if (COMMAND_HEAD_RE.test(trimmed)) {
       let inQuotes = false;
-      for (let index = 0; index < trimmed.length; index += 1) {
-        const ch = trimmed[index];
-        if (ch === '"' && trimmed[index - 1] !== "\\") {
+      for (let index2 = 0; index2 < trimmed.length; index2 += 1) {
+        const ch = trimmed[index2];
+        if (ch === '"' && trimmed[index2 - 1] !== "\\") {
           inQuotes = !inQuotes;
           continue;
         }
         if (inQuotes) continue;
-        const tail = trimmed.slice(index);
+        const tail = trimmed.slice(index2);
         if (tail.startsWith(", or ") || tail.startsWith(", run ") || tail.startsWith(", then ") || tail.startsWith(" (this needs") || tail.startsWith(" (the ") || tail.startsWith(" — ")) {
-          return trimmed.slice(0, index).trim();
+          return trimmed.slice(0, index2).trim();
         }
       }
       return trimmed;
@@ -139,12 +146,12 @@
     if (quoted !== null && typeof quoted[1] === "string") return quoted[1].trim();
     return "";
   };
-  var copyText = async (text) => {
-    if (typeof text !== "string" || text === "") return false;
+  var copyText = async (text3) => {
+    if (typeof text3 !== "string" || text3 === "") return false;
     try {
       const write = platform.navigator?.clipboard?.writeText;
       if (typeof write === "function") {
-        await write.call(platform.navigator?.clipboard, text);
+        await write.call(platform.navigator?.clipboard, text3);
         return true;
       }
     } catch {
@@ -153,7 +160,7 @@
       const doc = platform.document;
       if (typeof doc?.createElement === "function" && doc.body?.appendChild && doc.body?.removeChild && typeof doc.execCommand === "function") {
         const el = doc.createElement("textarea");
-        el.value = text;
+        el.value = text3;
         el.setAttribute?.("readonly", "true");
         el.style.position = "fixed";
         el.style.opacity = "0";
@@ -173,6 +180,9 @@
   var en = {
     "panel.title": "WSL Environment",
     "panel.subtitle": "View WSL distro status and manage the plugin version.",
+    "windowsPaths.title": "Preview through Windows drive",
+    "windowsPaths.hint": "WSL file links from this reply, addressed through the mapped Windows drive.",
+    "windowsPaths.preview": "Preview {name} through {path}",
     "panel.pickerBroken": "Workspace directory picker surface is incomplete ({missing}). The Add Workspace (+) button may be hidden; check plugin compatibility or restart DeepSeek Harness.",
     "card.plugin": "Plugin version",
     "card.env": "Distros & environment",
@@ -637,6 +647,9 @@
   var zh = {
     "panel.title": "WSL 环境",
     "panel.subtitle": "查看 WSL 发行版状态并管理插件版本。",
+    "windowsPaths.title": "通过 Windows 映射预览",
+    "windowsPaths.hint": "正文中的 WSL 文件链接已转换为 Windows 映射盘路径，点击即可预览。",
+    "windowsPaths.preview": "通过 {path} 预览 {name}",
     "panel.pickerBroken": "工作区目录选择器前端接线不完整（缺少 {missing}），侧边栏“添加工作区”（+）按钮可能被隐藏；请检查插件与宿主版本兼容性或重启 DeepSeek Harness。",
     "card.plugin": "插件版本",
     "card.env": "发行版与环境状态",
@@ -1121,7 +1134,7 @@
       useEffect(() => {
         if (locale === void 0) return void 0;
         return locale.subscribe(() => {
-          setRevision((previous) => previous + 1);
+          setRevision((previous2) => previous2 + 1);
         });
       }, [locale]);
       const dict = dictFor(locale === void 0 ? "zh" : locale.getLocale().active);
@@ -1130,18 +1143,18 @@
   }
   var checkTitle = (t, id, fallback) => {
     const key = `check.${id}.title`;
-    const text = t(key);
-    return text === key ? fallback ?? id : text;
+    const text3 = t(key);
+    return text3 === key ? fallback ?? id : text3;
   };
   var checkDesc = (t, id) => {
     const key = `check.${id}.desc`;
-    const text = t(key);
-    return text === key ? "" : text;
+    const text3 = t(key);
+    return text3 === key ? "" : text3;
   };
   var sectionName = (t, section) => {
     const key = `section.${section}`;
-    const text = t(key);
-    return text === key ? section : text;
+    const text3 = t(key);
+    return text3 === key ? section : text3;
   };
 
   // client/ui.js
@@ -1399,23 +1412,23 @@
   function createUi(react) {
     const h = react.createElement;
     const { useState, useEffect } = react;
-    function CopyBtn({ text, t }) {
+    function CopyBtn({ text: text3, t }) {
       const [copied, setCopied] = useState(false);
       useEffect(() => {
         if (!copied) return void 0;
         const timer = setTimeout(() => setCopied(false), 1500);
         return () => clearTimeout(timer);
       }, [copied]);
-      if (typeof text !== "string" || text === "") return null;
+      if (typeof text3 !== "string" || text3 === "") return null;
       return h(
         "button",
         {
           type: "button",
-          title: text,
-          "aria-label": `${t("btn.copy")}: ${text}`,
+          title: text3,
+          "aria-label": `${t("btn.copy")}: ${text3}`,
           style: styles.copyBtn,
           onClick: () => {
-            void copyText(text).then((ok) => {
+            void copyText(text3).then((ok) => {
               if (ok) setCopied(true);
             });
           }
@@ -1522,15 +1535,15 @@
         "div",
         null,
         h("div", { style: { opacity: 0.7, marginBottom: 2 } }, heading),
-        items.map((item, index) => {
+        items.map((item, index2) => {
           const title = checkTitle(t, String(item.id));
           return h(
             "div",
             {
-              key: `${String(item.id ?? "item")}-${String(index)}`,
+              key: `${String(item.id ?? "item")}-${String(index2)}`,
               style: severity === "warn" ? styles.warning : styles.failure
             },
-            h("span", { style: { opacity: 0.6, marginRight: 4 } }, `${String(index + 1)}.`),
+            h("span", { style: { opacity: 0.6, marginRight: 4 } }, `${String(index2 + 1)}.`),
             title !== item.id ? h("span", { style: { fontWeight: 600, marginRight: 4 } }, title) : null,
             h("span", { style: styles.code }, item.id),
             Array.isArray(repairable) && repairable.includes(item.id) ? h("span", { style: styles.fixableTag }, t("issues.fixable")) : null,
@@ -1548,10 +1561,10 @@
         "div",
         null,
         h("div", { style: { opacity: 0.7, marginBottom: 2 } }, t("repair.heading", { n: items.length })),
-        items.map((item, index) => h(
+        items.map((item, index2) => h(
           "div",
           {
-            key: `${String(item.id ?? "fix")}-${String(index)}`,
+            key: `${String(item.id ?? "fix")}-${String(index2)}`,
             style: styles.detail
           },
           h(
@@ -1584,7 +1597,7 @@
         h("button", {
           type: "button",
           "aria-expanded": open,
-          onClick: () => setOpen((previous) => !previous),
+          onClick: () => setOpen((previous2) => !previous2),
           style: styles.detailToggle
         }, open ? t("details.collapse") : t("details.expand", { n: checks.length })),
         open ? h(
@@ -2103,34 +2116,34 @@
       if (!bKeys.includes(key)) return false;
       const aValues = a[key] ?? [];
       const bValues = b[key] ?? [];
-      return aValues.length === bValues.length && aValues.every((value, index) => value === bValues[index]);
+      return aValues.length === bValues.length && aValues.every((value, index2) => value === bValues[index2]);
     });
   }
   function samePolicy(a, b) {
     return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.maskWindowsDrive === b.maskWindowsDrive && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && sameRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {}) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
   }
-  function togglePresetPaths(list, paths) {
-    const present = paths.every((p) => list.includes(p));
+  function togglePresetPaths(list2, paths) {
+    const present = paths.every((p) => list2.includes(p));
     if (present) {
       const drop = new Set(paths);
-      return list.filter((p) => !drop.has(p));
+      return list2.filter((p) => !drop.has(p));
     }
-    const next = [...list];
+    const next = [...list2];
     for (const p of paths) {
       if (!next.includes(p)) next.push(p);
     }
     return next;
   }
-  function appendCustomPath(list, raw) {
+  function appendCustomPath(list2, raw) {
     const trimmed = raw.trim();
-    if (trimmed === "" || list.includes(trimmed)) return [...list];
-    return [...list, trimmed];
+    if (trimmed === "" || list2.includes(trimmed)) return [...list2];
+    return [...list2, trimmed];
   }
-  function customEntries(list, presets) {
+  function customEntries(list2, presets) {
     const ownedByActivePreset = new Set(
-      presets.filter((preset) => preset.paths.every((p) => list.includes(p))).flatMap((preset) => [...preset.paths])
+      presets.filter((preset) => preset.paths.every((p) => list2.includes(p))).flatMap((preset) => [...preset.paths])
     );
-    return list.filter((entry) => !ownedByActivePreset.has(entry));
+    return list2.filter((entry) => !ownedByActivePreset.has(entry));
   }
   function createPolicyCard(react, ui) {
     const h = react.createElement;
@@ -2925,29 +2938,29 @@
         }
       };
       const loadPlugin = async (refresh = false) => {
-        setPlugin((previous) => ({
-          ...previous,
-          phase: previous.phase === "ready" || previous.phase === "error" ? "refreshing" : "loading"
+        setPlugin((previous2) => ({
+          ...previous2,
+          phase: previous2.phase === "ready" || previous2.phase === "error" ? "refreshing" : "loading"
         }));
         try {
           const answer = await pluginRequest(refresh ? "?refresh=1" : "", "GET", t);
           setPlugin({ phase: "ready", ...answer });
         } catch (error) {
-          setPlugin((previous) => ({ ...previous, phase: "error", error: messageOf(error) }));
+          setPlugin((previous2) => ({ ...previous2, phase: "error", error: messageOf(error) }));
         }
       };
       const upgrade = async () => {
         setNotice(null);
-        setPlugin((previous) => ({ ...previous, phase: "updating" }));
+        setPlugin((previous2) => ({ ...previous2, phase: "updating" }));
         try {
           const answer = await pluginRequest("", "POST", t);
           if (answer.updated === true) {
-            setPlugin((previous) => ({
-              ...previous,
+            setPlugin((previous2) => ({
+              ...previous2,
               phase: "ready",
               status: "current",
-              installed: typeof answer.installed === "string" ? answer.installed : previous.installed,
-              running: typeof answer.running === "string" ? answer.running : previous.running,
+              installed: typeof answer.installed === "string" ? answer.installed : previous2.installed,
+              running: typeof answer.running === "string" ? answer.running : previous2.running,
               checkedAt: typeof answer.checkedAt === "number" ? answer.checkedAt : Date.now(),
               cached: false,
               canUpdate: false,
@@ -2965,11 +2978,11 @@
             const restoreFailure = answer.restoreError?.diagnostic ?? answer.restoreError?.code;
             const tail = answer.restored === true ? t("upgrade.rolledBack") : restoreFailure !== void 0 ? t("upgrade.rollbackFailed", { error: restoreFailure }) : answer.step === "remove" ? t("upgrade.removeFailed") : t("upgrade.notInstalled");
             const builds = Array.isArray(answer.pendingBuilds) && answer.pendingBuilds.length > 0 ? t("upgrade.pendingBuilds", { names: answer.pendingBuilds.join(t("summary.sep")) }) : "";
-            setPlugin((previous) => ({ ...previous, phase: "ready", upgrade: answer }));
+            setPlugin((previous2) => ({ ...previous2, phase: "ready", upgrade: answer }));
             setNotice({ kind: "error", text: t("upgrade.failed", { target: answer.to ?? t("upgrade.newVersion"), reason, tail, builds }) });
           }
         } catch (error) {
-          setPlugin((previous) => ({ ...previous, phase: "ready" }));
+          setPlugin((previous2) => ({ ...previous2, phase: "ready" }));
           setNotice({
             kind: "info",
             text: t("upgrade.incomplete", { message: messageOf(error) })
@@ -2977,16 +2990,16 @@
         }
       };
       const refreshBackground = async (distro) => {
-        setChecks((previous) => {
-          const current = previous[distro];
-          if (current === void 0 || current.phase === "refreshing") return previous;
-          return { ...previous, [distro]: { ...current, phase: "refreshing" } };
+        setChecks((previous2) => {
+          const current = previous2[distro];
+          if (current === void 0 || current.phase === "refreshing") return previous2;
+          return { ...previous2, [distro]: { ...current, phase: "refreshing" } };
         });
         try {
           const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&refresh=1&background=1`, "GET", t);
-          setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
+          setChecks((previous2) => ({ ...previous2, [distro]: { phase: "done", ...answer } }));
         } catch (error) {
-          setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "error", error: messageOf(error) } }));
+          setChecks((previous2) => ({ ...previous2, [distro]: { ...previous2[distro], phase: "error", error: messageOf(error) } }));
         }
       };
       const loadDistros = async (allowBackground = false) => {
@@ -2998,9 +3011,9 @@
           setInternalDistros(Array.isArray(answer.internalDistros) ? answer.internalDistros : []);
           setRemoteHealth(answer.remoteWorkspaces !== null && typeof answer.remoteWorkspaces === "object" ? answer.remoteWorkspaces : null);
           const stored = Array.isArray(answer.cached) ? answer.cached : [];
-          setChecks((previous) => {
+          setChecks((previous2) => {
             const next = {};
-            for (const [distro, state] of Object.entries(previous)) {
+            for (const [distro, state] of Object.entries(previous2)) {
               if (state !== void 0 && IN_FLIGHT.has(state.phase)) next[distro] = state;
             }
             for (const entry of stored) {
@@ -3029,20 +3042,20 @@
       }, []);
       const check = async (distro) => {
         setNotice(null);
-        setChecks((previous) => ({ ...previous, [distro]: { phase: "checking" } }));
+        setChecks((previous2) => ({ ...previous2, [distro]: { phase: "checking" } }));
         try {
           const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&refresh=1`, "GET", t);
-          setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
+          setChecks((previous2) => ({ ...previous2, [distro]: { phase: "done", ...answer } }));
         } catch (error) {
-          setChecks((previous) => ({ ...previous, [distro]: { phase: "error", error: messageOf(error) } }));
+          setChecks((previous2) => ({ ...previous2, [distro]: { phase: "error", error: messageOf(error) } }));
         }
       };
       const fullCheck = async (distro) => {
         setNotice(null);
-        setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "fullChecking" } }));
+        setChecks((previous2) => ({ ...previous2, [distro]: { ...previous2[distro], phase: "fullChecking" } }));
         try {
           const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&full=1`, "GET", t);
-          setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
+          setChecks((previous2) => ({ ...previous2, [distro]: { phase: "done", ...answer } }));
           const repairable = Array.isArray(answer.repairable) ? answer.repairable.length : 0;
           const remaining = (Array.isArray(answer.failures) ? answer.failures.length : 0) + (Array.isArray(answer.warnings) ? answer.warnings.length : 0);
           setNotice({
@@ -3050,7 +3063,7 @@
             text: repairable > 0 ? t("notice.fullRepairable", { repairable, manual: Math.max(0, remaining - repairable) }) : remaining > 0 ? t("notice.fullManual", { n: remaining }) : t("notice.fullClean", { distro })
           });
         } catch (error) {
-          setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "error", error: messageOf(error) } }));
+          setChecks((previous2) => ({ ...previous2, [distro]: { ...previous2[distro], phase: "error", error: messageOf(error) } }));
         }
       };
       const runRepairAction = async (distro, kind = "owned") => {
@@ -3058,10 +3071,10 @@
         setConfirmAction(null);
         const pendingPhase = kind === "install" ? "installing" : kind === "system" ? "systemFixing" : "repairing";
         const query = kind === "owned" ? `?distro=${encodeURIComponent(distro)}` : `?distro=${encodeURIComponent(distro)}&action=${encodeURIComponent(kind)}`;
-        setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: pendingPhase } }));
+        setChecks((previous2) => ({ ...previous2, [distro]: { ...previous2[distro], phase: pendingPhase } }));
         try {
           const answer = await statusRequest(query, "POST", t);
-          setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
+          setChecks((previous2) => ({ ...previous2, [distro]: { phase: "done", ...answer } }));
           const rows = Array.isArray(answer.repairs) ? answer.repairs : [];
           const fixed = rows.filter((row) => row.status === "ok").length;
           const remaining = (Array.isArray(answer.failures) ? answer.failures.length : 0) + (Array.isArray(answer.warnings) ? answer.warnings.length : 0);
@@ -3070,7 +3083,7 @@
             text: fixed > 0 && remaining > 0 ? t("notice.repairPartial", { distro, fixed, remaining }) : fixed > 0 ? t("notice.repairDone", { distro, fixed }) : rows.length > 0 ? t("notice.repairUnverified", { n: rows.length }) : remaining > 0 ? t("notice.repairNone", { n: remaining }) : t("notice.repairEmpty", { distro })
           });
         } catch (error) {
-          setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "done" } }));
+          setChecks((previous2) => ({ ...previous2, [distro]: { ...previous2[distro], phase: "done" } }));
           setNotice({ kind: "error", text: t("notice.repairFailed", { message: messageOf(error) }) });
         }
       };
@@ -3081,10 +3094,10 @@
         try {
           const answer = await statusRequest(query, "DELETE", t);
           const cleared = typeof answer.cleared === "number" ? answer.cleared : 0;
-          setChecks((previous) => {
+          setChecks((previous2) => {
             if (distro === null) return {};
-            if (previous[distro] === void 0) return previous;
-            const next = { ...previous };
+            if (previous2[distro] === void 0) return previous2;
+            const next = { ...previous2 };
             delete next[distro];
             return next;
           });
@@ -3491,7 +3504,7 @@
       }), []);
       useEffect(() => {
         if (request === null) return void 0;
-        const previous = platform.document.activeElement ?? null;
+        const previous2 = platform.document.activeElement ?? null;
         const dialog = dialogRef.current;
         const focusables = () => Array.from(dialog?.querySelectorAll?.("button:not([disabled])") ?? []);
         const first = focusables()[0];
@@ -3505,9 +3518,9 @@
           const items = focusables();
           if (items.length === 0) return;
           const active = platform.document.activeElement ?? null;
-          const index = active === null ? -1 : items.indexOf(active);
+          const index2 = active === null ? -1 : items.indexOf(active);
           const backwards = event.shiftKey === true;
-          const next = index < 0 ? items[backwards ? items.length - 1 : 0] : items[(index + (backwards ? -1 : 1) + items.length) % items.length];
+          const next = index2 < 0 ? items[backwards ? items.length - 1 : 0] : items[(index2 + (backwards ? -1 : 1) + items.length) % items.length];
           if (next !== void 0) {
             event.preventDefault?.();
             next.focus?.();
@@ -3516,7 +3529,7 @@
         platform.document.addEventListener("keydown", onKey);
         return () => {
           platform.document.removeEventListener("keydown", onKey);
-          previous?.focus?.();
+          previous2?.focus?.();
         };
       }, [request]);
       if (request === null) return null;
@@ -3804,7 +3817,7 @@
       }), []);
       useEffect(() => {
         if (request === null) return void 0;
-        const previous = platform.document.activeElement ?? null;
+        const previous2 = platform.document.activeElement ?? null;
         dialogRef.current?.querySelector?.("button:not([disabled])")?.focus?.();
         const onKey = (event) => {
           if (event.key === "Escape") {
@@ -3819,7 +3832,7 @@
         platform.document.addEventListener("keydown", onKey);
         return () => {
           platform.document.removeEventListener("keydown", onKey);
-          previous?.focus?.();
+          previous2?.focus?.();
         };
       }, [request]);
       if (request === null) return null;
@@ -4013,7 +4026,7 @@
             const names = body.distros.filter((entry) => typeof entry === "string" && entry.length > 0);
             if (cancelled) return;
             setInstalledDistros(names);
-            setDistro((previous) => names.includes(previous) ? previous : names[0] ?? "");
+            setDistro((previous2) => names.includes(previous2) ? previous2 : names[0] ?? "");
             setDistroPhase("ready");
           } catch {
             if (!cancelled) {
@@ -4253,9 +4266,9 @@
       pending.set(sessionId, p);
     }
     const disposers = [];
-    const list = Reflect.get(rawSessions, "list");
+    const list2 = Reflect.get(rawSessions, "list");
     const snapshotWrap = (original) => function() {
-      const snap = original.call(list);
+      const snap = original.call(list2);
       if (snap === null || typeof snap !== "object") return snap;
       const cached = cachedSnapshots.get(snap);
       if (cached !== void 0 && cached.version === mappingVersion) return cached.snapshot;
@@ -4300,11 +4313,11 @@
       cachedSnapshots.set(snap, { version: mappingVersion, snapshot: result });
       return result;
     };
-    let d = replaceMethod(list, "getSnapshot", snapshotWrap(originalGetSnapshot));
+    let d = replaceMethod(list2, "getSnapshot", snapshotWrap(originalGetSnapshot));
     if (d) disposers.push(d);
-    d = replaceMethod(list, "subscribe", (original) => function(listener) {
+    d = replaceMethod(list2, "subscribe", (original) => function(listener) {
       listeners.add(listener);
-      const unsub = original.call(list, listener);
+      const unsub = original.call(list2, listener);
       return () => {
         listeners.delete(listener);
         if (typeof unsub === "function") unsub();
@@ -4400,6 +4413,7265 @@
     };
   }
 
+  // node_modules/.pnpm/mdast-util-to-string@4.0.0/node_modules/mdast-util-to-string/lib/index.js
+  var emptyOptions = {};
+  function toString(value, options) {
+    const settings = options || emptyOptions;
+    const includeImageAlt = typeof settings.includeImageAlt === "boolean" ? settings.includeImageAlt : true;
+    const includeHtml = typeof settings.includeHtml === "boolean" ? settings.includeHtml : true;
+    return one(value, includeImageAlt, includeHtml);
+  }
+  function one(value, includeImageAlt, includeHtml) {
+    if (node(value)) {
+      if ("value" in value) {
+        return value.type === "html" && !includeHtml ? "" : value.value;
+      }
+      if (includeImageAlt && "alt" in value && value.alt) {
+        return value.alt;
+      }
+      if ("children" in value) {
+        return all(value.children, includeImageAlt, includeHtml);
+      }
+    }
+    if (Array.isArray(value)) {
+      return all(value, includeImageAlt, includeHtml);
+    }
+    return "";
+  }
+  function all(values, includeImageAlt, includeHtml) {
+    const result = [];
+    let index2 = -1;
+    while (++index2 < values.length) {
+      result[index2] = one(values[index2], includeImageAlt, includeHtml);
+    }
+    return result.join("");
+  }
+  function node(value) {
+    return Boolean(value && typeof value === "object");
+  }
+
+  // node_modules/.pnpm/character-entities@2.0.2/node_modules/character-entities/index.js
+  var characterEntities = {
+    AElig: "Æ",
+    AMP: "&",
+    Aacute: "Á",
+    Abreve: "Ă",
+    Acirc: "Â",
+    Acy: "А",
+    Afr: "𝔄",
+    Agrave: "À",
+    Alpha: "Α",
+    Amacr: "Ā",
+    And: "⩓",
+    Aogon: "Ą",
+    Aopf: "𝔸",
+    ApplyFunction: "⁡",
+    Aring: "Å",
+    Ascr: "𝒜",
+    Assign: "≔",
+    Atilde: "Ã",
+    Auml: "Ä",
+    Backslash: "∖",
+    Barv: "⫧",
+    Barwed: "⌆",
+    Bcy: "Б",
+    Because: "∵",
+    Bernoullis: "ℬ",
+    Beta: "Β",
+    Bfr: "𝔅",
+    Bopf: "𝔹",
+    Breve: "˘",
+    Bscr: "ℬ",
+    Bumpeq: "≎",
+    CHcy: "Ч",
+    COPY: "©",
+    Cacute: "Ć",
+    Cap: "⋒",
+    CapitalDifferentialD: "ⅅ",
+    Cayleys: "ℭ",
+    Ccaron: "Č",
+    Ccedil: "Ç",
+    Ccirc: "Ĉ",
+    Cconint: "∰",
+    Cdot: "Ċ",
+    Cedilla: "¸",
+    CenterDot: "·",
+    Cfr: "ℭ",
+    Chi: "Χ",
+    CircleDot: "⊙",
+    CircleMinus: "⊖",
+    CirclePlus: "⊕",
+    CircleTimes: "⊗",
+    ClockwiseContourIntegral: "∲",
+    CloseCurlyDoubleQuote: "”",
+    CloseCurlyQuote: "’",
+    Colon: "∷",
+    Colone: "⩴",
+    Congruent: "≡",
+    Conint: "∯",
+    ContourIntegral: "∮",
+    Copf: "ℂ",
+    Coproduct: "∐",
+    CounterClockwiseContourIntegral: "∳",
+    Cross: "⨯",
+    Cscr: "𝒞",
+    Cup: "⋓",
+    CupCap: "≍",
+    DD: "ⅅ",
+    DDotrahd: "⤑",
+    DJcy: "Ђ",
+    DScy: "Ѕ",
+    DZcy: "Џ",
+    Dagger: "‡",
+    Darr: "↡",
+    Dashv: "⫤",
+    Dcaron: "Ď",
+    Dcy: "Д",
+    Del: "∇",
+    Delta: "Δ",
+    Dfr: "𝔇",
+    DiacriticalAcute: "´",
+    DiacriticalDot: "˙",
+    DiacriticalDoubleAcute: "˝",
+    DiacriticalGrave: "`",
+    DiacriticalTilde: "˜",
+    Diamond: "⋄",
+    DifferentialD: "ⅆ",
+    Dopf: "𝔻",
+    Dot: "¨",
+    DotDot: "⃜",
+    DotEqual: "≐",
+    DoubleContourIntegral: "∯",
+    DoubleDot: "¨",
+    DoubleDownArrow: "⇓",
+    DoubleLeftArrow: "⇐",
+    DoubleLeftRightArrow: "⇔",
+    DoubleLeftTee: "⫤",
+    DoubleLongLeftArrow: "⟸",
+    DoubleLongLeftRightArrow: "⟺",
+    DoubleLongRightArrow: "⟹",
+    DoubleRightArrow: "⇒",
+    DoubleRightTee: "⊨",
+    DoubleUpArrow: "⇑",
+    DoubleUpDownArrow: "⇕",
+    DoubleVerticalBar: "∥",
+    DownArrow: "↓",
+    DownArrowBar: "⤓",
+    DownArrowUpArrow: "⇵",
+    DownBreve: "̑",
+    DownLeftRightVector: "⥐",
+    DownLeftTeeVector: "⥞",
+    DownLeftVector: "↽",
+    DownLeftVectorBar: "⥖",
+    DownRightTeeVector: "⥟",
+    DownRightVector: "⇁",
+    DownRightVectorBar: "⥗",
+    DownTee: "⊤",
+    DownTeeArrow: "↧",
+    Downarrow: "⇓",
+    Dscr: "𝒟",
+    Dstrok: "Đ",
+    ENG: "Ŋ",
+    ETH: "Ð",
+    Eacute: "É",
+    Ecaron: "Ě",
+    Ecirc: "Ê",
+    Ecy: "Э",
+    Edot: "Ė",
+    Efr: "𝔈",
+    Egrave: "È",
+    Element: "∈",
+    Emacr: "Ē",
+    EmptySmallSquare: "◻",
+    EmptyVerySmallSquare: "▫",
+    Eogon: "Ę",
+    Eopf: "𝔼",
+    Epsilon: "Ε",
+    Equal: "⩵",
+    EqualTilde: "≂",
+    Equilibrium: "⇌",
+    Escr: "ℰ",
+    Esim: "⩳",
+    Eta: "Η",
+    Euml: "Ë",
+    Exists: "∃",
+    ExponentialE: "ⅇ",
+    Fcy: "Ф",
+    Ffr: "𝔉",
+    FilledSmallSquare: "◼",
+    FilledVerySmallSquare: "▪",
+    Fopf: "𝔽",
+    ForAll: "∀",
+    Fouriertrf: "ℱ",
+    Fscr: "ℱ",
+    GJcy: "Ѓ",
+    GT: ">",
+    Gamma: "Γ",
+    Gammad: "Ϝ",
+    Gbreve: "Ğ",
+    Gcedil: "Ģ",
+    Gcirc: "Ĝ",
+    Gcy: "Г",
+    Gdot: "Ġ",
+    Gfr: "𝔊",
+    Gg: "⋙",
+    Gopf: "𝔾",
+    GreaterEqual: "≥",
+    GreaterEqualLess: "⋛",
+    GreaterFullEqual: "≧",
+    GreaterGreater: "⪢",
+    GreaterLess: "≷",
+    GreaterSlantEqual: "⩾",
+    GreaterTilde: "≳",
+    Gscr: "𝒢",
+    Gt: "≫",
+    HARDcy: "Ъ",
+    Hacek: "ˇ",
+    Hat: "^",
+    Hcirc: "Ĥ",
+    Hfr: "ℌ",
+    HilbertSpace: "ℋ",
+    Hopf: "ℍ",
+    HorizontalLine: "─",
+    Hscr: "ℋ",
+    Hstrok: "Ħ",
+    HumpDownHump: "≎",
+    HumpEqual: "≏",
+    IEcy: "Е",
+    IJlig: "Ĳ",
+    IOcy: "Ё",
+    Iacute: "Í",
+    Icirc: "Î",
+    Icy: "И",
+    Idot: "İ",
+    Ifr: "ℑ",
+    Igrave: "Ì",
+    Im: "ℑ",
+    Imacr: "Ī",
+    ImaginaryI: "ⅈ",
+    Implies: "⇒",
+    Int: "∬",
+    Integral: "∫",
+    Intersection: "⋂",
+    InvisibleComma: "⁣",
+    InvisibleTimes: "⁢",
+    Iogon: "Į",
+    Iopf: "𝕀",
+    Iota: "Ι",
+    Iscr: "ℐ",
+    Itilde: "Ĩ",
+    Iukcy: "І",
+    Iuml: "Ï",
+    Jcirc: "Ĵ",
+    Jcy: "Й",
+    Jfr: "𝔍",
+    Jopf: "𝕁",
+    Jscr: "𝒥",
+    Jsercy: "Ј",
+    Jukcy: "Є",
+    KHcy: "Х",
+    KJcy: "Ќ",
+    Kappa: "Κ",
+    Kcedil: "Ķ",
+    Kcy: "К",
+    Kfr: "𝔎",
+    Kopf: "𝕂",
+    Kscr: "𝒦",
+    LJcy: "Љ",
+    LT: "<",
+    Lacute: "Ĺ",
+    Lambda: "Λ",
+    Lang: "⟪",
+    Laplacetrf: "ℒ",
+    Larr: "↞",
+    Lcaron: "Ľ",
+    Lcedil: "Ļ",
+    Lcy: "Л",
+    LeftAngleBracket: "⟨",
+    LeftArrow: "←",
+    LeftArrowBar: "⇤",
+    LeftArrowRightArrow: "⇆",
+    LeftCeiling: "⌈",
+    LeftDoubleBracket: "⟦",
+    LeftDownTeeVector: "⥡",
+    LeftDownVector: "⇃",
+    LeftDownVectorBar: "⥙",
+    LeftFloor: "⌊",
+    LeftRightArrow: "↔",
+    LeftRightVector: "⥎",
+    LeftTee: "⊣",
+    LeftTeeArrow: "↤",
+    LeftTeeVector: "⥚",
+    LeftTriangle: "⊲",
+    LeftTriangleBar: "⧏",
+    LeftTriangleEqual: "⊴",
+    LeftUpDownVector: "⥑",
+    LeftUpTeeVector: "⥠",
+    LeftUpVector: "↿",
+    LeftUpVectorBar: "⥘",
+    LeftVector: "↼",
+    LeftVectorBar: "⥒",
+    Leftarrow: "⇐",
+    Leftrightarrow: "⇔",
+    LessEqualGreater: "⋚",
+    LessFullEqual: "≦",
+    LessGreater: "≶",
+    LessLess: "⪡",
+    LessSlantEqual: "⩽",
+    LessTilde: "≲",
+    Lfr: "𝔏",
+    Ll: "⋘",
+    Lleftarrow: "⇚",
+    Lmidot: "Ŀ",
+    LongLeftArrow: "⟵",
+    LongLeftRightArrow: "⟷",
+    LongRightArrow: "⟶",
+    Longleftarrow: "⟸",
+    Longleftrightarrow: "⟺",
+    Longrightarrow: "⟹",
+    Lopf: "𝕃",
+    LowerLeftArrow: "↙",
+    LowerRightArrow: "↘",
+    Lscr: "ℒ",
+    Lsh: "↰",
+    Lstrok: "Ł",
+    Lt: "≪",
+    Map: "⤅",
+    Mcy: "М",
+    MediumSpace: " ",
+    Mellintrf: "ℳ",
+    Mfr: "𝔐",
+    MinusPlus: "∓",
+    Mopf: "𝕄",
+    Mscr: "ℳ",
+    Mu: "Μ",
+    NJcy: "Њ",
+    Nacute: "Ń",
+    Ncaron: "Ň",
+    Ncedil: "Ņ",
+    Ncy: "Н",
+    NegativeMediumSpace: "​",
+    NegativeThickSpace: "​",
+    NegativeThinSpace: "​",
+    NegativeVeryThinSpace: "​",
+    NestedGreaterGreater: "≫",
+    NestedLessLess: "≪",
+    NewLine: "\n",
+    Nfr: "𝔑",
+    NoBreak: "⁠",
+    NonBreakingSpace: " ",
+    Nopf: "ℕ",
+    Not: "⫬",
+    NotCongruent: "≢",
+    NotCupCap: "≭",
+    NotDoubleVerticalBar: "∦",
+    NotElement: "∉",
+    NotEqual: "≠",
+    NotEqualTilde: "≂̸",
+    NotExists: "∄",
+    NotGreater: "≯",
+    NotGreaterEqual: "≱",
+    NotGreaterFullEqual: "≧̸",
+    NotGreaterGreater: "≫̸",
+    NotGreaterLess: "≹",
+    NotGreaterSlantEqual: "⩾̸",
+    NotGreaterTilde: "≵",
+    NotHumpDownHump: "≎̸",
+    NotHumpEqual: "≏̸",
+    NotLeftTriangle: "⋪",
+    NotLeftTriangleBar: "⧏̸",
+    NotLeftTriangleEqual: "⋬",
+    NotLess: "≮",
+    NotLessEqual: "≰",
+    NotLessGreater: "≸",
+    NotLessLess: "≪̸",
+    NotLessSlantEqual: "⩽̸",
+    NotLessTilde: "≴",
+    NotNestedGreaterGreater: "⪢̸",
+    NotNestedLessLess: "⪡̸",
+    NotPrecedes: "⊀",
+    NotPrecedesEqual: "⪯̸",
+    NotPrecedesSlantEqual: "⋠",
+    NotReverseElement: "∌",
+    NotRightTriangle: "⋫",
+    NotRightTriangleBar: "⧐̸",
+    NotRightTriangleEqual: "⋭",
+    NotSquareSubset: "⊏̸",
+    NotSquareSubsetEqual: "⋢",
+    NotSquareSuperset: "⊐̸",
+    NotSquareSupersetEqual: "⋣",
+    NotSubset: "⊂⃒",
+    NotSubsetEqual: "⊈",
+    NotSucceeds: "⊁",
+    NotSucceedsEqual: "⪰̸",
+    NotSucceedsSlantEqual: "⋡",
+    NotSucceedsTilde: "≿̸",
+    NotSuperset: "⊃⃒",
+    NotSupersetEqual: "⊉",
+    NotTilde: "≁",
+    NotTildeEqual: "≄",
+    NotTildeFullEqual: "≇",
+    NotTildeTilde: "≉",
+    NotVerticalBar: "∤",
+    Nscr: "𝒩",
+    Ntilde: "Ñ",
+    Nu: "Ν",
+    OElig: "Œ",
+    Oacute: "Ó",
+    Ocirc: "Ô",
+    Ocy: "О",
+    Odblac: "Ő",
+    Ofr: "𝔒",
+    Ograve: "Ò",
+    Omacr: "Ō",
+    Omega: "Ω",
+    Omicron: "Ο",
+    Oopf: "𝕆",
+    OpenCurlyDoubleQuote: "“",
+    OpenCurlyQuote: "‘",
+    Or: "⩔",
+    Oscr: "𝒪",
+    Oslash: "Ø",
+    Otilde: "Õ",
+    Otimes: "⨷",
+    Ouml: "Ö",
+    OverBar: "‾",
+    OverBrace: "⏞",
+    OverBracket: "⎴",
+    OverParenthesis: "⏜",
+    PartialD: "∂",
+    Pcy: "П",
+    Pfr: "𝔓",
+    Phi: "Φ",
+    Pi: "Π",
+    PlusMinus: "±",
+    Poincareplane: "ℌ",
+    Popf: "ℙ",
+    Pr: "⪻",
+    Precedes: "≺",
+    PrecedesEqual: "⪯",
+    PrecedesSlantEqual: "≼",
+    PrecedesTilde: "≾",
+    Prime: "″",
+    Product: "∏",
+    Proportion: "∷",
+    Proportional: "∝",
+    Pscr: "𝒫",
+    Psi: "Ψ",
+    QUOT: '"',
+    Qfr: "𝔔",
+    Qopf: "ℚ",
+    Qscr: "𝒬",
+    RBarr: "⤐",
+    REG: "®",
+    Racute: "Ŕ",
+    Rang: "⟫",
+    Rarr: "↠",
+    Rarrtl: "⤖",
+    Rcaron: "Ř",
+    Rcedil: "Ŗ",
+    Rcy: "Р",
+    Re: "ℜ",
+    ReverseElement: "∋",
+    ReverseEquilibrium: "⇋",
+    ReverseUpEquilibrium: "⥯",
+    Rfr: "ℜ",
+    Rho: "Ρ",
+    RightAngleBracket: "⟩",
+    RightArrow: "→",
+    RightArrowBar: "⇥",
+    RightArrowLeftArrow: "⇄",
+    RightCeiling: "⌉",
+    RightDoubleBracket: "⟧",
+    RightDownTeeVector: "⥝",
+    RightDownVector: "⇂",
+    RightDownVectorBar: "⥕",
+    RightFloor: "⌋",
+    RightTee: "⊢",
+    RightTeeArrow: "↦",
+    RightTeeVector: "⥛",
+    RightTriangle: "⊳",
+    RightTriangleBar: "⧐",
+    RightTriangleEqual: "⊵",
+    RightUpDownVector: "⥏",
+    RightUpTeeVector: "⥜",
+    RightUpVector: "↾",
+    RightUpVectorBar: "⥔",
+    RightVector: "⇀",
+    RightVectorBar: "⥓",
+    Rightarrow: "⇒",
+    Ropf: "ℝ",
+    RoundImplies: "⥰",
+    Rrightarrow: "⇛",
+    Rscr: "ℛ",
+    Rsh: "↱",
+    RuleDelayed: "⧴",
+    SHCHcy: "Щ",
+    SHcy: "Ш",
+    SOFTcy: "Ь",
+    Sacute: "Ś",
+    Sc: "⪼",
+    Scaron: "Š",
+    Scedil: "Ş",
+    Scirc: "Ŝ",
+    Scy: "С",
+    Sfr: "𝔖",
+    ShortDownArrow: "↓",
+    ShortLeftArrow: "←",
+    ShortRightArrow: "→",
+    ShortUpArrow: "↑",
+    Sigma: "Σ",
+    SmallCircle: "∘",
+    Sopf: "𝕊",
+    Sqrt: "√",
+    Square: "□",
+    SquareIntersection: "⊓",
+    SquareSubset: "⊏",
+    SquareSubsetEqual: "⊑",
+    SquareSuperset: "⊐",
+    SquareSupersetEqual: "⊒",
+    SquareUnion: "⊔",
+    Sscr: "𝒮",
+    Star: "⋆",
+    Sub: "⋐",
+    Subset: "⋐",
+    SubsetEqual: "⊆",
+    Succeeds: "≻",
+    SucceedsEqual: "⪰",
+    SucceedsSlantEqual: "≽",
+    SucceedsTilde: "≿",
+    SuchThat: "∋",
+    Sum: "∑",
+    Sup: "⋑",
+    Superset: "⊃",
+    SupersetEqual: "⊇",
+    Supset: "⋑",
+    THORN: "Þ",
+    TRADE: "™",
+    TSHcy: "Ћ",
+    TScy: "Ц",
+    Tab: "\t",
+    Tau: "Τ",
+    Tcaron: "Ť",
+    Tcedil: "Ţ",
+    Tcy: "Т",
+    Tfr: "𝔗",
+    Therefore: "∴",
+    Theta: "Θ",
+    ThickSpace: "  ",
+    ThinSpace: " ",
+    Tilde: "∼",
+    TildeEqual: "≃",
+    TildeFullEqual: "≅",
+    TildeTilde: "≈",
+    Topf: "𝕋",
+    TripleDot: "⃛",
+    Tscr: "𝒯",
+    Tstrok: "Ŧ",
+    Uacute: "Ú",
+    Uarr: "↟",
+    Uarrocir: "⥉",
+    Ubrcy: "Ў",
+    Ubreve: "Ŭ",
+    Ucirc: "Û",
+    Ucy: "У",
+    Udblac: "Ű",
+    Ufr: "𝔘",
+    Ugrave: "Ù",
+    Umacr: "Ū",
+    UnderBar: "_",
+    UnderBrace: "⏟",
+    UnderBracket: "⎵",
+    UnderParenthesis: "⏝",
+    Union: "⋃",
+    UnionPlus: "⊎",
+    Uogon: "Ų",
+    Uopf: "𝕌",
+    UpArrow: "↑",
+    UpArrowBar: "⤒",
+    UpArrowDownArrow: "⇅",
+    UpDownArrow: "↕",
+    UpEquilibrium: "⥮",
+    UpTee: "⊥",
+    UpTeeArrow: "↥",
+    Uparrow: "⇑",
+    Updownarrow: "⇕",
+    UpperLeftArrow: "↖",
+    UpperRightArrow: "↗",
+    Upsi: "ϒ",
+    Upsilon: "Υ",
+    Uring: "Ů",
+    Uscr: "𝒰",
+    Utilde: "Ũ",
+    Uuml: "Ü",
+    VDash: "⊫",
+    Vbar: "⫫",
+    Vcy: "В",
+    Vdash: "⊩",
+    Vdashl: "⫦",
+    Vee: "⋁",
+    Verbar: "‖",
+    Vert: "‖",
+    VerticalBar: "∣",
+    VerticalLine: "|",
+    VerticalSeparator: "❘",
+    VerticalTilde: "≀",
+    VeryThinSpace: " ",
+    Vfr: "𝔙",
+    Vopf: "𝕍",
+    Vscr: "𝒱",
+    Vvdash: "⊪",
+    Wcirc: "Ŵ",
+    Wedge: "⋀",
+    Wfr: "𝔚",
+    Wopf: "𝕎",
+    Wscr: "𝒲",
+    Xfr: "𝔛",
+    Xi: "Ξ",
+    Xopf: "𝕏",
+    Xscr: "𝒳",
+    YAcy: "Я",
+    YIcy: "Ї",
+    YUcy: "Ю",
+    Yacute: "Ý",
+    Ycirc: "Ŷ",
+    Ycy: "Ы",
+    Yfr: "𝔜",
+    Yopf: "𝕐",
+    Yscr: "𝒴",
+    Yuml: "Ÿ",
+    ZHcy: "Ж",
+    Zacute: "Ź",
+    Zcaron: "Ž",
+    Zcy: "З",
+    Zdot: "Ż",
+    ZeroWidthSpace: "​",
+    Zeta: "Ζ",
+    Zfr: "ℨ",
+    Zopf: "ℤ",
+    Zscr: "𝒵",
+    aacute: "á",
+    abreve: "ă",
+    ac: "∾",
+    acE: "∾̳",
+    acd: "∿",
+    acirc: "â",
+    acute: "´",
+    acy: "а",
+    aelig: "æ",
+    af: "⁡",
+    afr: "𝔞",
+    agrave: "à",
+    alefsym: "ℵ",
+    aleph: "ℵ",
+    alpha: "α",
+    amacr: "ā",
+    amalg: "⨿",
+    amp: "&",
+    and: "∧",
+    andand: "⩕",
+    andd: "⩜",
+    andslope: "⩘",
+    andv: "⩚",
+    ang: "∠",
+    ange: "⦤",
+    angle: "∠",
+    angmsd: "∡",
+    angmsdaa: "⦨",
+    angmsdab: "⦩",
+    angmsdac: "⦪",
+    angmsdad: "⦫",
+    angmsdae: "⦬",
+    angmsdaf: "⦭",
+    angmsdag: "⦮",
+    angmsdah: "⦯",
+    angrt: "∟",
+    angrtvb: "⊾",
+    angrtvbd: "⦝",
+    angsph: "∢",
+    angst: "Å",
+    angzarr: "⍼",
+    aogon: "ą",
+    aopf: "𝕒",
+    ap: "≈",
+    apE: "⩰",
+    apacir: "⩯",
+    ape: "≊",
+    apid: "≋",
+    apos: "'",
+    approx: "≈",
+    approxeq: "≊",
+    aring: "å",
+    ascr: "𝒶",
+    ast: "*",
+    asymp: "≈",
+    asympeq: "≍",
+    atilde: "ã",
+    auml: "ä",
+    awconint: "∳",
+    awint: "⨑",
+    bNot: "⫭",
+    backcong: "≌",
+    backepsilon: "϶",
+    backprime: "‵",
+    backsim: "∽",
+    backsimeq: "⋍",
+    barvee: "⊽",
+    barwed: "⌅",
+    barwedge: "⌅",
+    bbrk: "⎵",
+    bbrktbrk: "⎶",
+    bcong: "≌",
+    bcy: "б",
+    bdquo: "„",
+    becaus: "∵",
+    because: "∵",
+    bemptyv: "⦰",
+    bepsi: "϶",
+    bernou: "ℬ",
+    beta: "β",
+    beth: "ℶ",
+    between: "≬",
+    bfr: "𝔟",
+    bigcap: "⋂",
+    bigcirc: "◯",
+    bigcup: "⋃",
+    bigodot: "⨀",
+    bigoplus: "⨁",
+    bigotimes: "⨂",
+    bigsqcup: "⨆",
+    bigstar: "★",
+    bigtriangledown: "▽",
+    bigtriangleup: "△",
+    biguplus: "⨄",
+    bigvee: "⋁",
+    bigwedge: "⋀",
+    bkarow: "⤍",
+    blacklozenge: "⧫",
+    blacksquare: "▪",
+    blacktriangle: "▴",
+    blacktriangledown: "▾",
+    blacktriangleleft: "◂",
+    blacktriangleright: "▸",
+    blank: "␣",
+    blk12: "▒",
+    blk14: "░",
+    blk34: "▓",
+    block: "█",
+    bne: "=⃥",
+    bnequiv: "≡⃥",
+    bnot: "⌐",
+    bopf: "𝕓",
+    bot: "⊥",
+    bottom: "⊥",
+    bowtie: "⋈",
+    boxDL: "╗",
+    boxDR: "╔",
+    boxDl: "╖",
+    boxDr: "╓",
+    boxH: "═",
+    boxHD: "╦",
+    boxHU: "╩",
+    boxHd: "╤",
+    boxHu: "╧",
+    boxUL: "╝",
+    boxUR: "╚",
+    boxUl: "╜",
+    boxUr: "╙",
+    boxV: "║",
+    boxVH: "╬",
+    boxVL: "╣",
+    boxVR: "╠",
+    boxVh: "╫",
+    boxVl: "╢",
+    boxVr: "╟",
+    boxbox: "⧉",
+    boxdL: "╕",
+    boxdR: "╒",
+    boxdl: "┐",
+    boxdr: "┌",
+    boxh: "─",
+    boxhD: "╥",
+    boxhU: "╨",
+    boxhd: "┬",
+    boxhu: "┴",
+    boxminus: "⊟",
+    boxplus: "⊞",
+    boxtimes: "⊠",
+    boxuL: "╛",
+    boxuR: "╘",
+    boxul: "┘",
+    boxur: "└",
+    boxv: "│",
+    boxvH: "╪",
+    boxvL: "╡",
+    boxvR: "╞",
+    boxvh: "┼",
+    boxvl: "┤",
+    boxvr: "├",
+    bprime: "‵",
+    breve: "˘",
+    brvbar: "¦",
+    bscr: "𝒷",
+    bsemi: "⁏",
+    bsim: "∽",
+    bsime: "⋍",
+    bsol: "\\",
+    bsolb: "⧅",
+    bsolhsub: "⟈",
+    bull: "•",
+    bullet: "•",
+    bump: "≎",
+    bumpE: "⪮",
+    bumpe: "≏",
+    bumpeq: "≏",
+    cacute: "ć",
+    cap: "∩",
+    capand: "⩄",
+    capbrcup: "⩉",
+    capcap: "⩋",
+    capcup: "⩇",
+    capdot: "⩀",
+    caps: "∩︀",
+    caret: "⁁",
+    caron: "ˇ",
+    ccaps: "⩍",
+    ccaron: "č",
+    ccedil: "ç",
+    ccirc: "ĉ",
+    ccups: "⩌",
+    ccupssm: "⩐",
+    cdot: "ċ",
+    cedil: "¸",
+    cemptyv: "⦲",
+    cent: "¢",
+    centerdot: "·",
+    cfr: "𝔠",
+    chcy: "ч",
+    check: "✓",
+    checkmark: "✓",
+    chi: "χ",
+    cir: "○",
+    cirE: "⧃",
+    circ: "ˆ",
+    circeq: "≗",
+    circlearrowleft: "↺",
+    circlearrowright: "↻",
+    circledR: "®",
+    circledS: "Ⓢ",
+    circledast: "⊛",
+    circledcirc: "⊚",
+    circleddash: "⊝",
+    cire: "≗",
+    cirfnint: "⨐",
+    cirmid: "⫯",
+    cirscir: "⧂",
+    clubs: "♣",
+    clubsuit: "♣",
+    colon: ":",
+    colone: "≔",
+    coloneq: "≔",
+    comma: ",",
+    commat: "@",
+    comp: "∁",
+    compfn: "∘",
+    complement: "∁",
+    complexes: "ℂ",
+    cong: "≅",
+    congdot: "⩭",
+    conint: "∮",
+    copf: "𝕔",
+    coprod: "∐",
+    copy: "©",
+    copysr: "℗",
+    crarr: "↵",
+    cross: "✗",
+    cscr: "𝒸",
+    csub: "⫏",
+    csube: "⫑",
+    csup: "⫐",
+    csupe: "⫒",
+    ctdot: "⋯",
+    cudarrl: "⤸",
+    cudarrr: "⤵",
+    cuepr: "⋞",
+    cuesc: "⋟",
+    cularr: "↶",
+    cularrp: "⤽",
+    cup: "∪",
+    cupbrcap: "⩈",
+    cupcap: "⩆",
+    cupcup: "⩊",
+    cupdot: "⊍",
+    cupor: "⩅",
+    cups: "∪︀",
+    curarr: "↷",
+    curarrm: "⤼",
+    curlyeqprec: "⋞",
+    curlyeqsucc: "⋟",
+    curlyvee: "⋎",
+    curlywedge: "⋏",
+    curren: "¤",
+    curvearrowleft: "↶",
+    curvearrowright: "↷",
+    cuvee: "⋎",
+    cuwed: "⋏",
+    cwconint: "∲",
+    cwint: "∱",
+    cylcty: "⌭",
+    dArr: "⇓",
+    dHar: "⥥",
+    dagger: "†",
+    daleth: "ℸ",
+    darr: "↓",
+    dash: "‐",
+    dashv: "⊣",
+    dbkarow: "⤏",
+    dblac: "˝",
+    dcaron: "ď",
+    dcy: "д",
+    dd: "ⅆ",
+    ddagger: "‡",
+    ddarr: "⇊",
+    ddotseq: "⩷",
+    deg: "°",
+    delta: "δ",
+    demptyv: "⦱",
+    dfisht: "⥿",
+    dfr: "𝔡",
+    dharl: "⇃",
+    dharr: "⇂",
+    diam: "⋄",
+    diamond: "⋄",
+    diamondsuit: "♦",
+    diams: "♦",
+    die: "¨",
+    digamma: "ϝ",
+    disin: "⋲",
+    div: "÷",
+    divide: "÷",
+    divideontimes: "⋇",
+    divonx: "⋇",
+    djcy: "ђ",
+    dlcorn: "⌞",
+    dlcrop: "⌍",
+    dollar: "$",
+    dopf: "𝕕",
+    dot: "˙",
+    doteq: "≐",
+    doteqdot: "≑",
+    dotminus: "∸",
+    dotplus: "∔",
+    dotsquare: "⊡",
+    doublebarwedge: "⌆",
+    downarrow: "↓",
+    downdownarrows: "⇊",
+    downharpoonleft: "⇃",
+    downharpoonright: "⇂",
+    drbkarow: "⤐",
+    drcorn: "⌟",
+    drcrop: "⌌",
+    dscr: "𝒹",
+    dscy: "ѕ",
+    dsol: "⧶",
+    dstrok: "đ",
+    dtdot: "⋱",
+    dtri: "▿",
+    dtrif: "▾",
+    duarr: "⇵",
+    duhar: "⥯",
+    dwangle: "⦦",
+    dzcy: "џ",
+    dzigrarr: "⟿",
+    eDDot: "⩷",
+    eDot: "≑",
+    eacute: "é",
+    easter: "⩮",
+    ecaron: "ě",
+    ecir: "≖",
+    ecirc: "ê",
+    ecolon: "≕",
+    ecy: "э",
+    edot: "ė",
+    ee: "ⅇ",
+    efDot: "≒",
+    efr: "𝔢",
+    eg: "⪚",
+    egrave: "è",
+    egs: "⪖",
+    egsdot: "⪘",
+    el: "⪙",
+    elinters: "⏧",
+    ell: "ℓ",
+    els: "⪕",
+    elsdot: "⪗",
+    emacr: "ē",
+    empty: "∅",
+    emptyset: "∅",
+    emptyv: "∅",
+    emsp13: " ",
+    emsp14: " ",
+    emsp: " ",
+    eng: "ŋ",
+    ensp: " ",
+    eogon: "ę",
+    eopf: "𝕖",
+    epar: "⋕",
+    eparsl: "⧣",
+    eplus: "⩱",
+    epsi: "ε",
+    epsilon: "ε",
+    epsiv: "ϵ",
+    eqcirc: "≖",
+    eqcolon: "≕",
+    eqsim: "≂",
+    eqslantgtr: "⪖",
+    eqslantless: "⪕",
+    equals: "=",
+    equest: "≟",
+    equiv: "≡",
+    equivDD: "⩸",
+    eqvparsl: "⧥",
+    erDot: "≓",
+    erarr: "⥱",
+    escr: "ℯ",
+    esdot: "≐",
+    esim: "≂",
+    eta: "η",
+    eth: "ð",
+    euml: "ë",
+    euro: "€",
+    excl: "!",
+    exist: "∃",
+    expectation: "ℰ",
+    exponentiale: "ⅇ",
+    fallingdotseq: "≒",
+    fcy: "ф",
+    female: "♀",
+    ffilig: "ﬃ",
+    fflig: "ﬀ",
+    ffllig: "ﬄ",
+    ffr: "𝔣",
+    filig: "ﬁ",
+    fjlig: "fj",
+    flat: "♭",
+    fllig: "ﬂ",
+    fltns: "▱",
+    fnof: "ƒ",
+    fopf: "𝕗",
+    forall: "∀",
+    fork: "⋔",
+    forkv: "⫙",
+    fpartint: "⨍",
+    frac12: "½",
+    frac13: "⅓",
+    frac14: "¼",
+    frac15: "⅕",
+    frac16: "⅙",
+    frac18: "⅛",
+    frac23: "⅔",
+    frac25: "⅖",
+    frac34: "¾",
+    frac35: "⅗",
+    frac38: "⅜",
+    frac45: "⅘",
+    frac56: "⅚",
+    frac58: "⅝",
+    frac78: "⅞",
+    frasl: "⁄",
+    frown: "⌢",
+    fscr: "𝒻",
+    gE: "≧",
+    gEl: "⪌",
+    gacute: "ǵ",
+    gamma: "γ",
+    gammad: "ϝ",
+    gap: "⪆",
+    gbreve: "ğ",
+    gcirc: "ĝ",
+    gcy: "г",
+    gdot: "ġ",
+    ge: "≥",
+    gel: "⋛",
+    geq: "≥",
+    geqq: "≧",
+    geqslant: "⩾",
+    ges: "⩾",
+    gescc: "⪩",
+    gesdot: "⪀",
+    gesdoto: "⪂",
+    gesdotol: "⪄",
+    gesl: "⋛︀",
+    gesles: "⪔",
+    gfr: "𝔤",
+    gg: "≫",
+    ggg: "⋙",
+    gimel: "ℷ",
+    gjcy: "ѓ",
+    gl: "≷",
+    glE: "⪒",
+    gla: "⪥",
+    glj: "⪤",
+    gnE: "≩",
+    gnap: "⪊",
+    gnapprox: "⪊",
+    gne: "⪈",
+    gneq: "⪈",
+    gneqq: "≩",
+    gnsim: "⋧",
+    gopf: "𝕘",
+    grave: "`",
+    gscr: "ℊ",
+    gsim: "≳",
+    gsime: "⪎",
+    gsiml: "⪐",
+    gt: ">",
+    gtcc: "⪧",
+    gtcir: "⩺",
+    gtdot: "⋗",
+    gtlPar: "⦕",
+    gtquest: "⩼",
+    gtrapprox: "⪆",
+    gtrarr: "⥸",
+    gtrdot: "⋗",
+    gtreqless: "⋛",
+    gtreqqless: "⪌",
+    gtrless: "≷",
+    gtrsim: "≳",
+    gvertneqq: "≩︀",
+    gvnE: "≩︀",
+    hArr: "⇔",
+    hairsp: " ",
+    half: "½",
+    hamilt: "ℋ",
+    hardcy: "ъ",
+    harr: "↔",
+    harrcir: "⥈",
+    harrw: "↭",
+    hbar: "ℏ",
+    hcirc: "ĥ",
+    hearts: "♥",
+    heartsuit: "♥",
+    hellip: "…",
+    hercon: "⊹",
+    hfr: "𝔥",
+    hksearow: "⤥",
+    hkswarow: "⤦",
+    hoarr: "⇿",
+    homtht: "∻",
+    hookleftarrow: "↩",
+    hookrightarrow: "↪",
+    hopf: "𝕙",
+    horbar: "―",
+    hscr: "𝒽",
+    hslash: "ℏ",
+    hstrok: "ħ",
+    hybull: "⁃",
+    hyphen: "‐",
+    iacute: "í",
+    ic: "⁣",
+    icirc: "î",
+    icy: "и",
+    iecy: "е",
+    iexcl: "¡",
+    iff: "⇔",
+    ifr: "𝔦",
+    igrave: "ì",
+    ii: "ⅈ",
+    iiiint: "⨌",
+    iiint: "∭",
+    iinfin: "⧜",
+    iiota: "℩",
+    ijlig: "ĳ",
+    imacr: "ī",
+    image: "ℑ",
+    imagline: "ℐ",
+    imagpart: "ℑ",
+    imath: "ı",
+    imof: "⊷",
+    imped: "Ƶ",
+    in: "∈",
+    incare: "℅",
+    infin: "∞",
+    infintie: "⧝",
+    inodot: "ı",
+    int: "∫",
+    intcal: "⊺",
+    integers: "ℤ",
+    intercal: "⊺",
+    intlarhk: "⨗",
+    intprod: "⨼",
+    iocy: "ё",
+    iogon: "į",
+    iopf: "𝕚",
+    iota: "ι",
+    iprod: "⨼",
+    iquest: "¿",
+    iscr: "𝒾",
+    isin: "∈",
+    isinE: "⋹",
+    isindot: "⋵",
+    isins: "⋴",
+    isinsv: "⋳",
+    isinv: "∈",
+    it: "⁢",
+    itilde: "ĩ",
+    iukcy: "і",
+    iuml: "ï",
+    jcirc: "ĵ",
+    jcy: "й",
+    jfr: "𝔧",
+    jmath: "ȷ",
+    jopf: "𝕛",
+    jscr: "𝒿",
+    jsercy: "ј",
+    jukcy: "є",
+    kappa: "κ",
+    kappav: "ϰ",
+    kcedil: "ķ",
+    kcy: "к",
+    kfr: "𝔨",
+    kgreen: "ĸ",
+    khcy: "х",
+    kjcy: "ќ",
+    kopf: "𝕜",
+    kscr: "𝓀",
+    lAarr: "⇚",
+    lArr: "⇐",
+    lAtail: "⤛",
+    lBarr: "⤎",
+    lE: "≦",
+    lEg: "⪋",
+    lHar: "⥢",
+    lacute: "ĺ",
+    laemptyv: "⦴",
+    lagran: "ℒ",
+    lambda: "λ",
+    lang: "⟨",
+    langd: "⦑",
+    langle: "⟨",
+    lap: "⪅",
+    laquo: "«",
+    larr: "←",
+    larrb: "⇤",
+    larrbfs: "⤟",
+    larrfs: "⤝",
+    larrhk: "↩",
+    larrlp: "↫",
+    larrpl: "⤹",
+    larrsim: "⥳",
+    larrtl: "↢",
+    lat: "⪫",
+    latail: "⤙",
+    late: "⪭",
+    lates: "⪭︀",
+    lbarr: "⤌",
+    lbbrk: "❲",
+    lbrace: "{",
+    lbrack: "[",
+    lbrke: "⦋",
+    lbrksld: "⦏",
+    lbrkslu: "⦍",
+    lcaron: "ľ",
+    lcedil: "ļ",
+    lceil: "⌈",
+    lcub: "{",
+    lcy: "л",
+    ldca: "⤶",
+    ldquo: "“",
+    ldquor: "„",
+    ldrdhar: "⥧",
+    ldrushar: "⥋",
+    ldsh: "↲",
+    le: "≤",
+    leftarrow: "←",
+    leftarrowtail: "↢",
+    leftharpoondown: "↽",
+    leftharpoonup: "↼",
+    leftleftarrows: "⇇",
+    leftrightarrow: "↔",
+    leftrightarrows: "⇆",
+    leftrightharpoons: "⇋",
+    leftrightsquigarrow: "↭",
+    leftthreetimes: "⋋",
+    leg: "⋚",
+    leq: "≤",
+    leqq: "≦",
+    leqslant: "⩽",
+    les: "⩽",
+    lescc: "⪨",
+    lesdot: "⩿",
+    lesdoto: "⪁",
+    lesdotor: "⪃",
+    lesg: "⋚︀",
+    lesges: "⪓",
+    lessapprox: "⪅",
+    lessdot: "⋖",
+    lesseqgtr: "⋚",
+    lesseqqgtr: "⪋",
+    lessgtr: "≶",
+    lesssim: "≲",
+    lfisht: "⥼",
+    lfloor: "⌊",
+    lfr: "𝔩",
+    lg: "≶",
+    lgE: "⪑",
+    lhard: "↽",
+    lharu: "↼",
+    lharul: "⥪",
+    lhblk: "▄",
+    ljcy: "љ",
+    ll: "≪",
+    llarr: "⇇",
+    llcorner: "⌞",
+    llhard: "⥫",
+    lltri: "◺",
+    lmidot: "ŀ",
+    lmoust: "⎰",
+    lmoustache: "⎰",
+    lnE: "≨",
+    lnap: "⪉",
+    lnapprox: "⪉",
+    lne: "⪇",
+    lneq: "⪇",
+    lneqq: "≨",
+    lnsim: "⋦",
+    loang: "⟬",
+    loarr: "⇽",
+    lobrk: "⟦",
+    longleftarrow: "⟵",
+    longleftrightarrow: "⟷",
+    longmapsto: "⟼",
+    longrightarrow: "⟶",
+    looparrowleft: "↫",
+    looparrowright: "↬",
+    lopar: "⦅",
+    lopf: "𝕝",
+    loplus: "⨭",
+    lotimes: "⨴",
+    lowast: "∗",
+    lowbar: "_",
+    loz: "◊",
+    lozenge: "◊",
+    lozf: "⧫",
+    lpar: "(",
+    lparlt: "⦓",
+    lrarr: "⇆",
+    lrcorner: "⌟",
+    lrhar: "⇋",
+    lrhard: "⥭",
+    lrm: "‎",
+    lrtri: "⊿",
+    lsaquo: "‹",
+    lscr: "𝓁",
+    lsh: "↰",
+    lsim: "≲",
+    lsime: "⪍",
+    lsimg: "⪏",
+    lsqb: "[",
+    lsquo: "‘",
+    lsquor: "‚",
+    lstrok: "ł",
+    lt: "<",
+    ltcc: "⪦",
+    ltcir: "⩹",
+    ltdot: "⋖",
+    lthree: "⋋",
+    ltimes: "⋉",
+    ltlarr: "⥶",
+    ltquest: "⩻",
+    ltrPar: "⦖",
+    ltri: "◃",
+    ltrie: "⊴",
+    ltrif: "◂",
+    lurdshar: "⥊",
+    luruhar: "⥦",
+    lvertneqq: "≨︀",
+    lvnE: "≨︀",
+    mDDot: "∺",
+    macr: "¯",
+    male: "♂",
+    malt: "✠",
+    maltese: "✠",
+    map: "↦",
+    mapsto: "↦",
+    mapstodown: "↧",
+    mapstoleft: "↤",
+    mapstoup: "↥",
+    marker: "▮",
+    mcomma: "⨩",
+    mcy: "м",
+    mdash: "—",
+    measuredangle: "∡",
+    mfr: "𝔪",
+    mho: "℧",
+    micro: "µ",
+    mid: "∣",
+    midast: "*",
+    midcir: "⫰",
+    middot: "·",
+    minus: "−",
+    minusb: "⊟",
+    minusd: "∸",
+    minusdu: "⨪",
+    mlcp: "⫛",
+    mldr: "…",
+    mnplus: "∓",
+    models: "⊧",
+    mopf: "𝕞",
+    mp: "∓",
+    mscr: "𝓂",
+    mstpos: "∾",
+    mu: "μ",
+    multimap: "⊸",
+    mumap: "⊸",
+    nGg: "⋙̸",
+    nGt: "≫⃒",
+    nGtv: "≫̸",
+    nLeftarrow: "⇍",
+    nLeftrightarrow: "⇎",
+    nLl: "⋘̸",
+    nLt: "≪⃒",
+    nLtv: "≪̸",
+    nRightarrow: "⇏",
+    nVDash: "⊯",
+    nVdash: "⊮",
+    nabla: "∇",
+    nacute: "ń",
+    nang: "∠⃒",
+    nap: "≉",
+    napE: "⩰̸",
+    napid: "≋̸",
+    napos: "ŉ",
+    napprox: "≉",
+    natur: "♮",
+    natural: "♮",
+    naturals: "ℕ",
+    nbsp: " ",
+    nbump: "≎̸",
+    nbumpe: "≏̸",
+    ncap: "⩃",
+    ncaron: "ň",
+    ncedil: "ņ",
+    ncong: "≇",
+    ncongdot: "⩭̸",
+    ncup: "⩂",
+    ncy: "н",
+    ndash: "–",
+    ne: "≠",
+    neArr: "⇗",
+    nearhk: "⤤",
+    nearr: "↗",
+    nearrow: "↗",
+    nedot: "≐̸",
+    nequiv: "≢",
+    nesear: "⤨",
+    nesim: "≂̸",
+    nexist: "∄",
+    nexists: "∄",
+    nfr: "𝔫",
+    ngE: "≧̸",
+    nge: "≱",
+    ngeq: "≱",
+    ngeqq: "≧̸",
+    ngeqslant: "⩾̸",
+    nges: "⩾̸",
+    ngsim: "≵",
+    ngt: "≯",
+    ngtr: "≯",
+    nhArr: "⇎",
+    nharr: "↮",
+    nhpar: "⫲",
+    ni: "∋",
+    nis: "⋼",
+    nisd: "⋺",
+    niv: "∋",
+    njcy: "њ",
+    nlArr: "⇍",
+    nlE: "≦̸",
+    nlarr: "↚",
+    nldr: "‥",
+    nle: "≰",
+    nleftarrow: "↚",
+    nleftrightarrow: "↮",
+    nleq: "≰",
+    nleqq: "≦̸",
+    nleqslant: "⩽̸",
+    nles: "⩽̸",
+    nless: "≮",
+    nlsim: "≴",
+    nlt: "≮",
+    nltri: "⋪",
+    nltrie: "⋬",
+    nmid: "∤",
+    nopf: "𝕟",
+    not: "¬",
+    notin: "∉",
+    notinE: "⋹̸",
+    notindot: "⋵̸",
+    notinva: "∉",
+    notinvb: "⋷",
+    notinvc: "⋶",
+    notni: "∌",
+    notniva: "∌",
+    notnivb: "⋾",
+    notnivc: "⋽",
+    npar: "∦",
+    nparallel: "∦",
+    nparsl: "⫽⃥",
+    npart: "∂̸",
+    npolint: "⨔",
+    npr: "⊀",
+    nprcue: "⋠",
+    npre: "⪯̸",
+    nprec: "⊀",
+    npreceq: "⪯̸",
+    nrArr: "⇏",
+    nrarr: "↛",
+    nrarrc: "⤳̸",
+    nrarrw: "↝̸",
+    nrightarrow: "↛",
+    nrtri: "⋫",
+    nrtrie: "⋭",
+    nsc: "⊁",
+    nsccue: "⋡",
+    nsce: "⪰̸",
+    nscr: "𝓃",
+    nshortmid: "∤",
+    nshortparallel: "∦",
+    nsim: "≁",
+    nsime: "≄",
+    nsimeq: "≄",
+    nsmid: "∤",
+    nspar: "∦",
+    nsqsube: "⋢",
+    nsqsupe: "⋣",
+    nsub: "⊄",
+    nsubE: "⫅̸",
+    nsube: "⊈",
+    nsubset: "⊂⃒",
+    nsubseteq: "⊈",
+    nsubseteqq: "⫅̸",
+    nsucc: "⊁",
+    nsucceq: "⪰̸",
+    nsup: "⊅",
+    nsupE: "⫆̸",
+    nsupe: "⊉",
+    nsupset: "⊃⃒",
+    nsupseteq: "⊉",
+    nsupseteqq: "⫆̸",
+    ntgl: "≹",
+    ntilde: "ñ",
+    ntlg: "≸",
+    ntriangleleft: "⋪",
+    ntrianglelefteq: "⋬",
+    ntriangleright: "⋫",
+    ntrianglerighteq: "⋭",
+    nu: "ν",
+    num: "#",
+    numero: "№",
+    numsp: " ",
+    nvDash: "⊭",
+    nvHarr: "⤄",
+    nvap: "≍⃒",
+    nvdash: "⊬",
+    nvge: "≥⃒",
+    nvgt: ">⃒",
+    nvinfin: "⧞",
+    nvlArr: "⤂",
+    nvle: "≤⃒",
+    nvlt: "<⃒",
+    nvltrie: "⊴⃒",
+    nvrArr: "⤃",
+    nvrtrie: "⊵⃒",
+    nvsim: "∼⃒",
+    nwArr: "⇖",
+    nwarhk: "⤣",
+    nwarr: "↖",
+    nwarrow: "↖",
+    nwnear: "⤧",
+    oS: "Ⓢ",
+    oacute: "ó",
+    oast: "⊛",
+    ocir: "⊚",
+    ocirc: "ô",
+    ocy: "о",
+    odash: "⊝",
+    odblac: "ő",
+    odiv: "⨸",
+    odot: "⊙",
+    odsold: "⦼",
+    oelig: "œ",
+    ofcir: "⦿",
+    ofr: "𝔬",
+    ogon: "˛",
+    ograve: "ò",
+    ogt: "⧁",
+    ohbar: "⦵",
+    ohm: "Ω",
+    oint: "∮",
+    olarr: "↺",
+    olcir: "⦾",
+    olcross: "⦻",
+    oline: "‾",
+    olt: "⧀",
+    omacr: "ō",
+    omega: "ω",
+    omicron: "ο",
+    omid: "⦶",
+    ominus: "⊖",
+    oopf: "𝕠",
+    opar: "⦷",
+    operp: "⦹",
+    oplus: "⊕",
+    or: "∨",
+    orarr: "↻",
+    ord: "⩝",
+    order: "ℴ",
+    orderof: "ℴ",
+    ordf: "ª",
+    ordm: "º",
+    origof: "⊶",
+    oror: "⩖",
+    orslope: "⩗",
+    orv: "⩛",
+    oscr: "ℴ",
+    oslash: "ø",
+    osol: "⊘",
+    otilde: "õ",
+    otimes: "⊗",
+    otimesas: "⨶",
+    ouml: "ö",
+    ovbar: "⌽",
+    par: "∥",
+    para: "¶",
+    parallel: "∥",
+    parsim: "⫳",
+    parsl: "⫽",
+    part: "∂",
+    pcy: "п",
+    percnt: "%",
+    period: ".",
+    permil: "‰",
+    perp: "⊥",
+    pertenk: "‱",
+    pfr: "𝔭",
+    phi: "φ",
+    phiv: "ϕ",
+    phmmat: "ℳ",
+    phone: "☎",
+    pi: "π",
+    pitchfork: "⋔",
+    piv: "ϖ",
+    planck: "ℏ",
+    planckh: "ℎ",
+    plankv: "ℏ",
+    plus: "+",
+    plusacir: "⨣",
+    plusb: "⊞",
+    pluscir: "⨢",
+    plusdo: "∔",
+    plusdu: "⨥",
+    pluse: "⩲",
+    plusmn: "±",
+    plussim: "⨦",
+    plustwo: "⨧",
+    pm: "±",
+    pointint: "⨕",
+    popf: "𝕡",
+    pound: "£",
+    pr: "≺",
+    prE: "⪳",
+    prap: "⪷",
+    prcue: "≼",
+    pre: "⪯",
+    prec: "≺",
+    precapprox: "⪷",
+    preccurlyeq: "≼",
+    preceq: "⪯",
+    precnapprox: "⪹",
+    precneqq: "⪵",
+    precnsim: "⋨",
+    precsim: "≾",
+    prime: "′",
+    primes: "ℙ",
+    prnE: "⪵",
+    prnap: "⪹",
+    prnsim: "⋨",
+    prod: "∏",
+    profalar: "⌮",
+    profline: "⌒",
+    profsurf: "⌓",
+    prop: "∝",
+    propto: "∝",
+    prsim: "≾",
+    prurel: "⊰",
+    pscr: "𝓅",
+    psi: "ψ",
+    puncsp: " ",
+    qfr: "𝔮",
+    qint: "⨌",
+    qopf: "𝕢",
+    qprime: "⁗",
+    qscr: "𝓆",
+    quaternions: "ℍ",
+    quatint: "⨖",
+    quest: "?",
+    questeq: "≟",
+    quot: '"',
+    rAarr: "⇛",
+    rArr: "⇒",
+    rAtail: "⤜",
+    rBarr: "⤏",
+    rHar: "⥤",
+    race: "∽̱",
+    racute: "ŕ",
+    radic: "√",
+    raemptyv: "⦳",
+    rang: "⟩",
+    rangd: "⦒",
+    range: "⦥",
+    rangle: "⟩",
+    raquo: "»",
+    rarr: "→",
+    rarrap: "⥵",
+    rarrb: "⇥",
+    rarrbfs: "⤠",
+    rarrc: "⤳",
+    rarrfs: "⤞",
+    rarrhk: "↪",
+    rarrlp: "↬",
+    rarrpl: "⥅",
+    rarrsim: "⥴",
+    rarrtl: "↣",
+    rarrw: "↝",
+    ratail: "⤚",
+    ratio: "∶",
+    rationals: "ℚ",
+    rbarr: "⤍",
+    rbbrk: "❳",
+    rbrace: "}",
+    rbrack: "]",
+    rbrke: "⦌",
+    rbrksld: "⦎",
+    rbrkslu: "⦐",
+    rcaron: "ř",
+    rcedil: "ŗ",
+    rceil: "⌉",
+    rcub: "}",
+    rcy: "р",
+    rdca: "⤷",
+    rdldhar: "⥩",
+    rdquo: "”",
+    rdquor: "”",
+    rdsh: "↳",
+    real: "ℜ",
+    realine: "ℛ",
+    realpart: "ℜ",
+    reals: "ℝ",
+    rect: "▭",
+    reg: "®",
+    rfisht: "⥽",
+    rfloor: "⌋",
+    rfr: "𝔯",
+    rhard: "⇁",
+    rharu: "⇀",
+    rharul: "⥬",
+    rho: "ρ",
+    rhov: "ϱ",
+    rightarrow: "→",
+    rightarrowtail: "↣",
+    rightharpoondown: "⇁",
+    rightharpoonup: "⇀",
+    rightleftarrows: "⇄",
+    rightleftharpoons: "⇌",
+    rightrightarrows: "⇉",
+    rightsquigarrow: "↝",
+    rightthreetimes: "⋌",
+    ring: "˚",
+    risingdotseq: "≓",
+    rlarr: "⇄",
+    rlhar: "⇌",
+    rlm: "‏",
+    rmoust: "⎱",
+    rmoustache: "⎱",
+    rnmid: "⫮",
+    roang: "⟭",
+    roarr: "⇾",
+    robrk: "⟧",
+    ropar: "⦆",
+    ropf: "𝕣",
+    roplus: "⨮",
+    rotimes: "⨵",
+    rpar: ")",
+    rpargt: "⦔",
+    rppolint: "⨒",
+    rrarr: "⇉",
+    rsaquo: "›",
+    rscr: "𝓇",
+    rsh: "↱",
+    rsqb: "]",
+    rsquo: "’",
+    rsquor: "’",
+    rthree: "⋌",
+    rtimes: "⋊",
+    rtri: "▹",
+    rtrie: "⊵",
+    rtrif: "▸",
+    rtriltri: "⧎",
+    ruluhar: "⥨",
+    rx: "℞",
+    sacute: "ś",
+    sbquo: "‚",
+    sc: "≻",
+    scE: "⪴",
+    scap: "⪸",
+    scaron: "š",
+    sccue: "≽",
+    sce: "⪰",
+    scedil: "ş",
+    scirc: "ŝ",
+    scnE: "⪶",
+    scnap: "⪺",
+    scnsim: "⋩",
+    scpolint: "⨓",
+    scsim: "≿",
+    scy: "с",
+    sdot: "⋅",
+    sdotb: "⊡",
+    sdote: "⩦",
+    seArr: "⇘",
+    searhk: "⤥",
+    searr: "↘",
+    searrow: "↘",
+    sect: "§",
+    semi: ";",
+    seswar: "⤩",
+    setminus: "∖",
+    setmn: "∖",
+    sext: "✶",
+    sfr: "𝔰",
+    sfrown: "⌢",
+    sharp: "♯",
+    shchcy: "щ",
+    shcy: "ш",
+    shortmid: "∣",
+    shortparallel: "∥",
+    shy: "­",
+    sigma: "σ",
+    sigmaf: "ς",
+    sigmav: "ς",
+    sim: "∼",
+    simdot: "⩪",
+    sime: "≃",
+    simeq: "≃",
+    simg: "⪞",
+    simgE: "⪠",
+    siml: "⪝",
+    simlE: "⪟",
+    simne: "≆",
+    simplus: "⨤",
+    simrarr: "⥲",
+    slarr: "←",
+    smallsetminus: "∖",
+    smashp: "⨳",
+    smeparsl: "⧤",
+    smid: "∣",
+    smile: "⌣",
+    smt: "⪪",
+    smte: "⪬",
+    smtes: "⪬︀",
+    softcy: "ь",
+    sol: "/",
+    solb: "⧄",
+    solbar: "⌿",
+    sopf: "𝕤",
+    spades: "♠",
+    spadesuit: "♠",
+    spar: "∥",
+    sqcap: "⊓",
+    sqcaps: "⊓︀",
+    sqcup: "⊔",
+    sqcups: "⊔︀",
+    sqsub: "⊏",
+    sqsube: "⊑",
+    sqsubset: "⊏",
+    sqsubseteq: "⊑",
+    sqsup: "⊐",
+    sqsupe: "⊒",
+    sqsupset: "⊐",
+    sqsupseteq: "⊒",
+    squ: "□",
+    square: "□",
+    squarf: "▪",
+    squf: "▪",
+    srarr: "→",
+    sscr: "𝓈",
+    ssetmn: "∖",
+    ssmile: "⌣",
+    sstarf: "⋆",
+    star: "☆",
+    starf: "★",
+    straightepsilon: "ϵ",
+    straightphi: "ϕ",
+    strns: "¯",
+    sub: "⊂",
+    subE: "⫅",
+    subdot: "⪽",
+    sube: "⊆",
+    subedot: "⫃",
+    submult: "⫁",
+    subnE: "⫋",
+    subne: "⊊",
+    subplus: "⪿",
+    subrarr: "⥹",
+    subset: "⊂",
+    subseteq: "⊆",
+    subseteqq: "⫅",
+    subsetneq: "⊊",
+    subsetneqq: "⫋",
+    subsim: "⫇",
+    subsub: "⫕",
+    subsup: "⫓",
+    succ: "≻",
+    succapprox: "⪸",
+    succcurlyeq: "≽",
+    succeq: "⪰",
+    succnapprox: "⪺",
+    succneqq: "⪶",
+    succnsim: "⋩",
+    succsim: "≿",
+    sum: "∑",
+    sung: "♪",
+    sup1: "¹",
+    sup2: "²",
+    sup3: "³",
+    sup: "⊃",
+    supE: "⫆",
+    supdot: "⪾",
+    supdsub: "⫘",
+    supe: "⊇",
+    supedot: "⫄",
+    suphsol: "⟉",
+    suphsub: "⫗",
+    suplarr: "⥻",
+    supmult: "⫂",
+    supnE: "⫌",
+    supne: "⊋",
+    supplus: "⫀",
+    supset: "⊃",
+    supseteq: "⊇",
+    supseteqq: "⫆",
+    supsetneq: "⊋",
+    supsetneqq: "⫌",
+    supsim: "⫈",
+    supsub: "⫔",
+    supsup: "⫖",
+    swArr: "⇙",
+    swarhk: "⤦",
+    swarr: "↙",
+    swarrow: "↙",
+    swnwar: "⤪",
+    szlig: "ß",
+    target: "⌖",
+    tau: "τ",
+    tbrk: "⎴",
+    tcaron: "ť",
+    tcedil: "ţ",
+    tcy: "т",
+    tdot: "⃛",
+    telrec: "⌕",
+    tfr: "𝔱",
+    there4: "∴",
+    therefore: "∴",
+    theta: "θ",
+    thetasym: "ϑ",
+    thetav: "ϑ",
+    thickapprox: "≈",
+    thicksim: "∼",
+    thinsp: " ",
+    thkap: "≈",
+    thksim: "∼",
+    thorn: "þ",
+    tilde: "˜",
+    times: "×",
+    timesb: "⊠",
+    timesbar: "⨱",
+    timesd: "⨰",
+    tint: "∭",
+    toea: "⤨",
+    top: "⊤",
+    topbot: "⌶",
+    topcir: "⫱",
+    topf: "𝕥",
+    topfork: "⫚",
+    tosa: "⤩",
+    tprime: "‴",
+    trade: "™",
+    triangle: "▵",
+    triangledown: "▿",
+    triangleleft: "◃",
+    trianglelefteq: "⊴",
+    triangleq: "≜",
+    triangleright: "▹",
+    trianglerighteq: "⊵",
+    tridot: "◬",
+    trie: "≜",
+    triminus: "⨺",
+    triplus: "⨹",
+    trisb: "⧍",
+    tritime: "⨻",
+    trpezium: "⏢",
+    tscr: "𝓉",
+    tscy: "ц",
+    tshcy: "ћ",
+    tstrok: "ŧ",
+    twixt: "≬",
+    twoheadleftarrow: "↞",
+    twoheadrightarrow: "↠",
+    uArr: "⇑",
+    uHar: "⥣",
+    uacute: "ú",
+    uarr: "↑",
+    ubrcy: "ў",
+    ubreve: "ŭ",
+    ucirc: "û",
+    ucy: "у",
+    udarr: "⇅",
+    udblac: "ű",
+    udhar: "⥮",
+    ufisht: "⥾",
+    ufr: "𝔲",
+    ugrave: "ù",
+    uharl: "↿",
+    uharr: "↾",
+    uhblk: "▀",
+    ulcorn: "⌜",
+    ulcorner: "⌜",
+    ulcrop: "⌏",
+    ultri: "◸",
+    umacr: "ū",
+    uml: "¨",
+    uogon: "ų",
+    uopf: "𝕦",
+    uparrow: "↑",
+    updownarrow: "↕",
+    upharpoonleft: "↿",
+    upharpoonright: "↾",
+    uplus: "⊎",
+    upsi: "υ",
+    upsih: "ϒ",
+    upsilon: "υ",
+    upuparrows: "⇈",
+    urcorn: "⌝",
+    urcorner: "⌝",
+    urcrop: "⌎",
+    uring: "ů",
+    urtri: "◹",
+    uscr: "𝓊",
+    utdot: "⋰",
+    utilde: "ũ",
+    utri: "▵",
+    utrif: "▴",
+    uuarr: "⇈",
+    uuml: "ü",
+    uwangle: "⦧",
+    vArr: "⇕",
+    vBar: "⫨",
+    vBarv: "⫩",
+    vDash: "⊨",
+    vangrt: "⦜",
+    varepsilon: "ϵ",
+    varkappa: "ϰ",
+    varnothing: "∅",
+    varphi: "ϕ",
+    varpi: "ϖ",
+    varpropto: "∝",
+    varr: "↕",
+    varrho: "ϱ",
+    varsigma: "ς",
+    varsubsetneq: "⊊︀",
+    varsubsetneqq: "⫋︀",
+    varsupsetneq: "⊋︀",
+    varsupsetneqq: "⫌︀",
+    vartheta: "ϑ",
+    vartriangleleft: "⊲",
+    vartriangleright: "⊳",
+    vcy: "в",
+    vdash: "⊢",
+    vee: "∨",
+    veebar: "⊻",
+    veeeq: "≚",
+    vellip: "⋮",
+    verbar: "|",
+    vert: "|",
+    vfr: "𝔳",
+    vltri: "⊲",
+    vnsub: "⊂⃒",
+    vnsup: "⊃⃒",
+    vopf: "𝕧",
+    vprop: "∝",
+    vrtri: "⊳",
+    vscr: "𝓋",
+    vsubnE: "⫋︀",
+    vsubne: "⊊︀",
+    vsupnE: "⫌︀",
+    vsupne: "⊋︀",
+    vzigzag: "⦚",
+    wcirc: "ŵ",
+    wedbar: "⩟",
+    wedge: "∧",
+    wedgeq: "≙",
+    weierp: "℘",
+    wfr: "𝔴",
+    wopf: "𝕨",
+    wp: "℘",
+    wr: "≀",
+    wreath: "≀",
+    wscr: "𝓌",
+    xcap: "⋂",
+    xcirc: "◯",
+    xcup: "⋃",
+    xdtri: "▽",
+    xfr: "𝔵",
+    xhArr: "⟺",
+    xharr: "⟷",
+    xi: "ξ",
+    xlArr: "⟸",
+    xlarr: "⟵",
+    xmap: "⟼",
+    xnis: "⋻",
+    xodot: "⨀",
+    xopf: "𝕩",
+    xoplus: "⨁",
+    xotime: "⨂",
+    xrArr: "⟹",
+    xrarr: "⟶",
+    xscr: "𝓍",
+    xsqcup: "⨆",
+    xuplus: "⨄",
+    xutri: "△",
+    xvee: "⋁",
+    xwedge: "⋀",
+    yacute: "ý",
+    yacy: "я",
+    ycirc: "ŷ",
+    ycy: "ы",
+    yen: "¥",
+    yfr: "𝔶",
+    yicy: "ї",
+    yopf: "𝕪",
+    yscr: "𝓎",
+    yucy: "ю",
+    yuml: "ÿ",
+    zacute: "ź",
+    zcaron: "ž",
+    zcy: "з",
+    zdot: "ż",
+    zeetrf: "ℨ",
+    zeta: "ζ",
+    zfr: "𝔷",
+    zhcy: "ж",
+    zigrarr: "⇝",
+    zopf: "𝕫",
+    zscr: "𝓏",
+    zwj: "‍",
+    zwnj: "‌"
+  };
+
+  // node_modules/.pnpm/decode-named-character-reference@1.3.0/node_modules/decode-named-character-reference/index.js
+  var own = {}.hasOwnProperty;
+  function decodeNamedCharacterReference(value) {
+    return own.call(characterEntities, value) ? characterEntities[value] : false;
+  }
+
+  // node_modules/.pnpm/micromark-util-chunked@2.0.0/node_modules/micromark-util-chunked/index.js
+  function splice(list2, start, remove, items) {
+    const end = list2.length;
+    let chunkStart = 0;
+    let parameters;
+    if (start < 0) {
+      start = -start > end ? 0 : end + start;
+    } else {
+      start = start > end ? end : start;
+    }
+    remove = remove > 0 ? remove : 0;
+    if (items.length < 1e4) {
+      parameters = Array.from(items);
+      parameters.unshift(start, remove);
+      list2.splice(...parameters);
+    } else {
+      if (remove) list2.splice(start, remove);
+      while (chunkStart < items.length) {
+        parameters = items.slice(chunkStart, chunkStart + 1e4);
+        parameters.unshift(start, 0);
+        list2.splice(...parameters);
+        chunkStart += 1e4;
+        start += 1e4;
+      }
+    }
+  }
+  function push(list2, items) {
+    if (list2.length > 0) {
+      splice(list2, list2.length, 0, items);
+      return list2;
+    }
+    return items;
+  }
+
+  // node_modules/.pnpm/micromark-util-combine-extensions@2.0.0/node_modules/micromark-util-combine-extensions/index.js
+  var hasOwnProperty = {}.hasOwnProperty;
+  function combineExtensions(extensions) {
+    const all2 = {};
+    let index2 = -1;
+    while (++index2 < extensions.length) {
+      syntaxExtension(all2, extensions[index2]);
+    }
+    return all2;
+  }
+  function syntaxExtension(all2, extension2) {
+    let hook;
+    for (hook in extension2) {
+      const maybe = hasOwnProperty.call(all2, hook) ? all2[hook] : void 0;
+      const left = maybe || (all2[hook] = {});
+      const right = extension2[hook];
+      let code;
+      if (right) {
+        for (code in right) {
+          if (!hasOwnProperty.call(left, code)) left[code] = [];
+          const value = right[code];
+          constructs(
+            // @ts-expect-error Looks like a list.
+            left[code],
+            Array.isArray(value) ? value : value ? [value] : []
+          );
+        }
+      }
+    }
+  }
+  function constructs(existing, list2) {
+    let index2 = -1;
+    const before = [];
+    while (++index2 < list2.length) {
+      ;
+      (list2[index2].add === "after" ? existing : before).push(list2[index2]);
+    }
+    splice(existing, 0, 0, before);
+  }
+
+  // node_modules/.pnpm/micromark-util-decode-numeric-character-reference@2.0.0/node_modules/micromark-util-decode-numeric-character-reference/index.js
+  function decodeNumericCharacterReference(value, base) {
+    const code = Number.parseInt(value, base);
+    if (
+      // C0 except for HT, LF, FF, CR, space.
+      code < 9 || code === 11 || code > 13 && code < 32 || // Control character (DEL) of C0, and C1 controls.
+      code > 126 && code < 160 || // Lone high surrogates and low surrogates.
+      code > 55295 && code < 57344 || // Noncharacters.
+      code > 64975 && code < 65008 || (code & 65535) === 65535 || (code & 65535) === 65534 || // Out of range
+      code > 1114111
+    ) {
+      return "�";
+    }
+    return String.fromCharCode(code);
+  }
+
+  // node_modules/.pnpm/micromark-util-normalize-identifier@2.0.0/node_modules/micromark-util-normalize-identifier/index.js
+  function normalizeIdentifier(value) {
+    return value.replace(/[\t\n\r ]+/g, " ").replace(/^ | $/g, "").toLowerCase().toUpperCase();
+  }
+
+  // node_modules/.pnpm/micromark-util-character@2.0.0/node_modules/micromark-util-character/index.js
+  var asciiAlpha = regexCheck(/[A-Za-z]/);
+  var asciiAlphanumeric = regexCheck(/[\dA-Za-z]/);
+  var asciiAtext = regexCheck(/[#-'*+\--9=?A-Z^-~]/);
+  function asciiControl(code) {
+    return (
+      // Special whitespace codes (which have negative values), C0 and Control
+      // character DEL
+      code !== null && (code < 32 || code === 127)
+    );
+  }
+  var asciiDigit = regexCheck(/\d/);
+  var asciiHexDigit = regexCheck(/[\dA-Fa-f]/);
+  var asciiPunctuation = regexCheck(/[!-/:-@[-`{-~]/);
+  function markdownLineEnding(code) {
+    return code !== null && code < -2;
+  }
+  function markdownLineEndingOrSpace(code) {
+    return code !== null && (code < 0 || code === 32);
+  }
+  function markdownSpace(code) {
+    return code === -2 || code === -1 || code === 32;
+  }
+  var unicodePunctuation = regexCheck(/\p{P}/u);
+  var unicodeWhitespace = regexCheck(/\s/);
+  function regexCheck(regex) {
+    return check;
+    function check(code) {
+      return code !== null && code > -1 && regex.test(String.fromCharCode(code));
+    }
+  }
+
+  // node_modules/.pnpm/micromark-factory-space@2.1.0/node_modules/micromark-factory-space/index.js
+  function factorySpace(effects, ok, type, max) {
+    const limit = max ? max - 1 : Infinity;
+    let size = 0;
+    return start;
+    function start(code) {
+      if (markdownSpace(code)) {
+        effects.enter(type);
+        return prefix(code);
+      }
+      return ok(code);
+    }
+    function prefix(code) {
+      if (markdownSpace(code) && size++ < limit) {
+        effects.consume(code);
+        return prefix;
+      }
+      effects.exit(type);
+      return ok(code);
+    }
+  }
+  function factorySpaceMinMax(effects, ok, nok, type, min, max) {
+    let size = 0;
+    return start;
+    function start(code) {
+      if (max > 0 && markdownSpace(code)) {
+        effects.enter(type);
+        return prefix(code);
+      }
+      return after(code);
+    }
+    function prefix(code) {
+      if (markdownSpace(code) && size < max) {
+        effects.consume(code);
+        size++;
+        return prefix;
+      }
+      effects.exit(type);
+      return after(code);
+    }
+    function after(code) {
+      return size >= min ? ok(code) : nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark@4.0.3/node_modules/micromark/lib/initialize/content.js
+  var content = {
+    tokenize: initializeContent
+  };
+  function initializeContent(effects) {
+    const contentStart = effects.attempt(this.parser.constructs.contentInitial, afterContentStartConstruct, paragraphInitial);
+    let previous2;
+    return contentStart;
+    function afterContentStartConstruct(code) {
+      if (code === null) {
+        effects.consume(code);
+        return;
+      }
+      effects.enter("lineEnding");
+      effects.consume(code);
+      effects.exit("lineEnding");
+      return factorySpace(effects, contentStart, "linePrefix");
+    }
+    function paragraphInitial(code) {
+      effects.enter("paragraph");
+      return lineStart(code);
+    }
+    function lineStart(code) {
+      const token = effects.enter("chunkText", {
+        contentType: "text",
+        previous: previous2
+      });
+      if (previous2) {
+        previous2.next = token;
+      }
+      previous2 = token;
+      return data(code);
+    }
+    function data(code) {
+      if (code === null) {
+        effects.exit("chunkText");
+        effects.exit("paragraph");
+        effects.consume(code);
+        return;
+      }
+      if (markdownLineEnding(code)) {
+        effects.consume(code);
+        effects.exit("chunkText");
+        return lineStart;
+      }
+      effects.consume(code);
+      return data;
+    }
+  }
+
+  // node_modules/.pnpm/micromark-util-edit-map@1.0.0/node_modules/micromark-util-edit-map/index.js
+  var EditMap = class {
+    /**
+     * Create a new edit map.
+     *
+     * @returns
+     *   New instance.
+     */
+    constructor() {
+      this.index = /* @__PURE__ */ new Map();
+      this.map = [];
+    }
+    /**
+     * Create an edit: a remove and/or add at a certain place.
+     *
+     * @param {number} index
+     *   Index at which to apply the edit.
+     * @param {number} remove
+     *   Count of items to remove at the index.
+     * @param {Array<Event>} add
+     *   Items to add at the index.
+     * @returns {undefined}
+     *   Nothing.
+     */
+    add(index2, remove, add) {
+      addImplementation(this, index2, remove, add, false);
+    }
+    /**
+     * Create an edit: but insert `add` before existing additions, instead of
+     * after them.
+     *
+     * @param {number} index
+     *   Index at which to apply the edit.
+     * @param {number} remove
+     *   Count of items to remove at the index.
+     * @param {Array<Event>} add
+     *   Items to add at the index.
+     * @returns {undefined}
+     *   Nothing.
+     */
+    addBefore(index2, remove, add) {
+      addImplementation(this, index2, remove, add, true);
+    }
+    /**
+     * Done, change the events.
+     *
+     * @param {Array<Event>} events
+     *   List of events to apply the edits to.
+     * @returns {undefined}
+     *   Nothing.
+     */
+    consume(events) {
+      this.map.sort(function(a, b) {
+        return a[0] - b[0];
+      });
+      if (this.map.length === 0) {
+        return;
+      }
+      let index2 = this.map.length;
+      const vecs = [];
+      while (index2 > 0) {
+        index2 -= 1;
+        vecs.push(events.slice(this.map[index2][0] + this.map[index2][1]), this.map[index2][2]);
+        events.length = this.map[index2][0];
+      }
+      vecs.push(events.slice());
+      events.length = 0;
+      let slice = vecs.pop();
+      while (slice) {
+        for (const element of slice) {
+          events.push(element);
+        }
+        slice = vecs.pop();
+      }
+      this.map.length = 0;
+      this.index.clear();
+    }
+  };
+  function addImplementation(editMap, at, remove, add, before) {
+    if (remove === 0 && add.length === 0) {
+      return;
+    }
+    const existing = editMap.index.get(at);
+    if (existing) {
+      existing[1] += remove;
+      if (before) {
+        add.push(...existing[2]);
+        existing[2] = add;
+      } else {
+        existing[2].push(...add);
+      }
+      return;
+    }
+    const change = [at, remove, add];
+    editMap.map.push(change);
+    editMap.index.set(at, change);
+  }
+
+  // node_modules/.pnpm/micromark@4.0.3/node_modules/micromark/lib/initialize/document.js
+  var document = {
+    tokenize: initializeDocument
+  };
+  var containerConstruct = {
+    tokenize: tokenizeContainer
+  };
+  function initializeDocument(effects) {
+    const self = this;
+    const stack = [];
+    let continued = 0;
+    let childFlow;
+    let childToken;
+    let lineStartOffset;
+    return start;
+    function start(code) {
+      if (continued < stack.length) {
+        const item = stack[continued];
+        self.containerState = item[1];
+        return effects.attempt(item[0].continuation, documentContinue, checkNewContainers)(code);
+      }
+      return checkNewContainers(code);
+    }
+    function documentContinue(code) {
+      continued++;
+      if (self.containerState._closeFlow) {
+        self.containerState._closeFlow = void 0;
+        if (childFlow) {
+          closeFlow();
+        }
+        const indexBeforeExits = self.events.length;
+        let indexBeforeFlow = indexBeforeExits;
+        let point3;
+        while (indexBeforeFlow--) {
+          if (self.events[indexBeforeFlow][0] === "exit" && self.events[indexBeforeFlow][1].type === "chunkFlow") {
+            point3 = self.events[indexBeforeFlow][1].end;
+            break;
+          }
+        }
+        exitContainers(continued);
+        let index2 = indexBeforeExits;
+        while (index2 < self.events.length) {
+          self.events[index2][1].end = {
+            ...point3
+          };
+          index2++;
+        }
+        const editMap = new EditMap();
+        editMap.add(indexBeforeFlow + 1, 0, self.events.slice(indexBeforeExits));
+        editMap.add(indexBeforeExits, index2 - indexBeforeExits, []);
+        editMap.consume(self.events);
+        return checkNewContainers(code);
+      }
+      return start(code);
+    }
+    function checkNewContainers(code) {
+      if (continued === stack.length) {
+        if (!childFlow) {
+          return documentContinued(code);
+        }
+        if (childFlow.currentConstruct && childFlow.currentConstruct.concrete) {
+          return flowStart(code);
+        }
+        self.interrupt = Boolean(childFlow.currentConstruct && !childFlow._gfmTableDynamicInterruptHack);
+      }
+      self.containerState = {};
+      return effects.check(containerConstruct, thereIsANewContainer, thereIsNoNewContainer)(code);
+    }
+    function thereIsANewContainer(code) {
+      if (childFlow) {
+        closeFlow();
+      }
+      exitContainers(continued);
+      return documentContinued(code);
+    }
+    function thereIsNoNewContainer(code) {
+      self.parser.lazy[self.now().line] = continued !== stack.length;
+      lineStartOffset = self.now().offset;
+      return flowStart(code);
+    }
+    function documentContinued(code) {
+      self.containerState = {};
+      return effects.attempt(containerConstruct, containerContinue, flowStart)(code);
+    }
+    function containerContinue(code) {
+      continued++;
+      stack.push([self.currentConstruct, self.containerState]);
+      return documentContinued(code);
+    }
+    function flowStart(code) {
+      if (code === null) {
+        if (childFlow) {
+          closeFlow();
+        }
+        exitContainers(0);
+        effects.consume(code);
+        return;
+      }
+      childFlow = childFlow || self.parser.flow(self.now());
+      effects.enter("chunkFlow", {
+        _tokenizer: childFlow,
+        contentType: "flow",
+        previous: childToken
+      });
+      return flowContinue(code);
+    }
+    function flowContinue(code) {
+      if (code === null) {
+        writeToChild(effects.exit("chunkFlow"), true);
+        exitContainers(0);
+        effects.consume(code);
+        return;
+      }
+      if (markdownLineEnding(code)) {
+        effects.consume(code);
+        writeToChild(effects.exit("chunkFlow"));
+        continued = 0;
+        self.interrupt = void 0;
+        return start;
+      }
+      effects.consume(code);
+      return flowContinue;
+    }
+    function writeToChild(token, endOfFile) {
+      const stream = self.sliceStream(token);
+      if (endOfFile) {
+        stream.push(null);
+      }
+      token.previous = childToken;
+      if (childToken) {
+        childToken.next = token;
+      }
+      childToken = token;
+      childFlow.defineSkip(token.start);
+      childFlow.write(stream);
+      if (self.parser.lazy[token.start.line]) {
+        let index2 = childFlow.events.length;
+        while (index2--) {
+          if (
+            // The token starts before the line ending…
+            childFlow.events[index2][1].start.offset < lineStartOffset && // …and either is not ended yet…
+            (!childFlow.events[index2][1].end || // …or ends after it.
+            childFlow.events[index2][1].end.offset > lineStartOffset)
+          ) {
+            return;
+          }
+        }
+        const indexBeforeExits = self.events.length;
+        let indexBeforeFlow = indexBeforeExits;
+        let seen;
+        let point3;
+        while (indexBeforeFlow--) {
+          if (self.events[indexBeforeFlow][0] === "exit" && self.events[indexBeforeFlow][1].type === "chunkFlow") {
+            if (seen) {
+              point3 = self.events[indexBeforeFlow][1].end;
+              break;
+            }
+            seen = true;
+          }
+        }
+        exitContainers(continued);
+        index2 = indexBeforeExits;
+        while (index2 < self.events.length) {
+          self.events[index2][1].end = {
+            ...point3
+          };
+          index2++;
+        }
+        const editMap = new EditMap();
+        editMap.add(indexBeforeFlow + 1, 0, self.events.slice(indexBeforeExits));
+        editMap.add(indexBeforeExits, index2 - indexBeforeExits, []);
+        editMap.consume(self.events);
+      }
+    }
+    function exitContainers(size) {
+      let index2 = stack.length;
+      while (index2-- > size) {
+        const entry = stack[index2];
+        self.containerState = entry[1];
+        entry[0].exit.call(self, effects);
+      }
+      stack.length = size;
+    }
+    function closeFlow() {
+      childFlow.write([null]);
+      childToken = void 0;
+      childFlow = void 0;
+      self.containerState._closeFlow = void 0;
+    }
+  }
+  function tokenizeContainer(effects, ok, nok) {
+    return factorySpace(effects, effects.attempt(this.parser.constructs.document, ok, nok), "linePrefix", this.parser.constructs.disable.null.includes("codeIndented") ? void 0 : 4);
+  }
+
+  // node_modules/.pnpm/micromark-util-classify-character@2.0.0/node_modules/micromark-util-classify-character/index.js
+  function classifyCharacter(code) {
+    if (code === null || markdownLineEndingOrSpace(code) || unicodeWhitespace(code)) {
+      return 1;
+    }
+    if (unicodePunctuation(code)) {
+      return 2;
+    }
+  }
+
+  // node_modules/.pnpm/micromark-util-resolve-all@2.0.0/node_modules/micromark-util-resolve-all/index.js
+  function resolveAll(constructs2, events, context) {
+    const called = [];
+    let index2 = -1;
+    while (++index2 < constructs2.length) {
+      const resolve = constructs2[index2].resolveAll;
+      if (resolve && !called.includes(resolve)) {
+        events = resolve(events, context);
+        called.push(resolve);
+      }
+    }
+    return events;
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/attention.js
+  var attention = {
+    name: "attention",
+    resolveAll: resolveAllAttention,
+    tokenize: tokenizeAttention
+  };
+  function resolveAllAttention(events, context) {
+    let index2 = -1;
+    let nextEvents;
+    while (++index2 < events.length) {
+      if (events[index2][0] === "enter" && events[index2][1].type === "attentionSequence" && events[index2][1]._close) {
+        let open = index2;
+        while (open--) {
+          if (events[open][0] === "exit" && events[open][1].type === "attentionSequence" && events[open][1]._open && // If the markers are the same:
+          context.sliceSerialize(events[open][1]).charCodeAt(0) === context.sliceSerialize(events[index2][1]).charCodeAt(0)) {
+            if ((events[open][1]._close || events[index2][1]._open) && (events[index2][1].end.offset - events[index2][1].start.offset) % 3 && !((events[open][1].end.offset - events[open][1].start.offset + events[index2][1].end.offset - events[index2][1].start.offset) % 3)) {
+              continue;
+            }
+            const use = events[open][1].end.offset - events[open][1].start.offset > 1 && events[index2][1].end.offset - events[index2][1].start.offset > 1 ? 2 : 1;
+            const start = {
+              ...events[open][1].end
+            };
+            const end = {
+              ...events[index2][1].start
+            };
+            movePoint(start, -use);
+            movePoint(end, use);
+            const openingSequence = {
+              type: use > 1 ? "strongSequence" : "emphasisSequence",
+              start,
+              end: {
+                ...events[open][1].end
+              }
+            };
+            const closingSequence = {
+              type: use > 1 ? "strongSequence" : "emphasisSequence",
+              start: {
+                ...events[index2][1].start
+              },
+              end
+            };
+            const text3 = {
+              type: use > 1 ? "strongText" : "emphasisText",
+              start: {
+                ...events[open][1].end
+              },
+              end: {
+                ...events[index2][1].start
+              }
+            };
+            const group = {
+              type: use > 1 ? "strong" : "emphasis",
+              start: {
+                ...openingSequence.start
+              },
+              end: {
+                ...closingSequence.end
+              }
+            };
+            events[open][1].end = {
+              ...openingSequence.start
+            };
+            events[index2][1].start = {
+              ...closingSequence.end
+            };
+            nextEvents = [];
+            if (events[open][1].end.offset - events[open][1].start.offset) {
+              nextEvents = push(nextEvents, [["enter", events[open][1], context], ["exit", events[open][1], context]]);
+            }
+            nextEvents = push(nextEvents, [["enter", group, context], ["enter", openingSequence, context], ["exit", openingSequence, context], ["enter", text3, context]]);
+            nextEvents = push(nextEvents, resolveAll(context.parser.constructs.insideSpan.null, events.slice(open + 1, index2), context));
+            nextEvents = push(nextEvents, [["exit", text3, context], ["enter", closingSequence, context], ["exit", closingSequence, context], ["exit", group, context]]);
+            let offset = 0;
+            if (events[index2][1].end.offset - events[index2][1].start.offset) {
+              offset = 2;
+              nextEvents = push(nextEvents, [["enter", events[index2][1], context], ["exit", events[index2][1], context]]);
+            }
+            splice(events, open - 1, index2 - open + 3, nextEvents);
+            index2 = open + nextEvents.length - offset - 2;
+            break;
+          }
+        }
+      }
+    }
+    index2 = -1;
+    while (++index2 < events.length) {
+      if (events[index2][1].type === "attentionSequence") {
+        events[index2][1].type = "data";
+      }
+    }
+    return events;
+  }
+  function tokenizeAttention(effects, ok) {
+    const attentionMarkers2 = this.parser.constructs.attentionMarkers.null;
+    const previous2 = this.previous;
+    const before = classifyCharacter(previous2);
+    let marker;
+    return start;
+    function start(code) {
+      marker = code;
+      effects.enter("attentionSequence");
+      return inside(code);
+    }
+    function inside(code) {
+      if (code === marker) {
+        effects.consume(code);
+        return inside;
+      }
+      const token = effects.exit("attentionSequence");
+      const after = classifyCharacter(code);
+      const open = !after || after === 2 && before || attentionMarkers2.includes(code) && code !== 42 && code !== 95;
+      const close = !before || before === 2 && after || attentionMarkers2.includes(previous2) && previous2 !== 42 && previous2 !== 95;
+      token._open = Boolean(marker === 42 ? open : open && (before || !close));
+      token._close = Boolean(marker === 42 ? close : close && (after || !open));
+      return ok(code);
+    }
+  }
+  function movePoint(point3, offset) {
+    point3.column += offset;
+    point3.offset += offset;
+    point3._bufferIndex += offset;
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/autolink.js
+  var autolink = {
+    name: "autolink",
+    tokenize: tokenizeAutolink
+  };
+  function tokenizeAutolink(effects, ok, nok) {
+    let size = 0;
+    return start;
+    function start(code) {
+      effects.enter("autolink");
+      effects.enter("autolinkMarker");
+      effects.consume(code);
+      effects.exit("autolinkMarker");
+      effects.enter("autolinkProtocol");
+      return open;
+    }
+    function open(code) {
+      if (asciiAlpha(code)) {
+        effects.consume(code);
+        return schemeOrEmailAtext;
+      }
+      if (code === 64) {
+        return nok(code);
+      }
+      return emailAtext(code);
+    }
+    function schemeOrEmailAtext(code) {
+      if (code === 43 || code === 45 || code === 46 || asciiAlphanumeric(code)) {
+        size = 1;
+        return schemeInsideOrEmailAtext(code);
+      }
+      return emailAtext(code);
+    }
+    function schemeInsideOrEmailAtext(code) {
+      if (code === 58) {
+        effects.consume(code);
+        size = 0;
+        return urlInside;
+      }
+      if ((code === 43 || code === 45 || code === 46 || asciiAlphanumeric(code)) && size++ < 32) {
+        effects.consume(code);
+        return schemeInsideOrEmailAtext;
+      }
+      size = 0;
+      return emailAtext(code);
+    }
+    function urlInside(code) {
+      if (code === 62) {
+        effects.exit("autolinkProtocol");
+        effects.enter("autolinkMarker");
+        effects.consume(code);
+        effects.exit("autolinkMarker");
+        effects.exit("autolink");
+        return ok;
+      }
+      if (code === null || code === 32 || code === 60 || asciiControl(code)) {
+        return nok(code);
+      }
+      effects.consume(code);
+      return urlInside;
+    }
+    function emailAtext(code) {
+      if (code === 64) {
+        effects.consume(code);
+        return emailAtSignOrDot;
+      }
+      if (asciiAtext(code)) {
+        effects.consume(code);
+        return emailAtext;
+      }
+      return nok(code);
+    }
+    function emailAtSignOrDot(code) {
+      return asciiAlphanumeric(code) ? emailLabel(code) : nok(code);
+    }
+    function emailLabel(code) {
+      if (code === 46) {
+        effects.consume(code);
+        size = 0;
+        return emailAtSignOrDot;
+      }
+      if (code === 62) {
+        effects.exit("autolinkProtocol").type = "autolinkEmail";
+        effects.enter("autolinkMarker");
+        effects.consume(code);
+        effects.exit("autolinkMarker");
+        effects.exit("autolink");
+        return ok;
+      }
+      return emailValue(code);
+    }
+    function emailValue(code) {
+      if ((code === 45 || asciiAlphanumeric(code)) && size++ < 63) {
+        const next = code === 45 ? emailValue : emailLabel;
+        effects.consume(code);
+        return next;
+      }
+      return nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/blank-line.js
+  var blankLine = {
+    partial: true,
+    tokenize: tokenizeBlankLine
+  };
+  function tokenizeBlankLine(effects, ok, nok) {
+    return start;
+    function start(code) {
+      return markdownSpace(code) ? factorySpace(effects, after, "linePrefix")(code) : after(code);
+    }
+    function after(code) {
+      return code === null || markdownLineEnding(code) ? ok(code) : nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/block-quote.js
+  var blockQuote = {
+    continuation: {
+      tokenize: tokenizeBlockQuoteContinuation
+    },
+    exit,
+    name: "blockQuote",
+    tokenize: tokenizeBlockQuoteStart
+  };
+  function tokenizeBlockQuoteStart(effects, ok, nok) {
+    const self = this;
+    return start;
+    function start(code) {
+      if (code === 62) {
+        const state = self.containerState;
+        if (!state.open) {
+          effects.enter("blockQuote", {
+            _container: true
+          });
+          state.open = true;
+        }
+        effects.enter("blockQuotePrefix");
+        effects.enter("blockQuoteMarker");
+        effects.consume(code);
+        effects.exit("blockQuoteMarker");
+        return after;
+      }
+      return nok(code);
+    }
+    function after(code) {
+      if (markdownSpace(code)) {
+        effects.enter("blockQuotePrefixWhitespace");
+        effects.consume(code);
+        effects.exit("blockQuotePrefixWhitespace");
+        effects.exit("blockQuotePrefix");
+        return ok;
+      }
+      effects.exit("blockQuotePrefix");
+      return ok(code);
+    }
+  }
+  function tokenizeBlockQuoteContinuation(effects, ok, nok) {
+    const self = this;
+    return contStart;
+    function contStart(code) {
+      if (markdownSpace(code)) {
+        return factorySpace(effects, contBefore, "linePrefix", self.parser.constructs.disable.null.includes("codeIndented") ? void 0 : 4)(code);
+      }
+      return contBefore(code);
+    }
+    function contBefore(code) {
+      return effects.attempt(blockQuote, ok, nok)(code);
+    }
+  }
+  function exit(effects) {
+    effects.exit("blockQuote");
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/character-escape.js
+  var characterEscape = {
+    name: "characterEscape",
+    tokenize: tokenizeCharacterEscape
+  };
+  function tokenizeCharacterEscape(effects, ok, nok) {
+    return start;
+    function start(code) {
+      effects.enter("characterEscape");
+      effects.enter("escapeMarker");
+      effects.consume(code);
+      effects.exit("escapeMarker");
+      return inside;
+    }
+    function inside(code) {
+      if (asciiPunctuation(code)) {
+        effects.enter("characterEscapeValue");
+        effects.consume(code);
+        effects.exit("characterEscapeValue");
+        effects.exit("characterEscape");
+        return ok;
+      }
+      return nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/character-reference.js
+  var characterReference = {
+    name: "characterReference",
+    tokenize: tokenizeCharacterReference
+  };
+  function tokenizeCharacterReference(effects, ok, nok) {
+    const self = this;
+    let size = 0;
+    let max;
+    let test;
+    return start;
+    function start(code) {
+      effects.enter("characterReference");
+      effects.enter("characterReferenceMarker");
+      effects.consume(code);
+      effects.exit("characterReferenceMarker");
+      return open;
+    }
+    function open(code) {
+      if (code === 35) {
+        effects.enter("characterReferenceMarkerNumeric");
+        effects.consume(code);
+        effects.exit("characterReferenceMarkerNumeric");
+        return numeric;
+      }
+      effects.enter("characterReferenceValue");
+      max = 31;
+      test = asciiAlphanumeric;
+      return value(code);
+    }
+    function numeric(code) {
+      if (code === 88 || code === 120) {
+        effects.enter("characterReferenceMarkerHexadecimal");
+        effects.consume(code);
+        effects.exit("characterReferenceMarkerHexadecimal");
+        effects.enter("characterReferenceValue");
+        max = 6;
+        test = asciiHexDigit;
+        return value;
+      }
+      effects.enter("characterReferenceValue");
+      max = 7;
+      test = asciiDigit;
+      return value(code);
+    }
+    function value(code) {
+      if (code === 59 && size) {
+        const token = effects.exit("characterReferenceValue");
+        if (test === asciiAlphanumeric && !decodeNamedCharacterReference(self.sliceSerialize(token))) {
+          return nok(code);
+        }
+        effects.enter("characterReferenceMarker");
+        effects.consume(code);
+        effects.exit("characterReferenceMarker");
+        effects.exit("characterReference");
+        return ok;
+      }
+      if (test(code) && size++ < max) {
+        effects.consume(code);
+        return value;
+      }
+      return nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/partial-non-lazy-continuation.js
+  var nonLazyContinuation = {
+    partial: true,
+    tokenize: tokenizeNonLazyContinuation
+  };
+  function tokenizeNonLazyContinuation(effects, ok, nok) {
+    const self = this;
+    return start;
+    function start(code) {
+      if (code === null) {
+        return nok(code);
+      }
+      effects.enter("lineEnding");
+      effects.consume(code);
+      effects.exit("lineEnding");
+      return after;
+    }
+    function after(code) {
+      return self.parser.lazy[self.now().line] ? nok(code) : ok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/code-fenced.js
+  var codeFenced = {
+    concrete: true,
+    name: "codeFenced",
+    tokenize: tokenizeCodeFenced
+  };
+  function tokenizeCodeFenced(effects, ok, nok) {
+    const self = this;
+    const closeStart = {
+      partial: true,
+      tokenize: tokenizeCloseStart
+    };
+    let initialPrefix = 0;
+    let sizeOpen = 0;
+    let marker;
+    return start;
+    function start(code) {
+      return beforeSequenceOpen(code);
+    }
+    function beforeSequenceOpen(code) {
+      const tail = self.events[self.events.length - 1];
+      initialPrefix = tail && tail[1].type === "linePrefix" ? tail[2].sliceSerialize(tail[1], true).length : 0;
+      marker = code;
+      effects.enter("codeFenced");
+      effects.enter("codeFencedFence");
+      effects.enter("codeFencedFenceSequence");
+      return sequenceOpen(code);
+    }
+    function sequenceOpen(code) {
+      if (code === marker) {
+        sizeOpen++;
+        effects.consume(code);
+        return sequenceOpen;
+      }
+      if (sizeOpen < 3) {
+        return nok(code);
+      }
+      effects.exit("codeFencedFenceSequence");
+      return markdownSpace(code) ? factorySpace(effects, infoBefore, "whitespace")(code) : infoBefore(code);
+    }
+    function infoBefore(code) {
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit("codeFencedFence");
+        return self.interrupt ? ok(code) : effects.check(nonLazyContinuation, atNonLazyBreak, after)(code);
+      }
+      effects.enter("codeFencedFenceInfo");
+      effects.enter("chunkString", {
+        contentType: "string"
+      });
+      return info(code);
+    }
+    function info(code) {
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit("chunkString");
+        effects.exit("codeFencedFenceInfo");
+        return infoBefore(code);
+      }
+      if (markdownSpace(code)) {
+        effects.exit("chunkString");
+        effects.exit("codeFencedFenceInfo");
+        return factorySpace(effects, metaBefore, "whitespace")(code);
+      }
+      if (code === 96 && code === marker) {
+        return nok(code);
+      }
+      effects.consume(code);
+      return info;
+    }
+    function metaBefore(code) {
+      if (code === null || markdownLineEnding(code)) {
+        return infoBefore(code);
+      }
+      effects.enter("codeFencedFenceMeta");
+      effects.enter("chunkString", {
+        contentType: "string"
+      });
+      return meta(code);
+    }
+    function meta(code) {
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit("chunkString");
+        effects.exit("codeFencedFenceMeta");
+        return infoBefore(code);
+      }
+      if (code === 96 && code === marker) {
+        return nok(code);
+      }
+      effects.consume(code);
+      return meta;
+    }
+    function atNonLazyBreak(code) {
+      return effects.attempt(closeStart, after, contentBefore)(code);
+    }
+    function contentBefore(code) {
+      effects.enter("lineEnding");
+      effects.consume(code);
+      effects.exit("lineEnding");
+      return contentStart;
+    }
+    function contentStart(code) {
+      return initialPrefix > 0 && markdownSpace(code) ? factorySpace(effects, beforeContentChunk, "linePrefix", initialPrefix + 1)(code) : beforeContentChunk(code);
+    }
+    function beforeContentChunk(code) {
+      if (code === null || markdownLineEnding(code)) {
+        return effects.check(nonLazyContinuation, atNonLazyBreak, after)(code);
+      }
+      effects.enter("codeFlowValue");
+      return contentChunk(code);
+    }
+    function contentChunk(code) {
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit("codeFlowValue");
+        return beforeContentChunk(code);
+      }
+      effects.consume(code);
+      return contentChunk;
+    }
+    function after(code) {
+      effects.exit("codeFenced");
+      return ok(code);
+    }
+    function tokenizeCloseStart(effects2, ok2, nok2) {
+      let size = 0;
+      return startBefore;
+      function startBefore(code) {
+        effects2.enter("lineEnding");
+        effects2.consume(code);
+        effects2.exit("lineEnding");
+        return start2;
+      }
+      function start2(code) {
+        effects2.enter("codeFencedFence");
+        return markdownSpace(code) ? factorySpace(effects2, beforeSequenceClose, "linePrefix", self.parser.constructs.disable.null.includes("codeIndented") ? void 0 : 4)(code) : beforeSequenceClose(code);
+      }
+      function beforeSequenceClose(code) {
+        if (code === marker) {
+          effects2.enter("codeFencedFenceSequence");
+          return sequenceClose(code);
+        }
+        return nok2(code);
+      }
+      function sequenceClose(code) {
+        if (code === marker) {
+          size++;
+          effects2.consume(code);
+          return sequenceClose;
+        }
+        if (size >= sizeOpen) {
+          effects2.exit("codeFencedFenceSequence");
+          return markdownSpace(code) ? factorySpace(effects2, sequenceCloseAfter, "whitespace")(code) : sequenceCloseAfter(code);
+        }
+        return nok2(code);
+      }
+      function sequenceCloseAfter(code) {
+        if (code === null || markdownLineEnding(code)) {
+          effects2.exit("codeFencedFence");
+          return ok2(code);
+        }
+        return nok2(code);
+      }
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/code-indented.js
+  var codeIndented = {
+    name: "codeIndented",
+    tokenize: tokenizeCodeIndented
+  };
+  var furtherStart = {
+    partial: true,
+    tokenize: tokenizeFurtherStart
+  };
+  function tokenizeCodeIndented(effects, ok, nok) {
+    return start;
+    function start(code) {
+      effects.enter("codeIndented");
+      return factorySpaceMinMax(effects, atBreak, nok, "linePrefix", 4, 4)(code);
+    }
+    function atBreak(code) {
+      if (code === null) {
+        return after(code);
+      }
+      if (markdownLineEnding(code)) {
+        return effects.attempt(furtherStart, atBreak, after)(code);
+      }
+      effects.enter("codeFlowValue");
+      return inside(code);
+    }
+    function inside(code) {
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit("codeFlowValue");
+        return atBreak(code);
+      }
+      effects.consume(code);
+      return inside;
+    }
+    function after(code) {
+      effects.exit("codeIndented");
+      return ok(code);
+    }
+  }
+  function tokenizeFurtherStart(effects, ok, nok) {
+    const self = this;
+    return furtherStart2;
+    function furtherStart2(code) {
+      if (self.parser.lazy[self.now().line]) {
+        return nok(code);
+      }
+      if (markdownLineEnding(code)) {
+        effects.enter("lineEnding");
+        effects.consume(code);
+        effects.exit("lineEnding");
+        return furtherStart2;
+      }
+      return factorySpaceMinMax(effects, ok, onNotEnoughPrefix, "linePrefix", 4, 4)(code);
+    }
+    function onNotEnoughPrefix(code) {
+      return markdownLineEnding(code) ? furtherStart2(code) : nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/code-text.js
+  var codeText = {
+    name: "codeText",
+    previous,
+    resolve: resolveCodeText,
+    tokenize: tokenizeCodeText
+  };
+  function resolveCodeText(events) {
+    let tailExitIndex = events.length - 4;
+    let headEnterIndex = 3;
+    let index2;
+    let enter;
+    if ((events[headEnterIndex][1].type === "lineEnding" || events[headEnterIndex][1].type === "space") && (events[tailExitIndex][1].type === "lineEnding" || events[tailExitIndex][1].type === "space")) {
+      index2 = headEnterIndex;
+      while (++index2 < tailExitIndex) {
+        if (events[index2][1].type === "codeTextData") {
+          events[headEnterIndex][1].type = "codeTextPadding";
+          events[tailExitIndex][1].type = "codeTextPadding";
+          headEnterIndex += 2;
+          tailExitIndex -= 2;
+          break;
+        }
+      }
+    }
+    index2 = headEnterIndex - 1;
+    tailExitIndex++;
+    while (++index2 <= tailExitIndex) {
+      if (enter === void 0) {
+        if (index2 !== tailExitIndex && events[index2][1].type !== "lineEnding") {
+          enter = index2;
+        }
+      } else if (index2 === tailExitIndex || events[index2][1].type === "lineEnding") {
+        events[enter][1].type = "codeTextData";
+        if (index2 !== enter + 2) {
+          events[enter][1].end = events[index2 - 1][1].end;
+          events.splice(enter + 2, index2 - enter - 2);
+          tailExitIndex -= index2 - enter - 2;
+          index2 = enter + 2;
+        }
+        enter = void 0;
+      }
+    }
+    return events;
+  }
+  function previous(code) {
+    return code !== 96 || this.events[this.events.length - 1][1].type === "characterEscape";
+  }
+  function tokenizeCodeText(effects, ok, nok) {
+    const self = this;
+    let sizeOpen = 0;
+    let size;
+    let token;
+    return start;
+    function start(code) {
+      effects.enter("codeText");
+      effects.enter("codeTextSequence");
+      return sequenceOpen(code);
+    }
+    function sequenceOpen(code) {
+      if (code === 96) {
+        effects.consume(code);
+        sizeOpen++;
+        return sequenceOpen;
+      }
+      effects.exit("codeTextSequence");
+      return between(code);
+    }
+    function between(code) {
+      if (code === null) {
+        return nok(code);
+      }
+      if (code === 32) {
+        effects.enter("space");
+        effects.consume(code);
+        effects.exit("space");
+        return between;
+      }
+      if (code === 96) {
+        token = effects.enter("codeTextSequence");
+        size = 0;
+        return sequenceClose(code);
+      }
+      if (markdownLineEnding(code)) {
+        effects.enter("lineEnding");
+        effects.consume(code);
+        effects.exit("lineEnding");
+        return between;
+      }
+      effects.enter("codeTextData");
+      return data(code);
+    }
+    function data(code) {
+      if (code === null || code === 32 || code === 96 || markdownLineEnding(code)) {
+        effects.exit("codeTextData");
+        return between(code);
+      }
+      effects.consume(code);
+      return data;
+    }
+    function sequenceClose(code) {
+      if (code === 96) {
+        effects.consume(code);
+        size++;
+        return sequenceClose;
+      }
+      if (size === sizeOpen) {
+        effects.exit("codeTextSequence");
+        effects.exit("codeText");
+        return ok(code);
+      }
+      token.type = "codeTextData";
+      return data(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-util-subtokenize@2.0.0/node_modules/micromark-util-subtokenize/index.js
+  function subtokenize(events) {
+    const jumps = {};
+    let index2 = -1;
+    let event;
+    let lineIndex;
+    let otherIndex;
+    let otherEvent;
+    let parameters;
+    let subevents;
+    let more;
+    while (++index2 < events.length) {
+      while (index2 in jumps) {
+        index2 = jumps[index2];
+      }
+      event = events[index2];
+      if (index2 && event[1].type === "chunkFlow" && events[index2 - 1][1].type === "listItemPrefix") {
+        subevents = event[1]._tokenizer.events;
+        otherIndex = 0;
+        if (otherIndex < subevents.length && subevents[otherIndex][1].type === "lineEndingBlank") {
+          otherIndex += 2;
+        }
+        if (otherIndex < subevents.length && subevents[otherIndex][1].type === "content") {
+          while (++otherIndex < subevents.length) {
+            if (subevents[otherIndex][1].type === "content") {
+              break;
+            }
+            if (subevents[otherIndex][1].type === "chunkText") {
+              subevents[otherIndex][1]._isInFirstContentOfListItem = true;
+              otherIndex++;
+            }
+          }
+        }
+      }
+      if (event[0] === "enter") {
+        if (event[1].contentType) {
+          Object.assign(jumps, subcontent(events, index2));
+          index2 = jumps[index2];
+          more = true;
+        }
+      } else if (event[1]._container) {
+        otherIndex = index2;
+        lineIndex = void 0;
+        while (otherIndex--) {
+          otherEvent = events[otherIndex];
+          if (otherEvent[1].type === "lineEnding" || otherEvent[1].type === "lineEndingBlank") {
+            if (otherEvent[0] === "enter") {
+              if (lineIndex) {
+                events[lineIndex][1].type = "lineEndingBlank";
+              }
+              otherEvent[1].type = "lineEnding";
+              lineIndex = otherIndex;
+            }
+          } else {
+            break;
+          }
+        }
+        if (lineIndex) {
+          event[1].end = Object.assign({}, events[lineIndex][1].start);
+          parameters = events.slice(lineIndex, index2);
+          parameters.unshift(event);
+          splice(events, lineIndex, index2 - lineIndex + 1, parameters);
+        }
+      }
+    }
+    return !more;
+  }
+  function subcontent(events, eventIndex) {
+    const token = events[eventIndex][1];
+    const context = events[eventIndex][2];
+    let startPosition = eventIndex - 1;
+    const startPositions = [];
+    const tokenizer = token._tokenizer || context.parser[token.contentType](token.start);
+    const childEvents = tokenizer.events;
+    const jumps = [];
+    const gaps = {};
+    let stream;
+    let previous2;
+    let index2 = -1;
+    let current = token;
+    let adjust = 0;
+    let start = 0;
+    const breaks = [start];
+    while (current) {
+      while (events[++startPosition][1] !== current) {
+      }
+      startPositions.push(startPosition);
+      if (!current._tokenizer) {
+        stream = context.sliceStream(current);
+        if (!current.next) {
+          stream.push(null);
+        }
+        if (previous2) {
+          tokenizer.defineSkip(current.start);
+        }
+        if (current._isInFirstContentOfListItem) {
+          tokenizer._gfmTasklistFirstContentOfListItem = true;
+        }
+        tokenizer.write(stream);
+        if (current._isInFirstContentOfListItem) {
+          tokenizer._gfmTasklistFirstContentOfListItem = void 0;
+        }
+      }
+      previous2 = current;
+      current = current.next;
+    }
+    current = token;
+    while (++index2 < childEvents.length) {
+      if (
+        // Find a void token that includes a break.
+        childEvents[index2][0] === "exit" && childEvents[index2 - 1][0] === "enter" && childEvents[index2][1].type === childEvents[index2 - 1][1].type && childEvents[index2][1].start.line !== childEvents[index2][1].end.line
+      ) {
+        start = index2 + 1;
+        breaks.push(start);
+        current._tokenizer = void 0;
+        current.previous = void 0;
+        current = current.next;
+      }
+    }
+    tokenizer.events = [];
+    if (current) {
+      current._tokenizer = void 0;
+      current.previous = void 0;
+    } else {
+      breaks.pop();
+    }
+    index2 = breaks.length;
+    while (index2--) {
+      const slice = childEvents.slice(breaks[index2], breaks[index2 + 1]);
+      const start2 = startPositions.pop();
+      jumps.unshift([start2, start2 + slice.length - 1]);
+      splice(events, start2, 2, slice);
+    }
+    index2 = -1;
+    while (++index2 < jumps.length) {
+      gaps[adjust + jumps[index2][0]] = adjust + jumps[index2][1];
+      adjust += jumps[index2][1] - jumps[index2][0] - 1;
+    }
+    return gaps;
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/content.js
+  var content2 = {
+    resolve: resolveContent,
+    tokenize: tokenizeContent
+  };
+  var continuationConstruct = {
+    partial: true,
+    tokenize: tokenizeContinuation
+  };
+  function resolveContent(events) {
+    subtokenize(events);
+    return events;
+  }
+  function tokenizeContent(effects, ok) {
+    let previous2;
+    return chunkStart;
+    function chunkStart(code) {
+      effects.enter("content");
+      previous2 = effects.enter("chunkContent", {
+        contentType: "content"
+      });
+      return chunkInside(code);
+    }
+    function chunkInside(code) {
+      if (code === null) {
+        return contentEnd(code);
+      }
+      if (markdownLineEnding(code)) {
+        return effects.check(continuationConstruct, contentContinue, contentEnd)(code);
+      }
+      effects.consume(code);
+      return chunkInside;
+    }
+    function contentEnd(code) {
+      effects.exit("chunkContent");
+      effects.exit("content");
+      return ok(code);
+    }
+    function contentContinue(code) {
+      effects.consume(code);
+      effects.exit("chunkContent");
+      previous2.next = effects.enter("chunkContent", {
+        contentType: "content",
+        previous: previous2
+      });
+      previous2 = previous2.next;
+      return chunkInside;
+    }
+  }
+  function tokenizeContinuation(effects, ok, nok) {
+    const self = this;
+    return startLookahead;
+    function startLookahead(code) {
+      effects.exit("chunkContent");
+      effects.enter("lineEnding");
+      effects.consume(code);
+      effects.exit("lineEnding");
+      return factorySpace(effects, prefixed, "linePrefix");
+    }
+    function prefixed(code) {
+      if (code === null || markdownLineEnding(code)) {
+        return nok(code);
+      }
+      const tail = self.events[self.events.length - 1];
+      if (!self.parser.constructs.disable.null.includes("codeIndented") && tail && tail[1].type === "linePrefix" && tail[2].sliceSerialize(tail[1], true).length >= 4) {
+        return ok(code);
+      }
+      return effects.interrupt(self.parser.constructs.flow, nok, ok)(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-factory-destination@2.0.0/node_modules/micromark-factory-destination/index.js
+  function factoryDestination(effects, ok, nok, type, literalType, literalMarkerType, rawType, stringType, max) {
+    const limit = max || Number.POSITIVE_INFINITY;
+    let balance = 0;
+    return start;
+    function start(code) {
+      if (code === 60) {
+        effects.enter(type);
+        effects.enter(literalType);
+        effects.enter(literalMarkerType);
+        effects.consume(code);
+        effects.exit(literalMarkerType);
+        return enclosedBefore;
+      }
+      if (code === null || code === 32 || code === 41 || asciiControl(code)) {
+        return nok(code);
+      }
+      effects.enter(type);
+      effects.enter(rawType);
+      effects.enter(stringType);
+      effects.enter("chunkString", {
+        contentType: "string"
+      });
+      return raw(code);
+    }
+    function enclosedBefore(code) {
+      if (code === 62) {
+        effects.enter(literalMarkerType);
+        effects.consume(code);
+        effects.exit(literalMarkerType);
+        effects.exit(literalType);
+        effects.exit(type);
+        return ok;
+      }
+      effects.enter(stringType);
+      effects.enter("chunkString", {
+        contentType: "string"
+      });
+      return enclosed(code);
+    }
+    function enclosed(code) {
+      if (code === 62) {
+        effects.exit("chunkString");
+        effects.exit(stringType);
+        return enclosedBefore(code);
+      }
+      if (code === null || code === 60 || markdownLineEnding(code)) {
+        return nok(code);
+      }
+      effects.consume(code);
+      return code === 92 ? enclosedEscape : enclosed;
+    }
+    function enclosedEscape(code) {
+      if (code === 60 || code === 62 || code === 92) {
+        effects.consume(code);
+        return enclosed;
+      }
+      return enclosed(code);
+    }
+    function raw(code) {
+      if (!balance && (code === null || code === 41 || markdownLineEndingOrSpace(code))) {
+        effects.exit("chunkString");
+        effects.exit(stringType);
+        effects.exit(rawType);
+        effects.exit(type);
+        return ok(code);
+      }
+      if (balance < limit && code === 40) {
+        effects.consume(code);
+        balance++;
+        return raw;
+      }
+      if (code === 41) {
+        effects.consume(code);
+        balance--;
+        return raw;
+      }
+      if (code === null || code === 32 || code === 40 || asciiControl(code)) {
+        return nok(code);
+      }
+      effects.consume(code);
+      return code === 92 ? rawEscape : raw;
+    }
+    function rawEscape(code) {
+      if (code === 40 || code === 41 || code === 92) {
+        effects.consume(code);
+        return raw;
+      }
+      return raw(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-factory-label@2.0.0/node_modules/micromark-factory-label/index.js
+  function factoryLabel(effects, ok, nok, type, markerType, stringType) {
+    const self = this;
+    let size = 0;
+    let seen;
+    return start;
+    function start(code) {
+      effects.enter(type);
+      effects.enter(markerType);
+      effects.consume(code);
+      effects.exit(markerType);
+      effects.enter(stringType);
+      return atBreak;
+    }
+    function atBreak(code) {
+      if (size > 999 || code === null || code === 91 || code === 93 && !seen || // To do: remove in the future once we’ve switched from
+      // `micromark-extension-footnote` to `micromark-extension-gfm-footnote`,
+      // which doesn’t need this.
+      // Hidden footnotes hook.
+      /* c8 ignore next 3 */
+      code === 94 && !size && "_hiddenFootnoteSupport" in self.parser.constructs) {
+        return nok(code);
+      }
+      if (code === 93) {
+        effects.exit(stringType);
+        effects.enter(markerType);
+        effects.consume(code);
+        effects.exit(markerType);
+        effects.exit(type);
+        return ok;
+      }
+      if (markdownLineEnding(code)) {
+        effects.enter("lineEnding");
+        effects.consume(code);
+        effects.exit("lineEnding");
+        return atBreak;
+      }
+      effects.enter("chunkString", {
+        contentType: "string"
+      });
+      return labelInside(code);
+    }
+    function labelInside(code) {
+      if (code === null || code === 91 || code === 93 || markdownLineEnding(code) || size++ > 999) {
+        effects.exit("chunkString");
+        return atBreak(code);
+      }
+      effects.consume(code);
+      if (!seen) seen = !markdownSpace(code);
+      return code === 92 ? labelEscape : labelInside;
+    }
+    function labelEscape(code) {
+      if (code === 91 || code === 92 || code === 93) {
+        effects.consume(code);
+        size++;
+        return labelInside;
+      }
+      return labelInside(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-factory-title@2.0.0/node_modules/micromark-factory-title/index.js
+  function factoryTitle(effects, ok, nok, type, markerType, stringType) {
+    let marker;
+    return start;
+    function start(code) {
+      if (code === 34 || code === 39 || code === 40) {
+        effects.enter(type);
+        effects.enter(markerType);
+        effects.consume(code);
+        effects.exit(markerType);
+        marker = code === 40 ? 41 : code;
+        return begin;
+      }
+      return nok(code);
+    }
+    function begin(code) {
+      if (code === marker) {
+        effects.enter(markerType);
+        effects.consume(code);
+        effects.exit(markerType);
+        effects.exit(type);
+        return ok;
+      }
+      effects.enter(stringType);
+      return atBreak(code);
+    }
+    function atBreak(code) {
+      if (code === marker) {
+        effects.exit(stringType);
+        return begin(marker);
+      }
+      if (code === null) {
+        return nok(code);
+      }
+      if (markdownLineEnding(code)) {
+        effects.enter("lineEnding");
+        effects.consume(code);
+        effects.exit("lineEnding");
+        return factorySpace(effects, atBreak, "linePrefix");
+      }
+      effects.enter("chunkString", {
+        contentType: "string"
+      });
+      return inside(code);
+    }
+    function inside(code) {
+      if (code === marker || code === null || markdownLineEnding(code)) {
+        effects.exit("chunkString");
+        return atBreak(code);
+      }
+      effects.consume(code);
+      return code === 92 ? escape : inside;
+    }
+    function escape(code) {
+      if (code === marker || code === 92) {
+        effects.consume(code);
+        return inside;
+      }
+      return inside(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-factory-whitespace@2.0.0/node_modules/micromark-factory-whitespace/index.js
+  function factoryWhitespace(effects, ok) {
+    let seen;
+    return start;
+    function start(code) {
+      if (markdownLineEnding(code)) {
+        effects.enter("lineEnding");
+        effects.consume(code);
+        effects.exit("lineEnding");
+        seen = true;
+        return start;
+      }
+      if (markdownSpace(code)) {
+        return factorySpace(
+          effects,
+          start,
+          seen ? "linePrefix" : "lineSuffix"
+        )(code);
+      }
+      return ok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/definition.js
+  var definition = {
+    name: "definition",
+    tokenize: tokenizeDefinition
+  };
+  var titleBefore = {
+    partial: true,
+    tokenize: tokenizeTitleBefore
+  };
+  function tokenizeDefinition(effects, ok, nok) {
+    const self = this;
+    let identifier;
+    return start;
+    function start(code) {
+      effects.enter("definition");
+      return before(code);
+    }
+    function before(code) {
+      return factoryLabel.call(
+        self,
+        effects,
+        labelAfter,
+        // Note: we don’t need to reset the way `markdown-rs` does.
+        nok,
+        "definitionLabel",
+        "definitionLabelMarker",
+        "definitionLabelString"
+      )(code);
+    }
+    function labelAfter(code) {
+      identifier = normalizeIdentifier(self.sliceSerialize(self.events[self.events.length - 1][1]).slice(1, -1));
+      if (code === 58) {
+        effects.enter("definitionMarker");
+        effects.consume(code);
+        effects.exit("definitionMarker");
+        return markerAfter;
+      }
+      return nok(code);
+    }
+    function markerAfter(code) {
+      return markdownLineEndingOrSpace(code) ? factoryWhitespace(effects, destinationBefore)(code) : destinationBefore(code);
+    }
+    function destinationBefore(code) {
+      return factoryDestination(
+        effects,
+        destinationAfter,
+        // Note: we don’t need to reset the way `markdown-rs` does.
+        nok,
+        "definitionDestination",
+        "definitionDestinationLiteral",
+        "definitionDestinationLiteralMarker",
+        "definitionDestinationRaw",
+        "definitionDestinationString"
+      )(code);
+    }
+    function destinationAfter(code) {
+      return effects.attempt(titleBefore, after, after)(code);
+    }
+    function after(code) {
+      return markdownSpace(code) ? factorySpace(effects, afterWhitespace, "whitespace")(code) : afterWhitespace(code);
+    }
+    function afterWhitespace(code) {
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit("definition");
+        self.parser.defined.push(identifier);
+        return ok(code);
+      }
+      return nok(code);
+    }
+  }
+  function tokenizeTitleBefore(effects, ok, nok) {
+    return titleBefore2;
+    function titleBefore2(code) {
+      return markdownLineEndingOrSpace(code) ? factoryWhitespace(effects, beforeMarker)(code) : nok(code);
+    }
+    function beforeMarker(code) {
+      return factoryTitle(effects, titleAfter, nok, "definitionTitle", "definitionTitleMarker", "definitionTitleString")(code);
+    }
+    function titleAfter(code) {
+      return markdownSpace(code) ? factorySpace(effects, titleAfterOptionalWhitespace, "whitespace")(code) : titleAfterOptionalWhitespace(code);
+    }
+    function titleAfterOptionalWhitespace(code) {
+      return code === null || markdownLineEnding(code) ? ok(code) : nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/hard-break-escape.js
+  var hardBreakEscape = {
+    name: "hardBreakEscape",
+    tokenize: tokenizeHardBreakEscape
+  };
+  function tokenizeHardBreakEscape(effects, ok, nok) {
+    return start;
+    function start(code) {
+      effects.enter("hardBreakEscape");
+      effects.consume(code);
+      return after;
+    }
+    function after(code) {
+      if (markdownLineEnding(code)) {
+        effects.exit("hardBreakEscape");
+        return ok(code);
+      }
+      return nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/heading-atx.js
+  var headingAtx = {
+    name: "headingAtx",
+    resolve: resolveHeadingAtx,
+    tokenize: tokenizeHeadingAtx
+  };
+  function resolveHeadingAtx(events, context) {
+    let contentEnd = events.length - 2;
+    let contentStart = 3;
+    if (events[contentStart][1].type === "whitespace") {
+      contentStart += 2;
+    }
+    if (contentEnd - 2 > contentStart && events[contentEnd][1].type === "whitespace") {
+      contentEnd -= 2;
+    }
+    if (events[contentEnd][1].type === "atxHeadingSequence" && (contentStart === contentEnd - 1 || contentEnd - 4 > contentStart && events[contentEnd - 2][1].type === "whitespace")) {
+      contentEnd -= contentStart + 1 === contentEnd ? 2 : 4;
+    }
+    if (contentEnd > contentStart) {
+      const content3 = {
+        type: "atxHeadingText",
+        start: events[contentStart][1].start,
+        end: events[contentEnd][1].end
+      };
+      const text3 = {
+        type: "chunkText",
+        start: events[contentStart][1].start,
+        end: events[contentEnd][1].end,
+        contentType: "text"
+      };
+      splice(events, contentStart, contentEnd - contentStart + 1, [["enter", content3, context], ["enter", text3, context], ["exit", text3, context], ["exit", content3, context]]);
+    }
+    return events;
+  }
+  function tokenizeHeadingAtx(effects, ok, nok) {
+    let size = 0;
+    return start;
+    function start(code) {
+      effects.enter("atxHeading");
+      return before(code);
+    }
+    function before(code) {
+      effects.enter("atxHeadingSequence");
+      return sequenceOpen(code);
+    }
+    function sequenceOpen(code) {
+      if (code === 35 && size++ < 6) {
+        effects.consume(code);
+        return sequenceOpen;
+      }
+      if (code === null || markdownLineEndingOrSpace(code)) {
+        effects.exit("atxHeadingSequence");
+        return atBreak(code);
+      }
+      return nok(code);
+    }
+    function atBreak(code) {
+      if (code === 35) {
+        effects.enter("atxHeadingSequence");
+        return sequenceFurther(code);
+      }
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit("atxHeading");
+        return ok(code);
+      }
+      if (markdownSpace(code)) {
+        return factorySpace(effects, atBreak, "whitespace")(code);
+      }
+      effects.enter("atxHeadingText");
+      return data(code);
+    }
+    function sequenceFurther(code) {
+      if (code === 35) {
+        effects.consume(code);
+        return sequenceFurther;
+      }
+      effects.exit("atxHeadingSequence");
+      return atBreak(code);
+    }
+    function data(code) {
+      if (code === null || code === 35 || markdownLineEndingOrSpace(code)) {
+        effects.exit("atxHeadingText");
+        return atBreak(code);
+      }
+      effects.consume(code);
+      return data;
+    }
+  }
+
+  // node_modules/.pnpm/micromark-util-html-tag-name@2.0.0/node_modules/micromark-util-html-tag-name/index.js
+  var htmlBlockNames = [
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul"
+  ];
+  var htmlRawNames = ["pre", "script", "style", "textarea"];
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/html-flow.js
+  var htmlFlow = {
+    concrete: true,
+    name: "htmlFlow",
+    resolveTo: resolveToHtmlFlow,
+    tokenize: tokenizeHtmlFlow
+  };
+  var blankLineBefore = {
+    partial: true,
+    tokenize: tokenizeBlankLineBefore
+  };
+  function resolveToHtmlFlow(events) {
+    let index2 = events.length;
+    while (index2--) {
+      if (events[index2][0] === "enter" && events[index2][1].type === "htmlFlow") {
+        break;
+      }
+    }
+    if (index2 > 1 && events[index2 - 2][1].type === "linePrefix") {
+      events[index2][1].start = events[index2 - 2][1].start;
+      events[index2 + 1][1].start = events[index2 - 2][1].start;
+      events.splice(index2 - 2, 2);
+    }
+    return events;
+  }
+  function tokenizeHtmlFlow(effects, ok, nok) {
+    const self = this;
+    let marker;
+    let closingTag;
+    let buffer;
+    let index2;
+    let markerB;
+    return start;
+    function start(code) {
+      return before(code);
+    }
+    function before(code) {
+      effects.enter("htmlFlow");
+      effects.enter("htmlFlowData");
+      effects.consume(code);
+      return open;
+    }
+    function open(code) {
+      if (code === 33) {
+        effects.consume(code);
+        return declarationOpen;
+      }
+      if (code === 47) {
+        effects.consume(code);
+        closingTag = true;
+        return tagCloseStart;
+      }
+      if (code === 63) {
+        effects.consume(code);
+        marker = 3;
+        return self.interrupt ? ok : continuationDeclarationInside;
+      }
+      if (asciiAlpha(code)) {
+        effects.consume(code);
+        buffer = String.fromCharCode(code);
+        return tagName;
+      }
+      return nok(code);
+    }
+    function declarationOpen(code) {
+      if (code === 45) {
+        effects.consume(code);
+        marker = 2;
+        return commentOpenInside;
+      }
+      if (code === 91) {
+        effects.consume(code);
+        marker = 5;
+        index2 = 0;
+        return cdataOpenInside;
+      }
+      if (asciiAlpha(code)) {
+        effects.consume(code);
+        marker = 4;
+        return self.interrupt ? ok : continuationDeclarationInside;
+      }
+      return nok(code);
+    }
+    function commentOpenInside(code) {
+      if (code === 45) {
+        effects.consume(code);
+        return self.interrupt ? ok : continuationDeclarationInside;
+      }
+      return nok(code);
+    }
+    function cdataOpenInside(code) {
+      const value = "CDATA[";
+      if (code === value.charCodeAt(index2++)) {
+        effects.consume(code);
+        if (index2 === value.length) {
+          return self.interrupt ? ok : continuation;
+        }
+        return cdataOpenInside;
+      }
+      return nok(code);
+    }
+    function tagCloseStart(code) {
+      if (asciiAlpha(code)) {
+        effects.consume(code);
+        buffer = String.fromCharCode(code);
+        return tagName;
+      }
+      return nok(code);
+    }
+    function tagName(code) {
+      if (code === null || code === 47 || code === 62 || markdownLineEndingOrSpace(code)) {
+        const slash = code === 47;
+        const name = buffer.toLowerCase();
+        if (!slash && !closingTag && htmlRawNames.includes(name)) {
+          marker = 1;
+          return self.interrupt ? ok(code) : continuation(code);
+        }
+        if (htmlBlockNames.includes(buffer.toLowerCase())) {
+          marker = 6;
+          if (slash) {
+            effects.consume(code);
+            return basicSelfClosing;
+          }
+          return self.interrupt ? ok(code) : continuation(code);
+        }
+        marker = 7;
+        return self.interrupt && !self.parser.lazy[self.now().line] ? nok(code) : closingTag ? completeClosingTagAfter(code) : completeAttributeNameBefore(code);
+      }
+      if (code === 45 || asciiAlphanumeric(code)) {
+        effects.consume(code);
+        buffer += String.fromCharCode(code);
+        return tagName;
+      }
+      return nok(code);
+    }
+    function basicSelfClosing(code) {
+      if (code === 62) {
+        effects.consume(code);
+        return self.interrupt ? ok : continuation;
+      }
+      return nok(code);
+    }
+    function completeClosingTagAfter(code) {
+      if (markdownSpace(code)) {
+        effects.consume(code);
+        return completeClosingTagAfter;
+      }
+      return completeEnd(code);
+    }
+    function completeAttributeNameBefore(code) {
+      if (code === 47) {
+        effects.consume(code);
+        return completeEnd;
+      }
+      if (code === 58 || code === 95 || asciiAlpha(code)) {
+        effects.consume(code);
+        return completeAttributeName;
+      }
+      if (markdownSpace(code)) {
+        effects.consume(code);
+        return completeAttributeNameBefore;
+      }
+      return completeEnd(code);
+    }
+    function completeAttributeName(code) {
+      if (code === 45 || code === 46 || code === 58 || code === 95 || asciiAlphanumeric(code)) {
+        effects.consume(code);
+        return completeAttributeName;
+      }
+      return completeAttributeNameAfter(code);
+    }
+    function completeAttributeNameAfter(code) {
+      if (code === 61) {
+        effects.consume(code);
+        return completeAttributeValueBefore;
+      }
+      if (markdownSpace(code)) {
+        effects.consume(code);
+        return completeAttributeNameAfter;
+      }
+      return completeAttributeNameBefore(code);
+    }
+    function completeAttributeValueBefore(code) {
+      if (code === null || code === 60 || code === 61 || code === 62 || code === 96) {
+        return nok(code);
+      }
+      if (code === 34 || code === 39) {
+        effects.consume(code);
+        markerB = code;
+        return completeAttributeValueQuoted;
+      }
+      if (markdownSpace(code)) {
+        effects.consume(code);
+        return completeAttributeValueBefore;
+      }
+      return completeAttributeValueUnquoted(code);
+    }
+    function completeAttributeValueQuoted(code) {
+      if (code === markerB) {
+        effects.consume(code);
+        markerB = null;
+        return completeAttributeValueQuotedAfter;
+      }
+      if (code === null || markdownLineEnding(code)) {
+        return nok(code);
+      }
+      effects.consume(code);
+      return completeAttributeValueQuoted;
+    }
+    function completeAttributeValueUnquoted(code) {
+      if (code === null || code === 34 || code === 39 || code === 47 || code === 60 || code === 61 || code === 62 || code === 96 || markdownLineEndingOrSpace(code)) {
+        return completeAttributeNameAfter(code);
+      }
+      effects.consume(code);
+      return completeAttributeValueUnquoted;
+    }
+    function completeAttributeValueQuotedAfter(code) {
+      if (code === 47 || code === 62 || markdownSpace(code)) {
+        return completeAttributeNameBefore(code);
+      }
+      return nok(code);
+    }
+    function completeEnd(code) {
+      if (code === 62) {
+        effects.consume(code);
+        return completeAfter;
+      }
+      return nok(code);
+    }
+    function completeAfter(code) {
+      if (code === null || markdownLineEnding(code)) {
+        return continuation(code);
+      }
+      if (markdownSpace(code)) {
+        effects.consume(code);
+        return completeAfter;
+      }
+      return nok(code);
+    }
+    function continuation(code) {
+      if (code === 45 && marker === 2) {
+        effects.consume(code);
+        return continuationCommentInside;
+      }
+      if (code === 60 && marker === 1) {
+        effects.consume(code);
+        return continuationRawTagOpen;
+      }
+      if (code === 62 && marker === 4) {
+        effects.consume(code);
+        return continuationClose;
+      }
+      if (code === 63 && marker === 3) {
+        effects.consume(code);
+        return continuationDeclarationInside;
+      }
+      if (code === 93 && marker === 5) {
+        effects.consume(code);
+        return continuationCdataInside;
+      }
+      if (markdownLineEnding(code) && (marker === 6 || marker === 7)) {
+        effects.exit("htmlFlowData");
+        return effects.check(blankLineBefore, continuationAfter, continuationStart)(code);
+      }
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit("htmlFlowData");
+        return continuationStart(code);
+      }
+      effects.consume(code);
+      return continuation;
+    }
+    function continuationStart(code) {
+      return effects.check(nonLazyContinuation, continuationStartNonLazy, continuationAfter)(code);
+    }
+    function continuationStartNonLazy(code) {
+      effects.enter("lineEnding");
+      effects.consume(code);
+      effects.exit("lineEnding");
+      return continuationBefore;
+    }
+    function continuationBefore(code) {
+      if (code === null || markdownLineEnding(code)) {
+        return continuationStart(code);
+      }
+      effects.enter("htmlFlowData");
+      return continuation(code);
+    }
+    function continuationCommentInside(code) {
+      if (code === 45) {
+        effects.consume(code);
+        return continuationDeclarationInside;
+      }
+      return continuation(code);
+    }
+    function continuationRawTagOpen(code) {
+      if (code === 47) {
+        effects.consume(code);
+        buffer = "";
+        return continuationRawEndTag;
+      }
+      return continuation(code);
+    }
+    function continuationRawEndTag(code) {
+      if (code === 62) {
+        const name = buffer.toLowerCase();
+        if (htmlRawNames.includes(name)) {
+          effects.consume(code);
+          return continuationClose;
+        }
+        return continuation(code);
+      }
+      if (asciiAlpha(code) && buffer.length < 8) {
+        effects.consume(code);
+        buffer += String.fromCharCode(code);
+        return continuationRawEndTag;
+      }
+      return continuation(code);
+    }
+    function continuationCdataInside(code) {
+      if (code === 93) {
+        effects.consume(code);
+        return continuationDeclarationInside;
+      }
+      return continuation(code);
+    }
+    function continuationDeclarationInside(code) {
+      if (code === 62) {
+        effects.consume(code);
+        return continuationClose;
+      }
+      if (code === 45 && marker === 2) {
+        effects.consume(code);
+        return continuationDeclarationInside;
+      }
+      return continuation(code);
+    }
+    function continuationClose(code) {
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit("htmlFlowData");
+        return continuationAfter(code);
+      }
+      effects.consume(code);
+      return continuationClose;
+    }
+    function continuationAfter(code) {
+      effects.exit("htmlFlow");
+      return ok(code);
+    }
+  }
+  function tokenizeBlankLineBefore(effects, ok, nok) {
+    return start;
+    function start(code) {
+      effects.enter("lineEnding");
+      effects.consume(code);
+      effects.exit("lineEnding");
+      return effects.attempt(blankLine, ok, nok);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/html-text.js
+  var htmlText = {
+    name: "htmlText",
+    tokenize: tokenizeHtmlText
+  };
+  function tokenizeHtmlText(effects, ok, nok) {
+    const self = this;
+    let marker;
+    let index2;
+    let returnState;
+    return start;
+    function start(code) {
+      effects.enter("htmlText");
+      effects.enter("htmlTextData");
+      effects.consume(code);
+      return open;
+    }
+    function open(code) {
+      if (code === 33) {
+        effects.consume(code);
+        return declarationOpen;
+      }
+      if (code === 47) {
+        effects.consume(code);
+        return tagCloseStart;
+      }
+      if (code === 63) {
+        effects.consume(code);
+        return instruction;
+      }
+      if (asciiAlpha(code)) {
+        effects.consume(code);
+        return tagOpen;
+      }
+      return nok(code);
+    }
+    function declarationOpen(code) {
+      if (code === 45) {
+        effects.consume(code);
+        return commentOpenInside;
+      }
+      if (code === 91) {
+        effects.consume(code);
+        index2 = 0;
+        return cdataOpenInside;
+      }
+      if (asciiAlpha(code)) {
+        effects.consume(code);
+        return declaration;
+      }
+      return nok(code);
+    }
+    function commentOpenInside(code) {
+      if (code === 45) {
+        effects.consume(code);
+        return commentEnd;
+      }
+      return nok(code);
+    }
+    function comment(code) {
+      if (code === null) {
+        return nok(code);
+      }
+      if (code === 45) {
+        effects.consume(code);
+        return commentClose;
+      }
+      if (markdownLineEnding(code)) {
+        returnState = comment;
+        return lineEndingBefore(code);
+      }
+      effects.consume(code);
+      return comment;
+    }
+    function commentClose(code) {
+      if (code === 45) {
+        effects.consume(code);
+        return commentEnd;
+      }
+      return comment(code);
+    }
+    function commentEnd(code) {
+      return code === 62 ? end(code) : code === 45 ? commentClose(code) : comment(code);
+    }
+    function cdataOpenInside(code) {
+      const value = "CDATA[";
+      if (code === value.charCodeAt(index2++)) {
+        effects.consume(code);
+        return index2 === value.length ? cdata : cdataOpenInside;
+      }
+      return nok(code);
+    }
+    function cdata(code) {
+      if (code === null) {
+        return nok(code);
+      }
+      if (code === 93) {
+        effects.consume(code);
+        return cdataClose;
+      }
+      if (markdownLineEnding(code)) {
+        returnState = cdata;
+        return lineEndingBefore(code);
+      }
+      effects.consume(code);
+      return cdata;
+    }
+    function cdataClose(code) {
+      if (code === 93) {
+        effects.consume(code);
+        return cdataEnd;
+      }
+      return cdata(code);
+    }
+    function cdataEnd(code) {
+      if (code === 62) {
+        return end(code);
+      }
+      if (code === 93) {
+        effects.consume(code);
+        return cdataEnd;
+      }
+      return cdata(code);
+    }
+    function declaration(code) {
+      if (code === null || code === 62) {
+        return end(code);
+      }
+      if (markdownLineEnding(code)) {
+        returnState = declaration;
+        return lineEndingBefore(code);
+      }
+      effects.consume(code);
+      return declaration;
+    }
+    function instruction(code) {
+      if (code === null) {
+        return nok(code);
+      }
+      if (code === 63) {
+        effects.consume(code);
+        return instructionClose;
+      }
+      if (markdownLineEnding(code)) {
+        returnState = instruction;
+        return lineEndingBefore(code);
+      }
+      effects.consume(code);
+      return instruction;
+    }
+    function instructionClose(code) {
+      return code === 62 ? end(code) : instruction(code);
+    }
+    function tagCloseStart(code) {
+      if (asciiAlpha(code)) {
+        effects.consume(code);
+        return tagClose;
+      }
+      return nok(code);
+    }
+    function tagClose(code) {
+      if (code === 45 || asciiAlphanumeric(code)) {
+        effects.consume(code);
+        return tagClose;
+      }
+      return tagCloseBetween(code);
+    }
+    function tagCloseBetween(code) {
+      if (markdownLineEnding(code)) {
+        returnState = tagCloseBetween;
+        return lineEndingBefore(code);
+      }
+      if (markdownSpace(code)) {
+        effects.consume(code);
+        return tagCloseBetween;
+      }
+      return end(code);
+    }
+    function tagOpen(code) {
+      if (code === 45 || asciiAlphanumeric(code)) {
+        effects.consume(code);
+        return tagOpen;
+      }
+      if (code === 47 || code === 62 || markdownLineEndingOrSpace(code)) {
+        return tagOpenBetween(code);
+      }
+      return nok(code);
+    }
+    function tagOpenBetween(code) {
+      if (code === 47) {
+        effects.consume(code);
+        return end;
+      }
+      if (code === 58 || code === 95 || asciiAlpha(code)) {
+        effects.consume(code);
+        return tagOpenAttributeName;
+      }
+      if (markdownLineEnding(code)) {
+        returnState = tagOpenBetween;
+        return lineEndingBefore(code);
+      }
+      if (markdownSpace(code)) {
+        effects.consume(code);
+        return tagOpenBetween;
+      }
+      return end(code);
+    }
+    function tagOpenAttributeName(code) {
+      if (code === 45 || code === 46 || code === 58 || code === 95 || asciiAlphanumeric(code)) {
+        effects.consume(code);
+        return tagOpenAttributeName;
+      }
+      return tagOpenAttributeNameAfter(code);
+    }
+    function tagOpenAttributeNameAfter(code) {
+      if (code === 61) {
+        effects.consume(code);
+        return tagOpenAttributeValueBefore;
+      }
+      if (markdownLineEnding(code)) {
+        returnState = tagOpenAttributeNameAfter;
+        return lineEndingBefore(code);
+      }
+      if (markdownSpace(code)) {
+        effects.consume(code);
+        return tagOpenAttributeNameAfter;
+      }
+      return tagOpenBetween(code);
+    }
+    function tagOpenAttributeValueBefore(code) {
+      if (code === null || code === 60 || code === 61 || code === 62 || code === 96) {
+        return nok(code);
+      }
+      if (code === 34 || code === 39) {
+        effects.consume(code);
+        marker = code;
+        return tagOpenAttributeValueQuoted;
+      }
+      if (markdownLineEnding(code)) {
+        returnState = tagOpenAttributeValueBefore;
+        return lineEndingBefore(code);
+      }
+      if (markdownSpace(code)) {
+        effects.consume(code);
+        return tagOpenAttributeValueBefore;
+      }
+      effects.consume(code);
+      return tagOpenAttributeValueUnquoted;
+    }
+    function tagOpenAttributeValueQuoted(code) {
+      if (code === marker) {
+        effects.consume(code);
+        marker = void 0;
+        return tagOpenAttributeValueQuotedAfter;
+      }
+      if (code === null) {
+        return nok(code);
+      }
+      if (markdownLineEnding(code)) {
+        returnState = tagOpenAttributeValueQuoted;
+        return lineEndingBefore(code);
+      }
+      effects.consume(code);
+      return tagOpenAttributeValueQuoted;
+    }
+    function tagOpenAttributeValueUnquoted(code) {
+      if (code === null || code === 34 || code === 39 || code === 60 || code === 61 || code === 96) {
+        return nok(code);
+      }
+      if (code === 47 || code === 62 || markdownLineEndingOrSpace(code)) {
+        return tagOpenBetween(code);
+      }
+      effects.consume(code);
+      return tagOpenAttributeValueUnquoted;
+    }
+    function tagOpenAttributeValueQuotedAfter(code) {
+      if (code === 47 || code === 62 || markdownLineEndingOrSpace(code)) {
+        return tagOpenBetween(code);
+      }
+      return nok(code);
+    }
+    function end(code) {
+      if (code === 62) {
+        effects.consume(code);
+        effects.exit("htmlTextData");
+        effects.exit("htmlText");
+        return ok;
+      }
+      return nok(code);
+    }
+    function lineEndingBefore(code) {
+      effects.exit("htmlTextData");
+      effects.enter("lineEnding");
+      effects.consume(code);
+      effects.exit("lineEnding");
+      return lineEndingAfter;
+    }
+    function lineEndingAfter(code) {
+      return markdownSpace(code) ? factorySpace(effects, lineEndingAfterPrefix, "linePrefix", self.parser.constructs.disable.null.includes("codeIndented") ? void 0 : 4)(code) : lineEndingAfterPrefix(code);
+    }
+    function lineEndingAfterPrefix(code) {
+      effects.enter("htmlTextData");
+      return returnState(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/label-end.js
+  var labelEnd = {
+    name: "labelEnd",
+    resolveAll: resolveAllLabelEnd,
+    resolveTo: resolveToLabelEnd,
+    tokenize: tokenizeLabelEnd
+  };
+  var resourceConstruct = {
+    tokenize: tokenizeResource
+  };
+  var referenceFullConstruct = {
+    tokenize: tokenizeReferenceFull
+  };
+  var referenceCollapsedConstruct = {
+    tokenize: tokenizeReferenceCollapsed
+  };
+  function resolveAllLabelEnd(events) {
+    let index2 = -1;
+    const newEvents = [];
+    while (++index2 < events.length) {
+      const token = events[index2][1];
+      newEvents.push(events[index2]);
+      if (token.type === "labelImage" || token.type === "labelLink" || token.type === "labelEnd") {
+        const offset = token.type === "labelImage" ? 4 : 2;
+        token.type = "data";
+        index2 += offset;
+      }
+    }
+    if (events.length !== newEvents.length) {
+      splice(events, 0, events.length, newEvents);
+    }
+    return events;
+  }
+  function resolveToLabelEnd(events, context) {
+    let index2 = events.length;
+    let offset = 0;
+    let open;
+    let close;
+    let media;
+    while (index2--) {
+      const token = events[index2][1];
+      if (open) {
+        if (token.type === "link" || token.type === "labelLink" && token._inactive) {
+          break;
+        }
+        if (events[index2][0] === "enter" && token.type === "labelLink") {
+          token._inactive = true;
+        }
+      } else if (close) {
+        if (events[index2][0] === "enter" && (token.type === "labelImage" || token.type === "labelLink") && !token._balanced) {
+          open = index2;
+          if (token.type !== "labelLink") {
+            offset = 2;
+            break;
+          }
+        }
+      } else if (token.type === "labelEnd") {
+        close = index2;
+      }
+    }
+    const group = {
+      type: events[open][1].type === "labelLink" ? "link" : "image",
+      start: {
+        ...events[open][1].start
+      },
+      end: {
+        ...events[events.length - 1][1].end
+      }
+    };
+    const label = {
+      type: "label",
+      start: {
+        ...events[open][1].start
+      },
+      end: {
+        ...events[close][1].end
+      }
+    };
+    const text3 = {
+      type: "labelText",
+      start: {
+        ...events[open + offset + 2][1].end
+      },
+      end: {
+        ...events[close - 2][1].start
+      }
+    };
+    media = [["enter", group, context], ["enter", label, context]];
+    media = push(media, events.slice(open + 1, open + offset + 3));
+    media = push(media, [["enter", text3, context]]);
+    media = push(media, resolveAll(context.parser.constructs.insideSpan.null, events.slice(open + offset + 4, close - 3), context));
+    media = push(media, [["exit", text3, context], events[close - 2], events[close - 1], ["exit", label, context]]);
+    media = push(media, events.slice(close + 1));
+    media = push(media, [["exit", group, context]]);
+    splice(events, open, events.length, media);
+    return events;
+  }
+  function tokenizeLabelEnd(effects, ok, nok) {
+    const self = this;
+    const labelStarts = self._labelStarts;
+    let labelStart;
+    let defined;
+    if (labelStarts) {
+      while (labelStarts.length > 0 && labelStarts[labelStarts.length - 1]._balanced) {
+        labelStarts.pop();
+      }
+      labelStart = labelStarts[labelStarts.length - 1];
+    }
+    return start;
+    function start(code) {
+      if (!labelStart) {
+        return nok(code);
+      }
+      if (labelStart._inactive) {
+        return labelEndNok(code);
+      }
+      defined = self.parser.defined.includes(normalizeIdentifier(self.sliceSerialize({
+        start: labelStart.end,
+        end: self.now()
+      })));
+      effects.enter("labelEnd");
+      effects.enter("labelMarker");
+      effects.consume(code);
+      effects.exit("labelMarker");
+      effects.exit("labelEnd");
+      return after;
+    }
+    function after(code) {
+      if (code === 40) {
+        return effects.attempt(resourceConstruct, labelEndOk, defined ? labelEndOk : labelEndNok)(code);
+      }
+      if (code === 91) {
+        return effects.attempt(referenceFullConstruct, labelEndOk, defined ? referenceNotFull : labelEndNok)(code);
+      }
+      return defined ? labelEndOk(code) : labelEndNok(code);
+    }
+    function referenceNotFull(code) {
+      return effects.attempt(referenceCollapsedConstruct, labelEndOk, labelEndNok)(code);
+    }
+    function labelEndOk(code) {
+      labelStarts.pop();
+      return ok(code);
+    }
+    function labelEndNok(code) {
+      labelStart._balanced = true;
+      return nok(code);
+    }
+  }
+  function tokenizeResource(effects, ok, nok) {
+    return resourceStart;
+    function resourceStart(code) {
+      effects.enter("resource");
+      effects.enter("resourceMarker");
+      effects.consume(code);
+      effects.exit("resourceMarker");
+      return resourceBefore;
+    }
+    function resourceBefore(code) {
+      return markdownLineEndingOrSpace(code) ? factoryWhitespace(effects, resourceOpen)(code) : resourceOpen(code);
+    }
+    function resourceOpen(code) {
+      if (code === 41) {
+        return resourceEnd(code);
+      }
+      return factoryDestination(effects, resourceDestinationAfter, resourceDestinationMissing, "resourceDestination", "resourceDestinationLiteral", "resourceDestinationLiteralMarker", "resourceDestinationRaw", "resourceDestinationString", 32)(code);
+    }
+    function resourceDestinationAfter(code) {
+      return markdownLineEndingOrSpace(code) ? factoryWhitespace(effects, resourceBetween)(code) : resourceEnd(code);
+    }
+    function resourceDestinationMissing(code) {
+      return nok(code);
+    }
+    function resourceBetween(code) {
+      if (code === 34 || code === 39 || code === 40) {
+        return factoryTitle(effects, resourceTitleAfter, nok, "resourceTitle", "resourceTitleMarker", "resourceTitleString")(code);
+      }
+      return resourceEnd(code);
+    }
+    function resourceTitleAfter(code) {
+      return markdownLineEndingOrSpace(code) ? factoryWhitespace(effects, resourceEnd)(code) : resourceEnd(code);
+    }
+    function resourceEnd(code) {
+      if (code === 41) {
+        effects.enter("resourceMarker");
+        effects.consume(code);
+        effects.exit("resourceMarker");
+        effects.exit("resource");
+        return ok;
+      }
+      return nok(code);
+    }
+  }
+  function tokenizeReferenceFull(effects, ok, nok) {
+    const self = this;
+    return referenceFull;
+    function referenceFull(code) {
+      return factoryLabel.call(self, effects, referenceFullAfter, referenceFullMissing, "reference", "referenceMarker", "referenceString")(code);
+    }
+    function referenceFullAfter(code) {
+      return self.parser.defined.includes(normalizeIdentifier(self.sliceSerialize(self.events[self.events.length - 1][1]).slice(1, -1))) ? ok(code) : nok(code);
+    }
+    function referenceFullMissing(code) {
+      return nok(code);
+    }
+  }
+  function tokenizeReferenceCollapsed(effects, ok, nok) {
+    return referenceCollapsedStart;
+    function referenceCollapsedStart(code) {
+      effects.enter("reference");
+      effects.enter("referenceMarker");
+      effects.consume(code);
+      effects.exit("referenceMarker");
+      return referenceCollapsedOpen;
+    }
+    function referenceCollapsedOpen(code) {
+      if (code === 93) {
+        effects.enter("referenceMarker");
+        effects.consume(code);
+        effects.exit("referenceMarker");
+        effects.exit("reference");
+        return ok;
+      }
+      return nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/label-start-image.js
+  var labelStartImage = {
+    name: "labelStartImage",
+    resolveAll: labelEnd.resolveAll,
+    tokenize: tokenizeLabelStartImage
+  };
+  function tokenizeLabelStartImage(effects, ok, nok) {
+    const self = this;
+    let labelImage;
+    return start;
+    function start(code) {
+      effects.enter("labelImage");
+      effects.enter("labelImageMarker");
+      effects.consume(code);
+      effects.exit("labelImageMarker");
+      return open;
+    }
+    function open(code) {
+      if (code === 91) {
+        effects.enter("labelMarker");
+        effects.consume(code);
+        effects.exit("labelMarker");
+        labelImage = effects.exit("labelImage");
+        return after;
+      }
+      return nok(code);
+    }
+    function after(code) {
+      if (code === 94 && "_hiddenFootnoteSupport" in self.parser.constructs) {
+        return nok(code);
+      }
+      self._labelStarts = self._labelStarts || [];
+      self._labelStarts.push(labelImage);
+      return ok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/label-start-link.js
+  var labelStartLink = {
+    name: "labelStartLink",
+    resolveAll: labelEnd.resolveAll,
+    tokenize: tokenizeLabelStartLink
+  };
+  function tokenizeLabelStartLink(effects, ok, nok) {
+    const self = this;
+    let labelLink;
+    return start;
+    function start(code) {
+      effects.enter("labelLink");
+      effects.enter("labelMarker");
+      effects.consume(code);
+      effects.exit("labelMarker");
+      labelLink = effects.exit("labelLink");
+      return after;
+    }
+    function after(code) {
+      if (code === 94 && "_hiddenFootnoteSupport" in self.parser.constructs) {
+        return nok(code);
+      }
+      self._labelStarts = self._labelStarts || [];
+      self._labelStarts.push(labelLink);
+      return ok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/line-ending.js
+  var lineEnding = {
+    name: "lineEnding",
+    tokenize: tokenizeLineEnding
+  };
+  function tokenizeLineEnding(effects, ok) {
+    return start;
+    function start(code) {
+      effects.enter("lineEnding");
+      effects.consume(code);
+      effects.exit("lineEnding");
+      return factorySpace(effects, ok, "linePrefix");
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/thematic-break.js
+  var thematicBreak = {
+    name: "thematicBreak",
+    tokenize: tokenizeThematicBreak
+  };
+  function tokenizeThematicBreak(effects, ok, nok) {
+    let size = 0;
+    let marker;
+    return start;
+    function start(code) {
+      effects.enter("thematicBreak");
+      return before(code);
+    }
+    function before(code) {
+      marker = code;
+      return atBreak(code);
+    }
+    function atBreak(code) {
+      if (code === marker) {
+        effects.enter("thematicBreakSequence");
+        return sequence(code);
+      }
+      if (size >= 3 && (code === null || markdownLineEnding(code))) {
+        effects.exit("thematicBreak");
+        return ok(code);
+      }
+      return nok(code);
+    }
+    function sequence(code) {
+      if (code === marker) {
+        effects.consume(code);
+        size++;
+        return sequence;
+      }
+      effects.exit("thematicBreakSequence");
+      return markdownSpace(code) ? factorySpace(effects, atBreak, "whitespace")(code) : atBreak(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/list.js
+  var list = {
+    continuation: {
+      tokenize: tokenizeListContinuation
+    },
+    exit: tokenizeListEnd,
+    name: "list",
+    tokenize: tokenizeListStart
+  };
+  var listItemPrefixWhitespaceConstruct = {
+    partial: true,
+    tokenize: tokenizeListItemPrefixWhitespace
+  };
+  var indentConstruct = {
+    partial: true,
+    tokenize: tokenizeIndent
+  };
+  function tokenizeListStart(effects, ok, nok) {
+    const self = this;
+    const tail = self.events[self.events.length - 1];
+    let initialSize = tail && tail[1].type === "linePrefix" ? tail[2].sliceSerialize(tail[1], true).length : 0;
+    let size = 0;
+    return start;
+    function start(code) {
+      const kind = self.containerState.type || (code === 42 || code === 43 || code === 45 ? "listUnordered" : "listOrdered");
+      if (kind === "listUnordered" ? !self.containerState.marker || code === self.containerState.marker : asciiDigit(code)) {
+        if (!self.containerState.type) {
+          self.containerState.type = kind;
+          effects.enter(kind, {
+            _container: true
+          });
+        }
+        if (kind === "listUnordered") {
+          effects.enter("listItemPrefix");
+          return code === 42 || code === 45 ? effects.check(thematicBreak, nok, atMarker)(code) : atMarker(code);
+        }
+        if (!self.interrupt || code === 49) {
+          effects.enter("listItemPrefix");
+          effects.enter("listItemValue");
+          return inside(code);
+        }
+      }
+      return nok(code);
+    }
+    function inside(code) {
+      if (asciiDigit(code) && ++size < 10) {
+        effects.consume(code);
+        return inside;
+      }
+      if ((!self.interrupt || size < 2) && (self.containerState.marker ? code === self.containerState.marker : code === 41 || code === 46)) {
+        effects.exit("listItemValue");
+        return atMarker(code);
+      }
+      return nok(code);
+    }
+    function atMarker(code) {
+      effects.enter("listItemMarker");
+      effects.consume(code);
+      effects.exit("listItemMarker");
+      self.containerState.marker = self.containerState.marker || code;
+      return effects.check(
+        blankLine,
+        // Can’t be empty when interrupting.
+        self.interrupt ? nok : onBlank,
+        effects.attempt(listItemPrefixWhitespaceConstruct, endOfPrefix, otherPrefix)
+      );
+    }
+    function onBlank(code) {
+      self.containerState.initialBlankLine = true;
+      initialSize++;
+      return endOfPrefix(code);
+    }
+    function otherPrefix(code) {
+      if (markdownSpace(code)) {
+        effects.enter("listItemPrefixWhitespace");
+        effects.consume(code);
+        effects.exit("listItemPrefixWhitespace");
+        return endOfPrefix;
+      }
+      return nok(code);
+    }
+    function endOfPrefix(code) {
+      self.containerState.size = initialSize + self.sliceSerialize(effects.exit("listItemPrefix"), true).length;
+      return ok(code);
+    }
+  }
+  function tokenizeListContinuation(effects, ok, nok) {
+    const self = this;
+    self.containerState._closeFlow = void 0;
+    return effects.check(blankLine, onBlank, notBlank);
+    function onBlank(code) {
+      self.containerState.furtherBlankLines = self.containerState.furtherBlankLines || self.containerState.initialBlankLine;
+      return factorySpace(effects, ok, "listItemIndent", self.containerState.size + 1)(code);
+    }
+    function notBlank(code) {
+      if (self.containerState.furtherBlankLines || !markdownSpace(code)) {
+        self.containerState.furtherBlankLines = void 0;
+        self.containerState.initialBlankLine = void 0;
+        return notInCurrentItem(code);
+      }
+      self.containerState.furtherBlankLines = void 0;
+      self.containerState.initialBlankLine = void 0;
+      return effects.attempt(indentConstruct, ok, notInCurrentItem)(code);
+    }
+    function notInCurrentItem(code) {
+      self.containerState._closeFlow = true;
+      self.interrupt = void 0;
+      return factorySpace(effects, effects.attempt(list, ok, nok), "linePrefix", self.parser.constructs.disable.null.includes("codeIndented") ? void 0 : 4)(code);
+    }
+  }
+  function tokenizeIndent(effects, ok, nok) {
+    const self = this;
+    return factorySpace(effects, afterPrefix, "listItemIndent", self.containerState.size + 1);
+    function afterPrefix(code) {
+      const tail = self.events[self.events.length - 1];
+      return tail && tail[1].type === "listItemIndent" && tail[2].sliceSerialize(tail[1], true).length === self.containerState.size ? ok(code) : nok(code);
+    }
+  }
+  function tokenizeListEnd(effects) {
+    effects.exit(this.containerState.type);
+  }
+  function tokenizeListItemPrefixWhitespace(effects, ok, nok) {
+    const self = this;
+    return factorySpace(effects, afterPrefix, "listItemPrefixWhitespace", self.parser.constructs.disable.null.includes("codeIndented") ? void 0 : 4 + 1);
+    function afterPrefix(code) {
+      const tail = self.events[self.events.length - 1];
+      return !markdownSpace(code) && tail && tail[1].type === "listItemPrefixWhitespace" ? ok(code) : nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark-core-commonmark@2.0.4/node_modules/micromark-core-commonmark/lib/setext-underline.js
+  var setextUnderline = {
+    name: "setextUnderline",
+    resolveTo: resolveToSetextUnderline,
+    tokenize: tokenizeSetextUnderline
+  };
+  function resolveToSetextUnderline(events, context) {
+    const editMap = new EditMap();
+    let index2 = events.length;
+    let content3;
+    let text3;
+    let definition2;
+    while (index2--) {
+      if (events[index2][0] === "enter") {
+        if (events[index2][1].type === "content") {
+          content3 = index2;
+          break;
+        }
+        if (events[index2][1].type === "paragraph") {
+          text3 = index2;
+        }
+      } else {
+        if (events[index2][1].type === "content") {
+          editMap.add(index2, 1, []);
+        }
+        if (!definition2 && events[index2][1].type === "definition") {
+          definition2 = index2;
+        }
+      }
+    }
+    const heading = {
+      type: "setextHeading",
+      start: {
+        ...events[content3][1].start
+      },
+      end: {
+        ...events[events.length - 1][1].end
+      }
+    };
+    events[text3][1].type = "setextHeadingText";
+    if (definition2) {
+      editMap.add(text3, 0, [["enter", heading, context]]);
+      editMap.add(definition2 + 1, 0, [["exit", events[content3][1], context]]);
+      events[content3][1].end = {
+        ...events[definition2][1].end
+      };
+    } else {
+      events[content3][1] = heading;
+    }
+    editMap.add(events.length, 0, [["exit", heading, context]]);
+    editMap.consume(events);
+    return events;
+  }
+  function tokenizeSetextUnderline(effects, ok, nok) {
+    const self = this;
+    let marker;
+    return start;
+    function start(code) {
+      let index2 = self.events.length;
+      let paragraph;
+      while (index2--) {
+        if (self.events[index2][1].type !== "lineEnding" && self.events[index2][1].type !== "linePrefix" && self.events[index2][1].type !== "content") {
+          paragraph = self.events[index2][1].type === "paragraph";
+          break;
+        }
+      }
+      if (!self.parser.lazy[self.now().line] && (self.interrupt || paragraph)) {
+        effects.enter("setextHeadingLine");
+        marker = code;
+        return before(code);
+      }
+      return nok(code);
+    }
+    function before(code) {
+      effects.enter("setextHeadingLineSequence");
+      return inside(code);
+    }
+    function inside(code) {
+      if (code === marker) {
+        effects.consume(code);
+        return inside;
+      }
+      effects.exit("setextHeadingLineSequence");
+      return markdownSpace(code) ? factorySpace(effects, after, "lineSuffix")(code) : after(code);
+    }
+    function after(code) {
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit("setextHeadingLine");
+        return ok(code);
+      }
+      return nok(code);
+    }
+  }
+
+  // node_modules/.pnpm/micromark@4.0.3/node_modules/micromark/lib/initialize/flow.js
+  var flow = {
+    tokenize: initializeFlow
+  };
+  function initializeFlow(effects) {
+    const self = this;
+    const initial = effects.attempt(
+      // Try to parse a blank line.
+      blankLine,
+      atBlankEnding,
+      // Try to parse initial flow (essentially, only code).
+      effects.attempt(this.parser.constructs.flowInitial, afterConstruct, factorySpace(effects, effects.attempt(this.parser.constructs.flow, afterConstruct, effects.attempt(content2, afterConstruct)), "linePrefix"))
+    );
+    return initial;
+    function atBlankEnding(code) {
+      if (code === null) {
+        effects.consume(code);
+        return;
+      }
+      effects.enter("lineEndingBlank");
+      effects.consume(code);
+      effects.exit("lineEndingBlank");
+      self.currentConstruct = void 0;
+      return initial;
+    }
+    function afterConstruct(code) {
+      if (code === null) {
+        effects.consume(code);
+        return;
+      }
+      effects.enter("lineEnding");
+      effects.consume(code);
+      effects.exit("lineEnding");
+      self.currentConstruct = void 0;
+      return initial;
+    }
+  }
+
+  // node_modules/.pnpm/micromark@4.0.3/node_modules/micromark/lib/initialize/text.js
+  var resolver = {
+    resolveAll: createResolver()
+  };
+  var string = initializeFactory("string");
+  var text = initializeFactory("text");
+  function initializeFactory(field) {
+    return {
+      resolveAll: createResolver(field === "text" ? resolveAllLineSuffixes : void 0),
+      tokenize: initializeText
+    };
+    function initializeText(effects) {
+      const self = this;
+      const constructs2 = this.parser.constructs[field];
+      const text3 = effects.attempt(constructs2, start, notText);
+      return start;
+      function start(code) {
+        return atBreak(code) ? text3(code) : notText(code);
+      }
+      function notText(code) {
+        if (code === null) {
+          effects.consume(code);
+          return;
+        }
+        effects.enter("data");
+        effects.consume(code);
+        return data;
+      }
+      function data(code) {
+        if (atBreak(code)) {
+          effects.exit("data");
+          return text3(code);
+        }
+        effects.consume(code);
+        return data;
+      }
+      function atBreak(code) {
+        if (code === null) {
+          return true;
+        }
+        const list2 = constructs2[code];
+        let index2 = -1;
+        if (list2) {
+          while (++index2 < list2.length) {
+            const item = list2[index2];
+            if (!item.previous || item.previous.call(self, self.previous)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+    }
+  }
+  function createResolver(extraResolver) {
+    return resolveAllText;
+    function resolveAllText(events, context) {
+      let index2 = -1;
+      let enter;
+      while (++index2 <= events.length) {
+        if (enter === void 0) {
+          if (events[index2] && events[index2][1].type === "data") {
+            enter = index2;
+            index2++;
+          }
+        } else if (!events[index2] || events[index2][1].type !== "data") {
+          if (index2 !== enter + 2) {
+            events[enter][1].end = events[index2 - 1][1].end;
+            events.splice(enter + 2, index2 - enter - 2);
+            index2 = enter + 2;
+          }
+          enter = void 0;
+        }
+      }
+      return extraResolver ? extraResolver(events, context) : events;
+    }
+  }
+  function resolveAllLineSuffixes(events, context) {
+    const editMap = new EditMap();
+    let eventIndex = 0;
+    while (++eventIndex <= events.length) {
+      if ((eventIndex === events.length || events[eventIndex][1].type === "lineEnding") && events[eventIndex - 1][1].type === "data") {
+        const data = events[eventIndex - 1][1];
+        const chunks = context.sliceStream(data);
+        let index2 = chunks.length;
+        let bufferIndex = -1;
+        let size = 0;
+        let tabs;
+        while (index2--) {
+          const chunk = chunks[index2];
+          if (typeof chunk === "string") {
+            bufferIndex = chunk.length;
+            while (chunk.charCodeAt(bufferIndex - 1) === 32) {
+              size++;
+              bufferIndex--;
+            }
+            if (bufferIndex) {
+              break;
+            }
+            bufferIndex = -1;
+          } else if (chunk === -2) {
+            tabs = true;
+            size++;
+          } else if (chunk === -1) {
+          } else {
+            index2++;
+            break;
+          }
+        }
+        if (context._contentTypeTextTrailing && eventIndex === events.length) {
+          size = 0;
+        }
+        if (size) {
+          const token = {
+            type: eventIndex === events.length || tabs || size < 2 ? "lineSuffix" : "hardBreakTrailing",
+            start: {
+              _bufferIndex: index2 ? bufferIndex : data.start._bufferIndex + bufferIndex,
+              _index: data.start._index + index2,
+              line: data.end.line,
+              column: data.end.column - size,
+              offset: data.end.offset - size
+            },
+            end: {
+              ...data.end
+            }
+          };
+          data.end = {
+            ...token.start
+          };
+          if (data.start.offset === data.end.offset) {
+            Object.assign(data, token);
+          } else {
+            editMap.add(eventIndex, 0, [["enter", token, context], ["exit", token, context]]);
+          }
+        }
+        eventIndex++;
+      }
+    }
+    editMap.consume(events);
+    return events;
+  }
+
+  // node_modules/.pnpm/micromark@4.0.3/node_modules/micromark/lib/constructs.js
+  var constructs_exports = {};
+  __export(constructs_exports, {
+    attentionMarkers: () => attentionMarkers,
+    contentInitial: () => contentInitial,
+    disable: () => disable,
+    document: () => document2,
+    flow: () => flow2,
+    flowInitial: () => flowInitial,
+    insideSpan: () => insideSpan,
+    string: () => string2,
+    text: () => text2
+  });
+  var document2 = {
+    [42]: list,
+    [43]: list,
+    [45]: list,
+    [48]: list,
+    [49]: list,
+    [50]: list,
+    [51]: list,
+    [52]: list,
+    [53]: list,
+    [54]: list,
+    [55]: list,
+    [56]: list,
+    [57]: list,
+    [62]: blockQuote
+  };
+  var contentInitial = {
+    [91]: definition
+  };
+  var flowInitial = {
+    [-2]: codeIndented,
+    [-1]: codeIndented,
+    [32]: codeIndented
+  };
+  var flow2 = {
+    [35]: headingAtx,
+    [42]: thematicBreak,
+    [45]: [setextUnderline, thematicBreak],
+    [60]: htmlFlow,
+    [61]: setextUnderline,
+    [95]: thematicBreak,
+    [96]: codeFenced,
+    [126]: codeFenced
+  };
+  var string2 = {
+    [38]: characterReference,
+    [92]: characterEscape
+  };
+  var text2 = {
+    [-5]: lineEnding,
+    [-4]: lineEnding,
+    [-3]: lineEnding,
+    [33]: labelStartImage,
+    [38]: characterReference,
+    [42]: attention,
+    [60]: [autolink, htmlText],
+    [91]: labelStartLink,
+    [92]: [hardBreakEscape, characterEscape],
+    [93]: labelEnd,
+    [95]: attention,
+    [96]: codeText
+  };
+  var insideSpan = {
+    null: [attention, resolver]
+  };
+  var attentionMarkers = {
+    null: [42, 95]
+  };
+  var disable = {
+    null: []
+  };
+
+  // node_modules/.pnpm/micromark@4.0.3/node_modules/micromark/lib/create-tokenizer.js
+  function createTokenizer(parser, initialize, from) {
+    let point3 = {
+      _bufferIndex: -1,
+      _index: 0,
+      line: from && from.line || 1,
+      column: from && from.column || 1,
+      offset: from && from.offset || 0
+    };
+    const columnStart = {};
+    const resolveAllConstructs = [];
+    let chunks = [];
+    let stack = [];
+    let consumed = true;
+    const effects = {
+      attempt: constructFactory(onsuccessfulconstruct),
+      check: constructFactory(onsuccessfulcheck),
+      consume,
+      enter,
+      exit: exit2,
+      interrupt: constructFactory(onsuccessfulcheck, {
+        interrupt: true
+      })
+    };
+    const context = {
+      code: null,
+      containerState: {},
+      defineSkip,
+      events: [],
+      now,
+      parser,
+      previous: null,
+      sliceSerialize,
+      sliceStream,
+      write
+    };
+    let state = initialize.tokenize.call(context, effects);
+    let expectedCode;
+    if (initialize.resolveAll) {
+      resolveAllConstructs.push(initialize);
+    }
+    return context;
+    function write(slice) {
+      chunks = push(chunks, slice);
+      main();
+      if (chunks[chunks.length - 1] !== null) {
+        return [];
+      }
+      addResult(initialize, 0);
+      context.events = resolveAll(resolveAllConstructs, context.events, context);
+      return context.events;
+    }
+    function sliceSerialize(token, expandTabs) {
+      return serializeChunks(sliceStream(token), expandTabs);
+    }
+    function sliceStream(token) {
+      return sliceChunks(chunks, token);
+    }
+    function now() {
+      const {
+        _bufferIndex,
+        _index,
+        line,
+        column,
+        offset
+      } = point3;
+      return {
+        _bufferIndex,
+        _index,
+        line,
+        column,
+        offset
+      };
+    }
+    function defineSkip(value) {
+      columnStart[value.line] = value.column;
+      accountForPotentialSkip();
+    }
+    function main() {
+      while (point3._index < chunks.length) {
+        const chunk = chunks[point3._index];
+        if (typeof chunk === "string") {
+          const chunkIndex = point3._index;
+          if (point3._bufferIndex < 0) {
+            point3._bufferIndex = 0;
+          }
+          while (point3._index === chunkIndex && point3._bufferIndex < chunk.length) {
+            go(chunk.charCodeAt(point3._bufferIndex));
+          }
+        } else {
+          go(chunk);
+        }
+      }
+    }
+    function go(code) {
+      consumed = void 0;
+      expectedCode = code;
+      state = state(code);
+    }
+    function consume(code) {
+      if (markdownLineEnding(code)) {
+        point3.line++;
+        point3.column = 1;
+        point3.offset += code === -3 ? 2 : 1;
+        accountForPotentialSkip();
+      } else if (code !== -1) {
+        point3.column++;
+        point3.offset++;
+      }
+      if (point3._bufferIndex < 0) {
+        point3._index++;
+      } else {
+        point3._bufferIndex++;
+        if (point3._bufferIndex === // Points w/ non-negative `_bufferIndex` reference
+        // strings.
+        /** @type {string} */
+        chunks[point3._index].length) {
+          point3._bufferIndex = -1;
+          point3._index++;
+        }
+      }
+      context.previous = code;
+      consumed = true;
+    }
+    function enter(type, fields) {
+      const token = fields || {};
+      token.type = type;
+      token.start = now();
+      context.events.push(["enter", token, context]);
+      stack.push(token);
+      return token;
+    }
+    function exit2(type) {
+      const token = stack.pop();
+      token.end = now();
+      context.events.push(["exit", token, context]);
+      return token;
+    }
+    function onsuccessfulconstruct(construct, info) {
+      addResult(construct, info.from);
+    }
+    function onsuccessfulcheck(_, info) {
+      info.restore();
+    }
+    function constructFactory(onreturn, fields) {
+      return hook;
+      function hook(constructs2, returnState, bogusState) {
+        let listOfConstructs;
+        let constructIndex;
+        let currentConstruct;
+        let info;
+        return Array.isArray(constructs2) ? (
+          /* c8 ignore next 1 */
+          handleListOfConstructs(constructs2)
+        ) : "tokenize" in constructs2 ? (
+          // Looks like a construct.
+          handleListOfConstructs([
+            /** @type {Construct} */
+            constructs2
+          ])
+        ) : handleMapOfConstructs(constructs2);
+        function handleMapOfConstructs(map) {
+          return start;
+          function start(code) {
+            const left = code !== null && map[code];
+            const all2 = code !== null && map.null;
+            const list2 = [
+              // To do: add more extension tests.
+              /* c8 ignore next 2 */
+              ...Array.isArray(left) ? left : left ? [left] : [],
+              ...Array.isArray(all2) ? all2 : all2 ? [all2] : []
+            ];
+            return handleListOfConstructs(list2)(code);
+          }
+        }
+        function handleListOfConstructs(list2) {
+          listOfConstructs = list2;
+          constructIndex = 0;
+          if (list2.length === 0) {
+            return bogusState;
+          }
+          return handleConstruct(list2[constructIndex]);
+        }
+        function handleConstruct(construct) {
+          return start;
+          function start(code) {
+            info = store();
+            currentConstruct = construct;
+            if (!construct.partial) {
+              context.currentConstruct = construct;
+            }
+            if (construct.name && context.parser.constructs.disable.null.includes(construct.name)) {
+              return nok(code);
+            }
+            return construct.tokenize.call(
+              // If we do have fields, create an object w/ `context` as its
+              // prototype.
+              // This allows a “live binding”, which is needed for `interrupt`.
+              fields ? Object.assign(Object.create(context), fields) : context,
+              effects,
+              ok,
+              nok
+            )(code);
+          }
+        }
+        function ok(code) {
+          consumed = true;
+          onreturn(currentConstruct, info);
+          return returnState;
+        }
+        function nok(code) {
+          consumed = true;
+          info.restore();
+          if (++constructIndex < listOfConstructs.length) {
+            return handleConstruct(listOfConstructs[constructIndex]);
+          }
+          return bogusState;
+        }
+      }
+    }
+    function addResult(construct, from2) {
+      if (construct.resolveAll && !resolveAllConstructs.includes(construct)) {
+        resolveAllConstructs.push(construct);
+      }
+      if (construct.resolve) {
+        splice(context.events, from2, context.events.length - from2, construct.resolve(context.events.slice(from2), context));
+      }
+      if (construct.resolveTo) {
+        context.events = construct.resolveTo(context.events, context);
+      }
+    }
+    function store() {
+      const startPoint = now();
+      const startPrevious = context.previous;
+      const startCurrentConstruct = context.currentConstruct;
+      const startEventsIndex = context.events.length;
+      const startStack = Array.from(stack);
+      return {
+        from: startEventsIndex,
+        restore
+      };
+      function restore() {
+        point3 = startPoint;
+        context.previous = startPrevious;
+        context.currentConstruct = startCurrentConstruct;
+        context.events.length = startEventsIndex;
+        stack = startStack;
+        accountForPotentialSkip();
+      }
+    }
+    function accountForPotentialSkip() {
+      if (point3.line in columnStart && point3.column < 2) {
+        point3.column = columnStart[point3.line];
+        point3.offset += columnStart[point3.line] - 1;
+      }
+    }
+  }
+  function sliceChunks(chunks, token) {
+    const startIndex = token.start._index;
+    const startBufferIndex = token.start._bufferIndex;
+    const endIndex = token.end._index;
+    const endBufferIndex = token.end._bufferIndex;
+    let view;
+    if (startIndex === endIndex) {
+      view = [chunks[startIndex].slice(startBufferIndex, endBufferIndex)];
+    } else {
+      view = chunks.slice(startIndex, endIndex);
+      if (startBufferIndex > -1) {
+        const head = view[0];
+        if (typeof head === "string") {
+          view[0] = head.slice(startBufferIndex);
+        } else {
+          view.shift();
+        }
+      }
+      if (endBufferIndex > 0) {
+        view.push(chunks[endIndex].slice(0, endBufferIndex));
+      }
+    }
+    return view;
+  }
+  function serializeChunks(chunks, expandTabs) {
+    let index2 = -1;
+    const result = [];
+    let atTab;
+    while (++index2 < chunks.length) {
+      const chunk = chunks[index2];
+      let value;
+      if (typeof chunk === "string") {
+        value = chunk;
+      } else {
+        switch (chunk) {
+          case -5: {
+            value = "\r";
+            break;
+          }
+          case -4: {
+            value = "\n";
+            break;
+          }
+          case -3: {
+            value = "\r\n";
+            break;
+          }
+          case -2: {
+            value = expandTabs ? " " : "\t";
+            break;
+          }
+          case -1: {
+            if (!expandTabs && atTab) {
+              continue;
+            }
+            value = " ";
+            break;
+          }
+          default: {
+            value = String.fromCharCode(chunk);
+          }
+        }
+      }
+      atTab = chunk === -2;
+      result.push(value);
+    }
+    return result.join("");
+  }
+
+  // node_modules/.pnpm/micromark@4.0.3/node_modules/micromark/lib/parse.js
+  function parse(options) {
+    const settings = options || {};
+    const constructs2 = (
+      /** @type {FullNormalizedExtension} */
+      combineExtensions([constructs_exports, ...settings.extensions || []])
+    );
+    const parser = {
+      constructs: constructs2,
+      content: create(content),
+      defined: [],
+      document: create(document),
+      flow: create(flow),
+      lazy: {},
+      string: create(string),
+      text: create(text)
+    };
+    return parser;
+    function create(initial) {
+      return creator;
+      function creator(from) {
+        return createTokenizer(parser, initial, from);
+      }
+    }
+  }
+
+  // node_modules/.pnpm/micromark@4.0.3/node_modules/micromark/lib/postprocess.js
+  function postprocess(events) {
+    while (!subtokenize(events)) {
+    }
+    return events;
+  }
+
+  // node_modules/.pnpm/micromark@4.0.3/node_modules/micromark/lib/preprocess.js
+  var search = /[\0\t\n\r]/g;
+  function preprocess() {
+    let column = 1;
+    let buffer = "";
+    let start = true;
+    let atCarriageReturn;
+    return preprocessor;
+    function preprocessor(value, encoding, end) {
+      value = buffer + (typeof value === "string" ? value.toString() : new TextDecoder(encoding || void 0).decode(value));
+      const chunks = [];
+      let startPosition = 0;
+      buffer = "";
+      if (start) {
+        if (value.charCodeAt(0) === 65279) {
+          startPosition++;
+        }
+        start = void 0;
+      }
+      while (startPosition < value.length) {
+        search.lastIndex = startPosition;
+        const match = search.exec(value);
+        const endPosition = match && match.index !== void 0 ? match.index : value.length;
+        const code = value.charCodeAt(endPosition);
+        if (!match) {
+          buffer = value.slice(startPosition);
+          break;
+        }
+        if (code === 10 && startPosition === endPosition && atCarriageReturn) {
+          chunks.push(-3);
+          atCarriageReturn = void 0;
+        } else {
+          if (atCarriageReturn) {
+            chunks.push(-5);
+            atCarriageReturn = void 0;
+          }
+          if (startPosition < endPosition) {
+            chunks.push(value.slice(startPosition, endPosition));
+            column += endPosition - startPosition;
+          }
+          switch (code) {
+            case 0: {
+              chunks.push(65533);
+              column++;
+              break;
+            }
+            case 9: {
+              const next = Math.ceil(column / 4) * 4;
+              chunks.push(-2);
+              while (column++ < next) {
+                chunks.push(-1);
+              }
+              break;
+            }
+            case 10: {
+              chunks.push(-4);
+              column = 1;
+              break;
+            }
+            default: {
+              atCarriageReturn = true;
+              column = 1;
+            }
+          }
+        }
+        startPosition = endPosition + 1;
+      }
+      if (end) {
+        if (atCarriageReturn) {
+          chunks.push(-5);
+        }
+        if (buffer) {
+          chunks.push(buffer);
+        }
+        chunks.push(null);
+      }
+      return chunks;
+    }
+  }
+
+  // node_modules/.pnpm/micromark-util-decode-string@2.0.1/node_modules/micromark-util-decode-string/index.js
+  var characterEscapeOrReference = /\\([!-/:-@[-`{-~])|&(#(?:\d{1,7}|x[\da-f]{1,6})|[\da-z]{1,31});/gi;
+  function decodeString(value) {
+    return value.replace(characterEscapeOrReference, decode);
+  }
+  function decode($0, $1, $2) {
+    if ($1) {
+      return $1;
+    }
+    const head = $2.charCodeAt(0);
+    if (head === 35) {
+      const head2 = $2.charCodeAt(1);
+      const hex = head2 === 120 || head2 === 88;
+      return decodeNumericCharacterReference($2.slice(hex ? 2 : 1), hex ? 16 : 10);
+    }
+    return decodeNamedCharacterReference($2) || $0;
+  }
+
+  // node_modules/.pnpm/unist-util-stringify-position@4.0.0/node_modules/unist-util-stringify-position/lib/index.js
+  function stringifyPosition(value) {
+    if (!value || typeof value !== "object") {
+      return "";
+    }
+    if ("position" in value || "type" in value) {
+      return position(value.position);
+    }
+    if ("start" in value || "end" in value) {
+      return position(value);
+    }
+    if ("line" in value || "column" in value) {
+      return point(value);
+    }
+    return "";
+  }
+  function point(point3) {
+    return index(point3 && point3.line) + ":" + index(point3 && point3.column);
+  }
+  function position(pos) {
+    return point(pos && pos.start) + "-" + point(pos && pos.end);
+  }
+  function index(value) {
+    return value && typeof value === "number" ? value : 1;
+  }
+
+  // node_modules/.pnpm/mdast-util-from-markdown@2.1.0/node_modules/mdast-util-from-markdown/lib/index.js
+  var own2 = {}.hasOwnProperty;
+  function fromMarkdown(value, encoding, options) {
+    if (encoding && typeof encoding === "object") {
+      options = encoding;
+      encoding = void 0;
+    }
+    return compiler(options)(postprocess(parse(options).document().write(preprocess()(value, encoding, true))));
+  }
+  function compiler(options) {
+    const config = {
+      afterExit: [],
+      beforeEnter: [],
+      transforms: [],
+      canContainEols: ["emphasis", "fragment", "heading", "paragraph", "strong"],
+      enter: {
+        autolink: opener(link),
+        autolinkProtocol: onenterdata,
+        autolinkEmail: onenterdata,
+        atxHeading: opener(heading),
+        blockQuote: opener(blockQuote2),
+        characterEscape: onenterdata,
+        characterReference: onenterdata,
+        codeFenced: opener(codeFlow),
+        codeFencedFenceInfo: buffer,
+        codeFencedFenceMeta: buffer,
+        codeIndented: opener(codeFlow, buffer),
+        codeText: opener(codeText2, buffer),
+        codeTextData: onenterdata,
+        data: onenterdata,
+        codeFlowValue: onenterdata,
+        definition: opener(definition2),
+        definitionDestinationString: buffer,
+        definitionLabelString: buffer,
+        definitionTitleString: buffer,
+        emphasis: opener(emphasis),
+        hardBreakEscape: opener(hardBreak),
+        hardBreakTrailing: opener(hardBreak),
+        htmlFlow: opener(html, buffer),
+        htmlFlowData: onenterdata,
+        htmlText: opener(html, buffer),
+        htmlTextData: onenterdata,
+        image: opener(image),
+        label: buffer,
+        link: opener(link),
+        listItem: opener(listItem),
+        listItemValue: onenterlistitemvalue,
+        listOrdered: opener(list2, onenterlistordered),
+        listUnordered: opener(list2),
+        paragraph: opener(paragraph),
+        reference: onenterreference,
+        referenceString: buffer,
+        resourceDestinationString: buffer,
+        resourceTitleString: buffer,
+        setextHeading: opener(heading),
+        strong: opener(strong),
+        thematicBreak: opener(thematicBreak2)
+      },
+      exit: {
+        atxHeading: closer(),
+        atxHeadingSequence: onexitatxheadingsequence,
+        autolink: closer(),
+        autolinkEmail: onexitautolinkemail,
+        autolinkProtocol: onexitautolinkprotocol,
+        blockQuote: closer(),
+        characterEscapeValue: onexitdata,
+        characterReferenceMarkerHexadecimal: onexitcharacterreferencemarker,
+        characterReferenceMarkerNumeric: onexitcharacterreferencemarker,
+        characterReferenceValue: onexitcharacterreferencevalue,
+        characterReference: onexitcharacterreference,
+        codeFenced: closer(onexitcodefenced),
+        codeFencedFence: onexitcodefencedfence,
+        codeFencedFenceInfo: onexitcodefencedfenceinfo,
+        codeFencedFenceMeta: onexitcodefencedfencemeta,
+        codeFlowValue: onexitdata,
+        codeIndented: closer(onexitcodeindented),
+        codeText: closer(onexitcodetext),
+        codeTextData: onexitdata,
+        data: onexitdata,
+        definition: closer(),
+        definitionDestinationString: onexitdefinitiondestinationstring,
+        definitionLabelString: onexitdefinitionlabelstring,
+        definitionTitleString: onexitdefinitiontitlestring,
+        emphasis: closer(),
+        hardBreakEscape: closer(onexithardbreak),
+        hardBreakTrailing: closer(onexithardbreak),
+        htmlFlow: closer(onexithtmlflow),
+        htmlFlowData: onexitdata,
+        htmlText: closer(onexithtmltext),
+        htmlTextData: onexitdata,
+        image: closer(onexitimage),
+        label: onexitlabel,
+        labelText: onexitlabeltext,
+        lineEnding: onexitlineending,
+        link: closer(onexitlink),
+        listItem: closer(),
+        listOrdered: closer(),
+        listUnordered: closer(),
+        paragraph: closer(),
+        referenceString: onexitreferencestring,
+        resourceDestinationString: onexitresourcedestinationstring,
+        resourceTitleString: onexitresourcetitlestring,
+        resource: onexitresource,
+        setextHeading: closer(onexitsetextheading),
+        setextHeadingLineSequence: onexitsetextheadinglinesequence,
+        setextHeadingText: onexitsetextheadingtext,
+        strong: closer(),
+        thematicBreak: closer()
+      }
+    };
+    configure(config, (options || {}).mdastExtensions || []);
+    const data = {};
+    return compile;
+    function compile(events) {
+      let tree = {
+        type: "root",
+        children: [],
+        position: void 0
+      };
+      const context = {
+        stack: [tree],
+        tokenStack: [],
+        config,
+        enter,
+        exit: exit2,
+        buffer,
+        resume,
+        data
+      };
+      const listStack = [];
+      const prepared = [];
+      let index2 = -1;
+      while (++index2 < events.length) {
+        prepared.push(events[index2]);
+        if (events[index2][1].type === "listOrdered" || events[index2][1].type === "listUnordered") {
+          if (events[index2][0] === "enter") {
+            listStack.push(prepared.length - 1);
+          } else {
+            const tail = listStack.pop();
+            prepareList(prepared, tail);
+          }
+        }
+      }
+      events = prepared;
+      index2 = -1;
+      while (++index2 < events.length) {
+        const handler = config[events[index2][0]];
+        if (events[index2][0] === "enter" && config.beforeEnter.length > 0) {
+          callListeners(config.beforeEnter, {
+            ...context,
+            sliceSerialize: events[index2][2].sliceSerialize
+          }, events[index2][1]);
+        }
+        if (own2.call(handler, events[index2][1].type)) {
+          handler[events[index2][1].type].call({
+            ...context,
+            sliceSerialize: events[index2][2].sliceSerialize
+          }, events[index2][1]);
+        }
+        if (events[index2][0] === "exit" && config.afterExit.length > 0) {
+          callListeners(config.afterExit, {
+            ...context,
+            sliceSerialize: events[index2][2].sliceSerialize
+          }, events[index2][1]);
+        }
+      }
+      if (context.tokenStack.length > 0) {
+        const tail = context.tokenStack[context.tokenStack.length - 1];
+        const handler = tail[1] || defaultOnError;
+        handler.call(context, void 0, tail[0]);
+      }
+      tree.position = {
+        start: point2(events.length > 0 ? events[0][1].start : {
+          line: 1,
+          column: 1,
+          offset: 0
+        }),
+        end: point2(events.length > 0 ? events[events.length - 2][1].end : {
+          line: 1,
+          column: 1,
+          offset: 0
+        })
+      };
+      index2 = -1;
+      while (++index2 < config.transforms.length) {
+        tree = config.transforms[index2](tree) || tree;
+      }
+      return tree;
+    }
+    function callListeners(listeners, context, token) {
+      let index2 = -1;
+      while (++index2 < listeners.length) {
+        listeners[index2].call(context, token);
+      }
+    }
+    function prepareList(events, start) {
+      const end = events.length - 1;
+      let index2 = start - 1;
+      let containerBalance = -1;
+      let listSpread = false;
+      let listItem2;
+      let lineIndex;
+      let firstBlankLineIndex;
+      let atMarker;
+      const insertions = [];
+      while (++index2 <= end) {
+        const event = events[index2];
+        switch (event[1].type) {
+          case "listUnordered":
+          case "listOrdered":
+          case "blockQuote": {
+            if (event[0] === "enter") {
+              containerBalance++;
+            } else {
+              containerBalance--;
+            }
+            atMarker = void 0;
+            break;
+          }
+          case "lineEndingBlank": {
+            if (event[0] === "enter") {
+              if (listItem2 && !atMarker && !containerBalance && !firstBlankLineIndex) {
+                firstBlankLineIndex = index2;
+              }
+              atMarker = void 0;
+            }
+            break;
+          }
+          case "linePrefix":
+          case "listItemValue":
+          case "listItemMarker":
+          case "listItemPrefix":
+          case "listItemPrefixWhitespace": {
+            break;
+          }
+          default: {
+            atMarker = void 0;
+          }
+        }
+        if (!containerBalance && event[0] === "enter" && event[1].type === "listItemPrefix" || containerBalance === -1 && event[0] === "exit" && (event[1].type === "listUnordered" || event[1].type === "listOrdered")) {
+          if (listItem2) {
+            let tailIndex = index2;
+            lineIndex = void 0;
+            while (tailIndex--) {
+              const tailEvent = events[tailIndex];
+              if (tailEvent[1].type === "lineEnding" || tailEvent[1].type === "lineEndingBlank") {
+                if (tailEvent[0] === "exit") continue;
+                if (lineIndex) {
+                  events[lineIndex][1].type = "lineEndingBlank";
+                  listSpread = true;
+                }
+                tailEvent[1].type = "lineEnding";
+                lineIndex = tailIndex;
+              } else if (tailEvent[1].type === "linePrefix" || tailEvent[1].type === "blockQuotePrefix" || tailEvent[1].type === "blockQuotePrefixWhitespace" || tailEvent[1].type === "blockQuoteMarker" || tailEvent[1].type === "listItemIndent") {
+              } else {
+                break;
+              }
+            }
+            if (firstBlankLineIndex && (!lineIndex || firstBlankLineIndex < lineIndex)) {
+              listItem2._spread = true;
+            }
+            listItem2.end = Object.assign({}, lineIndex ? events[lineIndex][1].start : event[1].end);
+            insertions.push({
+              at: lineIndex || index2,
+              event: ["exit", listItem2, event[2]]
+            });
+          }
+          if (event[1].type === "listItemPrefix") {
+            const item = {
+              type: "listItem",
+              _spread: false,
+              start: Object.assign({}, event[1].start),
+              // @ts-expect-error: we’ll add `end` in a second.
+              end: void 0
+            };
+            listItem2 = item;
+            insertions.push({
+              at: index2,
+              event: ["enter", item, event[2]]
+            });
+            firstBlankLineIndex = void 0;
+            atMarker = true;
+          }
+        }
+      }
+      const listEvents = events.splice(start);
+      let insertion = 0;
+      index2 = -1;
+      while (++index2 < listEvents.length) {
+        while (insertion < insertions.length && insertions[insertion].at === start + index2) {
+          events.push(insertions[insertion++].event);
+        }
+        events.push(listEvents[index2]);
+      }
+      events[start][1]._spread = listSpread;
+    }
+    function opener(create, and) {
+      return open;
+      function open(token) {
+        enter.call(this, create(token), token);
+        if (and) and.call(this, token);
+      }
+    }
+    function buffer() {
+      this.stack.push({
+        type: "fragment",
+        children: []
+      });
+    }
+    function enter(node2, token, errorHandler) {
+      const parent = this.stack[this.stack.length - 1];
+      const siblings = parent.children;
+      siblings.push(node2);
+      this.stack.push(node2);
+      this.tokenStack.push([token, errorHandler || void 0]);
+      node2.position = {
+        start: point2(token.start),
+        // @ts-expect-error: `end` will be patched later.
+        end: void 0
+      };
+    }
+    function closer(and) {
+      return close;
+      function close(token) {
+        if (and) and.call(this, token);
+        exit2.call(this, token);
+      }
+    }
+    function exit2(token, onExitError) {
+      const node2 = this.stack.pop();
+      const open = this.tokenStack.pop();
+      if (!open) {
+        throw new Error("Cannot close `" + token.type + "` (" + stringifyPosition({
+          start: token.start,
+          end: token.end
+        }) + "): it’s not open");
+      }
+      if (open[0].type !== token.type) {
+        if (onExitError) {
+          onExitError.call(this, token, open[0]);
+        } else {
+          const handler = open[1] || defaultOnError;
+          handler.call(this, token, open[0]);
+        }
+      }
+      node2.position.end = point2(token.end);
+    }
+    function resume() {
+      return toString(this.stack.pop());
+    }
+    function onenterlistordered() {
+      this.data.expectingFirstListItemValue = true;
+    }
+    function onenterlistitemvalue(token) {
+      if (this.data.expectingFirstListItemValue) {
+        const ancestor = this.stack[this.stack.length - 2];
+        ancestor.start = Number.parseInt(this.sliceSerialize(token), 10);
+        this.data.expectingFirstListItemValue = void 0;
+      }
+    }
+    function onexitcodefencedfenceinfo() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.lang = data2;
+    }
+    function onexitcodefencedfencemeta() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.meta = data2;
+    }
+    function onexitcodefencedfence() {
+      if (this.data.flowCodeInside) return;
+      this.buffer();
+      this.data.flowCodeInside = true;
+    }
+    function onexitcodefenced() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.value = data2.replace(/^(\r?\n|\r)|(\r?\n|\r)$/g, "");
+      this.data.flowCodeInside = void 0;
+    }
+    function onexitcodeindented() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.value = data2.replace(/(\r?\n|\r)$/g, "");
+    }
+    function onexitdefinitionlabelstring(token) {
+      const label = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.label = label;
+      node2.identifier = normalizeIdentifier(this.sliceSerialize(token)).toLowerCase();
+    }
+    function onexitdefinitiontitlestring() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.title = data2;
+    }
+    function onexitdefinitiondestinationstring() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.url = data2;
+    }
+    function onexitatxheadingsequence(token) {
+      const node2 = this.stack[this.stack.length - 1];
+      if (!node2.depth) {
+        const depth = this.sliceSerialize(token).length;
+        node2.depth = depth;
+      }
+    }
+    function onexitsetextheadingtext() {
+      this.data.setextHeadingSlurpLineEnding = true;
+    }
+    function onexitsetextheadinglinesequence(token) {
+      const node2 = this.stack[this.stack.length - 1];
+      node2.depth = this.sliceSerialize(token).codePointAt(0) === 61 ? 1 : 2;
+    }
+    function onexitsetextheading() {
+      this.data.setextHeadingSlurpLineEnding = void 0;
+    }
+    function onenterdata(token) {
+      const node2 = this.stack[this.stack.length - 1];
+      const siblings = node2.children;
+      let tail = siblings[siblings.length - 1];
+      if (!tail || tail.type !== "text") {
+        tail = text3();
+        tail.position = {
+          start: point2(token.start),
+          // @ts-expect-error: we’ll add `end` later.
+          end: void 0
+        };
+        siblings.push(tail);
+      }
+      this.stack.push(tail);
+    }
+    function onexitdata(token) {
+      const tail = this.stack.pop();
+      tail.value += this.sliceSerialize(token);
+      tail.position.end = point2(token.end);
+    }
+    function onexitlineending(token) {
+      const context = this.stack[this.stack.length - 1];
+      if (this.data.atHardBreak) {
+        const tail = context.children[context.children.length - 1];
+        tail.position.end = point2(token.end);
+        this.data.atHardBreak = void 0;
+        return;
+      }
+      if (!this.data.setextHeadingSlurpLineEnding && config.canContainEols.includes(context.type)) {
+        onenterdata.call(this, token);
+        onexitdata.call(this, token);
+      }
+    }
+    function onexithardbreak() {
+      this.data.atHardBreak = true;
+    }
+    function onexithtmlflow() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.value = data2;
+    }
+    function onexithtmltext() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.value = data2;
+    }
+    function onexitcodetext() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.value = data2;
+    }
+    function onexitlink() {
+      const node2 = this.stack[this.stack.length - 1];
+      if (this.data.inReference) {
+        const referenceType = this.data.referenceType || "shortcut";
+        node2.type += "Reference";
+        node2.referenceType = referenceType;
+        delete node2.url;
+        delete node2.title;
+      } else {
+        delete node2.identifier;
+        delete node2.label;
+      }
+      this.data.referenceType = void 0;
+    }
+    function onexitimage() {
+      const node2 = this.stack[this.stack.length - 1];
+      if (this.data.inReference) {
+        const referenceType = this.data.referenceType || "shortcut";
+        node2.type += "Reference";
+        node2.referenceType = referenceType;
+        delete node2.url;
+        delete node2.title;
+      } else {
+        delete node2.identifier;
+        delete node2.label;
+      }
+      this.data.referenceType = void 0;
+    }
+    function onexitlabeltext(token) {
+      const string3 = this.sliceSerialize(token);
+      const ancestor = this.stack[this.stack.length - 2];
+      ancestor.label = decodeString(string3);
+      ancestor.identifier = normalizeIdentifier(string3).toLowerCase();
+    }
+    function onexitlabel() {
+      const fragment = this.stack[this.stack.length - 1];
+      const value = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      this.data.inReference = true;
+      if (node2.type === "link") {
+        const children = fragment.children;
+        node2.children = children;
+      } else {
+        node2.alt = value;
+      }
+    }
+    function onexitresourcedestinationstring() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.url = data2;
+    }
+    function onexitresourcetitlestring() {
+      const data2 = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.title = data2;
+    }
+    function onexitresource() {
+      this.data.inReference = void 0;
+    }
+    function onenterreference() {
+      this.data.referenceType = "collapsed";
+    }
+    function onexitreferencestring(token) {
+      const label = this.resume();
+      const node2 = this.stack[this.stack.length - 1];
+      node2.label = label;
+      node2.identifier = normalizeIdentifier(this.sliceSerialize(token)).toLowerCase();
+      this.data.referenceType = "full";
+    }
+    function onexitcharacterreferencemarker(token) {
+      this.data.characterReferenceType = token.type;
+    }
+    function onexitcharacterreferencevalue(token) {
+      const data2 = this.sliceSerialize(token);
+      const type = this.data.characterReferenceType;
+      let value;
+      if (type) {
+        value = decodeNumericCharacterReference(data2, type === "characterReferenceMarkerNumeric" ? 10 : 16);
+        this.data.characterReferenceType = void 0;
+      } else {
+        const result = decodeNamedCharacterReference(data2);
+        value = result;
+      }
+      const tail = this.stack[this.stack.length - 1];
+      tail.value += value;
+    }
+    function onexitcharacterreference(token) {
+      const tail = this.stack.pop();
+      tail.position.end = point2(token.end);
+    }
+    function onexitautolinkprotocol(token) {
+      onexitdata.call(this, token);
+      const node2 = this.stack[this.stack.length - 1];
+      node2.url = this.sliceSerialize(token);
+    }
+    function onexitautolinkemail(token) {
+      onexitdata.call(this, token);
+      const node2 = this.stack[this.stack.length - 1];
+      node2.url = "mailto:" + this.sliceSerialize(token);
+    }
+    function blockQuote2() {
+      return {
+        type: "blockquote",
+        children: [],
+        position: void 0
+      };
+    }
+    function codeFlow() {
+      return {
+        type: "code",
+        lang: null,
+        meta: null,
+        value: "",
+        position: void 0
+      };
+    }
+    function codeText2() {
+      return {
+        type: "inlineCode",
+        value: "",
+        position: void 0
+      };
+    }
+    function definition2() {
+      return {
+        type: "definition",
+        identifier: "",
+        label: null,
+        title: null,
+        url: "",
+        position: void 0
+      };
+    }
+    function emphasis() {
+      return {
+        type: "emphasis",
+        children: [],
+        position: void 0
+      };
+    }
+    function heading() {
+      return {
+        type: "heading",
+        // @ts-expect-error `depth` will be set later.
+        depth: 0,
+        children: [],
+        position: void 0
+      };
+    }
+    function hardBreak() {
+      return {
+        type: "break",
+        position: void 0
+      };
+    }
+    function html() {
+      return {
+        type: "html",
+        value: "",
+        position: void 0
+      };
+    }
+    function image() {
+      return {
+        type: "image",
+        title: null,
+        url: "",
+        alt: null,
+        position: void 0
+      };
+    }
+    function link() {
+      return {
+        type: "link",
+        title: null,
+        url: "",
+        children: [],
+        position: void 0
+      };
+    }
+    function list2(token) {
+      return {
+        type: "list",
+        ordered: token.type === "listOrdered",
+        start: null,
+        spread: token._spread,
+        children: [],
+        position: void 0
+      };
+    }
+    function listItem(token) {
+      return {
+        type: "listItem",
+        spread: token._spread,
+        checked: null,
+        children: [],
+        position: void 0
+      };
+    }
+    function paragraph() {
+      return {
+        type: "paragraph",
+        children: [],
+        position: void 0
+      };
+    }
+    function strong() {
+      return {
+        type: "strong",
+        children: [],
+        position: void 0
+      };
+    }
+    function text3() {
+      return {
+        type: "text",
+        value: "",
+        position: void 0
+      };
+    }
+    function thematicBreak2() {
+      return {
+        type: "thematicBreak",
+        position: void 0
+      };
+    }
+  }
+  function point2(d) {
+    return {
+      line: d.line,
+      column: d.column,
+      offset: d.offset
+    };
+  }
+  function configure(combined, extensions) {
+    let index2 = -1;
+    while (++index2 < extensions.length) {
+      const value = extensions[index2];
+      if (Array.isArray(value)) {
+        configure(combined, value);
+      } else {
+        extension(combined, value);
+      }
+    }
+  }
+  function extension(combined, extension2) {
+    let key;
+    for (key in extension2) {
+      if (own2.call(extension2, key)) {
+        switch (key) {
+          case "canContainEols": {
+            const right = extension2[key];
+            if (right) {
+              combined[key].push(...right);
+            }
+            break;
+          }
+          case "transforms": {
+            const right = extension2[key];
+            if (right) {
+              combined[key].push(...right);
+            }
+            break;
+          }
+          case "afterExit":
+          case "beforeEnter": {
+            const right = extension2[key];
+            if (right) {
+              combined[key].push(right);
+            }
+            break;
+          }
+          case "enter":
+          case "exit": {
+            const right = extension2[key];
+            if (right) {
+              Object.assign(combined[key], right);
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+  function defaultOnError(left, right) {
+    if (left) {
+      throw new Error("Cannot close `" + left.type + "` (" + stringifyPosition({
+        start: left.start,
+        end: left.end
+      }) + "): a different token (`" + right.type + "`, " + stringifyPosition({
+        start: right.start,
+        end: right.end
+      }) + ") is open");
+    }
+    throw new Error("Cannot close document, a token (`" + right.type + "`, " + stringifyPosition({
+      start: right.start,
+      end: right.end
+    }) + ") is still open");
+  }
+
+  // lib/windows-path-core.js
+  function parseWslUnc(value) {
+    let text3 = String(value);
+    const extended = /^\\\\\?\\UNC\\([\s\S]+)$/iu.exec(text3);
+    if (extended?.[1] !== void 0)
+      text3 = `\\\\${extended[1]}`;
+    if (text3.startsWith("//"))
+      text3 = `\\\\${text3.slice(2).replaceAll("/", "\\")}`;
+    const match = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)(?:\\([\s\S]*))?$/iu.exec(text3);
+    if (match?.[1] === void 0)
+      return void 0;
+    const distro = match[1];
+    const rest = (match[2] ?? "").replaceAll("\\", "/").replace(/^\/+|\/+$/gu, "");
+    return { distro, linuxPath: rest.length === 0 ? "/" : `/${rest}` };
+  }
+  function mappingForDistro(mappings, distro) {
+    if (distro === void 0 || distro.length === 0)
+      return void 0;
+    const wanted = distro.toLowerCase();
+    return mappings.filter((mapping) => mapping.distro.toLowerCase() === wanted).sort((left, right) => left.drive.localeCompare(right.drive))[0];
+  }
+  function normalizeLinuxPath(path) {
+    const segments = [];
+    for (const segment of path.split("/")) {
+      if (segment === "" || segment === ".")
+        continue;
+      if (segment === "..")
+        segments.pop();
+      else
+        segments.push(segment);
+    }
+    return `/${segments.join("/")}`;
+  }
+  function mappedWindowsPath(input, mapping, cwd) {
+    const text3 = String(input);
+    if (text3.length === 0 || /[\u0000-\u001f\u007f]/u.test(text3))
+      return void 0;
+    let linux;
+    const unc = parseWslUnc(text3);
+    if (unc !== void 0) {
+      if (unc.distro.toLowerCase() !== mapping.distro.toLowerCase())
+        return void 0;
+      linux = unc.linuxPath;
+    } else if (text3.startsWith("/")) {
+      linux = text3;
+    } else if (text3.startsWith("\\") && !text3.startsWith("\\\\") && !/^[A-Za-z]:[\\/]/u.test(text3)) {
+      linux = text3.replaceAll("\\", "/");
+    } else if (/^[A-Za-z]:/u.test(text3) || text3.startsWith("\\\\") || text3.startsWith("//")) {
+      return void 0;
+    } else if (cwd !== void 0) {
+      const base = parseWslUnc(cwd);
+      if (base === void 0 || base.distro.toLowerCase() !== mapping.distro.toLowerCase())
+        return void 0;
+      linux = `${base.linuxPath.replace(/\/+$/u, "")}/${text3.replaceAll("\\", "/")}`;
+    }
+    if (linux === void 0)
+      return void 0;
+    if (linux.includes("\\"))
+      return void 0;
+    const normalized = normalizeLinuxPath(linux);
+    const segments = normalized.split("/").filter((segment) => segment.length > 0);
+    if (segments.some((segment) => segment.includes(":")))
+      return void 0;
+    return segments.length === 0 ? `${mapping.drive}\\` : `${mapping.drive}\\${segments.join("\\")}`;
+  }
+
+  // client/windows-link-model.js
+  function isWindowsPathDestination(raw) {
+    return raw.includes("\\") && !/^[a-z][a-z\d+.-]+:/iu.test(raw) && (!raw.includes("/") || /\\[\p{L}\p{N}]/u.test(raw));
+  }
+  function exitDestination(token) {
+    const parsed = this.resume();
+    const raw = this.sliceSerialize(token);
+    const node2 = (
+      /** @type {{ url?: string } | undefined} */
+      this.stack.at(-1)
+    );
+    if (node2 !== void 0) node2.url = isWindowsPathDestination(raw) ? decodeString(raw.replaceAll("\\", "\\\\")) : (
+      /** @type {string} */
+      parsed
+    );
+  }
+  function windowsPathDestinations() {
+    return { exit: { resourceDestinationString: exitDestination, definitionDestinationString: exitDestination } };
+  }
+  function plainText(node2) {
+    if (typeof node2 !== "object" || node2 === null) return "";
+    const current = (
+      /** @type {MarkdownNode} */
+      node2
+    );
+    if (typeof current.value === "string") return current.value;
+    if (!Array.isArray(current.children)) return "";
+    return current.children.map(plainText).join("");
+  }
+  function collectLinks(node2, links) {
+    if (typeof node2 !== "object" || node2 === null) return;
+    const current = (
+      /** @type {MarkdownNode} */
+      node2
+    );
+    if (current.type === "link" && typeof current.url === "string") {
+      const destination = current.url;
+      const label = plainText(current).trim();
+      links.push({ label: label.length > 0 ? label : destination.split(/[\\/]/u).at(-1) || destination, destination });
+      return;
+    }
+    if (current.type === "image" || current.type === "code" || current.type === "inlineCode") return;
+    if (Array.isArray(current.children)) {
+      for (const child of current.children) collectLinks(child, links);
+    }
+  }
+  function markdownFileLinks(markdown) {
+    if (typeof markdown !== "string" || markdown.length === 0) return [];
+    try {
+      const tree = (
+        /** @type {MarkdownNode} */
+        /** @type {unknown} */
+        fromMarkdown(markdown, { mdastExtensions: [windowsPathDestinations()] })
+      );
+      const links = [];
+      collectLinks(tree, links);
+      return links;
+    } catch {
+      return [];
+    }
+  }
+  function linkedFilePath(destination) {
+    const hash = destination.indexOf("#");
+    const withoutFragment = hash < 0 ? destination : destination.slice(0, hash);
+    if (withoutFragment.includes("?")) return void 0;
+    let path;
+    try {
+      path = decodeURIComponent(withoutFragment);
+    } catch {
+      return void 0;
+    }
+    if (path.length === 0 || /[\u0000-\u001f\u007f]/u.test(path)) return void 0;
+    if (!path.startsWith("/") && !path.startsWith("\\") && !/^[A-Za-z]:[\\/]/u.test(path) && URL.canParse(path)) return void 0;
+    const suffix = hash < 0 ? /:(\d+)(?::\d+|-(\d+))?$/u.exec(withoutFragment) : null;
+    if (suffix !== null) path = path.slice(0, -suffix[0].length);
+    return path.length > 0 ? path : void 0;
+  }
+  function parseWindowsPathView(value) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return { checkedAt: null, mappings: [] };
+    }
+    const record = (
+      /** @type {Record<string, unknown>} */
+      value
+    );
+    const mappings = [];
+    for (const candidate of Array.isArray(record.mappings) ? record.mappings : []) {
+      if (typeof candidate !== "object" || candidate === null) continue;
+      const row = (
+        /** @type {Record<string, unknown>} */
+        candidate
+      );
+      if (typeof row.drive !== "string" || !/^[A-Z]:$/u.test(row.drive) || typeof row.distro !== "string" || row.distro.length === 0 || typeof row.root !== "string" || typeof row.unc !== "string") continue;
+      if (mappings.some((mapping) => mapping.drive === row.drive)) continue;
+      mappings.push({ drive: row.drive, root: row.root, distro: row.distro, unc: row.unc });
+    }
+    const checkedAt = typeof record.checkedAt === "number" && Number.isFinite(record.checkedAt) ? record.checkedAt : null;
+    const error = typeof record.error === "string" && record.error.length > 0 ? record.error : void 0;
+    return { checkedAt, mappings, ...error === void 0 ? {} : { error } };
+  }
+  function mappedMarkdownLinks(markdown, mappings, cwd) {
+    if (mappings.length === 0) return [];
+    const sessionDistro = parseWslUnc(cwd ?? "")?.distro;
+    const sessionMapping = mappingForDistro(mappings, sessionDistro) ?? (sessionDistro === void 0 && mappings.length === 1 ? mappings[0] : void 0);
+    const result = /* @__PURE__ */ new Map();
+    for (const link of markdownFileLinks(markdown)) {
+      const originalPath = linkedFilePath(link.destination);
+      if (originalPath === void 0) continue;
+      let mapping = sessionMapping;
+      const target = parseWslUnc(originalPath);
+      if (target !== void 0) mapping = mappingForDistro(mappings, target.distro);
+      if (mapping === void 0) continue;
+      const windowsPath = mappedWindowsPath(originalPath, mapping, cwd);
+      if (windowsPath === void 0 || result.has(windowsPath)) continue;
+      result.set(windowsPath, { label: link.label, originalPath, windowsPath });
+    }
+    return [...result.values()];
+  }
+
+  // client/windows-paths.js
+  var CLIENT_REUSE_MS = 2e3;
+  function createWindowsPathStore(fetcher = fetch) {
+    let snapshot = { checkedAt: null, mappings: [] };
+    let pending;
+    let fetchedAt = null;
+    const listeners = /* @__PURE__ */ new Set();
+    const notify = () => {
+      for (const listener of [...listeners]) listener();
+    };
+    const ensure = (force = false) => {
+      if (pending !== void 0) return pending;
+      if (!force && fetchedAt !== null && Date.now() - fetchedAt < CLIENT_REUSE_MS) return Promise.resolve();
+      pending = Promise.resolve().then(() => fetcher(WINDOWS_PATHS_PATH + (force ? "?refresh=1" : ""), { method: "GET" })).then(async (answer) => {
+        if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+        return parseWindowsPathView(await answer.json());
+      }).then((next) => {
+        snapshot = next;
+      }, (error) => {
+        snapshot = { ...snapshot, error: error instanceof Error ? error.message : String(error) };
+      }).then(() => {
+        fetchedAt = Date.now();
+        pending = void 0;
+        notify();
+      });
+      return pending;
+    };
+    return {
+      getSnapshot: () => snapshot,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      ensure
+    };
+  }
+  var styles2 = {
+    root: {
+      display: "flex",
+      flexDirection: "column",
+      gap: "6px",
+      margin: "8px 0",
+      padding: "10px 12px",
+      border: "1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.28))",
+      borderRadius: "10px",
+      backgroundColor: "var(--dsw-alias-bg-layer-1, transparent)",
+      color: "var(--dsw-alias-label-primary, inherit)"
+    },
+    header: { display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "8px" },
+    title: { fontSize: "12px", fontWeight: 600 },
+    hint: { color: "var(--dsw-alias-label-secondary, inherit)", fontSize: "12px" },
+    list: { display: "flex", flexWrap: "wrap", gap: "6px" },
+    item: {
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "flex-start",
+      gap: "2px",
+      maxWidth: "100%",
+      padding: "6px 10px",
+      border: "1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.28))",
+      borderRadius: "8px",
+      backgroundColor: "var(--dsw-alias-bg-base, transparent)",
+      color: "inherit",
+      cursor: "pointer",
+      textAlign: "left"
+    },
+    label: { color: "var(--dsw-alias-brand-primary, #2563eb)", fontSize: "13px", fontWeight: 500 },
+    path: {
+      maxWidth: "100%",
+      color: "var(--dsw-alias-label-secondary, inherit)",
+      fontFamily: "var(--dsh-font-family-code, ui-monospace, SFMono-Regular, Consolas, monospace)",
+      fontSize: "11px",
+      overflowWrap: "anywhere"
+    }
+  };
+  function closingTextBlocks(turn) {
+    let tail;
+    try {
+      tail = turn?.data?.get?.("turn-tail");
+    } catch {
+      return [];
+    }
+    if (typeof tail !== "object" || tail === null) return [];
+    const closing = (
+      /** @type {{ closing?: { blocks?: unknown } }} */
+      tail.closing
+    );
+    if (!Array.isArray(closing?.blocks)) return [];
+    return closing.blocks.filter((block) => {
+      if (typeof block !== "object" || block === null) return false;
+      const candidate = (
+        /** @type {AssistantTextBlock} */
+        block
+      );
+      return candidate.kind === "text" && typeof candidate.text === "string";
+    });
+  }
+  function createWindowsPathsPreview(react, { useTranslate }) {
+    const h = react.createElement;
+    const { useState, useEffect } = react;
+    const store = createWindowsPathStore();
+    return function WindowsPathsPreview(props) {
+      const t = useTranslate(props.ctx);
+      const [, setRevision] = useState(0);
+      useEffect(() => {
+        let disposed = false;
+        let retry;
+        const unsubscribe = store.subscribe(() => {
+          setRevision((value) => value + 1);
+        });
+        const load = (force) => {
+          void store.ensure(force).then(() => {
+            if (!disposed && store.getSnapshot().error !== void 0) retry = setTimeout(() => {
+              load(true);
+            }, 2e3);
+          });
+        };
+        load(false);
+        return () => {
+          disposed = true;
+          if (retry !== void 0) clearTimeout(retry);
+          unsubscribe();
+        };
+      }, []);
+      const cwd = typeof props.useSessions === "function" ? props.useSessions((state) => state.byId?.[props.sessionId ?? ""]?.cwd) : void 0;
+      const markdown = closingTextBlocks(props.turn).map((block) => block.text ?? "").join("\n\n");
+      const links = mappedMarkdownLinks(markdown, store.getSnapshot().mappings, cwd);
+      if (links.length === 0) return null;
+      return h(
+        "section",
+        { style: styles2.root, "data-wsl-windows-paths": "", "aria-label": t("windowsPaths.title") },
+        h(
+          "div",
+          { style: styles2.header },
+          h("span", { style: styles2.title }, t("windowsPaths.title")),
+          h("span", { style: styles2.hint }, t("windowsPaths.hint"))
+        ),
+        h(
+          "div",
+          { style: styles2.list },
+          ...links.map((link) => h(
+            "button",
+            {
+              key: link.windowsPath,
+              type: "button",
+              title: link.windowsPath,
+              "aria-label": t("windowsPaths.preview", { name: link.label, path: link.windowsPath }),
+              "data-wsl-windows-path": link.windowsPath,
+              style: styles2.item,
+              onClick: () => {
+                props.openFile(link.windowsPath);
+              }
+            },
+            h("span", { style: styles2.label }, link.label),
+            h("span", { style: styles2.path }, link.windowsPath)
+          ))
+        )
+      );
+    };
+  }
+
   // client/index.js
   platform.window.__ModuleLoader__.load({
     id: "dsh-plugin-wsl-env",
@@ -4417,6 +11689,7 @@
       const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
       const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards: installPresetConsentGuards2 } = createPresetConsent(react, { useTranslate, Btn });
       const { RemoteWorkspaceEntry } = createRemoteWorkspaceEntry(react, { useTranslate, Btn });
+      const WindowsPathsPreview = createWindowsPathsPreview(react, { useTranslate });
       const watchWorkspaces = (ctx) => {
         const workspaces = service(ctx, "workspaces");
         if (workspaces === void 0) return void 0;
@@ -4490,6 +11763,12 @@
             yield ctx.slots.register(
               { name: "shell.overlay", id: "wsl-preset-consent", order: 110 },
               () => h(PresetConsentPrompt, { ctx })
+            );
+          });
+          ctx.slots.inject("conversation.chat.turnTail", function* () {
+            yield ctx.slots.register(
+              { name: "conversation.chat.turnTail", id: "wsl-env.windows-paths", order: 5 },
+              (props) => h(WindowsPathsPreview, Object.assign({}, props, { ctx }))
             );
           });
           ctx.inject([], (scope) => {

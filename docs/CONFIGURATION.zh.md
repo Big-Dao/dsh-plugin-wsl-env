@@ -276,6 +276,9 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | | `portsRefreshMs` | `10000` | 监听端口快照的刷新间隔，单位毫秒；下限 1000，更小的值按 1000 处理。 |
 | | `wslPath` | `wsl.exe` | 本行探测与端口扫描使用的 `wsl.exe`。与 `wsl-shell`/`wsl-fs` 行的自定义 transport 保持一致时，扫描复用同一驻留，而不是在默认可执行文件下每个 distro 再起一个。 |
 | `wsl-cwd-prompt` | `enabled` | `true`（shipped） | 把 runtime context 的工作目录条目改写为发行版的 POSIX 形式。 |
+| `wsl-windows-paths` | `enabled` | `true` | 自动发现 Windows 映射到 WSL 根目录的盘符（`Win32_MappedLogicalDisk`），在 `GET /api/wsl-env/windows-paths` 发布当前视图；为 WSL 会话追加一条运行上下文提示，并让正文下方的预览条列出旧链接对应的 Windows 盘路径。关闭后不改写提示、不列出映射链接。 |
+| | `refreshMs` | `5000` | 映射表在 Host 内存中的复用时间，单位毫秒；浏览器请求带 `refresh=1` 时强制重新探测。 |
+| | `probeTimeoutMs` | `8000` | 单次 PowerShell 探测的超时，单位毫秒。探测失败保留上一次成功的映射，只记录 `error`；没有映射时不显示预览条。 |
 | `wsl-update-check` | `enabled` | `true` | 插件是否向应用的插件管理器查询更新的稳定版。结果经 `DSH_WSL_PLUGIN_UPDATE` 送达；后台检查从不安装（面板的一键升级是独立的显式 POST）。 |
 | | `intervalMs` | `86400000` | 检查间隔，单位毫秒（启动后 2–10 分钟首查）；下限一分钟。 |
 | `wsl-plugin-update` | `cacheMs` | `600000` | 面板内版本答案的新鲜时间，单位毫秒。卡片显示已安装/运行中的插件版本与最新的可安装稳定版；「一键升级」只在点击时调用宿主插件管理器的 `updateBundle`。 |

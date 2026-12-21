@@ -14,6 +14,8 @@ export const PLUGIN_UPDATE_PATH = "/api/wsl-env/plugin-update";
 export const POLICY_PATH = "/api/wsl-env/policy";
 /** The launch route for opening a distro workspace in VS Code through Remote-WSL. */
 export const OPEN_IN_APP_PATH = "/api/wsl-env/open-in-app";
+/** Authenticated mapping view: which Windows drives currently point at WSL roots. */
+export const WINDOWS_PATHS_PATH = "/api/wsl-env/windows-paths";
 /** Sidebar panel id and order: below the shipped plugin/schedule entries. */
 export const PANEL_ID = "wsl-env";
 export const PANEL_ORDER = 25;

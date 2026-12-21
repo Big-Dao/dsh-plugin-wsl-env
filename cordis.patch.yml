@@ -403,14 +403,13 @@
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# Experimental ExecHost WSL interface — shipped and discoverable, but isolated
-# from the stable WSL-ENV interface. The upstream browser bundle is intentionally
-# NOT added here; the plugin's own client page is the only normal-user entry.
-# Sessions are only bound to these hosts through the remote workspace wizard.
+# Experimental ExecHost WSL interface — isolated from the stable WSL-ENV
+# interface. The official Execution Host bundle owns exec-host plus the
+# tool-exec-host / exec-host-policy routing rows; the plugin supplies only the
+# WSL provider, workspace guard and fallback route. Newer official bundles
+# also own the remote-workspace entry; older ones show the plugin's own page.
 # ═════════════════════════════════════════════════════════════════════════════
 - insert:
-    - id: exec-host
-      name: '@deepseek-ai/dsh-exec-host'
     - id: environment-wsl-config
       name: dsh-plugin-wsl-env/environment-wsl-config
       config:
@@ -419,8 +418,6 @@
         sandboxMode: workspace-write
         sessionSandbox: auto
         bootstrapNode: true
-    - id: tool-exec-host
-      name: '@deepseek-ai/dsh-tool-exec-host'
     - id: wsl-remote-workspaces
       name: dsh-plugin-wsl-env/remote-workspace-entry-route
       config:

@@ -1,12 +1,12 @@
-# The shipped bundle now mounts the experimental ExecHost WSL interface:
-# exec-host, environment-wsl-config (Electron runtime), tool-exec-host, the
-# remote-workspace creation/bind routes, the placeholder guard, and the
-# dedicated `wsl-exec-host` preset.
+# The plugin bundle mounts only the WSL-specific experimental rows:
+# environment-wsl-config (Electron runtime), the fallback remote-workspace
+# creation/bind routes, the placeholder guard, and the dedicated
+# `wsl-exec-host` preset.
 #
-# Do not insert those rows again in a profile patch. The ordinary UI entry is
-# the plugin's own "Remote WSL workspace (experimental)" page; it creates a
-# placeholder and a Session bound to the selected WSL host without mounting
-# the upstream client-ui-exec-host browser bundle.
+# Enable the official `@deepseek-ai/dsh-client-ui-exec-host` bundle in the
+# profile to supply exec-host and the tool-exec-host (older) or exec-host-policy
+# (newer) routing. Newer bundles own the remote-workspace entry and hide the
+# plugin's own page; older rc.4 bundles keep the plugin page as the fallback.
 #
 # A profile may still override an existing row's complete config by id, or
 # explicitly disable an experimental row when a deployment wants only the

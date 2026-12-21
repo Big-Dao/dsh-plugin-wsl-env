@@ -48,17 +48,22 @@ were part of the record.
   `<store>/.git` while walking up from a placeholder. These are not broken
   placeholders: the mapper now leaves them for the ordinary local filesystem
   (where they are absent) instead of throwing a marker-directory mismatch.
-- **Remote WSL session binding prefers the official `execHostPolicy` API.**
-  The experimental remote-workspace route now records both the Session's
-  allowed execution host and its current host through
-  `setAllowedHosts()` / `setCurrentHost()` when the newer official policy
-  service is mounted. Hosts that only expose the legacy `toolExecHosts`
-  service keep working through the existing fallback.
 - **The default remote-workspace store now matches the official bundle.**
   Empty `remoteWorkspaceStore` resolves to
   `$DSH_HOME/data/client-ui-exec-host/workspaces`. Placeholders already
   registered under the old plugin `$DSH_HOME/remote-workspaces` remain readable
   through a compatibility fallback, so existing workspaces keep working.
+- **The plugin no longer duplicates the official Execution Host rows.**
+  `cordis.patch.yml` no longer inserts `exec-host` or `tool-exec-host`; the
+  official Execution Host bundle supplies those generic rows. The plugin's
+  own remote-workspace page now waits for an older official
+  `remote.execHostOption` without `createWorkspace` and stays hidden when no
+  official bundle is enabled or when the newer official entry is available.
+- **The official remote-workspace entry replaces the plugin's duplicate entry.**
+  When the official Execution Host client mounts a remote-workspace-capable
+  `execHostOption` Remote (one with `createWorkspace`), the plugin no longer
+  registers its own sidebar page. Older DSH releases without that capability
+  keep the plugin fallback.
 
 ## [0.40.0] - 2026-12-21
 

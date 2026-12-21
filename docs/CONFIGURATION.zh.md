@@ -29,21 +29,27 @@ provider。doctor 的 `config.preset-trap` 只报告前者。
 必须把它们一并写入。这对 `preset-wsl` 尤其重要：
 它的 config 包含完整的 preset 及其嵌套插件。
 
-### WSL 作为 execution host（实验，默认已安装）
+### WSL 作为 execution host（实验）
 
-当前 shipped bundle 默认提供实验性的 ExecHost 接口与独立侧栏入口「远程 WSL（实验）」，不再要求用户手改 profile、安装 `client-ui-exec-host` bundle 或填 `remoteWorkspaceStore`。稳定 WSL 文件夹继续使用 WSL-ENV 接口；ExecHost 行与专用 preset 只在用户通过实验入口创建远程工作区并绑定会话后生效。普通新会话不挂载上游全局 host 下拉。
+实验 Layer B 依赖官方 Execution Host bundle
+`@deepseek-ai/dsh-client-ui-exec-host`：插件不再重复插入官方通用行
+`exec-host`、`tool-exec-host` 或 `exec-host-policy`，只提供 WSL transport、
+`environment-wsl-config`、占位路由与守卫等 WSL 特有部分。启用新版官方 bundle
+时，官方的远程工作区入口负责创建占位和会话，插件的
+「远程 WSL（实验）」入口自动隐藏；启用旧版 rc.4 官方 bundle 时，
+该 bundle 的 `execHostOption` 没有 `createWorkspace`，插件入口作为兼容回退出现。
+未启用官方 bundle 时实验入口不显示；稳定 WSL 文件夹继续使用 WSL-ENV 接口
+（Layer A），不受影响。普通新会话默认不会出现全局 host 下拉。
 
 ### WSL 作为 execution host（实验，高级覆盖）
 
 [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
-把 WSL 发行版接入官方 `ctx.execHosts` 轴：`exec-host` 注册表 +
-`environment-wsl-config` provider + `tool-exec-host` 路由 + `client-ui-exec-host`
-的 New Session 主机选择。**rc.4 中必须先把 `@deepseek-ai/dsh-client-ui-exec-host`
-加入 profile `package.json` 的 `dsh.profile.bundles`**；该 bundle 同时加载 Host
-Remote 与浏览器端选项，并插入官方的 `exec-host`、SSH 发现和 `tool-exec-host` 行。
-随后把示例中插件自有的 `environment-wsl-config` / `exec-host-workspace-guard`
-放在 `- insert:` 下新增；profile patch 顶层 `- id:` 只覆盖已存在的行，顶层写新行
-会被忽略。发行版需要 `bubblewrap`；没有兼容 Node 时，provider 会按上游固定
+把 WSL 发行版接入官方 `ctx.execHosts` 轴。必须先把
+`@deepseek-ai/dsh-client-ui-exec-host` 加入 profile `package.json` 的
+`dsh.profile.bundles`：该官方 bundle 提供 `exec-host` 注册表、SSH 发现以及
+`tool-exec-host`（旧版）或 `exec-host-policy`（新版）路由；插件只补充
+`environment-wsl-config` / `exec-host-workspace-guard` 等 WSL 行，不再重复插入
+这些通用行。发行版需要 `bubblewrap`；没有兼容 Node 时，provider 会按上游固定
 release 安装 Node 24.22.3 到 `~/.cache/dsh-wsl/environment/node/`；设置
 `bootstrapNode: false` 可禁用该行为。
 

@@ -657,12 +657,16 @@ directories proceed.
 
 ## Layer B remote workspaces (rc.4 plugin bridge)
 
-- The pin remains `0.3.0-rc.4`; upstream has no released remote-workspace entry.
-  The shipped bundle mounts an experimental official `execHosts` / bound-tools
-  interface and the plugin's own "Remote WSL (experimental)" sidebar page. It
-  does not mount upstream `client-ui-exec-host`, so ordinary new sessions do
-  not gain a global host dropdown. Stable WSL folders still use the WSL-ENV
-  interface; one session never mixes both execution planes.
+- The pin remains `0.3.0-rc.4`. Experimental Layer B requires enabling the
+  official `@deepseek-ai/dsh-client-ui-exec-host` bundle, which provides the
+  `exec-host` registry and the `tool-exec-host` / `exec-host-policy` routing;
+  the plugin only contributes the WSL provider, placeholder routes and guards,
+  and no longer repeats those official generic rows. The newer official bundle
+  supplies its remote-workspace entry and the plugin's own "Remote WSL
+  (experimental)" page hides itself; on an older rc.4 bundle without that
+  entry the plugin page remains as a compatibility fallback. Without the
+  official bundle the experimental entry is hidden. Stable WSL folders still
+  use the WSL-ENV interface; one session never mixes both execution planes.
 - **Electron Node ↔ Linux Node V8 compatibility is handled by the default
   configuration.** Without it, rc.4 `dsh-exec-host` `node:v8` frames can fail
   between Windows Electron Host and official Linux Node. The plugin provides
@@ -678,7 +682,7 @@ directories proceed.
   latest real wizard displayed "runtime ready" on an existing cache; the full
   first-download progress/retry path still needs dedicated real-desktop tests.
 - **Real Desktop validation on 2026-12-20 covered the core experimental
-  loop**: the default composition registered `wsl-ubuntu`; the wizard created
+  loop**: the experimental composition registered `wsl-ubuntu`; the wizard created
   the placeholder/workspace/session and bound the host; `bash pwd/hostname/ls`
   ran through the matching Electron daemon and actually created and executed
   `hello.py`; the right workspace-files tree showed the native `/home/...`

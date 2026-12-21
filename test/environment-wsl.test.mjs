@@ -144,12 +144,12 @@ check("managedNodeBuildForArch maps WSL architectures and rejects others", () =>
   assert.throws(() => managedNodeBuildForArch("i686"), /no managed Node build/u);
 });
 
-check("the execution-host example no longer duplicates rows now shipped by default", () => {
+check("the execution-host example names the official bundle dependency without inserting rows", () => {
   const path = join(ROOT, "examples", "exec-host-wsl.cordis.patch.yml");
   const text = readFileSync(path, "utf8");
-  assert.match(text, /shipped bundle now mounts the experimental ExecHost WSL interface/u);
-  assert.doesNotMatch(text, /^- insert:/mu, "example is explanatory only after default activation");
-  assert.match(text, /Do not insert those rows again/u);
+  assert.match(text, /The plugin bundle mounts only the WSL-specific experimental rows/u);
+  assert.match(text, /Enable the official `@deepseek-ai\/dsh-client-ui-exec-host` bundle/u);
+  assert.doesNotMatch(text, /^- insert:/mu, "example is explanatory and never duplicates the official rows");
 });
 
 check("managed Node installer scripts pin the upstream archive and cache path", () => {

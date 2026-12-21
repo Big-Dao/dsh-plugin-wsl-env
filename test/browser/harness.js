@@ -11,7 +11,11 @@
  */
 import React from "react";
 import { createRoot } from "react-dom/client";
-import "../../client.js";
+// Import the client source (not the prebuilt client.js) so esbuild's inline
+// source map lets the Chromium coverage gate attribute execution to the
+// individual client/*.js modules. `pnpm test`'s build-freshness check still
+// verifies that the shipped client.js matches this source byte-for-byte.
+import "../../client/index.js";
 
 const WINDOWS_STATUS = {
   distros: [],

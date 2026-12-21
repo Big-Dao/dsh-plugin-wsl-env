@@ -15,6 +15,7 @@ import { Context } from "@deepseek-ai/cordis";
 import ExecHostRegistry from "@deepseek-ai/dsh-exec-host";
 import { WslRemoteWorkspaceFiles } from "../lib/exec-host-files.js";
 import { isSupportedDaemonNode } from "../lib/environment-wsl-core.js";
+import { RemoteWorkspaceFilesRouter } from "../lib/remote-workspace-files.js";
 
 const require = createRequire(import.meta.url);
 const daemonPath = require.resolve("@deepseek-ai/dsh-exec-host/daemon.js");
@@ -106,6 +107,33 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
     assert.equal(read.exitCode, 0);
     assert.equal(read.stdout, "HELLO from the real daemon\n");
     await assert.rejects(() => files.readText("../outside", { maxBytes: 10, signal }), /escapes workspace/u);
+
+    // The root-fs placeholder router must carry the same real-daemon behavior:
+    // a local marker maps the displayed Windows-style placeholder to the WSL
+    // cwd, then stat/list/read round-trip through the official daemon process.
+    const store = mkdtempSync(join(tmpdir(), "dsh-exec-host-placeholder-"));
+    const id = "0123456789abcdef";
+    const placeholder = join(store, id, "project");
+    mkdirSync(placeholder, { recursive: true });
+    writeFileSync(join(store, `${id}.json`), JSON.stringify({ host: "wsl-real", cwd: root, directory: "project" }));
+    try {
+      const router = new RemoteWorkspaceFilesRouter(ctx.execHosts, store);
+      const localFile = join(placeholder, "hello.md");
+      const stat = await router.statPath(localFile, signal);
+      assert.equal(stat?.exists, true);
+      assert.equal(stat?.type, "file");
+      assert.equal(stat?.location.remotePath, join(root, "hello.md"));
+      const listed = await router.listDirectory(placeholder, signal);
+      assert.deepEqual(listed?.entries.map((entry) => entry.name), ["binary.bin", "hello-link", "hello.md", "src"]);
+      const routedText = await router.readText(localFile, { maxBytes: 1024, signal });
+      assert.equal(routedText?.kind, "text");
+      assert.equal(routedText?.text, "HELLO from the real daemon\n");
+      assert.equal(routedText?.location.remotePath, join(root, "hello.md"));
+      const routedBytes = await router.readBytes(join(placeholder, "binary.bin"), { maxBytes: 10, signal });
+      assert.deepEqual(Array.from(routedBytes?.bytes ?? []), [0, 1, 2, 255]);
+    } finally {
+      rmSync(store, { recursive: true, force: true });
+    }
   } finally {
     await ctx.fiber.dispose();
     for (const child of children) child.kill("SIGTERM");

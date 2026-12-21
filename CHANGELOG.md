@@ -43,11 +43,22 @@ were part of the record.
   standard preset and ran `bash` on Windows PowerShell while file tools still
   read WSL. Both store shapes are now recognized, so new sessions and preset
   selection use `wsl-exec-host`.
+- **The WSL-folder prompt no longer uses the ambiguous name “Remote WSL”.**
+  Its recommended choice is now **Run inside WSL** / **在 WSL 内运行**, which
+  opens the stable `wsl` preset (standard mode (WSL)), not the experimental
+  remote-workspace preset. The experimental execution-host preset is renamed
+  **标准模式（WSL 执行主机・实验）** to separate the two concepts in the UI.
 - **Ancestor `.git` probes inside the remote-workspace store no longer fail a turn.**
   Git-root and skill discovery may look at `<store>/<id>/.git` or
   `<store>/.git` while walking up from a placeholder. These are not broken
   placeholders: the mapper now leaves them for the ordinary local filesystem
   (where they are absent) instead of throwing a marker-directory mismatch.
+- **Remote WSL session binding prefers the official `execHostPolicy` API.**
+  The experimental remote-workspace route now records both the Session's
+  allowed execution host and its current host through
+  `setAllowedHosts()` / `setCurrentHost()` when the newer official policy
+  service is mounted. Hosts that only expose the legacy `toolExecHosts`
+  service keep working through the existing fallback.
 - **The default remote-workspace store now matches the official bundle.**
   Empty `remoteWorkspaceStore` resolves to
   `$DSH_HOME/data/client-ui-exec-host/workspaces`. Placeholders already
@@ -64,18 +75,17 @@ were part of the record.
   `execHostOption` Remote (one with `createWorkspace`), the plugin no longer
   registers its own sidebar page. Older DSH releases without that capability
   keep the plugin fallback.
+- **WSL UNC workspaces no longer select the experimental Remote WSL preset.**
+  On a real `\\wsl.localhost\<distro>\...` workspace the `wsl-exec-host`
+  preset cannot bind a WSL execution host, so it silently sent bound tools to
+  Windows PowerShell. Creating or selecting it now fails with a visible
+  explanation instead of silently substituting a preset the operator did not
+  choose: use the Layer A WSL preset, or create a remote workspace from the
+  “Remote WSL (experimental)” sidebar entry. The host-mode reminder also respects a real
+  `workingDirectoryHost` binding and, when an existing session stays unbound on
+  the experimental preset, explains that it has no execution-host binding
+  instead of showing only the generic warning.
 
-## [0.40.0] - 2026-12-21
-
-This release is new development against DSH's new experimental interfaces —
-the official `execHosts` / bound-tools execution-host protocol and its
-remote-workspace seams exposed in DSH `0.3.0-rc.4`. The plugin now ships an
-opt-in "Remote WSL (experimental)" workspace flow with a staged wizard, remote
-file/search/terminal/change bridges, and a managed Linux Electron runtime,
-while the stable WSL-ENV path is unchanged. Because these DSH interfaces are
-experimental, the remote-workspace flow stays opt-in and labelled
-experimental; its validation scope and remaining limits are recorded in
-[LIMITATIONS.md](docs/LIMITATIONS.md).
 ### Added
 
 - **Mapped Windows drives become clickable preview links.** The new `wsl-windows-paths` row detects drive letters mapped to WSL distribution roots, serves the live view at `GET /api/wsl-env/windows-paths`, and gives WSL sessions one runtime-context note naming the mapped drive for user-facing Markdown links. The chat adds an additive strip under each completed reply for links whose WSL spellings were not rewritten: each chip shows the mapped `Z:\…` path and opens it in the ordinary right-sidebar document preview. The root `fs-routing` resolver now also keeps explicit Windows drive/UNC inputs on the host backend when the session cwd is a WSL UNC, so a mapped preview path does not get sent to the Linux backend. No mapping or a failed probe leaves links unchanged.

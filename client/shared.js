@@ -165,6 +165,23 @@ export const accessViewOf = (describe) => {
 /** The preset auto-preset adopts when the row does not name one. */
 export const PRESET_FALLBACK = "wsl";
 
+/** The experimental preset whose tools run through an official execution host. */
+export const WSL_EXEC_HOST_PRESET = "wsl-exec-host";
+
+/**
+ * Whether a Session's `workingDirectoryHost` projection names a WSL execution
+ * host. A `wsl-exec-host` preset alone does not run tools in the distro: the
+ * Session must also have selected a WSL host (its handle starts with `wsl-`)
+ * and an absolute directory there.
+ * @param {unknown} binding - the projected execution-host binding, if any.
+ * @returns {boolean} true when the binding is a WSL execution host.
+ */
+export const isWslExecHostBinding = (binding) => {
+  if (binding === null || typeof binding !== "object") return false;
+  const { id, cwd } = /** @type {{ id?: unknown, cwd?: unknown }} */ (binding);
+  return typeof id === "string" && id.toLowerCase().startsWith("wsl-") && typeof cwd === "string" && cwd.startsWith("/");
+};
+
 /**
  * Whether a workspace is one of the recorded Windows-access directories or
  * below one (whole-segment, case-insensitive, like the host's comparison).
@@ -195,13 +212,21 @@ export const distroOf = (cwd) => {
  * The reminder state for one session, or null when its environment is right.
  * A missing projection and a matching preset both mean "nothing to say": the
  * banner never guesses an environment.
- * @param {{ cwd?: string, preset?: unknown, target: string, paths?: string[], subagent?: boolean }} input - the session workspace, its projected preset, the configured target preset, the Windows-access list, and subagent membership.
- * @returns {{ target: string, windowsAccess: boolean } | null} `{ target, windowsAccess }` for a distro workspace on a non-WSL preset.
+ * @param {{ cwd?: string, preset?: unknown, target: string, paths?: string[], subagent?: boolean, execHost?: unknown }} input - the session workspace, its projected preset, the configured target preset, the Windows-access list, subagent membership, and the projected `workingDirectoryHost` binding.
+ * @returns {{ target: string, windowsAccess: boolean, execHostPreset: boolean } | null} the reminder state for a distro workspace on a non-WSL preset, or null when the environment is WSL or unknown.
  */
-export const hostModeOf = ({ cwd, preset, target, paths, subagent }) => {
+export const hostModeOf = ({ cwd, preset, target, paths, subagent, execHost }) => {
   if (subagent === true || !isWslUnc(cwd)) return null;
   if (typeof preset !== "string" || preset === "" || preset === target) return null;
-  return { target, windowsAccess: isWindowsAccessPath(cwd, paths ?? []) };
+  // A `wsl-exec-host` Session can legitimately run in the distro when it has
+  // selected a WSL execution host. Without that binding the same preset runs
+  // its bound tools locally, so the host-mode reminder stays truthful.
+  if (isWslExecHostBinding(execHost)) return null;
+  return {
+    target,
+    windowsAccess: isWindowsAccessPath(cwd, paths ?? []),
+    execHostPreset: preset === WSL_EXEC_HOST_PRESET,
+  };
 };
 
 /**

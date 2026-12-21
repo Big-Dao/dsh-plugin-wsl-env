@@ -253,17 +253,45 @@ test("disposing the guard restores both original client methods", async () => {
   assert.equal(Object.getOwnPropertyDescriptor(presets, "select")?.value, undefined);
 });
 
-test("remote placeholder workspaces always create and select the experimental ExecHost preset", async () => {
-  const remote = "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\proj";
-  const h = harness({ sessions: { blank: { cwd: remote } } });
+test("a real WSL UNC workspace refuses the experimental ExecHost preset without rewriting the choice", async () => {
+  const h = harness({ sessions: { distro: { cwd: WSL } } });
   const prompt = createConsentStore();
   const restore = installPresetConsentGuards(h.ctx, { prompt });
-  assert.equal(await h.ctx.get("sessions").create({ cwd: remote }), "new-session");
-  assert.equal(h.created[0].agentPreset, "wsl-exec-host");
-  assert.equal(prompt.get(), null, "no Windows-access consent question for a managed remote placeholder");
-  await h.ctx.get("remote.agentPresets").select("blank", "standard");
-  assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "the UI's standard default is redirected to the remote preset");
-  await h.ctx.get("remote.agentPresets").select("blank", "wsl");
-  assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "Layer A preset cannot be chosen on a managed placeholder");
+  await assert.rejects(
+    h.sessions.create({ cwd: WSL, agentPreset: "wsl-exec-host" }),
+    /普通 WSL UNC 工作区.*无法绑定执行主机/u,
+  );
+  assert.equal(h.created.length, 0, "no session is created under a substituted preset");
+
+  const refused = await h.ctx.get("remote.agentPresets").select("distro", "wsl-exec-host");
+  assert.equal(refused.ok, false, "the preset switch reports a refusal");
+  assert.match(refused.error.message, /普通 WSL UNC 工作区.*无法绑定执行主机/u);
+  assert.deepEqual(refused.error.details, {}, "the refusal carries the details object the selector reads");
+  assert.equal(h.selected.length, 0, "the Host never receives a different preset");
+  assert.equal(prompt.get(), null, "the refusal asks no Windows-access consent question");
+
+  assert.equal(await h.sessions.create({ cwd: WSL, agentPreset: "wsl" }), "new-session");
+  assert.equal(h.created[0]?.agentPreset, "wsl", "an explicit valid WSL choice is left untouched");
+  await h.ctx.get("remote.agentPresets").select("distro", "wsl");
+  assert.deepEqual(h.selected.at(-1), ["distro", "wsl"], "an explicit valid WSL selection still reaches the Host");
   restore();
+});
+
+test("remote placeholder workspaces always create and select the experimental ExecHost preset", async () => {
+  for (const remote of [
+    "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\proj",
+    "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj",
+  ]) {
+    const h = harness({ sessions: { blank: { cwd: remote } } });
+    const prompt = createConsentStore();
+    const restore = installPresetConsentGuards(h.ctx, { prompt });
+    assert.equal(await h.ctx.get("sessions").create({ cwd: remote }), "new-session");
+    assert.equal(h.created[0].agentPreset, "wsl-exec-host", remote);
+    assert.equal(prompt.get(), null, "no Windows-access consent question for a managed remote placeholder");
+    await h.ctx.get("remote.agentPresets").select("blank", "standard");
+    assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "the UI's standard default is redirected to the remote preset");
+    await h.ctx.get("remote.agentPresets").select("blank", "wsl");
+    assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "Layer A preset cannot be chosen on a managed placeholder");
+    restore();
+  }
 });

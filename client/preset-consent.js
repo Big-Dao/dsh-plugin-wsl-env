@@ -16,12 +16,14 @@
 
 import {
   PRESET_FALLBACK,
+  WSL_EXEC_HOST_PRESET,
   isWindowsAccessPath,
   isWslUnc,
   platform,
   samePath,
   service,
 } from "./shared.js";
+import { makeT } from "./i18n.js";
 import { readAccess, writeWslConsent } from "./access-store.js";
 
 /**
@@ -75,7 +77,7 @@ export function replaceMethod(target, name, wrapped) {
 }
 
 /** Experimental preset bound automatically for placeholder workspaces under the internal remote store. */
-export const WSL_EXEC_HOST_PRESET = "wsl-exec-host";
+export { WSL_EXEC_HOST_PRESET };
 
 /**
  * Whether cwd is a DSH-managed remote workspace placeholder under either the
@@ -89,6 +91,7 @@ export function isRemoteWorkspacePlaceholderPath(value) {
   const normalized = value.trim().replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
   return /(?:^|\\)(?:remote-workspaces|data\\client-ui-exec-host\\workspaces)\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
 }
+
 /**
  * Native Windows drive or non-WSL UNC path (never a WSL distro share).
  * @param {unknown} value - candidate workspace path.
@@ -200,6 +203,7 @@ async function rememberConsent(ctx, cwd) {
 export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard" }) {
   /** @type {Array<() => void>} */
   const restore = [];
+  const t = makeT(ctx);
   const sessions = /** @type {ClientSessionsService | undefined} */ (rawService(service(ctx, "sessions")));
   const originalCreate = sessions?.create;
   if (sessions !== undefined && typeof originalCreate === "function") {
@@ -207,6 +211,13 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
     const wrappedCreate = async (opts = {}) => {
       const cwd = workspacePath(ctx, opts);
       if (isRemoteWorkspacePlaceholderPath(cwd)) return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
+      // The experimental preset is only valid for a remote-workspace
+      // placeholder. On a real WSL UNC workspace it cannot bind an execution
+      // host. Refuse the explicit choice instead of quietly substituting a
+      // different preset the operator did not select.
+      if (isWslUnc(cwd) && opts.agentPreset === WSL_EXEC_HOST_PRESET) {
+        throw new Error(t("preset.execHostUncDenied"));
+      }
       if (cwd === undefined || !isWindowsNativePath(cwd)) return originalCreate.call(sessions, opts);
       const access = await readAccess(ctx);
       const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;
@@ -233,6 +244,16 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
       const summaries = /** @type {ClientSessionsService | undefined} */ (rawService(service(ctx, "sessions")))?.list.getSnapshot()?.byId;
       const cwd = summaries?.[sessionId]?.cwd;
       if (isRemoteWorkspacePlaceholderPath(cwd) && presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
+      // A real WSL UNC workspace runs through the configured Layer A preset;
+      // the experimental exec-host preset is only usable on placeholders.
+      // Keep the operator's choice visible: report the refusal rather than
+      // selecting a different preset on their behalf.
+      if (isWslUnc(cwd) && presetId === WSL_EXEC_HOST_PRESET) {
+        return {
+          ok: false,
+          error: { code: "gateway/bad-request", message: t("preset.execHostUncDenied"), details: {} },
+        };
+      }
       if (cwd === undefined || !isWindowsNativePath(cwd) || presetId !== PRESET_FALLBACK) return originalSelect.call(presets, sessionId, presetId);
       const access = await readAccess(ctx);
       const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;

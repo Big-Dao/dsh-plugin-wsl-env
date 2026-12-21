@@ -434,7 +434,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: wsl-exec-host
-        name: 标准模式（远程 WSL・实验）
+        name: 标准模式（WSL 执行主机・实验）
         description: 通过 WSL 执行主机运行绑定文件工具与 bash；不加载 Layer A 的 shell/文件 provider。
         order: 2
         plugins:

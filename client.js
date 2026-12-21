@@ -92,6 +92,15 @@
     };
   };
   var PRESET_FALLBACK = "wsl";
+  var WSL_EXEC_HOST_PRESET = "wsl-exec-host";
+  var isWslExecHostBinding = (binding) => {
+    if (binding === null || typeof binding !== "object") return false;
+    const { id, cwd } = (
+      /** @type {{ id?: unknown, cwd?: unknown }} */
+      binding
+    );
+    return typeof id === "string" && id.toLowerCase().startsWith("wsl-") && typeof cwd === "string" && cwd.startsWith("/");
+  };
   var isWindowsAccessPath = (cwd, paths) => {
     const target = normalize(cwd);
     return paths.some((entry) => {
@@ -104,10 +113,15 @@
     const match = typeof cwd === "string" ? UNC_RE.exec(cwd) : null;
     return match === null ? void 0 : match[1];
   };
-  var hostModeOf = ({ cwd, preset, target, paths, subagent }) => {
+  var hostModeOf = ({ cwd, preset, target, paths, subagent, execHost }) => {
     if (subagent === true || !isWslUnc(cwd)) return null;
     if (typeof preset !== "string" || preset === "" || preset === target) return null;
-    return { target, windowsAccess: isWindowsAccessPath(cwd, paths ?? []) };
+    if (isWslExecHostBinding(execHost)) return null;
+    return {
+      target,
+      windowsAccess: isWindowsAccessPath(cwd, paths ?? []),
+      execHostPreset: preset === WSL_EXEC_HOST_PRESET
+    };
   };
   var checkedLabel = (at, t) => {
     const date = new Date(at);
@@ -387,6 +401,9 @@
     "access.hint": "These distro directories open as Windows shares (9p): their sessions keep the host preset, commands run through PowerShell, and there is no Linux toolchain; the persistent in-session banner can switch back to WSL mode in one click. This list lives in auto-preset's windowsWorkspaces and can also be edited in Settings.",
     "banner.title": "This session runs in Windows host mode",
     "banner.text": "This workspace is inside WSL distro {distro} but is not using the WSL environment: commands run through Windows PowerShell, file access crosses the 9p share, and there is no Linux toolchain.",
+    "banner.execHostUnbound": "The experimental “WSL execution host” preset cannot bind to this WSL UNC workspace, so tools still run on the Windows host.",
+    "banner.execHostLocked": "This session has already started, so its preset is locked; choose WSL mode when starting a new session.",
+    "preset.execHostUncDenied": "The experimental “WSL execution host” preset only works with a remote workspace created from the sidebar’s “Remote WSL (experimental)” entry. This is an ordinary WSL UNC workspace and cannot bind an execution host. Choose “Standard mode (WSL)” instead, or create a remote workspace from that entry.",
     "banner.recorded": "This directory is recorded as “Windows access”.",
     "banner.switch": "Switch to WSL mode",
     "banner.openLater": "Open with WSL from now on",
@@ -399,10 +416,11 @@
     "banner.wslFallback": "WSL",
     "badge.text": "WSL workspace open in Windows mode",
     "badge.title": "This workspace is inside WSL distro {distro}, but the session runs in Windows host mode (PowerShell, 9p share, no Linux toolchain).",
+    "badge.execHostTitle": "This workspace is inside WSL distro {distro}, but the experimental “WSL execution host” preset cannot bind to this WSL UNC workspace, so tools still run in Windows host mode (PowerShell, 9p share). Choose “Standard mode (WSL)” when starting a new session.",
     "prompt.aria": "Choose how to open the WSL workspace",
     "prompt.title": "This folder is inside a WSL distro",
-    "prompt.body": "Choose how to open it. The default is Remote WSL: commands, files, and terminals all run inside the distro.",
-    "prompt.remote": "Remote WSL (recommended)",
+    "prompt.body": "Choose how to run it. Run inside WSL is recommended: commands, files, and terminals use the distro directly.",
+    "prompt.remote": "Run inside WSL (recommended)",
     "prompt.windows": "Windows access (via the 9p share)",
     "prompt.foot": "Windows access opens the folder as a plain Windows share: it does not enable the distro execution environment, reads and writes cross 9p and are slower, but suit using only the Windows toolchain. The choice is recorded in the plugin config and applies to new sessions in this workspace too.",
     "consent.aria": "Confirm using WSL mode on a Windows folder",
@@ -854,6 +872,9 @@
     "access.hint": "这些发行版目录按 Windows 共享（9p）打开：其中的会话保留宿主 preset，命令走 PowerShell，没有 Linux 工具链；会话内的常驻警示条可一键切回 WSL 模式。此列表存放在 auto-preset 的 windowsWorkspaces 中，也可在设置里修改。",
     "banner.title": "当前会话运行在 Windows 宿主模式",
     "banner.text": "此工作区在 WSL 发行版 {distro} 内，但没有使用 WSL 环境：命令走 Windows PowerShell，文件访问经 9p 共享，没有 Linux 工具链。",
+    "banner.execHostUnbound": "“WSL 执行主机（实验）”预设无法绑定到这个 WSL UNC 工作区，所以工具仍在 Windows 宿主运行。",
+    "banner.execHostLocked": "本会话已开始，预设已锁定；新建会话时请选择 WSL 模式。",
+    "preset.execHostUncDenied": "“标准模式（WSL 执行主机・实验）”预设只能用于从侧栏「远程 WSL（实验）」创建的远程工作区；当前是普通 WSL UNC 工作区，无法绑定执行主机。请改选「标准模式（WSL）」，或从该侧栏新建远程工作区。",
     "banner.recorded": "该目录记录为“Windows 访问”。",
     "banner.switch": "切换为 WSL 模式",
     "banner.openLater": "以后用 WSL 打开",
@@ -866,10 +887,11 @@
     "banner.wslFallback": "WSL",
     "badge.text": "WSL工作区正以Windows模式打开",
     "badge.title": "此工作区在 WSL 发行版 {distro} 内，但当前会话运行在 Windows 宿主模式（PowerShell、9p 共享，没有 Linux 工具链）。",
+    "badge.execHostTitle": "此工作区在 WSL 发行版 {distro} 内，但“WSL 执行主机（实验）”预设无法绑定到这个 WSL UNC 工作区，工具仍在 Windows 宿主模式（PowerShell、9p 共享）运行。新建会话时请选择「标准模式（WSL）」。",
     "prompt.aria": "选择 WSL 工作区的打开方式",
     "prompt.title": "这个文件夹在 WSL 发行版内",
-    "prompt.body": "选择打开方式。默认 Remote WSL：命令、文件与终端都在发行版内运行。",
-    "prompt.remote": "Remote WSL（推荐）",
+    "prompt.body": "选择如何运行它。推荐「在 WSL 内运行」：命令、文件与终端都直接使用发行版内的 Linux 环境。",
+    "prompt.remote": "在 WSL 内运行（推荐）",
     "prompt.windows": "Windows 访问（经 9p 共享）",
     "prompt.foot": "Windows 访问把该文件夹当作普通 Windows 共享打开：不启用发行版执行环境，读写经过 9p，较慢，但适合只想用 Windows 工具链的场景。选择会记录到插件配置，之后在该工作区新建的会话同样生效。",
     "consent.aria": "确认在 Windows 文件夹上使用 WSL 模式",
@@ -1816,6 +1838,12 @@
     const useHostMode = (ctx, sessionId, useSessions, useProjection) => {
       const summary = useSessions((state) => state.byId[sessionId]);
       const preset = useProjection("agentPreset");
+      let execHost;
+      try {
+        execHost = useProjection("workingDirectoryHost");
+      } catch {
+        execHost = null;
+      }
       const cwd = summary?.cwd;
       const [access, setAccess] = useState(
         /** @type {ClientAccess | null} */
@@ -1849,7 +1877,7 @@
       const subagent = summary?.parentId !== void 0 || summary?.origin === "subagent";
       return {
         summary,
-        state: access === null ? null : hostModeOf({ cwd, preset, target: access.target, paths: access.paths, subagent })
+        state: access === null ? null : hostModeOf({ cwd, preset, target: access.target, paths: access.paths, subagent, execHost })
       };
     };
     function AccessModeBanner({ ctx, sessionId, useSessions, useProjection }) {
@@ -1929,6 +1957,7 @@
             t("banner.text", { distro: distroOf(summary?.cwd) ?? t("banner.wslFallback") }),
             state.windowsAccess ? t("banner.recorded") : null
           ),
+          state.execHostPreset ? h("div", { style: styles.accessBannerText }, t("banner.execHostUnbound")) : null,
           notice === null ? null : h(
             "div",
             { style: notice.kind === "ok" ? styles.noticeOk : styles.notice },
@@ -1944,7 +1973,7 @@
           !blank && state.windowsAccess && !removed && !busy ? h(Btn, { label: t("banner.openLater"), onClick: () => {
             void forgetWindowsAccess();
           } }) : null,
-          !blank && !state.windowsAccess ? h("span", { style: styles.hint }, t("banner.locked")) : null,
+          !blank && !state.windowsAccess ? h("span", { style: styles.hint }, t(state.execHostPreset ? "banner.execHostLocked" : "banner.locked")) : null,
           h(Btn, { label: t("banner.collapse"), small: true, onClick: collapse })
         )
       );
@@ -1965,7 +1994,7 @@
         "span",
         {
           style: styles.accessBadge,
-          title: t("badge.title", { distro: distroOf(summary?.cwd) ?? t("banner.wslFallback") })
+          title: t(state.execHostPreset ? "badge.execHostTitle" : "badge.title", { distro: distroOf(summary?.cwd) ?? t("banner.wslFallback") })
         },
         t("badge.text")
       );
@@ -3663,7 +3692,6 @@
       Object.defineProperty(target, name, descriptor);
     };
   }
-  var WSL_EXEC_HOST_PRESET = "wsl-exec-host";
   function isRemoteWorkspacePlaceholderPath(value) {
     if (typeof value !== "string") return false;
     const normalized = value.trim().replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
@@ -3738,6 +3766,7 @@
   }
   function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard" }) {
     const restore = [];
+    const t = makeT(ctx);
     const sessions = (
       /** @type {ClientSessionsService | undefined} */
       rawService(service(ctx, "sessions"))
@@ -3747,6 +3776,9 @@
       const wrappedCreate = async (opts = {}) => {
         const cwd = workspacePath(ctx, opts);
         if (isRemoteWorkspacePlaceholderPath(cwd)) return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
+        if (isWslUnc(cwd) && opts.agentPreset === WSL_EXEC_HOST_PRESET) {
+          throw new Error(t("preset.execHostUncDenied"));
+        }
         if (cwd === void 0 || !isWindowsNativePath(cwd)) return originalCreate.call(sessions, opts);
         const access = await readAccess(ctx);
         const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;
@@ -3778,6 +3810,12 @@
         );
         const cwd = summaries?.[sessionId]?.cwd;
         if (isRemoteWorkspacePlaceholderPath(cwd) && presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
+        if (isWslUnc(cwd) && presetId === WSL_EXEC_HOST_PRESET) {
+          return {
+            ok: false,
+            error: { code: "gateway/bad-request", message: t("preset.execHostUncDenied"), details: {} }
+          };
+        }
         if (cwd === void 0 || !isWindowsNativePath(cwd) || presetId !== PRESET_FALLBACK) return originalSelect.call(presets, sessionId, presetId);
         const access = await readAccess(ctx);
         const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;

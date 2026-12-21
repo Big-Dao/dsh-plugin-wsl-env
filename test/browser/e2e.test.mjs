@@ -160,6 +160,27 @@ test("the browser renders the host-mode warning with the shipped layout", async 
       paths: [],
     });
     assert.equal(await page.getByRole("status").count(), 0, "a WSL-preset session stays silent");
+
+    await render(page, {
+      slots: ["banner"],
+      summary: { cwd: WSL },
+      preset: "wsl-exec-host",
+      execHost: { id: "wsl-Ubuntu", cwd: "/home/you/proj" },
+      target: "wsl",
+      paths: [],
+    });
+    assert.equal(await page.getByRole("status").count(), 0, "a session bound to a WSL execution host stays silent");
+
+    await render(page, {
+      slots: ["banner"],
+      summary: { cwd: WSL },
+      preset: "wsl-exec-host",
+      target: "wsl",
+      paths: [],
+    });
+    const unbound = page.getByRole("status");
+    await unbound.waitFor({ state: "visible" });
+    assert.match(await unbound.innerText(), /无法绑定到这个 WSL UNC 工作区/);
   } finally {
     await page.close();
   }
@@ -339,12 +360,12 @@ test("the access prompt takes focus, traps Tab and restores focus on Escape", as
     await dialog.waitFor({ state: "visible" });
     /** @returns {Promise<string>} the focused element's text. */
     const focusedText = () => page.evaluate(() => String(/** @type {any} */ (globalThis).document.activeElement?.textContent ?? ""));
-    assert.equal(await focusedText(), "Remote WSL（推荐）", "the recommended choice takes focus on open");
+    assert.equal(await focusedText(), "在 WSL 内运行（推荐）", "the recommended choice takes focus on open");
 
     await page.keyboard.press("Tab");
     assert.equal(await focusedText(), "Windows 访问（经 9p 共享）", "Tab moves within the dialog");
     await page.keyboard.press("Shift+Tab");
-    assert.equal(await focusedText(), "Remote WSL（推荐）", "Shift+Tab cycles back");
+    assert.equal(await focusedText(), "在 WSL 内运行（推荐）", "Shift+Tab cycles back");
 
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });

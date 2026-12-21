@@ -16,7 +16,7 @@ import { mapRemoteWorkspaceLocalPath, mapRemoteWorkspaceLocalPathSync, RemoteWor
 const SIGNAL = new AbortController().signal;
 
 function fixture() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "dsh-remote-workspace-files-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "dsh-remote-workspace-files-")));
   const store = join(root, "store");
   const id = "0123456789abcdef";
   const placeholder = join(store, id, "project");
@@ -125,7 +125,7 @@ test("maps placeholder paths to their remote WSL paths and rejects invalid marke
 });
 
 test("reads placeholders from the legacy plugin store as a fallback", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "dsh-remote-workspace-legacy-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "dsh-remote-workspace-legacy-")));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = root;
   try {

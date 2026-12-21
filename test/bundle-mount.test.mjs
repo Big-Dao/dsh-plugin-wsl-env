@@ -55,6 +55,7 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env/policy-route",
   "dsh-plugin-wsl-env/run-code-guard",
   "dsh-plugin-wsl-env/preflight",
+  "dsh-plugin-wsl-env/preset-meta",
   "dsh-plugin-wsl-env/sandbox-provider",
   "dsh-plugin-wsl-env/shell-env",
   "dsh-plugin-wsl-env/status",

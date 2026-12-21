@@ -126,6 +126,10 @@
       "types": "./lib/preflight.d.ts",
       "default": "./lib/preflight.js"
     },
+    "./preset-meta": {
+      "types": "./lib/preset-meta.d.ts",
+      "default": "./lib/preset-meta.js"
+    },
     "./preflight/locale/en.json": "./locale/preflight/en.json",
     "./preflight/locale/zh.json": "./locale/preflight/zh.json",
     "./preflight/locale/ja.json": "./locale/preflight/ja.json",

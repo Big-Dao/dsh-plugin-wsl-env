@@ -16,6 +16,24 @@ were part of the record.
 
 ## [Unreleased]
 
+- **Confined sessions keep DNS when the Windows drive is masked.**
+  `interopVisibility: masked` / `maskWindowsDrive: true` shadowed all of
+  `/mnt` with an empty tmpfs, including WSL's own generated
+  `/mnt/wsl/resolv.conf`. The default `/etc/resolv.conf` symlink then dangled
+  and every confined command lost name resolution. The profile now re-binds
+  that generated file read-only after masking `/mnt`; the Windows drives and
+  the rest of `/mnt/wsl` stay hidden (#161).
+
+- **The WSL presets show English copy on a non-Chinese UI.**
+  The preset registry returns user-authored `name`/`description` verbatim, so
+  `preset-wsl` and `preset-wsl-exec-host` appeared in Chinese in an English
+  Harness. The new `wsl-preset-meta` row presents their shipped Chinese labels
+  in English when the app locale is not Chinese (for example
+  `Standard mode (WSL)`) and asks the client to reload the roster when the
+  language changes. Operator-customized metadata stays untouched, and
+  `pnpm run preset` now accepts `--display-name` and `--description` to pin
+  that copy while replacing the whole preset row (#160).
+
 ## [0.40.0] - 2026-12-21
 
 This release is new development against DSH's new experimental interfaces —

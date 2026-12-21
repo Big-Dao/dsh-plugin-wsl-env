@@ -1,6 +1,10 @@
 name: Cloud Desktop WSL Gate
 
 on:
+  schedule:
+    # Weekly drift check: a Windows runner image or upstream rc.4 change should
+    # surface without waiting for the next plugin commit.
+    - cron: "23 4 * * 1"
   workflow_dispatch:
   push:
     branches: [main]

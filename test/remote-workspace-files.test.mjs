@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { ExecHostError } from "@deepseek-ai/dsh-exec-host";
+import { WslRemoteWorkspaceFiles } from "../lib/exec-host-files.js";
 import { FsCodedError } from "../lib/fsio-text.js";
 import { mapRemoteWorkspaceLocalPath, mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceFilesRouter, RemoteWorkspaceMarkerError } from "../lib/remote-workspace-files.js";
 
@@ -27,7 +28,7 @@ function fixture() {
 }
 
 /**
- * @param {{ listDirError?: unknown }} [hooks]
+ * @param {{ listDirError?: unknown, statError?: unknown, lstatError?: unknown, readTextError?: unknown, readBytesError?: unknown }} [hooks]
  */
 function fakeRegistry(hooks = {}) {
   /** @type {Array<{ handle: string, args: any, options: any }>} */
@@ -41,11 +42,23 @@ function fakeRegistry(hooks = {}) {
       if (hooks.listDirError !== undefined) throw hooks.listDirError;
       return [{ name: "app.ts", type: "file", size: 3, target: { targetKey: "k", displayPath: "app.ts" } }];
     },
-    async stat() { return { version: "v1", type: "file", size: 3 }; },
+    async stat() {
+      if (hooks.statError !== undefined) throw hooks.statError;
+      return { version: "v1", type: "file", size: 3 };
+    },
     /** @param {string} path */
-    async lstat(path) { return { version: "v1", type: path.endsWith("link") ? "symlink" : "file", size: 3 }; },
-    async readText() { return "app"; },
-    async readBytes() { return Uint8Array.from([97, 112, 112]); },
+    async lstat(path) {
+      if (hooks.lstatError !== undefined) throw hooks.lstatError;
+      return { version: "v1", type: path.endsWith("link") ? "symlink" : "file", size: 3 };
+    },
+    async readText() {
+      if (hooks.readTextError !== undefined) throw hooks.readTextError;
+      return "app";
+    },
+    async readBytes() {
+      if (hooks.readBytesError !== undefined) throw hooks.readBytesError;
+      return Uint8Array.from([97, 112, 112]);
+    },
   };
   return {
     calls,
@@ -194,6 +207,81 @@ test("a missing remote file is FS_NOT_FOUND after an exec-host run fails remotel
         && error.cause === remote,
       "callers must see the remote filesystem code, not the transport wrapper",
     );
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("every remote read failure is normalized to the peer filesystem dialect", async () => {
+  const f = fixture();
+  try {
+    const local = join(f.placeholder, "src", "app.ts");
+    /**
+     * @param {Record<string, unknown>} hooks
+     * @param {(router: RemoteWorkspaceFilesRouter) => Promise<unknown>} call
+     * @returns {Promise<unknown>}
+     */
+    const rejected = async (hooks, call) => {
+      const router = new RemoteWorkspaceFilesRouter(/** @type {any} */ (fakeRegistry(hooks)), f.store);
+      /** @type {unknown} */
+      let caught;
+      try { await call(router); } catch (error) { caught = error; }
+      return caught;
+    };
+
+    const permission = new ExecHostError("stat denied", "EXEC_HOST_RUN_FAILED", {
+      remote: { name: "FsError", message: "EACCES: permission denied", code: "FS_PERMISSION_DENIED" },
+    });
+    const statFailure = await rejected({ statError: permission }, (router) => router.statPath(local, SIGNAL));
+    assert.ok(statFailure instanceof FsCodedError);
+    assert.equal(statFailure.code, "FS_PERMISSION_DENIED");
+    assert.equal(statFailure.cause, permission);
+
+    const sandbox = new ExecHostError("lstat denied", "EXEC_HOST_RUN_FAILED", {
+      remote: { name: "SandboxError", message: "sandbox denied", code: "SANDBOX_DENIED" },
+    });
+    const lstatFailure = await rejected({ lstatError: sandbox }, (router) => router.lstatPath(local, SIGNAL));
+    assert.ok(lstatFailure instanceof FsCodedError);
+    assert.equal(lstatFailure.code, "FS_SANDBOX_DENIED");
+    assert.equal(lstatFailure.message, "sandbox denied");
+
+    const exploded = new ExecHostError("read exploded", "EXEC_HOST_RUN_FAILED");
+    const textFailure = await rejected({ readTextError: exploded }, (router) => router.readText(local, { maxBytes: 10, signal: SIGNAL }));
+    assert.ok(textFailure instanceof FsCodedError);
+    assert.equal(textFailure.code, "FS_IO_ERROR");
+    assert.equal(textFailure.message, 'cannot read "/home/u/project/src/app.ts": read exploded');
+
+    const io = new ExecHostError("read failed", "EXEC_HOST_RUN_FAILED", {
+      remote: { name: "Error", message: "EIO: i/o failure", code: "EIO" },
+    });
+    const bytesFailure = await rejected({ readBytesError: io }, (router) => router.readBytes(local, { maxBytes: 10, signal: SIGNAL }));
+    assert.ok(bytesFailure instanceof FsCodedError);
+    assert.equal(bytesFailure.code, "FS_IO_ERROR");
+    assert.equal(bytesFailure.message, 'cannot read "/home/u/project/src/app.ts": read failed');
+
+    const abortedFailure = await rejected({ statError: new Error("late failure") }, (router) => router.statPath(local, AbortSignal.abort()));
+    assert.ok(abortedFailure instanceof FsCodedError);
+    assert.equal(abortedFailure.code, "FS_ABORTED");
+
+    const plain = "plain failure";
+    assert.equal(await rejected({ statError: plain }, (router) => router.statPath(local, SIGNAL)), plain);
+    const bare = new Error("bare failure");
+    assert.equal(await rejected({ statError: bare }, (router) => router.statPath(local, SIGNAL)), bare);
+    const already = new FsCodedError("already coded", "FS_NOT_FOUND");
+    assert.equal(await rejected({ statError: already }, (router) => router.statPath(local, SIGNAL)), already);
+    const unavailable = new ExecHostError("cannot confine", "SANDBOX_UNAVAILABLE");
+    assert.equal(await rejected({ statError: unavailable }, (router) => router.statPath(local, SIGNAL)), unavailable);
+    const refused = new ExecHostError("request refused", "EXEC_HOST_REQUEST_REFUSED");
+    assert.equal(await rejected({ statError: refused }, (router) => router.statPath(local, SIGNAL)), refused);
+    const emptyRemote = new ExecHostError("outer failure", "EXEC_HOST_RUN_FAILED", { remote: { name: "Error", message: "" } });
+    const emptyFailure = await rejected({ statError: emptyRemote }, (router) => router.statPath(local, SIGNAL));
+    assert.ok(emptyFailure instanceof FsCodedError);
+    assert.equal(emptyFailure.code, "FS_IO_ERROR");
+    assert.equal(emptyFailure.message, 'cannot stat "/home/u/project/src/app.ts": outer failure');
+
+    const direct = new WslRemoteWorkspaceFiles(/** @type {any} */ (fakeRegistry()), "wsl-ubuntu", "/home/u/project");
+    await assert.rejects(() => direct.runCommand([], ".", { signal: SIGNAL }), RangeError);
+    await assert.rejects(() => direct.runCommand(["rg", "bad\0arg"], ".", { signal: SIGNAL }), RangeError);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

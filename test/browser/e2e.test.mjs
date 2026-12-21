@@ -974,6 +974,8 @@ test("the remote WSL wizard browses, shows runtime progress, and creates a bound
     await chooser.getByRole("button", { name: /project/u }).click();
     await chooser.getByText("/home/you/project", { exact: true }).waitFor({ state: "visible" });
     const cwdInput = page.getByPlaceholder("/home/you/project", { exact: true });
+    assert.equal(await page.getByRole("textbox", { name: "WSL project directory", exact: true }).count(), 1);
+    assert.equal(await page.getByRole("combobox", { name: "WSL distro", exact: true }).count(), 1);
     assert.equal(await cwdInput.inputValue(), "/home/you/project");
     assert.equal(await create.isDisabled(), false);
 
@@ -1036,6 +1038,103 @@ test("the remote WSL wizard rolls a new workspace back when binding refuses", as
     const workspaces = await page.evaluate(() => /** @type {any} */ (globalThis).__E2E__.getServices().workspaces.list.getSnapshot());
     assert.equal(workspaces.items.length, 0, "the rolled-back workspace is absent from the catalog");
     assert.equal(await page.getByRole("button", { name: "Create and add workspace", exact: true }).isDisabled(), false);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the remote WSL wizard retries an installed-distro read failure and recovers", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["remoteEntry"],
+      remoteEntry: true,
+      locale: "en",
+      statusFailures: 1,
+      status: { distros: ["Ubuntu"], cached: [], running: [] },
+    });
+    const alert = page.getByRole("alert");
+    await alert.waitFor({ state: "visible" });
+    assert.match(await alert.innerText(), /Could not read installed WSL distros\./u);
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    const distro = page.getByRole("combobox", { name: "WSL distro" });
+    await distro.waitFor({ state: "visible" });
+    assert.deepEqual(await distro.locator("option").allTextContents(), ["Ubuntu"]);
+    const statusFetches = await page.evaluate(() => {
+      const fetches = /** @type {any} */ (globalThis).__E2E__.records.fetches;
+      return fetches.filter((/** @type {any} */ entry) => entry.url === "/api/wsl-env/status").length;
+    });
+    assert.equal(statusFetches, 2, "the first read failed and Retry issued a second read");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the remote WSL wizard reports a directory browse failure and stays usable", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["remoteEntry"],
+      remoteEntry: true,
+      locale: "en",
+      browse: "refuse",
+      status: { distros: ["Ubuntu"], cached: [], running: [] },
+    });
+    await page.getByRole("combobox", { name: "WSL distro" }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: /Browse/ }).click();
+    const alert = page.getByRole("alert");
+    await alert.waitFor({ state: "visible" });
+    assert.match(await alert.innerText(), /browse refused/u);
+    assert.equal(await page.getByRole("group", { name: "Choose a WSL directory" }).count(), 0);
+    await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
+    assert.equal(await page.getByRole("button", { name: "Create and add workspace", exact: true }).isDisabled(), false);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the remote WSL wizard explains a runtime checksum failure and still finishes creation", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["remoteEntry"],
+      remoteEntry: true,
+      locale: "en",
+      remoteCreateDelayMs: 1200,
+      status: { distros: ["Ubuntu"], cached: [], running: [] },
+      runtime: [{ distro: "Ubuntu", phase: "error", message: "sha256 mismatch in runtime archive" }],
+    });
+    await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
+    await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
+    await page.getByText(
+      "WSL runtime preparation failed: sha256 mismatch in runtime archive — The download failed its integrity check; retry to download it again.",
+      { exact: true },
+    ).waitFor({ state: "visible" });
+    await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
+    const recorded = await calls(page);
+    assert.deepEqual(recorded.openedSessions, ["s-remote-1"]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the remote WSL wizard reuses an existing placeholder instead of creating a duplicate workspace", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["remoteEntry"],
+      remoteEntry: true,
+      locale: "en",
+      status: { distros: ["Ubuntu"], cached: [], running: [] },
+      workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w-existing", path: REMOTE_PLACEHOLDER }] },
+    });
+    await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
+    await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
+    await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
+    const recorded = await calls(page);
+    assert.deepEqual(recorded.workspaceCreates, [], "the existing workspace was reused");
+    assert.deepEqual(recorded.sessionCreates, [{ workspaceId: "w-existing", agentPreset: "wsl-exec-host" }]);
+    assert.deepEqual(recorded.openedSessions, ["s-remote-1"]);
   } finally {
     await page.close();
   }
@@ -1127,6 +1226,32 @@ test("the browser maps closing-reply WSL links through a detected Windows drive 
     });
     assert.deepEqual(recorded.opened, [guide]);
     assert.equal(recorded.fetches.length, 1, "the mapped-drive view is fetched once for the strip");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the mapped-drive preview retries after a failed mapping read and then renders its links", async () => {
+  const page = await open();
+  try {
+    const mapping = { drive: "Z:", root: "Z:\\", distro: "Ubuntu-24.04", unc: "\\\\wsl.localhost\\Ubuntu-24.04" };
+    await render(page, {
+      slots: ["turnTail"],
+      locale: "en",
+      summary: { cwd: "\\\\wsl.localhost\\Ubuntu-24.04\\home\\alice\\project\\demo" },
+      turnText: "See [guide](/home/alice/project/demo/docs/guide.md).",
+      windowsPathsFailures: 1,
+      windowsPaths: { checkedAt: 42, mappings: [mapping] },
+    });
+    await page.waitForFunction(() => {
+      const fetches = /** @type {any} */ (globalThis).__E2E__.records.fetches;
+      return fetches.filter((/** @type {any} */ entry) => String(entry.url).startsWith("/api/wsl-env/windows-paths")).length >= 2;
+    }, undefined, { timeout: 5000 });
+    const strip = page.locator("section[data-wsl-windows-paths]");
+    await strip.waitFor({ state: "visible" });
+    const buttons = strip.getByRole("button");
+    assert.equal(await buttons.count(), 1);
+    assert.equal(await buttons.first().getAttribute("data-wsl-windows-path"), "Z:\\home\\alice\\project\\demo\\docs\\guide.md");
   } finally {
     await page.close();
   }

@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import { createClientCoverage, summarizeClientCoverage } from "./coverage.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WSL = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
@@ -41,10 +42,15 @@ const built = await build({
   platform: "browser",
   target: ["chrome120"],
   define: { "process.env.NODE_ENV": '"production"' },
+  alias: {
+    "decode-named-character-reference": join(HERE, "../../node_modules/decode-named-character-reference/index.js"),
+  },
+  sourcemap: "inline",
   logLevel: "silent",
 });
 const bundle = built.outputFiles?.[0]?.text;
 assert.ok(typeof bundle === "string" && bundle.length > 0, "esbuild produced the harness bundle");
+const clientCoverage = createClientCoverage(bundle);
 
 /** @type {import("playwright").Browser | undefined} */
 let browser;
@@ -84,6 +90,17 @@ before(async () => {
 after(async () => {
   await browser?.close();
   await new Promise((resolve) => server?.close(resolve));
+  const rows = clientCoverage.report();
+  const { text, violations } = summarizeClientCoverage(rows);
+  console.log(text);
+  if (violations.length > 0) {
+    for (const row of rows) {
+      const linePct = row.linesTotal === 0 ? 100 : row.linesCovered * 100 / row.linesTotal;
+      const functionPct = row.functionsTotal === 0 ? 100 : row.functionsCovered * 100 / row.functionsTotal;
+      console.log(`  ${row.file}: lines ${linePct.toFixed(1)}% (${row.linesCovered}/${row.linesTotal}), functions ${functionPct.toFixed(1)}% (${row.functionsCovered}/${row.functionsTotal})`);
+    }
+  }
+  assert.deepEqual(violations, [], `client coverage floors failed:\n${violations.join("\n")}`);
 });
 
 /**
@@ -96,6 +113,15 @@ const open = async (width = 1000) => {
   const page = await browser.newPage({ viewport: { width, height: 700 } });
   await page.goto(origin);
   await page.waitForFunction(() => Boolean(/** @type {any} */ (globalThis).__E2E__));
+  await page.coverage.startJSCoverage({ resetOnNavigation: false });
+  const close = page.close.bind(page);
+  page.close = async (options) => {
+    try {
+      clientCoverage.add(await page.coverage.stopJSCoverage());
+    } finally {
+      await close(options);
+    }
+  };
   return page;
 };
 

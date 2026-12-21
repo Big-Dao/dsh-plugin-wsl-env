@@ -1,0 +1,23 @@
+{
+  "line": 90,
+  "function": 78,
+  "files": {
+    "client/access-mode.js": { "line": 85, "function": 90 },
+    "client/access-prompt.js": { "line": 85, "function": 65 },
+    "client/access-store.js": { "line": 99, "function": 100 },
+    "client/catalogs.js": { "line": 99, "function": 100 },
+    "client/directory-flow.js": { "line": 99, "function": 30 },
+    "client/i18n.js": { "line": 99, "function": 90 },
+    "client/index.js": { "line": 95, "function": 80 },
+    "client/panel.js": { "line": 85, "function": 75 },
+    "client/policy-card.js": { "line": 90, "function": 80 },
+    "client/preset-consent.js": { "line": 50, "function": 50 },
+    "client/remote-workspace-display.js": { "line": 99, "function": 55 },
+    "client/remote-workspace-entry.js": { "line": 95, "function": 80 },
+    "client/remote-workspace-recovery.js": { "line": 99, "function": 100 },
+    "client/shared.js": { "line": 98, "function": 88 },
+    "client/ui.js": { "line": 95, "function": 90 },
+    "client/windows-link-model.js": { "line": 99, "function": 88 },
+    "client/windows-paths.js": { "line": 95, "function": 90 }
+  }
+}

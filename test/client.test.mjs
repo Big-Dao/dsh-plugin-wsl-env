@@ -427,9 +427,9 @@ const memoryStorage = (sandbox) => {
 
 /**
  * Load the client and expose the reminder slots with their real props.
- * @param {{ summary?: Record<string, unknown>, preset?: string | null, target?: string, paths?: string[], settings?: boolean | "throws", presets?: boolean, locale?: string, registerFactory?: boolean, slotSnapshot?: (root?: string) => unknown[] }} [options] - session summary, projected preset, configured target, recorded paths, how the settings service behaves, whether the preset service exists, the harness active language (absent keeps the historical Chinese fallback), and optional slot-health snapshot stubs.
+ * @param {{ summary?: Record<string, unknown>, preset?: string | null, execHost?: unknown, target?: string, paths?: string[], settings?: boolean | "throws", presets?: boolean, locale?: string, registerFactory?: boolean, slotSnapshot?: (root?: string) => unknown[] }} [options] - session summary, projected preset, projected execution host, configured target, recorded paths, how the settings service behaves, whether the preset service exists, the harness active language (absent keeps the historical Chinese fallback), and optional slot-health snapshot stubs.
  */
-const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", paths = [], settings = true, presets = true, locale, registerFactory = false, slotSnapshot } = {}) => {
+const accessHarness = ({ summary = {}, preset = "standard", execHost = null, target = "wsl", paths = [], settings = true, presets = true, locale, registerFactory = false, slotSnapshot } = {}) => {
   /** @type {Array<{ ns: string, patch: Record<string, unknown>, revision: unknown }>} */
   const updates = [];
   /** @type {Array<[string, string]>} */
@@ -441,6 +441,8 @@ const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", path
   const { module: client, sandbox } = loadClient();
   /** @type {{ value: string | null }} */
   const projection = { value: preset };
+  /** @type {{ value: unknown }} */
+  const execHostProjection = { value: execHost };
   /** @type {Record<string, unknown>} */
   const settingsService = settings === "throws"
     ? { describe: async () => { throw new Error("settings host unavailable"); } }
@@ -512,7 +514,7 @@ const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", path
     const element = slotOf(name).render({
       sessionId,
       useSessions: (/** @type {(state: any) => any} */ selector) => selector({ byId: { [sessionId]: summary } }),
-      useProjection: () => projection.value,
+      useProjection: (/** @type {string} */ key) => key === "workingDirectoryHost" ? execHostProjection.value : projection.value,
     });
     assert.equal(typeof element?.type, "function", `${name} renders a component`);
     return { element, ...mountComponent(element.type, element.props) };
@@ -521,6 +523,7 @@ const accessHarness = ({ summary = {}, preset = "standard", target = "wsl", path
     updates,
     selects,
     projection,
+    execHostProjection,
     sandbox,
     slotOf,
     /** @param {string} message - the refusal the next switch returns. */
@@ -727,6 +730,8 @@ test("the host-mode reminder stays hidden when the environment is right or unkno
     { name: "an absent projection", summary: { cwd: WSL }, preset: null },
     { name: "a subagent", summary: { cwd: WSL, origin: "subagent" }, preset: "standard" },
     { name: "a configured custom target", summary: { cwd: WSL }, preset: "linux", target: "linux" },
+    { name: "an experimental preset bound to a WSL host", summary: { cwd: WSL }, preset: "wsl-exec-host", execHost: { id: "wsl-Ubuntu", cwd: "/home/you/proj" } },
+    { name: "another preset bound to a WSL host", summary: { cwd: WSL }, preset: "standard", execHost: { id: "wsl-Ubuntu", cwd: "/home/you/proj" } },
   ]) {
     const harness = accessHarness(scenario);
     const banner = harness.banner();
@@ -734,6 +739,47 @@ test("the host-mode reminder stays hidden when the environment is right or unkno
     assert.equal(banner.current(), null, `${scenario.name} must not warn`);
     banner.unmount();
   }
+});
+
+test("an unbound experimental exec-host preset explains why it still runs on the host", async () => {
+  const harness = accessHarness({ summary: { cwd: WSL, blank: true }, preset: "wsl-exec-host" });
+  const banner = harness.banner();
+  await banner.settle();
+  const tree = banner.current();
+  const shown = texts(tree).join("\n");
+  assert.match(shown, /Windows 宿主模式/);
+  assert.match(shown, /WSL 执行主机（实验）/);
+  assert.match(shown, /无法绑定到这个 WSL UNC 工作区/);
+  click(tree, "切换为 WSL 模式");
+  harness.projection.value = "wsl";
+  await banner.settle();
+  assert.deepEqual(harness.selects, [["s1", "wsl"]], "the offered switch targets the configured WSL preset");
+  assert.equal(banner.current(), null);
+  banner.unmount();
+
+  const collapsed = accessHarness({ summary: { cwd: WSL }, preset: "wsl-exec-host" });
+  memoryStorage(collapsed.sandbox);
+  const reminder = collapsed.banner();
+  await reminder.settle();
+  const reminderShown = texts(reminder.current()).join("\n");
+  assert.match(reminderShown, /无法绑定到这个 WSL UNC 工作区/);
+  assert.match(reminderShown, /预设已锁定/);
+  assert.doesNotMatch(reminderShown, /本会话已固定为宿主模式/, "a started experimental-preset session names its locked preset, not a fictional host preset");
+  click(reminder.current(), "收起");
+  await reminder.settle();
+  const badge = collapsed.badge();
+  await badge.settle();
+  assert.match(String(badge.current()?.props?.title ?? ""), /无法绑定到这个 WSL UNC 工作区/);
+  badge.unmount();
+  reminder.unmount();
+});
+
+test("a non-WSL exec-host binding still counts as host mode", async () => {
+  const harness = accessHarness({ summary: { cwd: WSL }, preset: "standard", execHost: { id: "build-box", cwd: "/srv/app" } });
+  const banner = harness.banner();
+  await banner.settle();
+  assert.notEqual(banner.current(), null, "only a WSL execution host satisfies the reminder");
+  banner.unmount();
 });
 
 test("the reminder names the host environment and offers the fix that applies", async () => {

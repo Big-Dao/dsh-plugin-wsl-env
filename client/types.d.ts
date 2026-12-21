@@ -190,7 +190,7 @@ interface ClientPluginState {
 }
 
 type ClientServiceHost = { get: (name: string) => unknown };
-type ClientServiceError = { message?: string };
+type ClientServiceError = { message?: string; code?: string; details?: Record<string, unknown> };
 
 interface ClientSettingsNamespace {
   ns: string;

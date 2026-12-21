@@ -79,11 +79,19 @@ export function createAccessMode(react, { useTranslate, Btn }) {
    * @param {string} sessionId - the active session.
    * @param {UseSessions} useSessions - the slot's session-list hook.
    * @param {UseProjection} useProjection - the slot's projection hook.
-   * @returns {{ summary: ClientSessionSummary | undefined, state: { target: string, windowsAccess: boolean } | null }} the session summary and the reminder state (null while loading or correct).
+   * @returns {{ summary: ClientSessionSummary | undefined, state: { target: string, windowsAccess: boolean, execHostPreset: boolean } | null }} the session summary and the reminder state (null while loading or correct).
    */
   const useHostMode = (ctx, sessionId, useSessions, useProjection) => {
     const summary = useSessions((state) => state.byId[sessionId]);
     const preset = useProjection("agentPreset");
+    let execHost;
+    try {
+      execHost = useProjection("workingDirectoryHost");
+    } catch {
+      // Older hosts may not expose the execution-host projection; without it
+      // the reminder keeps its historical preset-only behavior.
+      execHost = null;
+    }
     const cwd = summary?.cwd;
     const [access, setAccess] = useState(/** @type {ClientAccess | null} */ (null));
 
@@ -122,7 +130,7 @@ export function createAccessMode(react, { useTranslate, Btn }) {
       summary,
       state: access === null
         ? null
-        : hostModeOf({ cwd, preset, target: access.target, paths: access.paths, subagent }),
+        : hostModeOf({ cwd, preset, target: access.target, paths: access.paths, subagent, execHost }),
     };
   };
 
@@ -213,6 +221,9 @@ export function createAccessMode(react, { useTranslate, Btn }) {
         h("div", { style: styles.accessBannerText },
           t("banner.text", { distro: distroOf(summary?.cwd) ?? t("banner.wslFallback") }),
           state.windowsAccess ? t("banner.recorded") : null),
+        state.execHostPreset
+          ? h("div", { style: styles.accessBannerText }, t("banner.execHostUnbound"))
+          : null,
         notice === null ? null : h(
           "div",
           { style: notice.kind === "ok" ? styles.noticeOk : styles.notice },
@@ -229,7 +240,7 @@ export function createAccessMode(react, { useTranslate, Btn }) {
           ? h(Btn, { label: t("banner.openLater"), onClick: () => { void forgetWindowsAccess(); } })
           : null,
         !blank && !state.windowsAccess
-          ? h("span", { style: styles.hint }, t("banner.locked"))
+          ? h("span", { style: styles.hint }, t(state.execHostPreset ? "banner.execHostLocked" : "banner.locked"))
           : null,
         h(Btn, { label: t("banner.collapse"), small: true, onClick: collapse }),
       ),
@@ -255,7 +266,7 @@ export function createAccessMode(react, { useTranslate, Btn }) {
       "span",
       {
         style: styles.accessBadge,
-        title: t("badge.title", { distro: distroOf(summary?.cwd) ?? t("banner.wslFallback") }),
+        title: t(state.execHostPreset ? "badge.execHostTitle" : "badge.title", { distro: distroOf(summary?.cwd) ?? t("banner.wslFallback") }),
       },
       t("badge.text"),
     );

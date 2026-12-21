@@ -195,12 +195,13 @@ const render = (config = {}) => {
   const wanted = config.slots ?? ["banner"];
   const summary = config.summary ?? {};
   const projection = { value: config.preset ?? "standard" };
+  const execHostProjection = { value: config.execHost ?? null };
   const sessionId = config.sessionId ?? "s1";
   /** @type {any} */
   const props = {
     sessionId,
     useSessions: (/** @type {(state: any) => any} */ selector) => selector({ byId: { [sessionId]: summary } }),
-    useProjection: () => projection.value,
+    useProjection: (/** @type {string} */ name) => name === "workingDirectoryHost" ? execHostProjection.value : projection.value,
   };
   /** @type {{ url: string, method: string, body: unknown }[]} */
   window.fetch = async (/** @type {any} */ input, /** @type {any} */ init = {}) => {

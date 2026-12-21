@@ -638,7 +638,8 @@ test("web-ui-smoke helpers extract web URL, parse args, and format reports", () 
   assert.match(smokeSource, /name:\s*"policy-card"/);
   assert.match(smokeSource, /name:\s*"policy-save"/);
   assert.match(smokeSource, /name:\s*"remote-workspace-flow"/);
-  assert.match(smokeSource, /Add a folder on another machine\|添加其他机器上的文件夹/);
+  assert.match(smokeSource, /Remote WSL/);
+  assert.match(smokeSource, /远程 WSL/);
 });
 
 test("dismissOnboardingModals clicks onboarding buttons until #root.inert clears and ignores picker dialogs", async () => {

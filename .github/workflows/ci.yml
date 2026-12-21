@@ -119,9 +119,19 @@ jobs:
       # covered by test/provider.test.mjs; `lib/picker.js`, `lib/auto-preset.js`
       # and `lib/shell-env.js` still belong to the probes.
       - run: pnpm run test:coverage
+        env:
+          DSH_COVERAGE_LCOV_OUT: coverage/lcov.info
       # The gate writes the per-module table into $GITHUB_STEP_SUMMARY itself
       # (scripts/coverage-gate.mjs), so the report is readable on the run page
       # without opening the logs.
+      - name: Upload lcov evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-lcov
+          path: coverage/lcov.info
+          if-no-files-found: warn
+          retention-days: 14
 
   # A fix is only evidence-backed when the test it brought along was red
   # before it (scripts/assert-red-before.mjs). The unit suite answers "is the
@@ -188,6 +198,16 @@ jobs:
             node --input-type=module -e "import { chromium } from 'playwright'; const browser = await chromium.launch(); await browser.close();"
           fi
       - run: pnpm run test:browser
+        env:
+          DSH_CLIENT_COVERAGE_REPORT: coverage/client-coverage.json
+      - name: Upload browser client coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: browser-client-coverage
+          path: coverage/client-coverage.json
+          if-no-files-found: warn
+          retention-days: 14
 
   # The native agent is a separate codebase (std-only Rust) with its own wire
   # behaviour; the plugin's Node suite never compiles it. This job builds the

@@ -19,6 +19,7 @@
  * @module test/browser/e2e
  */
 import assert from "node:assert/strict";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,6 +94,16 @@ after(async () => {
   const rows = clientCoverage.report();
   const { text, violations } = summarizeClientCoverage(rows);
   console.log(text);
+  const summary = process.env.GITHUB_STEP_SUMMARY;
+  if (summary !== undefined && summary.length > 0) {
+    mkdirSync(dirname(summary), { recursive: true });
+    appendFileSync(summary, `### Browser client coverage\n\n${text}\n\n${violations.length === 0 ? "All client coverage floors met." : violations.join("\n")}\n`);
+  }
+  const report = process.env.DSH_CLIENT_COVERAGE_REPORT?.trim();
+  if (report !== undefined && report.length > 0) {
+    mkdirSync(dirname(report), { recursive: true });
+    writeFileSync(report, `${JSON.stringify({ text, violations, rows }, null, 2)}\n`, "utf8");
+  }
   if (violations.length > 0) {
     for (const row of rows) {
       const linePct = row.linesTotal === 0 ? 100 : row.linesCovered * 100 / row.linesTotal;

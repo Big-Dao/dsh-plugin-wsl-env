@@ -50,6 +50,9 @@ test/probe/.scratch/
 # Install E2E scratch: packed tarballs, npm cache and logs.
 test/e2e/.scratch/
 
+# Coverage evidence uploaded by CI (lcov and client-coverage JSON).
+coverage/
+
 # Peer-canary run summary (written by scripts/peer-canary.mjs).
 canary-summary.md
 

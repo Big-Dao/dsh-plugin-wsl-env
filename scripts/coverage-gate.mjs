@@ -30,7 +30,7 @@
  * through unchanged.
  */
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -237,6 +237,17 @@ child.on("close", async (code) => {
     }
     console.log("coverage-gate: every shipped module is measured or allowlisted, and every measured module clears the floors");
   } finally {
+    const evidencePath = process.env.DSH_COVERAGE_LCOV_OUT?.trim();
+    if (evidencePath !== undefined && evidencePath.length > 0 && existsSync(lcovPath)) {
+      try {
+        mkdirSync(dirname(evidencePath), { recursive: true });
+        copyFileSync(lcovPath, evidencePath);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.error(`coverage-gate: cannot preserve lcov evidence at ${evidencePath}: ${detail}`);
+        process.exitCode = 1;
+      }
+    }
     rmSync(lcovPath, { force: true });
   }
 });

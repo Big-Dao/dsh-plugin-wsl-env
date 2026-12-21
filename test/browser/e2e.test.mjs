@@ -1177,6 +1177,54 @@ test("the remote WSL wizard reuses an existing placeholder instead of creating a
   }
 });
 
+test("the remote WSL wizard renders an empty-distro state without enabling creation", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["remoteEntry"],
+      remoteEntry: true,
+      locale: "en",
+      status: { distros: [], cached: [], running: [] },
+    });
+    await page.getByText("No installed WSL distros were found on this host.", { exact: true }).waitFor({ state: "visible" });
+    assert.equal(await page.getByRole("combobox", { name: "WSL distro" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: /Browse/ }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Create and add workspace", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("alert").count(), 0, "an empty list is not an error");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the remote WSL wizard fits a narrow viewport without horizontal overflow", async () => {
+  const page = await open(420);
+  try {
+    await render(page, {
+      slots: ["remoteEntry"],
+      remoteEntry: true,
+      locale: "en",
+      status: { distros: ["Ubuntu-24.04"], cached: [], running: [] },
+    });
+    await page.getByRole("combobox", { name: "WSL distro" }).waitFor({ state: "visible" });
+    const metrics = await page.evaluate(() => {
+      const doc = /** @type {any} */ (globalThis).document;
+      const slot = doc.getElementById("slot-remoteEntry");
+      return {
+        viewport: /** @type {any} */ (globalThis).innerWidth,
+        documentWidth: doc.documentElement.scrollWidth,
+        slotWidth: slot?.getBoundingClientRect().width ?? 0,
+        slotScroll: slot?.scrollWidth ?? 0,
+        slotClient: slot?.clientWidth ?? 0,
+      };
+    });
+    assert.ok(metrics.slotWidth <= 420, `the wizard stays inside the viewport (${metrics.slotWidth}px)`);
+    assert.ok(metrics.documentWidth <= metrics.viewport + 1, `the document does not scroll horizontally (${metrics.documentWidth}px > ${metrics.viewport}px)`);
+    assert.ok(metrics.slotScroll <= metrics.slotClient + 1, `the wizard does not overflow horizontally (${metrics.slotScroll}px > ${metrics.slotClient}px)`);
+  } finally {
+    await page.close();
+  }
+});
+
 test("the installed display adapter maps remote snapshots and rewrites Open in app and desktop file paths", async () => {
   const page = await open();
   try {

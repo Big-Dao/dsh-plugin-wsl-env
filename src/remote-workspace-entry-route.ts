@@ -113,10 +113,29 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
     const dispose = connection.fetch.register({ path: REMOTE_WORKSPACE_ENTRY_PATH, methods: ["POST"], requestBody: "buffered", fetch: handler });
     const bindHandler = createRemoteWorkspaceBindHandler({ allowedHosts: hostList, bind: async (sessionId, host, remoteCwd) => {
       // Resolve lazily: the Host services may mount after this route row.
-      const sessions = (ctx.get?.("sessions") ?? scope.get?.("sessions")) as { get?: (id: string) => unknown } | undefined;
-      const hosts = (ctx.get?.("toolExecHosts") ?? scope.get?.("toolExecHosts")) as { set?: (session: unknown, target: { host: string; cwd: string }) => Promise<unknown> } | undefined;
-      if (typeof sessions?.get !== "function" || typeof hosts?.set !== "function") throw new Error("execution-host session binding is unavailable");
+      const lookup = (name: string) => ctx.get?.(name) ?? scope.get?.(name);
+      const sessions = lookup("sessions") as { get?: (id: string) => unknown } | undefined;
+      if (typeof sessions?.get !== "function") throw new Error("execution-host session binding is unavailable");
       const session = sessions.get(sessionId); if (session === undefined) throw new Error(`Session ${JSON.stringify(sessionId)} is not live`);
+      // Official remote workspaces record both the allowed host list and the
+      // Session's current host through execHostPolicy. Keep the legacy
+      // toolExecHosts path only for hosts that predate that service.
+      const policy = lookup("execHostPolicy") as {
+        setAllowedHosts?: (session: unknown, hosts: readonly { kind: "exec-host"; id: string; cwd: string }[]) => void;
+        setCurrentHost?: (agent: unknown, host: { kind: "exec-host"; id: string; cwd: string }, signal?: AbortSignal) => Promise<void>;
+      } | undefined;
+      if (typeof policy?.setAllowedHosts === "function" && typeof policy.setCurrentHost === "function") {
+        const agents = lookup("agents") as { get?: (id: string) => unknown } | undefined;
+        if (typeof agents?.get !== "function") throw new Error("execution-host session binding is unavailable");
+        const agent = agents.get(sessionId);
+        if (agent === undefined) throw new Error(`Session ${JSON.stringify(sessionId)} has no live Agent for execution-host binding`);
+        const target = { kind: "exec-host" as const, id: host, cwd: remoteCwd };
+        policy.setAllowedHosts(session, [target]);
+        await policy.setCurrentHost(agent, target);
+        return;
+      }
+      const hosts = lookup("toolExecHosts") as { set?: (session: unknown, target: { host: string; cwd: string }) => Promise<unknown> } | undefined;
+      if (typeof hosts?.set !== "function") throw new Error("execution-host session binding is unavailable");
       await hosts.set(session, { host, cwd: remoteCwd });
     } });
     const disposeBind = connection.fetch.register({ path: REMOTE_WORKSPACE_BIND_PATH, methods: ["POST"], requestBody: "buffered", fetch: bindHandler });

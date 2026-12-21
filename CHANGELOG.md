@@ -48,6 +48,12 @@ were part of the record.
   `<store>/.git` while walking up from a placeholder. These are not broken
   placeholders: the mapper now leaves them for the ordinary local filesystem
   (where they are absent) instead of throwing a marker-directory mismatch.
+- **Remote WSL session binding prefers the official `execHostPolicy` API.**
+  The experimental remote-workspace route now records both the Session's
+  allowed execution host and its current host through
+  `setAllowedHosts()` / `setCurrentHost()` when the newer official policy
+  service is mounted. Hosts that only expose the legacy `toolExecHosts`
+  service keep working through the existing fallback.
 - **The default remote-workspace store now matches the official bundle.**
   Empty `remoteWorkspaceStore` resolves to
   `$DSH_HOME/data/client-ui-exec-host/workspaces`. Placeholders already

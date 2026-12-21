@@ -109,6 +109,20 @@ test("release: publish waits for the candidate smoke and only a tag push publish
   }
 });
 
+test("release: publishing waits for the tagged commit's CI push run and checks the preset snapshot", () => {
+  const release = workflows.get("release.yml");
+  assert.ok(release);
+  assert.ok(release.jobs.publish.needs.includes("ci-green"), "publish requires the main CI run");
+  const job = release.jobs["ci-green"];
+  assert.ok(job, "the CI status gate job exists");
+  assert.match(String(job.if), /github\.event_name == 'push'/u, "the dry run does not require a main push run");
+  assert.equal(job.permissions.actions, "read", "the status gate may only read Actions runs");
+  const run = runsOf(job).join("\n");
+  assert.match(run, /gh run list --workflow=ci\.yml --commit "\$GITHUB_SHA" --event push --branch main/u);
+  assert.match(run, /gh run watch "\$run_id" --interval 15 --exit-status/u);
+  assert.match(runsOf(release.jobs.gates).join("\n"), /pnpm run check:preset-release/u);
+});
+
 test("ci: a newer push obsoletes the older run, and the Windows leg stays in the matrix", () => {
   const ci = workflows.get("ci.yml");
   assert.ok(ci);

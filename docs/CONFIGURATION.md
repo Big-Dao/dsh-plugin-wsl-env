@@ -92,7 +92,10 @@ Layer B plan `docs/superpowers/plans/2026-12-20-layer-b-convergence.md` (not
 shipped in the npm package).
 `file-reference-wsl` also reads the same `remoteWorkspaceStore`, so `@` file
 references for a remote placeholder workspace use the routed root `ctx.fs`
-index; keep that store equal to `client-ui-exec-host.workspaces`.
+index; the empty default now points at the same
+`$DSH_HOME/data/client-ui-exec-host/workspaces` as the official
+`client-ui-exec-host.workspaces`. Placeholders already registered under the old
+`$DSH_HOME/remote-workspaces` stay readable for compatibility.
 `wsl-shell-env` reads the same key to derive the distro from the placeholder
 marker and contributes `DSH_WSL_DISTRO`/home/shell/ports facts.
 `wsl-preflight` reads the same key and runs the same bwrap/session-sandbox
@@ -294,7 +297,7 @@ field value uses its schema default.
 | `socketIsolation` | `off` (shipped) | Same stance for the routed root's per-policy confined resident. See [Socket isolation](#socket-isolation). |
 | `restrictToDistro` | `true` (shipped) | Refuse paths in another distro's share when `distro` is pinned. |
 | `watchMaxDepth` | `0` (shipped) | Watch the full tree. A positive depth uses bounded polling. |
-| `remoteWorkspaceStore` | `''` | Remote-workspace placeholder store. Empty selects `$DSH_HOME/remote-workspaces` (or `~/.dsh/remote-workspaces`); set an explicit path to override. Root `ctx.fs` routes stat/lstat/list/reads under its placeholders to the WSL execution host, refuses writes and polls watch with a bounded interval; ordinary local paths and WSL UNC are unaffected. |
+| `remoteWorkspaceStore` | `''` | Remote-workspace placeholder store. Empty selects the same `$DSH_HOME/data/client-ui-exec-host/workspaces` as the official bundle (or `~/.dsh/data/client-ui-exec-host/workspaces`); set an explicit path to override. The old plugin `$DSH_HOME/remote-workspaces` remains a read-compatible fallback so existing registered workspaces keep working. Root `ctx.fs` routes stat/lstat/list/reads under its placeholders to the WSL execution host, refuses writes and polls watch with a bounded interval; ordinary local paths and WSL UNC are unaffected. |
 | `distroCwd` | `''` | Default distro workdir; empty uses the distro user's home. |
 | `cwd` | `process.cwd()` | Working directory for the host filesystem backend. |
 | `diffBasisMaxBytes` | `10485760` | Shared overwrite-diff limit for the host and routed backends. |

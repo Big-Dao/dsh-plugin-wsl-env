@@ -77,8 +77,9 @@ Layer B 只接受 WSL 原生目录：显式 `environment-wsl` 的 `cwd` 与
 不匹配。收敛目标与阶段见仓库内的 Layer B 计划
 `docs/superpowers/plans/2026-12-20-layer-b-convergence.zh.md`（不随 npm 包分发）。
 `file-reference-wsl` 也读取同名的 `remoteWorkspaceStore`，使远程占位工作区的
-`@` 文件引用通过根 `ctx.fs` 的远程索引取数；三处 store 应与官方
-`client-ui-exec-host.workspaces` 保持一致。
+`@` 文件引用通过根 `ctx.fs` 的远程索引取数；空配置现在指向与官方
+`client-ui-exec-host.workspaces` 相同的 `$DSH_HOME/data/client-ui-exec-host/workspaces`。
+已登记在旧 `$DSH_HOME/remote-workspaces` 下的占位仍可读取，保持向后兼容。
 `wsl-shell-env` 的同名键也会从占位 marker 推导发行版，为远程会话提供
 `DSH_WSL_DISTRO` / home / shell / ports 等环境事实。
 `wsl-preflight` 读取同名键，对远程占位会话执行与 WSL UNC 会话相同的
@@ -217,7 +218,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `socketIsolation` | `off`（shipped） | 路由根平面按策略创建的受限 resident 使用同一 socket 姿态。见 [Socket isolation](#socket-isolation)。 |
 | `restrictToDistro` | `true`（shipped） | `distro` 被固定时，拒绝属于其他发行版共享的路径。 |
 | `watchMaxDepth` | `0`（shipped） | 监视整棵树。正值深度使用有界轮询。 |
-| `remoteWorkspaceStore` | `''` | 远程工作区内部占位 store；空值使用 `$DSH_HOME/remote-workspaces`（未设 DSH_HOME 时为 `~/.dsh/remote-workspaces`），显式路径可覆盖。根 `ctx.fs` 对其中占位路径的 stat/lstat/list/读取改走 WSL execution host，写操作拒绝，watch 使用有界轮询；普通本地路径与 WSL UNC 不受影响。 |
+| `remoteWorkspaceStore` | `''` | 远程工作区占位 store；空值使用与官方一致的 `$DSH_HOME/data/client-ui-exec-host/workspaces`（未设 DSH_HOME 时为 `~/.dsh/data/client-ui-exec-host/workspaces`），显式路径可覆盖。旧插件的 `$DSH_HOME/remote-workspaces` 作为只读兼容回退仍会被识别，使已登记工作区继续可用。根 `ctx.fs` 对其中占位路径的 stat/lstat/list/读取改走 WSL execution host，写操作拒绝，watch 使用有界轮询；普通本地路径与 WSL UNC 不受影响。 |
 | `distroCwd` | `''` | 默认发行版工作目录；空则使用发行版用户家目录。 |
 | `cwd` | `process.cwd()` | 宿主文件系统后端的工作目录。 |
 | `diffBasisMaxBytes` | `10485760` | 宿主与被路由后端共享的覆盖写入 diff 上限。 |

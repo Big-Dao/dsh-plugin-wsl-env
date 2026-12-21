@@ -103,6 +103,48 @@ test("maps placeholder paths to their remote WSL paths and rejects invalid marke
   }
 });
 
+test("reads placeholders from the legacy plugin store as a fallback", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-remote-workspace-legacy-"));
+  const previous = process.env.DSH_HOME;
+  process.env.DSH_HOME = root;
+  try {
+    const id = "1111111111111111";
+    const legacyStore = join(root, "remote-workspaces");
+    const placeholder = join(legacyStore, id, "project");
+    mkdirSync(placeholder, { recursive: true });
+    writeFileSync(join(legacyStore, `${id}.json`), JSON.stringify({
+      host: "wsl-ubuntu", cwd: "/home/u/legacy", directory: "project",
+    }));
+    const configuredStore = join(root, "data", "client-ui-exec-host", "workspaces");
+    const expected = {
+      host: "wsl-ubuntu",
+      cwd: "/home/u/legacy",
+      directory: "project",
+      relativePath: "",
+      remotePath: "/home/u/legacy",
+    };
+    assert.deepEqual(await mapRemoteWorkspaceLocalPath(configuredStore, placeholder), expected);
+    assert.deepEqual(mapRemoteWorkspaceLocalPathSync(configuredStore, placeholder), expected);
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("ancestor .git probes inside the store are not treated as broken placeholders", async () => {
+  const f = fixture();
+  try {
+    const idDirectory = join(f.store, f.id);
+    for (const probe of [join(idDirectory, ".git"), join(f.store, ".git"), idDirectory, join(idDirectory, "missing")]) {
+      assert.equal(await mapRemoteWorkspaceLocalPath(f.store, probe), undefined, probe);
+      assert.equal(mapRemoteWorkspaceLocalPathSync(f.store, probe), undefined, probe);
+    }
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test("router sends placeholder file operations to the mapped WSL host and root", async () => {
   const f = fixture();
   try {

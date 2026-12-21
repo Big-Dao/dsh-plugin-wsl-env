@@ -36,6 +36,35 @@ were part of the record.
   `pnpm run preset` now accepts `--display-name` and `--description` to pin
   that copy while replacing the whole preset row (#160).
 
+- **Placeholders under the official store keep the experimental WSL preset.**
+  The client-side placeholder check only matched the legacy
+  `remote-workspaces\<id>\<dir>` shape, so sessions created in the new official
+  `data\client-ui-exec-host\workspaces\<id>\<dir>` store fell back to the
+  standard preset and ran `bash` on Windows PowerShell while file tools still
+  read WSL. Both store shapes are now recognized, so new sessions and preset
+  selection use `wsl-exec-host`.
+- **Ancestor `.git` probes inside the remote-workspace store no longer fail a turn.**
+  Git-root and skill discovery may look at `<store>/<id>/.git` or
+  `<store>/.git` while walking up from a placeholder. These are not broken
+  placeholders: the mapper now leaves them for the ordinary local filesystem
+  (where they are absent) instead of throwing a marker-directory mismatch.
+- **The default remote-workspace store now matches the official bundle.**
+  Empty `remoteWorkspaceStore` resolves to
+  `$DSH_HOME/data/client-ui-exec-host/workspaces`. Placeholders already
+  registered under the old plugin `$DSH_HOME/remote-workspaces` remain readable
+  through a compatibility fallback, so existing workspaces keep working.
+
+## [0.40.0] - 2026-12-21
+
+This release is new development against DSH's new experimental interfaces —
+the official `execHosts` / bound-tools execution-host protocol and its
+remote-workspace seams exposed in DSH `0.3.0-rc.4`. The plugin now ships an
+opt-in "Remote WSL (experimental)" workspace flow with a staged wizard, remote
+file/search/terminal/change bridges, and a managed Linux Electron runtime,
+while the stable WSL-ENV path is unchanged. Because these DSH interfaces are
+experimental, the remote-workspace flow stays opt-in and labelled
+experimental; its validation scope and remaining limits are recorded in
+[LIMITATIONS.md](docs/LIMITATIONS.md).
 ### Added
 
 - **Mapped Windows drives become clickable preview links.** The new `wsl-windows-paths` row detects drive letters mapped to WSL distribution roots, serves the live view at `GET /api/wsl-env/windows-paths`, and gives WSL sessions one runtime-context note naming the mapped drive for user-facing Markdown links. The chat adds an additive strip under each completed reply for links whose WSL spellings were not rewritten: each chip shows the mapped `Z:\…` path and opens it in the ordinary right-sidebar document preview. The root `fs-routing` resolver now also keeps explicit Windows drive/UNC inputs on the host backend when the session cwd is a WSL UNC, so a mapped preview path does not get sent to the Linux backend. No mapping or a failed probe leaves links unchanged.

@@ -34,7 +34,9 @@ pnpm run test:coverage
 pnpm run test:browser   # once: pnpm exec playwright install chromium
 ```
 
-The release workflow runs all three before it publishes.
+The release workflow runs all three, plus `check:preset-release`, before it
+publishes. It also waits for the tagged commit's push `CI` run on `main` to
+finish green: a tag on a red or not-yet-tested commit cannot publish.
 
 The local gates are not the hosted ones. Before cutting a release, read the
 conclusion of the latest `CI` run on `main`: a green checkout on top of a red
@@ -200,8 +202,12 @@ in this order:
    candidate blocks the release.
 3. Runs the source gates in the separate read-only `gates` job, in parallel
    with the Windows smoke: `pnpm test`, `pnpm run test:coverage`, the browser
-   suite, and the shipped x86_64 and aarch64 native-agent tests (the latter
-   under QEMU). Keeping this job away from publish means the write/OIDC
+   suite, `check:preset-release`, and the shipped x86_64 and aarch64
+   native-agent tests (the latter under QEMU). In parallel, `ci-green` waits
+   for the tagged commit's push `CI` run on `main` to succeed, so the full
+   hosted matrix (including Windows unit, red-before, containers, the bwrap
+   security suite and reproducible native packages) is part of publishing.
+   Keeping these jobs away from publish means the write/OIDC
    credentials never sit beside test code, and a red gate is reported without
    waiting for the 45-minute Windows job.
 4. Downloads the `candidate-package` artifact, verifies its sha512 integrity

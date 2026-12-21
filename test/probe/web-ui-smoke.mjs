@@ -432,43 +432,55 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
           await page.waitForTimeout(150);
         }
         await dismissOnboardingModals(page, timeoutMs);
-        const action = page.getByRole("button", {
-          name: /^(Add a folder on another machine|添加其他机器上的文件夹)$/u,
-        }).first();
-        await action.waitFor({ state: "visible", timeout: timeoutMs });
-        await clickThroughOnboarding(page, action, timeoutMs);
-        const flowTitle = /^(Add a folder on another machine|添加其他机器上的文件夹)$/u;
         const workspacePath = process.env.DSH_WEB_REMOTE_WORKSPACE_PATH?.trim() || "/home/wsluser/dsh-remote-smoke";
         const leaf = workspacePath.split("/").filter(Boolean).at(-1) ?? "dsh-remote-smoke";
-        const openButton = page.getByRole("button", { name: /^(Open|打开)$/u }).first();
+        const entry = page.getByRole("button", {
+          name: /^(Remote WSL \(experimental\)|远程 WSL（实验）)$/u,
+        }).first();
+        await entry.waitFor({ state: "visible", timeout: timeoutMs });
+        await clickThroughOnboarding(page, entry, timeoutMs);
+        await page.getByText(/^(Remote WSL workspace \(experimental\)|远程 WSL 工作区（实验）)$/u).first().waitFor({ state: "visible", timeout: timeoutMs });
+        const distroSelect = page.getByRole("combobox", { name: /^(WSL distro|WSL 发行版)$/u }).first();
+        await distroSelect.waitFor({ state: "visible", timeout: timeoutMs });
+        if (distro.length > 0) await distroSelect.selectOption({ label: distro });
+        const cwdInput = page.getByPlaceholder("/home/you/project", { exact: true });
+        await cwdInput.waitFor({ state: "visible", timeout: timeoutMs });
+        await cwdInput.fill(workspacePath);
+        const create = page.getByRole("button", {
+          name: /^(Create and add workspace|创建并添加工作区)$/u,
+        }).first();
+        await create.waitFor({ state: "visible", timeout: timeoutMs });
+        if (await create.isDisabled()) throw new Error("Create and add workspace is disabled");
+        await clickThroughOnboarding(page, create, timeoutMs);
         const deadline = Date.now() + timeoutMs;
-        let browserReady = false;
+        let completed = false;
         while (Date.now() < deadline) {
-          if (await openButton.isVisible().catch(() => false)) {
-            browserReady = true;
+          const text = await page.locator("body").innerText();
+          if (text.includes(`Workspace and remote session created. ${workspacePath}`)
+            || text.includes(`工作区和远程会话已创建。 ${workspacePath}`)) {
+            completed = true;
             break;
           }
-          const hostList = page.getByRole("dialog", { name: flowTitle, exact: true });
-          if (await hostList.isVisible().catch(() => false)) {
-            const hostButton = hostList.locator("li button").first();
-            if (await hostButton.count() > 0) await clickThroughOnboarding(page, hostButton, timeoutMs);
+          if (await page.getByText(new RegExp(leaf, "u")).first().isVisible().catch(() => false)) {
+            completed = true;
+            break;
           }
           await page.waitForTimeout(200);
         }
-        if (!browserReady) throw new Error("the execution-host folder browser did not open");
-        const browser = page.locator('[role="dialog"]').filter({ has: openButton }).first();
-        await browser.getByRole("button", { name: /^(Edit path|编辑路径)$/u }).click();
-        const pathInput = browser.getByRole("textbox", { name: /^(Edit path|编辑路径)$/u });
-        await pathInput.fill(workspacePath);
-        await pathInput.press("Enter");
-        await browser.getByRole("button", { name: "probe-child", exact: true }).waitFor({ state: "visible", timeout: timeoutMs });
-        await openButton.click();
-        await browser.waitFor({ state: "detached", timeout: timeoutMs });
-        await page.getByRole("treeitem").filter({ hasText: new RegExp(leaf, "u") }).first().waitFor({ state: "visible", timeout: timeoutMs });
-        await page.locator("[data-exec-host-mark]").first().waitFor({ state: "visible", timeout: timeoutMs });
-        results.push({ name: "remote-workspace-flow", ok: true, detail: `created and opened ${workspacePath} through the official execution-host flow` });
+        if (!completed) throw new Error("the remote workspace wizard neither reported completion nor showed the workspace");
+        await page.getByText(new RegExp(leaf, "u")).first().waitFor({ state: "visible", timeout: timeoutMs });
+        const health = /** @type {any} */ (await page.evaluate(async () => {
+          const response = await fetch("/api/wsl-env/status", { headers: { accept: "application/json" } });
+          return response.json();
+        }));
+        const hosts = health?.remoteWorkspaces?.hosts;
+        if (!Array.isArray(hosts) || !hosts.some((host) => typeof host === "string" && host.startsWith("wsl-"))) {
+          throw new Error(`remote workspace health has no registered WSL host: ${JSON.stringify(hosts)}`);
+        }
+        results.push({ name: "remote-workspace-flow", ok: true, detail: `created ${workspacePath} and opened a Session; WSL hosts: ${hosts.join(", ")}` });
       } catch (error) {
-        results.push({ name: "remote-workspace-flow", ok: false, detail: messageOf(error) });
+        const alerts = await page.locator('[role="alert"]').allTextContents().catch(() => []);
+        results.push({ name: "remote-workspace-flow", ok: false, detail: `${messageOf(error)}${alerts.length > 0 ? ` — alerts: ${alerts.join(" | ")}` : ""}` });
       }
     }
 

@@ -13,12 +13,51 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { readFile, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 import { resolveWslWorkspaceFilePath, WslRemoteWorkspaceFiles } from "./exec-host-files.js";
 import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 
 const ID_RE = /^[0-9a-f]{16}$/u;
+
+/**
+ * Canonicalize the existing prefix of a local path so Windows 8.3 aliases and
+ * symlinked ancestors compare against the realpath of the placeholder store.
+ * Missing trailing segments stay lexical because callers also probe for files
+ * that do not exist yet.
+ */
+function canonicalExistingPathSync(target: string): string {
+  let current = resolve(target);
+  const suffix: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync.native(current);
+      return suffix.length === 0 ? real : join(real, ...suffix.reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(target);
+      suffix.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+/** Async counterpart of {@link canonicalExistingPathSync}. */
+async function canonicalExistingPath(target: string): Promise<string> {
+  let current = resolve(target);
+  const suffix: string[] = [];
+  for (;;) {
+    try {
+      const real = await realpath(current);
+      return suffix.length === 0 ? real : join(real, ...suffix.reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(target);
+      suffix.push(basename(current));
+      current = parent;
+    }
+  }
+}
 
 /** Placeholder store shared with the official remote-workspace entry. */
 export function defaultRemoteWorkspaceStore(env: Readonly<Record<string, string | undefined>> = process.env, home: string = homedir()): string {
@@ -114,7 +153,7 @@ function parseMarker(value: unknown): RemoteWorkspaceMarker {
  *   its marker is missing, malformed or names another placeholder directory.
  */
 export async function mapRemoteWorkspaceLocalPath(store: string, localPath: string): Promise<RemoteWorkspaceFileLocation | undefined> {
-  const absolute = resolve(localPath);
+  const absolute = await canonicalExistingPath(localPath);
   for (const candidate of remoteWorkspaceReadStores(store)) {
     let canonicalStore: string;
     try {
@@ -182,11 +221,11 @@ export async function mapRemoteWorkspaceLocalPath(store: string, localPath: stri
  * @returns mapped metadata, or undefined outside the remote store.
  */
 export function mapRemoteWorkspaceLocalPathSync(store: string, localPath: string): RemoteWorkspaceFileLocation | undefined {
-  const absolute = resolve(localPath);
+  const absolute = canonicalExistingPathSync(localPath);
   for (const candidate of remoteWorkspaceReadStores(store)) {
     let canonicalStore: string;
     try {
-      canonicalStore = realpathSync(candidate);
+      canonicalStore = realpathSync.native(candidate);
     } catch {
       continue;
     }

@@ -4,7 +4,7 @@
  *   node --test test/remote-workspace-files.test.mjs
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -150,6 +150,38 @@ test("reads placeholders from the legacy plugin store as a fallback", async () =
     if (previous === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previous;
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("maps an existing path alias and missing descendants under it to the canonical placeholder", async () => {
+  const f = fixture();
+  const aliasStore = join(f.root, `alias-store-${process.pid}`);
+  symlinkSync(f.store, aliasStore, process.platform === "win32" ? "junction" : "dir");
+  try {
+    const aliasPlaceholder = join(aliasStore, f.id, "project");
+    const rootMapping = {
+      host: "wsl-ubuntu",
+      cwd: "/home/u/project",
+      directory: "project",
+      relativePath: "",
+      remotePath: "/home/u/project",
+    };
+    assert.deepEqual(await mapRemoteWorkspaceLocalPath(f.store, aliasPlaceholder), rootMapping);
+    assert.deepEqual(mapRemoteWorkspaceLocalPathSync(f.store, aliasPlaceholder), rootMapping);
+
+    const missing = join(aliasPlaceholder, "missing", "nested.txt");
+    const nestedMapping = {
+      ...rootMapping,
+      relativePath: "missing/nested.txt",
+      remotePath: "/home/u/project/missing/nested.txt",
+    };
+    assert.deepEqual(await mapRemoteWorkspaceLocalPath(f.store, missing), nestedMapping);
+    assert.deepEqual(mapRemoteWorkspaceLocalPathSync(f.store, missing), nestedMapping);
+    assert.deepEqual(await mapRemoteWorkspaceLocalPath(aliasStore, missing), nestedMapping);
+    assert.deepEqual(mapRemoteWorkspaceLocalPathSync(aliasStore, missing), nestedMapping);
+  } finally {
+    rmSync(aliasStore, { recursive: true, force: true });
+    rmSync(f.root, { recursive: true, force: true });
   }
 });
 

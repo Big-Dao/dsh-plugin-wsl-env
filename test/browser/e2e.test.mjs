@@ -1155,6 +1155,41 @@ test("the remote WSL wizard explains a runtime checksum failure and still finish
   }
 });
 
+test("the remote WSL wizard explains runtime disk-space and network failures", async () => {
+  const page = await open();
+  try {
+    const cases = [
+      {
+        message: "ENOSPC: no space left on device",
+        hint: "Free disk space in WSL or the Windows cache drive, then retry.",
+      },
+      {
+        message: "fetch failed: ENOTFOUND registry.example",
+        hint: "Check network or proxy access to GitHub, then retry.",
+      },
+    ];
+    for (const row of cases) {
+      await render(page, {
+        slots: ["remoteEntry"],
+        remoteEntry: true,
+        locale: "en",
+        remoteCreateDelayMs: 500,
+        status: { distros: ["Ubuntu"], cached: [], running: [] },
+        runtime: [{ distro: "Ubuntu", phase: "error", message: row.message }],
+      });
+      await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
+      await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
+      await page.getByText(
+        `WSL runtime preparation failed: ${row.message} — ${row.hint}`,
+        { exact: true },
+      ).waitFor({ state: "visible" });
+      await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
+    }
+  } finally {
+    await page.close();
+  }
+});
+
 test("the remote WSL wizard reuses an existing placeholder instead of creating a duplicate workspace", async () => {
   const page = await open();
   try {
@@ -1259,10 +1294,15 @@ test("the installed display adapter maps remote snapshots and rewrites Open in a
       });
       await services["remote.desktopFiles"].open({ path: file });
       await services["remote.desktopFiles"].applications({ path: "/home/you/project" });
+      const stat = await services["remote.workspaceFiles"].stat("s1", file);
+      const read = await services["remote.workspaceFiles"].read("s1", "/home/you/project/README.md");
       return {
         fetches: e2e.records.fetches,
         desktopOpens: e2e.records.desktopOpens,
         desktopApplications: e2e.records.desktopApplications,
+        workspaceFileCalls: e2e.records.workspaceFileCalls,
+        stat,
+        read,
       };
     });
     const expectedFile = "\\\\wsl.localhost\\Ubuntu\\home\\you\\project\\src\\app.ts";
@@ -1271,6 +1311,12 @@ test("the installed display adapter maps remote snapshots and rewrites Open in a
     assert.deepEqual(JSON.parse(openPost?.body), { path: expectedFile });
     assert.deepEqual(result.desktopOpens, [{ path: expectedFile }]);
     assert.deepEqual(result.desktopApplications, [{ path: expectedDir }]);
+    assert.deepEqual(result.workspaceFileCalls, [
+      { method: "stat", sessionId: "s1", path: `${REMOTE_PLACEHOLDER}\\src\\app.ts`, rest: [] },
+      { method: "read", sessionId: "s1", path: `${REMOTE_PLACEHOLDER}\\README.md`, rest: [] },
+    ]);
+    assert.deepEqual(result.stat, { path: "/home/you/project/src/app.ts", absolutePath: "/home/you/project/src/app.ts", kind: "file" });
+    assert.deepEqual(result.read, { path: "/home/you/project/README.md", text: "hello" });
     const resolves = result.fetches.filter((/** @type {any} */ entry) => entry.url === "/api/wsl-env/remote-workspaces/resolve");
     assert.ok(resolves.length >= 2, "the session and workspace snapshots both resolved their mappings");
   } finally {

@@ -43,6 +43,7 @@ const records = {
   desktopOpens: [],
   desktopApplications: [],
   openedFiles: [],
+  workspaceFileCalls: [],
 };
 
 /** Live React roots, unmounted before the next scenario. */
@@ -64,6 +65,20 @@ const SLOTS = {
 
 const REMOTE_PLACEHOLDER = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
 const REMOTE_CWD = "/home/you/project";
+
+/** Raw `remote.workspaceFiles` service behind the display adapter under test. */
+const remoteWorkspaceFiles = {
+  /** @param {string} sessionId @param {string} path @param {...unknown} rest */
+  async stat(sessionId, path, ...rest) {
+    records.workspaceFileCalls.push({ method: "stat", sessionId, path, rest });
+    return { path, absolutePath: path, kind: "file" };
+  },
+  /** @param {string} sessionId @param {string} path @param {...unknown} rest */
+  async read(sessionId, path, ...rest) {
+    records.workspaceFileCalls.push({ method: "read", sessionId, path, rest });
+    return { path, text: "hello" };
+  },
+};
 
 /**
  * One JSON response.
@@ -189,7 +204,7 @@ const createCtx = (config) => {
     workspaces: workspacesService,
     ...(remoteEntry ? {
       sessions: sessionsService,
-      "remote.workspaceFiles": {},
+      "remote.workspaceFiles": remoteWorkspaceFiles,
       "remote.execHostOption": config.execHostOption ?? {},
       uiWorkspace: {
         openSession: (/** @type {string} */ id) => records.openedSessions.push(id),
@@ -275,6 +290,7 @@ const clear = () => {
   records.desktopOpens.length = 0;
   records.desktopApplications.length = 0;
   records.openedFiles.length = 0;
+  records.workspaceFileCalls.length = 0;
   activeServices = undefined;
 };
 

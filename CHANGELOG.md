@@ -16,7 +16,26 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-22
+
+This patch release hardens the experimental Remote WSL workspace flow and its browser and real-Desktop release gates.
+
 ### Fixed
+
+- **Remote-workspace placeholders reached through Windows aliases still map.**
+  A short path, junction or symlinked ancestor could disagree with the async
+  realpath of the placeholder store, so file operations fell back to the
+  internal local placeholder. Mapping now canonicalizes the existing prefix of
+  the local path (leaving missing trailing segments lexical) for both the async
+  and synchronous routes; missing files beneath an aliased placeholder keep
+  their native WSL mapping too.
+
+- **The Remote WSL wizard's controls expose clean accessible names.**
+  The distro and project-directory labels wrapped the Retry, Browse and Create
+  buttons, so assistive technology read the whole surrounding label as the
+  button name. The wrappers are now non-label containers and the directory
+  input carries its own `aria-label`, leaving each control with its intended
+  name.
 
 - **The Remote WSL distro dropdown follows the app palette.** Its native
   `<option>` rows inherited the popup's system color scheme, so option text
@@ -158,6 +177,14 @@ were part of the record.
   moved to `>=0.3.0-rc.4`; the gate, release smoke and docs pins were aligned
   to rc.4. The rc.4 snapshot and WSL presets stay on the released rc.4 row
   set (see Fixed above).
+
+- **The browser and real-Desktop gates now cover the Remote WSL workspace
+  flow.** `test:browser` enforces per-file V8 line/function floors for every
+  `client/*.js`; the Cloud Desktop WSL Gate enables the official rc.4
+  `client-ui-exec-host` bundle and drives the plugin's Remote WSL wizard to
+  create a remote workspace and Session; CI preserves lcov and browser coverage
+  artifacts; and the release workflow waits for the tagged commit's main CI
+  run to finish green.
 
 ## [0.40.0] - 2026-12-21
 

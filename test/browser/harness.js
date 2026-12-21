@@ -31,12 +31,21 @@ const records = {
   updates: [],
   fetches: [],
   menus: [],
+  sessionCreates: [],
+  workspaceCreates: [],
+  workspaceDeletes: [],
+  workspaceArchives: [],
+  openedSessions: [],
+  desktopOpens: [],
+  desktopApplications: [],
 };
 
 /** Live React roots, unmounted before the next scenario. */
 const roots = [];
 /** The current scenario's workspace-catalog mutator, exposed to Playwright. */
 let addWorkspace = (/** @type {{ workspaceId: string, path: string }} */ _item) => {};
+/** The live client service map for the current scenario, exposed to Playwright. */
+let activeServices;
 
 /** The slot name for each scenario kind. */
 const SLOTS = {
@@ -44,7 +53,11 @@ const SLOTS = {
   badge: "conversation.session.header.utilities",
   panel: "main",
   overlay: "shell.overlay",
+  remoteEntry: { name: "main", key: "wsl-remote-workspace-entry" },
 };
+
+const REMOTE_PLACEHOLDER = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
+const REMOTE_CWD = "/home/you/project";
 
 /**
  * One JSON response.
@@ -102,10 +115,62 @@ const createCtx = (config) => {
   /** @type {any[]} */
   const menus = [];
   const settings = settingsService(config);
+  const remoteEntry = config.remoteEntry === true;
   /** @type {{ phase: string, items: Array<{ workspaceId: string, path: string }> }} */
   const snapshot = config.workspaceSnapshot ?? { phase: "ready", items: [] };
   /** @type {Set<() => void>} */
   const workspaceListeners = new Set();
+  /** @type {Set<() => void>} */
+  const sessionListeners = new Set();
+  const sessionSnapshot = { byId: config.sessions ?? {} };
+  const sessionsService = {
+    list: {
+      getSnapshot: () => sessionSnapshot,
+      subscribe: (/** @type {() => void} */ listener) => {
+        sessionListeners.add(listener);
+        return () => sessionListeners.delete(listener);
+      },
+    },
+    create: async (/** @type {Record<string, unknown>} */ options) => {
+      records.sessionCreates.push(options);
+      if (config.sessionCreate === "refuse") throw new Error("session create refused");
+      return config.createdSessionId ?? `s-remote-${records.sessionCreates.length}`;
+    },
+  };
+  const workspacesService = {
+    list: {
+      getSnapshot: () => snapshot,
+      subscribe: (/** @type {() => void} */ listener) => {
+        workspaceListeners.add(listener);
+        return () => workspaceListeners.delete(listener);
+      },
+    },
+    ...(remoteEntry ? {
+      create: async (/** @type {{ path: string }} */ options) => {
+        records.workspaceCreates.push(options.path);
+        const workspace = {
+          workspaceId: config.createdWorkspaceId ?? `w-remote-${records.workspaceCreates.length}`,
+          path: options.path,
+          title: "project",
+          sessionIds: [],
+        };
+        snapshot.items.push(workspace);
+        for (const listener of workspaceListeners) listener();
+        return workspace;
+      },
+      delete: async (/** @type {string} */ workspaceId) => {
+        records.workspaceDeletes.push(workspaceId);
+        const index = snapshot.items.findIndex((item) => item.workspaceId === workspaceId);
+        if (index >= 0) snapshot.items.splice(index, 1);
+        for (const listener of workspaceListeners) listener();
+        return true;
+      },
+      archiveSession: async (/** @type {string} */ sessionId) => {
+        records.workspaceArchives.push(sessionId);
+        return true;
+      },
+    } : {}),
+  };
   const services = {
     // A stand-in harness `locale` service when the scenario names a language;
     // absent keeps the client's historical Chinese fallback.
@@ -115,15 +180,27 @@ const createCtx = (config) => {
         subscribe: () => () => {},
       },
     }),
-    workspaces: {
-      list: {
-        getSnapshot: () => snapshot,
-        subscribe: (/** @type {() => void} */ listener) => {
-          workspaceListeners.add(listener);
-          return () => workspaceListeners.delete(listener);
-        },
+    workspaces: workspacesService,
+    ...(remoteEntry ? {
+      sessions: sessionsService,
+      "remote.workspaceFiles": {},
+      "remote.execHostOption": config.execHostOption ?? {},
+      uiWorkspace: {
+        openSession: (/** @type {string} */ id) => records.openedSessions.push(id),
       },
-    },
+      ...(config.desktopFiles === true ? {
+        "remote.desktopFiles": {
+          open: async (/** @type {unknown} */ request) => {
+            records.desktopOpens.push(request);
+            return { ok: true };
+          },
+          applications: async (/** @type {unknown} */ request) => {
+            records.desktopApplications.push(request);
+            return { ok: true };
+          },
+        },
+      } : {}),
+    } : {}),
     "remote.agentPresets": {
       select: async (/** @type {string} */ sessionId, /** @type {string} */ preset) => {
         records.selects.push([sessionId, preset]);
@@ -147,6 +224,7 @@ const createCtx = (config) => {
     get: (/** @type {string} */ name) => services[name],
     inject: (/** @type {string[]} */ names, /** @type {(scope: any) => void} */ install) => {
       const effect = (/** @type {() => unknown} */ callback) => callback();
+      const scope = { get: (/** @type {string} */ name) => services[name], effect };
       if (names.includes("contextMenus")) {
         install({
           contextMenus: {
@@ -155,16 +233,16 @@ const createCtx = (config) => {
               return () => {};
             },
           },
-          sessions: { list: { getSnapshot: () => ({ byId: config.sessions ?? {} }) } },
+          sessions: services.sessions ?? { list: { getSnapshot: () => sessionSnapshot } },
           effect,
         });
+        return;
       }
       if (names.includes("workspaces")) {
-        install({
-          get: (/** @type {string} */ name) => (name === "workspaces" ? services.workspaces : undefined),
-          effect,
-        });
+        install(scope);
+        return;
       }
+      if (remoteEntry && (names.includes("sessions") || names.includes("remote.workspaceFiles") || names.includes("remote.execHostOption"))) install(scope);
     },
   };
   /** @param {{ workspaceId: string, path: string }} item - one newly added workspace. */
@@ -172,7 +250,7 @@ const createCtx = (config) => {
     snapshot.items.push(item);
     for (const listener of workspaceListeners) listener();
   };
-  return { ctx, registrations, menus, addWorkspace };
+  return { ctx, registrations, menus, addWorkspace, services };
 };
 
 /** Unmount every root and clear the page before the next scenario. */
@@ -183,6 +261,14 @@ const clear = () => {
   records.updates.length = 0;
   records.fetches.length = 0;
   records.menus.length = 0;
+  records.sessionCreates.length = 0;
+  records.workspaceCreates.length = 0;
+  records.workspaceDeletes.length = 0;
+  records.workspaceArchives.length = 0;
+  records.openedSessions.length = 0;
+  records.desktopOpens.length = 0;
+  records.desktopApplications.length = 0;
+  activeServices = undefined;
 };
 
 /**
@@ -255,6 +341,42 @@ const render = (config = {}) => {
       return json(config.status ?? WINDOWS_STATUS);
     }
     if (url === "/api/wsl-env/open-in-app") return json(config.openInApp ?? { ok: true });
+    if (url === "/api/wsl-env/remote-workspaces/browse") {
+      const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      if (config.browse === "refuse") return json({ error: "browse refused" }, 500);
+      const requested = typeof parsed.path === "string" ? parsed.path : (config.browseRoot ?? "/home/you");
+      const listing = config.browseList?.[requested] ?? { path: requested, directories: [] };
+      return json(listing);
+    }
+    if (url === "/api/wsl-env/remote-workspaces/runtime") return json({ runtime: config.runtime ?? [] });
+    if (url === "/api/wsl-env/remote-workspaces/bind") {
+      const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      if (config.bindRefuse === true) return json({ error: "binding refused" }, 500);
+      return json({ ok: true, ...parsed });
+    }
+    if (url === "/api/wsl-env/remote-workspaces") {
+      const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      if (typeof config.remoteCreateDelayMs === "number") {
+        await new Promise((resolve) => setTimeout(resolve, config.remoteCreateDelayMs));
+      }
+      if (config.remoteCreate === "refuse") return json({ error: "placing the remote workspace failed" }, 500);
+      return json(config.remoteCreate ?? {
+        path: REMOTE_PLACEHOLDER,
+        host: parsed.host,
+        remoteCwd: parsed.remoteCwd ?? REMOTE_CWD,
+        created: true,
+      }, 201);
+    }
+    if (url === "/api/wsl-env/remote-workspaces/resolve") {
+      const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      return json({
+        sessionId: parsed.sessionId,
+        localPath: parsed.localPath ?? REMOTE_PLACEHOLDER,
+        host: "wsl-ubuntu",
+        remoteCwd: REMOTE_CWD,
+        distro: "Ubuntu",
+      });
+    }
     if (url.startsWith("/api/wsl-env/policy")) {
       const method = String(init.method ?? "GET").toUpperCase();
       const search = new URL(url, "http://harness").searchParams;
@@ -340,18 +462,21 @@ const render = (config = {}) => {
   const created = createCtx(config);
   const { ctx, registrations } = created;
   addWorkspace = created.addWorkspace;
+  activeServices = created.services;
   client.apply(ctx);
   records.menus.push(...created.menus);
   const mounted = [];
   for (const kind of wanted) {
-    const name = /** @type {Record<string, string>} */ (SLOTS)[kind];
-    const registration = registrations.find((entry) => entry.spec.name === name);
-    if (registration === undefined) throw new Error(`no registration for ${name}`);
+    const slot = /** @type {Record<string, string | { name: string, key: string }>} */ (SLOTS)[kind];
+    const name = typeof slot === "string" ? slot : slot?.name;
+    const registration = registrations.find((entry) => entry.spec.name === name
+      && (typeof slot === "string" || entry.spec.key === slot?.key));
+    if (registration === undefined) throw new Error(`no registration for ${typeof slot === "string" ? name : `${name}[${slot?.key}]`}`);
     const container = document.createElement("div");
     container.id = `slot-${kind}`;
     document.body.append(container);
     const root = createRoot(container);
-    root.render(registration.render(kind === "panel" ? {} : props));
+    root.render(registration.render(kind === "panel" || kind === "remoteEntry" ? {} : props));
     roots.push(root);
     mounted.push(kind);
   }
@@ -364,4 +489,5 @@ const render = (config = {}) => {
   records,
   /** @param {{ workspaceId: string, path: string }} item - add one workspace and notify subscribers. */
   addWorkspace: (item) => addWorkspace(item),
+  getServices: () => activeServices,
 };

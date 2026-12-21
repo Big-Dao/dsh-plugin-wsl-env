@@ -189,14 +189,7 @@ jobs:
       - name: Wait for the commit's CI push run on main
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          run_id="$(gh run list --workflow=ci.yml --commit "$GITHUB_SHA" --event push --branch main --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-          if [ -z "$run_id" ]; then
-            echo "::error::No CI push run exists for $GITHUB_SHA on main; push the commit to main and wait for CI before tagging it."
-            exit 1
-          fi
-          gh run watch "$run_id" --interval 15 --exit-status
+        run: node scripts/check-release-ci.mjs --sha "$GITHUB_SHA" --branch main --workflow ci.yml
   publish:
     name: publish and release
     # A manual dispatch is the candidate smoke's dry run: it stops before any

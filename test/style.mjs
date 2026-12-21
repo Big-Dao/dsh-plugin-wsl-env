@@ -268,6 +268,7 @@ const runtimePeerAllowed = new Set([
   "src/status.ts", // integration: the sidebar status route
   "src/subprocess.ts", // provider: the GUI terminal and spawn rewrites
   "src/update-check.ts", // integration: the delegated update notice
+  "src/windows-paths.ts", // integration: mapped-drive prompt context and authenticated route
   "src/wsl-doctor-tool.ts", // integration: the wsl_doctor tool
   "src/wsl-filesystem.ts", // provider: the ctx.fs provider
   "src/wsl-shell.ts", // provider: the ctx.shell executor

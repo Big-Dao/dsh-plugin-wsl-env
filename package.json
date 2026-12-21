@@ -198,6 +198,14 @@
       "types": "./lib/wsl-doctor-tool.d.ts",
       "default": "./lib/wsl-doctor-tool.js"
     },
+    "./windows-path-core": {
+      "types": "./lib/windows-path-core.d.ts",
+      "default": "./lib/windows-path-core.js"
+    },
+    "./windows-paths": {
+      "types": "./lib/windows-paths.d.ts",
+      "default": "./lib/windows-paths.js"
+    },
     "./worktree-grants": {
       "types": "./lib/worktree-grants.d.ts",
       "default": "./lib/worktree-grants.js"
@@ -410,12 +418,14 @@
     "@types/lcov-parse": "1.0.2",
     "@types/node": "~22.20.5",
     "@types/semver": "7.8.0",
+    "decode-named-character-reference": "1.3.0",
     "esbuild": "0.25.8",
     "eslint": "10.17.0",
     "js-yaml": "4.3.2",
     "lcov-parse": "1.0.0",
     "mdast-util-definitions": "6.0.0",
     "mdast-util-from-markdown": "2.1.0",
+    "micromark-util-decode-string": "2.0.1",
     "playwright": "1.65.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

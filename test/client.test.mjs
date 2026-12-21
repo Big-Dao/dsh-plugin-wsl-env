@@ -543,6 +543,7 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
     "main",
     "shell.overlay",
     "shell.overlay",
+    "conversation.chat.turnTail",
   ]);
   /** @param {string} name */
   const byName = (name) => specs.find((spec) => spec.name === name);
@@ -555,6 +556,9 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
   assert.equal(byName("conversation.session.header.utilities")?.order, 90);
   assert.equal(byName("shell.overlay")?.id, "wsl-access-choice");
   assert.equal(byName("shell.overlay")?.order, 100);
+  const tail = specs.find((spec) => spec.name === "conversation.chat.turnTail");
+  assert.equal(tail?.id, "wsl-env.windows-paths");
+  assert.equal(tail?.order, 5);
   assert.deepEqual(
     specs.filter((spec) => spec.name === "shell.overlay").map((spec) => [spec.id, spec.order]),
     [["wsl-access-choice", 100], ["wsl-preset-consent", 110]],

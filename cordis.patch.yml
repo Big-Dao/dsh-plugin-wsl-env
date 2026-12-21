@@ -362,6 +362,19 @@
         # 远程占位仓库；非空时模型上下文显示 marker 的远端 POSIX cwd。
         remoteWorkspaceStore: ''
 
+    # Windows drive bridge: detects drive letters mapped to WSL roots and
+    # serves the current view on GET /api/wsl-env/windows-paths. A WSL session
+    # gets one runtime-context note naming its distribution's mapped drive, so
+    # new replies can emit native Windows file links; the browser adds a
+    # preview strip for existing replies whose mapped links were not rewritten.
+    # No mapping or a failed probe leaves the conversation unchanged.
+    - id: wsl-windows-paths
+      name: 'dsh-plugin-wsl-env/windows-paths'
+      config:
+        enabled: true
+        refreshMs: 5000
+        probeTimeoutMs: 8000
+
     # Update check: on a slow timer (first check 2-10 minutes after boot, then
     # once a day) ask the host's plugin-manager whether a newer stable release
     # of this package exists, and publish one fact the shell-env row serves as

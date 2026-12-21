@@ -3,9 +3,10 @@
  *
  * Boots the real Cordis Context and real `@deepseek-ai/dsh-exec-host` registry,
  * mounts the compiled `exec-host-workspace-guard` plugin row, and exercises
- * its public `toolExecHosts.set()` interception. The workspace policy is pure
- * path data; the full Desktop/web opt-in profile remains the next-level
- * end-to-end gate once upstream remote workspaces are in the pinned release.
+ * its public `toolExecHosts.set()` interception. This composition scenario
+ * disables the Layer B placeholder store explicitly so it keeps exercising
+ * the Layer A WSL-UNC admission path; the default Layer B store's refusal
+ * of Layer A WSL UNC workspaces is covered by test/exec-host-workspace.test.mjs.
  *
  *   node test/probe/exec-host-workspace-guard.mjs
  */
@@ -52,7 +53,7 @@ ctx.provide("toolExecHosts", service);
 const liveService = ctx.get("toolExecHosts");
 assert.ok(liveService !== undefined, "test toolExecHosts service is visible");
 const original = liveService.set;
-ctx.plugin(guardPlugin);
+ctx.plugin(guardPlugin, { remoteWorkspaceStore: "" });
 await waitFor(() => liveService.set !== original);
 
 const session = { id: "probe-session" };

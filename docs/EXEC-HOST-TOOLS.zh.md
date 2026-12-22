@@ -42,6 +42,10 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 | `present` | `HOST_UNSUPPORTED` |
 | `lsp`（挂载时） | `HOST_UNSUPPORTED` |
 | `pwsh`（WSL preset 已禁用） | `HOST_UNSUPPORTED` |
+| `load_workspace_dependencies`（Desktop 工具挂载时） | `HOST_UNSUPPORTED`；返回的是 Windows 本机内置运行时，不适合 WSL 执行主机 |
+
+在 WSL 执行主机会话中需要 Python/Node 时，用发行版内 `bash` 安装并调用 Debian 自己的工具；
+需要内置 Office 运行时的文档流程请改用本地 host 或 `preset-wsl` 的 Layer A 路径。
 
 `tool-exec-host` 在插件 Layer A provider 有机会接手之前就拒绝了调用。因此
 “选中 WSL 主机”的 Session 工具面比 `preset-wsl` Session 更窄，即使两者指向同一

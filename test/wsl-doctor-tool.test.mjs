@@ -331,7 +331,7 @@ await check("the doctor warns when a WSL host is selected beside local-only tool
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
       if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
-      if (name === "tools") return { getAll: () => [{ name: "bash" }, { name: "document_render" }, { name: "present" }] };
+      if (name === "tools") return { getAll: () => [{ name: "bash" }, { name: "document_render" }, { name: "present" }, { name: "load_workspace_dependencies" }] };
       return undefined;
     },
     tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
@@ -344,6 +344,7 @@ await check("the doctor warns when a WSL host is selected beside local-only tool
   assert.match(result.report, /\[WARN\] exec-host\.tool-surface/u);
   assert.match(result.report, /document_render/u);
   assert.match(result.report, /present/u);
+  assert.match(result.report, /load_workspace_dependencies/u);
   assert.doesNotMatch(result.report, /exec-host\.tool-surface[^\n]*bash/u, "bound tools are not named as unsupported");
   assert.match(result.report, /preset-wsl/u);
 });

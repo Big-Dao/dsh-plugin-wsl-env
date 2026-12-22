@@ -14,6 +14,7 @@ import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
+import { type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
 import { type SocketIsolation } from "./socket-isolation.js";
 /** Internal Docker Desktop helper distros excluded by default. */
 export declare const DEFAULT_EXCLUDED_DISTROS: readonly ["docker-desktop", "docker-desktop-data"];
@@ -174,6 +175,23 @@ export interface WslConfigDiscoveryController {
     /** Snapshot of handle strings currently owned by this controller. */
     handles: () => string[];
 }
+/** Runtime preparation interface shared with the Remote WSL wizard route. */
+export interface WslEnvironmentRuntimeService {
+    /**
+     * Prepare and verify the daemon runtime for a distro. Progress is published
+     * through runtimePreparationSnapshots(); concurrent calls for one distro
+     * share a single attempt.
+     */
+    prepare(distro: string, signal?: AbortSignal): Promise<void>;
+}
+/**
+ * Build the runtime-preparation service for one discovery row.
+ *
+ * @param baseTransport - runtime options shared by every discovered distro.
+ * @param prepareRuntime - implementation seam (defaults to the core preparation).
+ * @returns a per-distro deduplicating preparer.
+ */
+export declare function createWslRuntimePreparationService(baseTransport: Omit<WslEnvironmentTransportOptions, "distro">, prepareRuntime?: (options: WslEnvironmentTransportOptions, signal?: AbortSignal) => Promise<unknown>): WslEnvironmentRuntimeService;
 /**
  * Reconcile discovered WSL distros against `ctx.execHosts`. Leaves existing
  * handles untouched, removes owned handles for vanished distros, and avoids

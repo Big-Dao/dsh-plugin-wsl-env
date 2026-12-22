@@ -843,6 +843,7 @@ check("environment-wsl-config activates without execHosts and registers once the
       await new Promise((r) => setTimeout(r, 20));
     }
     assert.ok(ctx.get("execHosts")?.list().some((entry) => String(entry.handle) === "wsl-alpine"), "discovery registers once execHosts appears");
+    assert.equal(typeof ctx.get("wslEnvironmentRuntime")?.prepare, "function", "the discovery row exposes runtime preparation for the wizard");
   } finally {
     await ctx.fiber.dispose();
     rmSync(dir, { recursive: true, force: true });

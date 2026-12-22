@@ -187,19 +187,12 @@ test("apply installs the default host listing, browse, resolve, runtime handlers
   };
   /** @type {Array<[string, string, string]>} */
   const bindings = [];
+  /** @type {string[]} */
+  const prepared = [];
   const liveSession = { id: "live" };
-  let registry = /** @type {any} */ ({
+  const registry = /** @type {any} */ ({
     list: () => [{ handle: "wsl-ubuntu" }, { handle: "ssh-other" }, { handle: "wsl-debian" }],
     handle: (/** @type {string} */ host) => ({ host }),
-    capabilities: async () => ({ home: "/home/andy" }),
-    define: () => /** @param {any} _handle @param {any} args */ async (_handle, args) => ({
-      path: args.path,
-      entries: [
-        { name: "Work", type: "directory" },
-        { name: "file.txt", type: "file" },
-        { name: "Alpha", type: "directory" },
-      ],
-    }),
   });
   let hostResult = { id: "wsl-ubuntu", cwd: "/home/u/proj" };
   let localResult = placeholder;
@@ -211,6 +204,7 @@ test("apply installs the default host listing, browse, resolve, runtime handlers
       if (name === "sessions") return sessionsAvailable ? { get: (/** @type {string} */ sessionId) => sessionId === "live" ? liveSession : undefined } : undefined;
       if (name === "toolExecHosts") return { set: async (/** @type {any} */ session, /** @type {any} */ target) => { bindings.push([session.id, target.host, target.cwd]); } };
       if (name === "workingDirectory") return { host: () => hostResult, get: () => localResult };
+      if (name === "wslEnvironmentRuntime") return { prepare: async (/** @type {string} */ distro) => { prepared.push(distro); } };
       return undefined;
     },
     /** @param {string[]} deps @param {(scope: any) => void} callback */
@@ -224,10 +218,10 @@ test("apply installs the default host listing, browse, resolve, runtime handlers
   };
   try {
     route.apply(/** @type {any} */ (ctx), { remoteWorkspaceStore: store });
-    assert.equal(routes.size, 5);
+    assert.equal(routes.size, 6);
     for (const key of [
       route.REMOTE_WORKSPACE_ENTRY_PATH, route.REMOTE_WORKSPACE_BIND_PATH, route.REMOTE_WORKSPACE_BROWSE_PATH,
-      route.REMOTE_WORKSPACE_RESOLVE_PATH, route.REMOTE_WORKSPACE_RUNTIME_PATH,
+      route.REMOTE_WORKSPACE_PREPARE_PATH, route.REMOTE_WORKSPACE_RESOLVE_PATH, route.REMOTE_WORKSPACE_RUNTIME_PATH,
     ]) assert.ok(routes.has(key), key);
 
     const entry = routes.get(route.REMOTE_WORKSPACE_ENTRY_PATH)?.fetch;
@@ -250,25 +244,21 @@ test("apply installs the default host listing, browse, resolve, runtime handlers
     sessionsAvailable = true;
 
     const browse = routes.get(route.REMOTE_WORKSPACE_BROWSE_PATH)?.fetch;
-    response = await send(browse, "/browse", { host: "wsl-ubuntu" });
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { path: "/home/andy", directories: ["Alpha", "Work"] });
-    const savedCapabilities = registry.capabilities;
-    registry.capabilities = undefined;
-    response = await send(browse, "/browse", { host: "wsl-ubuntu" });
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { path: "/", directories: ["Alpha", "Work"] });
-    registry.capabilities = savedCapabilities;
-    response = await send(browse, "/browse", { host: "wsl-ubuntu", path: "/home/andy/Work" });
-    assert.equal(response.status, 200);
-    assert.equal((/** @type {any} */ (await response.json())).path, "/home/andy/Work");
-
-    const savedHandle = registry.handle;
-    registry.handle = undefined;
-    response = await send(browse, "/browse", { host: "wsl-ubuntu" });
+    response = await send(browse, "/browse", { host: "ssh-other" });
+    assert.equal(response.status, 403);
+    response = await send(browse, "/browse", { host: "wsl-ubuntu", path: 7 });
     assert.equal(response.status, 400);
-    assert.match((/** @type {any} */ (await response.json())).error, /registry is unavailable/u);
-    registry.handle = savedHandle;
+
+    const prepare = routes.get(route.REMOTE_WORKSPACE_PREPARE_PATH)?.fetch;
+    response = await send(prepare, "/prepare", { host: "wsl-ubuntu" });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true });
+    assert.deepEqual(prepared, ["ubuntu"]);
+    response = await send(prepare, "/prepare", { host: "ssh-other" });
+    assert.equal(response.status, 403);
+    response = await send(prepare, "/prepare", { host: "wsl-debian" });
+    assert.equal(response.status, 200);
+    assert.deepEqual(prepared, ["ubuntu", "debian"]);
 
     const resolve = routes.get(route.REMOTE_WORKSPACE_RESOLVE_PATH)?.fetch;
     response = await send(resolve, "/resolve", { sessionId: "live" });

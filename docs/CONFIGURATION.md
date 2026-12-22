@@ -79,13 +79,28 @@ need `electronSha256`. `electronPath` may name an already-installed Electron
 binary inside the distro; otherwise the zip is downloaded from `electronSource`
 (default GitHub Electron releases), SHA-256 verified, and extracted to
 `~/.cache/dsh-wsl/environment/electron/<version>/<arch>/electron` (needs
-`unzip` in the distro; about 220 MB extracted). Use this only as an opt-in on
+`unzip` in the distro, falling back to `bsdtar`, `python3`, or Perl's
+`IO::Uncompress::Unzip` when it is absent; if none exists, preparation installs `unzip`
+as distro root and retries the upload without downloading the archive again; about 220 MB extracted). If the Electron probe
+reports missing shared libraries (a minimal Debian, Fedora, openSUSE or Arch lacks glib/GTK/NSS/ALSA),
+preparation uses the distro's package manager (`apt-get`, `dnf`, `zypper` or `pacman`) as root through
+`wsl.exe -u root`, installs the required runtime packages, and retries the probe; unknown package
+managers return a clear failure. Use this only as an opt-in on
 rc.4 Desktop where Electron/node:v8 crosses the Host boundary.
+
+The Remote WSL wizard's Browse action only runs a lightweight `wsl.exe find`
+inside the distro and does not open the execution-host connection, so first-time
+browsing no longer starts the Linux Electron download/install that the 30-second
+browse deadline used to cut off. Clicking "Create and add workspace" first
+prepares the WSL runtime for the selected distro and shows phase plus download
+byte/percentage progress in the wizard before creating a placeholder. The listing
+uses the `wsl-remote-workspaces` row's `wslPath` (default `wsl.exe`); mirror an
+overridden `environment-wsl-config.wslPath` there.
 
 `tool-exec-host` keeps `allowHostSwitch: false`: a person picks the WSL host in
 the New Session option and the model treats it as its only machine. Only tools
 that declare execution-host support run there; [EXEC-HOST-TOOLS.md](EXEC-HOST-TOOLS.md)
-lists the bound surface and the local-only tools (`document_*`, `present`, `lsp`). This is a separate path from the
+lists the bound surface and the local-only tools (`document_*`, `present`, `lsp`, `load_workspace_dependencies`). This is a separate path from the
 `preset-wsl` shell/fs takeover: the host serves host-aware tools, while the
 preset keeps the full WSL surface (shell, files, search, terminals) for the
 Session. Both can be mounted together, but the Session's workspace must still
@@ -350,7 +365,7 @@ takes no configuration.
 | Row | Key | Default | Description |
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | Official remote-workspace placeholder store. When non-empty, remote-placeholder sessions record turns, summaries and file diffs with the WSL-hosted `RemoteChangeRecorder`; Host sessions keep the upstream `workspace-changes` recorder. Upstream limits (`timeoutMs`, `outputMaxBytes`, `maxFiles`, `maxFileBytes`, `diffTimeoutMs`) keep their defaults. |
-| `run-code-guard` | `remoteWorkspaceStore` | `''` | Fail-closed denial of `run_code`, `lsp` and `document_*` for remote-placeholder sessions; `present` works through the routed `ctx.fs`. Host sessions are unchanged. |
+| `run-code-guard` | `remoteWorkspaceStore` | `''` | Fail-closed denial of `run_code`, `lsp`, `document_*` and `load_workspace_dependencies` for remote-placeholder sessions; `present` works through the routed `ctx.fs`. Host sessions are unchanged. |
 | `auto-preset` | `preset` | `wsl` | Preset to bind when a session workspace is inside a distro. Only an eligible distro directory, or a native Windows directory explicitly approved by the user in the client's prominent consent dialog, may use it; unapproved paths are rewritten to the host preset even when the registry's selected default is `wsl`. Explicit non-WSL choices are preserved. |
 | | `attempts` | `6` | Number of attempts to bind the preset. |
 | | `retryMs` | `150` | Delay between attempts, in milliseconds. |

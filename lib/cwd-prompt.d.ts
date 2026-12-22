@@ -143,6 +143,7 @@ interface WorkingDirectorySlice {
     get?: (session: unknown) => string | undefined;
     /** The execution host the Session selected, when the harness exposes it. */
     host?: (session: unknown) => {
+        readonly id?: string;
         readonly cwd?: string;
     } | undefined;
 }

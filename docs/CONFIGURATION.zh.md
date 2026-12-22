@@ -68,11 +68,23 @@ Electron 模式用官方 Linux Electron 的 `ELECTRON_RUN_AS_NODE=1` 运行 daem
 `electronPath` 可指定发行版内已安装的 Electron 可执行文件；否则从
 `electronSource`（默认 GitHub Electron releases）下载 zip、校验 SHA-256 后解压到
 `~/.cache/dsh-wsl/environment/electron/<version>/<arch>/electron`（目标发行版需有
-`unzip`，约 220 MB 解压体积）。该模式只在需要跨 Electron/node:v8 的 rc.4
+`unzip`；没有 `unzip` 时依次回退到 `bsdtar`、`python3` 或 Perl 的
+`IO::Uncompress::Unzip`；若这些工具都不存在，准备流程会通过 `wsl.exe -u root`
+安装 `unzip` 并重试上传，不会重新下载安装包。约 220 MB 解压体积）。若探测 Electron 时报告缺少共享库
+（最小化 Debian/Fedora/openSUSE/Arch 默认没有 glib/GTK/NSS/ALSA），准备流程会通过
+`wsl.exe -u root` 按发行版选择 `apt-get`、`dnf`、`zypper` 或 `pacman` 安装所需运行库并重试探测；
+无法识别的包管理器会返回明确的失败信息。该模式只在需要跨 Electron/node:v8 的 rc.4
 Desktop 上 opt-in。
 
+远程 WSL 向导的“浏览…”只在发行版内执行一次轻量的 `wsl.exe find` 目录枚举，
+不打开 execution-host 连接，因此首次浏览不会触发 Linux Electron 的下载/安装，
+也就不会被 30 秒浏览超时中断。点击“创建并添加工作区”时会先按所选发行版准备
+WSL 运行环境，并在向导内显示阶段与下载字节/百分比进度；准备失败时不创建占位。
+该枚举使用 `wsl-remote-workspaces` 行的 `wslPath`（默认 `wsl.exe`）；如覆盖了
+`environment-wsl-config.wslPath`，请同步设置它。
+
 `tool-exec-host` 默认 `allowHostSwitch: false`：由人在 New Session 里选 WSL 主机，
-模型把它当作唯一机器；只有声明支持 execution host 的工具会走该主机，具体清单与仅本地工具（`document_*`、`present`、`lsp`）见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。它与
+模型把它当作唯一机器；只有声明支持 execution host 的工具会走该主机，具体清单与仅本地工具（`document_*`、`present`、`lsp`、`load_workspace_dependencies`）见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。它与
 `preset-wsl` 的 shell/fs takeover 是两条独立路径：前者服务宿主感知工具，后者继续
 为整个 WSL 会话提供 shell、文件、搜索、终端等完整表面。两者可以同时存在，但
 Session 的工作区仍须是 `\\wsl.localhost\<distro>\...` 路径，`preset-wsl` 才会选中
@@ -267,7 +279,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | 行 | 键 | 默认值 | 说明 |
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；非空时远程占位会话的 turn 变更记录、summary 与文件 diff 使用 WSL 内 `RemoteChangeRecorder`，Host 本地会话仍使用上游 `workspace-changes` recorder。其余 `timeoutMs`、`outputMaxBytes`、`maxFiles`、`maxFileBytes`、`diffTimeoutMs` 继续按上游默认值生效。 |
-| `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`lsp` 与 `document_*`；`present` 通过已路由的 `ctx.fs` 可用。Host 会话不受影响。 |
+| `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`lsp`、`document_*` 与 `load_workspace_dependencies`；`present` 通过已路由的 `ctx.fs` 可用。Host 会话不受影响。 |
 | `auto-preset` | `preset` | `wsl` | 会话工作区位于发行版内时绑定的 preset。只有合规的发行版目录，或用户在客户端醒目的同意对话框中明确批准的 Windows 原生目录，才可以使用它；未批准的路径即使注册表选中默认是 `wsl` 也会改用宿主 preset。显式选择的其他非 WSL preset 保持不变。 |
 | | `attempts` | `6` | 绑定 preset 的尝试次数。 |
 | | `retryMs` | `150` | 两次尝试之间的延迟，单位毫秒。 |

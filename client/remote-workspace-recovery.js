@@ -9,14 +9,32 @@ export function normalizeRemoteWorkspacePath(path) {
 }
 
 /** Find an already registered workspace for the same placeholder or displayed native path.
- * @param {{ items?: Array<{workspaceId: string, path: string}> } | undefined} snapshot - workspace list snapshot.
+ * Native paths are not unique across distros (both Fedora and openSUSE can show
+ * `/home/you/proj`), so a displayed-path match also requires the same WSL host;
+ * an ambiguous or host-less displayed row is never reused.
+ * @param {{ items?: Array<{workspaceId: string, path: string, localPath?: string, remoteHost?: string}> } | undefined} snapshot - workspace list snapshot.
  * @param {string} path - placeholder path returned by the creation route.
  * @param {string} [remotePath] - native WSL cwd shown for this workspace after display mapping.
+ * @param {string} [host] - execution host that owns this placeholder.
  * @returns {{workspaceId: string, path: string} | undefined} existing registration.
  */
-export function findExistingRemoteWorkspace(snapshot, path, remotePath) {
-  const wanted = new Set([path, ...(typeof remotePath === "string" && remotePath.length > 0 ? [remotePath] : [])].map(normalizeRemoteWorkspacePath));
-  return (snapshot?.items ?? []).find((item) => wanted.has(normalizeRemoteWorkspacePath(item.path)));
+export function findExistingRemoteWorkspace(snapshot, path, remotePath, host) {
+  const items = snapshot?.items ?? [];
+  const placeholder = normalizeRemoteWorkspacePath(path);
+  const exact = items.find((item) => {
+    const local = typeof item?.localPath === "string" ? item.localPath : item?.path;
+    return typeof local === "string" && normalizeRemoteWorkspacePath(local) === placeholder;
+  });
+  if (exact !== undefined) return exact;
+  if (typeof remotePath !== "string" || remotePath.length === 0) return undefined;
+  const remote = normalizeRemoteWorkspacePath(remotePath);
+  const expectedHost = typeof host === "string" && host.length > 0 ? host.toLowerCase() : undefined;
+  const candidates = items.filter((item) => {
+    if (typeof item?.path !== "string" || normalizeRemoteWorkspacePath(item.path) !== remote) return false;
+    if (expectedHost === undefined) return true;
+    return typeof item.remoteHost === "string" && item.remoteHost.toLowerCase() === expectedHost;
+  });
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 /**

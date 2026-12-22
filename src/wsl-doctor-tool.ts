@@ -174,6 +174,7 @@ export const LOCAL_ONLY_TOOLS = Object.freeze([
   "present",
   "lsp",
   "pwsh",
+  "load_workspace_dependencies",
 ]);
 
 /** The execution-host selection and tool surface, read structurally. */

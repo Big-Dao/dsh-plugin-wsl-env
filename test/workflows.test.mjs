@@ -133,6 +133,20 @@ test("ci: a newer push obsoletes the older run, and the Windows leg stays in the
   assert.match(matrix, /ubuntu-latest/u);
 });
 
+test("ci: the Electron runtime cold-start job covers all four package-manager distro families", () => {
+  const ci = workflows.get("ci.yml");
+  const job = ci?.jobs["electron-runtime"];
+  assert.ok(job, "the electron-runtime job exists");
+  const matrix = JSON.stringify(job.strategy.matrix);
+  assert.match(matrix, /debian:stable-slim/u);
+  assert.match(matrix, /fedora:latest/u);
+  assert.match(matrix, /opensuse\/tumbleweed/u);
+  assert.match(matrix, /archlinux/u);
+  const runs = runsOf(job).join("\n");
+  assert.match(runs, /docker pull \$\{\{ matrix\.image \}\}/u);
+  assert.match(runs, /node test\/electron-runtime-container\.mjs \$\{\{ matrix\.image \}\}/u);
+});
+
 test("ci: the red-before job has full history and judges the range as one unit", () => {
   const ci = workflows.get("ci.yml");
   const job = ci.jobs["red-before"];

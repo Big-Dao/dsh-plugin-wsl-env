@@ -987,7 +987,7 @@ test("the remote WSL wizard browses, shows runtime progress, and creates a bound
         "/home/you": { path: "/home/you", directories: ["project", "other"] },
         "/home/you/project": { path: "/home/you/project", directories: ["src", "docs"] },
       },
-      remoteCreateDelayMs: 700,
+      remotePrepareDelayMs: 700,
       runtime: [{ distro: "Debian", phase: "downloading", loadedBytes: 1048576, totalBytes: 4194304 }],
     });
 
@@ -1130,14 +1130,13 @@ test("the remote WSL wizard reports a directory browse failure and stays usable"
   }
 });
 
-test("the remote WSL wizard explains a runtime checksum failure and still finishes creation", async () => {
+test("the remote WSL wizard explains a runtime checksum failure and stops before creating a workspace", async () => {
   const page = await open();
   try {
     await render(page, {
       slots: ["remoteEntry"],
       remoteEntry: true,
       locale: "en",
-      remoteCreateDelayMs: 1200,
       status: { distros: ["Ubuntu"], cached: [], running: [] },
       runtime: [{ distro: "Ubuntu", phase: "error", message: "sha256 mismatch in runtime archive" }],
     });
@@ -1147,9 +1146,17 @@ test("the remote WSL wizard explains a runtime checksum failure and still finish
       "WSL runtime preparation failed: sha256 mismatch in runtime archive — The download failed its integrity check; retry to download it again.",
       { exact: true },
     ).waitFor({ state: "visible" });
-    await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
     const recorded = await calls(page);
-    assert.deepEqual(recorded.openedSessions, ["s-remote-1"]);
+    const prepare = recorded.fetches.filter((entry) => entry.url === "/api/wsl-env/remote-workspaces/prepare");
+    assert.equal(prepare.length, 1, "the runtime preparation was attempted once");
+    assert.equal(prepare[0]?.method, "POST");
+    assert.deepEqual(JSON.parse(prepare[0]?.body ?? "{}"), { host: "wsl-Ubuntu" });
+    assert.equal(recorded.fetches.some((entry) => entry.url === "/api/wsl-env/remote-workspaces"), false, "no placeholder is created after preparation fails");
+    assert.deepEqual(recorded.workspaceCreates, []);
+    assert.deepEqual(recorded.sessionCreates, []);
+    assert.deepEqual(recorded.openedSessions, []);
+    assert.equal(await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Create and add workspace", exact: true }).isDisabled(), false, "the user can retry after fixing the runtime");
   } finally {
     await page.close();
   }
@@ -1159,31 +1166,25 @@ test("the remote WSL wizard explains runtime disk-space and network failures", a
   const page = await open();
   try {
     const cases = [
-      {
-        message: "ENOSPC: no space left on device",
-        hint: "Free disk space in WSL or the Windows cache drive, then retry.",
-      },
-      {
-        message: "fetch failed: ENOTFOUND registry.example",
-        hint: "Check network or proxy access to GitHub, then retry.",
-      },
+      { message: "ENOSPC: no space left on device", hint: "Free disk space in WSL or the Windows cache drive, then retry." },
+      { message: "fetch failed: ENOTFOUND registry.example", hint: "Check network or proxy access to GitHub, then retry." },
     ];
     for (const row of cases) {
       await render(page, {
         slots: ["remoteEntry"],
         remoteEntry: true,
         locale: "en",
-        remoteCreateDelayMs: 500,
         status: { distros: ["Ubuntu"], cached: [], running: [] },
         runtime: [{ distro: "Ubuntu", phase: "error", message: row.message }],
       });
       await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
       await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
-      await page.getByText(
-        `WSL runtime preparation failed: ${row.message} — ${row.hint}`,
-        { exact: true },
-      ).waitFor({ state: "visible" });
-      await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
+      await page.getByText(`WSL runtime preparation failed: ${row.message} — ${row.hint}`, { exact: true }).waitFor({ state: "visible" });
+      const recorded = await calls(page);
+      assert.equal(recorded.fetches.some((entry) => entry.url === "/api/wsl-env/remote-workspaces"), false, "no placeholder is created after preparation fails");
+      assert.deepEqual(recorded.workspaceCreates, []);
+      assert.deepEqual(recorded.sessionCreates, []);
+      assert.equal(await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).count(), 0);
     }
   } finally {
     await page.close();
@@ -1206,6 +1207,41 @@ test("the remote WSL wizard reuses an existing placeholder instead of creating a
     const recorded = await calls(page);
     assert.deepEqual(recorded.workspaceCreates, [], "the existing workspace was reused");
     assert.deepEqual(recorded.sessionCreates, [{ workspaceId: "w-existing", agentPreset: "wsl-exec-host" }]);
+    assert.deepEqual(recorded.openedSessions, ["s-remote-1"]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the remote WSL wizard reuses a same-host displayed workspace but never another distro's same path", async () => {
+  const page = await open();
+  try {
+    const base = { slots: ["remoteEntry"], remoteEntry: true, locale: "en", status: { distros: ["Ubuntu"], cached: [], running: [] } };
+    await render(page, {
+      ...base,
+      workspaceSnapshot: {
+        phase: "ready",
+        items: [{ workspaceId: "w-fedora", path: REMOTE_CWD, localPath: "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\fedora\\project", remoteHost: "wsl-FedoraLinux-44" }],
+      },
+    });
+    await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
+    await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
+    await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
+    let recorded = await calls(page);
+    assert.deepEqual(recorded.workspaceCreates, [REMOTE_PLACEHOLDER], "Ubuntu creates its own placeholder instead of reusing Fedora's workspace");
+    assert.deepEqual(recorded.sessionCreates, [{ workspaceId: "w-remote-1", agentPreset: "wsl-exec-host" }]);
+    assert.deepEqual(recorded.openedSessions, ["s-remote-1"]);
+
+    await render(page, {
+      ...base,
+      workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w-existing-display", path: REMOTE_CWD, remoteHost: "wsl-Ubuntu" }] },
+    });
+    await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
+    await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
+    await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
+    recorded = await calls(page);
+    assert.deepEqual(recorded.workspaceCreates, [], "a displayed workspace with the same host is reused");
+    assert.deepEqual(recorded.sessionCreates, [{ workspaceId: "w-existing-display", agentPreset: "wsl-exec-host" }]);
     assert.deepEqual(recorded.openedSessions, ["s-remote-1"]);
   } finally {
     await page.close();

@@ -646,15 +646,17 @@
     "remoteEntry.runtime.downloading": "Preparing the WSL runtime download:",
     "remoteEntry.runtime.verifying": "Verifying the downloaded runtime checksum…",
     "remoteEntry.runtime.installing": "Installing the verified runtime into WSL…",
+    "remoteEntry.runtime.dependencies": "Installing required system libraries for the Electron runtime…",
     "remoteEntry.runtime.ready": "WSL runtime is ready.",
     "remoteEntry.runtime.error": "WSL runtime preparation failed:",
     "remoteEntry.runtime.hintNetwork": "Check network or proxy access to GitHub, then retry.",
     "remoteEntry.runtime.hintSpace": "Free disk space in WSL or the Windows cache drive, then retry.",
     "remoteEntry.runtime.hintChecksum": "The download failed its integrity check; retry to download it again.",
-    "remoteEntry.stage.placeholder": "1/4 · Preparing the workspace placeholder…",
-    "remoteEntry.stage.workspace": "2/4 · Registering the workspace…",
-    "remoteEntry.stage.session": "3/4 · Creating the experimental remote session…",
-    "remoteEntry.stage.binding": "4/4 · Binding the WSL execution host…",
+    "remoteEntry.stage.runtime": "1/5 · Preparing the WSL runtime…",
+    "remoteEntry.stage.placeholder": "2/5 · Preparing the workspace placeholder…",
+    "remoteEntry.stage.workspace": "3/5 · Registering the workspace…",
+    "remoteEntry.stage.session": "4/5 · Creating the experimental remote session…",
+    "remoteEntry.stage.binding": "5/5 · Binding the WSL execution host…",
     "remoteEntry.rolledBack": "The partial registration was rolled back; you can retry safely.",
     "remoteEntry.failed": "Could not create the remote workspace.",
     "remoteEntry.workspacesUnavailable": "Workspace service is unavailable.",
@@ -1117,15 +1119,17 @@
     "remoteEntry.runtime.downloading": "正在准备 WSL 运行环境下载：",
     "remoteEntry.runtime.verifying": "正在校验下载的运行环境…",
     "remoteEntry.runtime.installing": "正在把已校验的运行环境安装到 WSL…",
+    "remoteEntry.runtime.dependencies": "正在安装 Electron 运行所需的系统库…",
     "remoteEntry.runtime.ready": "WSL 运行环境已就绪。",
     "remoteEntry.runtime.error": "WSL 运行环境准备失败：",
     "remoteEntry.runtime.hintNetwork": "请检查访问 GitHub 的网络或代理，然后重试。",
     "remoteEntry.runtime.hintSpace": "请释放 WSL 或 Windows 缓存所在磁盘的空间，然后重试。",
     "remoteEntry.runtime.hintChecksum": "下载文件未通过完整性校验，请重试重新下载。",
-    "remoteEntry.stage.placeholder": "1/4 · 正在准备远程工作区占位…",
-    "remoteEntry.stage.workspace": "2/4 · 正在注册工作区…",
-    "remoteEntry.stage.session": "3/4 · 正在创建远程实验会话…",
-    "remoteEntry.stage.binding": "4/4 · 正在绑定 WSL 执行主机…",
+    "remoteEntry.stage.runtime": "1/5 · 正在准备 WSL 运行环境…",
+    "remoteEntry.stage.placeholder": "2/5 · 正在准备远程工作区占位…",
+    "remoteEntry.stage.workspace": "3/5 · 正在注册工作区…",
+    "remoteEntry.stage.session": "4/5 · 正在创建远程实验会话…",
+    "remoteEntry.stage.binding": "5/5 · 正在绑定 WSL 执行主机…",
     "remoteEntry.rolledBack": "已回滚本次部分注册，可以安全重试。",
     "remoteEntry.failed": "无法创建远程工作区。",
     "remoteEntry.workspacesUnavailable": "工作区服务不可用。",
@@ -4022,9 +4026,23 @@
   function normalizeRemoteWorkspacePath(path) {
     return path.trim().replace(/[\\/]+$/u, "").replace(/\//gu, "\\").toLowerCase();
   }
-  function findExistingRemoteWorkspace(snapshot, path, remotePath) {
-    const wanted = new Set([path, ...typeof remotePath === "string" && remotePath.length > 0 ? [remotePath] : []].map(normalizeRemoteWorkspacePath));
-    return (snapshot?.items ?? []).find((item) => wanted.has(normalizeRemoteWorkspacePath(item.path)));
+  function findExistingRemoteWorkspace(snapshot, path, remotePath, host) {
+    const items = snapshot?.items ?? [];
+    const placeholder = normalizeRemoteWorkspacePath(path);
+    const exact = items.find((item) => {
+      const local = typeof item?.localPath === "string" ? item.localPath : item?.path;
+      return typeof local === "string" && normalizeRemoteWorkspacePath(local) === placeholder;
+    });
+    if (exact !== void 0) return exact;
+    if (typeof remotePath !== "string" || remotePath.length === 0) return void 0;
+    const remote = normalizeRemoteWorkspacePath(remotePath);
+    const expectedHost = typeof host === "string" && host.length > 0 ? host.toLowerCase() : void 0;
+    const candidates = items.filter((item) => {
+      if (typeof item?.path !== "string" || normalizeRemoteWorkspacePath(item.path) !== remote) return false;
+      if (expectedHost === void 0) return true;
+      return typeof item.remoteHost === "string" && item.remoteHost.toLowerCase() === expectedHost;
+    });
+    return candidates.length === 1 ? candidates[0] : void 0;
   }
   async function rollbackRemoteWorkspaceWizard({ workspaces, createdWorkspace, workspaceId, createdSession }) {
     try {
@@ -4121,7 +4139,8 @@
         };
       }, [busy, distro]);
       const runtimeError = runtime?.message ?? "";
-      const runtimeHint = runtime?.phase !== "error" ? "" : /ENOSPC|no space|disk full/iu.test(runtimeError) ? t("remoteEntry.runtime.hintSpace") : /sha256|checksum|integrity/iu.test(runtimeError) ? t("remoteEntry.runtime.hintChecksum") : /fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT|timed? ?out|network|socket/iu.test(runtimeError) ? t("remoteEntry.runtime.hintNetwork") : "";
+      const runtimeHintFor = (message) => /ENOSPC|no space|disk full/iu.test(message) ? t("remoteEntry.runtime.hintSpace") : /sha256|checksum|integrity/iu.test(message) ? t("remoteEntry.runtime.hintChecksum") : /fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT|timed? ?out|network|socket/iu.test(message) ? t("remoteEntry.runtime.hintNetwork") : "";
+      const runtimeHint = runtime?.phase !== "error" ? "" : runtimeHintFor(runtimeError);
       const runtimeLabel = runtime === null ? null : runtime.phase === "downloading" ? `${t("remoteEntry.runtime.downloading")} ${runtime.loadedBytes === void 0 ? "" : (runtime.loadedBytes / 1048576).toFixed(1)}${runtime.totalBytes === void 0 ? "" : ` / ${(runtime.totalBytes / 1048576).toFixed(1)}`} MB${runtime.totalBytes ? ` (${Math.min(100, Math.floor((runtime.loadedBytes ?? 0) * 100 / runtime.totalBytes))}%)` : ""}` : runtime.phase === "error" ? `${t("remoteEntry.runtime.error")} ${runtimeError}${runtimeHint.length > 0 ? ` — ${runtimeHint}` : ""}` : runtime.phase === "ready" ? t("remoteEntry.runtime.ready") : t(`remoteEntry.runtime.${runtime.phase ?? "checking"}`);
       const [error, setError] = useState(
         /** @type {string | null} */
@@ -4169,7 +4188,16 @@
         let workspaceId;
         let createdWorkspace = false;
         let createdSession;
+        let preparingRuntime = true;
         try {
+          setStage(t("remoteEntry.stage.runtime"));
+          const prepare = await fetch("/api/wsl-env/remote-workspaces/prepare", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host }) });
+          const prepared = (
+            /** @type {{ error?: string }} */
+            await prepare.json().catch(() => ({}))
+          );
+          if (!prepare.ok) throw new Error(prepared.error ?? t("remoteEntry.failed"));
+          preparingRuntime = false;
           setStage(t("remoteEntry.stage.placeholder"));
           const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
           const body = (
@@ -4180,7 +4208,7 @@
           const workspacePath2 = body.path;
           setStage(t("remoteEntry.stage.workspace"));
           if (workspaces === void 0 || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-          const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath2, typeof body.remoteCwd === "string" ? body.remoteCwd : cwd.trim());
+          const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath2, typeof body.remoteCwd === "string" ? body.remoteCwd : cwd.trim(), host);
           if (existing !== void 0) workspaceId = existing.workspaceId;
           else {
             const workspace = await workspaces.create({ path: workspacePath2 });
@@ -4209,7 +4237,9 @@
           }
         } catch (failure) {
           const rolledBack = await rollbackRemoteWorkspaceWizard({ workspaces, createdWorkspace, workspaceId, createdSession });
-          const message = failure instanceof Error ? failure.message : String(failure);
+          const rawMessage = failure instanceof Error ? failure.message : String(failure);
+          const hint = preparingRuntime ? runtimeHintFor(rawMessage) : "";
+          const message = preparingRuntime ? `${t("remoteEntry.runtime.error")} ${rawMessage}${hint.length > 0 ? ` — ${hint}` : ""}` : rawMessage;
           setError(rolledBack ? `${message} · ${t("remoteEntry.rolledBack")}` : message);
         } finally {
           setBusy(false);
@@ -4411,7 +4441,8 @@
               const m = mappings.get(key);
               if (m === void 0) return item;
               changed = true;
-              return { ...row, path: m.remoteCwd };
+              const remoteHost = typeof m.host === "string" && m.host.length > 0 ? m.host : typeof m.distro === "string" && m.distro.length > 0 ? `wsl-${m.distro}` : void 0;
+              return { ...row, path: m.remoteCwd, localPath: row.path, ...remoteHost === void 0 ? {} : { remoteHost } };
             })
           );
           if (!changed) {

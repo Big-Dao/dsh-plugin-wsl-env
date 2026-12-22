@@ -35,6 +35,7 @@ export const REMOTE_LOCAL_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "document_render",
   "document_convert",
   "document_recalculate",
+  "load_workspace_dependencies",
 ]);
 
 /**

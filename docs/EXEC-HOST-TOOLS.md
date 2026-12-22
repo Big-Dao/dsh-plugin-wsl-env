@@ -44,6 +44,11 @@ These are in the shipped presets and do **not** declare `host: 'bound'`:
 | `present` | `HOST_UNSUPPORTED` |
 | `lsp` (when mounted) | `HOST_UNSUPPORTED` |
 | `pwsh` (disabled in the WSL preset) | `HOST_UNSUPPORTED` |
+| `load_workspace_dependencies` (when the Desktop tool is mounted) | `HOST_UNSUPPORTED`; it returns the Windows-local bundled runtime, not a WSL host runtime |
+
+For Python/Node work on a WSL execution-host Session, use `bash` inside the distro and its own
+tools; for document workflows that need the bundled Office runtime, use a local-host Session or
+the `preset-wsl` Layer A path.
 
 `tool-exec-host` refuses the call before the plugin's Layer A providers can
 serve it. A host-selected Session therefore has a narrower surface than a

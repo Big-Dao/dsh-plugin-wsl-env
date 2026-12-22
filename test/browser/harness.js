@@ -392,6 +392,17 @@ const render = (config = {}) => {
       const listing = config.browseList?.[requested] ?? { path: requested, directories: [] };
       return json(listing);
     }
+    if (url === "/api/wsl-env/remote-workspaces/prepare") {
+      const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      if (typeof config.remotePrepareDelayMs === "number") {
+        await new Promise((resolve) => setTimeout(resolve, config.remotePrepareDelayMs));
+      }
+      const distro = typeof parsed.host === "string" ? parsed.host.replace(/^wsl-/u, "") : "";
+      const failed = (config.runtime ?? []).find((/** @type {any} */ entry) => entry.distro === distro && entry.phase === "error");
+      if (failed !== undefined) return json({ error: failed.message ?? "runtime preparation failed" }, 500);
+      if (config.remotePrepare === "refuse") return json({ error: "runtime preparation failed" }, 500);
+      return json({ ok: true });
+    }
     if (url === "/api/wsl-env/remote-workspaces/runtime") return json({ runtime: config.runtime ?? [] });
     if (url === "/api/wsl-env/remote-workspaces/bind") {
       const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};

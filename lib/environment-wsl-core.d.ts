@@ -278,7 +278,7 @@ export declare function managedElectronUploadScript(build: ManagedElectronBuild)
 /** Cheap no-network check for an already verified Electron archive in the distro. */
 export declare function managedElectronCheckScript(build: ManagedElectronBuild): string;
 /** User-facing preparation phase for the managed Electron runtime. */
-export type RuntimePreparationPhase = "checking" | "downloading" | "verifying" | "installing" | "probing" | "ready" | "error";
+export type RuntimePreparationPhase = "checking" | "downloading" | "verifying" | "installing" | "dependencies" | "probing" | "ready" | "error";
 /** Progress event emitted while preparing a distro's Electron runtime. */
 export interface RuntimePreparationEvent {
     distro: string;
@@ -320,6 +320,8 @@ export interface InstallManagedElectronOptions {
     build?: ManagedElectronBuild;
     runShell?: (script: string, signal?: AbortSignal) => Promise<string>;
     copyArchive?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
+    /** Override installing a ZIP extractor when the distro has none (tests). */
+    repairExtractor?: (signal?: AbortSignal) => Promise<void>;
     fetchBytes?: (url: string, signal?: AbortSignal) => Promise<Buffer>;
     onProgress?: (event: Omit<RuntimePreparationEvent, "distro" | "timestamp">) => void;
 }
@@ -328,6 +330,39 @@ export interface InstallManagedElectronOptions {
  * into the distro's owned cache. Returns the Electron executable path.
  */
 export declare function installManagedElectron(options: InstallManagedElectronOptions): Promise<string>;
+/**
+ * Install the Linux shared libraries the Electron binary needs. Minimal Debian,
+ * Fedora, openSUSE and Arch installations lack glib/GTK/NSS/ALSA even though
+ * Electron is only used as a Node-mode runtime. The command runs as distro root
+ * through `wsl.exe -u root`; callers only invoke it after the runtime probe
+ * reports missing libraries. apt uses Debian 13/Ubuntu 24 t64 names with their
+ * older alternatives; dnf/zypper/pacman use their native package names.
+ *
+ * @param options - distro, wsl executable, cancellation and a test runner seam.
+ * @returns when the distro package manager finished successfully.
+ */
+export declare function installElectronRuntimeDependencies(options: {
+    distro: string;
+    wslPath?: string;
+    signal?: AbortSignal;
+    run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
+}): Promise<void>;
+/**
+ * Install `unzip` as distro root when a minimal userspace has no ZIP extractor
+ * at all (debian:stable-slim ships neither unzip, bsdtar, python3 nor Perl's
+ * IO::Uncompress::Unzip). Only invoked after the upload script exits with its
+ * extractor-missing sentinel; the already downloaded archive is then uploaded
+ * again without re-downloading.
+ *
+ * @param options - distro, wsl executable, cancellation and a test runner seam.
+ * @returns when the distro package manager finished successfully.
+ */
+export declare function installElectronArchiveExtractor(options: {
+    distro: string;
+    wslPath?: string;
+    signal?: AbortSignal;
+    run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
+}): Promise<void>;
 /** Options for {@link ensureElectronRuntime}. */
 export interface EnsureElectronOptions {
     distro: string;
@@ -341,6 +376,8 @@ export interface EnsureElectronOptions {
     signal?: AbortSignal;
     run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
     install?: (signal?: AbortSignal) => Promise<string>;
+    /** Override automatic installation of missing Linux shared libraries (tests). */
+    repairDependencies?: (signal?: AbortSignal) => Promise<void>;
     onProgress?: InstallManagedElectronOptions["onProgress"];
 }
 /**
@@ -445,6 +482,8 @@ export interface WslEnvironmentTransportOptions {
     ensureNode?: (signal?: AbortSignal) => Promise<string>;
     /** Override Electron runtime verification/provision (tests); returns the Electron path. */
     ensureElectron?: (signal?: AbortSignal) => Promise<string>;
+    /** Override automatic installation of missing Linux shared libraries (tests). */
+    repairDependencies?: (signal?: AbortSignal) => Promise<void>;
     /** Progress reporter for managed Electron runtime checks/downloads. */
     onRuntimeProgress?: (event: RuntimePreparationEvent) => void;
     /** Override ripgrep lookup (tests). */
@@ -474,6 +513,25 @@ export interface WslEnvironmentTransportOptions {
     /** Override systemd unit token generator (tests). */
     token?: () => string;
 }
+/** Resolved daemon binary and optional launch-env prefix after runtime preparation. */
+export interface PreparedWslEnvironmentRuntime {
+    /** Official Node or Linux Electron Node-mode executable to launch inside the distro. */
+    readonly nodeBinary: string;
+    /** Leading environment assignments for the daemon child. */
+    readonly runtimePrefix: readonly string[];
+}
+/**
+ * Prepare the daemon runtime for one distro, publishing progress events for the
+ * Remote WSL wizard. This is the runtime half of the transport's `open`, called
+ * separately when the wizard prepares a host before creating a Session: the
+ * first managed Electron provision can outlast the exec-host connection
+ * deadline, and aborting it would discard the download.
+ *
+ * @param options - runtime-related transport options and test seams.
+ * @param signal - cancellation for this preparation.
+ * @returns the runtime binary and the env prefix preparing it requires.
+ */
+export declare function prepareWslEnvironmentRuntime(options: WslEnvironmentTransportOptions, signal?: AbortSignal): Promise<PreparedWslEnvironmentRuntime>;
 /**
  * Create an official `ExecHostTransport` that runs `@deepseek-ai/dsh-exec-host/daemon.js`
  * inside a WSL distro over stdio, wrapped in `bwrap` and (when usable/enabled)

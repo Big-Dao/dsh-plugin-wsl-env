@@ -16,6 +16,10 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-23
+
+This minor release makes the Remote WSL first-run path work on fresh Debian, Fedora, openSUSE and Arch installations, keeps multi-distro workspaces distinct, and leaves `environment-wsl-config` active without the optional exec-host bundle.
+
 ### Fixed
 
 - **The Remote WSL wizard no longer reuses another distro's workspace for the same path.**

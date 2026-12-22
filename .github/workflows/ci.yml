@@ -388,6 +388,31 @@ jobs:
       - run: docker pull ${{ matrix.image }}
       - run: node test/agent-container.mjs ${{ matrix.image }}
 
+  # Cold-start Electron runtime gate in a minimal Debian container: no
+  # unzip/bsdtar/python3/Perl-IO-Unzip and no GTK/glib/NSS/ALSA libraries. Unit
+  # tests mock these boundaries, so this job runs the real generated installer
+  # and apt dependency scripts on the image customers actually use.
+  electron-runtime:
+    name: Electron runtime cold start (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:stable-slim", "fedora:latest", "opensuse/tumbleweed", "archlinux"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: corepack enable pnpm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      - run: docker pull ${{ matrix.image }}
+      - run: node test/electron-runtime-container.mjs ${{ matrix.image }}
+
   # Real Linux kernel bubblewrap negative security checks: exercises the
   # compiled bwrapArgvPrefix, denyReads, socketIsolation, private run-dir
   # tmpfs, writableRoots, and hostile path handling against a real bwrap binary.

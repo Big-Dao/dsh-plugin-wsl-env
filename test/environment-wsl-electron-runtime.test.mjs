@@ -1,6 +1,7 @@
 /** @file Opt-in Linux Electron runtime for rc.4 exec-host node:v8 compatibility. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createWslRuntimePreparationService } from "../lib/environment-wsl-config.js";
 import test from "node:test";
 import {
   managedElectronBuildForArch,
@@ -8,6 +9,9 @@ import {
   managedElectronUploadScript,
   installManagedElectron,
   ensureElectronRuntime,
+  prepareWslEnvironmentRuntime,
+  installElectronRuntimeDependencies,
+  installElectronArchiveExtractor,
   reportRuntimeProgress,
   runtimePreparationSnapshots,
   resetRuntimePreparation,
@@ -34,6 +38,13 @@ test("managed Electron installer script verifies digest before extracting the El
   assert.match(script, new RegExp(build.sha256, "u"));
   assert.match(script, /unzip -q -o "\$tmp" -d "\$dir"/u);
   assert.match(script, /chmod 0755 "\$target"/u);
+  assert.doesNotMatch(script, /unzip is required/u);
+  assert.match(script, /extract_zip\(\)/u);
+  assert.match(script, /command -v bsdtar/u);
+  assert.match(script, /python3 -m zipfile -e/u);
+  assert.match(script, /perl -MIO::Uncompress::Unzip/u);
+  assert.match(script, /no ZIP extractor is available/u);
+  assert.match(script, /exit 73/u);
 });
 
 test("installManagedElectron downloads, verifies, and uploads the exact archive", async () => {
@@ -132,4 +143,187 @@ test("default Electron download streams byte progress through verification and i
     assert.deepEqual(downloading.at(-1), { phase: "downloading", loadedBytes: payload.length, totalBytes: payload.length });
     assert.deepEqual(events.slice(-3).map((event) => event.phase), ["verifying", "installing", "ready"]);
   } finally { globalThis.fetch = previousFetch; }
+});
+
+
+test("prepareWslEnvironmentRuntime publishes Electron progress and returns its Node-mode prefix", async () => {
+  resetRuntimePreparation();
+  /** @type {string[]} */
+  const phases = [];
+  const prepared = await prepareWslEnvironmentRuntime({
+    distro: "debian",
+    daemonRuntime: "electron",
+    ensureElectron: async () => "/home/u/.cache/dsh-wsl/environment/electron/electron",
+    onRuntimeProgress: (event) => { phases.push(event.phase); },
+  });
+  assert.equal(prepared.nodeBinary, "/home/u/.cache/dsh-wsl/environment/electron/electron");
+  assert.deepEqual(prepared.runtimePrefix, ["env", "ELECTRON_RUN_AS_NODE=1"]);
+  assert.deepEqual(phases, ["checking", "probing", "ready"]);
+  assert.equal(runtimePreparationSnapshots().find((event) => event.distro === "debian")?.phase, "ready");
+
+  await assert.rejects(() => prepareWslEnvironmentRuntime({
+    distro: "debian",
+    daemonRuntime: "electron",
+    ensureElectron: async () => { throw new Error("GitHub is unreachable"); },
+  }), /GitHub is unreachable/u);
+  const failed = runtimePreparationSnapshots().find((event) => event.distro === "debian");
+  assert.equal(failed?.phase, "error");
+  assert.equal(failed?.message, "GitHub is unreachable");
+  resetRuntimePreparation();
+});
+
+test("prepareWslEnvironmentRuntime covers the Node path and its error", async () => {
+  resetRuntimePreparation();
+  /** @type {string[]} */
+  const phases = [];
+  const prepared = await prepareWslEnvironmentRuntime({
+    distro: "ubuntu",
+    ensureNode: async () => "/usr/bin/node",
+    onRuntimeProgress: (event) => { phases.push(event.phase); },
+  });
+  assert.deepEqual(prepared, { nodeBinary: "/usr/bin/node", runtimePrefix: [] });
+  assert.deepEqual(phases, ["checking", "ready"]);
+  await assert.rejects(() => prepareWslEnvironmentRuntime({
+    distro: "ubuntu",
+    ensureNode: async () => { throw new Error("no usable Node"); },
+  }), /no usable Node/u);
+  assert.equal(runtimePreparationSnapshots().find((event) => event.distro === "ubuntu")?.phase, "error");
+  resetRuntimePreparation();
+});
+
+test("runtime preparation service shares one in-flight attempt per distro and retries after failure", async () => {
+  /** @type {string[]} */
+  const calls = [];
+  /** @type {Array<() => void>} */
+  const gates = [];
+  const service = createWslRuntimePreparationService({}, async (options) => {
+    calls.push(options.distro);
+    await new Promise((resolve) => { gates.push(() => { resolve(undefined); }); });
+    return "ready";
+  });
+  const first = service.prepare("Debian");
+  const second = service.prepare("Debian");
+  assert.equal(first, second);
+  assert.deepEqual(calls, ["Debian"]);
+  gates[0]?.();
+  await first;
+  assert.deepEqual(calls, ["Debian"]);
+  const third = service.prepare("Debian");
+  await Promise.resolve();
+  assert.deepEqual(calls, ["Debian", "Debian"]);
+  gates[1]?.();
+  await third;
+
+  let attempts = 0;
+  const flaky = createWslRuntimePreparationService({}, async (options) => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("offline");
+    return options.distro;
+  });
+  await assert.rejects(() => flaky.prepare("Debian"), /offline/u);
+  await flaky.prepare("Debian");
+  assert.equal(attempts, 2);
+});
+
+
+test("ensureElectronRuntime installs missing shared libraries, reports the phase and retries the probe", async () => {
+  const expectedV8 = "15.2.124.45-electron.0";
+  const versions = { electron: "44.11.5", v8: expectedV8, node: "24.22.3" };
+  let calls = 0;
+  /** @type {string[]} */
+  const phases = [];
+  const result = await ensureElectronRuntime({
+    distro: "debian",
+    electronPath: "/opt/electron/electron",
+    expectedV8,
+    run: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("wsl.exe failed: /opt/electron/electron: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file: No such file or directory");
+      return JSON.stringify(versions) + "\n";
+    },
+    repairDependencies: async () => {},
+    onProgress: (event) => { phases.push(event.phase); },
+  });
+  assert.equal(result, "/opt/electron/electron");
+  assert.equal(calls, 2);
+  assert.deepEqual(phases, ["dependencies"]);
+
+  await assert.rejects(() => ensureElectronRuntime({
+    distro: "debian",
+    electronPath: "/opt/electron/electron",
+    expectedV8,
+    run: async () => { throw new Error("libglib-2.0.so.0: cannot open shared object file: No such file or directory"); },
+    repairDependencies: async () => { throw new Error("apt-get failed: permission denied"); },
+  }), /missing Linux shared libraries.*apt-get failed: permission denied/su);
+});
+
+test("installElectronRuntimeDependencies runs apt-get as distro root with Debian and Ubuntu package choices", async () => {
+  /** @type {string[] | undefined} */
+  let argv;
+  await installElectronRuntimeDependencies({
+    distro: "Debian",
+    run: async (command) => { argv = command; return ""; },
+  });
+  assert.ok(argv !== undefined);
+  assert.deepEqual(argv.slice(0, 6), ["wsl.exe", "-d", "Debian", "-u", "root", "--exec"]);
+  const script = argv.at(-1) ?? "";
+  assert.match(script, /apt-get update -qq/u);
+  assert.match(script, /apt-get install -y --no-install-recommends/u);
+  assert.match(script, /libgtk-3-0t64\|libgtk-3-0/u);
+  assert.match(script, /libasound2t64\|libasound2/u);
+  assert.match(script, /libsecret-1-0/u);
+  assert.match(script, /elif command -v dnf/u);
+  assert.match(script, /dnf install -y --setopt=install_weak_deps=False gtk3 nss nspr/u);
+  assert.match(script, /elif command -v zypper/u);
+  assert.match(script, /zypper --non-interactive install --no-recommends libgtk-3-0/u);
+  assert.match(script, /elif command -v pacman/u);
+  assert.match(script, /pacman -Syu --noconfirm --needed gtk3/u);
+});
+
+
+test("installManagedElectron installs a missing ZIP extractor and retries the upload without refetching", async () => {
+  const payload = Buffer.from("electron-archive-without-extractor");
+  const sha256 = createHash("sha256").update(payload).digest("hex");
+  const build = managedElectronBuildForArch("x86_64", "45.0.0", sha256);
+  let fetches = 0;
+  let uploads = 0;
+  let repairs = 0;
+  /** @type {string[]} */
+  const phases = [];
+  const installed = await installManagedElectron({
+    distro: "debian",
+    build,
+    fetchBytes: async () => { fetches += 1; return payload; },
+    copyArchive: async () => {
+      uploads += 1;
+      if (uploads === 1) throw new Error("failed to run the distro-side staging script in distro \"debian\" (exit 73): environment-wsl: no ZIP extractor is available in this distro");
+      return " /home/u/.cache/electron/electron \n";
+    },
+    repairExtractor: async () => { repairs += 1; },
+    onProgress: (event) => { phases.push(event.phase); },
+  });
+  assert.equal(installed, "/home/u/.cache/electron/electron");
+  assert.equal(fetches, 1, "the verified archive is not downloaded again after installing the extractor");
+  assert.equal(uploads, 2);
+  assert.equal(repairs, 1);
+  assert.ok(phases.includes("dependencies"));
+  assert.equal(phases.at(-1), "ready");
+});
+
+test("installElectronArchiveExtractor runs apt-get install unzip as distro root", async () => {
+  /** @type {string[] | undefined} */
+  let argv;
+  await installElectronArchiveExtractor({
+    distro: "Debian",
+    run: async (command) => { argv = command; return ""; },
+  });
+  assert.ok(argv !== undefined);
+  assert.deepEqual(argv.slice(0, 6), ["wsl.exe", "-d", "Debian", "-u", "root", "--exec"]);
+  const script = argv.at(-1) ?? "";
+  assert.match(script, /apt-get update -qq/u);
+  assert.match(script, /apt-get install -y --no-install-recommends unzip/u);
+  assert.match(script, /elif command -v dnf/u);
+  assert.match(script, /dnf install -y --setopt=install_weak_deps=False unzip/u);
+  assert.match(script, /elif command -v zypper/u);
+  assert.match(script, /elif command -v pacman/u);
 });

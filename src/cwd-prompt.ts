@@ -150,7 +150,7 @@ interface AgentPresetsSlice {
 interface WorkingDirectorySlice {
   get?: (session: unknown) => string | undefined;
   /** The execution host the Session selected, when the harness exposes it. */
-  host?: (session: unknown) => { readonly cwd?: string } | undefined;
+  host?: (session: unknown) => { readonly id?: string; readonly cwd?: string } | undefined;
 }
 
 /**
@@ -194,6 +194,12 @@ const POLICY_CONTEXT = "sandbox:policy";
 
 /** The host source context and section this plugin suppresses in a WSL session. */
 const SOURCE_CONTEXT = "harness:source";
+
+/** Runtime-context note for Sessions whose tool calls target a WSL execution host. */
+const EXEC_HOST_TOOLS_CONTEXT = "wsl:exec-host-tools";
+
+/** Local-only tools are refused before execution on an execution-host Session. */
+const EXEC_HOST_TOOLS_NOTE = "This Session targets a WSL execution host. Local-only tools cannot run there and are refused before execution: do not call load_workspace_dependencies, document_*, present, or lsp. Use bash inside the distro for Python/Node work (install python3 there if needed); for these local-only tools open a local-host Session or use the preset-wsl (Layer A) path.";
 
 /** The qualification that keeps a WSL policy line from claiming full isolation. */
 const PARTIAL_NOTE = "bwrap enforcement is \"partial\": WSL interop to Windows is outside it.";
@@ -437,6 +443,24 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
           required: false,
           interpolate: false,
           text: () => "",
+        });
+        systemPrompt.context({
+          name: EXEC_HOST_TOOLS_CONTEXT,
+          order: (systemPrompt.getContextOrder?.("HARNESS_SOURCE") ?? 200) + 10,
+          required: false,
+          interpolate: false,
+          text: () => {
+            let hostId: string | undefined;
+            try {
+              const host = workingDirectory?.host?.(agent.session);
+              if (typeof host?.id === "string" && host.id.length > 0) hostId = host.id;
+            } catch { /* fall back to the recorded preset */ }
+            const preset = agent.session?.header?.agentPreset;
+            if (hostId === undefined ? preset !== "wsl-exec-host" : !hostId.startsWith("wsl-")) return "";
+            return hostId === undefined
+              ? `${EXEC_HOST_TOOLS_NOTE} (Execution host: wsl-*)`
+              : `${EXEC_HOST_TOOLS_NOTE} (Execution host: ${hostId})`;
+          },
         });
         if (typeof systemPrompt.section === "function") {
           systemPrompt.section({

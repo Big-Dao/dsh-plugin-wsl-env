@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import test from "node:test";
-import { createRemoteWorkspaceBindHandler, createRemoteWorkspaceBrowseHandler, createRemoteWorkspaceEntryHandler } from "../lib/remote-workspace-entry-route.js";
+import { createRemoteWorkspaceBindHandler, createRemoteWorkspaceBrowseHandler, createRemoteWorkspaceEntryHandler, createRemoteWorkspacePrepareHandler, createWslBrowseLister } from "../lib/remote-workspace-entry-route.js";
 test("remote workspace route creates only allowlisted WSL placeholders and reports conflicts", async () => {
   const root = mkdtempSync(join(tmpdir(), "dsh-rw-route-")); const store = join(root, "store");
   try {
@@ -103,4 +103,95 @@ test("bind route prefers official execHostPolicy and records allowed and current
   assert.deepEqual(allowed, [[session, [target]]]);
   assert.deepEqual(selected, [[agent, target]]);
   assert.deepEqual(legacy, [], "the legacy binding is not called when official execHostPolicy is available");
+});
+
+
+test("wsl browse lister uses the lightweight distro-side walk without an execution-host connection", async () => {
+  /** @type {Array<{ argv: string[], aborted: boolean }>} */
+  const calls = [];
+  /** @type {string[]} */
+  const homes = [];
+  const lister = createWslBrowseLister({
+    wslPath: "C:/fake/wsl.exe",
+    home: async (distro) => { homes.push(distro); return "/home/andy"; },
+    run: async (argv, signal) => {
+      calls.push({ argv, aborted: signal.aborted });
+      const target = argv[6];
+      return `${target}/zeta\0${target}/alpha\0${target}/projects\0`;
+    },
+  });
+  assert.deepEqual(await lister("wsl-Debian", undefined), { path: "/home/andy", directories: ["alpha", "projects", "zeta"] });
+  assert.deepEqual(homes, ["Debian"]);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]?.argv, [
+    "C:/fake/wsl.exe", "-d", "Debian", "--exec",
+    "find", "-L", "/home/andy", "-maxdepth", "1", "-mindepth", "1", "-type", "d", "-print0",
+  ]);
+  assert.equal(calls[0]?.aborted, false);
+
+  assert.deepEqual(await lister("wsl-Debian", "/home/andy/Projects/../projects/"), { path: "/home/andy/projects", directories: ["alpha", "projects", "zeta"] });
+  assert.deepEqual(homes, ["Debian"], "an explicit directory skips the home probe");
+  assert.deepEqual(calls[1]?.argv.slice(0, 7), ["C:/fake/wsl.exe", "-d", "Debian", "--exec", "find", "-L", "/home/andy/projects"]);
+  await assert.rejects(() => lister("ssh-box", undefined), /not a WSL host/u);
+  assert.equal(calls.length, 2);
+  await assert.rejects(() => lister("wsl-Debian", "/home/andy/bad\0path"), /NUL/u);
+  assert.equal(calls.length, 2);
+});
+
+test("wsl browse lister propagates runner failures and respects its listing deadline", async () => {
+  const failing = createWslBrowseLister({
+    wslPath: "wsl.exe",
+    run: async () => { throw new Error("cannot list /home/andy"); },
+  });
+  await assert.rejects(() => failing("wsl-Debian", "/home/andy"), /cannot list \/home\/andy/u);
+
+  const stalled = createWslBrowseLister({
+    wslPath: "wsl.exe",
+    timeoutMs: 10,
+    run: async (_argv, signal) => await new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }),
+  });
+  await assert.rejects(() => stalled("wsl-Debian", "/home/andy"), /The operation was aborted due to timeout/u);
+});
+
+
+test("remote workspace prepare route prepares only allowlisted hosts and reports failures", async () => {
+  /** @type {string[]} */
+  const prepared = [];
+  /** @type {unknown} */
+  let failure;
+  const handler = createRemoteWorkspacePrepareHandler({
+    allowedHosts: ["wsl-ubuntu"],
+    prepare: async (host) => {
+      prepared.push(host);
+      if (failure !== undefined) throw failure;
+    },
+  });
+  const send = (/** @type {any} */ body, /** @type {string} */ method = "POST") => handler(new Request("http://local/api/wsl-env/remote-workspaces/prepare", {
+    method,
+    ...(method === "POST" ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+  }));
+  let response = await send({ host: "wsl-ubuntu" });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.deepEqual(prepared, ["wsl-ubuntu"]);
+  response = await send({ host: "ssh-other" });
+  assert.equal(response.status, 403);
+  response = await send({ host: "wsl-ubuntu" }, "GET");
+  assert.equal(response.status, 405);
+  response = await send({});
+  assert.equal(response.status, 400);
+  response = await send({ host: 7 });
+  assert.equal(response.status, 400);
+  failure = new Error("offline");
+  response = await send({ host: "wsl-ubuntu" });
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: "offline" });
+  failure = "raw failure";
+  response = await send({ host: "wsl-ubuntu" });
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: "raw failure" });
+  const malformed = await handler(new Request("http://local/api/wsl-env/remote-workspaces/prepare", { method: "POST", headers: { "content-type": "application/json" }, body: "{" }));
+  assert.equal(malformed.status, 400);
 });

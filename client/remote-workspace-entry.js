@@ -79,6 +79,10 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
       /** @type {string | undefined} */
       let createdSession;
       try {
+        setStage(t("remoteEntry.stage.runtime"));
+        const prepare = await fetch("/api/wsl-env/remote-workspaces/prepare", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host }) });
+        const prepared = /** @type {{ error?: string }} */ (await prepare.json().catch(() => ({})));
+        if (!prepare.ok) throw new Error(prepared.error ?? t("remoteEntry.failed"));
         setStage(t("remoteEntry.stage.placeholder"));
         const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
         const body = /** @type {{ path?: string, remoteCwd?: string, error?: string }} */ (await response.json().catch(() => ({})));
@@ -86,7 +90,7 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
         const workspacePath = body.path;
         setStage(t("remoteEntry.stage.workspace"));
         if (workspaces === undefined || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-        const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath, typeof body.remoteCwd === "string" ? body.remoteCwd : cwd.trim());
+        const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath, typeof body.remoteCwd === "string" ? body.remoteCwd : cwd.trim(), host);
         if (existing !== undefined) workspaceId = existing.workspaceId;
         else { const workspace = await workspaces.create({ path: workspacePath }); workspaceId = workspace.workspaceId; createdWorkspace = true; }
         setStage(t("remoteEntry.stage.session"));

@@ -73,7 +73,6 @@ export interface WslEnvironmentDiscoveryConfig {
     killGraceMs: number;
 }
 export declare const name = "environment-wsl-config";
-export declare const inject: string[];
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     wslPath: z<string, string, "defined">;
     include: z<string[], string[], "defined">;
@@ -185,10 +184,15 @@ export interface WslConfigDiscoveryController {
  */
 export declare function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): WslConfigDiscoveryController;
 /**
- * Start automatic WSL distro discovery on `ctx.execHosts` and clean up
- * all discovered registrations on Cordis scope disposal.
+ * Start automatic WSL distro discovery when `ctx.execHosts` exists and clean
+ * up all discovered registrations on Cordis scope disposal.
  *
- * @param ctx - Cordis plugin context providing `execHosts` (and optional `logger`).
+ * `execHosts` is optional at the row level: without the official Execution
+ * Host bundle it stays absent, and this row must still activate so the stable
+ * WSL-ENV bundle is not held pending. The inner `ctx.inject` starts discovery
+ * when that service appears and disposes it when the service leaves.
+ *
+ * @param ctx - Cordis plugin context (optional `execHosts` and `logger`).
  * @param config - validated discovery & confinement config.
  */
 export declare function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void;

@@ -83,7 +83,6 @@ export interface WslEnvironmentDiscoveryConfig {
 }
 
 export const name = "environment-wsl-config";
-export const inject = ["execHosts"];
 
 export const Config = z.object({
   wslPath: z.string().default("wsl.exe"),
@@ -234,72 +233,79 @@ export function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): Ws
 }
 
 /**
- * Start automatic WSL distro discovery on `ctx.execHosts` and clean up
- * all discovered registrations on Cordis scope disposal.
+ * Start automatic WSL distro discovery when `ctx.execHosts` exists and clean
+ * up all discovered registrations on Cordis scope disposal.
  *
- * @param ctx - Cordis plugin context providing `execHosts` (and optional `logger`).
+ * `execHosts` is optional at the row level: without the official Execution
+ * Host bundle it stays absent, and this row must still activate so the stable
+ * WSL-ENV bundle is not held pending. The inner `ctx.inject` starts discovery
+ * when that service appears and disposes it when the service leaves.
+ *
+ * @param ctx - Cordis plugin context (optional `execHosts` and `logger`).
  * @param config - validated discovery & confinement config.
  */
 export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void {
   validateDenyReadsConfig(config.denyReads);
   validateWritableRootsConfig(config.writableRoots);
   validateWritableRootsByDistroConfig(config.writableRootsByDistro);
-  const execHosts = ctx.get("execHosts") as ExecHostRegistry | undefined;
-  if (execHosts === undefined) return;
-  ctx.effect(() => registerConfiguredWritableRoots({ writableRoots: config.writableRoots, writableRootsByDistro: config.writableRootsByDistro, wslPath: config.wslPath }));
-  const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
-  const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = {
-    wslPath: config.wslPath,
-    sandbox: config.sandbox,
-    sandboxMode: config.sandboxMode,
-    sessionSandbox: config.sessionSandbox,
-    maskWindowsDrive: config.maskWindowsDrive,
-    interopVisibility: config.interopVisibility,
-    socketIsolation: config.socketIsolation,
-    denyReads: config.denyReads,
-    networkIsolation: config.networkIsolation,
-    writableRoots: config.writableRoots,
-    writableRootsByDistro: config.writableRootsByDistro,
-    readonlySubpaths: config.readonlySubpaths,
-    daemonRuntime: config.daemonRuntime,
-    electronPath: config.electronPath.trim() || undefined,
-    electronVersion: config.electronVersion.trim() || undefined,
-    electronSha256: config.electronSha256.trim() || undefined,
-    electronSource: config.electronSource,
-    nodePath: config.nodePath,
-    bootstrapNode: config.bootstrapNode,
-    nodeSource: config.nodeSource,
-    daemonPath: config.daemonPath.trim() || undefined,
-    ripgrepPath: config.ripgrepPath.trim() || undefined,
-    killGraceMs: config.killGraceMs,
-  };
-  const controller = createWslConfigDiscovery({
-    execHosts,
-    discover: async () => config.wslPath.endsWith(".mjs")
-      ? parseDistroList(await runCapture([process.execPath, config.wslPath, "-l", "-q"]))
-      : listDistros({ wslPath: config.wslPath }),
-    include: config.include,
-    exclude: config.exclude,
-    confined,
-    createTransport: (distro) => createWslEnvironmentTransport({ ...baseTransport, distro }),
-  });
-
-  const safeRefresh = () => controller.refresh().catch((error: unknown) => {
-    const detail = error instanceof Error ? error.message : String(error);
-    ctx.logger?.warn?.(`environment-wsl-config: distro discovery failed: ${detail}`);
-  });
-
-  ctx.effect(() => {
-    void safeRefresh();
-    const timer = config.pollIntervalMs > 0
-      ? setInterval(() => {
-          void safeRefresh();
-        }, config.pollIntervalMs)
-      : undefined;
-    timer?.unref?.();
-    return () => {
-      if (timer !== undefined) clearInterval(timer);
-      controller.dispose();
+  ctx.inject(["execHosts"], (scope) => {
+    const execHosts = scope.get("execHosts") as ExecHostRegistry | undefined;
+    if (execHosts === undefined) return;
+    scope.effect(() => registerConfiguredWritableRoots({ writableRoots: config.writableRoots, writableRootsByDistro: config.writableRootsByDistro, wslPath: config.wslPath }));
+    const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
+    const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = {
+      wslPath: config.wslPath,
+      sandbox: config.sandbox,
+      sandboxMode: config.sandboxMode,
+      sessionSandbox: config.sessionSandbox,
+      maskWindowsDrive: config.maskWindowsDrive,
+      interopVisibility: config.interopVisibility,
+      socketIsolation: config.socketIsolation,
+      denyReads: config.denyReads,
+      networkIsolation: config.networkIsolation,
+      writableRoots: config.writableRoots,
+      writableRootsByDistro: config.writableRootsByDistro,
+      readonlySubpaths: config.readonlySubpaths,
+      daemonRuntime: config.daemonRuntime,
+      electronPath: config.electronPath.trim() || undefined,
+      electronVersion: config.electronVersion.trim() || undefined,
+      electronSha256: config.electronSha256.trim() || undefined,
+      electronSource: config.electronSource,
+      nodePath: config.nodePath,
+      bootstrapNode: config.bootstrapNode,
+      nodeSource: config.nodeSource,
+      daemonPath: config.daemonPath.trim() || undefined,
+      ripgrepPath: config.ripgrepPath.trim() || undefined,
+      killGraceMs: config.killGraceMs,
     };
-  }, "environment-wsl-config");
+    const controller = createWslConfigDiscovery({
+      execHosts,
+      discover: async () => config.wslPath.endsWith(".mjs")
+        ? parseDistroList(await runCapture([process.execPath, config.wslPath, "-l", "-q"]))
+        : listDistros({ wslPath: config.wslPath }),
+      include: config.include,
+      exclude: config.exclude,
+      confined,
+      createTransport: (distro) => createWslEnvironmentTransport({ ...baseTransport, distro }),
+    });
+
+    const safeRefresh = () => controller.refresh().catch((error: unknown) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      scope.logger?.warn?.(`environment-wsl-config: distro discovery failed: ${detail}`);
+    });
+
+    scope.effect(() => {
+      void safeRefresh();
+      const timer = config.pollIntervalMs > 0
+        ? setInterval(() => {
+            void safeRefresh();
+          }, config.pollIntervalMs)
+        : undefined;
+      timer?.unref?.();
+      return () => {
+        if (timer !== undefined) clearInterval(timer);
+        controller.dispose();
+      };
+    }, "environment-wsl-config");
+  });
 }

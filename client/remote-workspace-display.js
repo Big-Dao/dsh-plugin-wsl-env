@@ -138,7 +138,10 @@ export function installRemoteWorkspaceDisplay(ctx) {
           const m = mappings.get(key);
           if (m === undefined) return item;
           changed = true;
-          return { ...row, path: m.remoteCwd };
+          const remoteHost = typeof m.host === "string" && m.host.length > 0
+            ? m.host
+            : typeof m.distro === "string" && m.distro.length > 0 ? `wsl-${m.distro}` : undefined;
+          return { ...row, path: m.remoteCwd, localPath: row.path, ...(remoteHost === undefined ? {} : { remoteHost }) };
         });
         if (!changed) { cachedWorkspaceSnapshots.set(snap, { version: mappingVersion, snapshot: snap }); return snap; }
         const result = { ...snap, items: translated };

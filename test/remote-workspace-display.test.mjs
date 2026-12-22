@@ -167,6 +167,8 @@ test("a resolved remote mapping shows the native path in the workspace snapshot 
       mapped = workspaces.list.getSnapshot();
     }
     assert.equal(mapped.items[0].path, remote, "the workspace hover path becomes the native WSL cwd");
+    assert.equal(mapped.items[0].localPath, placeholder, "the original placeholder path survives for exact workspace reuse");
+    assert.equal(mapped.items[0].remoteHost, "wsl-ubuntu", "the resolving execution host survives for cross-distro matching");
     assert.equal(mapped.items[0].title, "proj", "other workspace fields survive");
     assert.equal(workspaces.list.getSnapshot(), mapped, "the wrapped workspace snapshot stays referentially stable");
     assert.ok(notifications > 0, "mapping resolution wakes workspace subscribers");

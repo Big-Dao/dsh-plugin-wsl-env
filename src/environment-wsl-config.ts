@@ -19,7 +19,7 @@ import { validateDenyReadsConfig } from "./deny-reads.js";
 import { registerConfiguredWritableRoots } from "./configured-writable-roots.js";
 import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
-import { createWslEnvironmentTransport, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
+import { createWslEnvironmentTransport, prepareWslEnvironmentRuntime, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
 import { SOCKET_ISOLATION_VALUES, type SocketIsolation } from "./socket-isolation.js";
 import { INTERNAL_WSL_DISTROS, listDistros, parseDistroList, runCapture } from "./wsl.js";
 
@@ -171,6 +171,42 @@ export interface WslConfigDiscoveryController {
   handles: () => string[];
 }
 
+/** Runtime preparation interface shared with the Remote WSL wizard route. */
+export interface WslEnvironmentRuntimeService {
+  /**
+   * Prepare and verify the daemon runtime for a distro. Progress is published
+   * through runtimePreparationSnapshots(); concurrent calls for one distro
+   * share a single attempt.
+   */
+  prepare(distro: string, signal?: AbortSignal): Promise<void>;
+}
+
+/**
+ * Build the runtime-preparation service for one discovery row.
+ *
+ * @param baseTransport - runtime options shared by every discovered distro.
+ * @param prepareRuntime - implementation seam (defaults to the core preparation).
+ * @returns a per-distro deduplicating preparer.
+ */
+export function createWslRuntimePreparationService(
+  baseTransport: Omit<WslEnvironmentTransportOptions, "distro">,
+  prepareRuntime: (options: WslEnvironmentTransportOptions, signal?: AbortSignal) => Promise<unknown> = prepareWslEnvironmentRuntime,
+): WslEnvironmentRuntimeService {
+  const preparing = new Map<string, Promise<void>>();
+  return {
+    prepare(distro, signal) {
+      const key = distro || "default";
+      const existing = preparing.get(key);
+      if (existing !== undefined) return existing;
+      const task = prepareRuntime({ ...baseTransport, distro }, signal).then(() => undefined);
+      preparing.set(key, task);
+      const clear = () => { if (preparing.get(key) === task) preparing.delete(key); };
+      task.then(clear, clear);
+      return task;
+    },
+  };
+}
+
 /**
  * Reconcile discovered WSL distros against `ctx.execHosts`. Leaves existing
  * handles untouched, removes owned handles for vanished distros, and avoids
@@ -278,6 +314,7 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
       ripgrepPath: config.ripgrepPath.trim() || undefined,
       killGraceMs: config.killGraceMs,
     };
+    scope.provide("wslEnvironmentRuntime", createWslRuntimePreparationService(baseTransport));
     const controller = createWslConfigDiscovery({
       execHosts,
       discover: async () => config.wslPath.endsWith(".mjs")

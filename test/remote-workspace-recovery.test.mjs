@@ -19,6 +19,24 @@ test("remote wizard finds an existing workspace by its displayed native WSL cwd"
   assert.equal(findExistingRemoteWorkspace({ items: [{ workspaceId: "other", path: "/home/you/other" }] }, placeholder, remote), undefined);
 });
 
+test("remote wizard never reuses another distro's workspace with the same displayed path", () => {
+  const native = "/home/andy/tests/sth";
+  const fedoraPlaceholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\55739139df794530\\sth";
+  const openSusePlaceholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\753228fccd3dd614\\sth";
+  const fedora = { workspaceId: "ws-fedora", path: native, localPath: fedoraPlaceholder, remoteHost: "wsl-FedoraLinux-44" };
+  assert.equal(findExistingRemoteWorkspace({ items: [fedora] }, openSusePlaceholder, native, "wsl-openSUSE-Tumbleweed"), undefined,
+    "the Fedora workspace is not reused for openSUSE");
+  const openSuse = { workspaceId: "ws-suse", path: native, localPath: openSusePlaceholder, remoteHost: "wsl-openSUSE-Tumbleweed" };
+  assert.equal(findExistingRemoteWorkspace({ items: [fedora, openSuse] }, openSusePlaceholder, native, "wsl-openSUSE-Tumbleweed")?.workspaceId, "ws-suse",
+    "the matching distro workspace is still reused by its placeholder path");
+  assert.equal(findExistingRemoteWorkspace({ items: [fedora, openSuse, { ...openSuse, workspaceId: "ws-other", localPath: "C:\\other" }] }, "C:\\new", native, "wsl-openSUSE-Tumbleweed"), undefined,
+    "ambiguous same-distro displayed paths fall back to creating");
+  assert.equal(findExistingRemoteWorkspace({ items: [{ workspaceId: "legacy", path: native }] }, openSusePlaceholder, native, "wsl-openSUSE-Tumbleweed"), undefined,
+    "a displayed path without remoteHost is not assumed to be this distro");
+  assert.equal(findExistingRemoteWorkspace({ items: [{ workspaceId: "legacy", path: openSusePlaceholder }] }, openSusePlaceholder, native, "wsl-openSUSE-Tumbleweed")?.workspaceId, "legacy",
+    "an exact placeholder path still matches without display metadata");
+});
+
 test("failed wizard attempt deletes only a newly created workspace and reports rollback result", async () => {
   /** @type {string[]} */
   const calls = [];

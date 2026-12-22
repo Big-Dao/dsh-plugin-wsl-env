@@ -446,6 +446,31 @@ check("rewriteQuotedUnc covers the escaped rendering, legacy spelling, share roo
   assert.equal(rewriteQuotedUnc('"\\uZZZZ"'), '"\\uZZZZ"');
 });
 
+check("a WSL execution-host session gets the local-only tool guidance in its prompt", () => {
+  /** @type {Array<[string, unknown]>} */
+  const events = [];
+  apply(/** @type {any} */ (fakeCtx(events)));
+  const hook = /** @type {(payload: unknown) => void} */ (events[0]?.[1]);
+  const { agent, entries } = fakeAgent(UNC, {
+    get: () => UNC,
+    host: () => ({ id: "wsl-Debian", cwd: POSIX }),
+  });
+  hook({ agent });
+  const note = /** @type {Record<string, any> | undefined} */ (entries().find((entry) => entry.name === "wsl:exec-host-tools"));
+  assert.ok(note !== undefined, "the exec-host tool note is registered");
+  const text = String(note.text({ agent }));
+  assert.match(text, /wsl-Debian/u);
+  assert.match(text, /load_workspace_dependencies/u);
+  assert.match(text, /local-only tools/iu);
+  assert.match(text, /preset-wsl \(Layer A\)/u);
+
+  const plain = fakeAgent(UNC, { get: () => UNC });
+  hook({ agent: plain.agent });
+  const empty = /** @type {Record<string, any> | undefined} */ (plain.entries().find((entry) => entry.name === "wsl:exec-host-tools"));
+  assert.ok(empty !== undefined);
+  assert.equal(empty.text({ agent: plain.agent }), "", "ordinary WSL sessions do not get the execution-host warning");
+});
+
 check("disabled registers nothing", () => {
   /** @type {Array<[string, unknown]>} */
   const events = [];

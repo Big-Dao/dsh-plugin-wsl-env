@@ -18,6 +18,44 @@ were part of the record.
 
 ### Fixed
 
+- **The Remote WSL wizard no longer reuses another distro's workspace for the same path.**
+  Workspace snapshots display native WSL cwds, so two distros with the same path (for example
+  Fedora and openSUSE both using `/home/andy/tests/sth`) looked identical and the wizard could
+  reuse the first distro's workspace. Displayed rows now retain their placeholder path and host;
+  reuse requires the exact placeholder or the same host, otherwise a new workspace is created
+  and binding no longer fails with `WSL_WORKSPACE_DISTRO_MISMATCH`.
+- **Execution-host Sessions guide users and the model away from local-only tools.**
+  `load_workspace_dependencies` joined the `wsl_doctor` `exec-host.tool-surface` warning,
+  the `EXEC-HOST-TOOLS` documentation, and the remote-placeholder guard. A Session bound
+  to a WSL execution host now receives a system-prompt note not to call
+  `load_workspace_dependencies`, `document_*`, `present`, or `lsp`, and to use distro-native
+  tools or the Layer A `preset-wsl` path instead.
+- **Remote WSL directory browsing no longer triggers the first-use runtime download.**
+  The wizard's Browse action listed directories by opening the execution-host connection;
+  on a distro without the managed Electron runtime (such as Debian) that started the
+  download and install, exceeded the 30-second browse deadline, and discarded the
+  download on every retry (`The operation was aborted due to timeout`). Browsing now
+  uses the same lightweight distro-side `wsl.exe find` walk as the WSL directory picker;
+  creating a workspace explicitly prepares the selected distro's runtime first and
+  shows phase plus byte/percentage progress in the wizard. The `wsl-remote-workspaces`
+  row accepts a matching `wslPath` override.
+- **Electron runtime preparation installs missing Linux system libraries across distro families.**
+  After downloading, probing Electron on a fresh Debian or Fedora failed because glib, GTK, NSS,
+  ALSA and related shared libraries were absent. Probe failures naming missing shared libraries now
+  run the distro package manager (`apt-get`, `dnf`, `zypper`, or `pacman`) as distro root through
+  `wsl.exe -u root`, showing a system-library phase in the wizard before retrying the probe.
+  Unknown package managers keep the original probe error with a manual instruction.
+- **Managed Electron runtime installs on minimal Debian without `unzip`.**
+  A fresh Debian userspace has no `unzip` command, so the managed Electron install
+  failed after downloading the archive. Extraction now prefers `unzip` and falls back
+  to `bsdtar`, `python3 -m zipfile`, or Perl's `IO::Uncompress::Unzip` with archive
+  path validation and executable modes; when none exists at all (such as the minimal
+  Debian container image), preparation installs `unzip` as distro root and retries the
+  upload without re-downloading. The staging-script error prefix is generic instead of
+  calling every upload failure an environment-daemon stage failure. A new CI matrix runs
+  the real upload/extraction and dependency scripts in `debian:stable-slim`,
+  `fedora:latest`, `opensuse/tumbleweed`, and `archlinux` with no preinstalled desktop
+  libraries; Arch uses a full `pacman -Syu` so the package database and system stay in sync.
 - **The bundle loads without the official Execution Host bundle again.**
   `environment-wsl-config` no longer requires `execHosts` as a top-level
   inject, which left the row pending and blocked enabling or upgrading the

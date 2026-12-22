@@ -292,7 +292,9 @@ test("installManagedElectron installs a missing ZIP extractor and retries the up
   const phases = [];
   const installed = await installManagedElectron({
     distro: "debian",
+    arch: "x86_64",
     build,
+    runShell: async () => "",
     fetchBytes: async () => { fetches += 1; return payload; },
     copyArchive: async () => {
       uploads += 1;

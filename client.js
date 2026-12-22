@@ -4139,7 +4139,8 @@
         };
       }, [busy, distro]);
       const runtimeError = runtime?.message ?? "";
-      const runtimeHint = runtime?.phase !== "error" ? "" : /ENOSPC|no space|disk full/iu.test(runtimeError) ? t("remoteEntry.runtime.hintSpace") : /sha256|checksum|integrity/iu.test(runtimeError) ? t("remoteEntry.runtime.hintChecksum") : /fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT|timed? ?out|network|socket/iu.test(runtimeError) ? t("remoteEntry.runtime.hintNetwork") : "";
+      const runtimeHintFor = (message) => /ENOSPC|no space|disk full/iu.test(message) ? t("remoteEntry.runtime.hintSpace") : /sha256|checksum|integrity/iu.test(message) ? t("remoteEntry.runtime.hintChecksum") : /fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT|timed? ?out|network|socket/iu.test(message) ? t("remoteEntry.runtime.hintNetwork") : "";
+      const runtimeHint = runtime?.phase !== "error" ? "" : runtimeHintFor(runtimeError);
       const runtimeLabel = runtime === null ? null : runtime.phase === "downloading" ? `${t("remoteEntry.runtime.downloading")} ${runtime.loadedBytes === void 0 ? "" : (runtime.loadedBytes / 1048576).toFixed(1)}${runtime.totalBytes === void 0 ? "" : ` / ${(runtime.totalBytes / 1048576).toFixed(1)}`} MB${runtime.totalBytes ? ` (${Math.min(100, Math.floor((runtime.loadedBytes ?? 0) * 100 / runtime.totalBytes))}%)` : ""}` : runtime.phase === "error" ? `${t("remoteEntry.runtime.error")} ${runtimeError}${runtimeHint.length > 0 ? ` — ${runtimeHint}` : ""}` : runtime.phase === "ready" ? t("remoteEntry.runtime.ready") : t(`remoteEntry.runtime.${runtime.phase ?? "checking"}`);
       const [error, setError] = useState(
         /** @type {string | null} */
@@ -4187,6 +4188,7 @@
         let workspaceId;
         let createdWorkspace = false;
         let createdSession;
+        let preparingRuntime = true;
         try {
           setStage(t("remoteEntry.stage.runtime"));
           const prepare = await fetch("/api/wsl-env/remote-workspaces/prepare", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host }) });
@@ -4195,6 +4197,7 @@
             await prepare.json().catch(() => ({}))
           );
           if (!prepare.ok) throw new Error(prepared.error ?? t("remoteEntry.failed"));
+          preparingRuntime = false;
           setStage(t("remoteEntry.stage.placeholder"));
           const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
           const body = (
@@ -4234,7 +4237,9 @@
           }
         } catch (failure) {
           const rolledBack = await rollbackRemoteWorkspaceWizard({ workspaces, createdWorkspace, workspaceId, createdSession });
-          const message = failure instanceof Error ? failure.message : String(failure);
+          const rawMessage = failure instanceof Error ? failure.message : String(failure);
+          const hint = preparingRuntime ? runtimeHintFor(rawMessage) : "";
+          const message = preparingRuntime ? `${t("remoteEntry.runtime.error")} ${rawMessage}${hint.length > 0 ? ` — ${hint}` : ""}` : rawMessage;
           setError(rolledBack ? `${message} · ${t("remoteEntry.rolledBack")}` : message);
         } finally {
           setBusy(false);

@@ -16,6 +16,15 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The bundle loads without the official Execution Host bundle again.**
+  `environment-wsl-config` no longer requires `execHosts` as a top-level
+  inject, which left the row pending and blocked enabling or upgrading the
+  plugin on profiles without `@deepseek-ai/dsh-client-ui-exec-host`. The row
+  now activates immediately and waits for `execHosts` through `ctx.inject`:
+  discovery attaches when the service appears and is disposed when it leaves.
+
 ## [0.40.1] - 2026-12-22
 
 This patch release hardens the experimental Remote WSL workspace flow and its browser and real-Desktop release gates.

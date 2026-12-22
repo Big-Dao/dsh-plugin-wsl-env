@@ -39,7 +39,11 @@ provider。doctor 的 `config.preset-trap` 只报告前者。
 「远程 WSL（实验）」入口自动隐藏；启用旧版 rc.4 官方 bundle 时，
 该 bundle 的 `execHostOption` 没有 `createWorkspace`，插件入口作为兼容回退出现。
 未启用官方 bundle 时实验入口不显示；稳定 WSL 文件夹继续使用 WSL-ENV 接口
-（Layer A），不受影响。普通新会话默认不会出现全局 host 下拉。
+（Layer A），不受影响。`environment-wsl-config` 行照常启用，但在 `execHosts`
+出现之前保持休眠，因此不会阻塞插件启用或升级。若插件仍是 0.40.0 时就已启用
+官方 bundle，DSH 0.3.0-rc.4 的更新器可能因两版同名的 `exec-host` /
+`tool-exec-host` 行而报 `bundle-in-use`、拒绝移除 0.40.0：先停用官方
+bundle，完成更新后再重新启用。普通新会话默认不会出现全局 host 下拉。
 
 ### WSL 作为 execution host（实验，高级覆盖）
 

@@ -827,6 +827,29 @@ check("environment-wsl-config filters distros, avoids explicit handle collisions
   }
 });
 
+check("environment-wsl-config activates without execHosts and registers once the service appears", async () => {
+  const ctx = new Context();
+  const dir = mkdtempSync(join(tmpdir(), "dsh-env-cfg-dormant-"));
+  try {
+    const fakeWsl = join(dir, "fake-wsl.mjs");
+    writeFileSync(fakeWsl, 'process.stdout.write("alpine\\n");\n');
+    const fiber = ctx.plugin(environmentWslConfigPlugin, { wslPath: fakeWsl, pollIntervalMs: 50 });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(ctx.get("execHosts"), undefined);
+    assert.equal(fiber.state, 2, "environment-wsl-config stays active without the official Execution Host bundle");
+    ctx.plugin(ExecHostRegistry);
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !ctx.get("execHosts")?.list().some((entry) => String(entry.handle) === "wsl-alpine")) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(ctx.get("execHosts")?.list().some((entry) => String(entry.handle) === "wsl-alpine"), "discovery registers once execHosts appears");
+  } finally {
+    await ctx.fiber.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
 check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin RPCs and reports EXEC_HOST_OUTCOME_UNKNOWN on mid-run disconnect", async () => {
   if (!isSupportedDaemonNode(process.version)) {
     skipped += 1;

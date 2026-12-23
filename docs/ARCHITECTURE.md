@@ -743,6 +743,7 @@ src/workspace-migration-core.ts Layer A → B workspace migration runner and rol
 src/workspace-migration-plan.ts candidate workspace migration planner
 src/workspace-migration-state.ts migration journal and retry/rollback request persistence
 src/workspace-migration.ts    Host row: startup migration, request queue and readiness wait
+src/workspace-migration-route.ts HTTP route for migration status, retry and rollback
 src/run-code-guard.ts        fail-closed run_code denial for remote placeholders
 src/sandbox-core.ts          the probe-and-confinement core, free of DSH peers
 src/sandbox-exec.ts          agent-backed collected handle (with one-shot

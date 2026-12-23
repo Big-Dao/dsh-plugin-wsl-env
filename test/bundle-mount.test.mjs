@@ -64,6 +64,7 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env/windows-paths",
   "dsh-plugin-wsl-env/workspace-changes-wsl",
   "dsh-plugin-wsl-env/workspace-migration",
+  "dsh-plugin-wsl-env/workspace-migration-route",
   "dsh-plugin-wsl-env/wsl-doctor-command",
   "dsh-plugin-wsl-env/worktree-grants",
 ];
@@ -223,6 +224,9 @@ check("every inserted row imports, applies and stays active", async () => {
     assert.equal(registeredRoutes.includes("/api/wsl-env/plugin-update"), true, "the plugin-update row registered its route");
     assert.equal(registeredRoutes.includes("/api/wsl-env/policy"), true, "the policy row registered its route");
     assert.equal(registeredRoutes.includes("/api/wsl-env/remote-workspaces"), true, "the experimental remote workspace route registered");
+    assert.equal(registeredRoutes.includes("/api/wsl-env/migrations"), true, "the workspace migration route registered");
+    assert.equal(registeredRoutes.includes("/api/wsl-env/migrations/retry"), true, "the workspace migration retry route registered");
+    assert.equal(registeredRoutes.includes("/api/wsl-env/migrations/rollback"), true, "the workspace migration rollback route registered");
     assert.equal(registeredRoutes.length >= 2, true, "the open-in-app row registered its route too");
     assert.equal(registeredCommands.length, 1, "the /wsl-doctor command registered");
     assert.equal(registeredTools.length, 0, "no model tool registers at the composition root (the doctor tool rides the preset; the working_directory replacement was removed 2026-12-01)");

@@ -166,6 +166,10 @@
       "types": "./lib/workspace-migration.d.ts",
       "default": "./lib/workspace-migration.js"
     },
+    "./workspace-migration-route": {
+      "types": "./lib/workspace-migration-route.d.ts",
+      "default": "./lib/workspace-migration-route.js"
+    },
     "./shell-env/locale/en.json": "./locale/shell-env/en.json",
     "./shell-env/locale/zh.json": "./locale/shell-env/zh.json",
     "./shell-env/locale/ja.json": "./locale/shell-env/ja.json",

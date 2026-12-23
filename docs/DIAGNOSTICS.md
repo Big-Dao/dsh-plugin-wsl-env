@@ -55,7 +55,11 @@ failure is answered at once. The
 plugin-owned state is repaired automatically: the stale-scope sweep and a
 purge of the agent cache when an entry is not executable (the handshake is
 re-probed after the purge). `--fix-owned` narrows a repair to exactly those two
-and cannot be combined with `--install`. Remedies that rewrite user- or
+and cannot be combined with `--install` or `--install-only`. `--install-only`
+installs only the bubblewrap package with root privileges, skipping the
+other packages, `session.linger`, Windows git `safe.directory` and the
+scope/cache sweeps (the sidebar install action uses this narrow mode).
+Remedies that rewrite user- or
 distro-owned files (`.wslconfig`,
 `/etc/wsl.conf`, a WSL1 conversion, installing a distro) are never automated;
 the remedy text says so.
@@ -76,7 +80,7 @@ version** card is separate from the doctor: it reads the
 installed/running plugin versions and offers the one-click upgrade through the
 host plugin manager ([CONFIGURATION](CONFIGURATION.md), `wsl-plugin-update`).
 
-- **The standalone CLI** — `node scripts/doctor.mjs [distro] [--all] [--json] [--quick] [--sections host,sandbox,session,conf,net,agent] [--probe-timeout <ms>] [--wsl <path>] [--cmd <path>] [--fix] [--fix-owned] [--install] [--yes] [--read-only] [--bundle <path>] [--redact] [--locale <tag>]`
+- **The standalone CLI** — `node scripts/doctor.mjs [distro] [--all] [--json] [--quick] [--sections host,sandbox,session,conf,net,agent] [--probe-timeout <ms>] [--wsl <path>] [--cmd <path>] [--fix] [--fix-owned] [--install] [--install-only] [--yes] [--read-only] [--bundle <path>] [--redact] [--locale <tag>]`
   (the same line `--help` prints).
   The authoritative surface: it loads **no peer dependency and no host
   service**, so it still starts when the plugin's own runtime is the thing
@@ -93,8 +97,8 @@ host plugin manager ([CONFIGURATION](CONFIGURATION.md), `wsl-plugin-update`).
   it); a deadline hit is a transport flake, retried once after the 2 s settle,
   so the worst path is `2T + 2s`.
   Exit 0 = `ready`, 1 = `blocked`, 2 = refused
-  (`--read-only` with `--fix`/`--install`, `--fix-owned` with `--install`, or
-  `--fix` on a scoped run).
+  (`--read-only` with `--fix`/`--install`/`--install-only`, `--fix-owned` with
+  `--install`/`--install-only`, or `--fix` on a scoped run).
 - **The `/wsl-doctor` UI command** — typing
   `/wsl-doctor [quick|full|<section>] [--distro <name>]` in the composer — the commands
   registry executes it host-side, the handler spawns the standalone CLI, and

@@ -1020,13 +1020,17 @@ The run ends in a verdict (`ready` or `blocked`) computed under the effective
 configuration: `--json` is the machine contract (schemaVersion 2), `--fix`
 re-verifies what it fixed (the plugin-owned stale-scope sweep and agent-cache
 purge are automatic; packages need `--fix --install` and an explicit
-confirmation; `--fix-owned` restricts a run to the plugin-owned two), `--all`
+confirmation; `--fix-owned` restricts a run to the plugin-owned two;
+`--install-only` installs only the bubblewrap package with root privileges
+and skips the other packages, `session.linger`, Windows git `safe.directory`
+and the scope/cache sweeps — it is what the sidebar install action uses and
+refuses `--fix-owned` or `--read-only`), `--all`
 checks every installed distro, `--bundle
 <path>` writes the attachable diagnostic file (`--redact` strips the paths),
 and `--locale <tag>` (or `DSH_WSL_DOCTOR_LOCALE`) selects the skeleton
 language without re-probing. `--yes` skips the confirmation prompt (not the
 confirmation gate itself), and `--read-only` refuses to run together with
-`--fix` or `--install`. `--wsl <path>` replaces the `wsl.exe` the whole run
+`--fix`, `--install` or `--install-only`. `--wsl <path>` replaces the `wsl.exe` the whole run
 probes with, and `--cmd <path>` the `cmd.exe` the Windows-side reads use; a
 path ending in `.mjs` runs as a Node script under the current runtime — the
 seam the tests drive their fakes through, since Windows resolves the real

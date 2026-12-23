@@ -255,9 +255,9 @@
     "hint.checking": "Starting the distro (if stopped) and running the quick check…",
     "hint.fullChecking": "Starting the distro (if stopped) and running the read-only full diagnosis…",
     "hint.repairing": "Starting the distro (if stopped), repairing plugin-owned state and re-verifying…",
-    "hint.installing": "Installing bubblewrap in the distro and re-checking (this may take a few minutes)…",
+    "hint.installing": "Installing only bubblewrap in the distro and re-checking (this may take a few minutes)…",
     "hint.systemFixing": "Applying reversible system setup fixes and re-checking…",
-    "confirm.installPrompt": "Install bubblewrap with root privileges in {distro}?",
+    "confirm.installPrompt": "Install only the bubblewrap package with root privileges in {distro}? No other packages, system settings, or plugin state will be changed.",
     "confirm.systemPrompt": "Apply reversible system fixes ({items}) in {distro}?",
     "hint.envHelpSummary": "About checks & repair",
     "hint.envHelp": "“Quick check” tests prerequisites for your first command (~10 s); “Full diagnosis” runs every check including end-to-end tests. Both are read-only. If bubblewrap is missing, click “Install bubblewrap” (confirmation required). If Windows git trust or systemd linger needs setup, click “Fix system setup” (confirmation required). Stale session scopes or broken agent caches can be fixed with “Repair plugin state”. Every check starts the distro only when you click; reloading only refreshes already-running distros and never overwrites full results. “Clear” removes only local cached results.",
@@ -728,9 +728,9 @@
     "hint.checking": "正在启动发行版（若已停止）并运行快速检查…",
     "hint.fullChecking": "正在启动发行版（若已停止）并运行只读的完整诊断…",
     "hint.repairing": "正在启动发行版（若已停止），修复插件自有状态并复检…",
-    "hint.installing": "正在发行版内安装 bubblewrap 并复检（可能需要数分钟）…",
+    "hint.installing": "正在发行版内仅安装 bubblewrap 并复检（可能需要数分钟）…",
     "hint.systemFixing": "正在应用可逆系统设置修复并复检…",
-    "confirm.installPrompt": "确认以 root 权限在 {distro} 中安装 bubblewrap 软件包？",
+    "confirm.installPrompt": "确认仅以 root 权限在 {distro} 中安装 bubblewrap 软件包？不会安装其他软件包，也不会修改系统设置或插件状态。",
     "confirm.systemPrompt": "确认在 {distro} 中执行可逆系统设置修复（{items}）？",
     "hint.envHelpSummary": "检查与修复说明",
     "hint.envHelp": "“快速检查”仅检查首条命令所需前置项（约 10 秒）；“完整诊断”执行全量检测与实测，两者均为只读。缺少 bubblewrap 时可点击“安装 bubblewrap”（需二次确认）；存在 Windows Git 信任或 systemd 后台驻留（Linger）待配置时，可点击“修复系统设置”（需二次确认）；完整诊断检出残留会话或损坏缓存时，可用“修复插件状态”清理并复检。所有检测仅在点击时执行（会拉起已停止的发行版），页面加载仅在后台复核已在运行的发行版且不覆盖完整结果。“清除”只删除本机缓存结果，不会改动发行版。",
@@ -1765,28 +1765,31 @@
     const describe = await settings.describe();
     const view = accessViewOf(describe);
     if (view === void 0) return { ok: false, message: t("service.autoPresetUnwritable") };
-    return { ok: true, paths: view.paths, wslWindows: view.wslWindows, preset: view.preset };
+    return {
+      ok: true,
+      paths: view.paths,
+      wslWindows: view.wslWindows,
+      preset: view.preset,
+      revision: view.entry.revision,
+      ns: view.entry.ns
+    };
   };
-  var writeAccess = async (ctx, paths) => {
+  var writeAccess = async (ctx, paths, base) => {
     const t = makeT(ctx);
     const settings = service(ctx, "remote.settings");
     if (settings === void 0) return t("service.settingsUnavailable");
-    const describe = await settings.describe();
-    const view = accessViewOf(describe);
-    if (view === void 0) return t("service.autoPresetUnwritable");
+    if (!base || typeof base.revision !== "number" || typeof base.ns !== "string") return t("service.autoPresetUnwritable");
     const patch = { [WINDOWS_FIELD]: paths };
-    const answer = await settings.update(view.entry.ns, patch, view.entry.revision);
+    const answer = await settings.update(base.ns, patch, base.revision);
     if (answer.ok !== true) return answer.error?.message ?? t("service.settingsWriteRefused");
     return void 0;
   };
-  var writeWslConsent = async (ctx, paths) => {
+  var writeWslConsent = async (ctx, paths, base) => {
     const t = makeT(ctx);
     const settings = service(ctx, "remote.settings");
     if (settings === void 0) return t("service.settingsUnavailable");
-    const describe = await settings.describe();
-    const view = accessViewOf(describe);
-    if (view === void 0) return t("service.autoPresetUnwritable");
-    const answer = await settings.update(view.entry.ns, { [WSL_WINDOWS_FIELD]: paths }, view.entry.revision);
+    if (!base || typeof base.revision !== "number" || typeof base.ns !== "string") return t("service.autoPresetUnwritable");
+    const answer = await settings.update(base.ns, { [WSL_WINDOWS_FIELD]: paths }, base.revision);
     if (answer.ok !== true) return answer.error?.message ?? t("service.settingsWriteRefused");
     return void 0;
   };
@@ -1816,7 +1819,7 @@
   // client/access-mode.js
   function createAccessMode(react, { useTranslate, Btn }) {
     const h = react.createElement;
-    const { useState, useEffect } = react;
+    const { useState, useEffect, useRef } = react;
     const dismissedKey = (sessionId) => "wsl-env.access-mode.dismissed:" + String(sessionId);
     const dismissedListeners = /* @__PURE__ */ new Set();
     const subscribeDismissed = (listener) => {
@@ -1877,7 +1880,7 @@
         return () => {
           live = false;
         };
-      }, [cwd, preset]);
+      }, [cwd, preset, sessionId]);
       const subagent = summary?.parentId !== void 0 || summary?.origin === "subagent";
       return {
         summary,
@@ -1894,7 +1897,19 @@
         /** @type {ClientNotice | null} */
         null
       );
+      const alive = useRef(true);
+      const actionSeq = useRef(0);
+      const sessionRef = useRef(sessionId);
+      sessionRef.current = sessionId;
       useEffect(() => {
+        alive.current = true;
+        return () => {
+          alive.current = false;
+        };
+      }, []);
+      useEffect(() => {
+        actionSeq.current += 1;
+        setBusy(false);
         const sync = () => {
           setDismissed(readDismissed(sessionId));
         };
@@ -1906,6 +1921,10 @@
       if (state === null || dismissed) return null;
       const blank = summary?.blank === true;
       const switchToWsl = async () => {
+        if (!alive.current) return;
+        const targetSession = sessionId;
+        const seq = ++actionSeq.current;
+        const isCurrent = () => alive.current && actionSeq.current === seq && sessionRef.current === targetSession;
         setBusy(true);
         setNotice(null);
         try {
@@ -1913,35 +1932,44 @@
           if (presets === void 0) throw new Error(t("service.sessionsUnavailable"));
           const answer = await presets.select(sessionId, state.target);
           if (answer.ok !== true) throw new Error(answer.error?.message ?? t("service.presetSwitchFailed"));
+          if (!isCurrent()) return;
           if (state.windowsAccess && summary?.cwd !== void 0) {
-            const current = await readAccess(ctx);
-            if (current.ok === true) {
-              const failure = await writeAccess(ctx, current.paths.filter((entry) => !samePath(entry, summary.cwd)));
+            const access = await readAccess(ctx);
+            if (!isCurrent()) return;
+            if (access.ok === true) {
+              const failure = await writeAccess(ctx, access.paths.filter((entry) => !samePath(entry, summary.cwd)), { revision: access.revision, ns: access.ns });
+              if (!isCurrent()) return;
               if (failure !== void 0) setNotice({ kind: "warn", text: t("banner.switchedButWriteFailed", { failure }) });
             }
           }
         } catch (error) {
-          setNotice({ kind: "error", text: t("notice.switchFailed", { message: messageOf(error) }) });
+          if (isCurrent()) setNotice({ kind: "error", text: t("notice.switchFailed", { message: messageOf(error) }) });
         } finally {
-          setBusy(false);
+          if (isCurrent()) setBusy(false);
         }
       };
       const forgetWindowsAccess = async () => {
+        if (!alive.current) return;
+        const targetSession = sessionId;
+        const seq = ++actionSeq.current;
+        const isCurrent = () => alive.current && actionSeq.current === seq && sessionRef.current === targetSession;
         setBusy(true);
         setNotice(null);
         try {
           const cwd = summary?.cwd;
           if (typeof cwd !== "string") throw new Error(t("banner.cwdUnknown"));
-          const current = await readAccess(ctx);
-          if (current.ok !== true) throw new Error(current.message);
-          const failure = await writeAccess(ctx, current.paths.filter((entry) => !samePath(entry, cwd)));
+          const access = await readAccess(ctx);
+          if (!isCurrent()) return;
+          if (access.ok !== true) throw new Error(access.message);
+          const failure = await writeAccess(ctx, access.paths.filter((entry) => !samePath(entry, cwd)), { revision: access.revision, ns: access.ns });
+          if (!isCurrent()) return;
           if (failure !== void 0) throw new Error(failure);
           setRemoved(true);
           setNotice({ kind: "ok", text: t("banner.recordedOk") });
         } catch (error) {
-          setNotice({ kind: "error", text: t("banner.writeFailed", { message: messageOf(error) }) });
+          if (isCurrent()) setNotice({ kind: "error", text: t("banner.writeFailed", { message: messageOf(error) }) });
         } finally {
-          setBusy(false);
+          if (isCurrent()) setBusy(false);
         }
       };
       const collapse = () => {
@@ -2128,6 +2156,10 @@
       networkIsolation: value?.networkIsolation ?? "inherit"
     };
   }
+  function effectiveMaskWindowsDrive(policy) {
+    if (policy.interopVisibility !== void 0) return policy.interopVisibility !== "visible";
+    return policy.maskWindowsDrive === true;
+  }
   function postureOf(policy) {
     for (
       const key of
@@ -2310,6 +2342,7 @@
         /** @type {string[]} */
         []
       );
+      const [revision, setRevision] = useState("");
       const [customCache, setCustomCache] = useState("");
       const [customDeny, setCustomDeny] = useState("");
       const [detectDistro, setDetectDistro] = useState("");
@@ -2355,8 +2388,10 @@
           setHasOverrides(reply.hasOverrides === true);
           setDrifts(Array.isArray(reply.drifts) ? reply.drifts : []);
           setNestedRowIds(Array.isArray(reply.nestedRowIds) ? reply.nestedRowIds : []);
+          setRevision(typeof reply.revision === "string" ? reply.revision : "");
           setPhase("ready");
         } catch (error) {
+          if (!alive.current) return;
           setPhase("error");
           setNotice({ kind: "error", text: messageOf(error) });
         }
@@ -2391,12 +2426,15 @@
       useEffect(() => {
         probeSeq.current += 1;
         setDetectedPaths(null);
+        setDetecting(false);
       }, [scope, detectDistro]);
       const currentPosture = postureOf(draft);
       const needsSync = drifts.length > 0 || nestedRowIds.length > 0;
       const dirty = !samePolicy(draft, saved) || needsSync;
       const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
       const denyWeak = draft.denyReads.length > 0 && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
+      const interopExplicit = typeof draft.interopVisibility === "string";
+      const maskDriveEffective = effectiveMaskWindowsDrive(draft);
       const scopePaths = scope === "all" ? draft.writableRoots : draft.writableRootsByDistro[scope] ?? draft.writableRoots;
       const scopeIsOverride = scope !== "all" && Array.isArray(draft.writableRootsByDistro[scope]);
       const scopeDistro = scope === "all" ? "" : scope;
@@ -2451,7 +2489,7 @@
         } catch (error) {
           if (alive.current && seq === probeSeq.current) setNotice({ kind: "error", text: messageOf(error) });
         } finally {
-          if (alive.current && seq === probeSeq.current) setDetecting(false);
+          if (alive.current) setDetecting(false);
         }
       };
       const savePolicy = async () => {
@@ -2459,18 +2497,25 @@
         setConfirmReset(false);
         setNotice(null);
         try {
-          const answer = await policyRequest("", "POST", t, draft);
+          const answer = await policyRequest("", "POST", t, {
+            ...draft,
+            maskWindowsDrive: effectiveMaskWindowsDrive(draft),
+            expectedRevision: revision
+          });
+          if (!alive.current) return;
           const updated = clonePolicy(answer.policy);
           setSaved(updated);
           setDraft(clonePolicy(updated));
           setHasOverrides(answer.hasOverrides === true);
           setDrifts(Array.isArray(answer.drifts) ? answer.drifts : []);
           setNestedRowIds(Array.isArray(answer.nestedRowIds) ? answer.nestedRowIds : []);
+          setRevision(typeof answer.revision === "string" ? answer.revision : "");
           setNotice({ kind: "ok", text: t("policy.savedNotice", { file: answer.patchPath || patchPath }) });
         } catch (error) {
+          if (!alive.current) return;
           setNotice({ kind: "error", text: messageOf(error) });
         } finally {
-          setSaving(false);
+          if (alive.current) setSaving(false);
         }
       };
       const mkdirDirs = async () => {
@@ -2484,6 +2529,7 @@
             distro: target,
             paths: scopePaths
           });
+          if (!alive.current) return;
           const created = Array.isArray(answer.created) ? answer.created : [];
           const existing = Array.isArray(answer.existing) ? answer.existing : [];
           const rejected = Array.isArray(answer.rejected) ? answer.rejected : [];
@@ -2517,9 +2563,10 @@
           if (created.length > 0) onDirsCreated?.(target);
           await refreshDetected(target);
         } catch (error) {
+          if (!alive.current) return;
           setNotice({ kind: "error", text: messageOf(error) });
         } finally {
-          setCreatingDirs(false);
+          if (alive.current) setCreatingDirs(false);
         }
       };
       const resetPolicy = async () => {
@@ -2527,18 +2574,21 @@
         setConfirmReset(false);
         setNotice(null);
         try {
-          const answer = await policyRequest("", "POST", t, { action: "reset" });
+          const answer = await policyRequest("", "POST", t, { action: "reset", expectedRevision: revision });
+          if (!alive.current) return;
           const updated = clonePolicy(answer.policy);
           setSaved(updated);
           setDraft(clonePolicy(updated));
           setHasOverrides(answer.hasOverrides === true);
           setDrifts(Array.isArray(answer.drifts) ? answer.drifts : []);
           setNestedRowIds(Array.isArray(answer.nestedRowIds) ? answer.nestedRowIds : []);
+          setRevision(typeof answer.revision === "string" ? answer.revision : "");
           setNotice({ kind: "info", text: t("policy.resetNotice", { file: answer.patchPath || patchPath }) });
         } catch (error) {
+          if (!alive.current) return;
           setNotice({ kind: "error", text: messageOf(error) });
         } finally {
-          setSaving(false);
+          if (alive.current) setSaving(false);
         }
       };
       const activeDistro = detectDistro || distros[0] || "";
@@ -2703,7 +2753,7 @@
                         /** @type {WslPolicyState["interopVisibility"]} */
                         event.target?.value ?? "visible"
                       );
-                      setDraft((prev) => ({ ...prev, interopVisibility: next }));
+                      setDraft((prev) => ({ ...prev, interopVisibility: next, maskWindowsDrive: next !== "visible" }));
                     }
                   },
                   ["visible", "masked", "disabled"].map((v) => option(v, t(`policy.interop.${v}`)))
@@ -2737,9 +2787,10 @@
               { style: { ...styles.policyChips, cursor: disabled ? "default" : "pointer" } },
               h("input", {
                 type: "checkbox",
-                checked: draft.maskWindowsDrive,
-                disabled,
+                checked: maskDriveEffective,
+                disabled: disabled || interopExplicit,
                 onChange: (event) => {
+                  if (interopExplicit) return;
                   const checked = event.target?.checked === true;
                   setDraft((prev) => ({ ...prev, maskWindowsDrive: checked }));
                 }
@@ -2914,7 +2965,7 @@
   // client/panel.js
   function createWslPanel(react, ui, { useTranslate }) {
     const h = react.createElement;
-    const { useState, useEffect } = react;
+    const { useState, useEffect, useRef } = react;
     const PolicyCard = createPolicyCard(react, ui);
     const {
       Pill,
@@ -2962,12 +3013,38 @@
         /** @type {{ hosts?: unknown, runtime?: unknown, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */
         null
       );
+      const alive = useRef(true);
+      const requestSeq = useRef(
+        /** @type {Map<string, number>} */
+        /* @__PURE__ */ new Map()
+      );
+      const listEpoch = useRef(0);
+      const listSeq = useRef(0);
+      const checksRef = useRef(checks);
+      checksRef.current = checks;
+      useEffect(() => {
+        alive.current = true;
+        return () => {
+          alive.current = false;
+        };
+      }, []);
+      const nextSeq = (distro) => {
+        const next = (requestSeq.current.get(distro) ?? 0) + 1;
+        requestSeq.current.set(distro, next);
+        return next;
+      };
+      const isCurrentSeq = (distro, seq) => requestSeq.current.get(distro) === seq;
+      const isBusyDistro = (distro) => {
+        const state = checksRef.current[distro];
+        return state !== void 0 && IN_FLIGHT.has(state.phase);
+      };
       const loadAccessPaths = async () => {
         try {
           const current = await readAccess(ctx);
+          if (!alive.current) return;
           setAccessPaths(current.ok === true ? current.paths : []);
         } catch {
-          setAccessPaths([]);
+          if (alive.current) setAccessPaths([]);
         }
       };
       const loadPlugin = async (refresh = false) => {
@@ -2977,8 +3054,10 @@
         }));
         try {
           const answer = await pluginRequest(refresh ? "?refresh=1" : "", "GET", t);
+          if (!alive.current) return;
           setPlugin({ phase: "ready", ...answer });
         } catch (error) {
+          if (!alive.current) return;
           setPlugin((previous2) => ({ ...previous2, phase: "error", error: messageOf(error) }));
         }
       };
@@ -2987,6 +3066,7 @@
         setPlugin((previous2) => ({ ...previous2, phase: "updating" }));
         try {
           const answer = await pluginRequest("", "POST", t);
+          if (!alive.current) return;
           if (answer.updated === true) {
             setPlugin((previous2) => ({
               ...previous2,
@@ -3015,6 +3095,7 @@
             setNotice({ kind: "error", text: t("upgrade.failed", { target: answer.to ?? t("upgrade.newVersion"), reason, tail, builds }) });
           }
         } catch (error) {
+          if (!alive.current) return;
           setPlugin((previous2) => ({ ...previous2, phase: "ready" }));
           setNotice({
             kind: "info",
@@ -3023,6 +3104,9 @@
         }
       };
       const refreshBackground = async (distro) => {
+        if (!alive.current) return;
+        const seq = nextSeq(distro);
+        listEpoch.current += 1;
         setChecks((previous2) => {
           const current = previous2[distro];
           if (current === void 0 || current.phase === "refreshing") return previous2;
@@ -3030,16 +3114,21 @@
         });
         try {
           const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&refresh=1&background=1`, "GET", t);
+          if (!alive.current || !isCurrentSeq(distro, seq)) return;
           setChecks((previous2) => ({ ...previous2, [distro]: { phase: "done", ...answer } }));
         } catch (error) {
+          if (!alive.current || !isCurrentSeq(distro, seq)) return;
           setChecks((previous2) => ({ ...previous2, [distro]: { ...previous2[distro], phase: "error", error: messageOf(error) } }));
         }
       };
       const loadDistros = async (allowBackground = false) => {
+        if (!alive.current) return;
+        const seq = ++listSeq.current;
         setPhase("loading");
         setNotice(null);
         try {
           const answer = await statusRequest("", "GET", t);
+          if (!alive.current || seq !== listSeq.current) return;
           setDistros(Array.isArray(answer.distros) ? answer.distros : []);
           setInternalDistros(Array.isArray(answer.internalDistros) ? answer.internalDistros : []);
           setRemoteHealth(answer.remoteWorkspaces !== null && typeof answer.remoteWorkspaces === "object" ? answer.remoteWorkspaces : null);
@@ -3064,6 +3153,7 @@
             }
           }
         } catch (error) {
+          if (!alive.current || seq !== listSeq.current) return;
           setPhase("error");
           setNotice({ kind: "error", text: messageOf(error) });
         }
@@ -3074,20 +3164,29 @@
         void loadPlugin();
       }, []);
       const check = async (distro) => {
+        if (!alive.current || isBusyDistro(distro)) return;
+        const seq = nextSeq(distro);
+        listEpoch.current += 1;
         setNotice(null);
         setChecks((previous2) => ({ ...previous2, [distro]: { phase: "checking" } }));
         try {
           const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&refresh=1`, "GET", t);
+          if (!alive.current || !isCurrentSeq(distro, seq)) return;
           setChecks((previous2) => ({ ...previous2, [distro]: { phase: "done", ...answer } }));
         } catch (error) {
+          if (!alive.current || !isCurrentSeq(distro, seq)) return;
           setChecks((previous2) => ({ ...previous2, [distro]: { phase: "error", error: messageOf(error) } }));
         }
       };
       const fullCheck = async (distro) => {
+        if (!alive.current || isBusyDistro(distro)) return;
+        const seq = nextSeq(distro);
+        listEpoch.current += 1;
         setNotice(null);
         setChecks((previous2) => ({ ...previous2, [distro]: { ...previous2[distro], phase: "fullChecking" } }));
         try {
           const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&full=1`, "GET", t);
+          if (!alive.current || !isCurrentSeq(distro, seq)) return;
           setChecks((previous2) => ({ ...previous2, [distro]: { phase: "done", ...answer } }));
           const repairable = Array.isArray(answer.repairable) ? answer.repairable.length : 0;
           const remaining = (Array.isArray(answer.failures) ? answer.failures.length : 0) + (Array.isArray(answer.warnings) ? answer.warnings.length : 0);
@@ -3096,10 +3195,14 @@
             text: repairable > 0 ? t("notice.fullRepairable", { repairable, manual: Math.max(0, remaining - repairable) }) : remaining > 0 ? t("notice.fullManual", { n: remaining }) : t("notice.fullClean", { distro })
           });
         } catch (error) {
+          if (!alive.current || !isCurrentSeq(distro, seq)) return;
           setChecks((previous2) => ({ ...previous2, [distro]: { ...previous2[distro], phase: "error", error: messageOf(error) } }));
         }
       };
       const runRepairAction = async (distro, kind = "owned") => {
+        if (!alive.current || isBusyDistro(distro)) return;
+        const seq = nextSeq(distro);
+        listEpoch.current += 1;
         setNotice(null);
         setConfirmAction(null);
         const pendingPhase = kind === "install" ? "installing" : kind === "system" ? "systemFixing" : "repairing";
@@ -3107,6 +3210,7 @@
         setChecks((previous2) => ({ ...previous2, [distro]: { ...previous2[distro], phase: pendingPhase } }));
         try {
           const answer = await statusRequest(query, "POST", t);
+          if (!alive.current || !isCurrentSeq(distro, seq)) return;
           setChecks((previous2) => ({ ...previous2, [distro]: { phase: "done", ...answer } }));
           const rows = Array.isArray(answer.repairs) ? answer.repairs : [];
           const fixed = rows.filter((row) => row.status === "ok").length;
@@ -3116,16 +3220,22 @@
             text: fixed > 0 && remaining > 0 ? t("notice.repairPartial", { distro, fixed, remaining }) : fixed > 0 ? t("notice.repairDone", { distro, fixed }) : rows.length > 0 ? t("notice.repairUnverified", { n: rows.length }) : remaining > 0 ? t("notice.repairNone", { n: remaining }) : t("notice.repairEmpty", { distro })
           });
         } catch (error) {
+          if (!alive.current || !isCurrentSeq(distro, seq)) return;
           setChecks((previous2) => ({ ...previous2, [distro]: { ...previous2[distro], phase: "done" } }));
           setNotice({ kind: "error", text: t("notice.repairFailed", { message: messageOf(error) }) });
         }
       };
       const repair = (distro) => runRepairAction(distro, "owned");
       const clearResults = async (distro) => {
+        if (!alive.current) return;
         setNotice(null);
+        const seq = distro === null ? 0 : nextSeq(distro);
+        const epoch = ++listEpoch.current;
         const query = distro === null ? "" : `?distro=${encodeURIComponent(distro)}`;
+        const current = () => alive.current && (distro === null ? epoch === listEpoch.current : isCurrentSeq(distro, seq));
         try {
           const answer = await statusRequest(query, "DELETE", t);
+          if (!current()) return;
           const cleared = typeof answer.cleared === "number" ? answer.cleared : 0;
           setChecks((previous2) => {
             if (distro === null) return {};
@@ -3139,6 +3249,7 @@
             text: distro === null ? cleared > 0 ? t("notice.clearAllDone", { n: cleared }) : t("notice.clearAllEmpty") : cleared > 0 ? t("notice.clearOneDone", { distro }) : t("notice.clearOneEmpty", { distro })
           });
         } catch (error) {
+          if (!current()) return;
           setNotice({ kind: "error", text: t("notice.clearFailed", { message: messageOf(error) }) });
         }
       };
@@ -3466,6 +3577,7 @@
           h(PolicyCard, {
             distros,
             onDirsCreated: (distro) => {
+              if (isBusyDistro(distro)) return;
               void check(distro);
             },
             t
@@ -3530,9 +3642,25 @@
         /** @type {ClientElement | null} */
         null
       );
+      const alive = useRef(true);
+      const busyRef = useRef(false);
+      const epochRef = useRef(0);
+      const activeRequest = useRef(accessPrompt.get());
+      useEffect(() => {
+        alive.current = true;
+        return () => {
+          alive.current = false;
+        };
+      }, []);
       useEffect(() => accessPrompt.subscribe(() => {
-        setRequest(accessPrompt.get());
+        const next = accessPrompt.get();
+        if (next !== activeRequest.current) {
+          activeRequest.current = next;
+          epochRef.current += 1;
+        }
+        setRequest(next);
         setError(null);
+        busyRef.current = false;
         setBusy(false);
       }), []);
       useEffect(() => {
@@ -3544,6 +3672,7 @@
         first?.focus?.();
         const onKey = (event) => {
           if (event.key === "Escape") {
+            if (busyRef.current) return;
             accessPrompt.set(null);
             return;
           }
@@ -3567,25 +3696,37 @@
       }, [request]);
       if (request === null) return null;
       const close = () => {
+        if (busyRef.current) return;
         accessPrompt.set(null);
       };
       const chooseWindows = async () => {
+        if (busyRef.current) return;
+        const epoch = epochRef.current;
+        const currentRequest = request;
+        const isCurrent = () => alive.current && epochRef.current === epoch && activeRequest.current === currentRequest;
+        busyRef.current = true;
         setBusy(true);
         setError(null);
         try {
           const current = await readAccess(ctx);
+          if (!isCurrent()) return;
           const paths = current.ok === true ? current.paths : [];
           if (current.ok !== true) throw new Error(current.message);
-          const next = paths.some((entry) => samePath(entry, request.path)) ? paths : [...paths, request.path];
-          const failure = await writeAccess(ctx, next);
+          const next = paths.some((entry) => samePath(entry, currentRequest.path)) ? paths : [...paths, currentRequest.path];
+          const failure = await writeAccess(ctx, next, { revision: current.revision, ns: current.ns });
+          if (!isCurrent()) return;
           if (failure !== void 0) throw new Error(failure);
-          const switchFailure = await switchWorkspaceSessions(ctx, request.workspaceId);
+          const switchFailure = await switchWorkspaceSessions(ctx, currentRequest.workspaceId);
+          if (!isCurrent()) return;
           if (switchFailure !== void 0) throw new Error(switchFailure);
           accessPrompt.set(null);
         } catch (reason) {
-          setError(messageOf(reason));
+          if (isCurrent()) setError(messageOf(reason));
         } finally {
-          setBusy(false);
+          if (alive.current && epochRef.current === epoch) {
+            busyRef.current = false;
+            setBusy(false);
+          }
         }
       };
       return h(
@@ -3771,7 +3912,7 @@
     if (access.ok !== true) throw new Error(access.message);
     const paths = Array.isArray(access.wslWindows) ? access.wslWindows : [];
     if (paths.some((entry) => samePath(entry, cwd))) return;
-    const failure = await writeWslConsent(ctx, [...paths, cwd]);
+    const failure = await writeWslConsent(ctx, [...paths, cwd], { revision: access.revision, ns: access.ns });
     if (failure !== void 0) throw new Error(failure);
   }
   function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard" }) {
@@ -3826,7 +3967,7 @@
             error: { code: "gateway/bad-request", message: t("preset.execHostUncDenied"), details: {} }
           };
         }
-        if (cwd === void 0 || !isWindowsNativePath(cwd) || presetId !== PRESET_FALLBACK) return originalSelect.call(presets, sessionId, presetId);
+        if (cwd === void 0 || !isWindowsNativePath(cwd)) return originalSelect.call(presets, sessionId, presetId);
         const access = await readAccess(ctx);
         const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;
         if (presetId !== target) return originalSelect.call(presets, sessionId, presetId);
@@ -4061,12 +4202,19 @@
   // client/remote-workspace-entry.js
   function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
     const h = react.createElement;
-    const { useState, useEffect } = react;
+    const { useState, useEffect, useRef } = react;
     function RemoteWorkspaceEntry({ ctx }) {
       const t = (
         /** @type {(key: string) => string} */
         useTranslate(ctx)
       );
+      const alive = useRef(true);
+      useEffect(() => {
+        alive.current = true;
+        return () => {
+          alive.current = false;
+        };
+      }, []);
       const [distro, setDistro] = useState("");
       const [installedDistros, setInstalledDistros] = useState(
         /** @type {string[]} */
@@ -4159,8 +4307,13 @@
         []
       );
       const [browsing, setBrowsing] = useState(false);
+      const browsingRef = useRef(false);
+      const browseSeq = useRef(0);
       const host = `wsl-${distro.trim()}`;
       const browse = async (path) => {
+        if (browsing || browsingRef.current) return;
+        const seq = ++browseSeq.current;
+        browsingRef.current = true;
         setBrowsing(true);
         setError(null);
         try {
@@ -4169,14 +4322,19 @@
             /** @type {{ path?: string, directories?: unknown, error?: string }} */
             await response.json().catch(() => ({}))
           );
+          if (!alive.current || seq !== browseSeq.current) return;
           if (!response.ok || typeof body.path !== "string" || !Array.isArray(body.directories)) throw new Error(body.error ?? t("remoteEntry.browseFailed"));
           setListingPath(body.path);
           setDirectories(body.directories.filter((entry) => typeof entry === "string"));
           setCwd(body.path);
         } catch (failure) {
+          if (!alive.current || seq !== browseSeq.current) return;
           setError(failure instanceof Error ? failure.message : String(failure));
         } finally {
-          setBrowsing(false);
+          if (alive.current && seq === browseSeq.current) {
+            browsingRef.current = false;
+            setBrowsing(false);
+          }
         }
       };
       const submit = async () => {
@@ -4270,13 +4428,15 @@
           h(
             "div",
             { style: { display: "flex", flexDirection: "column", gap: 4, maxHeight: 220, overflowY: "auto" } },
-            h("button", { type: "button", onClick: () => {
+            h("button", { type: "button", disabled: browsing, onClick: () => {
+              if (browsing) return;
               const parent = listingPath.replace(/\/[^/]+\/?$/u, "") || "/";
               void browse(parent);
-            }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: "pointer" } }, `↩ ${t("remoteEntry.parent")}`),
-            directories.map((name) => h("button", { key: name, type: "button", onClick: () => {
+            }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: browsing ? "default" : "pointer" } }, `↩ ${t("remoteEntry.parent")}`),
+            directories.map((name) => h("button", { key: name, type: "button", disabled: browsing, onClick: () => {
+              if (browsing) return;
               void browse(`${listingPath.replace(/\/$/u, "")}/${name}`);
-            }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: "pointer" } }, `📁 ${name}`))
+            }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: browsing ? "default" : "pointer" } }, `📁 ${name}`))
           )
         ),
         h("div", { style: { fontSize: 12, opacity: 0.65, marginBottom: 14 } }, t("remoteEntry.keepFiles")),
@@ -4296,13 +4456,23 @@
   // client/remote-workspace-display.js
   var RESOLVE_PATH = "/api/wsl-env/remote-workspaces/resolve";
   function remoteToLocalPath(m, path) {
-    if (path === m.remoteCwd) return m.localPath;
-    if (path.startsWith(m.remoteCwd + "/")) return m.localPath + "\\" + path.slice(m.remoteCwd.length + 1).split("/").join("\\");
+    const base = m.remoteCwd.length > 1 ? m.remoteCwd.replace(/\/+$/u, "") : m.remoteCwd;
+    if (path === base) return m.localPath;
+    if (base === "/") {
+      if (!path.startsWith("/")) return path;
+      const rel = path.slice(1);
+      return rel.length === 0 ? m.localPath : m.localPath + "\\" + rel.split("/").join("\\");
+    }
+    if (path.startsWith(base + "/")) return m.localPath + "\\" + path.slice(base.length + 1).split("/").join("\\");
     return path;
   }
   function localToRemotePath(m, path) {
     if (path === m.localPath) return m.remoteCwd;
-    if (path.toLowerCase().startsWith(m.localPath.toLowerCase() + "\\")) return m.remoteCwd + "/" + path.slice(m.localPath.length + 1).split("\\").join("/");
+    if (path.toLowerCase().startsWith(m.localPath.toLowerCase() + "\\")) {
+      const rel = path.slice(m.localPath.length + 1).split("\\").join("/");
+      const base = m.remoteCwd.length > 1 ? m.remoteCwd.replace(/\/+$/u, "") : m.remoteCwd;
+      return base === "/" ? "/" + rel : base + "/" + rel;
+    }
     return path;
   }
   function remoteToWindowsPath(m, path) {
@@ -4316,7 +4486,11 @@
     const winBase = base.split("/").join("\\");
     return `\\\\wsl.localhost\\${distro}${winBase}${rel.length > 0 ? "\\" + rel.split("/").join("\\") : ""}`;
   }
-  function installRemoteWorkspaceDisplay(ctx) {
+  function installRemoteWorkspaceDisplay(ctx, options = {}) {
+    const now = typeof options.now === "function" ? options.now : () => Date.now();
+    const negativeTtlMs = typeof options.negativeTtlMs === "number" && options.negativeTtlMs >= 0 ? options.negativeTtlMs : 45e3;
+    const failureBaseMs = typeof options.failureBaseMs === "number" && options.failureBaseMs > 0 ? options.failureBaseMs : 2e3;
+    const failureMaxMs = typeof options.failureMaxMs === "number" && options.failureMaxMs >= failureBaseMs ? options.failureMaxMs : 6e4;
     const rawSessions = rawService(service(ctx, "sessions"));
     const rawFiles = rawService(service(ctx, "remote.workspaceFiles"));
     const rawWorkspaces = rawService(service(ctx, "workspaces"));
@@ -4324,33 +4498,75 @@
     };
     const mappings = /* @__PURE__ */ new Map();
     const pending = /* @__PURE__ */ new Map();
+    const negativeUntil = /* @__PURE__ */ new Map();
+    const failureUntil = /* @__PURE__ */ new Map();
     const listeners = /* @__PURE__ */ new Set();
+    let disposed = false;
     let mappingVersion = 0;
     const cachedSnapshots = /* @__PURE__ */ new WeakMap();
     const originalGetSnapshot = Reflect.get(Reflect.get(rawSessions, "list"), "getSnapshot");
+    const notify = () => {
+      for (const listener of [...listeners]) {
+        try {
+          listener();
+        } catch {
+        }
+      }
+    };
     function ensureMapping(sessionId, localPathHint) {
-      if (mappings.has(sessionId) || pending.has(sessionId)) return;
+      if (disposed || mappings.has(sessionId)) return void 0;
+      const existing = pending.get(sessionId);
+      if (existing !== void 0) return existing;
+      const current = now();
+      const negative = negativeUntil.get(sessionId);
+      if (negative !== void 0) {
+        if (current < negative) return void 0;
+        negativeUntil.delete(sessionId);
+      }
+      const failure = failureUntil.get(sessionId);
+      if (failure !== void 0 && current < failure.until) return void 0;
       const request = typeof localPathHint === "string" ? { sessionId, localPath: localPathHint } : { sessionId };
-      const p = fetch(RESOLVE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) }).then((r) => r.ok ? r.json() : void 0).then((v) => {
-        const value = (
-          /** @type {Record<string, unknown>} */
-          v
-        );
-        if (value && value.sessionId === sessionId && typeof value.localPath === "string" && typeof value.remoteCwd === "string") {
-          if (!mappings.has(sessionId)) mappingVersion += 1;
-          mappings.set(sessionId, { localPath: value.localPath, remoteCwd: value.remoteCwd, ...typeof value.host === "string" ? { host: value.host } : {}, ...typeof value.distro === "string" && value.distro.length > 0 ? { distro: value.distro } : {} });
-        }
-      }).catch(() => {
-      }).finally(() => {
-        pending.delete(sessionId);
-        for (const listener of listeners) {
-          try {
-            listener();
-          } catch {
+      const promise = (async () => {
+        try {
+          const response = await fetch(RESOLVE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
+          if (!response || response.ok !== true) throw new Error("resolve failed");
+          const raw = await response.json().catch(() => null);
+          if (disposed) return;
+          if (raw !== null && typeof raw === "object") {
+            const value = (
+              /** @type {Record<string, unknown>} */
+              raw
+            );
+            if (value.sessionId === sessionId && typeof value.localPath === "string" && typeof value.remoteCwd === "string") {
+              failureUntil.delete(sessionId);
+              negativeUntil.delete(sessionId);
+              if (!mappings.has(sessionId)) {
+                mappings.set(sessionId, {
+                  localPath: value.localPath,
+                  remoteCwd: value.remoteCwd,
+                  ...typeof value.host === "string" ? { host: value.host } : {},
+                  ...typeof value.distro === "string" && value.distro.length > 0 ? { distro: value.distro } : {}
+                });
+                mappingVersion += 1;
+                notify();
+              }
+              return;
+            }
           }
+          failureUntil.delete(sessionId);
+          negativeUntil.set(sessionId, now() + negativeTtlMs);
+        } catch {
+          if (disposed) return;
+          const previous2 = failureUntil.get(sessionId);
+          const failures = (previous2?.failures ?? 0) + 1;
+          const delay = Math.min(failureBaseMs * 2 ** Math.min(failures - 1, 30), failureMaxMs);
+          failureUntil.set(sessionId, { failures, until: now() + delay });
+        } finally {
+          pending.delete(sessionId);
         }
-      });
-      pending.set(sessionId, p);
+      })();
+      pending.set(sessionId, promise);
+      return promise;
     }
     const disposers = [];
     const list2 = Reflect.get(rawSessions, "list");
@@ -4590,7 +4806,12 @@
           const match = /^dsh-resource:\/\/file\/session\/([^/]+)\//u.exec(address);
           const stream = originalOpen.call(fileProvider, address, openContext);
           if (match === null) return stream;
-          const sessionId = decodeURIComponent(match[1] ?? "");
+          let sessionId = match[1] ?? "";
+          try {
+            sessionId = decodeURIComponent(sessionId);
+          } catch {
+            return stream;
+          }
           ensureMapping(sessionId);
           return async function* () {
             const waiting = pending.get(sessionId);
@@ -4614,10 +4835,13 @@
       }
     }
     return () => {
+      disposed = true;
       for (const undo of disposers.reverse()) undo();
       listeners.clear();
       mappings.clear();
       pending.clear();
+      negativeUntil.clear();
+      failureUntil.clear();
     };
   }
 
@@ -11719,37 +11943,76 @@
 
   // client/windows-paths.js
   var CLIENT_REUSE_MS = 2e3;
-  function createWindowsPathStore(fetcher = fetch) {
+  function createWindowsPathStore(fetcher = fetch, options = {}) {
     let snapshot = { checkedAt: null, mappings: [] };
     let pending;
     let fetchedAt = null;
     const listeners = /* @__PURE__ */ new Set();
+    const now = typeof options.now === "function" ? options.now : () => Date.now();
+    const retryBaseMs = typeof options.retryBaseMs === "number" && options.retryBaseMs > 0 ? options.retryBaseMs : 2e3;
+    const retryMaxMs = typeof options.retryMaxMs === "number" && options.retryMaxMs >= retryBaseMs ? options.retryMaxMs : 6e4;
+    const setTimer = typeof options.setTimer === "function" ? options.setTimer : (callback, delay) => setTimeout(callback, delay);
+    const clearTimer = typeof options.clearTimer === "function" ? options.clearTimer : (timer) => clearTimeout(timer);
+    let failures = 0;
+    let retryTimer;
     const notify = () => {
       for (const listener of [...listeners]) listener();
     };
-    const ensure = (force = false) => {
+    const clearRetry = () => {
+      if (retryTimer !== void 0) {
+        clearTimer(retryTimer);
+        retryTimer = void 0;
+      }
+    };
+    const scheduleRetry = () => {
+      if (retryTimer !== void 0 || listeners.size === 0) return;
+      const attempt = Math.max(1, failures);
+      const delay = Math.min(retryBaseMs * 2 ** Math.min(attempt - 1, 30), retryMaxMs);
+      retryTimer = setTimer(() => {
+        retryTimer = void 0;
+        if (listeners.size === 0) return;
+        void ensure(true);
+      }, delay);
+    };
+    function ensure(force = false) {
       if (pending !== void 0) return pending;
-      if (!force && fetchedAt !== null && Date.now() - fetchedAt < CLIENT_REUSE_MS) return Promise.resolve();
+      if (!force) {
+        if (fetchedAt !== null && now() - fetchedAt < CLIENT_REUSE_MS) {
+          if (snapshot.error !== void 0) scheduleRetry();
+          return Promise.resolve();
+        }
+        if (retryTimer !== void 0) return Promise.resolve();
+      } else {
+        clearRetry();
+      }
       pending = Promise.resolve().then(() => fetcher(WINDOWS_PATHS_PATH + (force ? "?refresh=1" : ""), { method: "GET" })).then(async (answer) => {
         if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
         return parseWindowsPathView(await answer.json());
       }).then((next) => {
         snapshot = next;
+        failures = 0;
+        clearRetry();
       }, (error) => {
         snapshot = { ...snapshot, error: error instanceof Error ? error.message : String(error) };
+        failures += 1;
+        scheduleRetry();
       }).then(() => {
-        fetchedAt = Date.now();
+        fetchedAt = now();
         pending = void 0;
         notify();
       });
       return pending;
-    };
+    }
     return {
       getSnapshot: () => snapshot,
       subscribe(listener) {
         listeners.add(listener);
         return () => {
           listeners.delete(listener);
+          if (listeners.size === 0) {
+            clearRetry();
+            failures = 0;
+          }
         };
       },
       ensure
@@ -11819,33 +12082,33 @@
   function createWindowsPathsPreview(react, { useTranslate }) {
     const h = react.createElement;
     const { useState, useEffect } = react;
+    const memoApi = (
+      /** @type {ReactApi & { useMemo?: <T>(factory: () => T, deps: readonly unknown[]) => T }} */
+      react
+    );
+    function useMemo(factory, deps) {
+      if (typeof memoApi.useMemo === "function") return memoApi.useMemo(factory, deps);
+      return factory();
+    }
     const store = createWindowsPathStore();
     return function WindowsPathsPreview(props) {
       const t = useTranslate(props.ctx);
       const [, setRevision] = useState(0);
       useEffect(() => {
         let disposed = false;
-        let retry;
         const unsubscribe = store.subscribe(() => {
-          setRevision((value) => value + 1);
+          if (!disposed) setRevision((value) => value + 1);
         });
-        const load = (force) => {
-          void store.ensure(force).then(() => {
-            if (!disposed && store.getSnapshot().error !== void 0) retry = setTimeout(() => {
-              load(true);
-            }, 2e3);
-          });
-        };
-        load(false);
+        void store.ensure();
         return () => {
           disposed = true;
-          if (retry !== void 0) clearTimeout(retry);
           unsubscribe();
         };
       }, []);
       const cwd = typeof props.useSessions === "function" ? props.useSessions((state) => state.byId?.[props.sessionId ?? ""]?.cwd) : void 0;
-      const markdown = closingTextBlocks(props.turn).map((block) => block.text ?? "").join("\n\n");
-      const links = mappedMarkdownLinks(markdown, store.getSnapshot().mappings, cwd);
+      const markdown = useMemo(() => closingTextBlocks(props.turn).map((block) => block.text ?? "").join("\n\n"), [props.turn]);
+      const mappings = store.getSnapshot().mappings;
+      const links = useMemo(() => mappedMarkdownLinks(markdown, mappings, cwd), [markdown, mappings, cwd]);
       if (links.length === 0) return null;
       return h(
         "section",
@@ -11986,10 +12249,10 @@
           ctx.inject([], (scope) => {
             scope.effect(() => registerDirectoryFlow(ctx), "wsl-env: directory browser");
           });
-          ctx.inject(["sessions"], (scope) => {
+          ctx.inject(["sessions", "remote.agentPresets"], (scope) => {
             scope.effect(() => installPresetConsentGuards2(ctx, { prompt: consentPrompt }), "wsl-env: Windows WSL consent guard");
           });
-          ctx.inject(["sessions", "remote.workspaceFiles"], (scope) => {
+          ctx.inject(["sessions", "remote.workspaceFiles", "workspaces", "remote.desktopFiles", "resources"], (scope) => {
             scope.effect(() => installRemoteWorkspaceDisplay(ctx), "wsl-env: remote workspace path display");
           });
           ctx.inject(["contextMenus", "sessions"], (scope) => {

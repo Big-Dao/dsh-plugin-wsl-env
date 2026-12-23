@@ -18,6 +18,29 @@ were part of the record.
 
 ### Fixed
 
+- **P1 status/policy-route and Web client hardening (issue #173).**
+  `POST /api/wsl-env/status?action=install` now runs the doctor with a narrow
+  `--install-only` flag that installs only the bubblewrap package as root and
+  skips the other packages, `session.linger`, Windows git `safe.directory`,
+  and scope/cache sweeps; its outer timeout is 660 s (600 s install window +
+  60 s buffer). The policy route serializes async read/compare/write with a
+  real promise-chain mutex keyed by a SHA-256 revision of the raw patch file:
+  POST requires `expectedRevision`, returns 409 `POLICY_CONFLICT` with the
+  current revision on stale writes, retries transient Windows rename locks,
+  refuses to overwrite or strip `!!js`-tagged managed keys, reports the
+  missing `sandbox-wsl.writableRootsByDistro` drift, and keeps `wsl-preflight`
+  and `wsl-shell-env` in sync for `distro`/`sessionSandbox`. `PolicyCard`
+  aligns the `maskWindowsDrive` control with `interopVisibility`, clears
+  `detecting` when `scope`/`detectDistro` changes mid-probe, and guards async
+  state updates after unmount. Web client consent guards inject
+  `remote.agentPresets` and resolve `access.preset` before comparing the
+  selected preset; the remote workspace display negative-caches, backs off and
+  dedupes lookups (fixing root-path joining and malformed `decodeURIComponent`
+  handling); `windows-paths` shares one request/cache/retry timer with
+  exponential backoff across previews and memoizes markdown parsing;
+  `access-store` sends the read-time settings revision instead of
+  re-describing, and panel/access-mode/access-prompt/remote-workspace-entry
+  add unmount guards, busy mutexes and request/session sequence checks.
 - **P1 resident-agent, protocol and execution-contract hardening (issue #171).**
   Native `read_bounded` now drains pipe-buffered stdout/stderr written just
   before exit instead of dropping output on `WouldBlock` when `finished` flips.

@@ -164,9 +164,17 @@ done
 for dep in "${RUNTIME_DEPS[@]}"; do
   DEP_DIFF="$(diff -rq "$SRC/node_modules/$dep" "$DST/node_modules/$dep" 2>&1 || true)"
   if [ -n "$DEP_DIFF" ]; then
+    # Additive mirror: a dependency file that exists only in the destination
+    # (for example a nested node_modules/.bin shim left by an install) is not a
+    # mismatch. Only add the failing header when the dependency has a real
+    # missing/changed source file; the raw lines still feed the informational
+    # "Only in $DST" note below.
     DIFF="$DIFF
-Runtime dependency differs: $dep
 $DEP_DIFF"
+    if printf '%s\n' "$DEP_DIFF" | grep -qv -F "Only in $DST"; then
+      DIFF="$DIFF
+Runtime dependency differs: $dep"
+    fi
   fi
 done
 PROBLEMS="$(printf '%s\n' "$DIFF" | grep -v -F "Only in $DST" || true)"

@@ -84,6 +84,7 @@ try {
     const listed = (match[1] ?? "").trim().split(/\s+/u).filter((name) => name.length > 0).sort();
     assert.deepEqual(listed, Object.keys(manifest.dependencies ?? {}).sort(), "every runtime dependency is copied into the mirror's own node_modules");
     assert.match(sync, /diff -rq "\$SRC\/node_modules\/\$dep" "\$DST\/node_modules\/\$dep"/u, "the copied runtime dependencies are content-verified");
+    assert.match(sync, /grep -qv -F "Only in \$DST"/u, "destination-only dependency files stay additive instead of failing the sync");
   });
 
   check("native agent rebuilds stay locked and normalize the Cargo home path", () => {

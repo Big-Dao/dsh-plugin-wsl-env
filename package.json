@@ -240,6 +240,7 @@
     "lib/**/*.d.ts",
     "agent/*.sh",
     "agent/native/linux-*/dsh-wsl-agent",
+    "agent/native/SHASUMS256.txt",
     "assets/icon.svg",
     "locale/**/*.json",
     "cordis.patch.yml",
@@ -414,6 +415,7 @@
     "@deepseek-ai/dsh-subprocess": "0.3.0-rc.4",
     "@deepseek-ai/dsh-subprocess-local": "0.3.0-rc.4",
     "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-workspace-changes": "0.3.0-rc.4",
     "@deepseek-ai/schemastery": "3.20.1",
     "@types/js-yaml": "^4.0.9",
     "@types/lcov-parse": "1.0.2",
@@ -448,6 +450,7 @@
     "@deepseek-ai/dsh-subprocess": ">=0.3.0-rc.4",
     "@deepseek-ai/dsh-subprocess-local": ">=0.3.0-rc.4",
     "@deepseek-ai/dsh-tools": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh-workspace-changes": ">=0.3.0-rc.4",
     "@deepseek-ai/schemastery": "^3.20.0"
   },
   "peerDependenciesMeta": {
@@ -493,12 +496,14 @@
     "@deepseek-ai/dsh-tools": {
       "optional": true
     },
+    "@deepseek-ai/dsh-workspace-changes": {
+      "optional": true
+    },
     "@deepseek-ai/schemastery": {
       "optional": true
     }
   },
   "dependencies": {
-    "@deepseek-ai/dsh-workspace-changes": "0.3.0-rc.4",
     "diff": "9.0.0",
     "semver": "7.8.6",
     "yaml": "2.9.1",

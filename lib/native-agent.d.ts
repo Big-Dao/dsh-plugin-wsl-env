@@ -32,6 +32,16 @@
 /** The host environment variable naming the native binary to opt in. */
 export declare const NATIVE_AGENT_ENV = "DSH_WSL_AGENT_NATIVE";
 /**
+ * Parse a `sha256sum` manifest into `{ path: lowercase sha256 }`.
+ * Blank lines and `#` comments are ignored; any other line that does not
+ * match `<64 lowercase hex>[space or tab][*]<path>` fails closed — a corrupt
+ * manifest must never silently turn into an empty allow-list.
+ *
+ * @param text - the manifest text (`SHASUMS256.txt`).
+ * @returns the map from manifest path to expected sha256 hex digest.
+ */
+export declare function parseNativeShasums(text: string): Map<string, string>;
+/**
  * The in-distro copy/verify script. The digest is embedded so `sh` needs no
  * second argument and the cache path is derived from the content; stdout is
  * the final Linux path the session runtime should execute.

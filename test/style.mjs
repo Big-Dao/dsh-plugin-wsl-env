@@ -337,7 +337,20 @@ check("runtime and doctor code never query npm registry directly", directNpmCall
 const enginesDshFloor = String(pkg.engines?.dsh ?? "").replace(/^>=\s*/u, "");
 const devDeps = /** @type {Record<string, string>} */ (pkg.devDependencies ?? {});
 const peerDeps = /** @type {Record<string, string>} */ (pkg.peerDependencies ?? {});
+const runtimeDeps = /** @type {Record<string, string>} */ (pkg.dependencies ?? {});
+const optDeps = /** @type {Record<string, string>} */ (pkg.optionalDependencies ?? {});
 const peerPolicyDrift = [
+  // Host `@deepseek-ai/*` packages belong in peerDependencies + devDependencies
+  // (or optionalDependencies when the host routes them); placing one in
+  // `dependencies` pins a second copy that drifts from the host's version
+  // (#170 item 3: @deepseek-ai/dsh-workspace-changes) and bypasses peer-canary.
+  ...Object.keys(runtimeDeps)
+    .filter((name) => name.startsWith("@deepseek-ai/"))
+    .map((name) => `dependencies.${name} is a host package; declare @deepseek-ai/* packages in peerDependencies + devDependencies, never dependencies`),
+  ...Object.keys(optDeps)
+    .filter((name) => name.startsWith("@deepseek-ai/dsh-"))
+    .filter((name) => peerDeps[name] === undefined)
+    .map((name) => `optionalDependencies.${name} must also be declared in peerDependencies`),
   ...Object.entries(devDeps)
     .filter(([name]) => name.startsWith("@deepseek-ai/"))
     .filter(([, version]) => /^[~^*<>x]|x$/i.test(version))

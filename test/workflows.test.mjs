@@ -183,6 +183,72 @@ test("ci and release retry Chromium's shared-library install and fall back to la
   }
 });
 
+test("release: market-index generation runs read-only without tokens, and commit runs no external code (#170 item 1)", () => {
+  const release = workflows.get("release.yml");
+  const gen = release.jobs["market-index"];
+  const commit = release.jobs["market-index-commit"];
+  assert.ok(gen && commit, "both market-index jobs exist");
+  assert.deepEqual(gen.permissions, { contents: "read" }, "the generation job cannot write to the repository");
+  assert.equal(jobCheckouts(gen)[0]?.["persist-credentials"], false, "no git credential is left on disk for pnpm lifecycle scripts");
+  for (const step of gen.steps) {
+    const env = step.env ?? {};
+    assert.equal(env.GH_TOKEN, undefined, `${step.name}: GH_TOKEN is not passed to generation`);
+    assert.notEqual(env.GITHUB_TOKEN, "${{ github.token }}", `${step.name}: GITHUB_TOKEN is not the workflow token`);
+  }
+  const genRuns = runsOf(gen).join("\n");
+  assert.match(genRuns, /\$\{GITHUB_REF_NAME#v\}/u, "the registry poll derives its version from the tag");
+  assert.doesNotMatch(genRuns, /require\("\.\/package\.json"\)\.version/u, "the registry poll never reads main's package.json version");
+  assert.doesNotMatch(genRuns, /git push/u, "the generation job never pushes");
+  assert.ok(stepUses(gen).some((uses) => uses.startsWith("actions/upload-artifact@")), "generation hands market/ over as an artifact");
+
+  assert.deepEqual(commit.permissions, { contents: "write" }, "only the commit job holds contents: write");
+  assert.ok(commit.needs.includes("market-index"));
+  assert.equal(commit.env?.GITHUB_TOKEN, undefined);
+  const commitRuns = runsOf(commit).join("\n");
+  assert.doesNotMatch(commitRuns, /market-regen\.sh|pnpm |npm /u, "the commit job executes no external package manager or generator");
+  assert.doesNotMatch(commitRuns, /require\("\.\/package\.json"\)\.version/u, "the commit message uses the tag version, not main's version");
+  assert.match(commitRuns, /\$\{GITHUB_REF_NAME#v\}/u);
+  assert.match(commitRuns, /find market-artifact -type l/u, "symlinks in the artifact are refused");
+  assert.match(commitRuns, /Array\.isArray\(index\.plugins\)/u, "index.json shape is validated before copying");
+});
+
+test("release: post-release smoke holds no write token and delegates failure reporting to a gh-only job (#170 item 2)", () => {
+  const release = workflows.get("release.yml");
+  const smoke = release.jobs["post-release-package-smoke"];
+  const report = release.jobs["post-release-package-smoke-report"];
+  assert.ok(smoke && report);
+  assert.deepEqual(smoke.permissions, { contents: "read" }, "the smoke job is read-only");
+  assert.equal(smoke.env.GH_TOKEN, undefined, "no job-level GH_TOKEN beside install/smoke");
+  assert.equal(smoke.env.GITHUB_TOKEN, undefined);
+  for (const step of smoke.steps) {
+    assert.equal(step.env?.GH_TOKEN, undefined, `${step.name} has no GH_TOKEN`);
+    assert.equal(step.env?.GITHUB_TOKEN, undefined, `${step.name} has no GITHUB_TOKEN`);
+    assert.notEqual(String(step.run ?? "").includes("gh "), true, `${step.name} never calls gh`);
+  }
+  assert.match(String(report.if), /github\.event_name == 'push'/u);
+  assert.match(String(report.if), /failure\(\)/u);
+  assert.deepEqual(report.needs, ["post-release-package-smoke"]);
+  assert.deepEqual(report.permissions, { contents: "write", issues: "write" });
+  assert.equal(jobCheckouts(report).length, 0, "the report job does not even check out the repository");
+  assert.equal(report.steps.length, 1, "the report job has only the report step");
+  assert.equal(report.steps[0].env.GH_TOKEN, "${{ github.token }}", "the token is scoped to the single gh step");
+  assert.doesNotMatch(runsOf(report).join("\n"), /\b(?:npm|pnpm|node)\b/u);
+});
+
+test("release: source gates verify the shipped native binaries against SHASUMS256.txt (#170 item 4)", () => {
+  const release = workflows.get("release.yml");
+  assert.match(runsOf(release.jobs.gates).join("\n"), /sha256sum -c agent\/native\/SHASUMS256\.txt/u);
+});
+
+test("cloud WSL gate mirror copies every non-peer runtime dependency (#170 item 3)", () => {
+  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  const raw = readFileSync(join(DIR, "cloud-wsl-gate.yml"), "utf8");
+  const match = /foreach \(\$dep in @\(([^)]*)\)\)/u.exec(raw);
+  assert.ok(match !== null, "cloud-wsl-gate declares the dependency list");
+  const listed = (match[1] ?? "").match(/"[^"]+"/gu)?.map((entry) => entry.slice(1, -1)).sort() ?? [];
+  assert.deepEqual(listed, Object.keys(pkg.dependencies ?? {}).sort(), "cloud-wsl-gate copies exactly package.json dependencies");
+});
+
 test("cloud WSL gate has a weekly scheduled drift check as well as push and pull-request triggers", () => {
   const cloud = workflows.get("cloud-wsl-gate.yml");
   assert.ok(cloud);

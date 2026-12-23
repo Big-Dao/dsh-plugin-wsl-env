@@ -11,9 +11,6 @@ importers:
 
   .:
     dependencies:
-      '@deepseek-ai/dsh-workspace-changes':
-        specifier: 0.3.0-rc.4
-        version: 0.3.0-rc.4(292e1926d04c1c7fae5b4d2377e285bf)
       diff:
         specifier: 9.0.0
         version: 9.0.0
@@ -84,6 +81,9 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(30435e8f17312d922a7ffa115a5f80a7)
+      '@deepseek-ai/dsh-workspace-changes':
+        specifier: 0.3.0-rc.4
+        version: 0.3.0-rc.4(292e1926d04c1c7fae5b4d2377e285bf)
       '@deepseek-ai/schemastery':
         specifier: 3.20.1
         version: 3.20.1

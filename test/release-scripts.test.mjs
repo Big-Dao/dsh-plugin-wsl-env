@@ -430,6 +430,81 @@ check("release verifies the published official package after publishing", () => 
   assert.doesNotMatch(release, /dsh-plugin-wsl-env@latest/);
 });
 
+check("market-regen.sh pins a full 40-hex harness commit and never tracks master (#170 item 1)", () => {
+  const text = readFileSync(join(SCRIPTS, "market-regen.sh"), "utf8");
+  assert.match(text, /^HARNESS_PIN="[0-9a-f]{40}"$/mu, "a full commit SHA is the default pin");
+  assert.doesNotMatch(text, /--branch master|fetch[^\n]* master/u, "the script never fetches or clones master by branch name");
+
+  const indexPath = join(ROOT, "market", "index.json");
+  const originalIndex = readFileSync(indexPath);
+  const dir = join(SCRATCH, `market-regen-${process.pid}`);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, "origin"), { recursive: true });
+  try {
+    const origin = join(dir, "origin");
+    const git = (/** @type {string[]} */ ...args) => spawnSync("git", args, { cwd: origin, encoding: "utf8" });
+    git("init", "--quiet");
+    git("config", "user.name", "test");
+    git("config", "user.email", "test@example.com");
+    writeFileSync(join(origin, "package.json"), '{"packageManager":"pnpm@10.0.0"}\n');
+    git("add", "package.json");
+    git("commit", "--quiet", "-m", "fixture");
+    const sha = git("rev-parse", "HEAD").stdout.trim();
+    assert.match(sha, /^[0-9a-f]{40}$/);
+
+    // A fake `corepack` intercepts `corepack pnpm …`, recording the argv and
+    // writing the --output file of the `start` call without running pnpm.
+    const fakeBin = join(dir, "bin");
+    mkdirSync(fakeBin);
+    const pnpmLog = join(dir, "pnpm.log");
+    writeFileSync(join(fakeBin, "corepack"), [
+      "#!/bin/sh",
+      'if [ "$1" = "pnpm" ]; then shift; else exit 0; fi',
+      'printf "%s\\n" "$*" >> "$PNPM_LOG"',
+      'out=""',
+      'while [ $# -gt 0 ]; do if [ "$1" = "--output" ]; then shift; out="$1"; break; fi; shift; done',
+      'if [ -n "$out" ]; then printf "{\\"format\\":1,\\"plugins\\":[]}\\n" > "$out"; fi',
+      "exit 0",
+      "",
+    ].join("\n"), { mode: 0o755 });
+
+    const run = (/** @type {string} */ pin) => spawnSync("bash", [join(SCRIPTS, "market-regen.sh"), "--checkout", join(dir, "checkout")], {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+        DSH_MARKET_HARNESS_URL: origin,
+        DSH_MARKET_HARNESS_SHA: pin,
+        PNPM_LOG: pnpmLog,
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
+      },
+    });
+
+    // A branch name or malformed SHA is refused before git or pnpm runs.
+    for (const bad of ["master", "deadbeef", "ABCDEF"]) {
+      const refused = run(bad);
+      assert.equal(refused.status, 2, `${bad}: ${refused.stderr}`);
+      assert.match(refused.stderr, /40-character lowercase hex SHA/);
+    }
+    assert.equal(readdirSync(dir).includes("checkout"), false, "a refused ref never creates a checkout");
+    assert.equal(readdirSync(dir).includes("pnpm.log"), false, "a refused ref never reaches pnpm");
+
+    // A valid commit SHA checks out exactly that commit and runs the generator against it.
+    const ok = run(sha);
+    assert.equal(ok.status, 0, `${ok.stdout}\n${ok.stderr}`);
+    assert.equal(spawnSync("git", ["rev-parse", "HEAD"], { cwd: join(dir, "checkout"), encoding: "utf8" }).stdout.trim(), sha);
+    const index = JSON.parse(readFileSync(indexPath, "utf8"));
+    assert.deepEqual(index, { format: 1, plugins: [] }, "the generator ran and wrote --output");
+    const log = readFileSync(pnpmLog, "utf8");
+    assert.match(log, /install --frozen-lockfile/, "the pinned checkout is installed with the frozen lockfile");
+  } finally {
+    // Restore the real market/index.json byte for byte and remove the fixture.
+    writeFileSync(indexPath, originalIndex);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 let failed = 0;
 for (const [name, fn] of checks) await runCheck(name, fn);
 failed = checks.length - passed;

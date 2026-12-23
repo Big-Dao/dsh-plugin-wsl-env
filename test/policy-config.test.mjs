@@ -6,7 +6,7 @@
  *   node --test test/policy-config.test.mjs
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import {
   DEFAULT_POLICY,
   PolicyPatchFormatError,
+  PolicyTaggedKeyError,
   PolicyValidationError,
   SECURITY_POSTURES,
   clonePolicy,
@@ -25,10 +26,12 @@ import {
   inspectPolicyFromPatch,
   mergePolicyIntoPatch,
   readPatchFileSafe,
+  readPatchFileSafeAsync,
   removePolicyFromPatch,
   splitTopLevelPatchEntries,
   validatePolicyInput,
   writePatchFileAtomic,
+  writePatchFileAtomicAsync,
 } from "../lib/policy-config.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -285,6 +288,126 @@ test("writableRootsByDistro round-trips as a compact flow mapping and drifts lik
   assert.doesNotMatch(reset, /writableRootsByDistro/u);
 });
 
+test("inspectPolicyFromPatch flags sandbox-wsl missing writableRootsByDistro when the preset has one", () => {
+  const merged = mergePolicyIntoPatch(SHIPPED, "", {
+    writableRootsByDistro: { ubuntu: ["~/.npm"] },
+  });
+  const sandboxAt = merged.indexOf("- id: sandbox-wsl");
+  assert.ok(sandboxAt > 0);
+  const withoutSandboxMap = `${merged.slice(0, sandboxAt)}${merged.slice(sandboxAt).replace(/^\s*writableRootsByDistro:.*\n/mu, "")}`;
+  const drifted = inspectPolicyFromPatch(SHIPPED, withoutSandboxMap);
+  assert.ok(drifted.drifts.includes("writableRootsByDistro: preset-wsl vs sandbox-wsl"));
+
+  const healed = mergePolicyIntoPatch(SHIPPED, withoutSandboxMap, drifted.policy);
+  assert.equal(inspectPolicyFromPatch(SHIPPED, healed).drifts.includes("writableRootsByDistro: preset-wsl vs sandbox-wsl"), false);
+});
+
+test("mergePolicyIntoPatch syncs distro and sessionSandbox into wsl-preflight and distro into wsl-shell-env", async () => {
+  const { parseDocument, isMap, isSeq } = await import("yaml");
+  const existing = [
+    "- id: wsl-preflight",
+    "  config:",
+    "    sandbox: true",
+    "    startup: false",
+    "    wslPath: custom-wsl.exe",
+    "",
+    "- id: wsl-shell-env",
+    "  config:",
+    "    portsRefreshMs: 2500",
+    "    remoteWorkspaceStore: /tmp/remote-store",
+    "",
+  ].join("\n");
+  const merged = mergePolicyIntoPatch(SHIPPED, existing, {
+    distro: "Debian",
+    sessionSandbox: "true",
+  });
+  const doc = parseDocument(merged);
+  /** @type {Map<string, import("yaml").YAMLMap>} */
+  const rows = new Map();
+  const items = isSeq(doc.contents) ? doc.contents.items : [];
+  for (const item of items) {
+    if (!isMap(item)) continue;
+    const id = item.get("id");
+    const config = item.get("config", true);
+    if (typeof id === "string" && isMap(config)) rows.set(id, config);
+  }
+  const preflight = rows.get("wsl-preflight");
+  const shellEnv = rows.get("wsl-shell-env");
+  assert.ok(preflight !== undefined);
+  assert.ok(shellEnv !== undefined);
+  assert.equal(preflight.get("distro"), "Debian");
+  assert.equal(preflight.get("sessionSandbox"), true);
+  assert.equal(preflight.get("sandbox"), true);
+  assert.equal(preflight.get("startup"), false);
+  assert.equal(preflight.get("wslPath"), "custom-wsl.exe");
+  assert.equal(shellEnv.get("distro"), "Debian");
+  assert.equal(shellEnv.get("portsRefreshMs"), 2500);
+  assert.equal(shellEnv.get("remoteWorkspaceStore"), "/tmp/remote-store");
+  assert.equal(shellEnv.has("sessionSandbox"), false, "wsl-shell-env declares no sessionSandbox key");
+
+  const reset = removePolicyFromPatch(SHIPPED, merged);
+  const resetDoc = parseDocument(reset);
+  const resetItems = isSeq(resetDoc.contents) ? resetDoc.contents.items : [];
+  const resetPreflight = resetItems.find((item) => isMap(item) && String(item.get("id")) === "wsl-preflight");
+  const resetShellEnv = resetItems.find((item) => isMap(item) && String(item.get("id")) === "wsl-shell-env");
+  assert.ok(isMap(resetPreflight));
+  assert.ok(isMap(resetShellEnv));
+  const resetPreflightConfig = resetPreflight.get("config", true);
+  const resetShellEnvConfig = resetShellEnv.get("config", true);
+  assert.ok(isMap(resetPreflightConfig));
+  assert.ok(isMap(resetShellEnvConfig));
+  assert.equal(resetPreflightConfig.has("distro"), false);
+  assert.equal(resetPreflightConfig.has("sessionSandbox"), false);
+  assert.equal(resetPreflightConfig.get("sandbox"), true, "unrelated preflight settings survive reset");
+  assert.equal(resetShellEnvConfig.has("distro"), false);
+  assert.equal(resetShellEnvConfig.get("portsRefreshMs"), 2500);
+});
+
+test("mergePolicyIntoPatch refuses to overwrite or remove !!js tagged managed keys while preserving unrelated !!js rows", () => {
+  const taggedManaged = [
+    "- id: preset-wsl",
+    "  config:",
+    "    - id: wsl-shell",
+    "      config:",
+    "        distro: !!js process.env.DSH_DISTRO",
+    "        writableRoots: [~/.npm]",
+    "    - id: wsl-fs",
+    "      config:",
+    "        distro: !!js process.env.DSH_DISTRO",
+    "        writableRoots: [~/.npm]",
+    "",
+  ].join("\n");
+  assert.throws(
+    () => mergePolicyIntoPatch(SHIPPED, taggedManaged, { distro: "Debian", writableRoots: ["~/.npm"] }),
+    (error) => error instanceof PolicyTaggedKeyError && /preset-wsl\.wsl-shell\.distro.*!!js/u.test(error.message),
+  );
+  assert.throws(
+    () => removePolicyFromPatch(SHIPPED, taggedManaged),
+    (error) => error instanceof PolicyTaggedKeyError && /!!js/u.test(error.message),
+  );
+
+  const taggedTopLevel = [
+    "- id: sandbox-wsl",
+    "  config:",
+    "    writableRoots: !!js process.env.DSH_ROOTS",
+    "    wslPath: wsl.exe",
+    "",
+  ].join("\n");
+  assert.throws(
+    () => mergePolicyIntoPatch(SHIPPED, taggedTopLevel, { writableRoots: ["~/.npm"] }),
+    (error) => error instanceof PolicyTaggedKeyError && /sandbox-wsl\.writableRoots.*!!js/u.test(error.message),
+  );
+
+  const unrelatedTagged = [
+    "- id: ui-theme",
+    "  config:",
+    "    accent: !!js process.env.DSH_ACCENT",
+    "",
+  ].join("\n");
+  const merged = mergePolicyIntoPatch(SHIPPED, unrelatedTagged, { distro: "Debian" });
+  assert.match(merged, /accent: !!js process\.env\.DSH_ACCENT/u, "an unrelated !!js row keeps its tag and text");
+});
+
 test("valid YAML comments, apostrophes, and same-indent block sequences round-trip through the editor", async () => {
   const yaml = await import("yaml");
   const existing = [
@@ -479,6 +602,23 @@ test("writePatchFileAtomic and readPatchFileSafe manage files cleanly without st
     assert.equal(existsSync(file), true);
     mkdirSync(dirname(file), { recursive: true });
     assert.throws(() => writePatchFileAtomic(join(dir, "nested"), "bad"), Error);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("writePatchFileAtomicAsync writes atomically and cleans its temp file on failure", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-policy-write-async-"));
+  try {
+    const file = join(dir, "nested", "cordis.patch.yml");
+    assert.equal(await readPatchFileSafeAsync(file), "");
+    await writePatchFileAtomicAsync(file, "# ok\n[]\n");
+    assert.equal(await readPatchFileSafeAsync(file), "# ok\n[]\n");
+    assert.equal(readFileSync(file, "utf8"), "# ok\n[]\n");
+    assert.deepEqual(readdirSync(dirname(file)), ["cordis.patch.yml"], "no temp file survives a successful write");
+
+    await assert.rejects(() => writePatchFileAtomicAsync(join(dir, "nested"), "bad", { attempts: 2, retryBaseMs: 1 }));
+    assert.deepEqual(readdirSync(dirname(file)), ["cordis.patch.yml"], "no temp file survives a failed write");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

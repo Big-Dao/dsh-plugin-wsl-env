@@ -18,6 +18,7 @@
 
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -26,6 +27,7 @@ import { installMessagesLocale, t } from "./messages.js";
 import {
   DENY_READS_PRESETS,
   PolicyPatchFormatError,
+  PolicyTaggedKeyError,
   PolicyValidationError,
   SECURITY_POSTURES,
   TOOLCHAIN_CACHE_PRESETS,
@@ -34,9 +36,10 @@ import {
   inspectPolicyFromPatch,
   mergePolicyIntoPatch,
   readPatchFileSafe,
+  readPatchFileSafeAsync,
   removePolicyFromPatch,
   validatePolicyInput,
-  writePatchFileAtomic,
+  writePatchFileAtomicAsync,
   type DetectedToolchainCaches,
   type EnsureWritableRootsResult,
   type PolicyPathPreset,
@@ -81,6 +84,8 @@ export interface PolicyViewReply {
   drifts: string[];
   nestedRowIds: string[];
   readonlyReason?: string;
+  /** SHA-256 of the raw patch file text the client must echo as `expectedRevision`. */
+  revision: string;
 }
 
 /** Response returned by `POST /api/wsl-env/policy`. */
@@ -93,6 +98,8 @@ export interface PolicySaveReply {
   hasOverrides: boolean;
   drifts: string[];
   nestedRowIds: string[];
+  /** SHA-256 of the raw patch file text after this write. */
+  revision: string;
 }
 
 /** Response returned by `POST /api/wsl-env/policy` with `action: "mkdir"`. */
@@ -146,6 +153,11 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+/** SHA-256 of the raw patch text, used as the optimistic-lock revision. */
+function revisionOfPatchText(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
 function defaultProfilePatchPath(ctx: PolicyRouteContext): string {
   const profileContext = ctx.get?.("profileContext") as { patchPath?: unknown } | undefined;
   if (typeof profileContext?.patchPath === "string" && profileContext.patchPath.trim().length > 0) {
@@ -164,7 +176,14 @@ function shippedPatchSource(override?: string): string {
  * Create the `/api/wsl-env/policy` request handler.
  */
 export function createPolicyHandler(options: PolicyHandlerOptions): PolicyHandler {
-  let writeLock = false;
+  // Every write runs through this promise chain, so a read → hash-compare →
+  // write → rename critical section never overlaps another save/reset.
+  let writeTail: Promise<void> = Promise.resolve();
+  const serialize = <T>(task: () => Promise<T>): Promise<T> => {
+    const result = writeTail.then(task, task);
+    writeTail = result.then(() => undefined, () => undefined);
+    return result;
+  };
 
   const inspectCurrent = (): PolicyViewReply => {
     const shipped = shippedPatchSource(options.shippedPatchText);
@@ -184,6 +203,7 @@ export function createPolicyHandler(options: PolicyHandlerOptions): PolicyHandle
       drifts: inspection.drifts,
       nestedRowIds: inspection.nestedRowIds,
       ...(inspection.readonlyReason !== undefined ? { readonlyReason: inspection.readonlyReason } : {}),
+      revision: revisionOfPatchText(existing),
     };
   };
 
@@ -290,41 +310,51 @@ export function createPolicyHandler(options: PolicyHandlerOptions): PolicyHandle
       }
     }
 
-    if (writeLock) {
-      return json({ error: t("policyWriteFailed", { detail: "another save is in progress" }) }, 409);
+    const expectedRevision = typeof record.expectedRevision === "string" ? record.expectedRevision.trim() : "";
+    if (expectedRevision.length === 0) {
+      return json({ error: t("policyRevisionRequired", {}), code: "POLICY_REVISION_REQUIRED" }, 400);
     }
-    writeLock = true;
-    try {
-      const shipped = shippedPatchSource(options.shippedPatchText);
-      const existing = readPatchFileSafe(options.patchPath);
-      const updatedText = record.action === "reset"
-        ? removePolicyFromPatch(shipped, existing)
-        : mergePolicyIntoPatch(shipped, existing, record);
-      writePatchFileAtomic(options.patchPath, updatedText);
-      const after = inspectPolicyFromPatch(shipped, updatedText);
-      return json({
-        ok: true,
-        restartHint: true,
-        policy: after.policy,
-        posture: after.posture,
-        patchPath: options.patchPath,
-        hasOverrides: after.hasOverrides,
-        drifts: after.drifts,
-        nestedRowIds: after.nestedRowIds,
-      } satisfies PolicySaveReply);
-    } catch (error) {
-      if (error instanceof PolicyValidationError) {
-        return json({ error: error.message }, 400);
+
+    return serialize(async () => {
+      try {
+        const shipped = shippedPatchSource(options.shippedPatchText);
+        const existing = await readPatchFileSafeAsync(options.patchPath);
+        const currentRevision = revisionOfPatchText(existing);
+        if (expectedRevision !== currentRevision) {
+          return json({
+            error: t("policyConflict", {}),
+            code: "POLICY_CONFLICT",
+            revision: currentRevision,
+          }, 409);
+        }
+        const updatedText = record.action === "reset"
+          ? removePolicyFromPatch(shipped, existing)
+          : mergePolicyIntoPatch(shipped, existing, record);
+        await writePatchFileAtomicAsync(options.patchPath, updatedText);
+        const after = inspectPolicyFromPatch(shipped, updatedText);
+        return json({
+          ok: true,
+          restartHint: true,
+          policy: after.policy,
+          posture: after.posture,
+          patchPath: options.patchPath,
+          hasOverrides: after.hasOverrides,
+          drifts: after.drifts,
+          nestedRowIds: after.nestedRowIds,
+          revision: revisionOfPatchText(updatedText),
+        } satisfies PolicySaveReply);
+      } catch (error) {
+        if (error instanceof PolicyValidationError) {
+          return json({ error: error.message }, 400);
+        }
+        if (error instanceof PolicyPatchFormatError || error instanceof PolicyTaggedKeyError) {
+          return json({ error: error.message }, 409);
+        }
+        return json({
+          error: t("policyWriteFailed", { detail: error instanceof Error ? error.message : String(error) }),
+        }, 500);
       }
-      if (error instanceof PolicyPatchFormatError) {
-        return json({ error: error.message }, 409);
-      }
-      return json({
-        error: t("policyWriteFailed", { detail: error instanceof Error ? error.message : String(error) }),
-      }, 500);
-    } finally {
-      writeLock = false;
-    }
+    });
   };
 }
 

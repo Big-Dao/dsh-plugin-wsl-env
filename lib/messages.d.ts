@@ -301,6 +301,10 @@ declare const en: {
     policyInvalidJson: () => string;
     /** `wsl-policy`: request body exceeded the maximum allowed size. */
     policyPayloadTooLarge: () => string;
+    /** `wsl-policy`: POST save/reset lacked the optimistic-lock expectedRevision. */
+    policyRevisionRequired: () => string;
+    /** `wsl-policy`: the patch changed since the client loaded its revision. */
+    policyConflict: () => string;
     /** `wsl-policy`: writing the profile patch file failed. */
     policyWriteFailed: ({ detail }: {
         detail: string;

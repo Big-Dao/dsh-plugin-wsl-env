@@ -71,6 +71,17 @@ function clonePolicy(value) {
 }
 
 /**
+ * Mirror `effectiveMaskWindowsDrive` in `src/provider-common.ts`: an explicit
+ * `interopVisibility` value wins over the legacy `maskWindowsDrive` boolean.
+ * @param {Pick<WslPolicyState, "interopVisibility" | "maskWindowsDrive">} policy - policy fields.
+ * @returns {boolean} whether /mnt is hidden inside confined sessions.
+ */
+function effectiveMaskWindowsDrive(policy) {
+  if (policy.interopVisibility !== undefined) return policy.interopVisibility !== "visible";
+  return policy.maskWindowsDrive === true;
+}
+
+/**
  * Derive the matching posture name for display pill / active button state.
  * @param {WslPolicyState} policy - active draft or saved policy.
  * @returns {PolicyPosture} posture key.
@@ -333,6 +344,7 @@ export function createPolicyCard(react, ui) {
     const [hasOverrides, setHasOverrides] = useState(false);
     const [drifts, setDrifts] = useState(/** @type {string[]} */ ([]));
     const [nestedRowIds, setNestedRowIds] = useState(/** @type {string[]} */ ([]));
+    const [revision, setRevision] = useState("");
     const [customCache, setCustomCache] = useState("");
     const [customDeny, setCustomDeny] = useState("");
     const [detectDistro, setDetectDistro] = useState("");
@@ -376,8 +388,10 @@ export function createPolicyCard(react, ui) {
         setHasOverrides(reply.hasOverrides === true);
         setDrifts(Array.isArray(reply.drifts) ? reply.drifts : []);
         setNestedRowIds(Array.isArray(reply.nestedRowIds) ? reply.nestedRowIds : []);
+        setRevision(typeof reply.revision === "string" ? reply.revision : "");
         setPhase("ready");
       } catch (error) {
+        if (!alive.current) return;
         setPhase("error");
         setNotice({ kind: "error", text: messageOf(error) });
       }
@@ -431,6 +445,7 @@ export function createPolicyCard(react, ui) {
     useEffect(() => {
       probeSeq.current += 1;
       setDetectedPaths(null);
+      setDetecting(false);
     }, [scope, detectDistro]);
 
     const currentPosture = postureOf(draft);
@@ -439,6 +454,11 @@ export function createPolicyCard(react, ui) {
     const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
     const denyWeak = draft.denyReads.length > 0
       && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
+    // An explicit interop stance governs /mnt masking in the runtime: keep the
+    // checkbox and the saved payload aligned with that effective value instead
+    // of showing a contradictory unchecked legacy boolean.
+    const interopExplicit = typeof draft.interopVisibility === "string";
+    const maskDriveEffective = effectiveMaskWindowsDrive(draft);
     // The scope decides which list the cache section edits: the shared list,
     // or one distro's own override (which starts as a copy of the shared list
     // and becomes an override on the first edit).
@@ -518,7 +538,10 @@ export function createPolicyCard(react, ui) {
       } catch (error) {
         if (alive.current && seq === probeSeq.current) setNotice({ kind: "error", text: messageOf(error) });
       } finally {
-        if (alive.current && seq === probeSeq.current) setDetecting(false);
+        // Never gate clearing the busy flag on the probe sequence: a scope or
+        // distro switch bumps the sequence, and the stale probe must still
+        // release the controls it locked.
+        if (alive.current) setDetecting(false);
       }
     };
 
@@ -527,18 +550,25 @@ export function createPolicyCard(react, ui) {
       setConfirmReset(false);
       setNotice(null);
       try {
-        const answer = await policyRequest("", "POST", t, draft);
+        const answer = await policyRequest("", "POST", t, {
+          ...draft,
+          maskWindowsDrive: effectiveMaskWindowsDrive(draft),
+          expectedRevision: revision,
+        });
+        if (!alive.current) return;
         const updated = clonePolicy(answer.policy);
         setSaved(updated);
         setDraft(clonePolicy(updated));
         setHasOverrides(answer.hasOverrides === true);
         setDrifts(Array.isArray(answer.drifts) ? answer.drifts : []);
         setNestedRowIds(Array.isArray(answer.nestedRowIds) ? answer.nestedRowIds : []);
+        setRevision(typeof answer.revision === "string" ? answer.revision : "");
         setNotice({ kind: "ok", text: t("policy.savedNotice", { file: answer.patchPath || patchPath }) });
       } catch (error) {
+        if (!alive.current) return;
         setNotice({ kind: "error", text: messageOf(error) });
       } finally {
-        setSaving(false);
+        if (alive.current) setSaving(false);
       }
     };
 
@@ -553,6 +583,7 @@ export function createPolicyCard(react, ui) {
           distro: target,
           paths: scopePaths,
         });
+        if (!alive.current) return;
         const created = Array.isArray(answer.created) ? answer.created : [];
         const existing = Array.isArray(answer.existing) ? answer.existing : [];
         const rejected = Array.isArray(answer.rejected) ? answer.rejected : [];
@@ -586,9 +617,10 @@ export function createPolicyCard(react, ui) {
         if (created.length > 0) onDirsCreated?.(target);
         await refreshDetected(target);
       } catch (error) {
+        if (!alive.current) return;
         setNotice({ kind: "error", text: messageOf(error) });
       } finally {
-        setCreatingDirs(false);
+        if (alive.current) setCreatingDirs(false);
       }
     };
 
@@ -597,18 +629,21 @@ export function createPolicyCard(react, ui) {
       setConfirmReset(false);
       setNotice(null);
       try {
-        const answer = await policyRequest("", "POST", t, { action: "reset" });
+        const answer = await policyRequest("", "POST", t, { action: "reset", expectedRevision: revision });
+        if (!alive.current) return;
         const updated = clonePolicy(answer.policy);
         setSaved(updated);
         setDraft(clonePolicy(updated));
         setHasOverrides(answer.hasOverrides === true);
         setDrifts(Array.isArray(answer.drifts) ? answer.drifts : []);
         setNestedRowIds(Array.isArray(answer.nestedRowIds) ? answer.nestedRowIds : []);
+        setRevision(typeof answer.revision === "string" ? answer.revision : "");
         setNotice({ kind: "info", text: t("policy.resetNotice", { file: answer.patchPath || patchPath }) });
       } catch (error) {
+        if (!alive.current) return;
         setNotice({ kind: "error", text: messageOf(error) });
       } finally {
-        setSaving(false);
+        if (alive.current) setSaving(false);
       }
     };
 
@@ -783,7 +818,7 @@ export function createPolicyCard(react, ui) {
                       style: styles.policySelect,
                       onChange: (/** @type {{ target?: { value?: string } }} */ event) => {
                         const next = /** @type {WslPolicyState["interopVisibility"]} */ (event.target?.value ?? "visible");
-                        setDraft((prev) => ({ ...prev, interopVisibility: next }));
+                        setDraft((prev) => ({ ...prev, interopVisibility: next, maskWindowsDrive: next !== "visible" }));
                       },
                     },
                     (["visible", "masked", "disabled"]).map((v) => option(v, t(`policy.interop.${v}`))),
@@ -814,9 +849,10 @@ export function createPolicyCard(react, ui) {
                 { style: { ...styles.policyChips, cursor: disabled ? "default" : "pointer" } },
                 h("input", {
                   type: "checkbox",
-                  checked: draft.maskWindowsDrive,
-                  disabled,
+                  checked: maskDriveEffective,
+                  disabled: disabled || interopExplicit,
                   onChange: (/** @type {{ target?: { checked?: boolean } }} */ event) => {
+                    if (interopExplicit) return;
                     const checked = event.target?.checked === true;
                     setDraft((prev) => ({ ...prev, maskWindowsDrive: checked }));
                   },

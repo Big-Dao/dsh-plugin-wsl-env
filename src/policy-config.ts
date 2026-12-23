@@ -17,9 +17,16 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdir as mkdirAsync,
+  readFile as readFileAsync,
+  rename as renameAsync,
+  rm as rmAsync,
+  writeFile as writeFileAsync,
+} from "node:fs/promises";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { isMap, isScalar, isSeq, parseDocument, type Node, type YAMLMap, type YAMLSeq } from "yaml";
+import { isMap, isNode, isScalar, isSeq, parseDocument, type Node, type YAMLMap, type YAMLSeq } from "yaml";
 import { validateDenyReadsConfig } from "./deny-reads.js";
 import { DEFAULT_WSL_PATH, runCapture } from "./wsl.js";
 import { findRowDeep } from "./yaml-scan.js";
@@ -187,6 +194,14 @@ export class PolicyPatchFormatError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "PolicyPatchFormatError";
+  }
+}
+
+/** Existing profile patch carries a `!!js` managed key the panel must not rewrite (HTTP 409). */
+export class PolicyTaggedKeyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PolicyTaggedKeyError";
   }
 }
 
@@ -810,8 +825,12 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
   const shellByDistro = shellRootsByDistro ?? {};
   const fsByDistro = fsRootsByDistro ?? {};
   if (!sameWritableRootsByDistro(shellByDistro, fsByDistro)) drifts.push("writableRootsByDistro: wsl-shell vs wsl-fs");
-  if (sandboxRootsByDistro !== undefined && !sameWritableRootsByDistro(shellByDistro, sandboxRootsByDistro)) {
-    drifts.push("writableRootsByDistro: preset-wsl vs sandbox-wsl");
+  if (sandboxRow !== undefined) {
+    if (sandboxRootsByDistro === undefined) {
+      if (Object.keys(shellByDistro).length > 0) drifts.push("writableRootsByDistro: preset-wsl vs sandbox-wsl");
+    } else if (!sameWritableRootsByDistro(shellByDistro, sandboxRootsByDistro)) {
+      drifts.push("writableRootsByDistro: preset-wsl vs sandbox-wsl");
+    }
   }
 
   if (!sameStringList(shellDeny, fsDeny)) drifts.push("denyReads: wsl-shell vs wsl-fs");
@@ -861,7 +880,9 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
     maskWindowsDrive: shellMask,
     networkIsolation,
   };
-  const hasOverrides = presetRow !== undefined || routingRow !== undefined || subprocessRow !== undefined || sandboxRow !== undefined;
+  const hasOverrides = presetRow !== undefined || routingRow !== undefined || subprocessRow !== undefined
+    || sandboxRow !== undefined || findTopLevelRow(doc, "wsl-preflight") !== undefined
+    || findTopLevelRow(doc, "wsl-shell-env") !== undefined;
 
   return {
     policy,
@@ -878,7 +899,24 @@ interface PolicyKeyUpdate {
   readonly value: unknown;
 }
 
-const TOP_LEVEL_MANAGED_IDS = new Set(["preset-wsl", "subprocess-wsl", "fs-routing", "sandbox-wsl"]);
+const TOP_LEVEL_MANAGED_IDS = new Set([
+  "preset-wsl",
+  "subprocess-wsl",
+  "fs-routing",
+  "sandbox-wsl",
+  "wsl-preflight",
+  "wsl-shell-env",
+]);
+
+/** Whether one YAML node (or any nested node) carries the application's `!!js` tag. */
+function hasJsTag(node: unknown): boolean {
+  if (!isNode(node)) return false;
+  const tag = (node as { tag?: unknown }).tag;
+  if (typeof tag === "string" && tag === "tag:yaml.org,2002:js") return true;
+  if (isMap(node)) return node.items.some((pair) => hasJsTag(pair.key) || hasJsTag(pair.value));
+  if (isSeq(node)) return node.items.some((item) => hasJsTag(item));
+  return false;
+}
 
 /** Build a YAML node for one policy value; collections use compact flow style. */
 function policyNode(doc: YamlDoc, value: unknown): Node {
@@ -916,7 +954,7 @@ function presetPolicyUpdates(rowId: "wsl-shell" | "wsl-fs", policy: WslPolicySta
 }
 
 /** Apply one row's key updates, skipping writes whose value is already equal. */
-function applyConfigUpdates(doc: YamlDoc, row: RowMap, updates: readonly PolicyKeyUpdate[]): void {
+function applyConfigUpdates(doc: YamlDoc, row: RowMap, updates: readonly PolicyKeyUpdate[], label: string): void {
   let config = rowConfig(row);
   const hasSet = updates.some((update) => update.value !== undefined);
   if (config === undefined) {
@@ -927,11 +965,17 @@ function applyConfigUpdates(doc: YamlDoc, row: RowMap, updates: readonly PolicyK
     config = created;
   }
   for (const { key, value } of updates) {
+    const existingNode = config.get(key, true);
+    if (isDeepStrictEqual(yamlToJs(existingNode), value)) continue;
+    if (hasJsTag(existingNode)) {
+      throw new PolicyTaggedKeyError(
+        `policy-config: managed key "${label}.${key}" carries a !!js expression; refusing to overwrite or remove it — edit cordis.patch.yml manually`,
+      );
+    }
     if (value === undefined) {
       config.delete(key);
       continue;
     }
-    if (isDeepStrictEqual(yamlToJs(config.get(key)), value)) continue;
     config.set(key, policyNode(doc, value));
   }
 }
@@ -941,7 +985,7 @@ function applyPresetPolicy(doc: YamlDoc, preset: RowMap, policy: WslPolicyState)
   for (const id of ["wsl-shell", "wsl-fs"] as const) {
     const sub = findRowDeep(preset, id);
     if (sub === undefined) throw new Error(`policy-config: preset-wsl row carries no "${id}" entry`);
-    applyConfigUpdates(doc, sub, presetPolicyUpdates(id, policy));
+    applyConfigUpdates(doc, sub, presetPolicyUpdates(id, policy), `preset-wsl.${id}`);
   }
 }
 
@@ -955,7 +999,7 @@ function applyTopLevelPolicy(doc: YamlDoc, seq: YAMLSeq, rowId: string, updates:
     seq.items.push(created);
     row = created;
   }
-  applyConfigUpdates(doc, row, updates);
+  applyConfigUpdates(doc, row, updates, rowId);
   const config = rowConfig(row);
   if (config === undefined || config.items.length === 0) {
     const index = seq.items.indexOf(row);
@@ -1063,6 +1107,16 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
     { key: "interopVisibility", value: interopVisibility },
     { key: "maskWindowsDrive", value: maskWindowsDrive },
   ]);
+  const sessionSandboxOverride = policy.sessionSandbox === "auto"
+    ? undefined
+    : policy.sessionSandbox === "true";
+  applyTopLevelPolicy(doc, seq, "wsl-preflight", [
+    { key: "distro", value: distroOverride },
+    { key: "sessionSandbox", value: sessionSandboxOverride },
+  ]);
+  applyTopLevelPolicy(doc, seq, "wsl-shell-env", [
+    { key: "distro", value: distroOverride },
+  ]);
 
   return renderPatchDocument(doc);
 }
@@ -1093,6 +1147,48 @@ export function writePatchFileAtomic(patchPath: string, content: string): void {
     }
     throw error;
   }
+}
+
+/**
+ * Write the patch file asynchronously through a same-directory temp file and
+ * `rename`, retrying transient Windows rename errors (`EPERM`, `EBUSY`,
+ * `EACCES`, `ENOENT`) with bounded exponential backoff. The temporary file is
+ * always removed when an attempt fails.
+ *
+ * @param patchPath - the target `cordis.patch.yml` path.
+ * @param content - the complete UTF-8 file content.
+ * @param options - retry tuning seams (tests shrink the delay).
+ * @returns completion once the rename landed.
+ */
+export async function writePatchFileAtomicAsync(
+  patchPath: string,
+  content: string,
+  options: { attempts?: number; retryBaseMs?: number } = {},
+): Promise<void> {
+  const attempts = Math.max(1, options.attempts ?? 5);
+  const retryBaseMs = Math.max(0, options.retryBaseMs ?? 25);
+  await mkdirAsync(dirname(patchPath), { recursive: true });
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const tempPath = `${patchPath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+    try {
+      await writeFileAsync(tempPath, content, "utf8");
+      await renameAsync(tempPath, patchPath);
+      return;
+    } catch (error) {
+      lastError = error;
+      try {
+        await rmAsync(tempPath, { force: true });
+      } catch {
+        // Best-effort temp cleanup.
+      }
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const transient = code === "EPERM" || code === "EBUSY" || code === "EACCES" || code === "ENOENT";
+      if (!transient || attempt === attempts - 1) break;
+      await new Promise((resolve) => setTimeout(resolve, retryBaseMs * 2 ** attempt));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 /**
@@ -1261,4 +1357,14 @@ export async function ensureDistroWritableRoots(
 export function readPatchFileSafe(patchPath: string): string {
   if (!existsSync(patchPath)) return "";
   return readFileSync(patchPath, "utf8");
+}
+
+/** Read a patch file asynchronously, treating a missing file as empty. */
+export async function readPatchFileSafeAsync(patchPath: string): Promise<string> {
+  try {
+    return await readFileAsync(patchPath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return "";
+    throw error;
+  }
 }

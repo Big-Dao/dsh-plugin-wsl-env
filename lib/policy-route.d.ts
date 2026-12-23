@@ -47,6 +47,8 @@ export interface PolicyViewReply {
     drifts: string[];
     nestedRowIds: string[];
     readonlyReason?: string;
+    /** SHA-256 of the raw patch file text the client must echo as `expectedRevision`. */
+    revision: string;
 }
 /** Response returned by `POST /api/wsl-env/policy`. */
 export interface PolicySaveReply {
@@ -58,6 +60,8 @@ export interface PolicySaveReply {
     hasOverrides: boolean;
     drifts: string[];
     nestedRowIds: string[];
+    /** SHA-256 of the raw patch file text after this write. */
+    revision: string;
 }
 /** Response returned by `POST /api/wsl-env/policy` with `action: "mkdir"`. */
 export interface PolicyMkdirReply extends EnsureWritableRootsResult {

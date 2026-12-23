@@ -69,12 +69,15 @@ await check("the native entry is demoted only by failing where the shell entry s
   assert.equal(nativeEntryAllowed(healthy, t0), true);
 
   // The distro is down: both entries fail alike, which says nothing about
-  // the binary. Retiring it here is what used to happen on ANY death.
+  // the binary. Retiring it here is what used to happen on ANY death; and a
+  // suspicion left open after the shell entry fails too would wrongly demote
+  // a healthy binary for a full demotion window once the distro recovers.
   const outage = freshNativeVerdict();
   recordStart(outage, { ok: false, native: true }, t0);
   assert.equal(nativeEntryAllowed(outage, t0), false, "while suspected, the next start is the shell entry's");
   recordStart(outage, { ok: false, native: false }, t0 + 1000);
-  assert.deepEqual(outage, { suspect: true, demotedUntil: 0 }, "a shell entry that fails too leaves the suspicion open, not settled");
+  assert.deepEqual(outage, { suspect: false, demotedUntil: 0 }, "both entries failing is an environment fault, so the suspicion is cleared");
+  assert.equal(nativeEntryAllowed(outage, t0 + 1000), true, "the native entry is eligible again once the outage explains the failure");
 
   // The native entry down and the shell entry up on the same distro: that is
   // the evidence, and it demotes the native entry for a while — not for good.

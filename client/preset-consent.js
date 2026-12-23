@@ -212,7 +212,7 @@ async function rememberConsent(ctx, cwd) {
   if (access.ok !== true) throw new Error(access.message);
   const paths = Array.isArray(access.wslWindows) ? access.wslWindows : [];
   if (paths.some((entry) => samePath(entry, cwd))) return;
-  const failure = await writeWslConsent(ctx, [...paths, cwd]);
+  const failure = await writeWslConsent(ctx, [...paths, cwd], { revision: access.revision, ns: access.ns });
   if (failure !== undefined) throw new Error(failure);
 }
 
@@ -277,7 +277,9 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
           error: { code: "gateway/bad-request", message: t("preset.execHostUncDenied"), details: {} },
         };
       }
-      if (cwd === undefined || !isWindowsNativePath(cwd) || presetId !== PRESET_FALLBACK) return originalSelect.call(presets, sessionId, presetId);
+      if (cwd === undefined || !isWindowsNativePath(cwd)) return originalSelect.call(presets, sessionId, presetId);
+      // Read the configured target before comparing ids: a custom access.preset
+      // must be guarded exactly like the built-in "wsl" fallback.
       const access = await readAccess(ctx);
       const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;
       if (presetId !== target) return originalSelect.call(presets, sessionId, presetId);

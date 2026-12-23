@@ -24,7 +24,7 @@ import { styles } from "./ui.js";
  */
 export function createAccessMode(react, { useTranslate, Btn }) {
   const h = react.createElement;
-  const { useState, useEffect } = react;
+  const { useState, useEffect, useRef } = react;
 
   /**
    * The sessionStorage key that collapses the warning for one session.
@@ -123,7 +123,7 @@ export function createAccessMode(react, { useTranslate, Btn }) {
           : { target: PRESET_FALLBACK, paths: [] });
       })();
       return () => { live = false; };
-    }, [cwd, preset]);
+    }, [cwd, preset, sessionId]);
 
     const subagent = summary?.parentId !== undefined || summary?.origin === "subagent";
     return {
@@ -149,8 +149,21 @@ export function createAccessMode(react, { useTranslate, Btn }) {
     const [removed, setRemoved] = useState(false);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState(/** @type {ClientNotice | null} */ (null));
+    const alive = useRef(true);
+    const actionSeq = useRef(0);
+    const sessionRef = useRef(sessionId);
+    sessionRef.current = sessionId;
 
     useEffect(() => {
+      alive.current = true;
+      return () => { alive.current = false; };
+    }, []);
+
+    useEffect(() => {
+      // A session switch retires every in-flight action and any busy flag the
+      // previous session left behind.
+      actionSeq.current += 1;
+      setBusy(false);
       const sync = () => { setDismissed(readDismissed(sessionId)); };
       sync();
       setRemoved(false);
@@ -163,6 +176,10 @@ export function createAccessMode(react, { useTranslate, Btn }) {
 
     /** Switch this blank session to the configured WSL preset, in place. */
     const switchToWsl = async () => {
+      if (!alive.current) return;
+      const targetSession = sessionId;
+      const seq = ++actionSeq.current;
+      const isCurrent = () => alive.current && actionSeq.current === seq && sessionRef.current === targetSession;
       setBusy(true);
       setNotice(null);
       try {
@@ -170,39 +187,48 @@ export function createAccessMode(react, { useTranslate, Btn }) {
         if (presets === undefined) throw new Error(t("service.sessionsUnavailable"));
         const answer = await presets.select(sessionId, state.target);
         if (answer.ok !== true) throw new Error(answer.error?.message ?? t("service.presetSwitchFailed"));
+        if (!isCurrent()) return;
         // The projection flips to the WSL preset and the banner unmounts; also
         // drop the recorded Windows-access path so later sessions start right.
         if (state.windowsAccess && summary?.cwd !== undefined) {
-          const current = await readAccess(ctx);
-          if (current.ok === true) {
-            const failure = await writeAccess(ctx, current.paths.filter((entry) => !samePath(entry, summary.cwd)));
+          const access = await readAccess(ctx);
+          if (!isCurrent()) return;
+          if (access.ok === true) {
+            const failure = await writeAccess(ctx, access.paths.filter((entry) => !samePath(entry, summary.cwd)), { revision: access.revision, ns: access.ns });
+            if (!isCurrent()) return;
             if (failure !== undefined) setNotice({ kind: "warn", text: t("banner.switchedButWriteFailed", { failure }) });
           }
         }
       } catch (error) {
-        setNotice({ kind: "error", text: t("notice.switchFailed", { message: messageOf(error) }) });
+        if (isCurrent()) setNotice({ kind: "error", text: t("notice.switchFailed", { message: messageOf(error) }) });
       } finally {
-        setBusy(false);
+        if (isCurrent()) setBusy(false);
       }
     };
 
     /** Drop the recorded Windows-access directory; this session keeps its history. */
     const forgetWindowsAccess = async () => {
+      if (!alive.current) return;
+      const targetSession = sessionId;
+      const seq = ++actionSeq.current;
+      const isCurrent = () => alive.current && actionSeq.current === seq && sessionRef.current === targetSession;
       setBusy(true);
       setNotice(null);
       try {
         const cwd = summary?.cwd;
         if (typeof cwd !== "string") throw new Error(t("banner.cwdUnknown"));
-        const current = await readAccess(ctx);
-        if (current.ok !== true) throw new Error(current.message);
-        const failure = await writeAccess(ctx, current.paths.filter((entry) => !samePath(entry, cwd)));
+        const access = await readAccess(ctx);
+        if (!isCurrent()) return;
+        if (access.ok !== true) throw new Error(access.message);
+        const failure = await writeAccess(ctx, access.paths.filter((entry) => !samePath(entry, cwd)), { revision: access.revision, ns: access.ns });
+        if (!isCurrent()) return;
         if (failure !== undefined) throw new Error(failure);
         setRemoved(true);
         setNotice({ kind: "ok", text: t("banner.recordedOk") });
       } catch (error) {
-        setNotice({ kind: "error", text: t("banner.writeFailed", { message: messageOf(error) }) });
+        if (isCurrent()) setNotice({ kind: "error", text: t("banner.writeFailed", { message: messageOf(error) }) });
       } finally {
-        setBusy(false);
+        if (isCurrent()) setBusy(false);
       }
     };
 

@@ -13,9 +13,15 @@ import { makeT } from "./i18n.js";
 // namespace.
 
 /**
- * Read the current Windows-access paths and the target preset.
+ * @typedef {{ ok: true, paths: string[], wslWindows: string[], preset: string, revision: number, ns: string } | { ok: false, message?: string }} ClientAccessSnapshot
+ */
+
+/**
+ * Read the current Windows-access paths, the target preset, and the settings
+ * revision they were read at. A write must carry that exact revision back so
+ * the settings service can reject a stale update instead of losing one.
  * @param {ClientServiceHost} ctx - client root context.
- * @returns {Promise<ClientAccessRead>} `{ ok: true, paths, preset }`, or the reason the record is unavailable.
+ * @returns {Promise<ClientAccessSnapshot>} the record with its revision, or the reason it is unavailable.
  */
 export const readAccess = async (ctx) => {
   const t = makeT(ctx);
@@ -24,43 +30,51 @@ export const readAccess = async (ctx) => {
   const describe = await settings.describe();
   const view = accessViewOf(describe);
   if (view === undefined) return { ok: false, message: t("service.autoPresetUnwritable") };
-  return { ok: true, paths: view.paths, wslWindows: view.wslWindows, preset: view.preset };
+  return {
+    ok: true,
+    paths: view.paths,
+    wslWindows: view.wslWindows,
+    preset: view.preset,
+    revision: view.entry.revision,
+    ns: view.entry.ns,
+  };
 };
 
 /**
- * Persist a complete Windows-access list.
+ * Persist a complete Windows-access list against the revision observed when
+ * it was read. A conflict is returned to the caller: re-describing here would
+ * silently overwrite a concurrent update.
  * @param {ClientServiceHost} ctx - client root context.
  * @param {string[]} paths - the new list.
+ * @param {{ revision: number, ns: string }} [base] - revision and namespace from readAccess.
  * @returns {Promise<string | undefined>} `undefined` on success, or the failure message.
  */
-export const writeAccess = async (ctx, paths) => {
+export const writeAccess = async (ctx, paths, base) => {
   const t = makeT(ctx);
   const settings = service(ctx, "remote.settings");
   if (settings === undefined) return t("service.settingsUnavailable");
-  const describe = await settings.describe();
-  const view = accessViewOf(describe);
-  if (view === undefined) return t("service.autoPresetUnwritable");
+  if (!base || typeof base.revision !== "number" || typeof base.ns !== "string") return t("service.autoPresetUnwritable");
   const patch = { [WINDOWS_FIELD]: paths };
-  const answer = await settings.update(view.entry.ns, patch, view.entry.revision);
+  const answer = await settings.update(base.ns, patch, base.revision);
   if (answer.ok !== true) return answer.error?.message ?? t("service.settingsWriteRefused");
   return undefined;
 };
 
 /**
  * Persist the complete list of native Windows directories for which the
- * operator explicitly approved WSL mode.
+ * operator explicitly approved WSL mode, against the revision observed when
+ * the list was read.
  * @param {ClientServiceHost} ctx - client root context.
  * @param {string[]} paths - the approved directories.
+ * @param {{ revision: number, ns: string }} [base] - revision and namespace from readAccess.
  * @returns {Promise<string | undefined>} undefined on success, or the failure message.
  */
-export const writeWslConsent = async (ctx, paths) => {
+export const writeWslConsent = async (ctx, paths, base) => {
   const t = makeT(ctx);
   const settings = service(ctx, "remote.settings");
   if (settings === undefined) return t("service.settingsUnavailable");
-  const describe = await settings.describe();
-  const view = accessViewOf(describe);
-  if (view === undefined) return t("service.autoPresetUnwritable");
-  const answer = await settings.update(view.entry.ns, { [WSL_WINDOWS_FIELD]: paths }, view.entry.revision);
+  if (!base || typeof base.revision !== "number" || typeof base.ns !== "string") return t("service.autoPresetUnwritable");
+  const answer = await settings.update(base.ns, { [WSL_WINDOWS_FIELD]: paths }, base.revision);
   if (answer.ok !== true) return answer.error?.message ?? t("service.settingsWriteRefused");
   return undefined;
 };

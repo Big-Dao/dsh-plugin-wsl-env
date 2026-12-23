@@ -23,7 +23,7 @@ import { styles } from "./ui.js";
  */
 export function createWslPanel(react, ui, { useTranslate }) {
   const h = react.createElement;
-  const { useState, useEffect } = react;
+  const { useState, useEffect, useRef } = react;
   const PolicyCard = createPolicyCard(react, ui);
   const {
     Pill,
@@ -54,14 +54,40 @@ export function createWslPanel(react, ui, { useTranslate }) {
     const [accessPaths, setAccessPaths] = useState(/** @type {string[] | null} */ (null));
     const [plugin, setPlugin] = useState(/** @type {ClientPluginState} */ ({ phase: "loading" }));
     const [remoteHealth, setRemoteHealth] = useState(/** @type {{ hosts?: unknown, runtime?: unknown, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */ (null));
+    const alive = useRef(true);
+    const requestSeq = useRef(/** @type {Map<string, number>} */ (new Map()));
+    const listEpoch = useRef(0);
+    const listSeq = useRef(0);
+    const checksRef = useRef(checks);
+    checksRef.current = checks;
+
+    useEffect(() => {
+      alive.current = true;
+      return () => { alive.current = false; };
+    }, []);
+
+    /** @param {string} distro */
+    const nextSeq = (distro) => {
+      const next = (requestSeq.current.get(distro) ?? 0) + 1;
+      requestSeq.current.set(distro, next);
+      return next;
+    };
+    /** @param {string} distro @param {number} seq */
+    const isCurrentSeq = (distro, seq) => requestSeq.current.get(distro) === seq;
+    /** @param {string} distro */
+    const isBusyDistro = (distro) => {
+      const state = checksRef.current[distro];
+      return state !== undefined && IN_FLIGHT.has(state.phase);
+    };
 
     /** Re-read the Windows-access record (best effort; the panel still works without it). */
     const loadAccessPaths = async () => {
       try {
         const current = await readAccess(ctx);
+        if (!alive.current) return;
         setAccessPaths(current.ok === true ? current.paths : []);
       } catch {
-        setAccessPaths([]);
+        if (alive.current) setAccessPaths([]);
       }
     };
 
@@ -79,8 +105,10 @@ export function createWslPanel(react, ui, { useTranslate }) {
       }));
       try {
         const answer = await pluginRequest(refresh ? "?refresh=1" : "", "GET", t);
+        if (!alive.current) return;
         setPlugin({ phase: "ready", ...answer });
       } catch (error) {
+        if (!alive.current) return;
         setPlugin((previous) => ({ ...previous, phase: "error", error: messageOf(error) }));
       }
     };
@@ -96,6 +124,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
       setPlugin((previous) => ({ ...previous, phase: "updating" }));
       try {
         const answer = await pluginRequest("", "POST", t);
+        if (!alive.current) return;
         if (answer.updated === true) {
           setPlugin((previous) => ({
             ...previous,
@@ -136,6 +165,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
           setNotice({ kind: "error", text: t("upgrade.failed", { target: answer.to ?? t("upgrade.newVersion"), reason, tail, builds }) });
         }
       } catch (error) {
+        if (!alive.current) return;
         setPlugin((previous) => ({ ...previous, phase: "ready" }));
         setNotice({
           kind: "info",
@@ -152,6 +182,9 @@ export function createWslPanel(react, ui, { useTranslate }) {
      * @param {string} distro - the distro to re-check.
      */
     const refreshBackground = async (distro) => {
+      if (!alive.current) return;
+      const seq = nextSeq(distro);
+      listEpoch.current += 1;
       setChecks((previous) => {
         const current = previous[distro];
         if (current === undefined || current.phase === "refreshing") return previous;
@@ -159,8 +192,10 @@ export function createWslPanel(react, ui, { useTranslate }) {
       });
       try {
         const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&refresh=1&background=1`, "GET", t);
+        if (!alive.current || !isCurrentSeq(distro, seq)) return;
         setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
       } catch (error) {
+        if (!alive.current || !isCurrentSeq(distro, seq)) return;
         setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "error", error: messageOf(error) } }));
       }
     };
@@ -172,10 +207,13 @@ export function createWslPanel(react, ui, { useTranslate }) {
      *   refresh: a refresh is a list read, not a probe).
      */
     const loadDistros = async (allowBackground = false) => {
+      if (!alive.current) return;
+      const seq = ++listSeq.current;
       setPhase("loading");
       setNotice(null);
       try {
         const answer = await statusRequest("", "GET", t);
+        if (!alive.current || seq !== listSeq.current) return;
         setDistros(Array.isArray(answer.distros) ? answer.distros : []);
         setInternalDistros(Array.isArray(answer.internalDistros) ? answer.internalDistros : []);
         setRemoteHealth(answer.remoteWorkspaces !== null && typeof answer.remoteWorkspaces === "object" ? answer.remoteWorkspaces : null);
@@ -215,6 +253,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
           }
         }
       } catch (error) {
+        if (!alive.current || seq !== listSeq.current) return;
         setPhase("error");
         setNotice({ kind: "error", text: messageOf(error) });
       }
@@ -235,12 +274,17 @@ export function createWslPanel(react, ui, { useTranslate }) {
      * @param {string} distro - the distro to check.
      */
     const check = async (distro) => {
+      if (!alive.current || isBusyDistro(distro)) return;
+      const seq = nextSeq(distro);
+      listEpoch.current += 1;
       setNotice(null);
       setChecks((previous) => ({ ...previous, [distro]: { phase: "checking" } }));
       try {
         const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&refresh=1`, "GET", t);
+        if (!alive.current || !isCurrentSeq(distro, seq)) return;
         setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
       } catch (error) {
+        if (!alive.current || !isCurrentSeq(distro, seq)) return;
         setChecks((previous) => ({ ...previous, [distro]: { phase: "error", error: messageOf(error) } }));
       }
     };
@@ -250,10 +294,14 @@ export function createWslPanel(react, ui, { useTranslate }) {
      * @param {string} distro - the distro to run against.
      */
     const fullCheck = async (distro) => {
+      if (!alive.current || isBusyDistro(distro)) return;
+      const seq = nextSeq(distro);
+      listEpoch.current += 1;
       setNotice(null);
       setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "fullChecking" } }));
       try {
         const answer = await statusRequest(`?distro=${encodeURIComponent(distro)}&full=1`, "GET", t);
+        if (!alive.current || !isCurrentSeq(distro, seq)) return;
         setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
         const repairable = Array.isArray(answer.repairable) ? answer.repairable.length : 0;
         const remaining = (Array.isArray(answer.failures) ? answer.failures.length : 0)
@@ -267,6 +315,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
               : t("notice.fullClean", { distro }),
         });
       } catch (error) {
+        if (!alive.current || !isCurrentSeq(distro, seq)) return;
         setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "error", error: messageOf(error) } }));
       }
     };
@@ -282,6 +331,9 @@ export function createWslPanel(react, ui, { useTranslate }) {
      * @param {"owned" | "install" | "system"} [kind] - action mode.
      */
     const runRepairAction = async (distro, kind = "owned") => {
+      if (!alive.current || isBusyDistro(distro)) return;
+      const seq = nextSeq(distro);
+      listEpoch.current += 1;
       setNotice(null);
       setConfirmAction(null);
       const pendingPhase = kind === "install" ? "installing" : kind === "system" ? "systemFixing" : "repairing";
@@ -291,6 +343,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
       setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: pendingPhase } }));
       try {
         const answer = await statusRequest(query, "POST", t);
+        if (!alive.current || !isCurrentSeq(distro, seq)) return;
         setChecks((previous) => ({ ...previous, [distro]: { phase: "done", ...answer } }));
         const rows = Array.isArray(answer.repairs) ? answer.repairs : [];
         const fixed = rows.filter((row) => row.status === "ok").length;
@@ -309,6 +362,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
                   : t("notice.repairEmpty", { distro }),
         });
       } catch (error) {
+        if (!alive.current || !isCurrentSeq(distro, seq)) return;
         setChecks((previous) => ({ ...previous, [distro]: { ...previous[distro], phase: "done" } }));
         setNotice({ kind: "error", text: t("notice.repairFailed", { message: messageOf(error) }) });
       }
@@ -326,10 +380,15 @@ export function createWslPanel(react, ui, { useTranslate }) {
      * @param {string | null} distro - the distro whose result is cleared, or null for all.
      */
     const clearResults = async (distro) => {
+      if (!alive.current) return;
       setNotice(null);
+      const seq = distro === null ? 0 : nextSeq(distro);
+      const epoch = ++listEpoch.current;
       const query = distro === null ? "" : `?distro=${encodeURIComponent(distro)}`;
+      const current = () => alive.current && (distro === null ? epoch === listEpoch.current : isCurrentSeq(distro, seq));
       try {
         const answer = await statusRequest(query, "DELETE", t);
+        if (!current()) return;
         const cleared = typeof answer.cleared === "number" ? answer.cleared : 0;
         setChecks((previous) => {
           if (distro === null) return {};
@@ -349,6 +408,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
               : t("notice.clearOneEmpty", { distro }),
         });
       } catch (error) {
+        if (!current()) return;
         setNotice({ kind: "error", text: t("notice.clearFailed", { message: messageOf(error) }) });
       }
     };
@@ -710,7 +770,12 @@ export function createWslPanel(react, ui, { useTranslate }) {
         ),
         h(PolicyCard, {
           distros,
-          onDirsCreated: (/** @type {string} */ distro) => { void check(distro); },
+          onDirsCreated: (/** @type {string} */ distro) => {
+            // A directory-creation probe must not race an in-flight check for
+            // the same distro or start a second one beside it.
+            if (isBusyDistro(distro)) return;
+            void check(distro);
+          },
           t,
         }),
         // The audit half of the reminder: the directories whose sessions keep

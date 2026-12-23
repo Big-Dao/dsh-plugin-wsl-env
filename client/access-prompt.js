@@ -43,10 +43,25 @@ export function createAccessPrompt(react, { useTranslate, Btn }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(/** @type {string | null} */ (null));
     const dialogRef = useRef(/** @type {ClientElement | null} */ (null));
+    const alive = useRef(true);
+    const busyRef = useRef(false);
+    const epochRef = useRef(0);
+    const activeRequest = useRef(accessPrompt.get());
+
+    useEffect(() => {
+      alive.current = true;
+      return () => { alive.current = false; };
+    }, []);
 
     useEffect(() => accessPrompt.subscribe(() => {
-      setRequest(accessPrompt.get());
+      const next = accessPrompt.get();
+      if (next !== activeRequest.current) {
+        activeRequest.current = next;
+        epochRef.current += 1;
+      }
+      setRequest(next);
       setError(null);
+      busyRef.current = false;
       setBusy(false);
     }), []);
 
@@ -66,6 +81,9 @@ export function createAccessPrompt(react, { useTranslate, Btn }) {
       /** @param {ClientKeyEvent} event - the key event on the document. */
       const onKey = (event) => {
         if (event.key === "Escape") {
+          // A busy prompt owns the resolution: Escape must not dismiss it
+          // while its settings write is in flight.
+          if (busyRef.current) return;
           accessPrompt.set(null);
           return;
         }
@@ -92,27 +110,41 @@ export function createAccessPrompt(react, { useTranslate, Btn }) {
 
     if (request === null) return null;
 
-    const close = () => { accessPrompt.set(null); };
+    const close = () => {
+      if (busyRef.current) return;
+      accessPrompt.set(null);
+    };
 
     const chooseWindows = async () => {
+      if (busyRef.current) return;
+      const epoch = epochRef.current;
+      const currentRequest = request;
+      const isCurrent = () => alive.current && epochRef.current === epoch && activeRequest.current === currentRequest;
+      busyRef.current = true;
       setBusy(true);
       setError(null);
       try {
         const current = await readAccess(ctx);
+        if (!isCurrent()) return;
         const paths = current.ok === true ? current.paths : [];
         if (current.ok !== true) throw new Error(current.message);
-        const next = paths.some((entry) => samePath(entry, request.path))
+        const next = paths.some((entry) => samePath(entry, currentRequest.path))
           ? paths
-          : [...paths, request.path];
-        const failure = await writeAccess(ctx, next);
+          : [...paths, currentRequest.path];
+        const failure = await writeAccess(ctx, next, { revision: current.revision, ns: current.ns });
+        if (!isCurrent()) return;
         if (failure !== undefined) throw new Error(failure);
-        const switchFailure = await switchWorkspaceSessions(ctx, request.workspaceId);
+        const switchFailure = await switchWorkspaceSessions(ctx, currentRequest.workspaceId);
+        if (!isCurrent()) return;
         if (switchFailure !== undefined) throw new Error(switchFailure);
         accessPrompt.set(null);
       } catch (reason) {
-        setError(messageOf(reason));
+        if (isCurrent()) setError(messageOf(reason));
       } finally {
-        setBusy(false);
+        if (alive.current && epochRef.current === epoch) {
+          busyRef.current = false;
+          setBusy(false);
+        }
       }
     };
 

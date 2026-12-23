@@ -422,6 +422,16 @@
       name: dsh-plugin-wsl-env/remote-workspace-entry-route
       config:
         remoteWorkspaceStore: ''
+    # One-shot Layer A → Layer B workspace migration. This row mounts only
+    # when the official Execution Host bundle provides the exec-host option;
+    # it never starts WSL or downloads a runtime, and a failed start is logged
+    # instead of becoming an unhandled rejection.
+    - id: wsl-workspace-migration
+      name: 'dsh-plugin-wsl-env/workspace-migration'
+      config:
+        autoMigrate: true
+        defaultMode: b
+        remoteWorkspaceStore: ''
     - id: exec-host-workspace-guard
       name: dsh-plugin-wsl-env/exec-host-workspace-guard
 

@@ -15,7 +15,7 @@
  *
  * @module dsh-plugin-wsl-env/environment-wsl-core
  */
-import { type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import type { ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import { type BwrapDenyMasks } from "./bwrap.js";
 import { type SessionLimits } from "./session-scope.js";
@@ -327,6 +327,8 @@ export interface InstallManagedElectronOptions {
     signal?: AbortSignal;
     arch?: string;
     build?: ManagedElectronBuild;
+    /** Allow installing a missing ZIP extractor as distro root; default false. */
+    autoInstallSystemLibs?: boolean;
     runShell?: (script: string, signal?: AbortSignal) => Promise<string>;
     copyArchive?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
     /** Override installing a ZIP extractor when the distro has none (tests). */
@@ -343,16 +345,20 @@ export declare function installManagedElectron(options: InstallManagedElectronOp
  * Install the Linux shared libraries the Electron binary needs. Minimal Debian,
  * Fedora, openSUSE and Arch installations lack glib/GTK/NSS/ALSA even though
  * Electron is only used as a Node-mode runtime. The command runs as distro root
- * through `wsl.exe -u root`; callers only invoke it after the runtime probe
- * reports missing libraries. apt uses Debian 13/Ubuntu 24 t64 names with their
- * older alternatives; dnf/zypper/pacman use their native package names.
+ * through `wsl.exe -u root` and therefore REFUSES to run unless
+ * `autoInstallSystemLibs` is explicitly `true`. apt uses Debian 13/Ubuntu 24 t64
+ * names with their older alternatives; dnf/zypper/pacman use native names.
+ * pacman uses `-S --needed --noconfirm` (never `-Sy` partial upgrade or `-Syu`
+ * full system upgrade mid-install).
  *
- * @param options - distro, wsl executable, cancellation and a test runner seam.
+ * @param options - distro, wsl executable, opt-in flag, cancellation and a test runner seam.
  * @returns when the distro package manager finished successfully.
  */
 export declare function installElectronRuntimeDependencies(options: {
     distro: string;
     wslPath?: string;
+    /** Explicit opt-in for running package installation as distro root. Default false. */
+    autoInstallSystemLibs?: boolean;
     signal?: AbortSignal;
     run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
 }): Promise<void>;
@@ -369,6 +375,8 @@ export declare function installElectronRuntimeDependencies(options: {
 export declare function installElectronArchiveExtractor(options: {
     distro: string;
     wslPath?: string;
+    /** Explicit opt-in for running package installation as distro root. Default false. */
+    autoInstallSystemLibs?: boolean;
     signal?: AbortSignal;
     run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
 }): Promise<void>;
@@ -382,6 +390,8 @@ export interface EnsureElectronOptions {
     electronSource?: string;
     /** Expected Host V8 build; defaults to this process's V8 (Electron Host). */
     expectedV8?: string;
+    /** Allow installing missing Linux shared libraries or unzip as distro root; default false. */
+    autoInstallSystemLibs?: boolean;
     signal?: AbortSignal;
     run?: (argv: string[], signal?: AbortSignal) => Promise<string>;
     install?: (signal?: AbortSignal) => Promise<string>;
@@ -477,6 +487,8 @@ export interface WslEnvironmentTransportOptions {
     bootstrapNode?: boolean;
     /** HTTPS distribution base for the managed Node; default `https://nodejs.org/dist`. */
     nodeSource?: string;
+    /** Allow installing missing Electron system packages / ZIP extractor as distro root via `wsl.exe -u root`; default false. */
+    autoInstallSystemLibs?: boolean;
     /** Host path to `daemon.js`; resolves peer export when omitted. */
     daemonPath?: string;
     /** Optional explicit ripgrep binary path/command inside distro (`""` auto-probes `rg`). */
@@ -545,6 +557,23 @@ export interface PreparedWslEnvironmentRuntime {
  * @returns the runtime binary and the env prefix preparing it requires.
  */
 export declare function prepareWslEnvironmentRuntime(options: WslEnvironmentTransportOptions, signal?: AbortSignal): Promise<PreparedWslEnvironmentRuntime>;
+/**
+ * Default scope stop helper: spawns `wsl.exe ... --exec systemctl --user stop <unit>.scope`
+ * fire-and-forget, swallowing spawn errors. Both the child and its watchdog
+ * timer are `unref()`ed so a hung `systemctl stop` never keeps the Host process
+ * alive, and the timer kills the stopper after `timeoutMs` (default 8s).
+ *
+ * @param options - wsl path, distro and bare unit name.
+ * @param deps - optional spawn and timeout seams (tests).
+ */
+export declare function defaultStopScope({ wslPath, distro, unit }: {
+    wslPath: string;
+    distro: string;
+    unit: string;
+}, deps?: {
+    spawn?: typeof spawn;
+    timeoutMs?: number;
+}): void;
 /**
  * Resolve the extra roots one confined daemon binds, through the same rules
  * the shell and filesystem rows use (`resolveWritableRoots`): `~` expanded,

@@ -84,7 +84,7 @@ EXCLUDES=(
   SECURITY.md SECURITY.zh.md SUPPORT.md SUPPORT.zh.md
   CODE_OF_CONDUCT.md CODE_OF_CONDUCT.zh.md AGENTS.md
   pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json tsconfig.build.json
-  rust-toolchain.toml canary-summary.md skills-lock.json
+  rust-toolchain.toml canary-summary.md
   .nvmrc .gitignore .gitattributes .editorconfig
 )
 TAR_EX=()

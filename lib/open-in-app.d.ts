@@ -111,22 +111,26 @@ export declare function editorCandidates(env: Environment): string[];
  */
 export declare function resolveEditor(config: OpenInAppConfig, env: Environment, exists?: (path: string) => boolean): string;
 /**
- * Remove `ELECTRON_RUN_AS_NODE` from an environment object, in place.
+ * Remove every `ELECTRON_RUN_AS_NODE` entry from an environment object, in
+ * place, matching the name case-insensitively over ASCII letters. Windows
+ * environment names are case-insensitive, so `Electron_Run_As_Node` is the
+ * same variable as the uppercase spelling and must be dropped too.
  *
  * Callers pass the editor child's environment copy, never the Host process
  * environment: a Host-wide deletion breaks Node-mode helpers that inherit it.
  *
  * @param env - environment to clean, in place.
- * @returns true when the name was present.
+ * @returns true when at least one matching entry was present.
  */
 export declare function dropElectronRunAsNode(env: NodeJS.ProcessEnv): boolean;
 /**
  * The child environment for one editor launch: the Host environment with
  * the same keys the host's open-in-app scrub strips — credential-shaped
  * names (`KEY`/`PASSWORD`/`SECRET`/`TOKEN`) and the managed `DSH_*`
- * namespace — plus `ELECTRON_RUN_AS_NODE`. The deletion is scoped to this
- * child; editing the Host's own environment would break Node-mode helpers
- * (the Windows Job runner, for one) that legitimately inherit the flag.
+ * namespace — plus `ELECTRON_RUN_AS_NODE` in any ASCII case. The deletion is
+ * scoped to this child; editing the Host's own environment would break
+ * Node-mode helpers (the Windows Job runner, for one) that legitimately
+ * inherit the flag.
  *
  * @param env - source environment; defaults to the current process environment.
  * @returns a fresh environment safe to hand to an Electron editor.

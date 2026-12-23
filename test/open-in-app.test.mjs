@@ -119,10 +119,44 @@ test("dropElectronRunAsNode removes only that name", () => {
   assert.equal(dropElectronRunAsNode(env), false);
 });
 
+test("dropElectronRunAsNode folds ASCII case over every spelling and keeps lookalikes", () => {
+  const env = {
+    ELECTRON_RUN_AS_NODE: "1",
+    Electron_Run_As_Node: "1",
+    electron_run_as_node: "1",
+    ELECTRON_RUN_AS_NODE_EXTRA: "keep",
+    PATH: "x",
+  };
+  assert.equal(dropElectronRunAsNode(env), true);
+  assert.deepEqual(env, { ELECTRON_RUN_AS_NODE_EXTRA: "keep", PATH: "x" });
+  // Only ASCII letters fold; a non-ASCII lookalike is a different name.
+  const lookalike = { "ELECTRON_RUN_AS_NOD\u00c9": "1" };
+  assert.equal(dropElectronRunAsNode(lookalike), false);
+  assert.deepEqual(lookalike, { "ELECTRON_RUN_AS_NOD\u00c9": "1" });
+});
+
 test("launchEnvironment scrubs the child copy without touching the source", () => {
   const source = { ELECTRON_RUN_AS_NODE: "1", PATH: "x" };
   assert.deepEqual(launchEnvironment(source), { PATH: "x" });
   assert.deepEqual(source, { ELECTRON_RUN_AS_NODE: "1", PATH: "x" });
+});
+
+test("launchEnvironment drops mixed-case ELECTRON_RUN_AS_NODE keys and never mutates the source", () => {
+  const source = {
+    PATH: "x",
+    ELECTRON_RUN_AS_NODE: "1",
+    Electron_Run_As_Node: "1",
+    electron_run_as_node: "1",
+    ELECTRON_RUN_AS_NODE_EXTRA: "keep",
+  };
+  assert.deepEqual(launchEnvironment(source), { PATH: "x", ELECTRON_RUN_AS_NODE_EXTRA: "keep" });
+  assert.deepEqual(source, {
+    PATH: "x",
+    ELECTRON_RUN_AS_NODE: "1",
+    Electron_Run_As_Node: "1",
+    electron_run_as_node: "1",
+    ELECTRON_RUN_AS_NODE_EXTRA: "keep",
+  }, "the source environment is left alone");
 });
 
 test("launchEnvironment strips credential-shaped and DSH_ keys like the host scrub", () => {
@@ -393,6 +427,7 @@ test("createLauncher resolves the editor and scrubs the spawned child's environm
   };
   const source = {
     ELECTRON_RUN_AS_NODE: "1",
+    Electron_Run_As_Node: "1",
     PATH: "C:\\Windows",
     LOCALAPPDATA: "C:\\Users\\you\\AppData\\Local",
   };
@@ -410,9 +445,15 @@ test("createLauncher resolves the editor and scrubs the spawned child's environm
   assert.equal(seen.options.detached, true);
   assert.equal(seen.options.env && /** @type {Record<string, unknown>} */ (seen.options.env).ELECTRON_RUN_AS_NODE, undefined,
     "the editor child never starts in Node mode");
+  assert.equal(
+    Object.keys(/** @type {Record<string, unknown>} */ (seen.options.env)).some((key) => key.toLowerCase() === "electron_run_as_node"),
+    false,
+    "no case spelling reaches the editor child",
+  );
   assert.equal(/** @type {Record<string, unknown>} */ (seen.options.env).PATH, "C:\\Windows", "the rest of the host environment survives");
   assert.deepEqual(source, {
     ELECTRON_RUN_AS_NODE: "1",
+    Electron_Run_As_Node: "1",
     PATH: "C:\\Windows",
     LOCALAPPDATA: "C:\\Users\\you\\AppData\\Local",
   }, "the source environment is left alone");

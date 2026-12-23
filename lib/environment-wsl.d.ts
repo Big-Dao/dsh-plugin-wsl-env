@@ -50,6 +50,8 @@ export interface WslEnvironmentConfig {
     writableRootsByDistro?: Record<string, string[]>;
     /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
     readonlySubpaths: string[];
+    /** Allow root package-manager installation of missing Electron system libraries; off by default. */
+    autoInstallSystemLibs?: boolean;
     /** Daemon runtime: official Node or Electron's matching Node mode. */
     daemonRuntime: "node" | "electron";
     /** Preinstalled Electron binary path inside distro; empty downloads pinned release. */
@@ -98,6 +100,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
      */
     writableRootsByDistro: Schema<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
+    autoInstallSystemLibs: z<boolean, boolean, "defined">;
     daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;
     electronPath: z<string, string, "defined">;
     electronVersion: z<string, string, "defined">;
@@ -132,6 +135,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
      */
     writableRootsByDistro: Schema<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
+    autoInstallSystemLibs: z<boolean, boolean, "defined">;
     daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;
     electronPath: z<string, string, "defined">;
     electronVersion: z<string, string, "defined">;

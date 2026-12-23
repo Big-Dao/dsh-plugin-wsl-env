@@ -93,6 +93,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { PLUGIN_PROVIDER } from "./provider-marker.js";
 import { Buffer } from "node:buffer";
+import { PassThrough } from "node:stream";
 import z from "@deepseek-ai/schemastery";
 import { LocalSubprocessRuntime } from "@deepseek-ai/dsh-subprocess-local";
 import type { Context } from "@deepseek-ai/cordis";
@@ -137,6 +138,130 @@ function sandboxDefinedEnv(env: Record<string, string | undefined>): Record<stri
     if (typeof value === "string") defined[name] = value;
   }
   return defined;
+}
+
+/** Cap for bridged pipe output when the collected route has to buffer it. */
+const PIPE_CAPTURE_LIMIT = 64 * 1024 * 1024;
+
+/** The minimal collected-handle surface the routed git/search handles expose. */
+interface RoutedCollectedHandle {
+  done: Promise<{ exitCode: number | null, signal: string | null }>;
+  collected: {
+    stdout?: { readFrom: (from: number) => { text: string, lossy: boolean, nextOffset: number } } | undefined;
+    stderr?: { readFrom: (from: number) => { text: string, lossy: boolean, nextOffset: number } } | undefined;
+  };
+  kill?: () => boolean | void;
+  terminate?: () => void;
+  waitForExit?: (signal?: AbortSignal) => Promise<boolean>;
+}
+
+/**
+ * Whether a routed spawn asked for a raw stdout/stderr pipe that the collected
+ * handle must bridge as readable streams.
+ */
+function hasPipedOutput(spec: SubprocessSpawnSpec): boolean {
+  return spec.stdio.stdout === "pipe" || spec.stdio.stderr === "pipe";
+}
+
+/**
+ * Whether a routed spawn asked for live stdio the collected handle cannot
+ * bridge (`stdin: "pipe"`, or inherited output descriptors).
+ */
+function hasLiveStdio(spec: SubprocessSpawnSpec): boolean {
+  return spec.stdio.stdin === "pipe" || spec.stdio.stdout === "inherit" || spec.stdio.stderr === "inherit";
+}
+
+/**
+ * Refuse a routed launch that asks for a separate control pipe: `wsl.exe`
+ * forwards stdin/stdout/stderr, not extra descriptors, so a control channel
+ * could never reach the distro program.
+ */
+function refuseControlChannel(spec: SubprocessSpawnSpec): void {
+  if (spec.stdio.control !== "pipe") return;
+  throw new Error(
+    "dsh-plugin-wsl-env: a routed command cannot carry a separate control channel through wsl.exe; "
+    + "run it with the session's WSL subprocess (which supplies its own control channel) instead.",
+  );
+}
+
+/**
+ * Rewrite the pipe output modes of a collected route to bounded collections,
+ * so the route still runs its agent/guard/fallback path and the resulting
+ * output can be replayed to the caller's readable streams.
+ */
+function pipeCollectSpec(spec: SubprocessSpawnSpec): SubprocessSpawnSpec {
+  const mode = (value: SubprocessSpawnSpec["stdio"]["stdout"]): SubprocessSpawnSpec["stdio"]["stdout"] =>
+    value === "pipe" ? { maxBytes: PIPE_CAPTURE_LIMIT } : value;
+  return { ...spec, stdio: { ...spec.stdio, stdout: mode(spec.stdio.stdout), stderr: mode(spec.stdio.stderr) } };
+}
+
+/**
+ * Present a collected git/search handle as the full subprocess handle the
+ * seam promises, adding the readable stdout/stderr streams a `stdio: "pipe"`
+ * caller asked for. Each stream receives its collected stream when the route
+ * settles and ends then; the wrapper keeps the route's own kill/wait verbs.
+ */
+function wrapPipedCollected(base: RoutedCollectedHandle, spec: SubprocessSpawnSpec): SubprocessHandle {
+  const stdout = spec.stdio.stdout === "pipe" ? new PassThrough() : undefined;
+  const stderr = spec.stdio.stderr === "pipe" ? new PassThrough() : undefined;
+  const flush = () => {
+    if (stdout !== undefined && !stdout.writableEnded) {
+      const text = base.collected.stdout?.readFrom(0).text ?? "";
+      if (text.length > 0) stdout.write(text);
+      stdout.end();
+    }
+    if (stderr !== undefined && !stderr.writableEnded) {
+      const text = base.collected.stderr?.readFrom(0).text ?? "";
+      if (text.length > 0) stderr.write(text);
+      stderr.end();
+    }
+  };
+  const done = base.done.then((outcome) => {
+    flush();
+    return { exitCode: outcome.exitCode, signal: outcome.signal as NodeJS.Signals | null };
+  }, (error: unknown) => {
+    const failure = error instanceof Error ? error : new Error(String(error));
+    if (stdout !== undefined && !stdout.destroyed) stdout.destroy(failure);
+    if (stderr !== undefined && !stderr.destroyed) stderr.destroy(failure);
+    throw error;
+  });
+  const kill = (): void => {
+    try {
+      if (typeof base.terminate === "function") base.terminate();
+      else base.kill?.();
+    } catch {
+      // Termination is best effort; the settlement path owns the outcome.
+    }
+  };
+  const waitForExit = async (waitSignal?: AbortSignal): Promise<boolean> => {
+    if (waitSignal?.aborted === true) return false;
+    if (typeof base.waitForExit === "function") return await base.waitForExit(waitSignal);
+    const settled = done.then(() => true, () => true);
+    if (waitSignal === undefined) return await settled;
+    return await new Promise<boolean>((resolve) => {
+      const onAbort = () => resolve(false);
+      waitSignal.addEventListener("abort", onAbort, { once: true });
+      settled.then(() => {
+        waitSignal.removeEventListener("abort", onAbort);
+        resolve(true);
+      });
+    });
+  };
+  const handle = {
+    stdin: undefined,
+    stdout,
+    stderr,
+    control: undefined,
+    collected: {
+      ...(spec.stdio.stdout === "pipe" || base.collected.stdout === undefined ? {} : { stdout: base.collected.stdout }),
+      ...(spec.stdio.stderr === "pipe" || base.collected.stderr === undefined ? {} : { stderr: base.collected.stderr }),
+    },
+    done,
+    kill,
+    terminate: kill,
+    waitForExit,
+  };
+  return handle as unknown as SubprocessHandle;
 }
 
 /**
@@ -442,8 +567,12 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
    * @returns the live terminal handle.
    */
   async spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle> {
+    // Only the default WSL launch is this provider's to route. An explicit
+    // PowerShell/CMD (or any other) selection the user made for a remote
+    // placeholder session reaches the shipped seam untouched, exactly as it
+    // does for a UNC workspace.
+    if (!this.launchesDistro(spec.argv)) return super.spawnTerminal(spec);
     const remote = this.remoteTerminalTarget(spec.cwd);
-    if (remote === undefined && !this.launchesDistro(spec.argv)) return super.spawnTerminal(spec);
     // A session on a Windows folder is a HOST session: it gets the host shell
     // in its own directory, not the distro's shell at `/mnt/<drive>/…`. The
     // wsl.exe argv still names this provider's launch, so the substitution
@@ -656,16 +785,17 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
     const gitRewrite = gitSpawnRewrite({ argv: spec.argv, cwd: spec.cwd, wslPath: this.config.wslPath });
     if (gitRewrite !== undefined) {
       this.refuseForeignPinnedDistro(gitRewrite.distro, spec.cwd);
+      refuseControlChannel(spec);
       // The snapshot environment (GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY /
       // GIT_ALTERNATE_OBJECT_DIRECTORIES and the git hygiene flags) is
       // path-shaped in Windows form; the values are translated into distro
       // paths and every forwarded name rides WSLENV. The user's real index,
       // object store, work tree, and refs stay untouched by design — the
       // snapshot runs in the tool's private scratch.
-      const { env, wslenv } = translateGitEnv(spec.env);
-      const oneShot = () =>
+      const { env, wslenv } = translateGitEnv(spec.env, { distro: gitRewrite.distro });
+      const oneShot = (launchSpec: SubprocessSpawnSpec) =>
         super.spawn({
-          ...spec,
+          ...launchSpec,
           argv: gitRewrite.wslArgv,
           cwd: this.hostCwd(),
           // The relay's own diagnostics are UTF-16LE unless this is set; the
@@ -674,6 +804,10 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
           // shape instead of a silent "not a repository".
           env: { ...env, WSLENV: wslEnvValue(wslenv), WSL_UTF8: "1" },
         });
+      const liveStdio = hasLiveStdio(spec);
+      const bridgePipes = !liveStdio && hasPipedOutput(spec);
+      const handleSpec = bridgePipes ? pipeCollectSpec(spec) : spec;
+      if (liveStdio) return oneShot(spec);
       // Agent-first: the warm resident answers a git call in ~2 ms where a
       // one-shot `wsl.exe` spends ~230 ms of process startup, and a snapshot
       // makes 6-8 of those calls plus per-file `cat-file`. Only the translated
@@ -683,13 +817,13 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
       // one-shot handle lazily (see git-exec.ts).
       const agentEnv: Record<string, string> = {};
       for (const [name, value] of Object.entries(env)) {
-        if (name.startsWith("GIT_") && typeof value === "string") agentEnv[name] = value;
+        if ((name.startsWith("GIT_") || name === "LC_ALL") && typeof value === "string") agentEnv[name] = value;
       }
-      const stdinSpec = spec.stdio.stdin as { data?: string } | "ignore" | undefined;
+      const stdinSpec = handleSpec.stdio.stdin as { data?: string } | "ignore" | undefined;
       const stdinData = typeof stdinSpec === "object" && stdinSpec !== null && typeof stdinSpec.data === "string" ? stdinSpec.data : undefined;
-      const stdoutCap = (spec.stdio.stdout as SubprocessCollect | undefined)?.maxBytes ?? 0;
-      const stderrCap = (spec.stdio.stderr as SubprocessCollect | undefined)?.maxBytes ?? 0;
-      return gitExecutionHandle({
+      const stdoutCap = (handleSpec.stdio.stdout as SubprocessCollect | undefined)?.maxBytes ?? 0;
+      const stderrCap = (handleSpec.stdio.stderr as SubprocessCollect | undefined)?.maxBytes ?? 0;
+      const base = gitExecutionHandle({
         agent: sharedAgent(gitRewrite.distro, this.config.wslPath),
         cwd: gitRewrite.linuxCwd,
         argv: gitRewrite.gitArgv,
@@ -698,19 +832,38 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
         caps: { stdout: stdoutCap, stderr: stderrCap },
         distro: gitRewrite.distro,
         discovery: gitRewrite.discovery === true,
-        signal: spec.signal,
-        spawnFallback: oneShot,
-      }) as SubprocessHandle;
+        signal: handleSpec.signal,
+        spawnFallback: () => oneShot(handleSpec),
+      });
+      return bridgePipes ? wrapPipedCollected(base, spec) : base as SubprocessHandle;
     }
     const remoteSearch = this.spawnRemoteSearch(spec);
     if (remoteSearch !== undefined) return remoteSearch;
     const rewrite = searchSpawnRewrite({ argv: spec.argv, cwd: spec.cwd, wslPath: this.config.wslPath });
     if (rewrite === undefined) return super.spawn(spec);
     this.refuseForeignPinnedDistro(rewrite.distro, spec.cwd);
+    refuseControlChannel(spec);
+    const liveStdio = hasLiveStdio(spec);
+    const bridgePipes = !liveStdio && hasPipedOutput(spec);
+    const handleSpec = bridgePipes ? pipeCollectSpec(spec) : spec;
     const agent = sharedAgent(rewrite.distro, this.config.wslPath);
     // An empty list mounts no guard: the argv is forwarded untouched and no
     // probe runs, so a profile without denyReads searches exactly as before.
     const denyReads = this.config.denyReads;
+    if (liveStdio) {
+      if (denyReads.length > 0) {
+        throw new Error(
+          "dsh-plugin-wsl-env: a routed search with denyReads cannot use live pipe/inherit stdio; "
+          + "run the search with collect or ignore stdio so the deny guard can run before rg starts.",
+        );
+      }
+      return super.spawn({
+        ...spec,
+        argv: [this.config.wslPath, "-d", rewrite.distro, "--cd", rewrite.linuxCwd, "--exec", ...rewrite.rgArgv],
+        cwd: this.hostCwd(),
+        env: { ...this.forwardedEnv(spec), WSL_UTF8: "1" },
+      });
+    }
     const guard =
       denyReads.length === 0
         ? undefined
@@ -736,21 +889,21 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
     // The search handle carries the slice `dsh-tool-fs-search` consumes
     // (`done`, `collected`, `kill`); the seam's full handle surface is the
     // one-shot fallback's, so the override's declared return is the cast's.
-    return searchExecutionHandle({
+    const base = searchExecutionHandle({
       agent,
       cwd: rewrite.linuxCwd,
       argv: rewrite.rgArgv,
       distro: rewrite.distro,
       // One budget serves both streams; the stdout budget is the binding one,
       // and a pathological stderr is still bounded by it.
-      maxOutputBytes: (spec.stdio.stdout as SubprocessCollect | undefined)?.maxBytes ?? 0,
-      signal: spec.signal,
+      maxOutputBytes: (handleSpec.stdio.stdout as SubprocessCollect | undefined)?.maxBytes ?? 0,
+      signal: handleSpec.signal,
       ...(guard === undefined ? {} : { guard }),
       // The fallback runs the argv the search settled on — the guard's, when
       // it added excludes — so an agent that is out widens nothing.
       spawnFallback: (rgArgv) =>
         super.spawn({
-          ...spec,
+          ...handleSpec,
           argv: [this.config.wslPath, "-d", rewrite.distro, "--cd", rewrite.linuxCwd, "--exec", ...rgArgv],
           // `wsl.exe --cd` carries the Linux directory; the host process itself
           // must start in a Windows directory, as with a terminal launch.
@@ -762,7 +915,8 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
           // a readable message too.
           env: { ...this.forwardedEnv(spec), WSL_UTF8: "1" },
         }),
-    }) as SubprocessHandle;
+    });
+    return bridgePipes ? wrapPipedCollected(base, spec) : base as SubprocessHandle;
   }
 
   /**
@@ -841,9 +995,20 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
       pending = (async () => {
         try {
           const agent = this.sandboxInternals.agentFor?.(distro) ?? sharedAgent(distro, this.config.wslPath);
+          // Probe through a POSIX login shell only: `"$SHELL" -lc` is not a
+          // valid invocation for fish/csh, and a non-POSIX user shell would
+          // silently answer nothing. A known POSIX login shell keeps the
+          // version-manager PATH it exports; anything else falls back to sh.
+          const query = [
+            'shell="${SHELL:-}"',
+            'case "${shell##*/}" in',
+            '  bash|zsh|dash|ksh|sh|mksh) exec "$shell" -lc "command -v node" ;;',
+            'esac',
+            'exec sh -lc "command -v node"',
+          ].join("\n");
           const result = await agent.exec({
             cwd: "/",
-            argv: ["sh", "-c", "\"$SHELL\" -lc 'command -v node'"],
+            argv: ["sh", "-c", query],
             timeoutMs: 30_000,
             maxOutputBytes: 4096,
           });

@@ -336,3 +336,104 @@ test("apply tolerates missing services, scopes without events, and emit failures
     cleanup();
   }
 });
+
+test("the roster refresh waits for the deferred locale read regardless of listener order", async () => {
+  resetMessagesLocaleForTests();
+  configureMessagesLocale("zh");
+  const registry = new FakeRegistry();
+  /** @type {Array<{ preference: string }>} */
+  const settings = [{ preference: "zh" }];
+  /** @type {Array<(namespace?: unknown) => void>} */
+  const listeners = [];
+  /** @type {Array<{ at: string, locale: string }>} */
+  const emitted = [];
+  /** @type {Array<() => void>} */
+  const effectCleanups = [];
+  /** @type {Array<(scope: any) => void>} */
+  const injectCallbacks = [];
+  let removedListeners = 0;
+  const settingsScope = {
+    settings: { describe: () => [{ ns: "locale", value: settings[0] }] },
+    on: (/** @type {string} */ _event, /** @type {(namespace?: unknown) => void} */ listener) => {
+      listeners.push(listener);
+      return () => {
+        removedListeners += 1;
+        const index = listeners.indexOf(listener);
+        if (index >= 0) listeners.splice(index, 1);
+      };
+    },
+  };
+  /** @type {any} */
+  const ctx = {
+    agentPresets: registry,
+    effect: (/** @type {() => void} */ fn) => { const cleanup = /** @type {any} */ (fn()); if (typeof cleanup === "function") effectCleanups.push(cleanup); },
+    inject: (/** @type {string[]} */ names, /** @type {(scope: any) => void} */ callback) => {
+      if (names.includes("settings")) injectCallbacks.push(callback);
+    },
+    emit: /** @type {(event: string, ...args: unknown[]) => boolean} */ ((event, ...args) => {
+      emitted.push({ at: String(args[0]), locale: messagesLocale() });
+      return true;
+    }),
+  };
+  apply(ctx);
+  try {
+    // Register this row's listener before messages.ts's listener: the race
+    // is that the roster refresh microtask was queued first and ran before
+    // the locale read microtask, so clients re-read the old language.
+    for (const callback of [...injectCallbacks].reverse()) callback(settingsScope);
+    assert.equal(listeners.length, 2, "both the row and messages locale listeners are installed");
+    settings[0] = { preference: "en" };
+    for (const listener of [...listeners]) listener("locale");
+    await tick();
+    assert.equal(messagesLocale(), "en");
+    assert.equal(emitted.length, 1, "one coalesced roster refresh");
+    assert.equal(emitted[0]?.at, "agent-preset-registry");
+    assert.equal(emitted[0]?.locale, "en", "the refresh is emitted only after the locale read settled");
+    assert.equal(listeners.length, 2);
+  } finally {
+    for (const cleanup of effectCleanups.splice(0)) cleanup();
+  }
+  assert.equal(removedListeners, 1, "disposing the row removes its own settings listener");
+  assert.equal(listeners.length, 1, "the sibling messages listener is not ours to remove");
+  configureMessagesLocale("en");
+});
+
+test("a pending roster refresh is dropped on unmount", async () => {
+  resetMessagesLocaleForTests();
+  configureMessagesLocale("zh");
+  const registry = new FakeRegistry();
+  /** @type {Array<{ preference: string }>} */
+  const settings = [{ preference: "zh" }];
+  /** @type {Array<(namespace?: unknown) => void>} */
+  const listeners = [];
+  let emitted = 0;
+  /** @type {Array<() => void>} */
+  const effectCleanups = [];
+  const settingsScope = {
+    settings: { describe: () => [{ ns: "locale", value: settings[0] }] },
+    on: (/** @type {string} */ _event, /** @type {(namespace?: unknown) => void} */ listener) => {
+      listeners.push(listener);
+      return () => {};
+    },
+  };
+  /** @type {any} */
+  const ctx = {
+    agentPresets: registry,
+    effect: (/** @type {() => void} */ fn) => { const cleanup = /** @type {any} */ (fn()); if (typeof cleanup === "function") effectCleanups.push(cleanup); },
+    inject: (/** @type {string[]} */ names, /** @type {(scope: any) => void} */ callback) => {
+      if (names.includes("settings")) callback(settingsScope);
+    },
+    emit: () => { emitted += 1; return true; },
+  };
+  apply(ctx);
+  try {
+    settings[0] = { preference: "en" };
+    for (const listener of listeners) listener("locale");
+    for (const cleanup of effectCleanups.splice(0)) cleanup();
+    await tick();
+    assert.equal(emitted, 0, "an unmounted row emits no roster refresh");
+    assert.equal(messagesLocale(), "en", "the sibling locale read still updates the language");
+  } finally {
+    configureMessagesLocale("en");
+  }
+});

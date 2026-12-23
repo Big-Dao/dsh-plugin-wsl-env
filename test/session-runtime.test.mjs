@@ -403,6 +403,62 @@ check("the default stop is best effort against a scope that may already be gone"
   await registry.release(entry.key);
 });
 
+check("release awaits the scope stop after closing the agent", async () => {
+  /** @type {string[]} */
+  const events = [];
+  /** @type {() => void} */
+  let releaseStop = () => {};
+  const gate = new Promise((resolve) => { releaseStop = /** @type {() => void} */ (resolve); });
+  let stopStarted = false;
+  const registry = new SessionRuntimes({
+    spawnAgent: () => /** @type {import("../lib/agent.js").WslAgent} */ (/** @type {unknown} */ ({
+      lastActivityAt: Date.now(),
+      close: async () => { events.push("close"); },
+    })),
+    stopScope: async () => {
+      events.push("stop-start");
+      stopStarted = true;
+      await gate;
+      events.push("stop-done");
+    },
+    token: () => "tok-release",
+  });
+  const entry = registry.acquire({ ...request, sessionId: "session-release" });
+  let released = false;
+  const pending = registry.release(entry.key).then(() => {
+    released = true;
+    events.push("released");
+  });
+  await settle();
+  assert.equal(stopStarted, true, "the stop runs after close");
+  assert.equal(released, false, "release does not resolve before the stop settles");
+  assert.deepEqual(events, ["close", "stop-start"], "the close completes before the scope stop starts");
+  releaseStop();
+  await pending;
+  assert.deepEqual(events, ["close", "stop-start", "stop-done", "released"], "release resolves only after the awaited stop");
+});
+
+check("release tolerates a rejecting scope stop without double teardown", async () => {
+  let closes = 0;
+  let stops = 0;
+  const registry = new SessionRuntimes({
+    spawnAgent: () => /** @type {import("../lib/agent.js").WslAgent} */ (/** @type {unknown} */ ({
+      lastActivityAt: Date.now(),
+      close: async () => { closes += 1; },
+    })),
+    stopScope: async () => {
+      stops += 1;
+      throw new Error("systemctl failed");
+    },
+    token: () => "tok-reject",
+  });
+  const entry = registry.acquire({ ...request, sessionId: "session-reject" });
+  await registry.release(entry.key);
+  await registry.release(entry.key);
+  assert.equal(closes, 1, "the agent closes once");
+  assert.equal(stops, 1, "the failing stop is not retried by a second release");
+});
+
 check("an entry names its session; a request without one is keyed by a token of its own", () => {
   const { registry } = harness();
   assert.equal(registry.acquire(request).sessionId, "session-a");

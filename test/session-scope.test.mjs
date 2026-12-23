@@ -44,10 +44,10 @@ check("the stop argv asks the user manager to stop the SCOPE unit", () => {
   // `systemd-run --scope` appends `.scope` to the bare name; a suffix-less
   // `systemctl stop` resolves it as a `.service` and stops nothing.
   assert.deepEqual(sessionScopeStopArgv({ wslPath: "wsl.exe", distro: "ubuntu", unit: "dsh-wsl-ubuntu-abc" }), [
-    "wsl.exe", "-d", "ubuntu", "--exec", "systemctl", "--user", "stop", "dsh-wsl-ubuntu-abc.scope",
+    "wsl.exe", "-d", "ubuntu", "--exec", "systemctl", "--user", "stop", "--collect", "dsh-wsl-ubuntu-abc.scope",
   ]);
   assert.deepEqual(sessionScopeStopArgv({ wslPath: "wsl.exe", distro: "", unit: "dsh-wsl-ubuntu-abc" }), [
-    "wsl.exe", "--exec", "systemctl", "--user", "stop", "dsh-wsl-ubuntu-abc.scope",
+    "wsl.exe", "--exec", "systemctl", "--user", "stop", "--collect", "dsh-wsl-ubuntu-abc.scope",
   ], "an empty distro leaves the default distro to wsl.exe");
 });
 
@@ -101,7 +101,7 @@ check("the stale-scope sweep only stops scopes without a live agent", () => {
   assert.match(script, /list-units 'dsh-wsl-\*\.scope'/);
   assert.match(script, /wsl-agent\.sh/, "the shell agent is a liveness marker");
   assert.match(script, /dsh-wsl-agent/, "the native agent is a liveness marker too");
-  assert.match(script, /systemctl --user stop "\$unit"/);
+  assert.match(script, /systemctl --user stop --collect "\$unit"/, "stopped scopes are collected instead of lingering as failed units");
   assert.match(script, /exit 0/, "a missing user manager is a no-op, not a failure");
   // A scope that systemd has created but not yet exec'd the agent into has an
   // empty cgroup.procs; it must not be judged stale before the startup grace.

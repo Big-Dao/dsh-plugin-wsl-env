@@ -90,12 +90,22 @@ export declare function translateGitEnvValue(value: string | undefined): string 
  * `GIT_DIR: undefined`; Node omits undefined env values, so leaving the name
  * out of `WSLENV` delivers exactly that clearing.
  *
+ * The routed launch also forwards `LC_ALL` when the caller pinned one: git's
+ * output and diagnostics follow the locale, and the one-shot relay imports
+ * only the names listed in `WSLENV`. A `GIT_*` path naming another WSL
+ * distro's UNC share is refused outright instead of being folded onto this
+ * distro's filesystem.
+ *
  * @param env - the spawn's environment, or undefined.
+ * @param options - `distro` is the distro the routed git runs in; cross-distro
+ *   `GIT_*` UNC targets are refused when it is supplied.
  * @returns the environment to forward (every key, `GIT_*` path-shaped values
- *   translated) and the `GIT_*` `WSLENV` names — only those cross the
- *   interop boundary; the distro's own login environment supplies the rest.
+ *   translated) and the `GIT_*`/`LC_ALL` `WSLENV` names; the distro's own
+ *   login environment supplies the rest.
  */
-export declare function translateGitEnv(env: Record<string, string | undefined> | undefined): {
+export declare function translateGitEnv(env: Record<string, string | undefined> | undefined, options?: {
+    distro?: string;
+}): {
     env: Record<string, string | undefined>;
     wslenv: string[];
 };

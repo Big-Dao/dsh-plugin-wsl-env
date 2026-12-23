@@ -285,15 +285,16 @@ export async function apply(ctx: PreflightContext, config: PreflightConfig = {})
    * @param agent - the session that just opened.
    * @param message - the advisory, remedy included.
    * @param level - `warn` for a blocked environment; `info` for the ready line, which is confirmation, not a complaint.
+   * @param noticeName - the session context entry name; distinct notices must not share a name, because a scoped layer merges by name and would overwrite the earlier warning.
    */
-  const announce = (agent: PreflightAgent, message: string, level: "warn" | "info" = "warn"): void => {
+  const announce = (agent: PreflightAgent, message: string, level: "warn" | "info" = "warn", noticeName = "wsl-preflight"): void => {
     announceLog(message, level);
     if (level !== "warn") return;
     const agentCtx = agent.ctx;
     if (agentCtx === undefined || typeof agentCtx.inject !== "function") return;
     try {
       agentCtx.inject(["systemPrompt"], (scope) => {
-        scope.systemPrompt.context({ name: "wsl-preflight", order: 200, text: () => message });
+        scope.systemPrompt.context({ name: noticeName, order: 200, text: () => message });
       });
     } catch (error) {
       ctx.logger?.debug?.(`wsl-preflight: could not publish the notice to the session (${(error as Error)?.message ?? error})`);
@@ -445,7 +446,12 @@ export async function apply(ctx: PreflightContext, config: PreflightConfig = {})
     try {
       const failed = await skillRootProblems(fs, cwd);
       if (failed.length === 0) return;
-      announce(agent, blocked(`wsl-preflight: skill roots cannot be read through the distro filesystem — ${failed.join("; ")}. User and project skills stay undiscoverable in this session while bundled skills still are. Remedy: run /wsl-doctor full and report the named roots and codes; a Windows drive must stay mounted under /mnt/<drive> inside the distro (automount.root), and the skill directories must be readable from inside it`));
+      announce(
+        agent,
+        blocked(`wsl-preflight: skill roots cannot be read through the distro filesystem — ${failed.join("; ")}. User and project skills stay undiscoverable in this session while bundled skills still are. Remedy: run /wsl-doctor full and report the named roots and codes; a Windows drive must stay mounted under /mnt/<drive> inside the distro (automount.root), and the skill directories must be readable from inside it`),
+        "warn",
+        "wsl-preflight-skill-roots",
+      );
     } catch (error) {
       ctx.logger?.debug?.(`wsl-preflight: the skill-root check could not run (${(error as Error)?.message ?? error})`);
     }

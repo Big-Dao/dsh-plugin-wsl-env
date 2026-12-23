@@ -20,34 +20,30 @@
  * `pnpm test` fails when it drifts.
  */
 
-import { isWslUnc } from "./paths.js";
-
-/** One directory that must keep the host environment, as a normalized UNC path. */
-function normalizeWorkspace(value: string): string {
-  const trimmed = value.trim().replace(/[\\/]+$/, "");
-  return trimmed.replace(/\//g, "\\").toLowerCase();
-}
+import { isWorldPathUnder, isWslUnc } from "./paths.js";
 
 /**
  * Whether a workspace lies inside one of the directories the operator opened
  * for Windows access (9p) instead of the distro environment.
  *
- * The comparison is prefix-based on whole path segments: `\\wsl.localhost\ubuntu\a`
- * matches the directory itself and everything below it, but not `…\ab`. Paths
- * are Windows/UNC paths, hence case-insensitive.
+ * The comparison is prefix-based on whole path segments and reuses the
+ * shared world-path key: `..` and dot segments are folded, the UNC share and
+ * drive prefix are case-insensitive, and the Linux path behind a WSL UNC is
+ * compared case-sensitively because ext4 is not Windows. `\\wsl.localhost\ubuntu\a`
+ * matches the directory itself and everything below it, but not `…\ab`.
  *
  * @param cwd - the session's workspace directory.
  * @param windowsAccess - directories opened in Windows access mode.
  * @returns true when this workspace opted out of the distro environment.
  */
 export function isWindowsAccessWorkspace(cwd: string, windowsAccess: readonly string[]): boolean {
-  const target = normalizeWorkspace(cwd);
   return windowsAccess.some((entry) => {
     // The list is settings-sourced. A malformed entry is ignored rather than
     // allowed to fail a session creation or an adoption decision.
     if (typeof entry !== "string" || entry.trim() === "") return false;
-    const base = normalizeWorkspace(entry);
-    return target === base || target.startsWith(`${base}\\`);
+    const value = typeof cwd === "string" ? cwd.trim() : "";
+    if (value === "") return false;
+    return isWorldPathUnder(value, entry.trim());
   });
 }
 

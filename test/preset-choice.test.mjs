@@ -73,11 +73,47 @@ check("a sibling whose name shares a prefix is not the reserved directory", () =
   );
 });
 
-check("the Windows-access comparison ignores case, separators and trailing slashes", () => {
-  const windows = ["\\\\WSL.LOCALHOST\\Ubuntu\\Home\\You\\Legacy\\"];
+check("the Windows-access comparison ignores share case, separators and trailing slashes but keeps Linux path case", () => {
+  const windows = ["\\\\WSL.LOCALHOST\\Ubuntu\\home\\you\\legacy\\"];
   assert.equal(
     shouldAdoptWslPreset({ cwd: "\\\\wsl.localhost\\ubuntu\\home\\you\\legacy\\src", current: "host", fallback: "host", windowsAccess: windows }),
     false,
+  );
+  const mixedCase = ["\\\\wsl.localhost\\ubuntu\\home\\you\\Legacy"];
+  assert.equal(
+    shouldAdoptWslPreset({ cwd: "\\\\wsl.localhost\\ubuntu\\home\\you\\legacy\\src", current: "host", fallback: "host", windowsAccess: mixedCase }),
+    true,
+    "ext4 is case-sensitive: Legacy and legacy are different directories",
+  );
+  const drive = ["C:\\Users\\You\\Legacy"];
+  assert.equal(
+    isWindowsAccessWorkspace("C:\\Users\\you\\legacy\\src", drive),
+    true,
+    "Windows drive paths remain case-insensitive",
+  );
+});
+
+check("the Windows-access comparison folds dot segments and equivalent UNC shares", () => {
+  const windows = ["\\\\wsl.localhost\\ubuntu\\home\\you\\legacy"];
+  assert.equal(
+    isWindowsAccessWorkspace("\\\\wsl.localhost\\ubuntu\\home\\you\\legacy\\sub\\..\\src", windows),
+    true,
+    ".. folds back into the reserved tree",
+  );
+  assert.equal(
+    isWindowsAccessWorkspace("\\\\wsl.localhost\\ubuntu\\home\\you\\legacy\\..\\other", windows),
+    false,
+    ".. escaping the reserved directory does not match",
+  );
+  assert.equal(
+    isWindowsAccessWorkspace("\\\\wsl$\\ubuntu\\home\\you\\legacy", ["\\\\wsl.localhost\\ubuntu\\home\\you\\legacy"]),
+    true,
+    "the legacy wsl$ share is the same world as wsl.localhost",
+  );
+  assert.equal(
+    isWindowsAccessWorkspace("\\\\wsl.localhost\\ubuntu\\home\\you\\other", ["\\\\wsl.localhost\\ubuntu\\home\\you\\legacy"]),
+    false,
+    "an unrelated sibling is not the same directory",
   );
 });
 

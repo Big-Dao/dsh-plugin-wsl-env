@@ -159,8 +159,8 @@ interface SessionRuntimeOptions {
     /** The clock the native-entry verdict reads; tests pin it. */
     now: () => number;
   }) => WslAgent;
-  /** Stop the scope; tests record it. */
-  stopScope?: (options: { wslPath: string, distro: string, unit: string }) => void;
+  /** Stop the scope; tests record it. A promise is awaited before teardown settles. */
+  stopScope?: (options: { wslPath: string, distro: string, unit: string }) => void | Promise<void>;
   /** The unique token in the unit name; tests pin it. */
   token?: () => string;
   /** The clock the native-entry verdict reads; tests pin it. */
@@ -268,18 +268,48 @@ const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefi
   });
 };
 
-/** The default stop: a second `wsl.exe` asks the user manager to stop the unit. */
-const stopSessionScope = ({ wslPath, distro, unit }: { wslPath: string, distro: string, unit: string }): void => {
+/**
+ * How long the default stop waits for `systemctl --user stop --collect` before
+ * killing the relay and settling. The scope may already be gone (the agent's
+ * exit, a restart); the stop is best effort and must never wedge a release.
+ */
+export const STOP_SCOPE_DEADLINE_MS = 15_000;
+
+/**
+ * The default stop: a second `wsl.exe` asks the user manager to stop the unit,
+ * awaited with a bounded deadline. Every outcome — a spawn failure, a non-zero
+ * exit, a relay that never closes — settles the promise once and never throws:
+ * teardown tolerance is part of this row's contract.
+ */
+const stopSessionScope = ({ wslPath, distro, unit }: { wslPath: string, distro: string, unit: string }): Promise<void> => new Promise((resolve) => {
   const argv = sessionScopeStopArgv({ wslPath, distro, unit });
-  const child = spawn(argv[0] ?? wslPath, argv.slice(1), {
-    stdio: "ignore",
-    windowsHide: true,
-    env: pinnedWindowsEnv(process.env),
-  });
-  // The scope may already be gone (the agent's exit, a restart). The stop is
-  // best effort; a stale unit is visible to `systemctl --user list-units`.
-  child.on("error", () => {});
-};
+  let settled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const settle = (): void => {
+    if (settled) return;
+    settled = true;
+    if (timer !== undefined) clearTimeout(timer);
+    resolve();
+  };
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn(argv[0] ?? wslPath, argv.slice(1), {
+      stdio: "ignore",
+      windowsHide: true,
+      env: pinnedWindowsEnv(process.env),
+    });
+  } catch {
+    settle();
+    return;
+  }
+  child.on("error", settle);
+  child.on("close", settle);
+  timer = setTimeout(() => {
+    try { child.kill(); } catch { /* already gone */ }
+    settle();
+  }, STOP_SCOPE_DEADLINE_MS);
+  timer.unref?.();
+});
 
 /** The default token: short, unique, and sanitized by {@link sessionScopeUnit}. */
 const defaultToken = (): string => randomUUID().replace(/-/gu, "").slice(0, 12);
@@ -456,7 +486,11 @@ export class SessionRuntimes {
     try {
       await entry.agent.close();
     } finally {
-      this.stopScope({ wslPath: entry.wslPath, distro: entry.distro, unit: entry.unit });
+      try {
+        await this.stopScope({ wslPath: entry.wslPath, distro: entry.distro, unit: entry.unit });
+      } catch {
+        // A failed stop is best effort cleanup; the scope may already be gone.
+      }
     }
   }
 

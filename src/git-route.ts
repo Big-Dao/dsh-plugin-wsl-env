@@ -56,7 +56,7 @@
  * @module dsh-plugin-wsl-env/git-route
  */
 
-import { isWslUnc, uncToPosix, windowsToLinuxMount } from "./paths.js";
+import { isAnotherDistrosUnc, isWslUnc, uncToPosix, windowsToLinuxMount } from "./paths.js";
 
 /** The one program this rewrite passes through to the distro. */
 const GIT_PROGRAM = "git";
@@ -125,17 +125,32 @@ export function translateGitEnvValue(value: string | undefined): string | undefi
  * `GIT_DIR: undefined`; Node omits undefined env values, so leaving the name
  * out of `WSLENV` delivers exactly that clearing.
  *
+ * The routed launch also forwards `LC_ALL` when the caller pinned one: git's
+ * output and diagnostics follow the locale, and the one-shot relay imports
+ * only the names listed in `WSLENV`. A `GIT_*` path naming another WSL
+ * distro's UNC share is refused outright instead of being folded onto this
+ * distro's filesystem.
+ *
  * @param env - the spawn's environment, or undefined.
+ * @param options - `distro` is the distro the routed git runs in; cross-distro
+ *   `GIT_*` UNC targets are refused when it is supplied.
  * @returns the environment to forward (every key, `GIT_*` path-shaped values
- *   translated) and the `GIT_*` `WSLENV` names — only those cross the
- *   interop boundary; the distro's own login environment supplies the rest.
+ *   translated) and the `GIT_*`/`LC_ALL` `WSLENV` names; the distro's own
+ *   login environment supplies the rest.
  */
-export function translateGitEnv(env: Record<string, string | undefined> | undefined): { env: Record<string, string | undefined>, wslenv: string[] } {
+export function translateGitEnv(
+  env: Record<string, string | undefined> | undefined,
+  options: { distro?: string } = {},
+): { env: Record<string, string | undefined>, wslenv: string[] } {
   const translated: Record<string, string | undefined> = {};
   const names: string[] = [];
   for (const [name, value] of Object.entries(env ?? {})) {
+    if (options.distro !== undefined && name.startsWith("GIT_") && typeof value === "string" && isAnotherDistrosUnc(value, options.distro)) {
+      throw new Error(`dsh-plugin-wsl-env: refusing routed git environment ${name}: ${JSON.stringify(value)} belongs to another WSL distro, not "${options.distro}"`);
+    }
     translated[name] = name.startsWith("GIT_") ? translateGitEnvValue(value) : value;
     if (name.startsWith("GIT_") && typeof translated[name] === "string") names.push(name);
+    else if (name === "LC_ALL" && typeof translated[name] === "string") names.push(name);
   }
   return { env: translated, wslenv: names };
 }

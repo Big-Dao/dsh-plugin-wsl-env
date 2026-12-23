@@ -50,7 +50,7 @@ test("a resolved remote mapping keeps the wrapped sessions snapshot referentiall
     changes: async function* () {},
   };
   const ctx = {
-    get: (/** @type {string} */ name) => (name === "sessions" ? sessions : name === "remote.workspaceFiles" ? files : undefined),
+    get: (/** @type {string} */ name) => (name === "sessions" ? sessions : name === "remote:workspaceFiles" ? files : undefined),
   };
   const restore = installRemoteWorkspaceDisplay(/** @type {any} */ (ctx));
   try {
@@ -91,7 +91,7 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
   /** @type {Map<string, unknown>} */
   const services = new Map();
   services.set("sessions", sessions);
-  services.set("remote.workspaceFiles", files);
+  services.set("remote:workspaceFiles", files);
   const providers = new Map([["file", { protocol: "file", async *open(/** @type {string} */ _address, /** @type {unknown} */ _context) { yield { ok: true, value: { absolutePath: local + "\\hello.py", version: "v1" } }; } }]]);
   const originalProvider = providers.get("file");
   services.set("resources", { providers });
@@ -151,7 +151,7 @@ test("a resolved remote mapping shows the native path in the workspace snapshot 
   const sessions = { list: { getSnapshot: () => ({ byId: {}, projectionsBySession: {} }), subscribe: () => () => {} } };
   const files = {};
   const ctx = {
-    get: (/** @type {string} */ name) => (name === "sessions" ? sessions : name === "remote.workspaceFiles" ? files : name === "workspaces" ? workspaces : undefined),
+    get: (/** @type {string} */ name) => (name === "sessions" ? sessions : name === "remote:workspaceFiles" ? files : name === "workspaces" ? workspaces : undefined),
   };
   const restore = installRemoteWorkspaceDisplay(/** @type {any} */ (ctx));
   try {
@@ -197,7 +197,7 @@ test("official open-in-app requests receive a host-resolvable UNC path for a dis
   const snapshot = { byId: { s1: { cwd: placeholder } }, projectionsBySession: {} };
   const sessions = { list: { getSnapshot: () => snapshot, subscribe: () => () => {} } };
   const files = {};
-  const restore = installRemoteWorkspaceDisplay(/** @type {any} */ ({ get: (/** @type {string} */ name) => name === "sessions" ? sessions : name === "remote.workspaceFiles" ? files : undefined }));
+  const restore = installRemoteWorkspaceDisplay(/** @type {any} */ ({ get: (/** @type {string} */ name) => name === "sessions" ? sessions : name === "remote:workspaceFiles" ? files : undefined }));
   try {
     sessions.list.getSnapshot();
     /** @type {any} */
@@ -251,8 +251,8 @@ test("desktopFiles file actions receive the UNC path for a displayed WSL file", 
   };
   const ctx = {
     get: (/** @type {string} */ name) => name === "sessions" ? sessions
-      : name === "remote.workspaceFiles" ? files
-        : name === "remote.desktopFiles" ? desktopFiles : undefined,
+      : name === "remote:workspaceFiles" ? files
+        : name === "remote:desktopFiles" ? desktopFiles : undefined,
   };
   const restore = installRemoteWorkspaceDisplay(/** @type {any} */ (ctx));
   try {

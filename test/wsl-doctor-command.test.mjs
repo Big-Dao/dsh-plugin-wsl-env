@@ -315,10 +315,24 @@ await check("without a commands registry the row is a silent no-op", async () =>
   await apply({ doctorCli: async () => { throw new Error("unreachable"); } });
   await apply({ commands: undefined, doctorCli: async () => { throw new Error("unreachable"); } });
   await apply({ get: (name) => (name === "commands" ? undefined : undefined) });
+  await apply({ inject: () => {}, doctorCli: async () => { throw new Error("unreachable"); } });
   console.log("     headless no-op accepted");
 });
 
-await check("the registry resolves through ctx.get like production does", async () => {
+await check("a Cordis-style inject registers once the commands service arrives", async () => {
+  const fake = fakeRegistry();
+  /** @type {readonly string[] | undefined} */
+  let dependencies;
+  await apply({
+    inject: (deps, callback) => { dependencies = deps; callback({ commands: fake.commands }); },
+    doctorCli: async () => FIXTURE_REPORT,
+  });
+  assert.deepEqual(dependencies, ["commands"]);
+  assert.equal(fake.state.definitions.length, 1);
+  assert.equal(soleDefinition(fake).name, "wsl-doctor");
+});
+
+await check("the plain test seam still resolves a provided registry through ctx.get", async () => {
   const fake = fakeRegistry();
   await apply({
     get: (name) => (name === "commands" ? fake.commands : undefined),

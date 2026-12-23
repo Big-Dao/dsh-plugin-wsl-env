@@ -8,7 +8,7 @@
 |---|---|
 | Operating system | Windows 10 and Windows 11 |
 | Linux side | WSL2 with at least one distro, and systemd as PID 1 with a lingering user manager (`loginctl enable-linger`) for the shipped session runtime. Set `sessionSandbox: false` on both `wsl-shell` and `wsl-fs` in the preset to keep the per-command sandbox instead |
-| DSH packages | `engines.dsh` and `peerDependencies` both declare a `0.3.0-rc.4` floor; newer versions require compatibility validation |
+| DSH packages | `engines.dsh` and `peerDependencies` both declare a `0.4.0-alpha.1` floor; newer versions require compatibility validation |
 | Plugin version | the latest published version only |
 | Node | 22.19+ (`^22.19.0`), or 24 and later (`>=24.0.0`) |
 
@@ -64,7 +64,7 @@ issue for one.
 
 ## Compatibility expectations
 
-The DSH peer ranges and `engines.dsh` start at `0.3.0-rc.4`; development
+The DSH peer ranges and `engines.dsh` start at `0.4.0-alpha.1`; development
 dependencies pin that version exactly for testing. Cordis and Schemastery use
 caret peer ranges.
 The accepted range does not guarantee compatibility with every newer release:

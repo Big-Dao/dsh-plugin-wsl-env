@@ -122,6 +122,7 @@ function createFixture(customize) {
     "conversation.hero.workspace.directoryFlow",
     "sidebar.workspaces.directoryFlow",
     "workspace.picker.directoryFlow",
+    "workspace.dialogs.directoryFlow",
   ].map((key) => `  {\n    key: '${key}',\n  },`).join("\n");
   writeFileSync(
     join(upstream, "packages", "extensions", "cordis-client-runner", "src", "client", "slot-catalog.ts"),
@@ -301,6 +302,7 @@ test("extractClientContracts captures all client slots, external factories, and 
     "shell.overlay",
     "sidebar.panellist",
     "sidebar.workspaces.directoryFlow",
+    "workspace.dialogs.directoryFlow",
     "workspace.picker.directoryFlow",
   ]);
   assert.deepEqual(contracts.externalFactories, ["directory.browser.web"]);

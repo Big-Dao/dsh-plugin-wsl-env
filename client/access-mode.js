@@ -183,7 +183,7 @@ export function createAccessMode(react, { useTranslate, Btn }) {
       setBusy(true);
       setNotice(null);
       try {
-        const presets = service(ctx, "remote.agentPresets");
+        const presets = service(ctx, "remote:agentPresets");
         if (presets === undefined) throw new Error(t("service.sessionsUnavailable"));
         const answer = await presets.select(sessionId, state.target);
         if (answer.ok !== true) throw new Error(answer.error?.message ?? t("service.presetSwitchFailed"));

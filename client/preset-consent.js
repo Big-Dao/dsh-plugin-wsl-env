@@ -174,7 +174,7 @@ export function createConsentStore() {
  * @returns {Promise<string | undefined>} selected default id, or undefined when unreadable.
  */
 async function defaultPresetId(ctx) {
-  const presets = service(ctx, "remote.agentPresets");
+  const presets = service(ctx, "remote:agentPresets");
   if (presets === undefined) return undefined;
   try {
     const roster = await presets.list();
@@ -259,7 +259,7 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
     const undo = replaceMethod(sessions, "create", wrappedCreate);
     if (undo !== undefined) restore.push(undo);
   }
-  const presets = /** @type {ClientPresetService | undefined} */ (rawService(service(ctx, "remote.agentPresets")));
+  const presets = /** @type {ClientPresetService | undefined} */ (rawService(service(ctx, "remote:agentPresets")));
   const originalSelect = presets?.select;
   if (presets !== undefined && typeof originalSelect === "function") {
     /** @type {ClientPresetService["select"]} */

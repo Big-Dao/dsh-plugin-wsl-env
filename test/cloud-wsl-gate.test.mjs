@@ -123,7 +123,7 @@ assert.match(workflow, /check-upstream-contract\.mjs/);
 assert.match(workflow, /playwright install chromium/);
 assert.match(workflow, /web-ui-smoke\.mjs/);
 assert.match(workflow, /cloud-web-ui-smoke\.txt/);
-assert.match(workflow, /@deepseek-ai\/dsh-client-ui-exec-host@0\.3\.0-rc\.4/);
+assert.match(workflow, new RegExp(`@deepseek-ai/dsh-client-ui-exec-host@${floor.replaceAll(".", "\\.")}`));
 assert.match(workflow, /web-ui-smoke\.mjs[^\n]*--remote-workspace/);
 assert.match(workflow, /dsh-remote-smoke\/probe-child/);
 assert.match(workflow, /profiles\\desktop/);

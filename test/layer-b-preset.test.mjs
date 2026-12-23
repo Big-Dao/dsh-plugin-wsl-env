@@ -1,12 +1,16 @@
-/** @file Dedicated Layer B preset stays aligned with rc.4 standard tool surface without Layer A providers. */
+/** @file Dedicated Layer B preset stays aligned with the pinned standard tool surface without Layer A providers. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
-import { expectedSlots, parsePatch, presetOf, slotDiffs } from "../scripts/preset-sync.mjs";
+import { expectedSlots, parsePatch, pinnedLine, presetOf, slotDiffs, snapshotPath } from "../scripts/preset-sync.mjs";
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const line = pinnedLine(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
 const B = /** @type {any[]} */ (parseEntryYaml(readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8")));
-const U = parsePatch(readFileSync(new URL("./fixtures/standard.patch.dsh-0.3.0-rc.4.yml", import.meta.url), "utf8"));
-test("Layer B preset mirrors rc.4 standard with bound bash enabled and no Layer A rows", () => {
+const U = parsePatch(readFileSync(snapshotPath(line), "utf8"));
+test(`Layer B preset mirrors ${line} standard with bound bash enabled and no Layer A rows`, () => {
   const shipped = B.flatMap((entry) => Array.isArray(entry.insert) ? entry.insert : []);
   const row = shipped.find((entry) => entry.id === "preset-wsl-exec-host");
   assert.ok(row !== undefined);

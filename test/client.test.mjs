@@ -198,8 +198,8 @@ const makeCtx = ({ sessions = {}, snapshot = { phase: "loading", items: [] }, se
         });
         return;
       }
-      if (names.includes("remote.execHostOption")) {
-        if (/** @type {any} */ (services)["remote.execHostOption"] !== undefined) {
+      if (names.includes("remote:execHostOption")) {
+        if (/** @type {any} */ (services)["remote:execHostOption"] !== undefined) {
           install({
             get: (/** @type {string} */ name) => /** @type {any} */ (services)[name],
             effect(/** @type {() => unknown} */ callback) {
@@ -481,11 +481,11 @@ const accessHarness = ({ summary = {}, preset = "standard", execHost = null, tar
     subscribe: (fn) => { localeListeners.add(fn); return () => { localeListeners.delete(fn); }; },
   };
   const services = {
-    ...(settings === true || settings === "throws" ? { "remote.settings": settingsService } : {}),
+    ...(settings === true || settings === "throws" ? { "remote:settings": settingsService } : {}),
     ...(localeService === undefined ? {} : { locale: localeService }),
     ...(presets
       ? {
-        "remote.agentPresets": {
+        "remote:agentPresets": {
           /**
            * @param {string} sessionId
            * @param {string} next
@@ -584,7 +584,7 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
 test("the official remote-workspace entry replaces the plugin entry only when createWorkspace exists", () => {
   const { module: client } = loadClient();
   const official = makeCtx({
-    services: { "remote.execHostOption": { createWorkspace: async () => ({ ok: true }) } },
+    services: { "remote:execHostOption": { createWorkspace: async () => ({ ok: true }) } },
   });
   client.apply(official.ctx);
   /** @param {{ spec: any }} entry */
@@ -593,7 +593,7 @@ test("the official remote-workspace entry replaces the plugin entry only when cr
   assert.ok(!official.registrations.some((entry) => idOf(entry) === "wsl-remote-workspace-entry"), "both plugin entry seats withdraw");
 
   const older = makeCtx({
-    services: { "remote.execHostOption": { list: async () => ({ ok: true, value: [] }) } },
+    services: { "remote:execHostOption": { list: async () => ({ ok: true, value: [] }) } },
   });
   client.apply(older.ctx);
   assert.equal(older.registrations.filter((entry) => idOf(entry) === "wsl-remote-workspace-entry").length, 2,
@@ -608,7 +608,7 @@ test("the remote-workspace distro dropdown paints its options with the app palet
     }
     return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
   };
-  const harness = makeCtx({ services: { "remote.execHostOption": {} } });
+  const harness = makeCtx({ services: { "remote:execHostOption": {} } });
   client.apply(harness.ctx);
   const entry = harness.registrations.find((candidate) => candidate.spec.name === "main" && candidate.spec.key === "wsl-remote-workspace-entry");
   assert.ok(entry !== undefined, "the fallback remote-workspace page registers");
@@ -653,7 +653,7 @@ test("the remote-workspace wizard shows runtime installation progress while prep
     if (url === "/api/wsl-env/remote-workspaces/prepare") return prepareResponse;
     return new Response(JSON.stringify({ error: "unexpected request" }), { status: 500, headers: { "content-type": "application/json" } });
   };
-  const harness = makeCtx({ services: { "remote.execHostOption": {} } });
+  const harness = makeCtx({ services: { "remote:execHostOption": {} } });
   client.apply(harness.ctx);
   const entry = harness.registrations.find((candidate) => candidate.spec.name === "main" && candidate.spec.key === "wsl-remote-workspace-entry");
   assert.ok(entry !== undefined, "the fallback remote-workspace page registers");
@@ -1506,7 +1506,7 @@ test("panel gates 1-click bubblewrap install and system fixes behind inline conf
   panel.unmount();
 });
 
-test("directory-flow wiring registers directory.browser and occupies all three slots at priority 100", () => {
+test("directory-flow wiring registers directory.browser and occupies all four slots at priority 100", () => {
   const { module: client } = loadClient();
   const harness = makeCtx({ registerFactory: true });
   client.apply(harness.ctx);
@@ -1524,6 +1524,7 @@ test("directory-flow wiring registers directory.browser and occupies all three s
       ["conversation.hero.workspace.directoryFlow", 100],
       ["sidebar.workspaces.directoryFlow", 100],
       ["workspace.picker.directoryFlow", 100],
+      ["workspace.dialogs.directoryFlow", 100],
     ],
   );
 
@@ -1583,7 +1584,7 @@ test("directory-flow wiring tolerates an existing directory.browser factory and 
   const flowSpecs = existing.registrations
     .map((entry) => entry.spec)
     .filter((spec) => String(spec.name).endsWith(".directoryFlow"));
-  assert.equal(flowSpecs.length, 3);
+  assert.equal(flowSpecs.length, 4);
   assert.ok(flowSpecs.every((spec) => spec.priority === 100));
 
   const broken = makeCtx({
@@ -1772,7 +1773,7 @@ test("wizard journey matrix picks the workspace belonging to the selected distro
         return "s-new";
       },
     };
-    const harness = makeCtx({ services: { "remote.execHostOption": {}, workspaces, sessions } });
+    const harness = makeCtx({ services: { "remote:execHostOption": {}, workspaces, sessions } });
     client.apply(harness.ctx);
     const entry = harness.registrations.find((candidate) => candidate.spec.name === "main" && candidate.spec.key === "wsl-remote-workspace-entry");
     assert.ok(entry !== undefined, `${scenario.name}: fallback wizard registered`);

@@ -1328,10 +1328,10 @@ test("the installed display adapter maps remote snapshots and rewrites Open in a
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ path: file }),
       });
-      await services["remote.desktopFiles"].open({ path: file });
-      await services["remote.desktopFiles"].applications({ path: "/home/you/project" });
-      const stat = await services["remote.workspaceFiles"].stat("s1", file);
-      const read = await services["remote.workspaceFiles"].read("s1", "/home/you/project/README.md");
+      await services["remote:desktopFiles"].open({ path: file });
+      await services["remote:desktopFiles"].applications({ path: "/home/you/project" });
+      const stat = await services["remote:workspaceFiles"].stat("s1", file);
+      const read = await services["remote:workspaceFiles"].read("s1", "/home/you/project/README.md");
       return {
         fetches: e2e.records.fetches,
         desktopOpens: e2e.records.desktopOpens,

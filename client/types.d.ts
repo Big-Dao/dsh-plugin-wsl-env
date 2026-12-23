@@ -301,15 +301,15 @@ type ClientLocaleService = { getLocale: () => ClientLocaleSnapshot; subscribe: (
 type ClientTranslate = (key: string, params?: Record<string, unknown>) => string;
 type ClientServiceMap = {
   remote?: { desktopFiles?: unknown };
-  "remote.settings": ClientSettingsService;
-  "remote.agentPresets": ClientPresetService;
-  "remote.workspaceFiles": Record<string, unknown>;
-  "remote.desktopFiles"?: {
+  "remote:settings": ClientSettingsService;
+  "remote:agentPresets": ClientPresetService;
+  "remote:workspaceFiles": Record<string, unknown>;
+  "remote:desktopFiles"?: {
     open?: (request: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
     applications?: (request: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
   };
   /** Official Execution Host client Remote; `createWorkspace` marks the remote-workspace capable release. */
-  "remote.execHostOption"?: { createWorkspace?: unknown };
+  "remote:execHostOption"?: { createWorkspace?: unknown };
   resources: Record<string, unknown>;
   sessions: ClientSessionsService;
   workspaces: ClientWorkspacesService;

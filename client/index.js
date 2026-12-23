@@ -164,8 +164,8 @@ platform.window.__ModuleLoader__.load({
       // page; only the older explicit-host bundle (no createWorkspace) keeps
       // this plugin's own page as fallback. Wait for the service so bundle
       // load order cannot decide whether the fallback appears.
-      ctx.inject(["remote.execHostOption"], () => {
-        const officialExecHost = service(ctx, "remote.execHostOption");
+      ctx.inject(["remote:execHostOption"], () => {
+        const officialExecHost = service(ctx, "remote:execHostOption");
         if (officialExecHost === undefined || typeof officialExecHost.createWorkspace === "function") return;
         ctx.slots.inject("sidebar.panellist", function* () {
           yield ctx.slots.register(
@@ -207,10 +207,10 @@ platform.window.__ModuleLoader__.load({
       // explicit consent modal must be acknowledged. Both the session-create
       // and preset-select client seams are guarded; the host allowlist is the
       // enforcement backstop for approved paths.
-      ctx.inject(["sessions", "remote.agentPresets"], (scope) => {
+      ctx.inject(["sessions", "remote:agentPresets"], (scope) => {
         scope.effect(() => installPresetConsentGuards(ctx, { prompt: consentPrompt }), "wsl-env: Windows WSL consent guard");
       });
-      ctx.inject(["sessions", "remote.workspaceFiles", "workspaces", "remote.desktopFiles", "resources"], (scope) => {
+      ctx.inject(["sessions", "remote:workspaceFiles", "workspaces", "remote:desktopFiles", "resources"], (scope) => {
         scope.effect(() => installRemoteWorkspaceDisplay(ctx), "wsl-env: remote workspace path display");
       });
       // Session-header menu: open a distro workspace in VS Code through

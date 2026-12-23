@@ -56,9 +56,9 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 - **Layer A 模式**（`\\wsl.localhost\<distro>\...` 工作区 + `preset-wsl`，不选
   execution host）仍是完整 WSL 面：shell、文件、搜索、终端、git、picker、
   preview、端口、document 与 `present` 都由插件 provider 提供。
-- **实验性 Layer B preset**：`examples/layer-b-preset.cordis.patch.yml` 基于 rc.4 standard，启用 bound `tool-bash`、禁用 `tool-pwsh`，不含插件 `wsl-shell` / `wsl-fs` / doctor 行；只与官方 exec-host bundle 一起用于远程 WSL 占位工作区。
+- **实验性 Layer B preset**：`examples/layer-b-preset.cordis.patch.yml` 基于 0.4.0-alpha.1 standard，启用 bound `tool-bash`、禁用 `tool-pwsh`，不含插件 `wsl-shell` / `wsl-fs` / doctor 行；只与官方 exec-host bundle 一起用于远程 WSL 占位工作区。
 - **Layer B 模式**（`examples/exec-host-wsl.cordis.patch.yml` 的 New Session
-  主机选择）是官方 execution-host 路径；rc.4 需先把
+  主机选择）是官方 execution-host 路径；0.4.0-alpha.1 需先把
   `@deepseek-ai/dsh-client-ui-exec-host` 加入 `dsh.profile.bundles`，再由
   `insert:` 加入本插件的 WSL provider 与守卫。它覆盖 bound 工具和所有
   independent 工具，适合 read/write/edit/bash/glob/grep/run_code 的主力循环。

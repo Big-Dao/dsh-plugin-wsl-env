@@ -234,7 +234,11 @@ test("provider routes WSL workspaces through the routed fs and host workspaces t
   /** @type {any} */
   let agent;
   ctx.provide("agents", { list: () => [], get: (/** @type {string} */ id) => (agent?.session.id === id ? agent : undefined) });
-  ctx.provide("workingDirectory", { ensure: async (/** @type {any} */ target) => target.cwd, get: () => ROOT });
+  ctx.provide("workingDirectory", {
+    ensure: async (/** @type {any} */ target) => target.cwd,
+    get: () => agent?.cwd ?? ROOT,
+    host: () => undefined,
+  });
   ctx.provide("fs", fixture.fs);
   const fiber = ctx.plugin(WslFileReferenceService, { maxResults: 10, maxEntries: 1000, excludedDirectories: ["node_modules"] });
   try {

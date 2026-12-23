@@ -172,6 +172,17 @@ export const REVIEWED_UPGRADE_GUIDES = new Set([
   "v0.2.3-alpha.3/session-panel-indicator-removed",
   "v0.2.3-alpha.3/session-store-package",
   "v0.2.3-alpha.3/tool-call-parent",
+  "v0.4.0-alpha.1/agent-carrier",
+  "v0.4.0-alpha.1/auxiliary-models",
+  "v0.4.0-alpha.1/cordis-associate-colon",
+  "v0.4.0-alpha.1/cordis-event-options",
+  "v0.4.0-alpha.1/job-registry-detach",
+  "v0.4.0-alpha.1/new-file-preview-removal",
+  "v0.4.0-alpha.1/pi-ai-1-11-model-catalog",
+  "v0.4.0-alpha.1/subagent-parent-options",
+  "v0.4.0-alpha.1/workspace-client-environments",
+  "v0.4.0-alpha.1/workspace-environment",
+  "v0.4.0-alpha.1/workspace-identity-by-id",
 ]);
 
 /** @typedef {Record<string, unknown>} Row */

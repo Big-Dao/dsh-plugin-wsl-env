@@ -63,7 +63,7 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
   const failureBaseMs = typeof options.failureBaseMs === "number" && options.failureBaseMs > 0 ? options.failureBaseMs : 2_000;
   const failureMaxMs = typeof options.failureMaxMs === "number" && options.failureMaxMs >= failureBaseMs ? options.failureMaxMs : 60_000;
   const rawSessions = rawService(service(ctx, "sessions"));
-  const rawFiles = rawService(service(ctx, "remote.workspaceFiles"));
+  const rawFiles = rawService(service(ctx, "remote:workspaceFiles"));
   const rawWorkspaces = rawService(service(ctx, "workspaces"));
   if (rawSessions === undefined || rawSessions === null || typeof rawSessions !== "object" || rawFiles === undefined || rawFiles === null || typeof rawFiles !== "object") return () => {};
   /** @type {Map<string, RemotePathMapping>} */
@@ -258,7 +258,7 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
   // native WSL path shown in their file metadata. The Host verifies a Host
   // path, so hand it the equivalent WSL UNC path instead.
   const rawRemote = rawService(service(ctx, "remote"));
-  const desktopFiles = rawService(service(ctx, "remote.desktopFiles")
+  const desktopFiles = rawService(service(ctx, "remote:desktopFiles")
     ?? (rawRemote !== null && rawRemote !== undefined && typeof rawRemote === "object" ? Reflect.get(rawRemote, "desktopFiles") : undefined));
   if (desktopFiles !== undefined && desktopFiles !== null && typeof desktopFiles === "object") {
     for (const name of ["open", "applications"]) {

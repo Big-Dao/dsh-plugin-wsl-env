@@ -197,16 +197,16 @@ await check("a row upstream adds is demanded wherever it lands", () => {
 
 await check("a changed config is reported under its path", () => {
   const diffs = diffsOf((copy) => {
-    /** @type {Row} */ (rowById(nestedOf(realmRows(copy), "delegation"), "tool-subagent-control").config).interrupt = true;
+    /** @type {Row} */ (rowById(realmRows(copy), "tool-subagent-control").config).interrupt = true;
   });
-  assert.deepEqual(diffs, ["wsl-env.delegation.config.tool-subagent-control.config.interrupt: upstream has false, preset-wsl has true"]);
+  assert.deepEqual(diffs, ["wsl-env.tool-subagent-control.config.interrupt: upstream has false, preset-wsl has true"]);
 });
 
 await check("a config upstream drops is reported too", () => {
   const diffs = diffsOf((copy) => {
-    delete rowById(nestedOf(realmRows(copy), "delegation"), "tool-subagent-control").config;
+    delete rowById(realmRows(copy), "tool-subagent-control").config;
   });
-  assert.deepEqual(diffs, ["wsl-env.delegation.config.tool-subagent-control.config: upstream has {\"interrupt\":false}, preset-wsl has (absent)"]);
+  assert.deepEqual(diffs, ["wsl-env.tool-subagent-control.config: upstream has {\"interrupt\":false}, preset-wsl has (absent)"]);
 });
 
 await check("a rewritten !!js expression is a difference, by its text", () => {
@@ -237,10 +237,10 @@ await check("a row the copy does not document is reported", () => {
 
 await check("nested groups are compared row by row", () => {
   const diffs = diffsOf((copy) => {
-    const nested = nestedOf(realmRows(copy), "delegation");
-    nested.splice(nested.findIndex((row) => row.id === "tool-subagent-fork"), 1);
+    const nested = nestedOf(realmRows(copy), "compaction");
+    nested.splice(nested.findIndex((row) => row.id === "command-compact"), 1);
   });
-  assert.deepEqual(diffs, ["wsl-env.delegation.config: \"tool-subagent-fork\" is missing (an upstream row, after \"tool-subagent\")"]);
+  assert.deepEqual(diffs, ["wsl-env.compaction.config: \"command-compact\" is missing (an upstream row, after \"compaction-basic\")"]);
 });
 
 await check("the plan-mode section text is upstream's, byte for byte", () => {

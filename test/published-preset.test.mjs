@@ -29,7 +29,7 @@ const manifest = JSON.parse(readFileSync(manifestPath(line), "utf8"));
 const fixture = readFileSync(snapshotPath(line), "utf8");
 const patch = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
 
-test("the rc.4 snapshot and both WSL presets match the published dsh-web-app manifest", () => {
+test(`the ${line} snapshot and both WSL presets match the published dsh-web-app manifest`, () => {
   assert.equal(manifest.name, "@deepseek-ai/dsh-web-app");
   assert.equal(manifest.version, line);
   assert.match(String(manifest.standardPresetSha256), /^[0-9a-f]{64}$/u);
@@ -37,8 +37,8 @@ test("the rc.4 snapshot and both WSL presets match the published dsh-web-app man
   assert.deepEqual(publishedPresetProblems({ line, fixtureText: fixture, patchText: patch, manifest }), []);
 });
 
-test("a preset row the published rc.4 web-app does not ship is rejected", () => {
-  // The row that broke rc.4: it exists on upstream master, not in the rc.4 app.
+test("a preset row the published web-app does not ship is rejected", () => {
+  // A row that exists upstream but is not part of this published app line.
   const anchor = [
     "          - id: persona",
     "            name: '@deepseek-ai/dsh-persona'",
@@ -46,15 +46,15 @@ test("a preset row the published rc.4 web-app does not ship is rejected", () => 
     "              prefix: You are a coding agent powered by the {{model}} model.",
   ].join("\n");
   const injected = `${anchor}\n${[
-    "          - id: progress-updates",
-    "            name: '@deepseek-ai/dsh-progress-updates'",
+    "          - id: workflow-ptc",
+    "            name: '@deepseek-ai/dsh-workflow-ptc'",
   ].join("\n")}`;
   assert.ok(patch.includes(anchor), "update the injection anchor if the Layer B preset layout changed");
   const broken = patch.replace(anchor, injected);
   const problems = publishedPresetProblems({ line, fixtureText: fixture, patchText: broken, manifest });
   assert.ok(
-    problems.some((problem) => problem.includes("preset-wsl-exec-host") && problem.includes("progress-updates") && problem.includes("does not depend on")),
-    `expected progress-updates to be rejected, got: ${JSON.stringify(problems)}`,
+    problems.some((problem) => problem.includes("preset-wsl-exec-host") && problem.includes("workflow-ptc") && problem.includes("does not depend on")),
+    `expected workflow-ptc to be rejected, got: ${JSON.stringify(problems)}`,
   );
 });
 
@@ -76,11 +76,11 @@ test("manifest drift from the published tarball is reported", () => {
   assert.deepEqual(manifestProblems(line, manifest, publishedPackage, fixture), []);
   const stale = {
     ...manifest,
-    dependencies: { ...manifest.dependencies, "@deepseek-ai/dsh-progress-updates": "0.3.0-rc.4" },
+    dependencies: { ...manifest.dependencies, "@deepseek-ai/dsh-workflow-ptc": "0.4.0-alpha.1" },
   };
   const problems = manifestProblems(line, stale, publishedPackage, fixture);
   assert.ok(
-    problems.some((problem) => problem.includes("manifest dependencies differ") && problem.includes("progress-updates")),
+    problems.some((problem) => problem.includes("manifest dependencies differ") && problem.includes("workflow-ptc")),
     `expected stale manifest dependencies to be reported, got: ${JSON.stringify(problems)}`,
   );
 });
@@ -91,8 +91,8 @@ test("the module walk covers nested groups and skips disabled, structural and ow
   const modules = presetModules(parsePatch(patch));
   const names = new Set(modules.map((entry) => entry.module));
   assert.ok(names.has("@deepseek-ai/dsh-tool-subagent"), "the delegation group's rows must be walked");
-  assert.ok(names.has("@deepseek-ai/dsh-workflow-ptc"));
+  assert.ok(names.has("@deepseek-ai/dsh-progress-updates"));
   assert.ok(!names.has("@deepseek-ai/dsh-tool-pwsh"), "disabled rows are not mounted");
   assert.ok(!names.has("dsh-plugin-wsl-env/shell"), "the plugin's own rows are checked by the build");
-  assert.ok(!names.has("@deepseek-ai/dsh-progress-updates"));
+  assert.ok(!names.has("@deepseek-ai/dsh-workflow-ptc"));
 });

@@ -87,6 +87,12 @@ type WslDoctorCommandContext = {
   workingDirectory?: WorkingDirectorySlice;
   /** Optional cordis-style lookup: how production resolves both without an inject. */
   get?: (name: string) => unknown;
+  /**
+   * Cordis's scoped injector. The real host hands the row a Cordis context,
+   * whose `commands` service may activate after this row; `ctx.inject` starts
+   * the registration only once it is available.
+   */
+  inject?: (deps: readonly string[], callback: (scope: WslDoctorCommandContext) => void) => unknown;
   /** The test seam: a provided CLI runner replaces the real subprocess. */
   doctorCli?: DoctorCliRunner;
 };
@@ -295,7 +301,13 @@ function resolveCommands(ctx: WslDoctorCommandContext): CommandsRegistrySlice | 
       return provided as CommandsRegistrySlice; // the provided service's contract is this module's `register` slice
     }
   }
-  return ctx.commands;
+  try {
+    return ctx.commands;
+  } catch {
+    // A real Cordis context denies an uninjected property read; the test seam
+    // is a plain object where the same read simply answers undefined.
+    return undefined;
+  }
 }
 
 /**
@@ -388,18 +400,12 @@ export function formatDoctorReport(json: string, distro: string, providers: read
 }
 
 /**
- * Mount the command.
+ * Register the command against one live registry.
  *
- * @param ctx - the cordis context (the composition root, where the commands
- *   registry and the harness cwd service are reachable).
+ * @param ctx - the row's context (or the plain test seam).
+ * @param commands - the commands registry to register with.
  */
-export async function apply(ctx: WslDoctorCommandContext): Promise<void> {
-  // The test seam is structural; production hands the row a cordis Context.
-  installMessagesLocale(ctx as unknown as Context);
-  const commands = resolveCommands(ctx);
-  // No command adapter: nothing to register, nothing to fail. The doctor CLI
-  // (`pnpm run doctor`) stays the surface for headless deployments.
-  if (commands === undefined) return;
+function registerDoctorCommand(ctx: WslDoctorCommandContext, commands: CommandsRegistrySlice): void {
   // The test seam is a plain object: `doctorCli`, when the context carries it,
   // replaces the subprocess. Reading it may throw under the cordis property
   // proxy ("cannot get property ... without inject"), so the read is guarded —
@@ -447,4 +453,33 @@ export async function apply(ctx: WslDoctorCommandContext): Promise<void> {
       }
     },
   });
+}
+
+/**
+ * Mount the command.
+ *
+ * `commands` is optional in headless deployments, so it is not a required
+ * `inject` on this row. On a real Cordis context the registration still waits
+ * for it through `ctx.inject`: the commands row is a sibling that may activate
+ * after this one, and reading `ctx.commands` without that injection throws in
+ * cordis 4.2.2. The plain test seam keeps its direct `commands` object.
+ *
+ * @param ctx - the cordis context (the composition root, where the commands
+ *   registry and the harness cwd service are reachable).
+ */
+export async function apply(ctx: WslDoctorCommandContext): Promise<void> {
+  // The test seam is structural; production hands the row a cordis Context.
+  installMessagesLocale(ctx as unknown as Context);
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["commands"], (scope) => {
+      const commands = scope.commands;
+      if (commands !== undefined && commands !== null) registerDoctorCommand(ctx, commands);
+    });
+    return;
+  }
+  const commands = resolveCommands(ctx);
+  // No command adapter: nothing to register, nothing to fail. The doctor CLI
+  // (`pnpm run doctor`) stays the surface for headless deployments.
+  if (commands === undefined) return;
+  registerDoctorCommand(ctx, commands);
 }

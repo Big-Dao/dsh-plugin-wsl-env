@@ -52,6 +52,8 @@ import {
 } from "../lib/environment-wsl-config.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
+/** A no-op progress reporter for the host open contract. */
+const testProgress = { stage() {}, log() {} };
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
 const envDir = dirname(require.resolve("@deepseek-ai/dsh-exec-host/package.json"));
@@ -560,7 +562,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
     stopScope: (entry) => stopped.push(entry),
   });
 
-  const channel = await confinedScoped.open({ signal: new AbortController().signal, killGraceMs: 25 });
+  const channel = await confinedScoped.open({ signal: new AbortController().signal, killGraceMs: 25, progress: testProgress });
   assert.equal(channel.security.kind, "authenticated-transport");
   assert.equal(spawned[0]?.cmd, "wsl.exe");
   const argv = [...(spawned[0]?.args ?? [])];
@@ -611,7 +613,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
     },
     stopScope: (entry) => stopped.push(entry),
   });
-  const shortCh = await shortTransport.open({ signal: new AbortController().signal, killGraceMs: 25 });
+  const shortCh = await shortTransport.open({ signal: new AbortController().signal, killGraceMs: 25, progress: testProgress });
   shortCh.close();
   assert.deepEqual(shortChildren[0]?.signals ?? [], [], "SIGTERM waits for graceMs");
   await new Promise((r) => setTimeout(r, 140));
@@ -620,7 +622,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
   assert.deepEqual(shortChildren[0]?.signals ?? [], ["SIGTERM", "SIGKILL"], "killGraceMs escalates to SIGKILL when SIGTERM is ignored");
   shortChildren[0]?.emit("close", null, "SIGKILL");
 
-  const hugeCh = await shortTransport.open({ signal: new AbortController().signal, killGraceMs: 3_000_000_000 });
+  const hugeCh = await shortTransport.open({ signal: new AbortController().signal, killGraceMs: 3_000_000_000, progress: testProgress });
   hugeCh.close();
   shortChildren[1]?.emit("close", 0, null);
 
@@ -641,7 +643,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
       return asSpawned(new FakeChild());
     },
   });
-  const ch2 = await fallback.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  const ch2 = await fallback.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
   const args2 = [...(spawned[0]?.args ?? [])];
   assert.equal(args2.includes("systemd-run"), false);
   assert.equal(args2.includes("--unshare-pid"), true, "per-command fallback adds --unshare-pid");
@@ -660,7 +662,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
     probeScope: async () => "no-linger\n",
   });
   await assert.rejects(
-    strictScope.open({ signal: new AbortController().signal, killGraceMs: 100 }),
+    strictScope.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress }),
     /loginctl enable-linger/,
   );
 
@@ -672,7 +674,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
     checkBwrap: async () => false,
   });
   await assert.rejects(
-    noBwrap.open({ signal: new AbortController().signal, killGraceMs: 100 }),
+    noBwrap.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress }),
     /bootstrap\.sh ubuntu/,
   );
 
@@ -690,7 +692,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
       return asSpawned(new FakeChild());
     },
   });
-  const ch3 = await openEnv.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  const ch3 = await openEnv.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
   assert.equal(spawned[0]?.args.includes("bwrap"), false);
   ch3.close();
 
@@ -714,7 +716,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
       return asSpawned(new FakeChild());
     },
   });
-  const scopedCh = await scoped.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  const scopedCh = await scoped.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
   const scopedArgs = [...(spawned[0]?.args ?? [])];
   assert.ok(scopedArgs.join(" ").includes("--bind /home/andy/.npm /home/andy/.npm"), "ubuntu binds its own list");
   assert.equal(scopedArgs.join(" ").includes("--bind /home/andy/.cache"), false, "the shared list does not apply too");
@@ -737,7 +739,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
       return asSpawned(new FakeChild());
     },
   });
-  const bareCh = await bare.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  const bareCh = await bare.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
   assert.equal([...(spawned[0]?.args ?? [])].join(" ").includes("--bind /home/andy/.cache"), false, "an empty override binds nothing");
   bareCh.close();
 
@@ -745,7 +747,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
   const aborted = new AbortController();
   aborted.abort(new Error("cancelled early"));
   await assert.rejects(
-    openEnv.open({ signal: aborted.signal, killGraceMs: 100 }),
+    openEnv.open({ signal: aborted.signal, killGraceMs: 100, progress: testProgress }),
     /cancelled early/,
   );
 });
@@ -780,7 +782,7 @@ check("the transport resolves, checks and de-nests writable roots and keeps its 
     writableRoots: ["~", "~/.npm", "/opt/toolchain", "/home/andy/proj/sub"],
     readonlySubpaths: ["/opt/toolchain/locked"],
   });
-  const channel = await opened.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  const channel = await opened.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
   channel.close();
   const argv = [...(spawned[0]?.args ?? [])];
   const text = argv.join(" ");
@@ -802,7 +804,7 @@ check("the transport resolves, checks and de-nests writable roots and keeps its 
   assert.ok(cacheIdx > argv.indexOf("/home/andy"), "the read-only bind follows the writable home bind");
   const lockedIdx = argv.indexOf("/opt/toolchain/locked");
   assert.deepEqual(argv.slice(lockedIdx - 1, lockedIdx + 1), ["--ro-bind", "/opt/toolchain/locked"]);
-  await assert.rejects(() => createWslEnvironmentTransport({ ...base, readonlySubpaths: ["/etc"] }).open({ signal: new AbortController().signal, killGraceMs: 100 }), /readonlySubpaths/u);
+  await assert.rejects(() => createWslEnvironmentTransport({ ...base, readonlySubpaths: ["/etc"] }).open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress }), /readonlySubpaths/u);
 
   // A symlinked or missing grant fails closed before bwrap is invoked.
   spawned.length = 0;
@@ -813,14 +815,14 @@ check("the transport resolves, checks and de-nests writable roots and keeps its 
       if (root === "/opt/toolchain") throw new Error('Invalid additional writable directory "/opt/toolchain": expected an existing directory');
     },
   });
-  await assert.rejects(() => refused.open({ signal: new AbortController().signal, killGraceMs: 100 }), /opt\/toolchain/u);
+  await assert.rejects(() => refused.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress }), /opt\/toolchain/u);
   assert.equal(spawned.length, 0, "no daemon was spawned");
 
   // A workspace outside $HOME: nothing writable covers the cache, so there is
   // nothing to re-bind — the cache is already read-only under `/`.
   spawned.length = 0;
   const outside = createWslEnvironmentTransport({ ...base, writableRoots: ["/opt/toolchain"], readonlySubpaths: [] });
-  const outsideChannel = await outside.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  const outsideChannel = await outside.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
   outsideChannel.close();
   // The daemon script path always appears in the argv; what must be absent is
   // a bind whose target is exactly the cache directory.
@@ -857,7 +859,7 @@ check("the transport launches the managed Node path resolved by ensureNode", asy
       return asSpawned(new FakeChild());
     },
   });
-  const channel = await transport.open({ signal: new AbortController().signal, killGraceMs: 25 });
+  const channel = await transport.open({ signal: new AbortController().signal, killGraceMs: 25, progress: testProgress });
   channel.close();
   assert.ok(
     argv.includes("/home/u/.cache/dsh-wsl/environment/node/24.22.3/bin/node"),
@@ -1182,7 +1184,7 @@ check("environment-wsl honors interopVisibility, socketIsolation, and denyReads 
     },
   });
 
-  const channel = await transport.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  const channel = await transport.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
   const argv = spawnedArgs[0] ?? [];
   assert.ok(argv.includes("/mnt"), "interopVisibility masked shadows /mnt");
   assert.ok(argv.includes("/run/WSL"), "strict socketIsolation shadows /run/WSL");
@@ -1208,7 +1210,7 @@ check("environment-wsl honors interopVisibility, socketIsolation, and denyReads 
     probeDenyReads: async () => "d /home/andy/proj\n",
   });
   await assert.rejects(
-    conflicting.open({ signal: new AbortController().signal, killGraceMs: 100 }),
+    conflicting.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress }),
     /denyReads conflict/,
   );
 

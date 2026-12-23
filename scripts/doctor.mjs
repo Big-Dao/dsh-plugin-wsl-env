@@ -13,7 +13,7 @@
  * here: it is not a diagnosis, and the plugin's delegated update service plus
  * the app's Versions page already answer it without a registry GET per run.
  *
- *   node scripts/doctor.mjs [distro] [--json] [--fix] [--fix-owned] [--install] [--yes] [--read-only]
+ *   node scripts/doctor.mjs [distro] [--json] [--fix] [--fix-owned] [--install] [--install-only] [--yes] [--read-only]
  *                            [--wsl <path to wsl.exe>]
  *
  * Exit status is 0 when the verdict is `ready` and 1 when it is `blocked`;
@@ -33,7 +33,10 @@
  * fix run can never install silently. `--fix-owned` narrows the fix loop to the
  * plugin-owned state (the scope sweep and the cache purge): it skips the
  * package install and the Windows git whitelist, and it cannot be combined
- * with `--install`. The sidebar's status panel uses it for its repair action.
+ * with `--install`. `--install-only` is the narrow panel install action: it
+ * installs only `bubblewrap` and skips the scope sweep, cache purge, linger and
+ * Windows git whitelist. The sidebar's status panel uses `--fix-owned` for its
+ * repair action and `--install-only` for its install action.
  *
  * `--read-only` refuses `--fix`/`--install`; `scripts/diagnose.sh` uses it to stay an
  * alias that can never change the machine.
@@ -181,7 +184,7 @@ export {
 /**
  * Parse the doctor's own arguments.
  * @param {string[]} argv - `process.argv.slice(2)`.
- * @returns {{ distro: string, wsl: string, cmd: string, json: boolean, fix: boolean, fixOwned: boolean, install: boolean, yes: boolean, readOnly: boolean, all: boolean, bundle: string, redact: boolean, sections: string, quick: boolean, help: boolean, locale: string, probeTimeout: number }} the options.
+ * @returns {{ distro: string, wsl: string, cmd: string, json: boolean, fix: boolean, fixOwned: boolean, install: boolean, installOnly: boolean, yes: boolean, readOnly: boolean, all: boolean, bundle: string, redact: boolean, sections: string, quick: boolean, help: boolean, locale: string, probeTimeout: number }} the options.
  */
 function parseArgs(argv) {
   let parsed;
@@ -198,6 +201,7 @@ function parseArgs(argv) {
         fix: { type: "boolean" },
         "fix-owned": { type: "boolean" },
         install: { type: "boolean" },
+        "install-only": { type: "boolean" },
         yes: { type: "boolean", short: "y" },
         "read-only": { type: "boolean" },
         all: { type: "boolean" },
@@ -234,6 +238,7 @@ function parseArgs(argv) {
     fix: v.fix === true,
     fixOwned: v["fix-owned"] === true,
     install: v.install === true,
+    installOnly: v["install-only"] === true,
     yes: v.yes === true,
     readOnly: v["read-only"] === true,
     all: v.all === true,
@@ -258,7 +263,7 @@ function rejectReadOnly() {
 
 /**
  * Run the doctor.
-  * @param {{ distro: string, wsl: string, json: boolean, fix: boolean, fixOwned: boolean, install: boolean, yes: boolean, readOnly: boolean, all: boolean, bundle: string, redact: boolean, help: boolean }} options - the parsed options.
+  * @param {{ distro: string, wsl: string, json: boolean, fix: boolean, fixOwned: boolean, install: boolean, installOnly: boolean, yes: boolean, readOnly: boolean, all: boolean, bundle: string, redact: boolean, help: boolean }} options - the parsed options.
  * @returns {Promise<number>} the exit status.
  */
 /**
@@ -293,13 +298,18 @@ async function main(options) {
     const query = await run([getCmdExe(), "/c", "reg", "query", "HKCU\\Control Panel\\International", "/v", "LocaleName"]);
     setDoctorLocale(localeFromTag(localeNameFromReg(query.stdout)));
   }
-  if (options.fixOwned && options.install) {
+  if (options.fixOwned && (options.install || options.installOnly)) {
     console.error(doctorT("refusal.owned-install"));
     return 2;
   }
   // `--fix-owned` names a fix subset, so it implies the fix loop; the
-  // read-only gate below then still refuses it.
+  // read-only gate below then still refuses it. `--install-only` implies both
+  // the install flag and an otherwise narrow fix loop.
   if (options.fixOwned) options.fix = true;
+  if (options.installOnly) {
+    options.install = true;
+    options.fix = true;
+  }
   if (options.readOnly && (options.fix || options.install)) return rejectReadOnly();
   const WSL = wslExe;
   const CMD = getCmdExe();
@@ -766,7 +776,7 @@ async function main(options) {
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log("node scripts/doctor.mjs [distro] [--all] [--json] [--quick] [--sections host,sandbox,session,conf,net,agent] [--probe-timeout <ms>] [--wsl <path>] [--cmd <path>] [--fix] [--fix-owned] [--install] [--yes] [--read-only] [--bundle <path>] [--redact] [--locale <tag>]");
+    console.log("node scripts/doctor.mjs [distro] [--all] [--json] [--quick] [--sections host,sandbox,session,conf,net,agent] [--probe-timeout <ms>] [--wsl <path>] [--cmd <path>] [--fix] [--fix-owned] [--install] [--install-only] [--yes] [--read-only] [--bundle <path>] [--redact] [--locale <tag>]");
   } else {
     process.exitCode = await main(options);
   }

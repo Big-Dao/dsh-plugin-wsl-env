@@ -106,6 +106,10 @@ export declare class PolicyValidationError extends Error {
 export declare class PolicyPatchFormatError extends Error {
     constructor(message: string);
 }
+/** Existing profile patch carries a `!!js` managed key the panel must not rewrite (HTTP 409). */
+export declare class PolicyTaggedKeyError extends Error {
+    constructor(message: string);
+}
 /** Clone a policy object with fresh arrays. */
 export declare function clonePolicy(policy: WslPolicyState): WslPolicyState;
 /**
@@ -165,6 +169,21 @@ export declare function removePolicyFromPatch(shippedSource: string, existingPat
  */
 export declare function writePatchFileAtomic(patchPath: string, content: string): void;
 /**
+ * Write the patch file asynchronously through a same-directory temp file and
+ * `rename`, retrying transient Windows rename errors (`EPERM`, `EBUSY`,
+ * `EACCES`, `ENOENT`) with bounded exponential backoff. The temporary file is
+ * always removed when an attempt fails.
+ *
+ * @param patchPath - the target `cordis.patch.yml` path.
+ * @param content - the complete UTF-8 file content.
+ * @param options - retry tuning seams (tests shrink the delay).
+ * @returns completion once the rename landed.
+ */
+export declare function writePatchFileAtomicAsync(patchPath: string, content: string, options?: {
+    attempts?: number;
+    retryBaseMs?: number;
+}): Promise<void>;
+/**
  * Probe which curated toolchain cache directories exist inside `distro`'s `$HOME`.
  * Uses one static POSIX shell script with zero interpolated user arguments.
  *
@@ -191,3 +210,5 @@ export declare function ensureDistroWritableRoots(distro: string, paths: readonl
 }): Promise<EnsureWritableRootsResult>;
 /** Read a patch file safely, returning empty string when absent. */
 export declare function readPatchFileSafe(patchPath: string): string;
+/** Read a patch file asynchronously, treating a missing file as empty. */
+export declare function readPatchFileSafeAsync(patchPath: string): Promise<string>;

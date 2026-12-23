@@ -825,8 +825,12 @@ await check("POST routes ?action=install and ?action=system to doctor fix modes 
 
   const installed = await send(handler, "?distro=Ubuntu&action=install", "POST");
   assert.equal(installed.status, 200);
-  assert.deepEqual(calls[0]?.argv.slice(0, 4), ["--json", "--fix", "--install", "--yes"]);
-  assert.ok((calls[0]?.timeoutMs ?? 0) >= 300_000, "package installation requests get at least 5 minutes");
+  assert.deepEqual(calls[0]?.argv.slice(0, 3), ["--json", "--install-only", "--yes"]);
+  assert.equal(calls[0]?.argv.includes("--fix"), false, "install never passes the broad --fix flag");
+  assert.equal(calls[0]?.argv.includes("--fix-owned"), false);
+  assert.equal(calls[0]?.argv.includes("--install"), false);
+  assert.ok((calls[0]?.timeoutMs ?? 0) > 600_000, "install outlives the doctor's 600 s transport deadline");
+  assert.ok((calls[0]?.timeoutMs ?? 0) >= 660_000, "install leaves a 60 s buffer above the transport deadline");
 
   const system = await send(handler, "?distro=Ubuntu&action=system", "POST");
   assert.equal(system.status, 200);

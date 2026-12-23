@@ -14,11 +14,25 @@ import {
   DEFAULT_POLICY,
   SECURITY_POSTURES,
   TOOLCHAIN_CACHE_PRESETS,
+  inspectPolicyFromPatch,
 } from "../lib/policy-config.js";
 import { POLICY_PATH, apply, createPolicyHandler } from "../lib/policy-route.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHIPPED = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
+
+/**
+ * Read the current patch revision through the route's GET response.
+ * @param {import("../lib/policy-route.js").PolicyHandler} handler - the policy handler.
+ * @returns {Promise<string>} the current revision.
+ */
+const revisionOf = async (handler) => {
+  const res = await handler(new Request(`http://harness${POLICY_PATH}`, { method: "GET" }));
+  assert.equal(res.status, 200);
+  const body = /** @type {import("../lib/policy-route.js").PolicyViewReply} */ (await res.json());
+  assert.match(body.revision, /^[0-9a-f]{64}$/u, "GET carries the SHA-256 of the raw patch text");
+  return body.revision;
+};
 
 test("createPolicyHandler serves GET policy, GET detect, and error codes", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dsh-policy-route-"));
@@ -124,10 +138,11 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
     }));
     assert.equal(nonObject.status, 400);
 
+    const beforeSave = await revisionOf(handler);
     const conflict = await handler(new Request(`http://harness${POLICY_PATH}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ writableRoots: ["~/.ssh"], denyReads: ["~/.ssh"] }),
+      body: JSON.stringify({ expectedRevision: beforeSave, writableRoots: ["~/.ssh"], denyReads: ["~/.ssh"] }),
     }));
     assert.equal(conflict.status, 400);
 
@@ -135,6 +150,7 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
+        expectedRevision: beforeSave,
         distro: "Ubuntu",
         sessionSandbox: "false",
         agentBackend: "shell",
@@ -155,6 +171,9 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
     assert.equal(savedBody.policy.sessionSandbox, "false");
     assert.equal(savedBody.policy.agentBackend, "shell");
     assert.deepEqual(savedBody.drifts, []);
+    assert.match(savedBody.revision, /^[0-9a-f]{64}$/u);
+    assert.notEqual(savedBody.revision, beforeSave);
+    assert.equal(savedBody.revision, await revisionOf(handler));
 
     const onDisk = readFileSync(patchPath, "utf8");
     assert.match(onDisk, /terminalFontFamily: Consolas/);
@@ -203,20 +222,162 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
     const reset = await handler(new Request(`http://harness${POLICY_PATH}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "reset" }),
+      body: JSON.stringify({ action: "reset", expectedRevision: savedBody.revision }),
     }));
     assert.equal(reset.status, 200);
     const resetBody = /** @type {import("../lib/policy-route.js").PolicySaveReply} */ (await reset.json());
     assert.deepEqual(resetBody.policy, DEFAULT_POLICY);
+    assert.match(resetBody.revision, /^[0-9a-f]{64}$/u);
     assert.match(readFileSync(patchPath, "utf8"), /terminalFontFamily: Consolas/);
 
     writeFileSync(patchPath, '[{"id":"ui-theme"}]', "utf8");
     const badFormat = await handler(new Request(`http://harness${POLICY_PATH}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ writableRoots: ["~/.npm"] }),
+      body: JSON.stringify({ expectedRevision: await revisionOf(handler), writableRoots: ["~/.npm"] }),
     }));
     assert.equal(badFormat.status, 409);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("POST requires expectedRevision, returns 409 with the current revision on a stale save, and leaves the file untouched", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-policy-revision-"));
+  try {
+    const patchPath = join(dir, "cordis.patch.yml");
+    const handler = createPolicyHandler({
+      patchPath,
+      shippedPatchText: SHIPPED,
+      distros: async () => ["Ubuntu"],
+      detectCaches: async () => ({ detectedPresets: [], detectedPaths: [] }),
+    });
+    const missing = await handler(new Request(`http://harness${POLICY_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ distro: "Ubuntu" }),
+    }));
+    assert.equal(missing.status, 400);
+    const missingBody = /** @type {{ error?: string, code?: string }} */ (await missing.json());
+    assert.equal(missingBody.code, "POLICY_REVISION_REQUIRED");
+
+    const first = /** @type {import("../lib/policy-route.js").PolicyViewReply} */ (
+      await (await handler(new Request(`http://harness${POLICY_PATH}`, { method: "GET" }))).json()
+    );
+    const saved = await handler(new Request(`http://harness${POLICY_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...DEFAULT_POLICY, distro: "Ubuntu", expectedRevision: first.revision }),
+    }));
+    assert.equal(saved.status, 200);
+    const savedBody = /** @type {import("../lib/policy-route.js").PolicySaveReply} */ (await saved.json());
+    assert.notEqual(savedBody.revision, first.revision);
+    const beforeStale = readFileSync(patchPath, "utf8");
+
+    const stale = await handler(new Request(`http://harness${POLICY_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...DEFAULT_POLICY, distro: "Debian", expectedRevision: first.revision }),
+    }));
+    assert.equal(stale.status, 409);
+    const staleBody = /** @type {{ error?: string, code?: string, revision?: string }} */ (await stale.json());
+    assert.equal(staleBody.code, "POLICY_CONFLICT");
+    assert.equal(staleBody.revision, savedBody.revision);
+    assert.equal(typeof staleBody.error, "string");
+    assert.equal(readFileSync(patchPath, "utf8"), beforeStale, "a conflicting POST writes nothing");
+
+    const missingReset = await handler(new Request(`http://harness${POLICY_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "reset" }),
+    }));
+    assert.equal(missingReset.status, 400);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("concurrent POSTs with the same expectedRevision serialize so exactly one wins and one conflicts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-policy-concurrent-"));
+  try {
+    const patchPath = join(dir, "cordis.patch.yml");
+    const handler = createPolicyHandler({
+      patchPath,
+      shippedPatchText: SHIPPED,
+      distros: async () => ["Ubuntu"],
+      detectCaches: async () => ({ detectedPresets: [], detectedPaths: [] }),
+    });
+    const revision = await revisionOf(handler);
+    const post = (/** @type {string} */ distro) => handler(new Request(`http://harness${POLICY_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        distro,
+        sessionSandbox: "false",
+        writableRoots: [`/home/${distro.toLowerCase()}/.npm`],
+        expectedRevision: revision,
+      }),
+    }));
+    const [ubuntuRes, debianRes] = await Promise.all([post("Ubuntu"), post("Debian")]);
+    const responses = [ubuntuRes, debianRes];
+    const ok = responses.filter((res) => res.status === 200);
+    const conflicts = responses.filter((res) => res.status === 409);
+    assert.equal(ok.length, 1, "exactly one write succeeds");
+    assert.equal(conflicts.length, 1, "the other observes the changed revision");
+    const okResponse = ok[0];
+    const conflictResponse = conflicts[0];
+    assert.ok(okResponse !== undefined);
+    assert.ok(conflictResponse !== undefined);
+    const winner = /** @type {import("../lib/policy-route.js").PolicySaveReply} */ (await okResponse.json());
+    const conflict = /** @type {{ code?: string, revision?: string }} */ (await conflictResponse.json());
+    assert.equal(conflict.code, "POLICY_CONFLICT");
+    assert.equal(conflict.revision, winner.revision);
+    const text = readFileSync(patchPath, "utf8");
+    const inspected = inspectPolicyFromPatch(SHIPPED, text);
+    assert.equal(inspected.policy.distro, winner.policy.distro);
+    assert.equal(winner.policy.distro, inspected.policy.distro);
+    const loser = winner.policy.distro === "Ubuntu" ? "Debian" : "Ubuntu";
+    assert.equal(text.includes(loser), false, "only the winning policy is on disk");
+    assert.match(text, /sessionSandbox: false/u);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("POST refuses to rewrite a !!js tagged managed key and leaves the profile untouched", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-policy-js-tag-"));
+  try {
+    const patchPath = join(dir, "cordis.patch.yml");
+    const tagged = [
+      "- id: preset-wsl",
+      "  config:",
+      "    - id: wsl-shell",
+      "      config:",
+      "        distro: !!js process.env.DSH_DISTRO",
+      "        writableRoots: [~/.npm]",
+      "    - id: wsl-fs",
+      "      config:",
+      "        distro: !!js process.env.DSH_DISTRO",
+      "        writableRoots: [~/.npm]",
+      "",
+    ].join("\n");
+    writeFileSync(patchPath, tagged, "utf8");
+    const handler = createPolicyHandler({
+      patchPath,
+      shippedPatchText: SHIPPED,
+      distros: async () => ["Ubuntu"],
+      detectCaches: async () => ({ detectedPresets: [], detectedPaths: [] }),
+    });
+    const revision = await revisionOf(handler);
+    const res = await handler(new Request(`http://harness${POLICY_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...DEFAULT_POLICY, distro: "Ubuntu", expectedRevision: revision }),
+    }));
+    assert.equal(res.status, 409);
+    const body = /** @type {{ error?: string }} */ (await res.json());
+    assert.match(String(body.error), /!!js/u);
+    assert.equal(readFileSync(patchPath, "utf8"), tagged, "the tagged expression survives byte-for-byte");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

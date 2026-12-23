@@ -291,6 +291,8 @@ export function gitCredentialsVerdict({
 const FAMILIES = ["apt-get", "dnf", "pacman", "zypper", "apk"];
 /** The package names the plugin uses, per family. */
 export const PACKAGES = "bubblewrap git ripgrep inotify-tools";
+/** The one package a sandbox-only install needs (`--install-only`). */
+export const BWRAP_PACKAGE = "bubblewrap";
 /**
  * One install command per family; `zypper` spells its non-interactive flag
  * differently. apt refreshes its package index first — a freshly installed
@@ -305,6 +307,14 @@ export const INSTALL = /** @type {Record<string, string>} */ ({
   pacman: `pacman -S --noconfirm --needed ${PACKAGES}`,
   zypper: `zypper --non-interactive install ${PACKAGES}`,
   apk: `apk add --no-cache ${PACKAGES}`,
+});
+/** The bubblewrap-only install commands used by the panel's narrow install action. */
+export const INSTALL_BWRAP = /** @type {Record<string, string>} */ ({
+  "apt-get": `apt-get update -qq && apt-get install -y --no-install-recommends ${BWRAP_PACKAGE}`,
+  dnf: `dnf install -y ${BWRAP_PACKAGE}`,
+  pacman: `pacman -S --noconfirm --needed ${BWRAP_PACKAGE}`,
+  zypper: `zypper --non-interactive install ${BWRAP_PACKAGE}`,
+  apk: `apk add --no-cache ${BWRAP_PACKAGE}`,
 });
 /** The one package the shell agent needs beyond the generic set: GNU find. */
 export const FINDUTILS = /** @type {Record<string, string>} */ ({
@@ -1322,8 +1332,10 @@ export function hostPeerVersions() {
  * alike — pasted bare, each of those shells would run the second half itself.
  * @param {string} distro - the distro name.
  * @param {string} family - the detected family, or `unknown`.
+ * @param {boolean} [bubblewrapOnly] - print the `--install-only` command instead of the full package set.
  * @returns {string} the copy-paste command.
  */
-export function installRemedy(distro, family) {
-  return `wsl.exe -d ${distro} -u root -- sh -c "${INSTALL[family] ?? INSTALL["apt-get"]}"`;
+export function installRemedy(distro, family, bubblewrapOnly = false) {
+  const commands = bubblewrapOnly ? INSTALL_BWRAP : INSTALL;
+  return `wsl.exe -d ${distro} -u root -- sh -c "${commands[family] ?? commands["apt-get"]}"`;
 }

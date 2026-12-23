@@ -123,6 +123,40 @@ await check("the install fix re-verifies bubblewrap and the fence", () => {
   assert.equal(report.verdict, "ready");
 });
 
+await check("--install-only installs only bubblewrap and skips sweeps, cache, linger, and git config", () => {
+  const narrowState = join(stateDir, "install-only");
+  mkdirSync(narrowState, { recursive: true });
+  const run = doctor(["--json", "--install-only", "--yes"], {
+    FAKE_BWRAP: "no",
+    FAKE_STALE: "yes",
+    FAKE_CACHE: "noexec",
+    FAKE_LINGER: "no",
+    FAKE_STATE_DIR: narrowState,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const report = /** @type {Report} */ (JSON.parse(run.stdout));
+  const fix = report.checks.find((entry) => entry.id === "fix.install");
+  assert.equal(fix?.status, "ok");
+  assert.equal(report.checks.find((entry) => entry.id === "sandbox.bwrap")?.status, "ok");
+  assert.equal(report.checks.some((entry) => entry.id === "fix.scopes"), false, "the stale-scope sweep is skipped");
+  assert.equal(report.checks.some((entry) => entry.id === "fix.cache"), false, "the agent cache purge is skipped");
+  assert.equal(report.checks.some((entry) => entry.id === "fix.linger"), false, "linger is not enabled");
+  assert.equal(report.checks.some((entry) => entry.id === "fix.git-trust"), false, "the Windows git whitelist is not edited");
+  assert.equal(readFileSync(join(narrowState, "install-args"), "utf8").trim(), "-d ubuntu -u root -- sh -c apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap");
+  assert.equal(existsSync(join(narrowState, "swept-scopes")), false);
+  assert.equal(existsSync(join(narrowState, "cache-purged")), false);
+  assert.equal(existsSync(join(narrowState, "linger-enabled")), false);
+  assert.equal(existsSync(join(narrowState, "git-whitelisted")), false);
+
+  const owned = doctor(["--fix-owned", "--install-only"]);
+  assert.equal(owned.status, 2);
+  assert.match(owned.stderr, /--fix-owned.*--install/);
+
+  const readonly = doctor(["--read-only", "--install-only"]);
+  assert.equal(readonly.status, 2);
+  assert.match(readonly.stderr, /pnpm run doctor --fix/);
+});
+
 await check("a recheck that does not answer is unknown, never a fixed scope sweep", () => {
   const recheckState = join(stateDir, "recheck-scopes");
   mkdirSync(recheckState, { recursive: true });

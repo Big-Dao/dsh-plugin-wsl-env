@@ -13,6 +13,7 @@ import { ROOT, doctorT } from "./locale.mjs";
 import {
   CACHE_REPORT,
   INSTALL,
+  INSTALL_BWRAP,
   PACKAGES,
   STALE_SCOPE_REPORT,
   installRemedy,
@@ -43,7 +44,7 @@ export const AGENT_CACHE_PURGE_SCRIPT = agentCachePurgeScript();
  * @param {{
  *   checks: Check[],
  *   states: Map<string, DistroCheckOutcome>,
- *   options: { fixOwned: boolean, install: boolean, yes: boolean },
+ *   options: { fixOwned: boolean, install: boolean, installOnly?: boolean, yes: boolean },
  *   effective: EffectiveConfig,
  *   winGitOk: boolean,
  * }} ctx - checks, per-distro collected state, options, effective config, and Windows git presence.
@@ -52,6 +53,7 @@ export async function applyFixes(ctx) {
   const { checks, states, options, effective, winGitOk } = ctx;
   const WSL = getWslExe();
   const wslExe = WSL;
+  const narrowInstall = options.installOnly === true;
   /** Replace one pushed check's verdict in place — the fix loop's "after".
    * @param {string} id - the check id.
    * @param {string | undefined} distro - the distro scope, for distro-scoped ids.
@@ -74,7 +76,7 @@ export async function applyFixes(ctx) {
     const fixCheck = (/** @type {string} */ id, /** @type {Check["status"]} */ status, /** @type {string} */ title, /** @type {string | undefined} */ detail = undefined, /** @type {string | undefined} */ remedy = undefined) => {
       checks.push({ id, status, title, ...(detail === undefined ? {} : { detail }), ...(remedy === undefined ? {} : { remedy }), distro: target });
     };
-    if (state.stale > 0) {
+    if (!narrowInstall && state.stale > 0) {
       const swept = await inDistro(target, sessionScopeSweepScript());
       // The recheck takes the flake-aware probe like every first-pass read.
       // A read that did not answer used to count as "0 stale" and record the
@@ -98,7 +100,7 @@ export async function applyFixes(ctx) {
           : { status: afterStale === 0 ? "ok" : "warn", detail: `${afterLines.length} live, ${afterStale} stale after the fix`, remedy: afterStale === 0 ? undefined : "--fix stops them; they are safe to stop when no agent process is inside" });
       }
     }
-    if (state.cacheBad > 0) {
+    if (!narrowInstall && state.cacheBad > 0) {
       // The cache is plugin-owned and content-addressed: every entry is
       // re-extracted from the shipped agent on the next command, so purging
       // it is safe and reversible. The after-state is a fresh inventory, and
@@ -144,7 +146,7 @@ export async function applyFixes(ctx) {
           : { detail: `re-probed after the cache purge: ${again.ok ? "digest MISMATCH — the distro reads a different script than this package" : again.detail}` });
       }
     }
-    if (state.systemdReady && state.lingerMissing && !options.fixOwned) {
+    if (!narrowInstall && state.systemdReady && state.lingerMissing && !options.fixOwned) {
       if (await confirm(`Enable systemd user linger for the default user in "${target}"?`, options.yes)) {
         const enabled = await inDistro(target, 'loginctl enable-linger "$(id -un)"');
         const lingerAfter = (await askDistro(target, 'loginctl show-user "$(id -un)" -p Linger 2>/dev/null || true')).stdout.trim();
@@ -159,13 +161,15 @@ export async function applyFixes(ctx) {
       }
     }
     if (state.bwrapPath.length === 0 && !options.fixOwned) {
-      const install = installRemedy(target, state.family);
+      const install = installRemedy(target, state.family, narrowInstall);
+      const packages = narrowInstall ? "bubblewrap" : PACKAGES;
       if (!options.install) {
         fixCheck("fix.install", "info", "Package installation", "not attempted", "re-run with --fix --install (and --yes for a non-interactive run)");
-      } else if (!(await confirm(doctorT("confirm.install", { packages: PACKAGES, distro: target }), options.yes))) {
+      } else if (!(await confirm(doctorT("confirm.install", { packages, distro: target }), options.yes))) {
         fixCheck("fix.install", "info", "Package installation", "declined", install);
       } else {
-        const command = INSTALL[state.family] ?? INSTALL["apt-get"] ?? `apt-get update -qq && apt-get install -y --no-install-recommends ${PACKAGES}`;
+        const commands = narrowInstall ? INSTALL_BWRAP : INSTALL;
+        const command = commands[state.family] ?? commands["apt-get"] ?? `apt-get update -qq && apt-get install -y --no-install-recommends ${packages}`;
         // Its own deadline: an install downloads and configures, and one cut
         // short leaves the package manager's state half-applied.
         const installed = await run([WSL, "-d", target, "-u", "root", "--", "sh", "-c", command], INSTALL_TIMEOUT_MS);
@@ -190,7 +194,7 @@ export async function applyFixes(ctx) {
   // confirmation gate as a package install, then a fresh probe. Without a
   // TTY the fix declines loudly instead of silently doing nothing. A
   // `--fix-owned` run leaves Windows-owned state alone.
-  if (winGitOk && !options.fixOwned) {
+  if (winGitOk && !options.fixOwned && !narrowInstall) {
     const gitEntry = checks.find((entry) => entry.id === "git.win-safe");
     if (gitEntry !== undefined && gitEntry.status === "warn") {
       if (await confirm('Add "//wsl.localhost/*" to the Windows git safe.directory whitelist?', options.yes)) {

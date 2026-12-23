@@ -286,6 +286,12 @@ const en = {
   /** `wsl-policy`: request body exceeded the maximum allowed size. */
   policyPayloadTooLarge: (): string =>
     "The policy request body is too large",
+  /** `wsl-policy`: POST save/reset lacked the optimistic-lock expectedRevision. */
+  policyRevisionRequired: (): string =>
+    "expectedRevision is required; reload the policy before saving",
+  /** `wsl-policy`: the patch changed since the client loaded its revision. */
+  policyConflict: (): string =>
+    "The policy file changed since it was loaded; reload it and try again",
   /** `wsl-policy`: writing the profile patch file failed. */
   policyWriteFailed: ({ detail }: { detail: string }): string =>
     `Failed to update cordis.patch.yml: ${detail}`,
@@ -461,6 +467,10 @@ const zh: typeof en = {
     "请求体必须是合法的 JSON 对象",
   policyPayloadTooLarge: () =>
     "策略请求体过大",
+  policyRevisionRequired: () =>
+    "缺少 expectedRevision；请重新加载策略后再保存",
+  policyConflict: () =>
+    "策略文件在加载后已被修改，请重新加载后再试",
   policyWriteFailed: ({ detail }) =>
     `更新 cordis.patch.yml 失败：${detail}`,
   policyDetectFailed: ({ distro, detail }) =>

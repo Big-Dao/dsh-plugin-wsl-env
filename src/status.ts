@@ -569,7 +569,7 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
   };
 
   /** Run one doctor for one distro; the single-flight wrapper is {@link check}. */
-  const run = async (
+const run = async (
     distro: string,
     refresh: boolean,
     mode: "quick" | "full" | "repair" | "install" | "system",
@@ -600,7 +600,10 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
       // (the settle is the doctor's 2 s), kept strictly below the budget.
       // The floor holds even for a hand-built tiny budget: a non-positive
       // probe deadline would disable the doctor's own hang detection.
-      const runTimeout = mode === "install" ? Math.max(options.timeoutMs, 300_000) : options.timeoutMs;
+      // The doctor's in-distro package install has its own 600 s deadline; the
+      // outer host-side kill must leave a minute of headroom so a slow dpkg is
+      // never cut off mid-unpack by the wrapper.
+      const runTimeout = mode === "install" ? Math.max(options.timeoutMs, 660_000) : options.timeoutMs;
       const probeTimeout = Math.ceil((Math.max(runTimeout, 3_000) - 2_000) / 2) - 1;
       // The panel's content follows the app language: the doctor renders its
       // titles/details/remedies in this locale (the model-tool path passes no
@@ -608,7 +611,7 @@ export function createStatusHandler(options: StatusHandlerOptions): StatusHandle
       // language until a re-check produces a fresh one.
       const locale = messagesLocale();
       const argv = mode === "install"
-        ? ["--json", "--fix", "--install", "--yes", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
+        ? ["--json", "--install-only", "--yes", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
         : mode === "system"
           ? ["--json", "--fix", "--yes", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale]
           : mode === "repair"

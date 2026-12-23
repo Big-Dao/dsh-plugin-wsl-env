@@ -40,8 +40,12 @@ test("managed Electron installer script verifies digest before extracting the El
   assert.doesNotMatch(script, /"\$HOME\/\.cache/u);
   assert.match(script, /sha256sum "\$tmp"/u);
   assert.match(script, new RegExp(build.sha256, "u"));
-  assert.match(script, /unzip -q -o "\$tmp" -d "\$dir"/u);
-  assert.match(script, /chmod 0755 "\$target"/u);
+  assert.match(script, /unzip -q -o "\$tmp" -d "\$stage"/u);
+  assert.match(script, /chmod 0755 "\$stage\/electron"/u);
+  assert.match(script, /mktemp -d/u);
+  assert.match(script, /trap 'rm -rf "\$stage_root"' EXIT/u);
+  assert.match(script, /"\$stage\/electron" --version/u);
+  assert.match(script, /mv -T "\$stage" "\$dir"/u);
   assert.doesNotMatch(script, /unzip is required/u);
   assert.match(script, /extract_zip\(\)/u);
   assert.match(script, /command -v bsdtar/u);
@@ -267,6 +271,7 @@ test("ensureElectronRuntime installs missing shared libraries, reports the phase
     distro: "debian",
     electronPath: "/opt/electron/electron",
     expectedV8,
+    autoInstallSystemLibs: true,
     run: async () => {
       calls += 1;
       if (calls === 1) throw new Error("wsl.exe failed: /opt/electron/electron: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file: No such file or directory");
@@ -283,16 +288,26 @@ test("ensureElectronRuntime installs missing shared libraries, reports the phase
     distro: "debian",
     electronPath: "/opt/electron/electron",
     expectedV8,
+    autoInstallSystemLibs: true,
     run: async () => { throw new Error("libglib-2.0.so.0: cannot open shared object file: No such file or directory"); },
     repairDependencies: async () => { throw new Error("apt-get failed: permission denied"); },
   }), /missing Linux shared libraries.*apt-get failed: permission denied/su);
 });
 
 test("installElectronRuntimeDependencies runs apt-get as distro root with Debian and Ubuntu package choices", async () => {
+  // Refuses by default without the explicit opt-in, and never invokes runner.
+  let defaultRuns = 0;
+  await assert.rejects(() => installElectronRuntimeDependencies({
+    distro: "Debian",
+    run: async () => { defaultRuns += 1; return ""; },
+  }), /automatic root package installation.*autoInstallSystemLibs/su);
+  assert.equal(defaultRuns, 0);
+
   /** @type {string[] | undefined} */
   let argv;
   await installElectronRuntimeDependencies({
     distro: "Debian",
+    autoInstallSystemLibs: true,
     run: async (command) => { argv = command; return ""; },
   });
   assert.ok(argv !== undefined);
@@ -308,7 +323,8 @@ test("installElectronRuntimeDependencies runs apt-get as distro root with Debian
   assert.match(script, /elif command -v zypper/u);
   assert.match(script, /zypper --non-interactive install --no-recommends libgtk-3-0/u);
   assert.match(script, /elif command -v pacman/u);
-  assert.match(script, /pacman -Syu --noconfirm --needed gtk3/u);
+  assert.match(script, /pacman -S --needed --noconfirm gtk3/u);
+  assert.doesNotMatch(script, /-Syu/u);
 });
 
 
@@ -325,6 +341,7 @@ test("installManagedElectron installs a missing ZIP extractor and retries the up
     distro: "debian",
     arch: "x86_64",
     build,
+    autoInstallSystemLibs: true,
     runShell: async () => "",
     fetchBytes: async () => { fetches += 1; return payload; },
     copyArchive: async () => {
@@ -344,10 +361,18 @@ test("installManagedElectron installs a missing ZIP extractor and retries the up
 });
 
 test("installElectronArchiveExtractor runs apt-get install unzip as distro root", async () => {
+  let defaultRuns = 0;
+  await assert.rejects(() => installElectronArchiveExtractor({
+    distro: "Debian",
+    run: async () => { defaultRuns += 1; return ""; },
+  }), /automatic root package installation.*autoInstallSystemLibs/su);
+  assert.equal(defaultRuns, 0);
+
   /** @type {string[] | undefined} */
   let argv;
   await installElectronArchiveExtractor({
     distro: "Debian",
+    autoInstallSystemLibs: true,
     run: async (command) => { argv = command; return ""; },
   });
   assert.ok(argv !== undefined);
@@ -359,4 +384,6 @@ test("installElectronArchiveExtractor runs apt-get install unzip as distro root"
   assert.match(script, /dnf install -y --setopt=install_weak_deps=False unzip/u);
   assert.match(script, /elif command -v zypper/u);
   assert.match(script, /elif command -v pacman/u);
+  assert.match(script, /pacman -S --needed --noconfirm unzip/u);
+  assert.doesNotMatch(script, /-Syu/u);
 });

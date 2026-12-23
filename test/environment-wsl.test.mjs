@@ -214,9 +214,14 @@ check("managed Node installer scripts pin the upstream archive and cache path", 
   const download = managedNodeDownloadScript(build, "https://nodejs.org/dist/");
   assert.match(download, new RegExp(`/v${build.version}/node-v${build.version}-${build.target}\\.tar\\.gz`, "u"));
   assert.match(download, new RegExp(build.sha256, "u"));
-  assert.match(download, /\.cache\/dsh-wsl\/environment\/node\//u);
+  assert.match(download, /dir="\$dsh_owned_cache"/u);
+  assert.match(download, /\.cache dsh-wsl environment node/u);
   assert.match(download, /sha256sum/u);
   assert.match(download, /tar -xzf/u);
+  assert.match(download, /mktemp -d/u);
+  assert.match(download, /trap 'rm -rf "\$stage_root"' EXIT/u);
+  assert.match(download, /mv -T "\$stage" "\$dir"/u);
+  assert.match(download, /npm-cli\.js/u);
   assert.match(managedNodeUploadScript(build), /cat > "\$tmp"/u);
   assert.throws(() => managedNodeDownloadScript({ ...build, sha256: "bad" }, "https://x"), RangeError);
 });
@@ -529,35 +534,50 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
   assert.deepEqual(argv.slice(-6), ["/usr/bin/node", "/home/andy/.cache/dsh-wsl/environment/p1/aa/daemon-1.js", "serve", "--stdio", "--ripgrep", "/usr/bin/rg"]);
 
   lastChild?.stderr.write("oops on stderr\n");
-  // Exercise small combined killGraceMs escalation on a short-grace transport.
+  // close() ends stdin and waits graceMs before escalating; a child closing
+  // within grace is never sent SIGTERM and does not needlessly stop the scope.
   channel.close();
   channel.close(); // idempotent
-  assert.equal(stopped.length, 1);
-  assert.equal(stopped[0]?.unit, "dsh-wsl-ubuntu-tok123");
-  assert.equal(lastChild?.signals[0], "SIGTERM");
+  assert.deepEqual(lastChild?.signals, []);
+  assert.equal(stopped.length, 0);
   lastChild?.emit("exit", 143, null);
+  lastChild?.emit("close", 143, null);
   const endedErr = await channel.ended;
   assert.match(endedErr.message, /exited with code 143: oops on stderr/);
+  assert.deepEqual(lastChild?.signals, [], "no SIGTERM after graceful close within grace");
 
   // Short-grace escalation + huge graceMs clamping without overflow.
-  const shortChild = new FakeChild();
+  /** @type {FakeChild[]} */
+  const shortChildren = [];
   const shortTransport = createWslEnvironmentTransport({
     distro: "ubuntu",
     sandbox: false,
-    sessionSandbox: false,
+    sessionSandbox: true,
     killGraceMs: 10,
     checkNode: async () => "v24.22.3",
     stageDaemon: async () => "/d/daemon-1.js",
     resolveRipgrep: async () => undefined,
-    spawnProcess: () => asSpawned(shortChild),
+    probeScope: async () => "ok\n",
+    stageBwrapShim: async () => "/shim",
+    spawnProcess: () => {
+      const child = new FakeChild();
+      shortChildren.push(child);
+      return asSpawned(child);
+    },
+    stopScope: (entry) => stopped.push(entry),
   });
   const shortCh = await shortTransport.open({ signal: new AbortController().signal, killGraceMs: 25 });
   shortCh.close();
-  await new Promise((r) => setTimeout(r, 130));
-  assert.equal(shortChild.signals.includes("SIGKILL"), true, "killGraceMs escalates to SIGKILL");
+  assert.deepEqual(shortChildren[0]?.signals ?? [], [], "SIGTERM waits for graceMs");
+  await new Promise((r) => setTimeout(r, 140));
+  assert.deepEqual(shortChildren[0]?.signals ?? [], ["SIGTERM"], "graceMs expires into SIGTERM escalation");
+  await new Promise((r) => setTimeout(r, 120));
+  assert.deepEqual(shortChildren[0]?.signals ?? [], ["SIGTERM", "SIGKILL"], "killGraceMs escalates to SIGKILL when SIGTERM is ignored");
+  shortChildren[0]?.emit("close", null, "SIGKILL");
 
   const hugeCh = await shortTransport.open({ signal: new AbortController().signal, killGraceMs: 3_000_000_000 });
   hugeCh.close();
+  shortChildren[1]?.emit("close", 0, null);
 
   // Auto fallback to per-command bwrap when scope probe fails.
   spawned.length = 0;

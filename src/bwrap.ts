@@ -110,7 +110,9 @@ export interface BwrapProfileOptions {
    * manager's sockets (`session-bus`) and, for `strict`, the system bus and
    * the container sockets the distro user can reach. The caller resolves and
    * filters the paths (`lib/socket-isolation.js`); binding a missing or
-   * symlinked path fails in bwrap, so this module never invents one.
+   * symlinked path fails in bwrap, so this module never invents one. A socket
+   * already covered by a masked ancestor directory (`/mnt` or `/run/WSL`) is
+   * skipped: that tmpfs already hides it and has no mount point to bind onto.
    */
   socketMasks?: readonly string[];
   /**
@@ -126,9 +128,11 @@ export interface BwrapProfileOptions {
    * read-only tmpfs, each file shadowed by the `/dev/null` bind. The
    * operator's `denyReads` entries, resolved by `lib/deny-reads.js` into
    * physical paths that exist; the resolver also drops nested entries, since
-   * bwrap refuses a mount over another of its own mounts. This module does
-   * neither the deduping nor the filtering — it only turns the table into
-   * mounts, and an empty table adds no arguments.
+   * bwrap refuses a mount over another of its own mounts. A path already
+   * covered by a masked ancestor directory (`/mnt`, `/run/WSL`, or an
+   * enclosing denied directory) is skipped as well, because the ancestor is
+   * an empty read-only tmpfs with no mount point to create below it. An
+   * empty table adds no arguments.
    */
   denyMasks?: BwrapDenyMasks;
   /**
@@ -145,6 +149,21 @@ export interface BwrapProfileOptions {
    * Inert under `read-only` because `/` is already bound read-only.
    */
   readonlySubpaths?: readonly string[];
+}
+
+/**
+ * Whether one Linux path is `directory` itself or lies below it, lexically and
+ * case-sensitively (the distro file system's semantics). The mount resolvers
+ * hand this module normalized absolute paths.
+ *
+ * @param path - the candidate path.
+ * @param directory - the directory that would hide it.
+ * @returns true when the directory covers the path.
+ */
+function isAtOrUnder(path: string, directory: string): boolean {
+  const base = directory.length > 1 && directory.endsWith("/") ? directory.slice(0, -1) : directory;
+  const target = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+  return base === "/" ? target.startsWith("/") : target === base || target.startsWith(`${base}/`);
 }
 
 /**
@@ -265,11 +284,19 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
   // when the distro has it), so bwrap is never asked for a mount point it
   // cannot create under the read-only root.
   const interopMasked = options.maskInterop === true || (options.socketMasks ?? []).includes("/run/WSL");
+  const windowsDriveMasked = options.maskWindowsDrive === true;
   for (const socket of options.socketMasks ?? []) {
-    if (socket !== "/run/WSL") args.push("--ro-bind", "/dev/null", socket);
+    if (socket === "/run/WSL") continue;
+    // A socket under a directory already shadowed by a tmpfs mask cannot be
+    // bound: bwrap would have to create its mount point inside the empty
+    // read-only tmpfs. The ancestor mask already hides it, so skipping it
+    // loses no hiding and keeps the profile startable.
+    if (interopMasked && isAtOrUnder(socket, "/run/WSL")) continue;
+    if (windowsDriveMasked && isAtOrUnder(socket, "/mnt")) continue;
+    args.push("--ro-bind", "/dev/null", socket);
   }
   if (interopMasked) args.push("--tmpfs", "/run/WSL", "--remount-ro", "/run/WSL");
-  if (options.maskWindowsDrive) {
+  if (windowsDriveMasked) {
     // A bare tmpfs over `/mnt` also hides WSL's own `/mnt/wsl/resolv.conf`;
     // the default `/etc/resolv.conf` symlink then dangles and confined
     // commands lose name resolution (#161). `bwrap` resolves bind sources
@@ -283,11 +310,24 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
   // grant that is an ancestor of a denied path must not re-expose it. A
   // directory takes an empty tmpfs remounted read-only (bwrap has no
   // `--ro-tmpfs`); a file takes the `/dev/null` bind. The paths are existing
-  // physical paths, de-nested by the resolver (`lib/deny-reads.js`) — bwrap
-  // fails a missing target and a mount over its own mount — so this module
-  // invents and filters nothing, and an empty table appends nothing.
-  for (const dir of options.denyMasks?.dirs ?? []) args.push("--tmpfs", dir, "--remount-ro", dir);
-  for (const file of options.denyMasks?.files ?? []) args.push("--ro-bind", "/dev/null", file);
+  // physical paths, de-nested by the resolver (`lib/deny-reads.js`). A path
+  // already covered by an ancestor directory mask (`/mnt`, `/run/WSL`, or an
+  // enclosing denied directory) is skipped: the parent is an empty read-only
+  // tmpfs, so a nested mount point cannot be created there and bwrap would
+  // fail to start; the ancestor mask already hides the path completely.
+  const hiddenRoots: string[] = [];
+  if (interopMasked) hiddenRoots.push("/run/WSL");
+  if (windowsDriveMasked) hiddenRoots.push("/mnt");
+  const denyDirs = [...new Set(options.denyMasks?.dirs ?? [])];
+  const keptDenyDirs = denyDirs.filter((dir) =>
+    !hiddenRoots.some((root) => isAtOrUnder(dir, root))
+    && !denyDirs.some((other) => other !== dir && isAtOrUnder(dir, other)));
+  for (const dir of keptDenyDirs) args.push("--tmpfs", dir, "--remount-ro", dir);
+  for (const file of [...new Set(options.denyMasks?.files ?? [])]) {
+    if (hiddenRoots.some((root) => isAtOrUnder(file, root))) continue;
+    if (keptDenyDirs.some((dir) => isAtOrUnder(file, dir))) continue;
+    args.push("--ro-bind", "/dev/null", file);
+  }
   return args;
 }
 

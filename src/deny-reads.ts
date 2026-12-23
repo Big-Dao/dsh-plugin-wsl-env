@@ -183,18 +183,23 @@ export function validateDenyReadsConfig(values: readonly string[] | undefined): 
  *     every plane.
  *   - `u` refuses an entry that exists when that check cannot be run: the
  *     distro has no usable `stat` or `tr`, `stat` reports no device and inode
- *     number, or the physical path cannot be reported truthfully on one line
- *     (it contains a line break, or begins or ends with a space or tab — the
- *     parser would read it back altered), or the fold's `tr` fails partway.
+ *     number, the physical path cannot be reported truthfully on one line
+ *     (it contains any ASCII control character — line break, vertical tab or
+ *     form feed included — or begins or ends with a space — the parser would
+ *     read it back altered), the physical path exists but `readlink -f`
+ *     cannot canonicalize it, or the fold's `tr` fails partway.
  *     `n` is a separate refusal for non-ASCII letters: ASCII case folding
  *     cannot prove such a segment has no case alias, and naming that cause is
  *     more useful than lumping it with missing tools. A check that did not
  *     run is never reported as "nothing found".
  *
  * A symlink resolves through `readlink -f`, so a reported path is the one a
- * reader actually reaches. The body is POSIX `sh` — the distro's may be dash
- * or BusyBox ash — and uses nothing beyond `[`, `case`, parameter expansion,
- * `command -v`, and the `printf`, `readlink`, `tr` and `stat` commands.
+ * reader actually reaches. When `readlink -f` fails, a path that still exists
+ * (or is a symlink) is refused as unverified instead of masked under its raw
+ * spelling; only a path that provably does not exist is reported missing. The
+ * body is POSIX `sh` — the distro's may be dash or BusyBox ash — and uses
+ * nothing beyond `[`, `case`, parameter expansion, `command -v`, and the
+ * `printf`, `readlink`, `tr` and `stat` commands.
  *
  * @returns the `sh -c` body.
  */
@@ -204,9 +209,6 @@ export function denyReadsProbeScript(): string {
     // only, whatever the distro's LANG.
     "LC_ALL=C",
     "export LC_ALL",
-    "lf='\n'",
-    "cr=$(printf '\\r')",
-    "tab=$(printf '\\t')",
     // The tools the check needs, self-tested: a `tr` built without the
     // character classes leaves a segment unchanged, which must read as
     // "cannot check" and never as "nothing found".
@@ -219,10 +221,11 @@ export function denyReadsProbeScript(): string {
     "  [ -n \"${id%%:*}\" ] && [ -n \"${id#*:}\" ] && [ \"$(printf '%s' \"$id\" | tr -d '0123456789')\" = \":\" ]",
     "}",
     // reportable <path>: succeeds when the path can be printed on one line and read back as is.
+    // Under LC_ALL=C, [[:cntrl:]] is every ASCII control byte (tab, LF, CR, VT, FF, ESC, DEL, ...).
     "reportable() {",
     '  case "$1" in',
-    '    *"$lf"*|*"$cr"*) return 1 ;;',
-    '    " "*|"$tab"*|*" "|*"$tab") return 1 ;;',
+    '    *[[:cntrl:]]*) return 1 ;;',
+    '    " "*|*" ") return 1 ;;',
     "  esac",
     "  return 0",
     "}",
@@ -253,22 +256,29 @@ export function denyReadsProbeScript(): string {
     '  case "$p" in "~") p="${HOME:-}";; "~/"*) p="${HOME:-}/${p#\\~/}";; esac',
     "  if [ -z \"$p\" ]; then printf 'h %s\\n' \"$i\"",
     "  else",
-    '    t=$(readlink -f -- "$p" 2>/dev/null) || t="$p"',
-    '    if [ -d "$t" ] || [ -f "$t" ]; then',
+    // A physical path that exists but cannot be canonicalized is refused,
+    // never masked under its raw spelling; only a provably absent path is m.
+    '    if t=$(readlink -f -- "$p" 2>/dev/null) && case "$t" in /*) true ;; *) false ;; esac; then',
+    '      if [ -d "$t" ] || [ -f "$t" ]; then',
     // The entry exists and would be masked: a mask that cannot hold is refused.
-    "      if [ -z \"$tools\" ] || ! reportable \"$t\" || ! identity \"$t\"; then printf 'u %s\\n' \"$i\"",
-    "      else",
-    "        r=0; folds \"$t\" \"$id\" || r=$?",
-    "        if [ \"$r\" = 3 ]; then printf 'n %s\\n' \"$i\"",
-    "        elif [ \"$r\" = 2 ]; then printf 'u %s\\n' \"$i\"",
-    "        elif [ \"$r\" = 0 ]; then printf 'c %s\\n' \"$i\"",
-    "        elif [ -d \"$t\" ]; then printf 'd %s\\n' \"$t\"",
-    "        else printf 'f %s\\n' \"$t\"",
+    "        if [ -z \"$tools\" ] || ! reportable \"$t\" || ! identity \"$t\"; then printf 'u %s\\n' \"$i\"",
+    "        else",
+    "          r=0; folds \"$t\" \"$id\" || r=$?",
+    "          if [ \"$r\" = 3 ]; then printf 'n %s\\n' \"$i\"",
+    "          elif [ \"$r\" = 2 ]; then printf 'u %s\\n' \"$i\"",
+    "          elif [ \"$r\" = 0 ]; then printf 'c %s\\n' \"$i\"",
+    "          elif [ -d \"$t\" ]; then printf 'd %s\\n' \"$t\"",
+    "          else printf 'f %s\\n' \"$t\"",
+    "          fi",
     "        fi",
+    "      elif [ -e \"$t\" ]; then printf 'o %s\\n' \"$i\"",
+    "      else printf 'm %s\\n' \"$i\"",
     "      fi",
-    "    elif [ -e \"$t\" ]; then printf 'o %s\\n' \"$i\"",
-    "    else printf 'm %s\\n' \"$i\"",
-    "    fi",
+    '    elif [ -e "$p" ] || [ -L "$p" ] || [ -d "$p" ] || [ -f "$p" ]; then',
+    "      printf 'u %s\\n' \"$i\"",
+    '    else',
+    "      printf 'm %s\\n' \"$i\"",
+    '    fi',
     "  fi",
     "  i=$((i+1))",
     "done",
@@ -351,7 +361,7 @@ function refusalReason(refused: DenyRefused): string {
   if (refused.reason === "unicode") {
     return "it contains non-ASCII letters that the probe's ASCII-only case check cannot verify, so another letter-case spelling might bypass the mask on a case-insensitive file system. Rename or move the path to an ASCII-only spelling, or remove the entry; to keep an entire Windows drive from commands, set interopVisibility: masked on the wsl-shell row";
   }
-  return "the distro could not confirm that no other letter case of the path names the same file: it may lack the stat or tr command, the file system may report no device and inode number, or the path may contain a line break or leading or trailing whitespace. On a case-insensitive file system a mask would then hide nothing. Install the distro's stat and tr commands, or remove the entry";
+  return "the distro could not confirm that no other letter case of the path names the same file: it may lack the stat or tr command, the file system may report no device and inode number, the path may contain a control character, a line break or leading or trailing whitespace, or readlink may not resolve its physical path. On a case-insensitive file system a mask would then hide nothing. Install the distro's stat and tr commands, or remove the entry";
 }
 
 /**

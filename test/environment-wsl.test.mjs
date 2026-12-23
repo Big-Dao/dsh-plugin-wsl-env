@@ -186,6 +186,51 @@ if (process.platform !== "win32") {
         ["--ro-bind", "/", "/", "--die-with-parent", "--", "bash", "-c", "true"],
         "the official daemon's command runner loses only --unshare-pid",
       );
+
+      // A user command argument equal to --unshare-pid after the `--`
+      // separator belongs to the command, not bwrap's options: keep it.
+      const withUserArg = ["--ro-bind", "/", "/", "--unshare-pid", "--die-with-parent", "--", "bash", "-c", "true", "--unshare-pid"];
+      const userArgRun = spawnSync(daemonScript, ["serve", "--stdio", join(shimDir, "bwrap"), ...withUserArg], {
+        encoding: "utf8",
+        env,
+        timeout: 10_000,
+      });
+      assert.equal(userArgRun.status, 0, userArgRun.stderr);
+      assert.deepEqual(
+        userArgRun.stdout.trim().split("\n"),
+        ["--ro-bind", "/", "/", "--die-with-parent", "--", "bash", "-c", "true", "--unshare-pid"],
+        "only --unshare-pid in bwrap's own options is dropped; user command args after -- are untouched",
+      );
+
+      // Bannerless/protocol-0 caches stage `daemon.js`; it must be recognized
+      // by its staged path alone, without serve/--stdio in the parent cmdline.
+      const legacyDir = join(root, "dsh-wsl", "environment", "legacy");
+      mkdirSync(legacyDir, { recursive: true });
+      const legacyScript = join(legacyDir, "daemon.js");
+      writeFileSync(legacyScript, "#!/bin/bash\n\"$@\"\n", { mode: 0o755 });
+      chmodSync(legacyScript, 0o755);
+      const legacyRun = spawnSync(legacyScript, [join(shimDir, "bwrap"), ...withUserArg], {
+        encoding: "utf8",
+        env,
+        timeout: 10_000,
+      });
+      assert.equal(legacyRun.status, 0, legacyRun.stderr);
+      assert.deepEqual(
+        legacyRun.stdout.trim().split("\n"),
+        ["--ro-bind", "/", "/", "--die-with-parent", "--", "bash", "-c", "true", "--unshare-pid"],
+        "the bannerless daemon.js path triggers wrapping even without banner or serve/--stdio text",
+      );
+
+      // An ordinary user call keeps --unshare-pid both before and after `--`,
+      // even when one of its arguments looks like the staged daemon path.
+      const userArgs = ["--ro-bind", "/", "/", "--unshare-pid", "--", "bash", "-c", "true", "--unshare-pid", daemonScript];
+      const userRun = spawnSync(join(shimDir, "bwrap"), userArgs, { encoding: "utf8", env, timeout: 10_000 });
+      assert.equal(userRun.status, 0, userRun.stderr);
+      assert.deepEqual(
+        userRun.stdout.trim().split("\n"),
+        userArgs,
+        "a user bwrap call (including user args that resemble a daemon path) passes through untouched",
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

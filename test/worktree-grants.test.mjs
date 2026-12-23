@@ -221,6 +221,32 @@ check("an existing grant covering the administration directory suppresses regist
   assert.deepEqual(h.registrations, [], "the operator's grant already covers the pointer files");
 });
 
+check("case-differing sibling roots do not suppress the grant on case-sensitive ext4", async () => {
+  const checkout = win32.join(DISTRO, "home\\andy\\proj\\wt");
+  const common = win32.join(DISTRO, "home\\andy\\proj\\repo\\.git");
+  const sibling = win32.join(DISTRO, "home\\andy\\proj\\Repo\\.git");
+  const fs = fakeFs([]);
+  addWorktree(fs.map, checkout, common, "wt");
+  fs.map.set(win32.normalize(sibling), "dir");
+  const fromPolicy = harness({ entries: [...fs.map], directory: checkout, extraRoots: [sibling] });
+  await fromPolicy.emit("agent/created", { agent: { session: {} }, signal: undefined });
+  await flush();
+  assert.equal(fromPolicy.registrations.length, 1, "a policy root that differs only by letter case is a different ext4 directory");
+  const unregister = registerConfiguredWritableRoots({
+    writableRoots: [],
+    writableRootsByDistro: { ubuntu: ["/home/andy/proj/Repo/.git"] },
+    wslPath: "wsl.exe",
+  });
+  try {
+    const fromRow = harness({ entries: [...fs.map], directory: checkout });
+    await fromRow.emit("agent/created", { agent: { session: {} }, signal: undefined });
+    await flush();
+    assert.equal(fromRow.registrations.length, 1, "a configured root that differs only by letter case does not cover the shared Git directory");
+  } finally {
+    unregister();
+  }
+});
+
 check("a configured row writableRoots grant covering the shared Git directory suppresses registration", async () => {
   const checkout = win32.join(DISTRO, "home\\andy\\proj\\wt");
   const common = win32.join(DISTRO, "home\\andy\\proj\\repo\\.git");

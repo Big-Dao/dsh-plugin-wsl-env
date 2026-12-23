@@ -109,7 +109,9 @@ export interface BwrapProfileOptions {
      * manager's sockets (`session-bus`) and, for `strict`, the system bus and
      * the container sockets the distro user can reach. The caller resolves and
      * filters the paths (`lib/socket-isolation.js`); binding a missing or
-     * symlinked path fails in bwrap, so this module never invents one.
+     * symlinked path fails in bwrap, so this module never invents one. A socket
+     * already covered by a masked ancestor directory (`/mnt` or `/run/WSL`) is
+     * skipped: that tmpfs already hides it and has no mount point to bind onto.
      */
     socketMasks?: readonly string[];
     /**
@@ -125,9 +127,11 @@ export interface BwrapProfileOptions {
      * read-only tmpfs, each file shadowed by the `/dev/null` bind. The
      * operator's `denyReads` entries, resolved by `lib/deny-reads.js` into
      * physical paths that exist; the resolver also drops nested entries, since
-     * bwrap refuses a mount over another of its own mounts. This module does
-     * neither the deduping nor the filtering — it only turns the table into
-     * mounts, and an empty table adds no arguments.
+     * bwrap refuses a mount over another of its own mounts. A path already
+     * covered by a masked ancestor directory (`/mnt`, `/run/WSL`, or an
+     * enclosing denied directory) is skipped as well, because the ancestor is
+     * an empty read-only tmpfs with no mount point to create below it. An
+     * empty table adds no arguments.
      */
     denyMasks?: BwrapDenyMasks;
     /**

@@ -34,7 +34,7 @@
 
 import { win32 } from "node:path";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
-import { isWslUnc, linuxPathContains, posixToUnc, uncToPosix } from "./paths.js";
+import { isWorldPathUnder, isWslUnc, linuxPathContains, posixToUnc, uncToPosix } from "./paths.js";
 import { distroOfUnc } from "./distro-route.js";
 import { configuredWritableRootsForDistro } from "./configured-writable-roots.js";
 
@@ -103,16 +103,18 @@ const GITDIR_POINTER = /^gitdir:[ \t]*(.+?)[ \t\r]*$/m;
 const POINTER_BYTES = 8192;
 
 /**
- * Whether canonical `path` is canonical `root` or lies below it; lexical,
- * win32 semantics (the coordinates are UNC spellings).
+ * Whether canonical `path` is canonical `root` or lies below it. The
+ * coordinates are UNC spellings, but the Linux portion behind the share is
+ * ext4 (case-sensitive), so only the share prefix is folded: a sibling whose
+ * path differs only by letter case is a different directory. `win32.relative`
+ * would fold the whole path and mistake one for the other.
  *
  * @param root - canonical absolute directory.
  * @param path - canonical absolute path.
  * @returns whether `root` contains `path`.
  */
 function within(root: string, path: string): boolean {
-  const rest = win32.relative(root, path);
-  return rest === "" || (rest !== ".." && !rest.startsWith("..\\") && !win32.isAbsolute(rest));
+  return isWorldPathUnder(path, root);
 }
 
 /**

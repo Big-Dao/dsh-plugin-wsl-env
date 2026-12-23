@@ -86,6 +86,51 @@ function runConfined(prefix, inner, env) {
   });
 }
 
+test("profile masks skip deny/socket children already hidden by /mnt or /run/WSL tmpfs ancestors", () => {
+  const args = bwrapArgvPrefix(
+    { mode: "workspace-write", workspaceRoot: "/workspace" },
+    {
+      maskWindowsDrive: true,
+      maskInterop: true,
+      socketMasks: ["/mnt/c/run/agent.sock", "/run/WSL/extra.sock", "/run/user/1000/bus"],
+      denyMasks: {
+        dirs: ["/mnt/c/Users/me/.ssh", "/run/WSL/secrets", "/home/u/.ssh", "/home/u/.ssh/keys"],
+        files: ["/mnt/c/Users/me/.netrc", "/run/WSL/token", "/home/u/.ssh/id_ed25519", "/home/u/.git-credentials"],
+      },
+    },
+  );
+  // The ancestor tmpfs masks still hide the whole directory read-only.
+  const mnt = args.indexOf("/mnt");
+  assert.deepEqual(args.slice(mnt - 1, mnt + 2), ["--tmpfs", "/mnt", "--dir"]);
+  const interop = args.indexOf("/run/WSL");
+  assert.deepEqual(args.slice(interop - 1, interop + 3), ["--tmpfs", "/run/WSL", "--remount-ro", "/run/WSL"]);
+  // No mask is emitted under an empty read-only tmpfs (its mount point
+  // cannot be created there, which used to fail the whole bwrap start).
+  for (const covered of [
+    "/mnt/c/run/agent.sock",
+    "/run/WSL/extra.sock",
+    "/mnt/c/Users/me/.ssh",
+    "/run/WSL/secrets",
+    "/mnt/c/Users/me/.netrc",
+    "/run/WSL/token",
+    "/home/u/.ssh/keys",
+    "/home/u/.ssh/id_ed25519",
+  ]) {
+    assert.equal(args.includes(covered), false, `${covered} is already beneath an ancestor tmpfs mask and must be skipped`);
+  }
+  // Masks outside the covered subtrees remain, including files beneath an
+  // enclosing denied directory.
+  const dir = args.indexOf("/home/u/.ssh");
+  assert.ok(dir > 0);
+  assert.deepEqual(args.slice(dir - 1, dir + 2), ["--tmpfs", "/home/u/.ssh", "--remount-ro"]);
+  const file = args.indexOf("/home/u/.git-credentials");
+  assert.ok(file > 0);
+  assert.deepEqual(args.slice(file - 2, file + 1), ["--ro-bind", "/dev/null", "/home/u/.git-credentials"]);
+  const bus = args.indexOf("/run/user/1000/bus");
+  assert.ok(bus > 0);
+  assert.deepEqual(args.slice(bus - 2, bus + 1), ["--ro-bind", "/dev/null", "/run/user/1000/bus"]);
+});
+
 test("kernel bwrap mounts /var/tmp like /tmp: an inherited TMPDIR=/var/tmp writes into the sandbox's own area, and a login shell cannot undo it", { skip: SKIP }, () => {
   // This one needs no workspace off /tmp: the temp areas are the subject.
   // The ephemeral (default) profile is the one this host can prove end to

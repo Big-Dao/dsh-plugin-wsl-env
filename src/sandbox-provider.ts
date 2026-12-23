@@ -158,11 +158,17 @@ export class WslSandboxProvider extends LocalSandboxProvider {
     });
   }
 
-  private runProbe(argv: readonly string[], signal?: AbortSignal): Promise<string> {
+  /**
+   * Run one in-distro probe. The shared probe caches (`socketMasksFor`,
+   * `resolveDenyMasks`, `ensureWritableRoots`) each race a caller's own signal
+   * around the shared promise, so this runner must never capture one caller's
+   * signal — its cancellation would fail the probe for every other caller.
+   */
+  private runProbe(argv: readonly string[]): Promise<string> {
     const launch = this.config.wslPath.endsWith(".mjs") && argv[0] === this.config.wslPath
       ? [process.execPath, this.config.wslPath, ...argv.slice(1)]
       : [...argv];
-    return runCapture(launch, signal);
+    return runCapture(launch);
   }
 
   private async socketMasksFor(distro: string, mode: SandboxPolicy["mode"], signal?: AbortSignal): Promise<string[]> {
@@ -172,7 +178,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
         mode: this.socketIsolation,
         wslPath: this.config.wslPath,
         distro,
-        run: (argv) => this.runProbe(argv, signal),
+        run: (argv) => this.runProbe(argv),
         ...(signal === undefined ? {} : { signal }),
       });
     } catch (error) {
@@ -224,7 +230,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       workspaceRoot: policy.workspaceRoot,
       writableRoots,
       wslPath: this.config.wslPath,
-      run: (argv) => this.runProbe(argv, signal),
+      run: (argv) => this.runProbe(argv),
       signal,
     });
     const confined = await this.wsl.confine([distroProgram(program), ...argv.slice(1)], {
@@ -292,7 +298,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       home,
       wslPath: this.config.wslPath,
       ...(signal === undefined ? {} : { signal }),
-      run: (rootArgv) => this.runProbe(rootArgv, signal),
+      run: (rootArgv) => this.runProbe(rootArgv),
     });
   }
 }

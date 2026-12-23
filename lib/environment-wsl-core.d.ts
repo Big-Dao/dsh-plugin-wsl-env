@@ -74,6 +74,14 @@ export declare function environmentDaemonCacheScript(digest: string, protocolMaj
  * `bwrap` whose parent is that staged daemon the wrapper drops only
  * `--unshare-pid` and runs the distro's real `bwrap`. Ordinary user `bwrap`
  * calls (and without a scope, every call) pass through untouched.
+ *
+ * The wrapping decision inspects the parent process carefully: only a parent
+ * running the staged daemon script (`~/.cache/dsh-wsl/environment/...`, either
+ * the protocol-scoped `daemon-<major>.js` or the legacy/bannerless
+ * `daemon.js`) qualifies, regardless of any `serve`/`--stdio` arguments. The
+ * argument scan only touches bwrap's own option region before the first `--`:
+ * after that separator every argument belongs to the user's command and is
+ * passed through verbatim.
  */
 export declare const BWRAP_SCOPE_SHIM_SOURCE: string;
 /**

@@ -28,7 +28,13 @@ import type { AgentExecRunner } from "./agent-exec.js";
  */
 export declare function parseListeningPorts(text: string): number[];
 /**
- * The shell script that prints both proc files' contents.
+ * The shell script that prints both proc files' contents. Each file is read
+ * independently: a kernel built without IPv6 has no `/proc/net/tcp6`, and an
+ * unconditional `cat` of both files would exit non-zero after printing
+ * `/proc/net/tcp`, making the caller discard every IPv4 listener. Per-file
+ * read errors are tolerated; the script exits non-zero only when neither file
+ * could be read, so the caller can still distinguish "no ports" from "scan
+ * failed".
  *
  * @returns the `sh -c` body.
  */

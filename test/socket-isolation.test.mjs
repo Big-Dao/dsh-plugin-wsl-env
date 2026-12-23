@@ -121,7 +121,68 @@ await check("the probe script names the runtime directory and the strict sockets
   assert.match(script, /"\$rt\/podman\/podman\.sock"/, "the rootless podman socket is probed");
   assert.match(script, /"\$rt\/docker\.sock"/, "so is the rootless docker one");
   assert.match(script, /readlink -f/);
+  assert.match(script, /for p in "\$rt\/bus" "\$rt\/systemd\/private"; do/, "the user manager sockets iterate the same way");
+  assert.match(script, /t=\$\(resolve_socket "\$p"\) \|\| exit 1/, "both user and strict sockets canonicalize fail-closed");
   assert.match(script, /\[ -d \/run\/WSL \]/, "the interop directory is probed, not assumed");
+});
+
+await check("the probe canonicalizes user-manager sockets and fails closed when readlink fails", async () => {
+  if (process.platform === "win32") return;
+  const { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, chmodSync } = await import("node:fs");
+  const { createServer } = await import("node:net");
+  const { tmpdir } = await import("node:os");
+  const { delimiter, join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const runtimeDir = realpathSync(mkdtempSync(join(tmpdir(), "socket-isolation-user-")));
+  const server = createServer((conn) => conn.end());
+  try {
+    const target = join(runtimeDir, "bus-real.sock");
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(target, () => resolve(undefined));
+    });
+    symlinkSync(target, join(runtimeDir, "bus"));
+    const probe = spawnSync("sh", ["-c", socketIsolationProbeScript()], {
+      env: { ...process.env, XDG_RUNTIME_DIR: runtimeDir },
+      encoding: "utf8",
+    });
+    assert.equal(probe.status, 0, probe.stderr);
+    const facts = parseSocketIsolationFacts(probe.stdout);
+    assert.deepEqual(facts.userSockets, [target], "the U socket is its canonical target, not the symlink path");
+
+    // A readlink that fails must abort the probe instead of emitting the raw
+    // symlink path or silently dropping the user-manager mask.
+    const bin = join(runtimeDir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "readlink"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(bin, "readlink"), 0o755);
+    const failed = spawnSync("sh", ["-c", socketIsolationProbeScript()], {
+      env: { ...process.env, XDG_RUNTIME_DIR: runtimeDir, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` },
+      encoding: "utf8",
+    });
+    assert.notEqual(failed.status, 0, "a user socket that cannot be canonicalized is a failed probe (fail closed)");
+  } finally {
+    await new Promise((resolve) => server.close(() => resolve(undefined)));
+    rmSync(runtimeDir, { recursive: true, force: true });
+  }
+});
+
+await check("a cached probe rejects an already-aborted caller promptly without re-running", async () => {
+  resetSocketIsolationCache();
+  let calls = 0;
+  const run = async () => {
+    calls += 1;
+    return FACTS;
+  };
+  await socketMasksFor({ mode: "session-bus", wslPath: "wsl.exe", distro: "ubuntu", run });
+  const controller = new AbortController();
+  const reason = new Error("caller already cancelled");
+  controller.abort(reason);
+  await assert.rejects(
+    () => socketMasksFor({ mode: "session-bus", wslPath: "wsl.exe", distro: "ubuntu", run, signal: controller.signal }),
+    (error) => error === reason && !(error instanceof SocketIsolationError),
+  );
+  assert.equal(calls, 1, "the cached branch still honors the waiting caller's own cancellation");
 });
 
 await check("the strict probe finds the rootless container sockets under the runtime directory", async () => {

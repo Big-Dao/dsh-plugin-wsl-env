@@ -261,6 +261,52 @@ test("runtime preparation service shares one in-flight attempt per distro and re
 });
 
 
+test("runtime preparation shares one probe and honors each caller's own abort", async () => {
+  /** @type {Array<AbortSignal | undefined>} */
+  const received = [];
+  /** @type {() => void} */
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = () => { resolve(undefined); }; });
+  let calls = 0;
+  const service = createWslRuntimePreparationService({}, async (options, signal) => {
+    calls += 1;
+    received.push(signal);
+    await gate;
+    return options.distro;
+  });
+  const firstController = new AbortController();
+  const firstReason = new Error("first caller cancelled");
+  const first = service.prepare("Ubuntu", firstController.signal);
+  const second = service.prepare("Ubuntu", new AbortController().signal);
+  assert.equal(calls, 1, "both concurrent callers share one preparation");
+  firstController.abort(firstReason);
+  await assert.rejects(() => first, (error) => error === firstReason);
+  assert.equal(calls, 1, "the shared preparation is not restarted or cancelled by one caller");
+  assert.deepEqual(received, [undefined], "the shared task runs without any single caller's signal");
+  release();
+  await second;
+  assert.equal(calls, 1);
+
+  // An already-cancelled caller joining an in-flight attempt rejects promptly
+  // via raceProbeAbort while the attempt still finishes for the first caller.
+  let release2 = () => {};
+  const gate2 = new Promise((resolve) => { release2 = () => { resolve(undefined); }; });
+  let calls2 = 0;
+  const secondService = createWslRuntimePreparationService({}, async () => {
+    calls2 += 1;
+    await gate2;
+  });
+  const owner = secondService.prepare("Debian");
+  const lateController = new AbortController();
+  const lateReason = new Error("late caller cancelled");
+  lateController.abort(lateReason);
+  const late = secondService.prepare("Debian", lateController.signal);
+  await assert.rejects(() => late, (error) => error === lateReason);
+  assert.equal(calls2, 1);
+  release2();
+  await owner;
+});
+
 test("ensureElectronRuntime installs missing shared libraries, reports the phase and retries the probe", async () => {
   const expectedV8 = "15.2.124.45-electron.0";
   const versions = { electron: "44.11.5", v8: expectedV8, node: "24.22.3" };

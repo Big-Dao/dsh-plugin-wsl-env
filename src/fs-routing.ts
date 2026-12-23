@@ -482,6 +482,9 @@ export class WslRoutingFileSystem extends LocalFileSystem {
             target: { targetKey: child as FsTarget["targetKey"], displayPath: child },
             version: remoteVersion(join(result.location.remotePath, entry.name), entry.type, entry.size, entry.version),
             ...(entry.size === undefined ? {} : { size: entry.size }),
+            // The daemon reports links explicitly here: unlike a UNC row, the
+            // child key of a placeholder row never reveals a followed link.
+            ...(entry.symlink === true ? { symlink: true } : {}),
           };
         });
       }

@@ -6,7 +6,9 @@
  * this plugin's dev graph); this adapter keeps the narrower read-only,
  * workspace-contained surface and a zero-extra-peer implementation.
  * Every run is read-only and every request is contained under one validated
- * WSL-native workspace root.
+ * WSL-native workspace root — lexically on the origin, and again on the
+ * daemon by the physical path, because a symlink inside the root can name a
+ * file outside it and the daemon's read-only policy fences writes only.
  *
  * @module dsh-plugin-wsl-env/exec-host-files
  */
@@ -19,6 +21,7 @@ declare const entrySchema: zod.ZodObject<{
         directory: "directory";
         other: "other";
     }>;
+    symlink: zod.ZodOptional<zod.ZodBoolean>;
     size: zod.ZodOptional<zod.ZodNumber>;
     version: zod.ZodOptional<zod.ZodString>;
 }, zod.core.$strip>;
@@ -54,14 +57,25 @@ export type WslRemoteTextResult = zod.infer<typeof textSchema>;
 export type WslRemoteCommandResult = zod.infer<typeof commandSchema>;
 /**
  * Resolve a workspace-relative or absolute WSL path against a validated root
- * and refuse any path that escapes the root.
+ * and refuse any path that lexically escapes the root. A symlink inside the
+ * root can still name a file outside it; every daemon-side run of
+ * {@link WslRemoteWorkspaceFiles} repeats the check on the physical path.
  *
  * @param workspaceRoot - WSL-native workspace root.
  * @param requested - absolute remote path or relative path below the root.
  * @returns normalized absolute WSL path inside the workspace.
  */
 export declare function resolveWslWorkspaceFilePath(workspaceRoot: string, requested: string): string;
-/** Read-only remote workspace files for one registered WSL execution host. */
+/**
+ * Read-only remote workspace files for one registered WSL execution host.
+ *
+ * Each run carries the validated `root` and repeats a physical containment
+ * guard: the registry serializes a run's function source into a `vm` context
+ * on the daemon, where no module closure or helper is reachable, so the guard
+ * is spelled out in every run. `env.files.resolve` reports physical
+ * (`realpath`) target keys, which are compared against the physical root; an
+ * unresolvable root or a target outside it fails closed as `FS_IO_ERROR`.
+ */
 export declare class WslRemoteWorkspaceFiles {
     readonly handle: ExecHostHandle;
     readonly workspaceRoot: string;

@@ -6,9 +6,11 @@
  *
  * @module dsh-plugin-wsl-env/remote-workspace-entry-route
  */
+import { posix } from "node:path";
 import z from "@deepseek-ai/schemastery";
 import { createRemoteWorkspacePlaceholder, defaultRemoteWorkspaceStore, planRemoteWorkspaceEntry, RemoteWorkspaceEntryError } from "./remote-workspace-entry.js";
 import { resolveWslWorkspaceFilePath } from "./exec-host-files.js";
+import { checkLegacyWslRemotePlaceholderWorkspace, normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 import { runtimePreparationSnapshots, workspaceChangesDiagnosticSnapshots } from "./environment-wsl-core.js";
 import { dirListingArgv, parseDirListing } from "./listing.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
@@ -30,11 +32,17 @@ interface ContextFace { get?: (name: string) => unknown; inject?: (deps: readonl
 export const Config = z.object({ remoteWorkspaceStore: z.string().default(""), allowedHosts: z.array(z.string()).default([]), wslPath: z.string().default("wsl.exe") });
 export interface EntryRouteOptions { readonly store: string; readonly allowedHosts: readonly string[] | (() => readonly string[]) }
 export interface EntryBindOptions { readonly allowedHosts: readonly string[] | (() => readonly string[]); readonly bind: (sessionId: string, host: string, remoteCwd: string) => Promise<void> }
+/** Whether a POST request carries the required `application/json` content-type essence. */
+function hasJsonContentType(request: Request): boolean {
+  const essence = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  return essence === "application/json";
+}
 /** Build the exact-Fetch POST handler; exported for route-level tests. */
 export function createRemoteWorkspaceEntryHandler(options: EntryRouteOptions): (request: Request) => Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (!hasJsonContentType(request)) return json({ error: "POST requires an application/json content-type" }, 415);
     let input: unknown;
     try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
     const { host, remoteCwd } = (input ?? {}) as { host?: unknown; remoteCwd?: unknown };
@@ -56,12 +64,23 @@ export function createRemoteWorkspaceBindHandler(options: EntryBindOptions): (re
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (!hasJsonContentType(request)) return json({ error: "POST requires an application/json content-type" }, 415);
     let input: unknown; try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
     const { sessionId, host, remoteCwd } = (input ?? {}) as { sessionId?: unknown; host?: unknown; remoteCwd?: unknown };
     if (typeof sessionId !== "string" || typeof host !== "string" || typeof remoteCwd !== "string") return json({ error: "sessionId, host and remoteCwd must be strings" }, 400);
     const allowedHosts = typeof options.allowedHosts === "function" ? options.allowedHosts() : options.allowedHosts;
     if (!allowedHosts.includes(host)) return json({ error: `execution host ${JSON.stringify(host)} is not enabled for remote workspaces` }, 403);
-    try { await options.bind(sessionId, host, remoteCwd); return json({ ok: true }); }
+    let normalizedCwd: string | undefined;
+    try {
+      const candidate = normalizeWslNativeDirectoryPath(remoteCwd.trim(), distroFromWslHandle(host), "remoteCwd");
+      normalizedCwd = candidate === undefined ? undefined : (posix.normalize(candidate).replace(/\/+$/u, "") || "/");
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+    if (normalizedCwd === undefined || normalizedCwd === "/") {
+      return json({ error: "choose a project directory below the distro root" }, 400);
+    }
+    try { await options.bind(sessionId, host, normalizedCwd); return json({ ok: true }); }
     catch (error) { return json({ error: error instanceof Error ? error.message : String(error) }, 409); }
   };
 }
@@ -123,6 +142,7 @@ export function createRemoteWorkspacePrepareHandler(options: EntryPrepareOptions
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (!hasJsonContentType(request)) return json({ error: "POST requires an application/json content-type" }, 415);
     let input: unknown;
     try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
     const { host } = (input ?? {}) as { host?: unknown };
@@ -138,6 +158,7 @@ export function createRemoteWorkspaceBrowseHandler(options: EntryBrowseOptions):
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (!hasJsonContentType(request)) return json({ error: "POST requires an application/json content-type" }, 415);
     let input: unknown; try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
     const { host, path } = (input ?? {}) as { host?: unknown; path?: unknown };
     if (typeof host !== "string" || (path !== undefined && typeof path !== "string")) return json({ error: "host must be a string and path a string when given" }, 400);
@@ -155,6 +176,7 @@ export function createRemoteWorkspaceResolveHandler(options: { resolve: (session
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (!hasJsonContentType(request)) return json({ error: "POST requires an application/json content-type" }, 415);
     let input: unknown; try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
     const { sessionId, localPath } = (input ?? {}) as { sessionId?: unknown; localPath?: unknown };
     if (typeof sessionId !== "string" || (localPath !== undefined && typeof localPath !== "string")) return json({ error: "sessionId must be a string and localPath a string when given" }, 400);
@@ -190,12 +212,32 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
       const sessions = lookup("sessions") as { get?: (id: string) => unknown } | undefined;
       if (typeof sessions?.get !== "function") throw new Error("execution-host session binding is unavailable");
       const session = sessions.get(sessionId); if (session === undefined) throw new Error(`Session ${JSON.stringify(sessionId)} is not live`);
+      const wd = lookup("workingDirectory") as { get?: (session: unknown) => string | undefined } | undefined;
+      if (typeof wd?.get !== "function") throw new Error("execution-host session workspace verification is unavailable");
+      const localPath = wd.get(session);
+      if (typeof localPath !== "string" || localPath.trim().length === 0) {
+        throw new Error(`Session ${JSON.stringify(sessionId)} has no workspace directory to verify`);
+      }
+      const mapped = mapRemoteWorkspaceLocalPathSync(store, localPath);
+      if (mapped === undefined) {
+        throw new Error(`Session ${JSON.stringify(sessionId)} workspace is not a remote-workspace placeholder`);
+      }
+      const verdict = checkLegacyWslRemotePlaceholderWorkspace({
+        host,
+        hostDistro: distroFromWslHandle(host),
+        marker: mapped,
+        remoteCwd,
+      });
+      if (!verdict.ok) throw new Error(verdict.detail);
       // Official remote workspaces record both the allowed host list and the
       // Session's current host through execHostPolicy. Keep the legacy
       // toolExecHosts path only for hosts that predate that service.
+      type AllowedHost = { kind: "exec-host"; id: string; cwd: string };
       const policy = lookup("execHostPolicy") as {
-        setAllowedHosts?: (session: unknown, hosts: readonly { kind: "exec-host"; id: string; cwd: string }[]) => void;
-        setCurrentHost?: (agent: unknown, host: { kind: "exec-host"; id: string; cwd: string }, signal?: AbortSignal) => Promise<void>;
+        allowedHosts?: (session: unknown) => readonly AllowedHost[];
+        currentHost?: (session: unknown) => AllowedHost | undefined;
+        setAllowedHosts?: (session: unknown, hosts: readonly AllowedHost[]) => void;
+        setCurrentHost?: (agent: unknown, host: AllowedHost, signal?: AbortSignal) => Promise<void>;
       } | undefined;
       if (typeof policy?.setAllowedHosts === "function" && typeof policy.setCurrentHost === "function") {
         const agents = lookup("agents") as { get?: (id: string) => unknown } | undefined;
@@ -203,8 +245,17 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
         const agent = agents.get(sessionId);
         if (agent === undefined) throw new Error(`Session ${JSON.stringify(sessionId)} has no live Agent for execution-host binding`);
         const target = { kind: "exec-host" as const, id: host, cwd: remoteCwd };
+        const priorCurrent = typeof policy.currentHost === "function" ? policy.currentHost(session) : undefined;
+        const previousAllowed: readonly AllowedHost[] = typeof policy.allowedHosts === "function"
+          ? [...policy.allowedHosts(session)]
+          : priorCurrent !== undefined && priorCurrent.kind === "exec-host" ? [priorCurrent] : [];
         policy.setAllowedHosts(session, [target]);
-        await policy.setCurrentHost(agent, target);
+        try {
+          await policy.setCurrentHost(agent, target);
+        } catch (error) {
+          try { policy.setAllowedHosts(session, previousAllowed); } catch { /* preserve switch error */ }
+          throw error;
+        }
         return;
       }
       const hosts = lookup("toolExecHosts") as { set?: (session: unknown, target: { host: string; cwd: string }) => Promise<unknown> } | undefined;

@@ -10,7 +10,7 @@
  * @module dsh-plugin-wsl-env/exec-host-workspace
  */
 
-import { isPosixAbsolute, isWslUnc, linuxPathContains, toLinuxPath, uncToPosix } from "./paths.js";
+import { isPosixAbsolute, isWslUnc, linuxPathContains, normalizeLinuxPath, toLinuxPath, uncToPosix } from "./paths.js";
 
 /** A Layer B WSL workspace binding failure. */
 export type WslExecHostWorkspaceIssueCode =
@@ -57,6 +57,7 @@ export function normalizeWslNativeDirectoryPath(
 ): string | undefined {
   const raw = value?.trim() ?? "";
   if (raw.length === 0) return undefined;
+  if (raw.includes("\0")) throw new RangeError(`environment-wsl: ${field} ${JSON.stringify(raw)} contains a NUL byte`);
   let linuxPath: string;
   if (isWslUnc(raw)) {
     const parsed = uncToPosix(raw);
@@ -65,7 +66,10 @@ export function normalizeWslNativeDirectoryPath(
     if (targetDistro.length > 0 && targetDistro.toLowerCase() !== parsed.distro.toLowerCase()) {
       throw new RangeError(`environment-wsl: ${field} ${JSON.stringify(raw)} belongs to distro "${parsed.distro}", not "${targetDistro}"`);
     }
-    linuxPath = parsed.linuxPath;
+    // Fold `..`, `.` and repeated separators BEFORE the drive-mount refusal:
+    // `\\wsl.localhost\<d>\home\u\..\..\mnt\c` names `/mnt/c` but does not
+    // match the `/mnt/<drive>` pattern until normalized.
+    linuxPath = toLinuxPath(parsed.linuxPath);
   } else if (/^[A-Za-z]:[\\/]/u.test(raw) || raw.startsWith("\\\\") || raw.startsWith("//")) {
     throw new RangeError(`environment-wsl: ${field} ${JSON.stringify(raw)} is a Windows path, not a WSL-native directory`);
   } else {
@@ -97,7 +101,7 @@ export function checkLegacyWslExecHostWorkspace(input: {
   readonly remoteCwd?: string;
 }): WslExecHostWorkspaceOk | WslExecHostWorkspaceIssue {
   const workspace = input.localWorkspace.trim();
-  if (!isWslUnc(workspace)) {
+  if (workspace.includes("\0") || !isWslUnc(workspace)) {
     return {
       ok: false,
       code: "WSL_WORKSPACE_REQUIRED",
@@ -114,11 +118,12 @@ export function checkLegacyWslExecHostWorkspace(input: {
       remedy: "open the workspace through \\\\wsl.localhost\\<distro>\\... and rerun the doctor",
     };
   }
-  if (isWindowsDriveBackedLinuxPath(parsed.linuxPath)) {
+  const workspaceLinuxPath = normalizeLinuxPath(parsed.linuxPath);
+  if (isWindowsDriveBackedLinuxPath(workspaceLinuxPath)) {
     return {
       ok: false,
       code: "WSL_WORKSPACE_WINDOWS_DRIVE",
-      detail: `execution host "${input.host}" is bound to ${JSON.stringify(workspace)}, which resolves to ${parsed.linuxPath} on a Windows drive mount; that is not a WSL-native workspace`,
+      detail: `execution host "${input.host}" is bound to ${JSON.stringify(workspace)}, which resolves to ${workspaceLinuxPath} on a Windows drive mount; that is not a WSL-native workspace`,
       remedy: "move the project into the distro's native filesystem (for example /home/<user>/projects) and open its \\\\wsl.localhost\\<distro>\\... workspace; use preset-wsl (Layer A) when deliberately working on /mnt/<drive>",
     };
   }
@@ -132,7 +137,10 @@ export function checkLegacyWslExecHostWorkspace(input: {
     };
   }
   const remoteCwd = input.remoteCwd?.trim();
-  if (remoteCwd !== undefined && remoteCwd.length > 0 && (!isPosixAbsolute(remoteCwd) || isWindowsDriveBackedLinuxPath(remoteCwd))) {
+  const remoteCwdInvalid = remoteCwd === undefined || remoteCwd.length === 0
+    ? false
+    : remoteCwd.includes("\0") || !isPosixAbsolute(remoteCwd) || isWindowsDriveBackedLinuxPath(toLinuxPath(remoteCwd));
+  if (remoteCwdInvalid) {
     return {
       ok: false,
       code: "WSL_WORKSPACE_REMOTE_CWD_INVALID",
@@ -140,7 +148,7 @@ export function checkLegacyWslExecHostWorkspace(input: {
       remedy: "choose the project directory inside the same WSL distro's native filesystem (for example /home/<user>/projects/...); do not select a Windows or /mnt/<drive> path",
     };
   }
-  return { ok: true, distro: parsed.distro, workspaceLinuxPath: parsed.linuxPath };
+  return { ok: true, distro: parsed.distro, workspaceLinuxPath };
 }
 
 
@@ -177,17 +185,28 @@ export function checkLegacyWslRemotePlaceholderWorkspace(input: {
     };
   }
   const remoteCwd = input.remoteCwd?.trim() ?? "";
+  // The marker root is compared in the same normalized coordinate system as
+  // the chosen cwd, whatever spelling the marker on disk uses.
+  const markerCwd = input.marker.cwd;
+  if (markerCwd.includes("\0") || !isPosixAbsolute(markerCwd) || isWindowsDriveBackedLinuxPath(toLinuxPath(markerCwd))) {
+    return {
+      ok: false,
+      code: "WSL_WORKSPACE_REMOTE_CWD_INVALID",
+      detail: `execution host "${input.host}" has a remote-workspace marker root ${JSON.stringify(markerCwd)}, which is not a WSL-native POSIX directory`,
+      remedy: "recreate the remote-workspace placeholder from a directory inside the distro's native filesystem",
+    };
+  }
   if (remoteCwd.length > 0) {
     let normalized: string | undefined;
     try { normalized = normalizeWslNativeDirectoryPath(remoteCwd, input.hostDistro ?? "", "remoteCwd"); } catch { normalized = undefined; }
-    if (normalized === undefined || !linuxPathContains(normalized, input.marker.cwd)) {
+    if (normalized === undefined || !linuxPathContains(normalizeLinuxPath(normalized), normalizeLinuxPath(markerCwd))) {
       return {
         ok: false,
         code: "WSL_WORKSPACE_REMOTE_CWD_INVALID",
-        detail: `execution host "${input.host}" selected remote cwd ${JSON.stringify(remoteCwd)}, which is not inside remote-workspace root ${JSON.stringify(input.marker.cwd)}`,
+      detail: `execution host "${input.host}" selected remote cwd ${JSON.stringify(remoteCwd)}, which is not inside remote-workspace root ${JSON.stringify(markerCwd)}`,
         remedy: "choose a directory inside the remote-workspace marker's root on the same WSL host",
       };
     }
   }
-  return { ok: true, distro: input.hostDistro ?? markerHostDistro ?? "", workspaceLinuxPath: input.marker.cwd };
+  return { ok: true, distro: input.hostDistro ?? markerHostDistro ?? "", workspaceLinuxPath: normalizeLinuxPath(markerCwd) };
 }

@@ -1,11 +1,3 @@
-/**
- * Opt-in authenticated HTTP endpoint for the future "Remote WSL workspace"
- * wizard. It creates only the local placeholder/marker; the client still calls
- * the official workspaces.create({path}) with the returned path to register it.
- * The row is not part of the shipped default composition.
- *
- * @module dsh-plugin-wsl-env/remote-workspace-entry-route
- */
 import z from "@deepseek-ai/schemastery";
 export declare const name = "wsl-remote-workspaces";
 export declare const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";

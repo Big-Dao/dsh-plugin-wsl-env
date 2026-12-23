@@ -6,9 +6,9 @@
  *
  * @module dsh-plugin-wsl-env/remote-workspace-entry
  */
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { isAbsolute, join, posix } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { link, lstat, mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
+import { isAbsolute, join, posix, relative } from "node:path";
 import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 
 export { defaultRemoteWorkspaceStore, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
@@ -52,9 +52,19 @@ export function planRemoteWorkspaceEntry(input: { readonly store: string; readon
   const remoteCwd = normalized === undefined ? undefined : (posix.normalize(normalized).replace(/\/+$/u, "") || "/");
   if (remoteCwd === undefined || remoteCwd === "/") throw new RemoteWorkspaceEntryError("choose a project directory below the distro root", "REMOTE_WORKSPACE_INPUT");
   const directory = posix.basename(remoteCwd);
-  if (directory.length === 0 || directory === "." || directory === "..") throw new RemoteWorkspaceEntryError("project directory needs a normal last path segment", "REMOTE_WORKSPACE_INPUT");
+  if (directory.length === 0 || directory === "." || directory === ".."
+    || /[\u0000-\u001f<>:"/\\|?*]/u.test(directory)
+    || /[. ]$/u.test(directory)
+    || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(directory)) {
+    throw new RemoteWorkspaceEntryError("project directory needs a normal last path segment", "REMOTE_WORKSPACE_INPUT");
+  }
   const id = createHash("sha256").update(JSON.stringify([host, remoteCwd])).digest("hex").slice(0, 16);
-  return { id, host, remoteCwd, directory, store, placeholderPath: join(store, id, directory), markerPath: join(store, `${id}.json`) };
+  const placeholderPath = join(store, id, directory);
+  const rel = relative(store, placeholderPath);
+  if (rel !== join(id, directory) || isAbsolute(rel) || rel === ".." || rel.startsWith("..")) {
+    throw new RemoteWorkspaceEntryError("project directory cannot be represented safely inside the workspace store", "REMOTE_WORKSPACE_INPUT");
+  }
+  return { id, host, remoteCwd, directory, store, placeholderPath, markerPath: join(store, `${id}.json`) };
 }
 
 /** Result of placeholder creation; `created: false` means an identical entry already existed. */
@@ -67,38 +77,89 @@ export interface RemoteWorkspaceEntryResult extends RemoteWorkspaceEntryPlan { r
  * @param plan - result of {@link planRemoteWorkspaceEntry}.
  * @returns the plan plus whether this call created new storage.
  */
+/**
+ * Read the marker at `plan.markerPath`. Returns `false` when absent, `true`
+ * when it matches the plan exactly, and throws on any conflicting or corrupt marker.
+ */
+async function readMatchingMarker(plan: RemoteWorkspaceEntryPlan): Promise<boolean> {
+  let existing: string;
+  try {
+    existing = await readFile(plan.markerPath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(existing); } catch { parsed = undefined; }
+  const marker = parsed as Record<string, unknown> | undefined;
+  if (marker?.host !== plan.host || marker?.cwd !== plan.remoteCwd || marker?.directory !== plan.directory) {
+    throw new RemoteWorkspaceEntryError(`remote workspace ${plan.id} already exists with a different mapping`, "REMOTE_WORKSPACE_CONFLICT");
+  }
+  return true;
+}
+
+/**
+ * Create the empty local placeholder and marker for one planned remote project.
+ * Repeating the same request is idempotent; an id collision with a different
+ * mapping is refused without modifying either entry.
+ * @param plan - result of {@link planRemoteWorkspaceEntry}.
+ * @returns the plan plus whether this call created new storage.
+ */
 export async function createRemoteWorkspacePlaceholder(plan: RemoteWorkspaceEntryPlan): Promise<RemoteWorkspaceEntryResult> {
   const text = `${JSON.stringify({ host: plan.host, cwd: plan.remoteCwd, directory: plan.directory })}\n`;
   await mkdir(plan.store, { recursive: true });
-  try {
-    const existing = await readFile(plan.markerPath, "utf8");
-    let parsed: unknown;
-    try { parsed = JSON.parse(existing); } catch { parsed = undefined; }
-    const marker = parsed as Record<string, unknown> | undefined;
-    if (marker?.host !== plan.host || marker?.cwd !== plan.remoteCwd || marker?.directory !== plan.directory) {
-      throw new RemoteWorkspaceEntryError(`remote workspace ${plan.id} already exists with a different mapping`, "REMOTE_WORKSPACE_CONFLICT");
-    }
+  if (await readMatchingMarker(plan)) {
     await mkdir(plan.placeholderPath, { recursive: true });
     return { ...plan, created: false };
-  } catch (error) {
-    if (error instanceof RemoteWorkspaceEntryError) throw error;
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const tmp = `${plan.markerPath}.tmp.${process.pid}.${Date.now()}`;
+  const idDir = join(plan.store, plan.id);
+  let createdIdDir = false;
+  let createdPlaceholder = false;
+  let published = false;
+  const tmp = `${plan.markerPath}.tmp.${process.pid}.${randomUUID()}`;
   try {
+    try {
+      await mkdir(idDir);
+      createdIdDir = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    try {
+      await mkdir(plan.placeholderPath);
+      createdPlaceholder = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const st = await lstat(plan.placeholderPath).catch(() => undefined);
+      if (st === undefined || !st.isDirectory()) {
+        throw new RemoteWorkspaceEntryError(`remote workspace ${plan.id} was created concurrently`, "REMOTE_WORKSPACE_CONFLICT");
+      }
+    }
     await writeFile(tmp, text, { encoding: "utf8", flag: "wx" });
     try {
-      await mkdir(plan.placeholderPath, { recursive: true });
-      await rename(tmp, plan.markerPath);
+      await link(tmp, plan.markerPath);
     } catch (error) {
-      await rm(tmp, { force: true }).catch(() => {});
-      await rm(join(plan.store, plan.id), { recursive: true, force: true }).catch(() => {});
-      throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EXDEV" || code === "EPERM" || code === "ENOTSUP" || code === "ENOSYS") {
+        await writeFile(plan.markerPath, text, { encoding: "utf8", flag: "wx" });
+      } else {
+        throw error;
+      }
     }
+    published = true;
     return { ...plan, created: true };
   } catch (error) {
-    await rm(tmp, { force: true }).catch(() => {});
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new RemoteWorkspaceEntryError(`remote workspace ${plan.id} was created concurrently`, "REMOTE_WORKSPACE_CONFLICT");
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      if (await readMatchingMarker(plan)) {
+        return { ...plan, created: false };
+      }
+      throw new RemoteWorkspaceEntryError(`remote workspace ${plan.id} was created concurrently`, "REMOTE_WORKSPACE_CONFLICT");
+    }
     throw error;
+  } finally {
+    await rm(tmp, { force: true }).catch(() => {});
+    if (!published) {
+      if (createdPlaceholder) await rmdir(plan.placeholderPath).catch(() => {});
+      if (createdIdDir) await rmdir(idDir).catch(() => {});
+    }
   }
 }

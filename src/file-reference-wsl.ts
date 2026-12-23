@@ -66,6 +66,9 @@ export interface WslFileReferenceConfig extends LocalFileReferenceConfig {
   remoteWorkspaceStore?: string;
 }
 
+/** A listing row of a remote-workspace placeholder directory carries the daemon's explicit link flag. */
+type ReferenceDirEntry = FsDirEntry & { readonly symlink?: boolean };
+
 /** The subset of `ctx.fs` the WSL search uses. */
 type ReferenceFs = Pick<FileSystem, "resolve" | "listDir" | "lstat"> & { contains?: FileSystem["contains"] };
 
@@ -108,19 +111,25 @@ export function normalizeDisplaySegments(displayDirectory: string): string[] | u
 }
 
 /**
- * Whether a WSL directory entry is a symlink rather than its advertised kind.
+ * Whether a WSL directory entry is a known symlink rather than its advertised kind.
  * The routed fs follows links in `FsDirEntry.type`/`targetKey`, so a followed
  * link's canonical key differs from the unconverted child path. Upstream's
  * `readdir` Dirent leaves symlinks neither file nor directory; skipping them
  * here preserves that rule and prevents a link from escaping the workspace.
+ * A remote-workspace placeholder row always carries the joined child key, so
+ * only the daemon's explicit `symlink` flag identifies a link there; callers
+ * probe such rows with {@link WslWorkspaceFileSearch.lstatIsLink} instead.
  *
  * @param parent - the directory target that was listed.
  * @param entry - one listed child.
- * @returns true when the child row followed a symlink.
+ * @returns true when the child row is a known symlink, false when it is not,
+ *   and undefined when a placeholder row without the flag still needs a probe.
  */
-function isSymlinkEntry(parent: FsTarget, entry: FsDirEntry): boolean {
+function isSymlinkEntry(parent: FsTarget, entry: ReferenceDirEntry): boolean | undefined {
+  if (entry.symlink === true) return true;
   const coords = uncToPosix(parent.targetKey);
-  if (coords === undefined) return false;
+  // A placeholder root: the row's key cannot reveal a followed link.
+  if (coords === undefined) return entry.symlink === false ? false : undefined;
   const base = coords.linuxPath === "/" ? "" : coords.linuxPath.replace(/\/+$/u, "");
   return String(entry.target.targetKey) !== posixToUnc(coords.distro, `${base}/${entry.name}`);
 }
@@ -273,7 +282,7 @@ export class WslWorkspaceFileSearch {
    * @param root - whether this is the workspace root.
    * @returns the listed rows.
    */
-  private async readEntries(target: FsTarget, signal: AbortSignal, root: boolean): Promise<FsDirEntry[]> {
+  private async readEntries(target: FsTarget, signal: AbortSignal, root: boolean): Promise<ReferenceDirEntry[]> {
     try {
       const entries = await this.fs.listDir(target, signal);
       signal.throwIfAborted();
@@ -282,6 +291,32 @@ export class WslWorkspaceFileSearch {
       signal.throwIfAborted();
       if (root) throw error;
       return [];
+    }
+  }
+
+  /**
+   * Resolve the symlink verdict of one listed row. A UNC row is decided from
+   * its key, a flagged row from its flag, and a placeholder row without a flag
+   * by an `lstat` probe of the entry itself — the probe never follows the
+   * link, so a link out of the workspace is seen and never descended into.
+   *
+   * @param parent - the directory target that was listed.
+   * @param entry - one listed child.
+   * @param relative - the child's path relative to the workspace root.
+   * @param signal - cancellation.
+   * @returns true when the row is a symlink and must be skipped.
+   */
+  private async lstatIsLink(parent: FsTarget, entry: ReferenceDirEntry, relative: string, signal: AbortSignal): Promise<boolean> {
+    const decided = isSymlinkEntry(parent, entry);
+    if (decided !== undefined) return decided;
+    try {
+      const info = await this.fs.lstat(relative, { cwd: this.root }, signal);
+      signal.throwIfAborted();
+      return info?.type === "symlink";
+    } catch {
+      signal.throwIfAborted();
+      // An entry that cannot be probed is not proven to be a plain file: skip it.
+      return true;
     }
   }
 
@@ -296,8 +331,8 @@ export class WslWorkspaceFileSearch {
       const entries = await this.readEntries(directory.target, signal, cursor === 0);
       for (const entry of entries) {
         signal.throwIfAborted();
-        if (isSymlinkEntry(directory.target, entry)) continue;
         const path = directory.relative === "" ? entry.name : `${directory.relative}/${entry.name}`;
+        if (await this.lstatIsLink(directory.target, entry, path, signal)) continue;
         if (entry.type === "directory") {
           if (this.excludedDirectories.has(entry.name)) continue;
           indexed.push({ path, kind: "directory" });
@@ -354,13 +389,18 @@ export class WslWorkspaceFileSearch {
 
   private async listDirectory(displayDirectory: string, fragment: string, signal: AbortSignal): Promise<FileReferenceCandidate[]> {
     if (displayDirectory.split("/").some((segment) => this.excludedDirectories.has(segment))) return [];
+    const segments = normalizeDisplaySegments(displayDirectory);
+    if (segments === undefined) return [];
     const target = await this.resolveDisplayTarget(displayDirectory, signal);
     if (target === undefined) return [];
+    const relative = segments.join("/");
     const entries = await this.readEntries(target, signal, false);
     const candidates: FileReferenceCandidate[] = [];
     for (const entry of entries) {
+      signal.throwIfAborted();
       if (entry.name.startsWith(".") && !fragment.startsWith(".")) continue;
-      if (isSymlinkEntry(target, entry)) continue;
+      const child = relative.length === 0 ? entry.name : `${relative}/${entry.name}`;
+      if (await this.lstatIsLink(target, entry, child, signal)) continue;
       if (entry.type === "directory") {
         if (this.excludedDirectories.has(entry.name)) continue;
         candidates.push({ path: `${displayDirectory}${entry.name}`, kind: "directory" });

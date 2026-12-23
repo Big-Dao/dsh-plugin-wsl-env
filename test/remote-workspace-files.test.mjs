@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import test from "node:test";
 import { ExecHostError } from "@deepseek-ai/dsh-exec-host";
 import { WslRemoteWorkspaceFiles } from "../lib/exec-host-files.js";
@@ -76,7 +76,13 @@ function fakeRegistry(hooks = {}) {
        */
       return async (handle, args, runOptions) => {
         calls.push({ handle, args, options: runOptions });
-        return options.result.parse(await fn(args, { files, signal: runOptions.signal }));
+        const fs = {
+          /** @param {string} p */
+          async realpath(p) { return p; },
+          /** @param {string} p */
+          async lstat(p) { return { isSymbolicLink: () => String(p).endsWith("link") }; },
+        };
+        return options.result.parse(await fn(args, { files, fs, path: { join: posix.join }, signal: runOptions.signal }));
       };
     },
   };
@@ -278,7 +284,7 @@ test("every remote read failure is normalized to the peer filesystem dialect", a
     assert.equal(lstatFailure.message, "sandbox denied");
 
     const exploded = new ExecHostError("read exploded", "EXEC_HOST_RUN_FAILED");
-    const textFailure = await rejected({ readTextError: exploded }, (router) => router.readText(local, { maxBytes: 10, signal: SIGNAL }));
+    const textFailure = await rejected({ readBytesError: exploded }, (router) => router.readText(local, { maxBytes: 10, signal: SIGNAL }));
     assert.ok(textFailure instanceof FsCodedError);
     assert.equal(textFailure.code, "FS_IO_ERROR");
     assert.equal(textFailure.message, 'cannot read "/home/u/project/src/app.ts": read exploded');

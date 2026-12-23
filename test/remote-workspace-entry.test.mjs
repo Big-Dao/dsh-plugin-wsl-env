@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -47,7 +47,7 @@ test("remote workspace entry rejects a malformed marker and cleans up a failed p
     writeFileSync(blocked.placeholderPath, "blocker", "utf8");
     await assert.rejects(() => createRemoteWorkspacePlaceholder(blocked), /created concurrently/u);
     assert.equal(existsSync(blocked.markerPath), false, "no marker was written for the failed placeholder");
-    assert.equal(existsSync(join(store, blocked.id)), false, "the partial placeholder directory was removed");
+    assert.equal(existsSync(join(store, blocked.id)), true, "the pre-existing directory was not recursively wiped");
 
     const collision = planRemoteWorkspaceEntry({ store, host: "wsl-ubuntu", remoteCwd: "/home/andy/collision" });
     const tmpPath = `${collision.markerPath}.tmp.${process.pid}.424242`;
@@ -55,7 +55,9 @@ test("remote workspace entry rejects a malformed marker and cleans up a failed p
     Date.now = () => 424242;
     try {
       mkdirSync(tmpPath, { recursive: true });
-      await assert.rejects(() => createRemoteWorkspacePlaceholder(collision), /created concurrently/u);
+      const result = await createRemoteWorkspacePlaceholder(collision);
+      assert.equal(result.created, true, "random temp marker names never collide with a stale timestamp entry");
+      assert.deepEqual(readdirSync(store).filter((name) => name.startsWith(`${collision.id}.json.tmp.`) && name !== `${collision.id}.json.tmp.${process.pid}.424242`), []);
     } finally {
       Date.now = realNow;
     }

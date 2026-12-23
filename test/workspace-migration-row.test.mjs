@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apply, WorkspaceMigrationService } from "../lib/workspace-migration.js";
+import { apply, WorkspaceMigrationBusyError, WorkspaceMigrationService } from "../lib/workspace-migration.js";
 import {
   readMigrationJournal, readMigrationRequests, workspaceMigrationPaths,
   writeMigrationJournal, writeMigrationRequests,
@@ -328,7 +328,12 @@ test("retry reports busy when no WSL host is ready before the deadline", async (
     const service = new WorkspaceMigrationService(ctx, {
       autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: store,
     }, { paths, now: () => new Date("2026-12-24T00:00:00.000Z"), readinessTimeoutMs: 10 });
-    await assert.rejects(service.retry(["ws-1"]), /busy/u);
+    await assert.rejects(service.retry(["ws-1"]), (error) => {
+      assert.ok(error instanceof WorkspaceMigrationBusyError);
+      assert.equal(error.code, "WORKSPACE_MIGRATION_BUSY");
+      assert.match(error.message, /busy/u);
+      return true;
+    });
     assert.equal(readMigrationJournal(paths.state), undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });

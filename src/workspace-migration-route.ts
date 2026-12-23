@@ -5,7 +5,7 @@
  *
  * @module dsh-plugin-wsl-env/workspace-migration-route
  */
-import type { WorkspaceMigrationService } from "./workspace-migration.js";
+import { WorkspaceMigrationBusyError, type WorkspaceMigrationService } from "./workspace-migration.js";
 
 export const name = "wsl-workspace-migration-route";
 
@@ -25,6 +25,13 @@ const json = (body: unknown, status = 200): Response => Response.json(body, {
   status,
   headers: { "cache-control": "no-store" },
 });
+
+const failure = (error: unknown): Response => {
+  if (error instanceof WorkspaceMigrationBusyError) {
+    return json({ ok: false, code: error.code, error: error.message }, 503);
+  }
+  return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500);
+};
 
 async function jsonBody(request: Request): Promise<Record<string, unknown> | undefined> {
   if (request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") return undefined;
@@ -51,7 +58,7 @@ export function createWorkspaceMigrationHandlers(lookup: () => WorkspaceMigratio
       try {
         return json({ ok: true, status: await current.retry(workspaceIds) });
       } catch (error) {
-        return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500);
+        return failure(error);
       }
     },
     async rollback(request: Request): Promise<Response> {
@@ -64,7 +71,7 @@ export function createWorkspaceMigrationHandlers(lookup: () => WorkspaceMigratio
       try {
         return json({ ok: true, status: await current.rollback(body.workspaceId) });
       } catch (error) {
-        return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500);
+        return failure(error);
       }
     },
   };

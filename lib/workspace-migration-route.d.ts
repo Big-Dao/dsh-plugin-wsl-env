@@ -5,7 +5,7 @@
  *
  * @module dsh-plugin-wsl-env/workspace-migration-route
  */
-import type { WorkspaceMigrationService } from "./workspace-migration.js";
+import { type WorkspaceMigrationService } from "./workspace-migration.js";
 export declare const name = "wsl-workspace-migration-route";
 interface ContextFace {
     get?: (name: string) => unknown;

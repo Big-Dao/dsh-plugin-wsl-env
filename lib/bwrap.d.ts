@@ -44,15 +44,33 @@ export interface BwrapDenyMasks {
  * tmpfs, which dies with the namespace.
  */
 export declare const AGENT_PRIVATE_RUN_DIR = "/tmp/.dsh-wsl-agent";
+/**
+ * The `read-only` session runtime's private run directory. Under `--ro-bind /
+ * /` bwrap cannot mkdir a new directory on `/tmp` (`Can't mkdir ...: Read-only
+ * file system`), so mounting `--tmpfs /tmp/...` fails on a clean distro unless
+ * a writable `/tmp` run happened to create it first. `/dev/shm` already exists
+ * as a directory inside bwrap's OWN fresh `/dev` tmpfs (`--dev /dev`), so a
+ * tmpfs mounted here needs no host directory, shadows no user files, and is
+ * private to this runtime's namespace.
+ */
+export declare const AGENT_READONLY_PRIVATE_RUN_DIR = "/dev/shm/.dsh-wsl-agent";
 /** Profile options shared by the two confinement sites. */
 export interface BwrapProfileOptions {
     /**
      * Mount a private tmpfs at this path for a RESIDENT's run directory (the
      * script snapshot its filesystem workers execute, their argv files, the
-     * staging pointer). Inert under `read-only` (no resident runs there). The
+     * staging pointer) under `workspace-write`. Inert under `read-only` (see
+     * {@link readOnlyPrivateRunDir}); unused under `danger-full-access`. The
      * caller forwards the same path to the script as `DSH_AGENT_RUN_DIR`.
      */
     privateRunDir?: string;
+    /**
+     * Mount a private tmpfs at this path under `read-only` for a session
+     * resident's run directory. Must sit under a directory bwrap itself mounts
+     * writable (such as `/dev/shm` inside its own `/dev` tmpfs), because the
+     * read-only root cannot create mount points on `/tmp`.
+     */
+    readOnlyPrivateRunDir?: string;
     /**
      * Shadow the Windows drives under `/mnt` with an empty tmpfs while keeping
      * WSL's generated `/mnt/wsl/resolv.conf` readable inside the profile.

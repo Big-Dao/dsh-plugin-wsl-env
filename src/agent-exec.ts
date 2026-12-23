@@ -24,8 +24,9 @@
  * agent path keeps it too. The agent answers a stopped request once more —
  * the command is dead by then and its whole capture rides that RES — and
  * the handle waits a bounded grace for that answer instead of rejecting at
- * the abort. Only a caller's own cancellation rejects at once, as upstream's
- * does.
+ * the abort. A caller's own cancellation also settles as a resolved result
+ * (`aborted: true`, `timedOut: false`, `exitCode: null`, `signal: "SIGTERM"`
+ * when the stop killed it), matching `executeOneShot`'s cancellation shape.
  *
  * Pure shaping over an injected runner, so the handle semantics are
  * unit-testable without a distro.
@@ -177,7 +178,7 @@ function memoryReader(buffer: Buffer): OutputReader {
  * @returns the execution handle (`status`, `exitCode`, `signal`, `observed`,
  *   `done`, `readOutput`, `kill`, `result`).
  */
-export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, maxOutputBytes = 0, env, signal, finalAnswerGraceMs, onStarted, onSettled }: {
+export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, onExpiry = "kill", stdin, maxOutputBytes = 0, env, signal, finalAnswerGraceMs, onStarted, onSettled }: {
   /**
    * The {@link WslAgent}-like runner: `exec` accepting
    * `{cwd, argv, timeoutMs, env, signal}` and resolving `{exitCode, stdout, stderr}`;
@@ -190,9 +191,21 @@ export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, maxOutpu
   argv: string[],
   /**
    * Whole-command budget; the agent TERMs at the ceiling second and KILLs
-   * after its grace.
+   * after its grace. Disarmed when `onExpiry` is `"none"`; `result()` still
+   * echoes this value as `timeoutMs`.
    */
   timeoutMs?: number,
+  /**
+   * Expiry policy: `"kill"` (default) enforces `timeoutMs`; `"none"` passes
+   * timeout 0 to the agent (no in-distro timeout, no host budget timer) and
+   * only echoes `timeoutMs` in the settled result, as `executeOneShot` does.
+   */
+  onExpiry?: "kill" | "none",
+  /**
+   * The command's entire stdin (UTF-8 bytes of the spec's `stdin` string);
+   * the child sees EOF at the payload's end. Omitted leaves stdin closed.
+   */
+  stdin?: Uint8Array,
   /**
    * Per-stream capture ceiling the agent enforces; the handle reports a cut
    * stream as `truncated: true`.
@@ -225,7 +238,20 @@ export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, maxOutpu
   let timedOut = false;
   let killed = false;
   let callerAborted = false;
-  const onCallerAbort = () => { callerAborted = true; controller.abort(signal?.reason); };
+  const budgetMs = onExpiry === "none" ? 0 : timeoutMs;
+  let budgetTimer: NodeJS.Timeout | undefined;
+  const disarmBudget = () => {
+    if (budgetTimer !== undefined) clearTimeout(budgetTimer);
+    budgetTimer = undefined;
+  };
+  const onCallerAbort = () => {
+    // First cause wins: a caller signal arriving after our timeout or kill()
+    // must not reclassify a timed-out or killed run as `aborted`.
+    if (killed || timedOut || callerAborted) return;
+    callerAborted = true;
+    disarmBudget();
+    controller.abort(signal?.reason);
+  };
   if (signal) {
     // An already-aborted caller must not run the command: forward the abort
     // into the controller the agent reads, exactly as search-exec and
@@ -236,34 +262,34 @@ export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, maxOutpu
   // The budget starts at the agent's dequeue ACK, mirroring the agent-side
   // watchdog: time spent queued behind an earlier request never spends this
   // command's budget.
-  let budgetTimer: NodeJS.Timeout | undefined;
   const armBudget = () => {
-    if (timeoutMs <= 0 || budgetTimer !== undefined) return;
+    if (budgetMs <= 0 || budgetTimer !== undefined || controller.signal.aborted) return;
     budgetTimer = setTimeout(() => {
+      if (killed || callerAborted || controller.signal.aborted) return;
       timedOut = true;
       controller.abort(new Error(BASH_TIMEOUT_REASON));
-    }, timeoutMs);
+    }, budgetMs);
     budgetTimer.unref?.();
   };
 
   // An already-aborted caller must not pay the resident boot: agent.exec's
   // first step awaits the start, so between the abort and the refusal sat a
   // cold wsl.exe and the whole handshake — the wasted-work residue behind
-  // #108's fix (#132). The short-circuit settles exactly as a mid-run abort
-  // would: the caller's reason propagates through result(), the handle reads
-  // killed, and nothing is dispatched.
+  // #108's fix (#132). The short-circuit settles as a stopped command without
+  // dispatching anything, and `callerAborted` classifies it as `aborted: true`.
   const settle: Promise<SettledExec> = signal?.aborted === true
     ? Promise.resolve({ ok: false, error: signal.reason instanceof Error ? signal.reason : new Error("aborted") })
     : agent.exec({
       cwd,
       argv,
-      timeoutMs,
+      timeoutMs: budgetMs,
       maxOutputBytes,
       env,
+      ...(stdin === undefined ? {} : { stdin }),
       signal: controller.signal,
       onAck: armBudget,
       ...(finalAnswerGraceMs === 0 ? {} : { finalAnswerGraceMs: finalAnswerGraceMs ?? FINAL_ANSWER_GRACE_MS }),
-      ownAbort: () => timedOut || killed,
+      ownAbort: () => timedOut || killed || callerAborted,
     }).then(
     (result) => ({ ok: true, result }),
     (error: unknown) => {
@@ -294,7 +320,7 @@ export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, maxOutpu
 
   let settleError: unknown;
   const done = settle.then(({ ok, result, error }) => {
-    if (budgetTimer !== undefined) clearTimeout(budgetTimer);
+    disarmBudget();
     signal?.removeEventListener("abort", onCallerAbort);
     if (ok) {
       stdout = result.stdout;
@@ -305,16 +331,18 @@ export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, maxOutpu
       // exit keeps its code.
       if (timedOut || killed || callerAborted) exitOutcome = { exitCode: null, signal: "SIGTERM" };
       else exitOutcome = { exitCode: result.exitCode, signal: null };
-    } else if (timedOut || killed) {
-      // OUR kill (the in-distro timeout or kill()): the agent's rejection is
-      // the abort plumbing, not a failure — settle as the killed outcome the
-      // one-shot path reports for the same situation.
+    } else if (timedOut || killed || callerAborted) {
+      // OUR stop (the in-distro timeout, kill(), or the caller's AbortSignal):
+      // the agent's rejection is the abort plumbing, not a failure — settle as
+      // the killed outcome the one-shot path reports for the same situation.
+      // For `callerAborted` `result()` then reports `aborted: true` and
+      // `timedOut: false` instead of rejecting with an AbortError.
       stdout = Buffer.alloc(0);
       stderr = Buffer.alloc(0);
     } else {
-      // The caller's cancellation rejections propagate (upstream keeps
-      // cancellation as a rejection), as does a genuinely out-of-service
-      // agent — that one is the executor's fallback cue.
+      // A genuinely out-of-service agent propagates — that one is the
+      // executor's fallback cue — and other transport failures keep their
+      // own error as infrastructure failures.
       settleError = error;
     }
     return exitOutcome;
@@ -357,11 +385,12 @@ export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, maxOutpu
       // observed to die — the second kill() must already be a no-op.
       proc.status = "killed";
       killed = true;
+      disarmBudget();
       controller.abort(new Error("killed"));
       return true;
     },
     result() {
-      return done.then(() => {
+      return proc.done.then(() => {
         // The spawn-equivalent failure (the agent being out) rejects here,
         // exactly like upstream's `running.done` rejection carried by result().
         if (settleError !== undefined) throw settleError;

@@ -20,11 +20,11 @@
  * and every process it spawns — carries it in `/proc/<pid>/environ`. The
  * controller's 30 s retention poll then asks the resident agent to count the
  * marked processes: exactly one (the shell alone, at its prompt) is IDLE;
- * more than one (a command, a pipeline, a nested shell is running) is BUSY;
- * none at all defers to the shipped handle (the shell has exited; its own
- * exit bookkeeping is more precise than this scan). The agent being out
- * yields `unknown` — the same never-reclaim posture as before, which is the
- * safe direction: a probe that cannot answer must not authorize a close.
+ * more than one (a command, a pipeline, a nested shell is running) is BUSY.
+ * Zero matches, a non-numeric count, or a failed grep answer `unknown`: without
+ * the one marked shell in view the probe cannot tell an idle prompt from a
+ * missing marker or unreadable `/proc` (`hidepid`), and `unknown` never
+ * authorizes a close. The agent being out yields `unknown` for the same reason.
  *
  * Pure builders and a transparent proxy here; the agent wiring lives in the
  * subprocess provider.
@@ -62,7 +62,9 @@ export interface SubprocessTerminalActivity {
  * exports would be invisible, and exec-time inheritance is the signal.
  *
  * The marker check reads the NUL-separated environ through `tr`, which is why
- * the id is passed as `$1` rather than interpolated into the script.
+ * the id is passed as `$1` rather than interpolated into the script, and `grep`
+ * gets `-F -c -x --` (fixed string, whole line, end of options) so a hostile or
+ * unusual id can never become a regex or a grep flag.
  *
  * @param terminalId - the `DSH_TERMINAL_ID` value one terminal was launched with.
  * @returns the agent `exec` target: the probe script with the id as `$1`.
@@ -75,10 +77,10 @@ export declare function terminalActivityProbe(terminalId: string): {
  * Parse the probe's stdout into an activity state.
  *
  * @param stdout - the probe's raw stdout.
- * @returns `"busy"` or `"idle"` as the probe reported, or undefined when the
- *   output is anything else (the caller answers `unknown`).
+ * @returns `"busy"`, `"idle"` or `"unknown"` as the probe reported, or undefined
+ *   when the output is anything else (the caller answers `unknown`).
  */
-export declare function parseTerminalActivity(stdout: string | Buffer): "busy" | "idle" | undefined;
+export declare function parseTerminalActivity(stdout: string | Buffer): "busy" | "idle" | "unknown" | undefined;
 /**
  * Wrap a terminal handle so its activity is observed inside the distro.
  *

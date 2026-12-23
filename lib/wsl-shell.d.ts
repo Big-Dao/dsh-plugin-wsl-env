@@ -937,8 +937,10 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * The agent-backed execution path: one long-lived in-distro process, the
      * confinement argv unchanged, the handle shape unchanged. An
      * {@link AgentUnavailableError} for a command the resident never took
-     * settles the handle with the one-shot retry instead; one for a command
-     * that was in flight when the resident was lost propagates.
+     * retries on the one-shot path behind one unified handle proxy — unless
+     * `sessionSandbox: true` made the session scope mandatory, in which case
+     * the failure surfaces instead of dropping the scope. One for a command
+     * that was in flight when the resident was lost also propagates.
      *
      * @param resolved - the resolved spec from {@link WslShellExecutor.execute}.
      * @param distro - the resolved distro name.

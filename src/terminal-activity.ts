@@ -20,11 +20,11 @@
  * and every process it spawns — carries it in `/proc/<pid>/environ`. The
  * controller's 30 s retention poll then asks the resident agent to count the
  * marked processes: exactly one (the shell alone, at its prompt) is IDLE;
- * more than one (a command, a pipeline, a nested shell is running) is BUSY;
- * none at all defers to the shipped handle (the shell has exited; its own
- * exit bookkeeping is more precise than this scan). The agent being out
- * yields `unknown` — the same never-reclaim posture as before, which is the
- * safe direction: a probe that cannot answer must not authorize a close.
+ * more than one (a command, a pipeline, a nested shell is running) is BUSY.
+ * Zero matches, a non-numeric count, or a failed grep answer `unknown`: without
+ * the one marked shell in view the probe cannot tell an idle prompt from a
+ * missing marker or unreadable `/proc` (`hidepid`), and `unknown` never
+ * authorizes a close. The agent being out yields `unknown` for the same reason.
  *
  * Pure builders and a transparent proxy here; the agent wiring lives in the
  * subprocess provider.
@@ -66,20 +66,44 @@ export interface SubprocessTerminalActivity {
  * exports would be invisible, and exec-time inheritance is the signal.
  *
  * The marker check reads the NUL-separated environ through `tr`, which is why
- * the id is passed as `$1` rather than interpolated into the script.
+ * the id is passed as `$1` rather than interpolated into the script, and `grep`
+ * gets `-F -c -x --` (fixed string, whole line, end of options) so a hostile or
+ * unusual id can never become a regex or a grep flag.
  *
  * @param terminalId - the `DSH_TERMINAL_ID` value one terminal was launched with.
  * @returns the agent `exec` target: the probe script with the id as `$1`.
  */
 export function terminalActivityProbe(terminalId: string): { cwd: string, argv: string[] } {
   // One pass over every environ, not two forks per /proc entry: the stream is
-  // concatenated, NULs become newlines, and grep counts the exact lines —
-  // more than one match is "busy". The per-entry loop measured 90-160 ms at
-  // 112 processes; this reads in under 10.
+  // concatenated, NULs become newlines, and grep counts the exact lines.
+  // Exactly 1 is "idle" (the shell alone) and >1 is "busy". Anything else —
+  // 0 (marker absent, shell gone, or hidepid hiding every environ), non-digits,
+  // or grep exiting above 1 (exit 1 is only "no match"; exit 2 is a real read
+  // error) — is "unknown", which never authorizes closing the terminal.
   const script = [
     "id=$1",
-    'n=$(cat /proc/[0-9]*/environ 2>/dev/null | tr "\\000" "\\n" | grep -c -x "DSH_TERMINAL_ID=$id" || true)',
-    '[ "${n:-0}" -gt 1 ] && echo busy || echo idle',
+    'if [ -z "$id" ]; then',
+    "  echo unknown",
+    "else",
+    '  n=$(cat /proc/[0-9]*/environ 2>/dev/null | tr "\\000" "\\n" | grep -F -c -x -- "DSH_TERMINAL_ID=$id" 2>/dev/null)',
+    "  rc=$?",
+    '  if [ "$rc" -gt 1 ] 2>/dev/null; then',
+    "    echo unknown",
+    "  else",
+    '    case "$n" in',
+    "      ''|*[!0-9]*) echo unknown ;;",
+    "      *)",
+    '        if [ "$n" -gt 1 ] 2>/dev/null; then',
+    "          echo busy",
+    '        elif [ "$n" -eq 1 ] 2>/dev/null; then',
+    "          echo idle",
+    "        else",
+    "          echo unknown",
+    "        fi",
+    "        ;;",
+    "    esac",
+    "  fi",
+    "fi",
   ].join("\n");
   return { cwd: "/", argv: ["sh", "-c", script, "sh", terminalId] };
 }
@@ -88,12 +112,12 @@ export function terminalActivityProbe(terminalId: string): { cwd: string, argv: 
  * Parse the probe's stdout into an activity state.
  *
  * @param stdout - the probe's raw stdout.
- * @returns `"busy"` or `"idle"` as the probe reported, or undefined when the
- *   output is anything else (the caller answers `unknown`).
+ * @returns `"busy"`, `"idle"` or `"unknown"` as the probe reported, or undefined
+ *   when the output is anything else (the caller answers `unknown`).
  */
-export function parseTerminalActivity(stdout: string | Buffer): "busy" | "idle" | undefined {
+export function parseTerminalActivity(stdout: string | Buffer): "busy" | "idle" | "unknown" | undefined {
   const text = String(stdout).trim();
-  if (text === "busy" || text === "idle") return text;
+  if (text === "busy" || text === "idle" || text === "unknown") return text;
   return undefined;
 }
 

@@ -72,6 +72,7 @@ try {
     let extractorArgv;
     await installElectronArchiveExtractor({
       distro: "Debian",
+      autoInstallSystemLibs: true,
       run: async (argv) => {
         extractorArgv = argv;
         const script = argv.at(-1) ?? "";
@@ -97,6 +98,7 @@ try {
   let dependencyArgv;
   await installElectronRuntimeDependencies({
     distro: "Debian",
+    autoInstallSystemLibs: true,
     run: async (argv) => {
       dependencyArgv = argv;
       const script = argv.at(-1) ?? "";

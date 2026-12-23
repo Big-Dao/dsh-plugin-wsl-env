@@ -14,7 +14,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -24,6 +24,7 @@ import {
   AGENT_NAME,
   PROTOCOL_VERSION,
   decodeB64,
+  encodeB64,
   encodeExecFrame,
   encodeFsFrame,
   encodeFsbFrame,
@@ -511,6 +512,129 @@ test("shell and native residents agree across wire protocol and filesystem corpu
 
       const unknown = await sess.fs("bogus-op", [work]);
       assert.equal(unknown.reason, "protocol", `${label} unknown fs op`);
+    }
+
+    // 4b. Issue #171 item 4 dual-end parity: SETENV hygiene, strict cwd base64,
+    // directory/symlink-safe write replace, non-following move lstat and mode,
+    // and fail-closed realpath errors (EACCES/ENOTDIR/ELOOP vs ENOENT walk).
+    for (const [label, sess, work] of /** @type {Array<[string, AgentSession, string]>} */ ([["shell", shell, shellWork], ["native", native, nativeWork]])) {
+      for (const badKey of ["IFS", "PWD", "OLDPWD", "SHELLOPTS", "BASHOPTS"]) {
+        const refusedKey = await sess.sendProtocolExpectError(`SETENV|${badKey}|${encodeB64("x")}`);
+        assert.equal(refusedKey, "protocol", `${label} SETENV refuses shell-reserved key ${badKey}`);
+      }
+      const nulValueRefusal = await sess.sendProtocolExpectError(`SETENV|PARITY_NUL|${encodeB64(Buffer.from([0x61, 0x00, 0x62]))}`);
+      assert.equal(nulValueRefusal, "protocol", `${label} SETENV refuses a NUL-bearing value`);
+
+      // Internal-looking names are stored as child env only: they must not
+      // clobber the resident's own TMPDIR_AGENT/IFS or later requests.
+      sess.setEnv("TMPDIR_AGENT", join(work, "child-sentinel-tmpdir"));
+      sess.setEnv("PARITY_TOKEN", "second-value");
+      sess.setEnv("PARITY_SPACED", "a b\t*c=d'\"$HOME -n");
+      const envProbe = await sess.exec(work, ["sh", "-c", 'printf "%s|%s|%s" "$PARITY_TOKEN" "$TMPDIR_AGENT" "$PARITY_SPACED"']);
+      assert.equal(envProbe.exitCode, 0, `${label} env probe exec exit`);
+      assert.equal(envProbe.stdout.toString("utf8"), `second-value|${join(work, "child-sentinel-tmpdir")}|a b\t*c=d'"$HOME -n`, `${label} SETENV overrides for child only with exact value bytes`);
+
+      // Malformed and NUL-bearing cwd base64 refuse as `cwd` without running,
+      // and still consume argv + stdin lines (stdin payload spells SHUTDOWN).
+      for (const [tag, badCwdB64] of [["b64", "!!!not-base64!!!"], ["nul", encodeB64(Buffer.from("/tmp\0evil", "latin1"))]]) {
+        const badCwdId = `cwdbad-${tag}-${label}`;
+        const marker = join(work, `must-not-run-${tag}-${label}`);
+        const rawFrame = [
+          `EXEC|${badCwdId}|${badCwdB64}|0|3|0|1`,
+          encodeB64("sh"),
+          encodeB64("-c"),
+          encodeB64(`touch "${marker}"`),
+          encodeB64("SHUTDOWN\n"),
+        ];
+        await assert.rejects(sess.sendRequest(rawFrame, badCwdId), /^Error: cwd:/u, `${label} ${tag} cwd refused as cwd error`);
+        await sess.ping();
+        assert.equal(existsSync(marker), false, `${label} ${tag} bad cwd never ran the command`);
+      }
+
+      // fs_write replace onto a real directory refuses `io` (FS_IO_ERROR) and
+      // moves nothing inside it; onto a symlink-to-dir replaces the link itself.
+      const realDir = join(work, `replace-dir-${label}`);
+      mkdirSync(realDir);
+      writeFileSync(join(realDir, "keep.txt"), "keep");
+      const dirWrite = await sess.fs("write", [realDir, "644", "replace", "-", "intruder"]);
+      assert.equal(dirWrite.exitCode, 1, `${label} write replace directory fails`);
+      assert.equal(dirWrite.reason, "io", `${label} write replace directory reason`);
+      assert.deepEqual(readdirSync(realDir), ["keep.txt"], `${label} nothing moved into the target directory`);
+      assert.equal(readFileSync(join(realDir, "keep.txt"), "utf8"), "keep");
+      assert.equal(readdirSync(work).filter((name) => name.includes(".tmpdir")).length, 0, `${label} no leftover staging dirs`);
+
+      const dirLinkWrite = join(work, `replace-dir-link-${label}`);
+      symlinkSync(realDir, dirLinkWrite);
+      const linkWrite = await sess.fs("write", [dirLinkWrite, "644", "replace", "-", "replaced-link"]);
+      assert.equal(linkWrite.exitCode, 0, `${label} write replace onto symlink-to-dir replaces the link: ${linkWrite.stderr.toString("utf8")}`);
+      assert.equal(parseStatFields((await sess.fs("lstat", [dirLinkWrite])).stdout.toString("utf8")).type, "f");
+      assert.equal(readFileSync(dirLinkWrite, "utf8"), "replaced-link");
+      assert.deepEqual(readdirSync(realDir), ["keep.txt"], `${label} linked directory target was never descended into`);
+
+      // fs_move on symlinks: no chmod following onto the target, and post-move
+      // record is lstat (`l`) even for a dangling symlink.
+      const modeTarget = join(work, `mode-target-${label}.txt`);
+      writeFileSync(modeTarget, "body");
+      chmodSync(modeTarget, 0o644);
+      const fileLink = join(work, `mode-link-${label}`);
+      symlinkSync(modeTarget, fileLink);
+      const fileLinkV = parseStatFields((await sess.fs("lstat", [fileLink])).stdout.toString("utf8")).version;
+      const movedFileLinkDst = join(work, `mode-link-moved-${label}`);
+      const mvLink = await sess.fs("move", [fileLink, movedFileLinkDst, "600", "replace", fileLinkV, "-"]);
+      assert.equal(mvLink.exitCode, 0, `${label} move symlink failed: ${mvLink.stderr.toString("utf8")}`);
+      assert.equal(parseStatFields(mvLink.stdout.toString("utf8")).type, "l", `${label} move returns lstat link row`);
+      assert.equal(parseStatFields((await sess.fs("stat", [modeTarget])).stdout.toString("utf8")).mode, "644", `${label} move mode never chmodded the link target`);
+
+      const dangLink = join(work, `dang-link-${label}`);
+      symlinkSync("missing-target-171", dangLink);
+      const dangV = parseStatFields((await sess.fs("lstat", [dangLink])).stdout.toString("utf8")).version;
+      const movedDangDst = join(work, `dang-link-moved-${label}`);
+      const mvDang = await sess.fs("move", [dangLink, movedDangDst, "600", "replace", dangV, "-"]);
+      assert.equal(mvDang.exitCode, 0, `${label} dangling symlink move must succeed once committed: ${mvDang.stderr.toString("utf8")}`);
+      assert.equal(parseStatFields(mvDang.stdout.toString("utf8")).type, "l");
+      assert.equal(readlinkSync(movedDangDst), "missing-target-171");
+
+      const dangBatchSrc = join(work, `dang-batch-src-${label}`);
+      symlinkSync("also-missing-171", dangBatchSrc);
+      const dangBatchDst = join(work, `dang-batch-dst-${label}`);
+      const batchMv = parseBatchOutput((await sess.fsb([{ op: "move", args: [dangBatchSrc, dangBatchDst, "600", "replace", "-", "-"] }])).stdout.toString("utf8"));
+      assert.equal(batchMv[0]?.ok, true, `${label} FSB dangling symlink move ok`);
+      assert.equal(parseStatFields(batchMv[0]?.body ?? "").type, "l", `${label} FSB move lstat row`);
+
+      // fs_realpath: ENOTDIR/ELOOP (and EACCES when non-root) fail closed, ENOENT walks.
+      const plainFile = join(work, `plain-realpath-${label}.txt`);
+      writeFileSync(plainFile, "x");
+      const rpNotDir = await sess.fs("realpath", [join(plainFile, "child")]);
+      assert.equal(rpNotDir.exitCode, 1, `${label} realpath through a file fails`);
+      assert.equal(rpNotDir.reason, "notdir", `${label} realpath ENOTDIR reason`);
+
+      const loopA = join(work, `loop-a-${label}`);
+      const loopB = join(work, `loop-b-${label}`);
+      symlinkSync(loopB, loopA);
+      symlinkSync(loopA, loopB);
+      const rpLoop = await sess.fs("realpath", [loopA]);
+      assert.equal(rpLoop.exitCode, 1, `${label} realpath loop fails`);
+      assert.equal(rpLoop.reason, "loop", `${label} realpath ELOOP reason`);
+
+      const lockedDir = join(work, `locked-rp-${label}`);
+      mkdirSync(lockedDir);
+      chmodSync(lockedDir, 0o000);
+      try {
+        if (typeof process.getuid !== "function" || process.getuid() !== 0) {
+          const rpPerm = await sess.fs("realpath", [join(lockedDir, "inner")]);
+          assert.equal(rpPerm.exitCode, 1, `${label} realpath EACCES fails`);
+          assert.equal(rpPerm.reason, "perm", `${label} realpath EACCES reason`);
+        }
+      } finally {
+        chmodSync(lockedDir, 0o755);
+      }
+
+      const rpMissingDeep = await sess.fs("realpath", [join(work, "no-such-dir-171", "child.txt")]);
+      assert.equal(rpMissingDeep.exitCode, 0, `${label} ENOENT realpath still walks`);
+      assert.equal(rpMissingDeep.stdout.toString("utf8"), join(realpathSync(work), "no-such-dir-171", "child.txt"));
+
+      const batchRp = parseBatchOutput((await sess.fsb([{ op: "realpath", args: [join(plainFile, "child")] }])).stdout.toString("utf8"));
+      assert.deepEqual([batchRp[0]?.ok, batchRp[0]?.reason], [false, "notdir"], `${label} FSB realpath notdir parity`);
     }
 
     // 5. A frame declaring more items than the protocol cap is a breach: both

@@ -19,6 +19,9 @@
  *   3. every allowlist entry must name a module that still exists, and every
  *      `excludedScripts` entry a file that still exists, so the lists cannot
  *      rot into silent exemptions for renamed files.
+ *   4. the scripts `excludedScripts` names must match the scripts
+ *      `--test-coverage-exclude` actually excludes in package.json's
+ *      `test:coverage` command, in both directions.
  *
  * The global thresholds stay on the command line (Node enforces them); this
  * script only adds what a global number cannot express.
@@ -32,7 +35,7 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import lcovParse from "lcov-parse";
 
@@ -51,9 +54,11 @@ const FLOORS = /** @type {const} */ ({ line: 85, branch: 70, function: 60 });
  *
  * @param {string} path - the temporary lcov file.
  * @param {Set<string>} knownModules - shipped lib/*.js basenames to keep.
+ * @param {string} rootDir - repository root used to resolve lcov paths.
+ * @param {string} libDirectory - absolute path to the shipped lib/ directory.
  * @returns {Promise<Map<string, { file: string, line: number, branch: number, function: number }>>} rows by module basename.
  */
-async function parseReport(path, knownModules) {
+async function parseReport(path, knownModules, rootDir, libDirectory) {
   /** @type {import("lcov-parse").LcovFile[]} */
   const entries = await new Promise((resolve, reject) => {
     lcovParse(path, (error, data) => {
@@ -66,7 +71,10 @@ async function parseReport(path, knownModules) {
   /** @param {{ hit: number, found: number }} block @returns {number} percentage. */
   const percent = (block) => (block.found === 0 ? 100 : (block.hit / block.found) * 100);
   for (const entry of entries) {
-    const name = basename(entry.file);
+    // lcov records name a path, not necessarily a shipped lib/ module: a
+    // same-named test helper or an unrelated directory must not satisfy a
+    // module's row. Resolve each record and keep only files inside lib/.
+    const name = relative(libDirectory, resolve(rootDir, entry.file.replace(/\\/gu, "/"))).replace(/\\/gu, "/");
     if (!knownModules.has(name)) continue;
     // Two records for one basename (a `lib/` module and a same-named test
     // helper, say) would silently overwrite each other; the first wins and
@@ -142,6 +150,99 @@ function violations(rows, libs, allowlist, excludedScripts) {
   return problems;
 }
 
+/**
+ * Translate one coverage-exclude glob into a matcher over repo-relative POSIX
+ * paths. `**` spans directories and `*` stays within one path segment.
+ *
+ * @param {string} pattern - one `--test-coverage-exclude` value.
+ * @returns {RegExp} the matcher.
+ */
+function excludePatternRegExp(pattern) {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\?]/gu, "\\$&");
+  const body = escaped
+    .replace(/\*\*\//gu, "\u0000")
+    .replace(/\*\*/gu, "\u0001")
+    .replace(/\*/gu, "[^/]*")
+    .replace(/\u0000/gu, "(?:.*/)?")
+    .replace(/\u0001/gu, ".*");
+  return new RegExp(`^${body}$`, "u");
+}
+
+/**
+ * List every file under scripts/ as repo-relative POSIX paths.
+ *
+ * @param {string} rootDir - repository root.
+ * @returns {string[]} script files.
+ */
+function listScriptFiles(rootDir) {
+  /** @type {string[]} */
+  const files = [];
+  /** @param {string} directory @param {string} prefix @returns {void} */
+  const walk = (directory, prefix) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const rel = `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) walk(join(directory, entry.name), rel);
+      else if (entry.isFile()) files.push(rel);
+    }
+  };
+  walk(join(rootDir, "scripts"), "scripts");
+  return files;
+}
+
+/**
+ * Read the `--test-coverage-exclude` patterns from package.json's
+ * `test:coverage` script.
+ *
+ * @param {string} rootDir - repository root.
+ * @returns {string[]} exclude patterns, POSIX-separated.
+ */
+function packageCoverageExcludes(rootDir) {
+  const pkg = /** @type {{ scripts?: Record<string, string> }} */ (JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8")));
+  const command = pkg.scripts?.["test:coverage"] ?? "";
+  /** @type {string[]} */
+  const patterns = [];
+  for (const match of command.matchAll(/--test-coverage-exclude(?:=|\s+)(?:'([^']*)'|"([^"]*)"|([^\s'"]+))/gu)) {
+    const value = match[1] ?? match[2] ?? match[3];
+    if (value !== undefined && value.length > 0) patterns.push(value.replace(/\\/gu, "/"));
+  }
+  return patterns;
+}
+
+/**
+ * Compare the scripts package.json's test:coverage command excludes with the
+ * allowlist's `excludedScripts` reasons. Both directions are checked: every
+ * excluded script needs a reason, every reason must name a script that is
+ * actually excluded, and every scripts/ exclusion must match a real file.
+ *
+ * @param {string[]} scriptFiles - every file under scripts/.
+ * @param {string[]} patterns - package.json test:coverage exclude patterns.
+ * @param {Record<string, string>} excludedScripts - allowlist reasons.
+ * @returns {string[]} mismatch messages, empty when the lists agree.
+ */
+function exclusionSyncProblems(scriptFiles, patterns, excludedScripts) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {Set<string>} */
+  const excluded = new Set();
+  for (const pattern of patterns) {
+    if (!pattern.startsWith("scripts/")) continue;
+    const matcher = excludePatternRegExp(pattern);
+    const matched = scriptFiles.filter((file) => matcher.test(file));
+    if (matched.length === 0) {
+      problems.push(`${pattern}: excluded from coverage in package.json test:coverage but matches no script — drop the stale exclusion`);
+      continue;
+    }
+    for (const file of matched) excluded.add(file);
+  }
+  for (const name of Object.keys(excludedScripts)) {
+    if (!excluded.has(name)) problems.push(`${name}: listed in test/coverage-allowlist.json's excludedScripts but package.json test:coverage does not exclude it`);
+  }
+  for (const name of excluded) {
+    if (excludedScripts[name] === undefined) problems.push(`${name}: excluded from coverage by package.json test:coverage but missing from test/coverage-allowlist.json's excludedScripts reasons`);
+  }
+  return problems;
+}
+
 const argv = process.argv.slice(2);
 const separator = argv.indexOf("--");
 const command = separator === -1 ? argv : argv.slice(separator + 1);
@@ -160,6 +261,8 @@ const allowlistFile = /** @type {{ modules?: Record<string, string | { reason?: 
 const allowlist = new Map(Object.entries(allowlistFile.modules ?? {}));
 const excludedScripts = allowlistFile.excludedScripts ?? {};
 const libs = new Set(readdirSync(libDirectory).filter((name) => name.endsWith(".js")));
+const scriptFiles = listScriptFiles(ROOT);
+const coverageExcludes = packageCoverageExcludes(ROOT);
 
 const lcovPath = join(tmpdir(), `dsh-coverage-${process.pid}-${Date.now()}.lcov`);
 const coverageRun = command.includes("--experimental-test-coverage");
@@ -200,7 +303,7 @@ child.on("close", async (code) => {
     let rows = new Map();
     if (existsSync(lcovPath) && readFileSync(lcovPath, "utf8").trim().length > 0) {
       try {
-        rows = await parseReport(lcovPath, libs);
+        rows = await parseReport(lcovPath, libs, ROOT, libDirectory);
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         console.error(`coverage-gate: cannot read the lcov report: ${detail}`);
@@ -213,7 +316,10 @@ child.on("close", async (code) => {
       process.exitCode = 1;
       return;
     }
-    const problems = violations(rows, libs, allowlist, excludedScripts);
+    const problems = [
+      ...violations(rows, libs, allowlist, excludedScripts),
+      ...exclusionSyncProblems(scriptFiles, coverageExcludes, excludedScripts),
+    ];
     console.log(
       `coverage-gate: ${rows.size} of ${libs.size} shipped module(s) measured, ${[...allowlist.values()].filter((entry) => typeof entry === "string").length} allowlisted ` +
         `(floors ${FLOORS.line}/${FLOORS.branch}/${FLOORS.function})`,

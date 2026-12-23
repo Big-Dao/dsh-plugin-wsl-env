@@ -37,6 +37,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { escapeStringLiteralTabs } from "./escape-tabs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -109,13 +110,14 @@ function buildClient(destDir) {
   });
   const first = result.outputFiles?.[0];
   if (first === undefined) throw new Error("build: esbuild emitted no output for client/index.js");
-  const normalized = first.text
-    .replace(/\r\n/g, "\n")
-    .replace(/^(\s*\/\/ )client\\[^\n]*/gm, (line) => line.replace(/\\/g, "/"))
-    // Bundled character-entity tables carry a literal tab in one string
-    // literal. Escaping it keeps the generated file within the repository's
-    // no-tab text rule without changing the runtime value.
-    .replace(/\t/g, "\\t")
+  const normalized = escapeStringLiteralTabs(
+    first.text
+      .replace(/\r\n/g, "\n")
+      .replace(/^(\s*\/\/ )client\\[^\n]*/gm, (line) => line.replace(/\\/g, "/")),
+  )
+    // Bundled character-entity tables carry a literal tab inside an ordinary
+    // string literal. Only that context is escaped (value-preserving); a tab
+    // anywhere else fails the build rather than being rewritten blindly.
     .replace(/[ \t]+$/gm, "");
   writeFileSync(join(destDir, "client.js"), normalized.endsWith("\n") ? normalized : `${normalized}\n`, "utf8");
 }

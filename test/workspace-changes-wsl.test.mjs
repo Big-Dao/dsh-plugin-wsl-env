@@ -66,17 +66,26 @@ test("remote workspace turn events produce a summary and file diff", async () =>
       return async (/** @type {string} */ handle, /** @type {any} */ args, /** @type {any} */ opts) => {
         const env = {
           signal: opts.signal,
+          fs: {
+            /** @param {string} path */
+            async lstat(path) { throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" }); },
+            /** @param {string} path @param {any} _options */
+            async mkdir(path, _options) {},
+            /** @param {string} path @param {any} _content @param {any} _encoding */
+            async writeFile(path, _content, _encoding) {},
+            /** @param {string} path */
+            async readFile(path) { return Buffer.from(""); },
+          },
           async exec(/** @type {string[]} */ argv) {
             const cmd = argv.join(" ");
             const ok = (/** @type {string} */ stdout = "") => ({ exitCode: 0, signal: null, stdout, stderr: "", stdoutTruncated: false, stderrTruncated: false });
             if (cmd.startsWith("mktemp")) return ok("/tmp/dsh-wsl-snapshot-test\n");
-            if (cmd.startsWith("git rev-parse")) return ok("/tmp/repo\n/tmp/repo/.git\n/tmp/repo/.git/objects\n");
-            if (cmd.includes("git write-tree")) return ok(`${snapshots++ === 0 ? A : B}\n`);
-            if (cmd.includes("git update-index")) return { ...ok(), exitCode: 1 };
-            if (cmd.includes("git diff-tree")) return ok("1\t0\tfile.txt\0");
-            if (cmd.includes("git ls-tree")) return ok(`100644 blob ${args.tree === A ? OLD : NEW} 4\tfile.txt\0`);
-            if (cmd.includes("git cat-file -s")) return ok("4\n");
-            if (cmd.includes("git cat-file blob")) return ok(args.oid === OLD ? "old\n" : "new\n");
+            if (cmd.includes("rev-parse")) return ok("/tmp/repo\n/tmp/repo/.git\n/tmp/repo/.git/objects\n");
+            if (cmd.includes("write-tree")) return ok(`${snapshots++ === 0 ? A : B}\n`);
+            if (cmd.includes("diff-tree")) return ok("1\t0\tfile.txt\0");
+            if (cmd.includes("ls-tree")) return ok(`100644 blob ${args.tree === A ? OLD : NEW} 4\tfile.txt\0`);
+            if (cmd.includes("cat-file -s")) return ok("4\n");
+            if (cmd.includes("cat-file blob")) return ok(args.oid === OLD ? "old\n" : "new\n");
             if (cmd.startsWith("rm -rf /tmp/dsh-wsl-snapshot-")) cleanupCalls += 1;
             return ok();
           },

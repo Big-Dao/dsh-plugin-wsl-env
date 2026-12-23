@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   managedElectronBuildForArch,
   managedElectronDownloadUrl,
+  managedElectronCheckScript,
   managedElectronUploadScript,
   installManagedElectron,
   ensureElectronRuntime,
@@ -33,7 +34,10 @@ test("managed Electron installer script verifies digest before extracting the El
   const build = managedElectronBuildForArch("x86_64", "44.11.5");
   const script = managedElectronUploadScript(build);
   assert.match(script, /dsh-managed-electron-cache/u);
-  assert.match(script, /\.cache\/dsh-wsl\/environment\/electron\/44\.11\.5\/linux-x64/u);
+  // The cache path is never spelled literally: it is walked segment by
+  // segment below HOME with a symlink check at every step.
+  assert.match(script, /for dsh_owned_part in \.cache dsh-wsl environment electron 44\.11\.5 linux-x64; do/u);
+  assert.doesNotMatch(script, /"\$HOME\/\.cache/u);
   assert.match(script, /sha256sum "\$tmp"/u);
   assert.match(script, new RegExp(build.sha256, "u"));
   assert.match(script, /unzip -q -o "\$tmp" -d "\$dir"/u);
@@ -45,6 +49,33 @@ test("managed Electron installer script verifies digest before extracting the El
   assert.match(script, /perl -MIO::Uncompress::Unzip/u);
   assert.match(script, /no ZIP extractor is available/u);
   assert.match(script, /exit 73/u);
+});
+
+test("managed Electron check script validates its build and refuses symlinked cache parents", () => {
+  const build = managedElectronBuildForArch("x86_64", "44.11.5");
+  const check = managedElectronCheckScript(build);
+  // Same symlink guard as the upload script, before the cache path is read.
+  assert.match(check, /dsh-managed-electron-cache: refusing symlink path/u);
+  assert.match(check, /for dsh_owned_part in \.cache dsh-wsl environment electron 44\.11\.5 linux-x64; do/u);
+  assert.ok(check.indexOf("refusing symlink path") < check.indexOf('dir="$dsh_owned_cache'), "the guard runs before the cache hit is trusted");
+  assert.ok(check.trimEnd().endsWith(`printf '%s' "$target"; fi`), "a cache miss prints nothing instead of trusting a foreign binary");
+  const upload = managedElectronUploadScript(build);
+  assert.ok(upload.includes(check.slice(0, check.indexOf("dir="))), "both scripts share the guard prologue");
+  // The same argument validation as the upload script: nothing reaches the
+  // shell unvalidated.
+  for (const [field, value] of /** @type {Array<[string, string]>} */ ([
+    ["version", '44.11.5"; touch /tmp/pwned; "'],
+    ["version", "44.11.5/../../x"],
+    ["version", ""],
+    ["target", 'linux-x64"; touch /tmp/pwned; "'],
+    ["target", ""],
+    ["sha256", "abc"],
+  ])) {
+    for (const script of [managedElectronCheckScript, managedElectronUploadScript]) {
+      assert.throws(() => script({ ...build, [field]: value }), /Invalid managed Electron/u, `${field}=${value} via ${script.name}`);
+    }
+  }
+  assert.doesNotThrow(() => managedElectronCheckScript(build));
 });
 
 test("installManagedElectron downloads, verifies, and uploads the exact archive", async () => {

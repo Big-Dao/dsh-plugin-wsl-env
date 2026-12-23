@@ -9,6 +9,24 @@
  * carries explicit GIT_INDEX_FILE/GIT_OBJECT_DIRECTORY and optional locks are
  * disabled so the repository's own index/objects are never modified.
  *
+ * The workspace is untrusted input: its `.git/config` may name a program to
+ * run (`core.fsmonitor`, `filter.<name>.clean/process`, `core.hooksPath`,
+ * `diff.<name>.textconv`). With no sandbox around these calls that program
+ * would execute at every turn boundary, so no git invocation here loads a
+ * config file the workspace controls. System and global config are switched
+ * off (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL=/dev/null`, and `HOME` inside
+ * the scratch directory for git releases older than 2.32); fsmonitor and hooks
+ * are forced off; and the snapshot runs from a private gitdir under the
+ * scratch directory whose config holds only the inert `core.*` basics copied
+ * from the repository (file mode, symlink, case and line-ending handling).
+ * The repository's hooks, filters, fsmonitor, external diff and aliases never
+ * run; the work tree, its `.gitignore` and `.git/info/exclude` still apply.
+ *
+ * Each `execHosts.define` runner is serialized to the daemon as source, so
+ * every runner below is self-contained: nothing outside its own body is in
+ * scope remotely. The shared constants are documented once in
+ * {@link REMOTE_GIT_INVARIANTS} and spelled out identically in each runner.
+ *
  * @module dsh-plugin-wsl-env/remote-git
  */
 import { z as zod } from "zod";
@@ -23,6 +41,11 @@ declare const snapshotSchema: zod.ZodObject<{
 declare const diffSchema: zod.ZodObject<{
     stdout: zod.ZodString;
     truncated: zod.ZodBoolean;
+}, zod.core.$strip>;
+declare const blobSchema: zod.ZodObject<{
+    stdout: zod.ZodString;
+    truncated: zod.ZodBoolean;
+    size: zod.ZodOptional<zod.ZodNumber>;
 }, zod.core.$strip>;
 declare const blobLocationSchema: zod.ZodUnion<readonly [zod.ZodObject<{
     kind: zod.ZodLiteral<"blob">;
@@ -39,6 +62,28 @@ export type RemoteGitSnapshot = zod.infer<typeof snapshotSchema>;
 export type RemoteGitDiff = zod.infer<typeof diffSchema>;
 /** Location of one path in a remote snapshot tree. */
 export type RemoteGitBlobLocation = zod.infer<typeof blobLocationSchema>;
+/**
+ * The repository `core.*` settings copied into the private gitdir: each one
+ * only changes how work-tree files are read into blobs (mode, symlinks, case,
+ * line endings, size thresholds). Nothing here names a program, a path or a
+ * hook; `core.bare`, `core.worktree`, `core.hooksPath`, `core.fsmonitor`,
+ * `core.excludesfile`, `core.sshcommand`, `core.pager` and every non-`core`
+ * section stay out. Exported so tests can pin the allow-list; the runner
+ * carries the same list inline.
+ */
+export declare const INERT_CORE_KEYS: readonly string[];
+/**
+ * The guards every git invocation carries, exported for tests; each runner
+ * spells them out inline because it is serialized as source to the daemon.
+ */
+export declare const REMOTE_GIT_INVARIANTS: Readonly<{
+    /** `env` assignments before `git`: no system or global config, no prompts, no optional locks. */
+    env: string[];
+    /** `-c` guards after `git`: fsmonitor and hooks off even if some config slipped through. */
+    guards: string[];
+    /** Inert `core.*` keys copied into the private gitdir. */
+    inertCoreKeys: readonly string[];
+}>;
 /** Remote snapshot/diff engine bound to one registered execution host. */
 export declare class RemoteGitSnapshots {
     private readonly handle;
@@ -57,11 +102,7 @@ export declare class RemoteGitSnapshots {
     /** Return `git diff-tree --numstat -z` output between two remote snapshots. */
     diffTrees(root: string, before: RemoteGitSnapshot, after: RemoteGitSnapshot, signal: AbortSignal): Promise<RemoteGitDiff>;
     /** Read one snapshot blob on the execution host, capped by maxBytes. */
-    blobText(root: string, snapshot: RemoteGitSnapshot, oid: string, maxBytes: number, signal: AbortSignal): Promise<{
-        stdout: string;
-        truncated: boolean;
-        size?: number | undefined;
-    }>;
+    blobText(root: string, snapshot: RemoteGitSnapshot, oid: string, maxBytes: number, signal: AbortSignal): Promise<zod.infer<typeof blobSchema>>;
     /** Locate one path in a remote snapshot tree and return its blob id/size or absent/other. */
     findBlob(root: string, snapshot: RemoteGitSnapshot, path: string, signal: AbortSignal): Promise<RemoteGitBlobLocation>;
     /** Delete one private snapshot scratch directory after diffing. */

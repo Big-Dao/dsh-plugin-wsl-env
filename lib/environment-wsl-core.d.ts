@@ -275,7 +275,16 @@ export declare function managedElectronBuildForArch(arch: string, version?: stri
 export declare function managedElectronDownloadUrl(build: ManagedElectronBuild, source?: string): string;
 /** Distro-side extraction script expecting the verified Electron zip on stdin. */
 export declare function managedElectronUploadScript(build: ManagedElectronBuild): string;
-/** Cheap no-network check for an already verified Electron archive in the distro. */
+/**
+ * Cheap no-network check for an already verified Electron archive in the distro.
+ *
+ * The check decides whether a download can be skipped, so it trusts whatever
+ * the cache directory holds. It therefore walks the same guarded path as the
+ * upload script: if any parent below HOME is a symlink (a redirected cache
+ * holding an `electron` binary and a matching `archive.sha256`), the check
+ * refuses instead of reporting a cache hit. A cache miss prints nothing, which
+ * the caller treats as "not installed".
+ */
 export declare function managedElectronCheckScript(build: ManagedElectronBuild): string;
 /** User-facing preparation phase for the managed Electron runtime. */
 export type RuntimePreparationPhase = "checking" | "downloading" | "verifying" | "installing" | "dependencies" | "probing" | "ready" | "error";
@@ -490,7 +499,11 @@ export interface WslEnvironmentTransportOptions {
     resolveRipgrep?: (signal?: AbortSignal) => Promise<string | undefined>;
     /** Override bwrap usability probe (tests). */
     checkBwrap?: (signal?: AbortSignal) => Promise<boolean>;
-    /** Override workspace physical directory check (tests). */
+    /**
+     * Override the physical directory check (tests). It replaces the check for
+     * the workspace root and for every effective writable root; the default runs
+     * `ensureWritableRoots` once over the whole list.
+     */
     checkWorkspaceRoot?: (root: string, signal?: AbortSignal) => Promise<void>;
     /** Override systemd scope probe runner (tests). */
     probeScope?: (argv: string[]) => Promise<string>;
@@ -532,6 +545,61 @@ export interface PreparedWslEnvironmentRuntime {
  * @returns the runtime binary and the env prefix preparing it requires.
  */
 export declare function prepareWslEnvironmentRuntime(options: WslEnvironmentTransportOptions, signal?: AbortSignal): Promise<PreparedWslEnvironmentRuntime>;
+/**
+ * Resolve the extra roots one confined daemon binds, through the same rules
+ * the shell and filesystem rows use (`resolveWritableRoots`): `~` expanded,
+ * entries inside the workspace, a temp area or another grant dropped.
+ *
+ * @param input - configured grants, distro home, distro and workspace root.
+ * @returns the effective roots, in deterministic order.
+ * @throws {WritableRootError} for a malformed entry.
+ */
+export declare function resolveGrantedWritableRoots(input: {
+    configured?: readonly string[] | undefined;
+    configuredByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
+    home: string;
+    distro: string;
+    workspaceRoot: string;
+}): string[];
+/**
+ * Validate the operator's `readonlySubpaths` for one profile: each must be
+ * a physical-looking absolute Linux path inside the workspace or a writable
+ * grant. A subpath elsewhere would either be refused by bwrap (missing
+ * source) or mean nothing (already read-only under `/`), so it is rejected
+ * before any process starts.
+ *
+ * @param subpaths - the configured entries.
+ * @param writableRoots - the workspace root and the effective grants.
+ * @returns normalized subpaths, deduplicated, in configured order.
+ * @throws {Error} naming the first entry that is not a subpath of a writable root.
+ */
+export declare function resolveReadonlySubpaths(subpaths: readonly string[] | undefined, writableRoots: readonly string[]): string[];
+/**
+ * The plugin's environment cache (`~/.cache/dsh-wsl/environment`: the staged
+ * daemon, the bwrap scope shim and the managed Node/Electron runtimes)
+ * whenever a writable bind of this profile covers it. Under `workspace-write`
+ * a grant of `~` or `~/.cache` — or a workspace that is the home directory —
+ * would otherwise let any confined command, and any unconfined single-shot
+ * call inside this profile, replace the cached daemon or shim and with it the
+ * isolation of every later command. The outer profile re-binds that
+ * directory read-only after the writable binds; a nested bwrap cannot gain
+ * write access to it again, and the daemon stages or refreshes the cache
+ * before the profile starts, never through it.
+ *
+ * A workspace outside `$HOME` with no grant covering the cache needs nothing:
+ * the cache is already read-only under `--ro-bind / /`. The directory is
+ * derived from the plugin's own staged paths (it exists by the time the
+ * profile is built) rather than from a home probe, so no extra WSL call is
+ * made and a custom `daemonPath` outside the cache adds no bind.
+ *
+ * @param options - the workspace root, the effective grants and the plugin's staged paths.
+ * @returns zero or one directory to re-bind read-only.
+ */
+export declare function environmentCacheReadonlySubpaths(options: {
+    workspaceRoot: string;
+    writableRoots: readonly string[];
+    pluginPaths: readonly (string | undefined)[];
+}): string[];
 /**
  * Create an official `ExecHostTransport` that runs `@deepseek-ai/dsh-exec-host/daemon.js`
  * inside a WSL distro over stdio, wrapped in `bwrap` and (when usable/enabled)

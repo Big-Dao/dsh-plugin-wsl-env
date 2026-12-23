@@ -8,7 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { Context } from "@deepseek-ai/cordis";
 import ExecHostRegistry from "@deepseek-ai/dsh-exec-host";
@@ -50,6 +50,17 @@ test("real daemon snapshots git worktree into private objects, diffs and reads b
     execFileSync("git", ["add", "."], { cwd: root });
     execFileSync("git", ["commit", "-qm", "base"], { cwd: root });
     const baseOid = execFileSync("git", ["rev-parse", "HEAD:a.txt"], { cwd: root, encoding: "utf8" }).trim();
+    // A hostile repository config must never run a program while it is being
+    // snapshotted: no fsmonitor hook, no clean filter, no hooks directory.
+    const canary = join(root, "..", `${basename(root)}-pwned`);
+    writeFileSync(join(root, ".gitattributes"), "*.txt filter=evil\n");
+    execFileSync("git", ["config", "core.fsmonitor", `touch ${canary}-fsmonitor`], { cwd: root });
+    execFileSync("git", ["config", "core.hooksPath", join(root, ".git", "evil-hooks")], { cwd: root });
+    mkdirSync(join(root, ".git", "evil-hooks"));
+    writeFileSync(join(root, ".git", "evil-hooks", "post-index-change"), `#!/bin/sh\ntouch ${canary}-hook\n`);
+    execFileSync("chmod", ["+x", join(root, ".git", "evil-hooks", "post-index-change")]);
+    execFileSync("git", ["config", "filter.evil.clean", `touch ${canary}-filter`], { cwd: root });
+    execFileSync("git", ["config", "filter.evil.required", "true"], { cwd: root });
 
     ctx.plugin(ExecHostRegistry);
     await waitFor(() => ctx.get("execHosts") !== undefined);
@@ -79,6 +90,10 @@ test("real daemon snapshots git worktree into private objects, diffs and reads b
     assert.match(before.tree, /^[0-9a-f]{40,64}$/u);
     assert.ok(before.objects.startsWith("/tmp/dsh-wsl-snapshot-"));
     assert.ok(existsSync(before.objects));
+    assert.ok(before.gitDir.startsWith(before.scratch), "snapshots run from a private gitdir, never the repository's own");
+    for (const suffix of ["fsmonitor", "filter", "hook"]) {
+      assert.equal(existsSync(`${canary}-${suffix}`), false, `repository config executed ${suffix} during the snapshot`);
+    }
 
     writeFileSync(join(root, "a.txt"), "two\n");
     writeFileSync(join(root, "new.txt"), "new\n");
@@ -133,7 +148,7 @@ test("real daemon snapshots git worktree into private objects, diffs and reads b
 
     // The repository's own index and objects stay untouched: worktree edits
     // remain unstaged after both snapshots.
-    assert.match(execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }), /a\.txt/u);
+    assert.match(execFileSync("git", ["-c", "core.fsmonitor=false", "status", "--porcelain"], { cwd: root, encoding: "utf8" }), /a\.txt/u);
     await git.disposeSnapshot(before.scratch, signal);
     await git.disposeSnapshot(after.scratch, signal);
     assert.equal(existsSync(before.scratch), false);
@@ -196,6 +211,7 @@ test("real daemon snapshots git worktree into private objects, diffs and reads b
     await ctx.fiber.dispose();
     for (const child of children) child.kill("SIGTERM");
     rmSync(root, { recursive: true, force: true });
+    for (const suffix of ["fsmonitor", "filter", "hook"]) rmSync(`${join(root, "..", `${basename(root)}-pwned`)}-${suffix}`, { force: true });
     if (nonGit !== undefined) rmSync(nonGit, { recursive: true, force: true });
   }
 });

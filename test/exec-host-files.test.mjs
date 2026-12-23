@@ -4,6 +4,7 @@
  *   node --test test/exec-host-files.test.mjs
  */
 import assert from "node:assert/strict";
+import { posix } from "node:path";
 import test from "node:test";
 import { resolveWslWorkspaceFilePath, WslRemoteWorkspaceFiles } from "../lib/exec-host-files.js";
 
@@ -35,7 +36,8 @@ function fakeRegistry() {
       return { version: "v1", type: path.endsWith("link") ? "symlink" : "file", size: 5 };
     },
     async readText() { return "hello"; },
-    async readBytes() { return Uint8Array.from([1, 2, 3]); },
+    /** The bounded read the adapter must use: "hello" fits any cap these tests set. */
+    async readBytes() { return Uint8Array.from(Buffer.from("hello")); },
     /** @param {string[]} argv @param {{ cwd?: string }} options */
     async exec(argv, options) { return { exitCode: 0, signal: null, stdout: `${options.cwd}|${argv.join(" ")}`, stderr: "", stdoutTruncated: false, stderrTruncated: false }; },
   };
@@ -54,7 +56,13 @@ function fakeRegistry() {
        */
       return async (handle, args, runOptions) => {
         calls.push({ handle, args, options: runOptions });
-        return options.result.parse(await fn(args, { files, exec: files.exec, signal: runOptions.signal }));
+        const fs = {
+          /** @param {string} p */
+          async realpath(p) { return p; },
+          /** @param {string} p */
+          async lstat(p) { return { isSymbolicLink: () => String(p).endsWith("link") }; },
+        };
+        return options.result.parse(await fn(args, { files, exec: files.exec, fs, path: { join: posix.join }, signal: runOptions.signal }));
       };
     },
   };
@@ -94,7 +102,7 @@ test("read-only adapter lists, stats, reads text and bytes with a read-only poli
     kind: "missing", path: "/home/u/project/missing",
   });
   assert.deepEqual(await files.readBytes("readme.md", { maxBytes: 10, signal: SIGNAL }), {
-    path: "/home/u/project/readme.md", bytes: Uint8Array.from([1, 2, 3]),
+    path: "/home/u/project/readme.md", bytes: Uint8Array.from(Buffer.from("hello")),
   });
   assert.deepEqual(await files.runCommand(["rg", "--files"], "src", { signal: SIGNAL }), {
     exitCode: 0, signal: null, stdout: "/home/u/project/src|rg --files", stderr: "", stdoutTruncated: false, stderrTruncated: false,

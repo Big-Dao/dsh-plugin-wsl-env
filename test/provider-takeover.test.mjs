@@ -273,7 +273,7 @@ check("a distro search spawn falls back to the one-shot wsl relay with rg's argv
   }));
   await handle.done;
   assert.ok(captured, "the fallback one-shot was built");
-  assert.deepEqual(captured.argv, [fakeWsl, "-d", "ubuntu", "--cd", "/home/andy/proj", "--exec", "rg", "--regexp=needle", "--", "."]);
+  assert.deepEqual(captured.argv, [fakeWsl, "-d", "ubuntu", "--cd", "/home/andy/proj", "--exec", "rg", "--no-config", "--regexp=needle", "--", "."]);
   assert.equal(captured.cwd, hostCwd);
   assert.equal(captured.env.WSL_UTF8, "1");
 });

@@ -71,6 +71,50 @@ entry for 0.12.0 states the change; this page is the durable copy. `doctor`
 reports the effective distro mode in its host/distro rows, and `--dump-config`
 shows the composed value.
 
+## Layer B migration
+
+Layer B (`Standard mode (WSL)`, preset `wsl-exec-host`) is the default for new
+WSL workspaces; Layer A (`Standard mode (WSL compatible)`, preset `wsl`) keeps
+serving existing sessions and is the operator's emergency fallback.
+
+- **New workspaces**: the client wraps `workspaces.create`. When `defaultMode`
+  is `b` and the official Execution Host bundle is available, adding a WSL
+  folder through the normal Add workspace flow creates a Layer B placeholder
+  workspace; with `defaultMode: a` or without that bundle it stays Layer A.
+- **One-shot startup migration**: at load the plugin waits up to about 15
+  seconds for a WSL execution host, then migrates eligible old Layer A
+  workspaces once. A workspace is eligible only when its default environment
+  has exactly one directory resource, that path is a `\\wsl.localhost\...` or
+  `\\wsl$\...` directory below the distro root with a valid last path segment,
+  the matching `wsl-<distro>` handle is registered, and creating its
+  placeholder succeeds. Anything else is recorded as `skipped` or `failed`
+  with its reason and keeps its Layer A resources; those entries are not
+  retried automatically.
+- **Journal**: outcomes are written to
+  `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json`. The run writes
+  `completedAt` even when workspaces were skipped or failed, so later launches
+  do not try them again; manual retry/rollback requests go to
+  `workspace-migration-requests.json` in the same directory.
+- **Existing sessions stay Layer A**: the migration rewrites only the default
+  environment's directory resources. It does not change the session log,
+  header or `agentPreset`, so an old Layer A session keeps running as Layer A.
+  Known side effect: that old session can treat the new placeholder directory
+  as an extra directory on its next turn.
+- **Status, retry and rollback**: the WSL Environment panel's migration card
+  shows migrated/skipped/failed counts and reasons; `dsh-wsl-migrate list`
+  prints the journal, and `dsh-wsl-migrate retry <workspaceId>` /
+  `dsh-wsl-migrate rollback <workspaceId>` only queue a request that takes
+  effect on the next DeepSeek Harness start. The same operations are exposed as
+  `GET /api/wsl-env/migrations`, `POST /api/wsl-env/migrations/retry` and
+  `POST /api/wsl-env/migrations/rollback`; a retry that finds no ready WSL host
+  within its wait answers 503 with the stable code `WORKSPACE_MIGRATION_BUSY`.
+  Rollback restores only the original default-environment directory resources
+  and leaves the placeholder marker and directory in the store.
+- **Opting out**: `autoMigrate: false` disables the automatic batch migration
+  while new workspaces still use Layer B; `defaultMode: a` is the operator's
+  emergency fallback and disables both transparent conversion and automatic
+  migration. Manual retry and rollback from the panel or CLI remain available.
+
 ## Gates a release must clear
 
 | Gate | How | Runs where |

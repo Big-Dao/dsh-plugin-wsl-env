@@ -532,6 +532,10 @@ The dev pins moved to `0.4.0-alpha.1`; the exact vendor pins are Cordis
 the npm `alpha` tag; `latest` and `next` remain on the 0.3.0 line and are
 refused by the compatibility check.
 
+- `@deepseek-ai/dsh-workspace` joins the dev pins at `0.4.0-alpha.1` and the
+  peer floors at `>=0.4.0-alpha.1` (declared optional, like the other DSH
+  peers) for the Layer B workspace-migration service's `WorkspaceRegistry`
+  types.
 - `test/fixtures/standard.patch.dsh-0.4.0-alpha.1.yml` is the published
   `@deepseek-ai/dsh-web-app@0.4.0-alpha.1` preset; `preset-wsl` and
   `preset-wsl-exec-host` were regenerated from it. Compared with rc.4, the

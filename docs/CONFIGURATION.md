@@ -15,7 +15,7 @@ include `fs-routing`, `directory-picker-wsl`, `subprocess-wsl`, `sandbox-wsl`,
 `wsl-shell-env`,
 `wsl-preflight`, `auto-preset`, `wsl-cwd-prompt`, `wsl-worktree-grants`,
 `wsl-update-check`, `wsl-preset-meta`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`,
-`wsl-policy`, `wsl-env-client-host`, and `preset-wsl`. The `wsl-shell`, `wsl-fs` and
+`wsl-policy`, `wsl-workspace-migration`, `wsl-env-client-host`, and `preset-wsl`. The `wsl-shell`, `wsl-fs` and
 `wsl-doctor-tool` rows are nested inside `preset-wsl.config.plugins`; a profile
 entry targeting those ids directly is ignored with a `patch: entry <id> not
 found` warning.
@@ -32,27 +32,38 @@ A row's `config` is replaced as a whole. Include any non-default values from
 the bundled row that you want to retain. This matters most for `preset-wsl`,
 whose config contains the complete preset and its nested plugins.
 
-### WSL as an execution host (experimental)
+### WSL as an execution host (default for new WSL workspaces)
 
-Experimental Layer B relies on the official Execution Host bundle
-`@deepseek-ai/dsh-client-ui-exec-host`: the plugin no longer repeats the
-official generic rows `exec-host`, `tool-exec-host` or `exec-host-policy`, and
-only provides the WSL transport, `environment-wsl-config`, placeholder routing
-and guards. With the newer official bundle enabled, the official
-remote-workspace entry creates placeholders and Sessions and the plugin's
-"Remote WSL (experimental)" page hides itself. With the historical 0.3.0-rc.4 official
-bundle, whose `execHostOption` has no `createWorkspace`, that page remains as
-a compatibility fallback. Without the official bundle the experimental entry
-is hidden; stable WSL folders keep using the WSL-ENV interface (Layer A). The
-`environment-wsl-config` row still activates and stays dormant until
-`execHosts` appears, so it does not block enabling or updating the plugin. If
-the official bundle was already enabled while the plugin was still 0.40.0, the
-historical 0.3.0-rc.4 updater can refuse to remove 0.40.0 with `bundle-in-use`
-because the old and official copies share the `exec-host` / `tool-exec-host`
-row names (observed 2026-12-17): disable the official bundle, finish the update, then enable it
-again. No global host dropdown is added to ordinary new sessions.
+Layer B is now the default for WSL workspaces and still relies on the official
+Execution Host bundle `@deepseek-ai/dsh-client-ui-exec-host`: the plugin no
+longer repeats the official generic rows `exec-host`, `tool-exec-host` or
+`exec-host-policy`, and only provides the WSL transport,
+`environment-wsl-config`, placeholder routing and guards. With the newer
+official bundle enabled, the official remote-workspace entry creates
+placeholders and Sessions and the plugin's "Remote WSL (experimental)" page
+hides itself. With the historical 0.3.0-rc.4 official bundle, whose
+`execHostOption` has no `createWorkspace`, that page remains as a compatibility
+fallback. Without the official bundle, new WSL workspaces stay on Layer A and
+the migration does not run; old Sessions keep using the WSL-ENV interface
+(Layer A). The `environment-wsl-config` row still activates and stays dormant
+until `execHosts` appears, so it does not block enabling or updating the
+plugin. If the official bundle was already enabled while the plugin was still
+0.40.0, the historical 0.3.0-rc.4 updater can refuse to remove 0.40.0 with
+`bundle-in-use` because the old and official copies share the `exec-host` /
+`tool-exec-host` row names (observed 2026-12-17): disable the official bundle,
+finish the update, then enable it again. No global host dropdown is added to
+ordinary new sessions.
 
-### WSL as an execution host (experimental, advanced overrides)
+The client wraps `workspaces.create`: in the default `b` mode, adding a WSL
+folder through the normal Add workspace flow creates a Layer B placeholder
+workspace; eligible existing Layer A workspaces are migrated once at first
+launch. `autoMigrate: false` disables only the automatic batch migration, and
+new workspaces still use Layer B; `defaultMode: a` is the operator's emergency
+fallback and disables both transparent conversion and automatic migration.
+Migration rules, the journal, the CLI and rollback are in
+[Layer B migration](MIGRATION.md#layer-b-migration).
+
+### WSL as an execution host (advanced overrides)
 
 [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
 puts WSL distributions on the official `ctx.execHosts` axis. First add
@@ -168,7 +179,7 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 
 ### Preset display name
 
-`preset-wsl` and the experimental `preset-wsl-exec-host` declarations carry
+`preset-wsl` and the Layer B `preset-wsl-exec-host` declarations carry
 Chinese `name`/`description` copy. The upstream preset registry does not translate
 user-authored metadata, so the plugin's own `wsl-preset-meta` row displays those
 **shipped Chinese labels** in English on a non-Chinese UI (for example
@@ -366,6 +377,9 @@ takes no configuration.
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | Official remote-workspace placeholder store. When non-empty, remote-placeholder sessions record turns, summaries and file diffs with the WSL-hosted `RemoteChangeRecorder`; Host sessions keep the upstream `workspace-changes` recorder. Upstream limits (`timeoutMs`, `outputMaxBytes`, `maxFiles`, `maxFileBytes`, `diffTimeoutMs`) keep their defaults. |
 | `run-code-guard` | `remoteWorkspaceStore` | `''` | Fail-closed denial of `run_code`, `lsp`, `document_*` and `load_workspace_dependencies` for remote-placeholder sessions; `present` works through the routed `ctx.fs`. Host sessions are unchanged. |
+| `wsl-workspace-migration` | `autoMigrate` | `true` (shipped) | Runs the automatic batch migration of old Layer A workspaces once at first launch; `false` disables only that automatic batch, and new workspaces still use Layer B. |
+| | `defaultMode` | `b` (shipped) | `b` is the default; `a` is the operator's emergency fallback and disables transparent conversion to Layer B and automatic migration. |
+| | `remoteWorkspaceStore` | `''` (shipped) | Same official remote-workspace placeholder store path as `fs-routing` / `subprocess-wsl`. |
 | `auto-preset` | `preset` | `wsl` | Preset to bind when a session workspace is inside a distro. Only an eligible distro directory, or a native Windows directory explicitly approved by the user in the client's prominent consent dialog, may use it; unapproved paths are rewritten to the host preset even when the registry's selected default is `wsl`. Explicit non-WSL choices are preserved. |
 | | `attempts` | `6` | Number of attempts to bind the preset. |
 | | `retryMs` | `150` | Delay between attempts, in milliseconds. |

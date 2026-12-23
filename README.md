@@ -81,6 +81,8 @@ Notes:
 
 Found it useful? A star helps the next person whose PowerShell keeps fighting back; if something breaks, run `npx -y dsh-plugin-wsl-env --bundle doctor.json` and open an issue with that file — the same invitation closes a READY doctor run, and nothing is collected passively.
 
+**New WSL workspaces default to Layer B.** With the official Execution Host bundle enabled, adding a WSL folder through the normal **Add workspace** flow creates a Layer B workspace (`Standard mode (WSL)`); eligible existing Layer A workspaces are migrated once at first launch. Layer A (`Standard mode (WSL compatible)`) remains for old sessions and as the operator's emergency fallback (`defaultMode: a`). The one-shot migration runs once; skipped or failed workspaces need a manual retry. See [Layer B migration](docs/MIGRATION.md#layer-b-migration).
+
 ## Using it
 
 Open any WSL distro folder as the workspace, e.g. `\\wsl.localhost\ubuntu\home\you\project`:

@@ -13,7 +13,7 @@ profile 设置存放在 `$DSH_HOME/profiles/<name>/cordis.patch.yml`。可以用
 profile 层可以按 `id` 指向顶层行。这一层的插件行包括 `fs-routing`、
 `directory-picker-wsl`、`subprocess-wsl`、`sandbox-wsl`、`wsl-shell-env`、`wsl-preflight`、
 `auto-preset`、`wsl-cwd-prompt`、`wsl-worktree-grants`、`wsl-update-check`、
-`wsl-preset-meta`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-env-client-host` 和 `preset-wsl`。
+`wsl-preset-meta`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-workspace-migration`、`wsl-env-client-host` 和 `preset-wsl`。
 `wsl-shell`、`wsl-fs` 与 `wsl-doctor-tool` 嵌套在
 `preset-wsl.config.plugins` 内；直接按这些 id 配置的 profile 条目会被忽略，
 并产生 `patch: entry <id> not found` 警告。
@@ -29,23 +29,29 @@ provider。doctor 的 `config.preset-trap` 只报告前者。
 必须把它们一并写入。这对 `preset-wsl` 尤其重要：
 它的 config 包含完整的 preset 及其嵌套插件。
 
-### WSL 作为 execution host（实验）
+### WSL 作为 execution host（新工作区默认）
 
-实验 Layer B 依赖官方 Execution Host bundle
+Layer B 现在是 WSL 工作区的默认模式，仍依赖官方 Execution Host bundle
 `@deepseek-ai/dsh-client-ui-exec-host`：插件不再重复插入官方通用行
 `exec-host`、`tool-exec-host` 或 `exec-host-policy`，只提供 WSL transport、
 `environment-wsl-config`、占位路由与守卫等 WSL 特有部分。启用新版官方 bundle
 时，官方的远程工作区入口负责创建占位和会话，插件的
 「远程 WSL（实验）」入口自动隐藏；启用历史的 0.3.0-rc.4 官方 bundle 时，
 该 bundle 的 `execHostOption` 没有 `createWorkspace`，插件入口作为兼容回退出现。
-未启用官方 bundle 时实验入口不显示；稳定 WSL 文件夹继续使用 WSL-ENV 接口
-（Layer A），不受影响。`environment-wsl-config` 行照常启用，但在 `execHosts`
+未启用官方 bundle 时新 WSL 工作区保持 Layer A，迁移不运行；旧会话继续使用
+WSL-ENV 接口（Layer A）。`environment-wsl-config` 行照常启用，但在 `execHosts`
 出现之前保持休眠，因此不会阻塞插件启用或升级。若插件仍是 0.40.0 时就已启用
 官方 bundle，历史的 0.3.0-rc.4 更新器可能因两版同名的 `exec-host` /
 `tool-exec-host` 行而报 `bundle-in-use`、拒绝移除 0.40.0（2026-12-17 观测）：先停用官方
 bundle，完成更新后再重新启用。普通新会话默认不会出现全局 host 下拉。
 
-### WSL 作为 execution host（实验，高级覆盖）
+客户端会包装 `workspaces.create`：在默认的 `b` 模式下，通过常规「添加工作区」加入的
+WSL 目录会直接创建为 Layer B 占位工作区；符合条件的旧 Layer A 工作区在首次启动时
+一次性迁移。`autoMigrate: false` 只关闭自动批量迁移，新工作区仍走 Layer B；
+`defaultMode: a` 是操作员的紧急回退，同时关闭透明转 Layer B 与自动迁移。迁移规则、
+journal、CLI 与回滚见 [Layer B 迁移](MIGRATION.zh.md#layer-b-迁移)。
+
+### WSL 作为 execution host（高级覆盖）
 
 [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
 把 WSL 发行版接入官方 `ctx.execHosts` 轴。必须先把
@@ -132,7 +138,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 
 ### Preset 显示名
 
-`preset-wsl` 与实验性的 `preset-wsl-exec-host` 在声明中带有中文 `name`/`description`。
+`preset-wsl` 与 Layer B 的 `preset-wsl-exec-host` 在声明中带有中文 `name`/`description`。
 上游 preset registry 不会翻译用户声明的元数据，因此插件自带的 `wsl-preset-meta` 行会在
 非中文界面把这两组**随包中文文案**显示为英文（例如 `Standard mode (WSL)`）；
 中文界面保持原样，切换语言后无需重启即可刷新选择器与会话标题。
@@ -280,6 +286,9 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；非空时远程占位会话的 turn 变更记录、summary 与文件 diff 使用 WSL 内 `RemoteChangeRecorder`，Host 本地会话仍使用上游 `workspace-changes` recorder。其余 `timeoutMs`、`outputMaxBytes`、`maxFiles`、`maxFileBytes`、`diffTimeoutMs` 继续按上游默认值生效。 |
 | `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`lsp`、`document_*` 与 `load_workspace_dependencies`；`present` 通过已路由的 `ctx.fs` 可用。Host 会话不受影响。 |
+| `wsl-workspace-migration` | `autoMigrate` | `true`（shipped） | 首次启动时自动批量迁移旧 Layer A 工作区；设为 false 只关闭自动批量迁移，新工作区仍创建为 Layer B。 |
+| | `defaultMode` | `b`（shipped） | `b` 为默认；`a` 是操作员紧急回退，禁用透明转 Layer B 与自动迁移。 |
+| | `remoteWorkspaceStore` | `''`（shipped） | 与 `fs-routing` / `subprocess-wsl` 使用同一官方远程工作区占位仓库路径。 |
 | `auto-preset` | `preset` | `wsl` | 会话工作区位于发行版内时绑定的 preset。只有合规的发行版目录，或用户在客户端醒目的同意对话框中明确批准的 Windows 原生目录，才可以使用它；未批准的路径即使注册表选中默认是 `wsl` 也会改用宿主 preset。显式选择的其他非 WSL preset 保持不变。 |
 | | `attempts` | `6` | 绑定 preset 的尝试次数。 |
 | | `retryMs` | `150` | 两次尝试之间的延迟，单位毫秒。 |

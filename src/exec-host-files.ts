@@ -6,7 +6,9 @@
  * this plugin's dev graph); this adapter keeps the narrower read-only,
  * workspace-contained surface and a zero-extra-peer implementation.
  * Every run is read-only and every request is contained under one validated
- * WSL-native workspace root.
+ * WSL-native workspace root — lexically on the origin, and again on the
+ * daemon by the physical path, because a symlink inside the root can name a
+ * file outside it and the daemon's read-only policy fences writes only.
  *
  * @module dsh-plugin-wsl-env/exec-host-files
  */
@@ -21,6 +23,8 @@ import { isPosixAbsolute, linuxPathContains } from "./paths.js";
 const entrySchema = zod.object({
   name: zod.string(),
   type: zod.enum(["file", "directory", "other"]),
+  /** Set when the entry itself is a symbolic link; `type` then describes its target. */
+  symlink: zod.boolean().optional(),
   size: zod.number().optional(),
   version: zod.string().optional(),
 });
@@ -53,9 +57,10 @@ const textSchema = zod.union([
   zod.object({ kind: zod.literal("too-large"), path: zod.string(), size: zod.number() }),
 ]);
 
+/** The connection's structured clone carries the bytes as a `Uint8Array`; no per-byte validation. */
 const bytesSchema = zod.object({
   path: zod.string(),
-  bytes: zod.array(zod.number().int().min(0).max(255)),
+  bytes: zod.instanceof(Uint8Array),
 });
 
 const commandSchema = zod.object({
@@ -78,7 +83,9 @@ export type WslRemoteCommandResult = zod.infer<typeof commandSchema>;
 
 /**
  * Resolve a workspace-relative or absolute WSL path against a validated root
- * and refuse any path that escapes the root.
+ * and refuse any path that lexically escapes the root. A symlink inside the
+ * root can still name a file outside it; every daemon-side run of
+ * {@link WslRemoteWorkspaceFiles} repeats the check on the physical path.
  *
  * @param workspaceRoot - WSL-native workspace root.
  * @param requested - absolute remote path or relative path below the root.
@@ -128,15 +135,24 @@ function normalizeRemoteFsError(error: unknown, verb: string, path: string, sign
   return new FsCodedError(`cannot ${verb} "${path}": ${error.message}`, "FS_IO_ERROR", error);
 }
 
-/** Read-only remote workspace files for one registered WSL execution host. */
+/**
+ * Read-only remote workspace files for one registered WSL execution host.
+ *
+ * Each run carries the validated `root` and repeats a physical containment
+ * guard: the registry serializes a run's function source into a `vm` context
+ * on the daemon, where no module closure or helper is reachable, so the guard
+ * is spelled out in every run. `env.files.resolve` reports physical
+ * (`realpath`) target keys, which are compared against the physical root; an
+ * unresolvable root or a target outside it fails closed as `FS_IO_ERROR`.
+ */
 export class WslRemoteWorkspaceFiles {
   readonly handle: ExecHostHandle;
   readonly workspaceRoot: string;
-  private readonly listRun: ExecHostRunner<{ path: string }, { path: string; entries: WslRemoteFilesEntry[] }>;
-  private readonly statRun: ExecHostRunner<{ path: string }, { path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number; version?: string }>;
-  private readonly lstatRun: ExecHostRunner<{ path: string }, { path: string; exists: boolean; type?: "file" | "directory" | "symlink" | "other"; size?: number; version?: string }>;
-  private readonly textRun: ExecHostRunner<{ path: string; maxBytes: number }, WslRemoteTextResult>;
-  private readonly bytesRun: ExecHostRunner<{ path: string; maxBytes: number }, { path: string; bytes: number[] }>;
+  private readonly listRun: ExecHostRunner<{ path: string; root: string }, { path: string; entries: WslRemoteFilesEntry[] }>;
+  private readonly statRun: ExecHostRunner<{ path: string; root: string }, { path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number; version?: string }>;
+  private readonly lstatRun: ExecHostRunner<{ path: string; root: string }, { path: string; exists: boolean; type?: "file" | "directory" | "symlink" | "other"; size?: number; version?: string }>;
+  private readonly textRun: ExecHostRunner<{ path: string; maxBytes: number; root: string }, WslRemoteTextResult>;
+  private readonly bytesRun: ExecHostRunner<{ path: string; maxBytes: number; root: string }, { path: string; bytes: Uint8Array }>;
   private readonly commandRun: ExecHostRunner<{ argv: string[]; cwd: string }, WslRemoteCommandResult>;
 
   /**
@@ -149,32 +165,49 @@ export class WslRemoteWorkspaceFiles {
     if (root === undefined) throw new RangeError("exec-host-files: workspaceRoot is required");
     this.handle = execHosts.handle(handleName);
     this.workspaceRoot = root;
-    this.listRun = execHosts.define(async ({ path }, env) => {
+    this.listRun = execHosts.define(async ({ path, root }, env) => {
       const target = await env.files.resolve(path, { signal: env.signal });
+      const physical = String(env.files.processPath(target));
+      const physicalRoot = await env.fs.realpath(root).catch(() => { throw Object.assign(new Error(`cannot list ${JSON.stringify(path)}: workspace root cannot be resolved`), { name: "FsError", code: "FS_IO_ERROR" }); });
+      if (physicalRoot !== "/" && physical !== physicalRoot && !physical.startsWith(`${physicalRoot}/`)) throw Object.assign(new Error(`cannot list ${JSON.stringify(path)}: it resolves outside the workspace`), { name: "FsError", code: "FS_IO_ERROR" });
       const entries = await env.files.listDir(target, env.signal);
-      return {
-        path: env.files.processPath(target),
-        entries: entries.map((entry) => ({
+      const rows: WslRemoteFilesEntry[] = [];
+      for (const entry of entries) {
+        // The daemon row describes a link's target; lstat the entry itself so
+        // callers can skip links like upstream's readdir rule.
+        const own = await env.fs.lstat(env.path.join(physical, entry.name)).catch(() => undefined);
+        rows.push({
           name: entry.name,
           type: entry.type,
+          ...(own?.isSymbolicLink() === true ? { symlink: true } : {}),
           ...(entry.size === undefined ? {} : { size: entry.size }),
           ...(entry.version === undefined ? {} : { version: String(entry.version) }),
-        })),
-      };
+        });
+      }
+      return { path: physical, entries: rows };
     }, { result: listingSchema });
-    this.statRun = execHosts.define(async ({ path }, env) => {
+    this.statRun = execHosts.define(async ({ path, root }, env) => {
       const target = await env.files.resolve(path, { signal: env.signal });
+      const physical = String(env.files.processPath(target));
+      const physicalRoot = await env.fs.realpath(root).catch(() => { throw Object.assign(new Error(`cannot stat ${JSON.stringify(path)}: workspace root cannot be resolved`), { name: "FsError", code: "FS_IO_ERROR" }); });
+      if (physicalRoot !== "/" && physical !== physicalRoot && !physical.startsWith(`${physicalRoot}/`)) throw Object.assign(new Error(`cannot stat ${JSON.stringify(path)}: it resolves outside the workspace`), { name: "FsError", code: "FS_IO_ERROR" });
       const info = await env.files.stat(target, env.signal);
-      if (info === undefined) return { path: env.files.processPath(target), exists: false };
+      if (info === undefined) return { path: physical, exists: false };
       return {
-        path: env.files.processPath(target),
+        path: physical,
         exists: true,
         type: info.type,
         ...(info.size === undefined ? {} : { size: info.size }),
         ...(info.version === undefined ? {} : { version: String(info.version) }),
       };
     }, { result: statSchema });
-    this.lstatRun = execHosts.define(async ({ path }, env) => {
+    this.lstatRun = execHosts.define(async ({ path, root }, env) => {
+      // Resolve (which follows links) only to refuse a path whose physical
+      // target leaves the root; the entry itself is then lstat unchanged.
+      const target = await env.files.resolve(path, { signal: env.signal });
+      const physical = String(env.files.processPath(target));
+      const physicalRoot = await env.fs.realpath(root).catch(() => { throw Object.assign(new Error(`cannot lstat ${JSON.stringify(path)}: workspace root cannot be resolved`), { name: "FsError", code: "FS_IO_ERROR" }); });
+      if (physicalRoot !== "/" && physical !== physicalRoot && !physical.startsWith(`${physicalRoot}/`)) throw Object.assign(new Error(`cannot lstat ${JSON.stringify(path)}: it resolves outside the workspace`), { name: "FsError", code: "FS_IO_ERROR" });
       const info = await env.files.lstat(path, undefined, env.signal);
       if (info === undefined) return { path, exists: false };
       return {
@@ -185,19 +218,40 @@ export class WslRemoteWorkspaceFiles {
         ...(info.version === undefined ? {} : { version: String(info.version) }),
       };
     }, { result: pathInfoSchema });
-    this.textRun = execHosts.define(async ({ path, maxBytes }, env) => {
+    this.textRun = execHosts.define(async ({ path, maxBytes, root }, env) => {
       const target = await env.files.resolve(path, { signal: env.signal });
-      const canonical = env.files.processPath(target);
+      const physical = String(env.files.processPath(target));
+      const physicalRoot = await env.fs.realpath(root).catch(() => { throw Object.assign(new Error(`cannot read ${JSON.stringify(path)}: workspace root cannot be resolved`), { name: "FsError", code: "FS_IO_ERROR" }); });
+      if (physicalRoot !== "/" && physical !== physicalRoot && !physical.startsWith(`${physicalRoot}/`)) throw Object.assign(new Error(`cannot read ${JSON.stringify(path)}: it resolves outside the workspace`), { name: "FsError", code: "FS_IO_ERROR" });
       const info = await env.files.stat(target, env.signal);
-      if (info === undefined) return { kind: "missing" as const, path: canonical };
-      if (info.type !== "file") return { kind: "not-file" as const, path: canonical, type: info.type };
-      if (info.size !== undefined && info.size > maxBytes) return { kind: "too-large" as const, path: canonical, size: info.size };
-      return { kind: "text" as const, path: canonical, text: await env.files.readText(target, env.signal) };
+      if (info === undefined) return { kind: "missing" as const, path: physical };
+      if (info.type !== "file") return { kind: "not-file" as const, path: physical, type: info.type };
+      if (info.size !== undefined && info.size > maxBytes) return { kind: "too-large" as const, path: physical, size: info.size };
+      // Read at most maxBytes rather than the whole file the size probe
+      // described: a file that grew in between reports too-large.
+      let bytes: Uint8Array;
+      try {
+        bytes = await env.files.readBytes(target, env.signal, maxBytes);
+      } catch (error) {
+        if ((error as { code?: unknown }).code === "FS_TOO_LARGE") return { kind: "too-large" as const, path: physical, size: info.size ?? maxBytes + 1 };
+        throw error;
+      }
+      if (bytes.subarray(0, 8192).includes(0)) throw Object.assign(new Error(`cannot read ${JSON.stringify(path)}: binary file`), { name: "FsError", code: "FS_NOT_TEXT" });
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch (invalid) {
+        throw Object.assign(new Error(`cannot read ${JSON.stringify(path)}: invalid UTF-8 text`), { name: "FsError", code: "FS_NOT_TEXT", cause: invalid });
+      }
+      return { kind: "text" as const, path: physical, text };
     }, { result: textSchema });
-    this.bytesRun = execHosts.define(async ({ path, maxBytes }, env) => {
+    this.bytesRun = execHosts.define(async ({ path, maxBytes, root }, env) => {
       const target = await env.files.resolve(path, { signal: env.signal });
+      const physical = String(env.files.processPath(target));
+      const physicalRoot = await env.fs.realpath(root).catch(() => { throw Object.assign(new Error(`cannot read ${JSON.stringify(path)}: workspace root cannot be resolved`), { name: "FsError", code: "FS_IO_ERROR" }); });
+      if (physicalRoot !== "/" && physical !== physicalRoot && !physical.startsWith(`${physicalRoot}/`)) throw Object.assign(new Error(`cannot read ${JSON.stringify(path)}: it resolves outside the workspace`), { name: "FsError", code: "FS_IO_ERROR" });
       const bytes = await env.files.readBytes(target, env.signal, maxBytes);
-      return { path: env.files.processPath(target), bytes: Array.from(bytes) };
+      return { path: physical, bytes };
     }, { result: bytesSchema });
     this.commandRun = execHosts.define(async ({ argv, cwd }, env) => {
       const result = await env.exec(argv, { cwd });
@@ -216,7 +270,7 @@ export class WslRemoteWorkspaceFiles {
   async listDirectory(path: string, signal: AbortSignal): Promise<{ path: string; entries: WslRemoteFilesEntry[] }> {
     const remotePath = resolveWslWorkspaceFilePath(this.workspaceRoot, path);
     try {
-      return await this.listRun(this.handle, { path: remotePath }, {
+      return await this.listRun(this.handle, { path: remotePath, root: this.workspaceRoot }, {
         signal,
         sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
       });
@@ -229,7 +283,7 @@ export class WslRemoteWorkspaceFiles {
   async statPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "other"; size?: number; version?: string }> {
     const remotePath = resolveWslWorkspaceFilePath(this.workspaceRoot, path);
     try {
-      return await this.statRun(this.handle, { path: remotePath }, {
+      return await this.statRun(this.handle, { path: remotePath, root: this.workspaceRoot }, {
         signal,
         sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
       });
@@ -242,7 +296,7 @@ export class WslRemoteWorkspaceFiles {
   async lstatPath(path: string, signal: AbortSignal): Promise<{ path: string; exists: boolean; type?: "file" | "directory" | "symlink" | "other"; size?: number; version?: string }> {
     const remotePath = resolveWslWorkspaceFilePath(this.workspaceRoot, path);
     try {
-      return await this.lstatRun(this.handle, { path: remotePath }, {
+      return await this.lstatRun(this.handle, { path: remotePath, root: this.workspaceRoot }, {
         signal,
         sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
       });
@@ -255,7 +309,7 @@ export class WslRemoteWorkspaceFiles {
   async readText(path: string, options: { maxBytes: number; signal: AbortSignal }): Promise<WslRemoteTextResult> {
     const remotePath = resolveWslWorkspaceFilePath(this.workspaceRoot, path);
     try {
-      return await this.textRun(this.handle, { path: remotePath, maxBytes: options.maxBytes }, {
+      return await this.textRun(this.handle, { path: remotePath, maxBytes: options.maxBytes, root: this.workspaceRoot }, {
         signal: options.signal,
         sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
       });
@@ -268,11 +322,11 @@ export class WslRemoteWorkspaceFiles {
   async readBytes(path: string, options: { maxBytes: number; signal: AbortSignal }): Promise<{ path: string; bytes: Uint8Array }> {
     const remotePath = resolveWslWorkspaceFilePath(this.workspaceRoot, path);
     try {
-      const result = await this.bytesRun(this.handle, { path: remotePath, maxBytes: options.maxBytes }, {
+      const result = await this.bytesRun(this.handle, { path: remotePath, maxBytes: options.maxBytes, root: this.workspaceRoot }, {
         signal: options.signal,
         sandbox: { mode: "read-only", workspaceRoot: this.workspaceRoot },
       });
-      return { path: result.path, bytes: Uint8Array.from(result.bytes) };
+      return { path: result.path, bytes: result.bytes };
     } catch (error) {
       throw normalizeRemoteFsError(error, "read", remotePath, options.signal);
     }

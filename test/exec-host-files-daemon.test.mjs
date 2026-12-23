@@ -36,6 +36,8 @@ async function waitFor(ready) {
 
 test("real exec-host daemon serves read-only WSL workspace file operations", { skip }, async () => {
   const root = mkdtempSync(join(tmpdir(), "dsh-exec-host-files-"));
+  /** @type {string | undefined} */
+  let outside;
   const ctx = new Context();
   /** @type {Set<import("node:child_process").ChildProcess>} */
   const children = new Set();
@@ -45,6 +47,12 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
     writeFileSync(join(root, "src", "app.ts"), "export const value = 1\n");
     writeFileSync(join(root, "binary.bin"), Buffer.from([0, 1, 2, 255]));
     await import("node:fs/promises").then(({ symlink }) => symlink("hello.md", join(root, "hello-link")));
+    // A link inside the workspace naming a directory outside it: lexical
+    // containment passes, so only the daemon's physical path check refuses it.
+    const outsideDir = mkdtempSync(join(tmpdir(), "dsh-exec-host-outside-"));
+    outside = outsideDir;
+    writeFileSync(join(outsideDir, "secret.txt"), "outside the workspace\n");
+    await import("node:fs/promises").then(({ symlink }) => symlink(outsideDir, join(root, "escape")));
 
     ctx.plugin(ExecHostRegistry);
     await waitFor(() => ctx.get("execHosts") !== undefined);
@@ -81,10 +89,13 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
     const listed = await files.listDirectory(".", signal);
     assert.deepEqual(listed.entries.map((entry) => [entry.name, entry.type]), [
       ["binary.bin", "file"],
+      ["escape", "directory"],
       ["hello-link", "file"],
       ["hello.md", "file"],
       ["src", "directory"],
     ]);
+    assert.deepEqual(listed.entries.filter((entry) => entry.symlink === true).map((entry) => entry.name), ["escape", "hello-link"], "links are flagged for the @ search");
+    assert.deepEqual(listed.entries.filter((entry) => entry.symlink !== undefined && entry.symlink !== true), [], "only links carry the flag");
     assert.equal((await files.statPath("src", signal)).type, "directory");
     assert.equal((await files.statPath("missing", signal)).exists, false);
     assert.equal((await files.lstatPath("hello-link", signal)).type, "symlink");
@@ -101,8 +112,27 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
     assert.notEqual(afterVersion, beforeVersion, "same-size content change must change the remote fs version token");
     const bytes = await files.readBytes("binary.bin", { maxBytes: 10, signal });
     assert.deepEqual(Array.from(bytes.bytes), [0, 1, 2, 255]);
+    for (const leak of ["escape/secret.txt"]) {
+      for (const attempt of [
+        () => files.readText(leak, { maxBytes: 1024, signal }),
+        () => files.readBytes(leak, { maxBytes: 1024, signal }),
+        () => files.statPath(leak, signal),
+        () => files.listDirectory("escape", signal),
+      ]) {
+        await assert.rejects(attempt, (/** @type {any} */ error) => {
+          assert.equal(error.code, "FS_IO_ERROR", error.message);
+          return true;
+        }, `${leak} must not be reachable through a symlink`);
+      }
+    }
+    const linkedText = await files.readText("hello-link", { maxBytes: 1024, signal });
+    assert.equal(linkedText.kind, "text");
+    if (linkedText.kind === "text") assert.equal(linkedText.text, "HELLO from the real daemon\n", "a link that stays inside still reads");
+    assert.equal((await files.readText("hello.md", { maxBytes: 4, signal })).kind, "too-large");
+    assert.deepEqual(await files.readText("binary.bin", { maxBytes: 1024, signal }).catch((/** @type {any} */ error) => error.code), "FS_NOT_TEXT", "binary content is not returned as text");
     const nested = await files.listDirectory("src", signal);
     assert.deepEqual(nested.entries.map((entry) => entry.name), ["app.ts"]);
+    assert.deepEqual((await files.listDirectory(".", signal)).entries.filter((entry) => entry.name === "escape").map(({ name, type, symlink }) => ({ name, type, symlink })), [{ name: "escape", type: "directory", symlink: true }]);
     const read = await files.runCommand(["cat", "hello.md"], root, { signal });
     assert.equal(read.exitCode, 0);
     assert.equal(read.stdout, "HELLO from the real daemon\n");
@@ -124,7 +154,8 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
       assert.equal(stat?.type, "file");
       assert.equal(stat?.location.remotePath, join(root, "hello.md"));
       const listed = await router.listDirectory(placeholder, signal);
-      assert.deepEqual(listed?.entries.map((entry) => entry.name), ["binary.bin", "hello-link", "hello.md", "src"]);
+      assert.deepEqual(listed?.entries.filter((entry) => entry.symlink === true).map((entry) => entry.name), ["escape", "hello-link"], "the router passes the link flag through");
+      await assert.rejects(() => router.readText(join(placeholder, "escape", "secret.txt"), { maxBytes: 1024, signal }), (/** @type {any} */ error) => error.code === "FS_IO_ERROR");
       const routedText = await router.readText(localFile, { maxBytes: 1024, signal });
       assert.equal(routedText?.kind, "text");
       assert.equal(routedText?.text, "HELLO from the real daemon\n");
@@ -134,9 +165,11 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
     } finally {
       rmSync(store, { recursive: true, force: true });
     }
+    rmSync(outside, { recursive: true, force: true });
   } finally {
     await ctx.fiber.dispose();
     for (const child of children) child.kill("SIGTERM");
     rmSync(root, { recursive: true, force: true });
+    if (outside !== undefined) rmSync(outside, { recursive: true, force: true });
   }
 });

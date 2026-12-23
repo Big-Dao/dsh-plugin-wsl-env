@@ -102,6 +102,19 @@ export declare class WslWorkspaceFileSearch {
      * @returns the listed rows.
      */
     private readEntries;
+    /**
+     * Resolve the symlink verdict of one listed row. A UNC row is decided from
+     * its key, a flagged row from its flag, and a placeholder row without a flag
+     * by an `lstat` probe of the entry itself — the probe never follows the
+     * link, so a link out of the workspace is seen and never descended into.
+     *
+     * @param parent - the directory target that was listed.
+     * @param entry - one listed child.
+     * @param relative - the child's path relative to the workspace root.
+     * @param signal - cancellation.
+     * @returns true when the row is a symlink and must be skipped.
+     */
+    private lstatIsLink;
     private scanWorkspace;
     /**
      * Resolve the display directory without following symlinks, matching the

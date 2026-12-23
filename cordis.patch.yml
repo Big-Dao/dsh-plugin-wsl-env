@@ -432,6 +432,11 @@
         autoMigrate: true
         defaultMode: b
         remoteWorkspaceStore: ''
+    # Status, retry and rollback over /api/wsl-env/migrations; the handlers
+    # resolve the workspaceMigration service lazily, so this row may mount
+    # before it.
+    - id: wsl-workspace-migration-route
+      name: 'dsh-plugin-wsl-env/workspace-migration-route'
     - id: exec-host-workspace-guard
       name: dsh-plugin-wsl-env/exec-host-workspace-guard
 

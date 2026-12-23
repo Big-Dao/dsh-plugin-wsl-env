@@ -1793,6 +1793,21 @@ test("the onboarding guide points at the default Layer B workspace flow", () => 
   assert.doesNotMatch(zhStep3, /Remote WSL/u, "the Chinese guide no longer sends users to the fallback wizard");
 });
 
+test("the exec-host refusal points at Add workspace instead of the hidden fallback page", () => {
+  const enDenied = en["preset.execHostUncDenied"];
+  const zhDenied = zh["preset.execHostUncDenied"];
+  assert.ok(enDenied !== undefined, "the English refusal exists");
+  assert.ok(zhDenied !== undefined, "the Chinese refusal exists");
+  assert.match(enDenied, /Add workspace/u, "the English refusal names the current Add workspace path");
+  assert.match(enDenied, /Standard mode \(WSL compatible\)/u, "the English refusal keeps the Layer A alternative");
+  assert.match(zhDenied, /添加工作区/u, "the Chinese refusal names the current Add workspace path");
+  assert.match(zhDenied, /标准模式（WSL 兼容）/u, "the Chinese refusal keeps the Layer A alternative");
+  assert.doesNotMatch(enDenied, /Remote WSL/u, "the English refusal no longer points at the hidden fallback page");
+  assert.doesNotMatch(zhDenied, /远程 WSL/u, "the Chinese refusal no longer points at the hidden fallback page");
+  assert.doesNotMatch(enDenied, /experimental/iu, "the English refusal no longer calls the flow experimental");
+  assert.doesNotMatch(zhDenied, /实验/u, "the Chinese refusal no longer calls the flow experimental");
+});
+
 test("extractCopyableCommand extracts self-contained CLI remedies without prose suffixes", () => {
   assert.equal(
     extractCopyableCommand('wsl.exe -d ubuntu -u root -- sh -c "apt-get update -qq && apt-get install -y bubblewrap", run "pnpm run bootstrap ubuntu --install", or run "npx dsh-wsl-doctor --fix --install --yes"'),

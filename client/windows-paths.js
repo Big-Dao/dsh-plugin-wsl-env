@@ -27,9 +27,10 @@ const CLIENT_REUSE_MS = 2000;
 /**
  * One shared mapping store for every mounted preview strip.
  * @param {typeof fetch} [fetcher] - fetch seam for tests.
+ * @param {{ now?: () => number, retryBaseMs?: number, retryMaxMs?: number, setTimer?: (callback: () => void, delay: number) => ReturnType<typeof setTimeout>, clearTimer?: (timer: ReturnType<typeof setTimeout>) => void }} [options] - clock, retry bounds and timer seams for tests.
  * @returns {WindowsPathStore} the store.
  */
-export function createWindowsPathStore(fetcher = fetch) {
+export function createWindowsPathStore(fetcher = fetch, options = {}) {
   /** @type {WindowsPathView} */
   let snapshot = { checkedAt: null, mappings: [] };
   /** @type {Promise<void> | undefined} */
@@ -38,17 +39,58 @@ export function createWindowsPathStore(fetcher = fetch) {
   let fetchedAt = null;
   /** @type {Set<() => void>} */
   const listeners = new Set();
+  const now = typeof options.now === "function" ? options.now : () => Date.now();
+  const retryBaseMs = typeof options.retryBaseMs === "number" && options.retryBaseMs > 0 ? options.retryBaseMs : 2_000;
+  const retryMaxMs = typeof options.retryMaxMs === "number" && options.retryMaxMs >= retryBaseMs ? options.retryMaxMs : 60_000;
+  const setTimer = typeof options.setTimer === "function"
+    ? options.setTimer
+    : (/** @type {() => void} */ callback, /** @type {number} */ delay) => setTimeout(callback, delay);
+  const clearTimer = typeof options.clearTimer === "function"
+    ? options.clearTimer
+    : (/** @type {ReturnType<typeof setTimeout>} */ timer) => clearTimeout(timer);
+  let failures = 0;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let retryTimer;
   const notify = () => {
     for (const listener of [...listeners]) listener();
   };
+  const clearRetry = () => {
+    if (retryTimer !== undefined) {
+      clearTimer(retryTimer);
+      retryTimer = undefined;
+    }
+  };
+  // ONE shared retry timer per store (one resource key), with exponential
+  // backoff capped at retryMaxMs. It only runs while at least one preview is
+  // subscribed, so unmounting the last strip stops the timer.
+  const scheduleRetry = () => {
+    if (retryTimer !== undefined || listeners.size === 0) return;
+    const attempt = Math.max(1, failures);
+    const delay = Math.min(retryBaseMs * (2 ** Math.min(attempt - 1, 30)), retryMaxMs);
+    retryTimer = setTimer(() => {
+      retryTimer = undefined;
+      if (listeners.size === 0) return;
+      void ensure(true);
+    }, delay);
+  };
   /**
-   * Fetch the Host's mapping view, reusing one in-flight request.
-   * @param {boolean} [force] - bypass the short browser-side reuse window.
+   * Fetch the Host's mapping view, reusing one in-flight request and one
+   * scheduled retry across every mounted preview.
+   * @param {boolean} [force] - bypass the short browser-side reuse window and any scheduled backoff.
    * @returns {Promise<void>} settles after the snapshot is updated.
    */
-  const ensure = (force = false) => {
+  function ensure(force = false) {
     if (pending !== undefined) return pending;
-    if (!force && fetchedAt !== null && Date.now() - fetchedAt < CLIENT_REUSE_MS) return Promise.resolve();
+    if (!force) {
+      if (fetchedAt !== null && now() - fetchedAt < CLIENT_REUSE_MS) {
+        // A fresh cached failure still needs its single shared retry armed.
+        if (snapshot.error !== undefined) scheduleRetry();
+        return Promise.resolve();
+      }
+      if (retryTimer !== undefined) return Promise.resolve();
+    } else {
+      clearRetry();
+    }
     pending = Promise.resolve()
       .then(() => fetcher(WINDOWS_PATHS_PATH + (force ? "?refresh=1" : ""), { method: "GET" }))
       .then(async (answer) => {
@@ -57,22 +99,32 @@ export function createWindowsPathStore(fetcher = fetch) {
       })
       .then((next) => {
         snapshot = next;
+        failures = 0;
+        clearRetry();
       }, (error) => {
         // Keep good mappings from an earlier read while the route is unavailable.
         snapshot = { ...snapshot, error: error instanceof Error ? error.message : String(error) };
+        failures += 1;
+        scheduleRetry();
       })
       .then(() => {
-        fetchedAt = Date.now();
+        fetchedAt = now();
         pending = undefined;
         notify();
       });
     return pending;
-  };
+  }
   return {
     getSnapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          clearRetry();
+          failures = 0;
+        }
+      };
     },
     ensure,
   };
@@ -149,34 +201,40 @@ function closingTextBlocks(turn) {
 export function createWindowsPathsPreview(react, { useTranslate }) {
   const h = react.createElement;
   const { useState, useEffect } = react;
+  const memoApi = /** @type {ReactApi & { useMemo?: <T>(factory: () => T, deps: readonly unknown[]) => T }} */ (react);
+  /**
+   * Use React's memoizer when the runtime provides it; the plain-function
+   * test harness omits it and simply recomputes.
+   * @template T
+   * @param {() => T} factory - computed value.
+   * @param {readonly unknown[]} deps - dependencies.
+   * @returns {T} the memoized value.
+   */
+  function useMemo(factory, deps) {
+    if (typeof memoApi.useMemo === "function") return memoApi.useMemo(factory, deps);
+    return factory();
+  }
   const store = createWindowsPathStore();
   return function WindowsPathsPreview(props) {
     const t = useTranslate(props.ctx);
     const [, setRevision] = useState(0);
     useEffect(() => {
       let disposed = false;
-      /** @type {ReturnType<typeof setTimeout> | undefined} */
-      let retry;
-      const unsubscribe = store.subscribe(() => { setRevision((value) => value + 1); });
-      const load = (/** @type {boolean} */ force) => {
-        void store.ensure(force).then(() => {
-          // The browser half can mount just before the Host route is ready;
-          // keep one short retry alive while the view carries an error.
-          if (!disposed && store.getSnapshot().error !== undefined) retry = setTimeout(() => { load(true); }, 2000);
-        });
-      };
-      load(false);
+      const unsubscribe = store.subscribe(() => {
+        if (!disposed) setRevision((value) => value + 1);
+      });
+      void store.ensure();
       return () => {
         disposed = true;
-        if (retry !== undefined) clearTimeout(retry);
         unsubscribe();
       };
     }, []);
     const cwd = typeof props.useSessions === "function"
       ? props.useSessions((state) => state.byId?.[props.sessionId ?? ""]?.cwd)
       : undefined;
-    const markdown = closingTextBlocks(props.turn).map((block) => block.text ?? "").join("\n\n");
-    const links = mappedMarkdownLinks(markdown, store.getSnapshot().mappings, cwd);
+    const markdown = useMemo(() => closingTextBlocks(props.turn).map((block) => block.text ?? "").join("\n\n"), [props.turn]);
+    const mappings = store.getSnapshot().mappings;
+    const links = useMemo(() => mappedMarkdownLinks(markdown, mappings, cwd), [markdown, mappings, cwd]);
     if (links.length === 0) return null;
     return h(
       "section",

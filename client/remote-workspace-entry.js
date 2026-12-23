@@ -7,10 +7,15 @@ import { findExistingRemoteWorkspace, rollbackRemoteWorkspaceWizard } from "./re
  * @param {{ useTranslate: (ctx: ClientContext) => ClientTranslate, Btn: (props: ClientBtnProps) => unknown }} deps - translate hook and button.
  */
 export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
-  const h = react.createElement; const { useState, useEffect } = react;
+  const h = react.createElement; const { useState, useEffect, useRef } = react;
   /** @param {{ ctx: ClientContext }} props */
   function RemoteWorkspaceEntry({ ctx }) {
     const t = /** @type {(key: string) => string} */ (useTranslate(ctx));
+    const alive = useRef(true);
+    useEffect(() => {
+      alive.current = true;
+      return () => { alive.current = false; };
+    }, []);
     const [distro, setDistro] = useState("");
     const [installedDistros, setInstalledDistros] = useState(/** @type {string[]} */ ([]));
     const [distroPhase, setDistroPhase] = useState("loading");
@@ -60,16 +65,30 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
     const [listingPath, setListingPath] = useState(/** @type {string | null} */ (null));
     const [directories, setDirectories] = useState(/** @type {string[]} */ ([]));
     const [browsing, setBrowsing] = useState(false);
+    const browsingRef = useRef(false);
+    const browseSeq = useRef(0);
     const host = `wsl-${distro.trim()}`;
     const browse = async (/** @type {string | undefined} */ path) => {
+      if (browsing || browsingRef.current) return;
+      const seq = ++browseSeq.current;
+      browsingRef.current = true;
       setBrowsing(true); setError(null);
       try {
         const response = await fetch("/api/wsl-env/remote-workspaces/browse", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(path === undefined ? { host } : { host, path }) });
         const body = /** @type {{ path?: string, directories?: unknown, error?: string }} */ (await response.json().catch(() => ({})));
+        if (!alive.current || seq !== browseSeq.current) return;
         if (!response.ok || typeof body.path !== "string" || !Array.isArray(body.directories)) throw new Error(body.error ?? t("remoteEntry.browseFailed"));
         setListingPath(body.path); setDirectories(body.directories.filter((entry) => typeof entry === "string")); setCwd(body.path);
-      } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
-      finally { setBrowsing(false); }
+      } catch (failure) {
+        if (!alive.current || seq !== browseSeq.current) return;
+        setError(failure instanceof Error ? failure.message : String(failure));
+      }
+      finally {
+        if (alive.current && seq === browseSeq.current) {
+          browsingRef.current = false;
+          setBrowsing(false);
+        }
+      }
     };
     const submit = async () => {
       setBusy(true); setError(null); setDone(null); setRuntime(null);
@@ -137,8 +156,8 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
       listingPath === null ? null : h("div", { role: "group", "aria-label": t("remoteEntry.browseTitle"), style: { border: "1px solid rgba(128,128,128,.35)", borderRadius: 8, padding: 10, marginBottom: 12 } },
         h("div", { style: { fontFamily: "monospace", fontSize: 12, marginBottom: 8, wordBreak: "break-all" } }, listingPath),
         h("div", { style: { display: "flex", flexDirection: "column", gap: 4, maxHeight: 220, overflowY: "auto" } },
-          h("button", { type: "button", onClick: () => { const parent = listingPath.replace(/\/[^/]+\/?$/u, "") || "/"; void browse(parent); }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: "pointer" } }, `↩ ${t("remoteEntry.parent")}`),
-          directories.map((name) => h("button", { key: name, type: "button", onClick: () => { void browse(`${listingPath.replace(/\/$/u, "")}/${name}`); }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: "pointer" } }, `📁 ${name}`))),
+          h("button", { type: "button", disabled: browsing, onClick: () => { if (browsing) return; const parent = listingPath.replace(/\/[^/]+\/?$/u, "") || "/"; void browse(parent); }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: browsing ? "default" : "pointer" } }, `↩ ${t("remoteEntry.parent")}`),
+          directories.map((name) => h("button", { key: name, type: "button", disabled: browsing, onClick: () => { if (browsing) return; void browse(`${listingPath.replace(/\/$/u, "")}/${name}`); }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: browsing ? "default" : "pointer" } }, `📁 ${name}`))),
       ),
       h("div", { style: { fontSize: 12, opacity: .65, marginBottom: 14 } }, t("remoteEntry.keepFiles")),
       busy && stage !== null ? h("div", { role: "status", "aria-live": "polite", style: { marginBottom: 10, fontSize: 12.5, opacity: .8 } }, stage) : null,

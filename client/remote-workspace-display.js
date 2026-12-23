@@ -6,14 +6,24 @@ export const RESOLVE_PATH = "/api/wsl-env/remote-workspaces/resolve";
 /** @typedef {{ localPath: string, remoteCwd: string, host?: string, distro?: string }} RemotePathMapping */
 /** @param {{localPath:string,remoteCwd:string}} m @param {string} path */
 export function remoteToLocalPath(m, path) {
-  if (path === m.remoteCwd) return m.localPath;
-  if (path.startsWith(m.remoteCwd + "/")) return m.localPath + "\\" + path.slice(m.remoteCwd.length + 1).split("/").join("\\");
+  const base = m.remoteCwd.length > 1 ? m.remoteCwd.replace(/\/+$/u, "") : m.remoteCwd;
+  if (path === base) return m.localPath;
+  if (base === "/") {
+    if (!path.startsWith("/")) return path;
+    const rel = path.slice(1);
+    return rel.length === 0 ? m.localPath : m.localPath + "\\" + rel.split("/").join("\\");
+  }
+  if (path.startsWith(base + "/")) return m.localPath + "\\" + path.slice(base.length + 1).split("/").join("\\");
   return path;
 }
 /** @param {{localPath:string,remoteCwd:string}} m @param {string} path */
 export function localToRemotePath(m, path) {
   if (path === m.localPath) return m.remoteCwd;
-  if (path.toLowerCase().startsWith(m.localPath.toLowerCase() + "\\")) return m.remoteCwd + "/" + path.slice(m.localPath.length + 1).split("\\").join("/");
+  if (path.toLowerCase().startsWith(m.localPath.toLowerCase() + "\\")) {
+    const rel = path.slice(m.localPath.length + 1).split("\\").join("/");
+    const base = m.remoteCwd.length > 1 ? m.remoteCwd.replace(/\/+$/u, "") : m.remoteCwd;
+    return base === "/" ? "/" + rel : base + "/" + rel;
+  }
   return path;
 }
 /**
@@ -39,11 +49,19 @@ export function remoteToWindowsPath(m, path) {
   return `\\\\wsl.localhost\\${distro}${winBase}${rel.length > 0 ? "\\" + rel.split("/").join("\\") : ""}`;
 }
 /**
+ * @typedef {{ now?: () => number, negativeTtlMs?: number, failureBaseMs?: number, failureMaxMs?: number }} RemoteDisplayOptions
+ */
+/**
  * Install display and request-path adapters on the raw client services.
  * @param {ClientContext} ctx - client root context.
+ * @param {RemoteDisplayOptions} [options] - clock and retry bounds for tests.
  * @returns {() => void} disposer restoring official service objects.
  */
-export function installRemoteWorkspaceDisplay(ctx) {
+export function installRemoteWorkspaceDisplay(ctx, options = {}) {
+  const now = typeof options.now === "function" ? options.now : () => Date.now();
+  const negativeTtlMs = typeof options.negativeTtlMs === "number" && options.negativeTtlMs >= 0 ? options.negativeTtlMs : 45_000;
+  const failureBaseMs = typeof options.failureBaseMs === "number" && options.failureBaseMs > 0 ? options.failureBaseMs : 2_000;
+  const failureMaxMs = typeof options.failureMaxMs === "number" && options.failureMaxMs >= failureBaseMs ? options.failureMaxMs : 60_000;
   const rawSessions = rawService(service(ctx, "sessions"));
   const rawFiles = rawService(service(ctx, "remote.workspaceFiles"));
   const rawWorkspaces = rawService(service(ctx, "workspaces"));
@@ -52,8 +70,13 @@ export function installRemoteWorkspaceDisplay(ctx) {
   const mappings = new Map();
   /** @type {Map<string, Promise<void>>} */
   const pending = new Map();
+  /** @type {Map<string, number>} */
+  const negativeUntil = new Map();
+  /** @type {Map<string, { failures: number, until: number }>} */
+  const failureUntil = new Map();
   /** @type {Set<Function>} */
   const listeners = new Set();
+  let disposed = false;
   /**
    * Bumped whenever a mapping resolves. The wrapped snapshot is cached per
    * original snapshot and mapping version: React's useSyncExternalStore
@@ -65,15 +88,73 @@ export function installRemoteWorkspaceDisplay(ctx) {
   /** @type {WeakMap<object, { version: number, snapshot: unknown }>} */
   const cachedSnapshots = new WeakMap();
   const originalGetSnapshot = Reflect.get(Reflect.get(rawSessions, "list"), "getSnapshot");
-  /** @param {string} sessionId @param {string} [localPathHint] */
+  const notify = () => {
+    for (const listener of [...listeners]) {
+      try { listener(); } catch { /* one subscriber's failure must not block the rest */ }
+    }
+  };
+  /**
+   * Resolve one session/workspace mapping at most once at a time. Negative
+   * answers are cached briefly, transport/HTTP failures back off
+   * exponentially, and subscribers are woken only when a mapping really
+   * appeared, never after a negative or failed lookup.
+   * @param {string} sessionId @param {string} [localPathHint]
+   * @returns {Promise<void> | undefined} the shared lookup, when one runs.
+   */
   function ensureMapping(sessionId, localPathHint) {
-    if (mappings.has(sessionId) || pending.has(sessionId)) return;
+    if (disposed || mappings.has(sessionId)) return undefined;
+    const existing = pending.get(sessionId);
+    if (existing !== undefined) return existing;
+    const current = now();
+    const negative = negativeUntil.get(sessionId);
+    if (negative !== undefined) {
+      if (current < negative) return undefined;
+      negativeUntil.delete(sessionId);
+    }
+    const failure = failureUntil.get(sessionId);
+    if (failure !== undefined && current < failure.until) return undefined;
     const request = typeof localPathHint === "string" ? { sessionId, localPath: localPathHint } : { sessionId };
-    const p = fetch(RESOLVE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) })
-      .then((r) => r.ok ? r.json() : undefined)
-      .then((v) => { const value = /** @type {Record<string, unknown>} */ (v); if (value && value.sessionId === sessionId && typeof value.localPath === "string" && typeof value.remoteCwd === "string") { if (!mappings.has(sessionId)) mappingVersion += 1; mappings.set(sessionId, { localPath: value.localPath, remoteCwd: value.remoteCwd, ...(typeof value.host === "string" ? { host: value.host } : {}), ...(typeof value.distro === "string" && value.distro.length > 0 ? { distro: value.distro } : {}) }); } })
-      .catch(() => {}).finally(() => { pending.delete(sessionId); for (const listener of listeners) { try { listener(); } catch {} } });
-    pending.set(sessionId, p);
+    const promise = (async () => {
+      try {
+        const response = await fetch(RESOLVE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
+        if (!response || response.ok !== true) throw new Error("resolve failed");
+        const raw = await response.json().catch(() => null);
+        if (disposed) return;
+        if (raw !== null && typeof raw === "object") {
+          const value = /** @type {Record<string, unknown>} */ (raw);
+          if (value.sessionId === sessionId && typeof value.localPath === "string" && typeof value.remoteCwd === "string") {
+            failureUntil.delete(sessionId);
+            negativeUntil.delete(sessionId);
+            if (!mappings.has(sessionId)) {
+              mappings.set(sessionId, {
+                localPath: value.localPath,
+                remoteCwd: value.remoteCwd,
+                ...(typeof value.host === "string" ? { host: value.host } : {}),
+                ...(typeof value.distro === "string" && value.distro.length > 0 ? { distro: value.distro } : {}),
+              });
+              mappingVersion += 1;
+              notify();
+            }
+            return;
+          }
+        }
+        // `{ session: null }` (and any other success that names no mapping)
+        // is an ordinary non-WSL session: remember it so every file read does
+        // not ask the Host again.
+        failureUntil.delete(sessionId);
+        negativeUntil.set(sessionId, now() + negativeTtlMs);
+      } catch {
+        if (disposed) return;
+        const previous = failureUntil.get(sessionId);
+        const failures = (previous?.failures ?? 0) + 1;
+        const delay = Math.min(failureBaseMs * (2 ** Math.min(failures - 1, 30)), failureMaxMs);
+        failureUntil.set(sessionId, { failures, until: now() + delay });
+      } finally {
+        pending.delete(sessionId);
+      }
+    })();
+    pending.set(sessionId, promise);
+    return promise;
   }
   /** @type {Array<() => void>} */
   const disposers = [];
@@ -264,7 +345,15 @@ export function installRemoteWorkspaceDisplay(ctx) {
         const match = /^dsh-resource:\/\/file\/session\/([^/]+)\//u.exec(address);
         const stream = originalOpen.call(fileProvider, address, openContext);
         if (match === null) return stream;
-        const sessionId = decodeURIComponent(match[1] ?? ""); ensureMapping(sessionId);
+        let sessionId = match[1] ?? "";
+        try {
+          sessionId = decodeURIComponent(sessionId);
+        } catch {
+          // A malformed percent escape names no resolvable session: leave
+          // the stream untouched instead of throwing from the provider.
+          return stream;
+        }
+        ensureMapping(sessionId);
         return (async function* () {
           const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting;
           const m = mappings.get(sessionId);
@@ -279,5 +368,13 @@ export function installRemoteWorkspaceDisplay(ctx) {
       disposers.push(() => { if (providers.get("file") === wrappedProvider) providers.set("file", fileProvider); });
     }
   }
-  return () => { for (const undo of disposers.reverse()) undo(); listeners.clear(); mappings.clear(); pending.clear(); };
+  return () => {
+    disposed = true;
+    for (const undo of disposers.reverse()) undo();
+    listeners.clear();
+    mappings.clear();
+    pending.clear();
+    negativeUntil.clear();
+    failureUntil.clear();
+  };
 }

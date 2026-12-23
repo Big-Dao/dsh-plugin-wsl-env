@@ -218,6 +218,35 @@ test("an explicitly selected WSL preset on a blank Windows session also requires
   restore();
 });
 
+test("a custom access.preset target is guarded on select, not only the built-in wsl fallback", async () => {
+  const h = harness({ sessions: { s1: { cwd: WINDOWS } } });
+  h.state.preset = "linux";
+  const prompt = createConsentStore();
+  const restore = installPresetConsentGuards(h.ctx, { prompt });
+  const pending = h.ctx.get("remote.agentPresets").select("s1", "linux");
+  await tick();
+  assert.deepEqual(h.selected, [], "selecting the configured custom target waits for consent");
+  const request = prompt.get();
+  assert.ok(request !== null);
+  assert.equal(request?.kind, "select");
+  assert.equal(request?.path, WINDOWS);
+  assert.equal(request?.target, "linux");
+  prompt.answer(request.id, "native");
+  assert.deepEqual(await pending, { ok: true, value: "standard" });
+  assert.deepEqual(h.selected, [["s1", "standard"]], "declining falls back to the host preset");
+  assert.deepEqual(h.state.wslWindowsWorkspaces, [], "declining writes no consent");
+
+  const approved = h.ctx.get("remote.agentPresets").select("s1", "linux");
+  await tick();
+  const second = prompt.get();
+  assert.ok(second !== null);
+  prompt.answer(second.id, "wsl");
+  assert.deepEqual(await approved, { ok: true, value: "linux" });
+  assert.deepEqual(h.selected.at(-1), ["s1", "linux"], "approval continues on the custom target");
+  assert.deepEqual(h.state.wslWindowsWorkspaces, [WINDOWS]);
+  restore();
+});
+
 test("non-WSL paths, other presets, and approved folders bypass the prompt", async () => {
   const h = harness({ sessions: { distro: { cwd: WSL }, native: { cwd: WINDOWS } } });
   h.state.wslWindowsWorkspaces = [WINDOWS];

@@ -207,10 +207,10 @@ platform.window.__ModuleLoader__.load({
       // explicit consent modal must be acknowledged. Both the session-create
       // and preset-select client seams are guarded; the host allowlist is the
       // enforcement backstop for approved paths.
-      ctx.inject(["sessions"], (scope) => {
+      ctx.inject(["sessions", "remote.agentPresets"], (scope) => {
         scope.effect(() => installPresetConsentGuards(ctx, { prompt: consentPrompt }), "wsl-env: Windows WSL consent guard");
       });
-      ctx.inject(["sessions", "remote.workspaceFiles"], (scope) => {
+      ctx.inject(["sessions", "remote.workspaceFiles", "workspaces", "remote.desktopFiles", "resources"], (scope) => {
         scope.effect(() => installRemoteWorkspaceDisplay(ctx), "wsl-env: remote workspace path display");
       });
       // Session-header menu: open a distro workspace in VS Code through

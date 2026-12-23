@@ -449,8 +449,8 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: wsl-exec-host
-        name: 标准模式（WSL 执行主机・实验）
-        description: 通过 WSL 执行主机运行绑定文件工具与 bash；不加载 Layer A 的 shell/文件 provider。
+        name: 标准模式（WSL）
+        description: 通过 WSL 执行主机运行绑定文件工具与 bash；部分功能仍有限制。
         order: 2
         plugins:
           - id: persona
@@ -622,8 +622,8 @@
         # world, not a fifth task mode. The order ties with 标准模式 (order 1);
         # the registry sorts equal orders by id, and "standard" sorts before
         # "wsl", so the variant sits directly under the mode it extends.
-        name: 标准模式（WSL）
-        description: 在 WSL 的 Linux 实例中打开项目工作区：命令执行、shell 脚本和文件访问均在 Linux 空间内完成，以获得全套 Linux shell 工具链，受限命令经 bubblewrap 沙箱隔离。
+        name: 标准模式（WSL 兼容）
+        description: 旧 Layer A WSL 兼容模式；用于旧会话和迁移跳过/回滚后的工作区。
         order: 1
         plugins:
           - id: wsl-env

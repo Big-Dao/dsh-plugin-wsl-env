@@ -1009,14 +1009,15 @@ test("the host-mode reminder stays hidden when the environment is right or unkno
   }
 });
 
-test("an unbound experimental exec-host preset explains why it still runs on the host", async () => {
+test("an unbound exec-host preset explains why it still runs on the host", async () => {
   const harness = accessHarness({ summary: { cwd: WSL, blank: true }, preset: "wsl-exec-host" });
   const banner = harness.banner();
   await banner.settle();
   const tree = banner.current();
   const shown = texts(tree).join("\n");
   assert.match(shown, /Windows 宿主模式/);
-  assert.match(shown, /WSL 执行主机（实验）/);
+  assert.match(shown, /标准模式（WSL）/);
+  assert.doesNotMatch(shown, /实验/u);
   assert.match(shown, /无法绑定到这个 WSL UNC 工作区/);
   click(tree, "切换为 WSL 模式");
   harness.projection.value = "wsl";

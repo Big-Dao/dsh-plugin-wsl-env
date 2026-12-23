@@ -14,12 +14,15 @@ const UNC = "\\\\wsl.localhost\\Ubuntu\\home\\u\\project";
 /**
  * A stand-in cordis context over the services the row injects.
  * @param {Record<string, unknown>} services - the services `ctx.get` answers.
- * @param {{ effect?: boolean }} [options] - invoke the effect callback, or keep the no-op default.
+ * @param {{ effect?: boolean, onChange?: (listener: () => void) => void }} [options] - invoke the effect callback or capture the change listener.
  * @returns {any} the minimal context.
  */
 const fakeCtx = (services, options = {}) => ({
   get: (/** @type {string} */ name) => services[name],
-  on: () => () => {},
+  on: (/** @type {string} */ event, /** @type {() => void} */ listener) => {
+    if (event === "exec-hosts/change" && options.onChange !== undefined) options.onChange(listener);
+    return () => {};
+  },
   effect: (/** @type {() => () => void} */ callback) => (options.effect === true ? callback() : () => {}),
   provide: () => {},
 });
@@ -36,6 +39,31 @@ const registry = (id) => ({
     setResources: async (/** @type {unknown} */ _environmentId, /** @type {unknown} */ resources) => ({ resources }),
   },
 });
+
+/**
+ * A registry over multiple UNC workspaces with environment ids env-1..N.
+ * @param {readonly string[]} ids - the workspace ids.
+ * @param {(environmentId: string, resources: unknown) => Promise<unknown>} [setResources] - custom writer.
+ * @returns {any} the registry.
+ */
+const registryFor = (ids, setResources) => {
+  const rows = ids.map((id, index) => ({
+    id,
+    title: "project",
+    defaultEnvironmentId: `env-${index + 1}`,
+    path: id === "ws-1" ? UNC : `\\\\wsl.localhost\\Ubuntu\\home\\u\\${id}`,
+  }));
+  return {
+    list: () => rows.map(({ id, title, defaultEnvironmentId }) => ({ id, title, defaultEnvironmentId })),
+    environments: {
+      get: (/** @type {string} */ environmentId) => {
+        const row = rows.find((entry) => entry.defaultEnvironmentId === environmentId);
+        return row === undefined ? undefined : { resources: [{ kind: "dir", path: row.path }] };
+      },
+      setResources: setResources ?? (async (/** @type {string} */ _environmentId, /** @type {unknown} */ resources) => ({ resources })),
+    },
+  };
+};
 
 test("the service runs once, writes the journal and consumes queued retry", async () => {
   const root = mkdtempSync(join(tmpdir(), "wsl-migration-row-"));
@@ -175,6 +203,208 @@ test("apply logs a failed startup instead of leaving an unhandled rejection", as
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.equal(warnings.some((message) => message.includes("workspace-migration: startup failed: registry unavailable")), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("concurrent start and retry are serialized so journal updates are not lost", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wsl-migration-row-"));
+  /** @type {() => void} */
+  let releaseGate = () => {};
+  /** @type {Promise<void> | undefined} */
+  let startPromise;
+  /** @type {Promise<any> | undefined} */
+  let retryPromise;
+  try {
+    const store = join(root, "store");
+    const paths = workspaceMigrationPaths({ DSH_HOME: root }, root);
+    writeMigrationJournal(paths.state, {
+      version: 1,
+      migrationVersion: 1,
+      startedAt: "2026-12-23T00:00:00.000Z",
+      entries: {
+        "ws-1": {
+          workspaceId: "ws-1",
+          environmentId: "env-1",
+          title: "project",
+          before: [{ kind: "dir", path: UNC }],
+          state: "failed",
+          reason: "earlier failure",
+          updatedAt: "2026-12-23T00:00:00.000Z",
+        },
+      },
+    });
+    /** @type {() => void} */
+    let signalBlocked = () => {};
+    const blocked = new Promise((resolve) => { signalBlocked = () => resolve(undefined); });
+    const gate = new Promise((resolve) => { releaseGate = () => resolve(undefined); });
+    const base = registryFor(["ws-1", "ws-2"], async (environmentId, resources) => {
+      if (environmentId === "env-2") {
+        signalBlocked();
+        await gate;
+      }
+      return { resources };
+    });
+    const ctx = fakeCtx({
+      workspaceRegistry: base,
+      execHosts: { list: () => [{ handle: "wsl-Ubuntu" }] },
+      execHostOption: {},
+    });
+    const service = new WorkspaceMigrationService(ctx, {
+      autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: store,
+    }, { paths, now: () => new Date("2026-12-24T00:00:00.000Z") });
+    startPromise = service.start();
+    await blocked;
+    retryPromise = service.retry(["ws-1"]);
+    let retrySettled = false;
+    const retryObserved = retryPromise.then((status) => {
+      retrySettled = true;
+      return status;
+    });
+    const finishedBeforeStart = await Promise.race([
+      retryObserved.then(() => true),
+      new Promise((resolve) => setTimeout(() => resolve(false), 100)),
+    ]);
+    assert.equal(finishedBeforeStart, false, "retry waits for the in-flight start");
+    assert.equal(retrySettled, false);
+    releaseGate();
+    await startPromise;
+    await retryObserved;
+    const journal = service.status().journal;
+    assert.ok(journal);
+    assert.equal(journal.entries["ws-1"]?.state, "migrated");
+    assert.equal(journal.entries["ws-2"]?.state, "migrated");
+  } finally {
+    releaseGate();
+    await Promise.allSettled([startPromise, retryPromise]);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("retry waits for a WSL host before forcing a migration", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wsl-migration-row-"));
+  try {
+    const store = join(root, "store");
+    const paths = workspaceMigrationPaths({ DSH_HOME: root }, root);
+    /** @type {Array<{ handle: string }>} */
+    const hosts = [];
+    /** @type {Array<() => void>} */
+    const listeners = [];
+    const ctx = fakeCtx({
+      workspaceRegistry: registry("ws-1"),
+      execHosts: { list: () => hosts },
+      execHostOption: {},
+    }, { onChange: (listener) => listeners.push(listener) });
+    const service = new WorkspaceMigrationService(ctx, {
+      autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: store,
+    }, { paths, now: () => new Date("2026-12-24T00:00:00.000Z") });
+    let settled = false;
+    const retryPromise = service.retry(["ws-1"]).then((status) => {
+      settled = true;
+      return status;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(settled, false, "retry waits until a WSL execution host is ready");
+    hosts.push({ handle: "wsl-Ubuntu" });
+    for (const listener of listeners) listener();
+    const status = await retryPromise;
+    assert.equal(status.journal?.entries["ws-1"]?.state, "migrated");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("retry reports busy when no WSL host is ready before the deadline", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wsl-migration-row-"));
+  try {
+    const store = join(root, "store");
+    const paths = workspaceMigrationPaths({ DSH_HOME: root }, root);
+    const ctx = fakeCtx({
+      workspaceRegistry: registry("ws-1"),
+      execHosts: { list: () => [] },
+      execHostOption: {},
+    });
+    const service = new WorkspaceMigrationService(ctx, {
+      autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: store,
+    }, { paths, now: () => new Date("2026-12-24T00:00:00.000Z"), readinessTimeoutMs: 10 });
+    await assert.rejects(service.retry(["ws-1"]), /busy/u);
+    assert.equal(readMigrationJournal(paths.state), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a failed automatic migration still consumes the request queue", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wsl-migration-row-"));
+  try {
+    const store = join(root, "store");
+    const paths = workspaceMigrationPaths({ DSH_HOME: root }, root);
+    writeMigrationRequests(paths.requests, [
+      { action: "retry", workspaceId: "ws-1", requestedAt: "2026-12-23T00:00:00.000Z" },
+    ]);
+    const base = registry("ws-1");
+    let listCalls = 0;
+    const flaky = {
+      ...base,
+      list: () => {
+        listCalls += 1;
+        if (listCalls === 1) throw new Error("registry unavailable");
+        return base.list();
+      },
+    };
+    const ctx = fakeCtx({
+      workspaceRegistry: flaky,
+      execHosts: { list: () => [{ handle: "wsl-Ubuntu" }] },
+      execHostOption: {},
+    });
+    const service = new WorkspaceMigrationService(ctx, {
+      autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: store,
+    }, { paths, now: () => new Date("2026-12-24T00:00:00.000Z") });
+    await assert.rejects(service.start(), /registry unavailable/u);
+    assert.equal(listCalls, 2);
+    assert.equal(service.status().journal?.entries["ws-1"]?.state, "migrated");
+    assert.deepEqual(readMigrationRequests(paths.requests), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a failing queued request is retained while later requests still run", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wsl-migration-row-"));
+  try {
+    const store = join(root, "store");
+    const paths = workspaceMigrationPaths({ DSH_HOME: root }, root);
+    const failedRequest = /** @type {import("../lib/workspace-migration-state.js").WorkspaceMigrationRequest} */ ({
+      action: "retry",
+      workspaceId: "ws-1",
+      requestedAt: "2026-12-23T00:00:00.000Z",
+    });
+    writeMigrationRequests(paths.requests, [
+      failedRequest,
+      { action: "rollback", workspaceId: "ws-1", requestedAt: "2026-12-23T00:01:00.000Z" },
+    ]);
+    const base = registry("ws-1");
+    let listCalls = 0;
+    const flaky = {
+      ...base,
+      list: () => {
+        listCalls += 1;
+        if (listCalls === 2) throw new Error("retry infrastructure failed");
+        return base.list();
+      },
+    };
+    const ctx = fakeCtx({
+      workspaceRegistry: flaky,
+      execHosts: { list: () => [{ handle: "wsl-Ubuntu" }] },
+      execHostOption: {},
+    });
+    const service = new WorkspaceMigrationService(ctx, {
+      autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: store,
+    }, { paths, now: () => new Date("2026-12-24T00:00:00.000Z") });
+    await service.start();
+    assert.equal(service.status().journal?.entries["ws-1"]?.state, "rolledBack");
+    assert.deepEqual(readMigrationRequests(paths.requests), [failedRequest]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

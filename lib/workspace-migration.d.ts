@@ -29,18 +29,24 @@ export interface WorkspaceMigrationStatus {
 type ServiceOptions = {
     readonly paths?: WorkspaceMigrationPaths;
     readonly now?: () => Date;
+    readonly readinessTimeoutMs?: number;
 };
 export declare class WorkspaceMigrationService {
     private readonly ctx;
     private readonly config;
     private readonly paths;
     private readonly now;
+    private readonly readinessTimeoutMs;
     private disposed;
+    private tail;
     constructor(ctx: Context, config: WorkspaceMigrationConfig, options?: ServiceOptions);
+    private enqueue;
     private runtime;
     status(): WorkspaceMigrationStatus;
     start(): Promise<void>;
     private consumeRequests;
+    private runRetry;
+    private runRollback;
     retry(workspaceIds?: readonly string[]): Promise<WorkspaceMigrationStatus>;
     rollback(workspaceId: string): Promise<WorkspaceMigrationStatus>;
     dispose(): void;

@@ -13,6 +13,7 @@ import { rollbackWorkspaceMigration, runWorkspaceMigration, type WorkspaceMigrat
 import {
   readMigrationJournal, readMigrationRequests, writeMigrationRequests,
   workspaceMigrationPaths, type WorkspaceMigrationJournal, type WorkspaceMigrationPaths,
+  type WorkspaceMigrationRequest,
 } from "./workspace-migration-state.js";
 
 export const name = "workspace-migration";
@@ -31,20 +32,33 @@ export interface WorkspaceMigrationStatus {
   readonly journal: WorkspaceMigrationJournal | null;
 }
 
-type ServiceOptions = { readonly paths?: WorkspaceMigrationPaths; readonly now?: () => Date };
+type ServiceOptions = {
+  readonly paths?: WorkspaceMigrationPaths;
+  readonly now?: () => Date;
+  readonly readinessTimeoutMs?: number;
+};
 
 export class WorkspaceMigrationService {
   private readonly ctx: Context;
   private readonly config: WorkspaceMigrationConfig;
   private readonly paths: WorkspaceMigrationPaths;
   private readonly now: () => Date;
+  private readonly readinessTimeoutMs: number;
   private disposed = false;
+  private tail: Promise<void> = Promise.resolve();
 
   constructor(ctx: Context, config: WorkspaceMigrationConfig, options: ServiceOptions = {}) {
     this.ctx = ctx;
     this.config = config;
     this.paths = options.paths ?? workspaceMigrationPaths();
     this.now = options.now ?? (() => new Date());
+    this.readinessTimeoutMs = options.readinessTimeoutMs ?? 15_000;
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(task);
+    this.tail = run.then(() => undefined, () => undefined);
+    return run;
   }
 
   private runtime() {
@@ -64,36 +78,75 @@ export class WorkspaceMigrationService {
     };
   }
 
-  async start(): Promise<void> {
-    await waitForWslHosts(this.ctx);
-    if (this.disposed) return;
-    await runWorkspaceMigration(this.runtime(), this.config, { paths: this.paths, now: this.now });
-    await this.consumeRequests();
+  start(): Promise<void> {
+    return this.enqueue(async () => {
+      await waitForWslHosts(this.ctx, this.readinessTimeoutMs);
+      if (this.disposed) return;
+      let migrationFailure: { readonly error: unknown } | undefined;
+      try {
+        await runWorkspaceMigration(this.runtime(), this.config, { paths: this.paths, now: this.now });
+      } catch (error) {
+        migrationFailure = { error };
+      }
+      let requestFailure: { readonly error: unknown } | undefined;
+      try {
+        await this.consumeRequests();
+      } catch (error) {
+        requestFailure = { error };
+      }
+      if (migrationFailure !== undefined) throw migrationFailure.error;
+      if (requestFailure !== undefined) throw requestFailure.error;
+    });
   }
 
   private async consumeRequests(): Promise<void> {
     const requests = readMigrationRequests(this.paths.requests);
     if (requests.length === 0) return;
+    const remaining: WorkspaceMigrationRequest[] = [];
     for (const request of requests) {
-      if (request.action === "retry") {
-        await runWorkspaceMigration(this.runtime(), this.config, { paths: this.paths, now: this.now, only: [request.workspaceId], force: true });
-      } else {
-        await rollbackWorkspaceMigration(this.runtime(), request.workspaceId, { paths: this.paths, now: this.now });
+      try {
+        if (request.action === "retry") {
+          if (!hasWslHost(this.ctx)) {
+            remaining.push(request);
+            continue;
+          }
+          await this.runRetry([request.workspaceId]);
+        } else {
+          await this.runRollback(request.workspaceId);
+        }
+      } catch {
+        remaining.push(request);
       }
     }
-    writeMigrationRequests(this.paths.requests, []);
+    writeMigrationRequests(this.paths.requests, remaining);
   }
 
-  async retry(workspaceIds?: readonly string[]): Promise<WorkspaceMigrationStatus> {
+  private async runRetry(workspaceIds?: readonly string[]): Promise<void> {
     await runWorkspaceMigration(this.runtime(), this.config, {
       paths: this.paths, now: this.now, ...(workspaceIds === undefined ? {} : { only: workspaceIds }), force: true,
     });
-    return this.status();
   }
 
-  async rollback(workspaceId: string): Promise<WorkspaceMigrationStatus> {
+  private async runRollback(workspaceId: string): Promise<void> {
     await rollbackWorkspaceMigration(this.runtime(), workspaceId, { paths: this.paths, now: this.now });
-    return this.status();
+  }
+
+  retry(workspaceIds?: readonly string[]): Promise<WorkspaceMigrationStatus> {
+    return this.enqueue(async () => {
+      if (this.disposed) return this.status();
+      const ready = await waitForWslHosts(this.ctx, this.readinessTimeoutMs);
+      if (this.disposed) return this.status();
+      if (!ready) throw new Error("workspace migration is busy: no WSL execution host is ready");
+      await this.runRetry(workspaceIds);
+      return this.status();
+    });
+  }
+
+  rollback(workspaceId: string): Promise<WorkspaceMigrationStatus> {
+    return this.enqueue(async () => {
+      await this.runRollback(workspaceId);
+      return this.status();
+    });
   }
 
   dispose(): void {
@@ -101,25 +154,26 @@ export class WorkspaceMigrationService {
   }
 }
 
-async function waitForWslHosts(ctx: Context, timeoutMs = 15_000): Promise<void> {
-  const hosts = () => {
-    const registry = ctx.get("execHosts") as { list?: () => readonly { handle?: unknown }[] } | undefined;
-    return registry?.list?.() ?? [];
-  };
-  if (hosts().some((entry) => String(entry.handle).startsWith("wsl-"))) return;
-  await new Promise<void>((resolve) => {
+function hasWslHost(ctx: Context): boolean {
+  const registry = ctx.get("execHosts") as { list?: () => readonly { handle?: unknown }[] } | undefined;
+  return (registry?.list?.() ?? []).some((entry) => String(entry.handle).startsWith("wsl-"));
+}
+
+async function waitForWslHosts(ctx: Context, timeoutMs = 15_000): Promise<boolean> {
+  if (hasWslHost(ctx)) return true;
+  return await new Promise<boolean>((resolve) => {
     let settled = false;
-    const finish = () => {
+    const finish = (ready: boolean) => {
       if (settled) return;
       settled = true;
       off();
       clearTimeout(timer);
-      resolve();
+      resolve(ready);
     };
     const off = ctx.on("exec-hosts/change", () => {
-      if (hosts().some((entry) => String(entry.handle).startsWith("wsl-"))) finish();
+      if (hasWslHost(ctx)) finish(true);
     });
-    const timer = setTimeout(finish, timeoutMs);
+    const timer = setTimeout(() => finish(false), timeoutMs);
     timer.unref?.();
   });
 }

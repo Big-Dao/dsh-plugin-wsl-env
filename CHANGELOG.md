@@ -18,6 +18,66 @@ were part of the record.
 
 ### Fixed
 
+- **P2 concurrency, compatibility and hygiene hardening (issue #174).**
+  Sandbox/daemon probes: shared single-flight probes (`sandbox-core`,
+  `sandbox-provider`, `environment-wsl-core`, `environment-wsl-config`,
+  `stageBwrapShim`, daemon/node resolution) no longer bind the first caller's
+  `AbortSignal`; each waiter races its own signal, including on cached
+  branches. `bwrap` skips deny masks already covered by an ancestor tmpfs mask
+  (`/mnt`, `/run/WSL`); `deny-reads` fails closed when `readlink -f` fails and
+  rejects all control characters; user-systemd sockets canonicalize with
+  `readlink -f`; `worktree-grants.within()` compares case-sensitively on ext4;
+  `ports` reads IPv4/IPv6 tables independently; the bwrap scope-shim detector
+  stops at `--` and recognizes bannerless `daemon.js` launches.
+  Services and routing: `session-scope` stops with `--collect`, and
+  `stopSessionScope()` is awaited with a bounded deadline; the preflight skill
+  notice no longer overwrites the blocking `wsl-preflight` warning; shell-env
+  recognizes remote workspace placeholders; plugin-update discards stale
+  refresh results after an upgrade; subprocess/git routes support piped UNC
+  git/search output, forward `LC_ALL`, refuse cross-distro UNC targets, leave
+  explicit PowerShell/CMD terminal choices alone and fall back to `sh -lc` for
+  non-POSIX shells; `run-code-guard` catches `RemoteWorkspaceMarkerError` and
+  checks `workingDirectory.host`; preset path comparisons fold `..` and keep
+  ext4 case sensitivity; preset-meta/auto-preset serialize locale/roster
+  refresh, stop retries on dispose and withdraw injected `systemPrompt`
+  contexts.
+  Agents and filesystem: `wsl-agent.sh` and the native crate reject malformed
+  FSB records and non-octal modes, create stdin/staging temp files with
+  `mktemp` inside the private run directory, keep a separate stderr capture
+  file, preserve the EXIT status through cleanup, avoid GNU-only `find`
+  predicate injection, `dd iflag=count_bytes` and `realpath -L`, and drain
+  bounded output portably; `WslAgent` drops cancelled-before-ACK watchdogs,
+  queues `SHUTDOWN` at frame boundaries, poisons transports on overlong lines,
+  and `native-verdict` clears suspicion when both entries fail during an
+  outage; `agent-confined` re-verifies the run directory symlink guard on every
+  start. `fsio-agent` distinguishes non-regular-file refusals and fails closed
+  on truncated FSB batches; `fs-substrate` always forwards `.version` and
+  preserves delete error codes; `moveFile` converts both endpoints before
+  distro/deny checks; `fs-routing` uses POSIX remote joins and `watch()` cleans
+  abort listeners and detects in-place directory edits; `paths` treats
+  `//server/share` as foreign UNC and folds separators; remote-git snapshots
+  are self-contained (survive `.git` becoming non-git and vice versa) with
+  strict runner path validation; `picker` bounds parallel drive probes with
+  timeouts/cancellation and tolerates bad symlinks; `watcher` uses a
+  BusyBox-compatible poll fallback.
+  CLI/CI and repo hygiene: `profile-preset` writes temp files in the target
+  directory (no cross-filesystem `EXDEV`) and refuses lossy overwrites without
+  `--force`; `open-wsl-vscode.ps1` handles `\\wsl$\`, percent-encoded URIs,
+  safe `code.cmd` argv and clears `ELECTRON_RUN_AS_NODE`; `bootstrap-import.sh`
+  validates ELF magic before reading `e_machine` and uses `grep -Fqx --`;
+  doctor redacts `%USERPROFILE%`/Windows user paths, tightens git-trust and
+  non-root linger handling, deterministically merges profiles with
+  `fs-routing` below the sandbox row, strips NUL/`*` markers and rejects an
+  all-invalid `--sections`; `provision-wsl` passes inputs through env/positional
+  parameters instead of raw expression interpolation; release/cloud workflows
+  parse `npm pack --json` for both npm 11 and npm 12; the tracked dangling
+  `.claude/skills/writing-beats` symlink and unrelated `skills-lock.json` were
+  removed, screenshot and script modes corrected, `dropElectronRunAsNode`
+  matches case-insensitively, `scripts/build.mjs` escapes tabs through a
+  literal-aware scanner (`scripts/escape-tabs.mjs`) instead of a global
+  replace, and the coverage gate matches paths against the allowlist. Large
+  refactors (splitting `agent.ts`/`environment-wsl-core.ts` and a unified
+  single-flight primitive) remain follow-up work.
 - **P1 status/policy-route and Web client hardening (issue #173).**
   `POST /api/wsl-env/status?action=install` now runs the doctor with a narrow
   `--install-only` flag that installs only the bubblewrap package as root and

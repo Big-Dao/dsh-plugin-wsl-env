@@ -297,6 +297,7 @@ test("bootstrap-import.sh validates --user at the argument gate and never splice
     // The whole run: a tarball whose one candidate carries an x86_64 ELF
     // header reaches every `wsl.exe -u root` launch with the fake recording.
     const elf = Buffer.alloc(20);
+    elf.write("\x7fELF", 0, "latin1");
     elf.writeUInt16LE(0x003e, 18);
     writeFileSync(join(scratch, "elf-bin"), elf);
     run("tar", ["-cf", tarball, "-C", scratch, "--transform=s,^elf-bin$,bin/probe,", "elf-bin"]);
@@ -330,9 +331,11 @@ test("bootstrap.sh refreshes pacman's database before installing, and bootstrap-
   const pacman = bootstrap.split("\n").find((line) => /^\s*pacman\)/u.test(line));
   assert.ok(pacman !== undefined, "bootstrap.sh has a pacman branch");
   assert.match(pacman, /pacman -Sy /u, "the pacman branch syncs the database before installing");
-  // `header` was only assigned inside a loop that never runs for a tarball with
-  // no ELF candidate; under `set -u` the later read died with "unbound
-  // variable" instead of the "unknown ELF machine" message.
+  // A tarball with no ELF candidate must not trip `set -u` before the
+  // "no ELF header found" message: the loop results are initialized up front
+  // and the header is only inspected after the ELF magic matches.
   const importer = readFileSync(join(ROOT, "scripts", "bootstrap-import.sh"), "utf8");
-  assert.match(importer, /^header=""$/mu, "bootstrap-import.sh initializes header before the candidate loop");
+  assert.match(importer, /^FIRST_BIN=""$/mu, "bootstrap-import.sh initializes FIRST_BIN before the candidate loop");
+  assert.match(importer, /^MACHINE=""$/mu, "bootstrap-import.sh initializes MACHINE before the candidate loop");
+  assert.match(importer, /7f454c46\*\)/u, "bootstrap-import.sh validates the ELF magic before reading e_machine");
 });

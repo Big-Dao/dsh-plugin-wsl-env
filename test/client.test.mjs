@@ -409,6 +409,17 @@ const click = (tree, label) => {
 };
 
 /**
+ * One JSON response for a fetch stub.
+ * @param {unknown} body - the payload to serialize.
+ * @param {number} [status] - the HTTP status.
+ * @returns {Response} the response.
+ */
+const jsonReply = (body, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: { "content-type": "application/json" },
+});
+
+/**
  * A stand-in `window.sessionStorage` that keeps writes.
  * @param {any} sandbox - the loaded client's sandbox.
  * @returns {Map<string, string>} the backing store.
@@ -1357,6 +1368,214 @@ test("the panel shows the plugin version and upgrades after a click", async () =
     "the click posts to the upgrade route",
   );
   assert.match(texts(panel.current()).join("\n"), /已升级到 0\.27\.0/u);
+  panel.unmount();
+});
+
+test("the panel shows workspace migration status and retries skipped and failed items", async () => {
+  const harness = accessHarness({});
+  const before = [{ kind: "dir", path: WSL }];
+  /** @type {Record<string, { workspaceId: string, environmentId: string, title: string, before: { kind: string, path: string }[], state: string, reason?: string, updatedAt: string }>} */
+  const entries = {
+    "ws-1": {
+      workspaceId: "ws-1",
+      environmentId: "env-1",
+      title: "project",
+      before,
+      state: "skipped",
+      reason: "expected one directory resource, found 2",
+      updatedAt: "2026-12-24T00:00:00.000Z",
+    },
+    "ws-2": {
+      workspaceId: "ws-2",
+      environmentId: "env-2",
+      title: "failed-project",
+      before,
+      state: "failed",
+      reason: "cannot create the placeholder",
+      updatedAt: "2026-12-24T00:00:00.000Z",
+    },
+    "ws-3": {
+      workspaceId: "ws-3",
+      environmentId: "env-3",
+      title: "migrated-project",
+      before,
+      state: "migrated",
+      updatedAt: "2026-12-24T00:00:00.000Z",
+    },
+  };
+  const status = () => ({
+    ok: true,
+    defaultMode: "b",
+    autoMigrate: true,
+    officialBundleAvailable: true,
+    journal: {
+      version: 1,
+      migrationVersion: 1,
+      startedAt: "2026-12-24T00:00:00.000Z",
+      entries,
+    },
+  });
+  /** @type {Array<{ url: string, method: string, body: unknown }>} */
+  const calls = [];
+  harness.sandbox.fetch = async (/** @type {string} */ input, /** @type {{ method?: string, body?: string }} */ init = {}) => {
+    const url = String(input);
+    const method = init.method ?? "GET";
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method, body });
+    if (url === "/api/wsl-env/migrations/retry") {
+      for (const id of body.workspaceIds) {
+        const entry = entries[id];
+        if (entry !== undefined) {
+          entry.state = "migrated";
+          delete entry.reason;
+        }
+      }
+      return jsonReply({ ok: true, status: status() });
+    }
+    if (url === "/api/wsl-env/migrations/rollback") {
+      const entry = entries[body.workspaceId];
+      if (entry !== undefined) entry.state = "rolledBack";
+      return jsonReply({ ok: true, status: status() });
+    }
+    if (url === "/api/wsl-env/migrations") return jsonReply(status());
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    return jsonReply({ status: "current", installed: "0.26.4", running: "0.26.4", checkedAt: 1 });
+  };
+  const element = harness.slotOf("main").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  const tree = panel.current();
+  const shown = texts(tree).join("\n");
+  assert.ok(
+    findElement(tree, (entry) => entry.props?.title === "工作区模式迁移") !== undefined,
+    "the migration card is present",
+  );
+  assert.match(shown, /已迁移：1，跳过：1，失败：1。/u, "the card counts every state");
+  assert.ok(shown.includes("project — skipped: expected one directory resource, found 2"), "the skipped reason is shown");
+  assert.ok(shown.includes("failed-project — failed: cannot create the placeholder"), "the failed reason is shown");
+  assert.ok(shown.includes("migrated-project — migrated"), "the migrated entry is shown");
+  assert.ok(buttonOf(tree, "重试跳过项") !== undefined, "skipped and failed entries offer retry");
+  assert.ok(buttonOf(tree, "回滚") !== undefined, "migrated entries offer rollback");
+
+  click(panel.current(), "重试跳过项");
+  await panel.settle(40);
+  const retried = calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/retry");
+  assert.deepEqual(retried[0]?.body, { workspaceIds: ["ws-1"] }, "retry names the skipped workspace");
+  assert.match(texts(panel.current()).join("\n"), /已迁移：2，跳过：0，失败：1。/u);
+
+  click(panel.current(), "重试跳过项");
+  await panel.settle(40);
+  const retriedAgain = calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/retry");
+  assert.deepEqual(retriedAgain[1]?.body, { workspaceIds: ["ws-2"] }, "retry names the failed workspace");
+  assert.match(texts(panel.current()).join("\n"), /已迁移：3，跳过：0，失败：0。/u);
+  assert.equal(buttonOf(panel.current(), "重试跳过项"), undefined, "no retry remains after both entries migrate");
+
+  click(panel.current(), "回滚");
+  await panel.settle(40);
+  const rolled = calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/rollback");
+  assert.deepEqual(rolled[0]?.body, { workspaceId: "ws-1" }, "rollback names the migrated workspace");
+  assert.match(texts(panel.current()).join("\n"), /已迁移：2，跳过：0，失败：0。/u);
+  assert.ok(
+    calls.filter((entry) => entry.method === "GET" && entry.url === "/api/wsl-env/migrations").length >= 4,
+    "each action reloads the migration status",
+  );
+  panel.unmount();
+});
+
+test("a failed migration action reports the error and re-enables its buttons", async () => {
+  const harness = accessHarness({});
+  const journal = {
+    version: 1,
+    migrationVersion: 1,
+    startedAt: "2026-12-24T00:00:00.000Z",
+    entries: {
+      "ws-1": {
+        workspaceId: "ws-1",
+        environmentId: "env-1",
+        title: "project",
+        before: [{ kind: "dir", path: WSL }],
+        state: "skipped",
+        reason: "expected one directory resource, found 2",
+        updatedAt: "2026-12-24T00:00:00.000Z",
+      },
+      "ws-2": {
+        workspaceId: "ws-2",
+        environmentId: "env-2",
+        title: "project",
+        before: [{ kind: "dir", path: WSL }],
+        state: "migrated",
+        updatedAt: "2026-12-24T00:00:00.000Z",
+      },
+    },
+  };
+  /** @type {(response: Response) => void} */
+  let release = () => {};
+  const pending = /** @type {Promise<Response>} */ (new Promise((resolve) => { release = resolve; }));
+  let pendingUsed = false;
+  /** @type {Array<{ url: string, method: string }>} */
+  const calls = [];
+  harness.sandbox.fetch = async (/** @type {string} */ input, /** @type {{ method?: string }} */ init = {}) => {
+    const url = String(input);
+    const method = init.method ?? "GET";
+    calls.push({ url, method });
+    if (url === "/api/wsl-env/migrations/retry") {
+      if (!pendingUsed) {
+        pendingUsed = true;
+        return pending;
+      }
+      return jsonReply({ ok: false, error: "the migration endpoint refused the retry" });
+    }
+    if (url === "/api/wsl-env/migrations") {
+      return jsonReply({ ok: true, defaultMode: "b", autoMigrate: true, officialBundleAvailable: true, journal });
+    }
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    return jsonReply({ status: "current", installed: "0.26.4", running: "0.26.4", checkedAt: 1 });
+  };
+  const element = harness.slotOf("main").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  assert.ok(buttonOf(panel.current(), "重试跳过项") !== undefined, "the retry action is available");
+  click(panel.current(), "重试跳过项");
+  await panel.settle(4);
+  assert.equal(buttonOf(panel.current(), "重试跳过项")?.props?.disabled, true, "retry is disabled while the request is in flight");
+  assert.equal(buttonOf(panel.current(), "回滚")?.props?.disabled, true, "rollback is disabled while the request is in flight");
+  release(jsonReply({ ok: false, code: "WORKSPACE_MIGRATION_BUSY", error: "a migration is already running" }, 503));
+  await panel.settle(40);
+  assert.match(texts(panel.current()).join("\n"), /工作区迁移状态不可用。/u, "the failed request is reported");
+  assert.equal(buttonOf(panel.current(), "重试跳过项")?.props?.disabled, false, "retry is usable again");
+  assert.equal(buttonOf(panel.current(), "回滚")?.props?.disabled, false, "rollback is usable again");
+
+  click(panel.current(), "重试跳过项");
+  await panel.settle(40);
+  assert.match(texts(panel.current()).join("\n"), /工作区迁移状态不可用。/u, "an ok=false answer is reported too");
+  assert.equal(
+    calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/retry").length,
+    2,
+    "the second click reached the route",
+  );
+  panel.unmount();
+});
+
+test("the migration card reports an unavailable status without failing the panel", async () => {
+  const harness = accessHarness({ locale: "en" });
+  harness.sandbox.fetch = async (/** @type {string} */ input) => {
+    const url = String(input);
+    if (url === "/api/wsl-env/migrations") {
+      return jsonReply({ ok: false, officialBundleAvailable: false, error: "workspace migration is unavailable" }, 404);
+    }
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    return jsonReply({ status: "current", installed: "0.33.0", running: "0.33.0", checkedAt: 1 });
+  };
+  const element = harness.slotOf("main").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  const tree = panel.current();
+  assert.ok(
+    findElement(tree, (entry) => entry.props?.title === "Workspace mode migration") !== undefined,
+    "the migration card still renders",
+  );
+  assert.match(texts(tree).join("\n"), /Workspace migration status is unavailable\./u);
+  assert.equal(buttonOf(tree, "Retry skipped"), undefined, "no migration action is offered when status is unavailable");
   panel.unmount();
 });
 

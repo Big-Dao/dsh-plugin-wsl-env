@@ -325,6 +325,8 @@ export declare class WslAgent {
     startPromise: Promise<void> | null;
     /** The in-flight start's settler, so close() can fail a start it interrupts. */
     startSettler: ((error?: unknown) => void) | null;
+    /** Children whose `exit` was already observed, so close() never awaits a past exit. */
+    private exitedChildren;
     /**
      * Set while a close() is settling the in-flight start: the outcome below is
      * the operator's, not the transport's, and must not read as a start verdict.
@@ -561,14 +563,17 @@ export declare class WslAgent {
      * @param current - whether this child is still the current generation.
      * @param settleStart - the handshake settler.
      * @param handshakeTimer - the handshake watchdog.
+     * @param lateEntries - unsettled entries still answerable by this child's draining stdout.
      */
     private readAgentOutput;
     /**
      * One stdout line from the agent. The first must be a matching HELLO.
      *
+     * @param child - the transport that produced the line.
      * @param line - one protocol line, terminator stripped.
      * @param settleStart - the handshake settler.
      * @param handshakeTimer - the handshake watchdog.
+     * @param lateEntries - unsettled entries still answerable by this child's draining stdout.
      */
     private handleLine;
     /**
@@ -577,6 +582,7 @@ export declare class WslAgent {
      * fake transports emit exit synchronously inside kill(); a real wsl.exe races
      * it).
      *
+     * @param child - the transport being handshaken.
      * @param message - the agent's HELLO.
      * @param settleStart - the handshake settler.
      * @param handshakeTimer - the handshake watchdog.
@@ -637,12 +643,20 @@ export declare class WslAgent {
      */
     private settleAgentError;
     /**
+     * Reject an already-taken entry with the refusal an ERR line names.
+     *
+     * @param pending - the entry to reject.
+     * @param message - the agent's ERR.
+     */
+    private rejectAgentError;
+    /**
      * The process died. Requests in flight ride exactly one rebuild; a second
      * death is permanent.
      *
      * @param child - the process that exited.
      * @param code - the exit code, null when killed by a signal.
      * @param signalName - the killing signal, null on a normal exit.
+     * @param lateEntries - receives this child's unsettled entries for frames draining before close.
      */
     private handleProcessExit;
     /**
@@ -942,10 +956,14 @@ export declare class WslAgent {
      */
     private teardownStreams;
     /**
-     * Write one frame to the live process.
+     * Write one frame to the live process. Application frames go out ONLY when
+     * `state === "ready"`; `handshakeInternal` is reserved for control frames a
+     * handshake itself exchanges (the current protocol's host sends none: the
+     * resident's HELLO is unilateral).
      *
      * @param lines - the frame lines to write.
      * @param touchIdle - whether the write refreshes the idle shutdown clock.
+     * @param handshakeInternal - whether a handshake-internal write may bypass the ready gate.
      * @returns whether the frame was written.
      */
     private writeLines;

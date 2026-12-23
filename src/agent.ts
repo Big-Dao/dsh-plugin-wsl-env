@@ -245,6 +245,13 @@ export interface WslAgentPrepared {
 
 /** How long a rebuilt agent has to re-answer the handshake before giving up. */
 const HANDSHAKE_TIMEOUT_MS = 15000;
+/**
+ * How long after `exit` a child's stdio is kept if `close` never arrives (a
+ * descendant that inherited the pipe's write end). Generation exit handling
+ * still runs on `exit`; this timer only guarantees the host's ends are
+ * released and the post-exit drain window closes even without `close`.
+ */
+const EXIT_STREAM_TEARDOWN_MS = 2000;
 
 /** Extra time the host watchdog waits past the request's own in-distro timeout. */
 const WATCHDOG_GRACE_MS = 13000;
@@ -553,6 +560,8 @@ export class WslAgent {
   declare startPromise: Promise<void> | null;
   /** The in-flight start's settler, so close() can fail a start it interrupts. */
   declare startSettler: ((error?: unknown) => void) | null;
+  /** Children whose `exit` was already observed, so close() never awaits a past exit. */
+  private exitedChildren: WeakSet<ChildProcess>;
   /**
    * Set while a close() is settling the in-flight start: the outcome below is
    * the operator's, not the transport's, and must not read as a start verdict.
@@ -703,6 +712,7 @@ export class WslAgent {
     this.state = "idle";
     this.startPromise = null;
     this.startSettler = null;
+    this.exitedChildren = new WeakSet();
     this.settledByClose = false;
     this.startGeneration = 0;
     this.nextRequestId = 0;
@@ -897,6 +907,8 @@ export class WslAgent {
     this.idleRetired = false;
     this.settledByClose = false;
     this.agentPid = undefined;
+    this.protocolVersion = 0;
+    this.caps = new Set();
     return new Promise((resolve, reject) => {
       // stdio is all-pipe (the spawn options above), so every standard stream
       // exists; the broad ChildProcess type models them as nullable.
@@ -916,7 +928,10 @@ export class WslAgent {
         this.lastError = `agent handshake timed out after ${HANDSHAKE_TIMEOUT_MS}ms`;
         child.kill();
       }, HANDSHAKE_TIMEOUT_MS);
+      let settled = false;
       const settleStart = (error?: unknown) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(handshakeTimer);
         this.startSettler = null;
         this.startPromise = null;
@@ -937,6 +952,7 @@ export class WslAgent {
           this.state = "ready";
           this.rearmIdleTimer();
           this.onStart?.({ ok: true, native });
+          this.dispatchQueued();
           resolve();
         }
       };
@@ -963,12 +979,31 @@ export class WslAgent {
     // and the listener detaches at settle: left attached, it accumulates
     // every stderr byte for the resident's whole lifetime.
     let hsErr = "";
+    let handshakeSettled = false;
+    /** Unsettled entries removed at exit, still reachable by frames draining before close. */
+    const lateEntries = new Map<string, PendingRequest>();
+    let streamsReleased = false;
+    let exitSeen = false;
+    let streamFallback: NodeJS.Timeout | null = null;
     const handshakeStderr = (chunk: Buffer | string): void => {
       hsErr = (hsErr + String(chunk)).slice(-4000);
     };
     const settle = (error?: unknown): void => {
+      if (handshakeSettled) return;
+      handshakeSettled = true;
       child.stderr?.off("data", handshakeStderr);
       settleStart(error);
+    };
+    this.startSettler = settle;
+    const releaseStreams = (): void => {
+      if (streamsReleased) return;
+      streamsReleased = true;
+      if (streamFallback !== null) {
+        clearTimeout(streamFallback);
+        streamFallback = null;
+      }
+      lateEntries.clear();
+      this.teardownStreams(child);
     };
     child.on("error", (error) => {
       if (!current()) return;
@@ -982,19 +1017,33 @@ export class WslAgent {
     child.stdin?.on("error", () => {});
     child.stderr?.on("data", handshakeStderr);
     child.on("exit", (code, signalName) => {
+      this.exitedChildren.add(child);
+      if (exitSeen) return;
+      exitSeen = true;
       if (!current()) {
         // A stale child's exit: release its pipes, but never touch the
         // generation that replaced it.
-        this.teardownStreams(child);
+        releaseStreams();
         return;
       }
       if (this.state === "starting") {
         this.lastError = `agent exited during handshake (code=${code} signal=${signalName ?? "none"})${hsErr ? ` stderr=${hsErr.trim().slice(-400)}` : ""}`;
         settle(new Error(this.lastError));
       }
-      this.handleProcessExit(child, code, signalName);
+      this.handleProcessExit(child, code, signalName, lateEntries);
+      // Destroy streams on 'close', NOT on 'exit': bytes already in the OS
+      // pipe can still arrive as stdout/stderr 'data' after 'exit'. The timer
+      // only releases the host ends if a leaked pipe keeps 'close' from ever
+      // arriving (watchdog SIGKILL with surviving descendants, exit-only fakes).
+      streamFallback = setTimeout(() => {
+        releaseStreams();
+      }, EXIT_STREAM_TEARDOWN_MS);
+      streamFallback.unref();
     });
-    this.readAgentOutput(child, current, settle, handshakeTimer);
+    child.once("close", () => {
+      releaseStreams();
+    });
+    this.readAgentOutput(child, current, settle, handshakeTimer, lateEntries);
     child.stderr?.on("data", (chunk) => {
       if (!current()) return;
       // Diagnostics only; `wsl.exe` and the shell chatter here on failure.
@@ -1020,14 +1069,15 @@ export class WslAgent {
    * @param current - whether this child is still the current generation.
    * @param settleStart - the handshake settler.
    * @param handshakeTimer - the handshake watchdog.
+   * @param lateEntries - unsettled entries still answerable by this child's draining stdout.
    */
-  private readAgentOutput(child: ChildProcessWithoutNullStreams, current: () => boolean, settleStart: (error?: unknown) => void, handshakeTimer: NodeJS.Timeout): void {
+  private readAgentOutput(child: ChildProcessWithoutNullStreams, current: () => boolean, settleStart: (error?: unknown) => void, handshakeTimer: NodeJS.Timeout, lateEntries: Map<string, PendingRequest>): void {
     /** The chunks of the line still arriving, in arrival order. */
     let chunks: Buffer[] = [];
     /** How many bytes {@link chunks} hold. */
     let held = 0;
     child.stdout.on("data", (chunk: Buffer) => {
-      if (!current()) return;
+      if (!current() && !this.exitedChildren.has(child)) return;
       let rest = chunk;
       for (;;) {
         const newline = rest.indexOf(0x0a);
@@ -1053,23 +1103,73 @@ export class WslAgent {
           child.kill();
           return;
         }
-        this.handleLine(line.toString("utf8"), settleStart, handshakeTimer);
+        // An earlier line in this chunk may have failed the handshake or
+        // closed the transport; later lines then go to the post-exit drain
+        // path rather than acting on the replacement generation.
+        if (!current() && !this.exitedChildren.has(child)) return;
+        this.handleLine(child, line.toString("utf8"), settleStart, handshakeTimer, lateEntries);
       }
     });
   }
   /**
    * One stdout line from the agent. The first must be a matching HELLO.
    *
+   * @param child - the transport that produced the line.
    * @param line - one protocol line, terminator stripped.
    * @param settleStart - the handshake settler.
    * @param handshakeTimer - the handshake watchdog.
+   * @param lateEntries - unsettled entries still answerable by this child's draining stdout.
    */
-  private handleLine(line: string, settleStart: (error?: unknown) => void, handshakeTimer: NodeJS.Timeout): void {
+  private handleLine(child: ChildProcessWithoutNullStreams, line: string, settleStart: (error?: unknown) => void, handshakeTimer: NodeJS.Timeout, lateEntries: Map<string, PendingRequest>): void {
     const message = parseAgentLine(line) as AgentMessage;
-    switch (message.type) {
-      case "hello":
-        this.acceptHandshake(message, settleStart, handshakeTimer);
+    if (this.process !== child) {
+      // A trailing frame from an exited child's pipe: it can only settle a
+      // request of ITS generation that is still unanswered (and not already
+      // re-sent under a new id on the rebuild). It never drives the new
+      // generation's handshake, queue or watchdogs.
+      if (message.type !== "result" && message.type !== "fsError" && message.type !== "agentError") return;
+      const entry = lateEntries.get(message.id);
+      if (entry === undefined || entry.settled || entry.id !== message.id) return;
+      lateEntries.delete(message.id);
+      entry.answered = true;
+      this.clearPending(entry);
+      entry.settled = true;
+      if (message.type === "result") {
+        entry.resolve({ exitCode: message.exitCode, stdout: message.stdout, stderr: message.stderr, truncated: message.truncated });
+      } else if (message.type === "fsError") {
+        entry.resolve({ exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(message.message), truncated: { stdout: false, stderr: false }, reason: message.reason });
+      } else {
+        this.rejectAgentError(entry, message);
+      }
+      return;
+    }
+    if (this.state === "starting") {
+      if (message.type === "hello") {
+        this.acceptHandshake(child, message, settleStart, handshakeTimer);
         return;
+      }
+      // Before HELLO the resident sends nothing except, on a startup failure,
+      // ERR (wsl-agent.sh's `ERR||startup|...` right before exit). Fail the
+      // handshake on ERR with its reason, and on any unexpected line as a
+      // protocol violation, instead of dropping the line until the timeout.
+      const reason = message.type === "agentError"
+        ? `agent startup error (${message.reason || "protocol"}${message.id ? ` ${message.id}` : ""}): ${message.message}`
+        : `agent handshake protocol violation: expected HELLO, got ${JSON.stringify(line.slice(0, 120))}`;
+      this.lastError = reason;
+      settleStart(new Error(reason));
+      child.kill();
+      return;
+    }
+    if (message.type === "hello") {
+      // A HELLO after the handshake is a protocol violation, never a
+      // re-initialization: close the transport and let its exit/close path
+      // settle the generation without resetting version, caps or pid.
+      this.lastError = "agent handshake protocol violation: unexpected HELLO after handshake";
+      child.kill();
+      return;
+    }
+    if (this.state !== "ready") return;
+    switch (message.type) {
       case "ack":
         this.acceptAck(message);
         return;
@@ -1095,16 +1195,17 @@ export class WslAgent {
    * fake transports emit exit synchronously inside kill(); a real wsl.exe races
    * it).
    *
+   * @param child - the transport being handshaken.
    * @param message - the agent's HELLO.
    * @param settleStart - the handshake settler.
    * @param handshakeTimer - the handshake watchdog.
    */
-  private acceptHandshake(message: HelloMessage, settleStart: (error?: unknown) => void, handshakeTimer: NodeJS.Timeout): void {
+  private acceptHandshake(child: ChildProcessWithoutNullStreams, message: HelloMessage, settleStart: (error?: unknown) => void, handshakeTimer: NodeJS.Timeout): void {
     const refusal = this.handshakeRefusal(message);
     if (refusal !== undefined) {
       this.lastError = refusal;
       settleStart(new Error(refusal));
-      this.process?.kill();
+      child.kill();
       return;
     }
     clearTimeout(handshakeTimer);
@@ -1221,6 +1322,16 @@ export class WslAgent {
     const pending = this.takeAnswered(message.id);
     if (pending === undefined) return;
     pending.settled = true;
+    this.rejectAgentError(pending, message);
+  }
+
+  /**
+   * Reject an already-taken entry with the refusal an ERR line names.
+   *
+   * @param pending - the entry to reject.
+   * @param message - the agent's ERR.
+   */
+  private rejectAgentError(pending: PendingRequest, message: AgentErrorMessage): void {
     if (message.reason === "cwd") {
       pending.reject(new CwdError(message.message));
     } else if (message.reason === "spawn") {
@@ -1236,13 +1347,14 @@ export class WslAgent {
    * @param child - the process that exited.
    * @param code - the exit code, null when killed by a signal.
    * @param signalName - the killing signal, null on a normal exit.
+   * @param lateEntries - receives this child's unsettled entries for frames draining before close.
    */
-  private handleProcessExit(child: ChildProcessWithoutNullStreams, code: number | null, signalName: NodeJS.Signals | null): void {
+  private handleProcessExit(child: ChildProcessWithoutNullStreams, code: number | null, signalName: NodeJS.Signals | null, lateEntries: Map<string, PendingRequest>): void {
     // The exit handler has already proved this child is the current generation;
-    // that check is the one place a stale exit can be rejected.
+    // clearing this.process here also makes teardown idempotent per child.
+    if (this.process !== child) return;
     this.process = null;
     this.agentPid = undefined;
-    this.teardownStreams(child);
     if (this.pending.size === 0) {
       // Nothing was in flight, so no request was failed: this transport's end
       // (an idle retirement, a clean shutdown) is not a failure, and the next
@@ -1265,6 +1377,7 @@ export class WslAgent {
     this.startPromise = null;
     const carrying = [...this.pending.values()];
     this.pending.clear();
+    for (const pending of carrying) lateEntries.set(pending.id, pending);
     this.relayOverRebuild(this.partitionForRebuild(carrying));
   }
 
@@ -1327,8 +1440,18 @@ export class WslAgent {
    * @param relayable - the requests `partitionForRebuild` cleared to replay.
    */
   private relayOverRebuild(relayable: PendingRequest[]): void {
+    const generation = this.startGeneration;
     this.start()
       .then(() => {
+        if (generation !== this.startGeneration || this.state !== "ready") {
+          for (const pending of relayable) {
+            this.clearPending(pending);
+            if (pending.settled) continue;
+            pending.settled = true;
+            pending.reject(this.refusalFor(pending, "the agent was closed or replaced before the relayed request could be re-sent"));
+          }
+          return;
+        }
         for (const pending of relayable) {
           if (pending.settled || pending.signal?.aborted) continue;
           const id = `r${this.nextRequestId++}`;
@@ -1350,13 +1473,18 @@ export class WslAgent {
         }
         this.dispatchQueued();
       })
-      .catch((error) => {
+      .catch((error: unknown) => {
+        const failure = error instanceof Error ? error : new Error(String(error));
         for (const pending of relayable) {
           this.clearPending(pending);
           if (pending.settled) continue;
           pending.settled = true;
-          pending.reject(error);
+          pending.reject(failure);
         }
+        // close() bumps startGeneration and resets the agent to idle itself.
+        // A stale rebuild failing after that close must not mark the idle (or
+        // newly restarted) agent dead.
+        if (generation !== this.startGeneration) return;
         this.markDead();
       });
   }
@@ -1404,6 +1532,13 @@ export class WslAgent {
    */
   private track(request: TrackRequest): void {
     const { id, kind = "exec", signal } = request;
+    if (this.state !== "ready") {
+      // Strict ready gate: no request frame is written to a child that has
+      // not completed HELLO verification (or is being rebuilt/closed).
+      this.noteRejected(kind);
+      request.reject(new AgentUnavailableError(`the agent is not ready (state=${this.state}); request ${id} never ran`));
+      return;
+    }
     if (this.pending.size >= this.maxPending) {
       this.noteRejected(kind);
       request.reject(new AgentUnavailableError(`the resident agent has ${this.pending.size} requests in flight (max ${this.maxPending}); retry when the queue drains`));
@@ -1577,8 +1712,12 @@ export class WslAgent {
    * @returns whether the frame was written.
    */
   private sendPending(pending: PendingRequest): boolean {
+    if (this.state !== "ready") return false;
     pending.sent = true;
-    if (!this.writeLines(pending.lines, pending.touchIdle)) return false;
+    if (!this.writeLines(pending.lines, pending.touchIdle)) {
+      pending.sent = false;
+      return false;
+    }
     this.armDispatchWatchdog(pending);
     return true;
   }
@@ -1620,7 +1759,7 @@ export class WslAgent {
 
   /** Dispatch the next shell request only after the preceding answer. */
   private dispatchQueued(): void {
-    if (!this.serialRequests || [...this.pending.values()].some((pending) => pending.sent)) return;
+    if (!this.serialRequests || this.state !== "ready" || [...this.pending.values()].some((pending) => pending.sent)) return;
     const pending = this.pending.values().next().value;
     if (pending === undefined) return;
     if (this.sendPending(pending)) return;
@@ -1932,20 +2071,31 @@ export class WslAgent {
       }
       this.pending.clear();
     }
+    const alreadyExited = this.exitedChildren.has(child);
     await new Promise<void>((resolve) => {
       // The listeners go up before the write: a resident that answers SHUTDOWN
       // on the tick the write lands — a same-tick pipe, as the test fakes show —
       // would slip past a later-registered once() and turn every close into the
       // full kill grace.
+      let done = false;
+      const finish = (): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        child.off("exit", finish);
+        child.off("close", finish);
+        resolve();
+      };
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
-        resolve();
+        finish();
       }, 1000);
-      child.once("exit", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-      this.writeLinesSafe(child, ["SHUTDOWN"]);
+      child.once("exit", finish);
+      child.once("close", finish);
+      // A child that already emitted 'exit' will never emit it again: do not
+      // sit out the one-second SIGKILL grace waiting for a past event.
+      if (alreadyExited) finish();
+      else this.writeLinesSafe(child, ["SHUTDOWN"]);
     });
     // The transport is always spawned with pipes, so the streams exist; the
     // field's broader type is Node's, not the spawn's.
@@ -1967,13 +2117,18 @@ export class WslAgent {
   }
 
   /**
-   * Write one frame to the live process.
+   * Write one frame to the live process. Application frames go out ONLY when
+   * `state === "ready"`; `handshakeInternal` is reserved for control frames a
+   * handshake itself exchanges (the current protocol's host sends none: the
+   * resident's HELLO is unilateral).
    *
    * @param lines - the frame lines to write.
    * @param touchIdle - whether the write refreshes the idle shutdown clock.
+   * @param handshakeInternal - whether a handshake-internal write may bypass the ready gate.
    * @returns whether the frame was written.
    */
-  private writeLines(lines: string[], touchIdle = true): boolean {
+  private writeLines(lines: string[], touchIdle = true, handshakeInternal = false): boolean {
+    if (!handshakeInternal && this.state !== "ready") return false;
     const child = this.process;
     if (!child || !child.stdin || !child.stdin.writable) return false;
     const stdin = child.stdin;

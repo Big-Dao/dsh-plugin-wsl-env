@@ -3,8 +3,9 @@
  */
 import assert from "node:assert/strict";
 import { newTally, runCheck, skip, summaryLine } from "./skip.mjs";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copyBinary, ensureNativeBackend, nativeBackendFailure, nativeCacheScript, clearNativeBackendCache, configureAgentBackend, ensureNativeSessionAgent, NATIVE_AGENT_ENV, parseNativeShasums } from "../lib/native-agent.js";
@@ -32,12 +33,76 @@ check("the cache script derives the path from the digest and verifies it", () =>
   // The payload is verified BEFORE it is executable or in place.
   assert.ok(script.indexOf('cat > "$tmp"') < script.indexOf('chmod 0700 "$tmp"'), "the temp file is hashed before the chmod");
   assert.ok(script.indexOf('chmod 0700 "$tmp"') < script.indexOf('mv -f -- "$tmp" "$target"'), "the move into place follows the chmod");
+  const trialAt = script.indexOf('"$tmp" </dev/null');
+  const moveAt = script.indexOf('mv -f -- "$tmp" "$target"');
+  assert.ok(trialAt > script.indexOf('chmod 0700 "$tmp"'), "the trial execution follows the chmod");
+  assert.ok(trialAt < moveAt, "the temp binary is trial-executed BEFORE moving into $target (#171 item 2)");
+  assert.ok(moveAt < script.indexOf("trap - EXIT"), "the cleanup EXIT trap stays armed until after the move");
   assert.match(script, /rm -f -- "\$tmp"' EXIT/, "a failed verify removes the temp file");
   assert.throws(() => nativeCacheScript("not-a-digest"), /64 lowercase hex/);
   assert.throws(() => nativeCacheScript(`${digest}"; rm -rf /`), /64 lowercase hex/, "the digest is never interpolated unchecked");
   assert.match(script, /cannot-execute/);
   assert.match(script, /exit 0/, "a valid cache is reused instead of overwritten");
   assert.match(script, new RegExp(`\\[ "\\$got" = "${digest}" \\]`));
+  assert.ok(
+    script.includes('if [ -x "$target" ] && [ "$(sha256sum "$target" | cut -d\' \' -f1)" = "' + digest + '" ]'),
+    "the warm-cache fast path still only accepts digest-matching files",
+  );
+});
+
+await check("a failed trial execution removes $tmp and never writes an unexecutable $target (#171 item 2)", () => {
+  if (process.platform === "win32") skip("the cache script is a POSIX sh script");
+  const home = mkdtempSync(join(tmpdir(), "dsh-native-cache-home-"));
+  try {
+    /**
+     * @param {string} payload - bytes to install through the script's stdin.
+     * @returns {{ digest: string, target: string, dir: string, status: number | null, stdout: string, stderr: string }} result.
+     */
+    const install = (payload) => {
+      const bytes = Buffer.from(payload, "utf8");
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const dir = join(home, ".local", "lib", "dsh-wsl", "agent", digest);
+      const target = join(dir, "dsh-wsl-agent");
+      const run = spawnSync("sh", ["-c", nativeCacheScript(digest)], {
+        env: { ...process.env, HOME: home },
+        input: bytes,
+        encoding: "utf8",
+      });
+      return { digest, target, dir, status: run.status, stdout: run.stdout, stderr: run.stderr };
+    };
+
+    const bad = install("#!/bin/sh\nexit 42\n");
+    assert.notEqual(bad.status, 0, "an executable file that fails when run fails installation");
+    assert.match(bad.stderr, /cannot-execute/u);
+    assert.equal(existsSync(bad.target), false, "failed trial run leaves NO $target behind");
+    assert.deepEqual(readdirSync(bad.dir), [], "the EXIT trap removed $tmp so nothing partial remains");
+
+    const goodPayload = "#!/bin/sh\nexit 0\n";
+    const good = install(goodPayload);
+    assert.equal(good.status, 0, `a working binary installs cleanly: ${good.stderr}`);
+    assert.equal(good.stdout, good.target, "stdout is the final cache path");
+    assert.equal(existsSync(good.target), true, "a passing binary lands at $target");
+    assert.equal(statSync(good.target).mode & 0o777, 0o700, "installed binary is 0700");
+
+    // Warm cache hit: digest matches, payload is not rewritten.
+    const warm = spawnSync("sh", ["-c", nativeCacheScript(good.digest)], {
+      env: { ...process.env, HOME: home },
+      input: Buffer.from(goodPayload, "utf8"),
+      encoding: "utf8",
+    });
+    assert.equal(warm.status, 0);
+    assert.equal(warm.stdout, good.target, "digest-matching warm cache is reused");
+
+    // A tampered file at $target does NOT match the digest: the warm path must
+    // refuse it and fall through to the verified reinstall.
+    writeFileSync(good.target, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+    const repaired = install(goodPayload);
+    assert.equal(repaired.status, 0, `tampered warm cache entry is replaced from verified input: ${repaired.stderr}`);
+    assert.equal(repaired.stdout, good.target);
+    assert.equal(statSync(good.target).size, Buffer.byteLength(goodPayload), "tampered target replaced with the verified bytes");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 await check("the backend reads, hashes, checks the arch and copies once", async () => {
@@ -335,6 +400,31 @@ await check("a copy script that fails names its stderr", async () => {
       () => copyBinary(fixture, "ubuntu", "ignored", Buffer.alloc(1024, 1)),
       /no space left on device/,
       "the script's own stderr is the failure's message",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await check("copyBinary waits for close: stdout and stderr arriving after exit are not lost (#171 item 2)", async () => {
+  if (process.platform === "win32") skip("the fixture is a POSIX script");
+  const dir = mkdtempSync(join(tmpdir(), "dsh-native-drain-"));
+  try {
+    const cachePath = "/home/u/.local/lib/dsh-wsl/agent/x/dsh-wsl-agent";
+    // The main shell exits at once ('exit' fires with empty stdout); a
+    // background subshell inherits the stdout pipe and writes the path 200 ms
+    // later, so the 'data' event lands after 'exit' and before 'close'.
+    const lateOut = join(dir, "late-out.sh");
+    writeFileSync(lateOut, `#!/bin/sh\n( sleep 0.2; printf '%s' "${cachePath}" ) &\nexit 0\n`, { mode: 0o755 });
+    const resolved = await copyBinary(lateOut, "ubuntu", "ignored", Buffer.from("bin"));
+    assert.equal(resolved, cachePath, "copyBinary resolves with stdout drained after exit, before close");
+
+    const lateErr = join(dir, "late-err.sh");
+    writeFileSync(lateErr, "#!/bin/sh\n( sleep 0.2; echo late-cache-denied >&2 ) &\nexit 7\n", { mode: 0o755 });
+    await assert.rejects(
+      () => copyBinary(lateErr, "ubuntu", "ignored", Buffer.from("bin")),
+      /late-cache-denied/u,
+      "copyBinary rejects with stderr drained after exit, before close",
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

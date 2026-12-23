@@ -82,8 +82,9 @@ const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
  * The binary lands OUTSIDE `~/.cache`: that directory is a one-click writable
  * root, and a confined command that could rewrite the cached agent (and its
  * self-reported digest) would run unsandboxed on the next resident start.
- * The write goes to a private temp file, is verified, and only then is moved
- * into place — a mismatched or partial file never becomes the cache entry.
+ * The write goes to a private temp file, is verified and trial-executed, and
+ * only then is moved into place — a mismatched, partial or unexecutable file
+ * never becomes the cache entry.
  *
  * @param digest - lowercase hex sha256 of the binary.
  * @returns the `sh -c` body (binary on stdin).
@@ -108,9 +109,12 @@ export function nativeCacheScript(digest: string): string {
     "got=$(sha256sum \"$tmp\" | cut -d' ' -f1)",
     `[ "$got" = "${digest}" ] || { echo digest-mismatch >&2; exit 1; }`,
     'chmod 0700 "$tmp"',
+    // Trial-run BEFORE moving into place: an unexecutable binary (wrong arch,
+    // missing loader) must never become "$target" or satisfy a warm cache. On
+    // failure the EXIT trap still removes "$tmp".
+    '"$tmp" </dev/null >/dev/null 2>&1 || { echo cannot-execute >&2; exit 1; }',
     'mv -f -- "$tmp" "$target"',
     'trap - EXIT',
-    '"$target" </dev/null >/dev/null 2>&1 || { echo cannot-execute >&2; exit 1; }',
     'printf "%s" "$target"',
   ].join("\n");
 }
@@ -289,7 +293,10 @@ export function copyBinary(wslPath: string, distro: string, script: string, bina
       clearTimeout(deadline);
       reject(error);
     });
-    child.on("exit", (code) => {
+    // 'close', not 'exit': after 'exit' the stdio pipes can still hold the
+    // script's final stdout path or stderr diagnostics. Resolving on 'exit'
+    // read an empty path; rejecting on 'exit' lost the stderr reason.
+    child.on("close", (code) => {
       clearTimeout(deadline);
       if (code === 0) resolve(stdout.trim());
       else reject(new Error(stderr.trim() || `native agent copy exited with ${code}`));

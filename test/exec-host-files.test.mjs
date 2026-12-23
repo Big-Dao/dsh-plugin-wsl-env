@@ -28,7 +28,7 @@ function fakeRegistry() {
     /** @param {{ displayPath: string }} target */
     async stat(target) {
       if (target.displayPath.endsWith("missing")) return undefined;
-      return { version: "v1", type: "file", size: target.displayPath.endsWith("big") ? 99 : 5 };
+      return { version: "v1", type: target.displayPath.endsWith("dir") ? "directory" : "file", size: target.displayPath.endsWith("big") ? 99 : 5 };
     },
     /** @param {string} path */
     async lstat(path) {
@@ -61,6 +61,24 @@ function fakeRegistry() {
           async realpath(p) { return p; },
           /** @param {string} p */
           async lstat(p) { return { isSymbolicLink: () => String(p).endsWith("link") }; },
+          /** @param {string} p @param {string} flag */
+          async open(p, flag) {
+            assert.equal(flag, "r", "range reads only open read-only handles");
+            const content = Buffer.from("hello");
+            let closed = false;
+            return {
+              /**
+               * @param {Uint8Array} buffer @param {number} offset @param {number} length @param {number} position
+               */
+              async read(buffer, offset, length, position) {
+                if (closed) throw new Error("handle closed");
+                const slice = content.subarray(position, Math.min(position + length, content.length));
+                buffer.set(slice, offset);
+                return { bytesRead: slice.length, buffer };
+              },
+              async close() { closed = true; },
+            };
+          },
         };
         return options.result.parse(await fn(args, { files, exec: files.exec, fs, path: { join: posix.join }, signal: runOptions.signal }));
       };
@@ -116,4 +134,26 @@ test("read-only adapter lists, stats, reads text and bytes with a read-only poli
   await assert.rejects(() => files.listDirectory("../escape", SIGNAL), /escapes workspace/u);
   assert.equal(calls.length, 10, "a refused path never reaches the remote runner");
   assert.throws(() => new WslRemoteWorkspaceFiles(/** @type {any} */ (execHosts), "wsl-ubuntu", "/mnt/c/project"), /WSL-native/u);
+});
+
+test("readByteRange reads bounded byte windows without unbounded readBytes caps", async () => {
+  const { execHosts, calls } = fakeRegistry();
+  const files = new WslRemoteWorkspaceFiles(/** @type {any} */ (execHosts), "wsl-ubuntu", ROOT);
+  const decode = (/** @type {{ bytes: Uint8Array }} */ r) => Buffer.from(r.bytes).toString("utf8");
+
+  assert.equal(decode(await files.readByteRange("readme.md", { offset: 1, length: 3, signal: SIGNAL })), "ell");
+  assert.equal(decode(await files.readByteRange("readme.md", { offset: 4, length: 100, signal: SIGNAL })), "o");
+  assert.equal(decode(await files.readByteRange("readme.md", { offset: 5, length: 10, signal: SIGNAL })), "");
+  assert.equal(decode(await files.readByteRange("readme.md", { offset: 50, length: 10, signal: SIGNAL })), "");
+  assert.equal(decode(await files.readByteRange("readme.md", { offset: 0, length: 0, signal: SIGNAL })), "");
+  await assert.rejects(() => files.readByteRange("missing", { offset: 0, length: 10, signal: SIGNAL }), (/** @type {any} */ error) => error.code === "FS_NOT_FOUND");
+  await assert.rejects(() => files.readByteRange("dir", { offset: 0, length: 10, signal: SIGNAL }), (/** @type {any} */ error) => error.code === "FS_NOT_REGULAR_FILE");
+  await assert.rejects(() => files.readByteRange("../outside", { offset: 0, length: 10, signal: SIGNAL }), /escapes workspace/u);
+  assert.equal(calls.length, 7);
+  for (const call of calls) {
+    assert.equal(call.handle, "wsl-ubuntu");
+    assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: ROOT });
+    assert.equal(call.options.signal, SIGNAL);
+    assert.equal(call.args.root, ROOT);
+  }
 });

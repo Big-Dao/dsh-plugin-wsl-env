@@ -34,6 +34,20 @@ interface StoredRemoteRecord {
   recorder: RemoteChangeRecorder;
 }
 
+/**
+ * One turn's baseline snapshot and its release lifecycle. Entries stay tracked
+ * in {@link SessionState.baselines} until disposed, failed or owned by a stored
+ * record, so neither session disposal nor a superseding turn can lose track of
+ * a scratch directory whose `begin()` is still in flight.
+ */
+interface BaselineEntry {
+  promise: Promise<RemoteGitSnapshot | undefined>;
+  recorder: RemoteChangeRecorder;
+  released: boolean;
+  settled: boolean;
+  snapshot?: RemoteGitSnapshot;
+}
+
 interface TurnState {
   turn: number;
   cwd: string;
@@ -41,10 +55,10 @@ interface TurnState {
   remoteCwd: string;
   recorder: RemoteChangeRecorder;
   baseline: Promise<RemoteGitSnapshot | undefined>;
+  baselineEntry: BaselineEntry;
   lastToolSeq: number;
   attemptedAfterSeq: number;
   lastSeq?: number;
-  pendingBaseline?: { promise: Promise<RemoteGitSnapshot | undefined>; recorder: RemoteChangeRecorder };
 }
 
 interface SessionState {
@@ -53,7 +67,7 @@ interface SessionState {
   chain: Promise<void>;
   current: TurnState | undefined;
   records: Map<number, StoredRemoteRecord>;
-  pendingBaselines: Set<{ promise: Promise<RemoteGitSnapshot | undefined>; recorder: RemoteChangeRecorder }>;
+  baselines: Set<BaselineEntry>;
 }
 
 interface RemoteSessionLike {
@@ -121,6 +135,68 @@ export function apply(ctx: Context, config: Config): void {
     return new RemoteChangeRecorder(git);
   };
 
+  /** In-flight and completed scratch removals, deduplicated per scratch path. */
+  const scratchDisposals = new Map<string, Promise<void>>();
+
+  /**
+   * Scratch paths still referenced by live state: every retained record's
+   * before/after snapshots and every unreleased turn baseline. Disposal skips
+   * every path in this set so `rm -rf` never removes a snapshot still in use.
+   */
+  const retainedScratches = (omit?: { state: SessionState; record: StoredRemoteRecord }, extraKeep: readonly string[] = []): Set<string> => {
+    const keep = new Set<string>(extraKeep);
+    for (const sessionState of states.values()) {
+      for (const stored of sessionState.records.values()) {
+        if (omit !== undefined && omit.state === sessionState && omit.record === stored) continue;
+        keep.add(stored.record.before.scratch);
+        keep.add(stored.record.after.scratch);
+      }
+      for (const entry of sessionState.baselines) {
+        if (!entry.released && entry.snapshot !== undefined) keep.add(entry.snapshot.scratch);
+      }
+    }
+    return keep;
+  };
+
+  /**
+   * Best-effort parallel `rm -rf` of candidate snapshots that nothing live
+   * retains. Every removal uses a fresh short-timeout signal so an aborted turn
+   * or session signal can never cancel cleanup. Never rejects.
+   */
+  const disposeUnretained = (
+    candidates: ReadonlyArray<{ recorder: RemoteChangeRecorder; snapshot: RemoteGitSnapshot }>,
+    options?: { omit?: { state: SessionState; record: StoredRemoteRecord }; extraKeep?: readonly string[] },
+  ): Promise<void> => {
+    const keep = retainedScratches(options?.omit, options?.extraKeep ?? []);
+    const seen = new Set<string>();
+    const running: Array<Promise<void>> = [];
+    for (const candidate of candidates) {
+      const scratch = candidate.snapshot.scratch;
+      if (seen.has(scratch) || keep.has(scratch) || scratchDisposals.has(scratch)) continue;
+      seen.add(scratch);
+      const snapshot = candidate.snapshot;
+      const done = candidate.recorder
+        .dispose({ root: snapshot.root, before: snapshot, after: snapshot, entries: [] }, AbortSignal.timeout(5_000))
+        .then(() => undefined, () => undefined);
+      scratchDisposals.set(scratch, done);
+      running.push(done);
+    }
+    return Promise.all(running).then(() => undefined, () => undefined);
+  };
+
+  /** Dispose released baselines that no live record or unreleased baseline retains. */
+  const flushReleasedBaselines = (sessionState: SessionState): void => {
+    const candidates: Array<{ recorder: RemoteChangeRecorder; snapshot: RemoteGitSnapshot }> = [];
+    for (const entry of sessionState.baselines) {
+      if (!entry.released || !entry.settled) continue;
+      if (entry.snapshot !== undefined) candidates.push({ recorder: entry.recorder, snapshot: entry.snapshot });
+    }
+    if (candidates.length > 0) void disposeUnretained(candidates).catch(() => {});
+    for (const entry of [...sessionState.baselines]) {
+      if (entry.released && entry.settled) sessionState.baselines.delete(entry);
+    }
+  };
+
   const stateFor = (session: RemoteSessionLike): SessionState | undefined => {
     if (localized.has(session)) return undefined;
     let state = states.get(session);
@@ -130,7 +206,7 @@ export function apply(ctx: Context, config: Config): void {
     let mapped;
     try { mapped = mapRemoteWorkspaceLocalPathSync(store, cwd); } catch (error) { warn(error); return undefined; }
     if (mapped === undefined) return undefined;
-    state = { cwd, lifetime: new AbortController(), chain: Promise.resolve(), current: undefined, records: new Map(), pendingBaselines: new Set() };
+    state = { cwd, lifetime: new AbortController(), chain: Promise.resolve(), current: undefined, records: new Map(), baselines: new Set() };
     states.set(session, state);
     byId.set(String(session.id), state);
     reportWorkspaceChangesDiagnostic(String(session.id), "state-created", `host=${mapped.host}`);
@@ -148,36 +224,66 @@ export function apply(ctx: Context, config: Config): void {
     states.delete(owner);
     byId.delete(String(owner.id));
     state.lifetime.abort();
-    void Promise.all([...state.records.values()].map((entry) =>
-      entry.recorder.dispose(entry.record, lifetime.signal).catch(() => {})));
-    for (const pending of state.pendingBaselines) {
-      void pending.promise.then(async (baseline) => {
-        if (baseline !== undefined) {
-          await pending.recorder.dispose({ root: baseline.root, before: baseline, after: baseline, entries: [] }, lifetime.signal).catch(() => {});
-        }
-      });
+    state.current = undefined;
+    const candidates: Array<{ recorder: RemoteChangeRecorder; snapshot: RemoteGitSnapshot }> = [];
+    for (const entry of state.records.values()) {
+      candidates.push({ recorder: entry.recorder, snapshot: entry.record.before }, { recorder: entry.recorder, snapshot: entry.record.after });
     }
-    state.pendingBaselines.clear();
     state.records.clear();
+    for (const entry of state.baselines) {
+      entry.released = true;
+      if (entry.snapshot !== undefined) {
+        candidates.push({ recorder: entry.recorder, snapshot: entry.snapshot });
+      } else if (!entry.settled) {
+        const settled = Promise.all([state.chain, entry.promise]).then(async ([, baseline]) => {
+          if (baseline !== undefined) await disposeUnretained([{ recorder: entry.recorder, snapshot: baseline }]);
+        });
+        void settled.then(() => undefined, () => undefined).catch(() => {});
+      }
+    }
+    state.baselines.clear();
+    void disposeUnretained(candidates).catch(() => {});
   };
 
   const record = async (session: RemoteSessionLike, state: SessionState, turn: TurnState): Promise<void> => {
-    if (state.current !== turn || turn.lastToolSeq < 0 || turn.attemptedAfterSeq >= turn.lastToolSeq) return;
+    if (state.current !== turn || turn.baselineEntry.released) return;
+    if (turn.lastToolSeq < 0) {
+      // A turn without tool calls never diffs, so its baseline scratch would
+      // otherwise sit in /tmp until the whole session is disposed.
+      turn.baselineEntry.released = true;
+      flushReleasedBaselines(state);
+      return;
+    }
+    if (turn.attemptedAfterSeq >= turn.lastToolSeq) return;
     turn.attemptedAfterSeq = turn.lastToolSeq;
     const before = await turn.baseline;
-    if (turn.pendingBaseline !== undefined) state.pendingBaselines.delete(turn.pendingBaseline);
-    if (before === undefined) { reportWorkspaceChangesDiagnostic(String(session.id), "record-skipped-no-baseline"); return; }
+    if (before === undefined) {
+      turn.baselineEntry.released = true;
+      flushReleasedBaselines(state);
+      reportWorkspaceChangesDiagnostic(String(session.id), "record-skipped-no-baseline");
+      return;
+    }
     reportWorkspaceChangesDiagnostic(String(session.id), "finish-starting");
     const signal = AbortSignal.any([lifetime.signal, state.lifetime.signal]);
     let finished;
     try { finished = await turn.recorder.finish(turn.remoteCwd, before, signal); }
     catch (error) {
-      await turn.recorder.dispose({ root: before.root, before, after: before, entries: [] }, signal).catch(() => {});
+      if (signal.aborted) {
+        turn.baselineEntry.released = true;
+        await disposeUnretained([{ recorder: turn.recorder, snapshot: before }]);
+        flushReleasedBaselines(state);
+      }
       throw error;
     }
     const record: RemoteChangeRecord = finished;
+    if (signal.aborted) {
+      turn.baselineEntry.released = true;
+      await disposeUnretained([{ recorder: turn.recorder, snapshot: record.before }, { recorder: turn.recorder, snapshot: record.after }]);
+      flushReleasedBaselines(state);
+      return;
+    }
     if (record.entries.length === 0 && turn.lastSeq === undefined) {
-      await turn.recorder.dispose(record, signal).catch(() => {});
+      await disposeUnretained([{ recorder: turn.recorder, snapshot: record.before }, { recorder: turn.recorder, snapshot: record.after }]);
       return;
     }
     const kept = record.entries.slice(0, config.maxFiles);
@@ -200,9 +306,14 @@ export function apply(ctx: Context, config: Config): void {
       snapshot: { before: record.before.tree, after: record.after.tree },
     };
     const previous = turn.lastSeq === undefined ? undefined : state.records.get(turn.lastSeq);
-    if (previous !== undefined) await previous.recorder.dispose(previous.record, signal).catch(() => {});
     state.records.set(event.seq, { summary, record, root: record.root, entries: kept, recorder: turn.recorder });
     turn.lastSeq = event.seq;
+    if (previous !== undefined) {
+      await disposeUnretained(
+        [{ recorder: previous.recorder, snapshot: previous.record.before }, { recorder: previous.recorder, snapshot: previous.record.after }],
+        { omit: { state, record: previous }, extraKeep: [record.before.scratch, record.after.scratch] },
+      );
+    }
   };
 
   ctx.on("session/event", (session, rawEvent) => {
@@ -237,20 +348,44 @@ export function apply(ctx: Context, config: Config): void {
       if (recorder === undefined) { reportWorkspaceChangesDiagnostic(String(owner.id), "record-created", `host=${mapped.host}`); warn("execHosts is unavailable for a remote workspace turn"); return; }
       reportWorkspaceChangesDiagnostic(String(owner.id), "baseline-starting", `host=${mapped.host}`);
       const signal = AbortSignal.any([lifetime.signal, state.lifetime.signal]);
+      const baselineEntry: BaselineEntry = { promise: Promise.resolve(undefined), recorder, released: false, settled: false };
+      const baselinePromise = (async () => {
+        try {
+          const baseline = await recorder.begin(mapped.cwd, signal);
+          baselineEntry.snapshot = baseline;
+          reportWorkspaceChangesDiagnostic(String(owner.id), "baseline-ready");
+          return baseline;
+        } catch (error) {
+          reportWorkspaceChangesDiagnostic(String(owner.id), "baseline-failed", error instanceof Error ? error.message : String(error));
+          warn(error);
+          return undefined;
+        } finally {
+          baselineEntry.settled = true;
+        }
+      })();
+      baselineEntry.promise = baselinePromise;
       const turn: TurnState = {
         turn: turnNumber,
         cwd,
         remoteCwd: mapped.cwd,
         recorder,
-        baseline: Promise.resolve(undefined),
+        baseline: baselinePromise,
+        baselineEntry,
         lastToolSeq: -1,
         attemptedAfterSeq: -1,
       };
-      turn.baseline = (async () => {
-        try { const baseline = await recorder.begin(mapped.cwd, signal); reportWorkspaceChangesDiagnostic(String(owner.id), "baseline-ready"); return baseline; } catch (error) { reportWorkspaceChangesDiagnostic(String(owner.id), "baseline-failed", error instanceof Error ? error.message : String(error)); warn(error); return undefined; }
-      })();
-      turn.pendingBaseline = { promise: turn.baseline, recorder };
-      state.pendingBaselines.add(turn.pendingBaseline);
+      state.baselines.add(baselineEntry);
+      // A turn that ends before its baseline finishes must still release the
+      // scratch once `begin()` resolves. Run on the session chain so an older
+      // in-flight record never loses its baseline mid-diff.
+      void baselinePromise.then(() => {
+        if (baselineEntry.released) void enqueue(state, async () => { flushReleasedBaselines(state); });
+      }, () => {});
+      const previousTurn = state.current;
+      if (previousTurn !== undefined) {
+        previousTurn.baselineEntry.released = true;
+        void enqueue(state, async () => { flushReleasedBaselines(state); });
+      }
       state.current = turn;
       return;
     }
@@ -277,11 +412,31 @@ export function apply(ctx: Context, config: Config): void {
     forget(owner);
   });
 
-  ctx.effect(() => async () => {
+  ctx.effect(() => () => {
+    const candidates: Array<{ recorder: RemoteChangeRecorder; snapshot: RemoteGitSnapshot }> = [];
     lifetime.abort();
-    for (const state of states.values()) state.lifetime.abort();
+    for (const state of states.values()) {
+      state.lifetime.abort();
+      state.current = undefined;
+      for (const entry of state.records.values()) {
+        candidates.push({ recorder: entry.recorder, snapshot: entry.record.before }, { recorder: entry.recorder, snapshot: entry.record.after });
+      }
+      for (const entry of state.baselines) {
+        entry.released = true;
+        if (entry.snapshot !== undefined) {
+          candidates.push({ recorder: entry.recorder, snapshot: entry.snapshot });
+        } else if (!entry.settled) {
+          void entry.promise.then((baseline) => baseline === undefined
+            ? undefined
+            : disposeUnretained([{ recorder: entry.recorder, snapshot: baseline }]), () => {}).then(() => undefined, () => undefined).catch(() => {});
+        }
+      }
+      state.records.clear();
+      state.baselines.clear();
+    }
     states.clear();
     byId.clear();
+    void Promise.allSettled([disposeUnretained(candidates)]).then(() => undefined, () => undefined).catch(() => {});
   }, "workspace-changes-wsl lifetime");
 
   const service: WorkspaceChanges = {

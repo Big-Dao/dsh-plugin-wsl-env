@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareRemoteText, parseRemoteNumstat } from "../lib/remote-changes.js";
+import { compareRemoteText, parseRemoteNumstat, RemoteChangeRecorder } from "../lib/remote-changes.js";
 
 test("parseRemoteNumstat handles normal, binary and rename records", () => {
   assert.deepEqual(parseRemoteNumstat("1\t2\tsrc/a.ts\0-\t-\timg.png\0"), [
@@ -42,4 +42,61 @@ test("compareRemoteText produces unified hunks, counts and coarse fallback", () 
   assert.deepEqual(coarse.hunks[0]?.lines, ["-a", "-b", "-c", "+x", "+y", "+z"]);
   assert.equal(coarse.added, 3);
   assert.equal(coarse.deleted, 3);
+});
+
+/**
+ * @param {string} scratch
+ */
+function snapshotAt(scratch) {
+  return { root: "/home/u/project", gitDir: `${scratch}/gitdir`, objects: `${scratch}/gitdir/objects`, scratch, tree: "a".repeat(40) };
+}
+
+test("RemoteChangeRecorder.finish removes the after snapshot under a fresh signal even when aborted", async () => {
+  const before = snapshotAt("/tmp/dsh-wsl-snapshot-before-unit");
+  const after = snapshotAt("/tmp/dsh-wsl-snapshot-after-unit");
+  /** @type {Array<{ scratch: string, aborted: boolean, isRunSignal: boolean }>} */
+  const removals = [];
+  const controller = new AbortController();
+  const fakeGit = {
+    async snapshot() { return after; },
+    async diffTrees() {
+      controller.abort();
+      throw new Error("diff aborted with the run signal");
+    },
+    /** @param {string} scratch @param {AbortSignal} signal */
+    async disposeSnapshot(scratch, signal) {
+      removals.push({ scratch, aborted: signal.aborted, isRunSignal: signal === controller.signal });
+      return { removed: true };
+    },
+  };
+  const recorder = new RemoteChangeRecorder(/** @type {any} */ (fakeGit));
+  await assert.rejects(() => recorder.finish("/home/u/project", before, controller.signal), /diff aborted with the run signal/u);
+  assert.equal(removals.length, 1);
+  assert.deepEqual(removals[0], { scratch: after.scratch, aborted: false, isRunSignal: false });
+});
+
+test("RemoteChangeRecorder.dispose deduplicates shared scratch paths and reports failures after settling both", async () => {
+  /** @type {string[]} */
+  const removed = [];
+  const fakeGit = {
+    /** @param {string} scratch */
+    async disposeSnapshot(scratch) {
+      removed.push(scratch);
+      if (scratch.includes("broken")) throw new Error("cannot remove broken scratch");
+      return { removed: true };
+    },
+  };
+  const recorder = new RemoteChangeRecorder(/** @type {any} */ (fakeGit));
+  const shared = snapshotAt("/tmp/dsh-wsl-snapshot-shared-unit");
+  const signal = new AbortController().signal;
+  await recorder.dispose({ root: shared.root, before: shared, after: shared, entries: [] }, signal);
+  assert.deepEqual(removed, ["/tmp/dsh-wsl-snapshot-shared-unit"], "one scratch path is removed once per dispose call");
+
+  removed.length = 0;
+  const other = snapshotAt("/tmp/dsh-wsl-snapshot-broken-unit");
+  await assert.rejects(
+    () => recorder.dispose({ root: shared.root, before: shared, after: other, entries: [] }, signal),
+    /cannot remove broken scratch/u,
+  );
+  assert.deepEqual(removed.sort(), ["/tmp/dsh-wsl-snapshot-broken-unit", "/tmp/dsh-wsl-snapshot-shared-unit"]);
 });

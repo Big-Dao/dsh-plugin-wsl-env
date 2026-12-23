@@ -112,10 +112,24 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
     assert.notEqual(afterVersion, beforeVersion, "same-size content change must change the remote fs version token");
     const bytes = await files.readBytes("binary.bin", { maxBytes: 10, signal });
     assert.deepEqual(Array.from(bytes.bytes), [0, 1, 2, 255]);
+    // A 4 MiB remote file must serve tiny windows at the start, middle and past
+    // EOF without `readBytes`'s whole-file `FS_TOO_LARGE` bound tripping.
+    const bigSize = 4 * 1024 * 1024 + 13;
+    const bigContent = Buffer.alloc(bigSize, 0x61);
+    bigContent[0] = 1;
+    bigContent[bigSize - 1] = 2;
+    writeFileSync(join(root, "huge.bin"), bigContent);
+    const headWindow = await files.readByteRange("huge.bin", { offset: 0, length: 10, signal });
+    assert.equal(headWindow.path, join(root, "huge.bin"));
+    assert.deepEqual(Array.from(headWindow.bytes), Array.from(bigContent.subarray(0, 10)));
+    const tailWindow = await files.readByteRange("huge.bin", { offset: bigSize - 4, length: 100, signal });
+    assert.deepEqual(Buffer.from(tailWindow.bytes), bigContent.subarray(bigSize - 4));
+    assert.equal((await files.readByteRange("huge.bin", { offset: bigSize + 5, length: 10, signal })).bytes.length, 0);
     for (const leak of ["escape/secret.txt"]) {
       for (const attempt of [
         () => files.readText(leak, { maxBytes: 1024, signal }),
         () => files.readBytes(leak, { maxBytes: 1024, signal }),
+        () => files.readByteRange(leak, { offset: 0, length: 10, signal }),
         () => files.statPath(leak, signal),
         () => files.listDirectory("escape", signal),
       ]) {
@@ -162,6 +176,10 @@ test("real exec-host daemon serves read-only WSL workspace file operations", { s
       assert.equal(routedText?.location.remotePath, join(root, "hello.md"));
       const routedBytes = await router.readBytes(join(placeholder, "binary.bin"), { maxBytes: 10, signal });
       assert.deepEqual(Array.from(routedBytes?.bytes ?? []), [0, 1, 2, 255]);
+      const routedRange = await router.readByteRange(join(placeholder, "huge.bin"), { offset: 0, length: 10, signal });
+      assert.deepEqual(Array.from(routedRange?.bytes ?? []), Array.from(bigContent.subarray(0, 10)));
+      assert.equal(routedRange?.location.remotePath, join(root, "huge.bin"));
+      assert.equal(await router.readByteRange(join(store, "not-remote"), { offset: 0, length: 10, signal }), undefined);
     } finally {
       rmSync(store, { recursive: true, force: true });
     }

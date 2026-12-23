@@ -131,6 +131,16 @@ export declare class RemoteWorkspaceFilesRouter {
         bytes: Uint8Array;
         location: RemoteWorkspaceFileLocation;
     } | undefined>;
+    /** @param localPath - local placeholder file path. @param options - byte window and cancellation. */
+    readByteRange(localPath: string, options: {
+        offset: number;
+        length: number;
+        signal: AbortSignal;
+    }): Promise<{
+        path: string;
+        bytes: Uint8Array;
+        location: RemoteWorkspaceFileLocation;
+    } | undefined>;
     /** Return or create the adapter matching one validated host + cwd. */
     private adapter;
 }

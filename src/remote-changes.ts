@@ -189,7 +189,9 @@ export class RemoteChangeRecorder {
       if (diff.truncated) throw new Error("remote change record: diff-tree stdout was truncated");
       return { root: after.root, before, after, entries: parseRemoteNumstat(diff.stdout) };
     } catch (error) {
-      await this.git.disposeSnapshot(after.scratch, signal).catch(() => {});
+      // The run signal may already be aborted; snapshot removal must run under
+      // its own fresh timeout signal or the scratch directory leaks.
+      await this.git.disposeSnapshot(after.scratch, AbortSignal.timeout(5_000)).catch(() => {});
       throw error;
     }
   }
@@ -262,10 +264,8 @@ export class RemoteChangeRecorder {
 
   /** Remove both private snapshot scratch directories after the record is no longer needed. */
   async dispose(record: RemoteChangeRecord, signal: AbortSignal): Promise<void> {
-    const results = await Promise.allSettled([
-      this.git.disposeSnapshot(record.before.scratch, signal),
-      this.git.disposeSnapshot(record.after.scratch, signal),
-    ]);
+    const scratches = [...new Set([record.before.scratch, record.after.scratch])];
+    const results = await Promise.allSettled(scratches.map((scratch) => this.git.disposeSnapshot(scratch, signal)));
     const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
     if (failed !== undefined) throw failed.reason;
   }

@@ -9,12 +9,14 @@ import test from "node:test";
 import { FsError } from "@deepseek-ai/dsh-fs";
 import { WslRoutingFileSystem } from "../lib/fs-routing.js";
 import { FsCodedError } from "../lib/fsio-text.js";
+import { RemoteWorkspaceMarkerError } from "../lib/remote-workspace-files.js";
 
 const STORE = join(process.platform === "win32" ? "C:\\tmp" : "/tmp", "remote-store");
 const PLACEHOLDER = join(STORE, "0123456789abcdef", "project");
 const REMOTE_ROOT = "/home/u/project";
 const SIGNAL = new AbortController().signal;
 const PLACEHOLDER_PREFIX = PLACEHOLDER + sep;
+const LARGE_BYTES = Uint8Array.from({ length: 2 * 1024 * 1024 }, (_, index) => index % 256);
 
 /** @param {string} localPath */
 function remoteInfo(localPath) {
@@ -27,7 +29,7 @@ function remoteInfo(localPath) {
 }
 
 function routerFixture() {
-  /** @type {Array<{ op: string, path: string }>} */
+  /** @type {Array<{ op: string, path: string, offset?: number, length?: number }>} */
   const calls = [];
   const state = { size: 5, version: "v1" };
   const router = {
@@ -71,6 +73,14 @@ function routerFixture() {
       calls.push({ op: "readBytes", path: localPath });
       return { location: remoteInfo(localPath), path: remoteInfo(localPath).remotePath, bytes: Uint8Array.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) };
     },
+    /** @param {string} localPath @param {{ offset: number, length: number, signal?: AbortSignal }} range */
+    async readByteRange(localPath, range) {
+      if (localPath !== PLACEHOLDER && !localPath.startsWith(PLACEHOLDER_PREFIX)) return undefined;
+      calls.push({ op: "readByteRange", path: localPath, offset: range.offset, length: range.length });
+      const start = Math.min(range.offset, LARGE_BYTES.length);
+      const end = Math.min(range.offset + range.length, LARGE_BYTES.length);
+      return { location: remoteInfo(localPath), path: remoteInfo(localPath).remotePath, bytes: LARGE_BYTES.slice(start, Math.max(start, end)) };
+    },
   };
   const registry = { define() {}, handle() {} };
   const fs = /** @type {any} */ (Object.create(WslRoutingFileSystem.prototype));
@@ -79,7 +89,7 @@ function routerFixture() {
   fs.remoteFiles = router;
   fs.files = { processPath: (/** @type {{ targetKey: string }} */ item) => String(item.targetKey) };
   fs.routeContext = { get: (/** @type {string} */ name) => name === "execHosts" ? registry : undefined };
-  return { fs, calls, state };
+  return { fs, calls, state, router };
 }
 
 const target = (/** @type {string} */ local) => ({ targetKey: local, displayPath: local });
@@ -164,4 +174,83 @@ test("root fs surfaces a remote filesystem refusal as the peer FsError dialect",
     (error) => error instanceof FsError && error.code === "FS_NOT_FOUND" && error.cause === refusal,
   );
   assert.equal(await fs.remoteFiles.resolve(join(PLACEHOLDER, ".dsh", "skills")) !== undefined, true);
+});
+
+test("root fs readByteRange reads true remote windows without failing FS_TOO_LARGE on huge files", async () => {
+  const { fs, calls, router } = routerFixture();
+  const file = target(join(PLACEHOLDER, "huge.bin"));
+  // Reading 10 bytes at the start of a 2 MiB+ file must never ask for the whole prefix cap.
+  assert.deepEqual(Array.from(await fs.readByteRange(file, { offset: 0, length: 10 }, SIGNAL)), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const deepOffset = 1_500_000;
+  const expected = Array.from(LARGE_BYTES.subarray(deepOffset, deepOffset + 7));
+  assert.deepEqual(Array.from(await fs.readByteRange(file, { offset: deepOffset, length: 7 }, SIGNAL)), expected);
+  assert.deepEqual(Array.from(await fs.readByteRange(file, { offset: LARGE_BYTES.length - 2, length: 50 }, SIGNAL)), [254, 255]);
+  assert.deepEqual(Array.from(await fs.readByteRange(file, { offset: LARGE_BYTES.length + 100, length: 10 }, SIGNAL)), []);
+  assert.deepEqual(Array.from(await fs.readByteRange(file, { offset: 10, length: 0 }, SIGNAL)), []);
+  const rangeCalls = calls.filter((call) => call.op === "readByteRange");
+  assert.equal(rangeCalls.length, 5);
+  assert.deepEqual(rangeCalls[1] && { offset: rangeCalls[1].offset, length: rangeCalls[1].length }, { offset: deepOffset, length: 7 });
+  assert.ok(rangeCalls.every((call) => !("maxBytes" in call)));
+
+  // Non-placeholder paths still fall through to the inherited host backend.
+  assert.equal(await router.readByteRange("/tmp/not-remote", { offset: 0, length: 10, signal: SIGNAL }), undefined);
+});
+
+test("root fs maps broken or cross-realm placeholder marker errors to FS_IO_ERROR on every file surface", async () => {
+  const file = target(join(PLACEHOLDER, "hello.md"));
+  const broken = () => new RemoteWorkspaceMarkerError("remote workspace marker 0123456789abcdef.json is missing", "REMOTE_WORKSPACE_UNKNOWN");
+  const crossRealm = () => Object.assign(new Error("cross-realm invalid marker"), { name: "RemoteWorkspaceMarkerError", code: "REMOTE_WORKSPACE_INVALID" });
+
+  for (const makeError of [broken, crossRealm]) {
+    const { fs, router } = routerFixture();
+    router.statPath = async () => { throw makeError(); };
+    router.lstatPath = async () => { throw makeError(); };
+    router.readText = async () => { throw makeError(); };
+    router.readBytes = async () => { throw makeError(); };
+    router.readByteRange = async () => { throw makeError(); };
+    router.listDirectory = async () => { throw makeError(); };
+
+    const checks = [
+      () => fs.stat(file, SIGNAL),
+      () => fs.lstat(file.displayPath, { cwd: STORE }, SIGNAL),
+      () => fs.readText(file, SIGNAL),
+      () => fs.readBytes(file, SIGNAL, 10),
+      () => fs.readByteRange(file, { offset: 0, length: 10 }, SIGNAL),
+      () => fs.listDir(file, SIGNAL),
+    ];
+    for (const check of checks) {
+      await assert.rejects(check, (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_IO_ERROR" && error.cause !== undefined);
+    }
+    // streamText consumes an async iterable: errors raised both before returning
+    // the iterable and inside iteration must surface as FS_IO_ERROR.
+    await assert.rejects(async () => {
+      for await (const _chunk of await fs.streamText(file, SIGNAL)) { /* consume */ }
+    }, (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_IO_ERROR");
+    router.resolve = async () => { throw makeError(); };
+    await assert.rejects(async () => {
+      const stream = await fs.streamText(file, SIGNAL);
+      for await (const _chunk of stream) { /* consume */ }
+    }, (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_IO_ERROR");
+    await assert.rejects(
+      () => fs.writeText(file, "x"),
+      (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_IO_ERROR",
+    );
+  }
+});
+
+test("root fs streamText maps async daemon failures to FS_IO_ERROR and preserves specific FsCodedError codes", async () => {
+  const file = target(join(PLACEHOLDER, "hello.md"));
+  const daemonDown = routerFixture();
+  daemonDown.router.readText = async () => { throw new Error("exec-host connection closed"); };
+  await assert.rejects(async () => {
+    const stream = await daemonDown.fs.streamText(file, SIGNAL);
+    for await (const _chunk of stream) { /* consume */ }
+  }, (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_IO_ERROR" && /exec-host connection closed/u.test(error.message));
+
+  const specific = routerFixture();
+  const refusal = new FsCodedError("binary file", "FS_NOT_TEXT");
+  specific.router.readText = async () => { throw refusal; };
+  await assert.rejects(async () => {
+    for await (const _chunk of await specific.fs.streamText(file, SIGNAL)) { /* consume */ }
+  }, (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_NOT_TEXT" && error.cause === refusal);
 });

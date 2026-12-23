@@ -22,7 +22,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { AGENT_PRIVATE_RUN_DIR, bwrapArgvPrefix } from "../lib/bwrap.js";
+import { AGENT_PRIVATE_RUN_DIR, AGENT_READONLY_PRIVATE_RUN_DIR, bwrapArgvPrefix, prefixPrivateRunDir } from "../lib/bwrap.js";
 import { denyReadsProbeScript, parseDenyReadsFacts } from "../lib/deny-reads.js";
 import { socketMaskPaths } from "../lib/socket-isolation.js";
 
@@ -105,8 +105,8 @@ test("kernel bwrap mounts /var/tmp like /tmp: an inherited TMPDIR=/var/tmp write
     //    gap a --setenv would have had under `-lc`. The re-export happens in
     //    an inner shell, after bwrap applied everything it had.
     const reexported = runConfined(prefix, ["sh", "-c", 'TMPDIR=/var/tmp; export TMPDIR; printf again > "$TMPDIR/dsh-probe2.txt" && echo written'], env);
-+    assert.equal(reexported.status, 0, reexported.stderr);
-+    assert.equal(reexported.stdout.trim(), "written", "a shell-level re-export still lands on the mounted /var/tmp");
+    assert.equal(reexported.status, 0, reexported.stderr);
+    assert.equal(reexported.stdout.trim(), "written", "a shell-level re-export still lands on the mounted /var/tmp");
     // 4. /var/tmp is confined like /tmp: the host's real files are not visible.
     const hidden = runConfined(prefix, ["sh", "-c", 'ls /var/tmp | wc -l'], env);
     assert.equal(hidden.status, 0, hidden.stderr);
@@ -319,5 +319,44 @@ test("kernel bwrap keeps hostile workspace names and metacharacters literal", { 
     assert.equal(existsSync(sentinel), false, "hostile metacharacters in workspaceRoot never execute");
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("kernel bwrap read-only session profile gives a writable private run tmpfs while / and /tmp stay read-only", { skip: SKIP }, () => {
+  const workspace = mkdtempSync(join(tmpdir(), "dsh-bwrap-ro-run-"));
+  const hostMarker = `dsh-host-check-${process.pid}.txt`;
+  const hostMarkerPath = join(AGENT_READONLY_PRIVATE_RUN_DIR, hostMarker);
+  try {
+    const prefix = bwrapArgvPrefix(
+      { mode: "read-only", workspaceRoot: workspace },
+      { readOnlyPrivateRunDir: AGENT_READONLY_PRIVATE_RUN_DIR, pidNamespace: false, realTmp: true },
+    );
+    assert.equal(prefixPrivateRunDir(prefix), AGENT_READONLY_PRIVATE_RUN_DIR);
+    const script = [
+      'mktemp -d "$1/w.XXXXXX" >/dev/null || exit 11',
+      'printf resident > "$1/probe.txt" || exit 12',
+      `cat "$1/probe.txt"`,
+      // Neither the host /tmp nor the workspace can be written.
+      `! touch "${workspace}/nope" 2>/dev/null || exit 13`,
+      "! touch /tmp/dsh-ro-run-nope 2>/dev/null || exit 14",
+    ].join("; ");
+    const res = runConfined(prefix, ["sh", "-c", script, "sh", AGENT_READONLY_PRIVATE_RUN_DIR], { PATH: process.env.PATH ?? "/usr/bin:/bin" });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout, "resident", "mktemp and writes inside the private run dir succeeded on a read-only root");
+
+    // A second namespace gets a FRESH empty tmpfs (no cross-session leak), and host /dev/shm saw nothing.
+    const fresh = runConfined(prefix, ["sh", "-c", 'test ! -e "$1/probe.txt" && echo clean', "sh", AGENT_READONLY_PRIVATE_RUN_DIR], { PATH: process.env.PATH ?? "/usr/bin:/bin" });
+    assert.equal(fresh.status, 0, fresh.stderr);
+    assert.equal(fresh.stdout.trim(), "clean", "private tmpfs contents do not leak into another namespace");
+    assert.equal(existsSync(hostMarkerPath), false);
+    assert.equal(existsSync(join(AGENT_READONLY_PRIVATE_RUN_DIR, "probe.txt")), false, "host /dev/shm path is untouched");
+    assert.equal(existsSync(join(workspace, "nope")), false);
+    assert.equal(existsSync("/tmp/dsh-ro-run-nope"), false);
+
+    // Without the option (per-command read-only profile) no tmpfs is mounted at all.
+    const plainRo = bwrapArgvPrefix({ mode: "read-only", workspaceRoot: workspace });
+    assert.equal(plainRo.includes(AGENT_READONLY_PRIVATE_RUN_DIR), false, "default read-only profile is unchanged");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
   }
 });

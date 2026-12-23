@@ -117,11 +117,12 @@ check("the in-distro timeout reports a killed process with SIGTERM", async () =>
   assert.equal(proc.status, "killed");
 });
 
-check("an already-aborted caller signal never dispatches: no runner call, no resident boot", async () => {
+check("an already-aborted caller signal never dispatches: settles aborted, no runner call, no resident boot", async () => {
   // #108 made the pre-aborted command not run; the handle still called
   // agent.exec, whose first step awaits the start — so the abort was followed
   // by a cold wsl.exe and a full handshake before the refusal. The runner is
-  // now skipped entirely and the handle settles as a mid-run abort would.
+  // skipped entirely, and the handle settles with the same `{ aborted: true }`
+  // result shape a mid-flight cancellation resolves with.
   const controller = new AbortController();
   controller.abort(new Error("caller cancelled"));
   /** @type {boolean | undefined} */
@@ -137,9 +138,15 @@ check("an already-aborted caller signal never dispatches: no runner call, no res
     },
     cwd: "/tmp",
     argv: ["true"],
+    timeoutMs: 1234,
     signal: controller.signal,
   });
-  await assert.rejects(proc.result(), /caller cancelled/, "the caller's reason still propagates");
+  const result = await proc.result();
+  assert.equal(result.aborted, true, "a pre-aborted caller reports aborted: true");
+  assert.equal(result.timedOut, false);
+  assert.equal(result.exitCode, null);
+  assert.equal(result.signal, "SIGTERM");
+  assert.equal(result.timeoutMs, 1234, "the spec's timeoutMs is echoed even with no deadline");
   assert.equal(observed, undefined, "the runner is not even reached: no dispatch, no boot");
   assert.equal(proc.status, "killed", "the handle reads as killed, the way a mid-run abort does");
   await proc.done;
@@ -358,15 +365,95 @@ check("a final answer that misses the grace settles the command stopped, with em
   assert.equal(result.stdout.text, "", "nothing was captured in time");
 });
 
-check("a caller's cancellation rejects at once even with a grace set", async () => {
+check("a caller's mid-flight cancellation resolves aborted:true and keeps the final answer's output", async () => {
   const controller = new AbortController();
-  const agent = answeringAgent({ exitCode: 143, stdout: Buffer.from("ignored"), stderr: Buffer.alloc(0) });
+  const agent = answeringAgent({ exitCode: 143, stdout: Buffer.from("before abort"), stderr: Buffer.alloc(0) });
   const proc = agentExecutionHandle({ agent, cwd: "/tmp", argv: ["sleep", "30"], signal: controller.signal, finalAnswerGraceMs: 5_000 });
   await new Promise((resolve) => setTimeout(resolve, 10));
   controller.abort(new Error("caller cancelled"));
-  await assert.rejects(proc.result(), /caller cancelled/);
-  assert.equal(agent.asked, 0, "a caller's cancellation is never mistaken for this layer's stop");
+  const result = await proc.result();
+  assert.equal(result.aborted, true);
+  assert.equal(result.timedOut, false, "caller cancellation is never classified as timeout");
+  assert.equal(result.exitCode, null, "a signal-stopped run reports null exitCode like one-shot");
+  assert.equal(result.signal, "SIGTERM");
+  assert.equal(result.stdout.text, "before abort", "the one-shot path keeps output printed before abort too");
+  assert.equal(agent.asked, 1, "the bounded grace lets the agent deliver what was captured before KILL landed");
   assert.equal(proc.status, "killed", "and reads as the mid-run abort it is");
+});
+
+check("a caller's mid-flight cancellation resolves aborted:true even when the runner rejects at once", async () => {
+  const controller = new AbortController();
+  const proc = agentExecutionHandle({
+    agent: fakeAgent({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }, 5_000),
+    cwd: "/tmp",
+    argv: ["sleep", "30"],
+    timeoutMs: 60_000,
+    signal: controller.signal,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  controller.abort(new Error("caller cancelled"));
+  const result = await proc.result();
+  assert.deepEqual(
+    { exitCode: result.exitCode, signal: result.signal, timedOut: result.timedOut, aborted: result.aborted },
+    { exitCode: null, signal: "SIGTERM", timedOut: false, aborted: true },
+  );
+  assert.equal(proc.status, "killed");
+});
+
+check("a timeout that fired first is not reclassified by a later caller abort", async () => {
+  const controller = new AbortController();
+  const agent = answeringAgent({ exitCode: 143, stdout: Buffer.from("partial"), stderr: Buffer.alloc(0) });
+  const proc = agentExecutionHandle({ agent, cwd: "/tmp", argv: ["sleep", "30"], timeoutMs: 20, signal: controller.signal, finalAnswerGraceMs: 60 });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  controller.abort(new Error("late cancel"));
+  const result = await proc.result();
+  assert.equal(result.timedOut, true, "timeout was the first cause");
+  assert.equal(result.aborted, false, "timedOut and aborted stay mutually exclusive");
+  assert.equal(proc.status, "killed");
+});
+
+check("onExpiry none passes timeout 0 to the agent, arms no budget timer, and still echoes timeoutMs", async () => {
+  /** @type {number | undefined} */
+  let seenTimeout;
+  const proc = agentExecutionHandle({
+    agent: {
+      exec({ timeoutMs }) {
+        seenTimeout = timeoutMs;
+        return new Promise((resolve) => setTimeout(() => resolve({ exitCode: 0, stdout: Buffer.from("slow ok"), stderr: Buffer.alloc(0) }), 50));
+      },
+    },
+    cwd: "/tmp",
+    argv: ["sleep", "0.05"],
+    timeoutMs: 10,
+    onExpiry: "none",
+  });
+  const result = await proc.result();
+  assert.equal(seenTimeout, 0, "timeout 0 disables the in-distro watcher and agent watchdog");
+  assert.equal(result.timedOut, false, "the 10 ms budget never armed a kill timer");
+  assert.equal(result.timeoutMs, 10, "the resolved timeoutMs is echoed unchanged");
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout.text, "slow ok");
+  assert.equal(proc.status, "completed");
+});
+
+check("stdin bytes are forwarded to the agent request", async () => {
+  /** @type {Uint8Array | undefined} */
+  let seenStdin;
+  const proc = agentExecutionHandle({
+    agent: {
+      exec({ stdin }) {
+        seenStdin = stdin;
+        return Promise.resolve({ exitCode: 0, stdout: stdin === undefined ? Buffer.alloc(0) : Buffer.from(stdin), stderr: Buffer.alloc(0) });
+      },
+    },
+    cwd: "/tmp",
+    argv: ["cat"],
+    stdin: Buffer.from("hello stdin\n", "utf8"),
+  });
+  const result = await proc.result();
+  assert.ok(seenStdin !== undefined);
+  assert.equal(Buffer.from(seenStdin).toString("utf8"), "hello stdin\n");
+  assert.equal(result.stdout.text, "hello stdin\n");
 });
 
 check("a grace of 0 keeps the immediate rejection", async () => {

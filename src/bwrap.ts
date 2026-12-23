@@ -44,15 +44,34 @@ export interface BwrapDenyMasks { readonly dirs: readonly string[]; readonly fil
  */
 export const AGENT_PRIVATE_RUN_DIR = "/tmp/.dsh-wsl-agent";
 
+/**
+ * The `read-only` session runtime's private run directory. Under `--ro-bind /
+ * /` bwrap cannot mkdir a new directory on `/tmp` (`Can't mkdir ...: Read-only
+ * file system`), so mounting `--tmpfs /tmp/...` fails on a clean distro unless
+ * a writable `/tmp` run happened to create it first. `/dev/shm` already exists
+ * as a directory inside bwrap's OWN fresh `/dev` tmpfs (`--dev /dev`), so a
+ * tmpfs mounted here needs no host directory, shadows no user files, and is
+ * private to this runtime's namespace.
+ */
+export const AGENT_READONLY_PRIVATE_RUN_DIR = "/dev/shm/.dsh-wsl-agent";
+
 /** Profile options shared by the two confinement sites. */
 export interface BwrapProfileOptions {
   /**
    * Mount a private tmpfs at this path for a RESIDENT's run directory (the
    * script snapshot its filesystem workers execute, their argv files, the
-   * staging pointer). Inert under `read-only` (no resident runs there). The
+   * staging pointer) under `workspace-write`. Inert under `read-only` (see
+   * {@link readOnlyPrivateRunDir}); unused under `danger-full-access`. The
    * caller forwards the same path to the script as `DSH_AGENT_RUN_DIR`.
    */
   privateRunDir?: string;
+  /**
+   * Mount a private tmpfs at this path under `read-only` for a session
+   * resident's run directory. Must sit under a directory bwrap itself mounts
+   * writable (such as `/dev/shm` inside its own `/dev` tmpfs), because the
+   * read-only root cannot create mount points on `/tmp`.
+   */
+  readOnlyPrivateRunDir?: string;
   /**
    * Shadow the Windows drives under `/mnt` with an empty tmpfs while keeping
    * WSL's generated `/mnt/wsl/resolv.conf` readable inside the profile.
@@ -225,6 +244,12 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
     // non-writable while masks below still take precedence over them.
     for (const subpath of options.readonlySubpaths ?? []) args.push("--ro-bind", subpath, subpath);
   }
+  // A `read-only` session resident still needs a writable private run dir for
+  // its script snapshot, argv files and capture files; mount its tmpfs after
+  // the read-only root and before the masks so masks keep precedence.
+  if (policy.mode === "read-only" && options.readOnlyPrivateRunDir !== undefined) {
+    args.push("--tmpfs", options.readOnlyPrivateRunDir);
+  }
   // The masks come after every writable bind: a grant that is an ancestor of
   // a masked socket (a `/run` grant over the D-Bus socket, say) would
   // otherwise re-expose the socket the mask just shadowed. They still land
@@ -296,8 +321,9 @@ export function prefixPrivateRunDir(argvPrefix: readonly string[]): string | und
   const separator = argvPrefix.indexOf("--", bwrapAt + 1);
   const limit = separator < 0 ? argvPrefix.length : separator;
   for (let index = bwrapAt + 1; index + 1 < limit; index += 1) {
-    if (argvPrefix[index] === "--tmpfs" && argvPrefix[index + 1] === AGENT_PRIVATE_RUN_DIR) {
-      return AGENT_PRIVATE_RUN_DIR;
+    if (argvPrefix[index] === "--tmpfs") {
+      const target = argvPrefix[index + 1];
+      if (target === AGENT_PRIVATE_RUN_DIR || target === AGENT_READONLY_PRIVATE_RUN_DIR) return target;
     }
   }
   return undefined;

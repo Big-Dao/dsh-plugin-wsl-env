@@ -24,8 +24,9 @@
  * agent path keeps it too. The agent answers a stopped request once more —
  * the command is dead by then and its whole capture rides that RES — and
  * the handle waits a bounded grace for that answer instead of rejecting at
- * the abort. Only a caller's own cancellation rejects at once, as upstream's
- * does.
+ * the abort. A caller's own cancellation also settles as a resolved result
+ * (`aborted: true`, `timedOut: false`, `exitCode: null`, `signal: "SIGTERM"`
+ * when the stop killed it), matching `executeOneShot`'s cancellation shape.
  *
  * Pure shaping over an injected runner, so the handle semantics are
  * unit-testable without a distro.
@@ -149,7 +150,7 @@ export interface AgentExecutionHandle {
  * @returns the execution handle (`status`, `exitCode`, `signal`, `observed`,
  *   `done`, `readOutput`, `kill`, `result`).
  */
-export declare function agentExecutionHandle({ agent, cwd, argv, timeoutMs, maxOutputBytes, env, signal, finalAnswerGraceMs, onStarted, onSettled }: {
+export declare function agentExecutionHandle({ agent, cwd, argv, timeoutMs, onExpiry, stdin, maxOutputBytes, env, signal, finalAnswerGraceMs, onStarted, onSettled }: {
     /**
      * The {@link WslAgent}-like runner: `exec` accepting
      * `{cwd, argv, timeoutMs, env, signal}` and resolving `{exitCode, stdout, stderr}`;
@@ -162,9 +163,21 @@ export declare function agentExecutionHandle({ agent, cwd, argv, timeoutMs, maxO
     argv: string[];
     /**
      * Whole-command budget; the agent TERMs at the ceiling second and KILLs
-     * after its grace.
+     * after its grace. Disarmed when `onExpiry` is `"none"`; `result()` still
+     * echoes this value as `timeoutMs`.
      */
     timeoutMs?: number;
+    /**
+     * Expiry policy: `"kill"` (default) enforces `timeoutMs`; `"none"` passes
+     * timeout 0 to the agent (no in-distro timeout, no host budget timer) and
+     * only echoes `timeoutMs` in the settled result, as `executeOneShot` does.
+     */
+    onExpiry?: "kill" | "none";
+    /**
+     * The command's entire stdin (UTF-8 bytes of the spec's `stdin` string);
+     * the child sees EOF at the payload's end. Omitted leaves stdin closed.
+     */
+    stdin?: Uint8Array;
     /**
      * Per-stream capture ceiling the agent enforces; the handle reports a cut
      * stream as `truncated: true`.

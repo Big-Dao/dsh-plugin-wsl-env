@@ -2064,20 +2064,36 @@ check("linuxOf falls back to the display spelling when the identity is not a dis
   assert.equal(fs.linuxOf({ displayPath: "C:\\x", targetKey: FsTargetKey("C:\\x") }), "C:\\x", "the fallback keeps the display form");
 });
 
-check("a caller abort rejects as cancellation, not as the command's failure", async () => {
+check("a caller abort settles as aborted:true, not as an infrastructure rejection", async () => {
   const { executor } = makeExecutor();
   const controller = new AbortController();
-  controller.abort(new Error("caller cancelled"));
+  let dispatched = false;
   executor.executionAgent = () => asAgent({
-    exec: async ({ signal }) => {
-      assert.equal(signal?.aborted, true, "the abort reaches the agent frame's signal");
-      throw controller.signal.reason;
+    exec: async () => {
+      dispatched = true;
+      throw new Error("a pre-aborted command must not dispatch");
     },
   });
-  await assert.rejects(
-    () => executor.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, signal: controller.signal })).then((e) => e.result()),
-    /caller cancelled/,
-  );
+  controller.abort(new Error("caller cancelled"));
+  const execution = await executor.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, signal: controller.signal }));
+  const result = await execution.result();
+  assert.equal(result.aborted, true, "caller cancellation resolves with aborted: true, like executeOneShot");
+  assert.equal(result.timedOut, false);
+  assert.equal(execution.status, "killed");
+  assert.equal(dispatched, false, "an already-aborted command never reaches the resident");
+
+  // Mid-flight cancellation resolves with the same aborted shape.
+  const mid = new AbortController();
+  executor.executionAgent = () => asAgent({
+    exec: ({ signal }) => new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }),
+  });
+  const running = await executor.execute(spec({ command: "sleep 30", workdir: WORKSPACE, timeoutMs: 5000, signal: mid.signal }));
+  mid.abort(new Error("mid-flight cancel"));
+  const midResult = await running.result();
+  assert.equal(midResult.aborted, true);
+  assert.equal(midResult.timedOut, false);
 });
 
 check("the executor's executionAgent hands back the distro's shared agent", () => {
@@ -2816,8 +2832,11 @@ check("a confined one-shot launch carries its environment as bwrap --setenv and 
     assert.equal(specified.env?.WSL_UTF8, "1", "the diagnostics encoding stays pinned");
     assert.deepEqual(specified.argv.slice(separator), ["--", "sh", "-lc", "true"], "the command after the separator is untouched");
     // An unconfined launch keeps the WSLENV import: there is no bwrap to hand the variables to.
+    // It also reads config.forwardEnv from the host process.env (#171 item 5.4), because
+    // MY_TOOL_HOME is configured in forwardEnv above and the spec did not declare it.
     const plain = /** @type {{ env?: Record<string, string> } } */ (/** @type {unknown} */ (executor.spawnSpec(spawnRequest, ["wsl.exe", "-d", DISTRO, "--exec", "sh", "-lc", "true"], 4096, new AbortController().signal)));
-    assert.equal(plain.env?.WSLENV, "NO_COLOR:TERM:PAGER:GIT_PAGER:DSH_HOME/p", "the plain launch still imports its forwarded names");
+    assert.equal(plain.env?.WSLENV, "NO_COLOR:TERM:PAGER:GIT_PAGER:DSH_HOME/p:MY_TOOL_HOME", "the plain launch imports both base names and configured forwardEnv names");
+    assert.equal(plain.env?.MY_TOOL_HOME, "/opt/tool", "the forwarded host value is placed on the unconfined spawn env too");
     // Even when an operator puts LD_PRELOAD or PATH in forwardEnv, a confined
     // one-shot moves them into bwrap --setenv inside the namespace and leaves
     // WSLENV empty so wsl.exe never applies them to bwrap itself.

@@ -15,6 +15,7 @@ import { SessionRuntimes, resetSessionNativeVerdicts, setSessionNativeAgent } fr
 import { NATIVE_DEMOTION_MS } from "../lib/native-verdict.js";
 import { ORPHAN_RUNTIME_IDLE_MS, ORPHAN_SWEEP_MS, ProviderRuntimeBook, SessionEndWatch, orphanedSessions, wslWritableRoots } from "../lib/provider-common.js";
 import { posixToUnc } from "../lib/paths.js";
+import { AGENT_PRIVATE_RUN_DIR, AGENT_READONLY_PRIVATE_RUN_DIR, prefixPrivateRunDir } from "../lib/bwrap.js";
 
 const { check, runChecks } = createCheckHarness();
 
@@ -209,7 +210,7 @@ check("danger-full-access keeps the scope but no mounts", async () => {
   await registry.release(entry.key);
 });
 
-check("read-only mounts neither /tmp nor the workspace", async () => {
+check("read-only mounts neither /tmp nor the workspace, and mounts a private tmpfs for the resident run dir", async () => {
   const { registry, spawns } = harness();
   const entry = registry.acquire({ ...request, mode: "read-only" });
   const prefix = spawns[0]?.argvPrefix ?? [];
@@ -217,7 +218,28 @@ check("read-only mounts neither /tmp nor the workspace", async () => {
   assert.equal(prefix.includes("/tmp"), false);
   assert.equal(prefix.includes("/home/andy/proj"), false);
   assert.equal(prefix.includes("--unshare-pid"), false);
+  assert.equal(prefix.includes(AGENT_PRIVATE_RUN_DIR), false, "the /tmp private run dir is never mounted under read-only's EROFS root");
+  assert.deepEqual(
+    prefix.slice(prefix.indexOf(AGENT_READONLY_PRIVATE_RUN_DIR) - 1, prefix.indexOf(AGENT_READONLY_PRIVATE_RUN_DIR) + 2),
+    ["--tmpfs", AGENT_READONLY_PRIVATE_RUN_DIR, "--"],
+    "the private run tmpfs is the last mount before `--`, so masks and root order are untouched",
+  );
+  assert.equal(prefixPrivateRunDir(prefix), AGENT_READONLY_PRIVATE_RUN_DIR, "prefixPrivateRunDir finds the read-only tmpfs so DSH_AGENT_RUN_DIR points at it");
   await registry.release(entry.key);
+});
+
+check("workspace-write keeps AGENT_PRIVATE_RUN_DIR and prefixPrivateRunDir detects both layouts", async () => {
+  const { registry, spawns } = harness();
+  const ww = registry.acquire({ ...request, mode: "workspace-write" });
+  const ro = registry.acquire({ ...request, mode: "read-only" });
+  const wwPrefix = spawns[0]?.argvPrefix ?? [];
+  const roPrefix = spawns[1]?.argvPrefix ?? [];
+  assert.equal(prefixPrivateRunDir(wwPrefix), AGENT_PRIVATE_RUN_DIR);
+  assert.equal(prefixPrivateRunDir(roPrefix), AGENT_READONLY_PRIVATE_RUN_DIR);
+  assert.equal(roPrefix.includes(AGENT_PRIVATE_RUN_DIR), false);
+  assert.equal(wwPrefix.includes(AGENT_READONLY_PRIVATE_RUN_DIR), false);
+  await registry.release(ww.key);
+  await registry.release(ro.key);
 });
 
 check("the mask is part of the key and the profile", async () => {

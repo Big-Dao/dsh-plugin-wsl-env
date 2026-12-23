@@ -30,6 +30,24 @@ import type { SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
 
 /** The settled shape the agent handle's `result()` resolves with. */
 type AgentSettledResult = Awaited<ReturnType<AgentExecutionHandle["result"]>>;
+/** The settled shape `executeOneShot`'s `result()` resolves with. */
+type ShellSettledResult = Awaited<ReturnType<ShellExecution["result"]>>;
+
+/**
+ * The common read/lifecycle surface of the agent handle and the one-shot
+ * handle, which the unified execution handle delegates to through one shared
+ * active-handle slot.
+ */
+interface ExecutionHandleView {
+  status: ShellExecution["status"];
+  exitCode: number | null;
+  signal: string | null;
+  observed: ShellExecution["observed"];
+  done: Promise<void>;
+  readOutput(): { delta: string, lossy: boolean };
+  kill(): boolean;
+  sandbox?: ShellExecution["sandbox"];
+}
 
 /**
  * Upstream shell vocabulary, derived through `@deepseek-ai/dsh-bash-local` —
@@ -87,6 +105,8 @@ const PATH_TRANSLATED = new Set([`${DSH_ENV_PREFIX}HOME`, `${DSH_ENV_PREFIX}PROF
 
 /** Env names that are meaningful on the Linux side and safe to forward. */
 const SAFE_FORWARD = ["NO_COLOR", "TERM", "PAGER", "GIT_PAGER", "LANG", "LC_ALL"];
+/** Environment variable name grammar accepted by the resident's `env --` and bwrap `--setenv`. */
+const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 interface WslShellExecutorConfig {
   /** The pinned distro; empty means WSL's default. */
@@ -809,10 +829,27 @@ export class WslShellExecutor
     // deliberately never listed: putting it here would replace the distro's
     // PATH with the Windows one instead of appending the interop entries WSL
     // adds on its own.
-    const forward = new Set([...SAFE_FORWARD, ...config.forwardEnv]);
-    const forwarded = Object.keys(base.env ?? {}).filter(
-        (name) => forward.has(name) || name.startsWith(DSH_ENV_PREFIX),
-      );
+    const baseEnv = base.env ?? {};
+    const declared = new Set(Object.keys(baseEnv));
+    const forward = new Set([...SAFE_FORWARD, ...config.forwardEnv].filter((name) => ENV_NAME_PATTERN.test(name)));
+    // `forwardEnv` names the spec did not declare take their values from the
+    // host `process.env`, exactly as they do on the resident path. Putting
+    // them in `env` (explicit strings survive the subprocess scrub) and
+    // naming them in `WSLENV` on unconfined launches lets WSL import them
+    // into the distro; a spec-declared value always wins.
+    const hostForward: Record<string, string> = {};
+    for (const name of config.forwardEnv) {
+      if (!ENV_NAME_PATTERN.test(name) || declared.has(name)) continue;
+      const value = process.env[name];
+      if (typeof value === "string" && !value.includes("\0")) hostForward[name] = value;
+    }
+    const mergedBase: NodeJS.ProcessEnv = { ...baseEnv, ...hostForward };
+    const forwarded = [
+      ...Object.keys(baseEnv).filter(
+        (name) => ENV_NAME_PATTERN.test(name) && (forward.has(name) || name.startsWith(DSH_ENV_PREFIX)),
+      ),
+      ...Object.keys(hostForward),
+    ];
     // A per-command confinement runs `bwrap` as the distro's first program.
     // WSLENV would import the forwarded variables into the environment
     // `wsl.exe` builds BEFORE bwrap — outside the namespace, where a
@@ -822,33 +859,26 @@ export class WslShellExecutor
     // same here, in the same order: the spec's declared values, then the
     // configured `forwardEnv` names from the host environment, the
     // `PATH_TRANSLATED` facts translated in place of WSLENV's `/p` flag.
-    // Nothing is imported through WSLENV any more.
+    // Nothing is imported through WSLENV on a confined launch any more.
     const confined = confinedLaunchCommand(argv);
-    const env: Record<string, string> = {
-      ...base.env,
+    const env: NodeJS.ProcessEnv = {
+      ...mergedBase,
       // wsl.exe writes its own diagnostics as UTF-16LE unless this is set, and a
       // UTF-16 message read as UTF-8 is mojibake — including the `WSL_E_*` codes
       // that say why a command could not start. The distro-missing check below
       // reads those codes, so the encoding has to be pinned here.
       WSL_UTF8: "1",
       // Always named, empty when nothing is forwarded: an inherited host
-      // WSLENV would import its secrets into the distro otherwise.
+      // WSLENV would import its secrets into the distro otherwise. On a
+      // confined launch it stays empty: variables ride bwrap's `--setenv`.
       WSLENV: confined === undefined
         ? forwarded.map((name) => (PATH_TRANSLATED.has(name) ? `${name}/p` : name)).join(":")
         : "",
     };
     if (confined === undefined) return { ...base, cwd: this.hostCwd(), env };
-    const declared = new Set(Object.keys(base.env ?? {}));
     const commandEnv: Record<string, string> = {};
     for (const name of forwarded) {
-      const value = base.env?.[name];
-      if (typeof value === "string") commandEnv[name] = value;
-    }
-    for (const name of config.forwardEnv) {
-      // A name the spec declares wins, even as an explicit `undefined` (dropped
-      // rather than sent, as the resident path does); only an undeclared one
-      // takes the host value wsl.exe would have imported.
-      const value = declared.has(name) ? undefined : process.env[name];
+      const value = mergedBase[name];
       if (typeof value === "string") commandEnv[name] = value;
     }
     for (const name of PATH_TRANSLATED) {
@@ -1162,7 +1192,9 @@ export class WslShellExecutor
         // Only an out-of-service agent that never took the command falls
         // back; anything else (a cwd refusal, a sandbox refusal, a command
         // whose state is unknown) is the command's own verdict.
-        if (!isFallbackCue(error)) throw error;
+        // An explicit `sessionSandbox: true` must never silently drop the
+        // required session scope for an unscoped one-shot run.
+        if (!isFallbackCue(error) || config.sessionSandbox === true) throw error;
       }
     }
     return this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet);
@@ -1204,8 +1236,10 @@ export class WslShellExecutor
    * The agent-backed execution path: one long-lived in-distro process, the
    * confinement argv unchanged, the handle shape unchanged. An
    * {@link AgentUnavailableError} for a command the resident never took
-   * settles the handle with the one-shot retry instead; one for a command
-   * that was in flight when the resident was lost propagates.
+   * retries on the one-shot path behind one unified handle proxy — unless
+   * `sessionSandbox: true` made the session scope mandatory, in which case
+   * the failure surfaces instead of dropping the scope. One for a command
+   * that was in flight when the resident was lost also propagates.
    *
    * @param resolved - the resolved spec from {@link WslShellExecutor.execute}.
    * @param distro - the resolved distro name.
@@ -1216,12 +1250,17 @@ export class WslShellExecutor
   async executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false, denyMasks: DenyMasks = EMPTY_DENY_MASKS, unshareNet = false): Promise<ShellExecution> {
     const config = this.wslConfig;
     const policy = resolved.sandboxPolicy;
-    const confined = this.sandbox !== undefined && policy !== undefined && policy.mode !== "danger-full-access"
-      ? await this.sandbox.confine(this.distroArgv(resolved, shell), { ...policy, mode: policy.mode }, { distro, signal: resolved.signal, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet })
+    // `sandbox: false` disables bwrap on both paths even when a retained
+    // `sandboxPolicy` still rides on the spec. With `sessionSandbox` on, an
+    // unconfined command uses a `danger-full-access` session runtime (the
+    // systemd scope without bwrap mounts), never a bwrap-confined one.
+    const sandboxEnabled = config.sandbox !== false && this.sandbox !== undefined;
+    const confined = sandboxEnabled && policy !== undefined && policy.mode !== "danger-full-access"
+      ? await (this.sandbox as InstanceType<typeof WslSandbox>).confine(this.distroArgv(resolved, shell), { ...policy, mode: policy.mode }, { distro, signal: resolved.signal, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet })
       : undefined;
     const mode = policy?.mode;
     const useScope = await this.wantsSessionRuntime(distro);
-    const runtime = useScope ? this.sessionRuntimeFor(policy, resolved, distro, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet) : undefined;
+    const runtime = useScope ? this.sessionRuntimeFor(sandboxEnabled ? policy : undefined, resolved, distro, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet) : undefined;
     const agent = runtime !== undefined ? runtime.agent : await this.executionAgent(distro);
     // A session runtime's own bwrap profile applies the mounts, so the
     // command must NOT be wrapped a second time: the per-command probe still
@@ -1235,10 +1274,11 @@ export class WslShellExecutor
     // and managed `dshEnv` (`DSH_HOME`, `DSH_SESSION_ID`, `DSH_WSL_*` facts —
     // which win over `env`), and translate `PATH_TRANSLATED` Windows paths into
     // `/mnt/<drive>/...` just as `WSLENV`'s `/p` flag does.
-    const env: Record<string, string> = {};
+    const rawEnv: Record<string, string | undefined> = {};
     for (const name of config.forwardEnv) {
+      if (!ENV_NAME_PATTERN.test(name)) continue;
       const value = process.env[name];
-      if (typeof value === "string") env[name] = value;
+      if (typeof value === "string" && !value.includes("\0")) rawEnv[name] = value;
     }
     // The one-shot path's `wsl.exe` carries the upstream executor's
     // deterministic-output defaults over anything it inherited from this
@@ -1248,20 +1288,23 @@ export class WslShellExecutor
     // pinned), so they are laid over the forwarded values in the same order:
     // forwarded host values, then the defaults, then the call's own `env` and
     // the managed `DSH_*` facts last — the one-shot precedence exactly.
-    Object.assign(env, ENV_OVERRIDES, resolved.env, resolved.dshEnv);
+    Object.assign(rawEnv, ENV_OVERRIDES, resolved.env, resolved.dshEnv);
     // The one-shot path's WSLENV admits only the safe list, the configured
     // `forwardEnv` and the managed `DSH_*` names into the distro; the
     // resident forwards exactly those too, so the two paths hand a command
     // the same environment. A non-string value (an `undefined` a caller left
-    // on the spec) is dropped rather than sent, where the agent would refuse
-    // the whole request.
+    // on the spec), an invalid name or a NUL-bearing value is dropped rather
+    // than sent, where the agent would refuse the whole request.
     const forwardSet = new Set([...SAFE_FORWARD, ...config.forwardEnv]);
-    for (const name of Object.keys(env)) {
-      if (typeof env[name] !== "string" || !(forwardSet.has(name) || name.startsWith(DSH_ENV_PREFIX))) delete env[name];
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries(rawEnv)) {
+      if (typeof value !== "string" || !ENV_NAME_PATTERN.test(name) || value.includes("\0")) continue;
+      if (!forwardSet.has(name) && !name.startsWith(DSH_ENV_PREFIX)) continue;
+      env[name] = value;
     }
     for (const name of PATH_TRANSLATED) {
       const value = env[name];
-      if (typeof value === "string") {
+      if (value !== undefined) {
         const mounted = windowsToLinuxMount(value);
         if (mounted !== undefined) env[name] = mounted;
       }
@@ -1273,6 +1316,39 @@ export class WslShellExecutor
     // mounts), and no env prefix is sent. A session runtime's profile wraps
     // the RESIDENT, so its commands keep the plain prefix.
     const sandboxedArgv = confined !== undefined && runtime === undefined ? withBwrapSetenv(argv, env) : argv;
+    // One active-handle slot shared by every member of the returned handle
+    // (`done`, `status`, `exitCode`, `signal`, `observed`, `sandbox`, `kill`,
+    // `result`). `fallbackPromise` is the single shared fallback start, so
+    // fallback runs at most once no matter how many surfaces observe it.
+    const state: {
+      fallbackHandle?: ShellExecution;
+      fallbackPromise?: Promise<ShellExecution>;
+      killRequested: boolean;
+      settled: boolean;
+      status: ShellExecution["status"];
+    } = { killRequested: false, settled: false, status: "running" };
+    const allowFallback = !(config.sessionSandbox === true && useScope);
+    const shouldFallback = (error: unknown): boolean =>
+      allowFallback && (error instanceof SpawnError || isFallbackCue(error));
+    /**
+     * Start (or join) the one-shot retry. Started eagerly from `onSettled`
+     * when the agent fails with a fallback cue, so a background consumer that
+     * only awaits `done` or polls `observed`/`status` gets the fallback run.
+     */
+    const startFallback = (): Promise<ShellExecution> => {
+      if (state.fallbackPromise !== undefined) return state.fallbackPromise;
+      state.fallbackPromise = this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet).then((fallback) => {
+        state.fallbackHandle = fallback;
+        // A kill() issued before or while the fallback was spawning also
+        // kills the fallback once it exists.
+        if (state.killRequested) fallback.kill();
+        return fallback;
+      });
+      // A background consumer may never call result(): keep the shared
+      // promise from becoming an unhandled rejection; result() awaits it.
+      state.fallbackPromise.catch(() => {});
+      return state.fallbackPromise;
+    };
     const execution = agentExecutionHandle({
       agent,
       // The one-shot path converts the spec's workdir into the distro's
@@ -1283,14 +1359,13 @@ export class WslShellExecutor
       argv: sandboxedArgv,
       env: confined !== undefined && runtime === undefined ? undefined : Object.keys(env).length > 0 ? env : undefined,
       timeoutMs: resolved.timeoutMs,
-      // The agent enforces the collect budget distro-side (the EXEC frame
-      // carries it); `maxSpillBytes` stays one-shot-only — the agent path has
-      // no spill files by design, its capture is bounded instead. The budget
-      // is the executor's own per-stream cap, read through the volatile
-      // wrapper like every other volatile field: handing the wrapper over raw
-      // made `encodeExecFrame`'s `> 0` test false, so the frame carried 0 —
-      // which the agent reads as "uncapped", and the documented cut never ran.
-      maxOutputBytes: config.maxOutputBytes.get(),
+      onExpiry: resolved.onExpiry === "none" ? "none" : "kill",
+      ...(resolved.stdin === undefined ? {} : { stdin: Buffer.from(resolved.stdin, "utf8") }),
+      // The agent enforces ONE per-stream capture budget on its EXEC frame;
+      // pass the resolved per-call `stdoutMaxBytes` (what `executeOneShot`
+      // gives its stdout collector), defaulting to the configured cap only
+      // when unset. `maxSpillBytes` stays one-shot-only by design.
+      maxOutputBytes: resolved.stdoutMaxBytes ?? config.maxOutputBytes.get(),
       signal: resolved.signal,
       onStarted: confined !== undefined
         ? (proc) => {
@@ -1311,19 +1386,24 @@ export class WslShellExecutor
         : undefined,
       // Upstream's own handle calls `onProcessDone` as it settles; without
       // this the stamp `onStarted` left would never be applied to the handle
-      // (a background process would report no sandbox facts) and never be
-      // released — every confined command through the resident would keep its
-      // handle, output buffers included, in `processFacts` for good.
+      // and never be released. A command falling back to one-shot never ran
+      // through the agent, so its agent stamp is deleted instead and the
+      // one-shot handle stamps and settles its own facts.
       onSettled: (proc, error) => {
+        if (shouldFallback(error)) {
+          this.processFacts.delete(proc as unknown as ShellExecution);
+          startFallback();
+          return;
+        }
         this.onProcessDone(proc as unknown as ShellExecution, proc.observed.stderr.readFrom(0).text, error !== undefined, error);
       },
     });
-    const decorated = WslShellExecutor.decorateResult(execution, (result) => {
+    const mapAgentResult = (result: AgentSettledResult): ShellSettledResult => {
       this.throwIfDistroUnavailable(result, distro);
       this.throwIfWorkdirMissing(result, resolved.workdir);
-      if (this.sandbox === undefined) return result;
+      if (!sandboxEnabled) return result as unknown as ShellSettledResult;
       if (confined === undefined) {
-        return ({ ...result, sandbox: { mode, denied: false, sessionScope: useScope ? "session" : "per-command" } }) as typeof result;
+        return ({ ...result, sandbox: { mode, denied: false, sessionScope: useScope ? "session" : "per-command" } }) as unknown as ShellSettledResult;
       }
       const { enforcement, denialSignatures, runnerFailureRules, windowsDrive } = confined;
       const runnerFailure = classifyRunnerFailure(result.exitCode, result.stderr.text, runnerFailureRules);
@@ -1342,38 +1422,61 @@ export class WslShellExecutor
           windowsDrive,
           sessionScope: useScope ? "session" : "per-command",
         },
-      }) as typeof result;
-    }, (error) => {
-      if (resolved.signal?.aborted === true) resolved.signal.throwIfAborted();
-      /**
-       * Run the command again on the one-shot path and settle with that
-       * handle's result. The agent handle stamped confinement facts for a run
-       * that never happened through it, so the stamp goes before the retry;
-       * the one-shot handle stamps and settles its own.
-       *
-       * @returns the one-shot result.
-       */
-      const retryOneShot = (): Promise<AgentSettledResult> => {
-        this.processFacts.delete(execution as unknown as ShellExecution);
-        return this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet).then((fallback) => fallback.result() as unknown as AgentSettledResult);
-      };
-      // The native agent reports a missing workdir as a spawn failure without
-      // naming it. Retry that command on the one-shot path, whose `--cd`
-      // warning names the directory — the failure path pays the extra spawn,
-      // the hot path does not.
-      if (error instanceof SpawnError) return retryOneShot();
-      // The resident refused the command before running it — dead, backing off
-      // after a death, or its handshake failed. `WslAgent.exec` is async, so
-      // that refusal always arrives here, through `result()`, never as the
-      // synchronous throw `execute` catches. A command that WAS with the
-      // resident when it was lost is not a cue: see `isFallbackCue`.
-      if (isFallbackCue(error)) return retryOneShot();
-      throw error;
-    });
-    // The agent handle IS the upstream execution shape at runtime; its typedef
-    // spells `signal` as `string` and the captured streams without `spillPath`,
-    // so the upstream-facing return rides one type-level cast.
-    return decorated as unknown as ShellExecution;
+      }) as unknown as ShellSettledResult;
+    };
+    const activeHandle = (): ExecutionHandleView => state.fallbackHandle ?? execution;
+    // `done` settles once the whole execution (including a started fallback)
+    // has settled, and never rejects — the seam's background contract.
+    const done: Promise<void> = (async () => {
+      await execution.done;
+      if (state.fallbackPromise !== undefined) {
+        try {
+          const fallback = await state.fallbackPromise;
+          await fallback.done;
+        } catch {
+          // A fallback that failed to start surfaces through result(); done
+          // still resolves as killed per the shell seam contract.
+        }
+      }
+      state.settled = true;
+      state.status = state.killRequested ? "killed" : activeHandle().status;
+    })();
+    let resultPromise: Promise<ShellSettledResult> | undefined;
+    const decorated: ShellExecution = {
+      get status() { return state.status; },
+      get exitCode() { return activeHandle().exitCode; },
+      get signal() { return activeHandle().signal as ShellExecution["signal"]; },
+      get observed() { return activeHandle().observed; },
+      get sandbox() { return activeHandle().sandbox; },
+      done,
+      readOutput() { return activeHandle().readOutput(); },
+      kill() {
+        if (state.settled || state.killRequested) return false;
+        state.killRequested = true;
+        state.status = "killed";
+        execution.kill();
+        if (state.fallbackHandle !== undefined) state.fallbackHandle.kill();
+        return true;
+      },
+      result() {
+        resultPromise ??= (async (): Promise<ShellSettledResult> => {
+          try {
+            return mapAgentResult(await execution.result());
+          } catch (error) {
+            if (!shouldFallback(error)) throw error;
+            // The resident refused the command before running it, or the
+            // native agent reported a spawn failure whose workdir warning only
+            // the one-shot path prints. A fallback error is NOT re-mapped
+            // through `mapAgentResult` — `executeOneShot` already decorated
+            // it with its own per-command confinement facts.
+            const fallback = await startFallback();
+            return fallback.result();
+          }
+        })();
+        return resultPromise;
+      },
+    };
+    return decorated;
   }
 
   /**
@@ -1388,8 +1491,9 @@ export class WslShellExecutor
    * @returns the decorated execution result.
    */
   async executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false, denyMasks: DenyMasks = EMPTY_DENY_MASKS, unshareNet = false): Promise<ShellExecution> {
+    const config = this.wslConfig;
     const policy = resolved.sandboxPolicy;
-    if (this.sandbox === undefined || policy === undefined || policy.mode === "danger-full-access") {
+    if (config.sandbox === false || this.sandbox === undefined || policy === undefined || policy.mode === "danger-full-access") {
       // `executeArgv` resolves to the execution handle, so it has to be awaited
       // before it can be decorated — the confined branch below does the same.
       // The sync thunk is the prepare form at runtime (`executeArgv` awaits any
@@ -1404,7 +1508,7 @@ export class WslShellExecutor
         (result) => {
           this.throwIfDistroUnavailable(result, distro);
           this.throwIfWorkdirMissing(result, resolved.workdir);
-          if (this.sandbox === undefined || policy === undefined) return result;
+          if (config.sandbox === false || this.sandbox === undefined || policy === undefined) return result;
           return ({ ...result, sandbox: { mode: policy.mode, denied: false, sessionScope: "per-command" } }) as typeof result;
         },
         (error) => {

@@ -4859,16 +4859,22 @@
   var migrationStatus = async (ctx) => {
     try {
       const response = await fetch(MIGRATIONS_PATH);
-      if (!response.ok) return void 0;
       const body = (
         /** @type {unknown} */
-        await response.json()
+        await response.json().catch(() => void 0)
       );
-      return body !== null && typeof body === "object" && /** @type {{ ok?: unknown }} */
-      body.ok === true ? (
-        /** @type {{ defaultMode?: string, officialBundleAvailable?: boolean }} */
+      if (body === null || typeof body !== "object") return void 0;
+      const status = (
+        /** @type {{ ok?: unknown, officialBundleAvailable?: unknown }} */
         body
-      ) : void 0;
+      );
+      if (status.officialBundleAvailable === false || response.ok && status.ok === true) {
+        return (
+          /** @type {{ defaultMode?: string, officialBundleAvailable?: boolean }} */
+          body
+        );
+      }
+      return void 0;
     } catch {
       return void 0;
     }

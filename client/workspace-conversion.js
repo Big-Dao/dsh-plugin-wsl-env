@@ -9,19 +9,26 @@ import { rawService, replaceMethod } from "./preset-consent.js";
 
 /**
  * Read the host migration status once per add-workspace request. The route is
- * the kill-switch source (`defaultMode`); an unavailable route keeps the
- * default B behavior when the official exec-host service is already injected.
+ * the kill-switch source (`defaultMode`). An explicit unavailable bundle is
+ * honored even on a non-2xx answer (the route's 404 carries
+ * `officialBundleAvailable: false`); a network failure, non-JSON body, or a
+ * body without that field keeps the default B behavior.
  * @param {ClientServiceHost} ctx - client root context.
  * @returns {Promise<{ defaultMode?: string, officialBundleAvailable?: boolean } | undefined>} status.
  */
 const migrationStatus = async (ctx) => {
   try {
     const response = await fetch(MIGRATIONS_PATH);
-    if (!response.ok) return undefined;
-    const body = /** @type {unknown} */ (await response.json());
-    return body !== null && typeof body === "object" && /** @type {{ ok?: unknown }} */ (body).ok === true
-      ? /** @type {{ defaultMode?: string, officialBundleAvailable?: boolean }} */ (body)
-      : undefined;
+    const body = /** @type {unknown} */ (await response.json().catch(() => undefined));
+    if (body === null || typeof body !== "object") return undefined;
+    const status = /** @type {{ ok?: unknown, officialBundleAvailable?: unknown }} */ (body);
+    // Non-2xx answers still name an unavailable official bundle; honor that
+    // explicit field so the add flow stays on Layer A. A 2xx answer is trusted
+    // only when it reports ok.
+    if (status.officialBundleAvailable === false || (response.ok && status.ok === true)) {
+      return /** @type {{ defaultMode?: string, officialBundleAvailable?: boolean }} */ (body);
+    }
+    return undefined;
   } catch {
     return undefined;
   }

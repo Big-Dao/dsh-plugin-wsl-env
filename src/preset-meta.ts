@@ -50,12 +50,12 @@ interface EnglishPresetCopy {
 /** English copy keyed by the preset id declared in `cordis.patch.yml`. */
 const ENGLISH_PRESET_COPY: Readonly<Record<string, EnglishPresetCopy>> = {
   wsl: {
-    enName: "Standard mode (WSL)",
-    enDescription: "Open the project workspace in a WSL Linux instance: command execution, shell scripts, and file access all run inside Linux, for the full Linux shell toolchain; confined commands are isolated by bubblewrap.",
+    enName: "Standard mode (WSL compatible)",
+    enDescription: "Legacy Layer A WSL compatibility mode; for old sessions and workspaces after a skipped or rolled-back migration.",
   },
   "wsl-exec-host": {
-    enName: "Standard mode (WSL execution host · experimental)",
-    enDescription: "Run bound file tools and bash through the WSL execution host; the Layer A shell and file providers are not loaded.",
+    enName: "Standard mode (WSL)",
+    enDescription: "Run bound file tools and bash through the WSL execution host; some features are still limited.",
   },
 };
 
@@ -74,7 +74,7 @@ let shippedCopies: Map<string, ShippedPresetCopy> | undefined;
 /**
  * Read the shipped `preset-wsl` and `preset-wsl-exec-host` metadata from this
  * package's own bundle patch, so the matching Chinese copy never drifts from
- * the declaration (including a rename of the experimental preset).
+ * the declaration (including a rename of either WSL preset).
  * @returns the merged copy table, empty when the bundle file cannot be read.
  */
 function shippedCopyTable(): Map<string, ShippedPresetCopy> {

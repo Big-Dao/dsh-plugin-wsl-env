@@ -739,11 +739,12 @@ src/remote-terminal.ts       remote-workspace placeholder → WSL terminal route
 src/remote-git.ts            WSL-hosted private git snapshots/diff/blob reads
 src/remote-changes.ts        remote turn-change records and numstat parsing
 src/workspace-changes-wsl.ts upstream local recorder + remote WSL workspaceChanges
-src/workspace-migration-core.ts Layer A → B workspace migration runner and rollback
+src/workspace-migration-core.ts Layer A → B workspace migration runner, pending-entry reconciliation and rollback
 src/workspace-migration-plan.ts candidate workspace migration planner
 src/workspace-migration-state.ts migration journal and retry/rollback request persistence
 src/workspace-migration.ts    Host row: startup migration, request queue and readiness wait
 src/workspace-migration-route.ts HTTP route for migration status, retry and rollback
+src/wsl-host-handle.ts       case-insensitive WSL execution-host handle resolution
 src/run-code-guard.ts        fail-closed run_code denial for remote placeholders
 src/sandbox-core.ts          the probe-and-confinement core, free of DSH peers
 src/sandbox-exec.ts          agent-backed collected handle (with one-shot

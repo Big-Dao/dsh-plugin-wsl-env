@@ -23,7 +23,7 @@ import { styles } from "./ui.js";
 
 /**
  * The migration status card's state: the route answer plus loading/busy flags.
- * @typedef {{ phase: "loading" | "ready" | "error", data: MigrationReply | null, busy: boolean }} MigrationState
+ * @typedef {{ phase: "loading" | "ready" | "error", data: MigrationReply | null, busy: boolean, error?: string }} MigrationState
  */
 
 /**
@@ -133,8 +133,8 @@ export function createWslPanel(react, ui, { useTranslate }) {
       try {
         const answer = await migrationRequest("", "GET", t);
         if (alive.current) setMigration({ phase: "ready", data: answer, busy: false });
-      } catch {
-        if (alive.current) setMigration({ phase: "error", data: null, busy: false });
+      } catch (error) {
+        if (alive.current) setMigration({ phase: "error", data: null, busy: false, error: messageOf(error) });
       }
     };
 
@@ -162,12 +162,15 @@ export function createWslPanel(react, ui, { useTranslate }) {
           : await migrationRequest("/rollback", "POST", t, { workspaceId });
         if (!alive.current) return;
         if (answer?.ok !== true) {
-          setNotice({ kind: "error", text: t("migration.unavailable") });
+          const reason = typeof answer?.error === "string" && answer.error.length > 0
+            ? answer.error
+            : t("migration.unavailable");
+          setNotice({ kind: "error", text: reason });
           return;
         }
         await loadMigration();
-      } catch {
-        if (alive.current) setNotice({ kind: "error", text: t("migration.unavailable") });
+      } catch (error) {
+        if (alive.current) setNotice({ kind: "error", text: messageOf(error) || t("migration.unavailable") });
       } finally {
         if (alive.current) setMigration((previous) => ({ ...previous, busy: false }));
       }
@@ -618,18 +621,32 @@ export function createWslPanel(react, ui, { useTranslate }) {
         h(
           Card,
           { title: t("card.migration") },
-          migration.phase === "error" || migration.data?.ok !== true
-            ? h("div", { style: styles.hint }, t("migration.unavailable"))
+          migration.phase === "error"
+            ? h("div", { style: styles.hint }, typeof migration.error === "string" && migration.error.length > 0 ? migration.error : t("migration.unavailable"))
+            : migration.data?.ok !== true
+              ? h("div", { style: styles.hint },
+                migration.data?.officialBundleAvailable === false
+                  ? t("migration.bundleRequired")
+                  : typeof migration.data?.error === "string" && migration.data.error.length > 0
+                    ? migration.data.error
+                    : t("migration.unavailable"))
             : h("div", null,
+              migration.data?.officialBundleAvailable === false
+                ? h("div", { style: styles.hint }, t("migration.bundleRequired"))
+                : null,
               h("div", { style: styles.detail }, t("migration.summary", {
                 migrated: countState(migration.data?.journal, "migrated"),
                 skipped: countState(migration.data?.journal, "skipped"),
                 failed: countState(migration.data?.journal, "failed"),
               })),
+              countState(migration.data?.journal, "pending") > 0
+                ? h("div", { style: styles.detail }, t("migration.pending", { pending: countState(migration.data?.journal, "pending") }))
+                : null,
               Object.values(migration.data?.journal?.entries ?? {}).map((entry) => h("div", { key: entry.workspaceId, style: styles.detail },
                 `${entry.title} — ${entry.state}${entry.reason === undefined ? "" : `: ${entry.reason}`}`,
                 entry.state === "migrated" ? h(Btn, { label: t("migration.rollback"), small: true, disabled: migration.busy, onClick: () => { void actMigration("rollback", entry.workspaceId); } }) : null,
-                entry.state === "skipped" || entry.state === "failed" ? h(Btn, { label: t("migration.retry"), small: true, disabled: migration.busy, onClick: () => { void actMigration("retry", entry.workspaceId); } }) : null,
+                entry.state === "skipped" || entry.state === "failed" ? h(Btn, { label: t("migration.retry"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => { void actMigration("retry", entry.workspaceId); } }) : null,
+                entry.state === "rolledBack" ? h(Btn, { label: t("migration.retryAgain"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => { void actMigration("retry", entry.workspaceId); } }) : null,
               )),
             ),
         ),

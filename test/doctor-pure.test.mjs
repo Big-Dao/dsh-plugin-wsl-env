@@ -330,6 +330,7 @@ test("localizeCheckText renders Chinese for the active language and keeps Englis
     assert.match(String(localizeCheckText("config.migration", "detail", "the workspace migration journal is unreadable")), /工作区迁移日志不可读/u);
     assert.match(String(localizeCheckText("config.migration", "detail", "migrated 2, skipped 1, failed 1, rolled back 3")), /已迁移 2，已跳过 1，已失败 1，已回滚 3/u);
     assert.match(String(localizeCheckText("config.migration", "detail", "migrated 1, skipped 1, failed 1, rolled back 0 — ws-1: one directory only; ws-2: failed")), /已迁移 1，已跳过 1，已失败 1，已回滚 0 —— ws-1: one directory only; ws-2: failed/u);
+    assert.match(String(localizeCheckText("config.migration", "detail", "migrated 1, skipped 0, failed 0, rolled back 0, pending 1 — ws-1: interrupted")), /已迁移 1，已跳过 0，已失败 0，已回滚 0，待处理 1 —— ws-1: interrupted/u);
     assert.match(String(localizeCheckText("config.migration", "remedy", "open the WSL Environment panel to retry skipped/failed workspaces, or run dsh-wsl-migrate retry <workspaceId>")), /WSL 环境面板/u);
   } finally {
     setDoctorLocale("en");

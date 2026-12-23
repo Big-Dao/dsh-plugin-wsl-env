@@ -30,6 +30,15 @@ export declare class WorkspaceMigrationBusyError extends Error {
     readonly code = "WORKSPACE_MIGRATION_BUSY";
     constructor(message?: string);
 }
+/**
+ * The retry/again request needs the official Execution Host bundle, which is
+ * not present in this composition. The request was not run and no workspace
+ * was changed; a queued CLI request stays in the queue for a later start.
+ */
+export declare class WorkspaceMigrationBundleError extends Error {
+    readonly code = "WORKSPACE_MIGRATION_BUNDLE_UNAVAILABLE";
+    constructor(message?: string);
+}
 export interface WorkspaceMigrationStatus {
     readonly defaultMode: "a" | "b";
     readonly autoMigrate: boolean;
@@ -52,6 +61,7 @@ export declare class WorkspaceMigrationService {
     constructor(ctx: Context, config: WorkspaceMigrationConfig, options?: ServiceOptions);
     private enqueue;
     private runtime;
+    private hasOfficialBundle;
     status(): WorkspaceMigrationStatus;
     start(): Promise<void>;
     private consumeRequests;

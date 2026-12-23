@@ -27,6 +27,42 @@ test("remote workspace bind route calls Host binding only for enabled WSL hosts"
   assert.equal(calls.length, 1);
 });
 
+test("entry and bind routes accept distro case variants and backfill the canonical handle", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-rw-case-")); const store = join(root, "store");
+  try {
+    const handler = createRemoteWorkspaceEntryHandler({ store, allowedHosts: ["wsl-ubuntu"] });
+    const request = (/** @type {any} */ body) => handler(new Request("http://local/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    let response = await request({ host: "wsl-Ubuntu", remoteCwd: "/home/andy/project" });
+    assert.equal(response.status, 201);
+    const created = /** @type {any} */ (await response.json());
+    assert.equal(created.host, "wsl-ubuntu", "the canonical registered handle is returned");
+    response = await request({ host: "wsl-UBUNTU", remoteCwd: "/home/andy/project" });
+    assert.equal(response.status, 200);
+    assert.equal((/** @type {any} */ (await response.json())).created, false, "case variants map to the same placeholder");
+
+    /** @type {Array<[string, string, string]>} */
+    const calls = [];
+    const bind = createRemoteWorkspaceBindHandler({ allowedHosts: ["wsl-ubuntu"], bind: async (...args) => { calls.push(args); } });
+    response = await bind(new Request("http://local/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: "session-1", host: "wsl-Ubuntu", remoteCwd: "/home/andy/app" }) }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls, [["session-1", "wsl-ubuntu", "/home/andy/app"]], "binding uses the canonical handle");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("an ambiguous case-insensitive host match is refused explicitly", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-rw-ambiguous-")); const store = join(root, "store");
+  try {
+    const handler = createRemoteWorkspaceEntryHandler({ store, allowedHosts: ["wsl-ubuntu", "wsl-Ubuntu"] });
+    const response = await handler(new Request("http://local/api/wsl-env/remote-workspaces", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ host: "wsl-UBUNTU", remoteCwd: "/home/andy/project" }),
+    }));
+    assert.equal(response.status, 409);
+    assert.match((/** @type {any} */ (await response.json())).error, /more than one registered handle/u);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("remote workspace browse route lists directories only for enabled WSL hosts", async () => {
   /** @type {Array<[string, string | undefined]>} */
   const seen = [];

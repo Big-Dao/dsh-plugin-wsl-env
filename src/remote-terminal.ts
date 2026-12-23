@@ -20,7 +20,7 @@ export interface RemoteTerminalRoute {
 
 /** Default handle name `wsl-<distro>` → its distro suffix; empty when custom. */
 export function distroFromWslHandle(host: string): string {
-  return host.startsWith("wsl-") ? host.slice(4).trim() : "";
+  return /^wsl-/iu.test(host) ? host.slice(4).trim() : "";
 }
 
 /**

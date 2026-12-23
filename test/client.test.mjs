@@ -779,6 +779,35 @@ test("an unparseable migration status still converts to a placeholder", async ()
   assert.match(created[0]?.path ?? "", /client-ui-exec-host\\workspaces/u, "the default remains Layer B");
 });
 
+test("a lowercase WSL UNC distro is converted and the client sends the original handle", async () => {
+  const { module: client, sandbox } = loadClient();
+  /** @type {Array<{ path: string }>} */
+  const created = [];
+  /** @type {Array<{ url: string, init: any }>} */
+  const requests = [];
+  sandbox.fetch = async (/** @type {string} */ url, /** @type {any} */ init = {}) => {
+    requests.push({ url, init });
+    if (url === "/api/wsl-env/migrations") {
+      return new Response(JSON.stringify({ ok: true, defaultMode: "b", officialBundleAvailable: true, journal: null }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url === "/api/wsl-env/remote-workspaces") {
+      return new Response(JSON.stringify({ path: "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\abc\\proj", host: "wsl-Ubuntu" }), { status: 201, headers: { "content-type": "application/json" } });
+    }
+    throw new Error(`unexpected ${String(url)}`);
+  };
+  const workspaces = {
+    list: { getSnapshot: () => ({ phase: "ready", items: [] }), subscribe: () => () => {} },
+    create: async (/** @type {{ path: string }} */ input) => { created.push(input); return { workspaceId: "ws-new", path: input.path }; },
+  };
+  const harness = makeCtx({ services: { "remote:execHostOption": { createWorkspace: async () => ({ ok: true }) }, workspaces } });
+  client.apply(harness.ctx);
+  await harness.ctx.get("workspaces").create({ path: "\\\\wsl.localhost\\ubuntu\\home\\you\\proj" });
+  assert.match(created[0]?.path ?? "", /client-ui-exec-host\\workspaces/u);
+  const entry = requests.find((request) => request.url === "/api/wsl-env/remote-workspaces");
+  assert.ok(entry !== undefined, "the placeholder route is called for a lowercase distro");
+  assert.deepEqual(JSON.parse(entry.init.body), { host: "wsl-ubuntu", remoteCwd: "/home/you/proj" }, "the client sends the UNC's original distro");
+});
+
 test("the remote-workspace distro dropdown paints its options with the app palette", async () => {
   const { module: client, sandbox } = loadClient();
   sandbox.fetch = async (/** @type {string} */ url) => {
@@ -1542,13 +1571,13 @@ test("a failed migration action reports the error and re-enables its buttons", a
   assert.equal(buttonOf(panel.current(), "回滚")?.props?.disabled, true, "rollback is disabled while the request is in flight");
   release(jsonReply({ ok: false, code: "WORKSPACE_MIGRATION_BUSY", error: "a migration is already running" }, 503));
   await panel.settle(40);
-  assert.match(texts(panel.current()).join("\n"), /工作区迁移状态不可用。/u, "the failed request is reported");
+  assert.match(texts(panel.current()).join("\n"), /a migration is already running/u, "the route's explicit error is reported");
   assert.equal(buttonOf(panel.current(), "重试跳过项")?.props?.disabled, false, "retry is usable again");
   assert.equal(buttonOf(panel.current(), "回滚")?.props?.disabled, false, "rollback is usable again");
 
   click(panel.current(), "重试跳过项");
   await panel.settle(40);
-  assert.match(texts(panel.current()).join("\n"), /工作区迁移状态不可用。/u, "an ok=false answer is reported too");
+  assert.match(texts(panel.current()).join("\n"), /the migration endpoint refused the retry/u, "an ok=false answer reports its error");
   assert.equal(
     calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/retry").length,
     2,
@@ -1575,8 +1604,131 @@ test("the migration card reports an unavailable status without failing the panel
     findElement(tree, (entry) => entry.props?.title === "Workspace mode migration") !== undefined,
     "the migration card still renders",
   );
-  assert.match(texts(tree).join("\n"), /Workspace migration status is unavailable\./u);
+  assert.match(texts(tree).join("\n"), /workspace migration is unavailable/u, "the route's explicit error is shown");
   assert.equal(buttonOf(tree, "Retry skipped"), undefined, "no migration action is offered when status is unavailable");
+  panel.unmount();
+});
+
+test("the migration card guides to the official bundle and still offers rollback", async () => {
+  const harness = accessHarness({ locale: "en" });
+  /** @type {Record<string, any>} */
+  const entries = {
+    "ws-1": {
+      workspaceId: "ws-1",
+      environmentId: "env-1",
+      title: "migrated-project",
+      before: [{ kind: "dir", path: WSL }],
+      state: "migrated",
+      updatedAt: "2026-12-24T00:00:00.000Z",
+    },
+    "ws-2": {
+      workspaceId: "ws-2",
+      environmentId: "env-2",
+      title: "rolled-back-project",
+      before: [{ kind: "dir", path: WSL }],
+      state: "rolledBack",
+      updatedAt: "2026-12-24T00:00:00.000Z",
+    },
+  };
+  const status = () => ({
+    ok: true,
+    defaultMode: "b",
+    autoMigrate: true,
+    officialBundleAvailable: false,
+    journal: { version: 1, migrationVersion: 1, startedAt: "2026-12-24T00:00:00.000Z", entries },
+  });
+  /** @type {Array<{ url: string, method: string, body: unknown }>} */
+  const calls = [];
+  harness.sandbox.fetch = async (/** @type {string} */ input, /** @type {{ method?: string, body?: string }} */ init = {}) => {
+    const url = String(input);
+    const method = init.method ?? "GET";
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method, body });
+    if (url === "/api/wsl-env/migrations/rollback") {
+      entries[body.workspaceId].state = "rolledBack";
+      return jsonReply({ ok: true, status: status() });
+    }
+    if (url === "/api/wsl-env/migrations") return jsonReply(status());
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    return jsonReply({ status: "current", installed: "0.33.0", running: "0.33.0", checkedAt: 1 });
+  };
+  const element = harness.slotOf("main").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  const tree = panel.current();
+  const shown = texts(tree).join("\n");
+  assert.match(shown, /Layer B migration needs the official Execution Host bundle/u, "the bundle guidance is shown");
+  assert.equal(buttonOf(tree, "Rollback")?.props?.disabled, false, "rollback stays available without the bundle");
+  assert.equal(buttonOf(tree, "Migrate again")?.props?.disabled, true, "migrating again waits for the bundle");
+  click(panel.current(), "Rollback");
+  await panel.settle(40);
+  assert.deepEqual(
+    calls.filter((entry) => entry.method === "POST").map((entry) => [entry.url, entry.body]),
+    [["/api/wsl-env/migrations/rollback", { workspaceId: "ws-1" }]],
+  );
+  panel.unmount();
+});
+
+test("the migration card offers migrate again for rolledBack entries and shows pending entries", async () => {
+  const harness = accessHarness({});
+  /** @type {Record<string, any>} */
+  const entries = {
+    "ws-1": {
+      workspaceId: "ws-1",
+      environmentId: "env-1",
+      title: "project",
+      before: [{ kind: "dir", path: WSL }],
+      state: "rolledBack",
+      updatedAt: "2026-12-24T00:00:00.000Z",
+    },
+    "ws-2": {
+      workspaceId: "ws-2",
+      environmentId: "env-2",
+      title: "interrupted",
+      before: [{ kind: "dir", path: WSL }],
+      state: "pending",
+      reason: "could not verify the pending migration",
+      updatedAt: "2026-12-24T00:00:00.000Z",
+    },
+  };
+  const status = () => ({
+    ok: true,
+    defaultMode: "b",
+    autoMigrate: true,
+    officialBundleAvailable: true,
+    journal: { version: 1, migrationVersion: 1, startedAt: "2026-12-24T00:00:00.000Z", entries },
+  });
+  /** @type {Array<{ url: string, method: string, body: unknown }>} */
+  const calls = [];
+  harness.sandbox.fetch = async (/** @type {string} */ input, /** @type {{ method?: string, body?: string }} */ init = {}) => {
+    const url = String(input);
+    const method = init.method ?? "GET";
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method, body });
+    if (url === "/api/wsl-env/migrations/retry") {
+      entries[body.workspaceIds[0]].state = "migrated";
+      delete entries[body.workspaceIds[0]].reason;
+      return jsonReply({ ok: true, status: status() });
+    }
+    if (url === "/api/wsl-env/migrations") return jsonReply(status());
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    return jsonReply({ status: "current", installed: "0.33.0", running: "0.33.0", checkedAt: 1 });
+  };
+  const element = harness.slotOf("main").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  const tree = panel.current();
+  const shown = texts(tree).join("\n");
+  assert.ok(shown.includes("待处理：1"), "pending entries are counted");
+  assert.ok(shown.includes("interrupted — pending: could not verify the pending migration"), "the pending reason is shown");
+  assert.ok(buttonOf(tree, "再次迁移") !== undefined, "rolledBack entries offer migrate again");
+  click(panel.current(), "再次迁移");
+  await panel.settle(40);
+  assert.deepEqual(
+    calls.filter((entry) => entry.method === "POST").map((entry) => [entry.url, entry.body]),
+    [["/api/wsl-env/migrations/retry", { workspaceIds: ["ws-1"] }]],
+  );
+  assert.match(texts(panel.current()).join("\n"), /已迁移：1，跳过：0，失败：0。/u);
   panel.unmount();
 });
 

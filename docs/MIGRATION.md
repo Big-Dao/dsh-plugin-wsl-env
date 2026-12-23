@@ -82,32 +82,55 @@ serving existing sessions and is the operator's emergency fallback.
   folder through the normal Add workspace flow creates a Layer B placeholder
   workspace; with `defaultMode: a` or without that bundle it stays Layer A.
 - **One-shot startup migration**: at load the plugin waits up to about 15
-  seconds for a WSL execution host, then migrates eligible old Layer A
-  workspaces once. A workspace is eligible only when its default environment
-  has exactly one directory resource, that path is a `\\wsl.localhost\...` or
-  `\\wsl$\...` directory below the distro root with a valid last path segment,
-  the matching `wsl-<distro>` handle is registered, and creating its
-  placeholder succeeds. Anything else is recorded as `skipped` or `failed`
-  with its reason and keeps its Layer A resources; those entries are not
-  retried automatically.
-- **Journal**: outcomes are written to
-  `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json`. The run writes
-  `completedAt` even when workspaces were skipped or failed, so later launches
-  do not try them again; manual retry/rollback requests go to
-  `workspace-migration-requests.json` in the same directory.
+  seconds for a WSL execution host (it does not wait when the official
+  Execution Host bundle is absent), then migrates eligible old Layer A
+  workspaces once. Only WSL-related workspaces — those with at least one
+  `\\wsl.localhost\...` or `\\wsl$\...` directory resource — enter the
+  decision; a workspace with no WSL reference is `notApplicable`, is not
+  written to the journal, and is not counted by the doctor or panel. A
+  workspace is eligible only when its default environment has exactly one
+  directory resource, that path is a WSL UNC directory below the distro root
+  with a valid last path segment, the matching `wsl-<distro>` handle is
+  registered (matched case-insensitively to the canonical handle; several
+  case variants without an exact match are explicitly skipped), and creating
+  its placeholder succeeds. WSL-related workspaces that do not qualify are
+  recorded as `skipped` or `failed` with their reason and keep their Layer A
+  resources; those entries are not retried automatically.
+- **Journal and crash resume**: outcomes are written to
+  `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json`. Before calling
+  `setResources` to rewrite a default environment, the candidate is durably
+  written as `pending` with its `before`, target `after`, `environmentId`,
+  `host` and `remoteCwd`; only a successful write changes it to `migrated`,
+  and a failure changes it to `failed` while keeping `before`. Startup
+  reconciles leftover `pending` entries against the current environment
+  resources: reaching `after` promotes the entry to `migrated` and preserves
+  the rollback basis; still at `before` or changed resources mark it `failed`
+  with a reason; an unreadable environment leaves it `pending` for the next
+  start. A new `completedAt` is withheld while any pending entry is unresolved.
+  The panel shows pending entries and the doctor warns about them. Manual
+  retry/rollback requests go to `workspace-migration-requests.json` in the
+  same directory.
 - **Existing sessions stay Layer A**: the migration rewrites only the default
   environment's directory resources. It does not change the session log,
   header or `agentPreset`, so an old Layer A session keeps running as Layer A.
   Known side effect: that old session can treat the new placeholder directory
   as an extra directory on its next turn.
 - **Status, retry and rollback**: the WSL Environment panel's migration card
-  shows migrated/skipped/failed counts and reasons; `dsh-wsl-migrate list`
+  shows migrated/skipped/failed/pending counts and reasons, offers rollback
+  for `migrated`, retry for `skipped`/`failed`, and "Migrate again" for
+  `rolledBack`; without the official bundle the card still reads status and
+  shows guidance to enable the bundle, rollback stays available, queued
+  rollback requests are still consumed, and queued retry requests stay queued
+  for a later start; `dsh-wsl-migrate list`
   prints the journal, and `dsh-wsl-migrate retry <workspaceId>` /
   `dsh-wsl-migrate rollback <workspaceId>` only queue a request that takes
   effect on the next DeepSeek Harness start. The same operations are exposed as
   `GET /api/wsl-env/migrations`, `POST /api/wsl-env/migrations/retry` and
   `POST /api/wsl-env/migrations/rollback`; a retry that finds no ready WSL host
-  within its wait answers 503 with the stable code `WORKSPACE_MIGRATION_BUSY`.
+  within its wait answers 503 with the stable code `WORKSPACE_MIGRATION_BUSY`;
+  a retry without the official bundle answers 503 with the stable code
+  `WORKSPACE_MIGRATION_BUNDLE_UNAVAILABLE` and does not silently drop a queued
+  request.
   Rollback restores only the original default-environment directory resources
   and leaves the placeholder marker and directory in the store.
 - **Opting out**: `autoMigrate: false` disables the automatic batch migration

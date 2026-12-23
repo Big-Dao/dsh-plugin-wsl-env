@@ -17,7 +17,12 @@ import {
 } from "./workspace-migration-state.js";
 
 export const name = "workspace-migration";
-export const inject = ["workspaceRegistry", "execHosts", "execHostOption"];
+// The official Execution Host bundle is an optional capability, not an inject
+// prerequisite: without it this row still mounts so the status route answers
+// `officialBundleAvailable: false`, rollback remains available, and the CLI
+// request queue is still consumed. Automatic migration itself is gated on the
+// bundle (and on `execHosts`, read through `ctx.get`).
+export const inject = ["workspaceRegistry"];
 
 export const Config = z.object({
   autoMigrate: z.boolean().default(true),
@@ -36,6 +41,19 @@ export class WorkspaceMigrationBusyError extends Error {
   constructor(message = "workspace migration is busy: no WSL execution host is ready") {
     super(message);
     this.name = "WorkspaceMigrationBusyError";
+  }
+}
+
+/**
+ * The retry/again request needs the official Execution Host bundle, which is
+ * not present in this composition. The request was not run and no workspace
+ * was changed; a queued CLI request stays in the queue for a later start.
+ */
+export class WorkspaceMigrationBundleError extends Error {
+  readonly code = "WORKSPACE_MIGRATION_BUNDLE_UNAVAILABLE";
+  constructor(message = "workspace migration requires the official Execution Host bundle; enable it and restart DeepSeek Harness") {
+    super(message);
+    this.name = "WorkspaceMigrationBundleError";
   }
 }
 
@@ -76,11 +94,16 @@ export class WorkspaceMigrationService {
   }
 
   private runtime() {
+    const execHosts = this.ctx.get("execHosts") as ExecHostRegistry | undefined;
     return {
       workspaceRegistry: this.ctx.get("workspaceRegistry") as WorkspaceRegistry,
-      execHosts: this.ctx.get("execHosts") as ExecHostRegistry,
+      execHosts: execHosts ?? { list: () => [] },
       execHostOption: this.ctx.get("execHostOption"),
     };
+  }
+
+  private hasOfficialBundle(): boolean {
+    return this.ctx.get("execHostOption") !== undefined;
   }
 
   status(): WorkspaceMigrationStatus {
@@ -94,7 +117,10 @@ export class WorkspaceMigrationService {
 
   start(): Promise<void> {
     return this.enqueue(async () => {
-      await waitForWslHosts(this.ctx, this.readinessTimeoutMs);
+      // Without the official bundle there is no automatic migration and no
+      // reason to wait for a WSL host; rollback requests can be consumed at
+      // once and retry requests stay queued.
+      if (this.hasOfficialBundle()) await waitForWslHosts(this.ctx, this.readinessTimeoutMs);
       if (this.disposed) return;
       let migrationFailure: { readonly error: unknown } | undefined;
       try {
@@ -120,7 +146,10 @@ export class WorkspaceMigrationService {
     for (const request of requests) {
       try {
         if (request.action === "retry") {
-          if (!hasWslHost(this.ctx)) {
+          // Never drop a queued retry: without the bundle it waits for a
+          // later start with the bundle enabled, and without a ready WSL host
+          // it waits for the next start as before.
+          if (!this.hasOfficialBundle() || !hasWslHost(this.ctx)) {
             remaining.push(request);
             continue;
           }
@@ -148,6 +177,7 @@ export class WorkspaceMigrationService {
   retry(workspaceIds?: readonly string[]): Promise<WorkspaceMigrationStatus> {
     return this.enqueue(async () => {
       if (this.disposed) return this.status();
+      if (!this.hasOfficialBundle()) throw new WorkspaceMigrationBundleError();
       const ready = await waitForWslHosts(this.ctx, this.readinessTimeoutMs);
       if (this.disposed) return this.status();
       if (!ready) throw new WorkspaceMigrationBusyError();
@@ -170,7 +200,7 @@ export class WorkspaceMigrationService {
 
 function hasWslHost(ctx: Context): boolean {
   const registry = ctx.get("execHosts") as { list?: () => readonly { handle?: unknown }[] } | undefined;
-  return (registry?.list?.() ?? []).some((entry) => String(entry.handle).startsWith("wsl-"));
+  return (registry?.list?.() ?? []).some((entry) => /^wsl-/iu.test(String(entry.handle)));
 }
 
 async function waitForWslHosts(ctx: Context, timeoutMs = 15_000): Promise<boolean> {

@@ -214,8 +214,11 @@
     "card.migration": "Workspace mode migration",
     "migration.summary": "Migrated: {migrated}, skipped: {skipped}, failed: {failed}.",
     "migration.retry": "Retry skipped",
+    "migration.retryAgain": "Migrate again",
     "migration.rollback": "Rollback",
     "migration.unavailable": "Workspace migration status is unavailable.",
+    "migration.bundleRequired": "Layer B migration needs the official Execution Host bundle. Enable that bundle and restart DeepSeek Harness to migrate or retry workspaces; you can still roll back a migrated workspace.",
+    "migration.pending": "Pending: {pending} (interrupted before finishing; resolved on the next start).",
     "btn.refresh": "Refresh",
     "btn.refreshing": "Refreshing…",
     "btn.clearAll": "Clear all",
@@ -694,8 +697,11 @@
     "card.migration": "工作区模式迁移",
     "migration.summary": "已迁移：{migrated}，跳过：{skipped}，失败：{failed}。",
     "migration.retry": "重试跳过项",
+    "migration.retryAgain": "再次迁移",
     "migration.rollback": "回滚",
     "migration.unavailable": "工作区迁移状态不可用。",
+    "migration.bundleRequired": "Layer B 迁移需要启用官方 Execution Host bundle。启用该 bundle 并重启 DeepSeek Harness 后，才能迁移或重试工作区；已迁移的工作区仍可回滚。",
+    "migration.pending": "待处理：{pending}（上次未完成；下次启动时处理）。",
     "btn.refresh": "刷新",
     "btn.refreshing": "刷新中…",
     "btn.clearAll": "清除全部",
@@ -3094,8 +3100,8 @@
         try {
           const answer = await migrationRequest("", "GET", t);
           if (alive.current) setMigration({ phase: "ready", data: answer, busy: false });
-        } catch {
-          if (alive.current) setMigration({ phase: "error", data: null, busy: false });
+        } catch (error) {
+          if (alive.current) setMigration({ phase: "error", data: null, busy: false, error: messageOf(error) });
         }
       };
       const countState = (journal, state) => Object.values(journal?.entries ?? {}).filter((entry) => entry?.state === state).length;
@@ -3106,12 +3112,13 @@
           const answer = action === "retry" ? await migrationRequest("/retry", "POST", t, { workspaceIds: [workspaceId] }) : await migrationRequest("/rollback", "POST", t, { workspaceId });
           if (!alive.current) return;
           if (answer?.ok !== true) {
-            setNotice({ kind: "error", text: t("migration.unavailable") });
+            const reason = typeof answer?.error === "string" && answer.error.length > 0 ? answer.error : t("migration.unavailable");
+            setNotice({ kind: "error", text: reason });
             return;
           }
           await loadMigration();
-        } catch {
-          if (alive.current) setNotice({ kind: "error", text: t("migration.unavailable") });
+        } catch (error) {
+          if (alive.current) setNotice({ kind: "error", text: messageOf(error) || t("migration.unavailable") });
         } finally {
           if (alive.current) setMigration((previous2) => ({ ...previous2, busy: false }));
         }
@@ -3435,14 +3442,20 @@
           h(
             Card,
             { title: t("card.migration") },
-            migration.phase === "error" || migration.data?.ok !== true ? h("div", { style: styles.hint }, t("migration.unavailable")) : h(
+            migration.phase === "error" ? h("div", { style: styles.hint }, typeof migration.error === "string" && migration.error.length > 0 ? migration.error : t("migration.unavailable")) : migration.data?.ok !== true ? h(
+              "div",
+              { style: styles.hint },
+              migration.data?.officialBundleAvailable === false ? t("migration.bundleRequired") : typeof migration.data?.error === "string" && migration.data.error.length > 0 ? migration.data.error : t("migration.unavailable")
+            ) : h(
               "div",
               null,
+              migration.data?.officialBundleAvailable === false ? h("div", { style: styles.hint }, t("migration.bundleRequired")) : null,
               h("div", { style: styles.detail }, t("migration.summary", {
                 migrated: countState(migration.data?.journal, "migrated"),
                 skipped: countState(migration.data?.journal, "skipped"),
                 failed: countState(migration.data?.journal, "failed")
               })),
+              countState(migration.data?.journal, "pending") > 0 ? h("div", { style: styles.detail }, t("migration.pending", { pending: countState(migration.data?.journal, "pending") })) : null,
               Object.values(migration.data?.journal?.entries ?? {}).map((entry) => h(
                 "div",
                 { key: entry.workspaceId, style: styles.detail },
@@ -3450,7 +3463,10 @@
                 entry.state === "migrated" ? h(Btn, { label: t("migration.rollback"), small: true, disabled: migration.busy, onClick: () => {
                   void actMigration("rollback", entry.workspaceId);
                 } }) : null,
-                entry.state === "skipped" || entry.state === "failed" ? h(Btn, { label: t("migration.retry"), small: true, disabled: migration.busy, onClick: () => {
+                entry.state === "skipped" || entry.state === "failed" ? h(Btn, { label: t("migration.retry"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => {
+                  void actMigration("retry", entry.workspaceId);
+                } }) : null,
+                entry.state === "rolledBack" ? h(Btn, { label: t("migration.retryAgain"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => {
                   void actMigration("retry", entry.workspaceId);
                 } }) : null
               ))

@@ -422,6 +422,8 @@
     "@deepseek-ai/dsh-sandbox-local": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-sandbox-policy": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-skill-filesystem": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-storage": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-storage-domain": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-subprocess": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-subprocess-local": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-tools": "0.4.0-alpha.1",

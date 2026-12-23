@@ -31,8 +31,10 @@ API；Windows Desktop profile 已经用官方占位仓库跑通 `wsl-exec-host` 
    sessionIds、顺序与置顶/归档状态。
 3. 旧 Layer A 会话继续按原样工作：header cwd 仍是 UNC，`agentPreset` 仍是 `wsl`，主工作目录和
    shell/fs provider 都不变。
-4. 多目录、发行版根目录、非 WSL UNC、无 `wsl-<distro>` 句柄、官方 exec-host bundle 未启用或
-   占位创建失败的工作区不迁移，保留 A 并记录原因。
+4. 多目录、发行版根目录、无 `wsl-<distro>` 句柄、官方 exec-host bundle 未启用或
+   占位创建失败的工作区不迁移，保留 A 并记录原因；**完全不涉及 WSL 的工作区**（默认环境
+   没有任何 `\\wsl.localhost\...`/`\\wsl$\...` WSL UNC 目录资源）归为 `notApplicable`，
+   不写入 journal，也不计入 doctor/面板告警。
 5. 自动迁移只发生一次；之后的启动不重复迁移，因此用户刻意保留的 A 工作区和旧 A 会话不会被误转。
 6. A 仍可在模式菜单手动选择（兼容模式）；不再提供新建 A 工作区的入口。
 7. 提供面板/CLI 迁移结果、重试、回滚，以及操作员紧急回退开关。
@@ -78,7 +80,8 @@ API；Windows Desktop profile 已经用官方占位仓库跑通 `wsl-exec-host` 
 - WSL 执行主机句柄是 `wsl-<distro>`；`environment-wsl-config` 会异步发现并注册这些句柄。
 - 官方 Layer B 依赖 `@deepseek-ai/dsh-client-ui-exec-host` bundle（它提供 `exec-host`、
   `exec-host-policy`、`client-ui-exec-host`，并设定 `workspaces` 配置）。官方 bundle 不存在时
-  B 会话无法使用。
+  B 会话无法使用。迁移行不把 `execHostOption`（或 `execHosts`）作为 required inject，
+  因此 bundle 缺失时行仍会挂载，以保留状态、回滚与请求队列服务。
 - 当前客户端已有 `preset-consent` 对占位工作区的 `sessions.create` 强制 `wsl-exec-host`，
   以及 `auto-preset` 对 UNC 工作区选择 `wsl`；这两条在切换后继续保留。
 
@@ -87,8 +90,11 @@ API；Windows Desktop profile 已经用官方占位仓库跑通 `wsl-exec-host` 
 ### D1：Host 端一次性迁移行
 
 新增 `dsh-plugin-wsl-env/workspace-migration`（建议 `src/workspace-migration.ts`），作为根级
-Host 行插入 `cordis.patch.yml`，不依赖浏览器连接。它通过 `ctx.inject(["workspaceRegistry", ...])`
-等待迁移所需服务；官方 `execHostOption` / `execHostPolicy` 是否存在作为是否允许 B 的前置检查。
+Host 行插入 `cordis.patch.yml`，不依赖浏览器连接。它只等待 `workspaceRegistry`；
+官方 `execHostOption` / `execHostPolicy` 是否存在通过运行时 `ctx.get` 读取，作为是否允许
+自动迁移与 B 创建的前置检查。bundle 缺失时服务仍挂载：`status()` 返回
+`officialBundleAvailable: false`，rollback 仍可执行，CLI 队列中的 rollback 请求仍被消费，
+retry 请求保留在队列中等待 bundle 可用；启动时不为等待 WSL host 空等，也不创建 B 工作区。
 迁移在 DSH 启动完成后异步执行，不阻塞启动。
 
 该行不连接 WSL；创建占位复用插件现有 helper，不调用官方 `execHostOption.createWorkspace`
@@ -98,11 +104,14 @@ Host 行插入 `cordis.patch.yml`，不依赖浏览器连接。它通过 `ctx.in
 
 一个 Workspace 进入自动迁移，当且仅当：
 
+- 工作区至少包含一个 WSL UNC 目录资源（否则归为 `notApplicable`，不记录）；
 - 默认环境的 `resources` 恰好只有一个目录资源；
 - 该目录是 WSL UNC（`\\wsl.localhost\<distro>\...` 或 `\\wsl$\<distro>\...`，由插件
   `isWslUnc`/`uncToPosix` 识别）；
 - 目录不是发行版根 `/`，且最后一段是普通目录名（不是 `.`、`..` 或 Windows 保留名）；
-- `wsl-<distro>` 句柄在 `execHosts` 中已注册；
+- `wsl-<distro>` 句柄在 `execHosts` 中已注册（宿主侧按大小写不敏感匹配到规范 handle，
+  精确匹配优先，多个歧义变体明确跳过；planner 输出规范 handle，entry route 同样允许并
+  回填规范 handle，客户端仍可发送原始 distro 大小写）；
 - 插件的占位 plan 能成功生成。
 
 任一条件不满足就跳过并记录原因。多个 Workspace 共享同一 UNC 主目录时各自独立迁移：它们会映射到
@@ -113,10 +122,14 @@ Host 行插入 `cordis.patch.yml`，不依赖浏览器连接。它通过 `ctx.in
 对每个候选 Workspace：
 
 1. 把 UNC 解析成 `host = wsl-<distro>` 与 POSIX `remoteCwd`；
-2. 调用 `planRemoteWorkspaceEntry({ store, host, remoteCwd })` 与
+2. 将 `before`、目标 `after`、`environmentId`、`host`、`remoteCwd` 以显式 `pending` 状态
+   原子写入 journal（必须在调用 `setResources` 之前）；目标 `after` 由
+   `planRemoteWorkspaceEntry({ store, host, remoteCwd })` 得出；
+3. 调用
    `createRemoteWorkspacePlaceholder(plan)`；store 取插件的 `resolveRemoteWorkspaceStore` 默认值；
-3. 调用 `workspaceRegistry.environments.setResources(defaultEnvironmentId, [{ kind: 'dir', path: placeholder }])`；
-4. 只改默认环境资源；workspace id、标题、sessionIds、顺序、归档/置顶状态保持不变。
+4. 调用 `workspaceRegistry.environments.setResources(defaultEnvironmentId, [{ kind: 'dir', path: placeholder }])`，
+   成功后把 journal 条目改为 `migrated`，失败改为 `failed` 并保留 `before`；
+5. 只改默认环境资源；workspace id、标题、sessionIds、顺序、归档/置顶状态保持不变。
 
 占位创建是幂等的；已有相同 host/cwd marker 时复用，不覆盖冲突映射。
 
@@ -134,10 +147,13 @@ Host 行插入 `cordis.patch.yml`，不依赖浏览器连接。它通过 `ctx.in
 
 - migrationVersion、startedAt、completedAt；
 - 每个 workspaceId 的原资源（before）、占位路径（after）、host/remoteCwd、状态
-  （migrated / skipped / failed）、原因与时间。
+  （pending / migrated / skipped / failed / rolledBack）、原因与时间。
 
-写入采用原子写。每个 Workspace 独立事务：失败只跳过该项，不影响其它项。全部候选都尝试完后写入
-completed。中途崩溃时下次启动只重试没有写入终态的项；completed 之后不再自动运行。
+写入采用原子写。每个 Workspace 独立事务：失败只跳过该项，不影响其它项。每个候选必须先以
+`pending` 记录完整回滚依据，再改写资源；`setResources` 成功后才写 `migrated`。启动时 reconcile
+遗留 `pending`：当前环境资源已到 `after` 则提升为 `migrated` 保留回滚依据，仍为 `before` 或
+已变化则标记 `failed` 并保留原因，环境不可读时保持 `pending`。存在未解决 pending 时不得写入
+新的 `completedAt`。全部候选都尝试完后写入 completed；completed 之后不再自动运行。
 
 跳过项和失败项在面板与 doctor 中可见，由用户显式重试；不会在后续启动悄悄反复尝试。
 
@@ -145,10 +161,14 @@ completed。中途崩溃时下次启动只重试没有写入终态的项；compl
 
 提供 `dsh-wsl-migrate` CLI（`list` / `retry` / `rollback`）和 WSL 环境面板中的迁移结果区：
 
-- `retry` 对显式选中的 skipped/failed 项重新执行 D3；
+- `retry` 对显式选中的 skipped/failed 项重新执行 D3；面板为 `rolledBack` 条目提供“再次迁移”，
+  复用 retry 服务；bundle 不可用时 retry/再次迁移给出明确失败并保留 CLI 队列请求，而不是
+  静默删除；
 - `rollback` 只把默认环境资源恢复为 journal 里的原 UNC，保留占位 marker 与目录，避免破坏已创建的
   B 会话；恢复后新会话回到 A，既有 B 会话按自身 header 继续工作；
 - 回滚同样写 journal，并允许再次迁移。
+- 状态读取不可用或 `officialBundleAvailable: false` 时，面板优先展示明确的 bundle 引导
+  或路由错误（而不是统一的 generic unavailable），同时保留对已迁移工作区的回滚操作。
 
 ### D7：新工作区透明转 B
 
@@ -195,10 +215,10 @@ LSP/document、完整终端、部分本地工具、多发行版/架构验证）�
 ## 数据流（迁移）
 
 1. DSH 启动 → 插件根行加载 → `workspace-migration` 等待 `workspaceRegistry` 与相关服务；
-2. 读取 journal；若已完成本轮迁移则退出；
-3. 读取 Workspace 列表，按 D2 过滤；
-4. 对每个候选项，D3 创建占位并 `setResources`；
-5. 写 journal；全部尝试完成后写 completed；
+2. 读取 journal，reconcile 遗留 `pending`；若已完成本轮迁移则退出；
+3. 读取 Workspace 列表，按 D2 过滤（非 WSL 工作区归为 notApplicable）；
+4. 对每个候选项，D3 先写 `pending`，再创建占位并 `setResources`，然后写 `migrated`/`failed`；
+5. 写 journal；全部尝试完成且无未解决 pending 后写 completed；
 6. 面板/doctor 读取 journal 展示结果；`dsh-wsl-migrate` 可重试/回滚。
 
 ## 风险与已知限制
@@ -213,10 +233,12 @@ LSP/document、完整终端、部分本地工具、多发行版/架构验证）�
 
 ## 测试与验收
 
-- 单元：D2 过滤、D3 幂等与冲突、D5 崩溃续跑/原子 journal、D6 回滚保留 marker、D7 透明创建与
-  失败路径、D8 preset 选择、D9 配置开关。
-- 集成：真实 0.4 workspace registry + 插件组合启动；迁移后 workspace id/标题/sessionIds/顺序不变；
-  旧 A 会话可打开且仍是 `wsl`；新会话进入 `wsl-exec-host`。
+- 单元：D2 过滤与 notApplicable、D3 幂等与冲突、D5 pending 写入顺序/崩溃续跑/原子 journal、
+  D6 回滚保留 marker 与 rolledBack 再次迁移、D7 透明创建与失败路径、D8 preset 选择、D9 配置开关、
+  bundle 缺失时的状态/回滚/队列保留、小写 UNC 的大小写不敏感 handle 解析。
+- 集成：真实 0.4 workspace registry（`@deepseek-ai/dsh-workspace` 的 `WorkspaceRegistry`）+
+  临时存储；迁移与回滚真的改写/恢复 workspace 默认环境 resources；迁移后 workspace id/标题/
+  sessionIds/顺序不变；旧 A 会话可打开且仍是 `wsl`；新会话进入 `wsl-exec-host`。
 - 真机 Desktop（Windows + WSL 2 + 0.4.0-alpha.1）：旧 A workspace 数据启动迁移、添加工作区透明转
   B、多目录/根目录/无句柄/官方 bundle 缺失跳过、回滚、官方远程工作区入口不重复转换。
 - 文档：中英文 README、CONFIGURATION、MIGRATION、LIMITATIONS、COMPATIBILITY、ARCHITECTURE、

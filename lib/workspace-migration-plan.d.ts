@@ -29,4 +29,5 @@ export declare function planWorkspaceMigrations(input: {
 }): {
     candidates: MigrationCandidate[];
     skipped: MigrationSkip[];
+    notApplicable: string[];
 };

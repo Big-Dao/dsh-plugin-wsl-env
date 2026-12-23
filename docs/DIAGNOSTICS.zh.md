@@ -12,8 +12,9 @@
 
 `config.migration` 检查读取 `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json` 中
 的一次性 Layer B 迁移日志：没有日志时报告 `info`；日志不可读，或存在 `skipped` /
-`failed` 工作区时报告 `warn`；其余情况报告 `ok`。详情包含已迁移、已跳过、已失败、
-已回滚的计数，以及至多三个跳过或失败工作区的原因；补救建议指向 WSL 环境面板与
+`failed` / 未解决的 `pending` 工作区时报告 `warn`；其余情况报告 `ok`。详情包含已迁移、
+已跳过、已失败、已回滚的计数（存在待处理项时追加 `pending` 计数），以及至多三个
+跳过、失败或待处理工作区的原因；补救建议指向 WSL 环境面板与
 `dsh-wsl-migrate retry <workspaceId>`。迁移只在启动时自动执行一次，不会自行重试跳过
 或失败的工作区；详见 [MIGRATION.zh.md](MIGRATION.zh.md#layer-b-迁移)。
 

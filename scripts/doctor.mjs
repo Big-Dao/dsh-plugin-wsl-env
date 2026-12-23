@@ -785,8 +785,10 @@ async function main(options) {
     } else {
       const entries = Object.values(journal.entries);
       const count = (/** @type {string} */ state) => entries.filter((entry) => entry?.state === state).length;
-      const skippedOrFailed = entries.filter((entry) => entry?.state === "skipped" || entry?.state === "failed");
-      const detail = `migrated ${count("migrated")}, skipped ${count("skipped")}, failed ${count("failed")}, rolled back ${count("rolledBack")}${skippedOrFailed.length > 0 ? ` — ${skippedOrFailed.slice(0, 3).map((entry) => `${entry.workspaceId}: ${entry.reason ?? entry.state}`).join("; ")}` : ""}`;
+      const pending = entries.filter((entry) => entry?.state === "pending");
+      const skippedOrFailed = entries.filter((entry) => entry?.state === "skipped" || entry?.state === "failed" || entry?.state === "pending");
+      const pendingDetail = pending.length > 0 ? `, pending ${pending.length}` : "";
+      const detail = `migrated ${count("migrated")}, skipped ${count("skipped")}, failed ${count("failed")}, rolled back ${count("rolledBack")}${pendingDetail}${skippedOrFailed.length > 0 ? ` — ${skippedOrFailed.slice(0, 3).map((entry) => `${entry.workspaceId}: ${entry.reason ?? entry.state}`).join("; ")}` : ""}`;
       check("config.migration", skippedOrFailed.length > 0 ? "warn" : "ok", "Layer B migration", detail,
         "open the WSL Environment panel to retry skipped/failed workspaces, or run dsh-wsl-migrate retry <workspaceId>");
     }

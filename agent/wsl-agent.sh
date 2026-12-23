@@ -9,7 +9,7 @@
 # payloads (cwd, argv words, env values, captured output) travel as single-line
 # base64. The protocol deliberately avoids JSON: the agent must run under a
 # bare POSIX sh. The tool floor is GNU coreutils' `base64`, GNU `find`
-# (-printf), `realpath -e/-L`, `sync -f/-d` and `od` — the container suite
+# (-printf), `realpath -e`, `sync -f/-d` and `od` — the container suite
 # exercises the BusyBox/apk family against exactly that floor, because the
 # one thing a distro is guaranteed to have is a shell.
 #
@@ -166,13 +166,18 @@ else
 fi
 OUT_FILE="$TMPDIR_AGENT/out"
 ERR_FILE="$TMPDIR_AGENT/err"
+# FS handlers run inside the worker and need their own diagnostics scratch
+# file: $ERR_FILE is the worker's captured stderr (where the host reads the
+# dsh-fs line), so a coreutils diagnostic written there used to truncate and
+# overwrite the structured failure another part of the same op had written.
+FS_ERR_FILE="$TMPDIR_AGENT/fs.err"
 # The staging path rides a file, not a variable: FS handlers run in a forked
 # subshell, whose assignments never reach this shell's EXIT trap.
 if [ "$AGENT_FS_WORKER" = 0 ]; then
   # The staging pointer is a file in this directory, so a stray value is
   # still refused: only an absolute path shaped like a staging dir this
   # script creates (`<dir>/.<base>.<pid>.<hex>.tmpdir`) is ever removed.
-  trap 'exit_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null); rm -rf -- "$TMPDIR_AGENT"; case $exit_staging in /*/.*.*.*.tmpdir) rm -rf -- "$exit_staging" ;; esac; [ -z "${WATCHDOG_PID:-}" ] || kill "$WATCHDOG_PID" 2>/dev/null; exit 0' EXIT
+  trap 'exit_rc=$?; exit_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null); rm -rf -- "$TMPDIR_AGENT"; case $exit_staging in /*/.*.*.*.tmpdir) rm -rf -- "$exit_staging" ;; esac; [ -z "${WATCHDOG_PID:-}" ] || kill "$WATCHDOG_PID" 2>/dev/null; exit "$exit_rc"' EXIT
 fi
 
 # The handshake binds this process to the script bytes. FS workers re-exec a
@@ -436,21 +441,23 @@ run_capture() {
     err_fifo="$TMPDIR_AGENT/err.fifo"
     rm -f -- "$out_fifo" "$err_fifo"
     if mkfifo -- "$out_fifo" "$err_fifo" 2>/dev/null; then
-      # Byte-exact: `count_bytes` reads at most maxout+1 BYTES, so a stream of
-      # short reads (line-buffered output) is not cut after a few lines the
-      # way a block-counting dd was, and `wc -c` below still sees the one
-      # extra byte that marks truncation. Each reader runs in its own session
-      # via setsid (fixed -c string, values passed as positional arguments)
-      # so signal_readers reaches its dd/cat children, not only the wrapper.
+      # Byte-exact without GNU dd's byte-count flag: BusyBox dd ignores or
+      # rejects that flag and wrote nothing at all. `head -c` is byte-counted
+      # on GNU and BusyBox alike, and the following `cat` keeps draining the
+      # FIFO after the cut so the writer never sees SIGPIPE. `wc -c` below
+      # still sees the one extra byte that marks truncation. Each reader runs
+      # in its own session via setsid (fixed -c string, values passed as
+      # positional arguments) so signal_readers reaches its head/cat children.
+      reader_cmd='head -c "$1" >"$2" 2>/dev/null; cat >/dev/null'
       if [ -n "$SETSID" ]; then
-        ( exec setsid sh -c 'dd bs=4096 iflag=count_bytes count="$1" of="$2" 2>/dev/null; cat >/dev/null' sh "$((maxout + 1))" "$OUT_FILE" <"$out_fifo" 2>/dev/null ) &
+        ( exec setsid sh -c "$reader_cmd" sh "$((maxout + 1))" "$OUT_FILE" <"$out_fifo" 2>/dev/null ) &
         out_reader=$!
-        ( exec setsid sh -c 'dd bs=4096 iflag=count_bytes count="$1" of="$2" 2>/dev/null; cat >/dev/null' sh "$((maxout + 1))" "$ERR_FILE" <"$err_fifo" 2>/dev/null ) &
+        ( exec setsid sh -c "$reader_cmd" sh "$((maxout + 1))" "$ERR_FILE" <"$err_fifo" 2>/dev/null ) &
         err_reader=$!
       else
-        ( dd bs=4096 iflag=count_bytes count="$((maxout + 1))" of="$OUT_FILE" 2>/dev/null; cat >/dev/null ) <"$out_fifo" 2>/dev/null &
+        ( head -c "$((maxout + 1))" >"$OUT_FILE" 2>/dev/null; cat >/dev/null ) <"$out_fifo" 2>/dev/null &
         out_reader=$!
-        ( dd bs=4096 iflag=count_bytes count="$((maxout + 1))" of="$ERR_FILE" 2>/dev/null; cat >/dev/null ) <"$err_fifo" 2>/dev/null &
+        ( head -c "$((maxout + 1))" >"$ERR_FILE" 2>/dev/null; cat >/dev/null ) <"$err_fifo" 2>/dev/null &
         err_reader=$!
       fi
       spawn_out=$out_fifo
@@ -642,6 +649,16 @@ fs_classify() {
   esac
 }
 
+valid_mode() {
+  # Strict POSIX file mode: three or four octal digits, nothing else. A mode
+  # like `644; rm ...` or the five-digit `07777` used to reach chmod as a raw
+  # string; reject it before anything is staged or moved.
+  case $1 in
+    [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 fs_stat() {
   # $1 = `-L` (follow) or empty (lstat), $2 = base64 path. Emits one
   # TAB-separated record: type mode size dev ino mtime ctime, produced by the
@@ -651,9 +668,19 @@ fs_stat() {
   # (a uutils distro). The host normalizes them into the version string.
   local p out ftype
   p=$(b64dec "$2")
-  out=$(find $1 "$p" -maxdepth 0 -printf '%y\t%m\t%s\t%D\t%i\t%T@\t%C@' 2>"$ERR_FILE") || {
-    fs_fail "$(fs_classify "$(cat "$ERR_FILE")")" "$(cat "$ERR_FILE")"
-  }
+  # A relative starting point spelled `-delete`, `(`, `!` or `-o` would be
+  # parsed as a find expression instead of a path. Prefixing `./` pins every
+  # relative operand as a path; absolute paths already start with `/`.
+  case $p in /*|./*) ;; *) p=./$p ;; esac
+  if [ "$1" = "-L" ]; then
+    out=$(find -L "$p" -maxdepth 0 -printf '%y\t%m\t%s\t%D\t%i\t%T@\t%C@' 2>"$FS_ERR_FILE") || {
+      fs_fail "$(fs_classify "$(cat "$FS_ERR_FILE")")" "$(cat "$FS_ERR_FILE")"
+    }
+  else
+    out=$(find "$p" -maxdepth 0 -printf '%y\t%m\t%s\t%D\t%i\t%T@\t%C@' 2>"$FS_ERR_FILE") || {
+      fs_fail "$(fs_classify "$(cat "$FS_ERR_FILE")")" "$(cat "$FS_ERR_FILE")"
+    }
+  fi
   if [ "$1" = "-L" ]; then
     # `find -L` reports a link it cannot resolve (dangling) as the link
     # itself; the `stat -L` this op replaces failed on it with ENOENT, and
@@ -678,15 +705,20 @@ fs_list() {
   # traverse its starting point, so a symlink-to-directory used to list EMPTY
   # with exit 0 - a silent wrong answer where the peer's readdir answers with
   # the target's children. Resolve first, then enumerate; the entries keep
-  # their own (lstat) types.
-  d=$(realpath -L -- "$d" 2>"$ERR_FILE") || {
-    err=$(cat "$ERR_FILE")
+  # their own (lstat) types. `-e` without `-L` matches the native agent's
+  # canonicalize: every component resolves physically and must exist, and a
+  # missing target fails with its real reason instead of yielding a lexical
+  # path. `realpath -L` resolved `..` before following links, a different
+  # identity for paths reached through a symlinked parent.
+  d=$(realpath -e -- "$d" 2>"$FS_ERR_FILE") || {
+    err=$(cat "$FS_ERR_FILE")
     fs_fail "$(fs_classify "$err")" "$err"
   }
-  find "$d" -mindepth 1 -maxdepth 1 -printf '%y\t%s\t%D\t%i\t%T@\t%C@\t%p\0' 2>"$ERR_FILE"
+  case $d in /*|./*) ;; *) d=./$d ;; esac
+  find "$d" -mindepth 1 -maxdepth 1 -printf '%y\t%s\t%D\t%i\t%T@\t%C@\t%p\0' 2>"$FS_ERR_FILE"
   rc=$?
   if [ "$rc" -ne 0 ]; then
-    err=$(cat "$ERR_FILE")
+    err=$(cat "$FS_ERR_FILE")
     # An entry that appeared and vanished again between the directory read
     # and its own stat is not a failed listing: `find` names it on stderr and
     # exits 1, while the directory itself never went away and every other
@@ -746,7 +778,7 @@ fs_read() {
   # remainder is STREAMED through the pipe, never staged — staging copied the
   # whole tail to a temp file once per window, which made a full read of a
   # large file quadratic in the file's own size.
-  local p offset max err regular
+  local p offset max err regular dd_rc
   p=$(b64dec "$1")
   offset=$(b64dec "$2")
   max=$(b64dec "$3")
@@ -772,18 +804,31 @@ fs_read() {
     # findutils for the walk (see LIMITATIONS), so GNU coreutils is the same
     # baseline. Without the hint the historical streaming read stays: the
     # host only sends that road after its own stat confirmed a regular file.
-    : >"$ERR_FILE"
-    dd if="$p" bs="$max" skip="$offset" count="$max" iflag=nonblock,count_bytes,skip_bytes status=none 2>"$ERR_FILE"
-    if [ -s "$ERR_FILE" ]; then
-      err=$(cat "$ERR_FILE")
+    : >"$FS_ERR_FILE"
+    dd if="$p" bs="$max" skip="$offset" count="$max" iflag=nonblock,count_bytes,skip_bytes status=none 2>"$FS_ERR_FILE"
+    dd_rc=$?
+    if [ -s "$FS_ERR_FILE" ]; then
+      err=$(cat "$FS_ERR_FILE")
       fs_fail "$(fs_classify "$err")" "$err"
+    fi
+    # GNU dd fails the non-blocking open of a writerless FIFO; some dd builds
+    # (uutils, BusyBox variants) instead return 0 with no bytes, which used to
+    # look like a legitimate empty file. Judge the path after the copy too:
+    # if it still names a non-regular entry the hinted read must fail closed
+    # rather than report an empty success (the native agent checks the opened
+    # fd's metadata and refuses the same swap).
+    if [ "$dd_rc" -ne 0 ] || { { [ -e "$p" ] || [ -L "$p" ]; } && [ ! -f "$p" ]; }; then
+      if [ -n "${err:-}" ]; then
+        fs_fail "$(fs_classify "$err")" "$err"
+      fi
+      fs_fail io "cannot read \"$p\": not a regular file"
     fi
     return 0
   fi
-  : >"$ERR_FILE"
-  tail -c +"$(( offset + 1 ))" -- "$p" 2>"$ERR_FILE" | head -c "$max" -- 2>/dev/null
-  if [ -s "$ERR_FILE" ]; then
-    err=$(cat "$ERR_FILE")
+  : >"$FS_ERR_FILE"
+  tail -c +"$(( offset + 1 ))" -- "$p" 2>"$FS_ERR_FILE" | head -c "$max" -- 2>/dev/null
+  if [ -s "$FS_ERR_FILE" ]; then
+    err=$(cat "$FS_ERR_FILE")
     fs_fail "$(fs_classify "$err")" "$err"
   fi
 }
@@ -807,8 +852,10 @@ fs_version() {
   # One path's version string from the SAME producer the stat and list ops
   # use (`find -printf`), joined the way the host joins a stat record's five
   # ingredients. Empty output (non-zero) means the path is gone.
-  local out dev ino size mtime ctime
-  out=$(find "$1" -maxdepth 0 -printf '%D\t%i\t%s\t%T@\t%C@' 2>/dev/null) || return 1
+  local out dev ino size mtime ctime p
+  p=$1
+  case $p in /*|./*) ;; *) p=./$p ;; esac
+  out=$(find "$p" -maxdepth 0 -printf '%D\t%i\t%s\t%T@\t%C@' 2>/dev/null) || return 1
   dev=$(printf '%s' "$out" | cut -f1)
   ino=$(printf '%s' "$out" | cut -f2)
   size=$(printf '%s' "$out" | cut -f3)
@@ -887,6 +934,9 @@ fs_write() {
   dir=$(dirname -- "$path")
   base=$(basename -- "$path")
   [ -n "$base" ] && [ "$base" != "/" ] || fs_fail notfound "empty file name"
+  if [ "$mode" != "-" ] && ! valid_mode "$mode"; then
+    fs_fail io "cannot write \"$path\": invalid mode \"$mode\""
+  fi
   # Leftover staging dirs from a KILLed write (a KILL cannot be trapped) would
   # sit in the target's directory forever and show up in listings. The creating
   # agent's PID rides the name: one whose process is gone is an orphan, so
@@ -897,23 +947,29 @@ fs_write() {
     # Node-fs publication fails ENOENT there), not materialize silently. An
     # existing directory after a failed mkdir is a concurrent creator, not an
     # error.
-    mkdir -- "$dir" 2>"$ERR_FILE" || {
-      err=$(cat "$ERR_FILE")
+    mkdir -- "$dir" 2>"$FS_ERR_FILE" || {
+      err=$(cat "$FS_ERR_FILE")
       [ -d "$dir" ] || fs_fail "$(fs_classify "$err")" "$err"
     }
   fi
   u=$(head -c 8 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
   staging="$dir/.$(staging_base "$base").$$.${u:-0}.tmpdir"
   printf '%s' "$staging" >"$TMPDIR_AGENT/staging"
-  mkdir -- "$staging" 2>"$ERR_FILE" || {
+  mkdir -- "$staging" 2>"$FS_ERR_FILE" || {
     # A read-only bind names itself here — the kernel refusing what the policy
     # granted — so the real stderr travels, not a paraphrase of it.
-    err=$(cat "$ERR_FILE")
+    err=$(cat "$FS_ERR_FILE")
     rm -f -- "$TMPDIR_AGENT/staging"
     fs_fail "$(fs_classify "$err")" "$err"
   }
   chmod 700 -- "$staging" 2>/dev/null
-  tmp="$staging/$base.tmp"
+  # A short private temp name inside the staging dir: `<base>.tmp` exceeded
+  # NAME_MAX for a 252-255 byte file name and the write failed with
+  # ENAMETOOLONG before any content landed.
+  tmp=$(mktemp "$staging/tmp.XXXXXX" 2>/dev/null) || {
+    drop_staging
+    fs_fail io "cannot stage content"
+  }
   # Decode straight to the file: the base64 text is the one form that crosses
   # a shell variable without a NUL-byte or quoting hazard.
   printf '%s' "$5" | base64 -d >"$tmp" 2>/dev/null || {
@@ -923,8 +979,8 @@ fs_write() {
   chmod 600 -- "$tmp"
   sync -f -- "$tmp" 2>/dev/null || :
   if [ "$mode" != "-" ]; then
-    chmod "$mode" -- "$tmp" 2>"$ERR_FILE" || {
-      err=$(cat "$ERR_FILE")
+    chmod "$mode" -- "$tmp" 2>"$FS_ERR_FILE" || {
+      err=$(cat "$FS_ERR_FILE")
       drop_staging
       fs_fail io "$err"
     }
@@ -951,8 +1007,8 @@ fs_write() {
       drop_staging
       fs_fail exists "cannot write \"$path\": it already exists"
     fi
-    ln -- "$tmp" "$path" 2>"$ERR_FILE" || {
-      err=$(cat "$ERR_FILE")
+    ln -- "$tmp" "$path" 2>"$FS_ERR_FILE" || {
+      err=$(cat "$FS_ERR_FILE")
       drop_staging
       # A concurrent creator wins the race; classify by what is on disk now.
       if [ -e "$path" ] || [ -L "$path" ]; then
@@ -963,7 +1019,7 @@ fs_write() {
     if ! [ "$tmp" -ef "$path" ]; then
       # ln linked BESIDE the target (a directory appeared under us): undo the
       # stray link and refuse, the guarded create did not publish.
-      rm -f -- "$path/${base}.tmp"
+      rm -f -- "$path/${tmp##*/}"
       drop_staging
       fs_fail exists "cannot write \"$path\": it was created concurrently"
     fi
@@ -979,8 +1035,8 @@ fs_write() {
       drop_staging
       fs_fail io "cannot write \"$path\": is a directory"
     fi
-    mv -fT -- "$tmp" "$path" 2>"$ERR_FILE" || {
-      err=$(cat "$ERR_FILE")
+    mv -fT -- "$tmp" "$path" 2>"$FS_ERR_FILE" || {
+      err=$(cat "$FS_ERR_FILE")
       drop_staging
       fs_fail "$(fs_classify "$err")" "$err"
     }
@@ -1016,8 +1072,8 @@ fs_delete() {
       fs_fail stale "cannot delete \"$path\": file changed since it was read"
     fi
   fi
-  rm -f -- "$path" 2>"$ERR_FILE" || {
-    err=$(cat "$ERR_FILE")
+  rm -f -- "$path" 2>"$FS_ERR_FILE" || {
+    err=$(cat "$FS_ERR_FILE")
     fs_fail "$(fs_classify "$err")" "$err"
   }
   sync -d -- "$(dirname -- "$path")" 2>/dev/null || :
@@ -1049,6 +1105,9 @@ fs_move() {
   export LC_ALL=C
   dbase=$(basename -- "$dst")
   [ -n "$dbase" ] && [ "$dbase" != "/" ] || fs_fail notfound "empty file name"
+  if [ "$mode" != "-" ] && ! valid_mode "$mode"; then
+    fs_fail io "cannot move \"$src\" to \"$dst\": invalid mode \"$mode\""
+  fi
   # Source: requireFile's dialect. A directory is refused unless it is a
   # symlink — the link itself is the move's subject, never its target, and
   # `mv` carries it without following.
@@ -1097,8 +1156,8 @@ fs_move() {
     if [ "$guard" = "no-replace" ]; then
       fs_fail exists "cannot move \"$src\" to \"$dst\": it already exists"
     fi
-    rm -f -- "$dst" 2>"$ERR_FILE" || {
-      err=$(cat "$ERR_FILE")
+    rm -f -- "$dst" 2>"$FS_ERR_FILE" || {
+      err=$(cat "$FS_ERR_FILE")
       fs_fail "$(fs_classify "$err")" "$err"
     }
   fi
@@ -1111,8 +1170,8 @@ fs_move() {
   # cross-device copy that already published the destination and then failed
   # to unlink the source falls through to the SRCFAIL record instead.
   if [ "$guard" = "no-replace" ]; then
-    if ! mv -n -- "$src" "$dst" 2>"$ERR_FILE"; then
-      err=$(cat "$ERR_FILE")
+    if ! mv -n -- "$src" "$dst" 2>"$FS_ERR_FILE"; then
+      err=$(cat "$FS_ERR_FILE")
       dst_now=$(fs_version "$dst")
       if [ -n "$dst_now" ] && [ "$dst_now" != "$dst_before" ]; then
         src_err=$err
@@ -1129,10 +1188,10 @@ fs_move() {
     # above, matching RENAME_NOREPLACE's EEXIST. The source legitimately
     # survives — it IS the destination — so no SRCFAIL may follow.
     same_file=1
-  elif mv -f -- "$src" "$dst" 2>"$ERR_FILE"; then
+  elif mv -f -- "$src" "$dst" 2>"$FS_ERR_FILE"; then
     :
   else
-    err=$(cat "$ERR_FILE")
+    err=$(cat "$FS_ERR_FILE")
     dst_now=$(fs_version "$dst")
     if [ -n "$dst_now" ] && [ "$dst_now" != "$dst_before" ]; then
       src_err=$err
@@ -1425,8 +1484,21 @@ while IFS= read -r line; do
           printf 'ERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "the stdin payload failed to decode" | base64 | tr -d '\n')"
           continue
         fi
-        EXEC_STDIN="$TMPDIR_AGENT/stdin.$req_id"
-        printf '%s' "$DEC" >"$EXEC_STDIN"
+        # Never derive a filename from the wire request id: an id containing
+        # `../` or `/` used to write the decoded payload outside the private
+        # run directory (or over another request's file). mktemp creates a
+        # unique 0600 file inside the run dir, which the EXIT trap removes.
+        EXEC_STDIN=$(mktemp "$TMPDIR_AGENT/stdin.XXXXXX" 2>/dev/null) || {
+          EXEC_STDIN=
+          printf 'ERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "cannot stage stdin payload" | base64 | tr -d '\n')"
+          continue
+        }
+        if ! printf '%s' "$DEC" >"$EXEC_STDIN" 2>/dev/null; then
+          rm -f -- "$EXEC_STDIN"
+          EXEC_STDIN=
+          printf 'ERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "cannot stage stdin payload" | base64 | tr -d '\n')"
+          continue
+        fi
       fi
       # Dispatched: run_capture prints the ACK once the child exists, so the
       # host's watchdog and USR1 cancel both target a real process.
@@ -1479,7 +1551,10 @@ while IFS= read -r line; do
       timeout_s=${rest%%|*}
       nops=${rest#*|}
       case $nops in
-        ''|*[!0-9]*) nops=0 ;;
+        ''|*[!0-9]*)
+          printf 'FSERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "FSB declares an invalid operation count" | base64 | tr -d '\n')"
+          exit 0
+          ;;
       esac
       if [ "$nops" -gt 4096 ]; then
         printf 'FSERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "FSB declares too many operations" | base64 | tr -d '\n')"
@@ -1487,28 +1562,47 @@ while IFS= read -r line; do
       fi
       batch=
       n=0
+      bad_fsb=0
       while [ "$n" -lt "$nops" ]; do
         IFS= read -r specline || exit 0
-        specline=${specline#OP|}
-        op=${specline%%|*}
-        case $specline in
-          *\|*) rest=${specline#*|} ;;
-          *) rest= ;;
-        esac
-        nargs=${rest%%|*}
-        case $rest in
-          *\|*) rest=${rest#*|} ;;
-          *) rest= ;;
-        esac
-        case $nargs in
-          ''|*[!0-9]*) nargs=0 ;;
-        esac
         n=$((n + 1))
+        op=
+        nargs=
+        case $specline in
+          OP\|*) body=${specline#OP|} ;;
+          *) bad_fsb=1; body= ;;
+        esac
+        if [ "$bad_fsb" -eq 0 ]; then
+          case $body in
+            *\|*) op=${body%%|*}; nargs=${body#*|} ;;
+            *) bad_fsb=1 ;;
+          esac
+        fi
+        if [ "$bad_fsb" -eq 0 ]; then
+          case $nargs in
+            ''|*[!0-9]*) bad_fsb=1 ;;
+            *) [ "$nargs" -le 4096 ] || bad_fsb=1 ;;
+          esac
+        fi
+        if [ "$bad_fsb" -eq 0 ] && [ -z "$op" ]; then
+          bad_fsb=1
+        fi
+        if [ "$bad_fsb" -ne 0 ]; then
+          printf 'FSERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "malformed FSB frame" | base64 | tr -d '\n')"
+          exit 0
+        fi
         batch="${batch:+$batch|}$op|$nargs"
         k=0
         while [ "$k" -lt "$nargs" ]; do
           IFS= read -r arg_b64 || exit 0
           k=$((k + 1))
+          # A malformed base64 argument used to reach the worker unvalidated
+          # (and lenient decoding then emptied it). Reject the whole batch
+          # before any op runs, matching the native strict decoder.
+          if ! { printf '%s' "$arg_b64" | base64 -d >/dev/null 2>&1 || printf '%s' "$arg_b64" | base64 --decode >/dev/null 2>&1; }; then
+            printf 'FSERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "malformed FSB frame" | base64 | tr -d '\n')"
+            exit 0
+          fi
           batch="$batch|$arg_b64"
         done
       done

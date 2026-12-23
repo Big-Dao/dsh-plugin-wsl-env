@@ -28,9 +28,12 @@
 #   PING                          -> PONG
 #   SHUTDOWN                      -> exits 0
 #   KILL|<id>                     -> SIGTERM the in-flight request with that id
-#   SETENV|<key>|<b64 value>      -> export the variable for later requests;
-#                                    <key> must be a POSIX identifier, else
-#                                    ERR|protocol
+#   SETENV|<key>|<b64 value>      -> store the variable for later EXEC env
+#                                    (passed to child spawns, never exported
+#                                    into the agent shell itself); <key> must
+#                                    be a POSIX identifier and not a shell
+#                                    reserved name, value must not contain
+#                                    NUL, else ERR||protocol
 #   EXEC|<id>|<b64 cwd>|<timeout seconds|0>|<n args>|<output cap bytes|0>|<stdin flag|0>
 #       followed by <n args> lines of base64, one argv word each, and — when
 #       the stdin flag is 1 — one more base64 line: the child's entire stdin.
@@ -73,7 +76,7 @@
 #          `move` guards the source the same way, publishes the destination
 #          through the write machinery's staging (atomic rename, or a
 #          no-replace hard link for a guarded create), then removes the
-#          source; its stdout carries the destination's fresh stat record
+#          source; its stdout carries the destination's fresh lstat record
 #          and — when the source survived — one SRCFAIL|<reason>|<b64 message>
 #          line (the peer's two-effect `FsMoveOutcome`, honestly preserved).
 #   FSB|<id>|<timeout seconds|0>|<n ops>            [protocol 7]
@@ -306,6 +309,16 @@ kill_request() {
   kill -s "$1" -- "-$2" 2>/dev/null || kill -s "$1" "$2" 2>/dev/null || :
 }
 
+# Signal bounded output readers and their children (dd/cat). When setsid is
+# available each reader leads its own session/process group, so kill_request's
+# negative-PID signal reaches the pipeline children too rather than leaving an
+# orphaned dd/cat writing into OUT_FILE after the reader subshell died.
+signal_readers() {
+  # $1 = signal name, $2 = out_reader ('' skips), $3 = err_reader ('' skips).
+  [ -z "$2" ] || kill_request "$1" "$2"
+  [ -z "$3" ] || kill_request "$1" "$3"
+}
+
 # `wait` returns early when a trapped signal lands mid-wait — the USR1 cancel
 # trap is armed for the agent's whole life, and it interrupts the reaps below
 # even when cancel_current itself has nothing to kill. The child then stays
@@ -390,6 +403,7 @@ run_capture() {
   local req_id timeout_s maxout mode rc watcher_pid out_cut err_cut
   local out_fifo err_fifo out_reader err_reader spawn_out spawn_err killer_pid
   local first_err rest_fs reason_fs msg_fs leftover_staging
+  local was_cancelled setenv_file setenv_val setenv_used
   req_id=$1
   timeout_s=$2
   maxout=$3
@@ -398,8 +412,11 @@ run_capture() {
   case $maxout in
     ''|*[!0-9]*) maxout=0 ;;
   esac
-  : >"$OUT_FILE"
-  : >"$ERR_FILE"
+  # Unlink rather than truncate in place: a cancelled request's still-dying
+  # descendant may hold an open fd to the old inode and must never write into
+  # THIS request's capture. The paths stay `out`/`err` so FS workers and the
+  # run-dir baseline see the exact same names once the request is running.
+  rm -f -- "$OUT_FILE" "$ERR_FILE"
   # With an output budget, capture through a FIFO drained by a bounded reader:
   # a bounded number of 4 KiB blocks lands in the file, the rest is discarded,
   # so a chatty command cannot fill the distro's /tmp. `dd` writes each block
@@ -422,11 +439,20 @@ run_capture() {
       # Byte-exact: `count_bytes` reads at most maxout+1 BYTES, so a stream of
       # short reads (line-buffered output) is not cut after a few lines the
       # way a block-counting dd was, and `wc -c` below still sees the one
-      # extra byte that marks truncation.
-      ( dd bs=4096 iflag=count_bytes count="$((maxout + 1))" of="$OUT_FILE" 2>/dev/null; cat >/dev/null ) <"$out_fifo" 2>/dev/null &
-      out_reader=$!
-      ( dd bs=4096 iflag=count_bytes count="$((maxout + 1))" of="$ERR_FILE" 2>/dev/null; cat >/dev/null ) <"$err_fifo" 2>/dev/null &
-      err_reader=$!
+      # extra byte that marks truncation. Each reader runs in its own session
+      # via setsid (fixed -c string, values passed as positional arguments)
+      # so signal_readers reaches its dd/cat children, not only the wrapper.
+      if [ -n "$SETSID" ]; then
+        ( exec setsid sh -c 'dd bs=4096 iflag=count_bytes count="$1" of="$2" 2>/dev/null; cat >/dev/null' sh "$((maxout + 1))" "$OUT_FILE" <"$out_fifo" 2>/dev/null ) &
+        out_reader=$!
+        ( exec setsid sh -c 'dd bs=4096 iflag=count_bytes count="$1" of="$2" 2>/dev/null; cat >/dev/null' sh "$((maxout + 1))" "$ERR_FILE" <"$err_fifo" 2>/dev/null ) &
+        err_reader=$!
+      else
+        ( dd bs=4096 iflag=count_bytes count="$((maxout + 1))" of="$OUT_FILE" 2>/dev/null; cat >/dev/null ) <"$out_fifo" 2>/dev/null &
+        out_reader=$!
+        ( dd bs=4096 iflag=count_bytes count="$((maxout + 1))" of="$ERR_FILE" 2>/dev/null; cat >/dev/null ) <"$err_fifo" 2>/dev/null &
+        err_reader=$!
+      fi
       spawn_out=$out_fifo
       spawn_err=$err_fifo
     else
@@ -446,6 +472,21 @@ run_capture() {
   # answer re-arms both.
   : >"$TMPDIR_AGENT/inflight"
   CANCELLED=0
+  if [ "$mode" = exec ]; then
+    # Stored SETENV assignments apply to this EXEC child's environment ONLY,
+    # prepended as `env -- KEY=VALUE ...` in this function's own positional
+    # parameters (never exported into the resident shell's globals). Double-
+    # quoted prepends preserve spaces, tabs, quotes, globs and inner newlines.
+    for setenv_file in "$TMPDIR_AGENT/setenv"/*; do
+      [ -f "$setenv_file" ] || continue
+      setenv_val=$(cat -- "$setenv_file" 2>/dev/null || :)
+      set -- "${setenv_file##*/}=$setenv_val" "$@"
+      setenv_used=1
+    done
+    if [ "${setenv_used:-0}" -ne 0 ]; then
+      set -- env -- "$@"
+    fi
+  fi
   [ "$mode" = subshell ] && rm -f -- "$TMPDIR_AGENT/staging"
   if [ "$mode" = subshell ]; then
     if [ -n "$SETSID" ]; then
@@ -479,12 +520,14 @@ run_capture() {
   esac
   wait "$CURRENT_PID"
   rc=$?
-  if [ "$CANCELLED" -ne 0 ] && [ "$mode" = subshell ]; then
-    # POSIX wait returns immediately when SIGUSR1 is trapped while the
-    # subshell is still dying; reap it before removing its staging dir so
-    # it cannot finish mkdir/rename after the sweep.
-    reap_child "$CURRENT_PID"
-  fi
+  was_cancelled=$CANCELLED
+  # POSIX wait returns immediately when SIGUSR1 is trapped while the child is
+  # still dying. Reap it for EVERY mode (EXEC as well as subshell): an unreaped
+  # leader is a zombie under an idle agent, and letting it run into the next
+  # request would race this request's teardown and capture files. Reap before
+  # removing a subshell's staging dir so it cannot finish mkdir/rename after
+  # the sweep.
+  reap_child "$CURRENT_PID"
   if [ "$mode" = subshell ]; then
     leftover_staging=$(cat "$TMPDIR_AGENT/staging" 2>/dev/null)
     case $leftover_staging in
@@ -512,9 +555,19 @@ run_capture() {
   # before the reader is stopped.
   if [ -n "$out_reader" ] || [ -n "$err_reader" ]; then
     (
-      sleep 1
-      [ -z "$out_reader" ] || kill "$out_reader" 2>/dev/null
-      [ -z "$err_reader" ] || kill "$err_reader" 2>/dev/null
+      if [ "$was_cancelled" -ne 0 ]; then
+        # Cancelled request: pipes may still be held open by surviving
+        # descendants, so give in-flight bytes a brief moment to land and
+        # then stop the readers (and their dd/cat groups) right away.
+        sleep 0.05
+      else
+        sleep 1
+      fi
+      signal_readers TERM "$out_reader" "$err_reader"
+      if [ "$was_cancelled" -ne 0 ]; then
+        sleep 0.2
+        signal_readers KILL "$out_reader" "$err_reader"
+      fi
     ) </dev/null >/dev/null 2>&1 &
     killer_pid=$!
     [ -z "$out_reader" ] || reap_child "$out_reader"
@@ -649,17 +702,22 @@ fs_list() {
 
 fs_realpath() {
   # $1 = base64 path. The distro-side identity: the strict realpath, and on
-  # ENOENT the nearest existing ancestor with the missing suffix appended —
-  # fsio's `resolveLocalTarget` walk, run where the symlinks actually live.
-  local p anc r suffix err
+  # ENOENT ONLY the nearest existing ancestor with the missing suffix appended
+  # — fsio's `resolveLocalTarget` walk and the native resolve_path. Fail closed
+  # on EACCES/ELOOP/ENOTDIR and every non-ENOENT error (both on the full path
+  # and on any ancestor along the walk) with its real reason token.
+  local p anc r suffix err reason
   p=$(b64dec "$1")
-  if r=$(realpath -e -- "$p" 2>/dev/null); then
+  [ -n "$p" ] || fs_fail notfound "cannot resolve empty path"
+  if r=$(realpath -e -- "$p" 2>&1); then
     printf '%s' "$r"
     return 0
   fi
+  reason=$(fs_classify "$r")
+  [ "$reason" = "notfound" ] || fs_fail "$reason" "$r"
   anc=$(dirname -- "$p")
   while : ; do
-    if r=$(realpath -e -- "$anc" 2>/dev/null); then
+    if r=$(realpath -e -- "$anc" 2>&1); then
       suffix=${p#"$anc"}
       case $suffix in
         # Mirrors fsio's segment check: a `..` SEGMENT inside the missing
@@ -671,12 +729,13 @@ fs_realpath() {
       printf '%s' "$r$suffix"
       return 0
     fi
+    reason=$(fs_classify "$r")
+    [ "$reason" = "notfound" ] || fs_fail "$reason" "$r"
     err=$(dirname -- "$anc")
     [ "$err" = "$anc" ] && break
     anc=$err
   done
-  err=$(realpath -e -- "$p" 2>&1)
-  fs_fail "$(fs_classify "$err")" "$err"
+  fs_fail notfound "cannot resolve \"$p\""
 }
 
 fs_read() {
@@ -909,7 +968,18 @@ fs_write() {
       fs_fail exists "cannot write \"$path\": it was created concurrently"
     fi
   else
-    mv -f -- "$tmp" "$path" 2>"$ERR_FILE" || {
+    # Refuse a real directory target before renaming: plain `mv -f` moves $tmp
+    # INSIDE a directory (or a directory a symlink points into) and returns 0,
+    # reporting success while replacing nothing. `mv -T` treats the target as
+    # a file so a symlink-to-directory is replaced AT the link itself (never
+    # descended into, and the pre-existing target is never removed first),
+    # matching the native agent's rename(2). A real directory refuses with
+    # `io` (FS_IO_ERROR), the same reason the native rename EISDIR produces.
+    if [ -d "$path" ] && [ ! -L "$path" ]; then
+      drop_staging
+      fs_fail io "cannot write \"$path\": is a directory"
+    fi
+    mv -fT -- "$tmp" "$path" 2>"$ERR_FILE" || {
       err=$(cat "$ERR_FILE")
       drop_staging
       fs_fail "$(fs_classify "$err")" "$err"
@@ -1070,18 +1140,22 @@ fs_move() {
       fs_fail "$(fs_classify "$err")" "$err"
     fi
   fi
-  if [ "$mode" != "-" ]; then
+  if [ "$mode" != "-" ] && [ ! -L "$dst" ]; then
     # Best effort, the native agent's own posture on its rename path (it
     # ignores set_permissions' result): the move already happened, so a
-    # refused chmod must not report a failed move.
+    # refused chmod must not report a failed move. Never chmod a symlink:
+    # chmod follows the link and would re-permission an unrelated target
+    # (the native agent's lstat guard skips symlinks the same way).
     chmod "$mode" -- "$dst" 2>/dev/null || :
   fi
   # The published name is only as durable as its directory entries: fsync
   # both containing directories (on one filesystem they are usually one).
   sync -d -- "$(dirname -- "$dst")" 2>/dev/null || :
   [ "$(dirname -- "$src")" = "$(dirname -- "$dst")" ] || sync -d -- "$(dirname -- "$src")" 2>/dev/null || :
-  # The destination's fresh identity, then the source's fate.
-  fs_stat -L "$(printf '%s' "$dst" | base64 | tr -d '\n')"
+  # The destination's fresh identity (lstat, so a moved symlink — including a
+  # dangling one — reports the link's own metadata rather than failing with
+  # notfound after the move already committed), then the source's fate.
+  fs_stat "" "$(printf '%s' "$dst" | base64 | tr -d '\n')"
   if [ "$same_file" != 1 ]; then
     if [ -e "$src" ] || [ -L "$src" ]; then
       [ -n "$src_err" ] || src_err="the source could not be removed"
@@ -1212,25 +1286,42 @@ while IFS= read -r line; do
       rest=${line#SETENV|}
       key=${rest%%|*}
       b64=${rest#*|}
-      # The key exports into EVERY later request's environment, so it must be
-      # a POSIX identifier: anything else would be a silent no-op for the
-      # command (or a name collision with a shell special). Refused loudly.
+      # Stored for later EXEC children only (never exported into THIS shell),
+      # so the key must be a POSIX identifier and not a shell-reserved name
+      # that would rewrite child shell parsing or option state. The native
+      # agent enforces the same key rules in is_setenv_key.
       case $key in
         ""|[0-9]*|*[!A-Za-z0-9_]*)
           printf 'ERR||protocol|%s\n' "$(printf '%s' "SETENV key is not a POSIX identifier" | base64 | tr -d '\n')"
           continue
           ;;
+        IFS|PWD|OLDPWD|SHELLOPTS|BASHOPTS)
+          printf 'ERR||protocol|%s\n' "$(printf '%s' "SETENV key is a reserved shell variable" | base64 | tr -d '\n')"
+          continue
+          ;;
       esac
-      # Command substitution strips trailing newlines from the decoded value;
-      # acceptable for environment values, documented in the protocol. A
-      # payload that does not decode is refused outright — exporting an empty
-      # value would silently lie about what the host sent (the native agent's
-      # strict decode answers the same protocol error).
-      if ! b64dec_strict "$b64"; then
+      # Decode straight to a file so NUL bytes are REFUSED before command
+      # substitution could silently strip them. A payload that does not decode
+      # is refused outright — storing an empty value would lie about what the
+      # host sent (the native agent answers the same protocol error). Values
+      # still shed trailing newlines when read back into the child argv via
+      # command substitution, the documented SETENV limitation.
+      setenv_tmp="$TMPDIR_AGENT/setenv.value"
+      if ! { printf '%s' "$b64" | base64 -d >"$setenv_tmp" 2>/dev/null || printf '%s' "$b64" | base64 --decode >"$setenv_tmp" 2>/dev/null; }; then
+        rm -f -- "$setenv_tmp"
         printf 'ERR||protocol|%s\n' "$(printf '%s' "SETENV value failed to decode" | base64 | tr -d '\n')"
         continue
       fi
-      export "$key=$DEC"
+      if [ "$(LC_ALL=C tr -cd '\000' <"$setenv_tmp" 2>/dev/null | wc -c | tr -d ' \t')" != "0" ]; then
+        rm -f -- "$setenv_tmp"
+        printf 'ERR||protocol|%s\n' "$(printf '%s' "SETENV value must not contain NUL" | base64 | tr -d '\n')"
+        continue
+      fi
+      if ! mkdir -p -m 700 -- "$TMPDIR_AGENT/setenv" 2>/dev/null || ! mv -fT -- "$setenv_tmp" "$TMPDIR_AGENT/setenv/$key" 2>/dev/null; then
+        rm -f -- "$setenv_tmp"
+        printf 'ERR||protocol|%s\n' "$(printf '%s' "SETENV value could not be stored" | base64 | tr -d '\n')"
+        continue
+      fi
       ;;
     EXEC\|*)
       header=${line#EXEC|}
@@ -1266,10 +1357,20 @@ while IFS= read -r line; do
       esac
       case $stdin_flag in ''|*[!01]*) stdin_flag=0 ;; esac
       EXEC_STDIN=
-      cwd=$(b64dec "$cwd_b64")
+      # Strict base64 decode for cwd (the native agent's b64_decode_strict):
+      # lenient decode turned malformed base64 into an empty string and ran
+      # the command in the agent's current directory instead of refusing.
+      # Decode to a file first so NUL bytes are refused rather than stripped.
+      cwd_tmp="$TMPDIR_AGENT/cwd.decode"
+      cwd_ok=0
+      if { printf '%s' "$cwd_b64" | base64 -d >"$cwd_tmp" 2>/dev/null || printf '%s' "$cwd_b64" | base64 --decode >"$cwd_tmp" 2>/dev/null; } && [ "$(LC_ALL=C tr -cd '\000' <"$cwd_tmp" 2>/dev/null | wc -c | tr -d ' \t')" = "0" ]; then
+        cwd=$(cat -- "$cwd_tmp")
+        cwd_ok=1
+      fi
+      rm -f -- "$cwd_tmp"
       # `--` so a cwd spelled like an option is a path; stdout silenced
       # because a set CDPATH makes `cd` print the directory it chose.
-      if ! cd -- "$cwd" >/dev/null 2>&1; then
+      if [ "$cwd_ok" -eq 0 ] || ! cd -- "$cwd" >/dev/null 2>&1; then
         # The frame's argv (and optional stdin) lines still follow on the
         # wire. Consume every declared one; leaving them in the top-level
         # read loop turned payload base64 into bogus frames and could even
@@ -1282,7 +1383,11 @@ while IFS= read -r line; do
         if [ "$stdin_flag" = 1 ]; then
           IFS= read -r stdin_b64 || exit 0
         fi
-        printf 'ERR|%s|cwd|%s\n' "$req_id" "$(printf '%s' "$cwd" | base64 | tr -d '\n')"
+        if [ "$cwd_ok" -eq 0 ]; then
+          printf 'ERR|%s|cwd|%s\n' "$req_id" "$(printf '%s' "EXEC cwd failed to decode" | base64 | tr -d '\n')"
+        else
+          printf 'ERR|%s|cwd|%s\n' "$req_id" "$(printf '%s' "$cwd" | base64 | tr -d '\n')"
+        fi
         continue
       fi
       # Build the argv from the following base64 lines. Two refusal paths

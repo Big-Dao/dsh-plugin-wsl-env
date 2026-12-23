@@ -29,9 +29,6 @@ use sha2::{Digest, Sha256};
 /// host's `FS_READ_CHUNK_BYTES` (1 MiB); a much larger frame is a broken or
 /// hostile request, and allocating it blindly would abort the agent.
 const MAX_READ_BYTES: usize = 16 * 1024 * 1024;
-fn b64_decode(text: &str) -> Vec<u8> {
-    STANDARD.decode(text).unwrap_or_default()
-}
 
 /// Decode a protocol field that MUST be well-formed: a malformed value is
 /// refused, never turned into an empty word the command would then run with
@@ -61,6 +58,22 @@ fn is_env_name(text: &str) -> bool {
         _ => return false,
     }
     chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+
+/// Shell-reserved variable names refused by SETENV on both agents (they would
+/// alter a child shell's parsing/state rather than behave as plain env data).
+fn is_reserved_setenv_key(key: &str) -> bool {
+    matches!(key, "IFS" | "PWD" | "OLDPWD" | "SHELLOPTS" | "BASHOPTS")
+}
+
+fn is_setenv_key(key: &str) -> bool {
+    is_env_name(key) && !is_reserved_setenv_key(key)
+}
+
+/// A SETENV value must never carry NUL: an embedded NUL makes `Command` fail
+/// `spawn` with `InvalidInput`, poisoning every later EXEC on this resident.
+fn is_valid_setenv_value(bytes: &[u8]) -> bool {
+    !bytes.contains(&0)
 }
 
 fn b64_encode(data: &[u8]) -> String {
@@ -145,7 +158,15 @@ fn read_bounded<R: Read + AsRawFd>(mut reader: R, cap: usize, finished: Arc<Atom
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 if finished.load(Ordering::Acquire) {
-                    break;
+                    // The child has exited, so no new writer bytes are coming
+                    // from it — but its last writes may already sit in the pipe
+                    // buffer. Re-run the loop-top FIONREAD snapshot (via
+                    // `remaining = None`) instead of breaking past it; only a
+                    // WouldBlock AFTER that snapshot is drained is a dead end.
+                    if remaining.is_some() {
+                        break;
+                    }
+                    continue;
                 }
                 thread::sleep(Duration::from_millis(10));
             }
@@ -539,7 +560,12 @@ fn rename_move(source: &Path, destination: &Path, mode: &str, no_replace: bool) 
     };
     if renamed && mode != "-" {
         if let Ok(parsed) = u32::from_str_radix(mode, 8) {
-            let _ = fs::set_permissions(destination, fs::Permissions::from_mode(parsed & 0o7777));
+            // lstat guard: chmod/set_permissions follows a symlink to its
+            // target, and the move must only ever change the moved entry
+            // itself, never an unrelated file the link points at.
+            if fs::symlink_metadata(destination).map(|m| !m.file_type().is_symlink()).unwrap_or(false) {
+                let _ = fs::set_permissions(destination, fs::Permissions::from_mode(parsed & 0o7777));
+            }
         }
     }
     Ok(renamed)
@@ -726,7 +752,14 @@ fn fs_execute(
                     fs::hard_link(&temp, &path).map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")))
                 }
             } else {
-                fs::rename(&temp, &path).map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")))
+                // lstat-based check: a real directory refuses EISDIR as `io`
+                // (matching the shell agent's `mv -fT` guard), while a symlink
+                // to a directory is replaced at the link itself, never followed.
+                if fs::symlink_metadata(&path).map(|m| m.is_dir()).unwrap_or(false) {
+                    Err(("io".to_string(), format!("cannot write \"{pd}\": is a directory")))
+                } else {
+                    fs::rename(&temp, &path).map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")))
+                }
             };
             let _ = fs::remove_dir_all(&staging);
             if published.is_ok() {
@@ -811,7 +844,11 @@ fn fs_execute(
                     if source_dir != directory {
                         sync_dir(source_dir);
                     }
-                    return stat_record(&destination, true).map(String::into_bytes);
+                    // lstat (not stat): the post-move record describes the
+                    // moved entry itself, so a moved symlink — including a
+                    // dangling one — reports its real link metadata instead of
+                    // failing with notfound after the rename already committed.
+                    return stat_record(&destination, false).map(String::into_bytes);
                 }
                 Ok(false) => {}
                 Err((reason, message)) => return Err((reason, message)),
@@ -895,7 +932,7 @@ fn fs_execute(
             let _ = fs::remove_dir_all(&staging);
             published?;
             sync_dir(directory);
-            let mut payload = stat_record(&destination, true)?;
+            let mut payload = stat_record(&destination, false)?;
             match fs::remove_file(&source) {
                 Ok(()) => sync_dir(source.parent().unwrap_or_else(|| Path::new("."))),
                 Err(error) => {
@@ -952,13 +989,12 @@ fn handle_fs(
         fs_fail(&out, &id, &reason, &message);
         return;
     }
+    // Deadline and cancellation are checked BEFORE fs_execute (and by
+    // fs_execute itself before any commit). Once fs_execute returns, a write
+    // or move may already be on disk: always report its real result, never
+    // rewrite a committed operation into a "request timed out" failure.
     match fs_execute(&op, &args, &cancelled, deadline) {
         Ok(payload) => {
-            if timed_out(deadline) {
-                let (reason, message) = timeout_error();
-                fs_fail(&out, &id, &reason, &message);
-                return;
-            }
             write_line(&out, &format!("RES|{id}|0|{}||0|0", b64_encode(&payload)));
         }
         Err((reason, message)) => fs_fail(&out, &id, &reason, &message),
@@ -1005,21 +1041,14 @@ fn handle_fsb(
             fs_fail(&out, &id, &reason, &message);
             return;
         }
+        // The deadline check above runs before executing this op. Once
+        // fs_execute returns, report its real outcome (a mutation may already
+        // be committed) instead of rechecking the deadline post-commit.
         match fs_execute(op, args, &cancelled, deadline) {
             Ok(payload) => {
-                if timed_out(deadline) {
-                    let (reason, message) = timeout_error();
-                    fs_fail(&out, &id, &reason, &message);
-                    return;
-                }
                 records.push_str(&format!("OK {number}|{}\n", b64_encode(&payload)));
             }
             Err((reason, message)) => {
-                if timed_out(deadline) {
-                    let (reason, message) = timeout_error();
-                    fs_fail(&out, &id, &reason, &message);
-                    return;
-                }
                 records.push_str(&format!("BAD {number}|{reason}|{}\n", b64_encode(message.as_bytes())));
             }
         }
@@ -1242,10 +1271,13 @@ fn main() {
             }
             "SETENV" => {
                 match (fields.get(1), fields.get(2)) {
-                    (Some(key), Some(value)) if is_env_name(key) => match b64_decode_strict(value) {
-                        Some(decoded) => {
+                    (Some(key), Some(value)) if is_setenv_key(key) => match b64_decode_strict(value) {
+                        Some(decoded) if is_valid_setenv_value(&decoded) => {
                             envs.lock().unwrap_or_else(PoisonError::into_inner).insert((*key).to_string(), OsString::from_vec(decoded));
                         }
+                        // A NUL in a value would make Command::spawn fail with
+                        // InvalidInput on EVERY later EXEC. Refuse it now.
+                        Some(_) => write_line(&out, &format!("ERR||protocol|{}", b64_encode(b"SETENV value must not contain NUL"))),
                         None => write_line(&out, &format!("ERR||protocol|{}", b64_encode(b"SETENV value failed to decode"))),
                     },
                     _ => write_line(&out, &format!("ERR||protocol|{}", b64_encode(b"SETENV needs a valid name and value"))),
@@ -1255,8 +1287,13 @@ fn main() {
                 let id = fields.get(1).copied().unwrap_or("").to_string();
                 // cwd and argv words are raw bytes end to end: a Linux path
                 // or argument may hold any non-NUL byte, and `Command` takes
-                // OsStr — lossy UTF-8 would silently rename the target.
-                let cwd = fields.get(2).map(|v| OsString::from_vec(b64_decode(v))).unwrap_or_default();
+                // OsStr — lossy UTF-8 would silently rename the target. Strict
+                // base64 for cwd: lenient decode turned malformed base64 into
+                // an empty cwd, and handle_exec skips current_dir for an empty
+                // cwd — silently running in the agent's default directory.
+                let cwd_decoded = fields.get(2).and_then(|v| b64_decode_strict(v));
+                let bad_cwd = cwd_decoded.as_ref().map(|v| v.contains(&0)).unwrap_or(true);
+                let cwd = cwd_decoded.map(OsString::from_vec).unwrap_or_default();
                 let timeout_secs = fields.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
                 let nargs = match frame_item_count(fields.get(4).copied()) {
                     Some(n) => n,
@@ -1302,6 +1339,13 @@ fn main() {
                         Some(Ok(_)) => {}
                         _ => truncated = true,
                     }
+                }
+                // All payload lines (argv and optional stdin) are consumed
+                // above before this refusal, keeping the stream in sync with
+                // the shell agent's cwd refusal path.
+                if bad_cwd && !truncated {
+                    write_line(&out, &format!("ERR|{id}|cwd|{}", b64_encode(b"EXEC cwd failed to decode")));
+                    continue;
                 }
                 if bad_decode && !truncated {
                     write_line(&out, &format!("ERR|{id}|protocol|{}", b64_encode(b"an argv payload failed to decode")));
@@ -1474,9 +1518,9 @@ mod tests {
     fn base64_codec_round_trips_and_rejects_malformed_input() {
         let bytes: Vec<u8> = (0..=255).collect();
         let encoded = b64_encode(&bytes);
-        assert_eq!(b64_decode(&encoded), bytes);
-        assert_eq!(b64_decode(&b64_encode(b"SHUTDOWN\n")), b"SHUTDOWN\n");
-        assert!(b64_decode("not base64!!").is_empty(), "malformed input fails closed as empty bytes");
+        assert_eq!(b64_decode_strict(&encoded).as_deref(), Some(bytes.as_slice()));
+        assert_eq!(b64_decode_strict(&b64_encode(b"SHUTDOWN\n")).as_deref(), Some(&b"SHUTDOWN\n"[..]));
+        assert!(b64_decode_strict("not base64!!").is_none(), "malformed input is refused, never emptied");
         assert_eq!(b64_encode(b"ab"), "YWI=");
     }
 
@@ -1532,5 +1576,257 @@ mod tests {
         assert!(!process_exists(0));
         assert!(!process_exists(-1));
         assert!(!process_exists(i32::MAX));
+    }
+
+    /// A socketpair FD supports FIONREAD and O_NONBLOCK on Linux like a pipe,
+    /// and lets a test own both ends without extra crates or features. The
+    /// wrapper injects bytes into the peer and flips `finished` at the exact
+    /// moment a `WouldBlock` is returned — the precise interleaving of the
+    /// dropped-output race (reader sees WouldBlock, child writes and exits,
+    /// main thread stores `finished = true` before the reader loops).
+    struct RaceSocketReader {
+        stream: std::os::unix::net::UnixStream,
+        peer: std::os::unix::net::UnixStream,
+        finished: Arc<AtomicBool>,
+        payload: Vec<u8>,
+        fire_on_read: bool,
+        always_would_block: bool,
+    }
+
+    impl Read for RaceSocketReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.always_would_block {
+                return Err(io::Error::from(io::ErrorKind::WouldBlock));
+            }
+            if self.fire_on_read {
+                self.fire_on_read = false;
+                self.peer.write_all(&self.payload)?;
+                self.finished.store(true, Ordering::Release);
+                return Err(io::Error::from(io::ErrorKind::WouldBlock));
+            }
+            self.stream.read(buf)
+        }
+    }
+
+    impl AsRawFd for RaceSocketReader {
+        fn as_raw_fd(&self) -> std::os::fd::RawFd {
+            self.stream.as_raw_fd()
+        }
+    }
+
+    #[test]
+    fn read_bounded_drains_pipe_bytes_written_across_the_finished_race() {
+        let payload = b"late stdout after finished race";
+        let (reader_stream, writer_stream) = std::os::unix::net::UnixStream::pair().expect("socketpair");
+        let finished = Arc::new(AtomicBool::new(false));
+        let reader = RaceSocketReader {
+            stream: reader_stream,
+            peer: writer_stream,
+            finished: Arc::clone(&finished),
+            payload: payload.to_vec(),
+            fire_on_read: true,
+            always_would_block: false,
+        };
+        let (read, cut) = read_bounded(reader, 0, finished);
+        assert_eq!(read, payload, "bytes buffered between WouldBlock and finished=true must not be dropped");
+        assert!(!cut);
+
+        // Same race with an output cap: the bounded budget still holds.
+        let (reader_stream, writer_stream) = std::os::unix::net::UnixStream::pair().expect("socketpair");
+        let finished = Arc::new(AtomicBool::new(false));
+        let reader = RaceSocketReader {
+            stream: reader_stream,
+            peer: writer_stream,
+            finished: Arc::clone(&finished),
+            payload: payload.to_vec(),
+            fire_on_read: true,
+            always_would_block: false,
+        };
+        let (capped, cut) = read_bounded(reader, 4, finished);
+        assert_eq!(capped, &payload[..4]);
+        assert!(cut, "cap cut flag reflects the discarded remainder");
+    }
+
+    #[test]
+    fn read_bounded_breaks_when_post_finish_snapshot_hits_would_block() {
+        // FIONREAD sees bytes in the socket, so remaining becomes Some(n), but
+        // reads keep answering WouldBlock: with finished=true and remaining
+        // Some the loop must break instead of spinning forever.
+        let (reader_stream, mut writer_stream) = std::os::unix::net::UnixStream::pair().expect("socketpair");
+        writer_stream.write_all(b"unreadable").expect("write peer");
+        let finished = Arc::new(AtomicBool::new(true));
+        let reader = RaceSocketReader {
+            stream: reader_stream,
+            peer: writer_stream,
+            finished: Arc::clone(&finished),
+            payload: Vec::new(),
+            fire_on_read: false,
+            always_would_block: true,
+        };
+        let started = Instant::now();
+        let (read, cut) = read_bounded(reader, 0, finished);
+        assert!(read.is_empty());
+        assert!(!cut);
+        assert!(started.elapsed() < Duration::from_secs(2), "loop terminated promptly");
+    }
+
+    #[test]
+    fn read_bounded_returns_snapshot_without_waiting_for_background_writer_eof() {
+        // A background descendant still holds the write end open after the
+        // leader exits (finished=true): only the FIONREAD snapshot is read.
+        let (reader_stream, mut writer_stream) = std::os::unix::net::UnixStream::pair().expect("socketpair");
+        writer_stream.write_all(b"snapshot-bytes").expect("write peer");
+        let finished = Arc::new(AtomicBool::new(true));
+        struct PlainStream(std::os::unix::net::UnixStream);
+        impl Read for PlainStream {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.0.read(buf)
+            }
+        }
+        impl AsRawFd for PlainStream {
+            fn as_raw_fd(&self) -> std::os::fd::RawFd {
+                self.0.as_raw_fd()
+            }
+        }
+        let (read, cut) = read_bounded(PlainStream(reader_stream), 0, finished);
+        assert_eq!(read, b"snapshot-bytes");
+        assert!(!cut);
+        drop(writer_stream);
+    }
+
+    #[test]
+    fn setenv_refuses_shell_reserved_names_and_nul_values() {
+        for good in ["GOOD_KEY", "PARITY_TOKEN", "_dsh_x1", "PATH"] {
+            assert!(is_setenv_key(good), "{good} is a valid SETENV key");
+        }
+        for bad in ["IFS", "PWD", "OLDPWD", "SHELLOPTS", "BASHOPTS", "1BAD", "A=B", "", "A B"] {
+            assert!(!is_setenv_key(bad), "{bad} must be refused as a SETENV key");
+        }
+        assert!(is_valid_setenv_value(b"plain value\nwith newline"));
+        assert!(is_valid_setenv_value(b""));
+        assert!(!is_valid_setenv_value(b"a\0b"), "NUL-bearing value is refused");
+        assert!(!is_valid_setenv_value(b"\0"));
+    }
+
+    #[test]
+    fn move_symlinks_do_not_chmod_targets_and_report_lstat_metadata() {
+        let root = std::env::temp_dir().join(format!(
+            "dsh-agent-move-sym-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()
+        ));
+        fs::create_dir_all(&root).expect("create root");
+        let target = root.join("target.txt");
+        fs::write(&target, b"target-body").expect("write target");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).expect("chmod target");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let moved_dst = root.join("moved-link");
+        let payload = fs_execute(
+            "move",
+            &[
+                link.to_string_lossy().into_owned().into_bytes(),
+                moved_dst.to_string_lossy().into_owned().into_bytes(),
+                b"600".to_vec(),
+                b"replace".to_vec(),
+                b"-".to_vec(),
+                b"-".to_vec(),
+            ],
+            &cancelled,
+            None,
+        )
+        .expect("moving a symlink to a file succeeds and reports lstat");
+        let row = String::from_utf8(payload).expect("utf8 record");
+        assert!(row.starts_with("l\t"), "post-move record is the link's own lstat row, got: {row}");
+        assert_eq!(fs::metadata(&target).expect("stat target").permissions().mode() & 0o777, 0o644, "chmod never followed the symlink onto the target");
+        assert!(fs::symlink_metadata(&moved_dst).expect("lstat moved").file_type().is_symlink());
+        assert!(fs::symlink_metadata(&link).is_err(), "source link is gone");
+
+        // A dangling symlink: move commits, and the answer is its lstat row,
+        // never a post-commit `notfound` from stat-following the dead link.
+        let dangling = root.join("dangling");
+        std::os::unix::fs::symlink("nowhere-target", &dangling).expect("dangling symlink");
+        let moved_dangling = root.join("moved-dangling");
+        let payload = fs_execute(
+            "move",
+            &[
+                dangling.to_string_lossy().into_owned().into_bytes(),
+                moved_dangling.to_string_lossy().into_owned().into_bytes(),
+                b"600".to_vec(),
+                b"replace".to_vec(),
+                b"-".to_vec(),
+                b"-".to_vec(),
+            ],
+            &cancelled,
+            None,
+        )
+        .expect("moving a dangling symlink reports its lstat record");
+        let row = String::from_utf8(payload).expect("utf8 record");
+        assert!(row.starts_with("l\t"), "dangling link record has type l: {row}");
+        assert_eq!(fs::read_link(&moved_dangling).expect("read moved link"), std::path::PathBuf::from("nowhere-target"));
+        assert!(fs::symlink_metadata(&dangling).is_err(), "dangling source link moved");
+
+        // write replace onto a real directory refuses io without clobbering it;
+        // write replace onto a symlink-to-directory replaces the link itself.
+        let dir = root.join("real-dir");
+        fs::create_dir(&dir).expect("mkdir");
+        fs::write(dir.join("keep.txt"), b"keep").expect("write inside dir");
+        let refused = fs_execute(
+            "write",
+            &[
+                dir.to_string_lossy().into_owned().into_bytes(),
+                b"644".to_vec(),
+                b"replace".to_vec(),
+                b"-".to_vec(),
+                b"payload".to_vec(),
+            ],
+            &cancelled,
+            None,
+        );
+        assert_eq!(refused.expect_err("directory write replace must fail").0, "io");
+        assert_eq!(fs::read(dir.join("keep.txt")).expect("dir intact"), b"keep");
+
+        let dir_link = root.join("dir-link");
+        std::os::unix::fs::symlink(&dir, &dir_link).expect("dir symlink");
+        let replaced = fs_execute(
+            "write",
+            &[
+                dir_link.to_string_lossy().into_owned().into_bytes(),
+                b"644".to_vec(),
+                b"replace".to_vec(),
+                b"-".to_vec(),
+                b"payload".to_vec(),
+            ],
+            &cancelled,
+            None,
+        );
+        assert!(replaced.is_ok(), "replacing a symlink-to-dir replaces the link, not inside it: {replaced:?}");
+        assert!(fs::symlink_metadata(&dir_link).expect("lstat").is_file());
+        assert_eq!(fs::read(&dir_link).expect("read replaced link"), b"payload");
+        assert!(fs::read_dir(&dir).expect("readdir real-dir").count() == 1, "nothing was moved into the real directory");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_path_fails_closed_on_notdir_and_loop_but_walks_enoent() {
+        assert_eq!(
+            resolve_path(Path::new("/etc/passwd/child")).expect_err("file is not a directory").0,
+            "notdir"
+        );
+        let root = std::env::temp_dir().join(format!("dsh-agent-realpath-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("create root");
+        std::os::unix::fs::symlink("loop-b", root.join("loop-a")).expect("loop a");
+        std::os::unix::fs::symlink("loop-a", root.join("loop-b")).expect("loop b");
+        let loop_err = resolve_path(&root.join("loop-a")).expect_err("symlink loop must fail");
+        assert_eq!(loop_err.0, "loop", "ELOOP maps to loop: {loop_err:?}");
+
+        let missing = resolve_path(&root.join("missing").join("child")).expect("ENOENT walks to existing ancestor");
+        assert_eq!(missing, root.join("missing").join("child").to_string_lossy().into_owned());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

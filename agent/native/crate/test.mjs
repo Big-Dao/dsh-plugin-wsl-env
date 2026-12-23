@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
-import { decodeB64, encodeExecFrame, encodeFsbFrame, encodeFsFrame, encodeKill, encodeSetEnv } from "../../../lib/agent-protocol.js";
+import { decodeB64, encodeB64, encodeExecFrame, encodeFsbFrame, encodeFsFrame, encodeKill, encodeSetEnv } from "../../../lib/agent-protocol.js";
 import { WslAgent } from "../../../lib/agent.js";
 import { shutdownChild, swallowStdinErrors } from "../../../test/child-lifecycle.mjs";
 
@@ -48,6 +48,7 @@ class Session {
     this.child = spawnAgent(command, args);
     swallowStdinErrors(this.child);
     this.stderrText = "";
+    this.protocolErrors = [];
     this.child.stderr.on("data", (chunk) => { this.stderrText += chunk.toString(); });
     this.next = 0;
     this.pong = new Promise((resolve) => {
@@ -84,6 +85,10 @@ class Session {
         return;
       }
       if (f[0] === "RES" || f[0] === "ERR") {
+        if (f[0] === "ERR" && f[1] === "") {
+          this.protocolErrors.push(f[2]);
+          return;
+        }
         const entry = this.pending.get(f[1]);
         if (entry === undefined) return;
         this.pending.delete(f[1]);
@@ -108,6 +113,12 @@ class Session {
 
   send(lines) {
     this.child.stdin.write(`${lines.join("\n")}\n`);
+  }
+
+  sendTracked(lines, id) {
+    const promise = new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    this.send(lines);
+    return promise;
   }
 
   exec({ argv, cwd = repo, timeoutMs = 0, maxOutputBytes = 0, stdin }) {
@@ -1311,6 +1322,89 @@ await check("the native agent honors the client lease while idle", async () => {
     assert.equal(code, 0, "the lease exits cleanly instead of lingering with an open pipe");
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");
+  }
+});
+
+await check("EXEC refuses a malformed or NUL-bearing cwd base64 and runs nothing (#171 item 4)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "native-bad-cwd-"));
+  const session = new Session(binary, []);
+  try {
+    await session.hello;
+    for (const [tag, cwdB64] of [
+      ["badb64", "!!!not-base64!!!"],
+      ["nul", Buffer.from("/tmp\0evil", "latin1").toString("base64")],
+    ]) {
+      const marker = join(root, `ran-${tag}`);
+      const id = `cwd-${tag}`;
+      await assert.rejects(
+        session.sendTracked([
+          `EXEC|${id}|${cwdB64}|0|3|0|1`,
+          encodeB64("sh"),
+          encodeB64("-c"),
+          encodeB64(`touch "${marker}"`),
+          encodeB64("SHUTDOWN\n"),
+        ], id),
+        /^Error: cwd:/
+      );
+      assert.equal(existsSync(marker), false, `${tag} cwd never spawned the command`);
+    }
+    // Payload lines were consumed (the SHUTDOWN stdin line did not stop us).
+    const alive = await session.exec({ argv: ["sh", "-c", "printf alive"], cwd: root });
+    assert.equal(alive.stdout.toString(), "alive");
+  } finally {
+    await session.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+await check("read_bounded keeps late output bursts written right before exit (#171 item 1)", async () => {
+  const session = new Session(binary, []);
+  try {
+    await session.hello;
+    for (let round = 0; round < 30; round += 1) {
+      const out = Buffer.alloc(4096, 0x41 + (round % 20)).toString("latin1");
+      const err = Buffer.alloc(3000, 0x61 + (round % 20)).toString("latin1");
+      const result = await session.exec({
+        argv: ["sh", "-c", 'sleep 0.03; printf %s "$1"; printf %s "$2" >&2', "sh", out, err],
+      });
+      assert.equal(result.exitCode, 0);
+      assert.ok(result.stdout.equals(Buffer.from(out, "latin1")), `round ${round}: stdout kept all 4096 late bytes (got ${result.stdout.length})`);
+      assert.ok(result.stderr.equals(Buffer.from(err, "latin1")), `round ${round}: stderr kept all 3000 late bytes (got ${result.stderr.length})`);
+    }
+    for (let round = 0; round < 10; round += 1) {
+      const out = "Z".repeat(4096);
+      const result = await session.exec({
+        argv: ["sh", "-c", 'sleep 0.03; printf %s "$1"', "sh", out],
+        maxOutputBytes: 1024,
+      });
+      assert.equal(result.exitCode, 0);
+      assert.equal(result.stdout.length, 1024, `capped late burst returns the full cap (got ${result.stdout.length})`);
+      assert.equal(result.truncated.stdout, true);
+    }
+  } finally {
+    await session.close();
+  }
+});
+
+await check("SETENV refuses NUL values and reserved shell names without poisoning later EXEC (#171 item 4)", async () => {
+  const session = new Session(binary, []);
+  try {
+    await session.hello;
+    session.setEnv("NUL_POISON", "a\0b");
+    session.setEnv("IFS", "evil");
+    session.setEnv("SHELLOPTS", "xtrace");
+    session.setEnv("PWD", "/wrong");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(session.protocolErrors, ["protocol", "protocol", "protocol", "protocol"], "all four bad SETENV frames answered ERR||protocol");
+    const checkEnv = await session.exec({ argv: ["sh", "-c", 'case $IFS in *evil*) printf BAD;; *) printf CLEAN;; esac'] });
+    assert.equal(checkEnv.exitCode, 0, "later EXEC spawns normally after refused NUL SETENV");
+    assert.equal(checkEnv.stdout.toString(), "CLEAN", "IFS in later EXEC was not overwritten");
+    session.setEnv("GOOD_AFTER_NUL", "still-works");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const good = await session.exec({ argv: ["sh", "-c", 'printf %s "$GOOD_AFTER_NUL"'] });
+    assert.equal(good.stdout.toString(), "still-works", "valid SETENV still works after refusals");
+  } finally {
+    await session.close();
   }
 });
 

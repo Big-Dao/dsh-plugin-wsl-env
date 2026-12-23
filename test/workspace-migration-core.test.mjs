@@ -165,3 +165,97 @@ test("rollback restores a migrated workspace and records rolledBack", async () =
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("force reruns never downgrade a migrated workspace already on its placeholder", async () => {
+  /** @type {Array<[string, import("../lib/workspace-migration-core.js").WorkspaceMigrationOptions]>} */
+  const variants = [
+    ["only", { only: ["ws-1"] }],
+    ["all", {}],
+  ];
+  for (const [label, options] of variants) {
+    const root = mkdtempSync(join(tmpdir(), "wsl-migration-core-"));
+    try {
+      const f = fixture(root);
+      /** @type {import("../lib/workspace-migration-core.js").WorkspaceMigrationConfig} */
+      const config = { autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: f.store };
+      const now = () => new Date("2026-12-24T00:00:00.000Z");
+      const initial = await runWorkspaceMigration(f.runtime, config, { paths: f.paths, now });
+      assert.deepEqual(initial.migrated, ["ws-1"], `${label}: initial migration`);
+      const call = f.calls[0];
+      assert.ok(call);
+      const placeholder = call.resources[0];
+      assert.ok(placeholder);
+      /** @type {any} */ (f.runtime).workspaceRegistry.environments.get = () => ({ resources: [placeholder] });
+      const rerun = await runWorkspaceMigration(f.runtime, config, { paths: f.paths, now, ...options, force: true });
+      assert.equal(rerun.migrated.length, 0, `${label}: nothing migrates again`);
+      assert.deepEqual(rerun.skipped, [], `${label}: the preserved workspace is not reported as skipped`);
+      assert.equal(f.calls.length, 1, `${label}: no second resource write`);
+      const journal = readMigrationJournal(f.paths.state);
+      assert.ok(journal);
+      const entry = journal.entries["ws-1"];
+      assert.ok(entry);
+      assert.equal(entry.state, "migrated", `${label}: journal keeps the migrated state`);
+      assert.deepEqual(entry.before, [{ kind: "dir", path: UNC }], `${label}: the original UNC before is preserved`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("force reruns never overwrite a migrated workspace whose directory is back on UNC", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wsl-migration-core-"));
+  try {
+    const f = fixture(root);
+    /** @type {import("../lib/workspace-migration-core.js").WorkspaceMigrationConfig} */
+    const config = { autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: f.store };
+    const now = () => new Date("2026-12-24T00:00:00.000Z");
+    const initial = await runWorkspaceMigration(f.runtime, config, { paths: f.paths, now });
+    assert.deepEqual(initial.migrated, ["ws-1"]);
+    const rerun = await runWorkspaceMigration(f.runtime, config, { paths: f.paths, now, force: true });
+    assert.equal(rerun.migrated.length, 0, "a migrated workspace is not migrated again");
+    assert.deepEqual(rerun.skipped, [], "it is not reported as skipped either");
+    assert.equal(f.calls.length, 1, "no second resource write");
+    const journal = readMigrationJournal(f.paths.state);
+    assert.ok(journal);
+    const entry = journal.entries["ws-1"];
+    assert.ok(entry);
+    assert.equal(entry.state, "migrated");
+    assert.deepEqual(entry.before, [{ kind: "dir", path: UNC }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a rolled-back entry survives a skipped force rerun and may migrate again", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wsl-migration-core-"));
+  try {
+    const f = fixture(root);
+    /** @type {import("../lib/workspace-migration-core.js").WorkspaceMigrationConfig} */
+    const config = { autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: f.store };
+    const now = () => new Date("2026-12-24T00:00:00.000Z");
+    await runWorkspaceMigration(f.runtime, config, { paths: f.paths, now });
+    assert.equal(await rollbackWorkspaceMigration(f.runtime, "ws-1", { paths: f.paths, now }), true);
+    f.runtime.execHosts.list = () => [];
+    const skippedRun = await runWorkspaceMigration(f.runtime, config, { paths: f.paths, now, force: true });
+    assert.deepEqual(skippedRun.skipped, [], "the rolled-back entry is not downgraded to skipped");
+    assert.equal(f.calls.length, 2, "no resource write while the host is missing");
+    const journal = readMigrationJournal(f.paths.state);
+    assert.ok(journal);
+    const rolledBack = journal.entries["ws-1"];
+    assert.ok(rolledBack);
+    assert.equal(rolledBack.state, "rolledBack");
+    assert.deepEqual(rolledBack.before, [{ kind: "dir", path: UNC }]);
+    f.runtime.execHosts.list = () => [{ handle: "wsl-Ubuntu" }];
+    const again = await runWorkspaceMigration(f.runtime, config, { paths: f.paths, now, force: true });
+    assert.deepEqual(again.migrated, ["ws-1"], "a rolled-back workspace may migrate again");
+    assert.equal(f.calls.length, 3);
+    const relisted = readMigrationJournal(f.paths.state);
+    assert.ok(relisted);
+    const migrated = relisted.entries["ws-1"];
+    assert.ok(migrated);
+    assert.equal(migrated.state, "migrated");
+    assert.deepEqual(migrated.before, [{ kind: "dir", path: UNC }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

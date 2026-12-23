@@ -52,8 +52,10 @@ export interface WorkspaceMigrationResult {
 
 /**
  * Migrate eligible Layer A workspaces to their Layer B placeholder, once.
- * A completed journal stops later runs unless `force` is set; failures are
- * isolated per workspace and recorded for retry or rollback.
+ * A completed journal stops later runs unless `force` is set. A force run
+ * retries failed/skipped entries and rolled-back candidates, but it never
+ * overwrites an already migrated entry; failures are isolated per workspace
+ * and recorded for retry or rollback.
  * @param runtime - host services supplying workspaces, environments and hosts.
  * @param config - migration switches and the remote-workspace store.
  * @param options - optional paths, clock, id filter and force flag.
@@ -104,7 +106,14 @@ export async function runWorkspaceMigration(
   const failed: string[] = [];
   const stamp = now().toISOString();
   for (const skip of skipped) {
-    if (!selected(skip.workspaceId) || entries[skip.workspaceId] !== undefined && options.force !== true) continue;
+    if (!selected(skip.workspaceId)) continue;
+    const previous = entries[skip.workspaceId];
+    // A force retry may refresh failed/skipped outcomes, but it must not
+    // downgrade a migrated or rolled-back entry: that would drop the original
+    // resources rollback needs.
+    const mayRecord = previous === undefined
+      || (options.force === true && (previous.state === "failed" || previous.state === "skipped"));
+    if (!mayRecord) continue;
     entries[skip.workspaceId] = {
       workspaceId: skip.workspaceId,
       environmentId: skip.environmentId,
@@ -119,7 +128,13 @@ export async function runWorkspaceMigration(
   for (const candidate of candidates) {
     if (!selected(candidate.workspaceId)) continue;
     const previous = entries[candidate.workspaceId];
-    if (previous !== undefined && options.force !== true && (previous.state === "migrated" || previous.state === "skipped" || previous.state === "failed")) continue;
+    // A force retry re-runs failed/skipped entries; a rolled-back workspace
+    // whose environment is UNC again may migrate again (D6). A migrated entry
+    // is never overwritten.
+    const mayMigrate = previous === undefined
+      || previous.state === "rolledBack"
+      || (options.force === true && (previous.state === "failed" || previous.state === "skipped"));
+    if (!mayMigrate) continue;
     try {
       const created = await createRemoteWorkspacePlaceholder(candidate.plan);
       const after = [{ kind: "dir" as const, path: created.placeholderPath }];

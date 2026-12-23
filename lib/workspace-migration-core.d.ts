@@ -39,8 +39,10 @@ export interface WorkspaceMigrationResult {
 }
 /**
  * Migrate eligible Layer A workspaces to their Layer B placeholder, once.
- * A completed journal stops later runs unless `force` is set; failures are
- * isolated per workspace and recorded for retry or rollback.
+ * A completed journal stops later runs unless `force` is set. A force run
+ * retries failed/skipped entries and rolled-back candidates, but it never
+ * overwrites an already migrated entry; failures are isolated per workspace
+ * and recorded for retry or rollback.
  * @param runtime - host services supplying workspaces, environments and hosts.
  * @param config - migration switches and the remote-workspace store.
  * @param options - optional paths, clock, id filter and force flag.

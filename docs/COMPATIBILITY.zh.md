@@ -57,6 +57,17 @@ for p in sandbox session-sandbox agent exec substrate watch; do bash test/probe/
 
 Harness 级探针（`run.sh`、`terminal.sh`、`picker.sh`、`fs-routing.sh`）须先关闭桌面应用，并使用 `run.sh` 头部说明的临时 `wslfs` profile；测试第二个发行版时复制该 profile 并显式设置其 `distro:` 字段。
 
+## Layer B 支持基线
+
+Layer B 是新建 WSL 工作区的默认模式，也是一次性 Layer A 迁移的目标。它仍要求
+在 DSH 0.4.0-alpha.1 线上启用官方 `@deepseek-ai/dsh-client-ui-exec-host` bundle
+（插件只贡献 WSL transport、占位路由与守卫，不提供官方通用 execution-host 行）。
+未启用该 bundle 时新 WSL 工作区保持 Layer A，迁移不运行。
+`wsl-workspace-migration.autoMigrate: false` 保留新工作区的 Layer B 默认转换但关闭
+自动批量迁移；`wsl-workspace-migration.defaultMode: a` 是紧急回退，同时关闭该转换与
+自动迁移。上表测量的是两种模式共用的发行版内与 harness 级探针；Layer B 的工具面
+缺口见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md)。
+
 ## 范围决策
 
 - **虚拟机验证口径（2026-11-30 裁决）**：在虚拟机环境（WSL 2 VM、Windows VM 或 `qemu`）跑通的验证即采信为该验证项「已执行」，不强制物理裸机；但 1.0 路线中其余项目（如 Tier 1 GUI 闭环与净机首用计时）仍须有实际 VM 运行记录方可标为完成，未运行项不得宣称已验证。

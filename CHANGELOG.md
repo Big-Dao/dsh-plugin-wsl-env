@@ -16,8 +16,33 @@ were part of the record.
 
 ## [Unreleased]
 
+### Added
+
+- **Layer B workspace migration.** The new `wsl-workspace-migration` row
+  (`autoMigrate` default `true`, `defaultMode` default `b`,
+  `remoteWorkspaceStore` default empty) converts new WSL workspaces to Layer B
+  placeholders and migrates eligible existing Layer A workspaces once at
+  startup. Outcomes are journaled under
+  `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json`; the WSL
+  Environment panel shows migrated/skipped/failed counts and reasons and
+  offers retry/rollback, `dsh-wsl-migrate list|retry <workspaceId>|rollback
+  <workspaceId>` queues manual requests for the next start, and the doctor
+  adds a `config.migration` check with en/zh copy. The routes
+  `GET /api/wsl-env/migrations`, `POST /api/wsl-env/migrations/retry` and
+  `POST /api/wsl-env/migrations/rollback` serve the same state, with
+  `503 WORKSPACE_MIGRATION_BUSY` when a retry waits without a ready WSL host.
+
 ### Changed
 
+- **Layer B is the default WSL mode.** `preset-wsl-exec-host` (`wsl-exec-host`)
+  is displayed as `标准模式（WSL）`, and new WSL workspaces are created as Layer B
+  placeholders through the normal Add workspace flow; `preset-wsl` (`wsl`) is
+  relabeled `标准模式（WSL 兼容）` as the Layer A compatibility mode. Eligible
+  existing Layer A workspaces are migrated once at first launch, while existing
+  sessions stay Layer A. `defaultMode: a` disables transparent conversion and
+  automatic migration, and `autoMigrate: false` disables only the automatic
+  batch. The historical "Remote WSL (experimental)" page remains a fallback
+  for the 0.4 bundle without the official remote-workspace entry.
 - **DSH 0.4.0-alpha.1 compatibility line.** The dev pins move to
   `0.4.0-alpha.1` (Cordis `4.2.2-alpha.3`, cordis-plugin-include/loader
   `1.2.2-alpha.3`, Schemastery `3.20.2-alpha.3`), and `engines.dsh` plus
@@ -32,6 +57,14 @@ were part of the record.
 
 ### Fixed
 
+- **A WSL folder stays Layer A when the migration route names an unavailable
+  official bundle.** A 404 from `/api/wsl-env/migrations` carrying
+  `officialBundleAvailable: false` no longer creates a Layer B placeholder; a
+  failed or unparseable status request keeps the default Layer B conversion.
+- **The doctor's Layer B migration check reports rollbacks and speaks
+  Chinese.** `config.migration` includes the rolled-back count in its detail
+  and localizes its title, details and remedy through
+  `locale/doctor/checks.json`.
 - **`wsl-doctor-command` activates on Cordis 4.2.2.** Cordis now throws on a
   property read of an uninjected service, so the row's fallback
   `ctx.commands` read failed activation before the sibling `commands` service

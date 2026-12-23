@@ -121,6 +121,21 @@ The harness-level probes (`run.sh`, `terminal.sh`, `picker.sh`,
 profile from `run.sh`'s header; on a second distro, copy that profile and set
 its `distro:` key.
 
+## Layer B support baseline
+
+Layer B is the default for new WSL workspaces and the target of the one-shot
+Layer A migration. It still requires the official
+`@deepseek-ai/dsh-client-ui-exec-host` bundle on the DSH 0.4.0-alpha.1 line
+(the plugin contributes the WSL transport, placeholder routes and guards, not
+the official generic execution-host rows). Without that bundle, new WSL
+workspaces stay on Layer A and no migration runs.
+`wsl-workspace-migration.autoMigrate: false` keeps the default Layer B
+conversion for new workspaces but stops the automatic batch migration;
+`wsl-workspace-migration.defaultMode: a` is the emergency fallback and disables
+both that conversion and automatic migration. The matrix above measures the
+in-distro and harness-level probes shared by both modes; the Layer B tool
+surface gaps are in [LIMITATIONS.md](LIMITATIONS.md).
+
 ## Scope decisions
 
 - **Plugin-wide verification boundary: a run in a VM counts as a run

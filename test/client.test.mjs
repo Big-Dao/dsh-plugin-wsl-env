@@ -1782,6 +1782,17 @@ test("the client catalogs keep English and Chinese keys in parity", () => {
   assert.deepEqual(zhKeys, enKeys, "every English key has a Chinese counterpart and vice versa");
 });
 
+test("the onboarding guide points at the default Layer B workspace flow", () => {
+  const enStep3 = en["onboarding.step3"];
+  const zhStep3 = zh["onboarding.step3"];
+  assert.ok(enStep3 !== undefined, "the English guide has a third step");
+  assert.ok(zhStep3 !== undefined, "the Chinese guide has a third step");
+  assert.match(enStep3, /Layer B/u, "the English guide names the default mode");
+  assert.match(zhStep3, /Layer B/u, "the Chinese guide names the default mode");
+  assert.doesNotMatch(enStep3, /Remote WSL/u, "the English guide no longer sends users to the fallback wizard");
+  assert.doesNotMatch(zhStep3, /Remote WSL/u, "the Chinese guide no longer sends users to the fallback wizard");
+});
+
 test("extractCopyableCommand extracts self-contained CLI remedies without prose suffixes", () => {
   assert.equal(
     extractCopyableCommand('wsl.exe -d ubuntu -u root -- sh -c "apt-get update -qq && apt-get install -y bubblewrap", run "pnpm run bootstrap ubuntu --install", or run "npx dsh-wsl-doctor --fix --install --yes"'),

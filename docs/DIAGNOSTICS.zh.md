@@ -10,6 +10,13 @@
 
 `verdict: ready` 代表本次执行涵盖的所有检查在目标发行版与选定作用域下均通过（不代表后续每条用户命令均不会失败）。人类可读输出在 READY 之后追加一行反馈引导（仓库链接，仅文案，**不收集任何遥测**）；BLOCKED 时不出现，那里只有修复建议。冒烟测试（`functional.exec`、`functional.sandbox`、`functional.fs`）直接验证帧 I/O、受限围栏与批量 substrate 通路。其中 `functional.exec` / `functional.fs` 验证 shell agent；若 `auto` 或 `native` 选中原生二进制，`functional.native` 会复验同一 EXEC 与 FSB 链路（此时 shell agent 作为回退路径，仅在缺少 GNU `find -printf` 时降级为告警并提示安装 `findutils`，除非配置锁定 `shell` 或两个后端均失败）。前置条件失败的冒烟测试记为 `skipped` 并指明阻断项；`skipped` 不构成阻断。对于因 `wsl.exe` 超时或并发冷启动卡顿导致的未确定读取，doctor 在自动重试一次后记为 `unknown`（在详情中注明传输抖动）；`unknown` 不构成阻断，也不等同于配置损坏（例如 `/etc/wsl.conf` 读取超时仅表示该次读取失败），重新运行 doctor 即可获取确定结论。
 
+`config.migration` 检查读取 `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json` 中
+的一次性 Layer B 迁移日志：没有日志时报告 `info`；日志不可读，或存在 `skipped` /
+`failed` 工作区时报告 `warn`；其余情况报告 `ok`。详情包含已迁移、已跳过、已失败、
+已回滚的计数，以及至多三个跳过或失败工作区的原因；补救建议指向 WSL 环境面板与
+`dsh-wsl-migrate retry <workspaceId>`。迁移只在启动时自动执行一次，不会自行重试跳过
+或失败的工作区；详见 [MIGRATION.zh.md](MIGRATION.zh.md#layer-b-迁移)。
+
 `--fix` 会在修复完成后执行闭环复检：每项修复动作后均重新探测对应状态，原地更新受影响检查项的修复后结论并重算总裁决（`ready` 或剩余阻断项）。复检同样遵循抖动重试策略；若复检仍未获得应答，`fix.*` 行记 `unknown`（不再把空读取误判为已清零），`runtime.scopes` 同步记 `unknown`，`agent.cache` 则保留修复前裁决直到重新读取成功。修复失败时，对应 `fix.*` 行会在尾部附带命令末尾输出摘要；握手探测等待 15 秒 HELLO（传输抖动重试一次，确定性失败立即报错）。
 自动修复仅覆盖插件自有状态（清理过期 scope 与清理不可执行的 agent 缓存并重探握手）；`--fix-owned` 严格限定为这两类安全操作且不得与 `--install` 或 `--install-only` 同用。`--install-only` 仅以 root 权限安装 bubblewrap 软件包，不附带其他软件包、`session.linger`、Windows git `safe.directory` 或 scope/缓存清理（侧边栏「安装 bubblewrap」使用的就是它）。在 `--fix` 且不带 `--fix-owned` 时，确认后还会为正在运行 systemd 的发行版启用用户级 `session.linger`（`fix.linger`，运行 `loginctl enable-linger` 并复检）及添加 Windows git `safe.directory`（`fix.git-trust`）；需要修改宿主机或发行版核心配置（`.wslconfig`、`/etc/wsl.conf`、WSL 1 升级或安装发行版）的条目永不自动执行，仅在 `remedy` 中给出命令。
 

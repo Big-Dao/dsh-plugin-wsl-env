@@ -41,6 +41,39 @@
 
 运行 `pnpm run preset --distro default` 可打印上述完整块供手动合并（若直接加 `--out` 会覆盖整个目标文件并丢失其他自定义项），详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#配置-wsl-shell-和-wsl-fs)。0.12.0 CHANGELOG 已记录此变更，本节作为长期迁移参考。运行 `doctor` 可在输出中确认生效的发行版模式，`--dump-config` 可查看合成后的最终配置。
 
+## Layer B 迁移
+
+Layer B（`标准模式（WSL）`，preset `wsl-exec-host`）是新建 WSL 工作区的默认模式；
+Layer A（`标准模式（WSL 兼容）`，preset `wsl`）继续服务已有会话，并作为操作员的
+紧急回退。
+
+- **新建工作区**：客户端包装 `workspaces.create`。在 `defaultMode` 为 `b` 且官方
+  Execution Host bundle 可用时，通过常规「添加工作区」加入的 WSL 目录会创建为
+  Layer B 占位工作区；`defaultMode: a` 或缺少该 bundle 时保持 Layer A。
+- **首次启动一次性迁移**：加载时等待 WSL execution host 至多约 15 秒，然后把符合条件
+  的旧 Layer A 工作区迁移一次。条件是默认环境恰好只有一个目录资源、该路径是
+  `\\wsl.localhost\...` 或 `\\wsl$\...` 下位于发行版根目录之下且末段合法的目录、
+  对应 `wsl-<distro>` handle 已注册，且占位创建成功。其余工作区以 `skipped` 或
+  `failed` 连同原因记入 journal，继续保留 Layer A 资源；这些条目不会被自动重试。
+- **Journal**：结果写入
+  `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json`。即使存在 skipped/failed，
+  本次运行也会写入 `completedAt`，因此后续启动不会再次尝试；手动 retry / rollback
+  请求写入同目录的 `workspace-migration-requests.json`。
+- **旧会话保持 Layer A**：迁移只改写默认环境的目录资源，不改 session log、header 或
+  `agentPreset`，旧 Layer A 会话继续按 Layer A 运行。已知副作用：旧会话可能在下一个
+  turn 把新占位目录视为额外目录。
+- **状态、重试与回滚**：WSL 环境面板的迁移卡片显示已迁移/跳过/失败计数及原因；
+  `dsh-wsl-migrate list` 打印 journal，`dsh-wsl-migrate retry <workspaceId>` 与
+  `dsh-wsl-migrate rollback <workspaceId>` 只写入请求队列，在下次启动 DeepSeek Harness
+  时生效。同样的操作也通过 `GET /api/wsl-env/migrations`、
+  `POST /api/wsl-env/migrations/retry`、`POST /api/wsl-env/migrations/rollback`
+  提供；重试时若在等待窗口内没有就绪的 WSL host，路由返回 503 与稳定 code
+  `WORKSPACE_MIGRATION_BUSY`。回滚只恢复默认环境原先的目录资源，不删除占位 marker
+  与占位目录。
+- **退出路径**：`autoMigrate: false` 关闭自动批量迁移，但新工作区仍创建为 Layer B；
+  `defaultMode: a` 是操作员的紧急回退，同时禁用透明转 Layer B 与自动迁移。面板与 CLI
+  的手动 retry / rollback 仍然可用。
+
 ## 发布必须通过的门禁
 
 | 门禁 | 方式 | 运行位置 |

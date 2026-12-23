@@ -665,18 +665,26 @@ directories proceed.
   so restate every field you keep. The plugin does not own renderer typography
   and never writes this setting.
 
-## Layer B remote workspaces (rc.4 plugin bridge)
+## Layer B remote workspaces
 
-- The pin is `0.4.0-alpha.1`. Experimental Layer B requires enabling the
-  official `@deepseek-ai/dsh-client-ui-exec-host` bundle, which provides the
-  `exec-host` registry and the `tool-exec-host` / `exec-host-policy` routing;
-  the plugin only contributes the WSL provider, placeholder routes and guards,
-  and no longer repeats those official generic rows. The newer official bundle
-  supplies its remote-workspace entry and the plugin's own "Remote WSL
-  (experimental)" page hides itself; on an older rc.4 bundle without that
-  entry the plugin page remains as a compatibility fallback. Without the
-  official bundle the experimental entry is hidden. Stable WSL folders still
-  use the WSL-ENV interface; one session never mixes both execution planes.
+- The pin is `0.4.0-alpha.1`. Layer B is the default for new WSL workspaces and
+  the target of the one-shot Layer A workspace migration; it still requires
+  enabling the official `@deepseek-ai/dsh-client-ui-exec-host` bundle, which
+  provides the `exec-host` registry and the `tool-exec-host` /
+  `exec-host-policy` routing; the plugin only contributes the WSL provider,
+  placeholder routes and guards, and no longer repeats those official generic
+  rows. The newer official bundle supplies its remote-workspace entry and the
+  plugin's own "Remote WSL (experimental)" page hides itself; on an older rc.4
+  bundle without that entry the plugin page remains as a compatibility
+  fallback. Without the official bundle, new WSL workspaces stay on Layer A and
+  the migration does not run; old sessions keep using the WSL-ENV interface
+  (Layer A). One session never mixes both execution planes.
+- **The migration is one-shot and does not rewrite existing sessions.** It
+  changes only the default environment's directory resources; session logs,
+  headers and `agentPreset` stay Layer A, so an old Layer A session keeps its
+  Layer A providers. That old session can treat the new placeholder directory
+  as an extra directory on its next turn — a known side effect, not a second
+  migration.
 - **Electron Node ↔ Linux Node V8 compatibility is handled by the default
   configuration.** Without it, rc.4 `dsh-exec-host` `node:v8` frames can fail
   between Windows Electron Host and official Linux Node. The plugin provides
@@ -691,8 +699,8 @@ directories proceed.
   architectures and Desktop-upgrade scenarios still need validation. The
   latest real wizard displayed "runtime ready" on an existing cache; the full
   first-download progress/retry path still needs dedicated real-desktop tests.
-- **Real Desktop validation on 2026-12-20 covered the core experimental
-  loop**: the experimental composition registered `wsl-ubuntu`; the wizard created
+- **Real Desktop validation on 2026-12-20 covered the core Layer B
+  loop**: the Layer B composition registered `wsl-ubuntu`; the wizard created
   the placeholder/workspace/session and bound the host; `bash pwd/hostname/ls`
   ran through the matching Electron daemon and actually created and executed
   `hello.py`; the right workspace-files tree showed the native `/home/...`
@@ -703,7 +711,7 @@ directories proceed.
   `Ctrl+P` immediately finds a newly created WSL file and previews it, and
   deleting it makes the open preview report absence and removes it from the
   search list; submitting the same directory reuses the single workspace,
-  shows preparation phases/readiness, and auto-opens the new experimental
+  shows preparation phases/readiness, and auto-opens the new Layer B
   session whose header stays `wsl-exec-host` with a correct host-binding log.
   Preview metadata mapping lives only in the client `file` resource provider;
   never override Host `processPath` globally, because that breaks
@@ -713,7 +721,7 @@ directories proceed.
   `terminal_open`, desktop-control and similar local-Host-only tools are
   refused for a session bound to `wsl-ubuntu`; use bound `bash` and host-bound
   file tools. The mode menu may still show other presets; client guards redirect
-  placeholder-workspace creation/selection to the experimental preset. Hiding
+  placeholder-workspace creation/selection to the Layer B preset. Hiding
   inapplicable choices from the UI remains pending.
 - `run_code`, `lsp` and `document_*` are currently **fail-closed** in remote
   sessions: this is a safety boundary, not full support. `present` works
@@ -753,9 +761,9 @@ directories proceed.
   profile. As in Layer A's session runtime, commands can therefore see other
   distro processes with `ps`.
 - Full B2–B5 capabilities (background jobs, genuinely remote Host-only tools,
-  subagent/worktree inheritance, LSP/document, multi-distro/architecture matrix
-  and default replacement) remain incomplete. Do not treat Layer B as a full
-  Layer A replacement yet.
+  subagent/worktree inheritance, LSP/document, multi-distro/architecture
+  matrix) remain incomplete. Layer A stays shipped until those gaps close; do
+  not treat Layer B as a full Layer A replacement yet.
 
 - The "WSL environment" client panel reads the optional `remoteWorkspaces`
   summary from `/api/wsl-env/status`, showing registered WSL hosts, the latest

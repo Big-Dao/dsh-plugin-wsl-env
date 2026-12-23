@@ -56,11 +56,18 @@ serve it. A host-selected Session therefore has a narrower surface than a
 
 ## What this means for this plugin
 
-- **Layer A mode** (a `\\wsl.localhost\<distro>\...` workspace, `preset-wsl`,
-  no execution-host selection) is still the full WSL surface: shell, files,
-  search, terminals, git, picker, previews, ports, document tools and `present`
-  all go through the plugin's providers.
-- **Experimental Layer B preset**: `examples/layer-b-preset.cordis.patch.yml` derives from the 0.4.0-alpha.1 standard preset with bound `tool-bash` enabled and `tool-pwsh` disabled, and no plugin `wsl-shell`/`wsl-fs`/doctor rows; use only with the official exec-host bundle for remote WSL placeholders.
+- **Layer A mode (compatibility path)** (a `\\wsl.localhost\<distro>\...`
+  workspace not yet converted to Layer B, `preset-wsl`, or `defaultMode: a`) is
+  still the full WSL surface: shell, files, search, terminals, git, picker,
+  previews, ports, document tools and `present` all go through the plugin's
+  providers.
+- **Layer B preset (default)**: the shipped `preset-wsl-exec-host` declares
+  `wsl-exec-host` and displays as "Standard mode (WSL)"; it is the default for
+  new WSL workspaces and the target of the one-shot Layer A migration. It
+  derives from the 0.4.0-alpha.1 standard preset with bound `tool-bash` enabled
+  and `tool-pwsh` disabled, and no plugin `wsl-shell`/`wsl-fs`/doctor rows; it
+  still needs the official exec-host bundle. `examples/layer-b-preset.cordis.patch.yml`
+  is explanatory only.
 - **Layer B mode** (the New Session host option from
   `examples/exec-host-wsl.cordis.patch.yml`) is the official execution-host
   path. On 0.4.0-alpha.1 first add `@deepseek-ai/dsh-client-ui-exec-host` to

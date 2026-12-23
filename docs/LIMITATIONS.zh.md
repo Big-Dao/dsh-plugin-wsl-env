@@ -428,15 +428,19 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 
 - **终端字体属于 DSH 全局用户设置，非插件配置**：在 `0.2.2-rc.2`（历史版本线）上实测，并于 2026-12-18 在 `0.3.0-rc.4` 源码中确认（`ui-theme` 仍声明 `terminalFontFamily`，侧栏终端渲染 `theme.fontFamilies.terminal`）：侧栏终端渲染 `ui-theme.terminalFontFamily`（空值回退至内置 `ui-monospace`/Consolas 栈），该字段保存在 profile 的 `cordis.patch.yml`。建议直接在 **设置 → 通用 → 字体 → 终端字体** 中设置而避免手改 profile（Desktop 致命错误恢复流程会将损坏的 profile patch 重命名为 `.bak-*` 导致手工条目丢失）。若希望该配置在恢复后仍保留，可将完整 `ui-theme` 行写入 `$DSH_HOME/cordis.patch.yml`（home 层不会被重命名，但整行替换 `config` 时须重述保留字段）。插件不管理渲染层字体，也不修改此设置。
 
-## Layer B 远程工作区（rc.4 插件桥接）
+## Layer B 远程工作区
 
-- 当前 pin 为 `0.4.0-alpha.1`。实验 Layer B 需要启用官方
+- 当前 pin 为 `0.4.0-alpha.1`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
+  Layer A 工作区迁移的目标；它仍需要启用官方
   `@deepseek-ai/dsh-client-ui-exec-host` bundle 来提供 `exec-host` 注册表与
   `tool-exec-host` / `exec-host-policy` 路由；插件只补充 WSL provider、占位
   路由与守卫，不再自带这些官方通用行。新版官方 bundle 自带远程工作区入口，
   插件「远程 WSL（实验）」侧栏入口会自动隐藏；旧版 rc.4 bundle 没有该入口时，
-  插件入口作为兼容回退出现。未启用官方 bundle 时实验入口不显示。稳定 WSL
-  文件夹仍使用 WSL-ENV 接口，一个会话不混用两个执行面。
+  插件入口作为兼容回退出现。未启用官方 bundle 时新 WSL 工作区保持 Layer A，
+  迁移不运行；旧会话继续使用 WSL-ENV 接口（Layer A）。一个会话不混用两个执行面。
+- **迁移是一次性的，且不改写已有会话。** 它只改写默认环境的目录资源；session log、
+  header 与 `agentPreset` 仍是 Layer A，旧 Layer A 会话继续使用其 Layer A provider。
+  旧会话可能在下一个 turn 把新占位目录视为额外目录，这是已知副作用，而不是二次迁移。
 - **Electron Node ↔ Linux Node V8 兼容由默认配置处理**：未配置时 rc.4
   `dsh-exec-host` 的 `node:v8` 帧可能因 Windows Electron Host 与官方 Linux
   Node V8 不一致而失败。插件提供 `environment-wsl-config.daemonRuntime:
@@ -447,7 +451,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   真机仅验证 Windows x64 + Ubuntu + linux-x64，其他发行版、架构与 Desktop
   升级场景仍需验证。最新真机向导在已有缓存上显示“运行环境已就绪”，但完整首次
   下载进度与失败重试的真实桌面路径仍待专项验收。
-- **2026-12-20 真机验证了实验模式的核心闭环**：实验组合注册 `wsl-ubuntu`；
+- **2026-12-20 真机验证了 Layer B 的核心闭环**：Layer B 组合注册 `wsl-ubuntu`；
   向导创建占位/工作区/会话并绑定 host；`bash pwd/hostname/ls` 经匹配的
   Electron daemon 执行，实际创建并运行 `hello.py`；右侧工作区文件树显示
   真实 `/home/...` 路径，可列出并预览文件，cold session 有 marker 路径回退。
@@ -455,14 +459,14 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   `hello.py` 预览标签副标题为真实 `/home/andy/Tests/remote-wsl/hello.py`；
   `Ctrl+P` 立即发现 WSL 新文件并预览，删除后已打开文件自动显示不存在且
   搜索列表移除；向导提交同一目录复用唯一工作区、显示阶段与就绪状态、成功后
-  自动打开新实验会话，新会话 header 仍为 `wsl-exec-host` 且绑定日志正确。
+  自动打开新 Layer B 会话，新会话 header 仍为 `wsl-exec-host` 且绑定日志正确。
   预览元数据映射只在客户端 `file` resource provider 做显示转换，不得全局改写
   Host `processPath`（那会破坏 Session/Workspace attach）。外围消费者与多发行版
   仍需继续验收。
 - **部分本地工具不会自动变成远端工具**：`pwsh`、`terminal_open`、桌面控制等
   仅本地 Host 工具在绑定 `wsl-ubuntu` 的会话中会被拒绝，模型应使用 bound
   `bash` 和 host-bound 文件工具。模式菜单仍可能显示其他预设，插件客户端会把
-  占位工作区的创建/选择重定向到实验 preset；把不适用选项从 UI 隐藏仍是待办。
+  占位工作区的创建/选择重定向到 Layer B preset；把不适用选项从 UI 隐藏仍是待办。
 - `run_code`、`lsp` 与 `document_*` 目前 **fail-closed 拒绝**，这是安全边界而不是
   完整功能；`present` 通过路由后的 `ctx.fs` 可用。后台任务、subagent/worktree
   继承和完整终端侧栏尚未与标准 WSL 模式对齐。
@@ -493,8 +497,8 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   因此有 scope 时命令可以用 `ps` 看见同发行版其他进程，这是与 Layer A 会话
   运行时相同的取舍。
 - Full B2–B5 capabilities（后台 jobs、真正远程的 Host-only 工具、subagent/worktree
-  继承、LSP/document、多发行版架构矩阵和默认替代）仍未完成。不能把 Layer B
-  宣称成完整替代 Layer A。
+  继承、LSP/document、多发行版架构矩阵）仍未完成。Layer A 会在这些缺口闭合前继续
+  随包提供；目前不能把 Layer B 宣称成完整替代 Layer A。
 
 - 「WSL 环境」客户端面板会读取 `/api/wsl-env/status` 的可选 `remoteWorkspaces`
   摘要，显示已注册 WSL hosts、Electron 运行环境最后阶段、文件/bound 工具桥接及

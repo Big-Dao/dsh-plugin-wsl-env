@@ -16,6 +16,10 @@ export const POLICY_PATH = "/api/wsl-env/policy";
 export const OPEN_IN_APP_PATH = "/api/wsl-env/open-in-app";
 /** Authenticated mapping view: which Windows drives currently point at WSL roots. */
 export const WINDOWS_PATHS_PATH = "/api/wsl-env/windows-paths";
+/** Workspace migration status: GET reads the mode, POST requests retry or rollback. */
+export const MIGRATIONS_PATH = "/api/wsl-env/migrations";
+/** Placeholder workspace creation for a WSL directory: POST with host and remoteCwd. */
+export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 /** Sidebar panel id and order: below the shipped plugin/schedule entries. */
 export const PANEL_ID = "wsl-env";
 export const PANEL_ORDER = 25;
@@ -25,6 +29,20 @@ export const WINDOWS_FIELD = "windowsWorkspaces";
 /** Settings field listing native Windows directories explicitly approved for WSL mode. */
 export const WSL_WINDOWS_FIELD = "wslWindowsWorkspaces";
 export const UNC_RE = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(?:\\([\s\S]*))?$/i;
+
+/**
+ * Turn a WSL UNC directory into the host handle and POSIX cwd the placeholder
+ * route accepts.
+ * @param {unknown} value - candidate workspace path.
+ * @returns {{ host: string, remoteCwd: string } | undefined} the target, or undefined.
+ */
+export const wslUncToHost = (value) => {
+  const match = UNC_RE.exec(String(value));
+  if (!match?.[1]) return undefined;
+  const rest = (match[2] ?? "").replace(/\\/g, "/").replace(/^\/+|\/+$/gu, "");
+  if (rest.length === 0) return undefined;
+  return { host: `wsl-${match[1]}`, remoteCwd: `/${rest.split("/").filter(Boolean).join("/")}` };
+};
 
 /**
  * The row phases in which a request is still in flight: a list read must

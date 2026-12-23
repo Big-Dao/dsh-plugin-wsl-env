@@ -10,6 +10,27 @@
 
 对应设计：[2026-12-24-layer-b-default-and-migration-design.md](../specs/2026-12-24-layer-b-default-and-migration-design.md)。
 
+## 最终修复轮语义修订（2026-12-24）
+
+最终整分支评审返回的 6 项 Important finding 经用户批准修复，以下语义取代本文与设计 spec
+中较早的对应步骤；其余任务文本保留为历史实施记录。
+
+1. **先持久化再改资源**：候选在 `setResources` 之前以 `pending` 写入 `before`、`after`、
+   `environmentId`、`host`、`remoteCwd`；成功后改 `migrated`，失败改 `failed` 并保留
+   `before`；启动时 reconcile 遗留 `pending`，未解决 pending 时不得写新的 `completedAt`。
+2. **官方 bundle 缺失仍保留服务**：`execHostOption`/`execHosts` 不作为 required inject；
+   无 bundle 时自动迁移不运行，但服务仍挂载，status/rollback/CLI 队列可用，retry 请求保留，
+   启动不空等 WSL host；面板显示 bundle 引导并保留回滚。
+3. **缩小 skipped 范围**：只有含至少一个 WSL UNC 目录资源的工作区进入判定；完全不含 WSL
+   的工作区归为 `notApplicable`，不写 journal、不计入 doctor/面板告警。旧版本留下的普通
+   Windows skipped/failed 条目在启动时清理。
+4. **handle 大小写不敏感**：planner 与 entry/bind/browse/prepare 路由按大小写不敏感解析到
+   注册的规范 handle（精确匹配优先，歧义明确拒绝）；客户端仍可发送原始 distro。
+5. **真实 registry 集成与崩溃续跑**：新增真实 `@deepseek-ai/dsh-workspace` 的
+   `WorkspaceRegistry` + 存储域 + 临时存储集成测试，以及恢复 `pending` 的崩溃续跑测试。
+6. **面板 rolledBack 再次迁移**：`rolledBack` 条目提供“再次迁移”按钮，复用 retry 路由；
+   状态不可用或 bundle 缺失时优先显示 bundle 引导/路由错误，保留回滚按钮。
+
 ## Global Constraints
 
 - `engines.dsh` 与所有 `@deepseek-ai/dsh-*` peer 下限保持 `>=0.4.0-alpha.1`；开发依赖精确到 `0.4.0-alpha.1`，Cordis 为 `4.2.2-alpha.3`。

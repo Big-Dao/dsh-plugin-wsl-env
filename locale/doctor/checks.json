@@ -228,6 +228,8 @@
   { "id": "config.migration", "field": "title", "en": "Layer B migration", "zh": "Layer B 迁移" },
   { "id": "config.migration", "field": "detail", "en": "no Layer A workspace migration journal yet", "zh": "尚无 Layer A 工作区迁移日志" },
   { "id": "config.migration", "field": "detail", "en": "the workspace migration journal is unreadable", "zh": "工作区迁移日志不可读" },
+  { "id": "config.migration", "field": "detail", "en": "migrated {migrated}, skipped {skipped}, failed {failed}, rolled back {rolledBack}, pending {pending} — {reasons}", "zh": "已迁移 {migrated}，已跳过 {skipped}，已失败 {failed}，已回滚 {rolledBack}，待处理 {pending} —— {reasons}" },
+  { "id": "config.migration", "field": "detail", "en": "migrated {migrated}, skipped {skipped}, failed {failed}, rolled back {rolledBack}, pending {pending}", "zh": "已迁移 {migrated}，已跳过 {skipped}，已失败 {failed}，已回滚 {rolledBack}，待处理 {pending}" },
   { "id": "config.migration", "field": "detail", "en": "migrated {migrated}, skipped {skipped}, failed {failed}, rolled back {rolledBack} — {reasons}", "zh": "已迁移 {migrated}，已跳过 {skipped}，已失败 {failed}，已回滚 {rolledBack} —— {reasons}" },
   { "id": "config.migration", "field": "detail", "en": "migrated {migrated}, skipped {skipped}, failed {failed}, rolled back {rolledBack}", "zh": "已迁移 {migrated}，已跳过 {skipped}，已失败 {failed}，已回滚 {rolledBack}" },
   { "id": "config.migration", "field": "remedy", "en": "open the WSL Environment panel to retry skipped/failed workspaces, or run dsh-wsl-migrate retry <workspaceId>", "zh": "打开 WSL 环境面板重试跳过或失败的工作区，或运行 dsh-wsl-migrate retry <workspaceId>" },

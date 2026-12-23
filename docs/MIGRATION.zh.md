@@ -50,26 +50,41 @@ Layer A（`标准模式（WSL 兼容）`，preset `wsl`）继续服务已有会�
 - **新建工作区**：客户端包装 `workspaces.create`。在 `defaultMode` 为 `b` 且官方
   Execution Host bundle 可用时，通过常规「添加工作区」加入的 WSL 目录会创建为
   Layer B 占位工作区；`defaultMode: a` 或缺少该 bundle 时保持 Layer A。
-- **首次启动一次性迁移**：加载时等待 WSL execution host 至多约 15 秒，然后把符合条件
-  的旧 Layer A 工作区迁移一次。条件是默认环境恰好只有一个目录资源、该路径是
-  `\\wsl.localhost\...` 或 `\\wsl$\...` 下位于发行版根目录之下且末段合法的目录、
-  对应 `wsl-<distro>` handle 已注册，且占位创建成功。其余工作区以 `skipped` 或
-  `failed` 连同原因记入 journal，继续保留 Layer A 资源；这些条目不会被自动重试。
-- **Journal**：结果写入
-  `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json`。即使存在 skipped/failed，
-  本次运行也会写入 `completedAt`，因此后续启动不会再次尝试；手动 retry / rollback
-  请求写入同目录的 `workspace-migration-requests.json`。
+- **首次启动一次性迁移**：加载时等待 WSL execution host 至多约 15 秒（未启用官方
+  Execution Host bundle 时不等待），然后把符合条件的旧 Layer A 工作区迁移一次。
+  只有至少包含一个 `\\wsl.localhost\...` 或 `\\wsl$\...` 目录资源的 WSL 相关工作区
+  才进入判定；完全不涉及 WSL 的工作区归为 `notApplicable`，不写入 journal，不计入
+  doctor/面板告警。迁移条件是默认环境恰好只有一个目录资源、该路径是位于发行版根目录
+  之下且末段合法的 WSL UNC 目录、对应 `wsl-<distro>` handle 已注册（按大小写不敏感
+  匹配到规范 handle；多个大小写变体同时注册且无精确匹配时明确跳过），且占位创建成功。
+  涉及 WSL UNC 但不满足条件的其余工作区以 `skipped` 或 `failed` 连同原因记入 journal，
+  继续保留 Layer A 资源；这些条目不会被自动重试。
+- **Journal 与崩溃续跑**：结果写入
+  `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json`。每个候选在调用
+  `setResources` 改写默认环境之前，先把 `before`、目标 `after`、`environmentId`、
+  `host`、`remoteCwd` 以显式 `pending` 状态原子写入 journal；写入成功后才改成
+  `migrated`，失败则改成 `failed` 并保留 `before`。启动时按当前环境资源对照遗留的
+  `pending` 条目：已到 `after` 则提升为 `migrated` 并保留回滚依据；仍停在 `before`
+  或资源已变化则标记 `failed` 并保留原因；环境不可读时保持 `pending` 供下次启动继续
+  reconcile。存在未解决的 `pending` 时不会写入新的 `completedAt`。面板会显示待处理
+  项，doctor 对其记 `warn`。手动 retry / rollback 请求写入同目录的
+  `workspace-migration-requests.json`。
 - **旧会话保持 Layer A**：迁移只改写默认环境的目录资源，不改 session log、header 或
   `agentPreset`，旧 Layer A 会话继续按 Layer A 运行。已知副作用：旧会话可能在下一个
   turn 把新占位目录视为额外目录。
-- **状态、重试与回滚**：WSL 环境面板的迁移卡片显示已迁移/跳过/失败计数及原因；
+- **状态、重试与回滚**：WSL 环境面板的迁移卡片显示已迁移/跳过/失败/待处理计数及原因，
+  为 `migrated` 提供回滚、为 `skipped`/`failed` 提供重试、为 `rolledBack` 提供「再次
+  迁移」；未启用官方 bundle 时卡片仍可读取状态并显示启用 bundle 的引导，已迁移工作区
+  仍可回滚，CLI 队列中的 rollback 请求仍会被消费，retry 请求保留在队列中等待 bundle
+  可用；
   `dsh-wsl-migrate list` 打印 journal，`dsh-wsl-migrate retry <workspaceId>` 与
   `dsh-wsl-migrate rollback <workspaceId>` 只写入请求队列，在下次启动 DeepSeek Harness
   时生效。同样的操作也通过 `GET /api/wsl-env/migrations`、
   `POST /api/wsl-env/migrations/retry`、`POST /api/wsl-env/migrations/rollback`
   提供；重试时若在等待窗口内没有就绪的 WSL host，路由返回 503 与稳定 code
-  `WORKSPACE_MIGRATION_BUSY`。回滚只恢复默认环境原先的目录资源，不删除占位 marker
-  与占位目录。
+  `WORKSPACE_MIGRATION_BUSY`；未启用官方 bundle 时重试返回 503 与稳定 code
+  `WORKSPACE_MIGRATION_BUNDLE_UNAVAILABLE`，不会静默丢弃已入队的请求。回滚只恢复默认
+  环境原先的目录资源，不删除占位 marker 与占位目录。
 - **退出路径**：`autoMigrate: false` 关闭自动批量迁移，但新工作区仍创建为 Layer B；
   `defaultMode: a` 是操作员的紧急回退，同时禁用透明转 Layer B 与自动迁移。面板与 CLI
   的手动 retry / rollback 仍然可用。

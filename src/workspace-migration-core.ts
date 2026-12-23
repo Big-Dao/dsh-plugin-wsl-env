@@ -1,11 +1,14 @@
 /**
  * Layer A → Layer B workspace migration: run the planned placeholder
- * migrations once, record each outcome in the journal, and roll a migrated
- * workspace back to its original directory resources.
+ * migrations once, record each outcome in the journal, reconcile a crash
+ * between the persisted `pending` entry and the workspace write, and roll a
+ * migrated workspace back to its original directory resources.
  *
  * @module dsh-plugin-wsl-env/workspace-migration-core
  */
+import { realpathSync } from "node:fs";
 import type { EnvironmentId, EnvironmentResource, WorkspaceRegistry } from "@deepseek-ai/dsh-workspace";
+import { isWslUnc } from "./paths.js";
 import { createRemoteWorkspacePlaceholder } from "./remote-workspace-entry.js";
 import { resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { planWorkspaceMigrations, type MigrationWorkspaceInput } from "./workspace-migration-plan.js";
@@ -15,6 +18,7 @@ import {
   readMigrationJournal,
   writeMigrationJournal,
   workspaceMigrationPaths,
+  type WorkspaceMigrationEntry,
   type WorkspaceMigrationJournal,
   type WorkspaceMigrationPaths,
   type WorkspaceMigrationResource,
@@ -50,12 +54,147 @@ export interface WorkspaceMigrationResult {
   readonly failed: readonly string[];
 }
 
+const dirResources = (
+  resources: readonly EnvironmentResource[] | undefined,
+): WorkspaceMigrationResource[] => (resources ?? []).flatMap((resource) => (
+  resource.kind === "dir" ? [{ kind: "dir" as const, path: resource.path }] : []
+));
+
+function samePath(left: string, right: string): boolean {
+  if (left === right) return true;
+  // The real registry stores an `fs.realpath` canonical directory, so a
+  // symlinked store can make its resource spelling differ from the planned
+  // placeholder path. Compare physical paths before calling it a conflict.
+  try {
+    return realpathSync(left) === realpathSync(right);
+  } catch {
+    return false;
+  }
+}
+
+function sameResources(
+  left: readonly WorkspaceMigrationResource[] | undefined,
+  right: readonly WorkspaceMigrationResource[] | undefined,
+): boolean {
+  if (left === undefined || right === undefined || left.length !== right.length) return false;
+  return left.every((resource, index) => {
+    const other = right[index];
+    return other !== undefined && other.kind === resource.kind && samePath(other.path, resource.path);
+  });
+}
+
+/**
+ * Resolve journal entries left in `pending` by a crash or a failed write.
+ * The current workspace environment is authoritative:
+ * - resources already at `after` mean the workspace write succeeded but the
+ *   migration state update did not; promote to `migrated` and keep `before`
+ *   for rollback;
+ * - resources still at `before` mean the write never landed; mark `failed`
+ *   with a retry reason;
+ * - anything else is a conflict, marked `failed` with its reason;
+ * - an unreadable environment leaves the entry `pending` so a later startup
+ *   can retry the reconciliation instead of losing the rollback basis.
+ * @param runtime - host services supplying environment reads.
+ * @param entries - journal entries loaded from disk.
+ * @param stamp - ISO timestamp for entries this pass changes.
+ * @returns the reconciled entries and whether anything changed.
+ */
+function reconcilePendingEntries(
+  runtime: WorkspaceMigrationRuntime,
+  entries: Readonly<Record<string, WorkspaceMigrationEntry>>,
+  stamp: string,
+): { entries: Record<string, WorkspaceMigrationEntry>; changed: boolean } {
+  const next: Record<string, WorkspaceMigrationEntry> = { ...entries };
+  let changed = false;
+  for (const [workspaceId, entry] of Object.entries(next)) {
+    if (entry.state !== "pending") continue;
+    let current: WorkspaceMigrationResource[] | undefined;
+    try {
+      const environment = runtime.workspaceRegistry.environments.get(entry.environmentId as EnvironmentId);
+      if (environment !== undefined) current = dirResources(environment.resources);
+    } catch (error) {
+      next[workspaceId] = {
+        ...entry,
+        reason: `could not verify the pending migration: ${error instanceof Error ? error.message : String(error)}`,
+      };
+      changed = true;
+      continue;
+    }
+    if (current === undefined) {
+      next[workspaceId] = {
+        ...entry,
+        state: "failed",
+        reason: "the workspace environment is no longer available",
+        updatedAt: stamp,
+      };
+      changed = true;
+      continue;
+    }
+    if (sameResources(current, entry.after)) {
+      next[workspaceId] = { ...entry, state: "migrated", reason: undefined, updatedAt: stamp };
+      changed = true;
+      continue;
+    }
+    if (sameResources(current, entry.before)) {
+      next[workspaceId] = {
+        ...entry,
+        state: "failed",
+        reason: "migration was interrupted before the workspace was changed; retry to migrate it",
+        updatedAt: stamp,
+      };
+      changed = true;
+      continue;
+    }
+    next[workspaceId] = {
+      ...entry,
+      state: "failed",
+      reason: "the workspace resources changed while the migration was pending",
+      updatedAt: stamp,
+    };
+    changed = true;
+  }
+  return { entries: next, changed };
+}
+
+/**
+ * Drop stale `skipped`/`failed` entries that cannot describe a WSL-related
+ * workspace: an entry whose recorded `before` contains no WSL UNC directory
+ * came from the old planner, which recorded ordinary Windows workspaces. Such
+ * workspaces are `notApplicable` now and must not keep the doctor and panel
+ * warning forever. `migrated`/`rolledBack` (and unresolved `pending`) entries
+ * keep their rollback basis.
+ * @param entries - journal entries to clean.
+ * @returns the cleaned entries and whether anything changed.
+ */
+function pruneStaleEntries(
+  entries: Readonly<Record<string, WorkspaceMigrationEntry>>,
+): { entries: Record<string, WorkspaceMigrationEntry>; changed: boolean } {
+  const next: Record<string, WorkspaceMigrationEntry> = {};
+  let changed = false;
+  for (const [workspaceId, entry] of Object.entries(entries)) {
+    const stale = (entry.state === "skipped" || entry.state === "failed")
+      && !entry.before.some((resource) => isWslUnc(resource.path));
+    if (stale) {
+      changed = true;
+      continue;
+    }
+    next[workspaceId] = entry;
+  }
+  return { entries: next, changed };
+}
+
 /**
  * Migrate eligible Layer A workspaces to their Layer B placeholder, once.
  * A completed journal stops later runs unless `force` is set. A force run
  * retries failed/skipped entries and rolled-back candidates, but it never
  * overwrites an already migrated entry; failures are isolated per workspace
  * and recorded for retry or rollback.
+ *
+ * Each candidate is durably written as `pending` with its `before`, target
+ * `after`, `environmentId`, `host` and `remoteCwd` *before* the environment
+ * write, so a crash or a failed state write still leaves the rollback basis.
+ * Startup reconciles any pending entry from the current environment
+ * resources. `completedAt` is withheld while any pending entry is unresolved.
  * @param runtime - host services supplying workspaces, environments and hosts.
  * @param config - migration switches and the remote-workspace store.
  * @param options - optional paths, clock, id filter and force flag.
@@ -68,12 +207,27 @@ export async function runWorkspaceMigration(
 ): Promise<WorkspaceMigrationResult> {
   const paths = options.paths ?? workspaceMigrationPaths();
   const now = options.now ?? (() => new Date());
-  const empty = { journal: readMigrationJournal(paths.state), migrated: [], skipped: [], failed: [] };
-  if (runtime.execHostOption === undefined) return empty;
-  if (options.force !== true && (!config.autoMigrate || config.defaultMode !== "b")) return empty;
+  const empty = (journal: WorkspaceMigrationJournal | undefined): WorkspaceMigrationResult => ({
+    journal, migrated: [], skipped: [], failed: [],
+  });
   let journal = readMigrationJournal(paths.state);
-  if (journal?.completedAt !== undefined && options.force !== true) return { ...empty, journal };
-  if (journal === undefined) {
+  if (journal !== undefined) {
+    const stamp = now().toISOString();
+    let entries: Record<string, WorkspaceMigrationEntry> = { ...journal.entries };
+    let changed = false;
+    const reconciled = reconcilePendingEntries(runtime, entries, stamp);
+    entries = reconciled.entries;
+    changed = changed || reconciled.changed;
+    const pruned = pruneStaleEntries(entries);
+    entries = pruned.entries;
+    changed = changed || pruned.changed;
+    if (changed) {
+      journal = { ...journal, entries };
+      writeMigrationJournal(paths.state, journal);
+    }
+  } else {
+    if (runtime.execHostOption === undefined) return empty(undefined);
+    if (options.force !== true && (!config.autoMigrate || config.defaultMode !== "b")) return empty(undefined);
     journal = {
       version: WORKSPACE_MIGRATION_STATE_VERSION,
       migrationVersion: WORKSPACE_MIGRATION_VERSION,
@@ -81,15 +235,16 @@ export async function runWorkspaceMigration(
       entries: {},
     };
   }
+  if (runtime.execHostOption === undefined) return empty(journal);
+  if (options.force !== true && (!config.autoMigrate || config.defaultMode !== "b")) return empty(journal);
+  if (journal.completedAt !== undefined && options.force !== true) return empty(journal);
   const inputs: MigrationWorkspaceInput[] = runtime.workspaceRegistry.list().map((workspace) => {
     const environment = runtime.workspaceRegistry.environments.get(workspace.defaultEnvironmentId);
     return {
       workspaceId: String(workspace.id),
       environmentId: String(workspace.defaultEnvironmentId),
       title: workspace.title,
-      resources: (environment?.resources ?? []).filter(
-        (resource): resource is WorkspaceMigrationResource => resource.kind === "dir",
-      ),
+      resources: dirResources(environment?.resources),
     };
   });
   const availableHosts = new Set(runtime.execHosts.list().map((entry) => String(entry.handle)));
@@ -104,7 +259,6 @@ export async function runWorkspaceMigration(
   const migrated: string[] = [];
   const skippedIds: string[] = [];
   const failed: string[] = [];
-  const stamp = now().toISOString();
   for (const skip of skipped) {
     if (!selected(skip.workspaceId)) continue;
     const previous = entries[skip.workspaceId];
@@ -121,7 +275,7 @@ export async function runWorkspaceMigration(
       before: skip.before,
       state: "skipped",
       reason: skip.reason,
-      updatedAt: stamp,
+      updatedAt: now().toISOString(),
     };
     skippedIds.push(skip.workspaceId);
   }
@@ -135,28 +289,33 @@ export async function runWorkspaceMigration(
       || previous.state === "rolledBack"
       || (options.force === true && (previous.state === "failed" || previous.state === "skipped"));
     if (!mayMigrate) continue;
+    const after = [{ kind: "dir" as const, path: candidate.plan.placeholderPath }];
+    const pending: WorkspaceMigrationEntry = {
+      workspaceId: candidate.workspaceId,
+      environmentId: candidate.environmentId,
+      title: candidate.title,
+      before: candidate.before,
+      after,
+      host: candidate.host,
+      remoteCwd: candidate.remoteCwd,
+      state: "pending",
+      updatedAt: now().toISOString(),
+    };
+    // Persist the rollback basis and target before touching the workspace.
+    entries[candidate.workspaceId] = pending;
+    writeMigrationJournal(paths.state, { ...journal, entries });
     try {
-      const created = await createRemoteWorkspacePlaceholder(candidate.plan);
-      const after = [{ kind: "dir" as const, path: created.placeholderPath }];
+      await createRemoteWorkspacePlaceholder(candidate.plan);
       await runtime.workspaceRegistry.environments.setResources(candidate.environmentId as EnvironmentId, after);
       entries[candidate.workspaceId] = {
-        workspaceId: candidate.workspaceId,
-        environmentId: candidate.environmentId,
-        title: candidate.title,
-        before: candidate.before,
-        after,
-        host: candidate.host,
-        remoteCwd: candidate.remoteCwd,
+        ...pending,
         state: "migrated",
         updatedAt: now().toISOString(),
       };
       migrated.push(candidate.workspaceId);
     } catch (error) {
       entries[candidate.workspaceId] = {
-        workspaceId: candidate.workspaceId,
-        environmentId: candidate.environmentId,
-        title: candidate.title,
-        before: candidate.before,
+        ...pending,
         state: "failed",
         reason: error instanceof Error ? error.message : String(error),
         updatedAt: now().toISOString(),
@@ -165,7 +324,10 @@ export async function runWorkspaceMigration(
     }
     writeMigrationJournal(paths.state, { ...journal, entries });
   }
-  const completed = options.force === true ? journal.completedAt : now().toISOString();
+  const hasPending = Object.values(entries).some((entry) => entry.state === "pending");
+  const completed = hasPending
+    ? journal.completedAt
+    : options.force === true ? journal.completedAt : now().toISOString();
   const finalJournal: WorkspaceMigrationJournal = {
     ...journal,
     entries,

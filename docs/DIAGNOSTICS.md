@@ -43,9 +43,10 @@ that the file is broken. Rerun the doctor for a clean answer.
 The `config.migration` check reads the one-shot Layer B migration journal at
 `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json`. It reports
 `info` when no journal exists, `warn` when the journal is unreadable or any
-workspace is `skipped` or `failed`, and `ok` otherwise; the detail carries the
-migrated/skipped/failed/rolled-back counts and up to three skipped or failed
-workspace reasons. Its remedy points to the WSL Environment panel and
+workspace is `skipped`, `failed`, or an unresolved `pending`, and `ok`
+otherwise; the detail carries the migrated/skipped/failed/rolled-back counts
+(plus a `pending` count when any exists) and up to three skipped, failed or
+pending workspace reasons. Its remedy points to the WSL Environment panel and
 `dsh-wsl-migrate retry <workspaceId>`. The migration runs automatically once at
 startup and does not retry skipped or failed workspaces by itself; see
 [MIGRATION.md](MIGRATION.md#layer-b-migration).

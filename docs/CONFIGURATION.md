@@ -44,8 +44,12 @@ placeholders and Sessions and the plugin's "Remote WSL (experimental)" page
 hides itself. With the historical 0.3.0-rc.4 official bundle, whose
 `execHostOption` has no `createWorkspace`, that page remains as a compatibility
 fallback. Without the official bundle, new WSL workspaces stay on Layer A and
-the migration does not run; old Sessions keep using the WSL-ENV interface
-(Layer A). The `environment-wsl-config` row still activates and stays dormant
+automatic migration does not run; old Sessions keep using the WSL-ENV interface
+(Layer A). The `wsl-workspace-migration` row still mounts: its status route
+answers `officialBundleAvailable: false`, the panel shows guidance to enable
+the official bundle, rollback remains available, queued rollback requests are
+still consumed, and queued retry requests stay queued for a later start. The
+`environment-wsl-config` row still activates and stays dormant
 until `execHosts` appears, so it does not block enabling or updating the
 plugin. If the official bundle was already enabled while the plugin was still
 0.40.0, the historical 0.3.0-rc.4 updater can refuse to remove 0.40.0 with
@@ -377,7 +381,7 @@ takes no configuration.
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | Official remote-workspace placeholder store. When non-empty, remote-placeholder sessions record turns, summaries and file diffs with the WSL-hosted `RemoteChangeRecorder`; Host sessions keep the upstream `workspace-changes` recorder. Upstream limits (`timeoutMs`, `outputMaxBytes`, `maxFiles`, `maxFileBytes`, `diffTimeoutMs`) keep their defaults. |
 | `run-code-guard` | `remoteWorkspaceStore` | `''` | Fail-closed denial of `run_code`, `lsp`, `document_*` and `load_workspace_dependencies` for remote-placeholder sessions; `present` works through the routed `ctx.fs`. Host sessions are unchanged. |
-| `wsl-workspace-migration` | `autoMigrate` | `true` (shipped) | Runs the automatic batch migration of old Layer A workspaces once at first launch; `false` disables only that automatic batch, and new workspaces still use Layer B. |
+| `wsl-workspace-migration` | `autoMigrate` | `true` (shipped) | Runs the automatic batch migration of old Layer A workspaces once at first launch; `false` disables only that automatic batch, and new workspaces still use Layer B. The row still mounts without the official bundle so status, rollback and the request queue keep working. |
 | | `defaultMode` | `b` (shipped) | `b` is the default; `a` is the operator's emergency fallback and disables transparent conversion to Layer B and automatic migration. |
 | | `remoteWorkspaceStore` | `''` (shipped) | Same official remote-workspace placeholder store path as `fs-routing` / `subprocess-wsl`. |
 | `auto-preset` | `preset` | `wsl` | Preset to bind when a session workspace is inside a distro. Only an eligible distro directory, or a native Windows directory explicitly approved by the user in the client's prominent consent dialog, may use it; unapproved paths are rewritten to the host preset even when the registry's selected default is `wsl`. Explicit non-WSL choices are preserved. |

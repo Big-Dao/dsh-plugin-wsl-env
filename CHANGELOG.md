@@ -24,13 +24,17 @@ were part of the record.
   placeholders and migrates eligible existing Layer A workspaces once at
   startup. Outcomes are journaled under
   `$DSH_HOME/data/dsh-plugin-wsl-env/workspace-migration.json`; the WSL
-  Environment panel shows migrated/skipped/failed counts and reasons and
-  offers retry/rollback, `dsh-wsl-migrate list|retry <workspaceId>|rollback
+  Environment panel shows migrated/skipped/failed/pending counts and reasons and
+  offers retry/rollback (plus "Migrate again" for rolled-back entries),
+  `dsh-wsl-migrate list|retry <workspaceId>|rollback
   <workspaceId>` queues manual requests for the next start, and the doctor
   adds a `config.migration` check with en/zh copy. The routes
   `GET /api/wsl-env/migrations`, `POST /api/wsl-env/migrations/retry` and
   `POST /api/wsl-env/migrations/rollback` serve the same state, with
-  `503 WORKSPACE_MIGRATION_BUSY` when a retry waits without a ready WSL host.
+  `503 WORKSPACE_MIGRATION_BUSY` when a retry waits without a ready WSL host
+  and `503 WORKSPACE_MIGRATION_BUNDLE_UNAVAILABLE` without the official
+  bundle. Ordinary Windows workspaces are `notApplicable` and are not
+  journaled; WSL handles match case-insensitively.
 
 ### Changed
 
@@ -57,6 +61,25 @@ were part of the record.
 
 ### Fixed
 
+- **Layer B migration durability and compatibility (final review).** Each
+  candidate is durably journaled as `pending` with its `before`, `after`,
+  environment, host and remote cwd before `setResources` runs; a crash or a
+  failed state write is reconciled on the next start so a migrated workspace
+  is promoted (never downgraded to skipped) and rollback keeps its original
+  resources. `completedAt` is withheld while a pending entry is unresolved,
+  and the panel/doctor surface pending entries. The migration row now mounts
+  without the official Execution Host bundle: status reports
+  `officialBundleAvailable: false`, rollback and the CLI rollback queue keep
+  working, queued retries are retained, startup does not wait for a WSL host,
+  and the panel shows bundle guidance while keeping rollback available. Only
+  workspaces with a WSL UNC directory enter the migration decision; ordinary
+  Windows workspaces are `notApplicable`, old stale Windows-only skip entries
+  are pruned, and WSL handles resolve case-insensitively to the canonical
+  registered handle across migration, entry, bind, browse and prepare routes.
+  Rolled-back entries can be migrated again from the panel. Added a real
+  `@deepseek-ai/dsh-workspace` `WorkspaceRegistry` + storage-domain integration
+  test (test-only dev dependencies) covering migration and rollback resource
+  writes, plus pending crash-resume tests.
 - **A WSL folder stays Layer A when the migration route names an unavailable
   official bundle.** A 404 from `/api/wsl-env/migrations` carrying
   `officialBundleAvailable: false` no longer creates a Layer B placeholder; a

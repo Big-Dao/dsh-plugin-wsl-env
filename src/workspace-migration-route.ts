@@ -5,7 +5,11 @@
  *
  * @module dsh-plugin-wsl-env/workspace-migration-route
  */
-import { WorkspaceMigrationBusyError, type WorkspaceMigrationService } from "./workspace-migration.js";
+import {
+  WorkspaceMigrationBundleError,
+  WorkspaceMigrationBusyError,
+  type WorkspaceMigrationService,
+} from "./workspace-migration.js";
 
 export const name = "wsl-workspace-migration-route";
 
@@ -27,6 +31,9 @@ const json = (body: unknown, status = 200): Response => Response.json(body, {
 });
 
 const failure = (error: unknown): Response => {
+  if (error instanceof WorkspaceMigrationBundleError) {
+    return json({ ok: false, code: error.code, error: error.message }, 503);
+  }
   if (error instanceof WorkspaceMigrationBusyError) {
     return json({ ok: false, code: error.code, error: error.message }, 503);
   }

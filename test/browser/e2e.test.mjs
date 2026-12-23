@@ -1242,6 +1242,112 @@ test("the browser panel shows a skipped migration with its reason and retries it
   }
 });
 
+test("the browser panel guides to the bundle and still rolls back without it", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      migration: {
+        ok: true,
+        defaultMode: "b",
+        autoMigrate: true,
+        officialBundleAvailable: false,
+        journal: {
+          version: 1,
+          migrationVersion: 1,
+          startedAt: "2026-12-24T00:00:00.000Z",
+          completedAt: "2026-12-24T00:01:00.000Z",
+          entries: {
+            "w-migrated": {
+              workspaceId: "w-migrated",
+              environmentId: "env-1",
+              title: "migrated-project",
+              before: [{ kind: "dir", path: WSL }],
+              after: [{ kind: "dir", path: REMOTE_PLACEHOLDER }],
+              state: "migrated",
+              updatedAt: "2026-12-24T00:01:00.000Z",
+            },
+            "w-rolled": {
+              workspaceId: "w-rolled",
+              environmentId: "env-2",
+              title: "rolled-back-project",
+              before: [{ kind: "dir", path: WSL }],
+              state: "rolledBack",
+              updatedAt: "2026-12-24T00:01:00.000Z",
+            },
+          },
+        },
+      },
+    });
+    await page.getByText(/Layer B 迁移需要启用官方 Execution Host bundle/u).waitFor({ state: "visible" });
+    const again = page.getByRole("button", { name: "再次迁移", exact: true });
+    await again.waitFor({ state: "visible" });
+    assert.equal(await again.isDisabled(), true, "migrating again waits for the official bundle");
+    await page.getByRole("button", { name: "回滚", exact: true }).click();
+    await page.waitForFunction(() => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const fetches = /** @type {Array<{ url: string, method: string }>} */ (e2e.records.fetches);
+      return fetches.some((entry) => entry.url === "/api/wsl-env/migrations/rollback" && entry.method === "POST");
+    });
+    const recorded = await calls(page);
+    const rollback = recorded.fetches.find((entry) => entry.url === "/api/wsl-env/migrations/rollback");
+    assert.ok(rollback !== undefined, "rollback still posts without the bundle");
+    assert.deepEqual(JSON.parse(rollback.body), { workspaceId: "w-migrated" });
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser panel migrates a rolledBack workspace again", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      migration: {
+        ok: true,
+        defaultMode: "b",
+        autoMigrate: true,
+        officialBundleAvailable: true,
+        journal: {
+          version: 1,
+          migrationVersion: 1,
+          startedAt: "2026-12-24T00:00:00.000Z",
+          completedAt: "2026-12-24T00:01:00.000Z",
+          entries: {
+            "w-rolled": {
+              workspaceId: "w-rolled",
+              environmentId: "env-1",
+              title: "rolled-back-project",
+              before: [{ kind: "dir", path: WSL }],
+              state: "rolledBack",
+              updatedAt: "2026-12-24T00:01:00.000Z",
+            },
+          },
+        },
+      },
+    });
+    const again = page.getByRole("button", { name: "再次迁移", exact: true });
+    await again.waitFor({ state: "visible", timeout: 30000 });
+    assert.equal(await again.isDisabled(), false, "the rolledBack action is enabled when the bundle is available");
+    await again.click();
+    await page.waitForFunction(() => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const fetches = /** @type {Array<{ url: string, method: string }>} */ (e2e.records.fetches);
+      return fetches.some((entry) => entry.url === "/api/wsl-env/migrations/retry" && entry.method === "POST");
+    });
+    const recorded = await calls(page);
+    const retry = recorded.fetches.find((entry) => entry.url === "/api/wsl-env/migrations/retry");
+    assert.ok(retry !== undefined, "the rolledBack entry retried through the existing retry route");
+    assert.deepEqual(JSON.parse(retry.body), { workspaceIds: ["w-rolled"] });
+  } finally {
+    await page.close();
+  }
+});
+
 test("the remote WSL wizard browses, shows runtime progress, and creates a bound remote session", async () => {
   const page = await open();
   try {

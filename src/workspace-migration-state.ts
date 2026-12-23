@@ -6,7 +6,12 @@ import { dirname, join } from "node:path";
 export const WORKSPACE_MIGRATION_VERSION = 1;
 export const WORKSPACE_MIGRATION_STATE_VERSION = 1;
 
-export type WorkspaceMigrationEntryState = "migrated" | "skipped" | "failed" | "rolledBack";
+/**
+ * `pending` means the target resources were durably journaled before the
+ * workspace environment write; a crash can leave it behind until the next
+ * startup reconciles the current resources against `before`/`after`.
+ */
+export type WorkspaceMigrationEntryState = "migrated" | "skipped" | "failed" | "rolledBack" | "pending";
 
 export interface WorkspaceMigrationResource {
   readonly kind: "dir";

@@ -113,6 +113,27 @@ test("doctor reports the migration journal, treats rollback as ok, and localizes
     assert.match(zhRun.stdout, /Layer B 迁移/u);
     assert.match(zhRun.stdout, /已回滚 1/u);
     assert.doesNotMatch(zhRun.stdout, /Layer B migration/u);
+    writeFileSync(state, JSON.stringify({
+      version: 1,
+      migrationVersion: 1,
+      startedAt: "2026-12-24T00:00:00.000Z",
+      entries: {
+        "ws-1": {
+          workspaceId: "ws-1",
+          environmentId: "env-1",
+          title: "project",
+          before: [{ kind: "dir", path: "\\\\wsl.localhost\\Ubuntu\\home\\u\\p" }],
+          after: [{ kind: "dir", path: "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\abc\\project" }],
+          state: "pending",
+          reason: "could not verify the pending migration",
+          updatedAt: "2026-12-24T00:00:00.000Z",
+        },
+      },
+    }));
+    const pending = migrationCheck();
+    assert.equal(pending.status, "warn", "a pending entry warns");
+    assert.match(pending.detail ?? "", /pending 1/u);
+    assert.match(pending.detail ?? "", /ws-1: could not verify the pending migration/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
     disposeDoctorFixture();

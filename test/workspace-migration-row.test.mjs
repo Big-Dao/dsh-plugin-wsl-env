@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apply, WorkspaceMigrationBusyError, WorkspaceMigrationService } from "../lib/workspace-migration.js";
+import { apply, WorkspaceMigrationBundleError, WorkspaceMigrationBusyError, WorkspaceMigrationService } from "../lib/workspace-migration.js";
 import {
   readMigrationJournal, readMigrationRequests, workspaceMigrationPaths,
   writeMigrationJournal, writeMigrationRequests,
@@ -410,6 +410,95 @@ test("a failing queued request is retained while later requests still run", asyn
     await service.start();
     assert.equal(service.status().journal?.entries["ws-1"]?.state, "rolledBack");
     assert.deepEqual(readMigrationRequests(paths.requests), [failedRequest]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("without the official bundle the service still mounts, serves status, and consumes rollback immediately", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wsl-migration-row-"));
+  try {
+    const store = join(root, "store");
+    const paths = workspaceMigrationPaths({ DSH_HOME: root }, root);
+    writeMigrationJournal(paths.state, {
+      version: 1,
+      migrationVersion: 1,
+      startedAt: "2026-12-23T00:00:00.000Z",
+      completedAt: "2026-12-23T00:00:00.000Z",
+      entries: {
+        "ws-1": {
+          workspaceId: "ws-1",
+          environmentId: "env-1",
+          title: "project",
+          before: [{ kind: "dir", path: UNC }],
+          after: [{ kind: "dir", path: join(store, "placeholder") }],
+          state: "migrated",
+          updatedAt: "2026-12-23T00:00:00.000Z",
+        },
+        "ws-2": {
+          workspaceId: "ws-2",
+          environmentId: "env-2",
+          title: "failed-project",
+          before: [{ kind: "dir", path: UNC }],
+          state: "failed",
+          reason: "earlier failure",
+          updatedAt: "2026-12-23T00:00:00.000Z",
+        },
+      },
+    });
+    writeMigrationRequests(paths.requests, [
+      { action: "retry", workspaceId: "ws-2", requestedAt: "2026-12-23T00:00:00.000Z" },
+      { action: "rollback", workspaceId: "ws-1", requestedAt: "2026-12-23T00:00:00.000Z" },
+    ]);
+    // The official bundle owns neither workspaceRegistry nor the route; this
+    // context deliberately has no execHostOption, and the migration must not
+    // wait for the WSL host readiness window.
+    const ctx = fakeCtx({
+      workspaceRegistry: registry("ws-1"),
+      execHosts: { list: () => [{ handle: "wsl-Ubuntu" }] },
+    });
+    const service = new WorkspaceMigrationService(ctx, {
+      autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: store,
+    }, { paths, now: () => new Date("2026-12-24T00:00:00.000Z"), readinessTimeoutMs: 60_000 });
+    const startedAt = Date.now();
+    await service.start();
+    assert.ok(Date.now() - startedAt < 5_000, "start did not wait 15s for a WSL host without the bundle");
+    const status = service.status();
+    assert.equal(status.officialBundleAvailable, false);
+    assert.ok(status.journal !== null, "status still reports the journal");
+    assert.equal(status.journal?.entries["ws-1"]?.state, "rolledBack", "the queued rollback was consumed");
+    assert.deepEqual(readMigrationRequests(paths.requests), [
+      { action: "retry", workspaceId: "ws-2", requestedAt: "2026-12-23T00:00:00.000Z" },
+    ], "the retry request is retained for a later start with the bundle");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the row does not require the official bundle services to inject", async () => {
+  const { inject } = await import("../lib/workspace-migration.js");
+  assert.deepEqual(inject, ["workspaceRegistry"], "execHostOption/execHosts are runtime capabilities, not required injects");
+});
+
+test("a retry without the official bundle fails explicitly without changing the journal", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wsl-migration-row-"));
+  try {
+    const store = join(root, "store");
+    const paths = workspaceMigrationPaths({ DSH_HOME: root }, root);
+    const ctx = fakeCtx({
+      workspaceRegistry: registry("ws-1"),
+      execHosts: { list: () => [{ handle: "wsl-Ubuntu" }] },
+    });
+    const service = new WorkspaceMigrationService(ctx, {
+      autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: store,
+    }, { paths, now: () => new Date("2026-12-24T00:00:00.000Z"), readinessTimeoutMs: 60_000 });
+    await assert.rejects(service.retry(["ws-1"]), (error) => {
+      assert.ok(error instanceof WorkspaceMigrationBundleError);
+      assert.equal(error.code, "WORKSPACE_MIGRATION_BUNDLE_UNAVAILABLE");
+      assert.match(error.message, /official Execution Host bundle/u);
+      return true;
+    });
+    assert.equal(readMigrationJournal(paths.state), undefined, "no migration ran and no journal was created");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

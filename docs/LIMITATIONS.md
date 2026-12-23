@@ -677,14 +677,22 @@ directories proceed.
   plugin's own "Remote WSL (experimental)" page hides itself; on an older rc.4
   bundle without that entry the plugin page remains as a compatibility
   fallback. Without the official bundle, new WSL workspaces stay on Layer A and
-  the migration does not run; old sessions keep using the WSL-ENV interface
-  (Layer A). One session never mixes both execution planes.
+  automatic migration does not run; old sessions keep using the WSL-ENV
+  interface (Layer A). The migration row still mounts to keep status, rollback
+  and the request queue working: `officialBundleAvailable: false` is reported,
+  the panel shows guidance to enable the official bundle, rollback remains
+  available, and retry requests stay queued until the bundle is available. One
+  session never mixes both execution planes.
 - **The migration is one-shot and does not rewrite existing sessions.** It
   changes only the default environment's directory resources; session logs,
   headers and `agentPreset` stay Layer A, so an old Layer A session keeps its
   Layer A providers. That old session can treat the new placeholder directory
   as an extra directory on its next turn — a known side effect, not a second
-  migration.
+  migration. Only workspaces with at least one WSL UNC directory resource enter
+  the migration decision; ordinary Windows workspaces are `notApplicable` and
+  are not journaled or counted by the doctor/panel. `wsl-<distro>` handles
+  match registered canonical handles case-insensitively (exact spelling wins;
+  ambiguous case variants are explicitly skipped).
 - **Electron Node ↔ Linux Node V8 compatibility is handled by the default
   configuration.** Without it, rc.4 `dsh-exec-host` `node:v8` frames can fail
   between Windows Electron Host and official Linux Node. The plugin provides

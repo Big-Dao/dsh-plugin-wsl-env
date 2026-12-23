@@ -82,7 +82,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 
 用着顺手？点个 Star 能让更多在 Windows 上被 PowerShell 折腾的人找到它；遇到问题就运行 `npx -y dsh-plugin-wsl-env --bundle doctor.json` 导出诊断包再开 issue——这条引导也会出现在 doctor 的 READY 行里，全程不收集任何遥测。
 
-**新建 WSL 工作区默认使用 Layer B。** 启用官方 Execution Host bundle 时，通过常规 **添加工作区** 流程添加 WSL 目录会创建 Layer B（`标准模式（WSL）`）工作区；符合条件的旧 Layer A 工作区会在首次启动时一次性迁移。Layer A（`标准模式（WSL 兼容）`）继续用于旧会话，并作为操作员的紧急回退（`defaultMode: a`）。一次性迁移只执行一次，跳过或失败的工作区需要手动重试；详见 [Layer B 迁移](MIGRATION.zh.md#layer-b-迁移)。
+**新建 WSL 工作区默认使用 Layer B。** 启用官方 Execution Host bundle 时，通过常规 **添加工作区** 流程添加 WSL 目录会创建 Layer B（`标准模式（WSL）`）工作区；符合条件的旧 Layer A 工作区会在首次启动时一次性迁移。Layer A（`标准模式（WSL 兼容）`）继续用于旧会话，并作为操作员的紧急回退（`defaultMode: a`）。一次性迁移只执行一次，跳过或失败的工作区需要手动重试，回滚后的工作区可在面板中再次迁移；普通 Windows 工作区不写入迁移日志。未启用官方 bundle 时面板会给出启用引导，回滚仍可用。详见 [Layer B 迁移](MIGRATION.zh.md#layer-b-迁移)。
 
 ## 使用
 

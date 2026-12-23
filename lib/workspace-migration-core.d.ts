@@ -1,10 +1,3 @@
-/**
- * Layer A → Layer B workspace migration: run the planned placeholder
- * migrations once, record each outcome in the journal, and roll a migrated
- * workspace back to its original directory resources.
- *
- * @module dsh-plugin-wsl-env/workspace-migration-core
- */
 import type { WorkspaceRegistry } from "@deepseek-ai/dsh-workspace";
 import { type WorkspaceMigrationJournal, type WorkspaceMigrationPaths } from "./workspace-migration-state.js";
 /** Runtime switches that opt out of or enable the automatic Layer B default. */
@@ -43,6 +36,12 @@ export interface WorkspaceMigrationResult {
  * retries failed/skipped entries and rolled-back candidates, but it never
  * overwrites an already migrated entry; failures are isolated per workspace
  * and recorded for retry or rollback.
+ *
+ * Each candidate is durably written as `pending` with its `before`, target
+ * `after`, `environmentId`, `host` and `remoteCwd` *before* the environment
+ * write, so a crash or a failed state write still leaves the rollback basis.
+ * Startup reconciles any pending entry from the current environment
+ * resources. `completedAt` is withheld while any pending entry is unresolved.
  * @param runtime - host services supplying workspaces, environments and hosts.
  * @param config - migration switches and the remote-workspace store.
  * @param options - optional paths, clock, id filter and force flag.

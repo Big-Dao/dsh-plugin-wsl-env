@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { apply, createWorkspaceMigrationHandlers } from "../lib/workspace-migration-route.js";
-import { WorkspaceMigrationBusyError } from "../lib/workspace-migration.js";
+import { WorkspaceMigrationBundleError, WorkspaceMigrationBusyError } from "../lib/workspace-migration.js";
 
 test("GET returns status and POST delegates retry/rollback", async () => {
   /** @type {Array<[string, unknown]>} */
@@ -92,4 +92,13 @@ test("unavailable service, malformed bodies and service failures keep their stat
   const failed = await handlers.rollback(post("/rollback", "application/json", JSON.stringify({ workspaceId: "ws-1" })));
   assert.equal(failed.status, 500);
   assert.deepEqual(await failed.json(), { ok: false, error: "plain string failure" });
+
+  failure = new WorkspaceMigrationBundleError();
+  const bundle = await handlers.retry(post("/retry", "application/json", JSON.stringify({ workspaceIds: ["ws-1"] })));
+  assert.equal(bundle.status, 503);
+  assert.deepEqual(await bundle.json(), {
+    ok: false,
+    code: "WORKSPACE_MIGRATION_BUNDLE_UNAVAILABLE",
+    error: "workspace migration requires the official Execution Host bundle; enable it and restart DeepSeek Harness",
+  });
 });

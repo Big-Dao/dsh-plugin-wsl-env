@@ -38,8 +38,11 @@ Layer B 现在是 WSL 工作区的默认模式，仍依赖官方 Execution Host 
 时，官方的远程工作区入口负责创建占位和会话，插件的
 「远程 WSL（实验）」入口自动隐藏；启用历史的 0.3.0-rc.4 官方 bundle 时，
 该 bundle 的 `execHostOption` 没有 `createWorkspace`，插件入口作为兼容回退出现。
-未启用官方 bundle 时新 WSL 工作区保持 Layer A，迁移不运行；旧会话继续使用
-WSL-ENV 接口（Layer A）。`environment-wsl-config` 行照常启用，但在 `execHosts`
+未启用官方 bundle 时新 WSL 工作区保持 Layer A，自动迁移不运行；旧会话继续使用
+WSL-ENV 接口（Layer A）。`wsl-workspace-migration` 行仍会挂载：状态路由返回
+`officialBundleAvailable: false`，面板显示启用官方 bundle 的引导，已迁移工作区仍可
+回滚，CLI 队列中的 rollback 请求仍会被消费，retry 请求保留在队列中等待 bundle 可用。
+`environment-wsl-config` 行照常启用，但在 `execHosts`
 出现之前保持休眠，因此不会阻塞插件启用或升级。若插件仍是 0.40.0 时就已启用
 官方 bundle，历史的 0.3.0-rc.4 更新器可能因两版同名的 `exec-host` /
 `tool-exec-host` 行而报 `bundle-in-use`、拒绝移除 0.40.0（2026-12-17 观测）：先停用官方
@@ -286,7 +289,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；非空时远程占位会话的 turn 变更记录、summary 与文件 diff 使用 WSL 内 `RemoteChangeRecorder`，Host 本地会话仍使用上游 `workspace-changes` recorder。其余 `timeoutMs`、`outputMaxBytes`、`maxFiles`、`maxFileBytes`、`diffTimeoutMs` 继续按上游默认值生效。 |
 | `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`lsp`、`document_*` 与 `load_workspace_dependencies`；`present` 通过已路由的 `ctx.fs` 可用。Host 会话不受影响。 |
-| `wsl-workspace-migration` | `autoMigrate` | `true`（shipped） | 首次启动时自动批量迁移旧 Layer A 工作区；设为 false 只关闭自动批量迁移，新工作区仍创建为 Layer B。 |
+| `wsl-workspace-migration` | `autoMigrate` | `true`（shipped） | 首次启动时自动批量迁移旧 Layer A 工作区；设为 false 只关闭自动批量迁移，新工作区仍创建为 Layer B。该行在官方 bundle 缺失时仍挂载，以保留状态、回滚与请求队列服务。 |
 | | `defaultMode` | `b`（shipped） | `b` 为默认；`a` 是操作员紧急回退，禁用透明转 Layer B 与自动迁移。 |
 | | `remoteWorkspaceStore` | `''`（shipped） | 与 `fs-routing` / `subprocess-wsl` 使用同一官方远程工作区占位仓库路径。 |
 | `auto-preset` | `preset` | `wsl` | 会话工作区位于发行版内时绑定的 preset。只有合规的发行版目录，或用户在客户端醒目的同意对话框中明确批准的 Windows 原生目录，才可以使用它；未批准的路径即使注册表选中默认是 `wsl` 也会改用宿主 preset。显式选择的其他非 WSL preset 保持不变。 |

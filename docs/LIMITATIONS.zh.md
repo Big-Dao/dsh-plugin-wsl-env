@@ -437,10 +437,16 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   路由与守卫，不再自带这些官方通用行。新版官方 bundle 自带远程工作区入口，
   插件「远程 WSL（实验）」侧栏入口会自动隐藏；旧版 rc.4 bundle 没有该入口时，
   插件入口作为兼容回退出现。未启用官方 bundle 时新 WSL 工作区保持 Layer A，
-  迁移不运行；旧会话继续使用 WSL-ENV 接口（Layer A）。一个会话不混用两个执行面。
+  自动迁移不运行；旧会话继续使用 WSL-ENV 接口（Layer A）。迁移行仍会挂载以保留状态、
+  回滚与请求队列：`officialBundleAvailable: false` 会显示在状态中，面板给出启用官方
+  bundle 的引导，已迁移工作区仍可回滚，retry 请求留在队列中等待 bundle 可用。
+  一个会话不混用两个执行面。
 - **迁移是一次性的，且不改写已有会话。** 它只改写默认环境的目录资源；session log、
   header 与 `agentPreset` 仍是 Layer A，旧 Layer A 会话继续使用其 Layer A provider。
   旧会话可能在下一个 turn 把新占位目录视为额外目录，这是已知副作用，而不是二次迁移。
+  只有至少包含一个 WSL UNC 目录资源的工作区才进入迁移判定；普通 Windows 工作区归为
+  `notApplicable`，不写入 journal，也不计入 doctor/面板告警。`wsl-<distro>` handle 按
+  大小写不敏感匹配到注册的规范 handle（精确匹配优先，多个歧义变体明确跳过）。
 - **Electron Node ↔ Linux Node V8 兼容由默认配置处理**：未配置时 rc.4
   `dsh-exec-host` 的 `node:v8` 帧可能因 Windows Electron Host 与官方 Linux
   Node V8 不一致而失败。插件提供 `environment-wsl-config.daemonRuntime:

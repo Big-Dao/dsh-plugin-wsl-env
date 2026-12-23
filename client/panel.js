@@ -7,6 +7,7 @@ import {
   IN_FLIGHT,
   checkedLabel,
   messageOf,
+  migrationRequest,
   pluginRequest,
   statusRequest,
 } from "./shared.js";
@@ -14,6 +15,16 @@ import { readAccess } from "./access-store.js";
 import { inspectDirectoryFlowHealth } from "./directory-flow.js";
 import { createPolicyCard } from "./policy-card.js";
 import { styles } from "./ui.js";
+
+/**
+ * The migration route answer: the migration status plus the route's `ok` flag.
+ * @typedef {import("../lib/workspace-migration.js").WorkspaceMigrationStatus & { ok?: boolean, error?: string }} MigrationReply
+ */
+
+/**
+ * The migration status card's state: the route answer plus loading/busy flags.
+ * @typedef {{ phase: "loading" | "ready" | "error", data: MigrationReply | null, busy: boolean }} MigrationState
+ */
 
 /**
  * Bind `WslPanel` to the factory's React runtime and UI primitives.
@@ -53,6 +64,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
     const [notice, setNotice] = useState(/** @type {ClientNotice | null} */ (null));
     const [accessPaths, setAccessPaths] = useState(/** @type {string[] | null} */ (null));
     const [plugin, setPlugin] = useState(/** @type {ClientPluginState} */ ({ phase: "loading" }));
+    const [migration, setMigration] = useState(/** @type {MigrationState} */ ({ phase: "loading", data: null, busy: false }));
     const [remoteHealth, setRemoteHealth] = useState(/** @type {{ hosts?: unknown, runtime?: unknown, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */ (null));
     const alive = useRef(true);
     const requestSeq = useRef(/** @type {Map<string, number>} */ (new Map()));
@@ -110,6 +122,54 @@ export function createWslPanel(react, ui, { useTranslate }) {
       } catch (error) {
         if (!alive.current) return;
         setPlugin((previous) => ({ ...previous, phase: "error", error: messageOf(error) }));
+      }
+    };
+
+    /**
+     * Read the workspace migration status. An unavailable route leaves the
+     * card with its fallback text; the rest of the panel keeps working.
+     */
+    const loadMigration = async () => {
+      try {
+        const answer = await migrationRequest("", "GET", t);
+        if (alive.current) setMigration({ phase: "ready", data: answer, busy: false });
+      } catch {
+        if (alive.current) setMigration({ phase: "error", data: null, busy: false });
+      }
+    };
+
+    /**
+     * Count the journal entries in one state.
+     * @param {import("../lib/workspace-migration-state.js").WorkspaceMigrationJournal | null | undefined} journal - the journal.
+     * @param {string} state - the entry state to count.
+     * @returns {number} the number of matching entries.
+     */
+    const countState = (journal, state) => Object.values(journal?.entries ?? {}).filter((entry) => entry?.state === state).length;
+
+    /**
+     * Run one retry or rollback and reload the status. A failed request
+     * surfaces an error notice and clears the busy flag, so the button never
+     * goes silent.
+     * @param {"retry" | "rollback"} action - the action to run.
+     * @param {string} workspaceId - the workspace entry to retry or roll back.
+     */
+    const actMigration = async (action, workspaceId) => {
+      setNotice(null);
+      setMigration((previous) => ({ ...previous, busy: true }));
+      try {
+        const answer = action === "retry"
+          ? await migrationRequest("/retry", "POST", t, { workspaceIds: [workspaceId] })
+          : await migrationRequest("/rollback", "POST", t, { workspaceId });
+        if (!alive.current) return;
+        if (answer?.ok !== true) {
+          setNotice({ kind: "error", text: t("migration.unavailable") });
+          return;
+        }
+        await loadMigration();
+      } catch {
+        if (alive.current) setNotice({ kind: "error", text: t("migration.unavailable") });
+      } finally {
+        if (alive.current) setMigration((previous) => ({ ...previous, busy: false }));
       }
     };
 
@@ -267,6 +327,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
       void loadDistros(true);
       void loadAccessPaths();
       void loadPlugin();
+      void loadMigration();
     }, []);
 
     /**
@@ -553,6 +614,24 @@ export function createWslPanel(react, ui, { useTranslate }) {
             h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("plugin.helpSummary")),
             h("div", { style: styles.hint }, t("plugin.help")),
           ),
+        ),
+        h(
+          Card,
+          { title: t("card.migration") },
+          migration.phase === "error" || migration.data?.ok !== true
+            ? h("div", { style: styles.hint }, t("migration.unavailable"))
+            : h("div", null,
+              h("div", { style: styles.detail }, t("migration.summary", {
+                migrated: countState(migration.data?.journal, "migrated"),
+                skipped: countState(migration.data?.journal, "skipped"),
+                failed: countState(migration.data?.journal, "failed"),
+              })),
+              Object.values(migration.data?.journal?.entries ?? {}).map((entry) => h("div", { key: entry.workspaceId, style: styles.detail },
+                `${entry.title} — ${entry.state}${entry.reason === undefined ? "" : `: ${entry.reason}`}`,
+                entry.state === "migrated" ? h(Btn, { label: t("migration.rollback"), small: true, disabled: migration.busy, onClick: () => { void actMigration("rollback", entry.workspaceId); } }) : null,
+                entry.state === "skipped" || entry.state === "failed" ? h(Btn, { label: t("migration.retry"), small: true, disabled: migration.busy, onClick: () => { void actMigration("retry", entry.workspaceId); } }) : null,
+              )),
+            ),
         ),
         h(
           Card,

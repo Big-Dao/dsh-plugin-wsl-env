@@ -147,6 +147,17 @@ export const pluginRequest = (query, method = "GET", t) => jsonRequest(PLUGIN_UP
  */
 export const policyRequest = (query, method = "GET", t, body) => jsonRequest(POLICY_PATH, query, method, t, body);
 
+/**
+ * The workspace migration route: GET reads the status; POST retries or rolls
+ * back one entry.
+ * @param {string} suffix - the action suffix (`/retry`, `/rollback`), or empty.
+ * @param {string} [method] - `GET` to read, `POST` to act.
+ * @param {ClientTranslate} [t] - localizes the transport fallback.
+ * @param {unknown} [body] - optional JSON body sent on write methods.
+ * @returns {Promise<import("../lib/workspace-migration.js").WorkspaceMigrationStatus & { ok?: boolean, error?: string }>} the decoded body.
+ */
+export const migrationRequest = (suffix, method, t, body) => jsonRequest(`${MIGRATIONS_PATH}${suffix}`, "", method, t, body);
+
 // ── Access-mode records ────────────────────────────────────────────────
 // The choice lives in the auto-preset row so the host can honor it without
 // a plugin-specific client Remote (the Client Remote assembly fixes its

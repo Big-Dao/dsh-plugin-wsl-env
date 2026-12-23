@@ -72,6 +72,7 @@
   var statusRequest = (query, method = "GET", t) => jsonRequest(STATUS_PATH, query, method, t);
   var pluginRequest = (query, method = "GET", t) => jsonRequest(PLUGIN_UPDATE_PATH, query, method, t);
   var policyRequest = (query, method = "GET", t, body) => jsonRequest(POLICY_PATH, query, method, t, body);
+  var migrationRequest = (suffix, method, t, body) => jsonRequest(`${MIGRATIONS_PATH}${suffix}`, "", method, t, body);
   var accessViewOf = (describe) => {
     if (!describe || describe.ok !== true) return void 0;
     const value = describe.value;
@@ -210,6 +211,11 @@
     "card.plugin": "Plugin version",
     "card.env": "Distros & environment",
     "card.access": "Windows-access workspaces",
+    "card.migration": "Workspace mode migration",
+    "migration.summary": "Migrated: {migrated}, skipped: {skipped}, failed: {failed}.",
+    "migration.retry": "Retry skipped",
+    "migration.rollback": "Rollback",
+    "migration.unavailable": "Workspace migration status is unavailable.",
     "btn.refresh": "Refresh",
     "btn.refreshing": "Refreshing…",
     "btn.clearAll": "Clear all",
@@ -516,6 +522,8 @@
     "check.config.preset-trap.desc": "Preset/include nesting that can silently shadow plugin rows.",
     "check.config.wslconfig.title": ".wslconfig",
     "check.config.wslconfig.desc": "The global Windows .wslconfig settings affecting the distro.",
+    "check.config.migration.title": "Layer B migration",
+    "check.config.migration.desc": "Whether old Layer A workspaces were migrated to Layer B.",
     "check.agent.native.title": "Native agent",
     "check.agent.native.desc": "Whether the native resident agent binary is usable for this arch.",
     "check.agent.cache.title": "Agent cache",
@@ -683,6 +691,11 @@
     "card.plugin": "插件版本",
     "card.env": "发行版与环境状态",
     "card.access": "Windows 访问工作区",
+    "card.migration": "工作区模式迁移",
+    "migration.summary": "已迁移：{migrated}，跳过：{skipped}，失败：{failed}。",
+    "migration.retry": "重试跳过项",
+    "migration.rollback": "回滚",
+    "migration.unavailable": "工作区迁移状态不可用。",
     "btn.refresh": "刷新",
     "btn.refreshing": "刷新中…",
     "btn.clearAll": "清除全部",
@@ -989,6 +1002,8 @@
     "check.config.preset-trap.desc": "检查是否存在写错位置而被 loader 忽略的嵌套行覆盖。",
     "check.config.wslconfig.title": ".wslconfig 全局配置",
     "check.config.wslconfig.desc": "Windows 用户目录下的全局 WSL 虚拟机配置。",
+    "check.config.migration.title": "Layer B 迁移",
+    "check.config.migration.desc": "旧 Layer A 工作区是否已迁移到 Layer B。",
     "check.agent.native.title": "原生 Agent 程序",
     "check.agent.native.desc": "当前 CPU 架构对应的原生常驻 Agent 二进制是否存在。",
     "check.agent.cache.title": "Agent 本地缓存",
@@ -3019,6 +3034,10 @@
         /** @type {ClientPluginState} */
         { phase: "loading" }
       );
+      const [migration, setMigration] = useState(
+        /** @type {MigrationState} */
+        { phase: "loading", data: null, busy: false }
+      );
       const [remoteHealth, setRemoteHealth] = useState(
         /** @type {{ hosts?: unknown, runtime?: unknown, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */
         null
@@ -3069,6 +3088,32 @@
         } catch (error) {
           if (!alive.current) return;
           setPlugin((previous2) => ({ ...previous2, phase: "error", error: messageOf(error) }));
+        }
+      };
+      const loadMigration = async () => {
+        try {
+          const answer = await migrationRequest("", "GET", t);
+          if (alive.current) setMigration({ phase: "ready", data: answer, busy: false });
+        } catch {
+          if (alive.current) setMigration({ phase: "error", data: null, busy: false });
+        }
+      };
+      const countState = (journal, state) => Object.values(journal?.entries ?? {}).filter((entry) => entry?.state === state).length;
+      const actMigration = async (action, workspaceId) => {
+        setNotice(null);
+        setMigration((previous2) => ({ ...previous2, busy: true }));
+        try {
+          const answer = action === "retry" ? await migrationRequest("/retry", "POST", t, { workspaceIds: [workspaceId] }) : await migrationRequest("/rollback", "POST", t, { workspaceId });
+          if (!alive.current) return;
+          if (answer?.ok !== true) {
+            setNotice({ kind: "error", text: t("migration.unavailable") });
+            return;
+          }
+          await loadMigration();
+        } catch {
+          if (alive.current) setNotice({ kind: "error", text: t("migration.unavailable") });
+        } finally {
+          if (alive.current) setMigration((previous2) => ({ ...previous2, busy: false }));
         }
       };
       const upgrade = async () => {
@@ -3172,6 +3217,7 @@
         void loadDistros(true);
         void loadAccessPaths();
         void loadPlugin();
+        void loadMigration();
       }, []);
       const check = async (distro) => {
         if (!alive.current || isBusyDistro(distro)) return;
@@ -3384,6 +3430,30 @@
               null,
               h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("plugin.helpSummary")),
               h("div", { style: styles.hint }, t("plugin.help"))
+            )
+          ),
+          h(
+            Card,
+            { title: t("card.migration") },
+            migration.phase === "error" || migration.data?.ok !== true ? h("div", { style: styles.hint }, t("migration.unavailable")) : h(
+              "div",
+              null,
+              h("div", { style: styles.detail }, t("migration.summary", {
+                migrated: countState(migration.data?.journal, "migrated"),
+                skipped: countState(migration.data?.journal, "skipped"),
+                failed: countState(migration.data?.journal, "failed")
+              })),
+              Object.values(migration.data?.journal?.entries ?? {}).map((entry) => h(
+                "div",
+                { key: entry.workspaceId, style: styles.detail },
+                `${entry.title} — ${entry.state}${entry.reason === void 0 ? "" : `: ${entry.reason}`}`,
+                entry.state === "migrated" ? h(Btn, { label: t("migration.rollback"), small: true, disabled: migration.busy, onClick: () => {
+                  void actMigration("rollback", entry.workspaceId);
+                } }) : null,
+                entry.state === "skipped" || entry.state === "failed" ? h(Btn, { label: t("migration.retry"), small: true, disabled: migration.busy, onClick: () => {
+                  void actMigration("retry", entry.workspaceId);
+                } }) : null
+              ))
             )
           ),
           h(

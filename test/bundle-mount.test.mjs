@@ -63,6 +63,7 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env/update-check",
   "dsh-plugin-wsl-env/windows-paths",
   "dsh-plugin-wsl-env/workspace-changes-wsl",
+  "dsh-plugin-wsl-env/workspace-migration",
   "dsh-plugin-wsl-env/wsl-doctor-command",
   "dsh-plugin-wsl-env/worktree-grants",
 ];
@@ -163,6 +164,8 @@ check("every inserted row imports, applies and stays active", async () => {
         provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: "/" }), registerWritableRoot: () => () => {} });
         provide("execHosts", { list: () => [], handle: (/** @type {string} */ name) => name, register: () => () => {} });
         provide("toolExecHosts", { selectionOf: () => undefined, set: async () => undefined, hosts: () => [] });
+        provide("workspaceRegistry", { list: () => [], environments: { get: () => undefined, setResources: async () => undefined } });
+        provide("execHostOption", {});
 
         provide("agents", { list: () => [] });
         provide("agentPresets", { defaultId: "standard", get: () => undefined });

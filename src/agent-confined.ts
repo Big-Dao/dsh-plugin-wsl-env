@@ -186,10 +186,15 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
   // else is its own truth.
   const realTmpProfile = Boolean(realTmp);
   const realShmProfile = Boolean(realShm ?? realTmpProfile);
-  const key = `${wslPath}\0${distro}\0${policy.mode}\0${policy.workspaceRoot}\0${maskWindowsDrive ? "masked" : "visible"}\0${realTmpProfile ? "real" : "ephemeral"}\0${realShmProfile ? "real" : "ephemeral"}\0${writableRoots.join("\0")}\0${socketMasks.join("\0")}\0${maskInterop ? "interop-masked" : "interop-visible"}\0${JSON.stringify([denyMasks.dirs ?? [], denyMasks.files ?? []])}`;
+  // The list fields are JSON-encoded like the deny masks (the same reason as
+  // `SessionRuntimes.key`): a NUL join let one policy's `writableRoots` tail
+  // continue as another's `socketMasks`, and the second policy's commands ran
+  // on the first policy's resident. The root is keyed in the spelling the
+  // profile binds.
+  const linuxRoot = toLinuxPath(policy.workspaceRoot);
+  const key = `${wslPath}\0${distro}\0${policy.mode}\0${linuxRoot}\0${maskWindowsDrive ? "masked" : "visible"}\0${realTmpProfile ? "real" : "ephemeral"}\0${realShmProfile ? "real" : "ephemeral"}\0${JSON.stringify(writableRoots)}\0${JSON.stringify(socketMasks)}\0${maskInterop ? "interop-masked" : "interop-visible"}\0${JSON.stringify([denyMasks.dirs ?? [], denyMasks.files ?? []])}`;
   let agent = confinedAgents.get(key);
   if (agent === undefined) {
-    const linuxRoot = toLinuxPath(policy.workspaceRoot);
     /** The root-creating checklist, run at most once per resident instance. */
     let checklist: Promise<void> | undefined;
     const prepareRoot = (): Promise<undefined> => {

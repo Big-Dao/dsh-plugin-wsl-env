@@ -2790,6 +2790,54 @@ check("spawnSpec pins the host cwd, WSL_UTF8, and the managed WSLENV translation
   assert.equal(specified.env?.DSH_HOME, "C:\\Users\\x", "the value itself travels untouched");
 });
 
+check("a confined one-shot launch carries its environment as bwrap --setenv and imports nothing through WSLENV", () => {
+  const { executor } = makeExecutor({ forwardEnv: ["MY_TOOL_HOME"] });
+  const config = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (executor.config));
+  for (const key of ["maxSpillBytes", "maxOutputBytes", "timeoutMs", "hostCwd"]) {
+    config[key] = { get: () => (key === "hostCwd" ? "C:\\Windows" : 1024) };
+  }
+  process.env.MY_TOOL_HOME = "/opt/tool";
+  try {
+    const spawnRequest = /** @type {ShellExecSpec} */ (/** @type {unknown} */ ({
+      workdir: WORKSPACE,
+      env: { DSH_HOME: "C:\\Users\\x", PATH: "/mnt/c/tools/bin:/usr/bin", LD_PRELOAD: "/tmp/x.so" },
+    }));
+    const argv = ["wsl.exe", "-d", DISTRO, "--cd", "/home/andy/proj", "--exec", "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--", "sh", "-lc", "true"];
+    const specified = /** @type {{ argv: string[], env?: Record<string, string> } } */ (/** @type {unknown} */ (executor.spawnSpec(spawnRequest, argv, 4096, new AbortController().signal)));
+    const separator = specified.argv.indexOf("--");
+    assert.ok(separator > 0, "the separator survives");
+    const setenv = new Map();
+    specified.argv.slice(0, separator).forEach((arg, index, all) => { if (arg === "--setenv") setenv.set(String(all[index + 1]), String(all[index + 2])); });
+    assert.equal(setenv.get("DSH_HOME"), "/mnt/c/Users/x", "the managed fact is translated in place of WSLENV's /p flag");
+    assert.equal(setenv.get("MY_TOOL_HOME"), "/opt/tool", "the forwarded host name rides inside the sandbox");
+    assert.equal(setenv.has("PATH") || setenv.has("LD_PRELOAD"), false, "PATH and LD_PRELOAD never name the program that builds the sandbox");
+    assert.equal(specified.argv.slice(0, separator).filter((arg) => arg === "--setenv").length, setenv.size, "every --setenv pair is a two-word pair");
+    assert.equal(specified.env?.WSLENV, "", "nothing is imported outside the namespace: wsl.exe hands bwrap a bare environment");
+    assert.equal(specified.env?.WSL_UTF8, "1", "the diagnostics encoding stays pinned");
+    assert.deepEqual(specified.argv.slice(separator), ["--", "sh", "-lc", "true"], "the command after the separator is untouched");
+    // An unconfined launch keeps the WSLENV import: there is no bwrap to hand the variables to.
+    const plain = /** @type {{ env?: Record<string, string> } } */ (/** @type {unknown} */ (executor.spawnSpec(spawnRequest, ["wsl.exe", "-d", DISTRO, "--exec", "sh", "-lc", "true"], 4096, new AbortController().signal)));
+    assert.equal(plain.env?.WSLENV, "NO_COLOR:TERM:PAGER:GIT_PAGER:DSH_HOME/p", "the plain launch still imports its forwarded names");
+    // Even when an operator puts LD_PRELOAD or PATH in forwardEnv, a confined
+    // one-shot moves them into bwrap --setenv inside the namespace and leaves
+    // WSLENV empty so wsl.exe never applies them to bwrap itself.
+    const { executor: riskExec } = makeExecutor({ forwardEnv: ["MY_TOOL_HOME", "LD_PRELOAD", "PATH"] });
+    const riskConfig = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (riskExec.config));
+    for (const key of ["maxSpillBytes", "maxOutputBytes", "timeoutMs", "hostCwd"]) {
+      riskConfig[key] = { get: () => (key === "hostCwd" ? "C:\\Windows" : 1024) };
+    }
+    const riskSpec = /** @type {{ argv: string[], env?: Record<string, string> } } */ (/** @type {unknown} */ (riskExec.spawnSpec(spawnRequest, argv, 4096, new AbortController().signal)));
+    const riskSep = riskSpec.argv.indexOf("--");
+    const riskSetenv = new Map();
+    riskSpec.argv.slice(0, riskSep).forEach((arg, index, all) => { if (arg === "--setenv") riskSetenv.set(String(all[index + 1]), String(all[index + 2])); });
+    assert.equal(riskSetenv.get("PATH"), "/mnt/c/tools/bin:/usr/bin", "forwarded PATH rides inside the namespace via --setenv");
+    assert.equal(riskSetenv.get("LD_PRELOAD"), "/tmp/x.so", "forwarded LD_PRELOAD rides inside the namespace via --setenv");
+    assert.equal(riskSpec.env?.WSLENV, "", "WSLENV stays empty so wsl.exe never applies them outside to bwrap");
+  } finally {
+    delete process.env.MY_TOOL_HOME;
+  }
+});
+
 check("a confined background process carries the sandbox facts of its policy", async () => {
   const { executor, agent } = makeExecutor();
   // The command is denied by bwrap: a non-zero exit and the denial dialect on

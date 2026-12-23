@@ -225,6 +225,12 @@
   { "id": "config.deprecated", "field": "title", "en": "Deprecated keys", "zh": "已弃用键" },
   { "id": "config.deprecated", "field": "detail", "en": "no profile layers under {dir} to scan", "zh": "{dir} 下没有可扫描的 profile 层" },
   { "id": "config.deprecated", "field": "detail", "en": "{n} profile patch(es) scanned, none carry retired keys", "zh": "扫描了 {n} 个 profile 补丁，均未携带已弃用键" },
+  { "id": "config.migration", "field": "title", "en": "Layer B migration", "zh": "Layer B 迁移" },
+  { "id": "config.migration", "field": "detail", "en": "no Layer A workspace migration journal yet", "zh": "尚无 Layer A 工作区迁移日志" },
+  { "id": "config.migration", "field": "detail", "en": "the workspace migration journal is unreadable", "zh": "工作区迁移日志不可读" },
+  { "id": "config.migration", "field": "detail", "en": "migrated {migrated}, skipped {skipped}, failed {failed}, rolled back {rolledBack} — {reasons}", "zh": "已迁移 {migrated}，已跳过 {skipped}，已失败 {failed}，已回滚 {rolledBack} —— {reasons}" },
+  { "id": "config.migration", "field": "detail", "en": "migrated {migrated}, skipped {skipped}, failed {failed}, rolled back {rolledBack}", "zh": "已迁移 {migrated}，已跳过 {skipped}，已失败 {failed}，已回滚 {rolledBack}" },
+  { "id": "config.migration", "field": "remedy", "en": "open the WSL Environment panel to retry skipped/failed workspaces, or run dsh-wsl-migrate retry <workspaceId>", "zh": "打开 WSL 环境面板重试跳过或失败的工作区，或运行 dsh-wsl-migrate retry <workspaceId>" },
   { "id": "config.preset-trap", "field": "title", "en": "Nested row patches", "zh": "嵌套行补丁" },
 
   { "id": "tools.rg", "field": "title", "en": "rg", "zh": "ripgrep（代码搜索）" },

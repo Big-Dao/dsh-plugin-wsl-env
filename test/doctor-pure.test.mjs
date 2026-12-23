@@ -325,6 +325,12 @@ test("localizeCheckText renders Chinese for the active language and keeps Englis
     assert.match(String(localizeCheckText("distro.dns", "detail", "resolv.conf present (365 bytes) but github.com resolves to 127.0.0.1 — a hosts entry points it at the distro itself; connections to it fail while other names resolve")), /hosts 里有一条把它指向了发行版自己/u, "the redirect warning localizes");
     assert.match(String(localizeCheckText("distro.dns", "remedy", '"getent hosts github.com" names the entry; look for it in C:\\Windows\\System32\\drivers\\etc\\hosts and /etc/hosts, then remove or correct it — see "WSL networking" in docs/CONFIGURATION.md')), /System32\\drivers\\etc\\hosts/u, "the redirect remedy keeps the Windows path verbatim");
     assert.match(String(localizeCheckText("distro.dns", "remedy", 'check the network first; if Windows is online, set "networkingMode=NAT" under [wsl2] in %USERPROFILE%\\.wslconfig and run "wsl.exe --shutdown" — the mode is read when the VM starts, so ending only the distro keeps the broken one; see "WSL networking" in docs/CONFIGURATION.md')), /切回 NAT/u, "the mirrored-mode remedy localizes");
+    assert.equal(localizeCheckText("config.migration", "title", "Layer B migration"), "Layer B 迁移");
+    assert.match(String(localizeCheckText("config.migration", "detail", "no Layer A workspace migration journal yet")), /尚无 Layer A 工作区迁移日志/u);
+    assert.match(String(localizeCheckText("config.migration", "detail", "the workspace migration journal is unreadable")), /工作区迁移日志不可读/u);
+    assert.match(String(localizeCheckText("config.migration", "detail", "migrated 2, skipped 1, failed 1, rolled back 3")), /已迁移 2，已跳过 1，已失败 1，已回滚 3/u);
+    assert.match(String(localizeCheckText("config.migration", "detail", "migrated 1, skipped 1, failed 1, rolled back 0 — ws-1: one directory only; ws-2: failed")), /已迁移 1，已跳过 1，已失败 1，已回滚 0 —— ws-1: one directory only; ws-2: failed/u);
+    assert.match(String(localizeCheckText("config.migration", "remedy", "open the WSL Environment panel to retry skipped/failed workspaces, or run dsh-wsl-migrate retry <workspaceId>")), /WSL 环境面板/u);
   } finally {
     setDoctorLocale("en");
   }

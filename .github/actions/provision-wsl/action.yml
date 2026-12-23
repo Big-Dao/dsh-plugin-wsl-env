@@ -27,10 +27,15 @@ runs:
   using: composite
   steps:
     - shell: pwsh
+      env:
+        PROVISION_DISTRO: ${{ inputs.distro }}
+        PROVISION_USER: ${{ inputs.user }}
+        PROVISION_EXTRA_PACKAGES: ${{ inputs['extra-packages'] }}
       run: |
         $ErrorActionPreference = "Stop"
-        $distro = "${{ inputs.distro }}"
-        $user = "${{ inputs.user }}".Trim()
+        $distro = $env:PROVISION_DISTRO
+        if (-not $distro) { throw "provision-wsl: distro input is required" }
+        $user = if ($env:PROVISION_USER) { $env:PROVISION_USER.Trim() } else { "" }
         if (-not $user) { $user = "wsluser" }
 
         # Run one wsl.exe call under a watchdog. Start-Job gives us a killable
@@ -62,10 +67,11 @@ runs:
 
         $null = Invoke-Wsl @("--install", "-d", $distro, "--no-launch", "--web-download") 900 2
         if ($user -ne "root") {
-          $null = Invoke-Wsl @("-d", $distro, "-u", "root", "--exec", "bash", "-lc", "id -u '$user' >/dev/null 2>&1 || useradd -m -s /bin/bash '$user'") 120 1
-          $null = Invoke-Wsl @("-d", $distro, "-u", "root", "--exec", "bash", "-lc", "printf '[boot]\nsystemd=true\n[user]\ndefault=$user\n' > /etc/wsl.conf") 120 1
+          # Inputs travel as argv/env, never interpolated into the shell text.
+          $null = Invoke-Wsl @("-d", $distro, "-u", "root", "--exec", "bash", "-lc", 'id -u "$1" >/dev/null 2>&1 || useradd -m -s /bin/bash -- "$1"', "_", $user) 120 1
+          $null = Invoke-Wsl @("-d", $distro, "-u", "root", "--exec", "bash", "-lc", 'printf "[boot]\nsystemd=true\n[user]\ndefault=%s\n" "$1" > /etc/wsl.conf', "_", $user) 120 1
         } else {
-          $null = Invoke-Wsl @("-d", $distro, "-u", "root", "--exec", "bash", "-lc", "printf '[boot]\nsystemd=true\n' > /etc/wsl.conf") 120 1
+          $null = Invoke-Wsl @("-d", $distro, "-u", "root", "--exec", "bash", "-lc", 'printf "[boot]\nsystemd=true\n" > /etc/wsl.conf') 120 1
         }
         $null = Invoke-Wsl @("--shutdown") 120 2
         $null = Invoke-Wsl @("--set-default", $distro) 120 2
@@ -73,7 +79,7 @@ runs:
         $null = Invoke-Wsl @("-d", $distro, "-u", "root", "--exec", "apt-get", "install", "-y", "--no-install-recommends", "bubblewrap", "dbus", "git", "ca-certificates", "curl", "build-essential") 900 2
         # Callers may need one or two packages beyond the plugin's own set; a
         # separate invocation keeps the pinned list (and its test) unchanged.
-        $extra = "${{ inputs['extra-packages'] }}".Trim()
+        $extra = if ($env:PROVISION_EXTRA_PACKAGES) { $env:PROVISION_EXTRA_PACKAGES.Trim() } else { "" }
         if ($extra) {
           $extraArgs = @("-d", $distro, "-u", "root", "--exec", "apt-get", "install", "-y", "--no-install-recommends") + ($extra -split "\s+")
           $null = Invoke-Wsl $extraArgs 600 2

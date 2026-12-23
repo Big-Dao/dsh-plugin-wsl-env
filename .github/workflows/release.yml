@@ -66,8 +66,8 @@ jobs:
           # pack.json lands on disk (not a pipe): the publish job re-reads the
           # same identity, and a pipe hides npm's stderr from the failure log.
           npm pack --json --ignore-scripts --pack-destination candidate-package >candidate-package/pack.json
-          file="$(node -p 'JSON.parse(require("fs").readFileSync("candidate-package/pack.json","utf8"))[0].filename')"
-          integrity="$(node -p 'JSON.parse(require("fs").readFileSync("candidate-package/pack.json","utf8"))[0].integrity')"
+          file="$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const e=Array.isArray(p)?p[0]:Object.values(p)[0];if(!e)process.exit(1);const v=process.argv.slice(2).reduce((o,k)=>o?.[k],e);process.stdout.write(String(v??""))' candidate-package/pack.json filename)"
+          integrity="$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const e=Array.isArray(p)?p[0]:Object.values(p)[0];if(!e)process.exit(1);const v=process.argv.slice(2).reduce((o,k)=>o?.[k],e);process.stdout.write(String(v??""))' candidate-package/pack.json integrity)"
           echo "candidate package@$version integrity $integrity"
           echo "name=$file" >>"$GITHUB_OUTPUT"
           echo "integrity=$integrity" >>"$GITHUB_OUTPUT"
@@ -258,9 +258,9 @@ jobs:
           [ -f "$file" ] || { echo "candidate tarball missing: $file" >&2; exit 1; }
           integrity="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
           [ "$integrity" = "$CANDIDATE_INTEGRITY" ] || { echo "integrity mismatch: $integrity != $CANDIDATE_INTEGRITY" >&2; exit 1; }
-          [ "$(node -p 'JSON.parse(require("fs").readFileSync("candidate-package/pack.json","utf8"))[0].integrity')" = "$CANDIDATE_INTEGRITY" ] || { echo "pack.json integrity mismatch" >&2; exit 1; }
+          [ "$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const e=Array.isArray(p)?p[0]:Object.values(p)[0];if(!e)process.exit(1);const v=process.argv.slice(2).reduce((o,k)=>o?.[k],e);process.stdout.write(String(v??""))' candidate-package/pack.json integrity)" = "$CANDIDATE_INTEGRITY" ] || { echo "pack.json integrity mismatch" >&2; exit 1; }
           echo "file=$file" >>"$GITHUB_OUTPUT"
-          echo "count=$(node -p 'JSON.parse(require("fs").readFileSync("candidate-package/pack.json","utf8"))[0].files.length')" >>"$GITHUB_OUTPUT"
+          echo "count=$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const e=Array.isArray(p)?p[0]:Object.values(p)[0];if(!e)process.exit(1);const v=process.argv.slice(2).reduce((o,k)=>o?.[k],e);process.stdout.write(String(v??""))' candidate-package/pack.json files length)" >>"$GITHUB_OUTPUT"
       # Re-running a release after a partial failure must not end at a 409. Ask the
       # registry whether this version is already published, and skip the upload when
       # it is, so the job still gets to create the GitHub Release. The integrity
@@ -492,14 +492,15 @@ jobs:
             rm -rf "$RUNNER_TEMP/published"
             mkdir -p "$RUNNER_TEMP/published"
             if pack_json="$(npm pack "dsh-plugin-wsl-env@$version" --json --registry=https://registry.npmjs.org/ --pack-destination "$RUNNER_TEMP/published" 2>/dev/null)"; then
+              printf '%s' "$pack_json" > "$RUNNER_TEMP/published-pack.json"
               break
             fi
             echo "attempt $attempt: metadata is visible but the tarball is not served yet; waiting 30s"
             sleep 30
           done
           [ -n "$served_integrity" ] && [ -n "$pack_json" ] || { echo "registry never served dsh-plugin-wsl-env@$version" >&2; exit 1; }
-          file="$(printf '%s' "$pack_json" | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8"))[0].filename')"
-          integrity="$(printf '%s' "$pack_json" | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8"))[0].integrity')"
+          file="$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const e=Array.isArray(p)?p[0]:Object.values(p)[0];if(!e)process.exit(1);const v=process.argv.slice(2).reduce((o,k)=>o?.[k],e);process.stdout.write(String(v??""))' "$RUNNER_TEMP/published-pack.json" filename)"
+          integrity="$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const e=Array.isArray(p)?p[0]:Object.values(p)[0];if(!e)process.exit(1);const v=process.argv.slice(2).reduce((o,k)=>o?.[k],e);process.stdout.write(String(v??""))' "$RUNNER_TEMP/published-pack.json" integrity)"
           echo "registry integrity: $served_integrity"
           echo "tarball integrity:  $integrity"
           [ "$integrity" = "$served_integrity" ] || { echo "integrity mismatch: downloaded tarball differs from the registry" >&2; exit 1; }

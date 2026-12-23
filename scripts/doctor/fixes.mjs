@@ -16,6 +16,7 @@ import {
   INSTALL_BWRAP,
   PACKAGES,
   STALE_SCOPE_REPORT,
+  gitTrustVerdict,
   installRemedy,
   shQuote,
   outputTail,
@@ -147,7 +148,20 @@ export async function applyFixes(ctx) {
       }
     }
     if (!narrowInstall && state.systemdReady && state.lingerMissing && !options.fixOwned) {
-      if (await confirm(`Enable systemd user linger for the default user in "${target}"?`, options.yes)) {
+      // `loginctl enable-linger` for a non-root user goes through polkit, which
+      // is usually unavailable to a non-interactive wsl.exe exec. Detect that
+      // up front and skip with the root command instead of prompting for an
+      // operation that cannot succeed.
+      const identity = await inDistro(target, 'printf "%s\\n%s\\n" "$(id -u)" "$(id -un)"');
+      const identityLines = identity.ok ? identity.stdout.replace(/\0/g, "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0) : [];
+      const uid = identityLines[0] ?? "";
+      const userName = identityLines[1] ?? "";
+      if (/^\d+$/u.test(uid) && uid !== "0") {
+        const who = userName.length > 0 ? `"${userName}"` : "the default user";
+        const rootCommand = `wsl.exe -d ${target} -u root -- loginctl enable-linger ${userName.length > 0 ? shQuote(userName) : "<user>"}`;
+        fixCheck("fix.linger", "warn", "Linger", `skipped: ${who} is not root (uid ${uid}); enable-linger needs root or an authorized polkit session`,
+          `run as root: ${rootCommand}, or run "sudo loginctl enable-linger ${userName.length > 0 ? userName : "<user>"}" interactively inside "${target}"`);
+      } else if (await confirm(`Enable systemd user linger for the default user in "${target}"?`, options.yes)) {
         const enabled = await inDistro(target, 'loginctl enable-linger "$(id -un)"');
         const lingerAfter = (await askDistro(target, 'loginctl show-user "$(id -un)" -p Linger 2>/dev/null || true')).stdout.trim();
         const done = enabled.ok && lingerAfter === "Linger=yes";
@@ -200,7 +214,7 @@ export async function applyFixes(ctx) {
       if (await confirm('Add "//wsl.localhost/*" to the Windows git safe.directory whitelist?', options.yes)) {
         const added = await run(["git.exe", "config", "--global", "--add", "safe.directory", "//wsl.localhost/*"]);
         const entries = (await run(["git.exe", "config", "--global", "--get-all", "safe.directory"])).stdout.split(/\r?\n/).filter(Boolean);
-        const whitelisted = entries.some((entry) => /wsl\.localhost/i.test(entry));
+        const whitelisted = gitTrustVerdict(entries).status === "ok";
         reviseCheck("git.win-safe", undefined, whitelisted
           ? { status: "ok", detail: `the \\wsl.localhost share is whitelisted (${entries.length} entr${entries.length === 1 ? "y" : "ies"}) — it was untrusted before this run's fix`, remedy: undefined }
           : {});

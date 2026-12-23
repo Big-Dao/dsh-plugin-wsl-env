@@ -20,7 +20,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -257,4 +259,60 @@ test("cloud WSL gate has a weekly scheduled drift check as well as push and pull
   assert.equal(schedule[0].cron, "23 4 * * 1", "the weekly drift check stays at one named off-peak time");
   assert.ok(cloud.on.push !== undefined, "pushes still run the real-machine gate");
   assert.ok(cloud.on.pull_request !== undefined, "pull requests still run the real-machine gate");
+});
+
+test("provision-wsl passes action inputs through env and never interpolates them into run scripts", () => {
+  const action = parse(readFileSync(join(ROOT, ".github", "actions", "provision-wsl", "action.yml"), "utf8"));
+  const steps = action.runs.steps;
+  assert.ok(steps.length > 0, "the action declares steps");
+  for (const step of steps) {
+    const run = String(step.run ?? "");
+    assert.doesNotMatch(run, /\$\{\{/, "no GitHub expression is interpolated into a script body");
+    assert.doesNotMatch(run, /\$\{\{\s*inputs\./u, "inputs reach scripts via env only");
+  }
+  const env = steps[0].env ?? {};
+  assert.equal(env.PROVISION_DISTRO, "${{ inputs.distro }}");
+  assert.equal(env.PROVISION_USER, "${{ inputs.user }}");
+  assert.equal(env.PROVISION_EXTRA_PACKAGES, "${{ inputs['extra-packages'] }}");
+  const run = String(steps[0].run ?? "");
+  assert.match(run, /\$env:PROVISION_DISTRO/u);
+  assert.match(run, /\$env:PROVISION_USER/u);
+  assert.match(run, /\$env:PROVISION_EXTRA_PACKAGES/u);
+  assert.match(run, /'id -u "\$1"[^']*', "_", \$user/u, "the bash command receives the user as a positional argument");
+  assert.match(run, /default=%s[^']*', "_", \$user/u);
+  for (const needle of ["systemd=true", "--shutdown", '"--set-default", $distro', '"bubblewrap", "dbus", "git", "ca-certificates", "curl", "build-essential"', '"enable-linger", $user', "Wait-Job $job -Timeout $timeoutSec"]) {
+    assert.ok(run.includes(needle), `provisioning script keeps ${needle}`);
+  }
+});
+
+test("release workflow reads the first npm pack entry in both array and object shapes", () => {
+  const raw = readFileSync(join(DIR, "release.yml"), "utf8");
+  const expressions = [...raw.matchAll(/node -e '([^']+)'/g)].map((match) => match[1] ?? "");
+  assert.ok(expressions.length >= 6, "every npm pack JSON read uses the shared shape-tolerant expression");
+  assert.doesNotMatch(raw, /\[0\]\.(?:filename|integrity|files)/u, "no direct [0] indexing of npm pack output remains");
+  const arrayEntry = { filename: "array package.tgz", integrity: "sha512-array", files: [{ path: "a" }, { path: "b" }] };
+  const objectEntry = { filename: "object package.tgz", integrity: "sha512-object", files: [{ path: "a" }] };
+  const payloads = [JSON.stringify([arrayEntry]), JSON.stringify({ "dsh-plugin-wsl-env": objectEntry })];
+  const dir = mkdtempSync(join(tmpdir(), "dsh-pack-parse-"));
+  try {
+    for (const [index, payload] of payloads.entries()) {
+      const file = join(dir, `pack-${index}.json`);
+      writeFileSync(file, payload);
+      const expected = index === 0 ? arrayEntry : objectEntry;
+      for (const expression of expressions) {
+        const read = (/** @type {string[]} */ fields) => spawnSync(process.execPath, ["-e", expression, file, ...fields], { encoding: "utf8" });
+        const filename = read(["filename"]);
+        assert.equal(filename.status, 0, filename.stderr);
+        assert.equal(filename.stdout, expected.filename);
+        const integrity = read(["integrity"]);
+        assert.equal(integrity.status, 0, integrity.stderr);
+        assert.equal(integrity.stdout, expected.integrity);
+        const count = read(["files", "length"]);
+        assert.equal(count.status, 0, count.stderr);
+        assert.equal(count.stdout, String(expected.files.length));
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -194,7 +194,15 @@ jobs:
           New-Item -ItemType Directory -Force -Path $packDir | Out-Null
           $packJson = & npm.cmd pack $plugin --json --ignore-scripts --pack-destination $packDir
           if ($LASTEXITCODE -ne 0) { throw "npm pack failed: exit=$LASTEXITCODE" }
-          $tarballName = ($packJson | ConvertFrom-Json)[0].filename
+          $packParsed = ($packJson -join "`n") | ConvertFrom-Json
+          if ($packParsed -is [System.Array]) {
+            $packEntry = $packParsed[0]
+          } elseif ($packParsed.PSObject.Properties["filename"]) {
+            $packEntry = $packParsed
+          } else {
+            $packEntry = @($packParsed.PSObject.Properties | ForEach-Object { $_.Value })[0]
+          }
+          $tarballName = $packEntry.filename
           $tarball = Join-Path $packDir $tarballName
           & "$env:DESKTOP_DSH" plugin --profile wsl add $tarball
           if ($LASTEXITCODE -ne 0) { throw "desktop plugin installation failed" }

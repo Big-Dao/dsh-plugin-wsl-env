@@ -273,6 +273,20 @@ function rejectReadOnly() {
  * @returns {Promise<number>} 0 when the verdict is `ready`, 1 when `blocked`.
  */
 async function main(options) {
+  // Validate a section filter before touching the host: an all-invalid list
+  // used to fall through to `wanted = null` (a full run) and silently
+  // diagnose more than the caller asked for.
+  /** @type {string[] | null} */
+  let sectionList = null;
+  if (options.sections.length > 0) {
+    const tokens = options.sections.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+    const unknown = tokens.filter((s) => !SECTIONS.includes(s));
+    if (tokens.length === 0 || unknown.length > 0) {
+      console.error(`doctor: --sections accepts ${SECTIONS.join(", ")} (got "${options.sections}")`);
+      return 2;
+    }
+    sectionList = tokens;
+  }
   // One rebinding covers every probe below (`-l -q`, `inDistro`, the
   // resident handshake, the sessions survey): an explicit `--wsl` replaces
   // the module-level default for this whole run, and `--cmd` does the same
@@ -350,14 +364,8 @@ async function main(options) {
   // run (the default) sets `wanted = null`: every section, no gating.
   const wanted = options.quick
     ? new Set(QUICK_SECTIONS)
-    : options.sections.length > 0
-      ? (() => {
-        /** @param {string} s - one comma-separated section token. @returns {boolean} whether it names a section. */
-        const known = (s) => SECTIONS.includes(s);
-        const picked = options.sections.split(",").map((s) => s.trim()).filter(known);
-        if (picked.length === 0) return null;
-        return new Set(picked);
-      })()
+    : sectionList !== null
+      ? new Set(sectionList)
       : null;
   const quick = options.quick;
   /** Whether a section is in this run's scope. */
@@ -434,7 +442,10 @@ async function main(options) {
   }
 
   const listed = await run([wslExe, "-l", "-q"]);
-  const distros = listed.ok ? parseDistroList(listed.stdout.replace(/\0/g, "")) : [];
+  const listedText = listed.ok
+    ? listed.stdout.replace(/\0/g, "").split(/\r?\n/).map((line) => line.trim().replace(/^\*\s*/u, "")).join("\n")
+    : "";
+  const distros = listed.ok ? parseDistroList(listedText) : [];
   const partitioned = partitionWslDistros(distros);
   const autoDistros = partitioned.distros.length > 0 ? partitioned.distros : distros;
   if (distros.length === 0) {
@@ -588,8 +599,9 @@ async function main(options) {
   // carries a localized marker ("ubuntu (默认值)" / "ubuntu (default)") —
   // strip a trailing parenthesized note before the intersection. Both spawns
   // answer the human surveys alone — a `--json` run never reads them.
-  const distroNames = options.json ? [] : ((await run([WSL, "--list", "-q"])).stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
-  const running = options.json ? [] : ((await run([WSL, "--list", "--running"])).stdout ?? "").split(/\r?\n/).map((line) => line.trim().replace(/\s+\([^)]*\)$/, "")).filter((line) => distroNames.includes(line));
+  const listLines = (/** @type {string | undefined} */ text) => String(text ?? "").replace(/\0/g, "").split(/\r?\n/).map((line) => line.trim().replace(/^\*\s*/u, "")).filter((line) => line.length > 0);
+  const distroNames = options.json ? [] : listLines((await run([WSL, "--list", "-q"])).stdout);
+  const running = options.json ? [] : listLines((await run([WSL, "--list", "--running"])).stdout).map((line) => line.replace(/\s+\([^)]*\)$/, "")).filter((line) => distroNames.includes(line));
   if (!options.json) {
     console.log("");
     console.log(doctorT("sessions.title"));

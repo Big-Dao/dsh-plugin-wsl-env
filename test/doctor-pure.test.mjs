@@ -242,6 +242,16 @@ test("parseWslVerbose reads the default marker on both sides of the name", () =>
   assert.deepEqual(legacy, [{ name: "ubuntu", isDefault: true, version: "2" }], "WSL 2.x puts the star after the name");
 });
 
+test("parseWslVerbose strips NUL bytes and a leading star glued to the name", () => {
+  const table = "  NAME            STATE           VERSION\n* ubuntu         Running         2\n  Debian          Stopped         2\n";
+  const utf16 = Buffer.from(table, "utf16le").toString("utf8");
+  assert.deepEqual(parseWslVerbose(utf16), [
+    { name: "ubuntu", isDefault: true, version: "2" },
+    { name: "Debian", isDefault: false, version: "2" },
+  ], "UTF-16LE output with NULs still parses");
+  assert.deepEqual(parseWslVerbose("*ubuntu   Running   2\n"), [{ name: "ubuntu", isDefault: true, version: "2" }], "a marker without a space is not part of the name");
+});
+
 test("rowBlock, rowKey and rowList read YAML and ignore malformed input", () => {
   const text = "- id: first\n  config:\n    name: 'quoted value' # trailing comment\n    list:\n      - '/a'\n      - /b\n    empty:\n- id: second\n  config:\n    name: other\n";
   const block = rowBlock(text, "first");
@@ -361,6 +371,70 @@ test("effectiveConfig merges layered YAML lists/maps and ignores a malformed pro
     assert.equal(config.maskWindowsDrive, "true");
     assert.equal(config.overrides.length, 1, "the malformed layer contributed nothing and did not abort the merge");
     assert.match(config.overrides[0] ?? "", /^a-good: /u);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("effectiveConfig merges profiles in name order and lets the preset win over fs-routing", () => {
+  const home = mkdtempSync(join(tmpdir(), "dsh-doctor-config-order-"));
+  try {
+    const profiles = join(home, "profiles");
+    /**
+     * Write one profile layer.
+     * @param {string} name - the profile directory name.
+     * @param {string} text - its cordis.patch.yml content.
+     */
+    const write = (name, text) => {
+      const dir = join(profiles, name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "cordis.patch.yml"), text);
+    };
+    write("z-last", [
+      "- id: preset-wsl",
+      "  config:",
+      "    plugins:",
+      "      - id: wsl-shell",
+      "        config:",
+      "          distro: z-distro",
+      "",
+    ].join("\n"));
+    write("a-first", [
+      "- id: preset-wsl",
+      "  config:",
+      "    plugins:",
+      "      - id: wsl-shell",
+      "        config:",
+      "          distro: a-distro",
+      "          sandbox: false",
+      "      - id: wsl-fs",
+      "        config:",
+      "          sandbox: false",
+      "- id: fs-routing",
+      "  config:",
+      "    sandbox: true",
+      "    socketIsolation: strict",
+      "",
+    ].join("\n"));
+    const { config } = effectiveConfig(home, ROOT);
+    assert.equal(config.distro, "z-distro", "the later profile in sorted order wins for distro");
+    assert.equal(config.sandbox, "false", "the preset row overrides the root fs-routing row");
+    assert.equal(config.socketIsolation, "strict", "routing-only keys still apply");
+    assert.deepEqual(config.overrides, ["a-first: socketIsolation, distro, sandbox", "z-last: distro"], "the override order follows sorted profile names");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("effectiveConfig accepts a NUL-interleaved (UTF-16LE-ish) profile patch", () => {
+  const home = mkdtempSync(join(tmpdir(), "dsh-doctor-config-nul-"));
+  try {
+    const dir = join(home, "profiles", "nul-layer");
+    mkdirSync(dir, { recursive: true });
+    const text = "- id: preset-wsl\n  config:\n    plugins:\n      - id: wsl-shell\n        config:\n          distro: nul-distro\n";
+    writeFileSync(join(dir, "cordis.patch.yml"), Buffer.from(text, "utf16le"));
+    const { config } = effectiveConfig(home, ROOT);
+    assert.equal(config.distro, "nul-distro");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

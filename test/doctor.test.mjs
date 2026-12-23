@@ -437,6 +437,16 @@ try {
     assert.equal(report.verdict, "ready", "a scoped verdict answers for its scope only");
   });
 
+  await check("--sections refuses an all-invalid list instead of running the full diagnosis", async () => {
+    const bad = doctor(["--json", "--sections", "bogus,nope"]);
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /--sections accepts/u);
+    assert.equal(bad.stdout, "", "no report is produced for an invalid scope");
+    const mixed = doctor(["--json", "--sections", "sandbox,bogus"]);
+    assert.equal(mixed.status, 2, "an unknown token alongside a valid one is refused too");
+    assert.match(mixed.stderr, /sandbox, session, conf, net, agent|host, sandbox/u);
+  });
+
   await check("a one-shot transport flake is retried and does not taint the verdict", async () => {    rmSync(join(stateDir, "flake-once"), { force: true });
     const run = doctor(["--json"], { FAKE_FLAKE: "once" });
     assert.equal(run.status, 0, run.stderr);

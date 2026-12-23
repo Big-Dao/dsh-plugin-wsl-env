@@ -22,15 +22,16 @@
  *
  * With no `--out`/`--check`, the block (with the edits) goes to stdout.
  * `--check` fails loudly on a nested id patch and prints the block to paste.
- * `--out` refuses to overwrite a patch that has no `preset-wsl` row unless
+ * `--out` refuses to overwrite a patch carrying rows this helper does not
+ * write (or any other override the new block does not replace) unless
  * `--force`, so it cannot silently drop another override.
  *
  * @module dsh-plugin-wsl/scripts/profile-preset
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { tmpdir } from "node:os";
 import { isDeepStrictEqual, parseArgs as parseNodeArgs } from "node:util";
 import { Document, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { validateDenyReadsConfig } from "../lib/deny-reads.js";
@@ -165,13 +166,20 @@ function topLevelNestedRowIds(doc) {
 }
 
 /**
- * Whether a parsed profile patch carries a top-level `preset-wsl` row.
+ * The top-level row ids a parsed profile patch carries, in file order.
  * @param {Document} doc - a parsed profile patch document.
- * @returns {boolean} true when the row exists.
+ * @returns {string[]} the row ids.
  */
-function hasTopLevelPreset(doc) {
-  if (!isSeq(doc.contents)) return false;
-  return doc.contents.items.some((item) => isMap(item) && item.get("id") === "preset-wsl");
+function topLevelRowIds(doc) {
+  /** @type {string[]} */
+  const found = [];
+  if (!isSeq(doc.contents)) return found;
+  for (const item of doc.contents.items) {
+    if (!isMap(item)) continue;
+    const id = item.get("id");
+    if (typeof id === "string") found.push(id);
+  }
+  return found;
 }
 
 /**
@@ -430,20 +438,45 @@ function main(argv) {
   }
 
   if (options.out !== undefined) {
+    /** @type {number | undefined} */
+    let existingMode;
     if (existsSync(options.out)) {
+      const stat = statSync(options.out);
+      if (!stat.isFile()) throw new Error(`profile-preset: ${options.out} exists and is not a file`);
+      existingMode = stat.mode & 0o777;
       const existing = readFileSync(options.out, "utf8");
       const existingDoc = parseYamlDocument(existing, "Profile cordis.patch.yml");
       const ids = topLevelNestedRowIds(existingDoc);
       if (ids.length > 0) return nestedFailure(options.out, ids, block);
-      if (!hasTopLevelPreset(existingDoc) && !options.force) {
-        console.error(`profile-preset: ${options.out} exists and has no preset-wsl row; refusing to replace its other overrides (pass --force to overwrite)`);
+      // The generated block replaces every row it writes. Any top-level row
+      // the block does not carry belongs to someone else and would be lost;
+      // refuse unless the caller explicitly asks for the overwrite.
+      const generatedIds = new Set(topLevelRowIds(parseYamlDocument(`${block}\n`, "generated preset patch")));
+      const extras = isSeq(existingDoc.contents)
+        ? topLevelRowIds(existingDoc).filter((id) => !generatedIds.has(id))
+        : existingDoc.contents === null ? [] : ["(a non-sequence YAML document)"];
+      if (extras.length > 0 && !options.force) {
+        console.error(`profile-preset: ${options.out} exists and has other overrides (${extras.join(", ")}); refusing to replace its other overrides (pass --force to overwrite and lose them)`);
         return 1;
       }
     }
-    mkdirSync(dirname(options.out), { recursive: true });
-    const temporary = join(tmpdir(), `dsh-preset-${process.pid}.yml`);
-    writeFileSync(temporary, `${block}\n`);
-    renameSync(temporary, options.out);
+    const directory = dirname(options.out);
+    mkdirSync(directory, { recursive: true });
+    // The temporary lives beside the target: renameSync is atomic and cannot
+    // hit EXDEV when the target and the OS temp directory are on different
+    // filesystems (Windows drives, mounted profile directories).
+    const temporary = join(directory, `.${basename(options.out)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+    try {
+      writeFileSync(temporary, `${block}\n`, { encoding: "utf8", mode: existingMode ?? 0o666, flag: "wx" });
+      renameSync(temporary, options.out);
+    } catch (error) {
+      try {
+        unlinkSync(temporary);
+      } catch {
+        // Best effort: the write may not have created the temporary at all.
+      }
+      throw error;
+    }
     console.log(`wrote ${options.out}`);
     return 0;
   }

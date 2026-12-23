@@ -62,33 +62,43 @@ step() { printf '\n== %s ==\n' "$1"; }
 
 # ---- 1. architecture --------------------------------------------------------
 step "1. tarball architecture"
+# docker export produces an uncompressed tar; the cloud/rootfs images ship
+# .gz and .xz. The compression flag follows the filename and must be known
+# before tar is called for the listing or the header reads.
+TAR_FLAGS=()
+case "$TARBALL" in
+  *.gz|*.tgz) TAR_FLAGS=(-z) ;;
+  *.xz) TAR_FLAGS=(-J) ;;
+  *.bz2) TAR_FLAGS=(-j) ;;
+esac
+
 # Docker export tars list top-level "bin/…", distro rootfs tars list
 # "./usr/bin/…" — and some candidates are directories whose extraction yields
-# no bytes, so walk the list until one produces an ELF header.
+# no bytes, so walk the list until one produces an ELF header. Only the ELF
+# magic counts: arbitrary bytes at offset 0x12 are not an e_machine.
 FIRST_BIN=""
-header=""
-for candidate in $(tar ${TOPT:-} -tf "$TARBALL" | grep -E '^\.{0,2}/?(usr/)?bin/[^/]+$' | head -10); do
-  # dd exits after two bytes, which SIGPIPEs tar — pipefail would kill this
-  # script for the expected behaviour, so the pipeline is tolerated and only
-  # a non-empty header counts.
-  header="$( { tar ${TOPT:-} -xOf "$TARBALL" "$candidate" 2>/dev/null || true; } | { dd bs=1 skip=18 count=2 2>/dev/null || true; } | od -An -tx1 | tr -d ' \n' || true)"
-  if [ -n "$header" ]; then FIRST_BIN="$candidate"; break; fi
+MACHINE=""
+for candidate in $(tar "${TAR_FLAGS[@]}" -tf "$TARBALL" | grep -E '^\.{0,2}/?(usr/)?bin/[^/]+$' | head -10); do
+  # dd exits after the header bytes, which SIGPIPEs tar — pipefail would kill
+  # this script for the expected behaviour, so the pipeline is tolerated and
+  # only a complete ELF header counts.
+  header="$( { tar "${TAR_FLAGS[@]}" -xOf "$TARBALL" "$candidate" 2>/dev/null || true; } | { dd bs=1 count=20 2>/dev/null || true; } | od -An -tx1 | tr -d ' \n' || true)"
+  case "$header" in
+    7f454c46*) ;;
+    *) continue ;;
+  esac
+  if [ "${#header}" -lt 40 ]; then continue; fi
+  MACHINE="${header:36:4}"
+  FIRST_BIN="$candidate"
+  break
 done
-# docker export produces an uncompressed tar; the cloud/rootfs images ship
-# .gz and .xz. The compression flag follows the filename.
-case "$TARBALL" in
-  *.gz|*.tgz) TOPT="-z" ;;
-  *.xz) TOPT="-J" ;;
-  *.bz2) TOPT="-j" ;;
-  *) TOPT="" ;;
-esac
-MACHINE="$header"
+[ -n "$FIRST_BIN" ] || { echo "bootstrap-import: no ELF header found in the first binary candidates — $TARBALL is not a Linux rootfs tarball" >&2; exit 1; }
 # e_machine is little-endian at offset 0x12: bytes "3e 00" = x86_64,
 # "b7 00" = aarch64.
 case "$MACHINE" in
   3e00) ARCH="x86_64" ;;
   b700) ARCH="aarch64" ;;
-  *) echo "bootstrap-import: unknown ELF machine '$MACHINE' — cannot pick the agent architecture" >&2; exit 1 ;;
+  *) echo "bootstrap-import: unknown ELF machine '$MACHINE' in $FIRST_BIN — cannot pick the agent architecture" >&2; exit 1 ;;
 esac
 echo "arch: $ARCH"
 
@@ -103,7 +113,7 @@ else
   INSTALL_DIR_WIN="$(wslpath -w "$INSTALL_DIR")"
 fi
 mkdir -p "$INSTALL_DIR"
-if wsl.exe -l -q 2>/dev/null | tr -d '\r\0' | grep -qx "$NAME"; then
+if wsl.exe -l -q 2>/dev/null | tr -d '\r\0' | grep -Fqx -- "$NAME"; then
   echo "$NAME already exists — skipping the import, continuing with configuration"
 else
   echo "import: $TARBALL -> $NAME (base $INSTALL_DIR_WIN)"

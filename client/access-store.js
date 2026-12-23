@@ -1,5 +1,5 @@
 /**
- * Persistent `remote.settings` reader/writer for the `auto-preset`
+ * Persistent `remote:settings` reader/writer for the `auto-preset`
  * `windowsWorkspaces` list and blank-session preset switcher.
  */
 
@@ -25,7 +25,7 @@ import { makeT } from "./i18n.js";
  */
 export const readAccess = async (ctx) => {
   const t = makeT(ctx);
-  const settings = service(ctx, "remote.settings");
+  const settings = service(ctx, "remote:settings");
   if (settings === undefined) return { ok: false, message: t("service.settingsUnavailable") };
   const describe = await settings.describe();
   const view = accessViewOf(describe);
@@ -51,7 +51,7 @@ export const readAccess = async (ctx) => {
  */
 export const writeAccess = async (ctx, paths, base) => {
   const t = makeT(ctx);
-  const settings = service(ctx, "remote.settings");
+  const settings = service(ctx, "remote:settings");
   if (settings === undefined) return t("service.settingsUnavailable");
   if (!base || typeof base.revision !== "number" || typeof base.ns !== "string") return t("service.autoPresetUnwritable");
   const patch = { [WINDOWS_FIELD]: paths };
@@ -71,7 +71,7 @@ export const writeAccess = async (ctx, paths, base) => {
  */
 export const writeWslConsent = async (ctx, paths, base) => {
   const t = makeT(ctx);
-  const settings = service(ctx, "remote.settings");
+  const settings = service(ctx, "remote:settings");
   if (settings === undefined) return t("service.settingsUnavailable");
   if (!base || typeof base.revision !== "number" || typeof base.ns !== "string") return t("service.autoPresetUnwritable");
   const answer = await settings.update(base.ns, { [WSL_WINDOWS_FIELD]: paths }, base.revision);
@@ -87,7 +87,7 @@ export const writeWslConsent = async (ctx, paths, base) => {
  */
 export const switchWorkspaceSessions = async (ctx, workspaceId) => {
   const t = makeT(ctx);
-  const presets = service(ctx, "remote.agentPresets");
+  const presets = service(ctx, "remote:agentPresets");
   const sessions = service(ctx, "sessions");
   const workspaces = service(ctx, "workspaces");
   if (presets === undefined || sessions === undefined || workspaces === undefined) return t("service.sessionsUnavailable");

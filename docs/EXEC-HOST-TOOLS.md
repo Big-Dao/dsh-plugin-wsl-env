@@ -60,10 +60,10 @@ serve it. A host-selected Session therefore has a narrower surface than a
   no execution-host selection) is still the full WSL surface: shell, files,
   search, terminals, git, picker, previews, ports, document tools and `present`
   all go through the plugin's providers.
-- **Experimental Layer B preset**: `examples/layer-b-preset.cordis.patch.yml` derives from rc.4 standard with bound `tool-bash` enabled and `tool-pwsh` disabled, and no plugin `wsl-shell`/`wsl-fs`/doctor rows; use only with the official exec-host bundle for remote WSL placeholders.
+- **Experimental Layer B preset**: `examples/layer-b-preset.cordis.patch.yml` derives from the 0.4.0-alpha.1 standard preset with bound `tool-bash` enabled and `tool-pwsh` disabled, and no plugin `wsl-shell`/`wsl-fs`/doctor rows; use only with the official exec-host bundle for remote WSL placeholders.
 - **Layer B mode** (the New Session host option from
   `examples/exec-host-wsl.cordis.patch.yml`) is the official execution-host
-  path. On rc.4 first add `@deepseek-ai/dsh-client-ui-exec-host` to
+  path. On 0.4.0-alpha.1 first add `@deepseek-ai/dsh-client-ui-exec-host` to
   `dsh.profile.bundles`, then add this plugin's WSL provider and guard under
   `insert:`. It covers the bound tools plus every independent tool, and is the
   right choice when the workflow is read/write/edit/bash/glob/grep/run_code.

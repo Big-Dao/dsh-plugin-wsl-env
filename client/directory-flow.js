@@ -4,7 +4,9 @@
  * Since 0.2.3-alpha.4 (`2026-12-03-directory-picker-surfaces-and-boot-advertisement`),
  * `@deepseek-ai/dsh-client-ui-directory-picker-browse` only registers the
  * `directory.browser.web` Component Factory, while `@deepseek-ai/dsh-host-directory-picker-auto`
- * registers `directory.browser` and occupies the three `directoryFlow` slots.
+ * registers `directory.browser` and occupies the three original `directoryFlow`
+ * slots; DSH 0.4 adds the fourth hole the Edit workspace dialog's Add folder
+ * opens.
  * Because `cordis.patch.yml` disables `directory-picker` so `WslDirectoryPicker`
  * serves `ctx.directoryPicker`, this module supplies the unified Factory and the
  * `directoryFlow` occupants at `priority: 100` (yielding to `priority: 0` on
@@ -15,6 +17,7 @@ export const DIRECTORY_FLOW_SLOTS = [
   "conversation.hero.workspace.directoryFlow",
   "sidebar.workspaces.directoryFlow",
   "workspace.picker.directoryFlow",
+  "workspace.dialogs.directoryFlow",
 ];
 
 export const DIRECTORY_FLOW_PRIORITY = 100;
@@ -53,8 +56,8 @@ function DirectoryFlowOutlet(props) {
 }
 
 /**
- * Register the unified `directory.browser` Factory and occupy all three workspace
- * `directoryFlow` slots when the host runtime supports Component Factories.
+ * Register the unified `directory.browser` Factory and occupy every workspace
+ * `directoryFlow` slot when the host runtime supports Component Factories.
  * @param {ClientContext} ctx - client root context.
  */
 export function registerDirectoryFlow(ctx) {

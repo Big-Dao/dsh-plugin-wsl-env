@@ -139,11 +139,11 @@ try {
   }
 
   Run-Step $state "harness" {
-    # The plugin's engines.dsh floor is >=0.3.0-rc.4. npm `latest` has satisfied it since
-    # 0.3.0-rc.3 (2026-12-18), while `@alpha` (0.3.0-alpha.1) is BELOW the floor and would
-    # stop the run at `incompatible-version` for the wrong reason. The installed version is
-    # recorded in the report, so a later floor raise shows up as a failed `plugin` step.
-    & npm.cmd install -g @deepseek-ai/dsh@latest 2>&1 | ForEach-Object { Say $_ }
+    # The plugin's engines.dsh floor is >=0.4.0-alpha.1, which the `alpha` tag names;
+    # `latest` and `next` are still on the 0.3.0 line and would stop at
+    # `incompatible-version`. The installed version is recorded in the report, so a
+    # later floor raise shows up as a failed `plugin` step.
+    & npm.cmd install -g @deepseek-ai/dsh@alpha 2>&1 | ForEach-Object { Say $_ }
     $root = (& npm.cmd root -g).Trim()
     $bin = Join-Path $root "@deepseek-ai\dsh\bin\dsh.js"
     if (-not (Test-Path $bin)) { throw "dsh entry not found at $bin" }

@@ -16,8 +16,27 @@ were part of the record.
 
 ## [Unreleased]
 
+### Changed
+
+- **DSH 0.4.0-alpha.1 compatibility line.** The dev pins move to
+  `0.4.0-alpha.1` (Cordis `4.2.2-alpha.3`, cordis-plugin-include/loader
+  `1.2.2-alpha.3`, Schemastery `3.20.2-alpha.3`), and `engines.dsh` plus
+  every `@deepseek-ai/dsh-*` peer floor move to `>=0.4.0-alpha.1`. The two
+  WSL presets are regenerated from the published `dsh-web-app` 0.4.0-alpha.1
+  standard preset (adding `progress-updates`, dissolving the `delegation`
+  group, and dropping the removed workflow tool rows). Associated client
+  services use the colon spelling (`remote:settings`, `remote:agentPresets`,
+  `remote:workspaceFiles`, `remote:desktopFiles`,
+  `remote:execHostOption`), and the WSL directory picker occupies the new
+  `workspace.dialogs.directoryFlow` slot for the Edit workspace dialog.
+
 ### Fixed
 
+- **`wsl-doctor-command` activates on Cordis 4.2.2.** Cordis now throws on a
+  property read of an uninjected service, so the row's fallback
+  `ctx.commands` read failed activation before the sibling `commands` service
+  became available. The row now waits through `ctx.inject` and still stays
+  inert in headless compositions.
 - **P2 concurrency, compatibility and hygiene hardening (issue #174).**
   Sandbox/daemon probes: shared single-flight probes (`sandbox-core`,
   `sandbox-provider`, `environment-wsl-core`, `environment-wsl-config`,

@@ -430,7 +430,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 
 ## Layer B 远程工作区（rc.4 插件桥接）
 
-- 当前 pin 仍是 `0.3.0-rc.4`。实验 Layer B 需要启用官方
+- 当前 pin 为 `0.4.0-alpha.1`。实验 Layer B 需要启用官方
   `@deepseek-ai/dsh-client-ui-exec-host` bundle 来提供 `exec-host` 注册表与
   `tool-exec-host` / `exec-host-policy` 路由；插件只补充 WSL provider、占位
   路由与守卫，不再自带这些官方通用行。新版官方 bundle 自带远程工作区入口，

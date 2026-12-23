@@ -113,8 +113,8 @@ const harness = ({ sessions: summaries = {}, workspacePath = WINDOWS } = {}) => 
   };
   const services = {
     sessions,
-    "remote.agentPresets": presets,
-    "remote.settings": settings,
+    "remote:agentPresets": presets,
+    "remote:settings": settings,
     workspaces: { list: { getSnapshot: () => ({ phase: "ready", items: [{ workspaceId: "ws", path: workspacePath, sessionIds: [] }] }) } },
   };
   // Cordis exposes traceable proxies: writes through the proxy land on a
@@ -196,7 +196,7 @@ test("an explicitly selected WSL preset on a blank Windows session also requires
   const h = harness({ sessions: { s1: { cwd: WINDOWS } } });
   const prompt = createConsentStore();
   const restore = installPresetConsentGuards(h.ctx, { prompt });
-  const first = h.ctx.get("remote.agentPresets").select("s1", "wsl");
+  const first = h.ctx.get("remote:agentPresets").select("s1", "wsl");
   await tick();
   assert.deepEqual(h.selected, [], "select waits for consent");
   const request = prompt.get();
@@ -207,7 +207,7 @@ test("an explicitly selected WSL preset on a blank Windows session also requires
   assert.deepEqual(h.selected, [["s1", "standard"]]);
   assert.deepEqual(h.state.wslWindowsWorkspaces, []);
 
-  const second = h.ctx.get("remote.agentPresets").select("s1", "wsl");
+  const second = h.ctx.get("remote:agentPresets").select("s1", "wsl");
   await tick();
   const secondRequest = prompt.get();
   assert.ok(secondRequest !== null);
@@ -223,7 +223,7 @@ test("a custom access.preset target is guarded on select, not only the built-in 
   h.state.preset = "linux";
   const prompt = createConsentStore();
   const restore = installPresetConsentGuards(h.ctx, { prompt });
-  const pending = h.ctx.get("remote.agentPresets").select("s1", "linux");
+  const pending = h.ctx.get("remote:agentPresets").select("s1", "linux");
   await tick();
   assert.deepEqual(h.selected, [], "selecting the configured custom target waits for consent");
   const request = prompt.get();
@@ -236,7 +236,7 @@ test("a custom access.preset target is guarded on select, not only the built-in 
   assert.deepEqual(h.selected, [["s1", "standard"]], "declining falls back to the host preset");
   assert.deepEqual(h.state.wslWindowsWorkspaces, [], "declining writes no consent");
 
-  const approved = h.ctx.get("remote.agentPresets").select("s1", "linux");
+  const approved = h.ctx.get("remote:agentPresets").select("s1", "linux");
   await tick();
   const second = prompt.get();
   assert.ok(second !== null);
@@ -255,9 +255,9 @@ test("non-WSL paths, other presets, and approved folders bypass the prompt", asy
   await h.sessions.create({ cwd: WSL, agentPreset: "wsl" });
   await h.sessions.create({ cwd: WINDOWS, agentPreset: "wsl" });
   await h.sessions.create({ cwd: WINDOWS, agentPreset: "minimal" });
-  await h.ctx.get("remote.agentPresets").select("distro", "wsl");
-  await h.ctx.get("remote.agentPresets").select("native", "wsl");
-  await h.ctx.get("remote.agentPresets").select("native", "minimal");
+  await h.ctx.get("remote:agentPresets").select("distro", "wsl");
+  await h.ctx.get("remote:agentPresets").select("native", "wsl");
+  await h.ctx.get("remote:agentPresets").select("native", "minimal");
   assert.equal(prompt.get(), null, "none of these actions prompts");
   assert.equal(h.created.length, 3);
   assert.equal(h.selected.length, 3);
@@ -292,7 +292,7 @@ test("a real WSL UNC workspace refuses the experimental ExecHost preset without 
   );
   assert.equal(h.created.length, 0, "no session is created under a substituted preset");
 
-  const refused = await h.ctx.get("remote.agentPresets").select("distro", "wsl-exec-host");
+  const refused = await h.ctx.get("remote:agentPresets").select("distro", "wsl-exec-host");
   assert.equal(refused.ok, false, "the preset switch reports a refusal");
   assert.match(refused.error.message, /普通 WSL UNC 工作区.*无法绑定执行主机/u);
   assert.deepEqual(refused.error.details, {}, "the refusal carries the details object the selector reads");
@@ -301,7 +301,7 @@ test("a real WSL UNC workspace refuses the experimental ExecHost preset without 
 
   assert.equal(await h.sessions.create({ cwd: WSL, agentPreset: "wsl" }), "new-session");
   assert.equal(h.created[0]?.agentPreset, "wsl", "an explicit valid WSL choice is left untouched");
-  await h.ctx.get("remote.agentPresets").select("distro", "wsl");
+  await h.ctx.get("remote:agentPresets").select("distro", "wsl");
   assert.deepEqual(h.selected.at(-1), ["distro", "wsl"], "an explicit valid WSL selection still reaches the Host");
   restore();
 });
@@ -317,9 +317,9 @@ test("remote placeholder workspaces always create and select the experimental Ex
     assert.equal(await h.ctx.get("sessions").create({ cwd: remote }), "new-session");
     assert.equal(h.created[0].agentPreset, "wsl-exec-host", remote);
     assert.equal(prompt.get(), null, "no Windows-access consent question for a managed remote placeholder");
-    await h.ctx.get("remote.agentPresets").select("blank", "standard");
+    await h.ctx.get("remote:agentPresets").select("blank", "standard");
     assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "the UI's standard default is redirected to the remote preset");
-    await h.ctx.get("remote.agentPresets").select("blank", "wsl");
+    await h.ctx.get("remote:agentPresets").select("blank", "wsl");
     assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "Layer A preset cannot be chosen on a managed placeholder");
     restore();
   }
@@ -333,9 +333,9 @@ test("displayed native WSL paths keep the ExecHost preset guards for remote work
   assert.equal(await h.ctx.get("sessions").create({ workspaceId: "ws" }), "new-session");
   assert.equal(h.created.at(-1)?.agentPreset, "wsl-exec-host", "a workspaceId whose displayed path is POSIX still selects the remote preset");
   assert.equal(prompt.get(), null, "no Windows-access consent question for a displayed remote path");
-  await h.ctx.get("remote.agentPresets").select("blank", "standard");
+  await h.ctx.get("remote:agentPresets").select("blank", "standard");
   assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "the UI's standard default is redirected on a displayed remote path");
-  await h.ctx.get("remote.agentPresets").select("blank", "wsl");
+  await h.ctx.get("remote:agentPresets").select("blank", "wsl");
   assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "the Layer A preset stays redirected on a displayed remote path");
   restore();
 });

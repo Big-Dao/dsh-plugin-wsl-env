@@ -44,6 +44,12 @@ type WslDoctorCommandContext = {
     workingDirectory?: WorkingDirectorySlice;
     /** Optional cordis-style lookup: how production resolves both without an inject. */
     get?: (name: string) => unknown;
+    /**
+     * Cordis's scoped injector. The real host hands the row a Cordis context,
+     * whose `commands` service may activate after this row; `ctx.inject` starts
+     * the registration only once it is available.
+     */
+    inject?: (deps: readonly string[], callback: (scope: WslDoctorCommandContext) => void) => unknown;
     /** The test seam: a provided CLI runner replaces the real subprocess. */
     doctorCli?: DoctorCliRunner;
 };
@@ -132,6 +138,12 @@ export declare function runDoctorCli(argv: string[], signal?: AbortSignal, timeo
 export declare function formatDoctorReport(json: string, distro: string, providers?: readonly TakeoverSnapshot[]): string;
 /**
  * Mount the command.
+ *
+ * `commands` is optional in headless deployments, so it is not a required
+ * `inject` on this row. On a real Cordis context the registration still waits
+ * for it through `ctx.inject`: the commands row is a sibling that may activate
+ * after this one, and reading `ctx.commands` without that injection throws in
+ * cordis 4.2.2. The plain test seam keeps its direct `commands` object.
  *
  * @param ctx - the cordis context (the composition root, where the commands
  *   registry and the harness cwd service are reachable).

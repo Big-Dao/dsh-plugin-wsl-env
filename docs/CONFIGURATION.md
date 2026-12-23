@@ -40,16 +40,16 @@ official generic rows `exec-host`, `tool-exec-host` or `exec-host-policy`, and
 only provides the WSL transport, `environment-wsl-config`, placeholder routing
 and guards. With the newer official bundle enabled, the official
 remote-workspace entry creates placeholders and Sessions and the plugin's
-"Remote WSL (experimental)" page hides itself. With the older rc.4 official
+"Remote WSL (experimental)" page hides itself. With the historical 0.3.0-rc.4 official
 bundle, whose `execHostOption` has no `createWorkspace`, that page remains as
 a compatibility fallback. Without the official bundle the experimental entry
 is hidden; stable WSL folders keep using the WSL-ENV interface (Layer A). The
 `environment-wsl-config` row still activates and stays dormant until
 `execHosts` appears, so it does not block enabling or updating the plugin. If
 the official bundle was already enabled while the plugin was still 0.40.0, the
-DSH 0.3.0-rc.4 updater can refuse to remove 0.40.0 with `bundle-in-use`
+historical 0.3.0-rc.4 updater can refuse to remove 0.40.0 with `bundle-in-use`
 because the old and official copies share the `exec-host` / `tool-exec-host`
-row names: disable the official bundle, finish the update, then enable it
+row names (observed 2026-12-17): disable the official bundle, finish the update, then enable it
 again. No global host dropdown is added to ordinary new sessions.
 
 ### WSL as an execution host (experimental, advanced overrides)

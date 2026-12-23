@@ -31,6 +31,9 @@ import {
   resetEnvironmentDaemonCacheForTests,
 } from "../lib/environment-wsl-core.js";
 
+/** A no-op progress reporter for the host open contract. */
+const testProgress = { stage() {}, log() {} };
+
 const posixOnly = process.platform === "win32";
 
 /**
@@ -496,7 +499,7 @@ async function openDaemonChannel({ child, providerKillGraceMs = 0, contextKillGr
     spawnProcess: () => asSpawned(child),
     ...(stopped === undefined ? {} : { stopScope: (entry) => { stopped.push(entry); } }),
   });
-  return transport.open({ signal: new AbortController().signal, killGraceMs: contextKillGraceMs });
+  return transport.open({ signal: new AbortController().signal, killGraceMs: contextKillGraceMs, progress: testProgress });
 }
 
 test("daemon close() ends stdin, waits graceMs before SIGTERM, and escalates to SIGKILL only if still alive", async () => {
@@ -614,7 +617,7 @@ test("missing stdio pipes still stops scope once, ends stdin and kills child", a
       stopScope: (entry) => { stopped.push(entry); },
     });
     await assert.rejects(
-      () => transport.open({ signal: new AbortController().signal, killGraceMs: 50 }),
+      () => transport.open({ signal: new AbortController().signal, killGraceMs: 50, progress: testProgress }),
       /without stdio pipes/u,
     );
     assert.equal(stopped.length, 1, `stopScope called on missing ${missing}`);

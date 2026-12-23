@@ -615,7 +615,7 @@ directories proceed.
 
 - **Native “Open in app” works for Windows-native workspaces; WSL workspaces
   keep the plugin bridge.** Upstream clears `ELECTRON_RUN_AS_NODE` in the
-  editor child from `0.3.0-rc.1` (including `rc.4`), so the shipped item starts
+  editor child (verified on `0.4.0-alpha.1`), so the shipped item starts
   Electron apps normally on a Windows folder. The `wsl-open-in-app` row keeps
   the **Open in VS Code (WSL)** item for WSL UNC workspaces: it scrubs the
   **editor child's** environment with the host `scrubbedParentEnv()` rule —
@@ -667,7 +667,7 @@ directories proceed.
 
 ## Layer B remote workspaces (rc.4 plugin bridge)
 
-- The pin remains `0.3.0-rc.4`. Experimental Layer B requires enabling the
+- The pin is `0.4.0-alpha.1`. Experimental Layer B requires enabling the
   official `@deepseek-ai/dsh-client-ui-exec-host` bundle, which provides the
   `exec-host` registry and the `tool-exec-host` / `exec-host-policy` routing;
   the plugin only contributes the WSL provider, placeholder routes and guards,

@@ -523,6 +523,37 @@ those other preset rows.
   failure because the snapshot and both presets had been refreshed from the
   same unreleased master tree.
 
+## 0.4.0-alpha.1 pin bump (2026-12-23)
+
+The dev pins moved to `0.4.0-alpha.1`; the exact vendor pins are Cordis
+`4.2.2-alpha.3`, cordis-plugin-include/loader `1.2.2-alpha.3` and Schemastery
+`3.20.2-alpha.3`. `engines.dsh` and every `@deepseek-ai/dsh-*`
+`peerDependencies` floor moved to `>=0.4.0-alpha.1`, which currently matches
+the npm `alpha` tag; `latest` and `next` remain on the 0.3.0 line and are
+refused by the compatibility check.
+
+- `test/fixtures/standard.patch.dsh-0.4.0-alpha.1.yml` is the published
+  `@deepseek-ai/dsh-web-app@0.4.0-alpha.1` preset; `preset-wsl` and
+  `preset-wsl-exec-host` were regenerated from it. Compared with rc.4, the
+  standard preset adds `progress-updates`, dissolves the `delegation` group
+  into top-level `tool-subagent-control` / `tool-subagent` /
+  `tool-subagent-fork`, and drops `workflow-ptc` / `tool-workflow`. The old
+  rc.4 snapshot and manifest fixtures were removed.
+- Cordis 4.2.2 throws on a property read of an uninjected service.
+  `wsl-doctor-command` now waits for the optional `commands` service with
+  `ctx.inject`, so the row no longer fails to activate when `commands`
+  activates after it, and still stays a no-op in headless compositions.
+- Client services use the colon spelling for associated keys
+  (`remote:settings`, `remote:agentPresets`, `remote:workspaceFiles`,
+  `remote:desktopFiles`, `remote:execHostOption`), and the workspace
+  directory picker also occupies the new `workspace.dialogs.directoryFlow`
+  slot so the Edit workspace dialog's Add folder uses the WSL picker.
+- Hosted gate/smoke pins and the user-facing floor statements moved with the
+  floor. The `check-upstream-contract` reviewed-guide ledger records the
+  `v0.4.0-alpha.1` guides; the code-relevant ones were the Cordis
+  associated-key, workspace-environment, workspace-client-environments and
+  directory-picker slot items above.
+
 
 ## Maintenance
 

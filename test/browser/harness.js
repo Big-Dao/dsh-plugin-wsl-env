@@ -204,13 +204,13 @@ const createCtx = (config) => {
     workspaces: workspacesService,
     ...(remoteEntry ? {
       sessions: sessionsService,
-      "remote.workspaceFiles": remoteWorkspaceFiles,
-      "remote.execHostOption": config.execHostOption ?? {},
+      "remote:workspaceFiles": remoteWorkspaceFiles,
+      "remote:execHostOption": config.execHostOption ?? {},
       uiWorkspace: {
         openSession: (/** @type {string} */ id) => records.openedSessions.push(id),
       },
       ...(config.desktopFiles === true ? {
-        "remote.desktopFiles": {
+        "remote:desktopFiles": {
           open: async (/** @type {unknown} */ request) => {
             records.desktopOpens.push(request);
             return { ok: true };
@@ -222,7 +222,7 @@ const createCtx = (config) => {
         },
       } : {}),
     } : {}),
-    "remote.agentPresets": {
+    "remote:agentPresets": {
       select: async (/** @type {string} */ sessionId, /** @type {string} */ preset) => {
         records.selects.push([sessionId, preset]);
         return config.select === "refuse"
@@ -230,7 +230,7 @@ const createCtx = (config) => {
           : { ok: true };
       },
     },
-    ...(settings === undefined ? {} : { "remote.settings": settings }),
+    ...(settings === undefined ? {} : { "remote:settings": settings }),
   };
   const ctx = {
     slots: {
@@ -263,7 +263,7 @@ const createCtx = (config) => {
         install(scope);
         return;
       }
-      if (remoteEntry && (names.includes("sessions") || names.includes("remote.workspaceFiles") || names.includes("remote.execHostOption"))) install(scope);
+      if (remoteEntry && (names.includes("sessions") || names.includes("remote:workspaceFiles") || names.includes("remote:execHostOption"))) install(scope);
     },
   };
   /** @param {{ workspaceId: string, path: string }} item - one newly added workspace. */

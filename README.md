@@ -70,7 +70,7 @@ Prerequisites and optional enhancements:
 | Prerequisite | Notes |
 |---|---|
 | Windows 10/11 + WSL 2 + ≥1 distro | `wsl.exe -l -v` shows `VERSION 2`; otherwise run `wsl.exe --install` |
-| DSH `>= 0.3.0-rc.4` | npm `latest` is `0.3.0-rc.4` (checked 2026-12-21), which satisfies the floor; a `dsh --version` still on the `0.2.x` line (a desktop build that has not updated, say) refuses this plugin with `incompatible-version` — the `ctx.execHosts` and fsio seams it needs live on `0.3.0-rc.1` and later (`npm i -g @deepseek-ai/dsh@latest` or `@next`; note that the `@alpha` channel's `0.3.0-alpha.1` is below the floor; or the app's update channel when offered). Check with `dsh --version` before installing |
+| DSH `>= 0.4.0-alpha.1` | The `alpha` dist-tag is currently `0.4.0-alpha.1` (checked 2026-12-23), which satisfies the floor; `latest` and `next` are still the `0.3.0` line and are refused with `incompatible-version`. Install that line with `npm i -g @deepseek-ai/dsh@alpha`, or update the Desktop app to a 0.4 build. Check with `dsh --version` before installing |
 | Optional: systemd + Linger (persistent dev servers) | With the shipped `sessionSandbox: auto`, missing systemd/Linger falls back to per-command `bubblewrap` isolation; to keep background processes alive across commands, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, and run `loginctl enable-linger "$USER"` once |
 | Optional: `inotify-tools` (live file watching) | Not required; falls back to polling when absent |
 
@@ -139,7 +139,7 @@ app level (per process, coordinate-routed)
 ├─ fs-routing: root filesystem (distro UNC -> WSL, drive letters -> host)
 ├─ sandbox-wsl: confines host-plane Git/worktree calls inside the distro
 ├─ auto-preset: binds wsl preset when a session opens a distro folder
-└─ environment-wsl / environment-wsl-config (optional, DSH >= 0.3.0-rc.4): confined ctx.execHosts handles
+└─ environment-wsl / environment-wsl-config (optional, DSH >= 0.4.0-alpha.1): confined ctx.execHosts handles
 
 wsl preset (per session)
 ├─ wsl-shell: login shell execution

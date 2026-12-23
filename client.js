@@ -1760,7 +1760,7 @@
   // client/access-store.js
   var readAccess = async (ctx) => {
     const t = makeT(ctx);
-    const settings = service(ctx, "remote.settings");
+    const settings = service(ctx, "remote:settings");
     if (settings === void 0) return { ok: false, message: t("service.settingsUnavailable") };
     const describe = await settings.describe();
     const view = accessViewOf(describe);
@@ -1776,7 +1776,7 @@
   };
   var writeAccess = async (ctx, paths, base) => {
     const t = makeT(ctx);
-    const settings = service(ctx, "remote.settings");
+    const settings = service(ctx, "remote:settings");
     if (settings === void 0) return t("service.settingsUnavailable");
     if (!base || typeof base.revision !== "number" || typeof base.ns !== "string") return t("service.autoPresetUnwritable");
     const patch = { [WINDOWS_FIELD]: paths };
@@ -1786,7 +1786,7 @@
   };
   var writeWslConsent = async (ctx, paths, base) => {
     const t = makeT(ctx);
-    const settings = service(ctx, "remote.settings");
+    const settings = service(ctx, "remote:settings");
     if (settings === void 0) return t("service.settingsUnavailable");
     if (!base || typeof base.revision !== "number" || typeof base.ns !== "string") return t("service.autoPresetUnwritable");
     const answer = await settings.update(base.ns, { [WSL_WINDOWS_FIELD]: paths }, base.revision);
@@ -1795,7 +1795,7 @@
   };
   var switchWorkspaceSessions = async (ctx, workspaceId) => {
     const t = makeT(ctx);
-    const presets = service(ctx, "remote.agentPresets");
+    const presets = service(ctx, "remote:agentPresets");
     const sessions = service(ctx, "sessions");
     const workspaces = service(ctx, "workspaces");
     if (presets === void 0 || sessions === void 0 || workspaces === void 0) return t("service.sessionsUnavailable");
@@ -1928,7 +1928,7 @@
         setBusy(true);
         setNotice(null);
         try {
-          const presets = service(ctx, "remote.agentPresets");
+          const presets = service(ctx, "remote:agentPresets");
           if (presets === void 0) throw new Error(t("service.sessionsUnavailable"));
           const answer = await presets.select(sessionId, state.target);
           if (answer.ok !== true) throw new Error(answer.error?.message ?? t("service.presetSwitchFailed"));
@@ -2038,7 +2038,8 @@
   var DIRECTORY_FLOW_SLOTS = [
     "conversation.hero.workspace.directoryFlow",
     "sidebar.workspaces.directoryFlow",
-    "workspace.picker.directoryFlow"
+    "workspace.picker.directoryFlow",
+    "workspace.dialogs.directoryFlow"
   ];
   var DIRECTORY_FLOW_PRIORITY = 100;
   function forwardOwner(props) {
@@ -3889,7 +3890,7 @@
     };
   }
   async function defaultPresetId(ctx) {
-    const presets = service(ctx, "remote.agentPresets");
+    const presets = service(ctx, "remote:agentPresets");
     if (presets === void 0) return void 0;
     try {
       const roster = await presets.list();
@@ -3950,7 +3951,7 @@
     }
     const presets = (
       /** @type {ClientPresetService | undefined} */
-      rawService(service(ctx, "remote.agentPresets"))
+      rawService(service(ctx, "remote:agentPresets"))
     );
     const originalSelect = presets?.select;
     if (presets !== void 0 && typeof originalSelect === "function") {
@@ -4492,7 +4493,7 @@
     const failureBaseMs = typeof options.failureBaseMs === "number" && options.failureBaseMs > 0 ? options.failureBaseMs : 2e3;
     const failureMaxMs = typeof options.failureMaxMs === "number" && options.failureMaxMs >= failureBaseMs ? options.failureMaxMs : 6e4;
     const rawSessions = rawService(service(ctx, "sessions"));
-    const rawFiles = rawService(service(ctx, "remote.workspaceFiles"));
+    const rawFiles = rawService(service(ctx, "remote:workspaceFiles"));
     const rawWorkspaces = rawService(service(ctx, "workspaces"));
     if (rawSessions === void 0 || rawSessions === null || typeof rawSessions !== "object" || rawFiles === void 0 || rawFiles === null || typeof rawFiles !== "object") return () => {
     };
@@ -4698,7 +4699,7 @@
       return best;
     }
     const rawRemote = rawService(service(ctx, "remote"));
-    const desktopFiles = rawService(service(ctx, "remote.desktopFiles") ?? (rawRemote !== null && rawRemote !== void 0 && typeof rawRemote === "object" ? Reflect.get(rawRemote, "desktopFiles") : void 0));
+    const desktopFiles = rawService(service(ctx, "remote:desktopFiles") ?? (rawRemote !== null && rawRemote !== void 0 && typeof rawRemote === "object" ? Reflect.get(rawRemote, "desktopFiles") : void 0));
     if (desktopFiles !== void 0 && desktopFiles !== null && typeof desktopFiles === "object") {
       for (const name of ["open", "applications"]) {
         const original = Reflect.get(desktopFiles, name);
@@ -12219,8 +12220,8 @@
               (props) => h(AccessModeBadge, Object.assign({}, props, { ctx }))
             );
           });
-          ctx.inject(["remote.execHostOption"], () => {
-            const officialExecHost = service(ctx, "remote.execHostOption");
+          ctx.inject(["remote:execHostOption"], () => {
+            const officialExecHost = service(ctx, "remote:execHostOption");
             if (officialExecHost === void 0 || typeof officialExecHost.createWorkspace === "function") return;
             ctx.slots.inject("sidebar.panellist", function* () {
               yield ctx.slots.register(
@@ -12251,10 +12252,10 @@
           ctx.inject([], (scope) => {
             scope.effect(() => registerDirectoryFlow(ctx), "wsl-env: directory browser");
           });
-          ctx.inject(["sessions", "remote.agentPresets"], (scope) => {
+          ctx.inject(["sessions", "remote:agentPresets"], (scope) => {
             scope.effect(() => installPresetConsentGuards2(ctx, { prompt: consentPrompt }), "wsl-env: Windows WSL consent guard");
           });
-          ctx.inject(["sessions", "remote.workspaceFiles", "workspaces", "remote.desktopFiles", "resources"], (scope) => {
+          ctx.inject(["sessions", "remote:workspaceFiles", "workspaces", "remote:desktopFiles", "resources"], (scope) => {
             scope.effect(() => installRemoteWorkspaceDisplay(ctx), "wsl-env: remote workspace path display");
           });
           ctx.inject(["contextMenus", "sessions"], (scope) => {

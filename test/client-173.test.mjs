@@ -403,12 +403,12 @@ test("client index injections cover the consent guard and display services", asy
     };
     client.apply(ctx);
     assert.ok(
-      injections.some((names) => names.includes("sessions") && names.includes("remote.agentPresets")),
+      injections.some((names) => names.includes("sessions") && names.includes("remote:agentPresets")),
       "the consent guard waits for both sessions and remote.agentPresets activation",
     );
-    const display = injections.find((names) => names.includes("remote.workspaceFiles"));
+    const display = injections.find((names) => names.includes("remote:workspaceFiles"));
     assert.ok(display !== undefined, "the display adapter injects its file service");
-    for (const name of ["sessions", "remote.workspaceFiles", "workspaces", "remote.desktopFiles", "resources"]) {
+    for (const name of ["sessions", "remote:workspaceFiles", "workspaces", "remote:desktopFiles", "resources"]) {
       assert.ok(display?.includes(name), `remote display inject includes ${name}`);
     }
   } finally {
@@ -419,7 +419,7 @@ test("client index injections cover the consent guard and display services", asy
 
 test("access-store threads the inspected revision and surfaces stale-write conflicts", async () => {
   const base = makeSettings();
-  const ctx = makeServiceCtx({ "remote.settings": base.settings });
+  const ctx = makeServiceCtx({ "remote:settings": base.settings });
   const read = await readAccess(ctx);
   assert.equal(read.ok, true);
   if (read.ok !== true) return;
@@ -475,7 +475,7 @@ test("remote display negative lookups coalesce, cache briefly, and never notify 
     /** @param {string} _id @param {string} path */
     list: async (_id, path) => { fileCalls += 1; return { path }; },
   };
-  const ctx = makeServiceCtx({ sessions, "remote.workspaceFiles": files });
+  const ctx = makeServiceCtx({ sessions, "remote:workspaceFiles": files });
   const restore = installRemoteWorkspaceDisplay(ctx, {
     now: () => now,
     negativeTtlMs: 500,
@@ -529,7 +529,7 @@ test("remote display failures back off exponentially and only a resolved mapping
     /** @param {string} _id @param {string} path */
     list: async (_id, path) => ({ path }),
   };
-  const ctx = makeServiceCtx({ sessions, "remote.workspaceFiles": files });
+  const ctx = makeServiceCtx({ sessions, "remote:workspaceFiles": files });
   const restore = installRemoteWorkspaceDisplay(ctx, {
     now: () => now,
     negativeTtlMs: 1000,
@@ -594,7 +594,7 @@ test("remote display root mapping and malformed resource ids never produce doubl
       yield { ok: true, value: { absolutePath: "raw", address } };
     },
   }]]);
-  const ctx = makeServiceCtx({ sessions, "remote.workspaceFiles": {}, resources: { providers } });
+  const ctx = makeServiceCtx({ sessions, "remote:workspaceFiles": {}, resources: { providers } });
   const restore = installRemoteWorkspaceDisplay(ctx);
   try {
     const provider = /** @type {{ open: (address: string, context: unknown) => AsyncIterable<unknown> }} */ (providers.get("file"));
@@ -760,7 +760,7 @@ test("panel ignores async completions after unmount", async () => {
   const previousFetch = globalThis.fetch;
   const pending = createDeferred();
   const base = makeSettings();
-  const ctx = makePanelCtx({ "remote.settings": base.settings });
+  const ctx = makePanelCtx({ "remote:settings": base.settings });
   /** @type {string[]} */
   const requests = [];
   globalThis.fetch = /** @type {typeof fetch} */ (async (input, init) => {
@@ -799,7 +799,7 @@ test("panel onDirsCreated refuses to start a check while the target distro is bu
   const previousFetch = globalThis.fetch;
   const pending = createDeferred();
   const base = makeSettings();
-  const ctx = makePanelCtx({ "remote.settings": base.settings });
+  const ctx = makePanelCtx({ "remote:settings": base.settings });
   /** @type {string[]} */
   const requests = [];
   globalThis.fetch = /** @type {typeof fetch} */ (async (input, init) => {
@@ -837,7 +837,7 @@ test("a slow clear result cannot clobber a newer check state", async () => {
   const deleteDeferred = createDeferred();
   const checkDeferred = createDeferred();
   const base = makeSettings();
-  const ctx = makePanelCtx({ "remote.settings": base.settings });
+  const ctx = makePanelCtx({ "remote:settings": base.settings });
   /** @type {string[]} */
   const requests = [];
   const cached = {
@@ -914,7 +914,7 @@ test("access-mode resets busy on session switch and drops stale switch completio
       return deferred.promise;
     },
   };
-  const ctx = makeServiceCtx({ "remote.settings": base.settings, "remote.agentPresets": presets });
+  const ctx = makeServiceCtx({ "remote:settings": base.settings, "remote:agentPresets": presets });
   const react = makeReact();
   const { AccessModeBanner } = createAccessMode(react, {
     useTranslate: () => (key) => key,
@@ -996,7 +996,7 @@ test("access prompt blocks dismissal while busy and a stale resolution cannot cl
     list: async () => { presetListCalls += 1; return { ok: true, value: { presets: [{ id: "standard", isDefault: true }] } }; },
     select: async () => ({ ok: true }),
   };
-  const ctx = makeServiceCtx({ "remote.settings": settings, "remote.agentPresets": presets });
+  const ctx = makeServiceCtx({ "remote:settings": settings, "remote:agentPresets": presets });
   const react = makeReact();
   const { accessPrompt, AccessPrompt } = createAccessPrompt(react, {
     useTranslate: () => (key) => key,

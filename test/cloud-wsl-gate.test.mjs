@@ -44,6 +44,12 @@ assert.match(provision, /--install", "-d", \$distro/);
 assert.match(provision, /"bubblewrap", "dbus", "git", "ca-certificates", "curl", "build-essential"/);
 assert.match(provision, /"enable-linger", \$user/);
 assert.match(provision, /Wait-Job \$job -Timeout \$timeoutSec/);
+assert.doesNotMatch(provision, /\$distro\s*=\s*"\$\{\{\s*inputs\./u, "action inputs are passed through env, not script interpolation");
+assert.match(provision, /\$env:PROVISION_DISTRO/u);
+// npm 12 prints an object keyed by package name; the gate must accept both
+// that and npm 11's array shape.
+assert.doesNotMatch(workflow, /ConvertFrom-Json\)\[0\]/u);
+assert.match(workflow, /PSObject\.Properties/u);
 // A docs-only change cannot move the gate's inputs; the Desktop build is
 // cached on the pinned upstream ref plus this workflow's recipe (#88).
 assert.match(workflow, /paths:\s*&gate-paths/);

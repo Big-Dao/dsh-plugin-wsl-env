@@ -137,12 +137,20 @@ export function report(checks, options, runInfo = {}) {
       /** @type {Array<[string, string]>} */
       const targets = distroHome.map((value) => /** @type {[string, string]} */ ([value, "<redacted-home>"]));
       targets.push([dshReal, "<redacted-dsh-home>"], [homeReal, "<redacted-home>"]);
+      const windowsProfile = process.env.USERPROFILE ?? process.env.HOME;
+      if (windowsProfile !== undefined && windowsProfile.length > 0) targets.push([windowsProfile, "<redacted-home>"]);
       targets.sort((a, b) => b[0].length - a[0].length);
       for (const [path, token] of targets) {
         for (const spelling of new Set([path, JSON.stringify(path).slice(1, -1)])) {
           payload = payload.split(spelling).join(token);
         }
       }
+      // A WSL-hosted run can still report Windows-side paths and the literal
+      // `%USERPROFILE%` token from cmd.exe, and the Windows user name is not
+      // the host's home directory. Cover both spellings (JSON doubles the
+      // backslashes) so the bundle never leaks the Windows profile name.
+      payload = payload.replace(/%USERPROFILE%/giu, "<redacted-home>");
+      payload = payload.replace(/\b[A-Za-z]:(?:\\{1,2}|\/)Users(?:\\{1,2}|\/)[^\\/"\r\n]+/giu, "<redacted-home>");
     }
     writeFileSync(runInfo.bundle.path, payload);
     // A note about a file, not report content: `--json` keeps stdout to the report.

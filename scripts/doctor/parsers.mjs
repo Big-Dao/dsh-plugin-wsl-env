@@ -552,7 +552,7 @@ export function composeSystemdBatch(include, agentReadPath) {
 export function parseBatchFacts(stdout) {
   /** @type {Record<string, string>} */
   const facts = {};
-  for (const line of stdout.split(/\r?\n/)) {
+  for (const line of String(stdout).replace(/\0/g, "").split(/\r?\n/)) {
     const eq = line.indexOf("=");
     if (eq <= 0) continue;
     const key = line.slice(0, eq);
@@ -666,18 +666,24 @@ export function wslErrorClass(text) {
 export function parseWslVerbose(stdout) {
   /** @type {Array<{ name: string, isDefault: boolean, version: string }>} */
   const entries = [];
-  for (const line of stdout.split(/\r?\n/)) {
-    let rest = line.trim();
+  // Some wsl.exe builds write UTF-16LE, which arrives with NUL bytes between
+  // every character; strip them before tokenizing. The default marker also
+  // appears both as `* name` and `name*`, and may arrive glued to the name.
+  const text = String(stdout).replace(/\0/g, "");
+  for (const rawLine of text.split(/\r?\n/)) {
+    let rest = rawLine.trim();
     let isDefault = false;
-    if (rest.startsWith("* ")) {
+    if (rest.startsWith("*")) {
       isDefault = true;
-      rest = rest.slice(2).trim();
+      rest = rest.slice(1).trimStart();
     }
     const match = /^(\S+?)(\*)?\s+\S+\s+(\d+)\s*$/.exec(rest);
     if (match === null) continue;
     const columns = /** @type {RegExpExecArray} */ (match);
+    const name = (columns[1] ?? "").replace(/^\*+/, "").replace(/\*+$/, "");
+    if (name.length === 0) continue;
     entries.push({
-      name: (columns[1] ?? "").replace(/\*$/, ""),
+      name,
       isDefault: isDefault || columns[2] === "*",
       version: columns[3] ?? "",
     });
@@ -829,7 +835,7 @@ export function parseIni(text) {
  */
 function parseDoctorYaml(text) {
   try {
-    const doc = parseDocument(text.replace(/\r\n/gu, "\n"), { prettyErrors: true });
+    const doc = parseDocument(String(text).replace(/\0/g, "").replace(/\r\n/gu, "\n"), { prettyErrors: true });
     if (doc.errors.length > 0) return undefined;
     return doc;
   } catch {
@@ -1071,8 +1077,13 @@ export function effectiveConfig(dshHome, root) {
   }
   const profilesDir = join(dshHome, "profiles");
   if (!existsSync(profilesDir)) return { config, recognized };
-  for (const entry of readdirSync(profilesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
+  // Profile layers are ordered by name (code-point order, not the host
+  // locale) so the effective configuration is deterministic across machines
+  // and filesystems.
+  const profileEntries = readdirSync(profilesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const entry of profileEntries) {
     const patch = join(profilesDir, entry.name, "cordis.patch.yml");
     if (!existsSync(patch)) continue;
     const text = readFileSync(patch, "utf8");
@@ -1137,9 +1148,13 @@ export function effectiveConfig(dshHome, root) {
       next.denyReadsSandbox = layerSandboxDeny;
       changed.push("denyReads (sandbox-wsl)");
     }
+    // The preset's provider rows (wsl-shell/wsl-fs) take precedence over the
+    // root fs-routing row, and the shipped preset uses the same order
+    // (`shellSandbox ?? fsSandbox ?? routingSandbox`). Apply the root row
+    // first, then let the preset overwrite it when both are present.
     for (const [block, keys] of [
-      [layerPreset, ["distro", "sessionSandbox", "agentBackend", "sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]],
       [layerRouting, ["sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]],
+      [layerPreset, ["distro", "sessionSandbox", "agentBackend", "sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]],
     ]) {
       const source = block;
       /** The scalar keys the overlay may change; `source`/`overrides` are bookkeeping, not overlay inputs. */
@@ -1150,7 +1165,7 @@ export function effectiveConfig(dshHome, root) {
         const normalized = key === "distro" && value === "" ? "auto" : key === "sessionSandbox" ? (value === "false" ? "false" : value === "auto" ? "auto" : "true") : value;
         if (normalized === next[/** @type {keyof EffectiveConfig} */ (key)]) continue;
         next[/** @type {(typeof scalar)[number]} */ (key)] = normalized;
-        changed.push(key);
+        if (!changed.includes(key)) changed.push(key);
       }
     }
     if (changed.length > 0) {

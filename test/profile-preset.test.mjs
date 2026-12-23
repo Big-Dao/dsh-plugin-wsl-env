@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,9 +22,10 @@ const source = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
 /**
  * Run the helper in a child process.
  * @param {string[]} args - the arguments.
+ * @param {Record<string, string>} [env] - extra environment variables.
  * @returns {{ status: number | null, stdout: string, stderr: string }} the run.
  */
-const helper = (args) => spawnSync(process.execPath, ["scripts/profile-preset.mjs", ...args], { cwd: ROOT, encoding: "utf8" });
+const helper = (args, env = {}) => spawnSync(process.execPath, ["scripts/profile-preset.mjs", ...args], { cwd: ROOT, encoding: "utf8", env: { ...process.env, ...env } });
 
 /**
  * The section of a block between two nested row ids.
@@ -320,6 +321,39 @@ check("only the requested keys change", () => {
     assert.equal(run.status, 1);
     assert.match(run.stderr, /refusing to replace its other overrides/);
     assert.equal(readFileSync(other, "utf8"), "- id: some-other-row\n  config: {}\n");
+  });
+
+  check("--out writes its temporary beside the target so rename never crosses filesystems", () => {
+    const out = join(scratch, "same-dir", "cordis.patch.yml");
+    const run = helper(["--out", out, "--distro", "Debian"], { TMPDIR: join(scratch, "missing-tmpdir"), TMP: join(scratch, "missing-tmpdir"), TEMP: join(scratch, "missing-tmpdir") });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(readFileSync(out, "utf8"), /distro: Debian/);
+    assert.deepEqual(readdirSync(dirname(out)), ["cordis.patch.yml"], "no temporary file is left behind");
+  });
+
+  check("--out refuses to drop unrelated rows beside a preset-wsl row unless --force", () => {
+    const mixed = join(scratch, "mixed.yml");
+    const original = "- id: preset-wsl\n  config: {}\n- id: some-other-row\n  config:\n    keep: true\n";
+    writeFileSync(mixed, original);
+    const refused = helper(["--out", mixed, "--distro", "Debian"]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /refusing to replace its other overrides/u);
+    assert.match(refused.stderr, /some-other-row/u);
+    assert.match(refused.stderr, /--force/u);
+    assert.equal(readFileSync(mixed, "utf8"), original, "the refused write leaves the file untouched");
+    const forced = helper(["--out", mixed, "--force", "--distro", "Debian"]);
+    assert.equal(forced.status, 0, forced.stderr);
+    const written = readFileSync(mixed, "utf8");
+    assert.match(written, /distro: Debian/);
+    assert.equal(written.includes("some-other-row"), false, "--force is explicit about losing the unrelated row");
+  });
+
+  check("--out refreshes a patch that carries only rows this helper writes", () => {
+    const own = join(scratch, "own.yml");
+    writeFileSync(own, `${helper(["--distro", "Debian"]).stdout}\n`);
+    const run = helper(["--out", own, "--distro", "Ubuntu"]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(readFileSync(own, "utf8"), /distro: Ubuntu/);
   });
 
   check("--out refuses to overwrite an existing file that is not valid YAML, even with --force", () => {

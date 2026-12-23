@@ -2371,6 +2371,92 @@ checkReg("the confined agent key keeps writableRoots and socketMasks apart", () 
   assert.equal(unc, roots, "UNC and Linux spellings of the same workspace root share one resident");
 });
 
+checkReg("a request cancelled before its ACK never fires onAck or arms its watchdog", async () => {
+  const child = new FakeAgentProcess();
+  child.silent = true;
+  const { transport } = scriptedTransport([child]);
+  const agent = new WslAgent({ ...CONFIG, spawnTransport: transport });
+  try {
+    const controller = new AbortController();
+    let acks = 0;
+    const cancelled = agent.exec({
+      cwd: "/",
+      argv: ["true"],
+      timeoutMs: 60_000,
+      signal: controller.signal,
+      onAck: () => { acks += 1; },
+    });
+    await flush();
+    controller.abort(new Error("cancelled before ack"));
+    await assert.rejects(cancelled, /cancelled before ack/);
+    assert.equal(agent.pending.has("r0"), true, "the sent cancelled entry stays mapped until its answer");
+    // The ACK for the request sent before the abort arrives late: it must not
+    // arm the watchdog or call the caller's budget hook.
+    child.stdout.write("ACK|r0\n");
+    await flush();
+    const pending = agent.pending.get("r0");
+    assert.ok(pending !== undefined, "the cancelled entry stays mapped until its answer arrives");
+    assert.equal(pending.cancelled, true);
+    assert.equal(acks, 0, "onAck is not called for an already-cancelled request");
+    assert.equal(pending.watchdog, null, "the ACK must not arm the execution watchdog");
+    assert.equal(pending.dispatchWatchdog, null, "the dispatch watchdog stays released");
+    child.stdout.write("RES|r0|143||\n");
+    await flush();
+    assert.equal(agent.pending.has("r0"), false, "the late answer cleans the map");
+  } finally {
+    await agent.close();
+  }
+});
+
+checkReg("close queues SHUTDOWN at a frame boundary instead of splicing a pieced frame", async () => {
+  const child = new FakeAgentProcess();
+  child.silent = true;
+  const { transport } = scriptedTransport([child]);
+  const agent = new WslAgent({ ...CONFIG, spawnTransport: transport });
+  try {
+    await agent.start();
+    const big = "a".repeat(100_000);
+    const pending = agent.exec({ cwd: "/", argv: ["echo", big], timeoutMs: 0 });
+    pending.catch(() => {});
+    const state = /** @type {{ writes?: { draining?: boolean } }} */ (/** @type {unknown} */ (agent));
+    for (let turn = 0; turn < 100 && state.writes?.draining !== true; turn += 1) await Promise.resolve();
+    assert.equal(state.writes?.draining, true, "precondition: the large frame is being drained in pieces");
+    await agent.close();
+    assert.equal(child.frames.includes("SHUTDOWN"), true, "the shutdown frame is a whole line of its own");
+    assert.equal(child.frames.some((line) => line.length > 6 && line.includes("SHUTDOWN") && line !== "SHUTDOWN"), false,
+      "SHUTDOWN never lands inside a base64 payload piece");
+    assert.equal(child.frames[0]?.startsWith("EXEC|r0|"), true, "the request header preceded the shutdown");
+  } finally {
+    await agent.close();
+  }
+});
+
+checkReg("the tail of an overlong protocol line is discarded instead of settling a request", async () => {
+  const child = new FakeAgentProcess({ helloDigest: "" });
+  child.silent = true;
+  // A real child's exit is asynchronous; keep the transport alive briefly so
+  // a tail parsed as a frame would have a pending request to settle.
+  child.kill = () => { child.killed = true; };
+  const { transport } = scriptedTransport([child]);
+  const agent = new WslAgent({ ...CONFIG, expectedDigest: undefined, frameCapBytes: 64, spawnTransport: transport });
+  try {
+    let state = "pending";
+    const settled = agent.exec({ cwd: "/", argv: ["true"], timeoutMs: 0 });
+    settled.then(() => { state = "resolved"; }, () => { state = "rejected"; });
+    await flush();
+    child.stdout.write("x".repeat(70));
+    await flush();
+    child.stdout.write(`\nRES|r0|0|${encodeB64(Buffer.from("tail"))}||0|0\n`);
+    await flush();
+    assert.equal(child.killed, true, "the over-cap line kills the transport");
+    assert.equal(state, "pending", "a RES hidden in the overlong line's tail must not settle the request");
+    await agent.close();
+    await assert.rejects(settled, /closed|state is unknown/);
+  } finally {
+    await agent.close();
+  }
+});
+
 for (const [name, fn] of checks) {
   await check(name, fn);
 }

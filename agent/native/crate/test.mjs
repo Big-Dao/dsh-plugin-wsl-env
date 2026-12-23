@@ -1127,6 +1127,171 @@ const driveTruncated = async (lines) => {
   return { stdout, code };
 };
 
+/**
+ * Send raw protocol lines to one agent and resolve with its stdout once a
+ * refusal line matches (or the child exits), bounded by a short deadline.
+ * @param {string} command - recipient executable or shell.
+ * @param {string[]} args - command arguments.
+ * @param {string[]} lines - raw protocol lines.
+ * @param {RegExp} pattern - refusal marker to wait for.
+ * @returns {Promise<string>} collected stdout.
+ */
+const driveUntilRefusal = async (command, args, lines, pattern) => {
+  const child = spawnAgent(command, args);
+  swallowStdinErrors(child);
+  let stdout = "";
+  let settled = false;
+  const done = new Promise((resolve) => {
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(stdout);
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+      finish();
+    }, 4000);
+    timer.unref?.();
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+      if (pattern.test(stdout)) finish();
+    });
+    child.once("exit", finish);
+    child.once("error", finish);
+  });
+  child.stdin.write(`${lines.join("\n")}\n`);
+  await done;
+  if (child.exitCode === null) {
+    try {
+      child.stdin.write("SHUTDOWN\n");
+    } catch {
+      // the refusal may already have closed stdin
+    }
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // already gone
+        }
+        resolve(undefined);
+      }, 1000);
+      timer.unref?.();
+      child.once("exit", () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      });
+    });
+  }
+  return stdout;
+};
+
+await check("malformed FSB records fail closed before any op runs (both agents)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "spike-bad-fsb-"));
+  let serial = 0;
+  try {
+    for (const [name, command, args] of [["native", binary, []], ["shell", "sh", [shellAgent]]]) {
+      const variants = [
+        {
+          label: "non-OP record prefix",
+          build: (id, target) => {
+            const lines = encodeFsbFrame({
+              id,
+              ops: [
+                { op: "write", args: [target, "-", "replace", "-", "replacement"] },
+                { op: "stat", args: ["/"] },
+              ],
+            });
+            const spec = lines.findIndex((line) => line.startsWith("OP|stat|"));
+            lines[spec] = "BAD|stat|1";
+            return lines;
+          },
+        },
+        {
+          label: "non-numeric nargs",
+          build: (id, target) => {
+            const lines = encodeFsbFrame({
+              id,
+              ops: [
+                { op: "write", args: [target, "-", "replace", "-", "replacement"] },
+                { op: "stat", args: ["/"] },
+              ],
+            });
+            const spec = lines.findIndex((line) => line.startsWith("OP|stat|"));
+            lines[spec] = "OP|stat|many";
+            return lines;
+          },
+        },
+        {
+          label: "per-op nargs over the cap",
+          build: (id) => [`FSB|${id}|0|1`, "OP|stat|4097"],
+        },
+        {
+          label: "invalid base64 argument",
+          build: (id) => [`FSB|${id}|0|1`, "OP|stat|1", "not-base64!!!"],
+        },
+        {
+          label: "invalid operation count",
+          build: (id) => [`FSB|${id}|0|many`],
+        },
+      ];
+      for (const variant of variants) {
+        serial += 1;
+        const id = `bad${serial}`;
+        const target = join(root, `${name}-${serial}.txt`);
+        const stdout = await driveUntilRefusal(command, args, variant.build(id, target), new RegExp(`^FSERR\\|${id}\\|protocol\\|`, "m"));
+        assert.match(stdout, new RegExp(`^FSERR\\|${id}\\|protocol\\|`, "m"), `${name}: ${variant.label} refused`);
+        assert.equal(existsSync(target), false, `${name}: ${variant.label} executed no partial batch`);
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+await check("file modes are strictly validated before write/move publication (both agents)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "spike-mode-"));
+  try {
+    for (const [name, command, args] of [["native", binary, []], ["shell", "sh", [shellAgent]]]) {
+      const session = new Session(command, args);
+      await session.hello;
+      try {
+        const target = join(root, `${name}-bad-mode.txt`);
+        for (const badMode of ["07777", "77777", "644; rm -rf /", "+x", "888"]) {
+          const refused = await session.fs({ op: "write", args: [target, badMode, "no-replace", "-", "x"] });
+          assert.equal(refused.exitCode, 1, `${name}: mode "${badMode}" refused`);
+          assert.equal(refused.reason, "io", `${name}: mode "${badMode}" is an io refusal`);
+          assert.equal(existsSync(target), false, `${name}: mode "${badMode}" published nothing`);
+        }
+        const good = await session.fs({ op: "write", args: [target, "0755", "no-replace", "-", "x"] });
+        assert.equal(good.exitCode, 0, `${name}: four-digit octal mode accepted: ${good.stderr}`);
+        assert.equal(parseStat((await session.fs({ op: "stat", args: [target] })).stdout).mode, "755");
+
+        const source = join(root, `${name}-mode-src.txt`);
+        const destination = join(root, `${name}-mode-dst.txt`);
+        writeFileSync(source, "mode-body");
+        const refusedMove = await session.fs({ op: "move", args: [source, destination, "07777", "replace", "-", "-"] });
+        assert.equal(refusedMove.exitCode, 1, `${name}: invalid move mode refused`);
+        assert.equal(refusedMove.reason, "io", `${name}: invalid move mode is an io refusal`);
+        assert.equal(readFileSync(source, "utf8"), "mode-body", `${name}: source stays put`);
+        assert.equal(existsSync(destination), false, `${name}: destination not published`);
+        const moved = await session.fs({ op: "move", args: [source, destination, "0644", "replace", "-", "-"] });
+        assert.equal(moved.exitCode, 0, `${name}: valid move mode accepted: ${moved.stderr}`);
+        assert.equal(parseStat(moved.stdout).mode, "644");
+      } finally {
+        await session.close();
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 await check("a truncated FS write at EOF is refused, never dispatched", async () => {
   const root = mkdtempSync(join(tmpdir(), "spike-trunc-fs-"));
   try {

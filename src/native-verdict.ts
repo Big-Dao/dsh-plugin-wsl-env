@@ -68,9 +68,28 @@ export function nativeEntryAllowed(verdict: NativeVerdict, now: number): boolean
  */
 export function recordStart(verdict: NativeVerdict, outcome: { ok: boolean, native: boolean }, now: number): void {
   if (outcome.ok) {
-    if (!outcome.native && verdict.suspect) verdict.demotedUntil = now + NATIVE_DEMOTION_MS;
-    if (outcome.native || verdict.suspect) verdict.suspect = false;
+    if (outcome.native) {
+      // The native entry itself works again: clear both the suspicion and the
+      // demotion window left by any earlier verdict.
+      verdict.suspect = false;
+      verdict.demotedUntil = 0;
+    } else if (verdict.suspect) {
+      // Native failed and the shell entry succeeded on the same distro: that
+      // is the evidence that demotes native for a while, not forever.
+      verdict.demotedUntil = now + NATIVE_DEMOTION_MS;
+      verdict.suspect = false;
+    }
     return;
   }
-  if (outcome.native) verdict.suspect = true;
+  if (outcome.native) {
+    // A native start failure is only a suspicion until the shell control is
+    // tried on the same distro.
+    verdict.suspect = true;
+  } else if (verdict.suspect) {
+    // Both entries failed: the outage was environmental (the distro was down),
+    // so there is no evidence against the binary. Leaving suspect set used to
+    // force a shell start after recovery, and that success then wrongly
+    // demoted a healthy native entry for the full window.
+    verdict.suspect = false;
+  }
 }

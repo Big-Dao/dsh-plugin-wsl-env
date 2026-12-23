@@ -49,6 +49,13 @@ fn frame_item_count(text: Option<&str>) -> Option<usize> {
     }
 }
 
+/// The shell agent's `valid_mode` contract: strictly three or four octal
+/// digits (`/^[0-7]{3,4}$/`), so a raw mode string like `644; rm ...` or the
+/// five-digit `07777` is refused before anything is staged or moved.
+fn is_octal_mode(text: &str) -> bool {
+    (3..=4).contains(&text.len()) && text.bytes().all(|byte| (b'0'..=b'7').contains(&byte))
+}
+
 /// A POSIX environment variable name, as `Command::envs` requires: anything
 /// else would fail every later EXEC with `InvalidInput`.
 fn is_env_name(text: &str) -> bool {
@@ -686,6 +693,9 @@ fn fs_execute(
             let expected = text(3);
             let content = args.get(4).cloned().unwrap_or_default();
             let target = path.as_path();
+            if mode != "-" && !is_octal_mode(&mode) {
+                return Err(("io".to_string(), format!("cannot write \"{pd}\": invalid mode \"{mode}\"")));
+            }
             let directory = target.parent().unwrap_or_else(|| Path::new("."));
             if !directory.is_dir() {
                 if let Err(error) = fs::create_dir(directory) {
@@ -715,10 +725,7 @@ fn fs_execute(
                 // The shell agent's `chmod "$mode"` fails loudly on a mode it
                 // cannot parse; publishing the staged file at its 0600 default
                 // instead would silently lie about the requested permissions.
-                let parsed = u32::from_str_radix(&mode, 8).map_err(|_| {
-                    let _ = fs::remove_dir_all(&staging);
-                    ("io".to_string(), format!("cannot write \"{pd}\": invalid mode \"{mode}\""))
-                })?;
+                let parsed = u32::from_str_radix(&mode, 8).unwrap_or(0);
                 fs::set_permissions(&temp, fs::Permissions::from_mode(parsed & 0o7777))
                     .map_err(|error| {
                         let _ = fs::remove_dir_all(&staging);
@@ -803,6 +810,9 @@ fn fs_execute(
             let guard = text(3);
             let source_expected = text(4);
             let destination_expected = text(5);
+            if mode != "-" && !is_octal_mode(&mode) {
+                return Err(("io".to_string(), format!("cannot move \"{sd}\" to \"{dd}\": invalid mode \"{mode}\"")));
+            }
             let metadata = match fs::symlink_metadata(&source) {
                 Ok(metadata) => metadata,
                 Err(_) => return Err(("stale".to_string(), format!("cannot move \"{sd}\": file changed since it was read"))),
@@ -1378,6 +1388,7 @@ fn main() {
                 };
                 let mut ops: Vec<(String, Vec<Vec<u8>>)> = Vec::with_capacity(nops);
                 let mut truncated = false;
+                let mut malformed = false;
                 for _ in 0..nops {
                     let spec = match lines.next() {
                         Some(Ok(spec)) => spec,
@@ -1387,21 +1398,27 @@ fn main() {
                         }
                     };
                     let spec_fields: Vec<&str> = spec.split('|').collect();
-                    let op = spec_fields.get(1).copied().unwrap_or("").to_string();
-                    let nargs = match frame_item_count(spec_fields.get(2).copied()) {
+                    let op = spec_fields.get(1).copied().unwrap_or("");
+                    let nargs = if spec_fields.len() == 3 && spec_fields.first() == Some(&"OP") && !op.is_empty() {
+                        frame_item_count(spec_fields.get(2).copied())
+                    } else {
+                        None
+                    };
+                    let nargs = match nargs {
                         Some(n) => n,
                         None => {
-                            truncated = true;
+                            malformed = true;
                             break;
                         }
                     };
+                    let op = op.to_string();
                     let mut args = Vec::with_capacity(nargs);
                     for _ in 0..nargs {
                         match lines.next() {
                             Some(Ok(arg)) => match b64_decode_strict(&arg) {
                                 Some(decoded) => args.push(decoded),
                                 None => {
-                                    truncated = true;
+                                    malformed = true;
                                     break;
                                 }
                             },
@@ -1411,13 +1428,14 @@ fn main() {
                             }
                         }
                     }
-                    if truncated {
+                    if truncated || malformed {
                         break;
                     }
                     ops.push((op, args));
                 }
-                if truncated {
-                    write_line(&out, &format!("FSERR|{id}|protocol|{}", b64_encode(b"truncated FSB frame")));
+                if truncated || malformed {
+                    let message: &[u8] = if malformed { b"malformed FSB frame" } else { b"truncated FSB frame" };
+                    write_line(&out, &format!("FSERR|{id}|protocol|{}", b64_encode(message)));
                     break;
                 }
                 let out = Arc::clone(&out);
@@ -1546,6 +1564,16 @@ mod tests {
         assert!(!is_env_name("A=B"));
         assert!(!is_env_name(""));
         assert!(!is_env_name("A B"));
+    }
+
+    #[test]
+    fn file_modes_are_strict_three_or_four_octal_digits() {
+        for good in ["000", "644", "0644", "755", "4755", "7777"] {
+            assert!(is_octal_mode(good), "{good} is a valid mode");
+        }
+        for bad in ["", "64", "07777", "77777", "888", "+x", "0o644", "644; rm -rf /"] {
+            assert!(!is_octal_mode(bad), "{bad} must be refused as a mode");
+        }
     }
 
     #[test]

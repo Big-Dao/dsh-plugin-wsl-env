@@ -64,7 +64,13 @@ const confinedAgents = new Map<string, WslAgent>();
  */
 export function spawnChecklistScript(root: string): string {
   return [
+    // Refuse a symlinked root BEFORE `mkdir -p` follows it: creating a
+    // directory through a symlink would already materialize a path outside
+    // the caller's spelling, and a dangling link used to fail as the less
+    // precise workspace-root step.
+    '[ ! -L "$1" ] || { echo workspace-symlink >&2; exit 1; }',
     'mkdir -p -- "$1" || { echo workspace-root >&2; exit 1; }',
+    '[ ! -L "$1" ] || { echo workspace-symlink >&2; exit 1; }',
     // A symlinked root would bind its target read-write, widening the grant
     // to wherever the link points — the same physical-path rule the extra
     // writable roots follow.
@@ -195,15 +201,25 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
   const key = `${wslPath}\0${distro}\0${policy.mode}\0${linuxRoot}\0${maskWindowsDrive ? "masked" : "visible"}\0${realTmpProfile ? "real" : "ephemeral"}\0${realShmProfile ? "real" : "ephemeral"}\0${JSON.stringify(writableRoots)}\0${JSON.stringify(socketMasks)}\0${maskInterop ? "interop-masked" : "interop-visible"}\0${JSON.stringify([denyMasks.dirs ?? [], denyMasks.files ?? []])}`;
   let agent = confinedAgents.get(key);
   if (agent === undefined) {
-    /** The root-creating checklist, run at most once per resident instance. */
-    let checklist: Promise<void> | undefined;
+    /**
+     * The root-creating checklist. Concurrent starts share one round trip,
+     * but each later (re)start re-runs it: the workspace may have been
+     * replaced by a symlink while the resident was idle or dead, and the
+     * mount the resident is about to create must never bind that target.
+     */
+    let checklist: Promise<undefined> | undefined;
     const prepareRoot = (): Promise<undefined> => {
-      checklist ??= runSpawnChecklist({ wslPath, distro, root: linuxRoot }).catch((error: unknown) => {
-        // A failed checklist is not a verdict: the next start retries it.
-        checklist = undefined;
-        throw error;
-      });
-      return checklist.then(() => undefined);
+      if (checklist !== undefined) return checklist;
+      let attempt: Promise<undefined>;
+      attempt = runSpawnChecklist({ wslPath, distro, root: linuxRoot }).then(() => undefined);
+      const clear = (): void => {
+        if (checklist === attempt) checklist = undefined;
+      };
+      // Clear on both success and failure so the next start re-verifies (a
+      // failed checklist was already not a verdict).
+      void attempt.then(clear, clear);
+      checklist = attempt;
+      return attempt;
     };
     agent = new WslAgent({
       distro,
@@ -243,10 +259,10 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
       // bwrap refuses a missing bind source (WSL-305): on a freshly imported
       // distro the first write's workspace may not exist yet, and the resident
       // used to exit during its handshake with a bare code 1. Create the root
-      // before the first spawn. The memo keeps a later revival from spending
-      // another `wsl.exe` round trip; the agent's own start path calls
-      // `prepare` on every revival, and the checklist's other facts cannot
-      // change under a running resident.
+      // and verify it is not a symlink before every spawn: the agent's start
+      // path calls `prepare` on each revival and after an idle retirement, so
+      // a workspace replaced by a symlink meanwhile is caught again. Only
+      // concurrent starts share one in-flight checklist round trip.
       // No PID namespace for this resident (above), so the agent pid the HELLO
       // reports is visible to the signal helper: cancellation reaches it.
       signalable: true,

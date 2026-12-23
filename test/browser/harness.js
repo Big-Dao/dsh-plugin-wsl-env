@@ -16,6 +16,7 @@ import { createRoot } from "react-dom/client";
 // individual client/*.js modules. `pnpm test`'s build-freshness check still
 // verifies that the shipped client.js matches this source byte-for-byte.
 import "../../client/index.js";
+import { installWorkspaceConversion } from "../../client/workspace-conversion.js";
 
 const WINDOWS_STATUS = {
   distros: [],
@@ -137,6 +138,7 @@ const createCtx = (config) => {
   const menus = [];
   const settings = settingsService(config);
   const remoteEntry = config.remoteEntry === true;
+  const workspaceCreateEnabled = remoteEntry && config.workspacesCreate !== false;
   /** @type {{ phase: string, items: Array<{ workspaceId: string, path: string }> }} */
   const snapshot = config.workspaceSnapshot ?? { phase: "ready", items: [] };
   /** @type {Set<() => void>} */
@@ -166,7 +168,7 @@ const createCtx = (config) => {
         return () => workspaceListeners.delete(listener);
       },
     },
-    ...(remoteEntry ? {
+    ...(workspaceCreateEnabled ? {
       create: async (/** @type {{ path: string }} */ options) => {
         records.workspaceCreates.push(options.path);
         const workspace = {
@@ -179,6 +181,8 @@ const createCtx = (config) => {
         for (const listener of workspaceListeners) listener();
         return workspace;
       },
+    } : {}),
+    ...(remoteEntry ? {
       delete: async (/** @type {string} */ workspaceId) => {
         records.workspaceDeletes.push(workspaceId);
         const index = snapshot.items.findIndex((item) => item.workspaceId === workspaceId);
@@ -205,7 +209,9 @@ const createCtx = (config) => {
     ...(remoteEntry ? {
       sessions: sessionsService,
       "remote:workspaceFiles": remoteWorkspaceFiles,
-      "remote:execHostOption": config.execHostOption ?? {},
+      ...(config.execHostOption === "missing" ? {} : {
+        "remote:execHostOption": config.execHostOption ?? {},
+      }),
       uiWorkspace: {
         openSession: (/** @type {string} */ id) => records.openedSessions.push(id),
       },
@@ -260,6 +266,10 @@ const createCtx = (config) => {
         return;
       }
       if (names.includes("workspaces")) {
+        // Cordis only invokes an injection callback once every named service
+        // exists. Only the conversion injection names `remote:execHostOption`,
+        // so an explicitly absent official service must suppress it.
+        if (names.includes("remote:execHostOption") && services["remote:execHostOption"] === undefined) return;
         install(scope);
         return;
       }
@@ -350,6 +360,21 @@ const render = (config = {}) => {
         canUpdate: false,
       });
     }
+    if (url === "/api/wsl-env/migrations" || url.startsWith("/api/wsl-env/migrations/")) {
+      const method = String(init.method ?? "GET").toUpperCase();
+      if (method === "POST") return json({ ok: true });
+      if (config.migrationFailure === "network") throw new Error("migration status route unreachable");
+      if (config.migrationFailure === "invalid") {
+        return new Response("not json", { status: 200, headers: { "content-type": "text/plain" } });
+      }
+      return json(config.migration ?? {
+        ok: true,
+        defaultMode: "b",
+        autoMigrate: true,
+        officialBundleAvailable: true,
+        journal: null,
+      }, config.migrationHttpStatus ?? 200);
+    }
     if (url.startsWith("/api/wsl-env/status")) {
       if (statusFailuresRemaining > 0) {
         statusFailuresRemaining -= 1;
@@ -415,6 +440,9 @@ const render = (config = {}) => {
         await new Promise((resolve) => setTimeout(resolve, config.remoteCreateDelayMs));
       }
       if (config.remoteCreate === "refuse") return json({ error: "placing the remote workspace failed" }, 500);
+      if (config.remoteCreate === "invalid") {
+        return new Response("not json", { status: 201, headers: { "content-type": "text/plain" } });
+      }
       return json(config.remoteCreate ?? {
         path: REMOTE_PLACEHOLDER,
         host: parsed.host,
@@ -545,4 +573,8 @@ const render = (config = {}) => {
   /** @param {{ workspaceId: string, path: string }} item - add one workspace and notify subscribers. */
   addWorkspace: (item) => addWorkspace(item),
   getServices: () => activeServices,
+  // Exposed so the browser suite can cover the defensive guards that a real
+  // Cordis injection never reaches (missing catalog, missing create seam, a
+  // create method the wrapper cannot replace).
+  installWorkspaceConversion,
 };

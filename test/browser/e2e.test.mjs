@@ -165,6 +165,27 @@ const calls = async (page) => page.evaluate(() => {
 });
 
 /**
+ * Create one workspace through the client's live `workspaces` service.
+ * @param {import("playwright").Page} page - the page.
+ * @param {unknown} input - the create options.
+ * @returns {Promise<{ created: any, error: string | null, workspaceCreates: unknown[], fetches: any[] }>} what the call recorded.
+ */
+const createWorkspace = (page, input) => page.evaluate(async (options) => {
+  const e2e = /** @type {any} */ (globalThis).__E2E__;
+  try {
+    const created = await e2e.getServices().workspaces.create(options);
+    return { created, error: null, workspaceCreates: e2e.records.workspaceCreates, fetches: e2e.records.fetches };
+  } catch (error) {
+    return {
+      created: null,
+      error: String(/** @type {any} */ (error).message ?? error),
+      workspaceCreates: e2e.records.workspaceCreates,
+      fetches: e2e.records.fetches,
+    };
+  }
+}, input);
+
+/**
  * The computed display and radius of one element.
  * @param {import("playwright").Locator} locator - the element.
  * @returns {Promise<{ display: string, borderRadius: string }>} the computed style.
@@ -969,6 +990,253 @@ test("the browser panel policy card configures postures, detects caches, warns o
     await page.getByRole("button", { name: "Reset defaults", exact: true }).click();
     await page.getByRole("button", { name: "Confirm reset", exact: true }).click();
     await page.getByText(/Reset policy overrides/).waitFor({ state: "visible" });
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser creates a Layer B placeholder when a WSL folder is added through workspaces.create", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: [],
+      remoteEntry: true,
+      status: { distros: [], cached: [], running: [] },
+    });
+    const result = await createWorkspace(page, { path: WSL });
+    assert.equal(result.error, null);
+    const statusIndex = result.fetches.findIndex((entry) => entry.url === "/api/wsl-env/migrations" && entry.method === "GET");
+    const placeIndex = result.fetches.findIndex((entry) => entry.url === "/api/wsl-env/remote-workspaces" && entry.method === "POST");
+    assert.ok(statusIndex >= 0, "the add flow read the migration switch");
+    assert.ok(placeIndex > statusIndex, "the add flow placed the workspace after reading the switch");
+    assert.deepEqual(JSON.parse(result.fetches[placeIndex].body), { host: "wsl-Ubuntu", remoteCwd: "/home/you/proj" });
+    assert.equal(result.created.path, REMOTE_PLACEHOLDER);
+    assert.deepEqual(result.workspaceCreates, [REMOTE_PLACEHOLDER], "the catalog receives the placeholder path, not the UNC path");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser keeps a non-WSL folder on the shipped workspaces.create path", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: [],
+      remoteEntry: true,
+      status: { distros: [], cached: [], running: [] },
+    });
+    const windowsPath = "C:\\Users\\you\\project";
+    const result = await createWorkspace(page, { path: windowsPath });
+    assert.equal(result.error, null);
+    assert.equal(result.created.path, windowsPath);
+    assert.deepEqual(result.workspaceCreates, [windowsPath]);
+    assert.equal(
+      result.fetches.some((entry) => entry.url === "/api/wsl-env/migrations" || entry.url === "/api/wsl-env/remote-workspaces"),
+      false,
+      "a non-WSL path neither reads the migration switch nor places a placeholder",
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser keeps Layer A when the migration switch opts out or the official bundle is absent", async () => {
+  const page = await open();
+  try {
+    const base = { slots: [], remoteEntry: true, status: { distros: [], cached: [], running: [] } };
+    await render(page, {
+      ...base,
+      migration: {
+        ok: true,
+        defaultMode: "a",
+        autoMigrate: true,
+        officialBundleAvailable: true,
+        journal: null,
+      },
+    });
+    const optedOut = await createWorkspace(page, { path: WSL });
+    assert.equal(optedOut.error, null);
+    assert.deepEqual(optedOut.workspaceCreates, [WSL], "defaultMode a keeps the UNC workspace");
+    assert.equal(optedOut.fetches.some((entry) => entry.url === "/api/wsl-env/remote-workspaces"), false);
+    assert.ok(optedOut.fetches.some((entry) => entry.url === "/api/wsl-env/migrations"), "the switch was still read");
+
+    await render(page, {
+      ...base,
+      migration: { ok: false, officialBundleAvailable: false, error: "workspace migration is unavailable" },
+      migrationHttpStatus: 404,
+    });
+    const unavailable = await createWorkspace(page, { path: WSL });
+    assert.equal(unavailable.error, null);
+    assert.deepEqual(unavailable.workspaceCreates, [WSL], "a 404 that names an unavailable bundle keeps Layer A");
+    assert.equal(unavailable.fetches.some((entry) => entry.url === "/api/wsl-env/remote-workspaces"), false);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser does not install the conversion without the official exec host option", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: [],
+      remoteEntry: true,
+      execHostOption: "missing",
+      status: { distros: [], cached: [], running: [] },
+    });
+    const result = await createWorkspace(page, { path: WSL });
+    assert.equal(result.error, null);
+    assert.deepEqual(result.workspaceCreates, [WSL], "the shipped create path receives the WSL path unchanged");
+    assert.equal(
+      result.fetches.some((entry) => entry.url === "/api/wsl-env/migrations" || entry.url === "/api/wsl-env/remote-workspaces"),
+      false,
+      "no conversion wrapper runs without the official service",
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser leaves workspaces.create untouched when the host cannot create workspaces", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: [],
+      remoteEntry: true,
+      workspacesCreate: false,
+      status: { distros: [], cached: [], running: [] },
+    });
+    const create = await page.evaluate(() => typeof /** @type {any} */ (globalThis).__E2E__.getServices().workspaces.create);
+    assert.equal(create, "undefined");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser conversion wrapper runs its guards and releases a no-op cleanup", async () => {
+  const page = await open();
+  try {
+    const result = await page.evaluate(() => {
+      const install = /** @type {any} */ (globalThis).__E2E__.installWorkspaceConversion;
+      const noWorkspaces = install({ get: () => undefined });
+      noWorkspaces();
+      const noCreate = install({ get: () => ({ list: { getSnapshot: () => ({ phase: "ready", items: [] }) } }) });
+      noCreate();
+      const lockedCreate = async () => ({ path: "unchanged" });
+      const locked = {};
+      Object.defineProperty(locked, "create", {
+        enumerable: true,
+        configurable: false,
+        get: () => lockedCreate,
+      });
+      const unreplaceable = install({ get: () => locked });
+      unreplaceable();
+      return {
+        noWorkspaces: typeof noWorkspaces,
+        noCreate: typeof noCreate,
+        unreplaceable: typeof unreplaceable,
+        stillLocked: locked.create === lockedCreate,
+      };
+    });
+    assert.equal(result.noWorkspaces, "function");
+    assert.equal(result.noCreate, "function");
+    assert.equal(result.unreplaceable, "function");
+    assert.equal(result.stillLocked, true, "a create method that cannot be replaced stays the original");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser falls back to Layer B when the migration status cannot be read", async () => {
+  const page = await open();
+  try {
+    const base = { slots: [], remoteEntry: true, status: { distros: [], cached: [], running: [] } };
+    const cases = [
+      { name: "network failure", scenario: { migrationFailure: "network" } },
+      { name: "unparseable body", scenario: { migrationFailure: "invalid" } },
+      { name: "non-2xx answer without an explicit bundle flag", scenario: { migration: { error: "status unavailable" }, migrationHttpStatus: 503 } },
+    ];
+    for (const { name, scenario } of cases) {
+      await render(page, { ...base, ...scenario });
+      const result = await createWorkspace(page, { path: WSL });
+      assert.equal(result.error, null, `${name}: the add flow still completes`);
+      assert.deepEqual(result.workspaceCreates, [REMOTE_PLACEHOLDER], `${name}: the default Layer B path is used`);
+      assert.ok(
+        result.fetches.some((entry) => entry.url === "/api/wsl-env/remote-workspaces" && entry.method === "POST"),
+        `${name}: a placeholder is placed`,
+      );
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser rejects the add when the Layer B placeholder cannot be placed", async () => {
+  const page = await open();
+  try {
+    const base = { slots: [], remoteEntry: true, status: { distros: [], cached: [], running: [] } };
+    const cases = [
+      { name: "route refusal", scenario: { remoteCreate: "refuse" }, message: "placing the remote workspace failed" },
+      { name: "unparseable answer", scenario: { remoteCreate: "invalid" }, message: `could not create a Layer B workspace for ${WSL}` },
+      { name: "answer without a path", scenario: { remoteCreate: {} }, message: `could not create a Layer B workspace for ${WSL}` },
+    ];
+    for (const { name, scenario, message } of cases) {
+      await render(page, { ...base, ...scenario });
+      const result = await createWorkspace(page, { path: WSL });
+      assert.equal(result.error, message, `${name}: the failure reaches the caller`);
+      assert.deepEqual(result.workspaceCreates, [], `${name}: no workspace is added`);
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser panel shows a skipped migration with its reason and retries it", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      migration: {
+        ok: true,
+        defaultMode: "b",
+        autoMigrate: true,
+        officialBundleAvailable: true,
+        journal: {
+          version: 1,
+          migrationVersion: 1,
+          startedAt: "2026-12-24T00:00:00.000Z",
+          completedAt: "2026-12-24T00:01:00.000Z",
+          entries: {
+            "w-skipped": {
+              workspaceId: "w-skipped",
+              environmentId: "env-1",
+              title: "legacy-project",
+              before: [{ kind: "dir", path: WSL }],
+              state: "skipped",
+              reason: "the workspace uses more than one directory",
+              updatedAt: "2026-12-24T00:01:00.000Z",
+            },
+          },
+        },
+      },
+    });
+    await page
+      .getByText(/legacy-project — skipped: the workspace uses more than one directory/u)
+      .waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "重试跳过项", exact: true }).click();
+    await page.waitForFunction(() => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const fetches = /** @type {Array<{ url: string, method: string }>} */ (e2e.records.fetches);
+      return fetches.some((entry) => entry.url === "/api/wsl-env/migrations/retry" && entry.method === "POST");
+    });
+    const recorded = await calls(page);
+    const retry = recorded.fetches.find((entry) => entry.url === "/api/wsl-env/migrations/retry");
+    assert.ok(retry !== undefined, "the retry button posted to the retry route");
+    assert.equal(retry.method, "POST");
+    assert.deepEqual(JSON.parse(retry.body), { workspaceIds: ["w-skipped"] });
+    const migrationGets = recorded.fetches.filter((entry) => entry.url === "/api/wsl-env/migrations" && entry.method === "GET");
+    assert.ok(migrationGets.length >= 2, "the panel reloaded the migration status after the retry");
   } finally {
     await page.close();
   }

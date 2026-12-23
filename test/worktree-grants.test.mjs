@@ -233,8 +233,35 @@ check("a configured row writableRoots grant covering the shared Git directory su
     await flush();
     assert.deepEqual(h.registrations, [], "the row-level grant already lets the session write the shared Git directory");
   } finally {
-    unregister();
+  unregister();
   }
+});
+
+check("a shared Git directory under a temp area (/tmp, /var/tmp, /dev/shm) is never registered", async () => {
+  // Every workspace-write confinement writes the temp areas, so a layout
+  // there can be authored wholesale by the model and its pointer files
+  // rewritten afterwards — the grant would be indistinguishable from a
+  // forged one. No operator grant is involved, so only this rule can refuse.
+  for (const area of ["tmp", "var\\tmp", "dev\\shm"]) {
+    const checkout = win32.join(DISTRO, "home\\andy\\proj\\wt");
+    const common = win32.join(DISTRO, area, "repo\\.git");
+    const fs = fakeFs([]);
+    addWorktree(fs.map, checkout, common, "wt");
+    const h = harness({ entries: [...fs.map], directory: checkout });
+    await h.emit("agent/created", { agent: { session: {} }, signal: undefined });
+    await flush();
+    assert.deepEqual(h.registrations, [], `${area}: the model-writable layout must not become an additional writable root`);
+    assert.deepEqual(h.warnings, [], "the refusal is silent, like a layout that proves nothing");
+  }
+  // A layout outside the temp areas is still granted.
+  const checkout = win32.join(DISTRO, "home\\andy\\proj\\wt");
+  const common = win32.join(DISTRO, "home\\andy\\proj\\repo\\.git");
+  const fs = fakeFs([]);
+  addWorktree(fs.map, checkout, common, "wt");
+  const h = harness({ entries: [...fs.map], directory: checkout });
+  await h.emit("agent/created", { agent: { session: {} }, signal: undefined });
+  await flush();
+  assert.equal(h.registrations.length, 1);
 });
 
 check("configured writableRootsByDistro follows the distro and unregister restores granting", async () => {

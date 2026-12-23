@@ -34,7 +34,7 @@
 
 import { win32 } from "node:path";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
-import { isWslUnc, posixToUnc } from "./paths.js";
+import { isWslUnc, linuxPathContains, posixToUnc, uncToPosix } from "./paths.js";
 import { distroOfUnc } from "./distro-route.js";
 import { configuredWritableRootsForDistro } from "./configured-writable-roots.js";
 
@@ -113,6 +113,26 @@ const POINTER_BYTES = 8192;
 function within(root: string, path: string): boolean {
   const rest = win32.relative(root, path);
   return rest === "" || (rest !== ".." && !rest.startsWith("..\\") && !win32.isAbsolute(rest));
+}
+
+/**
+ * The temp areas every `workspace-write` confinement makes writable, in the
+ * Linux spelling `uncToPosix` answers for a WSL coordinate.
+ */
+const SCRATCH_AREA_ROOTS = ["/tmp", "/var/tmp", "/dev/shm"] as const;
+
+/**
+ * Whether a WSL coordinate lies inside a temp area. A Git directory there is
+ * one the model can author wholesale and whose pointer files it can rewrite
+ * afterwards, so a grant for it can never be told from a forged one.
+ *
+ * @param path - the canonical UNC path.
+ * @returns true when the path is below `/tmp`, `/var/tmp` or `/dev/shm`.
+ */
+function inScratchArea(path: string): boolean {
+  const parsed = uncToPosix(path);
+  if (parsed === undefined) return false;
+  return SCRATCH_AREA_ROOTS.some((root) => linuxPathContains(parsed.linuxPath, root));
 }
 
 /**
@@ -227,6 +247,12 @@ export function apply(ctx: WorktreeGrantsContext): void {
    * Whether the Session can already write the pointer files that name
    * `found.common` through a directory another party granted it.
    *
+   * A layout inside a temp area is forgeable by construction: the temp areas
+   * are writable in every confinement, so no operator grant is needed to
+   * rewrite the pointer files — the grant is refused outright, and the
+   * registered directory is checked beside the administering one so a
+   * `common` under `/var/tmp` is never registered as an additional root.
+   *
    * @param session - the Session asking for the grant.
    * @param found - the detected layout.
    * @param signal - cancellation.
@@ -234,6 +260,7 @@ export function apply(ctx: WorktreeGrantsContext): void {
    */
   async function forgeable(session: SessionLike, found: LinkedWorktree, signal: AbortSignal): Promise<boolean> {
     if (grants.get(session)?.directory === found.common) return false;
+    if (inScratchArea(found.common) || inScratchArea(found.administration)) return true;
     for (const granted of ctx.sandboxPolicy.resolve({ session }).additionalWritableRoots ?? []) {
       const directory = await directoryAt(ctx.fs, granted, granted, signal);
       if (directory !== undefined && within(directory, found.administration)) return true;

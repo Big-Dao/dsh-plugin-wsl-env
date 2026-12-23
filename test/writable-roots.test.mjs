@@ -74,6 +74,33 @@ await check("entries already writable under the workspace or temp areas are drop
   );
 });
 
+await check("/var/tmp is a temp area: grants below it are already writable and are dropped", () => {
+  // The profile mounts /var/tmp exactly like /tmp, so a grant there adds no
+  // permission and would only add a redirectable bind.
+  assert.deepEqual(
+    resolveWritableRoots({ configured: ["/var/tmp/x", "/var/tmp"], policy: ["\\\\wsl.localhost\\Ubuntu\\var\\tmp\\y"], home: HOME, distro: "Ubuntu", workspaceRoot: WORKSPACE }),
+    [],
+  );
+});
+
+await check("the distro root is never a writable root, in any spelling", () => {
+  // `--bind / /` after `--ro-bind / /` would make the whole distro writable.
+  for (const spelling of ["/", "/.", "/./", "/tmp/..", "~/.npm/../../.."]) {
+    rejects(() => resolveWritableRoots({ configured: [spelling], home: HOME, distro: "Ubuntu", workspaceRoot: WORKSPACE }), "root");
+  }
+  for (const spelling of ["/", "/.", "\\\\wsl.localhost\\Ubuntu", "\\\\wsl.localhost\\Ubuntu\\"]) {
+    rejects(() => resolveWritableRoots({ policy: [spelling], home: HOME, distro: "Ubuntu", workspaceRoot: WORKSPACE }), "root");
+  }
+  // `//` is refused as not a single-slash absolute path, before it can be read as the root.
+  for (const spelling of ["//", "//./"]) {
+    rejects(() => resolveWritableRoots({ configured: [spelling], home: HOME, distro: "Ubuntu", workspaceRoot: WORKSPACE }), "absolute Linux path");
+    rejects(() => resolveWritableRoots({ policy: [spelling], home: HOME, distro: "Ubuntu", workspaceRoot: WORKSPACE }), "cannot be granted");
+  }
+  // `~` expands to the distro home, which is a directory — unless home IS the root.
+  assert.deepEqual(resolveWritableRoots({ configured: ["~"], home: HOME, distro: "Ubuntu", workspaceRoot: WORKSPACE }), [HOME]);
+  rejects(() => resolveWritableRoots({ configured: ["~"], home: "/", distro: "Ubuntu", workspaceRoot: WORKSPACE }), "root");
+});
+
 await check("entries nested inside another grant are dropped", () => {
   assert.deepEqual(
     resolveWritableRoots({ configured: ["~/.cache", "~/.cache/npm"], home: HOME, distro: "Ubuntu", workspaceRoot: WORKSPACE }),
@@ -162,6 +189,8 @@ await check("forgetting a failed check keeps the record a later caller has put i
 await check("the constructor check accepts distro spelling and rejects host spelling", () => {
   validateWritableRootsConfig([]);
   validateWritableRootsConfig(["/home/andy/.npm", "~/.cache", "~"]);
+  assert.throws(() => validateWritableRootsConfig(["/"]), /root/u);
+  assert.throws(() => validateWritableRootsConfig(["/home/andy/.npm", "/./"]), /root/u);
   assert.throws(() => validateWritableRootsConfig(["C:\\cache"]), /absolute Linux path/);
   assert.throws(() => validateWritableRootsConfig(["relative"]), /absolute Linux path/);
   assert.throws(() => validateWritableRootsConfig(["~other/.cache"]), /~/);

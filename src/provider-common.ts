@@ -79,7 +79,7 @@ export function wslWritableRoots(policy: SandboxExecutionPolicy, distro: string,
   // The filesystem this fence belongs to is always the distro, so express the
   // policy's roots in the distro coordinate even when the workspace itself is
   // a host path. The confined resident binds exactly this set (`toLinuxPath`,
-  // `/tmp`, `/dev/shm` and the resolved extras); the fence must not be
+  // `/tmp`, `/var/tmp`, `/dev/shm` and the resolved extras); the fence must not be
   // narrower than the kernel it fronts. A workspace that names ANOTHER
   // distro is not translated: its Linux spelling would grant the same path
   // here, which the policy never granted.
@@ -89,6 +89,8 @@ export function wslWritableRoots(policy: SandboxExecutionPolicy, distro: string,
     roots.add(canonicalPath(posixToUnc(distro, toLinuxPath(workspace))));
   }
   roots.add(canonicalPath(posixToUnc(distro, "/tmp")));
+  // `bwrapProfileArgs` mounts `/var/tmp` writable exactly like `/tmp`.
+  roots.add(canonicalPath(posixToUnc(distro, "/var/tmp")));
   roots.add(canonicalPath(posixToUnc(distro, "/dev/shm")));
   for (const root of linuxExtraRoots) roots.add(canonicalPath(posixToUnc(distro, root)));
   return [...roots];

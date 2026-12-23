@@ -277,6 +277,54 @@ check("a read-only profile whose command argv spells --tmpfs still grants no scr
     "the argv passes through untouched");
 });
 
+check("a read-only profile masking /mnt grants no scratch bind: the tmpfs mask is remounted read-only", () => {
+  // #161 inserted `--dir /mnt/wsl --ro-bind-try …` between `--tmpfs /mnt` and
+  // `--remount-ro /mnt`, so the mask is no longer the option right after the
+  // tmpfs. The mask is still a deny, not a writable area.
+  const profile = bwrapProfileArgs({ mode: "read-only", workspaceRoot: "/home/andy/proj" }, { maskWindowsDrive: true });
+  assert.ok(profile.includes("--tmpfs") && profile.includes("--remount-ro"), "the fixture carries the mask");
+  assert.equal(profileGrantsTemp(["bwrap", ...profile]), false, "a remounted read-only /mnt mask is not a grant");
+  const route = sandboxSpawnRewrite({
+    argv: ["bwrap", ...profile, SEPARATOR, "git", "status"],
+    cwd: UNC,
+    wslPath: "wsl.exe",
+    env: { GIT_INDEX_FILE: "C:\\Users\\you\\Temp\\idx\\index" },
+  });
+  assert.ok(route);
+  assert.deepEqual(route.binds, [], "a read-only profile must gain no writable --bind, whatever its scratch env names");
+  assert.equal(route.argv.includes("--bind"), false, "no writable bind is inserted into the read-only argv");
+});
+
+check("a remount-ro after a writable mount closes it; a later mount reopens it", () => {
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/a", "--remount-ro", "/a", SEPARATOR, "true"]), false,
+    "the remount applies to the tmpfs mounted earlier, wherever it sits in the option region");
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/a", "--remount-ro", "/a", "--tmpfs", "/a", SEPARATOR, "true"]), true,
+    "a tmpfs mounted again after the remount is writable");
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/a", "--tmpfs", "/b", "--remount-ro", "/b", SEPARATOR, "true"]), true,
+    "one mask does not close another tmpfs");
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", "--bind", "/w", "/w", "--remount-ro", "/w", SEPARATOR, "true"]), false,
+    "a bind remounted read-only is not a grant");
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", "--bind-try", "/w", "/w", SEPARATOR, "true"]), true,
+    "a --bind-try that lands is a writable mount");
+});
+
+check("scratch binds under /var/tmp and /dev/shm land after their tmpfs, not hidden under it", () => {
+  // A per-command workspace-write profile mounts private tmpfses over /tmp,
+  // /var/tmp and /dev/shm. A `--bind` placed BEFORE one of them is mounted
+  // over and the scratch directory disappears inside the sandbox.
+  const built = ["bwrap", ...bwrapProfileArgs({ mode: "workspace-write", workspaceRoot: "/home/andy/proj" }), SEPARATOR, "git", "status"];
+  for (const scratch of ["\\\\wsl.localhost\\ubuntu\\var\\tmp\\dsh-obj\\objects", "\\\\wsl.localhost\\ubuntu\\dev\\shm\\dsh-obj\\objects", "\\\\wsl.localhost\\ubuntu\\tmp\\dsh-obj\\objects"]) {
+    const route = sandboxSpawnRewrite({ argv: built, cwd: UNC, wslPath: "wsl.exe", env: { GIT_OBJECT_DIRECTORY: scratch } });
+    assert.ok(route);
+    assert.equal(route.binds.length, 1, `${scratch} names one scratch bind`);
+    const bindAt = route.argv.indexOf("--bind");
+    const target = route.binds[0] ?? "";
+    const tmpfsAt = route.argv.indexOf(target);
+    assert.ok(bindAt > 0 && tmpfsAt > bindAt, `the ${target} bind must come after the profile's --tmpfs ${target}`);
+    assert.ok(bindAt < route.argv.indexOf(SEPARATOR), "the bind lands inside the option region");
+  }
+});
+
 check("bwrapProfileArgs output with readonly subpaths, /mnt mask, and denyReads keeps all masks after scratch binds", () => {
   const built = [
     "bwrap",

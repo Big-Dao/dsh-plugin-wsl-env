@@ -226,13 +226,34 @@ export function derivePosture(policy: Pick<WslPolicyState, "socketIsolation" | "
   return "custom";
 }
 
+/**
+ * A path spelled so that two paths name the same directory exactly when their
+ * keys are equal, and containment is `key.startsWith(other + "/")`: empty
+ * segments, `.` segments and trailing slashes are folded (`/home/./x/`,
+ * `/home//x` and `/home/x` are one path), and the world prefix (`~` or
+ * absolute) is the first segment, so `~` is `/$HOME` — a directory whose
+ * children are `/$HOME/...`. `..` segments are refused before a key is
+ * built. The root of a world is the bare prefix, which is why a `/` entry
+ * would contain every absolute path — and is refused outright instead.
+ */
 function comparablePathKey(value: string): string {
-  const collapsed = value.replace(/\/+/gu, "/");
-  const base = collapsed.length > 1 && collapsed.endsWith("/") ? collapsed.slice(0, -1) : collapsed;
-  if (base === "~") return "/$HOME";
-  if (base.startsWith("~/")) return `/$HOME/${base.slice(2)}`;
-  return `/$ABS${base}`;
+  const home = value === "~" || value.startsWith("~/");
+  const segments = (home ? value.slice(1) : value).split("/").filter((segment) => segment !== "" && segment !== ".");
+  return `/${home ? "$HOME" : "$ABS"}${segments.length > 0 ? `/${segments.join("/")}` : ""}`;
 }
+
+/**
+ * Whether an absolute entry names the distro root once `.` and empty
+ * segments are folded: `/`, `/.`, `//`, `/./`. Such an entry is refused: a
+ * writable `/` is `--bind / /` after `--ro-bind / /`, the whole distro
+ * read-write; a denied `/` masks everything.
+ */
+function isRootPath(value: string): boolean {
+  return value.startsWith("/") && value.split("/").every((segment) => segment === "" || segment === ".");
+}
+
+/** The refusal message for a root entry. */
+const ROOT_REFUSAL = "must not be the distro root; name a directory below /";
 
 function normalizeWritableRoots(raw: unknown): string[] {
   if (raw === undefined) return [];
@@ -260,6 +281,9 @@ function normalizeWritableRoots(raw: unknown): string[] {
     }
     if (DOT_DOT_SEGMENT_RE.test(trimmed)) {
       throw new PolicyValidationError(`writableRoots entry "${trimmed}" must not contain ".." segments`);
+    }
+    if (isRootPath(trimmed)) {
+      throw new PolicyValidationError(`writableRoots entry "${trimmed}" ${ROOT_REFUSAL}`);
     }
     if (!seen.has(trimmed)) {
       seen.add(trimmed);
@@ -292,6 +316,9 @@ function normalizeDenyReads(raw: unknown): string[] {
     }
     if (DOT_DOT_SEGMENT_RE.test(trimmed)) {
       throw new PolicyValidationError(`denyReads entry "${trimmed}" must not contain ".." segments`);
+    }
+    if (isRootPath(trimmed)) {
+      throw new PolicyValidationError(`denyReads entry "${trimmed}" ${ROOT_REFUSAL}`);
     }
     try {
       validateDenyReadsConfig([trimmed]);
@@ -410,17 +437,13 @@ export function validatePolicyInput(raw: unknown): WslPolicyState {
 
   // The conflict rule holds per distro: a path granted in one distro and
   // hidden in all of them is still a conflict, because `denyReads` is global.
+  // The keys are normalized, so `/home/./x/` and `/home/x` compare equal
+  // and neither a stray `.` nor a trailing slash can slip a conflict past.
   for (const writePath of [...writableRoots, ...Object.values(writableRootsByDistro).flat()]) {
     const wKey = comparablePathKey(writePath);
     for (const denyPath of denyReads) {
       const dKey = comparablePathKey(denyPath);
-      if (
-        wKey === dKey
-        || wKey.startsWith(`${dKey}/`)
-        || dKey.startsWith(`${wKey}/`)
-        || (dKey === "/$HOME" && wKey.startsWith("/$HOME/"))
-        || (wKey === "/$HOME" && dKey.startsWith("/$HOME/"))
-      ) {
+      if (wKey === dKey || wKey.startsWith(`${dKey}/`) || dKey.startsWith(`${wKey}/`)) {
         throw new PolicyValidationError(`Conflict between writableRoots ("${writePath}") and denyReads ("${denyPath}")`);
       }
     }

@@ -126,6 +126,40 @@ test("validatePolicyInput rejects malformed payloads, paths, enums, and writable
   assert.throws(() => validatePolicyInput({ writableRoots: ["~"], denyReads: ["~/.ssh"] }), PolicyValidationError);
 });
 
+test("validatePolicyInput refuses the distro root as a writable root in every spelling", () => {
+  // `--bind / /` after `--ro-bind / /` makes the whole distro writable.
+  // (`..` spellings such as "/home/.." are already refused by the segment rule.)
+  for (const spelling of ["/", "/.", "/./", "//"]) {
+    assert.throws(() => validatePolicyInput({ writableRoots: [spelling] }), /root/u);
+    assert.throws(() => validatePolicyInput({ writableRootsByDistro: { ubuntu: [spelling] } }), /root/u);
+  }
+  assert.throws(() => validatePolicyInput({ writableRoots: ["/home/andy/.npm", "/./"] }), /root/u);
+  assert.throws(() => validatePolicyInput({ denyReads: ["/./"] }), /root/u);
+  // `~` is the distro home, a directory — not the root.
+  assert.deepEqual(validatePolicyInput({ writableRoots: ["~"] }).writableRoots, ["~"]);
+});
+
+test("writable/deny conflicts are judged on the normalized path, so /./ and stray slashes cannot slip a conflict through", () => {
+  assert.throws(
+    () => validatePolicyInput({ writableRoots: ["/home/./andy/.npm/"], denyReads: ["/home/andy/.npm/tokens"] }),
+    /Conflict between writableRoots/,
+  );
+  assert.throws(
+    () => validatePolicyInput({ writableRoots: ["/home//andy/.npm"], denyReads: ["/home/andy/.npm"] }),
+    /Conflict between writableRoots/,
+  );
+  assert.throws(
+    () => validatePolicyInput({ writableRoots: ["/home/andy/.cache"], denyReads: ["/./home/andy/.cache/yarn/"] }),
+    /Conflict between writableRoots/,
+  );
+  assert.throws(
+    () => validatePolicyInput({ writableRootsByDistro: { ubuntu: ["~/.npm/./"] }, denyReads: ["~/.npm/_logs"] }),
+    /Conflict between writableRoots/,
+  );
+  // Sibling directories that merely share a prefix stay independent.
+  assert.deepEqual(validatePolicyInput({ writableRoots: ["/home/andy/.cache"], denyReads: ["/home/andy/.cache2"] }).writableRoots, ["/home/andy/.cache"]);
+});
+
 test("splitTopLevelPatchEntries preserves comments, unrelated rows, and refuses non-sequence layouts", () => {
   assert.deepEqual(splitTopLevelPatchEntries(""), { preamble: "", entries: [] });
   assert.deepEqual(splitTopLevelPatchEntries("# comment\n[]\n"), { preamble: "# comment", entries: [] });

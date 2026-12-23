@@ -15,7 +15,7 @@
  * A grant is bound rw into the distro's mount table. If the bound path could
  * be replaced by a symlink after the check, the next command would bind the
  * link's target — the classic grant-redirection escape. The model can write
- * only the workspace and the temp areas, so a grant whose parent is writable
+ * only the workspace and the temp areas (`/tmp`, `/var/tmp`, `/dev/shm`), so a grant whose parent is writable
  * is not merely redundant, it is a redirection risk. Candidates already
  * writable (inside the workspace, `/tmp` or `/dev/shm`) and candidates nested
  * inside another grant are therefore dropped, not bound. Every effective root
@@ -96,7 +96,7 @@ export declare function writableRootsForDistro(input: Pick<WritableRootsInput, "
 /**
  * Turn the configured and policy grants into the effective Linux roots.
  *
- * Entries already writable (inside the workspace, `/tmp` or `/dev/shm`) and
+ * Entries already writable (inside the workspace or a temp area) and
  * entries nested inside another grant are dropped: they add no permission, and
  * binding them would let the model redirect the bind through a symlink. The
  * rest are deduplicated, sorted and returned.

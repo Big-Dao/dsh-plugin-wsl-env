@@ -117,6 +117,7 @@ try {
       "scripts/doctor/parsers.mjs",
       "scripts/doctor/report.mjs",
       "scripts/doctor/transport.mjs",
+      "scripts/migrate.mjs",
       "scripts/profile-preset.mjs",
     ]) {
       assert.ok(has(path), `${path} is in the tarball`);
@@ -222,6 +223,7 @@ try {
         "scripts/bootstrap-import.sh",
         "scripts/diagnose.sh",
         "scripts/doctor.mjs",
+        "scripts/migrate.mjs",
         "scripts/profile-preset.mjs",
         "agent/wsl-agent.sh",
         "agent/native/linux-x86_64/dsh-wsl-agent",
@@ -341,6 +343,14 @@ try {
       assert.match(presetRun.stdout, /preset-wsl/u);
       assert.match(presetRun.stdout, /Debian/u);
 
+      const migrateRun = spawnSync(process.execPath, ["scripts/migrate.mjs", "list"], {
+        cwd: unpackedPkg,
+        encoding: "utf8",
+        env: { ...isolatedEnv, DSH_HOME: join(dir, "isolated-migrate-home") },
+      });
+      assert.equal(migrateRun.status, 0, `migrate list failed: ${migrateRun.stderr}`);
+      assert.match(migrateRun.stdout, /no workspace migration state/u);
+
       const importAllRun = spawnSync(
         process.execPath,
         [
@@ -405,6 +415,9 @@ try {
       const hoistedPreset = hoisted(["scripts/profile-preset.mjs", "--distro", "Debian"]);
       assert.equal(hoistedPreset.status, 0, `hoisted layout: profile-preset failed: ${hoistedPreset.stderr}`);
       assert.match(hoistedPreset.stdout, /preset-wsl/u);
+      const hoistedMigrate = hoisted(["scripts/migrate.mjs", "list"]);
+      assert.equal(hoistedMigrate.status, 0, `hoisted layout: migrate list failed: ${hoistedMigrate.stderr}`);
+      assert.match(hoistedMigrate.stdout, /no workspace migration state/u);
       const hoistedImports = hoisted(["--input-type=module", "-e", [
         'for (const m of ["./scripts/doctor.mjs", "./scripts/profile-preset.mjs", "./lib/yaml-scan.js", "./lib/peer-versions.js"]) {',
         "  await import(m);",

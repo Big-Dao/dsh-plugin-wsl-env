@@ -34,7 +34,7 @@ test("migrate CLI lists the journal and queues retry", () => {
   }
 });
 
-test("doctor reports the migration journal and warns on unreadable or old versions", () => {
+test("doctor reports the migration journal, treats rollback as ok, and localizes the check", () => {
   const root = mkdtempSync(join(tmpdir(), "wsl-migrate-doctor-"));
   const state = join(root, "data", "dsh-plugin-wsl-env", "workspace-migration.json");
   const migrationCheck = () => {
@@ -90,6 +90,29 @@ test("doctor reports the migration journal and warns on unreadable or old versio
     const migrated = migrationCheck();
     assert.equal(migrated.status, "ok", "a fully migrated journal is ok");
     assert.match(migrated.detail ?? "", /migrated 1/u);
+    writeFileSync(state, JSON.stringify({
+      version: 1,
+      migrationVersion: 1,
+      startedAt: "2026-12-24T00:00:00.000Z",
+      entries: {
+        "ws-1": {
+          workspaceId: "ws-1",
+          environmentId: "env-1",
+          title: "project",
+          before: [{ kind: "dir", path: "\\\\wsl.localhost\\Ubuntu\\home\\u\\p" }],
+          state: "rolledBack",
+          updatedAt: "2026-12-24T00:00:00.000Z",
+        },
+      },
+    }));
+    const rolledBack = migrationCheck();
+    assert.equal(rolledBack.status, "ok", "an operator rollback alone stays ok");
+    assert.match(rolledBack.detail ?? "", /rolled back 1/u);
+    const zhRun = doctor(["--sections", "conf", "--locale", "zh"], { DSH_HOME: root });
+    assert.equal(zhRun.status, 0, zhRun.stderr);
+    assert.match(zhRun.stdout, /Layer B 迁移/u);
+    assert.match(zhRun.stdout, /已回滚 1/u);
+    assert.doesNotMatch(zhRun.stdout, /Layer B migration/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
     disposeDoctorFixture();

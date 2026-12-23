@@ -547,6 +547,8 @@ await check("CHECK_CATALOG covers every check id the doctor CLI can emit", () =>
   for (const name of toolsRow.matchAll(/\["([a-z]+)", "/g)) emitted.add(`tools.${name[1] ?? ""}`);
   assert.ok(emitted.size > 30, "the extraction found the CLI's checks, not a broken regex");
   const catalog = new Set(CHECK_CATALOG);
+  assert.ok(emitted.has("config.migration"), "the Layer B migration check is emitted by the CLI");
+  assert.ok(catalog.has("config.migration"), "the Layer B migration check is cataloged");
   const missing = [...emitted].filter((id) => !catalog.has(id));
   assert.deepEqual(missing, [], "every emitted id is cataloged");
   const extra = CHECK_CATALOG.filter((id) => !emitted.has(id));

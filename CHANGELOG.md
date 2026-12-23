@@ -16,6 +16,34 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **P0 security hardening across the Layer A sandbox and the Layer B execution host (issues #169 and #168).**
+  Layer A (#169): profile grants are replayed in order so a read-only scratch bind can no
+  longer shadow a writable one; `/var/tmp` joins the temp roots, the forgeable-path list and
+  the write fence; `writableRoots` rejects `/` and `/./` spellings and compares normalized
+  path keys. The session-runtime cache key no longer collides between a root list and a
+  socket list; a one-shot confined run moves forwarded variables into `bwrap --setenv`
+  inside the namespace so `PATH`/`LD_PRELOAD` never apply to `bwrap` itself; socket probes
+  validate their output. `rg` invocations carry `--no-config` everywhere, the value-flag
+  table covers `--hyperlink-format` and `--generate`, and `bootstrap-import.sh --user`
+  strictly validates the name and passes arguments positionally.
+  Layer B (#168): UNC workspace paths are normalized before drive-mount and distro checks
+  (`..\..` can no longer smuggle `/mnt/<drive>`); the remote-workspace bind route demands
+  `application/json`, normalizes and refuses root/relative/drive-mount/NUL cwds, proves the
+  Session's placeholder belongs to the requested `(host, remoteCwd)`, and rolls the
+  allowed-host list back when the switch fails. Remote file reads resolve through the
+  physical path so symlinks inside a remote workspace cannot escape its root, and reads are
+  bounded instead of trusting a size probe. Placeholder creation validates the directory
+  name against Windows-hostile names, uses a `randomUUID` temp marker with hard-link
+  publication and non-recursive cleanup. Writable grants are de-nested (a grant inside the
+  workspace or another grant is dropped) and the plugin's own environment cache is re-bound
+  read-only when a writable grant covers it. Remote git snapshots and reads run from a
+  private gitdir with system/global config disabled, fsmonitor and hooks forced off, only
+  inert `core.*` keys copied through `git config --null --list`, and repository objects
+  joined through `objects/info/alternates` — the workspace's hooks, filters, fsmonitor,
+  external diff and aliases never execute.
+
 ## [0.41.0] - 2026-12-23
 
 This minor release makes the Remote WSL first-run path work on fresh Debian, Fedora, openSUSE and Arch installations, keeps multi-distro workspaces distinct, and leaves `environment-wsl-config` active without the optional exec-host bundle.

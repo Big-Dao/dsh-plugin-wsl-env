@@ -646,6 +646,22 @@ export declare class WslFileSystem extends LocalFileSystem {
      */
     distroForTarget(target: FsTarget): Promise<string>;
     /**
+     * Enforce the distro fence on one resolved target before any deny probe,
+     * sandbox check or substrate route touches it — the same refusal `watch`
+     * gives. A `targetKey` outside every WSL share is not a distro coordinate
+     * (`watch` refuses it with `FS_IO_ERROR`); a UNC naming another distro under
+     * `restrictToDistro` on a pinned or `"default"` profile refuses with
+     * `FS_OUTSIDE_DISTRO`, a configuration fence no permission mode lifts. Auto
+     * mode (`distro: ""`/`"auto"`) follows the workspace's distro as `watch`
+     * does, and host `.asar` targets belong to the host backend.
+     *
+     * @param target - the resolved target.
+     * @param verb - the operation verb for a non-distro target's message.
+     * @throws {FsError} with `FS_IO_ERROR` when `targetKey` names no distro path.
+     * @throws {FsError} with `FS_OUTSIDE_DISTRO` when `restrictToDistro` fences it out.
+     */
+    private assertTargetDistro;
+    /**
      * The distro a mutation's policy belongs to: the workspace root is the
      * strongest evidence, then the configured cwd, then the default.
      *

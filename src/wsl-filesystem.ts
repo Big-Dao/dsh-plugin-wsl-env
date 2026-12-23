@@ -435,6 +435,7 @@ export class WslFileSystem extends LocalFileSystem {
    * @returns the substrate for the target's distro.
    */
   async substrateForTarget(target: FsTarget): Promise<AgentSubstrate> {
+    await this.assertTargetDistro(target);
     return this.agentSubstrateFor(await this.distroForTarget(target));
   }
 
@@ -786,6 +787,40 @@ export class WslFileSystem extends LocalFileSystem {
   }
 
   /**
+   * Enforce the distro fence on one resolved target before any deny probe,
+   * sandbox check or substrate route touches it — the same refusal `watch`
+   * gives. A `targetKey` outside every WSL share is not a distro coordinate
+   * (`watch` refuses it with `FS_IO_ERROR`); a UNC naming another distro under
+   * `restrictToDistro` on a pinned or `"default"` profile refuses with
+   * `FS_OUTSIDE_DISTRO`, a configuration fence no permission mode lifts. Auto
+   * mode (`distro: ""`/`"auto"`) follows the workspace's distro as `watch`
+   * does, and host `.asar` targets belong to the host backend.
+   *
+   * @param target - the resolved target.
+   * @param verb - the operation verb for a non-distro target's message.
+   * @throws {FsError} with `FS_IO_ERROR` when `targetKey` names no distro path.
+   * @throws {FsError} with `FS_OUTSIDE_DISTRO` when `restrictToDistro` fences it out.
+   */
+  private async assertTargetDistro(target: FsTarget, verb = "access"): Promise<void> {
+    if (isHostAsarPath(target.targetKey)) return;
+    const config = this.wslConfig;
+    if (uncToPosix(target.targetKey) === undefined) {
+      throw new FsError(`cannot ${verb} "${target.displayPath}": not a path inside the distro`, "FS_IO_ERROR");
+    }
+    const pinned = pinnedDistro(config.distro);
+    const configuredName = pinned ?? (isDefaultDistro(config.distro) ? await this.distro().catch((error: unknown) => { throw this.peerError(error); }) : undefined);
+    if (configuredName === undefined) return;
+    const refusal = outsideDistroRefusal({
+      path: target.displayPath,
+      world: target.targetKey,
+      distro: configuredName,
+      restrictToDistro: config.restrictToDistro,
+    });
+    // outsideDistroRefusal returns a validated FsErrorCode literal from peer-free fs-decisions.
+    if (refusal !== null) throw new FsError(refusal.message, refusal.code as FsErrorCode);
+  }
+
+  /**
    * The distro a mutation's policy belongs to: the workspace root is the
    * strongest evidence, then the configured cwd, then the default.
    *
@@ -1037,6 +1072,7 @@ export class WslFileSystem extends LocalFileSystem {
    */
   async stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined> {
     if (isHostAsarPath(target.targetKey)) return super.stat(target, signal);
+    await this.assertTargetDistro(target, "stat");
     await this.refuseDeniedRead(target, signal);
     try {
       return (await (await this.substrateForTarget(target)).stat(target, signal)) as FsInfo | undefined;
@@ -1084,6 +1120,7 @@ export class WslFileSystem extends LocalFileSystem {
    */
   async readText(target: FsTarget, signal?: AbortSignal): Promise<string> {
     if (isHostAsarPath(target.targetKey)) return super.readText(target, signal);
+    await this.assertTargetDistro(target, "read");
     await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).readText(target, signal);
@@ -1103,6 +1140,7 @@ export class WslFileSystem extends LocalFileSystem {
    */
   async streamText(target: FsTarget, signal?: AbortSignal): Promise<AsyncIterable<string>> {
     if (isHostAsarPath(target.targetKey)) return super.streamText(target, signal);
+    await this.assertTargetDistro(target, "read");
     await this.refuseDeniedRead(target, signal);
     try {
       const inner = await (await this.substrateForTarget(target)).streamText(target, signal);
@@ -1134,6 +1172,7 @@ export class WslFileSystem extends LocalFileSystem {
    */
   async readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array> {
     if (isHostAsarPath(target.targetKey)) return super.readBytes(target, signal, maxBytes);
+    await this.assertTargetDistro(target, "read");
     await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).readBytes(target, signal, maxBytes);
@@ -1154,6 +1193,7 @@ export class WslFileSystem extends LocalFileSystem {
    */
   async readByteRange(target: FsTarget, range: { offset: number, length: number }, signal?: AbortSignal): Promise<Uint8Array> {
     if (isHostAsarPath(target.targetKey)) return super.readByteRange(target, range, signal);
+    await this.assertTargetDistro(target, "read");
     await this.refuseDeniedRead(target, signal);
     try {
       return await (await this.substrateForTarget(target)).readByteRange(target, range, signal);
@@ -1176,6 +1216,7 @@ export class WslFileSystem extends LocalFileSystem {
    */
   async listDir(target: FsTarget, signal?: AbortSignal): Promise<FsDirEntry[]> {
     if (isHostAsarPath(target.targetKey)) return super.listDir(target, signal);
+    await this.assertTargetDistro(target, "list");
     const masks = await this.refuseDeniedRead(target, signal);
     try {
       const rows = (await (await this.substrateForTarget(target)).listDir(target, signal)) as FsDirEntry[];
@@ -1332,6 +1373,7 @@ export class WslFileSystem extends LocalFileSystem {
   }
 
   async writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteOutcome> {
+    await this.assertTargetDistro(target, "write");
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(target, policy);
     const fenced = await this.checkedTarget(target, policy);
@@ -1361,6 +1403,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   target lies under a `denyReads` entry.
    */
   async writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteBytesOutcome> {
+    await this.assertTargetDistro(target, "write");
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(target, policy);
     const fenced = await this.checkedTarget(target, policy);
@@ -1387,6 +1430,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   target lies under a `denyReads` entry.
    */
   async editText(target: FsTarget, edit: FsEditRequest, expected?: { version: FsVersion }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsEditOutcome> {
+    await this.assertTargetDistro(target, "edit");
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(target, policy);
     const fenced = await this.checkedTarget(target, policy);
@@ -1414,6 +1458,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   target lies under a `denyReads` entry.
    */
   async patchText(target: FsTarget, hunks: PatchHunks, expected?: { version: FsVersion }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsEditOutcome> {
+    await this.assertTargetDistro(target, "patch");
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(target, policy);
     const fenced = await this.checkedTarget(target, policy);
@@ -1439,6 +1484,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   target lies under a `denyReads` entry.
    */
   async deleteFile(target: FsTarget, expected?: { version: FsVersion }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsDeleteOutcome> {
+    await this.assertTargetDistro(target, "delete");
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(target, policy);
     const fenced = await this.checkedTarget(target, policy);
@@ -1491,6 +1537,7 @@ export class WslFileSystem extends LocalFileSystem {
    *   source or the destination lies under a `denyReads` entry.
    */
   async moveFile(source: FsTarget, destination: FsTarget, options: MoveFileOptions, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsMoveOutcome> {
+    await this.assertTargetDistro(source, "move");
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
     await this.refuseDeniedModify(source, policy);
     await this.refuseDeniedModify(destination, policy);

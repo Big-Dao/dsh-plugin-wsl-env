@@ -20,6 +20,16 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     defaultMode: z<"a" | "b", "a" | "b", "defined">;
     remoteWorkspaceStore: z<string, string, "defined">;
 }>>, "plain">;
+/**
+ * The retry waited its readiness window for a WSL execution host and none
+ * became ready. The HTTP route maps this stable code to 503 instead of
+ * guessing from the message text, so a client can tell a waitable busy
+ * condition from a real service failure.
+ */
+export declare class WorkspaceMigrationBusyError extends Error {
+    readonly code = "WORKSPACE_MIGRATION_BUSY";
+    constructor(message?: string);
+}
 export interface WorkspaceMigrationStatus {
     readonly defaultMode: "a" | "b";
     readonly autoMigrate: boolean;

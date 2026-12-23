@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { apply, createWorkspaceMigrationHandlers } from "../lib/workspace-migration-route.js";
+import { WorkspaceMigrationBusyError } from "../lib/workspace-migration.js";
 
 test("GET returns status and POST delegates retry/rollback", async () => {
   /** @type {Array<[string, unknown]>} */
@@ -79,10 +80,14 @@ test("unavailable service, malformed bodies and service failures keep their stat
   assert.equal((await handlers.retry(post("/retry", "application/json", "[]"))).status, 415);
   assert.equal((await handlers.rollback(post("/rollback", "application/json", "{}"))).status, 400);
   assert.equal((await handlers.rollback(post("/rollback", "application/json", JSON.stringify({ workspaceId: "" })))).status, 400);
-  failure = new Error("workspace migration is busy: no WSL execution host is ready");
+  failure = new WorkspaceMigrationBusyError();
   const busy = await handlers.retry(post("/retry", "application/json", JSON.stringify({ workspaceIds: ["ws-1"] })));
-  assert.equal(busy.status, 500);
-  assert.deepEqual(await busy.json(), { ok: false, error: "workspace migration is busy: no WSL execution host is ready" });
+  assert.equal(busy.status, 503);
+  assert.deepEqual(await busy.json(), { ok: false, code: "WORKSPACE_MIGRATION_BUSY", error: "workspace migration is busy: no WSL execution host is ready" });
+  failure = new Error("workspace migration is busy: no WSL execution host is ready");
+  const noisyMessage = await handlers.retry(post("/retry", "application/json", JSON.stringify({ workspaceIds: ["ws-1"] })));
+  assert.equal(noisyMessage.status, 500, "busy must be recognised by its type, not its message text");
+  assert.deepEqual(await noisyMessage.json(), { ok: false, error: "workspace migration is busy: no WSL execution host is ready" });
   failure = "plain string failure";
   const failed = await handlers.rollback(post("/rollback", "application/json", JSON.stringify({ workspaceId: "ws-1" })));
   assert.equal(failed.status, 500);

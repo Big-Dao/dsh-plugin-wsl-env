@@ -25,6 +25,20 @@ export const Config = z.object({
   remoteWorkspaceStore: z.string().default(""),
 });
 
+/**
+ * The retry waited its readiness window for a WSL execution host and none
+ * became ready. The HTTP route maps this stable code to 503 instead of
+ * guessing from the message text, so a client can tell a waitable busy
+ * condition from a real service failure.
+ */
+export class WorkspaceMigrationBusyError extends Error {
+  readonly code = "WORKSPACE_MIGRATION_BUSY";
+  constructor(message = "workspace migration is busy: no WSL execution host is ready") {
+    super(message);
+    this.name = "WorkspaceMigrationBusyError";
+  }
+}
+
 export interface WorkspaceMigrationStatus {
   readonly defaultMode: "a" | "b";
   readonly autoMigrate: boolean;
@@ -136,7 +150,7 @@ export class WorkspaceMigrationService {
       if (this.disposed) return this.status();
       const ready = await waitForWslHosts(this.ctx, this.readinessTimeoutMs);
       if (this.disposed) return this.status();
-      if (!ready) throw new Error("workspace migration is busy: no WSL execution host is ready");
+      if (!ready) throw new WorkspaceMigrationBusyError();
       await this.runRetry(workspaceIds);
       return this.status();
     });

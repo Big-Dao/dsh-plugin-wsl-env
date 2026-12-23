@@ -739,6 +739,7 @@ src/remote-terminal.ts       remote-workspace placeholder → WSL terminal route
 src/remote-git.ts            WSL-hosted private git snapshots/diff/blob reads
 src/remote-changes.ts        remote turn-change records and numstat parsing
 src/workspace-changes-wsl.ts upstream local recorder + remote WSL workspaceChanges
+src/workspace-migration-core.ts Layer A → B workspace migration runner and rollback
 src/workspace-migration-plan.ts candidate workspace migration planner
 src/workspace-migration-state.ts migration journal and retry/rollback request persistence
 src/run-code-guard.ts        fail-closed run_code denial for remote placeholders

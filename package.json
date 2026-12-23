@@ -415,6 +415,7 @@
     "@deepseek-ai/dsh-subprocess": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-subprocess-local": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-tools": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-workspace": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-workspace-changes": "0.4.0-alpha.1",
     "@deepseek-ai/schemastery": "3.20.2-alpha.3",
     "@types/js-yaml": "^4.0.9",
@@ -450,6 +451,7 @@
     "@deepseek-ai/dsh-subprocess": ">=0.4.0-alpha.1",
     "@deepseek-ai/dsh-subprocess-local": ">=0.4.0-alpha.1",
     "@deepseek-ai/dsh-tools": ">=0.4.0-alpha.1",
+    "@deepseek-ai/dsh-workspace": ">=0.4.0-alpha.1",
     "@deepseek-ai/dsh-workspace-changes": ">=0.4.0-alpha.1",
     "@deepseek-ai/schemastery": "^3.20.2-alpha.3"
   },
@@ -494,6 +496,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-workspace": {
       "optional": true
     },
     "@deepseek-ai/dsh-workspace-changes": {

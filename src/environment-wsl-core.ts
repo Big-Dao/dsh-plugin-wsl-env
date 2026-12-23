@@ -30,13 +30,12 @@ import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, validateDenyReadsConfig } from "./deny-reads.js";
 import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 import { homeSubpathSymlinkGuardLines } from "./owned-path.js";
-import { writableRootsForDistro } from "./writable-roots.js";
-import { toLinuxPath } from "./paths.js";
+import { isPosixAbsolute, linuxPathContains, normalizeLinuxPath, toLinuxPath } from "./paths.js";
 import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js";
 import { probeSessionRuntime } from "./session-runtime.js";
 import { sessionScopePrefix, sessionScopeStopArgv, sessionScopeUnit, type SessionLimits } from "./session-scope.js";
 import { masksInterop, socketMasksFor, type SocketIsolation } from "./socket-isolation.js";
-import { ensureWritableRoots } from "./writable-roots.js";
+import { ensureWritableRoots, resolveWritableRoots, writableRootsForDistro } from "./writable-roots.js";
 import { DEFAULT_WSL_PATH, linuxHome, raceProbeAbort, runCapture } from "./wsl.js";
 
 /** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
@@ -902,22 +901,52 @@ while ($status > 0) {
 die "environment-wsl: cannot read archive: $UnzipError\n" if $status < 0;
 `;
 
-/** Distro-side extraction script expecting the verified Electron zip on stdin. */
-export function managedElectronUploadScript(build: ManagedElectronBuild): string {
+/** The Linux Electron archive targets this plugin provisions. */
+const MANAGED_ELECTRON_TARGET_RE = /^linux-(?:x64|arm64)$/u;
+
+/**
+ * Validate one managed Electron build before any of its fields reaches a
+ * generated `sh -c` script. Every script interpolates the same three fields
+ * into double-quoted shell text, so every script validates them identically:
+ * a value that is not a digest, a release version or a known target is a
+ * programming error upstream, never a shell word.
+ *
+ * @param build - the pinned build.
+ * @throws {RangeError} naming the first invalid field.
+ */
+function assertManagedElectronBuild(build: ManagedElectronBuild): void {
   if (!DIGEST_RE.test(build.sha256)) throw new RangeError(`Invalid managed Electron sha256 digest "${build.sha256}".`);
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(build.version)) throw new RangeError(`Invalid managed Electron version "${build.version}".`);
-  const dir = `"$HOME/.cache/dsh-wsl/environment/electron/${build.version}/${build.target}"`;
+  if (!MANAGED_ELECTRON_TARGET_RE.test(build.target)) throw new RangeError(`Invalid managed Electron target "${build.target}".`);
+}
+
+/**
+ * The cache directory and the symlink guard both Electron scripts share: the
+ * directory is only ever addressed through the guarded variable, and the guard
+ * refuses the first symlinked parent below HOME before the path is read.
+ *
+ * @param build - validated build.
+ * @returns the `sh` lines to prepend, and the guarded `dir=` assignment.
+ */
+function managedElectronCacheLines(build: ManagedElectronBuild): { lines: string[]; dir: string } {
+  assertManagedElectronBuild(build);
   const guard = homeSubpathSymlinkGuardLines(
     "dsh_owned_cache",
     [".cache", "dsh-wsl", "environment", "electron", build.version, build.target],
     "dsh-managed-electron-cache",
   );
+  return { lines: guard, dir: 'dir="$dsh_owned_cache"' };
+}
+
+/** Distro-side extraction script expecting the verified Electron zip on stdin. */
+export function managedElectronUploadScript(build: ManagedElectronBuild): string {
+  const { lines: guard, dir } = managedElectronCacheLines(build);
   const perlUnzipBase64 = Buffer.from(PERL_UNZIP_SCRIPT, "utf8").toString("base64");
   return [
     "set -e",
     "umask 077",
     ...guard,
-    `dir=${dir}`,
+    dir,
     'target="$dir/electron"',
     'stamp="$dir/archive.sha256"',
     `if [ -x "$target" ] && [ "$(cat "$stamp" 2>/dev/null || true)" = "${build.sha256}" ]; then printf '%s' "$target"; exit 0; fi`,
@@ -946,11 +975,25 @@ export function managedElectronUploadScript(build: ManagedElectronBuild): string
   ].join("\n");
 }
 
-/** Cheap no-network check for an already verified Electron archive in the distro. */
+/**
+ * Cheap no-network check for an already verified Electron archive in the distro.
+ *
+ * The check decides whether a download can be skipped, so it trusts whatever
+ * the cache directory holds. It therefore walks the same guarded path as the
+ * upload script: if any parent below HOME is a symlink (a redirected cache
+ * holding an `electron` binary and a matching `archive.sha256`), the check
+ * refuses instead of reporting a cache hit. A cache miss prints nothing, which
+ * the caller treats as "not installed".
+ */
 export function managedElectronCheckScript(build: ManagedElectronBuild): string {
-  if (!DIGEST_RE.test(build.sha256)) throw new RangeError(`Invalid managed Electron sha256 digest "${build.sha256}".`);
-  const dir = `"$HOME/.cache/dsh-wsl/environment/electron/${build.version}/${build.target}"`;
-  return `dir=${dir}; target="$dir/electron"; stamp="$dir/archive.sha256"; if [ -x "$target" ] && [ "$(cat "$stamp" 2>/dev/null || true)" = "${build.sha256}" ]; then printf '%s' "$target"; fi`;
+  const { lines: guard, dir } = managedElectronCacheLines(build);
+  return [
+    ...guard,
+    dir,
+    'target="$dir/electron"',
+    'stamp="$dir/archive.sha256"',
+    `if [ -x "$target" ] && [ "$(cat "$stamp" 2>/dev/null || true)" = "${build.sha256}" ]; then printf '%s' "$target"; fi`,
+  ].join("\n");
 }
 
 /** User-facing preparation phase for the managed Electron runtime. */
@@ -1445,7 +1488,11 @@ export interface WslEnvironmentTransportOptions {
   resolveRipgrep?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** Override bwrap usability probe (tests). */
   checkBwrap?: (signal?: AbortSignal) => Promise<boolean>;
-  /** Override workspace physical directory check (tests). */
+  /**
+   * Override the physical directory check (tests). It replaces the check for
+   * the workspace root and for every effective writable root; the default runs
+   * `ensureWritableRoots` once over the whole list.
+   */
   checkWorkspaceRoot?: (root: string, signal?: AbortSignal) => Promise<void>;
   /** Override systemd scope probe runner (tests). */
   probeScope?: (argv: string[]) => Promise<string>;
@@ -1564,6 +1611,91 @@ function defaultStopScope({ wslPath, distro, unit }: { wslPath: string; distro: 
 }
 
 /**
+ * Resolve the extra roots one confined daemon binds, through the same rules
+ * the shell and filesystem rows use (`resolveWritableRoots`): `~` expanded,
+ * entries inside the workspace, a temp area or another grant dropped.
+ *
+ * @param input - configured grants, distro home, distro and workspace root.
+ * @returns the effective roots, in deterministic order.
+ * @throws {WritableRootError} for a malformed entry.
+ */
+export function resolveGrantedWritableRoots(input: {
+  configured?: readonly string[] | undefined;
+  configuredByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
+  home: string;
+  distro: string;
+  workspaceRoot: string;
+}): string[] {
+  return resolveWritableRoots({ configured: input.configured, configuredByDistro: input.configuredByDistro, home: input.home, distro: input.distro, workspaceRoot: input.workspaceRoot });
+}
+
+/**
+ * Validate the operator's `readonlySubpaths` for one profile: each must be
+ * a physical-looking absolute Linux path inside the workspace or a writable
+ * grant. A subpath elsewhere would either be refused by bwrap (missing
+ * source) or mean nothing (already read-only under `/`), so it is rejected
+ * before any process starts.
+ *
+ * @param subpaths - the configured entries.
+ * @param writableRoots - the workspace root and the effective grants.
+ * @returns normalized subpaths, deduplicated, in configured order.
+ * @throws {Error} naming the first entry that is not a subpath of a writable root.
+ */
+export function resolveReadonlySubpaths(subpaths: readonly string[] | undefined, writableRoots: readonly string[]): string[] {
+  const result: string[] = [];
+  for (const entry of subpaths ?? []) {
+    const normalized = typeof entry === "string" && !entry.includes("\u0000") ? normalizeLinuxPath(entry) : "";
+    const reason = typeof entry !== "string" || entry.length === 0 || entry.includes("\u0000")
+      ? "must be a non-empty Linux path"
+      : !isPosixAbsolute(entry) || entry.split("/").includes("..")
+        ? "must be an absolute Linux path without `..` segments"
+        : writableRoots.some((root) => linuxPathContains(normalized, normalizeLinuxPath(root)))
+          ? undefined
+          : "must lie inside the workspace or a writable root";
+    if (reason !== undefined) throw new Error(`environment-wsl: readonlySubpaths entry ${JSON.stringify(entry)} ${reason}`);
+    if (!result.includes(normalized)) result.push(normalized);
+  }
+  return result;
+}
+
+/** The plugin's own environment cache below the distro home, wherever a plugin script addresses it. */
+const ENVIRONMENT_CACHE_RE = /^(.*)\/\.cache\/dsh-wsl\/environment(?:\/|$)/u;
+
+/**
+ * The plugin's environment cache (`~/.cache/dsh-wsl/environment`: the staged
+ * daemon, the bwrap scope shim and the managed Node/Electron runtimes)
+ * whenever a writable bind of this profile covers it. Under `workspace-write`
+ * a grant of `~` or `~/.cache` — or a workspace that is the home directory —
+ * would otherwise let any confined command, and any unconfined single-shot
+ * call inside this profile, replace the cached daemon or shim and with it the
+ * isolation of every later command. The outer profile re-binds that
+ * directory read-only after the writable binds; a nested bwrap cannot gain
+ * write access to it again, and the daemon stages or refreshes the cache
+ * before the profile starts, never through it.
+ *
+ * A workspace outside `$HOME` with no grant covering the cache needs nothing:
+ * the cache is already read-only under `--ro-bind / /`. The directory is
+ * derived from the plugin's own staged paths (it exists by the time the
+ * profile is built) rather than from a home probe, so no extra WSL call is
+ * made and a custom `daemonPath` outside the cache adds no bind.
+ *
+ * @param options - the workspace root, the effective grants and the plugin's staged paths.
+ * @returns zero or one directory to re-bind read-only.
+ */
+export function environmentCacheReadonlySubpaths(options: {
+  workspaceRoot: string;
+  writableRoots: readonly string[];
+  pluginPaths: readonly (string | undefined)[];
+}): string[] {
+  const cache = options.pluginPaths
+    .map((path) => (path === undefined ? undefined : ENVIRONMENT_CACHE_RE.exec(path)?.[1]))
+    .find((home) => home !== undefined && home.startsWith("/"));
+  if (cache === undefined) return [];
+  const covered = [options.workspaceRoot, ...options.writableRoots].some((root) => root.startsWith("/") && linuxPathContains(`${cache}/.cache/dsh-wsl/environment`, normalizeLinuxPath(root)));
+  return covered ? [`${cache}/.cache/dsh-wsl/environment`] : [];
+}
+
+/**
  * Create an official `ExecHostTransport` that runs `@deepseek-ai/dsh-exec-host/daemon.js`
  * inside a WSL distro over stdio, wrapped in `bwrap` and (when usable/enabled)
  * a transient systemd user scope with `sessionLimits` and `killGraceMs` escalation.
@@ -1609,6 +1741,8 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
 
       const confined = sandboxEnabled && sandboxMode !== "danger-full-access";
       let linuxWorkspaceRoot = "";
+      let grantedRoots: string[] = [];
+      let readonlySubpaths: string[] = [];
       let resolvedSocketMasks = options.socketMasks;
       let resolvedDenyMasks = options.denyMasks;
       let effectiveMaskInterop = options.maskInterop === true;
@@ -1618,24 +1752,54 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         if (!(await checkBwrap(context.signal))) {
           throw new Error(bwrapFailure(wslPath, options.distro) ?? missingBwrapRemedy(options.distro));
         }
+        // Memoize the home probe: the default workspace root and any `~`
+        // grant resolve against the same distro home, and each resolution is
+        // a `wsl.exe` round trip.
+        let homeProbe: Promise<string> | undefined;
+        const getHome = () => homeProbe ??= options.resolveHome
+          ? options.resolveHome(context.signal)
+          : linuxHome(options.distro, { wslPath, signal: context.signal });
         const rawWorkspace = configuredWorkspaceRoot !== undefined
           ? configuredWorkspaceRoot
           : configuredCwd !== undefined
             ? configuredCwd
-            : await (options.resolveHome
-              ? options.resolveHome(context.signal)
-              : linuxHome(options.distro, { wslPath, signal: context.signal }));
+            : await getHome();
         linuxWorkspaceRoot = toLinuxPath(rawWorkspace);
+        // The grants this distro binds: `~` expanded against the distro home,
+        // normalized, and de-nested (a grant inside the workspace, a temp area
+        // or another grant is dropped — it adds no permission and a model-made
+        // symlink inside it could redirect the bind). The raw configured list
+        // never reaches `denyReadsConflict` or `bwrap`.
+        const configuredRoots = writableRootsForDistro(
+          { configured: options.writableRoots, configuredByDistro: options.writableRootsByDistro },
+          options.distro,
+        );
+        // Only a `~` entry needs the distro home; absolute entries need no probe.
+        const needsHome = configuredRoots.some((entry) => entry === "~" || entry.startsWith("~/"));
+        const distroHome = needsHome ? await getHome() : "";
+        grantedRoots = resolveGrantedWritableRoots({
+          configured: options.writableRoots,
+          configuredByDistro: options.writableRootsByDistro,
+          home: distroHome,
+          distro: options.distro,
+          workspaceRoot: linuxWorkspaceRoot,
+        });
         if (sandboxMode === "workspace-write") {
-          const checkRoot = options.checkWorkspaceRoot
-            ?? ((root: string, signal?: AbortSignal) => ensureWritableRoots({
+          // Every root that will be bound read-write — the workspace included —
+          // is checked once per process to be an existing physical directory.
+          const roots = [linuxWorkspaceRoot, ...grantedRoots];
+          if (options.checkWorkspaceRoot !== undefined) {
+            for (const root of roots) await options.checkWorkspaceRoot(root, context.signal);
+          } else {
+            await ensureWritableRoots({
               wslPath,
               distro: options.distro,
-              roots: [root],
-              signal,
-              run: (argv) => runCapture([...wslCommand(wslPath), ...argv.slice(1)], signal),
-            }));
-          await checkRoot(linuxWorkspaceRoot, context.signal);
+              roots,
+              signal: context.signal,
+              run: (argv) => runCapture([...wslCommand(wslPath), ...argv.slice(1)], context.signal),
+            });
+          }
+          readonlySubpaths = resolveReadonlySubpaths(options.readonlySubpaths, roots);
         }
         if (resolvedSocketMasks === undefined && socketIsolation !== "off") {
           const socketRun = options.probeSockets ?? ((argv: string[]) => runCapture(wslProbeArgv(wslPath, argv), context.signal));
@@ -1649,12 +1813,6 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         }
         if (resolvedDenyMasks === undefined) {
           if ((options.denyReads?.length ?? 0) > 0) {
-            // The paths this distro actually binds: a per-distro override wins,
-            // and an explicit empty list binds nothing extra here.
-            const grantedRoots = writableRootsForDistro(
-              { configured: options.writableRoots, configuredByDistro: options.writableRootsByDistro },
-              options.distro,
-            );
             const denyRun = options.probeDenyReads ?? ((argv: string[]) => runCapture(wslProbeArgv(wslPath, argv), context.signal));
             const { masks } = await resolveDenyMasks({
               entries: options.denyReads ?? [],
@@ -1705,10 +1863,6 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         distroArgv.push(...sessionScopePrefix(unit, options.sessionLimits));
       }
       if (confined) {
-        const grantedRoots = writableRootsForDistro(
-          { configured: options.writableRoots, configuredByDistro: options.writableRootsByDistro },
-          options.distro,
-        );
         distroArgv.push(...bwrapArgvPrefix(
           { mode: sandboxMode, workspaceRoot: linuxWorkspaceRoot },
           {
@@ -1716,7 +1870,14 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
             pidNamespace: unit === undefined,
             maskWindowsDrive: effectiveMaskDrive,
             writableRoots: grantedRoots,
-            readonlySubpaths: options.readonlySubpaths,
+            // The operator's read-only subpaths, then the plugin's own
+            // environment cache whenever a writable bind covers it — skipped
+            // when the operator already shadows the same area.
+            readonlySubpaths: [
+              ...readonlySubpaths,
+              ...environmentCacheReadonlySubpaths({ workspaceRoot: linuxWorkspaceRoot, writableRoots: grantedRoots, pluginPaths: [stagedDaemon, bwrapShimDir] })
+                .filter((cacheSub) => !readonlySubpaths.some((root) => linuxPathContains(cacheSub, root) || linuxPathContains(root, cacheSub))),
+            ],
             socketMasks: resolvedSocketMasks,
             maskInterop: effectiveMaskInterop,
             denyMasks: resolvedDenyMasks,

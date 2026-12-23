@@ -634,6 +634,7 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
   spawned.length = 0;
   const scoped = createWslEnvironmentTransport({
     distro: "ubuntu",
+    cwd: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj",
     resolveHome: async () => "/home/andy",
     checkNode: async () => "v24.22.3",
     stageDaemon: async () => "/d/daemon.js",
@@ -682,6 +683,83 @@ check("createWslEnvironmentTransport composes scope + bwrap + teardown and honor
     openEnv.open({ signal: aborted.signal, killGraceMs: 100 }),
     /cancelled early/,
   );
+});
+
+check("the transport resolves, checks and de-nests writable roots and keeps its own cache read-only", async () => {
+  /** @type {string[]} */
+  const checked = [];
+  /** @type {Array<{ cmd: string, args: readonly string[] }>} */
+  const spawned = [];
+  const base = {
+    distro: "ubuntu",
+    wslPath: "wsl.exe",
+    cwd: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj",
+    workspaceRoot: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj",
+    sandbox: true,
+    sandboxMode: /** @type {const} */ ("workspace-write"),
+    sessionSandbox: false,
+    checkNode: async () => "v24.22.3",
+    stageDaemon: async () => "/home/andy/.cache/dsh-wsl/environment/p1/aa/daemon-1.js",
+    resolveRipgrep: async () => undefined,
+    checkBwrap: async () => true,
+    resolveHome: async () => "/home/andy",
+    probeScope: async () => "no-systemd\n",
+    checkWorkspaceRoot: async (/** @type {string} */ root) => { checked.push(root); },
+    spawnProcess: (/** @type {string} */ cmd, /** @type {readonly string[]} */ args) => {
+      spawned.push({ cmd, args });
+      return asSpawned(new FakeChild());
+    },
+  };
+  const opened = createWslEnvironmentTransport({
+    ...base,
+    writableRoots: ["~", "~/.npm", "/opt/toolchain", "/home/andy/proj/sub"],
+    readonlySubpaths: ["/opt/toolchain/locked"],
+  });
+  const channel = await opened.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  channel.close();
+  const argv = [...(spawned[0]?.args ?? [])];
+  const text = argv.join(" ");
+  // `~` is expanded, nested and workspace-internal grants are dropped, and
+  // every root that will be bound — the workspace included — is checked.
+  assert.deepEqual(checked, ["/home/andy/proj", "/home/andy", "/opt/toolchain"]);
+  assert.ok(text.includes("--bind /home/andy /home/andy"), "the expanded home is bound");
+  assert.equal(text.includes("--bind ~/"), false, "no raw `~` reaches bwrap");
+  assert.equal(text.includes("/home/andy/.npm"), false, "a grant nested inside another is not bound");
+  assert.equal(text.includes("/home/andy/proj/sub"), false, "a grant inside the workspace is not bound");
+  assert.ok(text.includes("--bind /opt/toolchain /opt/toolchain"));
+  // The plugin's own cache lives inside the writable home grant: it is
+  // re-bound read-only after the writable binds, so no confined command (and
+  // no unconfined single-shot run inside this profile) can swap the daemon,
+  // the bwrap shim or a managed runtime for a later command.
+  const cacheIdx = argv.indexOf("/home/andy/.cache/dsh-wsl/environment");
+  assert.ok(cacheIdx > 0, "the environment cache is re-bound");
+  assert.deepEqual(argv.slice(cacheIdx - 1, cacheIdx + 2), ["--ro-bind", "/home/andy/.cache/dsh-wsl/environment", "/home/andy/.cache/dsh-wsl/environment"]);
+  assert.ok(cacheIdx > argv.indexOf("/home/andy"), "the read-only bind follows the writable home bind");
+  const lockedIdx = argv.indexOf("/opt/toolchain/locked");
+  assert.deepEqual(argv.slice(lockedIdx - 1, lockedIdx + 1), ["--ro-bind", "/opt/toolchain/locked"]);
+  await assert.rejects(() => createWslEnvironmentTransport({ ...base, readonlySubpaths: ["/etc"] }).open({ signal: new AbortController().signal, killGraceMs: 100 }), /readonlySubpaths/u);
+
+  // A symlinked or missing grant fails closed before bwrap is invoked.
+  spawned.length = 0;
+  const refused = createWslEnvironmentTransport({
+    ...base,
+    writableRoots: ["/opt/toolchain"],
+    checkWorkspaceRoot: async (root) => {
+      if (root === "/opt/toolchain") throw new Error('Invalid additional writable directory "/opt/toolchain": expected an existing directory');
+    },
+  });
+  await assert.rejects(() => refused.open({ signal: new AbortController().signal, killGraceMs: 100 }), /opt\/toolchain/u);
+  assert.equal(spawned.length, 0, "no daemon was spawned");
+
+  // A workspace outside $HOME: nothing writable covers the cache, so there is
+  // nothing to re-bind — the cache is already read-only under `/`.
+  spawned.length = 0;
+  const outside = createWslEnvironmentTransport({ ...base, writableRoots: ["/opt/toolchain"], readonlySubpaths: [] });
+  const outsideChannel = await outside.open({ signal: new AbortController().signal, killGraceMs: 100 });
+  outsideChannel.close();
+  // The daemon script path always appears in the argv; what must be absent is
+  // a bind whose target is exactly the cache directory.
+  assert.equal([...(spawned[0]?.args ?? [])].includes("/home/andy/.cache/dsh-wsl/environment"), false, "no cache bind when no grant covers it");
 });
 
 check("environment-wsl refuses Windows-backed configured cwd and workspaceRoot", () => {

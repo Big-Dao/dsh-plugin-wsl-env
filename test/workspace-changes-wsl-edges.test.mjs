@@ -82,6 +82,16 @@ test("remote workspace edges: unavailable execHosts, bad marker, still-remote ch
         return async (/** @type {string} */ _handle, /** @type {any} */ args, /** @type {any} */ opts) => {
           const env = {
             signal: opts.signal,
+            fs: {
+              /** @param {string} path */
+              async lstat(path) { throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" }); },
+              /** @param {string} path @param {any} _options */
+              async mkdir(path, _options) {},
+              /** @param {string} path @param {any} _content @param {any} _encoding */
+              async writeFile(path, _content, _encoding) {},
+              /** @param {string} path */
+              async readFile(path) { return Buffer.from(""); },
+            },
             /** @param {string[]} argv */
             async exec(argv) {
               const cmd = argv.join(" ");
@@ -90,16 +100,15 @@ test("remote workspace edges: unavailable execHosts, bad marker, still-remote ch
                 exitCode, signal: null, stdout, stderr, stdoutTruncated: false, stderrTruncated: false,
               });
               if (cmd.startsWith("mktemp")) return failBaseline ? ok("", 1, "mktemp failed") : ok("/tmp/dsh-wsl-snapshot-edge\n");
-              if (cmd.startsWith("mkdir")) return ok();
-              if (cmd.includes("git rev-parse")) return ok("/home/u/project\n/home/u/project/.git\n/home/u/project/.git/objects\n");
-              if (cmd.startsWith("cp ")) return ok();
-              if (cmd.includes("git rm")) return ok();
-              if (cmd.includes("git add")) return ok();
-              if (cmd.includes("git write-tree")) return ok(`${snapshots++ === 0 ? "a".repeat(40) : "b".repeat(40)}\n`);
-              if (cmd.includes("git diff-tree")) return ok("1\t0\tfile.txt\0");
-              if (cmd.includes("git ls-tree")) return ok(`100644 blob ${"c".repeat(40)} 4\tfile.txt\0`);
-              if (cmd.includes("git cat-file -s")) return ok("4\n");
-              if (cmd.includes("git cat-file blob")) return ok("new\n");
+              if (cmd.includes("rev-parse")) return ok("/home/u/project\n/home/u/project/.git\n/home/u/project/.git/objects\n");
+              if (cmd.includes("init --bare")) return ok();
+              if (cmd.includes("config --local")) return ok();
+              if (cmd.includes("add --all")) return ok();
+              if (cmd.includes("write-tree")) return ok(`${snapshots++ === 0 ? "a".repeat(40) : "b".repeat(40)}\n`);
+              if (cmd.includes("diff-tree")) return ok("1\t0\tfile.txt\0");
+              if (cmd.includes("ls-tree")) return ok(`100644 blob ${"c".repeat(40)} 4\tfile.txt\0`);
+              if (cmd.includes("cat-file -s")) return ok("4\n");
+              if (cmd.includes("cat-file blob")) return ok("new\n");
               if (cmd.startsWith("rm -rf")) return ok();
               throw new Error(`unexpected command: ${cmd}`);
             },

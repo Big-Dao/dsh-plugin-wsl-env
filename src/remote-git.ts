@@ -9,6 +9,24 @@
  * carries explicit GIT_INDEX_FILE/GIT_OBJECT_DIRECTORY and optional locks are
  * disabled so the repository's own index/objects are never modified.
  *
+ * The workspace is untrusted input: its `.git/config` may name a program to
+ * run (`core.fsmonitor`, `filter.<name>.clean/process`, `core.hooksPath`,
+ * `diff.<name>.textconv`). With no sandbox around these calls that program
+ * would execute at every turn boundary, so no git invocation here loads a
+ * config file the workspace controls. System and global config are switched
+ * off (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL=/dev/null`, and `HOME` inside
+ * the scratch directory for git releases older than 2.32); fsmonitor and hooks
+ * are forced off; and the snapshot runs from a private gitdir under the
+ * scratch directory whose config holds only the inert `core.*` basics copied
+ * from the repository (file mode, symlink, case and line-ending handling).
+ * The repository's hooks, filters, fsmonitor, external diff and aliases never
+ * run; the work tree, its `.gitignore` and `.git/info/exclude` still apply.
+ *
+ * Each `execHosts.define` runner is serialized to the daemon as source, so
+ * every runner below is self-contained: nothing outside its own body is in
+ * scope remotely. The shared constants are documented once in
+ * {@link REMOTE_GIT_INVARIANTS} and spelled out identically in each runner.
+ *
  * @module dsh-plugin-wsl-env/remote-git
  */
 
@@ -18,6 +36,7 @@ import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 
 const snapshotSchema = zod.object({
   root: zod.string(),
+  /** Private bare gitdir the snapshot ran from; its config is this module's own. */
   gitDir: zod.string(),
   objects: zod.string(),
   scratch: zod.string(),
@@ -50,13 +69,40 @@ export type RemoteGitDiff = zod.infer<typeof diffSchema>;
 /** Location of one path in a remote snapshot tree. */
 export type RemoteGitBlobLocation = zod.infer<typeof blobLocationSchema>;
 
+/**
+ * The repository `core.*` settings copied into the private gitdir: each one
+ * only changes how work-tree files are read into blobs (mode, symlinks, case,
+ * line endings, size thresholds). Nothing here names a program, a path or a
+ * hook; `core.bare`, `core.worktree`, `core.hooksPath`, `core.fsmonitor`,
+ * `core.excludesfile`, `core.sshcommand`, `core.pager` and every non-`core`
+ * section stay out. Exported so tests can pin the allow-list; the runner
+ * carries the same list inline.
+ */
+export const INERT_CORE_KEYS: readonly string[] = Object.freeze([
+  "core.filemode", "core.symlinks", "core.ignorecase", "core.precomposeunicode", "core.autocrlf", "core.eol",
+  "core.safecrlf", "core.quotepath", "core.checkroundtrip", "core.bigfilethreshold",
+]);
+
+/**
+ * The guards every git invocation carries, exported for tests; each runner
+ * spells them out inline because it is serialized as source to the daemon.
+ */
+export const REMOTE_GIT_INVARIANTS = Object.freeze({
+  /** `env` assignments before `git`: no system or global config, no prompts, no optional locks. */
+  env: ["GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"],
+  /** `-c` guards after `git`: fsmonitor and hooks off even if some config slipped through. */
+  guards: ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"],
+  /** Inert `core.*` keys copied into the private gitdir. */
+  inertCoreKeys: INERT_CORE_KEYS,
+});
+
 /** Remote snapshot/diff engine bound to one registered execution host. */
 export class RemoteGitSnapshots {
   private readonly handle: ExecHostHandle;
   private readonly snapshotRun: ExecHostRunner<{ root: string }, RemoteGitSnapshot>;
-  private readonly diffRun: ExecHostRunner<{ root: string; beforeObjects: string; afterObjects: string; beforeTree: string; afterTree: string }, RemoteGitDiff>;
-  private readonly blobRun: ExecHostRunner<{ root: string; objects: string; oid: string; maxBytes: number }, zod.infer<typeof blobSchema>>;
-  private readonly locateRun: ExecHostRunner<{ root: string; objects: string; tree: string; path: string }, RemoteGitBlobLocation>;
+  private readonly diffRun: ExecHostRunner<{ root: string; beforeGitDir: string; beforeObjects: string; afterObjects: string; beforeTree: string; afterTree: string }, RemoteGitDiff>;
+  private readonly blobRun: ExecHostRunner<{ root: string; gitDir: string; objects: string; oid: string; maxBytes: number }, zod.infer<typeof blobSchema>>;
+  private readonly locateRun: ExecHostRunner<{ root: string; gitDir: string; objects: string; tree: string; path: string }, RemoteGitBlobLocation>;
   private readonly cleanupRun: ExecHostRunner<{ scratch: string }, { removed: boolean }>;
 
   /**
@@ -69,54 +115,99 @@ export class RemoteGitSnapshots {
       const mk = await env.exec(["mktemp", "-d", "/tmp/dsh-wsl-snapshot-XXXXXX"]);
       if (mk.exitCode !== 0) throw new Error(`remote snapshot: mktemp failed: ${mk.stderr.trim()}`);
       const scratch = mk.stdout.trim();
+      if (!/^\/tmp\/dsh-wsl-snapshot-[A-Za-z0-9._-]+$/u.test(scratch) || scratch.includes("..")) {
+        throw new Error("remote snapshot: mktemp returned a path outside /tmp/dsh-wsl-snapshot-*");
+      }
       const cleanup = async () => { await env.exec(["rm", "-rf", scratch]); };
-      let objects = `${scratch}/objects`;
-      const index = `${scratch}/index`;
+      // Every git call carries this prefix: system and global config switched
+      // off (HOME and XDG_CONFIG_HOME inside the scratch directory cover git
+      // releases older than 2.32), then fsmonitor and hooks forced off.
+      const gitEnv = (home: string) => ["env", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", `HOME=${home}`, `XDG_CONFIG_HOME=${home}`];
+      const guards = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+      const gitDir = `${scratch}/gitdir`;
+      // One private object store for both layouts: the bare gitdir git
+      // initializes. A repository's own objects join it through
+      // objects/info/alternates, never through an environment variable a
+      // caller could mis-set.
+      const objects = `${gitDir}/objects`;
       try {
-        const mkdir = await env.exec(["mkdir", "-p", objects]);
-        if (mkdir.exitCode !== 0) throw new Error(`remote snapshot: mkdir failed: ${mkdir.stderr.trim()}`);
-        const found = await env.exec(["git", "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-path", "objects"], { cwd: root });
+        // A private bare gitdir is the only config either the snapshot or the
+        // later reads ever loads. It is created the same way for a repository
+        // and for a plain folder; for a repository only the inert `core.*`
+        // basics are copied in afterwards.
+        const initialized = await env.exec([...gitEnv(scratch), "git", ...guards, "init", "--bare", "--quiet", gitDir], { cwd: root });
+        if (initialized.exitCode !== 0) throw new Error(`remote snapshot: initializing private gitdir failed: ${initialized.stderr.trim()}`);
+        const found = await env.exec([...gitEnv(scratch), "git", ...guards, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-path", "objects"], { cwd: root });
         let repoRoot: string;
-        let gitDir: string;
-        let privateGit = false;
-        let repoObjects: string | undefined;
-        const head = ["env", "GIT_CONFIG_COUNT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"];
         if (found.exitCode !== 0) {
-          // A workspace need not be a git repository. Capture it into a private
+          // A workspace need not be a git repository. Capture it into the private
           // bare repository under the scratch directory; the user's folder gets
           // no .git directory and its files are only read by git add.
-          privateGit = true;
           repoRoot = root;
-          gitDir = `${scratch}/gitdir`;
-          objects = `${gitDir}/objects`;
-          const initialized = await env.exec(["git", "init", "--bare", "--quiet", gitDir], { cwd: root });
-          if (initialized.exitCode !== 0) throw new Error(`remote snapshot: initializing private gitdir failed: ${initialized.stderr.trim()}`);
         } else {
           const lines = found.stdout.trim().split("\n").map((line) => line.trim());
+          // Exactly three lines: a newline inside any path is pathological.
+          if (lines.length !== 3) throw new Error("remote snapshot: git rev-parse returned an unexpected path");
           repoRoot = lines[0] ?? "";
-          gitDir = lines[1] ?? "";
+          const repoGitDir = lines[1] ?? "";
           const objectPath = lines[2] ?? "";
-          if (!repoRoot.startsWith("/") || !gitDir.startsWith("/") || objectPath.length === 0) {
+          if (!repoRoot.startsWith("/") || !repoGitDir.startsWith("/") || objectPath.length === 0) {
             throw new Error("remote snapshot: git rev-parse returned an unexpected path");
           }
-          repoObjects = objectPath.startsWith("/") ? objectPath : `${root.replace(/\/$/u, "")}/${objectPath}`;
-          const copied = await env.exec(["cp", `${gitDir}/index`, index]);
-          if (copied.exitCode !== 0 && !/No such file|not found|ENOENT/iu.test(copied.stderr)) {
-            throw new Error(`remote snapshot: copying the repository index failed: ${copied.stderr.trim()}`);
+          const repoObjects = objectPath.startsWith("/") ? objectPath : `${root.replace(/\/$/u, "")}/${objectPath}`;
+          if (repoObjects.includes("\n") || repoObjects.includes("\0")) {
+            throw new Error("remote snapshot: git object directory contains a newline");
           }
-          const base = [...head, `GIT_INDEX_FILE=${index}`, `GIT_OBJECT_DIRECTORY=${objects}`, `GIT_ALTERNATE_OBJECT_DIRECTORIES=${repoObjects}`];
-          // The copied index carries cached stat data from the host repo. Clear
-          // only the private index's entries; the repository's index is untouched.
-          const cleared = await env.exec([...base, "git", "rm", "--cached", "-r", "--quiet", "--ignore-unmatch", "."], { cwd: repoRoot });
-          if (cleared.exitCode !== 0) throw new Error(`remote snapshot: clearing the private index failed: ${cleared.stderr.trim()}`);
+          // Point the private object store at the repository's objects through
+          // the standard alternates file inside the private gitdir — never at
+          // anything outside it.
+          const alternatesDir = `${objects}/info`;
+          const alternatesInfo = await env.fs.lstat(alternatesDir).catch(() => undefined);
+          if (alternatesInfo === undefined) await env.fs.mkdir(alternatesDir, { recursive: true });
+          const alternates = `${alternatesDir}/alternates`;
+          const existingAlternates = await env.fs.lstat(alternates).catch(() => undefined);
+          if (existingAlternates !== undefined && !existingAlternates.isFile()) {
+            throw new Error("remote snapshot: private alternates path is not a regular file");
+          }
+          await env.fs.writeFile(alternates, `${repoObjects}\n`, "utf8");
+          // Copy only the inert `core.*` basics, through `git config` so no
+          // value is ever parsed or re-quoted here. Everything else the
+          // repository configured — filters, fsmonitor, hooks, external diff,
+          // aliases, credential helpers, URLs — stays out of the private
+          // gitdir, and so is never consulted by a command that could run it.
+          const listed = await env.exec([...gitEnv(scratch), "git", ...guards, "config", "--local", "--null", "--list"], { cwd: repoRoot });
+          if (listed.exitCode !== 0) throw new Error(`remote snapshot: reading the repository config failed: ${listed.stderr.trim()}`);
+          const inertCoreKeys = new Set(["core.filemode", "core.symlinks", "core.ignorecase", "core.precomposeunicode", "core.autocrlf", "core.eol", "core.safecrlf", "core.quotepath", "core.checkroundtrip", "core.bigfilethreshold"]);
+          // `git config --null --list` prints each entry as `key\nvalue\0`;
+          // the first newline inside an entry separates key from value.
+          const entries = listed.stdout.split("\0");
+          for (const entry of entries) {
+            if (entry.length === 0) continue;
+            const separator = entry.indexOf("\n");
+            const key = separator === -1 ? entry : entry.slice(0, separator);
+            const value = separator === -1 ? "" : entry.slice(separator + 1);
+            if (!inertCoreKeys.has(key)) continue;
+            const written = await env.exec([...gitEnv(scratch), "git", ...guards, "config", "--file", `${gitDir}/config`, "--", key, value], { cwd: repoRoot });
+            if (written.exitCode !== 0) throw new Error(`remote snapshot: writing the private gitdir config failed: ${written.stderr.trim()}`);
+          }
+          // The repository's own ignore rules beside `.gitignore`: a pattern
+          // file, so it crosses over and decides what `git add --all` sees.
+          // lstat never follows a repository-controlled symlink, and the copy
+          // is capped so an outsized file cannot stall the daemon. A missing
+          // file is the normal case.
+          const excludeSource = `${repoGitDir}/info/exclude`;
+          const excludeInfo = await env.fs.lstat(excludeSource).catch(() => undefined);
+          if (excludeInfo !== undefined && excludeInfo.isFile() && excludeInfo.size <= 1048576) {
+            await env.fs.writeFile(`${gitDir}/info/exclude`, await env.fs.readFile(excludeSource));
+          }
         }
-        const base = [...head, `GIT_INDEX_FILE=${index}`, `GIT_OBJECT_DIRECTORY=${objects}`, ...(repoObjects === undefined ? [] : [`GIT_ALTERNATE_OBJECT_DIRECTORIES=${repoObjects}`])];
-        const gitArgs = privateGit ? [`--git-dir=${gitDir}`, `--work-tree=${repoRoot}`] : [];
-        const added = await env.exec([...base, "git", ...gitArgs, "add", "--all", "--ignore-errors"], { cwd: repoRoot });
+        const base = [...gitEnv(scratch), `GIT_DIR=${gitDir}`, `GIT_INDEX_FILE=${gitDir}/index`, `GIT_OBJECT_DIRECTORY=${objects}`];
+        const gitArgs = ["--work-tree", repoRoot];
+        const added = await env.exec([...base, "git", ...guards, ...gitArgs, "add", "--all", "--ignore-errors"], { cwd: repoRoot });
         if (added.exitCode !== 0 && added.exitCode !== 1) {
           throw new Error(`remote snapshot: git add failed: ${added.stderr.trim()}`);
         }
-        const written = await env.exec([...base, "git", ...gitArgs, "write-tree"], { cwd: repoRoot });
+        const written = await env.exec([...base, "git", ...guards, ...gitArgs, "write-tree"], { cwd: repoRoot });
         if (written.exitCode !== 0) throw new Error(`remote snapshot: git write-tree failed: ${written.stderr.trim()}`);
         const tree = written.stdout.trim();
         if (!/^[0-9a-f]{40,64}$/u.test(tree)) throw new Error("remote snapshot: git write-tree returned no tree id");
@@ -129,45 +220,52 @@ export class RemoteGitSnapshots {
       }
     }, { result: snapshotSchema });
 
-    this.diffRun = execHosts.define(async ({ root, beforeObjects, afterObjects, beforeTree, afterTree }, env) => {
-      if (!beforeObjects.startsWith("/tmp/dsh-wsl-snapshot-") || !afterObjects.startsWith("/tmp/dsh-wsl-snapshot-")) {
+    this.diffRun = execHosts.define(async ({ root, beforeGitDir, beforeObjects, afterObjects, beforeTree, afterTree }, env) => {
+      if (!/^\/tmp\/dsh-wsl-snapshot-[A-Za-z0-9._-]+\/(?:gitdir\/)?objects$/u.test(beforeObjects) || !/^\/tmp\/dsh-wsl-snapshot-[A-Za-z0-9._-]+\/(?:gitdir\/)?objects$/u.test(afterObjects)) {
         throw new Error("remote diff: snapshot object directories must be private /tmp/dsh-wsl-snapshot-* paths");
       }
-      const privateGitDir = beforeObjects.endsWith("/gitdir/objects") ? beforeObjects.slice(0, -"/objects".length) : undefined;
       const result = await env.exec([
-        "env", "GIT_CONFIG_COUNT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0",
+        // Runs from the snapshot's private gitdir, so the workspace's config
+        // is never loaded; system/global config off, fsmonitor and hooks off.
+        "env", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0",
+        `HOME=${beforeGitDir}`,
+        `GIT_DIR=${beforeGitDir}`,
         `GIT_ALTERNATE_OBJECT_DIRECTORIES=${beforeObjects}:${afterObjects}`,
-        ...(privateGitDir === undefined ? [] : [`GIT_DIR=${privateGitDir}`]),
-        "git", "diff-tree", "-r", "-M", "-z", "--numstat", beforeTree, afterTree,
+        "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+        "diff-tree", "-r", "-M", "-z", "--numstat", beforeTree, afterTree,
       ], { cwd: root });
       if (result.exitCode !== 0) throw new Error(`remote diff: git diff-tree failed: ${result.stderr.trim()}`);
       return { stdout: result.stdout, truncated: result.stdoutTruncated };
     }, { result: diffSchema });
 
-    this.blobRun = execHosts.define(async ({ root, objects, oid, maxBytes }, env) => {
-      if (!objects.startsWith("/tmp/dsh-wsl-snapshot-")) {
+    this.blobRun = execHosts.define(async ({ root, gitDir, objects, oid, maxBytes }, env) => {
+      if (!/^\/tmp\/dsh-wsl-snapshot-[A-Za-z0-9._-]+\/(?:gitdir\/)?objects$/u.test(objects)) {
         throw new Error("remote blob: object directory must be a private /tmp/dsh-wsl-snapshot-* path");
       }
-      const base = ["env", "GIT_CONFIG_COUNT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", `GIT_ALTERNATE_OBJECT_DIRECTORIES=${objects}`, ...(objects.endsWith("/gitdir/objects") ? [`GIT_DIR=${objects.slice(0, -"/objects".length)}`] : [])];
-      const sized = await env.exec([...base, "git", "cat-file", "-s", oid], { cwd: root });
+      // Same private-gitdir prefix as the diff: no config the workspace controls.
+      const base = ["env", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", `HOME=${gitDir}`, `GIT_DIR=${gitDir}`, `GIT_ALTERNATE_OBJECT_DIRECTORIES=${objects}`];
+      const sized = await env.exec([...base, "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "cat-file", "-s", oid], { cwd: root });
       if (sized.exitCode !== 0) throw new Error(`remote blob: git cat-file -s failed: ${sized.stderr.trim()}`);
       const size = Number(sized.stdout.trim());
       if (!Number.isFinite(size) || size < 0) throw new Error("remote blob: git returned no usable blob size");
       if (size > maxBytes) return { stdout: "", truncated: true, size };
-      const result = await env.exec([...base, "git", "cat-file", "blob", oid], { cwd: root });
+      const result = await env.exec([...base, "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "cat-file", "blob", oid], { cwd: root });
       if (result.exitCode !== 0) throw new Error(`remote blob: git cat-file blob failed: ${result.stderr.trim()}`);
       return { stdout: result.stdout, truncated: result.stdoutTruncated, size };
     }, { result: blobSchema });
 
-    this.locateRun = execHosts.define(async ({ root, objects, tree, path }, env) => {
-      if (!objects.startsWith("/tmp/dsh-wsl-snapshot-")) {
+    this.locateRun = execHosts.define(async ({ root, gitDir, objects, tree, path }, env) => {
+      if (!/^\/tmp\/dsh-wsl-snapshot-[A-Za-z0-9._-]+\/(?:gitdir\/)?objects$/u.test(objects)) {
         throw new Error("remote locate: object directory must be a private /tmp/dsh-wsl-snapshot-* path");
       }
+      // Same private-gitdir prefix as the diff: no config the workspace controls.
       const result = await env.exec([
-        "env", "GIT_CONFIG_COUNT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0",
+        "env", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0",
+        `HOME=${gitDir}`,
+        `GIT_DIR=${gitDir}`,
         `GIT_ALTERNATE_OBJECT_DIRECTORIES=${objects}`,
-        ...(objects.endsWith("/gitdir/objects") ? [`GIT_DIR=${objects.slice(0, -"/objects".length)}`] : []),
-        "git", "ls-tree", "-z", "-l", tree, "--", path,
+        "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+        "ls-tree", "-z", "-l", tree, "--", path,
       ], { cwd: root });
       if (result.exitCode !== 0) throw new Error(`remote locate: git ls-tree failed: ${result.stderr.trim()}`);
       const entry = result.stdout.split("\0")[0] ?? "";
@@ -204,6 +302,7 @@ export class RemoteGitSnapshots {
   async diffTrees(root: string, before: RemoteGitSnapshot, after: RemoteGitSnapshot, signal: AbortSignal): Promise<RemoteGitDiff> {
     return this.diffRun(this.handle, {
       root,
+      beforeGitDir: privateGitDir(before.gitDir, "remote diff"),
       beforeObjects: before.objects,
       afterObjects: after.objects,
       beforeTree: before.tree,
@@ -212,9 +311,9 @@ export class RemoteGitSnapshots {
   }
 
   /** Read one snapshot blob on the execution host, capped by maxBytes. */
-  async blobText(root: string, snapshot: RemoteGitSnapshot, oid: string, maxBytes: number, signal: AbortSignal) {
+  async blobText(root: string, snapshot: RemoteGitSnapshot, oid: string, maxBytes: number, signal: AbortSignal): Promise<zod.infer<typeof blobSchema>> {
     if (!/^[0-9a-f]{40,64}$/u.test(oid)) throw new RangeError("remote-git: invalid blob id");
-    return this.blobRun(this.handle, { root, objects: snapshot.objects, oid, maxBytes }, {
+    return this.blobRun(this.handle, { root, gitDir: privateGitDir(snapshot.gitDir, "remote blob"), objects: snapshot.objects, oid, maxBytes }, {
       signal,
       sandbox: { mode: "danger-full-access", workspaceRoot: root },
     });
@@ -225,7 +324,7 @@ export class RemoteGitSnapshots {
     if (typeof path !== "string" || path.length === 0 || path.includes("\0") || path.startsWith("/") || path.split("/").includes("..")) {
       throw new RangeError("remote-git: snapshot path must be relative and NUL/..-free");
     }
-    return this.locateRun(this.handle, { root, objects: snapshot.objects, tree: snapshot.tree, path }, {
+    return this.locateRun(this.handle, { root, gitDir: privateGitDir(snapshot.gitDir, "remote locate"), objects: snapshot.objects, tree: snapshot.tree, path }, {
       signal,
       sandbox: { mode: "danger-full-access", workspaceRoot: root },
     });
@@ -238,4 +337,21 @@ export class RemoteGitSnapshots {
       sandbox: { mode: "danger-full-access", workspaceRoot: "/" },
     });
   }
+}
+
+/**
+ * Accept only a gitdir this module created under its private scratch prefix.
+ * The reads (diff, blob, locate) run from that directory so they never load
+ * the workspace's config; a snapshot naming anything else is not ours. Called
+ * on the host before the runner is dispatched, so it needs no remote scope.
+ *
+ * @param gitDir - the snapshot's gitdir.
+ * @param label - the calling operation, for the error.
+ * @returns the validated gitdir.
+ */
+function privateGitDir(gitDir: string, label: string): string {
+  if (!/^\/tmp\/dsh-wsl-snapshot-[A-Za-z0-9._-]+\/gitdir$/u.test(gitDir)) {
+    throw new Error(`${label}: snapshot gitdir must be a private /tmp/dsh-wsl-snapshot-*/gitdir path`);
+  }
+  return gitDir;
 }

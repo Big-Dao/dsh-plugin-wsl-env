@@ -335,9 +335,12 @@ export function parseAgentLine(line: string): AgentMessage {
   if (line.startsWith("ACK|")) return { type: "ack", id: line.slice(4) };
   if (line.startsWith("RES|")) {
     const [, id, exitCode, stdout, stderr, outTruncated, errTruncated] = line.split("|");
-    // A non-numeric code is protocol garbage, not a success: -1 is a value
-    // no `wait` can produce, so a caller can tell it from every real code.
-    const code = Number(exitCode);
+    // An empty, whitespace-only, non-decimal or non-numeric code is protocol
+    // garbage, not a success: Number("") is 0, which misreported an empty
+    // exit code as success. -1 is a value no `wait` can produce, so a caller
+    // can tell it from every real code.
+    const rawCode = exitCode ?? "";
+    const code = /^\d+$/u.test(rawCode) ? Number(rawCode) : Number.NaN;
     return {
       type: "result",
       id: id ?? "",

@@ -115,6 +115,24 @@ check("a non-numeric exit code is protocol garbage, reported as -1", () => {
   assert.equal((/** @type {ResultMessage} */ (parseAgentLine(`RES|r1|0|${encodeB64("")}|${encodeB64("")}`))).exitCode, 0, "a real zero survives");
 });
 
+check("an empty or whitespace-only exit code is -1, never success 0 (#171 item 3)", () => {
+  for (const raw of ["", " ", "   ", "\t"]) {
+    const parsed = /** @type {ResultMessage} */ (parseAgentLine(`RES|r1|${raw}|${encodeB64("")}|${encodeB64("")}`));
+    assert.equal(parsed.exitCode, -1, `exit code field ${JSON.stringify(raw)} must not become 0`);
+  }
+});
+
+check("only decimal integer exit codes parse as codes; hex, float, signed, trailing junk and overflow are -1", () => {
+  for (const raw of ["0x10", "0X0", "12x", "1.5", "+3", "-2", "1e2", "0b101", "1_0", "Infinity", "NaN", "9007199254740993", "99999999999999999999999"]) {
+    const parsed = /** @type {ResultMessage} */ (parseAgentLine(`RES|r1|${raw}|${encodeB64("")}|${encodeB64("")}`));
+    assert.equal(parsed.exitCode, -1, `exit code field ${JSON.stringify(raw)} must be -1`);
+  }
+  for (const [raw, expected] of [["0", 0], ["00", 0], ["1", 1], ["42", 42], ["127", 127], ["255", 255], ["143", 143]]) {
+    const parsed = /** @type {ResultMessage} */ (parseAgentLine(`RES|r1|${raw}|${encodeB64("")}|${encodeB64("")}`));
+    assert.equal(parsed.exitCode, expected, `decimal exit code ${raw} survives`);
+  }
+});
+
 check("a RES line yields the exit code and decoded output buffers", () => {
   const stdout = Buffer.from([0, 9, 104, 105]);
   const stderr = Buffer.from("boom\n");

@@ -49,8 +49,9 @@ export declare function parseNativeShasums(text: string): Map<string, string>;
  * The binary lands OUTSIDE `~/.cache`: that directory is a one-click writable
  * root, and a confined command that could rewrite the cached agent (and its
  * self-reported digest) would run unsandboxed on the next resident start.
- * The write goes to a private temp file, is verified, and only then is moved
- * into place — a mismatched or partial file never becomes the cache entry.
+ * The write goes to a private temp file, is verified and trial-executed, and
+ * only then is moved into place — a mismatched, partial or unexecutable file
+ * never becomes the cache entry.
  *
  * @param digest - lowercase hex sha256 of the binary.
  * @returns the `sh -c` body (binary on stdin).

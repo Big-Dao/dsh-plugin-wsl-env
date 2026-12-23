@@ -332,7 +332,9 @@ check("the session runtime demotes native on evidence and retries after the wind
     entry.agent.onStart?.({ ok: false, native: true });
     assert.equal(await entry.agent.prepare?.(), undefined, "the next start is the shell entry's");
     entry.agent.onStart?.({ ok: false, native: false });
-    assert.equal(await entry.agent.prepare?.(), undefined, "a shell failure leaves the suspicion open, not a demotion");
+    assert.equal((await entry.agent.prepare?.())?.scriptPath, native, "a shell failure too is an environment fault and clears the suspicion");
+    entry.agent.onStart?.({ ok: false, native: true });
+    assert.equal(await entry.agent.prepare?.(), undefined, "native failure is suspected again before shell evidence");
     entry.agent.onStart?.({ ok: true, native: false });
     assert.equal(await entry.agent.prepare?.(), undefined, "shell success is the evidence and demotes native");
     now += NATIVE_DEMOTION_MS;

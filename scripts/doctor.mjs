@@ -69,6 +69,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDistroList, partitionWslDistros } from "../lib/wsl.js";
 import { parseListeningPorts, procNetScript } from "../lib/ports.js";
+import { readMigrationJournal } from "../lib/workspace-migration-state.js";
 import {
   ROOT,
   doctorT,
@@ -771,6 +772,23 @@ async function main(options) {
       check("config.deprecated", "info", "Deprecated keys", `distro: '' in ${emptyDistro.join(", ")} — empty has meant auto (follow the workspace) since 0.12.0, not WSL's default`, `pin distro: default on both rows to keep the old posture — docs/MIGRATION.md#case-study-distro-0120`);
     } else {
       check("config.deprecated", "ok", "Deprecated keys", `${seen} profile patch(es) scanned, none carry retired keys`);
+    }
+  }
+
+  const migrationState = join(dshHome, "data", "dsh-plugin-wsl-env", "workspace-migration.json");
+  if (!existsSync(migrationState)) {
+    check("config.migration", "info", "Layer B migration", "no Layer A workspace migration journal yet");
+  } else {
+    const journal = readMigrationJournal(migrationState);
+    if (journal === undefined) {
+      check("config.migration", "warn", "Layer B migration", "the workspace migration journal is unreadable");
+    } else {
+      const entries = Object.values(journal.entries);
+      const count = (/** @type {string} */ state) => entries.filter((entry) => entry?.state === state).length;
+      const skippedOrFailed = entries.filter((entry) => entry?.state === "skipped" || entry?.state === "failed");
+      const detail = `migrated ${count("migrated")}, skipped ${count("skipped")}, failed ${count("failed")}${skippedOrFailed.length > 0 ? ` — ${skippedOrFailed.slice(0, 3).map((entry) => `${entry.workspaceId}: ${entry.reason ?? entry.state}`).join("; ")}` : ""}`;
+      check("config.migration", skippedOrFailed.length > 0 ? "warn" : "ok", "Layer B migration", detail,
+        "open the WSL Environment panel to retry skipped/failed workspaces, or run dsh-wsl-migrate retry <workspaceId>");
     }
   }
 

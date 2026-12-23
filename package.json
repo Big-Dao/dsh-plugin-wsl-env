@@ -26,6 +26,7 @@
   "bin": {
     "dsh-plugin-wsl-env": "./scripts/doctor.mjs",
     "dsh-wsl-doctor": "./scripts/doctor.mjs",
+    "dsh-wsl-migrate": "./scripts/migrate.mjs",
     "dsh-wsl-preset": "./scripts/profile-preset.mjs"
   },
   "exports": {
@@ -310,6 +311,7 @@
     "scripts/diagnose.sh",
     "scripts/doctor.mjs",
     "scripts/doctor/*.mjs",
+    "scripts/migrate.mjs",
     "scripts/open-wsl-vscode.ps1",
     "scripts/profile-preset.mjs",
     "scripts/yaml-scan.mjs",

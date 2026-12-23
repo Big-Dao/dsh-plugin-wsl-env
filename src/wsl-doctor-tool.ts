@@ -410,6 +410,7 @@ export const CHECK_CATALOG: readonly string[] = [
   "agent.native",
   "config.deprecated",
   "config.effective",
+  "config.migration",
   "config.preset-trap",
   "config.wslconfig",
   "distro.clock",

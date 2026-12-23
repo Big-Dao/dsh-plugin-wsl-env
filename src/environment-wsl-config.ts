@@ -58,6 +58,8 @@ export interface WslEnvironmentDiscoveryConfig {
   writableRootsByDistro?: Record<string, string[]>;
   /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
   readonlySubpaths: string[];
+  /** Allow root package-manager installation of missing Electron system libraries; off by default. */
+  autoInstallSystemLibs?: boolean;
   /** Daemon runtime: official Node or Electron's matching Node mode. */
   daemonRuntime: "node" | "electron";
   /** Preinstalled Electron binary path inside distro; empty downloads pinned release. */
@@ -105,6 +107,7 @@ export const Config = z.object({
    */
   writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
   readonlySubpaths: z.array(z.string()).default([]),
+  autoInstallSystemLibs: z.boolean().default(false),
   daemonRuntime: z.union(["node", "electron"]).default("node"),
   electronPath: z.string().default(""),
   electronVersion: z.string().default(""),
@@ -379,6 +382,7 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
       writableRoots: config.writableRoots,
       writableRootsByDistro: config.writableRootsByDistro,
       readonlySubpaths: config.readonlySubpaths,
+      autoInstallSystemLibs: config.autoInstallSystemLibs === true,
       daemonRuntime: config.daemonRuntime,
       electronPath: config.electronPath.trim() || undefined,
       electronVersion: config.electronVersion.trim() || undefined,

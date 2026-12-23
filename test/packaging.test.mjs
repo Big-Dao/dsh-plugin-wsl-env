@@ -127,6 +127,7 @@ try {
     assert.ok(has("agent/wsl-agent.sh"), "the shell agent is the fallback");
     assert.ok(has("agent/native/linux-x86_64/dsh-wsl-agent"), "x86_64 binary");
     assert.ok(has("agent/native/linux-aarch64/dsh-wsl-agent"), "aarch64 binary");
+    assert.ok(has("agent/native/SHASUMS256.txt"), "SHASUMS256.txt ships beside the binaries the runtime verifies against it (#170 item 4)");
   });
 
   check("the docs the runtime points at ship", () => {

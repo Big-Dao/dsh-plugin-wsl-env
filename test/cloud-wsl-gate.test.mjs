@@ -122,4 +122,4 @@ assert.match(workflow, /web-ui-smoke\.mjs[^\n]*--remote-workspace/);
 assert.match(workflow, /dsh-remote-smoke\/probe-child/);
 assert.match(workflow, /profiles\\desktop/);
 assert.match(workflow, /npm\.cmd pack \$plugin/);
-assert.match(workflow, /foreach \(\$dep in @\("semver", "yaml"\)\)/);
+assert.match(workflow, /foreach \(\$dep in @\("diff", "semver", "yaml", "zod"\)\)/);

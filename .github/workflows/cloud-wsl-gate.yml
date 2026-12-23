@@ -248,7 +248,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path $mirror | Out-Null
           & robocopy $source $mirror /E /XD .git node_modules test\probe\.scratch .v2c .video_agent
           if ($LASTEXITCODE -gt 7) { throw "runtime mirror copy failed: exit=$LASTEXITCODE" }
-          foreach ($dep in @("semver", "yaml")) {
+          # Non-peer runtime `dependencies` need their own copy in the mirror
+          # (host peers are routed from the installation by the loader).
+          # Kept in step with package.json "dependencies" by test/workflows.test.mjs.
+          foreach ($dep in @("diff", "semver", "yaml", "zod")) {
             $depDst = Join-Path $mirror "node_modules\$dep"
             New-Item -ItemType Directory -Force -Path $depDst | Out-Null
             & robocopy (Join-Path $source "node_modules\$dep") $depDst /E | Out-Null

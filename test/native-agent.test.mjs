@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { copyBinary, ensureNativeBackend, nativeBackendFailure, nativeCacheScript, clearNativeBackendCache, configureAgentBackend, ensureNativeSessionAgent, NATIVE_AGENT_ENV } from "../lib/native-agent.js";
+import { copyBinary, ensureNativeBackend, nativeBackendFailure, nativeCacheScript, clearNativeBackendCache, configureAgentBackend, ensureNativeSessionAgent, NATIVE_AGENT_ENV, parseNativeShasums } from "../lib/native-agent.js";
 
 /** The suite's totals: a check this host cannot run counts as skipped, never as passed. */
 const tally = newTally();
@@ -352,6 +352,71 @@ await check("a copy that answers nothing leaves the backend unprepared", async (
     copy: async () => "",
   });
   assert.equal(result, undefined, "an empty cache path is no backend, not a crash");
+});
+
+await check("parseNativeShasums parses sha256sum lines and fails closed on malformed ones (#170 item 4)", () => {
+  const a = "a".repeat(64);
+  const b = "b".repeat(64);
+  const parsed = parseNativeShasums(`# comment\r\n\r\n${a}  agent/native/linux-x86_64/dsh-wsl-agent\n${b} *agent/native/linux-aarch64/dsh-wsl-agent\n`);
+  assert.equal(parsed.size, 2);
+  assert.equal(parsed.get("agent/native/linux-x86_64/dsh-wsl-agent"), a);
+  assert.equal(parsed.get("agent/native/linux-aarch64/dsh-wsl-agent"), b);
+  for (const bad of ["not-a-hash  file", `${a}  `, `${a.toUpperCase()}  file`, `${a} file\0`]) {
+    assert.throws(() => parseNativeShasums(bad), /malformed SHASUMS256 line/u, bad);
+  }
+});
+
+await check("the built-in binary is checked against SHASUMS256.txt before copy (#170 item 4)", async () => {
+  const relKey = "agent/native/linux-x86_64/dsh-wsl-agent";
+  const goodBytes = Buffer.from("packaged-good");
+  const goodSha = createHash("sha256").update(goodBytes).digest("hex");
+  /** @type {string} */
+  let binaryContent = "packaged-good";
+  /** @type {string} */
+  let manifestContent = `${goodSha}  ${relKey}\n`;
+  const readSource = async (/** @type {string} */ path) => Buffer.from(path.endsWith("SHASUMS256.txt") ? manifestContent : binaryContent);
+  /** @param {string} distro */
+  const attempt = (distro) => {
+    clearNativeBackendCache();
+    let copied = 0;
+    return {
+      promise: ensureNativeBackend({
+        wslPath: "wsl.exe", distro, source: "", readSource,
+        run: async () => "x86_64\n",
+        copy: async () => { copied += 1; return `/cache/${distro}`; },
+      }),
+      copies: () => copied,
+    };
+  };
+
+  // Matching manifest: copied and prepared.
+  const good = attempt("ze-shasum-ok");
+  const goodResult = await good.promise;
+  assert.equal(goodResult?.path, "/cache/ze-shasum-ok");
+  assert.equal(goodResult?.digest, goodSha);
+  assert.equal(good.copies(), 1);
+
+  // Tampered on-disk binary with an unchanged manifest: refused before copy.
+  binaryContent = "tampered-evil";
+  const bad = attempt("ze-shasum-bad");
+  assert.equal(await bad.promise, undefined);
+  assert.equal(bad.copies(), 0, "a tampered binary never reaches copyBinary");
+  assert.match(nativeBackendFailure("ze-shasum-bad", "wsl.exe", "") ?? "", /native agent checksum mismatch/u);
+
+  // Missing manifest entry: refused before copy.
+  binaryContent = "packaged-good";
+  manifestContent = `${"c".repeat(64)}  agent/native/linux-aarch64/dsh-wsl-agent\n`;
+  const missing = attempt("ze-shasum-missing");
+  assert.equal(await missing.promise, undefined);
+  assert.equal(missing.copies(), 0);
+  assert.match(nativeBackendFailure("ze-shasum-missing", "wsl.exe", "") ?? "", /has no entry for/u);
+
+  // A developer `source` override is explicit and is not bound by SHASUMS256.txt.
+  const override = await ensureNativeBackend({
+    wslPath: "wsl.exe", distro: "ze-shasum-override", source: "C:\\custom\\dev-binary",
+    readSource, run: async () => "x86_64\n", copy: async () => "/cache/dev",
+  });
+  assert.equal(override?.path, "/cache/dev", "a non-empty source override skips the packaged manifest");
 });
 
 console.log(`\n${summaryLine(tally, "native-agent")}`);

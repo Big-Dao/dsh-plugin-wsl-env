@@ -18,6 +18,24 @@ were part of the record.
 
 ### Fixed
 
+- **P0 release, packaging and native-agent hardening (issue #170).**
+  `release.yml` `market-index` is split into a read-only generation job
+  (`contents: read`, `persist-credentials: false`, no token, version derived from
+  `$GITHUB_REF_NAME`) and a `market-index-commit` job (`contents: write`) that
+  runs no external code, refuses symlinks, validates `index.json` and commits only
+  the validated `market/` output. `scripts/market-regen.sh` fetches and verifies a
+  pinned 40-hex harness commit (`HARNESS_PIN` or `DSH_MARKET_HARNESS_SHA`) instead of
+  moving `master`. `post-release-package-smoke` drops to `permissions: contents: read`
+  with no `GH_TOKEN`; failure reporting moved to a separate `gh`-only
+  `post-release-package-smoke-report` job with `contents: write` / `issues: write`.
+  `@deepseek-ai/dsh-workspace-changes` moves from exact-pinned `dependencies` to
+  `peerDependencies` (`>=0.3.0-rc.4`, optional) + `devDependencies` (`0.3.0-rc.4`),
+  joining `peer-canary` upgrades, with `test/style.mjs` now rejecting host
+  `@deepseek-ai/*` packages in `dependencies` and the Windows/cloud mirrors copying
+  exactly `diff`, `semver`, `yaml` and `zod`. `agent/native/SHASUMS256.txt` now ships
+  in the tarball, is checked with `sha256sum -c` in `release.yml` `gates`, and is
+  enforced by `src/native-agent.ts` before deploying the built-in binary to a distro.
+
 - **P0 security hardening across the Layer A sandbox and the Layer B execution host (issues #169 and #168).**
   Layer A (#169): profile grants are replayed in order so a read-only scratch bind can no
   longer shadow a writable one; `/var/tmp` joins the temp roots, the forgeable-path list and

@@ -18,6 +18,50 @@ were part of the record.
 
 ### Fixed
 
+- **P1 resident-agent, protocol and execution-contract hardening (issue #171).**
+  Native `read_bounded` now drains pipe-buffered stdout/stderr written just
+  before exit instead of dropping output on `WouldBlock` when `finished` flips.
+  Both agents align fs/EXEC/SETENV semantics: Rust no longer reports a timeout
+  after a committed write, rejects malformed/NUL `cwd` base64 and NUL/reserved
+  `SETENV` names, does not follow symlinks when applying `fs_move` modes and
+  reports `lstat` metadata for moved dangling links; the shell agent refuses
+  directory replacement in `fs_write`, reaps cancelled `EXEC` children and
+  bounded readers, propagates `fs_realpath` permission errors, and scopes
+  `SETENV` to child environments instead of exporting into its own shell.
+  Native agents are rebuilt with the pinned musl toolchain and refreshed
+  `SHASUMS256.txt`. `nativeCacheScript` trial-runs the staged binary before
+  publishing the cache entry, and `copyBinary` settles on `close`. `WslAgent`
+  gates writes on `state === "ready"`, rejects re-entrant `HELLO`, fails fast
+  on startup `ERR`, keeps stdio until `close` to drain final frames, guards
+  rebuild failures by generation/close state, and maps an empty `RES` exit code
+  to `-1`. `executeViaAgent`/`executeOneShot` agree on `onExpiry: "none"`,
+  stdin, per-call stdout caps, `forwardEnv`, unconfined `sessionSandbox`, and
+  abort settlement; `retryOneShot` proxies `done`/`observe`/`kill` to the
+  fallback handle. `read-only` session sandboxes mount a private tmpfs
+  (`/dev/shm/.dsh-wsl-agent`) for the resident run directory, `sessionSandbox:
+  true` no longer silently downgrades, and the terminal-activity probe reports
+  `unknown` (never `idle`) when the marker count is zero or unreadable.
+- **P1 filesystem routing, lifecycle and managed-runtime hardening (issue #172).**
+  `DistroFs.listChildren` derives names and canonical `targetKey`s from the
+  agent-reported physical path, keeping `denyReads` filtering intact through
+  symlinked or non-normalized parent paths, and `restrictToDistro` now guards
+  every `FsTarget` read/write path with the same refusal as `watch()`.
+  `WslRoutingFileSystem.readByteRange` performs a real bounded range read
+  instead of demanding `offset + length >= fileSize`, and remote marker
+  failures map to `FS_IO_ERROR` (including `streamText`). Remote change
+  snapshots from no-tool turns and replaced baselines are disposed and cleanup
+  uses a fresh `AbortSignal.timeout(5_000)`. Cordis 4 traceable proxies are
+  unwrapped to their original service and wrapper stacks live on shared
+  `Symbol.for` keys, surviving out-of-order HMR unload; `environment-watch`
+  confined handles are reference-counted; config discovery `refresh()` is
+  serialized, isolates per-distro failures and aborts on disposal. Managed
+  Node/Electron installs are single-flight, unpack into sibling temp dirs with
+  `trap` cleanup and atomic publish, validate staged binaries before rename,
+  and never run `pacman -Syu`; root system-library installation is opt-in via
+  `autoInstallSystemLibs` (default `false`). Daemon `close()` honours
+  `graceMs` before escalating signals, clears timers after settle, stops the
+  scope on early pipe exits, bounds and unrefs `defaultStopScope()`, settles
+  on `close`, and keeps the trailing 4 KB of stderr.
 - **P0 release, packaging and native-agent hardening (issue #170).**
   `release.yml` `market-index` is split into a read-only generation job
   (`contents: read`, `persist-credentials: false`, no token, version derived from

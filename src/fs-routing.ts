@@ -45,7 +45,7 @@ import { FsError } from "@deepseek-ai/dsh-fs";
 import type { FileSystem, FsDirEntry, FsEditRequest, FsErrorCode, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import { mountTakeover } from "./service-takeover.js";
-import { RemoteWorkspaceFilesRouter, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+import { RemoteWorkspaceFilesRouter, RemoteWorkspaceMarkerError, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /**
  * The 0.2.2-rc.1 patch/move parameter shapes, derived from the peer's abstract
@@ -126,9 +126,30 @@ function remoteVersion(path: string, type?: string, size?: number, version?: str
  * @returns the peer-facing error.
  */
 function asPeerFsError(error: unknown): unknown {
-  return error instanceof FsCodedError
-    ? new FsError(error.message, error.code as FsErrorCode, { cause: error })
-    : error;
+  if (error instanceof FsError) return error;
+  if (error instanceof FsCodedError) {
+    return new FsError(error.message, error.code as FsErrorCode, { cause: error });
+  }
+  // Placeholder markers are local metadata failures, not peer FsErrors: they
+  // must still close as FS_IO_ERROR on every ctx.fs file surface. Match by
+  // class identity or name so a cross-realm marker failure also matches.
+  if (error instanceof RemoteWorkspaceMarkerError || (error instanceof Error && error.name === "RemoteWorkspaceMarkerError")) {
+    const cause = error instanceof Error ? error : new Error(String(error));
+    const coded = new FsCodedError(cause.message, "FS_IO_ERROR", cause);
+    return new FsError(coded.message, coded.code as FsErrorCode, { cause: coded });
+  }
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" && code.startsWith("FS_") && (error.name === "FsCodedError" || error.name === "FsError")) {
+      return new FsError(error.message, code as FsErrorCode, { cause: error });
+    }
+    // Sandbox confinement unavailability is an environment policy failure the
+    // exec-host layer deliberately passes through unchanged.
+    if (code === "SANDBOX_UNAVAILABLE") return error;
+    const coded = new FsCodedError(error.message || "remote workspace file operation failed", "FS_IO_ERROR", error);
+    return new FsError(coded.message, "FS_IO_ERROR", { cause: coded });
+  }
+  return error;
 }
 
 /** Await one remote file operation, mapping its peer-free refusal to `FsError`. */
@@ -338,7 +359,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
   private async refuseRemoteMutation(target: FsTarget): Promise<void> {
     const router = this.remoteWorkspaceFiles();
     if (router === undefined) return;
-    if (await router.resolve(String(target.targetKey)) !== undefined) {
+    if (await peerFs(router.resolve(String(target.targetKey))) !== undefined) {
       throw new FsError(`"${target.displayPath}" is a read-only WSL remote workspace; mutate it through the execution-host file tools`, "FS_PERMISSION_DENIED");
     }
   }
@@ -418,11 +439,18 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    */
   async streamText(target: FsTarget, signal?: AbortSignal) {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).streamText(target, signal);
-    if (this.remoteWorkspaceFiles() !== undefined) {
-      const mapped = await this.remoteWorkspaceFiles()?.resolve(String(target.targetKey));
+    const router = this.remoteWorkspaceFiles();
+    if (router !== undefined) {
+      const mapped = await peerFs(router.resolve(String(target.targetKey)));
       if (mapped !== undefined) {
-        const text = await this.readText(target, signal);
-        return (async function* () { yield text; })();
+        const self = this;
+        return (async function* () {
+          try {
+            yield await peerFs(self.readText(target, signal));
+          } catch (error) {
+            throw asPeerFsError(error);
+          }
+        })();
       }
     }
     return super.streamText(target, signal);
@@ -455,11 +483,12 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     if (targetIsDistro(target.targetKey)) return (await this.distro()).readByteRange(target, range, signal);
     const router = this.remoteWorkspaceFiles();
     if (router !== undefined && range.offset >= 0 && range.length >= 0) {
-      const result = await peerFs(router.readBytes(String(target.targetKey), {
-        maxBytes: range.offset + range.length,
+      const result = await peerFs(router.readByteRange(String(target.targetKey), {
+        offset: range.offset,
+        length: range.length,
         signal: signal ?? new AbortController().signal,
       }));
-      if (result !== undefined) return result.bytes.slice(range.offset, range.offset + range.length);
+      if (result !== undefined) return result.bytes;
     }
     return super.readByteRange(target, range, signal);
   }
@@ -612,7 +641,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     const router = this.remoteWorkspaceFiles();
     if (router !== undefined) {
       const local = String(target.targetKey);
-      if (await router.resolve(local) !== undefined) {
+      if (await peerFs(router.resolve(local)) !== undefined) {
         const initial = await peerFs(router.statPath(local, signal));
         let last = initial === undefined ? "missing" : String(remoteVersion(initial.path, initial.type, initial.size, initial.version));
         let busy = false;

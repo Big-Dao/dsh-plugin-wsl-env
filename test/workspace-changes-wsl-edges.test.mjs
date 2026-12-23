@@ -33,6 +33,7 @@ test("remote workspace edges: unavailable execHosts, bad marker, still-remote ch
   let registry;
   let failBaseline = false;
   let snapshots = 0;
+  let mktempCount = 0;
   /** @type {any} */
   let service;
   const ctx = {
@@ -99,7 +100,7 @@ test("remote workspace edges: unavailable execHosts, bad marker, still-remote ch
               const ok = (stdout = "", exitCode = 0, stderr = "") => ({
                 exitCode, signal: null, stdout, stderr, stdoutTruncated: false, stderrTruncated: false,
               });
-              if (cmd.startsWith("mktemp")) return failBaseline ? ok("", 1, "mktemp failed") : ok("/tmp/dsh-wsl-snapshot-edge\n");
+              if (cmd.startsWith("mktemp")) { mktempCount += 1; return failBaseline ? ok("", 1, "mktemp failed") : ok(`/tmp/dsh-wsl-snapshot-edge-${mktempCount}\n`); }
               if (cmd.includes("rev-parse")) return ok("/home/u/project\n/home/u/project/.git\n/home/u/project/.git/objects\n");
               if (cmd.includes("init --bare")) return ok();
               if (cmd.includes("config --local")) return ok();

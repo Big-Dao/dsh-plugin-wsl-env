@@ -60,6 +60,7 @@ test("remote workspace turn events produce a summary and file diff", async () =>
   const NEW = "2".repeat(40);
   let snapshots = 0;
   let cleanupCalls = 0;
+  let mktempCount = 0;
   const registry = {
     handle(/** @type {string} */ name) { return name; },
     define(/** @type {Function} */ fn, /** @type {any} */ options) {
@@ -79,7 +80,7 @@ test("remote workspace turn events produce a summary and file diff", async () =>
           async exec(/** @type {string[]} */ argv) {
             const cmd = argv.join(" ");
             const ok = (/** @type {string} */ stdout = "") => ({ exitCode: 0, signal: null, stdout, stderr: "", stdoutTruncated: false, stderrTruncated: false });
-            if (cmd.startsWith("mktemp")) return ok("/tmp/dsh-wsl-snapshot-test\n");
+            if (cmd.startsWith("mktemp")) { mktempCount += 1; return ok(`/tmp/dsh-wsl-snapshot-test-${mktempCount}\n`); }
             if (cmd.includes("rev-parse")) return ok("/tmp/repo\n/tmp/repo/.git\n/tmp/repo/.git/objects\n");
             if (cmd.includes("write-tree")) return ok(`${snapshots++ === 0 ? A : B}\n`);
             if (cmd.includes("diff-tree")) return ok("1\t0\tfile.txt\0");

@@ -84,6 +84,7 @@ export declare class WslRemoteWorkspaceFiles {
     private readonly lstatRun;
     private readonly textRun;
     private readonly bytesRun;
+    private readonly rangeRun;
     private readonly commandRun;
     /**
      * @param execHosts - official execution-host registry.
@@ -120,6 +121,22 @@ export declare class WslRemoteWorkspaceFiles {
     /** @param path - remote absolute or workspace-relative path. @param options - byte cap and cancellation. */
     readBytes(path: string, options: {
         maxBytes: number;
+        signal: AbortSignal;
+    }): Promise<{
+        path: string;
+        bytes: Uint8Array;
+    }>;
+    /**
+     * Read one byte window `[offset, offset + length)` of a remote regular file
+     * without reading the whole file or failing `FS_TOO_LARGE` on a large file.
+     * The window is clamped at EOF and empty when `offset` is at or past EOF.
+     *
+     * @param path - remote absolute or workspace-relative path.
+     * @param options - window offset, length and cancellation.
+     */
+    readByteRange(path: string, options: {
+        offset: number;
+        length: number;
         signal: AbortSignal;
     }): Promise<{
         path: string;

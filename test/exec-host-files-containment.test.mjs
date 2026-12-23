@@ -201,3 +201,41 @@ test("readText reads bounded bytes and reports a file that grew past the cap", a
     f.dispose();
   }
 });
+
+test("readByteRange reads large-file windows and refuses escaping links", async () => {
+  const f = fixture();
+  try {
+    const size = 3 * 1024 * 1024 + 17;
+    const content = Buffer.alloc(size);
+    for (let i = 0; i < size; i += 1) content[i] = i % 251;
+    writeFileSync(join(f.root, "large.bin"), content);
+
+    const first = await f.files.readByteRange("large.bin", { offset: 0, length: 10, signal: SIGNAL });
+    assert.equal(first.path, join(f.root, "large.bin"));
+    assert.deepEqual(Array.from(first.bytes), Array.from(content.subarray(0, 10)), "a 3 MiB file must not fail FS_TOO_LARGE for a 10-byte window");
+
+    const offset = 1_234_567;
+    const middle = await f.files.readByteRange("large.bin", { offset, length: 4096, signal: SIGNAL });
+    assert.deepEqual(Buffer.from(middle.bytes), content.subarray(offset, offset + 4096));
+
+    const tail = await f.files.readByteRange("large.bin", { offset: size - 5, length: 100, signal: SIGNAL });
+    assert.deepEqual(Buffer.from(tail.bytes), content.subarray(size - 5), "window clamps at EOF");
+    assert.equal((await f.files.readByteRange("large.bin", { offset: size, length: 10, signal: SIGNAL })).bytes.length, 0);
+    assert.equal((await f.files.readByteRange("large.bin", { offset: size + 10, length: 10, signal: SIGNAL })).bytes.length, 0);
+    assert.equal((await f.files.readByteRange("large.bin", { offset: 0, length: 0, signal: SIGNAL })).bytes.length, 0);
+
+    for (const leak of ["leak.md", "escape/secret.txt", "escape/missing.txt"]) {
+      await refusal(f.files.readByteRange(leak, { offset: 0, length: 10, signal: SIGNAL }));
+    }
+    await assert.rejects(() => f.files.readByteRange("missing.md", { offset: 0, length: 10, signal: SIGNAL }), (/** @type {any} */ error) => error.code === "FS_NOT_FOUND");
+    await assert.rejects(() => f.files.readByteRange("src", { offset: 0, length: 10, signal: SIGNAL }), (/** @type {any} */ error) => error.code === "FS_NOT_REGULAR_FILE");
+    await assert.rejects(() => f.files.readByteRange("large.bin", { offset: -1, length: 10, signal: SIGNAL }), (/** @type {any} */ error) => error.code === "FS_IO_ERROR");
+
+    for (const call of f.calls) {
+      assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: f.root });
+      assert.equal(call.args.root, f.root);
+    }
+  } finally {
+    f.dispose();
+  }
+});

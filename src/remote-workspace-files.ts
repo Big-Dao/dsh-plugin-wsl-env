@@ -335,6 +335,13 @@ export class RemoteWorkspaceFilesRouter {
     return { location: mapped, ...(await this.adapter(mapped).readBytes(mapped.remotePath, options)) };
   }
 
+  /** @param localPath - local placeholder file path. @param options - byte window and cancellation. */
+  async readByteRange(localPath: string, options: { offset: number; length: number; signal: AbortSignal }) {
+    const mapped = await this.resolve(localPath);
+    if (mapped === undefined) return undefined;
+    return { location: mapped, ...(await this.adapter(mapped).readByteRange(mapped.remotePath, options)) };
+  }
+
   /** Return or create the adapter matching one validated host + cwd. */
   private adapter(location: RemoteWorkspaceMarker): WslRemoteWorkspaceFiles {
     const key = `${location.host}\0${location.cwd}`;

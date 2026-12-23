@@ -151,26 +151,45 @@ test("client statusRequest and policyRequest satisfy real loopback HTTP server r
       ...initialPolicy.policy,
       socketIsolation: "session-bus",
       writableRoots: ["~/.npm"],
+      expectedRevision: initialPolicy.revision,
     }));
     assert.equal(savedReply.ok, true);
     assert.equal(savedReply.posture, "balanced");
     assert.equal(savedReply.hasOverrides, true);
     assert.equal(savedReply.restartHint, true);
+    assert.notEqual(savedReply.revision, initialPolicy.revision, "the save returns the new file revision");
 
     const reloaded = /** @type {import("../lib/policy-route.js").PolicyViewReply} */ (await policyRequest(""));
     assert.equal(reloaded.posture, "balanced");
     assert.equal(reloaded.policy.socketIsolation, "session-bus");
     assert.deepEqual(reloaded.policy.writableRoots, ["~/.npm"]);
+    assert.equal(reloaded.revision, savedReply.revision, "GET reports the revision the client must echo");
 
-    const resetReply = /** @type {import("../lib/policy-route.js").PolicySaveReply} */ (await policyRequest("", "POST", undefined, { reset: true }));
+    const resetReply = /** @type {import("../lib/policy-route.js").PolicySaveReply} */ (await policyRequest("", "POST", undefined, {
+      action: "reset",
+      expectedRevision: reloaded.revision,
+    }));
     assert.equal(resetReply.ok, true);
     assert.equal(resetReply.posture, "standard");
     assert.equal(resetReply.hasOverrides, false);
+
+    // A stale revision is refused with 409 and leaves the file untouched.
+    await assert.rejects(
+      () => policyRequest("", "POST", undefined, {
+        ...initialPolicy.policy,
+        expectedRevision: reloaded.revision,
+      }),
+      /changed since it was loaded/iu,
+    );
+    const afterStale = /** @type {import("../lib/policy-route.js").PolicyViewReply} */ (await policyRequest(""));
+    assert.equal(afterStale.revision, resetReply.revision, "a refused stale write leaves the file revision unchanged");
+    assert.equal(afterStale.hasOverrides, false, "a refused stale write changes nothing");
 
     await assert.rejects(
       () => policyRequest("", "POST", undefined, {
         ...initialPolicy.policy,
         denyReads: ["relative/path"],
+        expectedRevision: resetReply.revision,
       }),
       Error,
     );

@@ -251,6 +251,24 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
     const normalized = name.toLowerCase();
     return distros.find((known) => known.toLowerCase() === normalized) ?? name;
   };
+  const remoteStore = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
+  /**
+   * Resolve one session cwd to its distro: a WSL UNC directly, or a remote
+   * workspace placeholder through its marker and execution-host display name.
+   * Shared by the fact/port accept path and the live-session poller so a
+   * placeholder session keeps its distro's ports alive exactly like a UNC one.
+   */
+  const distroOf = (cwd: string): string | undefined => {
+    return workspaceWslDistro(cwd, remoteStore, (host) => {
+      const registry = ctx.get("execHosts") as { handle?: (name: string) => string; get?: (handle: string) => { displayName?: string } | undefined } | undefined;
+      try {
+        const handle = registry?.handle?.(host) ?? host;
+        const display = registry?.get?.(handle)?.displayName?.trim();
+        if (display !== undefined && display.length > 0) return display;
+      } catch { /* fall through to the default handle convention */ }
+      return distroFromWslHandle(host);
+    });
+  };
 
   /** The facts one distro can answer; a failed probe leaves its key absent. */
   const facts = new Map<string, { shell?: string, home?: string }>();
@@ -369,8 +387,8 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
     if (typeof live?.list !== "function") return undefined;
     const active = new Set<string>();
     for (const agent of live.list()) {
-      const parsed = uncToPosix(String(agent?.session?.header?.cwd ?? ""));
-      if (parsed !== undefined) active.add(parsed.distro.toLowerCase());
+      const named = distroOf(String(agent?.session?.header?.cwd ?? ""));
+      if (named !== undefined) active.add(named.toLowerCase());
     }
     return active;
   };
@@ -445,18 +463,6 @@ export async function apply(ctx: ShellEnvContext, config: ShellEnvConfig = {}): 
   };
 
   const lifecycle = ctx as unknown as ShellEnvLifecycle;
-  const remoteStore = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
-  const distroOf = (cwd: string): string | undefined => {
-    return workspaceWslDistro(cwd, remoteStore, (host) => {
-      const registry = ctx.get("execHosts") as { handle?: (name: string) => string; get?: (handle: string) => { displayName?: string } | undefined } | undefined;
-      try {
-        const handle = registry?.handle?.(host) ?? host;
-        const display = registry?.get?.(handle)?.displayName?.trim();
-        if (display !== undefined && display.length > 0) return display;
-      } catch { /* fall through to the default handle convention */ }
-      return distroFromWslHandle(host);
-    });
-  };
   const consider = (agent: ShellEnvAgent | undefined) => {
     if (disposed) return;
     const named = distroOf(String(agent?.session?.header?.cwd ?? ""));

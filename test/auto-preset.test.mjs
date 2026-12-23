@@ -35,7 +35,7 @@ const HOST_UNC = "C:\\Users\\you\\proj";
  * listener, the preset switches, the create-session wrapper's calls, and the
  * disposers; the `settings` edge is inert (optional at this layer).
  * @param {{ composed?: string, select?: (agent: unknown, preset: string) => Promise<string>, controller?: FakeFacade | null, hasDefault?: boolean, defaultThrows?: boolean, sessionController?: boolean, settings?: { describe: () => Array<{ ns: string, value?: unknown }> }, liveAgents?: any[], logger?: boolean, inspectThrows?: boolean, defaultId?: string, registryDefault?: string }} [options] - the composed preset, the switch's answer, the session controller's `agents` facade (null for none), and the mount-time seams.
- * @returns {{ ctx: Record<string, unknown>, warns: string[], switches: Array<[string, string]>, handlers: Record<string, (payload: unknown) => void>, calls: Array<Record<string, unknown>>, disposers: Array<() => void>, agents: FakeFacade }}
+ * @returns {{ ctx: Record<string, unknown>, warns: string[], switches: Array<[string, string]>, handlers: Record<string, (payload: unknown) => void>, calls: Array<Record<string, unknown>>, disposers: Array<() => void>, dispose: () => void, agents: FakeFacade }}
  */
 const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true, defaultThrows = false, sessionController = true, settings, liveAgents = [], logger = true, inspectThrows = false, defaultId = "standard", registryDefault = "standard" } = {}) => {
   /** @type {string[]} */
@@ -48,6 +48,8 @@ const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true,
   const calls = [];
   /** @type {Array<() => void>} */
   const disposers = [];
+  /** @type {Array<() => void>} */
+  const effectCleanups = [];
   /** @type {FakeFacade} */
   const agents = controller === undefined
     ? {
@@ -86,6 +88,11 @@ const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true,
       }
       : undefined,
     agents: { list: () => liveAgents },
+    effect: (/** @type {() => (() => void) | void} */ fn) => {
+      const dispose = fn();
+      if (typeof dispose === "function") effectCleanups.push(dispose);
+      return dispose;
+    },
     on: (/** @type {string} */ event, /** @type {(payload: unknown) => void} */ listener) => {
       handlers[event] = listener;
       return () => true;
@@ -109,7 +116,18 @@ const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true,
       return undefined;
     },
   };
-  return { ctx, warns, switches, handlers, calls, disposers, agents };
+  return {
+    ctx,
+    warns,
+    switches,
+    handlers,
+    calls,
+    disposers,
+    dispose: () => {
+      for (const cleanup of effectCleanups.splice(0)) cleanup();
+    },
+    agents,
+  };
 };
 
 /**
@@ -125,7 +143,17 @@ const fakeAgent = ({ id, cwd, origin, parentSession, agentPreset, injectMode = "
     /** @type {(scope: { systemPrompt: { context: (entry: { name: string, order: number, text: () => string }) => unknown } }) => void} */ install,
   ) => {
     if (injectMode === "throws") throw new Error("systemPrompt is not composed here");
-    install({ systemPrompt: { context: (entry) => entries.push(entry) } });
+    install({
+      systemPrompt: {
+        context: (entry) => {
+          entries.push(entry);
+          return () => {
+            const index = entries.indexOf(entry);
+            if (index >= 0) entries.splice(index, 1);
+          };
+        },
+      },
+    });
   };
   return {
     agent: {
@@ -891,6 +919,43 @@ await check("a late disposer does not clobber a newer wrapper", async () => {
   assert.notEqual(lifo.agents.createSession, pristine2, "the older wrapper still stands after the newer one retires");
   lifo.disposers[0]?.();
   assert.equal(lifo.agents.createSession, pristine2, "LIFO disposal restores the pristine method");
+});
+
+await check("disposing the row withdraws the injected host-mode systemPrompt entry", async () => {
+  const harness = fakeCtx();
+  const { agent, entries } = fakeAgent({ id: "withdraw", cwd: DISTRO_UNC });
+  await apply(/** @type {never} */ (harness.ctx), { windowsWorkspaces: [DISTRO_UNC] });
+  harness.handlers["agent/created"]?.({ agent });
+  assert.equal(entries.length, 1, "the advisory was injected while the row was mounted");
+  assert.equal(entries[0]?.name, "wsl-access-mode");
+  harness.dispose();
+  assert.deepEqual(entries, [], "unmounting withdraws the systemPrompt context entry");
+  harness.handlers["agent/created"]?.({ agent });
+  assert.deepEqual(entries, [], "a disposed row publishes no further advisory");
+});
+
+await check("disposing the row stops an in-flight select retry loop", async () => {
+  let attempts = 0;
+  /** @type {() => void} */
+  let enteredResolve = () => {};
+  const entered = new Promise((resolve) => { enteredResolve = /** @type {() => void} */ (resolve); });
+  const harness = fakeCtx({
+    select: async () => {
+      attempts += 1;
+      enteredResolve();
+      throw new Error("preset is temporarily busy");
+    },
+  });
+  const { agent } = fakeAgent({ id: "retrying", cwd: DISTRO_UNC });
+  await apply(/** @type {never} */ (harness.ctx), { attempts: 8, retryMs: 25 });
+  harness.handlers["agent/created"]?.({ agent });
+  await entered;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(attempts, 1, "the first attempt ran and the retry timer is pending");
+  harness.dispose();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(attempts, 1, "no retry select runs after disposal");
+  assert.equal(harness.warns.some((line) => /could not bind preset/u.test(line)), false, "a disposed loop reports no final failure");
 });
 
 summary("auto-preset");

@@ -141,12 +141,12 @@ interface SessionRuntimeOptions {
         /** The clock the native-entry verdict reads; tests pin it. */
         now: () => number;
     }) => WslAgent;
-    /** Stop the scope; tests record it. */
+    /** Stop the scope; tests record it. A promise is awaited before teardown settles. */
     stopScope?: (options: {
         wslPath: string;
         distro: string;
         unit: string;
-    }) => void;
+    }) => void | Promise<void>;
     /** The unique token in the unit name; tests pin it. */
     token?: () => string;
     /** The clock the native-entry verdict reads; tests pin it. */
@@ -170,6 +170,12 @@ interface SessionRuntimeOptions {
 export declare function setSessionNativeAgent(distro: string, path: string, digest: string, wslPath: string): void;
 /** Forget every session runtime's native verdict (tests and hot reloads). */
 export declare function resetSessionNativeVerdicts(): void;
+/**
+ * How long the default stop waits for `systemctl --user stop --collect` before
+ * killing the relay and settling. The scope may already be gone (the agent's
+ * exit, a restart); the stop is best effort and must never wedge a release.
+ */
+export declare const STOP_SCOPE_DEADLINE_MS = 15000;
 /**
  * The refcounted registry. One instance lives for the process; providers share
  * it so the shell and filesystem sides address the same runtime for a session.

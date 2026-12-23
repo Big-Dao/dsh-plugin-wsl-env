@@ -19,7 +19,7 @@
  */
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
@@ -92,7 +92,7 @@ const CONFIG = { distro: "ubuntu", portsRefreshMs: 60_000 };
 
 /**
  * Mount the row under real cordis with the two services it touches stubbed.
- * @param {{ withAgents?: boolean, fakeWsl?: boolean, config?: typeof CONFIG & { wslPath?: string }, liveAgents?: Array<{ session?: { header?: { cwd?: string | undefined } | undefined } | undefined }> }} options
+ * @param {{ withAgents?: boolean, fakeWsl?: boolean, config?: typeof CONFIG & { wslPath?: string, remoteWorkspaceStore?: string }, liveAgents?: Array<{ session?: { header?: { cwd?: string | undefined } | undefined } | undefined }> }} options
  *   whether the composition provides `agents`, whether the fact probes are
  *   answered by the fake `wsl.exe`, the row's config, and the live-agent list
  *   the sweep reads.
@@ -448,6 +448,49 @@ if (POSIX) {
     console.log("PASS  a slow scan is not overlapped by the next tick");
   } finally {
     await finish();
+  }
+}
+
+// A remote-workspace placeholder session works in its distro exactly like a
+// UNC session: the port poller must resolve the marker and keep polling past
+// the first tick instead of dropping the distro as session-less.
+if (POSIX) {
+  const log = join(fakeBin, "placeholder-calls.log");
+  const store = mkdtempSync(join(tmpdir(), "dsh-shell-env-placeholder-"));
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ze-ubuntu", cwd: "/home/u/project", directory: "project" }));
+  /** @returns {number} how many times the fake `wsl.exe` was asked to start `ze-ubuntu`'s shared resident. */
+  const probes = () => {
+    try {
+      return readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("-d ze-ubuntu ") && line.includes("wsl-agent.sh")).length;
+    } catch {
+      return 0;
+    }
+  };
+  let mounted;
+  try {
+    resetSharedAgents();
+    rmSync(log, { force: true });
+    process.env.DSH_FAKE_LOG = log;
+    process.env.DSH_FAKE_RUNNING = "ze-ubuntu\\r\\n";
+    mounted = await mount({
+      withAgents: true,
+      fakeWsl: true,
+      config: { distro: "ze-ubuntu", portsRefreshMs: 1000, remoteWorkspaceStore: store },
+      liveAgents: [{ session: { header: { cwd: placeholder } } }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const used = probes();
+    assert.ok(used >= 2, `a placeholder session keeps its distro polled across ticks (${used} probes in 1500 ms)`);
+    console.log("PASS  the port poller follows a remote-workspace placeholder session");
+  } finally {
+    const fiber = /** @type {{ dispose?: () => Promise<void> } | undefined} */ (mounted?.fiber);
+    if (fiber !== undefined && typeof fiber.dispose === "function") await fiber.dispose();
+    mounted?.restorePath();
+    resetSharedAgents();
+    for (const name of ["DSH_FAKE_LOG", "DSH_FAKE_RUNNING"]) delete process.env[name];
+    rmSync(store, { recursive: true, force: true });
   }
 }
 

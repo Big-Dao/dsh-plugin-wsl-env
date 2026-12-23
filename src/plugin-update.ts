@@ -32,6 +32,7 @@
 import z from "@deepseek-ai/schemastery";
 import { readFileSync } from "node:fs";
 import {
+  currentUpdateFact,
   inspectVersions,
   PACKAGE,
   setUpdateFact,
@@ -275,27 +276,57 @@ export function createPluginUpdateHandler(options: PluginUpdateHandlerOptions): 
   /** One cached check; `at` is the clock read when the check started. */
   let cache: CachedCheck | undefined;
   /** A check already in flight, so two panel loads share one registry round-trip. */
-  let inflight: Promise<VersionCheck> | undefined;
+  let inflight: { readonly epoch: number, readonly promise: Promise<VersionCheck> } | undefined;
   /** One update at a time; a second click must not start a second removal/install pair. */
   let updating = false;
+  /**
+   * State generation: bumped when an update starts and when it settles, so a
+   * check that began before the change can never publish its stale answer
+   * into the cache or revive the expired update fact after an upgrade.
+   */
+  let stateEpoch = 0;
+  /** The generation at which the latest successful install completed. */
+  let lastUpgradedEpoch = -1;
 
-  const currentCheck = async (refresh: boolean): Promise<{ check: VersionCheck, cached: boolean }> => {
+  const currentCheck = async (refresh: boolean, retried = false): Promise<{ check: VersionCheck, cached: boolean }> => {
     if (!refresh && cache !== undefined && now() - cache.at < options.cacheMs) {
       return { check: cache.check, cached: true };
     }
-    if (inflight !== undefined) return { check: await inflight, cached: false };
+    const epochAtStart = stateEpoch;
+    const shared = inflight;
+    if (shared !== undefined && shared.epoch === epochAtStart) {
+      const check = await shared.promise;
+      if (epochAtStart !== stateEpoch && !retried) return currentCheck(refresh, true);
+      return { check, cached: false };
+    }
     const manager = options.manager();
     const at = now();
-    const pending = inspectVersions(manager, installed(), at);
-    inflight = pending;
+    const installedAtStart = installed();
+    const pending = inspectVersions(manager, installedAtStart, at);
+    const flight = { epoch: epochAtStart, promise: pending };
+    inflight = flight;
     try {
       const check = await pending;
+      if (epochAtStart !== stateEpoch || installed() !== installedAtStart) {
+        // An upgrade (or another state change) started or finished while this
+        // check was in flight. `inspectVersions` publishes its fact before it
+        // resolves; undo that publication when it is the stale answer we just
+        // awaited, then re-read the current state instead of caching it.
+        if (check.status === "available" && (installed() !== installedAtStart || lastUpgradedEpoch > epochAtStart)) {
+          const fact = currentUpdateFact();
+          if (fact?.checkedAt === at && fact.installed === check.installed && fact.latest === check.latest.version) {
+            setUpdateFact(undefined);
+          }
+        }
+        if (!retried) return currentCheck(refresh, true);
+        return { check, cached: false };
+      }
       // A missing manager is cheap to re-read, and a host can gain one at
       // runtime; everything else (including a registry refusal) is cached.
       if (!(check.status === "unavailable" && check.problem === "no-manager")) cache = { at, check };
       return { check, cached: false };
     } finally {
-      inflight = undefined;
+      if (inflight === flight) inflight = undefined;
     }
   };
 
@@ -347,6 +378,7 @@ export function createPluginUpdateHandler(options: PluginUpdateHandlerOptions): 
     // — seconds, on a cold or stale cache — and two clicks inside it each
     // passed the test above and each ran their own removal and install.
     updating = true;
+    stateEpoch += 1;
     try {
       let check: VersionCheck;
       try {
@@ -361,11 +393,15 @@ export function createPluginUpdateHandler(options: PluginUpdateHandlerOptions): 
       }
       const result = await updater.updateBundle(PACKAGE, check.latest.version, { registry: check.registry });
       cache = undefined;
+      stateEpoch += 1;
       const application = result.result.application;
       // `overridden` still installed the target; the host reports it when a
       // higher-priority profile layer overrides the bundle selection.
       const updated = result.step === "install" && application !== "failed" && application !== "cancelled";
-      if (updated) setUpdateFact(undefined);
+      if (updated) {
+        setUpdateFact(undefined);
+        lastUpgradedEpoch = stateEpoch;
+      }
       const restoreError = result.restore?.error;
       return json({
         updated,
@@ -394,6 +430,7 @@ export function createPluginUpdateHandler(options: PluginUpdateHandlerOptions): 
       } satisfies PluginUpdateReply);
     } catch (error) {
       cache = undefined;
+      stateEpoch += 1;
       return json({ error: error instanceof Error ? error.message : String(error) }, 502);
     } finally {
       updating = false;

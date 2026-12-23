@@ -252,6 +252,30 @@ check("idle reclaim marks the terminal and replaces its activity probe", async (
   assert.notEqual(handle.inspectActivity, /** @type {any} */ (fakeHandle()).inspectActivity);
 });
 
+check("a remote placeholder routes only the default WSL launch, never explicit PowerShell/CMD", async () => {
+  const store = mkdtempSync(join(tmpdir(), "dsh-takeover-remote-"));
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/andy/proj", directory: "project" }));
+  try {
+    const { row } = await mountSubprocess({ remoteWorkspaceStore: store });
+    captured = undefined;
+    const explicit = { argv: ["powershell.exe", "-NoLogo"], cwd: placeholder, env: {} };
+    await row.spawnTerminal(/** @type {any} */ (explicit));
+    assert.equal(captured, explicit, "an explicit PowerShell selection passes through untouched");
+    const cmd = { argv: ["cmd.exe", "/c", "dir"], cwd: placeholder, env: {} };
+    captured = undefined;
+    await row.spawnTerminal(/** @type {any} */ (cmd));
+    assert.equal(captured, cmd, "an explicit CMD selection passes through untouched");
+    captured = undefined;
+    await row.spawnTerminal(/** @type {any} */ ({ argv: ["wsl.exe"], cwd: placeholder, env: {} }));
+    assert.ok(captured, "the default WSL launch reaches the seam");
+    assert.deepEqual(captured.argv, [fakeWsl, "-d", "ubuntu", "--cd", "/home/andy/proj"], "the default launch routes into the placeholder's distro");
+  } finally {
+    rmSync(store, { recursive: true, force: true });
+  }
+});
+
 // ── subprocess: spawn routing and executable fallback ────────────────────────
 
 check("a non-routed spawn passes through to the shipped implementation", async () => {
@@ -296,6 +320,109 @@ check("a distro git spawn falls back to the one-shot relay with WSL_UTF8 and GIT
   assert.match(String(captured.env.WSLENV), /GIT_DIR/);
 });
 
+check("a routed git spawn with piped stdio exposes readable stdout/stderr streams", async () => {
+  const { row } = await mountSubprocess();
+  const originalSpawn = shipped.spawn;
+  shipped.spawn = (/** @type {any} */ spec) => {
+    captured = spec;
+    return /** @type {any} */ ({
+      done: Promise.resolve({ exitCode: 0, signal: null }),
+      collected: {
+        stdout: { readFrom: () => ({ text: "piped-out\n", lossy: false, nextOffset: 10 }) },
+        stderr: { readFrom: () => ({ text: "piped-err\n", lossy: false, nextOffset: 10 }) },
+      },
+      kill: () => true,
+    });
+  };
+  try {
+    const handle = row.spawn(/** @type {any} */ ({
+      argv: ["git", "status", "--porcelain"],
+      cwd: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj",
+      env: {},
+      stdio: { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+    }));
+    assert.ok(handle.stdout, "the piped stdout is a readable stream on the handle");
+    assert.ok(handle.stderr, "the piped stderr is a readable stream on the handle");
+    /** @param {import("node:stream").Readable} stream - the stream to drain. @returns {Promise<string>} its text. */
+    const read = async (stream) => {
+      let text = "";
+      for await (const chunk of stream) text += String(chunk);
+      return text;
+    };
+    const [stdout, stderr] = await Promise.all([read(handle.stdout), read(handle.stderr)]);
+    await handle.done;
+    assert.equal(stdout, "piped-out\n");
+    assert.equal(stderr, "piped-err\n");
+    assert.ok(captured, "the fallback relay was still used");
+    assert.ok(Array.isArray(captured.argv) && captured.argv.includes("git"), "the routed argv reaches the relay");
+  } finally {
+    shipped.spawn = originalSpawn;
+  }
+});
+
+check("a routed search spawn with piped stdio exposes readable streams across the agent fallback", async () => {
+  const { row } = await mountSubprocess();
+  const originalSpawn = shipped.spawn;
+  shipped.spawn = (/** @type {any} */ spec) => {
+    captured = spec;
+    return /** @type {any} */ ({
+      done: Promise.resolve({ exitCode: 0, signal: null }),
+      collected: {
+        stdout: { readFrom: () => ({ text: "match:1\n", lossy: false, nextOffset: 8 }) },
+        stderr: { readFrom: () => ({ text: "", lossy: false, nextOffset: 0 }) },
+      },
+      kill: () => true,
+    });
+  };
+  try {
+    const handle = row.spawn(/** @type {any} */ ({
+      argv: ["C:\\tools\\rg.exe", "--regexp=needle"],
+      cwd: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj",
+      env: {},
+      stdio: { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+    }));
+    assert.ok(handle.stdout, "piped search stdout is readable");
+    assert.ok(handle.stderr, "piped search stderr is readable");
+    /** @param {import("node:stream").Readable} stream - the stream to drain. @returns {Promise<string>} its text. */
+    const read = async (stream) => {
+      let text = "";
+      for await (const chunk of stream) text += String(chunk);
+      return text;
+    };
+    const [stdout, stderr] = await Promise.all([read(handle.stdout), read(handle.stderr)]);
+    await handle.done;
+    assert.equal(stdout, "match:1\n");
+    assert.equal(stderr, "");
+    assert.deepEqual(captured.argv.slice(-3), ["--regexp=needle", "--", "."], "the routed rg argv reaches the fallback relay");
+  } finally {
+    shipped.spawn = originalSpawn;
+  }
+});
+
+check("a routed git spawn refuses cross-distro GIT_* UNC targets and forwards LC_ALL", async () => {
+  const { row } = await mountSubprocess();
+  captured = undefined;
+  const handle = row.spawn(/** @type {any} */ ({
+    argv: ["git", "status"],
+    cwd: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj",
+    env: { LC_ALL: "C", GIT_DIR: "C:\\scratch\\gitdir" },
+    stdio: { stdin: { data: "" }, stdout: { maxBytes: 10 }, stderr: { maxBytes: 10 } },
+  }));
+  await handle.done;
+  assert.equal(captured.env.LC_ALL, "C", "the pinned locale stays in the one-shot environment");
+  assert.match(String(captured.env.WSLENV), /LC_ALL/u, "LC_ALL is imported into the distro through WSLENV");
+  assert.throws(
+    () => row.spawn(/** @type {any} */ ({
+      argv: ["git", "status"],
+      cwd: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj",
+      env: { GIT_DIR: "\\\\wsl.localhost\\debian\\home\\andy\\.git" },
+      stdio: { stdin: "ignore", stdout: { maxBytes: 10 }, stderr: { maxBytes: 10 } },
+    })),
+    /another WSL distro/u,
+    "a GIT_* path naming another distro is refused",
+  );
+});
+
 check("a missing host git resolves to the distro sentinel; every other name rethrows", async () => {
   const { row } = await mountSubprocess();
   shipped.resolveExecutable = async (/** @type {string} */ command) => {
@@ -324,6 +451,8 @@ check("a missing host node resolves to the distro's login-shell node; a nodeless
   const query = queries[0];
   assert.ok(query);
   assert.match(query, /command -v node/, "the query rides the login shell so version-manager installs resolve");
+  assert.match(query, /bash\|zsh\|dash\|ksh\|sh\|mksh/, "only POSIX shells are invoked with -lc");
+  assert.match(query, /exec sh -lc "command -v node"/, "fish/csh fall back to a POSIX login shell instead of failing");
   await row.resolveExecutable("node", {}, undefined);
   assert.equal(queries.length, 1, "the resolution is cached per distro");
   const { row: nodeless } = await mountSubprocess({ distro: "ubuntu" });

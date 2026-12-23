@@ -106,8 +106,8 @@ check("translateGitEnv keeps the git hygiene flags and translates path-shaped va
   assert.equal(env.GIT_INDEX_FILE, "/home/andy/proj/.git/index", "UNC identities map onto Linux paths");
   assert.equal(env.GIT_OBJECT_DIRECTORY, "/mnt/c/Users/andy/AppData/Local/Temp/scratch/objects", "drive scratch maps onto its mount");
   assert.equal(env.GIT_ALTERNATE_OBJECT_DIRECTORIES, "/home/andy/proj/.git/objects");
-  assert.deepEqual(wslenv, ["GIT_CONFIG_COUNT", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"], "only GIT_* names ride WSLENV; LC_ALL stays in the forwarded env");
-  assert.equal(env.LC_ALL, "C", "a non-GIT key is forwarded verbatim, not WSLENV-named");
+  assert.deepEqual(wslenv, ["GIT_CONFIG_COUNT", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "LC_ALL", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"], "GIT_* names and the pinned LC_ALL ride WSLENV");
+  assert.equal(env.LC_ALL, "C", "LC_ALL is forwarded verbatim and imported into the distro");
 });
 
 check("a multi-directory list value is not skipped: Windows form folds onto the first drive, POSIX form rides verbatim", () => {
@@ -147,6 +147,33 @@ check("only GIT_* names ride WSLENV: host variables must not leak into the distr
   const { env, wslenv } = translateGitEnv({ PATH: "C:\\Windows", GIT_DIR: "/home/andy/proj/.git", HOME: "C:\\Users\\andy" });
   assert.deepEqual(wslenv, ["GIT_DIR"], "the one-shot forwards exactly the names the agent path does");
   assert.equal(env.PATH, "C:\\Windows", "the copy keeps every key; WSLENV decides what crosses");
+});
+
+check("LC_ALL is the one non-GIT name forwarded across the relay", () => {
+  const { env, wslenv } = translateGitEnv({ LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", LANG: "en_US.UTF-8" });
+  assert.deepEqual(wslenv, ["LC_ALL", "GIT_TERMINAL_PROMPT"], "LC_ALL is WSLENV-named when defined; LANG keeps its old posture");
+  assert.equal(env.LC_ALL, "C");
+});
+
+check("a routed git spawn refuses a GIT_* path that names another distro's UNC share", () => {
+  assert.throws(
+    () => translateGitEnv(
+      { GIT_DIR: "\\\\wsl.localhost\\debian\\home\\you\\proj\\.git" },
+      { distro: "ubuntu" },
+    ),
+    /another WSL distro.*ubuntu|belongs to another WSL distro/u,
+    "a cross-distro UNC target must not be folded onto this distro's filesystem",
+  );
+  const same = translateGitEnv(
+    { GIT_DIR: "\\\\wsl.localhost\\ubuntu\\home\\you\\proj\\.git" },
+    { distro: "ubuntu" },
+  );
+  assert.equal(same.env.GIT_DIR, "/home/you/proj/.git");
+  const drive = translateGitEnv(
+    { GIT_OBJECT_DIRECTORY: "C:\\Temp\\scratch" },
+    { distro: "ubuntu" },
+  );
+  assert.equal(drive.env.GIT_OBJECT_DIRECTORY, "/mnt/c/Temp/scratch", "a Windows drive target remains valid");
 });
 
 await runChecks("git-route");

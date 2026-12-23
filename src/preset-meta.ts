@@ -404,39 +404,67 @@ type SettingsScope = {
 export function apply(ctx: Context): void {
   installMessagesLocale(ctx);
   let active = true;
-  let refreshQueued = false;
+  let refreshScheduled = false;
+  let refreshRevision = 0;
+  let emittedRevision = 0;
+  let emitting = false;
+  let removeSettingsListener: (() => void) | undefined;
   const service = (ctx as PresetMetaContext).agentPresets;
   const removeWrappers = service !== null && typeof service === "object" ? installPresetMeta(service) : () => {};
   ctx.effect(() => () => {
     active = false;
     removeWrappers();
+    const removeListener = removeSettingsListener;
+    removeSettingsListener = undefined;
+    try { removeListener?.(); } catch { /* the row's scope is being torn down */ }
   });
 
   // Queue one roster refresh after a locale change. The client already watches
   // this event for `agent-preset-registry`, so its stores re-read the roster
   // and the wrapped metadata arrives in the newly active language.
-  const queueRosterRefresh = (): void => {
-    if (refreshQueued) return;
-    refreshQueued = true;
+  //
+  // The locale read in `messages.ts` is itself deferred to a microtask. Waiting
+  // one extra microtask puts this emit after every sibling listener's deferred
+  // read regardless of registration order, so a client that re-reads the roster
+  // on this event cannot observe the previous language. A revision guard
+  // coalesces bursts: only the latest locale change emits, and a locale change
+  // arriving while an emit is in flight schedules one follow-up refresh.
+  const scheduleRefresh = (): void => {
+    if (!active || refreshScheduled) return;
+    refreshScheduled = true;
     queueMicrotask(() => {
-      refreshQueued = false;
-      if (!active) return;
-      try {
-        const emitter = ctx as unknown as { emit?: (event: string, ...args: unknown[]) => unknown };
-        emitter.emit?.("settings/document-updated", "agent-preset-registry", Date.now());
-      } catch {
-        // Presentation only: the next roster read still uses the new locale.
-      }
+      queueMicrotask(() => {
+        refreshScheduled = false;
+        if (!active || emitting || emittedRevision === refreshRevision) return;
+        const revision = refreshRevision;
+        emitting = true;
+        try {
+          const emitter = ctx as unknown as { emit?: (event: string, ...args: unknown[]) => unknown };
+          emitter.emit?.("settings/document-updated", "agent-preset-registry", Date.now());
+        } catch {
+          // Presentation only: the next roster read still uses the new locale.
+        } finally {
+          emitting = false;
+          emittedRevision = revision;
+          if (active && emittedRevision !== refreshRevision) scheduleRefresh();
+        }
+      });
     });
+  };
+  const queueRosterRefresh = (): void => {
+    refreshRevision += 1;
+    scheduleRefresh();
   };
 
   if (typeof ctx.inject !== "function") return;
   ctx.inject(["settings"], (scope) => {
+    if (!active) return;
     const view = scope as unknown as SettingsScope;
     if (typeof view.on !== "function") return;
-    view.on("settings/document-updated", (namespace?: unknown) => {
+    const removeListener = view.on("settings/document-updated", (namespace?: unknown) => {
       if (namespace !== undefined && namespace !== "locale") return;
       queueRosterRefresh();
     });
+    if (typeof removeListener === "function") removeSettingsListener = () => { (removeListener as () => unknown)(); };
   });
 }

@@ -28,13 +28,22 @@ export interface RunCodeGuardConfig {
 }
 /** Tools that still operate on the Host process and cannot yet target a remote workspace. */
 export declare const REMOTE_LOCAL_ONLY_TOOLS: ReadonlySet<string>;
+/** The host binding `workingDirectory.host(session)` exposes for a selected remote execution host. */
+export interface RemoteWorkingDirectoryHost {
+    /** The execution-host handle, e.g. `wsl-ubuntu`. */
+    id?: string;
+    /** The host-side (Linux) working directory. */
+    cwd?: string;
+}
 /**
  * @param config - remote workspace store path.
  * @param toolName - model tool being invoked.
  * @param cwd - session working directory.
+ * @param host - the selected execution host's binding, when one is active.
+ * @param localPath - the workingDirectory service's current local path, when different from the header.
  * @returns denial reason for a Host-only tool in a remote workspace, otherwise undefined.
  */
-export declare function remoteRunCodeDenial(config: RunCodeGuardConfig, toolName: string, cwd: string): string | undefined;
+export declare function remoteRunCodeDenial(config: RunCodeGuardConfig, toolName: string, cwd: string, host?: RemoteWorkingDirectoryHost, localPath?: string): string | undefined;
 /**
  * @param ctx - root context.
  * @param config - row config.

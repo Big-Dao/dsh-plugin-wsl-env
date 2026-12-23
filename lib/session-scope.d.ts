@@ -90,7 +90,11 @@ export declare function sessionScopePrefix(unit: string, limits?: SessionLimits)
  * a session that leaves one shows the difference.)
  *
  * @param options - the transport path, distro and unit name.
- * @returns the `wsl.exe --exec systemctl --user stop` argv.
+ * `--collect` unloads the unit once it stops: a stopped scope whose job
+ * failed stays in the user manager's failed list without it, and a later
+ * session sweep would keep seeing a dead unit.
+ *
+ * @returns the `wsl.exe --exec systemctl --user stop --collect` argv.
  */
 export declare function sessionScopeStopArgv({ wslPath, distro, unit }: {
     /** The `wsl.exe` path. */

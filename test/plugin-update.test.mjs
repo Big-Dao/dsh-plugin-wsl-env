@@ -181,6 +181,51 @@ await check("an up-to-date answer clears a stale fact", async () => {
   assert.equal(currentUpdateFact(), undefined, "the old reminder is gone");
 });
 
+await check("a refresh that started before an upgrade cannot refill the cache or revive the old fact", async () => {
+  setUpdateFact(undefined);
+  let installed = "0.26.4";
+  /** @type {import("../lib/update-check.js").VersionList} */
+  let listed = FRESH;
+  /** @type {() => void} */
+  let releaseOldList = () => {};
+  const oldListGate = new Promise((resolve) => { releaseOldList = /** @type {() => void} */ (resolve); });
+  let listCalls = 0;
+  const manager = {
+    /** @returns {Promise<import("../lib/update-check.js").VersionList>} the listing answer. */
+    listVersions: async () => {
+      listCalls += 1;
+      if (listCalls === 1) {
+        await oldListGate;
+        return FRESH;
+      }
+      return listed;
+    },
+    /** @returns {Promise<typeof APPLIED>} the successful install. */
+    updateBundle: async () => {
+      installed = "0.27.0";
+      listed = { ...CURRENT, installed: "0.27.0" };
+      return APPLIED;
+    },
+  };
+  const seam = handlerFor(manager, { installed: () => installed });
+  const refresh = call(seam.handler, "GET", "?refresh=1");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(listCalls, 1, "the refresh is the in-flight registry read");
+  const post = await call(seam.handler, "POST");
+  assert.equal(post.status, 200);
+  assert.equal(post.body.updated, true, "the upgrade completes while the old refresh is still pending");
+  assert.equal(currentUpdateFact(), undefined, "the successful upgrade clears the reminder");
+  releaseOldList();
+  const stale = await refresh;
+  assert.equal(stale.body.status, "current", "the stale answer is discarded and the new state re-read");
+  assert.equal(stale.body.cached, false);
+  assert.equal(currentUpdateFact(), undefined, "the stale available answer did not revive the update fact");
+  const next = await call(seam.handler, "GET");
+  assert.equal(next.body.status, "current", "the cache holds the post-upgrade state");
+  assert.equal(next.body.cached, true, "the refreshed current answer is cached");
+  assert.equal(listCalls, 3, "one stale read, one POST read, one post-upgrade re-read");
+});
+
 await check("a refused or throwing check keeps the previous fact", async () => {
   const staged = { installed: "0.26.4", latest: "0.27.0", incompatible: false, checkedAt: 1 };
   setUpdateFact(staged);

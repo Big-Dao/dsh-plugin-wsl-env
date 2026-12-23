@@ -591,5 +591,35 @@ await check("an absent skill root announces nothing", async () => {
   assert.equal(f.warns.some((line) => /skill roots/u.test(line)), false, "nor a warning");
 });
 
+await check("the skill-root notice uses its own name and never clobbers the blocking bwrap warning", async () => {
+  const wslPath = await fakeWsl("wsl-preboth.exe", join(dir, "absent-both"));
+  const f = fakeCtx();
+  const home = process.env.DSH_AGENTS_HOME ?? join(homedir(), ".agents");
+  f.fs = fakeSkillFs({ directories: new Set(), refusing: new Map([[join(home, "skills"), "FS_IO_ERROR"]]) });
+  /** @type {Map<string, { name: string, order: number, text: () => string }>} */
+  const contexts = new Map();
+  /** @type {(names: string[], install: (scope: { systemPrompt: { context: (entry: { name: string, order: number, text: () => string }) => unknown } }) => void) => void} */
+  const injectPrompt = (_names, install) => install({
+    systemPrompt: {
+      context: (entry) => {
+        contexts.set(entry.name, entry);
+        return () => { contexts.delete(entry.name); };
+      },
+    },
+  });
+  await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath, sandbox: true, startup: false });
+  await f.fire({ agent: { id: "a32", session: { header: { cwd: DISTRO_UNC } }, ctx: { inject: injectPrompt } } }, 300);
+  assert.equal(contexts.size, 2, "both notices stay registered: one name per contribution");
+  const blocking = contexts.get("wsl-preflight");
+  const skills = contexts.get("wsl-preflight-skill-roots");
+  assert.ok(blocking, "the blocking sandbox warning keeps its established name");
+  assert.match(blocking.text(), /bwrap is not usable|scripts\/bootstrap\.sh/u, "the bwrap warning still carries its remedy");
+  assert.ok(skills, "the skill-root failure has a distinct name");
+  assert.match(skills.text(), /skill roots cannot be read/u);
+  assert.equal([...contexts.keys()].filter((name) => name === "wsl-preflight").length, 1, "the skill notice did not overwrite the sandbox warning");
+  assert.equal(f.warns.some((line) => /skill roots cannot be read/u.test(line)), true);
+  assert.equal(f.warns.some((line) => /bwrap is not usable/u.test(line)), true);
+});
+
 await rm(dir, { recursive: true, force: true });
 summary("preflight");

@@ -23,9 +23,11 @@
  * Whether a workspace lies inside one of the directories the operator opened
  * for Windows access (9p) instead of the distro environment.
  *
- * The comparison is prefix-based on whole path segments: `\\wsl.localhost\ubuntu\a`
- * matches the directory itself and everything below it, but not `…\ab`. Paths
- * are Windows/UNC paths, hence case-insensitive.
+ * The comparison is prefix-based on whole path segments and reuses the
+ * shared world-path key: `..` and dot segments are folded, the UNC share and
+ * drive prefix are case-insensitive, and the Linux path behind a WSL UNC is
+ * compared case-sensitively because ext4 is not Windows. `\\wsl.localhost\ubuntu\a`
+ * matches the directory itself and everything below it, but not `…\ab`.
  *
  * @param cwd - the session's workspace directory.
  * @param windowsAccess - directories opened in Windows access mode.

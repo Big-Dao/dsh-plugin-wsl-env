@@ -443,6 +443,43 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
       }
     }
   };
+  let disposed = false;
+  /** In-flight retry sleeps, keyed by timer so disposal can wake each loop at once. */
+  const pendingTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
+  /** The session-context disposers this row published for host-mode advisories. */
+  const promptDisposers = new Set<() => void>();
+  const sleep = (ms: number): Promise<void> => {
+    if (disposed) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pendingTimers.delete(timer);
+        resolve();
+      }, ms);
+      timer.unref?.();
+      pendingTimers.set(timer, () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  };
+  const withdrawPrompts = (): void => {
+    for (const dispose of [...promptDisposers]) {
+      promptDisposers.delete(dispose);
+      try { dispose(); } catch { /* the agent scope may already be gone */ }
+    }
+  };
+  const effectMethod = (ctx as { effect?: (fn: () => () => void) => unknown }).effect;
+  if (typeof effectMethod === "function") {
+    effectMethod.call(ctx, () => () => {
+      disposed = true;
+      for (const [timer, wake] of pendingTimers) {
+        clearTimeout(timer);
+        wake();
+      }
+      pendingTimers.clear();
+      withdrawPrompts();
+    });
+  }
 
   /**
    * Say, once, that a distro workspace is running the host environment.
@@ -480,7 +517,7 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
 
   const advised = new Set<string>();
   const adviseHostMode = (agent: CreatedAgentView, cwd: string, message: string): void => {
-    if (advised.has(agent.id) || !isWslUnc(cwd)) return;
+    if (disposed || advised.has(agent.id) || !isWslUnc(cwd)) return;
     // A subagent inherits the environment its parent was told about; repeating
     // the advisory in every child context is noise, not information.
     const header = agent.session?.header;
@@ -499,12 +536,21 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
     if (typeof inject !== "function" || context === undefined) return;
     try {
       inject.call(context, ["systemPrompt"], (scope) => {
+        if (disposed) return;
         // The text re-checks the durable preset on every render: a session
         // that later runs the target drops the advisory instead of carrying
         // a false sentence for the rest of its life. An empty scoped
         // contribution removes the entry from the snapshot — the same idiom
         // `wsl-cwd-prompt` uses for the host source value.
-        scope.systemPrompt.context({ name: "wsl-access-mode", order: 200, text: () => (effectivePreset(agent) === target ? "" : message) });
+        const dispose = scope.systemPrompt.context({ name: "wsl-access-mode", order: 200, text: () => (effectivePreset(agent) === target ? "" : message) });
+        if (typeof dispose === "function") {
+          const cleanup = dispose as () => void;
+          if (disposed) {
+            try { cleanup(); } catch { /* already gone */ }
+          } else {
+            promptDisposers.add(cleanup);
+          }
+        }
       });
     } catch (error) {
       // A missing seam degrades to the log line above, never to a failed session.
@@ -513,7 +559,7 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
   };
 
   const consider = (agent: CreatedAgentView | undefined) => {
-    if (agent === void 0) return;
+    if (agent === void 0 || disposed) return;
 
     let cwd;
     let current;
@@ -548,11 +594,14 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
         // listener collides with the previous generation's tool registration.
         void (async () => {
           for (let attempt = 1; attempt <= attempts; attempt += 1) {
+            if (disposed) return;
             try {
               const chosen = await ctx.agentPresets.select(agent, hostPreset);
+              if (disposed) return;
               ctx.logger?.debug?.(`auto-preset: "${workspace}" -> host preset "${chosen}"`);
               return;
             } catch (error) {
+              if (disposed) return;
               const code = (error as { code?: unknown })?.code;
               if (code === "agent-preset/locked") {
                 warn(`"${workspace}" already began its first turn; cannot correct preset "${target}" to "${hostPreset}"`);
@@ -566,7 +615,8 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
                 warn(`could not correct preset for "${workspace}" to "${hostPreset}": ${code ?? (error as Error)?.name}: ${(error as Error)?.message}`);
                 return;
               }
-              await new Promise((resolve) => setTimeout(resolve, retryMs));
+              await sleep(retryMs);
+              if (disposed) return;
             }
           }
         })();
@@ -603,11 +653,14 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
     // Deferred on purpose — see the module comment.
     void (async () => {
       for (let attempt = 1; attempt <= attempts; attempt += 1) {
+        if (disposed) return;
         try {
           const chosen = await ctx.agentPresets.select(agent, target);
+          if (disposed) return;
           ctx.logger?.debug?.(`auto-preset: "${workspace}" -> preset "${chosen}"`);
           return;
         } catch (error) {
+          if (disposed) return;
           const code = (error as { code?: unknown })?.code;
           // The session already started a turn: its preset is fixed, and that is
           // a legitimate outcome (the operator drove it before we got here).
@@ -633,7 +686,8 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
             warn(`could not bind preset "${target}" for "${workspace}": ${code ?? (error as Error)?.name}: ${(error as Error)?.message}`);
             return;
           }
-          await new Promise((resolve) => setTimeout(resolve, retryMs));
+          await sleep(retryMs);
+          if (disposed) return;
         }
       }
     })();

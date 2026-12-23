@@ -110,13 +110,30 @@ export function searchSpawnRewrite({ argv, cwd, wslPath }: { argv: readonly stri
   // option's VALUE (`rg -e -- pattern`) is consumed by that option, not a
   // separator, and the tool then named no path.
   const tool = inspectSearchArgv(forwarded).separator >= 0 ? forwarded : [...forwarded, "--", "."];
-  const rgArgv = [SEARCH_PROGRAM, ...tool];
+  const rgArgv = searchArgv(tool);
   return {
     distro: named.distro,
     linuxCwd,
     rgArgv,
     wslArgv: [wslPath, "-d", named.distro, "--cd", linuxCwd, "--exec", ...rgArgv],
   };
+}
+
+/**
+ * The distro-side argv of one search: `rg`, `--no-config`, then the tool's own
+ * arguments.
+ *
+ * ripgrep 15 has no `--config-path` option; it reads the file named by
+ * `RIPGREP_CONFIG_PATH` unless `--no-config` is on the command line. That
+ * file may carry `--iglob` (which outranks the excludes the deny guard adds),
+ * `--follow` or `--pre`, none of which {@link inspectSearchArgv} or the
+ * guard ever sees — so every routed rg, on either transport, opts out.
+ *
+ * @param toolArgv - rg's arguments as the tool spelled them, `--` included.
+ * @returns the argv the distro's rg runs with.
+ */
+export function searchArgv(toolArgv: readonly string[]): string[] {
+  return [SEARCH_PROGRAM, "--no-config", ...toolArgv];
 }
 
 /** What one search settles on once its targets are weighed against the denyReads list. */
@@ -132,18 +149,22 @@ const RG_SHORT_VALUE_FLAGS = new Set(["A", "B", "C", "E", "M", "T", "d", "e", "f
 const RG_LONG_VALUE_FLAGS = new Set([
   "--after-context", "--before-context", "--color", "--colors", "--context",
   "--context-separator", "--dfa-size-limit", "--encoding", "--engine",
-  "--field-context-separator", "--field-match-separator", "--file", "--glob",
-  "--hostname-bin", "--iglob", "--ignore-file", "--max-columns", "--max-count",
-  "--max-depth", "--max-filesize", "--path-separator", "--pre", "--pre-glob",
-  "--regex-size-limit", "--regexp", "--replace", "--sort", "--sortr",
-  "--threads", "--type", "--type-add", "--type-clear", "--type-not",
+  "--field-context-separator", "--field-match-separator", "--file", "--generate",
+  "--glob", "--hostname-bin", "--hyperlink-format", "--iglob", "--ignore-file",
+  "--max-columns", "--max-count", "--max-depth", "--max-filesize",
+  "--path-separator", "--pre", "--pre-glob", "--regex-size-limit", "--regexp",
+  "--replace", "--sort", "--sortr", "--threads", "--type", "--type-add",
+  "--type-clear", "--type-not",
 ]);
 
 /**
  * Long options that widen traversal, read arbitrary files from disk, or run
  * a program: `--pre`/`--hostname-bin` execute their value (unsandboxed — the
  * routed rg runs on the plain resident), `--config-path` reads a file that
- * may configure any of these.
+ * may configure any of these. (ripgrep 15 takes no `--config-path`; its
+ * config file is the one `RIPGREP_CONFIG_PATH` names, which every routed
+ * argv forgoes with `--no-config` — see {@link searchArgv}. The name stays
+ * so an older or wrapped rg that does take it is still refused.)
  */
 const RG_UNSAFE_LONG_FLAGS = new Set(["--follow", "--file", "--ignore-file", "--pre", "--hostname-bin", "--config-path"]);
 

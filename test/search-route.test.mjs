@@ -23,6 +23,31 @@ const { check, runChecks } = createCheckHarness();
 const PACKAGED_RG = "C:\\app\\resources\\@vscode\\ripgrep\\bin\\rg.exe";
 const WORKSPACE = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
 
+check("every routed rg runs with --no-config, so RIPGREP_CONFIG_PATH cannot add options (#169 item 7)", () => {
+  // ripgrep 15 has no `--config-path` option: it loads the file named by
+  // RIPGREP_CONFIG_PATH unless `--no-config` is on the command line. A config
+  // carrying `--iglob`/`--follow` would outrank the excludes and the option
+  // refusal alike, so the flag rides ahead of the tool's own arguments.
+  for (const tool of [["-n", "--json", "SANDBOX_UNAVAILABLE"], ["--files", "--", "src"]]) {
+    const rewrite = /** @type {NonNullable<ReturnType<typeof searchSpawnRewrite>>} */ (searchSpawnRewrite({ argv: [PACKAGED_RG, ...tool], cwd: WORKSPACE, wslPath: "wsl.exe" }));
+    assert.equal(rewrite.rgArgv[0], "rg");
+    assert.equal(rewrite.rgArgv[1], "--no-config");
+    assert.deepEqual(rewrite.rgArgv.slice(2, 2 + tool.length), tool, "the tool's arguments follow untouched");
+    assert.equal(rewrite.wslArgv[6], "rg");
+    assert.equal(rewrite.wslArgv[7], "--no-config", "the one-shot fallback runs the same command");
+    assert.equal(rewrite.wslArgv.filter((part) => part === "--no-config").length, 1, "the flag is added exactly once");
+  }
+});
+
+check("`--hyperlink-format` and `--generate` consume the next word like the other value options", () => {
+  // A `--` that is their value is not the terminator; the real one stands after it.
+  assert.equal(inspectSearchArgv(["--hyperlink-format", "--", "src"]).separator, -1);
+  assert.equal(inspectSearchArgv(["--generate", "--", "src"]).separator, -1);
+  assert.equal(inspectSearchArgv(["--hyperlink-format", "default", "--", "src"]).separator, 2);
+  assert.equal(inspectSearchArgv(["--generate=man", "--", "src"]).separator, 1);
+  assert.deepEqual(searchTargets(["--hyperlink-format", "--", "src"]), [], "the tool named no path");
+});
+
 check("the options that run a program or load a config are unsafe on the unsandboxed rg", () => {
   for (const token of ["--pre", "--hostname-bin", "--config-path", "--pre=sh", "--hostname-bin=/bin/sh"]) {
     assert.equal(inspectSearchArgv([token, "x"]).unsafe, token, `${token} is flagged`);
@@ -36,13 +61,13 @@ check("a `--` that is an option's value is not the terminator", () => {
     cwd: WORKSPACE,
     wslPath: "wsl.exe",
   }));
-  assert.deepEqual(rewrite.rgArgv.slice(1), ["-e", "--", "src", "--", "."], "the tool named no path, so the working directory is walked");
+  assert.deepEqual(rewrite.rgArgv.slice(2), ["-e", "--", "src", "--", "."], "the tool named no path, so the working directory is walked");
   const explicit = /** @type {NonNullable<ReturnType<typeof searchSpawnRewrite>>} */ (searchSpawnRewrite({
     argv: [PACKAGED_RG, "-e", "--", "--", "src"],
     cwd: WORKSPACE,
     wslPath: "wsl.exe",
   }));
-  assert.deepEqual(explicit.rgArgv.slice(1), ["-e", "--", "--", "src"], "the real terminator is kept");
+  assert.deepEqual(explicit.rgArgv.slice(2), ["-e", "--", "--", "src"], "the real terminator is kept");
 });
 
 
@@ -76,13 +101,14 @@ check("a distro workspace's search is rewritten into the distro's rg", () => {
     "/home/andy/proj",
     "--exec",
     "rg",
+    "--no-config",
     "-n",
     "--json",
     "SANDBOX_UNAVAILABLE",
     "--",
     ".",
   ]);
-  assert.deepEqual(rewrite.rgArgv, ["rg", "-n", "--json", "SANDBOX_UNAVAILABLE", "--", "."]);
+  assert.deepEqual(rewrite.rgArgv, ["rg", "--no-config", "-n", "--json", "SANDBOX_UNAVAILABLE", "--", "."]);
   assert.equal(rewrite.wslArgv.slice(-rewrite.rgArgv.length).join(" "), rewrite.rgArgv.join(" "), "the fallback wraps the same command");
 });
 
@@ -142,8 +168,9 @@ check("a spawn the decision does not name passes through untouched", () => {
 check("the forwarded arguments survive byte for byte, and only the program changes", () => {
   const args = ["--json", "--max-count", "5", "-e", "a|b", "--", "dir with space"];
   const rewrite = /** @type {NonNullable<ReturnType<typeof searchSpawnRewrite>>} */ (searchSpawnRewrite({ argv: ["rg", ...args], cwd: WORKSPACE, wslPath: "wsl.exe" }));
-  assert.deepEqual(rewrite.wslArgv.slice(7), args);
+  assert.deepEqual(rewrite.wslArgv.slice(8), args);
   assert.equal(rewrite.wslArgv[6], "rg");
+  assert.deepEqual(rewrite.wslArgv.slice(6, 8), ["rg", "--no-config"], "only the program and its config opt-out are added");
 });
 
 check("searchTargets lists the paths after `--`, and nothing when the tool named none", () => {

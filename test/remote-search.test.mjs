@@ -98,7 +98,7 @@ test("subprocess spawn routes placeholder rg searches to the mapped WSL exec hos
     const call = calls[0];
     if (call === undefined) throw new Error("remote search did not call the execution host");
     assert.equal(call.handle, "wsl-ubuntu");
-    assert.deepEqual(call.args.argv, ["rg", "--files", "--null", "--path-separator=/", "--", "."]);
+    assert.deepEqual(call.args.argv, ["rg", "--no-config", "--files", "--null", "--path-separator=/", "--", "."], "#169 item 7: the remote rg ignores RIPGREP_CONFIG_PATH like the distro one");
     assert.equal(call.cwd, "/home/u/project");
     assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: "/home/u/project" });
     assert.equal(runtime.spawnRemoteSearch({ ...SPEC, cwd: root }), undefined);

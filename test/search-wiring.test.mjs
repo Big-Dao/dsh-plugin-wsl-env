@@ -35,7 +35,7 @@ const LINUX_CWD = "/home/andy/proj";
 /** The listed path, inside the target `src`. */
 const SECRETS = "/home/andy/proj/src/secrets";
 /** The guarded argv check two pins: the exclude sits after the tool's own arguments, before `--`. */
-const GUARDED_SRC = ["rg", "--json", "--regexp=hole", "--glob=!/src/secrets/**", "--", "src"];
+const GUARDED_SRC = ["rg", "--no-config", "--json", "--regexp=hole", "--glob=!/src/secrets/**", "--", "src"];
 
 /** The specs the shipped one-shot launch was handed; recorded, never run. @type {Array<import("@deepseek-ai/dsh-subprocess").SubprocessSpawnSpec>} */
 const oneShotSpecs = [];
@@ -243,7 +243,7 @@ check("an empty denyReads leaves the resident argv exactly as the route wrote it
   assert.deepEqual(await handle.done, { exitCode: 0, signal: null });
   assert.equal(execRequests.length, 1, "the search ran once, on the resident");
   assert.equal(execRequests[0]?.cwd, LINUX_CWD);
-  assert.deepEqual(execRequests[0]?.argv, argv, "the argv is untouched");
+  assert.deepEqual(execRequests[0]?.argv, ["rg", "--no-config", ...argv.slice(1)], "the tool's arguments are untouched, behind the config opt-out");
   // The no-feature equivalence: exactly what the pure route decision produces.
   const rewrite = searchSpawnRewrite({ argv, cwd: UNC, wslPath: "wsl.exe" });
   assert.deepEqual(execRequests[0]?.argv, rewrite?.rgArgv, "byte-identical to the pre-denyReads rewrite");

@@ -30,11 +30,12 @@ set -euo pipefail
 TARBALL="${1:-}"
 NAME="${2:-}"
 USER_NAME=""
+USER_GIVEN=0
 INSTALL_DIR=""
 shift 2 2>/dev/null || true
 while [ $# -gt 0 ]; do
   case "$1" in
-    --user) USER_NAME="${2:-}"; shift 2 ;;
+    --user) USER_NAME="${2:-}"; USER_GIVEN=1; shift 2 ;;
     --dir) INSTALL_DIR="${2:-}"; shift 2 ;;
     *) echo "bootstrap-import: unknown argument $1" >&2; exit 1 ;;
   esac
@@ -43,6 +44,17 @@ done
 [ -n "$TARBALL" ] && [ -f "$TARBALL" ] || { echo "bootstrap-import: usage: $0 <tarball> <distro-name> [--user <name>] [--dir <dir>]" >&2; exit 1; }
 [ -n "$NAME" ] || { echo "bootstrap-import: a distro name is required" >&2; exit 1; }
 case "$NAME" in *[!a-zA-Z0-9._-]*) echo "bootstrap-import: invalid distro name '$NAME'" >&2; exit 1 ;; esac
+# The user name reaches `wsl.exe -u root` runs (adduser, /etc/wsl.conf,
+# loginctl), so it is held to what adduser accepts and what every consumer
+# takes as one word: lowercase, and nothing a shell or an option parser reads.
+if [ "$USER_GIVEN" = 1 ]; then
+  case "$USER_NAME" in
+    [a-z_]*) ;;
+    *) echo "bootstrap-import: invalid user name '$USER_NAME' (expected ^[a-z_][a-z0-9_-]{0,31}$)" >&2; exit 1 ;;
+  esac
+  case "$USER_NAME" in *[!a-z0-9_-]*) echo "bootstrap-import: invalid user name '$USER_NAME' (expected ^[a-z_][a-z0-9_-]{0,31}$)" >&2; exit 1 ;; esac
+  [ "${#USER_NAME}" -le 32 ] || { echo "bootstrap-import: invalid user name '$USER_NAME' (expected ^[a-z_][a-z0-9_-]{0,31}$)" >&2; exit 1; }
+fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -126,11 +138,12 @@ if [ -z "$USER_NAME" ]; then
   USER_NAME="$(printf '%s' "$(cmd.exe /c "echo %USERNAME%" 2>/dev/null | tr -d '\r\n')" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9_-' | cut -c1-24)"
   [ -n "$USER_NAME" ] || USER_NAME="dsh-user"
 fi
-if ! wsl.exe -d "$NAME" -u root -- id "$USER_NAME" >/dev/null 2>&1; then
+if ! wsl.exe -d "$NAME" -u root -- id -- "$USER_NAME" >/dev/null 2>&1; then
   echo "creating user: $USER_NAME"
+  # The name travels as a positional parameter, never inside the shell text.
   case "$FAMILY" in
-    apk) wsl.exe -d "$NAME" -u root -- sh -c "apk add -q shadow >/dev/null 2>&1; adduser -D -s /bin/ash '$USER_NAME'" ;;
-    *) wsl.exe -d "$NAME" -u root -- useradd -m -s /bin/bash "$USER_NAME" ;;
+    apk) wsl.exe -d "$NAME" -u root -- sh -c 'apk add -q shadow >/dev/null 2>&1; adduser -D -s /bin/ash -- "$1"' _ "$USER_NAME" ;;
+    *) wsl.exe -d "$NAME" -u root -- useradd -m -s /bin/bash -- "$USER_NAME" ;;
   esac
 fi
 
@@ -143,8 +156,8 @@ esac
 echo "  [user] default=$USER_NAME"
 echo "  -> /etc/wsl.conf"
 case "$SYSTEMD" in
-  yes) wsl.exe -d "$NAME" -u root -- sh -c '{ echo "[boot]"; echo "systemd=true"; echo "[user]"; echo "default='"$USER_NAME"'"; } > /etc/wsl.conf' ;;
-  *) wsl.exe -d "$NAME" -u root -- sh -c '{ echo "[user]"; echo "default='"$USER_NAME"'"; } > /etc/wsl.conf' ;;
+  yes) wsl.exe -d "$NAME" -u root -- sh -c '{ echo "[boot]"; echo "systemd=true"; echo "[user]"; echo "default=$1"; } > /etc/wsl.conf' _ "$USER_NAME" ;;
+  *) wsl.exe -d "$NAME" -u root -- sh -c '{ echo "[user]"; echo "default=$1"; } > /etc/wsl.conf' _ "$USER_NAME" ;;
 esac
 wsl.exe -d "$NAME" -u root -- cat /etc/wsl.conf
 timeout 30 wsl.exe --terminate "$NAME" >/dev/null 2>&1 || true
@@ -173,7 +186,7 @@ step "7. Linger"
 if [ "$SYSTEMD" = "yes" ]; then
   # root runs it: the user manager may be up while enable-linger still asks
   # for the polkit privilege the fresh user does not have.
-  wsl.exe -d "$NAME" -u root -- loginctl enable-linger "$USER_NAME" 2>/dev/null \
+  wsl.exe -d "$NAME" -u root -- loginctl enable-linger -- "$USER_NAME" 2>/dev/null \
     && echo "Linger enabled for $USER_NAME" \
     || echo "Linger could not be enabled — the session runtime will degrade; run inside the distro: loginctl enable-linger $USER_NAME (as root)"
 else

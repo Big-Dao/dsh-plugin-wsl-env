@@ -180,13 +180,23 @@ function isScratchDir(directory: string): boolean {
 /**
  * Whether a confined profile mounts anything writable: `read-only` mounts
  * only the read-only root and its masks, so nothing in it is scratch. A
- * `--tmpfs` followed by `--remount-ro` is a deny mask, not a grant.
+ * `--tmpfs` that a `--remount-ro` closes is a deny mask, not a grant.
+ *
+ * The mask options are not required to be adjacent: since #161 the `/mnt`
+ * mask is `--tmpfs /mnt --dir /mnt/wsl --ro-bind-try … --remount-ro /mnt`,
+ * and reading "the option right after the tmpfs" called that mask a grant
+ * and bound a writable scratch into a read-only profile (#169). Instead the
+ * mounts are replayed in order over a set of open targets — a `--tmpfs` or a
+ * writable bind opens its target, a `--remount-ro` closes the target it
+ * names — and the profile grants scratch only while a target stays open.
  *
  * @param argv - the profile argv (`bwrap … --`), scanned only up to its
  *   closing separator.
  * @returns true when the profile's own options grant a writable mount.
  */
 export function profileGrantsTemp(argv: readonly string[]): boolean {
+  /** Mount targets the options walked so far left writable. */
+  const open = new Set<string>();
   // Only the bwrap OPTION region counts — everything before the profile's
   // `--` separator. The caller's program arguments may spell `--tmpfs` or
   // `--bind` as data, and an option's VALUE may spell one too, so the walk
@@ -195,18 +205,30 @@ export function profileGrantsTemp(argv: readonly string[]): boolean {
   // separator instead of reading the command's argv.
   for (let index = 1; index < argv.length; index += 1) {
     const arg = argv[index] ?? "";
-    if (arg === SEPARATOR) return false;
-    if (arg === "--bind" || (arg === "--tmpfs" && argv[index + 2] !== "--remount-ro")) return true;
+    if (arg === SEPARATOR) break;
+    if (arg === "--tmpfs") {
+      open.add(argv[index + 1] ?? "");
+    } else if (WRITABLE_BIND_BWRAP_OPTS.has(arg)) {
+      // The DESTINATION is what the confined process sees; the source is
+      // resolved from the original root and is never a mount target here.
+      open.add(argv[index + 2] ?? "");
+    } else if (arg === "--remount-ro") {
+      open.delete(argv[index + 1] ?? "");
+    }
     if (TWO_ARG_BWRAP_OPTS.has(arg)) index += 2;
     else if (ONE_ARG_BWRAP_OPTS.has(arg)) index += 1;
   }
-  return false;
+  return open.size > 0;
 }
 
 const TWO_ARG_BWRAP_OPTS = new Set([
   "--ro-bind", "--bind", "--ro-bind-try", "--bind-try",
   "--dev-bind", "--dev-bind-try", "--setenv", "--symlink",
 ]);
+/** The two-argument binds that mount their destination read-write. */
+const WRITABLE_BIND_BWRAP_OPTS = new Set(["--bind", "--bind-try", "--dev-bind", "--dev-bind-try"]);
+/** The temp areas a per-command profile mounts as tmpfses a scratch bind must not hide under. */
+const SCRATCH_AREA_ROOTS = new Set(["/tmp", "/var/tmp", "/dev/shm"]);
 const ONE_ARG_BWRAP_OPTS = new Set([
   "--tmpfs", "--dev", "--proc", "--remount-ro", "--chdir",
   "--unsetenv", "--dir", "--hostname", "--uid", "--gid",
@@ -217,7 +239,13 @@ const ONE_ARG_BWRAP_OPTS = new Set([
  * Find where scratch `--bind` mounts should be inserted in `argv` before `sep`:
  * directly before the first post-root protective or mask option (`--ro-bind`
  * other than `/`, `--ro-bind-try`, `--remount-ro`, or any `--tmpfs` other than
- * `/tmp` and `/dev/shm`), or at `sep` when the profile carries none.
+ * `/tmp`, `/var/tmp` and `/dev/shm`), or at `sep` when the profile carries
+ * none.
+ *
+ * The three temp areas are stepped over rather than stopped at: bwrap mounts
+ * in order, so a scratch `--bind /var/tmp/x` placed before `--tmpfs /var/tmp`
+ * is mounted over and the scratch directory vanishes from the sandbox. The
+ * bind must land after every tmpfs that could cover it.
  */
 function findBindInsertIndex(argv: readonly string[], separator: number): number {
   let i = 1;
@@ -237,7 +265,7 @@ function findBindInsertIndex(argv: readonly string[], separator: number): number
     }
     if (opt === "--tmpfs") {
       const target = argv[i + 1];
-      if (target !== "/tmp" && target !== "/dev/shm") {
+      if (!SCRATCH_AREA_ROOTS.has(target ?? "")) {
         return i;
       }
       i += 2;

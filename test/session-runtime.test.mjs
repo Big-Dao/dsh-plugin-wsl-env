@@ -583,6 +583,7 @@ check("the WSL write fence grants /dev/shm beside /tmp", () => {
   );
   assert.ok(roots.includes(posixToUnc("Ubuntu", "/tmp")), "the real temp area stays granted");
   assert.ok(roots.includes(posixToUnc("Ubuntu", "/dev/shm")), "the fence must grant what the profile makes writable");
+  assert.ok(roots.includes(posixToUnc("Ubuntu", "/var/tmp")), "the profile mounts /var/tmp writable beside /tmp; the fence must not be narrower than the kernel it fronts");
 });
 
 check("the WSL write fence translates a host-rooted workspace into the distro", () => {

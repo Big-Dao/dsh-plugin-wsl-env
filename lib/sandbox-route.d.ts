@@ -80,7 +80,15 @@ export declare function sandboxScratchBinds(env: Record<string, string | undefin
 /**
  * Whether a confined profile mounts anything writable: `read-only` mounts
  * only the read-only root and its masks, so nothing in it is scratch. A
- * `--tmpfs` followed by `--remount-ro` is a deny mask, not a grant.
+ * `--tmpfs` that a `--remount-ro` closes is a deny mask, not a grant.
+ *
+ * The mask options are not required to be adjacent: since #161 the `/mnt`
+ * mask is `--tmpfs /mnt --dir /mnt/wsl --ro-bind-try … --remount-ro /mnt`,
+ * and reading "the option right after the tmpfs" called that mask a grant
+ * and bound a writable scratch into a read-only profile (#169). Instead the
+ * mounts are replayed in order over a set of open targets — a `--tmpfs` or a
+ * writable bind opens its target, a `--remount-ro` closes the target it
+ * names — and the profile grants scratch only while a target stays open.
  *
  * @param argv - the profile argv (`bwrap … --`), scanned only up to its
  *   closing separator.

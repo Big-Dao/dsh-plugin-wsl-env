@@ -15,7 +15,7 @@
  * A grant is bound rw into the distro's mount table. If the bound path could
  * be replaced by a symlink after the check, the next command would bind the
  * link's target — the classic grant-redirection escape. The model can write
- * only the workspace and the temp areas, so a grant whose parent is writable
+ * only the workspace and the temp areas (`/tmp`, `/var/tmp`, `/dev/shm`), so a grant whose parent is writable
  * is not merely redundant, it is a redirection risk. Candidates already
  * writable (inside the workspace, `/tmp` or `/dev/shm`) and candidates nested
  * inside another grant are therefore dropped, not bound. Every effective root
@@ -76,8 +76,29 @@ export interface WritableRootsInput {
   workspaceRoot: string;
 }
 
-/** The temp areas `workspace-write` makes writable in every confinement shape. */
-const TEMP_ROOTS = ["/tmp", "/dev/shm"] as const;
+/**
+ * The temp areas `workspace-write` makes writable in every confinement shape:
+ * `bwrapProfileArgs` mounts `/var/tmp` exactly like `/tmp` (a private tmpfs
+ * per command, the real directory for the resident), so a grant below it adds
+ * no permission and must be dropped like one below `/tmp` — otherwise it is
+ * bound as an extra root with a model-writable parent, the redirectable shape
+ * the filtering below exists to refuse.
+ */
+const TEMP_ROOTS = ["/tmp", "/var/tmp", "/dev/shm"] as const;
+
+/** The refusal a root that normalizes to `/` gets: `--bind / /` after `--ro-bind / /` would make the whole distro writable. */
+const ROOT_REFUSAL = "the distro root cannot be a writable directory; grant a directory below /";
+
+/**
+ * Whether an absolute Linux spelling names the root once its `.` and empty
+ * segments are folded: `/`, `/.`, `//`, `/./`.
+ *
+ * @param value - an absolute Linux path.
+ * @returns true when nothing but the root remains.
+ */
+function isRootSpelling(value: string): boolean {
+  return isPosixAbsolute(value) && value.split("/").every((segment) => segment === "" || segment === ".");
+}
 
 /**
  * Expand and normalize one plugin-configured entry. The entry is a distro
@@ -87,7 +108,8 @@ const TEMP_ROOTS = ["/tmp", "/dev/shm"] as const;
  * @param value - the configured entry.
  * @param home - the distro home for `~`.
  * @returns the normalized absolute Linux path.
- * @throws {WritableRootError} when the entry is not a distro absolute path.
+ * @throws {WritableRootError} when the entry is not a distro absolute path or
+ *   normalizes to the distro root.
  */
 function configuredRoot(value: string, home: string): string {
   if (typeof value !== "string" || value.length === 0 || value.includes("\u0000")) {
@@ -95,11 +117,24 @@ function configuredRoot(value: string, home: string): string {
   }
   if (value === "~" || value.startsWith("~/")) {
     if (home.length === 0) throw new WritableRootError(value, "cannot expand ~ without the distro home");
-    return normalizeLinuxPath(value === "~" ? home : `${home}/${value.slice(2)}`);
+    return refuseRoot(value, normalizeLinuxPath(value === "~" ? home : `${home}/${value.slice(2)}`));
   }
   if (value.startsWith("~")) throw new WritableRootError(value, "use ~/... or an absolute Linux path; ~user grants are not supported");
   if (!isPosixAbsolute(value)) throw new WritableRootError(value, "must be an absolute Linux path or start with ~/");
-  return normalizeLinuxPath(value);
+  return refuseRoot(value, normalizeLinuxPath(value));
+}
+
+/**
+ * Refuse a normalized root that is the distro root.
+ *
+ * @param value - the entry as configured (or the policy's spelling).
+ * @param normalized - the normalized Linux path.
+ * @returns the normalized path, when it is not `/`.
+ * @throws {WritableRootError} when the path is the root.
+ */
+function refuseRoot(value: string, normalized: string): string {
+  if (normalized === "/") throw new WritableRootError(value, ROOT_REFUSAL);
+  return normalized;
 }
 
 /**
@@ -110,16 +145,16 @@ function configuredRoot(value: string, home: string): string {
  * @param value - the policy entry.
  * @param distro - the distro the workspace belongs to.
  * @returns the normalized Linux path.
- * @throws {WritableRootError} when the entry names another world.
+ * @throws {WritableRootError} when the entry names another world or the root.
  */
 function policyRoot(value: string, distro: string): string {
   if (typeof value !== "string" || value.length === 0 || value.includes("\u0000")) {
     throw new WritableRootError(String(value), "must be a non-empty path");
   }
-  if (isPosixAbsolute(value)) return normalizeLinuxPath(value);
+  if (isPosixAbsolute(value)) return refuseRoot(value, normalizeLinuxPath(value));
   if (isWslUnc(value)) {
     const parsed = uncToPosix(value);
-    if (parsed !== undefined && parsed.distro.toLowerCase() === distro.toLowerCase()) return normalizeLinuxPath(parsed.linuxPath);
+    if (parsed !== undefined && parsed.distro.toLowerCase() === distro.toLowerCase()) return refuseRoot(value, normalizeLinuxPath(parsed.linuxPath));
   }
   throw new WritableRootError(value, `the workspace is inside distro ${JSON.stringify(distro)}; a Windows-path extra directory cannot be granted there`);
 }
@@ -140,6 +175,9 @@ export function validateWritableRootsConfig(values: readonly string[] | undefine
     if (value === "~" || value.startsWith("~/")) continue;
     if (value.startsWith("~")) throw new Error(`writableRoots: use ~/... or an absolute Linux path, got ${JSON.stringify(value)}`);
     if (!isPosixAbsolute(value)) throw new Error(`writableRoots: every entry must be an absolute Linux path or start with ~/, got ${JSON.stringify(value)}`);
+    // `~` forms need the distro home to normalize and are checked at resolve
+    // time (`configuredRoot`); an absolute spelling is decidable here.
+    if (isRootSpelling(value)) throw new Error(`writableRoots: entry ${JSON.stringify(value)} ${ROOT_REFUSAL}`);
   }
 }
 
@@ -194,7 +232,7 @@ export function writableRootsForDistro(
 /**
  * Turn the configured and policy grants into the effective Linux roots.
  *
- * Entries already writable (inside the workspace, `/tmp` or `/dev/shm`) and
+ * Entries already writable (inside the workspace or a temp area) and
  * entries nested inside another grant are dropped: they add no permission, and
  * binding them would let the model redirect the bind through a symlink. The
  * rest are deduplicated, sorted and returned.

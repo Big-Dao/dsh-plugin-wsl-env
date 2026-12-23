@@ -71,10 +71,12 @@ export declare class SocketIsolationError extends Error {
 /**
  * The shell script the probe runs inside the distro. It prints one fact per
  * line: `R <runtimeDir>`, `U <user-manager socket>`, `S <strict socket>`.
- * A strict socket is emitted only when it exists and the user can use it;
- * a symlinked container socket is emitted as its resolved target, because
- * binding `/dev/null` over a symlink path fails and the target is the socket
- * a client actually reaches.
+ * Both user-manager and strict sockets are emitted as their `readlink -f`
+ * physical paths, because binding `/dev/null` over a symlink path fails and
+ * the target is the socket a client actually reaches. A socket path that
+ * exists but cannot be canonicalized fails the whole probe (non-zero exit),
+ * which the caller turns into a fail-closed sandbox refusal — never a raw
+ * spelling that could miss the real socket.
  *
  * @returns the `sh -c` body.
  */

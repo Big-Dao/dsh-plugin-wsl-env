@@ -93,6 +93,12 @@ export declare class WslSandboxProvider extends LocalSandboxProvider {
      * @param config - the schema-validated row config.
      */
     constructor(ctx: Context, config: SandboxProviderConfig);
+    /**
+     * Run one in-distro probe. The shared probe caches (`socketMasksFor`,
+     * `resolveDenyMasks`, `ensureWritableRoots`) each race a caller's own signal
+     * around the shared promise, so this runner must never capture one caller's
+     * signal — its cancellation would fail the probe for every other caller.
+     */
     private runProbe;
     private socketMasksFor;
     /**

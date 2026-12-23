@@ -21,7 +21,7 @@ import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport, prepareWslEnvironmentRuntime, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
 import { SOCKET_ISOLATION_VALUES, type SocketIsolation } from "./socket-isolation.js";
-import { INTERNAL_WSL_DISTROS, listDistros, parseDistroList, runCapture } from "./wsl.js";
+import { INTERNAL_WSL_DISTROS, listDistros, parseDistroList, raceProbeAbort, runCapture } from "./wsl.js";
 
 /** Internal Docker Desktop helper distros excluded by default. */
 export const DEFAULT_EXCLUDED_DISTROS = INTERNAL_WSL_DISTROS;
@@ -206,12 +206,15 @@ export function createWslRuntimePreparationService(
     prepare(distro, signal) {
       const key = distro || "default";
       const existing = preparing.get(key);
-      if (existing !== undefined) return existing;
-      const task = prepareRuntime({ ...baseTransport, distro }, signal).then(() => undefined);
+      if (existing !== undefined) return raceProbeAbort(existing, signal);
+      // The in-flight preparation is shared by every caller for this distro,
+      // so it must not carry one caller's signal: its cancellation would stop
+      // the preparation for the others. Each caller races its own signal.
+      const task = prepareRuntime({ ...baseTransport, distro }, undefined).then(() => undefined);
       preparing.set(key, task);
       const clear = () => { if (preparing.get(key) === task) preparing.delete(key); };
       task.then(clear, clear);
-      return task;
+      return raceProbeAbort(task, signal);
     },
   };
 }

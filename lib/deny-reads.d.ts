@@ -134,18 +134,23 @@ export declare function validateDenyReadsConfig(values: readonly string[] | unde
  *     every plane.
  *   - `u` refuses an entry that exists when that check cannot be run: the
  *     distro has no usable `stat` or `tr`, `stat` reports no device and inode
- *     number, or the physical path cannot be reported truthfully on one line
- *     (it contains a line break, or begins or ends with a space or tab — the
- *     parser would read it back altered), or the fold's `tr` fails partway.
+ *     number, the physical path cannot be reported truthfully on one line
+ *     (it contains any ASCII control character — line break, vertical tab or
+ *     form feed included — or begins or ends with a space — the parser would
+ *     read it back altered), the physical path exists but `readlink -f`
+ *     cannot canonicalize it, or the fold's `tr` fails partway.
  *     `n` is a separate refusal for non-ASCII letters: ASCII case folding
  *     cannot prove such a segment has no case alias, and naming that cause is
  *     more useful than lumping it with missing tools. A check that did not
  *     run is never reported as "nothing found".
  *
  * A symlink resolves through `readlink -f`, so a reported path is the one a
- * reader actually reaches. The body is POSIX `sh` — the distro's may be dash
- * or BusyBox ash — and uses nothing beyond `[`, `case`, parameter expansion,
- * `command -v`, and the `printf`, `readlink`, `tr` and `stat` commands.
+ * reader actually reaches. When `readlink -f` fails, a path that still exists
+ * (or is a symlink) is refused as unverified instead of masked under its raw
+ * spelling; only a path that provably does not exist is reported missing. The
+ * body is POSIX `sh` — the distro's may be dash or BusyBox ash — and uses
+ * nothing beyond `[`, `case`, parameter expansion, `command -v`, and the
+ * `printf`, `readlink`, `tr` and `stat` commands.
  *
  * @returns the `sh -c` body.
  */

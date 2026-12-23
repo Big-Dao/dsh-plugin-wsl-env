@@ -383,6 +383,24 @@ await check("one caller aborting an in-flight probe rejects immediately without 
   assert.equal(calls, 1, "the settled probe remains cached for later callers");
 });
 
+await check("a cached resolution rejects an already-aborted caller promptly without re-probing", async () => {
+  resetDenyReadsCache();
+  let calls = 0;
+  const run = async () => {
+    calls += 1;
+    return FACTS;
+  };
+  await resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run });
+  const controller = new AbortController();
+  const reason = new Error("caller already cancelled");
+  controller.abort(reason);
+  await assert.rejects(
+    () => resolveDenyMasks({ entries: ENTRIES, wslPath: "wsl.exe", distro: "ubuntu", run, signal: controller.signal }),
+    (error) => error === reason && !(error instanceof DenyReadsProbeError),
+  );
+  assert.equal(calls, 1, "the cached branch still honors the waiting caller's own cancellation");
+});
+
 await check("masks.dirs with trailing slashes normalize and still match", () => {
   const parsed = parseDenyReadsFacts("d /home/u/.ssh/\nf /home/u/.netrc\n", ["~/.ssh/", "~/.netrc"]);
   assert.deepEqual(parsed.masks, { dirs: ["/home/u/.ssh"], files: ["/home/u/.netrc"] });
@@ -506,19 +524,51 @@ await check("the probe body refuses a physical path that cannot be reported on o
   const scratch = mkdtempSync(join(tmpdir(), "wsl-deny-reads-"));
   try {
     const trailing = join(scratch, "trailing ");
-    for (const dir of [trailing, join(scratch, "line\nbreak"), join(scratch, "carriage\rreturn"), join(scratch, "inner space ok")]) mkdirSync(dir);
+    const tricky = [
+      trailing,
+      join(scratch, "line\nbreak"),
+      join(scratch, "carriage\rreturn"),
+      join(scratch, "vertical\vtab"),
+      join(scratch, "form\ffeed"),
+      join(scratch, "bell\x07"),
+      join(scratch, "delete\x7f"),
+      join(scratch, "inner space ok"),
+    ];
+    for (const dir of tricky) mkdirSync(dir);
     // The entry is clean; what it resolves to is not.
     symlinkSync(trailing, join(scratch, "link"));
-    const result = probeLocally([trailing, join(scratch, "line\nbreak"), join(scratch, "carriage\rreturn"), join(scratch, "link"), join(scratch, "inner space ok")]);
+    const result = probeLocally([...tricky.slice(0, -1), join(scratch, "link"), join(scratch, "inner space ok")]);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.stdout.split("\n"), [
-      "u 0",
-      "u 1",
-      "u 2",
-      "u 3",
+      ...[0, 1, 2, 3, 4, 5, 6, 7].map((index) => `u ${index}`),
       `d ${realpathSync(scratch)}/inner space ok`,
       "",
-    ], "each unreportable entry is one index line — the line break in a path cannot split the output");
+    ], "each unreportable entry (including VT/FF and other control characters) is one index line — no control byte can split or alter the output");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+await check("the probe refuses an existing path readlink cannot canonicalize (u), but still reports a provably absent path as missing (m)", async () => {
+  needPosix();
+  needStandIn();
+  const scratch = scratchDir();
+  try {
+    const dir = join(scratch, "dir with letters");
+    const absent = join(scratch, "no-such-parent", "leaf");
+    const dangling = join(scratch, "dangling");
+    mkdirSync(dir);
+    symlinkSync(join(scratch, "missing-target"), dangling);
+    const bin = join(scratch, "bin");
+    linkReal(bin, "stat");
+    linkReal(bin, "tr");
+    standIn(bin, "readlink", "exit 1\n");
+    const PATH = `${bin}${delimiter}${process.env.PATH ?? ""}`;
+    const result = probeLocally([dir, absent, dangling], { PATH });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "u 0\nm 1\nu 2\n", "an existing path that cannot be resolved is refused, never masked under its raw spelling");
+    // Control: with the real readlink the same directory is masked normally.
+    assert.equal(probeLocally([dir]).stdout, `d ${realpathSync(dir)}\n`);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

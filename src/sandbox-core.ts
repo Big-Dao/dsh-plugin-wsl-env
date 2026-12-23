@@ -19,7 +19,7 @@
 
 import { createProbeCache } from "./probe-cache.js";
 import { toLinuxPath } from "./paths.js";
-import { runCapture } from "./wsl.js";
+import { raceProbeAbort, runCapture } from "./wsl.js";
 import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { ensureWritableRoots } from "./writable-roots.js";
 import { t } from "./messages.js";
@@ -269,15 +269,20 @@ export function withBwrapHint(detail: string, distro: string): string {
  */
 export async function bwrapUsable(options: { wslPath: string, distro: string, signal?: AbortSignal | undefined }): Promise<boolean> {
   const { wslPath, distro, signal } = options;
-  return probeVerdicts.run(probeKey(wslPath, distro), async () => {
+  // The probe is shared by every concurrent caller (see the cache policy), so
+  // it must not carry the first caller's signal: its cancellation would fail
+  // the verdict for the others. Each caller races its own signal against the
+  // shared answer instead.
+  const pending = probeVerdicts.run(probeKey(wslPath, distro), async () => {
     const prefix = bwrapArgvPrefix({ mode: "read-only", workspaceRoot: "/" });
     try {
-      await runCapture([...wslCommand(wslPath), "-d", distro, "--exec", ...prefix, "true"], signal);
+      await runCapture([...wslCommand(wslPath), "-d", distro, "--exec", ...prefix, "true"]);
       return true;
     } catch (cause) {
-      throw new Error(await composeBwrapFailure(wslPath, distro, cause, signal));
+      throw new Error(await composeBwrapFailure(wslPath, distro, cause));
     }
   });
+  return raceProbeAbort(pending, signal);
 }
 
 /**
@@ -395,8 +400,10 @@ export function createSandboxCore({ SandboxUnavailableError }: {
         roots: [root],
         signal,
         // The check spawns through the same seam as the probe, so a test
-        // fake (`.mjs`) runs under this Node on Windows too.
-        run: (argv) => runCapture([...wslCommand(this.wslPath), ...argv.slice(1)], signal),
+        // fake (`.mjs`) runs under this Node on Windows too. The shared
+        // single-flight check carries no caller signal; `ensureWritableRoots`
+        // races each caller's own signal.
+        run: (argv) => runCapture([...wslCommand(this.wslPath), ...argv.slice(1)]),
       });
     }
 

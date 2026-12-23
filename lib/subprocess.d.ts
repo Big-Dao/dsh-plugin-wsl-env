@@ -417,11 +417,11 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
     private spawnSandboxed;
     /**
      * The environment one one-shot sandbox launch forwards: the caller's entries
-     * with the `GIT_*` values already translated, those names admitted through
-     * `WSLENV`, and the relay's own diagnostics forced to UTF-8.
+     * with the `GIT_*` values already translated, and the relay's own
+     * diagnostics forced to UTF-8. Nothing is admitted through `WSLENV`: the
+     * translated names ride inside the profile (see `spawnSandboxed`).
      *
      * @param env - the caller's environment.
-     * @param route - the rewrite whose translation applies.
      * @returns the host launch environment.
      */
     private sandboxOneShotEnv;

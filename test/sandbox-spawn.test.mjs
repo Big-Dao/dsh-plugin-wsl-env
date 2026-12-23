@@ -98,7 +98,8 @@ check("a confined distro spawn carries the seam's handle members", async () => {
     assert.equal(call.cwd, "/home/andy/proj", "the Linux working directory is derived from the UNC cwd");
     assert.equal(call.argv[0], "bwrap", "the profile is what runs inside the distro");
     assert.equal(call.argv.at(-1), "status", "the caller's argv is preserved");
-    assert.deepEqual(call.env, { GIT_INDEX_FILE: "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/index" }, "the scratch path is translated");
+    assert.equal(call.env, undefined, "no env prefix reaches bwrap outside the namespace");
+    assert.deepEqual(call.argv.flatMap((arg, index) => (arg === "--setenv" ? [call.argv[index + 1], call.argv[index + 2]] : [])), ["GIT_INDEX_FILE", "/mnt/c/Users/you/AppData/Local/Temp/dsh-git/index"], "the scratch path is translated and applied inside the profile");
   } finally {
     await fiber.dispose();
   }
@@ -146,6 +147,8 @@ check("a non-collect spawn takes the one-shot path instead of the resident", asy
     assert.deepEqual(argv.slice(0, 5), ["wsl.exe", "-d", "ubuntu", "--cd", "/home/andy/proj"], "the one-shot launch names the distro and the Linux cwd");
     assert.equal(argv[5], "--exec");
     assert.equal(argv[6], "bwrap", "the profile is handed to the distro");
+    assert.ok(argv.includes("--setenv") && argv.indexOf("--setenv") < argv.lastIndexOf("--"), "the one-shot fallback applies the environment inside the profile too");
+    assert.equal(spawned[0]?.env?.WSLENV, "", "the fallback imports nothing outside the namespace");
     assert.equal(calls.length, 0, "the resident is not consulted when the caller needs a stream");
   } finally {
     shipped.spawn = original;

@@ -82,9 +82,11 @@ check("a successful exec reports the exit code and fills the collected streams",
   const call = agent.calls[0];
   assert.ok(call, "the call was recorded");
   assert.equal(call.cwd, CWD);
-  assert.deepEqual(call.argv, ARGV);
+  const separator = call.argv.indexOf("--");
+  assert.deepEqual(call.argv.slice(0, separator), [...ARGV.slice(0, ARGV.indexOf("--")), "--setenv", "GIT_INDEX_FILE", "/mnt/c/Temp/dsh-git/index"], "the environment rides as bwrap --setenv ahead of the separator");
+  assert.deepEqual(call.argv.slice(separator), ["--", "git", "status"]);
   assert.equal(call.maxOutputBytes, CAPS.stdout, "the wire cap is the larger stream budget");
-  assert.deepEqual(call.env, { GIT_INDEX_FILE: "/mnt/c/Temp/dsh-git/index" }, "the translated environment rides the request");
+  assert.equal(call.env, undefined, "no env prefix: it would apply outside the namespace, to bwrap itself");
   assert.equal(call.stdin, undefined, "no stdin payload means none is sent");
 });
 

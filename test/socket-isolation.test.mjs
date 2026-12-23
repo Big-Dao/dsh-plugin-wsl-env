@@ -192,4 +192,24 @@ await check("one caller aborting an in-flight probe rejects immediately without 
   assert.equal(calls, 1, "the settled probe remains cached for later callers");
 });
 
+await check("an empty or truncated probe answer fails closed and is not cached", async () => {
+  resetSocketIsolationCache();
+  for (const answer of ["", "\n", "U /run/user/1000/bus\n", "garbage\n"]) {
+    resetSocketIsolationCache();
+    let calls = 0;
+    const run = async () => {
+      calls += 1;
+      if (calls === 1) return answer;
+      return FACTS;
+    };
+    await assert.rejects(
+      () => socketMasksFor({ mode: "strict", wslPath: "wsl.exe", distro: "ubuntu", run }),
+ (error) => error instanceof SocketIsolationError && /runtime directory/u.test(error.message),
+    );
+    const masks = await socketMasksFor({ mode: "strict", wslPath: "wsl.exe", distro: "ubuntu", run });
+    assert.equal(calls, 2, `the answer ${JSON.stringify(answer)} is not remembered for the TTL`);
+    assert.ok(masks.includes("/run/dbus/system_bus_socket"), "the retry masks the system bus again");
+  }
+});
+
 await runChecks("socket-isolation");

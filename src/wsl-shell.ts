@@ -6,6 +6,8 @@ import { classifyRunnerFailure, isRunnerSpawnFailure, matchesSignature, SandboxU
 import { isAnotherDistrosUnc, isRelativeWorldPath, toLinuxPath, windowsToLinuxMount } from "./paths.js";
 import { pinnedDistro } from "./distro-route.js";
 import { WslSandbox } from "./sandbox.js";
+import { confinedLaunchCommand, withBwrapSetenv } from "./bwrap.js";
+export { confinedLaunchCommand, withBwrapSetenv } from "./bwrap.js";
 import { withBwrapHint } from "./sandbox-core.js";
 import type { WslAgent } from "./agent.js";
 import { AgentRequestStateUnknownError, AgentUnavailableError, SpawnError } from "./agent-errors.js";
@@ -85,30 +87,6 @@ const PATH_TRANSLATED = new Set([`${DSH_ENV_PREFIX}HOME`, `${DSH_ENV_PREFIX}PROF
 
 /** Env names that are meaningful on the Linux side and safe to forward. */
 const SAFE_FORWARD = ["NO_COLOR", "TERM", "PAGER", "GIT_PAGER", "LANG", "LC_ALL"];
-
-/**
- * Move one confined command's environment into bwrap's own `--setenv`
- * options, before the `--` separator, so the variables are applied INSIDE
- * the namespace. The alternative — the agent's `env -- K=V … bwrap …` —
- * runs `env` on the plain distro, where a forwarded `PATH` or `LD_PRELOAD`
- * would name the program that builds the sandbox (#148). An invalid name or
- * a NUL-bearing value is dropped, as the agent would have refused it.
- *
- * @param argv - the confined argv: `bwrap`, the profile, `--`, the command.
- * @param env - the command's environment.
- * @returns the argv with `--setenv` pairs ahead of the separator.
- */
-export function withBwrapSetenv(argv: readonly string[], env: Record<string, string>): string[] {
-  const separator = argv.indexOf("--");
-  const program = argv[0] ?? "";
-  if (program.slice(program.lastIndexOf("/") + 1) !== "bwrap" || separator < 0) return [...argv];
-  const setenv: string[] = [];
-  for (const [key, value] of Object.entries(env)) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || value.includes("\0")) continue;
-    setenv.push("--setenv", key, value);
-  }
-  return [...argv.slice(0, separator), ...setenv, ...argv.slice(separator)];
-}
 
 interface WslShellExecutorConfig {
   /** The pinned distro; empty means WSL's default. */
@@ -826,29 +804,65 @@ export class WslShellExecutor
   spawnSpec(spec: ShellExecSpec, argv: string[], stdoutMaxBytes: number, signal?: AbortSignal): SubprocessSpawnSpec {
     const config = this.wslConfig;
     const base = inheritedSpawnSpec.call(this, spec, argv, stdoutMaxBytes, signal);
+    // WSL imports only the names listed in WSLENV. The managed DSH_* facts are
+    // included by prefix so every contributed variable rides along. PATH is
+    // deliberately never listed: putting it here would replace the distro's
+    // PATH with the Windows one instead of appending the interop entries WSL
+    // adds on its own.
     const forward = new Set([...SAFE_FORWARD, ...config.forwardEnv]);
     const forwarded = Object.keys(base.env ?? {}).filter(
         (name) => forward.has(name) || name.startsWith(DSH_ENV_PREFIX),
       );
+    // A per-command confinement runs `bwrap` as the distro's first program.
+    // WSLENV would import the forwarded variables into the environment
+    // `wsl.exe` builds BEFORE bwrap — outside the namespace, where a
+    // forwarded `PATH` or `LD_PRELOAD` names the program that builds the
+    // sandbox (#148). The resident path (`executeViaAgent`) already hands the
+    // same variables to bwrap's own `--setenv`; the one-shot path does the
+    // same here, in the same order: the spec's declared values, then the
+    // configured `forwardEnv` names from the host environment, the
+    // `PATH_TRANSLATED` facts translated in place of WSLENV's `/p` flag.
+    // Nothing is imported through WSLENV any more.
+    const confined = confinedLaunchCommand(argv);
+    const env: Record<string, string> = {
+      ...base.env,
+      // wsl.exe writes its own diagnostics as UTF-16LE unless this is set, and a
+      // UTF-16 message read as UTF-8 is mojibake — including the `WSL_E_*` codes
+      // that say why a command could not start. The distro-missing check below
+      // reads those codes, so the encoding has to be pinned here.
+      WSL_UTF8: "1",
+      // Always named, empty when nothing is forwarded: an inherited host
+      // WSLENV would import its secrets into the distro otherwise.
+      WSLENV: confined === undefined
+        ? forwarded.map((name) => (PATH_TRANSLATED.has(name) ? `${name}/p` : name)).join(":")
+        : "",
+    };
+    if (confined === undefined) return { ...base, cwd: this.hostCwd(), env };
+    const declared = new Set(Object.keys(base.env ?? {}));
+    const commandEnv: Record<string, string> = {};
+    for (const name of forwarded) {
+      const value = base.env?.[name];
+      if (typeof value === "string") commandEnv[name] = value;
+    }
+    for (const name of config.forwardEnv) {
+      // A name the spec declares wins, even as an explicit `undefined` (dropped
+      // rather than sent, as the resident path does); only an undeclared one
+      // takes the host value wsl.exe would have imported.
+      const value = declared.has(name) ? undefined : process.env[name];
+      if (typeof value === "string") commandEnv[name] = value;
+    }
+    for (const name of PATH_TRANSLATED) {
+      const value = commandEnv[name];
+      if (typeof value === "string") {
+        const mounted = windowsToLinuxMount(value);
+        if (mounted !== undefined) commandEnv[name] = mounted;
+      }
+    }
     return {
       ...base,
+      argv: [...argv.slice(0, argv.length - confined.length), ...withBwrapSetenv(confined, commandEnv)],
       cwd: this.hostCwd(),
-      env: {
-        ...base.env,
-        // wsl.exe writes its own diagnostics as UTF-16LE unless this is set, and a
-        // UTF-16 message read as UTF-8 is mojibake — including the `WSL_E_*` codes
-        // that say why a command could not start. The distro-missing check below
-        // reads those codes, so the encoding has to be pinned here.
-        WSL_UTF8: "1",
-        // WSL imports only the names listed in WSLENV. The managed DSH_* facts are
-        // included by prefix so every contributed variable rides along. PATH is deliberately
-        // never listed: putting it here would replace the distro's PATH with
-        // the Windows one instead of appending the interop entries WSL adds
-        // on its own.
-        // Always named, empty when nothing is forwarded: an inherited host
-        // WSLENV would import its secrets into the distro otherwise.
-        WSLENV: forwarded.map((name) => (PATH_TRANSLATED.has(name) ? `${name}/p` : name)).join(":"),
-      },
+      env,
     };
   }
 

@@ -26,6 +26,7 @@ import { AgentRequestStateUnknownError, AgentUnavailableError } from "./agent-er
 import type { AgentExecRunner } from "./agent-exec.js";
 import { collectedAgentExec, type CollectedExecutionHandle, type CollectedStreamReader } from "./collected-exec.js";
 import type { SubprocessHandle } from "@deepseek-ai/dsh-subprocess";
+import { withBwrapSetenv } from "./bwrap.js";
 
 /** One collected stream reader. */
 export type SandboxStreamReader = CollectedStreamReader;
@@ -75,11 +76,16 @@ export function sandboxExecutionHandle({ agent, cwd, argv, env, stdin, caps, sig
   spawnFallback: () => SubprocessHandle,
 }): SandboxExecutionHandle {
   // Only the names the caller actually set, in distro spelling; the agent
-  // applies them per request and never inherits the host's environment.
+  // applies them per request and never inherits the host's environment. The
+  // argv is a bwrap profile, so the agent's `env --` prefix would apply them
+  // OUTSIDE the namespace, to bwrap itself (#148): they become bwrap's own
+  // `--setenv` pairs ahead of the separator, and no env is sent — the same
+  // rule as the shell's per-command confinement and its one-shot fallback.
   const requestEnv: Record<string, string> = {};
   for (const [name, value] of Object.entries(env)) {
     if (typeof value === "string") requestEnv[name] = value;
   }
+  const confinedArgv = withBwrapSetenv(argv, requestEnv);
   // The agent enforces ONE cap per request; declare the larger budget on the
   // wire and let the shared readers cut each stream to its own budget, so the
   // caller's per-stream contract holds and a stream under its cap is never
@@ -88,8 +94,7 @@ export function sandboxExecutionHandle({ agent, cwd, argv, env, stdin, caps, sig
   return collectedAgentExec<SubprocessHandle>({
     agent,
     cwd,
-    argv,
-    ...(Object.keys(requestEnv).length === 0 ? {} : { env: requestEnv }),
+    argv: confinedArgv,
     ...(stdin === undefined ? {} : { stdin }),
     ...(wireCap > 0 ? { maxOutputBytes: wireCap } : {}),
     caps,

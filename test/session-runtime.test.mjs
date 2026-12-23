@@ -627,4 +627,16 @@ check("an empty workspaceRoot grants nothing: no slot, no whole-distro root", ()
   assert.ok(roots.includes(posixToUnc("ubuntu", "/tmp")), "the temp areas stay granted: an empty workspace narrows, it does not widen");
 });
 
+await check("the registry key keeps neighbouring list fields apart and normalizes the workspace root", () => {
+  const base = { distro: "ubuntu", workspaceRoot: "\\\\wsl.localhost\\ubuntu\\home\\u\\ws", mode: "workspace-write", sessionId: "s" };
+  const split = SessionRuntimes.key({ ...base, writableRoots: ["/a", "/b"], socketMasks: ["/c"] });
+  const joined = SessionRuntimes.key({ ...base, writableRoots: ["/a"], socketMasks: ["/b", "/c"] });
+  assert.notEqual(split, joined, "a root list and a socket list never bleed into one another through the NUL join");
+  const rootsSplit = SessionRuntimes.key({ ...base, writableRoots: ["/a", "/b"], readonlySubpaths: [] });
+  const rootsJoined = SessionRuntimes.key({ ...base, writableRoots: ["/a"], readonlySubpaths: ["/b"] });
+  assert.notEqual(rootsSplit, rootsJoined, "the same holds for the readonly subpaths");
+  const same = SessionRuntimes.key({ ...base, workspaceRoot: "/home/u/ws" });
+  assert.equal(SessionRuntimes.key(base), same, "two spellings of one Linux root address one runtime");
+});
+
 await runChecks("session-runtime");

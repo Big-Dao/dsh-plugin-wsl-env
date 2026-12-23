@@ -2360,6 +2360,17 @@ checkReg("a touchIdle: false request in flight when the idle timer fires closes 
   }
 });
 
+checkReg("the confined agent key keeps writableRoots and socketMasks apart", () => {
+  resetConfinedAgents();
+  const policy = { mode: "read-only", workspaceRoot: "/home/u/ws" };
+  const roots = confinedAgent({ distro: "ubuntu", policy, writableRoots: ["/a", "/b"], socketMasks: ["/c"] });
+  const sockets = confinedAgent({ distro: "ubuntu", policy, writableRoots: ["/a"], socketMasks: ["/b", "/c"] });
+  assert.notEqual(roots, sockets, "a policy whose root list ends where another's socket list begins is a different resident");
+  assert.equal(confinedAgent({ distro: "ubuntu", policy, writableRoots: ["/a", "/b"], socketMasks: ["/c"] }), roots, "an identical policy still shares its resident");
+  const unc = confinedAgent({ distro: "ubuntu", policy: { mode: "read-only", workspaceRoot: "\\\\wsl.localhost\\ubuntu\\home\\u\\ws" }, writableRoots: ["/a", "/b"], socketMasks: ["/c"] });
+  assert.equal(unc, roots, "UNC and Linux spellings of the same workspace root share one resident");
+});
+
 for (const [name, fn] of checks) {
   await check(name, fn);
 }

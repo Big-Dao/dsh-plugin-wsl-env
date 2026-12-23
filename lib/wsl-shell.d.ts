@@ -2,6 +2,7 @@ import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
 import { LocalBashExecutor } from "@deepseek-ai/dsh-bash-local";
 import { WslSandbox } from "./sandbox.js";
+export { confinedLaunchCommand, withBwrapSetenv } from "./bwrap.js";
 import type { WslAgent } from "./agent.js";
 import { SessionRuntimes } from "./session-runtime.js";
 import type { AgentBackend } from "./native-agent.js";
@@ -29,19 +30,6 @@ export type ShellExecution = Awaited<ReturnType<LocalBashExecutor["execute"]>>;
 type WslExecSpec = ShellExecSpec & {
     relativeWorkdir?: string;
 };
-/**
- * Move one confined command's environment into bwrap's own `--setenv`
- * options, before the `--` separator, so the variables are applied INSIDE
- * the namespace. The alternative — the agent's `env -- K=V … bwrap …` —
- * runs `env` on the plain distro, where a forwarded `PATH` or `LD_PRELOAD`
- * would name the program that builds the sandbox (#148). An invalid name or
- * a NUL-bearing value is dropped, as the agent would have refused it.
- *
- * @param argv - the confined argv: `bwrap`, the profile, `--`, the command.
- * @param env - the command's environment.
- * @returns the argv with `--setenv` pairs ahead of the separator.
- */
-export declare function withBwrapSetenv(argv: readonly string[], env: Record<string, string>): string[];
 interface WslShellExecutorConfig {
     /** The pinned distro; empty means WSL's default. */
     distro: string;
@@ -1010,4 +998,3 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      */
     private settleConfinedOneShot;
 }
-export {};

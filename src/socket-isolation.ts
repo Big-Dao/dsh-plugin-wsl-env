@@ -215,7 +215,18 @@ export async function socketMasksFor(options: {
       "-c",
       socketIsolationProbeScript(),
     ];
-    const pending = options.run(argv).then(parseSocketIsolationFacts);
+    const pending = options.run(argv).then((text) => {
+      // The probe always prints `R <runtimeDir>` first, so an answer without
+      // one is empty, truncated or foreign output. Parsed as-is it would be
+      // remembered as "no sockets" for a whole TTL and every confined command
+      // would run with the bus and `/run/WSL` unmasked, with no signal at all
+      // — the same fail-closed rule `lib/deny-reads.js` applies to its count.
+      const facts = parseSocketIsolationFacts(text);
+      if (facts.runtimeDir.length === 0) {
+        throw new Error(`the probe reported no runtime directory (${text.length} bytes of output)`);
+      }
+      return facts;
+    });
     entry = { at: now, pending };
     factsCache.set(key, entry);
     pending.catch(() => {

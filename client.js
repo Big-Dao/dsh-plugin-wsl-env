@@ -11768,8 +11768,8 @@
     if (match?.[1] === void 0)
       return void 0;
     const distro = match[1];
-    const rest = (match[2] ?? "").replaceAll("\\", "/").replace(/^\/+|\/+$/gu, "");
-    return { distro, linuxPath: rest.length === 0 ? "/" : `/${rest}` };
+    const rest = (match[2] ?? "").replaceAll("\\", "/");
+    return { distro, linuxPath: normalizeLinuxPath(rest) };
   }
   function mappingForDistro(mappings, distro) {
     if (distro === void 0 || distro.length === 0)
@@ -11799,6 +11799,8 @@
       if (unc.distro.toLowerCase() !== mapping.distro.toLowerCase())
         return void 0;
       linux = unc.linuxPath;
+    } else if (text3.startsWith("//")) {
+      return void 0;
     } else if (text3.startsWith("/")) {
       linux = text3;
     } else if (text3.startsWith("\\") && !text3.startsWith("\\\\") && !/^[A-Za-z]:[\\/]/u.test(text3)) {

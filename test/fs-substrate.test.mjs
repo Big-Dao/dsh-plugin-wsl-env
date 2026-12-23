@@ -550,6 +550,58 @@ checks.push(["patchText applies hunks with the peer's mismatch dialect", async (
   });
 }]);
 
+checks.push(["deleteFile guards the removal with the version its own stat observed", async () => {
+  await substrate(async (sub, root, agent) => {
+    const file = join(root, "guard-delete.txt");
+    writeFileSync(file, "guarded\n");
+    const target = await sub.resolve(file);
+    const stat = await sub.stat(target);
+    assert.ok(stat, "the fixture stat resolves");
+    /** @type {string | undefined} */
+    let sentVersion;
+    const original = agent.fs.bind(agent);
+    agent.fs = async (/** @type {Parameters<typeof original>[0]} */ request) => {
+      if (request.op === "delete") sentVersion = request.args[1];
+      return original(request);
+    };
+    try {
+      await sub.deleteFile(target, undefined);
+    } finally {
+      agent.fs = original;
+    }
+    assert.equal(sentVersion, stat.version, "even an unguarded delete sends the stat version so the agent re-verifies it before unlinking");
+    assert.equal(existsSync(file), false);
+  });
+}]);
+
+checks.push(["moveFile with hunks preserves the source-delete refusal code", async () => {
+  await substrate(async (sub, root, agent) => {
+    const source = join(root, "hunk-delete-src.txt");
+    const destination = join(root, "hunk-delete-dst.txt");
+    writeFileSync(source, "moving\n");
+    const sourceTarget = await sub.resolve(source);
+    const destinationTarget = await sub.resolve(destination);
+    const original = agent.fs.bind(agent);
+    agent.fs = async (/** @type {Parameters<typeof original>[0]} */ request) => {
+      if (request.op === "delete") {
+        return { exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from('cannot delete "/x": Permission denied'), reason: "perm" };
+      }
+      return original(request);
+    };
+    try {
+      const moved = await sub.moveFile(sourceTarget, destinationTarget, {
+        hunks: [{ lineNumber: 1, oldLines: ["moving"], newLines: ["moved"], isEndOfFile: false }],
+      });
+      assert.equal(moved.sourceDeleted, false, "the destination published but the source removal failed");
+      assert.equal(moved.sourceFailure?.code, "FS_PERMISSION_DENIED", "the original refusal code survives instead of a generic I/O code");
+      assert.match(moved.sourceFailure?.message ?? "", /Permission denied/u);
+      assert.equal(readFileSync(destination, "utf8"), "moved\n");
+    } finally {
+      agent.fs = original;
+    }
+  });
+}]);
+
 checks.push(["deleteFile removes the file and refuses a stale version", async () => {
   await substrate(async (sub, root) => {
     const file = join(root, "delete.txt");

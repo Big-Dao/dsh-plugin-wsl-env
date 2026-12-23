@@ -43,8 +43,8 @@ export function parseWslUnc(value: string): WslUncPath | undefined {
   const match = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)(?:\\([\s\S]*))?$/iu.exec(text);
   if (match?.[1] === undefined) return undefined;
   const distro = match[1];
-  const rest = (match[2] ?? "").replaceAll("\\", "/").replace(/^\/+|\/+$/gu, "");
-  return { distro, linuxPath: rest.length === 0 ? "/" : `/${rest}` };
+  const rest = (match[2] ?? "").replaceAll("\\", "/");
+  return { distro, linuxPath: normalizeLinuxPath(rest) };
 }
 
 /**
@@ -149,6 +149,11 @@ export function mappedWindowsPath(
   if (unc !== undefined) {
     if (unc.distro.toLowerCase() !== mapping.distro.toLowerCase()) return undefined;
     linux = unc.linuxPath;
+  } else if (text.startsWith("//")) {
+    // A forward-slash UNC share is absolute in its own right and is not a
+    // POSIX path: rejecting it before `startsWith("/")` keeps a foreign
+    // `//server/share` from being mapped onto a drive path.
+    return undefined;
   } else if (text.startsWith("/")) {
     linux = text;
   } else if (text.startsWith("\\") && !text.startsWith("\\\\") && !/^[A-Za-z]:[\\/]/u.test(text)) {

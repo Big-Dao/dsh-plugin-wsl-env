@@ -94,6 +94,18 @@ export const HOST_ROOT = "\\\\dsh.localhost\\windows";
 const PICKER_ROOTS = { picker: PICKER_ROOT, windows: HOST_ROOT, wsl: UNC_PROVIDER_ROOT } as const;
 
 /**
+ * A directory-only listing that does not follow symlinks. Used only as the
+ * retry probe after `find -L` exits non-zero: a bad link can make GNU find
+ * return 1 even when the directory itself is perfectly readable.
+ *
+ * @param linuxDir - the absolute Linux directory to list.
+ * @returns the argv for the non-following listing.
+ */
+function nonFollowingListingArgv(linuxDir: string): string[] {
+  return ["find", linuxDir, "-maxdepth", "1", "-mindepth", "1", "-type", "d", "-print0"];
+}
+
+/**
  * The resolved service configuration, as {@link WslDirectoryPicker.Config} yields.
  */
 interface PickerConfig {
@@ -151,6 +163,51 @@ function raceAbort<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
         signal.removeEventListener("abort", onAbort);
         reject(reason instanceof Error ? reason : new Error(String(reason)));
       },
+    );
+  });
+}
+
+/**
+ * Await one probe with both a caller abort and a per-probe deadline, cleaning
+ * up the timer and abort listener whichever way it settles. The underlying
+ * operation is not retractable; its late settlement is ignored.
+ *
+ * @template T
+ * @param operation - the probe promise.
+ * @param signal - caller lifetime.
+ * @param timeoutMs - per-probe deadline in milliseconds.
+ * @param label - error label for the deadline.
+ * @returns the operation's value.
+ */
+function raceTimeoutAbort<T>(operation: Promise<T>, signal: AbortSignal | undefined, timeoutMs: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      action();
+    };
+    const onAbort = (): void => {
+      finish(() => {
+        reject(signal?.reason instanceof Error ? signal.reason : new Error(String(signal?.reason ?? "aborted")));
+      });
+    };
+    if (signal?.aborted) {
+      onAbort();
+      operation.catch(() => {});
+      return;
+    }
+    timer = setTimeout(() => {
+      finish(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)));
+    }, timeoutMs);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    operation.then(
+      (value) => finish(() => resolve(value)),
+      (error: unknown) => finish(() => reject(error instanceof Error ? error : new Error(String(error)))),
     );
   });
 }
@@ -230,6 +287,12 @@ export class WslDirectoryPicker extends DirectoryPicker {
   declare distroCache: { at: number, value: string[] } | undefined;
   /** Per-distro Linux home, resolved once (a distro's default user does not change under a running session). */
   declare homeCache: Map<string, string>;
+  /** Per-drive metadata probe; tests replace it to model hung or failing shares. */
+  declare driveProbe: (path: string) => Promise<unknown>;
+  /** Per-drive probe deadline in milliseconds. */
+  declare driveProbeTimeoutMs: number;
+  /** Maximum number of drive probes in flight at once. */
+  declare driveProbeConcurrency: number;
 
   /**
    * @param ctx - the owning context.
@@ -241,6 +304,9 @@ export class WslDirectoryPicker extends DirectoryPicker {
     this.config = config;
     this.distroCache = undefined;
     this.homeCache = new Map();
+    this.driveProbe = (path) => stat(path);
+    this.driveProbeTimeoutMs = 2_000;
+    this.driveProbeConcurrency = 4;
   }
 
   /**
@@ -386,17 +452,38 @@ export class WslDirectoryPicker extends DirectoryPicker {
    *
    * @returns the drive listing.
    */
-  async driveLevel(): Promise<DirectoryListing> {
-    const entries: DirectoryEntry[] = [];
-    for (const letter of "CDEFGHIJKLMNOPQRSTUVWXYZ") {
-      const path = `${letter}:\\`;
-      try {
-        await stat(path);
-      } catch {
-        continue;
+  async driveLevel(signal?: AbortSignal): Promise<DirectoryListing> {
+    const letters = [..."CDEFGHIJKLMNOPQRSTUVWXYZ"];
+    const probe = this.driveProbe ?? ((path: string) => stat(path));
+    const timeoutMs = Number.isFinite(this.driveProbeTimeoutMs) && this.driveProbeTimeoutMs > 0 ? this.driveProbeTimeoutMs : 2_000;
+    const concurrency = Math.max(1, Math.min(
+      letters.length,
+      Number.isFinite(this.driveProbeConcurrency) && this.driveProbeConcurrency >= 1 ? Math.floor(this.driveProbeConcurrency) : 4,
+    ));
+    const found: string[] = [];
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error(String(signal?.reason ?? "aborted"));
+        const index = cursor;
+        cursor += 1;
+        const letter = letters[index];
+        if (letter === undefined) return;
+        const path = `${letter}:\\`;
+        try {
+          await raceTimeoutAbort(Promise.resolve().then(() => probe(path)), signal, timeoutMs, `drive probe ${path}`);
+          found.push(path);
+        } catch (error) {
+          if (signal?.aborted) {
+            throw signal.reason instanceof Error ? signal.reason : new Error(String(signal?.reason ?? "aborted"));
+          }
+          // A missing, unreadable or timed-out share is simply not offered.
+        }
       }
-      entries.push({ name: path, path, hidden: false });
-    }
+    };
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    found.sort();
+    const entries: DirectoryEntry[] = found.map((path) => ({ name: path, path, hidden: false }));
     const home = homedir();
     return {
       path: home,
@@ -435,7 +522,7 @@ export class WslDirectoryPicker extends DirectoryPicker {
     // the spelling it was given — `C:\` must stay a volume root, not `C:`.
     const sentinel = path === undefined ? "" : path.replace(/[\\/]+$/, "");
     if (path === undefined || sentinel === "" || sentinel === PICKER_ROOT) return this.categoryLevel(signal);
-    if (sentinel === HOST_ROOT) return this.driveLevel();
+    if (sentinel === HOST_ROOT) return this.driveLevel(signal);
     if (isProviderRoot(sentinel)) return this.distroLevel(signal);
     if (!fullyQualified(path)) {
       throw new DirectoryPickerError("directory-unreadable", path, `cannot list "${path}": not a fully qualified path`);
@@ -495,7 +582,8 @@ export class WslDirectoryPicker extends DirectoryPicker {
     const linuxDir = parsed.linuxPath.length > 0 ? parsed.linuxPath : "/";
     let stdout: string | Buffer;
     try {
-      const result = await sharedAgent(parsed.distro, this.config.wslPath).exec({
+      const agent = sharedAgent(parsed.distro, this.config.wslPath);
+      const result = await agent.exec({
         cwd: linuxDir,
         argv: dirListingArgv(linuxDir),
         timeoutMs: 15_000,
@@ -503,14 +591,36 @@ export class WslDirectoryPicker extends DirectoryPicker {
         signal,
       });
       if (result.exitCode !== 0) {
-        const detail = result.stderr.toString("utf8").trim();
-        throw new DirectoryPickerError(
-          "directory-unreadable",
-          target,
-          `cannot list "${target}": ${detail.length > 0 ? detail : `ls exited ${result.exitCode}`}`,
-        );
+        // `find -L` exits 1 when one entry is an unreadable/cyclic symlink,
+        // yet it still emits every readable directory before/after it. Keep
+        // those rows instead of failing the whole level for one bad link.
+        if (result.stdout.length > 0 && result.stdout.toString("utf8").includes("\0")) {
+          stdout = result.stdout;
+        } else {
+          // An empty result may mean the level held only a bad link. Probe
+          // without following links: a readable directory answers exit 0 and
+          // its rows are the complete listing; an unreadable one still fails
+          // and keeps the original diagnostic.
+          const retry = await agent.exec({
+            cwd: linuxDir,
+            argv: nonFollowingListingArgv(linuxDir),
+            timeoutMs: 15_000,
+            maxOutputBytes: LIST_OUTPUT_CAP_BYTES,
+            signal,
+          });
+          if (retry.exitCode !== 0) {
+            const detail = result.stderr.toString("utf8").trim();
+            throw new DirectoryPickerError(
+              "directory-unreadable",
+              target,
+              `cannot list "${target}": ${detail.length > 0 ? detail : `ls exited ${result.exitCode}`}`,
+            );
+          }
+          stdout = retry.stdout;
+        }
+      } else {
+        stdout = result.stdout;
       }
-      stdout = result.stdout;
     } catch (error) {
       if (error instanceof AgentUnavailableError) {
         try {
@@ -521,7 +631,21 @@ export class WslDirectoryPicker extends DirectoryPicker {
             signal,
           );
         } catch (fallbackError) {
-          throw new DirectoryPickerError("directory-unreadable", target, `cannot list "${target}": ${messageOf(fallbackError)}`);
+          // execFile reports the captured stdout on its error object too: a
+          // non-zero `find -L` may still have emitted readable rows.
+          const partial = (fallbackError as { stdout?: unknown }).stdout;
+          if (typeof partial === "string" && partial.includes("\0")) {
+            stdout = partial;
+          } else {
+            try {
+              stdout = await runCaptureRaw(
+                [this.config.wslPath, "-d", parsed.distro, "--cd", linuxDir, "--exec", ...nonFollowingListingArgv(linuxDir)],
+                signal,
+              );
+            } catch {
+              throw new DirectoryPickerError("directory-unreadable", target, `cannot list "${target}": ${messageOf(fallbackError)}`);
+            }
+          }
         }
       } else if (error instanceof CwdError || error instanceof SpawnError) {
         // The agent could not enter the directory (or start the program): a
@@ -615,6 +739,37 @@ export class WslDirectoryPicker extends DirectoryPicker {
   }
 
   /**
+   * Whether one distro path exists, checked with a status-only probe instead
+   * of parsing the localized text `mkdir` prints. Failure to answer reads as
+   * "does not exist"; a missing command is genuinely not an existing target.
+   *
+   * @param distro - the distro to probe.
+   * @param linuxParent - the parent directory for the command's cwd.
+   * @param linuxTarget - the absolute Linux path to check.
+   * @returns true when `stat` reports the path present.
+   */
+  private async distroTargetExists(distro: string, linuxParent: string, linuxTarget: string): Promise<boolean> {
+    const argv = ["stat", "--", linuxTarget];
+    try {
+      const result = await sharedAgent(distro, this.config.wslPath).exec({
+        cwd: linuxParent,
+        argv,
+        timeoutMs: 5_000,
+        maxOutputBytes: 4_096,
+      });
+      return result.exitCode === 0;
+    } catch (error) {
+      if (!(error instanceof AgentUnavailableError)) return false;
+    }
+    try {
+      await runCapture([this.config.wslPath, "-d", distro, "--cd", linuxParent, "--exec", ...argv], undefined, 5_000);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Create one child directory inside the distro — the resident agent's
    * `mkdir` when it is up, a one-shot `wsl.exe --exec mkdir` when it is out;
    * the host's `mkdir` over the 9p share is what this replaces.
@@ -638,7 +793,10 @@ export class WslDirectoryPicker extends DirectoryPicker {
       });
       if (result.exitCode === 0) return target;
       const detail = result.stderr.toString("utf8");
-      if (/File exists/i.test(detail)) throw new DirectoryPickerError("directory-exists", target, `${target} already exists`);
+      const linuxTarget = distroMkdirArgv(linuxParent, name).at(-1) ?? `${linuxParent.replace(/\/+$/u, "")}/${name}`;
+      if (/File exists/i.test(detail) || await this.distroTargetExists(parsed.distro, linuxParent, linuxTarget)) {
+        throw new DirectoryPickerError("directory-exists", target, `${target} already exists`);
+      }
       throw new DirectoryPickerError(
         "directory-create-failed",
         target,
@@ -654,7 +812,10 @@ export class WslDirectoryPicker extends DirectoryPicker {
           return target;
         } catch (fallbackError) {
           const message = messageOf(fallbackError);
-          if (/File exists/i.test(message)) throw new DirectoryPickerError("directory-exists", target, `${target} already exists`);
+          const linuxTarget = distroMkdirArgv(linuxParent, name).at(-1) ?? `${linuxParent.replace(/\/+$/u, "")}/${name}`;
+          if (/File exists/i.test(message) || await this.distroTargetExists(parsed.distro, linuxParent, linuxTarget)) {
+            throw new DirectoryPickerError("directory-exists", target, `${target} already exists`);
+          }
           throw new DirectoryPickerError("directory-create-failed", target, `cannot create "${target}": ${message}`);
         }
       }

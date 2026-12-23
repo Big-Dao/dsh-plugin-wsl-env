@@ -1040,6 +1040,7 @@ export declare class WslFileSystem extends LocalFileSystem {
      *
      * @param target - the endpoint as the caller resolved it.
      * @param distro - the distro the move runs in.
+     * @param endpoint - which endpoint is being converted, for the refusal text.
      * @returns the endpoint's distro target.
      * @throws {FsError} with `FS_OUTSIDE_DISTRO` when the path names no drive.
      */

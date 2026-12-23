@@ -78,10 +78,18 @@ export interface ResolvedTarget {
 /**
  * Map one wire reason token onto the peer's `FsErrorCode` vocabulary.
  *
+ * The shell and native agents both report the delete/move `requireFile`
+ * refusal (`not a regular file`) under the historical `notdir` token, the
+ * same token `fs_classify` gives a kernel ENOTDIR. The message disambiguates
+ * the two: a target that is not a regular file is the peer's
+ * `FS_NOT_REGULAR_FILE`, while a genuine path-component ENOTDIR stays
+ * `FS_NOT_DIRECTORY`.
+ *
  * @param reason - the agent's reason token (`notfound`, `stale`, …).
+ * @param message - the refusal message, when known.
  * @returns the corresponding code; unknown tokens read as I/O failures.
  */
-export declare function reasonToCode(reason: string): string;
+export declare function reasonToCode(reason: string, message?: string): string;
 /** One `find` listing row, as `listChildren` shapes it. */
 interface ChildRow {
     name: string;

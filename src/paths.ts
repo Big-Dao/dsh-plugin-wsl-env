@@ -131,7 +131,7 @@ export function linuxPathContains(path: string, parent: string): boolean {
 export function isRelativeWorldPath(value: string): boolean {
   const text = String(value ?? "");
   if (text.length === 0) return false;
-  return !isWslUnc(text) && !isPosixAbsolute(text) && !DRIVE_RE.test(text) && !text.startsWith("\\");
+  return !isWslUnc(text) && !isPosixAbsolute(text) && !DRIVE_RE.test(text) && !text.startsWith("\\") && !text.startsWith("//");
 }
 
 /**
@@ -166,6 +166,12 @@ function toWindowsKey(value: string, distro?: string): string | undefined {
       // directories, and folding the whole key made one pass for the other.
       return trimTrailingSeparators(uncShareKey(parsed.distro, toWindowsSlashes(normalized)));
     }
+    return trimTrailingSeparators(toWindowsSlashes(text)).toLowerCase();
+  }
+  // A foreign UNC share is an absolute Windows path in its own right; keep
+  // its key separate from WSL shares while comparing it case-insensitively
+  // like Windows does.
+  if (text.startsWith("\\") || text.startsWith("//")) {
     return trimTrailingSeparators(toWindowsSlashes(text)).toLowerCase();
   }
   if (DRIVE_RE.test(text)) {
@@ -260,7 +266,10 @@ export function uncToPosix(uncPath?: string): DistroPath | undefined {
   const match = UNC_RE.exec(String(uncPath));
   if (!match?.[1]) return undefined;
   const rest = (match[2] ?? "").replace(/\\/g, "/");
-  return { distro: match[1], linuxPath: rest.length > 0 ? `/${rest}` : "/" };
+  // Fold repeated separators (including the leading `//` a share-relative
+  // `\\wsl.localhost\\ubuntu\\home` produces) and dot segments so every
+  // consumer gets the same canonical Linux path.
+  return { distro: match[1], linuxPath: normalizeLinuxPath(`/${rest}`) };
 }
 
 /**
@@ -344,6 +353,10 @@ export function toLinuxPath(value: string, options?: { cwd?: string }): string {
   if (text.length === 0) return text;
   const parsed = uncToPosix(text);
   if (parsed !== undefined) return posix.normalize(parsed.linuxPath);
+  // A non-WSL UNC share cannot be addressed from inside the distro; leaving
+  // the input intact (as `toWorldPath` does) avoids turning `//server/share`
+  // into the Linux path `/server/share`.
+  if (text.startsWith("//") || text.startsWith("\\\\")) return text;
   if (isPosixAbsolute(text)) return posix.normalize(text);
   const mounted = windowsToLinuxMount(text);
   if (mounted !== undefined) return posix.normalize(mounted);
@@ -402,8 +415,9 @@ export function toWorldPath(value: string, options?: WorldPathOptions): string {
   if (DRIVE_RE.test(text)) return toWindowsSlashes(text);
   // Any other UNC share is already a world path in its own right — the host
   // can open it directly, and joining it onto a base would name a file that
-  // exists nowhere.
-  if (text.startsWith("\\")) return toWindowsSlashes(text);
+  // exists nowhere. Both the backslash and forward-slash (client normalized)
+  // spellings are UNC here, never relative input.
+  if (text.startsWith("\\") || text.startsWith("//")) return toWindowsSlashes(text);
   const base = options?.cwd ?? process.cwd();
   const baseWorld = toWorldPath(base, { distro: options?.distro });
   return `${baseWorld.replace(/[\\/]+$/, "")}\\${toWindowsSlashes(text).replace(/^\.\\/, "")}`;

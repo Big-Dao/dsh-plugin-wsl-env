@@ -152,6 +152,7 @@ export interface ResolvedTarget {
 const REASON_CODES: Record<string, string> = {
   notfound: "FS_NOT_FOUND",
   notdir: "FS_NOT_DIRECTORY",
+  notregular: "FS_NOT_REGULAR_FILE",
   perm: "FS_PERMISSION_DENIED",
   loop: "FS_IO_ERROR",
   exists: "FS_NOT_OBSERVED",
@@ -162,10 +163,19 @@ const REASON_CODES: Record<string, string> = {
 /**
  * Map one wire reason token onto the peer's `FsErrorCode` vocabulary.
  *
+ * The shell and native agents both report the delete/move `requireFile`
+ * refusal (`not a regular file`) under the historical `notdir` token, the
+ * same token `fs_classify` gives a kernel ENOTDIR. The message disambiguates
+ * the two: a target that is not a regular file is the peer's
+ * `FS_NOT_REGULAR_FILE`, while a genuine path-component ENOTDIR stays
+ * `FS_NOT_DIRECTORY`.
+ *
  * @param reason - the agent's reason token (`notfound`, `stale`, …).
+ * @param message - the refusal message, when known.
  * @returns the corresponding code; unknown tokens read as I/O failures.
  */
-export function reasonToCode(reason: string): string {
+export function reasonToCode(reason: string, message = ""): string {
+  if (reason === "notdir" && /not a regular file/iu.test(message)) return "FS_NOT_REGULAR_FILE";
   return REASON_CODES[reason] ?? "FS_IO_ERROR";
 }
 
@@ -298,7 +308,7 @@ export class DistroFs {
       if (MUTATION_OPS.has(op) && DENIAL_SIGNATURES.some((signature) => message.toLowerCase().includes(signature))) {
         return new FsCodedError(`cannot ${op} "${displayPath}": ${message}`, "FS_SANDBOX_DENIED");
       }
-      return new FsCodedError(message, REASON_CODES[result.reason] ?? "FS_IO_ERROR");
+      return new FsCodedError(message, reasonToCode(result.reason, message));
     }
     const first = text.split("\n")[0] ?? "";
     if (first.startsWith("dsh-fs|")) {
@@ -308,7 +318,7 @@ export class DistroFs {
         return new FsCodedError(`cannot ${op} "${displayPath}": ${message}`, "FS_SANDBOX_DENIED");
       }
       // `first` starts with "dsh-fs|", so the split always yields the reason slot.
-      return new FsCodedError(message, REASON_CODES[reason as string] ?? "FS_IO_ERROR");
+      return new FsCodedError(message, reasonToCode(reason as string, message));
     }
     return new FsCodedError(`cannot ${op} "${displayPath}": ${text.trim() || "distro I/O failure"}`, "FS_IO_ERROR");
   }
@@ -395,7 +405,7 @@ export class DistroFs {
       const listRecord = records[1];
       if (statRecord === undefined || !statRecord.ok) {
         if (statRecord !== undefined && !statRecord.ok && statRecord.reason !== "notfound") {
-          throw new FsCodedError(statRecord.message, reasonToCode(statRecord.reason));
+          throw new FsCodedError(statRecord.message, reasonToCode(statRecord.reason, statRecord.message));
         }
         throw new FsCodedError(`cannot list "${target.displayPath}": not found`, "FS_NOT_FOUND");
       }
@@ -403,7 +413,7 @@ export class DistroFs {
         throw new FsCodedError(`cannot list "${target.displayPath}": not a directory`, "FS_NOT_DIRECTORY");
       }
       if (listRecord === undefined || !listRecord.ok) {
-        if (listRecord !== undefined && !listRecord.ok) throw new FsCodedError(listRecord.message, reasonToCode(listRecord.reason));
+        if (listRecord !== undefined && !listRecord.ok) throw new FsCodedError(listRecord.message, reasonToCode(listRecord.reason, listRecord.message));
         throw new FsCodedError(`cannot list "${target.displayPath}": distro I/O failure`, "FS_IO_ERROR");
       }
       listPayload = listRecord.payload;
@@ -492,7 +502,7 @@ export class DistroFs {
         const followed = statRecord?.ok ? followedOrNull(statRecord.payload) : null;
         if (followed === null) continue;
         if (realpathRecord === undefined) throw new FsCodedError(`cannot resolve "${link.path}": distro I/O failure`, "FS_IO_ERROR");
-        if (!realpathRecord.ok) throw new FsCodedError(realpathRecord.message, reasonToCode(realpathRecord.reason));
+        if (!realpathRecord.ok) throw new FsCodedError(realpathRecord.message, reasonToCode(realpathRecord.reason, realpathRecord.message));
         applyFollowed(entries[link.row], followed, realpathRecord.payload.toString("utf8"), this.distro);
       }
     }
@@ -906,6 +916,12 @@ export class DistroFs {
         records.push({ ok: false, reason: reason ?? "io", message: Buffer.from(message ?? "", "base64").toString("utf8") });
       }
       expected += 1;
+    }
+    if (records.length !== ops.length) {
+      throw new FsCodedError(
+        `cannot run the batch (${ops.map((op) => op.op).join(",")}): expected ${ops.length} records, got ${records.length} (truncated distro I/O failure)`,
+        "FS_IO_ERROR",
+      );
     }
     return records;
   }

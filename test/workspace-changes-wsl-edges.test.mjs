@@ -106,6 +106,8 @@ test("remote workspace edges: unavailable execHosts, bad marker, still-remote ch
               if (cmd.includes("config --local")) return ok();
               if (cmd.includes("add --all")) return ok();
               if (cmd.includes("write-tree")) return ok(`${snapshots++ === 0 ? "a".repeat(40) : "b".repeat(40)}\n`);
+              if (cmd.includes("update-ref")) return ok();
+              if (cmd.includes("repack")) return ok();
               if (cmd.includes("diff-tree")) return ok("1\t0\tfile.txt\0");
               if (cmd.includes("ls-tree")) return ok(`100644 blob ${"c".repeat(40)} 4\tfile.txt\0`);
               if (cmd.includes("cat-file -s")) return ok("4\n");

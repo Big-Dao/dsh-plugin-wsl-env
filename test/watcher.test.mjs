@@ -44,6 +44,15 @@ checks.push(["the loop script scans the directory itself, so deletions are seen"
   assert.equal(watchLoopScript(0), watchLoopScript(1), "a sub-second cadence clamps to 1s");
 }]);
 
+checks.push(["the polling fallback avoids GNU-only find -quit", () => {
+  const script = watchLoopScript(2);
+  assert.doesNotMatch(script, /-quit/, "find -quit is GNU-only and breaks on BusyBox/Alpine");
+  assert.match(script, /find "\$D" -newer "\$S" -print 2>\/dev\/null \| head -n 1/, "the first match is bounded with POSIX head instead");
+  const bounded = watchLoopScript(2, 3);
+  assert.doesNotMatch(bounded, /-quit/);
+  assert.match(bounded, /find "\$D" -maxdepth 3 -newer "\$S" -print 2>\/dev\/null \| head -n 1/);
+}]);
+
 checks.push(["the loop prefers inotify for a directory and keeps the polling fallback", () => {
   const script = watchLoopScript(2);
   assert.match(script, /command -v inotifywait/, "availability is probed in the distro");

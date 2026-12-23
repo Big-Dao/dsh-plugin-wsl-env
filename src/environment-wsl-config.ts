@@ -149,8 +149,8 @@ export function filterDiscoveredDistros(
 export interface WslConfigDiscoveryOptions {
   /** Target registry (`ctx.execHosts`). */
   execHosts: ExecHostRegistry;
-  /** Discovery function returning raw distro names. */
-  discover: () => Promise<readonly string[]>;
+  /** Discovery function returning raw distro names; receives the controller's disposal signal. */
+  discover: (signal?: AbortSignal) => Promise<readonly string[]>;
   /** Include filter. */
   include?: readonly string[];
   /** Exclude filter. */
@@ -159,16 +159,22 @@ export interface WslConfigDiscoveryOptions {
   confined?: boolean;
   /** Transport factory per discovered distro. */
   createTransport: (distro: string) => ExecHostTransport;
+  /** Optional warning sink for isolated per-distro failures. */
+  logger?: { warn?: (message: string) => void };
+  /** Optional external abort signal that also cancels in-flight refreshes. */
+  signal?: AbortSignal;
 }
 
 /** Handle lifecycle controller returned by {@link createWslConfigDiscovery}. */
 export interface WslConfigDiscoveryController {
-  /** Re-scan distros and reconcile registered handles. */
+  /** Re-scan distros and reconcile registered handles (serialized with other refreshes). */
   refresh: () => Promise<void>;
-  /** Dispose all handles owned by this controller. */
+  /** Abort in-flight discovery, stop queued reconciliations, and dispose all owned handles. */
   dispose: () => void;
   /** Snapshot of handle strings currently owned by this controller. */
   handles: () => string[];
+  /** Signal aborted by {@link dispose}; passed to `discover`. */
+  readonly signal?: AbortSignal;
 }
 
 /** Runtime preparation interface shared with the Remote WSL wizard route. */
@@ -217,18 +223,62 @@ export function createWslRuntimePreparationService(
  */
 export function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): WslConfigDiscoveryController {
   const owned = new Map<string, () => void>();
+  const abortController = new AbortController();
+  const signal = abortController.signal;
   let disposed = false;
+  let tail: Promise<void> = Promise.resolve();
+
+  const warn = (message: string): void => {
+    try {
+      options.logger?.warn?.(message);
+    } catch {
+      // A failing logger must not break discovery or teardown.
+    }
+  };
+
+  const stopRequested = (): boolean => disposed || signal.aborted;
+
+  const forwardExternalAbort = (): void => {
+    abortController.abort();
+  };
+  if (options.signal !== undefined) {
+    if (options.signal.aborted) abortController.abort();
+    else options.signal.addEventListener("abort", forwardExternalAbort, { once: true });
+  }
+
+  const runCleanup = (cleanup: () => void): void => {
+    try {
+      cleanup();
+    } catch (error) {
+      if (!stopRequested()) {
+        const detail = error instanceof Error ? error.message : String(error);
+        warn(`environment-wsl-config: failed to clean up a discovered handle: ${detail}`);
+      }
+    }
+  };
 
   const dispose = () => {
+    if (disposed) return;
     disposed = true;
-    for (const cleanup of owned.values()) cleanup();
+    abortController.abort();
+    if (options.signal !== undefined) {
+      options.signal.removeEventListener("abort", forwardExternalAbort);
+    }
+    for (const cleanup of [...owned.values()]) runCleanup(cleanup);
     owned.clear();
   };
 
-  const refresh = async () => {
-    if (disposed) return;
-    const raw = await options.discover();
-    if (disposed) return;
+  const runRefresh = async (): Promise<void> => {
+    if (stopRequested()) return;
+    let raw: readonly string[];
+    try {
+      raw = await options.discover(signal);
+    } catch (error) {
+      // Disposal aborts discovery on unload; that is not a discovery failure.
+      if (stopRequested()) return;
+      throw error;
+    }
+    if (stopRequested()) return;
     const targetDistros = filterDiscoveredDistros(raw, {
       include: options.include,
       exclude: options.exclude,
@@ -239,32 +289,59 @@ export function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): Ws
     }
 
     for (const [handleName, cleanup] of [...owned]) {
+      if (stopRequested()) return;
       if (!wantedHandles.has(handleName)) {
         owned.delete(handleName);
-        cleanup();
+        runCleanup(cleanup);
       }
     }
 
     const alreadyListed = new Set(options.execHosts.list().map((entry) => String(entry.handle)));
     for (const [handleName, distro] of wantedHandles) {
+      if (stopRequested()) return;
       if (owned.has(handleName) || alreadyListed.has(handleName)) continue;
-      const transport = options.createTransport(distro);
-      const unregister = options.execHosts.register(
-        { handle: options.execHosts.handle(handleName), displayName: distro },
-        transport,
-      );
-      const unmark = options.confined === true ? markConfinedWslEnvironment(options.execHosts, handleName) : () => {};
-      owned.set(handleName, () => {
-        unmark();
-        unregister();
-      });
+      try {
+        const transport = options.createTransport(distro);
+        const unregister = options.execHosts.register(
+          { handle: options.execHosts.handle(handleName), displayName: distro },
+          transport,
+        );
+        if (stopRequested()) {
+          runCleanup(unregister);
+          continue;
+        }
+        const unmark = options.confined === true ? markConfinedWslEnvironment(options.execHosts, handleName) : () => {};
+        owned.set(handleName, () => {
+          try {
+            unmark();
+          } finally {
+            unregister();
+          }
+        });
+      } catch (error) {
+        // Isolate one broken distro so the rest still register; never displace
+        // an explicit handle collision or fail sibling distros.
+        if (stopRequested()) return;
+        const detail = error instanceof Error ? error.message : String(error);
+        warn(`environment-wsl-config: failed to register distro "${distro}" (${handleName}): ${detail}`);
+      }
     }
+  };
+
+  const refresh = (): Promise<void> => {
+    if (stopRequested()) return Promise.resolve();
+    const next = tail.then(() => runRefresh());
+    // Keep the serialization queue alive after a top-level failure while
+    // still rejecting this caller's promise for real top-level errors.
+    tail = next.then(() => undefined, () => undefined);
+    return next;
   };
 
   return {
     refresh,
     dispose,
     handles: () => [...owned.keys()],
+    signal,
   };
 }
 
@@ -317,13 +394,18 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     scope.provide("wslEnvironmentRuntime", createWslRuntimePreparationService(baseTransport));
     const controller = createWslConfigDiscovery({
       execHosts,
-      discover: async () => config.wslPath.endsWith(".mjs")
-        ? parseDistroList(await runCapture([process.execPath, config.wslPath, "-l", "-q"]))
-        : listDistros({ wslPath: config.wslPath }),
+      discover: async (signal?: AbortSignal) => config.wslPath.endsWith(".mjs")
+        ? parseDistroList(await runCapture([process.execPath, config.wslPath, "-l", "-q"], signal))
+        : listDistros({ wslPath: config.wslPath, signal }),
       include: config.include,
       exclude: config.exclude,
       confined,
       createTransport: (distro) => createWslEnvironmentTransport({ ...baseTransport, distro }),
+      logger: {
+        warn: (message: string) => {
+          scope.logger?.warn?.(message);
+        },
+      },
     });
 
     const safeRefresh = () => controller.refresh().catch((error: unknown) => {

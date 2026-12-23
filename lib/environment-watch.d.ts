@@ -48,14 +48,42 @@ export interface EnvironmentMergeReport {
     /** The per-status tally. */
     summary?: Record<string, number>;
 }
+/** Global symbol under which the refcounted confined-handle Map lives on `execHosts`. */
+export declare const CONFINED_HANDLES_SYMBOL: unique symbol;
+/**
+ * Mark one `ctx.execHosts` handle as served by a confined WSL transport with
+ * reference counting, so overlapping registrations (an outgoing HMR row and
+ * its replacement) keep the handle marked until every registrant disposes.
+ *
+ * @param execHosts - the live `ctx.execHosts` service object (or its Cordis proxy).
+ * @param handle - string handle registered on `execHosts`.
+ * @returns idempotent disposer releasing only this call's reference.
+ */
+export declare function addConfinedHandle(execHosts: object, handle: string): () => void;
+/**
+ * Snapshot of the handles currently marked confined on `execHosts`.
+ *
+ * @param execHosts - the live `ctx.execHosts` service object (or its Cordis proxy).
+ * @returns a fresh set of handles whose confined reference count is positive.
+ */
+export declare function confinedWslHandles(execHosts: object): Set<string>;
+/**
+ * Whether `handle` currently carries a positive confined reference on `execHosts`.
+ *
+ * @param execHosts - the live `ctx.execHosts` service object (or its Cordis proxy).
+ * @param handle - handle to test.
+ * @returns true while at least one live registration marks it confined.
+ */
+export declare function isConfinedWslHandle(execHosts: object, handle: string): boolean;
 /**
  * Mark one `ctx.execHosts` handle as served by a confined WSL transport so
  * the in-app doctor can report `environment.confined` when every registered
- * handle is confined.
+ * handle is confined. References are counted per registration so an outgoing
+ * HMR row's disposer never clears a replacement row's marker.
  *
  * @param execHosts - the live `ctx.execHosts` service object.
  * @param handle - string handle registered on `execHosts`.
- * @returns idempotent disposer removing `handle` on teardown.
+ * @returns idempotent disposer releasing `handle`'s reference on teardown.
  */
 export declare function markConfinedWslEnvironment(execHosts: object, handle: string): () => void;
 /**

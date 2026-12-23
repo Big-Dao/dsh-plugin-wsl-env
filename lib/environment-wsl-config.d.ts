@@ -155,8 +155,8 @@ export declare function filterDiscoveredDistros(distros: readonly string[], opti
 export interface WslConfigDiscoveryOptions {
     /** Target registry (`ctx.execHosts`). */
     execHosts: ExecHostRegistry;
-    /** Discovery function returning raw distro names. */
-    discover: () => Promise<readonly string[]>;
+    /** Discovery function returning raw distro names; receives the controller's disposal signal. */
+    discover: (signal?: AbortSignal) => Promise<readonly string[]>;
     /** Include filter. */
     include?: readonly string[];
     /** Exclude filter. */
@@ -165,15 +165,23 @@ export interface WslConfigDiscoveryOptions {
     confined?: boolean;
     /** Transport factory per discovered distro. */
     createTransport: (distro: string) => ExecHostTransport;
+    /** Optional warning sink for isolated per-distro failures. */
+    logger?: {
+        warn?: (message: string) => void;
+    };
+    /** Optional external abort signal that also cancels in-flight refreshes. */
+    signal?: AbortSignal;
 }
 /** Handle lifecycle controller returned by {@link createWslConfigDiscovery}. */
 export interface WslConfigDiscoveryController {
-    /** Re-scan distros and reconcile registered handles. */
+    /** Re-scan distros and reconcile registered handles (serialized with other refreshes). */
     refresh: () => Promise<void>;
-    /** Dispose all handles owned by this controller. */
+    /** Abort in-flight discovery, stop queued reconciliations, and dispose all owned handles. */
     dispose: () => void;
     /** Snapshot of handle strings currently owned by this controller. */
     handles: () => string[];
+    /** Signal aborted by {@link dispose}; passed to `discover`. */
+    readonly signal?: AbortSignal;
 }
 /** Runtime preparation interface shared with the Remote WSL wizard route. */
 export interface WslEnvironmentRuntimeService {

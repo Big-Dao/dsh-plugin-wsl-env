@@ -258,13 +258,141 @@ interface SessionAgentFacade {
   createSession?: (request: SessionCreateRequestLike) => Promise<unknown>;
 }
 
-/** One live createSession wrapper in a facade's install stack. */
-interface SeamRecord {
-  /** The method this wrapper forwards to; rewired when an older entry is disposed out of order. */
-  original: NonNullable<SessionAgentFacade["createSession"]>;
-  readonly wrapped: NonNullable<SessionAgentFacade["createSession"]>;
+/** A method in the shape wrapped by the shared seam stack. */
+type StackMethod = (this: unknown, ...args: unknown[]) => unknown;
+
+/** One live wrapper entry in a facade method's install stack. */
+interface SeamStackEntry {
+  readonly wrapped: StackMethod;
 }
-const activeSeams = new WeakMap<SessionAgentFacade, SeamRecord[]>();
+
+/** The shared install stack for one facade method. */
+interface SeamMethodStack {
+  readonly original: StackMethod;
+  readonly wasOwn: boolean;
+  readonly entries: SeamStackEntry[];
+}
+
+const CORDIS_ORIGINAL_SYMBOL = Symbol.for("cordis.original");
+const AUTO_PRESET_STACKS_SYMBOL = Symbol.for("dsh-plugin-wsl-env/autoPresetWrapStacks");
+
+/**
+ * Unwrap a Cordis `createTraceable` proxy to the underlying service instance.
+ * On the proxy, reading a method returns a fresh shadow-method Proxy every
+ * time, so identity comparisons never match; the `cordis.original` symbol is a
+ * global `Symbol.for` key shared across module versions.
+ */
+function unwrapCordisTarget(service: object): object {
+  let current = service;
+  for (let depth = 0; depth < 16; depth += 1) {
+    const next = (current as Record<symbol, unknown>)[CORDIS_ORIGINAL_SYMBOL];
+    if ((typeof next !== "object" && typeof next !== "function") || next === null || next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+/**
+ * Push a `createSession` wrapper onto a stack stored on the unwrapped facade
+ * under a `Symbol.for` key, so HMR module instances share one stack. Wrappers
+ * resolve their inner delegate dynamically from the stack: removing an older
+ * entry drops its closure from the chain immediately while keeping the newer
+ * entry installed (and keeping its identity), and removing the last entry
+ * restores the prototype or original own method.
+ *
+ * @returns an idempotent disposer removing only this entry, or undefined when
+ * the method cannot be installed.
+ */
+function installCreateSessionStacked(
+  facade: SessionAgentFacade,
+  run: (this: unknown, next: StackMethod, args: unknown[]) => unknown,
+  onStackChange: (remaining: number) => void,
+): (() => void) | undefined {
+  const owner = unwrapCordisTarget(facade);
+  const symbolBag = owner as Record<symbol, unknown>;
+  const bag = owner as Record<string, unknown>;
+  let stacks: Map<string, SeamMethodStack>;
+  try {
+    const existing = symbolBag[AUTO_PRESET_STACKS_SYMBOL];
+    if (existing instanceof Map) {
+      stacks = existing as Map<string, SeamMethodStack>;
+    } else {
+      stacks = new Map<string, SeamMethodStack>();
+      Object.defineProperty(owner, AUTO_PRESET_STACKS_SYMBOL, {
+        value: stacks,
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+    }
+  } catch {
+    return undefined;
+  }
+
+  const method = "createSession";
+  let stack = stacks.get(method);
+  let createdStack = false;
+  if (stack === undefined) {
+    const current = bag[method];
+    if (typeof current !== "function") {
+      if (stacks.size === 0) {
+        try { delete symbolBag[AUTO_PRESET_STACKS_SYMBOL]; } catch { /* ignore */ }
+      }
+      return undefined;
+    }
+    stack = { original: current as StackMethod, wasOwn: Object.hasOwn(owner, method), entries: [] };
+    stacks.set(method, stack);
+    createdStack = true;
+  }
+  const activeStack = stack;
+  const entry: SeamStackEntry = {
+    wrapped: function (this: unknown, ...args: unknown[]): unknown {
+      const index = activeStack.entries.indexOf(entry);
+      const below = index > 0 ? activeStack.entries[index - 1] : undefined;
+      const next = below?.wrapped ?? activeStack.original;
+      return run.call(this, next, args);
+    },
+  };
+
+  try {
+    activeStack.entries.push(entry);
+    bag[method] = entry.wrapped;
+  } catch {
+    const index = activeStack.entries.indexOf(entry);
+    if (index >= 0) activeStack.entries.splice(index, 1);
+    if (activeStack.entries.length === 0 && createdStack) stacks.delete(method);
+    if (stacks.size === 0) {
+      try { delete symbolBag[AUTO_PRESET_STACKS_SYMBOL]; } catch { /* ignore */ }
+    }
+    return undefined;
+  }
+
+  onStackChange(activeStack.entries.length);
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    const index = activeStack.entries.indexOf(entry);
+    if (index < 0) return;
+    activeStack.entries.splice(index, 1);
+    try {
+      if (activeStack.entries.length === 0) {
+        if (activeStack.wasOwn) bag[method] = activeStack.original;
+        else delete bag[method];
+        stacks.delete(method);
+      } else {
+        const top = activeStack.entries[activeStack.entries.length - 1];
+        if (top !== undefined) bag[method] = top.wrapped;
+      }
+    } catch {
+      if (activeStack.entries.length === 0) stacks.delete(method);
+    }
+    if (stacks.size === 0) {
+      try { delete symbolBag[AUTO_PRESET_STACKS_SYMBOL]; } catch { /* ignore */ }
+    }
+    onStackChange(activeStack.entries.length);
+  };
+}
 
 /**
  * The cordis context extended with the agent-service slices this plugin
@@ -538,13 +666,15 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
       warn("sessionController exposes no agents.createSession(); the creation-time preset fix is inactive");
       return;
     }
-    const original = facade.createSession;
-    // The record exists before the closure so the closure can read
-    // `record.original` LIVE: an out-of-order teardown splices a disposed
-    // wrapper by repointing its successor's `original`, and a closure that
-    // had captured its own `original` kept calling the dead wrapper anyway.
-    const record: { -readonly [K in keyof SeamRecord]: SeamRecord[K] } = { original, wrapped: undefined as unknown as SeamRecord["wrapped"] };
-    const wrapped = async function (this: unknown, request: SessionCreateRequestLike) {
+    const publishStack = (remaining: number): void => {
+      if (remaining > 0) {
+        publishAutoPresetSeam("active", "agents.createSession is wrapped; distro sessions mount the WSL preset first", "createSession");
+      } else {
+        publishAutoPresetSeam("inactive", "the auto-preset row was disposed");
+      }
+    };
+    const disposeWrapper = installCreateSessionStacked(facade, async function (this: unknown, next: StackMethod, args: unknown[]): Promise<unknown> {
+      const request = args[0] as SessionCreateRequestLike;
       // A non-default preset id always wins; the default id (or no id) is
       // automatic. Only a distro workspace is affected. A workspace the operator
       // opened for Windows access keeps the host preset even here: this is the
@@ -552,7 +682,7 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
       // choice means.
       const candidate = request as unknown as { cwd?: unknown, agentPreset?: unknown, sessionId?: unknown } | null;
       if (candidate === null || typeof candidate !== "object" || typeof candidate.cwd !== "string") {
-        return record.original.call(this, request);
+        return next.call(this, request);
       }
       const requested = typeof candidate.agentPreset === "string" ? candidate.agentPreset : undefined;
       const fallback = defaultPresetId(ctx);
@@ -569,20 +699,20 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
       if (resolvedRequest === target && !wslPresetFits(candidate.cwd, windowsAccess, wslConsent) && hostPreset !== undefined) {
         try {
           trace(`creation-time correction: "${candidate.cwd}" requested "${target}", using host preset "${hostPreset}"`);
-          return await record.original.call(this, { ...request, agentPreset: hostPreset });
+          return await next.call(this, { ...request, agentPreset: hostPreset });
         } catch (error) {
           if (!isPresetAdoptionError(error)) throw error;
           const named = typeof candidate.sessionId === "string" ? candidate.sessionId : "(new session)";
           trace(`creation-time host preset "${hostPreset}" refused for ${named}; falling back to the caller's request`);
-          return record.original.call(this, request);
+          return next.call(this, request);
         }
       }
       if (!isDefaultPresetChoice(requested, fallback) || !isWslUnc(candidate.cwd)
         || isWindowsAccessWorkspace(candidate.cwd, windowsAccess)) {
-        return record.original.call(this, request);
+        return next.call(this, request);
       }
       try {
-        return await record.original.call(this, { ...request, agentPreset: target });
+        return await next.call(this, { ...request, agentPreset: target });
       } catch (error) {
         // A session already stored under another preset, or a profile without
         // the WSL preset, must not turn adoption into a failed creation: retry
@@ -590,40 +720,16 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
         if (!isPresetAdoptionError(error)) throw error;
         const named = typeof candidate.sessionId === "string" ? candidate.sessionId : "(new session)";
         trace(`creation-time preset "${target}" refused for ${named}; falling back to the recorded one`);
-        return record.original.call(this, request);
+        return next.call(this, request);
       }
-    };
-    const stack = activeSeams.get(facade) ?? [];
-    if (stack.length > 0 && stack[stack.length - 1]?.wrapped !== original) stack.length = 0;
-    record.wrapped = wrapped;
-    facade.createSession = wrapped;
-    stack.push(record);
-    activeSeams.set(facade, stack);
-    publishAutoPresetSeam("active", "agents.createSession is wrapped; distro sessions mount the WSL preset first", "createSession");
+    }, publishStack);
+    if (disposeWrapper === undefined) {
+      publishAutoPresetSeam("inactive", "agents.createSession could not be wrapped");
+      warn("sessionController agents.createSession could not be wrapped; the creation-time preset fix is inactive");
+      return;
+    }
     trace("creation-time preset fix installed");
-    controllerCtx.effect(() => () => {
-      const records = activeSeams.get(facade);
-      const index = records?.indexOf(record) ?? -1;
-      if (records === undefined || index < 0) return;
-      if (facade.createSession === wrapped) {
-        // LIFO: restore exactly the wrapper installed beneath this one, or
-        // the true original when this was the outermost live wrapper.
-        facade.createSession = record.original;
-      } else {
-        // Out-of-order teardown (an old row disposed after its replacement):
-        // splice this wrapper out of the chain so the next disposer restores
-        // the true original instead of a dead closure.
-        const next = records[index + 1];
-        if (next !== undefined && next.original === wrapped) next.original = record.original;
-      }
-      records.splice(index, 1);
-      if (records.length === 0) activeSeams.delete(facade);
-      if (records.length > 0) {
-        publishAutoPresetSeam("active", "agents.createSession is wrapped; distro sessions mount the WSL preset first", "createSession");
-      } else {
-        publishAutoPresetSeam("inactive", "the auto-preset row was disposed");
-      }
-    });
+    controllerCtx.effect(() => disposeWrapper);
   });
   // Mount order is not a guarantee: a runner that creates its session during
   // startup can finish before this plugin mounts and miss the event entirely

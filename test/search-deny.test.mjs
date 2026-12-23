@@ -17,8 +17,19 @@ const { check, runChecks } = createCheckHarness();
 
 const CWD = "/home/u/proj";
 const ARGV = ["rg", "--json", "--regexp=hole", "--", "."];
+
 const FACTS = "d /home/u/proj/secrets\n";
 const INPUT = { argv: ARGV, cwd: CWD, entries: ["~/proj/secrets"], wslPath: "wsl.exe", distro: "ubuntu", run: async () => FACTS, resolvePath: async (/** @type {string} */ linuxPath) => linuxPath };
+
+await check("the guard keeps the leading --no-config and places excludes after it (#169 item 7)", async () => {
+  resetDenyReadsCache();
+  const verdict = await searchDenyGuard({ ...INPUT, argv: ["rg", "--no-config", "--json", "--regexp=hole", "--", "src"] });
+  assert.deepEqual(verdict, { argv: ["rg", "--no-config", "--json", "--regexp=hole", "--", "src"] }, "a sibling of the listed path is left alone, flag included");
+  const excluded = await searchDenyGuard({ ...INPUT, argv: ["rg", "--no-config", "--json", "--regexp=hole", "--", "."] });
+  assert.deepEqual(excluded, { argv: ["rg", "--no-config", "--json", "--regexp=hole", "--glob=!/secrets/**", "--", "."] }, "the exclude lands before the terminator, after the flag");
+  const bare = await searchDenyGuard({ ...INPUT, argv: ["rg", "--no-config", "--files"] });
+  assert.deepEqual(bare, { argv: ["rg", "--no-config", "--files", "--glob=!/secrets/**"] });
+});
 
 await check("an empty denyReads leaves the argv alone and probes nothing", async () => {
   resetDenyReadsCache();

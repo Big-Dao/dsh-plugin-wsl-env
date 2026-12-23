@@ -257,6 +257,69 @@ test("bootstrap-import.sh: the argument gate and the pre-import refusal, without
   }
 });
 
+test("bootstrap-import.sh validates --user at the argument gate and never splices the name into a root shell (#169 item 8)", (t) => {
+  if (WINDOWS) t.skip(WIN32_REASON);
+  if (!existsSync("/bin/wslpath") && !existsSync("/usr/bin/wslpath")) t.skip("no wslpath on this host: the script's --dir branch cannot translate the install directory");
+  const script = join("scripts", "bootstrap-import.sh");
+  const scratch = join(ROOT, "node_modules", ".cache", "shipped-scripts-user");
+  const log = join(scratch, "wsl.log");
+  const installDir = join(scratch, "install");
+  const tarball = join(scratch, "elf.tar");
+  mkdirSync(installDir, { recursive: true });
+  // A PATH-staged `wsl.exe` that records every launch, one argv element per
+  // line, and answers the script's probes the way a fresh Debian would.
+  const fakeWsl = join(scratch, "wsl.exe");
+  writeFileSync(fakeWsl, [
+    "#!/bin/sh",
+    'printf "%s\\n" "$@" >> "$WSL_LOG"',
+    'case "$*" in',
+    "  *'for f in apt-get'*) echo apt-get ;;",
+    "esac",
+    'case " $* " in *" id "*) exit 1 ;; esac',
+    "exit 0",
+    "",
+  ].join("\n"));
+  chmodSync(fakeWsl, 0o755);
+  try {
+    // The gate: the tarball is never even opened for a refused name.
+    for (const bad of ["a;b", "andy -c x", "-root", "Andy", "a b", "x/y", "", "é", "a".repeat(33)]) {
+      const refused = run("bash", [script, join(ROOT, "package.json"), "probe-distro", "--user", bad], { env: { ...process.env, WSL_LOG: log } });
+      assert.equal(refused.status, 1, `--user '${bad}' must be refused`);
+      assert.match(refused.stderr, /bootstrap-import: invalid user name/u);
+      assert.doesNotMatch(refused.stdout, /== 1\. /u, "a refused name stops before the tarball is read");
+    }
+    // A well-formed name passes the gate (the refusal that follows is the
+    // tarball's, not the name's).
+    const accepted = run("bash", [script, join(ROOT, "package.json"), "probe-distro", "--user", "andy_01-x"], { env: { ...process.env, WSL_LOG: log } });
+    assert.doesNotMatch(accepted.stderr, /invalid user name/u);
+    assert.match(accepted.stdout, /== 1\. /u);
+
+    // The whole run: a tarball whose one candidate carries an x86_64 ELF
+    // header reaches every `wsl.exe -u root` launch with the fake recording.
+    const elf = Buffer.alloc(20);
+    elf.writeUInt16LE(0x003e, 18);
+    writeFileSync(join(scratch, "elf-bin"), elf);
+    run("tar", ["-cf", tarball, "-C", scratch, "--transform=s,^elf-bin$,bin/probe,", "elf-bin"]);
+    rmSync(log, { force: true });
+    const full = run("bash", [script, tarball, "probe-distro", "--user", "probeuser_1", "--dir", installDir], {
+      env: { ...process.env, PATH: `${scratch}:${process.env.PATH}`, WSL_LOG: log, DSH_WSL_DOCTOR_SETTLE_MS: "0" },
+    });
+    const lines = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((line) => line.length > 0) : [];
+    assert.ok(lines.length > 0, `the script reached wsl.exe (exit ${full.status}): ${full.stderr}`);
+    assert.ok(lines.includes("useradd"), "the absent user is created");
+    const spliced = lines.filter((line) => line.includes("probeuser_1") && line !== "probeuser_1");
+    assert.deepEqual(spliced, [], "the name is never part of a shell string or an option: every use is its own argv element");
+    // The username travels as its own argv element, after `--`, to the tools
+    // that would otherwise read a leading `-` as an option.
+    const at = (/** @type {string} */ word) => lines.indexOf(word);
+    assert.ok(at("id") >= 0 && lines[at("id") + 1] === "--" && lines[at("id") + 2] === "probeuser_1", `id -- probeuser_1: ${lines.join("\n")}`);
+    assert.ok(at("useradd") >= 0 && lines.slice(at("useradd")).join(" ").startsWith("useradd -m -s /bin/bash -- probeuser_1"), `useradd … -- probeuser_1: ${lines.join("\n")}`);
+    assert.ok(at("loginctl") >= 0 && lines.slice(at("loginctl")).join(" ").startsWith("loginctl enable-linger -- probeuser_1"), `loginctl enable-linger -- probeuser_1: ${lines.join("\n")}`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test("bootstrap.sh refreshes pacman's database before installing, and bootstrap-import.sh can name an unknown ELF machine", () => {
   // Two bugs the container leg of test/agent-container.mjs found on 2026-12-15.
   // `pacman -S --noconfirm --needed …` without `-Sy` fails on a fresh Arch

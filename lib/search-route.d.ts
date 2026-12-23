@@ -94,6 +94,20 @@ export declare function searchSpawnRewrite({ argv, cwd, wslPath }: {
     rgArgv: string[];
     wslArgv: string[];
 } | undefined;
+/**
+ * The distro-side argv of one search: `rg`, `--no-config`, then the tool's own
+ * arguments.
+ *
+ * ripgrep 15 has no `--config-path` option; it reads the file named by
+ * `RIPGREP_CONFIG_PATH` unless `--no-config` is on the command line. That
+ * file may carry `--iglob` (which outranks the excludes the deny guard adds),
+ * `--follow` or `--pre`, none of which {@link inspectSearchArgv} or the
+ * guard ever sees — so every routed rg, on either transport, opts out.
+ *
+ * @param toolArgv - rg's arguments as the tool spelled them, `--` included.
+ * @returns the argv the distro's rg runs with.
+ */
+export declare function searchArgv(toolArgv: readonly string[]): string[];
 /** What one search settles on once its targets are weighed against the denyReads list. */
 export type SearchDenyDecision = {
     kind: "allow";

@@ -100,7 +100,7 @@ import type { SubprocessCollect, SubprocessHandle, SubprocessSpawnSpec, Subproce
 import { isPosixAbsolute, toLinuxPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
 import { DEFAULT_WSL_PATH, defaultDistro, raceProbeAbort, runCapture, wslEnvValue, wslTerminalArgv } from "./wsl.js";
 import { validateDenyReadsConfig } from "./deny-reads.js";
-import { inspectSearchArgv, isSearchProgram, searchSpawnRewrite } from "./search-route.js";
+import { inspectSearchArgv, isSearchProgram, searchArgv, searchSpawnRewrite } from "./search-route.js";
 import { WslRemoteWorkspaceFiles } from "./exec-host-files.js";
 import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { createRemoteSearchHandle } from "./remote-search.js";
@@ -770,7 +770,7 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
     return createRemoteSearchHandle(
       spec,
       (argv, cwd, signal) => files.runCommand(argv, cwd, { signal }),
-      ["rg", ...args],
+      searchArgv(args),
       mapped.remotePath,
     );
   }

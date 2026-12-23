@@ -1504,14 +1504,15 @@ export class WslFileSystem extends LocalFileSystem {
    *
    * @param target - the endpoint as the caller resolved it.
    * @param distro - the distro the move runs in.
+   * @param endpoint - which endpoint is being converted, for the refusal text.
    * @returns the endpoint's distro target.
    * @throws {FsError} with `FS_OUTSIDE_DISTRO` when the path names no drive.
    */
-  private async targetInsideDistro(target: FsTarget, distro: string): Promise<FsTarget> {
+  private async targetInsideDistro(target: FsTarget, distro: string, endpoint: "source" | "destination" = "destination"): Promise<FsTarget> {
     if (uncToPosix(target.targetKey) !== undefined) return target;
     const mounted = windowsToLinuxMount(target.targetKey);
     if (mounted === undefined) {
-      const refusal = unnamedMoveEndpointRefusal({ endpoint: "destination", path: target.displayPath });
+      const refusal = unnamedMoveEndpointRefusal({ endpoint, path: target.displayPath });
       throw new FsError(refusal.message, refusal.code as FsErrorCode);
     }
     try {
@@ -1537,39 +1538,56 @@ export class WslFileSystem extends LocalFileSystem {
    *   source or the destination lies under a `denyReads` entry.
    */
   async moveFile(source: FsTarget, destination: FsTarget, options: MoveFileOptions, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsMoveOutcome> {
-    await this.assertTargetDistro(source, "move");
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve();
-    await this.refuseDeniedModify(source, policy);
-    await this.refuseDeniedModify(destination, policy);
+    this.rejectHostAsarMutation(source);
+    this.rejectHostAsarMutation(destination);
+    // Resolve the coordinate pair BEFORE any policy work: the fence and the
+    // denyReads probe belong to the distro that will actually execute the
+    // move, not to whichever endpoint happened to be listed first. A Windows
+    // drive endpoint reaches the distro as its `/mnt/<drive>/...` spelling;
+    // when the SOURCE is the drive path, the destination's distro is the one
+    // the move lands in (and runs from).
+    const sourceDistro = uncToPosix(source.targetKey)?.distro;
+    const destinationDistro = uncToPosix(destination.targetKey)?.distro;
+    if (sourceDistro === undefined && destinationDistro === undefined) {
+      // Neither endpoint names a distro, so there is no substrate to run on.
+      const refusal = unnamedMoveEndpointRefusal({ endpoint: "source", path: source.displayPath });
+      throw new FsError(refusal.message, refusal.code as FsErrorCode);
+    }
+    let sourceInDistro: FsTarget;
+    let destinationInDistro: FsTarget;
+    if (sourceDistro === undefined) {
+      // Windows drive source -> WSL UNC destination: the move runs in the
+      // destination's distro, with the drive source translated there.
+      if (destinationDistro === undefined) {
+        const refusal = unnamedMoveEndpointRefusal({ endpoint: "source", path: source.displayPath });
+        throw new FsError(refusal.message, refusal.code as FsErrorCode);
+      }
+      destinationInDistro = destination;
+      sourceInDistro = await this.targetInsideDistro(source, destinationDistro, "source");
+    } else {
+      sourceInDistro = source;
+      destinationInDistro = await this.targetInsideDistro(destination, sourceDistro, "destination");
+    }
+    await this.assertTargetDistro(sourceInDistro, "move");
     // One rename cannot cross distros, and the substrate that runs the move
     // is the SOURCE's: given a destination in another distro it would apply
     // that path here, landing the file at it in the wrong distro. Refused
     // before the fence, whose denial would offer a wider permission that only
     // reaches the misdirected move.
-    const sourceDistro = uncToPosix(source.targetKey)?.distro;
-    if (sourceDistro === undefined) {
-      // The substrate that runs the move is the source's; a source outside
-      // every distro has none.
-      const refusal = unnamedMoveEndpointRefusal({ endpoint: "source", path: source.displayPath });
-      throw new FsError(refusal.message, refusal.code as FsErrorCode);
-    }
-    // A Windows drive endpoint reaches the distro as its `/mnt/<drive>/...`
-    // spelling. Unfenced (`sandbox: false`, `danger-full-access`) the fence
-    // hands the host target back verbatim, and the Linux agent used to
-    // receive the literal `C:\\...` — creating a file by that name and
-    // removing the source. Translated here, whatever the fence decided.
-    const destinationInDistro = await this.targetInsideDistro(destination, sourceDistro);
     const crossDistro = crossDistroMoveRefusal({
       source: source.displayPath,
       destination: destination.displayPath,
-      sourceDistro,
+      sourceDistro: uncToPosix(sourceInDistro.targetKey)?.distro,
       destinationDistro: uncToPosix(destinationInDistro.targetKey)?.distro,
     });
     if (crossDistro !== null) {
       // crossDistroMoveRefusal returns a validated FsErrorCode literal from peer-free fs-decisions.
       throw new FsError(crossDistro.message, crossDistro.code as FsErrorCode);
     }
-    const fencedSource = await this.checkedTarget(source, policy);
+    await this.refuseDeniedModify(sourceInDistro, policy);
+    await this.refuseDeniedModify(destinationInDistro, policy);
+    const fencedSource = await this.checkedTarget(sourceInDistro, policy);
     const fencedDestination = await this.checkedTarget(destinationInDistro, policy);
     this.rejectHostAsarMutation(fencedSource);
     this.rejectHostAsarMutation(fencedDestination);

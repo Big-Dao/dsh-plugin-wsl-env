@@ -470,6 +470,59 @@ test("non-distro targetKeys refuse like watch on target-routed methods, and move
   assert.match(moveError.message, /different WSL distros/);
 });
 
+test("moveFile accepts a Windows drive source and converts it into the destination distro's /mnt spelling", async () => {
+  const wslFs = makeWslFs({ sandbox: false, restrictToDistro: true });
+  const recording = makeRecordingSubstrate();
+  /** @type {Array<{ source: { displayPath: string, targetKey: string }, destination: { displayPath: string, targetKey: string } }>} */
+  const seen = [];
+  const original = recording.substrate.moveFile;
+  recording.substrate.moveFile = async (source, destination) => {
+    seen.push({ source, destination });
+    return original(source, destination, {});
+  };
+  wslFs.agentSubstrateInstance = recording.substrate;
+  const source = { displayPath: "C:\\work\\a.txt", targetKey: FsTargetKey("C:\\work\\a.txt") };
+  const destination = { displayPath: "/home/andy/b.txt", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\b.txt`) };
+  await wslFs.moveFile(source, destination, {}, undefined, { mode: "danger-full-access", workspaceRoot: WORKSPACE });
+  assert.equal(seen.length, 1, "the drive-letter source reaches the substrate instead of being refused");
+  const call = seen[0];
+  assert.ok(call);
+  assert.equal(call.source.targetKey, `\\\\wsl.localhost\\${DISTRO}\\mnt\\c\\work\\a.txt`, "the source is translated into /mnt/c inside the destination's distro");
+  assert.equal(call.source.displayPath, "/mnt/c/work/a.txt");
+  assert.equal(call.destination.targetKey, destination.targetKey);
+});
+
+test("moveFile checks denyReads for the converted endpoint's own distro, not the pinned one", async () => {
+  resetDenyReadsCache();
+  const wslFs = makeWslFs({ sandbox: true, restrictToDistro: false, distro: "", defaultMode: "workspace-write" });
+  wslFs.resolvedDistro = "ubuntu";
+  /** @type {string[]} */
+  const resolveCalls = [];
+  const debianSubstrate = /** @type {any} */ ({
+    resolve: async (/** @type {string} */ linuxPath) => {
+      resolveCalls.push(linuxPath);
+      return { displayPath: linuxPath, targetKey: posixToUnc("debian", linuxPath) };
+    },
+    moveFile: async () => {
+      throw new Error("the deny guard must refuse before the move runs");
+    },
+  });
+  wslFs.agentSubstrates.set("debian", debianSubstrate);
+  /** @type {string[]} */
+  const denyDistros = [];
+  wslFs.denyMasksFor = async (/** @type {string} */ distro) => {
+    denyDistros.push(distro);
+    return { dirs: ["/mnt/c/secret"], files: [] };
+  };
+  const source = { displayPath: "/home/andy/a.txt", targetKey: FsTargetKey("\\\\wsl.localhost\\debian\\home\\andy\\a.txt") };
+  const destination = { displayPath: "C:\\secret\\file.txt", targetKey: FsTargetKey("C:\\secret\\file.txt") };
+  const error = await rejectionOf(() => wslFs.moveFile(source, destination, {}, undefined, { mode: "workspace-write", workspaceRoot: WORKSPACE }));
+  assert.ok(error instanceof FsError && String(error.code) === "FS_READ_DENIED", `expected FS_READ_DENIED, got ${String(error)}`);
+  assert.ok(denyDistros.length > 0, "the denyReads guard ran");
+  assert.deepEqual([...new Set(denyDistros)], ["debian"], "both endpoints are probed in the distro that will execute the converted move");
+  assert.ok(resolveCalls.includes("/mnt/c/secret/file.txt"), "the converted drive endpoint was resolved inside debian");
+});
+
 test("restrictToDistro controls: relaxed, auto and default modes match watch's routing stance", async () => {
   resetDenyReadsCache();
   const foreign = { displayPath: "/etc/hostname", targetKey: FsTargetKey(`\\\\wsl.localhost\\${FOREIGN_DISTRO}\\etc\\hostname`) };

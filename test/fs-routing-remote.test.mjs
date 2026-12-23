@@ -4,6 +4,7 @@
  *   node --test test/fs-routing-remote.test.mjs
  */
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { join, posix, sep } from "node:path";
 import test from "node:test";
 import { FsError } from "@deepseek-ai/dsh-fs";
@@ -107,6 +108,7 @@ test("root fs routes remote placeholder stat/lstat/list/read through the remote 
   assert.deepEqual(listed.map((/** @type {{ name: string, type: string }} */ e) => [e.name, e.type]), [["a.ts", "file"], ["sub", "directory"]]);
   assert.equal(listed[0].target.targetKey, join(PLACEHOLDER, "src", "a.ts"));
   assert.equal(listed[0].size, 3);
+  assert.equal(String(listed[0].version), `remote:file:3:${posix.join(REMOTE_ROOT, "src", "a.ts")}`, "the remote version path is POSIX on every host platform");
 
   assert.equal(await fs.readText(target(join(PLACEHOLDER, "hello.md")), SIGNAL), "hello");
   const streamed = [];
@@ -253,4 +255,46 @@ test("root fs streamText maps async daemon failures to FS_IO_ERROR and preserves
   await assert.rejects(async () => {
     for await (const _chunk of await specific.fs.streamText(file, SIGNAL)) { /* consume */ }
   }, (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_NOT_TEXT" && error.cause === refusal);
+});
+
+test("remote workspace directory watch detects in-place child edits and cleans up its abort listener", async () => {
+  const { fs, router } = routerFixture();
+  const dir = target(join(PLACEHOLDER, "src"));
+  let childVersion = "v1";
+  router.statPath = /** @type {typeof router.statPath} */ (/** @type {unknown} */ (async (/** @type {string} */ local) => ({
+    location: remoteInfo(local),
+    path: posix.join(REMOTE_ROOT, "src"),
+    exists: true,
+    type: "directory",
+    version: "dir-v1",
+  })));
+  router.listDirectory = /** @type {typeof router.listDirectory} */ (/** @type {unknown} */ (async (/** @type {string} */ local) => ({
+    location: remoteInfo(local),
+    path: posix.join(REMOTE_ROOT, "src"),
+    entries: [{ name: "a.ts", type: "file", size: 5, version: childVersion }],
+  })));
+  const controller = new AbortController();
+  let changes = 0;
+  /** @type {() => void} */
+  let resolveChanged = () => {};
+  const changed = new Promise((resolve) => { resolveChanged = () => { resolve(undefined); }; });
+  const dispose = await fs.watch(dir, (/** @type {Error | undefined} */ error) => {
+    assert.equal(error, undefined);
+    changes += 1;
+    resolveChanged();
+  }, controller.signal);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 1, "the watch registers one abort listener");
+  // The directory stat and its own version do not change; only an existing
+  // child's metadata token moves (same size), the in-place edit case.
+  childVersion = "v2";
+  await Promise.race([
+    changed,
+    new Promise((_resolve, reject) => setTimeout(() => reject(new Error("remote directory watch missed the in-place child edit")), 2500)),
+  ]);
+  assert.equal(changes, 1);
+  await dispose();
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0, "dispose removes the abort listener");
+  controller.abort();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(changes, 1, "an abort after dispose cannot fire a stale poll");
 });

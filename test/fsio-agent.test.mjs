@@ -1015,6 +1015,35 @@ checks.push(["fail's structured-reason dialect maps the write denial and the pla
   assert.equal(plain.message, "input/output error", "the raw reason text is the message");
 }]);
 
+checks.push(["delete and move not-a-regular-file refusals map to FS_NOT_REGULAR_FILE", () => {
+  const fs = new DistroFs({ agent: fakeResident(), distro: DISTRO });
+  for (const op of ["delete", "move"]) {
+    const message = op === "delete" ? 'cannot delete "/dir": not a regular file' : 'cannot move "/dir": not a regular file';
+    /** @type {{ exitCode: number, stdout: Buffer, stderr: Buffer, reason?: string }} */
+    const structured = { exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(message), reason: "notdir" };
+    assert.equal(seamsOf(fs).fail(op, structured, "/dir").code, "FS_NOT_REGULAR_FILE", `${op}: protocol-7 notdir token with requireFile message`);
+    /** @type {{ exitCode: number, stdout: Buffer, stderr: Buffer, reason?: string }} */
+    const legacy = { exitCode: 1, stdout: Buffer.alloc(0), stderr: fsLine("notdir", message) };
+    assert.equal(seamsOf(fs).fail(op, legacy, "/dir").code, "FS_NOT_REGULAR_FILE", `${op}: legacy notdir token with requireFile message`);
+  }
+  // A genuine kernel ENOTDIR (a path component is not a directory) stays distinct.
+  /** @type {{ exitCode: number, stdout: Buffer, stderr: Buffer, reason?: string }} */
+  const enotdir = { exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from("Not a directory"), reason: "notdir" };
+  assert.equal(seamsOf(fs).fail("stat", enotdir, "/file/child").code, "FS_NOT_DIRECTORY");
+}]);
+
+checks.push(["a truncated batch reply fails closed instead of returning fewer records", async () => {
+  const fake = fakeResident({
+    caps: new Set(["batch"]),
+    fsb: async () => ({ exitCode: 0, stdout: Buffer.from(`OK 1|${b64("first")}\n`), stderr: Buffer.alloc(0) }),
+  });
+  const fs = new DistroFs({ agent: fake, distro: DISTRO });
+  await assert.rejects(
+    () => fs.batch([{ op: "stat", args: ["/a"] }, { op: "list", args: ["/a"] }], undefined),
+    (error) => codeOf(error) === "FS_IO_ERROR" && /expected 2 records, got 1/.test(/** @type {Error} */ (error).message),
+  );
+}]);
+
 checks.push(["listChildren's batched stat/list dialect maps every record shape", async () => {
   const target = fakeTarget("/dir");
   /** @param {string} stdout @param {string} code @param {RegExp} match */
@@ -1022,9 +1051,9 @@ checks.push(["listChildren's batched stat/list dialect maps every record shape",
     const fake = fakeResident({ fsb: async () => ({ exitCode: 0, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) }) });
     await assert.rejects(new DistroFs({ agent: fake, distro: DISTRO }).listChildren(target), (error) => /** @type {{ code?: string }} */ (error).code === code && match.test(/** @type {Error} */ (error).message));
   };
-  await rejects(`BAD 1|perm|${b64("permission denied")}\n`, "FS_PERMISSION_DENIED", /permission denied/);
-  await rejects(`BAD 1|notfound|${b64("no such directory")}\n`, "FS_NOT_FOUND", /not found/);
-  await rejects(`OK 1|${statRecord("f").toString("base64")}\n`, "FS_NOT_DIRECTORY", /not a directory/);
+  await rejects(`BAD 1|perm|${b64("permission denied")}\nOK 2|\n`, "FS_PERMISSION_DENIED", /permission denied/);
+  await rejects(`BAD 1|notfound|${b64("no such directory")}\nOK 2|\n`, "FS_NOT_FOUND", /not found/);
+  await rejects(`OK 1|${statRecord("f").toString("base64")}\nOK 2|\n`, "FS_NOT_DIRECTORY", /not a directory/);
   await rejects(`OK 1|${statRecord("d").toString("base64")}\nBAD 2|io|${b64("list failed")}\n`, "FS_IO_ERROR", /list failed/);
   await rejects(`OK 1|${statRecord("d").toString("base64")}\n`, "FS_IO_ERROR", /distro I\/O failure/);
   // The success arm: a directory stat and an empty listing answer no rows.

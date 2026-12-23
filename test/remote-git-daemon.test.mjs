@@ -36,6 +36,7 @@ async function waitFor(ready) {
 test("real daemon snapshots git worktree into private objects, diffs and reads blobs remotely", { skip }, async () => {
   const root = mkdtempSync(join(tmpdir(), "dsh-remote-git-"));
   let nonGit;
+  let transition;
   const ctx = new Context();
   /** @type {Set<import("node:child_process").ChildProcess>} */
   const children = new Set();
@@ -207,11 +208,40 @@ test("real daemon snapshots git worktree into private objects, diffs and reads b
     await git.disposeSnapshot(plainAfter.scratch, signal);
     assert.equal(existsSync(plainBefore.scratch), false);
     assert.equal(existsSync(plainAfter.scratch), false);
+
+    // A workspace that becomes (or stops being) a git repository during the
+    // turn must still diff: each snapshot is self-contained and no longer
+    // depends on a repository object directory the turn may delete.
+    transition = mkdtempSync(join(tmpdir(), "dsh-remote-transition-"));
+    writeFileSync(join(transition, "a.txt"), "one\n");
+    const transitionRecorder = new RemoteChangeRecorder(git);
+    const nonGitBaseline = await transitionRecorder.begin(transition, signal);
+    execFileSync("git", ["init", "-q"], { cwd: transition });
+    execFileSync("git", ["config", "user.email", "test@example.invalid"], { cwd: transition });
+    execFileSync("git", ["config", "user.name", "test"], { cwd: transition });
+    writeFileSync(join(transition, "a.txt"), "two\n");
+    const becameGit = await transitionRecorder.finish(transition, nonGitBaseline, signal);
+    assert.deepEqual(becameGit.entries.map((entry) => entry.path), ["a.txt"]);
+    await transitionRecorder.dispose(becameGit, signal);
+    execFileSync("git", ["add", "."], { cwd: transition });
+    execFileSync("git", ["-c", "core.fsmonitor=false", "commit", "-qm", "two"], { cwd: transition });
+    writeFileSync(join(transition, "a.txt"), "three\n");
+    const gitBaseline = await transitionRecorder.begin(transition, signal);
+    rmSync(join(transition, ".git"), { recursive: true, force: true });
+    writeFileSync(join(transition, "a.txt"), "four\n");
+    const stoppedGit = await transitionRecorder.finish(transition, gitBaseline, signal);
+    assert.deepEqual(stoppedGit.entries.map((entry) => entry.path), ["a.txt"]);
+    const stoppedEntry = stoppedGit.entries[0];
+    assert.ok(stoppedEntry !== undefined);
+    const stoppedBefore = await transitionRecorder.content(transition, stoppedGit, stoppedEntry, "before", { maxBytes: 1024, signal });
+    assert.equal(stoppedBefore.kind === "text" ? stoppedBefore.text : "", "three\n", "the git baseline blob survives the removed .git");
+    await transitionRecorder.dispose(stoppedGit, signal);
   } finally {
     await ctx.fiber.dispose();
     for (const child of children) child.kill("SIGTERM");
     rmSync(root, { recursive: true, force: true });
     for (const suffix of ["fsmonitor", "filter", "hook"]) rmSync(`${join(root, "..", `${basename(root)}-pwned`)}-${suffix}`, { force: true });
     if (nonGit !== undefined) rmSync(nonGit, { recursive: true, force: true });
+    if (transition !== undefined) rmSync(transition, { recursive: true, force: true });
   }
 });

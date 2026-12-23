@@ -49,6 +49,8 @@ function makeGit(overrides = {}, argvs = [], fsOverrides = {}) {
     if (cmd.includes("config --file")) return ok();
     if (cmd.includes("add --all")) return ok();
     if (cmd.includes("write-tree")) return ok(`${TREE}\n`);
+    if (cmd.includes("update-ref")) return ok();
+    if (cmd.includes("repack")) return ok();
     if (cmd.includes("diff-tree")) return ok("");
     if (cmd.includes("cat-file -s")) return ok("0\n");
     if (cmd.includes("cat-file blob")) return ok("");
@@ -84,7 +86,18 @@ function makeGit(overrides = {}, argvs = [], fsOverrides = {}) {
       };
     },
   };
-  return { git: new RemoteGitSnapshots(/** @type {any} */ (registry), "wsl-test"), defined, argvs };
+  const env = { signal: SIGNAL, exec, fs };
+  return {
+    git: new RemoteGitSnapshots(/** @type {any} */ (registry), "wsl-test"),
+    defined,
+    argvs,
+    /** @param {number} index @param {any} args */
+    run: (index, args) => {
+      const entry = defined[index];
+      if (entry === undefined) throw new Error("no runner defined at that index");
+      return entry.fn(args, env);
+    },
+  };
 }
 
 test("snapshot returns private locations for git, non-git and absolute object paths", async () => {
@@ -329,4 +342,26 @@ test("snapshot rejects an unusable workspaceRoot before calling the execution ho
   const { git } = makeGit({}, argvs);
   await assert.rejects(() => git.snapshot("", SIGNAL));
   assert.deepEqual(argvs, []);
+});
+
+test("read runners validate gitdir and object paths before interpolating them into env", async () => {
+  const repo = makeGit();
+  const badGitDir = "/tmp/dsh-wsl-snapshot-a..b/gitdir";
+  const goodObjects = `${SCRATCH}/gitdir/objects`;
+  const badObjects = "/tmp/dsh-wsl-snapshot-a..b/objects";
+  const diffBase = { root: ROOT, beforeGitDir: `${SCRATCH}/gitdir`, beforeObjects: goodObjects, afterObjects: goodObjects, beforeTree: TREE, afterTree: TREE };
+  const blobBase = { root: ROOT, gitDir: `${SCRATCH}/gitdir`, objects: goodObjects, oid: OID, maxBytes: 10 };
+  const locateBase = { root: ROOT, gitDir: `${SCRATCH}/gitdir`, objects: goodObjects, tree: TREE, path: "a.txt" };
+  await assert.rejects(() => repo.run(1, { ...diffBase, beforeGitDir: badGitDir }), /gitdir must be a private/u);
+  await assert.rejects(() => repo.run(2, { ...blobBase, gitDir: badGitDir }), /gitdir must be a private/u);
+  await assert.rejects(() => repo.run(3, { ...locateBase, gitDir: badGitDir }), /gitdir must be a private/u);
+  await assert.rejects(() => repo.run(1, { ...diffBase, afterObjects: badObjects }), /object directories must be private/u);
+  await assert.rejects(() => repo.run(2, { ...blobBase, objects: badObjects }), /object directory must be/u);
+  await assert.rejects(() => repo.run(3, { ...locateBase, objects: badObjects }), /object directory must be/u);
+  // The host-side entry points reject the same dot-dot paths before dispatch.
+  const before = { root: ROOT, gitDir: badGitDir, objects: goodObjects, scratch: SCRATCH, tree: TREE };
+  const after = { ...before, gitDir: `${SCRATCH}/gitdir` };
+  await assert.rejects(() => repo.git.diffTrees(ROOT, before, after, SIGNAL), /must be a private/u);
+  await assert.rejects(() => repo.git.blobText(ROOT, { ...after, objects: badObjects }, OID, 10, SIGNAL), /object directory must be/u);
+  await assert.rejects(() => repo.git.findBlob(ROOT, { ...after, objects: badObjects }, "a.txt", SIGNAL), /object directory must be/u);
 });

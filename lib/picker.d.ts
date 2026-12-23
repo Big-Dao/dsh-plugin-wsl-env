@@ -146,6 +146,12 @@ export declare class WslDirectoryPicker extends DirectoryPicker {
     } | undefined;
     /** Per-distro Linux home, resolved once (a distro's default user does not change under a running session). */
     homeCache: Map<string, string>;
+    /** Per-drive metadata probe; tests replace it to model hung or failing shares. */
+    driveProbe: (path: string) => Promise<unknown>;
+    /** Per-drive probe deadline in milliseconds. */
+    driveProbeTimeoutMs: number;
+    /** Maximum number of drive probes in flight at once. */
+    driveProbeConcurrency: number;
     /**
      * @param ctx - the owning context.
      * @param config - the resolved {@link WslDirectoryPicker.Config}.
@@ -216,7 +222,7 @@ export declare class WslDirectoryPicker extends DirectoryPicker {
      *
      * @returns the drive listing.
      */
-    driveLevel(): Promise<DirectoryListing>;
+    driveLevel(signal?: AbortSignal): Promise<DirectoryListing>;
     /**
      * Breadcrumb rows for a level: the category root, its world, then the path.
      *
@@ -275,6 +281,17 @@ export declare class WslDirectoryPicker extends DirectoryPicker {
      * @throws DirectoryPickerError with code `directory-exists` or `directory-create-failed`.
      */
     createDirectory(path: string, name: string): Promise<string>;
+    /**
+     * Whether one distro path exists, checked with a status-only probe instead
+     * of parsing the localized text `mkdir` prints. Failure to answer reads as
+     * "does not exist"; a missing command is genuinely not an existing target.
+     *
+     * @param distro - the distro to probe.
+     * @param linuxParent - the parent directory for the command's cwd.
+     * @param linuxTarget - the absolute Linux path to check.
+     * @returns true when `stat` reports the path present.
+     */
+    private distroTargetExists;
     /**
      * Create one child directory inside the distro — the resident agent's
      * `mkdir` when it is up, a one-shot `wsl.exe --exec mkdir` when it is out;

@@ -21,12 +21,21 @@
   var POLICY_PATH = "/api/wsl-env/policy";
   var OPEN_IN_APP_PATH = "/api/wsl-env/open-in-app";
   var WINDOWS_PATHS_PATH = "/api/wsl-env/windows-paths";
+  var MIGRATIONS_PATH = "/api/wsl-env/migrations";
+  var REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
   var PANEL_ID = "wsl-env";
   var PANEL_ORDER = 25;
   var AUTO_PRESET_ENTRY = "auto-preset";
   var WINDOWS_FIELD = "windowsWorkspaces";
   var WSL_WINDOWS_FIELD = "wslWindowsWorkspaces";
   var UNC_RE = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(?:\\([\s\S]*))?$/i;
+  var wslUncToHost = (value) => {
+    const match = UNC_RE.exec(String(value));
+    if (!match?.[1]) return void 0;
+    const rest = (match[2] ?? "").replace(/\\/g, "/").replace(/^\/+|\/+$/gu, "");
+    if (rest.length === 0) return void 0;
+    return { host: `wsl-${match[1]}`, remoteCwd: `/${rest.split("/").filter(Boolean).join("/")}` };
+  };
   var IN_FLIGHT = /* @__PURE__ */ new Set(["checking", "fullChecking", "repairing", "installing", "systemFixing", "refreshing"]);
   var service = (ctx, name) => {
     try {
@@ -4844,6 +4853,61 @@
       negativeUntil.clear();
       failureUntil.clear();
     };
+  }
+
+  // client/workspace-conversion.js
+  var migrationStatus = async (ctx) => {
+    try {
+      const response = await fetch(MIGRATIONS_PATH);
+      if (!response.ok) return void 0;
+      const body = (
+        /** @type {unknown} */
+        await response.json()
+      );
+      return body !== null && typeof body === "object" && /** @type {{ ok?: unknown }} */
+      body.ok === true ? (
+        /** @type {{ defaultMode?: string, officialBundleAvailable?: boolean }} */
+        body
+      ) : void 0;
+    } catch {
+      return void 0;
+    }
+  };
+  function installWorkspaceConversion(ctx) {
+    const workspaces = rawService(service(ctx, "workspaces"));
+    if (workspaces === void 0 || workspaces === null || typeof workspaces !== "object") return () => {
+    };
+    if (typeof Reflect.get(workspaces, "create") !== "function") return () => {
+    };
+    const original = Reflect.get(workspaces, "create");
+    const wrapped = async (input) => {
+      if (input === null || typeof input !== "object" || typeof Reflect.get(input, "path") !== "string") {
+        return original.call(workspaces, input);
+      }
+      const path = Reflect.get(input, "path");
+      if (typeof path !== "string" || !wslUncToHost(path)) return original.call(workspaces, input);
+      const status = await migrationStatus(ctx);
+      if (status !== void 0 && (status.defaultMode === "a" || status.officialBundleAvailable !== true)) {
+        return original.call(workspaces, input);
+      }
+      const target = wslUncToHost(path);
+      if (target === void 0) return original.call(workspaces, input);
+      const response = await fetch(REMOTE_WORKSPACE_ENTRY_PATH, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(target)
+      });
+      const body = (
+        /** @type {{ path?: unknown, error?: unknown } | null} */
+        await response.json().catch(() => ({}))
+      );
+      if (!response.ok || body === null || typeof body !== "object" || typeof body.path !== "string") {
+        throw new Error(typeof body?.error === "string" ? body.error : `could not create a Layer B workspace for ${path}`);
+      }
+      return original.call(workspaces, { ...input, path: body.path });
+    };
+    return replaceMethod(workspaces, "create", wrapped) ?? (() => {
+    });
   }
 
   // node_modules/.pnpm/mdast-util-to-string@4.0.0/node_modules/mdast-util-to-string/lib/index.js
@@ -12257,6 +12321,9 @@
           });
           ctx.inject(["sessions", "remote:workspaceFiles", "workspaces", "remote:desktopFiles", "resources"], (scope) => {
             scope.effect(() => installRemoteWorkspaceDisplay(ctx), "wsl-env: remote workspace path display");
+          });
+          ctx.inject(["workspaces", "remote:execHostOption"], (scope) => {
+            scope.effect(() => installWorkspaceConversion(ctx), "wsl-env: transparent Layer B workspace conversion");
           });
           ctx.inject(["contextMenus", "sessions"], (scope) => {
             scope.effect(() => scope.contextMenus.register({

@@ -72,6 +72,7 @@ import { createPresetConsent } from "./preset-consent.js";
 import { registerDirectoryFlow } from "./directory-flow.js";
 import { createRemoteWorkspaceEntry } from "./remote-workspace-entry.js";
 import { installRemoteWorkspaceDisplay } from "./remote-workspace-display.js";
+import { installWorkspaceConversion } from "./workspace-conversion.js";
 import { createWindowsPathsPreview } from "./windows-paths.js";
 
 platform.window.__ModuleLoader__.load({
@@ -212,6 +213,11 @@ platform.window.__ModuleLoader__.load({
       });
       ctx.inject(["sessions", "remote:workspaceFiles", "workspaces", "remote:desktopFiles", "resources"], (scope) => {
         scope.effect(() => installRemoteWorkspaceDisplay(ctx), "wsl-env: remote workspace path display");
+      });
+      // Adding a WSL folder transparently becomes a Layer B placeholder when
+      // the official execution host is present and the Host row runs in B.
+      ctx.inject(["workspaces", "remote:execHostOption"], (scope) => {
+        scope.effect(() => installWorkspaceConversion(ctx), "wsl-env: transparent Layer B workspace conversion");
       });
       // Session-header menu: open a distro workspace in VS Code through
       // Remote-WSL. The shipped "Open in app" item launches the same editor,

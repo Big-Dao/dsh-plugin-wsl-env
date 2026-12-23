@@ -600,6 +600,97 @@ test("the official remote-workspace entry replaces the plugin entry only when cr
     "an older execHostOption without createWorkspace keeps the plugin fallback");
 });
 
+test("adding a WSL UNC workspace is converted to a Layer B placeholder", async () => {
+  const { module: client, sandbox } = loadClient();
+  /** @type {Array<{ path: string }>} */
+  const created = [];
+  sandbox.fetch = async (/** @type {string} */ url) => {
+    if (url === "/api/wsl-env/migrations") {
+      return new Response(JSON.stringify({ ok: true, defaultMode: "b", officialBundleAvailable: true, journal: null }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url === "/api/wsl-env/remote-workspaces") {
+      return new Response(JSON.stringify({ path: "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\abc\\proj" }), { status: 201, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ error: `unexpected ${String(url)}` }), { status: 500, headers: { "content-type": "application/json" } });
+  };
+  const workspaces = {
+    list: { getSnapshot: () => ({ phase: "ready", items: [] }), subscribe: () => () => {} },
+    create: async (/** @type {{ path: string }} */ input) => { created.push(input); return { workspaceId: "ws-new", path: input.path }; },
+  };
+  const harness = makeCtx({ services: { "remote:execHostOption": { createWorkspace: async () => ({ ok: true }) }, workspaces } });
+  client.apply(harness.ctx);
+  await harness.ctx.get("workspaces").create({ path: WSL });
+  assert.equal(created.length, 1);
+  assert.match(created[0]?.path ?? "", /client-ui-exec-host\\workspaces/u);
+
+  created.length = 0;
+  await harness.ctx.get("workspaces").create({ path: WINDOWS });
+  assert.equal(created[0]?.path, WINDOWS, "non-WSL paths are untouched");
+});
+
+test("defaultMode a keeps the WSL UNC path", async () => {
+  const { module: client, sandbox } = loadClient();
+  /** @type {Array<{ path: string }>} */
+  const created = [];
+  sandbox.fetch = async (/** @type {string} */ url) => {
+    if (url === "/api/wsl-env/migrations") {
+      return new Response(JSON.stringify({ ok: true, defaultMode: "a", officialBundleAvailable: true, journal: null }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error(`unexpected ${String(url)}`);
+  };
+  const workspaces = {
+    list: { getSnapshot: () => ({ phase: "ready", items: [] }), subscribe: () => () => {} },
+    create: async (/** @type {{ path: string }} */ input) => { created.push(input); return { workspaceId: "ws-new", path: input.path }; },
+  };
+  const harness = makeCtx({ services: { "remote:execHostOption": { createWorkspace: async () => ({ ok: true }) }, workspaces } });
+  client.apply(harness.ctx);
+  await harness.ctx.get("workspaces").create({ path: WSL });
+  assert.equal(created[0]?.path, WSL);
+});
+
+test("an unavailable official bundle keeps the WSL UNC path", async () => {
+  const { module: client, sandbox } = loadClient();
+  /** @type {Array<{ path: string }>} */
+  const created = [];
+  sandbox.fetch = async (/** @type {string} */ url) => {
+    if (url === "/api/wsl-env/migrations") {
+      return new Response(JSON.stringify({ ok: true, defaultMode: "b", officialBundleAvailable: false, journal: null }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error(`unexpected ${String(url)}`);
+  };
+  const workspaces = {
+    list: { getSnapshot: () => ({ phase: "ready", items: [] }), subscribe: () => () => {} },
+    create: async (/** @type {{ path: string }} */ input) => { created.push(input); return { workspaceId: "ws-new", path: input.path }; },
+  };
+  const harness = makeCtx({ services: { "remote:execHostOption": { createWorkspace: async () => ({ ok: true }) }, workspaces } });
+  client.apply(harness.ctx);
+  await harness.ctx.get("workspaces").create({ path: WSL });
+  assert.equal(created[0]?.path, WSL);
+});
+
+test("a failed Layer B placeholder creation rejects instead of falling back to A", async () => {
+  const { module: client, sandbox } = loadClient();
+  /** @type {Array<{ path: string }>} */
+  const created = [];
+  sandbox.fetch = async (/** @type {string} */ url) => {
+    if (url === "/api/wsl-env/migrations") {
+      return new Response(JSON.stringify({ ok: true, defaultMode: "b", officialBundleAvailable: true, journal: null }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url === "/api/wsl-env/remote-workspaces") {
+      return new Response(JSON.stringify({ error: "no WSL host is ready" }), { status: 503, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ error: `unexpected ${String(url)}` }), { status: 500, headers: { "content-type": "application/json" } });
+  };
+  const workspaces = {
+    list: { getSnapshot: () => ({ phase: "ready", items: [] }), subscribe: () => () => {} },
+    create: async (/** @type {{ path: string }} */ input) => { created.push(input); return { workspaceId: "ws-new", path: input.path }; },
+  };
+  const harness = makeCtx({ services: { "remote:execHostOption": { createWorkspace: async () => ({ ok: true }) }, workspaces } });
+  client.apply(harness.ctx);
+  await assert.rejects(harness.ctx.get("workspaces").create({ path: WSL }), /no WSL host is ready/u);
+  assert.equal(created.length, 0, "no Layer A workspace is created behind the failure");
+});
+
 test("the remote-workspace distro dropdown paints its options with the app palette", async () => {
   const { module: client, sandbox } = loadClient();
   sandbox.fetch = async (/** @type {string} */ url) => {

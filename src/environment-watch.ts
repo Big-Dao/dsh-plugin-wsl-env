@@ -45,49 +45,117 @@ export interface EnvironmentMergeReport {
   summary?: Record<string, number>;
 }
 
-const CONFINED_HANDLES_SYMBOL = Symbol.for("dsh-plugin-wsl-env.confinedHandles");
+/** Global symbol under which the refcounted confined-handle Map lives on `execHosts`. */
+export const CONFINED_HANDLES_SYMBOL = Symbol.for("dsh-plugin-wsl-env.confinedHandles");
+
+const CORDIS_ORIGINAL_SYMBOL = Symbol.for("cordis.original");
 
 /**
- * Read or initialize the confined-handles set stored directly on the underlying
- * `execHosts` service (traversing Cordis service proxies cleanly).
+ * Traverse Cordis `createTraceable` proxies to the underlying service instance so
+ * writers and readers in different scopes or HMR module copies share one Map.
  */
-function confinedHandleSet(execHosts: object, create: boolean): Set<string> | undefined {
-  const carrier = execHosts as Record<symbol, Set<string> | undefined>;
-  let handles = carrier[CONFINED_HANDLES_SYMBOL];
-  if (handles === undefined && create) {
-    handles = new Set<string>();
-    try {
-      Object.defineProperty(execHosts, CONFINED_HANDLES_SYMBOL, {
-        value: handles,
-        enumerable: false,
-        configurable: true,
-        writable: true,
-      });
-    } catch {
-      carrier[CONFINED_HANDLES_SYMBOL] = handles;
-    }
+function unwrapCordisTarget(value: object): object {
+  let current = value;
+  for (let depth = 0; depth < 16; depth += 1) {
+    const next = (current as Record<symbol, unknown>)[CORDIS_ORIGINAL_SYMBOL];
+    if ((typeof next !== "object" && typeof next !== "function") || next === null || next === current) break;
+    current = next;
   }
-  return handles;
+  return current;
+}
+
+/**
+ * Read or initialize the refcounted confined-handle Map stored on the unwrapped
+ * `execHosts` service. Legacy non-Map values (from a pre-refcount module copy)
+ * are ignored rather than written through.
+ */
+function confinedHandleMap(execHosts: object, create: boolean): Map<string, number> | undefined {
+  const target = unwrapCordisTarget(execHosts);
+  const carrier = target as Record<symbol, unknown>;
+  const existing = carrier[CONFINED_HANDLES_SYMBOL];
+  if (existing instanceof Map) return existing as Map<string, number>;
+  if (!create) return undefined;
+  const handles = new Map<string, number>();
+  try {
+    Object.defineProperty(target, CONFINED_HANDLES_SYMBOL, {
+      value: handles,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    return handles;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Mark one `ctx.execHosts` handle as served by a confined WSL transport with
+ * reference counting, so overlapping registrations (an outgoing HMR row and
+ * its replacement) keep the handle marked until every registrant disposes.
+ *
+ * @param execHosts - the live `ctx.execHosts` service object (or its Cordis proxy).
+ * @param handle - string handle registered on `execHosts`.
+ * @returns idempotent disposer releasing only this call's reference.
+ */
+export function addConfinedHandle(execHosts: object, handle: string): () => void {
+  const handles = confinedHandleMap(execHosts, true);
+  if (handles === undefined) return () => {};
+  handles.set(handle, (handles.get(handle) ?? 0) + 1);
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    const count = handles.get(handle) ?? 0;
+    if (count <= 1) handles.delete(handle);
+    else handles.set(handle, count - 1);
+    if (handles.size === 0) {
+      const target = unwrapCordisTarget(execHosts);
+      if ((target as Record<symbol, unknown>)[CONFINED_HANDLES_SYMBOL] === handles) {
+        try {
+          delete (target as Record<symbol, unknown>)[CONFINED_HANDLES_SYMBOL];
+        } catch {
+          // An empty Map left on a non-configurable property is harmless.
+        }
+      }
+    }
+  };
+}
+
+/**
+ * Snapshot of the handles currently marked confined on `execHosts`.
+ *
+ * @param execHosts - the live `ctx.execHosts` service object (or its Cordis proxy).
+ * @returns a fresh set of handles whose confined reference count is positive.
+ */
+export function confinedWslHandles(execHosts: object): Set<string> {
+  const handles = confinedHandleMap(execHosts, false);
+  return handles === undefined ? new Set<string>() : new Set(handles.keys());
+}
+
+/**
+ * Whether `handle` currently carries a positive confined reference on `execHosts`.
+ *
+ * @param execHosts - the live `ctx.execHosts` service object (or its Cordis proxy).
+ * @param handle - handle to test.
+ * @returns true while at least one live registration marks it confined.
+ */
+export function isConfinedWslHandle(execHosts: object, handle: string): boolean {
+  return confinedHandleMap(execHosts, false)?.has(handle) ?? false;
 }
 
 /**
  * Mark one `ctx.execHosts` handle as served by a confined WSL transport so
  * the in-app doctor can report `environment.confined` when every registered
- * handle is confined.
+ * handle is confined. References are counted per registration so an outgoing
+ * HMR row's disposer never clears a replacement row's marker.
  *
  * @param execHosts - the live `ctx.execHosts` service object.
  * @param handle - string handle registered on `execHosts`.
- * @returns idempotent disposer removing `handle` on teardown.
+ * @returns idempotent disposer releasing `handle`'s reference on teardown.
  */
 export function markConfinedWslEnvironment(execHosts: object, handle: string): () => void {
-  const handles = confinedHandleSet(execHosts, true);
-  handles?.add(handle);
-  let active = true;
-  return () => {
-    if (!active) return;
-    active = false;
-    handles?.delete(handle);
-  };
+  return addConfinedHandle(execHosts, handle);
 }
 
 /**
@@ -105,7 +173,7 @@ export function environmentSnapshot(ctx: EnvironmentWatchContext): EnvironmentWa
   if (typeof lookup !== "function") return { mounted: false };
   let value: unknown;
   try {
-    value = lookup("execHosts");
+    value = lookup.call(ctx, "execHosts");
   } catch {
     // A context that refuses the read contributes no evidence, exactly as an
     // absent service does; the doctor reports only what it could observe.
@@ -113,7 +181,7 @@ export function environmentSnapshot(ctx: EnvironmentWatchContext): EnvironmentWa
   }
   if (value === undefined || value === null) return { mounted: false };
   if (typeof value !== "object") return { mounted: true };
-  const marked = confinedHandleSet(value, false) ?? new Set<string>();
+  const marked = confinedHandleMap(value, false);
   const confinedHandles = new Set<string>();
   const unconfinedHandles: string[] = [];
   const registry = value as { list?: () => unknown[] };
@@ -124,7 +192,7 @@ export function environmentSnapshot(ctx: EnvironmentWatchContext): EnvironmentWa
         for (const item of listed) {
           const handle = String((item as { handle?: unknown })?.handle ?? "");
           if (handle.length === 0) continue;
-          if (marked.has(handle)) confinedHandles.add(handle);
+          if (marked?.has(handle) === true) confinedHandles.add(handle);
           else unconfinedHandles.push(handle);
         }
       }
@@ -132,8 +200,8 @@ export function environmentSnapshot(ctx: EnvironmentWatchContext): EnvironmentWa
       // Fall back to the marked handle set alone when `list()` throws.
     }
   }
-  if (confinedHandles.size === 0 && unconfinedHandles.length === 0) {
-    for (const handle of marked) confinedHandles.add(handle);
+  if (confinedHandles.size === 0 && unconfinedHandles.length === 0 && marked !== undefined) {
+    for (const handle of marked.keys()) confinedHandles.add(handle);
   }
   return {
     mounted: true,

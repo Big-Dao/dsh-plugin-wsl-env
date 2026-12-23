@@ -47,7 +47,7 @@ export interface WslExecHostWorkspaceGuardOptions {
  * the selection and non-WSL hosts pass through unchanged.
  *
  * @param options - service, Session workspace and confined-handle lookups.
- * @returns disposer restoring the original method if still wrapped.
+ * @returns disposer removing this guard from the method's wrapper stack.
  */
 export declare function installWslExecHostWorkspaceGuard(options: WslExecHostWorkspaceGuardOptions): () => void;
 export declare const name = "exec-host-workspace-guard";

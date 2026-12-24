@@ -91,6 +91,8 @@ jobs:
     env:
       # Harness compatibility floor; keep in step with docs/PEER-PARITY.md.
       DSH_OFFICIAL_HARNESS_VERSION: "0.4.0-alpha.1"
+      # The 0.4.0 alpha line is published on the CDN's develop channel.
+      DSH_OFFICIAL_HARNESS_CHANNEL: "develop"
       DSH_WSL_ENV_DISTRO: ${{ vars.DSH_WSL_ENV_DISTRO || 'Ubuntu-24.04' }}
       DSH_WSL_ENV_PROFILE: ${{ vars.DSH_WSL_ENV_PROFILE || 'wsl' }}
     steps:
@@ -458,6 +460,7 @@ jobs:
       contents: read
     env:
       DSH_OFFICIAL_HARNESS_VERSION: "0.4.0-alpha.1"
+      DSH_OFFICIAL_HARNESS_CHANNEL: "develop"
       DSH_WSL_ENV_DISTRO: ${{ vars.DSH_WSL_ENV_DISTRO || 'Ubuntu-24.04' }}
       DSH_WSL_ENV_PROFILE: ${{ vars.DSH_WSL_ENV_PROFILE || 'wsl' }}
     steps:

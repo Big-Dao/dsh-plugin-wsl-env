@@ -21,7 +21,9 @@ Post-release gate: 每个 stable/next tag 在 registry 传播后
   打包会把随包 shell 脚本打成 0644）；同一个 `.tgz` 作为 `candidate-package` 产
   物上传，Windows smoke 与 publish 均使用这份字节，不重新打包。
 - 官方 Harness 安装包从官方 CDN 的精确版本路径解析
-  （`download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-<version>-win-x64.exe`）；
+  （`download.deepseek.com/dsh-desk/bin/win-x64/<channel>/deepseek-harness-<version>-win-x64.exe`，
+  通道由 `DSH_OFFICIAL_HARNESS_CHANNEL` 指定；smoke 默认 `stable`，release 工作流在
+  0.4 alpha 线发布期间固定为 `develop`）；
   CDN 不提供官方 checksum，smoke 记录下载文件的 sha256 作为证据而非比对。
   执行前还校验 Authenticode：签名状态必须为 `Valid`，签署者 CN 必须是
   `Hangzhou DeepSeek Artificial Intelligence Co., Ltd.`（可用

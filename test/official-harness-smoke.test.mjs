@@ -38,6 +38,8 @@ test("validateEnv requires every input and rejects unsafe names", () => {
   }
   assert.ok(validateEnv({ ...goodEnv, DSH_WSL_ENV_DISTRO: "a;b" }).length > 0);
   assert.ok(validateEnv({ ...goodEnv, DSH_WSL_ENV_PROFILE: "../x" }).length > 0);
+  assert.ok(validateEnv({ ...goodEnv, DSH_OFFICIAL_HARNESS_CHANNEL: "beta" }).length > 0);
+  assert.deepEqual(validateEnv({ ...goodEnv, DSH_OFFICIAL_HARNESS_CHANNEL: "develop" }), []);
 });
 
 test("missing env and non-Windows are NOT RUN, never success", async () => {
@@ -52,6 +54,9 @@ test("installerUrl builds the exact CDN path and strips the v prefix", () => {
   const plain = installerUrl("v0.2.2");
   assert.equal(plain.name, "deepseek-harness-0.2.2-win-x64.exe");
   assert.equal(plain.url, `${CDN_BASE}/deepseek-harness-0.2.2-win-x64.exe`);
+  const alpha = installerUrl("0.4.0-alpha.1", "develop");
+  assert.equal(alpha.url, "https://download.deepseek.com/dsh-desk/bin/win-x64/develop/deepseek-harness-0.4.0-alpha.1-win-x64.exe");
+  assert.throws(() => installerUrl("0.2.2", "beta"), /unsupported official CDN channel/u);
 });
 
 test("resolveInstaller resolves the versioned CDN object and fails when absent", async () => {
@@ -67,6 +72,11 @@ test("resolveInstaller resolves the versioned CDN object and fails when absent",
   assert.equal(ok.sha256, "");
   assert.equal(ok.checksumUrl, "");
   await assert.rejects(resolveInstaller("9.9.9", async () => ({ ok: false, status: 404 })), /HTTP 404/);
+  const alpha = await resolveInstaller("0.4.0-alpha.1", async (/** @type {string} */ url) => {
+    assert.match(url, /\/develop\/deepseek-harness-0\.4\.0-alpha\.1-win-x64\.exe$/u);
+    return { ok: true, status: 200 };
+  }, "develop");
+  assert.match(alpha.url, /\/develop\//u);
 });
 
 test("uncFor spells distro paths the plugin's UNC parser accepts", () => {

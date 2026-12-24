@@ -25,7 +25,9 @@ export const RESULTS_FILE = join(ROOT, "test", "probe", ".scratch", "official-ha
  * Release evidence uses the published stable channel.
  */
 export const CDN_CHANNEL = "stable";
-export const CDN_BASE = `https://download.deepseek.com/dsh-desk/bin/win-x64/${CDN_CHANNEL}`;
+export const CDN_CHANNELS = /** @type {const} */ (["stable", "develop", "nightly"]);
+export const CDN_ROOT = "https://download.deepseek.com/dsh-desk/bin/win-x64";
+export const CDN_BASE = `${CDN_ROOT}/${CDN_CHANNEL}`;
 export const PACKAGE_NAME = "dsh-plugin-wsl-env";
 /**
  * The signer the official Windows installer is expected to carry. The CDN
@@ -64,6 +66,9 @@ export function validateEnv(env) {
   if (env.DSH_OFFICIAL_HARNESS_VERSION && !/^v?\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(env.DSH_OFFICIAL_HARNESS_VERSION)) {
     problems.push("DSH_OFFICIAL_HARNESS_VERSION is not an exact version");
   }
+  if (env.DSH_OFFICIAL_HARNESS_CHANNEL && !CDN_CHANNELS.includes(/** @type {any} */ (env.DSH_OFFICIAL_HARNESS_CHANNEL))) {
+    problems.push("DSH_OFFICIAL_HARNESS_CHANNEL must be stable, develop or nightly");
+  }
   return problems;
 }
 
@@ -89,12 +94,14 @@ function defaultProbe(exe) {
  * fixed `latest` alias resolves to a different version over time, so only this
  * exact-version path is usable as release evidence.
  * @param {string} version - exact version, with or without a leading `v`.
+ * @param {string} [channel] - CDN channel (`stable` by default).
  * @returns {{ name: string, url: string }} the installer file name and its URL.
  */
-export function installerUrl(version) {
+export function installerUrl(version, channel = CDN_CHANNEL) {
+  if (!CDN_CHANNELS.includes(/** @type {any} */ (channel))) throw new Error(`unsupported official CDN channel "${channel}"`);
   const bare = version.replace(/^v/, "");
   const name = `deepseek-harness-${bare}-win-x64.exe`;
-  return { name, url: `${CDN_BASE}/${name}` };
+  return { name, url: `${CDN_ROOT}/${channel}/${name}` };
 }
 
 /**
@@ -104,9 +111,10 @@ export function installerUrl(version) {
  * verification only where an official checksum exists).
  * @param {string} version
  * @param {Fetch} [fetchImpl]
+ * @param {string} [channel] - CDN channel (`stable` by default).
  */
-export async function resolveInstaller(version, fetchImpl = /** @type {Fetch} */ (fetch)) {
-  const { name, url } = installerUrl(version);
+export async function resolveInstaller(version, fetchImpl = /** @type {Fetch} */ (fetch), channel = CDN_CHANNEL) {
+  const { name, url } = installerUrl(version, channel);
   const res = await fetchImpl(url, {
     method: "HEAD",
     headers: { "User-Agent": "dsh-plugin-wsl-env-smoke" },
@@ -180,7 +188,8 @@ export async function run(env = process.env, platform = process.platform) {
   const problems = validateEnv(env);
   if (problems.length > 0) return fail("inputs", problems.join("; "), "NOT RUN");
   if (platform !== "win32") return fail("platform", "official Desktop smoke requires Windows", "NOT RUN");
-  rows.push(["PASS", "inputs", `harness ${env.DSH_OFFICIAL_HARNESS_VERSION}, distro ${env.DSH_WSL_ENV_DISTRO}, profile ${env.DSH_WSL_ENV_PROFILE}`]);
+  const channel = String(env.DSH_OFFICIAL_HARNESS_CHANNEL ?? CDN_CHANNEL);
+  rows.push(["PASS", "inputs", `harness ${env.DSH_OFFICIAL_HARNESS_VERSION}, channel ${channel}, distro ${env.DSH_WSL_ENV_DISTRO}, profile ${env.DSH_WSL_ENV_PROFILE}`]);
   // Runner and workflow identity so the results file is attributable when read
   // back from an artifact (the evidence contract in the probe gate design).
   rows.push([
@@ -201,7 +210,7 @@ export async function run(env = process.env, platform = process.platform) {
 
   let installer;
   try {
-    installer = await resolveInstaller(String(env.DSH_OFFICIAL_HARNESS_VERSION));
+    installer = await resolveInstaller(String(env.DSH_OFFICIAL_HARNESS_VERSION), undefined, channel);
   } catch (err) {
     return fail("installer-resolution", errMessage(err));
   }

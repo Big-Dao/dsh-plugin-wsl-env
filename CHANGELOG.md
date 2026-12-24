@@ -129,6 +129,11 @@ sandbox, filesystem, terminal, release and doctor surfaces.
   and browser coverage for the access prompt, remote-workspace display adapter,
   Windows path store, mode routes and sandbox provider; the Arch Linux Electron
   container test primes the pacman index before exercising the installers.
+- **Official Harness release smoke targets the channel that publishes the
+  pinned build.** `0.4.0-alpha.1` is served from the CDN's `develop` channel;
+  the candidate and post-release smoke jobs now pass
+  `DSH_OFFICIAL_HARNESS_CHANNEL: "develop"` while `stable` remains the script
+  default.
 - **Layer B migration durability and compatibility (final review).** Each
   candidate is durably journaled as `pending` with its `before`, `after`,
   environment, host and remote cwd before `setResources` runs; a crash or a

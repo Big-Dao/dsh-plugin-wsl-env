@@ -1,6 +1,6 @@
 import type { AgentStatus } from "./agent.js";
 import { sharedAgent } from "./agent-shared.js";
-import { mergeAutoPresetSeam, mergeLiveResidentStatus, type DoctorReport } from "./doctor-live.js";
+import { mergeAutoPresetSeam, mergeLiveResidentStatus, mergeSessionModeSeam, type DoctorReport } from "./doctor-live.js";
 import { nativeBackendFailure } from "./native-agent.js";
 import { sharedAgentNativeNote } from "./agent-shared.js";
 import { withHostPeerVersions } from "./peer-versions.js";
@@ -165,5 +165,5 @@ export async function doctorReport(distro: string, options?: {
   // one instance per distro — and the note says why it is not on the native
   // entry, when the backend asks for one and it is not.
   const nativeNote = options?.liveStatus === undefined ? doctorNativeNote(distro, options?.wslPath ?? "wsl.exe") : undefined;
-  return mergeAutoPresetSeam(mergeLiveResidentStatus(report, status, nativeNote === undefined ? {} : { nativeNote }));
+  return mergeSessionModeSeam(mergeAutoPresetSeam(mergeLiveResidentStatus(report, status, nativeNote === undefined ? {} : { nativeNote })));
 }

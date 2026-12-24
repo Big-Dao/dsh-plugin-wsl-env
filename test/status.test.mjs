@@ -180,8 +180,9 @@ await check("a quick check runs the scoped doctor and answers the digested verdi
   assert.deepEqual(body.warnings, [
     { id: "session.user-manager", detail: "unreachable", remedy: "log in once" },
   ]);
-  // The in-process `session.preset-seam` row is the extra `info` (unknown here).
-  assert.deepEqual(body.counts, { ok: 1, warn: 1, fail: 0, info: 1, skipped: 0, unknown: 0 });
+  // The in-process `session.preset-seam` and `session.mode-seam` rows are the
+  // extra `info` checks (unknown here).
+  assert.deepEqual(body.counts, { ok: 1, warn: 1, fail: 0, info: 2, skipped: 0, unknown: 0 });
   assert.deepEqual(body.sections, [
     { section: "host", ok: 1, warn: 0, fail: 0, unknown: 0 },
     { section: "session", ok: 0, warn: 1, fail: 0, unknown: 0 },
@@ -191,6 +192,7 @@ await check("a quick check runs the scoped doctor and answers the digested verdi
     ["host.wsl-version", "ok", "host"],
     ["session.user-manager", "warn", "session"],
     ["session.preset-seam", "info", "session"],
+    ["session.mode-seam", "info", "session"],
   ], "the expandable detail carries every executed check, not just the findings");
   assert.ok(body.notRun > 0, "the catalog rows this quick run never executed are counted, not listed as fake results");
   assert.deepEqual(calls[0], ["--json", "--quick", "--probe-timeout", "28999", "--distro", "Ubuntu", "--locale", "en"]);
@@ -216,9 +218,10 @@ await check("the effective-provider snapshot adds the takeover row", async () =>
 await check("the structure counts every status the run answered and skips the catalog rows", async () => {
   const { handler } = handlerFor({ runCli: async () => JSON.stringify(BLOCKED) });
   const { body } = await get(handler, "?distro=Debian");
-  // The extra `info` row is the in-process `session.preset-seam` check: the
-  // test process never mounts auto-preset, so the seam state is `unknown`.
-  assert.deepEqual(body.counts, { ok: 1, warn: 1, fail: 1, info: 1, skipped: 0, unknown: 0 });
+  // The extra `info` rows are the in-process `session.preset-seam` and
+  // `session.mode-seam` checks: the test process mounts neither row, so both
+  // seam states are `unknown`.
+  assert.deepEqual(body.counts, { ok: 1, warn: 1, fail: 1, info: 2, skipped: 0, unknown: 0 });
 });
 
 await check("a blocked report carries the failures and their remedies", async () => {

@@ -114,4 +114,17 @@ interface SeamMergeReport {
  * @returns the report with the `session.preset-seam` row appended.
  */
 export declare function mergeAutoPresetSeam<T extends SeamMergeReport>(report: T): T;
+/**
+ * Fold session-modes' pre-mount repair seam state into a doctor report.
+ *
+ * Like the creation-time seam above, this is host-process state the standalone
+ * CLI cannot see. An active seam means an invalid legacy session composes its
+ * target preset before mount; an inactive one means the running host exposes no
+ * resolution seam, so legacy sessions stay labeled but cannot be repaired
+ * automatically. The row is a warning, not a blocker.
+ *
+ * @param report - the collected doctor report (not mutated).
+ * @returns the report with the `session.mode-seam` row appended.
+ */
+export declare function mergeSessionModeSeam<T extends SeamMergeReport>(report: T): T;
 export {};

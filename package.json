@@ -387,6 +387,7 @@
     "e2e:install": "bash test/e2e/install.sh",
     "canary:peers": "node scripts/peer-canary.mjs",
     "probe:auto-preset": "bash test/probe/auto-preset.sh",
+    "probe:session-mode": "bash test/probe/session-mode.sh",
     "probe:session-sandbox": "bash test/probe/session-sandbox.sh",
     "smoke:official-harness": "node scripts/official-harness-smoke.mjs",
     "promo:baseline": "node scripts/promotion-baseline.mjs"

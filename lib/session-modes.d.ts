@@ -84,6 +84,16 @@ export declare class SessionModesService {
     private bundleAvailable;
     private refreshAvailability;
     private targetAvailable;
+    /**
+     * Read the current pre-mount repair seam state. The probe and diagnostics
+     * use this instead of reaching into the module singleton.
+     *
+     * @returns the published seam state and its one-line reason.
+     */
+    repairSeam(): {
+        readonly state: string;
+        readonly reason: string;
+    };
     snapshot(): Promise<SessionModesSnapshot>;
     private defaultPresetId;
     private warn;

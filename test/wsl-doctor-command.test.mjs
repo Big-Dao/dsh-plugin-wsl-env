@@ -347,6 +347,8 @@ await check("formatDoctorReport digests the CLI's versioned JSON", () => {
   assert.match(text, /distro\.present/);
   assert.match(text, /session\.preset-seam/, "the in-process seam check is merged into the command's report");
   assert.match(text, /Environment auto-binding/);
+  assert.match(text, /session\.mode-seam/, "the in-process repair seam check is merged into the command's report");
+  assert.match(text, /Legacy session repair/);
 });
 
 await check("formatDoctorReport carries the effective takeover providers", () => {

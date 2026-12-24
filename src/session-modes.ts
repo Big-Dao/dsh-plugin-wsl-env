@@ -294,12 +294,22 @@ export class SessionModesService {
     return this.availableTargets.has(target);
   }
 
+  /**
+   * Read the current pre-mount repair seam state. The probe and diagnostics
+   * use this instead of reaching into the module singleton.
+   *
+   * @returns the published seam state and its one-line reason.
+   */
+  repairSeam(): { readonly state: string; readonly reason: string } {
+    const seam = sessionModeSeam();
+    return { state: seam.state, reason: seam.reason };
+  }
+
   async snapshot(): Promise<SessionModesSnapshot> {
     const { access, policyAvailable } = this.access();
     const officialBundleAvailable = this.bundleAvailable();
     await this.refreshAvailability();
-    const seal = sessionModeSeam();
-    const repairSeam = { state: seal.state, reason: seal.reason };
+    const repairSeam = this.repairSeam();
 
     const registry = this.service<WorkspaceRegistryView>("workspaceRegistry");
     const migrationStatus = this.service<WorkspaceMigrationView>("workspaceMigration")?.status() ?? {};

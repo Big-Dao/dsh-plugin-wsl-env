@@ -60,7 +60,7 @@ import { dirname, join } from "node:path";
 import { listDistros, listRunningDistros, partitionWslDistros } from "./wsl.js";
 import { digestReport, sectionOf, type DoctorDigest, type DoctorReportLike } from "./wsl-doctor-tool.js";
 import { runDoctorCli } from "./wsl-doctor-command.js";
-import { mergeAutoPresetSeam } from "./doctor-live.js";
+import { mergeAutoPresetSeam, mergeSessionModeSeam } from "./doctor-live.js";
 import { runtimePreparationSnapshots, workspaceChangesDiagnosticSnapshots, type RuntimePreparationEvent, type WorkspaceChangesDiagnostic } from "./environment-wsl-core.js";
 import { installMessagesLocale, messagesLocale, t } from "./messages.js";
 import { mergeTakeoverReport, takeoverSnapshot, type TakeoverSnapshot } from "./takeover-report.js";
@@ -621,7 +621,7 @@ const run = async (
               : ["--json", "--quick", "--probe-timeout", String(probeTimeout), "--distro", distro, "--locale", locale];
       const raw = await options.runCli(argv, undefined, runTimeout);
       const report = JSON.parse(raw) as DoctorReportLike;
-      const live = mergeTakeoverReport(mergeAutoPresetSeam(report), options.providers?.() ?? []);
+      const live = mergeTakeoverReport(mergeSessionModeSeam(mergeAutoPresetSeam(report)), options.providers?.() ?? []);
       const fixedMode = mode === "repair" || mode === "install" || mode === "system";
       view = viewOf(digestReport(live, distro), distro, at, mode !== "quick", fixedMode, source);
     } catch (error) {

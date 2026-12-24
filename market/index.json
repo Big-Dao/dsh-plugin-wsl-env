@@ -4,13 +4,6 @@
   "description": "Community-maintained plugins for DeepSeek Harness",
   "metadata": {
     "sortKeys": {
-      "github_stars": {
-        "title": {
-          "en": "GitHub stars",
-          "zh": "GitHub 星标数"
-        },
-        "order": "desc"
-      },
       "npm_weekly_downloads": {
         "title": {
           "en": "npm weekly downloads",
@@ -69,11 +62,20 @@
           "bubblewrap"
         ],
         "sortKeys": {
-          "github_stars": 25,
-          "npm_weekly_downloads": 4550
+          "npm_weekly_downloads": 3298
         }
       },
       "versions": [
+        {
+          "version": "0.42.0",
+          "publishTimestamp": 1798130302,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.4.0-alpha.1"
+          }
+        },
         {
           "version": "0.41.0",
           "publishTimestamp": 1797960233,

@@ -393,6 +393,7 @@ src/search-route.ts          which execution world a search spawn belongs to (pu
 src/service-takeover.ts      deferred same-name service registration avoiding
                              HMR/recomposition collisions
 src/session-mode-policy.ts   the pure session and workspace mode classification policy
+src/session-modes-state.ts   the atomic session mode conversion audit journal
 src/session-runtime.ts       shared session runtime and agent lifecycle
 src/session-scope.ts         systemd scope creation and cleanup
 src/shell-env.ts             registers the DSH_WSL_* environment variables

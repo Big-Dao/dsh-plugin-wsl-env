@@ -2963,3 +2963,35 @@ test("wizard journey matrix picks the workspace belonging to the selected distro
   }
 });
 
+test("session-header VS Code menu appears for Layer B placeholders and posts the placeholder path", async () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
+  /** @type {Array<{ url: string, body: string }>} */
+  const posted = [];
+  const harness = makeCtx({ sessions: { s1: { cwd: placeholder } } });
+  const { module: client, sandbox } = loadClient();
+  sandbox.fetch = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    posted.push({ url: String(url), body: String(init?.body ?? "") });
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  client.apply(harness.ctx);
+  const menu = harness.menus.find((entry) => entry.id === "wsl-env.openInVSCode");
+  assert.ok(menu !== undefined);
+  const items = menu.resolve({ sessionId: "s1" });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].id, "vscode");
+  await items[0].run();
+  assert.deepEqual(posted, [{ url: OPEN_IN_APP_PATH, body: JSON.stringify({ path: placeholder }) }]);
+});
+
+test("mode banner surfaces changeCaptureError when remote change capture failed", async () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
+  const harness = accessHarness({ locale: "en", summary: { cwd: placeholder }, preset: "wsl-exec-host" });
+  harness.setModeSnapshot(modeSnapshot({
+    sessions: [modeSession({ type: "wsl-b", workspaceMode: "wsl-b", changeCaptureError: "git timed out" })],
+  }));
+  const banner = harness.modeBanner();
+  await banner.settle();
+  const shown = texts(banner.current()).join(" ");
+  assert.match(shown, /Change summary capture failed for this session \(git timed out\)/u);
+  banner.unmount();
+});

@@ -70,7 +70,7 @@ import { createModeUi } from "./mode-ui.js";
 import { createSessionModes } from "./session-modes.js";
 import { createWslPanel } from "./panel.js";
 import { createAccessPrompt } from "./access-prompt.js";
-import { createPresetConsent } from "./preset-consent.js";
+import { createPresetConsent, isRemoteWorkspacePlaceholderPath } from "./preset-consent.js";
 import { registerDirectoryFlow } from "./directory-flow.js";
 import { createRemoteWorkspaceEntry } from "./remote-workspace-entry.js";
 import { installRemoteWorkspaceDisplay } from "./remote-workspace-display.js";
@@ -265,7 +265,7 @@ platform.window.__ModuleLoader__.load({
             const t = makeT(ctx);
             const snapshot = scope.sessions.list.getSnapshot();
             const cwd = snapshot && snapshot.byId ? snapshot.byId[sessionId]?.cwd : undefined;
-            if (!isWslUnc(cwd)) return [];
+            if (!isWslUnc(cwd) && !isRemoteWorkspacePlaceholderPath(cwd)) return [];
             return [{
               id: "vscode",
               label: t("menu.open"),

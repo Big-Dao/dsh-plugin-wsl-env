@@ -830,3 +830,33 @@ test("composeAgent guard rejects broken presets before mount even when autoRepai
   }
 });
 
+test("snapshot surfaces changeCaptureError when workspaceChanges recorded a failure", async () => {
+  const { reportWorkspaceChangesDiagnostic } = await import("../lib/environment-wsl-core.js");
+  reportWorkspaceChangesDiagnostic("legacy-a", "baseline-failed", "git snapshot timed out");
+  const { root } = harness();
+  try {
+    /** @type {Record<string, any>} */
+    const services = {
+      workspaceRegistry: {
+        list: () => [{ id: "ws-b", title: "B project", defaultEnvironmentId: "env-b", sessionIds: ["legacy-a"] }],
+        environments: { get: () => ({ resources: [{ path: B }] }) },
+      },
+      workspaceMigration: { status: () => ({ officialBundleAvailable: true, journal: null }) },
+      sessionController: { list: async () => ({ items: [summary("legacy-a", B, "wsl-exec-host")] }) },
+      sessionQuery: { listSessions: async () => [{ header: { id: "legacy-a", cwd: B, agentPreset: "wsl-exec-host" } }] },
+      agentPresets: { defaultId: "standard", resolve: async (/** @type {string | undefined} */ id) => ({ id }) },
+      wslAccessPolicy: { windowsWorkspaces: () => [], wslWindowsWorkspaces: () => [], wslPresetId: () => "wsl", hostPresetId: () => "standard" },
+    };
+    const brokenService = new SessionModesService(
+      /** @type {any} */ ({ get: (/** @type {string} */ name) => services[name], logger: { warn: () => {} } }),
+      { repairLegacySessions: true },
+      { auditPath: join(root, "audit.json"), now: () => new Date("2026-12-24T00:00:00.000Z"), availabilityTtlMs: 0 },
+    );
+    const snapshot = await brokenService.snapshot();
+    const row = snapshot.sessions.find((entry) => entry.sessionId === "legacy-a");
+    assert.equal(row?.changeCaptureError, "git snapshot timed out");
+  } finally {
+    reportWorkspaceChangesDiagnostic("legacy-a", "record-appended");
+    rmSync(root, { recursive: true, force: true });
+  }
+});

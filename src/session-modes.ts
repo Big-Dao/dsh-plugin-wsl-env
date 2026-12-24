@@ -41,6 +41,7 @@ import {
   type SessionModeConversionEntry,
 } from "./session-modes-state.js";
 import { mountTakeover } from "./service-takeover.js";
+import { workspaceChangesDiagnosticSnapshots } from "./environment-wsl-core.js";
 import type { WorkspaceMigrationEntryState } from "./workspace-migration-state.js";
 
 export const name = "session-modes";
@@ -88,6 +89,7 @@ export interface SessionModesSession {
   readonly preset?: string;
   readonly mismatch: boolean;
   readonly repair: SessionModeRepairState;
+  readonly changeCaptureError?: string;
 }
 
 /** One session's repair provenance, shared by the snapshot and the repair POST. */
@@ -380,6 +382,15 @@ export class SessionModesService {
     const headers = new Map(records.map((record) => [record.header.id, record.header]));
     const conversions = readSessionModeConversions(this.auditPath)?.entries ?? {};
     const defaultId = this.service<AgentPresetServiceView>("agentPresets")?.defaultId;
+    const captureErrors = new Map<string, string>();
+    for (const diagnostic of workspaceChangesDiagnosticSnapshots()) {
+      if (diagnostic.stage !== "baseline-failed" && diagnostic.stage !== "capture-failed" && diagnostic.stage !== "error") continue;
+      if (typeof diagnostic.sessionId !== "string" || diagnostic.sessionId.length === 0) continue;
+      const raw = typeof diagnostic.error === "string" && diagnostic.error.trim().length > 0
+        ? diagnostic.error.trim()
+        : diagnostic.stage;
+      captureErrors.set(diagnostic.sessionId, raw.length > 240 ? `${raw.slice(0, 237)}...` : raw);
+    }
 
     const sessions: SessionModesSession[] = list.items.map((item) => {
       const header = headers.get(item.sessionId);
@@ -443,6 +454,7 @@ export class SessionModesService {
       } else {
         repair = this.convertedRepairState(preset, audit) ?? { needed: false, targetAvailable: false, state: "none" };
       }
+      const changeCaptureError = captureErrors.get(item.sessionId);
       return {
         sessionId: item.sessionId,
         ...(workspaceId === undefined ? {} : { workspaceId }),
@@ -452,6 +464,7 @@ export class SessionModesService {
         ...(preset === undefined ? {} : { preset }),
         mismatch: workspaceMode !== undefined && isModeMismatch(decision.type, workspaceMode),
         repair,
+        ...(changeCaptureError === undefined ? {} : { changeCaptureError }),
       };
     });
 

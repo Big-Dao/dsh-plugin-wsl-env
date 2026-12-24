@@ -343,6 +343,9 @@ export function createModeUi(react, { useTranslate, Btn }) {
         text = t("mode.banner.converted", { target: targetModeText(t, entry.repair.target) });
       } else if (entry?.workspaceMigration?.state === "failed") text = t("mode.banner.migrationFailed");
       else if (entry?.workspaceMigration?.state === "pending") text = t("mode.banner.migrationPending");
+      else if (typeof entry?.changeCaptureError === "string" && entry.changeCaptureError.length > 0) {
+        text = t("mode.banner.changeCaptureFailed", { detail: entry.changeCaptureError });
+      }
     }
     if (text === null) return null;
     return h("div", { role: "status", style: styles.accessBanner },

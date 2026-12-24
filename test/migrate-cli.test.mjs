@@ -110,9 +110,9 @@ test("doctor reports the migration journal, treats rollback as ok, and localizes
     assert.match(rolledBack.detail ?? "", /rolled back 1/u);
     const zhRun = doctor(["--sections", "conf", "--locale", "zh"], { DSH_HOME: root });
     assert.equal(zhRun.status, 0, zhRun.stderr);
-    assert.match(zhRun.stdout, /Layer B 迁移/u);
+    assert.match(zhRun.stdout, /旧版 WSL 工作区升级/u);
     assert.match(zhRun.stdout, /已回滚 1/u);
-    assert.doesNotMatch(zhRun.stdout, /Layer B migration/u);
+    assert.doesNotMatch(zhRun.stdout, /Legacy WSL workspace upgrade/u);
     writeFileSync(state, JSON.stringify({
       version: 1,
       migrationVersion: 1,

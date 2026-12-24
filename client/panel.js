@@ -34,6 +34,56 @@ import { styles } from "./ui.js";
  */
 
 /**
+ * Migration states worth showing inside the panel overview rows.
+ * @param {string | undefined} state - the workspace migration state.
+ * @returns {boolean} true when the state is actionable or historical.
+ */
+const isVisibleMigrationState = (state) => state !== undefined && state !== "not-needed" && state !== "not-applicable";
+
+/**
+ * Whether the panel should display the legacy WSL workspace upgrade card.
+ * Fresh users with no legacy workspaces, no migration journal entries, and an
+ * available Execution Host bundle never see migration chrome.
+ * @param {MigrationState} migration - the migration route state.
+ * @param {ClientModeSnapshot | null} modeData - the shared session-modes snapshot.
+ * @returns {boolean} true when upgrade controls or errors matter to the user.
+ */
+function shouldShowMigrationCard(migration, modeData) {
+  if (migration.phase === "error") return true;
+  if (migration.data !== null && migration.data.ok !== true) return true;
+  if (Object.keys(migration.data?.journal?.entries ?? {}).length > 0) return true;
+  if (modeData !== null) {
+    const hasLegacyWorkspace = modeData.workspaces.some((workspace) => (
+      workspace.mode === "wsl-a"
+      || workspace.mode === "mixed"
+      || workspace.migration.state === "failed"
+      || workspace.migration.state === "pending"
+      || workspace.migration.state === "skipped"
+      || workspace.migration.state === "rolledBack"
+      || workspace.tags.includes("bundle-unavailable")
+    ));
+    if (hasLegacyWorkspace) return true;
+    const hasLegacySession = modeData.sessions.some((session) => (
+      session.type === "wsl-a"
+      || session.type === "legacy-wsl-a"
+      || session.type === "legacy-wsl-b"
+      || session.type === "invalid"
+      || session.mismatch === true
+      || session.repair?.needed === true
+    ));
+    if (hasLegacySession) return true;
+    if (migration.data?.officialBundleAvailable === false) {
+      const hasWsl = modeData.workspaces.some((workspace) => workspace.mode !== "windows")
+        || modeData.sessions.some((session) => session.type !== "windows");
+      if (hasWsl) return true;
+    }
+  } else if (migration.data?.officialBundleAvailable === false && migration.data?.journal !== null) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Bind `WslPanel` to the factory's React runtime and UI primitives.
  * @param {ReactApi} react - the harness React API from `require("react")`.
  * @param {ReturnType<typeof import("./ui.js").createUi>} ui - presentation components.
@@ -544,32 +594,42 @@ export function createWslPanel(react, ui, { useTranslate }) {
       ? []
       : modeData.workspaces.length === 0
         ? [h("div", { style: styles.hint }, t("mode.panel.noWorkspaces"))]
-        : modeData.workspaces.map((workspace) => h("div", { key: workspace.workspaceId, style: styles.detail },
-          `${workspace.title} — ${workspaceModeText(t, workspace.mode)} · ${migrationStateText(t, workspace.migration.state)}${workspace.tags.length === 0 ? "" : ` · ${workspaceTagsText(t, workspace.tags)}`}`,
-        ));
+        : modeData.workspaces.map((workspace) => {
+          const parts = [workspaceModeText(t, workspace.mode)];
+          if (isVisibleMigrationState(workspace.migration.state)) parts.push(migrationStateText(t, workspace.migration.state));
+          if (workspace.tags.length > 0) parts.push(workspaceTagsText(t, workspace.tags));
+          return h("div", { key: workspace.workspaceId, style: styles.detail },
+            `${workspace.title} — ${parts.join(" · ")}`,
+          );
+        });
     const sessionRows = modeData === null
       ? []
       : [...countSessionTypes(modeData.sessions).entries()].map(([type, count]) => {
         const label = sessionTypeText(t, { type, repair: { needed: false, state: "none" } });
         return h("span", { key: type, style: styles.modeChipMuted }, `${count} × ${label}`);
       });
-    const modeSection = h("div", { style: { ...styles.detail, gap: 6 } },
-      h("div", { style: styles.cardTitle }, t("mode.panel.title")),
-      modeData === null
-        ? h("div", { style: styles.hint }, modeSnapshot.phase === "error" ? t("mode.panel.error") : t("mode.panel.loading"))
-        : h("div", null,
-          h("div", { style: styles.hint }, t("mode.panel.workspaces")),
-          ...modeRows,
-          h("div", { style: { ...styles.hint, marginTop: 6 } }, t("mode.panel.sessions")),
-          h("div", { style: { display: "flex", gap: 4, flexWrap: "wrap" } }, ...sessionRows),
-        ),
-      h("div", { style: styles.hint },
-        modeData?.policyAvailable === false ? t("mode.banner.policyUnavailable") : "",
-        modeData?.repairSeam?.state === "inactive" ? t("mode.banner.seamUnavailable") : "",
+    const showMigrationCard = shouldShowMigrationCard(migration, modeData);
+    const modeSection = h("details", { style: { marginTop: 10 } },
+      h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("mode.panel.title")),
+      h("div", { style: { ...styles.detail, gap: 6, marginTop: 6 } },
+        modeData === null
+          ? h("div", { style: styles.hint }, modeSnapshot.phase === "error" ? t("mode.panel.error") : t("mode.panel.loading"))
+          : h("div", null,
+            h("div", { style: styles.hint }, t("mode.panel.workspaces")),
+            ...modeRows,
+            h("div", { style: { ...styles.hint, marginTop: 6 } }, t("mode.panel.sessions")),
+            h("div", { style: { display: "flex", gap: 4, flexWrap: "wrap" } }, ...sessionRows),
+          ),
+        modeData?.policyAvailable === false || modeData?.repairSeam?.state === "inactive"
+          ? h("div", { style: styles.hint },
+            modeData?.policyAvailable === false ? t("mode.banner.policyUnavailable") : "",
+            modeData?.repairSeam?.state === "inactive" ? t("mode.banner.seamUnavailable") : "",
+          )
+          : null,
+        modeSnapshot.phase === "error"
+          ? h(Btn, { label: t("mode.panel.retry"), small: true, onClick: () => { void modeStore.load(); } })
+          : null,
       ),
-      modeSnapshot.phase === "error"
-        ? h(Btn, { label: t("mode.panel.retry"), small: true, onClick: () => { void modeStore.load(); } })
-        : null,
     );
 
     return h(
@@ -657,39 +717,6 @@ export function createWslPanel(react, ui, { useTranslate }) {
             h("summary", { style: { ...styles.hint, cursor: "pointer" } }, t("plugin.helpSummary")),
             h("div", { style: styles.hint }, t("plugin.help")),
           ),
-        ),
-        h(
-          Card,
-          { title: t("card.migration") },
-          modeSection,
-          migration.phase === "error"
-            ? h("div", { style: styles.hint }, typeof migration.error === "string" && migration.error.length > 0 ? migration.error : t("migration.unavailable"))
-            : migration.data?.ok !== true
-              ? h("div", { style: styles.hint },
-                migration.data?.officialBundleAvailable === false
-                  ? t("migration.bundleRequired")
-                  : typeof migration.data?.error === "string" && migration.data.error.length > 0
-                    ? migration.data.error
-                    : t("migration.unavailable"))
-            : h("div", null,
-              migration.data?.officialBundleAvailable === false
-                ? h("div", { style: styles.hint }, t("migration.bundleRequired"))
-                : null,
-              h("div", { style: styles.detail }, t("migration.summary", {
-                migrated: countState(migration.data?.journal, "migrated"),
-                skipped: countState(migration.data?.journal, "skipped"),
-                failed: countState(migration.data?.journal, "failed"),
-              })),
-              countState(migration.data?.journal, "pending") > 0
-                ? h("div", { style: styles.detail }, t("migration.pending", { pending: countState(migration.data?.journal, "pending") }))
-                : null,
-              Object.values(migration.data?.journal?.entries ?? {}).map((entry) => h("div", { key: entry.workspaceId, style: styles.detail },
-                `${entry.title} — ${entry.state}${entry.reason === undefined ? "" : `: ${entry.reason}`}`,
-                entry.state === "migrated" ? h(Btn, { label: t("migration.rollback"), small: true, disabled: migration.busy, onClick: () => { void actMigration("rollback", entry.workspaceId); } }) : null,
-                entry.state === "skipped" || entry.state === "failed" ? h(Btn, { label: t("migration.retry"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => { void actMigration("retry", entry.workspaceId); } }) : null,
-                entry.state === "rolledBack" ? h(Btn, { label: t("migration.retryAgain"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => { void actMigration("retry", entry.workspaceId); } }) : null,
-              )),
-            ),
         ),
         h(
           Card,
@@ -904,7 +931,40 @@ export function createWslPanel(react, ui, { useTranslate }) {
           phase === "ready" && distros.length > 0 && internalDistros.length > 0
             ? h("div", { style: styles.hint }, t("hint.internalSkipped", { names: internalDistros.join(t("summary.sep")) }))
             : null,
+          modeSection,
         ),
+        showMigrationCard ? h(
+          Card,
+          { title: t("card.migration") },
+          migration.phase === "error"
+            ? h("div", { style: styles.hint }, typeof migration.error === "string" && migration.error.length > 0 ? migration.error : t("migration.unavailable"))
+            : migration.data?.ok !== true
+              ? h("div", { style: styles.hint },
+                migration.data?.officialBundleAvailable === false
+                  ? t("migration.bundleRequired")
+                  : typeof migration.data?.error === "string" && migration.data.error.length > 0
+                    ? migration.data.error
+                    : t("migration.unavailable"))
+            : h("div", null,
+              migration.data?.officialBundleAvailable === false
+                ? h("div", { style: styles.hint }, t("migration.bundleRequired"))
+                : null,
+              h("div", { style: styles.detail }, t("migration.summary", {
+                migrated: countState(migration.data?.journal, "migrated"),
+                skipped: countState(migration.data?.journal, "skipped"),
+                failed: countState(migration.data?.journal, "failed"),
+              })),
+              countState(migration.data?.journal, "pending") > 0
+                ? h("div", { style: styles.detail }, t("migration.pending", { pending: countState(migration.data?.journal, "pending") }))
+                : null,
+              Object.values(migration.data?.journal?.entries ?? {}).map((entry) => h("div", { key: entry.workspaceId, style: styles.detail },
+                `${entry.title} — ${entry.state}${entry.reason === undefined ? "" : `: ${entry.reason}`}`,
+                entry.state === "migrated" ? h(Btn, { label: t("migration.rollback"), small: true, disabled: migration.busy, onClick: () => { void actMigration("rollback", entry.workspaceId); } }) : null,
+                entry.state === "skipped" || entry.state === "failed" ? h(Btn, { label: t("migration.retry"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => { void actMigration("retry", entry.workspaceId); } }) : null,
+                entry.state === "rolledBack" ? h(Btn, { label: t("migration.retryAgain"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => { void actMigration("retry", entry.workspaceId); } }) : null,
+              )),
+            ),
+        ) : null,
         h(PolicyCard, {
           distros,
           onDirsCreated: (/** @type {string} */ distro) => {

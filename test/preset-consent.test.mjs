@@ -288,13 +288,13 @@ test("a real WSL UNC workspace refuses the experimental ExecHost preset without 
   const restore = installPresetConsentGuards(h.ctx, { prompt });
   await assert.rejects(
     h.sessions.create({ cwd: WSL, agentPreset: "wsl-exec-host" }),
-    /普通 WSL UNC 工作区.*无法绑定执行主机/u,
+    /当前目录仍是旧版 WSL 工作区.*标准模式（WSL 旧版）/u,
   );
   assert.equal(h.created.length, 0, "no session is created under a substituted preset");
 
   const refused = await h.ctx.get("remote:agentPresets").select("distro", "wsl-exec-host");
   assert.equal(refused.ok, false, "the preset switch reports a refusal");
-  assert.match(refused.error.message, /普通 WSL UNC 工作区.*无法绑定执行主机/u);
+  assert.match(refused.error.message, /当前目录仍是旧版 WSL 工作区.*标准模式（WSL 旧版）/u);
   assert.deepEqual(refused.error.details, {}, "the refusal carries the details object the selector reads");
   assert.equal(h.selected.length, 0, "the Host never receives a different preset");
   assert.equal(prompt.get(), null, "the refusal asks no Windows-access consent question");

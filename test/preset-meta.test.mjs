@@ -96,8 +96,8 @@ test("localizePresetRow translates only shipped Chinese labels for English", () 
   const row = { id: "wsl", name: WSL_ZH_NAME, description: WSL_ZH_DESCRIPTION, order: 1 };
   const english = localizePresetRow(row, "en");
   assert.notEqual(english, row, "a changed row is a shallow copy");
-  assert.equal(english.name, "Standard mode (WSL compatible)");
-  assert.match(english.description, /^Legacy Layer A WSL compatibility mode/u);
+  assert.equal(english.name, "Standard mode (WSL legacy)");
+  assert.match(english.description, /^Legacy WSL compatibility mode/u);
   assert.equal(english.order, 1, "unrelated fields survive");
   assert.equal(row.name, WSL_ZH_NAME, "the registry's row is not mutated");
   assert.equal(localizePresetRow(row, "zh"), row, "the Chinese UI keeps the declaration's own row");
@@ -107,7 +107,7 @@ test("localizePresetRow translates the shipped primary WSL display name", () => 
   const row = { id: "wsl-exec-host", name: EXEC_HOST_ZH_NAME, description: EXEC_HOST_ZH_DESCRIPTION };
   const translated = localizePresetRow(row, "en");
   assert.equal(translated.name, "Standard mode (WSL)");
-  assert.match(translated.description, /WSL execution host/u);
+  assert.match(translated.description, /inside WSL/u);
   assert.match(translated.description, /some features are still limited/u);
   const otherCopy = { id: "wsl-exec-host", name: "旧的中文名", description: EXEC_HOST_ZH_DESCRIPTION };
   assert.deepEqual(localizePresetRow(otherCopy, "en"), onlyDescription(otherCopy), "an unknown name is operator copy");
@@ -119,18 +119,18 @@ test("localizePresetRow translates the shipped primary WSL display name", () => 
  * @returns {{ id: string, name: string, description: string }} expected result.
  */
 function onlyDescription(row) {
-  return { ...row, description: "Run bound file tools and bash through the WSL execution host; some features are still limited." };
+  return { ...row, description: "Run file tools and bash inside WSL; some features are still limited." };
 }
 
 test("operator-authored metadata and unrelated rows pass through untouched", () => {
   const custom = { id: "wsl", name: "My WSL", description: "Operator copy" };
   assert.equal(localizePresetRow(custom, "en"), custom, "custom name and description are not translated");
-  const englishLiteral = { id: "wsl", name: "Standard mode (WSL compatible)" };
+  const englishLiteral = { id: "wsl", name: "Standard mode (WSL legacy)" };
   assert.equal(localizePresetRow(englishLiteral, "en"), englishLiteral, "an explicit English name is indistinguishable from operator copy and stays as-is");
   const customName = { id: "wsl", name: "Work in Linux", description: WSL_ZH_DESCRIPTION };
   const mixed = localizePresetRow(customName, "en");
   assert.equal(mixed.name, "Work in Linux", "the custom name stays");
-  assert.match(mixed.description, /^Legacy Layer A WSL compatibility mode/u, "the still-shipped description translates");
+  assert.match(mixed.description, /^Legacy WSL compatibility mode/u, "the still-shipped description translates");
   const other = { id: "mine", name: WSL_ZH_NAME, description: WSL_ZH_DESCRIPTION };
   assert.equal(localizePresetRow(other, "en"), other, "an unknown id is never rewritten");
   const bare = { id: "wsl" };
@@ -143,7 +143,7 @@ test("operator-authored metadata and unrelated rows pass through untouched", () 
 test("localizePresetDocument translates the document fields and keeps its content", () => {
   const document = { agentPreset: "wsl", content: "plugins: []", name: WSL_ZH_NAME, description: WSL_ZH_DESCRIPTION };
   const english = localizePresetDocument(document, "en");
-  assert.equal(english.name, "Standard mode (WSL compatible)");
+  assert.equal(english.name, "Standard mode (WSL legacy)");
   assert.equal(english.content, "plugins: []");
   assert.equal(english.agentPreset, "wsl");
   assert.equal(localizePresetDocument(document, "zh"), document);
@@ -159,18 +159,18 @@ test("installPresetMeta localizes every registry read and restores on disposal",
   const dispose = installPresetMeta(registry);
   try {
     const list = await registry.list();
-    assert.equal(list.find((row) => row.id === "wsl")?.name, "Standard mode (WSL compatible)");
+    assert.equal(list.find((row) => row.id === "wsl")?.name, "Standard mode (WSL legacy)");
     assert.equal(list.find((row) => row.id === "wsl-exec-host")?.name, "Standard mode (WSL)");
     assert.equal(list.find((row) => row.id === "standard")?.name, undefined);
     assert.equal(list.find((row) => row.id === "mine")?.name, "我的模式");
     const roster = await registry.remoteExportList();
-    assert.equal(roster.presets.find((row) => row.id === "wsl")?.name, "Standard mode (WSL compatible)");
+    assert.equal(roster.presets.find((row) => row.id === "wsl")?.name, "Standard mode (WSL legacy)");
     assert.equal(roster.presets.find((row) => row.id === "standard")?.isDefault, true);
     const document = await registry.readDocument("wsl");
-    assert.equal(document.name, "Standard mode (WSL compatible)");
+    assert.equal(document.name, "Standard mode (WSL legacy)");
     assert.equal(document.content, "plugins: []");
     const inventory = await registry.compositionInventory();
-    assert.equal(inventory[0]?.name, "Standard mode (WSL compatible)");
+    assert.equal(inventory[0]?.name, "Standard mode (WSL legacy)");
     assert.equal(inventory[0]?.rows.length, 0);
     assert.deepEqual(await registry.resolve(), { id: "wsl" }, "unrelated methods stay untouched");
     configureMessagesLocale("zh");
@@ -226,12 +226,12 @@ test("nested installs compose and out-of-order disposal splices cleanly", async 
   const disposeOuter = installPresetMeta(registry);
   const disposeInner = installPresetMeta(registry);
   try {
-    assert.equal((await registry.list()).find((row) => row.id === "wsl")?.name, "Standard mode (WSL compatible)");
+    assert.equal((await registry.list()).find((row) => row.id === "wsl")?.name, "Standard mode (WSL legacy)");
   } finally {
     disposeOuter();
     disposeOuter();
   }
-  assert.equal((await registry.list()).find((row) => row.id === "wsl")?.name, "Standard mode (WSL compatible)", "the remaining wrapper still works after the older one is disposed");
+  assert.equal((await registry.list()).find((row) => row.id === "wsl")?.name, "Standard mode (WSL legacy)", "the remaining wrapper still works after the older one is disposed");
   disposeInner();
   assert.equal((await registry.list()).find((row) => row.id === "wsl")?.name, WSL_ZH_NAME);
 });
@@ -240,9 +240,9 @@ test("a non-writable registry keeps its methods and the disposal is silent", asy
   const registry = { async list() { return [{ id: "wsl", name: WSL_ZH_NAME }]; } };
   const dispose = installPresetMeta(registry);
   Object.defineProperty(registry, "list", { value: registry.list, writable: false, configurable: true });
-  assert.equal((await registry.list())[0]?.name, "Standard mode (WSL compatible)");
+  assert.equal((await registry.list())[0]?.name, "Standard mode (WSL legacy)");
   dispose();
-  assert.equal((await registry.list())[0]?.name, "Standard mode (WSL compatible)", "the caught non-writable restore leaves the wrapper in place");
+  assert.equal((await registry.list())[0]?.name, "Standard mode (WSL legacy)", "the caught non-writable restore leaves the wrapper in place");
 });
 
 test("apply follows the settings locale and asks the client to re-read the roster", async () => {
@@ -285,7 +285,7 @@ test("apply follows the settings locale and asks the client to re-read the roste
     assert.equal(emitted[0]?.[0], "settings/document-updated");
     assert.equal(emitted[0]?.[1], "agent-preset-registry");
     assert.equal(typeof emitted[0]?.[2], "number");
-    assert.equal((await registry.list()).find((row) => row.id === "wsl")?.name, "Standard mode (WSL compatible)");
+    assert.equal((await registry.list()).find((row) => row.id === "wsl")?.name, "Standard mode (WSL legacy)");
     for (const listener of listeners.get("settings/document-updated") ?? []) listener("unrelated");
     await tick();
     assert.equal(emitted.length, 1, "another namespace does not trigger a preset refresh");

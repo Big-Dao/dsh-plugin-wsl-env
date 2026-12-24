@@ -243,6 +243,22 @@ test("the browser renders the host-mode warning with the shipped layout", async 
     assert.match(text, /9p/);
     assert.match(text, /Ubuntu/);
     assert.deepEqual(await boxStyle(banner), { display: "flex", borderRadius: "8px" });
+    const fallbackWidth = await banner.evaluate((element) => element.getBoundingClientRect().width);
+    assert.ok(fallbackWidth <= 712, `without host tokens the banner stays capped (${fallbackWidth}px)`);
+    await page.evaluate(() => {
+      const root = /** @type {any} */ (globalThis).document.documentElement;
+      root.style.setProperty("--dsh-composer-card-max-width", "600px");
+      root.style.setProperty("--dsh-composer-dock-inset", "8px");
+      root.style.setProperty("--dsh-composer-side-clearance", "16px");
+    });
+    const tokenWidth = await banner.evaluate((element) => element.getBoundingClientRect().width);
+    assert.equal(Math.round(tokenWidth), 568, "with host tokens the banner matches card-max-width minus 4 dock insets");
+    await page.evaluate(() => {
+      const root = /** @type {any} */ (globalThis).document.documentElement;
+      root.style.removeProperty("--dsh-composer-card-max-width");
+      root.style.removeProperty("--dsh-composer-dock-inset");
+      root.style.removeProperty("--dsh-composer-side-clearance");
+    });
     await page.getByRole("button", { name: "切换为 WSL 模式" }).waitFor({ state: "visible" });
     await page.getByRole("button", { name: "收起" }).waitFor({ state: "visible" });
 
@@ -274,7 +290,7 @@ test("the browser renders the host-mode warning with the shipped layout", async 
     });
     const unbound = page.getByRole("status");
     await unbound.waitFor({ state: "visible" });
-    assert.match(await unbound.innerText(), /无法绑定到这个 WSL UNC 工作区/);
+    assert.match(await unbound.innerText(), /无法绑定到这个旧版 WSL 工作区/);
   } finally {
     await page.close();
   }
@@ -332,20 +348,21 @@ test("the browser shows the session mode badge, row mark, workspace mark and mod
       }),
     });
     const badge = page.locator("#slot-badge");
-    const chip = badge.getByText("Legacy → B (pending)", { exact: true });
+    const chip = badge.getByText("Switching to WSL", { exact: true });
     await chip.waitFor({ state: "visible" });
-    for (const text of ["Mixed folders", "B session ≠ A workspace", "Migrated"]) {
+    for (const text of ["Mixed folders", "Legacy workspace"]) {
       await badge.getByText(text, { exact: true }).waitFor({ state: "visible" });
     }
-    await page.locator("#slot-row").getByText("old B", { exact: true }).waitFor({ state: "visible" });
+    assert.equal(await badge.getByText("Upgraded", { exact: true }).count(), 0, "migrated state stays out of daily header chips");
+    await page.locator("#slot-row").getByText("→WSL", { exact: true }).waitFor({ state: "visible" });
     await page.locator("#slot-workspaceMark")
-      .getByText("Mixed folders · Migrated · Multiple folders · B unavailable", { exact: true })
+      .getByText("Mixed folders · Multiple folders · Execution Host bundle unavailable", { exact: true })
       .waitFor({ state: "visible" });
     const banner = page.locator("#slot-modeBanner").getByRole("status");
     await banner.waitFor({ state: "visible" });
     const bannerText = await banner.innerText();
-    assert.match(bannerText, /Session mode/);
-    assert.match(bannerText, /B session ≠ A workspace/);
+    assert.match(bannerText, /Environment/);
+    assert.match(bannerText, /This session uses WSL while this workspace is still on legacy WSL; new sessions use legacy WSL\./);
     const chipStyle = await boxStyle(chip);
     assert.equal(chipStyle.borderRadius, "999px", "the type label is a rounded pill");
     assert.equal((await boxStyle(page.locator("#slot-badge span").first())).display, "inline-flex", "the badge is an inline flex row");
@@ -385,7 +402,7 @@ test("the browser auto-repairs a pending legacy session once and the marks never
         })],
       }),
     });
-    await page.locator("#slot-badge").getByText("Legacy → B (pending)", { exact: true }).waitFor({ state: "visible" });
+    await page.locator("#slot-badge").getByText("Switching to WSL", { exact: true }).waitFor({ state: "visible" });
     await page.waitForFunction(() => {
       const e2e = /** @type {any} */ (globalThis).__E2E__;
       return e2e.records.modeFetches.filter((/** @type {any} */ entry) => String(entry.url).endsWith("/repair")).length >= 1;
@@ -396,8 +413,8 @@ test("the browser auto-repairs a pending legacy session once and the marks never
     assert.equal(repairs.length, 1, "exactly one repair POST for the current session");
     assert.equal(repairs[0]?.method, "POST");
     assert.deepEqual(JSON.parse(String(repairs[0]?.body)), { sessionId: "s1" });
-    assert.equal(await page.locator("#slot-row").getByText("old B", { exact: true }).count(), 1, "the row mark renders without its own repair");
-    assert.equal(await page.locator("#slot-workspaceMark").getByText("WSL standard (B) · Default B (no migration needed)", { exact: true }).count(), 1, "the workspace mark renders without its own repair");
+    assert.equal(await page.locator("#slot-row").getByText("→WSL", { exact: true }).count(), 1, "the row mark renders without its own repair");
+    assert.equal(await page.locator("#slot-workspaceMark").getByText("WSL", { exact: true }).count(), 1, "the workspace mark renders concisely without its own repair");
   } finally {
     await page.close();
   }
@@ -417,19 +434,19 @@ test("the browser mode banner covers every repair and migration state", async ()
       {
         name: "seam unavailable",
         snapshot: modeSnapshot({ repairSeam: { state: "inactive", reason: "test" }, sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
-        text: "This host exposes no session-repair seam; legacy sessions cannot be repaired automatically.",
+        text: "This host version does not support automatic legacy-session repair.",
         repairs: 0,
       },
       {
         name: "automatic repair off",
         snapshot: modeSnapshot({ autoRepair: false, sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
-        text: "Automatic repair is off; legacy sessions keep their current mode.",
+        text: "Automatic repair is off; legacy sessions keep their current setting.",
         repairs: 0,
       },
       {
         name: "B unavailable",
         snapshot: modeSnapshot({ officialBundleAvailable: false, sessions: [modeSession({ type: "wsl-b" })] }),
-        text: "B is unavailable: the official Execution Host bundle is not enabled.",
+        text: "WSL environment is unavailable: enable the official Execution Host bundle.",
         repairs: 0,
       },
       {
@@ -442,31 +459,31 @@ test("the browser mode banner covers every repair and migration state", async ()
       {
         name: "repair pending",
         snapshot: modeSnapshot({ sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
-        text: "This legacy session will be converted to WSL standard (B) when opened.",
+        text: "This legacy session will switch to WSL when opened.",
         repairs: 1,
       },
       {
         name: "mode mismatch",
         snapshot: modeSnapshot({ sessions: [modeSession({ type: "wsl-a", workspaceMode: "wsl-b", mismatch: true })] }),
-        text: "A session ≠ B workspace",
+        text: "This session continues on legacy WSL; new sessions in this workspace use WSL.",
         repairs: 0,
       },
       {
         name: "converted legacy session",
         snapshot: modeSnapshot({ sessions: [modeSession({ type: "wsl-a", repair: { needed: false, target: "wsl-a", targetAvailable: true, state: "converted" } })] }),
-        text: "This legacy session was converted to WSL compatible (A); history is preserved.",
+        text: "This legacy session was switched to WSL (legacy); history is preserved.",
         repairs: 0,
       },
       {
         name: "migration failed",
         snapshot: modeSnapshot({ sessions: [modeSession({ type: "wsl-b", workspaceMigration: { state: "failed" } })] }),
-        text: "The workspace migration failed; see the WSL Environment panel.",
+        text: "Legacy workspace upgrade failed; see the WSL Environment panel.",
         repairs: 0,
       },
       {
         name: "migration pending",
         snapshot: modeSnapshot({ sessions: [modeSession({ type: "wsl-b", workspaceMigration: { state: "pending" } })] }),
-        text: "Workspace migration is pending.",
+        text: "Legacy workspace upgrade is pending.",
         repairs: 0,
       },
     ];
@@ -506,7 +523,7 @@ test("the browser mode banner covers every repair and migration state", async ()
     });
     const repairing = page.locator("#slot-modeBanner").getByRole("status");
     await repairing.getByText("Repairing", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
-    await repairing.getByText("This legacy session will be converted to WSL standard (B) when opened.", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
+    await repairing.getByText("This legacy session will switch to WSL when opened.", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
 
     await render(page, {
       slots: ["modeBanner"],
@@ -536,8 +553,8 @@ test("the browser mode badge reports loading and unavailable snapshots", async (
       modeSnapshotDelayMs: 900,
     });
     const badge = page.locator("#slot-badge");
-    await badge.getByText("Loading mode", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
-    await badge.getByText("Mode unavailable", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
+    await badge.getByText("Checking environment", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
+    await badge.getByText("Environment unavailable", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
 
     await render(page, {
       slots: ["badge"],
@@ -546,7 +563,7 @@ test("the browser mode badge reports loading and unavailable snapshots", async (
       preset: "wsl",
       modeSnapshot: "error",
     });
-    await page.locator("#slot-badge").getByText("Mode unavailable", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
+    await page.locator("#slot-badge").getByText("Environment unavailable", { exact: true }).waitFor({ state: "visible", timeout: 10000 });
 
     await render(page, {
       slots: ["row", "workspaceMark"],
@@ -560,6 +577,63 @@ test("the browser mode badge reports loading and unavailable snapshots", async (
     });
     assert.equal(await page.locator("#slot-row").innerText(), "", "a ready snapshot without the session hides the row mark");
     assert.equal(await page.locator("#slot-workspaceMark").innerText(), "", "a ready snapshot without the workspace hides the workspace mark");
+
+    await render(page, {
+      slots: ["badge", "row", "workspaceMark"],
+      locale: "en",
+      summary: { cwd: "C:\\proj" },
+      preset: "standard",
+      modeSnapshot: modeSnapshot({
+        workspaces: [{
+          workspaceId: "w-win",
+          title: "win",
+          mode: "windows",
+          tags: [],
+          migration: { state: "not-applicable" },
+          sessionCount: 1,
+        }],
+        sessions: [modeSession({
+          workspaceId: "w-win",
+          workspaceMode: "windows",
+          workspaceMigration: { state: "not-applicable" },
+          type: "windows",
+        })],
+      }),
+    });
+    await page.waitForFunction(() => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      return e2e.records.modeFetches.length > 0;
+    });
+    assert.equal(await page.locator("#slot-badge").innerText(), "", "a healthy Windows session hides the badge");
+    assert.equal(await page.locator("#slot-row").innerText(), "", "a healthy Windows session hides the row mark");
+    assert.equal(await page.locator("#slot-workspaceMark").innerText(), "", "a healthy Windows workspace hides the workspace mark");
+
+    await render(page, {
+      slots: ["badge", "row", "workspaceMark"],
+      locale: "en",
+      summary: { cwd: WSL },
+      preset: "wsl-exec-host",
+      modeSnapshot: modeSnapshot({
+        workspaces: [{
+          workspaceId: "w-wsl",
+          title: "proj",
+          mode: "wsl-b",
+          tags: [],
+          migration: { state: "not-needed" },
+          sessionCount: 1,
+        }],
+        sessions: [modeSession({
+          workspaceId: "w-wsl",
+          workspaceMode: "wsl-b",
+          workspaceMigration: { state: "not-needed" },
+          type: "wsl-b",
+        })],
+      }),
+    });
+    await page.locator("#slot-badge").getByText("WSL", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
+    assert.equal(await page.locator("#slot-badge").innerText(), "WSL", "a healthy WSL session shows only one WSL chip");
+    assert.equal(await page.locator("#slot-row").innerText(), "WSL");
+    assert.equal(await page.locator("#slot-workspaceMark").innerText(), "WSL");
   } finally {
     await page.close();
   }
@@ -578,7 +652,7 @@ test("the browser host-mode access warning yields to a pending mode repair", asy
       modeSnapshot: modeSnapshot({ sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
     });
     await page.locator("#slot-modeBanner")
-      .getByText("This legacy session will be converted to WSL standard (B) when opened.", { exact: true })
+      .getByText("This legacy session will switch to WSL when opened.", { exact: true })
       .waitFor({ state: "visible", timeout: 10000 });
     assert.equal(await page.locator("#slot-banner").getByRole("status").count(), 0, "the old host-mode warning yields to the mode banner");
 
@@ -642,11 +716,11 @@ test("the browser collapses the host-mode warning while the mode badge stays", a
     });
     const banner = page.locator("#slot-banner").getByRole("status");
     await banner.waitFor({ state: "visible" });
-    await page.locator("#slot-badge").getByText("Windows access (9p)", { exact: true }).waitFor({ state: "visible" });
+    await page.locator("#slot-badge").getByText("Opened in Windows", { exact: true }).waitFor({ state: "visible" });
     await banner.getByRole("button", { name: "Collapse" }).click();
     await page.locator("#slot-banner").getByRole("status").waitFor({ state: "detached" });
     assert.equal(await page.locator("#slot-banner").getByRole("status").count(), 0, "the access warning is collapsed");
-    await page.locator("#slot-badge").getByText("Windows access (9p)", { exact: true }).waitFor({ state: "visible" });
+    await page.locator("#slot-badge").getByText("Opened in Windows", { exact: true }).waitFor({ state: "visible" });
   } finally {
     await page.close();
   }
@@ -705,6 +779,7 @@ test("the browser panel lists the recorded Windows-access directories", async ()
     await page.getByText("Windows 访问工作区", { exact: true }).waitFor({ state: "visible" });
     await page.getByText(WSL, { exact: true }).waitFor({ state: "visible" });
     await page.getByText(LEGACY, { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("高级：工作区与会话运行环境明细", { exact: true }).click();
     await page.getByText("未发现工作区", { exact: true }).waitFor({ state: "visible" });
     const callsNow = await calls(page);
     assert.ok(callsNow.fetches.some((entry) => entry.url === "/api/wsl-env/status"), "the panel read the status route");
@@ -760,20 +835,20 @@ test("the browser panel shows every workspace mode and session type count withou
         ],
       }),
     });
-    await page.getByText("Workspace and session modes", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Advanced: workspace and session environments", { exact: true }).click();
     await page.getByText("Workspaces", { exact: true }).waitFor({ state: "visible" });
-    await page.getByText("Session types", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Sessions", { exact: true }).waitFor({ state: "visible" });
     for (const text of [
-      "proj — WSL standard (B) · Migrated · Multiple folders · B unavailable",
-      "win — Windows local · Default B (no migration needed)",
-      "mixed — Mixed folders · Migration pending · Windows access",
-      "2 × WSL standard (B)",
-      "1 × Legacy → A (pending)",
-      "1 × Windows local",
+      "proj — WSL · Upgraded · Multiple folders · Execution Host bundle unavailable",
+      "win — Windows",
+      "mixed — Mixed folders · Upgrade pending · Windows access",
+      "2 × WSL",
+      "1 × Switching to WSL (legacy)",
+      "1 × Windows",
     ]) {
       await page.getByText(text, { exact: true }).waitFor({ state: "visible" });
     }
-    await page.getByText("Workspace mode migration", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Legacy WSL workspace upgrade", { exact: true }).waitFor({ state: "visible" });
     const recorded = await calls(page);
     assert.ok(
       recorded.modeFetches.some((entry) => entry.url === "/api/wsl-env/session-modes" && entry.method === "GET"),
@@ -814,8 +889,9 @@ test("the browser panel reports mode loading, empty and unavailable states and r
         sessions: [modeSession({ sessionId: "s-1", type: "wsl-b" })],
       }),
     });
-    await page.getByText("Loading modes…", { exact: true }).waitFor({ state: "visible" });
-    await page.getByText("proj — WSL standard (B) · Migrated", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Advanced: workspace and session environments", { exact: true }).click();
+    await page.getByText("Loading environments…", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("proj — WSL · Upgraded", { exact: true }).waitFor({ state: "visible" });
 
     await render(page, {
       slots: ["panel"],
@@ -824,6 +900,7 @@ test("the browser panel reports mode loading, empty and unavailable states and r
       status: { distros: [], cached: [], running: [] },
       modeSnapshot: modeSnapshot(),
     });
+    await page.getByText("Advanced: workspace and session environments", { exact: true }).click();
     await page.getByText("No workspaces", { exact: true }).waitFor({ state: "visible" });
 
     await render(page, {
@@ -833,7 +910,8 @@ test("the browser panel reports mode loading, empty and unavailable states and r
       status: { distros: [], cached: [], running: [] },
       modeSnapshot: "error",
     });
-    await page.getByText("Modes unavailable", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Advanced: workspace and session environments", { exact: true }).click();
+    await page.getByText("Environments unavailable", { exact: true }).waitFor({ state: "visible" });
     const retry = page.getByRole("button", { name: "Retry", exact: true });
     await retry.waitFor({ state: "visible" });
     await retry.click();
@@ -1713,8 +1791,8 @@ test("the browser rejects the add when the Layer B placeholder cannot be placed"
     const base = { slots: [], remoteEntry: true, status: { distros: [], cached: [], running: [] } };
     const cases = [
       { name: "route refusal", scenario: { remoteCreate: "refuse" }, message: "placing the remote workspace failed" },
-      { name: "unparseable answer", scenario: { remoteCreate: "invalid" }, message: `could not create a Layer B workspace for ${WSL}` },
-      { name: "answer without a path", scenario: { remoteCreate: {} }, message: `could not create a Layer B workspace for ${WSL}` },
+      { name: "unparseable answer", scenario: { remoteCreate: "invalid" }, message: `could not create a WSL workspace for ${WSL}` },
+      { name: "answer without a path", scenario: { remoteCreate: {} }, message: `could not create a WSL workspace for ${WSL}` },
     ];
     for (const { name, scenario, message } of cases) {
       await render(page, { ...base, ...scenario });
@@ -1819,8 +1897,8 @@ test("the browser panel guides to the bundle and still rolls back without it", a
         },
       },
     });
-    await page.getByText(/Layer B 迁移需要启用官方 Execution Host bundle/u).waitFor({ state: "visible" });
-    const again = page.getByRole("button", { name: "再次迁移", exact: true });
+    await page.getByText(/升级旧版 WSL 工作区需要启用官方 Execution Host 扩展包/u).waitFor({ state: "visible" });
+    const again = page.getByRole("button", { name: "再次升级", exact: true });
     await again.waitFor({ state: "visible" });
     assert.equal(await again.isDisabled(), true, "migrating again waits for the official bundle");
     await page.getByRole("button", { name: "回滚", exact: true }).click();
@@ -1868,7 +1946,7 @@ test("the browser panel migrates a rolledBack workspace again", async () => {
         },
       },
     });
-    const again = page.getByRole("button", { name: "再次迁移", exact: true });
+    const again = page.getByRole("button", { name: "再次升级", exact: true });
     await again.waitFor({ state: "visible", timeout: 30000 });
     assert.equal(await again.isDisabled(), false, "the rolledBack action is enabled when the bundle is available");
     await again.click();

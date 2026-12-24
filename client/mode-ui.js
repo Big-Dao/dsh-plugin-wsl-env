@@ -160,6 +160,58 @@ export const sessionTypeText = (t, entry) => {
 export const mismatchText = (t, entry) => t(entry.type === "wsl-a" ? "mode.mismatch.aInB" : "mode.mismatch.bInA");
 
 /**
+ * Full banner sentence explaining how a session's environment differs from its
+ * workspace's default environment for new sessions.
+ * @param {ClientTranslate} t - the active translator.
+ * @param {{ type: ClientSessionMode }} entry - the Host session entry.
+ * @returns {string} the localized mismatch banner sentence.
+ */
+export const mismatchBannerText = (t, entry) => t(entry.type === "wsl-a" ? "mode.banner.mismatchA" : "mode.banner.mismatchB");
+
+/**
+ * Whether a workspace migration state is noteworthy enough to surface in daily
+ * session/workspace chips (healthy, not-needed, migrated, and legacy no-record
+ * states stay in the panel/diagnostics instead of cluttering the chrome).
+ * @param {string | undefined} state - the Host migration state.
+ * @returns {boolean} true for failed, pending, skipped, or rolled-back states.
+ */
+function isNoteworthyMigration(state) {
+  return state === "failed" || state === "pending" || state === "skipped" || state === "rolledBack";
+}
+
+/**
+ * Whether a session entry represents an ordinary, healthy Windows session that
+ * needs no WSL plugin indicator in the main chrome.
+ * @param {ClientModeSession} entry - the Host session entry.
+ * @returns {boolean} true when the session is healthy Windows.
+ */
+function isQuietWindowsSession(entry) {
+  return entry.type === "windows"
+    && entry.mismatch !== true
+    && entry.repair?.needed !== true
+    && entry.repair?.state !== "converted"
+    && entry.repair?.state !== "failed"
+    && (entry.workspaceMode === undefined || entry.workspaceMode === "windows")
+    && !isNoteworthyMigration(entry.workspaceMigration?.state);
+}
+
+/**
+ * Whether the session header should add a separate workspace chip beside its
+ * session type chip.
+ * @param {ClientModeSession} entry - the Host session entry.
+ * @returns {boolean} true for mixed workspaces, mismatches, or distinct modes.
+ */
+function shouldShowWorkspaceChip(entry) {
+  if (entry.workspaceMode === undefined) return false;
+  if (entry.workspaceMode === "mixed") return true;
+  if (entry.mismatch === true) return false;
+  if (entry.workspaceMode === entry.type) return false;
+  if (entry.type === "legacy-wsl-b" && entry.workspaceMode === "wsl-b") return false;
+  if (entry.type === "legacy-wsl-a" && entry.workspaceMode === "wsl-a") return false;
+  return true;
+}
+
+/**
  * Bind the four mode-indicator components to the factory's React runtime.
  * @param {ReactApi} react - the harness React API from `require("react")`.
  * @param {{ useTranslate: (ctx: ClientServiceHost) => ClientTranslate, Btn: (props: ClientBtnProps) => unknown }} deps - translation hook and button primitive.
@@ -170,23 +222,26 @@ export function createModeUi(react, { useTranslate, Btn }) {
   const { useState, useEffect } = react;
 
   /**
-   * The tooltip text joining every mode fact the entry carries.
+   * The tooltip text joining every noteworthy environment fact the entry carries.
    * @param {ClientTranslate} t - the active translator.
    * @param {ClientModeSession} entry - the host session entry.
    * @returns {string} the tooltip.
    */
-  const titleOf = (t, entry) => [
-    sessionTypeText(t, entry),
-    entry.workspaceMode === undefined ? null : workspaceModeText(t, entry.workspaceMode),
-    entry.workspaceMigration === undefined ? null : migrationStateText(t, entry.workspaceMigration.state),
-    entry.mismatch === true ? mismatchText(t, entry) : null,
-  ].filter((part) => part !== null).join(" · ");
+  const titleOf = (t, entry) => {
+    const migrationState = entry.workspaceMigration?.state;
+    return [
+      sessionTypeText(t, entry),
+      entry.workspaceMode !== undefined && shouldShowWorkspaceChip(entry) ? workspaceModeText(t, entry.workspaceMode) : null,
+      isNoteworthyMigration(migrationState) ? migrationStateText(t, migrationState) : null,
+      entry.mismatch === true ? mismatchText(t, entry) : null,
+    ].filter((part) => part !== null).join(" · ");
+  };
 
   /**
    * The persistent session-header mode badge. It runs the current-session
    * auto-repair path; the store dedupes the request per session.
    * @param {ClientModeProps} props - slot props plus the client root context and mode store.
-   * @returns {unknown} the badge.
+   * @returns {unknown} the badge, or null for an ordinary healthy Windows session.
    */
   function SessionModeBadge({ ctx, sessionId, modeStore }) {
     const t = useTranslate(ctx);
@@ -197,25 +252,28 @@ export function createModeUi(react, { useTranslate, Btn }) {
       return h("span", { style: { ...styles.modeChip, ...styles.modeChipMuted }, title: t(loading ? "mode.type.loading" : "mode.type.unavailable") },
         t(loading ? "mode.type.loading" : "mode.type.unavailable"));
     }
+    if (isQuietWindowsSession(entry)) return null;
     const title = titleOf(t, entry);
+    const migrationState = entry.workspaceMigration?.state;
     return h("span", { style: styles.modeBadge, title, "aria-label": title },
       h("span", { style: { ...styles.modeChip, ...styles[TONE_KEYS[entry.type] ?? "modeToneWindows"] } }, sessionTypeText(t, entry)),
-      entry.workspaceMode === undefined ? null : h("span", { style: styles.modeChipMuted }, workspaceModeText(t, entry.workspaceMode)),
+      entry.workspaceMode !== undefined && shouldShowWorkspaceChip(entry) ? h("span", { style: styles.modeChipMuted }, workspaceModeText(t, entry.workspaceMode)) : null,
       entry.mismatch === true ? h("span", { style: styles.modeChipWarning }, mismatchText(t, entry)) : null,
-      entry.workspaceMigration === undefined ? null : h("span", { style: styles.modeChipMuted }, migrationStateText(t, entry.workspaceMigration.state)),
+      isNoteworthyMigration(migrationState) ? h("span", { style: styles.modeChipMuted }, migrationStateText(t, migrationState)) : null,
     );
   }
 
   /**
    * The compact sidebar session-row mark. Snapshot-only: never repairs.
    * @param {ClientModeMarkProps} props - slot props plus the client root context and mode store.
-   * @returns {unknown} the mark, or null when the session is absent from the snapshot.
+   * @returns {unknown} the mark, or null for quiet Windows / custom / absent sessions.
    */
   function SessionRowMode({ ctx, sessionId, modeStore }) {
     const t = useTranslate(ctx);
     const snapshot = modeStore.useSnapshot();
     const entry = snapshot.data?.sessions?.find((candidate) => candidate.sessionId === sessionId);
-    if (entry === undefined) return null;
+    if (entry === undefined || isQuietWindowsSession(entry)) return null;
+    if (entry.type === "other" && entry.mismatch !== true && entry.repair?.needed !== true) return null;
     const title = titleOf(t, entry);
     return h("span", {
       style: { ...styles.modeRowMark, ...styles[TONE_KEYS[entry.type] ?? "modeToneWindows"] },
@@ -228,7 +286,7 @@ export function createModeUi(react, { useTranslate, Btn }) {
    * The workspace control mark in the conversation hero. Snapshot-only: never
    * repairs.
    * @param {ClientModeMarkProps} props - slot props plus the client root context and mode store.
-   * @returns {unknown} the mark, or null when the workspace is absent from the snapshot.
+   * @returns {unknown} the mark, or null for quiet Windows / absent workspaces.
    */
   function WorkspaceModeMark({ ctx, sessionId, modeStore }) {
     const t = useTranslate(ctx);
@@ -239,8 +297,13 @@ export function createModeUi(react, { useTranslate, Btn }) {
       : snapshot.data?.workspaces?.find((candidate) => candidate.workspaceId === entry.workspaceId);
     if (workspace === undefined) return null;
     const tags = workspaceTagsText(t, workspace.tags);
-    const text = [workspaceModeText(t, workspace.mode), migrationStateText(t, workspace.migration.state), tags]
-      .filter((part) => part.length > 0).join(" · ");
+    const showMigration = isNoteworthyMigration(workspace.migration?.state);
+    if (workspace.mode === "windows" && tags.length === 0 && !showMigration) return null;
+    const text = [
+      workspaceModeText(t, workspace.mode),
+      showMigration ? migrationStateText(t, workspace.migration.state) : "",
+      tags,
+    ].filter((part) => part.length > 0).join(" · ");
     const title = [workspace.title, text].filter((part) => typeof part === "string" && part.length > 0).join(" — ");
     return h("span", { style: styles.modeWorkspaceMark, title }, text);
   }
@@ -275,7 +338,7 @@ export function createModeUi(react, { useTranslate, Btn }) {
         retry = entry.repair.targetAvailable === true && data.autoRepair === true && data.policyAvailable === true;
       } else if (entry?.repair?.needed === true) {
         text = t("mode.banner.pending", { target: targetModeText(t, entry.repair.target) });
-      } else if (entry?.mismatch === true) text = mismatchText(t, entry);
+      } else if (entry?.mismatch === true) text = mismatchBannerText(t, entry);
       else if (entry?.repair?.state === "converted") {
         text = t("mode.banner.converted", { target: targetModeText(t, entry.repair.target) });
       } else if (entry?.workspaceMigration?.state === "failed") text = t("mode.banner.migrationFailed");

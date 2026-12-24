@@ -777,11 +777,11 @@ async function main(options) {
 
   const migrationState = join(dshHome, "data", "dsh-plugin-wsl-env", "workspace-migration.json");
   if (!existsSync(migrationState)) {
-    check("config.migration", "info", "Layer B migration", "no Layer A workspace migration journal yet");
+    check("config.migration", "info", "Legacy WSL workspace upgrade", "no legacy WSL workspace upgrade journal yet");
   } else {
     const journal = readMigrationJournal(migrationState);
     if (journal === undefined) {
-      check("config.migration", "warn", "Layer B migration", "the workspace migration journal is unreadable");
+      check("config.migration", "warn", "Legacy WSL workspace upgrade", "the workspace migration journal is unreadable");
     } else {
       const entries = Object.values(journal.entries);
       const count = (/** @type {string} */ state) => entries.filter((entry) => entry?.state === state).length;
@@ -789,7 +789,7 @@ async function main(options) {
       const skippedOrFailed = entries.filter((entry) => entry?.state === "skipped" || entry?.state === "failed" || entry?.state === "pending");
       const pendingDetail = pending.length > 0 ? `, pending ${pending.length}` : "";
       const detail = `migrated ${count("migrated")}, skipped ${count("skipped")}, failed ${count("failed")}, rolled back ${count("rolledBack")}${pendingDetail}${skippedOrFailed.length > 0 ? ` — ${skippedOrFailed.slice(0, 3).map((entry) => `${entry.workspaceId}: ${entry.reason ?? entry.state}`).join("; ")}` : ""}`;
-      check("config.migration", skippedOrFailed.length > 0 ? "warn" : "ok", "Layer B migration", detail,
+      check("config.migration", skippedOrFailed.length > 0 ? "warn" : "ok", "Legacy WSL workspace upgrade", detail,
         "open the WSL Environment panel to retry skipped/failed workspaces, or run dsh-wsl-migrate retry <workspaceId>");
     }
   }

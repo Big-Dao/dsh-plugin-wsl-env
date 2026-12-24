@@ -1188,7 +1188,7 @@ test("an unbound exec-host preset explains why it still runs on the host", async
   assert.match(shown, /Windows 宿主模式/);
   assert.match(shown, /标准模式（WSL）/);
   assert.doesNotMatch(shown, /实验/u);
-  assert.match(shown, /无法绑定到这个 WSL UNC 工作区/);
+  assert.match(shown, /无法绑定到这个旧版 WSL 工作区/);
   click(tree, "切换为 WSL 模式");
   harness.projection.value = "wsl";
   await banner.settle();
@@ -1201,14 +1201,14 @@ test("an unbound exec-host preset explains why it still runs on the host", async
   const reminder = collapsed.banner();
   await reminder.settle();
   const reminderShown = texts(reminder.current()).join("\n");
-  assert.match(reminderShown, /无法绑定到这个 WSL UNC 工作区/);
+  assert.match(reminderShown, /无法绑定到这个旧版 WSL 工作区/);
   assert.match(reminderShown, /预设已锁定/);
   assert.doesNotMatch(reminderShown, /本会话已固定为宿主模式/, "a started experimental-preset session names its locked preset, not a fictional host preset");
   click(reminder.current(), "收起");
   await reminder.settle();
   const badge = collapsed.badge();
   await badge.settle();
-  assert.equal(texts(badge.current()).join(""), "模式不可用", "the header now carries the persistent mode chip, not the old host-mode badge");
+  assert.equal(texts(badge.current()).join(""), "环境不可用", "the header now carries the persistent mode chip, not the old host-mode badge");
   badge.unmount();
   reminder.unmount();
 });
@@ -1321,7 +1321,7 @@ test("collapsing the host-mode warning stays collapsed for that session and a ne
 
   const badge = harness.badge();
   await badge.settle();
-  assert.equal(texts(badge.current()).join(""), "Windows 访问（9p）", "the persistent header mode badge survives collapsing");
+  assert.equal(texts(badge.current()).join(""), "在 Windows 中打开", "the persistent header mode badge survives collapsing");
   badge.unmount();
 
   const fresh = harness.banner("s2");
@@ -1344,7 +1344,7 @@ test("a pending mode repair suppresses the old host-mode warning", async () => {
   banner.unmount();
 });
 
-test("the mode badge shows the session type, workspace mode, mismatch and migration", async () => {
+test("the mode badge shows the session type, workspace mode, mismatch and noteworthy migration", async () => {
   const harness = accessHarness({ locale: "en", summary: { cwd: WSL, blank: false }, preset: "wsl" });
   harness.setModeSnapshot(modeSnapshot({
     workspaces: [modeWorkspace({ mode: "wsl-b", migration: { state: "migrated" } })],
@@ -1359,13 +1359,13 @@ test("the mode badge shows the session type, workspace mode, mismatch and migrat
   const badge = harness.badge();
   await badge.settle();
   const shown = texts(badge.current()).join(" ");
-  assert.match(shown, /Legacy → B \(pending\)/);
-  assert.match(shown, /WSL standard \(B\)/);
-  assert.match(shown, /B session ≠ A workspace/);
-  assert.match(shown, /Migrated/);
+  assert.match(shown, /Switching to WSL/);
+  assert.match(shown, /\bWSL\b/);
+  assert.match(shown, /Legacy workspace/);
+  assert.equal(shown.includes("Upgraded"), false, "migrated state stays out of daily header chips");
   const title = String(badge.current()?.props?.title ?? "");
-  assert.match(title, /Legacy → B \(pending\)/);
-  assert.match(title, /B session ≠ A workspace/);
+  assert.match(title, /Switching to WSL/);
+  assert.match(title, /Legacy workspace/);
   assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 0, "a healthy entry never repairs");
   badge.unmount();
 });
@@ -1374,17 +1374,86 @@ test("the mode badge reports loading and unavailable states", async () => {
   const harness = accessHarness({ locale: "en" });
   harness.setModeSnapshot(modeSnapshot());
   const badge = harness.badge();
-  assert.equal(texts(badge.current()).join(""), "Loading mode", "the first render is the loading chip");
+  assert.equal(texts(badge.current()).join(""), "Checking environment", "the first render is the loading chip");
   await badge.settle();
-  assert.equal(texts(badge.current()).join(""), "Mode unavailable", "a ready snapshot without the session is unavailable");
+  assert.equal(texts(badge.current()).join(""), "Environment unavailable", "a ready snapshot without the session is unavailable");
   badge.unmount();
 
   const broken = accessHarness({ locale: "en" });
   broken.setModeSnapshot("error");
   const failed = broken.badge();
   await failed.settle();
-  assert.equal(texts(failed.current()).join(""), "Mode unavailable", "a failed snapshot is unavailable");
+  assert.equal(texts(failed.current()).join(""), "Environment unavailable", "a failed snapshot is unavailable");
   failed.unmount();
+});
+
+test("quiet Windows sessions hide mode chrome and healthy WSL shows one concise chip", async () => {
+  const win = accessHarness({ locale: "en", summary: { cwd: "C:\\proj", blank: false }, preset: "standard" });
+  win.setModeSnapshot(modeSnapshot({
+    workspaces: [modeWorkspace({ workspaceId: "w-win", title: "win", mode: "windows", migration: { state: "not-applicable" } })],
+    sessions: [modeSession({ sessionId: "s1", workspaceId: "w-win", type: "windows", workspaceMode: "windows", workspaceMigration: { state: "not-applicable" } })],
+  }));
+  const winBadge = win.badge();
+  const winRow = win.rowMark();
+  const winMark = win.workspaceMark();
+  await winBadge.settle();
+  await winRow.settle();
+  await winMark.settle();
+  assert.equal(winBadge.current(), null, "a healthy Windows session hides the header badge");
+  assert.equal(winRow.current(), null, "a healthy Windows session hides the sidebar mark");
+  assert.equal(winMark.current(), null, "a healthy Windows workspace hides the hero mark");
+  winBadge.unmount();
+  winRow.unmount();
+  winMark.unmount();
+
+  const wsl = accessHarness({ locale: "en", summary: { cwd: WSL, blank: false }, preset: "wsl-exec-host" });
+  wsl.setModeSnapshot(modeSnapshot({
+    workspaces: [modeWorkspace({ workspaceId: "w-wsl", title: "proj", mode: "wsl-b", migration: { state: "not-needed" } })],
+    sessions: [modeSession({ sessionId: "s1", workspaceId: "w-wsl", type: "wsl-b", workspaceMode: "wsl-b", workspaceMigration: { state: "not-needed" } })],
+  }));
+  const wslBadge = wsl.badge();
+  const wslRow = wsl.rowMark();
+  const wslMark = wsl.workspaceMark();
+  await wslBadge.settle();
+  await wslRow.settle();
+  await wslMark.settle();
+  assert.deepEqual(texts(wslBadge.current()), ["WSL"], "a healthy WSL session shows exactly one WSL chip");
+  assert.equal(texts(wslRow.current()).join(""), "WSL", "a healthy WSL row shows WSL");
+  assert.equal(texts(wslMark.current()).join(""), "WSL", "a healthy WSL workspace mark shows WSL");
+  wslBadge.unmount();
+  wslRow.unmount();
+  wslMark.unmount();
+});
+
+test("the panel hides the migration card for clean new users while keeping the folded environment details", async () => {
+  const harness = accessHarness({ locale: "en" });
+  harness.setModeSnapshot(modeSnapshot({
+    workspaces: [modeWorkspace({ workspaceId: "w-1", title: "proj", mode: "wsl-b", migration: { state: "not-needed" } })],
+    sessions: [modeSession({ sessionId: "s-1", type: "wsl-b" })],
+  }));
+  harness.sandbox.fetch = async (/** @type {string} */ input) => {
+    const url = String(input);
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    if (url === "/api/wsl-env/migrations") {
+      return jsonReply({ ok: true, defaultMode: "b", autoMigrate: true, officialBundleAvailable: true, journal: null });
+    }
+    return jsonReply({ status: "current", installed: "0.41.0", running: "0.41.0", checkedAt: 1 });
+  };
+  const element = harness.slotOf("main").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  const tree = panel.current();
+  assert.equal(
+    findElement(tree, (entry) => entry.props?.title === "Legacy WSL workspace upgrade"),
+    undefined,
+    "clean new users never see the migration card",
+  );
+  const details = findElement(tree, (entry) => entry.type === "details" && texts(entry).some((text) => text.includes("Advanced: workspace and session environments")));
+  assert.ok(details !== undefined, "environment details stay accessible inside a folded details block");
+  const shown = texts(details).join("\n");
+  assert.ok(shown.includes("proj — WSL"), "not-needed migration state is omitted from the overview row");
+  assert.equal(shown.includes("No upgrade needed"), false, "no-op migration text is suppressed");
+  panel.unmount();
 });
 
 test("the mode marks hide when the snapshot has no matching entries", async () => {
@@ -1418,10 +1487,10 @@ test("only the mode badge auto-repairs; row and workspace marks only read the sn
   }));
   const row = harness.rowMark();
   await row.settle();
-  assert.equal(texts(row.current()).join(""), "old B");
+  assert.equal(texts(row.current()).join(""), "→WSL");
   const mark = harness.workspaceMark();
   await mark.settle();
-  assert.equal(texts(mark.current()).join(""), "Mixed folders · Migration pending · Multiple folders · B unavailable");
+  assert.equal(texts(mark.current()).join(""), "Mixed folders · Upgrade pending · Multiple folders · Execution Host bundle unavailable");
   assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 0, "row/workspace mounts never repair");
   row.unmount();
   mark.unmount();
@@ -1429,7 +1498,7 @@ test("only the mode badge auto-repairs; row and workspace marks only read the sn
   const badge = harness.badge();
   await badge.settle();
   assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 1, "the current-session badge triggers exactly one repair");
-  assert.match(texts(badge.current()).join(" "), /Legacy → B \(pending\)/);
+  assert.match(texts(badge.current()).join(" "), /Switching to WSL/);
   badge.unmount();
 });
 
@@ -1445,19 +1514,19 @@ test("the mode banner explains every repair and migration state", async () => {
     {
       name: "seam unavailable",
       snapshot: modeSnapshot({ repairSeam: { state: "inactive", reason: "test" }, sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
-      text: "This host exposes no session-repair seam; legacy sessions cannot be repaired automatically.",
+      text: "This host version does not support automatic legacy-session repair.",
       repairs: 0,
     },
     {
       name: "automatic repair off",
       snapshot: modeSnapshot({ autoRepair: false, sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
-      text: "Automatic repair is off; legacy sessions keep their current mode.",
+      text: "Automatic repair is off; legacy sessions keep their current setting.",
       repairs: 0,
     },
     {
       name: "B unavailable",
       snapshot: modeSnapshot({ officialBundleAvailable: false, sessions: [modeSession({ type: "wsl-b" })] }),
-      text: "B is unavailable: the official Execution Host bundle is not enabled.",
+      text: "WSL environment is unavailable: enable the official Execution Host bundle.",
       repairs: 0,
     },
     {
@@ -1470,7 +1539,7 @@ test("the mode banner explains every repair and migration state", async () => {
     {
       name: "repair pending",
       snapshot: modeSnapshot({ sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
-      text: "This legacy session will be converted to WSL standard (B) when opened.",
+      text: "This legacy session will switch to WSL when opened.",
       repairs: 1,
     },
     {
@@ -1484,7 +1553,7 @@ test("the mode banner explains every repair and migration state", async () => {
           mismatch: true,
         })],
       }),
-      text: "A session ≠ B workspace",
+      text: "This session continues on legacy WSL; new sessions in this workspace use WSL.",
       repairs: 0,
     },
     {
@@ -1495,7 +1564,7 @@ test("the mode banner explains every repair and migration state", async () => {
           repair: { needed: false, target: "wsl-a", targetAvailable: true, state: "converted" },
         })],
       }),
-      text: "This legacy session was converted to WSL compatible (A); history is preserved.",
+      text: "This legacy session was switched to WSL (legacy); history is preserved.",
       repairs: 0,
     },
     {
@@ -1504,7 +1573,7 @@ test("the mode banner explains every repair and migration state", async () => {
         workspaces: [modeWorkspace({ migration: { state: "failed" } })],
         sessions: [modeSession({ workspaceId: "w-1", workspaceMode: "wsl-b", workspaceMigration: { state: "failed" } })],
       }),
-      text: "The workspace migration failed; see the WSL Environment panel.",
+      text: "Legacy workspace upgrade failed; see the WSL Environment panel.",
       repairs: 0,
     },
     {
@@ -1513,7 +1582,7 @@ test("the mode banner explains every repair and migration state", async () => {
         workspaces: [modeWorkspace({ migration: { state: "pending" } })],
         sessions: [modeSession({ workspaceId: "w-1", workspaceMode: "wsl-b", workspaceMigration: { state: "pending" } })],
       }),
-      text: "Workspace migration is pending.",
+      text: "Legacy workspace upgrade is pending.",
       repairs: 0,
     },
   ];
@@ -1854,16 +1923,16 @@ test("the panel shows workspace migration status and retries skipped and failed 
   const tree = panel.current();
   const shown = texts(tree).join("\n");
   assert.ok(
-    findElement(tree, (entry) => entry.props?.title === "工作区模式迁移") !== undefined,
+    findElement(tree, (entry) => entry.props?.title === "旧版 WSL 工作区升级") !== undefined,
     "the migration card is present",
   );
-  assert.match(shown, /已迁移：1，跳过：1，失败：1。/u, "the card counts every state");
+  assert.match(shown, /已升级：1，跳过：1，失败：1。/u, "the card counts every state");
   assert.ok(shown.includes("project — skipped: expected one directory resource, found 2"), "the skipped reason is shown");
   assert.ok(shown.includes("failed-project — failed: cannot create the placeholder"), "the failed reason is shown");
   assert.ok(shown.includes("migrated-project — migrated"), "the migrated entry is shown");
-  assert.ok(shown.includes("工作区与会话模式"), "the mode overview opens the migration card");
-  assert.ok(shown.includes("project — WSL 标准（B） · 迁移跳过"), "the visible workspace mode and migration state are shown");
-  assert.ok(shown.includes("1 × WSL 标准（B）") && shown.includes("1 × 旧会话 → B（待转换）"), "every session type is counted");
+  assert.ok(shown.includes("高级：工作区与会话运行环境明细"), "the folded environment overview renders in the panel");
+  assert.ok(shown.includes("project — WSL · 升级跳过"), "the visible workspace mode and migration state are shown");
+  assert.ok(shown.includes("1 × WSL") && shown.includes("1 × 待切换到 WSL"), "every session type is counted");
   assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 0, "the overview never triggers a repair");
   assert.ok(buttonOf(tree, "重试跳过项") !== undefined, "skipped and failed entries offer retry");
   assert.ok(buttonOf(tree, "回滚") !== undefined, "migrated entries offer rollback");
@@ -1872,20 +1941,20 @@ test("the panel shows workspace migration status and retries skipped and failed 
   await panel.settle(40);
   const retried = calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/retry");
   assert.deepEqual(retried[0]?.body, { workspaceIds: ["ws-1"] }, "retry names the skipped workspace");
-  assert.match(texts(panel.current()).join("\n"), /已迁移：2，跳过：0，失败：1。/u);
+  assert.match(texts(panel.current()).join("\n"), /已升级：2，跳过：0，失败：1。/u);
 
   click(panel.current(), "重试跳过项");
   await panel.settle(40);
   const retriedAgain = calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/retry");
   assert.deepEqual(retriedAgain[1]?.body, { workspaceIds: ["ws-2"] }, "retry names the failed workspace");
-  assert.match(texts(panel.current()).join("\n"), /已迁移：3，跳过：0，失败：0。/u);
+  assert.match(texts(panel.current()).join("\n"), /已升级：3，跳过：0，失败：0。/u);
   assert.equal(buttonOf(panel.current(), "重试跳过项"), undefined, "no retry remains after both entries migrate");
 
   click(panel.current(), "回滚");
   await panel.settle(40);
   const rolled = calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/rollback");
   assert.deepEqual(rolled[0]?.body, { workspaceId: "ws-1" }, "rollback names the migrated workspace");
-  assert.match(texts(panel.current()).join("\n"), /已迁移：2，跳过：0，失败：0。/u);
+  assert.match(texts(panel.current()).join("\n"), /已升级：2，跳过：0，失败：0。/u);
   assert.ok(
     calls.filter((entry) => entry.method === "GET" && entry.url === "/api/wsl-env/migrations").length >= 4,
     "each action reloads the migration status",
@@ -1932,19 +2001,19 @@ test("the panel mode overview shows every visible workspace and session type cou
   const panel = mountComponent(main.type, main.props);
   await panel.settle(40);
   const shown = texts(panel.current()).join("\n");
-  assert.match(shown, /Workspace and session modes/u, "the mode overview opens the migration card");
+  assert.match(shown, /Advanced: workspace and session environments/u, "the folded environment overview renders in the panel");
   assert.ok(
-    shown.includes("proj — WSL standard (B) · Migrated · Multiple folders · B unavailable"),
+    shown.includes("proj — WSL · Upgraded · Multiple folders · Execution Host bundle unavailable"),
     "each visible workspace shows its mode, migration state and tags",
   );
   assert.ok(
-    shown.includes("win — Windows local · Default B (no migration needed)"),
-    "a workspace without tags shows no trailing separator",
+    shown.includes("win — Windows"),
+    "a workspace without tags or notable migration shows no trailing separator",
   );
-  assert.ok(shown.includes("mixed — Mixed folders · Migration pending · Windows access"), "every visible workspace is listed");
-  assert.ok(shown.includes("2 × WSL standard (B)"), "sessions are counted per type");
-  assert.ok(shown.includes("1 × Legacy → A (pending)"), "a legacy type is counted under its Host classification");
-  assert.ok(shown.includes("1 × Windows local"), "every session type is counted");
+  assert.ok(shown.includes("mixed — Mixed folders · Upgrade pending · Windows access"), "every visible workspace is listed");
+  assert.ok(shown.includes("2 × WSL"), "sessions are counted per type");
+  assert.ok(shown.includes("1 × Switching to WSL (legacy)"), "a legacy type is counted under its Host classification");
+  assert.ok(shown.includes("1 × Windows"), "every session type is counted");
   assert.equal(
     harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length,
     0,
@@ -1970,9 +2039,9 @@ test("the panel mode overview reports loading and unavailable modes and retries 
   };
   const element = harness.slotOf("main").render({});
   const panel = mountComponent(element.type, element.props);
-  assert.match(texts(panel.current()).join("\n"), /Loading modes…/u, "the first render awaits the snapshot");
+  assert.match(texts(panel.current()).join("\n"), /Loading environments…/u, "the first render awaits the snapshot");
   await panel.settle(40);
-  assert.match(texts(panel.current()).join("\n"), /Modes unavailable/u, "the failed mode read is reported");
+  assert.match(texts(panel.current()).join("\n"), /Environments unavailable/u, "the failed mode read is reported");
   assert.equal(
     harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length,
     0,
@@ -1994,7 +2063,7 @@ test("the panel mode overview reports loading and unavailable modes and retries 
   assert.ok(loadsAfter > loadsBefore, "retry reloads the snapshot");
   assert.match(
     texts(panel.current()).join("\n"),
-    /proj — WSL standard \(B\) · Default B \(no migration needed\)/u,
+    /proj — WSL/u,
     "the retried snapshot is shown",
   );
   assert.equal(
@@ -2098,12 +2167,12 @@ test("the migration card reports an unavailable status without failing the panel
   await panel.settle(40);
   const tree = panel.current();
   assert.ok(
-    findElement(tree, (entry) => entry.props?.title === "Workspace mode migration") !== undefined,
+    findElement(tree, (entry) => entry.props?.title === "Legacy WSL workspace upgrade") !== undefined,
     "the migration card still renders",
   );
   assert.match(texts(tree).join("\n"), /workspace migration is unavailable/u, "the route's explicit error is shown");
   assert.ok(
-    texts(tree).join("\n").includes("proj — WSL standard (B) · Migration failed"),
+    texts(tree).join("\n").includes("proj — WSL · Upgrade failed"),
     "the mode overview still renders when the migration route fails",
   );
   assert.equal(buttonOf(tree, "Retry skipped"), undefined, "no migration action is offered when status is unavailable");
@@ -2158,9 +2227,9 @@ test("the migration card guides to the official bundle and still offers rollback
   await panel.settle(40);
   const tree = panel.current();
   const shown = texts(tree).join("\n");
-  assert.match(shown, /Layer B migration needs the official Execution Host bundle/u, "the bundle guidance is shown");
+  assert.match(shown, /Upgrading legacy WSL workspaces needs the official Execution Host bundle/u, "the bundle guidance is shown");
   assert.equal(buttonOf(tree, "Rollback")?.props?.disabled, false, "rollback stays available without the bundle");
-  assert.equal(buttonOf(tree, "Migrate again")?.props?.disabled, true, "migrating again waits for the bundle");
+  assert.equal(buttonOf(tree, "Upgrade again")?.props?.disabled, true, "upgrading again waits for the bundle");
   click(panel.current(), "Rollback");
   await panel.settle(40);
   assert.deepEqual(
@@ -2222,14 +2291,14 @@ test("the migration card offers migrate again for rolledBack entries and shows p
   const shown = texts(tree).join("\n");
   assert.ok(shown.includes("待处理：1"), "pending entries are counted");
   assert.ok(shown.includes("interrupted — pending: could not verify the pending migration"), "the pending reason is shown");
-  assert.ok(buttonOf(tree, "再次迁移") !== undefined, "rolledBack entries offer migrate again");
-  click(panel.current(), "再次迁移");
+  assert.ok(buttonOf(tree, "再次升级") !== undefined, "rolledBack entries offer upgrade again");
+  click(panel.current(), "再次升级");
   await panel.settle(40);
   assert.deepEqual(
     calls.filter((entry) => entry.method === "POST").map((entry) => [entry.url, entry.body]),
     [["/api/wsl-env/migrations/retry", { workspaceIds: ["ws-1"] }]],
   );
-  assert.match(texts(panel.current()).join("\n"), /已迁移：1，跳过：0，失败：0。/u);
+  assert.match(texts(panel.current()).join("\n"), /已升级：1，跳过：0，失败：0。/u);
   panel.unmount();
 });
 
@@ -2435,13 +2504,17 @@ test("the client catalogs keep English and Chinese keys in parity", () => {
   assert.deepEqual(zhKeys, enKeys, "every English key has a Chinese counterpart and vice versa");
 });
 
-test("the onboarding guide points at the default Layer B workspace flow", () => {
+test("the onboarding guide points at the default WSL workspace flow without internal jargon", () => {
   const enStep3 = en["onboarding.step3"];
   const zhStep3 = zh["onboarding.step3"];
   assert.ok(enStep3 !== undefined, "the English guide has a third step");
   assert.ok(zhStep3 !== undefined, "the Chinese guide has a third step");
-  assert.match(enStep3, /Layer B/u, "the English guide names the default mode");
-  assert.match(zhStep3, /Layer B/u, "the Chinese guide names the default mode");
+  assert.match(enStep3, /Add workspace/u, "the English guide points to Add workspace");
+  assert.match(zhStep3, /添加工作区/u, "the Chinese guide points to 添加工作区");
+  assert.match(enStep3, /WSL/u, "the English guide names WSL");
+  assert.match(zhStep3, /WSL/u, "the Chinese guide names WSL");
+  assert.doesNotMatch(enStep3, /Layer [AB]/u, "the English guide drops Layer A/B jargon");
+  assert.doesNotMatch(zhStep3, /Layer [AB]/u, "the Chinese guide drops Layer A/B jargon");
   assert.doesNotMatch(enStep3, /Remote WSL/u, "the English guide no longer sends users to the fallback wizard");
   assert.doesNotMatch(zhStep3, /Remote WSL/u, "the Chinese guide no longer sends users to the fallback wizard");
 });
@@ -2452,9 +2525,11 @@ test("the exec-host refusal points at Add workspace instead of the hidden fallba
   assert.ok(enDenied !== undefined, "the English refusal exists");
   assert.ok(zhDenied !== undefined, "the Chinese refusal exists");
   assert.match(enDenied, /Add workspace/u, "the English refusal names the current Add workspace path");
-  assert.match(enDenied, /Standard mode \(WSL compatible\)/u, "the English refusal keeps the Layer A alternative");
+  assert.match(enDenied, /Standard mode \(WSL legacy\)/u, "the English refusal keeps the legacy alternative");
   assert.match(zhDenied, /添加工作区/u, "the Chinese refusal names the current Add workspace path");
-  assert.match(zhDenied, /标准模式（WSL 兼容）/u, "the Chinese refusal keeps the Layer A alternative");
+  assert.match(zhDenied, /标准模式（WSL 旧版）/u, "the Chinese refusal keeps the legacy alternative");
+  assert.doesNotMatch(enDenied, /Layer [AB]/u, "the English refusal drops Layer A/B jargon");
+  assert.doesNotMatch(zhDenied, /Layer [AB]/u, "the Chinese refusal drops Layer A/B jargon");
   assert.doesNotMatch(enDenied, /Remote WSL/u, "the English refusal no longer points at the hidden fallback page");
   assert.doesNotMatch(zhDenied, /远程 WSL/u, "the Chinese refusal no longer points at the hidden fallback page");
   assert.doesNotMatch(enDenied, /experimental/iu, "the English refusal no longer calls the flow experimental");
@@ -2887,3 +2962,4 @@ test("wizard journey matrix picks the workspace belonging to the selected distro
     }
   }
 });
+

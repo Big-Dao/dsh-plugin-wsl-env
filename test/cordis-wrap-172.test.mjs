@@ -192,7 +192,7 @@ test("preset-meta restores prototype methods on a real Cordis 4 Service proxy af
   const fiberV2 = ctx.plugin(metaV2);
   await fiberV2.await();
 
-  assert.equal((await service.list()).find((row) => row.id === "wsl")?.name, "Standard mode (WSL compatible)");
+  assert.equal((await service.list()).find((row) => row.id === "wsl")?.name, "Standard mode (WSL legacy)");
   const topWrapper = raw.list;
   assert.equal(typeof topWrapper, "function");
   assert.equal(raw.list, topWrapper, "stack top is stable while both wrappers are live");
@@ -200,9 +200,9 @@ test("preset-meta restores prototype methods on a real Cordis 4 Service proxy af
   // Out-of-order HMR unload: the OLDER row unloads after its replacement loaded.
   await fiberV1.dispose();
   assert.equal(raw.list, topWrapper, "the live replacement wrapper identity is untouched");
-  assert.equal((await service.list()).find((row) => row.id === "wsl")?.name, "Standard mode (WSL compatible)", "newer wrapper still localizes");
-  assert.equal((await service.remoteExportList()).presets[1]?.name, "Standard mode (WSL compatible)");
-  assert.equal((await service.readDocument("wsl")).name, "Standard mode (WSL compatible)");
+  assert.equal((await service.list()).find((row) => row.id === "wsl")?.name, "Standard mode (WSL legacy)", "newer wrapper still localizes");
+  assert.equal((await service.remoteExportList()).presets[1]?.name, "Standard mode (WSL legacy)");
+  assert.equal((await service.readDocument("wsl")).name, "Standard mode (WSL legacy)");
 
   // Now unload the remaining replacement row.
   await fiberV2.dispose();
@@ -232,7 +232,7 @@ test("preset-meta restores LIFO order and direct proxy wrapping on a real Cordis
   // LIFO: newer disposes first, older keeps working, then older restores prototype.
   disposeSecond();
   assert.equal(raw.list, firstWrapper, "LIFO disposal reveals the exact older wrapper beneath");
-  assert.equal((await service.list())[1]?.name, "Standard mode (WSL compatible)");
+  assert.equal((await service.list())[1]?.name, "Standard mode (WSL legacy)");
   disposeSecond();
   disposeFirst();
   assert.equal(Object.hasOwn(raw, "list"), false);
@@ -259,11 +259,11 @@ test("preset-meta composes across module instances on plain non-proxied mocks an
     const metaV2 = await importFreshModule("../lib/preset-meta.js");
     const disposeOld = metaV1.installPresetMeta(plain);
     const disposeNew = metaV2.installPresetMeta(plain);
-    assert.equal((await plain.list())[0]?.name, "Standard mode (WSL compatible)");
+    assert.equal((await plain.list())[0]?.name, "Standard mode (WSL legacy)");
     assert.deepEqual(calls.splice(0), ["raw"], "nested wrappers invoke the raw method exactly once");
 
     disposeOld();
-    assert.equal((await plain.list())[0]?.name, "Standard mode (WSL compatible)");
+    assert.equal((await plain.list())[0]?.name, "Standard mode (WSL legacy)");
     assert.deepEqual(calls.splice(0), ["raw"], "disposed older wrapper is completely off the call chain");
     disposeNew();
     assert.equal(plain.list, originalList);
@@ -272,7 +272,7 @@ test("preset-meta composes across module instances on plain non-proxied mocks an
     const literal = { async list() { return [{ id: "wsl", name: WSL_COPY.name }]; } };
     const ownOriginal = literal.list;
     const disposeLiteral = installPresetMeta(literal);
-    assert.equal((await literal.list())[0]?.name, "Standard mode (WSL compatible)");
+    assert.equal((await literal.list())[0]?.name, "Standard mode (WSL legacy)");
     disposeLiteral();
     assert.equal(literal.list, ownOriginal, "own method is restored by value when wasOwn is true");
 

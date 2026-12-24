@@ -68,7 +68,7 @@ export function installWorkspaceConversion(ctx) {
     });
     const body = /** @type {{ path?: unknown, error?: unknown } | null} */ (await response.json().catch(() => ({})));
     if (!response.ok || body === null || typeof body !== "object" || typeof body.path !== "string") {
-      throw new Error(typeof body?.error === "string" ? body.error : `could not create a Layer B workspace for ${path}`);
+      throw new Error(typeof body?.error === "string" ? body.error : `could not create a WSL workspace for ${path}`);
     }
     return original.call(workspaces, { ...input, path: body.path });
   };

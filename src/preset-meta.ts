@@ -50,12 +50,12 @@ interface EnglishPresetCopy {
 /** English copy keyed by the preset id declared in `cordis.patch.yml`. */
 const ENGLISH_PRESET_COPY: Readonly<Record<string, EnglishPresetCopy>> = {
   wsl: {
-    enName: "Standard mode (WSL compatible)",
-    enDescription: "Legacy Layer A WSL compatibility mode; for old sessions and workspaces after a skipped or rolled-back migration.",
+    enName: "Standard mode (WSL legacy)",
+    enDescription: "Legacy WSL compatibility mode; only for un-upgraded or rolled-back workspaces and legacy sessions.",
   },
   "wsl-exec-host": {
     enName: "Standard mode (WSL)",
-    enDescription: "Run bound file tools and bash through the WSL execution host; some features are still limited.",
+    enDescription: "Run file tools and bash inside WSL; some features are still limited.",
   },
 };
 

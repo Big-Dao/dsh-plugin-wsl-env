@@ -178,6 +178,7 @@ interface SessionAgentFacadeView {
   resolveAgent?(sessionId: string): Promise<ResolutionView>;
   resolveObservedAgent?(observation: ObservationView): Promise<ResolutionView>;
   presetForObservation?(observation: ObservationView): string | undefined;
+  composeAgent?(presetId: string | undefined): Promise<unknown>;
 }
 
 interface AgentRegistryView {
@@ -203,11 +204,23 @@ interface RemoteAccessView {
   allows?(resource: { readonly kind: "workspace"; readonly id: string }): boolean;
 }
 
+/**
+ * Extract the first non-empty diagnostic line from a preset's `broken` field,
+ * capped so a multi-line stack or row list stays readable in status snapshots.
+ */
+function firstDiagnosticLine(broken: unknown): string | undefined {
+  if (typeof broken !== "string") return undefined;
+  const line = broken.split(/\r?\n/u).map((entry) => entry.trim()).find((entry) => entry.length > 0);
+  if (line === undefined) return undefined;
+  return line.length > 240 ? `${line.slice(0, 237)}...` : line;
+}
+
 export class SessionModesService {
   private readonly auditPath: string;
   private readonly now: () => Date;
   private readonly availabilityTtlMs: number;
   private availableTargets = new Set<RepairTarget>();
+  private unavailableReasons = new Map<RepairTarget, string>();
   private availabilityAt = Number.NEGATIVE_INFINITY;
   private readonly repairContext = new AsyncLocalStorage<{ readonly sessionId: string; began: boolean }>();
   private seamDisposers: Array<() => void> = [];
@@ -269,6 +282,7 @@ export class SessionModesService {
     const { access } = this.access();
     const presets = this.service<AgentPresetServiceView>("agentPresets");
     const next = new Set<RepairTarget>();
+    const reasons = new Map<RepairTarget, string>();
     if (presets?.resolve !== undefined) {
       const targets: Array<[RepairTarget, string | undefined]> = [
         ["wsl-a", access.wslPresetId],
@@ -279,13 +293,19 @@ export class SessionModesService {
         if (id === undefined) continue;
         try {
           const resolved = await presets.resolve(id);
-          if (resolved?.broken === undefined) next.add(target);
+          if (resolved?.broken === undefined) {
+            next.add(target);
+          } else {
+            const detail = firstDiagnosticLine(resolved.broken);
+            if (detail !== undefined) reasons.set(target, detail);
+          }
         } catch {
           // an absent preset is not a target
         }
       }
     }
     this.availableTargets = next;
+    this.unavailableReasons = reasons;
     this.availabilityAt = nowMs;
   }
 
@@ -392,12 +412,15 @@ export class SessionModesService {
       let repair: SessionModesSession["repair"];
       if (decision.repairNeeded && target !== undefined) {
         if (!targetAvailable) {
+          const brokenDetail = this.unavailableReasons.get(target);
           repair = {
             needed: true, target, targetAvailable: false, state: "failed",
             ...(header?.agentPreset === undefined ? {} : { from: header.agentPreset }),
             reason: target === "wsl-b" && !officialBundleAvailable
               ? "B unavailable: official Execution Host bundle is not enabled"
-              : `target preset ${String(targetId)} is unavailable`,
+              : brokenDetail !== undefined
+                ? `target preset ${String(targetId)} is broken: ${brokenDetail}`
+                : `target preset ${String(targetId)} is unavailable`,
           };
         } else if (!this.config.repairLegacySessions) {
           repair = {
@@ -520,6 +543,12 @@ export class SessionModesService {
       return;
     }
     this.seamDisposers = disposers as Array<() => void>;
+    if (typeof facade.composeAgent === "function") {
+      const composeDisposer = installFacadeMethodStacked(facade, "composeAgent", function (this: unknown, next: StackMethod, args: unknown[]) {
+        return self.wrapComposeAgent(this, next, args);
+      }, track("composeAgent"));
+      if (composeDisposer !== undefined) this.seamDisposers.push(composeDisposer);
+    }
     this.installed = true;
     publishSessionModeSeam(
       "active",
@@ -570,6 +599,29 @@ export class SessionModesService {
       context.began = true;
     }
     return target;
+  }
+
+  /**
+   * Refuse a broken preset before `composeAgent` enters `ctx.agents.resume()`,
+   * preventing upstream rollback (`session/disposed` -> `api-session/removed`)
+   * from removing persisted sessions from the sidebar. Always active as a
+   * non-mutating safety guard even when `repairLegacySessions` is false.
+   */
+  private async wrapComposeAgent(ownerThis: unknown, next: StackMethod, args: unknown[]): Promise<unknown> {
+    const presetId = typeof args[0] === "string" ? args[0] : undefined;
+    const presets = this.service<AgentPresetServiceView>("agentPresets");
+    if (presets?.resolve !== undefined) {
+      const resolved = await presets.resolve(presetId);
+      if (resolved?.broken !== undefined) {
+        const detail = typeof resolved.broken === "string" && resolved.broken.trim().length > 0
+          ? resolved.broken.trim()
+          : `agent preset "${resolved.id}" is broken`;
+        const error = new Error(detail) as Error & { code?: string };
+        error.code = "agent-preset/invalid";
+        throw error;
+      }
+    }
+    return next.call(ownerThis, ...args);
   }
 
   private wrapResolve(

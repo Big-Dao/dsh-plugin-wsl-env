@@ -688,3 +688,138 @@ test("ensureDistroWritableRoots passes validated paths as positional args and pa
   await assert.rejects(() => ensureDistroWritableRoots("Ubuntu", []), PolicyValidationError);
   await assert.rejects(() => ensureDistroWritableRoots("Ubuntu/bad", ["~/.npm"]), PolicyValidationError);
 });
+
+/**
+ * Build a realistic 0.3.0-rc.4-style `preset-wsl` block from the shipped one:
+ * removes `progress-updates`, restores the old `delegation` group with
+ * `workflow-ptc` / `tool-workflow`, and optionally rewrites metadata or adds
+ * customizations.
+ *
+ * @param {{ name?: string, description?: string, shellExtra?: string, fsExtra?: string, customRow?: string, includeSandboxRow?: boolean }} [options]
+ */
+const buildOutdatedPresetPatch = ({
+  name = "标准模式（WSL）",
+  description = "在 WSL 的 Linux 实例中打开项目工作区：旧说明。",
+  shellExtra = "",
+  fsExtra = "",
+  customRow = "",
+  includeSandboxRow = false,
+} = {}) => {
+  let block = extractShippedPresetBlock(SHIPPED);
+  block = block.replace("name: 标准模式（WSL 旧版）", `name: ${name}`);
+  block = block.replace(/^    description: .*$/mu, `    description: ${description}`);
+  block = block.replace(
+    /          - id: progress-updates\n            name: '@deepseek-ai\/dsh-progress-updates'\n/u,
+    "",
+  );
+  block = block.replace(
+    /          - id: tool-subagent-control[\s\S]*?              toolName: subagent_fork/u,
+    [
+      "          - id: delegation",
+      "            name: cordis:group",
+      "            group: true",
+      "            isolate:",
+      "              workflowEngine: true",
+      "            config:",
+      "              - id: tool-subagent-control",
+      "                name: '@deepseek-ai/dsh-tool-subagent-control'",
+      "                config:",
+      "                  interrupt: false",
+      "              - id: tool-subagent",
+      "                name: '@deepseek-ai/dsh-tool-subagent'",
+      "                config:",
+      "                  provider: spawn",
+      "                  toolName: subagent",
+      "                  modelSelection: true",
+      "                  modelDiscovery: true",
+      "              - id: tool-subagent-fork",
+      "                name: '@deepseek-ai/dsh-tool-subagent'",
+      "                config:",
+      "                  provider: fork",
+      "                  toolName: subagent_fork",
+      "              - id: workflow-ptc",
+      "                name: '@deepseek-ai/dsh-workflow-ptc'",
+      "                config:",
+      "                  provider: spawn",
+      "              - id: tool-workflow",
+      "                name: '@deepseek-ai/dsh-tool-workflow'",
+    ].join("\n"),
+  );
+  if (shellExtra.length > 0) {
+    block = block.replace("              loginShell: true\n", `              loginShell: true\n${shellExtra}`);
+  }
+  if (fsExtra.length > 0) {
+    block = block.replace("              restrictToDistro: true\n", `              restrictToDistro: true\n${fsExtra}`);
+  }
+  if (customRow.length > 0) {
+    block = `${block}\n${customRow}`;
+  }
+  if (includeSandboxRow) {
+    block = `${block}\n\n- id: sandbox-wsl\n  config:\n    writableRootsByDistro: {ubuntu: [~/.npm]}\n`;
+  }
+  return block;
+};
+
+test("outdated preset-wsl is flagged in drifts and rebased on save while preserving customizations", () => {
+  const outdated = buildOutdatedPresetPatch({
+    shellExtra: "              writableRootsByDistro: {ubuntu: [~/.npm]}\n",
+    fsExtra: "              writableRootsByDistro: {ubuntu: [~/.npm]}\n",
+    customRow: "          - id: custom-helper\n            name: 'my-custom-plugin/helper'",
+    includeSandboxRow: true,
+  }).replace("loginShell: true", "loginShell: false");
+
+  const inspected = inspectPolicyFromPatch(SHIPPED, outdated);
+  assert.equal(inspected.editable, true);
+  assert.ok(inspected.drifts.includes("preset-wsl: outdated built-in rows"));
+  assert.deepEqual(inspected.policy.writableRootsByDistro, { ubuntu: ["~/.npm"] });
+
+  const merged = mergePolicyIntoPatch(SHIPPED, outdated, inspected.policy);
+  assert.doesNotMatch(merged, /workflow-ptc|tool-workflow|- id: delegation/u);
+  assert.match(merged, /- id: progress-updates/u);
+  assert.match(merged, /- id: tool-subagent-control/u);
+  assert.match(merged, /- id: tool-subagent-fork/u);
+  assert.match(merged, /name: 标准模式（WSL 旧版）/u, "old shipped name refreshes to current shipped copy");
+  assert.match(merged, /loginShell: false/u, "non-policy wsl-shell override survives rebase");
+  assert.match(merged, /writableRootsByDistro: \{ubuntu: \[~\/\.npm\]\}/u);
+  assert.match(merged, /- id: custom-helper[\s\S]*my-custom-plugin\/helper/u, "custom third-party row inside wsl-env survives rebase");
+
+  const after = inspectPolicyFromPatch(SHIPPED, merged);
+  assert.deepEqual(after.drifts, []);
+  assert.deepEqual(after.policy.writableRootsByDistro, { ubuntu: ["~/.npm"] });
+});
+
+test("outdated preset-wsl preserves custom metadata and still guards !!js managed keys", () => {
+  const customMeta = buildOutdatedPresetPatch({
+    name: "我的 WSL 预设",
+    description: "自定义说明",
+    shellExtra: "              writableRootsByDistro: {ubuntu: [~/.npm]}\n",
+    fsExtra: "              writableRootsByDistro: {ubuntu: [~/.npm]}\n",
+    includeSandboxRow: true,
+  });
+  const merged = mergePolicyIntoPatch(SHIPPED, customMeta, { writableRootsByDistro: { ubuntu: ["~/.npm"] } });
+  assert.match(merged, /name: 我的 WSL 预设/u);
+  assert.match(merged, /description: 自定义说明/u);
+  assert.deepEqual(inspectPolicyFromPatch(SHIPPED, merged).drifts, []);
+
+  const taggedOutdated = buildOutdatedPresetPatch().replace(
+    "              distro: ''",
+    "              distro: !!js process.env.DSH_DISTRO",
+  );
+  assert.throws(
+    () => mergePolicyIntoPatch(SHIPPED, taggedOutdated, { distro: "Debian" }),
+    (error) => error instanceof PolicyTaggedKeyError && /preset-wsl\.wsl-shell\.distro.*!!js/u.test(error.message),
+  );
+});
+
+test("removePolicyFromPatch drops an outdated preset-wsl with no non-policy customizations", () => {
+  const outdated = buildOutdatedPresetPatch({
+    shellExtra: "              writableRootsByDistro: {ubuntu: [~/.npm]}\n",
+    fsExtra: "              writableRootsByDistro: {ubuntu: [~/.npm]}\n",
+    includeSandboxRow: true,
+  });
+  assert.ok(inspectPolicyFromPatch(SHIPPED, outdated).drifts.includes("preset-wsl: outdated built-in rows"));
+  const reset = removePolicyFromPatch(SHIPPED, outdated);
+  assert.equal(reset, "");
+  assert.equal(inspectPolicyFromPatch(SHIPPED, reset).hasOverrides, false);
+});
+

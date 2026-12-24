@@ -722,3 +722,111 @@ test("a stale repair seam disposer leaves a replacement wrapper active", async (
     rmSync(h.root, { recursive: true, force: true });
   }
 });
+
+test("snapshot surfaces the first broken diagnostic line when a target preset is broken", async () => {
+  const root = mkdtempSync(join(tmpdir(), "session-modes-broken-"));
+  const auditPath = join(root, "audit.json");
+  /** @type {Record<string, any>} */
+  const services = {
+    workspaceRegistry: {
+      list: () => [{ id: "ws-a", title: "A project", defaultEnvironmentId: "env-a", sessionIds: ["legacy-a"] }],
+      environments: { get: () => ({ resources: [{ path: UNC }] }) },
+    },
+    workspaceMigration: { status: () => ({ officialBundleAvailable: true, journal: null }) },
+    sessionController: {
+      list: async () => ({ items: [summary("legacy-a", UNC, "standard")] }),
+    },
+    sessionQuery: {
+      listSessions: async () => [{ header: { id: "legacy-a", cwd: UNC, agentPreset: "standard" } }],
+    },
+    agentPresets: {
+      defaultId: "standard",
+      resolve: async (/** @type {string | undefined} */ id) => (id === "wsl"
+        ? { id: "wsl", broken: "\n  workflow-ptc: Cannot find package '@deepseek-ai/dsh-workflow-ptc'\nmore details" }
+        : { id }),
+    },
+    wslAccessPolicy: {
+      windowsWorkspaces: () => [],
+      wslWindowsWorkspaces: () => [],
+      wslPresetId: () => "wsl",
+      hostPresetId: () => "standard",
+    },
+  };
+  /** @type {any} */
+  const ctx = { get: (/** @type {string} */ name) => services[name], logger: { warn: () => {} } };
+  const service = new SessionModesService(ctx, { repairLegacySessions: true }, {
+    auditPath,
+    now: () => new Date("2026-12-24T00:00:00.000Z"),
+    availabilityTtlMs: 0,
+  });
+  try {
+    const snapshot = await service.snapshot();
+    const entry = snapshot.sessions.find((row) => row.sessionId === "legacy-a");
+    assert.ok(entry !== undefined);
+    assert.equal(entry.repair.targetAvailable, false);
+    assert.equal(entry.repair.state, "failed");
+    assert.equal(entry.repair.reason, "target preset wsl is broken: workflow-ptc: Cannot find package '@deepseek-ai/dsh-workflow-ptc'");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("composeAgent guard rejects broken presets before mount even when autoRepair is disabled", async () => {
+  const root = mkdtempSync(join(tmpdir(), "session-modes-compose-"));
+  const auditPath = join(root, "audit.json");
+  /** @type {Array<string | undefined>} */
+  const underlyingCalls = [];
+  const originalCompose = async (/** @type {string | undefined} */ presetId) => {
+    underlyingCalls.push(presetId);
+    return { agentPreset: presetId, setup: async () => {} };
+  };
+  /** @type {any} */
+  const facade = {
+    presetForObservation: (/** @type {any} */ observation) => observation.projections?.values?.agentPreset ?? null,
+    resolveAgent: async () => ({ error: { code: "session/not-found", message: "not found" } }),
+    resolveObservedAgent: async () => ({ error: { code: "session/not-found", message: "not found" } }),
+    composeAgent: originalCompose,
+  };
+  /** @type {Record<string, any>} */
+  const services = {
+    sessionController: { agents: facade },
+    agentPresets: {
+      defaultId: "standard",
+      resolve: async (/** @type {string | undefined} */ id) => (id === "wsl"
+        ? { id: "wsl", broken: "workflow-ptc: missing" }
+        : { id: id ?? "standard" }),
+    },
+    workspaceMigration: { status: () => ({ officialBundleAvailable: true, journal: null }) },
+    wslAccessPolicy: {
+      windowsWorkspaces: () => [],
+      wslWindowsWorkspaces: () => [],
+      wslPresetId: () => "wsl",
+      hostPresetId: () => "standard",
+    },
+  };
+  /** @type {any} */
+  const ctx = { get: (/** @type {string} */ name) => services[name], logger: { warn: () => {} } };
+  const service = new SessionModesService(ctx, { repairLegacySessions: false }, {
+    auditPath,
+    now: () => new Date("2026-12-24T00:00:00.000Z"),
+    availabilityTtlMs: 0,
+  });
+  try {
+    await service.prepare();
+    await assert.rejects(
+      () => facade.composeAgent("wsl"),
+      (error) => error instanceof Error && /** @type {any} */ (error).code === "agent-preset/invalid" && /workflow-ptc: missing/u.test(error.message),
+    );
+    assert.deepEqual(underlyingCalls, [], "broken presets must never reach the underlying composeAgent");
+    const healthy = await facade.composeAgent("standard");
+    assert.equal(healthy.agentPreset, "standard");
+    assert.deepEqual(underlyingCalls, ["standard"]);
+    service.dispose();
+    const afterDispose = await facade.composeAgent("wsl");
+    assert.equal(afterDispose.agentPreset, "wsl", "dispose cleanly unwraps composeAgent");
+  } finally {
+    service.dispose();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+

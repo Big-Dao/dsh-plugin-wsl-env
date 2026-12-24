@@ -48,6 +48,7 @@ export interface SessionModesSession {
     readonly preset?: string;
     readonly mismatch: boolean;
     readonly repair: SessionModeRepairState;
+    readonly changeCaptureError?: string;
 }
 /** One session's repair provenance, shared by the snapshot and the repair POST. */
 export interface SessionModeRepairState {

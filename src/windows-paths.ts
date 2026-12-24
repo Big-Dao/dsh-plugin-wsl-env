@@ -20,6 +20,8 @@ import {
   type WslDriveMapping,
 } from "./windows-path-core.js";
 import { isWslUnc, uncToPosix } from "./paths.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
+import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 export {
   mappedWindowsPath,
@@ -45,6 +47,8 @@ export interface WindowsPathsConfig {
   refreshMs?: number;
   /** Maximum time one Windows mapping probe may take. */
   probeTimeoutMs?: number;
+  /** Remote-workspace placeholder store for Layer B WSL sessions. */
+  remoteWorkspaceStore?: string;
 }
 
 /** Validated row config. */
@@ -52,6 +56,7 @@ export const Config = z.object({
   enabled: z.boolean().default(true),
   refreshMs: z.natural().default(5_000),
   probeTimeoutMs: z.natural().min(100).default(8_000),
+  remoteWorkspaceStore: z.string().default(""),
 });
 
 /** Public mapping view, also the route's JSON body. */
@@ -304,11 +309,30 @@ export function apply(ctx: WindowsPathsContext, config: WindowsPathsConfig = {},
   const debug = (message: string) => ctx.logger?.debug?.(message);
   const installed = new WeakSet<object>();
 
+  const remoteStore = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
+  const distroOfCwd = (cwd: string | undefined): string | undefined => {
+    if (cwd === undefined) return undefined;
+    if (isWslUnc(cwd)) return uncToPosix(cwd)?.distro;
+    if (remoteStore.length === 0) return undefined;
+    try {
+      const mapped = mapRemoteWorkspaceLocalPathSync(remoteStore, cwd);
+      if (mapped === undefined) return undefined;
+      const inferred = distroFromWslHandle(mapped.host);
+      if (inferred.length > 0) return inferred;
+      const execHosts = ctx.get?.("execHosts") as { get?: (handle: string) => { displayName?: unknown } | undefined } | undefined;
+      const display = execHosts?.get?.(mapped.host)?.displayName;
+      return typeof display === "string" && display.trim().length > 0 && !/\s/u.test(display.trim())
+        ? display.trim()
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   const install = (agent: PromptAgent): void => {
     if (typeof agent !== "object" || agent === null || installed.has(agent)) return;
     const cwd = agent.session?.header?.cwd;
-    if (cwd === undefined || !isWslUnc(cwd)) return;
-    const distro = uncToPosix(cwd)?.distro;
+    const distro = distroOfCwd(cwd);
     const agentCtx = agent.ctx;
     if (distro === undefined || agentCtx === undefined || typeof agentCtx.inject !== "function") return;
     installed.add(agent);

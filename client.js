@@ -745,6 +745,7 @@
     "mode.banner.mismatchB": "This session uses WSL while this workspace is still on legacy WSL; new sessions use legacy WSL.",
     "mode.banner.migrationFailed": "Legacy workspace upgrade failed; see the WSL Environment panel.",
     "mode.banner.migrationPending": "Legacy workspace upgrade is pending.",
+    "mode.banner.changeCaptureFailed": "Change summary capture failed for this session ({detail}); recent edits may not appear in the diff card.",
     "mode.banner.converted": "This legacy session was switched to {target}; history is preserved.",
     "mode.banner.retry": "Retry conversion",
     "mode.banner.collapse": "Collapse",
@@ -1298,6 +1299,7 @@
     "mode.banner.mismatchB": "此会话使用新版 WSL；当前工作区仍为旧版，新建会话将使用旧版 WSL。",
     "mode.banner.migrationFailed": "旧版工作区升级失败；请查看 WSL 环境面板。",
     "mode.banner.migrationPending": "旧版工作区升级待处理。",
+    "mode.banner.changeCaptureFailed": "本会话的改动摘要捕获失败（{detail}），最近编辑可能未显示在改动卡片中。",
     "mode.banner.converted": "此旧会话已自动切换到 {target}，历史已保留。",
     "mode.banner.retry": "重试切换",
     "mode.banner.collapse": "收起",
@@ -2441,6 +2443,9 @@
           text3 = t("mode.banner.converted", { target: targetModeText(t, entry.repair.target) });
         } else if (entry?.workspaceMigration?.state === "failed") text3 = t("mode.banner.migrationFailed");
         else if (entry?.workspaceMigration?.state === "pending") text3 = t("mode.banner.migrationPending");
+        else if (typeof entry?.changeCaptureError === "string" && entry.changeCaptureError.length > 0) {
+          text3 = t("mode.banner.changeCaptureFailed", { detail: entry.changeCaptureError });
+        }
       }
       if (text3 === null) return null;
       return h(
@@ -13082,7 +13087,7 @@
                 const t = makeT(ctx);
                 const snapshot = scope.sessions.list.getSnapshot();
                 const cwd = snapshot && snapshot.byId ? snapshot.byId[sessionId]?.cwd : void 0;
-                if (!isWslUnc(cwd)) return [];
+                if (!isWslUnc(cwd) && !isRemoteWorkspacePlaceholderPath(cwd)) return [];
                 return [{
                   id: "vscode",
                   label: t("menu.open"),

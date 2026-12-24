@@ -472,3 +472,40 @@ test("apply keeps a faulty prompt or route registration from breaking the row", 
   apply({ get: () => ({ list: () => [] }), on: () => () => {} }, { enabled: true, refreshMs: 10, probeTimeoutMs: 100 });
   await new Promise((resolve) => setTimeout(resolve, 0));
 });
+
+test("Layer B remote-workspace placeholder sessions receive mapped-drive prompt guidance", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = mkdtempSync(join(tmpdir(), "dsh-windows-paths-b-"));
+  const store = join(root, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({
+    host: "wsl-Ubuntu-24.04",
+    cwd: "/home/alice/project",
+    directory: "project",
+  }));
+  try {
+    /** @type {any[]} */
+    const contexts = [];
+    const systemPrompt = { context: (/** @type {any} */ entry) => { contexts.push(entry); }, getContextOrder: () => 150 };
+    const agent = {
+      session: { header: { cwd: placeholder } },
+      ctx: { inject: (/** @type {readonly string[]} */ _deps, /** @type {(scope: any) => void} */ callback) => { callback({ systemPrompt }); } },
+    };
+    /** @type {(payload: unknown) => unknown} */
+    let created = () => undefined;
+    const cache = new WindowsPathMapCache({ reader: async () => [Z], refreshMs: 1000 });
+    apply({
+      get: (name) => name === "agents" ? { list: () => [] } : undefined,
+      on: (_event, listener) => { created = listener; return () => {}; },
+    }, { enabled: true, remoteWorkspaceStore: store }, { cache });
+    created({ agent });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(contexts.length, 1);
+    assert.match(contexts[0].text(), /Windows drive Z: is mapped to the root of WSL distribution Ubuntu-24\.04/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

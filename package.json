@@ -171,6 +171,14 @@
       "types": "./lib/workspace-migration-route.d.ts",
       "default": "./lib/workspace-migration-route.js"
     },
+    "./session-modes": {
+      "types": "./lib/session-modes.d.ts",
+      "default": "./lib/session-modes.js"
+    },
+    "./session-modes-route": {
+      "types": "./lib/session-modes-route.d.ts",
+      "default": "./lib/session-modes-route.js"
+    },
     "./shell-env/locale/en.json": "./locale/shell-env/en.json",
     "./shell-env/locale/zh.json": "./locale/shell-env/zh.json",
     "./shell-env/locale/ja.json": "./locale/shell-env/ja.json",

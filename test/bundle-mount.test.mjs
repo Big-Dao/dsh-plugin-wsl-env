@@ -32,6 +32,7 @@ import { WslDirectoryPicker } from "../lib/picker.js";
 import { WslRoutingFileSystem } from "../lib/fs-routing.js";
 import { WslFileReferenceService } from "../lib/file-reference-wsl.js";
 import { WslSandboxProvider } from "../lib/sandbox-provider.js";
+import { SessionModesService } from "../lib/session-modes.js";
 import { WslSubprocessRuntime } from "../lib/subprocess.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -57,6 +58,8 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env/preflight",
   "dsh-plugin-wsl-env/preset-meta",
   "dsh-plugin-wsl-env/sandbox-provider",
+  "dsh-plugin-wsl-env/session-modes",
+  "dsh-plugin-wsl-env/session-modes-route",
   "dsh-plugin-wsl-env/shell-env",
   "dsh-plugin-wsl-env/status",
   "dsh-plugin-wsl-env/subprocess",
@@ -171,6 +174,7 @@ check("every inserted row imports, applies and stays active", async () => {
         provide("agents", { list: () => [] });
         provide("agentPresets", { defaultId: "standard", get: () => undefined });
         provide("sessionController", { agents: { createSession: async () => ({}) } });
+        provide("sessionQuery", { listSessions: async () => [] });
         provide("tools", { register: (/** @type {unknown} */ tool) => { registeredTools.push(tool); return { dispose() {} }; } });
         provide("workingDirectory", { get: () => null, ensure: async () => "/" });
         provide("shellEnv", { register: (/** @type {unknown} */ entry) => { registeredShellEnv.push(entry); return () => {}; } });
@@ -220,6 +224,7 @@ check("every inserted row imports, applies and stays active", async () => {
     assert.equal(raw(context.get("fs")) instanceof WslRoutingFileSystem, true, "the root filesystem takeover registered");
     assert.equal(raw(context.get("directoryPicker")) instanceof WslDirectoryPicker, true, "the picker takeover registered");
     assert.equal(raw(context.get("fileReferences")) instanceof WslFileReferenceService, true, "the file-reference provider registered");
+    assert.equal(raw(context.get("sessionModes")) instanceof SessionModesService, true, "the session-modes service registered");
     assert.equal(registeredRoutes.includes("/api/wsl-env/status"), true, "the status row registered its route");
     assert.equal(registeredRoutes.includes("/api/wsl-env/plugin-update"), true, "the plugin-update row registered its route");
     assert.equal(registeredRoutes.includes("/api/wsl-env/policy"), true, "the policy row registered its route");
@@ -227,6 +232,7 @@ check("every inserted row imports, applies and stays active", async () => {
     assert.equal(registeredRoutes.includes("/api/wsl-env/migrations"), true, "the workspace migration route registered");
     assert.equal(registeredRoutes.includes("/api/wsl-env/migrations/retry"), true, "the workspace migration retry route registered");
     assert.equal(registeredRoutes.includes("/api/wsl-env/migrations/rollback"), true, "the workspace migration rollback route registered");
+    assert.equal(registeredRoutes.includes("/api/wsl-env/session-modes"), true, "the session-modes snapshot route registered");
     assert.equal(registeredRoutes.length >= 2, true, "the open-in-app row registered its route too");
     assert.equal(registeredCommands.length, 1, "the /wsl-doctor command registered");
     assert.equal(registeredTools.length, 0, "no model tool registers at the composition root (the doctor tool rides the preset; the working_directory replacement was removed 2026-12-01)");

@@ -766,6 +766,8 @@ src/service-takeover.ts      deferred same-name service registration avoiding
                              HMR/recomposition collisions
 src/session-mode-policy.ts   the pure session and workspace mode classification policy
 src/session-modes-state.ts   the atomic session mode conversion audit journal
+src/session-modes.ts         Host row: read-only session/workspace mode snapshot service
+src/session-modes-route.ts   HTTP route for the session/workspace mode snapshot
 src/session-runtime.ts       shared session runtime and agent lifecycle
 src/session-scope.ts         systemd scope creation and cleanup
 src/shell-env.ts             registers the DSH_WSL_* environment variables

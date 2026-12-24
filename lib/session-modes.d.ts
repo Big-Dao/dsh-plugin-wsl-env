@@ -18,6 +18,10 @@ export interface SessionModesSnapshot {
     readonly officialBundleAvailable: boolean;
     readonly autoRepair: boolean;
     readonly policyAvailable: boolean;
+    readonly repairSeam: {
+        readonly state: string;
+        readonly reason: string;
+    };
     readonly workspaces: readonly SessionModesWorkspace[];
     readonly sessions: readonly SessionModesSession[];
 }
@@ -66,6 +70,11 @@ export declare class SessionModesService {
     private readonly availabilityTtlMs;
     private availableTargets;
     private availabilityAt;
+    private readonly repairContext;
+    private seamDisposers;
+    private installed;
+    private disposed;
+    private readonly sessionChains;
     constructor(ctx: Context, config: SessionModesConfig, options?: SessionModesServiceOptions);
     private service;
     private access;
@@ -73,9 +82,35 @@ export declare class SessionModesService {
     private refreshAvailability;
     private targetAvailable;
     snapshot(): Promise<SessionModesSnapshot>;
+    private defaultPresetId;
+    private warn;
+    private enqueue;
+    /**
+     * Refresh target availability and install the resolve wrappers. Called once
+     * by the row's `apply`; a host without the methods leaves the seam inactive
+     * instead of failing the row.
+     */
+    prepare(): Promise<void>;
+    private installWrappers;
+    private wrapPresetForObservation;
+    private wrapResolve;
+    private afterResolve;
+    private maybeRepair;
+    private recordFailure;
+    repairSession(sessionId: string): Promise<SessionModeRepairOutcome>;
+    dispose(): void;
 }
-export declare function apply(ctx: Context, config: SessionModesConfig): void;
+export type SessionModeRepairErrorCode = "AUTO_REPAIR_DISABLED" | "POLICY_UNAVAILABLE" | "SEAM_UNAVAILABLE" | "SESSION_NOT_FOUND" | "RESOLVE_FAILED" | "RUNNING" | "TARGET_UNAVAILABLE" | "REPAIR_FAILED";
+export declare class SessionModeRepairError extends Error {
+    readonly code: SessionModeRepairErrorCode;
+    constructor(code: SessionModeRepairErrorCode, message: string);
+}
+export interface SessionModeRepairOutcome {
+    readonly repaired: boolean;
+    readonly type: SessionMode;
+}
+export declare function apply(ctx: Context, config: SessionModesConfig): Promise<void>;
 export interface SessionModesRouteService {
     snapshot(): Promise<SessionModesSnapshot>;
-    repairSession?(sessionId: string): Promise<unknown>;
+    repairSession?(sessionId: string): Promise<SessionModeRepairOutcome>;
 }

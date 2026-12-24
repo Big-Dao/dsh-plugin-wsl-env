@@ -693,6 +693,8 @@ src/exec-host-workspace.ts   legacy Layer B WSL workspace binding checks (pure)
 src/exec-host-files.ts       read-only WSL workspace file adapter over exec-host
 src/exec-host-workspace-guard.ts
                              rc.4 host-selection guard rejecting bad WSL workspaces
+src/facade-method-stack.ts   HMR-safe combined wrapper stack for host facade
+                             methods, shared across module instances
 src/file-reference-wsl.ts    WSL-aware ctx.fileReferences provider: host
                              workspaces use upstream local search, WSL uses routed fs
 src/fs-decisions.ts          the filesystem provider's policy decisions (pure,
@@ -764,7 +766,12 @@ src/search-exec.ts           the agent-backed execution handle for a search
 src/search-route.ts          which execution world a search spawn belongs to (pure)
 src/service-takeover.ts      deferred same-name service registration avoiding
                              HMR/recomposition collisions
+src/session-mode-coordination.ts
+                             process-wide registry of sessions owned by an
+                             active session-mode repair
 src/session-mode-policy.ts   the pure session and workspace mode classification policy
+src/session-mode-seam.ts     live state of the pre-mount session-mode repair
+                             seam for diagnostics
 src/session-modes-state.ts   the atomic session mode conversion audit journal
 src/session-modes.ts         Host row: read-only session/workspace mode snapshot service
 src/session-modes-route.ts   HTTP route for the session/workspace mode snapshot

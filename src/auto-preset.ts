@@ -40,10 +40,12 @@ import { appendFileSync } from "node:fs";
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { distroOfUnc } from "./distro-route.js";
+import { installFacadeMethodStacked, type StackMethod } from "./facade-method-stack.js";
 import { installMessagesLocale, t } from "./messages.js";
 import { isWslUnc } from "./paths.js";
 import { publishAutoPresetSeam } from "./auto-preset-seam.js";
 import { isDefaultPresetChoice, isWindowsAccessWorkspace, shouldAdoptWslPreset } from "./preset-choice.js";
+import { isSessionRepairActive } from "./session-mode-coordination.js";
 import { mountTakeover } from "./service-takeover.js";
 
 /**
@@ -259,142 +261,6 @@ interface SessionAgentFacade {
   createSession?: (request: SessionCreateRequestLike) => Promise<unknown>;
 }
 
-/** A method in the shape wrapped by the shared seam stack. */
-type StackMethod = (this: unknown, ...args: unknown[]) => unknown;
-
-/** One live wrapper entry in a facade method's install stack. */
-interface SeamStackEntry {
-  readonly wrapped: StackMethod;
-}
-
-/** The shared install stack for one facade method. */
-interface SeamMethodStack {
-  readonly original: StackMethod;
-  readonly wasOwn: boolean;
-  readonly entries: SeamStackEntry[];
-}
-
-const CORDIS_ORIGINAL_SYMBOL = Symbol.for("cordis.original");
-const AUTO_PRESET_STACKS_SYMBOL = Symbol.for("dsh-plugin-wsl-env/autoPresetWrapStacks");
-
-/**
- * Unwrap a Cordis `createTraceable` proxy to the underlying service instance.
- * On the proxy, reading a method returns a fresh shadow-method Proxy every
- * time, so identity comparisons never match; the `cordis.original` symbol is a
- * global `Symbol.for` key shared across module versions.
- */
-function unwrapCordisTarget(service: object): object {
-  let current = service;
-  for (let depth = 0; depth < 16; depth += 1) {
-    const next = (current as Record<symbol, unknown>)[CORDIS_ORIGINAL_SYMBOL];
-    if ((typeof next !== "object" && typeof next !== "function") || next === null || next === current) break;
-    current = next;
-  }
-  return current;
-}
-
-/**
- * Push a `createSession` wrapper onto a stack stored on the unwrapped facade
- * under a `Symbol.for` key, so HMR module instances share one stack. Wrappers
- * resolve their inner delegate dynamically from the stack: removing an older
- * entry drops its closure from the chain immediately while keeping the newer
- * entry installed (and keeping its identity), and removing the last entry
- * restores the prototype or original own method.
- *
- * @returns an idempotent disposer removing only this entry, or undefined when
- * the method cannot be installed.
- */
-function installCreateSessionStacked(
-  facade: SessionAgentFacade,
-  run: (this: unknown, next: StackMethod, args: unknown[]) => unknown,
-  onStackChange: (remaining: number) => void,
-): (() => void) | undefined {
-  const owner = unwrapCordisTarget(facade);
-  const symbolBag = owner as Record<symbol, unknown>;
-  const bag = owner as Record<string, unknown>;
-  let stacks: Map<string, SeamMethodStack>;
-  try {
-    const existing = symbolBag[AUTO_PRESET_STACKS_SYMBOL];
-    if (existing instanceof Map) {
-      stacks = existing as Map<string, SeamMethodStack>;
-    } else {
-      stacks = new Map<string, SeamMethodStack>();
-      Object.defineProperty(owner, AUTO_PRESET_STACKS_SYMBOL, {
-        value: stacks,
-        enumerable: false,
-        configurable: true,
-        writable: true,
-      });
-    }
-  } catch {
-    return undefined;
-  }
-
-  const method = "createSession";
-  let stack = stacks.get(method);
-  let createdStack = false;
-  if (stack === undefined) {
-    const current = bag[method];
-    if (typeof current !== "function") {
-      if (stacks.size === 0) {
-        try { delete symbolBag[AUTO_PRESET_STACKS_SYMBOL]; } catch { /* ignore */ }
-      }
-      return undefined;
-    }
-    stack = { original: current as StackMethod, wasOwn: Object.hasOwn(owner, method), entries: [] };
-    stacks.set(method, stack);
-    createdStack = true;
-  }
-  const activeStack = stack;
-  const entry: SeamStackEntry = {
-    wrapped: function (this: unknown, ...args: unknown[]): unknown {
-      const index = activeStack.entries.indexOf(entry);
-      const below = index > 0 ? activeStack.entries[index - 1] : undefined;
-      const next = below?.wrapped ?? activeStack.original;
-      return run.call(this, next, args);
-    },
-  };
-
-  try {
-    activeStack.entries.push(entry);
-    bag[method] = entry.wrapped;
-  } catch {
-    const index = activeStack.entries.indexOf(entry);
-    if (index >= 0) activeStack.entries.splice(index, 1);
-    if (activeStack.entries.length === 0 && createdStack) stacks.delete(method);
-    if (stacks.size === 0) {
-      try { delete symbolBag[AUTO_PRESET_STACKS_SYMBOL]; } catch { /* ignore */ }
-    }
-    return undefined;
-  }
-
-  onStackChange(activeStack.entries.length);
-  let disposed = false;
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    const index = activeStack.entries.indexOf(entry);
-    if (index < 0) return;
-    activeStack.entries.splice(index, 1);
-    try {
-      if (activeStack.entries.length === 0) {
-        if (activeStack.wasOwn) bag[method] = activeStack.original;
-        else delete bag[method];
-        stacks.delete(method);
-      } else {
-        const top = activeStack.entries[activeStack.entries.length - 1];
-        if (top !== undefined) bag[method] = top.wrapped;
-      }
-    } catch {
-      if (activeStack.entries.length === 0) stacks.delete(method);
-    }
-    if (stacks.size === 0) {
-      try { delete symbolBag[AUTO_PRESET_STACKS_SYMBOL]; } catch { /* ignore */ }
-    }
-    onStackChange(activeStack.entries.length);
-  };
-}
-
 /**
  * The cordis context extended with the agent-service slices this plugin
  * consumes. `agents` and `agentPresets` come from the harness's agent
@@ -577,6 +443,10 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
 
   const consider = (agent: CreatedAgentView | undefined) => {
     if (agent === void 0 || disposed) return;
+    if (isSessionRepairActive(agent.id)) {
+      trace(`  -> skipped: session-mode repair is active for ${agent.id}`);
+      return;
+    }
 
     let cwd;
     let current;
@@ -744,7 +614,7 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
         publishAutoPresetSeam("inactive", "the auto-preset row was disposed");
       }
     };
-    const disposeWrapper = installCreateSessionStacked(facade, async function (this: unknown, next: StackMethod, args: unknown[]): Promise<unknown> {
+    const disposeWrapper = installFacadeMethodStacked(facade, "createSession", async function (this: unknown, next: StackMethod, args: unknown[]): Promise<unknown> {
       const request = args[0] as SessionCreateRequestLike;
       // A non-default preset id always wins; the default id (or no id) is
       // automatic. Only a distro workspace is affected. A workspace the operator

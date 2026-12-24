@@ -1,10 +1,12 @@
 /**
- * Host row for the read-only session/workspace mode snapshot.
+ * Host row for the session/workspace mode snapshot and legacy-session repair.
  *
  * The snapshot classifies every visible workspace and session from the
- * existing Host services and the pure policy module; it never converts a
- * session, writes a header, or repairs anything. The repair seam and route are
- * added by the next task.
+ * existing Host services and the pure policy module. The repair seam wraps the
+ * session controller's resolve path so an invalid legacy session composes its
+ * target preset before the agent mounts, then records the change as a normal
+ * `agent-preset/selected` event plus one audit entry. It never rewrites the
+ * session header or raw log and never switches a session with an open turn.
  *
  * This is a TypeScript source built to `lib/session-modes.js`; edit THIS file
  * and run `pnpm run build`.
@@ -12,8 +14,12 @@
  * @module dsh-plugin-wsl-env/session-modes
  */
 import { createHash } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Context } from "@deepseek-ai/cordis";
 import z from "@deepseek-ai/schemastery";
+import { installFacadeMethodStacked, type StackMethod } from "./facade-method-stack.js";
+import { beginSessionRepair, endSessionRepair } from "./session-mode-coordination.js";
+import { publishSessionModeSeam, sessionModeSeam } from "./session-mode-seam.js";
 import {
   WSL_EXEC_HOST_PRESET,
   classifySessionMode,
@@ -30,6 +36,7 @@ import {
 } from "./session-mode-policy.js";
 import {
   readSessionModeConversions,
+  recordSessionModeConversion,
   sessionModeConversionPath,
   type SessionModeConversionEntry,
 } from "./session-modes-state.js";
@@ -58,6 +65,7 @@ export interface SessionModesSnapshot {
   readonly officialBundleAvailable: boolean;
   readonly autoRepair: boolean;
   readonly policyAvailable: boolean;
+  readonly repairSeam: { readonly state: string; readonly reason: string };
   readonly workspaces: readonly SessionModesWorkspace[];
   readonly sessions: readonly SessionModesSession[];
 }
@@ -126,6 +134,7 @@ interface WorkspaceRegistryView {
 
 interface SessionControllerView {
   list(request: Record<string, never>, signal: AbortSignal): Promise<{ readonly items: readonly SessionSummaryView[] }>;
+  readonly agents?: SessionAgentFacadeView;
 }
 
 interface SessionQueryView {
@@ -135,6 +144,42 @@ interface SessionQueryView {
 interface AgentPresetServiceView {
   readonly defaultId?: string;
   resolve?(id?: string): Promise<{ readonly id: string; readonly broken?: unknown }>;
+  presetForSession?(session: unknown): string | null;
+  composedPreset?(ctx: unknown): string | undefined;
+  recompose?(ctx: unknown, id: string): Promise<unknown>;
+}
+
+interface AgentView {
+  readonly id?: string;
+  readonly ctx?: unknown;
+  readonly session?: SessionView;
+}
+
+interface SessionView {
+  readonly header: SessionHeaderView;
+  append?(type: string, data: { readonly agentPreset: string }): unknown;
+}
+
+interface ObservationView {
+  readonly header: SessionHeaderView;
+  readonly projections?: { readonly values?: Readonly<Record<string, unknown>> };
+  retain?(): ObservationView;
+}
+
+interface ResolutionView {
+  readonly agent?: AgentView;
+  readonly error?: { readonly code?: string; readonly message?: string };
+}
+
+interface SessionAgentFacadeView {
+  resolveAgent?(sessionId: string): Promise<ResolutionView>;
+  resolveObservedAgent?(observation: ObservationView): Promise<ResolutionView>;
+  presetForObservation?(observation: ObservationView): string | undefined;
+}
+
+interface AgentRegistryView {
+  get?(sessionId: string): AgentView | undefined;
+  turnBoundaryOf?(session: unknown): { readonly openTurnStartSeq: number | null };
 }
 
 interface AccessPolicyView {
@@ -161,6 +206,11 @@ export class SessionModesService {
   private readonly availabilityTtlMs: number;
   private availableTargets = new Set<RepairTarget>();
   private availabilityAt = Number.NEGATIVE_INFINITY;
+  private readonly repairContext = new AsyncLocalStorage<{ readonly sessionId: string; began: boolean }>();
+  private seamDisposers: Array<() => void> = [];
+  private installed = false;
+  private disposed = false;
+  private readonly sessionChains = new Map<string, Promise<void>>();
 
   constructor(
     private readonly ctx: Context,
@@ -381,22 +431,329 @@ export class SessionModesService {
       officialBundleAvailable,
       autoRepair: this.config.repairLegacySessions,
       policyAvailable,
+      repairSeam: { state: sessionModeSeam().state, reason: sessionModeSeam().reason },
       workspaces,
       sessions,
     };
   }
+
+  private defaultPresetId(): string | undefined {
+    return this.service<AgentPresetServiceView>("agentPresets")?.defaultId;
+  }
+
+  private warn(message: string): void {
+    try {
+      this.ctx.logger?.warn?.(`session-modes: ${message}`);
+    } catch {
+      /* a warning is never worth failing a session over */
+    }
+  }
+
+  private enqueue<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.sessionChains.get(sessionId) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    const guard = run.then(() => undefined, () => undefined);
+    this.sessionChains.set(sessionId, guard);
+    return run.finally(() => {
+      if (this.sessionChains.get(sessionId) === guard) this.sessionChains.delete(sessionId);
+    });
+  }
+
+  /**
+   * Refresh target availability and install the resolve wrappers. Called once
+   * by the row's `apply`; a host without the methods leaves the seam inactive
+   * instead of failing the row.
+   */
+  async prepare(): Promise<void> {
+    if (this.installed || this.disposed) return;
+    await this.refreshAvailability();
+    if (this.disposed) return;
+    this.installWrappers();
+  }
+
+  private installWrappers(): void {
+    const controller = this.service<SessionControllerView>("sessionController");
+    const facade = controller?.agents;
+    if (facade === undefined
+      || typeof facade.resolveAgent !== "function"
+      || typeof facade.resolveObservedAgent !== "function"
+      || typeof facade.presetForObservation !== "function") {
+      publishSessionModeSeam("inactive", "the host's sessionController.agents exposes no resolveAgent/resolveObservedAgent/presetForObservation seam");
+      return;
+    }
+    const self = this;
+    const disposers = [
+      installFacadeMethodStacked(facade, "presetForObservation", function (this: unknown, next: StackMethod, args: unknown[]) {
+        return self.wrapPresetForObservation(this, next, args);
+      }, () => {}),
+      installFacadeMethodStacked(facade, "resolveAgent", function (this: unknown, next: StackMethod, args: unknown[]) {
+        return self.wrapResolve(this, next, args, "agent");
+      }, () => {}),
+      installFacadeMethodStacked(facade, "resolveObservedAgent", function (this: unknown, next: StackMethod, args: unknown[]) {
+        return self.wrapResolve(this, next, args, "observed");
+      }, () => {}),
+    ];
+    if (disposers.some((disposer) => disposer === undefined)) {
+      for (const disposer of disposers) {
+        try {
+          disposer?.();
+        } catch {
+          /* ignore */
+        }
+      }
+      publishSessionModeSeam("inactive", "the host's session-controller seam could not be wrapped");
+      return;
+    }
+    this.seamDisposers = disposers as Array<() => void>;
+    this.installed = true;
+    publishSessionModeSeam(
+      "active",
+      "agents.presetForObservation is wrapped; invalid sessions compose the target before mount",
+      "presetForObservation",
+    );
+  }
+
+  private wrapPresetForObservation(ownerThis: unknown, next: StackMethod, args: unknown[]): unknown {
+    const observation = args[0] as ObservationView | undefined;
+    const values = observation?.projections?.values;
+    if (observation === undefined || values === undefined) return next.call(ownerThis, ...args);
+    if (!this.config.repairLegacySessions) return next.call(ownerThis, ...args);
+    const { access, policyAvailable } = this.access();
+    if (!policyAvailable) return next.call(ownerThis, ...args);
+    const defaultId = this.defaultPresetId();
+    const projected = values.agentPreset;
+    const current = typeof projected === "string"
+      ? projected
+      : projected === null ? defaultId : observation.header.agentPreset ?? defaultId;
+    const decision = classifySessionMode({ cwd: observation.header.cwd, currentPreset: current, access });
+    if (!decision.repairNeeded || decision.repairTarget === undefined) return next.call(ownerThis, ...args);
+    if (!this.targetAvailable(decision.repairTarget, this.bundleAvailable())) return next.call(ownerThis, ...args);
+    const target = targetPresetId(decision.repairTarget, access);
+    if (target === undefined) return next.call(ownerThis, ...args);
+    const context = this.repairContext.getStore();
+    if (context?.sessionId === observation.header.id && !context.began) {
+      beginSessionRepair(observation.header.id);
+      context.began = true;
+    }
+    return target;
+  }
+
+  private wrapResolve(
+    ownerThis: unknown,
+    next: StackMethod,
+    args: unknown[],
+    kind: "agent" | "observed",
+  ): Promise<unknown> | unknown {
+    const observation = kind === "observed" ? args[0] as ObservationView | undefined : undefined;
+    const sessionId = kind === "agent" ? (typeof args[0] === "string" ? args[0] : undefined) : observation?.header.id;
+    if (sessionId === undefined || sessionId === "") return next.call(ownerThis, ...args);
+    if (!this.config.repairLegacySessions) return next.call(ownerThis, ...args);
+    if (!this.access().policyAvailable) return next.call(ownerThis, ...args);
+    const context = { sessionId, began: false };
+    return this.repairContext.run(context, async () => {
+      try {
+        await this.refreshAvailability();
+        const result = await next.call(ownerThis, ...args) as ResolutionView | undefined;
+        if (result?.agent !== undefined) {
+          try {
+            await this.afterResolve(context, result.agent);
+          } catch (error) {
+            this.warn(`could not persist repair for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        return result;
+      } finally {
+        if (context.began) endSessionRepair(sessionId);
+      }
+    });
+  }
+
+  private async afterResolve(context: { readonly sessionId: string }, agent: AgentView): Promise<void> {
+    await this.enqueue(context.sessionId, () => this.maybeRepair(agent));
+  }
+
+  private async maybeRepair(agent: AgentView): Promise<void> {
+    const session = agent.session;
+    const header = session?.header;
+    if (session === undefined || header === undefined) return;
+    const { access, policyAvailable } = this.access();
+    if (!policyAvailable || !this.config.repairLegacySessions) return;
+    const presets = this.service<AgentPresetServiceView>("agentPresets");
+    const recordedRaw = presets?.presetForSession?.(session);
+    const recorded = typeof recordedRaw === "string" ? recordedRaw : header.agentPreset ?? presets?.defaultId;
+    if (recorded === undefined) return;
+    const decision = classifySessionMode({ cwd: header.cwd, currentPreset: recorded, access });
+    const mode = decision.repairTarget;
+    if (!decision.repairNeeded || mode === undefined) return;
+    if (!this.targetAvailable(mode, this.bundleAvailable())) return;
+    const target = targetPresetId(mode, access);
+    if (target === undefined) return;
+    let composed = presets?.composedPreset?.(agent.ctx);
+    if (composed !== target) {
+      const agents = this.service<AgentRegistryView>("agents");
+      const boundary = agents?.turnBoundaryOf?.(session);
+      if (boundary === undefined || boundary.openTurnStartSeq !== null) return;
+      if (typeof presets?.recompose !== "function") return;
+      try {
+        await presets.recompose(agent.ctx, target);
+        composed = target;
+      } catch (error) {
+        this.warn(`recompose failed for ${header.id}: ${error instanceof Error ? error.message : String(error)}`);
+        this.recordFailure(header.id, target, recorded, mode, error);
+        return;
+      }
+    }
+    if (composed !== target) return;
+    try {
+      session.append?.("agent-preset/selected", { agentPreset: target });
+    } catch (error) {
+      this.warn(`could not append the preset selection for ${header.id}: ${error instanceof Error ? error.message : String(error)}`);
+      this.recordFailure(header.id, target, recorded, mode, error);
+      return;
+    }
+    try {
+      recordSessionModeConversion(this.auditPath, {
+        sessionId: header.id,
+        ...(header.agentPreset === undefined ? {} : { fromPreset: header.agentPreset }),
+        toPreset: target,
+        mode,
+        state: "converted",
+        updatedAt: this.now().toISOString(),
+      });
+    } catch (error) {
+      this.warn(`the conversion succeeded but its audit could not be written: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private recordFailure(
+    sessionId: string,
+    toPreset: string,
+    fromPreset: string,
+    mode: RepairTarget,
+    error: unknown,
+  ): void {
+    try {
+      recordSessionModeConversion(this.auditPath, {
+        sessionId,
+        fromPreset,
+        toPreset,
+        mode,
+        state: "failed",
+        reason: error instanceof Error ? error.message : String(error),
+        updatedAt: this.now().toISOString(),
+      });
+    } catch {
+      /* audit failure is a diagnostic loss, never a session failure */
+    }
+  }
+
+  async repairSession(sessionId: string): Promise<SessionModeRepairOutcome> {
+    if (!this.config.repairLegacySessions) {
+      throw new SessionModeRepairError("AUTO_REPAIR_DISABLED", "automatic session repair is disabled");
+    }
+    if (!this.access().policyAvailable) {
+      throw new SessionModeRepairError("POLICY_UNAVAILABLE", "the access policy service is unavailable");
+    }
+    if (!this.installed) {
+      throw new SessionModeRepairError("SEAM_UNAVAILABLE", "the session-controller repair seam is not installed");
+    }
+    const facade = this.service<SessionControllerView>("sessionController")?.agents;
+    if (facade === undefined || typeof facade.resolveAgent !== "function") {
+      throw new SessionModeRepairError("SEAM_UNAVAILABLE", "agents.resolveAgent is unavailable");
+    }
+    await this.refreshAvailability();
+    const result = await facade.resolveAgent(sessionId);
+    if (result?.error !== undefined) {
+      if (result.error.code === "session/not-found") {
+        throw new SessionModeRepairError("SESSION_NOT_FOUND", "session not found");
+      }
+      throw new SessionModeRepairError("RESOLVE_FAILED", result.error.message ?? "session resolve failed");
+    }
+    const agent = result?.agent;
+    const session = agent?.session;
+    const header = session?.header;
+    if (agent === undefined || session === undefined || header === undefined) {
+      throw new SessionModeRepairError("RESOLVE_FAILED", "the resolved session has no header");
+    }
+    const presets = this.service<AgentPresetServiceView>("agentPresets");
+    const recordedRaw = presets?.presetForSession?.(session);
+    const recorded = typeof recordedRaw === "string" ? recordedRaw : header.agentPreset ?? presets?.defaultId;
+    if (recorded === undefined) {
+      throw new SessionModeRepairError("REPAIR_FAILED", "the session records no preset");
+    }
+    const { access } = this.access();
+    const decision = classifySessionMode({ cwd: header.cwd, currentPreset: recorded, access });
+    if (!decision.repairNeeded) return { repaired: true, type: decision.type };
+    const mode = decision.repairTarget;
+    if (mode === undefined || !this.targetAvailable(mode, this.bundleAvailable())) {
+      throw new SessionModeRepairError("TARGET_UNAVAILABLE", "the target preset is unavailable");
+    }
+    const boundary = this.service<AgentRegistryView>("agents")?.turnBoundaryOf?.(session);
+    if (boundary !== undefined && boundary.openTurnStartSeq !== null) {
+      throw new SessionModeRepairError("RUNNING", "the session has an active turn");
+    }
+    throw new SessionModeRepairError("REPAIR_FAILED", "the session could not be repaired");
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.installed = false;
+    for (const dispose of this.seamDisposers.splice(0)) {
+      try {
+        dispose();
+      } catch {
+        /* the row may already be torn down */
+      }
+    }
+    publishSessionModeSeam("inactive", "the session-modes row was disposed");
+  }
 }
 
-export function apply(ctx: Context, config: SessionModesConfig): void {
+export type SessionModeRepairErrorCode =
+  | "AUTO_REPAIR_DISABLED" | "POLICY_UNAVAILABLE" | "SEAM_UNAVAILABLE"
+  | "SESSION_NOT_FOUND" | "RESOLVE_FAILED" | "RUNNING" | "TARGET_UNAVAILABLE" | "REPAIR_FAILED";
+
+export class SessionModeRepairError extends Error {
+  readonly code: SessionModeRepairErrorCode;
+
+  constructor(code: SessionModeRepairErrorCode, message: string) {
+    super(message);
+    this.name = "SessionModeRepairError";
+    this.code = code;
+  }
+}
+
+export interface SessionModeRepairOutcome {
+  readonly repaired: boolean;
+  readonly type: SessionMode;
+}
+
+export async function apply(ctx: Context, config: SessionModesConfig): Promise<void> {
   // A shared service under out-of-order HMR can mount while the outgoing row
   // still holds the name; the takeover helper defers the provision instead of
   // failing the row on Cordis's duplicate-provide refusal.
-  mountTakeover(ctx, "sessionModes", () => {
-    ctx.provide("sessionModes", new SessionModesService(ctx, config));
-  });
+  let service: SessionModesService | undefined;
+  let prepared: Promise<void> | undefined;
+  const mount = (): void => {
+    const created = new SessionModesService(ctx, config);
+    service = created;
+    ctx.provide("sessionModes", created);
+    prepared = created.prepare().catch((error: unknown) => {
+      try {
+        ctx.logger?.warn?.(`session-modes: could not prepare the repair seam: ${error instanceof Error ? error.message : String(error)}`);
+      } catch {
+        /* the row may already be gone */
+      }
+    });
+  };
+  mountTakeover(ctx, "sessionModes", mount);
+  await prepared;
+  ctx.effect?.(() => () => {
+    service?.dispose();
+  }, "wsl-session-modes");
 }
 
 export interface SessionModesRouteService {
   snapshot(): Promise<SessionModesSnapshot>;
-  repairSession?(sessionId: string): Promise<unknown>;
+  repairSession?(sessionId: string): Promise<SessionModeRepairOutcome>;
 }

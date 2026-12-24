@@ -95,10 +95,11 @@ full log.
 - `repair`: `{ needed, target?, targetAvailable, state, from?, at?, reason? }`.
   `target` is `wsl-a`, `wsl-b` or `host`; `targetAvailable` is the current
   availability of the target preset (resolvable, and for B the official
-  bundle available) for `pending`/`failed` states; for `converted` it is the
-  `true` recorded in the conversion audit at conversion time and is not
-  rechecked (it stays `true` even if the target later disappears); for `none`
-  it is `false`; `state` is `none`, `pending`, `converted` or `failed` (the
+  bundle available) for `pending`/`failed` states; for `converted` it is a
+  synthesized `true` derived from the converted audit entry, reflecting
+  conversion-time availability and not rechecked (it stays `true` even if the
+  target later disappears); it is not stored in the audit; for `none` it is
+  `false`; `state` is `none`, `pending`, `converted` or `failed` (the
   type declaration also allows `running`, but neither the snapshot nor the
   repair response currently returns it; an in-flight repair is tracked
   separately by the client). The snapshot derives these states from the final

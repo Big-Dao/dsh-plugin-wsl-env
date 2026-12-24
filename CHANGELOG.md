@@ -81,8 +81,10 @@ were part of the record.
   `pnpm run probe:session-mode` boots a throwaway `DSH_HOME` on the real DSH
   0.4.0-alpha.1 Host and proves a historical `standard` session reopens with
   `recorded=wsl`/`composed=wsl` while the header stays `standard`. Validation
-  record: `docs/superpowers/probe-runs/2026-12-24-session-mode-repair.md`; the
-  Windows Desktop UI acceptance remains pending.
+  record: `docs/superpowers/probe-runs/2026-12-24-session-mode-repair.md`;
+  Windows Desktop verification was accepted with a documented sample gap (the
+  two legacy sample sessions were not separately opened in Desktop; legacy→A
+  is covered by the real Host probe).
 
 ### Changed
 

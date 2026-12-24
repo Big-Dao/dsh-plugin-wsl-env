@@ -116,8 +116,9 @@ Layer A（`标准模式（WSL 兼容）`，preset `wsl`）继续服务已有会�
   `failed`。
 - **A/B 不匹配只标记、不转换**：有效的 A 会话（`wsl`）位于 B 类型工作区，或有效的 B
   会话（`wsl-exec-host`）位于 A 类型工作区时，会话保留其 preset；快照返回
-  `mismatch: true`，客户端在会话头徽标、侧栏会话行与当前会话 banner 标出 A/B 不匹配。
-  工作区类型不参与修复目标；修复只按会话 cwd 与当前 preset 判定（见上表）。
+  `mismatch: true`；客户端在会话头徽标与当前会话 banner 可见地显示 A/B 不匹配，
+  并在侧栏会话行的可访问标签/tooltip 中暴露。工作区类型不参与修复目标；修复只按
+  会话 cwd 与当前 preset 判定（见上表）。
 - **不自动改写的情况**：运行中 turn；目标不可用（目标 preset 缺失，或 B 的官方 bundle
   未启用）；自定义/其他 preset；`repairLegacySessions: false`。该开关同时关闭自动修复
   与显式修复 POST（返回 `AUTO_REPAIR_DISABLED`）。

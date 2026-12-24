@@ -221,7 +221,10 @@ type ClientSessionSummary = { cwd?: string; parentId?: string; origin?: string; 
 type ClientSessionSnapshot = { byId: Record<string, ClientSessionSummary> };
 type ClientSessionCreateOptions = { workspaceId?: string; cwd?: string; sessionId?: string; agentPreset?: string };
 type ClientSessionsService = {
-  list: { getSnapshot: () => ClientSessionSnapshot };
+  list: {
+    getSnapshot: () => ClientSessionSnapshot;
+    subscribe?: (listener: () => void) => () => void;
+  };
   create?: (opts?: ClientSessionCreateOptions) => Promise<string>;
 };
 type ClientWorkspaceEntry = { workspaceId: string; path: string; sessionIds: string[] };
@@ -300,7 +303,10 @@ type ClientLocaleSnapshot = { active: string; revision: number };
 type ClientLocaleService = { getLocale: () => ClientLocaleSnapshot; subscribe: (listener: () => void) => () => void };
 type ClientTranslate = (key: string, params?: Record<string, unknown>) => string;
 type ClientServiceMap = {
-  remote?: { desktopFiles?: unknown };
+  remote?: {
+    desktopFiles?: unknown;
+    $on?: (event: string, listener: (...args: unknown[]) => void) => (() => void) | void;
+  };
   "remote:settings": ClientSettingsService;
   "remote:agentPresets": ClientPresetService;
   "remote:workspaceFiles": Record<string, unknown>;

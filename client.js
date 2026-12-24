@@ -22,6 +22,8 @@
   var OPEN_IN_APP_PATH = "/api/wsl-env/open-in-app";
   var WINDOWS_PATHS_PATH = "/api/wsl-env/windows-paths";
   var MIGRATIONS_PATH = "/api/wsl-env/migrations";
+  var SESSION_MODES_PATH = "/api/wsl-env/session-modes";
+  var SESSION_MODES_REPAIR_PATH = `${SESSION_MODES_PATH}/repair`;
   var REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
   var PANEL_ID = "wsl-env";
   var PANEL_ORDER = 25;

@@ -447,6 +447,11 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   只有至少包含一个 WSL UNC 目录资源的工作区才进入迁移判定；普通 Windows 工作区归为
   `notApplicable`，不写入 journal，也不计入 doctor/面板告警。`wsl-<distro>` handle 按
   大小写不敏感匹配到注册的规范 handle（精确匹配优先，多个歧义变体明确跳过）。
+- **早于 WSL 预设的 `standard` 会话保持原样，不属于 Layer A**。这类会话的 header 为
+  `agentPreset: standard`，即使 cwd 是 WSL UNC 路径也不会被迁移或回滚改写；它们仍可能
+  触发宿主 `standard` 预设对 WSL UNC 的 sandbox 错误（例如
+  `GetNamedSecurityInfoW failed (Win32 1)`）。这类历史会话需要新建会话；本次设计不
+  重写它们。
 - **Electron Node ↔ Linux Node V8 兼容由默认配置处理**：未配置时 rc.4
   `dsh-exec-host` 的 `node:v8` 帧可能因 Windows Electron Host 与官方 Linux
   Node V8 不一致而失败。插件提供 `environment-wsl-config.daemonRuntime:

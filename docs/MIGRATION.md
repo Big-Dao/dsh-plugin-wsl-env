@@ -113,22 +113,66 @@ serving existing sessions and is the operator's emergency fallback.
 - **Existing Layer A sessions stay Layer A**: workspace migration rewrites only
   the default environment's directory resources. It does not change the
   session log, header or `agentPreset`, so an old Layer A session keeps running
-  as Layer A; pre-WSL `standard` sessions are handled separately by the
+  as Layer A; session modes that need repair are handled separately by the
   session-mode repair below. Known side effect: that old session can treat the
   new placeholder directory as an extra directory on its next turn.
-- **Pre-WSL-preset `standard` sessions are repaired when opened**: a session
-  whose header still has `agentPreset: standard` composes its target preset
-  through the `session-modes` pre-mount seam when opened/resolved — `wsl` (A)
-  for a WSL UNC cwd, `wsl-exec-host` (B) for a B placeholder when the official
-  bundle is available — and appends one `agent-preset/selected`; the header
-  stays `standard`, the session ID, title and history are preserved, and the
-  audit is written to
-  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`. Workspace
-  migration and rollback themselves do not rewrite sessions; running turns,
-  unavailable targets, custom presets, approved `windowsWorkspaces`/
-  `wslWindowsWorkspaces` exceptions and `repairLegacySessions: false` skip the
-  repair. Boundaries and the custom `remoteWorkspaceStore` contract are in
-  [LIMITATIONS.md](LIMITATIONS.md#layer-b-remote-workspaces).
+- **Session-mode repair runs when a session is opened/resolved**: the
+  `session-modes` pre-mount seam decides from the session's **effective/recorded
+  preset** (projection, `presetForSession`, header or the default preset), not
+  only whether the header is `standard`; the target follows the session
+  **cwd**, not the workspace type. When repair is needed it composes the target
+  preset before the agent mounts, appends one `agent-preset/selected` after
+  resolution, and writes the conversion audit to
+  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`. The header
+  is never rewritten (a pre-WSL `standard` session stays `standard`); the
+  session ID, title and history are preserved. Workspace migration and
+  rollback themselves do not rewrite sessions.
+- **Decision matrix (by session cwd and current effective/recorded preset)**:
+
+| cwd kind | Current preset | Classification and action |
+|---|---|---|
+| WSL UNC (not in `windowsWorkspaces`) | host | `legacy-wsl-a` → repair to `wsl` (A) |
+| WSL UNC (not in `windowsWorkspaces`) | `wsl` (A) | valid `wsl-a`, no conversion |
+| WSL UNC (not in `windowsWorkspaces`) | `wsl-exec-host` (B) | `invalid` → repair to `wsl` (A) |
+| B placeholder | host | `legacy-wsl-b` → repair to `wsl-exec-host` (B; needs the official bundle, otherwise `failed`) |
+| B placeholder | `wsl-exec-host` (B) | valid `wsl-b`, no conversion |
+| B placeholder | `wsl` (A) | `invalid` → repair to `wsl-exec-host` (B) |
+| `windowsWorkspaces` WSL UNC | host | valid `windows-access`, no conversion |
+| `windowsWorkspaces` WSL UNC | `wsl` (A) | valid `wsl-a`, no conversion |
+| `windowsWorkspaces` WSL UNC | `wsl-exec-host` (B) | `invalid` → repair to the host preset |
+| Windows local (unapproved) | host | valid `windows`, no conversion |
+| Windows local (unapproved) | `wsl` or `wsl-exec-host` | `invalid` → repair to the host preset |
+| `wslWindowsWorkspaces` Windows path | host | valid `windows`, no conversion |
+| `wslWindowsWorkspaces` Windows path | `wsl` (A) | valid `wsl-on-windows`, no conversion |
+| `wslWindowsWorkspaces` Windows path | `wsl-exec-host` (B) | `invalid` → repair to `wsl` (A) |
+| any cwd | custom/other preset | valid `other`, no repair |
+| unknown cwd or preset | — | `unknown`, no repair |
+
+  `host` is the host default preset (usually `standard`). The matrix applies
+  with `policyAvailable: true` and `repairLegacySessions: true`; when the policy
+  is missing, the snapshot does not promise A/host repairs that depend on it
+  (such decisions may show `unknown`), automatic repair does not run, and the
+  explicit POST answers `POLICY_UNAVAILABLE`; with the kill switch, entries
+  that still need repair show `pending` (or `failed` when the target is
+  unavailable) and the explicit POST answers `AUTO_REPAIR_DISABLED`.
+  B-placeholder detection matches the segment sequence
+  `\data\client-ui-exec-host\workspaces\<16-hex>\<name>` or
+  `\remote-workspaces\<16-hex>\<name>` anywhere in the path (case-insensitive,
+  slash-normalized, any root). A custom `remoteWorkspaceStore` outside that
+  layout is outside the contract; see
+  [LIMITATIONS.md](LIMITATIONS.md#layer-b-remote-workspaces). A repair whose
+  target is B (`wsl-exec-host`) runs only when the official Execution Host
+  bundle is available; otherwise the entry is `failed`.
+- **A/B mismatch is marked, not converted**: a valid A session (`wsl`) in a
+  B-typed workspace, or a valid B session (`wsl-exec-host`) in an A-typed
+  workspace, keeps its preset; the snapshot reports `mismatch: true` and the
+  client marks the A/B mismatch on the session-header badge, sidebar row and
+  current-session banner. The workspace type is not a repair input; repair
+  follows only the session cwd and current preset (matrix above).
+- **Not rewritten automatically**: running turns; unavailable targets (the
+  target preset is missing, or B lacks the official bundle); custom/other
+  presets; `repairLegacySessions: false`. That switch disables both automatic
+  repair and the explicit repair POST (`AUTO_REPAIR_DISABLED`).
 - **Status, retry and rollback**: the WSL Environment panel's migration card
   shows migrated/skipped/failed/pending counts and reasons, offers rollback
   for `migrated`, retry for `skipped`/`failed`, and "Migrate again" for

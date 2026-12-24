@@ -86,9 +86,9 @@ agent 的结构化 FS 原因（`notfound`、`notdir`、`perm`、`loop`、`stale`
 `io`）在 `lib/fsio-agent.js` 映射到上表各码；线上方言本身见
 [AGENT-PROTOCOL-V7.md](AGENT-PROTOCOL-V7.md)。
 
-## 旧会话修复
+## 会话模式修复
 
-`wsl-session-modes` 行分类每个可见工作区（A/B/Windows/混合）与会话（A/B、pre-WSL 旧会话、需修复、Windows 访问、WSL-on-Windows、Windows 本地、其他、未知），并在打开/解析 pre-WSL `standard` 会话时，于 agent 挂载前组合目标 preset：WSL UNC → `wsl`（A），B 占位 → `wsl-exec-host`（B，需官方 bundle）。快照（`GET /api/wsl-env/session-modes`，字段见 [API.zh.md](API.zh.md#会话与工作区模式)）给出每个会话的 `repair` 来源（`needed`、`target`、`targetAvailable`、`state`、`from`/`at`/`reason`）与 `repairSeam`，是 UI 标记与排障的依据。
+`wsl-session-modes` 行分类每个可见工作区（A/B/Windows/混合）与会话（A/B、pre-WSL 旧会话、需修复、Windows 访问、WSL-on-Windows、Windows 本地、其他、未知），并在打开/解析时修复不合法模式：判断使用会话的有效/记录 preset（projection、`presetForSession`、header 或默认 preset）与 cwd，不只看 header 是否为 `standard`。需要修复时在 agent 挂载前组合目标 preset：pre-WSL host 按 cwd 转到 A/B；不合法的已知 A/B 按 cwd 校正；`windowsWorkspaces`/`wslWindowsWorkspaces` 保留 host/A 会话，B 分别修复到宿主 preset/A。合法 A/B 会话（包括与工作区类型不匹配的）不转换，只在快照 `mismatch` 与 UI 标记中体现。快照（`GET /api/wsl-env/session-modes`，字段见 [API.zh.md](API.zh.md#会话与工作区模式)）给出每个会话的 `repair` 来源（`needed`、`target`、`targetAvailable`、`state`、`from`/`at`/`reason`）与 `repairSeam`，是 UI 标记与排障的依据。其中 `repair.targetAvailable` 在 `pending`/`failed` 是当前可用性，在 `converted` 是转换时审计记录的 `true`（不随目标随后消失而重算），`none` 为 `false`。
 
 转换审计位于 `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`（`version` 1；按会话 ID 记录 `fromPreset?`、`toPreset`、`mode`（`wsl-a`/`wsl-b`/`host`）、`state`（`converted`/`failed`）、`reason?`、`updatedAt`；原子写入）。版本不符或文件损坏按“无审计”处理；转换成功但审计写入失败时日志会记录告警，快照无法显示 `converted` 来源（会话已有效，不再需要修复）。
 
@@ -100,10 +100,10 @@ agent 的结构化 FS 原因（`notfound`、`notdir`、`perm`、`loop`、`stale`
 |---|---|---|
 | `repairSeam.state` 为 `inactive`；doctor `session.mode-seam` 为 warn | 宿主 `sessionController.agents` 未暴露 `resolveAgent`/`resolveObservedAgent`/`presetForObservation`，或包装失败、`session-modes` 行已卸载 | 更新插件/Host 使 seam 可用后重启；修复 POST 返回 `SEAM_UNAVAILABLE` |
 | `repairSeam.state` 为 `unknown`；doctor 为 info | `session-modes` 行尚未在本进程安装 | 确认 profile 已加载该插件行；独立 CLI 看不到属正常 |
-| `policyAvailable: false` | `wslAccessPolicy`（由 `auto-preset` 提供）不可用，访问例外与宿主 preset 不可判定 | 恢复 `auto-preset` 行并重启；修复 POST 返回 `POLICY_UNAVAILABLE`，旧会话不会自动改写 |
+| `policyAvailable: false` | `wslAccessPolicy`（由 `auto-preset` 提供）不可用，访问例外与宿主 preset 不可判定 | 恢复 `auto-preset` 行并重启；修复 POST 返回 `POLICY_UNAVAILABLE`，需要策略判定的修复不会发生 |
 | `repair.targetAvailable: false` 或 `repair.state: failed` | 目标 preset 缺失，或 B 目标在官方 Execution Host bundle 未启用时不可用；`reason` 给出具体原因（如 `B unavailable: official Execution Host bundle is not enabled`） | 启用官方 bundle 或加载目标 preset；修复 POST 返回 `TARGET_UNAVAILABLE` |
 | 修复 POST 返回 `RUNNING`（409） | 会话有未结束的 turn；修复不会切换运行中的 turn | 等 turn 结束后重开或重试 |
-| `autoRepair: false`；修复 POST 返回 `AUTO_REPAIR_DISABLED` | `repairLegacySessions: false`（kill switch） | 恢复为 `true` 并重启；期间旧会话显示待修复/自动关闭提示 |
+| `autoRepair: false`；修复 POST 返回 `AUTO_REPAIR_DISABLED` | `repairLegacySessions: false`（kill switch；同时关闭自动修复与显式修复 POST） | 恢复为 `true` 并重启；期间旧会话显示待修复/自动关闭提示 |
 | 修复 POST 返回 `SESSION_NOT_FOUND`、`RESOLVE_FAILED` 或 `REPAIR_FAILED` | 会话不存在、解析失败或无 header、解析后仍无效 | 检查会话是否仍存在、目标 preset 与 Host 日志 |
 | 会话已有效但 `repair.state` 为 `none`，没有“旧会话已转”来源 | 转换审计缺失或写入失败（日志有 `session-modes` 告警） | 检查 `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json` 的目录与权限；已有效的会话不会再被修复 |
 

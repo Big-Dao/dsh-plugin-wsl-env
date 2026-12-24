@@ -16,6 +16,13 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-25
+
+This minor release makes Layer B the default WSL mode and migrates eligible
+Layer A workspaces, adds session/workspace mode repair and indicators, requires
+DSH 0.4.0-alpha.1, and completes Layer B parity and hardening work across the
+sandbox, filesystem, terminal, release and doctor surfaces.
+
 ### Added
 
 - **Layer B workspace migration.** The new `wsl-workspace-migration` row
@@ -112,6 +119,16 @@ were part of the record.
 
 ### Fixed
 
+- **Node 22 awaited deadlines keep the event loop alive.** The WSL directory
+  picker's per-drive probe timeout and the workspace migration service's
+  WSL-host readiness timer no longer `unref()`, so an awaiting caller settles
+  normally on Node 22 instead of being cancelled when no other handle remains.
+  The coverage gate also merges the per-worker lcov records Node emits for one
+  shipped module (normalizing branch block ids by their ordinal on the line),
+  measuring the union of every worker instead of the first record. Added server
+  and browser coverage for the access prompt, remote-workspace display adapter,
+  Windows path store, mode routes and sandbox provider; the Arch Linux Electron
+  container test primes the pacman index before exercising the installers.
 - **Layer B migration durability and compatibility (final review).** Each
   candidate is durably journaled as `pending` with its `before`, `after`,
   environment, host and remote cwd before `setResources` runs; a crash or a

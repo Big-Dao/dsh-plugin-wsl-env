@@ -91,6 +91,19 @@ interface WorktreeGrantsContext {
     effect: (setup: () => () => void | Promise<void>) => void;
 }
 /**
+ * Resolve a linked worktree's shared Git directory for reuse by callers
+ * outside the root lifecycle row (for example, WSL execution-host sandbox
+ * grants). Refuses layouts in temp scratch areas and any directory the caller
+ * flags as already writable.
+ *
+ * @param fs - routed filesystem serving `root`.
+ * @param root - absolute directory to inspect (UNC coordinate).
+ * @param signal - cancellation signal.
+ * @param isAlreadyGranted - optional forgery check for the administration dir.
+ * @returns canonical shared Git directory (UNC), or undefined.
+ */
+export declare function findLinkedWorktreeCommonDir(fs: FileSystem, root: string, signal: AbortSignal, isAlreadyGranted?: (administration: string) => Promise<boolean>): Promise<string | undefined>;
+/**
  * Mount the grant lifecycle.
  *
  * @param ctx - the cordis context (the composition root, where the routed

@@ -323,6 +323,8 @@ src/environment-wsl-core.ts  provider environment daemon staging, distro
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
 src/exec-host-workspace.ts   legacy Layer B WSL workspace binding checks (pure)
 src/exec-host-files.ts       read-only WSL workspace file adapter over exec-host
+src/exec-host-sandbox-grants.ts
+                             WSL execHosts additionalWritableRoots injector
 src/exec-host-workspace-guard.ts
                              rc.4 host-selection guard rejecting bad WSL workspaces
 src/facade-method-stack.ts   HMR-safe combined wrapper stack for host facade

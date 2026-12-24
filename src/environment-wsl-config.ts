@@ -15,8 +15,13 @@ import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
+import type { FileSystem } from "@deepseek-ai/dsh-fs";
 import { validateDenyReadsConfig } from "./deny-reads.js";
-import { registerConfiguredWritableRoots } from "./configured-writable-roots.js";
+import { configuredWritableRootsForDistro, registerConfiguredWritableRoots } from "./configured-writable-roots.js";
+import { installExecHostSandboxGrants } from "./exec-host-sandbox-grants.js";
+import { isWorldPathUnder, posixToUnc, uncToPosix } from "./paths.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
+import { findLinkedWorktreeCommonDir } from "./worktree-grants.js";
 import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport, prepareWslEnvironmentRuntime, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
@@ -371,6 +376,42 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     const execHosts = scope.get("execHosts") as ExecHostRegistry | undefined;
     if (execHosts === undefined) return;
     scope.effect(() => registerConfiguredWritableRoots({ writableRoots: config.writableRoots, writableRootsByDistro: config.writableRootsByDistro, wslPath: config.wslPath }));
+    const resolveDistro = (handle: string): string | undefined => {
+      const inferred = distroFromWslHandle(handle);
+      if (inferred.length > 0) return inferred;
+      try {
+        const display = execHosts.list().find((entry) => String(entry.handle) === handle)?.displayName;
+        return typeof display === "string" && display.trim().length > 0 && !/\s/u.test(display.trim())
+          ? display.trim()
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const disposeSandboxGrants = installExecHostSandboxGrants(execHosts, {
+      resolveDistro,
+      resolveWorktreeRoot: async (distro, workspaceRoot, signal) => {
+        const fs = scope.get("fs") as FileSystem | undefined;
+        if (fs === undefined || typeof fs.resolve !== "function" || typeof fs.lstat !== "function") return undefined;
+        const effectiveSignal = signal ?? new AbortController().signal;
+        const uncRoot = posixToUnc(distro, workspaceRoot);
+        const common = await findLinkedWorktreeCommonDir(fs, uncRoot, effectiveSignal, async (administration) => {
+          for (const linuxRoot of await configuredWritableRootsForDistro(distro, effectiveSignal)) {
+            const granted = posixToUnc(distro, linuxRoot);
+            try {
+              const target = await fs.resolve(granted, { cwd: granted, signal: effectiveSignal });
+              const info = await fs.stat(target, effectiveSignal);
+              if (info?.type === "directory" && isWorldPathUnder(administration, fs.processPath(target))) return true;
+            } catch {
+              // Ignore an unreadable grant entry while checking for forgery.
+            }
+          }
+          return false;
+        });
+        return common === undefined ? undefined : uncToPosix(common)?.linuxPath;
+      },
+    });
+    if (disposeSandboxGrants !== undefined) scope.effect(() => disposeSandboxGrants, "environment-wsl-config: sandbox grants");
     const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
     const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = {
       wslPath: config.wslPath,

@@ -747,7 +747,14 @@
     "mode.banner.migrationPending": "Workspace migration is pending.",
     "mode.banner.converted": "This legacy session was converted to {target}; history is preserved.",
     "mode.banner.retry": "Retry conversion",
-    "mode.banner.collapse": "Collapse"
+    "mode.banner.collapse": "Collapse",
+    "mode.panel.title": "Workspace and session modes",
+    "mode.panel.loading": "Loading modes…",
+    "mode.panel.error": "Modes unavailable",
+    "mode.panel.retry": "Retry",
+    "mode.panel.workspaces": "Workspaces",
+    "mode.panel.sessions": "Session types",
+    "mode.panel.noWorkspaces": "No workspaces"
   };
   var zh = {
     "panel.title": "WSL 环境",
@@ -1293,7 +1300,14 @@
     "mode.banner.migrationPending": "工作区迁移待处理。",
     "mode.banner.converted": "此旧会话已自动转换为 {target}，历史已保留。",
     "mode.banner.retry": "重试转换",
-    "mode.banner.collapse": "收起"
+    "mode.banner.collapse": "收起",
+    "mode.panel.title": "工作区与会话模式",
+    "mode.panel.loading": "模式读取中…",
+    "mode.panel.error": "模式不可用",
+    "mode.panel.retry": "重试",
+    "mode.panel.workspaces": "工作区",
+    "mode.panel.sessions": "会话类型",
+    "mode.panel.noWorkspaces": "未发现工作区"
   };
 
   // client/i18n.js
@@ -2300,6 +2314,11 @@
   var migrationStateText = (t, state) => t((state === void 0 ? void 0 : MIGRATION_KEYS[state]) ?? "mode.migration.noRecord");
   var targetModeText = (t, target) => t((target === void 0 ? void 0 : TARGET_KEYS[target]) ?? "mode.target.host");
   var workspaceTagsText = (t, tags) => (tags ?? []).map((tag) => t(TAG_KEYS[tag] ?? "mode.tag.multiDirectory")).join(" · ");
+  function countSessionTypes(sessions) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const session of sessions) counts.set(session.type, (counts.get(session.type) ?? 0) + 1);
+    return counts;
+  }
   var compactModeText = (t, entry) => t(COMPACT_KEYS[entry.type] ?? "mode.compact.unknown");
   var sessionTypeText = (t, entry) => {
     let text3 = t(TYPE_KEYS[entry.type] ?? "mode.type.unknown");
@@ -3526,7 +3545,7 @@
       CheckDetails,
       ResultSummary
     } = ui;
-    function WslPanel({ ctx }) {
+    function WslPanel({ ctx, modeStore }) {
       const t = useTranslate(ctx);
       const [phase, setPhase] = useState("loading");
       const [distros, setDistros] = useState(
@@ -3580,6 +3599,7 @@
           alive.current = false;
         };
       }, []);
+      const modeSnapshot = modeStore.useSnapshot();
       const nextSeq = (distro) => {
         const next = (requestSeq.current.get(distro) ?? 0) + 1;
         requestSeq.current.set(distro, next);
@@ -3870,6 +3890,38 @@
       });
       const hasAnyResult = distros.some((distro) => checks[distro] !== void 0);
       const pickerHealth = inspectDirectoryFlowHealth(ctx);
+      const modeData = modeSnapshot.data;
+      const modeRows = modeData === null ? [] : modeData.workspaces.length === 0 ? [h("div", { style: styles.hint }, t("mode.panel.noWorkspaces"))] : modeData.workspaces.map((workspace) => h(
+        "div",
+        { key: workspace.workspaceId, style: styles.detail },
+        `${workspace.title} — ${workspaceModeText(t, workspace.mode)} · ${migrationStateText(t, workspace.migration.state)}${workspace.tags.length === 0 ? "" : ` · ${workspaceTagsText(t, workspace.tags)}`}`
+      ));
+      const sessionRows = modeData === null ? [] : [...countSessionTypes(modeData.sessions).entries()].map(([type, count]) => {
+        const label = sessionTypeText(t, { type, repair: { needed: false, state: "none" } });
+        return h("span", { key: type, style: styles.modeChipMuted }, `${count} × ${label}`);
+      });
+      const modeSection = h(
+        "div",
+        { style: { ...styles.detail, gap: 6 } },
+        h("div", { style: styles.cardTitle }, t("mode.panel.title")),
+        modeData === null ? h("div", { style: styles.hint }, modeSnapshot.phase === "error" ? t("mode.panel.error") : t("mode.panel.loading")) : h(
+          "div",
+          null,
+          h("div", { style: styles.hint }, t("mode.panel.workspaces")),
+          ...modeRows,
+          h("div", { style: { ...styles.hint, marginTop: 6 } }, t("mode.panel.sessions")),
+          h("div", { style: { display: "flex", gap: 4, flexWrap: "wrap" } }, ...sessionRows)
+        ),
+        h(
+          "div",
+          { style: styles.hint },
+          modeData?.policyAvailable === false ? t("mode.banner.policyUnavailable") : "",
+          modeData?.repairSeam?.state === "inactive" ? t("mode.banner.seamUnavailable") : ""
+        ),
+        modeSnapshot.phase === "error" ? h(Btn, { label: t("mode.panel.retry"), small: true, onClick: () => {
+          void modeStore.load();
+        } }) : null
+      );
       return h(
         "div",
         { style: styles.panel },
@@ -3959,6 +4011,7 @@
           h(
             Card,
             { title: t("card.migration") },
+            modeSection,
             migration.phase === "error" ? h("div", { style: styles.hint }, typeof migration.error === "string" && migration.error.length > 0 ? migration.error : t("migration.unavailable")) : migration.data?.ok !== true ? h(
               "div",
               { style: styles.hint },
@@ -12881,7 +12934,7 @@
           ctx.slots.inject("main", function* () {
             yield ctx.slots.register(
               { name: "main", key: PANEL_ID },
-              () => h(WslPanel, { ctx })
+              () => h(WslPanel, { ctx, modeStore })
             );
           });
           ctx.slots.inject("conversation.input.dock", function* () {

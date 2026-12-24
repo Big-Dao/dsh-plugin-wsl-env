@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   compactModeText,
+  countSessionTypes,
   migrationStateText,
   sessionTypeText,
   targetModeText,
@@ -27,4 +28,10 @@ test("type, workspace, migration and compact labels cover every host key", () =>
   assert.equal(workspaceTagsText(t, ["multi-directory", "bundle-unavailable"]), "mode.tag.multiDirectory · mode.tag.bundleUnavailable");
   assert.equal(compactModeText(t, { type: "windows-access" }), "mode.compact.windowsAccess");
   assert.equal(compactModeText(t, { type: "unknown" }), "mode.compact.unknown");
+});
+
+test("session type counts include every host type", () => {
+  assert.deepEqual([...countSessionTypes([
+    { type: "wsl-b" }, { type: "wsl-b" }, { type: "legacy-wsl-a" }, { type: "windows" },
+  ]).entries()], [["wsl-b", 2], ["legacy-wsl-a", 1], ["windows", 1]]);
 });

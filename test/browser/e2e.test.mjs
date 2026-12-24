@@ -705,8 +705,149 @@ test("the browser panel lists the recorded Windows-access directories", async ()
     await page.getByText("Windows 访问工作区", { exact: true }).waitFor({ state: "visible" });
     await page.getByText(WSL, { exact: true }).waitFor({ state: "visible" });
     await page.getByText(LEGACY, { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("未发现工作区", { exact: true }).waitFor({ state: "visible" });
     const callsNow = await calls(page);
     assert.ok(callsNow.fetches.some((entry) => entry.url === "/api/wsl-env/status"), "the panel read the status route");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser panel shows every workspace mode and session type count without repairing", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      modeSnapshot: modeSnapshot({
+        workspaces: [
+          {
+            workspaceId: "w-1",
+            title: "proj",
+            mode: "wsl-b",
+            tags: ["multi-directory", "bundle-unavailable"],
+            migration: { state: "migrated" },
+            sessionCount: 2,
+          },
+          {
+            workspaceId: "w-2",
+            title: "win",
+            mode: "windows",
+            tags: [],
+            migration: { state: "not-needed" },
+            sessionCount: 1,
+          },
+          {
+            workspaceId: "w-3",
+            title: "mixed",
+            mode: "mixed",
+            tags: ["windows-access"],
+            migration: { state: "pending" },
+            sessionCount: 1,
+          },
+        ],
+        sessions: [
+          modeSession({ sessionId: "s-1", type: "wsl-b" }),
+          modeSession({ sessionId: "s-2", type: "wsl-b" }),
+          modeSession({
+            sessionId: "s-3",
+            type: "legacy-wsl-a",
+            repair: { needed: true, target: "wsl-a", targetAvailable: true, state: "pending" },
+          }),
+          modeSession({ sessionId: "s-4", type: "windows" }),
+        ],
+      }),
+    });
+    await page.getByText("Workspace and session modes", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Workspaces", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Session types", { exact: true }).waitFor({ state: "visible" });
+    for (const text of [
+      "proj — WSL standard (B) · Migrated · Multiple folders · B unavailable",
+      "win — Windows local · Default B (no migration needed)",
+      "mixed — Mixed folders · Migration pending · Windows access",
+      "2 × WSL standard (B)",
+      "1 × Legacy → A (pending)",
+      "1 × Windows local",
+    ]) {
+      await page.getByText(text, { exact: true }).waitFor({ state: "visible" });
+    }
+    await page.getByText("Workspace mode migration", { exact: true }).waitFor({ state: "visible" });
+    const recorded = await calls(page);
+    assert.ok(
+      recorded.modeFetches.some((entry) => entry.url === "/api/wsl-env/session-modes" && entry.method === "GET"),
+      "the panel read the shared mode snapshot",
+    );
+    assert.equal(
+      recorded.modeFetches.filter((entry) => String(entry.url).endsWith("/repair") || entry.method === "POST").length,
+      0,
+      "the panel overview never posts a session repair",
+    );
+    assert.ok(
+      recorded.fetches.some((entry) => entry.url === "/api/wsl-env/migrations" && entry.method === "GET"),
+      "the migration card still reads its own status",
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser panel reports mode loading, empty and unavailable states and retries without repairing", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      modeSnapshotDelayMs: 600,
+      modeSnapshot: modeSnapshot({
+        workspaces: [{
+          workspaceId: "w-1",
+          title: "proj",
+          mode: "wsl-b",
+          tags: [],
+          migration: { state: "migrated" },
+          sessionCount: 1,
+        }],
+        sessions: [modeSession({ sessionId: "s-1", type: "wsl-b" })],
+      }),
+    });
+    await page.getByText("Loading modes…", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("proj — WSL standard (B) · Migrated", { exact: true }).waitFor({ state: "visible" });
+
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      modeSnapshot: modeSnapshot(),
+    });
+    await page.getByText("No workspaces", { exact: true }).waitFor({ state: "visible" });
+
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      modeSnapshot: "error",
+    });
+    await page.getByText("Modes unavailable", { exact: true }).waitFor({ state: "visible" });
+    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    await retry.waitFor({ state: "visible" });
+    await retry.click();
+    await page.waitForFunction(() => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      return /** @type {Array<{ url: string, method: string }>} */ (e2e.records.modeFetches)
+        .filter((entry) => entry.url === "/api/wsl-env/session-modes" && entry.method === "GET").length >= 2;
+    });
+    const recorded = await calls(page);
+    assert.equal(
+      recorded.modeFetches.filter((entry) => String(entry.url).endsWith("/repair") || entry.method === "POST").length,
+      0,
+      "mode loading, failure and retry never post a session repair",
+    );
   } finally {
     await page.close();
   }

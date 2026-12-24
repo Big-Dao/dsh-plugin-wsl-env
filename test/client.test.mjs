@@ -1767,6 +1767,19 @@ test("the panel shows the plugin version and upgrades after a click", async () =
 
 test("the panel shows workspace migration status and retries skipped and failed items", async () => {
   const harness = accessHarness({});
+  harness.setModeSnapshot(modeSnapshot({
+    workspaces: [
+      modeWorkspace({ workspaceId: "ws-1", title: "project", mode: "wsl-b", migration: { state: "skipped" } }),
+    ],
+    sessions: [
+      modeSession({ sessionId: "s-1", type: "wsl-b" }),
+      modeSession({
+        sessionId: "s-2",
+        type: "legacy-wsl-b",
+        repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" },
+      }),
+    ],
+  }));
   const before = [{ kind: "dir", path: WSL }];
   /** @type {Record<string, { workspaceId: string, environmentId: string, title: string, before: { kind: string, path: string }[], state: string, reason?: string, updatedAt: string }>} */
   const entries = {
@@ -1848,6 +1861,10 @@ test("the panel shows workspace migration status and retries skipped and failed 
   assert.ok(shown.includes("project — skipped: expected one directory resource, found 2"), "the skipped reason is shown");
   assert.ok(shown.includes("failed-project — failed: cannot create the placeholder"), "the failed reason is shown");
   assert.ok(shown.includes("migrated-project — migrated"), "the migrated entry is shown");
+  assert.ok(shown.includes("工作区与会话模式"), "the mode overview opens the migration card");
+  assert.ok(shown.includes("project — WSL 标准（B） · 迁移跳过"), "the visible workspace mode and migration state are shown");
+  assert.ok(shown.includes("1 × WSL 标准（B）") && shown.includes("1 × 旧会话 → B（待转换）"), "every session type is counted");
+  assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 0, "the overview never triggers a repair");
   assert.ok(buttonOf(tree, "重试跳过项") !== undefined, "skipped and failed entries offer retry");
   assert.ok(buttonOf(tree, "回滚") !== undefined, "migrated entries offer rollback");
 
@@ -1872,6 +1889,118 @@ test("the panel shows workspace migration status and retries skipped and failed 
   assert.ok(
     calls.filter((entry) => entry.method === "GET" && entry.url === "/api/wsl-env/migrations").length >= 4,
     "each action reloads the migration status",
+  );
+  panel.unmount();
+});
+
+test("the panel mode overview shows every visible workspace and session type count without repairing", async () => {
+  const harness = accessHarness({ locale: "en" });
+  harness.setModeSnapshot(modeSnapshot({
+    workspaces: [
+      modeWorkspace({
+        workspaceId: "w-1",
+        title: "proj",
+        mode: "wsl-b",
+        tags: ["multi-directory", "bundle-unavailable"],
+        migration: { state: "migrated" },
+      }),
+      modeWorkspace({ workspaceId: "w-2", title: "win", mode: "windows", tags: [], migration: { state: "not-needed" } }),
+      modeWorkspace({ workspaceId: "w-3", title: "mixed", mode: "mixed", tags: ["windows-access"], migration: { state: "pending" } }),
+    ],
+    sessions: [
+      modeSession({ sessionId: "s-1", type: "wsl-b" }),
+      modeSession({ sessionId: "s-2", type: "wsl-b" }),
+      modeSession({
+        sessionId: "s-3",
+        type: "legacy-wsl-a",
+        repair: { needed: true, target: "wsl-a", targetAvailable: true, state: "pending" },
+      }),
+      modeSession({ sessionId: "s-4", type: "windows" }),
+    ],
+  }));
+  harness.sandbox.fetch = async (/** @type {string} */ input) => {
+    const url = String(input);
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    if (url === "/api/wsl-env/migrations") {
+      return jsonReply({ ok: true, defaultMode: "b", autoMigrate: true, officialBundleAvailable: true, journal: null });
+    }
+    return jsonReply({ status: "current", installed: "0.41.0", running: "0.41.0", checkedAt: 1 });
+  };
+  const main = harness.slotOf("main").render({});
+  const dock = harness.slotOf("conversation.input.dock").render({});
+  assert.equal(main.props.modeStore, dock.props.modeStore, "the panel shares the client's mode store");
+  const panel = mountComponent(main.type, main.props);
+  await panel.settle(40);
+  const shown = texts(panel.current()).join("\n");
+  assert.match(shown, /Workspace and session modes/u, "the mode overview opens the migration card");
+  assert.ok(
+    shown.includes("proj — WSL standard (B) · Migrated · Multiple folders · B unavailable"),
+    "each visible workspace shows its mode, migration state and tags",
+  );
+  assert.ok(
+    shown.includes("win — Windows local · Default B (no migration needed)"),
+    "a workspace without tags shows no trailing separator",
+  );
+  assert.ok(shown.includes("mixed — Mixed folders · Migration pending · Windows access"), "every visible workspace is listed");
+  assert.ok(shown.includes("2 × WSL standard (B)"), "sessions are counted per type");
+  assert.ok(shown.includes("1 × Legacy → A (pending)"), "a legacy type is counted under its Host classification");
+  assert.ok(shown.includes("1 × Windows local"), "every session type is counted");
+  assert.equal(
+    harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length,
+    0,
+    "the panel overview never repairs a session",
+  );
+  assert.ok(
+    harness.modeRequests.some((request) => request.url === "/api/wsl-env/session-modes" && request.method === "GET"),
+    "the overview reads the shared store snapshot",
+  );
+  panel.unmount();
+});
+
+test("the panel mode overview reports loading and unavailable modes and retries without repairing", async () => {
+  const harness = accessHarness({ locale: "en" });
+  harness.setModeSnapshot("error");
+  harness.sandbox.fetch = async (/** @type {string} */ input) => {
+    const url = String(input);
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    if (url === "/api/wsl-env/migrations") {
+      return jsonReply({ ok: true, defaultMode: "b", autoMigrate: true, officialBundleAvailable: true, journal: null });
+    }
+    return jsonReply({ status: "current", installed: "0.41.0", running: "0.41.0", checkedAt: 1 });
+  };
+  const element = harness.slotOf("main").render({});
+  const panel = mountComponent(element.type, element.props);
+  assert.match(texts(panel.current()).join("\n"), /Loading modes…/u, "the first render awaits the snapshot");
+  await panel.settle(40);
+  assert.match(texts(panel.current()).join("\n"), /Modes unavailable/u, "the failed mode read is reported");
+  assert.equal(
+    harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length,
+    0,
+    "a failed mode read never repairs",
+  );
+  assert.ok(buttonOf(panel.current(), "Retry") !== undefined, "a failed mode read offers retry");
+  harness.setModeSnapshot(modeSnapshot({
+    workspaces: [modeWorkspace({ workspaceId: "w-1", title: "proj" })],
+    sessions: [modeSession({
+      sessionId: "s-1",
+      type: "wsl-b",
+      repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" },
+    })],
+  }));
+  const loadsBefore = harness.modeRequests.filter((request) => request.url === "/api/wsl-env/session-modes").length;
+  click(panel.current(), "Retry");
+  await panel.settle(40);
+  const loadsAfter = harness.modeRequests.filter((request) => request.url === "/api/wsl-env/session-modes").length;
+  assert.ok(loadsAfter > loadsBefore, "retry reloads the snapshot");
+  assert.match(
+    texts(panel.current()).join("\n"),
+    /proj — WSL standard \(B\) · Default B \(no migration needed\)/u,
+    "the retried snapshot is shown",
+  );
+  assert.equal(
+    harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length,
+    0,
+    "retrying the read never triggers a session repair",
   );
   panel.unmount();
 });
@@ -1952,6 +2081,10 @@ test("a failed migration action reports the error and re-enables its buttons", a
 
 test("the migration card reports an unavailable status without failing the panel", async () => {
   const harness = accessHarness({ locale: "en" });
+  harness.setModeSnapshot(modeSnapshot({
+    workspaces: [modeWorkspace({ workspaceId: "w-1", title: "proj", migration: { state: "failed" } })],
+    sessions: [modeSession({ sessionId: "s-1", type: "wsl-b" })],
+  }));
   harness.sandbox.fetch = async (/** @type {string} */ input) => {
     const url = String(input);
     if (url === "/api/wsl-env/migrations") {
@@ -1969,6 +2102,10 @@ test("the migration card reports an unavailable status without failing the panel
     "the migration card still renders",
   );
   assert.match(texts(tree).join("\n"), /workspace migration is unavailable/u, "the route's explicit error is shown");
+  assert.ok(
+    texts(tree).join("\n").includes("proj — WSL standard (B) · Migration failed"),
+    "the mode overview still renders when the migration route fails",
+  );
   assert.equal(buttonOf(tree, "Retry skipped"), undefined, "no migration action is offered when status is unavailable");
   panel.unmount();
 });

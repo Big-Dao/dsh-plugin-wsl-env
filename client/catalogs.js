@@ -568,6 +568,13 @@ export const en = {
   "mode.banner.converted": "This legacy session was converted to {target}; history is preserved.",
   "mode.banner.retry": "Retry conversion",
   "mode.banner.collapse": "Collapse",
+  "mode.panel.title": "Workspace and session modes",
+  "mode.panel.loading": "Loading modes…",
+  "mode.panel.error": "Modes unavailable",
+  "mode.panel.retry": "Retry",
+  "mode.panel.workspaces": "Workspaces",
+  "mode.panel.sessions": "Session types",
+  "mode.panel.noWorkspaces": "No workspaces",
 
 };
 
@@ -1121,5 +1128,12 @@ export const zh = {
   "mode.banner.converted": "此旧会话已自动转换为 {target}，历史已保留。",
   "mode.banner.retry": "重试转换",
   "mode.banner.collapse": "收起",
+  "mode.panel.title": "工作区与会话模式",
+  "mode.panel.loading": "模式读取中…",
+  "mode.panel.error": "模式不可用",
+  "mode.panel.retry": "重试",
+  "mode.panel.workspaces": "工作区",
+  "mode.panel.sessions": "会话类型",
+  "mode.panel.noWorkspaces": "未发现工作区",
 
 };

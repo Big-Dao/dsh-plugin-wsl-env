@@ -143,4 +143,39 @@ check("drive-mounted targets answer Windows paths while distro paths keep UNC", 
   assert.equal(hostMapper.processPathFromHostPath("\\\\wsl.localhost\\ubuntu\\mnt\\wsl\\x"), "\\\\wsl.localhost\\ubuntu\\mnt\\wsl\\x");
 });
 
+check("remote placeholder cwd maps to its distro UNC cwd for POSIX resolve and lstat", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = mkdtempSync(join(tmpdir(), "dsh-fs-routing-placeholder-"));
+  const store = join(root, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({
+    host: "wsl-Debian",
+    cwd: "/home/u/project",
+    directory: "project",
+  }));
+  try {
+    /** @type {Array<{ op: string, path: string, cwd?: string }>} */
+    const seen = [];
+    const fakeDistro = {
+      resolve: async (/** @type {string} */ path, /** @type {{ cwd?: string } | undefined} */ opts) => { seen.push({ op: "resolve", path, cwd: opts?.cwd }); return { targetKey: "k", displayPath: path }; },
+      lstat: async (/** @type {string} */ path, /** @type {{ cwd?: string } | undefined} */ opts) => { seen.push({ op: "lstat", path, cwd: opts?.cwd }); return { type: "file", version: "1" }; },
+    };
+    const router = Object.create(WslRoutingFileSystem.prototype);
+    router.remoteWorkspaceStore = store;
+    router.routeContext = { get: () => undefined };
+    router.distroBackend = fakeDistro;
+    await router.resolve("\\\\wsl.localhost\\Debian\\home\\u\\project\\a.md", { cwd: placeholder });
+    await router.lstat("\\\\wsl.localhost\\Debian\\home\\u\\project\\a.md", { cwd: placeholder });
+    assert.deepEqual(seen, [
+      { op: "resolve", path: "\\\\wsl.localhost\\Debian\\home\\u\\project\\a.md", cwd: "\\\\wsl.localhost\\Debian\\home\\u\\project" },
+      { op: "lstat", path: "\\\\wsl.localhost\\Debian\\home\\u\\project\\a.md", cwd: "\\\\wsl.localhost\\Debian\\home\\u\\project" },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 await runChecks("fs-routing");

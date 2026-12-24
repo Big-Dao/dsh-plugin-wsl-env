@@ -14,11 +14,12 @@ test("run_code is denied only for remote workspace placeholders", () => {
   writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-test", cwd: "/home/u/project", directory: "project" }));
   try {
     const config = { remoteWorkspaceStore: store };
-    for (const tool of ["run_code", "lsp", "document_render", "document_convert", "document_recalculate", "load_workspace_dependencies"]) {
+    for (const tool of ["run_code", "lsp", "document_convert", "document_recalculate", "load_workspace_dependencies"]) {
       assert.match(remoteRunCodeDenial(config, tool, placeholder) ?? "", new RegExp(`${tool} is disabled for remote WSL workspace`, "u"));
     }
     assert.equal(remoteRunCodeDenial(config, "read", placeholder), undefined);
     assert.equal(remoteRunCodeDenial(config, "present", placeholder), undefined);
+    assert.equal(remoteRunCodeDenial(config, "document_render", placeholder), undefined);
     assert.equal(remoteRunCodeDenial(config, "present", root), undefined);
     assert.equal(remoteRunCodeDenial(config, "run_code", root), undefined);
     assert.equal(remoteRunCodeDenial({ remoteWorkspaceStore: "" }, "run_code", placeholder), undefined);
@@ -43,11 +44,12 @@ test("pre-execute hook returns deny for Host-only tools on remote sessions only"
     const next = async () => { forwarded += 1; return { kind: "allow" }; };
     assert.equal((await hook(call("present", placeholder), next)).kind, "allow");
     assert.equal((await hook(call("lsp", placeholder), next)).kind, "deny");
-    assert.equal((await hook(call("document_render", placeholder), next)).kind, "deny");
+    assert.equal((await hook(call("document_render", placeholder), next)).kind, "allow");
+    assert.equal((await hook(call("document_convert", placeholder), next)).kind, "deny");
     assert.equal((await hook(call("load_workspace_dependencies", placeholder), next)).kind, "deny");
     assert.equal((await hook(call("read", placeholder), next)).kind, "allow");
     assert.equal((await hook(call("present", root), next)).kind, "allow");
-    assert.equal(forwarded, 3);
+    assert.equal(forwarded, 4);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -123,6 +125,64 @@ test("pre-execute checks workingDirectory.host and local bindings in addition to
     const denied = await hook(call("run_code", sessions.local), next);
     assert.equal(denied.kind, "deny", "an unreadable binding fails closed for Host-only tools");
     assert.match(denied.reason, /binding could not be read/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("present and document_render are promoted to host: independent and denied on non-WSL hosts", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-run-code-bridge-"));
+  const store = join(root, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/u/project", directory: "project" }));
+  /** @type {any[]} */
+  const registered = [];
+  /** @type {any[]} */
+  const included = [];
+  const tools = {
+    register(/** @type {any} */ tool) { registered.push(tool); return () => {}; },
+    include(/** @type {any} */ registry) { included.push(registry); return () => {}; },
+  };
+  /** @type {Function | undefined} */
+  let hook;
+  const ctx = {
+    inject: (/** @type {readonly string[]} */ deps, /** @type {(scope: any) => void} */ cb) => { if (deps.includes("tools")) cb({ get: (/** @type {string} */ name) => name === "tools" ? tools : undefined }); },
+    effect: () => {},
+    on: (/** @type {string} */ name, /** @type {Function} */ fn) => { if (name === "tools/pre-execute") hook = fn; },
+    get: (/** @type {string} */ name) => name === "workingDirectory" ? {
+      host: (/** @type {{ id?: string }} */ session) => session.id === "ssh" ? { id: "ssh-build", cwd: "/srv/app" } : { id: "wsl-ubuntu", cwd: "/home/u/project" },
+    } : undefined,
+  };
+  try {
+    apply(/** @type {any} */ (ctx), { remoteWorkspaceStore: store });
+    const presentTool = { name: "present", execute: () => "ok" };
+    const renderTool = { name: "document_render", execute: () => "ok" };
+    const bashTool = { name: "bash", host: "bound", execute: () => "ok" };
+    tools.register(presentTool);
+    tools.register(presentTool);
+    assert.equal(registered[0].host, "independent");
+    assert.equal(registered[0], registered[1], "WeakMap preserves tool object identity");
+
+    tools.include({
+      get: (/** @type {string} */ name) => name === "document_render" ? renderTool : undefined,
+      getAll: () => [renderTool, bashTool],
+    });
+    const incRender = included[0].get("document_render");
+    assert.equal(incRender.host, "independent");
+    assert.equal(incRender, included[0].getAll()[0]);
+    assert.equal(included[0].getAll()[1], bashTool, "already-bound tools pass through untouched");
+
+    assert.ok(hook !== undefined);
+    const next = async () => ({ kind: "allow" });
+    assert.equal((await hook({ name: "present", agent: { session: { id: "wsl", header: { cwd: placeholder } } } }, next)).kind, "allow");
+    assert.equal((await hook({ name: "document_render", agent: { session: { id: "wsl", header: { cwd: placeholder } } } }, next)).kind, "allow");
+    const sshPresent = await hook({ name: "present", agent: { session: { id: "ssh", header: { cwd: "C:\\proj" } } } }, next);
+    assert.equal(sshPresent.kind, "deny");
+    assert.match(sshPresent.reason, /ssh-build/u);
+    const sshRender = await hook({ name: "document_render", agent: { session: { id: "ssh", header: { cwd: "C:\\proj" } } } }, next);
+    assert.equal(sshRender.kind, "deny");
+    assert.match(sshRender.reason, /ssh-build/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

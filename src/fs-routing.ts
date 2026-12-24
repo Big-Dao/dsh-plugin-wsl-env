@@ -31,7 +31,7 @@
  * @module dsh-plugin-wsl-env/fs-routing
  */
 
-import { isPosixAbsolute, isWslUnc, linuxMountToWindows, uncToPosix } from "./paths.js";
+import { isPosixAbsolute, isWslUnc, linuxMountToWindows, posixToUnc, uncToPosix } from "./paths.js";
 import { isAbsolute, join, posix } from "node:path";
 import type { SocketIsolation } from "./socket-isolation.js";
 import { PLUGIN_PROVIDER } from "./provider-marker.js";
@@ -45,7 +45,8 @@ import { FsError } from "@deepseek-ai/dsh-fs";
 import type { FileSystem, FsDirEntry, FsEditRequest, FsErrorCode, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import { mountTakeover } from "./service-takeover.js";
-import { RemoteWorkspaceFilesRouter, RemoteWorkspaceMarkerError, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
+import { mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceFilesRouter, RemoteWorkspaceMarkerError, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /**
  * The 0.2.2-rc.1 patch/move parameter shapes, derived from the peer's abstract
@@ -364,12 +365,35 @@ export class WslRoutingFileSystem extends LocalFileSystem {
     }
   }
 
+  /** Translate a Layer B placeholder cwd to its real WSL UNC cwd for POSIX inputs. */
+  private remotePlaceholderUncCwd(cwd: string | undefined): string | undefined {
+    if (cwd === undefined || isWslUnc(cwd) || this.remoteWorkspaceStore.length === 0) return undefined;
+    try {
+      const mapped = mapRemoteWorkspaceLocalPathSync(this.remoteWorkspaceStore, cwd);
+      if (mapped === undefined) return undefined;
+      let distro = distroFromWslHandle(mapped.host);
+      if (distro.length === 0) {
+        const execHosts = this.routeContext.get("execHosts") as { get?: (handle: string) => { displayName?: unknown } | undefined } | undefined;
+        const display = execHosts?.get?.(mapped.host)?.displayName;
+        if (typeof display === "string" && display.trim().length > 0 && !/\s/u.test(display.trim())) {
+          distro = display.trim();
+        }
+      }
+      return distro.length > 0 ? posixToUnc(distro, mapped.remotePath) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * @param path - the requested path.
    * @param opts - the resolve options.
    */
   async resolve(path: string, opts?: { cwd?: string, signal?: AbortSignal }) {
-    if (rawPathRoutesToDistro(path, opts?.cwd)) return (await this.distro()).resolve(path, opts);
+    if (rawPathRoutesToDistro(path, opts?.cwd)) {
+      const uncCwd = this.remotePlaceholderUncCwd(opts?.cwd);
+      return (await this.distro()).resolve(path, uncCwd === undefined ? opts : { ...opts, cwd: uncCwd });
+    }
     return super.resolve(path, opts);
   }
 
@@ -379,7 +403,10 @@ export class WslRoutingFileSystem extends LocalFileSystem {
    * @param signal - cancels the round trip.
    */
   async lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal) {
-    if (rawPathRoutesToDistro(path, opts?.cwd)) return (await this.distro()).lstat(path, opts, signal);
+    if (rawPathRoutesToDistro(path, opts?.cwd)) {
+      const uncCwd = this.remotePlaceholderUncCwd(opts?.cwd);
+      return (await this.distro()).lstat(path, uncCwd === undefined ? opts : { ...opts, cwd: uncCwd }, signal);
+    }
     const router = this.remoteWorkspaceFiles();
     if (router !== undefined) {
       const absolute = isAbsolute(path) ? path : join(opts?.cwd ?? process.cwd(), path);

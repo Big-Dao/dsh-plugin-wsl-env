@@ -30,6 +30,8 @@ import { t } from "./messages.js";
 import { assertDoctorDistro, doctorReport } from "./doctor-report.js";
 import { environmentSnapshot, mergeEnvironmentReport } from "./environment-watch.js";
 import { checkLegacyWslExecHostWorkspace } from "./exec-host-workspace.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
+import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { mergeTakeoverReport, takeoverSnapshot } from "./takeover-report.js";
 
 export const name = "wsl-doctor-tool";
@@ -281,8 +283,13 @@ export function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): { 
     if (!environmentSnapshot(ctx).confinedHandles?.includes(host)) return undefined;
     const lookup = ctx.get;
     if (typeof lookup !== "function") return undefined;
-    const registry = (lookup("tools") ?? ctx.tools) as { getAll?: () => Array<{ name?: string }> } | undefined;
-    const names = new Set((registry?.getAll?.() ?? []).map((tool) => tool.name).filter((name): name is string => typeof name === "string"));
+    const registry = (lookup("tools") ?? ctx.tools) as { getAll?: () => Array<{ name?: string; host?: unknown }> } | undefined;
+    const names = new Set(
+      (registry?.getAll?.() ?? [])
+        .filter((tool) => tool.host !== "independent" && tool.host !== "bound" && tool.host !== "explicit")
+        .map((tool) => tool.name)
+        .filter((name): name is string => typeof name === "string"),
+    );
     const localOnly = LOCAL_ONLY_TOOLS.filter((name) => names.has(name));
     return localOnly.length === 0 ? undefined : { host, tools: localOnly };
   } catch {
@@ -688,6 +695,7 @@ export async function doctorCollector(
 export async function apply(ctx: WslDoctorToolContext): Promise<void> {
   ctx.tools.register(defineTool({
     name: "wsl_doctor",
+    host: "independent",
     description: "Run the WSL environment doctor for this session's distro or selected WSL execution host. Default depth \"quick\" (~10 s); use \"full\" only when the user asks for a complete diagnosis. Returns the verdict, blockers, and report.",
     parameters: {
       distro: {
@@ -734,8 +742,20 @@ export async function apply(ctx: WslDoctorToolContext): Promise<void> {
           // selected execution host names the machine this run should examine.
           cwd = undefined;
         }
+        const placeholderDistro = (() => {
+          if (cwd === undefined) return undefined;
+          try {
+            const mapped = mapRemoteWorkspaceLocalPathSync(resolveRemoteWorkspaceStore(undefined), cwd);
+            if (mapped === undefined) return undefined;
+            const inferred = distroFromWslHandle(mapped.host);
+            return inferred.length > 0 ? inferred : undefined;
+          } catch {
+            return undefined;
+          }
+        })();
         distro = (cwd === undefined ? undefined : distroOfUnc(cwd))
           ?? selectedWslDistro(ctx, exec.agent)
+          ?? placeholderDistro
           ?? "";
       }
       if (distro.length === 0) {

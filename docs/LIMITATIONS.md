@@ -693,6 +693,12 @@ directories proceed.
   are not journaled or counted by the doctor/panel. `wsl-<distro>` handles
   match registered canonical handles case-insensitively (exact spelling wins;
   ambiguous case variants are explicitly skipped).
+- **Pre-WSL-preset `standard` sessions stay as they are and are not Layer A.**
+  Their header has `agentPreset: standard`; even when their cwd is a WSL UNC
+  path, migration and rollback do not rewrite them, and they can still hit the
+  host `standard` preset's WSL UNC sandbox error (for example
+  `GetNamedSecurityInfoW failed (Win32 1)`). Use a new session for such a
+  historical session; this design does not rewrite it.
 - **Electron Node ↔ Linux Node V8 compatibility is handled by the default
   configuration.** Without it, rc.4 `dsh-exec-host` `node:v8` frames can fail
   between Windows Electron Host and official Linux Node. The plugin provides

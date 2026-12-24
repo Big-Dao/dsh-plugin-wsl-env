@@ -115,6 +115,12 @@ serving existing sessions and is the operator's emergency fallback.
   header or `agentPreset`, so an old Layer A session keeps running as Layer A.
   Known side effect: that old session can treat the new placeholder directory
   as an extra directory on its next turn.
+- **Pre-WSL-preset `standard` sessions**: a session whose header still has
+  `agentPreset: standard` and whose cwd is a WSL UNC path predates the WSL
+  presets and is not Layer A. Migration and rollback do not rewrite it; it may
+  still hit the host `standard` preset's WSL UNC sandbox error (for example
+  `GetNamedSecurityInfoW failed (Win32 1)`). Use a new session for such a
+  historical session; this design does not rewrite it.
 - **Status, retry and rollback**: the WSL Environment panel's migration card
   shows migrated/skipped/failed/pending counts and reasons, offers rollback
   for `migrated`, retry for `skipped`/`failed`, and "Migrate again" for

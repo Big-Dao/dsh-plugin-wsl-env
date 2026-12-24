@@ -72,6 +72,11 @@ Layer A（`标准模式（WSL 兼容）`，preset `wsl`）继续服务已有会�
 - **旧会话保持 Layer A**：迁移只改写默认环境的目录资源，不改 session log、header 或
   `agentPreset`，旧 Layer A 会话继续按 Layer A 运行。已知副作用：旧会话可能在下一个
   turn 把新占位目录视为额外目录。
+- **早于 WSL 预设的 `standard` 会话**：header 仍为 `agentPreset: standard`、cwd 为
+  WSL UNC 路径的会话早于 WSL 预设，不是 Layer A。迁移和回滚不会改写它；它仍可能触发
+  宿主 `standard` 预设的 WSL UNC sandbox 错误（例如
+  `GetNamedSecurityInfoW failed (Win32 1)`）。这类历史会话请使用新建会话；本次设计不
+  重写它。
 - **状态、重试与回滚**：WSL 环境面板的迁移卡片显示已迁移/跳过/失败/待处理计数及原因，
   为 `migrated` 提供回滚、为 `skipped`/`failed` 提供重试、为 `rolledBack` 提供「再次
   迁移」；未启用官方 bundle 时卡片仍可读取状态并显示启用 bundle 的引导，已迁移工作区

@@ -18,6 +18,10 @@ export const OPEN_IN_APP_PATH = "/api/wsl-env/open-in-app";
 export const WINDOWS_PATHS_PATH = "/api/wsl-env/windows-paths";
 /** Workspace migration status: GET reads the mode, POST requests retry or rollback. */
 export const MIGRATIONS_PATH = "/api/wsl-env/migrations";
+/** Workspace/session mode snapshot route. */
+export const SESSION_MODES_PATH = "/api/wsl-env/session-modes";
+/** Current-session repair route; body is `{ sessionId }`. */
+export const SESSION_MODES_REPAIR_PATH = `${SESSION_MODES_PATH}/repair`;
 /** Placeholder workspace creation for a WSL directory: POST with host and remoteCwd. */
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 /** Sidebar panel id and order: below the shipped plugin/schedule entries. */

@@ -223,6 +223,45 @@ check("sandbox-wsl enforces maskWindowsDrive, socketIsolation, and denyReads and
   );
 });
 
+check("Layer B placeholder confines bare wsl.exe shell launch while refusing host binaries and wsl --exec", async () => {
+  const { isWslTerminalShellLaunch } = await import("../lib/sandbox-provider.js");
+  assert.equal(isWslTerminalShellLaunch(["wsl.exe"]), true);
+  assert.equal(isWslTerminalShellLaunch(["C:\\Windows\\System32\\wsl.exe", "-i"]), true);
+  assert.equal(isWslTerminalShellLaunch(["powershell.exe", "-NoLogo"]), false);
+  assert.equal(isWslTerminalShellLaunch(["wsl.exe", "--exec", "id"]), false);
+
+  const store = join(dir, "remote-workspaces");
+  const placeholder = join(store, "0123456789abcdef", "proj");
+  const { mkdir, writeFile: writeFileAsync } = await import("node:fs/promises");
+  await mkdir(placeholder, { recursive: true });
+  await writeFileAsync(
+    join(store, "0123456789abcdef.json"),
+    JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/andy/proj", directory: "proj" }),
+  );
+  const wslPath = await fakeWsl("wsl-term.mjs");
+  const { provider } = await makeProvider({ wslPath, remoteWorkspaceStore: store });
+  const confined = await provider.confine(["wsl.exe"], { mode: "workspace-write", workspaceRoot: placeholder });
+  assert.equal(confined.argv[0], "bwrap");
+  assert.equal(confined.enforcement, "partial");
+  assert.ok(confined.argv.includes("/home/andy/proj"), "placeholder maps to its Linux workspace root inside bwrap");
+  const sep = confined.argv.lastIndexOf(SEPARATOR);
+  assert.equal(confined.argv[sep + 1], "/bin/sh");
+  assert.equal(confined.argv[sep + 2], "-c");
+
+  const uncConfined = await provider.confine(["wsl.exe", "-i"], { mode: "workspace-write", workspaceRoot: UNC });
+  assert.equal(uncConfined.argv[0], "bwrap");
+  assert.equal(uncConfined.argv[uncConfined.argv.lastIndexOf(SEPARATOR) + 1], "/bin/sh");
+
+  await assert.rejects(
+    () => provider.confine(["powershell.exe", "-NoLogo"], { mode: "workspace-write", workspaceRoot: placeholder }),
+    (error) => error instanceof SandboxUnavailableError && error.code === "SANDBOX_UNAVAILABLE",
+  );
+  await assert.rejects(
+    () => provider.confine(["wsl.exe", "--exec", "id"], { mode: "workspace-write", workspaceRoot: placeholder }),
+    (error) => error instanceof SandboxUnavailableError && error.code === "SANDBOX_UNAVAILABLE",
+  );
+});
+
 try {
   for (const [name, fn] of checks) await runCheck(name, fn, tally);
   console.log(`\n${summaryLine(tally, "sandbox provider")}`);

@@ -57,7 +57,9 @@ import { mountTakeover } from "./service-takeover.js";
 import { distroOfUnc } from "./distro-route.js";
 import { validateDenyReadsConfig } from "./deny-reads.js";
 import { isGitProgram } from "./git-route.js";
-import { isPosixAbsolute } from "./paths.js";
+import { isPosixAbsolute, posixToUnc } from "./paths.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
+import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots } from "./provider-common.js";
 import { masksInterop, SOCKET_ISOLATION_VALUES, SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import { registerConfiguredWritableRoots } from "./configured-writable-roots.js";
@@ -93,6 +95,28 @@ export interface SandboxProviderConfig {
   interopVisibility?: "visible" | "masked" | "disabled";
   /** Shadow `/mnt` inside distro `bwrap`. */
   maskWindowsDrive?: boolean;
+  /** Official remote-workspace placeholder store; empty uses the default store. */
+  remoteWorkspaceStore?: string;
+}
+
+/** Interactive Linux shell launch used when confining a bare `wsl.exe` terminal request. */
+const WSL_INTERACTIVE_SHELL_ARGV = [
+  "/bin/sh",
+  "-c",
+  'if [ -n "${SHELL:-}" ] && [ -x "$SHELL" ]; then exec "$SHELL" -i; elif [ -x /bin/bash ]; then exec /bin/bash -i; else exec /bin/sh -i; fi',
+] as const;
+
+/**
+ * Whether `argv` is a bare `wsl.exe` terminal shell request (optionally with
+ * `-i`/`-l`) rather than a host binary or explicit `wsl.exe --exec ...` call.
+ */
+export function isWslTerminalShellLaunch(argv: readonly string[]): boolean {
+  if (argv.length < 1) return false;
+  const program = argv[0];
+  if (typeof program !== "string" || program.length === 0) return false;
+  const base = program.slice(Math.max(program.lastIndexOf("/"), program.lastIndexOf("\\")) + 1).toLowerCase().replace(/\.exe$/u, "");
+  if (base !== "wsl") return false;
+  return argv.slice(1).every((arg) => arg === "-i" || arg === "-l");
 }
 
 /**
@@ -126,6 +150,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
     return "sandbox";
   }
 
+  private readonly routeContext: Context;
   private readonly config: SandboxProviderConfig;
   private readonly wsl: InstanceType<typeof WslSandbox>;
   private readonly denyReads: readonly string[];
@@ -144,6 +169,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       runnerFailureSignatures: config.runnerFailureSignatures,
       probeTimeoutMs: config.probeTimeoutMs,
     });
+    this.routeContext = ctx;
     validateWritableRootsConfig(config.writableRoots);
     validateWritableRootsByDistroConfig(config.writableRootsByDistro);
     ctx.effect(() => registerConfiguredWritableRoots({ writableRoots: config.writableRoots ?? [], writableRootsByDistro: config.writableRootsByDistro, wslPath: config.wslPath }));
@@ -187,12 +213,45 @@ export class WslSandboxProvider extends LocalSandboxProvider {
     }
   }
 
+  private resolveDistroFromHost(hostId: string): string {
+    try {
+      const registry = this.routeContext.get?.("execHosts") as {
+        get?: (handle: string) => { displayName?: unknown } | undefined;
+        list?: () => Array<{ handle?: unknown; displayName?: unknown }>;
+      } | undefined;
+      const entry = registry?.get?.(hostId)
+        ?? registry?.list?.().find((candidate) => String(candidate.handle) === hostId);
+      const display = typeof entry?.displayName === "string" ? entry.displayName.trim() : "";
+      if (display.length > 0 && !/\s/u.test(display)) return display;
+    } catch {
+      // Fall through to the default handle suffix convention.
+    }
+    return distroFromWslHandle(hostId);
+  }
+
+  private resolveWorkspaceRoot(rawRoot: string): { distro: string; workspaceRoot: string } | undefined {
+    const direct = distroOfUnc(rawRoot);
+    if (direct !== undefined) return { distro: direct, workspaceRoot: rawRoot };
+    const store = resolveRemoteWorkspaceStore(this.config.remoteWorkspaceStore);
+    if (store.length === 0) return undefined;
+    try {
+      const mapped = mapRemoteWorkspaceLocalPathSync(store, rawRoot);
+      if (mapped === undefined) return undefined;
+      const distro = this.resolveDistroFromHost(mapped.host);
+      if (distro.length === 0) return undefined;
+      return { distro, workspaceRoot: posixToUnc(distro, mapped.remotePath) };
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * Wrap one argv under the policy, in the world the policy's workspace names.
    *
    * @param argv - the exact argv the caller is about to spawn. For a distro
-   *   root it must carry a distro-runnable program; the root subprocess
-   *   resolved it (a host git path normalizes, a host-only binary is refused).
+   *   root it must carry a distro-runnable program or bare `wsl.exe` shell
+   *   request; the root subprocess resolved it (a host git path normalizes, a
+   *   host-only binary is refused).
    * @param policy - the per-call file-effect policy.
    * @param signal - cancellation while the distro is probed and checked.
    * @returns the argv to spawn instead, in the seam's `ConfinedArgv` shape.
@@ -201,41 +260,58 @@ export class WslSandboxProvider extends LocalSandboxProvider {
    *   program).
    */
   override async confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
-    const distro = distroOfUnc(policy.workspaceRoot);
-    if (distro === undefined) return super.confine(argv, policy, signal);
+    const resolvedRoot = this.resolveWorkspaceRoot(policy.workspaceRoot);
+    if (resolvedRoot === undefined) return super.confine(argv, policy, signal);
+    const { distro, workspaceRoot } = resolvedRoot;
     const program = argv[0];
     if (typeof program !== "string" || program.length === 0) {
       throw new SandboxUnavailableError(policy.mode, "the confined command names no program, so it cannot run inside the distro");
     }
-    if (!isDistroProgram(program)) {
+    const isTerminalShell = isWslTerminalShellLaunch(argv);
+    if (!isTerminalShell && !isDistroProgram(program)) {
       throw new SandboxUnavailableError(
         policy.mode,
         `this command's program ("${program}") is a host program, and the workspace is inside WSL distro "${distro}" `
-        + `(${policy.workspaceRoot}). A host process cannot be confined around a 9P share: Windows ACLs do not exist there, `
+        + `(${workspaceRoot}). A host process cannot be confined around a 9P share: Windows ACLs do not exist there, `
         + "and bwrap governs only distro processes. Run the command through the session's WSL environment, or switch this "
         + "session to danger-full-access.",
       );
     }
     signal?.throwIfAborted();
-    const writableRoots = await this.writableRootsFor(distro, policy, signal);
-    const socketMasks = await this.socketMasksFor(distro, policy.mode, signal);
+    const mappedAdditional = policy.additionalWritableRoots?.map((root) => {
+      const mapped = this.resolveWorkspaceRoot(root);
+      if (mapped !== undefined && mapped.distro.toLowerCase() === distro.toLowerCase()) {
+        return mapped.workspaceRoot;
+      }
+      return root;
+    });
+    const effectivePolicy: SandboxPolicy = {
+      ...policy,
+      workspaceRoot,
+      ...(mappedAdditional === undefined ? {} : { additionalWritableRoots: mappedAdditional }),
+    };
+    const writableRoots = await this.writableRootsFor(distro, effectivePolicy, signal);
+    const socketMasks = await this.socketMasksFor(distro, effectivePolicy.mode, signal);
     // Keyed on the list, not the stance: strict lists `/run/WSL` only when the
     // distro has the directory (bwrap cannot create its mount point).
     const maskInterop = masksInterop(socketMasks);
     const denyMasks = await effectiveDenyMasks({
       entries: this.denyReads,
       sandbox: true,
-      mode: policy.mode,
+      mode: effectivePolicy.mode,
       distro,
-      workspaceRoot: policy.workspaceRoot,
+      workspaceRoot: effectivePolicy.workspaceRoot,
       writableRoots,
       wslPath: this.config.wslPath,
       run: (argv) => this.runProbe(argv),
       signal,
     });
-    const confined = await this.wsl.confine([distroProgram(program), ...argv.slice(1)], {
-      mode: policy.mode,
-      workspaceRoot: policy.workspaceRoot,
+    const distroArgv = isTerminalShell
+      ? [...WSL_INTERACTIVE_SHELL_ARGV]
+      : [distroProgram(program), ...argv.slice(1)];
+    const confined = await this.wsl.confine(distroArgv, {
+      mode: effectivePolicy.mode,
+      workspaceRoot: effectivePolicy.workspaceRoot,
     }, {
       distro,
       writableRoots,
@@ -334,6 +410,8 @@ export default class WslSandboxProviderRow {
     interopVisibility: z.union(["visible", "masked", "disabled"]),
     /** Shadow `/mnt` inside distro `bwrap`. */
     maskWindowsDrive: z.boolean().default(false),
+    /** Official remote-workspace placeholder store; empty uses the default store. */
+    remoteWorkspaceStore: z.string().default(""),
   });
 
   /**

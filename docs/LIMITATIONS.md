@@ -764,11 +764,11 @@ directories proceed.
   Session/Workspace attachment. Peripheral consumers and more distros still
   need acceptance.
 - **Some local tools do not become remote automatically**: `pwsh`,
-  `terminal_open`, desktop-control and similar local-Host-only tools are
-  refused for a session bound to `wsl-ubuntu`; use bound `bash` and host-bound
-  file tools. The mode menu may still show other presets; client guards redirect
-  placeholder-workspace creation/selection to the Layer B preset. Hiding
-  inapplicable choices from the UI remains pending.
+  desktop-control and similar local-Host-only tools are refused for a session
+  bound to `wsl-ubuntu`; use bound `bash`, host-bound file tools, or the
+  bridged terminal tools. The mode menu may still show other presets; client
+  guards redirect placeholder-workspace creation/selection to the Layer B
+  preset. Hiding inapplicable choices from the UI remains pending.
 - **Layer B capabilities wired on DSH `0.4.0-alpha.1`**:
   - Background commands and job management (`bash run_in_background` +
     `tool-jobs`) and subagent execution-host inheritance (`subagent` /
@@ -778,6 +778,12 @@ directories proceed.
   - `present` and `document_render` are promoted to `host: "independent"` for
     WSL execution hosts by `run-code-guard` and read through routed `ctx.fs`
     (non-WSL `ssh-*` execution hosts remain refused);
+  - `tool-terminal` (`terminal_*`) and `user_terminal_*` (all 8 persistent
+    terminal tools) are promoted to `host: "independent"` for WSL execution
+    hosts by `run-code-guard`; agent terminals route into WSL through
+    `wsl.exe` + `bwrap` confinement (unconfined under `danger-full-access`),
+    and POSIX `cwd` values passed to `terminal_open` translate to placeholder-
+    relative or WSL UNC paths (non-WSL `ssh-*` execution hosts remain refused);
   - The sidebar policy card syncs all 8 shared keys to
     `environment-wsl-config`, and the `execHosts.define()` wrapper restores
     `additionalWritableRoots` (distro toolchain caches and linked-worktree
@@ -788,9 +794,8 @@ directories proceed.
 - **Capabilities still bounded upstream and fail-closed**: `run_code` (local
   Windows PTC TS VM), `lsp`, `document_convert` / `document_recalculate`
   (Windows host temp output paths), `load_workspace_dependencies` (Windows host
-  payload), `tool-terminal` (`terminal_open`, etc.), and `worktree` tools
-  (`WORKTREE_HOST_UNSUPPORTED`). Full terminal-sidebar parity and the
-  multi-distro/architecture real-desktop matrix remain incomplete.
+  payload), and `worktree` tools (`WORKTREE_HOST_UNSUPPORTED`). The
+  multi-distro/architecture real-desktop matrix remains incomplete.
 - **Remote turn summaries now support real git repositories and a non-git
   fallback.** Non-git folders are captured into a private bare gitdir/index
   under `/tmp/dsh-wsl-snapshot-*`, with no `.git` written into the user project.

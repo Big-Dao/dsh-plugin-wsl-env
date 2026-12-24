@@ -1,10 +1,10 @@
 /**
  * Fail-closed guard for Host-only tools (`run_code`, `lsp`, `document_convert`,
  * `document_recalculate`, `load_workspace_dependencies`) in remote workspaces,
- * plus `host: "independent"` promotion for `present` and `document_render` on
- * WSL execution hosts (both read solely through `ctx.fs`, which `fs-routing`
- * already bridges to WSL). Non-WSL execution hosts (`ssh-*`) still deny those
- * two tools in `tools/pre-execute`.
+ * plus `host: "independent"` promotion for `present`, `document_render`, and
+ * the persistent terminal tools (`terminal_*`, `user_terminal_*`) on WSL
+ * execution hosts. Non-WSL execution hosts (`ssh-*`) still deny those tools in
+ * `tools/pre-execute`.
  *
  * Until the PTC program itself can run inside the execution host, allowing
  * `run_code` from a remote placeholder session would execute model-authored
@@ -30,21 +30,39 @@ export interface RunCodeGuardConfig {
 /** Tools that still operate on the Host process and cannot yet target a remote workspace. */
 export declare const REMOTE_LOCAL_ONLY_TOOLS: ReadonlySet<string>;
 /**
- * Tools that only read through `ctx.fs` (bridged to WSL by `fs-routing`) and
- * can therefore be promoted to `host: "independent"` for WSL execution hosts.
+ * Upstream persistent terminal tools routed through `subprocess-wsl` and
+ * `sandbox-wsl` for WSL execution hosts.
+ */
+export declare const WSL_BRIDGED_TERMINAL_TOOLS: ReadonlySet<string>;
+/**
+ * Tools bridged to `host: "independent"` on WSL execution hosts (`present` and
+ * `document_render` read through routed `ctx.fs`; terminal tools run through
+ * routed `subprocess-wsl` / `sandbox-wsl`).
  */
 export declare const WSL_BRIDGED_HOST_INDEPENDENT_TOOLS: ReadonlySet<string>;
+/** Options for {@link promoteToolDefinition}. */
+export interface PromoteToolOptions {
+    /** Rewrite `terminal_open` arguments before forwarding to the original `execute`. */
+    wrapTerminalOpen?: (args: unknown, exec: unknown) => unknown;
+}
 /**
- * Clone a `present` / `document_render` tool definition with `host: "independent"`
- * while preserving prototype, getters, and WeakMap object identity for `ToolStep`.
+ * Clone a bridged tool definition with `host: "independent"` while preserving
+ * prototype, getters, and WeakMap object identity for `ToolStep`. For
+ * `terminal_open`, optionally wraps `execute` so POSIX `cwd` arguments map
+ * cleanly into Layer B placeholder coordinates or UNC paths.
  */
-export declare function promoteToolDefinition<T>(tool: T, cache: WeakMap<object, object>): T;
+export declare function promoteToolDefinition<T>(tool: T, cache: WeakMap<object, object>, options?: PromoteToolOptions): T;
 /** The host binding `workingDirectory.host(session)` exposes for a selected remote execution host. */
 export interface RemoteWorkingDirectoryHost {
     /** The execution-host handle, e.g. `wsl-ubuntu`. */
     id?: string;
     /** The host-side (Linux) working directory. */
     cwd?: string;
+}
+/** The optional `workingDirectory` service slice this guard consults. */
+interface WorkingDirectorySlice {
+    get?: (session: unknown) => string | undefined;
+    host?: (session: unknown) => RemoteWorkingDirectoryHost | undefined;
 }
 /**
  * @param config - remote workspace store path.
@@ -55,6 +73,14 @@ export interface RemoteWorkingDirectoryHost {
  * @returns denial reason for a Host-only tool in a remote workspace, otherwise undefined.
  */
 export declare function remoteRunCodeDenial(config: RunCodeGuardConfig, toolName: string, cwd: string, host?: RemoteWorkingDirectoryHost, localPath?: string): string | undefined;
+/**
+ * Rewrite a POSIX `cwd` passed to `terminal_open` in a Layer B remote-workspace
+ * placeholder session so upstream `path.resolve(placeholder, cwd)` lands in the
+ * right WSL directory:
+ * - inside the remote root -> relative path (kept inside the placeholder);
+ * - outside the remote root (e.g. `/tmp`) -> `\\wsl.localhost\<distro>\...`.
+ */
+export declare function rewriteTerminalOpenArgs(ctx: Context, config: RunCodeGuardConfig, workingDirectory: WorkingDirectorySlice | undefined, args: unknown, exec: unknown): unknown;
 /**
  * @param ctx - root context.
  * @param config - row config.
@@ -69,3 +95,4 @@ export default class RunCodeGuardRow {
     }>>, "plain">;
     constructor(ctx: Context, config: RunCodeGuardConfig);
 }
+export {};

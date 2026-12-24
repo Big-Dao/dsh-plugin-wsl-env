@@ -1,0 +1,201 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { apply, SessionModesService } from "../lib/session-modes.js";
+
+const UNC = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
+const B = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
+
+/**
+ * @param {string} sessionId
+ * @param {string} cwd
+ * @param {string} agentPreset
+ */
+const summary = (sessionId, cwd, agentPreset) => ({
+  sessionId, cwd, projections: { values: { agentPreset } },
+});
+
+/** @param {{ officialBundleAvailable?: boolean, autoRepair?: boolean, access?: boolean }} [options] */
+const harness = ({ officialBundleAvailable = true, autoRepair = true, access = true } = {}) => {
+  const root = mkdtempSync(join(tmpdir(), "session-modes-service-"));
+  const auditPath = join(root, "data", "session-modes.json");
+  const accessPolicy = access
+    ? {
+      windowsWorkspaces: () => [],
+      wslWindowsWorkspaces: () => [],
+      wslPresetId: () => "wsl",
+      hostPresetId: () => "standard",
+    }
+    : undefined;
+  /** @type {Record<string, any>} */
+  const services = {
+    workspaceRegistry: {
+      list: () => [
+        { id: "ws-b", title: "B project", defaultEnvironmentId: "env-b", sessionIds: ["legacy", "mismatch", "valid-b"] },
+        { id: "ws-a", title: "A project", defaultEnvironmentId: "env-a", sessionIds: ["valid-a"] },
+      ],
+      environments: {
+        get: (/** @type {string} */ id) => (id === "env-b"
+          ? { resources: [{ path: B }] }
+          : id === "env-a" ? { resources: [{ path: UNC }] } : undefined),
+      },
+    },
+    workspaceMigration: {
+      status: () => ({
+        officialBundleAvailable,
+        journal: { entries: { "ws-b": { state: "migrated", reason: "migrated at 2026-12-01" } } },
+      }),
+    },
+    sessionController: {
+      list: async () => ({ items: [
+        summary("legacy", B, "standard"),
+        // An A session whose cwd is WSL while its workspace is B: the fixture
+        // (not the implementation) must place it in A to be mismatch-eligible.
+        summary("mismatch", UNC, "wsl"),
+        summary("valid-b", B, "wsl-exec-host"),
+        summary("valid-a", UNC, "wsl"),
+      ] }),
+    },
+    sessionQuery: {
+      listSessions: async () => [
+        { header: { id: "legacy", cwd: B, agentPreset: "standard" } },
+        { header: { id: "mismatch", cwd: UNC, agentPreset: "standard" } },
+        { header: { id: "valid-b", cwd: B, agentPreset: "wsl-exec-host" } },
+        { header: { id: "valid-a", cwd: UNC, agentPreset: "wsl" } },
+      ],
+    },
+    agentPresets: {
+      defaultId: "standard",
+      resolve: async (/** @type {string | undefined} */ id) => ({ id }),
+    },
+    ...(accessPolicy === undefined ? {} : { wslAccessPolicy: accessPolicy }),
+  };
+  /** @type {any} */
+  const ctx = { get: (/** @type {string} */ name) => services[name], logger: { warn: () => {} } };
+  const service = new SessionModesService(ctx, { repairLegacySessions: autoRepair }, {
+    auditPath,
+    now: () => new Date("2026-12-24T00:00:00.000Z"),
+    availabilityTtlMs: 0,
+  });
+  return { service, root };
+};
+
+test("snapshot classifies legacy B, valid B/A and A-in-B mismatch without repairing", async () => {
+  const { service, root } = harness();
+  try {
+    const snapshot = await service.snapshot();
+    const byId = /** @type {Record<string, any>} */ (Object.fromEntries(snapshot.sessions.map((entry) => [entry.sessionId, entry])));
+    assert.equal(byId.legacy.type, "legacy-wsl-b");
+    assert.equal(byId.legacy.repair.needed, true);
+    assert.equal(byId.legacy.repair.target, "wsl-b");
+    assert.equal(byId.legacy.repair.targetAvailable, true);
+    assert.equal(byId.legacy.repair.state, "pending");
+    assert.equal(byId.legacy.repair.from, "standard");
+    assert.equal(byId["valid-b"].repair.state, "none");
+    assert.equal(byId.mismatch.mismatch, true, "a valid A session in a B workspace is mismatch");
+    assert.equal(byId["valid-a"].mismatch, false);
+    const wsB = snapshot.workspaces.find((entry) => entry.workspaceId === "ws-b");
+    assert.ok(wsB !== undefined, "the B workspace is in the snapshot");
+    assert.equal(wsB.mode, "wsl-b");
+    assert.deepEqual(wsB.tags, []);
+    assert.equal(wsB.migration.state, "migrated");
+    assert.equal(wsB.sessionCount, 3);
+    assert.equal(snapshot.sessions.some((entry) => entry.repair.state === "converted"), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("missing official bundle marks the B target unavailable, not a silent conversion", async () => {
+  const { service, root } = harness({ officialBundleAvailable: false });
+  try {
+    const snapshot = await service.snapshot();
+    const legacy = snapshot.sessions.find((entry) => entry.sessionId === "legacy");
+    assert.ok(legacy !== undefined, "the legacy session is in the snapshot");
+    assert.equal(legacy.repair.targetAvailable, false);
+    assert.equal(legacy.repair.state, "failed");
+    assert.equal(legacy.type, "legacy-wsl-b");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the kill switch keeps the classification but does not promise a pending repair", async () => {
+  const { service, root } = harness({ autoRepair: false });
+  try {
+    const snapshot = await service.snapshot();
+    const legacy = snapshot.sessions.find((entry) => entry.sessionId === "legacy");
+    assert.ok(legacy !== undefined, "the legacy session is in the snapshot");
+    assert.equal(snapshot.autoRepair, false);
+    assert.equal(legacy.repair.needed, true);
+    assert.equal(legacy.repair.state, "pending");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("missing access policy suppresses repair and keeps policyAvailable false", async () => {
+  const { service, root } = harness({ access: false });
+  try {
+    const snapshot = await service.snapshot();
+    const legacy = snapshot.sessions.find((entry) => entry.sessionId === "legacy");
+    assert.ok(legacy !== undefined, "the legacy session is in the snapshot");
+    assert.equal(snapshot.policyAvailable, false);
+    assert.notEqual(legacy.repair.state, "pending");
+    assert.equal(legacy.repair.needed, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("apply provides the snapshot service and defers while an outgoing row holds the name", () => {
+  /**
+   * @param {boolean} occupied - whether the service slot starts held.
+   */
+  const makeCtx = (occupied) => {
+    /** @type {unknown} */
+    let held = occupied ? {} : undefined;
+    /** @type {Record<string, any>} */
+    const provided = {};
+    /** @type {Array<(name: string, value: unknown) => void>} */
+    const listeners = [];
+    /** @type {any} */
+    const ctx = {
+      get: () => undefined,
+      provide: (/** @type {string} */ name, /** @type {unknown} */ value) => { provided[name] = value; },
+      reflect: { get: () => held },
+      fiber: { state: 2 },
+      logger: { warn: () => {}, debug: () => {} },
+      on: (/** @type {string} */ _event, /** @type {(name: string, value: unknown) => void} */ listener) => {
+        listeners.push(listener);
+        return () => {
+          const at = listeners.indexOf(listener);
+          if (at >= 0) listeners.splice(at, 1);
+        };
+      },
+    };
+    return {
+      ctx,
+      provided,
+      release: () => {
+        held = undefined;
+        for (const listener of [...listeners]) listener("sessionModes", undefined);
+      },
+      listenerCount: () => listeners.length,
+    };
+  };
+
+  const free = makeCtx(false);
+  apply(free.ctx, { repairLegacySessions: true });
+  assert.equal(free.provided.sessionModes instanceof SessionModesService, true, "a free name registers immediately");
+  assert.equal(free.listenerCount(), 0);
+
+  const held = makeCtx(true);
+  apply(held.ctx, { repairLegacySessions: true });
+  assert.equal(held.provided.sessionModes, undefined, "an occupied name defers the provision");
+  held.release();
+  assert.equal(/** @type {any} */ (held.provided.sessionModes) instanceof SessionModesService, true, "the replacement row takes over once the old provision releases");
+  assert.equal(held.listenerCount(), 0, "the release listener does not outlive the takeover");
+});

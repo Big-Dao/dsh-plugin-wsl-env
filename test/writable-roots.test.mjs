@@ -43,6 +43,13 @@ await check("~ and ~/... expand against the distro home", () => {
   assert.deepEqual(resolveWritableRoots({ configured: ["~"], home: HOME, distro: "Ubuntu", workspaceRoot: WORKSPACE }), ["/home/andy"]);
 });
 
+await check("~ and ~/... refuse empty, relative, or UNC distro homes", () => {
+  for (const badHome of ["", "relative/home", "\\\\wsl.localhost\\ubuntu\\home\\andy"]) {
+    rejects(() => resolveWritableRoots({ configured: ["~/.npm"], home: badHome, distro: "Ubuntu", workspaceRoot: WORKSPACE }), "distro home");
+    rejects(() => resolveWritableRoots({ configured: ["~"], home: badHome, distro: "Ubuntu", workspaceRoot: WORKSPACE }), "distro home");
+  }
+});
+
 await check("absolute Linux entries pass through and are normalized", () => {
   assert.deepEqual(
     resolveWritableRoots({ configured: ["/var/cache//x/", "/opt/../srv/cache"], home: HOME, distro: "Ubuntu", workspaceRoot: WORKSPACE }),

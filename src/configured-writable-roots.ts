@@ -81,7 +81,7 @@ function configuredRoot(value: string, home: string): string {
     throw new WritableRootError(String(value), "must be a non-empty Linux path");
   }
   if (value === "~" || value.startsWith("~/")) {
-    if (home.length === 0) throw new WritableRootError(value, "cannot expand ~ without the distro home");
+    if (!isPosixAbsolute(home)) throw new WritableRootError(value, "cannot expand ~ without the distro home");
     return normalizeLinuxPath(value === "~" ? home : `${home}/${value.slice(2)}`);
   }
   if (value.startsWith("~")) throw new WritableRootError(value, "use ~/... or an absolute Linux path; ~user grants are not supported");

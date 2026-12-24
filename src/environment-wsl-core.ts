@@ -36,7 +36,7 @@ import { probeSessionRuntime } from "./session-runtime.js";
 import { sessionScopePrefix, sessionScopeStopArgv, sessionScopeUnit, type SessionLimits } from "./session-scope.js";
 import { masksInterop, socketMasksFor, type SocketIsolation } from "./socket-isolation.js";
 import { ensureWritableRoots, resolveWritableRoots, writableRootsForDistro } from "./writable-roots.js";
-import { DEFAULT_WSL_PATH, linuxHome, raceProbeAbort, runCapture } from "./wsl.js";
+import { DEFAULT_WSL_PATH, linuxHomePath, raceProbeAbort, runCapture } from "./wsl.js";
 
 /** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
 export const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";
@@ -1979,9 +1979,10 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         // grant resolve against the same distro home, and each resolution is
         // a `wsl.exe` round trip.
         let homeProbe: Promise<string> | undefined;
-        const getHome = () => homeProbe ??= options.resolveHome
+        const getHome = () => homeProbe ??= (options.resolveHome
           ? options.resolveHome(context.signal)
-          : linuxHome(options.distro, { wslPath, signal: context.signal });
+          : linuxHomePath(options.distro, { wslPath, signal: context.signal }))
+          .then((resolved) => toLinuxPath(resolved));
         const rawWorkspace = configuredWorkspaceRoot !== undefined
           ? configuredWorkspaceRoot
           : configuredCwd !== undefined

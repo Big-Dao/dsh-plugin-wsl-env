@@ -904,3 +904,68 @@ test("mergePolicyIntoPatch syncs all 8 shared keys to environment-wsl-config and
     assert.equal(resetCfg.has(key), false, `${key} should be cleared on reset`);
   }
 });
+
+test("mergePolicyIntoPatch preserves shipped daemonRuntime on environment-wsl-config and heals partial overrides", async () => {
+  const { parseDocument, isMap, isSeq } = await import("yaml");
+
+  // 1. Writing from empty patch seeds daemonRuntime: electron alongside writableRoots, and reset returns "".
+  const created = mergePolicyIntoPatch(SHIPPED, "", { writableRoots: ["~/.npm"] });
+  assert.deepEqual(inspectPolicyFromPatch(SHIPPED, created).drifts, []);
+  const createdDoc = parseDocument(created);
+  const createdItems = isSeq(createdDoc.contents) ? createdDoc.contents.items : [];
+  const createdEnv = createdItems.find((item) => isMap(item) && String(item.get("id")) === "environment-wsl-config");
+  assert.ok(isMap(createdEnv));
+  const createdCfg = createdEnv.get("config", true);
+  assert.ok(isMap(createdCfg));
+  assert.equal(createdCfg.get("daemonRuntime"), "electron");
+  assert.deepEqual(createdCfg.get("writableRoots", true)?.toJSON(), ["~/.npm"]);
+  const createdReset = removePolicyFromPatch(SHIPPED, created);
+  assert.equal(createdReset, "");
+  assert.equal(inspectPolicyFromPatch(SHIPPED, createdReset).hasOverrides, false);
+
+  // 2. A legacy partial override missing daemonRuntime is flagged as drift, healed on save, and clean-resets to "".
+  const legacyPartial = [
+    "- id: environment-wsl-config",
+    "  config:",
+    "    writableRoots: [~/.npm]",
+    "",
+  ].join("\n");
+  const legacyReport = inspectPolicyFromPatch(SHIPPED, legacyPartial);
+  assert.ok(legacyReport.drifts.includes("daemonRuntime: environment-wsl-config missing shipped default"));
+  const healed = mergePolicyIntoPatch(SHIPPED, legacyPartial, { writableRoots: ["~/.npm"] });
+  const healedDoc = parseDocument(healed);
+  const healedItems = isSeq(healedDoc.contents) ? healedDoc.contents.items : [];
+  const healedEnv = healedItems.find((item) => isMap(item) && String(item.get("id")) === "environment-wsl-config");
+  assert.ok(isMap(healedEnv));
+  const healedCfg = healedEnv.get("config", true);
+  assert.ok(isMap(healedCfg));
+  assert.equal(healedCfg.get("daemonRuntime"), "electron");
+  assert.deepEqual(healedCfg.get("writableRoots", true)?.toJSON(), ["~/.npm"]);
+  assert.equal(removePolicyFromPatch(SHIPPED, healed), "");
+
+  // 3. An explicit operator override daemonRuntime: node has no drift and survives save + reset.
+  const explicitNode = [
+    "- id: environment-wsl-config",
+    "  config:",
+    "    daemonRuntime: node",
+    "",
+  ].join("\n");
+  assert.equal(inspectPolicyFromPatch(SHIPPED, explicitNode).drifts.includes("daemonRuntime: environment-wsl-config missing shipped default"), false);
+  const nodeMerged = mergePolicyIntoPatch(SHIPPED, explicitNode, { writableRoots: ["~/.npm"] });
+  const nodeMergedDoc = parseDocument(nodeMerged);
+  const nodeMergedItems = isSeq(nodeMergedDoc.contents) ? nodeMergedDoc.contents.items : [];
+  const nodeMergedEnv = nodeMergedItems.find((item) => isMap(item) && String(item.get("id")) === "environment-wsl-config");
+  assert.ok(isMap(nodeMergedEnv));
+  const nodeMergedCfg = nodeMergedEnv.get("config", true);
+  assert.ok(isMap(nodeMergedCfg));
+  assert.equal(nodeMergedCfg.get("daemonRuntime"), "node");
+  const nodeReset = removePolicyFromPatch(SHIPPED, nodeMerged);
+  const nodeResetDoc = parseDocument(nodeReset);
+  const nodeResetItems = isSeq(nodeResetDoc.contents) ? nodeResetDoc.contents.items : [];
+  const nodeResetEnv = nodeResetItems.find((item) => isMap(item) && String(item.get("id")) === "environment-wsl-config");
+  assert.ok(isMap(nodeResetEnv));
+  const nodeResetCfg = nodeResetEnv.get("config", true);
+  assert.ok(isMap(nodeResetCfg));
+  assert.equal(nodeResetCfg.get("daemonRuntime"), "node");
+  assert.equal(nodeResetCfg.has("writableRoots"), false);
+});

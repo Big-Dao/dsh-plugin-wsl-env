@@ -89,6 +89,11 @@ export interface WslEnvironmentDiscoveryConfig {
   killGraceMs: number;
 }
 
+/** Default daemon runtime: Electron on Electron Desktop hosts (matching `node:v8` frames), Node otherwise. */
+export function defaultDaemonRuntime(versions: Readonly<Record<string, string | undefined>> = process.versions): "node" | "electron" {
+  return typeof versions.electron === "string" && versions.electron.length > 0 ? "electron" : "node";
+}
+
 export const name = "environment-wsl-config";
 
 export const Config = z.object({
@@ -113,7 +118,7 @@ export const Config = z.object({
   writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
   readonlySubpaths: z.array(z.string()).default([]),
   autoInstallSystemLibs: z.boolean().default(false),
-  daemonRuntime: z.union(["node", "electron"]).default("node"),
+  daemonRuntime: z.union(["node", "electron"]).default(defaultDaemonRuntime()),
   electronPath: z.string().default(""),
   electronVersion: z.string().default(""),
   electronSha256: z.string().default(""),

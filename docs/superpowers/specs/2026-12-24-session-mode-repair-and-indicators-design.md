@@ -1,7 +1,7 @@
 # 会话模式自动修复与类型提示设计
 
 - 日期：2026-12-24
-- 状态：待评审
+- 状态：已批准（2026-12-24）
 - 关联设计：[Layer B default and migration](2026-12-24-layer-b-default-and-migration-design.md)
 - 本设计修改此前 `docs/LIMITATIONS*.md` / `docs/MIGRATION*.md` 中“旧 pre-A 会话保持 standard、不自动改写”的限制：无效的旧会话改为在打开/解析时自动修复；有效的 A/B 会话和已批准的 access 模式仍然不改写。
 

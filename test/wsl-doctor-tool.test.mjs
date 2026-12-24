@@ -612,4 +612,39 @@ await check("the skip summary names the scope profile that left checks unrun", (
   assert.match(renderDigest(digestReport(READY)), /wsl doctor verdict: READY/u, "the default is English again");
 }
 
+await check("wsl_doctor declares host: independent and execHostToolSurface skips independent tools", async () => {
+  /** @type {any} */
+  let registered;
+  await apply({
+    tools: { register: (tool) => { registered = tool; } },
+    workingDirectory: { ensure: async () => "C:\\Users\\you\\proj" },
+  });
+  assert.equal(registered?.name, "wsl_doctor");
+  assert.equal(registered?.host, "independent");
+
+  const { markConfinedWslEnvironment } = await import("../lib/environment-watch.js");
+  const registry = { __id: "doctor-test-indep" };
+  const unmark = markConfinedWslEnvironment(registry, "wsl-ubuntu-indep");
+  try {
+    const surface = execHostToolSurface({
+      get: (name) => {
+        if (name === "execHosts") return registry;
+        if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu-indep", cwd: "/home/u/p" }) };
+        if (name === "tools") return {
+          getAll: () => [
+            { name: "bash", host: "bound" },
+            { name: "present", host: "independent" },
+            { name: "document_render", host: "independent" },
+            { name: "lsp" },
+          ],
+        };
+        return undefined;
+      },
+    }, { session: {} });
+    assert.deepEqual(surface, { host: "wsl-ubuntu-indep", tools: ["lsp"] });
+  } finally {
+    unmark();
+  }
+});
+
 summary("wsl-doctor-tool");

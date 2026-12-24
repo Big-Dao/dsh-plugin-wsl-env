@@ -1,13 +1,14 @@
 /**
- * Fail-closed guard for Host-only tools (`run_code`, `lsp`, `document_*`)
- * in remote workspaces. `present` is allowed: rc.4 present reads through
- * `ctx.fs` (routed to WSL by this plugin) and its artifact is served through
- * `workspaceFiles`, so it does not open the remote file on the Host.
+ * Fail-closed guard for Host-only tools (`run_code`, `lsp`, `document_convert`,
+ * `document_recalculate`, `load_workspace_dependencies`) in remote workspaces,
+ * plus `host: "independent"` promotion for `present` and `document_render` on
+ * WSL execution hosts (both read solely through `ctx.fs`, which `fs-routing`
+ * already bridges to WSL). Non-WSL execution hosts (`ssh-*`) still deny those
+ * two tools in `tools/pre-execute`.
  *
  * Until the PTC program itself can run inside the execution host, allowing
  * `run_code` from a remote placeholder session would execute model-authored
- * code on Windows while its nested tools target WSL. Deny only that tool for
- * remote-placeholder sessions; every other tool and host session passes on.
+ * code on Windows while its nested tools target WSL.
  *
  * @module dsh-plugin-wsl-env/run-code-guard
  */
@@ -28,6 +29,16 @@ export interface RunCodeGuardConfig {
 }
 /** Tools that still operate on the Host process and cannot yet target a remote workspace. */
 export declare const REMOTE_LOCAL_ONLY_TOOLS: ReadonlySet<string>;
+/**
+ * Tools that only read through `ctx.fs` (bridged to WSL by `fs-routing`) and
+ * can therefore be promoted to `host: "independent"` for WSL execution hosts.
+ */
+export declare const WSL_BRIDGED_HOST_INDEPENDENT_TOOLS: ReadonlySet<string>;
+/**
+ * Clone a `present` / `document_render` tool definition with `host: "independent"`
+ * while preserving prototype, getters, and WeakMap object identity for `ToolStep`.
+ */
+export declare function promoteToolDefinition<T>(tool: T, cache: WeakMap<object, object>): T;
 /** The host binding `workingDirectory.host(session)` exposes for a selected remote execution host. */
 export interface RemoteWorkingDirectoryHost {
     /** The execution-host handle, e.g. `wsl-ubuntu`. */

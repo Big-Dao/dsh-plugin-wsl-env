@@ -191,6 +191,8 @@ export declare class WslRoutingFileSystem extends LocalFileSystem {
     private remoteWorkspaceFiles;
     /** Read-only refusal for writes aimed at a local placeholder of a remote workspace. */
     private refuseRemoteMutation;
+    /** Translate a Layer B placeholder cwd to its real WSL UNC cwd for POSIX inputs. */
+    private remotePlaceholderUncCwd;
     /**
      * @param path - the requested path.
      * @param opts - the resolve options.

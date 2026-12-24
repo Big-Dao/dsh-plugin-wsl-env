@@ -48,6 +48,7 @@ import * as environmentWslConfigPlugin from "../lib/environment-wsl-config.js";
 import {
   DEFAULT_EXCLUDED_DISTROS,
   createWslConfigDiscovery,
+  defaultDaemonRuntime,
   filterDiscoveredDistros,
 } from "../lib/environment-wsl-config.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
@@ -1038,6 +1039,13 @@ check("environment-wsl-config filters distros, avoids explicit handle collisions
     await ctx.fiber.dispose();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+check("environment-wsl-config defaults daemonRuntime to electron on Electron hosts and node otherwise", () => {
+  assert.equal(defaultDaemonRuntime({ electron: "44.11.5" }), "electron");
+  assert.equal(defaultDaemonRuntime({}), "node");
+  assert.equal(defaultDaemonRuntime({ electron: "" }), "node");
+  assert.equal(environmentWslConfigPlugin.Config({}).daemonRuntime, "node");
 });
 
 check("environment-wsl-config activates without execHosts and registers once the service appears", async () => {

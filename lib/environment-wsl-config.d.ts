@@ -75,6 +75,8 @@ export interface WslEnvironmentDiscoveryConfig {
     /** Additional termination grace (ms) added to caller `killGraceMs` before SIGKILL. */
     killGraceMs: number;
 }
+/** Default daemon runtime: Electron on Electron Desktop hosts (matching `node:v8` frames), Node otherwise. */
+export declare function defaultDaemonRuntime(versions?: Readonly<Record<string, string | undefined>>): "node" | "electron";
 export declare const name = "environment-wsl-config";
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     wslPath: z<string, string, "defined">;

@@ -855,15 +855,38 @@ function sameStringList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((value, idx) => value === b[idx]);
 }
 
+/** Read the shipped `environment-wsl-config.daemonRuntime` default when present. */
+function shippedEnvDaemonRuntime(shippedDoc: YamlDoc): string | undefined {
+  return rowString(findRowDeep(shippedDoc.contents, "environment-wsl-config"), "daemonRuntime");
+}
+
+/** Whether a row's config map holds only exact copies of its shipped baseline keys. */
+function isOnlyShippedBaseline(config: RowMap, baseline: readonly PolicyKeyUpdate[]): boolean {
+  if (baseline.length === 0 || config.items.length === 0 || config.items.length > baseline.length) return false;
+  const expected = new Map<string, unknown>();
+  for (const entry of baseline) {
+    if (entry.value !== undefined) expected.set(entry.key, entry.value);
+  }
+  if (expected.size === 0) return false;
+  for (const pair of config.items) {
+    if (!isScalar(pair.key) || typeof pair.key.value !== "string") return false;
+    if (!expected.has(pair.key.value) || hasJsTag(pair.value)) return false;
+    if (!isDeepStrictEqual(yamlToJs(pair.value), expected.get(pair.key.value))) return false;
+  }
+  return true;
+}
+
 /**
  * Inspect the policy settings in an existing profile `cordis.patch.yml`.
  */
 export function inspectPolicyFromPatch(shippedSource: string, existingPatchText: string): PolicyInspection {
   let doc: YamlDoc;
+  let shippedDoc: YamlDoc;
   let shippedPreset: RowMap;
   try {
     doc = parsePatchDocument(existingPatchText, "Profile cordis.patch.yml");
-    shippedPreset = shippedPresetRow(parsePatchDocument(shippedSource, "Shipped cordis.patch.yml"));
+    shippedDoc = parsePatchDocument(shippedSource, "Shipped cordis.patch.yml");
+    shippedPreset = shippedPresetRow(shippedDoc);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return {
@@ -1051,6 +1074,10 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
   if ((networkIsolation !== DEFAULT_POLICY.networkIsolation || envNetwork !== undefined) && (envNetwork ?? DEFAULT_POLICY.networkIsolation) !== networkIsolation) {
     drifts.push("networkIsolation: preset-wsl vs environment-wsl-config");
   }
+  const shippedDaemonRuntime = shippedEnvDaemonRuntime(shippedDoc);
+  if (envRow !== undefined && shippedDaemonRuntime !== undefined && rowConfig(envRow)?.has("daemonRuntime") !== true) {
+    drifts.push("daemonRuntime: environment-wsl-config missing shipped default");
+  }
   if (presetRow !== undefined && isPresetOutdated(presetRow, shippedPreset)) {
     drifts.push("preset-wsl: outdated built-in rows");
   }
@@ -1178,7 +1205,13 @@ function applyPresetPolicy(doc: YamlDoc, preset: RowMap, policy: WslPolicyState)
 }
 
 /** Update, create, or drop one managed top-level row. */
-function applyTopLevelPolicy(doc: YamlDoc, seq: YAMLSeq, rowId: string, updates: readonly PolicyKeyUpdate[]): void {
+function applyTopLevelPolicy(
+  doc: YamlDoc,
+  seq: YAMLSeq,
+  rowId: string,
+  updates: readonly PolicyKeyUpdate[],
+  shippedBaseline: readonly PolicyKeyUpdate[] = [],
+): void {
   let row = findTopLevelRow(doc, rowId);
   if (row === undefined) {
     if (!updates.some((update) => update.value !== undefined)) return;
@@ -1187,9 +1220,11 @@ function applyTopLevelPolicy(doc: YamlDoc, seq: YAMLSeq, rowId: string, updates:
     seq.items.push(created);
     row = created;
   }
-  applyConfigUpdates(doc, row, updates, rowId);
+  const configBefore = rowConfig(row);
+  const seedUpdates = shippedBaseline.filter((entry) => entry.value !== undefined && configBefore?.has(entry.key) !== true);
+  applyConfigUpdates(doc, row, [...seedUpdates, ...updates], rowId);
   const config = rowConfig(row);
-  if (config === undefined || config.items.length === 0) {
+  if (config === undefined || config.items.length === 0 || isOnlyShippedBaseline(config, shippedBaseline)) {
     const index = seq.items.indexOf(row);
     if (index >= 0) seq.items.splice(index, 1);
   }
@@ -1252,7 +1287,12 @@ function renderPatchDocument(doc: YamlDoc): string {
 export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: string, rawInput: unknown): string {
   const policy = validatePolicyInput(rawInput);
   const doc = parsePatchDocument(existingPatchText, "Profile cordis.patch.yml");
-  const shippedPreset = shippedPresetRow(parsePatchDocument(shippedSource, "Shipped cordis.patch.yml"));
+  const shippedDoc = parsePatchDocument(shippedSource, "Shipped cordis.patch.yml");
+  const shippedPreset = shippedPresetRow(shippedDoc);
+  const shippedDaemonRuntime = shippedEnvDaemonRuntime(shippedDoc);
+  const envBaseline: PolicyKeyUpdate[] = shippedDaemonRuntime !== undefined
+    ? [{ key: "daemonRuntime", value: shippedDaemonRuntime }]
+    : [];
   const seq = ensureTopLevelSeq(doc);
   dropDuplicateManagedRows(seq);
 
@@ -1322,7 +1362,7 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
     { key: "interopVisibility", value: interopVisibility },
     { key: "maskWindowsDrive", value: maskWindowsDrive },
     { key: "networkIsolation", value: networkIsolationOverride },
-  ]);
+  ], envBaseline);
   applyTopLevelPolicy(doc, seq, "wsl-preflight", [
     { key: "distro", value: distroOverride },
     { key: "sessionSandbox", value: sessionSandboxOverride },

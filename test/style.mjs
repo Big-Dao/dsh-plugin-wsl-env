@@ -266,7 +266,8 @@ const runtimePeerAllowed = new Set([
   "src/sandbox.ts", // provider: the distro-side confinement binding
   "src/sandbox-provider.ts", // provider: the two-world ctx.sandbox provider
   "src/service-takeover.ts", // integration: the same-name service mount
-  "src/session-modes.ts", // integration: read-only session/workspace mode snapshot service
+  "src/session-modes.ts", // integration: session/workspace mode snapshot and legacy-session repair
+  "src/session-modes-route.ts", // integration: HTTP route for the mode snapshot and legacy-session repair
   "src/shell-env.ts", // integration: the DSH_WSL_* facts
   "src/status.ts", // integration: the sidebar status route
   "src/subprocess.ts", // provider: the GUI terminal and spawn rewrites

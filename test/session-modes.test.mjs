@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, SessionModesService } from "../lib/session-modes.js";
+import { readSessionModeConversions } from "../lib/session-modes-state.js";
 
 const UNC = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
 const B = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
@@ -150,7 +151,7 @@ test("missing access policy suppresses repair and keeps policyAvailable false", 
   }
 });
 
-test("apply provides the snapshot service and defers while an outgoing row holds the name", () => {
+test("apply provides the snapshot service and defers while an outgoing row holds the name", async () => {
   /**
    * @param {boolean} occupied - whether the service slot starts held.
    */
@@ -188,14 +189,206 @@ test("apply provides the snapshot service and defers while an outgoing row holds
   };
 
   const free = makeCtx(false);
-  apply(free.ctx, { repairLegacySessions: true });
+  await apply(free.ctx, { repairLegacySessions: true });
   assert.equal(free.provided.sessionModes instanceof SessionModesService, true, "a free name registers immediately");
   assert.equal(free.listenerCount(), 0);
 
   const held = makeCtx(true);
-  apply(held.ctx, { repairLegacySessions: true });
+  await apply(held.ctx, { repairLegacySessions: true });
   assert.equal(held.provided.sessionModes, undefined, "an occupied name defers the provision");
   held.release();
   assert.equal(/** @type {any} */ (held.provided.sessionModes) instanceof SessionModesService, true, "the replacement row takes over once the old provision releases");
   assert.equal(held.listenerCount(), 0, "the release listener does not outlive the takeover");
+});
+
+/**
+ * A fake session-controller facade whose resolve path actually consults
+ * `presetForObservation`, so the repair seam is proven by the composed preset
+ * rather than by a helper called directly.
+ * @param {{ cwd?: string, headerPreset?: string, currentPreset?: string, autoRepair?: boolean, access?: boolean }} [options]
+ */
+const makeRepairHarness = ({ cwd = B, headerPreset = "standard", currentPreset = "standard", autoRepair = true, access = true } = {}) => {
+  const root = mkdtempSync(join(tmpdir(), "session-mode-repair-"));
+  const auditPath = join(root, "audit.json");
+  /** @type {Array<[string, unknown]>} */
+  const events = [];
+  let recorded = currentPreset;
+  let composed = currentPreset;
+  let live = false;
+  let openTurn = false;
+  /** @type {any} */
+  const session = {
+    header: { id: "s1", cwd, agentPreset: headerPreset },
+    append(/** @type {string} */ type, /** @type {any} */ data) {
+      events.push([type, data]);
+      if (type === "agent-preset/selected") recorded = data.agentPreset;
+    },
+  };
+  const agent = { id: "s1", ctx: {}, session };
+  /** @type {any} */
+  const facade = {
+    presetForObservation(/** @type {any} */ observation) {
+      return observation.projections?.values?.agentPreset ?? null;
+    },
+    async resolveAgent(/** @type {string} */ id) {
+      if (id !== "s1") return { error: { code: "session/not-found", message: "not found" } };
+      if (live) return { agent };
+      const desired = facade.presetForObservation({
+        header: session.header,
+        projections: { values: { agentPreset: recorded } },
+      });
+      composed = desired ?? "standard";
+      return { agent };
+    },
+    async resolveObservedAgent(/** @type {any} */ observation) {
+      const desired = facade.presetForObservation(observation);
+      composed = desired ?? "standard";
+      return { agent };
+    },
+  };
+  const accessPolicy = access
+    ? {
+      windowsWorkspaces: () => [],
+      wslWindowsWorkspaces: () => [],
+      wslPresetId: () => "wsl",
+      hostPresetId: () => "standard",
+    }
+    : undefined;
+  /** @type {Record<string, any>} */
+  const services = {
+    sessionController: { agents: facade },
+    agentPresets: {
+      defaultId: "standard",
+      resolve: async (/** @type {string | undefined} */ id) => ({ id }),
+      presetForSession: () => recorded,
+      composedPreset: () => composed,
+      recompose: async (/** @type {unknown} */ _ctx, /** @type {string} */ id) => {
+        composed = id;
+        return { id };
+      },
+    },
+    agents: {
+      get: () => (live ? agent : undefined),
+      turnBoundaryOf: () => ({ openTurnStartSeq: openTurn ? 1 : null }),
+    },
+    workspaceMigration: { status: () => ({ officialBundleAvailable: true, journal: null }) },
+    ...(accessPolicy === undefined ? {} : { wslAccessPolicy: accessPolicy }),
+  };
+  /** @type {any} */
+  const ctx = { get: (/** @type {string} */ name) => services[name], logger: { warn: () => {} } };
+  const service = new SessionModesService(ctx, { repairLegacySessions: autoRepair }, {
+    auditPath,
+    now: () => new Date("2026-12-24T00:00:00.000Z"),
+    availabilityTtlMs: 0,
+  });
+  return {
+    service,
+    facade,
+    session,
+    events,
+    auditPath,
+    root,
+    setLive: (/** @type {boolean} */ value) => { live = value; },
+    setOpenTurn: (/** @type {boolean} */ value) => { openTurn = value; },
+    recorded: () => recorded,
+    composed: () => composed,
+  };
+};
+
+test("a legacy B session composes B before mount and records a normal selection event once", async () => {
+  const h = makeRepairHarness();
+  try {
+    await h.service.prepare();
+    const result = await h.facade.resolveAgent("s1");
+    assert.equal(result.error, undefined);
+    assert.equal(h.session.header.agentPreset, "standard", "header is never rewritten");
+    assert.equal(h.recorded(), "wsl-exec-host");
+    assert.equal(h.composed(), "wsl-exec-host");
+    assert.deepEqual(h.events, [["agent-preset/selected", { agentPreset: "wsl-exec-host" }]]);
+    assert.equal(readSessionModeConversions(h.auditPath)?.entries.s1?.state, "converted");
+    await h.facade.resolveAgent("s1");
+    assert.equal(h.events.length, 1, "a second open is idempotent");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("repair is disabled by the kill switch and the seam stays non-destructive", async () => {
+  const h = makeRepairHarness({ autoRepair: false });
+  try {
+    await h.service.prepare();
+    await h.facade.resolveAgent("s1");
+    assert.equal(h.recorded(), "standard");
+    assert.equal(h.events.length, 0);
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("resolveObservedAgent composes the target before mount through the observation seam", async () => {
+  const h = makeRepairHarness();
+  try {
+    await h.service.prepare();
+    const result = await h.facade.resolveObservedAgent({
+      header: { ...h.session.header },
+      projections: { values: { agentPreset: h.recorded() } },
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(h.recorded(), "wsl-exec-host");
+    assert.equal(h.composed(), "wsl-exec-host");
+    assert.deepEqual(h.events, [["agent-preset/selected", { agentPreset: "wsl-exec-host" }]]);
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("an already-live idle agent is recomposed to the target and logged once", async () => {
+  const h = makeRepairHarness();
+  try {
+    await h.service.prepare();
+    h.setLive(true);
+    const result = await h.facade.resolveAgent("s1");
+    assert.equal(result.error, undefined);
+    assert.equal(h.composed(), "wsl-exec-host", "the live agent is recomposed");
+    assert.equal(h.recorded(), "wsl-exec-host");
+    assert.deepEqual(h.events, [["agent-preset/selected", { agentPreset: "wsl-exec-host" }]]);
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("a running live agent is not switched mid-turn", async () => {
+  const h = makeRepairHarness();
+  try {
+    await h.service.prepare();
+    h.setLive(true);
+    h.setOpenTurn(true);
+    await h.facade.resolveAgent("s1");
+    assert.equal(h.recorded(), "standard");
+    assert.equal(h.events.length, 0);
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("repairSession reports a missing session by code and converts a valid one", async () => {
+  const h = makeRepairHarness();
+  try {
+    await h.service.prepare();
+    await assert.rejects(
+      () => h.service.repairSession("missing"),
+      (error) => error instanceof Error && /** @type {any} */ (error).code === "SESSION_NOT_FOUND",
+    );
+    const outcome = await h.service.repairSession("s1");
+    assert.equal(outcome.type, "wsl-b");
+    assert.equal(h.recorded(), "wsl-exec-host");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
 });

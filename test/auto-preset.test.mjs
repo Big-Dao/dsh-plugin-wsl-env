@@ -18,6 +18,7 @@ import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { apply } from "../lib/auto-preset.js";
 import { autoPresetSeam, publishAutoPresetSeam } from "../lib/auto-preset-seam.js";
+import { beginSessionRepair, endSessionRepair } from "../lib/session-mode-coordination.js";
 import { mergeAutoPresetSeam } from "../lib/doctor-live.js";
 import { t, resetMessagesLocaleForTests } from "../lib/messages.js";
 
@@ -1002,6 +1003,20 @@ await check("the shared access-policy service reads volatile lists at call time"
   approved = [HOST_UNC];
   assert.deepEqual(policy.windowsWorkspaces(), [DISTRO_UNC], "the getter follows a sidebar edit");
   assert.deepEqual(policy.wslWindowsWorkspaces(), [HOST_UNC], "and the consent list follows the same record");
+});
+
+await check("auto-preset does not start a second conversion while session-mode repair is active", async () => {
+  const harness = fakeCtx();
+  await apply(/** @type {never} */ (harness.ctx), { preset: "wsl" });
+  const { agent } = fakeAgent({ id: "s1", cwd: DISTRO_UNC, agentPreset: "standard" });
+  beginSessionRepair("s1");
+  try {
+    harness.handlers["agent/created"]?.({ agent });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(harness.switches.length, 0, "the session-mode repair owns this conversion");
+  } finally {
+    endSessionRepair("s1");
+  }
 });
 
 summary("auto-preset");

@@ -645,6 +645,148 @@ function shippedPresetRow(doc: YamlDoc): RowMap {
   return row;
 }
 
+interface PresetPluginEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly parentId: string;
+}
+
+// Historical shipped Chinese preset copy from cordis.patch.yml, used only for
+// identity matching during rebase (escaped so style checks keep raw CJK inside
+// messages.ts, which holds user-visible localized text).
+const KNOWN_SHIPPED_PRESET_NAMES = new Set([
+  "\u6807\u51c6\u6a21\u5f0f\uff08WSL\uff09",
+  "\u6807\u51c6\u6a21\u5f0f\uff08WSL \u517c\u5bb9\uff09",
+  "\u6807\u51c6\u6a21\u5f0f\uff08WSL \u65e7\u7248\uff09",
+]);
+
+function isShippedPresetDescription(value: string, shippedDescription?: string): boolean {
+  if (shippedDescription !== undefined && value === shippedDescription) return true;
+  return value.startsWith("\u5728 WSL \u7684 Linux \u5b9e\u4f8b\u4e2d\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a")
+    || value.startsWith("\u65e9\u671f WSL \u517c\u5bb9\u65b9\u5f0f")
+    || value.startsWith("\u901a\u8fc7\u65e9\u671f WSL \u517c\u5bb9\u65b9\u5f0f");
+}
+
+/** The `wsl-env` group's `config` sequence inside a `preset-wsl` row, if present. */
+function presetEnvPlugins(presetRow: RowMap): YAMLSeq | undefined {
+  const envRow = findRowDeep(presetRow, "wsl-env");
+  if (envRow === undefined) return undefined;
+  const config = envRow.get("config");
+  return isSeq(config) ? config : undefined;
+}
+
+function collectPresetRows(seq: YAMLSeq, parentId = "wsl-env"): PresetPluginEntry[] {
+  const rows: PresetPluginEntry[] = [];
+  for (const item of seq.items) {
+    if (!isMap(item)) continue;
+    const id = item.get("id");
+    const name = item.get("name");
+    if (typeof id === "string" && typeof name === "string") {
+      rows.push({ id, name, parentId });
+      const nested = item.get("config");
+      if (isSeq(nested)) rows.push(...collectPresetRows(nested, id));
+    }
+  }
+  return rows;
+}
+
+function presetRowKey(entry: PresetPluginEntry): string {
+  return `${entry.parentId}:${entry.id}:${entry.name}`;
+}
+
+function isObsoleteUpstreamRow(entry: PresetPluginEntry, shippedKeys: ReadonlySet<string>): boolean {
+  return !shippedKeys.has(presetRowKey(entry))
+    && (entry.name.startsWith("@deepseek-ai/") || (entry.id === "delegation" && entry.name === "cordis:group"));
+}
+
+/**
+ * Whether a profile's `preset-wsl` override carries outdated built-in rows
+ * relative to the shipped bundle copy. Minimal fixtures without `wsl-env`
+ * return `false`.
+ */
+function isPresetOutdated(existingPreset: RowMap, shippedPreset: RowMap): boolean {
+  const existingSeq = presetEnvPlugins(existingPreset);
+  const shippedSeq = presetEnvPlugins(shippedPreset);
+  if (existingSeq === undefined || shippedSeq === undefined) return false;
+  const shippedRows = collectPresetRows(shippedSeq);
+  const existingRows = collectPresetRows(existingSeq);
+  const shippedKeys = new Set(shippedRows.map(presetRowKey));
+  const existingKeys = new Set(existingRows.map(presetRowKey));
+  if (shippedRows.some((entry) => !existingKeys.has(presetRowKey(entry)))) return true;
+  return existingRows.some((entry) => isObsoleteUpstreamRow(entry, shippedKeys));
+}
+
+/**
+ * Rebuild an outdated `preset-wsl` row from the shipped bundle copy while
+ * preserving `wsl-shell`/`wsl-fs` config keys (including `!!js` tags), custom
+ * user-added rows inside `wsl-env`, and custom operator-authored metadata.
+ */
+function rebasePresetRow(doc: YamlDoc, existingPreset: RowMap, shippedPreset: RowMap): RowMap {
+  const rebased = shippedPreset.clone() as RowMap;
+  for (const id of ["wsl-shell", "wsl-fs"] as const) {
+    const existingSub = findRowDeep(existingPreset, id);
+    const rebasedSub = findRowDeep(rebased, id);
+    if (existingSub === undefined || rebasedSub === undefined) continue;
+    const existingCfg = rowConfig(existingSub);
+    if (existingCfg === undefined) continue;
+    let rebasedCfg = rowConfig(rebasedSub);
+    if (rebasedCfg === undefined) {
+      const created = doc.createNode({});
+      if (!isMap(created)) continue;
+      rebasedSub.set("config", created);
+      rebasedCfg = created;
+    }
+    for (const pair of existingCfg.items) {
+      const key = isScalar(pair.key) ? pair.key.value : pair.key;
+      const value = isNode(pair.value) ? pair.value.clone() : pair.value;
+      rebasedCfg.set(key, value);
+    }
+  }
+
+  const existingEnv = presetEnvPlugins(existingPreset);
+  const rebasedEnv = presetEnvPlugins(rebased);
+  const shippedEnv = presetEnvPlugins(shippedPreset);
+  if (existingEnv !== undefined && rebasedEnv !== undefined && shippedEnv !== undefined) {
+    const shippedKeys = new Set(collectPresetRows(shippedEnv).map(presetRowKey));
+    const shippedTopIds = new Set<string>();
+    for (const item of shippedEnv.items) {
+      if (!isMap(item)) continue;
+      const id = item.get("id");
+      if (typeof id === "string") shippedTopIds.add(id);
+    }
+    for (const item of existingEnv.items) {
+      if (!isMap(item)) continue;
+      const id = item.get("id");
+      const name = item.get("name");
+      if (typeof id !== "string" || typeof name !== "string") continue;
+      if (shippedTopIds.has(id)) continue;
+      if (isObsoleteUpstreamRow({ id, name, parentId: "wsl-env" }, shippedKeys)) continue;
+      rebasedEnv.items.push(item.clone());
+    }
+  }
+
+  const existingMeta = rowConfig(existingPreset);
+  const rebasedMeta = rowConfig(rebased);
+  if (existingMeta !== undefined && rebasedMeta !== undefined) {
+    const shippedName = rowString(shippedPreset, "name");
+    const existingName = rowString(existingPreset, "name");
+    if (typeof existingName === "string" && existingName.trim().length > 0
+      && existingName !== shippedName && !KNOWN_SHIPPED_PRESET_NAMES.has(existingName)) {
+      const nameNode = existingMeta.get("name", true);
+      rebasedMeta.set("name", isNode(nameNode) ? nameNode.clone() : existingName);
+    }
+    const shippedDesc = rowString(shippedPreset, "description");
+    const existingDesc = rowString(existingPreset, "description");
+    if (typeof existingDesc === "string" && existingDesc.trim().length > 0
+      && existingDesc !== shippedDesc && !isShippedPresetDescription(existingDesc, shippedDesc)) {
+      const descNode = existingMeta.get("description", true);
+      rebasedMeta.set("description", isNode(descNode) ? descNode.clone() : existingDesc);
+    }
+  }
+
+  return rebased;
+}
+
 /** A row's `config` mapping, when it has one. */
 function rowConfig(row: RowMap | undefined): RowMap | undefined {
   if (row === undefined) return undefined;
@@ -867,6 +1009,9 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
   if ((shellMask !== DEFAULT_POLICY.maskWindowsDrive || (sandboxMask !== undefined && sandboxMask !== DEFAULT_POLICY.maskWindowsDrive)) && (sandboxMask ?? DEFAULT_POLICY.maskWindowsDrive) !== shellMask) {
     drifts.push("maskWindowsDrive: preset-wsl vs sandbox-wsl");
   }
+  if (presetRow !== undefined && isPresetOutdated(presetRow, shippedPreset)) {
+    drifts.push("preset-wsl: outdated built-in rows");
+  }
 
   const policy: WslPolicyState = {
     distro: shellDistro,
@@ -1069,16 +1214,28 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
   dropDuplicateManagedRows(seq);
 
   const existingPreset = findTopLevelRow(doc, "preset-wsl");
-  const presetSource = existingPreset ?? shippedPreset;
-  const cloned = existingPreset === undefined ? presetSource.clone() : presetSource;
-  if (!isMap(cloned)) throw new Error("policy-config: shipped preset-wsl row is not a mapping");
-  applyPresetPolicy(doc, cloned, policy);
-  const presetIsShipped = isDeepStrictEqual(cloned.toJSON() as unknown, shippedPreset.toJSON() as unknown);
-  if (existingPreset === undefined) {
-    if (!presetIsShipped) seq.items.push(cloned);
-  } else if (presetIsShipped) {
+  const needsRebase = existingPreset !== undefined && isPresetOutdated(existingPreset, shippedPreset);
+  if (needsRebase) {
+    const rebased = rebasePresetRow(doc, existingPreset, shippedPreset);
+    applyPresetPolicy(doc, rebased, policy);
+    const presetIsShipped = isDeepStrictEqual(rebased.toJSON() as unknown, shippedPreset.toJSON() as unknown);
     const index = seq.items.indexOf(existingPreset);
-    if (index >= 0) seq.items.splice(index, 1);
+    if (index >= 0) {
+      if (presetIsShipped) seq.items.splice(index, 1);
+      else seq.items[index] = rebased;
+    }
+  } else {
+    const presetSource = existingPreset ?? shippedPreset;
+    const cloned = existingPreset === undefined ? presetSource.clone() : presetSource;
+    if (!isMap(cloned)) throw new Error("policy-config: shipped preset-wsl row is not a mapping");
+    applyPresetPolicy(doc, cloned, policy);
+    const presetIsShipped = isDeepStrictEqual(cloned.toJSON() as unknown, shippedPreset.toJSON() as unknown);
+    if (existingPreset === undefined) {
+      if (!presetIsShipped) seq.items.push(cloned);
+    } else if (presetIsShipped) {
+      const index = seq.items.indexOf(existingPreset);
+      if (index >= 0) seq.items.splice(index, 1);
+    }
   }
 
   const distroOverride = policy.distro !== DEFAULT_POLICY.distro ? policy.distro : undefined;

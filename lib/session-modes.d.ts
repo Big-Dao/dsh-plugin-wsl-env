@@ -71,6 +71,7 @@ export declare class SessionModesService {
     private readonly now;
     private readonly availabilityTtlMs;
     private availableTargets;
+    private unavailableReasons;
     private availabilityAt;
     private readonly repairContext;
     private seamDisposers;
@@ -112,6 +113,13 @@ export declare class SessionModesService {
      */
     private publishSeamFromStacks;
     private wrapPresetForObservation;
+    /**
+     * Refuse a broken preset before `composeAgent` enters `ctx.agents.resume()`,
+     * preventing upstream rollback (`session/disposed` -> `api-session/removed`)
+     * from removing persisted sessions from the sidebar. Always active as a
+     * non-mutating safety guard even when `repairLegacySessions` is false.
+     */
+    private wrapComposeAgent;
     private wrapResolve;
     private afterResolve;
     private maybeRepair;

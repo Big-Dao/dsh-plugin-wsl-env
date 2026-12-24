@@ -13,6 +13,13 @@ import {
 } from "./shared.js";
 import { readAccess } from "./access-store.js";
 import { inspectDirectoryFlowHealth } from "./directory-flow.js";
+import {
+  countSessionTypes,
+  migrationStateText,
+  sessionTypeText,
+  workspaceModeText,
+  workspaceTagsText,
+} from "./mode-ui.js";
 import { createPolicyCard } from "./policy-card.js";
 import { styles } from "./ui.js";
 
@@ -51,10 +58,10 @@ export function createWslPanel(react, ui, { useTranslate }) {
   /**
    * The WSL environment page: the installed distros, their quick verdicts, and
    * the directories recorded for Windows access.
-   * @param {ClientPanelProps} props - the client root context.
+   * @param {ClientPanelProps & { modeStore: ClientModeStore }} props - the client root context and the shared mode store.
    * @returns {unknown} the page element.
    */
-  function WslPanel({ ctx }) {
+  function WslPanel({ ctx, modeStore }) {
     const t = useTranslate(ctx);
     const [phase, setPhase] = useState("loading");
     const [distros, setDistros] = useState(/** @type {string[]} */ ([]));
@@ -77,6 +84,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
       alive.current = true;
       return () => { alive.current = false; };
     }, []);
+    const modeSnapshot = modeStore.useSnapshot();
 
     /** @param {string} distro */
     const nextSeq = (distro) => {
@@ -531,6 +539,38 @@ export function createWslPanel(react, ui, { useTranslate }) {
     });
     const hasAnyResult = distros.some((distro) => checks[distro] !== undefined);
     const pickerHealth = inspectDirectoryFlowHealth(ctx);
+    const modeData = modeSnapshot.data;
+    const modeRows = modeData === null
+      ? []
+      : modeData.workspaces.length === 0
+        ? [h("div", { style: styles.hint }, t("mode.panel.noWorkspaces"))]
+        : modeData.workspaces.map((workspace) => h("div", { key: workspace.workspaceId, style: styles.detail },
+          `${workspace.title} — ${workspaceModeText(t, workspace.mode)} · ${migrationStateText(t, workspace.migration.state)}${workspace.tags.length === 0 ? "" : ` · ${workspaceTagsText(t, workspace.tags)}`}`,
+        ));
+    const sessionRows = modeData === null
+      ? []
+      : [...countSessionTypes(modeData.sessions).entries()].map(([type, count]) => {
+        const label = sessionTypeText(t, { type, repair: { needed: false, state: "none" } });
+        return h("span", { key: type, style: styles.modeChipMuted }, `${count} × ${label}`);
+      });
+    const modeSection = h("div", { style: { ...styles.detail, gap: 6 } },
+      h("div", { style: styles.cardTitle }, t("mode.panel.title")),
+      modeData === null
+        ? h("div", { style: styles.hint }, modeSnapshot.phase === "error" ? t("mode.panel.error") : t("mode.panel.loading"))
+        : h("div", null,
+          h("div", { style: styles.hint }, t("mode.panel.workspaces")),
+          ...modeRows,
+          h("div", { style: { ...styles.hint, marginTop: 6 } }, t("mode.panel.sessions")),
+          h("div", { style: { display: "flex", gap: 4, flexWrap: "wrap" } }, ...sessionRows),
+        ),
+      h("div", { style: styles.hint },
+        modeData?.policyAvailable === false ? t("mode.banner.policyUnavailable") : "",
+        modeData?.repairSeam?.state === "inactive" ? t("mode.banner.seamUnavailable") : "",
+      ),
+      modeSnapshot.phase === "error"
+        ? h(Btn, { label: t("mode.panel.retry"), small: true, onClick: () => { void modeStore.load(); } })
+        : null,
+    );
 
     return h(
       "div",
@@ -621,6 +661,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
         h(
           Card,
           { title: t("card.migration") },
+          modeSection,
           migration.phase === "error"
             ? h("div", { style: styles.hint }, typeof migration.error === "string" && migration.error.length > 0 ? migration.error : t("migration.unavailable"))
             : migration.data?.ok !== true

@@ -118,6 +118,18 @@ export const targetModeText = (t, target) => t((target === undefined ? undefined
 export const workspaceTagsText = (t, tags) => (tags ?? []).map((tag) => t(TAG_KEYS[tag] ?? "mode.tag.multiDirectory")).join(" · ");
 
 /**
+ * Count the Host session entries by type, in first-seen order.
+ * @param {readonly { type: ClientSessionMode }[]} sessions - the Host session entries.
+ * @returns {Map<ClientSessionMode, number>} counts keyed by session type.
+ */
+export function countSessionTypes(sessions) {
+  /** @type {Map<ClientSessionMode, number>} */
+  const counts = new Map();
+  for (const session of sessions) counts.set(session.type, (counts.get(session.type) ?? 0) + 1);
+  return counts;
+}
+
+/**
  * Short label for a sidebar/workspace mark.
  * @param {ClientTranslate} t - the active translator.
  * @param {{ type: ClientSessionMode }} entry - the Host session entry.

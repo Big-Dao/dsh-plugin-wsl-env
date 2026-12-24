@@ -242,7 +242,7 @@ interface ClientWorkspacesService {
 
 type UseSessions = <T>(selector: (state: ClientSessionSnapshot) => T) => T;
 type UseProjection = (name: string) => unknown;
-type ClientPanelProps = { ctx: ClientContext };
+type ClientPanelProps = { ctx: ClientContext; modeStore?: ClientModeStore };
 type ClientReminderProps = { ctx: ClientContext; sessionId: string; useSessions: UseSessions; useProjection: UseProjection };
 type ClientModeSnapshot = import("../lib/session-modes.js").SessionModesSnapshot;
 type ClientModeSession = import("../lib/session-modes.js").SessionModesSession;

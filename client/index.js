@@ -148,7 +148,7 @@ platform.window.__ModuleLoader__.load({
       ctx.slots.inject("main", function* () {
         yield ctx.slots.register(
           { name: "main", key: PANEL_ID },
-          () => h(WslPanel, { ctx }),
+          () => h(WslPanel, { ctx, modeStore }),
         );
       });
       // The host-mode reminder rides the composer dock (a list slot above the

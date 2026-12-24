@@ -18,6 +18,32 @@ const PLACEHOLDER = "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\
 const REMOTE = "/home/you/proj";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** A ready, empty mode snapshot for direct panel mounts. */
+const PANEL_MODE_STATE = {
+  phase: "ready",
+  data: {
+    ok: true,
+    version: 1,
+    revision: "test",
+    generatedAt: "2026-12-24T00:00:00.000Z",
+    autoRepair: true,
+    policyAvailable: true,
+    repairSeam: { state: "active", reason: "test" },
+    officialBundleAvailable: true,
+    workspaces: [],
+    sessions: [],
+  },
+  repairing: new Set(),
+  repairErrors: {},
+};
+
+/** The mode store stub a direct panel mount reads; it never fetches. */
+const modeStoreStub = {
+  useSnapshot: () => PANEL_MODE_STATE,
+  load: () => Promise.resolve(),
+  repair: () => Promise.resolve(),
+};
+
 /**
  * @param {unknown} body - JSON-serializable response payload.
  * @param {number} [status] - HTTP status.
@@ -775,7 +801,7 @@ test("panel ignores async completions after unmount", async () => {
   try {
     const react = makeReact();
     const WslPanel = createWslPanel(react, /** @type {ReturnType<typeof import("../client/ui.js").createUi>} */ (/** @type {unknown} */ (makePanelUi(react))), { useTranslate: () => (key) => key });
-    const panel = mountComponent(WslPanel, { ctx });
+    const panel = mountComponent(WslPanel, { ctx, modeStore: modeStoreStub });
     await panel.settle(30);
     const quick = buttonByLabel(panel.current(), "btn.quick");
     assert.ok(quick !== undefined);
@@ -814,7 +840,7 @@ test("panel onDirsCreated refuses to start a check while the target distro is bu
   try {
     const react = makeReact();
     const WslPanel = createWslPanel(react, /** @type {ReturnType<typeof import("../client/ui.js").createUi>} */ (/** @type {unknown} */ (makePanelUi(react))), { useTranslate: () => (key) => key });
-    const panel = mountComponent(WslPanel, { ctx });
+    const panel = mountComponent(WslPanel, { ctx, modeStore: modeStoreStub });
     await panel.settle(30);
     const quick = buttonByLabel(panel.current(), "btn.quick");
     assert.ok(quick !== undefined);
@@ -873,7 +899,7 @@ test("a slow clear result cannot clobber a newer check state", async () => {
   try {
     const react = makeReact();
     const WslPanel = createWslPanel(react, /** @type {ReturnType<typeof import("../client/ui.js").createUi>} */ (/** @type {unknown} */ (makePanelUi(react))), { useTranslate: () => (key) => key });
-    const panel = mountComponent(WslPanel, { ctx });
+    const panel = mountComponent(WslPanel, { ctx, modeStore: modeStoreStub });
     await panel.settle(30);
     const clear = buttonByLabel(panel.current(), "btn.clear");
     assert.ok(clear !== undefined, "the stored verdict offers clear");

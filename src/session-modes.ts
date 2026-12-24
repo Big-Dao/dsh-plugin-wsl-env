@@ -211,6 +211,7 @@ export class SessionModesService {
   private availabilityAt = Number.NEGATIVE_INFINITY;
   private readonly repairContext = new AsyncLocalStorage<{ readonly sessionId: string; began: boolean }>();
   private seamDisposers: Array<() => void> = [];
+  private readonly seamStackDepths = new Map<string, number>();
   private installed = false;
   private disposed = false;
   private readonly sessionChains = new Map<string, Promise<void>>();
@@ -482,16 +483,20 @@ export class SessionModesService {
       return;
     }
     const self = this;
+    const track = (method: string) => (remaining: number): void => {
+      this.seamStackDepths.set(method, remaining);
+      this.publishSeamFromStacks();
+    };
     const disposers = [
       installFacadeMethodStacked(facade, "presetForObservation", function (this: unknown, next: StackMethod, args: unknown[]) {
         return self.wrapPresetForObservation(this, next, args);
-      }, () => {}),
+      }, track("presetForObservation")),
       installFacadeMethodStacked(facade, "resolveAgent", function (this: unknown, next: StackMethod, args: unknown[]) {
         return self.wrapResolve(this, next, args, "agent");
-      }, () => {}),
+      }, track("resolveAgent")),
       installFacadeMethodStacked(facade, "resolveObservedAgent", function (this: unknown, next: StackMethod, args: unknown[]) {
         return self.wrapResolve(this, next, args, "observed");
-      }, () => {}),
+      }, track("resolveObservedAgent")),
     ];
     if (disposers.some((disposer) => disposer === undefined)) {
       for (const disposer of disposers) {
@@ -511,6 +516,25 @@ export class SessionModesService {
       "agents.presetForObservation is wrapped; invalid sessions compose the target before mount",
       "presetForObservation",
     );
+  }
+
+  /**
+   * Publish the seam from the shared wrapper stacks, matching auto-preset's
+   * remaining-stack pattern: a stale row's disposer may remove only its own
+   * entry, and the replacement's entry keeps the seam active.
+   */
+  private publishSeamFromStacks(): void {
+    let remaining = 0;
+    for (const depth of this.seamStackDepths.values()) remaining += depth;
+    if (remaining > 0) {
+      publishSessionModeSeam(
+        "active",
+        "agents.presetForObservation is wrapped; invalid sessions compose the target before mount",
+        "presetForObservation",
+      );
+    } else {
+      publishSessionModeSeam("inactive", "the session-modes row was disposed");
+    }
   }
 
   private wrapPresetForObservation(ownerThis: unknown, next: StackMethod, args: unknown[]): unknown {
@@ -739,7 +763,6 @@ export class SessionModesService {
         /* the row may already be torn down */
       }
     }
-    publishSessionModeSeam("inactive", "the session-modes row was disposed");
   }
 }
 

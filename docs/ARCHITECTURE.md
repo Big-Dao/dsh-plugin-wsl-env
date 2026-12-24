@@ -773,8 +773,8 @@ src/session-mode-policy.ts   the pure session and workspace mode classification 
 src/session-mode-seam.ts     live state of the pre-mount session-mode repair
                              seam for diagnostics
 src/session-modes-state.ts   the atomic session mode conversion audit journal
-src/session-modes.ts         Host row: read-only session/workspace mode snapshot service
-src/session-modes-route.ts   HTTP route for the session/workspace mode snapshot
+src/session-modes.ts         Host row: mode snapshot service, legacy-session repair seam and audit
+src/session-modes-route.ts   HTTP route for the mode snapshot and legacy-session repair
 src/session-runtime.ts       shared session runtime and agent lifecycle
 src/session-scope.ts         systemd scope creation and cleanup
 src/shell-env.ts             registers the DSH_WSL_* environment variables

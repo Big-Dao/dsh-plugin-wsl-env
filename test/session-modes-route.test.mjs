@@ -10,10 +10,24 @@ const snapshot = {
   workspaces: [], sessions: [],
 };
 
+/** @type {import("../lib/session-modes.js").SessionModeRepairOutcome} */
+const repairOutcome = {
+  repaired: true,
+  type: "wsl-b",
+  repair: {
+    needed: false,
+    target: "wsl-b",
+    targetAvailable: true,
+    state: "converted",
+    from: "standard",
+    at: "2026-12-24T00:00:00.000Z",
+  },
+};
+
 test("GET returns the snapshot and the route registers its path", async () => {
   const handlers = createSessionModesHandlers(() => ({
     snapshot: async () => snapshot,
-    repairSession: async () => ({ repaired: true, type: "wsl-b" }),
+    repairSession: async () => repairOutcome,
   }));
   const response = await handlers.get();
   assert.equal(response.status, 200);
@@ -28,7 +42,7 @@ test("GET returns the snapshot and the route registers its path", async () => {
     get: (/** @type {string} */ name) => (name === "connection"
       ? connection
       : name === "sessionModes"
-        ? { snapshot: async () => snapshot, repairSession: async () => ({ repaired: true, type: "wsl-b" }) }
+        ? { snapshot: async () => snapshot, repairSession: async () => repairOutcome }
         : undefined),
     inject: (/** @type {unknown} */ _deps, /** @type {any} */ callback) => callback({ get: (/** @type {string} */ name) => root.get(name), effect: () => () => {} }),
   };
@@ -69,7 +83,14 @@ test("POST repair delegates a valid body and maps stable codes", async () => {
     repairSession: async (/** @type {string} */ sessionId) => {
       if (sessionId === "missing") throw new SessionModeRepairError("SESSION_NOT_FOUND", "not found");
       if (sessionId === "running") throw new SessionModeRepairError("RUNNING", "busy");
-      return { repaired: true, type: "wsl-b" };
+      if (sessionId === "reasoned") {
+        return {
+          ...repairOutcome,
+          repair: { ...repairOutcome.repair, reason: "recorded conversion" },
+          reason: "recorded conversion",
+        };
+      }
+      return repairOutcome;
     },
   };
   const handlers = createSessionModesHandlers(() => service);
@@ -78,7 +99,16 @@ test("POST repair delegates a valid body and maps stable codes", async () => {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  assert.equal((await handlers.repair(post({ sessionId: "s1" }))).status, 200);
+  const success = await handlers.repair(post({ sessionId: "s1" }));
+  assert.equal(success.status, 200);
+  assert.deepEqual(await success.json(), { ok: true, ...repairOutcome });
+  const reasoned = await handlers.repair(post({ sessionId: "reasoned" }));
+  assert.deepEqual(await reasoned.json(), {
+    ok: true,
+    ...repairOutcome,
+    repair: { ...repairOutcome.repair, reason: "recorded conversion" },
+    reason: "recorded conversion",
+  });
   assert.equal((await handlers.repair(post({ sessionId: "missing" }))).status, 404);
   assert.equal((await handlers.repair(post({ sessionId: "running" }))).status, 409);
   assert.equal((await handlers.repair(post({}))).status, 400);

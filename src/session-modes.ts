@@ -87,15 +87,18 @@ export interface SessionModesSession {
   readonly type: SessionMode;
   readonly preset?: string;
   readonly mismatch: boolean;
-  readonly repair: {
-    readonly needed: boolean;
-    readonly target?: RepairTarget;
-    readonly targetAvailable: boolean;
-    readonly state: "none" | "pending" | "running" | "converted" | "failed";
-    readonly from?: string;
-    readonly at?: string;
-    readonly reason?: string;
-  };
+  readonly repair: SessionModeRepairState;
+}
+
+/** One session's repair provenance, shared by the snapshot and the repair POST. */
+export interface SessionModeRepairState {
+  readonly needed: boolean;
+  readonly target?: RepairTarget;
+  readonly targetAvailable: boolean;
+  readonly state: "none" | "pending" | "running" | "converted" | "failed";
+  readonly from?: string;
+  readonly at?: string;
+  readonly reason?: string;
 }
 
 export interface SessionModesServiceOptions {
@@ -294,6 +297,8 @@ export class SessionModesService {
     const { access, policyAvailable } = this.access();
     const officialBundleAvailable = this.bundleAvailable();
     await this.refreshAvailability();
+    const seal = sessionModeSeam();
+    const repairSeam = { state: seal.state, reason: seal.reason };
 
     const registry = this.service<WorkspaceRegistryView>("workspaceRegistry");
     const migrationStatus = this.service<WorkspaceMigrationView>("workspaceMigration")?.status() ?? {};
@@ -401,13 +406,8 @@ export class SessionModesService {
             ...(header?.agentPreset === undefined ? {} : { from: header.agentPreset }),
           };
         }
-      } else if (audit?.state === "converted" && audit.toPreset === preset) {
-        repair = {
-          needed: false, target: audit.mode, targetAvailable: true, state: "converted",
-          from: audit.fromPreset, at: audit.updatedAt,
-        };
       } else {
-        repair = { needed: false, targetAvailable: false, state: "none" };
+        repair = this.convertedRepairState(preset, audit) ?? { needed: false, targetAvailable: false, state: "none" };
       }
       return {
         sessionId: item.sessionId,
@@ -422,7 +422,7 @@ export class SessionModesService {
     });
 
     const revision = createHash("sha256").update(JSON.stringify({
-      officialBundleAvailable, autoRepair: this.config.repairLegacySessions, policyAvailable, workspaces, sessions,
+      officialBundleAvailable, autoRepair: this.config.repairLegacySessions, policyAvailable, repairSeam, workspaces, sessions,
     })).digest("hex");
     return {
       version: 1,
@@ -431,7 +431,7 @@ export class SessionModesService {
       officialBundleAvailable,
       autoRepair: this.config.repairLegacySessions,
       policyAvailable,
-      repairSeam: { state: sessionModeSeam().state, reason: sessionModeSeam().reason },
+      repairSeam,
       workspaces,
       sessions,
     };
@@ -647,6 +647,30 @@ export class SessionModesService {
     }
   }
 
+  /**
+   * The final converted provenance for a session whose effective preset now
+   * matches its conversion audit; undefined when the audit says otherwise.
+   *
+   * @param preset - the effective preset after the resolve/repair path.
+   * @param audit - the session's conversion audit entry, when one exists.
+   * @returns the converted repair state, or undefined.
+   */
+  private convertedRepairState(
+    preset: string | undefined,
+    audit: SessionModeConversionEntry | undefined,
+  ): SessionModeRepairState | undefined {
+    if (audit?.state !== "converted" || audit.toPreset !== preset) return undefined;
+    return {
+      needed: false,
+      target: audit.mode,
+      targetAvailable: true,
+      state: "converted",
+      ...(audit.fromPreset === undefined ? {} : { from: audit.fromPreset }),
+      at: audit.updatedAt,
+      ...(audit.reason === undefined ? {} : { reason: audit.reason }),
+    };
+  }
+
   async repairSession(sessionId: string): Promise<SessionModeRepairOutcome> {
     if (!this.config.repairLegacySessions) {
       throw new SessionModeRepairError("AUTO_REPAIR_DISABLED", "automatic session repair is disabled");
@@ -682,8 +706,18 @@ export class SessionModesService {
       throw new SessionModeRepairError("REPAIR_FAILED", "the session records no preset");
     }
     const { access } = this.access();
+    const audit = readSessionModeConversions(this.auditPath)?.entries[sessionId];
     const decision = classifySessionMode({ cwd: header.cwd, currentPreset: recorded, access });
-    if (!decision.repairNeeded) return { repaired: true, type: decision.type };
+    if (!decision.repairNeeded) {
+      const repair: SessionModeRepairState = this.convertedRepairState(recorded, audit)
+        ?? { needed: false, targetAvailable: false, state: "none" };
+      return {
+        repaired: true,
+        type: decision.type,
+        repair,
+        ...(repair.reason === undefined ? {} : { reason: repair.reason }),
+      };
+    }
     const mode = decision.repairTarget;
     if (mode === undefined || !this.targetAvailable(mode, this.bundleAvailable())) {
       throw new SessionModeRepairError("TARGET_UNAVAILABLE", "the target preset is unavailable");
@@ -726,6 +760,8 @@ export class SessionModeRepairError extends Error {
 export interface SessionModeRepairOutcome {
   readonly repaired: boolean;
   readonly type: SessionMode;
+  readonly repair: SessionModeRepairState;
+  readonly reason?: string;
 }
 
 export async function apply(ctx: Context, config: SessionModesConfig): Promise<void> {

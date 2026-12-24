@@ -232,6 +232,39 @@ test("coverage-gate accepts absolute lcov paths inside lib/", () => {
   assert.match(out.stdout, /every shipped module is measured or allowlisted/);
 });
 
+test("coverage-gate merges duplicate lcov records for one shipped module", () => {
+  const first = MEASURED_MODULES[0];
+  assert.ok(first !== undefined, "there is at least one measured module");
+  const partial = (/** @type {number} */ from, /** @type {number} */ to) => {
+    const lines = Array.from({ length: 100 }, (_, index) => `DA:${index + 1},${index + 1 >= from && index + 1 <= to ? 1 : 0}`).join("\n");
+    return `TN:\nSF:lib/${first}\n${lines}\nLF:100\nLH:${to - from + 1}\nend_of_record`;
+  };
+  const records = [
+    partial(1, 50),
+    partial(51, 100),
+    ...MEASURED_MODULES.slice(1).map((name) => lcovRecord("lib/", name)),
+  ];
+  const out = runCoverageGate(records);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /every shipped module is measured or allowlisted/);
+  assert.doesNotMatch(out.stderr, /keeping the first/u, "duplicate records are merged, not discarded");
+});
+
+test("coverage-gate merges branch records whose worker block ids differ", () => {
+  const first = MEASURED_MODULES[0];
+  assert.ok(first !== undefined, "there is at least one measured module");
+  const record = (/** @type {number} */ base, /** @type {number} */ hitA, /** @type {number} */ hitB) =>
+    `TN:\nSF:lib/${first}\nDA:1,1\nLF:1\nLH:1\nBRDA:10,${base},0,${hitA}\nBRDA:10,${base + 1},0,${hitB}\nBRF:2\nBRH:${hitA + hitB}\nend_of_record`;
+  const records = [
+    record(1, 1, 0),
+    record(9, 0, 1),
+    ...MEASURED_MODULES.slice(1).map((name) => lcovRecord("lib/", name)),
+  ];
+  const out = runCoverageGate(records);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /every shipped module is measured or allowlisted/);
+});
+
 test("coverage-gate checks package.json test:coverage exclusions against the allowlist", () => {
   const tmp = mkdtempSync(join(SCRATCH, "coverage-sync-"));
   try {

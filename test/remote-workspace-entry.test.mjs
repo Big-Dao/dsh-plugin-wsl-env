@@ -42,6 +42,10 @@ test("remote workspace entry rejects a malformed marker and cleans up a failed p
     writeFileSync(malformed.markerPath, "{not-json", "utf8");
     await assert.rejects(() => createRemoteWorkspacePlaceholder(malformed), /different mapping/u);
 
+    const unreadable = planRemoteWorkspaceEntry({ store, host: "wsl-ubuntu", remoteCwd: "/home/andy/unreadable" });
+    mkdirSync(unreadable.markerPath, { recursive: true });
+    await assert.rejects(() => createRemoteWorkspacePlaceholder(unreadable), (error) => error instanceof Error && /** @type {{ code?: unknown }} */ (error).code !== "ENOENT", "a marker path that exists but cannot be read is not treated as absent");
+
     const blocked = planRemoteWorkspaceEntry({ store, host: "wsl-ubuntu", remoteCwd: "/home/andy/blocked" });
     mkdirSync(join(store, blocked.id), { recursive: true });
     writeFileSync(blocked.placeholderPath, "blocker", "utf8");
@@ -61,5 +65,31 @@ test("remote workspace entry rejects a malformed marker and cleans up a failed p
     } finally {
       Date.now = realNow;
     }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("cleanup tolerates a placeholder directory that becomes non-empty before removal", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-rw-cleanup-")); const store = join(root, "store");
+  try {
+    const plan = planRemoteWorkspaceEntry({ store, host: "wsl-ubuntu", remoteCwd: "/home/andy/cleanup" });
+    const created = plan.placeholderPath;
+    const plainMarker = plan.markerPath;
+    const occupied = join(store, "occupied");
+    const blocker = join(store, "blocker");
+    mkdirSync(occupied, { recursive: true });
+    mkdirSync(blocker, { recursive: true });
+    writeFileSync(join(occupied, "someone-elses.txt"), "keep", "utf8");
+    // Fault injection: the placeholder mkdir creates `created`, then the marker
+    // publish collides with a directory and the cleanup rmdir targets a
+    // directory a concurrent writer filled. The swallowed cleanup failures
+    // must not mask the publish error or recursively remove that directory.
+    let placeholderReads = 0;
+    let markerReads = 0;
+    Object.defineProperty(plan, "placeholderPath", { enumerable: true, get() { placeholderReads += 1; return placeholderReads === 1 ? created : occupied; } });
+    Object.defineProperty(plan, "markerPath", { enumerable: true, get() { markerReads += 1; return markerReads === 1 ? plainMarker : blocker; } });
+    await assert.rejects(() => createRemoteWorkspacePlaceholder(plan), (error) => error instanceof Error && /** @type {{ code?: unknown }} */ (error).code !== "ENOENT");
+    assert.equal(existsSync(join(occupied, "someone-elses.txt")), true, "cleanup never recursively removes a non-empty directory");
+    assert.equal(existsSync(created), true, "the actually created placeholder is retained when cleanup targets another path");
+    assert.equal(readdirSync(store).filter((name) => name.includes(".tmp.")).length, 0, "the temp marker still is removed");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -82,7 +82,7 @@ test("bootstrap-import rejects a non-ELF tarball before reading e_machine", () =
   }
 });
 
-test("bootstrap-import detects the compression flag up front and skips non-ELF candidates", () => {
+test("bootstrap-import detects the compression flag up front and skips non-ELF candidates", { skip: process.platform === "win32" && "the fake POSIX cmd.exe/wslpath/wsl.exe wrappers are not executable on Windows" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "dsh-bootstrap-174-"));
   try {
     const tar = join(dir, "rootfs.tar.gz");
@@ -99,7 +99,7 @@ test("bootstrap-import detects the compression flag up front and skips non-ELF c
   }
 });
 
-test("bootstrap-import matches the installed distro name as a fixed string", () => {
+test("bootstrap-import matches the installed distro name as a fixed string", { skip: process.platform === "win32" && "the fake POSIX cmd.exe/wslpath/wsl.exe wrappers are not executable on Windows" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "dsh-bootstrap-174-"));
   try {
     const tar = join(dir, "rootfs.tar.gz");
@@ -234,7 +234,7 @@ test("doctor skips fix.linger for a non-root user with a root command instead of
   assert.equal(existsSync(join(stateDir, "linger-enabled")), false, "no polkit-dependent command was attempted");
 });
 
-test("doctor fix.git-trust requires the exact share-wide safe.directory entry", () => {
+test("doctor fix.git-trust requires the exact share-wide safe.directory entry", { skip: process.platform === "win32" && "git.exe is not faked on Windows; the real Git answers instead" }, () => {
   const gitBin = join(scratch, "git-bin-174");
   mkdirSync(gitBin, { recursive: true });
   const fakeGit = join(gitBin, "git.exe");

@@ -218,7 +218,6 @@ async function waitForWslHosts(ctx: Context, timeoutMs = 15_000): Promise<boolea
       if (hasWslHost(ctx)) finish(true);
     });
     const timer = setTimeout(() => finish(false), timeoutMs);
-    timer.unref?.();
   });
 }
 

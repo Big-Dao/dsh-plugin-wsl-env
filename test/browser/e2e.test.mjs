@@ -1046,10 +1046,56 @@ test("the access prompt takes focus, traps Tab and restores focus on Escape", as
     await page.keyboard.press("Shift+Tab");
     assert.equal(await focusedText(), "在 WSL 内运行（推荐）", "Shift+Tab cycles back");
 
+    await page.evaluate(() => { const active = /** @type {any} */ (globalThis).document.activeElement; active?.blur?.(); });
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await focusedText(), "Windows 访问（经 9p 共享）", "with nothing focused, Shift+Tab enters at the last choice");
+    await page.keyboard.press("Tab");
+    assert.equal(await focusedText(), "在 WSL 内运行（推荐）", "Tab from the last choice wraps to the first");
+
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     const restored = await page.evaluate(() => String(/** @type {any} */ (globalThis).document.activeElement?.id ?? ""));
     assert.equal(restored, "restore-target", "closing returns focus to where it was");
+
+    await page.evaluate(() => /** @type {any} */ (globalThis).__E2E__.addWorkspace({
+      workspaceId: "w3",
+      path: "\\\\wsl.localhost\\Ubuntu\\home\\you\\other",
+    }));
+    await dialog.waitFor({ state: "visible" });
+    await page.mouse.click(4, 4);
+    await dialog.waitFor({ state: "detached" });
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser Windows-access choice records the path and switches blank workspace sessions", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["overlay"],
+      remoteEntry: true,
+      sessions: { s1: { sessionId: "s1", cwd: WSL, blank: true } },
+      workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w1", path: "C:\\Users\\you", sessionIds: [] }] },
+    });
+    await page.evaluate((item) => /** @type {any} */ (globalThis).__E2E__.addWorkspace(item), {
+      workspaceId: "w2",
+      path: WSL,
+      sessionIds: ["s1"],
+    });
+    const dialog = page.getByRole("dialog", { name: "选择 WSL 工作区的打开方式" });
+    await dialog.waitFor({ state: "visible" });
+    await dialog.getByRole("button", { name: "Windows 访问（经 9p 共享）" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const recorded = await page.evaluate(() => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      return { updates: e2e.records.updates, selects: e2e.records.selects };
+    });
+    assert.equal(recorded.updates.length, 1, "one settings write records the Windows-access path");
+    assert.equal(recorded.updates[0].ns, "auto-preset");
+    assert.equal(recorded.updates[0].revision, 7);
+    assert.deepEqual(recorded.updates[0].patch.windowsWorkspaces, [WSL]);
+    assert.deepEqual(recorded.selects, [["s1", "standard"]], "a blank session in the workspace moves to the host default preset");
   } finally {
     await page.close();
   }
@@ -2350,6 +2396,248 @@ test("the installed display adapter maps remote snapshots and rewrites Open in a
   }
 });
 
+test("the browser display adapter maps streams, previews and restores services when disposed", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["remoteEntry"],
+      remoteEntry: true,
+      resources: true,
+      desktopFiles: true,
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+      sessionProjections: { s1: { values: { workingDirectory: REMOTE_PLACEHOLDER } } },
+      workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w1", path: REMOTE_PLACEHOLDER }] },
+    });
+    const result = await page.evaluate(async () => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const services = e2e.getServices();
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      services.sessions.list.getSnapshot();
+      for (let i = 0; i < 100 && services.sessions.list.getSnapshot().byId.s1?.cwd !== "/home/you/project"; i += 1) await wait(10);
+      const mapped = services.sessions.list.getSnapshot();
+      const files = services["remote:workspaceFiles"];
+      const bytes = await files.readBytes("s1", "/home/you/project/a.bin");
+      const listed = await files.list("s1", "/home/you/project");
+      const frames = [];
+      for await (const frame of files.changes("s1", "/home/you/project/watch")) frames.push(frame);
+      let notifications = 0;
+      const unsubscribe = services.sessions.list.subscribe(() => { notifications += 1; });
+      const unsubscribed = unsubscribe();
+      const wrapped = services.resources.providers.get("file");
+      const opened = [];
+      for await (const frame of wrapped.open("dsh-resource://file/session/s1/doc.md", {})) opened.push(frame);
+      const other = [];
+      for await (const frame of wrapped.open("dsh-resource://other/session/s1/doc.md", {})) other.push(frame);
+      const malformed = [];
+      for await (const frame of wrapped.open("dsh-resource://file/session/%E0%A4%A/doc.md", {})) malformed.push(frame);
+      const previewAddresses = e2e.records.resourceOpens.slice();
+      const calls = e2e.records.workspaceFileCalls.slice();
+      e2e.render({ slots: [] });
+      const restored = services.resources.providers.get("file");
+      return {
+        cwd: mapped.byId.s1?.cwd,
+        workingDirectory: mapped.projectionsBySession?.s1?.values?.workingDirectory,
+        bytes, listed, frames, opened, other, malformed, previewAddresses, calls,
+        notifications, unsubscribed, restoredDifferent: restored !== wrapped,
+      };
+    });
+    assert.equal(result.cwd, REMOTE_CWD);
+    assert.equal(result.workingDirectory, REMOTE_CWD);
+    assert.deepEqual(result.bytes, { path: "/home/you/project/a.bin", bytes: [1, 2, 3] });
+    assert.equal(result.listed, null, "a primitive result passes through the mapping unchanged");
+    assert.deepEqual(result.frames, [
+      { ok: true, absolutePath: "/home/you/project/watch" },
+      "plain-frame",
+    ]);
+    assert.deepEqual(result.calls.map((/** @type {any} */ call) => [call.method, call.path]), [
+      ["stat", `${REMOTE_PLACEHOLDER}\\src\\app.ts`],
+      ["read", `${REMOTE_PLACEHOLDER}\\README.md`],
+      ["readBytes", `${REMOTE_PLACEHOLDER}\\a.bin`],
+      ["list", REMOTE_PLACEHOLDER],
+      ["changes", `${REMOTE_PLACEHOLDER}\\watch`],
+    ].filter(([method]) => method === "readBytes" || method === "list" || method === "changes"));
+    assert.deepEqual(result.opened, [
+      { ok: true, value: { absolutePath: "/home/you/project/src/app.ts", kind: "file" } },
+      { ok: false, reason: "not-found" },
+    ]);
+    assert.deepEqual(result.other, [
+      { ok: true, value: { absolutePath: `${REMOTE_PLACEHOLDER}\\src\\app.ts`, kind: "file" } },
+      { ok: false, reason: "not-found" },
+    ]);
+    assert.deepEqual(result.malformed, result.other, "a malformed session escape leaves the stream untouched");
+    assert.equal(result.previewAddresses.length, 3);
+    assert.equal(result.unsubscribed, undefined);
+    assert.equal(result.restoredDifferent, true, "disposal restores the original file provider");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser display adapter caches a non-matching resolution only until its negative expiry", async () => {
+  const page = await open();
+  try {
+    await page.evaluate(() => {
+      const real = Date.now;
+      let fake = real();
+      Date.now = () => fake;
+      /** @type {any} */ (globalThis).__advanceDisplayClock = (/** @type {number} */ ms) => { fake += ms; };
+    });
+    await render(page, {
+      slots: [],
+      remoteEntry: true,
+      resolveMode: "negative",
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+    });
+    const result = await page.evaluate(async () => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const g = /** @type {any} */ (globalThis);
+      const services = e2e.getServices();
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const count = () => e2e.records.fetches.filter((/** @type {any} */ entry) => entry.url === "/api/wsl-env/remote-workspaces/resolve").length;
+      const placeholder = services.sessions.list.getSnapshot().byId.s1?.cwd;
+      const refresh = () => e2e.setSessions({ s1: { sessionId: "s1", cwd: placeholder } });
+      await wait(30);
+      const first = count();
+      refresh();
+      const cwd = services.sessions.list.getSnapshot().byId.s1?.cwd;
+      await wait(30);
+      const cached = count();
+      g.__advanceDisplayClock(45_001);
+      refresh();
+      services.sessions.list.getSnapshot();
+      await wait(30);
+      return { first, cached, afterExpiry: count(), cwd, placeholder };
+    });
+    assert.equal(result.first, 1);
+    assert.equal(result.cwd, REMOTE_PLACEHOLDER);
+    assert.equal(result.placeholder, REMOTE_PLACEHOLDER);
+    assert.equal(result.cached, 1, "the negative answer is cached");
+    assert.equal(result.afterExpiry, 2, "the cached negative answer expires and the lookup retries");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser display adapter backs off failures and maps projections and workspaces on success", async () => {
+  const page = await open();
+  try {
+    await page.evaluate(() => {
+      const real = Date.now;
+      let fake = real();
+      Date.now = () => fake;
+      /** @type {any} */ (globalThis).__advanceDisplayClock = (/** @type {number} */ ms) => { fake += ms; };
+    });
+    await render(page, {
+      slots: [],
+      remoteEntry: true,
+      resolveMode: "distroOnly",
+      resolveFailures: 2,
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+      sessionProjections: { s1: { values: { workingDirectory: REMOTE_PLACEHOLDER } } },
+      workspaceSnapshot: { phase: "ready", items: [] },
+    });
+    const result = await page.evaluate(async () => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const g = /** @type {any} */ (globalThis);
+      const services = e2e.getServices();
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const count = () => e2e.records.fetches.filter((/** @type {any} */ entry) => entry.url === "/api/wsl-env/remote-workspaces/resolve").length;
+      const placeholder = services.sessions.list.getSnapshot().byId.s1?.cwd;
+      const refresh = () => e2e.setSessions({ s1: { sessionId: "s1", cwd: placeholder } }, { s1: { values: { workingDirectory: placeholder } } });
+      await wait(30);
+      const first = count();
+      refresh();
+      services.sessions.list.getSnapshot();
+      await wait(30);
+      const cached = count();
+      g.__advanceDisplayClock(2_001);
+      refresh();
+      services.sessions.list.getSnapshot();
+      await wait(30);
+      const second = count();
+      g.__advanceDisplayClock(1_000);
+      refresh();
+      services.sessions.list.getSnapshot();
+      await wait(30);
+      const backedOff = count();
+      g.__advanceDisplayClock(3_001);
+      refresh();
+      for (let i = 0; i < 100 && services.sessions.list.getSnapshot().byId.s1?.cwd !== "/home/you/project"; i += 1) await wait(10);
+      const mapped = services.sessions.list.getSnapshot();
+      e2e.render({
+        slots: [],
+        remoteEntry: true,
+        resolveMode: "distroOnly",
+        workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w1", path: placeholder }] },
+      });
+      const next = e2e.getServices();
+      for (let i = 0; i < 100 && next.workspaces.list.getSnapshot().items[0]?.path !== "/home/you/project"; i += 1) await wait(10);
+      const workspace = next.workspaces.list.getSnapshot().items[0];
+      return {
+        first, cached, second, backedOff, mappedCwd: mapped.byId.s1?.cwd,
+        projection: mapped.projectionsBySession?.s1?.values?.workingDirectory,
+        workspace,
+      };
+    });
+    assert.equal(result.first, 1);
+    assert.equal(result.cached, 1, "a failed resolution is backed off");
+    assert.equal(result.second, 2, "after the first backoff the lookup retries");
+    assert.equal(result.backedOff, 2, "the second failure backs off exponentially");
+    assert.equal(result.mappedCwd, REMOTE_CWD);
+    assert.equal(result.projection, REMOTE_CWD, "projection values follow the resolved remote cwd");
+    assert.equal(result.workspace?.path, REMOTE_CWD);
+    assert.equal(result.workspace?.localPath, REMOTE_PLACEHOLDER);
+    assert.equal(result.workspace?.remoteHost, "wsl-Ubuntu", "a distro-only mapping derives its host handle");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser display adapter shares one in-flight lookup and ignores an answer that lands after disposal", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: [],
+      remoteEntry: true,
+      resolveMode: "delay",
+      resolveDelayMs: 60,
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+    });
+    const result = await page.evaluate(async () => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const services = e2e.getServices();
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const count = () => e2e.records.fetches.filter((/** @type {any} */ entry) => entry.url === "/api/wsl-env/remote-workspaces/resolve").length;
+      services.sessions.list.getSnapshot();
+      const first = count();
+      services.sessions.list.getSnapshot();
+      const shared = count();
+      for (let i = 0; i < 100 && services.sessions.list.getSnapshot().byId.s1?.cwd !== "/home/you/project"; i += 1) await wait(10);
+      const mapped = services.sessions.list.getSnapshot().byId.s1?.cwd;
+      e2e.render({
+        slots: [],
+        remoteEntry: true,
+        resolveMode: "delay",
+        resolveDelayMs: 80,
+        sessions: { s2: { sessionId: "s2", cwd: "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project" } },
+      });
+      const next = e2e.getServices();
+      next.sessions.list.getSnapshot();
+      const started = count();
+      e2e.render({ slots: [] });
+      await wait(120);
+      return { first, shared, mapped, started, afterDispose: count() };
+    });
+    assert.equal(result.first, 1);
+    assert.equal(result.shared, 1, "a second snapshot read shares the in-flight lookup");
+    assert.equal(result.mapped, REMOTE_CWD);
+    assert.equal(result.started, 1);
+    assert.equal(result.afterDispose, 0, "a disposed adapter ignores the late resolution");
+  } finally {
+    await page.close();
+  }
+});
+
 test("the browser maps closing-reply WSL links through a detected Windows drive and opens the mapped path", async () => {
   const page = await open();
   try {
@@ -2409,6 +2697,65 @@ test("the mapped-drive preview retries after a failed mapping read and then rend
     const buttons = strip.getByRole("button");
     assert.equal(await buttons.count(), 1);
     assert.equal(await buttons.first().getAttribute("data-wsl-windows-path"), "Z:\\home\\alice\\project\\demo\\docs\\guide.md");
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser windows-path store retries a failed mapping read through its timer seams", async () => {
+  const page = await open();
+  try {
+    const result = await page.evaluate(async () => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      let now = 10_000;
+      let calls = 0;
+      /** @type {Array<{ callback: () => void, delay: number, cleared: boolean }>} */
+      const timers = [];
+      const fetcher = async () => {
+        calls += 1;
+        return calls === 1
+          ? new Response(JSON.stringify({ error: "mapping route unavailable" }), { status: 503, headers: { "content-type": "application/json" } })
+          : new Response(JSON.stringify({ checkedAt: 42, mappings: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      };
+      const store = e2e.createWindowsPathStore(fetcher, {
+        now: () => now,
+        retryBaseMs: 100,
+        retryMaxMs: 400,
+        setTimer: (/** @type {() => void} */ callback, /** @type {number} */ delay) => {
+          const timer = { callback, delay, cleared: false };
+          timers.push(timer);
+          return timer;
+        },
+        clearTimer: (/** @type {{ cleared: boolean }} */ timer) => { timer.cleared = true; },
+      });
+      let notifications = 0;
+      const unsubscribe = store.subscribe(() => { notifications += 1; });
+      await store.ensure();
+      const failed = { calls, error: store.getSnapshot().error, delay: timers[0]?.delay, notifications };
+      unsubscribe();
+      const clearedOnUnsubscribe = timers[0]?.cleared === true;
+      const again = store.subscribe(() => { notifications += 1; });
+      await store.ensure();
+      const rearmed = { calls, timers: timers.length };
+      now += 2_500;
+      await store.ensure();
+      const stillBackedOff = calls;
+      timers[1]?.callback();
+      for (let i = 0; i < 100 && store.getSnapshot().checkedAt !== 42; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+      const settled = store.getSnapshot();
+      again();
+      return { failed, clearedOnUnsubscribe, rearmed, stillBackedOff, settled, calls, notifications, timers: timers.map((timer) => timer.delay) };
+    });
+    assert.equal(result.failed.error, "HTTP 503");
+    assert.equal(result.failed.calls, 1);
+    assert.equal(result.failed.delay, 100);
+    assert.equal(result.clearedOnUnsubscribe, true);
+    assert.equal(result.rearmed.calls, 1, "a fresh cached failure rearms a timer without fetching");
+    assert.equal(result.rearmed.timers, 2);
+    assert.equal(result.stillBackedOff, 1, "the scheduled timer gates another automatic read");
+    assert.deepEqual(result.settled, { checkedAt: 42, mappings: [] });
+    assert.equal(result.calls, 2);
+    assert.equal(result.notifications, 2);
   } finally {
     await page.close();
   }

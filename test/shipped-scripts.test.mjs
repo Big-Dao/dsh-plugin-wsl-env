@@ -258,8 +258,14 @@ test("bootstrap-import.sh: the argument gate and the pre-import refusal, without
 });
 
 test("bootstrap-import.sh validates --user at the argument gate and never splices the name into a root shell (#169 item 8)", (t) => {
-  if (WINDOWS) t.skip(WIN32_REASON);
-  if (!existsSync("/bin/wslpath") && !existsSync("/usr/bin/wslpath")) t.skip("no wslpath on this host: the script's --dir branch cannot translate the install directory");
+  if (WINDOWS) {
+    t.skip(WIN32_REASON);
+    return;
+  }
+  if (!existsSync("/bin/wslpath") && !existsSync("/usr/bin/wslpath")) {
+    t.skip("no wslpath on this host: the script's --dir branch cannot translate the install directory");
+    return;
+  }
   const script = join("scripts", "bootstrap-import.sh");
   const scratch = join(ROOT, "node_modules", ".cache", "shipped-scripts-user");
   const log = join(scratch, "wsl.log");

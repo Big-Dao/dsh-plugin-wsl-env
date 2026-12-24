@@ -829,6 +829,74 @@ check("the transport resolves, checks and de-nests writable roots and keeps its 
   assert.equal([...(spawned[0]?.args ?? [])].includes("/home/andy/.cache/dsh-wsl/environment"), false, "no cache bind when no grant covers it");
 });
 
+check("the transport expands ~/ writable roots against the Linux home path, not a UNC path", async () => {
+  /** @type {string[]} */
+  const checked = [];
+  /** @type {Array<{ cmd: string, args: readonly string[] }>} */
+  const spawned = [];
+  const base = {
+    distro: "ubuntu",
+    cwd: "/home/andy/proj",
+    workspaceRoot: "/home/andy/proj",
+    sandbox: true,
+    sandboxMode: /** @type {const} */ ("workspace-write"),
+    sessionSandbox: false,
+    writableRoots: ["~/.npm"],
+    checkNode: async () => "v24.22.3",
+    stageDaemon: async () => "/d/daemon.js",
+    resolveRipgrep: async () => undefined,
+    checkBwrap: async () => true,
+    probeScope: async () => "no-systemd\n",
+    checkWorkspaceRoot: async (/** @type {string} */ root) => { checked.push(root); },
+    spawnProcess: (/** @type {string} */ cmd, /** @type {readonly string[]} */ args) => {
+      spawned.push({ cmd, args });
+      return asSpawned(new FakeChild());
+    },
+  };
+
+  // Even if a custom resolveHome returns a UNC path, getHome normalizes it to POSIX.
+  const uncHome = createWslEnvironmentTransport({
+    ...base,
+    resolveHome: async () => "\\\\wsl.localhost\\ubuntu\\home\\andy",
+  });
+  const uncChannel = await uncHome.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
+  uncChannel.close();
+  assert.deepEqual(checked, ["/home/andy/proj", "/home/andy/.npm"]);
+  const uncArgs = [...(spawned[0]?.args ?? [])];
+  assert.ok(uncArgs.join(" ").includes("--bind /home/andy/.npm /home/andy/.npm"), "UNC home is normalized before binding ~/.npm");
+  assert.equal(uncArgs.join(" ").includes("wsl.localhost"), false, "no UNC prefix reaches bwrap");
+
+  if (process.platform !== "win32") {
+    const dir = mkdtempSync(join(tmpdir(), "dsh-env-home-"));
+    try {
+      const fakeWsl = join(dir, "fake-wsl");
+      writeFileSync(
+        fakeWsl,
+        [
+          "#!/usr/bin/env node",
+          'if (process.argv.join(" ").includes(\'printf %s "$HOME"\')) { process.stdout.write("/home/andy"); process.exit(0); }',
+          "process.exit(1);",
+        ].join("\n"),
+      );
+      chmodSync(fakeWsl, 0o755);
+      checked.length = 0;
+      spawned.length = 0;
+      const defaultHome = createWslEnvironmentTransport({
+        ...base,
+        wslPath: fakeWsl,
+      });
+      const defaultChannel = await defaultHome.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
+      defaultChannel.close();
+      assert.deepEqual(checked, ["/home/andy/proj", "/home/andy/.npm"]);
+      const defaultArgs = [...(spawned[0]?.args ?? [])];
+      assert.ok(defaultArgs.join(" ").includes("--bind /home/andy/.npm /home/andy/.npm"), "default home probe binds /home/andy/.npm");
+      assert.equal(defaultArgs.join(" ").includes("wsl.localhost"), false, "default home probe does not prepend wsl.localhost");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 check("environment-wsl refuses Windows-backed configured cwd and workspaceRoot", () => {
   assert.throws(() => createWslEnvironmentTransport({ distro: "ubuntu", cwd: "C:\\Users\\u\\proj" }), /Windows path/u);
   assert.throws(() => createWslEnvironmentTransport({ distro: "ubuntu", workspaceRoot: "/mnt/d/proj" }), /WSL-native/u);

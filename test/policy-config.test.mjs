@@ -273,7 +273,7 @@ test("writableRootsByDistro round-trips as a compact flow mapping and drifts lik
   const mapping = "{Debian: [], ubuntu: [~/.npm, ~/.cache]}";
   // One flow collection per row keeps the panel-written layer compact while
   // the YAML library owns quoting and nesting.
-  assert.equal(merged.split(`writableRootsByDistro: ${mapping}`).length - 1, 3, "wsl-shell, wsl-fs and sandbox-wsl carry it");
+  assert.equal(merged.split(`writableRootsByDistro: ${mapping}`).length - 1, 4, "wsl-shell, wsl-fs, sandbox-wsl and environment-wsl-config carry it");
 
   const inspected = inspectPolicyFromPatch(SHIPPED, merged);
   assert.deepEqual(inspected.policy.writableRootsByDistro, { Debian: [], ubuntu: ["~/.npm", "~/.cache"] });
@@ -476,7 +476,8 @@ test("block-style writableRootsByDistro and multiline flow lists parse and save 
   assert.equal(before.editable, true);
   assert.deepEqual(before.policy.writableRootsByDistro, { Ubuntu: ["~/.npm", "~/.cache"] });
   assert.deepEqual(before.policy.denyReads, ["~/.ssh", "~/.aws"]);
-  assert.ok(!before.drifts.some((drift) => drift.startsWith("writableRootsByDistro")));
+  assert.ok(!before.drifts.includes("writableRootsByDistro: wsl-shell vs wsl-fs"));
+  assert.ok(before.drifts.includes("writableRootsByDistro: preset-wsl vs environment-wsl-config"));
 
   const merged = mergePolicyIntoPatch(SHIPPED, existing, {
     ...before.policy,
@@ -823,3 +824,83 @@ test("removePolicyFromPatch drops an outdated preset-wsl with no non-policy cust
   assert.equal(inspectPolicyFromPatch(SHIPPED, reset).hasOverrides, false);
 });
 
+test("mergePolicyIntoPatch syncs all 8 shared keys to environment-wsl-config and preserves non-policy keys", async () => {
+  const { parseDocument, isMap, isSeq } = await import("yaml");
+  const existing = [
+    "- id: environment-wsl-config",
+    "  config:",
+    "    daemonRuntime: electron",
+    "    sandbox: true",
+    "    pollIntervalMs: 5000",
+    "",
+  ].join("\n");
+  const merged = mergePolicyIntoPatch(SHIPPED, existing, {
+    sessionSandbox: "true",
+    writableRoots: ["~/.npm"],
+    writableRootsByDistro: { ubuntu: ["~/.cache"] },
+    denyReads: ["~/.ssh"],
+    socketIsolation: "strict",
+    interopVisibility: "masked",
+    maskWindowsDrive: true,
+    networkIsolation: "none",
+  });
+  const inspected = inspectPolicyFromPatch(SHIPPED, merged);
+  assert.deepEqual(inspected.drifts, []);
+  const doc = parseDocument(merged);
+  const items = isSeq(doc.contents) ? doc.contents.items : [];
+  const envRow = items.find((item) => isMap(item) && String(item.get("id")) === "environment-wsl-config");
+  assert.ok(isMap(envRow));
+  const cfg = envRow.get("config", true);
+  assert.ok(isMap(cfg));
+  assert.equal(cfg.get("daemonRuntime"), "electron");
+  assert.equal(cfg.get("sandbox"), true);
+  assert.equal(cfg.get("pollIntervalMs"), 5000);
+  assert.equal(cfg.get("sessionSandbox"), true);
+  assert.equal(cfg.get("socketIsolation"), "strict");
+  assert.equal(cfg.get("interopVisibility"), "masked");
+  assert.equal(cfg.get("maskWindowsDrive"), true);
+  assert.equal(cfg.get("networkIsolation"), "none");
+  assert.deepEqual(cfg.get("writableRoots", true)?.toJSON(), ["~/.npm"]);
+  assert.deepEqual(cfg.get("writableRootsByDistro", true)?.toJSON(), { ubuntu: ["~/.cache"] });
+  assert.deepEqual(cfg.get("denyReads", true)?.toJSON(), ["~/.ssh"]);
+
+  const drifted = mergePolicyIntoPatch(SHIPPED, "", {
+    sessionSandbox: "true",
+    writableRoots: ["~/.npm"],
+    writableRootsByDistro: { ubuntu: ["~/.cache"] },
+    denyReads: ["~/.ssh"],
+    socketIsolation: "strict",
+    interopVisibility: "masked",
+    maskWindowsDrive: true,
+    networkIsolation: "none",
+  }).replace(/- id: environment-wsl-config[\s\S]*?(?=\n- id:|\s*$)/u, "");
+  const driftReport = inspectPolicyFromPatch(SHIPPED, drifted);
+  for (const key of ["sessionSandbox", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "maskWindowsDrive", "networkIsolation"]) {
+    assert.ok(driftReport.drifts.includes(`${key}: preset-wsl vs environment-wsl-config`), `missing drift for ${key}`);
+  }
+
+  const taggedEnv = [
+    "- id: environment-wsl-config",
+    "  config:",
+    "    writableRoots: !!js process.env.DSH_ENV_ROOTS",
+    "",
+  ].join("\n");
+  assert.throws(
+    () => mergePolicyIntoPatch(SHIPPED, taggedEnv, { writableRoots: ["~/.npm"] }),
+    (error) => error instanceof PolicyTaggedKeyError && /environment-wsl-config\.writableRoots.*!!js/u.test(error.message),
+  );
+
+  const reset = removePolicyFromPatch(SHIPPED, merged);
+  const resetDoc = parseDocument(reset);
+  const resetItems = isSeq(resetDoc.contents) ? resetDoc.contents.items : [];
+  const resetEnv = resetItems.find((item) => isMap(item) && String(item.get("id")) === "environment-wsl-config");
+  assert.ok(isMap(resetEnv));
+  const resetCfg = resetEnv.get("config", true);
+  assert.ok(isMap(resetCfg));
+  assert.equal(resetCfg.get("daemonRuntime"), "electron");
+  assert.equal(resetCfg.get("sandbox"), true);
+  assert.equal(resetCfg.get("pollIntervalMs"), 5000);
+  for (const key of ["sessionSandbox", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "maskWindowsDrive", "networkIsolation"]) {
+    assert.equal(resetCfg.has(key), false, `${key} should be cleared on reset`);
+  }
+});

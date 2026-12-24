@@ -1,6 +1,9 @@
 /**
- * Host-mode composer banner and session-header badge warning when a WSL UNC
- * workspace runs under the host preset instead of the distro preset.
+ * Host-mode composer banner warning when a WSL UNC workspace runs under the
+ * host preset instead of the distro preset. The persistent session-header mode
+ * badge now lives in `mode-ui.js`; this banner keeps its access actions and
+ * yields to the mode banner when the mode snapshot already reports a pending
+ * legacy-session repair.
  */
 
 import {
@@ -17,8 +20,8 @@ import { readAccess, writeAccess } from "./access-store.js";
 import { styles } from "./ui.js";
 
 /**
- * Bind `AccessModeBanner` and `AccessModeBadge` to the factory's React
- * runtime and isolated dismissal listener set.
+ * Bind `AccessModeBanner` to the factory's React runtime and isolated
+ * dismissal listener set.
  * @param {ReactApi} react - the harness React API from `require("react")`.
  * @param {{ useTranslate: (ctx: ClientServiceHost) => ClientTranslate, Btn: (props: ClientBtnProps) => unknown }} deps - translation hook and button primitive.
  */
@@ -139,11 +142,12 @@ export function createAccessMode(react, { useTranslate, Btn }) {
    * host environment. The primary action is the one that works for this
    * session: a blank session can be switched in place; a session that already
    * started a turn keeps its history, so the durable fix is the access record.
-   * @param {ClientReminderProps} props - slot standard props plus the client root context.
+   * @param {ClientReminderProps & { modeStore: ClientModeStore }} props - slot standard props plus the client root context and mode store.
    * @returns {unknown} the warning bar, or null when the environment is right or collapsed.
    */
-  function AccessModeBanner({ ctx, sessionId, useSessions, useProjection }) {
+  function AccessModeBanner({ ctx, sessionId, useSessions, useProjection, modeStore }) {
     const t = useTranslate(ctx);
+    const modeSnapshot = modeStore.useSnapshot();
     const { summary, state } = useHostMode(ctx, sessionId, useSessions, useProjection);
     const [dismissed, setDismissed] = useState(() => readDismissed(sessionId));
     const [removed, setRemoved] = useState(false);
@@ -171,7 +175,11 @@ export function createAccessMode(react, { useTranslate, Btn }) {
       return subscribeDismissed(sync);
     }, [sessionId]);
 
+    const modeEntry = modeSnapshot.data?.sessions?.find((candidate) => candidate.sessionId === sessionId);
     if (state === null || dismissed) return null;
+    // The mode banner owns a pending legacy-session conversion; showing the
+    // older host-mode warning beside it would ask for two conflicting fixes.
+    if (modeEntry?.repair?.needed === true) return null;
     const blank = summary?.blank === true;
 
     /** Switch this blank session to the configured WSL preset, in place. */
@@ -273,30 +281,5 @@ export function createAccessMode(react, { useTranslate, Btn }) {
     );
   }
 
-  /**
-   * The quiet session-header marker that survives collapsing the banner.
-   * @param {ClientReminderProps} props - slot standard props plus the client root context.
-   * @returns {unknown} the badge, or null when the environment is right or the banner shows.
-   */
-  function AccessModeBadge({ ctx, sessionId, useSessions, useProjection }) {
-    const t = useTranslate(ctx);
-    const { summary, state } = useHostMode(ctx, sessionId, useSessions, useProjection);
-    const [dismissed, setDismissed] = useState(() => readDismissed(sessionId));
-    useEffect(() => {
-      const sync = () => { setDismissed(readDismissed(sessionId)); };
-      sync();
-      return subscribeDismissed(sync);
-    }, [sessionId]);
-    if (state === null || !dismissed) return null;
-    return h(
-      "span",
-      {
-        style: styles.accessBadge,
-        title: t(state.execHostPreset ? "badge.execHostTitle" : "badge.title", { distro: distroOf(summary?.cwd) ?? t("banner.wslFallback") }),
-      },
-      t("badge.text"),
-    );
-  }
-
-  return { AccessModeBanner, AccessModeBadge };
+  return { AccessModeBanner };
 }

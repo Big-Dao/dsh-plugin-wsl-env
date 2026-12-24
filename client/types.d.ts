@@ -244,6 +244,16 @@ type UseSessions = <T>(selector: (state: ClientSessionSnapshot) => T) => T;
 type UseProjection = (name: string) => unknown;
 type ClientPanelProps = { ctx: ClientContext };
 type ClientReminderProps = { ctx: ClientContext; sessionId: string; useSessions: UseSessions; useProjection: UseProjection };
+type ClientModeSnapshot = import("../lib/session-modes.js").SessionModesSnapshot;
+type ClientModeSession = import("../lib/session-modes.js").SessionModesSession;
+type ClientModeWorkspace = import("../lib/session-modes.js").SessionModesWorkspace;
+type ClientModeRepairState = import("../lib/session-modes.js").SessionModeRepairState;
+type ClientSessionMode = import("../lib/session-mode-policy.js").SessionMode;
+type ClientWorkspaceMode = import("../lib/session-mode-policy.js").WorkspaceMode;
+type ClientRepairTarget = import("../lib/session-mode-policy.js").RepairTarget;
+type ClientModeStore = ReturnType<typeof import("./session-modes.js").createSessionModes>;
+type ClientModeProps = ClientReminderProps & { modeStore: ClientModeStore };
+type ClientModeMarkProps = { ctx: ClientContext; sessionId: string; modeStore: ClientModeStore };
 type ClientSlotProps = { size?: number; active?: boolean; sessionId?: string; useSessions?: UseSessions; useProjection?: UseProjection };
 type ClientPillProps = { label: string; tone: "ready" | "blocked" | "error" | "idle"; title?: string };
 type ClientBtnProps = { label: string; onClick?: () => void; primary?: boolean; disabled?: boolean; small?: boolean };
@@ -287,7 +297,7 @@ interface ClientMenuDefinition {
 }
 
 type ClientContextMenuRegistry = { register: (definition: ClientMenuDefinition) => unknown };
-type ClientScope = { get: (name: string) => unknown; effect: (callback: () => unknown, label?: string) => unknown; contextMenus: ClientContextMenuRegistry; sessions: ClientSessionsService; slots: ClientSlots };
+type ClientScope = { get: (name: string) => unknown; effect: (callback: () => unknown, label?: string) => unknown; contextMenus: ClientContextMenuRegistry; sessions: ClientSessionsService; slots: ClientSlots; remote?: ClientServiceMap["remote"] };
 type ClientContext = ClientServiceHost & { slots: ClientSlots; inject: (dependencies: readonly string[], callback: (scope: ClientScope) => void) => unknown };
 type ClientPromptRequest = { workspaceId: string; path: string };
 

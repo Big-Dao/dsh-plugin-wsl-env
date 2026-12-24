@@ -924,9 +924,27 @@ test("access-mode resets busy on session switch and drops stale switch completio
     s1: { cwd: WSL, blank: true },
     s2: { cwd: WSL, blank: true },
   };
+  // The banner reads the shared mode snapshot only to yield to a pending
+  // legacy-session repair; an empty ready snapshot keeps its access actions.
+  const modeStore = {
+    useSnapshot: () => ({
+      phase: "ready",
+      data: {
+        ok: true,
+        autoRepair: true,
+        policyAvailable: true,
+        repairSeam: { state: "active", reason: "test" },
+        workspaces: [],
+        sessions: [],
+      },
+      repairing: new Set(),
+      repairErrors: {},
+    }),
+  };
   const props = {
     ctx,
     sessionId: "s1",
+    modeStore,
     useSessions: (/** @type {(state: unknown) => unknown} */ select) => select({ byId: summaries }),
     useProjection: (/** @type {string} */ key) => key === "workingDirectoryHost" ? null : "standard",
   };

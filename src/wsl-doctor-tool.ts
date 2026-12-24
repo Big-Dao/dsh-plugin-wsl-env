@@ -55,6 +55,10 @@ interface ToolRegistrySlice {
 
 /** The harness's `workingDirectory` service slice (cwd resolution). */
 interface WorkingDirectoryToolSlice {
+  /** The Session's current directory, recorded synchronously when available. */
+  get?: (session: unknown) => string | null | undefined;
+  /** The execution host selected by the Session's last `workspace-root/change`. */
+  host?: (session: unknown) => { id?: unknown; cwd?: unknown } | null | undefined;
   ensure: (agent: unknown, signal?: unknown) => Promise<string>;
 }
 
@@ -183,6 +187,7 @@ export const LOCAL_ONLY_TOOLS = Object.freeze([
 interface ToolSurfaceContext {
   get?: (name: string) => unknown;
   tools?: unknown;
+  workingDirectory?: Partial<WorkingDirectoryToolSlice>;
 }
 
 /**
@@ -193,7 +198,8 @@ interface ToolSurfaceContext {
  * `{ kind: 'local' }` or `{ kind: 'exec-host', id, cwd }` (upgrade guide
  * `v0.3.0-rc.3/exec-host-policy-rename`). The new service is preferred when
  * present, so a local selection never falls back to a stale legacy reading;
- * the legacy shape stays supported until the old service is removed.
+ * the legacy shape stays supported until the old service is removed. When
+ * neither service answers, fall back to `workingDirectory.host(session)`.
  *
  * @param ctx - the tool's context (optional live services).
  * @param session - the Session whose selection is read.
@@ -202,24 +208,55 @@ interface ToolSurfaceContext {
  */
 function selectedToolHost(ctx: ToolSurfaceContext, session: unknown): { host: string; cwd?: string; source: "legacy" | "policy" } | undefined {
   const lookup = ctx.get;
-  if (typeof lookup !== "function") return undefined;
-  const policy = lookup("execHostPolicy") as { currentHost?: (session: unknown) => unknown } | undefined;
-  if (typeof policy?.currentHost === "function") {
-    const current = policy.currentHost(session);
-    if (typeof current !== "object" || current === null) return undefined;
-    const selected = current as { kind?: unknown; id?: unknown; cwd?: unknown };
-    return selected.kind === "exec-host" && typeof selected.id === "string" && selected.id.length > 0
-      ? { host: selected.id, ...(typeof selected.cwd === "string" ? { cwd: selected.cwd } : {}), source: "policy" as const }
-      : undefined;
+  if (typeof lookup === "function") {
+    const policy = lookup.call(ctx, "execHostPolicy") as { currentHost?: (session: unknown) => unknown } | undefined;
+    if (typeof policy?.currentHost === "function") {
+      const current = policy.currentHost(session);
+      if (typeof current === "object" && current !== null) {
+        const selected = current as { kind?: unknown; id?: unknown; cwd?: unknown };
+        if (selected.kind === "exec-host" && typeof selected.id === "string" && selected.id.length > 0) {
+          return { host: selected.id, ...(typeof selected.cwd === "string" ? { cwd: selected.cwd } : {}), source: "policy" as const };
+        }
+        return undefined;
+      }
+      return undefined;
+    }
+    const legacy = lookup.call(ctx, "toolExecHosts") as { selectionOf?: (session: unknown) => unknown } | undefined;
+    if (typeof legacy?.selectionOf === "function") {
+      const selected = legacy.selectionOf(session);
+      if (typeof selected === "object" && selected !== null) {
+        const { host, cwd } = selected as { host?: unknown; cwd?: unknown };
+        if (typeof host === "string" && host.length > 0) {
+          return { host, ...(typeof cwd === "string" ? { cwd } : {}), source: "legacy" as const };
+        }
+      }
+      return undefined;
+    }
   }
-  const legacy = lookup("toolExecHosts") as { selectionOf?: (session: unknown) => unknown } | undefined;
-  if (typeof legacy?.selectionOf !== "function") return undefined;
-  const selected = legacy.selectionOf(session);
-  if (typeof selected !== "object" || selected === null) return undefined;
-  const { host, cwd } = selected as { host?: unknown; cwd?: unknown };
-  return typeof host === "string" && host.length > 0
-    ? { host, ...(typeof cwd === "string" ? { cwd } : {}), source: "legacy" as const }
-    : undefined;
+  const workingDirectory = ((): Partial<WorkingDirectoryToolSlice> | undefined => {
+    try {
+      if (ctx.workingDirectory !== undefined) return ctx.workingDirectory;
+    } catch {
+      // Uninjected proxy access on a Cordis context; fall through to ctx.get.
+    }
+    if (typeof lookup !== "function") return undefined;
+    try {
+      return lookup.call(ctx, "workingDirectory") as Partial<WorkingDirectoryToolSlice> | undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  if (typeof workingDirectory?.host === "function") {
+    try {
+      const binding = workingDirectory.host(session);
+      if (binding !== null && typeof binding === "object" && typeof binding.id === "string" && binding.id.length > 0) {
+        return { host: binding.id, ...(typeof binding.cwd === "string" ? { cwd: binding.cwd } : {}), source: "policy" as const };
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -283,7 +320,7 @@ export function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): { 
     if (!environmentSnapshot(ctx).confinedHandles?.includes(host)) return undefined;
     const lookup = ctx.get;
     if (typeof lookup !== "function") return undefined;
-    const registry = (lookup("tools") ?? ctx.tools) as { getAll?: () => Array<{ name?: string; host?: unknown }> } | undefined;
+    const registry = (lookup.call(ctx, "tools") ?? ctx.tools) as { getAll?: () => Array<{ name?: string; host?: unknown }> } | undefined;
     const names = new Set(
       (registry?.getAll?.() ?? [])
         .filter((tool) => tool.host !== "independent" && tool.host !== "bound" && tool.host !== "explicit")
@@ -355,6 +392,62 @@ function withWorkspaceFinding(report: DoctorReportLike, finding: {
 }
 
 /**
+ * Resolve one WSL execution-host handle to its registered distro name (preserving
+ * `displayName` casing when it matches the handle suffix case-insensitively).
+ * Unconfined `wsl-*` handles still resolve; non-WSL handles (e.g. `ssh-*`) and
+ * custom multi-word labels return undefined.
+ */
+export function resolveWslHostDistro(ctx: ToolSurfaceContext, host: string): string | undefined {
+  if (host.length === 0) return undefined;
+  try {
+    const isConfined = environmentSnapshot(ctx).confinedHandles?.includes(host) === true;
+    const isWslPrefix = /^wsl-/iu.test(host);
+    if (!isConfined && !isWslPrefix) return undefined;
+    const lookup = ctx.get;
+    const registry = typeof lookup === "function"
+      ? (lookup.call(ctx, "execHosts") as {
+        get?: (handle: string) => { handle?: unknown; displayName?: unknown } | undefined;
+        list?: () => Array<{ handle?: unknown; displayName?: unknown }>;
+      } | undefined)
+      : undefined;
+    const entry = registry?.get?.(host)
+      ?? registry?.list?.().find((candidate) => String(candidate.handle) === host);
+    const display = typeof entry?.displayName === "string" ? entry.displayName.trim() : "";
+    const suffix = distroFromWslHandle(host);
+    // The default provider names both the handle and its display label after
+    // the distro; preserve displayName casing so case-sensitive distro lookups
+    // match the registered name directly.
+    if (suffix.length > 0) {
+      if (display.length === 0) return suffix;
+      if (display.toLowerCase() === suffix.toLowerCase()) return display;
+    }
+    // A display name is the default provider's distro label; reject
+    // whitespace-bearing labels rather than guess a distro name.
+    return display.length > 0 && !/\s/u.test(display) ? display : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Resolve a Layer B remote-workspace placeholder path to its WSL distro name.
+ */
+export function resolvePlaceholderDistro(
+  ctx: ToolSurfaceContext,
+  cwd: string | undefined,
+  store?: string,
+): string | undefined {
+  if (typeof cwd !== "string" || cwd.length === 0) return undefined;
+  try {
+    const mapped = mapRemoteWorkspaceLocalPathSync(resolveRemoteWorkspaceStore(store), cwd);
+    if (mapped === undefined) return undefined;
+    return resolveWslHostDistro(ctx, mapped.host) ?? (distroFromWslHandle(mapped.host) || undefined);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Best-effort distro name for the WSL execution host a Session selected. The
  * default providers name handles `wsl-<distro>` and display names after the
  * distro; a custom handle/display name that cannot be tied to a distro yields
@@ -370,20 +463,7 @@ export function selectedWslDistro(ctx: ToolSurfaceContext, agent: unknown): stri
     if (session === undefined) return undefined;
     const host = selectedToolHost(ctx, session)?.host;
     if (host === undefined) return undefined;
-    if (!environmentSnapshot(ctx).confinedHandles?.includes(host)) return undefined;
-    const lookup = ctx.get;
-    if (typeof lookup !== "function") return undefined;
-    const registry = lookup("execHosts") as { list?: () => Array<{ handle?: unknown, displayName?: unknown }> } | undefined;
-    const entry = registry?.list?.().find((candidate) => String(candidate.handle) === host);
-    const display = typeof entry?.displayName === "string" ? entry.displayName.trim() : "";
-    const suffix = host.startsWith("wsl-") ? host.slice("wsl-".length) : "";
-    // The default provider names both the handle and its display label after
-    // the distro; a custom label is trusted only when the handle does not
-    // already name a distro consistently.
-    if (suffix.length > 0 && (display.length === 0 || display.toLowerCase() === suffix.toLowerCase())) return suffix;
-    // A display name is the default provider's distro label; reject
-    // whitespace-bearing labels rather than guess a distro name.
-    return display.length > 0 && !/\s/u.test(display) ? display : undefined;
+    return resolveWslHostDistro(ctx, host);
   } catch {
     return undefined;
   }
@@ -734,29 +814,31 @@ export async function apply(ctx: WslDoctorToolContext): Promise<void> {
       if (distro.length > 0) distro = assertDoctorDistro(distro);
       if (distro.length === 0) {
         if (exec.agent === undefined) throw new Error("wsl_doctor requires an agent Session (or an explicit distro)");
-        let cwd: string | undefined;
-        try {
-          cwd = await ctx.workingDirectory.ensure(exec.agent, exec.signal);
-        } catch {
-          // A local workspace that cannot be validated is not fatal when a
-          // selected execution host names the machine this run should examine.
-          cwd = undefined;
-        }
-        const placeholderDistro = (() => {
-          if (cwd === undefined) return undefined;
-          try {
-            const mapped = mapRemoteWorkspaceLocalPathSync(resolveRemoteWorkspaceStore(undefined), cwd);
-            if (mapped === undefined) return undefined;
-            const inferred = distroFromWslHandle(mapped.host);
-            return inferred.length > 0 ? inferred : undefined;
-          } catch {
-            return undefined;
+        const candidates: string[] = [];
+        const addCandidate = (value: unknown): void => {
+          if (typeof value === "string" && value.length > 0 && !candidates.includes(value)) {
+            candidates.push(value);
           }
-        })();
-        distro = (cwd === undefined ? undefined : distroOfUnc(cwd))
-          ?? selectedWslDistro(ctx, exec.agent)
-          ?? placeholderDistro
-          ?? "";
+        };
+        try {
+          addCandidate(await ctx.workingDirectory.ensure(exec.agent, exec.signal));
+        } catch {
+          // A local workspace that cannot be validated is not fatal when the
+          // session header or selected execution host names the distro.
+        }
+        const session = (exec.agent as { session?: { header?: { cwd?: unknown } } }).session;
+        try {
+          addCandidate(ctx.workingDirectory.get?.(session));
+        } catch {
+          // Ignore unavailable synchronous cwd lookup.
+        }
+        addCandidate(session?.header?.cwd);
+        const fromUnc = candidates.map((candidate) => distroOfUnc(candidate)).find((value) => value !== undefined);
+        const fromHost = selectedWslDistro(ctx, exec.agent);
+        const fromPlaceholder = candidates
+          .map((candidate) => resolvePlaceholderDistro(ctx, candidate))
+          .find((value) => value !== undefined);
+        distro = fromUnc ?? fromHost ?? fromPlaceholder ?? "";
       }
       if (distro.length === 0) {
         throw new Error("wsl_doctor could not resolve the session's distro from its working directory or selected execution host — pass one explicitly");

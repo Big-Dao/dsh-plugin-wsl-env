@@ -41,6 +41,13 @@ interface ToolRegistrySlice {
 }
 /** The harness's `workingDirectory` service slice (cwd resolution). */
 interface WorkingDirectoryToolSlice {
+    /** The Session's current directory, recorded synchronously when available. */
+    get?: (session: unknown) => string | null | undefined;
+    /** The execution host selected by the Session's last `workspace-root/change`. */
+    host?: (session: unknown) => {
+        id?: unknown;
+        cwd?: unknown;
+    } | null | undefined;
     ensure: (agent: unknown, signal?: unknown) => Promise<string>;
 }
 /** The doctor report this tool digests — the doctor CLI's versioned shape. */
@@ -174,6 +181,7 @@ export declare const LOCAL_ONLY_TOOLS: readonly string[];
 interface ToolSurfaceContext {
     get?: (name: string) => unknown;
     tools?: unknown;
+    workingDirectory?: Partial<WorkingDirectoryToolSlice>;
 }
 /**
  * Find a legacy host selection whose confined WSL execution host is paired
@@ -205,6 +213,17 @@ export declare function execHostToolSurface(ctx: ToolSurfaceContext, agent: unkn
     host: string;
     tools: string[];
 } | undefined;
+/**
+ * Resolve one WSL execution-host handle to its registered distro name (preserving
+ * `displayName` casing when it matches the handle suffix case-insensitively).
+ * Unconfined `wsl-*` handles still resolve; non-WSL handles (e.g. `ssh-*`) and
+ * custom multi-word labels return undefined.
+ */
+export declare function resolveWslHostDistro(ctx: ToolSurfaceContext, host: string): string | undefined;
+/**
+ * Resolve a Layer B remote-workspace placeholder path to its WSL distro name.
+ */
+export declare function resolvePlaceholderDistro(ctx: ToolSurfaceContext, cwd: string | undefined, store?: string): string | undefined;
 /**
  * Best-effort distro name for the WSL execution host a Session selected. The
  * default providers name handles `wsl-<distro>` and display names after the

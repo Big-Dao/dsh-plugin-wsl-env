@@ -536,7 +536,19 @@ async function main(options) {
     targets.push(...(defaultDistro !== undefined ? [defaultDistro] : autoDistros));
   } else targets.push(effective.distro);
 
-  const missing = targets.filter((target) => !distros.includes(target));
+  const distrosByLower = new Map(distros.map((name) => [name.toLowerCase(), name]));
+  /** @type {string[]} */
+  const resolvedTargets = [];
+  /** @type {string[]} */
+  const missing = [];
+  for (const target of targets) {
+    const canonical = distros.includes(target) ? target : distrosByLower.get(target.toLowerCase());
+    if (canonical === undefined) {
+      missing.push(target);
+    } else if (!resolvedTargets.includes(canonical)) {
+      resolvedTargets.push(canonical);
+    }
+  }
   if (missing.length > 0) {
     for (const name of missing) {
       checks.push({ id: "distro.present", status: "fail", title: `Distro "${name}"`, detail: `not in [${distros.join(", ")}]`, remedy: `wsl.exe --install -d ${name}; this doctor never installs a distro for you`, distro: name });
@@ -544,14 +556,14 @@ async function main(options) {
     runInfo.distros = missing;
     return report(checks, { json: options.json }, runInfo);
   }
-  if (targets.length === 0) return report(checks, { json: options.json }, runInfo);
-  runInfo.distros = targets;
+  if (resolvedTargets.length === 0) return report(checks, { json: options.json }, runInfo);
+  runInfo.distros = resolvedTargets;
 
 
   phase("target");
   /** @type {Map<string, DistroCheckOutcome>} */
   const states = new Map();
-  const outcomes = await mapWithConcurrency(targets, DISTRO_CONCURRENCY, async (target) => {
+  const outcomes = await mapWithConcurrency(resolvedTargets, DISTRO_CONCURRENCY, async (target) => {
     const distroStart = Date.now();
     const outcome = await collectDistroChecks(target, { probeTimeout: options.probeTimeout, effective, wslTable, want, quick, interopMasked, sessionStatus, withScopeNote, networkingMode });
     return { target, outcome, ms: Date.now() - distroStart };

@@ -10,7 +10,9 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   DOCTOR_CLI_SWEEP_TIMEOUT_MS,
   DOCTOR_CLI_TIMEOUT_MS,
@@ -383,6 +385,143 @@ await check("the real runner settles a run that outlives its deadline", async ()
     /produced no report[\s\S]*--distro/,
     "the deadline settles with the narrowing hint",
   );
+});
+
+await check("Layer B workingDirectory.host resolves the registered displayName casing with the long budget", async () => {
+  const fake = fakeRegistry();
+  /** @type {string[][]} */
+  const seen = [];
+  /** @type {Array<number | undefined>} */
+  const budgets = [];
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "Ubuntu" }] };
+  await apply({
+    commands: fake.commands,
+    get: (name) => (name === "execHosts" ? execHosts : undefined),
+    doctorCli: async (argv, _signal, timeoutMs) => {
+      seen.push(argv);
+      budgets.push(timeoutMs);
+      return FIXTURE_REPORT;
+    },
+  });
+  const agent = {
+    id: "agent-b",
+    session: { header: { cwd: "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj" } },
+    ctx: {
+      get: /** @param {string} name */ (name) => (name === "workingDirectory"
+        ? {
+          get: () => "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj",
+          host: () => ({ id: "wsl-ubuntu", cwd: "/home/andy/proj" }),
+        }
+        : undefined),
+    },
+  };
+  const run = await soleDefinition(fake).handler({ rawInput: "quick", agent });
+  assert.equal(run.kind, "success");
+  assert.deepEqual(seen, [["--json", "--quick", "--distro", "Ubuntu", "--probe-timeout", "58999"]]);
+  assert.deepEqual(budgets, [DOCTOR_CLI_TIMEOUT_MS]);
+});
+
+await check("Layer B execHostPolicy.currentHost resolves the distro when workingDirectory.host is absent", async () => {
+  const fake = fakeRegistry();
+  /** @type {string[][]} */
+  const seen = [];
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "Ubuntu" }] };
+  await apply({
+    commands: fake.commands,
+    get: (name) => {
+      if (name === "execHosts") return execHosts;
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      return undefined;
+    },
+    doctorCli: async (argv) => {
+      seen.push(argv);
+      return FIXTURE_REPORT;
+    },
+  });
+  const run = await soleDefinition(fake).handler({
+    rawInput: "quick",
+    agent: { id: "agent-b", session: { header: { cwd: "C:\\Users\\you\\proj" } } },
+  });
+  assert.equal(run.kind, "success");
+  assert.deepEqual(seen, [["--json", "--quick", "--distro", "Ubuntu", "--probe-timeout", "58999"]]);
+});
+
+await check("Layer B remote-workspace placeholder path resolves the distro when host services are absent", async () => {
+  const dshHome = mkdtempSync(join(tmpdir(), "wsl-doc-cmd-store-"));
+  const prevDshHome = process.env.DSH_HOME;
+  try {
+    const store = join(dshHome, "data", "client-ui-exec-host", "workspaces");
+    const id = "0123456789abcdef";
+    const placeholder = join(store, id, "proj");
+    mkdirSync(placeholder, { recursive: true });
+    writeFileSync(join(store, `${id}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/andy/proj", directory: "proj" }));
+    process.env.DSH_HOME = dshHome;
+
+    const fake = fakeRegistry();
+    /** @type {string[][]} */
+    const seen = [];
+    await apply({
+      commands: fake.commands,
+      doctorCli: async (argv) => {
+        seen.push(argv);
+        return FIXTURE_REPORT;
+      },
+    });
+    const run = await soleDefinition(fake).handler({
+      rawInput: "quick",
+      agent: { id: "agent-b", session: { header: { cwd: placeholder } } },
+    });
+    assert.equal(run.kind, "success");
+    assert.deepEqual(seen, [["--json", "--quick", "--distro", "ubuntu", "--probe-timeout", "58999"]]);
+  } finally {
+    if (prevDshHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevDshHome;
+    rmSync(dshHome, { recursive: true, force: true });
+  }
+});
+
+await check("non-WSL execution host ssh-prod does not misresolve as a WSL distro", async () => {
+  const fake = fakeRegistry();
+  /** @type {string[][]} */
+  const seen = [];
+  /** @type {Array<number | undefined>} */
+  const budgets = [];
+  const execHosts = { list: () => [{ handle: "ssh-prod", displayName: "prod" }] };
+  await apply({
+    commands: fake.commands,
+    get: (name) => (name === "execHosts" ? execHosts : undefined),
+    doctorCli: async (argv, _signal, timeoutMs) => {
+      seen.push(argv);
+      budgets.push(timeoutMs);
+      return FIXTURE_REPORT;
+    },
+  });
+  const agent = {
+    id: "agent-ssh",
+    session: { header: { cwd: "C:\\Users\\you\\proj" } },
+    ctx: {
+      get: /** @param {string} name */ (name) => (name === "workingDirectory"
+        ? {
+          get: () => "C:\\Users\\you\\proj",
+          host: () => ({ id: "ssh-prod", cwd: "/srv/app" }),
+        }
+        : undefined),
+    },
+  };
+  const run = await soleDefinition(fake).handler({ rawInput: "quick", agent });
+  assert.equal(run.kind, "success");
+  assert.deepEqual(seen, [["--json", "--quick", "--probe-timeout", "28999"]]);
+  assert.deepEqual(budgets, [DOCTOR_CLI_SWEEP_TIMEOUT_MS]);
+});
+
+await check("formatDoctorReport merges environmentSnapshot when provided", () => {
+  const text = formatDoctorReport(FIXTURE_REPORT, "missing", [], {
+    mounted: true,
+    confinedHandles: ["wsl-ubuntu"],
+    unconfinedHandles: [],
+  });
+  assert.match(text, /environment\.confined/u);
+  assert.match(text, /wsl-ubuntu/u);
 });
 
 console.log("wsl-doctor-command tests pass");

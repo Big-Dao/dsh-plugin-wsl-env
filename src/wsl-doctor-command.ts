@@ -32,7 +32,17 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { distroOfUnc } from "./distro-route.js";
 import { withHostPeerVersions } from "./peer-versions.js";
-import { digestReport, renderDigest, SECTIONS, type DoctorDigest, type DoctorReportLike } from "./wsl-doctor-tool.js";
+import {
+  digestReport,
+  renderDigest,
+  resolvePlaceholderDistro,
+  resolveWslHostDistro,
+  SECTIONS,
+  selectedWslDistro,
+  type DoctorDigest,
+  type DoctorReportLike,
+} from "./wsl-doctor-tool.js";
+import { environmentSnapshot, mergeEnvironmentReport, type EnvironmentWatchSnapshot } from "./environment-watch.js";
 import { mergeAutoPresetSeam, mergeSessionModeSeam } from "./doctor-live.js";
 import { DOCTOR_OUTPUT_LIMIT_BYTES, runDoctorProcess } from "./doctor-process.js";
 import { installMessagesLocale, t } from "./messages.js";
@@ -101,6 +111,8 @@ type WslDoctorCommandContext = {
 interface WorkingDirectorySlice {
   /** The Session's current directory, recorded synchronously when available. */
   get?: (session: unknown) => string | null | undefined;
+  /** The execution host selected by the Session's last `workspace-root/change`. */
+  host?: (session: unknown) => { id?: unknown; cwd?: unknown } | null | undefined;
   /** Resolve (and repair) the Session's current directory. */
   ensure?: (agent: unknown, signal?: unknown) => Promise<string>;
 }
@@ -352,19 +364,61 @@ async function resolveDistro(ctx: WslDoctorCommandContext, invocation: WslDoctor
   } catch {
     // Same reason: the row's context is not where the service lives.
   }
+  const lookupCtx = {
+    get: (name: string): unknown => {
+      try {
+        const fromAgent = agent.ctx?.get?.(name);
+        if (fromAgent !== undefined && fromAgent !== null) return fromAgent;
+      } catch {
+        // An uninjected or broken agent scope falls through to the row context.
+      }
+      if (typeof ctx.get !== "function") return undefined;
+      try {
+        return ctx.get(name);
+      } catch {
+        return undefined;
+      }
+    },
+  };
   // The live value first (a mid-session `cd` can move the session to another
-  // distro), then the header's own cwd, then the async resolution.
+  // distro), then the selected execution host (Layer B), then the header's
+  // own cwd (UNC or remote-workspace placeholder), then the async resolution.
+  const liveCwds: string[] = [];
   for (const service of services) {
     try {
       const current = service?.get?.(session);
+      if (typeof current === "string" && current.length > 0 && !liveCwds.includes(current)) {
+        liveCwds.push(current);
+      }
       const fromCurrent = distroOfUnc(current ?? undefined);
       if (fromCurrent !== undefined) return fromCurrent;
     } catch {
       // A throwing get contributes nothing.
     }
   }
+  for (const service of services) {
+    try {
+      const binding = service?.host?.(session);
+      if (binding !== null && typeof binding === "object" && typeof binding.id === "string" && binding.id.length > 0) {
+        const fromBinding = resolveWslHostDistro(lookupCtx, binding.id);
+        if (fromBinding !== undefined) return fromBinding;
+      }
+    } catch {
+      // A throwing host lookup contributes nothing.
+    }
+  }
+  const fromSelected = selectedWslDistro(lookupCtx, agent);
+  if (fromSelected !== undefined) return fromSelected;
   const fromHeader = distroOfUnc(session?.header?.cwd);
   if (fromHeader !== undefined) return fromHeader;
+  const placeholderCandidates = [...liveCwds];
+  if (typeof session?.header?.cwd === "string" && session.header.cwd.length > 0 && !placeholderCandidates.includes(session.header.cwd)) {
+    placeholderCandidates.push(session.header.cwd);
+  }
+  for (const candidate of placeholderCandidates) {
+    const fromPlaceholder = resolvePlaceholderDistro(lookupCtx, candidate);
+    if (fromPlaceholder !== undefined) return fromPlaceholder;
+  }
   for (const service of services) {
     if (typeof service?.ensure !== "function") continue;
     let pending: Promise<string> | undefined;
@@ -375,7 +429,7 @@ async function resolveDistro(ctx: WslDoctorCommandContext, invocation: WslDoctor
       continue;
     }
     const resolved = await within(pending, CWD_SERVICE_TIMEOUT_MS);
-    const fromService = distroOfUnc(resolved);
+    const fromService = distroOfUnc(resolved) ?? resolvePlaceholderDistro(lookupCtx, resolved);
     if (fromService !== undefined) return fromService;
   }
   return "";
@@ -392,9 +446,15 @@ async function resolveDistro(ctx: WslDoctorCommandContext, invocation: WslDoctor
  *   ({@link takeoverSnapshot}); the standalone CLI cannot observe them.
  * @returns the rendered report text.
  */
-export function formatDoctorReport(json: string, distro: string, providers: readonly TakeoverSnapshot[] = []): string {
+export function formatDoctorReport(
+  json: string,
+  distro: string,
+  providers: readonly TakeoverSnapshot[] = [],
+  environment?: EnvironmentWatchSnapshot,
+): string {
   const report = JSON.parse(json) as DoctorReportLike;
-  const live = mergeTakeoverReport(mergeSessionModeSeam(mergeAutoPresetSeam(report)), providers);
+  const merged = mergeTakeoverReport(mergeSessionModeSeam(mergeAutoPresetSeam(report)), providers);
+  const live = environment === undefined ? merged : mergeEnvironmentReport(merged, environment);
   const digest: DoctorDigest = digestReport(live, distro.length > 0 ? distro : undefined);
   return renderDigest(digest);
 }
@@ -446,7 +506,7 @@ function registerDoctorCommand(ctx: WslDoctorCommandContext, commands: CommandsR
       argv.push("--probe-timeout", String(probeTimeout));
       try {
         const json = await runCli(argv, invocation.signal, budget);
-        return { kind: "success", text: formatDoctorReport(json, distro, takeoverSnapshot(ctx)) };
+        return { kind: "success", text: formatDoctorReport(json, distro, takeoverSnapshot(ctx), environmentSnapshot(ctx)) };
       } catch (error) {
         const target = distro.length > 0 ? t("doctorTargetDistro", { distro }) : t("doctorTargetConfigured", {});
         return { kind: "error", text: t("doctorRunFailed", { target, message: error instanceof Error ? error.message : String(error) }) };

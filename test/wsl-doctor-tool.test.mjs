@@ -647,4 +647,75 @@ await check("wsl_doctor declares host: independent and execHostToolSurface skips
   }
 });
 
+await check("selectedWslDistro preserves displayName casing and unconfined wsl-* handles while rejecting ssh-*", async () => {
+  const { selectedWslDistro } = await import("../lib/wsl-doctor-tool.js");
+  const wslRegistry = { list: () => [{ handle: "wsl-ubuntu", displayName: "Ubuntu" }] };
+  const resolved = selectedWslDistro({
+    get: (name) => {
+      if (name === "execHosts") return wslRegistry;
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/u/p" }) };
+      return undefined;
+    },
+  }, { session: {} });
+  assert.equal(resolved, "Ubuntu", "displayName casing is preserved even when handle suffix is lowercase");
+
+  const sshRegistry = { list: () => [{ handle: "ssh-prod", displayName: "prod" }] };
+  const sshResolved = selectedWslDistro({
+    get: (name) => {
+      if (name === "execHosts") return sshRegistry;
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "ssh-prod", cwd: "/srv/app" }) };
+      return undefined;
+    },
+  }, { session: {} });
+  assert.equal(sshResolved, undefined, "non-WSL ssh-* handle never resolves as a WSL distro");
+});
+
+await check("execute resolves distro from workingDirectory.host and falls back to session.header.cwd when ensure fails", async () => {
+  /** @type {unknown[]} */
+  const registered = [];
+  /** @type {string[]} */
+  const calls = [];
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "Ubuntu" }] };
+  await apply(/** @type {any} */ ({
+    get: (/** @type {string} */ name) => (name === "execHosts" ? execHosts : undefined),
+    tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+    workingDirectory: {
+      ensure: async () => { throw new Error("placeholder missing"); },
+      host: () => ({ id: "wsl-ubuntu", cwd: "/home/andy/proj" }),
+    },
+    doctor: async (/** @type {string} */ distro) => {
+      calls.push(distro);
+      return READY;
+    },
+  }));
+  const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ verdict: string }> }} */ (registered[0]);
+  const res = await tool.execute({}, { agent: { id: "a1", session: { header: { cwd: "C:\\Users\\you\\proj" } } } });
+  assert.equal(res.verdict, "ready");
+  assert.deepEqual(calls, ["Ubuntu"]);
+
+  /** @type {unknown[]} */
+  const registered2 = [];
+  /** @type {string[]} */
+  const calls2 = [];
+  await apply(/** @type {any} */ ({
+    tools: { register: (/** @type {unknown} */ tool) => registered2.push(tool) },
+    workingDirectory: {
+      ensure: async () => { throw new Error("ensure failed"); },
+    },
+    doctor: async (/** @type {string} */ distro) => {
+      calls2.push(distro);
+      return READY;
+    },
+  }));
+  const tool2 = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ verdict: string }> }} */ (registered2[0]);
+  await tool2.execute({}, { agent: { id: "a2", session: { header: { cwd: DISTRO_UNC } } } });
+  assert.deepEqual(calls2, ["ubuntu"], "session.header.cwd rescues a failing workingDirectory.ensure");
+
+  await assert.rejects(
+    () => tool2.execute({}, { agent: { id: "a3", session: { header: { cwd: "C:\\Users\\you\\proj" } } } }),
+    /could not resolve the session's distro/u,
+    "non-WSL session without explicit distro still refuses",
+  );
+});
+
 summary("wsl-doctor-tool");

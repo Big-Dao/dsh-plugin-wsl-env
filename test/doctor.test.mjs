@@ -666,6 +666,16 @@ try {
     rmSync(redactedPath, { force: true });
   });
 
+  await check("--distro matches registered distro names case-insensitively and canonicalizes output", () => {
+    const run = doctor(["--json", "--distro", "UBUNTU"]);
+    assert.equal(run.status, 0, run.stderr);
+    const parsed = /** @type {Report & { distroVerdicts?: Array<{ name: string }> }} */ (JSON.parse(run.stdout));
+    const missing = parsed.checks.find((entry) => entry.id === "distro.present");
+    assert.equal(missing, undefined, "case-differing --distro must not fail distro.present");
+    assert.deepEqual(parsed.distroVerdicts?.map((entry) => entry.name), ["ubuntu"]);
+    assert.equal(parsed.checks.some((entry) => entry.distro === "ubuntu"), true);
+  });
+
 } finally {
   disposeDoctorFixture();
 }

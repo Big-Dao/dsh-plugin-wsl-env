@@ -1,3 +1,4 @@
+import { type EnvironmentWatchSnapshot } from "./environment-watch.js";
 import { type TakeoverSnapshot } from "./takeover-report.js";
 export declare const name = "wsl-doctor-command";
 /**
@@ -57,6 +58,11 @@ type WslDoctorCommandContext = {
 interface WorkingDirectorySlice {
     /** The Session's current directory, recorded synchronously when available. */
     get?: (session: unknown) => string | null | undefined;
+    /** The execution host selected by the Session's last `workspace-root/change`. */
+    host?: (session: unknown) => {
+        id?: unknown;
+        cwd?: unknown;
+    } | null | undefined;
     /** Resolve (and repair) the Session's current directory. */
     ensure?: (agent: unknown, signal?: unknown) => Promise<string>;
 }
@@ -135,7 +141,7 @@ export declare function runDoctorCli(argv: string[], signal?: AbortSignal, timeo
  *   ({@link takeoverSnapshot}); the standalone CLI cannot observe them.
  * @returns the rendered report text.
  */
-export declare function formatDoctorReport(json: string, distro: string, providers?: readonly TakeoverSnapshot[]): string;
+export declare function formatDoctorReport(json: string, distro: string, providers?: readonly TakeoverSnapshot[], environment?: EnvironmentWatchSnapshot): string;
 /**
  * Mount the command.
  *

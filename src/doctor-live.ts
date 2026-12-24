@@ -15,6 +15,7 @@
  */
 import type { AgentStatus } from "./agent.js";
 import { autoPresetSeam } from "./auto-preset-seam.js";
+import { sessionModeSeam } from "./session-mode-seam.js";
 
 /** One check line of the doctor's versioned JSON report. */
 interface DoctorCheck {
@@ -182,6 +183,41 @@ export function mergeAutoPresetSeam<T extends SeamMergeReport>(report: T): T {
     detail,
     ...(status === "warn"
       ? { remedy: "update the plugin (or the host) so the session controller exposes agents.createSession, then restart DSH — see docs/DIAGNOSTICS.md" }
+      : {}),
+  };
+  const checks = [...(report.checks ?? []), check];
+  const summary: Record<string, number> = { ...report.summary };
+  summary[status] = (summary[status] ?? 0) + 1;
+  return { ...report, checks, summary };
+}
+
+/**
+ * Fold session-modes' pre-mount repair seam state into a doctor report.
+ *
+ * Like the creation-time seam above, this is host-process state the standalone
+ * CLI cannot see. An active seam means an invalid legacy session composes its
+ * target preset before mount; an inactive one means the running host exposes no
+ * resolution seam, so legacy sessions stay labeled but cannot be repaired
+ * automatically. The row is a warning, not a blocker.
+ *
+ * @param report - the collected doctor report (not mutated).
+ * @returns the report with the `session.mode-seam` row appended.
+ */
+export function mergeSessionModeSeam<T extends SeamMergeReport>(report: T): T {
+  const seam = sessionModeSeam();
+  const status = seam.state === "active" ? "ok" : seam.state === "inactive" ? "warn" : "info";
+  const detail = seam.state === "active"
+    ? `the session-mode resolution seam is active (${seam.method ?? "agents.presetForObservation"})`
+    : seam.state === "inactive"
+      ? `the session-mode resolution seam is inactive: ${seam.reason}; legacy sessions remain labeled but cannot be repaired automatically`
+      : `the session-modes row has not initialized in this process (${seam.reason})`;
+  const check = {
+    id: "session.mode-seam",
+    status,
+    title: "Legacy session repair",
+    detail,
+    ...(status === "warn"
+      ? { remedy: "update the plugin (or the host) so the session controller exposes agents.presetForObservation(), then restart DSH — see docs/DIAGNOSTICS.md" }
       : {}),
   };
   const checks = [...(report.checks ?? []), check];

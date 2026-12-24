@@ -1,0 +1,17 @@
+# Overlay on the throwaway wslfs profile, applied after the plugin's own patch.
+# Disable auto-preset so the probe can create a historical standard session.
+#
+# TEMPLATE: `session-mode.sh` substitutes @WORKSPACE_UNC@, @PROBE_UNC@ and
+# @REPORT_UNC@ into a generated copy beside it.
+- id: wsl-fs
+  disabled: true
+
+- id: auto-preset
+  disabled: true
+
+- insert:
+    - id: session-mode-probe
+      name: '@PROBE_UNC@'
+      config:
+        workspaceCwd: '@WORKSPACE_UNC@'
+        report: '@REPORT_UNC@'

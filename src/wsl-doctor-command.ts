@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 import { distroOfUnc } from "./distro-route.js";
 import { withHostPeerVersions } from "./peer-versions.js";
 import { digestReport, renderDigest, SECTIONS, type DoctorDigest, type DoctorReportLike } from "./wsl-doctor-tool.js";
-import { mergeAutoPresetSeam } from "./doctor-live.js";
+import { mergeAutoPresetSeam, mergeSessionModeSeam } from "./doctor-live.js";
 import { DOCTOR_OUTPUT_LIMIT_BYTES, runDoctorProcess } from "./doctor-process.js";
 import { installMessagesLocale, t } from "./messages.js";
 import { mergeTakeoverReport, takeoverSnapshot, type TakeoverSnapshot } from "./takeover-report.js";
@@ -394,7 +394,7 @@ async function resolveDistro(ctx: WslDoctorCommandContext, invocation: WslDoctor
  */
 export function formatDoctorReport(json: string, distro: string, providers: readonly TakeoverSnapshot[] = []): string {
   const report = JSON.parse(json) as DoctorReportLike;
-  const live = mergeTakeoverReport(mergeAutoPresetSeam(report), providers);
+  const live = mergeTakeoverReport(mergeSessionModeSeam(mergeAutoPresetSeam(report)), providers);
   const digest: DoctorDigest = digestReport(live, distro.length > 0 ? distro : undefined);
   return renderDigest(digest);
 }

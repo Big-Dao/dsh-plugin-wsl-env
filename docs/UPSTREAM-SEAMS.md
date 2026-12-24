@@ -64,6 +64,7 @@ promoting one to `audit*` is the work when its record says upstream is moving.
 | 25 | Policy Card / `policy-config` writes keep `denyReads`, `socketIsolation`, `interopVisibility` and `maskWindowsDrive` aligned across rows | `src/policy-config.ts`, `src/policy-route.ts` | `test/policy-config.test.mjs`, `test/policy-route.test.mjs`; `probe: peripheral-routes` | — |
 | 26 | Mount-time row order: `workspace-files-*`, `file-reference-wsl`, `fs-routing`, then `index` | `src/index.ts`, `src/fs-routing.ts` | `test/mount-contract.test.mjs`, `test/bundle-mount.test.mjs` | — |
 | 27 | `agentPresets.list` / `remoteExportList` / `readDocument` / `compositionInventory` return the declared metadata and are plain instance methods the row can wrap; `settings/document-updated` for `agent-preset-registry` makes the client re-read the roster | `src/preset-meta.ts` | `test/preset-meta.test.mjs` | — |
+| 28 | `sessionController.agents.resolveAgent` / `resolveObservedAgent` / `presetForObservation` and `agentPresets.presetForSession` / `composedPreset` / `recompose` compose and record a legacy session's target preset before mount | `src/session-modes.ts`, `src/session-mode-seam.ts`, `src/facade-method-stack.ts` | `doctor: session.mode-seam` (live); `test/session-mode-seam.test.mjs`, `test/session-modes.test.mjs`; `probe: session-mode` | [LIMITATIONS.md](LIMITATIONS.md#layer-b-remote-workspaces); `docs/superpowers/probe-runs/2026-12-24-session-mode-repair.md` |
 
 ## Documented, not detected
 

@@ -81,7 +81,7 @@ Notes:
 
 Found it useful? A star helps the next person whose PowerShell keeps fighting back; if something breaks, run `npx -y dsh-plugin-wsl-env --bundle doctor.json` and open an issue with that file — the same invitation closes a READY doctor run, and nothing is collected passively.
 
-**New WSL workspaces default to Layer B.** With the official Execution Host bundle enabled, adding a WSL folder through the normal **Add workspace** flow creates a Layer B workspace (`Standard mode (WSL)`); eligible existing Layer A workspaces are migrated once at first launch. Layer A (`Standard mode (WSL compatible)`) remains for old sessions and as the operator's emergency fallback (`defaultMode: a`). The one-shot migration runs once; skipped or failed workspaces need a manual retry, and rolled-back workspaces can be migrated again from the panel. Ordinary Windows workspaces are not recorded. Without the official bundle the panel shows guidance to enable it while rollback remains available. See [Layer B migration](docs/MIGRATION.md#layer-b-migration).
+**New WSL workspaces default to Layer B.** With the official Execution Host bundle enabled, adding a WSL folder through the normal **Add workspace** flow creates a Layer B workspace (`Standard mode (WSL)`); eligible existing Layer A workspaces are migrated once at first launch. Layer A (`Standard mode (WSL compatible)`) remains the mode of existing Layer A sessions and the operator's emergency fallback (`defaultMode: a`); pre-WSL `standard` sessions are repaired when opened. The one-shot migration runs once; skipped or failed workspaces need a manual retry, and rolled-back workspaces can be migrated again from the panel. Ordinary Windows workspaces are not recorded. Without the official bundle the panel shows guidance to enable it while rollback remains available. See [Layer B migration](docs/MIGRATION.md#layer-b-migration).
 
 ## Using it
 
@@ -93,6 +93,8 @@ Open any WSL distro folder as the workspace, e.g. `\\wsl.localhost\ubuntu\home\y
 - **In-distro GUI terminal**: **New terminal** opens a Linux shell in the matching distro and workspace directory.
 - **Dev-server awareness**: listening ports are surfaced in `DSH_WSL_PORTS` so the model can return clickable localhost URLs (forwarded by WSL 2).
 - **Three permission modes**: `read-only`, `workspace-write` (default), and `danger-full-access`; only `danger-full-access` runs unconfined.
+- **Session-mode markers and legacy-session repair**: the session-header badge, sidebar row, new-session workspace mark and current-session banner show the mode and its provenance, and the **WSL environment** panel shows each workspace's mode, migration state and session-type counts. Pre-WSL `standard` sessions auto-convert when opened to A (`wsl`) or to the B placeholder target (`wsl-exec-host`, requires the official bundle), preserving the session ID, title and history (the header stays `standard`); sessions with a running turn, a missing target, a custom preset or `repairLegacySessions: false` are not rewritten automatically. A custom `remoteWorkspaceStore` is outside B-placeholder detection; see [LIMITATIONS.md](docs/LIMITATIONS.md#layer-b-remote-workspaces).
+- **Default B and approved exceptions are unchanged**: new WSL workspaces still default to Layer B; paths approved through `windowsWorkspaces` (Windows access) and `wslWindowsWorkspaces` (WSL-on-Windows) keep their current types and are not rewritten by legacy-session repair. See [MIGRATION.md](docs/MIGRATION.md#layer-b-migration) and [CONFIGURATION.md](docs/CONFIGURATION.md) for consent and `defaultMode` fallback semantics.
 - **Sidebar control & diagnostics**: use the **WSL environment** panel to inspect per-distro health and adjust sandbox policies; see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
 
 ## Do I need this plugin?
@@ -141,6 +143,7 @@ app level (per process, coordinate-routed)
 ├─ fs-routing: root filesystem (distro UNC -> WSL, drive letters -> host)
 ├─ sandbox-wsl: confines host-plane Git/worktree calls inside the distro
 ├─ auto-preset: binds wsl preset when a session opens a distro folder
+├─ session-modes: classifies sessions/workspaces and repairs pre-WSL sessions on open
 └─ environment-wsl / environment-wsl-config (optional, DSH >= 0.4.0-alpha.1): confined ctx.execHosts handles
 
 wsl preset (per session)

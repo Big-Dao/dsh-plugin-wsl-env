@@ -35,6 +35,41 @@ were part of the record.
   and `503 WORKSPACE_MIGRATION_BUNDLE_UNAVAILABLE` without the official
   bundle. Ordinary Windows workspaces are `notApplicable` and are not
   journaled; WSL handles match case-insensitively.
+- **Session/workspace modes and automatic legacy-session repair.** The new
+  `wsl-session-modes` row (`repairLegacySessions` default `true`) and
+  `wsl-session-modes-route` register the `sessionModes` service, a mode
+  snapshot and a pre-mount repair seam. `GET /api/wsl-env/session-modes`
+  classifies visible workspaces and sessions (Layer A/B, legacy, invalid,
+  Windows local, Windows access, WSL-on-Windows, other, unknown) with
+  per-workspace migration state and per-session repair provenance
+  (`repair.targetAvailable`, `repairSeam`, `revision`); the snapshot does not
+  read each session's full log. Pre-WSL `standard` sessions are converted on
+  open/resolve — to `wsl` for a WSL UNC cwd, or to `wsl-exec-host` for a B
+  placeholder when the official Execution Host bundle is available — by
+  composing the target before mount and appending one `agent-preset/selected`
+  event; the header, session ID, title and history are preserved (the header
+  stays `standard`), and the audit is written to
+  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`.
+  `POST /api/wsl-env/session-modes/repair` (`{sessionId}`) exposes an explicit
+  repair with stable codes `AUTO_REPAIR_DISABLED`, `POLICY_UNAVAILABLE`,
+  `SEAM_UNAVAILABLE`, `SESSION_NOT_FOUND`, `RUNNING`, `TARGET_UNAVAILABLE`,
+  `RESOLVE_FAILED` and `REPAIR_FAILED`. Running turns, missing targets, custom
+  presets, approved Windows-access/WSL-on-Windows exceptions and
+  `repairLegacySessions: false` are not rewritten. B-placeholder detection
+  covers only the default Execution Host store and the legacy
+  remote-workspaces store; a custom `remoteWorkspaceStore` is outside its
+  contract.
+- **Mode indicators and seam diagnostics.** The client shows a session-header
+  badge, sidebar row mark, workspace mark, current-session banner and a
+  workspace/session mode overview in the WSL Environment panel (with en/zh
+  labels and a "legacy converted" provenance suffix); sidebar and panel marks
+  only read the snapshot and never repair. The doctor adds an in-app
+  `session.mode-seam` row (active → ok, inactive → warn, unknown → info), and
+  `pnpm run probe:session-mode` boots a throwaway `DSH_HOME` on the real DSH
+  0.4.0-alpha.1 Host and proves a historical `standard` session reopens with
+  `recorded=wsl`/`composed=wsl` while the header stays `standard`. Validation
+  record: `docs/superpowers/probe-runs/2026-12-24-session-mode-repair.md`; the
+  Windows Desktop UI acceptance remains pending.
 
 ### Changed
 
@@ -43,7 +78,8 @@ were part of the record.
   placeholders through the normal Add workspace flow; `preset-wsl` (`wsl`) is
   relabeled `标准模式（WSL 兼容）` as the Layer A compatibility mode. Eligible
   existing Layer A workspaces are migrated once at first launch, while existing
-  sessions stay Layer A. `defaultMode: a` disables transparent conversion and
+  Layer A sessions stay Layer A (pre-WSL `standard` sessions are repaired when
+  opened; see Added). `defaultMode: a` disables transparent conversion and
   automatic migration, and `autoMigrate: false` disables only the automatic
   batch. The historical "Remote WSL (experimental)" page remains a fallback
   for the 0.4 bundle without the official remote-workspace entry.

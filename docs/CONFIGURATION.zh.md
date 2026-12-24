@@ -13,7 +13,7 @@ profile 设置存放在 `$DSH_HOME/profiles/<name>/cordis.patch.yml`。可以用
 profile 层可以按 `id` 指向顶层行。这一层的插件行包括 `fs-routing`、
 `directory-picker-wsl`、`subprocess-wsl`、`sandbox-wsl`、`wsl-shell-env`、`wsl-preflight`、
 `auto-preset`、`wsl-cwd-prompt`、`wsl-worktree-grants`、`wsl-update-check`、
-`wsl-preset-meta`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-workspace-migration`、`wsl-env-client-host` 和 `preset-wsl`。
+`wsl-preset-meta`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-workspace-migration`、`wsl-session-modes`、`wsl-session-modes-route`、`wsl-env-client-host` 和 `preset-wsl`。
 `wsl-shell`、`wsl-fs` 与 `wsl-doctor-tool` 嵌套在
 `preset-wsl.config.plugins` 内；直接按这些 id 配置的 profile 条目会被忽略，
 并产生 `patch: entry <id> not found` 警告。
@@ -38,8 +38,9 @@ Layer B 现在是 WSL 工作区的默认模式，仍依赖官方 Execution Host 
 时，官方的远程工作区入口负责创建占位和会话，插件的
 「远程 WSL（实验）」入口自动隐藏；启用历史的 0.3.0-rc.4 官方 bundle 时，
 该 bundle 的 `execHostOption` 没有 `createWorkspace`，插件入口作为兼容回退出现。
-未启用官方 bundle 时新 WSL 工作区保持 Layer A，自动迁移不运行；旧会话继续使用
-WSL-ENV 接口（Layer A）。`wsl-workspace-migration` 行仍会挂载：状态路由返回
+未启用官方 bundle 时新 WSL 工作区保持 Layer A，自动迁移不运行；旧 Layer A 会话与
+打开时修复到 A 的 pre-WSL `standard` 会话继续使用 WSL-ENV 接口（Layer A），B 占位
+目标因缺少官方 bundle 不可用。`wsl-workspace-migration` 行仍会挂载：状态路由返回
 `officialBundleAvailable: false`，面板显示启用官方 bundle 的引导，已迁移工作区仍可
 回滚，CLI 队列中的 rollback 请求仍会被消费，retry 请求保留在队列中等待 bundle 可用。
 `environment-wsl-config` 行照常启用，但在 `execHosts`
@@ -292,6 +293,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `wsl-workspace-migration` | `autoMigrate` | `true`（shipped） | 首次启动时自动批量迁移旧 Layer A 工作区；设为 false 只关闭自动批量迁移，新工作区仍创建为 Layer B。该行在官方 bundle 缺失时仍挂载，以保留状态、回滚与请求队列服务。 |
 | | `defaultMode` | `b`（shipped） | `b` 为默认；`a` 是操作员紧急回退，禁用透明转 Layer B 与自动迁移。 |
 | | `remoteWorkspaceStore` | `''`（shipped） | 与 `fs-routing` / `subprocess-wsl` 使用同一官方远程工作区占位仓库路径。 |
+| `wsl-session-modes` | `repairLegacySessions` | `true`（shipped） | 打开/解析旧会话时按 cwd 自动修复 pre-WSL `standard` 会话：WSL UNC 路径 → A（`wsl`），B 占位路径 → B（`wsl-exec-host`，需官方 bundle 可用）；追加一次 `agent-preset/selected`，header 保持 `standard`，会话 ID、标题与历史保留。设为 false 只关闭自动修复：旧会话保持当前模式并显示待修复/自动关闭提示，显式修复 POST 返回 `AUTO_REPAIR_DISABLED`。含自定义/其他 preset、运行中 turn、目标不可用、批准的 Windows 访问/WSL-on-Windows 例外时不会自动改写；自定义 `remoteWorkspaceStore` 不在 B 占位识别契约内。该行同时提供 `sessionModes` 服务与 `session.mode-seam` doctor 行。 |
 | `auto-preset` | `preset` | `wsl` | 会话工作区位于发行版内时绑定的 preset。只有合规的发行版目录，或用户在客户端醒目的同意对话框中明确批准的 Windows 原生目录，才可以使用它；未批准的路径即使注册表选中默认是 `wsl` 也会改用宿主 preset。显式选择的其他非 WSL preset 保持不变。 |
 | | `attempts` | `6` | 绑定 preset 的尝试次数。 |
 | | `retryMs` | `150` | 两次尝试之间的延迟，单位毫秒。 |

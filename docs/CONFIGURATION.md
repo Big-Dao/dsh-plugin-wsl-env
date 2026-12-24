@@ -15,7 +15,7 @@ include `fs-routing`, `directory-picker-wsl`, `subprocess-wsl`, `sandbox-wsl`,
 `wsl-shell-env`,
 `wsl-preflight`, `auto-preset`, `wsl-cwd-prompt`, `wsl-worktree-grants`,
 `wsl-update-check`, `wsl-preset-meta`, `wsl-doctor-command`, `wsl-status`, `wsl-plugin-update`,
-`wsl-policy`, `wsl-workspace-migration`, `wsl-env-client-host`, and `preset-wsl`. The `wsl-shell`, `wsl-fs` and
+`wsl-policy`, `wsl-workspace-migration`, `wsl-session-modes`, `wsl-session-modes-route`, `wsl-env-client-host`, and `preset-wsl`. The `wsl-shell`, `wsl-fs` and
 `wsl-doctor-tool` rows are nested inside `preset-wsl.config.plugins`; a profile
 entry targeting those ids directly is ignored with a `patch: entry <id> not
 found` warning.
@@ -44,8 +44,9 @@ placeholders and Sessions and the plugin's "Remote WSL (experimental)" page
 hides itself. With the historical 0.3.0-rc.4 official bundle, whose
 `execHostOption` has no `createWorkspace`, that page remains as a compatibility
 fallback. Without the official bundle, new WSL workspaces stay on Layer A and
-automatic migration does not run; old Sessions keep using the WSL-ENV interface
-(Layer A). The `wsl-workspace-migration` row still mounts: its status route
+automatic migration does not run; old Layer A Sessions and pre-WSL `standard`
+Sessions repaired to A on open keep using the WSL-ENV interface (Layer A),
+while a B placeholder target is unavailable. The `wsl-workspace-migration` row still mounts: its status route
 answers `officialBundleAvailable: false`, the panel shows guidance to enable
 the official bundle, rollback remains available, queued rollback requests are
 still consumed, and queued retry requests stay queued for a later start. The
@@ -384,6 +385,7 @@ takes no configuration.
 | `wsl-workspace-migration` | `autoMigrate` | `true` (shipped) | Runs the automatic batch migration of old Layer A workspaces once at first launch; `false` disables only that automatic batch, and new workspaces still use Layer B. The row still mounts without the official bundle so status, rollback and the request queue keep working. |
 | | `defaultMode` | `b` (shipped) | `b` is the default; `a` is the operator's emergency fallback and disables transparent conversion to Layer B and automatic migration. |
 | | `remoteWorkspaceStore` | `''` (shipped) | Same official remote-workspace placeholder store path as `fs-routing` / `subprocess-wsl`. |
+| `wsl-session-modes` | `repairLegacySessions` | `true` (shipped) | When a session is opened/resolved, automatically repairs pre-WSL `standard` sessions by cwd: WSL UNC path → A (`wsl`), B placeholder path → B (`wsl-exec-host`, requires the official bundle); appends one `agent-preset/selected`, keeps the header at `standard`, and preserves the session ID, title and history. `false` disables only automatic repair: legacy sessions keep their current mode and show pending/auto-repair-off hints, and an explicit repair POST answers `AUTO_REPAIR_DISABLED`. Custom/other presets, running turns, unavailable targets and approved Windows-access/WSL-on-Windows exceptions are not rewritten; a custom `remoteWorkspaceStore` is outside B-placeholder detection. The row also provides the `sessionModes` service and the `session.mode-seam` doctor row. |
 | `auto-preset` | `preset` | `wsl` | Preset to bind when a session workspace is inside a distro. Only an eligible distro directory, or a native Windows directory explicitly approved by the user in the client's prominent consent dialog, may use it; unapproved paths are rewritten to the host preset even when the registry's selected default is `wsl`. Explicit non-WSL choices are preserved. |
 | | `attempts` | `6` | Number of attempts to bind the preset. |
 | | `retryMs` | `150` | Delay between attempts, in milliseconds. |

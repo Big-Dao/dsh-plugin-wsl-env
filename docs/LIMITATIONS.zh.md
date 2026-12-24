@@ -437,21 +437,36 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   路由与守卫，不再自带这些官方通用行。新版官方 bundle 自带远程工作区入口，
   插件「远程 WSL（实验）」侧栏入口会自动隐藏；旧版 rc.4 bundle 没有该入口时，
   插件入口作为兼容回退出现。未启用官方 bundle 时新 WSL 工作区保持 Layer A，
-  自动迁移不运行；旧会话继续使用 WSL-ENV 接口（Layer A）。迁移行仍会挂载以保留状态、
+  自动迁移不运行；旧 Layer A 会话与打开时修复到 A 的 pre-WSL `standard` 会话继续
+  使用 WSL-ENV 接口（Layer A），B 占位目标在缺少官方 bundle 时不可用。迁移行仍会挂载以保留状态、
   回滚与请求队列：`officialBundleAvailable: false` 会显示在状态中，面板给出启用官方
   bundle 的引导，已迁移工作区仍可回滚，retry 请求留在队列中等待 bundle 可用。
   一个会话不混用两个执行面。
-- **迁移是一次性的，且不改写已有会话。** 它只改写默认环境的目录资源；session log、
-  header 与 `agentPreset` 仍是 Layer A，旧 Layer A 会话继续使用其 Layer A provider。
-  旧会话可能在下一个 turn 把新占位目录视为额外目录，这是已知副作用，而不是二次迁移。
-  只有至少包含一个 WSL UNC 目录资源的工作区才进入迁移判定；普通 Windows 工作区归为
-  `notApplicable`，不写入 journal，也不计入 doctor/面板告警。`wsl-<distro>` handle 按
-  大小写不敏感匹配到注册的规范 handle（精确匹配优先，多个歧义变体明确跳过）。
-- **早于 WSL 预设的 `standard` 会话保持原样，不属于 Layer A**。这类会话的 header 为
-  `agentPreset: standard`，即使 cwd 是 WSL UNC 路径也不会被迁移或回滚改写；它们仍可能
-  触发宿主 `standard` 预设对 WSL UNC 的 sandbox 错误（例如
-  `GetNamedSecurityInfoW failed (Win32 1)`）。这类历史会话需要新建会话；本次设计不
-  重写它们。
+- **迁移是一次性的，且工作区迁移本身不改写已有会话。** 它只改写默认环境的目录资源；
+  session log、header 与 `agentPreset` 保持不变，旧 Layer A 会话继续使用其 Layer A
+  provider。pre-WSL `standard` 会话的自动修复由 `session-modes` 服务在打开/解析时单独
+  完成（见下条），不是工作区迁移。旧会话可能在下一个 turn 把新占位目录视为额外目录，
+  这是已知副作用，而不是二次迁移。只有至少包含一个 WSL UNC 目录资源的工作区才进入
+  迁移判定；普通 Windows 工作区归为 `notApplicable`，不写入 journal，也不计入
+  doctor/面板告警。`wsl-<distro>` handle 按大小写不敏感匹配到注册的规范 handle
+  （精确匹配优先，多个歧义变体明确跳过）。
+- **早于 WSL 预设的 `standard` 会话在打开时自动修复。** header 仍为
+  `agentPreset: standard` 的旧会话在打开/解析时由预挂载 seam 在 agent 挂载前组合目标
+  preset：WSL UNC 路径 → `wsl`（A），B 占位路径 → `wsl-exec-host`（B，需官方
+  Execution Host bundle 可用）。修复追加一次 `agent-preset/selected` 事件，header
+  保持 `standard`，会话 ID、标题与历史保留；转换审计写入
+  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`。以下情况不自动
+  改写：运行中 turn；目标不可用（preset 缺失，或 B 的官方 bundle 未启用）；自定义/其他
+  preset；`windowsWorkspaces` 批准的 Windows 访问与 `wslWindowsWorkspaces` 批准的
+  WSL-on-Windows 路径；`repairLegacySessions: false` 的关闭状态。未修复或修复失败时，
+  它们仍可能触发宿主 `standard` 预设对 WSL UNC 的 sandbox 错误（例如
+  `GetNamedSecurityInfoW failed (Win32 1)`）；待修复/失败状态显示在界面，恢复与诊断见
+  [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
+- **自定义 `remoteWorkspaceStore` 不在模式识别契约内。** B 占位路径识别只覆盖默认
+  Execution Host store（`$DSH_HOME/data/client-ui-exec-host/workspaces/<16位十六进制>/<名称>`）
+  与旧版 `$DSH_HOME/remote-workspaces/` 只读兼容 store。配置了自定义 store 时，其中的
+  B 会话可能被错误分类（例如当作 `invalid` 并指向宿主目标），自动修复不保证正确；
+  依赖自动修复时请保留默认或兼容 store。
 - **Electron Node ↔ Linux Node V8 兼容由默认配置处理**：未配置时 rc.4
   `dsh-exec-host` 的 `node:v8` 帧可能因 Windows Electron Host 与官方 Linux
   Node V8 不一致而失败。插件提供 `environment-wsl-config.daemonRuntime:

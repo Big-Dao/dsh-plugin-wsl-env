@@ -28,6 +28,8 @@ this page is the quick tour.
 | `./status` | the `wsl-status` row | the sidebar panel's route over `/api`: installed distros, one distro's quick doctor, `?distro=<name>&full=1` for full read-only diagnosis, and an explicit `POST` for `--fix-owned` plugin-state repair; the last result persists across reloads and running distros' stored results refresh in the background; `DELETE` clears one stored result (`?distro=<name>`) or every result without probing a distro |
 | `./plugin-update` | the `wsl-plugin-update` row | the panel's version and upgrade route over `/api`: installed/running plugin versions, the newest installable stable release and its compatibility, and the confirmed one-click `updateBundle` action |
 | `./policy-route` | the `wsl-policy` row | the panel's security and cache policy route over `/api`: reads and non-destructively updates the active profile's `cordis.patch.yml` (`writableRoots`, `denyReads`, sandbox posture) and probes distro toolchain caches on request |
+| `./session-modes` | the `sessionModes` service | the session/workspace mode snapshot and the pre-mount repair seam for pre-WSL sessions; exports `SessionModesService`, `SessionModesSnapshot`, `SessionModeRepairError`, … |
+| `./session-modes-route` | the `wsl-session-modes-route` row | the `GET /api/wsl-env/session-modes` snapshot route and the `POST /api/wsl-env/session-modes/repair` explicit repair route |
 | `./paths` | `uncToPosix`, `toLinuxPath`, `toWorldPath`, … | the coordinate mappers |
 | `./sandbox-provider` | `WslSandboxProvider` | root-plane `ctx.sandbox` provider delegating host drive roots to the shipped `LocalSandboxProvider` and returning distro-side `bwrap` profiles for distro UNC workspaces |
 | `./worktree-grants` | the `wsl-worktree-grants` row | registers a linked worktree's shared `.git` directory as an extra writable root for WSL sessions via `ctx.sandboxPolicy` |
@@ -51,3 +53,94 @@ adds the official New Session host option over these providers.
 
 Stability: tool names and error codes are API (docs/MIGRATION.md); the
 runtime rows' config keys are documented in docs/CONFIGURATION.md.
+
+## Session and workspace modes
+
+`./session-modes` provides the `sessionModes` service; `./session-modes-route`
+registers the two routes below. Both are served over the host's authenticated
+connection channel, and every response carries `cache-control: no-store`.
+
+### `GET /api/wsl-env/session-modes`
+
+Success returns `{ ok: true, ...snapshot }` (`version` is currently `1`). The
+snapshot is built from the workspace registry, the session list/headers,
+migration status and the conversion audit; it does not read every session's
+full log.
+
+- `revision`: a SHA-256 over `officialBundleAvailable`, `autoRepair`,
+  `policyAvailable`, `repairSeam`, `workspaces` and `sessions`; `generatedAt`
+  is not part of it, so `revision` can stay unchanged when only the time
+  changes. `generatedAt` is when the snapshot was produced.
+- `officialBundleAvailable`: whether the official Execution Host bundle is
+  available (it decides whether the B target is available).
+- `autoRepair`: the effective `wsl-session-modes.repairLegacySessions` value.
+- `policyAvailable`: whether the `wslAccessPolicy` service (provided by
+  `auto-preset`) is readable; when false, the snapshot does not promise
+  A/host repairs that need the access policy.
+- `repairSeam`: `{ state, reason }`, with `state` `active`, `inactive` or
+  `unknown`; this is host-process seam state the standalone doctor CLI cannot
+  see.
+- `workspaces`: an array of `{ workspaceId, title, mode, tags, migration:
+  { state, reason? }, sessionCount }`. `mode` is `wsl-a`, `wsl-b`, `windows`,
+  `mixed` or `unknown`; `tags` is a subset of `multi-directory`,
+  `windows-access`, `wsl-on-windows`, `bundle-unavailable`;
+  `migration.state` is a migration journal state or
+  `not-needed`/`no-record`/`not-applicable`.
+- `sessions`: an array of `{ sessionId, workspaceId?, workspaceMode?,
+  workspaceMigration?, type, preset?, mismatch, repair }`. `type` is `wsl-b`,
+  `wsl-a`, `legacy-wsl-a`, `legacy-wsl-b`, `invalid`, `windows-access`,
+  `wsl-on-windows`, `windows`, `other` or `unknown`; `preset` is the
+  recorded/effective preset; `mismatch` means an A session in a B workspace or
+  a B session in an A workspace.
+- `repair`: `{ needed, target?, targetAvailable, state, from?, at?, reason? }`.
+  `target` is `wsl-a`, `wsl-b` or `host`; `targetAvailable` means the target
+  preset resolves and, for B, the official bundle is available; `state` is
+  `none`, `pending`, `converted` or `failed` (the type declaration also allows
+  `running`, but neither the snapshot nor the repair response currently
+  returns it; an in-flight repair is tracked separately by the client). The
+  snapshot derives these states from the final classification and the
+  conversion audit. `from` is the preset recorded in the header, `at` is the
+  audit timestamp and `reason` is the optional recorded/failure reason.
+- A missing service answers 404 and a failed snapshot answers 500; an error
+  response is `{ ok: false, error }`.
+
+### `POST /api/wsl-env/session-modes/repair`
+
+The body must be a JSON object (`application/json`) whose `sessionId` is a
+non-empty string; otherwise the route answers 400. The service resolves the
+session through the real resolution path (the same path as opening the
+session), then derives the result from the final classification and audit.
+
+Success answers 200: `{ ok: true, repaired, type, repair, reason? }`.
+
+- `repaired` is a boolean; the current implementation always returns `true`
+  on success (whether an event was appended or the session needed no repair).
+  Use `repair.state` and `type` to see whether a conversion happened.
+- `type` is the final classification and `repair` has the snapshot shape; when
+  `repair.reason` exists, the top-level `reason` mirrors the same value
+  (optional).
+- Statuses and error shapes: an error response is normally
+  `{ ok: false, error }`; a session-repair error raised through
+  `SessionModeRepairError` also carries a stable `code`. 400: the body is not
+  a JSON object with a non-empty `sessionId`. 404: the service is unavailable,
+  or `SESSION_NOT_FOUND` (the resolver reports `session/not-found`). 409:
+  `RUNNING` (the session has an open turn). 503: the service lacks
+  `repairSession`, or one of these stable codes: `AUTO_REPAIR_DISABLED`
+  (`repairLegacySessions: false`), `POLICY_UNAVAILABLE` (`wslAccessPolicy`
+  unavailable), `SEAM_UNAVAILABLE` (the repair seam is not installed or
+  `resolveAgent` is unavailable), `RESOLVE_FAILED` (resolution failed or
+  returned no header), `TARGET_UNAVAILABLE` (the target preset is missing or B
+  lacks the official bundle), `REPAIR_FAILED` (no recorded preset, or the
+  session still needs repair after resolution). 500: an unexpected error.
+  The 400, the service-unavailable 404, the 500 and the 503 for a service
+  without `repairSession` carry no stable `code`.
+- When a conversion happens, the repair only appends one
+  `agent-preset/selected` event through the `session-modes` seam and writes the
+  conversion audit
+  (`$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`); it does
+  not rewrite the header or session log. Running turns, unavailable targets,
+  custom presets and approved Windows-access/WSL-on-Windows exceptions are
+  not rewritten automatically; a custom `remoteWorkspaceStore` is outside
+  B-placeholder detection. See
+  [LIMITATIONS.md](LIMITATIONS.md#layer-b-remote-workspaces) for boundaries and
+  [DIAGNOSTICS.md](DIAGNOSTICS.md) for diagnosis.

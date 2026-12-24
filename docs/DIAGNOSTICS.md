@@ -191,11 +191,13 @@ When `--fix` runs without `--fix-owned`, confirmed reversible system fixes also
 cover `fix.linger` (`loginctl enable-linger` when systemd is PID 1) alongside
 `fix.git-trust`.
 
-One check is surface-dependent by construction: `session.preset-seam` reports
-whether `auto-preset` could wrap the host's `agents.createSession` in this
-process. That is host-process state, so the standalone CLI cannot see it; the
-command, the panel and the model tool merge the row in. A missing row in a CLI
-report means "not observable from a subprocess", not "the seam is fine".
+Two checks are surface-dependent by construction: `session.preset-seam` reports
+whether `auto-preset` could wrap the host's `agents.createSession`, and
+`session.mode-seam` reports whether `session-modes` has wrapped
+`agents.resolveAgent`, `resolveObservedAgent` and `presetForObservation`. Both
+are host-process state, so the standalone CLI cannot see them; the command, the
+panel and the model tool merge the rows in. A missing row in a CLI report means
+"not observable from a subprocess", not "the seam is fine".
 
 `peers.versions` is surface-dependent for the same reason: it asks which peer
 copies this process loads. The host runtime projects a linked plugin's declared
@@ -292,6 +294,27 @@ Class legend:
 The agent's structured FS reasons (`notfound`, `notdir`, `perm`, `loop`,
 `stale`, `io`) map onto the codes above at `lib/fsio-agent.js`; the wire
 dialect itself is [AGENT-PROTOCOL-V7.md](AGENT-PROTOCOL-V7.md).
+
+## Legacy session repair
+
+The `wsl-session-modes` row classifies every visible workspace (A/B/Windows/mixed) and session (A/B, pre-WSL legacy, needs repair, Windows access, WSL-on-Windows, Windows local, other, unknown), and when a pre-WSL `standard` session is opened/resolved it composes its target preset before the agent mounts: WSL UNC → `wsl` (A), B placeholder → `wsl-exec-host` (B, requires the official bundle). The snapshot (`GET /api/wsl-env/session-modes`, fields in [API.md](API.md#session-and-workspace-modes)) exposes each session's `repair` provenance (`needed`, `target`, `targetAvailable`, `state`, `from`/`at`/`reason`) and `repairSeam`; the UI markers and troubleshooting read from it.
+
+The conversion audit lives at `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json` (`version` 1; per session ID it records `fromPreset?`, `toPreset`, `mode` (`wsl-a`/`wsl-b`/`host`), `state` (`converted`/`failed`), `reason?`, `updatedAt`; written atomically). An unsupported version or unreadable file is treated as no audit. If a conversion succeeds but the audit cannot be written, the log carries a warning and the snapshot cannot show the `converted` provenance (the session is already valid and no longer needs repair).
+
+The `session.mode-seam` check is appended by the in-app surfaces: active → ok, inactive → warn (with the remedy to update the plugin/host and restart), unknown → info; the standalone CLI cannot see the seam inside the host process, and a missing row does not mean the seam is fine.
+
+### Common failures
+
+| Observation | Meaning | Action |
+|---|---|---|
+| `repairSeam.state` is `inactive`; doctor `session.mode-seam` is warn | The host's `sessionController.agents` exposes no `resolveAgent`/`resolveObservedAgent`/`presetForObservation`, wrapping failed, or the `session-modes` row was disposed | Update the plugin/host so the seam exists, then restart; the repair POST answers `SEAM_UNAVAILABLE` |
+| `repairSeam.state` is `unknown`; doctor is info | The `session-modes` row has not mounted in this process | Confirm the profile loads the plugin row; not seeing it from the standalone CLI is expected |
+| `policyAvailable: false` | The `wslAccessPolicy` service (provided by `auto-preset`) is unavailable, so access exceptions and the host preset cannot be decided | Restore the `auto-preset` row and restart; the repair POST answers `POLICY_UNAVAILABLE` and legacy sessions are not rewritten |
+| `repair.targetAvailable: false` or `repair.state: failed` | The target preset is missing, or B is unavailable because the official Execution Host bundle is not enabled; `reason` names the cause (for example `B unavailable: official Execution Host bundle is not enabled`) | Enable the official bundle or load the target preset; the repair POST answers `TARGET_UNAVAILABLE` |
+| The repair POST answers `RUNNING` (409) | The session has an open turn; the repair does not switch a running turn | Reopen or retry after the turn ends |
+| `autoRepair: false`; the repair POST answers `AUTO_REPAIR_DISABLED` | `repairLegacySessions: false` (kill switch) | Restore `true` and restart; meanwhile legacy sessions show pending/auto-repair-off hints |
+| The repair POST answers `SESSION_NOT_FOUND`, `RESOLVE_FAILED` or `REPAIR_FAILED` | The session does not exist, resolution failed or returned no header, or it still needs repair after resolution | Check that the session still exists, the target preset, and the host logs |
+| The session is valid but `repair.state` is `none` with no "legacy converted" provenance | The conversion audit is missing or could not be written (the log has a `session-modes` warning) | Check the directory and permissions of `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`; an already valid session is not repaired again |
 
 ## When the doctor is green but a call still fails
 

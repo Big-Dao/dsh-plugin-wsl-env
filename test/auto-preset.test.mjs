@@ -35,7 +35,7 @@ const HOST_UNC = "C:\\Users\\you\\proj";
  * listener, the preset switches, the create-session wrapper's calls, and the
  * disposers; the `settings` edge is inert (optional at this layer).
  * @param {{ composed?: string, select?: (agent: unknown, preset: string) => Promise<string>, controller?: FakeFacade | null, hasDefault?: boolean, defaultThrows?: boolean, sessionController?: boolean, settings?: { describe: () => Array<{ ns: string, value?: unknown }> }, liveAgents?: any[], logger?: boolean, inspectThrows?: boolean, defaultId?: string, registryDefault?: string }} [options] - the composed preset, the switch's answer, the session controller's `agents` facade (null for none), and the mount-time seams.
- * @returns {{ ctx: Record<string, unknown>, warns: string[], switches: Array<[string, string]>, handlers: Record<string, (payload: unknown) => void>, calls: Array<Record<string, unknown>>, disposers: Array<() => void>, dispose: () => void, agents: FakeFacade }}
+ * @returns {{ ctx: Record<string, unknown>, warns: string[], switches: Array<[string, string]>, handlers: Record<string, (payload: unknown) => void>, calls: Array<Record<string, unknown>>, disposers: Array<() => void>, dispose: () => void, agents: FakeFacade, provided: Record<string, any> }}
  */
 const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true, defaultThrows = false, sessionController = true, settings, liveAgents = [], logger = true, inspectThrows = false, defaultId = "standard", registryDefault = "standard" } = {}) => {
   /** @type {string[]} */
@@ -50,6 +50,8 @@ const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true,
   const disposers = [];
   /** @type {Array<() => void>} */
   const effectCleanups = [];
+  /** @type {Record<string, any>} */
+  const provided = {};
   /** @type {FakeFacade} */
   const agents = controller === undefined
     ? {
@@ -97,6 +99,12 @@ const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true,
       handlers[event] = listener;
       return () => true;
     },
+    provide: (/** @type {string} */ name, /** @type {unknown} */ value) => {
+      provided[name] = value;
+    },
+    // The fake has no Cordis service store, so the takeover helper always sees
+    // a free name and registers the provision immediately.
+    reflect: { get: () => undefined },
     agentPresets,
     inject: (/** @type {string[]} */ names, /** @type {(scope: Record<string, unknown>) => void} */ callback) => {
       if (Array.isArray(names) && names.includes("settings") && settings !== undefined) {
@@ -127,6 +135,7 @@ const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true,
       for (const cleanup of effectCleanups.splice(0)) cleanup();
     },
     agents,
+    provided,
   };
 };
 
@@ -956,6 +965,43 @@ await check("disposing the row stops an in-flight select retry loop", async () =
   await new Promise((resolve) => setTimeout(resolve, 120));
   assert.equal(attempts, 1, "no retry select runs after disposal");
   assert.equal(harness.warns.some((line) => /could not bind preset/u.test(line)), false, "a disposed loop reports no final failure");
+});
+
+await check("auto-preset provides the shared access-policy service with current lists", async () => {
+  const windows = ["C:\\Users\\you\\win"];
+  const approved = ["C:\\Users\\you\\approved"];
+  const harness = fakeCtx({ controller: {}, defaultId: "standard" });
+  await apply(/** @type {never} */ (harness.ctx), {
+    preset: "wsl",
+    windowsWorkspaces: windows,
+    wslWindowsWorkspaces: approved,
+  });
+  const policy = harness.provided.wslAccessPolicy;
+  assert.ok(policy !== undefined, "the row provides the shared service");
+  assert.deepEqual(policy.windowsWorkspaces(), windows);
+  assert.deepEqual(policy.wslWindowsWorkspaces(), approved);
+  assert.equal(policy.wslPresetId(), "wsl");
+  assert.equal(policy.hostPresetId(), "standard");
+});
+
+await check("the shared access-policy service reads volatile lists at call time", async () => {
+  /** @type {readonly string[]} */
+  let windows = [];
+  /** @type {readonly string[]} */
+  let approved = [];
+  const harness = fakeCtx({ controller: {}, defaultId: "standard" });
+  await apply(/** @type {never} */ (harness.ctx), {
+    windowsWorkspaces: { get: () => windows },
+    wslWindowsWorkspaces: { get: () => approved },
+  });
+  const policy = harness.provided.wslAccessPolicy;
+  assert.ok(policy !== undefined, "the row provides the shared service");
+  assert.deepEqual(policy.windowsWorkspaces(), [], "no recorded Windows-access directory yet");
+  assert.deepEqual(policy.wslWindowsWorkspaces(), [], "no recorded WSL consent yet");
+  windows = [DISTRO_UNC];
+  approved = [HOST_UNC];
+  assert.deepEqual(policy.windowsWorkspaces(), [DISTRO_UNC], "the getter follows a sidebar edit");
+  assert.deepEqual(policy.wslWindowsWorkspaces(), [HOST_UNC], "and the consent list follows the same record");
 });
 
 summary("auto-preset");

@@ -542,6 +542,7 @@ test("auto-preset createSession wrapper restores prototype on nested Cordis prox
   assert.equal(rawFacade.createSession, topWrapper, "out-of-order old row unload leaves live wrapper identity intact");
   assert.deepEqual(await proxiedAgents.createSession({ cwd: DISTRO_UNC, reusable: () => true }), { agentPreset: "wsl" });
   assert.equal(autoPresetSeam().state, "active");
+  assert.notEqual(ctx.get("wslAccessPolicy"), undefined, "the replacement row lands the shared service once the old provision releases");
 
   await rowV2.dispose();
   assert.equal(Object.hasOwn(rawFacade, "createSession"), false, "own shadow property deleted after last disposer");
@@ -549,6 +550,7 @@ test("auto-preset createSession wrapper restores prototype on nested Cordis prox
   assert.equal(leftoverPluginSymbols(rawFacade).length, 0);
   assert.deepEqual(await proxiedAgents.createSession({ cwd: DISTRO_UNC, reusable: () => true }), { agentPreset: undefined }, "unwrapped method leaves preset untouched");
   assert.equal(autoPresetSeam().state, "inactive");
+  assert.equal(ctx.get("wslAccessPolicy"), undefined, "the last auto-preset row releases the shared service");
 });
 
 test("auto-preset cross-module HMR never invokes a disposed older module's closure again", async () => {
@@ -588,6 +590,11 @@ test("auto-preset cross-module HMR never invokes a disposed older module's closu
         logger: { warn: () => {}, debug: () => {} },
         agents: { list: () => [] },
         on: () => () => true,
+        // The row now provides the shared access-policy service. This minimal
+        // mock has no service store, so the takeover helper registers it
+        // immediately; `provide` is a no-op for the same reason.
+        reflect: { get: () => undefined },
+        provide: (/** @type {string} */ _name, /** @type {unknown} */ _value) => undefined,
         get agentPresets() {
           if (isOld) {
             oldCtxReads += 1;

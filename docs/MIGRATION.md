@@ -166,8 +166,9 @@ serving existing sessions and is the operator's emergency fallback.
 - **A/B mismatch is marked, not converted**: a valid A session (`wsl`) in a
   B-typed workspace, or a valid B session (`wsl-exec-host`) in an A-typed
   workspace, keeps its preset; the snapshot reports `mismatch: true` and the
-  client marks the A/B mismatch on the session-header badge, sidebar row and
-  current-session banner. The workspace type is not a repair input; repair
+  client shows the A/B mismatch visibly in the session-header badge and
+  current-session banner and exposes it on the sidebar row through its
+  accessible label/tooltip. The workspace type is not a repair input; repair
   follows only the session cwd and current preset (matrix above).
 - **Not rewritten automatically**: running turns; unavailable targets (the
   target preset is missing, or B lacks the official bundle); custom/other

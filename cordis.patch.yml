@@ -439,15 +439,19 @@
     # before it.
     - id: wsl-workspace-migration-route
       name: 'dsh-plugin-wsl-env/workspace-migration-route'
-    # Read-only session/workspace mode snapshot service. It classifies from the
-    # existing Host services and the shared wslAccessPolicy; it never converts a
-    # session. The repair seam and POST are added by the next task.
+    # Session/workspace mode snapshot and automatic repair service. It
+    # classifies from the existing Host services and the shared
+    # wslAccessPolicy; reading the snapshot never converts a session. The
+    # repair seam composes the target before the agent mounts and converts an
+    # invalid session with one selection event plus the conversion audit.
+    # `repairLegacySessions: false` disables both automatic repair and the
+    # explicit repair POST.
     - id: wsl-session-modes
       name: 'dsh-plugin-wsl-env/session-modes'
       config:
         repairLegacySessions: true
-    # Status endpoint for workspace/session modes; the repair POST is added by
-    # the next task. Both endpoints resolve the service lazily.
+    # Snapshot and explicit repair endpoints for workspace/session modes; both
+    # handlers resolve the service lazily.
     - id: wsl-session-modes-route
       name: 'dsh-plugin-wsl-env/session-modes-route'
     - id: exec-host-workspace-guard

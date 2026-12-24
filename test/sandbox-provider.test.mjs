@@ -225,6 +225,8 @@ check("sandbox-wsl enforces maskWindowsDrive, socketIsolation, and denyReads and
 
 check("Layer B placeholder confines bare wsl.exe shell launch while refusing host binaries and wsl --exec", async () => {
   const { isWslTerminalShellLaunch } = await import("../lib/sandbox-provider.js");
+  assert.equal(isWslTerminalShellLaunch([]), false, "an empty argv names no program");
+  assert.equal(isWslTerminalShellLaunch([""]), false, "an empty program name is not wsl.exe");
   assert.equal(isWslTerminalShellLaunch(["wsl.exe"]), true);
   assert.equal(isWslTerminalShellLaunch(["C:\\Windows\\System32\\wsl.exe", "-i"]), true);
   assert.equal(isWslTerminalShellLaunch(["powershell.exe", "-NoLogo"]), false);

@@ -66,28 +66,59 @@ async function parseReport(path, knownModules, rootDir, libDirectory) {
       else resolve(data ?? []);
     });
   });
-  /** @type {Map<string, { file: string, line: number, branch: number, function: number }>} */
-  const rows = new Map();
-  /** @param {{ hit: number, found: number }} block @returns {number} percentage. */
-  const percent = (block) => (block.found === 0 ? 100 : (block.hit / block.found) * 100);
+  /** @type {Map<string, { file: string, lines: Map<number, number>, branches: Map<string, number>, functions: Map<string, number> }>} */
+  const merged = new Map();
+  /** @param {Map<string, number>} map @param {string} key @param {number} value @returns {void} */
+  const raise = (map, key, value) => { map.set(key, Math.max(map.get(key) ?? 0, value)); };
   for (const entry of entries) {
     // lcov records name a path, not necessarily a shipped lib/ module: a
     // same-named test helper or an unrelated directory must not satisfy a
     // module's row. Resolve each record and keep only files inside lib/.
     const name = relative(libDirectory, resolve(rootDir, entry.file.replace(/\\/gu, "/"))).replace(/\\/gu, "/");
     if (!knownModules.has(name)) continue;
-    // Two records for one basename (a `lib/` module and a same-named test
-    // helper, say) would silently overwrite each other; the first wins and
-    // the collision is named rather than averaged.
-    if (rows.has(name)) {
-      console.error(`coverage-gate: two lcov records for ${name} (${rows.get(name)?.file} and ${entry.file}); keeping the first`);
-      continue;
+    // Node's test runner can emit one lcov record per test worker for the
+    // same shipped module, each carrying only the lines/branches/functions
+    // that worker executed. Merge them by identity: taking the first record
+    // alone under-reports coverage and fails modules that are in fact covered.
+    let acc = merged.get(name);
+    if (acc === undefined) {
+      acc = { file: entry.file, lines: new Map(), branches: new Map(), functions: new Map() };
+      merged.set(name, acc);
     }
+    for (const detail of entry.lines.details ?? []) raise(acc.lines, String(detail.line), detail.hit);
+    // Node numbers `block` sequentially across the branch points a worker
+    // actually reached, so the same branch gets different block ids in
+    // different worker records. Identify a branch by its line, its ordinal
+    // among that line's blocks and its outcome instead.
+    /** @type {Map<number, number[]>} */
+    const blocksByLine = new Map();
+    for (const detail of entry.branches.details ?? []) {
+      const blocks = blocksByLine.get(detail.line) ?? [];
+      if (!blocks.includes(detail.block)) blocks.push(detail.block);
+      blocksByLine.set(detail.line, blocks);
+    }
+    for (const blocks of blocksByLine.values()) blocks.sort((a, b) => a - b);
+    for (const detail of entry.branches.details ?? []) {
+      const ordinal = blocksByLine.get(detail.line)?.indexOf(detail.block) ?? 0;
+      raise(acc.branches, `${detail.line}:${ordinal}:${detail.branch}`, typeof detail.taken === "number" ? detail.taken : 0);
+    }
+    for (const detail of entry.functions.details ?? []) raise(acc.functions, `${detail.name}:${detail.line}`, detail.hit);
+  }
+  /** @param {Map<string, number>} map @returns {number} percentage of entries hit at least once. */
+  const percent = (map) => {
+    if (map.size === 0) return 100;
+    let hit = 0;
+    for (const count of map.values()) if (count > 0) hit += 1;
+    return (hit / map.size) * 100;
+  };
+  /** @type {Map<string, { file: string, line: number, branch: number, function: number }>} */
+  const rows = new Map();
+  for (const [name, acc] of merged) {
     rows.set(name, {
-      file: entry.file,
-      line: percent(entry.lines),
-      branch: percent(entry.branches),
-      function: percent(entry.functions),
+      file: acc.file,
+      line: percent(acc.lines),
+      branch: percent(acc.branches),
+      function: percent(acc.functions),
     });
   }
   return rows;

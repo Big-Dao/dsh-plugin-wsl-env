@@ -203,7 +203,6 @@ function raceTimeoutAbort<T>(operation: Promise<T>, signal: AbortSignal | undefi
     timer = setTimeout(() => {
       finish(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)));
     }, timeoutMs);
-    timer.unref?.();
     signal?.addEventListener("abort", onAbort, { once: true });
     operation.then(
       (value) => finish(() => resolve(value)),

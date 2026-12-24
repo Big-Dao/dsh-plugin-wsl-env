@@ -184,8 +184,8 @@ test("the real WorkspaceRegistry writes migration resources and restores rollbac
             workspaceId: "ws-2",
             environmentId: "env-2",
             title: "migrated-local",
-            before: [{ kind: "dir", path: realpathSync(localProject) }],
-            after: [{ kind: "dir", path: realpathSync(localPlaceholder) }],
+            before: [{ kind: "dir", path: realpathSync.native(localProject) }],
+            after: [{ kind: "dir", path: realpathSync.native(localPlaceholder) }],
             state: "migrated",
             updatedAt: "2026-12-24T00:00:00.000Z",
           },
@@ -211,7 +211,7 @@ test("the real WorkspaceRegistry writes migration resources and restores rollbac
       assert.equal(entry.remoteCwd, "/home/u/project");
       assert.ok(entry.after !== undefined);
       const after = registry.environments.get(/** @type {any} */ ("env-1"));
-      assert.deepEqual(after.resources, [{ kind: "dir", path: realpathSync(entry.after[0]?.path ?? "") }], "the real registry stores the placeholder resource");
+      assert.deepEqual(after.resources, [{ kind: "dir", path: realpathSync.native(entry.after[0]?.path ?? "") }], "the real registry stores the placeholder resource");
       const listed = registry.list().map((/** @type {any} */ workspace) => ({
         id: String(workspace.id),
         title: workspace.title,
@@ -224,7 +224,7 @@ test("the real WorkspaceRegistry writes migration resources and restores rollbac
 
       assert.equal(await rollbackWorkspaceMigration(runtime, "ws-2", { paths, now }), true);
       const restored = registry.environments.get(/** @type {any} */ ("env-2"));
-      assert.deepEqual(restored.resources, [{ kind: "dir", path: realpathSync(localProject) }], "rollback restores the workspace's default environment resources");
+      assert.deepEqual(restored.resources, [{ kind: "dir", path: realpathSync.native(localProject) }], "rollback restores the workspace's default environment resources");
       assert.equal(readMigrationJournal(paths.state)?.entries["ws-2"]?.state, "rolledBack");
     } finally {
       await close();

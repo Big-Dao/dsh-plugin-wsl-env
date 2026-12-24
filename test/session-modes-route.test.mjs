@@ -113,3 +113,43 @@ test("POST repair delegates a valid body and maps stable codes", async () => {
   assert.equal((await handlers.repair(post({ sessionId: "running" }))).status, 409);
   assert.equal((await handlers.repair(post({}))).status, 400);
 });
+
+test("GET reports a failing snapshot and POST distinguishes a missing repair method", async () => {
+  const failing = createSessionModesHandlers(() => ({
+    snapshot: async () => { throw new Error("snapshot exploded"); },
+    repairSession: async () => repairOutcome,
+  }));
+  const failedGet = await failing.get();
+  assert.equal(failedGet.status, 500);
+  assert.deepEqual(await failedGet.json(), { ok: false, error: "snapshot exploded" });
+
+  const snapshotOnly = createSessionModesHandlers(() => /** @type {any} */ ({ snapshot: async () => snapshot }));
+  const repair = (/** @type {unknown} */ body) => new Request("http://localhost/api/wsl-env/session-modes/repair", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const missing = await snapshotOnly.repair(repair({ sessionId: "s1" }));
+  assert.equal(missing.status, 503);
+  assert.equal((/** @type {any} */ (await missing.json())).error, "session mode repair is unavailable");
+});
+
+test("POST repair rejects a non-JSON content type, malformed JSON and non-object bodies as bad requests", async () => {
+  const handlers = createSessionModesHandlers(() => ({
+    snapshot: async () => snapshot,
+    repairSession: async () => repairOutcome,
+  }));
+  const rawPost = (/** @type {string} */ contentType, /** @type {string} */ body) => new Request("http://localhost/api/wsl-env/session-modes/repair", {
+    method: "POST",
+    headers: { "content-type": contentType },
+    body,
+  });
+  const wrongType = await handlers.repair(rawPost("text/plain", JSON.stringify({ sessionId: "s1" })));
+  assert.equal(wrongType.status, 400);
+  const malformed = await handlers.repair(rawPost("application/json; charset=utf-8", "{not-json"));
+  assert.equal(malformed.status, 400);
+  const array = await handlers.repair(rawPost("application/json", JSON.stringify(["s1"])));
+  assert.equal(array.status, 400);
+  const valid = await handlers.repair(rawPost("application/json; charset=utf-8", JSON.stringify({ sessionId: "s1" })));
+  assert.equal(valid.status, 200);
+});

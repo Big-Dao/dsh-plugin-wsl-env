@@ -61,6 +61,15 @@ try {
     "command -v apt-get >/dev/null 2>&1 || command -v dnf >/dev/null 2>&1 || command -v zypper >/dev/null 2>&1 || command -v pacman >/dev/null 2>&1 || { echo 'expected a supported package manager in the image' >&2; exit 1; }",
   ].join("\n")), "verify package-manager precondition");
 
+  // The installer intentionally never runs pacman -Syu or -Sy (#172: no
+  // partial/full system upgrade behind the user's back). A freshly pulled
+  // archlinux image ships no sync database at all, so prime the package index
+  // here, as a prepared Arch host (for example after bootstrap.sh's pacman
+  // step) would already have it.
+  if (exec("command -v pacman >/dev/null 2>&1").status === 0) {
+    expectOk(exec("pacman -Syu --noconfirm", { timeout: 480_000 }), "prime the Arch package index");
+  }
+
   put("/tmp/electron-upload.sh", managedElectronUploadScript(build));
   put("/tmp/electron-fixture.zip", fixture);
 

@@ -17,6 +17,7 @@ import { createRoot } from "react-dom/client";
 // verifies that the shipped client.js matches this source byte-for-byte.
 import "../../client/index.js";
 import { installWorkspaceConversion } from "../../client/workspace-conversion.js";
+import { createWindowsPathStore } from "../../client/windows-paths.js";
 
 const WINDOWS_STATUS = {
   distros: [],
@@ -46,6 +47,7 @@ const records = {
   desktopApplications: [],
   openedFiles: [],
   workspaceFileCalls: [],
+  resourceOpens: [],
 };
 
 /** Live React roots, unmounted before the next scenario. */
@@ -54,8 +56,12 @@ const roots = [];
 let addWorkspace = (/** @type {{ workspaceId: string, path: string }} */ _item) => {};
 /** The current scenario's settings-event emitter, exposed to Playwright. */
 let fireSettings = (/** @type {string} */ _ns) => {};
+/** Replaces the current scenario's session snapshot and wakes subscribers. */
+let setSessions = (/** @type {Record<string, unknown>} */ _byId, /** @type {Record<string, unknown> | undefined} */ _projections) => {};
 /** The live client service map for the current scenario, exposed to Playwright. */
 let activeServices;
+/** Effect disposers captured from the current scenario (adapters restore what they wrapped). */
+let activeDisposers = [];
 
 /** The slot name for each scenario kind. */
 const SLOTS = {
@@ -94,6 +100,23 @@ const remoteWorkspaceFiles = {
   async read(sessionId, path, ...rest) {
     records.workspaceFileCalls.push({ method: "read", sessionId, path, rest });
     return { path, text: "hello" };
+  },
+  /** @param {string} sessionId @param {string} path @param {...unknown} rest */
+  async readBytes(sessionId, path, ...rest) {
+    records.workspaceFileCalls.push({ method: "readBytes", sessionId, path, rest });
+    return { path, bytes: [1, 2, 3] };
+  },
+  /** @param {string} sessionId @param {string} path @param {...unknown} rest */
+  async list(sessionId, path, ...rest) {
+    records.workspaceFileCalls.push({ method: "list", sessionId, path, rest });
+    // A primitive passthrough proves mapped results outside objects/strings stay intact.
+    return null;
+  },
+  /** @param {string} sessionId @param {string} path @param {...unknown} rest */
+  async *changes(sessionId, path, ...rest) {
+    records.workspaceFileCalls.push({ method: "changes", sessionId, path, rest });
+    yield { ok: true, absolutePath: path };
+    yield "plain-frame";
   },
 };
 
@@ -171,7 +194,12 @@ const createCtx = (config) => {
       return () => settingsListeners.delete(listener);
     },
   };
-  const sessionSnapshot = { byId: config.sessions ?? {} };
+  let sessionSnapshot = { byId: config.sessions ?? {}, ...(config.sessionProjections === undefined ? {} : { projectionsBySession: config.sessionProjections }) };
+  /** Replace the session snapshot object and notify subscribers, as a new Host projection would. */
+  const setSessions = (/** @type {Record<string, unknown>} */ byId, /** @type {Record<string, unknown> | undefined} */ projectionsBySession) => {
+    sessionSnapshot = { byId, ...(projectionsBySession === undefined ? {} : { projectionsBySession }) };
+    for (const listener of [...sessionListeners]) listener();
+  };
   const sessionsService = {
     list: {
       getSnapshot: () => sessionSnapshot,
@@ -235,6 +263,18 @@ const createCtx = (config) => {
     ...(remoteEntry ? {
       sessions: sessionsService,
       "remote:workspaceFiles": remoteWorkspaceFiles,
+      ...(config.resources === true ? {
+        resources: {
+          providers: new Map([["file", {
+            /** @param {string} address */
+            async *open(address) {
+              records.resourceOpens.push(address);
+              yield { ok: true, value: { absolutePath: `${REMOTE_PLACEHOLDER}\\src\\app.ts`, kind: "file" } };
+              yield { ok: false, reason: "not-found" };
+            },
+          }]]),
+        },
+      } : {}),
       ...(config.execHostOption === "missing" ? {} : {
         "remote:execHostOption": config.execHostOption ?? {},
       }),
@@ -255,6 +295,7 @@ const createCtx = (config) => {
       } : {}),
     } : {}),
     "remote:agentPresets": {
+      list: async () => ({ ok: true, value: { presets: config.presets ?? [{ id: "standard", isDefault: true }] } }),
       select: async (/** @type {string} */ sessionId, /** @type {string} */ preset) => {
         records.selects.push([sessionId, preset]);
         return config.select === "refuse"
@@ -265,6 +306,8 @@ const createCtx = (config) => {
     remote,
     ...(settings === undefined ? {} : { "remote:settings": settings }),
   };
+  /** @type {Array<() => void>} */
+  const effectDisposers = [];
   const ctx = {
     slots: {
       register: (/** @type {any} */ spec, /** @type {any} */ render) => {
@@ -277,7 +320,10 @@ const createCtx = (config) => {
     },
     get: (/** @type {string} */ name) => services[name],
     inject: (/** @type {string[]} */ names, /** @type {(scope: any) => void} */ install) => {
-      const effect = (/** @type {() => unknown} */ callback) => callback();
+      const effect = (/** @type {() => unknown} */ callback) => {
+        const disposer = callback();
+        if (typeof disposer === "function") effectDisposers.push(/** @type {() => void} */ (disposer));
+      };
       const scope = { get: (/** @type {string} */ name) => services[name], effect };
       if (names.includes("contextMenus")) {
         install({
@@ -316,12 +362,13 @@ const createCtx = (config) => {
   const emitSettings = (ns) => {
     for (const listener of [...settingsListeners]) listener(ns);
   };
-  return { ctx, registrations, menus, addWorkspace, emitSettings, services };
+  return { ctx, registrations, menus, addWorkspace, emitSettings, setSessions, services, disposers: effectDisposers };
 };
 
 /** Unmount every root and clear the page before the next scenario. */
 const clear = () => {
   for (const root of roots.splice(0)) root.unmount();
+  for (const dispose of activeDisposers.splice(0).reverse()) dispose();
   document.body.innerHTML = "";
   records.selects.length = 0;
   records.updates.length = 0;
@@ -337,6 +384,7 @@ const clear = () => {
   records.desktopApplications.length = 0;
   records.openedFiles.length = 0;
   records.workspaceFileCalls.length = 0;
+  records.resourceOpens.length = 0;
   activeServices = undefined;
 };
 
@@ -502,6 +550,18 @@ const render = (config = {}) => {
     }
     if (url === "/api/wsl-env/remote-workspaces/resolve") {
       const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      if (typeof config.resolveDelayMs === "number") await new Promise((resolve) => setTimeout(resolve, config.resolveDelayMs));
+      if (resolveFailuresRemaining > 0) {
+        resolveFailuresRemaining -= 1;
+        return json({ error: "resolve route unavailable" }, 503);
+      }
+      if (config.resolveMode === "negative") return json({ sessionId: "another-session" });
+      if (config.resolveMode === "delay") {
+        return json({ sessionId: parsed.sessionId, localPath: parsed.localPath ?? REMOTE_PLACEHOLDER, host: "wsl-ubuntu", remoteCwd: REMOTE_CWD, distro: "Ubuntu" });
+      }
+      if (config.resolveMode === "distroOnly") {
+        return json({ sessionId: parsed.sessionId, localPath: parsed.localPath ?? REMOTE_PLACEHOLDER, remoteCwd: REMOTE_CWD, distro: "Ubuntu" });
+      }
       return json({
         sessionId: parsed.sessionId,
         localPath: parsed.localPath ?? REMOTE_PLACEHOLDER,
@@ -596,7 +656,10 @@ const render = (config = {}) => {
   const { ctx, registrations } = created;
   addWorkspace = created.addWorkspace;
   fireSettings = created.emitSettings;
+  setSessions = created.setSessions;
   activeServices = created.services;
+  activeDisposers = created.disposers;
+  let resolveFailuresRemaining = typeof config.resolveFailures === "number" ? config.resolveFailures : 0;
   client.apply(ctx);
   records.menus.push(...created.menus);
   const mounted = [];
@@ -630,7 +693,10 @@ const render = (config = {}) => {
   addWorkspace: (item) => addWorkspace(item),
   /** @param {string} ns - the settings namespace that changed. */
   fireSettings: (ns) => fireSettings(ns),
+  /** @param {Record<string, unknown>} byId @param {Record<string, unknown>} [projectionsBySession] */
+  setSessions: (byId, projectionsBySession) => setSessions(byId, projectionsBySession),
   getServices: () => activeServices,
+  createWindowsPathStore,
   // Exposed so the browser suite can cover the defensive guards that a real
   // Cordis injection never reaches (missing catalog, missing create seam, a
   // create method the wrapper cannot replace).

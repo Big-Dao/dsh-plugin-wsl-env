@@ -19,6 +19,8 @@ import test from "node:test";
 import { WslRemoteWorkspaceFiles } from "../lib/exec-host-files.js";
 
 const SIGNAL = new AbortController().signal;
+const skip = process.platform === "win32"
+  && "WslRemoteWorkspaceFiles validates WSL-native POSIX roots; Windows temp directories and POSIX symlink fixtures are not WSL-native";
 
 /** The physical path the official daemon reports: realpath, or the nearest existing ancestor plus the remainder. @param {string} path */
 function physical(path) {
@@ -139,7 +141,7 @@ async function refusal(promise) {
   return error;
 }
 
-test("listing marks symlinks and refuses a symlinked directory that leaves the workspace", async () => {
+test("listing marks symlinks and refuses a symlinked directory that leaves the workspace", { skip }, async () => {
   const f = fixture();
   try {
     const listed = await f.files.listDirectory(".", SIGNAL);
@@ -159,7 +161,7 @@ test("listing marks symlinks and refuses a symlinked directory that leaves the w
   }
 });
 
-test("stat, lstat, text and bytes reads refuse physical targets outside the root", async () => {
+test("stat, lstat, text and bytes reads refuse physical targets outside the root", { skip }, async () => {
   const f = fixture();
   try {
     for (const path of ["leak.md", "escape/secret.txt", "escape/binary.bin", "escape/missing.txt"]) {
@@ -181,7 +183,7 @@ test("stat, lstat, text and bytes reads refuse physical targets outside the root
   }
 });
 
-test("readText reads bounded bytes and reports a file that grew past the cap", async () => {
+test("readText reads bounded bytes and reports a file that grew past the cap", { skip }, async () => {
   const f = fixture();
   try {
     assert.deepEqual(await f.files.readText("hello.md", { maxBytes: 6, signal: SIGNAL }), { kind: "text", path: join(f.root, "hello.md"), text: "hello\n" });
@@ -202,7 +204,7 @@ test("readText reads bounded bytes and reports a file that grew past the cap", a
   }
 });
 
-test("readByteRange reads large-file windows and refuses escaping links", async () => {
+test("readByteRange reads large-file windows and refuses escaping links", { skip }, async () => {
   const f = fixture();
   try {
     const size = 3 * 1024 * 1024 + 17;

@@ -44,6 +44,7 @@ import { installMessagesLocale, t } from "./messages.js";
 import { isWslUnc } from "./paths.js";
 import { publishAutoPresetSeam } from "./auto-preset-seam.js";
 import { isDefaultPresetChoice, isWindowsAccessWorkspace, shouldAdoptWslPreset } from "./preset-choice.js";
+import { mountTakeover } from "./service-takeover.js";
 
 /**
  * Set `DSH_WSL_TRACE` to a file path to record every decision this plugin makes.
@@ -421,6 +422,22 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
   const target = config.preset ?? "wsl";
   const attempts = config.attempts ?? 6;
   const retryMs = config.retryMs ?? 150;
+  // The single owner of the volatile access lists. Other rows (the session-mode
+  // service) read them through this service instead of acquiring a second copy
+  // of the settings, and every getter re-reads the current config: a sidebar
+  // edit applies to the next request, not the next boot. Registration goes
+  // through the takeover helper because an HMR replacement row can mount while
+  // the outgoing copy still holds the name, and Cordis refuses a second
+  // provision: the new row stays ACTIVE and lands the service as soon as the
+  // old one releases it.
+  mountTakeover(ctx, "wslAccessPolicy", () => {
+    ctx.provide("wslAccessPolicy", {
+      windowsWorkspaces: () => windowsAccessList(config.windowsWorkspaces),
+      wslWindowsWorkspaces: () => windowsAccessList(config.wslWindowsWorkspaces),
+      wslPresetId: () => target,
+      hostPresetId: () => hostPresetId(ctx, target, defaultPresetId(ctx)),
+    });
+  });
   // The advisory below is model-facing text; follow the app's language like the
   // other rows do (a profile without `settings` keeps English).
   installMessagesLocale(ctx);

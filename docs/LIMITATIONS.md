@@ -769,10 +769,28 @@ directories proceed.
   file tools. The mode menu may still show other presets; client guards redirect
   placeholder-workspace creation/selection to the Layer B preset. Hiding
   inapplicable choices from the UI remains pending.
-- `run_code`, `lsp` and `document_*` are currently **fail-closed** in remote
-  sessions: this is a safety boundary, not full support. `present` works
-  through routed `ctx.fs`. Background jobs, subagent/worktree inheritance and
-  the full terminal sidebar are not yet at standard WSL mode parity.
+- **Layer B capabilities wired on DSH `0.4.0-alpha.1`**:
+  - Background commands and job management (`bash run_in_background` +
+    `tool-jobs`) and subagent execution-host inheritance (`subagent` /
+    `subagent_fork`) are supported natively by upstream `0.4.0-alpha.1`;
+  - `wsl_doctor` declares `host: "independent"` and ships inside
+    `preset-wsl-exec-host`;
+  - `present` and `document_render` are promoted to `host: "independent"` for
+    WSL execution hosts by `run-code-guard` and read through routed `ctx.fs`
+    (non-WSL `ssh-*` execution hosts remain refused);
+  - The sidebar policy card syncs all 8 shared keys to
+    `environment-wsl-config`, and the `execHosts.define()` wrapper restores
+    `additionalWritableRoots` (distro toolchain caches and linked-worktree
+    shared `.git` dirs) for WSL `workspace-write` runs;
+  - `windows-paths` mapped-drive prompt guidance and the session-header "Open
+    in VS Code (WSL)" (`vscode-remote://wsl+...`) menu item both cover Layer B
+    placeholder workspaces.
+- **Capabilities still bounded upstream and fail-closed**: `run_code` (local
+  Windows PTC TS VM), `lsp`, `document_convert` / `document_recalculate`
+  (Windows host temp output paths), `load_workspace_dependencies` (Windows host
+  payload), `tool-terminal` (`terminal_open`, etc.), and `worktree` tools
+  (`WORKTREE_HOST_UNSUPPORTED`). Full terminal-sidebar parity and the
+  multi-distro/architecture real-desktop matrix remain incomplete.
 - **Remote turn summaries now support real git repositories and a non-git
   fallback.** Non-git folders are captured into a private bare gitdir/index
   under `/tmp/dsh-wsl-snapshot-*`, with no `.git` written into the user project.
@@ -786,8 +804,9 @@ directories proceed.
   is retained to serve diff/recovery and should be cleaned when released.
   Huge-directory truncation and special-file semantics are not yet fully
   accepted. The rc.4 `WorkspaceChanges` interface exposes only `summary` and
-  `diff` (no restore/revert method), both implemented by the replacement. An
-  explicit "not captured" UI is still pending; capture failure must never be
+  `diff` (no restore/revert method), both implemented by the replacement. When
+  capture fails, `session-modes` snapshots carry `changeCaptureError` and
+  `SessionModeBanner` displays it explicitly so capture failure is never
   presented as "no changes".
 - The wizard now has four preparation phases, same-directory workspace reuse,
   rollback/archival on bind failure and automatic `uiWorkspace.openSession` on

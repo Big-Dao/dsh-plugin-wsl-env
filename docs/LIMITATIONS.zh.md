@@ -500,9 +500,23 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   仅本地 Host 工具在绑定 `wsl-ubuntu` 的会话中会被拒绝，模型应使用 bound
   `bash` 和 host-bound 文件工具。模式菜单仍可能显示其他预设，插件客户端会把
   占位工作区的创建/选择重定向到 Layer B preset；把不适用选项从 UI 隐藏仍是待办。
-- `run_code`、`lsp` 与 `document_*` 目前 **fail-closed 拒绝**，这是安全边界而不是
-  完整功能；`present` 通过路由后的 `ctx.fs` 可用。后台任务、subagent/worktree
-  继承和完整终端侧栏尚未与标准 WSL 模式对齐。
+- **已在 DSH `0.4.0-alpha.1` 上接通的 Layer B 能力**：
+  - 后台命令与任务管理（`bash run_in_background` + `tool-jobs`）、子代理执行主机
+    继承（`subagent` / `subagent_fork`）由上游 `0.4.0-alpha.1` 原生支持；
+  - `wsl_doctor` 已声明 `host: "independent"` 并随 `preset-wsl-exec-host` 挂载；
+  - `present` 与 `document_render` 通过 `run-code-guard` 在 WSL 执行主机上提升为
+    `host: "independent"` 并经由路由后的 `ctx.fs` 读取（非 WSL `ssh-*` 执行主机
+    继续拒绝）；
+  - 侧栏安全策略面板同步写入 `environment-wsl-config` 的全部 8 个共享键，插件在
+    `execHosts.define()` 边界为 WSL 的 `workspace-write` 运行补回
+    `additionalWritableRoots`（发行版工具链缓存与 linked worktree 共享 `.git`）；
+  - `windows-paths` 映射盘提示与会话头「在 VS Code 中打开（WSL）」
+    （`vscode-remote://wsl+...`）均已覆盖 Layer B 占位工作区。
+- **仍受上游边界约束、按安全策略 fail-closed 拒绝的能力**：`run_code`（PTC 本地
+  Windows TS VM）、`lsp`、`document_convert` / `document_recalculate`（Windows
+  宿主临时输出路径）、`load_workspace_dependencies`（Windows 宿主载荷）、
+  `tool-terminal`（`terminal_open` 等）与 `worktree` 工具
+  （`WORKTREE_HOST_UNSUPPORTED`）。完整终端侧栏体验与多发行版/架构真机矩阵仍在补齐中。
 - **远程 turn 变更摘要支持真实 git 仓库和非 git 回退。** 非 git 目录在
   `/tmp/dsh-wsl-snapshot-*` 内使用私有 bare gitdir/index 捕获，不向用户项目写
   `.git`；真实 daemon 自动测试覆盖修改/新增、before blob、hunk、`.gitignore`、
@@ -512,8 +526,9 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   `@@ -1,0 +1,2 @@` 与 `+alpha`/`+beta`，项目无 `.git`。活动记录期间会保留其
   before/after scratch 供 diff/恢复读取，记录释放时应清理。恢复动作、超大目录/
   截断、忽略规则之外的特殊文件仍未完整验收；rc.4 的 `WorkspaceChanges` 接口只提供
-  `summary` 与 `diff`，没有 restore/revert 方法，插件已两者对齐。捕获失败时显式
-  “未捕获”UI 仍待实现，不能把捕获失败当作“没有改动”。
+  `summary` 与 `diff`，没有 restore/revert 方法，插件已两者对齐。捕获失败时
+  `session-modes` 快照附带 `changeCaptureError`，`SessionModeBanner` 会显式提示
+  改动摘要捕获失败，不会将失败伪装为“没有改动”。
 - 向导已有四阶段进度、同目录工作区复用、绑定失败时新工作区回滚或预存在工作区
   下新会话归档、成功后自动 `uiWorkspace.openSession`。这些路径已有自动测试与
   真机前的失败根因修复，但最新构建的失败回滚真机验收仍待完成；`--delete`

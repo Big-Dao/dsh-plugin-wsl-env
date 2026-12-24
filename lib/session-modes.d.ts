@@ -74,6 +74,7 @@ export declare class SessionModesService {
     private availabilityAt;
     private readonly repairContext;
     private seamDisposers;
+    private readonly seamStackDepths;
     private installed;
     private disposed;
     private readonly sessionChains;
@@ -94,6 +95,12 @@ export declare class SessionModesService {
      */
     prepare(): Promise<void>;
     private installWrappers;
+    /**
+     * Publish the seam from the shared wrapper stacks, matching auto-preset's
+     * remaining-stack pattern: a stale row's disposer may remove only its own
+     * entry, and the replacement's entry keeps the seam active.
+     */
+    private publishSeamFromStacks;
     private wrapPresetForObservation;
     private wrapResolve;
     private afterResolve;

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apply, SessionModesService } from "../lib/session-modes.js";
+import { apply, SessionModesService, SessionModeRepairError } from "../lib/session-modes.js";
+import { isSessionRepairActive } from "../lib/session-mode-coordination.js";
 import { publishSessionModeSeam, sessionModeSeam } from "../lib/session-mode-seam.js";
 import { readSessionModeConversions, recordSessionModeConversion } from "../lib/session-modes-state.js";
 
@@ -223,13 +224,26 @@ test("apply provides the snapshot service and defers while an outgoing row holds
  * A fake session-controller facade whose resolve path actually consults
  * `presetForObservation`, so the repair seam is proven by the composed preset
  * rather than by a helper called directly.
- * @param {{ cwd?: string, headerPreset?: string, currentPreset?: string, autoRepair?: boolean, access?: boolean }} [options]
+ * @param {{ cwd?: string, headerPreset?: string, currentPreset?: string, autoRepair?: boolean, access?: boolean, officialBundleAvailable?: boolean, recomposeThrows?: boolean, appendThrows?: boolean }} [options]
  */
-const makeRepairHarness = ({ cwd = B, headerPreset = "standard", currentPreset = "standard", autoRepair = true, access = true } = {}) => {
+const makeRepairHarness = ({
+  cwd = B,
+  headerPreset = "standard",
+  currentPreset = "standard",
+  autoRepair = true,
+  access = true,
+  officialBundleAvailable = true,
+  recomposeThrows = false,
+  appendThrows = false,
+} = {}) => {
   const root = mkdtempSync(join(tmpdir(), "session-mode-repair-"));
   const auditPath = join(root, "audit.json");
   /** @type {Array<[string, unknown]>} */
   const events = [];
+  /** @type {boolean[]} */
+  const markerDuringResolve = [];
+  /** @type {boolean[]} */
+  const markerDuringAppend = [];
   let recorded = currentPreset;
   let composed = currentPreset;
   let live = false;
@@ -238,6 +252,8 @@ const makeRepairHarness = ({ cwd = B, headerPreset = "standard", currentPreset =
   const session = {
     header: { id: "s1", cwd, agentPreset: headerPreset },
     append(/** @type {string} */ type, /** @type {any} */ data) {
+      markerDuringAppend.push(isSessionRepairActive("s1"));
+      if (appendThrows) throw new Error("append refused");
       events.push([type, data]);
       if (type === "agent-preset/selected") recorded = data.agentPreset;
     },
@@ -255,11 +271,14 @@ const makeRepairHarness = ({ cwd = B, headerPreset = "standard", currentPreset =
         header: session.header,
         projections: { values: { agentPreset: recorded } },
       });
+      markerDuringResolve.push(isSessionRepairActive("s1"));
       composed = desired ?? "standard";
       return { agent };
     },
     async resolveObservedAgent(/** @type {any} */ observation) {
+      if (live) return { agent };
       const desired = facade.presetForObservation(observation);
+      markerDuringResolve.push(isSessionRepairActive("s1"));
       composed = desired ?? "standard";
       return { agent };
     },
@@ -281,6 +300,7 @@ const makeRepairHarness = ({ cwd = B, headerPreset = "standard", currentPreset =
       presetForSession: () => recorded,
       composedPreset: () => composed,
       recompose: async (/** @type {unknown} */ _ctx, /** @type {string} */ id) => {
+        if (recomposeThrows) throw new Error("recompose refused");
         composed = id;
         return { id };
       },
@@ -289,7 +309,7 @@ const makeRepairHarness = ({ cwd = B, headerPreset = "standard", currentPreset =
       get: () => (live ? agent : undefined),
       turnBoundaryOf: () => ({ openTurnStartSeq: openTurn ? 1 : null }),
     },
-    workspaceMigration: { status: () => ({ officialBundleAvailable: true, journal: null }) },
+    workspaceMigration: { status: () => ({ officialBundleAvailable, journal: null }) },
     ...(accessPolicy === undefined ? {} : { wslAccessPolicy: accessPolicy }),
   };
   /** @type {any} */
@@ -306,11 +326,53 @@ const makeRepairHarness = ({ cwd = B, headerPreset = "standard", currentPreset =
     events,
     auditPath,
     root,
+    ctx,
+    markerDuringResolve,
+    markerDuringAppend,
     setLive: (/** @type {boolean} */ value) => { live = value; },
     setOpenTurn: (/** @type {boolean} */ value) => { openTurn = value; },
     recorded: () => recorded,
     composed: () => composed,
   };
+};
+
+/**
+ * Resolve the ordinary session through one of the two wrapped resolve paths.
+ * @param {ReturnType<typeof makeRepairHarness>} h - the repair harness.
+ * @param {"agent" | "observed"} kind - the seam entry point to exercise.
+ * @returns {Promise<any>} the host resolution result.
+ */
+const resolveSeam = (h, kind) => kind === "agent"
+  ? h.facade.resolveAgent("s1")
+  : h.facade.resolveObservedAgent({
+    header: { ...h.session.header },
+    projections: { values: { agentPreset: h.recorded() } },
+  });
+
+/**
+ * Assert the failure audit written by the seam for a session whose repair did
+ * not complete.
+ * @param {ReturnType<typeof makeRepairHarness>} h - the repair harness.
+ * @param {RegExp} reason - the expected failure reason.
+ */
+const assertFailedAudit = (h, reason) => {
+  const audit = readSessionModeConversions(h.auditPath)?.entries.s1;
+  assert.ok(audit !== undefined, "a failure audit entry is written");
+  assert.equal(audit.state, "failed");
+  assert.equal(audit.fromPreset, "standard");
+  assert.equal(audit.toPreset, "wsl-exec-host");
+  assert.equal(audit.mode, "wsl-b");
+  assert.match(audit.reason ?? "", reason);
+  assert.equal(audit.updatedAt, "2026-12-24T00:00:00.000Z");
+};
+
+/**
+ * Assert that a repair call rejects with the named stable code.
+ * @param {() => Promise<unknown>} run - the repair call.
+ * @param {string} code - the expected error code.
+ */
+const assertRepairError = async (run, code) => {
+  await assert.rejects(run, (error) => error instanceof SessionModeRepairError && error.code === code);
 };
 
 test("a legacy B session composes B before mount and records a normal selection event once", async () => {
@@ -324,6 +386,9 @@ test("a legacy B session composes B before mount and records a normal selection 
     assert.equal(h.composed(), "wsl-exec-host");
     assert.deepEqual(h.events, [["agent-preset/selected", { agentPreset: "wsl-exec-host" }]]);
     assert.equal(readSessionModeConversions(h.auditPath)?.entries.s1?.state, "converted");
+    assert.deepEqual(h.markerDuringResolve, [true], "the repair marker is active while the seam decides");
+    assert.deepEqual(h.markerDuringAppend, [true], "the marker stays held through the post-resolve append");
+    assert.equal(isSessionRepairActive("s1"), false, "the marker is released when the resolve returns");
     await h.facade.resolveAgent("s1");
     assert.equal(h.events.length, 1, "a second open is idempotent");
   } finally {
@@ -357,6 +422,8 @@ test("resolveObservedAgent composes the target before mount through the observat
     assert.equal(h.recorded(), "wsl-exec-host");
     assert.equal(h.composed(), "wsl-exec-host");
     assert.deepEqual(h.events, [["agent-preset/selected", { agentPreset: "wsl-exec-host" }]]);
+    assert.deepEqual(h.markerDuringResolve, [true], "the observed seam sets the repair marker");
+    assert.equal(isSessionRepairActive("s1"), false, "the observed resolve releases the marker");
   } finally {
     h.service.dispose();
     rmSync(h.root, { recursive: true, force: true });
@@ -471,6 +538,187 @@ test("repairSession returns converted provenance and the audit reason when prese
     });
   } finally {
     h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("a legacy A session composes A before mount and records the A audit mode", async () => {
+  const h = makeRepairHarness({ cwd: UNC });
+  try {
+    await h.service.prepare();
+    const result = await h.facade.resolveAgent("s1");
+    assert.equal(result.error, undefined);
+    assert.equal(h.session.header.agentPreset, "standard", "header is never rewritten");
+    assert.equal(h.recorded(), "wsl");
+    assert.equal(h.composed(), "wsl");
+    assert.deepEqual(h.events, [["agent-preset/selected", { agentPreset: "wsl" }]]);
+    const audit = readSessionModeConversions(h.auditPath)?.entries.s1;
+    assert.equal(audit?.state, "converted");
+    assert.equal(audit?.fromPreset, "standard");
+    assert.equal(audit?.toPreset, "wsl");
+    assert.equal(audit?.mode, "wsl-a");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("concurrent seam resolves of one legacy session append one selection and one converted audit", async () => {
+  const h = makeRepairHarness();
+  try {
+    await h.service.prepare();
+    const observation = {
+      header: { ...h.session.header },
+      projections: { values: { agentPreset: h.recorded() } },
+    };
+    const results = await Promise.all([
+      h.facade.resolveAgent("s1"),
+      h.facade.resolveObservedAgent(observation),
+      h.facade.resolveAgent("s1"),
+    ]);
+    for (const result of results) assert.equal(result.error, undefined, "every resolve still opens");
+    assert.equal(h.recorded(), "wsl-exec-host");
+    assert.equal(h.composed(), "wsl-exec-host");
+    assert.deepEqual(h.events, [["agent-preset/selected", { agentPreset: "wsl-exec-host" }]]);
+    assert.equal(readSessionModeConversions(h.auditPath)?.entries.s1?.state, "converted");
+    assert.equal(isSessionRepairActive("s1"), false, "all concurrent repair markers are released");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+for (const kind of /** @type {const} */ (["agent", "observed"])) {
+  test(`${kind} resolve still opens when the target preset is unavailable`, async () => {
+    const h = makeRepairHarness({ officialBundleAvailable: false });
+    try {
+      await h.service.prepare();
+      const result = await resolveSeam(h, kind);
+      assert.equal(result.error, undefined, "the session still opens");
+      assert.equal(h.recorded(), "standard");
+      assert.equal(h.composed(), "standard", "an unavailable target is never composed");
+      assert.equal(h.events.length, 0);
+      assert.equal(readSessionModeConversions(h.auditPath), undefined, "no conversion is attempted without a target");
+      assert.equal(isSessionRepairActive("s1"), false);
+    } finally {
+      h.service.dispose();
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
+
+  test(`${kind} resolve still opens when recompose throws and records a failed audit`, async () => {
+    const h = makeRepairHarness({ recomposeThrows: true });
+    try {
+      await h.service.prepare();
+      h.setLive(true);
+      const result = await resolveSeam(h, kind);
+      assert.equal(result.error, undefined, "the session still opens");
+      assert.equal(h.composed(), "standard", "the agent keeps its current valid preset");
+      assert.equal(h.recorded(), "standard");
+      assert.equal(h.events.length, 0);
+      assertFailedAudit(h, /recompose refused/u);
+      assert.equal(isSessionRepairActive("s1"), false);
+    } finally {
+      h.service.dispose();
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
+
+  test(`${kind} resolve still opens when session.append throws and records a failed audit`, async () => {
+    const h = makeRepairHarness({ appendThrows: true });
+    try {
+      await h.service.prepare();
+      const result = await resolveSeam(h, kind);
+      assert.equal(result.error, undefined, "the session still opens");
+      assert.equal(h.composed(), "wsl-exec-host", "the target was composed before mount");
+      assert.equal(h.recorded(), "standard", "the failed selection event left no recorded preset");
+      assert.equal(h.events.length, 0);
+      assertFailedAudit(h, /append refused/u);
+      assert.equal(isSessionRepairActive("s1"), false);
+    } finally {
+      h.service.dispose();
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
+}
+
+test("repairSession reports RUNNING for a session with an active turn", async () => {
+  const h = makeRepairHarness();
+  try {
+    await h.service.prepare();
+    h.setLive(true);
+    h.setOpenTurn(true);
+    await assertRepairError(() => h.service.repairSession("s1"), "RUNNING");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("repairSession reports TARGET_UNAVAILABLE when the target preset is unavailable", async () => {
+  const h = makeRepairHarness({ officialBundleAvailable: false });
+  try {
+    await h.service.prepare();
+    await assertRepairError(() => h.service.repairSession("s1"), "TARGET_UNAVAILABLE");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("repairSession reports AUTO_REPAIR_DISABLED when the kill switch is off", async () => {
+  const h = makeRepairHarness({ autoRepair: false });
+  try {
+    await h.service.prepare();
+    await assertRepairError(() => h.service.repairSession("s1"), "AUTO_REPAIR_DISABLED");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("repairSession reports POLICY_UNAVAILABLE when the access policy is missing", async () => {
+  const h = makeRepairHarness({ access: false });
+  try {
+    await h.service.prepare();
+    await assertRepairError(() => h.service.repairSession("s1"), "POLICY_UNAVAILABLE");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("repairSession reports SEAM_UNAVAILABLE when the row did not prepare", async () => {
+  const h = makeRepairHarness();
+  try {
+    await assertRepairError(() => h.service.repairSession("s1"), "SEAM_UNAVAILABLE");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("a stale repair seam disposer leaves a replacement wrapper active", async () => {
+  const h = makeRepairHarness();
+  const replacement = new SessionModesService(h.ctx, { repairLegacySessions: true }, {
+    auditPath: h.auditPath,
+    now: () => new Date("2026-12-24T00:00:00.000Z"),
+    availabilityTtlMs: 0,
+  });
+  try {
+    await h.service.prepare();
+    await replacement.prepare();
+    assert.equal(sessionModeSeam().state, "active");
+    h.service.dispose();
+    assert.equal(sessionModeSeam().state, "active", "the replacement wrappers keep the seam active");
+    const result = await h.facade.resolveAgent("s1");
+    assert.equal(result.error, undefined);
+    assert.equal(h.recorded(), "wsl-exec-host", "the replacement seam still repairs");
+    replacement.dispose();
+    assert.equal(sessionModeSeam().state, "inactive", "the last wrapper releases the seam");
+  } finally {
+    h.service.dispose();
+    replacement.dispose();
     rmSync(h.root, { recursive: true, force: true });
   }
 });

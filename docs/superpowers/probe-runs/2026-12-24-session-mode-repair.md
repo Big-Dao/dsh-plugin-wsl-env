@@ -9,9 +9,9 @@
 
 | 命令 | 结果 |
 | --- | --- |
-| `pnpm run build && pnpm test` | exit 0；style/packaging 17/17；相对链接 809 条 / 135 个文件、0 broken；requirements 32/38 行引用测试（6 行为既有允许项）；文档一致性 36 files / 18 pairs / 0 drift；语法 109/109 模块；构建产物 219 个匹配；`tsc --noEmit` 通过；单元测试 `794/794`（0 fail） |
+| `pnpm run build && pnpm test` | exit 0；style/packaging 17/17；相对链接 815 条 / 135 个文件、0 broken；requirements 32/38 行引用测试（6 行为既有允许项）；文档一致性 36 files / 18 pairs / 0 drift；语法 109/109 模块；构建产物 219 个匹配；`tsc --noEmit` 通过；单元测试 `794/794`（0 fail） |
 | `pnpm run lint:docs` | exit 0；`36 files, 18 pairs, 0 drift(s)` |
-| `pnpm run lint:links` | exit 0；`809 relative links checked in 135 files (10 at the root); 0 broken` |
+| `pnpm run lint:links` | exit 0；`815 relative links checked in 135 files (10 at the root); 0 broken` |
 | `pnpm run lint:requirements` | exit 0；`32/38 rows cite existing, gate-wired tests`（无单元测试的既有允许行：R14、R19、R20、R21、R22、R25） |
 | `pnpm run check:preset-release` | exit 0；`preset-wsl`、`preset-wsl-exec-host` 与已发布 `@deepseek-ai/dsh-web-app@0.4.0-alpha.1` 快照一致（54 module rows resolvable） |
 | `DSH_UPSTREAM_DIR=/home/andy/Projects/dsh/deepseek-harness pnpm run check:upstream` | **环境不匹配，未通过**：本地 upstream checkout 是 `dsh 0.3.0-rc.4`，不是 `0.4.0-alpha.1` 线，报 `client slot "workspace.dialogs.directoryFlow" is absent from upstream slot-catalog.ts`。该失败与本次文档无关；本机没有 0.4 upstream checkout，未修改上游，也未把结果当作检查通过。Task 10c 需要在 0.4 线 upstream 上复跑该门禁。 |
@@ -32,6 +32,7 @@ SESSIONMODE OK target=wsl header=standard
 ```
 
 - 已验证：真实 DSH 0.4 Host 中修复 seam 发布 `active`；pre-WSL `standard` 会话被创建、释放后经真实 `resolveAgent` 重开，记录值（`presetForSession`）与组合 preset（`composedPreset`）均为 `wsl`，冻结 header 仍为 `standard`。这证明服务端修复语义，不证明 Desktop UI 的 badge、banner、侧栏/工作区标记或面板显示。
+- 本探针只覆盖 pre-WSL `standard` host 会话在 WSL UNC 上修复到 A 的路径；更广的修复范围（有效/记录的 preset 触发、不合法已知 A/B、批准路径上的 B 修复、合法 A/B 的 mismatch 只标记）由 `session-mode-policy` / `session-modes` / `session-modes-route` 单测覆盖，Desktop 显示仍待 10b。
 - 隔离：探针使用临时 `DSH_HOME`（复制 `wslfs` probe profile 并 junction 运行时镜像），不触碰用户 `C:\Users\andyz\.dsh` 的 sessions、workspace registry、`storages` 或 `data`；首次未隔离试跑的残留空会话目录已确认并删除，详见 Task 6 记录。
 - 10a **没有重新运行** `probe:session-mode`：检查 `tasklist.exe` 时用户的 Windows Desktop DSH 正在运行，而探针要求没有活动 harness（否则 CLI 会把参数交给活动实例而不启动探针）；本任务也禁止重启用户的 Desktop DSH。Task 6 的 seam 证据与服务端代码一致（见上）。
 - 失败修复记录：Task 6 记录「初次运行失败与探针修正」两节（`createSession` 返回裸 Agent 无法释放；探针 `apply` 未返回导致 `wslAccessPolicy` 不可见）。最终探针 exit 0；失败时的 `.scratch/session-mode-boot.log` 为空，诊断走结构化日志。本次 10a 没有产生新的探针失败。
@@ -53,15 +54,16 @@ SESSIONMODE OK target=wsl header=standard
 - [ ] 备份（见第 5 节），运行 `pnpm run sync:windows`，重启 DSH，确认加载的是候选版本。
 - [ ] `standard` + WSL UNC 旧会话：打开即转换到 `wsl`，历史/标题/ID/cwd 保留，header 仍为 `standard`，可继续发消息/使用工具；会话头 badge 显示「旧会话已转」；若工作区为 B，显示 A/B 不匹配。样本见第 5 节。
 - [ ] `standard` + B 占位旧会话：目标为 `wsl-exec-host`，事件追加一次，B bundle 可用，UI 显示旧会话已转 B。样本见第 5 节（登记状态说明）。
-- [ ] Windows 本地 / 批准的 WSL-on-Windows 路径：Windows 本地会话不被自动改；`wslWindowsWorkspaces` 批准路径上的 A 会话不被自动改，并显示 WSL-on-Windows 类型。
-- [ ] Windows 访问：当前 profile 未配置 `windowsWorkspaces`，没有可用样本；若 10b 配置受控样本，验证 host 会话保留且显示 Windows 访问类型、不触发旧会话修复，否则记录为无样本。
+- [ ] Windows 本地 / 批准的 WSL-on-Windows 路径：Windows 本地的 host 会话不被自动改；`wslWindowsWorkspaces` 批准路径上的 A 会话不被自动改并显示 WSL-on-Windows 类型；在这些 cwd 上构造的不合法 A/B 会话按矩阵修复（Windows 本地 A/B → 宿主 preset；批准路径上的 B → A）。样本见第 5 节。
+- [ ] Windows 访问：当前 profile 未配置 `windowsWorkspaces`，没有可用样本；若 10b 配置受控样本，验证 host 会话保留并显示 Windows 访问类型、A 会话保持 `wsl-a`；B 会话会被修复到宿主 preset（不保留），否则记录为无样本。
+- [ ] 触发范围（如可安全构造）：判断使用有效/记录的 preset，不只看 header 是否为 `standard`；不合法 A/B 按 cwd 修复（A 在 Windows 本地 → 宿主 preset；`windowsWorkspaces` 上的 B → 宿主 preset；`wslWindowsWorkspaces` 上的 B → A；B 在 WSL UNC → A）。
 - [ ] 新会话：B 工作区新会话仍为 B，A 工作区/批准路径新会话行为不变；`preset-consent`/access-mode 操作仍可用。
-- [ ] 所有 UI 位置：会话头 badge、侧栏行 mark、新建会话 workspace mark、WSL 面板工作区列表/迁移状态/会话类型计数、当前会话 banner 均可见且使用本地化文案；旧 host-mode 警告不再与旧会话修复重复。
-- [ ] A/B 不匹配：A 会话在 B 工作区、B 会话在 A 工作区都有标记；有效会话不被转换。
+- [ ] 所有 UI 位置：会话头 badge、侧栏行 mark、新建会话 workspace mark、WSL 面板工作区列表/迁移状态/会话类型计数、当前会话 banner 均可见且使用本地化文案；旧 host-mode 警告不再与会话模式修复重复。
+- [ ] A/B 不匹配：有效 A 会话在 B 工作区、有效 B 会话在 A 工作区都在会话头徽标、侧栏会话行与当前会话 banner 标出；不转换；工作区类型不参与修复目标。
 - [ ] 迁移状态/异常：已迁移、跳过、失败、已回滚、待处理、默认 B、无记录、不适用在面板/工作区 mark 中可见；失败/待处理 banner 可显示。当前真实 journal 只有 `migrated`（14 条），没有 skipped/failed/rolledBack 工作区；这些状态可由自动化测试覆盖或由受控样本验证。
 - [ ] 只打开当前会话触发修复：仅浏览侧栏/面板不产生修复或 POST；当前会话打开后才出现 selection 事件和审计（若 UI 打开路径已触发 resolve，仍应只有一次）。
 - [ ] 运行中会话：若可安全构造，运行 turn 时不被切换；界面显示忙碌/待处理。
-- [ ] kill switch：临时将 `repairLegacySessions: false`，重启后旧会话只显示待修复/自动关闭提示，不追加事件；恢复 `true` 并重启。
+- [ ] kill switch：临时将 `repairLegacySessions: false`，重启后旧会话只显示待修复/自动关闭提示、不追加事件，且显式修复 POST 返回 `AUTO_REPAIR_DISABLED`；恢复 `true` 并重启。
 - [ ] 性能：约 480 个会话的 `GET /api/wsl-env/session-modes` 请求耗时/载荷可接受，且不读取每个会话的完整日志。
 - [ ] 诊断：面板/doctor 显示 `session.mode-seam` 状态；`session.preset-seam` 仍正常。
 
@@ -78,12 +80,13 @@ SESSIONMODE OK target=wsl header=standard
 | `standard` + WSL UNC | `session-0e38a620-5377-44e3-a886-7b91c46fca41` | `dsh-wsl-test` | `standard` | `\\wsl.localhost\ubuntu\home\andy\test\dsh-wsl-test` | 该工作区已迁移到 B（占位），预期打开时转 A 并显示 A/B 不匹配 |
 | `standard` + WSL UNC | `session-6ec743b0-694d-4b9a-8d3d-02b98661e98b` | `dsh-wsl-test` | `standard` | 同上 | 同类；另有 `session-6843937f-8de6-44d0-a26b-539627f5a17e`、`session-804d3ee9-af50-47c2-b122-f225f68a2354`、`session-a25fe5fc-3d6a-4473-8a67-6bcd1ccd2f06` |
 | `standard` + B 占位 | `session-c325d96c-baa0-44cc-aadc-33b5c2457268` | `remote-wsl`（未登记在 `workspace.sessionIds`） | `standard` | `C:\Users\andyz\.dsh\data\client-ui-exec-host\workspaces\fab45fd6c628fc5b\remote-wsl` | 唯一 `standard` + B 占位会话；**未登记到 workspace registry**，UI 侧栏可能看不到；已登记的 `remote-wsl` 会话只有 `wsl-exec-host` |
-| Windows 本地 | `session-2f90a1e3-fea8-4329-9e38-eaa2782f99bf` | `default-workspace` | `standard` | `C:\Users\andyz\Documents\deepseek-harness\default-workspace` | 非批准路径；应保持 Windows 本地且不修复 |
-| 批准的 Windows 路径（WSL-on-Windows） | `session-dc6fff25-6adb-4bdf-85e6-9d06e8c54b07` | `aivspw` | `wsl` | `C:\Users\andyz\Projects\aivspw` | `profiles/desktop/cordis.patch.yml` 的 `auto-preset.config.wslWindowsWorkspaces` 含该路径；应显示 WSL-on-Windows 且不修复。同目录还有 8 个 `standard` 会话可验证「不修复」 |
-| Windows 访问 | — | — | — | — | 当前 desktop profile 未配置 `windowsWorkspaces`，没有样本 |
+| Windows 本地 | `session-2f90a1e3-fea8-4329-9e38-eaa2782f99bf` | `default-workspace` | `standard` | `C:\Users\andyz\Documents\deepseek-harness\default-workspace` | 非批准路径；该样本为 host，应保持 Windows 本地且不修复；若构造 A/B 会话则按矩阵修复到宿主 preset（见下一行） |
+| 不合法 A 在未批准 Windows 本地 | `session-30a63c89-fa5e-4692-ba20-95520f8edd40` | `default-workspace` | `wsl` | `C:\Users\andyz\Documents\deepseek-harness\default-workspace` | `wsl`（A）在未批准 Windows 本地 cwd 上为不合法模式，按策略应修复到宿主 preset；另有 `session-5080e465-4268-4f9d-befd-d18c995f3559`（`zyty`）、`session-bfd1f16c-1f2c-4f51-afcd-bf1807c73008`、`session-f017da49-f291-453e-a5d0-aa971f6512da`、`session-8feed721-8e80-4172-a911-49b4762b504f`（`project1`） |
+| 批准的 Windows 路径（WSL-on-Windows） | `session-dc6fff25-6adb-4bdf-85e6-9d06e8c54b07` | `aivspw` | `wsl` | `C:\Users\andyz\Projects\aivspw` | `profiles/desktop/cordis.patch.yml` 的 `auto-preset.config.wslWindowsWorkspaces` 含该路径；应显示 WSL-on-Windows 且不修复。同目录还有 8 个 `standard` 会话可验证「不修复」；该路径上的 B 会话按策略修复到 A（现有样本没有 B，需受控构造） |
+| Windows 访问 | — | — | — | — | 当前 desktop profile 未配置 `windowsWorkspaces`，没有样本；若配置受控样本，host/A 应保留（`windows-access`/`wsl-a`），B 修复到宿主 preset |
 | 迁移失败/跳过/已回滚工作区 | — | — | — | — | 当前 `workspace-migration.json` 共 14 条，全部 `migrated`（备份 `workspace-migration.json.bak-layer-b-probe-20261224-042248` 同样 14 条 `migrated`）；没有此类工作区样本 |
 
-统计（485 个会话 header）：`standard` + WSL UNC 119 个；`standard` + B 占位 1 个；`standard` + Windows 本地 30 个；`wsl` + Windows 本地 6 个；`wsl-exec-host` + B 占位 55 个；`wsl` + WSL UNC 252 个；以及少量无 preset/其他 cwd。
+统计（485 个会话 header）：`standard` + WSL UNC 119 个；`standard` + B 占位 1 个；`standard` + Windows 本地 30 个；`wsl` + Windows 本地 6 个（其中 1 个是已批准 `aivspw` 的 WSL-on-Windows，5 个是未批准路径上的不合法 A）；`wsl-exec-host` + B 占位 55 个；`wsl` + WSL UNC 252 个；以及少量无 preset/其他 cwd。未发现 B 在 WSL UNC、B 在批准路径或 A 在 B 占位的样本。
 
 备份位置（10b 打开样本前执行；不要备份整个 `.dsh`）：
 
@@ -96,9 +99,9 @@ SESSIONMODE OK target=wsl header=standard
 
 ## 6. 本次确认的限制与决策（已写入双语文档）
 
-- **自定义 `remoteWorkspaceStore` 不在模式识别契约内**：B 占位识别只覆盖默认 Execution Host store（`$DSH_HOME/data/client-ui-exec-host/workspaces/<16-hex>/<name>`）和旧版 `$DSH_HOME/remote-workspaces/` 兼容 store；自定义 store 下的 B 会话可能被错误分类（例如判为 `invalid` 并指向宿主目标）。已写入 LIMITATIONS.zh.md / LIMITATIONS.md，并在 API、CONFIGURATION、README 与 CHANGELOG 中交叉引用。
-- **修复响应形状与 revision**：`POST /api/wsl-env/session-modes/repair` 成功为 `{ ok: true, repaired, type, repair, reason? }`；当前成功路径固定 `repaired: true`，是否转换以 `repair.state`/`type` 为准；顶层 `reason` 在 `repair.reason` 存在时镜像同一值（可选）。`repair` 的 provenance/state 取自最终分类与转换审计；快照 `revision` 是 `officialBundleAvailable`、`autoRepair`、`policyAvailable`、`repairSeam`、`workspaces`、`sessions` 的 SHA-256（不包含 `generatedAt`）。`repair.state` 的 `running` 是客户端在修复请求在途时本地显示，快照不返回。已写入 API.zh.md / API.md 与 DIAGNOSTICS。
-- **旧「pre-A 会话保持原样」说法已替换**：LIMITATIONS 与 MIGRATION 中旧的「早于 WSL 预设的 `standard` 会话保持原样 / 不改写」已改为打开/解析时自动修复到 A（或 B 占位目标）、保留 header/ID/标题/历史；工作区迁移与回滚本身仍不改会话，运行中 turn、目标缺失、自定义 preset、批准的 Windows 访问/WSL-on-Windows 例外与 `repairLegacySessions: false` 仍不自动改写。CHANGELOG 的 "existing sessions stay Layer A" 也已限定为既有 Layer A 会话。
+- **自定义 `remoteWorkspaceStore` 不在模式识别契约内**：B 占位识别按路径后缀布局匹配——路径中包含 `\data\client-ui-exec-host\workspaces\<16-hex>\<name>` 或 `\remote-workspaces\<16-hex>\<name>` 段序列（大小写不敏感、斜杠归一化，不限定根目录）。不满足该布局的自定义 store 下的 B 会话可能被错误分类（例如判为 `invalid` 并指向宿主目标）；依赖自动修复时请让 store 保持该后缀布局。已写入 LIMITATIONS.zh.md / LIMITATIONS.md，并在 API、CONFIGURATION、README、CHANGELOG 与 REQUIREMENTS 中交叉引用。
+- **修复响应形状与 revision**：`POST /api/wsl-env/session-modes/repair` 成功为 `{ ok: true, repaired, type, repair, reason? }`；当前成功路径固定 `repaired: true`，是否转换以 `repair.state`/`type` 为准；顶层 `reason` 在 `repair.reason` 存在时镜像同一值（可选）。`repair` 的 provenance/state 取自最终分类与转换审计；快照 `revision` 是 `officialBundleAvailable`、`autoRepair`、`policyAvailable`、`repairSeam`、`workspaces`、`sessions` 的 SHA-256（不包含 `generatedAt`）。`repair.state` 的 `running` 在类型声明中但当前快照/修复响应不返回（修复请求在途由客户端单独跟踪）；`repair.targetAvailable` 在 `pending`/`failed` 为当前可用性，在 `converted` 是转换时审计记录的 `true`（不随后续目标消失重算），`none` 为 `false`。已写入 API.zh.md / API.md 与 DIAGNOSTICS。
+- **旧「pre-A 会话保持原样」说法已替换，自动修复范围按源码修正**：LIMITATIONS/MIGRATION 现在说明修复依据是会话当前有效/记录的 preset（projection、`presetForSession`、header 或默认 preset），不限于 header 为 `standard` 的 pre-WSL 会话；不合法已知 A/B（A 在 Windows 本地/B 占位，B 在 WSL UNC/批准路径）也按 cwd 修复。`windowsWorkspaces`/`wslWindowsWorkspaces` 保留既有 host/A 会话，但 B 分别修复到宿主 preset/A；合法 A/B（即使与工作区类型不匹配）只标记 mismatch、不转换。运行中 turn、目标缺失、自定义 preset 不自动改写；`repairLegacySessions: false` 同时关闭自动修复与显式修复 POST。CHANGELOG 的 "existing sessions stay Layer A" 也已限定为既有 Layer A 会话。
 - **浏览器覆盖率基线与 Lint**：既有三个未改动文件低于 floor 的现状记录在 MIGRATION 两个语言与本文第 3 节，不是本次回归；未降低 floor。
 - **诊断**：`session.mode-seam`（active → ok、inactive → warn、unknown → info；独立 CLI 不可见）、审计路径 `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`、`repairSeam` 字段与常见失败（bundle 缺失、seam 不活跃、policy 缺失、运行中、审计写入失败）已写入 DIAGNOSTICS 两个语言。
 - **依赖与产物**：未新增运行时依赖；未手改 `lib/` 或 `client.js`；无生产代码改动。
@@ -110,4 +113,4 @@ SESSIONMODE OK target=wsl header=standard
 - **`check:upstream` 未在本次通过**：当前环境只有 `dsh 0.3.0-rc.4` 的 upstream checkout，不是 `0.4.0-alpha.1` 线（见第 1 节）；Task 10c 需要在正确的 upstream 线复跑。
 - **10a 未运行 `sync:windows`**；镜像同步与重启属于 Task 10b。
 - **`cordis.patch.yml` 行注释滞后**：`wsl-session-modes` 与 `wsl-session-modes-route` 上方注释仍写着「The repair seam and POST are added by the next task」。10a 只改文档、不改生产配置；这是代码外注释与实现不一致，留待后续（10c 或独立修复）。
-- **10b 可用的不足样本**：没有已登记的 `standard` + B 占位会话；没有 `windowsWorkspaces` 配置；当前真实迁移 journal 没有 skipped/failed/rolledBack 工作区。10b 应如实记录这些类别无可用样本（或使用受控工作区），不要把它们当作已验证。
+- **10b 可用的不足样本**：没有已登记的 `standard` + B 占位会话；没有 `windowsWorkspaces` 配置；当前真实迁移 journal 没有 skipped/failed/rolledBack 工作区。可用于验证 A 在未批准 Windows 本地修复的样本有 5 个（第 5 节），但没有 B 在 WSL UNC、B 在批准路径或 A 在 B 占位的样本。10b 应如实记录这些类别无可用样本（或使用受控工作区），不要把它们当作已验证。

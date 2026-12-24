@@ -50,7 +50,7 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 | `dsh-plugin-wsl-env/update-check` | `wsl-update-check` | [`lib/update-check.js`](../lib/update-check.js) | 大约每日一次通过宿主 `pluginManager` 查询是否存在新稳定版，并将提示写入 `DSH_WSL_PLUGIN_UPDATE`；插件自身不直接发起网络抓取。 |
 | `dsh-plugin-wsl-env/plugin-update` | `wsl-plugin-update` | [`lib/plugin-update.js`](../lib/plugin-update.js) | 侧边栏面板版本与升级接口（`GET`/`POST /api/wsl-env/plugin-update`）：经由宿主 `pluginManager` 的 `listVersions` 查询已安装/运行中版本与最新稳定版并按 `cacheMs` 缓存；仅在用户显式点击升级触发 `POST` 时才调用 `updateBundle`，并回报宿主的重启、回滚或拒绝状态。 |
 | `dsh-plugin-wsl-env/policy-route` | `wsl-policy` | [`lib/policy-route.js`](../lib/policy-route.js) | 侧边栏面板策略配置接口（`GET`/`POST /api/wsl-env/policy`）：无损读写当前 profile 的 `cordis.patch.yml`，将安全档位、`writableRoots` 与 `denyReads` 同步写入 `preset-wsl`（`wsl-shell` / `wsl-fs`）、`subprocess-wsl`、`fs-routing` 与 `sandbox-wsl`，并按需探测发行版内已存在的工具链缓存目录。 |
-| `dsh-plugin-wsl-env/session-modes` | `sessionModes` | [`lib/session-modes.js`](../lib/session-modes.js) | 会话/工作区模式分类快照与 pre-WSL 旧会话的预挂载修复 seam。从 `workspaceRegistry`、会话列表/header、迁移状态与 `wslAccessPolicy` 分类每个可见工作区与会话；包装 `sessionController.agents` 的 `resolveAgent`、`resolveObservedAgent` 与 `presetForObservation`，在 agent 挂载前为不合法的 `standard` 旧会话组合目标 preset（WSL UNC → `wsl`，B 占位 → `wsl-exec-host`），追加一次 `agent-preset/selected` 并写入转换审计 `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`；不重写 header、不切换运行中的 turn。`repairLegacySessions`（默认 true）为关闭开关。 |
+| `dsh-plugin-wsl-env/session-modes` | `sessionModes` | [`lib/session-modes.js`](../lib/session-modes.js) | 会话/工作区模式分类快照与不合法模式的预挂载修复 seam（包括 pre-WSL `standard` 与不合法 A/B）。从 `workspaceRegistry`、会话列表/header、迁移状态与 `wslAccessPolicy` 分类每个可见工作区与会话；包装 `sessionController.agents` 的 `resolveAgent`、`resolveObservedAgent` 与 `presetForObservation`，在 agent 挂载前为需要修复的会话组合目标 preset——判断使用会话有效/记录的 preset（projection、`presetForSession`、header 或默认 preset）与 cwd，不只看 `standard` header；例如 pre-WSL host 在 WSL UNC/B 占位 → A/B，`windowsWorkspaces`/`wslWindowsWorkspaces` 保留 host/A 而把 B 分别修复到宿主 preset/A；合法 A/B（即使与工作区类型不匹配）不转换。追加一次 `agent-preset/selected` 并写入转换审计 `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`；不重写 header、不切换运行中的 turn。`repairLegacySessions`（默认 true）同时关闭自动修复与显式修复 POST。 |
 | `dsh-plugin-wsl-env/session-modes-route` | `wsl-session-modes-route` | [`lib/session-modes-route.js`](../lib/session-modes-route.js) | `GET /api/wsl-env/session-modes` 快照与 `POST /api/wsl-env/session-modes/repair` 显式修复路由；响应 `cache-control: no-store`，错误码与字段见 [API.zh.md](API.zh.md#会话与工作区模式)。 |
 | `dsh-plugin-wsl-env/cwd-prompt` | `wsl-cwd-prompt` | [`lib/cwd-prompt.js`](../lib/cwd-prompt.js) | 将运行时提示词上下文中的工作目录改写为发行版 POSIX 路径，附加 `wsl:shell` 环境说明，将 `sandbox:policy` 替换为纯 POSIX 视图，并在 WSL 会话中屏蔽宿主的 `harness:source` 值。后三项属于临时适配逻辑，跟踪于 [UPSTREAM-PROMPT-ADAPTERS.md](UPSTREAM-PROMPT-ADAPTERS.md)。 |
 | `dsh-plugin-wsl-env/wsl-doctor-tool` | `wsl-doctor-tool` | [`lib/wsl-doctor-tool.js`](../lib/wsl-doctor-tool.js) | `wsl_doctor` 模型工具：在插件进程内执行诊断（合并活跃驻留 agent 状态），支持 `depth`/`section` 过滤并渲染逐项摘要。 |
@@ -405,8 +405,8 @@ src/session-mode-policy.ts   the pure session and workspace mode classification 
 src/session-mode-seam.ts     live state of the pre-mount session-mode repair
                              seam for diagnostics
 src/session-modes-state.ts   the atomic session mode conversion audit journal
-src/session-modes.ts         Host row: mode snapshot service, legacy-session repair seam and audit
-src/session-modes-route.ts   HTTP route for the mode snapshot and legacy-session repair
+src/session-modes.ts         Host row: mode snapshot service, session-mode repair seam and audit
+src/session-modes-route.ts   HTTP route for the mode snapshot and session-mode repair
 src/session-runtime.ts       shared session runtime and agent lifecycle
 src/session-scope.ts         systemd scope creation and cleanup
 src/shell-env.ts             registers the DSH_WSL_* environment variables

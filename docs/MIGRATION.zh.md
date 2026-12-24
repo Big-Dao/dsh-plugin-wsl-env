@@ -70,19 +70,57 @@ Layer A（`标准模式（WSL 兼容）`，preset `wsl`）继续服务已有会�
   项，doctor 对其记 `warn`。手动 retry / rollback 请求写入同目录的
   `workspace-migration-requests.json`。
 - **旧 Layer A 会话保持 Layer A**：工作区迁移只改写默认环境的目录资源，不改 session
-  log、header 或 `agentPreset`，旧 Layer A 会话继续按 Layer A 运行；pre-WSL `standard`
-  会话由下条的会话模式修复单独处理。已知副作用：旧会话可能在下一个 turn 把新占位目录
+  log、header 或 `agentPreset`，旧 Layer A 会话继续按 Layer A 运行；需要修复的会话
+  模式由下条的会话模式修复单独处理。已知副作用：旧会话可能在下一个 turn 把新占位目录
   视为额外目录。
-- **早于 WSL 预设的 `standard` 会话在打开时自动修复**：header 仍为
-  `agentPreset: standard` 的旧会话在打开/解析时由 `session-modes` 的预挂载 seam 组合
-  目标 preset——WSL UNC 路径 → `wsl`（A），B 占位路径 → `wsl-exec-host`（B，需官方
-  bundle 可用）——并追加一次 `agent-preset/selected`；header 保持 `standard`，会话
-  ID、标题与历史保留，转换审计写入
-  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`。工作区迁移与回滚
-  本身不改写会话；运行中 turn、目标不可用、自定义 preset、`windowsWorkspaces`/
-  `wslWindowsWorkspaces` 批准的例外以及 `repairLegacySessions: false` 时不会自动改写。
-  边界与自定义 `remoteWorkspaceStore` 契约见
-  [LIMITATIONS.zh.md](LIMITATIONS.zh.md#layer-b-远程工作区)。
+- **会话模式修复在打开/解析时运行**：`session-modes` 的预挂载 seam 在解析会话时判断并
+  组合目标 preset。判断使用会话的**有效/记录的 preset**（projection、
+  `presetForSession`、header 或默认 preset），不只看 header 是否为 `standard`；目标由
+  会话 **cwd** 决定，不看工作区类型。需要修复时在 agent 挂载前组合目标 preset，解析后
+  追加一次 `agent-preset/selected`，并写入转换审计
+  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`。header 不被改写
+  （pre-WSL `standard` 会话保持 `standard`）；会话 ID、标题与历史保留。工作区迁移与
+  回滚本身不改写会话。
+- **判定表（按会话 cwd 与当前有效/记录的 preset）**：
+
+| cwd 类型 | 当前 preset | 分类与动作 |
+|---|---|---|
+| WSL UNC（不在 `windowsWorkspaces`） | host | `legacy-wsl-a` → 修复到 `wsl`（A） |
+| WSL UNC（不在 `windowsWorkspaces`） | `wsl`（A） | 有效 `wsl-a`，不转换 |
+| WSL UNC（不在 `windowsWorkspaces`） | `wsl-exec-host`（B） | `invalid` → 修复到 `wsl`（A） |
+| B 占位 | host | `legacy-wsl-b` → 修复到 `wsl-exec-host`（B；需官方 bundle 可用，否则 `failed`） |
+| B 占位 | `wsl-exec-host`（B） | 有效 `wsl-b`，不转换 |
+| B 占位 | `wsl`（A） | `invalid` → 修复到 `wsl-exec-host`（B） |
+| `windowsWorkspaces` 批准的 WSL UNC | host | 有效 `windows-access`，不转换 |
+| `windowsWorkspaces` 批准的 WSL UNC | `wsl`（A） | 有效 `wsl-a`，不转换 |
+| `windowsWorkspaces` 批准的 WSL UNC | `wsl-exec-host`（B） | `invalid` → 修复到宿主 preset |
+| Windows 本地（未批准） | host | 有效 `windows`，不转换 |
+| Windows 本地（未批准） | `wsl` 或 `wsl-exec-host` | `invalid` → 修复到宿主 preset |
+| `wslWindowsWorkspaces` 批准的 Windows 路径 | host | 有效 `windows`，不转换 |
+| `wslWindowsWorkspaces` 批准的 Windows 路径 | `wsl`（A） | 有效 `wsl-on-windows`，不转换 |
+| `wslWindowsWorkspaces` 批准的 Windows 路径 | `wsl-exec-host`（B） | `invalid` → 修复到 `wsl`（A） |
+| 任意 cwd | 自定义/其他 preset | 有效 `other`，不修复 |
+| 未知 cwd 或 preset | — | `unknown`，不修复 |
+
+  表中 `host` 指宿主默认 preset（通常是 `standard`）。该表适用于 `policyAvailable:
+  true` 且 `repairLegacySessions: true`。策略缺失时快照不承诺依赖访问策略的 A/宿主
+  修复（相关判定可显示 `unknown`），自动修复不运行，显式 POST 返回
+  `POLICY_UNAVAILABLE`。关闭开关时仍需修复的条目显示 `pending`（目标不可用为
+  `failed`），显式 POST 返回 `AUTO_REPAIR_DISABLED`。
+  B 占位按路径后缀布局识别：路径中包含
+  `\data\client-ui-exec-host\workspaces\<16-hex>\<name>` 或
+  `\remote-workspaces\<16-hex>\<name>` 段序列（大小写不敏感、斜杠归一化，不限定根目录）。
+  不满足该布局的自定义 `remoteWorkspaceStore` 不在契约内，见
+  [LIMITATIONS.zh.md](LIMITATIONS.zh.md#layer-b-远程工作区)。目标为 B
+  （`wsl-exec-host`）的修复只有在官方 Execution Host bundle 可用时才执行，否则条目为
+  `failed`。
+- **A/B 不匹配只标记、不转换**：有效的 A 会话（`wsl`）位于 B 类型工作区，或有效的 B
+  会话（`wsl-exec-host`）位于 A 类型工作区时，会话保留其 preset；快照返回
+  `mismatch: true`，客户端在会话头徽标、侧栏会话行与当前会话 banner 标出 A/B 不匹配。
+  工作区类型不参与修复目标；修复只按会话 cwd 与当前 preset 判定（见上表）。
+- **不自动改写的情况**：运行中 turn；目标不可用（目标 preset 缺失，或 B 的官方 bundle
+  未启用）；自定义/其他 preset；`repairLegacySessions: false`。该开关同时关闭自动修复
+  与显式修复 POST（返回 `AUTO_REPAIR_DISABLED`）。
 - **状态、重试与回滚**：WSL 环境面板的迁移卡片显示已迁移/跳过/失败/待处理计数及原因，
   为 `migrated` 提供回滚、为 `skipped`/`failed` 提供重试、为 `rolledBack` 提供「再次
   迁移」；未启用官方 bundle 时卡片仍可读取状态并显示启用 bundle 的引导，已迁移工作区

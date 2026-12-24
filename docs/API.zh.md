@@ -25,7 +25,7 @@
 | `./status` | `wsl-status` 行 | 侧边栏面板 `/api` 状态路由：查询已安装发行版、执行单发行版快速检查、`?distro=<name>&full=1` 完整只读诊断及显式 `POST` 的 `--fix-owned` 插件状态修复；最近结果跨重载持久化，加载时后台复核运行中发行版；`DELETE` 仅清除单个（`?distro=<name>`）或全部本地缓存结果，不探测发行版 |
 | `./plugin-update` | `wsl-plugin-update` 行 | 面板 `/api` 版本与升级路由：读取已安装与运行中版本、查询兼容的最新稳定版，并在点击确认后触发一键 `updateBundle` |
 | `./policy-route` | `wsl-policy` 行 | 面板 `/api` 策略配置路由：无损读写当前 profile 的 `cordis.patch.yml`（安全档位、`writableRoots`、`denyReads`）并在点击确认后探测发行版工具链缓存 |
-| `./session-modes` | `sessionModes` 服务 | 会话/工作区模式分类快照与 pre-WSL 旧会话的预挂载修复 seam；导出 `SessionModesService`、`SessionModesSnapshot`、`SessionModeRepairError` 等 |
+| `./session-modes` | `sessionModes` 服务 | 会话/工作区模式分类快照与不合法模式的预挂载修复 seam（包括 pre-WSL `standard` 与不合法 A/B）；导出 `SessionModesService`、`SessionModesSnapshot`、`SessionModeRepairError` 等 |
 | `./session-modes-route` | `wsl-session-modes-route` 行 | `GET /api/wsl-env/session-modes` 快照路由与 `POST /api/wsl-env/session-modes/repair` 显式修复路由 |
 | `./paths` | `uncToPosix`、`toLinuxPath`、`toWorldPath`、… | Windows UNC 与 Linux POSIX 路径坐标转换工具 |
 | `./sandbox-provider` | `WslSandboxProvider` | 根平面 `ctx.sandbox` 提供者：将宿主机盘符根目录委托给随包 `LocalSandboxProvider`，为发行版 UNC 工作区返回发行版侧 `bwrap` profile |
@@ -56,8 +56,8 @@
 - `policyAvailable`：`wslAccessPolicy` 服务（由 `auto-preset` 提供）是否可读；为 false 时快照不承诺需要访问策略判断的 A/宿主修复。
 - `repairSeam`：`{ state, reason }`，`state` 为 `active`、`inactive` 或 `unknown`；这是宿主进程内的修复 seam 状态，独立 doctor CLI 看不到。
 - `workspaces`：`{ workspaceId, title, mode, tags, migration: { state, reason? }, sessionCount }` 的数组。`mode` 为 `wsl-a`、`wsl-b`、`windows`、`mixed` 或 `unknown`；`tags` 为 `multi-directory`、`windows-access`、`wsl-on-windows`、`bundle-unavailable` 的子集；`migration.state` 为迁移 journal 状态或 `not-needed`/`no-record`/`not-applicable`。
-- `sessions`：`{ sessionId, workspaceId?, workspaceMode?, workspaceMigration?, type, preset?, mismatch, repair }` 的数组。`type` 为 `wsl-b`、`wsl-a`、`legacy-wsl-a`、`legacy-wsl-b`、`invalid`、`windows-access`、`wsl-on-windows`、`windows`、`other` 或 `unknown`；`preset` 是记录/生效 preset；`mismatch` 表示 A 会话在 B 工作区或 B 会话在 A 工作区。
-- `repair`：`{ needed, target?, targetAvailable, state, from?, at?, reason? }`。`target` 为 `wsl-a`、`wsl-b` 或 `host`；`targetAvailable` 表示目标 preset 可解析且（B 时）官方 bundle 可用；`state` 为 `none`、`pending`、`converted` 或 `failed`（类型声明还包含 `running`，但当前快照与修复响应都不返回它；修复请求在途由客户端单独跟踪）。快照依据最终分类与转换审计给出这些状态。`from` 是 header 记录的原始 preset，`at` 是审计时间戳，`reason` 是可选的记录原因/失败原因。
+- `sessions`：`{ sessionId, workspaceId?, workspaceMode?, workspaceMigration?, type, preset?, mismatch, repair }` 的数组。`type` 为 `wsl-b`、`wsl-a`、`legacy-wsl-a`、`legacy-wsl-b`、`invalid`、`windows-access`、`wsl-on-windows`、`windows`、`other` 或 `unknown`；`preset` 是记录/生效 preset；`mismatch` 表示 A 会话在 B 工作区或 B 会话在 A 工作区（只标记，不触发转换）。
+- `repair`：`{ needed, target?, targetAvailable, state, from?, at?, reason? }`。`target` 为 `wsl-a`、`wsl-b` 或 `host`；`targetAvailable` 在 `pending`/`failed` 状态下表示目标 preset 当前可解析且（B 时）官方 bundle 可用，在 `converted` 状态下是转换时写入审计的 `true`（之后不重新检查，目标即使随后消失也保持 `true`），`none` 时为 `false`；`state` 为 `none`、`pending`、`converted` 或 `failed`（类型声明还包含 `running`，但当前快照与修复响应都不返回它；修复请求在途由客户端单独跟踪）。快照依据最终分类与转换审计给出这些状态。`from` 是 header 记录的原始 preset，`at` 是审计时间戳，`reason` 是可选的记录原因/失败原因。POST 响应中的 `repair` 同形。
 - 服务不可用返回 404，快照生成失败返回 500；错误响应为 `{ ok: false, error }`。
 
 ### `POST /api/wsl-env/session-modes/repair`
@@ -70,4 +70,4 @@
 - `type` 是最终分类，`repair` 与快照同形；存在 `repair.reason` 时，顶层 `reason` 镜像同一个值（可选）。
 - 状态码与错误形状：错误响应通常为 `{ ok: false, error }`；由 `SessionModeRepairError` 产生的会话修复错误另带稳定 `code`。400 表示请求体不是带非空 `sessionId` 的 JSON 对象；404 表示服务不可用或 `SESSION_NOT_FOUND`（解析器报告 `session/not-found`）；409 表示 `RUNNING`（会话有未结束的 turn）；503 表示服务缺少 `repairSession`，或以下稳定码：`AUTO_REPAIR_DISABLED`（`repairLegacySessions: false`）、`POLICY_UNAVAILABLE`（`wslAccessPolicy` 不可用）、`SEAM_UNAVAILABLE`（修复 seam 未安装或 `resolveAgent` 不可用）、`RESOLVE_FAILED`（解析失败或结果无 header）、`TARGET_UNAVAILABLE`（目标 preset 缺失或 B 的 bundle 未启用）、`REPAIR_FAILED`（无记录 preset，或解析后仍需要修复）；500 表示未预期异常。400/404（服务不可用）/500 与缺少 `repairSession` 的 503 响应没有稳定 `code`。
 
-发生转换时，修复只通过 `session-modes` 的 seam 追加一次 `agent-preset/selected` 事件并写入转换审计（`$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`），不重写 header 或原始日志。运行中 turn、目标不可用、自定义 preset、批准的 Windows 访问/WSL-on-Windows 例外不会自动改写；自定义 `remoteWorkspaceStore` 不在 B 占位识别契约内。边界见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md#layer-b-远程工作区)，诊断见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
+发生转换时，修复只通过 `session-modes` 的 seam 追加一次 `agent-preset/selected` 事件并写入转换审计（`$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`），不重写 header 或原始日志。自动修复针对分类器判定为需要修复的会话（依据有效/记录的 preset 与 cwd，不只看 header 是否为 `standard`）；运行中 turn、目标不可用与自定义/其他 preset 不自动改写。批准的路径保留既有 host/A 会话，但 `windowsWorkspaces` 上的 B 会话按路径修复到宿主 preset，`wslWindowsWorkspaces` 上的 B 会话修复到 A。合法的 A/B 会话（即使与工作区类型不匹配）不转换，只通过快照 `mismatch` 标记。B 占位识别按路径后缀布局 `...\data\client-ui-exec-host\workspaces\<16-hex>\<name>` 或 `...\remote-workspaces\<16-hex>\<name>`（与实际根目录无关）；不满足该布局的自定义 `remoteWorkspaceStore` 不在契约内。边界见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md#layer-b-远程工作区)，判定表见 [MIGRATION.zh.md](MIGRATION.zh.md#layer-b-迁移)，诊断见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。

@@ -687,8 +687,9 @@ directories proceed.
 - **The migration is one-shot and does not rewrite existing sessions by itself.**
   It changes only the default environment's directory resources; session logs,
   headers and `agentPreset` stay unchanged, so an old Layer A session keeps its
-  Layer A providers. The automatic repair of pre-WSL `standard` sessions is
-  done separately by the `session-modes` service when such a session is
+  Layer A providers. The automatic repair of session modes that need it
+  (including pre-WSL `standard` and invalid known A/B modes classified by
+  cwd) is done separately by the `session-modes` service when a session is
   opened/resolved (next bullet), not by workspace migration. That old session
   can treat the new placeholder directory as an extra directory on its next
   turn — a known side effect, not a second migration. Only workspaces with at
@@ -697,29 +698,39 @@ directories proceed.
   the doctor/panel. `wsl-<distro>` handles match registered canonical handles
   case-insensitively (exact spelling wins; ambiguous case variants are
   explicitly skipped).
-- **Pre-WSL-preset `standard` sessions are repaired automatically when opened.**
-  A session whose header still has `agentPreset: standard` composes its target
-  preset before the agent mounts when it is opened/resolved: `wsl` (A) for a
-  WSL UNC cwd and `wsl-exec-host` (B) for a B placeholder path when the
-  official Execution Host bundle is available. The repair appends one
-  `agent-preset/selected` event, keeps the header at `standard`, and preserves
-  the session ID, title and history; the conversion audit is written to
-  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`. It does
-  not rewrite a session with a running turn, a missing/unavailable target, a
-  custom/other preset, an approved Windows-access (`windowsWorkspaces`) or
-  WSL-on-Windows (`wslWindowsWorkspaces`) path, or when
-  `repairLegacySessions: false`. Unrepaired or failed sessions can still hit
-  the host `standard` preset's WSL UNC sandbox error (for example
-  `GetNamedSecurityInfoW failed (Win32 1)`); the pending/failed state is shown
-  in the UI, with remedies in [DIAGNOSTICS.md](DIAGNOSTICS.md).
+- **Session-mode repair runs automatically when a session is opened/resolved.**
+  The repair decides from the session's effective/recorded preset (projection,
+  `presetForSession`, header or the default preset), not only whether the
+  header is `standard`; the target follows the session cwd, not the workspace
+  type. Pre-WSL host sessions move to `wsl` (A) on a WSL UNC cwd outside
+  `windowsWorkspaces`, or
+  to `wsl-exec-host` (B) on a B placeholder when the official Execution Host
+  bundle is available; invalid known A/B modes are corrected by cwd as well
+  (for example A on a Windows-local or B-placeholder cwd, B on a WSL UNC or
+  approved path). A `windowsWorkspaces` WSL UNC keeps its host/A sessions and
+  repairs a B session to the host preset; a `wslWindowsWorkspaces` Windows path
+  keeps its host/A sessions and repairs a B session to `wsl` (A). The repair
+  appends one `agent-preset/selected` event, never rewrites the header (a
+  pre-WSL `standard` session stays `standard`), and preserves the session ID,
+  title and history; the conversion audit is written to
+  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`. A valid
+  A/B session (including one mismatched with its workspace type) is only
+  marked, not converted. Not rewritten: a running turn, a missing/unavailable
+  target, a custom/other preset; `repairLegacySessions: false` disables both
+  automatic repair and the explicit repair POST. Unrepaired or failed pre-WSL
+  sessions can still hit the host `standard` preset's WSL UNC sandbox error
+  (for example `GetNamedSecurityInfoW failed (Win32 1)`); the pending/failed
+  state is shown in the UI, with remedies in [DIAGNOSTICS.md](DIAGNOSTICS.md)
+  and the full cwd/preset matrix in
+  [MIGRATION.md](MIGRATION.md#layer-b-migration).
 - **A custom `remoteWorkspaceStore` is outside the mode-classification
-  contract.** B placeholder detection recognizes only the default Execution
-  Host store (`$DSH_HOME/data/client-ui-exec-host/workspaces/<16-hex>/<name>`)
-  and the legacy `$DSH_HOME/remote-workspaces/` read-only compatibility store.
-  With a custom store configured, B sessions there can be misclassified (for
-  example as `invalid` with a host target), and automatic repair is not
-  guaranteed; keep the default or legacy store when relying on automatic
-  repair.
+  contract.** B-placeholder detection matches the path segment sequence
+  `\data\client-ui-exec-host\workspaces\<16-hex>\<name>` or
+  `\remote-workspaces\<16-hex>\<name>` anywhere in the path (case-insensitive,
+  slash-normalized, any root). A custom store whose placeholder paths do not
+  carry that layout can have its B sessions misclassified (for example as
+  `invalid` with a host target), and automatic repair is not guaranteed; keep
+  the recognized suffix layout when relying on automatic repair.
 - **Electron Node ↔ Linux Node V8 compatibility is handled by the default
   configuration.** Without it, rc.4 `dsh-exec-host` `node:v8` frames can fail
   between Windows Electron Host and official Linux Node. The plugin provides

@@ -677,28 +677,49 @@ directories proceed.
   plugin's own "Remote WSL (experimental)" page hides itself; on an older rc.4
   bundle without that entry the plugin page remains as a compatibility
   fallback. Without the official bundle, new WSL workspaces stay on Layer A and
-  automatic migration does not run; old sessions keep using the WSL-ENV
-  interface (Layer A). The migration row still mounts to keep status, rollback
+  automatic migration does not run; old Layer A sessions and pre-WSL `standard`
+  sessions repaired to A on open keep using the WSL-ENV interface (Layer A),
+  while a B placeholder target is unavailable without the official bundle. The migration row still mounts to keep status, rollback
   and the request queue working: `officialBundleAvailable: false` is reported,
   the panel shows guidance to enable the official bundle, rollback remains
   available, and retry requests stay queued until the bundle is available. One
   session never mixes both execution planes.
-- **The migration is one-shot and does not rewrite existing sessions.** It
-  changes only the default environment's directory resources; session logs,
-  headers and `agentPreset` stay Layer A, so an old Layer A session keeps its
-  Layer A providers. That old session can treat the new placeholder directory
-  as an extra directory on its next turn — a known side effect, not a second
-  migration. Only workspaces with at least one WSL UNC directory resource enter
-  the migration decision; ordinary Windows workspaces are `notApplicable` and
-  are not journaled or counted by the doctor/panel. `wsl-<distro>` handles
-  match registered canonical handles case-insensitively (exact spelling wins;
-  ambiguous case variants are explicitly skipped).
-- **Pre-WSL-preset `standard` sessions stay as they are and are not Layer A.**
-  Their header has `agentPreset: standard`; even when their cwd is a WSL UNC
-  path, migration and rollback do not rewrite them, and they can still hit the
-  host `standard` preset's WSL UNC sandbox error (for example
-  `GetNamedSecurityInfoW failed (Win32 1)`). Use a new session for such a
-  historical session; this design does not rewrite it.
+- **The migration is one-shot and does not rewrite existing sessions by itself.**
+  It changes only the default environment's directory resources; session logs,
+  headers and `agentPreset` stay unchanged, so an old Layer A session keeps its
+  Layer A providers. The automatic repair of pre-WSL `standard` sessions is
+  done separately by the `session-modes` service when such a session is
+  opened/resolved (next bullet), not by workspace migration. That old session
+  can treat the new placeholder directory as an extra directory on its next
+  turn — a known side effect, not a second migration. Only workspaces with at
+  least one WSL UNC directory resource enter the migration decision; ordinary
+  Windows workspaces are `notApplicable` and are not journaled or counted by
+  the doctor/panel. `wsl-<distro>` handles match registered canonical handles
+  case-insensitively (exact spelling wins; ambiguous case variants are
+  explicitly skipped).
+- **Pre-WSL-preset `standard` sessions are repaired automatically when opened.**
+  A session whose header still has `agentPreset: standard` composes its target
+  preset before the agent mounts when it is opened/resolved: `wsl` (A) for a
+  WSL UNC cwd and `wsl-exec-host` (B) for a B placeholder path when the
+  official Execution Host bundle is available. The repair appends one
+  `agent-preset/selected` event, keeps the header at `standard`, and preserves
+  the session ID, title and history; the conversion audit is written to
+  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`. It does
+  not rewrite a session with a running turn, a missing/unavailable target, a
+  custom/other preset, an approved Windows-access (`windowsWorkspaces`) or
+  WSL-on-Windows (`wslWindowsWorkspaces`) path, or when
+  `repairLegacySessions: false`. Unrepaired or failed sessions can still hit
+  the host `standard` preset's WSL UNC sandbox error (for example
+  `GetNamedSecurityInfoW failed (Win32 1)`); the pending/failed state is shown
+  in the UI, with remedies in [DIAGNOSTICS.md](DIAGNOSTICS.md).
+- **A custom `remoteWorkspaceStore` is outside the mode-classification
+  contract.** B placeholder detection recognizes only the default Execution
+  Host store (`$DSH_HOME/data/client-ui-exec-host/workspaces/<16-hex>/<name>`)
+  and the legacy `$DSH_HOME/remote-workspaces/` read-only compatibility store.
+  With a custom store configured, B sessions there can be misclassified (for
+  example as `invalid` with a host target), and automatic repair is not
+  guaranteed; keep the default or legacy store when relying on automatic
+  repair.
 - **Electron Node ↔ Linux Node V8 compatibility is handled by the default
   configuration.** Without it, rc.4 `dsh-exec-host` `node:v8` frames can fail
   between Windows Electron Host and official Linux Node. The plugin provides

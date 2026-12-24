@@ -82,7 +82,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 
 用着顺手？点个 Star 能让更多在 Windows 上被 PowerShell 折腾的人找到它；遇到问题就运行 `npx -y dsh-plugin-wsl-env --bundle doctor.json` 导出诊断包再开 issue——这条引导也会出现在 doctor 的 READY 行里，全程不收集任何遥测。
 
-**新建 WSL 工作区默认使用 Layer B。** 启用官方 Execution Host bundle 时，通过常规 **添加工作区** 流程添加 WSL 目录会创建 Layer B（`标准模式（WSL）`）工作区；符合条件的旧 Layer A 工作区会在首次启动时一次性迁移。Layer A（`标准模式（WSL 兼容）`）继续用于旧会话，并作为操作员的紧急回退（`defaultMode: a`）。一次性迁移只执行一次，跳过或失败的工作区需要手动重试，回滚后的工作区可在面板中再次迁移；普通 Windows 工作区不写入迁移日志。未启用官方 bundle 时面板会给出启用引导，回滚仍可用。详见 [Layer B 迁移](MIGRATION.zh.md#layer-b-迁移)。
+**新建 WSL 工作区默认使用 Layer B。** 启用官方 Execution Host bundle 时，通过常规 **添加工作区** 流程添加 WSL 目录会创建 Layer B（`标准模式（WSL）`）工作区；符合条件的旧 Layer A 工作区会在首次启动时一次性迁移。Layer A（`标准模式（WSL 兼容）`）继续承载既有 Layer A 会话，并作为操作员的紧急回退（`defaultMode: a`）；pre-WSL `standard` 旧会话在打开时自动修复。一次性迁移只执行一次，跳过或失败的工作区需要手动重试，回滚后的工作区可在面板中再次迁移；普通 Windows 工作区不写入迁移日志。未启用官方 bundle 时面板会给出启用引导，回滚仍可用。详见 [Layer B 迁移](MIGRATION.zh.md#layer-b-迁移)。
 
 ## 使用
 
@@ -94,6 +94,8 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 - **发行版内 GUI 终端**：点击 **New terminal** 直接在对应发行版与工作目录打开 Linux shell。
 - **本地开发服务感知**：模型可通过环境变量（`DSH_WSL_PORTS`）读取发行版监听端口并返回本地调试地址（依托 WSL 2 localhost 转发）。
 - **三档权限模型**：支持 `read-only`、`workspace-write`（默认）与 `danger-full-access`；仅最后一档关闭沙箱。
+- **会话模式标记与旧会话自动修复**：会话页头徽标、侧栏会话行、新建会话的工作区标记与当前会话 banner 显示模式及来源，**WSL 环境** 面板显示每个工作区的模式、迁移状态与会话类型计数。早于 WSL 预设的 `standard` 旧会话在打开时自动转换到 A（`wsl`）或 B 占位目标（`wsl-exec-host`，需官方 bundle），保留会话 ID、标题与历史（header 仍为 `standard`）；运行中 turn、目标缺失、自定义 preset 与 `repairLegacySessions: false` 时不自动改写。自定义 `remoteWorkspaceStore` 不在 B 占位识别契约内，详见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md#layer-b-远程工作区)。
+- **默认 B 与已批准例外不变**：新 WSL 工作区默认仍为 Layer B；`windowsWorkspaces` 批准的 Windows 访问与 `wslWindowsWorkspaces` 批准的 WSL-on-Windows 路径保持其既有类型，不会被旧会话修复改写。许可与回退语义见 [MIGRATION.zh.md](MIGRATION.zh.md#layer-b-迁移) 与 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
 - **诊断与可视化调优**：通过侧边栏 **WSL 环境** 面板查看诊断详情与调整沙箱策略，详见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
 
 ## 需要这个插件吗？
@@ -142,6 +144,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 ├─ fs-routing：根级文件系统分流（WSL UNC 进发行版，盘符留在宿主）
 ├─ sandbox-wsl：宿主平面 Git / worktree 的发行版内 bwrap 约束
 ├─ auto-preset：打开 WSL 目录时自动绑定 wsl preset
+├─ session-modes：分类会话/工作区，并在打开时修复 pre-WSL 旧会话
 └─ environment-wsl / environment-wsl-config（可选，需 DSH ≥ 0.4.0-alpha.1）：注册受限 ctx.execHosts handle
 
 wsl preset（每会话隔离）

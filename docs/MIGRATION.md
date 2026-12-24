@@ -110,17 +110,25 @@ serving existing sessions and is the operator's emergency fallback.
   The panel shows pending entries and the doctor warns about them. Manual
   retry/rollback requests go to `workspace-migration-requests.json` in the
   same directory.
-- **Existing sessions stay Layer A**: the migration rewrites only the default
-  environment's directory resources. It does not change the session log,
-  header or `agentPreset`, so an old Layer A session keeps running as Layer A.
-  Known side effect: that old session can treat the new placeholder directory
-  as an extra directory on its next turn.
-- **Pre-WSL-preset `standard` sessions**: a session whose header still has
-  `agentPreset: standard` and whose cwd is a WSL UNC path predates the WSL
-  presets and is not Layer A. Migration and rollback do not rewrite it; it may
-  still hit the host `standard` preset's WSL UNC sandbox error (for example
-  `GetNamedSecurityInfoW failed (Win32 1)`). Use a new session for such a
-  historical session; this design does not rewrite it.
+- **Existing Layer A sessions stay Layer A**: workspace migration rewrites only
+  the default environment's directory resources. It does not change the
+  session log, header or `agentPreset`, so an old Layer A session keeps running
+  as Layer A; pre-WSL `standard` sessions are handled separately by the
+  session-mode repair below. Known side effect: that old session can treat the
+  new placeholder directory as an extra directory on its next turn.
+- **Pre-WSL-preset `standard` sessions are repaired when opened**: a session
+  whose header still has `agentPreset: standard` composes its target preset
+  through the `session-modes` pre-mount seam when opened/resolved — `wsl` (A)
+  for a WSL UNC cwd, `wsl-exec-host` (B) for a B placeholder when the official
+  bundle is available — and appends one `agent-preset/selected`; the header
+  stays `standard`, the session ID, title and history are preserved, and the
+  audit is written to
+  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`. Workspace
+  migration and rollback themselves do not rewrite sessions; running turns,
+  unavailable targets, custom presets, approved `windowsWorkspaces`/
+  `wslWindowsWorkspaces` exceptions and `repairLegacySessions: false` skip the
+  repair. Boundaries and the custom `remoteWorkspaceStore` contract are in
+  [LIMITATIONS.md](LIMITATIONS.md#layer-b-remote-workspaces).
 - **Status, retry and rollback**: the WSL Environment panel's migration card
   shows migrated/skipped/failed/pending counts and reasons, offers rollback
   for `migrated`, retry for `skipped`/`failed`, and "Migrate again" for
@@ -161,6 +169,14 @@ serving existing sessions and is the operator's emergency fallback.
 | aarch64 executed | the native 18-check suite under qemu in CI | **run in CI** (physical aarch64 WSL is out of scope; see COMPATIBILITY.md) |
 | Security statement review | the five-point list in [RELEASING.md](RELEASING.md#security-statement-review): `enforcement` still `partial` in code and prose; isolation claims match the latest `probe:sandbox` run; the `denyReads` residuals stay in LIMITATIONS; confinement keys stay synchronized across rows; SECURITY's supported-version row names the release | manual, every release; `lint:docs` R10 guards the overclaim phrases |
 | No open P0 bug for 30 days | issue tracker | time-based; cannot be asserted from a checkout |
+
+Current browser coverage baseline (2026-12-24): `pnpm run test:browser` still
+exits 1 because three untouched pre-existing client files remain below their
+existing floors (`client/access-prompt.js`, `client/remote-workspace-display.js`,
+`client/windows-paths.js`); the client files added or modified by the
+session-mode work meet their floors, and no floor was lowered. This is a
+pre-existing baseline, not a regression from this change; record:
+`docs/superpowers/probe-runs/2026-12-24-session-mode-repair.md`.
 
 The clean-machine first-run timing and the 30-day P0 window stay unrun until
 someone measures them; aarch64 qemu is a CI gate. A release note must not

@@ -37,6 +37,8 @@ doctor 通过三个入口输出同源报告；侧边栏 **WSL 环境** 面板经
 
 `quick` 模式在单次合并探测中携带可选工具检查（`tools.rg`、`tools.git`、`tools.inotifywait`）、用于无头 `dsh-exec-host` 守护进程的 `tools.node` 版本核验（`^24.22.3 || >=26.13.1`；普通插件路径不依赖发行版内 Node 时记为 `info`，不匹配范围时记为 `warn`；两者都说明 `environment-wsl` 会按需引导固定 Node 24.22.3，`bootstrapNode: false` 可要求使用发行版自带二进制）以及 `git.credentials`（检测发行版内 Windows `.exe` / `/mnt/...` 凭据助手是否在受限 interop/socket 下不可达，或 `~/.ssh` 是否被 `denyReads` 隐藏；按实际隔离姿态记为 `warn`/`ok`/`info`），隶属 `host` 分区，以便在模型首次执行搜索或推送前即暴露相关风险。
 
+有两个检查按执行环境本身而存在：`session.preset-seam` 报告 `auto-preset` 能否包装宿主的 `agents.createSession`；`session.mode-seam` 报告 `session-modes` 的预挂载修复 seam 是否已包装 `agents.resolveAgent`、`resolveObservedAgent` 与 `presetForObservation`。两者都是宿主进程状态，独立 CLI 看不到；命令、面板与模型工具会在报告里合并这些行。CLI 报告中缺少某行表示“子进程观察不到”，不是“seam 正常”。
+
 `peers.versions` 检查随执行环境而异。宿主机加载链接插件时会按声明投影同一份安装版本，而独立 Node CLI 早前会一路向上穿透到旧 `node_modules` 导致误报版本不匹配。当前查找会在声明该 peer 的首个包位置（即插件自身）停止；应用内入口（面板、`/wsl-doctor`、`wsl_doctor`）还会通过 `DSH_WSL_DOCTOR_PEERS` 传递宿主实际解析的版本映射（该变量存在即作为权威依据，未解析出的 peer 标记为 unchecked，不再回退读取本地旧副本）。
 
 ### 生效的 provider（仅应用内）
@@ -83,6 +85,27 @@ doctor 通过三个入口输出同源报告；侧边栏 **WSL 环境** 面板经
 agent 的结构化 FS 原因（`notfound`、`notdir`、`perm`、`loop`、`stale`、
 `io`）在 `lib/fsio-agent.js` 映射到上表各码；线上方言本身见
 [AGENT-PROTOCOL-V7.md](AGENT-PROTOCOL-V7.md)。
+
+## 旧会话修复
+
+`wsl-session-modes` 行分类每个可见工作区（A/B/Windows/混合）与会话（A/B、pre-WSL 旧会话、需修复、Windows 访问、WSL-on-Windows、Windows 本地、其他、未知），并在打开/解析 pre-WSL `standard` 会话时，于 agent 挂载前组合目标 preset：WSL UNC → `wsl`（A），B 占位 → `wsl-exec-host`（B，需官方 bundle）。快照（`GET /api/wsl-env/session-modes`，字段见 [API.zh.md](API.zh.md#会话与工作区模式)）给出每个会话的 `repair` 来源（`needed`、`target`、`targetAvailable`、`state`、`from`/`at`/`reason`）与 `repairSeam`，是 UI 标记与排障的依据。
+
+转换审计位于 `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`（`version` 1；按会话 ID 记录 `fromPreset?`、`toPreset`、`mode`（`wsl-a`/`wsl-b`/`host`）、`state`（`converted`/`failed`）、`reason?`、`updatedAt`；原子写入）。版本不符或文件损坏按“无审计”处理；转换成功但审计写入失败时日志会记录告警，快照无法显示 `converted` 来源（会话已有效，不再需要修复）。
+
+`session.mode-seam` 检查由应用内入口追加：active → ok，inactive → warn（带更新插件/Host 并重启的补救），unknown → info；独立 CLI 看不到宿主进程内的 seam，缺行不等于正常。
+
+### 常见失败
+
+| 观察 | 含义 | 处理 |
+|---|---|---|
+| `repairSeam.state` 为 `inactive`；doctor `session.mode-seam` 为 warn | 宿主 `sessionController.agents` 未暴露 `resolveAgent`/`resolveObservedAgent`/`presetForObservation`，或包装失败、`session-modes` 行已卸载 | 更新插件/Host 使 seam 可用后重启；修复 POST 返回 `SEAM_UNAVAILABLE` |
+| `repairSeam.state` 为 `unknown`；doctor 为 info | `session-modes` 行尚未在本进程安装 | 确认 profile 已加载该插件行；独立 CLI 看不到属正常 |
+| `policyAvailable: false` | `wslAccessPolicy`（由 `auto-preset` 提供）不可用，访问例外与宿主 preset 不可判定 | 恢复 `auto-preset` 行并重启；修复 POST 返回 `POLICY_UNAVAILABLE`，旧会话不会自动改写 |
+| `repair.targetAvailable: false` 或 `repair.state: failed` | 目标 preset 缺失，或 B 目标在官方 Execution Host bundle 未启用时不可用；`reason` 给出具体原因（如 `B unavailable: official Execution Host bundle is not enabled`） | 启用官方 bundle 或加载目标 preset；修复 POST 返回 `TARGET_UNAVAILABLE` |
+| 修复 POST 返回 `RUNNING`（409） | 会话有未结束的 turn；修复不会切换运行中的 turn | 等 turn 结束后重开或重试 |
+| `autoRepair: false`；修复 POST 返回 `AUTO_REPAIR_DISABLED` | `repairLegacySessions: false`（kill switch） | 恢复为 `true` 并重启；期间旧会话显示待修复/自动关闭提示 |
+| 修复 POST 返回 `SESSION_NOT_FOUND`、`RESOLVE_FAILED` 或 `REPAIR_FAILED` | 会话不存在、解析失败或无 header、解析后仍无效 | 检查会话是否仍存在、目标 preset 与 Host 日志 |
+| 会话已有效但 `repair.state` 为 `none`，没有“旧会话已转”来源 | 转换审计缺失或写入失败（日志有 `session-modes` 告警） | 检查 `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json` 的目录与权限；已有效的会话不会再被修复 |
 
 ## doctor 绿但调用仍失败
 

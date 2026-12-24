@@ -69,14 +69,20 @@ Layer A（`标准模式（WSL 兼容）`，preset `wsl`）继续服务已有会�
   reconcile。存在未解决的 `pending` 时不会写入新的 `completedAt`。面板会显示待处理
   项，doctor 对其记 `warn`。手动 retry / rollback 请求写入同目录的
   `workspace-migration-requests.json`。
-- **旧会话保持 Layer A**：迁移只改写默认环境的目录资源，不改 session log、header 或
-  `agentPreset`，旧 Layer A 会话继续按 Layer A 运行。已知副作用：旧会话可能在下一个
-  turn 把新占位目录视为额外目录。
-- **早于 WSL 预设的 `standard` 会话**：header 仍为 `agentPreset: standard`、cwd 为
-  WSL UNC 路径的会话早于 WSL 预设，不是 Layer A。迁移和回滚不会改写它；它仍可能触发
-  宿主 `standard` 预设的 WSL UNC sandbox 错误（例如
-  `GetNamedSecurityInfoW failed (Win32 1)`）。这类历史会话请使用新建会话；本次设计不
-  重写它。
+- **旧 Layer A 会话保持 Layer A**：工作区迁移只改写默认环境的目录资源，不改 session
+  log、header 或 `agentPreset`，旧 Layer A 会话继续按 Layer A 运行；pre-WSL `standard`
+  会话由下条的会话模式修复单独处理。已知副作用：旧会话可能在下一个 turn 把新占位目录
+  视为额外目录。
+- **早于 WSL 预设的 `standard` 会话在打开时自动修复**：header 仍为
+  `agentPreset: standard` 的旧会话在打开/解析时由 `session-modes` 的预挂载 seam 组合
+  目标 preset——WSL UNC 路径 → `wsl`（A），B 占位路径 → `wsl-exec-host`（B，需官方
+  bundle 可用）——并追加一次 `agent-preset/selected`；header 保持 `standard`，会话
+  ID、标题与历史保留，转换审计写入
+  `$DSH_HOME/data/dsh-plugin-wsl-env/session-mode-conversions.json`。工作区迁移与回滚
+  本身不改写会话；运行中 turn、目标不可用、自定义 preset、`windowsWorkspaces`/
+  `wslWindowsWorkspaces` 批准的例外以及 `repairLegacySessions: false` 时不会自动改写。
+  边界与自定义 `remoteWorkspaceStore` 契约见
+  [LIMITATIONS.zh.md](LIMITATIONS.zh.md#layer-b-远程工作区)。
 - **状态、重试与回滚**：WSL 环境面板的迁移卡片显示已迁移/跳过/失败/待处理计数及原因，
   为 `migrated` 提供回滚、为 `skipped`/`failed` 提供重试、为 `rolledBack` 提供「再次
   迁移」；未启用官方 bundle 时卡片仍可读取状态并显示启用 bundle 的引导，已迁移工作区
@@ -111,6 +117,12 @@ Layer A（`标准模式（WSL 兼容）`，preset `wsl`）继续服务已有会�
 | `aarch64` 原生校验 | CI 中 `qemu` 下运行原生 agent 检查套件 | **已在 CI 运行**（物理 `aarch64` WSL 不在支持范围内，见 [COMPATIBILITY.zh.md](COMPATIBILITY.zh.md)） |
 | 安全声明复核 | [RELEASING.md](RELEASING.md#security-statement-review) 的五点清单：代码与文档中的 `enforcement` 仍为 `partial`；隔离声明与最近一次 `probe:sandbox` 一致；`denyReads` 的残余旁路仍在 LIMITATIONS；隔离相关配置键跨行同步；SECURITY 的支持版本行与本次发布一致 | 每次发布手动执行；`lint:docs` R10 守卫过度承诺措辞 |
 | 30 天内无未关闭的 P0 bug | issue tracker | 基于时间；无法从代码检出中断言 |
+
+当前浏览器覆盖率基线（2026-12-24）：`pnpm run test:browser` 的退出码仍为 1，原因仅是
+三个未改动的既有 Client 文件低于其既有下限（`client/access-prompt.js`、
+`client/remote-workspace-display.js`、`client/windows-paths.js`）；本次会话模式改动
+新增/修改的 Client 文件均满足下限，未降低任何 floor。这是既有基线，不是本次回归；
+记录见 `docs/superpowers/probe-runs/2026-12-24-session-mode-repair.md`。
 
 干净机器首次运行的计时与 30 天 P0 窗口在有人实际测量前保持未运行；
 aarch64 qemu 是 CI 门禁。发布说明不得声称未运行的行，

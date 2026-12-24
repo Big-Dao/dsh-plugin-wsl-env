@@ -196,6 +196,11 @@ export function createSessionModes(react) {
     useEffect(() => {
       const listener = () => setVersion((value) => value + 1);
       const off = subscribe(listener);
+      // A load may finish between this component's render and this
+      // subscription (another mounted caller started it); resync so a
+      // component mounted into the shared store never stays on the
+      // pre-load snapshot.
+      setVersion((value) => value + 1);
       if (state.phase === "idle") void load();
       return off;
     }, []);

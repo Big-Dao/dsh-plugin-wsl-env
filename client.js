@@ -684,7 +684,70 @@
     "remoteEntry.workspacesUnavailable": "Workspace service is unavailable.",
     "remoteEntry.sessionsUnavailable": "Session service is unavailable.",
     "remoteEntry.betaNote": "Experimental: shell and file tools run in WSL; some features are not supported yet.",
-    "remoteEntry.nav": "Remote WSL (experimental)"
+    "remoteEntry.nav": "Remote WSL (experimental)",
+    "mode.type.loading": "Loading mode",
+    "mode.type.unavailable": "Mode unavailable",
+    "mode.type.wslA": "WSL compatible (A)",
+    "mode.type.wslB": "WSL standard (B)",
+    "mode.type.legacyA": "Legacy → A (pending)",
+    "mode.type.legacyB": "Legacy → B (pending)",
+    "mode.type.invalid": "Mode needs repair",
+    "mode.type.windowsAccess": "Windows access (9p)",
+    "mode.type.wslOnWindows": "WSL compatible (Windows path)",
+    "mode.type.windows": "Windows local",
+    "mode.type.other": "Other preset",
+    "mode.type.unknown": "Unassigned / unknown",
+    "mode.workspace.wslA": "WSL compatible (A)",
+    "mode.workspace.wslB": "WSL standard (B)",
+    "mode.workspace.windows": "Windows local",
+    "mode.workspace.mixed": "Mixed folders",
+    "mode.workspace.unknown": "Unknown workspace",
+    "mode.migration.migrated": "Migrated",
+    "mode.migration.skipped": "Migration skipped",
+    "mode.migration.failed": "Migration failed",
+    "mode.migration.rolledBack": "Rolled back",
+    "mode.migration.pending": "Migration pending",
+    "mode.migration.notNeeded": "Default B (no migration needed)",
+    "mode.migration.noRecord": "A compatible (no migration record)",
+    "mode.migration.notApplicable": "Not applicable",
+    "mode.tag.multiDirectory": "Multiple folders",
+    "mode.tag.windowsAccess": "Windows access",
+    "mode.tag.wslOnWindows": "WSL-on-Windows approved",
+    "mode.tag.bundleUnavailable": "B unavailable",
+    "mode.target.wslA": "WSL compatible (A)",
+    "mode.target.wslB": "WSL standard (B)",
+    "mode.target.host": "Windows local",
+    "mode.repair.pending": "Repair pending",
+    "mode.repair.failed": "Repair failed",
+    "mode.repair.converted": "Legacy converted",
+    "mode.repair.running": "Repairing",
+    "mode.compact.wslA": "A",
+    "mode.compact.wslB": "B",
+    "mode.compact.legacyA": "old A",
+    "mode.compact.legacyB": "old B",
+    "mode.compact.invalid": "!",
+    "mode.compact.windowsAccess": "access",
+    "mode.compact.wslOnWindows": "WSL",
+    "mode.compact.windows": "Win",
+    "mode.compact.other": "other",
+    "mode.compact.unknown": "?",
+    "mode.convertedSuffix": "(legacy converted)",
+    "mode.mismatch.aInB": "A session ≠ B workspace",
+    "mode.mismatch.bInA": "B session ≠ A workspace",
+    "mode.banner.title": "Session mode",
+    "mode.banner.pending": "This legacy session will be converted to {target} when opened.",
+    "mode.banner.failed": "Legacy session repair failed; you can retry the conversion.",
+    "mode.banner.autoDisabled": "Automatic repair is off; legacy sessions keep their current mode.",
+    "mode.banner.policyUnavailable": "Access policy is unavailable; legacy sessions will not be repaired automatically.",
+    "mode.banner.seamUnavailable": "This host exposes no session-repair seam; legacy sessions cannot be repaired automatically.",
+    "mode.banner.bundleUnavailable": "B is unavailable: the official Execution Host bundle is not enabled.",
+    "mode.banner.mismatchA": "This session uses A while its workspace is B; new sessions use B.",
+    "mode.banner.mismatchB": "This session uses B while its workspace is A; new sessions use A.",
+    "mode.banner.migrationFailed": "The workspace migration failed; see the WSL Environment panel.",
+    "mode.banner.migrationPending": "Workspace migration is pending.",
+    "mode.banner.converted": "This legacy session was converted to {target}; history is preserved.",
+    "mode.banner.retry": "Retry conversion",
+    "mode.banner.collapse": "Collapse"
   };
   var zh = {
     "panel.title": "WSL 环境",
@@ -1167,7 +1230,70 @@
     "remoteEntry.workspacesUnavailable": "工作区服务不可用。",
     "remoteEntry.sessionsUnavailable": "会话服务不可用。",
     "remoteEntry.betaNote": "实验功能：shell 与文件工具在 WSL 中运行，部分功能暂未支持。",
-    "remoteEntry.nav": "远程 WSL（实验）"
+    "remoteEntry.nav": "远程 WSL（实验）",
+    "mode.type.loading": "模式读取中",
+    "mode.type.unavailable": "模式不可用",
+    "mode.type.wslA": "WSL 兼容（A）",
+    "mode.type.wslB": "WSL 标准（B）",
+    "mode.type.legacyA": "旧会话 → A（待转换）",
+    "mode.type.legacyB": "旧会话 → B（待转换）",
+    "mode.type.invalid": "模式需修复",
+    "mode.type.windowsAccess": "Windows 访问（9p）",
+    "mode.type.wslOnWindows": "WSL 兼容（Windows 路径）",
+    "mode.type.windows": "Windows 本地",
+    "mode.type.other": "其他预设",
+    "mode.type.unknown": "未归属/未知",
+    "mode.workspace.wslA": "WSL 兼容（A）",
+    "mode.workspace.wslB": "WSL 标准（B）",
+    "mode.workspace.windows": "Windows 本地",
+    "mode.workspace.mixed": "混合目录",
+    "mode.workspace.unknown": "未知工作区",
+    "mode.migration.migrated": "已迁移",
+    "mode.migration.skipped": "迁移跳过",
+    "mode.migration.failed": "迁移失败",
+    "mode.migration.rolledBack": "已回滚",
+    "mode.migration.pending": "迁移待处理",
+    "mode.migration.notNeeded": "默认 B（无需迁移）",
+    "mode.migration.noRecord": "A 兼容（无迁移记录）",
+    "mode.migration.notApplicable": "不适用",
+    "mode.tag.multiDirectory": "多目录",
+    "mode.tag.windowsAccess": "Windows 访问",
+    "mode.tag.wslOnWindows": "WSL-on-Windows 已批准",
+    "mode.tag.bundleUnavailable": "B 不可用",
+    "mode.target.wslA": "WSL 兼容（A）",
+    "mode.target.wslB": "WSL 标准（B）",
+    "mode.target.host": "Windows 本地",
+    "mode.repair.pending": "等待转换",
+    "mode.repair.failed": "转换失败",
+    "mode.repair.converted": "旧会话已转换",
+    "mode.repair.running": "正在转换",
+    "mode.compact.wslA": "A",
+    "mode.compact.wslB": "B",
+    "mode.compact.legacyA": "旧A",
+    "mode.compact.legacyB": "旧B",
+    "mode.compact.invalid": "!",
+    "mode.compact.windowsAccess": "访问",
+    "mode.compact.wslOnWindows": "WSL",
+    "mode.compact.windows": "Win",
+    "mode.compact.other": "其他",
+    "mode.compact.unknown": "?",
+    "mode.convertedSuffix": "（旧会话已转）",
+    "mode.mismatch.aInB": "A 会话 ≠ B 工作区",
+    "mode.mismatch.bInA": "B 会话 ≠ A 工作区",
+    "mode.banner.title": "会话模式",
+    "mode.banner.pending": "旧会话将在打开时自动转换到 {target}。",
+    "mode.banner.failed": "旧会话自动转换失败；可重试转换。",
+    "mode.banner.autoDisabled": "自动转换已关闭；旧会话保持当前模式。",
+    "mode.banner.policyUnavailable": "访问策略不可用；不会自动转换旧会话。",
+    "mode.banner.seamUnavailable": "当前 Host 不提供会话修复 seam；旧会话无法自动转换。",
+    "mode.banner.bundleUnavailable": "B 不可用：官方 Execution Host bundle 未启用。",
+    "mode.banner.mismatchA": "此会话使用 WSL 兼容（A），当前工作区为 B；新会话使用 B。",
+    "mode.banner.mismatchB": "此会话使用 WSL 标准（B），当前工作区为 A；新会话使用 A。",
+    "mode.banner.migrationFailed": "工作区迁移失败；请查看 WSL 环境面板。",
+    "mode.banner.migrationPending": "工作区迁移待处理。",
+    "mode.banner.converted": "此旧会话已自动转换为 {target}，历史已保留。",
+    "mode.banner.retry": "重试转换",
+    "mode.banner.collapse": "收起"
   };
 
   // client/i18n.js
@@ -1314,6 +1440,67 @@
       color: "#e0b04a",
       whiteSpace: "nowrap",
       cursor: "default"
+    },
+    modeBadge: { display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" },
+    modeChip: {
+      display: "inline-flex",
+      alignItems: "center",
+      padding: "0 6px",
+      borderRadius: 999,
+      border: "1px solid rgba(128,128,128,.35)",
+      fontSize: 11,
+      lineHeight: "18px",
+      fontWeight: 600
+    },
+    modeChipMuted: {
+      display: "inline-flex",
+      alignItems: "center",
+      padding: "0 6px",
+      borderRadius: 999,
+      border: "1px solid rgba(128,128,128,.25)",
+      fontSize: 10.5,
+      lineHeight: "17px",
+      opacity: 0.8
+    },
+    modeChipWarning: {
+      display: "inline-flex",
+      alignItems: "center",
+      padding: "0 6px",
+      borderRadius: 999,
+      border: "1px solid rgba(224,176,74,.55)",
+      background: "rgba(224,176,74,.12)",
+      fontSize: 10.5,
+      lineHeight: "17px"
+    },
+    modeToneA: { borderColor: "rgba(224,176,74,.6)", background: "rgba(224,176,74,.14)" },
+    modeToneB: { borderColor: "rgba(93,160,255,.6)", background: "rgba(93,160,255,.14)" },
+    modeToneLegacy: { borderColor: "rgba(255,120,90,.65)", background: "rgba(255,120,90,.12)" },
+    modeToneWindows: { borderColor: "rgba(150,150,150,.45)", background: "rgba(150,150,150,.10)" },
+    modeToneAccess: { borderColor: "rgba(180,130,255,.6)", background: "rgba(180,130,255,.12)" },
+    modeRowMark: {
+      display: "inline-flex",
+      alignItems: "center",
+      padding: "0 4px",
+      borderRadius: 4,
+      border: "1px solid rgba(128,128,128,.35)",
+      fontSize: 10,
+      lineHeight: "15px",
+      flexShrink: 0
+    },
+    modeWorkspaceMark: {
+      display: "inline-flex",
+      alignItems: "center",
+      marginRight: 6,
+      padding: "0 5px",
+      borderRadius: 4,
+      border: "1px solid rgba(128,128,128,.3)",
+      fontSize: 11,
+      lineHeight: "18px",
+      flex: "0 1000 auto",
+      minWidth: 0,
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap"
     },
     code: { fontFamily: "var(--dsh-font-family-code, ui-monospace, monospace)", opacity: 0.9 },
     fixableTag: { fontSize: 11, color: "#5ecf86", marginLeft: 4, marginRight: 4 },
@@ -1919,8 +2106,9 @@
         state: access === null ? null : hostModeOf({ cwd, preset, target: access.target, paths: access.paths, subagent, execHost })
       };
     };
-    function AccessModeBanner({ ctx, sessionId, useSessions, useProjection }) {
+    function AccessModeBanner({ ctx, sessionId, useSessions, useProjection, modeStore }) {
       const t = useTranslate(ctx);
+      const modeSnapshot = modeStore.useSnapshot();
       const { summary, state } = useHostMode(ctx, sessionId, useSessions, useProjection);
       const [dismissed, setDismissed] = useState(() => readDismissed(sessionId));
       const [removed, setRemoved] = useState(false);
@@ -1950,7 +2138,9 @@
         setNotice(null);
         return subscribeDismissed(sync);
       }, [sessionId]);
+      const modeEntry = modeSnapshot.data?.sessions?.find((candidate) => candidate.sessionId === sessionId);
       if (state === null || dismissed) return null;
+      if (modeEntry?.repair?.needed === true) return null;
       const blank = summary?.blank === true;
       const switchToWsl = async () => {
         if (!alive.current) return;
@@ -2042,28 +2232,353 @@
         )
       );
     }
-    function AccessModeBadge({ ctx, sessionId, useSessions, useProjection }) {
+    return { AccessModeBanner };
+  }
+
+  // client/mode-ui.js
+  var TYPE_KEYS = {
+    "wsl-a": "mode.type.wslA",
+    "wsl-b": "mode.type.wslB",
+    "legacy-wsl-a": "mode.type.legacyA",
+    "legacy-wsl-b": "mode.type.legacyB",
+    invalid: "mode.type.invalid",
+    "windows-access": "mode.type.windowsAccess",
+    "wsl-on-windows": "mode.type.wslOnWindows",
+    windows: "mode.type.windows",
+    other: "mode.type.other",
+    unknown: "mode.type.unknown"
+  };
+  var WORKSPACE_KEYS = {
+    "wsl-a": "mode.workspace.wslA",
+    "wsl-b": "mode.workspace.wslB",
+    windows: "mode.workspace.windows",
+    mixed: "mode.workspace.mixed",
+    unknown: "mode.workspace.unknown"
+  };
+  var MIGRATION_KEYS = {
+    migrated: "mode.migration.migrated",
+    skipped: "mode.migration.skipped",
+    failed: "mode.migration.failed",
+    rolledBack: "mode.migration.rolledBack",
+    pending: "mode.migration.pending",
+    "not-needed": "mode.migration.notNeeded",
+    "no-record": "mode.migration.noRecord",
+    "not-applicable": "mode.migration.notApplicable"
+  };
+  var TAG_KEYS = {
+    "multi-directory": "mode.tag.multiDirectory",
+    "windows-access": "mode.tag.windowsAccess",
+    "wsl-on-windows": "mode.tag.wslOnWindows",
+    "bundle-unavailable": "mode.tag.bundleUnavailable"
+  };
+  var COMPACT_KEYS = {
+    "wsl-a": "mode.compact.wslA",
+    "wsl-b": "mode.compact.wslB",
+    "legacy-wsl-a": "mode.compact.legacyA",
+    "legacy-wsl-b": "mode.compact.legacyB",
+    invalid: "mode.compact.invalid",
+    "windows-access": "mode.compact.windowsAccess",
+    "wsl-on-windows": "mode.compact.wslOnWindows",
+    windows: "mode.compact.windows",
+    other: "mode.compact.other",
+    unknown: "mode.compact.unknown"
+  };
+  var TARGET_KEYS = { "wsl-a": "mode.target.wslA", "wsl-b": "mode.target.wslB", host: "mode.target.host" };
+  var TONE_KEYS = {
+    "wsl-a": "modeToneA",
+    "wsl-b": "modeToneB",
+    "legacy-wsl-a": "modeToneLegacy",
+    "legacy-wsl-b": "modeToneLegacy",
+    invalid: "modeToneLegacy",
+    "windows-access": "modeToneAccess",
+    "wsl-on-windows": "modeToneA",
+    windows: "modeToneWindows",
+    other: "modeToneWindows",
+    unknown: "modeToneWindows"
+  };
+  var workspaceModeText = (t, mode) => t(WORKSPACE_KEYS[mode] ?? "mode.workspace.unknown");
+  var migrationStateText = (t, state) => t((state === void 0 ? void 0 : MIGRATION_KEYS[state]) ?? "mode.migration.noRecord");
+  var targetModeText = (t, target) => t((target === void 0 ? void 0 : TARGET_KEYS[target]) ?? "mode.target.host");
+  var workspaceTagsText = (t, tags) => (tags ?? []).map((tag) => t(TAG_KEYS[tag] ?? "mode.tag.multiDirectory")).join(" · ");
+  var compactModeText = (t, entry) => t(COMPACT_KEYS[entry.type] ?? "mode.compact.unknown");
+  var sessionTypeText = (t, entry) => {
+    let text3 = t(TYPE_KEYS[entry.type] ?? "mode.type.unknown");
+    if (entry.type === "invalid" && entry.repair?.target !== void 0) text3 += ` → ${targetModeText(t, entry.repair.target)}`;
+    if (entry.repair?.state === "converted") text3 += t("mode.convertedSuffix");
+    return text3;
+  };
+  var mismatchText = (t, entry) => t(entry.type === "wsl-a" ? "mode.mismatch.aInB" : "mode.mismatch.bInA");
+  function createModeUi(react, { useTranslate, Btn }) {
+    const h = react.createElement;
+    const { useState, useEffect } = react;
+    const titleOf = (t, entry) => [
+      sessionTypeText(t, entry),
+      entry.workspaceMode === void 0 ? null : workspaceModeText(t, entry.workspaceMode),
+      entry.workspaceMigration === void 0 ? null : migrationStateText(t, entry.workspaceMigration.state),
+      entry.mismatch === true ? mismatchText(t, entry) : null
+    ].filter((part) => part !== null).join(" · ");
+    function SessionModeBadge({ ctx, sessionId, modeStore }) {
       const t = useTranslate(ctx);
-      const { summary, state } = useHostMode(ctx, sessionId, useSessions, useProjection);
-      const [dismissed, setDismissed] = useState(() => readDismissed(sessionId));
-      useEffect(() => {
-        const sync = () => {
-          setDismissed(readDismissed(sessionId));
-        };
-        sync();
-        return subscribeDismissed(sync);
-      }, [sessionId]);
-      if (state === null || !dismissed) return null;
+      const snapshot = modeStore.useAutoRepair(sessionId, true);
+      const entry = snapshot.data?.sessions?.find((candidate) => candidate.sessionId === sessionId);
+      if (entry === void 0) {
+        const loading = snapshot.phase !== "error" && snapshot.phase !== "ready";
+        return h(
+          "span",
+          { style: { ...styles.modeChip, ...styles.modeChipMuted }, title: t(loading ? "mode.type.loading" : "mode.type.unavailable") },
+          t(loading ? "mode.type.loading" : "mode.type.unavailable")
+        );
+      }
+      const title = titleOf(t, entry);
       return h(
         "span",
-        {
-          style: styles.accessBadge,
-          title: t(state.execHostPreset ? "badge.execHostTitle" : "badge.title", { distro: distroOf(summary?.cwd) ?? t("banner.wslFallback") })
-        },
-        t("badge.text")
+        { style: styles.modeBadge, title, "aria-label": title },
+        h("span", { style: { ...styles.modeChip, ...styles[TONE_KEYS[entry.type] ?? "modeToneWindows"] } }, sessionTypeText(t, entry)),
+        entry.workspaceMode === void 0 ? null : h("span", { style: styles.modeChipMuted }, workspaceModeText(t, entry.workspaceMode)),
+        entry.mismatch === true ? h("span", { style: styles.modeChipWarning }, mismatchText(t, entry)) : null,
+        entry.workspaceMigration === void 0 ? null : h("span", { style: styles.modeChipMuted }, migrationStateText(t, entry.workspaceMigration.state))
       );
     }
-    return { AccessModeBanner, AccessModeBadge };
+    function SessionRowMode({ ctx, sessionId, modeStore }) {
+      const t = useTranslate(ctx);
+      const snapshot = modeStore.useSnapshot();
+      const entry = snapshot.data?.sessions?.find((candidate) => candidate.sessionId === sessionId);
+      if (entry === void 0) return null;
+      const title = titleOf(t, entry);
+      return h("span", {
+        style: { ...styles.modeRowMark, ...styles[TONE_KEYS[entry.type] ?? "modeToneWindows"] },
+        title,
+        "aria-label": title
+      }, compactModeText(t, entry));
+    }
+    function WorkspaceModeMark({ ctx, sessionId, modeStore }) {
+      const t = useTranslate(ctx);
+      const snapshot = modeStore.useSnapshot();
+      const entry = snapshot.data?.sessions?.find((candidate) => candidate.sessionId === sessionId);
+      const workspace = entry?.workspaceId === void 0 ? void 0 : snapshot.data?.workspaces?.find((candidate) => candidate.workspaceId === entry.workspaceId);
+      if (workspace === void 0) return null;
+      const tags = workspaceTagsText(t, workspace.tags);
+      const text3 = [workspaceModeText(t, workspace.mode), migrationStateText(t, workspace.migration.state), tags].filter((part) => part.length > 0).join(" · ");
+      const title = [workspace.title, text3].filter((part) => typeof part === "string" && part.length > 0).join(" — ");
+      return h("span", { style: styles.modeWorkspaceMark, title }, text3);
+    }
+    function SessionModeBanner({ ctx, sessionId, modeStore }) {
+      const t = useTranslate(ctx);
+      const snapshot = modeStore.useAutoRepair(sessionId, true);
+      const [dismissed, setDismissed] = useState(false);
+      useEffect(() => {
+        setDismissed(false);
+      }, [sessionId]);
+      if (dismissed) return null;
+      const entry = snapshot.data?.sessions?.find((candidate) => candidate.sessionId === sessionId);
+      const data = snapshot.data;
+      let text3 = null;
+      let retry = false;
+      if (data !== null) {
+        if (data.policyAvailable !== true) text3 = t("mode.banner.policyUnavailable");
+        else if (entry?.repair?.needed === true && data.repairSeam?.state === "inactive") text3 = t("mode.banner.seamUnavailable");
+        else if (entry?.repair?.needed === true && data.autoRepair !== true) text3 = t("mode.banner.autoDisabled");
+        else if (data.officialBundleAvailable === false && (entry?.workspaceMode === "wsl-b" || entry?.type === "wsl-b" || entry?.type === "legacy-wsl-b")) {
+          text3 = t("mode.banner.bundleUnavailable");
+        } else if (snapshot.repairing?.has(sessionId) === true) text3 = t("mode.repair.running");
+        else if (entry?.repair?.state === "failed") {
+          text3 = t("mode.banner.failed");
+          retry = entry.repair.targetAvailable === true && data.autoRepair === true && data.policyAvailable === true;
+        } else if (entry?.repair?.needed === true) {
+          text3 = t("mode.banner.pending", { target: targetModeText(t, entry.repair.target) });
+        } else if (entry?.mismatch === true) text3 = mismatchText(t, entry);
+        else if (entry?.repair?.state === "converted") {
+          text3 = t("mode.banner.converted", { target: targetModeText(t, entry.repair.target) });
+        } else if (entry?.workspaceMigration?.state === "failed") text3 = t("mode.banner.migrationFailed");
+        else if (entry?.workspaceMigration?.state === "pending") text3 = t("mode.banner.migrationPending");
+      }
+      if (text3 === null) return null;
+      return h(
+        "div",
+        { role: "status", style: styles.accessBanner },
+        h(
+          "div",
+          { style: styles.accessBannerBody },
+          h("div", { style: styles.accessBannerTitle }, t("mode.banner.title")),
+          h("div", { style: styles.accessBannerText }, text3)
+        ),
+        h(
+          "div",
+          { style: styles.accessBannerActions },
+          retry ? h(Btn, { label: t("mode.banner.retry"), small: true, disabled: snapshot.repairing?.has(sessionId) === true, onClick: () => {
+            void modeStore.repair(sessionId);
+          } }) : null,
+          h(Btn, { label: t("mode.banner.collapse"), small: true, onClick: () => setDismissed(true) })
+        )
+      );
+    }
+    return { SessionModeBadge, SessionRowMode, WorkspaceModeMark, SessionModeBanner };
+  }
+
+  // client/session-modes.js
+  function createSessionModes(react) {
+    const { useState, useEffect, useRef } = react;
+    const listeners = /* @__PURE__ */ new Set();
+    let context;
+    let timer;
+    let currentLoad;
+    let dirty = false;
+    let seq = 0;
+    let state = {
+      phase: "idle",
+      data: null,
+      error: void 0,
+      revision: void 0,
+      repairing: /* @__PURE__ */ new Set(),
+      repairErrors: {}
+    };
+    const getSnapshot = () => state;
+    const subscribe = (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    };
+    const emit = (patch) => {
+      state = { ...state, ...patch };
+      for (const listener of [...listeners]) listener();
+    };
+    function scheduleRefresh() {
+      if (timer !== void 0) return;
+      timer = setTimeout(() => {
+        timer = void 0;
+        void load();
+      }, 150);
+    }
+    function load() {
+      if (currentLoad !== void 0) {
+        dirty = true;
+        return currentLoad;
+      }
+      if (context === void 0) return Promise.resolve();
+      const requestSeq = ++seq;
+      emit({ phase: state.data === null ? "loading" : "refreshing", error: void 0 });
+      currentLoad = (async () => {
+        try {
+          const response = await fetch(SESSION_MODES_PATH);
+          const body = (
+            /** @type {ModeReply | undefined} */
+            await response.json().catch(() => void 0)
+          );
+          if (!response.ok || body?.ok !== true) {
+            throw new Error(typeof body?.error === "string" ? body.error : `HTTP ${response.status}`);
+          }
+          if (requestSeq !== seq) return;
+          emit({ phase: "ready", data: body, revision: typeof body.revision === "string" ? body.revision : void 0, error: void 0 });
+        } catch (error) {
+          if (requestSeq === seq) emit({ phase: "error", error: messageOf(error) });
+        } finally {
+          currentLoad = void 0;
+          if (dirty) {
+            dirty = false;
+            scheduleRefresh();
+          }
+        }
+      })();
+      return currentLoad;
+    }
+    function repair(sessionId) {
+      const data = state.data;
+      const entry = data?.sessions?.find((candidate) => candidate.sessionId === sessionId);
+      if (data === null || data === void 0) return Promise.resolve();
+      if (data.autoRepair !== true || data.policyAvailable !== true || data.repairSeam?.state !== "active") return Promise.resolve();
+      if (entry?.repair?.needed !== true || entry.repair.targetAvailable !== true) return Promise.resolve();
+      if (state.repairing.has(sessionId)) return Promise.resolve();
+      const repairing = new Set(state.repairing);
+      repairing.add(sessionId);
+      emit({ repairing, repairErrors: { ...state.repairErrors, [sessionId]: void 0 } });
+      return (async () => {
+        try {
+          const response = await fetch(SESSION_MODES_REPAIR_PATH, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ sessionId })
+          });
+          const body = (
+            /** @type {{ ok?: boolean, error?: string } | undefined} */
+            await response.json().catch(() => void 0)
+          );
+          if (!response.ok || body?.ok !== true) {
+            throw new Error(typeof body?.error === "string" ? body.error : `HTTP ${response.status}`);
+          }
+        } catch (error) {
+          emit({ repairErrors: { ...state.repairErrors, [sessionId]: messageOf(error) } });
+        } finally {
+          const next = new Set(state.repairing);
+          next.delete(sessionId);
+          emit({ repairing: next });
+          await load();
+        }
+      })();
+    }
+    const attach = (ctx) => {
+      context = ctx;
+    };
+    const watch = (scope) => {
+      const offs = [];
+      const sessions = service(scope, "sessions");
+      const workspaces = service(scope, "workspaces");
+      if (typeof sessions?.list?.subscribe === "function") {
+        offs.push(sessions.list.subscribe(() => {
+          if (state.phase !== "idle") scheduleRefresh();
+        }));
+      }
+      if (typeof workspaces?.list?.subscribe === "function") {
+        offs.push(workspaces.list.subscribe(() => {
+          if (state.phase !== "idle") scheduleRefresh();
+        }));
+      }
+      return () => {
+        for (const off of offs) {
+          try {
+            off();
+          } catch {
+          }
+        }
+      };
+    };
+    const watchSettings = (remote) => {
+      const off = remote?.$on?.("settings/document-updated", (ns) => {
+        if (typeof ns === "string" && (ns === AUTO_PRESET_ENTRY || ns.endsWith(`/${AUTO_PRESET_ENTRY}`))) {
+          if (state.phase !== "idle") scheduleRefresh();
+        }
+      });
+      return typeof off === "function" ? off : () => {
+      };
+    };
+    const useSnapshot = () => {
+      const [, setVersion] = useState(0);
+      useEffect(() => {
+        const listener = () => setVersion((value) => value + 1);
+        const off = subscribe(listener);
+        setVersion((value) => value + 1);
+        if (state.phase === "idle") void load();
+        return off;
+      }, []);
+      return state;
+    };
+    const useAutoRepair = (sessionId, active = true) => {
+      const snapshot = useSnapshot();
+      const attempted = useRef(false);
+      const entry = snapshot.data?.sessions?.find((candidate) => candidate.sessionId === sessionId);
+      useEffect(() => {
+        attempted.current = false;
+      }, [sessionId]);
+      useEffect(() => {
+        if (!active || attempted.current) return;
+        if (snapshot.data?.autoRepair !== true || snapshot.data?.policyAvailable !== true || snapshot.data?.repairSeam?.state !== "active") return;
+        if (entry?.repair?.needed !== true || entry.repair.targetAvailable !== true) return;
+        attempted.current = true;
+        void repair(sessionId);
+      }, [active, sessionId, snapshot.data, entry?.repair?.needed, entry?.repair?.targetAvailable]);
+      return snapshot;
+    };
+    return { attach, getSnapshot, subscribe, load, repair, watch, watchSettings, useSnapshot, useAutoRepair };
   }
 
   // client/directory-flow.js
@@ -12316,7 +12831,8 @@
       const useTranslate = createUseTranslate(react);
       const ui = createUi(react);
       const { Btn, WslIcon } = ui;
-      const { AccessModeBanner, AccessModeBadge } = createAccessMode(react, { useTranslate, Btn });
+      const { AccessModeBanner } = createAccessMode(react, { useTranslate, Btn });
+      const { SessionModeBadge, SessionRowMode, WorkspaceModeMark, SessionModeBanner } = createModeUi(react, { useTranslate, Btn });
       const WslPanel = createWslPanel(react, ui, { useTranslate });
       const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
       const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards: installPresetConsentGuards2 } = createPresetConsent(react, { useTranslate, Btn });
@@ -12349,6 +12865,8 @@
         inject: ["slots"],
         /** @param {ClientContext} ctx - the client root context. */
         apply(ctx) {
+          const modeStore = createSessionModes(react);
+          modeStore.attach(ctx);
           ctx.slots.inject("sidebar.panellist", function* () {
             yield ctx.slots.register(
               {
@@ -12369,14 +12887,36 @@
           ctx.slots.inject("conversation.input.dock", function* () {
             yield ctx.slots.register(
               { name: "conversation.input.dock", id: "wsl-env.access-mode", order: 90 },
-              (props) => h(AccessModeBanner, Object.assign({}, props, { ctx }))
+              (props) => h(AccessModeBanner, Object.assign({}, props, { ctx, modeStore }))
+            );
+            yield ctx.slots.register(
+              { name: "conversation.input.dock", id: "wsl-env.session-mode-banner", order: 91 },
+              (props) => h(SessionModeBanner, Object.assign({}, props, { ctx, modeStore }))
             );
           });
           ctx.slots.inject("conversation.session.header.utilities", function* () {
             yield ctx.slots.register(
-              { name: "conversation.session.header.utilities", id: "wsl-env.access-mode-badge", order: 90 },
-              (props) => h(AccessModeBadge, Object.assign({}, props, { ctx }))
+              { name: "conversation.session.header.utilities", id: "wsl-env.session-mode-badge", order: 90 },
+              (props) => h(SessionModeBadge, Object.assign({}, props, { ctx, modeStore }))
             );
+          });
+          ctx.slots.inject("sidebar.session.row.trailing", function* () {
+            yield ctx.slots.register(
+              { name: "sidebar.session.row.trailing", id: "wsl-env.session-mode-row", order: 20 },
+              (props) => h(SessionRowMode, Object.assign({}, props, { ctx, modeStore }))
+            );
+          });
+          ctx.slots.inject("conversation.hero.workspace.mark", function* () {
+            yield ctx.slots.register(
+              { name: "conversation.hero.workspace.mark", id: "wsl-env.workspace-mode", order: 80 },
+              (props) => h(WorkspaceModeMark, Object.assign({}, props, { ctx, modeStore }))
+            );
+          });
+          ctx.inject(["workspaces"], (scope) => {
+            scope.effect(() => modeStore.watch(scope), "wsl-env: mode subscriptions");
+          });
+          ctx.inject(["remote"], (scope) => {
+            scope.effect(() => modeStore.watchSettings(scope.remote ?? service(scope, "remote")), "wsl-env: mode settings");
           });
           ctx.inject(["remote:execHostOption"], () => {
             const officialExecHost = service(ctx, "remote:execHostOption");

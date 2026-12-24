@@ -66,6 +66,8 @@ import {
 import { createUseTranslate, makeT } from "./i18n.js";
 import { createUi } from "./ui.js";
 import { createAccessMode } from "./access-mode.js";
+import { createModeUi } from "./mode-ui.js";
+import { createSessionModes } from "./session-modes.js";
 import { createWslPanel } from "./panel.js";
 import { createAccessPrompt } from "./access-prompt.js";
 import { createPresetConsent } from "./preset-consent.js";
@@ -83,7 +85,8 @@ platform.window.__ModuleLoader__.load({
     const useTranslate = createUseTranslate(react);
     const ui = createUi(react);
     const { Btn, WslIcon } = ui;
-    const { AccessModeBanner, AccessModeBadge } = createAccessMode(react, { useTranslate, Btn });
+    const { AccessModeBanner } = createAccessMode(react, { useTranslate, Btn });
+    const { SessionModeBadge, SessionRowMode, WorkspaceModeMark, SessionModeBanner } = createModeUi(react, { useTranslate, Btn });
     const WslPanel = createWslPanel(react, ui, { useTranslate });
     const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
     const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards } = createPresetConsent(react, { useTranslate, Btn });
@@ -126,6 +129,10 @@ platform.window.__ModuleLoader__.load({
     inject: ["slots"],
     /** @param {ClientContext} ctx - the client root context. */
     apply(ctx) {
+      // Create and attach the mode store before any slot component can mount:
+      // the first `useSnapshot`/`useAutoRepair` starts its load.
+      const modeStore = createSessionModes(react);
+      modeStore.attach(ctx);
       // Sidebar panel: icon in the navigation column, page in the main seat.
       ctx.slots.inject("sidebar.panellist", function* () {
         yield ctx.slots.register(
@@ -147,18 +154,42 @@ platform.window.__ModuleLoader__.load({
       // The host-mode reminder rides the composer dock (a list slot above the
       // composer, alongside the shipped queue/todo/goal docks), so it is
       // visible for the whole conversation without shadowing shipped UI; the
-      // session header keeps a quiet badge after it is collapsed.
+      // session header keeps the persistent mode badge beside it.
       ctx.slots.inject("conversation.input.dock", function* () {
         yield ctx.slots.register(
           { name: "conversation.input.dock", id: "wsl-env.access-mode", order: 90 },
-          (props) => h(AccessModeBanner, Object.assign({}, props, { ctx })),
+          (props) => h(AccessModeBanner, Object.assign({}, props, { ctx, modeStore })),
+        );
+        yield ctx.slots.register(
+          { name: "conversation.input.dock", id: "wsl-env.session-mode-banner", order: 91 },
+          (props) => h(SessionModeBanner, Object.assign({}, props, { ctx, modeStore })),
         );
       });
       ctx.slots.inject("conversation.session.header.utilities", function* () {
         yield ctx.slots.register(
-          { name: "conversation.session.header.utilities", id: "wsl-env.access-mode-badge", order: 90 },
-          (props) => h(AccessModeBadge, Object.assign({}, props, { ctx })),
+          { name: "conversation.session.header.utilities", id: "wsl-env.session-mode-badge", order: 90 },
+          (props) => h(SessionModeBadge, Object.assign({}, props, { ctx, modeStore })),
         );
+      });
+      ctx.slots.inject("sidebar.session.row.trailing", function* () {
+        yield ctx.slots.register(
+          { name: "sidebar.session.row.trailing", id: "wsl-env.session-mode-row", order: 20 },
+          (props) => h(SessionRowMode, Object.assign({}, props, { ctx, modeStore })),
+        );
+      });
+      ctx.slots.inject("conversation.hero.workspace.mark", function* () {
+        yield ctx.slots.register(
+          { name: "conversation.hero.workspace.mark", id: "wsl-env.workspace-mode", order: 80 },
+          (props) => h(WorkspaceModeMark, Object.assign({}, props, { ctx, modeStore })),
+        );
+      });
+      // Mode snapshot watchers: workspace/session list changes and auto-preset
+      // settings updates refresh the shared snapshot once it has loaded.
+      ctx.inject(["workspaces"], (scope) => {
+        scope.effect(() => modeStore.watch(scope), "wsl-env: mode subscriptions");
+      });
+      ctx.inject(["remote"], (scope) => {
+        scope.effect(() => modeStore.watchSettings(scope.remote ?? service(scope, "remote")), "wsl-env: mode settings");
       });
       // The official Execution Host bundle owns the execHostOption Remote.
       // Its remote-workspace-capable releases already create the workspace

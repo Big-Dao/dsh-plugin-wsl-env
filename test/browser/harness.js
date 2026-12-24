@@ -35,6 +35,7 @@ const records = {
   selects: [],
   updates: [],
   fetches: [],
+  modeFetches: [],
   menus: [],
   sessionCreates: [],
   workspaceCreates: [],
@@ -51,6 +52,8 @@ const records = {
 const roots = [];
 /** The current scenario's workspace-catalog mutator, exposed to Playwright. */
 let addWorkspace = (/** @type {{ workspaceId: string, path: string }} */ _item) => {};
+/** The current scenario's settings-event emitter, exposed to Playwright. */
+let fireSettings = (/** @type {string} */ _ns) => {};
 /** The live client service map for the current scenario, exposed to Playwright. */
 let activeServices;
 
@@ -58,10 +61,23 @@ let activeServices;
 const SLOTS = {
   banner: "conversation.input.dock",
   badge: "conversation.session.header.utilities",
+  row: "sidebar.session.row.trailing",
+  workspaceMark: "conversation.hero.workspace.mark",
   panel: "main",
   overlay: "shell.overlay",
   remoteEntry: { name: "main", key: "wsl-remote-workspace-entry" },
+  modeBanner: { name: "conversation.input.dock", id: "wsl-env.session-mode-banner" },
   turnTail: "conversation.chat.turnTail",
+};
+
+/** Default empty mode snapshot, so scenarios that never render mode marks stay unchanged. */
+const DEFAULT_MODE_SNAPSHOT = {
+  ok: true,
+  autoRepair: true,
+  policyAvailable: true,
+  repairSeam: { state: "active", reason: "test" },
+  workspaces: [],
+  sessions: [],
 };
 
 const REMOTE_PLACEHOLDER = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
@@ -145,6 +161,16 @@ const createCtx = (config) => {
   const workspaceListeners = new Set();
   /** @type {Set<() => void>} */
   const sessionListeners = new Set();
+  /** @type {Set<(...args: unknown[]) => void>} */
+  const settingsListeners = new Set();
+  /** @type {ClientServiceMap["remote"]} */
+  const remote = {
+    $on: (event, listener) => {
+      if (event !== "settings/document-updated") return () => {};
+      settingsListeners.add(listener);
+      return () => settingsListeners.delete(listener);
+    },
+  };
   const sessionSnapshot = { byId: config.sessions ?? {} };
   const sessionsService = {
     list: {
@@ -236,6 +262,7 @@ const createCtx = (config) => {
           : { ok: true };
       },
     },
+    remote,
     ...(settings === undefined ? {} : { "remote:settings": settings }),
   };
   const ctx = {
@@ -273,6 +300,10 @@ const createCtx = (config) => {
         install(scope);
         return;
       }
+      if (names.includes("remote")) {
+        install({ ...scope, remote });
+        return;
+      }
       if (remoteEntry && (names.includes("sessions") || names.includes("remote:workspaceFiles") || names.includes("remote:execHostOption"))) install(scope);
     },
   };
@@ -281,7 +312,11 @@ const createCtx = (config) => {
     snapshot.items.push(item);
     for (const listener of workspaceListeners) listener();
   };
-  return { ctx, registrations, menus, addWorkspace, services };
+  /** @param {string} ns - the settings namespace that changed. */
+  const emitSettings = (ns) => {
+    for (const listener of [...settingsListeners]) listener(ns);
+  };
+  return { ctx, registrations, menus, addWorkspace, emitSettings, services };
 };
 
 /** Unmount every root and clear the page before the next scenario. */
@@ -291,6 +326,7 @@ const clear = () => {
   records.selects.length = 0;
   records.updates.length = 0;
   records.fetches.length = 0;
+  records.modeFetches.length = 0;
   records.menus.length = 0;
   records.sessionCreates.length = 0;
   records.workspaceCreates.length = 0;
@@ -335,6 +371,20 @@ const render = (config = {}) => {
   /** @type {{ url: string, method: string, body: unknown }[]} */
   window.fetch = async (/** @type {any} */ input, /** @type {any} */ init = {}) => {
     const url = String(input);
+    if (url === "/api/wsl-env/session-modes" || url === "/api/wsl-env/session-modes/repair") {
+      // Mode traffic is recorded separately: many older scenarios assert the
+      // exact list of access/panel requests and must not see mode reads.
+      records.modeFetches.push({ url, method: init.method ?? "GET", body: init.body ?? null });
+      if (url === "/api/wsl-env/session-modes/repair") {
+        if (config.modeRepair === "error") return json({ ok: false, error: "repair failed" }, 500);
+        if (typeof config.modeRepairDelayMs === "number") await new Promise((resolve) => setTimeout(resolve, config.modeRepairDelayMs));
+        return json({ ok: true, repaired: true });
+      }
+      if (config.modeSnapshot === "error") return json({ ok: false, error: "mode snapshot unavailable" }, 500);
+      if (config.modeSnapshot === "invalid") return new Response("not json", { status: 200, headers: { "content-type": "text/plain" } });
+      if (typeof config.modeSnapshotDelayMs === "number") await new Promise((resolve) => setTimeout(resolve, config.modeSnapshotDelayMs));
+      return json(config.modeSnapshot ?? DEFAULT_MODE_SNAPSHOT);
+    }
     records.fetches.push({ url, method: init.method ?? "GET", body: init.body ?? null });
     if (url.startsWith("/api/wsl-env/plugin-update")) {
       const method = String(init.method ?? "GET").toUpperCase();
@@ -545,16 +595,22 @@ const render = (config = {}) => {
   const created = createCtx(config);
   const { ctx, registrations } = created;
   addWorkspace = created.addWorkspace;
+  fireSettings = created.emitSettings;
   activeServices = created.services;
   client.apply(ctx);
   records.menus.push(...created.menus);
   const mounted = [];
   for (const kind of wanted) {
-    const slot = /** @type {Record<string, string | { name: string, key: string }>} */ (SLOTS)[kind];
+    const slot = /** @type {Record<string, string | { name: string, key?: string, id?: string }>} */ (SLOTS)[kind];
     const name = typeof slot === "string" ? slot : slot?.name;
-    const registration = registrations.find((entry) => entry.spec.name === name
-      && (typeof slot === "string" || entry.spec.key === slot?.key));
-    if (registration === undefined) throw new Error(`no registration for ${typeof slot === "string" ? name : `${name}[${slot?.key}]`}`);
+    const registration = registrations.find((entry) => {
+      if (entry.spec.name !== name) return false;
+      if (typeof slot === "string") return true;
+      if (slot?.key !== undefined) return entry.spec.key === slot.key;
+      if (slot?.id !== undefined) return entry.spec.id === slot.id;
+      return true;
+    });
+    if (registration === undefined) throw new Error(`no registration for ${typeof slot === "string" ? name : `${name}[${slot?.key ?? slot?.id ?? "any"}]`}`);
     const container = document.createElement("div");
     container.id = `slot-${kind}`;
     document.body.append(container);
@@ -572,6 +628,8 @@ const render = (config = {}) => {
   records,
   /** @param {{ workspaceId: string, path: string }} item - add one workspace and notify subscribers. */
   addWorkspace: (item) => addWorkspace(item),
+  /** @param {string} ns - the settings namespace that changed. */
+  fireSettings: (ns) => fireSettings(ns),
   getServices: () => activeServices,
   // Exposed so the browser suite can cover the defensive guards that a real
   // Cordis injection never reaches (missing catalog, missing create seam, a

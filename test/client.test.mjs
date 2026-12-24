@@ -48,7 +48,20 @@ let activeHooks = null;
  * @property {{ id: string, factory: (require: (name: string) => any) => ClientModule }} definition
  * @property {ClientModule} module
  * @property {any} sandbox
+ * @property {Array<{ url: string, method: string, body: unknown }>} modeRequests
+ * @property {(next: Record<string, unknown> | "error") => void} setModeSnapshot
  */
+
+/** The default empty mode snapshot; `"error"` simulates an unavailable route. */
+const EMPTY_MODE_SNAPSHOT = {
+  ok: true,
+  autoRepair: true,
+  policyAvailable: true,
+  repairSeam: { state: "active", reason: "test" },
+  officialBundleAvailable: true,
+  workspaces: [],
+  sessions: [],
+};
 
 /**
  * Load `client.js` under a stand-in loader and a stand-in React.
@@ -58,6 +71,12 @@ const loadClient = () => {
   const source = readFileSync(join(ROOT, "client.js"), "utf8");
   /** @type {LoadedClient["definition"] | undefined} */
   let definition;
+  /** @type {Record<string, unknown> | "error"} */
+  let modeSnapshot = EMPTY_MODE_SNAPSHOT;
+  /** @type {Array<{ url: string, method: string, body: unknown }>} */
+  const modeRequests = [];
+  /** @type {(url: string, init?: any) => Promise<Response>} */
+  let testFetch = async () => { throw new Error("no request expected"); };
   const sandbox = {
     window: {
       __ModuleLoader__: {
@@ -70,10 +89,26 @@ const loadClient = () => {
     console,
     setTimeout,
     clearTimeout,
-    /** @type {(url: string, init?: any) => Promise<Response>} */
-    fetch: async () => { throw new Error("no request expected"); },
     Response,
   };
+  Object.defineProperty(sandbox, "fetch", {
+    configurable: true,
+    // Mode routes are always answered by the test shim so loading the store
+    // never reaches a test's own request stub. Other routes stay the test's.
+    get: () => async (/** @type {string} */ url, /** @type {any} */ init = {}) => {
+      const path = String(url);
+      if (path === "/api/wsl-env/session-modes" || path === "/api/wsl-env/session-modes/repair") {
+        modeRequests.push({ url: path, method: init.method ?? "GET", body: init.body ?? null });
+        const body = path.endsWith("/repair")
+          ? (modeSnapshot === "error" ? { ok: false, error: "repair unavailable" } : { ok: true, repaired: true })
+          : (modeSnapshot === "error" ? { ok: false, error: "mode snapshot unavailable" } : modeSnapshot);
+        const status = modeSnapshot === "error" ? 500 : 200;
+        return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+      }
+      return testFetch(url, init);
+    },
+    set: (/** @type {(url: string, init?: any) => Promise<Response>} */ next) => { testFetch = next; },
+  });
   vm.runInNewContext(source, sandbox, { filename: "client.js" });
   if (definition === undefined) throw new Error("client.js did not register a module");
   /**
@@ -93,15 +128,24 @@ const loadClient = () => {
     useEffect: (/** @type {() => any} */ run, /** @type {readonly any[]} */ deps) => {
       activeHooks?.useEffect(run, deps);
     },
-    // The access prompt uses a ref only for DOM focus; the plain-function
-    // render in these checks supplies the same inert shape React would.
-    useRef: (/** @type {any} */ initial) => ({ current: initial }),
+    // A mounted component gets a persistent ref slot from the hooks runtime,
+    // like React; a plain-function render gets the inert one-shot shape.
+    useRef: (/** @type {any} */ initial) => activeHooks === null
+      ? { current: initial }
+      : activeHooks.useRef(initial),
   };
   const client = definition.factory((name) => {
     if (name === "react") return React;
     throw new Error(`unexpected require("${name}")`);
   });
-  return { definition, module: client, sandbox };
+  return {
+    definition,
+    module: client,
+    sandbox,
+    modeRequests,
+    /** @param {Record<string, unknown> | "error"} next - the snapshot every mode route serves. */
+    setModeSnapshot(next) { modeSnapshot = next; },
+  };
 };
 
 /**
@@ -328,9 +372,21 @@ const createHookRuntime = (onChange) => {
     });
     hooks[index] = { deps };
   };
+  /**
+   * A persistent ref slot, the way React keeps one across renders.
+   * @param {any} initial - the initial current value.
+   * @returns {{ current: any }} the ref object.
+   */
+  const useRef = (initial) => {
+    const index = cursor;
+    cursor += 1;
+    if (hooks[index] === undefined) hooks[index] = { current: initial };
+    return hooks[index];
+  };
   return {
     useState,
     useEffect,
+    useRef,
     begin() {
       cursor = 0;
       pending = [];
@@ -437,6 +493,50 @@ const memoryStorage = (sandbox) => {
 };
 
 /**
+ * A complete mode snapshot from the Host route, with optional overrides.
+ * @param {Record<string, unknown>} [overrides] - fields replacing the defaults.
+ * @returns {Record<string, unknown>} the snapshot.
+ */
+const modeSnapshot = (overrides = {}) => ({
+  ok: true,
+  autoRepair: true,
+  policyAvailable: true,
+  repairSeam: { state: "active", reason: "test" },
+  officialBundleAvailable: true,
+  workspaces: [],
+  sessions: [],
+  ...overrides,
+});
+
+/**
+ * One session entry from the Host snapshot.
+ * @param {Record<string, unknown>} [overrides] - fields replacing the defaults.
+ * @returns {Record<string, unknown>} the session entry.
+ */
+const modeSession = (overrides = {}) => ({
+  sessionId: "s1",
+  type: "wsl-b",
+  mismatch: false,
+  repair: { needed: false, targetAvailable: false, state: "none" },
+  ...overrides,
+});
+
+/**
+ * One workspace entry from the Host snapshot.
+ * @param {Record<string, unknown>} [overrides] - fields replacing the defaults.
+ * @returns {Record<string, unknown>} the workspace entry.
+ */
+const modeWorkspace = (overrides = {}) => ({
+  workspaceId: "w-1",
+  title: "proj",
+  mode: "wsl-b",
+  tags: [],
+  migration: { state: "not-needed" },
+  sessionCount: 1,
+  ...overrides,
+});
+
+/**
  * Load the client and expose the reminder slots with their real props.
  * @param {{ summary?: Record<string, unknown>, preset?: string | null, execHost?: unknown, target?: string, paths?: string[], settings?: boolean | "throws", presets?: boolean, locale?: string, registerFactory?: boolean, slotSnapshot?: (root?: string) => unknown[] }} [options] - session summary, projected preset, projected execution host, configured target, recorded paths, how the settings service behaves, whether the preset service exists, the harness active language (absent keeps the historical Chinese fallback), and optional slot-health snapshot stubs.
  */
@@ -449,7 +549,7 @@ const accessHarness = ({ summary = {}, preset = "standard", execHost = null, tar
   let selectAnswer = { ok: true };
   /** @type {{ ok: boolean, error?: { message: string } }} */
   let updateAnswer = { ok: true };
-  const { module: client, sandbox } = loadClient();
+  const { module: client, sandbox, modeRequests, setModeSnapshot } = loadClient();
   /** @type {{ value: string | null }} */
   const projection = { value: preset };
   /** @type {{ value: unknown }} */
@@ -518,17 +618,36 @@ const accessHarness = ({ summary = {}, preset = "standard", execHost = null, tar
     return entry;
   };
   /**
-   * @param {string} name - the slot to render.
-   * @param {string} [sessionId] - the active session.
+   * Render one captured registration with the shared slot props.
+   * @param {any} entry - one registration.
+   * @param {string} label - the label for failure messages.
+   * @param {string} sessionId - the active session.
+   * @returns {{ element: any, current: () => any, settle: (rounds?: number) => Promise<void>, unmount: () => void }} the mounted component.
    */
-  const mount = (name, sessionId = "s1") => {
-    const element = slotOf(name).render({
+  const renderRegistration = (entry, label, sessionId) => {
+    const element = entry.render({
       sessionId,
       useSessions: (/** @type {(state: any) => any} */ selector) => selector({ byId: { [sessionId]: summary } }),
       useProjection: (/** @type {string} */ key) => key === "workingDirectoryHost" ? execHostProjection.value : projection.value,
     });
-    assert.equal(typeof element?.type, "function", `${name} renders a component`);
+    assert.equal(typeof element?.type, "function", `${label} renders a component`);
     return { element, ...mountComponent(element.type, element.props) };
+  };
+  /**
+   * @param {string} name - the slot to render.
+   * @param {string} [sessionId] - the active session.
+   */
+  const mount = (name, sessionId = "s1") => renderRegistration(slotOf(name), name, sessionId);
+  /**
+   * Render one registration by its id, for slots with more than one entry.
+   * @param {string} name - the slot name.
+   * @param {string} id - the registration id.
+   * @param {string} [sessionId] - the active session.
+   */
+  const mountById = (name, id, sessionId = "s1") => {
+    const entry = harness.registrations.find((candidate) => candidate.spec.name === name && candidate.spec.id === id);
+    assert.ok(entry !== undefined, `the module registers ${name}#${id}`);
+    return renderRegistration(entry, `${name}#${id}`, sessionId);
   };
   return {
     updates,
@@ -536,6 +655,9 @@ const accessHarness = ({ summary = {}, preset = "standard", execHost = null, tar
     projection,
     execHostProjection,
     sandbox,
+    registrations: harness.registrations,
+    modeRequests,
+    setModeSnapshot,
     slotOf,
     /** @param {string} message - the refusal the next switch returns. */
     failSwitch(message) { selectAnswer = { ok: false, error: { message } }; },
@@ -547,6 +669,12 @@ const accessHarness = ({ summary = {}, preset = "standard", execHost = null, tar
     banner: (sessionId) => mount("conversation.input.dock", sessionId),
     /** @param {string} [sessionId] */
     badge: (sessionId) => mount("conversation.session.header.utilities", sessionId),
+    /** @param {string} [sessionId] */
+    modeBanner: (sessionId) => mountById("conversation.input.dock", "wsl-env.session-mode-banner", sessionId),
+    /** @param {string} [sessionId] */
+    rowMark: (sessionId) => mountById("sidebar.session.row.trailing", "wsl-env.session-mode-row", sessionId),
+    /** @param {string} [sessionId] */
+    workspaceMark: (sessionId) => mountById("conversation.hero.workspace.mark", "wsl-env.workspace-mode", sessionId),
   };
 };
 
@@ -556,7 +684,7 @@ test("the client module registers under the plugin id and injects the slots serv
   assert.deepEqual([...client.inject], ["slots"]);
 });
 
-test("apply occupies the panel, the dock warning, the header badge, and the overlay", () => {
+test("apply occupies the panel, the dock warnings, the mode marks, and the overlay", () => {
   const { module: client } = loadClient();
   const harness = makeCtx();
   client.apply(harness.ctx);
@@ -565,7 +693,10 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
     "sidebar.panellist",
     "main",
     "conversation.input.dock",
+    "conversation.input.dock",
     "conversation.session.header.utilities",
+    "sidebar.session.row.trailing",
+    "conversation.hero.workspace.mark",
     "shell.overlay",
     "shell.overlay",
     "conversation.chat.turnTail",
@@ -577,8 +708,18 @@ test("apply occupies the panel, the dock warning, the header badge, and the over
   assert.equal(byName("main")?.key, "wsl-env");
   assert.equal(byName("conversation.input.dock")?.id, "wsl-env.access-mode");
   assert.equal(byName("conversation.input.dock")?.order, 90);
-  assert.equal(byName("conversation.session.header.utilities")?.id, "wsl-env.access-mode-badge");
+  assert.deepEqual(
+    specs.filter((spec) => spec.name === "conversation.input.dock").map((spec) => [spec.id, spec.order]),
+    [["wsl-env.access-mode", 90], ["wsl-env.session-mode-banner", 91]],
+    "the mode banner sits beside the host-mode access banner",
+  );
+  assert.equal(byName("conversation.session.header.utilities")?.id, "wsl-env.session-mode-badge");
   assert.equal(byName("conversation.session.header.utilities")?.order, 90);
+  assert.ok(!specs.some((spec) => spec.id === "wsl-env.access-mode-badge"), "the old access-mode header badge is gone");
+  assert.equal(byName("sidebar.session.row.trailing")?.id, "wsl-env.session-mode-row");
+  assert.equal(byName("sidebar.session.row.trailing")?.order, 20);
+  assert.equal(byName("conversation.hero.workspace.mark")?.id, "wsl-env.workspace-mode");
+  assert.equal(byName("conversation.hero.workspace.mark")?.order, 80);
   assert.ok(!specs.some((spec) => spec.id === "wsl-remote-workspace-entry" || spec.key === "wsl-remote-workspace-entry"),
     "the plugin entry stays hidden until the old official Execution Host bundle is present");
   assert.equal(byName("shell.overlay")?.id, "wsl-access-choice");
@@ -1067,7 +1208,7 @@ test("an unbound exec-host preset explains why it still runs on the host", async
   await reminder.settle();
   const badge = collapsed.badge();
   await badge.settle();
-  assert.match(String(badge.current()?.props?.title ?? ""), /无法绑定到这个 WSL UNC 工作区/);
+  assert.equal(texts(badge.current()).join(""), "模式不可用", "the header now carries the persistent mode chip, not the old host-mode badge");
   badge.unmount();
   reminder.unmount();
 });
@@ -1163,9 +1304,12 @@ test("a refused switch keeps the reminder visible and says why", async () => {
   banner.unmount();
 });
 
-test("collapsing the reminder leaves the header badge, and a new session asks again", async () => {
+test("collapsing the host-mode warning stays collapsed for that session and a new session asks again", async () => {
   const harness = accessHarness({ summary: { cwd: WSL, blank: false }, paths: [WSL] });
   const store = memoryStorage(harness.sandbox);
+  harness.setModeSnapshot(modeSnapshot({
+    sessions: [modeSession({ type: "windows-access", repair: { needed: false, targetAvailable: false, state: "none" } })],
+  }));
   const banner = harness.banner();
   await banner.settle();
   assert.notEqual(banner.current(), null);
@@ -1177,15 +1321,8 @@ test("collapsing the reminder leaves the header badge, and a new session asks ag
 
   const badge = harness.badge();
   await badge.settle();
-  assert.equal(texts(badge.current()).join(""), "WSL工作区正以Windows模式打开", "the fact survives collapsing");
-  assert.match(String(badge.current()?.props?.title ?? ""), /9p/);
-  assert.match(String(badge.current()?.props?.title ?? ""), /Ubuntu/);
+  assert.equal(texts(badge.current()).join(""), "Windows 访问（9p）", "the persistent header mode badge survives collapsing");
   badge.unmount();
-
-  const otherBadge = harness.badge("s2");
-  await otherBadge.settle();
-  assert.equal(otherBadge.current(), null, "another session was not collapsed");
-  otherBadge.unmount();
 
   const fresh = harness.banner("s2");
   await fresh.settle();
@@ -1193,23 +1330,250 @@ test("collapsing the reminder leaves the header badge, and a new session asks ag
   fresh.unmount();
 });
 
-test("collapsing the reminder reveals the header badge without a remount", async () => {
+test("a pending mode repair suppresses the old host-mode warning", async () => {
   const harness = accessHarness({ summary: { cwd: WSL, blank: false }, paths: [WSL] });
-  memoryStorage(harness.sandbox);
+  harness.setModeSnapshot(modeSnapshot({
+    sessions: [modeSession({
+      type: "legacy-wsl-b",
+      repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" },
+    })],
+  }));
   const banner = harness.banner();
-  const badge = harness.badge();
   await banner.settle();
-  await badge.settle();
-  assert.equal(badge.current(), null, "the badge stays quiet while the banner shows");
-  click(banner.current(), "收起");
-  await banner.settle();
-  await badge.settle();
-  assert.equal(banner.current(), null, "the banner is collapsed");
-  const badgeTree = badge.current();
-  assert.ok(badgeTree !== null && badgeTree !== undefined, "the already-mounted badge appears");
-  assert.equal(texts(badgeTree).join(""), "WSL工作区正以Windows模式打开", "the badge updates in place");
+  assert.equal(banner.current(), null, "the mode banner owns the pending conversion instead of the old warning");
   banner.unmount();
+});
+
+test("the mode badge shows the session type, workspace mode, mismatch and migration", async () => {
+  const harness = accessHarness({ locale: "en", summary: { cwd: WSL, blank: false }, preset: "wsl" });
+  harness.setModeSnapshot(modeSnapshot({
+    workspaces: [modeWorkspace({ mode: "wsl-b", migration: { state: "migrated" } })],
+    sessions: [modeSession({
+      type: "legacy-wsl-b",
+      workspaceId: "w-1",
+      workspaceMode: "wsl-b",
+      workspaceMigration: { state: "migrated" },
+      mismatch: true,
+    })],
+  }));
+  const badge = harness.badge();
+  await badge.settle();
+  const shown = texts(badge.current()).join(" ");
+  assert.match(shown, /Legacy → B \(pending\)/);
+  assert.match(shown, /WSL standard \(B\)/);
+  assert.match(shown, /B session ≠ A workspace/);
+  assert.match(shown, /Migrated/);
+  const title = String(badge.current()?.props?.title ?? "");
+  assert.match(title, /Legacy → B \(pending\)/);
+  assert.match(title, /B session ≠ A workspace/);
+  assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 0, "a healthy entry never repairs");
   badge.unmount();
+});
+
+test("the mode badge reports loading and unavailable states", async () => {
+  const harness = accessHarness({ locale: "en" });
+  harness.setModeSnapshot(modeSnapshot());
+  const badge = harness.badge();
+  assert.equal(texts(badge.current()).join(""), "Loading mode", "the first render is the loading chip");
+  await badge.settle();
+  assert.equal(texts(badge.current()).join(""), "Mode unavailable", "a ready snapshot without the session is unavailable");
+  badge.unmount();
+
+  const broken = accessHarness({ locale: "en" });
+  broken.setModeSnapshot("error");
+  const failed = broken.badge();
+  await failed.settle();
+  assert.equal(texts(failed.current()).join(""), "Mode unavailable", "a failed snapshot is unavailable");
+  failed.unmount();
+});
+
+test("the mode marks hide when the snapshot has no matching entries", async () => {
+  const harness = accessHarness({ locale: "en" });
+  harness.setModeSnapshot(modeSnapshot());
+  const row = harness.rowMark();
+  await row.settle();
+  assert.equal(row.current(), null, "no matching session hides the row mark");
+  row.unmount();
+  const mark = harness.workspaceMark();
+  await mark.settle();
+  assert.equal(mark.current(), null, "no matching workspace hides the workspace mark");
+  mark.unmount();
+});
+
+test("only the mode badge auto-repairs; row and workspace marks only read the snapshot", async () => {
+  const harness = accessHarness({ locale: "en", summary: { cwd: WSL, blank: false }, preset: "wsl" });
+  harness.setModeSnapshot(modeSnapshot({
+    workspaces: [modeWorkspace({
+      mode: "mixed",
+      tags: ["multi-directory", "bundle-unavailable"],
+      migration: { state: "pending" },
+    })],
+    sessions: [modeSession({
+      type: "legacy-wsl-b",
+      workspaceId: "w-1",
+      workspaceMode: "mixed",
+      workspaceMigration: { state: "pending" },
+      repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending", from: "standard" },
+    })],
+  }));
+  const row = harness.rowMark();
+  await row.settle();
+  assert.equal(texts(row.current()).join(""), "old B");
+  const mark = harness.workspaceMark();
+  await mark.settle();
+  assert.equal(texts(mark.current()).join(""), "Mixed folders · Migration pending · Multiple folders · B unavailable");
+  assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 0, "row/workspace mounts never repair");
+  row.unmount();
+  mark.unmount();
+
+  const badge = harness.badge();
+  await badge.settle();
+  assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 1, "the current-session badge triggers exactly one repair");
+  assert.match(texts(badge.current()).join(" "), /Legacy → B \(pending\)/);
+  badge.unmount();
+});
+
+test("the mode banner explains every repair and migration state", async () => {
+  /** @type {Array<{ name: string, snapshot: Record<string, unknown>, text: string, repairs: number, retry?: boolean }>} */
+  const scenarios = [
+    {
+      name: "policy unavailable",
+      snapshot: modeSnapshot({ policyAvailable: false, sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
+      text: "Access policy is unavailable; legacy sessions will not be repaired automatically.",
+      repairs: 0,
+    },
+    {
+      name: "seam unavailable",
+      snapshot: modeSnapshot({ repairSeam: { state: "inactive", reason: "test" }, sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
+      text: "This host exposes no session-repair seam; legacy sessions cannot be repaired automatically.",
+      repairs: 0,
+    },
+    {
+      name: "automatic repair off",
+      snapshot: modeSnapshot({ autoRepair: false, sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
+      text: "Automatic repair is off; legacy sessions keep their current mode.",
+      repairs: 0,
+    },
+    {
+      name: "B unavailable",
+      snapshot: modeSnapshot({ officialBundleAvailable: false, sessions: [modeSession({ type: "wsl-b" })] }),
+      text: "B is unavailable: the official Execution Host bundle is not enabled.",
+      repairs: 0,
+    },
+    {
+      name: "repair failed",
+      snapshot: modeSnapshot({ sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "failed" } })] }),
+      text: "Legacy session repair failed; you can retry the conversion.",
+      repairs: 1,
+      retry: true,
+    },
+    {
+      name: "repair pending",
+      snapshot: modeSnapshot({ sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })] }),
+      text: "This legacy session will be converted to WSL standard (B) when opened.",
+      repairs: 1,
+    },
+    {
+      name: "mode mismatch",
+      snapshot: modeSnapshot({
+        workspaces: [modeWorkspace()],
+        sessions: [modeSession({
+          type: "wsl-a",
+          workspaceId: "w-1",
+          workspaceMode: "wsl-b",
+          mismatch: true,
+        })],
+      }),
+      text: "A session ≠ B workspace",
+      repairs: 0,
+    },
+    {
+      name: "converted legacy session",
+      snapshot: modeSnapshot({
+        sessions: [modeSession({
+          type: "wsl-a",
+          repair: { needed: false, target: "wsl-a", targetAvailable: true, state: "converted" },
+        })],
+      }),
+      text: "This legacy session was converted to WSL compatible (A); history is preserved.",
+      repairs: 0,
+    },
+    {
+      name: "migration failed",
+      snapshot: modeSnapshot({
+        workspaces: [modeWorkspace({ migration: { state: "failed" } })],
+        sessions: [modeSession({ workspaceId: "w-1", workspaceMode: "wsl-b", workspaceMigration: { state: "failed" } })],
+      }),
+      text: "The workspace migration failed; see the WSL Environment panel.",
+      repairs: 0,
+    },
+    {
+      name: "migration pending",
+      snapshot: modeSnapshot({
+        workspaces: [modeWorkspace({ migration: { state: "pending" } })],
+        sessions: [modeSession({ workspaceId: "w-1", workspaceMode: "wsl-b", workspaceMigration: { state: "pending" } })],
+      }),
+      text: "Workspace migration is pending.",
+      repairs: 0,
+    },
+  ];
+  for (const scenario of scenarios) {
+    const harness = accessHarness({ locale: "en", summary: { cwd: WSL }, preset: "wsl" });
+    harness.setModeSnapshot(scenario.snapshot);
+    const banner = harness.modeBanner();
+    await banner.settle();
+    const tree = banner.current();
+    assert.ok(tree !== null && tree !== undefined, `${scenario.name}: the banner appears`);
+    const shown = texts(tree).join("\n");
+    assert.ok(shown.includes(scenario.text), `${scenario.name}: shows "${scenario.text}" but showed "${shown}"`);
+    assert.ok(buttonOf(tree, "Collapse") !== undefined, `${scenario.name}: the banner can be collapsed`);
+    if (scenario.retry === true) assert.ok(buttonOf(tree, "Retry conversion") !== undefined, `${scenario.name}: offers the retry`);
+    else assert.equal(buttonOf(tree, "Retry conversion"), undefined, `${scenario.name}: offers no retry`);
+    assert.equal(
+      harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length,
+      scenario.repairs,
+      `${scenario.name}: repair attempts`,
+    );
+    banner.unmount();
+  }
+});
+
+test("the mode banner stays silent for a healthy session and collapses on demand", async () => {
+  const healthy = accessHarness({ locale: "en", summary: { cwd: WSL }, preset: "wsl" });
+  healthy.setModeSnapshot(modeSnapshot({ sessions: [modeSession()] }));
+  const quiet = healthy.modeBanner();
+  await quiet.settle();
+  assert.equal(quiet.current(), null, "a healthy session shows no mode banner");
+  quiet.unmount();
+
+  const harness = accessHarness({ locale: "en", summary: { cwd: WSL }, preset: "wsl" });
+  harness.setModeSnapshot(modeSnapshot({
+    autoRepair: false,
+    sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "pending" } })],
+  }));
+  const banner = harness.modeBanner();
+  await banner.settle();
+  assert.notEqual(banner.current(), null);
+  click(banner.current(), "Collapse");
+  await banner.settle();
+  assert.equal(banner.current(), null, "Collapse hides the mode banner");
+  banner.unmount();
+});
+
+test("the mode banner retries a failed conversion on demand", async () => {
+  const harness = accessHarness({ locale: "en", summary: { cwd: WSL }, preset: "wsl" });
+  harness.setModeSnapshot(modeSnapshot({
+    sessions: [modeSession({ type: "legacy-wsl-b", repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "failed" } })],
+  }));
+  const banner = harness.modeBanner();
+  await banner.settle();
+  assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 1, "auto repair attempted once on mount");
+  const retry = buttonOf(banner.current(), "Retry conversion");
+  assert.ok(retry !== undefined, "the failed banner offers a retry");
+  retry.props.onClick();
+  await banner.settle();
+  assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 2, "the retry button posts again");
+  banner.unmount();
 });
 
 test("a started session can drop the recorded Windows-access directory", async () => {

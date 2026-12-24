@@ -276,6 +276,47 @@ check("a remote placeholder routes only the default WSL launch, never explicit P
   }
 });
 
+check("a confined bwrap terminal launch routes through wsl.exe --exec with safe --setenv only", async () => {
+  const { markSandboxProfileDistro } = await import("../lib/sandbox-profile-distro.js");
+  const store = mkdtempSync(join(tmpdir(), "dsh-takeover-bwrap-term-"));
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/andy/proj", directory: "project" }));
+  try {
+    const { row } = await mountSubprocess({ remoteWorkspaceStore: store, terminalIdleReclaim: true });
+    const profile = markSandboxProfileDistro(["bwrap", "--ro-bind", "/", "/", "--", "/bin/sh", "-i"], "ubuntu");
+    for (const cwd of ["\\\\wsl.localhost\\ubuntu\\home\\andy\\proj", placeholder]) {
+      captured = undefined;
+      await row.spawnTerminal(/** @type {any} */ ({
+        argv: profile,
+        cwd,
+        terminalType: "xterm-256color",
+        env: {
+          PATH: "C:\\Windows\\System32",
+          HOME: "C:\\Users\\andy",
+          DSH_SESSION_ID: "s1",
+          HISTFILE: "/tmp/dsh-hist",
+          LANG: "en_US.UTF-8",
+        },
+      }));
+      assert.ok(captured, `bwrap terminal routed for ${cwd}`);
+      assert.deepEqual(captured.argv.slice(0, 6), [fakeWsl, "-d", "ubuntu", "--cd", "/home/andy/proj", "--exec"]);
+      const sep = captured.argv.indexOf("--");
+      assert.ok(sep > 6);
+      assert.ok(captured.argv.includes("--setenv"));
+      assert.ok(captured.argv.includes("TERM"));
+      assert.ok(captured.argv.includes("DSH_SESSION_ID"));
+      assert.ok(captured.argv.includes("DSH_TERMINAL_ID"));
+      assert.ok(captured.argv.includes("HISTFILE"));
+      assert.ok(captured.argv.includes("LANG"));
+      assert.equal(captured.argv.slice(6, sep).includes("PATH"), false, "Windows PATH must not leak into bwrap --setenv");
+      assert.equal(captured.argv.slice(6, sep).includes("HOME"), false, "Windows HOME must not leak into bwrap --setenv");
+    }
+  } finally {
+    rmSync(store, { recursive: true, force: true });
+  }
+});
+
 // ── subprocess: spawn routing and executable fallback ────────────────────────
 
 check("a non-routed spawn passes through to the shipped implementation", async () => {

@@ -496,10 +496,10 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   预览元数据映射只在客户端 `file` resource provider 做显示转换，不得全局改写
   Host `processPath`（那会破坏 Session/Workspace attach）。外围消费者与多发行版
   仍需继续验收。
-- **部分本地工具不会自动变成远端工具**：`pwsh`、`terminal_open`、桌面控制等
-  仅本地 Host 工具在绑定 `wsl-ubuntu` 的会话中会被拒绝，模型应使用 bound
-  `bash` 和 host-bound 文件工具。模式菜单仍可能显示其他预设，插件客户端会把
-  占位工作区的创建/选择重定向到 Layer B preset；把不适用选项从 UI 隐藏仍是待办。
+- **部分本地工具不会自动变成远端工具**：`pwsh`、桌面控制等仅本地 Host 工具在
+  绑定 `wsl-ubuntu` 的会话中会被拒绝，模型应使用 bound `bash`、host-bound 文件
+  工具或已桥接的终端工具。模式菜单仍可能显示其他预设，插件客户端会把占位工作区
+  的创建/选择重定向到 Layer B preset；把不适用选项从 UI 隐藏仍是待办。
 - **已在 DSH `0.4.0-alpha.1` 上接通的 Layer B 能力**：
   - 后台命令与任务管理（`bash run_in_background` + `tool-jobs`）、子代理执行主机
     继承（`subagent` / `subagent_fork`）由上游 `0.4.0-alpha.1` 原生支持；
@@ -507,6 +507,11 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   - `present` 与 `document_render` 通过 `run-code-guard` 在 WSL 执行主机上提升为
     `host: "independent"` 并经由路由后的 `ctx.fs` 读取（非 WSL `ssh-*` 执行主机
     继续拒绝）；
+  - `tool-terminal`（`terminal_*`）与 `user_terminal_*`（8 个持久终端工具）通过
+    `run-code-guard` 在 WSL 执行主机上提升为 `host: "independent"`，Agent 终端
+    经 `wsl.exe` + `bwrap` 沙箱（`danger-full-access` 下不套沙箱）路由进 WSL，
+    `terminal_open` 的 POSIX `cwd` 会自动转换为占位相对路径或 WSL UNC；非 WSL
+    `ssh-*` 执行主机继续拒绝；
   - 侧栏安全策略面板同步写入 `environment-wsl-config` 的全部 8 个共享键，插件在
     `execHosts.define()` 边界为 WSL 的 `workspace-write` 运行补回
     `additionalWritableRoots`（发行版工具链缓存与 linked worktree 共享 `.git`）；
@@ -514,9 +519,8 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
     （`vscode-remote://wsl+...`）均已覆盖 Layer B 占位工作区。
 - **仍受上游边界约束、按安全策略 fail-closed 拒绝的能力**：`run_code`（PTC 本地
   Windows TS VM）、`lsp`、`document_convert` / `document_recalculate`（Windows
-  宿主临时输出路径）、`load_workspace_dependencies`（Windows 宿主载荷）、
-  `tool-terminal`（`terminal_open` 等）与 `worktree` 工具
-  （`WORKTREE_HOST_UNSUPPORTED`）。完整终端侧栏体验与多发行版/架构真机矩阵仍在补齐中。
+  宿主临时输出路径）、`load_workspace_dependencies`（Windows 宿主载荷）与
+  `worktree` 工具（`WORKTREE_HOST_UNSUPPORTED`）。多发行版/架构真机矩阵仍在补齐中。
 - **远程 turn 变更摘要支持真实 git 仓库和非 git 回退。** 非 git 目录在
   `/tmp/dsh-wsl-snapshot-*` 内使用私有 bare gitdir/index 捕获，不向用户项目写
   `.git`；真实 daemon 自动测试覆盖修改/新增、before blob、hunk、`.gitignore`、

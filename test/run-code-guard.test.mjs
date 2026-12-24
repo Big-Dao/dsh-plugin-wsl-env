@@ -187,3 +187,98 @@ test("present and document_render are promoted to host: independent and denied o
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("terminal tools are promoted, terminal_open rewrites POSIX cwd, and openForAgent prefers wsl shell", async () => {
+  const { WSL_BRIDGED_TERMINAL_TOOLS } = await import("../lib/run-code-guard.js");
+  const root = mkdtempSync(join(tmpdir(), "wsl-term-bridge-"));
+  const store = join(root, "workspaces");
+  const id = "0123456789abcdef";
+  const placeholder = join(store, id, "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, `${id}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/u/project", directory: "project" }));
+  /** @type {any[]} */
+  const registered = [];
+  /** @type {any[]} */
+  const openCalls = [];
+  const tools = {
+    register(/** @type {any} */ tool) { registered.push(tool); return () => {}; },
+    include() { return () => {}; },
+  };
+  const controller = {
+    openForAgent(/** @type {any} */ agent, /** @type {any} */ request) {
+      openCalls.push({ id: agent?.session?.id, preferredShells: request?.preferredShells });
+      return "opened";
+    },
+  };
+  /** @type {Function | undefined} */
+  let hook;
+  const ctx = {
+    inject: (/** @type {readonly string[]} */ deps, /** @type {(scope: any) => void} */ cb) => {
+      if (deps.includes("tools")) cb({ get: (/** @type {string} */ name) => name === "tools" ? tools : undefined });
+      if (deps.includes("terminalController")) cb({
+        get: (/** @type {string} */ name) => name === "terminalController" ? controller : undefined,
+        effect: () => {},
+      });
+    },
+    effect: () => {},
+    on: (/** @type {string} */ name, /** @type {Function} */ fn) => { if (name === "tools/pre-execute") hook = fn; },
+    get: (/** @type {string} */ name) => {
+      if (name === "workingDirectory") return {
+        host: (/** @type {{ id?: string }} */ session) => session.id === "ssh"
+          ? { id: "ssh-build", cwd: "/srv/app" }
+          : session.id === "win"
+            ? undefined
+            : { id: "wsl-ubuntu", cwd: "/home/u/project" },
+      };
+      if (name === "execHosts") return { list: () => [{ handle: "wsl-ubuntu", displayName: "Ubuntu" }] };
+      return undefined;
+    },
+  };
+  try {
+    apply(/** @type {any} */ (ctx), { remoteWorkspaceStore: store });
+    const seenArgs = /** @type {any[]} */ ([]);
+    for (const toolName of WSL_BRIDGED_TERMINAL_TOOLS) {
+      tools.register({
+        name: toolName,
+        execute: (/** @type {any} */ args) => {
+          seenArgs.push([toolName, args]);
+          return args;
+        },
+      });
+    }
+    assert.equal(registered.length, 8);
+    for (const tool of registered) assert.equal(tool.host, "independent", `${tool.name} must be independent`);
+
+    const openTool = registered.find((tool) => tool.name === "terminal_open");
+    const execWsl = { agent: { session: { id: "wsl", header: { cwd: placeholder } } } };
+    openTool.execute({ type: "shell", cwd: "/home/u/project/sub/dir" }, execWsl);
+    openTool.execute({ type: "shell", cwd: "/tmp" }, execWsl);
+    openTool.execute({ type: "shell", cwd: "relative/dir" }, execWsl);
+    assert.deepEqual(seenArgs, [
+      ["terminal_open", { type: "shell", cwd: "sub/dir" }],
+      ["terminal_open", { type: "shell", cwd: "\\\\wsl.localhost\\Ubuntu\\tmp" }],
+      ["terminal_open", { type: "shell", cwd: "relative/dir" }],
+    ]);
+
+    assert.ok(hook !== undefined);
+    const next = async () => ({ kind: "allow" });
+    for (const toolName of WSL_BRIDGED_TERMINAL_TOOLS) {
+      assert.equal((await hook({ name: toolName, agent: execWsl.agent }, next)).kind, "allow");
+      const denied = /** @type {{ kind?: string }} */ (await hook({ name: toolName, agent: { session: { id: "ssh", header: { cwd: "C:\\proj" } } } }, next));
+      assert.equal(denied.kind, "deny", `${toolName} must stay denied on ssh-*`);
+    }
+
+    controller.openForAgent({ session: { id: "unc", header: { cwd: "\\\\wsl.localhost\\Ubuntu\\home\\u\\p" } } }, { preferredShells: ["pwsh"] });
+    controller.openForAgent({ session: { id: "wsl", header: { cwd: placeholder } } }, { preferredShells: ["pwsh", "powershell"] });
+    controller.openForAgent({ session: { id: "win", header: { cwd: "C:\\Users\\you\\proj" } } }, { preferredShells: ["pwsh"] });
+    controller.openForAgent({ session: { id: "ssh", header: { cwd: "C:\\Users\\you\\proj" } } }, { preferredShells: ["pwsh"] });
+    assert.deepEqual(openCalls, [
+      { id: "unc", preferredShells: ["wsl"] },
+      { id: "wsl", preferredShells: ["wsl"] },
+      { id: "win", preferredShells: ["pwsh"] },
+      { id: "ssh", preferredShells: ["pwsh"] },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

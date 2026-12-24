@@ -1,10 +1,10 @@
 /**
  * Fail-closed guard for Host-only tools (`run_code`, `lsp`, `document_convert`,
  * `document_recalculate`, `load_workspace_dependencies`) in remote workspaces,
- * plus `host: "independent"` promotion for `present` and `document_render` on
- * WSL execution hosts (both read solely through `ctx.fs`, which `fs-routing`
- * already bridges to WSL). Non-WSL execution hosts (`ssh-*`) still deny those
- * two tools in `tools/pre-execute`.
+ * plus `host: "independent"` promotion for `present`, `document_render`, and
+ * the persistent terminal tools (`terminal_*`, `user_terminal_*`) on WSL
+ * execution hosts. Non-WSL execution hosts (`ssh-*`) still deny those tools in
+ * `tools/pre-execute`.
  *
  * Until the PTC program itself can run inside the execution host, allowing
  * `run_code` from a remote placeholder session would execute model-authored
@@ -13,11 +13,13 @@
  * @module dsh-plugin-wsl-env/run-code-guard
  */
 
+import { posix } from "node:path";
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { environmentSnapshot } from "./environment-watch.js";
 import { installFacadeMethodStacked, type StackMethod } from "./facade-method-stack.js";
-import { isPosixAbsolute, isWslUnc } from "./paths.js";
+import { isPosixAbsolute, isWslUnc, posixToUnc } from "./paths.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
 import { mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceMarkerError, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /** Loader row identity. */
@@ -41,27 +43,68 @@ export const REMOTE_LOCAL_ONLY_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Tools that only read through `ctx.fs` (bridged to WSL by `fs-routing`) and
- * can therefore be promoted to `host: "independent"` for WSL execution hosts.
+ * Upstream persistent terminal tools routed through `subprocess-wsl` and
+ * `sandbox-wsl` for WSL execution hosts.
+ */
+export const WSL_BRIDGED_TERMINAL_TOOLS: ReadonlySet<string> = new Set([
+  "terminal_open",
+  "terminal_send",
+  "terminal_read",
+  "terminal_signal",
+  "terminal_close",
+  "terminal_list",
+  "user_terminal_list",
+  "user_terminal_read",
+]);
+
+/**
+ * Tools bridged to `host: "independent"` on WSL execution hosts (`present` and
+ * `document_render` read through routed `ctx.fs`; terminal tools run through
+ * routed `subprocess-wsl` / `sandbox-wsl`).
  */
 export const WSL_BRIDGED_HOST_INDEPENDENT_TOOLS: ReadonlySet<string> = new Set([
   "present",
   "document_render",
+  ...WSL_BRIDGED_TERMINAL_TOOLS,
 ]);
 
+/** Options for {@link promoteToolDefinition}. */
+export interface PromoteToolOptions {
+  /** Rewrite `terminal_open` arguments before forwarding to the original `execute`. */
+  wrapTerminalOpen?: (args: unknown, exec: unknown) => unknown;
+}
+
 /**
- * Clone a `present` / `document_render` tool definition with `host: "independent"`
- * while preserving prototype, getters, and WeakMap object identity for `ToolStep`.
+ * Clone a bridged tool definition with `host: "independent"` while preserving
+ * prototype, getters, and WeakMap object identity for `ToolStep`. For
+ * `terminal_open`, optionally wraps `execute` so POSIX `cwd` arguments map
+ * cleanly into Layer B placeholder coordinates or UNC paths.
  */
-export function promoteToolDefinition<T>(tool: T, cache: WeakMap<object, object>): T {
+export function promoteToolDefinition<T>(tool: T, cache: WeakMap<object, object>, options?: PromoteToolOptions): T {
   if (tool === null || typeof tool !== "object") return tool;
-  const record = tool as { name?: unknown; host?: unknown };
+  const record = tool as { name?: unknown; host?: unknown; execute?: unknown };
   if (typeof record.name !== "string" || !WSL_BRIDGED_HOST_INDEPENDENT_TOOLS.has(record.name)) return tool;
-  if (record.host !== undefined) return tool;
+  const wrapTerminalOpen = record.name === "terminal_open" ? options?.wrapTerminalOpen : undefined;
+  const needsHost = record.host === undefined;
+  const needsWrap = wrapTerminalOpen !== undefined && typeof record.execute === "function";
+  if (!needsHost && !needsWrap) return tool;
   const cached = cache.get(tool as object);
   if (cached !== undefined) return cached as T;
   const descriptors = Object.getOwnPropertyDescriptors(tool as object);
-  descriptors.host = { value: "independent", enumerable: true, configurable: true, writable: false };
+  if (needsHost) {
+    descriptors.host = { value: "independent", enumerable: true, configurable: true, writable: false };
+  }
+  if (needsWrap && wrapTerminalOpen !== undefined) {
+    const originalExecute = record.execute as (this: unknown, args: unknown, exec: unknown) => unknown;
+    descriptors.execute = {
+      value: function (this: unknown, args: unknown, exec: unknown) {
+        return originalExecute.call(this, wrapTerminalOpen(args, exec), exec);
+      },
+      enumerable: descriptors.execute?.enumerable ?? true,
+      configurable: true,
+      writable: false,
+    };
+  }
   const promoted = Object.create(Object.getPrototypeOf(tool as object) as object | null, descriptors) as T;
   cache.set(tool as object, promoted as object);
   return promoted;
@@ -189,6 +232,80 @@ function isWslHostHandle(
   return false;
 }
 
+function resolveWslDistroForHost(ctx: Context, hostId: string): string {
+  const lookup = (ctx as { get?: (name: string) => unknown }).get;
+  if (typeof lookup === "function") {
+    try {
+      const registry = lookup.call(ctx, "execHosts") as {
+        get?: (handle: string) => { displayName?: unknown } | undefined;
+        list?: () => Array<{ handle?: unknown; displayName?: unknown }>;
+      } | undefined;
+      const entry = registry?.get?.(hostId)
+        ?? registry?.list?.().find((candidate) => String(candidate.handle) === hostId);
+      const display = typeof entry?.displayName === "string" ? entry.displayName.trim() : "";
+      if (display.length > 0 && !/\s/u.test(display)) return display;
+    } catch {
+      // Fall through to the default wsl-<distro> handle convention.
+    }
+  }
+  return distroFromWslHandle(hostId);
+}
+
+/**
+ * Rewrite a POSIX `cwd` passed to `terminal_open` in a Layer B remote-workspace
+ * placeholder session so upstream `path.resolve(placeholder, cwd)` lands in the
+ * right WSL directory:
+ * - inside the remote root -> relative path (kept inside the placeholder);
+ * - outside the remote root (e.g. `/tmp`) -> `\\wsl.localhost\<distro>\...`.
+ */
+export function rewriteTerminalOpenArgs(
+  ctx: Context,
+  config: RunCodeGuardConfig,
+  workingDirectory: WorkingDirectorySlice | undefined,
+  args: unknown,
+  exec: unknown,
+): unknown {
+  if (args === null || typeof args !== "object") return args;
+  const record = args as Record<string, unknown>;
+  if (typeof record.cwd !== "string" || !isPosixAbsolute(record.cwd)) return args;
+  const session = (exec as { agent?: { session?: { header?: { cwd?: unknown } } } } | undefined)?.agent?.session;
+  const headerCwd = typeof session?.header?.cwd === "string" ? session.header.cwd : "";
+  let localPath: string | undefined;
+  try {
+    if (workingDirectory?.get !== undefined && session !== undefined) {
+      const current = workingDirectory.get(session);
+      if (typeof current === "string" && current.length > 0) localPath = current;
+    }
+  } catch {
+    // Ignore unavailable synchronous cwd lookup.
+  }
+  const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
+  for (const candidate of [localPath, headerCwd]) {
+    if (typeof candidate !== "string" || candidate.length === 0) continue;
+    let mapped;
+    try {
+      mapped = mapRemoteWorkspaceLocalPathSync(store, candidate);
+    } catch {
+      continue;
+    }
+    if (mapped === undefined) continue;
+    if (!isWslHostHandle(ctx, config, mapped.host, headerCwd, localPath)) return args;
+    const normalized = posix.normalize(record.cwd);
+    const root = posix.normalize(mapped.cwd);
+    const prefix = root === "/" ? "/" : `${root}/`;
+    if (normalized === root || normalized.startsWith(prefix)) {
+      const rel = posix.relative(root, normalized);
+      return { ...record, cwd: rel.length === 0 ? "." : rel };
+    }
+    const distro = resolveWslDistroForHost(ctx, mapped.host);
+    if (distro.length > 0) {
+      return { ...record, cwd: posixToUnc(distro, normalized) };
+    }
+    return args;
+  }
+  return args;
+}
+
 /**
  * @param ctx - root context.
  * @param config - row config.
@@ -197,6 +314,9 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
   const workingDirectory = workingDirectoryOf(ctx);
   const promoted = new WeakMap<object, object>();
   const registryWrappers = new WeakMap<object, { get: (name: string, scope?: unknown) => unknown; getAll: (scope?: unknown) => unknown[] }>();
+  const promoteOptions: PromoteToolOptions = {
+    wrapTerminalOpen: (args, exec) => rewriteTerminalOpenArgs(ctx, config, workingDirectory, args, exec),
+  };
   const wrapTools = (tools: object | undefined): void => {
     if (tools === undefined || tools === null) return;
     const disposeRegister = installFacadeMethodStacked(
@@ -204,7 +324,7 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
       "register",
       function (this: unknown, next: StackMethod, args: unknown[]) {
         if (args.length > 0) {
-          const nextArgs = [promoteToolDefinition(args[0], promoted), ...args.slice(1)];
+          const nextArgs = [promoteToolDefinition(args[0], promoted, promoteOptions), ...args.slice(1)];
           return next.call(this, ...nextArgs);
         }
         return next.call(this, ...args);
@@ -222,8 +342,8 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
           let wrapped = registryWrappers.get(source);
           if (wrapped === undefined) {
             wrapped = {
-              get: (name: string, scope?: unknown) => promoteToolDefinition(sourceGet(name, scope), promoted),
-              getAll: (scope?: unknown) => sourceGetAll(scope).map((entry) => promoteToolDefinition(entry, promoted)),
+              get: (name: string, scope?: unknown) => promoteToolDefinition(sourceGet(name, scope), promoted, promoteOptions),
+              getAll: (scope?: unknown) => sourceGetAll(scope).map((entry) => promoteToolDefinition(entry, promoted, promoteOptions)),
             };
             registryWrappers.set(source, wrapped);
           }
@@ -240,9 +360,65 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
       }, "run-code-guard: promote bridged tools");
     }
   };
+  const isWslSession = (agent: unknown): boolean => {
+    const session = (agent as { session?: { header?: { cwd?: unknown } } } | undefined)?.session;
+    const headerCwd = typeof session?.header?.cwd === "string" ? session.header.cwd : "";
+    let hostId: string | undefined;
+    let localPath: string | undefined;
+    try {
+      if (workingDirectory?.host !== undefined && session !== undefined) {
+        const binding = workingDirectory.host(session);
+        if (typeof binding?.id === "string" && binding.id.length > 0) hostId = binding.id;
+      }
+      if (workingDirectory?.get !== undefined && session !== undefined) {
+        const current = workingDirectory.get(session);
+        if (typeof current === "string" && current.length > 0) localPath = current;
+      }
+    } catch {
+      // Ignore unreadable working-directory bindings; fall back to header cwd.
+    }
+    if (hostId !== undefined) return isWslHostHandle(ctx, config, hostId, headerCwd, localPath);
+    const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
+    for (const candidate of [localPath, headerCwd]) {
+      if (typeof candidate !== "string" || candidate.length === 0) continue;
+      if (isWslUnc(candidate)) return true;
+      try {
+        const mapped = mapRemoteWorkspaceLocalPathSync(store, candidate);
+        if (mapped !== undefined && isWslHostHandle(ctx, config, mapped.host, headerCwd, localPath)) return true;
+      } catch {
+        // Ignore unreadable markers here; pre-execute handles fail-closed denials.
+      }
+    }
+    return false;
+  };
+  const wrapTerminalController = (controller: object | undefined, scopeEffect?: Context["effect"]): void => {
+    if (controller === undefined || controller === null) return;
+    const disposer = installFacadeMethodStacked(
+      controller,
+      "openForAgent",
+      function (this: unknown, next: StackMethod, args: unknown[]) {
+        const agent = args[0];
+        const request = args[1];
+        if (request !== null && typeof request === "object" && isWslSession(agent)) {
+          const nextRequest = { ...(request as Record<string, unknown>), preferredShells: ["wsl"] };
+          return next.call(this, agent, nextRequest, ...args.slice(2));
+        }
+        return next.call(this, ...args);
+      },
+      () => {},
+    );
+    const registerEffect = typeof scopeEffect === "function" ? scopeEffect : (typeof ctx.effect === "function" ? ctx.effect.bind(ctx) : undefined);
+    if (disposer !== undefined && registerEffect !== undefined) {
+      registerEffect(() => () => { disposer(); }, "run-code-guard: prefer wsl shell for agent terminals");
+    }
+  };
   if (typeof ctx.inject === "function") {
     ctx.inject(["tools"], (scope) => {
       wrapTools(scope.get?.("tools") as object | undefined);
+    });
+    ctx.inject(["terminalController"], (scope) => {
+      const scopeEffect = typeof scope.effect === "function" ? scope.effect.bind(scope) : undefined;
+      wrapTerminalController(scope.get?.("terminalController") as object | undefined, scopeEffect);
     });
   }
 

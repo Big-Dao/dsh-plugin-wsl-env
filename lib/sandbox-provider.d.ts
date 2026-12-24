@@ -76,7 +76,14 @@ export interface SandboxProviderConfig {
     interopVisibility?: "visible" | "masked" | "disabled";
     /** Shadow `/mnt` inside distro `bwrap`. */
     maskWindowsDrive?: boolean;
+    /** Official remote-workspace placeholder store; empty uses the default store. */
+    remoteWorkspaceStore?: string;
 }
+/**
+ * Whether `argv` is a bare `wsl.exe` terminal shell request (optionally with
+ * `-i`/`-l`) rather than a host binary or explicit `wsl.exe --exec ...` call.
+ */
+export declare function isWslTerminalShellLaunch(argv: readonly string[]): boolean;
 /**
  * The two-world sandbox provider: a distro workspace gets the `bwrap` profile,
  * a host workspace the shipped platform chain.
@@ -84,6 +91,7 @@ export interface SandboxProviderConfig {
 export declare class WslSandboxProvider extends LocalSandboxProvider {
     /** The brand the in-app doctor's takeover report matches. */
     get [PLUGIN_PROVIDER](): "sandbox";
+    private readonly routeContext;
     private readonly config;
     private readonly wsl;
     private readonly denyReads;
@@ -101,12 +109,15 @@ export declare class WslSandboxProvider extends LocalSandboxProvider {
      */
     private runProbe;
     private socketMasksFor;
+    private resolveDistroFromHost;
+    private resolveWorkspaceRoot;
     /**
      * Wrap one argv under the policy, in the world the policy's workspace names.
      *
      * @param argv - the exact argv the caller is about to spawn. For a distro
-     *   root it must carry a distro-runnable program; the root subprocess
-     *   resolved it (a host git path normalizes, a host-only binary is refused).
+     *   root it must carry a distro-runnable program or bare `wsl.exe` shell
+     *   request; the root subprocess resolved it (a host git path normalizes, a
+     *   host-only binary is refused).
      * @param policy - the per-call file-effect policy.
      * @param signal - cancellation while the distro is probed and checked.
      * @returns the argv to spawn instead, in the seam's `ConfinedArgv` shape.
@@ -173,6 +184,8 @@ export default class WslSandboxProviderRow {
         interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
         /** Shadow `/mnt` inside distro `bwrap`. */
         maskWindowsDrive: z<boolean, boolean, "defined">;
+        /** Official remote-workspace placeholder store; empty uses the default store. */
+        remoteWorkspaceStore: z<string, string, "defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         /** The host chain's runner override, forwarded to `LocalSandboxProvider`. */
         runnerCommand: z<string[], string[], "defined">;
@@ -198,6 +211,8 @@ export default class WslSandboxProviderRow {
         interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
         /** Shadow `/mnt` inside distro `bwrap`. */
         maskWindowsDrive: z<boolean, boolean, "defined">;
+        /** Official remote-workspace placeholder store; empty uses the default store. */
+        remoteWorkspaceStore: z<string, string, "defined">;
     }>>, "plain">;
     /**
      * @param ctx - the row's context; it owns the provider's provision.

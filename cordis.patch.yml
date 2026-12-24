@@ -122,6 +122,9 @@
         # socketIsolation: off
         # interopVisibility: visible
         # maskWindowsDrive: false
+        # 官方远程工作区占位仓库（与 client-ui-exec-host.workspaces 同路径）；
+        # 空值使用默认位置，用于将 Layer B 占位路径路由到 WSL bwrap 沙箱。
+        remoteWorkspaceStore: ''
 
 # ═════════════════════════════════════════════════════════════════════════════
 # Environment is per-session, not per-process.

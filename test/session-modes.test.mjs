@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, SessionModesService } from "../lib/session-modes.js";
-import { readSessionModeConversions } from "../lib/session-modes-state.js";
+import { publishSessionModeSeam, sessionModeSeam } from "../lib/session-mode-seam.js";
+import { readSessionModeConversions, recordSessionModeConversion } from "../lib/session-modes-state.js";
 
 const UNC = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
 const B = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
@@ -105,6 +106,23 @@ test("snapshot classifies legacy B, valid B/A and A-in-B mismatch without repair
     assert.equal(wsB.sessionCount, 3);
     assert.equal(snapshot.sessions.some((entry) => entry.repair.state === "converted"), false);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("snapshot revision reflects the repair seam state", async () => {
+  const before = sessionModeSeam();
+  const { service, root } = harness();
+  try {
+    publishSessionModeSeam("active", "wrapped for this check", "presetForObservation");
+    const active = await service.snapshot();
+    publishSessionModeSeam("inactive", "unwrapped for this check");
+    const inactive = await service.snapshot();
+    assert.equal(active.repairSeam.state, "active");
+    assert.equal(inactive.repairSeam.state, "inactive");
+    assert.notEqual(active.revision, inactive.revision, "the seam state is part of the snapshot content hash");
+  } finally {
+    publishSessionModeSeam(before.state, before.reason, before.method);
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -387,6 +405,70 @@ test("repairSession reports a missing session by code and converts a valid one",
     const outcome = await h.service.repairSession("s1");
     assert.equal(outcome.type, "wsl-b");
     assert.equal(h.recorded(), "wsl-exec-host");
+    assert.deepEqual(outcome, {
+      repaired: true,
+      type: "wsl-b",
+      repair: {
+        needed: false,
+        target: "wsl-b",
+        targetAvailable: true,
+        state: "converted",
+        from: "standard",
+        at: "2026-12-24T00:00:00.000Z",
+      },
+    });
+    assert.equal("reason" in outcome, false, "an absent reason is omitted rather than set to undefined");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("repairSession returns the accurate none state for a compatible session", async () => {
+  const h = makeRepairHarness({ headerPreset: "wsl-exec-host", currentPreset: "wsl-exec-host" });
+  try {
+    await h.service.prepare();
+    const outcome = await h.service.repairSession("s1");
+    assert.deepEqual(outcome, {
+      repaired: true,
+      type: "wsl-b",
+      repair: { needed: false, targetAvailable: false, state: "none" },
+    });
+    assert.equal(h.events.length, 0, "a compatible session is never rewritten");
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
+
+test("repairSession returns converted provenance and the audit reason when present", async () => {
+  const h = makeRepairHarness({ headerPreset: "wsl-exec-host", currentPreset: "wsl-exec-host" });
+  try {
+    recordSessionModeConversion(h.auditPath, {
+      sessionId: "s1",
+      fromPreset: "standard",
+      toPreset: "wsl-exec-host",
+      mode: "wsl-b",
+      state: "converted",
+      reason: "recorded conversion",
+      updatedAt: "2026-12-23T00:00:00.000Z",
+    });
+    await h.service.prepare();
+    const outcome = await h.service.repairSession("s1");
+    assert.deepEqual(outcome, {
+      repaired: true,
+      type: "wsl-b",
+      repair: {
+        needed: false,
+        target: "wsl-b",
+        targetAvailable: true,
+        state: "converted",
+        from: "standard",
+        at: "2026-12-23T00:00:00.000Z",
+        reason: "recorded conversion",
+      },
+      reason: "recorded conversion",
+    });
   } finally {
     h.service.dispose();
     rmSync(h.root, { recursive: true, force: true });

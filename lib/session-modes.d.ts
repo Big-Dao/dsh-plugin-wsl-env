@@ -47,15 +47,17 @@ export interface SessionModesSession {
     readonly type: SessionMode;
     readonly preset?: string;
     readonly mismatch: boolean;
-    readonly repair: {
-        readonly needed: boolean;
-        readonly target?: RepairTarget;
-        readonly targetAvailable: boolean;
-        readonly state: "none" | "pending" | "running" | "converted" | "failed";
-        readonly from?: string;
-        readonly at?: string;
-        readonly reason?: string;
-    };
+    readonly repair: SessionModeRepairState;
+}
+/** One session's repair provenance, shared by the snapshot and the repair POST. */
+export interface SessionModeRepairState {
+    readonly needed: boolean;
+    readonly target?: RepairTarget;
+    readonly targetAvailable: boolean;
+    readonly state: "none" | "pending" | "running" | "converted" | "failed";
+    readonly from?: string;
+    readonly at?: string;
+    readonly reason?: string;
 }
 export interface SessionModesServiceOptions {
     readonly auditPath?: string;
@@ -97,6 +99,15 @@ export declare class SessionModesService {
     private afterResolve;
     private maybeRepair;
     private recordFailure;
+    /**
+     * The final converted provenance for a session whose effective preset now
+     * matches its conversion audit; undefined when the audit says otherwise.
+     *
+     * @param preset - the effective preset after the resolve/repair path.
+     * @param audit - the session's conversion audit entry, when one exists.
+     * @returns the converted repair state, or undefined.
+     */
+    private convertedRepairState;
     repairSession(sessionId: string): Promise<SessionModeRepairOutcome>;
     dispose(): void;
 }
@@ -108,6 +119,8 @@ export declare class SessionModeRepairError extends Error {
 export interface SessionModeRepairOutcome {
     readonly repaired: boolean;
     readonly type: SessionMode;
+    readonly repair: SessionModeRepairState;
+    readonly reason?: string;
 }
 export declare function apply(ctx: Context, config: SessionModesConfig): Promise<void>;
 export interface SessionModesRouteService {

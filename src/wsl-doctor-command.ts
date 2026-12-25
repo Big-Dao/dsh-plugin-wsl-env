@@ -31,6 +31,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { distroOfUnc } from "./distro-route.js";
+import { assertDoctorDistro } from "./doctor-report.js";
 import { withHostPeerVersions } from "./peer-versions.js";
 import {
   digestReport,
@@ -486,6 +487,11 @@ function registerDoctorCommand(ctx: WslDoctorCommandContext, commands: CommandsR
       let parsed: ParsedDoctorInput;
       try {
         parsed = parseDoctorInput(invocation.rawInput);
+        // An explicit name is validated here, before it can reach the CLI's
+        // argv: a name beginning with `-` or carrying other characters used
+        // to pass straight through on this path, while the tool path already
+        // refused it. The same rule now guards both (#176 item 5).
+        if (parsed.distro.length > 0) parsed.distro = assertDoctorDistro(parsed.distro);
       } catch (error) {
         return { kind: "error", text: `${error instanceof Error ? error.message : String(error)}\n\n${doctorUsage()}` };
       }

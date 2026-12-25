@@ -43,6 +43,20 @@ export const AGENT_NAME = "wsl-agent";
 export const MAX_FRAME_BYTES = 256 * 1024 * 1024;
 
 /**
+ * Largest per-stream capture ceiling that reaches an agent. The caller's
+ * `maxOutputBytes` is clamped to it before it is written on the EXEC frame.
+ *
+ * The agents do arithmetic on the cap in contexts with narrow limits: the
+ * shell agent computes `maxout + 1` for its reader, where a value beyond the
+ * signed 64-bit range is rejected by dash and overflows to a negative byte
+ * count in bash, and `-gt "$maxout"` then fails to compare at all, so the
+ * ceiling stopped working (#176 item 2). 2 GiB is far above the host's own
+ * 64 KB default and below every one of those limits. Like the agents' own
+ * timeout clamp it exists to prevent overflow, not to set policy.
+ */
+export const MAX_OUTPUT_BYTES = 2_147_483_648;
+
+/**
  * Encode a buffer as the protocol's single-line base64 (no line wraps, no
  * padding surprises — standard base64 including `=` padding).
  *
@@ -110,7 +124,10 @@ interface ExecFrameRequest {
  */
 export function encodeExecFrame({ id, cwd, argv, timeoutMs = 0, maxOutputBytes = 0, stdin }: ExecFrameRequest): string[] {
   const timeoutSeconds = timeoutMs > 0 ? Math.ceil(timeoutMs / 1000) : 0;
-  const cap = maxOutputBytes > 0 ? Math.floor(maxOutputBytes) : 0;
+  // A positive ceiling is floored and clamped; NaN and anything `<= 0` are
+  // the unlimited 0, so no non-integer ever reaches the wire.
+  const requested = Number.isFinite(maxOutputBytes) ? Math.floor(maxOutputBytes) : 0;
+  const cap = requested > 0 ? Math.min(requested, MAX_OUTPUT_BYTES) : 0;
   const hasStdin = stdin !== undefined && stdin.length > 0;
   const lines = [
     `EXEC|${id}|${encodeB64(cwd)}|${timeoutSeconds}|${argv.length}|${cap}|${hasStdin ? 1 : 0}`,
@@ -121,8 +138,9 @@ export function encodeExecFrame({ id, cwd, argv, timeoutMs = 0, maxOutputBytes =
 }
 
 /**
- * Build a SETENV request line. Note the agent's decode strips trailing
- * newlines from the value — the same leniency the shell itself applies.
+ * Build a SETENV request line. Both agents deliver the value to the child's
+ * environment byte-for-byte, trailing newlines included; the shell agent
+ * reads it with a sentinel so command substitution cannot strip the tail.
  *
  * @param key - the variable name.
  * @param value - the variable value.

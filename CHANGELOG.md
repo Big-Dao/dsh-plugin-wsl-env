@@ -30,6 +30,21 @@ were part of the record.
   retry such tools. `docs/EXEC-HOST-TOOLS.md` now matches the bridged tools:
   `present`, `document_render` and the persistent terminal tools work through
   the WSL bridge, while `run_code` is refused by `run-code-guard`.
+- **An oversized output cap is clamped before it reaches an agent.**
+  `maxOutputBytes` is cut to 2 GiB on the host (`MAX_OUTPUT_BYTES`) and the
+  shell agent clamps it again on its side. A larger value used to break both
+  of the agent's comparisons on the cap — dash rejected the number and bash
+  overflowed it to a negative byte count — so the capture ceiling silently
+  stopped holding (#176 item 2). A ceiling with leading zeros is read as
+  decimal too, where it used to be taken as octal.
+- **A failing mapped-drive route is no longer retried forever.** The
+  Windows-path preview store retried a failing `/api/wsl-env/windows-paths`
+  route every 60 seconds for as long as one preview was on screen. It now
+  gives up after six failed requests in a row and stays quiet until the last
+  preview unmounts or something asks for a refresh (#173 item 5).
+- **`docs/API.md` and `docs/API.zh.md` document `/api/wsl-env/policy`**: the
+  `revision` a client must echo as `expectedRevision`, the 400 and 409
+  responses, the read-only cache probe, and the shape of each response.
 
 ### Fixed
 
@@ -40,17 +55,33 @@ were part of the record.
   `~/.gitconfig`. Both the guide and the copy button now use
   `npx dsh-wsl-doctor --install-only --yes`, the same command the "Install
   bubblewrap" button runs (#173 item 1).
+- **`SETENV` values reach the child byte-for-byte on the shell agent.** The
+  shell resident read each stored value with `$(cat …)`, which strips every
+  trailing newline, so `FOO="a\n\n"` reached a bash child as `a` while the
+  native agent delivered the bytes intact (#176 item 1). It now reads the
+  value behind a sentinel, and both agents agree.
+- **A cancelled native request no longer waits forever on its child.** After
+  the TERM→KILL grace the native agent blocked in a synchronous `wait()`;
+  a child stuck in an uninterruptible kernel wait (hung 9p/NFS) then held the
+  request thread, its `RequestGuard` and the lease watchdog open, so the
+  agent never expired (#176 item 3). It now polls `try_wait` for at most 30
+  seconds and otherwise reports the request as timed out and releases the
+  readers. The shipped `x86_64` and `aarch64` agents are rebuilt from this
+  source.
+- **`WslAgent.exec()` honours a `VAR=value cmd` word without `env`.** The
+  shell wrapper for an `=` in `argv[0]` was computed and then dropped
+  whenever `env` was empty, so the bare word went out as a program name and
+  failed with ENOENT (#176 item 4).
+- **`/wsl-doctor --distro <name>` validates the name like the tool does.** A
+  name beginning with `-` or carrying other characters passed straight to
+  the doctor CLI's argv on the command path (#176 item 5).
 
-### Changed
+### Not fixed
 
-- **A failing mapped-drive route is no longer retried forever.** The
-  Windows-path preview store retried a failing `/api/wsl-env/windows-paths`
-  route every 60 seconds for as long as one preview was on screen. It now
-  gives up after six failed requests in a row and stays quiet until the last
-  preview unmounts or something asks for a refresh (#173 item 5).
-- **`docs/API.md` and `docs/API.zh.md` document `/api/wsl-env/policy`**: the
-  `revision` a client must echo as `expectedRevision`, the 400 and 409
-  responses, the read-only cache probe, and the shape of each response.
+- **The shell agent's reader killer leaves a one-second orphan.** After a
+  request that finishes at once, `run_capture` kills the killer subshell but
+  not the `sleep` it has already forked (#176 item 5). Harmless in effect
+  and left for a follow-up; a test for it is in place and skipped.
 
 ## [0.42.0] - 2026-12-25
 

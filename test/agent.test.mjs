@@ -395,6 +395,12 @@ checkReg("exec scopes environment variables to each request", async () => {
   assert.equal(child.frames.some((line) => line.startsWith("SETENV|")), false);
   const equalsCommand = await agent.exec({ cwd: "/tmp", argv: ["./tool=name", "arg"], env: { COLOR: "red" } });
   assert.equal(equalsCommand.stdout.toString(), "env -- COLOR=red /bin/sh -c exec \"$@\" env ./tool=name arg\n");
+  // The sh wrapper must not depend on env being present. `argv[0]` with an
+  // `=` is a `VAR=value cmd` word that only a shell parses; sent bare, the
+  // agent looked for a program literally named "./tool=name arg" and the
+  // request failed with ENOENT (#176 item 4).
+  const equalsWithoutEnv = await agent.exec({ cwd: "/tmp", argv: ["./tool=name", "arg"] });
+  assert.equal(equalsWithoutEnv.stdout.toString(), "/bin/sh -c exec \"$@\" env ./tool=name arg\n");
   await assert.rejects(agent.exec({ cwd: "/tmp", argv: ["true"], env: { "-bad": "value" } }), /environment variable/);
   await assert.rejects(agent.exec({ cwd: "/tmp", argv: ["true"], env: { GOOD: "bad\0value" } }), /environment variable/);
   await agent.close();

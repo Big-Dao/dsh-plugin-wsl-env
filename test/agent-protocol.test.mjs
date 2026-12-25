@@ -12,6 +12,7 @@ import {
   AGENT_NAME,
   FS_READ_CHUNK_BYTES,
   MAX_FRAME_BYTES,
+  MAX_OUTPUT_BYTES,
   PROTOCOL_VERSION,
   decodeB64,
   encodeB64,
@@ -76,6 +77,26 @@ check("the EXEC frame carries the per-stream capture budget the agent enforces",
   const negativeHead = negative[0];
   assert.ok(negativeHead !== undefined, "the frame carries a headline");
   assert.equal(negativeHead.split("|")[5], "0", "a nonsense cap is the unlimited 0");
+  // A cap beyond what shell arithmetic and `head -c` can hold used to reach
+  // the agents as-is: dash rejected the number and bash overflowed it to a
+  // negative byte count, so the capture ceiling stopped working (#176 item 2).
+  const huge = encodeExecFrame({ id: "r4", cwd: "/", argv: ["x"], maxOutputBytes: 9_223_372_036_854_775_808 });
+  const hugeHead = huge[0];
+  assert.ok(hugeHead !== undefined, "the frame carries a headline");
+  assert.equal(hugeHead.split("|")[5], String(MAX_OUTPUT_BYTES), "an oversized cap is clamped to the protocol ceiling");
+  assert.equal(MAX_OUTPUT_BYTES, 2_147_483_648, "the ceiling is 2 GiB, safe for shell arithmetic and head -c");
+  const atCeiling = encodeExecFrame({ id: "r5", cwd: "/", argv: ["x"], maxOutputBytes: MAX_OUTPUT_BYTES });
+  const atCeilingHead = atCeiling[0];
+  assert.ok(atCeilingHead !== undefined, "the frame carries a headline");
+  assert.equal(atCeilingHead.split("|")[5], String(MAX_OUTPUT_BYTES), "a cap exactly at the ceiling is kept");
+  const notANumber = encodeExecFrame({ id: "r6", cwd: "/", argv: ["x"], maxOutputBytes: Number.NaN });
+  const nanHead = notANumber[0];
+  assert.ok(nanHead !== undefined, "the frame carries a headline");
+  assert.equal(nanHead.split("|")[5], "0", "NaN is the unlimited 0, not a NaN on the wire");
+  const infinite = encodeExecFrame({ id: "r7", cwd: "/", argv: ["x"], maxOutputBytes: Number.POSITIVE_INFINITY });
+  const infiniteHead = infinite[0];
+  assert.ok(infiniteHead !== undefined, "the frame carries a headline");
+  assert.equal(infiniteHead.split("|")[5], "0", "Infinity means no ceiling and is the unlimited 0, not the word on the wire");
 });
 
 check("a sub-second timeout rounds up; zero and negative disable it", () => {

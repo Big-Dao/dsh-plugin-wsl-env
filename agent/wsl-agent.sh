@@ -417,6 +417,21 @@ run_capture() {
   case $maxout in
     ''|*[!0-9]*) maxout=0 ;;
   esac
+  # Strip leading zeros: `$((maxout + 1))` below reads a leading zero as an
+  # octal prefix, so `00064000` became the wrong budget (and `08`/`09` would
+  # be an error).
+  while [ "${#maxout}" -gt 1 ] && [ "${maxout#0}" != "$maxout" ]; do maxout=${maxout#0}; done
+  # A ceiling beyond 2 GiB is clamped rather than trusted. Every later use
+  # does integer arithmetic on it (`$((maxout + 1))` for the reader budget,
+  # `-gt "$maxout"` for the cut flags), and a value past the signed 64-bit
+  # range breaks both: dash rejects the number, bash overflows it to a
+  # negative byte count, and the ceiling silently stops holding (#176 item
+  # 2). Eleven or more digits are certainly past the bound; ten digits are
+  # compared (2147483647 is below it). The host clamps to the same bound.
+  case $maxout in
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*) maxout=2147483648 ;;
+    *) if [ "$maxout" -gt 2147483648 ]; then maxout=2147483648; fi ;;
+  esac
   # Unlink rather than truncate in place: a cancelled request's still-dying
   # descendant may hold an open fd to the old inode and must never write into
   # THIS request's capture. The paths stay `out`/`err` so FS workers and the
@@ -483,10 +498,16 @@ run_capture() {
     # Stored SETENV assignments apply to this EXEC child's environment ONLY,
     # prepended as `env -- KEY=VALUE ...` in this function's own positional
     # parameters (never exported into the resident shell's globals). Double-
-    # quoted prepends preserve spaces, tabs, quotes, globs and inner newlines.
+    # quoted prepends preserve spaces, tabs, quotes, globs and newlines.
+    # Command substitution strips EVERY trailing newline, which silently
+    # shortened values against the native agent (`OsString::from_vec` keeps the
+    # bytes): `FOO="a\n\n"` reached a shell child as `a`. A sentinel appended
+    # inside the substitution keeps the tail, and `${var%x}` removes exactly
+    # that one character (#176 item 1).
     for setenv_file in "$TMPDIR_AGENT/setenv"/*; do
       [ -f "$setenv_file" ] || continue
-      setenv_val=$(cat -- "$setenv_file" 2>/dev/null || :)
+      setenv_val=$(cat -- "$setenv_file" 2>/dev/null; printf x)
+      setenv_val=${setenv_val%x}
       set -- "${setenv_file##*/}=$setenv_val" "$@"
       setenv_used=1
     done

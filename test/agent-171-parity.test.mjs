@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import {
   AGENT_NAME,
   PROTOCOL_VERSION,
+  decodeB64,
   encodeB64,
   encodeExecFrame,
   encodeFsFrame,
@@ -358,6 +359,60 @@ test("SETENV NUL and reserved names refused; internal agent state never overwrit
   }
 });
 
+test("SETENV values reach EXEC children byte-for-byte on both agents, trailing newlines included (#176 item 1)", { skip: SKIP_ALL }, async (t) => {
+  // `$(cat file)` strips every trailing newline, so the shell resident used to
+  // hand its children a shorter value than the native one (OsString::from_vec
+  // keeps the bytes). The bytes are printed as hex so the comparison is exact.
+  const cases = [
+    { label: "shell", canRun: true, command: "sh", args: [SHELL_AGENT] },
+    { label: "native", canRun: HAS_NATIVE, command: NATIVE_AGENT, args: [] },
+  ];
+  const values = {
+    TRAIL_NL: "a\n\n",
+    LEAD_NL: "\n\na",
+    ONLY_NL: "\n\n\n",
+    INNER_NL: "a\nb\n\nc",
+    NO_NL: "plain",
+    EMPTY: "",
+  };
+  const hex = (/** @type {string} */ text) => Buffer.from(text, "utf8").toString("hex");
+  for (const item of cases) {
+    await t.test(`${item.label} SETENV byte parity`, { skip: item.canRun ? false : SKIP_NATIVE }, async () => {
+      const root = mkdtempSync(join(tmpdir(), `agent-176-env-${item.label}-`));
+      const work = join(root, "work");
+      mkdirSync(work);
+      mkdirSync(join(root, "run"), { recursive: true });
+      const session = new WireSession(item.command, item.args, { DSH_AGENT_RUN_DIR: join(root, "run") });
+      try {
+        await session.hello;
+        for (const [key, value] of Object.entries(values)) {
+          session.sendRaw(`SETENV|${key}|${encodeB64(value)}`);
+        }
+        await session.ping();
+        // One line per variable, `NAME=hex`: `printf '%s' "$NAME"` writes the
+        // variable's exact bytes and adds none of its own (`printenv` appends
+        // a newline, which would be indistinguishable from the value's own),
+        // and `od` turns them into hex. The script is built from fixed names only.
+        const keys = Object.keys(values);
+        const script = keys.map((key) => `printf '${key}='; printf '%s' "$${key}" | od -An -v -tx1 | tr -d ' \\n'; printf '\\n'`).join("\n");
+        const printed = await session.exec(work, ["sh", "-c", script]).result;
+        assert.equal(printed.exitCode, 0, printed.stderr.toString("utf8"));
+        const seen = Object.fromEntries(printed.stdout.toString("utf8").split("\n").filter((line) => line.includes("=")).map((line) => {
+          const at = line.indexOf("=");
+          return [line.slice(0, at), line.slice(at + 1)];
+        }));
+        for (const [key, value] of Object.entries(values)) {
+          assert.equal(seen[key], hex(value), `${item.label}: ${key}=${JSON.stringify(value)} reaches the child byte-for-byte`);
+        }
+        assert.equal(session.protocolErrors.length, 0, "none of the values is a protocol error");
+      } finally {
+        await session.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
 test("cancelled shell EXEC with and without output cap leaves no zombies or reader children and next captures are clean", { skip: SKIP_ALL }, async () => {
   const root = mkdtempSync(join(tmpdir(), "agent-171-cancel-"));
   const work = join(root, "work");
@@ -412,6 +467,53 @@ test("cancelled shell EXEC with and without output cap leaves no zombies or read
     await session.close();
   }
   assert.deepEqual(pidsHoldingUnder(root), [], "no leaked dd/cat or background process holds files under the agent run root");
+  rmSync(root, { recursive: true, force: true });
+});
+
+// KNOWN DEFECT, not yet fixed (#176 item 5): this test is red on purpose and
+// is skipped so the suite stays green. run_capture's killer is a plain
+// `( … ) &` subshell, which shares the agent's process group, so a group kill
+// cannot single it out; launching it with `exec setsid` makes it a leader,
+// but under dash (the agent's own `sh`) a group kill still left the `sleep`
+// behind in a probe. The fix needs a different approach (the killer waiting
+// on a pipe or a timer instead of a forked `sleep`) and is left for a
+// follow-up. Delete `skip` when it lands; the test is already correct.
+test("a normally completed shell EXEC leaves no orphaned killer sleep behind (#176 item 5)", { skip: "known defect, #176 item 5 (killer sleep orphan): not fixed yet" }, async () => {
+  // run_capture arms a killer subshell `( sleep 1; … ) &` and, once the
+  // command has finished, kills it by pid. A kill of the subshell alone does
+  // not reach the `sleep` it already forked: the orphan is re-parented to init
+  // and lives out its second there, so it is invisible under the resident.
+  // It is found by scanning the whole process table for `sleep` pids that
+  // were not there before the request.
+  const root = mkdtempSync(join(tmpdir(), "agent-176-killer-"));
+  const work = join(root, "work");
+  mkdirSync(work);
+  mkdirSync(join(root, "run"), { recursive: true });
+  const sleepers = () => new Set(spawnSync("pgrep", ["-x", "sleep"], { encoding: "utf8" }).stdout.split("\n").filter((line) => /^[0-9]+$/u.test(line)));
+  const session = new WireSession("sh", [SHELL_AGENT], { DSH_AGENT_RUN_DIR: join(root, "run") });
+  try {
+    await session.hello;
+    // Let any sleeper from a previous test run out of its second first.
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    const orphans = new Set();
+    for (let round = 0; round < 6; round += 1) {
+      const before = sleepers();
+      // The command finishes at once; the killer is armed and must be torn
+      // down, `sleep` included, before the next request is served.
+      const quick = await session.exec(work, ["sh", "-c", "printf done"], { maxOutputBytes: 1024 }).result;
+      assert.equal(quick.exitCode, 0, quick.stderr.toString("utf8"));
+      // Poll well inside the orphan's one-second lifetime.
+      for (let probe = 0; probe < 15; probe += 1) {
+        for (const pid of sleepers()) if (!before.has(pid)) orphans.add(pid);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+    }
+    assert.deepEqual([...orphans], [], "no killer `sleep` outlives the request that armed it");
+    const agentPid = Number(session.child.pid);
+    await waitNoChildren(agentPid, 2_000);
+  } finally {
+    await session.close();
+  }
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -485,5 +587,67 @@ test("native read_bounded preserves late bursts of stdout and stderr over real p
   } finally {
     await session.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an oversized output cap reaching the agent raw is clamped, so the capture ceiling still holds (#176 item 2)", { skip: SKIP_ALL }, async (t) => {
+  // The host clamps `maxOutputBytes` before it is written, but the agent
+  // must not depend on that. The frame is built by hand with the cap past the
+  // signed 64-bit range. Unclamped, BOTH of the shell agent's comparisons on
+  // the cap fail — `[ "$maxout" -gt 0 ]` (whether to cap at all) and
+  // `[ bytes -gt "$maxout" ]` (the cut flag) — with "Illegal number" under
+  // dash and "integer expression expected" under bash, so the ceiling was
+  // switched off entirely while the request still answered. A short output
+  // looks identical either way; the error text on the agent's own stderr is
+  // the visible trace, so that is what this asserts on.
+  //
+  // Shell agent only. The native agent parses the cap as a usize, which holds
+  // this value without overflow and needs no clamp, and it does not accept an
+  // EXEC frame and SHUTDOWN written in one go the way this test feeds them.
+  const oversized = "9223372036854775808";
+  const cases = [
+    { label: "shell (sh)", canRun: true, command: "sh", args: [SHELL_AGENT] },
+    { label: "shell (bash)", canRun: process.platform !== "win32", command: "bash", args: [SHELL_AGENT] },
+  ];
+  for (const item of cases) {
+    await t.test(`${item.label} raw oversized cap`, { skip: item.canRun ? false : SKIP_NATIVE }, async () => {
+      const root = mkdtempSync(join(tmpdir(), "agent-176-cap-"));
+      try {
+        mkdirSync(join(root, "run"), { recursive: true });
+        mkdirSync(join(root, "work"));
+        // One request, then SHUTDOWN, fed in one go: the agent answers, exits
+        // on its own, and spawnSync returns its whole stderr. A bounded
+        // timeout keeps a stuck agent from hanging the suite.
+        const frame = [
+          `EXEC|r1|${encodeB64(join(root, "work"))}|10|3|${oversized}|0`,
+          encodeB64("sh"),
+          encodeB64("-c"),
+          encodeB64("printf 0123456789ABCDEF"),
+          "SHUTDOWN",
+        ].join("\n") + "\n";
+        const run = spawnSync(item.command, item.args, {
+          input: frame,
+          encoding: "utf8",
+          timeout: 20_000,
+          killSignal: "SIGKILL",
+          env: { ...process.env, DSH_AGENT_RUN_DIR: join(root, "run") },
+        });
+        assert.equal(run.error, undefined, `${item.label}: the agent settled within the deadline`);
+        const reply = run.stdout.split("\n").find((line) => line.startsWith("RES|r1|"));
+        assert.ok(reply !== undefined, `${item.label}: the request settled with a RES line\n${run.stdout}\n${run.stderr}`);
+        const fields = reply.split("|");
+        const exitCode = fields[2] ?? "";
+        const stdout = fields[3] ?? "";
+        const outCut = fields[5] ?? "";
+        const errCut = fields[6] ?? "";
+        assert.equal(Number(exitCode), 0, "the command runs to completion under the oversized cap");
+        assert.equal(decodeB64(stdout).toString("utf8"), "0123456789ABCDEF", "a 16-byte output is returned whole by a ceiling of 2 GiB");
+        assert.equal(outCut, "0");
+        assert.equal(errCut, "0");
+        assert.equal((run.stderr ?? "").replace(/^HELLO\|.*$/u, "").trim(), "", `${item.label}: the agent reports no error while handling an oversized cap`);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
   }
 });

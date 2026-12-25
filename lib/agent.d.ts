@@ -781,8 +781,10 @@ export declare class WslAgent {
          */
         timeoutMs?: number;
         /**
-         * Extra environment for this request only; values lose trailing newlines
-         * (protocol limitation).
+         * Extra environment for this request only. Both agents deliver the value
+         * to the child byte-for-byte, trailing newlines included: the shell agent
+         * reads each stored value with a sentinel so command substitution cannot
+         * strip the tail, as it used to (#176 item 1).
          */
         env?: Record<string, string>;
         /**

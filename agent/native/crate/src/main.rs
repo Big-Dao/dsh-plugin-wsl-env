@@ -232,6 +232,36 @@ fn deadline_from(timeout_secs: u64) -> Option<Instant> {
     }
 }
 
+/// How long the cancelled child is given to die before its request gives up
+/// on reaping it. Covers `cancel_group`'s TERM→KILL grace with room for the
+/// kernel to act, and is far below the host's own request deadlines.
+const CANCEL_REAP_LIMIT: Duration = Duration::from_secs(30);
+
+/// Reap a cancelled child, but only for so long.
+///
+/// A synchronous `wait()` here had no bound. `cancel_group` sends TERM and,
+/// three seconds on, KILL, but a child in an uninterruptible kernel wait
+/// (hung 9p/NFS) cannot act on either until its syscall returns, so `wait()`
+/// blocked for as long as the hang lasted: the request thread never finished,
+/// its `RequestGuard` never dropped, the active map never emptied and the
+/// lease watchdog never saw the agent go idle, so it never expired
+/// (#176 item 3).
+///
+/// Polls `try_wait` for at most `limit` and returns the real status when the
+/// child exits in time. A child still running at the limit is left to the
+/// kernel: its status is `None`, the caller reports the request as timed out
+/// either way, and the orphan is reaped by init when it finally dies.
+fn wait_bounded(child: &mut std::process::Child, limit: Duration) -> Option<std::process::ExitStatus> {
+    let give_up_at = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() < give_up_at => thread::sleep(Duration::from_millis(10)),
+            _ => return None,
+        }
+    }
+}
+
 /// Wait for the mutation lock while honoring cancellation and the request
 /// deadline. `Mutex::lock` blocked forever behind a slow write, so a timed-out
 /// FS/FSB frame could never answer.
@@ -1170,15 +1200,21 @@ fn handle_exec(
                     // time to. A fixed 100 ms then KILL reported 137 and
                     // skipped the cleanup the shell agent's grace allows.
                     cancel_group(&active, &id, pgid);
-                    let status = child.wait().unwrap_or_else(|_| std::process::ExitStatus::default());
+                    // Bounded: a child the kernel cannot reap yet must not
+                    // hold this request open forever (#176 item 3). Whether it
+                    // is reaped or given up on, the pgid is cleared and the
+                    // readers are released below.
+                    let status = wait_bounded(&mut child, CANCEL_REAP_LIMIT);
                     if let Some(request) = active.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&id) {
                         request.pgid = None;
                     }
-                    break status;
+                    break status.unwrap_or_else(std::process::ExitStatus::default);
                 }
                 thread::sleep(Duration::from_millis(10));
             }
-            Err(_) => break child.wait().unwrap_or_else(|_| std::process::ExitStatus::default()),
+            // A failed try_wait means the child is no longer waitable on this
+            // handle; the same bound applies rather than an unbounded wait.
+            Err(_) => break wait_bounded(&mut child, CANCEL_REAP_LIMIT).unwrap_or_else(std::process::ExitStatus::default),
         }
     };
     finished.store(true, Ordering::Release);
@@ -1547,6 +1583,55 @@ mod tests {
         assert!(deadline_from(0).is_none());
         assert!(deadline_from(1).is_some());
         assert!(deadline_from(u64::MAX).is_some(), "a huge frame timeout must not panic");
+    }
+
+    /// A child that will not die on request: it ignores TERM and sleeps on,
+    /// the stand-in for a process stuck in an uninterruptible kernel wait
+    /// (`D` state on hung 9p/NFS), which `KILL` cannot reach until the
+    /// syscall returns.
+    fn stubborn_child() -> std::process::Child {
+        std::process::Command::new("sh")
+            .args(["-c", "trap '' TERM INT HUP; exec sleep 60"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("sh is available to spawn a stubborn child")
+    }
+
+    #[test]
+    fn wait_bounded_gives_up_on_a_child_that_never_exits() {
+        // The timeout path used to block in a synchronous `wait()` after
+        // cancelling; a child the kernel could not reap hung the request
+        // thread forever, and with it the RequestGuard, so the lease watchdog
+        // never saw an empty active map and the agent never expired
+        // (#176 item 3).
+        let mut child = stubborn_child();
+        let started = Instant::now();
+        let status = wait_bounded(&mut child, Duration::from_millis(300));
+        let elapsed = started.elapsed();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(status.is_none(), "a child that has not exited yields None, not a fabricated status");
+        assert!(elapsed >= Duration::from_millis(300), "the full grace window is honoured before giving up");
+        assert!(elapsed < Duration::from_secs(5), "giving up is bounded: {:?} for a 300 ms window", elapsed);
+    }
+
+    #[test]
+    fn wait_bounded_returns_the_real_status_of_a_child_that_exits() {
+        // A cooperative child is reaped with its true exit status, and well
+        // before the window closes, so the normal cancel path is unchanged.
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exit 7"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("sh is available");
+        let started = Instant::now();
+        let status = wait_bounded(&mut child, Duration::from_secs(30));
+        assert_eq!(status.and_then(|status| status.code()), Some(7), "the real exit status is returned");
+        assert!(started.elapsed() < Duration::from_secs(5), "an exiting child is not waited out");
     }
 
     #[test]

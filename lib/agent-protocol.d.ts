@@ -37,6 +37,19 @@ export declare const AGENT_NAME = "wsl-agent";
  */
 export declare const MAX_FRAME_BYTES: number;
 /**
+ * Largest per-stream capture ceiling that reaches an agent. The caller's
+ * `maxOutputBytes` is clamped to it before it is written on the EXEC frame.
+ *
+ * The agents do arithmetic on the cap in contexts with narrow limits: the
+ * shell agent computes `maxout + 1` for its reader, where a value beyond the
+ * signed 64-bit range is rejected by dash and overflows to a negative byte
+ * count in bash, and `-gt "$maxout"` then fails to compare at all, so the
+ * ceiling stopped working (#176 item 2). 2 GiB is far above the host's own
+ * 64 KB default and below every one of those limits. Like the agents' own
+ * timeout clamp it exists to prevent overflow, not to set policy.
+ */
+export declare const MAX_OUTPUT_BYTES = 2147483648;
+/**
  * Encode a buffer as the protocol's single-line base64 (no line wraps, no
  * padding surprises — standard base64 including `=` padding).
  *
@@ -96,8 +109,9 @@ interface ExecFrameRequest {
  */
 export declare function encodeExecFrame({ id, cwd, argv, timeoutMs, maxOutputBytes, stdin }: ExecFrameRequest): string[];
 /**
- * Build a SETENV request line. Note the agent's decode strips trailing
- * newlines from the value — the same leniency the shell itself applies.
+ * Build a SETENV request line. Both agents deliver the value to the child's
+ * environment byte-for-byte, trailing newlines included; the shell agent
+ * reads it with a sentinel so command substitution cannot strip the tail.
  *
  * @param key - the variable name.
  * @param value - the variable value.

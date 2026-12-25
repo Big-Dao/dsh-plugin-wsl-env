@@ -1812,8 +1812,10 @@ export class WslAgent {
      */
     timeoutMs?: number,
     /**
-     * Extra environment for this request only; values lose trailing newlines
-     * (protocol limitation).
+     * Extra environment for this request only. Both agents deliver the value
+     * to the child byte-for-byte, trailing newlines included: the shell agent
+     * reads each stored value with a sentinel so command substitution cannot
+     * strip the tail, as it used to (#176 item 1).
      */
     env?: Record<string, string>,
     /**
@@ -1860,8 +1862,12 @@ export class WslAgent {
     if (assignments.length > 0 && argv.length === 0) throw new Error("cannot execute an empty command");
     await this.start();
     const id = `r${this.nextRequestId++}`;
+    // An `=` in argv[0] is a `VAR=value cmd` word that only a shell parses;
+    // the wrapper makes the agent run it as one. It used to be computed here
+    // and then dropped whenever `env` was empty, so the bare word went out as
+    // a program name and failed with ENOENT (#176 item 4).
     const commandArgv = argv[0]?.includes("=") ? ["/bin/sh", "-c", "exec \"$@\"", "env", ...argv] : argv;
-    const requestArgv = assignments.length > 0 ? ["env", "--", ...assignments, ...commandArgv] : argv;
+    const requestArgv = assignments.length > 0 ? ["env", "--", ...assignments, ...commandArgv] : commandArgv;
     const lines = encodeExecFrame({ id, cwd, argv: requestArgv, timeoutMs, maxOutputBytes, stdin });
     return new Promise((resolve, reject) => {
       this.track({ id, kind: "exec", lines, resolve, reject, timeoutMs, signal, onAck, touchIdle, finalAnswerGraceMs, ownAbort });

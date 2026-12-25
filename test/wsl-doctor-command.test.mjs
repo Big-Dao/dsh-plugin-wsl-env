@@ -116,6 +116,45 @@ await check("apply registers the command and the handler runs the CLI with the r
   assert.deepEqual(seen[2], ["--json", "--sections", "conf", "--probe-timeout", "28999"]);
 });
 
+await check("the command refuses an invalid --distro name before the CLI ever sees it (#176 item 5)", async () => {
+  // The tool path validates a model-supplied name with assertDoctorDistro; the
+  // command path used to pass `--distro <name>` straight through, so a name
+  // that begins with `-` or carries other characters could reach the doctor's
+  // argv. Both paths now apply the same rule.
+  const fake = fakeRegistry();
+  /** @type {string[][]} */
+  const seen = [];
+  await apply({
+    commands: fake.commands,
+    doctorCli: async (/** @type {string[]} */ argv) => {
+      seen.push(argv);
+      return FIXTURE_REPORT;
+    },
+  });
+  const definition = soleDefinition(fake);
+  // A name with a space is split by the parser and refused there; the others
+  // are whole tokens and fall to the distro rule. Either way the reply is an
+  // error with the usage line, and none of them reaches the CLI.
+  for (const name of ["-quick", "--json", "ub untu", "ubuntu;id", "ubuntu/../debian"]) {
+    const run = await definition.handler({ rawInput: `full --distro=${name}` });
+    assert.equal(run.kind, "error", `--distro=${JSON.stringify(name)} is refused`);
+    assert.match(run.text, /wsl-doctor \[/u, `--distro=${JSON.stringify(name)} is answered with the usage line`);
+  }
+  for (const name of ["-quick", "--json", "ubuntu;id", "ubuntu/../debian"]) {
+    const run = await definition.handler({ rawInput: `full --distro=${name}` });
+    assert.match(run.text, /invalid distro name/u, `--distro=${JSON.stringify(name)} names the problem`);
+  }
+  // `length` rather than deepEqual: the latter is a type guard and would
+  // narrow `seen` to `never[]` for the lines below.
+  assert.equal(seen.length, 0, "no invalid name reaches the doctor CLI");
+  const valid = await definition.handler({ rawInput: "full --distro=Ubuntu-24.04" });
+  assert.equal(valid.kind, "success");
+  assert.equal(seen.length, 1, "exactly one CLI call was made for the valid name");
+  const argv = seen[0];
+  assert.ok(argv !== undefined, "the CLI call was recorded");
+  assert.deepEqual(argv.slice(0, 3), ["--json", "--distro", "Ubuntu-24.04"], "an ordinary name still goes through");
+});
+
 await check("the session's working directory names the distro when none is passed", async () => {
   const fake = fakeRegistry();
   /** @type {string[][]} */

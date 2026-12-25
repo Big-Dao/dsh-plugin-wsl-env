@@ -42,6 +42,26 @@
 
 稳定性说明：工具名称与错误码属于对外 API（见 [MIGRATION.zh.md](MIGRATION.zh.md)）；各运行时行的配置项定义见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
 
+## 安全与缓存策略
+
+`./policy-route` 注册 `GET`/`POST /api/wsl-env/policy`，经宿主已认证的 connection 通道提供，响应带 `cache-control: no-store`。它读写当前 profile 的 `cordis.patch.yml` 中的策略行。
+
+### `GET /api/wsl-env/policy`
+
+成功返回 `{ ok: true, revision, ...policy }`。`revision` 是补丁文件原始文本的 SHA-256，客户端保存时必须原样回传（见下）。
+
+带 `?distro=<name>&detect=1` 时是另一种响应：只探测该发行版的工具链缓存并返回 `{ distro, ...探测结果 }`，不含 `revision` 和策略内容。探测只读，不修改任何文件；`distro` 缺失或不在已安装列表中返回 400，探测本身失败返回 502。
+
+### `POST /api/wsl-env/policy`
+
+请求必须带 `content-type: application/json`（否则 415），请求体为 JSON 对象：不带 `action` 时把提交的策略合并进补丁文件；`{ action: "reset", expectedRevision }` 则移除策略覆盖、恢复随包默认值。两种请求都必须带 `expectedRevision`——取自上一次 `GET`（或上一次成功的 `POST`）返回的 `revision`。
+
+- 缺少或为空：400，`{ ok: false, error, code: "POLICY_REVISION_REQUIRED" }`。
+- 与磁盘上的当前 `revision` 不一致：409，`{ ok: false, error, code: "POLICY_CONFLICT", revision }`。这说明文件在读取之后被别处改过（宿主、另一个标签页或手工编辑）；此时不会写入任何内容，响应里的 `revision` 是磁盘上的当前值。客户端应重新 `GET`、合并后重试，而不是用旧内容覆盖。
+- 成功：`{ ok: true, revision, ...policy }`，`revision` 是写入后的新值，应作为下一次保存的 `expectedRevision`。
+
+写入是原子的（临时文件后重命名），在 Windows 上遇到瞬时占用会按指数退避重试。`revision` 比对与重命名之间不是原子的：宿主恰好在这几毫秒内写同一文件仍可能被覆盖。
+
 ## 会话与工作区模式
 
 `./session-modes` 提供 `sessionModes` 服务；`./session-modes-route` 注册下面两个路由。两者都经宿主已认证的 connection 通道提供，响应带 `cache-control: no-store`。

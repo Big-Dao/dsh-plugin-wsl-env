@@ -297,7 +297,7 @@
     "hint.internalSkipped": "Automatically hidden internal helper distro(s) not meant for workspaces (such as Docker Desktop): {names}.",
     "onboarding.summary": "First-time setup guide (3 steps)",
     "onboarding.step1": "1. Make sure at least one WSL Linux distro is installed (skip if shown below): wsl --install",
-    "onboarding.step2": "2. Click Quick check on your distro; if bubblewrap is missing, click “Install bubblewrap” or run: npx dsh-wsl-doctor --fix --install --yes",
+    "onboarding.step2": "2. Click Quick check on your distro; if bubblewrap is missing, click “Install bubblewrap” or run: npx dsh-wsl-doctor --install-only --yes",
     "onboarding.step3": "3. Click “Add workspace” in the left sidebar → choose a WSL folder (or enter \\\\wsl.localhost\\<distro>\\...) — commands and terminals run inside WSL automatically.",
     "hint.findingsRepairable": "Items tagged “auto-repairable” can be cleaned with “Repair plugin state”; copy or run the suggested command for the rest.",
     "hint.findingsManual": "No plugin-state auto-repair is needed above; use “Install bubblewrap”, “Fix system setup”, or copy the suggested commands directly.",
@@ -851,7 +851,7 @@
     "hint.internalSkipped": "已自动隐藏非工作区用途的内部专用发行版（如 Docker Desktop）：{names}。",
     "onboarding.summary": "首次上手引导（3 步）",
     "onboarding.step1": "1. 确认已安装至少一个 WSL Linux 发行版（若下方已列出可跳过）：wsl --install",
-    "onboarding.step2": "2. 对发行版点击“快速检查”；若缺少 bubblewrap，点击“安装 bubblewrap”或运行：npx dsh-wsl-doctor --fix --install --yes",
+    "onboarding.step2": "2. 对发行版点击“快速检查”；若缺少 bubblewrap，点击“安装 bubblewrap”或运行：npx dsh-wsl-doctor --install-only --yes",
     "onboarding.step3": "3. 在左侧边栏点击“添加工作区”→ 选择 WSL 目录（或直接输入 \\\\wsl.localhost\\<distro>\\...），命令与终端即自动在 WSL 内运行。",
     "hint.findingsRepairable": "标有“可自动修复”的项目可点击“修复插件状态”自动清理；其余项目请直接点击“复制命令”或按右侧建议处理。",
     "hint.findingsManual": "以上项目无需插件状态清理；若有需要可点击“安装 bubblewrap”、“修复系统设置”，或使用各条目旁的“复制命令”。",
@@ -4121,7 +4121,7 @@
               { style: styles.onboardingBox },
               h("div", { style: { fontWeight: 600 } }, t("onboarding.summary")),
               h("div", null, t("onboarding.step1"), h(CopyBtn, { text: "wsl --install", t })),
-              h("div", null, t("onboarding.step2"), h(CopyBtn, { text: "npx dsh-wsl-doctor --fix --install --yes", t })),
+              h("div", null, t("onboarding.step2"), h(CopyBtn, { text: "npx dsh-wsl-doctor --install-only --yes", t })),
               h("div", null, t("onboarding.step3"))
             ) : h(
               "details",
@@ -4131,7 +4131,7 @@
                 "div",
                 { style: styles.onboardingBox },
                 h("div", null, t("onboarding.step1"), h(CopyBtn, { text: "wsl --install", t })),
-                h("div", null, t("onboarding.step2"), h(CopyBtn, { text: "npx dsh-wsl-doctor --fix --install --yes", t })),
+                h("div", null, t("onboarding.step2"), h(CopyBtn, { text: "npx dsh-wsl-doctor --install-only --yes", t })),
                 h("div", null, t("onboarding.step3"))
               )
             ),
@@ -12745,6 +12745,7 @@
     const now = typeof options.now === "function" ? options.now : () => Date.now();
     const retryBaseMs = typeof options.retryBaseMs === "number" && options.retryBaseMs > 0 ? options.retryBaseMs : 2e3;
     const retryMaxMs = typeof options.retryMaxMs === "number" && options.retryMaxMs >= retryBaseMs ? options.retryMaxMs : 6e4;
+    const maxAttempts = typeof options.maxAttempts === "number" && options.maxAttempts >= 1 ? options.maxAttempts : 6;
     const setTimer = typeof options.setTimer === "function" ? options.setTimer : (callback, delay) => setTimeout(callback, delay);
     const clearTimer = typeof options.clearTimer === "function" ? options.clearTimer : (timer) => clearTimeout(timer);
     let failures = 0;
@@ -12760,6 +12761,7 @@
     };
     const scheduleRetry = () => {
       if (retryTimer !== void 0 || listeners.size === 0) return;
+      if (failures >= maxAttempts) return;
       const attempt = Math.max(1, failures);
       const delay = Math.min(retryBaseMs * 2 ** Math.min(attempt - 1, 30), retryMaxMs);
       retryTimer = setTimer(() => {

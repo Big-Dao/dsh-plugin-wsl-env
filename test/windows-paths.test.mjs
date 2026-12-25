@@ -291,6 +291,63 @@ test("browser store shares fetches, keeps good mappings on failure, and supports
   stop();
 });
 
+test("browser store stops retrying a failing route after a bounded number of attempts", async () => {
+  let calls = 0;
+  const fetcher = /** @type {any} */ (async () => {
+    calls += 1;
+    return new Response("{}", { status: 500 });
+  });
+  /** The scheduled retries, as (callback, delay) pairs. @type {Array<[() => void, number]>} */
+  const timers = [];
+  const store = createWindowsPathStore(fetcher, {
+    now: () => 1_000,
+    setTimer: (callback, delay) => { timers.push([callback, delay]); return /** @type {ReturnType<typeof setTimeout>} */ (/** @type {unknown} */ (timers.length)); },
+    clearTimer: () => {},
+  });
+  const stop = store.subscribe(() => {});
+  await store.ensure();
+  assert.equal(calls, 1);
+  // The retry callback fires the request without awaiting it, so let the
+  // failure handler (and the retry it arms) settle before looking at timers.
+  /** The delay of every retry the store armed, in firing order. @type {number[]} */
+  const delays = [];
+  const runScheduled = async () => {
+    const entry = timers.shift();
+    if (entry === undefined) return false;
+    delays.push(entry[1]);
+    entry[0]();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return true;
+  };
+  // Fire every retry the store arms, and nothing more: the loop ends when the
+  // store stops scheduling. Without the cap it never stopped.
+  for (let round = 0; round < 12; round += 1) {
+    if (!(await runScheduled())) break;
+  }
+  assert.deepEqual(delays, [2000, 4000, 8000, 16000, 32000], "the delay doubles and stops after five retries");
+  assert.equal(calls, 6, "the first request plus five retries, then no more");
+  assert.equal(timers.length, 0, "nothing is scheduled once the cap is reached");
+  await store.ensure(true);
+  assert.equal(calls, 7, "an explicit refresh still reaches the route after the cap");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(timers.length, 0, "a refresh that fails again does not restart the retry cycle");
+  assert.equal(calls, 7);
+  stop();
+  assert.equal(timers.length, 0, "unsubscribe leaves no timer behind");
+  // The attempt count lives with the subscribers: a strip that mounts later
+  // gets a fresh cycle from the shortest delay.
+  const stopAgain = store.subscribe(() => {});
+  await store.ensure(true);
+  delays.length = 0;
+  for (let round = 0; round < 5; round += 1) {
+    if (!(await runScheduled())) break;
+  }
+  assert.deepEqual(delays, [2000, 4000, 8000, 16000, 32000], "a remounted strip backs off from the start and stops at the cap again");
+  assert.equal(calls, 13);
+  stopAgain();
+  assert.equal(timers.length, 0);
+});
+
 test("preview strip fetches the mapping view and opens the mapped path from each clickable link", async () => {
   /** @type {string[]} */
   const requests = [];

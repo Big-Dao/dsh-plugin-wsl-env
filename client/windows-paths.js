@@ -27,7 +27,7 @@ const CLIENT_REUSE_MS = 2000;
 /**
  * One shared mapping store for every mounted preview strip.
  * @param {typeof fetch} [fetcher] - fetch seam for tests.
- * @param {{ now?: () => number, retryBaseMs?: number, retryMaxMs?: number, setTimer?: (callback: () => void, delay: number) => ReturnType<typeof setTimeout>, clearTimer?: (timer: ReturnType<typeof setTimeout>) => void }} [options] - clock, retry bounds and timer seams for tests.
+ * @param {{ now?: () => number, retryBaseMs?: number, retryMaxMs?: number, maxAttempts?: number, setTimer?: (callback: () => void, delay: number) => ReturnType<typeof setTimeout>, clearTimer?: (timer: ReturnType<typeof setTimeout>) => void }} [options] - clock, retry bounds, the attempt cap and timer seams for tests.
  * @returns {WindowsPathStore} the store.
  */
 export function createWindowsPathStore(fetcher = fetch, options = {}) {
@@ -42,6 +42,11 @@ export function createWindowsPathStore(fetcher = fetch, options = {}) {
   const now = typeof options.now === "function" ? options.now : () => Date.now();
   const retryBaseMs = typeof options.retryBaseMs === "number" && options.retryBaseMs > 0 ? options.retryBaseMs : 2_000;
   const retryMaxMs = typeof options.retryMaxMs === "number" && options.retryMaxMs >= retryBaseMs ? options.retryMaxMs : 60_000;
+  // A failing route is retried a bounded number of times, then left alone
+  // until a strip remounts or something asks for a refresh: without the cap a
+  // long outage turned every mounted strip into a request every retryMaxMs
+  // forever (#173 item 5).
+  const maxAttempts = typeof options.maxAttempts === "number" && options.maxAttempts >= 1 ? options.maxAttempts : 6;
   const setTimer = typeof options.setTimer === "function"
     ? options.setTimer
     : (/** @type {() => void} */ callback, /** @type {number} */ delay) => setTimeout(callback, delay);
@@ -61,10 +66,12 @@ export function createWindowsPathStore(fetcher = fetch, options = {}) {
     }
   };
   // ONE shared retry timer per store (one resource key), with exponential
-  // backoff capped at retryMaxMs. It only runs while at least one preview is
-  // subscribed, so unmounting the last strip stops the timer.
+  // backoff capped at retryMaxMs and at maxAttempts requests in a row. It only
+  // runs while at least one preview is subscribed, so unmounting the last
+  // strip stops the timer.
   const scheduleRetry = () => {
     if (retryTimer !== undefined || listeners.size === 0) return;
+    if (failures >= maxAttempts) return;
     const attempt = Math.max(1, failures);
     const delay = Math.min(retryBaseMs * (2 ** Math.min(attempt - 1, 30)), retryMaxMs);
     retryTimer = setTimer(() => {

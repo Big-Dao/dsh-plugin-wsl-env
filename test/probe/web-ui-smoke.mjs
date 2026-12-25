@@ -246,6 +246,34 @@ async function clickThroughOnboarding(page, locator, timeoutMs) {
 }
 
 /**
+ * Capture why an official add-folder connection failed: the alerts, the open
+ * dialogs' titles, and the connection dialog's log region, whose last lines
+ * carry the Host's own error text.
+ * @param {import("playwright").Page} page - Playwright page instance.
+ * @returns {Promise<string>} a compact evidence suffix, empty when nothing is shown.
+ */
+async function collectConnectFailureEvidence(page) {
+  /** @type {string[]} */
+  const parts = [];
+  const alerts = await page.locator('[role="alert"]').allTextContents().catch(() => []);
+  if (alerts.length > 0) parts.push(`alerts: ${alerts.map((text) => text.trim()).join(" | ")}`);
+  const dialogs = await page.locator('[role="dialog"]').evaluateAll((dialogEls) => dialogEls.map((el) => (
+    el.getAttribute("aria-label") || el.querySelector("h1, h2")?.textContent?.trim() || "(unlabeled dialog)"
+  ))).catch(() => []);
+  if (dialogs.length > 0) parts.push(`dialogs: ${JSON.stringify(dialogs)}`);
+  // The connect dialog renders its log in a labelled region; the browse
+  // dialog has none, so an empty read is not an error.
+  const logs = await page.locator('[role="region"]').evaluateAll((regionEls) => regionEls.map((el) => (
+    (el.textContent ?? "").trim()
+  )).filter((text) => text.length > 0)).catch(() => []);
+  if (logs.length > 0) {
+    const joined = logs.join(" || ").slice(-1_200);
+    parts.push(`connect log (tail): ${joined}`);
+  }
+  return parts.length > 0 ? ` — ${parts.join(" — ")}` : "";
+}
+
+/**
  * Collect compact DOM + network diagnostics when a smoke check fails.
  * @param {import("playwright").Page} page - Playwright page instance.
  * @param {readonly string[]} consoleErrors - captured browser console errors.
@@ -544,8 +572,13 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
         }
         results.push({ name: "remote-workspace-flow", ok: true, detail: `created ${workspacePath} and opened a Session; WSL hosts: ${hosts.join(", ")}` });
       } catch (error) {
-        const alerts = await page.locator('[role="alert"]').allTextContents().catch(() => []);
-        results.push({ name: "remote-workspace-flow", ok: false, detail: `${messageOf(error)}${alerts.length > 0 ? ` — alerts: ${alerts.join(" | ")}` : ""}` });
+        // The official flow reports a failed host connection only as a
+        // generic alert ("Couldn't reach <host>"); the reason the Host gave
+        // (an unreachable daemon, a failed runtime download, a missing shared
+        // library) is in the connection dialog's log region. Capture it here
+        // or the next run can only guess at the cause.
+        const evidence = await collectConnectFailureEvidence(page);
+        results.push({ name: "remote-workspace-flow", ok: false, detail: `${messageOf(error)}${evidence}` });
       }
     }
 

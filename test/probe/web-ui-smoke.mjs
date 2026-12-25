@@ -104,7 +104,31 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-const PICKER_DIALOG_NAME = /选择工作区目录|Select Workspace Directory/u;
+/**
+ * Escape a literal so it can be embedded in a RegExp source.
+ * @param {string} text - literal text.
+ * @returns {string} escaped regex source.
+ */
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+// Dialog titles a workspace directory picker wears. DSH <= 0.3.x named the
+// sidebar picker "Select Workspace Directory"; 0.4.0-alpha.1 renamed the
+// `directory.browser.web` copy to "Select folder", and the official
+// exec-host flow titles its own `directory.browser.dialog` after the chosen
+// host ("Select a folder on Ubuntu-24.04"). Every one of these must be left
+// open: the onboarding dismisser treats anything not matched here as a
+// first-run modal and closes it.
+const PICKER_DIALOG_NAME = /选择工作区目录|Select Workspace Directory|选择文件夹|Select folder|选择 .* 上的文件夹|Select a folder on /u;
+// The official exec-host "Add a folder on another machine" action: the
+// sidebar header button, the host list it opens, and the connection dialog
+// that precedes the host's folder browser. This plugin's own "Remote WSL"
+// page is deliberately not registered once that bundle offers
+// `createWorkspace` (see client/index.js), so the probe drives the host flow.
+const ADD_REMOTE_FOLDER_BUTTON = /^(Add a folder on another machine|添加其他机器上的文件夹)$/u;
+const ADD_REMOTE_FOLDER_DIALOG = /^(Add a folder on another machine|添加其他机器上的文件夹)$/u;
+const HOST_CONNECT_DIALOG = /Connecting to |正在连接 /u;
 const ONBOARDING_BUTTON_PATTERNS = [
   /^(Continue|继续)$/u,
   /^(Configure later|稍后配置|Skip|跳过)$/u,
@@ -150,10 +174,19 @@ export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
   const deadline = Date.now() + Math.min(timeoutMs, 15_000);
   /** @type {string[]} */
   const dismissed = [];
+  // A dialog the probe itself opened, or one the official add-folder flow
+  // keeps open while it connects: none of these is a first-run modal, however
+  // alike their Close button looks.
+  /** @param {string} label - dialog label. */
+  const isFlowDialog = (label) => (
+    PICKER_DIALOG_NAME.test(label)
+    || ADD_REMOTE_FOLDER_DIALOG.test(label)
+    || HOST_CONNECT_DIALOG.test(label)
+  );
 
   for (let attempt = 0; attempt < 6 && Date.now() < deadline; attempt += 1) {
     const state = await readModalState(page);
-    const nonPickerDialogs = state.dialogs.filter((dialog) => !PICKER_DIALOG_NAME.test(dialog.label));
+    const nonPickerDialogs = state.dialogs.filter((dialog) => !isFlowDialog(dialog.label));
     if (!state.rootInert && nonPickerDialogs.length === 0) break;
 
     let clicked = false;
@@ -173,7 +206,7 @@ export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
         const stepDeadline = Math.min(deadline, Date.now() + 2_000);
         while (Date.now() < stepDeadline) {
           const nextState = await readModalState(page);
-          const nextNonPicker = nextState.dialogs.filter((d) => !PICKER_DIALOG_NAME.test(d.label));
+          const nextNonPicker = nextState.dialogs.filter((d) => !isFlowDialog(d.label));
           if ((!nextState.rootInert && nextNonPicker.length === 0) || JSON.stringify(nextState) !== beforeSnapshot) {
             break;
           }
@@ -405,7 +438,9 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
     if (addButton !== undefined) {
       try {
         await clickThroughOnboarding(page, addButton, timeoutMs);
-        const dialog = page.getByRole("dialog", { name: /选择工作区目录|Select Workspace Directory/u }).first();
+        // The sidebar picker is the plugin's own Miller-column browser behind
+        // `directory.browser.web`; only its title changed in 0.4.0-alpha.1.
+        const dialog = page.getByRole("dialog", { name: PICKER_DIALOG_NAME }).first();
         await dialog.waitFor({ state: "visible", timeout: timeoutMs });
         const wslBranch = dialog.getByRole("button", { name: /WSL/i }).first();
         await wslBranch.waitFor({ state: "visible", timeout: timeoutMs });
@@ -434,24 +469,54 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
         await dismissOnboardingModals(page, timeoutMs);
         const workspacePath = process.env.DSH_WEB_REMOTE_WORKSPACE_PATH?.trim() || "/home/wsluser/dsh-remote-smoke";
         const leaf = workspacePath.split("/").filter(Boolean).at(-1) ?? "dsh-remote-smoke";
-        const entry = page.getByRole("button", {
-          name: /^(Remote WSL \(experimental\)|远程 WSL（实验）)$/u,
-        }).first();
+        // Since 0.4.0-alpha.1 the official exec-host bundle owns the remote
+        // workspace flow: its sidebar header action lists the execution hosts
+        // (the WSL distro among them), connects the chosen one, and opens the
+        // shared folder browser on it. This plugin's own "Remote WSL" page is
+        // only a fallback for bundles without `createWorkspace`.
+        const entry = page.getByRole("button", { name: ADD_REMOTE_FOLDER_BUTTON }).first();
         await entry.waitFor({ state: "visible", timeout: timeoutMs });
         await clickThroughOnboarding(page, entry, timeoutMs);
-        await page.getByText(/^(Remote WSL workspace \(experimental\)|远程 WSL 工作区（实验）)$/u).first().waitFor({ state: "visible", timeout: timeoutMs });
-        const distroSelect = page.getByRole("combobox", { name: /^(WSL distro|WSL 发行版)$/u }).first();
-        await distroSelect.waitFor({ state: "visible", timeout: timeoutMs });
-        if (distro.length > 0) await distroSelect.selectOption({ label: distro });
-        const cwdInput = page.getByPlaceholder("/home/you/project", { exact: true });
-        await cwdInput.waitFor({ state: "visible", timeout: timeoutMs });
-        await cwdInput.fill(workspacePath);
-        const create = page.getByRole("button", {
-          name: /^(Create and add workspace|创建并添加工作区)$/u,
-        }).first();
-        await create.waitFor({ state: "visible", timeout: timeoutMs });
-        if (await create.isDisabled()) throw new Error("Create and add workspace is disabled");
-        await clickThroughOnboarding(page, create, timeoutMs);
+        // With one host the flow skips the list and connects at once; with
+        // several it shows the list first. A host list that offers the distro
+        // by name is chosen; any WSL-named host serves otherwise.
+        const hostList = page.getByRole("dialog", { name: ADD_REMOTE_FOLDER_DIALOG }).first();
+        const connectDialog = page.getByRole("dialog", { name: HOST_CONNECT_DIALOG }).first();
+        await Promise.race([
+          hostList.waitFor({ state: "visible", timeout: timeoutMs }),
+          connectDialog.waitFor({ state: "visible", timeout: timeoutMs }),
+        ]).catch(() => {});
+        if ((await hostList.isVisible().catch(() => false))) {
+          const hostButton = distro.length > 0
+            ? hostList.getByRole("button", { name: new RegExp(`^(?:WSL[^a-zA-Z0-9]*)?${escapeRegExp(distro)}`, "u") }).first()
+            : hostList.getByRole("button", { name: /WSL/i }).first();
+          await hostButton.waitFor({ state: "visible", timeout: timeoutMs });
+          await clickThroughOnboarding(page, hostButton, timeoutMs);
+        }
+        // The first connection prepares the runtime on the host, which can
+        // outlast the connect dialog's own delay; the folder browser replaces
+        // it once the host answers.
+        const dialog = page.getByRole("dialog", { name: PICKER_DIALOG_NAME }).first();
+        await dialog.waitFor({ state: "visible", timeout: timeoutMs });
+        // Navigate by typing the absolute path instead of walking the Miller
+        // columns: the dialog's path editor lists the typed directory on Enter.
+        const editPath = dialog.getByRole("button", { name: /^(Edit path|编辑路径)$/u }).first();
+        await editPath.waitFor({ state: "visible", timeout: timeoutMs });
+        await clickThroughOnboarding(page, editPath, timeoutMs);
+        const pathInput = dialog.getByRole("textbox", { name: /^(Edit path|编辑路径)$/u }).first();
+        await pathInput.waitFor({ state: "visible", timeout: timeoutMs });
+        await pathInput.fill(workspacePath);
+        await pathInput.press("Enter");
+        const open = dialog.getByRole("button", { name: /^(Open|打开)$/u }).first();
+        await open.waitFor({ state: "visible", timeout: timeoutMs });
+        // The Open button enables once the listing lands on the typed path;
+        // a nonexistent or unreadable directory leaves it disabled.
+        const openDeadline = Date.now() + timeoutMs;
+        while (Date.now() < openDeadline && (await open.isDisabled().catch(() => true))) {
+          await page.waitForTimeout(200);
+        }
+        if (await open.isDisabled()) throw new Error("folder browser Open button is disabled after navigating to the workspace path");
+        await clickThroughOnboarding(page, open, timeoutMs);
         const deadline = Date.now() + timeoutMs;
         let completed = false;
         while (Date.now() < deadline) {
@@ -467,7 +532,7 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
           }
           await page.waitForTimeout(200);
         }
-        if (!completed) throw new Error("the remote workspace wizard neither reported completion nor showed the workspace");
+        if (!completed) throw new Error("the add-folder flow neither reported completion nor showed the workspace");
         await page.getByText(new RegExp(leaf, "u")).first().waitFor({ state: "visible", timeout: timeoutMs });
         const health = /** @type {any} */ (await page.evaluate(async () => {
           const response = await fetch("/api/wsl-env/status", { headers: { accept: "application/json" } });

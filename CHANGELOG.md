@@ -31,6 +31,27 @@ were part of the record.
   `present`, `document_render` and the persistent terminal tools work through
   the WSL bridge, while `run_code` is refused by `run-code-guard`.
 
+### Fixed
+
+- **The onboarding guide copies the narrow bubblewrap install.** The second
+  step of the WSL Environment panel's onboarding box told users to run, and
+  its copy button copied, `npx dsh-wsl-doctor --fix --install --yes`, which
+  also installs four more packages, enables linger and edits the Host's
+  `~/.gitconfig`. Both the guide and the copy button now use
+  `npx dsh-wsl-doctor --install-only --yes`, the same command the "Install
+  bubblewrap" button runs (#173 item 1).
+
+### Changed
+
+- **A failing mapped-drive route is no longer retried forever.** The
+  Windows-path preview store retried a failing `/api/wsl-env/windows-paths`
+  route every 60 seconds for as long as one preview was on screen. It now
+  gives up after six failed requests in a row and stays quiet until the last
+  preview unmounts or something asks for a refresh (#173 item 5).
+- **`docs/API.md` and `docs/API.zh.md` document `/api/wsl-env/policy`**: the
+  `revision` a client must echo as `expectedRevision`, the 400 and 409
+  responses, the read-only cache probe, and the shape of each response.
+
 ## [0.42.0] - 2026-12-25
 
 This minor release makes Layer B the default WSL mode and migrates eligible

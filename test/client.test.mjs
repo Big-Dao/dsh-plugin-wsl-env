@@ -2519,6 +2519,23 @@ test("the onboarding guide points at the default WSL workspace flow without inte
   assert.doesNotMatch(zhStep3, /Remote WSL/u, "the Chinese guide no longer sends users to the fallback wizard");
 });
 
+test("the onboarding guide only ever copies the narrow bubblewrap install, never the full repair", () => {
+  // `--install-only` implies the fix and install flags and refuses to combine
+  // with --fix-owned, so it installs bubblewrap and nothing else; the older
+  // --fix --install pair also enabled linger, edited the Host's gitconfig and
+  // installed four more packages (#173 item 1).
+  const narrow = "npx dsh-wsl-doctor --install-only --yes";
+  for (const [locale, step2] of [["en", en["onboarding.step2"]], ["zh", zh["onboarding.step2"]]]) {
+    assert.ok(step2 !== undefined, `${locale}: the guide has a second step`);
+    assert.ok(step2.includes(narrow), `${locale}: the second step names the narrow install`);
+    assert.doesNotMatch(step2, /--fix --install/u, `${locale}: the second step no longer names the full repair`);
+  }
+  const panel = readFileSync(new URL("../client/panel.js", import.meta.url), "utf8");
+  const copied = [...panel.matchAll(/CopyBtn, \{ text: "(npx dsh-wsl-doctor[^"]*)"/gu)].map((match) => match[1]);
+  assert.ok(copied.length > 0, "the onboarding box has a copy button for the doctor command");
+  assert.deepEqual([...new Set(copied)], [narrow], "every copy button next to the second step copies the narrow install");
+});
+
 test("the exec-host refusal points at Add workspace instead of the hidden fallback page", () => {
   const enDenied = en["preset.execHostUncDenied"];
   const zhDenied = zh["preset.execHostUncDenied"];

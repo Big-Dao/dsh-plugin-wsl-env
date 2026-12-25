@@ -54,6 +54,47 @@ adds the official New Session host option over these providers.
 Stability: tool names and error codes are API (docs/MIGRATION.md); the
 runtime rows' config keys are documented in docs/CONFIGURATION.md.
 
+## Security and cache policy
+
+`./policy-route` registers `GET`/`POST /api/wsl-env/policy` over the Host's
+authenticated connection channel; responses carry
+`cache-control: no-store`. It reads and writes the policy rows of the active
+profile's `cordis.patch.yml`.
+
+### `GET /api/wsl-env/policy`
+
+Returns `{ ok: true, revision, ...policy }`. `revision` is the SHA-256 of the
+patch file's raw text; the client must echo it back when it saves (below).
+
+With `?distro=<name>&detect=1` the response has a different shape: it only
+probes that distro's toolchain caches and returns `{ distro, ...result }`,
+with no `revision` and no policy. The probe is read-only and changes no file;
+a missing or uninstalled `distro` is a 400 and a failed probe a 502.
+
+### `POST /api/wsl-env/policy`
+
+The request must carry `content-type: application/json` (otherwise 415). The
+body is a JSON object: without `action` it merges the submitted policy into
+the patch file; `{ action: "reset", expectedRevision }` removes the policy
+overrides and restores the shipped defaults. Both requests must carry
+`expectedRevision` — the `revision` returned by the last `GET` (or the last
+successful `POST`).
+
+- Missing or empty: 400, `{ ok: false, error, code: "POLICY_REVISION_REQUIRED" }`.
+- Different from the `revision` on disk: 409,
+  `{ ok: false, error, code: "POLICY_CONFLICT", revision }`. The file changed
+  after it was read (the Host, another tab or a hand edit); nothing is
+  written, and the `revision` in the response is the current on-disk value.
+  The client should `GET` again, merge and retry rather than overwrite with
+  its stale copy.
+- Success: `{ ok: true, revision, ...policy }`, where `revision` is the new
+  value and is the `expectedRevision` of the next save.
+
+The write is atomic (a temporary file is renamed into place) and retries with
+exponential backoff when Windows holds the file for a moment. Comparing the
+`revision` and renaming are not one atomic step: a Host write to the same
+file within those few milliseconds can still be overwritten.
+
 ## Session and workspace modes
 
 `./session-modes` provides the `sessionModes` service; `./session-modes-route`

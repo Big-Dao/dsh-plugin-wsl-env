@@ -169,9 +169,12 @@ export function sectionOf(id: string): "host" | "sandbox" | "session" | "conf" |
 export const SECTIONS = ["host", "sandbox", "session", "conf", "net", "agent"];
 
 /**
- * Shipped tools that declare no execution-host mode. While a WSL host is
- * selected, `tool-exec-host` refuses them before the plugin's providers can
- * serve them. Keep this list in step with docs/EXEC-HOST-TOOLS.md.
+ * Shipped tools that declare no execution-host mode upstream. While a WSL host
+ * is selected, upstream refuses a call to any of them that is still registered
+ * without a host, before the plugin's providers can serve it. The
+ * `run-code-guard` row registers `present` and `document_render` with
+ * `host: "independent"`; a bridged registration is therefore not reported.
+ * Keep this list in step with docs/EXEC-HOST-TOOLS.md.
  */
 export const LOCAL_ONLY_TOOLS = Object.freeze([
   "document_render",
@@ -182,6 +185,15 @@ export const LOCAL_ONLY_TOOLS = Object.freeze([
   "pwsh",
   "load_workspace_dependencies",
 ]);
+
+const KNOWN_LOCAL_ONLY_TOOLS: ReadonlySet<string> = new Set(LOCAL_ONLY_TOOLS);
+
+/** Undeclared-host tool surface reported for a selected WSL execution host. */
+export interface ExecHostToolSurface {
+  host: string;
+  tools: string[];
+  otherTools?: string[];
+}
 
 /** The execution-host selection and tool surface, read structurally. */
 interface ToolSurfaceContext {
@@ -304,14 +316,20 @@ export function execHostWorkspaceFinding(ctx: ToolSurfaceContext, agent: unknown
 
 /**
  * Whether this Agent's Session selected a confined WSL execution host while
- * local-only tools are registered. A finding means those tool calls will fail
- * with `HOST_UNSUPPORTED`; the doctor renders the list and the remedy.
+ * tools without a declared host are registered: the built-ins in
+ * {@link LOCAL_ONLY_TOOLS} and any other registered tool, third-party or
+ * built-in. A finding means those tool calls will fail with
+ * `HOST_UNSUPPORTED`; the doctor renders the list and the remedy. The tool set
+ * is read for the Agent itself (`tools.getAll(agent)`), the view the tool step
+ * reads, so a tool hidden from or not enabled for this Agent is not reported.
  *
  * @param ctx - the tool's context (optional live services).
  * @param agent - the Agent whose Session selection is read.
- * @returns the selected host and offending tool names, or undefined.
+ * @returns the selected host with the offending built-in names in `tools`,
+ *   followed by the other undeclared names (also listed in `otherTools`), or
+ *   undefined when nothing offends.
  */
-export function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): { host: string, tools: string[] } | undefined {
+export function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): ExecHostToolSurface | undefined {
   try {
     const session = (agent as { session?: unknown } | undefined)?.session;
     if (session === undefined) return undefined;
@@ -320,15 +338,18 @@ export function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): { 
     if (!environmentSnapshot(ctx).confinedHandles?.includes(host)) return undefined;
     const lookup = ctx.get;
     if (typeof lookup !== "function") return undefined;
-    const registry = (lookup.call(ctx, "tools") ?? ctx.tools) as { getAll?: () => Array<{ name?: string; host?: unknown }> } | undefined;
+    const registry = (lookup.call(ctx, "tools") ?? ctx.tools) as { getAll?: (scope?: unknown) => Array<{ name?: string; host?: unknown }> } | undefined;
     const names = new Set(
-      (registry?.getAll?.() ?? [])
-        .filter((tool) => tool.host !== "independent" && tool.host !== "bound" && tool.host !== "explicit")
+      (registry?.getAll?.(agent) ?? [])
+        .filter((tool) => tool !== null && typeof tool === "object" && tool.host !== "independent" && tool.host !== "bound" && tool.host !== "explicit")
         .map((tool) => tool.name)
-        .filter((name): name is string => typeof name === "string"),
+        .filter((name): name is string => typeof name === "string" && name.length > 0),
     );
-    const localOnly = LOCAL_ONLY_TOOLS.filter((name) => names.has(name));
-    return localOnly.length === 0 ? undefined : { host, tools: localOnly };
+    const builtin = LOCAL_ONLY_TOOLS.filter((name) => names.has(name));
+    const otherTools = [...names].filter((name) => !KNOWN_LOCAL_ONLY_TOOLS.has(name)).sort();
+    const tools = [...builtin, ...otherTools];
+    if (tools.length === 0) return undefined;
+    return otherTools.length === 0 ? { host, tools } : { host, tools, otherTools };
   } catch {
     // Diagnostics are advisory: an unavailable service contributes no finding.
     return undefined;
@@ -340,11 +361,24 @@ export function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): { 
  * not block a ready verdict; it is a visible limitation with a remedy.
  *
  * @param report - the collected report.
- * @param surface - the selected host and local-only tools.
+ * @param surface - the selected host and the tools without a declared host.
  * @returns a report carrying one more warn check.
  */
-function withToolSurface(report: DoctorReportLike, surface: { host: string, tools: string[] }): DoctorReportLike {
-  const list = surface.tools.join(", ");
+function withToolSurface(report: DoctorReportLike, surface: ExecHostToolSurface): DoctorReportLike {
+  const other = surface.otherTools ?? [];
+  const otherSet = new Set(other);
+  const builtin = surface.tools.filter((name) => !otherSet.has(name));
+  // Upstream ships tools without a host declaration too (the standard preset's
+  // `plugin_manager`, for one), so the undeclared set is not "third-party" by
+  // definition, and the plugin-author remedy only helps a plugin the reader
+  // maintains.
+  const undeclared = `${other.length === 1 ? "a registered tool" : "registered tools"} without a declared host (${other.join(", ")}; third-party or built-in)`;
+  const detail = other.length === 0
+    ? `execution host "${surface.host}" is selected; ${surface.tools.join(", ")} ${surface.tools.length === 1 ? "is" : "are"} local-only and will fail with HOST_UNSUPPORTED — switch this Session to the local host or use the preset-wsl (Layer A) path for these tools`
+    : `execution host "${surface.host}" is selected; ${builtin.length > 0 ? `built-in local-only tools (${builtin.join(", ")}) and ${undeclared}` : undeclared} will fail with HOST_UNSUPPORTED — switch this Session to the local host, use the preset-wsl (Layer A) path, or declare ToolDefinition.host on tools your own plugin provides`;
+  const remedy = other.length === 0
+    ? "switch this Session to the local host, or use the preset-wsl (Layer A) path for these tools; see docs/EXEC-HOST-TOOLS.md"
+    : "switch this Session to the local host, use the preset-wsl (Layer A) path, or declare host: 'independent' | 'bound' | 'explicit' on tools your own plugin provides; see docs/EXEC-HOST-TOOLS.md";
   return {
     ...report,
     checks: [
@@ -353,8 +387,8 @@ function withToolSurface(report: DoctorReportLike, surface: { host: string, tool
         id: "exec-host.tool-surface",
         status: "warn",
         title: "WSL execution host tool surface",
-        detail: `execution host "${surface.host}" is selected; ${list} ${surface.tools.length === 1 ? "is" : "are"} local-only and will fail with HOST_UNSUPPORTED — switch this Session to the local host or use the preset-wsl (Layer A) path for these tools`,
-        remedy: "switch this Session to the local host, or use the preset-wsl (Layer A) path for these tools; see docs/EXEC-HOST-TOOLS.md",
+        detail,
+        remedy,
       },
     ],
     summary: { ...(report.summary ?? {}), warn: (report.summary?.warn ?? 0) + 1 },

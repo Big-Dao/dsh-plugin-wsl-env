@@ -796,6 +796,14 @@ directories proceed.
   (Windows host temp output paths), `load_workspace_dependencies` (Windows host
   payload), and `worktree` tools (`WORKTREE_HOST_UNSUPPORTED`). The
   multi-distro/architecture real-desktop matrix remains incomplete.
+- **Third-party plugin tools omitting `ToolDefinition.host` are refused by
+  upstream with `HOST_UNSUPPORTED` before policy**: `dsh-plugin-wsl-env` does
+  not auto-promote third-party tools to `host: "independent"` or globally
+  rewrite `workingDirectory.get(session)`. `wsl_doctor` surfaces them in
+  `exec-host.tool-surface` (a built-in that omits `host` is refused and listed
+  the same way); until a plugin you maintain declares `host` for its tools (and
+  reads `workingDirectory.host(session)` if it consumes the workspace path),
+  switch the Session to the local host or use `preset-wsl` (Layer A).
 - **Remote turn summaries now support real git repositories and a non-git
   fallback.** Non-git folders are captured into a private bare gitdir/index
   under `/tmp/dsh-wsl-snapshot-*`, with no `.git` written into the user project.

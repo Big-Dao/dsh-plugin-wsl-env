@@ -462,6 +462,9 @@ check("a WSL execution-host session gets the local-only tool guidance in its pro
   assert.match(text, /wsl-Debian/u);
   assert.match(text, /load_workspace_dependencies/u);
   assert.match(text, /local-only tools/iu);
+  assert.match(text, /third-party/iu);
+  assert.match(text, /any other tool that does not declare execution-host support, third-party or built-in/u);
+  assert.match(text, /HOST_UNSUPPORTED/u);
   assert.match(text, /preset-wsl \(Layer A\)/u);
 
   const plain = fakeAgent(UNC, { get: () => UNC });

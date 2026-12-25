@@ -16,6 +16,21 @@ were part of the record.
 
 ## [Unreleased]
 
+### Changed
+
+- **`wsl_doctor` names every registered tool without a declared host under a
+  selected WSL host.** The `exec-host.tool-surface` warning used to list only
+  the seven built-in local-only tools, so a third-party plugin tool that
+  stopped working in Layer B left no diagnostic. It now reads the tool set for
+  the calling Agent (`tools.getAll(agent)`) and, after the built-ins, lists
+  every other registered tool that omits `ToolDefinition.host`, third-party or
+  built-in, with the remedies: switch the Session to the local host, use the
+  `preset-wsl` Layer A path, or declare `host` on a tool from a plugin you
+  maintain. The WSL execution-host prompt note tells the model not to call or
+  retry such tools. `docs/EXEC-HOST-TOOLS.md` now matches the bridged tools:
+  `present`, `document_render` and the persistent terminal tools work through
+  the WSL bridge, while `run_code` is refused by `run-code-guard`.
+
 ## [0.42.0] - 2026-12-25
 
 This minor release makes Layer B the default WSL mode and migrates eligible

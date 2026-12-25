@@ -36,23 +36,62 @@ simply don't consume it.
 
 ## Local-only tools
 
-These are in the shipped presets and do **not** declare `host: 'bound'`:
+These are in the shipped presets and declare no `host` upstream. The right-hand
+column is what a Session gets under a selected WSL host once this plugin's
+Layer B rows, `run-code-guard` included, are mounted:
 
 | Tool | Behavior under a selected WSL host |
 |---|---|
-| `document_render`, `document_convert`, `document_recalculate` | `HOST_UNSUPPORTED` |
-| `present` | `HOST_UNSUPPORTED` |
+| `document_convert`, `document_recalculate` | `HOST_UNSUPPORTED` |
+| `document_render` | works: the `run-code-guard` row registers it with `host: 'independent'` and it reaches the distro through the routed `ctx.fs` |
+| `present` | works: bridged the same way as `document_render` |
 | `lsp` (when mounted) | `HOST_UNSUPPORTED` |
 | `pwsh` (disabled in the WSL preset) | `HOST_UNSUPPORTED` |
 | `load_workspace_dependencies` (when the Desktop tool is mounted) | `HOST_UNSUPPORTED`; it returns the Windows-local bundled runtime, not a WSL host runtime |
+| `terminal_*`, `user_terminal_*` (no `host` upstream either) | work: bridged to `host: 'independent'` and run through the routed `subprocess-wsl` / `sandbox-wsl` |
+
+`run_code` declares `host: 'bound'` upstream, but the `run-code-guard` row
+refuses it whenever the workspace is a Layer B placeholder or a WSL execution
+host is selected: the program would run on the Windows Host while its nested
+tools target WSL. The bridged tools above are refused on a non-WSL execution
+host (`ssh-*`).
 
 For Python/Node work on a WSL execution-host Session, use `bash` inside the distro and its own
 tools; for document workflows that need the bundled Office runtime, use a local-host Session or
 the `preset-wsl` Layer A path.
 
-`tool-exec-host` refuses the call before the plugin's Layer A providers can
-serve it. A host-selected Session therefore has a narrower surface than a
-`preset-wsl` Session, even when both point at the same distro.
+A tool without a declared host is refused before the plugin's Layer A
+providers can serve it. A host-selected Session therefore has a narrower
+surface than a `preset-wsl` Session, even when both point at the same distro.
+
+## Third-party plugin tools
+
+Upstream treats every registered tool that omits `ToolDefinition.host` as
+local-only: whenever a Session selects any non-local execution host (SSH, WSL,
+etc.), calls to that tool are refused with `HOST_UNSUPPORTED` before
+`tools/pre-execute` runs. The rule does not look at where a tool comes from, so
+it covers built-ins too: the standard preset's `plugin_manager` declares no
+`host`.
+
+`dsh-plugin-wsl-env` deliberately does not hardcode or auto-promote third-party
+tools to `host: 'independent'` (unlike built-in `present`, `document_render`,
+and `terminal_*`/`user_terminal_*`, whose underlying providers are owned by this
+plugin), because third-party tools may touch the Windows host filesystem without
+WSL isolation, and hardcoding introduces fragile cross-plugin coupling and
+load-order dependencies.
+
+- **For third-party plugin authors**:
+  1. Explicitly declare `host: 'independent' | 'bound' | 'explicit'` in
+     `defineTool(...)` (use `'independent'` for host-memory or target-free
+     tools).
+  2. If the plugin needs the active remote directory under Layer B, read
+     `workingDirectory.host(session)`; `workingDirectory.get(session)` returns
+     the local placeholder path by upstream contract.
+- **For users**: `wsl_doctor`'s `exec-host.tool-surface` check reports both
+  built-in local-only tools and every other registered tool that omits `host`,
+  third-party or built-in. Until a plugin you maintain declares `host` for its
+  tools, switch the Session to the local host or use the `preset-wsl` (Layer A)
+  path for those tools.
 
 ## What this means for this plugin
 
@@ -77,8 +116,12 @@ serve it. A host-selected Session therefore has a narrower surface than a
 - Mounting both works, but the Session must still open a WSL workspace for
   `preset-wsl` to select the same distro. Selecting the host does not move the
   local workspace, and it does not make local-only tools fall back to Layer A.
-- Do not patch upstream tool definitions from this plugin. A local-only tool
-  becomes host-capable upstream (`host: 'bound'`) or it stays out of Layer B.
+- This plugin declares `host: 'independent'` only for the tools whose
+  providers it owns and routes into the distro (`present`, `document_render`
+  and the persistent terminal tools), and promotes nothing else. A third-party
+  tool stays out of Layer B until its own plugin declares `host`; a built-in
+  local-only tool becomes host-capable upstream (`host: 'bound'`) or it stays
+  out of Layer B.
 - On the rc.4 legacy host-selection shape, the `exec-host-workspace-guard` row
   permits a confined WSL host only with a WSL-native workspace of the same
   distro (rejecting Windows paths, `/mnt/<drive>`, cross-distro workspaces and
@@ -90,9 +133,13 @@ serve it. A host-selected Session therefore has a narrower surface than a
   `docs/superpowers/plans/2026-12-20-layer-b-convergence.md` in the repository
   (not shipped in the npm package).
 
-The recommendation is therefore explicit: use Layer A for document/LSP/present
-workflows and `preset-wsl`; use Layer B for the bound production loop; don't
-pretend the two modes have the same tool surface. `wsl_doctor` reports this gap
-as `exec-host.tool-surface` when a confined WSL host is selected, naming the
-affected tools and both ways out; it also resolves the doctor distro from that
+The recommendation is therefore explicit: use Layer A for LSP and
+Office-runtime document workflows (`document_convert`,
+`document_recalculate`) and `preset-wsl`; use Layer B for the bound production
+loop; don't pretend the two modes have the same tool surface. `wsl_doctor`
+reports this gap as `exec-host.tool-surface` when a confined WSL host is
+selected: it lists every tool without a declared host as the Session's Agent
+sees it — the built-in local-only tools and anything else, third-party or
+built-in — with the remedies (switch host, use Layer A, or declare `host` on a
+tool from a plugin you maintain); it also resolves the doctor distro from that
 host (`wsl-<distro>` or the display name) when the workspace is local.

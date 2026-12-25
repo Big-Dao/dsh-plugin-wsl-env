@@ -172,11 +172,20 @@ export declare function sectionOf(id: string): "host" | "sandbox" | "session" | 
 /** The sections in report order, matching the doctor CLI's SECTIONS list. */
 export declare const SECTIONS: string[];
 /**
- * Shipped tools that declare no execution-host mode. While a WSL host is
- * selected, `tool-exec-host` refuses them before the plugin's providers can
- * serve them. Keep this list in step with docs/EXEC-HOST-TOOLS.md.
+ * Shipped tools that declare no execution-host mode upstream. While a WSL host
+ * is selected, upstream refuses a call to any of them that is still registered
+ * without a host, before the plugin's providers can serve it. The
+ * `run-code-guard` row registers `present` and `document_render` with
+ * `host: "independent"`; a bridged registration is therefore not reported.
+ * Keep this list in step with docs/EXEC-HOST-TOOLS.md.
  */
 export declare const LOCAL_ONLY_TOOLS: readonly string[];
+/** Undeclared-host tool surface reported for a selected WSL execution host. */
+export interface ExecHostToolSurface {
+    host: string;
+    tools: string[];
+    otherTools?: string[];
+}
 /** The execution-host selection and tool surface, read structurally. */
 interface ToolSurfaceContext {
     get?: (name: string) => unknown;
@@ -202,17 +211,20 @@ export declare function execHostWorkspaceFinding(ctx: ToolSurfaceContext, agent:
 } | undefined;
 /**
  * Whether this Agent's Session selected a confined WSL execution host while
- * local-only tools are registered. A finding means those tool calls will fail
- * with `HOST_UNSUPPORTED`; the doctor renders the list and the remedy.
+ * tools without a declared host are registered: the built-ins in
+ * {@link LOCAL_ONLY_TOOLS} and any other registered tool, third-party or
+ * built-in. A finding means those tool calls will fail with
+ * `HOST_UNSUPPORTED`; the doctor renders the list and the remedy. The tool set
+ * is read for the Agent itself (`tools.getAll(agent)`), the view the tool step
+ * reads, so a tool hidden from or not enabled for this Agent is not reported.
  *
  * @param ctx - the tool's context (optional live services).
  * @param agent - the Agent whose Session selection is read.
- * @returns the selected host and offending tool names, or undefined.
+ * @returns the selected host with the offending built-in names in `tools`,
+ *   followed by the other undeclared names (also listed in `otherTools`), or
+ *   undefined when nothing offends.
  */
-export declare function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): {
-    host: string;
-    tools: string[];
-} | undefined;
+export declare function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): ExecHostToolSurface | undefined;
 /**
  * Resolve one WSL execution-host handle to its registered distro name (preserving
  * `displayName` casing when it matches the handle suffix case-insensitively).

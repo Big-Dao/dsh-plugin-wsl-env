@@ -75,6 +75,21 @@ were part of the record.
 - **`/wsl-doctor --distro <name>` validates the name like the tool does.** A
   name beginning with `-` or carrying other characters passed straight to
   the doctor CLI's argv on the command path (#176 item 5).
+- **The Cloud Desktop WSL Gate's Web UI probe follows the 0.4.0-alpha.1
+  workspace flow.** Two of its steps had timed out since DSH 0.4.0-alpha.1
+  (2026-12-23) renamed the sidebar picker and moved remote workspaces into
+  the official execution-host flow. `picker-dialog` waited for a dialog
+  named "Select Workspace Directory"; the `directory.browser.web` copy is now
+  "Select folder" / "选择文件夹". `remote-workspace-flow` looked for this
+  plugin's own "Remote WSL (experimental)" page, which `client/index.js`
+  deliberately stops registering once the official bundle offers
+  `createWorkspace`; the probe now drives the sidebar's "Add a folder on
+  another machine" action, picks the WSL host, types the workspace path into
+  the folder browser's path editor, and confirms with "Open". The onboarding
+  dismisser treats every dialog of that flow (the host list, the connection
+  notice, the host-titled browser) as the probe's own and leaves it open;
+  it used to close them as first-run modals because they wear a "Close"
+  button too.
 
 ### Not fixed
 

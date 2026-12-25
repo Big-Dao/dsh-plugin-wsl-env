@@ -638,8 +638,13 @@ test("web-ui-smoke helpers extract web URL, parse args, and format reports", () 
   assert.match(smokeSource, /name:\s*"policy-card"/);
   assert.match(smokeSource, /name:\s*"policy-save"/);
   assert.match(smokeSource, /name:\s*"remote-workspace-flow"/);
-  assert.match(smokeSource, /Remote WSL/);
-  assert.match(smokeSource, /远程 WSL/);
+  // Since 0.4.0-alpha.1 the remote flow is the official exec-host "Add a
+  // folder on another machine" action; the plugin's own "Remote WSL" page is
+  // a fallback the probe no longer drives.
+  assert.match(smokeSource, /Add a folder on another machine/);
+  assert.match(smokeSource, /添加其他机器上的文件夹/);
+  assert.match(smokeSource, /Select folder/);
+  assert.doesNotMatch(smokeSource, /Remote WSL \\\(experimental\\\)/u);
 });
 
 test("dismissOnboardingModals clicks onboarding buttons until #root.inert clears and ignores picker dialogs", async () => {
@@ -707,4 +712,57 @@ test("dismissOnboardingModals clicks onboarding buttons until #root.inert clears
     "DeepSeek Onboarding:Configure later",
     "Sign in:Close",
   ]);
+});
+
+test("dismissOnboardingModals leaves every 0.4.0-alpha.1 add-folder dialog open", async () => {
+  // Each dialog the official flow keeps open wears a Close/Cancel button
+  // exactly like a first-run modal; none may be dismissed as onboarding.
+  const flowDialogs = [
+    { label: "Select folder", buttons: ["Cancel", "Open"] },
+    { label: "选择文件夹", buttons: ["取消", "打开"] },
+    { label: "Add a folder on another machine", buttons: ["Close"] },
+    { label: "添加其他机器上的文件夹", buttons: ["关闭"] },
+    { label: "Select a folder on Ubuntu-24.04", buttons: ["Cancel", "Open"] },
+    { label: "选择 Ubuntu-24.04 上的文件夹", buttons: ["取消", "打开"] },
+    { label: "Connecting to Ubuntu-24.04", buttons: ["Cancel", "Retry"] },
+    { label: "正在连接 Ubuntu-24.04", buttons: ["取消", "重试"] },
+  ];
+  let clicks = 0;
+  const mockPage = {
+    async evaluate() {
+      return {
+        rootInert: true,
+        dialogs: flowDialogs.map((d, index) => ({ index, label: d.label, buttons: d.buttons })),
+      };
+    },
+    /** @param {string} selector */
+    locator(selector) {
+      assert.equal(selector, '[role="dialog"]');
+      return {
+        nth() {
+          return {
+            /** @param {string} role */
+            getByRole(role) {
+              assert.equal(role, "button");
+              return {
+                first() {
+                  return {
+                    async count() { return 1; },
+                    async isVisible() { return true; },
+                    async isDisabled() { return false; },
+                    async click() { clicks += 1; },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+    async waitForTimeout() {},
+  };
+
+  const dismissed = await dismissOnboardingModals(/** @type {any} */ (mockPage), 1_000);
+  assert.deepEqual(dismissed, []);
+  assert.equal(clicks, 0);
 });

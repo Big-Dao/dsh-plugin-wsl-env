@@ -107,6 +107,20 @@ were part of the record.
   equal to the plugin's. The shipped defaults are unchanged: a real distro
   without those libraries still gets the remedy text rather than a silent
   root install.
+- **Ending a Session stops its runtime scope again.** The stop ran
+  `systemctl --user stop --collect <unit>.scope`, but `--collect` is an
+  option of `systemctl start` and `systemd-run`, not of `stop`: every
+  systemd answers it with "unrecognized option" and exit 1, so the scope
+  stayed `active` and whatever the Session left behind in it — a dev
+  server, a watcher — outlived the Session. The stop is deliberately
+  best-effort and swallows every outcome, so nothing reported it. The flag
+  came in with `793b8b3b` (2026-12-23) on the theory that a stopped scope
+  whose job failed lingers in the failed list; a scope does not linger,
+  because its unit unloads with its last process whatever that process's
+  exit status. Both the stop and the stale-scope sweep now issue a plain
+  `systemctl --user stop`. Verified on WSL with `test/probe/native-session.mjs`:
+  with the flag, 2 of its 10 checks fail (the scope stays `active`, the
+  background process survives); without it, all 10 pass.
 
 ### Not fixed
 

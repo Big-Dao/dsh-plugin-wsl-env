@@ -89,12 +89,15 @@ export declare function sessionScopePrefix(unit: string, limits?: SessionLimits)
  * background process the scope dies with its agent anyway, which is why only
  * a session that leaves one shows the difference.)
  *
- * @param options - the transport path, distro and unit name.
- * `--collect` unloads the unit once it stops: a stopped scope whose job
- * failed stays in the user manager's failed list without it, and a later
- * session sweep would keep seeing a dead unit.
+ * It is a plain `stop`. `--collect` belongs to `systemctl start` and
+ * `systemd-run`; `systemctl stop` rejects it on every systemd ("unrecognized
+ * option", exit 1), so a stop carrying it stops nothing. It was carried from
+ * 793b8b3b to 2026-12-26 on the theory that a stopped scope whose job failed
+ * lingers in the failed list; a scope does not: its unit unloads with its
+ * last process whatever that process's exit status, failed list included.
  *
- * @returns the `wsl.exe --exec systemctl --user stop --collect` argv.
+ * @param options - the transport path, distro and unit name.
+ * @returns the `wsl.exe --exec systemctl --user stop` argv.
  */
 export declare function sessionScopeStopArgv({ wslPath, distro, unit }: {
     /** The `wsl.exe` path. */

@@ -269,7 +269,7 @@ const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefi
 };
 
 /**
- * How long the default stop waits for `systemctl --user stop --collect` before
+ * How long the default stop waits for `systemctl --user stop` before
  * killing the relay and settling. The scope may already be gone (the agent's
  * exit, a restart); the stop is best effort and must never wedge a release.
  */

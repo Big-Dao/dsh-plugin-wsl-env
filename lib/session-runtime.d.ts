@@ -171,7 +171,7 @@ export declare function setSessionNativeAgent(distro: string, path: string, dige
 /** Forget every session runtime's native verdict (tests and hot reloads). */
 export declare function resetSessionNativeVerdicts(): void;
 /**
- * How long the default stop waits for `systemctl --user stop --collect` before
+ * How long the default stop waits for `systemctl --user stop` before
  * killing the relay and settling. The scope may already be gone (the agent's
  * exit, a restart); the stop is best effort and must never wedge a release.
  */

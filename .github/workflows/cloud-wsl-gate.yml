@@ -54,6 +54,20 @@ env:
   # content, the package script or the toolchain). It is the cache recipe's
   # identity, separate from this workflow's unrelated steps.
   DESKTOP_BUILD_RECIPE: "2"
+  # The shipped profile opens WSL execution hosts on the pinned Electron
+  # runtime (`daemonRuntime: electron`), and that Linux binary needs these
+  # shared libraries. The plugin installs them as distro root only when
+  # `autoInstallSystemLibs` is opted in; the gate runs the shipped default,
+  # so the distro is provisioned here with what the plugin's own installer
+  # would install: `ELECTRON_APT_PACKAGE_CHOICES` in
+  # src/environment-wsl-core.ts, under their Ubuntu 24.04 names. Without them
+  # the first connection to a WSL host ends on "Couldn't reach <distro>".
+  # test/workflows.test.mjs asserts the two lists stay in step.
+  ELECTRON_RUNTIME_PACKAGES: >-
+    libgtk-3-0t64 libnss3 libnspr4 libasound2t64 libgbm1 libatspi2.0-0t64
+    libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libcairo2 libpango-1.0-0
+    libnotify4 libxss1 libxtst6 libsecret-1-0 xdg-utils libdrm2 libxkbcommon0
+    libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2
 
 concurrency:
   group: cloud-desktop-wsl-${{ github.ref }}
@@ -158,7 +172,9 @@ jobs:
         with:
           distro: Ubuntu-24.04
           user: wsluser
-          extra-packages: unzip
+          # `unzip` extracts the Electron archive a first connection downloads;
+          # the rest are that runtime's shared libraries.
+          extra-packages: unzip ${{ env.ELECTRON_RUNTIME_PACKAGES }}
 
       - name: Import the second probe distro
         shell: pwsh

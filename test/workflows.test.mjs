@@ -251,6 +251,38 @@ test("cloud WSL gate mirror copies every non-peer runtime dependency (#170 item 
   assert.deepEqual(listed, Object.keys(pkg.dependencies ?? {}).sort(), "cloud-wsl-gate copies exactly package.json dependencies");
 });
 
+// The gate opens a WSL execution host on the shipped `daemonRuntime: electron`
+// with the shipped `autoInstallSystemLibs: false`, so the distro must already
+// carry the Electron runtime's shared libraries (every run from 5c11804c on
+// ended on "Couldn't reach Ubuntu-24.04" for want of libnspr4.so). The list
+// is the plugin's own, under the names Ubuntu 24.04 gives them.
+test("cloud WSL gate provisions the Electron runtime libraries its own installer would", () => {
+  const cloud = load("cloud-wsl-gate.yml");
+  const provisioned = cloud.env?.ELECTRON_RUNTIME_PACKAGES;
+  assert.equal(typeof provisioned, "string", "cloud-wsl-gate declares ELECTRON_RUNTIME_PACKAGES");
+  const core = readFileSync(join(ROOT, "src", "environment-wsl-core.ts"), "utf8");
+  const choices = /const ELECTRON_APT_PACKAGE_CHOICES = \[([\s\S]*?)\];/u.exec(core)?.[1] ?? "";
+  const noble = [...choices.matchAll(/"([^"]+)"/gu)]
+    .map((entry) => entry[1] ?? "")
+    .map((choice) => choice.split("|").find((name) => name.endsWith("t64")) ?? choice.split("|")[0] ?? "")
+    .sort();
+  assert.ok(noble.length > 0, "the plugin's Electron package choices were found");
+  assert.deepEqual(
+    provisioned.trim().split(/\s+/u).sort(),
+    noble,
+    "the gate installs exactly the plugin's Electron runtime packages, by their Ubuntu 24.04 names",
+  );
+  // Search every job for the provisioning step, so a job added ahead of the
+  // one that provisions the distro cannot hide it.
+  const steps = Object.values(cloud.jobs ?? {}).flatMap((job) => /** @type {any} */ (job)?.steps ?? []);
+  const provision = steps.find((step) => String(/** @type {any} */ (step)?.uses ?? "").includes("provision-wsl"));
+  assert.equal(
+    /** @type {any} */ (provision)?.with?.["extra-packages"],
+    "unzip ${{ env.ELECTRON_RUNTIME_PACKAGES }}",
+    "the distro is provisioned with unzip and the Electron runtime libraries together",
+  );
+});
+
 test("cloud WSL gate has a weekly scheduled drift check as well as push and pull-request triggers", () => {
   const cloud = workflows.get("cloud-wsl-gate.yml");
   assert.ok(cloud);

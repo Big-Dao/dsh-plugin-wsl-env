@@ -76,9 +76,9 @@ were part of the record.
   name beginning with `-` or carrying other characters passed straight to
   the doctor CLI's argv on the command path (#176 item 5).
 - **The Cloud Desktop WSL Gate's Web UI probe follows the 0.4.0-alpha.1
-  workspace flow.** Two of its steps had timed out since DSH 0.4.0-alpha.1
-  (2026-12-23) renamed the sidebar picker and moved remote workspaces into
-  the official execution-host flow. `picker-dialog` waited for a dialog
+  workspace flow.** Two of its steps timed out once the Gate moved to DSH
+  0.4.0-alpha.1, which renamed the sidebar picker and moved remote workspaces
+  into the official execution-host flow. `picker-dialog` waited for a dialog
   named "Select Workspace Directory"; the `directory.browser.web` copy is now
   "Select folder" / "选择文件夹". `remote-workspace-flow` looked for this
   plugin's own "Remote WSL (experimental)" page, which `client/index.js`
@@ -89,7 +89,24 @@ were part of the record.
   dismisser treats every dialog of that flow (the host list, the connection
   notice, the host-titled browser) as the probe's own and leaves it open;
   it used to close them as first-run modals because they wear a "Close"
-  button too.
+  button too. When the connection fails, the probe now records the connect
+  dialog's log, where the Host's own error text is.
+- **The Cloud Desktop WSL Gate provisions the Electron runtime's shared
+  libraries.** Every Gate run since 2026-12-23 (from `5c11804c`) ended on the
+  WSL execution host failing to open: the shipped profile runs
+  `daemonRuntime: electron`, the downloaded Electron binary needs
+  `libnspr4.so` and its companions, and the Gate's minimal Ubuntu 24.04
+  carried none of them. The Gate had been green only because, before #172
+  item 6 (`59868357`), a missing library made the plugin install the whole
+  set as distro root with no opt-in; that repair is now gated behind
+  `autoInstallSystemLibs`, which defaults to false, so the Gate lost the
+  libraries it had been relying on. The Gate now installs the plugin's own
+  `ELECTRON_APT_PACKAGE_CHOICES` through the `provision-wsl` action's
+  `extra-packages` input, under their Ubuntu 24.04 names, next to the
+  `unzip` that was already there for the same reason; a test keeps the list
+  equal to the plugin's. The shipped defaults are unchanged: a real distro
+  without those libraries still gets the remedy text rather than a silent
+  root install.
 
 ### Not fixed
 

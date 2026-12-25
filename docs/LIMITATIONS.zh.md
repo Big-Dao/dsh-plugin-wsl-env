@@ -521,6 +521,12 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   Windows TS VM）、`lsp`、`document_convert` / `document_recalculate`（Windows
   宿主临时输出路径）、`load_workspace_dependencies`（Windows 宿主载荷）与
   `worktree` 工具（`WORKTREE_HOST_UNSUPPORTED`）。多发行版/架构真机矩阵仍在补齐中。
+- **未声明 `ToolDefinition.host` 的第三方插件工具会在策略前被上游拒为 `HOST_UNSUPPORTED`**：
+  `dsh-plugin-wsl-env` 不会自动提升第三方工具为 `host: "independent"`，也不会全局改写
+  `workingDirectory.get(session)`。`wsl_doctor` 会在 `exec-host.tool-surface` 中一并列出这些工具
+  （未声明 `host` 的内置工具同样会被拒、被列出）；在自己维护的插件补齐 `host` 声明
+  （以及在需要工作区路径时读取 `workingDirectory.host(session)`）之前，
+  请切回本地主机或改用 `preset-wsl`（Layer A）。
 - **远程 turn 变更摘要支持真实 git 仓库和非 git 回退。** 非 git 目录在
   `/tmp/dsh-wsl-snapshot-*` 内使用私有 bare gitdir/index 捕获，不向用户项目写
   `.git`；真实 daemon 自动测试覆盖修改/新增、before blob、hunk、`.gitignore`、

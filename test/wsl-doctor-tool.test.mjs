@@ -331,7 +331,7 @@ await check("the doctor warns when a WSL host is selected beside local-only tool
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
       if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
-      if (name === "tools") return { getAll: () => [{ name: "bash" }, { name: "document_render" }, { name: "present" }, { name: "load_workspace_dependencies" }] };
+      if (name === "tools") return { getAll: () => [{ name: "bash", host: "bound" }, { name: "document_render" }, { name: "present" }, { name: "load_workspace_dependencies" }] };
       return undefined;
     },
     tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
@@ -346,6 +346,7 @@ await check("the doctor warns when a WSL host is selected beside local-only tool
   assert.match(result.report, /present/u);
   assert.match(result.report, /load_workspace_dependencies/u);
   assert.doesNotMatch(result.report, /exec-host\.tool-surface[^\n]*bash/u, "bound tools are not named as unsupported");
+  assert.doesNotMatch(result.report, /exec-host\.tool-surface[^\n]*third-party/u, "a built-in-only surface is not labelled third-party");
   assert.match(result.report, /preset-wsl/u);
 });
 
@@ -387,7 +388,7 @@ await check("the doctor reads a selected WSL host from execHostPolicy.currentHos
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
       if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
-      if (name === "tools") return { getAll: () => [{ name: "bash" }, { name: "document_render" }] };
+      if (name === "tools") return { getAll: () => [{ name: "bash", host: "bound" }, { name: "document_render" }] };
       return undefined;
     },
     tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
@@ -438,7 +439,7 @@ await check("the doctor stays quiet when the WSL host selection has only bound t
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
       if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
-      if (name === "tools") return { getAll: () => [{ name: "bash" }, { name: "read" }] };
+      if (name === "tools") return { getAll: () => [{ name: "bash", host: "bound" }, { name: "read", host: "bound" }] };
       return undefined;
     },
     tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
@@ -642,6 +643,113 @@ await check("wsl_doctor declares host: independent and execHostToolSurface skips
       },
     }, { session: {} });
     assert.deepEqual(surface, { host: "wsl-ubuntu-indep", tools: ["lsp"] });
+  } finally {
+    unmark();
+  }
+});
+
+await check("execHostToolSurface reports third-party tools without declared host and forwards agent scope", async () => {
+  const { markConfinedWslEnvironment } = await import("../lib/environment-watch.js");
+  const registry = { __id: "doctor-test-third-party" };
+  const unmark = markConfinedWslEnvironment(registry, "wsl-ubuntu-tp");
+  const agent = { id: "a-tp", session: { id: "s-tp" } };
+  /** @type {unknown[]} */
+  const scopes = [];
+  try {
+    const onlyThirdParty = execHostToolSurface({
+      get: (name) => {
+        if (name === "execHosts") return registry;
+        if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu-tp", cwd: "/home/u/p" }) };
+        if (name === "tools") return {
+          getAll: (/** @type {unknown} */ scope) => {
+            scopes.push(scope);
+            return [
+              null,
+              { name: "" },
+              { name: "bash", host: "bound" },
+              { name: "web_search", host: "independent" },
+              { name: "remote_exec", host: "explicit" },
+              { name: "plugin_z" },
+              { name: "plugin_a" },
+            ];
+          },
+        };
+        return undefined;
+      },
+    }, agent);
+    assert.deepEqual(scopes, [agent], "agent scope is forwarded to tools.getAll");
+    assert.deepEqual(onlyThirdParty, {
+      host: "wsl-ubuntu-tp",
+      tools: ["plugin_a", "plugin_z"],
+      otherTools: ["plugin_a", "plugin_z"],
+    });
+
+    // A surface of built-ins only carries no otherTools key, and a tool the
+    // run-code-guard row bridged to host: "independent" is not reported.
+    const builtinOnly = execHostToolSurface({
+      get: (/** @type {string} */ name) => {
+        if (name === "execHosts") return registry;
+        if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu-tp", cwd: "/home/u/p" }) };
+        if (name === "tools") return { getAll: () => [{ name: "bash", host: "bound" }, { name: "lsp" }, { name: "present", host: "independent" }] };
+        return undefined;
+      },
+    }, agent);
+    assert.deepEqual(builtinOnly, { host: "wsl-ubuntu-tp", tools: ["lsp"] }, "built-in-only surfaces carry no otherTools key and skip bridged tools");
+
+    /** @type {unknown[]} */
+    const registered = [];
+    const mixedCtx = {
+      get: (/** @type {string} */ name) => {
+        if (name === "execHosts") return registry;
+        if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu-tp", cwd: "/home/u/p" }) };
+        if (name === "tools") return {
+          getAll: () => [
+            { name: "bash", host: "bound" },
+            { name: "lsp" },
+            { name: "plugin_b" },
+            { name: "plugin_a" },
+          ],
+        };
+        return undefined;
+      },
+      tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+      workingDirectory: { ensure: async () => DISTRO_UNC },
+      doctor: async () => READY,
+    };
+    await apply(/** @type {any} */ (mixedCtx));
+    const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ report: string }> }} */ (registered[0]);
+    const mixed = await tool.execute({ distro: "ubuntu" }, { agent });
+    assert.match(mixed.report, /\[WARN\] exec-host\.tool-surface/u);
+    assert.match(mixed.report, /built-in local-only tools \(lsp\) and registered tools without a declared host \(plugin_a, plugin_b; third-party or built-in\)/u);
+    assert.match(mixed.report, /HOST_UNSUPPORTED/u);
+    assert.match(mixed.report, /preset-wsl/u);
+    assert.match(mixed.report, /declare ToolDefinition\.host on tools your own plugin provides/u);
+    assert.doesNotMatch(mixed.report, /third-party\/other|providing plugin/u, "built-ins are not called third-party and the plugin remedy is scoped to the reader's own plugins");
+
+    /** @type {unknown[]} */
+    const registeredSingle = [];
+    const singleCtx = {
+      get: (/** @type {string} */ name) => {
+        if (name === "execHosts") return registry;
+        if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu-tp", cwd: "/home/u/p" }) };
+        if (name === "tools") return {
+          getAll: () => [
+            { name: "bash", host: "bound" },
+            { name: "custom_tool" },
+          ],
+        };
+        return undefined;
+      },
+      tools: { register: (/** @type {unknown} */ tool) => registeredSingle.push(tool) },
+      workingDirectory: { ensure: async () => DISTRO_UNC },
+      doctor: async () => READY,
+    };
+    await apply(/** @type {any} */ (singleCtx));
+    const singleTool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ report: string }> }} */ (registeredSingle[0]);
+    const single = await singleTool.execute({ distro: "ubuntu" }, { agent });
+    assert.match(single.report, /\[WARN\] exec-host\.tool-surface/u);
+    assert.match(single.report, /a registered tool without a declared host \(custom_tool; third-party or built-in\)/u);
+    assert.match(single.report, /declare ToolDefinition\.host on tools your own plugin provides/u);
   } finally {
     unmark();
   }

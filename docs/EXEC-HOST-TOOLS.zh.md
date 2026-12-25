@@ -34,22 +34,51 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 
 ## 仅本地工具
 
-随包 preset 中这些工具**没有**声明 `host: 'bound'`：
+随包 preset 中这些工具在上游**没有**声明 `host`。右列是挂载了本插件 Layer B 各 row
+（含 `run-code-guard`）的 Session 选中 WSL 主机后得到的行为：
 
 | 工具 | 选中 WSL 主机后的行为 |
 |---|---|
-| `document_render`、`document_convert`、`document_recalculate` | `HOST_UNSUPPORTED` |
-| `present` | `HOST_UNSUPPORTED` |
+| `document_convert`、`document_recalculate` | `HOST_UNSUPPORTED` |
+| `document_render` | 可用：`run-code-guard` 以 `host: 'independent'` 注册它，经路由后的 `ctx.fs` 访问发行版文件 |
+| `present` | 可用：桥接方式同 `document_render` |
 | `lsp`（挂载时） | `HOST_UNSUPPORTED` |
 | `pwsh`（WSL preset 已禁用） | `HOST_UNSUPPORTED` |
 | `load_workspace_dependencies`（Desktop 工具挂载时） | `HOST_UNSUPPORTED`；返回的是 Windows 本机内置运行时，不适合 WSL 执行主机 |
+| `terminal_*`、`user_terminal_*`（上游同样未声明 `host`） | 可用：桥接为 `host: 'independent'`，经路由后的 `subprocess-wsl` / `sandbox-wsl` 运行 |
+
+`run_code` 在上游声明了 `host: 'bound'`，但只要工作区是 Layer B 占位目录或选中了 WSL
+执行主机，`run-code-guard` 就会拒绝调用它：程序会在 Windows 宿主上运行，而其中嵌套
+的工具却指向 WSL。非 WSL 的执行主机（如 `ssh-*`）上，上述桥接工具同样被拒。
 
 在 WSL 执行主机会话中需要 Python/Node 时，用发行版内 `bash` 安装并调用 Debian 自己的工具；
 需要内置 Office 运行时的文档流程请改用本地 host 或 `preset-wsl` 的 Layer A 路径。
 
-`tool-exec-host` 在插件 Layer A provider 有机会接手之前就拒绝了调用。因此
+未声明 `host` 的工具在插件 Layer A provider 有机会接手之前就被拒绝。因此
 “选中 WSL 主机”的 Session 工具面比 `preset-wsl` Session 更窄，即使两者指向同一
 个发行版。
+
+## 第三方插件工具
+
+上游把所有省略 `ToolDefinition.host` 的已注册工具都视为仅本地工具：只要会话选中了
+任意非本地执行主机（SSH、WSL 等），这类调用都会在进入 `tools/pre-execute` 之前被
+上游直接拒为 `HOST_UNSUPPORTED`。这条规则不区分工具来源，内置工具同样适用：随标准
+preset 挂载的 `plugin_manager` 就没有声明 `host`。
+
+`dsh-plugin-wsl-env` 刻意不把第三方工具硬编码或自动提升为 `host: 'independent'`
+（不同于 `present`、`document_render` 与 `terminal_*` / `user_terminal_*` 这些底层
+provider 由本插件接管的内置工具），因为第三方工具可能直接访问 Windows 宿主文件系统
+而绕过 WSL 隔离，且硬编码会引入脆弱的跨插件耦合与加载顺序依赖。
+
+- **给第三方插件作者**：
+  1. 在 `defineTool(...)` 中显式声明 `host: 'independent' | 'bound' | 'explicit'`
+     （仅依赖宿主内存或与执行主机无关的工具用 `'independent'`）。
+  2. 若插件在 Layer B 下需要感知当前远端工作目录，请读取
+     `workingDirectory.host(session)`；`workingDirectory.get(session)` 按上游契约
+     返回本地占位目录。
+- **给用户**：`wsl_doctor` 的 `exec-host.tool-surface` 检查会同时报告内置仅本地
+  工具和未声明 `host` 的其他已注册工具（第三方或内置）。在对应插件补齐 `host`
+  声明之前，如需使用这些工具，请切回本地主机或改用 `preset-wsl`（Layer A）。
 
 ## 对本插件的含义
 
@@ -68,8 +97,10 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
   independent 工具，适合 read/write/edit/bash/glob/grep/run_code 的主力循环。
 - 两者可以同时挂载，但 Session 仍要打开 WSL 工作区，`preset-wsl` 才会选中同一
   发行版；选主机不会移动本地工作区，也不会让仅本地工具回退到 Layer A。
-- 不要由插件去 patch 上游工具定义。仅本地工具要么在上游获得 `host: 'bound'`，
-  要么就不进入 Layer B。
+- 本插件只给底层 provider 由自己接管并路由进发行版的工具声明 `host: 'independent'`
+  （`present`、`document_render` 与持久终端工具），不提升其他任何工具：第三方工具
+  在它所属的插件声明 `host` 之前不进入 Layer B，内置仅本地工具要么在上游获得
+  `host: 'bound'`，要么就不进入 Layer B。
 - 在 0.3.0-rc.4 的旧式主机选择下，`exec-host-workspace-guard` 行要求受限 WSL
   host 只能绑定同发行版的 WSL 原生工作区（拒绝 Windows 路径、`/mnt/<drive>`、
   跨发行版和非法远端 cwd），并在 `toolExecHosts.set()` 记录前失败；
@@ -78,7 +109,10 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
   Layer A 对等的阶段缺口，不是 Layer B 的终局定义；收敛计划保存在仓库
   `docs/superpowers/plans/2026-12-20-layer-b-convergence.zh.md`（不随 npm 包分发）。
 
-结论：document/LSP/present 工作流用 Layer A + `preset-wsl`；核心生产循环用
-Layer B；不要把两种模式的工具面当成同一个。选中受限 WSL host 时，`wsl_doctor`
-会以 `exec-host.tool-surface` 报告该缺口，列出受影响工具和两条出路；本地工作区
-时还会从该 host（`wsl-<distro>` 或 displayName）解析 doctor 的 distro。
+结论：LSP 与需要内置 Office 运行时的文档流程（`document_convert`、
+`document_recalculate`）用 Layer A + `preset-wsl`；核心生产循环用 Layer B；不要把
+两种模式的工具面当成同一个。选中受限 WSL host 时，`wsl_doctor` 会以
+`exec-host.tool-surface` 报告该缺口：按该 Session 的 Agent 可见的范围，列出所有
+未声明 `host` 的工具——内置仅本地工具以及其他任何工具（第三方或内置）——并给出
+出路（切换主机、改用 Layer A，或为自己维护的插件中的工具声明 `host`）；本地
+工作区时还会从该 host（`wsl-<distro>` 或 displayName）解析 doctor 的 distro。

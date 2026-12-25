@@ -246,12 +246,17 @@ context cannot observe services.
 ### Execution-host tool surface (in-app only)
 
 When a Session has selected a confined WSL execution host, `wsl_doctor` also
-checks the registered tool set. `exec-host.tool-surface` (`warn`) names the
-local-only tools (`document_*`, `present`, `lsp`, `pwsh`, `load_workspace_dependencies`) that will fail with
-`HOST_UNSUPPORTED` under that selection, and the detail names the two ways out:
-switch the Session to the local host, or use the `preset-wsl` Layer A path for
-those tools. The row is absent when no WSL host is selected or the tool set
-contains only host-bound/independent tools. `wsl_doctor` also resolves the
+checks the registered tool set as that Session's Agent sees it. The
+`exec-host.tool-surface` (`warn`) row names every registered tool that omits
+`ToolDefinition.host`, all of which will fail with `HOST_UNSUPPORTED` under that
+selection: the built-in local-only tools (`document_*`, `present`, `lsp`,
+`pwsh`, `load_workspace_dependencies`, less the ones this plugin bridges to
+`host: 'independent'`) and any other tool, third-party or built-in. It also
+lists the remedies: switch the Session to the local host, use the
+`preset-wsl` Layer A path for those tools, or declare
+`host: 'independent' | 'bound' | 'explicit'` on a tool from a plugin you
+maintain. The row is absent when no WSL host is selected or the tool set
+contains only host-bound/independent/explicit tools. `wsl_doctor` also resolves the
 distro from that selected host when the local workspace is not a WSL path: the
 default `wsl-<distro>` handle or the host's display name supplies it, and a
 custom label that cannot name a distro still asks for an explicit `distro`.

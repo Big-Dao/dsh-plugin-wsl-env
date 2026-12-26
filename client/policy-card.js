@@ -365,6 +365,7 @@ export function createPolicyCard(react, ui) {
     }, []);
     const [saving, setSaving] = useState(false);
     const [confirmReset, setConfirmReset] = useState(false);
+    const [confirmSave, setConfirmSave] = useState(false);
     const [notice, setNotice] = useState(/** @type {ClientNotice | null} */ (null));
 
     const loadPolicy = async () => {
@@ -546,8 +547,16 @@ export function createPolicyCard(react, ui) {
     };
 
     const savePolicy = async () => {
+      const destructiveRows = nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs");
+      if (destructiveRows.length > 0 && !confirmSave) {
+        setConfirmSave(true);
+        setConfirmReset(false);
+        setNotice(null);
+        return;
+      }
       setSaving(true);
       setConfirmReset(false);
+      setConfirmSave(false);
       setNotice(null);
       try {
         const answer = await policyRequest("", "POST", t, {
@@ -974,6 +983,25 @@ export function createPolicyCard(react, ui) {
                   small: true,
                   disabled: saving,
                   onClick: () => { setConfirmReset(false); },
+                }),
+              )
+              : confirmSave
+              ? h(
+                "div",
+                { style: styles.confirmBar },
+                h("span", null, t("policy.saveTopLevelConfirm", { file: patchPath, rows: nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs").join(", ") })),
+                h(Btn, {
+                  label: t("policy.confirmSave"),
+                  small: true,
+                  primary: true,
+                  disabled: saving,
+                  onClick: () => { void savePolicy(); },
+                }),
+                h(Btn, {
+                  label: t("btn.cancel"),
+                  small: true,
+                  disabled: saving,
+                  onClick: () => { setConfirmSave(false); },
                 }),
               )
               : null,

@@ -64,6 +64,23 @@ test("the consent store queues requests and only settles from an explicit answer
   assert.equal(store.get(), null);
 });
 
+test("the consent store times out as native and dispose settles every pending request", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const store = createConsentStore({ timeoutMs: 100 });
+  /** @type {("wsl" | "native")[]} */
+  const choices = [];
+  const first = store.ask({ kind: "create", path: WINDOWS }).then((choice) => choices.push(choice));
+  context.mock.timers.tick(100);
+  await first;
+  assert.deepEqual(choices, ["native"]);
+  assert.equal(store.get(), null);
+
+  const second = store.ask({ kind: "select", path: OTHER });
+  store.dispose();
+  assert.equal(await second, "native");
+  assert.equal(store.get(), null);
+});
+
 /**
  * Fake client services around one mutable auto-preset settings namespace.
  * @param {{ sessions?: Record<string, { cwd?: string }>, workspacePath?: string }} [options] - session summary map and workspace path.

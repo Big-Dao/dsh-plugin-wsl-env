@@ -128,10 +128,14 @@ export function isWindowsNativePath(value) {
 /**
  * A tiny queue-backed confirmation store. The wrapper awaits `ask`; the
  * overlay settles it with "wsl" or "native" from the operator's click.
- * @returns {{ ask: (request: Record<string, unknown>) => Promise<"wsl" | "native">, answer: (id: number, choice: "wsl" | "native") => void, get: () => (Record<string, unknown> & { id: number }) | null, subscribe: (listener: () => void) => () => void }}
+ * @param {{ timeoutMs?: number, timeout?: number }} [options]
+ * @returns {{ ask: (request: Record<string, unknown>) => Promise<"wsl" | "native">, answer: (id: number, choice: "wsl" | "native") => void, dispose: () => void, get: () => (Record<string, unknown> & { id: number }) | null, subscribe: (listener: () => void) => () => void }}
  */
-export function createConsentStore() {
-  /** @type {Array<Record<string, unknown> & { id: number, resolve: (choice: "wsl" | "native") => void }>} */
+export function createConsentStore(options = {}) {
+  const timeoutMs = typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs >= 0
+    ? options.timeoutMs
+    : (typeof options.timeout === "number" && Number.isFinite(options.timeout) && options.timeout >= 0 ? options.timeout : 30000);
+  /** @type {Array<Record<string, unknown> & { id: number, resolve: (choice: "wsl" | "native") => void, timer: ReturnType<typeof setTimeout> | undefined }>} */
   const queue = [];
   let sequence = 0;
   /** @type {Set<() => void>} */
@@ -142,21 +146,33 @@ export function createConsentStore() {
     current = queue[0] ?? null;
     for (const listener of listeners) listener();
   };
+  const settle = (/** @type {Record<string, unknown> & { id: number, resolve: (choice: "wsl" | "native") => void, timer: ReturnType<typeof setTimeout> | undefined }} */ item, /** @type {"wsl" | "native"} */ choice) => {
+    if (item.timer !== undefined) clearTimeout(item.timer);
+    const index = queue.indexOf(item);
+    if (index >= 0) queue.splice(index, 1);
+    item.resolve(choice === "wsl" ? "wsl" : "native");
+    emit();
+  };
   return {
     ask(request) {
       return new Promise((resolve) => {
         sequence += 1;
-        queue.push({ ...request, id: sequence, resolve });
+        /** @type {Record<string, unknown> & { id: number, resolve: (choice: "wsl" | "native") => void, timer: ReturnType<typeof setTimeout> | undefined }} */
+        const item = { ...request, id: sequence, resolve, timer: undefined };
+        queue.push(item);
+        if (timeoutMs > 0) {
+          item.timer = setTimeout(() => settle(item, "native"), timeoutMs);
+        }
         emit();
       });
     },
     answer(id, choice) {
       const head = queue[0];
       if (head === undefined || head.id !== id) return;
-      const item = queue.shift();
-      if (item === undefined) return;
-      item.resolve(choice === "wsl" ? "wsl" : "native");
-      emit();
+      settle(head, choice);
+    },
+    dispose() {
+      for (const item of queue.splice(0)) settle(item, "native");
     },
     get() {
       return current;
@@ -298,6 +314,7 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
   }
   return () => {
     for (const undo of restore.splice(0)) undo();
+    if (typeof prompt.dispose === "function") prompt.dispose();
   };
 }
 

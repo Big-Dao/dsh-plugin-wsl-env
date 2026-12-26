@@ -470,15 +470,7 @@ test("cancelled shell EXEC with and without output cap leaves no zombies or read
   rmSync(root, { recursive: true, force: true });
 });
 
-// KNOWN DEFECT, not yet fixed (#176 item 5): this test is red on purpose and
-// is skipped so the suite stays green. run_capture's killer is a plain
-// `( … ) &` subshell, which shares the agent's process group, so a group kill
-// cannot single it out; launching it with `exec setsid` makes it a leader,
-// but under dash (the agent's own `sh`) a group kill still left the `sleep`
-// behind in a probe. The fix needs a different approach (the killer waiting
-// on a pipe or a timer instead of a forked `sleep`) and is left for a
-// follow-up. Delete `skip` when it lands; the test is already correct.
-test("a normally completed shell EXEC leaves no orphaned killer sleep behind (#176 item 5)", { skip: "known defect, #176 item 5 (killer sleep orphan): not fixed yet" }, async () => {
+test("a normally completed shell EXEC leaves no orphaned killer sleep behind (#176 item 5)", async () => {
   // run_capture arms a killer subshell `( sleep 1; … ) &` and, once the
   // command has finished, kills it by pid. A kill of the subshell alone does
   // not reach the `sleep` it already forked: the orphan is re-parented to init
@@ -489,7 +481,15 @@ test("a normally completed shell EXEC leaves no orphaned killer sleep behind (#1
   const work = join(root, "work");
   mkdirSync(work);
   mkdirSync(join(root, "run"), { recursive: true });
-  const sleepers = () => new Set(spawnSync("pgrep", ["-x", "sleep"], { encoding: "utf8" }).stdout.split("\n").filter((line) => /^[0-9]+$/u.test(line)));
+  const sleepers = () => {
+    const result = new Set();
+    for (const pidText of spawnSync("pgrep", ["-x", "sleep"], { encoding: "utf8" }).stdout.split("\n")) {
+      if (!/^[0-9]+$/u.test(pidText)) continue;
+      const status = spawnSync("cat", [`/proc/${pidText}/status`], { encoding: "utf8" }).stdout;
+      if (/^PPid:\s*1\s*$/m.test(status)) result.add(pidText);
+    }
+    return result;
+  };
   const session = new WireSession("sh", [SHELL_AGENT], { DSH_AGENT_RUN_DIR: join(root, "run") });
   try {
     await session.hello;

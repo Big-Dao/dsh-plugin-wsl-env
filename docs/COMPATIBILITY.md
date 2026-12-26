@@ -107,7 +107,7 @@ not, and `auto` prefers it. Install `findutils` only when pinning
 `agentBackend: shell` — the doctor decodes the failure and names that package.
 
 Dependencies used everywhere: `bash bubblewrap git nodejs` (node 20–26 all
-pass; the plugin's `engines` floor (`>=0.4.0-alpha.1`) applies to the harness host, not to probe
+pass; the plugin's `engines` floor (`>=0.4.0-alpha.2`) applies to the harness host, not to probe
 nodes). The probe runner per distro, from inside the distro:
 
 ```sh
@@ -125,7 +125,7 @@ its `distro:` key.
 
 Layer B is the default for new WSL workspaces and the target of the one-shot
 Layer A migration. It still requires the official
-`@deepseek-ai/dsh-client-ui-exec-host` bundle on the DSH 0.4.0-alpha.1 line
+`@deepseek-ai/dsh-client-ui-exec-host` bundle on the DSH 0.4.0-alpha.2 line
 (the plugin contributes the WSL transport, placeholder routes and guards, not
 the official generic execution-host rows). Without that bundle, new WSL
 workspaces stay on Layer A and no migration runs.

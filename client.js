@@ -5365,7 +5365,7 @@
           ensureMapping(id, typeof cwd === "string" ? cwd : void 0);
           const m = mappings.get(id);
           if (m !== void 0) {
-            byId[id] = { ...r, cwd: m.remoteCwd, projectionValues: { ...r.projectionValues ?? {}, workingDirectory: m.remoteCwd } };
+            byId[id] = { ...r, cwd: m.remoteCwd, localPath: r.cwd, projectionValues: { ...r.projectionValues ?? {}, workingDirectory: m.remoteCwd } };
             changed = true;
             continue;
           }
@@ -5526,54 +5526,103 @@
         if (platform.fetch === wrappedFetch) platform.fetch = originalFetch;
       });
     }
+    const isRemoteLocation = (target) => {
+      if (target === null || typeof target !== "object") return false;
+      const hostId = (
+        /** @type {Record<string, unknown>} */
+        target.hostId
+      );
+      return typeof hostId === "string" && hostId.length > 0;
+    };
+    const mapTargetToLocal = (m, target) => {
+      if (typeof target === "string") return remoteToLocalPath(m, target);
+      if (target === null || typeof target !== "object" || isRemoteLocation(target)) return target;
+      const record = (
+        /** @type {Record<string, unknown>} */
+        target
+      );
+      if (typeof record.path !== "string") return target;
+      return { ...record, path: remoteToLocalPath(m, record.path) };
+    };
+    const mapReadBytesOptions = (m, options2, remoteHost) => {
+      if (remoteHost || options2 === null || typeof options2 !== "object") return options2;
+      const record = (
+        /** @type {Record<string, unknown>} */
+        options2
+      );
+      if (typeof record.baseFile !== "string") return options2;
+      return { ...record, baseFile: remoteToLocalPath(m, record.baseFile) };
+    };
     const mapObject = (value, m, fn) => {
       if (typeof value === "string") return fn(m, value);
-      if (value !== null && typeof value === "object") {
-        let out = value;
-        for (const key of ["absolutePath", "path"]) {
-          const field = (
-            /** @type {Record<string, unknown>} */
-            value[key]
-          );
-          if (typeof field === "string") {
-            if (out === value) out = { ...value };
-            out[key] = fn(m, field);
-          }
-        }
+      if (value === null || typeof value !== "object") return value;
+      const record = (
+        /** @type {Record<string, unknown>} */
+        value
+      );
+      let out = record;
+      const clone = () => {
+        if (out === record) out = { ...record };
         return out;
+      };
+      for (const key of ["absolutePath", "path"]) {
+        const field = record[key];
+        if (typeof field === "string") clone()[key] = fn(m, field);
       }
-      return value;
+      if (record.ok === true && record.value !== null && typeof record.value === "object") {
+        const mappedValue = mapObject(record.value, m, fn);
+        if (mappedValue !== record.value) clone().value = mappedValue;
+      }
+      if (record.kind === "change" && record.change !== null && typeof record.change === "object") {
+        const mappedChange = mapObject(record.change, m, fn);
+        if (mappedChange !== record.change) clone().change = mappedChange;
+      }
+      return out;
     };
-    for (const name of ["stat", "read", "readBytes", "list"]) {
+    for (const name of ["stat", "read", "readBytes", "list", "search"]) {
       const original = Reflect.get(rawFiles, name);
       if (typeof original !== "function") continue;
-      const wrapped = async function(sessionId, path, ...rest) {
+      const wrapped = async function(sessionId, target, ...rest) {
+        if (isRemoteLocation(target)) return original.call(rawFiles, sessionId, target, ...rest);
         ensureMapping(sessionId);
         const waiting = pending.get(sessionId);
         if (waiting !== void 0) await waiting;
-        let p = path;
         const m = mappings.get(sessionId);
-        if (m !== void 0 && typeof path === "string") p = remoteToLocalPath(m, path);
-        const result = await original.call(rawFiles, sessionId, p, ...rest);
-        return m === void 0 ? result : mapObject(result, m, localToRemotePath);
+        if (m === void 0) return original.call(rawFiles, sessionId, target, ...rest);
+        const mappedTarget = mapTargetToLocal(m, target);
+        const nextRest = name === "readBytes" && rest.length > 0 ? [mapReadBytesOptions(m, rest[0], false), ...rest.slice(1)] : rest;
+        const result = await original.call(rawFiles, sessionId, mappedTarget, ...nextRest);
+        return mapObject(result, m, localToRemotePath);
       };
       d = replaceMethod(rawFiles, name, wrapped);
       if (d) disposers.push(d);
     }
     const originalChanges = Reflect.get(rawFiles, "changes");
     if (typeof originalChanges === "function") {
-      const wrappedChanges = async function* (sessionId, path, lifetime) {
+      const wrappedChanges = async function* (sessionId, target, lifetime) {
+        if (isRemoteLocation(target)) {
+          const stream2 = await originalChanges.call(rawFiles, sessionId, target, lifetime);
+          for await (const frame of stream2) yield frame;
+          return;
+        }
         ensureMapping(sessionId);
         const waiting = pending.get(sessionId);
         if (waiting !== void 0) await waiting;
         const m = mappings.get(sessionId);
-        const p = m && typeof path === "string" ? remoteToLocalPath(m, path) : path;
-        const stream = await originalChanges.call(rawFiles, sessionId, p, lifetime);
+        const mappedTarget = m === void 0 ? target : mapTargetToLocal(m, target);
+        const stream = await originalChanges.call(rawFiles, sessionId, mappedTarget, lifetime);
         for await (const frame of stream) yield m === void 0 ? frame : mapObject(frame, m, localToRemotePath);
       };
       d = replaceMethod(rawFiles, "changes", wrappedChanges);
       if (d) disposers.push(d);
     }
+    const hasHostQuery = (address) => {
+      const queryIndex = address.indexOf("?");
+      if (queryIndex === -1) return false;
+      const hashIndex = address.indexOf("#", queryIndex);
+      const query = hashIndex === -1 ? address.slice(queryIndex + 1) : address.slice(queryIndex + 1, hashIndex);
+      return query.split("&").some((part) => part.startsWith("host=") && part.length > 5);
+    };
     const rawResources = rawService(service(ctx, "resources"));
     const providers = rawResources === null || rawResources === void 0 ? void 0 : Reflect.get(rawResources, "providers");
     if (providers instanceof Map && providers.has("file")) {
@@ -5583,7 +5632,7 @@
         const wrappedProvider = { ...fileProvider, open: (address, openContext) => {
           const match = /^dsh-resource:\/\/file\/session\/([^/]+)\//u.exec(address);
           const stream = originalOpen.call(fileProvider, address, openContext);
-          if (match === null) return stream;
+          if (match === null || hasHostQuery(address)) return stream;
           let sessionId = match[1] ?? "";
           try {
             sessionId = decodeURIComponent(sessionId);
@@ -12937,7 +12986,24 @@
     return function WindowsPathsPreview(props) {
       const t = useTranslate(props.ctx);
       const [, setRevision] = useState(0);
+      const sessionRow = typeof props.useSessions === "function" ? props.useSessions((state) => state.byId?.[props.sessionId ?? ""]) : void 0;
+      const cwd = sessionRow?.cwd;
+      const localPath = sessionRow?.localPath;
+      let hostProjection;
+      if (typeof props.useProjection === "function") {
+        try {
+          hostProjection = props.useProjection("workingDirectoryHost");
+        } catch {
+          hostProjection = void 0;
+        }
+      }
+      const hostId = hostProjection !== null && typeof hostProjection === "object" ? (
+        /** @type {{ id?: unknown }} */
+        hostProjection.id
+      ) : void 0;
+      const isRemoteHost = typeof hostId === "string" && hostId.length > 0 || isRemoteWorkspacePlaceholderPath(cwd) || isRemoteWorkspacePlaceholderPath(localPath);
       useEffect(() => {
+        if (isRemoteHost) return void 0;
         let disposed = false;
         const unsubscribe = store.subscribe(() => {
           if (!disposed) setRevision((value) => value + 1);
@@ -12947,12 +13013,14 @@
           disposed = true;
           unsubscribe();
         };
-      }, []);
-      const cwd = typeof props.useSessions === "function" ? props.useSessions((state) => state.byId?.[props.sessionId ?? ""]?.cwd) : void 0;
+      }, [isRemoteHost]);
       const markdown = useMemo(() => closingTextBlocks(props.turn).map((block) => block.text ?? "").join("\n\n"), [props.turn]);
       const mappings = store.getSnapshot().mappings;
-      const links = useMemo(() => mappedMarkdownLinks(markdown, mappings, cwd), [markdown, mappings, cwd]);
-      if (links.length === 0) return null;
+      const links = useMemo(
+        () => isRemoteHost ? [] : mappedMarkdownLinks(markdown, mappings, cwd),
+        [isRemoteHost, markdown, mappings, cwd]
+      );
+      if (isRemoteHost || links.length === 0) return null;
       return h(
         "section",
         { style: styles2.root, "data-wsl-windows-paths": "", "aria-label": t("windowsPaths.title") },
@@ -13136,8 +13204,9 @@
               resolve: ({ sessionId }) => {
                 const t = makeT(ctx);
                 const snapshot = scope.sessions.list.getSnapshot();
-                const cwd = snapshot && snapshot.byId ? snapshot.byId[sessionId]?.cwd : void 0;
-                if (!isWslUnc(cwd) && !isRemoteWorkspacePlaceholderPath(cwd)) return [];
+                const entry = snapshot && snapshot.byId ? snapshot.byId[sessionId] : void 0;
+                const targetPath = isRemoteWorkspacePlaceholderPath(entry?.localPath) ? entry?.localPath : entry?.cwd;
+                if (!isWslUnc(targetPath) && !isRemoteWorkspacePlaceholderPath(targetPath)) return [];
                 return [{
                   id: "vscode",
                   label: t("menu.open"),
@@ -13146,7 +13215,7 @@
                     const answer = await fetch(OPEN_IN_APP_PATH, {
                       method: "POST",
                       headers: { "content-type": "application/json" },
-                      body: JSON.stringify({ path: cwd })
+                      body: JSON.stringify({ path: targetPath })
                     });
                     const body = (
                       /** @type {{ error?: string }} */

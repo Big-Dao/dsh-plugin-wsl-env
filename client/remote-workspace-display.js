@@ -170,7 +170,7 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
       const cwd = r.cwd;
       if (isRemoteWorkspacePlaceholderPath(cwd)) {
         ensureMapping(id, typeof cwd === "string" ? cwd : undefined); const m = mappings.get(id);
-        if (m !== undefined) { byId[id] = { ...r, cwd: m.remoteCwd, projectionValues: { ...(r.projectionValues ?? {}), workingDirectory: m.remoteCwd } }; changed = true; continue; }
+        if (m !== undefined) { byId[id] = { ...r, cwd: m.remoteCwd, localPath: r.cwd, projectionValues: { ...(r.projectionValues ?? {}), workingDirectory: m.remoteCwd } }; changed = true; continue; }
       }
       byId[id] = r;
     }
@@ -305,32 +305,118 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
     platform.fetch = /** @type {typeof fetch} */ (wrappedFetch);
     disposers.push(() => { if (platform.fetch === wrappedFetch) platform.fetch = originalFetch; });
   }
-  const mapObject = (/** @type {unknown} */ value, /** @type {Record<string,string>} */ m, /** @type {Function} */ fn) => {
-    if (typeof value === "string") return fn(m, value);
-    if (value !== null && typeof value === "object") { let out = value; for (const key of ["absolutePath", "path"]) { const field = /** @type {Record<string, unknown>} */ (value)[key]; if (typeof field === "string") { if (out === value) out = { ...value }; /** @type {Record<string, unknown>} */ (out)[key] = fn(m, field); } } return out; }
-    return value;
+  /**
+   * Detect an explicit `WorkspaceLocation` carrying a non-empty `hostId`.
+   * On DSH 0.4.0-alpha.2+, remote sessions address native POSIX paths directly
+   * with `hostId`, so the placeholder adapter must leave them untouched.
+   * @param {unknown} target - legacy string path or `WorkspaceLocation`.
+   * @returns {boolean} true when `target` names a remote execution host.
+   */
+  const isRemoteLocation = (target) => {
+    if (target === null || typeof target !== "object") return false;
+    const hostId = /** @type {Record<string, unknown>} */ (target).hostId;
+    return typeof hostId === "string" && hostId.length > 0;
   };
-  for (const name of ["stat", "read", "readBytes", "list"]) {
+  /**
+   * Map a legacy string path or local `WorkspaceLocation` to the placeholder path.
+   * @param {RemotePathMapping} m - session mapping.
+   * @param {unknown} target - legacy string path or `WorkspaceLocation`.
+   * @returns {unknown} translated target when local; original target otherwise.
+   */
+  const mapTargetToLocal = (m, target) => {
+    if (typeof target === "string") return remoteToLocalPath(m, target);
+    if (target === null || typeof target !== "object" || isRemoteLocation(target)) return target;
+    const record = /** @type {Record<string, unknown>} */ (target);
+    if (typeof record.path !== "string") return target;
+    return { ...record, path: remoteToLocalPath(m, record.path) };
+  };
+  /**
+   * Map `readBytes` `options.baseFile` when the target is not host-qualified.
+   * @param {RemotePathMapping} m - session mapping.
+   * @param {unknown} options - raw `readBytes` options argument.
+   * @param {boolean} remoteHost - true when `target.hostId` is non-empty.
+   * @returns {unknown} translated options object, or original value.
+   */
+  const mapReadBytesOptions = (m, options, remoteHost) => {
+    if (remoteHost || options === null || typeof options !== "object") return options;
+    const record = /** @type {Record<string, unknown>} */ (options);
+    if (typeof record.baseFile !== "string") return options;
+    return { ...record, baseFile: remoteToLocalPath(m, record.baseFile) };
+  };
+  /**
+   * Rewrite `absolutePath` / `path` fields on direct payloads, `RemoteResult`
+   * envelopes (`{ ok: true, value }`), and `WorkspaceFileWatchFrame` changes
+   * (`{ kind: "change", change }`).
+   * @param {unknown} value - raw RPC return value or watch frame.
+   * @param {RemotePathMapping} m - session mapping.
+   * @param {(mapping: RemotePathMapping, path: string) => string} fn - path mapper.
+   * @returns {unknown} mapped copy when any field changed, else original value.
+   */
+  const mapObject = (value, m, fn) => {
+    if (typeof value === "string") return fn(m, value);
+    if (value === null || typeof value !== "object") return value;
+    const record = /** @type {Record<string, unknown>} */ (value);
+    let out = record;
+    const clone = () => {
+      if (out === record) out = { ...record };
+      return out;
+    };
+    for (const key of ["absolutePath", "path"]) {
+      const field = record[key];
+      if (typeof field === "string") clone()[key] = fn(m, field);
+    }
+    if (record.ok === true && record.value !== null && typeof record.value === "object") {
+      const mappedValue = mapObject(record.value, m, fn);
+      if (mappedValue !== record.value) clone().value = mappedValue;
+    }
+    if (record.kind === "change" && record.change !== null && typeof record.change === "object") {
+      const mappedChange = mapObject(record.change, m, fn);
+      if (mappedChange !== record.change) clone().change = mappedChange;
+    }
+    return out;
+  };
+  for (const name of ["stat", "read", "readBytes", "list", "search"]) {
     const original = Reflect.get(rawFiles, name);
     if (typeof original !== "function") continue;
-    /** @param {string} sessionId @param {unknown} path @param {...unknown} rest */
-    const wrapped = async function (sessionId, path, ...rest) {
-      ensureMapping(sessionId); const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting; let p = path;
-      const m = mappings.get(sessionId); if (m !== undefined && typeof path === "string") p = remoteToLocalPath(m, path);
-      const result = await original.call(rawFiles, sessionId, p, ...rest);
-      return m === undefined ? result : mapObject(result, m, localToRemotePath);
+    /** @param {string} sessionId @param {unknown} target @param {...unknown} rest */
+    const wrapped = async function (sessionId, target, ...rest) {
+      if (isRemoteLocation(target)) return original.call(rawFiles, sessionId, target, ...rest);
+      ensureMapping(sessionId); const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting;
+      const m = mappings.get(sessionId);
+      if (m === undefined) return original.call(rawFiles, sessionId, target, ...rest);
+      const mappedTarget = mapTargetToLocal(m, target);
+      const nextRest = name === "readBytes" && rest.length > 0
+        ? [mapReadBytesOptions(m, rest[0], false), ...rest.slice(1)]
+        : rest;
+      const result = await original.call(rawFiles, sessionId, mappedTarget, ...nextRest);
+      return mapObject(result, m, localToRemotePath);
     };
     d = replaceMethod(rawFiles, name, wrapped); if (d) disposers.push(d);
   }
   const originalChanges = Reflect.get(rawFiles, "changes");
   if (typeof originalChanges === "function") {
-    /** @param {string} sessionId @param {unknown} path @param {unknown} lifetime */
-    const wrappedChanges = async function* (sessionId, path, lifetime) {
-      ensureMapping(sessionId); const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting; const m = mappings.get(sessionId); const p = m && typeof path === "string" ? remoteToLocalPath(m, path) : path; const stream = await originalChanges.call(rawFiles, sessionId, p, lifetime);
+    /** @param {string} sessionId @param {unknown} target @param {unknown} lifetime */
+    const wrappedChanges = async function* (sessionId, target, lifetime) {
+      if (isRemoteLocation(target)) {
+        const stream = await originalChanges.call(rawFiles, sessionId, target, lifetime);
+        for await (const frame of stream) yield frame;
+        return;
+      }
+      ensureMapping(sessionId); const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting;
+      const m = mappings.get(sessionId);
+      const mappedTarget = m === undefined ? target : mapTargetToLocal(m, target);
+      const stream = await originalChanges.call(rawFiles, sessionId, mappedTarget, lifetime);
       for await (const frame of stream) yield m === undefined ? frame : mapObject(frame, m, localToRemotePath);
     };
     d = replaceMethod(rawFiles, "changes", wrappedChanges); if (d) disposers.push(d);
   }
+  const hasHostQuery = (/** @type {string} */ address) => {
+    const queryIndex = address.indexOf("?");
+    if (queryIndex === -1) return false;
+    const hashIndex = address.indexOf("#", queryIndex);
+    const query = hashIndex === -1 ? address.slice(queryIndex + 1) : address.slice(queryIndex + 1, hashIndex);
+    return query.split("&").some((part) => part.startsWith("host=") && part.length > 5);
+  };
   // Preview tabs consume a separate `file` resource provider that may have
   // captured the original stat accessor before this adapter installed. Wrap
   // its metadata stream locally; Host processPath and Session cwd stay on the
@@ -344,7 +430,7 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
       const wrappedProvider = { ...fileProvider, open: (/** @type {string} */ address, /** @type {unknown} */ openContext) => {
         const match = /^dsh-resource:\/\/file\/session\/([^/]+)\//u.exec(address);
         const stream = originalOpen.call(fileProvider, address, openContext);
-        if (match === null) return stream;
+        if (match === null || hasHostQuery(address)) return stream;
         let sessionId = match[1] ?? "";
         try {
           sessionId = decodeURIComponent(sessionId);

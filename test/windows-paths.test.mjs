@@ -530,7 +530,7 @@ test("apply keeps a faulty prompt or route registration from breaking the row", 
   await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
-test("Layer B remote-workspace placeholder sessions receive mapped-drive prompt guidance", async () => {
+test("Layer B placeholder and remote-host sessions omit mapped-drive prompt guidance", async () => {
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -547,9 +547,19 @@ test("Layer B remote-workspace placeholder sessions receive mapped-drive prompt 
     /** @type {any[]} */
     const contexts = [];
     const systemPrompt = { context: (/** @type {any} */ entry) => { contexts.push(entry); }, getContextOrder: () => 150 };
-    const agent = {
+    const placeholderAgent = {
       session: { header: { cwd: placeholder } },
       ctx: { inject: (/** @type {readonly string[]} */ _deps, /** @type {(scope: any) => void} */ callback) => { callback({ systemPrompt }); } },
+    };
+    const remoteHostSession = { header: { cwd: CWD } };
+    const remoteHostAgent = {
+      session: remoteHostSession,
+      ctx: {
+        get: (/** @type {string} */ name) => name === "workingDirectory"
+          ? { host: (/** @type {unknown} */ target) => target === remoteHostSession ? { id: "wsl-Ubuntu-24.04" } : undefined }
+          : undefined,
+        inject: (/** @type {readonly string[]} */ _deps, /** @type {(scope: any) => void} */ callback) => { callback({ systemPrompt }); },
+      },
     };
     /** @type {(payload: unknown) => unknown} */
     let created = () => undefined;
@@ -558,11 +568,56 @@ test("Layer B remote-workspace placeholder sessions receive mapped-drive prompt 
       get: (name) => name === "agents" ? { list: () => [] } : undefined,
       on: (_event, listener) => { created = listener; return () => {}; },
     }, { enabled: true, remoteWorkspaceStore: store }, { cache });
-    created({ agent });
+    created({ agent: placeholderAgent });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(contexts.length, 0, "Layer B placeholder cwd does not install mapped-drive prompt guidance");
+
+    created({ agent: remoteHostAgent });
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(contexts.length, 1);
-    assert.match(contexts[0].text(), /Windows drive Z: is mapped to the root of WSL distribution Ubuntu-24\.04/);
+    assert.equal(contexts[0].text(), "", "active workingDirectoryHost suppresses mapped-drive guidance");
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("preview strip suppresses fetching and rendering on remote-host and Layer B placeholder sessions", async () => {
+  let calls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = /** @type {any} */ (async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ checkedAt: 42, mappings: [Z] }), { status: 200 });
+  });
+  try {
+    /** @type {Array<() => any>} */
+    const effects = [];
+    const react = /** @type {any} */ ({
+      createElement(/** @type {any} */ type, /** @type {any} */ props, /** @type {any[]} */ ...children) { return { type, props: { ...(props ?? {}), children } }; },
+      useState(/** @type {any} */ initial) { return [typeof initial === "function" ? initial() : initial, () => {}]; },
+      useEffect(/** @type {() => any} */ effect) { effects.push(effect); },
+    });
+    const Preview = createWindowsPathsPreview(react, { useTranslate: () => (/** @type {string} */ key) => key });
+    const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+    const turn = { data: { get: (/** @type {string} */ key) => key === "turn-tail" ? { closing: { blocks: [{ kind: "text", text: `见 [文档](<${FILE}>)` }] } } : undefined } };
+    const baseProps = { ctx: /** @type {any} */ ({}), sessionId: "s1", turn, openFile: () => {} };
+
+    assert.equal(Preview({
+      ...baseProps,
+      useSessions: (/** @type {(state: any) => any} */ select) => select({ byId: { s1: { cwd: "/home/alice/proj" } } }),
+      useProjection: (/** @type {string} */ name) => name === "workingDirectoryHost" ? { id: "wsl-Ubuntu-24.04" } : undefined,
+    }), null);
+    assert.equal(Preview({
+      ...baseProps,
+      useSessions: (/** @type {(state: any) => any} */ select) => select({ byId: { s1: { cwd: "/home/alice/proj", localPath: placeholder } } }),
+      useProjection: () => { throw new Error("projection missing"); },
+    }), null);
+    for (const effect of effects) {
+      const cleanup = effect();
+      if (typeof cleanup === "function") cleanup();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(calls, 0, "remote sessions must not fetch mapped-drive views");
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });

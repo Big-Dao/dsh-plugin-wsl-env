@@ -558,6 +558,71 @@ refused by the compatibility check.
   associated-key, workspace-environment, workspace-client-environments and
   directory-picker slot items above.
 
+## 0.4.0-alpha.2 pin bump (2026-12-26)
+
+The dev pins moved to `0.4.0-alpha.2`; the exact vendor pins are Cordis
+`4.2.2-alpha.4`, cordis-plugin-include/loader `1.2.2-alpha.4` and Schemastery
+`3.20.2-alpha.4` (`dsh-fs@0.4.0-alpha.2` declares peer `@deepseek-ai/cordis:
+~4.2.2-alpha.4`). `engines.dsh` and every `@deepseek-ai/dsh-*`
+`peerDependencies` floor moved to `>=0.4.0-alpha.2`. The npm `alpha` tag for
+`dsh-web-app` is `0.4.0-alpha.2`, while some individual `@deepseek-ai/dsh-*`
+packages already publish `0.4.0-alpha.3`; pins stay exact on `0.4.0-alpha.2`.
+
+- **Preset & manifest**: `test/fixtures/standard.patch.dsh-0.4.0-alpha.2.yml`
+  is byte-identical to `0.4.0-alpha.1` (sha256
+  `9319099c4137596bee93ce923f8b87ccb5144d99ebdd8c72748cd8b70c834358`), so
+  `preset-wsl` and `preset-wsl-exec-host` needed no row changes.
+  `dsh-web-app@0.4.0-alpha.2` adds `@deepseek-ai/dsh-client-commands` and
+  `@deepseek-ai/dsh-client-input-trigger`; `base/cordis.patch.yml` adds
+  `session-search-sqlite` (`warmup: false`), and `web-app/cordis.patch.yml`
+  flips `warmup: true` and mounts `input-trigger` and `client-commands`.
+- **Source adaptations**:
+  - `explicit-hostid-workspace-files` (PR #10893): `remote:workspaceFiles`
+    RPCs take `location: WorkspaceLocation` (`{ path, hostId? }`),
+    `WorkspaceFileScope` uses `roots`, and `dsh-resource://file/session/...`
+    encodes `?host=<hostId>`. `client/remote-workspace-display.js` preserves
+    `localPath` on rewritten `sessions.list` rows, passes non-empty `hostId`
+    targets and `?host=` resource URLs straight through without calling
+    `/resolve`, wraps `search`, maps `readBytes` `options.baseFile`, and unwraps
+    `RemoteResult` / `WorkspaceFileWatchFrame` envelopes. `client/index.js`
+    (`wsl-env.openInVSCode`) reads `localPath` when it is a placeholder so
+    "Open in VS Code (WSL)" stays available. `src/windows-paths.ts` and
+    `client/windows-paths.js` suppress mapped-drive guidance and preview-strip
+    fetching on Layer B / `workingDirectoryHost` sessions (keeping
+    `remoteWorkspaceStore` in `Config` for profile compatibility).
+  - `subagent-fork-step` (PR #11034): local forks can inherit `turn/start`
+    and lock the child preset before the first completed turn;
+    `src/auto-preset.ts` skips subagents (`origin === "subagent"` or
+    `parentSession !== undefined`) in `consider(agent)`.
+  - `auditWorkspaceFilesContract` (seam registry row 15) guards the
+    `WorkspaceLocation`, 6 `@Remote` method signatures, `WorkspaceFileScope.roots`,
+    and `sessionFileAddress` `?host=` contract.
+- **Unchanged core seams**: `bash-local`, `fs-local/fsio.ts`,
+  `client/connection`, `session-controller/src/agent.ts`, `subprocess`,
+  `exec-host-policy`, `client-ui-exec-host`, `file-reference-local`, and all 9
+  `EXEC_HOST_BOUND_SOURCES` tool files are unchanged between
+  `dsh-v0.4.0-alpha.1` and `dsh-v0.4.0-alpha.2`. `dsh-util-file-operations`
+  adds `byteRange` (additive; the replicated text/edit dialect is untouched).
+- **Reviewed upgrade guides (15 added to `REVIEWED_UPGRADE_GUIDES`)**:
+
+| Guide | Verdict |
+|---|---|
+| `v0.4.0-alpha.1/compaction-pressure-trigger` | No surface: presets keep `compaction-basic`. |
+| `v0.4.0-alpha.2/agent-loop-create` | No surface: no `agentLoop.create` call. |
+| `v0.4.0-alpha.2/client-commands` | No surface: shipped by web bundle; plugin uses host `ctx.commands.register`. |
+| `v0.4.0-alpha.2/conversation-scroll-marks` | No surface: no `conversation.view` or scroll-mark usage. |
+| `v0.4.0-alpha.2/cordis-std-timer` | No surface: zero `timer` / `ctx.timer` / `ctx.timeout` / `ctx.interval` usage. |
+| `v0.4.0-alpha.2/cua-helper-build` | No surface: no `dsh-cua` usage. |
+| `v0.4.0-alpha.2/explicit-hostid-workspace-files` | Adapted in `client/remote-workspace-display.js`, `client/index.js`, `src/windows-paths.ts`, `client/windows-paths.js`, and audited by `auditWorkspaceFilesContract`. |
+| `v0.4.0-alpha.2/forge-service-domains` | No surface: no `ctx.forge` or `ForgeProvider` usage. |
+| `v0.4.0-alpha.2/input-trigger` | No surface: shipped by web bundle; no custom composition or imports. |
+| `v0.4.0-alpha.2/ptc-remove-execution-mode` | No surface: no `executionMode` / `scriptPersistence` / `replScoped` usage. |
+| `v0.4.0-alpha.2/session-search-remote-stream` | No surface: no `remote.session.search` usage. |
+| `v0.4.0-alpha.2/session-search-service` | No surface: no `openAt` override; `sessionQuery.listSessions` preserved. |
+| `v0.4.0-alpha.2/subagent-fork-step` | Adapted: `src/auto-preset.ts` skips subagents in `consider(agent)`. |
+| `v0.4.0-alpha.2/team-menu-default` | No surface: no `TeamService` or `dsh-agent-team` usage. |
+| `v0.4.0-alpha.2/workspace-session-stop-session-ids` | No surface: no `workspace/session-stop` listeners; cleanup uses `agent/disposed` / `session/disposed`. |
+
 
 ## Maintenance
 

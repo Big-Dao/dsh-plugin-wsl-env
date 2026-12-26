@@ -38,7 +38,7 @@
 
 `./<name>/locale/*.json` 子路径提供 Plugins 页面显示元数据及运行时消息目录；`./package.json` 导出包清单。
 
-可选 `environment-wsl` / `environment-wsl-config` 行依赖 `@deepseek-ai/dsh-exec-host`，因此这两行实际要求 DSH `>= 0.4.0-alpha.1`（清单中的 peer 下限与 `engines.dsh` 保持一致）。发行版内没有兼容 Node 时，provider 会安装 execution-host release 固定的 Node 24.22.3 到 `~/.cache/dsh-wsl/environment/node/`；设置 `bootstrapNode: false` 可要求使用发行版自带二进制。[`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml) 在这些 provider 上叠加官方 New Session 主机选择。
+可选 `environment-wsl` / `environment-wsl-config` 行依赖 `@deepseek-ai/dsh-exec-host`，因此这两行实际要求 DSH `>= 0.4.0-alpha.2`（清单中的 peer 下限与 `engines.dsh` 保持一致）。发行版内没有兼容 Node 时，provider 会安装 execution-host release 固定的 Node 24.22.3 到 `~/.cache/dsh-wsl/environment/node/`；设置 `bootstrapNode: false` 可要求使用发行版自带二进制。[`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml) 在这些 provider 上叠加官方 New Session 主机选择。
 
 稳定性说明：工具名称与错误码属于对外 API（见 [MIGRATION.zh.md](MIGRATION.zh.md)）；各运行时行的配置项定义见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
 

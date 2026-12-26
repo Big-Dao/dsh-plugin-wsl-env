@@ -76,7 +76,7 @@ test("manifest drift from the published tarball is reported", () => {
   assert.deepEqual(manifestProblems(line, manifest, publishedPackage, fixture), []);
   const stale = {
     ...manifest,
-    dependencies: { ...manifest.dependencies, "@deepseek-ai/dsh-workflow-ptc": "0.4.0-alpha.1" },
+    dependencies: { ...manifest.dependencies, "@deepseek-ai/dsh-workflow-ptc": "0.4.0-alpha.2" },
   };
   const problems = manifestProblems(line, stale, publishedPackage, fixture);
   assert.ok(

@@ -2687,6 +2687,84 @@ test("the browser display adapter shares one in-flight lookup and ignores an ans
   }
 });
 
+test("the browser display adapter handles WorkspaceLocation, hostId passthrough, search, baseFile, envelopes, and ?host= URLs", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["remoteEntry"],
+      remoteEntry: true,
+      resources: true,
+      desktopFiles: true,
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+      sessionProjections: { s1: { values: { workingDirectory: REMOTE_PLACEHOLDER } } },
+    });
+    const result = await page.evaluate(async () => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const services = e2e.getServices();
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const files = services["remote:workspaceFiles"];
+      const provider = services.resources.providers.get("file");
+      const resolveCount = () => e2e.records.fetches.filter((/** @type {any} */ entry) => entry.url === "/api/wsl-env/remote-workspaces/resolve").length;
+
+      // Explicit hostId and ?host= bypass /resolve and path rewriting.
+      const hostLoc = { path: "/home/you/project/src/app.ts", hostId: "wsl-ubuntu" };
+      await files.stat("s1", hostLoc);
+      await files.readBytes("s1", hostLoc, { baseFile: "/home/you/project/README.md" });
+      await files.search("s1", hostLoc, { query: "app" });
+      const hostFrames = [];
+      for await (const frame of files.changes("s1", hostLoc)) hostFrames.push(frame);
+      const hostMeta = [];
+      for await (const frame of provider.open("dsh-resource://file/session/s1/src/app.ts?host=wsl-ubuntu", {})) hostMeta.push(frame);
+      const resolvesAfterHost = resolveCount();
+
+      // Now trigger mapping and exercise local WorkspaceLocation, baseFile, search, and missing-mapping passthrough.
+      await files.stat("unmapped", { path: "/home/you/project/src/app.ts" });
+      services.sessions.list.getSnapshot();
+      for (let i = 0; i < 100 && services.sessions.list.getSnapshot().byId.s1?.cwd !== "/home/you/project"; i += 1) await wait(10);
+      const localPathPreserved = services.sessions.list.getSnapshot().byId.s1?.localPath;
+      const localBytes = await files.readBytes("s1", { path: "" }, { baseFile: "/home/you/project/README.md" });
+      const plainBytes = await files.readBytes("s1", { path: "/home/you/project/a.bin" }, {});
+      const noPathObj = await files.search("s1", {}, { query: "app" });
+      const localSearch = await files.search("s1", { path: "/home/you/project/src" }, { query: "app" });
+      const localFrames = [];
+      for await (const frame of files.changes("s1", { path: "/home/you/project/watch" })) localFrames.push(frame);
+      const envStat = await files.stat("s1", { path: "/home/you/project/envelope.txt" });
+      const envFrames = [];
+      for await (const frame of files.changes("s1", { path: "/home/you/project/envelope.txt" })) envFrames.push(frame);
+      const calls = e2e.records.workspaceFileCalls.slice();
+      return {
+        resolvesAfterHost,
+        hostFrames,
+        hostMeta,
+        localPathPreserved,
+        localBytes,
+        plainBytes,
+        noPathObj,
+        localSearch,
+        localFrames,
+        envStat,
+        envFrames,
+        calls,
+      };
+    });
+    assert.equal(result.resolvesAfterHost, 0);
+    assert.equal(result.localPathPreserved, REMOTE_PLACEHOLDER);
+    assert.equal(result.hostFrames[0]?.absolutePath, "/home/you/project/src/app.ts");
+    assert.equal(result.hostMeta[0]?.value?.absolutePath, `${REMOTE_PLACEHOLDER}\\src\\app.ts`);
+    assert.deepEqual(result.localBytes, { path: "", bytes: [1, 2, 3] });
+    assert.deepEqual(result.plainBytes, { path: "/home/you/project/a.bin", bytes: [1, 2, 3] });
+    assert.deepEqual(result.noPathObj, { path: undefined, matches: [] });
+    assert.deepEqual(result.localSearch, { path: "/home/you/project/src", matches: [] });
+    assert.deepEqual(result.localFrames[0], { ok: true, absolutePath: "/home/you/project/watch" });
+    assert.deepEqual(result.envStat, { ok: true, value: { path: "/home/you/project/envelope.txt", absolutePath: "/home/you/project/envelope.txt", kind: "file" } });
+    assert.deepEqual(result.envFrames, [{ kind: "change", change: { path: "/home/you/project/envelope.txt", absolutePath: "/home/you/project/envelope.txt" } }]);
+    const baseFileCall = result.calls.find((/** @type {any} */ call) => call.method === "readBytes" && call.path?.path === "");
+    assert.equal(baseFileCall?.rest?.[0]?.baseFile, `${REMOTE_PLACEHOLDER}\\README.md`);
+  } finally {
+    await page.close();
+  }
+});
+
 test("the browser maps closing-reply WSL links through a detected Windows drive and opens the mapped path", async () => {
   const page = await open();
   try {

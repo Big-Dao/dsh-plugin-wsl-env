@@ -53,7 +53,12 @@
  *      workspaces, their marker store shape and /id.json fields stay aligned
  *      with this plugin's placeholder router, while exec-host-policy exposes
  *      setAllowedHosts/setCurrentHost/currentHost and fs-exec-host exposes
- *      ExecHostFiles.files(handle).
+ *      `ExecHostFiles.files(handle)`.
+ *  15. workspace-files location contract: `WorkspaceLocation` carries
+ *      `hostId?: string` and `path: string`, all six `@Remote` methods
+ *      (`read`, `readBytes`, `stat`, `changes`, `list`, `search`) accept
+ *      `location: WorkspaceLocation`, `WorkspaceFileScope` exposes `roots`, and
+ *      `sessionFileAddress` encodes `?host=<hostId>`.
  *
  *      The registry of every seam and its detector is docs/UPSTREAM-SEAMS.md;
  *      `lint:docs` (R9) checks that registry against this file's audits.
@@ -182,7 +187,22 @@ export const REVIEWED_UPGRADE_GUIDES = new Set([
   "v0.4.0-alpha.1/subagent-parent-options",
   "v0.4.0-alpha.1/workspace-client-environments",
   "v0.4.0-alpha.1/workspace-environment",
+  "v0.4.0-alpha.1/compaction-pressure-trigger",
   "v0.4.0-alpha.1/workspace-identity-by-id",
+  "v0.4.0-alpha.2/agent-loop-create",
+  "v0.4.0-alpha.2/client-commands",
+  "v0.4.0-alpha.2/conversation-scroll-marks",
+  "v0.4.0-alpha.2/cordis-std-timer",
+  "v0.4.0-alpha.2/cua-helper-build",
+  "v0.4.0-alpha.2/explicit-hostid-workspace-files",
+  "v0.4.0-alpha.2/forge-service-domains",
+  "v0.4.0-alpha.2/input-trigger",
+  "v0.4.0-alpha.2/ptc-remove-execution-mode",
+  "v0.4.0-alpha.2/session-search-remote-stream",
+  "v0.4.0-alpha.2/session-search-service",
+  "v0.4.0-alpha.2/subagent-fork-step",
+  "v0.4.0-alpha.2/team-menu-default",
+  "v0.4.0-alpha.2/workspace-session-stop-session-ids",
 ]);
 
 /** @typedef {Record<string, unknown>} Row */
@@ -687,6 +707,24 @@ export const REMOTE_WORKSPACE_CONTRACT_SOURCES = Object.freeze({
   policyService: "packages/experimental/exec-host-policy/src/service.ts",
   files: "packages/fs/fs-exec-host/src/index.ts",
 });
+
+/** Upstream sources behind the `workspaceFiles` explicit-host contract (audit 15). */
+export const WORKSPACE_FILES_CONTRACT_SOURCES = Object.freeze({
+  types: "packages/api/workspace-files/src/types.ts",
+  index: "packages/api/workspace-files/src/index.ts",
+  scopeAuth: "packages/api/workspace-files/src/scope-auth.ts",
+  fileAddress: "packages/util/workspace-path/src/file-address.ts",
+});
+
+/** The six `remote:workspaceFiles` RPC methods audited for `location: WorkspaceLocation`. */
+export const WORKSPACE_FILES_METHODS = Object.freeze([
+  "read",
+  "readBytes",
+  "stat",
+  "changes",
+  "list",
+  "search",
+]);
 
 /** Upstream source behind the `@` provider's base class (audit 13). */
 export const FILE_REFERENCE_SOURCES = Object.freeze({
@@ -1594,7 +1632,69 @@ export function auditFileReferenceContract(upstreamDir) {
 }
 
 /**
- * Run all fourteen upstream contract checks against `upstreamDir`.
+ * Audit 15 — the explicit-host `workspaceFiles` contract (0.4.0-alpha.2+).
+ *
+ * `client/remote-workspace-display.js` and `client/windows-paths.js` rely on
+ * `remote:workspaceFiles` addressing files by `WorkspaceLocation`
+ * (`{ path, hostId? }`), `WorkspaceFileScope` authorizing `roots`, and
+ * `sessionFileAddress` encoding `?host=<hostId>` on `dsh-resource://file/...`.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], methods: string[] }} the verdict and matching RPC methods.
+ */
+export function auditWorkspaceFilesContract(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @type {string[]} */
+  const methods = [];
+  const types = readUpstream(upstreamDir, errors, "auditWorkspaceFilesContract", WORKSPACE_FILES_CONTRACT_SOURCES.types);
+  const index = readUpstream(upstreamDir, errors, "auditWorkspaceFilesContract", WORKSPACE_FILES_CONTRACT_SOURCES.index);
+  const scopeAuth = readUpstream(upstreamDir, errors, "auditWorkspaceFilesContract", WORKSPACE_FILES_CONTRACT_SOURCES.scopeAuth);
+  const fileAddress = readUpstream(upstreamDir, errors, "auditWorkspaceFilesContract", WORKSPACE_FILES_CONTRACT_SOURCES.fileAddress);
+
+  if (types !== undefined) {
+    const locMatch = /export\s+interface\s+WorkspaceLocation\s*\{([^}]*)\}/u.exec(types);
+    if (locMatch === null) {
+      errors.push(`${WORKSPACE_FILES_CONTRACT_SOURCES.types}: WorkspaceLocation interface is missing; align client/remote-workspace-display.js`);
+    } else {
+      const body = locMatch[1] ?? "";
+      if (!/readonly\s+hostId\?:\s*string/u.test(body) || !/readonly\s+path:\s*string/u.test(body)) {
+        errors.push(`${WORKSPACE_FILES_CONTRACT_SOURCES.types}: WorkspaceLocation no longer declares readonly hostId?: string and readonly path: string`);
+      }
+    }
+  }
+  if (index !== undefined) {
+    for (const method of WORKSPACE_FILES_METHODS) {
+      const pattern = new RegExp(`@Remote(?:\\([^)]*\\))?\\s+async\\s+\\*?${method}\\s*\\([^)]*?location:\\s*WorkspaceLocation`, "u");
+      if (pattern.test(index)) methods.push(method);
+      else {
+        errors.push(
+          `${WORKSPACE_FILES_CONTRACT_SOURCES.index}: @Remote ${method} no longer accepts location: WorkspaceLocation; ` +
+            "align client/remote-workspace-display.js",
+        );
+      }
+    }
+  }
+  if (scopeAuth !== undefined) {
+    const scopeMatch = /export\s+interface\s+WorkspaceFileScope\s*\{([^}]*)\}/u.exec(scopeAuth);
+    if (scopeMatch === null || !/readonly\s+roots\s*:/u.test(scopeMatch[1] ?? "")) {
+      errors.push(`${WORKSPACE_FILES_CONTRACT_SOURCES.scopeAuth}: WorkspaceFileScope no longer exposes readonly roots`);
+    }
+  }
+  if (fileAddress !== undefined) {
+    const fnMatch = /export\s+function\s+sessionFileAddress\s*\([^)]*hostId\?:\s*string[^)]*\)/u.test(fileAddress);
+    if (!fnMatch || !/\?host=/u.test(fileAddress)) {
+      errors.push(
+        `${WORKSPACE_FILES_CONTRACT_SOURCES.fileAddress}: sessionFileAddress no longer accepts hostId?: string and encodes ?host=; ` +
+          "align client/remote-workspace-display.js",
+      );
+    }
+  }
+  return { errors, methods };
+}
+
+/**
+ * Run all fifteen upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
  * @returns {{
@@ -1613,6 +1713,7 @@ export function auditFileReferenceContract(upstreamDir) {
  *   envScrubMirror: { upstream: object, mirror: object | undefined },
  *   execHostSelection: { shape: string | undefined },
  *   remoteWorkspaceContract: { shape: "remote-workspaces" | "legacy", execHostFiles: boolean },
+ *   workspaceFilesContract: { methods: string[] },
  *   fileReferenceContract: { configKeys: string[] },
  *   presetDiffs: string[],
  *   upgrades: { total: number, unreviewed: string[], warnings: string[] },
@@ -1643,6 +1744,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const envScrubMirror = auditEnvScrubMirror(resolvedUpstream, pluginRoot);
   const execHostSelection = auditExecHostSelection(resolvedUpstream);
   const remoteWorkspaceContract = auditRemoteWorkspaceContract(resolvedUpstream);
+  const workspaceFilesContract = auditWorkspaceFilesContract(resolvedUpstream);
   const fileReferenceContract = auditFileReferenceContract(resolvedUpstream);
 
   const presetPath = join(resolvedUpstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
@@ -1663,6 +1765,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     ...envScrubMirror.errors,
     ...execHostSelection.errors,
     ...remoteWorkspaceContract.errors,
+    ...workspaceFilesContract.errors,
     ...fileReferenceContract.errors,
     ...presetDiffs.map((diff) => `preset parity: ${diff}`),
     ...(strictUpgrades ? upgrades.warnings : []),
@@ -1688,6 +1791,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     envScrubMirror: { upstream: envScrubMirror.upstream, mirror: envScrubMirror.mirror },
     execHostSelection: { shape: execHostSelection.shape },
     remoteWorkspaceContract: { shape: remoteWorkspaceContract.shape, execHostFiles: remoteWorkspaceContract.execHostFiles },
+    workspaceFilesContract: { methods: workspaceFilesContract.methods },
     fileReferenceContract: { configKeys: fileReferenceContract.configKeys },
     presetDiffs,
     upgrades,
@@ -1738,7 +1842,7 @@ export function main(argv) {
       `${label} upstream contract check against dsh ${result.upstreamVersion} (${result.upstreamDir})`,
     );
     console.log(
-      `  disabled rows checked: ${result.disabledRows.length}, client slots: ${result.clientContracts.slots.length}, external factories: ${result.clientContracts.externalFactories.length}, spawn seam: ${result.spawnSeam.upstreamArity ?? "?"}/${result.spawnSeam.pluginArity ?? "?"}, fsio mirror: ${result.fsioMirror.found.length}/${FSIO_MIRROR_EXPORTS.length}, exec-host tools: ${result.execHostTools.bound.length}/${Object.keys(EXEC_HOST_BOUND_SOURCES).length}, upgrade guides reviewed: ${result.upgrades.total - result.upgrades.unreviewed.length}/${result.upgrades.total}`,
+      `  disabled rows checked: ${result.disabledRows.length}, client slots: ${result.clientContracts.slots.length}, external factories: ${result.clientContracts.externalFactories.length}, spawn seam: ${result.spawnSeam.upstreamArity ?? "?"}/${result.spawnSeam.pluginArity ?? "?"}, fsio mirror: ${result.fsioMirror.found.length}/${FSIO_MIRROR_EXPORTS.length}, exec-host tools: ${result.execHostTools.bound.length}/${Object.keys(EXEC_HOST_BOUND_SOURCES).length}, workspaceFiles RPCs: ${result.workspaceFilesContract.methods.length}/${WORKSPACE_FILES_METHODS.length}, upgrade guides reviewed: ${result.upgrades.total - result.upgrades.unreviewed.length}/${result.upgrades.total}`,
     );
     for (const warning of result.warnings) console.log(`  WARN  ${warning}`);
     for (const error of result.errors) console.error(`  ERR   ${error}`);

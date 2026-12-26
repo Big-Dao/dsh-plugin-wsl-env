@@ -27,7 +27,7 @@ export interface WindowsPathsConfig {
     refreshMs?: number;
     /** Maximum time one Windows mapping probe may take. */
     probeTimeoutMs?: number;
-    /** Remote-workspace placeholder store for Layer B WSL sessions. */
+    /** Kept for profile config compatibility; 0.4.0-alpha.2 previews POSIX links natively on Layer B. */
     remoteWorkspaceStore?: string;
 }
 /** Validated row config. */

@@ -377,7 +377,7 @@
         enabled: true
         refreshMs: 5000
         probeTimeoutMs: 8000
-        # 远程占位仓库；非空时为远程 WSL 会话也注入映射盘预览提示。
+        # 兼容旧配置保留；0.4.0-alpha.2 起 Layer B 原生预览 POSIX 链接，不再注入映射盘提示。
         remoteWorkspaceStore: ''
 
     # Update check: on a slow timer (first check 2-10 minutes after boot, then
@@ -462,7 +462,7 @@
     - id: exec-host-workspace-guard
       name: dsh-plugin-wsl-env/exec-host-workspace-guard
 
-# Experimental Layer B preset: the 0.4.0-alpha.1 standard preset with a Linux bash tool.
+# Experimental Layer B preset: the 0.4.0-alpha.2 standard preset with a Linux bash tool.
 # Opt in only alongside the official exec-host bundle and WSL execution host.
 # Unlike preset-wsl, this preset contains NO plugin wsl-shell/wsl-fs/doctor
 # rows: host-bound file and bash tools execute through the selected WSL host.
@@ -613,7 +613,7 @@
     # Generated from the shipped standard preset so the embedded plan-mode
     # section and every nested group survive byte-for-byte: this copy is
     # `packages/bundle/web-app/presets/standard.patch.yml` of the
-    # `dsh-v0.4.0-alpha.1` source tree — the line the dev pins name — changed
+    # `dsh-v0.4.0-alpha.2` source tree — the line the dev pins name — changed
     # in exactly four ways:
     #   1. every shipped row mounts inside `wsl-env`, so the preset's tools see
     #      the distro's shell and fs (the realm is declared on the group);

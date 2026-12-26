@@ -9,16 +9,18 @@
  */
 
 import { WINDOWS_PATHS_PATH } from "./shared.js";
+import { isRemoteWorkspacePlaceholderPath } from "./preset-consent.js";
 import { mappedMarkdownLinks, parseWindowsPathView } from "./windows-link-model.js";
 
 /**
  * @typedef {import("../lib/windows-path-core.js").WslDriveMapping} WslDriveMapping
  * @typedef {{ checkedAt: number | null, mappings: WslDriveMapping[], error?: string }} WindowsPathView
  * @typedef {{ getSnapshot: () => WindowsPathView, subscribe: (listener: () => void) => () => void, ensure: (force?: boolean) => Promise<void> }} WindowsPathStore
- * @typedef {{ byId?: Record<string, { cwd?: string }> }} ClientSessionsView
+ * @typedef {{ cwd?: string, localPath?: string }} ClientSessionPathRow
+ * @typedef {{ byId?: Record<string, ClientSessionPathRow> }} ClientSessionsView
  * @typedef {{ data?: { get?: (key: string) => unknown } }} TurnLike
  * @typedef {{ kind?: string, text?: string }} AssistantTextBlock
- * @typedef {{ ctx: ClientServiceHost, sessionId?: string, useSessions?: (select: (state: ClientSessionsView) => string | undefined) => string | undefined, turn?: TurnLike, openFile: (path: string) => void }} TurnTailPreviewProps
+ * @typedef {{ ctx: ClientServiceHost, sessionId?: string, useSessions?: (select: (state: ClientSessionsView) => ClientSessionPathRow | undefined) => ClientSessionPathRow | undefined, useProjection?: (name: string) => unknown, turn?: TurnLike, openFile: (path: string) => void }} TurnTailPreviewProps
  */
 
 /** The local TTL in the browser; the Host cache applies its own refreshMs. */
@@ -225,7 +227,27 @@ export function createWindowsPathsPreview(react, { useTranslate }) {
   return function WindowsPathsPreview(props) {
     const t = useTranslate(props.ctx);
     const [, setRevision] = useState(0);
+    const sessionRow = typeof props.useSessions === "function"
+      ? props.useSessions((state) => state.byId?.[props.sessionId ?? ""])
+      : undefined;
+    const cwd = sessionRow?.cwd;
+    const localPath = sessionRow?.localPath;
+    let hostProjection;
+    if (typeof props.useProjection === "function") {
+      try {
+        hostProjection = props.useProjection("workingDirectoryHost");
+      } catch {
+        hostProjection = undefined;
+      }
+    }
+    const hostId = hostProjection !== null && typeof hostProjection === "object"
+      ? /** @type {{ id?: unknown }} */ (hostProjection).id
+      : undefined;
+    const isRemoteHost = (typeof hostId === "string" && hostId.length > 0)
+      || isRemoteWorkspacePlaceholderPath(cwd)
+      || isRemoteWorkspacePlaceholderPath(localPath);
     useEffect(() => {
+      if (isRemoteHost) return undefined;
       let disposed = false;
       const unsubscribe = store.subscribe(() => {
         if (!disposed) setRevision((value) => value + 1);
@@ -235,14 +257,14 @@ export function createWindowsPathsPreview(react, { useTranslate }) {
         disposed = true;
         unsubscribe();
       };
-    }, []);
-    const cwd = typeof props.useSessions === "function"
-      ? props.useSessions((state) => state.byId?.[props.sessionId ?? ""]?.cwd)
-      : undefined;
+    }, [isRemoteHost]);
     const markdown = useMemo(() => closingTextBlocks(props.turn).map((block) => block.text ?? "").join("\n\n"), [props.turn]);
     const mappings = store.getSnapshot().mappings;
-    const links = useMemo(() => mappedMarkdownLinks(markdown, mappings, cwd), [markdown, mappings, cwd]);
-    if (links.length === 0) return null;
+    const links = useMemo(
+      () => (isRemoteHost ? [] : mappedMarkdownLinks(markdown, mappings, cwd)),
+      [isRemoteHost, markdown, mappings, cwd],
+    );
+    if (isRemoteHost || links.length === 0) return null;
     return h(
       "section",
       { style: styles.root, "data-wsl-windows-paths": "", "aria-label": t("windowsPaths.title") },

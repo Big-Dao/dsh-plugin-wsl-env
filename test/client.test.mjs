@@ -151,7 +151,7 @@ const loadClient = () => {
 /**
  * A stand-in client root context: it runs every slot registration and every
  * service injection the module performs.
- * @param {{ sessions?: Record<string, { cwd?: string }>, snapshot?: { phase: string, items: Array<{ workspaceId: string, path: string }> }, services?: Record<string, unknown>, sessionList?: unknown, registerFactory?: boolean | ((options: any, component: any) => unknown), existingDirectoryBrowserFactory?: boolean, slotSnapshot?: (root?: string) => unknown[] }} [options] - session summaries, the workspace catalog, extra services (`remote.settings`, `remote.agentPresets`), the session-list snapshot the menu reads, optional Factory registration support, and optional slot snapshot reader.
+ * @param {{ sessions?: Record<string, { cwd?: string, localPath?: string }>, snapshot?: { phase: string, items: Array<{ workspaceId: string, path: string }> }, services?: Record<string, unknown>, sessionList?: unknown, registerFactory?: boolean | ((options: any, component: any) => unknown), existingDirectoryBrowserFactory?: boolean, slotSnapshot?: (root?: string) => unknown[] }} [options] - session summaries, the workspace catalog, extra services (`remote.settings`, `remote.agentPresets`), the session-list snapshot the menu reads, optional Factory registration support, and optional slot snapshot reader.
  * @returns {{ ctx: any, registrations: Array<{ spec: any, render: any }>, factories: Array<{ options: any, component: any }>, menus: any[], disposers: Array<() => void>, fireWorkspace: () => void }} the harness.
  */
 const makeCtx = ({ sessions = {}, snapshot = { phase: "loading", items: [] }, services: extraServices = {}, sessionList, registerFactory = false, existingDirectoryBrowserFactory = false, slotSnapshot } = {}) => {
@@ -2996,6 +2996,25 @@ test("session-header VS Code menu appears for Layer B placeholders and posts the
   const items = menu.resolve({ sessionId: "s1" });
   assert.equal(items.length, 1);
   assert.equal(items[0].id, "vscode");
+  await items[0].run();
+  assert.deepEqual(posted, [{ url: OPEN_IN_APP_PATH, body: JSON.stringify({ path: placeholder }) }]);
+});
+
+test("session-header VS Code menu prefers localPath when cwd is rewritten to native POSIX", async () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
+  /** @type {Array<{ url: string, body: string }>} */
+  const posted = [];
+  const harness = makeCtx({ sessions: { s1: { cwd: "/home/you/project", localPath: placeholder } } });
+  const { module: client, sandbox } = loadClient();
+  sandbox.fetch = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    posted.push({ url: String(url), body: String(init?.body ?? "") });
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  client.apply(harness.ctx);
+  const menu = harness.menus.find((entry) => entry.id === "wsl-env.openInVSCode");
+  assert.ok(menu !== undefined);
+  const items = menu.resolve({ sessionId: "s1" });
+  assert.equal(items.length, 1);
   await items[0].run();
   assert.deepEqual(posted, [{ url: OPEN_IN_APP_PATH, body: JSON.stringify({ path: placeholder }) }]);
 });

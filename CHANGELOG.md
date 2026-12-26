@@ -16,6 +16,13 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-27
+
+This minor release adapts the plugin to DSH 0.4.0-alpha.2 (raising the peer and
+engines.dsh floor to >=0.4.0-alpha.2), aligns Layer B remote file display and
+Windows-path previews with explicit hostId addressing, and ships sandbox,
+agent, GUI and workspace-migration hardening fixes.
+
 ### Changed
 
 - **DSH `0.4.0-alpha.2` compatibility line.** Dev pins, peer floors, and
@@ -147,6 +154,27 @@ were part of the record.
   `systemctl --user stop`. Verified on WSL with `test/probe/native-session.mjs`:
   with the flag, 2 of its 10 checks fail (the scope stays `active`, the
   background process survives); without it, all 10 pass.
+- **Hardened GUI preset-consent guards and policy-card persistence (#177).**
+  Strengthened consent checks and improved policy-card save/error handling so
+  failed policy reads or writes surface clearly instead of silently dropping
+  state (`a03f7022`).
+- **Removed `workspace-write` false refusals (#178).** Aligned sandbox grants,
+  path routing and subprocess confinement so legitimate writes inside
+  `workspace-write` sessions are no longer rejected spuriously (`0cf98c7b`).
+- **Closed remaining release, doctor, coverage-gate and remote-git edge gaps
+  (#179).** Tightened edge handling in `scripts/coverage-gate.mjs`,
+  `scripts/doctor/fixes.mjs`, `scripts/profile-preset.mjs` and
+  `src/remote-git.ts` (`b9691d79`).
+- **Aligned resident shell and native agent edge semantics (#180).** Synced
+  protocol and error-handling edge cases between `agent/wsl-agent.sh` and
+  `agent/native/crate/src/main.rs`, and refreshed reproducible `x86_64` and
+  `aarch64` native agent binaries (`53a7e54e`, `c6370210`).
+- **Restored missing Layer B migration placeholders.** Existing migration
+  records whose placeholder directories were deleted are recreated
+  automatically so migrated workspaces stay usable (`1d715395`).
+- **Kept the shell resident agent reachable in masked sessions.** Adjusted
+  `bwrap` mounts and session-runtime wiring so masked (`maskWindowsDrive` /
+  `denyReads`) session runtimes retain access to the shell agent (`ae925dcc`).
 
 ### Not fixed
 

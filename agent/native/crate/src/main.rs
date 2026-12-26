@@ -149,6 +149,10 @@ fn read_bounded<R: Read + AsRawFd>(mut reader: R, cap: usize, finished: Arc<Atom
                     *left -= n;
                 }
                 if cap == 0 {
+                    // Product contract: zero means unlimited. The host frame
+                    // ceiling (MAX_FRAME_BYTES) remains the transport hard wall;
+                    // this reader must not invent a smaller, inconsistent agent
+                    // limit or set `cut` for an unlimited stream.
                     buffer.extend_from_slice(&chunk[..n]);
                 } else if buffer.len() < cap {
                     // Once the budget is full the pipe is still DRAINED: a

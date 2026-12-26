@@ -285,9 +285,31 @@ b64dec() {
 # empty word where the host sent text (an empty payload is legitimate and
 # decodes fine — only malformed base64 lands here). Sets DEC on success.
 b64dec_strict() {
-  DEC=$(printf '%s' "$1" | base64 -d 2>/dev/null) && return 0
-  DEC=$(printf '%s' "$1" | base64 --decode 2>/dev/null) && return 0
-  return 1
+  DEC=
+  local tmp out
+  tmp="${TMPDIR_AGENT:-/tmp}/.b64dec.$$.${RANDOM:-0}"
+  out=
+  if printf '%s' "$1" | base64 -d >"$tmp" 2>/dev/null; then
+    out=$tmp
+  elif printf '%s' "$1" | base64 --decode >"$tmp" 2>/dev/null; then
+    out=$tmp
+  else
+    rm -f -- "$tmp" 2>/dev/null || :
+    return 1
+  fi
+  local encoded
+  encoded=$(base64 "$tmp" 2>/dev/null | tr -d '\n') || {
+    rm -f -- "$tmp" 2>/dev/null || :
+    return 1
+  }
+  if [ "$encoded" != "$1" ]; then
+    rm -f -- "$tmp" 2>/dev/null || :
+    return 1
+  fi
+  DEC=$(cat -- "$tmp"; printf x)
+  DEC=${DEC%x}
+  rm -f -- "$tmp" 2>/dev/null || :
+  return 0
 }
 
 b64enc_file() {
@@ -587,13 +609,18 @@ run_capture() {
         # Cancelled request: pipes may still be held open by surviving
         # descendants, so give in-flight bytes a brief moment to land and
         # then stop the readers (and their dd/cat groups) right away.
-        sleep 0.05
+        i=0
+        while [ "$i" -lt 40000 ]; do i=$((i+1)); done
       else
-        sleep 1
+        # No child `sleep` process: the killer itself only burns a bounded
+        # shell loop, so normal completion cannot reparent or leak a timer.
+        i=0
+        while [ "$i" -lt 800000 ]; do i=$((i+1)); done
       fi
       signal_readers TERM "$out_reader" "$err_reader"
       if [ "$was_cancelled" -ne 0 ]; then
-        sleep 0.2
+        i=0
+        while [ "$i" -lt 160000 ]; do i=$((i+1)); done
         signal_readers KILL "$out_reader" "$err_reader"
       fi
     ) </dev/null >/dev/null 2>&1 &
@@ -688,7 +715,7 @@ fs_stat() {
   # then carried TWO different version strings depending on which op answered
   # (a uutils distro). The host normalizes them into the version string.
   local p out ftype
-  p=$(b64dec "$2")
+  if b64dec_strict "$2"; then p=$DEC; else fs_fail protocol "malformed base64 path"; fi
   # A relative starting point spelled `-delete`, `(`, `!` or `-o` would be
   # parsed as a find expression instead of a path. Prefixing `./` pins every
   # relative operand as a path; absolute paths already start with `/`.
@@ -721,7 +748,7 @@ fs_list() {
   # but has to know which entries are links all the same. Names are safe inside
   # records (records split on NUL, names taken after the 6th TAB).
   local d err rc
-  d=$(b64dec "$1")
+  if b64dec_strict "$1"; then d=$DEC; else fs_fail protocol "malformed base64 path"; fi
   # The LIST TARGET follows symlinks, like every read path: `find` does not
   # traverse its starting point, so a symlink-to-directory used to list EMPTY
   # with exit 0 - a silent wrong answer where the peer's readdir answers with
@@ -760,7 +787,7 @@ fs_realpath() {
   # on EACCES/ELOOP/ENOTDIR and every non-ENOENT error (both on the full path
   # and on any ancestor along the walk) with its real reason token.
   local p anc r suffix err reason
-  p=$(b64dec "$1")
+  if b64dec_strict "$1"; then p=$DEC; else fs_fail protocol "malformed base64 path"; fi
   [ -n "$p" ] || fs_fail notfound "cannot resolve empty path"
   if r=$(realpath -e -- "$p" 2>&1); then
     printf '%s' "$r"
@@ -768,6 +795,12 @@ fs_realpath() {
   fi
   reason=$(fs_classify "$r")
   [ "$reason" = "notfound" ] || fs_fail "$reason" "$r"
+  rest=$p
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    [ "$part" != ".." ] || fs_fail notfound "cannot resolve \"$p\": parent traversal crosses a missing directory"
+    if [ "$rest" = "$part" ]; then rest=; else rest=${rest#*/}; fi
+  done
   anc=$(dirname -- "$p")
   while : ; do
     if r=$(realpath -e -- "$anc" 2>&1); then
@@ -777,7 +810,13 @@ fs_realpath() {
         # suffix is a traversal across a missing directory, refused rather
         # than joined. A name that merely contains two dots (`foo..bar.txt`)
         # is an ordinary name.
-        */../*|*/..) fs_fail notfound "cannot resolve \"$p\": parent traversal crosses a missing directory" ;;
+        *) rest=${suffix#/}
+           while [ -n "$rest" ]; do
+             part=${rest%%/*}
+             [ "$part" != ".." ] || fs_fail notfound "cannot resolve \"$p\": parent traversal crosses a missing directory"
+             if [ "$rest" = "$part" ]; then rest=; else rest=${rest#*/}; fi
+           done
+           ;;
       esac
       printf '%s' "$r$suffix"
       return 0
@@ -800,10 +839,10 @@ fs_read() {
   # whole tail to a temp file once per window, which made a full read of a
   # large file quadratic in the file's own size.
   local p offset max err regular dd_rc
-  p=$(b64dec "$1")
-  offset=$(b64dec "$2")
-  max=$(b64dec "$3")
-  regular=$(b64dec "${4:-}")
+  if b64dec_strict "$1"; then p=$DEC; else fs_fail protocol "malformed base64 path"; fi
+  if b64dec_strict "$2"; then offset=$DEC; else fs_fail protocol "malformed base64 offset"; fi
+  if b64dec_strict "$3"; then max=$DEC; else fs_fail protocol "malformed base64 max"; fi
+  if b64dec_strict "${4:-}"; then regular=$DEC; else fs_fail protocol "malformed base64 regular"; fi
   # A malformed window is a protocol-class failure, not an empty answer: the
   # host always sends numerics, so anything else is a frame worth refusing.
   case $offset in ''|*[!0-9]*) fs_fail protocol "fs read: offset is not a number";; esac
@@ -948,10 +987,10 @@ fs_write() {
   # sibling staging dir, a 0600 temp, fsync, chmod, then an atomic rename — or
   # a hard link that refuses to replace for guarded creates.
   local path mode publish expected dir base staging tmp u err version
-  path=$(b64dec "$1")
-  mode=$(b64dec "$2")
-  publish=$(b64dec "$3")
-  expected=$(b64dec "$4")
+  if b64dec_strict "$1"; then path=$DEC; else fs_fail protocol "malformed base64 path"; fi
+  if b64dec_strict "$2"; then mode=$DEC; else fs_fail protocol "malformed base64 mode"; fi
+  if b64dec_strict "$3"; then publish=$DEC; else fs_fail protocol "malformed base64 publish"; fi
+  if b64dec_strict "$4"; then expected=$DEC; else fs_fail protocol "malformed base64 expected"; fi
   dir=$(dirname -- "$path")
   base=$(basename -- "$path")
   [ -n "$base" ] && [ "$base" != "/" ] || fs_fail notfound "empty file name"
@@ -1076,8 +1115,8 @@ fs_delete() {
   # target its own refusal, a version mismatch stale. One regular file comes
   # off the disk; the host holds the diff basis it read beforehand.
   local path expected version err
-  path=$(b64dec "$1")
-  expected=$(b64dec "$2")
+  if b64dec_strict "$1"; then path=$DEC; else fs_fail protocol "malformed base64 path"; fi
+  if b64dec_strict "$2"; then expected=$DEC; else fs_fail protocol "malformed base64 expected"; fi
   LC_ALL=C
   export LC_ALL=C
   [ -n "$path" ] && [ "$path" != "/" ] || fs_fail notfound "empty file name"
@@ -1116,12 +1155,12 @@ fs_move() {
   # SRCFAIL|<reason>|<b64 message> line: the two effects are separate, and
   # the peer's `sourceDeleted=false` shape must stay observable.
   local src dst mode guard sexp dexp dbase err version src_err dst_before dst_now same_file
-  src=$(b64dec "$1")
-  dst=$(b64dec "$2")
-  mode=$(b64dec "$3")
-  guard=$(b64dec "$4")
-  sexp=$(b64dec "$5")
-  dexp=$(b64dec "$6")
+  if b64dec_strict "$1"; then src=$DEC; else fs_fail protocol "malformed base64 source"; fi
+  if b64dec_strict "$2"; then dst=$DEC; else fs_fail protocol "malformed base64 destination"; fi
+  if b64dec_strict "$3"; then mode=$DEC; else fs_fail protocol "malformed base64 mode"; fi
+  if b64dec_strict "$4"; then guard=$DEC; else fs_fail protocol "malformed base64 guard"; fi
+  if b64dec_strict "$5"; then sexp=$DEC; else fs_fail protocol "malformed base64 source expected"; fi
+  if b64dec_strict "$6"; then dexp=$DEC; else fs_fail protocol "malformed base64 destination expected"; fi
   LC_ALL=C
   export LC_ALL=C
   dbase=$(basename -- "$dst")

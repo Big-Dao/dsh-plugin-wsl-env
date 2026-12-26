@@ -630,6 +630,8 @@ checks.push(["realpath resolves a symlinked identity and walks a missing suffix"
     const missing = await agent.call("realpath", [join(dir, "nope", "child.txt")]);
     assert.equal(missing.exitCode, 0);
     assert.equal(missing.stdout.toString("utf8"), join(dir, "nope", "child.txt"), "missing suffix rides the nearest real ancestor");
+    const leadingDotDot = await agent.call("realpath", [`${dir}/../missing.txt`]);
+    assert.equal(leadingDotDot.exitCode, 1, "a missing leading .. traversal is refused instead of joined lexically");
   } finally {
     await agent.close();
   }
@@ -928,6 +930,25 @@ checks.push(["the lease watchdog does not hold the protocol pipes after exit", a
     child.stdout.destroy();
     child.stderr.destroy();
     child.kill("SIGKILL");
+  }
+}]);
+
+checks.push(["a malformed single-FS path is rejected instead of decoded to empty", async () => {
+  if (!POSIX) return;
+  const agent = new Harness();
+  try {
+    await agent.hello();
+    const id = `malformed-${agent.n++}`;
+    agent.child.stdin.write(`FS|${id}|stat|30|1\n%%%not-valid-base64%%%\n`);
+    for (;;) {
+      const line = await agent.nextLine();
+      if (line.startsWith(`FSERR|${id}|protocol|`)) break;
+      if (line.startsWith(`ERR|${id}|`) || line.startsWith(`RES|${id}|`)) {
+        assert.fail(`malformed FS path did not fail protocol-closed: ${line}`);
+      }
+    }
+  } finally {
+    await agent.close();
   }
 }]);
 

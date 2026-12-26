@@ -623,6 +623,19 @@ packages already publish `0.4.0-alpha.3`; pins stay exact on `0.4.0-alpha.2`.
 | `v0.4.0-alpha.2/team-menu-default` | No surface: no `TeamService` or `dsh-agent-team` usage. |
 | `v0.4.0-alpha.2/workspace-session-stop-session-ids` | No surface: no `workspace/session-stop` listeners; cleanup uses `agent/disposed` / `session/disposed`. |
 
+## 0.4.0-rc.1 pin bump (2026-12-27)
+
+The dev pins moved across `0.4.0-alpha.3` (45 commits) and `0.4.0-rc.1` (8 commits) to `0.4.0-rc.1`; the exact vendor pins moved to stable Cordis `4.3.0`, `cordis-plugin-include`/`loader` `1.3.0`, Schemastery `3.21.0` and transitive `cosmokit` `1.11.0` (`dsh-fs@0.4.0-rc.1` declares peer `@deepseek-ai/cordis: ~4.3.0`). `engines.dsh` and every `@deepseek-ai/dsh-*` `peerDependencies` floor moved to `>=0.4.0-rc.1`, which matches the npm `next` tag (`alpha` is `0.4.0-alpha.3` and `latest` is `0.3.0-rc.5`). On the official CDN, `deepseek-harness-0.4.0-rc.1-win-x64.exe` is served on the `stable` channel (so `release.yml` switches `DSH_OFFICIAL_HARNESS_CHANNEL` back from `develop` to `stable`).
+
+- **Preset & manifest**: `packages/bundle/base/cordis.patch.yml`, `packages/bundle/web-app/cordis.patch.yml`, and `test/fixtures/standard.patch.dsh-0.4.0-rc.1.yml` are byte-identical to `0.4.0-alpha.2` (preset sha256 `9319099c4137596bee93ce923f8b87ccb5144d99ebdd8c72748cd8b70c834358`). `dsh-web-app@0.4.0-rc.1` keeps the exact same 175 dependencies (only version strings and `schemastery: ~3.21.0` moved).
+- **Seams & source changes**: 0 of the 21 audited upstream seam files (`bash-local`, `fs-local/fsio.ts`, `fs-exec-host`, `util/file-operations`, `client/connection`, `session-controller`, `subprocess`, `exec-host-policy`, `client-ui-exec-host`, `file-reference-local`, `workspace-files`, `workspace-path/file-address`, `slot-catalog`) changed blob SHA between `dsh-v0.4.0-alpha.2` and `dsh-v0.4.0-rc.1`. No `src/` or `client/` runtime changes were required.
+- **Reviewed upgrade guides (2 added to `REVIEWED_UPGRADE_GUIDES`)**:
+
+| Guide | Verdict |
+|---|---|
+| `v0.4.0-alpha.2/transcript-width-variables` | No surface: plugin only reads `--dsh-composer-card-max-width` in `client/ui.js` (`accessBanner`), which renders in `conversation.input.dock` outside the Chat transcript message column. |
+| `v0.4.0-alpha.3/llm-type-map-declarations` | No surface: zero `declare module '@deepseek-ai/dsh-llm'` or `MessageSourceMap` / `ContentBlockMap` / `FinishReasonMap` / `ModelModalityMap` declarations in `src/`, `client/`, `test/`, or `scripts/`. |
+
 
 ## Maintenance
 

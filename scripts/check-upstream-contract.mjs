@@ -202,7 +202,9 @@ export const REVIEWED_UPGRADE_GUIDES = new Set([
   "v0.4.0-alpha.2/session-search-service",
   "v0.4.0-alpha.2/subagent-fork-step",
   "v0.4.0-alpha.2/team-menu-default",
+  "v0.4.0-alpha.2/transcript-width-variables",
   "v0.4.0-alpha.2/workspace-session-stop-session-ids",
+  "v0.4.0-alpha.3/llm-type-map-declarations",
 ]);
 
 /** @typedef {Record<string, unknown>} Row */

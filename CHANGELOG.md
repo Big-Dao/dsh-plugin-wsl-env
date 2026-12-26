@@ -16,6 +16,22 @@ were part of the record.
 
 ## [Unreleased]
 
+### Changed
+
+- **DSH `0.4.0-rc.1` compatibility line (covering `0.4.0-alpha.3` and `0.4.0-rc.1`).**
+  Dev pins, peer floors, and `engines.dsh` move to `0.4.0-rc.1` (vendor pins:
+  Cordis `4.3.0`, `cordis-plugin-include`/`loader` `1.3.0`, Schemastery
+  `3.21.0`). npm `next` now names `0.4.0-rc.1` (while `alpha` is
+  `0.4.0-alpha.3` and `latest` is `0.3.0-rc.5`), and `release.yml` switches
+  `DSH_OFFICIAL_HARNESS_CHANNEL` back to `stable` (where the `0.4.0-rc.1`
+  installer is published). `test/fixtures/` moves to `dsh-web-app@0.4.0-rc.1`
+  (`standard.patch.yml` and bundle patches are byte-identical to
+  `0.4.0-alpha.2`, 0/21 seam source files changed, and no `src/` or `client/`
+  runtime changes were required). The two newly reviewed upgrade guides
+  (`v0.4.0-alpha.2/transcript-width-variables`,
+  `v0.4.0-alpha.3/llm-type-map-declarations`) are added to
+  `REVIEWED_UPGRADE_GUIDES`.
+
 ## [0.43.0] - 2026-12-27
 
 This minor release adapts the plugin to DSH 0.4.0-alpha.2 (raising the peer and

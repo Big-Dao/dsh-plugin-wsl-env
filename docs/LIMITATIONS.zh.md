@@ -430,7 +430,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 
 ## Layer B 远程工作区
 
-- 当前 pin 为 `0.4.0-alpha.2`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
+- 当前 pin 为 `0.4.0-rc.1`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
   Layer A 工作区迁移的目标；它仍需要启用官方
   `@deepseek-ai/dsh-client-ui-exec-host` bundle 来提供 `exec-host` 注册表与
   `tool-exec-host` / `exec-host-policy` 路由；插件只补充 WSL provider、占位
@@ -500,9 +500,9 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   绑定 `wsl-ubuntu` 的会话中会被拒绝，模型应使用 bound `bash`、host-bound 文件
   工具或已桥接的终端工具。模式菜单仍可能显示其他预设，插件客户端会把占位工作区
   的创建/选择重定向到 Layer B preset；把不适用选项从 UI 隐藏仍是待办。
-- **已在 DSH `0.4.0-alpha.2` 上接通的 Layer B 能力**：
+- **已在 DSH `0.4.0-rc.1` 上接通的 Layer B 能力**：
   - 后台命令与任务管理（`bash run_in_background` + `tool-jobs`）、子代理执行主机
-    继承（`subagent` / `subagent_fork`）由上游 `0.4.0-alpha.2` 原生支持；
+    继承（`subagent` / `subagent_fork`）由上游 `0.4.0-rc.1` 原生支持；
   - `wsl_doctor` 已声明 `host: "independent"` 并随 `preset-wsl-exec-host` 挂载；
   - `present` 与 `document_render` 通过 `run-code-guard` 在 WSL 执行主机上提升为
     `host: "independent"` 并经由路由后的 `ctx.fs` 读取（非 WSL `ssh-*` 执行主机

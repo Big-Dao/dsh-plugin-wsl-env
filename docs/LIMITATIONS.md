@@ -667,7 +667,7 @@ directories proceed.
 
 ## Layer B remote workspaces
 
-- The pin is `0.4.0-alpha.2`. Layer B is the default for new WSL workspaces and
+- The pin is `0.4.0-rc.1`. Layer B is the default for new WSL workspaces and
   the target of the one-shot Layer A workspace migration; it still requires
   enabling the official `@deepseek-ai/dsh-client-ui-exec-host` bundle, which
   provides the `exec-host` registry and the `tool-exec-host` /
@@ -769,10 +769,10 @@ directories proceed.
   bridged terminal tools. The mode menu may still show other presets; client
   guards redirect placeholder-workspace creation/selection to the Layer B
   preset. Hiding inapplicable choices from the UI remains pending.
-- **Layer B capabilities wired on DSH `0.4.0-alpha.2`**:
+- **Layer B capabilities wired on DSH `0.4.0-rc.1`**:
   - Background commands and job management (`bash run_in_background` +
     `tool-jobs`) and subagent execution-host inheritance (`subagent` /
-    `subagent_fork`) are supported natively by upstream `0.4.0-alpha.2`;
+    `subagent_fork`) are supported natively by upstream `0.4.0-rc.1`;
   - `wsl_doctor` declares `host: "independent"` and ships inside
     `preset-wsl-exec-host`;
   - `present` and `document_render` are promoted to `host: "independent"` for

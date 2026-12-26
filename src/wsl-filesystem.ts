@@ -377,7 +377,7 @@ export class WslFileSystem extends LocalFileSystem {
    * @returns the agent for that distro.
    */
   async publicationAgentFor(distro: string): Promise<WslAgent> {
-    if (this.resolvedDistro.length > 0 && distro === this.resolvedDistro) return this.publicationAgent();
+    if (this.resolvedDistro.length > 0 && distro.toLowerCase() === this.resolvedDistro.toLowerCase()) return this.publicationAgent();
     const cached = this.agentInstances.get(distro);
     if (cached !== undefined) return cached;
     const agent = sharedAgent(distro, this.wslConfig.wslPath);
@@ -414,7 +414,7 @@ export class WslFileSystem extends LocalFileSystem {
    * @returns the substrate for that distro.
    */
   async agentSubstrateFor(distro: string): Promise<AgentSubstrate> {
-    if (this.resolvedDistro.length > 0 && distro === this.resolvedDistro) return this.agentSubstrate();
+    if (this.resolvedDistro.length > 0 && distro.toLowerCase() === this.resolvedDistro.toLowerCase()) return this.agentSubstrate();
     const cached = this.agentSubstrates.get(distro);
     if (cached !== undefined) return cached;
     const config = this.wslConfig;

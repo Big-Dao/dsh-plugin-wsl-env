@@ -136,6 +136,11 @@ await check("the check argv carries the script and the roots", () => {
   assert.deepEqual(argv.slice(8), ["/home/andy/.npm"]);
 });
 
+await check("the check argv normalizes trailing slashes", () => {
+  const argv = writableRootsCheckArgv("wsl.exe", "Ubuntu", ["/tmp/", "/home/andy/proj//"]);
+  assert.deepEqual(argv.slice(8), ["/tmp", "/home/andy/proj"]);
+});
+
 await check("a successful check is remembered; a failure is retried", async () => {
   resetWritableRootsChecks();
   let calls = 0;

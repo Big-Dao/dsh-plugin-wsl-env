@@ -270,10 +270,28 @@ function wrapPipedCollected(base: RoutedCollectedHandle, spec: SubprocessSpawnSp
  * the PTY consumer sets it for the host process, and WSL imports no name that
  * `WSLENV` does not list.
  */
-const SAFE_FORWARD = ["TERM", "NO_COLOR", "PAGER", "GIT_PAGER", "LANG", "LC_ALL"];
+const SAFE_FORWARD = ["TERM", "COLORTERM", "HISTFILE", "NO_COLOR", "PAGER", "GIT_PAGER", "LANG", "LC_ALL"];
 
-/** Namespace of the managed facts; every `DSH_*` name in a terminal request is forwarded. */
-const DSH_ENV_PREFIX = "DSH_";
+/** Explicitly managed DSH facts; arbitrary host DSH_* names are not exported. */
+const MANAGED_DSH_ENV_NAMES = new Set([
+  "DSH_HOME",
+  "DSH_PROFILE_DIR",
+  "DSH_SESSION_ID",
+  "DSH_TERMINAL_ID",
+  "DSH_AGENT_LEASE_MS",
+  "DSH_AGENT_RUN_DIR",
+  "DSH_WSL_DISTRO",
+  "DSH_WSL_SHELL",
+  "DSH_WSL_HOME",
+  "DSH_WSL_PORTS",
+  "DSH_WSL_PLUGIN_UPDATE",
+  "DSH_WSL_DOCTOR",
+  "DSH_WSL_SANDBOX_DISTRO",
+]);
+const isManagedForwardName = (name: string): boolean =>
+  name.startsWith("LC_")
+  || name.startsWith("DSH_WSL_")
+  || MANAGED_DSH_ENV_NAMES.has(name);
 
 /** The one program a launch of this provider's does not pass through. */
 const WSL_PROGRAM = "wsl";
@@ -580,15 +598,7 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
       const forward = new Set([...SAFE_FORWARD, ...this.config.forwardEnv]);
       for (const [key, value] of Object.entries(specWithMark.env ?? {})) {
         if (typeof value !== "string") continue;
-        if (
-          key === "TERM"
-          || key === "COLORTERM"
-          || key === "LANG"
-          || key === "HISTFILE"
-          || key.startsWith("LC_")
-          || key.startsWith(DSH_ENV_PREFIX)
-          || forward.has(key)
-        ) {
+        if (forward.has(key) || isManagedForwardName(key)) {
           bwrapEnv[key] = value;
         }
       }
@@ -1083,7 +1093,7 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
   forwardedEnv(spec: { env?: Record<string, string | undefined> | undefined }): Record<string, string> | Record<string, string | undefined> | undefined {
     const forward = new Set([...SAFE_FORWARD, ...this.config.forwardEnv]);
     const imported = Object.keys(spec.env ?? {}).filter(
-      (name) => forward.has(name) || name.startsWith(DSH_ENV_PREFIX),
+      (name) => forward.has(name) || isManagedForwardName(name),
     );
     // WSLENV is always named — empty when nothing is imported — so the
     // host's own list never reaches the distro through inheritance.

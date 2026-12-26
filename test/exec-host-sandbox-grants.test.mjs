@@ -78,5 +78,29 @@ test("worktree lookup failure is advisory and still merges configured roots", as
     sandbox: { mode: "workspace-write", workspaceRoot: "/home/u/app" },
   });
   assert.deepEqual(calls[0]?.sandbox?.additionalWritableRoots, ["/home/u/.cargo/registry"]);
-  dispose();
+  if (dispose !== undefined) dispose();
+});
+
+test("worktree and configured-root probe failures are logged", async () => {
+  /** @type {string[]} */
+  const warnings = [];
+  const execHosts = {
+    define: (/** @type {unknown} */ _fn, /** @type {unknown} */ _opts) => async (
+      /** @type {unknown} */ _handle,
+      /** @type {unknown} */ _args,
+      /** @type {any} */ options,
+    ) => options,
+  };
+  const dispose = installExecHostSandboxGrants(execHosts, {
+    logger: { warn: (message) => warnings.push(message) },
+    resolveConfiguredRoots: async () => { throw new Error("configured boom"); },
+    resolveWorktreeRoot: async () => { throw new Error("worktree boom"); },
+  });
+  await execHosts.define(() => {}, {})("wsl-Debian", {}, {
+    sandbox: { mode: "workspace-write", workspaceRoot: "/home/u/app" },
+  });
+  assert.equal(warnings.length, 2);
+  assert.match(warnings.join("\n"), /configured boom/u);
+  assert.match(warnings.join("\n"), /worktree boom/u);
+  if (dispose !== undefined) dispose();
 });

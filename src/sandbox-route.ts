@@ -212,6 +212,8 @@ export function profileGrantsTemp(argv: readonly string[]): boolean {
       // The DESTINATION is what the confined process sees; the source is
       // resolved from the original root and is never a mount target here.
       open.add(argv[index + 2] ?? "");
+    } else if (READ_ONLY_BIND_BWRAP_OPTS.has(arg)) {
+      open.delete(argv[index + 2] ?? "");
     } else if (arg === "--remount-ro") {
       open.delete(argv[index + 1] ?? "");
     }
@@ -227,6 +229,7 @@ const TWO_ARG_BWRAP_OPTS = new Set([
 ]);
 /** The two-argument binds that mount their destination read-write. */
 const WRITABLE_BIND_BWRAP_OPTS = new Set(["--bind", "--bind-try", "--dev-bind", "--dev-bind-try"]);
+const READ_ONLY_BIND_BWRAP_OPTS = new Set(["--ro-bind", "--ro-bind-try"]);
 /** The temp areas a per-command profile mounts as tmpfses a scratch bind must not hide under. */
 const SCRATCH_AREA_ROOTS = new Set(["/tmp", "/var/tmp", "/dev/shm"]);
 const ONE_ARG_BWRAP_OPTS = new Set([

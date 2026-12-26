@@ -308,6 +308,19 @@ check("a remount-ro after a writable mount closes it; a later mount reopens it",
     "a --bind-try that lands is a writable mount");
 });
 
+check("read-only subpaths close writable scratch targets", () => {
+  assert.equal(profileGrantsTemp([
+    "bwrap", "--tmpfs", "/var/tmp/x",
+    "--ro-bind", "/var/tmp/x", "/var/tmp/x",
+    SEPARATOR, "true",
+  ]), false, "a ro-bind removes an open tmpfs target");
+  assert.equal(profileGrantsTemp([
+    "bwrap", "--bind", "/w", "/w",
+    "--ro-bind-try", "/w", "/w",
+    SEPARATOR, "true",
+  ]), false, "ro-bind-try closes a writable bind target");
+});
+
 check("scratch binds under /var/tmp and /dev/shm land after their tmpfs, not hidden under it", () => {
   // A per-command workspace-write profile mounts private tmpfses over /tmp,
   // /var/tmp and /dev/shm. A `--bind` placed BEFORE one of them is mounted

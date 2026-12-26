@@ -18,9 +18,9 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readlinkSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -470,45 +470,32 @@ test("cancelled shell EXEC with and without output cap leaves no zombies or read
   rmSync(root, { recursive: true, force: true });
 });
 
-test("a normally completed shell EXEC leaves no orphaned killer sleep behind (#176 item 5)", async () => {
-  // run_capture arms a killer subshell `( sleep 1; … ) &` and, once the
-  // command has finished, kills it by pid. A kill of the subshell alone does
-  // not reach the `sleep` it already forked: the orphan is re-parented to init
-  // and lives out its second there, so it is invisible under the resident.
-  // It is found by scanning the whole process table for `sleep` pids that
-  // were not there before the request.
+test("a normally completed shell EXEC does not launch a killer sleep (#176 item 5)", { skip: SKIP_ALL }, async () => {
   const root = mkdtempSync(join(tmpdir(), "agent-176-killer-"));
   const work = join(root, "work");
+  const bin = join(root, "bin");
+  const sleepLog = join(root, "sleep.log");
   mkdirSync(work);
+  mkdirSync(bin);
   mkdirSync(join(root, "run"), { recursive: true });
-  const sleepers = () => {
-    const result = new Set();
-    for (const pidText of spawnSync("pgrep", ["-x", "sleep"], { encoding: "utf8" }).stdout.split("\n")) {
-      if (!/^[0-9]+$/u.test(pidText)) continue;
-      const status = spawnSync("cat", [`/proc/${pidText}/status`], { encoding: "utf8" }).stdout;
-      if (/^PPid:\s*1\s*$/m.test(status)) result.add(pidText);
-    }
-    return result;
-  };
-  const session = new WireSession("sh", [SHELL_AGENT], { DSH_AGENT_RUN_DIR: join(root, "run") });
+  const spy = join(bin, "sleep");
+  writeFileSync(spy, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$DSH_SLEEP_LOG"\nexec /bin/sleep "$@"\n');
+  chmodSync(spy, 0o755);
+  const session = new WireSession("sh", [SHELL_AGENT], {
+    DSH_AGENT_RUN_DIR: join(root, "run"),
+    DSH_SLEEP_LOG: sleepLog,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+  });
   try {
     await session.hello;
-    // Let any sleeper from a previous test run out of its second first.
-    await new Promise((resolve) => setTimeout(resolve, 1_200));
-    const orphans = new Set();
+    writeFileSync(sleepLog, "");
     for (let round = 0; round < 6; round += 1) {
-      const before = sleepers();
       // The command finishes at once; the killer is armed and must be torn
-      // down, `sleep` included, before the next request is served.
+      // down before the next request is served.
       const quick = await session.exec(work, ["sh", "-c", "printf done"], { maxOutputBytes: 1024 }).result;
       assert.equal(quick.exitCode, 0, quick.stderr.toString("utf8"));
-      // Poll well inside the orphan's one-second lifetime.
-      for (let probe = 0; probe < 15; probe += 1) {
-        for (const pid of sleepers()) if (!before.has(pid)) orphans.add(pid);
-        await new Promise((resolve) => setTimeout(resolve, 15));
-      }
     }
-    assert.deepEqual([...orphans], [], "no killer `sleep` outlives the request that armed it");
+    assert.equal(readFileSync(sleepLog, "utf8"), "", "normal completion did not launch a sleep timer");
     const agentPid = Number(session.child.pid);
     await waitNoChildren(agentPid, 2_000);
   } finally {

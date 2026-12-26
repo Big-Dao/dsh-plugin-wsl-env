@@ -73,6 +73,12 @@ export interface BwrapProfileOptions {
    */
   readOnlyPrivateRunDir?: string;
   /**
+   * Bind the shell agent's package directory into its private run dir before
+   * `/mnt` is hidden, so the resident can start when its package lives on a
+   * Windows drive.
+   */
+  agentScriptDir?: { source: string, destination: string };
+  /**
    * Shadow the Windows drives under `/mnt` with an empty tmpfs while keeping
    * WSL's generated `/mnt/wsl/resolv.conf` readable inside the profile.
    */
@@ -296,6 +302,10 @@ export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }
     args.push("--ro-bind", "/dev/null", socket);
   }
   if (interopMasked) args.push("--tmpfs", "/run/WSL", "--remount-ro", "/run/WSL");
+  if (options.agentScriptDir !== undefined) {
+    args.push("--dir", options.agentScriptDir.destination);
+    args.push("--ro-bind", options.agentScriptDir.source, options.agentScriptDir.destination);
+  }
   if (windowsDriveMasked) {
     // A bare tmpfs over `/mnt` also hides WSL's own `/mnt/wsl/resolv.conf`;
     // the default `/etc/resolv.conf` symlink then dangles and confined

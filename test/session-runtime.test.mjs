@@ -10,21 +10,23 @@
 import { createCheckHarness } from "./check-harness.mjs";
 import assert from "node:assert/strict";
 import { mock } from "node:test";
+import { dirname } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { SessionRuntimes, resetSessionNativeVerdicts, setSessionNativeAgent } from "../lib/session-runtime.js";
+import { agentScriptPath } from "../lib/agent-shared.js";
 import { NATIVE_DEMOTION_MS } from "../lib/native-verdict.js";
 import { ORPHAN_RUNTIME_IDLE_MS, ORPHAN_SWEEP_MS, ProviderRuntimeBook, SessionEndWatch, orphanedSessions, wslWritableRoots } from "../lib/provider-common.js";
-import { posixToUnc } from "../lib/paths.js";
+import { posixToUnc, toLinuxPath } from "../lib/paths.js";
 import { AGENT_PRIVATE_RUN_DIR, AGENT_READONLY_PRIVATE_RUN_DIR, prefixPrivateRunDir } from "../lib/bwrap.js";
 
 const { check, runChecks } = createCheckHarness();
 
 /**
  * A registry over recording fakes.
- * @returns {{ registry: SessionRuntimes, spawns: Array<{ distro: string, wslPath: string, argvPrefix: string[], idleMs: number, leaseMs: number, signalable: boolean }>, stops: Array<{ wslPath: string, distro: string, unit: string }>, closes: number, events: string[] }} the wiring.
+ * @returns {{ registry: SessionRuntimes, spawns: Array<{ distro: string, wslPath: string, scriptPath: string, argvPrefix: string[], idleMs: number, leaseMs: number, signalable: boolean }>, stops: Array<{ wslPath: string, distro: string, unit: string }>, closes: number, events: string[] }} the wiring.
  */
 const harness = () => {
-  /** @type {Array<{ distro: string, wslPath: string, argvPrefix: string[], idleMs: number, leaseMs: number, signalable: boolean }>} */
+  /** @type {Array<{ distro: string, wslPath: string, scriptPath: string, argvPrefix: string[], idleMs: number, leaseMs: number, signalable: boolean }>} */
   const spawns = [];
   /** @type {Array<{ wslPath: string, distro: string, unit: string }>} */
   const stops = [];
@@ -251,6 +253,21 @@ check("the mask is part of the key and the profile", async () => {
   assert.equal(spawns.length, 2);
   assert.equal((spawns[1]?.argvPrefix ?? []).includes("--tmpfs"), true, "the masked profile shadows /mnt");
   await registry.disposeAll();
+});
+
+check("a masked session can start the shell agent after hiding the Windows drive", async () => {
+  const { registry, spawns } = harness();
+  const entry = registry.acquire({ ...request, maskWindowsDrive: true });
+  const prefix = spawns[0]?.argvPrefix ?? [];
+  const source = dirname(toLinuxPath(agentScriptPath));
+  const entryDir = `${AGENT_PRIVATE_RUN_DIR}/entry`;
+  const sourceBind = prefix.indexOf(source);
+  const windowsDriveMask = prefix.findIndex((value, index) => value === "--tmpfs" && prefix[index + 1] === "/mnt");
+
+  assert.deepEqual(prefix.slice(sourceBind - 1, sourceBind + 2), ["--ro-bind", source, entryDir]);
+  assert.ok(sourceBind < windowsDriveMask, "the shell entry is rebound before /mnt is hidden");
+  assert.equal(spawns[0]?.scriptPath, `${entryDir}/wsl-agent.sh`);
+  await registry.release(entry.key);
 });
 
 check("an explicit lease is independent of the idle close", async () => {

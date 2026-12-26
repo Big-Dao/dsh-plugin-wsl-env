@@ -72,6 +72,15 @@ export interface BwrapProfileOptions {
      */
     readOnlyPrivateRunDir?: string;
     /**
+     * Bind the shell agent's package directory into its private run dir before
+     * `/mnt` is hidden, so the resident can start when its package lives on a
+     * Windows drive.
+     */
+    agentScriptDir?: {
+        source: string;
+        destination: string;
+    };
+    /**
      * Shadow the Windows drives under `/mnt` with an empty tmpfs while keeping
      * WSL's generated `/mnt/wsl/resolv.conf` readable inside the profile.
      */

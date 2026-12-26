@@ -130,6 +130,8 @@ interface SessionRuntimeOptions {
         distro: string;
         /** The `wsl.exe` path. */
         wslPath: string;
+        /** The shell entrypoint visible inside the session's mount profile. */
+        scriptPath: string;
         /** The scope + mount prefix. */
         argvPrefix: string[];
         /** No idle close: the runtime lives for the session. */

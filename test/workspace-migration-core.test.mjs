@@ -184,6 +184,45 @@ test("the pending entry is persisted before setResources and a failed write keep
   }
 });
 
+test("startup restores a migrated workspace if its placeholder marker disappeared", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wsl-migration-missing-marker-"));
+  try {
+    const f = fixture(root);
+    const placeholder = join(f.store, "missing-marker", "project");
+    mkdirSync(placeholder, { recursive: true });
+    /** @type {import("../lib/workspace-migration-state.js").WorkspaceMigrationResource[]} */
+    const after = [{ kind: "dir", path: placeholder }];
+    writeMigrationJournal(f.paths.state, {
+      version: 1,
+      migrationVersion: 1,
+      startedAt: "2026-12-24T00:00:00.000Z",
+      entries: {
+        "ws-1": {
+          workspaceId: "ws-1",
+          environmentId: "env-1",
+          title: "project",
+          before: [{ kind: "dir", path: UNC }],
+          after,
+          host: "wsl-Ubuntu",
+          remoteCwd: "/home/u/project",
+          state: "migrated",
+          updatedAt: "2026-12-24T00:00:00.000Z",
+        },
+      },
+    });
+    /** @type {any} */ (f.runtime).workspaceRegistry.environments.get = () => ({ resources: after });
+    /** @type {import("../lib/workspace-migration-core.js").WorkspaceMigrationConfig} */
+    const config = { autoMigrate: true, defaultMode: "b", remoteWorkspaceStore: f.store };
+    await runWorkspaceMigration(f.runtime, config, { paths: f.paths, now: () => new Date("2026-12-24T01:00:00.000Z") });
+    assert.equal(f.calls.length, 1, "a placeholder with no usable marker is restored to the original UNC");
+    assert.deepEqual(f.calls[0]?.resources, [{ kind: "dir", path: UNC }]);
+    const journal = readMigrationJournal(f.paths.state);
+    assert.equal(journal?.entries["ws-1"]?.state, "rolledBack");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("startup reconciles a pending entry whose workspace already reached its placeholder", async () => {
   const root = mkdtempSync(join(tmpdir(), "wsl-migration-core-"));
   try {

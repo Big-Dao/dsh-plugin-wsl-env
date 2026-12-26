@@ -6,7 +6,8 @@
  *
  * @module dsh-plugin-wsl-env/workspace-migration-core
  */
-import { realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { EnvironmentId, EnvironmentResource, WorkspaceRegistry } from "@deepseek-ai/dsh-workspace";
 import { isWslUnc } from "./paths.js";
 import { createRemoteWorkspacePlaceholder } from "./remote-workspace-entry.js";
@@ -81,6 +82,78 @@ function sameResources(
     const other = right[index];
     return other !== undefined && other.kind === resource.kind && samePath(other.path, resource.path);
   });
+}
+
+/**
+ * If a completed placeholder lost its marker or directory, the workspace
+ * cannot be rendered by the remote-workspace mapper. Restore the original
+ * UNC resources instead of leaving the registry pointing at an unusable path.
+ */
+async function reconcileMigratedEntries(
+  runtime: WorkspaceMigrationRuntime,
+  entries: Readonly<Record<string, WorkspaceMigrationEntry>>,
+  stamp: string,
+  skip: ReadonlySet<string> = new Set(),
+  remoteStore = "",
+): Promise<{ entries: Record<string, WorkspaceMigrationEntry>; changed: boolean }> {
+  const next: Record<string, WorkspaceMigrationEntry> = { ...entries };
+  let changed = false;
+  for (const [workspaceId, entry] of Object.entries(next)) {
+    if (skip.has(workspaceId)) continue;
+    if (entry.state !== "migrated" || entry.after === undefined) continue;
+    let current: WorkspaceMigrationResource[] | undefined;
+    try {
+      const environment = runtime.workspaceRegistry.environments.get(entry.environmentId as EnvironmentId);
+      if (environment !== undefined) current = dirResources(environment.resources);
+    } catch {
+      continue;
+    }
+    if (!sameResources(current, entry.after) || entry.after.length !== 1) continue;
+    const placeholder = entry.after[0]?.path;
+    if (typeof placeholder !== "string") continue;
+    if (remoteStore.length > 0) {
+      const rel = relative(remoteStore, placeholder);
+      if (rel.length === 0 || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) continue;
+    }
+    const idDir = dirname(placeholder);
+    const id = basename(idDir);
+    const markerPath = join(dirname(idDir), `${id}.json`);
+    let usable = existsSync(placeholder);
+    if (usable) {
+      try {
+        const marker = JSON.parse(readFileSync(markerPath, "utf8")) as { host?: unknown, cwd?: unknown, directory?: unknown };
+        usable = marker.host === entry.host
+          && marker.cwd === entry.remoteCwd
+          && marker.directory === basename(placeholder);
+      } catch {
+        usable = false;
+      }
+    }
+    if (usable) continue;
+    try {
+      await awaitWorkspaceResourceRestore(runtime, entry);
+      next[workspaceId] = { ...entry, state: "rolledBack", reason: "placeholder marker or directory was missing; restored original workspace resources", updatedAt: stamp };
+      changed = true;
+    } catch (error) {
+      next[workspaceId] = {
+        ...entry,
+        reason: `placeholder marker or directory is missing and could not restore original resources: ${error instanceof Error ? error.message : String(error)}`,
+        updatedAt: stamp,
+      };
+      changed = true;
+    }
+  }
+  return { entries: next, changed };
+}
+
+async function awaitWorkspaceResourceRestore(
+  runtime: WorkspaceMigrationRuntime,
+  entry: WorkspaceMigrationEntry,
+): Promise<void> {
+  await runtime.workspaceRegistry.environments.setResources(
+    entry.environmentId as EnvironmentId,
+    entry.before as unknown as EnvironmentResource[],
+  );
 }
 
 /**
@@ -215,9 +288,21 @@ export async function runWorkspaceMigration(
     const stamp = now().toISOString();
     let entries: Record<string, WorkspaceMigrationEntry> = { ...journal.entries };
     let changed = false;
+    const reconciledPendingIds = new Set(
+      Object.entries(entries).filter(([, entry]) => entry.state === "pending").map(([workspaceId]) => workspaceId),
+    );
     const reconciled = reconcilePendingEntries(runtime, entries, stamp);
     entries = reconciled.entries;
     changed = changed || reconciled.changed;
+    const reconciledMigrated = await reconcileMigratedEntries(
+      runtime,
+      entries,
+      stamp,
+      reconciledPendingIds,
+      resolveRemoteWorkspaceStore(config.remoteWorkspaceStore),
+    );
+    entries = reconciledMigrated.entries;
+    changed = changed || reconciledMigrated.changed;
     const pruned = pruneStaleEntries(entries);
     entries = pruned.entries;
     changed = changed || pruned.changed;

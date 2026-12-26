@@ -156,11 +156,26 @@ export async function applyFixes(ctx) {
       const identityLines = identity.ok ? identity.stdout.replace(/\0/g, "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0) : [];
       const uid = identityLines[0] ?? "";
       const userName = identityLines[1] ?? "";
-      if (/^\d+$/u.test(uid) && uid !== "0") {
+      if (uid.length === 0 || !/^\d+$/u.test(uid)) {
+        fixCheck("fix.linger", "warn", "Linger", "unable to determine current uid; refusing to attempt an unreliable linger fix",
+          `run as root: wsl.exe -d ${target} -u root -- loginctl enable-linger <user>`);
+      } else if (uid !== "0") {
         const who = userName.length > 0 ? `"${userName}"` : "the default user";
-        const rootCommand = `wsl.exe -d ${target} -u root -- loginctl enable-linger ${userName.length > 0 ? shQuote(userName) : "<user>"}`;
-        fixCheck("fix.linger", "warn", "Linger", `skipped: ${who} is not root (uid ${uid}); enable-linger needs root or an authorized polkit session`,
-          `run as root: ${rootCommand}, or run "sudo loginctl enable-linger ${userName.length > 0 ? userName : "<user>"}" interactively inside "${target}"`);
+        if (!(await confirm(`Enable systemd user linger for ${who} through the root launch in "${target}"?`, options.yes))) {
+          fixCheck("fix.linger", "info", "Linger", "declined", `re-run with --fix --yes, or run as root: wsl.exe -d ${target} -u root -- loginctl enable-linger ${userName.length > 0 ? shQuote(userName) : "<user>"}`);
+        } else if (userName.length === 0) {
+          fixCheck("fix.linger", "warn", "Linger", "non-root uid found but the username could not be determined",
+            `run as root: wsl.exe -d ${target} -u root -- loginctl enable-linger <user>`);
+        } else {
+          const enabled = await run([WSL, "-d", target, "-u", "root", "--", "loginctl", "enable-linger", "--", userName]);
+          const lingerAfter = (await askDistro(target, `loginctl show-user ${shQuote(userName)} -p Linger 2>/dev/null || true`)).stdout.trim();
+          const done = enabled.ok && lingerAfter === "Linger=yes";
+          fixCheck("fix.linger", done ? "ok" : "warn", "Linger", done
+            ? "enabled for default user (Linger=yes)"
+            : `enable-linger did not verify (${lingerAfter || "unset"})${outputTail(enabled)}`,
+            done ? undefined : `wsl.exe -d ${target} -u root -- loginctl enable-linger ${shQuote(userName)}`);
+          if (done) reviseCheck("session.linger", target, { status: "ok", detail: "Linger=yes — enabled during this fix", remedy: undefined });
+        }
       } else if (await confirm(`Enable systemd user linger for the default user in "${target}"?`, options.yes)) {
         const enabled = await inDistro(target, 'loginctl enable-linger "$(id -un)"');
         const lingerAfter = (await askDistro(target, 'loginctl show-user "$(id -un)" -p Linger 2>/dev/null || true')).stdout.trim();

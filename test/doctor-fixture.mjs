@@ -67,6 +67,10 @@ const env = process.env;
 const state = env.FAKE_STATE_DIR ?? "/nonexistent";
 const out = (text) => process.stdout.write(text);
 const err = (text) => process.stderr.write(text);
+if (all.includes("$(id -u)") && all.includes("$(id -un)")) {
+  out("0\\nroot\\n");
+  process.exit(0);
+}
 // The distro's HOME is a POSIX path even when the host's is not: the fake
 // answers what a Linux distro answers, so a Windows runner's C:\Users\...
 // never leaks into identity or cache paths.

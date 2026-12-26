@@ -74,16 +74,18 @@ async function parseReport(path, knownModules, rootDir, libDirectory) {
     // lcov records name a path, not necessarily a shipped lib/ module: a
     // same-named test helper or an unrelated directory must not satisfy a
     // module's row. Resolve each record and keep only files inside lib/.
-    const name = relative(libDirectory, resolve(rootDir, entry.file.replace(/\\/gu, "/"))).replace(/\\/gu, "/");
+    const resolved = resolve(rootDir, entry.file.replace(/\\/gu, "/"));
+    const name = relative(rootDir, resolved).replace(/\\/gu, "/");
     if (!knownModules.has(name)) continue;
+    const moduleName = name.startsWith("lib/") ? name.slice(4) : name;
     // Node's test runner can emit one lcov record per test worker for the
     // same shipped module, each carrying only the lines/branches/functions
     // that worker executed. Merge them by identity: taking the first record
     // alone under-reports coverage and fails modules that are in fact covered.
-    let acc = merged.get(name);
+    let acc = merged.get(moduleName);
     if (acc === undefined) {
       acc = { file: entry.file, lines: new Map(), branches: new Map(), functions: new Map() };
-      merged.set(name, acc);
+      merged.set(moduleName, acc);
     }
     for (const detail of entry.lines.details ?? []) raise(acc.lines, String(detail.line), detail.hit);
     // Node numbers `block` sequentially across the branch points a worker
@@ -156,11 +158,11 @@ function floorViolations(row, entry) {
  * @param {Record<string, string>} excludedScripts - the scripts the coverage command's exclude list names, with the reason.
  * @returns {string[]} one message per violation, empty when the gate holds.
  */
-function violations(rows, libs, allowlist, excludedScripts) {
+function violations(rows, libs, allowlist, excludedScripts, shippedJavaScript = new Set()) {
   /** @type {string[]} */
   const problems = [];
   for (const [name, entry] of allowlist) {
-    if (!libs.has(name)) problems.push(`${name}: allowlisted but no such module under lib/ — drop the stale entry`);
+    if (!libs.has(name) && !shippedJavaScript.has(name)) problems.push(`${name}: allowlisted but no shipped JavaScript module — drop the stale entry`);
     else if (typeof entry !== "string" && typeof entry.reason !== "string") problems.push(`${name}: a scoped entry needs a "reason"`);
   }
   for (const name of Object.keys(excludedScripts)) {
@@ -177,6 +179,20 @@ function violations(rows, libs, allowlist, excludedScripts) {
       continue;
     }
     for (const problem of floorViolations(row, entry ?? {})) problems.push(`${name}: ${problem}`);
+  }
+  for (const name of shippedJavaScript) {
+    if (name.startsWith("lib/") || name.endsWith(".d.ts")) continue;
+    const entry = allowlist.get(name);
+    if (typeof entry === "string") continue;
+    if (excludedScripts[name] !== undefined) continue;
+    const row = rows.get(name);
+    if (row === undefined) {
+      problems.push(`${name}: shipped JavaScript not measured or allowlisted`);
+      continue;
+    }
+    if (entry !== undefined) {
+      for (const problem of floorViolations(row, entry)) problems.push(`${name}: ${problem}`);
+    }
   }
   return problems;
 }
@@ -218,6 +234,38 @@ function listScriptFiles(rootDir) {
   };
   walk(join(rootDir, "scripts"), "scripts");
   return files;
+}
+
+/** Expand the package.json `files` JS/MJS globs into repo-relative POSIX paths. */
+function packageJavaScriptFiles(rootDir) {
+  const pkg = /** @type {{ files?: string[] }} */ (JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8")));
+  /** @type {string[]} */
+  const all = [];
+  const walk = (directory, prefix) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === ".copilot") continue;
+      const rel = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
+      const full = join(directory, entry.name);
+      if (entry.isDirectory()) walk(full, rel);
+      else if (entry.isFile() && /\.(?:js|mjs)$/u.test(entry.name)) all.push(rel);
+    }
+  };
+  walk(rootDir, "");
+  const patterns = (pkg.files ?? []).filter((pattern) => /\.(?:js|mjs)(?:$|\/)/u.test(pattern));
+  const matches = (pattern, file) => {
+    let source = "^";
+    for (let index = 0; index < pattern.length; index += 1) {
+      const char = pattern[index];
+      if (char === "*" && pattern[index + 1] === "*") {
+        source += ".*";
+        index += 1;
+      } else if (char === "*") source += "[^/]*";
+      else source += /[.+^${}()|[\]\\]/u.test(char) ? `\\${char}` : char;
+    }
+    source += "$";
+    return new RegExp(source, "u").test(file);
+  };
+  return all.filter((file) => patterns.some((pattern) => matches(pattern, file))).sort();
 }
 
 /**
@@ -292,6 +340,8 @@ const allowlistFile = /** @type {{ modules?: Record<string, string | { reason?: 
 const allowlist = new Map(Object.entries(allowlistFile.modules ?? {}));
 const excludedScripts = allowlistFile.excludedScripts ?? {};
 const libs = new Set(readdirSync(libDirectory).filter((name) => name.endsWith(".js")));
+const packageFiles = packageJavaScriptFiles(ROOT);
+const shippedJavaScript = new Set(packageFiles);
 const scriptFiles = listScriptFiles(ROOT);
 const coverageExcludes = packageCoverageExcludes(ROOT);
 
@@ -334,7 +384,9 @@ child.on("close", async (code) => {
     let rows = new Map();
     if (existsSync(lcovPath) && readFileSync(lcovPath, "utf8").trim().length > 0) {
       try {
-        rows = await parseReport(lcovPath, libs, ROOT, libDirectory);
+        const knownModules = new Set([...libs].map((name) => `lib/${name}`));
+        for (const name of packageFiles) knownModules.add(name);
+        rows = await parseReport(lcovPath, knownModules, ROOT, libDirectory);
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         console.error(`coverage-gate: cannot read the lcov report: ${detail}`);
@@ -348,7 +400,7 @@ child.on("close", async (code) => {
       return;
     }
     const problems = [
-      ...violations(rows, libs, allowlist, excludedScripts),
+      ...violations(rows, libs, allowlist, excludedScripts, shippedJavaScript),
       ...exclusionSyncProblems(scriptFiles, coverageExcludes, excludedScripts),
     ];
     console.log(

@@ -104,6 +104,8 @@ test("remote workspace edges: unavailable execHosts, bad marker, still-remote ch
               if (cmd.includes("rev-parse")) return ok("/home/u/project\n/home/u/project/.git\n/home/u/project/.git/objects\n");
               if (cmd.includes("init --bare")) return ok();
               if (cmd.includes("config --local")) return ok();
+              if (cmd.includes("ls-files --stage")) return ok("100644 1111111111111111111111111111111111111111 0\ttracked-ignored.txt\0");
+              if (cmd.includes("update-index --add --cacheinfo")) return ok();
               if (cmd.includes("add --all")) return ok();
               if (cmd.includes("write-tree")) return ok(`${snapshots++ === 0 ? "a".repeat(40) : "b".repeat(40)}\n`);
               if (cmd.includes("update-ref")) return ok();

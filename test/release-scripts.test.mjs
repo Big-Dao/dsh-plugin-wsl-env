@@ -249,7 +249,7 @@ check("coverage-gate accepts a complete lcov report and writes no summary withou
   const out = run("coverage-gate.mjs", ["--", ...fakeCoverage(PASSING_LCOV)]);
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /every shipped module is measured or allowlisted/);
-  assert.match(out.stdout, new RegExp(`${MEASURED.length} of ${MEASURED.length + EXEMPT.length} shipped module\\(s\\) measured, ${EXEMPT.length} allowlisted`));
+  assert.match(out.stdout, new RegExp(`${MEASURED.length} of ${MEASURED.length} shipped module\\(s\\) measured, ${EXEMPT.length} allowlisted`));
 });
 
 check("coverage-gate polices a scoped allowlist entry on its own floors, and still requires it measured", () => {

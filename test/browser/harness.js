@@ -581,6 +581,9 @@ const render = (config = {}) => {
           detectedPaths: ["~/.npm", "~/.cargo/registry", "~/.cargo/git"],
         });
       }
+      if (method === "GET" && config.policyLoadFailure === true) {
+        return json({ error: "Policy backend unavailable" }, 503);
+      }
       if (method === "POST") {
         const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
         if (parsed.action === "mkdir") {

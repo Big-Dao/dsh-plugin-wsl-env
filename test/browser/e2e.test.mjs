@@ -1577,6 +1577,55 @@ test("an empty cache probe tells a cold install how to authorize and create its 
   }
 });
 
+test("the policy card keeps its editor unavailable when the policy request fails", async () => {
+  const page = await open();
+  try {
+    await render(page, { slots: ["panel"], locale: "en", policyLoadFailure: true });
+
+    await page.getByText("Policy backend unavailable", { exact: true }).waitFor({ state: "visible" });
+    assert.equal(await page.getByRole("button", { name: "Save & sync policy", exact: true }).count(), 0);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the policy card adds, deduplicates, removes, and saves custom paths", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      status: { distros: ["Ubuntu"], cached: [], running: [] },
+    });
+
+    const inputs = page.getByPlaceholder("Add distro path (e.g. ~/.cache/pip)", { exact: true });
+    await inputs.nth(0).fill("~/.cache/my-tool");
+    await inputs.nth(0).press("Enter");
+    await inputs.nth(0).fill("~/.cache/my-tool");
+    await inputs.nth(0).press("Enter");
+    assert.equal(await page.getByRole("button", { name: "Remove ~/.cache/my-tool", exact: true }).count(), 1);
+
+    await inputs.nth(0).fill("~/.cache/temporary");
+    await inputs.nth(0).press("Enter");
+    await page.getByRole("button", { name: "Remove ~/.cache/temporary", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "Remove ~/.cache/temporary", exact: true }).count(), 0);
+
+    await inputs.nth(1).fill("~/.config/my-tool");
+    await inputs.nth(1).locator("xpath=..").getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("button", { name: "Save & sync policy", exact: true }).click();
+    await page.getByText(/Saved to/).waitFor({ state: "visible" });
+
+    const saved = (await calls(page)).fetches
+      .filter((entry) => entry.url === "/api/wsl-env/policy" && entry.method === "POST")
+      .map((entry) => JSON.parse(entry.body))
+      .find((body) => body.action === undefined);
+    assert.deepEqual(saved?.writableRoots, ["~/.cache/my-tool"]);
+    assert.deepEqual(saved?.denyReads, ["~/.config/my-tool"]);
+  } finally {
+    await page.close();
+  }
+});
+
 test("the browser panel policy card configures postures, detects caches, warns on denyReads, and saves/resets", async () => {
   const page = await open();
   try {

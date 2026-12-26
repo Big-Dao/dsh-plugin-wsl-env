@@ -1260,10 +1260,7 @@ function dropDuplicateManagedRows(seq: YAMLSeq): void {
     if (!isMap(item)) continue;
     const id = item.get("id");
     if (typeof id !== "string") continue;
-    if (id === "wsl-shell" || id === "wsl-fs") {
-      seq.items.splice(index, 1);
-      continue;
-    }
+    if (id === "wsl-shell" || id === "wsl-fs") continue;
     if (!TOP_LEVEL_MANAGED_IDS.has(id)) continue;
     if (seen.has(id)) seq.items.splice(index, 1);
     else seen.add(id);

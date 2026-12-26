@@ -626,6 +626,8 @@
     "policy.removeChip": "Remove {path}",
     "policy.save": "Save & sync policy",
     "policy.saving": "Saving…",
+    "policy.saveTopLevelConfirm": "The profile {file} contains user-authored top-level rows ({rows}). Saving policy will keep these rows, but they may be outside the preset policy model. Confirm save?",
+    "policy.confirmSave": "Confirm save",
     "policy.reset": "Reset defaults",
     "policy.resetConfirm": "Reset WSL sandbox and cache overrides to defaults in {file}?",
     "policy.confirmReset": "Confirm reset",
@@ -1180,6 +1182,8 @@
     "policy.removeChip": "移除 {path}",
     "policy.save": "保存并同步配置",
     "policy.saving": "保存中…",
+    "policy.saveTopLevelConfirm": "配置文件 {file} 包含用户手写的顶层行（{rows}）。保存策略会保留这些行，但它们可能不受预设策略模型管理。确认保存？",
+    "policy.confirmSave": "确认保存",
     "policy.reset": "恢复默认",
     "policy.resetConfirm": "确认将 {file} 中的 WSL 沙箱与缓存策略恢复为默认值？",
     "policy.confirmReset": "确认恢复",
@@ -2966,6 +2970,7 @@
       }, []);
       const [saving, setSaving] = useState(false);
       const [confirmReset, setConfirmReset] = useState(false);
+      const [confirmSave, setConfirmSave] = useState(false);
       const [notice, setNotice] = useState(
         /** @type {ClientNotice | null} */
         null
@@ -3096,8 +3101,16 @@
         }
       };
       const savePolicy = async () => {
+        const destructiveRows = nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs");
+        if (destructiveRows.length > 0 && !confirmSave) {
+          setConfirmSave(true);
+          setConfirmReset(false);
+          setNotice(null);
+          return;
+        }
         setSaving(true);
         setConfirmReset(false);
+        setConfirmSave(false);
         setNotice(null);
         try {
           const answer = await policyRequest("", "POST", t, {
@@ -3527,6 +3540,27 @@
               disabled: saving,
               onClick: () => {
                 setConfirmReset(false);
+              }
+            })
+          ) : confirmSave ? h(
+            "div",
+            { style: styles.confirmBar },
+            h("span", null, t("policy.saveTopLevelConfirm", { file: patchPath, rows: nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs").join(", ") })),
+            h(Btn, {
+              label: t("policy.confirmSave"),
+              small: true,
+              primary: true,
+              disabled: saving,
+              onClick: () => {
+                void savePolicy();
+              }
+            }),
+            h(Btn, {
+              label: t("btn.cancel"),
+              small: true,
+              disabled: saving,
+              onClick: () => {
+                setConfirmSave(false);
               }
             })
           ) : null,
@@ -4583,7 +4617,8 @@
     if (typeof value !== "string" || value.length === 0 || isWslUnc(value)) return false;
     return /^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]+\\[^\\]+/.test(value);
   }
-  function createConsentStore() {
+  function createConsentStore(options = {}) {
+    const timeoutMs = typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs >= 0 ? options.timeoutMs : typeof options.timeout === "number" && Number.isFinite(options.timeout) && options.timeout >= 0 ? options.timeout : 3e4;
     const queue = [];
     let sequence = 0;
     const listeners = /* @__PURE__ */ new Set();
@@ -4592,21 +4627,32 @@
       current = queue[0] ?? null;
       for (const listener of listeners) listener();
     };
+    const settle = (item, choice) => {
+      if (item.timer !== void 0) clearTimeout(item.timer);
+      const index2 = queue.indexOf(item);
+      if (index2 >= 0) queue.splice(index2, 1);
+      item.resolve(choice === "wsl" ? "wsl" : "native");
+      emit();
+    };
     return {
       ask(request) {
         return new Promise((resolve) => {
           sequence += 1;
-          queue.push({ ...request, id: sequence, resolve });
+          const item = { ...request, id: sequence, resolve, timer: void 0 };
+          queue.push(item);
+          if (timeoutMs > 0) {
+            item.timer = setTimeout(() => settle(item, "native"), timeoutMs);
+          }
           emit();
         });
       },
       answer(id, choice) {
         const head = queue[0];
         if (head === void 0 || head.id !== id) return;
-        const item = queue.shift();
-        if (item === void 0) return;
-        item.resolve(choice === "wsl" ? "wsl" : "native");
-        emit();
+        settle(head, choice);
+      },
+      dispose() {
+        for (const item of queue.splice(0)) settle(item, "native");
       },
       get() {
         return current;
@@ -4717,6 +4763,7 @@
     }
     return () => {
       for (const undo of restore.splice(0)) undo();
+      if (typeof prompt.dispose === "function") prompt.dispose();
     };
   }
   function createPresetConsent(react, { useTranslate, Btn }) {
@@ -13038,17 +13085,18 @@
           ctx.inject(["remote"], (scope) => {
             scope.effect(() => modeStore.watchSettings(scope.remote ?? service(scope, "remote")), "wsl-env: mode settings");
           });
-          ctx.inject(["remote:execHostOption"], () => {
+          ctx.inject(["remote:execHostOption"], (scope) => {
             const officialExecHost = service(ctx, "remote:execHostOption");
             if (officialExecHost === void 0 || typeof officialExecHost.createWorkspace === "function") return;
-            ctx.slots.inject("sidebar.panellist", function* () {
-              yield ctx.slots.register(
+            const slotScope = scope?.slots ?? ctx.slots;
+            slotScope.inject("sidebar.panellist", function* () {
+              yield slotScope.register(
                 { name: "sidebar.panellist", id: "wsl-remote-workspace-entry", order: 91, label: makeT(ctx)("remoteEntry.nav") },
                 ({ size, active }) => h(WslIcon, { size, active })
               );
             });
-            ctx.slots.inject("main", function* () {
-              yield ctx.slots.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
+            slotScope.inject("main", function* () {
+              yield slotScope.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
             });
           });
           ctx.slots.inject("shell.overlay", function* () {

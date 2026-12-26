@@ -196,17 +196,18 @@ platform.window.__ModuleLoader__.load({
       // page; only the older explicit-host bundle (no createWorkspace) keeps
       // this plugin's own page as fallback. Wait for the service so bundle
       // load order cannot decide whether the fallback appears.
-      ctx.inject(["remote:execHostOption"], () => {
+      ctx.inject(["remote:execHostOption"], (scope) => {
         const officialExecHost = service(ctx, "remote:execHostOption");
         if (officialExecHost === undefined || typeof officialExecHost.createWorkspace === "function") return;
-        ctx.slots.inject("sidebar.panellist", function* () {
-          yield ctx.slots.register(
+        const slotScope = scope?.slots ?? ctx.slots;
+        slotScope.inject("sidebar.panellist", function* () {
+          yield slotScope.register(
             { name: "sidebar.panellist", id: "wsl-remote-workspace-entry", order: 91, label: makeT(ctx)("remoteEntry.nav") },
             ({ size, active }) => h(WslIcon, { size, active }),
           );
         });
-        ctx.slots.inject("main", function* () {
-          yield ctx.slots.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
+        slotScope.inject("main", function* () {
+          yield slotScope.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
         });
       });
       // The post-add prompt rides the frame-wide overlay seat.

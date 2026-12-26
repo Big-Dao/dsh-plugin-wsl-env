@@ -527,6 +527,23 @@ test("invalid YAML stays readonly, comment-only patches survive, and duplicate m
   assert.equal(inspectPolicyFromPatch(SHIPPED, merged).policy.socketIsolation, "strict");
 });
 
+test("mergePolicyIntoPatch preserves intentional top-level wsl-shell and wsl-fs rows", () => {
+  const existing = [
+    "- id: wsl-shell",
+    "  config:",
+    "    distro: Debian",
+    "- id: wsl-fs",
+    "  config:",
+    "    writableRoots: [/srv/custom]",
+    "",
+  ].join("\n");
+  const merged = mergePolicyIntoPatch(SHIPPED, existing, { distro: "Ubuntu", writableRoots: ["~/.npm"] });
+  assert.match(merged, /- id: wsl-shell/u);
+  assert.match(merged, /- id: wsl-fs/u);
+  assert.match(merged, /distro: Debian/u);
+  assert.match(merged, /writableRoots: \[\/srv\/custom\]/u);
+});
+
 test("mergePolicyIntoPatch from empty patch creates only needed rows and clean-resets to empty", () => {
   const merged = mergePolicyIntoPatch(SHIPPED, "", {
     writableRoots: ["~/.npm"],
@@ -582,11 +599,11 @@ test("inspectPolicyFromPatch detects cross-row drifts, block YAML lists, broken 
   assert.ok(inspected.drifts.includes("maskWindowsDrive: preset-wsl vs sandbox-wsl"));
   assert.deepEqual(findNestedRowIds("- id: wsl-shell\n- id: wsl-fs\n"), ["wsl-shell", "wsl-fs"]);
 
-  // Saving over drifted + nested broken rows heals them.
+  // Saving over drifted rows heals policy drift while intentionally preserving top-level shell rows.
   const healed = mergePolicyIntoPatch(SHIPPED, drifted, inspected.policy);
   const rechecked = inspectPolicyFromPatch(SHIPPED, healed);
   assert.deepEqual(rechecked.drifts, []);
-  assert.deepEqual(rechecked.nestedRowIds, []);
+  assert.deepEqual(rechecked.nestedRowIds, ["wsl-shell"]);
 
   const readonly = inspectPolicyFromPatch(SHIPPED, '[{"id":"ui-theme"}]');
   assert.equal(readonly.editable, false);

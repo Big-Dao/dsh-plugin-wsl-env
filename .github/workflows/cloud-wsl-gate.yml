@@ -46,8 +46,8 @@ permissions:
 # red at "Install and compose local WSL plugin" before any probe runs.
 # test/cloud-wsl-gate.test.mjs asserts the two stay equal.
 env:
-  HARNESS_REF: dsh-v0.4.0-alpha.1
-  HARNESS_VERSION: "0.4.0-alpha.1"
+  HARNESS_REF: dsh-v0.4.0-alpha.2
+  HARNESS_VERSION: "0.4.0-alpha.2"
   NODE_VERSION: "24.22.3"
   PNPM_VERSION: "11.28.5"
   # Bump this whenever the Desktop build inputs below change (the .env.windows
@@ -222,7 +222,7 @@ jobs:
           $tarball = Join-Path $packDir $tarballName
           & "$env:DESKTOP_DSH" plugin --profile wsl add $tarball
           if ($LASTEXITCODE -ne 0) { throw "desktop plugin installation failed" }
-          & "$env:DESKTOP_DSH" plugin --profile wsl add "@deepseek-ai/dsh-client-ui-exec-host@0.4.0-alpha.1"
+          & "$env:DESKTOP_DSH" plugin --profile wsl add "@deepseek-ai/dsh-client-ui-exec-host@0.4.0-alpha.2"
           if ($LASTEXITCODE -ne 0) { throw "official exec-host UI bundle installation failed" }
 
           $dump = & "$env:DESKTOP_DSH" --profile wsl --dump-config

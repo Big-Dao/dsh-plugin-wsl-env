@@ -430,7 +430,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 
 ## Layer B 远程工作区
 
-- 当前 pin 为 `0.4.0-alpha.1`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
+- 当前 pin 为 `0.4.0-alpha.2`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
   Layer A 工作区迁移的目标；它仍需要启用官方
   `@deepseek-ai/dsh-client-ui-exec-host` bundle 来提供 `exec-host` 注册表与
   `tool-exec-host` / `exec-host-policy` 路由；插件只补充 WSL provider、占位
@@ -500,9 +500,9 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   绑定 `wsl-ubuntu` 的会话中会被拒绝，模型应使用 bound `bash`、host-bound 文件
   工具或已桥接的终端工具。模式菜单仍可能显示其他预设，插件客户端会把占位工作区
   的创建/选择重定向到 Layer B preset；把不适用选项从 UI 隐藏仍是待办。
-- **已在 DSH `0.4.0-alpha.1` 上接通的 Layer B 能力**：
+- **已在 DSH `0.4.0-alpha.2` 上接通的 Layer B 能力**：
   - 后台命令与任务管理（`bash run_in_background` + `tool-jobs`）、子代理执行主机
-    继承（`subagent` / `subagent_fork`）由上游 `0.4.0-alpha.1` 原生支持；
+    继承（`subagent` / `subagent_fork`）由上游 `0.4.0-alpha.2` 原生支持；
   - `wsl_doctor` 已声明 `host: "independent"` 并随 `preset-wsl-exec-host` 挂载；
   - `present` 与 `document_render` 通过 `run-code-guard` 在 WSL 执行主机上提升为
     `host: "independent"` 并经由路由后的 `ctx.fs` 读取（非 WSL `ssh-*` 执行主机
@@ -515,8 +515,10 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   - 侧栏安全策略面板同步写入 `environment-wsl-config` 的全部 8 个共享键，插件在
     `execHosts.define()` 边界为 WSL 的 `workspace-write` 运行补回
     `additionalWritableRoots`（发行版工具链缓存与 linked worktree 共享 `.git`）；
-  - `windows-paths` 映射盘提示与会话头「在 VS Code 中打开（WSL）」
-    （`vscode-remote://wsl+...`）均已覆盖 Layer B 占位工作区。
+  - 会话头「在 VS Code 中打开（WSL）」（`vscode-remote://wsl+...`）继续覆盖 Layer B
+    占位工作区（从 `localPath` 取回占位路径）。自 `0.4.0-alpha.2` 起，Layer B 通过
+    显式 `hostId` 原生预览 POSIX 链接，`windows-paths` 仅对 Layer A 注入映射盘提示并
+    在远端会话跳过预览条拉取与渲染。
 - **仍受上游边界约束、按安全策略 fail-closed 拒绝的能力**：`run_code`（PTC 本地
   Windows TS VM）、`lsp`、`document_convert` / `document_recalculate`（Windows
   宿主临时输出路径）、`load_workspace_dependencies`（Windows 宿主载荷）与

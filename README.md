@@ -70,7 +70,7 @@ Prerequisites and optional enhancements:
 | Prerequisite | Notes |
 |---|---|
 | Windows 10/11 + WSL 2 + ≥1 distro | `wsl.exe -l -v` shows `VERSION 2`; otherwise run `wsl.exe --install` |
-| DSH `>= 0.4.0-alpha.1` | The `alpha` dist-tag is currently `0.4.0-alpha.1` (checked 2026-12-23), which satisfies the floor; `latest` and `next` are still the `0.3.0` line and are refused with `incompatible-version`. Install that line with `npm i -g @deepseek-ai/dsh@alpha`, or update the Desktop app to a 0.4 build. Check with `dsh --version` before installing |
+| DSH `>= 0.4.0-alpha.2` | The `alpha` dist-tag is currently `0.4.0-alpha.2` (checked 2026-12-26; some `@deepseek-ai/dsh-*` packages already carry `0.4.0-alpha.3`, while this plugin pins and validates `0.4.0-alpha.2`); `latest` and `next` are still the `0.3.0` line and are refused with `incompatible-version`. Install that line with `npm i -g @deepseek-ai/dsh@alpha`, or update the Desktop app to a 0.4 build. Check with `dsh --version` before installing |
 | Optional: systemd + Linger (persistent dev servers) | With the shipped `sessionSandbox: auto`, missing systemd/Linger falls back to per-command `bubblewrap` isolation; to keep background processes alive across commands, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, and run `loginctl enable-linger "$USER"` once |
 | Optional: `inotify-tools` (live file watching) | Not required; falls back to polling when absent |
 
@@ -144,7 +144,7 @@ app level (per process, coordinate-routed)
 ├─ sandbox-wsl: confines host-plane Git/worktree calls inside the distro
 ├─ auto-preset: binds wsl preset when a session opens a distro folder
 ├─ session-modes: classifies sessions/workspaces and repairs invalid modes on open
-└─ environment-wsl / environment-wsl-config (optional, DSH >= 0.4.0-alpha.1): confined ctx.execHosts handles
+└─ environment-wsl / environment-wsl-config (optional, DSH >= 0.4.0-alpha.2): confined ctx.execHosts handles
 
 wsl preset (per session)
 ├─ wsl-shell: login shell execution

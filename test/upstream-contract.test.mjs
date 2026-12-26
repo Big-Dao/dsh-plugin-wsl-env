@@ -18,6 +18,8 @@ import {
   EXEC_HOST_BOUND_SOURCES,
   EXEC_HOST_SELECTION_SOURCES,
   REMOTE_WORKSPACE_CONTRACT_SOURCES,
+  WORKSPACE_FILES_CONTRACT_SOURCES,
+  WORKSPACE_FILES_METHODS,
   FILE_REFERENCE_CONFIG_KEYS,
   FILE_REFERENCE_SOURCES,
   SESSION_CREATE_SOURCES,
@@ -26,6 +28,7 @@ import {
   auditConnectionFetch,
   auditFileReferenceContract,
   auditRemoteWorkspaceContract,
+  auditWorkspaceFilesContract,
   auditSessionCreateSeam,
   extractClientContracts,
   FSIO_MIRROR_EXPORTS,
@@ -173,6 +176,35 @@ export async function* streamWholeText(): AsyncIterable<string> {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "export const tool = { host: 'bound' };\n");
   }
+  for (const relative of Object.values(WORKSPACE_FILES_CONTRACT_SOURCES)) {
+    mkdirSync(dirname(join(upstream, relative)), { recursive: true });
+  }
+  writeFileSync(
+    join(upstream, WORKSPACE_FILES_CONTRACT_SOURCES.types),
+    "export interface WorkspaceLocation {\n  readonly hostId?: string\n  readonly path: string\n}\n",
+  );
+  writeFileSync(
+    join(upstream, WORKSPACE_FILES_CONTRACT_SOURCES.index),
+    [
+      "export class WorkspaceFilesService {",
+      "  @Remote async read(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
+      "  @Remote async readBytes(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
+      "  @Remote async stat(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
+      "  @Remote({ mode: 'stream' }) async *changes(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
+      "  @Remote async list(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
+      "  @Remote async search(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(upstream, WORKSPACE_FILES_CONTRACT_SOURCES.scopeAuth),
+    "export interface WorkspaceFileScope {\n  readonly roots: readonly WorkspaceRootBinding[]\n}\n",
+  );
+  writeFileSync(
+    join(upstream, WORKSPACE_FILES_CONTRACT_SOURCES.fileAddress),
+    "export function sessionFileAddress(sessionId: string, path: string, hostId?: string): string {\n  const query = hostId ? `?host=${encodeURIComponent(hostId)}` : ''\n  return `dsh-resource://file/session/${sessionId}/${path}${query}`\n}\n",
+  );
   // The connection fetch channel the panel routes register through (#153 item 10).
   for (const relative of Object.values(CONNECTION_SOURCES)) mkdirSync(dirname(join(upstream, relative)), { recursive: true });
   writeFileSync(
@@ -831,5 +863,49 @@ test("auditRemoteWorkspaceContract accepts legacy rc.4 and checks the next-line 
     }
   } finally {
     rmSync(modern.root, { recursive: true, force: true });
+  }
+});
+
+test("auditWorkspaceFilesContract accepts the 0.4.0-alpha.2 shape and reports drift", () => {
+  const valid = createFixture();
+  try {
+    assert.deepEqual(auditWorkspaceFilesContract(valid.upstream), {
+      errors: [],
+      methods: [...WORKSPACE_FILES_METHODS],
+    });
+  } finally {
+    rmSync(valid.root, { recursive: true, force: true });
+  }
+  const drifted = createFixture(({ upstream }) => {
+    writeFileSync(
+      join(upstream, WORKSPACE_FILES_CONTRACT_SOURCES.types),
+      "export interface WorkspaceLocation {\n  readonly path: string\n}\n",
+    );
+    writeFileSync(
+      join(upstream, WORKSPACE_FILES_CONTRACT_SOURCES.index),
+      [
+        "@Remote async read(scope: WorkspaceFileScope, path: string) {}",
+        "@Remote async readBytes(scope: WorkspaceFileScope, location: WorkspaceLocation) {}",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(upstream, WORKSPACE_FILES_CONTRACT_SOURCES.scopeAuth),
+      "export interface WorkspaceFileScope {\n  readonly workspaceRoot: string\n}\n",
+    );
+    writeFileSync(
+      join(upstream, WORKSPACE_FILES_CONTRACT_SOURCES.fileAddress),
+      "export function sessionFileAddress(sessionId: string, path: string): string { return path }\n",
+    );
+  });
+  try {
+    const result = auditWorkspaceFilesContract(drifted.upstream);
+    assert.ok(result.errors.some((error) => error.includes("WorkspaceLocation")), result.errors.join("\n"));
+    assert.ok(result.errors.some((error) => error.includes("@Remote read")), result.errors.join("\n"));
+    assert.ok(result.errors.some((error) => error.includes("@Remote search")), result.errors.join("\n"));
+    assert.ok(result.errors.some((error) => error.includes("readonly roots")), result.errors.join("\n"));
+    assert.ok(result.errors.some((error) => error.includes("?host=")), result.errors.join("\n"));
+  } finally {
+    rmSync(drifted.root, { recursive: true, force: true });
   }
 });

@@ -91,20 +91,25 @@ const REMOTE_CWD = "/home/you/project";
 
 /** Raw `remote.workspaceFiles` service behind the display adapter under test. */
 const remoteWorkspaceFiles = {
-  /** @param {string} sessionId @param {string} path @param {...unknown} rest */
+  /** @param {string} sessionId @param {any} path @param {...unknown} rest */
   async stat(sessionId, path, ...rest) {
     records.workspaceFileCalls.push({ method: "stat", sessionId, path, rest });
-    return { path, absolutePath: path, kind: "file" };
+    const raw = typeof path === "string" ? path : path?.path;
+    if (typeof raw === "string" && raw.endsWith("envelope.txt")) {
+      return { ok: true, value: { path: raw, absolutePath: raw, kind: "file" } };
+    }
+    return { path: raw, absolutePath: raw, kind: "file" };
   },
   /** @param {string} sessionId @param {string} path @param {...unknown} rest */
   async read(sessionId, path, ...rest) {
     records.workspaceFileCalls.push({ method: "read", sessionId, path, rest });
     return { path, text: "hello" };
   },
-  /** @param {string} sessionId @param {string} path @param {...unknown} rest */
+  /** @param {string} sessionId @param {any} path @param {...unknown} rest */
   async readBytes(sessionId, path, ...rest) {
     records.workspaceFileCalls.push({ method: "readBytes", sessionId, path, rest });
-    return { path, bytes: [1, 2, 3] };
+    const raw = typeof path === "string" ? path : path?.path;
+    return { path: raw, bytes: [1, 2, 3] };
   },
   /** @param {string} sessionId @param {string} path @param {...unknown} rest */
   async list(sessionId, path, ...rest) {
@@ -112,10 +117,20 @@ const remoteWorkspaceFiles = {
     // A primitive passthrough proves mapped results outside objects/strings stay intact.
     return null;
   },
-  /** @param {string} sessionId @param {string} path @param {...unknown} rest */
+  /** @param {string} sessionId @param {unknown} target @param {...unknown} rest */
+  async search(sessionId, target, ...rest) {
+    records.workspaceFileCalls.push({ method: "search", sessionId, path: target, rest });
+    return { path: typeof target === "string" ? target : target?.path, matches: [] };
+  },
+  /** @param {string} sessionId @param {any} path @param {...unknown} rest */
   async *changes(sessionId, path, ...rest) {
     records.workspaceFileCalls.push({ method: "changes", sessionId, path, rest });
-    yield { ok: true, absolutePath: path };
+    const raw = typeof path === "string" ? path : path?.path;
+    if (typeof raw === "string" && raw.endsWith("envelope.txt")) {
+      yield { kind: "change", change: { path: raw, absolutePath: raw } };
+      return;
+    }
+    yield { ok: true, absolutePath: raw };
     yield "plain-frame";
   },
 };

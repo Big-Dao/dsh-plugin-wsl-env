@@ -447,6 +447,11 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
       trace(`  -> skipped: session-mode repair is active for ${agent.id}`);
       return;
     }
+    const header = agent.session?.header;
+    if (header?.origin === "subagent" || header?.parentSession !== undefined) {
+      trace(`  -> skipped: subagent inherits parent preset (${agent.id})`);
+      return;
+    }
 
     let cwd;
     let current;

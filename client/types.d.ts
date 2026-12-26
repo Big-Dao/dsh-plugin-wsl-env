@@ -217,7 +217,7 @@ interface ClientPresetService {
   list: () => Promise<{ ok?: boolean; error?: ClientServiceError; value?: { presets?: ClientPresetEntry[] } }>;
 }
 
-type ClientSessionSummary = { cwd?: string; parentId?: string; origin?: string; blank?: boolean };
+type ClientSessionSummary = { cwd?: string; localPath?: string; parentId?: string; origin?: string; blank?: boolean };
 type ClientSessionSnapshot = { byId: Record<string, ClientSessionSummary> };
 type ClientSessionCreateOptions = { workspaceId?: string; cwd?: string; sessionId?: string; agentPreset?: string };
 type ClientSessionsService = {

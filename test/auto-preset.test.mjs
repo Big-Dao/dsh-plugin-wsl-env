@@ -295,6 +295,20 @@ await check("a subagent inherits the environment, so it gets no advisory", async
   assert.deepEqual(harness.warns, [], "and the log would only repeat it");
 });
 
+await check("subagents skip consider() and never attempt preset switching on fork/spawn", async () => {
+  const harness = fakeCtx({ composed: "standard" });
+  const spawned = fakeAgent({ id: "spawned", cwd: DISTRO_UNC, origin: "subagent" });
+  const forked = fakeAgent({ id: "forked", cwd: DISTRO_UNC, parentSession: "parent-1" });
+  await apply(/** @type {never} */ (harness.ctx), {});
+  harness.handlers["agent/created"]?.({ agent: spawned.agent });
+  harness.handlers["agent/created"]?.({ agent: forked.agent });
+  await settle();
+  assert.deepEqual(harness.switches, [], "subagents keep their parent's inherited preset");
+  assert.deepEqual(spawned.entries, []);
+  assert.deepEqual(forked.entries, []);
+  assert.deepEqual(harness.warns, []);
+});
+
 await check("a session locked by its first turn still gets the advisory", async () => {
   const harness = fakeCtx({
     select: async () => {

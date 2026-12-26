@@ -265,8 +265,9 @@ platform.window.__ModuleLoader__.load({
           resolve: ({ sessionId }) => {
             const t = makeT(ctx);
             const snapshot = scope.sessions.list.getSnapshot();
-            const cwd = snapshot && snapshot.byId ? snapshot.byId[sessionId]?.cwd : undefined;
-            if (!isWslUnc(cwd) && !isRemoteWorkspacePlaceholderPath(cwd)) return [];
+            const entry = snapshot && snapshot.byId ? snapshot.byId[sessionId] : undefined;
+            const targetPath = isRemoteWorkspacePlaceholderPath(entry?.localPath) ? entry?.localPath : entry?.cwd;
+            if (!isWslUnc(targetPath) && !isRemoteWorkspacePlaceholderPath(targetPath)) return [];
             return [{
               id: "vscode",
               label: t("menu.open"),
@@ -275,7 +276,7 @@ platform.window.__ModuleLoader__.load({
                 const answer = await fetch(OPEN_IN_APP_PATH, {
                   method: "POST",
                   headers: { "content-type": "application/json" },
-                  body: JSON.stringify({ path: cwd }),
+                  body: JSON.stringify({ path: targetPath }),
                 });
                 const body = /** @type {{ error?: string }} */ (await answer.json().catch(() => ({})));
                 if (!answer.ok) throw new Error(body.error ?? t("menu.openHttpFailed", { status: answer.status }));

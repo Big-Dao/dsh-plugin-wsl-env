@@ -667,7 +667,7 @@ directories proceed.
 
 ## Layer B remote workspaces
 
-- The pin is `0.4.0-alpha.1`. Layer B is the default for new WSL workspaces and
+- The pin is `0.4.0-alpha.2`. Layer B is the default for new WSL workspaces and
   the target of the one-shot Layer A workspace migration; it still requires
   enabling the official `@deepseek-ai/dsh-client-ui-exec-host` bundle, which
   provides the `exec-host` registry and the `tool-exec-host` /
@@ -769,10 +769,10 @@ directories proceed.
   bridged terminal tools. The mode menu may still show other presets; client
   guards redirect placeholder-workspace creation/selection to the Layer B
   preset. Hiding inapplicable choices from the UI remains pending.
-- **Layer B capabilities wired on DSH `0.4.0-alpha.1`**:
+- **Layer B capabilities wired on DSH `0.4.0-alpha.2`**:
   - Background commands and job management (`bash run_in_background` +
     `tool-jobs`) and subagent execution-host inheritance (`subagent` /
-    `subagent_fork`) are supported natively by upstream `0.4.0-alpha.1`;
+    `subagent_fork`) are supported natively by upstream `0.4.0-alpha.2`;
   - `wsl_doctor` declares `host: "independent"` and ships inside
     `preset-wsl-exec-host`;
   - `present` and `document_render` are promoted to `host: "independent"` for
@@ -788,9 +788,12 @@ directories proceed.
     `environment-wsl-config`, and the `execHosts.define()` wrapper restores
     `additionalWritableRoots` (distro toolchain caches and linked-worktree
     shared `.git` dirs) for WSL `workspace-write` runs;
-  - `windows-paths` mapped-drive prompt guidance and the session-header "Open
-    in VS Code (WSL)" (`vscode-remote://wsl+...`) menu item both cover Layer B
-    placeholder workspaces.
+  - The session-header "Open in VS Code (WSL)" (`vscode-remote://wsl+...`) menu
+    item still covers Layer B placeholder workspaces (reading `localPath`).
+    Since `0.4.0-alpha.2`, Layer B previews POSIX links natively with an
+    explicit `hostId`, so `windows-paths` injects mapped-drive guidance only
+    for Layer A and suppresses preview-strip fetching/rendering on remote
+    sessions.
 - **Capabilities still bounded upstream and fail-closed**: `run_code` (local
   Windows PTC TS VM), `lsp`, `document_convert` / `document_recalculate`
   (Windows host temp output paths), `load_workspace_dependencies` (Windows host

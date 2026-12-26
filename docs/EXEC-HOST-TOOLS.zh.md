@@ -87,11 +87,11 @@ provider 由本插件接管的内置工具），因为第三方工具可能直�
   终端、git、picker、preview、端口、document 与 `present` 都由插件 provider 提供。
 - **Layer B preset（默认）**：随包 `preset-wsl-exec-host` 声明 `wsl-exec-host`，
   界面显示为「标准模式（WSL）」，是新建 WSL 工作区的默认模式，也是一次性 Layer A
-  迁移的目标。它基于 0.4.0-alpha.1 standard，启用 bound `tool-bash`、禁用
+  迁移的目标。它基于 0.4.0-alpha.2 standard，启用 bound `tool-bash`、禁用
   `tool-pwsh`，不含插件 `wsl-shell` / `wsl-fs` / doctor 行，仍需要官方 exec-host
   bundle。`examples/layer-b-preset.cordis.patch.yml` 仅作说明。
 - **Layer B 模式**（`examples/exec-host-wsl.cordis.patch.yml` 的 New Session
-  主机选择）是官方 execution-host 路径；0.4.0-alpha.1 需先把
+  主机选择）是官方 execution-host 路径；0.4.0-alpha.2 需先把
   `@deepseek-ai/dsh-client-ui-exec-host` 加入 `dsh.profile.bundles`，再由
   `insert:` 加入本插件的 WSL provider 与守卫。它覆盖 bound 工具和所有
   independent 工具，适合 read/write/edit/bash/glob/grep/run_code 的主力循环。

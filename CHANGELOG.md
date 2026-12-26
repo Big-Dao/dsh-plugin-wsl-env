@@ -18,6 +18,32 @@ were part of the record.
 
 ### Changed
 
+- **DSH `0.4.0-alpha.2` compatibility line.** Dev pins, peer floors, and
+  `engines.dsh` move to `0.4.0-alpha.2` (vendor pins: Cordis `4.2.2-alpha.4`,
+  `cordis-plugin-include`/`loader` `1.2.2-alpha.4`, Schemastery
+  `3.20.2-alpha.4`). The `test/fixtures/` snapshot and manifest move to
+  `dsh-web-app@0.4.0-alpha.2` (`standard.patch.yml` is byte-identical to
+  `0.4.0-alpha.1`). All 15 newly reviewed upgrade guides are recorded in
+  `REVIEWED_UPGRADE_GUIDES`, and `auditWorkspaceFilesContract` (seam registry
+  row 15) checks the `WorkspaceLocation` / `?host=` contract.
+- **Layer B `windows-paths` defers to native POSIX previews on `0.4.0-alpha.2`.**
+  `src/windows-paths.ts` installs mapped-drive prompt guidance only for Layer A
+  (`isWslUnc(cwd)`) and suppresses it dynamically when
+  `workingDirectory.host(session)` carries a non-empty `id`
+  (`remoteWorkspaceStore` stays in `Config` for profile compatibility).
+  `client/windows-paths.js` skips fetching and rendering when
+  `workingDirectoryHost.id` is set or `cwd`/`localPath` is a placeholder.
+- **`remote-workspace-display` handles `WorkspaceLocation` and explicit `hostId`.**
+  `client/remote-workspace-display.js` preserves `localPath` on rewritten
+  `sessions.list` rows, bypasses `/resolve` and rewriting for non-empty
+  `target.hostId` and `?host=` resource URLs, wraps `search`, maps `readBytes`
+  `options.baseFile`, and unwraps `RemoteResult` / `WorkspaceFileWatchFrame`
+  envelopes. `client/index.js` (`wsl-env.openInVSCode`) reads `localPath` when
+  it is a placeholder so "Open in VS Code (WSL)" stays available on Layer B
+  sessions.
+- **`auto-preset` skips subagents during `consider()`.** Prevents attempting
+  to switch presets on forked/spawned child sessions that can inherit
+  `turn/start` (`subagent-fork-step`, PR #11034).
 - **`wsl_doctor` names every registered tool without a declared host under a
   selected WSL host.** The `exec-host.tool-surface` warning used to list only
   the seven built-in local-only tools, so a third-party plugin tool that

@@ -43,7 +43,7 @@ The `./<name>/locale/*.json` subpaths carry the Plugins-page display metadata
 and the runtime message catalogs; `./package.json` re-exports the manifest.
 
 The optional `environment-wsl` / `environment-wsl-config` rows depend on
-`@deepseek-ai/dsh-exec-host`, so those rows require DSH `>= 0.4.0-alpha.1`
+`@deepseek-ai/dsh-exec-host`, so those rows require DSH `>= 0.4.0-alpha.2`
 (the manifest's peer floor stays aligned with `engines.dsh`). When a distro
 has no compatible Node, the provider
 installs the execution-host release's pinned Node 24.22.3 into

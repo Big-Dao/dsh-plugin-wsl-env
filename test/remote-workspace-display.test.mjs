@@ -102,6 +102,7 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
     sessions.list.getSnapshot();
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(sessions.list.getSnapshot().byId.s1.cwd, remote);
+    assert.equal(/** @type {Record<string, any>} */ (sessions.list.getSnapshot().byId.s1).localPath, local);
     const listing = await files.list("s1", remote);
     assert.deepEqual(listing.entries, [{ name: "hello.py", type: "file" }]);
     const stat = await files.stat("s1", remote + "/hello.py");
@@ -273,5 +274,94 @@ test("desktopFiles file actions receive the UNC path for a displayed WSL file", 
   } finally {
     restore();
     globalThis.fetch = previousFetch;
+  }
+});
+
+test("0.4.0-alpha.2 WorkspaceLocation, search, baseFile, envelopes, and hostId passthrough", async () => {
+  const local = "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\proj";
+  const remote = "/home/you/proj";
+  const snapshot = { byId: { s1: { cwd: local } }, projectionsBySession: {} };
+  const sessions = { list: { getSnapshot: () => snapshot, subscribe: () => () => {} } };
+  /** @type {unknown[][]} */
+  const calls = [];
+  let resolveCalls = 0;
+  const files = {
+    async list(/** @type {string} */ id, /** @type {any} */ loc) { calls.push(["list", id, loc]); return { ok: true, value: { path: local + "\\src" } }; },
+    async stat(/** @type {string} */ _id, /** @type {any} */ loc) { calls.push(["stat", loc]); return { ok: true, value: { absolutePath: local + "\\hello.py", path: local + "\\hello.py" } }; },
+    async read(/** @type {string} */ _id, /** @type {any} */ loc) { calls.push(["read", loc]); return { ok: true, value: { absolutePath: local + "\\hello.py" } }; },
+    async readBytes(/** @type {string} */ _id, /** @type {any} */ loc, /** @type {any} */ opts) { calls.push(["readBytes", loc, opts]); return { ok: true, value: { absolutePath: local + "\\img.png" } }; },
+    async search(/** @type {string} */ _id, /** @type {any} */ loc, /** @type {string} */ q) { calls.push(["search", loc, q]); return { ok: true, value: { path: local + "\\src" } }; },
+    async *changes(/** @type {string} */ _id, /** @type {any} */ loc, /** @type {AbortSignal} */ _lifetime) {
+      calls.push(["changes", loc]);
+      yield { kind: "change", change: { path: local + "\\hello.py", absolutePath: local + "\\hello.py" } };
+    },
+  };
+  const providers = new Map([["file", {
+    protocol: "file",
+    async *open(/** @type {string} */ address, /** @type {unknown} */ _context) {
+      yield { ok: true, value: { absolutePath: address.includes("host=") ? remote + "/hello.py" : local + "\\hello.py" } };
+    },
+  }]]);
+  /** @type {Map<string, unknown>} */
+  const services = new Map();
+  services.set("sessions", sessions);
+  services.set("remote:workspaceFiles", files);
+  services.set("resources", { providers });
+  const previous = globalThis.fetch;
+  globalThis.fetch = /** @type {any} */ (async () => {
+    resolveCalls += 1;
+    return { ok: true, json: async () => ({ sessionId: "s1", localPath: local, remoteCwd: remote }) };
+  });
+  const undo = installRemoteWorkspaceDisplay(/** @type {any} */ ({ get: (/** @type {string} */ name) => services.get(name) }));
+  try {
+    const provider = providers.get("file");
+    assert.ok(provider !== undefined);
+
+    // Explicit hostId calls bypass /resolve and rewriting completely.
+    const hostLoc = { path: remote + "/hello.py", hostId: "wsl-ubuntu" };
+    await files.stat("s1", hostLoc);
+    await files.read("s1", hostLoc);
+    await files.readBytes("s1", hostLoc, { baseFile: remote + "/README.md" });
+    await files.list("s1", hostLoc);
+    await files.search("s1", hostLoc, "hello");
+    const hostFrames = [];
+    for await (const frame of files.changes("s1", hostLoc, new AbortController().signal)) hostFrames.push(frame);
+    const hostMeta = [];
+    for await (const frame of provider.open("dsh-resource://file/session/s1/hello.py?host=wsl-ubuntu", {})) hostMeta.push(frame);
+    assert.equal(resolveCalls, 0, "explicit hostId and ?host= skip /resolve");
+    assert.deepEqual(hostMeta, [{ ok: true, value: { absolutePath: remote + "/hello.py" } }]);
+    assert.deepEqual(calls.slice(0, 6), [
+      ["stat", hostLoc],
+      ["read", hostLoc],
+      ["readBytes", hostLoc, { baseFile: remote + "/README.md" }],
+      ["list", "s1", hostLoc],
+      ["search", hostLoc, "hello"],
+      ["changes", hostLoc],
+    ]);
+
+    // Local WorkspaceLocation (no hostId) translates path/baseFile and unwraps envelopes.
+    calls.length = 0;
+    const listRes = await files.list("s1", { path: remote + "/src" });
+    assert.deepEqual(listRes, { ok: true, value: { path: remote + "/src" } });
+    const statRes = await files.stat("s1", { path: remote + "/hello.py" });
+    assert.deepEqual(statRes, { ok: true, value: { absolutePath: remote + "/hello.py", path: remote + "/hello.py" } });
+    const bytesRes = await files.readBytes("s1", { path: "" }, { baseFile: remote + "/README.md" });
+    assert.deepEqual(bytesRes, { ok: true, value: { absolutePath: remote + "/img.png" } });
+    const searchRes = await files.search("s1", { path: remote + "/src" }, "hello");
+    assert.deepEqual(searchRes, { ok: true, value: { path: remote + "/src" } });
+    const localFrames = [];
+    for await (const frame of files.changes("s1", { path: remote + "/hello.py" }, new AbortController().signal)) localFrames.push(frame);
+    assert.deepEqual(localFrames, [{ kind: "change", change: { path: remote + "/hello.py", absolutePath: remote + "/hello.py" } }]);
+    assert.deepEqual(calls, [
+      ["list", "s1", { path: local + "\\src" }],
+      ["stat", { path: local + "\\hello.py" }],
+      ["readBytes", { path: "" }, { baseFile: local + "\\README.md" }],
+      ["search", { path: local + "\\src" }, "hello"],
+      ["changes", { path: local + "\\hello.py" }],
+    ]);
+    assert.equal(resolveCalls, 1);
+  } finally {
+    undo();
+    globalThis.fetch = previous;
   }
 });

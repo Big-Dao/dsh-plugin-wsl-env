@@ -1,6 +1,6 @@
 # The shipped bundle includes the Layer B preset:
 #   preset-wsl-exec-host -> config.id "wsl-exec-host"
-# It derives from the 0.4.0-alpha.1 standard preset with bound tool-bash enabled
+# It derives from the 0.4.0-alpha.2 standard preset with bound tool-bash enabled
 # and tool-pwsh disabled, and contains no plugin wsl-shell / wsl-fs / doctor rows.
 # New WSL workspaces are created as Layer B placeholders through the Add workspace
 # flow. This file is explanatory only to avoid duplicate rows.

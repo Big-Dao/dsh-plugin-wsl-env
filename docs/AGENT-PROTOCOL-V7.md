@@ -171,7 +171,7 @@ the parity way:
 
 Two round trips, zero new wire semantics, zero second implementation. The
 `dsh-fs-patch` peer floor was `0.2.2-rc.5` when v7 was designed — the line
-the plugin then targeted; it has since moved to `>=0.4.0-alpha.1`.
+the plugin then targeted; it has since moved to `>=0.4.0-alpha.2`.
 
 ## What breaks
 

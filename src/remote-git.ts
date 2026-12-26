@@ -205,6 +205,24 @@ export class RemoteGitSnapshots {
         }
         const base = [...gitEnv(scratch), `GIT_DIR=${gitDir}`, `GIT_INDEX_FILE=${gitDir}/index`, `GIT_OBJECT_DIRECTORY=${objects}`];
         const gitArgs = ["--work-tree", repoRoot];
+        if (linkedRepository) {
+          const tracked = await env.exec([...gitEnv(scratch), "git", ...guards, "ls-files", "--stage", "-z"], { cwd: repoRoot });
+          if (tracked.exitCode !== 0) throw new Error(`remote snapshot: reading tracked repository entries failed: ${tracked.stderr.trim()}`);
+          for (const record of tracked.stdout.split("\0")) {
+            if (record.length === 0) continue;
+            const tab = record.indexOf("\t");
+            if (tab < 0) continue;
+            const meta = record.slice(0, tab).trim().split(/\s+/u);
+            const path = record.slice(tab + 1);
+            const mode = meta[0];
+            const oid = meta[1];
+            const stage = meta[2];
+            if (stage !== "0" || mode === undefined || oid === undefined || path.length === 0) continue;
+            if (!/^(?:100755|100644|120000|160000)$/u.test(mode) || !/^[0-9a-f]{40,64}$/u.test(oid)) continue;
+            const seeded = await env.exec([...base, "git", ...guards, "update-index", "--add", "--cacheinfo", mode, oid, path], { cwd: repoRoot });
+            if (seeded.exitCode !== 0) throw new Error(`remote snapshot: seeding tracked repository entries failed: ${seeded.stderr.trim()}`);
+          }
+        }
         const added = await env.exec([...base, "git", ...guards, ...gitArgs, "add", "--all", "--ignore-errors"], { cwd: repoRoot });
         if (added.exitCode !== 0 && added.exitCode !== 1) {
           throw new Error(`remote snapshot: git add failed: ${added.stderr.trim()}`);

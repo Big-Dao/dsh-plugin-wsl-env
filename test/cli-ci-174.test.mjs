@@ -208,12 +208,16 @@ test("doctor --bundle --redact removes Windows profile paths and %USERPROFILE%",
   }
 });
 
-test("doctor skips fix.linger for a non-root user with a root command instead of asking polkit", () => {
+test("doctor fixes linger for a non-root user through wsl.exe -u root", () => {
   const wrapper = join(bin, "fake-wsl-nonroot.mjs");
   const fakeWslSource = readFileSync(join(bin, "fake-wsl.mjs"), "utf8");
   const identityCheck = [
     'if (all.includes("$(id -u)") && all.includes("$(id -un)")) {',
     '  process.stdout.write("1000\\nandy\\n");',
+    "  process.exit(0);",
+    "}",
+    'if (all.includes("-u root") && all.includes("loginctl enable-linger")) {',
+    '  writeFileSync(join(process.env.FAKE_STATE_DIR, "linger-enabled"), "");',
     "  process.exit(0);",
     "}",
   ].join("\n");
@@ -228,10 +232,9 @@ test("doctor skips fix.linger for a non-root user with a root command instead of
   assert.equal(run.status, 0, run.stderr);
   const parsed = JSON.parse(run.stdout);
   const fix = parsed.checks.find((/** @type {{ id: string }} */ entry) => entry.id === "fix.linger");
-  assert.equal(fix?.status, "warn");
-  assert.match(String(fix?.detail), /not root \(uid 1000\)/u);
-  assert.match(String(fix?.remedy), /-u root -- loginctl enable-linger 'andy'/u);
-  assert.equal(existsSync(join(stateDir, "linger-enabled")), false, "no polkit-dependent command was attempted");
+  assert.equal(fix?.status, "ok");
+  assert.match(String(fix?.detail), /enabled for default user/u);
+  assert.equal(existsSync(join(stateDir, "linger-enabled")), true, "the root launch enabled linger");
 });
 
 test("doctor fix.git-trust requires the exact share-wide safe.directory entry", { skip: process.platform === "win32" && "git.exe is not faked on Windows; the real Git answers instead" }, () => {

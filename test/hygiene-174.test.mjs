@@ -265,6 +265,27 @@ test("coverage-gate merges branch records whose worker block ids differ", () => 
   assert.match(out.stdout, /every shipped module is measured or allowlisted/);
 });
 
+test("coverage-gate requires package files to be measured or allowlisted", () => {
+  const tmp = mkdtempSync(join(SCRATCH, "coverage-files-"));
+  try {
+    cpSync(join(ROOT, "scripts"), join(tmp, "scripts"), { recursive: true });
+    cpSync(join(ROOT, "lib"), join(tmp, "lib"), { recursive: true });
+    mkdirSync(join(tmp, "test"), { recursive: true });
+    cpSync(join(ROOT, "test", "coverage-allowlist.json"), join(tmp, "test", "coverage-allowlist.json"));
+    const pkg = /** @type {{ files: string[], scripts: Record<string, string> }} */ (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
+    pkg.files.push("scripts/package-only.mjs");
+    writeFileSync(join(tmp, "package.json"), JSON.stringify(pkg, null, 2));
+    writeFileSync(join(tmp, "scripts", "package-only.mjs"), "export const packageOnly = 1;\n");
+    const passing = MEASURED_MODULES.map((name) => lcovRecord("lib/", name));
+    const gate = join(tmp, "scripts", "coverage-gate.mjs");
+    const out = runCoverageGate(passing, gate, tmp);
+    assert.equal(out.status, 1);
+    assert.match(out.stderr, /scripts\/package-only\.mjs: shipped JavaScript not measured or allowlisted/u);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("coverage-gate checks package.json test:coverage exclusions against the allowlist", () => {
   const tmp = mkdtempSync(join(SCRATCH, "coverage-sync-"));
   try {

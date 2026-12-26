@@ -178,6 +178,7 @@ function topLevelRowIds(doc) {
     if (!isMap(item)) continue;
     const id = item.get("id");
     if (typeof id === "string") found.push(id);
+    else if (item.has("insert")) found.push("insert");
   }
   return found;
 }

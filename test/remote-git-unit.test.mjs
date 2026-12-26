@@ -47,6 +47,8 @@ function makeGit(overrides = {}, argvs = [], fsOverrides = {}) {
     // The real `git config --null --list` prints `key\nvalue\0` per entry.
     if (cmd.includes("config --local --null --list")) return ok("core.filemode\ntrue\0");
     if (cmd.includes("config --file")) return ok();
+    if (cmd.includes("ls-files --stage")) return ok("100644 1111111111111111111111111111111111111111 0\ttracked-ignored.txt\0");
+    if (cmd.includes("update-index --add --cacheinfo")) return ok();
     if (cmd.includes("add --all")) return ok();
     if (cmd.includes("write-tree")) return ok(`${TREE}\n`);
     if (cmd.includes("update-ref")) return ok();
@@ -114,6 +116,8 @@ test("snapshot returns private locations for git, non-git and absolute object pa
   });
   assert.ok(!argvs.some((argv) => argv.includes("git rm")), "the repository index is never copied or cleared");
   assert.ok(argvs.some((argv) => argv.includes("add --all")), "git add tolerated exit code 1");
+  assert.ok(argvs.some((argv) => argv.includes("ls-files --stage")), "tracked repository entries are read before private add");
+  assert.ok(argvs.some((argv) => argv.includes("update-index --add --cacheinfo")), "tracked-but-ignored entries are seeded in the private index");
 
   const absolute = makeGit({
     "rev-parse": ok(`${ROOT}\n${ROOT}/.git\n${ROOT}/.git/objects\n`),

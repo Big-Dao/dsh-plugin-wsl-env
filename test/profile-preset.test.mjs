@@ -323,6 +323,16 @@ check("only the requested keys change", () => {
     assert.equal(readFileSync(other, "utf8"), "- id: some-other-row\n  config: {}\n");
   });
 
+  check("--out refuses to replace an insert-only override patch", () => {
+    const insertOnly = join(scratch, "insert-only.yml");
+    const original = "- insert:\n    wsl-shell:\n      config:\n        distro: Debian\n";
+    writeFileSync(insertOnly, original);
+    const run = helper(["--out", insertOnly]);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /insert-only|other overrides/u);
+    assert.equal(readFileSync(insertOnly, "utf8"), original);
+  });
+
   check("--out writes its temporary beside the target so rename never crosses filesystems", () => {
     const out = join(scratch, "same-dir", "cordis.patch.yml");
     const run = helper(["--out", out, "--distro", "Debian"], { TMPDIR: join(scratch, "missing-tmpdir"), TMP: join(scratch, "missing-tmpdir"), TEMP: join(scratch, "missing-tmpdir") });

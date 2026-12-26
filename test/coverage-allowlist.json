@@ -1,5 +1,9 @@
 {
   "modules": {
+    "client.js": "browser-bundle: measured and enforced by browser coverage in test/browser/e2e.test.mjs",
+    "scripts/migrate.mjs": "CLI entry: exercised in CLI subprocess tests, but Node coverage excludes child subprocess instrumentation",
+    "scripts/profile-preset.mjs": "CLI entry: exercised in test/profile-preset.test.mjs via subprocess, but Node coverage excludes child subprocess instrumentation",
+    "scripts/yaml-scan.mjs": "CLI entry: exercised by packaging and preset tests via subprocess, but Node coverage excludes child subprocess instrumentation",
     "agent-shared.js": {
       "reason": "the remaining uncovered spawnTransport lambda requires executing an extracted native binary inside a live WSL distro (covered by test/probe/native-session.sh); prepare/verdict/singleton paths are measured and policed",
       "line": 90,

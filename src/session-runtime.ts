@@ -39,6 +39,7 @@
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { basename, dirname } from "node:path";
 import { WslAgent, agentLeaseEnv, pinnedWindowsEnv } from "./agent.js";
 import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
 import { freshNativeVerdict, nativeEntryAllowed, recordStart, type NativeVerdict } from "./native-verdict.js";
@@ -148,6 +149,8 @@ interface SessionRuntimeOptions {
     distro: string;
     /** The `wsl.exe` path. */
     wslPath: string;
+    /** The shell entrypoint visible inside the session's mount profile. */
+    scriptPath: string;
     /** The scope + mount prefix. */
     argvPrefix: string[];
     /** No idle close: the runtime lives for the session. */
@@ -230,7 +233,7 @@ export function resetSessionNativeVerdicts(): void {
 }
 
 /** The default agent factory: the same script/digest the shared resident pins. */
-const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefix: string[], idleMs: number, leaseMs: number, signalable: boolean, now: () => number }): WslAgent => {
+const spawnSessionAgent = (options: { distro: string, wslPath: string, scriptPath: string, argvPrefix: string[], idleMs: number, leaseMs: number, signalable: boolean, now: () => number }): WslAgent => {
   const native = NATIVE_AGENTS.get(nativeAgentKey(options.distro, options.wslPath));
   // The same evidence rule the shared reader applies, over the same
   // process-wide keying: a native failure is a suspicion until the shell
@@ -239,7 +242,7 @@ const spawnSessionAgent = (options: { distro: string, wslPath: string, argvPrefi
   return new WslAgent({
     distro: options.distro,
     wslPath: options.wslPath,
-    scriptPath: toLinuxPath(agentScriptPath),
+    scriptPath: options.scriptPath,
     expectedDigest: agentScriptDigest,
     argvPrefix: options.argvPrefix,
     idleMs: options.idleMs,
@@ -397,7 +400,15 @@ export class SessionRuntimes {
     const wslPath = request.wslPath ?? "wsl.exe";
     const unit = sessionScopeUnit(request.distro, this.token());
     const prefix = sessionScopePrefix(unit, request.sessionLimits);
+    let scriptPath = toLinuxPath(agentScriptPath);
     if (request.mode !== "danger-full-access") {
+      const privateRunDir = request.mode === "read-only"
+        ? AGENT_READONLY_PRIVATE_RUN_DIR
+        : request.mode === "workspace-write" ? AGENT_PRIVATE_RUN_DIR : undefined;
+      const agentScriptDir = request.maskWindowsDrive === true && privateRunDir !== undefined
+        ? { source: dirname(scriptPath), destination: `${privateRunDir}/entry` }
+        : undefined;
+      if (agentScriptDir !== undefined) scriptPath = `${agentScriptDir.destination}/${basename(scriptPath)}`;
       prefix.push(...bwrapArgvPrefix(
         { mode: request.mode, workspaceRoot: toLinuxPath(request.workspaceRoot) },
         {
@@ -406,6 +417,7 @@ export class SessionRuntimes {
           privateRunDir: request.mode === "workspace-write" ? AGENT_PRIVATE_RUN_DIR : undefined,
           readOnlyPrivateRunDir: request.mode === "read-only" ? AGENT_READONLY_PRIVATE_RUN_DIR : undefined,
           pidNamespace: false,
+          agentScriptDir,
           writableRoots: request.writableRoots,
           socketMasks: request.socketMasks,
           maskInterop: request.maskInterop,
@@ -418,6 +430,7 @@ export class SessionRuntimes {
     const agent = this.spawnAgent({
       distro: request.distro,
       wslPath,
+      scriptPath,
       argvPrefix: prefix,
       idleMs: 0,
       leaseMs: request.leaseMs ?? 0,

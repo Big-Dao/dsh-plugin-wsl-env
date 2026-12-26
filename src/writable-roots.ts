@@ -264,6 +264,7 @@ export function resolveWritableRoots(input: WritableRootsInput): string[] {
 const CHECK_SCRIPT = [
   "i=0",
   'for r in "$@"; do',
+  '  while [ "$r" != "/" ] && [ "${r%/}" != "$r" ]; do r=${r%/}; done',
   '  if [ ! -d "$r" ]; then printf "%s|missing\\n" "$i"; exit 3; fi',
   '  p=$(cd "$r" 2>/dev/null && pwd -P) || { printf "%s|unreadable\\n" "$i"; exit 4; }',
   '  if [ "$p" != "$r" ]; then printf "%s|symlink -> %s\\n" "$i" "$p"; exit 5; fi',
@@ -273,7 +274,7 @@ const CHECK_SCRIPT = [
 
 /** The argv of the one-time physical-directory check, exported for tests and diagnostics. */
 export function writableRootsCheckArgv(wslPath: string, distro: string, roots: readonly string[]): string[] {
-  return [wslPath, "-d", distro, "--exec", "sh", "-c", CHECK_SCRIPT, "wsl-writable-roots", ...roots];
+  return [wslPath, "-d", distro, "--exec", "sh", "-c", CHECK_SCRIPT, "wsl-writable-roots", ...roots.map((root) => normalizeLinuxPath(root))];
 }
 
 /** The successful checks, keyed by the exact root list; a success is durable. */

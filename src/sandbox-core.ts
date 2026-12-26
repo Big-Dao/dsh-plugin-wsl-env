@@ -18,7 +18,7 @@
  */
 
 import { createProbeCache } from "./probe-cache.js";
-import { toLinuxPath } from "./paths.js";
+import { normalizeLinuxPath, toLinuxPath } from "./paths.js";
 import { raceProbeAbort, runCapture } from "./wsl.js";
 import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { ensureWritableRoots } from "./writable-roots.js";
@@ -441,7 +441,7 @@ export function createSandboxCore({ SandboxUnavailableError }: {
           bwrapFailure(this.wslPath, distro) ?? missingBwrapRemedy(distro),
         );
       }
-      const workspaceRoot = toLinuxPath(policy.workspaceRoot);
+      const workspaceRoot = normalizeLinuxPath(toLinuxPath(policy.workspaceRoot));
       if (policy.mode === "workspace-write") {
         await this.checkWorkspaceRoot(distro, workspaceRoot, signal);
       }

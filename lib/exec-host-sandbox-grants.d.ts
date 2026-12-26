@@ -10,6 +10,10 @@ export interface ExecHostSandboxGrantsOptions {
     readonly worktreeTtlMs?: number;
     /** Clock seam for tests. */
     readonly now?: () => number;
+    /** Optional logger for transient advisory probe failures. */
+    readonly logger?: {
+        warn?: (message: string) => unknown;
+    };
 }
 /**
  * Wrap `execHosts.define` so every returned runner merges WSL configured

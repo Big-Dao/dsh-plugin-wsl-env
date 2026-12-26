@@ -395,6 +395,7 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     };
     const disposeSandboxGrants = installExecHostSandboxGrants(execHosts, {
       resolveDistro,
+      logger: ctx.logger,
       resolveWorktreeRoot: async (distro, workspaceRoot, signal) => {
         const fs = scope.get("fs") as FileSystem | undefined;
         if (fs === undefined || typeof fs.resolve !== "function" || typeof fs.lstat !== "function") return undefined;

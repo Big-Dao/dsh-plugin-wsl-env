@@ -48,6 +48,8 @@ export interface ExecHostSandboxGrantsOptions {
   readonly worktreeTtlMs?: number;
   /** Clock seam for tests. */
   readonly now?: () => number;
+  /** Optional logger for transient advisory probe failures. */
+  readonly logger?: { warn?: (message: string) => unknown };
 }
 
 function defaultResolveDistro(handle: string): string | undefined {
@@ -99,8 +101,11 @@ export function installExecHostSandboxGrants(
     try {
       const value = await resolveWorktreeRoot(distro, workspaceRoot, signal);
       found = typeof value === "string" && value.startsWith("/") ? value : undefined;
-    } catch {
+    } catch (error) {
       // Advisory only: a failed worktree probe must not block command execution.
+      worktreeCache.delete(key);
+      const detail = error instanceof Error ? error.message : String(error);
+      options.logger?.warn?.(`WSL sandbox worktree grant probe failed for ${distro} ${workspaceRoot}: ${detail}`);
       return undefined;
     }
     worktreeCache.set(key, { at: ts, root: found });
@@ -140,8 +145,10 @@ export function installExecHostSandboxGrants(
         const signal = callOptions?.signal;
         try {
           for (const root of await resolveConfiguredRoots(distro, signal)) add(root);
-        } catch {
+        } catch (error) {
           // Advisory merge: ignore transient root-resolution errors.
+          const detail = error instanceof Error ? error.message : String(error);
+          options.logger?.warn?.(`WSL sandbox configured-root probe failed for ${distro}: ${detail}`);
         }
         add(await lookupWorktree(distro, normalizedWorkspace, signal));
         if (merged.length === existing.length) {

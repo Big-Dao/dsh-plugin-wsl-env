@@ -221,6 +221,64 @@ test("usage and history errors exit 2 with the reason", () => {
   assert.match(badScope.stderr, /--scope/u);
 });
 
+test("deleted and renamed test/ files do not break overlay or candidate selection", () => {
+  const dir = mkdtempSync(join(tmpdir(), "red-before-deleted-"));
+  try {
+    /** @param {string[]} args */
+    const git = (args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    /** @param {string} path @param {string} text */
+    const write = (path, text) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    };
+    /** @param {string} subject */
+    const commit = (subject) => {
+      git(["add", "-A"]);
+      git(["commit", "-q", "-m", subject]);
+      return git(["rev-parse", "HEAD"]);
+    };
+    git(["init", "-q"]);
+    write("package.json", '{"type":"module","name":"fixture"}\n');
+    write("lib/calc.mjs", "export const add = (a, b) => a - b;\n");
+    write("test/fixtures/obsolete.txt", "old\n");
+    write("test/obsolete.test.mjs", 'import test from "node:test";\ntest("old", () => {});\n');
+    write("test/rename-me.test.mjs", 'import test from "node:test";\ntest("old-name", () => {});\n');
+    const base = commit("Base with obsolete and renameable test files");
+
+    write("lib/calc.mjs", "export const add = (a, b) => a + b;\n");
+    write("test/calc.test.mjs", 'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { add } from "../lib/calc.mjs";\ntest("add", () => { assert.equal(add(2, 3), 5); });\n');
+    commit("fix(calc): add instead of subtract");
+
+    rmSync(join(dir, "test/fixtures/obsolete.txt"));
+    rmSync(join(dir, "test/obsolete.test.mjs"));
+    rmSync(join(dir, "test/rename-me.test.mjs"));
+    write("test/renamed.test.mjs", 'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { existsSync } from "node:fs";\ntest("deleted absent", () => {\n  assert.equal(existsSync(new URL("./fixtures/obsolete.txt", import.meta.url)), false);\n  assert.equal(existsSync(new URL("./rename-me.test.mjs", import.meta.url)), false);\n});\n');
+    const cleanupCommit = commit("refactor: drop obsolete test files and rename test");
+
+    rmSync(join(dir, "test/renamed.test.mjs"));
+    const deleteOnlyFix = commit("fix: remove stale test without adding a catcher");
+
+    const rangeOut = run(dir, ["--range", `${base}..${cleanupCommit}`, "--scope", "range", "--format", "json"]);
+    assert.equal(rangeOut.status, 0, rangeOut.stderr + rangeOut.stdout);
+    const rangeReport = oneReport(rangeOut.stdout);
+    assert.equal(rangeReport.verdict, "PASS");
+    assert.equal(rangeReport.catchers, 1);
+    assert.equal(rangeReport.errors, 0);
+    assert.deepEqual([...rangeReport.overlay].sort(), ["test/calc.test.mjs", "test/renamed.test.mjs"]);
+    const byFile = Object.fromEntries(rangeReport.results.map((entry) => [entry.file, entry.verdict]));
+    assert.deepEqual(byFile, { "test/calc.test.mjs": "CATCHER", "test/renamed.test.mjs": "GREEN-BEFORE" });
+
+    const deleteOnlyOut = run(dir, ["--range", `${cleanupCommit}..${deleteOnlyFix}`, "--format", "json"]);
+    assert.equal(deleteOnlyOut.status, 1, deleteOnlyOut.stderr + deleteOnlyOut.stdout);
+    const deleteOnlyReport = oneReport(deleteOnlyOut.stdout);
+    assert.equal(deleteOnlyReport.verdict, "FAIL");
+    assert.deepEqual(deleteOnlyReport.overlay, []);
+    assert.deepEqual(deleteOnlyReport.results, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the gate leaves no worktree behind in the repository it judged", () => {
   run(repo, ["--range", `${shas.root}..${shas.broken}`]);
   const list = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: repo, encoding: "utf8" });

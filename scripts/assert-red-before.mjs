@@ -132,15 +132,31 @@ const commitsBetween = (repo, base, head) => {
 };
 
 /**
- * The paths a commit (or a range) changed.
+ * The paths a commit (or a range) changed, split into paths present at `to`
+ * (added, modified, type-changed) and paths deleted by `to`. `--no-renames`
+ * decomposes renames into a delete of the old path plus an add of the new
+ * path, so `git checkout <to>` and candidate selection never see paths
+ * absent from `to`.
  * @param {string} repo - the repository root.
  * @param {string} from - the older commit.
  * @param {string} to - the newer commit.
- * @returns {string[]} repository-relative paths.
+ * @returns {{ present: string[], deleted: string[] }} repository-relative paths.
  */
 const changedPaths = (repo, from, to) => {
-  const out = git(repo, ["diff", "--name-only", from, to]);
-  return out.length === 0 ? [] : out.split("\n");
+  const out = git(repo, ["diff", "--no-renames", "--name-status", "-z", from, to]);
+  /** @type {string[]} */
+  const present = [];
+  /** @type {string[]} */
+  const deleted = [];
+  const fields = out.split("\0");
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const status = fields[i];
+    const path = fields[i + 1];
+    if (path === undefined) continue;
+    if (status === "D") deleted.push(path);
+    else present.push(path);
+  }
+  return { present, deleted };
 };
 
 /**
@@ -230,12 +246,16 @@ const describe = (run) => `exit ${run.status ?? run.signal} — ${run.reason}`;
  * @returns {Promise<import("./assert-red-before.mjs").UnitReport>} the report.
  */
 const judge = async (repo, scratch, unit, options) => {
-  const changed = changedPaths(repo, unit.base, unit.head);
-  const overlay = changed.filter((path) => OVERLAY.test(path));
-  const candidates = options.files.length > 0 ? options.files : changed.filter(isCandidate);
+  const { present, deleted } = changedPaths(repo, unit.base, unit.head);
+  const overlay = present.filter((path) => OVERLAY.test(path));
+  const deletedOverlay = deleted.filter((path) => OVERLAY.test(path));
+  const candidates = options.files.length > 0 ? options.files : present.filter(isCandidate);
   /** @type {import("./assert-red-before.mjs").CandidateReport[]} */
   const results = [];
   await withWorktree(repo, unit.base, scratch, async (baseTree) => {
+    // Remove deleted/renamed-away test/ paths before checking out present ones
+    // so git checkout never fails on absent HEAD paths and BASE mirrors HEAD's test/ tree.
+    if (deletedOverlay.length > 0) git(baseTree, ["rm", "-f", "--ignore-unmatch", "--", ...deletedOverlay]);
     if (overlay.length > 0) git(baseTree, ["checkout", unit.head, "--", ...overlay]);
     for (const file of candidates) {
       const before = runTest(baseTree, file, options.timeoutMs);

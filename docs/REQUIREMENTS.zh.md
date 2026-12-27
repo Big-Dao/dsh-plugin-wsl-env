@@ -14,7 +14,7 @@ R33 的基线为 0.33.0（2026-12-06）；同版复核了 `R12`、`OI-4` 与 `OI
 其余条目仍以上次全表核验为准。每次发版，或 CI 配置、
 覆盖率阈值等可核验项变更后，本表须重新核验；一切以仓库现状为准。
 
-维护规则与 [PARITY.md](PARITY.md) 的纪律一致：需求变更与登记表改动进同一笔
+维护规则与 [PARITY.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/PARITY.md) 的纪律一致：需求变更与登记表改动进同一笔
 变更；新增行为承诺先入表再实现；「验证」列与测试同改。登记表的唯一判定
 来源是文档与代码的现状，不是意图。「验证」列引用的测试由
 `pnpm run lint:requirements`（`scripts/check-requirements.mjs`，已入

@@ -2,7 +2,7 @@
 
 [English](COMPATIBILITY.md)
 
-下表为 [`ROADMAP-1.0.md`](ROADMAP-1.0.md)（WSL-202）中支持分级的实测依据。
+下表为 [`ROADMAP-1.0.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md)（WSL-202）中支持分级的实测依据。
 所有基准测试均于 **2026-10-26** 在同一台宿主机（`x86_64`、Windows 11、WSL 2、内核 6.18）的真实 WSL 2 发行版中执行，探针脚本位于 [`test/probe/`](https://github.com/Big-Dao/dsh-plugin-wsl-env/tree/main/test/probe/)，均在各发行版内部基于全新 `--depth 1` 检出运行。`aarch64` 原生 agent 则随每次推送在 CI 的 `qemu` 环境中执行（见 [`.github/workflows/ci.yml`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/.github/workflows/ci.yml) 的 `native-package` 作业）；仅采用虚拟机验证属于既定范围决策，详见下文「范围决策」。
 
 ## 矩阵
@@ -20,7 +20,7 @@
 | `watch.sh` | 7/7 | 7/7 | 7/7 | 7/7 | 7/7 | 5/5 |
 | `session-sandbox.sh` | 10p 1s | 10p 1s | 3p 1r 1s | 3p 1r 1s | 3p 1r 1s | 3p 1d 1s |
 
-`p` = 通过，`s` = 跳过，`r` = 竞态，`d` = 已声明限制。按 [`ROADMAP-1.0.md`](ROADMAP-1.0.md) 的分级标准：Ubuntu、Debian、Fedora、openSUSE 与 Arch 均为**已支持**；Alpine 在非 `systemd` 约束范围内为**已支持**，启用 `sessionSandbox: auto` 时会自动收窄作用域。
+`p` = 通过，`s` = 跳过，`r` = 竞态，`d` = 已声明限制。按 [`ROADMAP-1.0.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md) 的分级标准：Ubuntu、Debian、Fedora、openSUSE 与 Arch 均为**已支持**；Alpine 在非 `systemd` 约束范围内为**已支持**，启用 `sessionSandbox: auto` 时会自动收窄作用域。
 
 **Debian 已完成端到端验证**：除发行版内部套件外，四个 harness 级探针（`run.sh`、`terminal.sh`、`picker.sh`、`fs-routing.sh`）也已针对 `wslfs-debian` profile 全部通过（2026-10-26），覆盖了宿主机到发行版的完整链路。
 

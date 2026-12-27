@@ -198,8 +198,7 @@ interface ProcessFacts {
 
 /**
  * The refusal both shell resolvers share: the probes named no shell, and the
- * command must not quietly run under some other interpreter. The wording is
- * the one `runInDistro` already throws with.
+ * command must not quietly run under some other interpreter.
  *
  * @param distro - the distro whose shell could not be resolved.
  */

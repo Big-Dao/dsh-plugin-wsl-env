@@ -13,8 +13,7 @@ folder instead of resolving it to `vscode-remote`, which is why the plugin
 bridge remains for WSL workspaces.
 
 Update 2026-11-06: the `0.2.1-rc.5` line cleared the flag in
-`launchDetachedApp` (`clearedElectronFlag`, extracted in
-[app.asar.0.2.1-rc.5.open-in-app.index.js](upstream/app.asar.0.2.1-rc.5.open-in-app.index.js)),
+`launchDetachedApp` (`clearedElectronFlag`),
 and **`0.2.2-rc.1` lost that clearing** — the regression is back on the
 rc-line runtime.
 

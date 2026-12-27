@@ -223,4 +223,4 @@ go test ./...
 
 ## 演示
 
-上述截图展示了目录选择器、终端、文件预览与沙箱探针的实际运行效果。目前暂未录制 GIF 动图，可参考 [README.zh.md](README.zh.md#常见问题) 及实测命令（`pnpm run probe:sandbox`、`pnpm run probe:gui-preview`）复现验证；其余演示计划由 [ROADMAP-1.0.md](ROADMAP-1.0.md#wsl-302--discoverability-and-docs-entry) 持续跟踪。
+上述截图展示了目录选择器、终端、文件预览与沙箱探针的实际运行效果。目前暂未录制 GIF 动图，可参考 [README.zh.md](README.zh.md#常见问题) 及实测命令（`pnpm run probe:sandbox`、`pnpm run probe:gui-preview`）复现验证；其余演示计划由 [ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md#wsl-302--discoverability-and-docs-entry) 持续跟踪。

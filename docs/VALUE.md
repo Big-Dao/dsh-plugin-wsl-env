@@ -171,6 +171,6 @@ SKIP or NOT RUN.
 | How the pieces are mounted, path coordinates, sandbox design | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | What it does not do, and why | [LIMITATIONS.md](LIMITATIONS.md) |
 | Every configuration key | [CONFIGURATION.md](CONFIGURATION.md) |
-| Parity audit against VS Code Remote-WSL | [PARITY.md](PARITY.md) |
+| Parity audit against VS Code Remote-WSL | [PARITY.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/PARITY.md) |
 | Byte-for-byte contract with upstream fsio | [PEER-PARITY.md](PEER-PARITY.md) |
 | Security boundaries and reporting channel | [SECURITY.md](../SECURITY.md) |

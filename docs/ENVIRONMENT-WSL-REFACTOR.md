@@ -2,7 +2,11 @@
 
 [中文](ENVIRONMENT-WSL-REFACTOR.zh.md)
 
-Status: **design proposal, pending maintainer adjudication** (2026-11-30).
+Status: **landed; kept as the design and decision record** (originally a
+2026-11-30 design proposal; the refactor shipped with the DSH 0.3.0 execution-host
+migration — the `environment-wsl` provider is described in
+[ARCHITECTURE](ARCHITECTURE.md), upstream adoption in
+[UPSTREAM-SEAMS](UPSTREAM-SEAMS.md)).
 Successor to the [Remote SSH design](REMOTE-SSH-DESIGN.md) §10 decision (SSH
 not planned): this file turns to **refactoring the plugin around the
 official `ctx.environments` provider model, avoiding conflict with upstream,

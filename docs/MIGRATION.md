@@ -225,7 +225,7 @@ pre-existing baseline, not a regression from this change; record:
 
 The clean-machine first-run timing and the 30-day P0 window stay unrun until
 someone measures them; aarch64 qemu is a CI gate. A release note must not
-claim an unrun row, and [ROADMAP-1.0.md](ROADMAP-1.0.md#wsl-304--10-readiness)
+claim an unrun row, and [ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md#wsl-304--10-readiness)
 tracks the 1.0 leftovers. A release that skips the remaining manual rows still
 ships through the tag workflow, but its notes say which gates were executed.
 

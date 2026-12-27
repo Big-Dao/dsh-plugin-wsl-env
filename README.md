@@ -24,7 +24,7 @@
 
 ---
 
-**See it in 22 seconds** — a real capture: open a WSL folder, ask for one command, then read the raw `bash` tool call in **Trajectory** (a POSIX command, not PowerShell) and the distro login shell behind the session: [GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.gif) · [Chinese GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.zh.gif) · [MP4](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.mp4)
+**See it in 22 seconds** — a real capture: open a WSL folder, ask for one command, then read the raw `bash` tool call in **Trajectory** (a POSIX command, not PowerShell) and the distro login shell behind the session: [GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.gif) · [Chinese GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.zh.gif)
 
 - **Native ext4 speed without the 9p tax** ([benchmarks](docs/PERFORMANCE.md)): the built-in static musl resident agent reads and writes ext4 directly — `stat` p95 **2.7 ms**, `listDir` **5.1 ms**, 16 concurrent reads **2.4–4.1 ms**, 200-symlink listing **6.1 ms**; Git snapshot calls drop from **~232 ms → ~1.6 ms** (saving >1.4 s per snapshot).
 - **In-distro kernel sandboxing & credential hiding**: confined sessions run under `bubblewrap` + a `systemd` user scope (`sessionSandbox: auto`, failing back to per-command isolation automatically and failing closed if `bwrap` is missing). Supports `denyReads` (hide `~/.ssh`, `.env`, etc.), `socketIsolation`, `interopVisibility`, and `networkIsolation` (`--unshare-net`), while honestly reporting `enforcement: partial`.
@@ -204,7 +204,7 @@ Requires Node `^22.19.0 || >=24.0.0`; `src/` holds TypeScript sources and `clien
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Service composition, path routing, sandbox, error codes |
 | [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | Non-goals and declared operational boundaries |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Native agent architecture plan and deferred items |
-| [docs/ROADMAP-1.0.md](docs/ROADMAP-1.0.md) | 1.0 roadmap and ecosystem integration plan |
+| [docs/ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md) | 1.0 roadmap and ecosystem integration plan |
 | [docs/VALUE.md](docs/VALUE.md) | Value proposition and alternative trade-offs |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development loop, CI gates, and probe suite |
 | [SECURITY.md](SECURITY.md) | Security model, `partial` enforcement scope, disclosure |

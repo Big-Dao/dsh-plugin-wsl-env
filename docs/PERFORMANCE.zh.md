@@ -22,7 +22,7 @@
 | 场景 | 9p 共享 | Agent（ext4） | 来源 |
 |---|---|---|---|
 | 16 个并发共享读取，shell agent 对比 native agent | — | shell：342–614 ms（排队最高 583 ms）；native：A7 之后 **2.4–4.1 ms**，首次启动约 70 ms（仅一次） | [ADR 0002 fs 队列](adr/0002-native-agent.md#fs-queue-measurement-a6-2026-10-18) |
-| 单次 FS 操作（宿主往返） | — | p95 ≈ 22 ms | [ROADMAP-1.0.md](ROADMAP-1.0.md#7-metrics) |
+| 单次 FS 操作（宿主往返） | — | p95 ≈ 22 ms | [ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md#7-metrics) |
 | GUI 预览后端：`stat` | — | p95 **2.7 ms** | `pnpm run probe:gui-preview`（20 次迭代，2026-10-19） |
 | GUI 预览后端：目录列举 | — | p95 **5.1 ms** | 同上 |
 | GUI 预览后端：1 MiB 页面 | — | p95 **63.5 ms/MiB** | 同上 |

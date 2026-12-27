@@ -29,7 +29,7 @@ Absolute numbers are machine-dependent; the ratio and the budgets are the point.
 | Scenario | 9p share | Agent (ext4) | Source |
 |---|---|---|---|
 | 16 concurrent shared reads, shell agent vs native agent | — | shell: 342–614 ms (queue up to 583 ms); native: **2.4–4.1 ms** after A7, first start ~70 ms once | [ADR 0002 fs queue](adr/0002-native-agent.md#fs-queue-measurement-a6-2026-10-18) |
-| Single FS op (host round trip) | — | p95 ≈ 22 ms | [ROADMAP-1.0.md](ROADMAP-1.0.md#7-metrics) |
+| Single FS op (host round trip) | — | p95 ≈ 22 ms | [ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md#7-metrics) |
 | GUI-preview backend: `stat` | — | p95 **2.7 ms** | `pnpm run probe:gui-preview` (20 iterations, 2026-10-19) |
 | GUI-preview backend: listing | — | p95 **5.1 ms** | same |
 | GUI-preview backend: 1 MiB page | — | p95 **63.5 ms/MiB** | same |

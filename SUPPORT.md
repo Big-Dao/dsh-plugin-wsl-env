@@ -74,7 +74,7 @@ There is no long-term support branch. Fixes go to the latest version.
 
 ## Triage and release cadence
 
-- **Roadmap.** The public plan is [docs/ROADMAP-1.0.md](docs/ROADMAP-1.0.md);
+- **Roadmap.** The public plan is [docs/ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md);
   the open issues #5–#22 map to its WSL-1xx/2xx/3xx blocks.
 - **Triage target.** A `priority:P1` report gets its first response within three
   business days, best effort. Security reports follow the response targets in

@@ -7,7 +7,7 @@ measurement; the numbers are in the ADR's
 section.
 
 > The product and ecosystem plan toward 1.0 is
-> [ROADMAP-1.0.md](ROADMAP-1.0.md). This file remains the current technical
+> [ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md). This file remains the current technical
 > plan for the native agent.
 
 ## Done

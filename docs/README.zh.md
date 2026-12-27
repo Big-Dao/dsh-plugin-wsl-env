@@ -22,7 +22,7 @@
 |---|---|
 | ![没有插件：桌面应用全部运行在 Windows——命令落在 CMD/PowerShell，文件经 9p 共享访问发行版](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/without-plugin.zh.svg) | ![有插件：界面与模型调用留在 Windows，命令与文件进发行版，中间只有一条 stdio 管道](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/with-plugin.zh.svg) |
 
-**先看 22 秒**：真实录屏——打开 WSL 目录、让模型跑一条命令，再在**轨迹**里看原始 `bash` 工具调用（POSIX 命令，不是 PowerShell）和会话背后的发行版登录 shell： [中文 GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.zh.gif) · [英文 GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.gif) · [MP4](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.zh.mp4)
+**先看 22 秒**：真实录屏——打开 WSL 目录、让模型跑一条命令，再在**轨迹**里看原始 `bash` 工具调用（POSIX 命令，不是 PowerShell）和会话背后的发行版登录 shell： [中文 GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.zh.gif) · [英文 GIF](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/demo.gif)
 
 ---
 
@@ -205,7 +205,7 @@ pnpm run sync:windows  # 同步到桌面端加载的 Windows 运行时镜像
 | [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md) | 服务装配、路径路由、沙箱原理与错误码手册 |
 | [LIMITATIONS.zh.md](LIMITATIONS.zh.md) | 行为边界与已知限制 |
 | [ROADMAP.md](ROADMAP.md) | 原生 agent 技术路线与后续演进规划 |
-| [ROADMAP-1.0.md](ROADMAP-1.0.md) | 1.0 里程碑目标与生态推进计划 |
+| [ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md) | 1.0 里程碑目标与生态推进计划 |
 | [VALUE.zh.md](VALUE.zh.md) | 方案定位、收益论证与竞品权衡 |
 | [CONTRIBUTING.zh.md](../CONTRIBUTING.zh.md) | 开发循环、质量门禁与真机探针指南 |
 | [SECURITY.zh.md](../SECURITY.zh.md) | 安全策略、隔离边界声明与漏洞报告 |

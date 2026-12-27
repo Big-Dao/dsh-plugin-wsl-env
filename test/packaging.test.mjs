@@ -166,7 +166,6 @@ try {
     // archive. A target that stops being an archive must leave this list.
     /** @type {Record<string, string>} */
     const localOnly = {
-      "docs/upstream/app.asar.0.2.1-rc.5.open-in-app.index.js": "patched upstream app.asar module, archived for the open-in-app investigation only",
       "docs/upstream/app.asar.0.2.2-rc.1.open-in-app.index.js": "patched upstream app.asar module, archived for the open-in-app investigation only",
     };
     const broken = [];

@@ -2,7 +2,7 @@
 
 [中文](COMPATIBILITY.zh.md)
 
-Measured evidence for the support tiers in [`ROADMAP-1.0.md`](ROADMAP-1.0.md)
+Measured evidence for the support tiers in [`ROADMAP-1.0.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md)
 (WSL-202). Every row below was executed on real WSL2 distros on one machine
 (x86_64, Windows 11, WSL 2, kernel 6.18) on **2026-10-26**, with the probe
 suite in [`test/probe/`](https://github.com/Big-Dao/dsh-plugin-wsl-env/tree/main/test/probe/) run from inside each distro against a
@@ -27,7 +27,7 @@ decision — see "Scope decisions" below.
 | `session-sandbox.sh` | 10p 1s | 10p 1s | 3p 1r 1s | 3p 1r 1s | 3p 1r 1s | 3p 1d 1s |
 
 `p` = passed, `s` = skipped, `r` = race, `d` = declared limitation. Verdicts
-per row follow [`ROADMAP-1.0.md`](ROADMAP-1.0.md): Ubuntu, Debian, Fedora,
+per row follow [`ROADMAP-1.0.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md): Ubuntu, Debian, Fedora,
 openSUSE and Arch are **supported**; Alpine is **supported** for everything
 the non-systemd scope claims, with the narrower `sessionSandbox: auto` scope.
 

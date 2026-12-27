@@ -2,7 +2,7 @@
 
 [English](ENVIRONMENT-WSL-REFACTOR.md)
 
-状态：**设计提案，待维护者裁决**（2026-11-30）。承接
+状态：**已落地为设计与决策记录**（原为 2026-11-30 的设计提案；重构已随 DSH 0.3.0 执行宿主迁移完成，`environment-wsl` provider 见 [ARCHITECTURE](ARCHITECTURE.zh.md)，上游收纳进展见 [UPSTREAM-SEAMS](UPSTREAM-SEAMS.md)）。承接
 [Remote SSH 设计](REMOTE-SSH-DESIGN.zh.md) §10 的裁决（SSH not planned），
 本文转向：**基于官方 `ctx.environments` provider 模型重构本插件，规避与
 官方冲突，并积极推动 WSL 被官方收纳**。中文页为权威；不是发布承诺。

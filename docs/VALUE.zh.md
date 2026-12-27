@@ -168,6 +168,6 @@ Remote-SSH 也能在 Windows 上连 WSL 发行版（VS Code 连本机 WSL 更常
 | 挂载装配、路径坐标与沙箱设计 | [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md) |
 | 行为边界与不保证事项 | [LIMITATIONS.zh.md](LIMITATIONS.zh.md) |
 | 全部配置项说明 | [CONFIGURATION.zh.md](CONFIGURATION.zh.md) |
-| 与 VS Code Remote-WSL 的对比审计 | [PARITY.md](PARITY.md) |
+| 与 VS Code Remote-WSL 的对比审计 | [PARITY.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/PARITY.md) |
 | 与上游 fsio 行为的逐字节合同 | [PEER-PARITY.md](PEER-PARITY.md) |
 | 安全边界与漏洞报告渠道 | [SECURITY.zh.md](../SECURITY.zh.md) |

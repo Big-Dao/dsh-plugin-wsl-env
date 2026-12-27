@@ -225,6 +225,8 @@ const docsExceptions = new Set([
   "docs/REMOTE-SSH-DESIGN.zh.md",
   "docs/ENVIRONMENT-WSL-REFACTOR.md", // the environment-wsl refactor proposal, maintainer-facing
   "docs/ENVIRONMENT-WSL-REFACTOR.zh.md",
+  "docs/ROADMAP-1.0.md", // cancelled 1.0 plan, kept as history and an acceptance reference
+  "docs/PARITY.md", // the landed Remote-WSL parity plan, historical
   "docs/UPSTREAM-SEAMS.md", // maintainer seam registry, not user-facing
   "docs/UPSTREAM-SESSION-STARTUP.md", // upstream feedback record, not user-facing
   "docs/UPSTREAM-REMOTE-WORKSPACE-SEAM.md", // upstream contract record, not user-facing

@@ -348,4 +348,4 @@ The screenshots above show the picker, terminal, preview and sandbox probe.
 There is no GIF yet. The [Troubleshooting table](../README.md#troubleshooting)
 and the probe output (`pnpm run probe:sandbox`, `pnpm run probe:gui-preview`)
 provide reproducible evidence; the remaining demo work is tracked in
-[ROADMAP-1.0.md](ROADMAP-1.0.md#wsl-302--discoverability-and-docs-entry).
+[ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md#wsl-302--discoverability-and-docs-entry).

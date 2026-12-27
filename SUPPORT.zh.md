@@ -50,7 +50,7 @@ DSH 宿主下限为 `0.4.0-rc.1`（`engines.dsh`；开发依赖固定于同一�
 
 ## 分类处理与发布节奏
 
-- **路线图**：公开规划见 [docs/ROADMAP-1.0.md](docs/ROADMAP-1.0.md)；对应子项由 #5–#22 追踪。
+- **路线图**：公开规划见 [docs/ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md)；对应子项由 #5–#22 追踪。
 - **优先级响应目标**：`priority:P1` 报告尽力在 3 个工作日内首次响应；安全报告响应目标见 [SECURITY.zh.md](SECURITY.zh.md)。
 - **发版节奏**：积累足够功能或重要修复时发布（通常每 2 至 4 周），发版流水线与门禁见 [docs/RELEASING.md](docs/RELEASING.md)，配置兼容性承诺见 [docs/MIGRATION.zh.md](docs/MIGRATION.zh.md)。
 - **适合新手的任务**：`good first issue` 标签用于标记上下文自包含的改进，领取指引见 [Good first issue 与贡献者路径](CONTRIBUTING.zh.md#good-first-issue-与贡献者路径)。

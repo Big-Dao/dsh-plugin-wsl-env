@@ -165,7 +165,7 @@ Layer A（`标准模式（WSL 兼容）`，preset `wsl`）继续服务已有会�
 
 干净机器首次运行的计时与 30 天 P0 窗口在有人实际测量前保持未运行；
 aarch64 qemu 是 CI 门禁。发布说明不得声称未运行的行，
-[ROADMAP-1.0.md](ROADMAP-1.0.md#wsl-304--10-readiness) 跟踪 1.0 的遗留项。
+[ROADMAP-1.0.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/ROADMAP-1.0.md#wsl-304--10-readiness) 跟踪 1.0 的遗留项。
 跳过其余手动行的发布仍会通过 tag 工作流发布，但其说明会写明执行了哪些门禁。
 
 ## 在本地验证迁移

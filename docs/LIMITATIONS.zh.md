@@ -19,7 +19,7 @@
 - **含反斜杠的 Linux 文件名无法寻址**：反斜杠作为 UNC 路径分隔符，形如 `a\b.ts` 在坐标往返后会被解读为 `a/b.ts`，唯一解决办法是修改文件名避免使用反斜杠。
 - **文件名不是合法 UTF-8 的 Linux 条目无法寻址**：目录列表与 realpath 结果经宿主按 UTF-8 文本传递，非法字节在回送前即被替换，后续操作一律 `notfound`。协议本身是字节透明的（base64），限制在宿主字符串层与 UNC 坐标系，两种驻留 agent 表现一致。在发行版内重命名该文件（如 `mv $'bad\xffname' goodname`）即可恢复可达。
 - **受限写入运行在独立的 `bwrap` 常驻 agent 中**：由内核强制拦截工作区外写入（返回 `FS_SANDBOX_DENIED`）。开启此保护需依赖 `bubblewrap`，策略切换需拉起对应常驻进程；授予 `/tmp` 或 `/dev/shm` 的写入均落在发行版真实临时目录中。
-- **`glob` / `grep` 直接调用发行版自带 `rg`**：缺少 `rg` 时显式以退出码 127 报错并给出安装指引，绝不静默降级为不遵守 `.gitignore` 的 `grep`；工作目录缺失返回 `rg` 退出码 2（区分于“无匹配”的 `1`）。命令与 agent 继承 `wsl.exe` 默认 `PATH`，因此 `~/.local/bin` 等用户级安装通常不在默认 `PATH` 上，建议装至系统路径或配置 `PATH`。安装参考：`wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"`（注：`--install` 仅在缺少 `bubblewrap` 时执行装包）。
+- **`glob` / `grep` 直接调用发行版自带 `rg`**：缺少 `rg` 时显式以退出码 127 报错并给出安装指引，绝不静默降级为不遵守 `.gitignore` 的 `grep`；工作目录缺失返回 `rg` 退出码 2（区分于“无匹配”的 `1`）。命令与 agent 继承 `wsl.exe` 默认 `PATH`，因此 `~/.local/bin` 等用户级安装通常不在默认 `PATH` 上，建议装至系统路径或配置 `PATH`。安装参考：`wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"`（注：`--install` 仅在缺少 `bubblewrap` 时执行装包）。**Layer B（execution host）例外**：`environment-wsl` 为守护进程另行探测 `rg` 并要求版本 >= 14.0.0，缺失或过旧时默认从 npm registry 自动安装上游固定的 `@vscode/ripgrep` 1.18.0 到 `~/.cache/dsh-wsl/environment/ripgrep/`（SHA-512 SRI 与可执行文件 SHA-256 校验，`bootstrapRipgrep: false` 可禁用，`ripgrepSource` 可换镜像；显式绝对路径 `ripgrepPath` 无效时直接报错，自动引导失败则守护进程不带 `--ripgrep` 优雅降级）；该行为不改变 Layer A 直接调用发行版 `rg`。详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
 - **`watch()` 提供粗粒度失效而非逐文件事件**：条件允许时使用 0.5 秒合并的递归 `inotify`，否则退回 `find -newer` 轮询（轮询会遗漏保持既有 `mtime` 的就地覆盖如 `cp -p` 或旧时间戳解压）；单文件目标监视 `mtime:size`。从 Windows 侧对 9p 共享监听仍不受支持。
 - **按命令隔离时命令与写入工具的 `/tmp` 隔离**：当 `sessionSandbox: false` 或 `sessionSandbox: auto` 回退到按命令沙箱时，命令所见 `/tmp` 为私有 `tmpfs` 而写入工具使用发行版真实 `/tmp`，跨端共享临时文件应放入工作区；当会话 runtime（systemd scope）启用时两者共享同一发行版真实临时区，无此分裂。
 - **发行版内须存在 `/dev/shm`**：会话 runtime 与受限写入均绑定挂载真实 `/dev/shm` 使写工具产物对后续读取可见，缺失挂载源会导致 `bwrap` 启动失败（标准 WSL 发行版自带，极简镜像须手动挂载 tmpfs）。
@@ -482,7 +482,11 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   Host 流式下载、校验并写入 WSL，向导显示阶段与字节/百分比进度，常见网络/
   磁盘/校验错误带重试建议。该路径需要额外约 220 MB Linux Electron；真实
   真机仅验证 Windows x64 + Ubuntu + linux-x64，其他发行版、架构与 Desktop
-  升级场景仍需验证。最新真机向导在已有缓存上显示“运行环境已就绪”，但完整首次
+  升级场景仍需验证。官方 Linux Electron 依赖 glibc：Alpine（musl）不能运行
+  Electron 运行时；在必须使用 `daemonRuntime: electron` 的 rc.4 Desktop 上
+  Alpine 仍需改用 glibc 发行版。托管 Node 引导已支持 musl x86_64
+  （`linux-x64-musl`），供非 Electron 主机或 `daemonRuntime: node` 使用，但该
+  构建仍需发行版提供 `libstdc++`/`libgcc_s`（Alpine 先 `apk add libstdc++`）。最新真机向导在已有缓存上显示“运行环境已就绪”，但完整首次
   下载进度与失败重试的真实桌面路径仍待专项验收。
 - **2026-12-20 真机验证了 Layer B 的核心闭环**：Layer B 组合注册 `wsl-ubuntu`；
   向导创建占位/工作区/会话并绑定 host；`bash pwd/hostname/ls` 经匹配的
@@ -498,15 +502,41 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   仍需继续验收。
 - **部分本地工具不会自动变成远端工具**：`pwsh`、桌面控制等仅本地 Host 工具在
   绑定 `wsl-ubuntu` 的会话中会被拒绝，模型应使用 bound `bash`、host-bound 文件
-  工具或已桥接的终端工具。模式菜单仍可能显示其他预设，插件客户端会把占位工作区
-  的创建/选择重定向到 Layer B preset；把不适用选项从 UI 隐藏仍是待办。
+  工具或已桥接的终端工具。上游 composer 预设选择器没有按工作区过滤选项的客户端
+  seam，因此模式菜单仍会显示其他预设；插件客户端会把占位工作区的创建/选择重定向
+  到 Layer B preset（WSL UNC 上显式选 Layer B preset 会被拒绝）。要把不适用选项
+  从菜单隐藏，需要上游选择器提供过滤 seam。
 - **已在 DSH `0.4.0-rc.1` 上接通的 Layer B 能力**：
   - 后台命令与任务管理（`bash run_in_background` + `tool-jobs`）、子代理执行主机
     继承（`subagent` / `subagent_fork`）由上游 `0.4.0-rc.1` 原生支持；
   - `wsl_doctor` 已声明 `host: "independent"` 并随 `preset-wsl-exec-host` 挂载；
+  - `enter_worktree` 与 `exit_worktree` 通过 `run-code-guard` 在 WSL 执行主机上提升为
+    `host: "independent"` 并路由到插件侧 WSL worktree 桥：Git 经 exec-host daemon 在发行版内运行，
+    worktree 池固定在当前远程工作区仓库的 `.agents/worktrees`，只切换 Session 的 host cwd
+    （本地占位符不变；退出由池路径推导，reload/resume 后仍可用）。创建使用会话沙箱策略的写模式，
+    只读会话拒绝创建；显式宿主 worktree 名称/`from` 校验、禁用 Git hooks/fsmonitor/filters、
+    拒绝在非 WSL 主机执行。MVP 限制：仅限当前远程工作区根仓库、尚不支持上游预启动 worktree 面板与
+    专用 UI 跟随远程路径；
   - `present` 与 `document_render` 通过 `run-code-guard` 在 WSL 执行主机上提升为
     `host: "independent"` 并经由路由后的 `ctx.fs` 读取（非 WSL `ssh-*` 执行主机
     继续拒绝）；
+  - `document_convert` 与 `document_recalculate` 通过 `run-code-guard` 在 WSL 执行主机上提升为
+    `host: "independent"` 并包装 `execute`：校验上游 OfficeKit 输出位于 `officeKit.outputDirectory`
+    内后映射为 `/mnt/<drive>/...`，再经 exec-host daemon 探测确认文件可见可读且字节数一致；
+    WSL 会话拒绝显式 Windows 盘符/外部分享 UNC 输入；盘符被 `maskWindowsDrive` /
+    `interopVisibility` 遮蔽或挂载不可读时 fail-closed。文档解析仍由 Windows 宿主 OfficeKit
+    完成（与 `document_render` 相同，不在 WSL bwrap 内隔离）；
+  - `lsp` 通过 Layer B preset 内的 `lsp-wsl` 隔离组提供：上游 `dsh-lsp` / `dsh-lsp-stdio` /
+    `dsh-tool-lsp` 复用协议与生命周期，插件的 `lsp-fs-wsl` 把远程工作区占位路径映射为发行版 POSIX
+    目标并经 exec-host daemon 只读读取源文件，`lsp-subprocess-wsl` 以 `wsl.exe -d <distro> --cd
+    <linux cwd> --exec bwrap ...` 在发行版内启动语言服务器（只读根 + 私有 `/tmp`，显式 env 经
+    `WSLENV` 转发）。默认配置 `clangd` 与 `typescript-language-server`，裸命令在发行版 PATH 解析，
+    因此需要在发行版内安装对应语言服务器；`run-code-guard` 在 WSL 主机上放行并提升 `lsp`，非 WSL
+    主机继续拒绝。当前限制：LSP 工作区跟随远程工作区 marker，尚未跟随 `enter_worktree` 切换后的
+    host cwd；语言服务器 bwrap profile 已镜像 `maskWindowsDrive`/`interopVisibility` 与
+    `networkIsolation: none`，但配置非空 `denyReads` 或 `socketIsolation` 非 `off` 时会 fail-closed
+    （后续补齐策略解析与掩蔽）；真实桌面
+    与发行版内真实语言服务器端到端验收仍待完成；
   - `tool-terminal`（`terminal_*`）与 `user_terminal_*`（8 个持久终端工具）通过
     `run-code-guard` 在 WSL 执行主机上提升为 `host: "independent"`，Agent 终端
     经 `wsl.exe` + `bwrap` 沙箱（`danger-full-access` 下不套沙箱）路由进 WSL，
@@ -526,9 +556,8 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
     显式 `hostId` 原生预览 POSIX 链接，`windows-paths` 仅对 Layer A 注入映射盘提示并
     在远端会话跳过预览条拉取与渲染。
 - **仍受上游边界约束、按安全策略 fail-closed 拒绝的能力**：`run_code`（PTC 本地
-  Windows TS VM）、`lsp`、`document_convert` / `document_recalculate`（Windows
-  宿主临时输出路径）、`load_workspace_dependencies`（Windows 宿主载荷）与
-  `worktree` 工具（`WORKTREE_HOST_UNSUPPORTED`）。多发行版/架构真机矩阵仍在补齐中。
+  Windows TS VM）与 `load_workspace_dependencies`（Windows 宿主载荷）。
+  多发行版/架构真机矩阵仍在补齐中。
 - **未声明 `ToolDefinition.host` 的第三方插件工具会在策略前被上游拒为 `HOST_UNSUPPORTED`**：
   `dsh-plugin-wsl-env` 不会自动提升第三方工具为 `host: "independent"`，也不会全局改写
   `workingDirectory.get(session)`。`wsl_doctor` 会在 `exec-host.tool-surface` 中一并列出这些工具
@@ -562,8 +591,9 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   `--unshare-pid`。
   因此有 scope 时命令可以用 `ps` 看见同发行版其他进程，这是与 Layer A 会话
   运行时相同的取舍。
-- Full B2–B5 capabilities（后台 jobs、真正远程的 Host-only 工具、subagent/worktree
-  继承、LSP/document、多发行版架构矩阵）仍未完成。Layer A 会在这些缺口闭合前继续
+- Full B2–B5 capabilities（后台 jobs、真正远程的 Host-only 工具、
+  完全在发行版内隔离的 Office 解析、LSP 策略联动与真实语言服务器验收、worktree 专用 UI/预启动路径）仍未完成；多发行版/x86_64 的 Layer B 运行时引导已对 8 个真实发行版实测（见 [COMPATIBILITY.zh.md](COMPATIBILITY.zh.md)），
+  物理 aarch64 与各发行版的完整桌面端到端矩阵仍未验收。Layer A 会在这些缺口闭合前继续
   随包提供；目前不能把 Layer B 宣称成完整替代 Layer A。
 
 - 「WSL 环境」客户端面板会读取 `/api/wsl-env/status` 的可选 `remoteWorkspaces`

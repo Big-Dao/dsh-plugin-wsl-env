@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { digestReport, renderDigest, apply, inject, doctorCollector, execHostToolSurface, execHostWorkspaceFinding, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
+import { digestReport, renderDigest, apply, inject, doctorCollector, execHostToolSurface, execHostBlockedTools, execHostWorkspaceFinding, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
 import { doctorReport } from "../lib/doctor-report.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
@@ -348,6 +348,47 @@ await check("the doctor warns when a WSL host is selected beside local-only tool
   assert.doesNotMatch(result.report, /exec-host\.tool-surface[^\n]*bash/u, "bound tools are not named as unsupported");
   assert.doesNotMatch(result.report, /exec-host\.tool-surface[^\n]*third-party/u, "a built-in-only surface is not labelled third-party");
   assert.match(result.report, /preset-wsl/u);
+});
+
+await check("the doctor warns that run_code is blocked on a WSL host because PTC runs on the host", async () => {
+  /** @type {unknown[]} */
+  const registered = [];
+  /** @type {Record<string, unknown>} */
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "ubuntu" }] };
+  markConfinedWslEnvironment(execHosts, "wsl-ubuntu");
+  const ctx = {
+    get: (/** @type {string} */ name) => {
+      if (name === "execHosts") return execHosts;
+      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      if (name === "tools") return { getAll: () => [{ name: "bash", host: "bound" }, { name: "run_code", host: "bound" }] };
+      return undefined;
+    },
+    tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+    workingDirectory: { ensure: async () => DISTRO_UNC },
+    doctor: async () => READY,
+  };
+  await apply(/** @type {any} */ (ctx));
+  const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ report: string }> }} */ (registered[0]);
+  const result = await tool.execute({ distro: "ubuntu" }, { agent: { id: "a1", session: { id: "s1" } } });
+  assert.match(result.report, /\[WARN\] exec-host\.ptc-runtime/u);
+  assert.match(result.report, /run_code/u);
+  assert.match(result.report, /PTC programs/u);
+  assert.doesNotMatch(result.report, /\[WARN\] exec-host\.tool-surface/u, "bound bash/run_code are not undeclared-host tools");
+
+  const local = {
+    get: (/** @type {string} */ name) => name === "execHostPolicy"
+      ? { currentHost: () => ({ kind: "local" }) }
+      : name === "execHosts" ? execHosts
+        : name === "tools" ? { getAll: () => [{ name: "run_code", host: "bound" }] } : undefined,
+  };
+  assert.equal(execHostBlockedTools(local, { session: { id: "s1" } }), undefined, "a local host does not report PTC as blocked");
+  const ssh = {
+    get: (/** @type {string} */ name) => name === "execHostPolicy"
+      ? { currentHost: () => ({ kind: "exec-host", id: "ssh-prod" }) }
+      : name === "execHosts" ? { list: () => [{ handle: "ssh-prod", displayName: "prod" }] }
+        : name === "tools" ? { getAll: () => [{ name: "run_code", host: "bound" }] } : undefined,
+  };
+  assert.equal(execHostBlockedTools(ssh, { session: { id: "s1" } }), undefined, "only confined WSL hosts contribute this finding");
 });
 
 await check("the doctor flags a legacy WSL host paired with a Windows workspace", async () => {

@@ -760,7 +760,11 @@ src/workspace-migration-state.ts migration journal and retry/rollback request pe
 src/workspace-migration.ts    Host row: startup migration, request queue and readiness wait
 src/workspace-migration-route.ts HTTP route for migration status, retry and rollback
 src/wsl-host-handle.ts       case-insensitive WSL execution-host handle resolution
-src/run-code-guard.ts        fail-closed run_code denial for remote placeholders
+src/run-code-guard.ts        fail-closed Host-only guard and WSL tool bridges
+src/office-output-bridge.ts  Office output path mapping + daemon visibility probe for WSL
+src/wsl-worktree.ts          Layer B worktree bridge: daemon Git + host cwd switching
+src/lsp-fs-wsl.ts            isolated fs adapter for the Layer B WSL LSP group
+src/lsp-subprocess-wsl.ts    isolated subprocess adapter for the Layer B WSL LSP group
 src/sandbox-core.ts          the probe-and-confinement core, free of DSH peers
 src/sandbox-exec.ts          agent-backed collected handle (with one-shot
                              fallback) for routed root-plane bwrap spawns

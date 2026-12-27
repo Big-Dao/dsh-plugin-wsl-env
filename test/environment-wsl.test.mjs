@@ -21,19 +21,30 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
 import ExecHostRegistry, { ExecHostError } from "@deepseek-ai/dsh-exec-host";
+import { BOOTSTRAP_RELEASES } from "@deepseek-ai/dsh-exec-host/bootstrap-releases";
 import {
   DAEMON_NODE_RANGE,
   DEFAULT_KILL_GRACE_MS,
   BWRAP_SCOPE_SHIM_SOURCE,
+  MANAGED_NODE_VERSION,
+  MANAGED_RIPGREP_VERSION,
+  RIPGREP_TARBALL_MAX_BYTES,
   createWslEnvironmentTransport,
   ensureDistroNode,
+  ensureDistroRipgrep,
   environmentDaemonCacheScript,
   environmentBwrapShimCacheScript,
   installManagedNode,
+  installManagedRipgrep,
   isSupportedDaemonNode,
+  isSupportedRipgrepVersion,
   managedNodeBuildForArch,
   managedNodeDownloadScript,
   managedNodeUploadScript,
+  managedRipgrepBuildForArch,
+  managedRipgrepCheckScript,
+  managedRipgrepDownloadUrl,
+  managedRipgrepUploadScript,
   parseDaemonBanner,
   resetDistroNodeCacheForTests,
   resetDistroRipgrepCacheForTests,
@@ -246,6 +257,12 @@ check("managedNodeBuildForArch maps WSL architectures and rejects others", () =>
   assert.match(x64.sha256, /^[0-9a-f]{64}$/);
   const arm = managedNodeBuildForArch("aarch64");
   assert.equal(arm.target, "linux-arm64");
+  const musl = managedNodeBuildForArch("x86_64", "musl");
+  assert.equal(musl.target, "linux-x64-musl");
+  const upstream = BOOTSTRAP_RELEASES[0].builds.find((build) => build.target === "linux-x64-musl")?.artifact;
+  assert.equal(musl.sha256, upstream?.sha256);
+  assert.equal(musl.version, MANAGED_NODE_VERSION);
+  assert.throws(() => managedNodeBuildForArch("aarch64", "musl"), /no managed Node build.*musl/u);
   assert.throws(() => managedNodeBuildForArch("i686"), /no managed Node build/u);
 });
 
@@ -270,7 +287,16 @@ check("managed Node installer scripts pin the upstream archive and cache path", 
   assert.match(download, /trap 'rm -rf "\$stage_root"' EXIT/u);
   assert.match(download, /mv -T "\$stage" "\$dir"/u);
   assert.match(download, /npm-cli\.js/u);
-  assert.match(managedNodeUploadScript(build), /cat > "\$tmp"/u);
+  assert.match(download, /python3/u, "minimal distros without tar fall back to python3 tarfile");
+  assert.match(download, /DSH_TAR_PY/u);
+  assert.doesNotMatch(download, /libstdc\+\+/u, "glibc archives do not mention the musl C++ runtime");
+  const muslScript = managedNodeUploadScript(managedNodeBuildForArch("x86_64", "musl"));
+  assert.match(muslScript, /libstdc\+\+/u, "musl archives explain the missing C++ runtime remedy");
+  assert.match(muslScript, /\$stage\/bin\/node" -v >&2/u, "staged Node probe prints the loader failure");
+  const upload = managedNodeUploadScript(build);
+  assert.match(upload, /cat > "\$tmp"/u);
+  assert.match(upload, /DSH_TAR_PY/u);
+  assert.match(managedNodeDownloadScript(managedNodeBuildForArch("x86_64", "musl"), "https://nodejs.org/dist/"), /node-v24\.22\.3-linux-x64-musl\.tar\.gz|linux-x64-musl\.tar\.gz/u);
   assert.throws(() => managedNodeDownloadScript({ ...build, sha256: "bad" }, "https://x"), RangeError);
 });
 
@@ -332,6 +358,64 @@ check("installManagedNode rejects a host archive whose digest differs", async ()
     }),
     /does not match/u,
   );
+});
+
+check("installManagedNode detects musl libc and selects the pinned linux-x64-musl archive", async () => {
+  const musl = managedNodeBuildForArch("x86_64", "musl");
+  /** @type {string[]} */
+  const probeScripts = [];
+  /** @type {string[]} */
+  const urls = [];
+  await assert.rejects(
+    installManagedNode({
+      distro: "alpine-bt",
+      runShell: async (/** @type {string} */ script) => {
+        if (script.includes("uname -m")) {
+          probeScripts.push(script);
+          return "x86_64\nmusl\n";
+        }
+        throw new Error("curl: not found");
+      },
+      fetchBytes: async (/** @type {string} */ url) => {
+        urls.push(url);
+        return Buffer.from("not-the-real-archive");
+      },
+      copyArchive: async () => {
+        throw new Error("must not upload a mismatched archive");
+      },
+    }),
+    new RegExp(`could not install managed Node ${musl.version} \\(linux-x64-musl\\)[\\s\\S]*does not match ${musl.sha256}`, "u"),
+  );
+  assert.match(probeScripts[0] ?? "", /uname -m[\s\S]*ld-musl/u, "one probe detects architecture and musl libc");
+  assert.equal(urls[0], `https://nodejs.org/dist/v${musl.version}/node-v${musl.version}-linux-x64-musl.tar.gz`);
+});
+
+check("installManagedNode honors explicit arch/libc overrides without probing", async () => {
+  const musl = managedNodeBuildForArch("x86_64", "musl");
+  let probes = 0;
+  /** @type {string[]} */
+  const urls = [];
+  await assert.rejects(
+    installManagedNode({
+      distro: "alpine-bt",
+      arch: "x86_64",
+      libc: "musl",
+      runShell: async () => {
+        probes += 1;
+        throw new Error("curl: not found");
+      },
+      fetchBytes: async (/** @type {string} */ url) => {
+        urls.push(url);
+        return Buffer.from("not-the-real-archive");
+      },
+      copyArchive: async () => {
+        throw new Error("must not upload a mismatched archive");
+      },
+    }),
+    new RegExp(`linux-x64-musl[\\s\\S]*does not match ${musl.sha256}`, "u"),
+  );
+  assert.equal(probes, 1, "explicit arch/libc skip the platform probe and only try the distro download");
+  assert.equal(urls[0], `https://nodejs.org/dist/v${musl.version}/node-v${musl.version}-linux-x64-musl.tar.gz`);
 });
 
 check("ensureDistroNode keeps a compatible system Node and bootstraps only on failure", async () => {
@@ -483,9 +567,30 @@ check("resolveDistroNode caches supported versions and retries after failure", a
   }
 });
 
-check("resolveDistroRipgrep accepts explicit Linux paths, caches probed rg, and degrades cleanly when missing", async () => {
+check("resolveDistroRipgrep verifies rg >= 14, caches only compatible discovery, and validates explicit paths", async () => {
   resetDistroRipgrepCacheForTests();
-  assert.equal(await resolveDistroRipgrep({ distro: "ubuntu", ripgrepPath: " /opt/bin/rg " }), "/opt/bin/rg");
+  /** @type {string[][]} */
+  const seen = [];
+  assert.equal(
+    await resolveDistroRipgrep({
+      distro: "ubuntu",
+      ripgrepPath: " /opt/bin/rg ",
+      run: async (argv) => {
+        seen.push(argv);
+        return "/opt/bin/rg\nripgrep 14.1.1\n";
+      },
+    }),
+    "/opt/bin/rg",
+  );
+  assert.equal(seen[0]?.at(-1), "/opt/bin/rg", "explicit path is verified inside the distro");
+  await assert.rejects(
+    resolveDistroRipgrep({ distro: "ubuntu", ripgrepPath: "/opt/bin/rg", run: async () => "/opt/bin/rg\nripgrep 13.0.0\n" }),
+    /configured ripgrep path/u,
+  );
+  await assert.rejects(
+    resolveDistroRipgrep({ distro: "ubuntu", ripgrepPath: "/opt/bin/rg", run: async () => "" }),
+    /configured ripgrep path/u,
+  );
 
   const dir = mkdtempSync(join(tmpdir(), "dsh-env-rg-"));
   try {
@@ -497,7 +602,7 @@ check("resolveDistroRipgrep accepts explicit Linux paths, caches probed rg, and 
         'import { appendFileSync } from "node:fs";',
         `appendFileSync(${JSON.stringify(countFile)}, "1\\n");`,
         'if (process.env.FAKE_RG_FAIL === "1") process.exit(1);',
-        'process.stdout.write((process.env.FAKE_RG_PATH ?? "") + "\\n");',
+        'process.stdout.write((process.env.FAKE_RG_PATH ?? "") + "\\n" + (process.env.FAKE_RG_VER ?? "") + "\\n");',
       ].join("\n"),
     );
 
@@ -506,19 +611,229 @@ check("resolveDistroRipgrep accepts explicit Linux paths, caches probed rg, and 
 
     process.env.FAKE_RG_FAIL = "0";
     process.env.FAKE_RG_PATH = "";
+    delete process.env.FAKE_RG_VER;
     assert.equal(await resolveDistroRipgrep({ distro: "ubuntu", wslPath: fakeWsl }), undefined);
 
     process.env.FAKE_RG_PATH = "/usr/bin/rg";
+    process.env.FAKE_RG_VER = "ripgrep 13.5.0";
+    assert.equal(await resolveDistroRipgrep({ distro: "ubuntu", wslPath: fakeWsl }), undefined, "an outdated rg is rejected");
+
+    process.env.FAKE_RG_VER = "ripgrep 14.1.1";
     assert.equal(await resolveDistroRipgrep({ distro: "ubuntu", wslPath: fakeWsl }), "/usr/bin/rg");
     assert.equal(await resolveDistroRipgrep({ distro: "ubuntu", wslPath: fakeWsl }), "/usr/bin/rg");
     const hits = readFileSync(countFile, "utf8").trim().split("\n").filter(Boolean).length;
-    assert.equal(hits, 3, "only positive ripgrep discovery is cached");
+    assert.equal(hits, 4, "only positive ripgrep discovery is cached; failures and old versions re-probe");
   } finally {
     delete process.env.FAKE_RG_FAIL;
     delete process.env.FAKE_RG_PATH;
+    delete process.env.FAKE_RG_VER;
     resetDistroRipgrepCacheForTests();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+check("isSupportedRipgrepVersion accepts ripgrep 14+ and rejects older or unrelated output", () => {
+  assert.equal(isSupportedRipgrepVersion("ripgrep 14.0.0\nfeatures: +pcre2"), true);
+  assert.equal(isSupportedRipgrepVersion("ripgrep 15.1.0"), true);
+  assert.equal(isSupportedRipgrepVersion("ripgrep 13.0.0"), false);
+  assert.equal(isSupportedRipgrepVersion("rg 14.0.0"), false);
+  assert.equal(isSupportedRipgrepVersion(""), false);
+  assert.equal(RIPGREP_TARBALL_MAX_BYTES, 64 * 1024 * 1024);
+});
+
+check("managedRipgrepBuildForArch maps pinned npm packages and rejects unknown architectures", () => {
+  const x64 = managedRipgrepBuildForArch("x86_64");
+  assert.equal(x64.version, MANAGED_RIPGREP_VERSION);
+  assert.equal(x64.target, "linux-x64");
+  assert.equal(x64.package, "@vscode/ripgrep-linux-x64");
+  assert.equal(x64.member, "package/bin/rg");
+  assert.match(x64.integrity, /^sha512-/u);
+  assert.match(x64.executableSha256, /^[0-9a-f]{64}$/u);
+  const upstream = BOOTSTRAP_RELEASES[1].builds.find((build) => build.target === "linux-x64")?.artifact;
+  assert.equal(x64.integrity, upstream?.integrity);
+  assert.equal(x64.executableSha256, upstream?.executableSha256);
+  assert.equal(managedRipgrepBuildForArch("aarch64").package, "@vscode/ripgrep-linux-arm64");
+  assert.equal(managedRipgrepBuildForArch("riscv64").target, "linux-riscv64");
+  assert.equal(managedRipgrepBuildForArch("s390x").target, "linux-s390x");
+  assert.equal(managedRipgrepBuildForArch("i686").target, "linux-ia32");
+  assert.throws(() => managedRipgrepBuildForArch("loongarch64"), /no managed ripgrep build/u);
+  assert.throws(() => managedRipgrepBuildForArch(""), /no managed ripgrep build/u);
+});
+
+check("managed ripgrep scripts pin the registry tarball, cached executable, and both digests", () => {
+  const build = managedRipgrepBuildForArch("x86_64");
+  assert.equal(
+    managedRipgrepDownloadUrl(build),
+    "https://registry.npmjs.org/@vscode/ripgrep-linux-x64/-/ripgrep-linux-x64-1.18.0.tgz",
+  );
+  assert.equal(
+    managedRipgrepDownloadUrl(build, "https://registry.example.test/npm/"),
+    "https://registry.example.test/npm/@vscode/ripgrep-linux-x64/-/ripgrep-linux-x64-1.18.0.tgz",
+  );
+  const check = managedRipgrepCheckScript(build);
+  assert.match(check, /\.cache dsh-wsl environment ripgrep 1\.18\.0 linux-x64/u);
+  assert.match(check, /executable\.sha256/u);
+  assert.match(check, /--version/u);
+  const upload = managedRipgrepUploadScript(build);
+  assert.match(upload, /tar -xzf/u);
+  assert.match(upload, /sha256sum/u);
+  assert.match(upload, /'package\/bin\/rg'/u);
+  assert.match(upload, new RegExp(build.executableSha256, "u"));
+  assert.match(upload, /executable\.sha256/u);
+  assert.match(upload, /mv -T "\$out" "\$dir"/u);
+  assert.match(upload, /mktemp -d/u);
+  assert.match(upload, /python3/u, "minimal distros without tar fall back to python3 tarfile");
+  assert.match(upload, /DSH_RG_PY/u);
+  assert.throws(() => managedRipgrepUploadScript({ ...build, executableSha256: "bad" }), RangeError);
+  assert.throws(() => managedRipgrepCheckScript({ ...build, member: "../rg" }), RangeError);
+  assert.throws(() => managedRipgrepDownloadUrl({ ...build, package: "bad name" }), RangeError);
+});
+
+check("installManagedRipgrep verifies tar SRI, publishes once, and reuses the distro cache", async () => {
+  resetDistroRipgrepCacheForTests();
+  const payload = Buffer.from("ripgrep-tarball-bytes");
+  const build = {
+    version: "1.18.0",
+    target: "linux-x64",
+    package: "@vscode/ripgrep-linux-x64",
+    integrity: `sha512-${createHash("sha512").update(payload).digest("base64")}`,
+    member: "package/bin/rg",
+    executableSha256: createHash("sha256").update("rg-binary").digest("hex"),
+  };
+  const managedPath = "/home/u/.cache/dsh-wsl/environment/ripgrep/1.18.0/linux-x64/rg";
+  /** @type {string[]} */
+  const urls = [];
+  /** @type {Array<{ script: string, bytes: Buffer }>} */
+  const uploads = [];
+  let checks = 0;
+  let cached = "";
+  const fetchBytes = async (/** @type {string} */ url) => {
+    urls.push(url);
+    return payload;
+  };
+  const copyArchive = async (/** @type {string} */ script, /** @type {Buffer} */ bytes) => {
+    uploads.push({ script, bytes });
+    cached = managedPath;
+    return managedPath;
+  };
+  const runShell = async (/** @type {string} */ script) => {
+    if (script === "uname -m") return "x86_64\n";
+    checks += 1;
+    return cached;
+  };
+  const first = await installManagedRipgrep({ distro: "ubuntu", build, runShell, copyArchive, fetchBytes });
+  assert.equal(first, managedPath);
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0], "https://registry.npmjs.org/@vscode/ripgrep-linux-x64/-/ripgrep-linux-x64-1.18.0.tgz");
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0]?.bytes, payload);
+  assert.equal(uploads[0]?.script, managedRipgrepUploadScript(build));
+
+  const second = await installManagedRipgrep({ distro: "ubuntu", build, runShell, copyArchive, fetchBytes });
+  assert.equal(second, managedPath);
+  assert.equal(checks, 2, "the second install checks the distro cache first");
+  assert.equal(urls.length, 1, "a cached distro install needs no download");
+  assert.equal(uploads.length, 1);
+
+  resetDistroRipgrepCacheForTests();
+  await assert.rejects(
+    installManagedRipgrep({
+      distro: "ubuntu",
+      build,
+      runShell: async (script) => (script === "uname -m" ? "x86_64\n" : ""),
+      copyArchive,
+      fetchBytes: async () => Buffer.from("tampered"),
+    }),
+    /integrity mismatch/u,
+  );
+
+  resetDistroRipgrepCacheForTests();
+  cached = managedPath;
+  let prefetched = 0;
+  assert.equal(
+    await installManagedRipgrep({
+      distro: "ubuntu",
+      build,
+      runShell: async () => cached,
+      copyArchive,
+      fetchBytes: async () => {
+        prefetched += 1;
+        return payload;
+      },
+    }),
+    managedPath,
+  );
+  assert.equal(prefetched, 0, "a pre-populated verified cache skips fetch and upload");
+
+  resetDistroRipgrepCacheForTests();
+  /** @type {string[]} */
+  const customUrls = [];
+  await assert.rejects(
+    installManagedRipgrep({
+      distro: "ubuntu",
+      source: "https://registry.example.test/",
+      runShell: async (script) => (script === "uname -m" ? "aarch64\n" : ""),
+      copyArchive,
+      fetchBytes: async (url) => {
+        customUrls.push(url);
+        throw new Error("offline");
+      },
+    }),
+    /could not download managed ripgrep 1\.18\.0 \(linux-arm64\)/u,
+  );
+  assert.equal(
+    customUrls[0],
+    "https://registry.example.test/@vscode/ripgrep-linux-arm64/-/ripgrep-linux-arm64-1.18.0.tgz",
+  );
+
+  resetDistroRipgrepCacheForTests();
+  await assert.rejects(
+    installManagedRipgrep({
+      distro: "ubuntu",
+      build,
+      runShell: async (script) => (script === "uname -m" ? "x86_64\n" : ""),
+      copyArchive: async () => {
+        throw new Error("sha256sum is required");
+      },
+      fetchBytes,
+    }),
+    /could not install managed ripgrep 1\.18\.0 \(linux-x64\) in distro "ubuntu": sha256sum is required/u,
+  );
+});
+
+check("ensureDistroRipgrep verifies system rg, bootstraps when missing, and honors bootstrap:false", async () => {
+  resetDistroRipgrepCacheForTests();
+  const managedPath = "/home/u/.cache/dsh-wsl/environment/ripgrep/1.18.0/linux-x64/rg";
+  let installs = 0;
+  const install = async () => {
+    installs += 1;
+    return managedPath;
+  };
+  const goodRun = async () => "/usr/bin/rg\nripgrep 14.1.1\n";
+  assert.equal(await ensureDistroRipgrep({ distro: "ubuntu", run: goodRun, install }), "/usr/bin/rg");
+  assert.equal(installs, 0, "compatible system rg needs no install");
+
+  const noRun = async () => "";
+  assert.equal(await ensureDistroRipgrep({ distro: "ubuntu", run: noRun, install }), managedPath);
+  assert.equal(installs, 1, "missing rg triggers the pinned install");
+
+  assert.equal(await ensureDistroRipgrep({ distro: "ubuntu", run: noRun, bootstrap: false, install }), undefined);
+  assert.equal(installs, 1, "bootstrap:false leaves missing rg unresolved");
+
+  const oldRun = async () => "/usr/bin/rg\nripgrep 13.0.0\n";
+  assert.equal(await ensureDistroRipgrep({ distro: "ubuntu", run: oldRun, install }), managedPath);
+  assert.equal(installs, 2, "an outdated system rg is replaced by the pinned install");
+
+  await assert.rejects(
+    ensureDistroRipgrep({
+      distro: "ubuntu",
+      run: noRun,
+      install: async () => {
+        throw new Error("registry unavailable");
+      },
+    }),
+    /managed ripgrep bootstrap failed: registry unavailable/u,
+  );
 });
 
 check("createWslEnvironmentTransport composes scope + bwrap + teardown and honors fail-closed gates", async () => {
@@ -1046,6 +1361,11 @@ check("environment-wsl-config defaults daemonRuntime to electron on Electron hos
   assert.equal(defaultDaemonRuntime({}), "node");
   assert.equal(defaultDaemonRuntime({ electron: "" }), "node");
   assert.equal(environmentWslConfigPlugin.Config({}).daemonRuntime, "node");
+  assert.equal(environmentWslConfigPlugin.Config({}).bootstrapRipgrep, true);
+  assert.equal(environmentWslConfigPlugin.Config({}).ripgrepSource, "https://registry.npmjs.org");
+  const custom = environmentWslConfigPlugin.Config({ bootstrapRipgrep: false, ripgrepSource: "https://registry.example.test" });
+  assert.equal(custom.bootstrapRipgrep, false);
+  assert.equal(custom.ripgrepSource, "https://registry.example.test");
 });
 
 check("environment-wsl-config activates without execHosts and registers once the service appears", async () => {

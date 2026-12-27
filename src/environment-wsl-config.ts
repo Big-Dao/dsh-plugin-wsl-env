@@ -346,6 +346,17 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
     const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = buildWslEnvironmentTransportOptions(config);
     scope.provide("wslEnvironmentRuntime", createWslRuntimePreparationService(baseTransport));
+    // Read-only policy snapshot other rows (the isolated WSL LSP subprocess
+    // adapter) consult so they fail closed or mirror drive/network masking
+    // instead of silently ignoring the operator's confinement posture.
+    scope.provide("wslEnvironmentPolicy", {
+      sandbox: config.sandbox,
+      maskWindowsDrive: config.maskWindowsDrive,
+      interopVisibility: config.interopVisibility,
+      networkIsolation: config.networkIsolation,
+      socketIsolation: config.socketIsolation,
+      denyReads: [...config.denyReads],
+    });
     const controller = createWslConfigDiscovery({
       execHosts,
       discover: async (signal?: AbortSignal) => config.wslPath.endsWith(".mjs")

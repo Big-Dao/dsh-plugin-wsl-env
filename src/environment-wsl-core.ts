@@ -43,6 +43,9 @@ export const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";
 /** The pinned Node release the managed bootstrap installs. */
 export const MANAGED_NODE_VERSION = BOOTSTRAP_RELEASES[0].version;
 
+/** The pinned ripgrep package release the managed bootstrap installs. */
+export const MANAGED_RIPGREP_VERSION = BOOTSTRAP_RELEASES[1].version;
+
 const DIGEST_RE = /^[0-9a-f]{64}$/u;
 const NODE_SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)/u;
 const BANNER_RE = /^\/\/\s*dsh-exec-host-daemon\s+(\{.*\})\s*$/u;
@@ -354,6 +357,8 @@ const verifiedNodes = new Map<string, Promise<string>>();
 const resolvedRipgreps = new Map<string, Promise<string | undefined>>();
 const managedNodeInstalls = new Map<string, Promise<string>>();
 const managedElectronInstalls = new Map<string, Promise<string>>();
+const managedRipgrepInstalls = new Map<string, Promise<string>>();
+const ensuredRipgreps = new Map<string, Promise<string>>();
 
 /** Forget cached staged-daemon lookups (for tests). */
 export function resetEnvironmentDaemonCacheForTests(): void {
@@ -371,6 +376,8 @@ export function resetDistroNodeCacheForTests(): void {
 /** Forget cached distro ripgrep lookups (for tests). */
 export function resetDistroRipgrepCacheForTests(): void {
   resolvedRipgreps.clear();
+  managedRipgrepInstalls.clear();
+  ensuredRipgreps.clear();
 }
 
 /**
@@ -574,6 +581,69 @@ export async function resolveDistroNode(options: ResolveNodeOptions): Promise<st
   return raceProbeAbort(pending, options.signal);
 }
 
+/** Detects the distro C library at bootstrap time (`musl` loader or Alpine). */
+const NODE_LIBC_PROBE_SCRIPT = [
+  "if [ -f /etc/alpine-release ] || ls /lib/ld-musl-*.so.1 >/dev/null 2>&1 || { command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; }; then",
+  "  printf 'musl\\n'",
+  "else",
+  "  printf 'glibc\\n'",
+  "fi",
+].join("\n");
+
+/** One probe answering the distro architecture and libc on two lines. */
+const NODE_PLATFORM_PROBE_SCRIPT = `uname -m\n${NODE_LIBC_PROBE_SCRIPT}`;
+
+/** Extract a Node archive without `tar`, for minimal distros that ship python3 only (openSUSE Tumbleweed WSL). */
+const NODE_PYTHON_TAR_EXTRACT: readonly string[] = [
+  "import os, sys, tarfile",
+  "archive, dest = sys.argv[1], sys.argv[2]",
+  'with tarfile.open(archive, "r:gz") as tf:',
+  "    for member in tf.getmembers():",
+  '        name = member.name.strip("/")',
+  '        parts = [part for part in name.split("/") if part not in ("", ".")]',
+  '        if len(parts) < 2 or any(part == ".." for part in parts):',
+  "            continue",
+  "        target = os.path.join(dest, *parts[1:])",
+  "        if member.isdir():",
+  "            os.makedirs(target, mode=0o755, exist_ok=True)",
+  "        elif member.isfile():",
+  "            os.makedirs(os.path.dirname(target), mode=0o755, exist_ok=True)",
+  "            source = tf.extractfile(member)",
+  "            if source is None:",
+  "                continue",
+  '            with open(target, "wb") as out:',
+  "                while True:",
+  "                    chunk = source.read(1024 * 1024)",
+  "                    if not chunk:",
+  "                        break",
+  "                    out.write(chunk)",
+  "            os.chmod(target, member.mode & 0o777 or 0o755)",
+];
+
+/** Extract the pinned ripgrep member without `tar`, for minimal distros that ship python3 only. */
+const RIPGREP_PYTHON_TAR_EXTRACT: readonly string[] = [
+  "import os, sys, tarfile",
+  "archive, dest, member = sys.argv[1], sys.argv[2], sys.argv[3]",
+  'with tarfile.open(archive, "r:gz") as tf:',
+  "    try:",
+  "        entry = tf.getmember(member)",
+  "    except KeyError:",
+  "        sys.exit(1)",
+  "    if not entry.isfile():",
+  "        sys.exit(1)",
+  "    target = os.path.join(dest, member)",
+  "    os.makedirs(os.path.dirname(target), exist_ok=True)",
+  "    source = tf.extractfile(entry)",
+  "    if source is None:",
+  "        sys.exit(1)",
+  '    with open(target, "wb") as out:',
+  "        while True:",
+  "            chunk = source.read(1024 * 1024)",
+  "            if not chunk:",
+  "                break",
+  "            out.write(chunk)",
+];
+
 /** One target's pinned Node archive from the execution-host bootstrap release. */
 export interface ManagedNodeBuild {
   /** Node's distribution target, such as `linux-x64`. */
@@ -590,25 +660,35 @@ function shellQuote(value: string): string {
 }
 
 /**
- * Resolve the pinned managed Node build for one distro architecture. Only the
- * glibc Linux targets WSL distributions use are accepted; an unknown
- * architecture falls back to the system Node with an explicit remedy.
+ * Resolve the pinned managed Node build for one distro architecture and libc.
+ * glibc x64/arm64 and musl x64 (`linux-x64-musl`, as on Alpine WSL) are
+ * supported; an unknown architecture or arm64 musl falls back to the system
+ * Node with an explicit remedy.
  *
  * @param arch - `uname -m` output.
+ * @param libc - Distro libc (`glibc` by default, or `musl`).
  * @returns the pinned build.
- * @throws {Error} when the release has no Linux build for this architecture.
+ * @throws {Error} when the release has no Linux build for this architecture/libc.
  */
-export function managedNodeBuildForArch(arch: string): ManagedNodeBuild {
+export function managedNodeBuildForArch(arch: string, libc = "glibc"): ManagedNodeBuild {
   const normalized = arch.trim().toLowerCase();
-  const target = normalized === "x86_64" || normalized === "amd64"
+  const musl = libc.trim().toLowerCase() === "musl";
+  const base = normalized === "x86_64" || normalized === "amd64"
     ? "linux-x64"
     : normalized === "aarch64" || normalized === "arm64"
       ? "linux-arm64"
       : undefined;
-  if (target === undefined) {
+  if (base === undefined) {
     throw new Error(
       `environment-wsl: no managed Node build for distro architecture "${arch || "unknown"}"; ` +
         `install Node ${DAEMON_NODE_RANGE} manually or set bootstrapNode: false.`,
+    );
+  }
+  const target = musl ? (base === "linux-x64" ? "linux-x64-musl" : undefined) : base;
+  if (target === undefined) {
+    throw new Error(
+      `environment-wsl: no managed Node build for distro architecture "${arch || "unknown"}" with ${libc} libc; ` +
+        `the pinned release ships only linux-x64-musl for musl: install Node ${DAEMON_NODE_RANGE} manually or set bootstrapNode: false.`,
     );
   }
   const release = BOOTSTRAP_RELEASES[0];
@@ -696,10 +776,24 @@ function managedNodeInstallScript(build: ManagedNodeBuild, fetchLines: readonly 
     ...fetchLines,
     'got=$(sha256sum "$tmp" | cut -d\' \' -f1)',
     `[ "$got" = "${build.sha256}" ] || { echo digest-mismatch >&2; exit 1; }`,
-    'tar -xzf "$tmp" -C "$stage" --strip-components=1',
+    'if command -v tar >/dev/null 2>&1; then',
+    '  tar -xzf "$tmp" -C "$stage" --strip-components=1',
+    'elif command -v python3 >/dev/null 2>&1; then',
+    "python3 - \"$tmp\" \"$stage\" <<'DSH_TAR_PY'",
+    ...NODE_PYTHON_TAR_EXTRACT,
+    'DSH_TAR_PY',
+    'else',
+    '  echo "environment-wsl: tar or python3 is required to extract the managed Node archive; install one or set bootstrapNode: false" >&2',
+    '  exit 1',
+    'fi',
     'rm -f "$tmp"',
     'chmod 0755 "$stage/bin/node"',
-    'node_ready "$stage" || { echo "staged Node failed version or completeness check" >&2; exit 1; }',
+    'if ! node_ready "$stage"; then',
+    '  echo "environment-wsl: staged Node failed version or completeness check" >&2',
+    '  if [ -x "$stage/bin/node" ]; then "$stage/bin/node" -v >&2 || true; fi',
+    ...(build.target.endsWith("-musl") ? ['  echo "environment-wsl: the musl Node build needs the distro C++ runtime (Alpine: apk add libstdc++)" >&2'] : []),
+    '  exit 1',
+    'fi',
     'trash=""',
     'if [ -e "$dir" ]; then',
     `  trash=$(mktemp -d "$parent/.node-${build.version}.old.XXXXXX")`,
@@ -729,6 +823,8 @@ export interface InstallManagedNodeOptions {
   source?: string;
   /** Override `uname -m` detection (tests). */
   arch?: string;
+  /** Override libc detection (`glibc` or `musl`; tests). */
+  libc?: "glibc" | "musl";
   /** Override the pinned build (tests). */
   build?: ManagedNodeBuild;
   /** Override distro shell runner (tests). */
@@ -782,8 +878,19 @@ async function installManagedNodeOnce(options: InstallManagedNodeOptions): Promi
       "-c",
       script,
     ], signal));
-  const arch = options.arch ?? (await runShell("uname -m", options.signal)).trim();
-  const build = options.build ?? managedNodeBuildForArch(arch);
+  let build = options.build;
+  if (build === undefined) {
+    let arch = options.arch;
+    let libc = options.libc;
+    if (arch === undefined) {
+      const probe = (await runShell(NODE_PLATFORM_PROBE_SCRIPT, options.signal)).trim().split(/\r?\n/u);
+      arch = probe[0]?.trim() ?? "";
+      if (libc === undefined) libc = probe[1]?.trim() === "musl" ? "musl" : "glibc";
+    } else if (libc === undefined) {
+      libc = (await runShell(NODE_LIBC_PROBE_SCRIPT, options.signal)).trim() === "musl" ? "musl" : "glibc";
+    }
+    build = managedNodeBuildForArch(arch ?? "", libc);
+  }
   const url = `${source.replace(/\/+$/u, "")}/v${build.version}/node-v${build.version}-${build.target}.tar.gz`;
   let distroFailure: unknown;
   try {
@@ -830,6 +937,10 @@ export interface EnsureDistroNodeOptions extends ResolveNodeOptions {
   bootstrap?: boolean;
   /** HTTPS distribution base for the managed Node. */
   source?: string;
+  /** Override `uname -m` detection (tests). */
+  arch?: string;
+  /** Override libc detection (`glibc` or `musl`; tests). */
+  libc?: "glibc" | "musl";
   /** Override the managed install (tests). */
   install?: (signal?: AbortSignal) => Promise<string>;
 }
@@ -858,6 +969,8 @@ export async function ensureDistroNode(options: EnsureDistroNodeOptions): Promis
       distro: options.distro,
       wslPath: options.wslPath,
       source: options.source,
+      arch: options.arch,
+      libc: options.libc,
       signal,
     }));
   let managed: string;
@@ -1120,6 +1233,8 @@ export function resetRuntimePreparation(): void {
   runtimePreparationStates.clear();
   managedNodeInstalls.clear();
   managedElectronInstalls.clear();
+  managedRipgrepInstalls.clear();
+  ensuredRipgreps.clear();
 }
 
 /** Last diagnostic stage observed for one remote Session's workspace-changes recorder. */
@@ -1529,6 +1644,276 @@ export async function ensureElectronRuntime(options: EnsureElectronOptions): Pro
   return electronPath;
 }
 
+/** One pinned `@vscode/ripgrep-<target>` package the managed bootstrap installs. */
+export interface ManagedRipgrepBuild {
+  readonly version: string;
+  readonly target: string;
+  readonly package: string;
+  readonly integrity: string;
+  readonly member: string;
+  readonly executableSha256: string;
+}
+
+/** Largest ripgrep tarball accepted from the registry. */
+export const RIPGREP_TARBALL_MAX_BYTES = 64 * 1024 * 1024;
+
+/** Whether a `rg --version` output reports ripgrep 14.0.0 or later. */
+export function isSupportedRipgrepVersion(output: string): boolean {
+  const line = String(output ?? "").split(/\r?\n/u).find((entry) => entry.trim().length > 0)?.trim() ?? "";
+  const match = /^ripgrep\s+(\d+)\.(\d+)\.(\d+)/u.exec(line);
+  if (match === null) return false;
+  return Number(match[1]) >= 14;
+}
+
+/**
+ * Select the pinned `@vscode/ripgrep-<arch>` package for a distro architecture.
+ *
+ * @param arch - `uname -m` output.
+ * @returns the pinned package build.
+ * @throws {RangeError} when the pinned release has no Linux build for this architecture.
+ */
+export function managedRipgrepBuildForArch(arch: string): ManagedRipgrepBuild {
+  const normalized = arch.trim().toLowerCase();
+  const target = normalized === "x86_64" || normalized === "amd64"
+    ? "linux-x64"
+    : normalized === "aarch64" || normalized === "arm64"
+      ? "linux-arm64"
+      : normalized === "armv7l" || normalized === "armv8l" || normalized === "arm"
+        ? "linux-arm"
+        : normalized === "i386" || normalized === "i486" || normalized === "i586" || normalized === "i686"
+          ? "linux-ia32"
+          : normalized === "riscv64"
+            ? "linux-riscv64"
+            : normalized === "s390x"
+              ? "linux-s390x"
+              : undefined;
+  if (target === undefined) {
+    throw new RangeError(
+      `environment-wsl: no managed ripgrep build for distro architecture "${arch || "unknown"}"; ` +
+        "install ripgrep 14.0.0 or later, set ripgrepPath, or set bootstrapRipgrep: false.",
+    );
+  }
+  const release = BOOTSTRAP_RELEASES[1];
+  const build = release.builds.find((candidate) => candidate.target === target);
+  const artifact = build?.artifact;
+  if (artifact === undefined || artifact.source !== "npm" || artifact.format !== "tar.gz") {
+    throw new RangeError(
+      `environment-wsl: the pinned execution-host release names no ripgrep ${target} package; ` +
+        "install ripgrep 14.0.0 or later, set ripgrepPath, or set bootstrapRipgrep: false.",
+    );
+  }
+  return {
+    version: release.version,
+    target,
+    package: artifact.package,
+    integrity: artifact.integrity,
+    member: artifact.member,
+    executableSha256: artifact.executableSha256,
+  };
+}
+
+/** Registry URL for one pinned ripgrep package tarball. */
+export function managedRipgrepDownloadUrl(build: ManagedRipgrepBuild, source = "https://registry.npmjs.org"): string {
+  assertManagedRipgrepBuild(build);
+  const slash = build.package.lastIndexOf("/");
+  const unscoped = slash < 0 ? build.package : build.package.slice(slash + 1);
+  return `${source.replace(/\/+$/u, "")}/${build.package}/-/${unscoped}-${build.version}.tgz`;
+}
+
+function assertManagedRipgrepBuild(build: ManagedRipgrepBuild): void {
+  if (!/^\d+\.\d+\.\d+$/u.test(build.version)) throw new RangeError(`Invalid ripgrep package version "${build.version}".`);
+  if (!/^[A-Za-z0-9._-]+$/u.test(build.target)) throw new RangeError(`Invalid ripgrep target "${build.target}".`);
+  if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u.test(build.package)) {
+    throw new RangeError(`Invalid ripgrep package name "${build.package}".`);
+  }
+  if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/u.test(build.integrity)) throw new RangeError(`Invalid ripgrep integrity "${build.integrity}".`);
+  if (!DIGEST_RE.test(build.executableSha256)) throw new RangeError(`Invalid ripgrep executable sha256 "${build.executableSha256}".`);
+  if (build.member !== "package/bin/rg") throw new RangeError(`Invalid ripgrep member path "${build.member}".`);
+}
+
+function managedRipgrepCacheLines(build: ManagedRipgrepBuild): { lines: string[]; dir: string } {
+  assertManagedRipgrepBuild(build);
+  const guard = homeSubpathSymlinkGuardLines(
+    "dsh_owned_cache",
+    [".cache", "dsh-wsl", "environment", "ripgrep", build.version, build.target],
+    "dsh-managed-ripgrep-cache",
+  );
+  return { lines: guard, dir: 'dir="$dsh_owned_cache"' };
+}
+
+/** Cheap no-network check for an already verified managed ripgrep in the distro. */
+export function managedRipgrepCheckScript(build: ManagedRipgrepBuild): string {
+  const { lines, dir } = managedRipgrepCacheLines(build);
+  return [
+    ...lines,
+    dir,
+    'target="$dir/rg"',
+    `if [ -x "$target" ] && [ "$(cat "$dir/executable.sha256" 2>/dev/null || true)" = "${build.executableSha256}" ] && "$target" --version >/dev/null 2>&1; then printf '%s' "$target"; fi`,
+  ].join("\n");
+}
+
+/** Distro-side verifier and installer script expecting the pinned tarball on stdin. */
+export function managedRipgrepUploadScript(build: ManagedRipgrepBuild): string {
+  const { lines, dir } = managedRipgrepCacheLines(build);
+  return [
+    "set -e",
+    "umask 077",
+    ...lines,
+    dir,
+    'parent=$(dirname "$dir")',
+    'target="$dir/rg"',
+    "rg_ready() {",
+    '  [ -x "$dir/rg" ] || return 1',
+    `  [ "$(cat "$dir/executable.sha256" 2>/dev/null || true)" = "${build.executableSha256}" ] || return 1`,
+    '  "$dir/rg" --version >/dev/null 2>&1',
+    "}",
+    'if rg_ready; then printf \'%s\' "$target"; exit 0; fi',
+    'command -v tar >/dev/null 2>&1 || { echo "environment-wsl: tar is required to install managed ripgrep; install tar or set ripgrepPath" >&2; exit 1; }',
+    'command -v sha256sum >/dev/null 2>&1 || { echo "environment-wsl: sha256sum is required to verify managed ripgrep" >&2; exit 1; }',
+    'mkdir -p "$parent"',
+    `stage_root=$(mktemp -d "$parent/.ripgrep-${build.version}-${build.target}.tmp.XXXXXX")`,
+    'trap \'rm -rf "$stage_root"\' EXIT',
+    "trap 'exit 1' INT TERM HUP",
+    'tmp="$stage_root/archive.tgz"',
+    'extract="$stage_root/extract"',
+    'out="$stage_root/out"',
+    'mkdir -p "$extract" "$out"',
+    'cat > "$tmp"',
+    'if command -v tar >/dev/null 2>&1; then',
+    `  tar -xzf "$tmp" -C "$extract" ${shellQuote(build.member)}`,
+    'elif command -v python3 >/dev/null 2>&1; then',
+    `python3 - "$tmp" "$extract" ${shellQuote(build.member)} <<'DSH_RG_PY'`,
+    ...RIPGREP_PYTHON_TAR_EXTRACT,
+    'DSH_RG_PY',
+    'else',
+    '  echo "environment-wsl: tar or python3 is required to extract the managed ripgrep archive; install one or set ripgrepPath" >&2',
+    '  exit 1',
+    'fi',
+    `member="$extract/${build.member}"`,
+    '[ -f "$member" ] || { echo "environment-wsl: staged ripgrep archive did not contain the pinned member" >&2; exit 1; }',
+    'got=$(sha256sum "$member" | cut -d\' \' -f1)',
+    `[ "$got" = "${build.executableSha256}" ] || { echo digest-mismatch >&2; exit 1; }`,
+    'mv "$member" "$out/rg"',
+    'chmod 0755 "$out/rg"',
+    '"$out/rg" --version >/dev/null 2>&1 || { echo "environment-wsl: staged ripgrep failed its --version probe" >&2; exit 1; }',
+    `printf '%s\\n' "${build.executableSha256}" > "$out/executable.sha256"`,
+    'trash=""',
+    'if [ -e "$dir" ]; then',
+    `  trash=$(mktemp -d "$parent/.ripgrep-${build.version}-${build.target}.old.XXXXXX")`,
+    '  if ! mv -T "$dir" "$trash/old"; then rm -rf "$trash"; exit 1; fi',
+    'fi',
+    'if mv -T "$out" "$dir"; then',
+    '  trap - EXIT INT TERM HUP',
+    '  if [ -n "$trash" ]; then rm -rf "$trash"; fi',
+    '  rm -rf "$stage_root"',
+    '  printf \'%s\' "$target"',
+    'else',
+    '  if [ -n "$trash" ] && [ ! -e "$dir" ]; then mv -T "$trash/old" "$dir" || true; fi',
+    '  exit 1',
+    'fi',
+  ].join("\n");
+}
+
+/** Options for {@link installManagedRipgrep}. */
+export interface InstallManagedRipgrepOptions {
+  distro: string;
+  wslPath?: string;
+  /** Registry base; default `https://registry.npmjs.org`. */
+  source?: string;
+  signal?: AbortSignal;
+  arch?: string;
+  build?: ManagedRipgrepBuild;
+  runShell?: (script: string, signal?: AbortSignal) => Promise<string>;
+  copyArchive?: (script: string, bytes: Buffer, signal?: AbortSignal) => Promise<string>;
+  fetchBytes?: (url: string, signal?: AbortSignal) => Promise<Buffer>;
+}
+
+/**
+ * Download the pinned ripgrep tarball on the host, verify its SHA-512 SRI
+ * integrity, stream it into the distro's owned cache, and verify the extracted
+ * executable's SHA-256 and `--version` before atomically publishing it.
+ */
+export function installManagedRipgrep(options: InstallManagedRipgrepOptions): Promise<string> {
+  const wslPath = options.wslPath ?? DEFAULT_WSL_PATH;
+  const source = options.source ?? "https://registry.npmjs.org";
+  const buildTag = options.build !== undefined
+    ? `${options.build.version}/${options.build.target}/${options.build.executableSha256}`
+    : `auto/${options.arch ?? ""}`;
+  const cacheKey = `${wslPath}\u0000${options.distro}\u0000ripgrep\u0000${buildTag}\u0000${source}`;
+  const existing = managedRipgrepInstalls.get(cacheKey);
+  if (existing !== undefined) return raceProbeAbort(existing, options.signal);
+  const pending = installManagedRipgrepOnce({ ...options, signal: undefined });
+  managedRipgrepInstalls.set(cacheKey, pending);
+  const clear = () => {
+    if (managedRipgrepInstalls.get(cacheKey) === pending) managedRipgrepInstalls.delete(cacheKey);
+  };
+  pending.then(clear, clear);
+  return raceProbeAbort(pending, options.signal);
+}
+
+async function installManagedRipgrepOnce(options: InstallManagedRipgrepOptions): Promise<string> {
+  const wslPath = options.wslPath ?? DEFAULT_WSL_PATH;
+  const source = options.source ?? "https://registry.npmjs.org";
+  const runShell = options.runShell
+    ?? ((script: string, signal?: AbortSignal) => runCapture([
+      ...wslCommand(wslPath),
+      ...(options.distro.length > 0 ? ["-d", options.distro] : []),
+      "--exec",
+      "sh",
+      "-c",
+      script,
+    ], signal));
+  const arch = options.arch ?? (await runShell("uname -m", options.signal)).trim();
+  const build = options.build ?? managedRipgrepBuildForArch(arch);
+  assertManagedRipgrepBuild(build);
+  try {
+    const cached = (await runShell(managedRipgrepCheckScript(build), options.signal)).trim();
+    if (cached.length > 0) return cached;
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+  }
+  const url = managedRipgrepDownloadUrl(build, source);
+  const fetchBytes = options.fetchBytes ?? (async (target: string, signal?: AbortSignal) => {
+    const deadline = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+    const response = await fetch(target, { signal: signal === undefined ? deadline : AbortSignal.any([signal, deadline]) });
+    if (!response.ok) throw new Error(`${String(response.status)} ${response.statusText}`);
+    const announced = Number(response.headers.get("content-length") ?? 0);
+    if (Number.isFinite(announced) && announced > RIPGREP_TARBALL_MAX_BYTES) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`the registry announced ${announced} bytes, more than ${RIPGREP_TARBALL_MAX_BYTES}`);
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length > RIPGREP_TARBALL_MAX_BYTES) {
+      throw new Error(`the registry sent ${bytes.length} bytes, more than ${RIPGREP_TARBALL_MAX_BYTES}`);
+    }
+    return bytes;
+  });
+  const copyArchive = options.copyArchive
+    ?? ((script: string, bytes: Buffer, signal?: AbortSignal) => copyStdinToDistro(wslPath, options.distro, script, bytes, signal));
+  let bytes: Buffer;
+  try {
+    bytes = await fetchBytes(url, options.signal);
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`environment-wsl: could not download managed ripgrep ${build.version} (${build.target}) from ${url}: ${detail}`);
+  }
+  const actual = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+  if (actual !== build.integrity) {
+    throw new Error(`environment-wsl: ripgrep tarball integrity mismatch for ${url}: expected ${build.integrity}, found ${actual}`);
+  }
+  let installed: string;
+  try {
+    installed = (await copyArchive(managedRipgrepUploadScript(build), bytes, options.signal)).trim();
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`environment-wsl: could not install managed ripgrep ${build.version} (${build.target}) in distro "${options.distro || "default"}": ${detail}`);
+  }
+  if (installed.length === 0) throw new Error("environment-wsl: the ripgrep installer returned an empty path");
+  return installed;
+}
+
 /** Options for {@link resolveDistroRipgrep}. */
 export interface ResolveRipgrepOptions {
   /** Target WSL distro name. */
@@ -1544,18 +1929,18 @@ export interface ResolveRipgrepOptions {
 }
 
 /**
- * Resolve an in-distro ripgrep executable (`rg` by default) to pass as
- * `--ripgrep <path>` to `daemon.js`. Returns `undefined` without throwing when
- * `rg` is missing so `glob`/`grep` degrade gracefully as in `environment-local`.
+ * Probe an in-distro ripgrep executable and verify `rg --version` >= 14.0.0.
+ * A missing/incompatible default `rg` returns undefined; an explicitly
+ * configured absolute path that cannot be verified throws.
  */
 export async function resolveDistroRipgrep(options: ResolveRipgrepOptions): Promise<string | undefined> {
   const configured = options.ripgrepPath?.trim() ?? "";
-  if (configured.startsWith("/")) return configured;
+  const explicitPath = configured.startsWith("/") ? configured : undefined;
   const wslPath = options.wslPath ?? DEFAULT_WSL_PATH;
   const target = configured.length > 0 ? configured : "rg";
   const cacheKey = `${wslPath}\u0000${options.distro}\u0000${target}`;
   const customRun = options.run !== undefined;
-  if (!customRun) {
+  if (explicitPath === undefined && !customRun) {
     const cached = resolvedRipgreps.get(cacheKey);
     if (cached !== undefined) return raceProbeAbort(cached, options.signal);
   }
@@ -1566,7 +1951,10 @@ export async function resolveDistroRipgrep(options: ResolveRipgrepOptions): Prom
     "--exec",
     "sh",
     "-c",
-    'command -v "$1" 2>/dev/null || true',
+    'if [ -x "$1" ]; then p="$1"; else p=$(command -v "$1" 2>/dev/null) || exit 0; fi\n'
+      + '[ -n "$p" ] && [ -x "$p" ] || exit 0\n'
+      + 'v=$("$p" --version 2>/dev/null | head -n 1) || exit 0\n'
+      + 'printf "%s\\n%s\\n" "$p" "$v"',
     "sh",
     target,
   ];
@@ -1574,10 +1962,22 @@ export async function resolveDistroRipgrep(options: ResolveRipgrepOptions): Prom
   // kill the probe under the others.
   const pending = runner(probeArgv)
     .then((raw) => {
-      const firstLine = raw.split(/\r?\n/u)[0]?.trim() ?? "";
-      return firstLine.length > 0 ? firstLine : undefined;
+      const lines = raw.split(/\r?\n/u);
+      const path = lines[0]?.trim() ?? "";
+      const version = lines[1]?.trim() ?? "";
+      if (!path.startsWith("/") || !isSupportedRipgrepVersion(version)) return undefined;
+      return path;
     })
     .catch(() => undefined);
+  if (explicitPath !== undefined) {
+    const verified = await raceProbeAbort(pending, options.signal);
+    if (verified === undefined) {
+      throw new Error(
+        `environment-wsl: configured ripgrep path "${configured}" is missing, not executable, or not ripgrep 14.0.0+ inside distro "${options.distro || "default"}"`,
+      );
+    }
+    return verified;
+  }
   if (!customRun) {
     resolvedRipgreps.set(cacheKey, pending);
     void pending.then((resolved) => {
@@ -1587,6 +1987,71 @@ export async function resolveDistroRipgrep(options: ResolveRipgrepOptions): Prom
     });
   }
   return raceProbeAbort(pending, options.signal);
+}
+
+/** Options for {@link ensureDistroRipgrep}. */
+export interface EnsureDistroRipgrepOptions extends ResolveRipgrepOptions {
+  /** Install the pinned ripgrep package when no compatible system `rg` exists; default true. */
+  bootstrap?: boolean;
+  /** Registry base for the pinned ripgrep package; default `https://registry.npmjs.org`. */
+  source?: string;
+  arch?: string;
+  runShell?: InstallManagedRipgrepOptions["runShell"];
+  copyArchive?: InstallManagedRipgrepOptions["copyArchive"];
+  fetchBytes?: InstallManagedRipgrepOptions["fetchBytes"];
+  /** Override the managed install (tests). */
+  install?: (signal?: AbortSignal) => Promise<string>;
+}
+
+/**
+ * Ensure a distro has a compatible ripgrep for the daemon `--ripgrep` flag:
+ * reuse a system/explicit executable only after verifying `rg --version >=
+ * 14.0.0`; otherwise install the pinned package with SHA-512/SHA-256
+ * verification (unless `bootstrap` is false).
+ */
+export async function ensureDistroRipgrep(options: EnsureDistroRipgrepOptions): Promise<string | undefined> {
+  const found = await resolveDistroRipgrep(options);
+  if (found !== undefined) return found;
+  if (options.bootstrap === false) return undefined;
+  const configured = options.ripgrepPath?.trim() ?? "";
+  const custom = options.install !== undefined || options.runShell !== undefined
+    || options.copyArchive !== undefined || options.fetchBytes !== undefined || options.run !== undefined;
+  const cacheKey = `${options.wslPath ?? DEFAULT_WSL_PATH}\u0000${options.distro}\u0000${configured}\u0000${options.source ?? "https://registry.npmjs.org"}`;
+  if (!custom) {
+    const cached = ensuredRipgreps.get(cacheKey);
+    if (cached !== undefined) return raceProbeAbort(cached, options.signal);
+  }
+  const install = options.install
+    ?? ((signal?: AbortSignal) => installManagedRipgrep({
+      distro: options.distro,
+      wslPath: options.wslPath,
+      source: options.source,
+      arch: options.arch,
+      runShell: options.runShell,
+      copyArchive: options.copyArchive,
+      fetchBytes: options.fetchBytes,
+      signal,
+    }));
+  const pending = install(options.signal).then((managed) => {
+    if (managed.trim().length === 0) throw new Error("environment-wsl: the managed ripgrep installer returned an empty path");
+    return managed.trim();
+  });
+  if (!custom) {
+    ensuredRipgreps.set(cacheKey, pending);
+    pending.catch(() => {
+      if (ensuredRipgreps.get(cacheKey) === pending) ensuredRipgreps.delete(cacheKey);
+    });
+  }
+  try {
+    return await raceProbeAbort(pending, options.signal);
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `environment-wsl: distro "${options.distro || "default"}" has no usable ripgrep (>= 14.0.0) and the managed ripgrep bootstrap failed: ${detail}. ` +
+        "Install ripgrep 14.0.0+ manually, set ripgrepPath, or set bootstrapRipgrep: false.",
+    );
+  }
 }
 
 /** Subset of `ChildProcess` required by {@link WslEnvironmentTransportOptions.spawnProcess}. */
@@ -1659,6 +2124,10 @@ export interface WslEnvironmentTransportOptions {
   daemonPath?: string;
   /** Optional explicit ripgrep binary path/command inside distro (`""` auto-probes `rg`). */
   ripgrepPath?: string;
+  /** Install the pinned ripgrep package when no compatible system `rg` exists; default true. */
+  bootstrapRipgrep?: boolean;
+  /** npm registry base for the pinned ripgrep package; default `https://registry.npmjs.org`. */
+  ripgrepSource?: string;
   /** Additional grace (ms) added to `context.killGraceMs` before forcing SIGKILL. */
   killGraceMs?: number;
   /** Override daemon staging (tests). */
@@ -1925,10 +2394,12 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
       const stageDaemon = options.stageDaemon
         ?? ((signal?: AbortSignal) => stageEnvironmentDaemon({ distro: options.distro, wslPath, daemonPath: options.daemonPath, signal }));
       const resolveRipgrep = options.resolveRipgrep
-        ?? ((signal?: AbortSignal) => resolveDistroRipgrep({
+        ?? ((signal?: AbortSignal) => ensureDistroRipgrep({
           distro: options.distro,
           wslPath,
           ripgrepPath: options.ripgrepPath,
+          bootstrap: options.bootstrapRipgrep !== false,
+          source: options.ripgrepSource,
           signal,
         }));
 

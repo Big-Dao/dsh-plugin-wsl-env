@@ -1,10 +1,11 @@
 # Upstream seam: LSP navigation for a WSL workspace
 
-Status: researched, **prototype deferred** (2026-10-19). No user-facing claim is
-made: the desktop composition does not mount `ctx.lsp` in `0.2.1-rc.2`, so
-`lsp` is not a tool the model can call in this plugin's profiles today. This
-note records what the seam is, what a WSL-backed provider would require, and
-the trigger that turns the prototype back on.
+Status: **implemented for Layer B** (2026-12-27, superseding the 2026-10-19
+deferred note). The stock desktop composition still does not mount `ctx.lsp`
+outside this plugin, but the `wsl-exec-host` preset now mounts an isolated
+`lsp-wsl` group with upstream `dsh-lsp` / `dsh-lsp-stdio` / `dsh-tool-lsp` and
+this plugin's `lsp-fs-wsl` + `lsp-subprocess-wsl` adapters. The sections below
+remain as the seam analysis that drove the implementation.
 
 ## What exists upstream
 
@@ -69,12 +70,20 @@ cannot open.
    the host profile: the same `typescript-language-server` may exist in one
    distro and not another.
 
+**Implemented shape:** the Layer B preset's `lsp-wsl` group isolates `fs`,
+`subprocess`, and `lsp`; `lsp-fs-wsl` maps remote-workspace placeholders to
+distro POSIX file URLs and reads source through the exec-host daemon;
+`lsp-subprocess-wsl` validates distro executables (bare names resolve on the
+distro PATH) and runs the server under `wsl.exe` + a read-only `bwrap` profile
+with a private `/tmp`. Known follow-ups: merge `denyReads` / drive-masking
+policy into the LSP bwrap profile, follow a worktree-switched host cwd, and
+verify a real language server in a real desktop session.
+
 ## Prototype decision
 
-**Deferred, with a trigger.** The prototype cost is dominated by item 1 (a
-preset-scoped subprocess provider) and the tool surface does not exist in the
-shipped composition, so building it now would produce an unreachable code path.
-Revisit when any of these happens:
+**Original deferral trigger (kept for history).** The prototype cost was
+dominated by item 1 (a preset-scoped subprocess provider) and the tool surface
+did not exist in the shipped composition. Revisit when any of these happens:
 
 - the desktop/base composition mounts `dsh-lsp` + `dsh-lsp-stdio` +
   `dsh-tool-lsp` (the tool becomes reachable);

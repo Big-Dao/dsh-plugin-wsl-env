@@ -44,6 +44,8 @@ export function shQuote(value) {
 export const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";
 /** The pinned Node release the managed bootstrap installs. */
 export const MANAGED_NODE_VERSION = "24.22.3";
+/** The pinned ripgrep package release the managed bootstrap installs. */
+export const MANAGED_RIPGREP_VERSION = "1.18.0";
 const DAEMON_NODE_SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)/u;
 
 /**
@@ -62,6 +64,20 @@ export function isSupportedDaemonNode(version) {
   if (major === 24) return minor > 22 || (minor === 22 && patch >= 3);
   if (major === 26) return minor > 13 || (minor === 13 && patch >= 1);
   return major > 26;
+}
+
+
+/**
+ * Check whether an `rg --version` first line reports ripgrep 14.0.0 or later.
+ * Mirrors `isSupportedRipgrepVersion` from `src/environment-wsl-core.ts`.
+ * @param {string} output - a `rg --version` first line.
+ * @returns {boolean} true for ripgrep 14 or newer.
+ */
+export function isSupportedRipgrepVersion(output) {
+  const line = String(output ?? "").split(/\r?\n/u).find((entry) => entry.trim().length > 0)?.trim() ?? "";
+  const match = /^ripgrep\s+(\d+)\.(\d+)\.(\d+)/u.exec(line);
+  if (match === null) return false;
+  return Number(match[1]) >= 14;
 }
 
 /**
@@ -491,7 +507,7 @@ export function composeBatch(include) {
     lines.push(`if [ -n "$d" ]; then printf 'DNS_GITHUB=%s\\n' "$( ${withTimeout(String(DNS_TIMEOUT_S), "getent hosts github.com 2>/dev/null")} | head -n 1 )"; printf 'DNS_NODE=%s\\n' "$( ${withTimeout(String(DNS_TIMEOUT_S), "getent hosts nodejs.org 2>/dev/null")} | head -n 1 )"; fi`);
   }
   if (include.host) {
-    lines.push(`printf 'TOOLS_B64=%s\\n' "$(for t in rg git inotifywait; do if p=$(command -v "$t" 2>/dev/null); then printf 'found %s %s\\n' "$t" "$p"; else printf 'missing %s\\n' "$t"; fi; done | base64 | tr -d '\\n')"`);
+    lines.push(`printf 'TOOLS_B64=%s\\n' "$(for t in rg git inotifywait; do if p=$(command -v "$t" 2>/dev/null); then v=""; if [ "$t" = rg ]; then v=$("$p" --version 2>/dev/null | head -n 1); fi; printf 'found %s %s\\t%s\\n' "$t" "$p" "$v"; else printf 'missing %s\\n' "$t"; fi; done | base64 | tr -d '\\n')"`);
     lines.push(`printf 'NODE_VER=%s\\n' "$(node -v 2>/dev/null || true)"`);
     lines.push(`printf 'GIT_CRED_B64=%s\\n' "$(git config --get-all credential.helper 2>/dev/null | base64 | tr -d '\\n')"`);
     lines.push(`printf 'SSH_STATE=%s\\n' "$(s=none; [ -d "$HOME/.ssh" ] && s=dir; [ -n "\${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ] && s="\${s}+sock"; printf %s "$s")"`);

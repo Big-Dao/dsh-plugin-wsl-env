@@ -421,6 +421,7 @@
         sandboxMode: workspace-write
         sessionSandbox: auto
         bootstrapNode: true
+        bootstrapRipgrep: true
     - id: wsl-remote-workspaces
       name: dsh-plugin-wsl-env/remote-workspace-entry-route
       config:
@@ -585,6 +586,58 @@
             name: '@deepseek-ai/dsh-tool-present'
           - id: tool-document
             name: '@deepseek-ai/dsh-tool-document'
+          # Layer B LSP: the upstream lsp-stdio provider runs configured
+          # language servers inside the distro through this plugin's isolated
+          # fs/subprocess adapters. A bare command resolves on the distro's
+          # PATH; install clangd / typescript-language-server in the distro (or
+          # edit this group's servers in the profile) to enable them.
+          - id: lsp-wsl
+            name: cordis:group
+            group: true
+            isolate:
+              fs: true
+              subprocess: true
+              lsp: true
+            config:
+              - id: lsp-fs-wsl
+                name: 'dsh-plugin-wsl-env/lsp-fs-wsl'
+                config:
+                  remoteWorkspaceStore: ''
+              - id: lsp-subprocess-wsl
+                name: 'dsh-plugin-wsl-env/lsp-subprocess-wsl'
+                config:
+                  wslPath: wsl.exe
+              - id: lsp
+                name: '@deepseek-ai/dsh-lsp'
+              - id: lsp-stdio
+                name: '@deepseek-ai/dsh-lsp-stdio'
+                config:
+                  servers:
+                    clangd:
+                      command: clangd
+                      args: []
+                      extensionToLanguage:
+                        '.c': c
+                        '.h': c
+                        '.cc': cpp
+                        '.cpp': cpp
+                        '.cxx': cpp
+                        '.hpp': cpp
+                        '.hh': cpp
+                    typescript:
+                      command: typescript-language-server
+                      args: ['--stdio']
+                      extensionToLanguage:
+                        '.ts': typescript
+                        '.tsx': typescriptreact
+                        '.mts': typescript
+                        '.cts': typescript
+                        '.js': javascript
+                        '.jsx': javascriptreact
+                        '.mjs': javascript
+                        '.cjs': javascript
+              - id: tool-lsp
+                name: '@deepseek-ai/dsh-tool-lsp'
           - id: tool-plugin-manager
             name: '@deepseek-ai/dsh-plugin-manager/tools'
             disabled: !!js "!ctx.get('profileContext')"

@@ -82,6 +82,7 @@ import {
 import {
   DAEMON_NODE_RANGE,
   MANAGED_NODE_VERSION,
+  MANAGED_RIPGREP_VERSION,
   QUICK_SECTIONS,
   SECTIONS,
   STALE_SCOPE_REPORT,
@@ -99,6 +100,7 @@ import {
   installedPeer,
   isLoopbackOrUnspecified,
   isSupportedDaemonNode,
+  isSupportedRipgrepVersion,
   judgeDnsAnswers,
   outputTail,
   parseBatchFacts,
@@ -141,6 +143,7 @@ import { report } from "./doctor/report.mjs";
 export {
   DAEMON_NODE_RANGE,
   MANAGED_NODE_VERSION,
+  MANAGED_RIPGREP_VERSION,
   STALE_SCOPE_REPORT,
   SECTIONS,
   compareVersions,
@@ -157,6 +160,7 @@ export {
   isFlake,
   isLoopbackOrUnspecified,
   isSupportedDaemonNode,
+  isSupportedRipgrepVersion,
   judgeDnsAnswers,
   localeFromTag,
   localeNameFromReg,

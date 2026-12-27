@@ -238,7 +238,7 @@ else if (all.includes("--exec sh -c")) {
     // "no" is a name that stays silent (an empty fact), as it is for FAKE_DNS.
     if (env.FAKE_DNS !== "no") out("DNS_GITHUB=" + (env.FAKE_DNS_GITHUB === "no" ? "" : env.FAKE_DNS_GITHUB ?? "20.27.177.113 github.com") + "\\n");
     if (env.FAKE_DNS !== "no") out("DNS_NODE=" + (env.FAKE_DNS_NODE === "no" ? "" : env.FAKE_DNS_NODE ?? "104.106.104.77 nodejs.org") + "\\n");
-    const tools = (env.FAKE_RG === "no" ? "missing rg\\n" : "found rg /usr/bin/rg\\n")
+    const tools = (env.FAKE_RG === "no" ? "missing rg\\n" : "found rg /usr/bin/rg" + (env.FAKE_RG_VERSION ? "\\t" + env.FAKE_RG_VERSION : "") + "\\n")
       + (env.FAKE_GIT_TOOL === "no" ? "missing git\\n" : "found git /usr/bin/git\\n")
       + "found inotifywait /usr/bin/inotifywait\\n";
     out("TOOLS_B64=" + b64(tools) + "\\n");

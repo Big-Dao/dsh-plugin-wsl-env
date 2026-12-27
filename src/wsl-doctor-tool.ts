@@ -172,8 +172,9 @@ export const SECTIONS = ["host", "sandbox", "session", "conf", "net", "agent"];
  * Shipped tools that declare no execution-host mode upstream. While a WSL host
  * is selected, upstream refuses a call to any of them that is still registered
  * without a host, before the plugin's providers can serve it. The
- * `run-code-guard` row registers `present` and `document_render` with
- * `host: "independent"`; a bridged registration is therefore not reported.
+ * `run-code-guard` row registers `present`, `document_render`, `lsp`,
+ * `document_convert` and `document_recalculate` with `host: "independent"`;
+ * a bridged registration is therefore not reported.
  * Keep this list in step with docs/EXEC-HOST-TOOLS.md.
  */
 export const LOCAL_ONLY_TOOLS = Object.freeze([
@@ -194,6 +195,21 @@ export interface ExecHostToolSurface {
   tools: string[];
   otherTools?: string[];
 }
+
+/** Bound tools the plugin refuses on a confined WSL execution host. */
+export interface ExecHostBlockedTools {
+  host: string;
+  tools: string[];
+}
+
+/**
+ * Tools that declare `host: 'bound'` upstream yet cannot run on a WSL
+ * execution host because their program runtime stays on the host process:
+ * `run_code` (PTC) is the current member. The plugin's `run-code-guard` refuses
+ * them with a clear reason; this finding surfaces that refusal in the doctor
+ * instead of silently narrowing the tool surface.
+ */
+export const PLUGIN_DENIED_BOUND_TOOLS = Object.freeze(["run_code"]);
 
 /** The execution-host selection and tool surface, read structurally. */
 interface ToolSurfaceContext {
@@ -357,6 +373,38 @@ export function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): Ex
 }
 
 /**
+ * Report bound tools that the plugin itself refuses on the Session's confined
+ * WSL execution host, so the doctor names the runtime limitation (currently
+ * `run_code`/PTC) alongside the undeclared-host tool surface.
+ *
+ * @param ctx - the tool's context (optional live services).
+ * @param agent - the Agent whose Session selection and visible tools are read.
+ * @returns the selected host and the blocked bound tool names, or undefined.
+ */
+export function execHostBlockedTools(ctx: ToolSurfaceContext, agent: unknown): ExecHostBlockedTools | undefined {
+  try {
+    const session = (agent as { session?: unknown } | undefined)?.session;
+    if (session === undefined) return undefined;
+    const host = selectedToolHost(ctx, session)?.host;
+    if (host === undefined) return undefined;
+    if (!environmentSnapshot(ctx).confinedHandles?.includes(host)) return undefined;
+    const lookup = ctx.get;
+    if (typeof lookup !== "function") return undefined;
+    const registry = (lookup.call(ctx, "tools") ?? ctx.tools) as { getAll?: (scope?: unknown) => Array<{ name?: string; host?: unknown }> } | undefined;
+    const names = new Set(
+      (registry?.getAll?.(agent) ?? [])
+        .filter((tool) => tool !== null && typeof tool === "object" && typeof tool.name === "string")
+        .map((tool) => tool.name as string),
+    );
+    const tools = PLUGIN_DENIED_BOUND_TOOLS.filter((name) => names.has(name));
+    return tools.length === 0 ? undefined : { host, tools };
+  } catch {
+    // Diagnostics are advisory: an unavailable service contributes no finding.
+    return undefined;
+  }
+}
+
+/**
  * Append the execution-host tool-surface warning to a report. The warning does
  * not block a ready verdict; it is a visible limitation with a remedy.
  *
@@ -389,6 +437,32 @@ function withToolSurface(report: DoctorReportLike, surface: ExecHostToolSurface)
         title: "WSL execution host tool surface",
         detail,
         remedy,
+      },
+    ],
+    summary: { ...(report.summary ?? {}), warn: (report.summary?.warn ?? 0) + 1 },
+  };
+}
+
+/**
+ * Append the plugin-blocked bound-tool warning (currently `run_code`/PTC) to a
+ * report. It is a visible limitation with a remedy, not a blocker.
+ *
+ * @param report - the collected report.
+ * @param blocked - the selected host and blocked bound tool names.
+ * @returns a report carrying one more warn check.
+ */
+function withBlockedBoundTools(report: DoctorReportLike, blocked: ExecHostBlockedTools): DoctorReportLike {
+  const tools = blocked.tools.join(", ");
+  return {
+    ...report,
+    checks: [
+      ...(report.checks ?? []),
+      {
+        id: "exec-host.ptc-runtime",
+        status: "warn",
+        title: "WSL execution host PTC runtime",
+        detail: `execution host "${blocked.host}" is selected; ${tools} is declared host-bound upstream, but its program body runs in the Host PTC runtime while nested tool calls target the execution host. run-code-guard fails closed on ${tools} for WSL execution-host Sessions — use bash inside the distro for Python/Node work, or switch to the local host / preset-wsl (Layer A) for PTC programs`,
+        remedy: "use bash inside the distro, switch this Session to the local host, or use the preset-wsl (Layer A) path; a host-aware PTC transport is required upstream before run_code can run on an execution host; see docs/EXEC-HOST-TOOLS.md",
       },
     ],
     summary: { ...(report.summary ?? {}), warn: (report.summary?.warn ?? 0) + 1 },
@@ -892,10 +966,12 @@ export async function apply(ctx: WslDoctorToolContext): Promise<void> {
       // and the environment-registry watch.
       const collected = mergeEnvironmentReport(mergeTakeoverReport(report, takeoverSnapshot(ctx)), environmentSnapshot(ctx));
       const surface = execHostToolSurface(ctx, exec.agent);
+      const blocked = execHostBlockedTools(ctx, exec.agent);
       const workspaceFinding = execHostWorkspaceFinding(ctx, exec.agent);
       const withSurface = surface === undefined ? collected : withToolSurface(collected, surface);
+      const withBlocked = blocked === undefined ? withSurface : withBlockedBoundTools(withSurface, blocked);
       const digest = digestReport(
-        workspaceFinding === undefined ? withSurface : withWorkspaceFinding(withSurface, workspaceFinding),
+        workspaceFinding === undefined ? withBlocked : withWorkspaceFinding(withBlocked, workspaceFinding),
         distro,
       );
       return { verdict: digest.verdict, blockers: digest.blockers.join(", "), report: renderDigest(digest) };

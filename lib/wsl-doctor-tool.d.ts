@@ -175,8 +175,9 @@ export declare const SECTIONS: string[];
  * Shipped tools that declare no execution-host mode upstream. While a WSL host
  * is selected, upstream refuses a call to any of them that is still registered
  * without a host, before the plugin's providers can serve it. The
- * `run-code-guard` row registers `present` and `document_render` with
- * `host: "independent"`; a bridged registration is therefore not reported.
+ * `run-code-guard` row registers `present`, `document_render`, `lsp`,
+ * `document_convert` and `document_recalculate` with `host: "independent"`;
+ * a bridged registration is therefore not reported.
  * Keep this list in step with docs/EXEC-HOST-TOOLS.md.
  */
 export declare const LOCAL_ONLY_TOOLS: readonly string[];
@@ -186,6 +187,19 @@ export interface ExecHostToolSurface {
     tools: string[];
     otherTools?: string[];
 }
+/** Bound tools the plugin refuses on a confined WSL execution host. */
+export interface ExecHostBlockedTools {
+    host: string;
+    tools: string[];
+}
+/**
+ * Tools that declare `host: 'bound'` upstream yet cannot run on a WSL
+ * execution host because their program runtime stays on the host process:
+ * `run_code` (PTC) is the current member. The plugin's `run-code-guard` refuses
+ * them with a clear reason; this finding surfaces that refusal in the doctor
+ * instead of silently narrowing the tool surface.
+ */
+export declare const PLUGIN_DENIED_BOUND_TOOLS: readonly string[];
 /** The execution-host selection and tool surface, read structurally. */
 interface ToolSurfaceContext {
     get?: (name: string) => unknown;
@@ -225,6 +239,16 @@ export declare function execHostWorkspaceFinding(ctx: ToolSurfaceContext, agent:
  *   undefined when nothing offends.
  */
 export declare function execHostToolSurface(ctx: ToolSurfaceContext, agent: unknown): ExecHostToolSurface | undefined;
+/**
+ * Report bound tools that the plugin itself refuses on the Session's confined
+ * WSL execution host, so the doctor names the runtime limitation (currently
+ * `run_code`/PTC) alongside the undeclared-host tool surface.
+ *
+ * @param ctx - the tool's context (optional live services).
+ * @param agent - the Agent whose Session selection and visible tools are read.
+ * @returns the selected host and the blocked bound tool names, or undefined.
+ */
+export declare function execHostBlockedTools(ctx: ToolSurfaceContext, agent: unknown): ExecHostBlockedTools | undefined;
 /**
  * Resolve one WSL execution-host handle to its registered distro name (preserving
  * `displayName` casing when it matches the handle suffix case-insensitively).

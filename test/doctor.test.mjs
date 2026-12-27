@@ -22,8 +22,10 @@ import { skip } from "./skip.mjs";
 import {
   DAEMON_NODE_RANGE,
   MANAGED_NODE_VERSION,
+  MANAGED_RIPGREP_VERSION,
   effectiveMaskWindowsDrive,
   isSupportedDaemonNode,
+  isSupportedRipgrepVersion,
   run,
 } from "../scripts/doctor.mjs";
 import { applyEdits, presetBlock } from "../scripts/profile-preset.mjs";
@@ -33,7 +35,9 @@ import { effectiveMaskWindowsDrive as libEffectiveMaskWindowsDrive } from "../li
 import {
   DAEMON_NODE_RANGE as libDaemonNodeRange,
   MANAGED_NODE_VERSION as libManagedNodeVersion,
+  MANAGED_RIPGREP_VERSION as libManagedRipgrepVersion,
   isSupportedDaemonNode as libIsSupportedDaemonNode,
+  isSupportedRipgrepVersion as libIsSupportedRipgrepVersion,
 } from "../lib/environment-wsl-core.js";
 import { ROOT, bin, doctor, home, scratch, stateDir, disposeDoctorFixture } from "./doctor-fixture.mjs";
 
@@ -422,7 +426,31 @@ try {
     assert.equal(rg?.status, "warn", "the missing search dependency is visible in the quick pass");
     assert.match(String(rg?.detail), /missing; the fs-search tool fails \(exit 127\)/);
     assert.match(String(rg?.remedy), /wsl\.exe -d ubuntu -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"/);
+    assert.match(String(rg?.detail), /bootstraps pinned ripgrep 1\.18\.0.*bootstrapRipgrep: false/u, "the missing-rg detail names the Layer B managed bootstrap");
     assert.equal(report.verdict, "ready", "a missing optional tool never blocks the first command");
+  });
+
+  await check("the quick profile reports an outdated rg while naming the Layer B managed ripgrep", () => {
+    const run = doctor(["--json", "--quick"], { FAKE_RG_VERSION: "ripgrep 13.0.0 (rev abc123)" });
+    assert.equal(run.status, 0, run.stderr);
+    const report = /** @type {Report} */ (JSON.parse(run.stdout));
+    const rg = report.checks.find((entry) => entry.id === "tools.rg");
+    assert.equal(rg?.status, "warn", "an rg older than 14 is reported");
+    assert.match(String(rg?.detail), /ripgrep 13\.0\.0/u);
+    assert.match(String(rg?.detail), /older than ripgrep 14\.0\.0/u);
+    assert.match(String(rg?.detail), /bootstraps pinned ripgrep 1\.18\.0/u);
+    assert.match(String(rg?.remedy), /ripgrep inotify-tools/u);
+    assert.equal(report.verdict, "ready");
+  });
+
+  await check("the quick profile accepts a current rg and documents the managed Layer B bootstrap", () => {
+    const run = doctor(["--json", "--quick"], { FAKE_RG_VERSION: "ripgrep 14.1.1 (rev abc123)" });
+    assert.equal(run.status, 0, run.stderr);
+    const report = /** @type {Report} */ (JSON.parse(run.stdout));
+    const rg = report.checks.find((entry) => entry.id === "tools.rg");
+    assert.equal(rg?.status, "ok");
+    assert.match(String(rg?.detail), /\/usr\/bin\/rg \(ripgrep 14\.1\.1/u);
+    assert.match(String(rg?.detail), /bootstraps pinned ripgrep 1\.18\.0/u);
   });
 
   await check("--sections bounds the report and the verdict answers for the requested scope", async () => {
@@ -705,8 +733,12 @@ summary("doctor");
   }
   assert.equal(DAEMON_NODE_RANGE, libDaemonNodeRange, "parity DAEMON_NODE_RANGE");
   assert.equal(MANAGED_NODE_VERSION, libManagedNodeVersion, "parity MANAGED_NODE_VERSION");
+  assert.equal(MANAGED_RIPGREP_VERSION, libManagedRipgrepVersion, "parity MANAGED_RIPGREP_VERSION");
   for (const ver of ["", "invalid", "v20.11.0", "v24.22.2", "v24.22.3", "24.22.3", "v24.23.0", "v25.0.0", "v26.13.0", "v26.13.1", "v27.0.0"]) {
     assert.equal(isSupportedDaemonNode(ver), libIsSupportedDaemonNode(ver), `parity isSupportedDaemonNode ${JSON.stringify(ver)}`);
+  }
+  for (const out of ["", "rg 14.0.0", "ripgrep 13.0.0", "ripgrep 14.0.0", "ripgrep 14.1.1 (rev abc)", "ripgrep 15.0.0\nfeatures: +pcre2"]) {
+    assert.equal(isSupportedRipgrepVersion(out), libIsSupportedRipgrepVersion(out), `parity isSupportedRipgrepVersion ${JSON.stringify(out)}`);
   }
   console.log("doctor inlined helpers match the lib exports");
 }

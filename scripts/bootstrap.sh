@@ -77,8 +77,25 @@ install_command() {
 }
 
 # The pre-install answers come from FACTS; only a post-install check re-probes.
+# Parse in pure shell: minimal images (openSUSE Tumbleweed) have no awk, and
+# losing tool_path there makes an installed bwrap look missing.
 tool_path() {
-  printf '%s\n' "$FACTS" | awk -v t="$1" '$1 == "TOOL" && $2 == t { print $3; exit }'
+  local want="$1" line rest tool path
+  while IFS= read -r line; do
+    case "$line" in
+      "TOOL "*) rest="${line#TOOL }" ;;
+      *) continue ;;
+    esac
+    tool="${rest%% *}"
+    path="${rest#* }"
+    if [ "$tool" = "$want" ]; then
+      printf '%s\n' "$path"
+      return 0
+    fi
+  done <<EOF
+$FACTS
+EOF
+  return 0
 }
 
 present() {

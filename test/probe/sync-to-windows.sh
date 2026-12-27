@@ -111,13 +111,11 @@ DOCS_RUNTIME=(
   docs/preview.zh.svg
 )
 
-# Runtime npm dependencies are not peers: the harness loader routes only
-# peerDependencies from the installation, so the mirror needs its own
-# node_modules copy of each package listed in package.json "dependencies".
-# Keep this list in step with that field (pinned by test/packaging.test.mjs):
-# the current entries (semver, yaml, zod, diff) are pure npm libraries the host
-# never routes, so copying each directory verbatim into node_modules is complete.
-RUNTIME_DEPS=(semver yaml zod diff)
+# Bundle runtime dependencies must be physically reachable from the linked
+# package: the host routes declared peers, but does not install a link's
+# optionalDependencies. Keep this list in step with package.json dependencies
+# and optionalDependencies (pinned by test/packaging.test.mjs).
+RUNTIME_DEPS=(semver yaml zod diff @deepseek-ai/dsh-lsp @deepseek-ai/dsh-lsp-stdio @deepseek-ai/dsh-tool-lsp)
 for dep in "${RUNTIME_DEPS[@]}"; do
   [ -d "$SRC/node_modules/$dep" ] || {
     echo "sync-to-windows: runtime dependency node_modules/$dep is missing; run pnpm install" >&2

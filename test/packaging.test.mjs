@@ -76,15 +76,44 @@ const files = manifest.files.map((entry) => entry.path);
 const has = (path) => files.includes(path);
 
 try {
-  check("the Windows mirror sync lists every runtime dependency from package.json", () => {
-    const manifest = /** @type {{ dependencies?: Record<string, string> }} */ (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
+  check("the Layer B LSP plugins are optional bundle dependencies", () => {
+    const manifest = /** @type {{ optionalDependencies?: Record<string, string> }} */ (
+      JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"))
+    );
+    for (const name of [
+      "@deepseek-ai/dsh-lsp",
+      "@deepseek-ai/dsh-lsp-stdio",
+      "@deepseek-ai/dsh-tool-lsp",
+    ]) {
+      assert.ok(manifest.optionalDependencies?.[name], `${name} is bound to this bundle's runtime`);
+    }
+  });
+
+  check("the Windows mirror sync lists every required and optional runtime dependency", () => {
+    const manifest = /** @type {{ dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }} */ (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
     const sync = readFileSync(join(ROOT, "test", "probe", "sync-to-windows.sh"), "utf8");
     const match = /^RUNTIME_DEPS=\(([^)]*)\)/mu.exec(sync);
     assert.ok(match !== null, "sync-to-windows.sh declares RUNTIME_DEPS");
     const listed = (match[1] ?? "").trim().split(/\s+/u).filter((name) => name.length > 0).sort();
-    assert.deepEqual(listed, Object.keys(manifest.dependencies ?? {}).sort(), "every runtime dependency is copied into the mirror's own node_modules");
+    const declared = [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.optionalDependencies ?? {})].sort();
+    assert.deepEqual(listed, declared, "every dependency the bundle needs is copied into its own node_modules");
     assert.match(sync, /diff -rq "\$SRC\/node_modules\/\$dep" "\$DST\/node_modules\/\$dep"/u, "the copied runtime dependencies are content-verified");
     assert.match(sync, /grep -qv -F "Only in \$DST"/u, "destination-only dependency files stay additive instead of failing the sync");
+  });
+
+  check("the linked LSP bundle can route all of its DSH runtime dependencies", () => {
+    const manifest = /** @type {{ peerDependencies?: Record<string, string> }} */ (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")));
+    for (const name of [
+      "@deepseek-ai/dsh-brand",
+      "@deepseek-ai/dsh-error",
+      "@deepseek-ai/dsh-llm",
+      "@deepseek-ai/dsh-system-prompt",
+      "@deepseek-ai/dsh-timeout",
+      "@deepseek-ai/dsh-util-values",
+      "@deepseek-ai/dsh-working-directory",
+    ]) {
+      assert.equal(manifest.peerDependencies?.[name], ">=0.4.0-rc.1", `${name} must resolve from the host installation`);
+    }
   });
 
   check("native agent rebuilds stay locked and normalize the Cargo home path", () => {
@@ -433,4 +462,4 @@ try {
   disposeDoctorFixture();
 }
 
-console.log(`${passed}/13 packaging checks pass`);
+console.log(`${passed}/15 packaging checks pass`);

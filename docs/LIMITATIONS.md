@@ -60,7 +60,16 @@ operations never use the 9p share.
   user-local install under `~/.local/bin` is invisible — install it
   system-wide, or somewhere on that PATH. Install: `wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"`
   (or the detected family's spelling). `--install` runs it
-  only for a missing `bubblewrap`.
+  only for a missing `bubblewrap`. **Layer B (execution host) exception**:
+  `environment-wsl` separately probes `rg` for the daemon and requires version
+  14.0.0 or newer; when it is missing or older, it installs the upstream-pinned
+  `@vscode/ripgrep` 1.18.0 from the npm registry into
+  `~/.cache/dsh-wsl/environment/ripgrep/` by default (SHA-512 SRI plus
+  executable SHA-256 verification; `bootstrapRipgrep: false` disables it,
+  `ripgrepSource` selects a mirror; an invalid explicit absolute `ripgrepPath`
+  fails directly, while a failed automatic bootstrap starts the daemon without
+  `--ripgrep`). This does not change Layer A calling the distro `rg` directly.
+  See [CONFIGURATION.md](CONFIGURATION.md).
 - **`watch()` is coarse invalidation, not per-file notifications**: inotify events
   coalesced to 0.5 s, or a `find -newer` poll loop otherwise. The polling path misses
   an in-place `cp -p` or a `tar -x` that restores older mtimes; a FILE target watches
@@ -745,6 +754,12 @@ directories proceed.
   architectures and Desktop-upgrade scenarios still need validation. The
   latest real wizard displayed "runtime ready" on an existing cache; the full
   first-download progress/retry path still needs dedicated real-desktop tests.
+  Official Linux Electron requires glibc: Alpine (musl) cannot run the Electron
+  runtime, so on rc.4 Desktop where `daemonRuntime: electron` is required,
+  Alpine still needs a glibc distro. Managed Node bootstrap now supports musl
+  x86_64 (`linux-x64-musl`) for non-Electron hosts or `daemonRuntime: node`,
+  but that build still needs the distro `libstdc++`/`libgcc_s` runtime on
+  Alpine (`apk add libstdc++`).
 - **Real Desktop validation on 2026-12-20 covered the core Layer B
   loop**: the Layer B composition registered `wsl-ubuntu`; the wizard created
   the placeholder/workspace/session and bound the host; `bash pwd/hostname/ls`
@@ -766,18 +781,59 @@ directories proceed.
 - **Some local tools do not become remote automatically**: `pwsh`,
   desktop-control and similar local-Host-only tools are refused for a session
   bound to `wsl-ubuntu`; use bound `bash`, host-bound file tools, or the
-  bridged terminal tools. The mode menu may still show other presets; client
-  guards redirect placeholder-workspace creation/selection to the Layer B
-  preset. Hiding inapplicable choices from the UI remains pending.
+  bridged terminal tools. The upstream composer preset picker has no
+  workspace-aware options filter, so the mode menu may still show other
+  presets; client guards redirect placeholder-workspace creation/selection to
+  the Layer B preset (an explicit Layer B pick on a WSL UNC workspace is
+  refused). Hiding inapplicable choices requires an upstream picker filter
+  seam.
 - **Layer B capabilities wired on DSH `0.4.0-rc.1`**:
   - Background commands and job management (`bash run_in_background` +
     `tool-jobs`) and subagent execution-host inheritance (`subagent` /
     `subagent_fork`) are supported natively by upstream `0.4.0-rc.1`;
   - `wsl_doctor` declares `host: "independent"` and ships inside
     `preset-wsl-exec-host`;
+  - `enter_worktree` and `exit_worktree` are promoted to `host: "independent"`
+    for WSL execution hosts by `run-code-guard` and routed to the plugin's WSL
+    worktree bridge: Git runs inside the distro through the exec-host daemon,
+    the pool stays under the current remote workspace repository's
+    `.agents/worktrees`, and only the Session's host cwd switches (the local
+    placeholder stays unchanged; exit is derived from the pool path and still
+    works after reload/resume). Creation uses the Session sandbox policy's
+    write mode, so read-only Sessions are refused; worktree names/`from` are
+    validated, Git hooks/fsmonitor/filters are disabled, and non-WSL hosts are
+    refused. MVP limits: only the current remote workspace root repository is
+    supported, and the upstream pre-start worktree panel/dedicated UI do not
+    follow remote paths yet;
   - `present` and `document_render` are promoted to `host: "independent"` for
     WSL execution hosts by `run-code-guard` and read through routed `ctx.fs`
     (non-WSL `ssh-*` execution hosts remain refused);
+  - `document_convert` and `document_recalculate` are promoted to
+    `host: "independent"` for WSL execution hosts by `run-code-guard`, which
+    wraps `execute`: it validates that the upstream OfficeKit output lies
+    inside `officeKit.outputDirectory`, maps it to `/mnt/<drive>/...`, then
+    probes through the exec-host daemon that the file is visible, readable and
+    byte-size consistent. WSL sessions refuse explicit Windows drive or
+    foreign UNC inputs; a masked/unreadable drive (`maskWindowsDrive` /
+    `interopVisibility`) fails closed. Document parsing still runs in the
+    Windows-host OfficeKit (as with `document_render`, outside WSL bwrap);
+  - `lsp` is provided by the Layer B preset's `lsp-wsl` isolation group: upstream
+    `dsh-lsp` / `dsh-lsp-stdio` / `dsh-tool-lsp` reuse the protocol and
+    lifecycle, the plugin's `lsp-fs-wsl` maps remote workspace placeholders to
+    distro POSIX targets and reads source files read-only through the exec-host
+    daemon, and `lsp-subprocess-wsl` launches the language server inside the
+    distro through `wsl.exe -d <distro> --cd <linux cwd> --exec bwrap ...`
+    (read-only root plus private `/tmp`; explicit env forwarded through
+    `WSLENV`). Default servers are `clangd` and `typescript-language-server`;
+    bare commands resolve on the distro PATH, so install the desired language
+    server in the distro. `run-code-guard` allows and promotes `lsp` on WSL
+    hosts and keeps denying non-WSL hosts. Current limits: LSP workspaces follow
+    the remote workspace marker and do not yet follow a worktree-switched host
+    cwd; the language-server bwrap profile mirrors `maskWindowsDrive` /
+    `interopVisibility` and `networkIsolation: none`, but a non-empty `denyReads`
+    or `socketIsolation` other than `off` makes LSP launches fail closed until
+    the follow-up policy integration; real-desktop and real-language-server acceptance
+    remains pending;
   - `tool-terminal` (`terminal_*`) and `user_terminal_*` (all 8 persistent
     terminal tools) are promoted to `host: "independent"` for WSL execution
     hosts by `run-code-guard`; agent terminals route into WSL through
@@ -804,9 +860,8 @@ directories proceed.
     for Layer A and suppresses preview-strip fetching/rendering on remote
     sessions.
 - **Capabilities still bounded upstream and fail-closed**: `run_code` (local
-  Windows PTC TS VM), `lsp`, `document_convert` / `document_recalculate`
-  (Windows host temp output paths), `load_workspace_dependencies` (Windows host
-  payload), and `worktree` tools (`WORKTREE_HOST_UNSUPPORTED`). The
+  Windows PTC TS VM) and `load_workspace_dependencies` (Windows host payload).
+  The
   multi-distro/architecture real-desktop matrix remains incomplete.
 - **Third-party plugin tools omitting `ToolDefinition.host` are refused by
   upstream with `HOST_UNSUPPORTED` before policy**: `dsh-plugin-wsl-env` does
@@ -851,9 +906,13 @@ directories proceed.
   profile. As in Layer A's session runtime, commands can therefore see other
   distro processes with `ps`.
 - Full B2–B5 capabilities (background jobs, genuinely remote Host-only tools,
-  subagent/worktree inheritance, LSP/document, multi-distro/architecture
-  matrix) remain incomplete. Layer A stays shipped until those gaps close; do
-  not treat Layer B as a full Layer A replacement yet.
+  Office parsing confined inside the distro, LSP policy integration and real
+  language-server acceptance, worktree-specific UI/pre-start paths) remain
+  incomplete. The Layer B runtime bootstrap has been measured across 8 real
+  x86_64 distros (see [COMPATIBILITY.md](COMPATIBILITY.md)); physical aarch64
+  and a full desktop end-to-end matrix for every distro are still unverified.
+  Layer A stays shipped until those gaps close; do not treat Layer B as a full
+  Layer A replacement yet.
 
 - The "WSL environment" client panel reads the optional `remoteWorkspaces`
   summary from `/api/wsl-env/status`, showing registered WSL hosts, the latest

@@ -176,7 +176,11 @@ one-line explanation on hover, a localized tooltip on each status mark, and
 fail/warn rows tinted by color.
 
 The quick profile carries the optional-tool probe (`tools.rg`, `tools.git`,
-`tools.inotifywait`), the `tools.node` compatibility check
+`tools.inotifywait`; `rg` also probes `rg --version`, reporting `warn` when it
+is missing or older than 14.0.0 and naming the pinned ripgrep 1.18.0 that the
+Layer B daemon bootstraps on demand, `bootstrapRipgrep: false` to require the
+distro `rg`, while Layer A still calls the distro `rg` directly), the
+`tools.node` compatibility check
 (`^24.22.3 || >=26.13.1` for headless DSH daemon mode: `info` when absent, `warn`
 when an unsupported version is installed; both name the managed Node 24.22.3
 bootstrap that `environment-wsl` performs on demand, and `bootstrapNode: false`
@@ -255,7 +259,13 @@ selection: the built-in local-only tools (`document_*`, `present`, `lsp`,
 lists the remedies: switch the Session to the local host, use the
 `preset-wsl` Layer A path for those tools, or declare
 `host: 'independent' | 'bound' | 'explicit'` on a tool from a plugin you
-maintain. The row is absent when no WSL host is selected or the tool set
+maintain. When `run_code` is registered and a confined WSL host is selected,
+`exec-host.ptc-runtime` (`warn`) adds that upstream declares the tool
+host-bound while the PTC program body still runs in the Host runtime and its
+nested tool calls target the execution host, so `run-code-guard` fails closed
+for WSL execution-host Sessions; the remedies are `bash` inside the distro,
+switching to the local host or `preset-wsl` (Layer A), or a host-aware PTC
+transport upstream. The tool-surface row is absent when no WSL host is selected or the tool set
 contains only host-bound/independent/explicit tools. `wsl_doctor` also resolves the
 distro from that selected host when the local workspace is not a WSL path: the
 default `wsl-<distro>` handle or the host's display name supplies it, and a

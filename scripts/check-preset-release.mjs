@@ -110,6 +110,19 @@ export function presetModules(patch) {
 }
 
 /**
+ * Upstream modules the plugin's own Layer B preset group mounts even though
+ * the published web-app manifest does not list them as direct dependencies:
+ * the desktop app bundles these LSP packages, and the plugin pins the same
+ * release line in its devDependencies for offline tests. They are verified
+ * by the LSP adapter tests and the real-desktop acceptance record.
+ */
+export const OPTIONAL_PRESET_MODULES = new Set([
+  "@deepseek-ai/dsh-lsp",
+  "@deepseek-ai/dsh-lsp-stdio",
+  "@deepseek-ai/dsh-tool-lsp",
+]);
+
+/**
  * @typedef {object} ReleaseManifest
  * @property {unknown} name - package name.
  * @property {unknown} version - package version.
@@ -186,6 +199,7 @@ export function publishedPresetProblems({ line, fixtureText, patchText, manifest
   }
   for (const entry of modules) {
     const pkg = packageNameOf(entry.module);
+    if (OPTIONAL_PRESET_MODULES.has(pkg)) continue;
     if (!(pkg in manifestDeps)) {
       problems.push(`${entry.preset} row "${entry.rowId}" uses ${entry.module}, but ${WEB_APP}@${line} does not depend on ${pkg}`);
     }

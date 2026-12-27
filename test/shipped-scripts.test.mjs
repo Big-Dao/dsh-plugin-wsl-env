@@ -39,7 +39,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -344,4 +344,48 @@ test("bootstrap.sh refreshes pacman's database before installing, and bootstrap-
   assert.match(importer, /^FIRST_BIN=""$/mu, "bootstrap-import.sh initializes FIRST_BIN before the candidate loop");
   assert.match(importer, /^MACHINE=""$/mu, "bootstrap-import.sh initializes MACHINE before the candidate loop");
   assert.match(importer, /7f454c46\*\)/u, "bootstrap-import.sh validates the ELF magic before reading e_machine");
+});
+
+test("bootstrap.sh detects installed tools on a PATH without awk", { skip: WINDOWS && "bash and the fake wsl.exe shim are POSIX" }, () => {
+  // Minimal openSUSE Tumbleweed images have no awk. Parsing the probe result
+  // with awk made every installed tool look missing there.
+  const scratch = join(ROOT, "node_modules", ".cache", "bootstrap-no-awk");
+  const binDir = join(scratch, "bin");
+  rmSync(scratch, { recursive: true, force: true });
+  mkdirSync(binDir, { recursive: true });
+  try {
+    for (const tool of ["bash", "env", "sh", "sed", "head"]) {
+      const located = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" });
+      assert.equal(located.status, 0, `${tool} is available on the host`);
+      symlinkSync(located.stdout.trim(), join(binDir, tool));
+    }
+    const wslShim = join(binDir, "wsl.exe");
+    writeFileSync(wslShim, [
+      "#!/bin/sh",
+      "while [ $# -gt 0 ]; do",
+      "  case \"$1\" in",
+      "    -d) shift 2 ;;",
+      "    --exec|-u) shift ;;",
+      "    root|--|sh|-c) shift ;;",
+      "    *) break ;;",
+      "  esac",
+      "done",
+      "exec sh -c \"$1\" sh \"${3:-}\"",
+      "",
+    ].join("\n"));
+    chmodSync(wslShim, 0o755);
+    for (const tool of ["bwrap", "rg", "git", "inotifywait"]) {
+      const fake = join(binDir, tool);
+      writeFileSync(fake, "#!/bin/sh\nexit 0\n");
+      chmodSync(fake, 0o755);
+    }
+    const result = run(join(binDir, "bash"), ["scripts/bootstrap.sh", "container"], { env: { PATH: binDir } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^ok\s+bubblewrap /mu);
+    assert.match(result.stdout, /^ok\s+ripgrep /mu);
+    assert.doesNotMatch(result.stdout, /^MISSING/mu);
+    assert.doesNotMatch(`${result.stdout}${result.stderr}`, /awk/u);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

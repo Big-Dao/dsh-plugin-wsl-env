@@ -21,6 +21,8 @@ test(`Layer B preset mirrors ${line} standard with bound bash enabled and no Lay
   const expected = expectedSlots(upstream);
   const jobsIndex = expected.findIndex((slot) => slot.id === "tool-jobs");
   expected.splice(jobsIndex + 1, 0, { id: "wsl-doctor-tool", own: true });
+  const documentIndex = expected.findIndex((slot) => slot.id === "tool-document");
+  expected.splice(documentIndex + 1, 0, { id: "lsp-wsl", own: true });
   assert.deepEqual(slotDiffs("wsl-exec-host", expected, plugins), []);
   for (const id of ["tool-bash", "tool-pwsh"]) {
     const actual = plugins.find((r) => r.id === id);

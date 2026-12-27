@@ -61,6 +61,10 @@ export interface WslEnvironmentSharedConfig {
     daemonPath: string;
     /** Optional in-distro ripgrep binary path or command name; empty auto-probes `rg`. */
     ripgrepPath: string;
+    /** Install the pinned ripgrep package when no compatible system `rg` exists; default true. */
+    bootstrapRipgrep: boolean;
+    /** npm registry base for the pinned ripgrep package; default `https://registry.npmjs.org`. */
+    ripgrepSource: string;
     /** Additional termination grace (ms) added to caller `killGraceMs` before SIGKILL. */
     killGraceMs: number;
 }
@@ -96,6 +100,8 @@ export declare const WSL_ENVIRONMENT_SHARED_SCHEMA: {
     nodeSource: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;
     ripgrepPath: z<string, string, "defined">;
+    bootstrapRipgrep: z<boolean, boolean, "defined">;
+    ripgrepSource: z<string, string, "defined">;
     killGraceMs: z<number, number, "defined">;
 };
 /** Normalize shared configuration into transport options excluding `distro`, `cwd`, and `workspaceRoot`. */

@@ -15,12 +15,14 @@ import {
   DAEMON_NODE_RANGE,
   FINDUTILS,
   MANAGED_NODE_VERSION,
+  MANAGED_RIPGREP_VERSION,
   composeBatch,
   composeSystemdBatch,
   distroPath,
   gitCredentialsVerdict,
   installRemedy,
   isSupportedDaemonNode,
+  isSupportedRipgrepVersion,
   judgeDnsAnswers,
   outputTail,
   parseBatchFacts,
@@ -718,11 +720,20 @@ export async function collectDistroChecks(target, ctx) {
       const match = /^(?:found|missing)\s+([a-z]+)(?:\s+(.*))?$/.exec(line.trim());
       if (match !== null && match[1] !== undefined) toolPaths.set(match[1], match[2] ?? "");
     }
+    const layerBRipgrepNote = `environment-wsl bootstraps pinned ripgrep ${MANAGED_RIPGREP_VERSION} for the Layer B execution-host daemon when no compatible rg is present (set bootstrapRipgrep: false to require the distro rg); Layer A glob/grep still call the distro rg directly`;
     for (const [tool, cost] of optionalTools) {
       const found = toolPaths.get(tool);
       if (found === undefined) check(`tools.${tool}`, "info", tool, "the combined probe answered nothing for this tool, so this run cannot say whether it is installed");
+      else if (found.length > 0 && tool === "rg") {
+        const tab = found.indexOf("\t");
+        const path = tab < 0 ? found : found.slice(0, tab);
+        const version = tab < 0 ? "" : found.slice(tab + 1).trim();
+        if (version.length === 0) check("tools.rg", "ok", tool, `${path}; ${layerBRipgrepNote}`);
+        else if (isSupportedRipgrepVersion(version)) check("tools.rg", "ok", tool, `${path} (${version}); ${layerBRipgrepNote}`);
+        else check("tools.rg", "warn", tool, `${path} reports "${version}", older than ripgrep 14.0.0 — the Layer B execution-host daemon bootstraps pinned ripgrep ${MANAGED_RIPGREP_VERSION} when ` + `bootstrapRipgrep is enabled, while Layer A glob/grep keep using this older rg`, install);
+      }
       else if (found.length > 0) check(`tools.${tool}`, "ok", tool, found);
-      else check(`tools.${tool}`, "warn", tool, `missing; ${cost}`, install);
+      else check(`tools.${tool}`, "warn", tool, tool === "rg" ? `missing; ${cost}; ${layerBRipgrepNote}` : `missing; ${cost}`, install);
     }
     const nodeVer = (facts.NODE_VER ?? "").trim();
     if (nodeVer.length === 0) {

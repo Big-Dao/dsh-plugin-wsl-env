@@ -20,6 +20,17 @@ with a SHA-256 check and a host-download fallback; `bootstrapNode: false`
 restores the manual prerequisite. The Layer B Node cost is no longer a manual
 install step, while Layer A remains zero-Node.
 
+**2026-12-27 update (managed ripgrep)**: `environment-wsl` probes `rg` for the
+daemon and requires `rg --version` >= 14.0.0; when it is missing or older, it
+installs the upstream `BOOTSTRAP_RELEASES`-pinned `@vscode/ripgrep` 1.18.0 into
+`~/.cache/dsh-wsl/environment/ripgrep/`, verifying the tarball's SHA-512 SRI on
+the host (64 MiB cap) and the `package/bin/rg` SHA-256 plus `--version` in the
+distro before atomically publishing it. `bootstrapRipgrep: false` disables the
+install and `ripgrepSource` selects a mirror; an invalid explicit absolute
+`ripgrepPath` fails directly, while a failed automatic bootstrap degrades
+gracefully. Layer A `glob`/`grep` still use the distro `rg` directly. The
+doctor's `tools.rg` also probes the version and explains this bootstrap.
+
 **2026-12-12 update (rename)**: DSH `0.3.0-alpha.1` renamed
 `@deepseek-ai/dsh-environment` to `@deepseek-ai/dsh-exec-host`, the Cordis
 service `ctx.environments` to `ctx.execHosts`, and the daemon banner to

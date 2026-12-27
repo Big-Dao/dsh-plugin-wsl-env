@@ -39,10 +39,11 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 
 | 工具 | 选中 WSL 主机后的行为 |
 |---|---|
-| `document_convert`、`document_recalculate` | `HOST_UNSUPPORTED` |
+| `document_convert`、`document_recalculate` | 默认可用：`run-code-guard` 以 `host: 'independent'` 注册并包装 `execute`，校验输出位于 `officeKit.outputDirectory` 内后映射为 `/mnt/<drive>/...`，再经 exec-host daemon 确认文件可见可读且字节数一致。解析仍由 Windows 宿主 OfficeKit 完成；盘符被遮蔽/不可读、输出非盘符路径、WSL 会话传入显式宿主输入时 fail-closed |
 | `document_render` | 可用：`run-code-guard` 以 `host: 'independent'` 注册它，经路由后的 `ctx.fs` 访问发行版文件 |
 | `present` | 可用：桥接方式同 `document_render` |
-| `lsp`（挂载时） | `HOST_UNSUPPORTED` |
+| `enter_worktree`、`exit_worktree`（挂载 `tool-worktree` 时） | 可用（有限范围）：`run-code-guard` 提升并路由到 WSL worktree 桥；Git 经 exec-host daemon 在发行版内运行，worktree 池保持在当前远程工作区仓库的 `.agents/worktrees` 内，只切换 Session 的 host cwd（本地占位符不变，退出由池路径推导）。创建需要写权限（只读会话拒绝）；本地/Layer A 保留上游原实现，非 WSL 主机继续拒绝。预启动 worktree 面板与专用 UI 尚未跟随远程 worktree |
+| `lsp`（Layer B preset 已挂载 `lsp-wsl` 组时） | 可用：上游 `dsh-lsp` / `dsh-lsp-stdio` / `dsh-tool-lsp` 在隔离组内，插件的 `lsp-fs-wsl` 与 `lsp-subprocess-wsl` 适配器把工作区占位路径映射为发行版 POSIX 坐标，经 exec-host daemon 只读读取源文件，并用 `wsl.exe` + `bwrap`（只读根、私有可写 `/tmp`）在发行版内启动语言服务器；非 WSL 主机继续拒绝。默认配置 `clangd` 与 `typescript-language-server`（裸命令按发行版 PATH 解析，需在发行版内安装；可在 profile 中修改该组 `servers`）。LSP 工作区跟随远程工作区 marker，尚未跟随 worktree 切换后的 host cwd。`environment-wsl-config` 暴露的 `wslEnvironmentPolicy` 会镜像 `maskWindowsDrive`/`interopVisibility` 与 `networkIsolation: none` 到 LSP bwrap；若配置了非空 `denyReads` 或 `socketIsolation` 非 `off`，语言服务器启动 fail-closed，等待后续策略联动 |
 | `pwsh`（WSL preset 已禁用） | `HOST_UNSUPPORTED` |
 | `load_workspace_dependencies`（Desktop 工具挂载时） | `HOST_UNSUPPORTED`；返回的是 Windows 本机内置运行时，不适合 WSL 执行主机 |
 | `terminal_*`、`user_terminal_*`（上游同样未声明 `host`） | 可用：桥接为 `host: 'independent'`，经路由后的 `subprocess-wsl` / `sandbox-wsl` 运行 |
@@ -53,7 +54,7 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 的工具却指向 WSL。非 WSL 的执行主机（如 `ssh-*`）上，上述桥接工具同样被拒。
 
 在 WSL 执行主机会话中需要 Python/Node 时，用发行版内 `bash` 安装并调用 Debian 自己的工具；
-需要内置 Office 运行时的文档流程请改用本地 host 或 `preset-wsl` 的 Layer A 路径。
+`document_convert` / `document_recalculate` 在默认可见 Windows 盘符时可经路径映射桥使用（解析仍发生在 Windows 宿主 OfficeKit，不在 WSL 沙箱内）；启用 `maskWindowsDrive` / `interopVisibility: masked` 或需要完全在发行版内隔离解析时，改用本地 host 或 `preset-wsl` 的 Layer A 路径。
 
 未声明 `host` 的工具在插件 Layer A provider 有机会接手之前就被拒绝。因此
 “选中 WSL 主机”的 Session 工具面比 `preset-wsl` Session 更窄，即使两者指向同一
@@ -67,8 +68,10 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 preset 挂载的 `plugin_manager` 就没有声明 `host`。
 
 `dsh-plugin-wsl-env` 刻意不把第三方工具硬编码或自动提升为 `host: 'independent'`
-（不同于 `present`、`document_render` 与 `terminal_*` / `user_terminal_*` 这些底层
-provider 由本插件接管的内置工具，以及只读写会话日志与内存投影、不触达宿主文件系统的官方内置
+（不同于 `present`、`document_render`、`lsp`、`document_convert` / `document_recalculate`
+（仅校验并映射 Windows OfficeKit 输出，Office 解析仍在宿主）、`enter_worktree` / `exit_worktree`
+（仅限当前远程工作区仓库的 `.agents/worktrees`）、
+`terminal_*` / `user_terminal_*` 这些底层 provider 由本插件接管的内置工具，以及只读写会话日志与内存投影、不触达宿主文件系统的官方内置
 `timeline_*` 工具），因为第三方工具可能直接访问 Windows 宿主文件系统
 而绕过 WSL 隔离，且硬编码会引入脆弱的跨插件耦合与加载顺序依赖。
 
@@ -100,7 +103,10 @@ provider 由本插件接管的内置工具，以及只读写会话日志与内�
 - 两者可以同时挂载，但 Session 仍要打开 WSL 工作区，`preset-wsl` 才会选中同一
   发行版；选主机不会移动本地工作区，也不会让仅本地工具回退到 Layer A。
 - 本插件只给底层 provider 由自己接管并路由进发行版的工具（`present`、`document_render`
-  与持久终端工具），以及只读写会话日志与内存投影的官方内置 `timeline_*` 工具声明
+  与持久终端工具）、LSP 隔离组（`lsp` 工具 + WSL fs/subprocess 适配器）、
+  Office 输出路径桥（`document_convert` / `document_recalculate`，
+  不改变 Windows OfficeKit 解析）、WSL worktree 桥（`enter_worktree` / `exit_worktree`，
+  范围为当前远程工作区仓库的 `.agents/worktrees`）以及只读写会话日志与内存投影的官方内置 `timeline_*` 工具声明
   `host: 'independent'`，不提升其他任何工具：第三方工具
   在它所属的插件声明 `host` 之前不进入 Layer B，内置仅本地工具要么在上游获得
   `host: 'bound'`，要么就不进入 Layer B。
@@ -112,8 +118,11 @@ provider 由本插件接管的内置工具，以及只读写会话日志与内�
   Layer A 对等的阶段缺口，不是 Layer B 的终局定义；收敛计划保存在仓库
   `docs/superpowers/plans/2026-12-20-layer-b-convergence.zh.md`（不随 npm 包分发）。
 
-结论：LSP 与需要内置 Office 运行时的文档流程（`document_convert`、
-`document_recalculate`）用 Layer A + `preset-wsl`；核心生产循环用 Layer B；不要把
+结论：LSP 已通过 Layer B preset 的 `lsp-wsl` 隔离组在发行版内运行（需在发行版安装对应语言服务器）；
+需要完全在 WSL 内隔离解析的 Office 流程仍用 Layer A + `preset-wsl`；
+`document_convert` / `document_recalculate` 在 Layer B 默认可见盘符时可用，但 Office 解析仍在
+Windows 宿主进行；`enter_worktree` / `exit_worktree` 已通过 WSL worktree 桥支持当前仓库工作区内
+的工作树；核心生产循环用 Layer B；不要把
 两种模式的工具面当成同一个。选中受限 WSL host 时，`wsl_doctor` 会以
 `exec-host.tool-surface` 报告该缺口：按该 Session 的 Agent 可见的范围，列出所有
 未声明 `host` 的工具——内置仅本地工具以及其他任何工具（第三方或内置）——并给出

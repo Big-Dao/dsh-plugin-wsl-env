@@ -20,8 +20,8 @@ this page is the quick tour.
 | `./subprocess` | `WslSubprocessRuntime` | the terminal/subprocess runtime |
 | `./preflight` | the `wsl-preflight` row | session-start advisories (and once at plugin load with `startup: true`) |
 | `./cwd-prompt` | the `wsl-cwd-prompt` row | rewrites the runtime context's working directory to the distro's POSIX form |
-| `./environment-wsl` | the `environment-wsl` row (optional `ctx.execHosts` provider) | registers one WSL distro on official `ctx.execHosts`, running `@deepseek-ai/dsh-exec-host/daemon.js` under protocol 1.0 inside distro-side `bwrap` and optional systemd user scope (supports explicit/auto `ripgrepPath`, `killGraceMs`, `denyReads`, `socketIsolation`, `interopVisibility`, and managed Node bootstrap via `bootstrapNode`/`nodeSource`) |
-| `./environment-wsl-config` | the `environment-wsl-config` row (optional discovery provider) | discovers WSL distros via `wsl.exe -l -q` and lazily registers `wsl-<distro>` environment handles without displacing explicit `environment-wsl` rows (forwards `ripgrepPath`, `killGraceMs`, `denyReads`, `socketIsolation`, `interopVisibility`, and managed Node bootstrap) |
+| `./environment-wsl` | the `environment-wsl` row (optional `ctx.execHosts` provider) | registers one WSL distro on official `ctx.execHosts`, running `@deepseek-ai/dsh-exec-host/daemon.js` under protocol 1.0 inside distro-side `bwrap` and optional systemd user scope (supports explicit/auto `ripgrepPath`, `killGraceMs`, `denyReads`, `socketIsolation`, `interopVisibility`, managed Node bootstrap via `bootstrapNode`/`nodeSource`, and managed ripgrep bootstrap via `bootstrapRipgrep`/`ripgrepSource`) |
+| `./environment-wsl-config` | the `environment-wsl-config` row (optional discovery provider) | discovers WSL distros via `wsl.exe -l -q` and lazily registers `wsl-<distro>` environment handles without displacing explicit `environment-wsl` rows (forwards `ripgrepPath`, `killGraceMs`, `denyReads`, `socketIsolation`, `interopVisibility`, managed Node bootstrap, and managed ripgrep bootstrap) |
 | `./file-reference-wsl` | the `file-reference-wsl` row | replaces the default `file-reference-local` row: host workspaces keep the upstream local provider, WSL workspaces search through the resident agent via routed `ctx.fs`, with the same bounded index and ranking rules |
 | `./wsl-doctor-tool` | the `wsl-doctor-tool` row | the `wsl_doctor` model tool: in-process diagnosis with scoping (`depth`, `section`) |
 | `./wsl-doctor-command` | the `wsl-doctor-command` row | the `/wsl-doctor` UI command: spawns the standalone doctor CLI, renders detached from model history |
@@ -48,7 +48,12 @@ The optional `environment-wsl` / `environment-wsl-config` rows depend on
 has no compatible Node, the provider
 installs the execution-host release's pinned Node 24.22.3 into
 `~/.cache/dsh-wsl/environment/node/`; set `bootstrapNode: false` to require the
-distro's own binary. [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
+distro's own binary. When the distro has no compatible ripgrep (`rg --version`
+>= 14.0.0), the provider installs the upstream-pinned `@vscode/ripgrep` 1.18.0
+from the npm registry into `~/.cache/dsh-wsl/environment/ripgrep/` by default
+(SHA-512 SRI plus executable SHA-256 verification); `bootstrapRipgrep: false`
+disables it, `ripgrepSource` selects a mirror, and an invalid explicit absolute
+`ripgrepPath` fails directly. [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)
 adds the official New Session host option over these providers.
 
 Stability: tool names and error codes are API (docs/MIGRATION.md); the

@@ -261,6 +261,8 @@ const runtimePeerAllowed = new Set([
   "src/file-reference-wsl.ts", // provider: WSL-aware ctx.fileReferences service
   "src/fs-routing.ts", // provider: the root-plane routed filesystem
   "src/fs-substrate.ts", // provider: the agent filesystem substrate
+  "src/lsp-fs-wsl.ts", // provider: isolated fs adapter for the WSL LSP group
+  "src/lsp-subprocess-wsl.ts", // provider: isolated subprocess adapter for the WSL LSP group
   "src/open-in-app.ts", // integration: the session-header open route
   "src/picker.ts", // provider: the directory picker
   "src/plugin-update.ts", // integration: the panel's upgrade route
@@ -339,12 +341,20 @@ for (const entry of standaloneEntries) {
 }
 check("doctor and standalone CLI modules stay peer-free", standalonePeerOffenders, `${standaloneEntries.length} entries`);
 
-// Update notices delegate through the host `pluginManager`; runtime `src/` and doctor CLI never contact npm directly.
+// Update notices delegate through the host `pluginManager`; runtime `src/` and doctor CLI never query npm
+// for version/update metadata. The one sanctioned direct registry reference is the managed ripgrep
+// bootstrap in the WSL environment provider, which downloads the pinned `@vscode/ripgrep` tarball by its
+// exact integrity-checked package URL (default source `registry.npmjs.org`, overridable by `ripgrepSource`).
+const npmRegistryBootstrapFiles = new Set([
+  "src/environment-wsl-core.ts",
+  "src/environment-wsl-schema.ts",
+]);
 const directNpmCalls = [...texts]
   .filter(([file]) => (file.startsWith("src/") && file.endsWith(".ts")) || file === "scripts/doctor.mjs" || file.startsWith("scripts/doctor/"))
+  .filter(([file]) => !npmRegistryBootstrapFiles.has(file))
   .filter(([, text]) => text.includes("registry.npmjs.org"))
   .map(([file]) => `${file} references registry.npmjs.org`);
-check("runtime and doctor code never query npm registry directly", directNpmCalls, directNpmCalls.join("; "));
+check("runtime and doctor code query npm only for the pinned ripgrep bootstrap", directNpmCalls, directNpmCalls.join("; "));
 
 // Dependency pinning policy: dev `@deepseek-ai/*` are exact versions; `dsh-*` peer floors match `engines.dsh`.
 const enginesDshFloor = String(pkg.engines?.dsh ?? "").replace(/^>=\s*/u, "");

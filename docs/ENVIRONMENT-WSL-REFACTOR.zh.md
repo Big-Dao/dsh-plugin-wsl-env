@@ -13,6 +13,15 @@ release 固定的 Node 24.22.3 安装到发行版缓存，带 SHA-256 校验与�
 `bootstrapNode: false` 可恢复手动前提。Layer B 的 Node 成本不再是手工安装步骤，
 Layer A 仍保持零 Node。
 
+**2026-12-27 更新（托管 ripgrep）**：`environment-wsl` 为守护进程探测 `rg` 并校验
+`rg --version` >= 14.0.0；缺失或过旧时按上游 `BOOTSTRAP_RELEASES` 安装固定
+`@vscode/ripgrep` 1.18.0 到 `~/.cache/dsh-wsl/environment/ripgrep/`，宿主校验
+tarball 的 SHA-512 SRI（上限 64 MiB），发行版侧校验 `package/bin/rg` 的 SHA-256
+与 `--version` 后原子发布。`bootstrapRipgrep: false` 可禁用，`ripgrepSource` 可换
+镜像；显式绝对路径 `ripgrepPath` 无效时直接报错，自动引导失败仍优雅降级。
+Layer A 的 `glob`/`grep` 仍直接使用发行版自带 `rg`。`doctor` 的 `tools.rg`
+同时探测版本并说明该引导行为。
+
 **2026-12-12 更新（命名变更）**：DSH `0.3.0-alpha.1` 已将
 `@deepseek-ai/dsh-environment` 更名为 `@deepseek-ai/dsh-exec-host`，Cordis
 服务 `ctx.environments` 更名为 `ctx.execHosts`，daemon banner 变为

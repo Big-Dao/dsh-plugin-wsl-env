@@ -57,6 +57,26 @@ for p in sandbox session-sandbox agent exec substrate watch; do bash test/probe/
 
 Harness 级探针（`run.sh`、`terminal.sh`、`picker.sh`、`fs-routing.sh`）须先关闭桌面应用，并使用 `run.sh` 头部说明的临时 `wslfs` profile；测试第二个发行版时复制该 profile 并显式设置其 `distro:` 字段。
 
+## Layer B 运行时引导实测（2026-12-27）
+
+在同一台 Windows x86_64 宿主的 8 个真实 WSL 2 发行版上直接调用插件的已构建导出做只读探测与引导实测：
+
+| 发行版 | libc | systemd | `bwrap` 可用 | 系统 `rg` | 系统 Node |
+|---|---|---|---|---|---|
+| ubuntu 26.04 | glibc | 是 | 是 | 15.1.0 | PATH 内缺失（仅登录 shell 有） |
+| Debian 13 | glibc | 是 | 是 | 缺失 | 20.19.2（不满足范围） |
+| alpine-bt 3.24.3 | musl | 否 | 是 | 缺失 | 缺失 |
+| Alpine-Test 3.22.2 | musl | 否 | 是 | 缺失 | 22.23.4（不满足范围） |
+| FedoraLinux-44 | glibc | 是 | 是 | 缺失 | 22.23.1（不满足范围） |
+| openSUSE-Tumbleweed | glibc | 是 | 是 | 15.2.0 | 26.12.0（不满足范围；且无 `tar`/`gzip`/`unzip`） |
+| debian-bt 13 | glibc | 是 | 是 | 14.1.1 | 22.23.4（不满足范围） |
+| archlinux | glibc | 否 | 是 | 缺失 | 26.12.1（不满足范围） |
+
+- **发现与沙箱**：`listDistros` 按 WSL 顺序返回 8 个发行版且全部归为用户发行版（无 Docker 内部发行版）；`bwrapUsable` 在 8 个发行版均为 `true`。
+- **托管 ripgrep**：在 Debian（glibc、有 systemd、无 curl）、alpine-bt（musl、无 systemd、BusyBox）与 archlinux（glibc、无 systemd）上实际走完“宿主下载 → SHA-512 SRI → 上传解包 → 可执行文件 SHA-256 与 `--version` → 原子发布”；三次均得到 `ripgrep 15.0.0`，第二次 `ensureDistroRipgrep` 直接命中缓存。测试后已清理这些发行版内新增的缓存。
+- **托管 Node**：Debian 的系统 Node 20.19.2 不满足 `^24.22.3 || >=26.13.1`，走宿主上传回退成功安装固定 Node 24.22.3 并实测 `v24.22.3`。首轮在 Alpine 上暴露出缺陷：`managedNodeBuildForArch` 只选 glibc 目标，导致下载的 `linux-x64` 在 musl 上执行失败；现已按发行版 libc 选择上游固定的 `linux-x64-musl`（arm64 musl 明确失败），并补了检测与测试。重测确认最小 Alpine 的 musl 版 Node 还缺 `libstdc++.so.6` / `libgcc_s.so.1`，须先安装 `libstdc++`（`apk add libstdc++`）才能运行；引导失败现在会打印加载器的缺失库报错与这条 remedy，而不是只报笼统的完整性错误。openSUSE 最小镜像缺少 `tar`，Node 与 ripgrep 的解压现回退到 `python3` `tarfile`，已用无 `tar` 的自定义 PATH 冒烟验证 Node 上传脚本可解压并运行。测试后已清理真实发行版内新增缓存。
+- **限制**：官方 Linux Electron 依赖 glibc，Alpine（musl）不能运行 Electron 运行时；在必须使用 `daemonRuntime: electron` 的 rc.4 Desktop 上 Alpine 仍不受支持，需改用 glibc 发行版。openSUSE 缺 `tar` 时 Electron zip 解压可由既有 `python3 -m zipfile` 路径处理，但本轮未下载 220 MB Electron 镜像做端到端实测。Ubuntu 的系统 `node` 只在登录 shell 的 PATH 中，守护进程仍应按需引导托管运行时。
+
 ## Layer B 支持基线
 
 Layer B 是新建 WSL 工作区的默认模式，也是一次性 Layer A 迁移的目标。它仍要求

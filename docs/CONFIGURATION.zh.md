@@ -64,7 +64,27 @@ journal、CLI 与回滚见 [Layer B 迁移](MIGRATION.zh.md#layer-b-迁移)。
 `environment-wsl-config` / `exec-host-workspace-guard` 等 WSL 行，不再重复插入
 这些通用行。发行版需要 `bubblewrap`；没有兼容 Node 时，provider 会按上游固定
 release 安装 Node 24.22.3 到 `~/.cache/dsh-wsl/environment/node/`；设置
-`bootstrapNode: false` 可禁用该行为。
+`bootstrapNode: false` 可禁用该行为。引导会在发行版内探测 `uname -m` 与 libc：
+x86_64/arm64 的 glibc 选 `linux-x64`/`linux-arm64`，x86_64 的 musl（如 Alpine）
+选上游固定的 `linux-x64-musl`；arm64 musl 没有固定构建，会给出明确失败。该 musl
+构建仍动态依赖发行版 C++ 运行库（`libstdc++.so.6` / `libgcc_s.so.1`，Alpine 需
+先 `apk add libstdc++`），缺失时引导失败会打印加载器报错与 remedy。解压
+优先用 `tar`，精简镜像缺少 `tar` 时回退到 `python3` 的 `tarfile`（openSUSE
+Tumbleweed 的最小 WSL 镜像实测没有 `tar`/`gzip`/`unzip`）。
+
+执行主机守护进程的 `--ripgrep` 也会自动安装与校验：provider 先探测发行版内
+`rg`（或显式 `ripgrepPath`）并要求 `rg --version` 首行为 ripgrep 14.0.0 及以上；
+缺失或过旧时默认从 npm registry 下载上游 `BOOTSTRAP_RELEASES` 固定的
+`@vscode/ripgrep` 1.18.0 包（按 `uname -m` 选择 `linux-x64` / `linux-arm64` /
+`linux-arm` / `linux-ia32` / `linux-riscv64` / `linux-s390x`），在宿主校验 tarball
+的 SHA-512 SRI（大小上限 64 MiB），解压到发行版后校验 `package/bin/rg` 的
+SHA-256 与 `--version`，再原子发布到
+`~/.cache/dsh-wsl/environment/ripgrep/<version>/<target>/`（`rg` 与
+`executable.sha256`）；缺少 `tar` 时同样回退到 `python3` 解包。`bootstrapRipgrep: false` 可禁用自动安装；`ripgrepSource`
+可替换镜像（默认 `https://registry.npmjs.org`）。显式配置的绝对路径
+`ripgrepPath` 若缺失、不可执行或版本低于 14 会直接报错，不会回退到托管安装；
+自动引导失败时保持优雅降级（守护进程不带 `--ripgrep` 启动）。该引导只服务
+Layer B 守护进程，Layer A 的 `glob`/`grep` 仍直接调用发行版 `rg`。
 
 **rc.4 Desktop 的 V8 兼容运行时（opt-in）**：rc.4 `dsh-exec-host` 用
 `node:v8` 传帧，Windows Desktop 的 Electron V8 与官方 Linux Node 不兼容；
@@ -93,7 +113,7 @@ WSL 运行环境，并在向导内显示阶段与下载字节/百分比进度；
 `environment-wsl-config.wslPath`，请同步设置它。
 
 `tool-exec-host` 默认 `allowHostSwitch: false`：由人在 New Session 里选 WSL 主机，
-模型把它当作唯一机器；只有声明支持 execution host 的工具会走该主机，具体清单与仅本地工具（`document_*`、`present`、`lsp`、`load_workspace_dependencies`）见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。它与
+模型把它当作唯一机器；只有声明支持 execution host 的工具会走该主机，具体清单与本插件桥接/仅本地工具（`document_*`、`present`、`lsp`、`load_workspace_dependencies` 等）见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。它与
 `preset-wsl` 的 shell/fs takeover 是两条独立路径：前者服务宿主感知工具，后者继续
 为整个 WSL 会话提供 shell、文件、搜索、终端等完整表面。两者可以同时存在，但
 Session 的工作区仍须是 `\\wsl.localhost\<distro>\...` 路径，`preset-wsl` 才会选中
@@ -288,7 +308,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | 行 | 键 | 默认值 | 说明 |
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；非空时远程占位会话的 turn 变更记录、summary 与文件 diff 使用 WSL 内 `RemoteChangeRecorder`，Host 本地会话仍使用上游 `workspace-changes` recorder。其余 `timeoutMs`、`outputMaxBytes`、`maxFiles`、`maxFileBytes`、`diffTimeoutMs` 继续按上游默认值生效。 |
-| `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`lsp`、`document_*` 与 `load_workspace_dependencies`；`present` 通过已路由的 `ctx.fs` 可用。Host 会话不受影响。 |
+| `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`load_workspace_dependencies` 与未桥接的 `document_*`；`present`、`document_render` 通过已路由的 `ctx.fs` 可用；`lsp` 在 WSL 执行主机上放行（由 preset 的 `lsp-wsl` 隔离组提供发行版内语言服务器），非 WSL 主机继续拒绝；`document_convert` / `document_recalculate` 在 WSL 执行主机上经输出路径桥映射为 `/mnt/<drive>/...`（校验在 `officeKit.outputDirectory` 内、拒绝显式宿主输入、daemon 实读校验），盘符被遮蔽时 fail-closed；`enter_worktree` / `exit_worktree` 经 WSL worktree 桥在当前远程工作区仓库的 `.agents/worktrees` 内运行 daemon Git 并切换 host cwd（非 WSL 主机拒绝）。Host 会话不受影响。 |
 | `wsl-workspace-migration` | `autoMigrate` | `true`（shipped） | 首次启动时自动批量迁移旧 Layer A 工作区；设为 false 只关闭自动批量迁移，新工作区仍创建为 Layer B。该行在官方 bundle 缺失时仍挂载，以保留状态、回滚与请求队列服务。 |
 | | `defaultMode` | `b`（shipped） | `b` 为默认；`a` 是操作员紧急回退，禁用透明转 Layer B 与自动迁移。 |
 | | `remoteWorkspaceStore` | `''`（shipped） | 与 `fs-routing` / `subprocess-wsl` 使用同一官方远程工作区占位仓库路径。 |

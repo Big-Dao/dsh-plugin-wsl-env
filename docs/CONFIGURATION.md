@@ -79,7 +79,33 @@ routing. The plugin only contributes the `environment-wsl-config` /
 generic rows. The distro needs `bubblewrap`. When it has no compatible Node, the
 provider installs the upstream pinned Node 24.22.3 into
 `~/.cache/dsh-wsl/environment/node/`; set `bootstrapNode: false` to require the
-distro's own Node instead.
+distro's own Node instead. Bootstrap detects `uname -m` and libc inside the
+distro: glibc x86_64/arm64 select `linux-x64`/`linux-arm64`, while musl x86_64
+(such as Alpine) selects the upstream-pinned `linux-x64-musl`; arm64 musl has
+no pinned build and fails with a clear remedy. That musl build still
+dynamically needs the distro C++ runtime (`libstdc++.so.6` / `libgcc_s.so.1`;
+on Alpine run `apk add libstdc++` first); when absent, the bootstrap failure
+prints the loader error and that remedy. Extraction prefers `tar` and
+falls back to `python3`'s `tarfile` on minimal images without `tar` (the
+openSUSE Tumbleweed WSL image ships neither `tar`, `gzip`, nor `unzip`).
+
+The execution-host daemon's `--ripgrep` is automatically installed and verified
+too: the provider probes the distro `rg` (or an explicit `ripgrepPath`) and
+requires the first line of `rg --version` to report ripgrep 14.0.0 or newer.
+When it is missing or older, the provider downloads the upstream-pinned
+`@vscode/ripgrep` 1.18.0 package from the npm registry by default (selecting
+`linux-x64`, `linux-arm64`, `linux-arm`, `linux-ia32`, `linux-riscv64`, or
+`linux-s390x` from `uname -m`), verifies the tarball's SHA-512 SRI on the host
+(64 MiB size cap), extracts it in the distro, verifies the SHA-256 and
+`--version` of `package/bin/rg`, and atomically publishes it to
+`~/.cache/dsh-wsl/environment/ripgrep/<version>/<target>/` (`rg` plus
+`executable.sha256`); extraction falls back to `python3` when `tar` is absent. Set `bootstrapRipgrep: false` to disable installation and
+`ripgrepSource` to use a mirror (default `https://registry.npmjs.org`). An
+explicit absolute `ripgrepPath` that is missing, not executable, or older than 14
+fails directly instead of falling back to the managed install. A failed
+bootstrap degrades gracefully (the daemon starts without `--ripgrep`). This
+bootstrap serves only the Layer B daemon; Layer A `glob`/`grep` still call the
+distro `rg` directly.
 
 **V8-compatible runtime for rc.4 Desktop (opt-in)**: rc.4 `dsh-exec-host`
 sends frames with `node:v8`; the Windows Desktop Electron V8 is incompatible
@@ -115,7 +141,7 @@ overridden `environment-wsl-config.wslPath` there.
 `tool-exec-host` keeps `allowHostSwitch: false`: a person picks the WSL host in
 the New Session option and the model treats it as its only machine. Only tools
 that declare execution-host support run there; [EXEC-HOST-TOOLS.md](EXEC-HOST-TOOLS.md)
-lists the bound surface and the local-only tools (`document_*`, `present`, `lsp`, `load_workspace_dependencies`). This is a separate path from the
+lists the bound surface and the local-only/bridged tools (`document_*`, `present`, `lsp`, `load_workspace_dependencies`, worktrees). This is a separate path from the
 `preset-wsl` shell/fs takeover: the host serves host-aware tools, while the
 preset keeps the full WSL surface (shell, files, search, terminals) for the
 Session. Both can be mounted together, but the Session's workspace must still
@@ -380,7 +406,7 @@ takes no configuration.
 | Row | Key | Default | Description |
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | Official remote-workspace placeholder store. When non-empty, remote-placeholder sessions record turns, summaries and file diffs with the WSL-hosted `RemoteChangeRecorder`; Host sessions keep the upstream `workspace-changes` recorder. Upstream limits (`timeoutMs`, `outputMaxBytes`, `maxFiles`, `maxFileBytes`, `diffTimeoutMs`) keep their defaults. |
-| `run-code-guard` | `remoteWorkspaceStore` | `''` | Fail-closed denial of `run_code`, `lsp`, `document_*` and `load_workspace_dependencies` for remote-placeholder sessions; `present` works through the routed `ctx.fs`. Host sessions are unchanged. |
+| `run-code-guard` | `remoteWorkspaceStore` | `''` | Fail-closed denial of `run_code`, `load_workspace_dependencies` and unbridged `document_*` for remote-placeholder sessions; `present` and `document_render` work through the routed `ctx.fs`; on WSL execution hosts `lsp` is allowed through the preset's `lsp-wsl` isolation group while non-WSL hosts stay refused; `document_convert` / `document_recalculate` map outputs to `/mnt/<drive>/...` through the Office output bridge (validated inside `officeKit.outputDirectory`, explicit host inputs refused, daemon read probe) and fail closed when the drive is masked; `enter_worktree` / `exit_worktree` run daemon Git inside the current remote workspace repository's `.agents/worktrees` through the WSL worktree bridge and switch the host cwd (non-WSL hosts refused). Host sessions are unchanged. |
 | `wsl-workspace-migration` | `autoMigrate` | `true` (shipped) | Runs the automatic batch migration of old Layer A workspaces once at first launch; `false` disables only that automatic batch, and new workspaces still use Layer B. The row still mounts without the official bundle so status, rollback and the request queue keep working. |
 | | `defaultMode` | `b` (shipped) | `b` is the default; `a` is the operator's emergency fallback and disables transparent conversion to Layer B and automatic migration. |
 | | `remoteWorkspaceStore` | `''` (shipped) | Same official remote-workspace placeholder store path as `fs-routing` / `subprocess-wsl`. |

@@ -52,6 +52,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     nodeSource: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;
     ripgrepPath: z<string, string, "defined">;
+    bootstrapRipgrep: z<boolean, boolean, "defined">;
+    ripgrepSource: z<string, string, "defined">;
     killGraceMs: z<number, number, "defined">;
     distro: z<string, string, "defined">;
     handle: z<string, string, "defined">;
@@ -82,6 +84,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     nodeSource: z<string, string, "defined">;
     daemonPath: z<string, string, "defined">;
     ripgrepPath: z<string, string, "defined">;
+    bootstrapRipgrep: z<boolean, boolean, "defined">;
+    ripgrepSource: z<string, string, "defined">;
     killGraceMs: z<number, number, "defined">;
     distro: z<string, string, "defined">;
     handle: z<string, string, "defined">;

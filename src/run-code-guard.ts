@@ -1,7 +1,8 @@
 /**
- * Fail-closed guard for Host-only tools (`run_code`, `lsp`, `document_convert`,
- * `document_recalculate`, `load_workspace_dependencies`) in remote workspaces,
- * plus `host: "independent"` promotion for `present`, `document_render`,
+ * Fail-closed guard for Host-only tools (`run_code`,
+ * `load_workspace_dependencies`) in remote workspaces, plus
+ * `host: "independent"` promotion for `present`, `document_render`,
+ * the upstream Office file tools (`document_convert`, `document_recalculate`),
  * the persistent terminal tools (`terminal_*`, `user_terminal_*`), and the
  * official built-in Timeline tools (`timeline_*`) on WSL execution hosts.
  * Non-WSL execution hosts (`ssh-*`) still deny promoted tools in
@@ -22,6 +23,18 @@ import { installFacadeMethodStacked, type StackMethod } from "./facade-method-st
 import { isPosixAbsolute, isWslUnc, posixToUnc } from "./paths.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
 import { mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceMarkerError, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+import {
+  createOfficePathProbe,
+  hiddenOfficeOutputMessage,
+  hostInputDeniedMessage,
+  interopMountDrive,
+  isExplicitHostInputPath,
+  mapOfficeOutputForWsl,
+  OfficeOutputBridgeError,
+  WSL_OFFICE_OUTPUT_TOOLS,
+  type OfficePathProbe,
+} from "./office-output-bridge.js";
+import { WslWorktreeBridge, WSL_WORKTREE_TOOLS, WslWorktreeError } from "./wsl-worktree.js";
 
 /** Loader row identity. */
 export const name = "run-code-guard";
@@ -37,11 +50,21 @@ export interface RunCodeGuardConfig {
 /** Tools that still operate on the Host process and cannot yet target a remote workspace. */
 export const REMOTE_LOCAL_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "run_code",
-  "lsp",
-  "document_convert",
-  "document_recalculate",
   "load_workspace_dependencies",
 ]);
+
+/**
+ * Whether a tool is still Host-only for remote workspaces. The upstream
+ * `document_*` family is handled specially: `document_render` and the Office
+ * file tools (`document_convert`, `document_recalculate`) are bridged on WSL
+ * execution hosts, while any other `document_*` name stays fail-closed.
+ */
+function isRemoteLocalOnlyTool(toolName: string): boolean {
+  return REMOTE_LOCAL_ONLY_TOOLS.has(toolName)
+    || (toolName !== "document_render"
+      && !WSL_OFFICE_OUTPUT_TOOLS.has(toolName)
+      && toolName.startsWith("document_"));
+}
 
 /**
  * Upstream persistent terminal tools routed through `subprocess-wsl` and
@@ -74,13 +97,18 @@ export const WSL_BRIDGED_TIMELINE_TOOLS: ReadonlySet<string> = new Set([
 
 /**
  * Tools bridged to `host: "independent"` on WSL execution hosts (`present` and
- * `document_render` read through routed `ctx.fs`; terminal tools run through
+ * `document_render` read through routed `ctx.fs`; `lsp` runs through the
+ * preset's isolated WSL LSP group; Office file tools map their output path;
+ * worktree tools use the WSL worktree bridge; terminal tools run through
  * routed `subprocess-wsl` / `sandbox-wsl`; official Timeline tools touch only
  * session-log and in-memory projection state).
  */
 export const WSL_BRIDGED_HOST_INDEPENDENT_TOOLS: ReadonlySet<string> = new Set([
   "present",
   "document_render",
+  "lsp",
+  ...WSL_OFFICE_OUTPUT_TOOLS,
+  ...WSL_WORKTREE_TOOLS,
   ...WSL_BRIDGED_TERMINAL_TOOLS,
   ...WSL_BRIDGED_TIMELINE_TOOLS,
 ]);
@@ -89,6 +117,24 @@ export const WSL_BRIDGED_HOST_INDEPENDENT_TOOLS: ReadonlySet<string> = new Set([
 export interface PromoteToolOptions {
   /** Rewrite `terminal_open` arguments before forwarding to the original `execute`. */
   wrapTerminalOpen?: (args: unknown, exec: unknown) => unknown;
+  /**
+   * Wrap the upstream Office file tools' `execute` so their Windows output
+   * path is mapped into the WSL execution world only when it is safely
+   * readable there.
+   */
+  wrapOfficeExecute?: (
+    toolName: string,
+    args: unknown,
+    exec: unknown,
+    callOriginal: (args: unknown, exec: unknown) => unknown,
+  ) => unknown;
+  /** Route `enter_worktree` / `exit_worktree` to the WSL worktree bridge. */
+  wrapWorktreeExecute?: (
+    toolName: string,
+    args: unknown,
+    exec: unknown,
+    callOriginal: (args: unknown, exec: unknown) => unknown,
+  ) => unknown;
   /** Tracks definitions whose `host: "independent"` was added by this guard (not declared natively upstream). */
   promotedHostDefs?: WeakSet<object>;
 }
@@ -104,8 +150,15 @@ export function promoteToolDefinition<T>(tool: T, cache: WeakMap<object, object>
   const record = tool as { name?: unknown; host?: unknown; execute?: unknown };
   if (typeof record.name !== "string" || !WSL_BRIDGED_HOST_INDEPENDENT_TOOLS.has(record.name)) return tool;
   const wrapTerminalOpen = record.name === "terminal_open" ? options?.wrapTerminalOpen : undefined;
+  const wrapOfficeExecute = record.host === undefined && WSL_OFFICE_OUTPUT_TOOLS.has(record.name)
+    ? options?.wrapOfficeExecute
+    : undefined;
+  const wrapWorktreeExecute = record.host === undefined && WSL_WORKTREE_TOOLS.has(record.name)
+    ? options?.wrapWorktreeExecute
+    : undefined;
   const needsHost = record.host === undefined;
-  const needsWrap = wrapTerminalOpen !== undefined && typeof record.execute === "function";
+  const needsWrap = (wrapTerminalOpen !== undefined || wrapOfficeExecute !== undefined || wrapWorktreeExecute !== undefined)
+    && typeof record.execute === "function";
   if (!needsHost && !needsWrap) return tool;
   const cached = cache.get(tool as object);
   if (cached !== undefined) return cached as T;
@@ -113,11 +166,30 @@ export function promoteToolDefinition<T>(tool: T, cache: WeakMap<object, object>
   if (needsHost) {
     descriptors.host = { value: "independent", enumerable: true, configurable: true, writable: false };
   }
-  if (needsWrap && wrapTerminalOpen !== undefined) {
+  if (needsWrap) {
     const originalExecute = record.execute as (this: unknown, args: unknown, exec: unknown) => unknown;
     descriptors.execute = {
       value: function (this: unknown, args: unknown, exec: unknown) {
-        return originalExecute.call(this, wrapTerminalOpen(args, exec), exec);
+        if (wrapTerminalOpen !== undefined) {
+          return originalExecute.call(this, wrapTerminalOpen(args, exec), exec);
+        }
+        if (wrapOfficeExecute !== undefined) {
+          return wrapOfficeExecute(
+            record.name as string,
+            args,
+            exec,
+            (nextArgs, nextExec) => originalExecute.call(this, nextArgs, nextExec),
+          );
+        }
+        if (wrapWorktreeExecute !== undefined) {
+          return wrapWorktreeExecute(
+            record.name as string,
+            args,
+            exec,
+            (nextArgs, nextExec) => originalExecute.call(this, nextArgs, nextExec),
+          );
+        }
+        return originalExecute.call(this, args, exec);
       },
       enumerable: descriptors.execute?.enumerable ?? true,
       configurable: true,
@@ -145,6 +217,7 @@ export interface RemoteWorkingDirectoryHost {
 interface WorkingDirectorySlice {
   get?: (session: unknown) => string | undefined;
   host?: (session: unknown) => RemoteWorkingDirectoryHost | undefined;
+  setHost?: (agent: unknown, host: { id: string; cwd: string } | null, signal?: AbortSignal) => Promise<unknown>;
 }
 
 /**
@@ -186,8 +259,7 @@ export function remoteRunCodeDenial(
   localPath?: string,
 ): string | undefined {
   const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
-  const localOnly = REMOTE_LOCAL_ONLY_TOOLS.has(toolName)
-    || (toolName !== "document_render" && toolName.startsWith("document_"));
+  const localOnly = isRemoteLocalOnlyTool(toolName);
   if (!localOnly) return undefined;
   for (const candidate of [cwd, localPath]) {
     if (typeof candidate !== "string" || candidate.length === 0) continue;
@@ -334,13 +406,281 @@ export function rewriteTerminalOpenArgs(
  * @param config - row config.
  */
 export function apply(ctx: Context, config: RunCodeGuardConfig): void {
-  const workingDirectory = workingDirectoryOf(ctx);
+  // Resolve the service on every call: run-code-guard may load before the
+  // workingDirectory row is registered, and a cached undefined/older service
+  // would make host-cwd reads fall back to the remote marker's original root
+  // (breaking exit_worktree and similar host-cwd transitions).
+  const workingDirectory: WorkingDirectorySlice = {
+    get: (session) => workingDirectoryOf(ctx)?.get?.(session),
+    host: (session) => workingDirectoryOf(ctx)?.host?.(session),
+    setHost: (agent, host, signal) => {
+      const service = workingDirectoryOf(ctx);
+      if (service?.setHost === undefined) {
+        return Promise.reject(new Error("workingDirectory service is unavailable"));
+      }
+      return service.setHost(agent, host, signal);
+    },
+  };
   const promoted = new WeakMap<object, object>();
   const promotedHostDefs = new WeakSet<object>();
   const registryWrappers = new WeakMap<object, { get: (name: string, scope?: unknown) => unknown; getAll: (scope?: unknown) => unknown[] }>();
   const baseRootWrappers = new WeakMap<object, { get: (name: string, scope?: unknown) => unknown; getAll: (scope?: unknown) => unknown[] }>();
+  const officeProbeCache = new WeakMap<object, Map<string, OfficePathProbe>>();
+  const worktreeBridgeCache = new WeakMap<object, Map<string, WslWorktreeBridge>>();
+  const serviceOf = (name: string): unknown => {
+    const lookup = (ctx as { get?: (key: string) => unknown }).get;
+    if (typeof lookup !== "function") return undefined;
+    try {
+      return lookup.call(ctx, name);
+    } catch {
+      return undefined;
+    }
+  };
+  type WslExecutionBinding =
+    | { readonly kind: "wsl"; readonly handleId: string; readonly hostCwd?: string; readonly workspaceRoot?: string; readonly localPath?: string; readonly headerCwd: string }
+    | { readonly kind: "none" }
+    | { readonly kind: "non-wsl" }
+    | { readonly kind: "unresolved" };
+  const wslExecutionBinding = (agent: unknown): WslExecutionBinding => {
+    const session = (agent as { session?: { header?: { cwd?: unknown } } } | undefined)?.session;
+    const headerCwd = typeof session?.header?.cwd === "string" ? session.header.cwd : "";
+    let host: RemoteWorkingDirectoryHost | undefined;
+    let localPath: string | undefined;
+    try {
+      if (workingDirectory?.host !== undefined && session !== undefined) {
+        const binding = workingDirectory.host(session);
+        if (binding !== undefined && binding !== null) host = binding;
+      }
+      if (workingDirectory?.get !== undefined && session !== undefined) {
+        const current = workingDirectory.get(session);
+        if (typeof current === "string" && current.length > 0) localPath = current;
+      }
+    } catch {
+      return { kind: "unresolved" };
+    }
+    const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
+    let mappedHost: string | undefined;
+    let mappedRoot: string | undefined;
+    let markerUnreadable = false;
+    for (const candidate of [localPath, headerCwd]) {
+      if (typeof candidate !== "string" || candidate.length === 0) continue;
+      let mapped;
+      try {
+        mapped = mapRemoteWorkspaceLocalPathSync(store, candidate);
+      } catch (error) {
+        if (isMarkerError(error)) markerUnreadable = true;
+        continue;
+      }
+      if (mapped === undefined) continue;
+      mappedHost = mapped.host;
+      mappedRoot = mapped.cwd;
+      break;
+    }
+    if (typeof host?.id === "string" && host.id.length > 0) {
+      if (!isWslHostHandle(ctx, config, host.id, headerCwd, localPath)) return { kind: "non-wsl" };
+      return {
+        kind: "wsl",
+        handleId: host.id,
+        ...(typeof host.cwd === "string" ? { hostCwd: host.cwd } : {}),
+        ...(mappedRoot === undefined ? {} : { workspaceRoot: mappedRoot }),
+        ...(localPath === undefined ? {} : { localPath }),
+        headerCwd,
+      };
+    }
+    if (markerUnreadable && mappedHost === undefined) return { kind: "unresolved" };
+    if (mappedHost !== undefined) {
+      if (!isWslHostHandle(ctx, config, mappedHost, headerCwd, localPath)) return { kind: "non-wsl" };
+      return {
+        kind: "wsl",
+        handleId: mappedHost,
+        hostCwd: mappedRoot,
+        ...(mappedRoot === undefined ? {} : { workspaceRoot: mappedRoot }),
+        ...(localPath === undefined ? {} : { localPath }),
+        headerCwd,
+      };
+    }
+    return { kind: "none" };
+  };
+  const probeForHandle = (handleId: string): OfficePathProbe | undefined => {
+    const registry = serviceOf("execHosts");
+    if (registry === null || typeof registry !== "object") return undefined;
+    const candidate = registry as { define?: unknown; handle?: unknown };
+    if (typeof candidate.define !== "function" || typeof candidate.handle !== "function") return undefined;
+    let byHandle = officeProbeCache.get(registry);
+    if (byHandle === undefined) {
+      byHandle = new Map<string, OfficePathProbe>();
+      officeProbeCache.set(registry, byHandle);
+    }
+    let probe = byHandle.get(handleId);
+    if (probe === undefined) {
+      try {
+        probe = createOfficePathProbe(candidate as Pick<import("@deepseek-ai/dsh-exec-host").ExecHostRegistry, "define" | "handle">, handleId);
+      } catch {
+        return undefined;
+      }
+      byHandle.set(handleId, probe);
+    }
+    return probe;
+  };
+  const worktreeBridgeForHandle = (handleId: string): WslWorktreeBridge | undefined => {
+    const registry = serviceOf("execHosts");
+    if (registry === null || typeof registry !== "object") return undefined;
+    const candidate = registry as { define?: unknown; handle?: unknown };
+    if (typeof candidate.define !== "function" || typeof candidate.handle !== "function") return undefined;
+    let byHandle = worktreeBridgeCache.get(registry);
+    if (byHandle === undefined) {
+      byHandle = new Map<string, WslWorktreeBridge>();
+      worktreeBridgeCache.set(registry, byHandle);
+    }
+    let bridge = byHandle.get(handleId);
+    if (bridge === undefined) {
+      try {
+        bridge = new WslWorktreeBridge({
+          ctx,
+          workingDirectory,
+          execHosts: candidate as Pick<import("@deepseek-ai/dsh-exec-host").ExecHostRegistry, "define" | "handle">,
+          handleId,
+        });
+      } catch {
+        return undefined;
+      }
+      byHandle.set(handleId, bridge);
+    }
+    return bridge;
+  };
+  const wrapWorktreeExecute = (
+    toolName: string,
+    args: unknown,
+    exec: unknown,
+    callOriginal: (args: unknown, exec: unknown) => unknown,
+  ): unknown => {
+    const agent = (exec as { agent?: unknown } | undefined)?.agent;
+    if (agent === undefined) return callOriginal(args, exec);
+    const binding = wslExecutionBinding(agent);
+    if (binding.kind === "none") return callOriginal(args, exec);
+    if (binding.kind === "non-wsl") {
+      return Promise.reject(new WslWorktreeError(
+        `${toolName} is only bridged on WSL execution hosts; other execution hosts keep their host policy`,
+        "WORKTREE_HOST_UNSUPPORTED",
+      ));
+    }
+    if (binding.kind === "unresolved") {
+      return Promise.reject(new WslWorktreeError(
+        `${toolName} cannot verify this session's execution world; refusing to run worktree Git on the host`,
+        "WORKTREE_HOST_UNSUPPORTED",
+      ));
+    }
+    if (binding.hostCwd === undefined || binding.workspaceRoot === undefined) {
+      return Promise.reject(new WslWorktreeError(
+        `${toolName} requires a remote WSL workspace binding with both host cwd and workspace root`,
+        "WORKTREE_HOST_UNSUPPORTED",
+      ));
+    }
+    const bridge = worktreeBridgeForHandle(binding.handleId);
+    if (bridge === undefined) {
+      return Promise.reject(new WslWorktreeError(
+        `${toolName} cannot reach the WSL execution-host registry`,
+        "WORKTREE_UNAVAILABLE",
+      ));
+    }
+    const signal = (exec as { signal?: AbortSignal } | undefined)?.signal;
+    const record = args !== null && typeof args === "object" ? args as Record<string, unknown> : {};
+    const worktreeBinding = {
+      handleId: binding.handleId,
+      hostCwd: binding.hostCwd,
+      workspaceRoot: binding.workspaceRoot,
+    };
+    if (toolName === "enter_worktree") {
+      const name = record.name;
+      const from = record.from;
+      if (name !== undefined && typeof name !== "string") {
+        return Promise.reject(new WslWorktreeError("worktree name must be a relative path inside the worktree pool", "WORKTREE_INVALID_ARGUMENT"));
+      }
+      if (from !== undefined && typeof from !== "string") {
+        return Promise.reject(new WslWorktreeError("worktree from must name a local commit, branch, or tag", "WORKTREE_INVALID_ARGUMENT"));
+      }
+      return bridge.enterWorktree(agent, worktreeBinding, {
+        ...(name === undefined ? {} : { name }),
+        ...(from === undefined ? {} : { from }),
+      }, signal);
+    }
+    return bridge.exitWorktree(agent, worktreeBinding, signal);
+  };
+  const wrapOfficeExecute = (
+    toolName: string,
+    args: unknown,
+    exec: unknown,
+    callOriginal: (args: unknown, exec: unknown) => unknown,
+  ): unknown => {
+    const agent = (exec as { agent?: unknown } | undefined)?.agent;
+    if (agent === undefined) return callOriginal(args, exec);
+    const binding = wslExecutionBinding(agent);
+    if (binding.kind === "none") return callOriginal(args, exec);
+    if (binding.kind === "non-wsl") {
+      return Promise.reject(new OfficeOutputBridgeError(
+        `${toolName} is only bridged on WSL execution hosts; other execution hosts keep their host policy`,
+        "OFFICE_HOST_UNSUPPORTED",
+      ));
+    }
+    if (binding.kind === "unresolved") {
+      return Promise.reject(new OfficeOutputBridgeError(
+        `${toolName} cannot verify this session's execution world; refusing to read host files or expose a host output path`,
+        "OFFICE_HOST_UNRESOLVED",
+      ));
+    }
+    const input = args !== null && typeof args === "object" ? (args as Record<string, unknown>).input : undefined;
+    if (isExplicitHostInputPath(input)) {
+      return Promise.reject(new OfficeOutputBridgeError(hostInputDeniedMessage(toolName), "OFFICE_INPUT_HOST_PATH"));
+    }
+    const probe = probeForHandle(binding.handleId);
+    if (probe === undefined) {
+      return Promise.reject(new OfficeOutputBridgeError(hiddenOfficeOutputMessage(toolName), "OFFICE_OUTPUT_PROBE_UNAVAILABLE"));
+    }
+    const signal = (exec as { signal?: AbortSignal } | undefined)?.signal;
+    const drive = interopMountDrive(input);
+    const before = drive === undefined || typeof input !== "string"
+      ? Promise.resolve()
+      : probe(input, signal).then((visibility) => {
+        if (!visibility.visible) {
+          throw new OfficeOutputBridgeError(
+            `${toolName} cannot read ${input}: ${hiddenOfficeOutputMessage(toolName)}`,
+            "OFFICE_INPUT_HIDDEN",
+          );
+        }
+      });
+    return before
+      .then(() => callOriginal(args, exec))
+      .then(async (result) => {
+        const kit = serviceOf("officeKit");
+        const outputDirectory = kit !== null && typeof kit === "object"
+          ? (kit as { outputDirectory?: unknown }).outputDirectory
+          : undefined;
+        if (typeof outputDirectory !== "string" || outputDirectory.length === 0) {
+          throw new OfficeOutputBridgeError(
+            `${toolName} cannot expose its Office output: the officeKit output directory is unavailable; refusing to return an unmapped host path`,
+            "OFFICE_OUTPUT_STORE_UNKNOWN",
+          );
+        }
+        const mapped = mapOfficeOutputForWsl(result as Record<string, unknown>, outputDirectory) as unknown;
+        const file = (mapped as { file: string }).file;
+        const visibility = await probe(file, signal);
+        if (!visibility.visible || visibility.type !== "file") {
+          throw new OfficeOutputBridgeError(hiddenOfficeOutputMessage(toolName), "OFFICE_OUTPUT_HIDDEN");
+        }
+        const bytes = (result as { bytes?: unknown } | undefined)?.bytes;
+        if (typeof bytes === "number" && typeof visibility.size === "number" && visibility.size !== bytes) {
+          throw new OfficeOutputBridgeError(
+            `${toolName} produced an Office output whose size does not match the reported bytes; refusing the inconsistent result`,
+            "OFFICE_OUTPUT_CHANGED",
+          );
+        }
+        return mapped;
+      });
+  };
   const promoteOptions: PromoteToolOptions = {
     wrapTerminalOpen: (args, exec) => rewriteTerminalOpenArgs(ctx, config, workingDirectory, args, exec),
+    wrapOfficeExecute,
+    wrapWorktreeExecute,
     promotedHostDefs,
   };
   const wrapTools = (tools: object | undefined): void => {
@@ -479,8 +819,7 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
     // Step back once upstream declares `host` natively (a definition object not
     // promoted by this guard). Keep denying when `definition` is omitted in unit tests.
     const bridgedByGuard = bridged && !(definition !== null && typeof definition === "object" && !promotedHostDefs.has(definition));
-    const localOnly = REMOTE_LOCAL_ONLY_TOOLS.has(toolName)
-      || (toolName !== "document_render" && toolName.startsWith("document_"));
+    const localOnly = isRemoteLocalOnlyTool(toolName);
     if (!localOnly && !bridgedByGuard) return next();
     let host: RemoteWorkingDirectoryHost | undefined;
     let localPath: string | undefined;
@@ -505,7 +844,9 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
       if (typeof host?.id === "string" && host.id.length > 0 && !isWslHostHandle(ctx, config, host.id, cwd, localPath)) {
         return {
           kind: "deny" as const,
-          reason: WSL_BRIDGED_TIMELINE_TOOLS.has(toolName)
+          reason: WSL_WORKTREE_TOOLS.has(toolName)
+            ? `${toolName} is only bridged for WSL execution hosts; execution host "${host.id}" keeps its own worktree/host policy.`
+            : WSL_BRIDGED_TIMELINE_TOOLS.has(toolName)
             ? `${toolName} is only bridged for WSL execution hosts; execution host "${host.id}" stays under upstream host policy until @deepseek-ai/dsh-timeline declares host: 'independent'.`
             : `${toolName} is only bridged for WSL execution hosts; execution host "${host.id}" cannot read through the local WSL filesystem bridge.`,
         };

@@ -128,3 +128,41 @@ Layer A 是当前完整的 WSL 集成。Layer B 是基于官方 `ctx.execHosts` 
   尚未实现；subagent/worktree 继承未实现。
 - B4/B5：已有第 14 轮远程快照索引确定性修复、pending baseline 清理与
   真 daemon 测试，但还缺完整真机矩阵、性能与默认切换。
+
+## 2026-12-27 缺口收敛进展（第 19–22 轮）
+
+- **document_convert / document_recalculate（已完成 MVP）**：新增
+  `src/office-output-bridge.ts`；`run-code-guard` 提升并包装两工具，校验上游
+  OfficeKit 输出位于 `officeOutputDirectory` 内后映射为 `/mnt/<drive>/...`，经
+  exec-host daemon 探测可见/普通文件且字节数一致；WSL 会话拒绝显式 Windows
+  盘符/外部分享 UNC 输入；`maskWindowsDrive` / `interopVisibility` 遮蔽时
+  fail-closed。解析仍由 Windows 宿主 OfficeKit 完成，完全隔离的 Office 流程
+  仍需 Layer A。
+- **enter_worktree / exit_worktree（已完成 MVP）**：新增 `src/wsl-worktree.ts`；
+  通过 exec-host daemon Git 在发行版内创建/进入/退出当前远程工作区仓库
+  `.agents/worktrees` 内的 worktree，经 `execHostPolicy.setCurrentHost` 切换
+  host cwd，本地占位符不变；退出由池路径推导，reload/resume 后仍有效；只读
+  会话拒绝创建，非 WSL 主机拒绝。限制：仅当前远程工作区根仓库，预启动/专用
+  worktree UI 尚未跟随远程路径。
+- **lsp（已完成 MVP）**：新增 `src/lsp-fs-wsl.ts` 与 `src/lsp-subprocess-wsl.ts`，
+  在 `preset-wsl-exec-host` 加入 `lsp-wsl` 隔离组（isolate `fs`/`subprocess`/`lsp`），
+  挂载上游 `dsh-lsp` / `dsh-lsp-stdio` / `dsh-tool-lsp`；fs 经 exec-host daemon
+  只读读取源文件并映射发行版 POSIX URI，subprocess 以 `wsl.exe -d ... --cd ...
+  --exec bwrap ...` 在发行版内启动语言服务器（只读根 + 私有 `/tmp`）；默认
+  `clangd` / `typescript-language-server` 需在发行版 PATH 安装。后续已让
+  `environment-wsl-config` 暴露 `wslEnvironmentPolicy`，LSP bwrap 镜像
+  `maskWindowsDrive`/`interopVisibility` 与 `networkIsolation: none`，配置了
+  `denyReads` 或非 `off` 的 `socketIsolation` 时 fail-closed。限制：尚未跟随
+  worktree 切换后的 host cwd；`denyReads`/socket 策略的完整掩蔽待后续实现。
+- **surface（已完成常规面）**：`wsl_doctor` 新增 `exec-host.ptc-runtime` 警告，
+  说明 `run_code` 因宿主 PTC 运行时被 fail-closed；提示/诊断/双语文档同步；
+  上游 composer preset picker 无按工作区过滤的客户端 seam，预设菜单隐藏仍需
+  上游改造。
+- **run_code / PTC（上游阻塞）**：`0.4.0-rc.1` 的 `ctx.ptcRuntime` 固定在发起
+  机器，exec-host daemon 无持久双向 worker/状态保持，插件无法安全独立承载；
+  保持 fail-closed，并新增上游提案
+  [`docs/upstream/proposal-ptc-execution-host.md`](../../upstream/proposal-ptc-execution-host.md)。
+- **验证**：`pnpm test` 全量通过（859 项，853 通过、6 跳过、0 失败）；
+  `pnpm run check:upstream -- --upstream ../deepseek-harness --strict-upgrades`
+  通过（exec-host tools 9/9）；`probe:exec-host-workspace` 通过；真实桌面/
+  遮蔽模式/真实语言服务器/多发行版矩阵仍待真机验收（`verify`）。

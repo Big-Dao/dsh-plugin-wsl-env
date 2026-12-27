@@ -1,7 +1,8 @@
 /**
- * Fail-closed guard for Host-only tools (`run_code`, `lsp`, `document_convert`,
- * `document_recalculate`, `load_workspace_dependencies`) in remote workspaces,
- * plus `host: "independent"` promotion for `present`, `document_render`,
+ * Fail-closed guard for Host-only tools (`run_code`,
+ * `load_workspace_dependencies`) in remote workspaces, plus
+ * `host: "independent"` promotion for `present`, `document_render`,
+ * the upstream Office file tools (`document_convert`, `document_recalculate`),
  * the persistent terminal tools (`terminal_*`, `user_terminal_*`), and the
  * official built-in Timeline tools (`timeline_*`) on WSL execution hosts.
  * Non-WSL execution hosts (`ssh-*`) still deny promoted tools in
@@ -44,7 +45,9 @@ export declare const WSL_BRIDGED_TERMINAL_TOOLS: ReadonlySet<string>;
 export declare const WSL_BRIDGED_TIMELINE_TOOLS: ReadonlySet<string>;
 /**
  * Tools bridged to `host: "independent"` on WSL execution hosts (`present` and
- * `document_render` read through routed `ctx.fs`; terminal tools run through
+ * `document_render` read through routed `ctx.fs`; `lsp` runs through the
+ * preset's isolated WSL LSP group; Office file tools map their output path;
+ * worktree tools use the WSL worktree bridge; terminal tools run through
  * routed `subprocess-wsl` / `sandbox-wsl`; official Timeline tools touch only
  * session-log and in-memory projection state).
  */
@@ -53,6 +56,14 @@ export declare const WSL_BRIDGED_HOST_INDEPENDENT_TOOLS: ReadonlySet<string>;
 export interface PromoteToolOptions {
     /** Rewrite `terminal_open` arguments before forwarding to the original `execute`. */
     wrapTerminalOpen?: (args: unknown, exec: unknown) => unknown;
+    /**
+     * Wrap the upstream Office file tools' `execute` so their Windows output
+     * path is mapped into the WSL execution world only when it is safely
+     * readable there.
+     */
+    wrapOfficeExecute?: (toolName: string, args: unknown, exec: unknown, callOriginal: (args: unknown, exec: unknown) => unknown) => unknown;
+    /** Route `enter_worktree` / `exit_worktree` to the WSL worktree bridge. */
+    wrapWorktreeExecute?: (toolName: string, args: unknown, exec: unknown, callOriginal: (args: unknown, exec: unknown) => unknown) => unknown;
     /** Tracks definitions whose `host: "independent"` was added by this guard (not declared natively upstream). */
     promotedHostDefs?: WeakSet<object>;
 }
@@ -74,6 +85,10 @@ export interface RemoteWorkingDirectoryHost {
 interface WorkingDirectorySlice {
     get?: (session: unknown) => string | undefined;
     host?: (session: unknown) => RemoteWorkingDirectoryHost | undefined;
+    setHost?: (agent: unknown, host: {
+        id: string;
+        cwd: string;
+    } | null, signal?: AbortSignal) => Promise<unknown>;
 }
 /**
  * @param config - remote workspace store path.

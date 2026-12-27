@@ -17,8 +17,8 @@
 | `./subprocess` | `WslSubprocessRuntime` | 终端与子进程运行时 |
 | `./preflight` | `wsl-preflight` 行 | 会话启动预检提示（亦在插件加载时以 `startup: true` 执行一次） |
 | `./cwd-prompt` | `wsl-cwd-prompt` 行 | 将运行时上下文工作目录改写为发行版 POSIX 路径 |
-| `./environment-wsl` | `environment-wsl` 行（可选 `ctx.execHosts` 提供者） | 将单个 WSL 发行版注册到官方 `ctx.execHosts`，按协议 1.0 在 `bwrap` 与可选 systemd user scope 内运行 `@deepseek-ai/dsh-exec-host/daemon.js`（支持 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation`、`interopVisibility`，以及 `bootstrapNode`/`nodeSource` 托管 Node 引导） |
-| `./environment-wsl-config` | `environment-wsl-config` 行（可选发现提供者） | 通过 `wsl.exe -l -q` 自动发现 WSL 发行版并惰性注册 `wsl-<distro>` 执行环境句柄（不覆盖显式 `environment-wsl` 行；透传 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation`、`interopVisibility` 与托管 Node 引导） |
+| `./environment-wsl` | `environment-wsl` 行（可选 `ctx.execHosts` 提供者） | 将单个 WSL 发行版注册到官方 `ctx.execHosts`，按协议 1.0 在 `bwrap` 与可选 systemd user scope 内运行 `@deepseek-ai/dsh-exec-host/daemon.js`（支持 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation`、`interopVisibility`，托管 Node 引导 `bootstrapNode`/`nodeSource` 与托管 ripgrep 引导 `bootstrapRipgrep`/`ripgrepSource`） |
+| `./environment-wsl-config` | `environment-wsl-config` 行（可选发现提供者） | 通过 `wsl.exe -l -q` 自动发现 WSL 发行版并惰性注册 `wsl-<distro>` 执行环境句柄（不覆盖显式 `environment-wsl` 行；透传 `ripgrepPath`、`killGraceMs`、`denyReads`、`socketIsolation`、`interopVisibility`、托管 Node 引导与托管 ripgrep 引导） |
 | `./file-reference-wsl` | `file-reference-wsl` 行 | 替换默认 `file-reference-local` 行：宿主机工作区继续走上游本地实现，WSL 工作区经路由后的 `ctx.fs` 由驻留 agent 搜索，沿用相同的索引上限与排序规则 |
 | `./wsl-doctor-tool` | `wsl-doctor-tool` 行 | `wsl_doctor` 模型工具：支持按范围（`depth`、`section`）进行进程内诊断 |
 | `./wsl-doctor-command` | `wsl-doctor-command` 行 | `/wsl-doctor` UI 命令：启动独立 doctor CLI 并直接在界面渲染结果，不进入模型历史 |
@@ -38,7 +38,7 @@
 
 `./<name>/locale/*.json` 子路径提供 Plugins 页面显示元数据及运行时消息目录；`./package.json` 导出包清单。
 
-可选 `environment-wsl` / `environment-wsl-config` 行依赖 `@deepseek-ai/dsh-exec-host`，因此这两行实际要求 DSH `>= 0.4.0-rc.1`（清单中的 peer 下限与 `engines.dsh` 保持一致）。发行版内没有兼容 Node 时，provider 会安装 execution-host release 固定的 Node 24.22.3 到 `~/.cache/dsh-wsl/environment/node/`；设置 `bootstrapNode: false` 可要求使用发行版自带二进制。[`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml) 在这些 provider 上叠加官方 New Session 主机选择。
+可选 `environment-wsl` / `environment-wsl-config` 行依赖 `@deepseek-ai/dsh-exec-host`，因此这两行实际要求 DSH `>= 0.4.0-rc.1`（清单中的 peer 下限与 `engines.dsh` 保持一致）。发行版内没有兼容 Node 时，provider 会安装 execution-host release 固定的 Node 24.22.3 到 `~/.cache/dsh-wsl/environment/node/`；设置 `bootstrapNode: false` 可要求使用发行版自带二进制。发行版内没有兼容 ripgrep（`rg --version` >= 14.0.0）时，provider 默认从 npm registry 安装上游固定的 `@vscode/ripgrep` 1.18.0 到 `~/.cache/dsh-wsl/environment/ripgrep/`（SHA-512 SRI 与可执行文件 SHA-256 校验）；`bootstrapRipgrep: false` 可禁用，`ripgrepSource` 可替换镜像，显式绝对路径 `ripgrepPath` 无效时直接报错。[`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml) 在这些 provider 上叠加官方 New Session 主机选择。
 
 稳定性说明：工具名称与错误码属于对外 API（见 [MIGRATION.zh.md](MIGRATION.zh.md)）；各运行时行的配置项定义见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-wsl-env",
-  "version": "0.43.0",
+  "version": "0.44.0",
   "description": "WSL 2 native execution environment with bubblewrap sandbox for DeepSeek Harness Desktop on Windows — 在 WSL 2 发行版中原生执行命令、文件与终端，默认通过 bubblewrap 沙箱隔离",
   "keywords": [
     "deepseek-harness",
@@ -84,6 +84,14 @@
       "default": "./lib/open-in-app.js"
     },
     "./locale/*.json": "./locale/*.json",
+    "./lsp-fs-wsl": {
+      "types": "./lib/lsp-fs-wsl.d.ts",
+      "default": "./lib/lsp-fs-wsl.js"
+    },
+    "./lsp-subprocess-wsl": {
+      "types": "./lib/lsp-subprocess-wsl.d.ts",
+      "default": "./lib/lsp-subprocess-wsl.js"
+    },
     "./package.json": "./package.json",
     "./paths": {
       "types": "./lib/paths.d.ts",
@@ -371,6 +379,8 @@
     "@deepseek-ai/cordis-plugin-include": "1.3.0",
     "@deepseek-ai/cordis-plugin-loader": "1.3.0",
     "@deepseek-ai/dsh-bash-local": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-brand": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-error": "0.4.0-rc.1",
     "@deepseek-ai/dsh-exec-host": "0.4.0-rc.1",
     "@deepseek-ai/dsh-file-reference": "0.4.0-rc.1",
     "@deepseek-ai/dsh-file-reference-local": "0.4.0-rc.1",
@@ -378,15 +388,20 @@
     "@deepseek-ai/dsh-fs-local": "0.4.0-rc.1",
     "@deepseek-ai/dsh-fs-patch": "0.4.0-rc.1",
     "@deepseek-ai/dsh-host-directory-picker": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
     "@deepseek-ai/dsh-sandbox": "0.4.0-rc.1",
     "@deepseek-ai/dsh-sandbox-local": "0.4.0-rc.1",
     "@deepseek-ai/dsh-sandbox-policy": "0.4.0-rc.1",
     "@deepseek-ai/dsh-skill-filesystem": "0.4.0-rc.1",
     "@deepseek-ai/dsh-storage": "0.4.0-rc.1",
     "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
     "@deepseek-ai/dsh-subprocess": "0.4.0-rc.1",
     "@deepseek-ai/dsh-subprocess-local": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-timeout": "0.4.0-rc.1",
     "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-util-values": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-working-directory": "0.4.0-rc.1",
     "@deepseek-ai/dsh-workspace": "0.4.0-rc.1",
     "@deepseek-ai/dsh-workspace-changes": "0.4.0-rc.1",
     "@deepseek-ai/schemastery": "3.21.0",
@@ -408,6 +423,8 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.3.0",
     "@deepseek-ai/dsh-bash-local": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-brand": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-error": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-exec-host": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-file-reference": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-file-reference-local": ">=0.4.0-rc.1",
@@ -415,11 +432,19 @@
     "@deepseek-ai/dsh-fs-local": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-fs-patch": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-host-directory-picker": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-lsp": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-lsp-stdio": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-sandbox": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-sandbox-local": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-subprocess": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-subprocess-local": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-timeout": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-tools": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-tool-lsp": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-util-values": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-working-directory": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-workspace": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-workspace-changes": ">=0.4.0-rc.1",
     "@deepseek-ai/schemastery": "^3.21.0"
@@ -429,6 +454,12 @@
       "optional": true
     },
     "@deepseek-ai/dsh-bash-local": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-brand": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-error": {
       "optional": true
     },
     "@deepseek-ai/dsh-exec-host": {
@@ -452,6 +483,15 @@
     "@deepseek-ai/dsh-host-directory-picker": {
       "optional": true
     },
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-lsp": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-lsp-stdio": {
+      "optional": true
+    },
     "@deepseek-ai/dsh-sandbox": {
       "optional": true
     },
@@ -464,7 +504,22 @@
     "@deepseek-ai/dsh-subprocess-local": {
       "optional": true
     },
+    "@deepseek-ai/dsh-system-prompt": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-timeout": {
+      "optional": true
+    },
     "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tool-lsp": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-util-values": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-working-directory": {
       "optional": true
     },
     "@deepseek-ai/dsh-workspace": {
@@ -482,5 +537,10 @@
     "semver": "7.8.6",
     "yaml": "2.9.1",
     "zod": "4.6.6"
+  },
+  "optionalDependencies": {
+    "@deepseek-ai/dsh-lsp": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-lsp-stdio": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tool-lsp": "0.4.0-rc.1"
   }
 }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
 import { defineTool, ToolsService } from "@deepseek-ai/dsh-tools";
 import { apply, promoteToolDefinition, remoteRunCodeDenial } from "../lib/run-code-guard.js";
@@ -386,7 +387,7 @@ test("timeline tools are promoted on WSL, step back for native host defs, and te
 test("real ToolsService promotes pre-loaded timeline and terminal tools via selectBaseRoot and restores on dispose", async () => {
   const { WSL_BRIDGED_TIMELINE_TOOLS } = await import("../lib/run-code-guard.js");
   const req = createRequire(import.meta.resolve("@deepseek-ai/dsh-tools"));
-  const { createScope } = await import(req.resolve("@deepseek-ai/dsh-scope"));
+  const { createScope } = await import(pathToFileURL(req.resolve("@deepseek-ai/dsh-scope")).href);
   const root = mkdtempSync(join(tmpdir(), "wsl-tools-service-bridge-"));
   const store = join(root, "workspaces");
   const id = "0123456789abcdef";

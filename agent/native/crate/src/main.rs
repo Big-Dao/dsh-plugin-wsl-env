@@ -5,10 +5,10 @@
 //! command execution, per-request process groups (`setsid`), and atomic
 //! ext4 filesystem operations.
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{CString, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
@@ -21,9 +21,6 @@ use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use rustix::fs::{fcntl_getfl, fcntl_setfl, renameat_with, OFlags, RenameFlags, CWD};
-use rustix::io::{ioctl_fionread, Errno};
-use rustix::process::{kill_process_group, test_kill_process, Pid, Signal};
 use sha2::{Digest, Sha256};
 /// The largest read window a host may request. Whole reads are chunked at the
 /// host's `FS_READ_CHUNK_BYTES` (1 MiB); a much larger frame is a broken or
@@ -117,13 +114,12 @@ fn write_line(out: &Out, line: &str) {
 
 fn read_bounded<R: Read + AsRawFd>(mut reader: R, cap: usize, finished: Arc<AtomicBool>) -> (Vec<u8>, bool) {
     let raw_fd = reader.as_raw_fd();
-    // SAFETY: `reader` owns this open fd for the duration of the borrow.
-    let fd = unsafe { BorrowedFd::borrow_raw(raw_fd) };
-    let flags = match fcntl_getfl(fd) {
-        Ok(flags) => flags,
-        Err(_) => return (Vec::new(), false),
-    };
-    if fcntl_setfl(fd, flags | OFlags::NONBLOCK).is_err() {
+    // SAFETY: `reader` owns this open fd for the duration of the call.
+    let flags = unsafe { libc::fcntl(raw_fd, libc::F_GETFL) };
+    if flags < 0 {
+        return (Vec::new(), false);
+    }
+    if unsafe { libc::fcntl(raw_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
         return (Vec::new(), false);
     }
     let mut buffer = Vec::new();
@@ -132,11 +128,11 @@ fn read_bounded<R: Read + AsRawFd>(mut reader: R, cap: usize, finished: Arc<Atom
     let mut remaining = None;
     loop {
         if remaining.is_none() && finished.load(Ordering::Acquire) {
-            let available = match ioctl_fionread(fd) {
-                Ok(available) => available,
-                Err(_) => break,
-            };
-            remaining = Some(available.min(usize::MAX as u64) as usize);
+            let mut available: libc::c_int = 0;
+            if unsafe { libc::ioctl(raw_fd, libc::FIONREAD, &mut available) } < 0 {
+                break;
+            }
+            remaining = Some(available.max(0) as usize);
         }
         let limit = remaining.unwrap_or(chunk.len()).min(chunk.len());
         if limit == 0 {
@@ -188,12 +184,13 @@ fn read_bounded<R: Read + AsRawFd>(mut reader: R, cap: usize, finished: Arc<Atom
     (buffer, cut)
 }
 
-fn signal_group(pgid: i32, signal: Signal) {
+fn signal_group(pgid: i32, signal: libc::c_int) {
     if pgid <= 0 {
         return;
     }
-    if let Some(group) = Pid::from_raw(pgid) {
-        let _ = kill_process_group(group, signal);
+    // SAFETY: positive `pgid` becomes `-pgid`, targeting the process group.
+    unsafe {
+        let _ = libc::kill(-pgid, signal);
     }
 }
 
@@ -203,7 +200,7 @@ fn cancel_group(active: &Active, id: &str, pgid: i32) {
         if requests.get(id).and_then(|request| request.pgid) != Some(pgid) {
             return;
         }
-        signal_group(pgid, Signal::TERM);
+        signal_group(pgid, libc::SIGTERM);
     }
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(3000));
@@ -212,7 +209,7 @@ fn cancel_group(active: &Active, id: &str, pgid: i32) {
         // must get the KILL. The shell agent's detached killee behaves the
         // same way. Checking the active map here used to skip the KILL once
         // the leader cleared its pgid.
-        signal_group(pgid, Signal::KILL);
+        signal_group(pgid, libc::SIGKILL);
     });
 }
 
@@ -506,12 +503,11 @@ fn process_exists(pid: i32) -> bool {
     if pid <= 0 {
         return false;
     }
-    let Some(pid) = Pid::from_raw(pid) else {
-        return false;
-    };
-    match test_kill_process(pid) {
-        Ok(()) => true,
-        Err(errno) => errno != Errno::SRCH,
+    // SAFETY: signal 0 performs only the existence/permission check.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        true
+    } else {
+        io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
     }
 }
 
@@ -587,10 +583,30 @@ fn rename_move(source: &Path, destination: &Path, mode: &str, no_replace: bool) 
     let renamed = if no_replace {
         // The flag is refused as unsupported on some filesystems (and by the
         // kernel on old versions): `EINVAL`/`ENOSYS` are the cue to copy.
-        match renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE) {
-            Ok(()) => true,
-            Err(Errno::INVAL) | Err(Errno::NOSYS) | Err(Errno::XDEV) => return Ok(false),
-            Err(errno) => return Err(failed(&io::Error::from(errno))),
+        const RENAME_NOREPLACE: libc::c_uint = 1;
+        let src_c = CString::new(source.as_os_str().as_bytes())
+            .map_err(|_| failed(&io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL")))?;
+        let dst_c = CString::new(destination.as_os_str().as_bytes())
+            .map_err(|_| failed(&io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL")))?;
+        // SAFETY: both pointers reference live NUL-terminated C strings for the syscall.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD as libc::c_long,
+                src_c.as_ptr(),
+                libc::AT_FDCWD as libc::c_long,
+                dst_c.as_ptr(),
+                RENAME_NOREPLACE as libc::c_long,
+            )
+        };
+        if rc == 0 {
+            true
+        } else {
+            let error = io::Error::last_os_error();
+            match error.raw_os_error() {
+                Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::EXDEV) => return Ok(false),
+                _ => return Err(failed(&error)),
+            }
         }
     } else {
         match fs::rename(source, destination) {
@@ -687,7 +703,7 @@ fn fs_execute(
             let enforce_regular = hinted_regular || deadline.is_some();
             let mut file = OpenOptions::new()
                 .read(true)
-                .custom_flags(if enforce_regular { OFlags::NONBLOCK.bits() as i32 } else { 0 })
+                .custom_flags(if enforce_regular { libc::O_NONBLOCK } else { 0 })
                 .open(&path)
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot read \"{pd}\": {error}")))?;
             if enforce_regular
@@ -904,7 +920,7 @@ fn fs_execute(
             let staged = (|| -> io::Result<()> {
                 let mut src_file = OpenOptions::new()
                     .read(true)
-                    .custom_flags(OFlags::NONBLOCK.bits() as i32)
+                    .custom_flags(libc::O_NONBLOCK)
                     .open(&source)?;
                 if !src_file.metadata()?.is_file() {
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
@@ -1531,7 +1547,7 @@ fn main() {
     }
     for request in active.lock().unwrap_or_else(PoisonError::into_inner).values() {
         if let Some(pgid) = request.pgid {
-            signal_group(pgid, Signal::TERM);
+            signal_group(pgid, libc::SIGTERM);
         }
     }
 }

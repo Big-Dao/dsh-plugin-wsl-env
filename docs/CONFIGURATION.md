@@ -5,9 +5,8 @@
 ## Profile patches
 
 Store profile settings in `$DSH_HOME/profiles/<name>/cordis.patch.yml`. Use
-[`examples/profile.cordis.patch.yml`](../examples/profile.cordis.patch.yml) or the minimal opt-in fragment
-[`examples/environment-wsl.cordis.patch.yml`](../examples/environment-wsl.cordis.patch.yml) (for `environment-wsl` / `environment-wsl-config`) as a
-starting point. The bundled [`cordis.patch.yml`](../cordis.patch.yml) lists the
+[`examples/profile.cordis.patch.yml`](../examples/profile.cordis.patch.yml) as a
+starting point; the shipped bundle already mounts `environment-wsl-config` by default. The bundled [`cordis.patch.yml`](../cordis.patch.yml) lists the
 rows and values shipped by this plugin.
 
 A profile layer can target a top-level row by `id`. Plugin rows at that level

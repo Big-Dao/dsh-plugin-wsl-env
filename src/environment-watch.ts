@@ -21,6 +21,8 @@
  * @module dsh-plugin-wsl-env/environment-watch
  */
 
+import { unwrapCordisTarget } from "./facade-method-stack.js";
+
 /** The context face the watch needs: an optional service lookup. */
 export interface EnvironmentWatchContext {
   /** Read a service; absent means the caller cannot observe one. */
@@ -47,22 +49,6 @@ export interface EnvironmentMergeReport {
 
 /** Global symbol under which the refcounted confined-handle Map lives on `execHosts`. */
 export const CONFINED_HANDLES_SYMBOL = Symbol.for("dsh-plugin-wsl-env.confinedHandles");
-
-const CORDIS_ORIGINAL_SYMBOL = Symbol.for("cordis.original");
-
-/**
- * Traverse Cordis `createTraceable` proxies to the underlying service instance so
- * writers and readers in different scopes or HMR module copies share one Map.
- */
-function unwrapCordisTarget(value: object): object {
-  let current = value;
-  for (let depth = 0; depth < 16; depth += 1) {
-    const next = (current as Record<symbol, unknown>)[CORDIS_ORIGINAL_SYMBOL];
-    if ((typeof next !== "object" && typeof next !== "function") || next === null || next === current) break;
-    current = next;
-  }
-  return current;
-}
 
 /**
  * Read or initialize the refcounted confined-handle Map stored on the unwrapped

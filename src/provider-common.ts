@@ -214,11 +214,9 @@ export async function effectiveDenyMasks(options: {
   }
 }
 
-/** Whether confined profiles shadow `/mnt`, with the explicit stance winning. */
-export function effectiveMaskWindowsDrive(config: { interopVisibility?: "visible" | "masked" | "disabled", maskWindowsDrive?: boolean }): boolean {
-  if (config.interopVisibility !== undefined) return config.interopVisibility !== "visible";
-  return config.maskWindowsDrive === true;
-}
+import { effectiveMaskWindowsDrive } from "./policy-core.js";
+
+export { effectiveMaskWindowsDrive };
 
 /**
  * The warning a command row owes at start for its `denyReads` list, or

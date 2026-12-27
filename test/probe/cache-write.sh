@@ -20,8 +20,6 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -d "$HOME/.local/share/fnm" ] && ! command -v node >/dev/null 2>&1; then
-  export PATH="$HOME/.local/share/fnm/aliases/default/bin:$PATH"
-fi
+. "$HERE/probe-env.sh"
 command -v node >/dev/null 2>&1 || { echo "cache-write: node not found (fnm env not loaded?)" >&2; exit 1; }
 exec node "$HERE/cache-write-probe.mjs"

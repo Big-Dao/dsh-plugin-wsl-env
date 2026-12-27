@@ -31,7 +31,7 @@
  * @module dsh-plugin-wsl-env/fs-routing
  */
 
-import { isPosixAbsolute, isWslUnc, linuxMountToWindows, posixToUnc, uncToPosix } from "./paths.js";
+import { isPosixAbsolute, isWslUnc, linuxMountToWindows, linuxPathContains, normalizeLinuxPath, posixToUnc, uncToPosix } from "./paths.js";
 import { isAbsolute, join, posix } from "node:path";
 import type { SocketIsolation } from "./socket-isolation.js";
 import { PLUGIN_PROVIDER } from "./provider-marker.js";
@@ -88,30 +88,6 @@ interface RoutingConfig {
   watchMaxDepth?: number;
   /** Official remote-workspace placeholder store; empty disables remote file routing. */
   remoteWorkspaceStore?: string;
-}
-
-/**
- * Whether a resolved target identity belongs to the distro.
- *
- * @param targetKey - the target's identity (a UNC for distro paths).
- * @returns true when the target lives inside a WSL distro.
- */
-/**
- * Lexically normalize a Linux path (`/a/./b/../c` → `/a/c`). The resolver
- * canonicalizes real paths, so this is a guard for target keys that did not
- * come through it; it cannot follow symlinks, and does not pretend to.
- *
- * @param path - the Linux path.
- * @returns the normalized absolute path.
- */
-function normalizeLinuxPath(path: string): string {
-  const segments: string[] = [];
-  for (const segment of path.split("/")) {
-    if (segment === "" || segment === ".") continue;
-    if (segment === "..") segments.pop();
-    else segments.push(segment);
-  }
-  return `/${segments.join("/")}`;
 }
 
 /** Stable metadata token for a remote-workspace file at the read-only seam. */
@@ -179,7 +155,7 @@ export function distroContains(parentKey: string, childKey: string): boolean {
   if (parent.distro.toLowerCase() !== child.distro.toLowerCase()) return false;
   const base = normalizeLinuxPath(parent.linuxPath);
   const full = normalizeLinuxPath(child.linuxPath);
-  return full === base || full.startsWith(base.endsWith("/") ? base : `${base}/`);
+  return linuxPathContains(full, base);
 }
 
 export function targetIsDistro(targetKey: string): boolean {

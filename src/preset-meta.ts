@@ -33,6 +33,7 @@
 import { readFileSync } from "node:fs";
 import type { Context } from "@deepseek-ai/cordis";
 import { parseDocument } from "yaml";
+import { installFacadeMethodStacked, type StackMethod } from "./facade-method-stack.js";
 import { installMessagesLocale, messagesLocale } from "./messages.js";
 
 export const name = "wsl-preset-meta";
@@ -193,139 +194,7 @@ export function localizePresetDocument<T>(document: T, locale: MessagesLocale = 
   return localizeObject(document, (document as { agentPreset?: unknown }).agentPreset, locale);
 }
 
-/** A method in the shape the registry exposes to its readers. */
-type ReadMethod = (this: unknown, ...args: unknown[]) => unknown;
-
-/** One entry in a method's shared wrapper stack. */
-interface WrapEntry {
-  readonly wrapped: ReadMethod;
-}
-
-/** The wrapper stack for one method, stored directly on the unwrapped service. */
-interface MethodStack {
-  readonly original: ReadMethod;
-  readonly wasOwn: boolean;
-  readonly entries: WrapEntry[];
-}
-
-const CORDIS_ORIGINAL_SYMBOL = Symbol.for("cordis.original");
 const PRESET_META_STACKS_SYMBOL = Symbol.for("dsh-plugin-wsl-env/presetMetaWrapStacks");
-
-/**
- * Unwrap Cordis `createTraceable` proxies (every `service[method]` read on the
- * proxy returns a fresh shadow-method proxy, so methods must be installed and
- * restored on the raw target). `cordis.original` is a `Symbol.for` key read from
- * `@deepseek-ai/cordis` 4.x without a runtime peer import.
- */
-function unwrapCordisTarget(service: object): object {
-  let current = service;
-  for (let depth = 0; depth < 16; depth += 1) {
-    const next = (current as Record<symbol, unknown>)[CORDIS_ORIGINAL_SYMBOL];
-    if ((typeof next !== "object" && typeof next !== "function") || next === null || next === current) break;
-    current = next;
-  }
-  return current;
-}
-
-/**
- * Push a wrapper onto the method's stack stored under a `Symbol.for` key on the
- * unwrapped target. Stacks live on the service itself (not a module WeakMap), so
- * replacements loaded by HMR share one chain and one restore path across module
- * instances. Each wrapper resolves its inner delegate dynamically from the
- * stack, so disposing an older entry removes its closure from the chain without
- * disturbing newer entries or their disposers.
- *
- * @returns an idempotent disposer removing only this wrapper, or undefined when
- * the method cannot be wrapped.
- */
-function installStackedMethod(
-  service: object,
-  method: string,
-  run: (this: unknown, next: ReadMethod, args: unknown[]) => unknown,
-): (() => void) | undefined {
-  const owner = unwrapCordisTarget(service);
-  const symbolBag = owner as Record<symbol, unknown>;
-  const bag = owner as Record<string, unknown>;
-  let stacks: Map<string, MethodStack>;
-  try {
-    const existing = symbolBag[PRESET_META_STACKS_SYMBOL];
-    if (existing instanceof Map) {
-      stacks = existing as Map<string, MethodStack>;
-    } else {
-      stacks = new Map<string, MethodStack>();
-      Object.defineProperty(owner, PRESET_META_STACKS_SYMBOL, {
-        value: stacks,
-        enumerable: false,
-        configurable: true,
-        writable: true,
-      });
-    }
-  } catch {
-    return undefined;
-  }
-
-  let stack = stacks.get(method);
-  let createdStack = false;
-  if (stack === undefined) {
-    const current = bag[method];
-    if (typeof current !== "function") {
-      if (stacks.size === 0) {
-        try { delete symbolBag[PRESET_META_STACKS_SYMBOL]; } catch { /* ignore */ }
-      }
-      return undefined;
-    }
-    stack = { original: current as ReadMethod, wasOwn: Object.hasOwn(owner, method), entries: [] };
-    stacks.set(method, stack);
-    createdStack = true;
-  }
-  const activeStack = stack;
-  const entry: WrapEntry = {
-    wrapped: function (this: unknown, ...args: unknown[]): unknown {
-      const index = activeStack.entries.indexOf(entry);
-      const below = index > 0 ? activeStack.entries[index - 1] : undefined;
-      const next = below?.wrapped ?? activeStack.original;
-      return run.call(this, next, args);
-    },
-  };
-
-  try {
-    activeStack.entries.push(entry);
-    bag[method] = entry.wrapped;
-  } catch {
-    const index = activeStack.entries.indexOf(entry);
-    if (index >= 0) activeStack.entries.splice(index, 1);
-    if (activeStack.entries.length === 0 && createdStack) stacks.delete(method);
-    if (stacks.size === 0) {
-      try { delete symbolBag[PRESET_META_STACKS_SYMBOL]; } catch { /* ignore */ }
-    }
-    return undefined;
-  }
-
-  let disposed = false;
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    const index = activeStack.entries.indexOf(entry);
-    if (index < 0) return;
-    activeStack.entries.splice(index, 1);
-    try {
-      if (activeStack.entries.length === 0) {
-        if (activeStack.wasOwn) bag[method] = activeStack.original;
-        else delete bag[method];
-        stacks.delete(method);
-      } else {
-        const top = activeStack.entries[activeStack.entries.length - 1];
-        if (top !== undefined) bag[method] = top.wrapped;
-      }
-    } catch {
-      // A registry mutated to be non-writable keeps whatever wrapper is installed.
-      if (activeStack.entries.length === 0) stacks.delete(method);
-    }
-    if (stacks.size === 0) {
-      try { delete symbolBag[PRESET_META_STACKS_SYMBOL]; } catch { /* ignore */ }
-    }
-  };
-}
 
 /**
  * Wrap one registry read method so its resolved value is transformed.
@@ -335,12 +204,14 @@ function installStackedMethod(
  * @returns a disposer that removes this wrapper from the chain.
  */
 function wrapRead(service: Record<string, unknown>, method: string, transform: (value: unknown) => unknown): () => void {
-  const dispose = installStackedMethod(
+  const dispose = installFacadeMethodStacked(
     service,
     method,
-    async function wrappedRead(this: unknown, next: ReadMethod, args: unknown[]): Promise<unknown> {
+    async function wrappedRead(this: unknown, next: StackMethod, args: unknown[]): Promise<unknown> {
       return transform(await next.apply(this, args));
     },
+    undefined,
+    PRESET_META_STACKS_SYMBOL,
   );
   return dispose ?? (() => {});
 }

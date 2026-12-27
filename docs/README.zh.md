@@ -132,7 +132,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 
 如需通过 CLI 或手工配置覆盖高级选项，设置位于 `$DSH_HOME/profiles/<name>/cordis.patch.yml`：
 - `wsl-shell` 与 `wsl-fs` 嵌套在 `preset-wsl` 内，无法仅凭 `id` 局部覆盖，须整块替换（使用 `npx dsh-wsl-preset` 生成完整覆盖块，见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)）。
-- 如需按需启用官方 `ctx.execHosts` 受限 WSL 传输提供者，可参考最小示例 [`examples/environment-wsl.cordis.patch.yml`](../examples/environment-wsl.cordis.patch.yml)。
+- 如需显式配置单发行版 `ctx.execHosts` 提供者（随包默认已挂载 `environment-wsl-config`），见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
 - 如需把 WSL 作为官方 execution host（New Session 主机选择），可参考 [`examples/exec-host-wsl.cordis.patch.yml`](../examples/exec-host-wsl.cordis.patch.yml)。
 - 全部配置键说明见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)，默认随包配置模板见 [`cordis.patch.yml`](../cordis.patch.yml)。
 

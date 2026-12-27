@@ -54,13 +54,13 @@ export function installWorkspaceConversion(ctx) {
       return original.call(workspaces, input);
     }
     const path = Reflect.get(input, "path");
-    if (typeof path !== "string" || !wslUncToHost(path)) return original.call(workspaces, input);
+    if (typeof path !== "string") return original.call(workspaces, input);
+    const target = wslUncToHost(path);
+    if (target === undefined) return original.call(workspaces, input);
     const status = await migrationStatus(ctx);
     if (status !== undefined && (status.defaultMode === "a" || status.officialBundleAvailable !== true)) {
       return original.call(workspaces, input);
     }
-    const target = wslUncToHost(path);
-    if (target === undefined) return original.call(workspaces, input);
     const response = await fetch(REMOTE_WORKSPACE_ENTRY_PATH, {
       method: "POST",
       headers: { "content-type": "application/json" },

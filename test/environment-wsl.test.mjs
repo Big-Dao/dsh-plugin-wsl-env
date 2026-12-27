@@ -1308,6 +1308,86 @@ check("environment-wsl honors interopVisibility, socketIsolation, and denyReads 
   );
 });
 
+check("createWslConfigDiscovery forwards external aborts and tolerates throwing cleanups and loggers", async () => {
+  const registered = new Map();
+  /** @type {string[]} */
+  const warnings = [];
+  let distros = ["ubuntu"];
+  const execHosts = {
+    handle: (/** @type {string} */ value) => value,
+    list: () => [...registered.values()],
+    register(/** @type {any} */ entry) {
+      registered.set(entry.handle, entry);
+      return () => {
+        registered.delete(entry.handle);
+        throw new Error("cleanup boom");
+      };
+    },
+  };
+  const external = new AbortController();
+  const controller = createWslConfigDiscovery({
+    execHosts: /** @type {any} */ (execHosts),
+    discover: async () => distros,
+    include: [],
+    exclude: [],
+    confined: true,
+    signal: external.signal,
+    createTransport: (distro) => createWslEnvironmentTransport({ distro }),
+    logger: { warn: (message) => { warnings.push(message); } },
+  });
+  await controller.refresh();
+  assert.equal(registered.has("wsl-ubuntu"), true);
+  // Removing a handle while active logs cleanup failure instead of aborting.
+  distros = [];
+  await controller.refresh();
+  assert.equal(registered.size, 0);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0] ?? "", /cleanup boom/u);
+  // External abort stops later refreshes without throwing.
+  external.abort();
+  await controller.refresh();
+  controller.dispose();
+  // Already-aborted signal with a throwing logger still disposes cleanly.
+  const preAborted = new AbortController();
+  preAborted.abort();
+  const second = createWslConfigDiscovery({
+    execHosts: /** @type {any} */ ({
+      handle: (/** @type {string} */ value) => value,
+      list: () => [],
+      register() {
+        return () => { throw new Error("never reached"); };
+      },
+    }),
+    discover: async () => ["Debian"],
+    include: [],
+    exclude: [],
+    confined: true,
+    signal: preAborted.signal,
+    createTransport: (distro) => createWslEnvironmentTransport({ distro }),
+    logger: { warn: () => { throw new Error("logger boom"); } },
+  });
+  await second.refresh();
+  second.dispose();
+  // Active registration error with a throwing logger is still isolated.
+  const third = createWslConfigDiscovery({
+    execHosts: /** @type {any} */ ({
+      handle: (/** @type {string} */ value) => value,
+      list: () => [],
+      register() {
+        throw new Error("register boom");
+      },
+    }),
+    discover: async () => ["debian"],
+    include: [],
+    exclude: [],
+    confined: true,
+    createTransport: (distro) => createWslEnvironmentTransport({ distro }),
+    logger: { warn: () => { throw new Error("logger boom"); } },
+  });
+  await third.refresh();
+  third.dispose();
+});
+
 for (const [name, fn] of checks) {
   try {
     await fn();

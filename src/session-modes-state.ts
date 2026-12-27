@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { RepairTarget } from "./session-mode-policy.js";
+import { atomicWriteJson, resolveDshHome } from "./state-io.js";
 
 export const SESSION_MODE_CONVERSION_VERSION = 1;
 export type SessionModeConversionState = "converted" | "failed";
@@ -26,15 +26,7 @@ export function sessionModeConversionPath(
   env: Readonly<Record<string, string | undefined>> = process.env,
   home: string = homedir(),
 ): string {
-  const dshHome = env.DSH_HOME?.trim() || join(home, ".dsh");
-  return join(dshHome, "data", "dsh-plugin-wsl-env", "session-mode-conversions.json");
-}
-
-function atomicWriteJson(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-  renameSync(temp, path);
+  return join(resolveDshHome(env, home), "data", "dsh-plugin-wsl-env", "session-mode-conversions.json");
 }
 
 export function readSessionModeConversions(path: string): SessionModeConversionJournal | undefined {

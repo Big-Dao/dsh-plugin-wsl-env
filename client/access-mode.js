@@ -36,20 +36,6 @@ export function createAccessMode(react, { useTranslate, Btn }) {
    */
   const dismissedKey = (sessionId) => "wsl-env.access-mode.dismissed:" + String(sessionId);
 
-  /** Reminder components that must re-read the collapse fact when it changes. @type {Set<() => void>} */
-  const dismissedListeners = new Set();
-
-  /**
-   * Subscribe to collapse changes so a badge that is already mounted updates
-   * when the banner's "收起" button records the dismissal.
-   * @param {() => void} listener - called after the dismissal fact changes.
-   * @returns {() => void} the unsubscribe function.
-   */
-  const subscribeDismissed = (listener) => {
-    dismissedListeners.add(listener);
-    return () => { dismissedListeners.delete(listener); };
-  };
-
   /**
    * Whether the operator collapsed the reminder for this session.
    * @param {string} sessionId - the session to ask about.
@@ -73,7 +59,6 @@ export function createAccessMode(react, { useTranslate, Btn }) {
     } catch {
       /* a browser without storage keeps the reminder visible */
     }
-    for (const listener of dismissedListeners) listener();
   };
 
   /**
@@ -168,11 +153,9 @@ export function createAccessMode(react, { useTranslate, Btn }) {
       // previous session left behind.
       actionSeq.current += 1;
       setBusy(false);
-      const sync = () => { setDismissed(readDismissed(sessionId)); };
-      sync();
+      setDismissed(readDismissed(sessionId));
       setRemoved(false);
       setNotice(null);
-      return subscribeDismissed(sync);
     }, [sessionId]);
 
     const modeEntry = modeSnapshot.data?.sessions?.find((candidate) => candidate.sessionId === sessionId);

@@ -5,9 +5,8 @@
 ## Profile patch
 
 profile 设置存放在 `$DSH_HOME/profiles/<name>/cordis.patch.yml`。可以用
-[`examples/profile.cordis.patch.yml`](../examples/profile.cordis.patch.yml) 或最小接入示例
-[`examples/environment-wsl.cordis.patch.yml`](../examples/environment-wsl.cordis.patch.yml)（用于按需启用 `environment-wsl` / `environment-wsl-config`）
-作为起点。随包的
+[`examples/profile.cordis.patch.yml`](../examples/profile.cordis.patch.yml)
+作为起点；随包默认已挂载 `environment-wsl-config`。随包的
 [`cordis.patch.yml`](../cordis.patch.yml) 列出了本插件附带的行和值。
 
 profile 层可以按 `id` 指向顶层行。这一层的插件行包括 `fs-routing`、

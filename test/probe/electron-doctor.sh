@@ -8,12 +8,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO="$(cd "$HERE/../.." && pwd)"
-cd "$REPO"
-
-if ! command -v node >/dev/null 2>&1; then
-  export PATH="$HOME/.local/share/fnm/aliases/default/bin:$PATH"
-fi
+. "$HERE/probe-env.sh"
+cd "$REPO_DIR"
 command -v node >/dev/null 2>&1 || { echo "electron-doctor: node not found" >&2; exit 1; }
 
 OUT="$(timeout 120 node "$HERE/electron-doctor.mjs" "$@" 2>&1)" || {

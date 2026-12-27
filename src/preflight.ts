@@ -48,6 +48,7 @@ import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js
 import { sessionScopeProblem, sessionScopeProbeScript, sessionScopeSweepScript } from "./session-scope.js";
 import { installMessagesLocale } from "./messages.js";
 import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+import { resolveDshHome } from "./state-io.js";
 
 export const name = "wsl-preflight";
 
@@ -233,7 +234,7 @@ const skillRootsOf = async (fs: SkillReadFs, cwd: string): Promise<string[]> => 
     dir = parent;
   }
   const home = homedir();
-  roots.push(join(process.env.DSH_HOME ?? join(home, ".dsh"), "skills"), join(process.env.DSH_AGENTS_HOME ?? join(home, ".agents"), "skills"));
+  roots.push(join(resolveDshHome(process.env, home), "skills"), join(process.env.DSH_AGENTS_HOME ?? join(home, ".agents"), "skills"));
   return roots;
 };
 

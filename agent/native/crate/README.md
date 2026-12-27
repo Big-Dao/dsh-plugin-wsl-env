@@ -28,7 +28,7 @@ and `EXEC` requests execute concurrently with all of them.
 
 ## Build and verify
 
-The crate's dependencies (`base64`, `sha2`, `rustix`) are pinned in
+The crate's dependencies (`base64`, `libc`, `sha2`) are pinned in
 `Cargo.lock`; run `cargo fetch --locked` once (or build online) before an
 offline build. Keep Cargo's local state out of read-only distro mounts when
 building inside a session:
@@ -76,8 +76,8 @@ prefers the native binary and falls back on evidence; `native` requires it;
 hashes the packaged static-musl binary (or `DSH_WSL_AGENT_NATIVE`), copies it
 into `~/.local/lib/dsh-wsl/agent/<sha>/dsh-wsl-agent`, verifies the digest
 distro-side, probes execution once under `</dev/null`, and passes the digest as
-`expectedDigest` on `HELLO`. Run the opt-in live-distro smoke check with:
+`expectedDigest` on `HELLO`. Run the live-distro native session probe with:
 
 ```sh
-node scripts/native-wiring-check.mjs
+bash test/probe/native-session.sh
 ```

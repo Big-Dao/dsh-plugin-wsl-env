@@ -175,7 +175,11 @@ function exportTargets(target) {
 const missingTargets = Object.entries(pkg.exports)
   .flatMap(([subpath, target]) =>
     exportTargets(/** @type {string | Record<string, string>} */ (target))
-      .filter((file) => !tracked.includes(file.replace(/^\.\//, "")))
+      .filter((file) => {
+        const rel = file.replace(/^\.\//, "");
+        if (rel.includes("*")) return !tracked.some((path) => filesEntryToRegExp(rel).test(path));
+        return !tracked.includes(rel);
+      })
       .map((file) => `${subpath} -> ${file}`));
 check("every \"exports\" target exists", missingTargets, `${Object.keys(pkg.exports).length} subpaths`);
 
@@ -221,7 +225,9 @@ const docsExceptions = new Set([
   "docs/REMOTE-SSH-DESIGN.zh.md",
   "docs/ENVIRONMENT-WSL-REFACTOR.md", // the environment-wsl refactor proposal, maintainer-facing
   "docs/ENVIRONMENT-WSL-REFACTOR.zh.md",
-  "docs/upstream-open-in-app-bug.md", // the dated incident record
+  "docs/UPSTREAM-SEAMS.md", // maintainer seam registry, not user-facing
+  "docs/UPSTREAM-SESSION-STARTUP.md", // upstream feedback record, not user-facing
+  "docs/UPSTREAM-REMOTE-WORKSPACE-SEAM.md", // upstream contract record, not user-facing
   "docs/UPSTREAM-SPAWN-SEAM.md", // upstream negotiation, not user-facing
   "docs/UPSTREAM-SESSION-BACKGROUND-KILL.md", // upstream negotiation, not user-facing
   "docs/UPSTREAM-TERMINAL-FONT.md", // upstream negotiation, not user-facing
@@ -248,6 +254,7 @@ const runtimePeerAllowed = new Set([
   "src/environment-wsl.ts", // provider: official ctx.execHosts transport registration
   "src/environment-wsl-config.ts", // provider: automatic WSL distro discovery for ctx.execHosts
   "src/environment-wsl-core.ts", // provider: daemon staging, managed Node bootstrap, and transport
+  "src/environment-wsl-schema.ts", // provider: shared Schemastery config schema for environment-wsl*
   "src/exec-host-workspace-guard.ts", // provider: optional legacy WSL host admission guard
   "src/file-reference-wsl.ts", // provider: WSL-aware ctx.fileReferences service
   "src/fs-routing.ts", // provider: the root-plane routed filesystem

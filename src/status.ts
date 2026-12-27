@@ -54,9 +54,10 @@
 
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { jsonResponse } from "./http-route.js";
+import { atomicWriteJson, resolveDshHome } from "./state-io.js";
 import { listDistros, listRunningDistros, partitionWslDistros } from "./wsl.js";
 import { digestReport, sectionOf, type DoctorDigest, type DoctorReportLike } from "./wsl-doctor-tool.js";
 import { runDoctorCli } from "./wsl-doctor-command.js";
@@ -82,9 +83,7 @@ const STORE_VERSION = 1;
  * @returns the absolute path of the status store.
  */
 function defaultStatePath(): string {
-  const configured = (process.env.DSH_HOME ?? "").trim();
-  const home = configured.length > 0 ? configured : join(homedir(), ".dsh");
-  return join(home, "cache", "dsh-plugin-wsl-env", "status.json");
+  return join(resolveDshHome(), "cache", "dsh-plugin-wsl-env", "status.json");
 }
 
 export const Config = z.object({
@@ -336,10 +335,7 @@ function writeStored(path: string, verdicts: Map<string, CachedVerdict>): void {
       delete stored.cached;
       distros[distro] = stored;
     }
-    mkdirSync(dirname(path), { recursive: true });
-    const temporary = `${path}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify({ version: STORE_VERSION, distros }, null, 2)}\n`, { mode: 0o600 });
-    renameSync(temporary, path);
+    atomicWriteJson(path, { version: STORE_VERSION, distros });
   } catch {
     // Best effort: the result is still served from memory.
   }
@@ -377,9 +373,7 @@ export interface StatusHandlerOptions {
  * @param status - the HTTP status.
  * @returns a JSON response.
  */
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
-}
+const json = jsonResponse;
 
 /**
  * Count the statuses the report actually produced for this distro, leaving

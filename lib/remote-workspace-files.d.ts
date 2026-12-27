@@ -37,17 +37,6 @@ export interface RemoteWorkspaceFileLocation extends RemoteWorkspaceMarker {
     /** Normalized WSL path under {@link cwd} for the same file or directory. */
     readonly remotePath: string;
 }
-/**
- * Map one local file/directory path under the remote-workspace placeholder
- * store to its remote WSL path. Paths outside the store (or the store itself)
- * return undefined so ordinary local workspaces keep their existing reader.
- *
- * @param store - absolute remote-workspace placeholder store.
- * @param localPath - local path a UI file surface wants to read.
- * @returns mapped metadata, or undefined for a non-remote path.
- * @throws {RemoteWorkspaceMarkerError} when the path is inside the store but
- *   its marker is missing, malformed or names another placeholder directory.
- */
 export declare function mapRemoteWorkspaceLocalPath(store: string, localPath: string): Promise<RemoteWorkspaceFileLocation | undefined>;
 /**
  * Synchronous counterpart of {@link mapRemoteWorkspaceLocalPath}. `spawn()` is

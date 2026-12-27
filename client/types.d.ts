@@ -93,13 +93,7 @@ interface ClientPolicyMkdirReply {
 
 type ClientPolicyReply = PolicyViewReply & PolicySaveReply & ClientPolicyDetectReply & ClientPolicyMkdirReply & { error?: string };
 
-interface ClientStatusReply {
-  distros?: string[];
-  internalDistros?: string[];
-  running?: string[];
-  cached?: DistroStatusView[] | boolean;
-  remoteWorkspaces?: { hosts?: unknown[]; runtime?: unknown[]; fileBridge?: boolean; toolBridge?: boolean; workspaceChanges?: unknown[] };
-  cleared?: number;
+interface ClientStatusBase {
   distro?: string;
   verdict?: DistroStatusView["verdict"];
   full?: boolean;
@@ -111,36 +105,27 @@ interface ClientStatusReply {
   checkedAt?: number;
   failures?: DistroStatusView["failures"];
   warnings?: StatusWarning[];
-  counts?: DistroStatusView["counts"];
   sections?: DistroStatusView["sections"];
   checks?: StatusCheck[];
   notRun?: number;
   blockers?: string[];
   source?: DistroStatusView["source"];
+  cached?: DistroStatusView[] | boolean;
   error?: string;
 }
 
-interface ClientCheckRow {
+interface ClientStatusReply extends ClientStatusBase {
+  distros?: string[];
+  internalDistros?: string[];
+  running?: string[];
+  remoteWorkspaces?: { hosts?: unknown[]; runtime?: unknown[]; fileBridge?: boolean; toolBridge?: boolean; workspaceChanges?: unknown[] };
+  cleared?: number;
+  counts?: DistroStatusView["counts"];
+}
+
+interface ClientCheckRow extends ClientStatusBase {
   phase?: string;
-  distro?: string;
-  verdict?: DistroStatusView["verdict"];
-  full?: boolean;
-  repaired?: boolean;
-  repairs?: StatusRepair[];
-  repairable?: string[];
-  installable?: boolean;
-  systemRepairable?: string[];
-  checkedAt?: number;
-  failures?: DistroStatusView["failures"];
-  warnings?: StatusWarning[];
   counts?: Partial<DistroStatusView["counts"]>;
-  sections?: DistroStatusView["sections"];
-  checks?: StatusCheck[];
-  notRun?: number;
-  blockers?: string[];
-  source?: DistroStatusView["source"];
-  cached?: DistroStatusView[] | boolean;
-  error?: string;
 }
 
 type ClientCheckTable = Record<string, ClientCheckRow | undefined>;
@@ -149,7 +134,7 @@ type ClientNotice = { kind: "ok" | "info" | "warn" | "error"; text: string };
 type ClientAccess = { target: string; paths: string[] };
 type ClientAccessRead = { ok: true; paths: string[]; wslWindows: string[]; preset: string } | { ok: false; message?: string };
 
-interface ClientPluginReply {
+interface ClientPluginBase {
   installed?: string;
   running?: string;
   status?: PluginVersionView["status"];
@@ -158,9 +143,12 @@ interface ClientPluginReply {
   updateSupported?: boolean;
   canUpdate?: boolean;
   registry?: string | null;
-  latest?: ListedVersion;
   problem?: string;
   reason?: string;
+}
+
+interface ClientPluginReply extends ClientPluginBase {
+  latest?: ListedVersion;
   updated?: boolean;
   application?: ChangeApplication;
   from?: string;
@@ -173,19 +161,9 @@ interface ClientPluginReply {
   restoreError?: { code?: string; diagnostic?: string };
 }
 
-interface ClientPluginState {
+interface ClientPluginState extends ClientPluginBase {
   phase?: string;
-  installed?: string;
-  running?: string;
-  status?: PluginVersionView["status"];
-  checkedAt?: number;
-  cached?: boolean;
-  updateSupported?: boolean;
-  canUpdate?: boolean;
-  registry?: string | null;
   latest?: ListedVersion | null;
-  problem?: string;
-  reason?: string;
   error?: string | { code?: string; diagnostic?: string };
   upgrade?: ClientPluginReply;
 }
@@ -246,8 +224,6 @@ type ClientPanelProps = { ctx: ClientContext; modeStore?: ClientModeStore };
 type ClientReminderProps = { ctx: ClientContext; sessionId: string; useSessions: UseSessions; useProjection: UseProjection };
 type ClientModeSnapshot = import("../lib/session-modes.js").SessionModesSnapshot;
 type ClientModeSession = import("../lib/session-modes.js").SessionModesSession;
-type ClientModeWorkspace = import("../lib/session-modes.js").SessionModesWorkspace;
-type ClientModeRepairState = import("../lib/session-modes.js").SessionModeRepairState;
 type ClientSessionMode = import("../lib/session-mode-policy.js").SessionMode;
 type ClientWorkspaceMode = import("../lib/session-mode-policy.js").WorkspaceMode;
 type ClientRepairTarget = import("../lib/session-mode-policy.js").RepairTarget;

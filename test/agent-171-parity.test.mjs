@@ -17,11 +17,10 @@
  *   node --test test/agent-171-parity.test.mjs
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -29,11 +28,8 @@ import {
   PROTOCOL_VERSION,
   decodeB64,
   encodeB64,
-  encodeExecFrame,
-  encodeFsFrame,
-  parseAgentLine,
 } from "../lib/agent-protocol.js";
-import { shutdownChild, swallowStdinErrors } from "./child-lifecycle.mjs";
+import { AgentWireSession } from "./agent-wire-session.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHELL_AGENT = join(ROOT, "agent", "wsl-agent.sh");
@@ -42,10 +38,6 @@ const IS_LINUX = process.platform === "linux";
 const HAS_NATIVE = IS_LINUX && process.arch === "x64" && existsSync(NATIVE_AGENT);
 const SKIP_ALL = IS_LINUX ? false : "Linux POSIX resident agents required";
 const SKIP_NATIVE = HAS_NATIVE ? false : "Linux x86_64 native binary required";
-
-/** @typedef {import("../lib/agent-protocol.js").HelloMessage} HelloMessage */
-/** @typedef {{ exitCode: number, stdout: Buffer, stderr: Buffer, truncated: { stdout: boolean, stderr: boolean }, reason?: string }} AgentResult */
-/** @typedef {{ resolve: (r: AgentResult) => void, reject: (e: Error) => void, ack: () => void }} PendingEntry */
 
 /**
  * Race a promise against a bounded timeout that never keeps node:test alive.
@@ -65,169 +57,13 @@ function within(promise, ms, what) {
   ]);
 }
 
-/** Minimal stdio driver for one resident process, used sequentially or with KILL. */
-class WireSession {
-  /**
-   * @param {string} command - executable to spawn.
-   * @param {string[]} args - command arguments.
-   * @param {Record<string, string>} [env] - extra environment entries.
-   */
-  constructor(command, args, env = {}) {
-    this.child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
-    swallowStdinErrors(this.child);
-    this.nextId = 0;
-    /** @type {Map<string, PendingEntry>} */
-    this.pending = new Map();
-    /** @type {string[]} reasons of request-less `ERR||protocol` lines observed. */
-    this.protocolErrors = [];
-    this.lines = createInterface({ input: this.child.stdout });
-    /** @type {Promise<HelloMessage>} */
-    this.hello = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("no HELLO within 5s")), 5_000);
-      timer.unref();
-      this.lines.on("line", (line) => {
-        if (line.startsWith("FSERR|")) {
-          const parts = line.split("|");
-          const id = parts[1] ?? "";
-          const reason = parts[2] ?? "";
-          const msgB64 = parts[3] ?? "";
-          const entry = this.pending.get(id);
-          if (entry === undefined) return;
-          this.pending.delete(id);
-          entry.resolve({
-            exitCode: 1,
-            stdout: Buffer.alloc(0),
-            stderr: Buffer.from(`dsh-fs|${reason}|${msgB64}\n`),
-            truncated: { stdout: false, stderr: false },
-            reason,
-          });
-          return;
-        }
-        const msg = parseAgentLine(line);
-        if (msg.type === "hello") {
-          clearTimeout(timer);
-          resolve(msg);
-        } else if (msg.type === "ack") {
-          this.pending.get(msg.id)?.ack();
-        } else if (msg.type === "result") {
-          const entry = this.pending.get(msg.id);
-          if (entry === undefined) return;
-          this.pending.delete(msg.id);
-          entry.resolve({
-            exitCode: msg.exitCode,
-            stdout: msg.stdout,
-            stderr: msg.stderr,
-            truncated: msg.truncated,
-          });
-        } else if (msg.type === "agentError") {
-          if (msg.id === "") {
-            this.protocolErrors.push(msg.reason);
-            return;
-          }
-          const entry = this.pending.get(msg.id);
-          if (entry === undefined) return;
-          this.pending.delete(msg.id);
-          entry.reject(new Error(`${msg.reason}: ${msg.message}`));
-        }
-      });
-      this.child.once("error", (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-      this.child.once("exit", (code) => {
-        clearTimeout(timer);
-        reject(new Error(`agent exited (${code})`));
-        for (const entry of this.pending.values()) entry.reject(new Error(`agent exited (${code})`));
-        this.pending.clear();
-      });
-    });
-  }
-
-  /**
-   * Register a pending request BEFORE writing its lines (no reply race).
-   * @param {string[]} lines - complete frame lines without trailing newline.
-   * @param {string} id - request id.
-   * @returns {{ result: Promise<AgentResult>, acked: Promise<void> }} result and ack promises.
-   */
-  start(lines, id) {
-    let ack = () => {};
-    const acked = new Promise((resolve) => {
-      ack = () => resolve(undefined);
-    });
-    const result = new Promise((resolve, reject) => {
-      /** @type {PendingEntry} */
-      const entry = {
-        resolve: (r) => { clearTimeout(timer); resolve(r); },
-        reject: (e) => { clearTimeout(timer); reject(e); },
-        ack: () => ack(),
-      };
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`request ${id} timed out`));
-      }, 15_000);
-      timer.unref();
-      this.pending.set(id, entry);
-    });
-    this.child.stdin.write(`${lines.join("\n")}\n`);
-    return { result, acked };
-  }
-
-  /**
-   * @param {string} cwd - working directory.
-   * @param {string[]} argv - command argv.
-   * @param {{ timeoutMs?: number, maxOutputBytes?: number }} [opts] - frame options.
-   * @returns {{ id: string, result: Promise<AgentResult>, acked: Promise<void> }} handles.
-   */
-  exec(cwd, argv, opts = {}) {
-    const id = `r${++this.nextId}`;
-    const frame = encodeExecFrame({ id, cwd, argv, timeoutMs: opts.timeoutMs ?? 0, maxOutputBytes: opts.maxOutputBytes ?? 0 });
-    const { result, acked } = this.start(frame, id);
-    return { id, result, acked };
-  }
-
-  /**
-   * @param {string} op - FS op name.
-   * @param {Array<string | Uint8Array>} args - FS op arguments.
-   * @returns {Promise<AgentResult>} FS result (or structured FSERR reason).
-   */
-  fs(op, args) {
-    const id = `r${++this.nextId}`;
-    return this.start(encodeFsFrame({ id, op, args }), id).result;
-  }
-
-  /**
-   * Send PING and wait for PONG, proving the read loop is idle and in sync.
-   * @returns {Promise<void>}
-   */
-  ping() {
-    return within(new Promise((resolve, reject) => {
-      const onLine = (/** @type {string} */ line) => {
-        if (line !== "PONG") return;
-        this.lines.off("line", onLine);
-        clearTimeout(timer);
-        resolve(undefined);
-      };
-      const timer = setTimeout(() => {
-        this.lines.off("line", onLine);
-        reject(new Error("PING timed out"));
-      }, 4_000);
-      timer.unref();
-      this.lines.on("line", onLine);
-      this.child.stdin.write("PING\n");
-    }), 5_000, "PING did not settle");
-  }
-
-  /** @param {string} line - raw protocol line. */
-  sendRaw(line) {
-    this.child.stdin.write(`${line}\n`);
-  }
-
-  /** @returns {Promise<void>} shut down cleanly. */
-  async close() {
-    await shutdownChild(this.child, "SHUTDOWN\n", { end: true });
-    this.lines.close();
-  }
-}
+/**
+ * @param {string} command - executable path.
+ * @param {string[]} args - command arguments.
+ * @param {Record<string, string>} [env] - extra environment entries.
+ * @returns {AgentWireSession}
+ */
+const newWireSession = (command, args, env = {}) => new AgentWireSession(command, args, env, { requestTimeoutMs: 15_000 });
 
 /**
  * List direct children of a pid as `ps` lines (`pid stat comm`).
@@ -298,7 +134,7 @@ test("SETENV NUL and reserved names refused; internal agent state never overwrit
       const work = join(root, "work");
       mkdirSync(work);
       mkdirSync(join(root, "run"), { recursive: true });
-      const session = new WireSession(item.command, item.args, { DSH_AGENT_RUN_DIR: join(root, "run") });
+      const session = newWireSession(item.command, item.args, { DSH_AGENT_RUN_DIR: join(root, "run") });
       try {
         const hello = await session.hello;
         assert.equal(hello.name, AGENT_NAME);
@@ -331,7 +167,7 @@ test("SETENV NUL and reserved names refused; internal agent state never overwrit
         const readBack = await session.fs("read", [file, "0", "16"]);
         assert.equal(readBack.stdout.toString("utf8"), "fs-ok");
 
-        const childEnv = await session.exec(work, ["sh", "-c", 'case $IFS in *evil*) printf BADIFS; exit 1;; esac; printf "%s|%s" "$TMPDIR_AGENT" "$OUT_FILE"']).result;
+        const childEnv = await session.startExec(work, ["sh", "-c", 'case $IFS in *evil*) printf BADIFS; exit 1;; esac; printf "%s|%s" "$TMPDIR_AGENT" "$OUT_FILE"']).result;
         assert.equal(childEnv.exitCode, 0, childEnv.stderr.toString("utf8"));
         assert.equal(childEnv.stdout.toString("utf8"), `${sentinelTmp}|${sentinelOut}`, "child sees SETENV values, resident IFS untouched");
 
@@ -382,7 +218,7 @@ test("SETENV values reach EXEC children byte-for-byte on both agents, trailing n
       const work = join(root, "work");
       mkdirSync(work);
       mkdirSync(join(root, "run"), { recursive: true });
-      const session = new WireSession(item.command, item.args, { DSH_AGENT_RUN_DIR: join(root, "run") });
+      const session = newWireSession(item.command, item.args, { DSH_AGENT_RUN_DIR: join(root, "run") });
       try {
         await session.hello;
         for (const [key, value] of Object.entries(values)) {
@@ -395,7 +231,7 @@ test("SETENV values reach EXEC children byte-for-byte on both agents, trailing n
         // and `od` turns them into hex. The script is built from fixed names only.
         const keys = Object.keys(values);
         const script = keys.map((key) => `printf '${key}='; printf '%s' "$${key}" | od -An -v -tx1 | tr -d ' \\n'; printf '\\n'`).join("\n");
-        const printed = await session.exec(work, ["sh", "-c", script]).result;
+        const printed = await session.startExec(work, ["sh", "-c", script]).result;
         assert.equal(printed.exitCode, 0, printed.stderr.toString("utf8"));
         const seen = Object.fromEntries(printed.stdout.toString("utf8").split("\n").filter((line) => line.includes("=")).map((line) => {
           const at = line.indexOf("=");
@@ -418,7 +254,7 @@ test("cancelled shell EXEC with and without output cap leaves no zombies or read
   const work = join(root, "work");
   mkdirSync(work);
   mkdirSync(join(root, "run"), { recursive: true });
-  const session = new WireSession("sh", [SHELL_AGENT], { DSH_AGENT_RUN_DIR: join(root, "run") });
+  const session = newWireSession("sh", [SHELL_AGENT], { DSH_AGENT_RUN_DIR: join(root, "run") });
   try {
     const hello = await session.hello;
     const agentPid = hello.pid ?? session.child.pid;
@@ -430,7 +266,7 @@ test("cancelled shell EXEC with and without output cap leaves no zombies or read
       // Ignores TERM so the leader only dies on the 3s KILL grace, exercising
       // SIGUSR1's early `wait` return followed by reap_child. Readers (`maxout > 0`)
       // sit on FIFOs that a TERM-ignoring child holds open.
-      const { id, result, acked } = session.exec(work, [
+      const { id, result, acked } = session.startExec(work, [
         "sh",
         "-c",
         'trap "" TERM; printf "before-cancel-%s" "' + String(round) + '"; sleep 30',
@@ -446,7 +282,7 @@ test("cancelled shell EXEC with and without output cap leaves no zombies or read
 
       // Next capture starts clean regardless of cap mode.
       const nextTag = `clean-${round}`;
-      const next = await session.exec(work, ["sh", "-c", `printf %s "${nextTag}"`], { maxOutputBytes: maxout }).result;
+      const next = await session.startExec(work, ["sh", "-c", `printf %s "${nextTag}"`], { maxOutputBytes: maxout }).result;
       assert.equal(next.exitCode, 0, `round ${round} follow-up EXEC succeeds`);
       assert.equal(next.stdout.toString("utf8"), nextTag, `round ${round} follow-up stdout unpolluted`);
       assert.equal(next.truncated.stdout, false);
@@ -454,7 +290,7 @@ test("cancelled shell EXEC with and without output cap leaves no zombies or read
 
     // Reader process groups must also drain when a chatty command is cancelled
     // while producing output continuously (`dd` blocked on FIFO or full).
-    const chatty = session.exec(work, ["sh", "-c", "while :; do printf 0123456789abcdef0123456789abcdef; done"], { maxOutputBytes: 512 });
+    const chatty = session.startExec(work, ["sh", "-c", "while :; do printf 0123456789abcdef0123456789abcdef; done"], { maxOutputBytes: 512 });
     await within(chatty.acked, 4_000, "chatty ACK arrived");
     await new Promise((resolve) => setTimeout(resolve, 60));
     process.kill(Number(agentPid), "SIGUSR1");
@@ -481,7 +317,7 @@ test("a normally completed shell EXEC does not launch a killer sleep (#176 item 
   const spy = join(bin, "sleep");
   writeFileSync(spy, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$DSH_SLEEP_LOG"\nexec /bin/sleep "$@"\n');
   chmodSync(spy, 0o755);
-  const session = new WireSession("sh", [SHELL_AGENT], {
+  const session = newWireSession("sh", [SHELL_AGENT], {
     DSH_AGENT_RUN_DIR: join(root, "run"),
     DSH_SLEEP_LOG: sleepLog,
     PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
@@ -492,7 +328,7 @@ test("a normally completed shell EXEC does not launch a killer sleep (#176 item 
     for (let round = 0; round < 6; round += 1) {
       // The command finishes at once; the killer is armed and must be torn
       // down before the next request is served.
-      const quick = await session.exec(work, ["sh", "-c", "printf done"], { maxOutputBytes: 1024 }).result;
+      const quick = await session.startExec(work, ["sh", "-c", "printf done"], { maxOutputBytes: 1024 }).result;
       assert.equal(quick.exitCode, 0, quick.stderr.toString("utf8"));
     }
     assert.equal(readFileSync(sleepLog, "utf8"), "", "normal completion did not launch a sleep timer");
@@ -516,14 +352,14 @@ test("a surviving writer from a cancelled EXEC cannot contaminate the next reque
         const work = join(root, "work");
         mkdirSync(work);
         mkdirSync(join(root, "run"), { recursive: true });
-        const session = new WireSession(item.command, item.args, { DSH_AGENT_RUN_DIR: join(root, "run") });
+        const session = newWireSession(item.command, item.args, { DSH_AGENT_RUN_DIR: join(root, "run") });
         try {
           await session.hello;
           // A grandchild escapes into its OWN session via setsid so the request
           // group's TERM does not kill it, keeping a reference to the request's
           // original stdout sink and writing STALE bytes later while the next
           // request is running.
-          const first = session.exec(work, [
+          const first = session.startExec(work, [
             "sh",
             "-c",
             'setsid sh -c "sleep 0.8; printf STALE_BYTES_0123456789ABCDEF" & sleep 30',
@@ -542,7 +378,7 @@ test("a surviving writer from a cancelled EXEC cannot contaminate the next reque
 
           // Runs across the escaped writer's t=0.8s write moment: [start, +1.4s]
           // overlaps it on both ends, so a shared inode would mix bytes here.
-          const second = await session.exec(work, ["sh", "-c", "sleep 1.4; printf CLEAN"], { maxOutputBytes: maxout }).result;
+          const second = await session.startExec(work, ["sh", "-c", "sleep 1.4; printf CLEAN"], { maxOutputBytes: maxout }).result;
           assert.equal(second.exitCode, 0, `second EXEC exit 0: ${second.stderr.toString("utf8")}`);
           assert.equal(second.stdout.toString("utf8"), "CLEAN", "previous cancelled request's surviving writer did not touch this capture");
           await session.ping();
@@ -558,7 +394,7 @@ test("a surviving writer from a cancelled EXEC cannot contaminate the next reque
 test("native read_bounded preserves late bursts of stdout and stderr over real pipes", { skip: SKIP_NATIVE }, async () => {
   const root = mkdtempSync(join(tmpdir(), "agent-171-pipes-"));
   mkdirSync(join(root, "run"), { recursive: true });
-  const session = new WireSession(NATIVE_AGENT, [], { DSH_AGENT_RUN_DIR: join(root, "run") });
+  const session = newWireSession(NATIVE_AGENT, [], { DSH_AGENT_RUN_DIR: join(root, "run") });
   try {
     await session.hello;
     for (let round = 0; round < 20; round += 1) {
@@ -566,7 +402,7 @@ test("native read_bounded preserves late bursts of stdout and stderr over real p
       const sizeErr = 1500 + (round % 4) * 613;
       const out = Buffer.alloc(sizeOut, 0x41 + round).toString("latin1");
       const err = Buffer.alloc(sizeErr, 0x61 + round).toString("latin1");
-      const result = await session.exec(root, ["sh", "-c", 'sleep 0.025; printf %s "$1"; printf %s "$2" >&2', "sh", out, err], {}).result;
+      const result = await session.startExec(root, ["sh", "-c", 'sleep 0.025; printf %s "$1"; printf %s "$2" >&2', "sh", out, err], {}).result;
       assert.equal(result.exitCode, 0);
       assert.ok(result.stdout.equals(Buffer.from(out, "latin1")), `round ${round} stdout complete (${result.stdout.length}/${sizeOut})`);
       assert.ok(result.stderr.equals(Buffer.from(err, "latin1")), `round ${round} stderr complete (${result.stderr.length}/${sizeErr})`);

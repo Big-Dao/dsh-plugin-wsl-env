@@ -12,7 +12,7 @@ LOG="$(mktemp)"
 trap 'rm -rf "$WORKSPACE"; rm -f "$LOG"' EXIT
 REPORT="$HERE/interop-shell-report.txt"
 
-"$HERE/sync-to-windows.sh"
+[ "${WSL_PROBE_SYNCED:-0}" = "1" ] || "$HERE/sync-to-windows.sh"
 for mode in resident oneshot; do
   if [ "$mode" = resident ]; then agent=true; session=true; else agent=false; session=false; fi
   for mask in visible masked; do

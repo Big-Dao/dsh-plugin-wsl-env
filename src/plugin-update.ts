@@ -31,6 +31,7 @@
 
 import z from "@deepseek-ai/schemastery";
 import { readFileSync } from "node:fs";
+import { jsonResponse } from "./http-route.js";
 import {
   currentUpdateFact,
   inspectVersions,
@@ -254,9 +255,7 @@ function updaterOf(manager: PluginManagerSlice | undefined): UpdateManagerSlice 
  * @param status - the HTTP status.
  * @returns a JSON response.
  */
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
-}
+const json = jsonResponse;
 
 /**
  * Build the route handler.

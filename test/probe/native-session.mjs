@@ -2,8 +2,7 @@
 /**
  * Native session-runtime probe (ADR 0002, A4).
  *
- * Unlike `scripts/native-wiring-check.mjs` (a quick EXEC/FS smoke test), this
- * checks the behaviours the native backend adds: the session scope, the
+ * This checks the behaviours the native backend adds: the session scope, the
  * request/group KILL, the HELLO digest binding, and the scope teardown.
  *
  * The teardown leg is measured where it can fail: a background process is

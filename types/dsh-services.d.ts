@@ -1,14 +1,13 @@
 /**
  * Loads the `@deepseek-ai/*` packages' `declare module '@deepseek-ai/cordis'`
- * augmentations, so `ctx.fs`, `ctx.shell`, `ctx.subprocess`, `ctx.sandbox`,
- * `ctx.sandboxPolicy`, `ctx.directoryPicker` and friends are typed on the
- * context for the whole program.
+ * augmentations so `ctx.fs`, `ctx.subprocess`, `ctx.sandbox`,
+ * `ctx.sandboxPolicy`, and `ctx.directoryPicker` are typed on the context for
+ * both `tsc --noEmit` (`tsconfig.json`) and the build program (`tsconfig.build.json`).
  *
- * A `checkJs` program only sees a package's augmentation when something
- * imports that package; the runtime composition loads most of these services
- * from other plugins' rows, so nothing in `lib/` imports them directly. This
- * file exists purely to pull the declarations in — it ships nowhere
- * (`package.json` `files` does not list it) and declares nothing itself.
+ * `@deepseek-ai/dsh-sandbox-policy` is not imported directly in `src/` or
+ * `test/`, so this file keeps its augmentation visible; the remaining entries
+ * ensure the `checkJs` program sees them even in files that do not import the
+ * peer directly. It ships nowhere (`package.json` `files` does not list it).
  *
  * The `-local` implementation packages intentionally augment nothing: the
  * augmentations live on the abstract service packages their base classes

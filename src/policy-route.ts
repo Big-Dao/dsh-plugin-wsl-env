@@ -20,9 +20,10 @@ import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { jsonResponse } from "./http-route.js";
+import { resolveDshHome } from "./state-io.js";
 import { installMessagesLocale, t } from "./messages.js";
 import {
   DENY_READS_PRESETS,
@@ -146,12 +147,7 @@ export interface PolicyHandlerOptions {
   ensureWritableRoots?: (distro: string, paths: readonly string[]) => Promise<EnsureWritableRootsResult>;
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
+const json = jsonResponse;
 
 /** SHA-256 of the raw patch text, used as the optimistic-lock revision. */
 function revisionOfPatchText(text: string): string {
@@ -163,9 +159,7 @@ function defaultProfilePatchPath(ctx: PolicyRouteContext): string {
   if (typeof profileContext?.patchPath === "string" && profileContext.patchPath.trim().length > 0) {
     return profileContext.patchPath;
   }
-  const configuredHome = (process.env.DSH_HOME ?? "").trim();
-  const baseHome = configuredHome.length > 0 ? configuredHome : join(homedir(), ".dsh");
-  return join(baseHome, "profiles", "default", "cordis.patch.yml");
+  return join(resolveDshHome(), "profiles", "default", "cordis.patch.yml");
 }
 
 function shippedPatchSource(override?: string): string {

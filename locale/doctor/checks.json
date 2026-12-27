@@ -49,7 +49,6 @@
   { "id": "distro.wsl-mode", "field": "detail", "en": "WSL 1 — a declared non-goal: no systemd (no session scope, no Linger) and no unprivileged user namespaces (no bubblewrap)", "zh": "当前是 WSL 1 —— 本插件仅支持 WSL 2（WSL 1 缺少 systemd 与 bubblewrap 所需的内核隔离能力）" },
   { "id": "distro.wsl-mode", "field": "remedy", "en": "wsl.exe --set-version {name} 2 (the distro's files stay), then \"wsl.exe --shutdown\" and reopen the session", "zh": "wsl.exe --set-version {name} 2（发行版文件保留），然后 \"wsl.exe --shutdown\" 并重新打开会话" },
   { "id": "distro.wsl-mode", "field": "detail", "en": "unreadable — the -l -v table named no version for \"{name}\"", "zh": "不可读——-l -v 表未给出 \"{name}\" 的版本" },
-  { "id": "distro.wsl-mode", "field": "detail", "en": "WSL {mode}", "zh": "WSL {mode}" },
 
   { "id": "distro.disk", "field": "title", "en": "Disk", "zh": "磁盘" },
   { "id": "distro.disk", "field": "detail", "en": "unreadable — df did not answer in the expected shape", "zh": "不可读——df 未按预期格式返回" },
@@ -64,7 +63,6 @@
   { "id": "distro.clock", "field": "remedy", "en": "\"wsl.exe --shutdown\", then reopen — the VM resyncs on boot", "zh": "运行 \"wsl.exe --shutdown\" 后重新打开——虚拟机启动时会重新同步时间" },
   { "id": "distro.clock", "field": "detail", "en": "within {skew}s of the host", "zh": "与宿主相差在 {skew} 秒以内" },
 
-  { "id": "distro.dns", "field": "title", "en": "DNS", "zh": "DNS" },
   { "id": "distro.dns", "field": "detail", "en": "/etc/resolv.conf is missing or empty — name resolution fails (npm, git fetch, bootstrap installs)", "zh": "/etc/resolv.conf 缺失或为空——域名解析失败（npm、git fetch、bootstrap 安装）" },
   { "id": "distro.dns", "field": "remedy", "en": "wsl.conf [network] generateResolvConf controls the file; \"wsl.exe --shutdown\" regenerates it unless disabled", "zh": "wsl.conf 的 [network] generateResolvConf 控制该文件；除非被禁用，\"wsl.exe --shutdown\" 会重新生成它" },
   { "id": "distro.dns", "field": "detail", "en": "resolv.conf present ({bytes} bytes); {server} resolved the probe name; github.com and nodejs.org are not redirected", "zh": "resolv.conf 存在（{bytes} 字节）；{server} 成功解析探测域名；github.com 与 nodejs.org 未被重定向" },
@@ -136,7 +134,6 @@
   { "id": "session.systemd", "field": "title", "en": "systemd as PID 1", "zh": "systemd 作为 PID 1" },
   { "id": "session.systemd", "field": "detail", "en": "running", "zh": "运行中" },
   { "id": "session.systemd", "field": "remedy", "en": "set [boot] systemd=true in /etc/wsl.conf inside \"{name}\", run \"wsl.exe --shutdown\", then reopen the session. Without it, sessionSandbox cannot run", "zh": "在 \"{name}\" 的 /etc/wsl.conf 中设置 [boot] systemd=true，运行 \"wsl.exe --shutdown\"，再重新打开会话。否则 sessionSandbox 无法运行" },
-  { "id": "session.systemd-run", "field": "title", "en": "systemd-run", "zh": "systemd-run" },
   { "id": "session.systemd-run", "field": "detail", "en": "missing; the distro's systemd package is incomplete", "zh": "缺失；该发行版的 systemd 软件包不完整" },
   { "id": "session.systemd-run", "field": "remedy", "en": "reinstall systemd inside \"{name}\" (apt-get install --reinstall systemd, or the family's equivalent)", "zh": "在 \"{name}\" 中重装 systemd（apt-get install --reinstall systemd，或该发行版家族的等价命令）" },
   { "id": "session.user-manager", "field": "title", "en": "systemd user manager", "zh": "systemd 用户服务" },
@@ -154,7 +151,6 @@
   { "id": "runtime.scopes", "field": "detail", "en": "{stale} leftover (stale) session scope(s) of {total} — a past run ended without cleaning up", "zh": "{total} 个会话 scope 中有 {stale} 个残留（stale）—— 过往运行结束时未清理" },
   { "id": "runtime.scopes", "field": "remedy", "en": "the repair (--fix) sweeps them; they are safe to stop when no agent process is inside", "zh": "修复（--fix）会清扫它们；当其中没有 agent 进程时，停止它们是安全的" },
 
-  { "id": "distro.wsl-conf-boot", "field": "title", "en": "/etc/wsl.conf [boot]", "zh": "/etc/wsl.conf [boot]" },
   { "id": "distro.wsl-conf-boot", "field": "detail", "en": "no /etc/wsl.conf — the default (systemd off) applies, and the runtime matches it", "zh": "无 /etc/wsl.conf —— 采用默认值（systemd 关闭），运行时与之一致" },
   { "id": "distro.wsl-conf-boot", "field": "detail", "en": "[boot] systemd=true but PID 1 is {pid1} — the value is set but not in effect", "zh": "[boot] systemd=true 但 PID 1 是 {pid1} —— 已设置但未生效" },
   { "id": "distro.wsl-conf-boot", "field": "remedy", "en": "wsl.exe --terminate {name} (or \"wsl.exe --shutdown\"), then reopen the session", "zh": "wsl.exe --terminate {name}（或 \"wsl.exe --shutdown\"），然后重新打开会话" },
@@ -163,16 +159,13 @@
   { "id": "distro.wsl-conf-boot", "field": "detail", "en": "no [boot] systemd line (the off default) — the runtime matches", "zh": "无 [boot] systemd 行（默认关闭）—— 运行时与之一致" },
   { "id": "distro.wsl-conf-boot", "field": "detail", "en": "[boot] systemd={value} — the runtime matches", "zh": "[boot] systemd={value} —— 运行时与之一致" },
 
-  { "id": "distro.wsl-conf-interop", "field": "title", "en": "/etc/wsl.conf [interop]", "zh": "/etc/wsl.conf [interop]" },
   { "id": "distro.wsl-conf-interop", "field": "remedy", "en": "remove the [interop] enabled=false line in /etc/wsl.conf, then wsl.exe --terminate {name}", "zh": "删除 /etc/wsl.conf 中的 [interop] enabled=false 行，然后 wsl.exe --terminate {name}" },
   { "id": "distro.wsl-conf-interop", "field": "remedy", "en": "wsl.exe --terminate {name}; if it persists, check that /proc/sys/fs/binfmt_misc is mounted (WSL mounts it at boot)", "zh": "wsl.exe --terminate {name}；若持续如此，检查 /proc/sys/fs/binfmt_misc 是否已挂载（WSL 在启动时挂载它）" },
-  { "id": "distro.wsl-conf-automount", "field": "title", "en": "/etc/wsl.conf [automount]", "zh": "/etc/wsl.conf [automount]" },
   { "id": "distro.wsl-conf-automount", "field": "detail", "en": "automount is disabled — /mnt has no Windows drives and Windows files are unreachable from this distro; the masking stance is moot", "zh": "已关闭自动挂载（automount=false）—— /mnt 下无 Windows 盘符，发行版内无法访问 Windows 文件，无需额外屏蔽盘符" },
   { "id": "distro.wsl-conf-automount", "field": "remedy", "en": "remove [automount] enabled=false in /etc/wsl.conf, then wsl.exe --terminate {name}", "zh": "删除 /etc/wsl.conf 中的 [automount] enabled=false，然后 wsl.exe --terminate {name}" },
   { "id": "distro.wsl-conf-automount", "field": "detail", "en": "the automount root is {root}, not /mnt — the drive-masking stance is in effect and targets /mnt, so {root} is not covered", "zh": "automount 根是 {root}，而非 /mnt —— 驱动器遮蔽策略生效且针对 /mnt，因此 {root} 不在覆盖范围内" },
   { "id": "distro.wsl-conf-automount", "field": "remedy", "en": "reset [automount] root to /mnt in /etc/wsl.conf, then wsl.exe --terminate {name}", "zh": "在 /etc/wsl.conf 中将 [automount] root 重置为 /mnt，然后 wsl.exe --terminate {name}" },
 
-  { "id": "agent.native", "field": "title", "en": "Native agent", "zh": "Native agent" },
   { "id": "agent.native", "field": "detail", "en": "the distro architecture is unreadable, so the packaged native agent cannot be named", "zh": "无法读取发行版架构，因此无法确定随包 native agent" },
   { "id": "agent.native", "field": "remedy", "en": "probe the distro by hand (uname -m), or use agentBackend: auto", "zh": "手动探测发行版（uname -m），或使用 agentBackend: auto" },
   { "id": "agent.native", "field": "detail", "en": "{arch} has no packaged native agent; only the shell agent can serve this distro", "zh": "{arch} 没有随包 native agent；只有 shell agent 能服务该发行版" },
@@ -212,7 +205,6 @@
   { "id": "git.credentials", "field": "remedy", "en": "SSH keys stay protected (expected with denyReads); forward an SSH agent via SSH_AUTH_SOCK, use HTTPS credentials, or push from the host/terminal", "zh": "SSH 私钥受保护（符合 denyReads 预期）；如需受限命令推送请转发 SSH_AUTH_SOCK 代理、使用 HTTPS 凭据，或在宿主/终端中推送" },
   { "id": "git.credentials", "field": "detail", "en": "helper={helper}; ssh={ssh}", "zh": "凭据助手={helper}；ssh={ssh}" },
   { "id": "git.credentials", "field": "detail", "en": "helper={helper}", "zh": "凭据助手={helper}" },
-  { "id": "git.credentials", "field": "detail", "en": "ssh={ssh}", "zh": "ssh={ssh}" },
   { "id": "git.credentials", "field": "detail", "en": "no git credential helper or ~/.ssh directory detected (HTTPS pushes may fail non-interactively)", "zh": "未检测到 Git 凭据助手或 ~/.ssh 目录（非交互模式下 HTTPS 推送可能需要额外认证）" },
 
   { "id": "git.win-safe", "field": "title", "en": "Windows git trust", "zh": "Windows git 信任" },

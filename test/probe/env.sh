@@ -109,3 +109,39 @@ write_overlay() {
     wslpath -w "$out_dir/$output"
   fi
 }
+
+# Run one throwaway `wslfs` harness probe with shared preflight, optional
+# runtime-mirror sync, stale-report deletion, and sanitized environment.
+#
+# Usage: run_harness_probe <log_file> <report_file_or_empty> <patch_args...>
+# Set HARNESS_DSH_HOME to keep a throwaway DSH_HOME instead of unsetting it.
+run_harness_probe() {
+  local log_file="$1"
+  local report_file="$2"
+  shift 2
+
+  [ -f "$PROFILE/cordis.patch.yml" ] || { echo "no probe profile at $PROFILE; see the header of test/probe/run.sh" >&2; return 1; }
+  [ -x "$APP/DeepSeek Harness.exe" ] || { echo "no harness at $APP; set DSH_WSL_ENV_APP" >&2; return 1; }
+  if [ "${WSL_PROBE_SYNCED:-0}" != "1" ]; then
+    "$PROBE_DIR/sync-to-windows.sh" || return 1
+  fi
+  if [ -n "$report_file" ]; then
+    rm -f "$report_file"
+  fi
+
+  local status=0
+  if [ -n "${HARNESS_DSH_HOME:-}" ]; then
+    env -u DSH_PROFILE -u DSH_PROFILE_DIR -u DSH_SESSION_ID \
+        -u DSH_SHELL -u DSH_WEB_URL -u DSH_WSL_DISTRO -u DSH_WSL_HOME -u DSH_WSL_SHELL \
+        DSH_HOME="$HARNESS_DSH_HOME" ELECTRON_RUN_AS_NODE=1 \
+        "$APP/DeepSeek Harness.exe" --expose-internals "$CLI" \
+        --profile wslfs "$@" --no-open --port 0 >"$log_file" 2>&1 || status=$?
+  else
+    env -u DSH_HOME -u DSH_PROFILE -u DSH_PROFILE_DIR -u DSH_SESSION_ID \
+        -u DSH_SHELL -u DSH_WEB_URL -u DSH_WSL_DISTRO -u DSH_WSL_HOME -u DSH_WSL_SHELL \
+        ELECTRON_RUN_AS_NODE=1 \
+        "$APP/DeepSeek Harness.exe" --expose-internals "$CLI" \
+        --profile wslfs "$@" --no-open --port 0 >"$log_file" 2>&1 || status=$?
+  fi
+  return "$status"
+}

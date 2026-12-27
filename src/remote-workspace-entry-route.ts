@@ -8,12 +8,13 @@
  */
 import { posix } from "node:path";
 import z from "@deepseek-ai/schemastery";
-import { createRemoteWorkspacePlaceholder, defaultRemoteWorkspaceStore, planRemoteWorkspaceEntry, RemoteWorkspaceEntryError } from "./remote-workspace-entry.js";
+import { createRemoteWorkspacePlaceholder, planRemoteWorkspaceEntry, RemoteWorkspaceEntryError } from "./remote-workspace-entry.js";
+import { jsonResponse, readJsonPost, type RouteContextFace } from "./http-route.js";
 import { resolveWslWorkspaceFilePath } from "./exec-host-files.js";
 import { checkLegacyWslRemotePlaceholderWorkspace, normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 import { runtimePreparationSnapshots, workspaceChangesDiagnosticSnapshots } from "./environment-wsl-core.js";
 import { dirListingArgv, parseDirListing } from "./listing.js";
-import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
 import { DEFAULT_WSL_PATH, linuxHomePath, runCaptureRaw } from "./wsl.js";
 import { resolveWslHostHandle } from "./wsl-host-handle.js";
@@ -28,8 +29,6 @@ export const REMOTE_WORKSPACE_RUNTIME_PATH = "/api/wsl-env/remote-workspaces/run
 const REMOTE_WORKSPACE_BROWSE_TIMEOUT_MS = 30_000;
 /** Upper bound on directory rows returned by one browse request. */
 const REMOTE_WORKSPACE_BROWSE_MAX_ENTRIES = 10_000;
-interface ConnectionRoute { readonly path: string; readonly methods: readonly string[]; readonly requestBody: "buffered" | "streaming"; readonly fetch: (request: Request) => Promise<Response> }
-interface ContextFace { get?: (name: string) => unknown; inject?: (deps: readonly string[], cb: (scope: ContextFace) => void) => unknown; effect?: (callback: () => () => void, label?: string) => unknown; connection?: { readonly fetch?: { register?: (route: ConnectionRoute) => () => Promise<void> | void } } }
 export const Config = z.object({ remoteWorkspaceStore: z.string().default(""), allowedHosts: z.array(z.string()).default([]), wslPath: z.string().default("wsl.exe") });
 export interface EntryRouteOptions { readonly store: string; readonly allowedHosts: readonly string[] | (() => readonly string[]) }
 export interface EntryBindOptions { readonly allowedHosts: readonly string[] | (() => readonly string[]); readonly bind: (sessionId: string, host: string, remoteCwd: string) => Promise<void> }
@@ -46,58 +45,48 @@ function allowedWslHost(host: string, allowedHosts: readonly string[]): { handle
   if (resolved.ok) return { handle: resolved.handle };
   return { status: resolved.reason === "ambiguous" ? 409 : 403, error: resolved.message };
 }
-/** Whether a POST request carries the required `application/json` content-type essence. */
-function hasJsonContentType(request: Request): boolean {
-  const essence = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  return essence === "application/json";
-}
 /** Build the exact-Fetch POST handler; exported for route-level tests. */
 export function createRemoteWorkspaceEntryHandler(options: EntryRouteOptions): (request: Request) => Promise<Response> {
-  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
-    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
-    if (!hasJsonContentType(request)) return json({ error: "POST requires an application/json content-type" }, 415);
-    let input: unknown;
-    try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
-    const { host, remoteCwd } = (input ?? {}) as { host?: unknown; remoteCwd?: unknown };
-    if (typeof host !== "string" || typeof remoteCwd !== "string") return json({ error: "host and remoteCwd must be strings" }, 400);
+    const parsed = await readJsonPost(request);
+    if (!parsed.ok) return parsed.response;
+    const { host, remoteCwd } = (parsed.body ?? {}) as { host?: unknown; remoteCwd?: unknown };
+    if (typeof host !== "string" || typeof remoteCwd !== "string") return jsonResponse({ error: "host and remoteCwd must be strings" }, 400);
     const allowedHosts = typeof options.allowedHosts === "function" ? options.allowedHosts() : options.allowedHosts;
     const allowed = allowedWslHost(host, allowedHosts);
-    if ("error" in allowed) return json({ error: allowed.error }, allowed.status);
+    if ("error" in allowed) return jsonResponse({ error: allowed.error }, allowed.status);
     try {
       const plan = planRemoteWorkspaceEntry({ store: options.store, host: allowed.handle, remoteCwd });
       const result = await createRemoteWorkspacePlaceholder(plan);
-      return json({ path: result.placeholderPath, host: result.host, remoteCwd: result.remoteCwd, created: result.created }, result.created ? 201 : 200);
+      return jsonResponse({ path: result.placeholderPath, host: result.host, remoteCwd: result.remoteCwd, created: result.created }, result.created ? 201 : 200);
     } catch (error) {
-      if (error instanceof RemoteWorkspaceEntryError) return json({ error: error.message, code: error.code }, error.code === "REMOTE_WORKSPACE_CONFLICT" ? 409 : 400);
-      return json({ error: error instanceof Error ? error.message : String(error) }, 500);
+      if (error instanceof RemoteWorkspaceEntryError) return jsonResponse({ error: error.message, code: error.code }, error.code === "REMOTE_WORKSPACE_CONFLICT" ? 409 : 400);
+      return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 500);
     }
   };
 }
 /** Build the exact-Fetch session-binding handler. */
 export function createRemoteWorkspaceBindHandler(options: EntryBindOptions): (request: Request) => Promise<Response> {
-  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
-    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
-    if (!hasJsonContentType(request)) return json({ error: "POST requires an application/json content-type" }, 415);
-    let input: unknown; try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
-    const { sessionId, host, remoteCwd } = (input ?? {}) as { sessionId?: unknown; host?: unknown; remoteCwd?: unknown };
-    if (typeof sessionId !== "string" || typeof host !== "string" || typeof remoteCwd !== "string") return json({ error: "sessionId, host and remoteCwd must be strings" }, 400);
+    const parsed = await readJsonPost(request);
+    if (!parsed.ok) return parsed.response;
+    const { sessionId, host, remoteCwd } = (parsed.body ?? {}) as { sessionId?: unknown; host?: unknown; remoteCwd?: unknown };
+    if (typeof sessionId !== "string" || typeof host !== "string" || typeof remoteCwd !== "string") return jsonResponse({ error: "sessionId, host and remoteCwd must be strings" }, 400);
     const allowedHosts = typeof options.allowedHosts === "function" ? options.allowedHosts() : options.allowedHosts;
     const allowed = allowedWslHost(host, allowedHosts);
-    if ("error" in allowed) return json({ error: allowed.error }, allowed.status);
+    if ("error" in allowed) return jsonResponse({ error: allowed.error }, allowed.status);
     let normalizedCwd: string | undefined;
     try {
       const candidate = normalizeWslNativeDirectoryPath(remoteCwd.trim(), distroFromWslHandle(allowed.handle), "remoteCwd");
       normalizedCwd = candidate === undefined ? undefined : (posix.normalize(candidate).replace(/\/+$/u, "") || "/");
     } catch (error) {
-      return json({ error: error instanceof Error ? error.message : String(error) }, 400);
+      return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 400);
     }
     if (normalizedCwd === undefined || normalizedCwd === "/") {
-      return json({ error: "choose a project directory below the distro root" }, 400);
+      return jsonResponse({ error: "choose a project directory below the distro root" }, 400);
     }
-    try { await options.bind(sessionId, allowed.handle, normalizedCwd); return json({ ok: true }); }
-    catch (error) { return json({ error: error instanceof Error ? error.message : String(error) }, 409); }
+    try { await options.bind(sessionId, allowed.handle, normalizedCwd); return jsonResponse({ ok: true }); }
+    catch (error) { return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 409); }
   };
 }
 
@@ -155,35 +144,30 @@ export interface EntryPrepareOptions {
 }
 /** Build the exact-Fetch host-preparation POST handler. */
 export function createRemoteWorkspacePrepareHandler(options: EntryPrepareOptions): (request: Request) => Promise<Response> {
-  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
-    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
-    if (!hasJsonContentType(request)) return json({ error: "POST requires an application/json content-type" }, 415);
-    let input: unknown;
-    try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
-    const { host } = (input ?? {}) as { host?: unknown };
-    if (typeof host !== "string") return json({ error: "host must be a string" }, 400);
+    const parsed = await readJsonPost(request);
+    if (!parsed.ok) return parsed.response;
+    const { host } = (parsed.body ?? {}) as { host?: unknown };
+    if (typeof host !== "string") return jsonResponse({ error: "host must be a string" }, 400);
     const allowedHosts = typeof options.allowedHosts === "function" ? options.allowedHosts() : options.allowedHosts;
     const allowed = allowedWslHost(host, allowedHosts);
-    if ("error" in allowed) return json({ error: allowed.error }, allowed.status);
-    try { await options.prepare(allowed.handle); return json({ ok: true }); }
-    catch (error) { return json({ error: error instanceof Error ? error.message : String(error) }, 500); }
+    if ("error" in allowed) return jsonResponse({ error: allowed.error }, allowed.status);
+    try { await options.prepare(allowed.handle); return jsonResponse({ ok: true }); }
+    catch (error) { return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 500); }
   };
 }
 /** Build the exact-Fetch directory listing handler. */
 export function createRemoteWorkspaceBrowseHandler(options: EntryBrowseOptions): (request: Request) => Promise<Response> {
-  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
-    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
-    if (!hasJsonContentType(request)) return json({ error: "POST requires an application/json content-type" }, 415);
-    let input: unknown; try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
-    const { host, path } = (input ?? {}) as { host?: unknown; path?: unknown };
-    if (typeof host !== "string" || (path !== undefined && typeof path !== "string")) return json({ error: "host must be a string and path a string when given" }, 400);
+    const parsed = await readJsonPost(request);
+    if (!parsed.ok) return parsed.response;
+    const { host, path } = (parsed.body ?? {}) as { host?: unknown; path?: unknown };
+    if (typeof host !== "string" || (path !== undefined && typeof path !== "string")) return jsonResponse({ error: "host must be a string and path a string when given" }, 400);
     const allowedHosts = typeof options.allowedHosts === "function" ? options.allowedHosts() : options.allowedHosts;
     const allowed = allowedWslHost(host, allowedHosts);
-    if ("error" in allowed) return json({ error: allowed.error }, allowed.status);
-    try { return json(await options.list(allowed.handle, path)); }
-    catch (error) { return json({ error: error instanceof Error ? error.message : String(error) }, 400); }
+    if ("error" in allowed) return jsonResponse({ error: allowed.error }, allowed.status);
+    try { return jsonResponse(await options.list(allowed.handle, path)); }
+    catch (error) { return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 400); }
   };
 }
 
@@ -191,38 +175,29 @@ export function createRemoteWorkspaceBrowseHandler(options: EntryBrowseOptions):
 export interface EntryResolveResult { readonly sessionId: string; readonly localPath: string; readonly host: string; readonly remoteCwd: string; readonly distro?: string }
 /** Build the exact-Fetch session path lookup handler. */
 export function createRemoteWorkspaceResolveHandler(options: { resolve: (sessionId: string, localPath?: string) => Promise<EntryResolveResult | undefined> }): (request: Request) => Promise<Response> {
-  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   return async (request) => {
-    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
-    if (!hasJsonContentType(request)) return json({ error: "POST requires an application/json content-type" }, 415);
-    let input: unknown; try { input = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
-    const { sessionId, localPath } = (input ?? {}) as { sessionId?: unknown; localPath?: unknown };
-    if (typeof sessionId !== "string" || (localPath !== undefined && typeof localPath !== "string")) return json({ error: "sessionId must be a string and localPath a string when given" }, 400);
-    try { const value = await options.resolve(sessionId, localPath); return json(value ?? { session: null }); }
-    catch (error) { return json({ error: error instanceof Error ? error.message : String(error) }, 500); }
+    const parsed = await readJsonPost(request);
+    if (!parsed.ok) return parsed.response;
+    const { sessionId, localPath } = (parsed.body ?? {}) as { sessionId?: unknown; localPath?: unknown };
+    if (typeof sessionId !== "string" || (localPath !== undefined && typeof localPath !== "string")) return jsonResponse({ error: "sessionId must be a string and localPath a string when given" }, 400);
+    try { const value = await options.resolve(sessionId, localPath); return jsonResponse(value ?? { session: null }); }
+    catch (error) { return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 500); }
   };
 }
 
 /** Mount the opt-in row when a Host connection exposes the route registry. */
-export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string; allowedHosts?: string[]; wslPath?: string } = {}): void {
+export function apply(ctx: RouteContextFace, config: { remoteWorkspaceStore?: string; allowedHosts?: string[]; wslPath?: string } = {}): void {
   if (typeof ctx.inject !== "function") return;
   ctx.inject(["connection"], (scope) => {
-    const connection = scope.connection ?? (scope.get?.("connection") as ContextFace["connection"] | undefined);
+    const connection = scope.connection ?? (scope.get?.("connection") as RouteContextFace["connection"] | undefined);
     if (connection?.fetch === undefined || typeof connection.fetch.register !== "function") return;
     const configuredHosts = config.allowedHosts ?? [];
-    const store = (config.remoteWorkspaceStore ?? "").trim() || defaultRemoteWorkspaceStore();
-    const handler = createRemoteWorkspaceEntryHandler({
-      store,
-      allowedHosts: configuredHosts.length > 0 ? configuredHosts : () => {
-        const registry = (ctx.get?.("execHosts") ?? scope.get?.("execHosts")) as { list?: () => { handle?: unknown }[] } | undefined;
-        return (registry?.list?.() ?? []).map((entry) => String(entry.handle)).filter((handle) => /^wsl-/iu.test(handle));
-      },
-    });
-    const allowedHosts = config.allowedHosts ?? [];
-    const hostList = allowedHosts.length > 0 ? allowedHosts : () => {
+    const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
+    const hostList = configuredHosts.length > 0 ? configuredHosts : () => {
       const registry = (ctx.get?.("execHosts") ?? scope.get?.("execHosts")) as { list?: () => { handle?: unknown }[] } | undefined;
       return (registry?.list?.() ?? []).map((entry) => String(entry.handle)).filter((handle) => /^wsl-/iu.test(handle));
     };
+    const handler = createRemoteWorkspaceEntryHandler({ store, allowedHosts: hostList });
     const dispose = connection.fetch.register({ path: REMOTE_WORKSPACE_ENTRY_PATH, methods: ["POST"], requestBody: "buffered", fetch: handler });
     const bindHandler = createRemoteWorkspaceBindHandler({ allowedHosts: hostList, bind: async (sessionId, host, remoteCwd) => {
       // Resolve lazily: the Host services may mount after this route row.
@@ -330,8 +305,8 @@ export function apply(ctx: ContextFace, config: { remoteWorkspaceStore?: string;
     } });
     const disposeResolve = connection.fetch.register({ path: REMOTE_WORKSPACE_RESOLVE_PATH, methods: ["POST"], requestBody: "buffered", fetch: resolveHandler });
     const runtimeHandler = async (request: Request) => {
-      if (request.method !== "GET") return Response.json({ error: "method not allowed" }, { status: 405 });
-      return Response.json({ runtime: runtimePreparationSnapshots(), workspaceChanges: workspaceChangesDiagnosticSnapshots() }, { headers: { "cache-control": "no-store" } });
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      return jsonResponse({ runtime: runtimePreparationSnapshots(), workspaceChanges: workspaceChangesDiagnosticSnapshots() });
     };
     const disposeRuntime = connection.fetch.register({ path: REMOTE_WORKSPACE_RUNTIME_PATH, methods: ["GET"], requestBody: "buffered", fetch: runtimeHandler });
     scope.effect?.(() => () => { void dispose(); void disposeBind(); void disposeBrowse(); void disposePrepare(); void disposeResolve(); void disposeRuntime(); }, `wsl-remote-workspaces: ${REMOTE_WORKSPACE_ENTRY_PATH}`);

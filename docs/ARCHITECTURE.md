@@ -694,6 +694,8 @@ src/environment-watch.ts     in-app doctor watch for a mounted ctx.execHosts
 src/environment-wsl-config.ts automatic WSL distro discovery provider for
                              ctx.execHosts (lazy registration + cleanup)
 src/environment-wsl-core.ts  provider environment daemon staging, distro
+src/environment-wsl-schema.ts shared Schemastery schema and option builder for
+                             environment-wsl and environment-wsl-config
                              Node check/bootstrap, and confined bwrap+scope transport
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
 src/exec-host-workspace.ts   legacy Layer B WSL workspace binding checks (pure)
@@ -717,6 +719,7 @@ src/fsio-text.ts             the peer's pure text mechanics, replicated pending
 src/git-exec.ts              the agent-backed execution handle for the
                              git-snapshot spawn
 src/git-route.ts             which git spawns belong inside the distro (pure)
+src/http-route.ts            peer-free HTTP JSON helpers and route context faces
 src/index.ts                 public provider exports
 src/listing.ts               pure directory listing and breadcrumb helpers
 src/messages.ts              the en/zh message catalogs and the host-locale wiring
@@ -732,6 +735,7 @@ src/peer-versions.ts         host-resolved peer versions handed to the standalon
 src/picker.ts                WslDirectoryPicker (ctx.directoryPicker)
 src/plugin-update.ts         the panel's version and one-click upgrade route
 src/policy-config.ts         peer-free policy validator, non-destructive YAML
+src/policy-core.ts           pure runtime-agnostic policy defaults, presets and helpers
                              patch editor, and distro toolchain cache detector
 src/policy-route.ts          the panel's security/cache policy route over /api
 src/ports.ts                 the listening-port snapshot behind DSH_WSL_PORTS
@@ -790,6 +794,7 @@ src/shell-env.ts             registers the DSH_WSL_* environment variables
 src/shell.ts                 the ctx.shell subpath entry point
 src/socket-isolation.ts      the socket facts probe and the /dev/null masks a
                              confined command's stance binds
+src/state-io.ts              peer-free DSH_HOME resolver and atomic JSON writer
 src/status.ts                the panel's route (distro list, one distro's
                              quick doctor, and the --fix-owned repair over /api)
 src/subprocess.ts            WslSubprocessRuntime (ctx.subprocess), the GUI
@@ -832,10 +837,9 @@ src/yaml-scan.ts             read-only YAML AST row scanners shared by the
 - [`archive/engineering-record.zh.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md) is the
   full engineering record, in Chinese: measured contracts, debugging rounds, and
   the conclusions as they stood then.
-- [`archive/README.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/README.md) and
-  [`archive/README.en.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/README.en.md) are two English indexes of the
-  same three archived files, the second so a reader who does not read Chinese can
-  still tell what is there; the records themselves are Chinese.
+- [`archive/README.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/README.md) is
+  the English index of the archived files; the engineering and design records
+  themselves are Chinese.
 - [`README.md`](../README.md) and [`docs/README.zh.md`](README.zh.md) are the
   current-state statement; the Chinese README is authoritative and the English
   file is its translation (see the documentation map).

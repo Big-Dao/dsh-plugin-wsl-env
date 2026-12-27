@@ -96,7 +96,7 @@ try {
       assert.match(text, /cargo zigbuild --locked --release --target/u, `${name} builds both targets with --locked`);
       assert.match(text, /--remap-path-prefix=.*CARGO_HOME.*=\/cargo/u, `${name} normalizes Cargo registry paths for reproducible binaries`);
     }
-    assert.ok(readFileSync(join(ROOT, "agent", "native", "crate", "Cargo.lock"), "utf8").includes('name = "rustix"'), "the crate lockfile is committed");
+    assert.ok(readFileSync(join(ROOT, "agent", "native", "crate", "Cargo.lock"), "utf8").includes('name = "libc"'), "the crate lockfile is committed");
   });
 
   check("the tarball carries the runtime entrypoints and the CLI scripts", () => {

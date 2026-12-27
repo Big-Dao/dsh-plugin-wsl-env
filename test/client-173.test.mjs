@@ -12,6 +12,7 @@ import { createWslPanel } from "../client/panel.js";
 import { installRemoteWorkspaceDisplay, localToRemotePath, remoteToLocalPath } from "../client/remote-workspace-display.js";
 import { createRemoteWorkspaceEntry } from "../client/remote-workspace-entry.js";
 import { createWindowsPathStore, createWindowsPathsPreview } from "../client/windows-paths.js";
+import { createHookRuntime } from "./react-hook-runtime.mjs";
 
 const WSL = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
 const PLACEHOLDER = "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\proj";
@@ -62,146 +63,7 @@ const createDeferred = () => {
   return { promise, resolve: (value) => resolve(value) };
 };
 
-/**
- * One hook slot in the tiny React stand-in below.
- * @typedef {{ value?: unknown, deps?: readonly unknown[], cleanup?: () => void, ref?: unknown, memoDeps?: readonly unknown[], memoValue?: unknown }} HookSlot
- */
-
-/**
- * A tiny hooks runtime with state, effects, refs and memoization.
- * @typedef {{
- *   useState: <T>(initial: T | (() => T)) => [T, (next: T | ((previous: T) => T)) => void],
- *   useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => void,
- *   useRef: <T>(initial: T) => { current: T },
- *   useMemo: <T>(factory: () => T, deps: readonly unknown[]) => T,
- * }} HookRuntime
- */
-
-/**
- * @param {() => void} onChange - called after a state slot changes while mounted.
- */
-const createHookRuntime = (onChange) => {
-  /** @type {HookSlot[]} */
-  const slots = [];
-  /** @type {Array<{ index: number, effect: () => void | (() => void), cleanup?: () => void }>} */
-  let pending = [];
-  let cursor = 0;
-  let stateChanges = 0;
-  let unmounted = false;
-  /**
-   * @param {readonly unknown[] | undefined} previous
-   * @param {readonly unknown[]} next
-   * @returns {boolean}
-   */
-  const sameDeps = (previous, next) => Array.isArray(previous) && previous.length === next.length
-    && previous.every((value, index) => Object.is(value, next[index]));
-
-  /**
-   * @template T
-   * @param {T | (() => T)} initial
-   * @returns {[T, (next: T | ((previous: T) => T)) => void]}
-   */
-  function useState(initial) {
-    const index = cursor;
-    cursor += 1;
-    let slot = slots[index];
-    if (slot === undefined) {
-      slot = {};
-      slots[index] = slot;
-    }
-    if (!("value" in slot)) {
-      slot.value = typeof initial === "function" ? /** @type {() => T} */ (initial)() : initial;
-    }
-    const currentSlot = slot;
-    /** @param {T | ((previous: T) => T)} next */
-    const update = (next) => {
-      const value = typeof next === "function"
-        ? /** @type {(previous: T) => T} */ (next)(/** @type {T} */ (currentSlot.value))
-        : next;
-      if (Object.is(value, currentSlot.value)) return;
-      currentSlot.value = value;
-      stateChanges += 1;
-      if (!unmounted) onChange();
-    };
-    return [/** @type {T} */ (currentSlot.value), update];
-  }
-
-  /**
-   * @param {() => void | (() => void)} effect
-   * @param {readonly unknown[]} [deps]
-   */
-  function useEffect(effect, deps) {
-    const index = cursor;
-    cursor += 1;
-    const previous = slots[index];
-    const changed = previous === undefined || deps === undefined || !sameDeps(previous.deps, deps);
-    if (!changed) return;
-    pending.push({ index, effect, ...(previous?.cleanup === undefined ? {} : { cleanup: previous.cleanup }) });
-    slots[index] = { ...(previous ?? {}), deps };
-  }
-
-  /**
-   * @template T
-   * @param {T} initial
-   * @returns {{ current: T }}
-   */
-  function useRef(initial) {
-    const index = cursor;
-    cursor += 1;
-    let slot = slots[index];
-    if (slot === undefined) {
-      slot = {};
-      slots[index] = slot;
-    }
-    if (!("ref" in slot)) slot.ref = { current: initial };
-    return /** @type {{ current: T }} */ (slot.ref);
-  }
-
-  /**
-   * @template T
-   * @param {() => T} factory
-   * @param {readonly unknown[]} deps
-   * @returns {T}
-   */
-  function useMemo(factory, deps) {
-    const index = cursor;
-    cursor += 1;
-    const previous = slots[index];
-    if (previous !== undefined && Array.isArray(previous.memoDeps) && sameDeps(previous.memoDeps, deps)) {
-      return /** @type {T} */ (previous.memoValue);
-    }
-    const value = factory();
-    slots[index] = { ...(previous ?? {}), memoDeps: deps, memoValue: value };
-    return value;
-  }
-
-  /** @type {HookRuntime} */
-  const api = { useState, useEffect, useRef, useMemo };
-  return {
-    api,
-    begin() {
-      cursor = 0;
-      pending = [];
-    },
-    commit() {
-      const queued = pending;
-      pending = [];
-      for (const item of queued) {
-        if (typeof item.cleanup === "function") item.cleanup();
-        const cleanup = item.effect();
-        const slot = slots[item.index];
-        if (slot !== undefined) slot.cleanup = typeof cleanup === "function" ? cleanup : undefined;
-      }
-    },
-    unmount() {
-      unmounted = true;
-      for (const slot of slots) {
-        if (typeof slot.cleanup === "function") slot.cleanup();
-      }
-    },
-    stateChanges: () => stateChanges,
-  };
-};
+/** @typedef {import("./react-hook-runtime.mjs").HookApi} HookRuntime */
 
 /** @type {HookRuntime | null} */
 let activeHooks = null;

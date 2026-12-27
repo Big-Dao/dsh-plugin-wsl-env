@@ -1,4 +1,4 @@
-export { defaultRemoteWorkspaceStore, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+export { defaultRemoteWorkspaceStore } from "./remote-workspace-files.js";
 /** One planned placeholder for a native WSL project directory. */
 export interface RemoteWorkspaceEntryPlan {
     readonly id: string;

@@ -12,7 +12,6 @@
  */
 
 import z from "@deepseek-ai/schemastery";
-import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
@@ -25,110 +24,36 @@ import { findLinkedWorktreeCommonDir } from "./worktree-grants.js";
 import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport, prepareWslEnvironmentRuntime, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
-import { SOCKET_ISOLATION_VALUES, type SocketIsolation } from "./socket-isolation.js";
+import {
+  WSL_ENVIRONMENT_SHARED_SCHEMA,
+  buildWslEnvironmentTransportOptions,
+  defaultDaemonRuntime,
+  type WslEnvironmentSharedConfig,
+} from "./environment-wsl-schema.js";
 import { INTERNAL_WSL_DISTROS, listDistros, parseDistroList, raceProbeAbort, runCapture } from "./wsl.js";
+
+export { defaultDaemonRuntime };
 
 /** Internal Docker Desktop helper distros excluded by default. */
 export const DEFAULT_EXCLUDED_DISTROS = INTERNAL_WSL_DISTROS;
 
 /** Configuration schema for {@link apply}. */
-export interface WslEnvironmentDiscoveryConfig {
-  /** Path to `wsl.exe` (or `.mjs` fake). */
-  wslPath: string;
+export interface WslEnvironmentDiscoveryConfig extends WslEnvironmentSharedConfig {
   /** Optional allowlist of distro names; empty includes all discovered distros. */
   include: string[];
   /** Distro names to skip; defaults to `["docker-desktop", "docker-desktop-data"]`. */
   exclude: string[];
   /** Optional background refresh interval in ms; `0` discovers once on mount. */
   pollIntervalMs: number;
-  /** Wrap discovered daemon spawns inside `bwrap`; fail closed when true. */
-  sandbox: boolean;
-  /** Sandbox mode for `bwrap`. */
-  sandboxMode: "workspace-write" | "read-only" | "danger-full-access";
-  /** Transient systemd user scope stance (`"auto"`, `true`, or `false`). */
-  sessionSandbox: boolean | "auto";
-  /** Shadow `/mnt` inside `bwrap`. */
-  maskWindowsDrive: boolean;
-  /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
-  interopVisibility?: "visible" | "masked" | "disabled";
-  /** Socket masking stance inside `bwrap`. */
-  socketIsolation: SocketIsolation;
-  /** Distro paths hidden inside confined sessions. */
-  denyReads: string[];
-  /** Network namespace stance (`"inherit"` or `"none"`). */
-  networkIsolation: "inherit" | "none";
-  /** Extra physical Linux directories granted read-write under `workspace-write`. */
-  writableRoots: string[];
-  /** Per-distro overrides of {@link writableRoots}; see the schema comment. */
-  writableRootsByDistro?: Record<string, string[]>;
-  /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
-  readonlySubpaths: string[];
-  /** Allow root package-manager installation of missing Electron system libraries; off by default. */
-  autoInstallSystemLibs?: boolean;
-  /** Daemon runtime: official Node or Electron's matching Node mode. */
-  daemonRuntime: "node" | "electron";
-  /** Preinstalled Electron binary path inside distro; empty downloads pinned release. */
-  electronPath: string;
-  /** Electron release to use; empty follows the Host Electron version. */
-  electronVersion: string;
-  /** Explicit archive SHA-256 for a non-pinned release. */
-  electronSha256: string;
-  /** Release download base; default GitHub Electron releases. */
-  electronSource: string;
-  /** Node binary name/path inside distros. */
-  nodePath: string;
-  /** Install the pinned managed Node when a distro Node is missing/unsupported. */
-  bootstrapNode: boolean;
-  /** HTTPS distribution base for the managed Node. */
-  nodeSource: string;
-  /** Optional host path override for `daemon.js`. */
-  daemonPath: string;
-  /** Optional in-distro ripgrep binary path or command name; empty auto-probes `rg`. */
-  ripgrepPath: string;
-  /** Additional termination grace (ms) added to caller `killGraceMs` before SIGKILL. */
-  killGraceMs: number;
-}
-
-/** Default daemon runtime: Electron on Electron Desktop hosts (matching `node:v8` frames), Node otherwise. */
-export function defaultDaemonRuntime(versions: Readonly<Record<string, string | undefined>> = process.versions): "node" | "electron" {
-  return typeof versions.electron === "string" && versions.electron.length > 0 ? "electron" : "node";
 }
 
 export const name = "environment-wsl-config";
 
 export const Config = z.object({
-  wslPath: z.string().default("wsl.exe"),
   include: z.array(z.string()).default([]),
   exclude: z.array(z.string()).default([...DEFAULT_EXCLUDED_DISTROS]),
   pollIntervalMs: z.number().min(0).default(0),
-  sandbox: z.boolean().default(true),
-  sandboxMode: z.union(["workspace-write", "read-only", "danger-full-access"]).default("workspace-write"),
-  sessionSandbox: z.union([z.boolean(), z.const("auto")]).default("auto"),
-  maskWindowsDrive: z.boolean().default(false),
-  interopVisibility: z.union(["visible", "masked", "disabled"]),
-  socketIsolation: z.union([...SOCKET_ISOLATION_VALUES]).default("off"),
-  denyReads: z.array(z.string()).default([]),
-  networkIsolation: z.union(["inherit", "none"]).default("inherit"),
-  writableRoots: z.array(z.string()).default([]),
-  /**
-   * Per-distro overrides of `writableRoots`: a distro named here binds exactly
-   * that list instead, and an empty list binds nothing extra there. These rows
-   * bind physical Linux paths, so entries are used verbatim.
-   */
-  writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
-  readonlySubpaths: z.array(z.string()).default([]),
-  autoInstallSystemLibs: z.boolean().default(false),
-  daemonRuntime: z.union(["node", "electron"]).default(defaultDaemonRuntime()),
-  electronPath: z.string().default(""),
-  electronVersion: z.string().default(""),
-  electronSha256: z.string().default(""),
-  electronSource: z.string().default("https://github.com/electron/electron/releases/download"),
-  nodePath: z.string().default("node"),
-  bootstrapNode: z.boolean().default(true),
-  nodeSource: z.string().default("https://nodejs.org/dist"),
-  daemonPath: z.string().default(""),
-  ripgrepPath: z.string().default(""),
-  killGraceMs: z.natural().min(1).default(2000),
+  ...WSL_ENVIRONMENT_SHARED_SCHEMA,
 });
 
 /**
@@ -419,32 +344,7 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     });
     if (disposeSandboxGrants !== undefined) scope.effect(() => disposeSandboxGrants, "environment-wsl-config: sandbox grants");
     const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
-    const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = {
-      wslPath: config.wslPath,
-      sandbox: config.sandbox,
-      sandboxMode: config.sandboxMode,
-      sessionSandbox: config.sessionSandbox,
-      maskWindowsDrive: config.maskWindowsDrive,
-      interopVisibility: config.interopVisibility,
-      socketIsolation: config.socketIsolation,
-      denyReads: config.denyReads,
-      networkIsolation: config.networkIsolation,
-      writableRoots: config.writableRoots,
-      writableRootsByDistro: config.writableRootsByDistro,
-      readonlySubpaths: config.readonlySubpaths,
-      autoInstallSystemLibs: config.autoInstallSystemLibs === true,
-      daemonRuntime: config.daemonRuntime,
-      electronPath: config.electronPath.trim() || undefined,
-      electronVersion: config.electronVersion.trim() || undefined,
-      electronSha256: config.electronSha256.trim() || undefined,
-      electronSource: config.electronSource,
-      nodePath: config.nodePath,
-      bootstrapNode: config.bootstrapNode,
-      nodeSource: config.nodeSource,
-      daemonPath: config.daemonPath.trim() || undefined,
-      ripgrepPath: config.ripgrepPath.trim() || undefined,
-      killGraceMs: config.killGraceMs,
-    };
+    const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = buildWslEnvironmentTransportOptions(config);
     scope.provide("wslEnvironmentRuntime", createWslRuntimePreparationService(baseTransport));
     const controller = createWslConfigDiscovery({
       execHosts,

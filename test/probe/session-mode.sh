@@ -69,15 +69,9 @@ OVERLAY="$(write_overlay session-mode-probe.yml .generated-session-mode-probe.ym
   REPORT_UNC "$UNC\\test\\probe\\session-mode-report.txt")"
 PLUGIN_PATCH="$UNC\\cordis.patch.yml"
 
-"$HERE/sync-to-windows.sh" || exit 1
-
 export WSLENV="${WSLENV:+$WSLENV:}DSH_HOME"
 set +e
-env -u DSH_PROFILE -u DSH_PROFILE_DIR -u DSH_SESSION_ID \
-    -u DSH_SHELL -u DSH_WEB_URL -u DSH_WSL_DISTRO -u DSH_WSL_HOME -u DSH_WSL_SHELL \
-    DSH_HOME="$PROBE_HOME_WIN" ELECTRON_RUN_AS_NODE=1 \
-    "$APP/DeepSeek Harness.exe" --expose-internals "$CLI" \
-    --profile wslfs --patch "$PLUGIN_PATCH" --patch "$OVERLAY" --no-open --port 0 >"$LOG" 2>&1
+HARNESS_DSH_HOME="$PROBE_HOME_WIN" run_harness_probe "$LOG" "$REPORT" --patch "$PLUGIN_PATCH" --patch "$OVERLAY"
 STATUS=$?
 set -e
 mkdir -p "$HERE/.scratch"

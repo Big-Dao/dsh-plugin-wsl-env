@@ -434,9 +434,6 @@
     "banner.writeFailed": "Write failed: {message}",
     "banner.cwdUnknown": "The working directory is unknown",
     "banner.wslFallback": "WSL",
-    "badge.text": "WSL workspace open in Windows mode",
-    "badge.title": "This workspace is inside WSL distro {distro}, but the session runs in Windows host mode (PowerShell, 9p share, no Linux toolchain).",
-    "badge.execHostTitle": "This workspace is inside WSL distro {distro}, but the “Standard mode (WSL)” preset cannot bind to this legacy WSL workspace, so tools still run on Windows (PowerShell, 9p). Choose “Standard mode (WSL legacy)” for a new session.",
     "prompt.aria": "Choose how to open the WSL workspace",
     "prompt.title": "This folder is inside a WSL distro",
     "prompt.body": "Choose how to run it. Run inside WSL is recommended: commands, files, and terminals use the distro directly.",
@@ -612,8 +609,6 @@
     "policy.detectNone": "No preset cache directories exist in {distro} yet. Select the presets your toolchains need above, create missing dirs, then save — the first install cannot create them inside the read-only root.",
     "policy.mkdirBtn": "Create missing dirs",
     "policy.mkdirRunning": "Creating…",
-    "policy.mkdirConfirm": "Create missing directories for {count} writableRoots path(s) in {distro}?",
-    "policy.confirmMkdir": "Confirm create",
     "policy.mkdirCreated": "Created in {distro}: {paths} ({existing} already present).",
     "policy.mkdirAllExist": "All {count} writableRoots directory(s) already exist in {distro}.",
     "policy.mkdirRejected": "In {distro}: {created} created, {existing} existed; skipped/rejected: {rejected}.",
@@ -719,9 +714,6 @@
     "mode.target.wslA": "WSL (legacy)",
     "mode.target.wslB": "WSL",
     "mode.target.host": "Windows",
-    "mode.repair.pending": "Repair pending",
-    "mode.repair.failed": "Repair failed",
-    "mode.repair.converted": "Legacy converted",
     "mode.repair.running": "Repairing",
     "mode.compact.wslA": "Legacy",
     "mode.compact.wslB": "WSL",
@@ -990,9 +982,6 @@
     "banner.writeFailed": "写入失败：{message}",
     "banner.cwdUnknown": "工作目录未知",
     "banner.wslFallback": "WSL",
-    "badge.text": "WSL工作区正以Windows模式打开",
-    "badge.title": "此工作区在 WSL 发行版 {distro} 内，但当前会话运行在 Windows 宿主模式（PowerShell、9p 共享，没有 Linux 工具链）。",
-    "badge.execHostTitle": "此工作区在 WSL 发行版 {distro} 内，但“标准模式（WSL）”预设无法绑定到这个旧版 WSL 工作区，工具仍在 Windows 宿主模式（PowerShell、9p 共享）运行。新建会话时请选择「标准模式（WSL 旧版）」。",
     "prompt.aria": "选择 WSL 工作区的打开方式",
     "prompt.title": "这个文件夹在 WSL 发行版内",
     "prompt.body": "选择如何运行它。推荐「在 WSL 内运行」：命令、文件与终端都直接使用发行版内的 Linux 环境。",
@@ -1168,8 +1157,6 @@
     "policy.detectNone": "在 {distro} 中尚未找到已有的预设缓存目录。请在上方选择项目使用的工具链预设，创建缺失目录后保存——首次安装无法在只读根目录中自行创建缓存。",
     "policy.mkdirBtn": "创建缺失目录",
     "policy.mkdirRunning": "创建中…",
-    "policy.mkdirConfirm": "确认在 {distro} 中为 {count} 个 writableRoots 路径创建缺失目录？",
-    "policy.confirmMkdir": "确认创建",
     "policy.mkdirCreated": "已在 {distro} 中创建：{paths}（另有 {existing} 个已存在）。",
     "policy.mkdirAllExist": "{distro} 中 {count} 个 writableRoots 目录均已存在。",
     "policy.mkdirRejected": "在 {distro} 中创建完成：{created} 个新建，{existing} 个已存在；跳过/拒绝：{rejected}。",
@@ -1275,9 +1262,6 @@
     "mode.target.wslA": "WSL（旧版）",
     "mode.target.wslB": "WSL",
     "mode.target.host": "Windows",
-    "mode.repair.pending": "等待修复",
-    "mode.repair.failed": "修复失败",
-    "mode.repair.converted": "旧会话已转换",
     "mode.repair.running": "正在修复",
     "mode.compact.wslA": "旧WSL",
     "mode.compact.wslB": "WSL",
@@ -1452,18 +1436,6 @@
     accessBannerTitle: { fontWeight: 600 },
     accessBannerText: { opacity: 0.85, wordBreak: "break-word" },
     accessBannerActions: { flex: "none", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" },
-    accessBadge: {
-      display: "inline-flex",
-      alignItems: "center",
-      padding: "1px 8px",
-      borderRadius: 999,
-      fontSize: 11,
-      border: "1px solid rgba(224, 176, 74, 0.55)",
-      background: "rgba(224, 176, 74, 0.12)",
-      color: "#e0b04a",
-      whiteSpace: "nowrap",
-      cursor: "default"
-    },
     modeBadge: { display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" },
     modeChip: {
       display: "inline-flex",
@@ -2063,13 +2035,6 @@
     const h = react.createElement;
     const { useState, useEffect, useRef } = react;
     const dismissedKey = (sessionId) => "wsl-env.access-mode.dismissed:" + String(sessionId);
-    const dismissedListeners = /* @__PURE__ */ new Set();
-    const subscribeDismissed = (listener) => {
-      dismissedListeners.add(listener);
-      return () => {
-        dismissedListeners.delete(listener);
-      };
-    };
     const readDismissed = (sessionId) => {
       try {
         return platform.window.sessionStorage.getItem(dismissedKey(sessionId)) === "1";
@@ -2082,7 +2047,6 @@
         platform.window.sessionStorage.setItem(dismissedKey(sessionId), "1");
       } catch {
       }
-      for (const listener of dismissedListeners) listener();
     };
     const useHostMode = (ctx, sessionId, useSessions, useProjection) => {
       const summary = useSessions((state) => state.byId[sessionId]);
@@ -2153,13 +2117,9 @@
       useEffect(() => {
         actionSeq.current += 1;
         setBusy(false);
-        const sync = () => {
-          setDismissed(readDismissed(sessionId));
-        };
-        sync();
+        setDismissed(readDismissed(sessionId));
         setRemoved(false);
         setNotice(null);
-        return subscribeDismissed(sync);
       }, [sessionId]);
       const modeEntry = modeSnapshot.data?.sessions?.find((candidate) => candidate.sessionId === sessionId);
       if (state === null || dismissed) return null;
@@ -2712,87 +2672,107 @@
     return { ok: missing.length === 0, checked: true, missing };
   }
 
-  // client/policy-card.js
-  var FALLBACK_CACHE_PRESETS = [
-    { id: "npm", paths: ["~/.npm"] },
-    { id: "pnpm", paths: ["~/.local/share/pnpm"] },
-    { id: "yarn", paths: ["~/.cache/yarn"] },
-    { id: "cargo", paths: ["~/.cargo/registry", "~/.cargo/git"] },
-    { id: "cache", paths: ["~/.cache"] },
-    { id: "go", paths: ["~/go/pkg/mod"] }
-  ];
-  var FALLBACK_DENY_PRESETS = [
-    { id: "ssh", paths: ["~/.ssh"] },
-    { id: "aws", paths: ["~/.aws"] },
-    { id: "gnupg", paths: ["~/.gnupg"] },
-    { id: "gh", paths: ["~/.config/gh"] },
-    { id: "kube", paths: ["~/.kube"] },
-    { id: "docker", paths: ["~/.docker"] },
-    { id: "tokens", paths: ["~/.npmrc", "~/.netrc"] }
-  ];
-  var FALLBACK_POSTURES = {
-    standard: { socketIsolation: "off", interopVisibility: "visible", maskWindowsDrive: false, networkIsolation: "inherit" },
-    balanced: { socketIsolation: "session-bus", interopVisibility: "visible", maskWindowsDrive: false, networkIsolation: "inherit" },
-    strict: { socketIsolation: "strict", interopVisibility: "masked", maskWindowsDrive: true, networkIsolation: "inherit" }
-  };
-  var EMPTY_POLICY = {
+  // lib/policy-core.js
+  var DEFAULT_POLICY = Object.freeze({
     distro: "",
     sessionSandbox: "auto",
     agentBackend: "auto",
     writableRoots: [],
-    writableRootsByDistro: {},
+    writableRootsByDistro: Object.freeze({}),
     denyReads: [],
     socketIsolation: "off",
     interopVisibility: "visible",
     maskWindowsDrive: false,
     networkIsolation: "inherit"
-  };
-  function clonePolicy(value) {
+  });
+  var SECURITY_POSTURES = Object.freeze({
+    standard: Object.freeze({
+      socketIsolation: "off",
+      interopVisibility: "visible",
+      maskWindowsDrive: false,
+      networkIsolation: "inherit"
+    }),
+    balanced: Object.freeze({
+      socketIsolation: "session-bus",
+      interopVisibility: "visible",
+      maskWindowsDrive: false,
+      networkIsolation: "inherit"
+    }),
+    strict: Object.freeze({
+      socketIsolation: "strict",
+      interopVisibility: "masked",
+      maskWindowsDrive: true,
+      networkIsolation: "inherit"
+    })
+  });
+  var TOOLCHAIN_CACHE_PRESETS = Object.freeze([
+    Object.freeze({ id: "npm", paths: Object.freeze(["~/.npm"]) }),
+    Object.freeze({ id: "pnpm", paths: Object.freeze(["~/.local/share/pnpm"]) }),
+    Object.freeze({ id: "yarn", paths: Object.freeze(["~/.cache/yarn"]) }),
+    Object.freeze({ id: "cargo", paths: Object.freeze(["~/.cargo/registry", "~/.cargo/git"]) }),
+    Object.freeze({ id: "cache", paths: Object.freeze(["~/.cache"]) }),
+    Object.freeze({ id: "go", paths: Object.freeze(["~/go/pkg/mod"]) })
+  ]);
+  var DENY_READS_PRESETS = Object.freeze([
+    Object.freeze({ id: "ssh", paths: Object.freeze(["~/.ssh"]) }),
+    Object.freeze({ id: "aws", paths: Object.freeze(["~/.aws"]) }),
+    Object.freeze({ id: "gnupg", paths: Object.freeze(["~/.gnupg"]) }),
+    Object.freeze({ id: "gh", paths: Object.freeze(["~/.config/gh"]) }),
+    Object.freeze({ id: "kube", paths: Object.freeze(["~/.kube"]) }),
+    Object.freeze({ id: "docker", paths: Object.freeze(["~/.docker"]) }),
+    Object.freeze({ id: "tokens", paths: Object.freeze(["~/.npmrc", "~/.netrc"]) })
+  ]);
+  function clonePolicy(policy) {
     return {
-      distro: typeof value?.distro === "string" ? value.distro : "",
-      sessionSandbox: value?.sessionSandbox ?? "auto",
-      agentBackend: value?.agentBackend ?? "auto",
-      writableRoots: Array.isArray(value?.writableRoots) ? [...value.writableRoots] : [],
-      writableRootsByDistro: Object.fromEntries(
-        Object.entries(value?.writableRootsByDistro ?? {}).map(([name, paths]) => [name, Array.isArray(paths) ? [...paths] : []])
-      ),
-      denyReads: Array.isArray(value?.denyReads) ? [...value.denyReads] : [],
-      socketIsolation: value?.socketIsolation ?? "off",
-      interopVisibility: value?.interopVisibility ?? "visible",
-      maskWindowsDrive: value?.maskWindowsDrive === true,
-      networkIsolation: value?.networkIsolation ?? "inherit"
+      distro: typeof policy?.distro === "string" ? policy.distro : DEFAULT_POLICY.distro,
+      sessionSandbox: policy?.sessionSandbox ?? DEFAULT_POLICY.sessionSandbox,
+      agentBackend: policy?.agentBackend ?? DEFAULT_POLICY.agentBackend,
+      writableRoots: Array.isArray(policy?.writableRoots) ? [...policy.writableRoots] : [],
+      writableRootsByDistro: Object.fromEntries(Object.entries(policy?.writableRootsByDistro ?? {}).map(([name, values]) => [name, Array.isArray(values) ? [...values] : []])),
+      denyReads: Array.isArray(policy?.denyReads) ? [...policy.denyReads] : [],
+      socketIsolation: policy?.socketIsolation ?? DEFAULT_POLICY.socketIsolation,
+      interopVisibility: policy?.interopVisibility ?? DEFAULT_POLICY.interopVisibility,
+      maskWindowsDrive: policy?.maskWindowsDrive === true,
+      networkIsolation: policy?.networkIsolation ?? DEFAULT_POLICY.networkIsolation
     };
   }
-  function effectiveMaskWindowsDrive(policy) {
-    if (policy.interopVisibility !== void 0) return policy.interopVisibility !== "visible";
-    return policy.maskWindowsDrive === true;
-  }
-  function postureOf(policy) {
-    for (
-      const key of
-      /** @type {const} */
-      ["standard", "balanced", "strict"]
-    ) {
-      const preset = FALLBACK_POSTURES[key];
+  function derivePosture(policy) {
+    for (const name of ["standard", "balanced", "strict"]) {
+      const preset = SECURITY_POSTURES[name];
       if (policy.socketIsolation === preset.socketIsolation && policy.interopVisibility === preset.interopVisibility && policy.maskWindowsDrive === preset.maskWindowsDrive && policy.networkIsolation === preset.networkIsolation) {
-        return key;
+        return name;
       }
     }
     return "custom";
   }
-  function sameRootsByDistro(a, b) {
+  function effectiveMaskWindowsDrive(config) {
+    if (config.interopVisibility !== void 0)
+      return config.interopVisibility !== "visible";
+    return config.maskWindowsDrive === true;
+  }
+  function sameWritableRootsByDistro(a, b) {
     const aKeys = Object.keys(a).sort();
     const bKeys = Object.keys(b).sort();
-    if (aKeys.length !== bKeys.length) return false;
-    return aKeys.every((key) => {
-      if (!bKeys.includes(key)) return false;
+    if (aKeys.length !== bKeys.length)
+      return false;
+    for (const key of aKeys) {
+      if (!Object.hasOwn(b, key))
+        return false;
       const aValues = a[key] ?? [];
       const bValues = b[key] ?? [];
-      return aValues.length === bValues.length && aValues.every((value, index2) => value === bValues[index2]);
-    });
+      if (aValues.length !== bValues.length)
+        return false;
+      for (let i = 0; i < aValues.length; i += 1) {
+        if (aValues[i] !== bValues[i])
+          return false;
+      }
+    }
+    return true;
   }
+
+  // client/policy-card.js
   function samePolicy(a, b) {
-    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.maskWindowsDrive === b.maskWindowsDrive && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && sameRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {}) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
+    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.maskWindowsDrive === b.maskWindowsDrive && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && sameWritableRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {}) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
   }
   function togglePresetPaths(list2, paths) {
     const present = paths.every((p) => list2.includes(p));
@@ -2926,16 +2906,16 @@
       const [phase, setPhase] = useState("loading");
       const [saved, setSaved] = useState(
         /** @type {WslPolicyState} */
-        EMPTY_POLICY
+        DEFAULT_POLICY
       );
       const [draft, setDraft] = useState(
         /** @type {WslPolicyState} */
-        EMPTY_POLICY
+        DEFAULT_POLICY
       );
       const [presets, setPresets] = useState({
-        caches: FALLBACK_CACHE_PRESETS,
-        denyReads: FALLBACK_DENY_PRESETS,
-        postures: FALLBACK_POSTURES
+        caches: TOOLCHAIN_CACHE_PRESETS,
+        denyReads: DENY_READS_PRESETS,
+        postures: SECURITY_POSTURES
       });
       const [patchPath, setPatchPath] = useState("");
       const [writable, setWritable] = useState(true);
@@ -2985,9 +2965,9 @@
           setDraft(clonePolicy(loaded));
           if (reply.presets) {
             setPresets({
-              caches: Array.isArray(reply.presets.caches) ? reply.presets.caches : FALLBACK_CACHE_PRESETS,
-              denyReads: Array.isArray(reply.presets.denyReads) ? reply.presets.denyReads : FALLBACK_DENY_PRESETS,
-              postures: reply.presets.postures ?? FALLBACK_POSTURES
+              caches: Array.isArray(reply.presets.caches) ? reply.presets.caches : TOOLCHAIN_CACHE_PRESETS,
+              denyReads: Array.isArray(reply.presets.denyReads) ? reply.presets.denyReads : DENY_READS_PRESETS,
+              postures: reply.presets.postures ?? SECURITY_POSTURES
             });
           }
           setPatchPath(typeof reply.patchPath === "string" ? reply.patchPath : "");
@@ -3036,7 +3016,7 @@
         setDetectedPaths(null);
         setDetecting(false);
       }, [scope, detectDistro]);
-      const currentPosture = postureOf(draft);
+      const currentPosture = derivePosture(draft);
       const needsSync = drifts.length > 0 || nestedRowIds.length > 0;
       const dirty = !samePolicy(draft, saved) || needsSync;
       const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
@@ -3060,7 +3040,7 @@
       const probedPaths = new Set(presets.caches.flatMap((preset) => preset.paths));
       const grantedMissing = detectedPaths === null ? [] : scopePaths.filter((path) => probedPaths.has(path) && !detectedPaths.includes(path));
       const applyPosture = (name) => {
-        const target = presets.postures[name] ?? FALLBACK_POSTURES[name];
+        const target = presets.postures[name] ?? SECURITY_POSTURES[name];
         setDraft((prev) => ({
           ...prev,
           socketIsolation: target.socketIsolation,
@@ -4942,22 +4922,19 @@
   }
 
   // client/remote-workspace-recovery.js
-  function normalizeRemoteWorkspacePath(path) {
-    return path.trim().replace(/[\\/]+$/u, "").replace(/\//gu, "\\").toLowerCase();
-  }
   function findExistingRemoteWorkspace(snapshot, path, remotePath, host) {
     const items = snapshot?.items ?? [];
-    const placeholder = normalizeRemoteWorkspacePath(path);
+    const placeholder = normalize(path);
     const exact = items.find((item) => {
       const local = typeof item?.localPath === "string" ? item.localPath : item?.path;
-      return typeof local === "string" && normalizeRemoteWorkspacePath(local) === placeholder;
+      return typeof local === "string" && normalize(local) === placeholder;
     });
     if (exact !== void 0) return exact;
     if (typeof remotePath !== "string" || remotePath.length === 0) return void 0;
-    const remote = normalizeRemoteWorkspacePath(remotePath);
+    const remote = normalize(remotePath);
     const expectedHost = typeof host === "string" && host.length > 0 ? host.toLowerCase() : void 0;
     const candidates = items.filter((item) => {
-      if (typeof item?.path !== "string" || normalizeRemoteWorkspacePath(item.path) !== remote) return false;
+      if (typeof item?.path !== "string" || normalize(item.path) !== remote) return false;
       if (expectedHost === void 0) return true;
       return typeof item.remoteHost === "string" && item.remoteHost.toLowerCase() === expectedHost;
     });
@@ -5005,12 +4982,11 @@
         const load = async () => {
           setDistroPhase("loading");
           try {
-            const response = await fetch("/api/wsl-env/status");
             const body = (
               /** @type {{ distros?: unknown }} */
-              await response.json().catch(() => ({}))
+              await jsonRequest(STATUS_PATH, "", "GET", t)
             );
-            if (!response.ok || !Array.isArray(body.distros)) throw new Error("installed distro list unavailable");
+            if (!Array.isArray(body.distros)) throw new Error("installed distro list unavailable");
             const names = body.distros.filter((entry) => typeof entry === "string" && entry.length > 0);
             if (cancelled) return;
             setInstalledDistros(names);
@@ -5095,13 +5071,12 @@
         setBrowsing(true);
         setError(null);
         try {
-          const response = await fetch("/api/wsl-env/remote-workspaces/browse", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(path === void 0 ? { host } : { host, path }) });
           const body = (
             /** @type {{ path?: string, directories?: unknown, error?: string }} */
-            await response.json().catch(() => ({}))
+            await jsonRequest(`${REMOTE_WORKSPACE_ENTRY_PATH}/browse`, "", "POST", t, path === void 0 ? { host } : { host, path })
           );
           if (!alive.current || seq !== browseSeq.current) return;
-          if (!response.ok || typeof body.path !== "string" || !Array.isArray(body.directories)) throw new Error(body.error ?? t("remoteEntry.browseFailed"));
+          if (typeof body.path !== "string" || !Array.isArray(body.directories)) throw new Error(body.error ?? t("remoteEntry.browseFailed"));
           setListingPath(body.path);
           setDirectories(body.directories.filter((entry) => typeof entry === "string"));
           setCwd(body.path);
@@ -5127,20 +5102,14 @@
         let preparingRuntime = true;
         try {
           setStage(t("remoteEntry.stage.runtime"));
-          const prepare = await fetch("/api/wsl-env/remote-workspaces/prepare", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host }) });
-          const prepared = (
-            /** @type {{ error?: string }} */
-            await prepare.json().catch(() => ({}))
-          );
-          if (!prepare.ok) throw new Error(prepared.error ?? t("remoteEntry.failed"));
+          await jsonRequest(`${REMOTE_WORKSPACE_ENTRY_PATH}/prepare`, "", "POST", t, { host });
           preparingRuntime = false;
           setStage(t("remoteEntry.stage.placeholder"));
-          const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
           const body = (
             /** @type {{ path?: string, remoteCwd?: string, error?: string }} */
-            await response.json().catch(() => ({}))
+            await jsonRequest(REMOTE_WORKSPACE_ENTRY_PATH, "", "POST", t, { host, remoteCwd: cwd.trim() })
           );
-          if (!response.ok || typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
+          if (typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
           const workspacePath2 = body.path;
           setStage(t("remoteEntry.stage.workspace"));
           if (workspaces === void 0 || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
@@ -5154,14 +5123,9 @@
           setStage(t("remoteEntry.stage.session"));
           const sessions = service(ctx, "sessions");
           if (sessions === void 0 || typeof sessions.create !== "function") throw new Error(t("remoteEntry.sessionsUnavailable"));
-          createdSession = await sessions.create({ workspaceId, agentPreset: "wsl-exec-host" });
+          createdSession = await sessions.create({ workspaceId, agentPreset: WSL_EXEC_HOST_PRESET });
           setStage(t("remoteEntry.stage.binding"));
-          const bind = await fetch("/api/wsl-env/remote-workspaces/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: createdSession, host, remoteCwd: cwd.trim() }) });
-          const bound = (
-            /** @type {{ error?: string }} */
-            await bind.json().catch(() => ({}))
-          );
-          if (!bind.ok) throw new Error(bound.error ?? t("remoteEntry.failed"));
+          await jsonRequest(`${REMOTE_WORKSPACE_ENTRY_PATH}/bind`, "", "POST", t, { sessionId: createdSession, host, remoteCwd: cwd.trim() });
           setDone(`${t("remoteEntry.done")} ${cwd.trim()}`);
           const ui = (
             /** @type {ClientServiceMap["uiWorkspace"] | undefined} */
@@ -5941,13 +5905,13 @@
         return original.call(workspaces, input);
       }
       const path = Reflect.get(input, "path");
-      if (typeof path !== "string" || !wslUncToHost(path)) return original.call(workspaces, input);
+      if (typeof path !== "string") return original.call(workspaces, input);
+      const target = wslUncToHost(path);
+      if (target === void 0) return original.call(workspaces, input);
       const status = await migrationStatus(ctx);
       if (status !== void 0 && (status.defaultMode === "a" || status.officialBundleAvailable !== true)) {
         return original.call(workspaces, input);
       }
-      const target = wslUncToHost(path);
-      if (target === void 0) return original.call(workspaces, input);
       const response = await fetch(REMOTE_WORKSPACE_ENTRY_PATH, {
         method: "POST",
         headers: { "content-type": "application/json" },

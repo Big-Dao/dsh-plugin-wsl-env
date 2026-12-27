@@ -20,6 +20,7 @@ import {
   type WslDriveMapping,
 } from "./windows-path-core.js";
 import { isWslUnc, uncToPosix } from "./paths.js";
+import { jsonResponse } from "./http-route.js";
 
 export {
   mappedWindowsPath,
@@ -211,12 +212,7 @@ export class WindowsPathMapCache {
   }
 }
 
-function json(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
-}
+const json = jsonResponse;
 
 /**
  * Create the mapping route handler.

@@ -12,12 +12,11 @@
  *   node --test test/agent-parity.test.mjs
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -25,187 +24,17 @@ import {
   PROTOCOL_VERSION,
   decodeB64,
   encodeB64,
-  encodeExecFrame,
-  encodeFsFrame,
-  encodeFsbFrame,
   encodeSetEnv,
-  parseAgentLine,
 } from "../lib/agent-protocol.js";
-import { shutdownChild, swallowStdinErrors } from "./child-lifecycle.mjs";
+import { AgentWireSession } from "./agent-wire-session.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHELL_AGENT = join(ROOT, "agent", "wsl-agent.sh");
 const NATIVE_AGENT = join(ROOT, "agent", "native", "linux-x86_64", "dsh-wsl-agent");
 const CAN_RUN = process.platform === "linux" && process.arch === "x64" && existsSync(NATIVE_AGENT);
 
-/** @typedef {import("../lib/agent-protocol.js").HelloMessage} HelloMessage */
-/** @typedef {{ exitCode: number, stdout: Buffer, stderr: Buffer, truncated: { stdout: boolean, stderr: boolean }, reason?: string }} AgentResult */
-
-/** Minimal protocol driver over stdio for comparing both resident binaries. */
-class AgentSession {
-  /**
-   * @param {string} command - executable path.
-   * @param {string[]} args - command arguments.
-   * @param {Record<string, string>} env - isolated environment.
-   */
-  constructor(command, args, env) {
-    this.child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
-    swallowStdinErrors(this.child);
-    this.stderrChunks = /** @type {Buffer[]} */ ([]);
-    this.child.stderr.on("data", (chunk) => this.stderrChunks.push(chunk));
-    this.nextId = 0;
-    /** @type {Map<string, { resolve: (r: AgentResult) => void, reject: (e: Error) => void }>} */
-    this.pending = new Map();
-    /** @type {Array<() => void>} */
-    this.pongWaiters = [];
-    this.lines = createInterface({ input: this.child.stdout });
-    this.hello = /** @type {Promise<HelloMessage>} */ (new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new Error(`agent did not emit HELLO within 5s: ${Buffer.concat(this.stderrChunks).toString("utf8")}`));
-      }, 5_000);
-      timer.unref();
-      this.lines.on("line", (line) => {
-        if (line.startsWith("FSERR|")) {
-          const [, id = "", reason = "", msgB64 = ""] = line.split("|");
-          const entry = this.pending.get(id);
-          if (entry === undefined) return;
-          this.pending.delete(id);
-          entry.resolve({
-            exitCode: 1,
-            stdout: Buffer.alloc(0),
-            stderr: Buffer.from(`dsh-fs|${reason}|${msgB64}\n`),
-            truncated: { stdout: false, stderr: false },
-            reason,
-          });
-          return;
-        }
-        const msg = parseAgentLine(line);
-        if (msg === undefined) return;
-        if (msg.type === "hello") {
-          clearTimeout(timer);
-          resolve(msg);
-        } else if (msg.type === "pong") {
-          const waiter = this.pongWaiters.shift();
-          waiter?.();
-        } else if (msg.type === "result") {
-          const entry = this.pending.get(msg.id);
-          if (entry === undefined) return;
-          this.pending.delete(msg.id);
-          entry.resolve({
-            exitCode: msg.exitCode,
-            stdout: msg.stdout,
-            stderr: msg.stderr,
-            truncated: msg.truncated,
-          });
-        } else if (msg.type === "agentError") {
-          const entry = this.pending.get(msg.id);
-          if (entry === undefined) return;
-          this.pending.delete(msg.id);
-          entry.reject(new Error(`${msg.reason}: ${msg.message}`));
-        }
-      });
-      this.child.once("error", (err) => { clearTimeout(timer); reject(err); });
-      this.child.once("exit", (code) => {
-        clearTimeout(timer);
-        reject(new Error(`agent exited (${code}) before HELLO`));
-      });
-    }));
-  }
-
-  /**
-   * Wait until one unsolicited `ERR||protocol|...` frame is observed or timeout passes.
-   * @param {string} line - frame line to send.
-   * @returns {Promise<string | undefined>} raw stderr/protocol line message when emitted.
-   */
-  sendProtocolExpectError(line) {
-    return new Promise((resolve) => {
-      /** @param {string} raw */
-      const onLine = (raw) => {
-        const msg = parseAgentLine(raw);
-        if (msg?.type === "agentError" && msg.id === "") {
-          clearTimeout(timer);
-          this.lines.off("line", onLine);
-          resolve(msg.reason);
-        }
-      };
-      const timer = setTimeout(() => {
-        this.lines.off("line", onLine);
-        resolve(undefined);
-      }, 1_000);
-      timer.unref();
-      this.lines.on("line", onLine);
-      this.child.stdin.write(`${line}\n`);
-    });
-  }
-
-  /** @returns {Promise<void>} */
-  ping() {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("PING timed out")), 3_000);
-      timer.unref();
-      this.pongWaiters.push(() => { clearTimeout(timer); resolve(); });
-      this.child.stdin.write("PING\n");
-    });
-  }
-
-  /** @param {string[]} lines @param {string} id @returns {Promise<AgentResult>} */
-  sendRequest(lines, id) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`request ${id} timed out`));
-      }, 10_000);
-      timer.unref();
-      this.pending.set(id, {
-        resolve: (res) => { clearTimeout(timer); resolve(res); },
-        reject: (err) => { clearTimeout(timer); reject(err); },
-      });
-      this.child.stdin.write(`${lines.join("\n")}\n`);
-    });
-  }
-
-  /**
-   * @param {string} cwd
-   * @param {string[]} argv
-   * @param {number} [timeoutMs]
-   * @param {Uint8Array} [stdin]
-   * @returns {Promise<AgentResult>}
-   */
-  exec(cwd, argv, timeoutMs = 0, stdin) {
-    const id = `r${++this.nextId}`;
-    return this.sendRequest(encodeExecFrame({ id, cwd, argv, timeoutMs, stdin }), id);
-  }
-
-  /**
-   * @param {string} op
-   * @param {Array<string | Uint8Array>} args
-   * @returns {Promise<AgentResult>}
-   */
-  fs(op, args) {
-    const id = `r${++this.nextId}`;
-    return this.sendRequest(encodeFsFrame({ id, op, args }), id);
-  }
-
-  /**
-   * @param {Array<{ op: string, args: string[] }>} ops
-   * @returns {Promise<AgentResult>}
-   */
-  fsb(ops) {
-    const id = `r${++this.nextId}`;
-    return this.sendRequest(encodeFsbFrame({ id, ops }), id);
-  }
-
-  /** @param {string} key @param {string} value */
-  setEnv(key, value) {
-    this.child.stdin.write(`${encodeSetEnv(key, value)}\n`);
-  }
-
-  /** @returns {Promise<void>} */
-  async close() {
-    await shutdownChild(this.child, "SHUTDOWN\n", { end: true });
-    this.lines.close();
-  }
-}
+/** @typedef {import("./agent-wire-session.mjs").AgentWireSession} AgentSession */
+const AgentSession = AgentWireSession;
 
 /**
  * Pad a decimal timestamp string to integer nanoseconds (removing the dot), matching `fs_version`.

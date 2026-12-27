@@ -1,6 +1,6 @@
 /** Experimental Remote WSL workspace entry. Visible only when the client
  * injects the exec-host browser service, so ordinary profiles stay clean. */
-import { service } from "./shared.js";
+import { REMOTE_WORKSPACE_ENTRY_PATH, STATUS_PATH, WSL_EXEC_HOST_PRESET, jsonRequest, service } from "./shared.js";
 import { findExistingRemoteWorkspace, rollbackRemoteWorkspaceWizard } from "./remote-workspace-recovery.js";
 /**
  * @param {ReactApi} react - harness React API.
@@ -25,9 +25,8 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
       const load = async () => {
         setDistroPhase("loading");
         try {
-          const response = await fetch("/api/wsl-env/status");
-          const body = /** @type {{ distros?: unknown }} */ (await response.json().catch(() => ({})));
-          if (!response.ok || !Array.isArray(body.distros)) throw new Error("installed distro list unavailable");
+          const body = /** @type {{ distros?: unknown }} */ (await jsonRequest(STATUS_PATH, "", "GET", t));
+          if (!Array.isArray(body.distros)) throw new Error("installed distro list unavailable");
           const names = body.distros.filter((/** @type {unknown} */ entry) => typeof entry === "string" && entry.length > 0);
           if (cancelled) return;
           setInstalledDistros(names);
@@ -74,10 +73,11 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
       browsingRef.current = true;
       setBrowsing(true); setError(null);
       try {
-        const response = await fetch("/api/wsl-env/remote-workspaces/browse", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(path === undefined ? { host } : { host, path }) });
-        const body = /** @type {{ path?: string, directories?: unknown, error?: string }} */ (await response.json().catch(() => ({})));
+        const body = /** @type {{ path?: string, directories?: unknown, error?: string }} */ (
+          await jsonRequest(`${REMOTE_WORKSPACE_ENTRY_PATH}/browse`, "", "POST", t, path === undefined ? { host } : { host, path })
+        );
         if (!alive.current || seq !== browseSeq.current) return;
-        if (!response.ok || typeof body.path !== "string" || !Array.isArray(body.directories)) throw new Error(body.error ?? t("remoteEntry.browseFailed"));
+        if (typeof body.path !== "string" || !Array.isArray(body.directories)) throw new Error(body.error ?? t("remoteEntry.browseFailed"));
         setListingPath(body.path); setDirectories(body.directories.filter((entry) => typeof entry === "string")); setCwd(body.path);
       } catch (failure) {
         if (!alive.current || seq !== browseSeq.current) return;
@@ -101,14 +101,13 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
       let preparingRuntime = true;
       try {
         setStage(t("remoteEntry.stage.runtime"));
-        const prepare = await fetch("/api/wsl-env/remote-workspaces/prepare", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host }) });
-        const prepared = /** @type {{ error?: string }} */ (await prepare.json().catch(() => ({})));
-        if (!prepare.ok) throw new Error(prepared.error ?? t("remoteEntry.failed"));
+        await jsonRequest(`${REMOTE_WORKSPACE_ENTRY_PATH}/prepare`, "", "POST", t, { host });
         preparingRuntime = false;
         setStage(t("remoteEntry.stage.placeholder"));
-        const response = await fetch("/api/wsl-env/remote-workspaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host, remoteCwd: cwd.trim() }) });
-        const body = /** @type {{ path?: string, remoteCwd?: string, error?: string }} */ (await response.json().catch(() => ({})));
-        if (!response.ok || typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
+        const body = /** @type {{ path?: string, remoteCwd?: string, error?: string }} */ (
+          await jsonRequest(REMOTE_WORKSPACE_ENTRY_PATH, "", "POST", t, { host, remoteCwd: cwd.trim() })
+        );
+        if (typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
         const workspacePath = body.path;
         setStage(t("remoteEntry.stage.workspace"));
         if (workspaces === undefined || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
@@ -118,11 +117,9 @@ export function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
         setStage(t("remoteEntry.stage.session"));
         const sessions = service(ctx, "sessions");
         if (sessions === undefined || typeof sessions.create !== "function") throw new Error(t("remoteEntry.sessionsUnavailable"));
-        createdSession = await sessions.create({ workspaceId, agentPreset: "wsl-exec-host" });
+        createdSession = await sessions.create({ workspaceId, agentPreset: WSL_EXEC_HOST_PRESET });
         setStage(t("remoteEntry.stage.binding"));
-        const bind = await fetch("/api/wsl-env/remote-workspaces/bind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: createdSession, host, remoteCwd: cwd.trim() }) });
-        const bound = /** @type {{ error?: string }} */ (await bind.json().catch(() => ({})));
-        if (!bind.ok) throw new Error(bound.error ?? t("remoteEntry.failed"));
+        await jsonRequest(`${REMOTE_WORKSPACE_ENTRY_PATH}/bind`, "", "POST", t, { sessionId: createdSession, host, remoteCwd: cwd.trim() });
         setDone(`${t("remoteEntry.done")} ${cwd.trim()}`);
         const ui = /** @type {ClientServiceMap["uiWorkspace"] | undefined} */ (service(ctx, "uiWorkspace"));
         try { if (typeof ui?.openSession === "function") ui.openSession(createdSession); } catch { /* the session remains available in the workspace list */ }

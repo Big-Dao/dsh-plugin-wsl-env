@@ -44,6 +44,7 @@ import { distroFromWslHandle } from "./remote-terminal.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { installMessagesLocale, t } from "./messages.js";
 import { uncToPosix } from "./paths.js";
+import { jsonResponse } from "./http-route.js";
 
 /** The composition row's plugin name. */
 export const name = "wsl-open-in-app";
@@ -281,12 +282,7 @@ export interface OpenInAppDeps {
 }
 
 /** JSON response with no-store caching. */
-function json(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
-}
+const json = jsonResponse;
 
 /**
  * The route handler: validate one POST body and launch the editor for its WSL

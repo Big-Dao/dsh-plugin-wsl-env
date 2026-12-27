@@ -14,58 +14,9 @@
  *
  * @module dsh-plugin-wsl-env/policy-config
  */
-/** Socket masking mode on `wsl-shell`, `wsl-fs`, and `fs-routing`. */
-export type SocketIsolationMode = "off" | "session-bus" | "strict";
-/** Interop visibility mode on `wsl-shell`, `wsl-fs`, and `fs-routing`. */
-export type InteropVisibilityMode = "visible" | "masked" | "disabled";
-/** Network namespace mode on `wsl-shell`. */
-export type NetworkIsolationMode = "inherit" | "none";
-/** Per-session systemd scope isolation mode on `wsl-shell` and `wsl-fs`. */
-export type SessionSandboxMode = "auto" | "true" | "false";
-/** Resident execution backend mode on `wsl-shell`. */
-export type AgentBackendMode = "auto" | "native" | "shell";
-/** Derived security posture summary for UI cards. */
-export type PolicyPosture = "standard" | "balanced" | "strict" | "custom";
-/** Normalized security and writable-cache policy managed by the WSL panel. */
-export interface WslPolicyState {
-    /** Target WSL distro override (`""` auto, `"default"`, or distro name). */
-    distro: string;
-    /** Session-scoped systemd sandbox mode across `wsl-shell` and `wsl-fs`. */
-    sessionSandbox: SessionSandboxMode;
-    /** Session-runtime agent backend mode on `wsl-shell`. */
-    agentBackend: AgentBackendMode;
-    /** Distro directories granted read-write access under `workspace-write`. */
-    writableRoots: string[];
-    /**
-     * Per-distro overrides of {@link writableRoots}: a distro named here grants
-     * exactly that list instead of the shared one, and an empty list grants
-     * nothing extra in it. This is what keeps a cache list written for one
-     * distro from refusing every command in another.
-     */
-    writableRootsByDistro: Record<string, string[]>;
-    /** Distro paths hidden inside confined sessions (`wsl-shell`, `wsl-fs`, `subprocess-wsl`). */
-    denyReads: string[];
-    /** Host/user/container socket masking stance. */
-    socketIsolation: SocketIsolationMode;
-    /** WSL interop transport visibility inside `bwrap`. */
-    interopVisibility: InteropVisibilityMode;
-    /** Whether `/mnt` (Windows drives) is shadowed by an empty tmpfs inside `bwrap`. */
-    maskWindowsDrive: boolean;
-    /** Whether network namespace isolation (`--unshare-net`) is enabled on `wsl-shell`. */
-    networkIsolation: NetworkIsolationMode;
-}
-/** Curated preset definition for a toolchain cache or credential group. */
-export interface PolicyPathPreset {
-    readonly id: string;
-    readonly paths: readonly string[];
-}
-/** Security preset values excluding per-machine `writableRoots` and `denyReads`. */
-export interface SecurityPosturePreset {
-    readonly socketIsolation: SocketIsolationMode;
-    readonly interopVisibility: InteropVisibilityMode;
-    readonly maskWindowsDrive: boolean;
-    readonly networkIsolation: NetworkIsolationMode;
-}
+import { DEFAULT_POLICY, DENY_READS_PRESETS, SECURITY_POSTURES, TOOLCHAIN_CACHE_PRESETS, clonePolicy, derivePosture, type AgentBackendMode, type InteropVisibilityMode, type NetworkIsolationMode, type PolicyPathPreset, type PolicyPosture, type SecurityPosturePreset, type SessionSandboxMode, type SocketIsolationMode, type WslPolicyState } from "./policy-core.js";
+export { DEFAULT_POLICY, DENY_READS_PRESETS, SECURITY_POSTURES, TOOLCHAIN_CACHE_PRESETS, clonePolicy, derivePosture, };
+export type { AgentBackendMode, InteropVisibilityMode, NetworkIsolationMode, PolicyPathPreset, PolicyPosture, SecurityPosturePreset, SessionSandboxMode, SocketIsolationMode, WslPolicyState, };
 /** Result of reading the effective policy from a profile's `cordis.patch.yml`. */
 export interface PolicyInspection {
     readonly policy: WslPolicyState;
@@ -90,14 +41,6 @@ export interface EnsureWritableRootsResult {
         reason: string;
     }>;
 }
-/** Shipped defaults when no profile patch overrides policy keys. */
-export declare const DEFAULT_POLICY: WslPolicyState;
-/** Named security postures offered in the WSL panel. */
-export declare const SECURITY_POSTURES: Readonly<Record<"standard" | "balanced" | "strict", SecurityPosturePreset>>;
-/** Common Linux toolchain cache presets toggled from the WSL panel. */
-export declare const TOOLCHAIN_CACHE_PRESETS: readonly PolicyPathPreset[];
-/** Common sensitive credential path presets for `denyReads`. */
-export declare const DENY_READS_PRESETS: readonly PolicyPathPreset[];
 /** Input failed schema, path, or conflict validation (HTTP 400). */
 export declare class PolicyValidationError extends Error {
     constructor(message: string);
@@ -110,12 +53,6 @@ export declare class PolicyPatchFormatError extends Error {
 export declare class PolicyTaggedKeyError extends Error {
     constructor(message: string);
 }
-/** Clone a policy object with fresh arrays. */
-export declare function clonePolicy(policy: WslPolicyState): WslPolicyState;
-/**
- * Derive the named security posture matching `policy`, or `"custom"`.
- */
-export declare function derivePosture(policy: Pick<WslPolicyState, "socketIsolation" | "interopVisibility" | "maskWindowsDrive" | "networkIsolation">): PolicyPosture;
 /**
  * Validate and normalize incoming policy state, rejecting invalid paths and
  * `writableRoots`/`denyReads` overlap.
@@ -130,23 +67,6 @@ export declare function validatePolicyInput(raw: unknown): WslPolicyState;
 export declare function extractShippedPresetBlock(shippedSource: string): string;
 /** Top-level nested-row ids mistakenly written at root scope. */
 export declare function findNestedRowIds(text: string): string[];
-/** One parsed top-level entry from a profile `cordis.patch.yml`. */
-export interface TopLevelPatchEntry {
-    readonly id?: string;
-    readonly raw: string;
-}
-/** Parsed representation of a profile `cordis.patch.yml` file. */
-export interface ParsedPatchDocument {
-    readonly preamble: string;
-    readonly entries: TopLevelPatchEntry[];
-}
-/**
- * Split a profile `cordis.patch.yml` into leading comments and top-level `- ...`
- * entries without re-serializing unrelated rows.
- *
- * @throws {PolicyPatchFormatError} if non-empty content is not a YAML block sequence.
- */
-export declare function splitTopLevelPatchEntries(text: string): ParsedPatchDocument;
 /**
  * Inspect the policy settings in an existing profile `cordis.patch.yml`.
  */
@@ -163,11 +83,6 @@ export declare function mergePolicyIntoPatch(shippedSource: string, existingPatc
  * non-policy WSL settings.
  */
 export declare function removePolicyFromPatch(shippedSource: string, existingPatchText: string): string;
-/**
- * Atomically write updated patch YAML in the same directory so `renameSync`
- * cannot fail with `EXDEV`. Removes temporary files if writing fails.
- */
-export declare function writePatchFileAtomic(patchPath: string, content: string): void;
 /**
  * Write the patch file asynchronously through a same-directory temp file and
  * `rename`, retrying transient Windows rename errors (`EPERM`, `EBUSY`,

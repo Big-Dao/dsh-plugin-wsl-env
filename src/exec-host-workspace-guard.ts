@@ -21,6 +21,7 @@ import {
   type WslExecHostWorkspaceIssue,
 } from "./exec-host-workspace.js";
 import { defaultRemoteWorkspaceStore, mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
+import { installFacadeMethodStacked, type StackMethod } from "./facade-method-stack.js";
 
 /** Refused Layer B host selection: carries the stable workspace issue code. */
 export class WslExecHostWorkspaceError extends Error {
@@ -67,132 +68,7 @@ function hostDistro(host: string, entries: readonly { handle?: unknown; displayN
     : undefined;
 }
 
-type StackMethod = (this: unknown, ...args: unknown[]) => unknown;
-
-interface GuardWrapEntry {
-  readonly wrapped: StackMethod;
-}
-
-interface GuardMethodStack {
-  readonly original: StackMethod;
-  readonly wasOwn: boolean;
-  readonly entries: GuardWrapEntry[];
-}
-
-const CORDIS_ORIGINAL_SYMBOL = Symbol.for("cordis.original");
 const GUARD_STACKS_SYMBOL = Symbol.for("dsh-plugin-wsl-env/execHostGuardWrapStacks");
-
-/**
- * Unwrap Cordis `createTraceable` proxies: `service.set` read on the proxy is a
- * fresh shadow-method Proxy every time, so identity comparisons never match and
- * assignments belong on the underlying service instance.
- */
-function unwrapCordisTarget(service: object): object {
-  let current = service;
-  for (let depth = 0; depth < 16; depth += 1) {
-    const next = (current as Record<symbol, unknown>)[CORDIS_ORIGINAL_SYMBOL];
-    if ((typeof next !== "object" && typeof next !== "function") || next === null || next === current) break;
-    current = next;
-  }
-  return current;
-}
-
-/**
- * Install a wrapper on `owner[method]` through a stack shared on the unwrapped
- * service under a `Symbol.for` key. HMR module copies share the stack, and each
- * wrapper finds its inner delegate by position in the live stack, so removing an
- * older or newer entry never leaves a dead closure in the chain.
- *
- * @returns an idempotent disposer removing only this entry, or undefined when
- * the method cannot be installed.
- */
-function installGuardStackedMethod(
-  service: object,
-  method: string,
-  run: (this: unknown, next: StackMethod, args: unknown[]) => unknown,
-): (() => void) | undefined {
-  const owner = unwrapCordisTarget(service);
-  const symbolBag = owner as Record<symbol, unknown>;
-  const bag = owner as Record<string, unknown>;
-  let stacks: Map<string, GuardMethodStack>;
-  try {
-    const existing = symbolBag[GUARD_STACKS_SYMBOL];
-    if (existing instanceof Map) {
-      stacks = existing as Map<string, GuardMethodStack>;
-    } else {
-      stacks = new Map<string, GuardMethodStack>();
-      Object.defineProperty(owner, GUARD_STACKS_SYMBOL, {
-        value: stacks,
-        enumerable: false,
-        configurable: true,
-        writable: true,
-      });
-    }
-  } catch {
-    return undefined;
-  }
-
-  let stack = stacks.get(method);
-  let createdStack = false;
-  if (stack === undefined) {
-    const current = bag[method];
-    if (typeof current !== "function") {
-      if (stacks.size === 0) {
-        try { delete symbolBag[GUARD_STACKS_SYMBOL]; } catch { /* ignore */ }
-      }
-      return undefined;
-    }
-    stack = { original: current as StackMethod, wasOwn: Object.hasOwn(owner, method), entries: [] };
-    stacks.set(method, stack);
-    createdStack = true;
-  }
-  const activeStack = stack;
-  const entry: GuardWrapEntry = {
-    wrapped: function (this: unknown, ...args: unknown[]): unknown {
-      const index = activeStack.entries.indexOf(entry);
-      const below = index > 0 ? activeStack.entries[index - 1] : undefined;
-      const next = below?.wrapped ?? activeStack.original;
-      return run.call(this, next, args);
-    },
-  };
-
-  try {
-    activeStack.entries.push(entry);
-    bag[method] = entry.wrapped;
-  } catch {
-    const index = activeStack.entries.indexOf(entry);
-    if (index >= 0) activeStack.entries.splice(index, 1);
-    if (activeStack.entries.length === 0 && createdStack) stacks.delete(method);
-    if (stacks.size === 0) {
-      try { delete symbolBag[GUARD_STACKS_SYMBOL]; } catch { /* ignore */ }
-    }
-    return undefined;
-  }
-
-  let disposed = false;
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    const index = activeStack.entries.indexOf(entry);
-    if (index < 0) return;
-    activeStack.entries.splice(index, 1);
-    try {
-      if (activeStack.entries.length === 0) {
-        if (activeStack.wasOwn) bag[method] = activeStack.original;
-        else delete bag[method];
-        stacks.delete(method);
-      } else {
-        const top = activeStack.entries[activeStack.entries.length - 1];
-        if (top !== undefined) bag[method] = top.wrapped;
-      }
-    } catch {
-      if (activeStack.entries.length === 0) stacks.delete(method);
-    }
-    if (stacks.size === 0) {
-      try { delete symbolBag[GUARD_STACKS_SYMBOL]; } catch { /* ignore */ }
-    }
-  };
-}
 
 /**
  * Install an idempotent wrapper around one legacy `toolExecHosts.set`.
@@ -203,7 +79,7 @@ function installGuardStackedMethod(
  * @returns disposer removing this guard from the method's wrapper stack.
  */
 export function installWslExecHostWorkspaceGuard(options: WslExecHostWorkspaceGuardOptions): () => void {
-  const dispose = installGuardStackedMethod(options.service, "set", async function guardedSet(
+  const dispose = installFacadeMethodStacked(options.service, "set", async function guardedSet(
     this: unknown,
     next: StackMethod,
     args: unknown[],
@@ -258,7 +134,7 @@ export function installWslExecHostWorkspaceGuard(options: WslExecHostWorkspaceGu
       if (!verdict.ok) throw new WslExecHostWorkspaceError(verdict);
     }
     return next.apply(this, args);
-  });
+  }, undefined, GUARD_STACKS_SYMBOL);
   return dispose ?? (() => {});
 }
 

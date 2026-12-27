@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { barePackageName } from "../scripts/peer-graph.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -33,11 +34,7 @@ const declared = new Set([
  * @param {string} specifier - a bare import specifier.
  * @returns {string} its package name.
  */
-const packageName = (specifier) => {
-  const parts = specifier.split("/");
-  if (specifier.startsWith("@")) return parts.slice(0, 2).join("/");
-  return parts[0] ?? specifier;
-};
+const packageName = barePackageName;
 
 /** @type {Array<{ file: string, specifier: string }>} */
 const missing = [];

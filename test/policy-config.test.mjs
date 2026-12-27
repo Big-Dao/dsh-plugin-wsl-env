@@ -6,7 +6,7 @@
  *   node --test test/policy-config.test.mjs
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -25,14 +25,12 @@ import {
   findNestedRowIds,
   inspectPolicyFromPatch,
   mergePolicyIntoPatch,
-  readPatchFileSafe,
   readPatchFileSafeAsync,
   removePolicyFromPatch,
-  splitTopLevelPatchEntries,
   validatePolicyInput,
-  writePatchFileAtomic,
   writePatchFileAtomicAsync,
 } from "../lib/policy-config.js";
+import { effectiveMaskWindowsDrive, sameWritableRootsByDistro } from "../lib/policy-core.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHIPPED = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
@@ -161,30 +159,6 @@ test("writable/deny conflicts are judged on the normalized path, so /./ and stra
   );
   // Sibling directories that merely share a prefix stay independent.
   assert.deepEqual(validatePolicyInput({ writableRoots: ["/home/andy/.cache"], denyReads: ["/home/andy/.cache2"] }).writableRoots, ["/home/andy/.cache"]);
-});
-
-test("splitTopLevelPatchEntries preserves comments, unrelated rows, and refuses non-sequence layouts", () => {
-  assert.deepEqual(splitTopLevelPatchEntries(""), { preamble: "", entries: [] });
-  assert.deepEqual(splitTopLevelPatchEntries("# comment\n[]\n"), { preamble: "# comment", entries: [] });
-  assert.throws(() => splitTopLevelPatchEntries('[{"id":"ui-theme"}]'), PolicyPatchFormatError);
-  assert.throws(() => splitTopLevelPatchEntries("- id: a\nfoo: bar\n"), PolicyPatchFormatError);
-
-  const sample = [
-    "# profile header",
-    "- id: ui-theme",
-    "  config:",
-    "    terminalFontFamily: Consolas",
-    "",
-    "- id: auto-preset",
-    "  config:",
-    "    windowsWorkspaces: []",
-    "",
-  ].join("\n");
-  const parsed = splitTopLevelPatchEntries(sample);
-  assert.equal(parsed.preamble, "# profile header");
-  assert.equal(parsed.entries.length, 2);
-  assert.equal(parsed.entries[0]?.id, "ui-theme");
-  assert.equal(parsed.entries[1]?.id, "auto-preset");
 });
 
 test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all 4 synchronized rows", () => {
@@ -610,21 +584,6 @@ test("inspectPolicyFromPatch detects cross-row drifts, block YAML lists, broken 
   assert.ok(typeof readonly.readonlyReason === "string" && readonly.readonlyReason.length > 0);
 });
 
-test("writePatchFileAtomic and readPatchFileSafe manage files cleanly without stale temp files", () => {
-  const dir = mkdtempSync(join(tmpdir(), "dsh-policy-write-"));
-  try {
-    const file = join(dir, "nested", "cordis.patch.yml");
-    assert.equal(readPatchFileSafe(file), "");
-    writePatchFileAtomic(file, "# ok\n[]\n");
-    assert.equal(readPatchFileSafe(file), "# ok\n[]\n");
-    assert.equal(existsSync(file), true);
-    mkdirSync(dirname(file), { recursive: true });
-    assert.throws(() => writePatchFileAtomic(join(dir, "nested"), "bad"), Error);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test("writePatchFileAtomicAsync writes atomically and cleans its temp file on failure", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dsh-policy-write-async-"));
   try {
@@ -985,4 +944,16 @@ test("mergePolicyIntoPatch preserves shipped daemonRuntime on environment-wsl-co
   assert.ok(isMap(nodeResetCfg));
   assert.equal(nodeResetCfg.get("daemonRuntime"), "node");
   assert.equal(nodeResetCfg.has("writableRoots"), false);
+});
+
+test("policy-core helpers compare per-distro writable-root overrides and mask precedence", () => {
+  assert.equal(sameWritableRootsByDistro({ Ubuntu: ["/a", "/b"], Debian: [] }, { Debian: [], Ubuntu: ["/a", "/b"] }), true);
+  assert.equal(sameWritableRootsByDistro({ Ubuntu: ["/a"] }, { Ubuntu: ["/a"], Debian: [] }), false);
+  assert.equal(sameWritableRootsByDistro({ Ubuntu: ["/a"] }, { Debian: ["/a"] }), false);
+  assert.equal(sameWritableRootsByDistro({ Ubuntu: ["/a"] }, { Ubuntu: ["/a", "/b"] }), false);
+  assert.equal(sameWritableRootsByDistro({ Ubuntu: ["/a"] }, { Ubuntu: ["/b"] }), false);
+  assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "masked", maskWindowsDrive: false }), true);
+  assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "visible", maskWindowsDrive: true }), false);
+  assert.equal(effectiveMaskWindowsDrive({ maskWindowsDrive: true }), true);
+  assert.equal(effectiveMaskWindowsDrive({}), false);
 });

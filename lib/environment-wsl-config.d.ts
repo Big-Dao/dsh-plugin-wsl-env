@@ -11,78 +11,25 @@
  * @module dsh-plugin-wsl-env/environment-wsl-config
  */
 import z from "@deepseek-ai/schemastery";
-import type Schema from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import { type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
-import { type SocketIsolation } from "./socket-isolation.js";
+import { defaultDaemonRuntime, type WslEnvironmentSharedConfig } from "./environment-wsl-schema.js";
+export { defaultDaemonRuntime };
 /** Internal Docker Desktop helper distros excluded by default. */
 export declare const DEFAULT_EXCLUDED_DISTROS: readonly ["docker-desktop", "docker-desktop-data"];
 /** Configuration schema for {@link apply}. */
-export interface WslEnvironmentDiscoveryConfig {
-    /** Path to `wsl.exe` (or `.mjs` fake). */
-    wslPath: string;
+export interface WslEnvironmentDiscoveryConfig extends WslEnvironmentSharedConfig {
     /** Optional allowlist of distro names; empty includes all discovered distros. */
     include: string[];
     /** Distro names to skip; defaults to `["docker-desktop", "docker-desktop-data"]`. */
     exclude: string[];
     /** Optional background refresh interval in ms; `0` discovers once on mount. */
     pollIntervalMs: number;
-    /** Wrap discovered daemon spawns inside `bwrap`; fail closed when true. */
-    sandbox: boolean;
-    /** Sandbox mode for `bwrap`. */
-    sandboxMode: "workspace-write" | "read-only" | "danger-full-access";
-    /** Transient systemd user scope stance (`"auto"`, `true`, or `false`). */
-    sessionSandbox: boolean | "auto";
-    /** Shadow `/mnt` inside `bwrap`. */
-    maskWindowsDrive: boolean;
-    /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
-    interopVisibility?: "visible" | "masked" | "disabled";
-    /** Socket masking stance inside `bwrap`. */
-    socketIsolation: SocketIsolation;
-    /** Distro paths hidden inside confined sessions. */
-    denyReads: string[];
-    /** Network namespace stance (`"inherit"` or `"none"`). */
-    networkIsolation: "inherit" | "none";
-    /** Extra physical Linux directories granted read-write under `workspace-write`. */
-    writableRoots: string[];
-    /** Per-distro overrides of {@link writableRoots}; see the schema comment. */
-    writableRootsByDistro?: Record<string, string[]>;
-    /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
-    readonlySubpaths: string[];
-    /** Allow root package-manager installation of missing Electron system libraries; off by default. */
-    autoInstallSystemLibs?: boolean;
-    /** Daemon runtime: official Node or Electron's matching Node mode. */
-    daemonRuntime: "node" | "electron";
-    /** Preinstalled Electron binary path inside distro; empty downloads pinned release. */
-    electronPath: string;
-    /** Electron release to use; empty follows the Host Electron version. */
-    electronVersion: string;
-    /** Explicit archive SHA-256 for a non-pinned release. */
-    electronSha256: string;
-    /** Release download base; default GitHub Electron releases. */
-    electronSource: string;
-    /** Node binary name/path inside distros. */
-    nodePath: string;
-    /** Install the pinned managed Node when a distro Node is missing/unsupported. */
-    bootstrapNode: boolean;
-    /** HTTPS distribution base for the managed Node. */
-    nodeSource: string;
-    /** Optional host path override for `daemon.js`. */
-    daemonPath: string;
-    /** Optional in-distro ripgrep binary path or command name; empty auto-probes `rg`. */
-    ripgrepPath: string;
-    /** Additional termination grace (ms) added to caller `killGraceMs` before SIGKILL. */
-    killGraceMs: number;
 }
-/** Default daemon runtime: Electron on Electron Desktop hosts (matching `node:v8` frames), Node otherwise. */
-export declare function defaultDaemonRuntime(versions?: Readonly<Record<string, string | undefined>>): "node" | "electron";
 export declare const name = "environment-wsl-config";
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     wslPath: z<string, string, "defined">;
-    include: z<string[], string[], "defined">;
-    exclude: z<string[], string[], "defined">;
-    pollIntervalMs: z<number, number, "defined">;
     sandbox: z<boolean, boolean, "defined">;
     sandboxMode: z<"workspace-write" | "read-only" | "danger-full-access", "workspace-write" | "read-only" | "danger-full-access", "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
@@ -92,12 +39,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     denyReads: z<string[], string[], "defined">;
     networkIsolation: z<"inherit" | "none", "inherit" | "none", "defined">;
     writableRoots: z<string[], string[], "defined">;
-    /**
-     * Per-distro overrides of `writableRoots`: a distro named here binds exactly
-     * that list instead, and an empty list binds nothing extra there. These rows
-     * bind physical Linux paths, so entries are used verbatim.
-     */
-    writableRootsByDistro: Schema<Record<string, string[]>>;
+    writableRootsByDistro: z<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
     autoInstallSystemLibs: z<boolean, boolean, "defined">;
     daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;
@@ -111,11 +53,11 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     daemonPath: z<string, string, "defined">;
     ripgrepPath: z<string, string, "defined">;
     killGraceMs: z<number, number, "defined">;
+    include: z<string[], string[], "defined">;
+    exclude: z<string[], string[], "defined">;
+    pollIntervalMs: z<number, number, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     wslPath: z<string, string, "defined">;
-    include: z<string[], string[], "defined">;
-    exclude: z<string[], string[], "defined">;
-    pollIntervalMs: z<number, number, "defined">;
     sandbox: z<boolean, boolean, "defined">;
     sandboxMode: z<"workspace-write" | "read-only" | "danger-full-access", "workspace-write" | "read-only" | "danger-full-access", "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
@@ -125,12 +67,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     denyReads: z<string[], string[], "defined">;
     networkIsolation: z<"inherit" | "none", "inherit" | "none", "defined">;
     writableRoots: z<string[], string[], "defined">;
-    /**
-     * Per-distro overrides of `writableRoots`: a distro named here binds exactly
-     * that list instead, and an empty list binds nothing extra there. These rows
-     * bind physical Linux paths, so entries are used verbatim.
-     */
-    writableRootsByDistro: Schema<Record<string, string[]>>;
+    writableRootsByDistro: z<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
     autoInstallSystemLibs: z<boolean, boolean, "defined">;
     daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;
@@ -144,6 +81,9 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     daemonPath: z<string, string, "defined">;
     ripgrepPath: z<string, string, "defined">;
     killGraceMs: z<number, number, "defined">;
+    include: z<string[], string[], "defined">;
+    exclude: z<string[], string[], "defined">;
+    pollIntervalMs: z<number, number, "defined">;
 }>>, "plain">;
 /**
  * Filter and deduplicate discovered distro names using optional `include`

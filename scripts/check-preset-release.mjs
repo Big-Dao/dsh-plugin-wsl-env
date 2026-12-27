@@ -32,6 +32,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { barePackageName } from "./peer-graph.mjs";
 import { parsePatch, pinnedLine, snapshotPath } from "./preset-sync.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -57,10 +58,7 @@ const sha256 = (text) => createHash("sha256").update(text).digest("hex");
  * @param {string} specifier - e.g. `@deepseek-ai/dsh-tool-fs/read` or `pkg/sub`.
  * @returns {string} the package name.
  */
-export function packageNameOf(specifier) {
-  const parts = specifier.split("/");
-  return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? specifier);
-}
+export const packageNameOf = barePackageName;
 
 /**
  * One plugin row as parsed from YAML.

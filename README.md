@@ -131,7 +131,7 @@ The fastest way to configure settings is the visual **Policy Card** in the sideb
 
 For CLI or manual overrides in `$DSH_HOME/profiles/<name>/cordis.patch.yml`:
 - `wsl-shell` and `wsl-fs` live inside `preset-wsl`, so override the whole row block (generate it with `npx dsh-wsl-preset`; see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
-- To opt into the confined `ctx.execHosts` WSL providers, start from [`examples/environment-wsl.cordis.patch.yml`](examples/environment-wsl.cordis.patch.yml).
+- To opt into an explicit single-distro `ctx.execHosts` provider (the shipped bundle already mounts `environment-wsl-config` by default), see [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 - To run WSL as an official execution host (the New Session host option), start from [`examples/exec-host-wsl.cordis.patch.yml`](examples/exec-host-wsl.cordis.patch.yml).
 - Full key reference in [docs/CONFIGURATION.md](docs/CONFIGURATION.md); shipped defaults in [`cordis.patch.yml`](cordis.patch.yml).
 

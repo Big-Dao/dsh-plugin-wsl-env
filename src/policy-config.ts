@@ -15,8 +15,7 @@
  * @module dsh-plugin-wsl-env/policy-config
  */
 
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   mkdir as mkdirAsync,
   readFile as readFileAsync,
@@ -24,68 +23,51 @@ import {
   rm as rmAsync,
   writeFile as writeFileAsync,
 } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isNode, isScalar, isSeq, parseDocument, type Node, type YAMLMap, type YAMLSeq } from "yaml";
 import { validateDenyReadsConfig } from "./deny-reads.js";
+import {
+  DEFAULT_POLICY,
+  DENY_READS_PRESETS,
+  SECURITY_POSTURES,
+  TOOLCHAIN_CACHE_PRESETS,
+  clonePolicy,
+  derivePosture,
+  sameWritableRootsByDistro,
+  type AgentBackendMode,
+  type InteropVisibilityMode,
+  type NetworkIsolationMode,
+  type PolicyPathPreset,
+  type PolicyPosture,
+  type SecurityPosturePreset,
+  type SessionSandboxMode,
+  type SocketIsolationMode,
+  type WslPolicyState,
+} from "./policy-core.js";
 import { DEFAULT_WSL_PATH, runCapture } from "./wsl.js";
 import { findRowDeep } from "./yaml-scan.js";
 
-/** Socket masking mode on `wsl-shell`, `wsl-fs`, and `fs-routing`. */
-export type SocketIsolationMode = "off" | "session-bus" | "strict";
-/** Interop visibility mode on `wsl-shell`, `wsl-fs`, and `fs-routing`. */
-export type InteropVisibilityMode = "visible" | "masked" | "disabled";
-/** Network namespace mode on `wsl-shell`. */
-export type NetworkIsolationMode = "inherit" | "none";
-/** Per-session systemd scope isolation mode on `wsl-shell` and `wsl-fs`. */
-export type SessionSandboxMode = "auto" | "true" | "false";
-/** Resident execution backend mode on `wsl-shell`. */
-export type AgentBackendMode = "auto" | "native" | "shell";
-/** Derived security posture summary for UI cards. */
-export type PolicyPosture = "standard" | "balanced" | "strict" | "custom";
-
-/** Normalized security and writable-cache policy managed by the WSL panel. */
-export interface WslPolicyState {
-  /** Target WSL distro override (`""` auto, `"default"`, or distro name). */
-  distro: string;
-  /** Session-scoped systemd sandbox mode across `wsl-shell` and `wsl-fs`. */
-  sessionSandbox: SessionSandboxMode;
-  /** Session-runtime agent backend mode on `wsl-shell`. */
-  agentBackend: AgentBackendMode;
-  /** Distro directories granted read-write access under `workspace-write`. */
-  writableRoots: string[];
-  /**
-   * Per-distro overrides of {@link writableRoots}: a distro named here grants
-   * exactly that list instead of the shared one, and an empty list grants
-   * nothing extra in it. This is what keeps a cache list written for one
-   * distro from refusing every command in another.
-   */
-  writableRootsByDistro: Record<string, string[]>;
-  /** Distro paths hidden inside confined sessions (`wsl-shell`, `wsl-fs`, `subprocess-wsl`). */
-  denyReads: string[];
-  /** Host/user/container socket masking stance. */
-  socketIsolation: SocketIsolationMode;
-  /** WSL interop transport visibility inside `bwrap`. */
-  interopVisibility: InteropVisibilityMode;
-  /** Whether `/mnt` (Windows drives) is shadowed by an empty tmpfs inside `bwrap`. */
-  maskWindowsDrive: boolean;
-  /** Whether network namespace isolation (`--unshare-net`) is enabled on `wsl-shell`. */
-  networkIsolation: NetworkIsolationMode;
-}
-
-/** Curated preset definition for a toolchain cache or credential group. */
-export interface PolicyPathPreset {
-  readonly id: string;
-  readonly paths: readonly string[];
-}
-
-/** Security preset values excluding per-machine `writableRoots` and `denyReads`. */
-export interface SecurityPosturePreset {
-  readonly socketIsolation: SocketIsolationMode;
-  readonly interopVisibility: InteropVisibilityMode;
-  readonly maskWindowsDrive: boolean;
-  readonly networkIsolation: NetworkIsolationMode;
-}
+export {
+  DEFAULT_POLICY,
+  DENY_READS_PRESETS,
+  SECURITY_POSTURES,
+  TOOLCHAIN_CACHE_PRESETS,
+  clonePolicy,
+  derivePosture,
+};
+export type {
+  AgentBackendMode,
+  InteropVisibilityMode,
+  NetworkIsolationMode,
+  PolicyPathPreset,
+  PolicyPosture,
+  SecurityPosturePreset,
+  SessionSandboxMode,
+  SocketIsolationMode,
+  WslPolicyState,
+};
 
 /** Result of reading the effective policy from a profile's `cordis.patch.yml`. */
 export interface PolicyInspection {
@@ -110,63 +92,6 @@ export interface EnsureWritableRootsResult {
   readonly existing: string[];
   readonly rejected: Array<{ path: string; reason: string }>;
 }
-
-/** Shipped defaults when no profile patch overrides policy keys. */
-export const DEFAULT_POLICY: WslPolicyState = Object.freeze({
-  distro: "",
-  sessionSandbox: "auto",
-  agentBackend: "auto",
-  writableRoots: [],
-  writableRootsByDistro: Object.freeze({}) as Record<string, string[]>,
-  denyReads: [],
-  socketIsolation: "off",
-  interopVisibility: "visible",
-  maskWindowsDrive: false,
-  networkIsolation: "inherit",
-});
-
-/** Named security postures offered in the WSL panel. */
-export const SECURITY_POSTURES: Readonly<Record<"standard" | "balanced" | "strict", SecurityPosturePreset>> = Object.freeze({
-  standard: Object.freeze({
-    socketIsolation: "off",
-    interopVisibility: "visible",
-    maskWindowsDrive: false,
-    networkIsolation: "inherit",
-  }),
-  balanced: Object.freeze({
-    socketIsolation: "session-bus",
-    interopVisibility: "visible",
-    maskWindowsDrive: false,
-    networkIsolation: "inherit",
-  }),
-  strict: Object.freeze({
-    socketIsolation: "strict",
-    interopVisibility: "masked",
-    maskWindowsDrive: true,
-    networkIsolation: "inherit",
-  }),
-});
-
-/** Common Linux toolchain cache presets toggled from the WSL panel. */
-export const TOOLCHAIN_CACHE_PRESETS: readonly PolicyPathPreset[] = Object.freeze([
-  Object.freeze({ id: "npm", paths: Object.freeze(["~/.npm"]) }),
-  Object.freeze({ id: "pnpm", paths: Object.freeze(["~/.local/share/pnpm"]) }),
-  Object.freeze({ id: "yarn", paths: Object.freeze(["~/.cache/yarn"]) }),
-  Object.freeze({ id: "cargo", paths: Object.freeze(["~/.cargo/registry", "~/.cargo/git"]) }),
-  Object.freeze({ id: "cache", paths: Object.freeze(["~/.cache"]) }),
-  Object.freeze({ id: "go", paths: Object.freeze(["~/go/pkg/mod"]) }),
-]);
-
-/** Common sensitive credential path presets for `denyReads`. */
-export const DENY_READS_PRESETS: readonly PolicyPathPreset[] = Object.freeze([
-  Object.freeze({ id: "ssh", paths: Object.freeze(["~/.ssh"]) }),
-  Object.freeze({ id: "aws", paths: Object.freeze(["~/.aws"]) }),
-  Object.freeze({ id: "gnupg", paths: Object.freeze(["~/.gnupg"]) }),
-  Object.freeze({ id: "gh", paths: Object.freeze(["~/.config/gh"]) }),
-  Object.freeze({ id: "kube", paths: Object.freeze(["~/.kube"]) }),
-  Object.freeze({ id: "docker", paths: Object.freeze(["~/.docker"]) }),
-  Object.freeze({ id: "tokens", paths: Object.freeze(["~/.npmrc", "~/.netrc"]) }),
-]);
 
 const MAX_LIST_ITEMS = 64;
 const MAX_PATH_LENGTH = 512;
@@ -203,42 +128,6 @@ export class PolicyTaggedKeyError extends Error {
     super(message);
     this.name = "PolicyTaggedKeyError";
   }
-}
-
-/** Clone a policy object with fresh arrays. */
-export function clonePolicy(policy: WslPolicyState): WslPolicyState {
-  return {
-    distro: policy.distro,
-    sessionSandbox: policy.sessionSandbox,
-    agentBackend: policy.agentBackend,
-    writableRoots: [...policy.writableRoots],
-    writableRootsByDistro: Object.fromEntries(
-      Object.entries(policy.writableRootsByDistro ?? {}).map(([name, values]) => [name, [...values]]),
-    ),
-    denyReads: [...policy.denyReads],
-    socketIsolation: policy.socketIsolation,
-    interopVisibility: policy.interopVisibility,
-    maskWindowsDrive: policy.maskWindowsDrive,
-    networkIsolation: policy.networkIsolation,
-  };
-}
-
-/**
- * Derive the named security posture matching `policy`, or `"custom"`.
- */
-export function derivePosture(policy: Pick<WslPolicyState, "socketIsolation" | "interopVisibility" | "maskWindowsDrive" | "networkIsolation">): PolicyPosture {
-  for (const name of ["standard", "balanced", "strict"] as const) {
-    const preset = SECURITY_POSTURES[name];
-    if (
-      policy.socketIsolation === preset.socketIsolation
-      && policy.interopVisibility === preset.interopVisibility
-      && policy.maskWindowsDrive === preset.maskWindowsDrive
-      && policy.networkIsolation === preset.networkIsolation
-    ) {
-      return name;
-    }
-  }
-  return "custom";
 }
 
 /**
@@ -379,17 +268,6 @@ function normalizeWritableRootsByDistro(raw: unknown): Record<string, string[]> 
   return result;
 }
 
-/** Whether two per-distro override maps name the same distros and paths. */
-function sameWritableRootsByDistro(a: Record<string, string[]>, b: Record<string, string[]>): boolean {
-  const aKeys = Object.keys(a).sort();
-  const bKeys = Object.keys(b).sort();
-  if (aKeys.length !== bKeys.length) return false;
-  for (const key of aKeys) {
-    if (b[key] === undefined || !sameStringList(a[key] ?? [], b[key] ?? [])) return false;
-  }
-  return true;
-}
-
 function normalizeDistroValue(raw: unknown): string {
   if (raw === undefined) return DEFAULT_POLICY.distro;
   if (typeof raw !== "string") {
@@ -491,14 +369,8 @@ export function extractShippedPresetBlock(shippedSource: string): string {
   return normalized.slice(match.index).replace(/^ {4}/gm, "").replace(/\s+$/u, "");
 }
 
-/** Top-level nested-row ids mistakenly written at root scope. */
-export function findNestedRowIds(text: string): string[] {
-  let doc: YamlDoc;
-  try {
-    doc = parsePatchDocument(text, "Profile cordis.patch.yml");
-  } catch {
-    return [];
-  }
+/** Collect nested-row ids mistakenly written at root scope from an already-parsed document. */
+function nestedRowIdsFromDoc(doc: YamlDoc): string[] {
   const seq = topLevelSeq(doc);
   if (seq === undefined) return [];
   const found: string[] = [];
@@ -510,81 +382,13 @@ export function findNestedRowIds(text: string): string[] {
   return found;
 }
 
-/** One parsed top-level entry from a profile `cordis.patch.yml`. */
-export interface TopLevelPatchEntry {
-  readonly id?: string;
-  readonly raw: string;
-}
-
-/** Parsed representation of a profile `cordis.patch.yml` file. */
-export interface ParsedPatchDocument {
-  readonly preamble: string;
-  readonly entries: TopLevelPatchEntry[];
-}
-
-function extractEntryId(lines: readonly string[]): string | undefined {
-  const first = lines[0] ?? "";
-  const inline = /^-\s*id:\s*(['"]?)([A-Za-z0-9_.-]+)\1\s*(?:#.*)?$/u.exec(first);
-  if (inline?.[2] !== undefined) return inline[2];
-  return undefined;
-}
-
-/**
- * Split a profile `cordis.patch.yml` into leading comments and top-level `- ...`
- * entries without re-serializing unrelated rows.
- *
- * @throws {PolicyPatchFormatError} if non-empty content is not a YAML block sequence.
- */
-export function splitTopLevelPatchEntries(text: string): ParsedPatchDocument {
-  const normalized = text.replace(/\r\n/gu, "\n");
-  const lines = normalized.split("\n");
-  let index = 0;
-  const preambleLines: string[] = [];
-  while (index < lines.length) {
-    const line = lines[index] ?? "";
-    const trimmed = line.trim();
-    if (trimmed.length === 0 || trimmed.startsWith("#")) {
-      preambleLines.push(line);
-      index += 1;
-      continue;
-    }
-    break;
+/** Top-level nested-row ids mistakenly written at root scope. */
+export function findNestedRowIds(text: string): string[] {
+  try {
+    return nestedRowIdsFromDoc(parsePatchDocument(text, "Profile cordis.patch.yml"));
+  } catch {
+    return [];
   }
-  const preamble = preambleLines.join("\n").replace(/\n+$/u, "");
-  if (index >= lines.length) {
-    return { preamble, entries: [] };
-  }
-  const firstBody = (lines[index] ?? "").trim();
-  if (firstBody === "[]") {
-    const rest = lines.slice(index + 1).every((line) => line.trim().length === 0 || line.trim().startsWith("#"));
-    if (rest) return { preamble, entries: [] };
-  }
-  if (!/^-\s+/u.test(lines[index] ?? "")) {
-    throw new PolicyPatchFormatError("Profile cordis.patch.yml is not a top-level YAML block list; edit it manually");
-  }
-
-  const entries: TopLevelPatchEntry[] = [];
-  let current: string[] = [];
-  for (; index < lines.length; index += 1) {
-    const line = lines[index] ?? "";
-    if (/^-\s+/u.test(line)) {
-      if (current.length > 0) {
-        const trimmedEntry = current.join("\n").replace(/\n+$/u, "");
-        entries.push({ id: extractEntryId(trimmedEntry.split("\n")), raw: trimmedEntry });
-      }
-      current = [line];
-      continue;
-    }
-    if (line.length > 0 && !line.startsWith(" ") && !line.startsWith("#")) {
-      throw new PolicyPatchFormatError("Profile cordis.patch.yml contains non-sequence top-level content; edit it manually");
-    }
-    current.push(line);
-  }
-  if (current.length > 0) {
-    const trimmedEntry = current.join("\n").replace(/\n+$/u, "");
-    entries.push({ id: extractEntryId(trimmedEntry.split("\n")), raw: trimmedEntry });
-  }
-  return { preamble, entries };
 }
 
 type YamlDoc = ReturnType<typeof parseDocument>;
@@ -900,7 +704,7 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
     };
   }
 
-  const nestedIds = findNestedRowIds(existingPatchText);
+  const nestedIds = nestedRowIdsFromDoc(doc);
   const presetRow = findTopLevelRow(doc, "preset-wsl");
   const routingRow = findTopLevelRow(doc, "fs-routing");
   const subprocessRow = findTopLevelRow(doc, "subprocess-wsl");
@@ -1377,26 +1181,6 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
  */
 export function removePolicyFromPatch(shippedSource: string, existingPatchText: string): string {
   return mergePolicyIntoPatch(shippedSource, existingPatchText, DEFAULT_POLICY);
-}
-
-/**
- * Atomically write updated patch YAML in the same directory so `renameSync`
- * cannot fail with `EXDEV`. Removes temporary files if writing fails.
- */
-export function writePatchFileAtomic(patchPath: string, content: string): void {
-  mkdirSync(dirname(patchPath), { recursive: true });
-  const tempPath = `${patchPath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  try {
-    writeFileSync(tempPath, content, "utf8");
-    renameSync(tempPath, patchPath);
-  } catch (error) {
-    try {
-      if (existsSync(tempPath)) rmSync(tempPath, { force: true });
-    } catch {
-      // Best-effort temp cleanup.
-    }
-    throw error;
-  }
 }
 
 /**

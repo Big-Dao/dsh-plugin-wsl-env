@@ -1,0 +1,51 @@
+name: Setup Node and pnpm
+description: Enable corepack pnpm, set up Node.js with optional pnpm store caching, and optionally install locked dependencies.
+
+inputs:
+  node-version:
+    description: Node.js version passed to actions/setup-node
+    required: false
+    default: "24"
+  cache:
+    description: Cache mode passed to actions/setup-node (set empty string to disable)
+    required: false
+    default: "pnpm"
+  cache-dependency-path:
+    description: Optional lockfile path passed to actions/setup-node
+    required: false
+    default: ""
+  registry-url:
+    description: Optional npm registry URL passed to actions/setup-node
+    required: false
+    default: ""
+  install:
+    description: Whether to run frozen-lockfile pnpm install ("true" or "false")
+    required: false
+    default: "true"
+  working-directory:
+    description: Working directory for pnpm install
+    required: false
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    # corepack runs BEFORE setup-node so the action's pnpm cache can resolve
+    # `pnpm store path` (and again in its post phase).
+    - name: Enable pnpm via corepack
+      shell: bash
+      run: corepack enable pnpm
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+        registry-url: ${{ inputs.registry-url }}
+    # pnpm 11.7's lockfile supply-chain re-verification ignores
+    # minimumReleaseAgeExclude entries (see pnpm-workspace.yaml); the flag is
+    # the documented remedy for freshly-pinned sub-24h releases.
+    - name: Install dependencies
+      if: ${{ inputs.install == 'true' }}
+      working-directory: ${{ inputs.working-directory }}
+      shell: bash
+      run: pnpm install --frozen-lockfile --config.minimum-release-age=0

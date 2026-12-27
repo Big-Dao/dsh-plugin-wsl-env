@@ -91,7 +91,7 @@ provider 由本插件接管的内置工具，以及只读写会话日志与内�
   界面显示为「标准模式（WSL）」，是新建 WSL 工作区的默认模式，也是一次性 Layer A
   迁移的目标。它基于 0.4.0-rc.1 standard，启用 bound `tool-bash`、禁用
   `tool-pwsh`，不含插件 `wsl-shell` / `wsl-fs` / doctor 行，仍需要官方 exec-host
-  bundle。`examples/layer-b-preset.cordis.patch.yml` 仅作说明。
+  bundle。
 - **Layer B 模式**（`examples/exec-host-wsl.cordis.patch.yml` 的 New Session
   主机选择）是官方 execution-host 路径；0.4.0-rc.1 需先把
   `@deepseek-ai/dsh-client-ui-exec-host` 加入 `dsh.profile.bundles`，再由

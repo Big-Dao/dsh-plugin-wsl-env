@@ -22,6 +22,7 @@ import vm from "node:vm";
 import { OPEN_IN_APP_PATH } from "../lib/open-in-app.js";
 import { en, zh } from "../client/catalogs.js";
 import { extractCopyableCommand } from "../client/shared.js";
+import { createHookRuntime } from "./react-hook-runtime.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WSL = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
@@ -318,92 +319,6 @@ const texts = (node) => {
   if (typeof node === "string") return [node];
   if (Array.isArray(node)) return node.flatMap(texts);
   return texts(node.props?.children);
-};
-
-/**
- * Compare a hook's dependency list the way React does.
- * @param {readonly any[] | undefined} previous - the previous list.
- * @param {readonly any[]} next - the current list.
- */
-const sameDeps = (previous, next) => Array.isArray(previous) && previous.length === next.length
-  && previous.every((value, index) => Object.is(value, next[index]));
-
-/**
- * A minimal hooks runtime: state slots and passive effects, with a signal the
- * mount helper uses to rerender. Enough to drive the reminder's real state
- * machine without shipping a renderer.
- * @param {() => void} onChange - called when a state slot changes.
- */
-const createHookRuntime = (onChange) => {
-  /** @type {any[]} */
-  const hooks = [];
-  let cursor = 0;
-  /** @type {Array<{ index: number, run: () => any, cleanup?: () => void }>} */
-  let pending = [];
-  /** @param {any} initial */
-  const useState = (initial) => {
-    const index = cursor;
-    cursor += 1;
-    if (hooks[index] === undefined) {
-      hooks[index] = { value: typeof initial === "function" ? initial() : initial };
-    }
-    const slot = hooks[index];
-    return [slot.value, (/** @type {any} */ next) => {
-      const value = typeof next === "function" ? next(slot.value) : next;
-      if (Object.is(value, slot.value)) return;
-      slot.value = value;
-      onChange();
-    }];
-  };
-  /**
-   * @param {() => any} run
-   * @param {readonly any[]} [deps]
-   */
-  const useEffect = (run, deps) => {
-    const index = cursor;
-    cursor += 1;
-    const previous = hooks[index];
-    const changed = previous === undefined || deps === undefined || !sameDeps(previous.deps, deps);
-    if (!changed) return;
-    pending.push({
-      index,
-      run,
-      ...(previous?.cleanup === undefined ? {} : { cleanup: previous.cleanup }),
-    });
-    hooks[index] = { deps };
-  };
-  /**
-   * A persistent ref slot, the way React keeps one across renders.
-   * @param {any} initial - the initial current value.
-   * @returns {{ current: any }} the ref object.
-   */
-  const useRef = (initial) => {
-    const index = cursor;
-    cursor += 1;
-    if (hooks[index] === undefined) hooks[index] = { current: initial };
-    return hooks[index];
-  };
-  return {
-    useState,
-    useEffect,
-    useRef,
-    begin() {
-      cursor = 0;
-      pending = [];
-    },
-    commit() {
-      for (const effect of pending) {
-        if (typeof effect.cleanup === "function") effect.cleanup();
-        const cleanup = effect.run();
-        hooks[effect.index].cleanup = typeof cleanup === "function" ? cleanup : undefined;
-      }
-    },
-    unmount() {
-      for (const slot of hooks) {
-        if (typeof slot.cleanup === "function") slot.cleanup();
-      }
-    },
-  };
 };
 
 /**

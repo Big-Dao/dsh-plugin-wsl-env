@@ -96,18 +96,6 @@ export const styles = {
   accessBannerTitle: { fontWeight: 600 },
   accessBannerText: { opacity: 0.85, wordBreak: "break-word" },
   accessBannerActions: { flex: "none", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" },
-  accessBadge: {
-    display: "inline-flex",
-    alignItems: "center",
-    padding: "1px 8px",
-    borderRadius: 999,
-    fontSize: 11,
-    border: "1px solid rgba(224, 176, 74, 0.55)",
-    background: "rgba(224, 176, 74, 0.12)",
-    color: "#e0b04a",
-    whiteSpace: "nowrap",
-    cursor: "default",
-  },
   modeBadge: { display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" },
   modeChip: {
     display: "inline-flex",

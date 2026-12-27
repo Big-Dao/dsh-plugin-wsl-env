@@ -3,121 +3,18 @@
  * and hidden denyReads policy management (`/api/wsl-env/policy`).
  */
 
+import {
+  DEFAULT_POLICY,
+  DENY_READS_PRESETS,
+  SECURITY_POSTURES,
+  TOOLCHAIN_CACHE_PRESETS,
+  clonePolicy,
+  derivePosture,
+  effectiveMaskWindowsDrive,
+  sameWritableRootsByDistro,
+} from "../lib/policy-core.js";
 import { messageOf, policyRequest } from "./shared.js";
 import { styles } from "./ui.js";
-
-/** @type {ReadonlyArray<{ id: string, paths: readonly string[] }>} */
-const FALLBACK_CACHE_PRESETS = [
-  { id: "npm", paths: ["~/.npm"] },
-  { id: "pnpm", paths: ["~/.local/share/pnpm"] },
-  { id: "yarn", paths: ["~/.cache/yarn"] },
-  { id: "cargo", paths: ["~/.cargo/registry", "~/.cargo/git"] },
-  { id: "cache", paths: ["~/.cache"] },
-  { id: "go", paths: ["~/go/pkg/mod"] },
-];
-
-/** @type {ReadonlyArray<{ id: string, paths: readonly string[] }>} */
-const FALLBACK_DENY_PRESETS = [
-  { id: "ssh", paths: ["~/.ssh"] },
-  { id: "aws", paths: ["~/.aws"] },
-  { id: "gnupg", paths: ["~/.gnupg"] },
-  { id: "gh", paths: ["~/.config/gh"] },
-  { id: "kube", paths: ["~/.kube"] },
-  { id: "docker", paths: ["~/.docker"] },
-  { id: "tokens", paths: ["~/.npmrc", "~/.netrc"] },
-];
-
-/** @type {Readonly<Record<"standard" | "balanced" | "strict", { socketIsolation: WslPolicyState["socketIsolation"], interopVisibility: WslPolicyState["interopVisibility"], maskWindowsDrive: boolean, networkIsolation: WslPolicyState["networkIsolation"] }>>} */
-const FALLBACK_POSTURES = {
-  standard: { socketIsolation: "off", interopVisibility: "visible", maskWindowsDrive: false, networkIsolation: "inherit" },
-  balanced: { socketIsolation: "session-bus", interopVisibility: "visible", maskWindowsDrive: false, networkIsolation: "inherit" },
-  strict: { socketIsolation: "strict", interopVisibility: "masked", maskWindowsDrive: true, networkIsolation: "inherit" },
-};
-
-/** @type {WslPolicyState} */
-const EMPTY_POLICY = {
-  distro: "",
-  sessionSandbox: "auto",
-  agentBackend: "auto",
-  writableRoots: [],
-  writableRootsByDistro: {},
-  denyReads: [],
-  socketIsolation: "off",
-  interopVisibility: "visible",
-  maskWindowsDrive: false,
-  networkIsolation: "inherit",
-};
-
-/**
- * Clone a policy object with fresh arrays so React state updates stay immutable.
- * @param {Partial<WslPolicyState> | undefined} value - source policy.
- * @returns {WslPolicyState} normalized clone.
- */
-function clonePolicy(value) {
-  return {
-    distro: typeof value?.distro === "string" ? value.distro : "",
-    sessionSandbox: value?.sessionSandbox ?? "auto",
-    agentBackend: value?.agentBackend ?? "auto",
-    writableRoots: Array.isArray(value?.writableRoots) ? [...value.writableRoots] : [],
-    writableRootsByDistro: Object.fromEntries(
-      Object.entries(value?.writableRootsByDistro ?? {}).map(([name, paths]) => [name, Array.isArray(paths) ? [...paths] : []]),
-    ),
-    denyReads: Array.isArray(value?.denyReads) ? [...value.denyReads] : [],
-    socketIsolation: value?.socketIsolation ?? "off",
-    interopVisibility: value?.interopVisibility ?? "visible",
-    maskWindowsDrive: value?.maskWindowsDrive === true,
-    networkIsolation: value?.networkIsolation ?? "inherit",
-  };
-}
-
-/**
- * Mirror `effectiveMaskWindowsDrive` in `src/provider-common.ts`: an explicit
- * `interopVisibility` value wins over the legacy `maskWindowsDrive` boolean.
- * @param {Pick<WslPolicyState, "interopVisibility" | "maskWindowsDrive">} policy - policy fields.
- * @returns {boolean} whether /mnt is hidden inside confined sessions.
- */
-function effectiveMaskWindowsDrive(policy) {
-  if (policy.interopVisibility !== undefined) return policy.interopVisibility !== "visible";
-  return policy.maskWindowsDrive === true;
-}
-
-/**
- * Derive the matching posture name for display pill / active button state.
- * @param {WslPolicyState} policy - active draft or saved policy.
- * @returns {PolicyPosture} posture key.
- */
-function postureOf(policy) {
-  for (const key of /** @type {const} */ (["standard", "balanced", "strict"])) {
-    const preset = FALLBACK_POSTURES[key];
-    if (
-      policy.socketIsolation === preset.socketIsolation
-      && policy.interopVisibility === preset.interopVisibility
-      && policy.maskWindowsDrive === preset.maskWindowsDrive
-      && policy.networkIsolation === preset.networkIsolation
-    ) {
-      return key;
-    }
-  }
-  return "custom";
-}
-
-/**
- * Compare two per-distro override maps by distro and by path order.
- * @param {Record<string, string[]>} a - first map.
- * @param {Record<string, string[]>} b - second map.
- * @returns {boolean} true when they name the same distros and paths.
- */
-function sameRootsByDistro(a, b) {
-  const aKeys = Object.keys(a).sort();
-  const bKeys = Object.keys(b).sort();
-  if (aKeys.length !== bKeys.length) return false;
-  return aKeys.every((key) => {
-    if (!bKeys.includes(key)) return false;
-    const aValues = a[key] ?? [];
-    const bValues = b[key] ?? [];
-    return aValues.length === bValues.length && aValues.every((value, index) => value === bValues[index]);
-  });
-}
 
 /**
  * Compare two policy states field-by-field.
@@ -135,7 +32,7 @@ function samePolicy(a, b) {
     && a.networkIsolation === b.networkIsolation
     && a.writableRoots.length === b.writableRoots.length
     && a.writableRoots.every((v, i) => v === b.writableRoots[i])
-    && sameRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {})
+    && sameWritableRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {})
     && a.denyReads.length === b.denyReads.length
     && a.denyReads.every((v, i) => v === b.denyReads[i]);
 }
@@ -331,12 +228,12 @@ export function createPolicyCard(react, ui) {
    */
   function PolicyCard({ distros, onDirsCreated, t }) {
     const [phase, setPhase] = useState("loading");
-    const [saved, setSaved] = useState(/** @type {WslPolicyState} */ (EMPTY_POLICY));
-    const [draft, setDraft] = useState(/** @type {WslPolicyState} */ (EMPTY_POLICY));
+    const [saved, setSaved] = useState(/** @type {WslPolicyState} */ (DEFAULT_POLICY));
+    const [draft, setDraft] = useState(/** @type {WslPolicyState} */ (DEFAULT_POLICY));
     const [presets, setPresets] = useState({
-      caches: FALLBACK_CACHE_PRESETS,
-      denyReads: FALLBACK_DENY_PRESETS,
-      postures: FALLBACK_POSTURES,
+      caches: TOOLCHAIN_CACHE_PRESETS,
+      denyReads: DENY_READS_PRESETS,
+      postures: SECURITY_POSTURES,
     });
     const [patchPath, setPatchPath] = useState("");
     const [writable, setWritable] = useState(true);
@@ -378,9 +275,9 @@ export function createPolicyCard(react, ui) {
         setDraft(clonePolicy(loaded));
         if (reply.presets) {
           setPresets({
-            caches: Array.isArray(reply.presets.caches) ? reply.presets.caches : FALLBACK_CACHE_PRESETS,
-            denyReads: Array.isArray(reply.presets.denyReads) ? reply.presets.denyReads : FALLBACK_DENY_PRESETS,
-            postures: reply.presets.postures ?? FALLBACK_POSTURES,
+            caches: Array.isArray(reply.presets.caches) ? reply.presets.caches : TOOLCHAIN_CACHE_PRESETS,
+            denyReads: Array.isArray(reply.presets.denyReads) ? reply.presets.denyReads : DENY_READS_PRESETS,
+            postures: reply.presets.postures ?? SECURITY_POSTURES,
           });
         }
         setPatchPath(typeof reply.patchPath === "string" ? reply.patchPath : "");
@@ -449,7 +346,7 @@ export function createPolicyCard(react, ui) {
       setDetecting(false);
     }, [scope, detectDistro]);
 
-    const currentPosture = postureOf(draft);
+    const currentPosture = derivePosture(draft);
     const needsSync = drifts.length > 0 || nestedRowIds.length > 0;
     const dirty = !samePolicy(draft, saved) || needsSync;
     const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
@@ -497,7 +394,7 @@ export function createPolicyCard(react, ui) {
 
     /** @param {"standard" | "balanced" | "strict"} name - selected security posture. */
     const applyPosture = (name) => {
-      const target = presets.postures[name] ?? FALLBACK_POSTURES[name];
+      const target = presets.postures[name] ?? SECURITY_POSTURES[name];
       setDraft((prev) => ({
         ...prev,
         socketIsolation: target.socketIsolation,

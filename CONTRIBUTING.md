@@ -29,7 +29,7 @@ checkout needs one `pnpm install` before the gates pass.
 
 Those pins are deliberate, and they split by role. The `@deepseek-ai/*`
 `devDependencies` stay exact so the gates and the `docs/PEER-PARITY.md` audit
-name one reproducible line (the toolchain deps — typescript, js-yaml,
+name one reproducible line (the toolchain deps — typescript, yaml,
 `@types/*` — ride ranges and move by hand). The `peerDependencies` are floors — `>=` for the `@deepseek-ai/dsh-*`
 packages, caret for `@deepseek-ai/cordis` and `@deepseek-ai/schemastery` — so
 an app that ships a newer harness keeps installing the plugin without waiting

@@ -59,15 +59,14 @@
  * Only `lib/agent-protocol.js` is imported, so the coverage gate is unaffected.
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { encodeExecFrame, encodeFsbFrame, encodeFsFrame, encodeKill, parseAgentLine } from "../lib/agent-protocol.js";
-import { shutdownChild, swallowStdinErrors } from "./child-lifecycle.mjs";
+import { encodeExecFrame, encodeFsbFrame, encodeFsFrame } from "../lib/agent-protocol.js";
+import { AgentWireSession } from "./agent-wire-session.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHELL_AGENT = join(ROOT, "agent", "wsl-agent.sh");
@@ -88,138 +87,8 @@ const CHILD_DRAIN_MS = 4_000;
 const ANSWER_TIMEOUT_MS = 30_000;
 const WARMUP_FRAMES = 20;
 
-/** @typedef {import("../lib/agent-protocol.js").HelloMessage} HelloMessage */
-/** @typedef {{ exitCode: number, stdout: Buffer, stderr: Buffer, truncated: { stdout: boolean, stderr: boolean }, reason?: string }} AgentResult */
-
-/**
- * Minimal stdio driver: the frame codecs and the line parser come from
- * `lib/agent-protocol.js`; this class only keeps the pending map.
- */
-class SoakSession {
-  /**
-   * @param {string} command - executable path.
-   * @param {string[]} args - command arguments.
-   * @param {Record<string, string>} env - isolated environment.
-   */
-  constructor(command, args, env) {
-    this.child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
-    swallowStdinErrors(this.child);
-    this.stderrChunks = /** @type {Buffer[]} */ ([]);
-    this.child.stderr.on("data", (chunk) => this.stderrChunks.push(chunk));
-    /** @type {Map<string, { resolve: (r: AgentResult) => void, reject: (e: Error) => void, ack: () => void }>} */
-    this.pending = new Map();
-    /** Abandoned requests, kept only until their late answer lands: the
-     *  audit must not start while the agent still runs a cancelled frame. */
-    this.late = new Map();
-    /** @type {Array<() => void>} */
-    this.pongWaiters = [];
-    this.lines = createInterface({ input: this.child.stdout });
-    this.hello = /** @type {Promise<HelloMessage>} */ (new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new Error(`agent did not emit HELLO within 5s: ${Buffer.concat(this.stderrChunks).toString("utf8")}`));
-      }, 5_000);
-      timer.unref();
-      this.lines.on("line", (line) => {
-        if (line.startsWith("FSERR|")) {
-          const [, id = "", reason = "", msgB64 = ""] = line.split("|");
-          const entry = this.pending.get(id) ?? this.late.get(id);
-          if (entry === undefined) return;
-          this.pending.delete(id);
-          this.late.delete(id);
-          entry.resolve({ exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(`dsh-fs|${reason}|${msgB64}\n`), truncated: { stdout: false, stderr: false }, reason });
-          return;
-        }
-        const msg = parseAgentLine(line);
-        if (msg === undefined) return;
-        if (msg.type === "hello") {
-          clearTimeout(timer);
-          resolve(msg);
-        } else if (msg.type === "pong") {
-          this.pongWaiters.shift()?.();
-        } else if (msg.type === "ack") {
-          // An abandoned request's ACK is expected noise: nobody waits for it.
-          (this.pending.get(msg.id) ?? this.late.get(msg.id))?.ack();
-        } else if (msg.type === "result" || msg.type === "agentError") {
-          const entry = this.pending.get(msg.id) ?? this.late.get(msg.id);
-          if (entry === undefined) return;
-          this.pending.delete(msg.id);
-          this.late.delete(msg.id);
-          if (msg.type === "result") entry.resolve({ exitCode: msg.exitCode, stdout: msg.stdout, stderr: msg.stderr, truncated: msg.truncated });
-          else entry.reject(new Error(`${msg.reason}: ${msg.message}`));
-        }
-      });
-      this.child.once("error", (err) => { clearTimeout(timer); reject(err); });
-      this.child.once("exit", (code) => {
-        clearTimeout(timer);
-        reject(new Error(`agent exited (${code}) before HELLO`));
-        for (const entry of this.pending.values()) entry.reject(new Error(`agent exited (${code})`));
-        this.pending.clear();
-      });
-    }));
-  }
-
-  /**
-   * @param {number} [timeoutMs]
-   * @returns {Promise<void>}
-   */
-  ping(timeoutMs = 3_000) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("PING timed out")), timeoutMs);
-      timer.unref();
-      this.pongWaiters.push(() => { clearTimeout(timer); resolve(); });
-      this.child.stdin.write("PING\n");
-    });
-  }
-
-  /**
-   * Send one frame; its id is the one the encoded lines carry.
-   * @param {string[]} lines - the encoded frame.
-   * @param {string} id - the frame's request id.
-   * @returns {{ result: Promise<AgentResult>, acked: Promise<void> }}
-   */
-  send(lines, id) {
-    let acked = () => {};
-    const ackedPromise = new Promise((resolve) => { acked = () => resolve(undefined); });
-    const result = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`request ${id} timed out`));
-      }, ANSWER_TIMEOUT_MS);
-      timer.unref();
-      this.pending.set(id, {
-        resolve: (res) => { clearTimeout(timer); resolve(res); },
-        reject: (err) => { clearTimeout(timer); reject(err); },
-        ack: acked,
-      });
-    });
-    this.child.stdin.write(`${lines.join("\n")}\n`);
-    return { result, acked: ackedPromise };
-  }
-
-  /**
-   * Stop reading a request's answer — the AbortSignal shape. Its later RES
-   * is no longer the caller's business; it is still awaited by the flood so
-   * the audit starts only once the agent has finished with the frame.
-   * @param {string} id - the request to abandon.
-   */
-  abandon(id) {
-    const entry = this.pending.get(id);
-    if (entry === undefined) return;
-    this.pending.delete(id);
-    this.late.set(id, entry);
-  }
-
-  /** @param {string} id */
-  kill(id) {
-    this.child.stdin.write(`${encodeKill(id)}\n`);
-  }
-
-  /** Close host-style: SHUTDOWN, then SIGKILL after a grace. @returns {Promise<void>} */
-  async close() {
-    await shutdownChild(this.child, "SHUTDOWN\n", { end: true });
-    this.lines.close();
-  }
-}
+/** @typedef {import("./agent-wire-session.mjs").AgentWireSession} SoakSession */
+/** @typedef {import("./agent-wire-session.mjs").AgentResult} AgentResult */
 
 /**
  * @param {number} pid
@@ -357,7 +226,7 @@ async function flood(session, work, count, offset, kind) {
       // cancelled the way the host does it, and the frames queued behind
       // it must still be answered.
       const id = `x${i}`;
-      const sent = session.send(encodeExecFrame({ id, cwd: work, argv: ["sh", "-c", "sleep 30"] }), id);
+      const sent = session.start(encodeExecFrame({ id, cwd: work, argv: ["sh", "-c", "sleep 30"] }), id);
       checks.push(sent.acked.then(async () => {
         session.abandon(id);
         cancelled += 1;
@@ -381,17 +250,17 @@ async function flood(session, work, count, offset, kind) {
     }
     switch (i % 4) {
       case 0:
-        checks.push(session.send(encodeExecFrame({ id: `e${i}`, cwd: work, argv: ["sh", "-c", `printf 'exec-${i}\\n'`] }), `e${i}`).result.then((r) => {
+        checks.push(session.start(encodeExecFrame({ id: `e${i}`, cwd: work, argv: ["sh", "-c", `printf 'exec-${i}\\n'`] }), `e${i}`).result.then((r) => {
           assert.equal(r.exitCode, 0, `EXEC ${i}`);
           assert.equal(r.stdout.toString(), `exec-${i}\n`);
         }));
         break;
       case 1:
-        checks.push(session.send(encodeFsFrame({ id: `r${i}`, op: "read", args: [seed, "0", "8"] }), `r${i}`).result.then((r) => assert.equal(r.stdout.toString(), "seed-ok\n", `FS read ${i}`)));
-        checks.push(session.send(encodeFsFrame({ id: `l${i}`, op: "list", args: [work] }), `l${i}`).result.then((r) => assert.ok(r.stdout.toString("utf8").includes("seed.txt"), `FS list ${i}`)));
+        checks.push(session.start(encodeFsFrame({ id: `r${i}`, op: "read", args: [seed, "0", "8"] }), `r${i}`).result.then((r) => assert.equal(r.stdout.toString(), "seed-ok\n", `FS read ${i}`)));
+        checks.push(session.start(encodeFsFrame({ id: `l${i}`, op: "list", args: [work] }), `l${i}`).result.then((r) => assert.ok(r.stdout.toString("utf8").includes("seed.txt"), `FS list ${i}`)));
         break;
       case 2:
-        checks.push(session.send(encodeFsbFrame({ id: `b${i}`, ops: [{ op: "stat", args: [seed] }, { op: "read", args: [seed, "0", "7"] }, { op: "list", args: [work] }] }), `b${i}`).result.then((r) => {
+        checks.push(session.start(encodeFsbFrame({ id: `b${i}`, ops: [{ op: "stat", args: [seed] }, { op: "read", args: [seed, "0", "7"] }, { op: "list", args: [work] }] }), `b${i}`).result.then((r) => {
           assert.equal(r.exitCode, 0, `FSB ${i}`);
           const lines = r.stdout.toString("utf8").split("\n").filter((line) => line.length > 0);
           assert.equal(lines.length, 3, `FSB ${i} records`);
@@ -400,17 +269,17 @@ async function flood(session, work, count, offset, kind) {
         break;
       default: {
         const target = join(work, `soak-${i}.tmp`);
-        const write = session.send(encodeFsFrame({ id: `w${i}`, op: "write", args: [target, "644", "no-replace", "-", `payload-${i}`] }), `w${i}`);
+        const write = session.start(encodeFsFrame({ id: `w${i}`, op: "write", args: [target, "644", "no-replace", "-", `payload-${i}`] }), `w${i}`);
         checks.push(write.result.then((r) => {
           assert.equal(r.exitCode, 0, `FS write ${i}: ${r.stderr.toString()}`);
-          return session.send(encodeFsFrame({ id: `d${i}`, op: "delete", args: [target, "-"] }), `d${i}`).result;
+          return session.start(encodeFsFrame({ id: `d${i}`, op: "delete", args: [target, "-"] }), `d${i}`).result;
         }).then((r) => assert.equal(r.exitCode, 0, `FS delete ${i}: ${r.stderr.toString()}`)));
         break;
       }
     }
     if (i % 25 === 24) {
       // In-distro timeout: the agent's own watcher kills the process group.
-      checks.push(session.send(encodeExecFrame({ id: `t${i}`, cwd: work, argv: ["sh", "-c", "sleep 5"], timeoutMs: 500 }), `t${i}`).result.then((r) => assert.notEqual(r.exitCode, 0, `timeout EXEC ${i}`)));
+      checks.push(session.start(encodeExecFrame({ id: `t${i}`, cwd: work, argv: ["sh", "-c", "sleep 5"], timeoutMs: 500 }), `t${i}`).result.then((r) => assert.notEqual(r.exitCode, 0, `timeout EXEC ${i}`)));
     }
   }
   const floodStart = Date.now();
@@ -439,7 +308,7 @@ function soakCase(kind, command, args, canRun, reason) {
     mkdirSync(work);
     writeFileSync(join(work, "seed.txt"), "seed-ok\n");
     const scopesBefore = scopeCount();
-    const start = () => new SoakSession(command, args, { DSH_AGENT_RUN_DIR: runDir });
+    const start = () => new AgentWireSession(command, args, { DSH_AGENT_RUN_DIR: runDir }, { requestTimeoutMs: ANSWER_TIMEOUT_MS });
 
     let session = start();
     try {
@@ -448,7 +317,7 @@ function soakCase(kind, command, args, canRun, reason) {
       assert.equal(session.child.pid, hello.pid, "the HELLO pid is the spawned process");
       // Warm-up: the snapshot copy, the worker re-exec and a request have all
       // happened by now; the fd table is what the resident rests at.
-      for (let i = 0; i < WARMUP_FRAMES; i += 1) await session.send(encodeFsFrame({ id: `warm${i}`, op: "stat", args: [join(work, "seed.txt")] }), `warm${i}`).result;
+      for (let i = 0; i < WARMUP_FRAMES; i += 1) await session.start(encodeFsFrame({ id: `warm${i}`, op: "stat", args: [join(work, "seed.txt")] }), `warm${i}`).result;
       await session.ping();
       const pidBefore = session.child.pid;
       assert.ok(pidBefore !== undefined);

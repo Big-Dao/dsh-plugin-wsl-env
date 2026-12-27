@@ -24,8 +24,8 @@
  *
  * Each `execHosts.define` runner is serialized to the daemon as source, so
  * every runner below is self-contained: nothing outside its own body is in
- * scope remotely. The shared constants are documented once in
- * {@link REMOTE_GIT_INVARIANTS} and spelled out identically in each runner.
+ * scope remotely, and the git guards and inert `core.*` allow-list are spelled
+ * out inline in each runner.
  *
  * @module dsh-plugin-wsl-env/remote-git
  */
@@ -62,28 +62,6 @@ export type RemoteGitSnapshot = zod.infer<typeof snapshotSchema>;
 export type RemoteGitDiff = zod.infer<typeof diffSchema>;
 /** Location of one path in a remote snapshot tree. */
 export type RemoteGitBlobLocation = zod.infer<typeof blobLocationSchema>;
-/**
- * The repository `core.*` settings copied into the private gitdir: each one
- * only changes how work-tree files are read into blobs (mode, symlinks, case,
- * line endings, size thresholds). Nothing here names a program, a path or a
- * hook; `core.bare`, `core.worktree`, `core.hooksPath`, `core.fsmonitor`,
- * `core.excludesfile`, `core.sshcommand`, `core.pager` and every non-`core`
- * section stay out. Exported so tests can pin the allow-list; the runner
- * carries the same list inline.
- */
-export declare const INERT_CORE_KEYS: readonly string[];
-/**
- * The guards every git invocation carries, exported for tests; each runner
- * spells them out inline because it is serialized as source to the daemon.
- */
-export declare const REMOTE_GIT_INVARIANTS: Readonly<{
-    /** `env` assignments before `git`: no system or global config, no prompts, no optional locks. */
-    env: string[];
-    /** `-c` guards after `git`: fsmonitor and hooks off even if some config slipped through. */
-    guards: string[];
-    /** Inert `core.*` keys copied into the private gitdir. */
-    inertCoreKeys: readonly string[];
-}>;
 /** Remote snapshot/diff engine bound to one registered execution host. */
 export declare class RemoteGitSnapshots {
     private readonly handle;

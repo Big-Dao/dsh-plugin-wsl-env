@@ -11,7 +11,7 @@ import { link, lstat, mkdir, readFile, rm, rmdir, writeFile } from "node:fs/prom
 import { isAbsolute, join, posix, relative } from "node:path";
 import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 
-export { defaultRemoteWorkspaceStore, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+export { defaultRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
 /** One planned placeholder for a native WSL project directory. */
 export interface RemoteWorkspaceEntryPlan {
@@ -70,13 +70,6 @@ export function planRemoteWorkspaceEntry(input: { readonly store: string; readon
 /** Result of placeholder creation; `created: false` means an identical entry already existed. */
 export interface RemoteWorkspaceEntryResult extends RemoteWorkspaceEntryPlan { readonly created: boolean }
 
-/**
- * Create the empty local placeholder and marker for one planned remote project.
- * Repeating the same request is idempotent; an id collision with a different
- * mapping is refused without modifying either entry.
- * @param plan - result of {@link planRemoteWorkspaceEntry}.
- * @returns the plan plus whether this call created new storage.
- */
 /**
  * Read the marker at `plan.markerPath`. Returns `false` when absent, `true`
  * when it matches the plan exactly, and throws on any conflicting or corrupt marker.

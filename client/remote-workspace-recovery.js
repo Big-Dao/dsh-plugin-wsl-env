@@ -1,12 +1,7 @@
 /** Pure recovery decisions for the experimental remote-workspace wizard. */
+import { normalize as normalizeRemoteWorkspacePath } from "./shared.js";
 
-/** Normalize a Windows placeholder path for same-workspace lookup.
- * @param {string} path - workspace path from the wizard or workspace snapshot.
- * @returns {string} comparison key.
- */
-export function normalizeRemoteWorkspacePath(path) {
-  return path.trim().replace(/[\\/]+$/u, "").replace(/\//gu, "\\").toLowerCase();
-}
+export { normalizeRemoteWorkspacePath };
 
 /** Find an already registered workspace for the same placeholder or displayed native path.
  * Native paths are not unique across distros (both Fedora and openSUSE can show

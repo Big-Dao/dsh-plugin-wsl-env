@@ -61,28 +61,10 @@ jobs:
         with:
           persist-credentials: false
         if: ${{ matrix.os != 'windows-latest' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
-      # corepack runs BEFORE setup-node so the action's pnpm cache can work:
-      # `cache: "pnpm"` resolves `pnpm store path` when the step runs (and
-      # again in its post phase, saving the store), so pnpm must be on PATH.
-      - run: corepack enable pnpm
-        if: ${{ matrix.os != 'windows-latest' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/setup-pnpm
         if: ${{ matrix.os != 'windows-latest' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
         with:
           node-version: ${{ matrix.node }}
-          cache: "pnpm"
-      # The 0.7.x tests import pinned dev dependencies: the composition and boot
-      # tests run the loader's REAL patch algorithm (`@deepseek-ai/cordis-plugin-include`)
-      # and the fake agent runners exercise the service shapes. `pnpm install
-      # --frozen-lockfile` reproduces the locked tree; the runtime package itself
-      # still ships only its declared runtime dependencies.
-      #
-      # pnpm 11.7's lockfile supply-chain re-verification ignores the
-      # minimumReleaseAgeExclude entries (see release.yml and
-      # pnpm-workspace.yaml's note) — a freshly-pinned peer floor would fail
-      # the install on a sub-24h release. The flag is the documented remedy.
-      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
-        if: ${{ matrix.os != 'windows-latest' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
       - run: pnpm test
         if: ${{ matrix.os != 'windows-latest' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
       # Unit tests compare the WSL presets with a local snapshot; they stayed
@@ -102,18 +84,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # corepack before setup-node: the cache flag below needs pnpm
-      # resolvable (see the test job).
-      - run: corepack enable pnpm
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: "pnpm"
-      # pnpm 11.7's lockfile supply-chain re-verification ignores the
-      # minimumReleaseAgeExclude entries (see release.yml and
-      # pnpm-workspace.yaml's note) — a freshly-pinned peer floor would fail
-      # the install on a sub-24h release. The flag is the documented remedy.
-      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      - uses: ./.github/actions/setup-pnpm
       # The threshold flags need Node >= 22.8, so this runs on one version only.
       # It covers the pure modules. The integration layer (`lib/index.js`) is
       # covered by test/provider.test.mjs; `lib/picker.js`, `lib/auto-preset.js`
@@ -151,12 +122,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: corepack enable pnpm
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: "pnpm"
-      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      - uses: ./.github/actions/setup-pnpm
       # A pull request names its base commit; a push names the commit it
       # replaced; a manual run has neither and judges the tip commit alone.
       - name: Every fix in the range ships a test that was red before it
@@ -174,12 +140,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: corepack enable pnpm
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: "pnpm"
-      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      - uses: ./.github/actions/setup-pnpm
       # Download the browser first, then install shared libraries separately.
       # `--with-deps` chains apt update against every configured repository;
       # a transient third-party repo 403 must not redden the job before a test
@@ -209,7 +170,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # The native agent is a separate codebase (std-only Rust) with its own wire
+  # The native agent is a separate codebase (minimal-dependency Rust) with its own wire
   # behaviour; the plugin's Node suite never compiles it. This job builds the
   # native binary from source, runs its test suite against that build, then runs
   # the same suite against the binary committed in the package — the artifact
@@ -404,12 +365,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: corepack enable pnpm
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: "pnpm"
-      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      - uses: ./.github/actions/setup-pnpm
       - run: docker pull ${{ matrix.image }}
       - run: node test/electron-runtime-container.mjs ${{ matrix.image }}
 
@@ -424,12 +380,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: corepack enable pnpm
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: "pnpm"
-      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      - uses: ./.github/actions/setup-pnpm
       - name: Install bubblewrap
         run: |
           sudo apt-get update
@@ -458,18 +409,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # corepack before setup-node: the cache flag below needs pnpm
-      # resolvable (see the test job).
-      - run: corepack enable pnpm
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: "pnpm"
-      # pnpm 11.7's lockfile supply-chain re-verification ignores the
-      # minimumReleaseAgeExclude entries (see release.yml and
-      # pnpm-workspace.yaml's note) — a freshly-pinned peer floor would fail
-      # the install on a sub-24h release. The flag is the documented remedy.
-      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      - uses: ./.github/actions/setup-pnpm
       # sandbox.sh needs bubblewrap in the default distro but no harness; the
       # rest need the app. A missing prerequisite reports skipped instead of
       # failing: the job's value is on the machines that have the topology.

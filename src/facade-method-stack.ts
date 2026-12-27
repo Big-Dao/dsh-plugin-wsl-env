@@ -51,7 +51,7 @@ const FACADE_METHOD_STACKS_SYMBOL = Symbol.for("dsh-plugin-wsl-env/autoPresetWra
  * @param service - the service, possibly wrapped in one or more Cordis proxies.
  * @returns the raw service object.
  */
-function unwrapCordisTarget(service: object): object {
+export function unwrapCordisTarget(service: object): object {
   let current = service;
   for (let depth = 0; depth < 16; depth += 1) {
     const next = (current as Record<symbol, unknown>)[CORDIS_ORIGINAL_SYMBOL];
@@ -72,8 +72,10 @@ function unwrapCordisTarget(service: object): object {
  * @param facade - the facade service whose method is wrapped.
  * @param method - the method name to wrap.
  * @param run - the wrapper body; receives the next layer and the arguments.
- * @param onStackChange - called with the remaining entry count when the stack
- *   changes (installation and disposal).
+ * @param onStackChange - optional callback invoked with the remaining entry
+ *   count when the stack changes (installation and disposal).
+ * @param stackSymbol - optional `Symbol.for` slot key so callers keep their
+ *   existing HMR stack identity.
  * @returns an idempotent disposer removing only this entry, or undefined when
  *   the method cannot be installed.
  */
@@ -81,19 +83,20 @@ export function installFacadeMethodStacked(
   facade: object,
   method: string,
   run: (this: unknown, next: StackMethod, args: unknown[]) => unknown,
-  onStackChange: (remaining: number) => void,
+  onStackChange?: (remaining: number) => void,
+  stackSymbol: symbol = FACADE_METHOD_STACKS_SYMBOL,
 ): (() => void) | undefined {
   const owner = unwrapCordisTarget(facade);
   const symbolBag = owner as Record<symbol, unknown>;
   const bag = owner as Record<string, unknown>;
   let stacks: Map<string, SeamMethodStack>;
   try {
-    const existing = symbolBag[FACADE_METHOD_STACKS_SYMBOL];
+    const existing = symbolBag[stackSymbol];
     if (existing instanceof Map) {
       stacks = existing as Map<string, SeamMethodStack>;
     } else {
       stacks = new Map<string, SeamMethodStack>();
-      Object.defineProperty(owner, FACADE_METHOD_STACKS_SYMBOL, {
+      Object.defineProperty(owner, stackSymbol, {
         value: stacks,
         enumerable: false,
         configurable: true,
@@ -110,7 +113,7 @@ export function installFacadeMethodStacked(
     const current = bag[method];
     if (typeof current !== "function") {
       if (stacks.size === 0) {
-        try { delete symbolBag[FACADE_METHOD_STACKS_SYMBOL]; } catch { /* ignore */ }
+        try { delete symbolBag[stackSymbol]; } catch { /* ignore */ }
       }
       return undefined;
     }
@@ -136,12 +139,12 @@ export function installFacadeMethodStacked(
     if (index >= 0) activeStack.entries.splice(index, 1);
     if (activeStack.entries.length === 0 && createdStack) stacks.delete(method);
     if (stacks.size === 0) {
-      try { delete symbolBag[FACADE_METHOD_STACKS_SYMBOL]; } catch { /* ignore */ }
+      try { delete symbolBag[stackSymbol]; } catch { /* ignore */ }
     }
     return undefined;
   }
 
-  onStackChange(activeStack.entries.length);
+  onStackChange?.(activeStack.entries.length);
   let disposed = false;
   return () => {
     if (disposed) return;
@@ -162,8 +165,8 @@ export function installFacadeMethodStacked(
       if (activeStack.entries.length === 0) stacks.delete(method);
     }
     if (stacks.size === 0) {
-      try { delete symbolBag[FACADE_METHOD_STACKS_SYMBOL]; } catch { /* ignore */ }
+      try { delete symbolBag[stackSymbol]; } catch { /* ignore */ }
     }
-    onStackChange(activeStack.entries.length);
+    onStackChange?.(activeStack.entries.length);
   };
 }

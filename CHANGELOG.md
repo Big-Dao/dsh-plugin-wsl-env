@@ -2276,7 +2276,7 @@ gate.
   `scripts/profile-preset.mjs`) via `package.json` `"bin"`, added
   `--network-isolation` and `--interop-visibility` to
   `scripts/profile-preset.mjs`, and added
-  [`examples/environment-wsl.cordis.patch.yml`](examples/environment-wsl.cordis.patch.yml)
+  `examples/environment-wsl.cordis.patch.yml`
   as a minimal opt-in template alongside bilingual package keywords.
 - **First-run onboarding & panel actions** (`lib/status.js`, `client/`):
   added a 3-step onboarding card, an empty-distro `wsl --install` guide,

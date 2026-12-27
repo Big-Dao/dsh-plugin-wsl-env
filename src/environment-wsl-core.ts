@@ -19,10 +19,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createRequire } from "node:module";
+import { atomicWriteJson, resolveDshHome } from "./state-io.js";
 import type { ExecHostChannel, ExecHostOpenContext, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import { BOOTSTRAP_RELEASES } from "@deepseek-ai/dsh-exec-host/bootstrap-releases";
 import { pinnedWindowsEnv } from "./agent.js";
@@ -1136,12 +1135,8 @@ export function reportWorkspaceChangesDiagnostic(sessionId: string, stage: strin
   const override = (process.env.DSH_WSL_DIAGNOSTIC_FILE ?? "").trim();
   if (override.length === 0 && typeof process.versions.electron !== "string") return;
   try {
-    const home = (process.env.DSH_HOME ?? "").trim() || join(homedir(), ".dsh");
-    const file = override || join(home, "cache", "dsh-plugin-wsl-env", "workspace-changes-status.json");
-    mkdirSync(dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.tmp`;
-    writeFileSync(temp, JSON.stringify({ version: 1, updatedAt: Date.now(), sessions: workspaceChangesDiagnosticSnapshots() }), "utf8");
-    renameSync(temp, file);
+    const file = override || join(resolveDshHome(), "cache", "dsh-plugin-wsl-env", "workspace-changes-status.json");
+    atomicWriteJson(file, { version: 1, updatedAt: Date.now(), sessions: workspaceChangesDiagnosticSnapshots() }, { pretty: false });
   } catch { /* diagnostics are advisory and never fail a turn */ }
 }
 /** Return latest workspace-changes diagnostics per Session. */
@@ -1834,25 +1829,6 @@ export function defaultStopScope(
 }
 
 /**
- * Resolve the extra roots one confined daemon binds, through the same rules
- * the shell and filesystem rows use (`resolveWritableRoots`): `~` expanded,
- * entries inside the workspace, a temp area or another grant dropped.
- *
- * @param input - configured grants, distro home, distro and workspace root.
- * @returns the effective roots, in deterministic order.
- * @throws {WritableRootError} for a malformed entry.
- */
-export function resolveGrantedWritableRoots(input: {
-  configured?: readonly string[] | undefined;
-  configuredByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
-  home: string;
-  distro: string;
-  workspaceRoot: string;
-}): string[] {
-  return resolveWritableRoots({ configured: input.configured, configuredByDistro: input.configuredByDistro, home: input.home, distro: input.distro, workspaceRoot: input.workspaceRoot });
-}
-
-/**
  * Validate the operator's `readonlySubpaths` for one profile: each must be
  * a physical-looking absolute Linux path inside the workspace or a writable
  * grant. A subpath elsewhere would either be refused by bwrap (missing
@@ -2001,7 +1977,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         // Only a `~` entry needs the distro home; absolute entries need no probe.
         const needsHome = configuredRoots.some((entry) => entry === "~" || entry.startsWith("~/"));
         const distroHome = needsHome ? await getHome() : "";
-        grantedRoots = resolveGrantedWritableRoots({
+        grantedRoots = resolveWritableRoots({
           configured: options.writableRoots,
           configuredByDistro: options.writableRootsByDistro,
           home: distroHome,

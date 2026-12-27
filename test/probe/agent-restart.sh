@@ -30,24 +30,17 @@ OVERLAY="$(write_overlay agent-restart-probe.yml .generated-agent-restart-probe.
   PROBE_UNC "$UNC\\test\\probe\\agent-restart-probe.mjs" \
   REPORT_UNC "$UNC\\test\\probe\\agent-restart-report.txt")"
 
-[ -f "$PROFILE/cordis.patch.yml" ] || { echo "no probe profile at $PROFILE; see the header of test/probe/run.sh" >&2; exit 1; }
-[ -x "$APP/DeepSeek Harness.exe" ] || { echo "no harness at $APP; set DSH_WSL_ENV_APP" >&2; exit 1; }
-
-"$HERE/sync-to-windows.sh"
-
+REPORT="$HERE/agent-restart-report.txt"
 set +e
-env -u DSH_HOME -u DSH_PROFILE -u DSH_PROFILE_DIR -u DSH_SESSION_ID \
-    -u DSH_SHELL -u DSH_WEB_URL -u DSH_WSL_DISTRO -u DSH_WSL_HOME -u DSH_WSL_SHELL \
-    ELECTRON_RUN_AS_NODE=1 \
-    "$APP/DeepSeek Harness.exe" --expose-internals "$CLI" \
-    --profile wslfs --patch "$OVERLAY" --no-open --port 0 >"$LOG" 2>&1
+run_harness_probe "$LOG" "$REPORT" --patch "$OVERLAY"
 STATUS=$?
 set -e
 
-if [ -f "$HERE/agent-restart-report.txt" ]; then
-  cat "$HERE/agent-restart-report.txt"
+if [ -f "$REPORT" ]; then
+  cat "$REPORT"
 else
   echo "no report written; harness log:" >&2
   tail -20 "$LOG" >&2
+  exit 1
 fi
 exit "$STATUS"

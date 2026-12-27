@@ -41,20 +41,12 @@ OVERLAY="$(write_overlay sandbox-shell-probe.yml .generated-sandbox-shell-probe.
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 
-[ -f "$PROFILE/cordis.patch.yml" ] || { echo "no probe profile at $PROFILE; see the header of test/probe/run.sh" >&2; exit 1; }
-[ -x "$APP/DeepSeek Harness.exe" ] || { echo "no harness at $APP; set DSH_WSL_ENV_APP" >&2; exit 1; }
-
-"$HERE/sync-to-windows.sh"
-
+REPORT="$HERE/sandbox-shell-report.txt"
 # The probe exits the process itself with its own status; the inherited POSIX
 # DSH_* facts must not leak into the Windows process, which would read them as
 # bogus paths.
 set +e
-env -u DSH_HOME -u DSH_PROFILE -u DSH_PROFILE_DIR -u DSH_SESSION_ID \
-    -u DSH_SHELL -u DSH_WEB_URL -u DSH_WSL_DISTRO -u DSH_WSL_HOME -u DSH_WSL_SHELL \
-    ELECTRON_RUN_AS_NODE=1 \
-    "$APP/DeepSeek Harness.exe" --expose-internals "$CLI" \
-    --profile wslfs --patch "$OVERLAY" --no-open --port 0 >"$LOG" 2>&1
+run_harness_probe "$LOG" "$REPORT" --patch "$OVERLAY"
 STATUS=$?
 set -e
 
@@ -62,11 +54,12 @@ set -e
 # the terminal (the same reason fs-probe writes fs-probe.txt), so the probe
 # writes its lines beside itself and this script reads them back. The LOG grep
 # stays as the fallback for a run that died before it could write the file.
-if [ -f "$HERE/sandbox-shell-report.txt" ]; then
-  cat "$HERE/sandbox-shell-report.txt"
+if [ -f "$REPORT" ]; then
+  cat "$REPORT"
 else
   echo "no sandbox-shell-report.txt; tail of the harness log:" >&2
   tail -20 "$LOG" >&2 || true
+  exit 1
 fi
 if [ "$STATUS" -ne 0 ]; then
   echo "probe exited $STATUS" >&2

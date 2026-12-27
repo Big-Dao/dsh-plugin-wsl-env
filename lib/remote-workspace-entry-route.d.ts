@@ -1,4 +1,5 @@
 import z from "@deepseek-ai/schemastery";
+import { type RouteContextFace } from "./http-route.js";
 export declare const name = "wsl-remote-workspaces";
 export declare const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 export declare const REMOTE_WORKSPACE_BIND_PATH = "/api/wsl-env/remote-workspaces/bind";
@@ -6,22 +7,6 @@ export declare const REMOTE_WORKSPACE_BROWSE_PATH = "/api/wsl-env/remote-workspa
 export declare const REMOTE_WORKSPACE_PREPARE_PATH = "/api/wsl-env/remote-workspaces/prepare";
 export declare const REMOTE_WORKSPACE_RESOLVE_PATH = "/api/wsl-env/remote-workspaces/resolve";
 export declare const REMOTE_WORKSPACE_RUNTIME_PATH = "/api/wsl-env/remote-workspaces/runtime";
-interface ConnectionRoute {
-    readonly path: string;
-    readonly methods: readonly string[];
-    readonly requestBody: "buffered" | "streaming";
-    readonly fetch: (request: Request) => Promise<Response>;
-}
-interface ContextFace {
-    get?: (name: string) => unknown;
-    inject?: (deps: readonly string[], cb: (scope: ContextFace) => void) => unknown;
-    effect?: (callback: () => () => void, label?: string) => unknown;
-    connection?: {
-        readonly fetch?: {
-            register?: (route: ConnectionRoute) => () => Promise<void> | void;
-        };
-    };
-}
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     remoteWorkspaceStore: z<string, string, "defined">;
     allowedHosts: z<string[], string[], "defined">;
@@ -95,9 +80,8 @@ export declare function createRemoteWorkspaceResolveHandler(options: {
     resolve: (sessionId: string, localPath?: string) => Promise<EntryResolveResult | undefined>;
 }): (request: Request) => Promise<Response>;
 /** Mount the opt-in row when a Host connection exposes the route registry. */
-export declare function apply(ctx: ContextFace, config?: {
+export declare function apply(ctx: RouteContextFace, config?: {
     remoteWorkspaceStore?: string;
     allowedHosts?: string[];
     wslPath?: string;
 }): void;
-export {};

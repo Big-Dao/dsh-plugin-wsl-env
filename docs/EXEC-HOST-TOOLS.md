@@ -108,8 +108,7 @@ and load-order dependencies.
   new WSL workspaces and the target of the one-shot Layer A migration. It
   derives from the 0.4.0-rc.1 standard preset with bound `tool-bash` enabled
   and `tool-pwsh` disabled, and no plugin `wsl-shell`/`wsl-fs`/doctor rows; it
-  still needs the official exec-host bundle. `examples/layer-b-preset.cordis.patch.yml`
-  is explanatory only.
+  still needs the official exec-host bundle.
 - **Layer B mode** (the New Session host option from
   `examples/exec-host-wsl.cordis.patch.yml`) is the official execution-host
   path. On 0.4.0-rc.1 first add `@deepseek-ai/dsh-client-ui-exec-host` to

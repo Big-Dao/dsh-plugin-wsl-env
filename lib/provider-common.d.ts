@@ -93,11 +93,8 @@ export declare function effectiveDenyMasks(options: {
     onSkipped?: (skipped: readonly DenySkipped[]) => void;
     signal?: AbortSignal | undefined;
 }): Promise<DenyMasks>;
-/** Whether confined profiles shadow `/mnt`, with the explicit stance winning. */
-export declare function effectiveMaskWindowsDrive(config: {
-    interopVisibility?: "visible" | "masked" | "disabled";
-    maskWindowsDrive?: boolean;
-}): boolean;
+import { effectiveMaskWindowsDrive } from "./policy-core.js";
+export { effectiveMaskWindowsDrive };
 /**
  * The warning a command row owes at start for its `denyReads` list, or
  * undefined when the list can hold for commands.
@@ -259,4 +256,3 @@ export declare class SessionEndWatch {
     /** Detach the listener and stop the sweep: the provider is going away. */
     dispose(): void;
 }
-export {};

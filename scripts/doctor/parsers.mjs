@@ -9,9 +9,12 @@ import { dirname, join } from "node:path";
 import * as semver from "semver";
 import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import { findPairDeep, findRowItem, scalarText } from "../yaml-scan.mjs";
+import { effectiveMaskWindowsDrive } from "../../lib/policy-core.js";
 import { socketIsolationProbeScript } from "../../lib/socket-isolation.js";
 import { SCOPE_LIVENESS_GREP, USER_MANAGER_GATE, USER_MANAGER_STATES } from "../../lib/session-scope.js";
 import { ROOT } from "./locale.mjs";
+
+export { effectiveMaskWindowsDrive };
 
 /**
  * Quote one value for interpolation into a `sh -c` body: single quotes keep
@@ -36,18 +39,6 @@ export function shQuote(value) {
 // against the lib exports (`src/provider-common.ts`, `src/environment-wsl-core.ts`)
 // to pin them against drift.
 //
-// Inlined from `src/provider-common.ts` `effectiveMaskWindowsDrive`:
-/**
- * Whether confined profiles shadow `/mnt` under this config.
- *
- * @param {{ interopVisibility?: "visible" | "masked" | "disabled", maskWindowsDrive?: boolean }} config - anything carrying the two keys.
- * @returns {boolean} whether confined profiles shadow `/mnt`.
- */
-export function effectiveMaskWindowsDrive(config) {
-  if (config.interopVisibility !== undefined) return config.interopVisibility !== "visible";
-  return config.maskWindowsDrive === true;
-}
-
 // Inlined from `src/environment-wsl-core.ts`:
 /** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
 export const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";

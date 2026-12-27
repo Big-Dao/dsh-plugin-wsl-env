@@ -44,7 +44,7 @@ OVERLAY="$(write_overlay wslfs-probe.yml .generated-wslfs-probe.yml FS_PROBE_UNC
 [ -f "$PROFILE/cordis.patch.yml" ] || { echo "no probe profile at $PROFILE; see the header of $0" >&2; exit 1; }
 [ -x "$APP/DeepSeek Harness.exe" ] || { echo "no harness at $APP; set DSH_WSL_ENV_APP" >&2; exit 1; }
 
-"$HERE/sync-to-windows.sh"
+[ "${WSL_PROBE_SYNCED:-0}" = "1" ] || "$HERE/sync-to-windows.sh"
 REPORT="$HERE/fs-probe.txt"
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT

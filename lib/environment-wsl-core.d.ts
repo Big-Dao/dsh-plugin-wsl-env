@@ -583,22 +583,6 @@ export declare function defaultStopScope({ wslPath, distro, unit }: {
     timeoutMs?: number;
 }): void;
 /**
- * Resolve the extra roots one confined daemon binds, through the same rules
- * the shell and filesystem rows use (`resolveWritableRoots`): `~` expanded,
- * entries inside the workspace, a temp area or another grant dropped.
- *
- * @param input - configured grants, distro home, distro and workspace root.
- * @returns the effective roots, in deterministic order.
- * @throws {WritableRootError} for a malformed entry.
- */
-export declare function resolveGrantedWritableRoots(input: {
-    configured?: readonly string[] | undefined;
-    configuredByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
-    home: string;
-    distro: string;
-    workspaceRoot: string;
-}): string[];
-/**
  * Validate the operator's `readonlySubpaths` for one profile: each must be
  * a physical-looking absolute Linux path inside the workspace or a writable
  * grant. A subpath elsewhere would either be refused by bwrap (missing

@@ -72,6 +72,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
 import ts from "typescript";
+import { barePackageName } from "./peer-graph.mjs";
 import { compareVersions } from "./doctor.mjs";
 import { parityDiffs, parsePatch, pinnedLine } from "./preset-sync.mjs";
 
@@ -221,14 +222,7 @@ export const REVIEWED_UPGRADE_GUIDES = new Set([
  * @param {string} specifier - loader row `name` value.
  * @returns {string} bare npm package name.
  */
-export function packageNameOf(specifier) {
-  if (specifier.startsWith("@")) {
-    const parts = specifier.split("/");
-    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : specifier;
-  }
-  const slash = specifier.indexOf("/");
-  return slash === -1 ? specifier : specifier.slice(0, slash);
-}
+export const packageNameOf = barePackageName;
 
 /**
  * Pick the TypeScript parser mode from a source file extension.

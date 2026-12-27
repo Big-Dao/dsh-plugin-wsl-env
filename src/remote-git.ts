@@ -24,8 +24,8 @@
  *
  * Each `execHosts.define` runner is serialized to the daemon as source, so
  * every runner below is self-contained: nothing outside its own body is in
- * scope remotely. The shared constants are documented once in
- * {@link REMOTE_GIT_INVARIANTS} and spelled out identically in each runner.
+ * scope remotely, and the git guards and inert `core.*` allow-list are spelled
+ * out inline in each runner.
  *
  * @module dsh-plugin-wsl-env/remote-git
  */
@@ -68,33 +68,6 @@ export type RemoteGitDiff = zod.infer<typeof diffSchema>;
 
 /** Location of one path in a remote snapshot tree. */
 export type RemoteGitBlobLocation = zod.infer<typeof blobLocationSchema>;
-
-/**
- * The repository `core.*` settings copied into the private gitdir: each one
- * only changes how work-tree files are read into blobs (mode, symlinks, case,
- * line endings, size thresholds). Nothing here names a program, a path or a
- * hook; `core.bare`, `core.worktree`, `core.hooksPath`, `core.fsmonitor`,
- * `core.excludesfile`, `core.sshcommand`, `core.pager` and every non-`core`
- * section stay out. Exported so tests can pin the allow-list; the runner
- * carries the same list inline.
- */
-export const INERT_CORE_KEYS: readonly string[] = Object.freeze([
-  "core.filemode", "core.symlinks", "core.ignorecase", "core.precomposeunicode", "core.autocrlf", "core.eol",
-  "core.safecrlf", "core.quotepath", "core.checkroundtrip", "core.bigfilethreshold",
-]);
-
-/**
- * The guards every git invocation carries, exported for tests; each runner
- * spells them out inline because it is serialized as source to the daemon.
- */
-export const REMOTE_GIT_INVARIANTS = Object.freeze({
-  /** `env` assignments before `git`: no system or global config, no prompts, no optional locks. */
-  env: ["GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"],
-  /** `-c` guards after `git`: fsmonitor and hooks off even if some config slipped through. */
-  guards: ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"],
-  /** Inert `core.*` keys copied into the private gitdir. */
-  inertCoreKeys: INERT_CORE_KEYS,
-});
 
 /** Remote snapshot/diff engine bound to one registered execution host. */
 export class RemoteGitSnapshots {

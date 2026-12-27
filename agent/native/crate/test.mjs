@@ -445,7 +445,7 @@ await check("the hinted read opens non-blocking and judges the opened fd", async
   // blocking streaming open.
   const source = readFileSync(join(repo, "agent", "native", "crate", "src", "main.rs"), "utf8");
   const readBody = source.slice(source.indexOf('"read" => {'), source.indexOf('"write" => {'));
-  assert.match(readBody, /custom_flags\(if enforce_regular \{ OFlags::NONBLOCK\.bits\(\) as i32 \} else \{ 0 \}\)/, "hinted and deadline-carrying reads open non-blocking");
+  assert.match(readBody, /custom_flags\(if enforce_regular \{ libc::O_NONBLOCK \} else \{ 0 \}\)/, "hinted and deadline-carrying reads open non-blocking");
   assert.match(readBody, /file\s*\.\s*metadata\(\)/, "the type is judged on the opened fd");
 });
 

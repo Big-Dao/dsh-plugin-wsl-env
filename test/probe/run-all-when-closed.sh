@@ -18,7 +18,7 @@
 # --include-fs also runs run.sh, the filesystem-mutation probe (the slowest,
 # and the one that needs the throwaway wslfs profile set up per its header).
 # Without it: the fast behavioural set — the SUITE array below is the
-# authoritative list (18 names plus run.sh under --include-fs). native-session.sh needs
+# authoritative list (22 names plus run.sh under --include-fs). native-session.sh needs
 # the packaged native binary and exercises its own session scope (the app may
 # be running; the probe releases the scope it creates).
 
@@ -203,6 +203,15 @@ if [ "${WSL_PROBE_SKIP_WAIT:-}" != "1" ]; then
   done
 fi
 echo "harness closed at $(date), starting the suite" >&2
+
+if [ -z "${WSL_PROBE_SUITE:-}" ] && [ "${WSL_PROBE_SKIP_WAIT:-}" != "1" ] && [ -x "$HERE/sync-to-windows.sh" ]; then
+  if "$HERE/sync-to-windows.sh" >>"$LOG" 2>&1; then
+    export WSL_PROBE_SYNCED=1
+  else
+    echo "sync-to-windows.sh failed before suite start; see $LOG" >&2
+    finish
+  fi
+fi
 
 for probe in "${SUITE[@]}"; do
   # A probe may declare its prerequisite as a machine-readable header line

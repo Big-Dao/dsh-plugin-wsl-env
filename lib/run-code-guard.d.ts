@@ -1,10 +1,11 @@
 /**
  * Fail-closed guard for Host-only tools (`run_code`, `lsp`, `document_convert`,
  * `document_recalculate`, `load_workspace_dependencies`) in remote workspaces,
- * plus `host: "independent"` promotion for `present`, `document_render`, and
- * the persistent terminal tools (`terminal_*`, `user_terminal_*`) on WSL
- * execution hosts. Non-WSL execution hosts (`ssh-*`) still deny those tools in
- * `tools/pre-execute`.
+ * plus `host: "independent"` promotion for `present`, `document_render`,
+ * the persistent terminal tools (`terminal_*`, `user_terminal_*`), and the
+ * official built-in Timeline tools (`timeline_*`) on WSL execution hosts.
+ * Non-WSL execution hosts (`ssh-*`) still deny promoted tools in
+ * `tools/pre-execute` until upstream declares `host: "independent"`.
  *
  * Until the PTC program itself can run inside the execution host, allowing
  * `run_code` from a remote placeholder session would execute model-authored
@@ -35,15 +36,25 @@ export declare const REMOTE_LOCAL_ONLY_TOOLS: ReadonlySet<string>;
  */
 export declare const WSL_BRIDGED_TERMINAL_TOOLS: ReadonlySet<string>;
 /**
+ * Official built-in `@deepseek-ai/dsh-timeline` tools that only read/write
+ * session-log and in-memory projection state (no host filesystem access) yet
+ * omit `ToolDefinition.host` upstream. Bridged on WSL execution hosts until
+ * upstream declares `host: "independent"`.
+ */
+export declare const WSL_BRIDGED_TIMELINE_TOOLS: ReadonlySet<string>;
+/**
  * Tools bridged to `host: "independent"` on WSL execution hosts (`present` and
  * `document_render` read through routed `ctx.fs`; terminal tools run through
- * routed `subprocess-wsl` / `sandbox-wsl`).
+ * routed `subprocess-wsl` / `sandbox-wsl`; official Timeline tools touch only
+ * session-log and in-memory projection state).
  */
 export declare const WSL_BRIDGED_HOST_INDEPENDENT_TOOLS: ReadonlySet<string>;
 /** Options for {@link promoteToolDefinition}. */
 export interface PromoteToolOptions {
     /** Rewrite `terminal_open` arguments before forwarding to the original `execute`. */
     wrapTerminalOpen?: (args: unknown, exec: unknown) => unknown;
+    /** Tracks definitions whose `host: "independent"` was added by this guard (not declared natively upstream). */
+    promotedHostDefs?: WeakSet<object>;
 }
 /**
  * Clone a bridged tool definition with `host: "independent"` while preserving

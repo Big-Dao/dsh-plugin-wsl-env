@@ -73,6 +73,9 @@ export const DISTRO_GIT_SENTINEL = "/usr/bin/git";
 /** Discovery flags print absolute paths — the caller resolves them. */
 const DISCOVERY_FLAGS = ["--show-toplevel", "--absolute-git-dir", "--git-path"];
 
+/** Discovery flags routed and translated when `forceDiscovery` is set (Layer B placeholders). */
+const FORCED_DISCOVERY_FLAGS = [...DISCOVERY_FLAGS, "--git-common-dir", "--git-dir"];
+
 /**
  * Whether a spawn's program is git.
  *
@@ -94,6 +97,17 @@ export function isGitProgram(program: unknown): boolean {
  */
 function namesDiscoveryPaths(argv: readonly unknown[]): boolean {
   return argv.some((arg) => typeof arg === "string" && DISCOVERY_FLAGS.includes(arg));
+}
+
+/**
+ * Whether a forced (Layer B placeholder) git argv carries any discovery flag
+ * whose Linux output lines must be translated to WSL UNC paths.
+ *
+ * @param argv - the spawn's argv; `argv[0]` is the program.
+ * @returns true when stdout carries absolute paths to translate.
+ */
+function namesForcedDiscoveryPaths(argv: readonly unknown[]): boolean {
+  return argv.some((arg) => typeof arg === "string" && FORCED_DISCOVERY_FLAGS.includes(arg));
 }
 
 /**
@@ -169,10 +183,11 @@ export function translateGitEnv(
  *   git launch (non-git programs, host directories, and the absolute-output
  *   discovery flags all keep the shipped spawn).
  */
-export function gitSpawnRewrite({ argv, cwd, wslPath }: { argv?: readonly string[], cwd?: string, wslPath: string }): { distro: string, linuxCwd: string, gitArgv: string[], wslArgv: string[], discovery?: boolean } | undefined {
+export function gitSpawnRewrite({ argv, cwd, wslPath, forceDiscovery }: { argv?: readonly string[], cwd?: string, wslPath: string, forceDiscovery?: boolean }): { distro: string, linuxCwd: string, gitArgv: string[], wslArgv: string[], discovery?: boolean } | undefined {
   if (!Array.isArray(argv) || !isGitProgram(argv[0])) return undefined;
   const sentinel = argv[0] === DISTRO_GIT_SENTINEL;
-  if (namesDiscoveryPaths(argv) && !sentinel) return undefined;
+  const forced = forceDiscovery === true;
+  if (namesDiscoveryPaths(argv) && !sentinel && !forced) return undefined;
   const named = uncToPosix(cwd);
   if (named === undefined) return undefined;
   const linuxCwd = named.linuxPath.length > 0 ? named.linuxPath : "/";
@@ -182,7 +197,7 @@ export function gitSpawnRewrite({ argv, cwd, wslPath }: { argv?: readonly string
     linuxCwd,
     gitArgv,
     wslArgv: [wslPath, "-d", named.distro, "--cd", linuxCwd, "--exec", ...gitArgv],
-    discovery: sentinel && namesDiscoveryPaths(argv),
+    discovery: (sentinel && namesDiscoveryPaths(argv)) || (forced && namesForcedDiscoveryPaths(argv)),
   };
 }
 

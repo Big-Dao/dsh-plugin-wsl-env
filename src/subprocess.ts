@@ -98,7 +98,7 @@ import z from "@deepseek-ai/schemastery";
 import { LocalSubprocessRuntime } from "@deepseek-ai/dsh-subprocess-local";
 import type { Context } from "@deepseek-ai/cordis";
 import type { SubprocessCollect, SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from "@deepseek-ai/dsh-subprocess";
-import { isPosixAbsolute, toLinuxPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
+import { isPosixAbsolute, isWslUnc, posixToUnc, toLinuxPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
 import { DEFAULT_WSL_PATH, defaultDistro, raceProbeAbort, runCapture, wslEnvValue, wslTerminalArgv } from "./wsl.js";
 import { validateDenyReadsConfig } from "./deny-reads.js";
 import { inspectSearchArgv, isSearchProgram, searchArgv, searchSpawnRewrite } from "./search-route.js";
@@ -813,6 +813,22 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
   }
 
   /**
+   * Resolve a Layer B WSL placeholder cwd to its real WSL UNC path so
+   * `sandboxSpawnRewrite` and `gitSpawnRewrite` route `client-ui-forge` and
+   * other host-plane git/sandbox spawns into the distro. Non-WSL placeholders
+   * (`ssh-*`) and unreadable markers return undefined safely.
+   */
+  private remotePlaceholderUncCwd(cwd: string | undefined): string | undefined {
+    if (typeof cwd !== "string" || cwd.length === 0 || isWslUnc(cwd)) return undefined;
+    try {
+      const target = this.remoteTerminalTarget(cwd);
+      return target === undefined ? undefined : posixToUnc(target.distro, target.linuxCwd);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Open one host-side process, rewriting three kinds of distro launches into
    * the distro while passing every other request through to `super.spawn`:
    *
@@ -833,14 +849,16 @@ export class WslSubprocessRuntime extends LocalSubprocessRuntime {
    * @returns the execution handle.
    */
   spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
-    const sandbox = sandboxSpawnRewrite({ argv: spec.argv, cwd: spec.cwd, wslPath: this.config.wslPath, env: spec.env });
+    const placeholderUncCwd = this.remotePlaceholderUncCwd(spec.cwd);
+    const effectiveCwd = placeholderUncCwd ?? spec.cwd;
+    const sandbox = sandboxSpawnRewrite({ argv: spec.argv, cwd: effectiveCwd, wslPath: this.config.wslPath, env: spec.env });
     if (sandbox !== undefined) {
-      this.refuseForeignPinnedDistro(sandbox.distro, spec.cwd);
+      this.refuseForeignPinnedDistro(sandbox.distro, effectiveCwd);
       return this.spawnSandboxed(sandbox, spec);
     }
-    const gitRewrite = gitSpawnRewrite({ argv: spec.argv, cwd: spec.cwd, wslPath: this.config.wslPath });
+    const gitRewrite = gitSpawnRewrite({ argv: spec.argv, cwd: effectiveCwd, wslPath: this.config.wslPath, forceDiscovery: placeholderUncCwd !== undefined });
     if (gitRewrite !== undefined) {
-      this.refuseForeignPinnedDistro(gitRewrite.distro, spec.cwd);
+      this.refuseForeignPinnedDistro(gitRewrite.distro, effectiveCwd);
       refuseControlChannel(spec);
       // The snapshot environment (GIT_INDEX_FILE / GIT_OBJECT_DIRECTORY /
       // GIT_ALTERNATE_OBJECT_DIRECTORIES and the git hygiene flags) is

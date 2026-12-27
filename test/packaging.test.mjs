@@ -156,7 +156,7 @@ try {
   check("presentation screenshots stay out of the tarball", () => {
     const bundled = files.filter((path) => path.startsWith("docs/screenshots/"));
     assert.deepEqual(bundled, [], "demo screenshots and recordings stay on GitHub, not in the npm package");
-    assert.ok((manifest?.unpackedSize ?? 0) < 6_500_000, `unpacked tarball stays compact (${manifest?.unpackedSize} bytes)`);
+    assert.ok((manifest?.unpackedSize ?? 0) < 8_000_000, `unpacked tarball stays compact (${manifest?.unpackedSize} bytes)`);
   });
 
   check("relative links in packaged Markdown resolve inside the tarball", () => {

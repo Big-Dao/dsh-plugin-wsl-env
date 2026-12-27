@@ -2439,7 +2439,7 @@ test("the installed display adapter maps remote snapshots and rewrites Open in a
     assert.deepEqual(result.stat, { path: "/home/you/project/src/app.ts", absolutePath: "/home/you/project/src/app.ts", kind: "file" });
     assert.deepEqual(result.read, { path: "/home/you/project/README.md", text: "hello" });
     const resolves = result.fetches.filter((/** @type {any} */ entry) => entry.url === "/api/wsl-env/remote-workspaces/resolve");
-    assert.ok(resolves.length >= 2, "the session and workspace snapshots both resolved their mappings");
+    assert.equal(resolves.length, 1, "session and workspace sharing one placeholder deduplicate into a single /resolve lookup");
   } finally {
     await page.close();
   }
@@ -2760,6 +2760,175 @@ test("the browser display adapter handles WorkspaceLocation, hostId passthrough,
     assert.deepEqual(result.envFrames, [{ kind: "change", change: { path: "/home/you/project/envelope.txt", absolutePath: "/home/you/project/envelope.txt" } }]);
     const baseFileCall = result.calls.find((/** @type {any} */ call) => call.method === "readBytes" && call.path?.path === "");
     assert.equal(baseFileCall?.rest?.[0]?.baseFile, `${REMOTE_PLACEHOLDER}\\README.md`);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser display adapter maps 0.4.0 environments, checkResources, unavailableDirectories, and updateEnvironment", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: [],
+      remoteEntry: true,
+      resolveMode: "delay",
+      resolveDelayMs: 25,
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+      environmentsSnapshot: [],
+      unavailableSnapshot: [REMOTE_CWD, REMOTE_PLACEHOLDER, "C:\\missing\\win", 123],
+    });
+    const result = await page.evaluate(async (placeholder) => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const services = e2e.getServices();
+      const ws = services.workspaces;
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      let envTicks = 0;
+      let unavailTicks = 0;
+      const unsubEnv = ws.environments.subscribe(() => { envTicks += 1; });
+      const unsubUnavail = ws.unavailableDirectories.subscribe(() => { unavailTicks += 1; });
+      e2e.setEnvironments([{ environmentId: "e1", resources: [{ kind: "dir", path: placeholder }] }, null]);
+      // Trigger mapping via environments snapshot, then checkResources while in flight.
+      ws.environments.getSnapshot();
+      await ws.checkResources([{ kind: "dir", path: "/home/you/project" }, { kind: "dir", path: "C:\\other" }]);
+      await wait(10);
+      const envs = ws.environments.getSnapshot();
+      const envsCached = ws.environments.getSnapshot() === envs;
+      const unavail = [...ws.unavailableDirectories.getSnapshot()];
+      const unavailCached = ws.unavailableDirectories.getSnapshot() === ws.unavailableDirectories.getSnapshot();
+      const updated = await ws.updateEnvironment("e1", [
+        { kind: "dir", path: "/home/you/project" },
+        { kind: "dir", path: "/home/you/project/sub" },
+      ]);
+      const checkedResources = e2e.records.checkedResources.slice();
+      const updatedEnvironments = e2e.records.updatedEnvironments.slice();
+      unsubEnv();
+      unsubUnavail();
+      return { envTicks, unavailTicks, envs, envsCached, unavail, unavailCached, updated, checkedResources, updatedEnvironments };
+    }, REMOTE_PLACEHOLDER);
+    assert.ok(result.envTicks >= 1 && result.unavailTicks >= 1);
+    assert.deepEqual(result.envs, [{ environmentId: "e1", resources: [{ kind: "dir", path: REMOTE_CWD }] }, null]);
+    assert.equal(result.envsCached, true);
+    assert.deepEqual(result.unavail, [REMOTE_CWD, "C:\\missing\\win", 123]);
+    assert.equal(result.unavailCached, true);
+    assert.deepEqual(result.checkedResources, [[{ kind: "dir", path: REMOTE_PLACEHOLDER }, { kind: "dir", path: "C:\\other" }]]);
+    assert.deepEqual(result.updatedEnvironments, [{
+      environmentId: "e1",
+      resources: [{ kind: "dir", path: REMOTE_PLACEHOLDER }, { kind: "dir", path: `${REMOTE_PLACEHOLDER}\\sub` }],
+    }]);
+    assert.deepEqual(result.updated, {
+      environmentId: "e1",
+      resources: [{ kind: "dir", path: REMOTE_CWD }, { kind: "dir", path: `${REMOTE_CWD}/sub` }],
+    });
+
+    // Cover non-Array / non-Set / null-update passthrough branches and dispose restoration cleanly.
+    await render(page, {
+      slots: [],
+      remoteEntry: true,
+      environmentsSnapshot: null,
+      unavailableSnapshot: ["C:\\plain"],
+      updateEnvironmentRaw: null,
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+    });
+    const passthrough = await page.evaluate(async () => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const ws = e2e.getServices().workspaces;
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      e2e.getServices().sessions.list.getSnapshot();
+      await wait(15);
+      const envs = ws.environments.getSnapshot();
+      const unavail = [...ws.unavailableDirectories.getSnapshot()];
+      const updated = await ws.updateEnvironment("e1", [null, { kind: "dir" }, { kind: "dir", path: "C:\\plain" }]);
+      // Drop the resolved mapping by passing a stale non-matching array via non-object check.
+      return { envs, unavail, updated };
+    });
+    assert.equal(passthrough.envs, null);
+    assert.deepEqual(passthrough.unavail, ["C:\\plain"]);
+    assert.equal(passthrough.updated, null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the sidebar workspace list survives a 60-workspace/80-session burst and pre-subscribed ProjectRow sees zero +1 mismatch", async () => {
+  const page = await open();
+  /** @type {string[]} */
+  const pageErrors = [];
+  /** @type {string[]} */
+  const react185Errors = [];
+  page.on("pageerror", (error) => { pageErrors.push(String(error?.message ?? error)); });
+  page.on("console", (msg) => {
+    if (msg.type() === "error" && /Minified React error #185|Maximum update depth/u.test(msg.text())) {
+      react185Errors.push(msg.text());
+    }
+  });
+  try {
+    const placeholderFor = (/** @type {number} */ i) =>
+      `C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\${i.toString(16).padStart(16, "0")}\\proj-${i}`;
+    /** @type {Record<string, string>} */
+    const resolveMap = {};
+    /** @type {Array<{ workspaceId: string, path: string, title: string, defaultEnvironmentId: string, sessionIds: string[] }>} */
+    const items = [];
+    /** @type {Array<{ environmentId: string, resources: Array<{ kind: string, path: string }> }>} */
+    const environmentsSnapshot = [];
+    /** @type {Record<string, { sessionId: string, cwd: string }>} */
+    const sessions = {};
+    for (let i = 0; i < 60; i += 1) {
+      const rootIdx = i % 15;
+      const p = placeholderFor(rootIdx);
+      resolveMap[p] = `/home/you/proj-${rootIdx}`;
+      items.push({ workspaceId: `w-${i}`, path: p, title: `proj-${i}`, defaultEnvironmentId: `e-${i}`, sessionIds: [`s-${i}`] });
+      environmentsSnapshot.push({ environmentId: `e-${i}`, resources: [{ kind: "dir", path: p }] });
+    }
+    for (let s = 0; s < 80; s += 1) {
+      const rootIdx = s % 15;
+      sessions[`s-${s}`] = { sessionId: `s-${s}`, cwd: placeholderFor(rootIdx) };
+    }
+    await render(page, {
+      slots: [],
+      remoteEntry: true,
+      sidebarWorkspaces: true,
+      resolveDelayMs: 5,
+      resolveMap,
+      workspaceSnapshot: { phase: "ready", items },
+      environmentsSnapshot,
+      unavailableSnapshot: ["/home/you/proj-0"],
+      sessions,
+      activeSessionId: "s-0",
+    });
+    await page.waitForFunction(() => {
+      const doc = /** @type {any} */ (globalThis).document;
+      const rows = [...doc.querySelectorAll('[data-row-key^="workspace:"]')];
+      const probe = doc.querySelector("[data-project-row-probe]");
+      return rows.length === 60
+        && rows.every((el) => String(el.getAttribute("data-path") ?? "").startsWith("/home/you/proj-"))
+        && probe?.getAttribute("data-cwd") === "/home/you/proj-0"
+        && probe?.getAttribute("data-extra-count") === "0"
+        && probe?.getAttribute("data-unavailable") === "false";
+    }, undefined, { timeout: 10000 });
+    await page.waitForTimeout(100);
+    const result = await page.evaluate(() => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const doc = /** @type {any} */ (globalThis).document;
+      const probe = doc.querySelector("[data-project-row-probe]");
+      return {
+        wsRowCount: doc.querySelectorAll('[data-row-key^="workspace:"]').length,
+        crashedCount: doc.querySelectorAll("[data-slot-crashed]").length,
+        stats: e2e.sidebarStats,
+        projectRow: {
+          cwd: probe?.getAttribute("data-cwd"),
+          extraCount: probe?.getAttribute("data-extra-count"),
+          unavailable: probe?.getAttribute("data-unavailable"),
+        },
+        resolveCount: e2e.records.fetches.filter((/** @type {any} */ f) => f.url === "/api/wsl-env/remote-workspaces/resolve").length,
+      };
+    });
+    assert.deepEqual(pageErrors, [], "no uncaught pageerror");
+    assert.deepEqual(react185Errors, [], "no React #185 / maximum update depth error");
+    assert.equal(result.crashedCount, 0, "sidebar ErrorBoundary stayed healthy");
+    assert.equal(result.stats.crashed, null);
+    assert.equal(result.wsRowCount, 60, "all 60 Layer B workspaces remain visible");
+    assert.ok(result.stats.browserRenders <= 25, `expected bounded WorkspaceBrowser renders (<= 25), got ${result.stats.browserRenders}`);
+    assert.deepEqual(result.projectRow, { cwd: "/home/you/proj-0", extraCount: "0", unavailable: "false" });
   } finally {
     await page.close();
   }

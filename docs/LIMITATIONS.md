@@ -784,6 +784,15 @@ directories proceed.
     `wsl.exe` + `bwrap` confinement (unconfined under `danger-full-access`),
     and POSIX `cwd` values passed to `terminal_open` translate to placeholder-
     relative or WSL UNC paths (non-WSL `ssh-*` execution hosts remain refused);
+  - Official built-in `timeline_*` tools (`timeline_tree` / `timeline_tasks` /
+    `timeline_pull` / `timeline_read` / `timeline_reply`) only read/write
+    session-log and in-memory projection state without touching the host
+    filesystem; until upstream declares `host: "independent"`, `run-code-guard`
+    temporarily promotes them to `host: "independent"` on WSL execution hosts
+    and wraps `ToolsService.selectBaseRoot` to cover pre-loaded global
+    `timeline_*` and `terminal_*`/`user_terminal_*` registrations (non-WSL
+    `ssh-*` stays denied, and the guard steps back automatically once upstream
+    declares `host`);
   - The sidebar policy card syncs all 8 shared keys to
     `environment-wsl-config`, and the `execHosts.define()` wrapper restores
     `additionalWritableRoots` (distro toolchain caches and linked-worktree

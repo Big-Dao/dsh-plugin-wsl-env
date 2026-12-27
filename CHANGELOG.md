@@ -16,6 +16,15 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Bridge official `@deepseek-ai/dsh-timeline` tools (`timeline_*`) on Layer B WSL execution hosts and fix pre-load promotion order.**
+  Upstream `dsh-timeline` omits `ToolDefinition.host` on `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, and `timeline_reply`, so Layer B sessions refused them with `HOST_UNSUPPORTED` while `allowTodo: false` also masked `todo_write`. `src/run-code-guard.ts` now promotes those 5 session-log-only built-in tools to `host: "independent"` on WSL execution hosts (keeping non-WSL `ssh-*` denied and stepping back automatically once upstream declares `host`), wraps `ToolsService.selectBaseRoot` (seam #30) so pre-loaded global `timeline_*` and `terminal_*`/`user_terminal_*` tools are promoted regardless of load order without double-wrapping `terminal_open`, and updates `EXEC_HOST_TOOLS_NOTE` in `src/cwd-prompt.ts`.
+- **Fix both Session-panel Environment warnings on Layer B WSL workspaces.**
+  `client/remote-workspace-display.js` now translates `workspaces.environments`, `workspaces.checkResources`, `workspaces.unavailableDirectories`, and `workspaces.updateEnvironment` alongside `sessions.list` and `workspaces.list` (removing the false `不可用` badge and ghost `+1` folder count introduced by DSH 0.4.0's multi-folder environment comparison). `src/subprocess.ts` and `src/git-route.ts` now resolve Layer B placeholder `cwd` values to WSL UNC for `sandboxSpawnRewrite` and `gitSpawnRewrite` (with `forceDiscovery: true` translating `--show-toplevel`, `--git-common-dir`, `--git-dir`, `--absolute-git-dir`, and `--git-path`), fixing `client-ui-forge` "无法读取 Git 信息" under `workspace-write`, `read-only`, and `danger-full-access`.
+- **Fix sidebar workspace React `#185` crash and residual `+1` folder mismatch in `ProjectRow`.**
+  `client/remote-workspace-display.js` now tracks independent snapshot versions and subscriber buckets for `sessions.list`, `workspaces.list`, `workspaces.environments`, and `workspaces.unavailableDirectories`, deduplicates placeholder `/resolve` lookups by `localPath.toLowerCase()`, and coalesces subscriber notifications on a single re-entrancy-safe microtask so resolving dozens of Layer B sessions for known placeholders never invalidates `workspaces.list.items` or triggers React 19 `Minified React error #185` in `WorkspaceBrowser`. Flushing now also wakes pre-existing `ClientWorkspaceModel.listeners` / `unavailableListeners` and triggers an initial `environments.getSnapshot()` probe so `ui-session-panel` mirrors subscribed before adapter install stay aligned with POSIX paths (no residual `+1`). Added regression gates in `test/remote-workspace-display.test.mjs`, `test/browser/e2e.test.mjs` (60-workspace/80-session React burst + pre-subscribed `ProjectRow`), and `test/probe/web-ui-smoke.mjs` (`sidebar-workspaces`).
+
 ### Changed
 
 - **DSH `0.4.0-rc.1` compatibility line (covering `0.4.0-alpha.3` and `0.4.0-rc.1`).**

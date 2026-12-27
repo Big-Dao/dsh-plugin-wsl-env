@@ -638,6 +638,7 @@ test("web-ui-smoke helpers extract web URL, parse args, and format reports", () 
   assert.match(smokeSource, /name:\s*"policy-card"/);
   assert.match(smokeSource, /name:\s*"policy-save"/);
   assert.match(smokeSource, /name:\s*"remote-workspace-flow"/);
+  assert.match(smokeSource, /name:\s*"sidebar-workspaces"/);
   // Since 0.4.0-alpha.1 the remote flow is the official exec-host "Add a
   // folder on another machine" action; the plugin's own "Remote WSL" page is
   // a fallback the probe no longer drives.

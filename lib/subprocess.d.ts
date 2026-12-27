@@ -426,6 +426,13 @@ export declare class WslSubprocessRuntime extends LocalSubprocessRuntime {
      */
     private sandboxOneShotEnv;
     /**
+     * Resolve a Layer B WSL placeholder cwd to its real WSL UNC path so
+     * `sandboxSpawnRewrite` and `gitSpawnRewrite` route `client-ui-forge` and
+     * other host-plane git/sandbox spawns into the distro. Non-WSL placeholders
+     * (`ssh-*`) and unreadable markers return undefined safely.
+     */
+    private remotePlaceholderUncCwd;
+    /**
      * Open one host-side process, rewriting three kinds of distro launches into
      * the distro while passing every other request through to `super.spawn`:
      *

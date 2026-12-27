@@ -123,10 +123,11 @@ export declare function translateGitEnv(env: Record<string, string | undefined> 
  *   git launch (non-git programs, host directories, and the absolute-output
  *   discovery flags all keep the shipped spawn).
  */
-export declare function gitSpawnRewrite({ argv, cwd, wslPath }: {
+export declare function gitSpawnRewrite({ argv, cwd, wslPath, forceDiscovery }: {
     argv?: readonly string[];
     cwd?: string;
     wslPath: string;
+    forceDiscovery?: boolean;
 }): {
     distro: string;
     linuxCwd: string;

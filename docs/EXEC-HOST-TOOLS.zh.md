@@ -46,6 +46,7 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 | `pwsh`（WSL preset 已禁用） | `HOST_UNSUPPORTED` |
 | `load_workspace_dependencies`（Desktop 工具挂载时） | `HOST_UNSUPPORTED`；返回的是 Windows 本机内置运行时，不适合 WSL 执行主机 |
 | `terminal_*`、`user_terminal_*`（上游同样未声明 `host`） | 可用：桥接为 `host: 'independent'`，经路由后的 `subprocess-wsl` / `sandbox-wsl` 运行 |
+| `timeline_*`（`@deepseek-ai/dsh-timeline`，上游同样未声明 `host`） | 可用：`run-code-guard` 在 WSL 执行主机上将其提升为 `host: 'independent'`（含加载前已全局注册的条目，经 `ToolsService.selectBaseRoot` 覆盖）；非 WSL `ssh-*` 继续拒绝，上游补齐 `host: 'independent'` 后自动退让 |
 
 `run_code` 在上游声明了 `host: 'bound'`，但只要工作区是 Layer B 占位目录或选中了 WSL
 执行主机，`run-code-guard` 就会拒绝调用它：程序会在 Windows 宿主上运行，而其中嵌套
@@ -67,7 +68,8 @@ preset 挂载的 `plugin_manager` 就没有声明 `host`。
 
 `dsh-plugin-wsl-env` 刻意不把第三方工具硬编码或自动提升为 `host: 'independent'`
 （不同于 `present`、`document_render` 与 `terminal_*` / `user_terminal_*` 这些底层
-provider 由本插件接管的内置工具），因为第三方工具可能直接访问 Windows 宿主文件系统
+provider 由本插件接管的内置工具，以及只读写会话日志与内存投影、不触达宿主文件系统的官方内置
+`timeline_*` 工具），因为第三方工具可能直接访问 Windows 宿主文件系统
 而绕过 WSL 隔离，且硬编码会引入脆弱的跨插件耦合与加载顺序依赖。
 
 - **给第三方插件作者**：
@@ -97,8 +99,9 @@ provider 由本插件接管的内置工具），因为第三方工具可能直�
   independent 工具，适合 read/write/edit/bash/glob/grep/run_code 的主力循环。
 - 两者可以同时挂载，但 Session 仍要打开 WSL 工作区，`preset-wsl` 才会选中同一
   发行版；选主机不会移动本地工作区，也不会让仅本地工具回退到 Layer A。
-- 本插件只给底层 provider 由自己接管并路由进发行版的工具声明 `host: 'independent'`
-  （`present`、`document_render` 与持久终端工具），不提升其他任何工具：第三方工具
+- 本插件只给底层 provider 由自己接管并路由进发行版的工具（`present`、`document_render`
+  与持久终端工具），以及只读写会话日志与内存投影的官方内置 `timeline_*` 工具声明
+  `host: 'independent'`，不提升其他任何工具：第三方工具
   在它所属的插件声明 `host` 之前不进入 Layer B，内置仅本地工具要么在上游获得
   `host: 'bound'`，要么就不进入 Layer B。
 - 在 0.3.0-rc.4 的旧式主机选择下，`exec-host-workspace-guard` 行要求受限 WSL

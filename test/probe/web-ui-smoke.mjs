@@ -487,6 +487,20 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
       results.push({ name: "picker-dialog", ok: false, detail: "skipped because add-workspace button was unavailable" });
     }
 
+    const assertSidebarWorkspacesHealthy = async (/** @type {boolean} */ requireRows) => {
+      const header = page.locator("[data-sidebar-workspace-header]").first();
+      await header.waitFor({ state: "visible", timeout: timeoutMs });
+      const listArea = page.locator("[data-sidebar-list-area]").first();
+      await listArea.waitFor({ state: "visible", timeout: timeoutMs });
+      const crashed = await page.locator("[data-slot-crashed]").count();
+      if (crashed > 0) throw new Error(`found ${crashed} crashed slot boundary element(s)`);
+      const reactCrash = consoleErrors.find((text) => /Minified React error #185|slot entry crashed in 'sidebar\.workspaces'/u.test(text));
+      if (reactCrash !== undefined) throw new Error(`sidebar workspace crash detected: ${reactCrash}`);
+      const wsRows = await page.locator('[data-row-key^="workspace:"]').count();
+      if (requireRows && wsRows === 0) throw new Error("expected at least 1 rendered workspace row after remote-workspace-flow");
+      return wsRows;
+    };
+
     if (remoteWorkspace) {
       try {
         // The picker check above leaves its dialog open; the remote flow needs a clean page.
@@ -580,6 +594,13 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
         const evidence = await collectConnectFailureEvidence(page);
         results.push({ name: "remote-workspace-flow", ok: false, detail: `${messageOf(error)}${evidence}` });
       }
+    }
+
+    try {
+      const wsRows = await assertSidebarWorkspacesHealthy(remoteWorkspace);
+      results.push({ name: "sidebar-workspaces", ok: true, detail: `sidebar header/list healthy, 0 crashed slots, ${wsRows} workspace row(s)` });
+    } catch (error) {
+      results.push({ name: "sidebar-workspaces", ok: false, detail: messageOf(error) });
     }
 
     results.push({

@@ -365,3 +365,310 @@ test("0.4.0-alpha.2 WorkspaceLocation, search, baseFile, envelopes, and hostId p
     globalThis.fetch = previous;
   }
 });
+
+test("0.4.0 workspaces.environments, checkResources, unavailableDirectories, and updateEnvironment stay in POSIX coordinates", async () => {
+  const local = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const remote = "/home/you/proj";
+  const otherWin = "C:\\other\\missing";
+  const sessionSnap = { byId: { s1: { cwd: local } }, projectionsBySession: {} };
+  const sessions = { list: { getSnapshot: () => sessionSnap, subscribe: () => () => {} } };
+  let envSnap = [{ environmentId: "e1", resources: [{ kind: "dir", path: local }] }];
+  let unavailSnap = new Set([remote]);
+  /** @type {Set<() => void>} */
+  const envListeners = new Set();
+  /** @type {Set<() => void>} */
+  const unavailListeners = new Set();
+  /** @type {unknown[]} */
+  const checked = [];
+  /** @type {unknown[]} */
+  const updatedCalls = [];
+  const workspaces = {
+    list: { getSnapshot: () => ({ items: [] }), subscribe: () => () => {} },
+    environments: {
+      getSnapshot: () => envSnap,
+      subscribe: (/** @type {() => void} */ fn) => { envListeners.add(fn); return () => envListeners.delete(fn); },
+    },
+    unavailableDirectories: {
+      getSnapshot: () => unavailSnap,
+      subscribe: (/** @type {() => void} */ fn) => { unavailListeners.add(fn); return () => unavailListeners.delete(fn); },
+    },
+    async checkResources(/** @type {unknown} */ resources) {
+      checked.push(resources);
+      return true;
+    },
+    async updateEnvironment(/** @type {string} */ environmentId, /** @type {unknown} */ resources) {
+      updatedCalls.push({ environmentId, resources });
+      return { environmentId, resources };
+    },
+  };
+  const origEnvGet = workspaces.environments.getSnapshot;
+  const origUnavailGet = workspaces.unavailableDirectories.getSnapshot;
+  const origCheck = workspaces.checkResources;
+  const origUpdate = workspaces.updateEnvironment;
+  const files = { stat: async (/** @type {string} */ _sessionId, /** @type {string} */ _target) => ({ ok: true }) };
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = /** @type {any} */ (async (/** @type {any} */ _url, /** @type {any} */ init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return new Response(JSON.stringify({ sessionId: body.sessionId, localPath: local, remoteCwd: remote, host: "wsl-ubuntu" }), {
+      headers: { "content-type": "application/json" },
+    });
+  });
+  let envNotified = 0;
+  let unavailNotified = 0;
+  const undo = installRemoteWorkspaceDisplay(/** @type {any} */ ({
+    get: (/** @type {string} */ name) => name === "sessions" ? sessions : name === "remote:workspaceFiles" ? files : name === "workspaces" ? workspaces : undefined,
+  }));
+  const unsubEnv = workspaces.environments.subscribe(() => { envNotified += 1; });
+  const unsubUnavail = workspaces.unavailableDirectories.subscribe(() => { unavailNotified += 1; });
+  try {
+    // Trigger initial async resolve via sessions + environments snapshots, and call checkResources while in flight.
+    sessions.list.getSnapshot();
+    workspaces.environments.getSnapshot();
+    const checkPromise = workspaces.checkResources([{ kind: "dir", path: remote }, { kind: "dir", path: otherWin }]);
+    await checkPromise;
+    assert.deepEqual(checked, [[{ kind: "dir", path: local }, { kind: "dir", path: otherWin }]]);
+    assert.ok(envNotified >= 1 && unavailNotified >= 1, "mapping resolution wakes both environment and unavailable subscribers");
+
+    // Environments snapshot translates placeholder -> POSIX (deduplicating with session cwd) and is referentially stable.
+    const mappedEnvs = workspaces.environments.getSnapshot();
+    assert.deepEqual(mappedEnvs, [{ environmentId: "e1", resources: [{ kind: "dir", path: remote }] }]);
+    assert.equal(workspaces.environments.getSnapshot(), mappedEnvs, "cached environments snapshot keeps identity");
+    assert.equal(workspaces.environments.getSnapshot()[0]?.resources[0]?.path, sessions.list.getSnapshot().byId.s1.cwd);
+
+    // Pre-mapping stale POSIX entry is dropped when placeholder itself is healthy.
+    const staleDropped = workspaces.unavailableDirectories.getSnapshot();
+    assert.equal(staleDropped.size, 0);
+    assert.equal(workspaces.unavailableDirectories.getSnapshot(), staleDropped, "cached unavailable set keeps identity");
+
+    // Unavailable placeholder maps to POSIX while ordinary Windows missing path stays intact.
+    unavailSnap = new Set([local.toLowerCase(), otherWin]);
+    const mappedUnavail = workspaces.unavailableDirectories.getSnapshot();
+    assert.deepEqual([...mappedUnavail].sort(), [otherWin, remote].sort());
+
+    // updateEnvironment round-trips POSIX -> placeholder -> POSIX.
+    const updated = await workspaces.updateEnvironment("e1", [{ kind: "dir", path: remote }, { kind: "dir", path: `${remote}/extra` }]);
+    assert.deepEqual(updatedCalls, [{
+      environmentId: "e1",
+      resources: [{ kind: "dir", path: local }, { kind: "dir", path: `${local}\\extra` }],
+    }]);
+    assert.deepEqual(updated, {
+      environmentId: "e1",
+      resources: [{ kind: "dir", path: remote }, { kind: "dir", path: `${remote}/extra` }],
+    });
+  } finally {
+    unsubEnv();
+    unsubUnavail();
+    undo();
+    globalThis.fetch = prevFetch;
+  }
+  assert.equal(workspaces.environments.getSnapshot, origEnvGet);
+  assert.equal(workspaces.unavailableDirectories.getSnapshot, origUnavailGet);
+  assert.equal(workspaces.checkResources, origCheck);
+  assert.equal(workspaces.updateEnvironment, origUpdate);
+});
+
+test("Gate A: resolving 60 workspaces, 60 envs, and 120 sessions sharing 15 placeholders deduplicates fetches and keeps workspaces.list stable", async () => {
+  const placeholderFor = (/** @type {number} */ i) =>
+    `C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\${i.toString(16).padStart(16, "0")}\\proj-${i}`;
+  const remoteFor = (/** @type {number} */ i) => `/home/you/proj-${i}`;
+  /** @type {Array<{ workspaceId: string, path: string, defaultEnvironmentId: string, sessionIds: string[] }>} */
+  const wsItems = [];
+  /** @type {Array<{ environmentId: string, resources: Array<{ kind: string, path: string }> }>} */
+  const envItems = [];
+  /** @type {Record<string, { id: string, cwd: string }>} */
+  const sessById = {};
+  for (let i = 0; i < 60; i += 1) {
+    const rootIdx = i % 15;
+    const p = placeholderFor(rootIdx);
+    wsItems.push({ workspaceId: `w-${i}`, path: p, defaultEnvironmentId: `e-${i}`, sessionIds: [`s-${i}`, `s-${i + 60}`] });
+    envItems.push({ environmentId: `e-${i}`, resources: [{ kind: "dir", path: p }] });
+  }
+  for (let s = 0; s < 120; s += 1) {
+    const rootIdx = s % 15;
+    sessById[`s-${s}`] = { id: `s-${s}`, cwd: placeholderFor(rootIdx) };
+  }
+  const wsSnapshot = { items: wsItems, phase: "ready", state: "idle", archivedSessionIds: [], pinnedSessionIds: [] };
+  const sessSnapshot = { byId: sessById, projectionsBySession: {} };
+  /** @type {Set<() => void>} */
+  const wsListeners = new Set();
+  /** @type {Set<() => void>} */
+  const sessListeners = new Set();
+  const workspaces = {
+    list: {
+      listeners: wsListeners,
+      getSnapshot: () => wsSnapshot,
+      subscribe: (/** @type {() => void} */ fn) => { wsListeners.add(fn); return () => wsListeners.delete(fn); },
+    },
+    environments: {
+      getSnapshot: () => envItems,
+      subscribe: (/** @type {() => void} */ fn) => { wsListeners.add(fn); return () => wsListeners.delete(fn); },
+    },
+    unavailableDirectories: {
+      getSnapshot: () => new Set(),
+      subscribe: () => () => {},
+    },
+  };
+  const sessions = {
+    list: {
+      getSnapshot: () => sessSnapshot,
+      subscribe: (/** @type {() => void} */ fn) => { sessListeners.add(fn); return () => sessListeners.delete(fn); },
+    },
+  };
+  const files = { stat: async (/** @type {string} */ _sessionId, /** @type {string} */ _target) => ({ ok: true }) };
+  /** @type {Array<{ sessionId: string, localPath?: string }>} */
+  const requested = [];
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = /** @type {any} */ (async (/** @type {any} */ _url, /** @type {any} */ init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    requested.push(body);
+    const match = /proj-(\d+)$/u.exec(String(body.localPath ?? ""));
+    const rootIdx = match ? Number(match[1]) : 0;
+    const isSession = String(body.sessionId).startsWith("s-");
+    // Resolve workspace roots first, then sessions in staggered ticks so we
+    // prove session resolves never bump workspaces.list after roots settle.
+    const suffix = Number(String(body.sessionId).slice(2));
+    const delay = isSession ? 25 + (Number.isFinite(suffix) ? suffix % 8 : 0) : (rootIdx % 4) * 2;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    return new Response(JSON.stringify({
+      sessionId: body.sessionId,
+      localPath: body.localPath ?? placeholderFor(rootIdx),
+      host: "wsl-ubuntu",
+      remoteCwd: remoteFor(rootIdx),
+    }), { headers: { "content-type": "application/json" } });
+  });
+  let wsNotifies = 0;
+  let postRootWsNotifies = 0;
+  let rootsReady = false;
+  /** @type {any} */
+  let stableWsSnap;
+  /** @type {any[]} */
+  let stableWsItems;
+  const undo = installRemoteWorkspaceDisplay(/** @type {any} */ ({
+    get: (/** @type {string} */ name) => name === "sessions" ? sessions : name === "remote:workspaceFiles" ? files : name === "workspaces" ? workspaces : undefined,
+  }));
+  const unsubWs = workspaces.list.subscribe(() => {
+    wsNotifies += 1;
+    if (rootsReady) postRootWsNotifies += 1;
+  });
+  try {
+    workspaces.list.getSnapshot();
+    workspaces.environments.getSnapshot();
+    // Wait for all 15 unique placeholder roots to resolve before kicking off the 120 sessions.
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const snap = workspaces.list.getSnapshot();
+      if (snap.items.every((item) => item.path.startsWith("/home/you/proj-"))) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    stableWsSnap = workspaces.list.getSnapshot();
+    stableWsItems = stableWsSnap.items;
+    assert.ok(stableWsItems.every((item) => item.path.startsWith("/home/you/proj-")));
+    assert.ok(wsNotifies <= 15, `expected coalesced workspace notifications <= 15, got ${wsNotifies}`);
+
+    const placeholderFetches = requested.filter((r) => r.sessionId.startsWith("workspace:") || r.sessionId.startsWith("env:"));
+    assert.equal(
+      placeholderFetches.length,
+      15,
+      `expected exactly 15 deduplicated workspace/env fetches (got ${placeholderFetches.length})`,
+    );
+
+    rootsReady = true;
+    const preSessionFetches = requested.length;
+    sessions.list.getSnapshot();
+    const settledSessions = sessions.list.getSnapshot();
+    assert.ok(Object.values(settledSessions.byId).every((row) => row.cwd.startsWith("/home/you/proj-")));
+    assert.equal(requested.length, preSessionFetches, "120 sessions sharing resolved placeholder roots fire 0 extra fetches");
+    await files.stat("s-extra", "/home/you/proj-0/README.md");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(requested.filter((r) => r.sessionId === "s-extra").length, 1, "unmapped session without a placeholder hint resolves once");
+    assert.equal(postRootWsNotifies, 0, "resolving sessions for known roots must emit 0 workspace notifications");
+    assert.equal(workspaces.list.getSnapshot(), stableWsSnap, "workspaces.list snapshot stays === across session resolves");
+    assert.equal(workspaces.list.getSnapshot().items, stableWsItems, "workspaces.list.items stays === across session resolves");
+  } finally {
+    unsubWs();
+    undo();
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test("Gate B: pre-subscribed ui-session-panel mirrors wake and align environments/unavailableDirectories with POSIX cwd", async () => {
+  const local = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const remote = "/home/you/proj";
+  /** @type {Set<() => void>} */
+  const listeners = new Set();
+  /** @type {Set<() => void>} */
+  const unavailableListeners = new Set();
+  /** @type {Array<{ environmentId: string, resources: Array<{ kind: string, path: string }> }>} */
+  const envSnap = [{ environmentId: "e1", resources: [{ kind: "dir", path: local }] }];
+  const unavailSnap = new Set([remote]);
+  const model = {
+    listeners,
+    unavailableListeners,
+    getSnapshot: () => ({ items: [{ workspaceId: "w1", path: local, defaultEnvironmentId: "e1", sessionIds: ["s1"] }], phase: "ready", state: "idle", archivedSessionIds: [], pinnedSessionIds: [] }),
+    subscribe: (/** @type {() => void} */ fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+  const workspaces = {
+    list: model,
+    environments: {
+      getSnapshot: () => envSnap,
+      subscribe: (/** @type {() => void} */ fn) => model.subscribe(fn),
+    },
+    unavailableDirectories: {
+      getSnapshot: () => unavailSnap,
+      subscribe: (/** @type {() => void} */ fn) => { unavailableListeners.add(fn); return () => unavailableListeners.delete(fn); },
+    },
+  };
+  const sessions = {
+    list: {
+      getSnapshot: () => ({ byId: { s1: { id: "s1", cwd: local } }, projectionsBySession: {} }),
+      subscribe: () => () => {},
+    },
+  };
+  const files = { stat: async (/** @type {string} */ _sessionId, /** @type {string} */ _target) => ({ ok: true }) };
+  // Mirror ui-session-panel subscribing BEFORE installRemoteWorkspaceDisplay runs.
+  /** @type {unknown} */
+  let mirroredEnvs = workspaces.environments.getSnapshot();
+  /** @type {ReadonlySet<string>} */
+  let mirroredUnavail = workspaces.unavailableDirectories.getSnapshot();
+  let envMirrorTicks = 0;
+  let unavailMirrorTicks = 0;
+  const offEnv = workspaces.environments.subscribe(() => {
+    envMirrorTicks += 1;
+    mirroredEnvs = workspaces.environments.getSnapshot();
+  });
+  const offUnavail = workspaces.unavailableDirectories.subscribe(() => {
+    unavailMirrorTicks += 1;
+    mirroredUnavail = workspaces.unavailableDirectories.getSnapshot();
+  });
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = /** @type {any} */ (async (/** @type {any} */ _url, /** @type {any} */ init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return new Response(JSON.stringify({ sessionId: body.sessionId, localPath: local, remoteCwd: remote, host: "wsl-ubuntu" }), {
+      headers: { "content-type": "application/json" },
+    });
+  });
+  const undo = installRemoteWorkspaceDisplay(/** @type {any} */ ({
+    get: (/** @type {string} */ name) => name === "sessions" ? sessions : name === "remote:workspaceFiles" ? files : name === "workspaces" ? workspaces : undefined,
+  }));
+  try {
+    sessions.list.getSnapshot();
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (envMirrorTicks > 0 && unavailMirrorTicks > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(envMirrorTicks >= 1, "pre-subscribed environments mirror is woken on resolution");
+    assert.ok(unavailMirrorTicks >= 1, "pre-subscribed unavailableDirectories mirror is woken on resolution");
+    const sessionCwd = sessions.list.getSnapshot().byId.s1.cwd;
+    assert.equal(sessionCwd, remote);
+    const envs = /** @type {Array<{ environmentId: string, resources: Array<{ kind: string, path: string }> }>} */ (mirroredEnvs);
+    assert.equal(envs[0]?.resources[0]?.path, sessionCwd, "mirrored environment path equals displayed session cwd (no +1 ghost folder)");
+    assert.equal(mirroredUnavail.size, 0, "stale POSIX unavailable entry is cleared in the pre-subscribed mirror");
+  } finally {
+    offEnv();
+    offUnavail();
+    undo();
+    globalThis.fetch = prevFetch;
+  }
+});

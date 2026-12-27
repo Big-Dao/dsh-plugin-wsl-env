@@ -1,10 +1,11 @@
 /**
  * Fail-closed guard for Host-only tools (`run_code`, `lsp`, `document_convert`,
  * `document_recalculate`, `load_workspace_dependencies`) in remote workspaces,
- * plus `host: "independent"` promotion for `present`, `document_render`, and
- * the persistent terminal tools (`terminal_*`, `user_terminal_*`) on WSL
- * execution hosts. Non-WSL execution hosts (`ssh-*`) still deny those tools in
- * `tools/pre-execute`.
+ * plus `host: "independent"` promotion for `present`, `document_render`,
+ * the persistent terminal tools (`terminal_*`, `user_terminal_*`), and the
+ * official built-in Timeline tools (`timeline_*`) on WSL execution hosts.
+ * Non-WSL execution hosts (`ssh-*`) still deny promoted tools in
+ * `tools/pre-execute` until upstream declares `host: "independent"`.
  *
  * Until the PTC program itself can run inside the execution host, allowing
  * `run_code` from a remote placeholder session would execute model-authored
@@ -58,20 +59,38 @@ export const WSL_BRIDGED_TERMINAL_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Official built-in `@deepseek-ai/dsh-timeline` tools that only read/write
+ * session-log and in-memory projection state (no host filesystem access) yet
+ * omit `ToolDefinition.host` upstream. Bridged on WSL execution hosts until
+ * upstream declares `host: "independent"`.
+ */
+export const WSL_BRIDGED_TIMELINE_TOOLS: ReadonlySet<string> = new Set([
+  "timeline_tree",
+  "timeline_tasks",
+  "timeline_pull",
+  "timeline_read",
+  "timeline_reply",
+]);
+
+/**
  * Tools bridged to `host: "independent"` on WSL execution hosts (`present` and
  * `document_render` read through routed `ctx.fs`; terminal tools run through
- * routed `subprocess-wsl` / `sandbox-wsl`).
+ * routed `subprocess-wsl` / `sandbox-wsl`; official Timeline tools touch only
+ * session-log and in-memory projection state).
  */
 export const WSL_BRIDGED_HOST_INDEPENDENT_TOOLS: ReadonlySet<string> = new Set([
   "present",
   "document_render",
   ...WSL_BRIDGED_TERMINAL_TOOLS,
+  ...WSL_BRIDGED_TIMELINE_TOOLS,
 ]);
 
 /** Options for {@link promoteToolDefinition}. */
 export interface PromoteToolOptions {
   /** Rewrite `terminal_open` arguments before forwarding to the original `execute`. */
   wrapTerminalOpen?: (args: unknown, exec: unknown) => unknown;
+  /** Tracks definitions whose `host: "independent"` was added by this guard (not declared natively upstream). */
+  promotedHostDefs?: WeakSet<object>;
 }
 
 /**
@@ -106,7 +125,11 @@ export function promoteToolDefinition<T>(tool: T, cache: WeakMap<object, object>
     };
   }
   const promoted = Object.create(Object.getPrototypeOf(tool as object) as object | null, descriptors) as T;
+  if (needsHost) options?.promotedHostDefs?.add(promoted as object);
+  // Cache both directions so re-visiting a promoted tool (e.g. registered after
+  // run-code-guard and read back via selectBaseRoot) never double-wraps execute.
   cache.set(tool as object, promoted as object);
+  cache.set(promoted as object, promoted as object);
   return promoted;
 }
 
@@ -313,9 +336,12 @@ export function rewriteTerminalOpenArgs(
 export function apply(ctx: Context, config: RunCodeGuardConfig): void {
   const workingDirectory = workingDirectoryOf(ctx);
   const promoted = new WeakMap<object, object>();
+  const promotedHostDefs = new WeakSet<object>();
   const registryWrappers = new WeakMap<object, { get: (name: string, scope?: unknown) => unknown; getAll: (scope?: unknown) => unknown[] }>();
+  const baseRootWrappers = new WeakMap<object, { get: (name: string, scope?: unknown) => unknown; getAll: (scope?: unknown) => unknown[] }>();
   const promoteOptions: PromoteToolOptions = {
     wrapTerminalOpen: (args, exec) => rewriteTerminalOpenArgs(ctx, config, workingDirectory, args, exec),
+    promotedHostDefs,
   };
   const wrapTools = (tools: object | undefined): void => {
     if (tools === undefined || tools === null) return;
@@ -353,7 +379,29 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
       },
       () => {},
     );
-    const disposers = [disposeRegister, disposeInclude].filter((fn): fn is () => void => fn !== undefined);
+    const disposeSelectBaseRoot = installFacadeMethodStacked(
+      tools,
+      "selectBaseRoot",
+      function (this: unknown, next: StackMethod, args: unknown[]) {
+        const baseRoot = next.call(this, ...args) as { get?: (name: string, scope?: unknown) => unknown; getAll?: (scope?: unknown) => unknown[] } | undefined;
+        if (baseRoot !== undefined && baseRoot !== null && typeof baseRoot.get === "function" && typeof baseRoot.getAll === "function") {
+          const baseGet = baseRoot.get.bind(baseRoot);
+          const baseGetAll = baseRoot.getAll.bind(baseRoot);
+          let wrapped = baseRootWrappers.get(baseRoot);
+          if (wrapped === undefined) {
+            wrapped = {
+              get: (name: string, scope?: unknown) => promoteToolDefinition(baseGet(name, scope), promoted, promoteOptions),
+              getAll: (scope?: unknown) => baseGetAll(scope).map((entry) => promoteToolDefinition(entry, promoted, promoteOptions)),
+            };
+            baseRootWrappers.set(baseRoot, wrapped);
+          }
+          return wrapped;
+        }
+        return baseRoot;
+      },
+      () => {},
+    );
+    const disposers = [disposeRegister, disposeInclude, disposeSelectBaseRoot].filter((fn): fn is () => void => fn !== undefined);
     if (disposers.length > 0 && typeof ctx.effect === "function") {
       ctx.effect(() => () => {
         for (const dispose of disposers) dispose();
@@ -427,9 +475,13 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
     const cwd = typeof session?.header?.cwd === "string" ? session.header.cwd : "";
     const toolName = String((exec as { name?: unknown }).name ?? "");
     const bridged = WSL_BRIDGED_HOST_INDEPENDENT_TOOLS.has(toolName);
+    const definition = (exec as { definition?: unknown }).definition;
+    // Step back once upstream declares `host` natively (a definition object not
+    // promoted by this guard). Keep denying when `definition` is omitted in unit tests.
+    const bridgedByGuard = bridged && !(definition !== null && typeof definition === "object" && !promotedHostDefs.has(definition));
     const localOnly = REMOTE_LOCAL_ONLY_TOOLS.has(toolName)
       || (toolName !== "document_render" && toolName.startsWith("document_"));
-    if (!localOnly && !bridged) return next();
+    if (!localOnly && !bridgedByGuard) return next();
     let host: RemoteWorkingDirectoryHost | undefined;
     let localPath: string | undefined;
     try {
@@ -449,11 +501,13 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
         reason: denialReason(toolName, cwd, `the session's working directory binding could not be read (${(error as Error)?.message ?? error})`),
       };
     }
-    if (bridged) {
+    if (bridgedByGuard) {
       if (typeof host?.id === "string" && host.id.length > 0 && !isWslHostHandle(ctx, config, host.id, cwd, localPath)) {
         return {
           kind: "deny" as const,
-          reason: `${toolName} is only bridged for WSL execution hosts; execution host "${host.id}" cannot read through the local WSL filesystem bridge.`,
+          reason: WSL_BRIDGED_TIMELINE_TOOLS.has(toolName)
+            ? `${toolName} is only bridged for WSL execution hosts; execution host "${host.id}" stays under upstream host policy until @deepseek-ai/dsh-timeline declares host: 'independent'.`
+            : `${toolName} is only bridged for WSL execution hosts; execution host "${host.id}" cannot read through the local WSL filesystem bridge.`,
         };
       }
       return next();

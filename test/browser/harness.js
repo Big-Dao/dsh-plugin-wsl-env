@@ -48,6 +48,8 @@ const records = {
   openedFiles: [],
   workspaceFileCalls: [],
   resourceOpens: [],
+  checkedResources: [],
+  updatedEnvironments: [],
 };
 
 /** Live React roots, unmounted before the next scenario. */
@@ -58,6 +60,8 @@ let addWorkspace = (/** @type {{ workspaceId: string, path: string }} */ _item) 
 let fireSettings = (/** @type {string} */ _ns) => {};
 /** Replaces the current scenario's session snapshot and wakes subscribers. */
 let setSessions = (/** @type {Record<string, unknown>} */ _byId, /** @type {Record<string, unknown> | undefined} */ _projections) => {};
+/** Replaces the current scenario's environments snapshot without waking subscribers. */
+let setEnvironments = (/** @type {unknown} */ _next) => {};
 /** The live client service map for the current scenario, exposed to Playwright. */
 let activeServices;
 /** Effect disposers captured from the current scenario (adapters restore what they wrapped). */
@@ -229,14 +233,49 @@ const createCtx = (config) => {
       return config.createdSessionId ?? `s-remote-${records.sessionCreates.length}`;
     },
   };
+  /** @type {unknown[]} */
+  let environmentsSnapshot = config.environmentsSnapshot === undefined ? [] : config.environmentsSnapshot;
+  const setEnvironments = (/** @type {unknown} */ next) => {
+    environmentsSnapshot = /** @type {unknown[]} */ (next);
+  };
+  /** @type {Set<string>} */
+  let unavailableSnapshot = config.unavailableSnapshot instanceof Set ? config.unavailableSnapshot : new Set(config.unavailableSnapshot ?? []);
+  /** @type {Set<() => void>} */
+  const unavailableListeners = new Set();
   const workspacesService = {
     list: {
+      listeners: workspaceListeners,
+      unavailableListeners,
       getSnapshot: () => snapshot,
       subscribe: (/** @type {() => void} */ listener) => {
         workspaceListeners.add(listener);
         return () => workspaceListeners.delete(listener);
       },
     },
+    ...(remoteEntry ? {
+      environments: {
+        getSnapshot: () => environmentsSnapshot,
+        subscribe: (/** @type {() => void} */ listener) => {
+          workspaceListeners.add(listener);
+          return () => workspaceListeners.delete(listener);
+        },
+      },
+      unavailableDirectories: {
+        getSnapshot: () => unavailableSnapshot,
+        subscribe: (/** @type {() => void} */ listener) => {
+          unavailableListeners.add(listener);
+          return () => unavailableListeners.delete(listener);
+        },
+      },
+      checkResources: async (/** @type {unknown} */ resources) => {
+        records.checkedResources.push(resources);
+        return true;
+      },
+      updateEnvironment: async (/** @type {string} */ environmentId, /** @type {unknown} */ resources) => {
+        records.updatedEnvironments.push({ environmentId, resources });
+        return config.updateEnvironmentRaw === undefined ? { environmentId, resources } : config.updateEnvironmentRaw;
+      },
+    } : {}),
     ...(workspaceCreateEnabled ? {
       create: async (/** @type {{ path: string }} */ options) => {
         records.workspaceCreates.push(options.path);
@@ -377,7 +416,7 @@ const createCtx = (config) => {
   const emitSettings = (ns) => {
     for (const listener of [...settingsListeners]) listener(ns);
   };
-  return { ctx, registrations, menus, addWorkspace, emitSettings, setSessions, services, disposers: effectDisposers };
+  return { ctx, registrations, menus, addWorkspace, emitSettings, setSessions, setEnvironments, services, disposers: effectDisposers };
 };
 
 /** Unmount every root and clear the page before the next scenario. */
@@ -577,6 +616,18 @@ const render = (config = {}) => {
       if (config.resolveMode === "distroOnly") {
         return json({ sessionId: parsed.sessionId, localPath: parsed.localPath ?? REMOTE_PLACEHOLDER, remoteCwd: REMOTE_CWD, distro: "Ubuntu" });
       }
+      if (config.resolveMap && typeof parsed.localPath === "string") {
+        const mappedCwd = config.resolveMap[parsed.localPath] ?? config.resolveMap[parsed.localPath.toLowerCase()];
+        if (typeof mappedCwd === "string") {
+          return json({
+            sessionId: parsed.sessionId,
+            localPath: parsed.localPath,
+            host: "wsl-ubuntu",
+            remoteCwd: mappedCwd,
+            distro: "Ubuntu",
+          });
+        }
+      }
       return json({
         sessionId: parsed.sessionId,
         localPath: parsed.localPath ?? REMOTE_PLACEHOLDER,
@@ -675,12 +726,133 @@ const render = (config = {}) => {
   addWorkspace = created.addWorkspace;
   fireSettings = created.emitSettings;
   setSessions = created.setSessions;
+  setEnvironments = created.setEnvironments;
   activeServices = created.services;
   activeDisposers = created.disposers;
   let resolveFailuresRemaining = typeof config.resolveFailures === "number" ? config.resolveFailures : 0;
+  /** @type {{ getSnapshot: () => unknown, subscribe: (fn: () => void) => () => void } | undefined} */
+  let preEnvMirror;
+  /** @type {{ getSnapshot: () => ReadonlySet<string>, subscribe: (fn: () => void) => () => void } | undefined} */
+  let preUnavailMirror;
+  if (config.sidebarWorkspaces === true) {
+    // Mirror ui-session-panel subscribing to environments/unavailableDirectories
+    // BEFORE installRemoteWorkspaceDisplay runs.
+    const ws = created.services.workspaces;
+    let envMirrorVal = ws.environments.getSnapshot();
+    const envMirrorListeners = new Set();
+    const offEnv = ws.environments.subscribe(() => {
+      envMirrorVal = ws.environments.getSnapshot();
+      for (const fn of [...envMirrorListeners]) fn();
+    });
+    activeDisposers.push(offEnv);
+    preEnvMirror = {
+      getSnapshot: () => envMirrorVal,
+      subscribe: (fn) => { envMirrorListeners.add(fn); return () => envMirrorListeners.delete(fn); },
+    };
+    let unavailMirrorVal = ws.unavailableDirectories.getSnapshot();
+    const unavailMirrorListeners = new Set();
+    const offUnavail = ws.unavailableDirectories.subscribe(() => {
+      unavailMirrorVal = ws.unavailableDirectories.getSnapshot();
+      for (const fn of [...unavailMirrorListeners]) fn();
+    });
+    activeDisposers.push(offUnavail);
+    preUnavailMirror = {
+      getSnapshot: () => unavailMirrorVal,
+      subscribe: (fn) => { unavailMirrorListeners.add(fn); return () => unavailMirrorListeners.delete(fn); },
+    };
+  }
   client.apply(ctx);
   records.menus.push(...created.menus);
   const mounted = [];
+  if (config.sidebarWorkspaces === true && preEnvMirror !== undefined && preUnavailMirror !== undefined) {
+    const ws = created.services.workspaces;
+    const sess = created.services.sessions;
+    const stats = { browserRenders: 0, crashed: null };
+    /** @type {any} */ (window).__E2E__.sidebarStats = stats;
+    // Mirror upstream ui-workspace stores.ts retainAccountKeys, which allocates
+    // new groupExpansion/sessionOrderByAccount objects on every workspaces.items change.
+    let viewState = { groupExpansion: {}, sessionOrderByAccount: {} };
+    const viewListeners = new Set();
+    const viewStore = {
+      getSnapshot: () => viewState,
+      subscribe: (fn) => { viewListeners.add(fn); return () => viewListeners.delete(fn); },
+      retainAccountKeys: (keys) => {
+        viewState = {
+          groupExpansion: Object.fromEntries(Object.entries(viewState.groupExpansion).filter(([k]) => keys.includes(k))),
+          sessionOrderByAccount: Object.fromEntries(Object.entries(viewState.sessionOrderByAccount).filter(([k]) => keys.includes(k))),
+        };
+        for (const fn of [...viewListeners]) fn();
+      },
+    };
+    class SidebarBoundary extends React.Component {
+      constructor(p) {
+        super(p);
+        this.state = { error: null };
+      }
+      static getDerivedStateFromError(error) {
+        return { error };
+      }
+      componentDidCatch(error) {
+        stats.crashed = String(error?.message ?? error);
+      }
+      render() {
+        if (this.state.error) return React.createElement("div", { "data-slot-crashed": "sidebar.workspaces" }, String(this.state.error));
+        return this.props.children;
+      }
+    }
+    function WorkspaceBrowserProbe() {
+      stats.browserRenders += 1;
+      const wsSnap = React.useSyncExternalStore(
+        (fn) => ws.list.subscribe(fn),
+        () => ws.list.getSnapshot(),
+      );
+      const sessSnap = React.useSyncExternalStore(
+        (fn) => sess.list.subscribe(fn),
+        () => sess.list.getSnapshot(),
+      );
+      React.useSyncExternalStore(viewStore.subscribe, viewStore.getSnapshot);
+      const items = React.useMemo(() => wsSnap.items.map((item) => ({ ...item })), [wsSnap.items]);
+      React.useEffect(() => {
+        viewStore.retainAccountKeys(items.map((item) => item.workspaceId));
+      }, [items]);
+      return React.createElement(
+        "div",
+        { "data-sidebar-list-area": "" },
+        React.createElement("div", { "data-session-count": String(Object.keys(sessSnap.byId ?? {}).length) }),
+        ...items.map((item) => React.createElement("div", { key: item.workspaceId, "data-row-key": `workspace:${item.workspaceId}`, "data-path": item.path }, item.title ?? item.workspaceId)),
+      );
+    }
+    function ProjectRowProbe() {
+      const targetSessionId = config.activeSessionId ?? "s-0";
+      const wsSnap = React.useSyncExternalStore((fn) => ws.list.subscribe(fn), () => ws.list.getSnapshot());
+      const sessSnap = React.useSyncExternalStore((fn) => sess.list.subscribe(fn), () => sess.list.getSnapshot());
+      const envs = React.useSyncExternalStore(preEnvMirror.subscribe, preEnvMirror.getSnapshot);
+      const unavail = React.useSyncExternalStore(preUnavailMirror.subscribe, preUnavailMirror.getSnapshot);
+      const createdIn = sessSnap.byId?.[targetSessionId]?.cwd;
+      const workspace = wsSnap.items.find((item) => item.sessionIds?.includes(targetSessionId));
+      const resources = envs.find((row) => row.environmentId === workspace?.defaultEnvironmentId)?.resources ?? [];
+      const others = createdIn === undefined ? [] : resources.filter((r) => r.path !== createdIn);
+      const isUnavailable = createdIn !== undefined && unavail.has(createdIn);
+      return React.createElement("div", {
+        "data-project-row-probe": "",
+        "data-cwd": createdIn ?? "",
+        "data-extra-count": String(others.length),
+        "data-unavailable": isUnavailable ? "true" : "false",
+      }, `${createdIn ?? ""}${others.length > 0 ? ` +${others.length}` : ""}`);
+    }
+    const container = document.createElement("div");
+    container.id = "slot-sidebar-workspaces";
+    document.body.append(container);
+    const root = createRoot(container);
+    root.render(React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(SidebarBoundary, null, React.createElement(WorkspaceBrowserProbe)),
+      React.createElement(ProjectRowProbe),
+    ));
+    roots.push(root);
+    mounted.push("sidebarWorkspaces");
+  }
   for (const kind of wanted) {
     const slot = /** @type {Record<string, string | { name: string, key?: string, id?: string }>} */ (SLOTS)[kind];
     const name = typeof slot === "string" ? slot : slot?.name;
@@ -713,6 +885,8 @@ const render = (config = {}) => {
   fireSettings: (ns) => fireSettings(ns),
   /** @param {Record<string, unknown>} byId @param {Record<string, unknown>} [projectionsBySession] */
   setSessions: (byId, projectionsBySession) => setSessions(byId, projectionsBySession),
+  /** @param {unknown} next */
+  setEnvironments: (next) => setEnvironments(next),
   getServices: () => activeServices,
   createWindowsPathStore,
   // Exposed so the browser suite can cover the defensive guards that a real

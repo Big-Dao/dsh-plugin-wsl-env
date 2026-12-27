@@ -721,6 +721,88 @@ checkWindows("creating a host directory maps EEXIST and validates the segment", 
   );
 });
 
+// ── subprocess: Layer B placeholder sandbox & git discovery routing ─────────
+
+check("a Layer B WSL placeholder routes confined bwrap and unconfined git discovery into WSL, leaving ssh-* untouched", async () => {
+  const store = join(scratch, "remote-store");
+  const wslId = "0123456789abcdef";
+  const wslPlaceholder = join(store, wslId, "proj");
+  const sshId = "fedcba9876543210";
+  const sshPlaceholder = join(store, sshId, "app");
+  mkdirSync(wslPlaceholder, { recursive: true });
+  mkdirSync(sshPlaceholder, { recursive: true });
+  writeFileSync(join(store, `${wslId}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/andy/proj", directory: "proj" }));
+  writeFileSync(join(store, `${sshId}.json`), JSON.stringify({ host: "ssh-build", cwd: "/srv/app", directory: "app" }));
+  const { row } = await mountSubprocess({ remoteWorkspaceStore: store });
+
+  // 1. Confined bwrap ... -- git rev-parse --show-toplevel routes via sandboxSpawnRewrite.
+  captured = undefined;
+  await row.spawn(/** @type {any} */ ({
+    argv: ["bwrap", "--ro-bind", "/", "/", "--", "git", "rev-parse", "--show-toplevel"],
+    cwd: wslPlaceholder,
+    env: {},
+    stdio: { stdin: "ignore", stdout: "inherit", stderr: "inherit" },
+  }));
+  assert.ok(captured, "confined bwrap reached fallback one-shot launch");
+  assert.deepEqual(captured.argv.slice(0, 6), [fakeWsl, "-d", "ubuntu", "--cd", "/home/andy/proj", "--exec"]);
+  assert.equal(captured.argv[6], "bwrap");
+  assert.equal(captured.cwd, hostCwd);
+
+  // 2. Unconfined git.exe discovery routes via gitSpawnRewrite (forceDiscovery) and translates stdout to UNC.
+  const savedSpawn = /** @type {any} */ (shipped).spawn;
+  /** @type {any} */ (shipped).spawn = (/** @type {any} */ spec) => {
+    captured = spec;
+    const text = "/home/andy/proj\n";
+    return /** @type {any} */ ({
+      id: "fake-git",
+      done: Promise.resolve({ exitCode: 0, signal: null }),
+      collected: {
+        stdout: { readFrom: () => ({ text, lossy: false, nextOffset: text.length }) },
+        stderr: { readFrom: () => ({ text: "", lossy: false, nextOffset: 0 }) },
+      },
+      kill: () => true,
+      terminate: () => {},
+      waitForExit: async () => true,
+    });
+  };
+  try {
+    const handle = row.spawn(/** @type {any} */ ({
+      argv: ["C:\\Program Files\\Git\\cmd\\git.exe", "rev-parse", "--show-toplevel"],
+      cwd: wslPlaceholder,
+      env: {},
+      stdio: { stdin: "ignore", stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } },
+    }));
+    const outcome = await handle.done;
+    assert.equal(outcome.exitCode, 0);
+    assert.deepEqual(captured.argv, [fakeWsl, "-d", "ubuntu", "--cd", "/home/andy/proj", "--exec", "git", "rev-parse", "--show-toplevel"]);
+    assert.equal(handle.collected.stdout?.readFrom(0).text, "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj\n");
+
+    captured = undefined;
+    const commonHandle = row.spawn(/** @type {any} */ ({
+      argv: ["C:\\Program Files\\Git\\cmd\\git.exe", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+      cwd: wslPlaceholder,
+      env: {},
+      stdio: { stdin: "ignore", stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } },
+    }));
+    await commonHandle.done;
+    assert.deepEqual(captured.argv, [fakeWsl, "-d", "ubuntu", "--cd", "/home/andy/proj", "--exec", "git", "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  } finally {
+    /** @type {any} */ (shipped).spawn = savedSpawn;
+  }
+
+  // 3. Non-WSL ssh-* placeholder does not throw and does not route to WSL.
+  captured = undefined;
+  row.spawn(/** @type {any} */ ({
+    argv: ["git", "rev-parse", "--show-toplevel"],
+    cwd: sshPlaceholder,
+    env: {},
+    stdio: { stdin: "ignore", stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } },
+  }));
+  assert.ok(captured);
+  assert.equal(captured.argv[0], "git");
+  assert.equal(captured.cwd, sshPlaceholder);
+});
+
 // ── run ──────────────────────────────────────────────────────────────────────
 
 try {

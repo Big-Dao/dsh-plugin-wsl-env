@@ -49,6 +49,7 @@ Layer B rows, `run-code-guard` included, are mounted:
 | `pwsh` (disabled in the WSL preset) | `HOST_UNSUPPORTED` |
 | `load_workspace_dependencies` (when the Desktop tool is mounted) | `HOST_UNSUPPORTED`; it returns the Windows-local bundled runtime, not a WSL host runtime |
 | `terminal_*`, `user_terminal_*` (no `host` upstream either) | work: bridged to `host: 'independent'` and run through the routed `subprocess-wsl` / `sandbox-wsl` |
+| `timeline_*` (`@deepseek-ai/dsh-timeline`, no `host` upstream either) | work: `run-code-guard` promotes them to `host: 'independent'` on WSL execution hosts (covering pre-loaded global registrations via `ToolsService.selectBaseRoot`); non-WSL `ssh-*` hosts remain denied, and the guard steps back automatically once upstream declares `host: 'independent'` |
 
 `run_code` declares `host: 'bound'` upstream, but the `run-code-guard` row
 refuses it whenever the workspace is a Layer B placeholder or a WSL execution
@@ -75,10 +76,12 @@ it covers built-ins too: the standard preset's `plugin_manager` declares no
 
 `dsh-plugin-wsl-env` deliberately does not hardcode or auto-promote third-party
 tools to `host: 'independent'` (unlike built-in `present`, `document_render`,
-and `terminal_*`/`user_terminal_*`, whose underlying providers are owned by this
-plugin), because third-party tools may touch the Windows host filesystem without
-WSL isolation, and hardcoding introduces fragile cross-plugin coupling and
-load-order dependencies.
+`terminal_*`/`user_terminal_*`, whose underlying providers are owned by this
+plugin, and the official built-in `timeline_*` tools, which only read/write
+session-log and in-memory projection state without touching the host
+filesystem), because third-party tools may touch the Windows host filesystem
+without WSL isolation, and hardcoding introduces fragile cross-plugin coupling
+and load-order dependencies.
 
 - **For third-party plugin authors**:
   1. Explicitly declare `host: 'independent' | 'bound' | 'explicit'` in
@@ -118,10 +121,11 @@ load-order dependencies.
   local workspace, and it does not make local-only tools fall back to Layer A.
 - This plugin declares `host: 'independent'` only for the tools whose
   providers it owns and routes into the distro (`present`, `document_render`
-  and the persistent terminal tools), and promotes nothing else. A third-party
-  tool stays out of Layer B until its own plugin declares `host`; a built-in
-  local-only tool becomes host-capable upstream (`host: 'bound'`) or it stays
-  out of Layer B.
+  and the persistent terminal tools) plus the official built-in `timeline_*`
+  tools (which touch only session-log and in-memory projection state), and
+  promotes nothing else. A third-party tool stays out of Layer B until its own
+  plugin declares `host`; a built-in local-only tool becomes host-capable
+  upstream (`host: 'bound'`) or it stays out of Layer B.
 - On the rc.4 legacy host-selection shape, the `exec-host-workspace-guard` row
   permits a confined WSL host only with a WSL-native workspace of the same
   distro (rejecting Windows paths, `/mnt/<drive>`, cross-distro workspaces and

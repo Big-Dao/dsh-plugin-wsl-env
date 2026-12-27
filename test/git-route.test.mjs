@@ -66,6 +66,23 @@ check("a sentinel discovery call routes and reports itself as discovery", () => 
   assert.equal(rewrite.linuxCwd, "/home/andy/proj");
 });
 
+check("forceDiscovery routes Layer B discovery flags including --git-common-dir and --git-dir", () => {
+  for (const flag of ["--show-toplevel", "--absolute-git-dir", "--git-path", "--git-common-dir", "--git-dir"]) {
+    const rewrite = gitSpawnRewrite({ argv: [HOST_GIT, "rev-parse", flag], cwd: WORKSPACE, wslPath: "wsl.exe", forceDiscovery: true });
+    assert.ok(rewrite !== undefined, `forceDiscovery must route ${flag}`);
+    assert.equal(rewrite.discovery, true, `forceDiscovery must mark ${flag} as discovery`);
+    assert.equal(rewrite.gitArgv[0], "git");
+  }
+  const status = gitSpawnRewrite({ argv: [HOST_GIT, "status"], cwd: WORKSPACE, wslPath: "wsl.exe", forceDiscovery: true });
+  assert.ok(status !== undefined);
+  assert.equal(status.discovery, false, "non-discovery subcommands stay discovery: false even with forceDiscovery");
+  assert.equal(
+    gitSpawnRewrite({ argv: [HOST_GIT, "rev-parse", "--show-toplevel"], cwd: WORKSPACE, wslPath: "wsl.exe" }),
+    undefined,
+    "Layer A (forceDiscovery omitted) stays unchanged",
+  );
+});
+
 check("a sentinel snapshot call routes without the discovery flag", () => {
   const rewrite = gitSpawnRewrite({ argv: [DISTRO_GIT_SENTINEL, "ls-files", "-z"], cwd: WORKSPACE, wslPath: "wsl.exe" });
   assert.ok(rewrite !== undefined);

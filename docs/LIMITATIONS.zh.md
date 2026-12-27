@@ -512,6 +512,12 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
     经 `wsl.exe` + `bwrap` 沙箱（`danger-full-access` 下不套沙箱）路由进 WSL，
     `terminal_open` 的 POSIX `cwd` 会自动转换为占位相对路径或 WSL UNC；非 WSL
     `ssh-*` 执行主机继续拒绝；
+  - 官方内置 `timeline_*`（`timeline_tree` / `timeline_tasks` / `timeline_pull` /
+    `timeline_read` / `timeline_reply`）仅读写会话日志与内存投影、不触达宿主文件
+    系统，在上游补齐 `host: "independent"` 前由 `run-code-guard` 在 WSL 执行主机上
+    临时提升为 `host: "independent"`，并通过 `ToolsService.selectBaseRoot` 覆盖加载前
+    已全局注册的 `timeline_*` 与 `terminal_*` / `user_terminal_*`；非 WSL `ssh-*`
+    继续拒绝，上游原生声明 `host` 后自动退让；
   - 侧栏安全策略面板同步写入 `environment-wsl-config` 的全部 8 个共享键，插件在
     `execHosts.define()` 边界为 WSL 的 `workspace-write` 运行补回
     `additionalWritableRoots`（发行版工具链缓存与 linked worktree 共享 `.git`）；

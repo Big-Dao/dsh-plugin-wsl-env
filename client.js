@@ -5245,7 +5245,7 @@
     return path;
   }
   function localToRemotePath(m, path) {
-    if (path === m.localPath) return m.remoteCwd;
+    if (path.toLowerCase() === m.localPath.toLowerCase()) return m.remoteCwd;
     if (path.toLowerCase().startsWith(m.localPath.toLowerCase() + "\\")) {
       const rel = path.slice(m.localPath.length + 1).split("\\").join("/");
       const base = m.remoteCwd.length > 1 ? m.remoteCwd.replace(/\/+$/u, "") : m.remoteCwd;
@@ -5275,24 +5275,103 @@
     if (rawSessions === void 0 || rawSessions === null || typeof rawSessions !== "object" || rawFiles === void 0 || rawFiles === null || typeof rawFiles !== "object") return () => {
     };
     const mappings = /* @__PURE__ */ new Map();
+    const mappingsByLocalPath = /* @__PURE__ */ new Map();
     const pending = /* @__PURE__ */ new Map();
+    const pendingByLocalPath = /* @__PURE__ */ new Map();
     const negativeUntil = /* @__PURE__ */ new Map();
     const failureUntil = /* @__PURE__ */ new Map();
-    const listeners = /* @__PURE__ */ new Set();
+    const sessionListeners = /* @__PURE__ */ new Set();
+    const workspaceListeners = /* @__PURE__ */ new Set();
+    const envListeners = /* @__PURE__ */ new Set();
+    const unavailListeners = /* @__PURE__ */ new Set();
+    const dirtyScopes = /* @__PURE__ */ new Set();
+    let notifyScheduled = false;
+    let notifyTimer;
+    let flushing = false;
     let disposed = false;
-    let mappingVersion = 0;
-    const cachedSnapshots = /* @__PURE__ */ new WeakMap();
-    const originalGetSnapshot = Reflect.get(Reflect.get(rawSessions, "list"), "getSnapshot");
-    const notify = () => {
-      for (const listener of [...listeners]) {
-        try {
-          listener();
-        } catch {
-        }
+    const clearNotifyTimer = () => {
+      if (notifyTimer !== void 0) {
+        clearTimeout(notifyTimer);
+        notifyTimer = void 0;
       }
     };
+    let sessionsVersion = 0;
+    let workspacesVersion = 0;
+    let envsVersion = 0;
+    let unavailVersion = 0;
+    const cachedSnapshots = /* @__PURE__ */ new WeakMap();
+    const originalGetSnapshot = Reflect.get(Reflect.get(rawSessions, "list"), "getSnapshot");
+    const workspacesList = rawWorkspaces === void 0 || rawWorkspaces === null || typeof rawWorkspaces !== "object" ? void 0 : Reflect.get(rawWorkspaces, "list");
+    const collectSet = (maybeSet, targets) => {
+      if (maybeSet instanceof Set) {
+        for (const listener of maybeSet) targets.add(listener);
+      }
+    };
+    const flushNotify = () => {
+      clearNotifyTimer();
+      notifyScheduled = false;
+      if (disposed || dirtyScopes.size === 0) return;
+      const scopes = [...dirtyScopes];
+      dirtyScopes.clear();
+      const targets = /* @__PURE__ */ new Set();
+      if (scopes.includes("sessions")) collectSet(sessionListeners, targets);
+      if (scopes.includes("workspaces") || scopes.includes("envs")) {
+        collectSet(workspaceListeners, targets);
+        collectSet(envListeners, targets);
+        if (workspacesList !== void 0 && workspacesList !== null && typeof workspacesList === "object") {
+          collectSet(Reflect.get(workspacesList, "listeners"), targets);
+        }
+      }
+      if (scopes.includes("unavail")) {
+        collectSet(unavailListeners, targets);
+        if (workspacesList !== void 0 && workspacesList !== null && typeof workspacesList === "object") {
+          collectSet(Reflect.get(workspacesList, "unavailableListeners"), targets);
+        }
+      }
+      flushing = true;
+      try {
+        for (const listener of targets) {
+          try {
+            listener();
+          } catch {
+          }
+        }
+      } finally {
+        flushing = false;
+      }
+      if (!disposed && dirtyScopes.size > 0) scheduleNotify([]);
+    };
+    const scheduleNotify = (scopes) => {
+      if (disposed) return;
+      for (const scope of scopes) dirtyScopes.add(scope);
+      if (flushing || dirtyScopes.size === 0) return;
+      if (pending.size > 0) {
+        if (notifyTimer === void 0) notifyTimer = setTimeout(flushNotify, 16);
+        return;
+      }
+      clearNotifyTimer();
+      if (notifyScheduled) return;
+      notifyScheduled = true;
+      queueMicrotask(flushNotify);
+    };
+    function findMappingByLocalPath(localPath) {
+      const low = localPath.toLowerCase();
+      const exact = mappingsByLocalPath.get(low);
+      if (exact !== void 0) return exact;
+      let best;
+      for (const m of mappingsByLocalPath.values()) {
+        const mLow = m.localPath.toLowerCase();
+        if (low.startsWith(mLow + "\\") && (best === void 0 || m.localPath.length > best.localPath.length)) best = m;
+      }
+      return best;
+    }
     function ensureMapping(sessionId, localPathHint) {
       if (disposed || mappings.has(sessionId)) return void 0;
+      const hintKey = typeof localPathHint === "string" ? localPathHint.toLowerCase() : void 0;
+      if (hintKey !== void 0 && isRemoteWorkspacePlaceholderPath(localPathHint)) {
+        const inFlight = pendingByLocalPath.get(hintKey);
+        if (inFlight !== void 0) return inFlight;
+      }
       const existing = pending.get(sessionId);
       if (existing !== void 0) return existing;
       const current = now();
@@ -5304,7 +5383,12 @@
       const failure = failureUntil.get(sessionId);
       if (failure !== void 0 && current < failure.until) return void 0;
       const request = typeof localPathHint === "string" ? { sessionId, localPath: localPathHint } : { sessionId };
-      const promise = (async () => {
+      let promise;
+      const clearPending = () => {
+        pending.delete(sessionId);
+        if (hintKey !== void 0 && pendingByLocalPath.get(hintKey) === promise) pendingByLocalPath.delete(hintKey);
+      };
+      promise = (async () => {
         try {
           const response = await fetch(RESOLVE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
           if (!response || response.ok !== true) throw new Error("resolve failed");
@@ -5318,16 +5402,30 @@
             if (value.sessionId === sessionId && typeof value.localPath === "string" && typeof value.remoteCwd === "string") {
               failureUntil.delete(sessionId);
               negativeUntil.delete(sessionId);
+              const entry = {
+                localPath: value.localPath,
+                remoteCwd: value.remoteCwd,
+                ...typeof value.host === "string" ? { host: value.host } : {},
+                ...typeof value.distro === "string" && value.distro.length > 0 ? { distro: value.distro } : {}
+              };
+              const localKey = entry.localPath.toLowerCase();
+              const scopes = [];
               if (!mappings.has(sessionId)) {
-                mappings.set(sessionId, {
-                  localPath: value.localPath,
-                  remoteCwd: value.remoteCwd,
-                  ...typeof value.host === "string" ? { host: value.host } : {},
-                  ...typeof value.distro === "string" && value.distro.length > 0 ? { distro: value.distro } : {}
-                });
-                mappingVersion += 1;
-                notify();
+                mappings.set(sessionId, entry);
+                sessionsVersion += 1;
+                scopes.push("sessions");
               }
+              const isNewLocal = !mappingsByLocalPath.has(localKey) || hintKey !== void 0 && hintKey !== localKey && !mappingsByLocalPath.has(hintKey);
+              if (isNewLocal) {
+                mappingsByLocalPath.set(localKey, entry);
+                if (hintKey !== void 0) mappingsByLocalPath.set(hintKey, entry);
+                workspacesVersion += 1;
+                envsVersion += 1;
+                unavailVersion += 1;
+                scopes.push("workspaces", "envs", "unavail");
+              }
+              clearPending();
+              if (scopes.length > 0) scheduleNotify(scopes);
               return;
             }
           }
@@ -5340,19 +5438,33 @@
           const delay = Math.min(failureBaseMs * 2 ** Math.min(failures - 1, 30), failureMaxMs);
           failureUntil.set(sessionId, { failures, until: now() + delay });
         } finally {
-          pending.delete(sessionId);
+          clearPending();
         }
       })();
       pending.set(sessionId, promise);
+      if (hintKey !== void 0 && !pendingByLocalPath.has(hintKey)) pendingByLocalPath.set(hintKey, promise);
       return promise;
     }
     const disposers = [];
+    const wrapSubscribe = (target, bucket) => {
+      const originalSubscribe = Reflect.get(target, "subscribe");
+      if (typeof originalSubscribe !== "function") return;
+      const undo = replaceMethod(target, "subscribe", function(listener) {
+        bucket.add(listener);
+        const unsub = originalSubscribe.call(target, listener);
+        return () => {
+          bucket.delete(listener);
+          if (typeof unsub === "function") unsub();
+        };
+      });
+      if (undo) disposers.push(undo);
+    };
     const list2 = Reflect.get(rawSessions, "list");
     const snapshotWrap = (original) => function() {
       const snap = original.call(list2);
       if (snap === null || typeof snap !== "object") return snap;
       const cached = cachedSnapshots.get(snap);
-      if (cached !== void 0 && cached.version === mappingVersion) return cached.snapshot;
+      if (cached !== void 0 && cached.version === sessionsVersion) return cached.snapshot;
       const byId = {};
       let changed = false;
       for (const [id, row] of Object.entries(snap.byId ?? {})) {
@@ -5362,8 +5474,12 @@
         );
         const cwd = r.cwd;
         if (isRemoteWorkspacePlaceholderPath(cwd)) {
-          ensureMapping(id, typeof cwd === "string" ? cwd : void 0);
-          const m = mappings.get(id);
+          const localCwd = typeof cwd === "string" ? cwd : void 0;
+          let m = mappings.get(id) ?? (localCwd === void 0 ? void 0 : findMappingByLocalPath(localCwd));
+          if (m === void 0) {
+            ensureMapping(id, localCwd);
+            m = mappings.get(id);
+          } else if (!mappings.has(id)) mappings.set(id, m);
           if (m !== void 0) {
             byId[id] = { ...r, cwd: m.remoteCwd, localPath: r.cwd, projectionValues: { ...r.projectionValues ?? {}, workingDirectory: m.remoteCwd } };
             changed = true;
@@ -5373,7 +5489,7 @@
         byId[id] = r;
       }
       if (!changed) {
-        cachedSnapshots.set(snap, { version: mappingVersion, snapshot: snap });
+        cachedSnapshots.set(snap, { version: sessionsVersion, snapshot: snap });
         return snap;
       }
       const projections = (
@@ -5391,24 +5507,50 @@
         projections[id] = { ...v, values: { ...vals !== null && typeof vals === "object" ? vals : {}, workingDirectory: m.remoteCwd } };
       }
       const result = { ...snap, byId, projectionsBySession: projections };
-      cachedSnapshots.set(snap, { version: mappingVersion, snapshot: result });
+      cachedSnapshots.set(snap, { version: sessionsVersion, snapshot: result });
       return result;
     };
     let d = replaceMethod(list2, "getSnapshot", snapshotWrap(originalGetSnapshot));
     if (d) disposers.push(d);
-    const originalSubscribe = Reflect.get(list2, "subscribe");
-    if (typeof originalSubscribe === "function") {
-      d = replaceMethod(list2, "subscribe", function(listener) {
-        listeners.add(listener);
-        const unsub = originalSubscribe.call(list2, listener);
-        return () => {
-          listeners.delete(listener);
-          if (typeof unsub === "function") unsub();
-        };
+    wrapSubscribe(list2, sessionListeners);
+    const remotePathForLocal = (localPath) => {
+      const m = findMappingByLocalPath(localPath);
+      return m === void 0 ? void 0 : localToRemotePath(m, localPath);
+    };
+    const localPathForDisplay = (displayPath) => {
+      let best;
+      for (const m of mappingsByLocalPath.values()) {
+        const mapped = remoteToLocalPath(m, displayPath);
+        if (mapped !== displayPath && (best === void 0 || m.remoteCwd.length > best.remoteCwd.length)) best = m;
+      }
+      return best === void 0 ? void 0 : remoteToLocalPath(best, displayPath);
+    };
+    const mapResources = (resources, mapFn) => {
+      if (!Array.isArray(resources)) return resources;
+      let changed = false;
+      const next = resources.map((res) => {
+        if (res === null || typeof res !== "object") return res;
+        const r = (
+          /** @type {Record<string, unknown>} */
+          res
+        );
+        if (typeof r.path !== "string") return res;
+        const mapped = mapFn(r.path);
+        if (mapped === void 0 || mapped === r.path) return res;
+        changed = true;
+        return { ...r, path: mapped };
       });
-      if (d) disposers.push(d);
-    }
-    const workspacesList = rawWorkspaces === void 0 || rawWorkspaces === null || typeof rawWorkspaces !== "object" ? void 0 : Reflect.get(rawWorkspaces, "list");
+      return changed ? next : resources;
+    };
+    const mapEnvResourceToRemote = (p) => {
+      if (!isRemoteWorkspacePlaceholderPath(p)) return void 0;
+      const existing = remotePathForLocal(p);
+      if (existing !== void 0) return existing;
+      const key = `env:${p.toLowerCase()}`;
+      ensureMapping(key, p);
+      const m = mappings.get(key);
+      return m === void 0 ? void 0 : localToRemotePath(m, p);
+    };
     if (workspacesList !== void 0 && workspacesList !== null && typeof workspacesList === "object") {
       const cachedWorkspaceSnapshots = /* @__PURE__ */ new WeakMap();
       const originalWorkspaceGetSnapshot = Reflect.get(workspacesList, "getSnapshot");
@@ -5417,7 +5559,7 @@
           const snap = original.call(workspacesList);
           if (snap === null || typeof snap !== "object") return snap;
           const cached = cachedWorkspaceSnapshots.get(snap);
-          if (cached !== void 0 && cached.version === mappingVersion) return cached.snapshot;
+          if (cached !== void 0 && cached.version === workspacesVersion) return cached.snapshot;
           const items = Reflect.get(snap, "items");
           if (!Array.isArray(items)) return snap;
           let changed = false;
@@ -5431,8 +5573,11 @@
               );
               if (typeof row.path !== "string" || !isRemoteWorkspacePlaceholderPath(row.path)) return item;
               const key = `workspace:${String(row.workspaceId)}`;
-              ensureMapping(key, row.path);
-              const m = mappings.get(key);
+              let m = mappings.get(key) ?? findMappingByLocalPath(row.path);
+              if (m === void 0) {
+                ensureMapping(key, row.path);
+                m = mappings.get(key);
+              }
               if (m === void 0) return item;
               changed = true;
               const remoteHost = typeof m.host === "string" && m.host.length > 0 ? m.host : typeof m.distro === "string" && m.distro.length > 0 ? `wsl-${m.distro}` : void 0;
@@ -5440,27 +5585,108 @@
             })
           );
           if (!changed) {
-            cachedWorkspaceSnapshots.set(snap, { version: mappingVersion, snapshot: snap });
+            cachedWorkspaceSnapshots.set(snap, { version: workspacesVersion, snapshot: snap });
             return snap;
           }
           const result = { ...snap, items: translated };
-          cachedWorkspaceSnapshots.set(snap, { version: mappingVersion, snapshot: result });
+          cachedWorkspaceSnapshots.set(snap, { version: workspacesVersion, snapshot: result });
           return result;
         };
         d = replaceMethod(workspacesList, "getSnapshot", workspaceSnapshotWrap(originalWorkspaceGetSnapshot));
         if (d) disposers.push(d);
-        const originalWorkspaceSubscribe = Reflect.get(workspacesList, "subscribe");
-        if (typeof originalWorkspaceSubscribe === "function") {
-          d = replaceMethod(workspacesList, "subscribe", function(listener) {
-            listeners.add(listener);
-            const unsub = originalWorkspaceSubscribe.call(workspacesList, listener);
-            return () => {
-              listeners.delete(listener);
-              if (typeof unsub === "function") unsub();
-            };
+        wrapSubscribe(workspacesList, workspaceListeners);
+      }
+    }
+    if (rawWorkspaces !== void 0 && rawWorkspaces !== null && typeof rawWorkspaces === "object") {
+      const envs = Reflect.get(rawWorkspaces, "environments");
+      if (envs !== null && typeof envs === "object") {
+        const cachedEnvs = /* @__PURE__ */ new WeakMap();
+        const origEnvGet = Reflect.get(envs, "getSnapshot");
+        if (typeof origEnvGet === "function") {
+          d = replaceMethod(envs, "getSnapshot", function() {
+            const snap = origEnvGet.call(envs);
+            if (!Array.isArray(snap)) return snap;
+            const cached = cachedEnvs.get(snap);
+            if (cached !== void 0 && cached.version === envsVersion) return cached.snapshot;
+            let changed = false;
+            const translated = snap.map((env) => {
+              if (env === null || typeof env !== "object") return env;
+              const row = (
+                /** @type {Record<string, unknown>} */
+                env
+              );
+              const mapped = mapResources(row.resources, mapEnvResourceToRemote);
+              if (mapped === row.resources) return env;
+              changed = true;
+              return { ...row, resources: mapped };
+            });
+            const result = changed ? translated : snap;
+            cachedEnvs.set(snap, { version: envsVersion, snapshot: result });
+            return result;
           });
           if (d) disposers.push(d);
+          wrapSubscribe(envs, envListeners);
+          const wsListeners = workspacesList !== void 0 && workspacesList !== null && typeof workspacesList === "object" ? Reflect.get(workspacesList, "listeners") : void 0;
+          const wsUnavailListeners = workspacesList !== void 0 && workspacesList !== null && typeof workspacesList === "object" ? Reflect.get(workspacesList, "unavailableListeners") : void 0;
+          if (wsListeners instanceof Set && wsListeners.size > 0 || wsUnavailListeners instanceof Set && wsUnavailListeners.size > 0) envs.getSnapshot();
         }
+      }
+      const origCheckResources = Reflect.get(rawWorkspaces, "checkResources");
+      if (typeof origCheckResources === "function") {
+        d = replaceMethod(rawWorkspaces, "checkResources", async function(resources) {
+          if (Array.isArray(resources) && pending.size > 0 && resources.some((r) => typeof r?.path === "string" && r.path.startsWith("/"))) {
+            await Promise.allSettled([...pending.values()]);
+          }
+          return origCheckResources.call(rawWorkspaces, mapResources(resources, localPathForDisplay));
+        });
+        if (d) disposers.push(d);
+      }
+      const unavail = Reflect.get(rawWorkspaces, "unavailableDirectories");
+      if (unavail !== null && typeof unavail === "object") {
+        const cachedUnavailable = /* @__PURE__ */ new WeakMap();
+        const origUnavailGet = Reflect.get(unavail, "getSnapshot");
+        if (typeof origUnavailGet === "function") {
+          d = replaceMethod(unavail, "getSnapshot", function() {
+            const snap = origUnavailGet.call(unavail);
+            if (!(snap instanceof Set)) return snap;
+            const cached = cachedUnavailable.get(snap);
+            if (cached !== void 0 && cached.version === unavailVersion) return cached.snapshot;
+            let changed = false;
+            const next = /* @__PURE__ */ new Set();
+            for (const p of snap) {
+              const remote = typeof p === "string" ? remotePathForLocal(p) : void 0;
+              if (remote !== void 0) {
+                next.add(remote);
+                changed = true;
+                continue;
+              }
+              if (typeof p === "string" && localPathForDisplay(p) !== void 0) {
+                changed = true;
+                continue;
+              }
+              next.add(p);
+            }
+            const result = changed ? next : snap;
+            cachedUnavailable.set(snap, { version: unavailVersion, snapshot: result });
+            return result;
+          });
+          if (d) disposers.push(d);
+          wrapSubscribe(unavail, unavailListeners);
+        }
+      }
+      const origUpdateEnv = Reflect.get(rawWorkspaces, "updateEnvironment");
+      if (typeof origUpdateEnv === "function") {
+        d = replaceMethod(rawWorkspaces, "updateEnvironment", async function(environmentId, resources) {
+          const updated = await origUpdateEnv.call(rawWorkspaces, environmentId, mapResources(resources, localPathForDisplay));
+          if (updated === null || typeof updated !== "object") return updated;
+          const row = (
+            /** @type {Record<string, unknown>} */
+            updated
+          );
+          const mapped = mapResources(row.resources, remotePathForLocal);
+          return mapped === row.resources ? updated : { ...row, resources: mapped };
+        });
+        if (d) disposers.push(d);
       }
     }
     function windowsPathForDisplay(path) {
@@ -5663,10 +5889,17 @@
     }
     return () => {
       disposed = true;
+      clearNotifyTimer();
       for (const undo of disposers.reverse()) undo();
-      listeners.clear();
+      dirtyScopes.clear();
+      sessionListeners.clear();
+      workspaceListeners.clear();
+      envListeners.clear();
+      unavailListeners.clear();
       mappings.clear();
+      mappingsByLocalPath.clear();
       pending.clear();
+      pendingByLocalPath.clear();
       negativeUntil.clear();
       failureUntil.clear();
     };

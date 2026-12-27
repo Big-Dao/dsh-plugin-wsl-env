@@ -65,6 +65,9 @@ rm -f "$WRITE_PROBE"
 #   - test/src/docs/types: the dev tree, run from the checkout only;
 #   - agent/native/crate: the Rust crate and its local build output;
 #     the shipped agents are agent/native/linux-*/dsh-wsl-agent;
+#   - .archify/.worktrees/.cursor/.cargo: architecture dumps (~100 MB), git
+#     worktrees and editor/cargo config — the dev tree only, and by far the
+#     slowest part of the copy and the verification over drvfs;
 #   - .github/.agent/.agents/.claude/.zcode/.superpowers: CI and tool
 #     artifacts. .claude must ride along with .agents: its skills entries are
 #     relative symlinks INTO .agents, and copying a link while excluding its
@@ -79,6 +82,7 @@ EXCLUDES=(
   .git node_modules .scratch .cargo-home .v2c .video_agent
   test src client types
   .github .agent .agents .claude .zcode .superpowers
+  .archify .worktrees .cursor .cargo
   agent/native/crate
   CHANGELOG.md CONTRIBUTING.md CONTRIBUTING.zh.md
   SECURITY.md SECURITY.zh.md SUPPORT.md SUPPORT.zh.md
@@ -133,8 +137,16 @@ done
 TAR_ERR="$(mktemp "${TMPDIR:-/tmp}/dsh-sync-tar.XXXXXX")"
 trap 'rm -f "$TAR_ERR"' EXIT
 set +e
-tar -C "$SRC" "${TAR_EX[@]}" -cf - . 2>>"$TAR_ERR" | tar -C "$DST" -xf - --no-overwrite-dir --touch --no-same-owner --no-same-permissions 2>>"$TAR_ERR"
-STATUS=("${PIPESTATUS[@]}")
+# rsync -c transfers only files whose checksum differs (a no-op run is ~1 s on
+# drvfs, against ~6 s for rewriting every file with tar); tar stays as the
+# fallback when rsync is not installed. Both honour the same exclusion list.
+if command -v rsync >/dev/null 2>&1; then
+  rsync -rc --no-perms --no-owner --no-group --no-times "${TAR_EX[@]}" "$SRC/" "$DST/" 2>>"$TAR_ERR"
+  STATUS=("$?")
+else
+  tar -C "$SRC" "${TAR_EX[@]}" -cf - . 2>>"$TAR_ERR" | tar -C "$DST" -xf - --no-overwrite-dir --touch --no-same-owner --no-same-permissions 2>>"$TAR_ERR"
+  STATUS=("${PIPESTATUS[@]}")
+fi
 set -e
 
 # The declared detail files: copy them into the mirror now that the docs/
@@ -146,8 +158,15 @@ done
 # Copy runtime dependencies separately: node_modules is excluded from the main
 # tar/diff pass (it also holds the dev tree), but the mirror must be able to
 # resolve these bare imports on its own.
+DEPS_SAME=()
 set +e
 for dep in "${RUNTIME_DEPS[@]}"; do
+  # Dependencies are version-pinned and immutable: an identical package.json
+  # means the installed copy is the same one, so skip the slow drvfs copy.
+  if [ -f "$DST/node_modules/$dep/package.json" ] && cmp -s "$SRC/node_modules/$dep/package.json" "$DST/node_modules/$dep/package.json"; then
+    DEPS_SAME+=("$dep")
+    continue
+  fi
   mkdir -p "$DST/node_modules/$dep"
   tar -C "$SRC/node_modules/$dep" -cf - . 2>>"$TAR_ERR" | tar -C "$DST/node_modules/$dep" -xf - --no-overwrite-dir --touch --no-same-owner --no-same-permissions 2>>"$TAR_ERR"
 done
@@ -162,6 +181,7 @@ for entry in "${DOCS_RUNTIME[@]}"; do
 Files differ: $entry"
 done
 for dep in "${RUNTIME_DEPS[@]}"; do
+  if [[ " ${DEPS_SAME[*]} " == *" $dep "* ]]; then continue; fi
   DEP_DIFF="$(diff -rq "$SRC/node_modules/$dep" "$DST/node_modules/$dep" 2>&1 || true)"
   if [ -n "$DEP_DIFF" ]; then
     # Additive mirror: a dependency file that exists only in the destination

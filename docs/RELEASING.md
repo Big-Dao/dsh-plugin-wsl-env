@@ -21,7 +21,14 @@ move in a minor release.
    into a new dated section, `## [x.y.z] - YYYY-MM-DD`.
 2. Leave the `## [Unreleased]` heading in place, empty.
 3. Add a one-line introduction to the new section when the release has one theme.
-4. Bump `version` in [`package.json`](../package.json) to the same number.
+4. If the new section starts a fourth minor line, move the oldest minor line's
+   sections, unchanged, into the archive for its decade — for example
+   `0.46.0` pushes `0.43.x` into
+   [`docs/changelog/CHANGELOG-0.40-0.49.md`](changelog/CHANGELOG-0.40-0.49.md) —
+   so the main changelog keeps `## [Unreleased]` plus the three most recent
+   minor lines. Add the file to the archive list at the top of the changelog
+   the first time a decade is archived.
+5. Bump `version` in [`package.json`](../package.json) to the same number.
 
 ## 3. Run the gates
 

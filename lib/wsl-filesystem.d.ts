@@ -337,14 +337,10 @@ export declare class WslFileSystem extends LocalFileSystem {
     runtimeBook: ProviderRuntimeBook;
     /** The deployment default mode — the capability fact the tool layer reads. */
     defaultMode: SandboxMode;
-    /** The lazy default-distro substrate, kept for the legacy accessor and tests. */
-    agentSubstrateInstance: AgentSubstrate | undefined;
     /** The per-distro agent-backed substrates. */
     agentSubstrates: Map<string, AgentSubstrate>;
     /** The distro-side bwrap usability probe, shared with the confined agents. */
     sandbox: InstanceType<typeof WslSandbox>;
-    /** The resident agent serving publication for the default/pinned distro. */
-    agentInstance: WslAgent | undefined;
     /** The per-distro publication agents. */
     agentInstances: Map<string, WslAgent>;
     /** The session-runtime registry; tests substitute it. */
@@ -373,6 +369,14 @@ export declare class WslFileSystem extends LocalFileSystem {
      */
     private get wslConfig();
     /**
+     * One cache key per distro; the pinned distro matches case-insensitively and
+     * keeps its configured spelling.
+     *
+     * @param distro - the distro name to key.
+     * @returns the cache key.
+     */
+    private cacheKeyFor;
+    /**
      * @param ctx - the composition context.
      * @param config - the validated plugin config.
      */
@@ -387,33 +391,18 @@ export declare class WslFileSystem extends LocalFileSystem {
      */
     get sandboxMode(): SandboxMode | undefined;
     /**
-     * The resident agent serving the default/pinned distro's in-distro side
-     * work, created on first use and kept for the provider's lifetime.
-     *
-     * @returns the agent for the default/pinned distro.
-     */
-    publicationAgent(): Promise<WslAgent>;
-    /**
-     * The resident agent for one distro. The default/pinned distro keeps the
-     * legacy {@link publicationAgent} cache; every other distro gets its own
-     * entry, because the shared agent is a per-distro process singleton.
+     * The resident agent for one distro, cached per distro. The default/pinned
+     * distro shares the same map under its canonical name, because the shared
+     * agent is a per-distro process singleton.
      *
      * @param distro - the distro name.
      * @returns the agent for that distro.
      */
     publicationAgentFor(distro: string): Promise<WslAgent>;
     /**
-     * The agent-backed substrate for the default/pinned distro, built on first
-     * use over the shared resident agent.
-     *
-     * @returns the substrate.
-     */
-    agentSubstrate(): Promise<AgentSubstrate>;
-    /**
-     * The agent-backed substrate for one distro. The default/pinned distro keeps
-     * the legacy {@link agentSubstrate} accessor (and its test override); every
-     * other distro gets a substrate that mints its own UNC identities and
-     * addresses its own resident.
+     * The agent-backed substrate for one distro, cached per distro. The
+     * default/pinned distro shares the same map under its canonical name; each
+     * entry mints its own UNC identities and addresses its own resident.
      *
      * @param distro - the distro name.
      * @returns the substrate for that distro.

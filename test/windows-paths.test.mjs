@@ -567,7 +567,7 @@ test("Layer B placeholder and remote-host sessions omit mapped-drive prompt guid
     apply({
       get: (name) => name === "agents" ? { list: () => [] } : undefined,
       on: (_event, listener) => { created = listener; return () => {}; },
-    }, { enabled: true, remoteWorkspaceStore: store }, { cache });
+    }, { enabled: true }, { cache });
     created({ agent: placeholderAgent });
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(contexts.length, 0, "Layer B placeholder cwd does not install mapped-drive prompt guidance");

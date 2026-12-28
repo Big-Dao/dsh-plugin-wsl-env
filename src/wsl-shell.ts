@@ -406,9 +406,7 @@ export class WslShellExecutor
 
   /** Cached default distro, resolved once from `wsl.exe -l -q`. */
   declare resolvedDistro: string;
-  /** Cached distro-user login shell, resolved once. */
-  declare resolvedShell: string;
-  /** Per-distro login shells, for a workspace that is not the default distro. */
+  /** Per-distro login shells, resolved once each (a configured shell bypasses the cache). */
   declare resolvedShells: Map<string, string>;
   /** Cached distro-user home, the workdir when `cwd` is empty. */
   declare resolvedHome: string | undefined;
@@ -473,7 +471,6 @@ export class WslShellExecutor
     configureAgentBackend(config.agentBackend ?? "auto");
     installMessagesLocale(ctx);
     this.resolvedDistro = pinnedDistro(config.distro) ?? "";
-    this.resolvedShell = config.shell;
     this.resolvedShells = new Map();
     this.resolvedHome = undefined;
     this.runtimeBook = new ProviderRuntimeBook();
@@ -506,6 +503,19 @@ export class WslShellExecutor
    */
   get sandboxMode(): SandboxMode | undefined {
     return this.mode;
+  }
+
+  /**
+   * One cache key per distro; the pinned distro matches case-insensitively and
+   * keeps its configured spelling.
+   *
+   * @param distro - the distro name to key.
+   * @returns the cache key.
+   */
+  private cacheKeyFor(distro: string): string {
+    return this.resolvedDistro.length > 0 && distro.toLowerCase() === this.resolvedDistro.toLowerCase()
+      ? this.resolvedDistro
+      : distro;
   }
 
   /**
@@ -576,8 +586,8 @@ export class WslShellExecutor
 
   /**
    * The shell for one distro: the configured shell, else that distro's login
-   * shell. The default/pinned distro keeps the legacy {@link resolvedShell}
-   * cache; every other distro gets an entry in {@link resolvedShells}.
+   * shell, cached per distro. The default/pinned distro shares the same map
+   * under its canonical name.
    *
    * @param distro - the distro name.
    * @returns an absolute path to the shell inside the distro.
@@ -587,18 +597,18 @@ export class WslShellExecutor
   async shellFor(distro: string): Promise<string> {
     const config = this.wslConfig;
     if (config.shell.length > 0) return config.shell;
-    if (this.resolvedDistro.length > 0 && distro === this.resolvedDistro) return this.shell();
-    const cached = this.resolvedShells.get(distro);
+    const key = this.cacheKeyFor(distro);
+    const cached = this.resolvedShells.get(key);
     if (cached !== undefined) return cached;
-    const resolved = await defaultShell(distro, { wslPath: config.wslPath });
-    if (resolved !== undefined) this.resolvedShells.set(distro, resolved);
-    if (resolved === undefined) throw unusableShell(distro);
+    const resolved = await defaultShell(key, { wslPath: config.wslPath });
+    if (resolved !== undefined) this.resolvedShells.set(key, resolved);
+    if (resolved === undefined) throw unusableShell(key);
     return resolved;
   }
 
   /**
    * The shell for the default/pinned distro: the configured one, else the
-   * login shell, resolved once and cached.
+   * login shell through the shared per-distro cache.
    *
    * @returns an absolute path to the shell inside the distro.
    * @throws {Error} when neither the config nor the distro names a usable
@@ -606,18 +616,8 @@ export class WslShellExecutor
    */
   async shell(): Promise<string> {
     const config = this.wslConfig;
-    if (this.resolvedShell.length === 0) {
-      const distro = await this.distro();
-      // An unresolvable shell fails the command loudly: the probes both came
-      // back empty (a cold distro, a flaky first wsl.exe call, a musl distro
-      // without getent), and running the command under some other interpreter
-      // would hide that from the caller. The failure is not cached — a later
-      // call re-probes and resolves the real shell once the distro is warm.
-      const resolved = await defaultShell(distro, { wslPath: config.wslPath });
-      if (resolved) this.resolvedShell = resolved;
-      else throw unusableShell(distro);
-    }
-    return this.resolvedShell;
+    if (config.shell.length > 0) return config.shell;
+    return this.shellFor(await this.distro());
   }
 
   /**

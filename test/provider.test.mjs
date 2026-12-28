@@ -241,7 +241,7 @@ function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, poli
       return { displayPath: linuxPath, targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}${linuxPath.replaceAll("/", "\\")}`) };
     },
   };
-  fs.agentSubstrate = async () => /** @type {Awaited<ReturnType<WslFileSystem["agentSubstrate"]>>} */ (/** @type {unknown} */ (substrate));
+  fs.agentSubstrates.set(DISTRO, /** @type {never} */ (substrate));
   return { fs, substrate, ctx };
 }
 
@@ -399,12 +399,17 @@ check("fs-routing carries interopVisibility into its distro backend profile", ()
   assert.equal(storeRouted.distroConfig?.remoteWorkspaceStore, "/tmp/remote-store", "the routed distro backend inherits the configured placeholder store");
 });
 
-check("the real agentSubstrate wiring builds over the shared agent and keeps stage-two routing", async () => {
+check("the real agentSubstrateFor wiring builds over the shared agent and keeps stage-two routing", async () => {
   const { fs } = makeFs();
-  delete (/** @type {{ agentSubstrate?: unknown }} */ (/** @type {unknown} */ (fs))).agentSubstrate; // undo the test override: exercise the REAL wiring
-  const substrate = await fs.agentSubstrate();
+  fs.agentSubstrates.clear(); // undo the fixture's scripted substrate: exercise the REAL wiring
+  const substrate = await fs.agentSubstrateFor(DISTRO);
   assert.ok(substrate, "the substrate constructs lazily over the shared agent (no spawn until used)");
-  assert.equal(await fs.agentSubstrate(), substrate, "the wiring is memoized: one substrate per provider");
+  assert.equal(await fs.agentSubstrateFor(DISTRO), substrate, "the wiring is memoized: one substrate per distro");
+  assert.equal(await fs.agentSubstrateFor(DISTRO.toUpperCase()), substrate, "the pinned distro shares one cache across casing");
+  assert.equal(fs.agentSubstrates.size, 1, "one per-distro substrate cache entry");
+  const agent = await fs.publicationAgentFor(DISTRO.toUpperCase());
+  assert.equal(await fs.publicationAgentFor(DISTRO), agent, "the pinned distro shares one agent cache entry across casing");
+  assert.equal(fs.agentInstances.size, 1, "one per-distro agent cache entry");
   // The confined routing through the REAL wiring, with only the bwrap probe
   // substituted (its probe needs a live wsl.exe).
   fs.sandbox = coreStub(true);
@@ -2026,10 +2031,11 @@ check("interopVisibility reaches the per-command confinement, not only the sessi
   assert.equal(confined.windowsDrive, "masked");
 });
 
-check("a configured shell is cached; a failed probe refuses loudly and is not pinned", async () => {
+check("a configured shell needs no cache; a failed probe refuses loudly and is not pinned", async () => {
   const { executor } = makeExecutor();
   assert.equal(await executor.shell(), "/bin/zsh");
-  assert.equal(executor.resolvedShell, "/bin/zsh");
+  assert.equal(await executor.shellFor("other-distro"), "/bin/zsh", "the configured shell applies to every distro");
+  assert.equal(executor.resolvedShells.size, 0, "a configured shell skips the probe cache");
   // Empty config with both probes failing (a wslPath that cannot spawn):
   // the command must refuse rather than quietly run under bash, and the
   // cache must stay empty so a later call — a warm distro, a fixed path —
@@ -2053,7 +2059,7 @@ check("a configured shell is cached; a failed probe refuses loudly and is not pi
       return true;
     },
   );
-  assert.equal(retrying.resolvedShell.length, 0, "the failure is not cached: the next call retries");
+  assert.equal(retrying.resolvedShells.size, 0, "the failure is not cached: the next call retries");
   // The same refusal on the per-distro resolver, whose probe runs directly.
   await assert.rejects(() => retrying.shellFor("other-distro"), /no usable shell/);
   assert.equal(retrying.resolvedShells.size, 0, "the per-distro failure is not cached either");
@@ -2062,7 +2068,8 @@ check("a configured shell is cached; a failed probe refuses loudly and is not pi
 check("shellName strips the shell to its model-facing basename; a failed probe reads as shell", async () => {
   const { executor } = makeExecutor();
   assert.equal(await executor.shellName(), "zsh", "a zsh distro is never presented as bash");
-  executor.resolvedShell = "/usr/bin/weird.shell";
+  /** @type {{ shell?: string }} */ (/** @type {unknown} */ (executor.config)).shell = "";
+  executor.resolvedShells.set(DISTRO, "/usr/bin/weird.shell");
   assert.equal(await executor.shellName(), "bash", "a name outside the POSIX alphabet reads as bash");
   // The naming path must not crash on a failed probe; the neutral name is
   // honest, while "bash" would claim an interpreter nothing resolved.
@@ -3125,11 +3132,15 @@ const runOneShot = (executor) => {
   /** @type {{ agent?: boolean }} */ (/** @type {unknown} */ (executor.config)).agent = false;
 };
 
-checkPosix("a non-default distro's shell resolves through the probe and caches", async () => {
+checkPosix("shells resolve through the probe and cache per distro, sharing the pinned entry across casing", async () => {
   const { executor } = makeProbingExecutor();
   assert.equal(await executor.shellFor("ze-debian"), "/bin/zsh", "the probe's answer is the shell");
   assert.equal(executor.resolvedShells.get("ze-debian"), "/bin/zsh", "the probe result is cached per distro");
   assert.equal(await executor.shellFor("ze-debian"), "/bin/zsh", "the second call rides the cache");
+  assert.equal(await executor.shell(), "/bin/zsh", "the pinned/default distro uses the same probe path");
+  assert.equal(executor.resolvedShells.get(DISTRO), "/bin/zsh", "the pinned answer is cached under its configured spelling");
+  assert.equal(await executor.shellFor(DISTRO.toUpperCase()), "/bin/zsh", "the pinned distro matches case-insensitively");
+  assert.equal(executor.resolvedShells.size, 2, "one cache entry per distro; casing folds into the pinned entry");
 });
 
 checkPosix("an empty workdir resolves against the probed distro home, on both caches", async () => {
@@ -3618,11 +3629,10 @@ check("host app.asar read-only operations delegate to LocalFileSystem while muta
   try {
     const { fs } = makeFs({ sandbox: true, denyReads: ["~/.ssh"] });
     let agentCalled = false;
-    fs.publicationAgent = async () => {
+    fs.publicationAgentFor = async () => {
       agentCalled = true;
       throw new Error("distro agent must not be used for host .asar reads");
     };
-    fs.publicationAgentFor = fs.publicationAgent;
 
     assert.deepEqual(await fs.resolve(asarPath), target);
     assert.deepEqual(await fs.lstat(asarPath), { kind: "directory" });

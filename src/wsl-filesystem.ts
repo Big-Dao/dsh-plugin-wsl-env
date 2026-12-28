@@ -236,14 +236,10 @@ export class WslFileSystem extends LocalFileSystem {
   declare runtimeBook: ProviderRuntimeBook;
   /** The deployment default mode — the capability fact the tool layer reads. */
   declare defaultMode: SandboxMode;
-  /** The lazy default-distro substrate, kept for the legacy accessor and tests. */
-  declare agentSubstrateInstance: AgentSubstrate | undefined;
   /** The per-distro agent-backed substrates. */
   declare agentSubstrates: Map<string, AgentSubstrate>;
   /** The distro-side bwrap usability probe, shared with the confined agents. */
   declare sandbox: InstanceType<typeof WslSandbox>;
-  /** The resident agent serving publication for the default/pinned distro. */
-  declare agentInstance: WslAgent | undefined;
   /** The per-distro publication agents. */
   declare agentInstances: Map<string, WslAgent>;
   /** The session-runtime registry; tests substitute it. */
@@ -279,6 +275,19 @@ export class WslFileSystem extends LocalFileSystem {
   }
 
   /**
+   * One cache key per distro; the pinned distro matches case-insensitively and
+   * keeps its configured spelling.
+   *
+   * @param distro - the distro name to key.
+   * @returns the cache key.
+   */
+  private cacheKeyFor(distro: string): string {
+    return this.resolvedDistro.length > 0 && distro.toLowerCase() === this.resolvedDistro.toLowerCase()
+      ? this.resolvedDistro
+      : distro;
+  }
+
+  /**
    * @param ctx - the composition context.
    * @param config - the validated plugin config.
    */
@@ -293,10 +302,8 @@ export class WslFileSystem extends LocalFileSystem {
     this.resolvedHome = undefined;
     this.runtimeBook = new ProviderRuntimeBook();
     this.defaultMode = ctx.sandboxPolicy.defaultMode;
-    this.agentSubstrateInstance = undefined;
     this.agentSubstrates = new Map();
     this.sandbox = new WslSandbox({ wslPath: config.wslPath, maskWindowsDrive: effectiveMaskWindowsDrive(config) });
-    this.agentInstance = undefined;
     this.agentInstances = new Map();
     this.sessionRuntimes = sessionRuntimes;
     this.sessionRuntimeOwner = randomUUID();
@@ -327,75 +334,42 @@ export class WslFileSystem extends LocalFileSystem {
   }
 
   /**
-   * The resident agent serving the default/pinned distro's in-distro side
-   * work, created on first use and kept for the provider's lifetime.
-   *
-   * @returns the agent for the default/pinned distro.
-   */
-  async publicationAgent(): Promise<WslAgent> {
-    if (this.agentInstance === undefined) {
-      this.agentInstance = sharedAgent(await this.distro(), this.wslConfig.wslPath);
-    }
-    return this.agentInstance;
-  }
-
-  /**
-   * The resident agent for one distro. The default/pinned distro keeps the
-   * legacy {@link publicationAgent} cache; every other distro gets its own
-   * entry, because the shared agent is a per-distro process singleton.
+   * The resident agent for one distro, cached per distro. The default/pinned
+   * distro shares the same map under its canonical name, because the shared
+   * agent is a per-distro process singleton.
    *
    * @param distro - the distro name.
    * @returns the agent for that distro.
    */
   async publicationAgentFor(distro: string): Promise<WslAgent> {
-    if (this.resolvedDistro.length > 0 && distro.toLowerCase() === this.resolvedDistro.toLowerCase()) return this.publicationAgent();
-    const cached = this.agentInstances.get(distro);
+    const key = this.cacheKeyFor(distro);
+    const cached = this.agentInstances.get(key);
     if (cached !== undefined) return cached;
-    const agent = sharedAgent(distro, this.wslConfig.wslPath);
-    this.agentInstances.set(distro, agent);
+    const agent = sharedAgent(key, this.wslConfig.wslPath);
+    this.agentInstances.set(key, agent);
     return agent;
   }
 
   /**
-   * The agent-backed substrate for the default/pinned distro, built on first
-   * use over the shared resident agent.
-   *
-   * @returns the substrate.
-   */
-  async agentSubstrate(): Promise<AgentSubstrate> {
-    const config = this.wslConfig;
-    if (this.agentSubstrateInstance === undefined) {
-      this.agentSubstrateInstance = new AgentSubstrate({
-        agent: await this.publicationAgent(),
-        distro: await this.distro(),
-        diffBasisMaxBytes: config.diffBasisMaxBytes,
-        agentFor: (policy) => this.mutationAgent(policy),
-      });
-    }
-    return this.agentSubstrateInstance;
-  }
-
-  /**
-   * The agent-backed substrate for one distro. The default/pinned distro keeps
-   * the legacy {@link agentSubstrate} accessor (and its test override); every
-   * other distro gets a substrate that mints its own UNC identities and
-   * addresses its own resident.
+   * The agent-backed substrate for one distro, cached per distro. The
+   * default/pinned distro shares the same map under its canonical name; each
+   * entry mints its own UNC identities and addresses its own resident.
    *
    * @param distro - the distro name.
    * @returns the substrate for that distro.
    */
   async agentSubstrateFor(distro: string): Promise<AgentSubstrate> {
-    if (this.resolvedDistro.length > 0 && distro.toLowerCase() === this.resolvedDistro.toLowerCase()) return this.agentSubstrate();
-    const cached = this.agentSubstrates.get(distro);
+    const key = this.cacheKeyFor(distro);
+    const cached = this.agentSubstrates.get(key);
     if (cached !== undefined) return cached;
     const config = this.wslConfig;
     const substrate = new AgentSubstrate({
-      agent: await this.publicationAgentFor(distro),
-      distro,
+      agent: await this.publicationAgentFor(key),
+      distro: key,
       diffBasisMaxBytes: config.diffBasisMaxBytes,
-      agentFor: (policy) => this.mutationAgent(policy, distro),
+      agentFor: (policy) => this.mutationAgent(policy, key),
     });
-    this.agentSubstrates.set(distro, substrate);
+    this.agentSubstrates.set(key, substrate);
     return substrate;
   }
 

@@ -584,8 +584,6 @@ export interface WslEnvironmentTransportOptions {
     killGraceMs?: number;
     /** Override daemon staging (tests). */
     stageDaemon?: (signal?: AbortSignal) => Promise<string>;
-    /** Override Node version check (tests). */
-    checkNode?: (signal?: AbortSignal) => Promise<string>;
     /** Override managed-Node resolution (tests); returns the Node path to launch. */
     ensureNode?: (signal?: AbortSignal) => Promise<string>;
     /** Override Electron runtime verification/provision (tests); returns the Electron path. */

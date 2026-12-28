@@ -46,8 +46,6 @@ export interface WindowsPathsConfig {
   refreshMs?: number;
   /** Maximum time one Windows mapping probe may take. */
   probeTimeoutMs?: number;
-  /** Kept for profile config compatibility; 0.4.0-alpha.2 previews POSIX links natively on Layer B. */
-  remoteWorkspaceStore?: string;
 }
 
 /** Validated row config. */
@@ -55,7 +53,6 @@ export const Config = z.object({
   enabled: z.boolean().default(true),
   refreshMs: z.natural().default(5_000),
   probeTimeoutMs: z.natural().min(100).default(8_000),
-  remoteWorkspaceStore: z.string().default(""),
 });
 
 /** Public mapping view, also the route's JSON body. */

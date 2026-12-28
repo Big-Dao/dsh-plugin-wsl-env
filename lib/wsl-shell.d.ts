@@ -500,9 +500,7 @@ export declare class WslShellExecutor extends LocalBashExecutor {
     }>>, "plain">;
     /** Cached default distro, resolved once from `wsl.exe -l -q`. */
     resolvedDistro: string;
-    /** Cached distro-user login shell, resolved once. */
-    resolvedShell: string;
-    /** Per-distro login shells, for a workspace that is not the default distro. */
+    /** Per-distro login shells, resolved once each (a configured shell bypasses the cache). */
     resolvedShells: Map<string, string>;
     /** Cached distro-user home, the workdir when `cwd` is empty. */
     resolvedHome: string | undefined;
@@ -558,6 +556,14 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      */
     get sandboxMode(): SandboxMode | undefined;
     /**
+     * One cache key per distro; the pinned distro matches case-insensitively and
+     * keeps its configured spelling.
+     *
+     * @param distro - the distro name to key.
+     * @returns the cache key.
+     */
+    private cacheKeyFor;
+    /**
      * The distro used when no path supplies evidence: the pinned name, WSL's
      * default, or the default for the automatic modes.
      *
@@ -599,8 +605,8 @@ export declare class WslShellExecutor extends LocalBashExecutor {
     shellName(): Promise<string>;
     /**
      * The shell for one distro: the configured shell, else that distro's login
-     * shell. The default/pinned distro keeps the legacy {@link resolvedShell}
-     * cache; every other distro gets an entry in {@link resolvedShells}.
+     * shell, cached per distro. The default/pinned distro shares the same map
+     * under its canonical name.
      *
      * @param distro - the distro name.
      * @returns an absolute path to the shell inside the distro.
@@ -610,7 +616,7 @@ export declare class WslShellExecutor extends LocalBashExecutor {
     shellFor(distro: string): Promise<string>;
     /**
      * The shell for the default/pinned distro: the configured one, else the
-     * login shell, resolved once and cached.
+     * login shell through the shared per-distro cache.
      *
      * @returns an absolute path to the shell inside the distro.
      * @throws {Error} when neither the config nor the distro names a usable

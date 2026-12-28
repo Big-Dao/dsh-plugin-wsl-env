@@ -585,8 +585,7 @@ packages already publish `0.4.0-alpha.3`; pins stay exact on `0.4.0-alpha.2`.
     (`wsl-env.openInVSCode`) reads `localPath` when it is a placeholder so
     "Open in VS Code (WSL)" stays available. `src/windows-paths.ts` and
     `client/windows-paths.js` suppress mapped-drive guidance and preview-strip
-    fetching on Layer B / `workingDirectoryHost` sessions (keeping
-    `remoteWorkspaceStore` in `Config` for profile compatibility).
+    fetching on Layer B / `workingDirectoryHost` sessions.
   - `subagent-fork-step` (PR #11034): local forks can inherit `turn/start`
     and lock the child preset before the first completed turn;
     `src/auto-preset.ts` skips subagents (`origin === "subagent"` or

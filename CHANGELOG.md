@@ -19,6 +19,7 @@ were part of the record.
 ### Changed
 
 - **The remote-workspace file adapter uses upstream `ExecHostFiles`.** `src/exec-host-files.ts` now reads files, metadata and byte windows through `@deepseek-ai/dsh-fs-exec-host` instead of hand-written zod schemas, `execHosts.define` runners and error mapping; the package is declared as an optional peer and dev dependency. The adapter keeps the WSL workspace lexical/physical containment, directory symlink flags and `runCommand` search bridge, while errors are now the peer's `FsError` shapes (`FS_*` codes).
+- **Default and per-distro runtime caches are unified.** `WslShellExecutor` keeps every shell probe in one `resolvedShells` map, and `WslFileSystem` keeps publication agents and substrates in `agentInstances` / `agentSubstrates`; both key the pinned distro case-insensitively under its configured spelling. The legacy single-default caches and accessors (`resolvedShell`, `publicationAgent()`, `agentSubstrate()`) are removed.
 
 ### Fixed
 
@@ -27,6 +28,7 @@ were part of the record.
 
 ### Removed
 
+- **Unused `wsl-windows-paths` config and the old `checkNode` test seam.** The ignored `remoteWorkspaceStore` key is gone from `wsl-windows-paths`'s `Config`, and `createWslEnvironmentTransport` no longer accepts `checkNode`; tests inject `ensureNode` and exercise the real runtime-preparation path.
 - **Legacy probe, daemon-staging and confined-handle compatibility.** `detectDistroToolchainCaches` now accepts only `id|rel` probe lines and ignores bare preset ids. `stageEnvironmentDaemon` requires a `// dsh-exec-host-daemon` banner with a positive protocol major and stages only `~/.cache/dsh-wsl/environment/p<major>/<sha256>/daemon-<major>.js`; the bannerless `daemon.js` fallback and the scope shim's legacy path match are gone. The confined-handle map on `execHosts` is read as the current `Map<string, number>` only, with no pre-refcount non-Map compatibility branch.
 - **Legacy `toolExecHosts` compatibility.** The plugin targets DSH 0.4's `execHostPolicy` service only. Removed the legacy host-selection fallback from the remote-workspace bind route, `wsl_doctor`'s legacy selection branch and `exec-host.workspace` finding, the `checkLegacyWslExecHostWorkspace` helper, and the `exec-host-workspace-guard` row, module, package export, unit tests and probe. Docs and examples reference `exec-host-policy` only.
 - **Legacy host and UI compatibility on the DSH 0.4 line.** Removed the old remote-workspace wizard page, its recovery helper, i18n strings, browser/unit tests and its bind/browse/prepare/runtime HTTP routes; removed the display adapter's `remote.desktopFiles` fallback and string-path `WorkspaceLocation` support; removed the older-host `workingDirectoryHost` projection catches, the `0.2.3-alpha.3` directory-flow priority compatibility, the `workingDirectory.host` / `workingDirectory.setHost` fallbacks, the legacy `$DSH_HOME/remote-workspaces` store read path, and the old picker/remote-workspace fixture branches in the upstream-contract audits.

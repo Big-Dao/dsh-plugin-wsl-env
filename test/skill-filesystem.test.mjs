@@ -101,7 +101,7 @@ function boot() {
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: `${PROJECT}` }) });
   const fs = new WslFileSystem(ctx, WslFileSystem.Config({ distro: DISTRO, sandbox: true }));
-  fs.agentSubstrate = async () => /** @type {Awaited<ReturnType<WslFileSystem["agentSubstrate"]>>} */ (/** @type {unknown} */ (substrate));
+  fs.agentSubstrates.set(DISTRO, /** @type {never} */ (substrate));
   const warns = /** @type {string[]} */ ([]);
   ctx.logger = /** @type {typeof ctx.logger} */ ({ ...ctx.logger, warn: (/** @type {string} */ line) => { warns.push(String(line)); } });
   const control = { invalidate: () => {}, signal: new AbortController().signal };

@@ -326,7 +326,7 @@ test("WslFileSystem.listDir denyReads filtering still hides canonical physical c
       denyReads: [`${CANONICAL_DIR}/secrets`, `${CANONICAL_DIR}/beta.txt`],
     });
     wslFs.denyReadsProbe = async () => `d ${CANONICAL_DIR}/secrets\nf ${CANONICAL_DIR}/beta.txt\n`;
-    wslFs.agentSubstrateInstance = new AgentSubstrate({ agent, distro: DISTRO });
+    wslFs.agentSubstrates.set(DISTRO, new AgentSubstrate({ agent, distro: DISTRO }));
 
     for (const spelling of UNCLEAN_PARENTS) {
       const listed = await wslFs.listDir({ displayPath: spelling.displayPath, targetKey: spelling.targetKey });
@@ -389,7 +389,7 @@ test("restrictToDistro refuses foreign-distro targets with watch's exact refusal
     });
     const pinned = makeRecordingSubstrate();
     const foreignSub = makeRecordingSubstrate();
-    wslFs.agentSubstrateInstance = pinned.substrate;
+    wslFs.agentSubstrates.set(DISTRO, pinned.substrate);
     wslFs.agentSubstrates.set(FOREIGN_DISTRO, foreignSub.substrate);
     let denyProbes = 0;
     wslFs.denyReadsProbe = async () => {
@@ -436,7 +436,7 @@ test("non-distro targetKeys refuse like watch on target-routed methods, and move
   resetDenyReadsCache();
   const wslFs = makeWslFs({ sandbox: false, restrictToDistro: true });
   const pinned = makeRecordingSubstrate();
-  wslFs.agentSubstrateInstance = pinned.substrate;
+  wslFs.agentSubstrates.set(DISTRO, pinned.substrate);
   const nonUnc = { displayPath: "C:\\x", targetKey: FsTargetKey("C:\\x") };
 
   const watchError = await rejectionOf(() => wslFs.watch(nonUnc, () => {}, signal));
@@ -480,7 +480,7 @@ test("moveFile accepts a Windows drive source and converts it into the destinati
     seen.push({ source, destination });
     return original(source, destination, {});
   };
-  wslFs.agentSubstrateInstance = recording.substrate;
+  wslFs.agentSubstrates.set(DISTRO, recording.substrate);
   const source = { displayPath: "C:\\work\\a.txt", targetKey: FsTargetKey("C:\\work\\a.txt") };
   const destination = { displayPath: "/home/andy/b.txt", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\b.txt`) };
   await wslFs.moveFile(source, destination, {}, undefined, { mode: "danger-full-access", workspaceRoot: WORKSPACE });
@@ -533,7 +533,7 @@ test("restrictToDistro controls: relaxed, auto and default modes match watch's r
     const relaxed = makeWslFs({ sandbox: false, restrictToDistro: false });
     const pinned = makeRecordingSubstrate();
     const foreignSub = makeRecordingSubstrate();
-    relaxed.agentSubstrateInstance = pinned.substrate;
+    relaxed.agentSubstrates.set(DISTRO, pinned.substrate);
     relaxed.agentSubstrates.set(FOREIGN_DISTRO, foreignSub.substrate);
     assert.equal((await relaxed.stat(foreign, signal))?.version, "v1", "stat reaches the foreign substrate when restrictToDistro is off");
     assert.equal(await relaxed.readText(foreign, signal), "text");
@@ -545,9 +545,7 @@ test("restrictToDistro controls: relaxed, auto and default modes match watch's r
   // Auto distro mode follows the target's UNC distro, like watch (no configuredName).
   {
     const auto = makeWslFs({ distro: "", sandbox: false, restrictToDistro: true });
-    const pinned = makeRecordingSubstrate();
     const foreignSub = makeRecordingSubstrate();
-    auto.agentSubstrateInstance = pinned.substrate;
     auto.agentSubstrates.set(FOREIGN_DISTRO, foreignSub.substrate);
     assert.equal(await auto.distroForTarget(foreign), FOREIGN_DISTRO);
     assert.equal(await auto.readText(foreign, signal), "text");
@@ -572,7 +570,7 @@ test("restrictToDistro controls: relaxed, auto and default modes match watch's r
   {
     const pinnedFs = makeWslFs({ sandbox: false, restrictToDistro: true });
     const pinned = makeRecordingSubstrate();
-    pinnedFs.agentSubstrateInstance = pinned.substrate;
+    pinnedFs.agentSubstrates.set(DISTRO, pinned.substrate);
     const home = { displayPath: "/etc/hostname", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\etc\\hostname`) };
     assert.equal((await pinnedFs.stat(home, signal))?.version, "v1");
     assert.deepEqual(pinned.calls, ["stat"]);

@@ -27,20 +27,16 @@ export interface WindowsPathsConfig {
     refreshMs?: number;
     /** Maximum time one Windows mapping probe may take. */
     probeTimeoutMs?: number;
-    /** Kept for profile config compatibility; 0.4.0-alpha.2 previews POSIX links natively on Layer B. */
-    remoteWorkspaceStore?: string;
 }
 /** Validated row config. */
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     enabled: z<boolean, boolean, "defined">;
     refreshMs: z<number, number, "defined">;
     probeTimeoutMs: z<number, number, "defined">;
-    remoteWorkspaceStore: z<string, string, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     enabled: z<boolean, boolean, "defined">;
     refreshMs: z<number, number, "defined">;
     probeTimeoutMs: z<number, number, "defined">;
-    remoteWorkspaceStore: z<string, string, "defined">;
 }>>, "plain">;
 /** Public mapping view, also the route's JSON body. */
 export interface WindowsPathMapView {

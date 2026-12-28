@@ -17,7 +17,9 @@ were part of the record.
 Releases older than the three most recent minor lines are archived, unchanged,
 under `docs/changelog/`: [0.1–0.9](docs/changelog/CHANGELOG-0.1-0.9.md), [0.10–0.19](docs/changelog/CHANGELOG-0.10-0.19.md), [0.20–0.29](docs/changelog/CHANGELOG-0.20-0.29.md), [0.30–0.39](docs/changelog/CHANGELOG-0.30-0.39.md) and [0.40–0.49](docs/changelog/CHANGELOG-0.40-0.49.md).
 When a release cuts a fourth minor line, the oldest one moves into the archive
-file for its decade (step 2 of [RELEASING.md](docs/RELEASING.md)).
+file for its decade (step 2 of [RELEASING.md](docs/RELEASING.md)). Upgrading
+across several minor lines? Each older release's Upgrade Notes stay in the
+archive for its decade.
 
 ## [Unreleased]
 

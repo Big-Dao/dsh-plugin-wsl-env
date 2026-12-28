@@ -15,8 +15,7 @@ import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 import { validateDenyReadsConfig } from "./deny-reads.js";
-import { registerConfiguredWritableRoots } from "./configured-writable-roots.js";
-import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
+import { registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport } from "./environment-wsl-core.js";
 import {

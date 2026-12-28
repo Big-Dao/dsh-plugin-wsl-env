@@ -16,12 +16,11 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
 import { validateDenyReadsConfig } from "./deny-reads.js";
-import { configuredWritableRootsForDistro, registerConfiguredWritableRoots } from "./configured-writable-roots.js";
 import { installExecHostSandboxGrants } from "./exec-host-sandbox-grants.js";
 import { isWorldPathUnder, posixToUnc, uncToPosix } from "./paths.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
 import { findLinkedWorktreeCommonDir } from "./worktree-grants.js";
-import { validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
+import { configuredWritableRootsForDistro, registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport, prepareWslEnvironmentRuntime, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
 import {

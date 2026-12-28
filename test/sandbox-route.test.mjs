@@ -19,8 +19,7 @@
  */
 import assert from "node:assert/strict";
 import { bwrapProfileArgs } from "../lib/bwrap.js";
-import { isSandboxArgv, profileGrantsTemp, sandboxScratchBinds, sandboxSpawnRewrite } from "../lib/sandbox-route.js";
-import { SANDBOX_DISTRO_ENV, markSandboxProfileDistro } from "../lib/sandbox-profile-distro.js";
+import { SANDBOX_DISTRO_ENV, isSandboxArgv, markSandboxProfileDistro, profileGrantsTemp, sandboxScratchBinds, sandboxSpawnRewrite } from "../lib/sandbox-route.js";
 import { exitCodeFor, newTally, runCheck, summaryLine } from "./skip.mjs";
 
 /** The distro workspace a routed spawn's cwd names. */

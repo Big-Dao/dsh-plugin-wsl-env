@@ -277,7 +277,7 @@ check("a remote placeholder routes only the default WSL launch, never explicit P
 });
 
 check("a confined bwrap terminal launch routes through wsl.exe --exec with safe --setenv only", async () => {
-  const { markSandboxProfileDistro } = await import("../lib/sandbox-profile-distro.js");
+  const { markSandboxProfileDistro } = await import("../lib/sandbox-route.js");
   const store = mkdtempSync(join(tmpdir(), "dsh-takeover-bwrap-term-"));
   const placeholder = join(store, "0123456789abcdef", "project");
   mkdirSync(placeholder, { recursive: true });

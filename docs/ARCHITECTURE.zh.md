@@ -34,8 +34,6 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 
 此项接管发生在组合层，原因与终端服务恰好对称（见下文）：根文件系统调用不携带会话上下文。配置形式为：使用顶层 `disabled:` 条目禁用内置配置行，再通过独立 `insert:` 列表注入替换行——若将 `disabled` 写在 `insert` 列表*内部*，它会被视为一条 ID 重复的数据行而非 patch 指令；而嵌套的 `insert:` 本身不会被解析。完整配置列表由 [`cordis.patch.yml`](../cordis.patch.yml) 维护，`test/composition.test.mjs` 会使用 Loader 的真实 patch 算法校验该文件，确保持久结构一致。替换行通过 [`lib/service-takeover.js`](../lib/service-takeover.js) 完成注册：目标服务名空闲时立即挂载，若被占用则保持活跃并等待旧提供者释放后再接管，从而保证热启用或 HMR 升级时平稳切换而不发生冲突（见 [UPSTREAM-SERVICE-SWAP.md](UPSTREAM-SERVICE-SWAP.md)）。
 
-热升级还有一条模块导出面的约束：活跃的 WSL 会话可能继续持有旧版本已加载的模块，宿主 HMR 在本次重组合中不会立即淘汰它们。若新版本重新加载的模块从这些旧模块按名导入旧版本尚不存在的导出，ESM 会在链接阶段报 `does not provide an export named ...`，对应配置行进入 FAILED，升级随之回滚。因此，**已发布且可能被缓存的模块不得为同一版本的新模块新增具名导出**；新的运行时 API 要放进全新的模块文件，例如 [`lib/configured-writable-roots.js`](../lib/configured-writable-roots.js) 与 [`lib/sandbox-profile-distro.js`](../lib/sandbox-profile-distro.js)。`test/hmr-export-compat.test.mjs` 对照 v0.36.0 的运行时导出基线检查 `src/` 的具名导入与值再导出。
-
 ## 较小的集成
 
 | 子路径 | 类或名称 | 文件 | 作用 |
@@ -298,9 +296,6 @@ src/client-host.ts           the bare-name host half — a deliberate no-op that
                              anchors the browser client
 src/collected-exec.ts        the shared collected-handle lifecycle: lazy
                              fallback, tail readers, cancellation and drain
-src/configured-writable-roots.ts
-                             live row registration of configured writableRoots,
-                             split out for HMR export compatibility
 src/cwd-prompt.ts            rewrites the working directory; applies the temporary
                              prompt adapters to the distro's POSIX form
 src/deny-reads.ts            in-distro denyReads resolution, case-folding check,
@@ -391,13 +386,10 @@ src/lsp-subprocess-wsl.ts    isolated subprocess adapter for the Layer B WSL LSP
 src/sandbox-core.ts          the probe-and-confinement core, free of DSH peers
 src/sandbox-exec.ts          agent-backed collected handle (with one-shot
                              fallback) for routed root-plane bwrap spawns
-src/sandbox-profile-distro.ts
-                             the bwrap provenance marker for a confined
-                             profile's distro (HMR-safe module)
 src/sandbox-provider.ts      WslSandboxProvider (ctx.sandbox), two-world root-plane
                              sandbox routing host vs distro UNC roots
-src/sandbox-route.ts         pure rewrite and GIT_* scratch-bind injection for
-                             root-plane bwrap spawns
+src/sandbox-route.ts         pure rewrite, distro provenance marker and GIT_*
+                             scratch-bind injection for root-plane bwrap spawns
 src/sandbox.ts               the distro-side bwrap confinement shared by both
                              providers, bound to the peer's failure type
 src/search-deny.ts           pre-rg denyReads search guard (spelling checks,
@@ -439,7 +431,8 @@ src/windows-paths.ts         mapped-drive detection, authenticated view route, a
 src/worktree-grants.ts       distro-side linked-worktree shared .git writable-root
                              grants via ctx.sandboxPolicy
 src/writable-roots.ts        writableRoots / additionalWritableRoots resolution,
-                             filtering, and physical-directory check
+                             filtering, physical-directory check, and live
+                             configured-roots registration
 src/wsl-doctor-command.ts    the `/wsl-doctor` UI command row (spawns the
                              standalone doctor CLI)
 src/wsl-doctor-tool.ts       the `wsl_doctor` model tool row (in-process diagnosis)

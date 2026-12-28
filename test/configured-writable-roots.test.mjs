@@ -1,6 +1,5 @@
 /**
- * Unit tests for the live configured-writable-roots registry moved out of
- * `writable-roots.js` for HMR export compatibility.
+ * Unit tests for the live configured-writable-roots registry.
  *
  *   node --test test/configured-writable-roots.test.mjs
  */
@@ -9,8 +8,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { configuredWritableRootsForDistro, registerConfiguredWritableRoots } from "../lib/configured-writable-roots.js";
-import { WritableRootError } from "../lib/writable-roots.js";
+import { WritableRootError, configuredWritableRootsForDistro, registerConfiguredWritableRoots } from "../lib/writable-roots.js";
 
 /** A fake wsl executable whose `$HOME` probe answers a fixed Linux path. */
 const fakeWsl = (() => {

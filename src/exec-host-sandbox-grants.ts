@@ -14,10 +14,10 @@
  *
  * @module dsh-plugin-wsl-env/exec-host-sandbox-grants
  */
-import { configuredWritableRootsForDistro } from "./configured-writable-roots.js";
 import { installFacadeMethodStacked, type StackMethod } from "./facade-method-stack.js";
 import { linuxPathContains, normalizeLinuxPath } from "./paths.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
+import { configuredWritableRootsForDistro } from "./writable-roots.js";
 
 /** Scratch mounts already granted by `bwrap` under `workspace-write`. */
 const SCRATCH_AREA_ROOTS = ["/tmp", "/var/tmp", "/dev/shm"] as const;

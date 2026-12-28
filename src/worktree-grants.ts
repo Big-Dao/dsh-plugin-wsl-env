@@ -36,7 +36,7 @@ import { win32 } from "node:path";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
 import { isWorldPathUnder, isWslUnc, linuxPathContains, posixToUnc, uncToPosix } from "./paths.js";
 import { distroOfUnc } from "./distro-route.js";
-import { configuredWritableRootsForDistro } from "./configured-writable-roots.js";
+import { configuredWritableRootsForDistro } from "./writable-roots.js";
 
 export const name = "wsl-worktree-grants";
 

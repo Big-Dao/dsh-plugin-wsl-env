@@ -169,14 +169,14 @@ test("ci: the red-before job has full history and judges the range as one unit",
   assert.match(run, /assert-red-before\.mjs --scope range/u, "a pull request is judged as one unit");
 });
 
-test("ci: the native job verifies the vendor directory and installs zigbuild outside the source replacement", () => {
+test("ci: the native job materializes vendored sources at build time and pins embedded paths", () => {
   const ci = workflows.get("ci.yml");
   const job = ci.jobs["native-package"];
   const steps = runsOf(job);
-  assert.ok(steps.some((run) => /cargo vendor --versioned-dirs agent\/native\/crate\/vendor/u.test(run)), "the vendor directory is checked against Cargo.lock before building");
+  assert.ok(steps.some((run) => /cargo vendor --locked --versioned-dirs agent\/native\/crate\/vendor/u.test(run)), "vendored sources are materialized from Cargo.lock before building");
+  assert.ok(steps.some((run) => /source\.vendored-sources\.directory="agent\/native\/crate\/vendor"/u.test(run)), "cargo zigbuild uses the build-time vendor directory");
   const install = steps.find((run) => run.includes("cargo install cargo-zigbuild"));
   assert.ok(install, "the pinned zigbuild is installed");
-  assert.ok(install.includes("cd \"$HOME\""), "cargo install runs outside the vendored source replacement");
   assert.ok(steps.some((run) => /--remap-path-prefix=.*\/rustc/u.test(run)), "embedded paths are remapped");
 });
 

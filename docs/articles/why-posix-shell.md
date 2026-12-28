@@ -5,7 +5,7 @@
 > This post covers the three mismatches, why "develop inside WSL" is the right direction,
 > and why merely opening the UNC path is not enough.
 
-![AI keeps getting Windows scripts wrong: PowerShell failing on the left, bash running it on the right](../screenshots/social/social-16x9.en.png)
+![Without vs with the plugin: moving the execution world into WSL](../screenshots/without-plugin.svg)
 
 ## 1. One task, two shells
 

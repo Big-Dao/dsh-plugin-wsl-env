@@ -67,8 +67,8 @@ every other launcher (terminals, Explorer) keeps the literal path, and
 drive-letter paths are never rewritten. Two shapes were tried before this
 one settled: the URI as a positional argument opens an untitled *file* whose
 content is the URI text, so the explicit `--folder-uri=` form is required.
-The patched module is archived in
-[app.asar.0.2.2-rc.1.open-in-app.index.js](upstream/app.asar.0.2.2-rc.1.open-in-app.index.js).
+The patched module was previously archived in
+`docs/upstream/app.asar.0.2.2-rc.1.open-in-app.index.js` (retained in Git history).
 
 ### Bridge in this repository
 

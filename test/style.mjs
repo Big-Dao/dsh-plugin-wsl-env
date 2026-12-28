@@ -90,13 +90,7 @@ function extension(file) {
 
 /** @type {Map<string, string>} */
 const texts = new Map();
-// Vendored crate sources are third-party bytes stored verbatim (each carries a
-// .cargo-checksum.json Cargo verifies); the text rules below are for this
-// repository's own files and would either fail them or, if "fixed", corrupt
-// them.
-const VENDORED = "agent/native/crate/vendor/";
 for (const file of tracked) {
-  if (file.startsWith(VENDORED)) continue;
   const text = readText(file);
   if (text !== undefined) texts.set(file, text);
 }
@@ -118,9 +112,7 @@ check(
 );
 check(
   "no tab characters in code or YAML",
-  // `docs/upstream/` holds extracted upstream sources kept verbatim for
-  // reference, not plugin-authored text.
-  [...texts].filter(([file, text]) => isSource(file) && !file.startsWith("docs/upstream/") && text.includes("\t")).map(([file]) => file),
+  [...texts].filter(([file, text]) => isSource(file) && text.includes("\t")).map(([file]) => file),
 );
 check(
   "no UTF-8 BOM",

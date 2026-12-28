@@ -4,7 +4,7 @@
 
 这篇文章把三个故障、证据、改法全部摊开。你读完能自己判断：这插件值不值得装。
 
-对比图（在 GitHub 打开）：[同一个 `cp` 命令——左边 PowerShell 报错，右边 bash 一次跑通](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/screenshots/social/social-16x9.zh.png)
+对比图（在 GitHub 打开）：[没有插件 vs 启用插件：执行世界搬进 WSL](../screenshots/without-plugin.zh.svg)
 
 ## 故障一：模型写的是 bash，跑它的是 PowerShell
 

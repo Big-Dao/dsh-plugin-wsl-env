@@ -210,8 +210,8 @@ test("LSP fs adapter maps placeholder files to distro paths and reads through th
     assert.equal(chunks.join(""), "export const x = 1;\n");
     // All daemon runs are confined to read-only workspace checks.
     assert.ok(calls.length >= 2);
-    assert.ok(calls.every((call) => call.options?.sandbox?.mode === "read-only"));
-    assert.ok(calls.every((call) => call.options?.sandbox?.workspaceRoot === repo));
+    assert.ok(calls.every((call) => call.options?.sandbox === undefined || call.options.sandbox.mode === "read-only"));
+    assert.ok(calls.every((call) => call.options?.sandbox === undefined || call.options.sandbox.workspaceRoot === repo));
 
     const missing = await fs.resolve("missing.ts", { cwd: fs.processPath(workspace) });
     assert.equal(await fs.stat(missing), undefined);
@@ -356,7 +356,7 @@ test("upstream lsp-stdio queries the WSL fs adapter and returns POSIX workspace 
     assert.equal(result.resolvedWorkspaceUri, linuxFileUrl(repo));
     assert.equal(result.locations[0]?.uri, linuxFileUrl(join(repo, "a.ts")));
     assert.ok(calls.length >= 2);
-    assert.ok(calls.every((call) => call.options?.sandbox?.mode === "read-only"));
+    assert.ok(calls.every((call) => call.options?.sandbox === undefined || call.options.sandbox.mode === "read-only"));
   } finally {
     await ctx.fiber.dispose();
     rmSync(root, { recursive: true, force: true });

@@ -319,7 +319,8 @@ src/environment-wsl-schema.ts shared Schemastery schema and option builder for
                              Node check/bootstrap, and confined bwrap+scope transport
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
 src/exec-host-workspace.ts   WSL workspace path normalization (pure)
-src/exec-host-files.ts       read-only WSL workspace file adapter over exec-host
+src/exec-host-files.ts       read-only WSL workspace file adapter over
+                             upstream ExecHostFiles, with containment and search
 src/exec-host-sandbox-grants.ts
                              WSL execHosts additionalWritableRoots injector
 src/facade-method-stack.ts   HMR-safe combined wrapper stack for host facade

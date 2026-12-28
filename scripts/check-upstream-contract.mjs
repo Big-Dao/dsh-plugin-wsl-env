@@ -1547,7 +1547,7 @@ export function auditRemoteWorkspaceContract(upstreamDir) {
     }
   }
   if (!execHostFiles) {
-    errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.files}: ExecHostFiles.files(handle: ExecHostHandle): ExecHostFileOperations changed; the next-line file adapter migration must be rechecked`);
+    errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.files}: ExecHostFiles.files(handle: ExecHostHandle): ExecHostFileOperations changed; the exec-host-files adapter must be rechecked`);
   }
   return { errors, execHostFiles };
 }

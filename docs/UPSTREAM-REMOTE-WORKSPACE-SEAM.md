@@ -24,10 +24,11 @@ bind route's fallback, and `wsl_doctor`'s legacy selection branch are removed.
   `src/wsl-worktree.ts` calls `setCurrentHost`; `src/wsl-doctor-tool.ts` reads
   `currentHost`.
 - `@deepseek-ai/dsh-fs-exec-host` exposes
-  `ExecHostFiles.files(handle): ExecHostFileOperations`. The plugin currently
-  keeps its narrower `execHosts.define` read-only wrappers; a later cleanup can
-  migrate to `ExecHostFiles` or keep them as fallback, with the contract audited
-  either way.
+  `ExecHostFiles.files(handle): ExecHostFileOperations`. `src/exec-host-files.ts`
+  uses it for file reads, metadata and byte windows, adding only the WSL
+  workspace containment (lexical and physical), the directory symlink flags and
+  `runCommand`; the helper is declared as a peer/dev dependency, and the
+  contract remains audited.
 
 ## Detector
 
@@ -46,8 +47,8 @@ drifted fixture in
    store paths.
 2. Keep remote-workspace binding and selection on `execHostPolicy` only; do not
    reintroduce a fallback to a removed host-selector service.
-3. Switch file reads/search to `ExecHostFiles` where available; retain the
-   current adapter for lower-line support if the peer floor allows it.
+3. Keep file reads/metadata on `ExecHostFiles`; recheck the WSL containment,
+   link-flag listing and `runCommand` additions when the helper shape moves.
 4. Run the Desktop/Web end-to-end probe with `client-ui-exec-host.workspaces`,
    `fs-routing.remoteWorkspaceStore` and
    `subprocess-wsl.remoteWorkspaceStore` pointing at the same store.

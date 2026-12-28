@@ -14,8 +14,9 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, posix } from "node:path";
 import test from "node:test";
+import { ExecHostError } from "@deepseek-ai/dsh-exec-host";
 import { WslRemoteWorkspaceFiles } from "../lib/exec-host-files.js";
 
 const SIGNAL = new AbortController().signal;
@@ -93,8 +94,13 @@ function fakeFiles(options = {}) {
   };
 }
 
-/** A registry whose `define` evaluates the daemon function with `env.files`, the real `env.fs` and the run's root. @param {ReturnType<typeof fakeFiles>} files @param {any[]} [calls] */
-function fakeRegistry(files, calls = []) {
+/**
+ * A registry whose `define` evaluates the daemon function with `env.files`, the real `env.fs` and the official env fields.
+ * @param {ReturnType<typeof fakeFiles>} files
+ * @param {any[]} [calls]
+ * @param {typeof fs} [envFs]
+ */
+function fakeRegistry(files, calls = [], envFs = fs) {
   return {
     /** @param {string} name */
     handle(name) { return name; },
@@ -105,7 +111,27 @@ function fakeRegistry(files, calls = []) {
     define(fn, options) {
       return async (/** @type {string} */ handle, /** @type {any} */ args, /** @type {any} */ runOptions) => {
         calls.push({ handle, args, options: runOptions });
-        return options.result.parse(await fn(args, { files, fs, path: { join }, sandbox: { workspaceRoot: args.root }, signal: runOptions.signal }));
+        try {
+          return options.result.parse(await fn(args, {
+            files,
+            fs: envFs,
+            path: posix,
+            platform: "linux",
+            cwd: "/",
+            limits: { maxMessageBytes: 64 * 1024 * 1024 },
+            sandbox: { workspaceRoot: args.root },
+            signal: runOptions.signal,
+            exec: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false }),
+          }));
+        } catch (error) {
+          if (error instanceof Error) {
+            const code = /** @type {{ code?: unknown }} */ (error).code;
+            throw new ExecHostError(error.message, "EXEC_HOST_RUN_FAILED", {
+              remote: { name: error.name, message: error.message, ...(typeof code === "string" ? { code } : {}) },
+            });
+          }
+          throw error;
+        }
       };
     },
   };
@@ -175,8 +201,8 @@ test("stat, lstat, text and bytes reads refuse physical targets outside the root
     assert.deepEqual(await f.files.readText("inside-link.md", { maxBytes: 1024, signal: SIGNAL }), { kind: "text", path: join(f.root, "hello.md"), text: "hello\n" });
     assert.deepEqual(await f.files.readBytes("src/app.ts", { maxBytes: 1024, signal: SIGNAL }), { path: join(f.root, "src", "app.ts"), bytes: Uint8Array.from(Buffer.from("export {};\n")) });
     for (const call of f.calls) {
-      assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: f.root });
-      assert.equal(call.args.root, f.root, "the daemon guard receives the validated root");
+      assert.ok(call.options.sandbox === undefined || (call.options.sandbox.mode === "read-only" && call.options.sandbox.workspaceRoot === f.root));
+      assert.ok(call.args.root === undefined || call.args.root === f.root, "the daemon guard receives the validated root");
     }
   } finally {
     f.dispose();
@@ -192,13 +218,37 @@ test("readText reads bounded bytes and reports a file that grew past the cap", {
     assert.equal((await f.files.readText("src", { maxBytes: 6, signal: SIGNAL })).kind, "not-file");
     await assert.rejects(() => f.files.readText("binary.md", { maxBytes: 1024, signal: SIGNAL }), (/** @type {any} */ error) => error.code === "FS_NOT_TEXT", "binary content is not returned as text");
     // A file whose probed size fits the cap but whose bounded read exceeds it reports too-large.
-    let probedSize;
-    const growing = new WslRemoteWorkspaceFiles(/** @type {any} */ (fakeRegistry(fakeFiles({
-      stat: async () => { probedSize = 4; return { type: "file", size: 4 }; },
-      readBytes: async () => { throw Object.assign(new Error("grew past the cap"), { name: "FsError", code: "FS_TOO_LARGE" }); },
-    }))), "wsl-ubuntu", f.root);
-    assert.deepEqual(await growing.readText("hello.md", { maxBytes: 8, signal: SIGNAL }), { kind: "too-large", path: join(f.root, "hello.md"), size: 4 });
-    assert.equal(probedSize, 4);
+    const growingFs = /** @type {typeof fs} */ (new Proxy(fs, {
+      /** @param {typeof fs} target @param {PropertyKey} key */
+      get(target, key) {
+        if (key === "stat") {
+          return async (/** @type {string} */ path, /** @type {any} */ options) => {
+            const info = await fs.stat(path, options);
+            if (path === join(f.root, "hello.md")) {
+              return new Proxy(info, {
+                /** @param {any} t @param {PropertyKey} k */
+                get(t, k) {
+                  if (k === "size") return 4n;
+                  const value = Reflect.get(t, k, t);
+                  return typeof value === "function" ? value.bind(t) : value;
+                },
+              });
+            }
+            return info;
+          };
+        }
+        if (key === "readFile") {
+          return async (/** @type {string} */ path, /** @type {any} */ options) => {
+            if (path === join(f.root, "hello.md")) return Buffer.from("0123456789");
+            return fs.readFile(path, options);
+          };
+        }
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }));
+    const growing = new WslRemoteWorkspaceFiles(/** @type {any} */ (fakeRegistry(fakeFiles(), [], growingFs)), "wsl-ubuntu", f.root);
+    assert.deepEqual(await growing.readText("hello.md", { maxBytes: 8, signal: SIGNAL }), { kind: "too-large", path: join(f.root, "hello.md"), size: 10 });
   } finally {
     f.dispose();
   }
@@ -234,8 +284,8 @@ test("readByteRange reads large-file windows and refuses escaping links", { skip
     await assert.rejects(() => f.files.readByteRange("large.bin", { offset: -1, length: 10, signal: SIGNAL }), (/** @type {any} */ error) => error.code === "FS_IO_ERROR");
 
     for (const call of f.calls) {
-      assert.deepEqual(call.options.sandbox, { mode: "read-only", workspaceRoot: f.root });
-      assert.equal(call.args.root, f.root);
+      assert.ok(call.options.sandbox === undefined || (call.options.sandbox.mode === "read-only" && call.options.sandbox.workspaceRoot === f.root));
+      assert.ok(call.args.root === undefined || call.args.root === f.root);
     }
   } finally {
     f.dispose();

@@ -1,19 +1,24 @@
 /**
  * Read-only WSL workspace file adapter over the official exec-host protocol.
  *
- * Uses `ctx.execHosts.define` and the daemon-side `env.files` API available in
- * rc.4. rc.4 also ships an `ExecHostFiles` helper package (not installed in
- * this plugin's dev graph); this adapter keeps the narrower read-only,
- * workspace-contained surface and a zero-extra-peer implementation.
- * Every run is read-only and every request is contained under one validated
- * WSL-native workspace root — lexically on the origin, and again on the
- * daemon by the physical path, because a symlink inside the root can name a
- * file outside it and the daemon's read-only policy fences writes only.
+ * File reads, metadata probes and byte windows go through the official
+ * `ExecHostFiles` helper from `@deepseek-ai/dsh-fs-exec-host`, so they share
+ * the rules of the local filesystem (`fileOperation` from
+ * `@deepseek-ai/dsh-util-file-operations`): the same error codes, UTF-8 and
+ * binary checks, version tokens, message bounds and cancellation. The adapter
+ * adds the workspace boundary — a lexical check on the request path here and a
+ * physical (`realpath`) check against the workspace root after the daemon
+ * resolves it — plus the directory symlink flags and `runCommand` that the
+ * helper does not expose.
  *
  * @module dsh-plugin-wsl-env/exec-host-files
  */
 import { z as zod } from "zod";
 import type { ExecHostHandle, ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
+/** The registry slice the adapter needs; a fake registry may omit the connection limits. */
+type ExecHostRegistryLike = Pick<ExecHostRegistry, "define" | "handle"> & {
+    limits?: ExecHostRegistry["limits"];
+};
 declare const entrySchema: zod.ZodObject<{
     name: zod.ZodString;
     type: zod.ZodEnum<{
@@ -25,22 +30,7 @@ declare const entrySchema: zod.ZodObject<{
     size: zod.ZodOptional<zod.ZodNumber>;
     version: zod.ZodOptional<zod.ZodString>;
 }, zod.core.$strip>;
-declare const textSchema: zod.ZodUnion<readonly [zod.ZodObject<{
-    kind: zod.ZodLiteral<"text">;
-    path: zod.ZodString;
-    text: zod.ZodString;
-}, zod.core.$strip>, zod.ZodObject<{
-    kind: zod.ZodLiteral<"missing">;
-    path: zod.ZodString;
-}, zod.core.$strip>, zod.ZodObject<{
-    kind: zod.ZodLiteral<"not-file">;
-    path: zod.ZodString;
-    type: zod.ZodString;
-}, zod.core.$strip>, zod.ZodObject<{
-    kind: zod.ZodLiteral<"too-large">;
-    path: zod.ZodString;
-    size: zod.ZodNumber;
-}, zod.core.$strip>]>;
+/** The connection's structured clone carries the bytes as a `Uint8Array`; no per-byte validation. */
 declare const commandSchema: zod.ZodObject<{
     exitCode: zod.ZodNullable<zod.ZodNumber>;
     signal: zod.ZodNullable<zod.ZodString>;
@@ -52,14 +42,29 @@ declare const commandSchema: zod.ZodObject<{
 /** Simplified row of one remote directory listing. */
 export type WslRemoteFilesEntry = zod.infer<typeof entrySchema>;
 /** Result of reading a remote WSL text file for preview. */
-export type WslRemoteTextResult = zod.infer<typeof textSchema>;
+export type WslRemoteTextResult = {
+    kind: "text";
+    path: string;
+    text: string;
+} | {
+    kind: "missing";
+    path: string;
+} | {
+    kind: "not-file";
+    path: string;
+    type: string;
+} | {
+    kind: "too-large";
+    path: string;
+    size: number;
+};
 /** Collected read-only command facts for remote workspace searches. */
 export type WslRemoteCommandResult = zod.infer<typeof commandSchema>;
 /**
  * Resolve a workspace-relative or absolute WSL path against a validated root
  * and refuse any path that lexically escapes the root. A symlink inside the
- * root can still name a file outside it; every daemon-side run of
- * {@link WslRemoteWorkspaceFiles} repeats the check on the physical path.
+ * root can still name a file outside it; every operation repeats the check on
+ * the physical path the daemon resolves.
  *
  * @param workspaceRoot - WSL-native workspace root.
  * @param requested - absolute remote path or relative path below the root.
@@ -69,29 +74,63 @@ export declare function resolveWslWorkspaceFilePath(workspaceRoot: string, reque
 /**
  * Read-only remote workspace files for one registered WSL execution host.
  *
- * Each run carries the validated `root` and repeats a physical containment
- * guard: the registry serializes a run's function source into a `vm` context
- * on the daemon, where no module closure or helper is reachable, so the guard
- * is spelled out in every run. `env.files.resolve` reports physical
- * (`realpath`) target keys, which are compared against the physical root; an
- * unresolvable root or a target outside it fails closed as `FS_IO_ERROR`.
+ * Reads and metadata go through `ExecHostFiles`; each operation first resolves
+ * the requested path through the daemon and compares its physical target with
+ * the workspace root's physical path, failing closed when a symlink resolves
+ * outside the workspace. Listings still use one custom run so a link entry
+ * keeps its `symlink` flag, and `runCommand` uses one custom run for the
+ * search bridge.
  */
 export declare class WslRemoteWorkspaceFiles {
     readonly handle: ExecHostHandle;
     readonly workspaceRoot: string;
+    private readonly files;
     private readonly listRun;
-    private readonly statRun;
-    private readonly lstatRun;
-    private readonly textRun;
-    private readonly bytesRun;
-    private readonly rangeRun;
     private readonly commandRun;
+    private physicalRoot;
+    private physicalRootPending;
     /**
      * @param execHosts - official execution-host registry.
      * @param handleName - registered WSL execution-host handle.
      * @param workspaceRoot - WSL-native workspace root on that host.
      */
-    constructor(execHosts: Pick<ExecHostRegistry, "define" | "handle">, handleName: string, workspaceRoot: string);
+    constructor(execHosts: ExecHostRegistryLike, handleName: string, workspaceRoot: string);
+    /**
+     * @param verb - the operation named in abort diagnostics.
+     * @param signal - caller cancellation.
+     * @returns the abort refusal.
+     */
+    private abortError;
+    /**
+     * Run one operation, turning an abort that lands before or during it into
+     * the peer's `FS_ABORTED` refusal (the registry itself may throw a bare
+     * `AbortError` for an already-aborted signal).
+     *
+     * @param verb - the operation verb.
+     * @param signal - cancellation signal.
+     * @param run - the operation body.
+     * @returns the operation's result.
+     */
+    private guarded;
+    /**
+     * The physical workspace root the daemon resolves for this workspace.
+     *
+     * @param verb - the operation named in a failure diagnostic.
+     * @param path - the requested path named in a failure diagnostic.
+     * @param signal - caller cancellation.
+     * @returns the physical workspace root.
+     */
+    private rootPath;
+    /**
+     * Resolve one lexical path and refuse a physical target outside the
+     * workspace root.
+     *
+     * @param path - remote absolute or workspace-relative path.
+     * @param signal - cancellation.
+     * @param verb - the operation verb for diagnostics.
+     * @returns the normalized request path, resolved target and physical path.
+     */
+    private contained;
     /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
     listDirectory(path: string, signal: AbortSignal): Promise<{
         path: string;

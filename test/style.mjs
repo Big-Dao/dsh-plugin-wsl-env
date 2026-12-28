@@ -257,6 +257,8 @@ const runtimePeerAllowed = new Set([
   "src/environment-wsl-config.ts", // provider: automatic WSL distro discovery for ctx.execHosts
   "src/environment-wsl-core.ts", // provider: daemon staging, managed Node bootstrap, and transport
   "src/environment-wsl-schema.ts", // provider: shared Schemastery config schema for environment-wsl*
+  "src/exec-host-sandbox-grants.ts", // integration: grant stack reaches the remote-workspace file adapter
+  "src/exec-host-files.ts", // provider: read-only WSL workspace file adapter over the official exec-host helper
   "src/file-reference-wsl.ts", // provider: WSL-aware ctx.fileReferences service
   "src/fs-routing.ts", // provider: the root-plane routed filesystem
   "src/fs-substrate.ts", // provider: the agent filesystem substrate
@@ -269,6 +271,11 @@ const runtimePeerAllowed = new Set([
   "src/policy-route.ts", // integration: the panel's security/cache policy route
   "src/preflight.ts", // integration: session-start advisories
   "src/provider-common.ts", // provider: the shared provider glue
+  "src/remote-terminal.ts", // provider: remote terminal routing reaches the remote-workspace file adapter
+  "src/remote-workspace-entry.ts", // integration: placeholder creation re-exports the remote-workspace store helper
+  "src/remote-workspace-files.ts", // provider: WSL routing for remote workspace placeholders
+  "src/workspace-migration-core.ts", // integration: Layer B workspace migration
+  "src/workspace-migration-plan.ts", // integration: Layer B workspace migration planning
   "src/workspace-changes-wsl.ts", // provider: merged local/remote ctx.workspaceChanges service
   "src/workspace-migration.ts", // integration: startup migration row and request queue
   "src/workspace-migration-route.ts", // integration: HTTP route for migration status, retry and rollback

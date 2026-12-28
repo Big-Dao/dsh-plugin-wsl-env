@@ -73,7 +73,7 @@ const SLOTS = {
   badge: "conversation.session.header.utilities",
   row: "sidebar.session.row.trailing",
   workspaceMark: "conversation.hero.workspace.mark",
-  panel: "main",
+  panel: { name: "settings.section", id: "wsl-env" },
   overlay: "shell.overlay",
   modeBanner: { name: "conversation.input.dock", id: "wsl-env.session-mode-banner" },
   turnTail: "conversation.chat.turnTail",
@@ -842,7 +842,7 @@ const render = (config = {}) => {
     container.id = `slot-${kind}`;
     document.body.append(container);
     const root = createRoot(container);
-    root.render(registration.render(kind === "panel" ? {} : props));
+    root.render(registration.render(kind === "panel" ? { close: () => {} } : props));
     roots.push(root);
     mounted.push(kind);
   }

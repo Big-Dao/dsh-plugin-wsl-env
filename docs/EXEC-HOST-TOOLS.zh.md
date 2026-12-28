@@ -42,7 +42,7 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 | `document_convert`、`document_recalculate` | 默认可用：`run-code-guard` 以 `host: 'independent'` 注册并包装 `execute`，校验输出位于 `officeKit.outputDirectory` 内后映射为 `/mnt/<drive>/...`，再经 exec-host daemon 确认文件可见可读且字节数一致。解析仍由 Windows 宿主 OfficeKit 完成；盘符被遮蔽/不可读、输出非盘符路径、WSL 会话传入显式宿主输入时 fail-closed |
 | `document_render` | 可用：`run-code-guard` 以 `host: 'independent'` 注册它，经路由后的 `ctx.fs` 访问发行版文件 |
 | `present` | 可用：桥接方式同 `document_render` |
-| `enter_worktree`、`exit_worktree`（挂载 `tool-worktree` 时） | 可用（有限范围）：`run-code-guard` 提升并路由到 WSL worktree 桥；Git 经 exec-host daemon 在发行版内运行，worktree 池保持在当前远程工作区仓库的 `.agents/worktrees` 内，只切换 Session 的 host cwd（本地占位符不变，退出由池路径推导）。创建需要写权限（只读会话拒绝）；本地/Layer A 保留上游原实现，非 WSL 主机继续拒绝。预启动 worktree 面板与专用 UI 尚未跟随远程 worktree |
+| `enter_worktree`、`exit_worktree`（挂载 `tool-worktree` 时）与 `ctx.worktrees` / 预启动工作树 UI | 可用：`run-code-guard` 提升 `enter_worktree` / `exit_worktree` 并桥接 `ctx.worktrees`（`inspectSource`、`baseBranches`、`create`、`enter`、`exit`、`readMissing`、`restore`、`continueInProject`、`refuseHostInWorktree`、`removeCheckout`）；Git 经 exec-host daemon 在发行版内运行，worktree 池保持在当前远程工作区仓库的 `.agents/worktrees` 内，本地占位符以虚拟子路径 `<localRoot>/<pool>/<branch>` 与发行版 POSIX 路径同步通过 `workingDirectory.set` 原子切换并写入 `plugin:worktree/created` / `entered` 记录（Windows 盘上不创建额外目录）。创建与恢复需要写权限（只读会话拒绝）；本地/Layer A 保留上游原实现，非 WSL 主机继续拒绝。 |
 | `lsp`（Layer B preset 已挂载 `lsp-wsl` 组时） | 可用：上游 `dsh-lsp` / `dsh-lsp-stdio` / `dsh-tool-lsp` 在隔离组内，插件的 `lsp-fs-wsl` 与 `lsp-subprocess-wsl` 适配器把工作区占位路径映射为发行版 POSIX 坐标，经 exec-host daemon 只读读取源文件，并用 `wsl.exe` + `bwrap`（只读根、私有可写 `/tmp`）在发行版内启动语言服务器；非 WSL 主机继续拒绝。默认配置 `clangd` 与 `typescript-language-server`（裸命令按发行版 PATH 解析，需在发行版内安装；可在 profile 中修改该组 `servers`）。LSP 工作区跟随远程工作区 marker，尚未跟随 worktree 切换后的 host cwd。`environment-wsl-config` 暴露的 `wslEnvironmentPolicy` 会镜像 `interopVisibility` 与 `networkIsolation: none` 到 LSP bwrap；若配置了非空 `denyReads` 或 `socketIsolation` 非 `off`，语言服务器启动 fail-closed，等待后续策略联动 |
 | `pwsh`（WSL preset 已禁用） | `HOST_UNSUPPORTED` |
 | `load_workspace_dependencies`（Desktop 工具挂载时） | `HOST_UNSUPPORTED`；返回的是 Windows 本机内置运行时，不适合 WSL 执行主机 |
@@ -70,7 +70,7 @@ preset 挂载的 `plugin_manager` 就没有声明 `host`。
 `dsh-plugin-wsl-env` 刻意不把第三方工具硬编码或自动提升为 `host: 'independent'`
 （不同于 `present`、`document_render`、`lsp`、`document_convert` / `document_recalculate`
 （仅校验并映射 Windows OfficeKit 输出，Office 解析仍在宿主）、`enter_worktree` / `exit_worktree`
-（仅限当前远程工作区仓库的 `.agents/worktrees`）、
+（仅限当前远程工作区仓库的 `.agents/worktrees`，桥接 `ctx.worktrees` 预启动、分支名校验与生命周期，并在本地物化空占位目录避免宿主进程 `ENOENT`）、
 `terminal_*` / `user_terminal_*` 这些底层 provider 由本插件接管的内置工具，以及只读写会话日志与内存投影、不触达宿主文件系统的官方内置
 `timeline_*` 工具），因为第三方工具可能直接访问 Windows 宿主文件系统
 而绕过 WSL 隔离，且硬编码会引入脆弱的跨插件耦合与加载顺序依赖。
@@ -105,7 +105,7 @@ preset 挂载的 `plugin_manager` 就没有声明 `host`。
 - 本插件只给底层 provider 由自己接管并路由进发行版的工具（`present`、`document_render`
   与持久终端工具）、LSP 隔离组（`lsp` 工具 + WSL fs/subprocess 适配器）、
   Office 输出路径桥（`document_convert` / `document_recalculate`，
-  不改变 Windows OfficeKit 解析）、WSL worktree 桥（`enter_worktree` / `exit_worktree`，
+  不改变 Windows OfficeKit 解析）、WSL worktree 桥（`enter_worktree` / `exit_worktree` 与 `ctx.worktrees` 预启动及生命周期，
   范围为当前远程工作区仓库的 `.agents/worktrees`）以及只读写会话日志与内存投影的官方内置 `timeline_*` 工具声明
   `host: 'independent'`，不提升其他任何工具：第三方工具
   在它所属的插件声明 `host` 之前不进入 Layer B，内置仅本地工具要么在上游获得
@@ -118,8 +118,7 @@ preset 挂载的 `plugin_manager` 就没有声明 `host`。
 结论：LSP 已通过 Layer B preset 的 `lsp-wsl` 隔离组在发行版内运行（需在发行版安装对应语言服务器）；
 需要完全在 WSL 内隔离解析的 Office 流程仍用 Layer A + `preset-wsl`；
 `document_convert` / `document_recalculate` 在 Layer B 默认可见盘符时可用，但 Office 解析仍在
-Windows 宿主进行；`enter_worktree` / `exit_worktree` 已通过 WSL worktree 桥支持当前仓库工作区内
-的工作树；核心生产循环用 Layer B；不要把
+Windows 宿主进行；`enter_worktree` / `exit_worktree` 及 `ctx.worktrees` 预启动工作树 UI 已通过 WSL worktree 桥支持当前仓库工作区内的工作树；核心生产循环用 Layer B；不要把
 两种模式的工具面当成同一个。选中受限 WSL host 时，`wsl_doctor` 会以
 `exec-host.tool-surface` 报告该缺口：按该 Session 的 Agent 可见的范围，列出所有
 未声明 `host` 的工具——内置仅本地工具以及其他任何工具（第三方或内置）——并给出

@@ -9,20 +9,20 @@ import { checkDesc, checkTitle, sectionName } from "./i18n.js";
 export const styles = {
   panel: {
     boxSizing: "border-box",
-    height: "100%",
-    overflowY: "auto",
-    padding: "24px 28px 40px",
+    width: "100%",
+    minWidth: 0,
+    padding: "8px 0 16px",
     fontSize: 13,
     lineHeight: 1.55,
   },
   inner: {
-    maxWidth: 780,
-    margin: "0 auto",
+    width: "100%",
+    minWidth: 0,
     display: "flex",
     flexDirection: "column",
     gap: 18,
   },
-  title: { fontSize: 20, fontWeight: 600, letterSpacing: 0.2 },
+  title: { fontSize: 18, lineHeight: "28px", fontWeight: 500 },
   titleRow: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
   subtitle: { fontSize: 12, opacity: 0.6, marginTop: 2 },
   updateBanner: {
@@ -53,6 +53,7 @@ export const styles = {
     alignItems: "center",
     gap: 8,
     justifyContent: "space-between",
+    flexWrap: "wrap",
   },
   cardTitle: { fontSize: 13, fontWeight: 600 },
   hint: { fontSize: 12, opacity: 0.7 },
@@ -302,6 +303,107 @@ export const styles = {
     background: "rgba(224, 176, 74, 0.10)",
     fontSize: 12,
   },
+  migrationSummary: {
+    display: "flex",
+    alignItems: "center",
+    gap: "4px 12px",
+    flexWrap: "wrap",
+    fontSize: 12,
+    fontVariantNumeric: "tabular-nums",
+  },
+  migrationAlert: {
+    padding: "8px 10px",
+    borderRadius: 6,
+    border: "1px solid rgba(255, 143, 107, 0.45)",
+    background: "rgba(255, 143, 107, 0.10)",
+    fontSize: 12,
+    lineHeight: 1.45,
+    wordBreak: "break-word",
+  },
+  migrationList: {
+    display: "flex",
+    flexDirection: "column",
+    borderRadius: 8,
+    border: "1px solid rgba(128, 128, 128, 0.18)",
+    overflow: "hidden",
+  },
+  migrationRow: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 6,
+    padding: "9px 12px",
+  },
+  migrationRowDivider: {
+    borderTop: "1px solid rgba(128, 128, 128, 0.12)",
+  },
+  migrationRowFail: {
+    background: "rgba(255, 143, 107, 0.06)",
+  },
+  migrationRowWarn: {
+    background: "rgba(224, 176, 74, 0.06)",
+  },
+  migrationRowMain: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "6px 12px",
+    flexWrap: "wrap",
+  },
+  migrationMeta: {
+    flex: "1 1 200px",
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+    gap: 2,
+  },
+  migrationTitle: {
+    fontSize: 13,
+    fontWeight: 500,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  migrationPath: {
+    fontSize: 11.5,
+    fontFamily: "var(--dsh-font-family-code, ui-monospace, monospace)",
+    opacity: 0.6,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  migrationActions: {
+    flex: "0 0 auto",
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  migrationReason: {
+    fontSize: 12,
+    lineHeight: 1.45,
+    opacity: 0.85,
+    paddingLeft: 8,
+    borderLeft: "2px solid rgba(128, 128, 128, 0.35)",
+    wordBreak: "break-word",
+  },
+  migrationReasonFail: {
+    borderLeftColor: "rgba(255, 143, 107, 0.6)",
+  },
+  migrationReasonWarn: {
+    borderLeftColor: "rgba(224, 176, 74, 0.6)",
+  },
+  migrationToggle: {
+    width: "100%",
+    padding: "7px 12px",
+    border: "none",
+    borderTop: "1px solid rgba(128, 128, 128, 0.12)",
+    background: "rgba(128, 128, 128, 0.04)",
+    color: "inherit",
+    opacity: 0.78,
+    fontSize: 12,
+    cursor: "pointer",
+    textAlign: "center",
+  },
 };
 
 /** Verdict colors: ready / blocked / error / idle. @type {Record<"ready" | "blocked" | "error" | "idle", { fg: string, bg: string }>} */
@@ -404,7 +506,7 @@ export function createUi(react) {
   }
 
   /**
-   * The sidebar glyph: a terminal window.
+   * The Settings navigation glyph: a terminal window.
    * @param {{ size?: number, active?: boolean }} props - requested size and selection state.
    * @returns {unknown} the icon element.
    */

@@ -26,7 +26,7 @@
   var SESSION_MODES_REPAIR_PATH = `${SESSION_MODES_PATH}/repair`;
   var REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
   var PANEL_ID = "wsl-env";
-  var PANEL_ORDER = 25;
+  var PANEL_ORDER = 35;
   var AUTO_PRESET_ENTRY = "auto-preset";
   var WINDOWS_FIELD = "windowsWorkspaces";
   var WSL_WINDOWS_FIELD = "wslWindowsWorkspaces";
@@ -214,8 +214,15 @@
     "card.env": "Distros & environment",
     "card.access": "Windows-access workspaces",
     "card.migration": "Legacy WSL workspace upgrade",
-    "migration.summary": "Upgraded: {migrated}, skipped: {skipped}, failed: {failed}.",
-    "migration.retry": "Retry skipped",
+    "migration.count.migrated": "Upgraded {n}",
+    "migration.count.skipped": "Skipped {n}",
+    "migration.count.failed": "Failed {n}",
+    "migration.count.rolledBack": "Rolled back {n}",
+    "migration.count.pending": "Pending {n}",
+    "migration.empty": "No legacy workspace upgrade records yet.",
+    "migration.showMore": "Show {hidden} more upgraded workspaces ({total} total)",
+    "migration.showLess": "Show fewer upgraded workspaces",
+    "migration.retry": "Retry upgrade",
     "migration.retryAgain": "Upgrade again",
     "migration.rollback": "Rollback",
     "migration.unavailable": "Workspace upgrade status is unavailable.",
@@ -694,7 +701,7 @@
     "mode.banner.bundleUnavailable": "WSL environment is unavailable: enable the official Execution Host bundle.",
     "mode.banner.mismatchA": "This session continues on legacy WSL; new sessions in this workspace use WSL.",
     "mode.banner.mismatchB": "This session uses WSL while this workspace is still on legacy WSL; new sessions use legacy WSL.",
-    "mode.banner.migrationFailed": "Legacy workspace upgrade failed; see the WSL Environment panel.",
+    "mode.banner.migrationFailed": "Legacy workspace upgrade failed; see Settings → WSL Environment.",
     "mode.banner.migrationPending": "Legacy workspace upgrade is pending.",
     "mode.banner.changeCaptureFailed": "Change summary capture failed for this session ({detail}); recent edits may not appear in the diff card.",
     "mode.banner.converted": "This legacy session was switched to {target}; history is preserved.",
@@ -719,8 +726,15 @@
     "card.env": "发行版与环境状态",
     "card.access": "Windows 访问工作区",
     "card.migration": "旧版 WSL 工作区升级",
-    "migration.summary": "已升级：{migrated}，跳过：{skipped}，失败：{failed}。",
-    "migration.retry": "重试跳过项",
+    "migration.count.migrated": "已升级 {n}",
+    "migration.count.skipped": "跳过 {n}",
+    "migration.count.failed": "失败 {n}",
+    "migration.count.rolledBack": "已回滚 {n}",
+    "migration.count.pending": "待处理 {n}",
+    "migration.empty": "尚无旧版工作区升级记录。",
+    "migration.showMore": "展开其余 {hidden} 个已升级工作区（共 {total} 项）",
+    "migration.showLess": "收起已升级工作区",
+    "migration.retry": "重试升级",
     "migration.retryAgain": "再次升级",
     "migration.rollback": "回滚",
     "migration.unavailable": "旧版工作区升级状态不可用。",
@@ -1199,7 +1213,7 @@
     "mode.banner.bundleUnavailable": "当前 WSL 运行环境不可用：请先启用官方 Execution Host 扩展包。",
     "mode.banner.mismatchA": "此会话继续沿用旧版 WSL，可正常对话；当前工作区新建会话将使用新版 WSL。",
     "mode.banner.mismatchB": "此会话使用新版 WSL；当前工作区仍为旧版，新建会话将使用旧版 WSL。",
-    "mode.banner.migrationFailed": "旧版工作区升级失败；请查看 WSL 环境面板。",
+    "mode.banner.migrationFailed": "旧版工作区升级失败；请查看「设置 → WSL 环境」。",
     "mode.banner.migrationPending": "旧版工作区升级待处理。",
     "mode.banner.changeCaptureFailed": "本会话的改动摘要捕获失败（{detail}），最近编辑可能未显示在改动卡片中。",
     "mode.banner.converted": "此旧会话已自动切换到 {target}，历史已保留。",
@@ -1263,20 +1277,20 @@
   var styles = {
     panel: {
       boxSizing: "border-box",
-      height: "100%",
-      overflowY: "auto",
-      padding: "24px 28px 40px",
+      width: "100%",
+      minWidth: 0,
+      padding: "8px 0 16px",
       fontSize: 13,
       lineHeight: 1.55
     },
     inner: {
-      maxWidth: 780,
-      margin: "0 auto",
+      width: "100%",
+      minWidth: 0,
       display: "flex",
       flexDirection: "column",
       gap: 18
     },
-    title: { fontSize: 20, fontWeight: 600, letterSpacing: 0.2 },
+    title: { fontSize: 18, lineHeight: "28px", fontWeight: 500 },
     titleRow: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
     subtitle: { fontSize: 12, opacity: 0.6, marginTop: 2 },
     updateBanner: {
@@ -1306,7 +1320,8 @@
       display: "flex",
       alignItems: "center",
       gap: 8,
-      justifyContent: "space-between"
+      justifyContent: "space-between",
+      flexWrap: "wrap"
     },
     cardTitle: { fontSize: 13, fontWeight: 600 },
     hint: { fontSize: 12, opacity: 0.7 },
@@ -1555,6 +1570,107 @@
       border: "1px solid rgba(224, 176, 74, 0.45)",
       background: "rgba(224, 176, 74, 0.10)",
       fontSize: 12
+    },
+    migrationSummary: {
+      display: "flex",
+      alignItems: "center",
+      gap: "4px 12px",
+      flexWrap: "wrap",
+      fontSize: 12,
+      fontVariantNumeric: "tabular-nums"
+    },
+    migrationAlert: {
+      padding: "8px 10px",
+      borderRadius: 6,
+      border: "1px solid rgba(255, 143, 107, 0.45)",
+      background: "rgba(255, 143, 107, 0.10)",
+      fontSize: 12,
+      lineHeight: 1.45,
+      wordBreak: "break-word"
+    },
+    migrationList: {
+      display: "flex",
+      flexDirection: "column",
+      borderRadius: 8,
+      border: "1px solid rgba(128, 128, 128, 0.18)",
+      overflow: "hidden"
+    },
+    migrationRow: {
+      display: "flex",
+      flexDirection: "column",
+      gap: 6,
+      padding: "9px 12px"
+    },
+    migrationRowDivider: {
+      borderTop: "1px solid rgba(128, 128, 128, 0.12)"
+    },
+    migrationRowFail: {
+      background: "rgba(255, 143, 107, 0.06)"
+    },
+    migrationRowWarn: {
+      background: "rgba(224, 176, 74, 0.06)"
+    },
+    migrationRowMain: {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: "6px 12px",
+      flexWrap: "wrap"
+    },
+    migrationMeta: {
+      flex: "1 1 200px",
+      minWidth: 0,
+      display: "flex",
+      flexDirection: "column",
+      gap: 2
+    },
+    migrationTitle: {
+      fontSize: 13,
+      fontWeight: 500,
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap"
+    },
+    migrationPath: {
+      fontSize: 11.5,
+      fontFamily: "var(--dsh-font-family-code, ui-monospace, monospace)",
+      opacity: 0.6,
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap"
+    },
+    migrationActions: {
+      flex: "0 0 auto",
+      display: "flex",
+      alignItems: "center",
+      gap: 8,
+      flexWrap: "wrap"
+    },
+    migrationReason: {
+      fontSize: 12,
+      lineHeight: 1.45,
+      opacity: 0.85,
+      paddingLeft: 8,
+      borderLeft: "2px solid rgba(128, 128, 128, 0.35)",
+      wordBreak: "break-word"
+    },
+    migrationReasonFail: {
+      borderLeftColor: "rgba(255, 143, 107, 0.6)"
+    },
+    migrationReasonWarn: {
+      borderLeftColor: "rgba(224, 176, 74, 0.6)"
+    },
+    migrationToggle: {
+      width: "100%",
+      padding: "7px 12px",
+      border: "none",
+      borderTop: "1px solid rgba(128, 128, 128, 0.12)",
+      background: "rgba(128, 128, 128, 0.04)",
+      color: "inherit",
+      opacity: 0.78,
+      fontSize: 12,
+      cursor: "pointer",
+      textAlign: "center"
     }
   };
   var verdictColors = {
@@ -2579,6 +2695,176 @@
     return { ok: missing.length === 0, checked: true, missing };
   }
 
+  // client/migration-card.js
+  var COLLAPSE_THRESHOLD = 5;
+  var COLLAPSED_MIGRATED_LIMIT = 3;
+  function formatMigrationPath(entry) {
+    if (typeof entry.remoteCwd === "string" && entry.remoteCwd.length > 0) {
+      const distro = typeof entry.host === "string" && entry.host.length > 0 ? entry.host.replace(/^wsl-/u, "") : "";
+      const display = distro.length > 0 ? `${distro}: ${entry.remoteCwd}` : entry.remoteCwd;
+      const firstBefore = Array.isArray(entry.before) ? entry.before[0] : void 0;
+      const beforePath = firstBefore !== void 0 && typeof firstBefore.path === "string" ? firstBefore.path : "";
+      const tooltip = beforePath.length > 0 && beforePath !== display ? `${display} (${beforePath})` : display;
+      return { display, tooltip };
+    }
+    if (Array.isArray(entry.before)) {
+      const paths = entry.before.filter((resource) => typeof resource?.path === "string" && resource.path.length > 0).map((resource) => resource.path);
+      const first = paths[0];
+      if (first === void 0) return null;
+      if (paths.length === 1) return { display: first, tooltip: first };
+      return { display: `${first} (+${paths.length - 1})`, tooltip: paths.join("\n") };
+    }
+    return null;
+  }
+  function selectVisibleMigrationEntries(entries, expanded) {
+    const migratedTotal = entries.filter((entry) => entry.state === "migrated").length;
+    const canCollapse = entries.length > COLLAPSE_THRESHOLD && migratedTotal > COLLAPSED_MIGRATED_LIMIT;
+    if (!canCollapse || expanded) {
+      return { visible: [...entries], hiddenCount: 0, canCollapse };
+    }
+    let shownMigrated = 0;
+    const visible = [];
+    for (const entry of entries) {
+      if (entry.state !== "migrated") {
+        visible.push(entry);
+      } else if (shownMigrated < COLLAPSED_MIGRATED_LIMIT) {
+        visible.push(entry);
+        shownMigrated += 1;
+      }
+    }
+    return { visible, hiddenCount: entries.length - visible.length, canCollapse: true };
+  }
+  function migrationPillTone(state) {
+    if (state === "migrated") return "ready";
+    if (state === "failed") return "blocked";
+    if (state === "skipped" || state === "pending") return "error";
+    return "idle";
+  }
+  function renderMigrationCard({ h, ui: { Card, Pill, Btn }, migration, expanded, onToggleExpanded, onAction, t }) {
+    const rawEntries = migration.data?.journal?.entries;
+    const entries = rawEntries === void 0 || rawEntries === null ? [] : Object.values(rawEntries).filter((entry) => entry !== void 0);
+    const counts = { migrated: 0, skipped: 0, failed: 0, rolledBack: 0, pending: 0 };
+    for (const entry of entries) {
+      if (entry.state === "migrated") counts.migrated += 1;
+      else if (entry.state === "skipped") counts.skipped += 1;
+      else if (entry.state === "failed") counts.failed += 1;
+      else if (entry.state === "rolledBack") counts.rolledBack += 1;
+      else if (entry.state === "pending") counts.pending += 1;
+    }
+    const readyOk = migration.phase === "ready" && migration.data?.ok === true;
+    const bundleUnavailable = migration.data?.officialBundleAvailable === false;
+    const headerActions = readyOk ? h(
+      "div",
+      { style: styles.migrationSummary },
+      h("span", { style: counts.migrated > 0 ? styles.countOk : styles.summaryMuted }, t("migration.count.migrated", { n: counts.migrated })),
+      h("span", { style: counts.skipped > 0 ? styles.countWarn : styles.summaryMuted }, t("migration.count.skipped", { n: counts.skipped })),
+      h("span", { style: counts.failed > 0 ? styles.countFail : styles.summaryMuted }, t("migration.count.failed", { n: counts.failed })),
+      counts.rolledBack > 0 ? h("span", { style: styles.summaryMuted }, t("migration.count.rolledBack", { n: counts.rolledBack })) : null,
+      counts.pending > 0 ? h("span", { style: styles.countWarn }, t("migration.count.pending", { n: counts.pending })) : null
+    ) : null;
+    const body = [];
+    if (migration.phase === "loading") {
+      body.push(h("div", { style: styles.empty }, t("hint.loading")));
+    } else if (migration.phase === "error") {
+      body.push(h(
+        "div",
+        { role: "alert", style: styles.migrationAlert },
+        typeof migration.error === "string" && migration.error.length > 0 ? migration.error : t("migration.unavailable")
+      ));
+    } else if (migration.data?.ok !== true) {
+      if (bundleUnavailable) {
+        body.push(h("div", { role: "note", style: styles.policyWarnBox }, t("migration.bundleRequired")));
+      } else {
+        body.push(h(
+          "div",
+          { role: "alert", style: styles.migrationAlert },
+          typeof migration.data?.error === "string" && migration.data.error.length > 0 ? migration.data.error : t("migration.unavailable")
+        ));
+      }
+    } else {
+      if (bundleUnavailable) {
+        body.push(h("div", { role: "note", style: styles.policyWarnBox }, t("migration.bundleRequired")));
+      }
+      if (counts.pending > 0) {
+        body.push(h("div", { role: "note", style: styles.policyWarnBox }, t("migration.pending", { pending: counts.pending })));
+      }
+      if (entries.length === 0) {
+        body.push(h("div", { style: styles.empty }, t("migration.empty")));
+      } else {
+        const { visible, hiddenCount, canCollapse } = selectVisibleMigrationEntries(entries, expanded);
+        const rows = visible.map((entry, index2) => {
+          const pathInfo = formatMigrationPath(entry);
+          const showPath = pathInfo !== null && pathInfo.display !== entry.title;
+          const rowTone = entry.state === "failed" ? styles.migrationRowFail : entry.state === "skipped" || entry.state === "pending" ? styles.migrationRowWarn : void 0;
+          const reasonTone = entry.state === "failed" ? styles.migrationReasonFail : entry.state === "skipped" || entry.state === "pending" ? styles.migrationReasonWarn : void 0;
+          const actionBtn = entry.state === "migrated" ? h(Btn, {
+            label: t("migration.rollback"),
+            small: true,
+            disabled: migration.busy,
+            onClick: () => {
+              void onAction("rollback", entry.workspaceId);
+            }
+          }) : entry.state === "skipped" || entry.state === "failed" ? h(Btn, {
+            label: t("migration.retry"),
+            small: true,
+            primary: true,
+            disabled: migration.busy || bundleUnavailable,
+            onClick: () => {
+              void onAction("retry", entry.workspaceId);
+            }
+          }) : entry.state === "rolledBack" ? h(Btn, {
+            label: t("migration.retryAgain"),
+            small: true,
+            disabled: migration.busy || bundleUnavailable,
+            onClick: () => {
+              void onAction("retry", entry.workspaceId);
+            }
+          }) : null;
+          return h(
+            "div",
+            {
+              key: entry.workspaceId,
+              style: {
+                ...styles.migrationRow,
+                ...index2 > 0 ? styles.migrationRowDivider : {},
+                ...rowTone ?? {}
+              }
+            },
+            h(
+              "div",
+              { style: styles.migrationRowMain },
+              h(
+                "div",
+                { style: styles.migrationMeta },
+                h("span", { style: styles.migrationTitle, title: entry.title }, entry.title),
+                showPath ? h("span", { style: styles.migrationPath, title: pathInfo.tooltip }, pathInfo.display) : null
+              ),
+              h(
+                "div",
+                { style: styles.migrationActions },
+                h(Pill, { label: migrationStateText(t, entry.state), tone: migrationPillTone(entry.state) }),
+                actionBtn
+              )
+            ),
+            typeof entry.reason === "string" && entry.reason.length > 0 ? h("div", { style: { ...styles.migrationReason, ...reasonTone ?? {} } }, entry.reason) : null
+          );
+        });
+        const toggle = canCollapse ? h(
+          "button",
+          {
+            type: "button",
+            "aria-expanded": expanded,
+            style: styles.migrationToggle,
+            onClick: onToggleExpanded
+          },
+          expanded ? t("migration.showLess") : t("migration.showMore", { hidden: hiddenCount, total: entries.length })
+        ) : null;
+        body.push(h("div", { style: styles.migrationList }, ...rows, toggle));
+      }
+    }
+    return h(Card, { title: t("card.migration"), actions: headerActions }, ...body);
+  }
+
   // lib/policy-core.js
   var DEFAULT_POLICY = Object.freeze({
     distro: "",
@@ -3527,6 +3813,7 @@
         /** @type {MigrationState} */
         { phase: "loading", data: null, busy: false }
       );
+      const [migrationExpanded, setMigrationExpanded] = useState(false);
       const [remoteHealth, setRemoteHealth] = useState(
         /** @type {{ hosts?: unknown, runtime?: unknown, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */
         null
@@ -3588,7 +3875,6 @@
           if (alive.current) setMigration({ phase: "error", data: null, busy: false, error: messageOf(error) });
         }
       };
-      const countState = (journal, state) => Object.values(journal?.entries ?? {}).filter((entry) => entry?.state === state).length;
       const actMigration = async (action, workspaceId) => {
         setNotice(null);
         setMigration((previous2) => ({ ...previous2, busy: true }));
@@ -4164,39 +4450,15 @@
             phase === "ready" && distros.length > 0 && internalDistros.length > 0 ? h("div", { style: styles.hint }, t("hint.internalSkipped", { names: internalDistros.join(t("summary.sep")) })) : null,
             modeSection
           ),
-          showMigrationCard ? h(
-            Card,
-            { title: t("card.migration") },
-            migration.phase === "error" ? h("div", { style: styles.hint }, typeof migration.error === "string" && migration.error.length > 0 ? migration.error : t("migration.unavailable")) : migration.data?.ok !== true ? h(
-              "div",
-              { style: styles.hint },
-              migration.data?.officialBundleAvailable === false ? t("migration.bundleRequired") : typeof migration.data?.error === "string" && migration.data.error.length > 0 ? migration.data.error : t("migration.unavailable")
-            ) : h(
-              "div",
-              null,
-              migration.data?.officialBundleAvailable === false ? h("div", { style: styles.hint }, t("migration.bundleRequired")) : null,
-              h("div", { style: styles.detail }, t("migration.summary", {
-                migrated: countState(migration.data?.journal, "migrated"),
-                skipped: countState(migration.data?.journal, "skipped"),
-                failed: countState(migration.data?.journal, "failed")
-              })),
-              countState(migration.data?.journal, "pending") > 0 ? h("div", { style: styles.detail }, t("migration.pending", { pending: countState(migration.data?.journal, "pending") })) : null,
-              Object.values(migration.data?.journal?.entries ?? {}).map((entry) => h(
-                "div",
-                { key: entry.workspaceId, style: styles.detail },
-                `${entry.title} — ${entry.state}${entry.reason === void 0 ? "" : `: ${entry.reason}`}`,
-                entry.state === "migrated" ? h(Btn, { label: t("migration.rollback"), small: true, disabled: migration.busy, onClick: () => {
-                  void actMigration("rollback", entry.workspaceId);
-                } }) : null,
-                entry.state === "skipped" || entry.state === "failed" ? h(Btn, { label: t("migration.retry"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => {
-                  void actMigration("retry", entry.workspaceId);
-                } }) : null,
-                entry.state === "rolledBack" ? h(Btn, { label: t("migration.retryAgain"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => {
-                  void actMigration("retry", entry.workspaceId);
-                } }) : null
-              ))
-            )
-          ) : null,
+          showMigrationCard ? renderMigrationCard({
+            h,
+            ui: { Card, Pill, Btn },
+            migration,
+            expanded: migrationExpanded,
+            onToggleExpanded: () => setMigrationExpanded((previous2) => !previous2),
+            onAction: actMigration,
+            t
+          }) : null,
           h(PolicyCard, {
             distros,
             onDirsCreated: (distro) => {
@@ -12893,21 +13155,25 @@
         apply(ctx) {
           const modeStore = createSessionModes(react);
           modeStore.attach(ctx);
-          ctx.slots.inject("sidebar.panellist", function* () {
+          ctx.slots.inject("settings.section", function* () {
             yield ctx.slots.register(
               {
-                name: "sidebar.panellist",
+                name: "settings.section",
                 id: PANEL_ID,
                 order: PANEL_ORDER,
-                label: makeT(ctx)("panel.title")
+                label: () => makeT(ctx)("panel.title")
               },
-              ({ size, active }) => h(WslIcon, { size, active })
+              () => h(WslPanel, { ctx, modeStore })
             );
           });
-          ctx.slots.inject("main", function* () {
+          ctx.slots.inject("settings.section.icon", function* () {
             yield ctx.slots.register(
-              { name: "main", key: PANEL_ID },
-              () => h(WslPanel, { ctx, modeStore })
+              {
+                name: "settings.section.icon",
+                id: PANEL_ID,
+                order: PANEL_ORDER
+              },
+              ({ size, active }) => h(WslIcon, { size, active })
             );
           });
           ctx.slots.inject("conversation.input.dock", function* () {

@@ -31,8 +31,20 @@
  *
  * @module dsh-plugin-wsl-env/worktree-grants
  */
+import z from "@deepseek-ai/schemastery";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
 export declare const name = "wsl-worktree-grants";
+/** Optional configuration for Layer B placeholder resolution. */
+export declare const Config: z<Schemastery.ObjectS<NoInfer<{
+    remoteWorkspaceStore: z<string, string, "defined">;
+}>>, Schemastery.ObjectT<NoInfer<{
+    remoteWorkspaceStore: z<string, string, "defined">;
+}>>, "plain">;
+/** Validated config shape for {@link apply}. */
+export interface WorktreeGrantsConfig {
+    /** Official remote-workspace placeholder store; empty selects the default store. */
+    remoteWorkspaceStore?: string;
+}
 /**
  * The services the row consumes. Cordis 4 refuses an undeclared read, so all
  * three are named; a composition without one fails this row's activation
@@ -63,6 +75,7 @@ interface WorktreeGrantsContext {
     fs: FileSystem;
     sandboxPolicy: SandboxPolicySlice;
     workingDirectory: WorkingDirectorySlice;
+    get?: (name: string) => unknown;
     logger?: {
         warn?: (message: string) => void;
         debug?: (message: string) => void;
@@ -109,5 +122,5 @@ export declare function findLinkedWorktreeCommonDir(fs: FileSystem, root: string
  * @param ctx - the cordis context (the composition root, where the routed
  *   filesystem, the sandbox policy, and the working-directory service live).
  */
-export declare function apply(ctx: WorktreeGrantsContext): void;
+export declare function apply(ctx: WorktreeGrantsContext, config?: WorktreeGrantsConfig): void;
 export {};

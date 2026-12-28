@@ -168,3 +168,75 @@ test("remote workspace turn events produce a summary and file diff", async () =>
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("pre-start workspace-root/change into a worktree subpath snapshots the worktree remotePath", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-wchg-worktree-"));
+  const store = join(root, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  const worktreeLocal = join(placeholder, ".agents", "worktrees", "feat");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({
+    host: "wsl-test", cwd: "/home/u/project", directory: "project",
+  }));
+  /** @type {string[]} */
+  const snapshotRoots = [];
+  const registry = {
+    handle(/** @type {string} */ name) { return name; },
+    define(/** @type {Function} */ fn, /** @type {any} */ options) {
+      return async (/** @type {string} */ _handle, /** @type {any} */ args, /** @type {any} */ opts) => {
+        if (typeof args?.root === "string") snapshotRoots.push(args.root);
+        const env = {
+          signal: opts.signal,
+          fs: {
+            async lstat(/** @type {string} */ path) { throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" }); },
+            async mkdir() {},
+            async writeFile() {},
+            async readFile() { return Buffer.from(""); },
+          },
+          async exec(/** @type {string[]} */ argv) {
+            const cmd = argv.join(" ");
+            const ok = (/** @type {string} */ stdout = "") => ({ exitCode: 0, signal: null, stdout, stderr: "", stdoutTruncated: false, stderrTruncated: false });
+            if (cmd.startsWith("mktemp")) return ok("/tmp/dsh-wsl-snapshot-wt-1\n");
+            if (cmd.includes("rev-parse")) return ok(`${args.root}\n/home/u/project/.git/worktrees/feat\n/home/u/project/.git/objects\n`);
+            if (cmd.includes("write-tree")) return ok(`${"c".repeat(40)}\n`);
+            return ok();
+          },
+        };
+        return options.result.parse(await fn(args, env));
+      };
+    },
+  };
+  /** @type {Record<string, Function[]>} */
+  const listeners = {};
+  const ctx = {
+    on(/** @type {string} */ name, /** @type {Function} */ callback) { (listeners[name] ??= []).push(callback); return () => {}; },
+    effect() { return () => {}; },
+    get(/** @type {string} */ name) { return name === "execHosts" ? registry : undefined; },
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+    provide() {},
+    subprocess: { async resolveExecutable() { throw new Error("no host git"); } },
+    fs: {},
+  };
+  try {
+    row.apply(/** @type {any} */ (ctx), {
+      timeoutMs: 3000, outputMaxBytes: 8 * 1024 * 1024, maxFiles: 500,
+      maxFileBytes: 1024, diffTimeoutMs: 100, remoteWorkspaceStore: store,
+    });
+    const session = {
+      id: "wt-session",
+      header: { cwd: placeholder },
+      append() { return { seq: 1 }; },
+    };
+    for (const callback of listeners["session/event"] ?? []) {
+      callback(session, { type: "workspace-root/change", data: { cwd: worktreeLocal } });
+    }
+    for (const callback of listeners["session/event"] ?? []) {
+      callback(session, { type: "turn/start", data: { turn: 1 } });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(snapshotRoots, ["/home/u/project/.agents/worktrees/feat"]);
+    for (const callback of listeners["session/disposed"] ?? []) callback(session);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -24,9 +24,9 @@ export const SESSION_MODES_PATH = "/api/wsl-env/session-modes";
 export const SESSION_MODES_REPAIR_PATH = `${SESSION_MODES_PATH}/repair`;
 /** Placeholder workspace creation for a WSL directory: POST with host and remoteCwd. */
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
-/** Sidebar panel id and order: below the shipped plugin/schedule entries. */
+/** Settings section id and order: standalone page after built-in Settings sections. */
 export const PANEL_ID = "wsl-env";
-export const PANEL_ORDER = 25;
+export const PANEL_ORDER = 35;
 /** Profile entry id of the row whose volatile field carries the access choice. */
 export const AUTO_PRESET_ENTRY = "auto-preset";
 export const WINDOWS_FIELD = "windowsWorkspaces";

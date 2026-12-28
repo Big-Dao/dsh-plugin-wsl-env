@@ -181,6 +181,7 @@ test("maps placeholder paths to their remote WSL paths and rejects invalid marke
       host: "wsl-ubuntu",
       cwd: "/home/u/project",
       directory: "project",
+      localRoot: f.placeholder,
       relativePath: "",
       remotePath: "/home/u/project",
     });
@@ -188,6 +189,7 @@ test("maps placeholder paths to their remote WSL paths and rejects invalid marke
       host: "wsl-ubuntu",
       cwd: "/home/u/project",
       directory: "project",
+      localRoot: f.placeholder,
       relativePath: "src/app.ts",
       remotePath: "/home/u/project/src/app.ts",
     });
@@ -226,6 +228,7 @@ test("maps an existing path alias and missing descendants under it to the canoni
       host: "wsl-ubuntu",
       cwd: "/home/u/project",
       directory: "project",
+      localRoot: f.placeholder,
       relativePath: "",
       remotePath: "/home/u/project",
     };

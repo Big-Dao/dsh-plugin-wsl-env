@@ -1,6 +1,6 @@
 /**
- * The plugin's web client: the navigation column's status panel and the
- * post-add access-mode prompt.
+ * The plugin's web client: the standalone Settings page (`settings.section`)
+ * and the post-add access-mode prompt.
  *
  * The panel (`WSL 环境`) answers two questions: which distros are installed,
  * and whether one distro's environment is usable. The second answer is the
@@ -131,22 +131,26 @@ platform.window.__ModuleLoader__.load({
       // the first `useSnapshot`/`useAutoRepair` starts its load.
       const modeStore = createSessionModes(react);
       modeStore.attach(ctx);
-      // Sidebar panel: icon in the navigation column, page in the main seat.
-      ctx.slots.inject("sidebar.panellist", function* () {
+      // Settings page: standalone section and matching nav icon in the Settings dialog.
+      ctx.slots.inject("settings.section", function* () {
         yield ctx.slots.register(
           {
-            name: "sidebar.panellist",
+            name: "settings.section",
             id: PANEL_ID,
             order: PANEL_ORDER,
-            label: makeT(ctx)("panel.title"),
+            label: () => makeT(ctx)("panel.title"),
           },
-          ({ size, active }) => h(WslIcon, { size, active }),
+          () => h(WslPanel, { ctx, modeStore }),
         );
       });
-      ctx.slots.inject("main", function* () {
+      ctx.slots.inject("settings.section.icon", function* () {
         yield ctx.slots.register(
-          { name: "main", key: PANEL_ID },
-          () => h(WslPanel, { ctx, modeStore }),
+          {
+            name: "settings.section.icon",
+            id: PANEL_ID,
+            order: PANEL_ORDER,
+          },
+          ({ size, active }) => h(WslIcon, { size, active }),
         );
       });
       // The host-mode reminder rides the composer dock (a list slot above the

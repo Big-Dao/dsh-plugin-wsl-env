@@ -45,7 +45,7 @@ Layer B rows, `run-code-guard` included, are mounted:
 | `document_convert`, `document_recalculate` | works by default: `run-code-guard` registers them with `host: 'independent'` and wraps `execute`, validates that the output lies inside `officeKit.outputDirectory`, maps it to `/mnt/<drive>/...`, then confirms through the exec-host daemon that the file is visible, readable and byte-size consistent. Parsing still runs in the Windows-host OfficeKit; masked/unreadable drives, non-drive output paths and explicit host inputs from a WSL session fail closed |
 | `document_render` | works: the `run-code-guard` row registers it with `host: 'independent'` and it reaches the distro through the routed `ctx.fs` |
 | `present` | works: bridged the same way as `document_render` |
-| `enter_worktree`, `exit_worktree` (when `tool-worktree` is mounted) | works with a bounded scope: `run-code-guard` promotes and routes them to the WSL worktree bridge; Git runs inside the distro through the exec-host daemon, the pool stays under the remote workspace repository's `.agents/worktrees`, and only the Session's host cwd switches (the local placeholder stays unchanged; exit is derived from the pool path). Creation requires write access (read-only Sessions are refused); local/Layer A keep the upstream implementation and non-WSL hosts remain refused. The pre-start worktree panel and dedicated UI do not follow remote worktrees yet |
+| `enter_worktree`, `exit_worktree` (when `tool-worktree` is mounted) and `ctx.worktrees` / pre-start worktree UI | works: `run-code-guard` promotes `enter_worktree` / `exit_worktree` and bridges `ctx.worktrees` (`inspectSource`, `baseBranches`, `create`, `enter`, `exit`, `readMissing`, `restore`, `continueInProject`, `refuseHostInWorktree`, `removeCheckout`); Git runs inside the distro through the exec-host daemon, the pool stays under the remote workspace repository's `.agents/worktrees`, and the local placeholder uses a virtual subpath `<localRoot>/<pool>/<branch>` switched atomically alongside the distro POSIX cwd via `workingDirectory.set` with `plugin:worktree/created` / `entered` records (no extra directories are created on Windows). Creation and restoration require write access (read-only Sessions are refused); local/Layer A keep the upstream implementation and non-WSL hosts remain refused. |
 | `lsp` (when the Layer B preset's `lsp-wsl` group is mounted) | works: upstream `dsh-lsp` / `dsh-lsp-stdio` / `dsh-tool-lsp` run in an isolated group, where the plugin's `lsp-fs-wsl` and `lsp-subprocess-wsl` adapters map the placeholder workspace to distro POSIX coordinates, read source files through the exec-host daemon (read-only), and start language servers inside the distro through `wsl.exe` + `bwrap` (read-only root, private writable `/tmp`); non-WSL hosts remain refused. Default servers are `clangd` and `typescript-language-server` (bare commands resolve on the distro PATH, so install them in the distro; edit the group's `servers` in the profile to change them). LSP workspaces follow the remote workspace marker and do not yet follow a worktree-switched host cwd. The `wslEnvironmentPolicy` snapshot from `environment-wsl-config` mirrors `interopVisibility` and `networkIsolation: none` into the LSP bwrap profile; a non-empty `denyReads` or `socketIsolation` other than `off` makes language-server launches fail closed until the follow-up policy integration |
 | `pwsh` (disabled in the WSL preset) | `HOST_UNSUPPORTED` |
 | `load_workspace_dependencies` (when the Desktop tool is mounted) | `HOST_UNSUPPORTED`; it returns the Windows-local bundled runtime, not a WSL host runtime |
@@ -82,7 +82,9 @@ tools to `host: 'independent'` (unlike built-in `present`, `document_render`, `l
 `document_convert`/`document_recalculate` (which only validate and map Windows
 OfficeKit output; Office parsing stays on the host) and
 `enter_worktree`/`exit_worktree` (scoped to the current remote workspace
-repository's `.agents/worktrees`),
+repository's `.agents/worktrees`, bridging `ctx.worktrees` pre-start, branch
+validation, and lifecycle while materializing empty local placeholder
+directories so host-side spawns do not fail with `ENOENT`),
 `terminal_*`/`user_terminal_*`, whose underlying providers are owned by this
 plugin, and the official built-in `timeline_*` tools, which only read/write
 session-log and in-memory projection state without touching the host
@@ -131,7 +133,7 @@ and load-order dependencies.
   WSL fs/subprocess adapters), the Office output path bridge
   (`document_convert` / `document_recalculate`, which leaves Windows OfficeKit
   parsing unchanged), the WSL worktree bridge (`enter_worktree` /
-  `exit_worktree`, scoped to the current remote workspace repository's
+  `exit_worktree` and `ctx.worktrees` pre-start and lifecycle, scoped to the current remote workspace repository's
   `.agents/worktrees`), plus the official built-in `timeline_*`
   tools (which touch only session-log and in-memory projection state), and
   promotes nothing else. A third-party tool stays out of Layer B until its own
@@ -148,9 +150,7 @@ and load-order dependencies.
 The recommendation is therefore explicit: use Layer A for Office
 workflows that must be parsed inside WSL isolation (`document_convert` /
 `document_recalculate` work in Layer B when the Windows drive is visible, but
-parsing still runs on the Windows host) and `preset-wsl`; `enter_worktree` /
-`exit_worktree` work through the WSL worktree bridge inside the current
-repository; use Layer B for the bound production
+parsing still runs on the Windows host) and `preset-wsl`; `enter_worktree` / `exit_worktree` and the `ctx.worktrees` pre-start worktree UI work through the WSL worktree bridge inside the current repository; use Layer B for the bound production
 loop; don't pretend the two modes have the same tool surface. `wsl_doctor`
 reports this gap as `exec-host.tool-surface` when a confined WSL host is
 selected: it lists every tool without a declared host as the Session's Agent

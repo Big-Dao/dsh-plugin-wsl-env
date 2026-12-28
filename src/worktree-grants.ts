@@ -33,12 +33,26 @@
  */
 
 import { win32 } from "node:path";
+import z from "@deepseek-ai/schemastery";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
 import { isWorldPathUnder, isWslUnc, linuxPathContains, posixToUnc, uncToPosix } from "./paths.js";
 import { distroOfUnc } from "./distro-route.js";
+import { resolveExecHostDistro } from "./provider-common.js";
+import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { configuredWritableRootsForDistro } from "./writable-roots.js";
 
 export const name = "wsl-worktree-grants";
+
+/** Optional configuration for Layer B placeholder resolution. */
+export const Config = z.object({
+  remoteWorkspaceStore: z.string().default(""),
+});
+
+/** Validated config shape for {@link apply}. */
+export interface WorktreeGrantsConfig {
+  /** Official remote-workspace placeholder store; empty selects the default store. */
+  remoteWorkspaceStore?: string;
+}
 
 /**
  * The services the row consumes. Cordis 4 refuses an undeclared read, so all
@@ -71,6 +85,7 @@ interface WorktreeGrantsContext {
   fs: FileSystem;
   sandboxPolicy: SandboxPolicySlice;
   workingDirectory: WorkingDirectorySlice;
+  get?: (name: string) => unknown;
   logger?: { warn?: (message: string) => void, debug?: (message: string) => void };
   on: {
     (event: "agent/created", listener: (payload: { agent: AgentLike, signal?: AbortSignal }) => void | Promise<void>): () => void;
@@ -248,7 +263,8 @@ export async function findLinkedWorktreeCommonDir(
  * @param ctx - the cordis context (the composition root, where the routed
  *   filesystem, the sandbox policy, and the working-directory service live).
  */
-export function apply(ctx: WorktreeGrantsContext): void {
+export function apply(ctx: WorktreeGrantsContext, config: WorktreeGrantsConfig = {}): void {
+  const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
   const grants = new Map<SessionLike, Grant>();
   const warned = new WeakMap<SessionLike, string>();
   const disposed = new WeakSet<AgentLike>();
@@ -310,21 +326,22 @@ export function apply(ctx: WorktreeGrantsContext): void {
   }
 
   /**
-   * Read the layout of `root` and replace the Session's grant with its
-   * result; never rejects.
+   * Read the layout of `inspectRoot` (UNC) and replace the Session's grant for
+   * `root` (the Session's working-directory key) with its result; never rejects.
    *
    * @param agent - the Session's agent.
-   * @param root - the directory the Session works in.
+   * @param root - the directory key recorded by `workingDirectory.get`.
+   * @param inspectRoot - the UNC coordinate of the checkout to inspect.
    * @param caller - the caller's cancellation, if any.
    */
-  async function read(agent: AgentLike, root: string, caller: AbortSignal | undefined): Promise<void> {
+  async function read(agent: AgentLike, root: string, inspectRoot: string, caller: AbortSignal | undefined): Promise<void> {
     const session = agent.session;
     // A grant read for another directory ends before this directory is read.
     if (grants.get(session)?.root !== root) release(session);
     const signal = caller === undefined ? lifetime.signal : AbortSignal.any([lifetime.signal, caller]);
     let directory: string | undefined;
     try {
-      const found = await linkedWorktree(ctx.fs, root, signal);
+      const found = await linkedWorktree(ctx.fs, inspectRoot, signal);
       directory = found === undefined || await forgeable(session, found, signal) ? undefined : found.common;
     } catch (error) {
       // A cancelled read decides nothing: the grant the Session holds for
@@ -332,7 +349,7 @@ export function apply(ctx: WorktreeGrantsContext): void {
       if (signal.aborted) return;
       if (warned.get(session) !== root) {
         warned.set(session, root);
-        ctx.logger?.warn?.(`worktree-grants: could not read the Git layout of ${JSON.stringify(root)}; its Git directory is not writable: ${String(error)}`);
+        ctx.logger?.warn?.(`worktree-grants: could not read the Git layout of ${JSON.stringify(inspectRoot)}; its Git directory is not writable: ${String(error)}`);
       }
     }
     // A directory change during the read has its own read after it.
@@ -350,21 +367,35 @@ export function apply(ctx: WorktreeGrantsContext): void {
   }
 
   /**
-   * Start one read that the row's unload waits for. Only WSL workspaces are
-   * read: a drive-letter session keeps the shipped Windows confinement,
-   * which ignores additional writable directories (upstream's win32 gate
-   * premise holds there).
+   * Start one read that the row's unload waits for. Reads both Layer A UNC
+   * workspaces and Layer B remote-workspace placeholder paths that map to a
+   * WSL execution host; drive-letter sessions keep the shipped Windows
+   * confinement.
    *
    * @param agent - the Session's agent.
    * @param root - the directory the Session works in.
    * @param caller - the caller's cancellation, if any.
    */
   function sync(agent: AgentLike, root: string, caller: AbortSignal | undefined): void {
-    if (!isWslUnc(root)) {
+    let inspectRoot: string | undefined;
+    if (isWslUnc(root)) {
+      inspectRoot = root;
+    } else if (store.length > 0) {
+      try {
+        const mapped = mapRemoteWorkspaceLocalPathSync(store, root);
+        if (mapped !== undefined) {
+          const distro = resolveExecHostDistro(ctx, mapped.host);
+          if (distro.length > 0) inspectRoot = posixToUnc(distro, mapped.remotePath);
+        }
+      } catch {
+        // Broken placeholder markers grant nothing.
+      }
+    }
+    if (inspectRoot === undefined) {
       release(agent.session);
       return;
     }
-    const pending = read(agent, root, caller).finally(() => reads.delete(pending));
+    const pending = read(agent, root, inspectRoot, caller).finally(() => reads.delete(pending));
     reads.add(pending);
   }
 

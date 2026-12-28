@@ -399,13 +399,37 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
         return undefined;
       }
     };
+    const currentRemoteCwd = (): string | undefined => {
+      if (remoteCwd === undefined) return undefined;
+      const liveHost = hostCwd();
+      if (typeof liveHost === "string" && isPosixAbsolute(liveHost)) return liveHost;
+      try {
+        const liveLocal = workingDirectory?.get?.(agent.session);
+        if (typeof liveLocal === "string" && liveLocal.length > 0 && remoteStore.length > 0) {
+          const mapped = mapRemoteWorkspaceLocalPathSync(remoteStore, liveLocal)?.remotePath;
+          if (mapped !== undefined) return mapped;
+        }
+      } catch {
+        // Fall back to the header's mapped remote root when live state is unreadable.
+      }
+      return remoteCwd;
+    };
     const resolveRemotePolicy = () => {
       const policy = resolvePolicy();
-      if (policy === undefined || remoteCwd === undefined) return policy;
+      const liveRemote = currentRemoteCwd();
+      if (policy === undefined || liveRemote === undefined) return policy;
+      let workspaceRoot = liveRemote;
+      if (typeof policy.workspaceRoot === "string" && policy.workspaceRoot.length > 0 && remoteStore.length > 0) {
+        try {
+          workspaceRoot = mapRemoteWorkspaceLocalPathSync(remoteStore, policy.workspaceRoot)?.remotePath ?? liveRemote;
+        } catch {
+          workspaceRoot = liveRemote;
+        }
+      }
       const roots = (policy.additionalWritableRoots ?? []).map((root) => {
         try { return mapRemoteWorkspaceLocalPathSync(remoteStore, root)?.remotePath ?? root; } catch { return root; }
       });
-      return { ...policy, workspaceRoot: remoteCwd, additionalWritableRoots: roots };
+      return { ...policy, workspaceRoot, additionalWritableRoots: roots };
     };
     try {
       agentCtx.inject(["systemPrompt"], (scope) => {
@@ -422,8 +446,9 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
             // standard/WSL/minimal sessions remain covered, but renders empty
             // for Chat; the snapshot renderer drops empty contributions.
             if (effectivePreset(agent) === "chat") return "";
-            return remoteCwd !== undefined
-              ? `Current working directory: ${JSON.stringify(remoteCwd)}.`
+            const liveRemote = currentRemoteCwd();
+            return liveRemote !== undefined
+              ? `Current working directory: ${JSON.stringify(liveRemote)}.`
               : entryText(context?.agent, workingDirectory);
           },
         });
@@ -432,7 +457,10 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
           order: systemPrompt.getContextOrder?.("SANDBOX_POLICY") ?? 110,
           required: false,
           interpolate: false,
-          text: () => policyText(remoteCwd === undefined ? resolvePolicy() : resolveRemotePolicy(), remoteCwd ?? cwd, remoteCwd ?? hostCwd()),
+          text: () => {
+            const liveRemote = currentRemoteCwd();
+            return policyText(liveRemote === undefined ? resolvePolicy() : resolveRemotePolicy(), liveRemote ?? cwd, hostCwd() ?? liveRemote);
+          },
         });
         // The host source value is a Windows/app.asar path in this deployment.
         // An empty scoped contribution removes it from the snapshot; a WSL

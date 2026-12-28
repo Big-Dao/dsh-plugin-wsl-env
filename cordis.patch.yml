@@ -337,6 +337,9 @@
     # directory; advisory, never blocks a command.
     - id: wsl-worktree-grants
       name: 'dsh-plugin-wsl-env/worktree-grants'
+      config:
+        # 远程工作区占位仓库；空值使用默认位置，Layer B linked worktree 也自动授权共享 Git 目录。
+        remoteWorkspaceStore: ''
 
     # Session-start sandbox preflight: when a distro session opens, run the
     # providers' own bwrap usability probe (shared cache, so the first confined

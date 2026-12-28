@@ -85,6 +85,10 @@ export interface RemoteWorkingDirectoryHost {
 interface WorkingDirectorySlice {
     get?: (session: unknown) => string | undefined;
     host?: (session: unknown) => RemoteWorkingDirectoryHost | undefined;
+    set?: (agent: unknown, path: string, signal?: AbortSignal, host?: {
+        id: string;
+        cwd: string;
+    } | null) => Promise<unknown>;
     setHost?: (agent: unknown, host: {
         id: string;
         cwd: string;

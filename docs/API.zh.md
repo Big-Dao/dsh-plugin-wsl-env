@@ -8,7 +8,7 @@
 |---|---|---|
 | `.` | — | 宿主机根侧的空操作插件：挂载在裸包名处，用于锚定下方的浏览器客户端（0.21.0 前曾直接解析到执行器自身，现已移至 `./shell`） |
 | `./shell` | `WslShellExecutor` | 面向模型的 shell 执行器（`ctx.shell`），挂载在 WSL preset 的隔离 realm 内 |
-| `./client` | —（无可导入表面） | 宿主机 Web 客户端加载器为裸包名行加载的浏览器端模块（由 `client/` 经 `pnpm run build` 打包为 `client.js`）：包含侧边栏状态面板、主机模式警示条与访问模式提示 |
+| `./client` | —（无可导入表面） | 宿主机 Web 客户端加载器为裸包名行加载的浏览器端模块（由 `client/` 经 `pnpm run build` 打包为 `client.js`）：包含「设置 → WSL 环境」独立页面、主机模式警示条与访问模式提示 |
 | `./fs` | `WslFileSystem` | 发行版内文件系统提供者（`ctx.fs`） |
 | `./index` | `WslShellExecutor`、`WslFileSystem`、`doctorReport`、`effectiveMaskWindowsDrive`、… | 组合根完整具名导出（`doctorReport` 供需要版本化 doctor 报告的集成工具调用） |
 | `./fs-routing` | `WslRoutingFileSystem` | 根平面路径坐标路由器 |
@@ -22,7 +22,7 @@
 | `./file-reference-wsl` | `file-reference-wsl` 行 | 替换默认 `file-reference-local` 行：宿主机工作区继续走上游本地实现，WSL 工作区经路由后的 `ctx.fs` 由驻留 agent 搜索，沿用相同的索引上限与排序规则 |
 | `./wsl-doctor-tool` | `wsl-doctor-tool` 行 | `wsl_doctor` 模型工具：支持按范围（`depth`、`section`）进行进程内诊断 |
 | `./wsl-doctor-command` | `wsl-doctor-command` 行 | `/wsl-doctor` UI 命令：启动独立 doctor CLI 并直接在界面渲染结果，不进入模型历史 |
-| `./status` | `wsl-status` 行 | 侧边栏面板 `/api` 状态路由：查询已安装发行版、执行单发行版快速检查、`?distro=<name>&full=1` 完整只读诊断及显式 `POST` 的 `--fix-owned` 插件状态修复；最近结果跨重载持久化，加载时后台复核运行中发行版；`DELETE` 仅清除单个（`?distro=<name>`）或全部本地缓存结果，不探测发行版 |
+| `./status` | `wsl-status` 行 | 「设置 → WSL 环境」页面 `/api` 状态路由：查询已安装发行版、执行单发行版快速检查、`?distro=<name>&full=1` 完整只读诊断及显式 `POST` 的 `--fix-owned` 插件状态修复；最近结果跨重载持久化，加载时后台复核运行中发行版；`DELETE` 仅清除单个（`?distro=<name>`）或全部本地缓存结果，不探测发行版 |
 | `./plugin-update` | `wsl-plugin-update` 行 | 面板 `/api` 版本与升级路由：读取已安装与运行中版本、查询兼容的最新稳定版，并在点击确认后触发一键 `updateBundle` |
 | `./policy-route` | `wsl-policy` 行 | 面板 `/api` 策略配置路由：无损读写当前 profile 的 `cordis.patch.yml`（安全档位、`writableRoots`、`denyReads`）并在点击确认后探测发行版工具链缓存 |
 | `./session-modes` | `sessionModes` 服务 | 会话/工作区模式分类快照与不合法模式的预挂载修复 seam（包括 pre-WSL `standard` 与不合法 A/B）；导出 `SessionModesService`、`SessionModesSnapshot`、`SessionModeRepairError` 等 |

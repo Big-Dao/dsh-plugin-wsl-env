@@ -17,7 +17,7 @@ profile 层可以按 `id` 指向顶层行。这一层的插件行包括 `fs-rout
 `preset-wsl.config.plugins` 内；直接按这些 id 配置的 profile 条目会被忽略，
 并产生 `patch: entry <id> not found` 警告。
 
-> **可视化配置入口**：日常修改默认发行版、`sessionSandbox`、`agentBackend`、安全档位、`writableRoots` 与 `denyReads`，可以直接在左侧边栏 **WSL 环境** 面板的 **沙箱与工具链缓存策略** 卡片中调整并保存（支持一键探测发行版内已存在的 npm / pnpm / yarn / cargo / pip-uv / go 缓存目录（按每条路径如实上报，`cargo` 这类双路径预设不会把缺失的一条报为存在）、一键创建缺失的 `writableRoots` 目录（无需二次确认：`mkdir -p` 只补齐已授权路径，已授权但探测不到的路径会以 ⚠ 标出），以及一键同步 `preset-wsl`、`subprocess-wsl`、`fs-routing` 与 `sandbox-wsl` 四处配置并保留其他个人条目）。修改保存后重启 DeepSeek Harness 生效。
+> **可视化配置入口**：日常修改默认发行版、`sessionSandbox`、`agentBackend`、安全档位、`writableRoots` 与 `denyReads`，可以直接在 **设置 → WSL 环境** 独立页面的 **沙箱与工具链缓存策略** 卡片中调整并保存（支持一键探测发行版内已存在的 npm / pnpm / yarn / cargo / pip-uv / go 缓存目录（按每条路径如实上报，`cargo` 这类双路径预设不会把缺失的一条报为存在）、一键创建缺失的 `writableRoots` 目录（无需二次确认：`mkdir -p` 只补齐已授权路径，已授权但探测不到的路径会以 ⚠ 标出），以及一键同步 `preset-wsl`、`subprocess-wsl`、`fs-routing` 与 `sandbox-wsl` 四处配置并保留其他个人条目）。修改保存后重启 DeepSeek Harness 生效。
 
 根级的 `- id: wsl-shell` / `wsl-fs` 条目会去 patch 一个在随包组合里并不存在的
 顶层行，因此被忽略并给出告警；缩进在 `- insert:` 下的条目是另一回事——它会新增
@@ -288,7 +288,8 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | 行 | 键 | 默认值 | 说明 |
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；非空时远程占位会话的 turn 变更记录、summary 与文件 diff 使用 WSL 内 `RemoteChangeRecorder`，Host 本地会话仍使用上游 `workspace-changes` recorder。其余 `timeoutMs`、`outputMaxBytes`、`maxFiles`、`maxFileBytes`、`diffTimeoutMs` 继续按上游默认值生效。 |
-| `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`load_workspace_dependencies` 与未桥接的 `document_*`；`present`、`document_render` 通过已路由的 `ctx.fs` 可用；`lsp` 在 WSL 执行主机上放行（由 preset 的 `lsp-wsl` 隔离组提供发行版内语言服务器），非 WSL 主机继续拒绝；`document_convert` / `document_recalculate` 在 WSL 执行主机上经输出路径桥映射为 `/mnt/<drive>/...`（校验在 `officeKit.outputDirectory` 内、拒绝显式宿主输入、daemon 实读校验），盘符被遮蔽时 fail-closed；`enter_worktree` / `exit_worktree` 经 WSL worktree 桥在当前远程工作区仓库的 `.agents/worktrees` 内运行 daemon Git 并切换 host cwd（非 WSL 主机拒绝）。Host 会话不受影响。 |
+| `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`load_workspace_dependencies` 与未桥接的 `document_*`；`present`、`document_render` 通过已路由的 `ctx.fs` 可用；`lsp` 在 WSL 执行主机上放行（由 preset 的 `lsp-wsl` 隔离组提供发行版内语言服务器），非 WSL 主机继续拒绝；`document_convert` / `document_recalculate` 在 WSL 执行主机上经输出路径桥映射为 `/mnt/<drive>/...`（校验在 `officeKit.outputDirectory` 内、拒绝显式宿主输入、daemon 实读校验），盘符被遮蔽时 fail-closed；`enter_worktree` / `exit_worktree` 与 `ctx.worktrees` 预启动/生命周期经 WSL worktree 桥在当前远程工作区仓库的 `.agents/worktrees` 内运行 daemon Git，原子切换本地占位子路径与 host cwd 并写入 `plugin:worktree/*` 记录（非 WSL 主机拒绝）。Host 会话不受影响。 |
+| `wsl-worktree-grants` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；为空时使用默认位置，同时覆盖 Layer A UNC 与 Layer B 占位 linked worktree 的共享 Git 目录自动授权。 |
 | `wsl-workspace-migration` | `autoMigrate` | `true`（shipped） | 首次启动时自动批量迁移旧 Layer A 工作区；设为 false 只关闭自动批量迁移，新工作区仍创建为 Layer B。该行在官方 bundle 缺失时仍挂载，以保留状态、回滚与请求队列服务。 |
 | | `defaultMode` | `b`（shipped） | `b` 为默认；`a` 是操作员紧急回退，禁用透明转 Layer B 与自动迁移。 |
 | | `remoteWorkspaceStore` | `''`（shipped） | 与 `fs-routing` / `subprocess-wsl` 使用同一官方远程工作区占位仓库路径。 |
@@ -689,7 +690,7 @@ Web 客户端（状态面板、主机模式提示与访问方式弹窗）同样�
 - **`wsl_doctor` 模型工具**：默认 `depth: "quick"`（约 10 秒，涵盖宿主机事实、会话沙箱四件套、`bwrap` 与合并的可选工具探测，不跑冒烟与端口扫描）适合作为首轮排查；后续可通过 `section`（`host` / `sandbox` / `session` / `conf` / `net` / `agent`）收窄追踪，或传入 `depth: "full"` 运行全量检查。
 - **`/wsl-doctor [quick|full|<section>] [--distro <name>]`**：在宿主机侧运行同样诊断并将清单直接渲染到界面，不进入模型上下文。未显式传 `--distro` 时尝试从工作目录解析发行版；未命中且生效配置为 `auto` 时会遍历全部已安装发行版（受 `60s` / `120s` 命令预算限制并提示使用 `--distro` 收窄）。
 - **独立 CLI（`pnpm run doctor`）与 `DSH_WSL_DOCTOR`**：支持 `--quick`、`--sections <csv>`、`--all`、`--fix`（自动清理过期 scope 与异常缓存后复检）、`--fix-owned`（仅限插件自有状态）、`--install`（确认后装包）、`--install-only`（仅以 root 安装 bubblewrap 软件包，不再附带其他软件包、`session.linger`、Windows git `safe.directory` 或 scope/缓存清理；供侧边栏「安装 bubblewrap」与 `status?action=install` 使用）、`--bundle <path>`（配 `--redact` 脱敏）、`--locale <tag>`、`--yes`、`--read-only`、`--wsl <path>`、`--cmd <path>`（其中 `.mjs` 结尾作为 Node 测试替身运行）。裁决合同与错误码对照见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
-- **侧边栏 WSL 环境面板**：通过 `GET /api/wsl-env/status` 呈现快检摘要与 `?distro=<name>&full=1` 完整只读诊断；发现残留 scope 或损坏缓存后解锁一键 `--fix-owned` 修复（`POST`）及按行/全部清理本地结果（`DELETE` 仅清 `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`，不触发探测）。页面加载时仅在后台复核运行中发行版（不覆写完整诊断/修复记录）。顶部「插件版本」卡片通过 `/api/wsl-env/plugin-update` 查看版本并确认触发宿主 `updateBundle` 一键升级。
+- **「设置 → WSL 环境」页面**：通过 `GET /api/wsl-env/status` 呈现快检摘要与 `?distro=<name>&full=1` 完整只读诊断；发现残留 scope 或损坏缓存后解锁一键 `--fix-owned` 修复（`POST`）及按行/全部清理本地结果（`DELETE` 仅清 `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`，不触发探测）。页面加载时仅在后台复核运行中发行版（不覆写完整诊断/修复记录）。顶部「插件版本」卡片通过 `/api/wsl-env/plugin-update` 查看版本并确认触发宿主 `updateBundle` 一键升级。
 
 如需直接确认某项配置是否生效，查看当前 profile 的 `cordis.patch.yml` 与桌面端 Plugins 页面即可；也可使用 `scripts/bootstrap.sh <distro>` 检查前置工具依赖。
 

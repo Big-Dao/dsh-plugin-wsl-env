@@ -78,9 +78,9 @@ test("peer-canary: setup-pnpm resolves from the plugin checkout path", () => {
   const job = workflow.jobs["upstream-contract"];
   const checkouts = jobCheckouts(job);
   assert.ok(checkouts.some((withBlock) => withBlock.path === "plugin"), "the plugin checkout uses a named path");
-  const setup = job.steps.find((step) => step.uses === "./.github/actions/setup-pnpm");
+  const setup = job.steps.find((/** @type {any} */ step) => step.uses === "./.github/actions/setup-pnpm");
   assert.equal(setup, undefined, "setup-pnpm must not resolve from the workflow workspace root");
-  assert.ok(job.steps.some((step) => step.uses === "./plugin/.github/actions/setup-pnpm"), "setup-pnpm resolves from the plugin checkout");
+  assert.ok(job.steps.some((/** @type {any} */ step) => step.uses === "./plugin/.github/actions/setup-pnpm"), "setup-pnpm resolves from the plugin checkout");
 });
 
 test("actions are pinned by commit, and only a job that pushes to the repository keeps its checkout credentials", () => {

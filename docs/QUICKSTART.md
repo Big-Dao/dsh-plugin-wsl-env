@@ -77,7 +77,7 @@ For a profile that already overrides the preset, keep the override as the full
 targets `wsl-shell`/`wsl-fs` by id.
 
 The plugin never edits the installed `resources/app.asar`: an app upgrade
-cannot drop the bridge. The sidebar **WSL environment** panel's **Plugin
+cannot drop the bridge. The **Settings → WSL Environment** page's **Plugin
 version** card reads the installed and running versions, checks the registry
 through the host's plugin manager, and offers **一键升级** (one-click upgrade)
 when a newer stable release exists; the Plugins page remains the fallback.
@@ -97,7 +97,7 @@ In the GUI, open a folder through the picker (`\\wsl.localhost\<distro>\home\<yo
 or an UNC path directly. The session's commands, file tools, terminal and previews
 all run in that distro; a Windows folder keeps the normal Windows environment.
 
-The sidebar's **WSL environment** panel is the diagnostic page: it shows a
+The **Settings → WSL Environment** page is the diagnostic page: it shows a
 3-step first-run onboarding guide, lists user-facing distros (hiding internal
 `docker-desktop` / `docker-desktop-data` helpers and showing a `wsl --install`
 guide when none exist), runs one distro's quick or full read-only doctor check on

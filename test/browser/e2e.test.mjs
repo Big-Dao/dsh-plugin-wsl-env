@@ -477,7 +477,7 @@ test("the browser mode banner covers every repair and migration state", async ()
       {
         name: "migration failed",
         snapshot: modeSnapshot({ sessions: [modeSession({ type: "wsl-b", workspaceMigration: { state: "failed" } })] }),
-        text: "Legacy workspace upgrade failed; see the WSL Environment panel.",
+        text: "Legacy workspace upgrade failed; see Settings → WSL Environment.",
         repairs: 0,
       },
       {
@@ -1931,10 +1931,23 @@ test("the browser panel shows a skipped migration with its reason and retries it
         },
       },
     });
-    await page
-      .getByText(/legacy-project — skipped: the workspace uses more than one directory/u)
-      .waitFor({ state: "visible" });
-    await page.getByRole("button", { name: "重试跳过项", exact: true }).click();
+    const card = page.locator("section").filter({ hasText: "旧版 WSL 工作区升级" });
+    await card.getByText("legacy-project", { exact: true }).waitFor({ state: "visible" });
+    const pill = card.getByText("升级跳过", { exact: true });
+    await pill.waitFor({ state: "visible" });
+    await card.getByText(WSL, { exact: true }).waitFor({ state: "visible" });
+    await card.getByText("the workspace uses more than one directory", { exact: true }).waitFor({ state: "visible" });
+    const retryBtn = card.getByRole("button", { name: "重试升级", exact: true });
+    const cardBox = await card.boundingBox();
+    const pillBox = await pill.boundingBox();
+    const btnBox = await retryBtn.boundingBox();
+    assert.ok(cardBox !== null && pillBox !== null && btnBox !== null, "card, pill, and retry button have layout boxes");
+    assert.ok(btnBox.width < 160 && btnBox.width < cardBox.width * 0.5, `retry button must stay compact (got ${btnBox.width}px in ${cardBox.width}px card)`);
+    const pillCenterY = pillBox.y + pillBox.height / 2;
+    const btnCenterY = btnBox.y + btnBox.height / 2;
+    assert.ok(Math.abs(pillCenterY - btnCenterY) < 12, `pill and retry button should align horizontally (delta=${Math.abs(pillCenterY - btnCenterY)}px)`);
+    assert.ok(pillBox.x + pillBox.width <= btnBox.x, "pill must not overlap the retry button");
+    await retryBtn.click();
     await page.waitForFunction(() => {
       const e2e = /** @type {any} */ (globalThis).__E2E__;
       const fetches = /** @type {Array<{ url: string, method: string }>} */ (e2e.records.fetches);
@@ -2006,6 +2019,149 @@ test("the browser panel guides to the bundle and still rolls back without it", a
     const rollback = recorded.fetches.find((entry) => entry.url === "/api/wsl-env/migrations/rollback");
     assert.ok(rollback !== undefined, "rollback still posts without the bundle");
     assert.deepEqual(JSON.parse(rollback.body), { workspaceId: "w-migrated" });
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser panel renders mixed migration states, collapses extra upgraded entries, and covers empty/error states", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      migration: {
+        ok: true,
+        defaultMode: "b",
+        autoMigrate: true,
+        officialBundleAvailable: true,
+        journal: {
+          version: 1,
+          migrationVersion: 1,
+          startedAt: "2026-12-24T00:00:00.000Z",
+          entries: {
+            "w-m1": { workspaceId: "w-m1", environmentId: "e-1", title: "mig-1", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:01:00.000Z" },
+            "w-m2": { workspaceId: "w-m2", environmentId: "e-2", title: "mig-2", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:01:00.000Z" },
+            "w-m3": { workspaceId: "w-m3", environmentId: "e-3", title: "mig-3", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:01:00.000Z" },
+            "w-m4": { workspaceId: "w-m4", environmentId: "e-4", title: "mig-4", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:01:00.000Z" },
+            "w-fail": {
+              workspaceId: "w-fail",
+              environmentId: "e-f",
+              title: "failed-proj",
+              host: "wsl-Ubuntu",
+              remoteCwd: "/home/you/failed",
+              before: [{ kind: "dir", path: WSL }],
+              state: "failed",
+              reason: "placeholder write failed",
+              updatedAt: "2026-12-24T00:01:00.000Z",
+            },
+            "w-pending": {
+              workspaceId: "w-pending",
+              environmentId: "e-p",
+              title: "pending-proj",
+              before: [{ kind: "dir", path: WSL }, { kind: "dir", path: "\\\\wsl.localhost\\Ubuntu\\home\\you\\extra" }],
+              state: "pending",
+              reason: "interrupted during switch",
+              updatedAt: "2026-12-24T00:01:00.000Z",
+            },
+            "w-skip": {
+              workspaceId: "w-skip",
+              environmentId: "e-s",
+              title: "skipped-proj",
+              remoteCwd: "/home/you/skipped",
+              before: [{ kind: "dir", path: WSL }],
+              state: "skipped",
+              reason: "multiple folders",
+              updatedAt: "2026-12-24T00:01:00.000Z",
+            },
+            "w-rolled": {
+              workspaceId: "w-rolled",
+              environmentId: "e-r",
+              title: "rolled-proj",
+              before: [],
+              state: "rolledBack",
+              updatedAt: "2026-12-24T00:01:00.000Z",
+            },
+            "w-m5": { workspaceId: "w-m5", environmentId: "e-5", title: "mig-5", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:01:00.000Z" },
+            "w-m6": { workspaceId: "w-m6", environmentId: "e-6", title: "mig-6", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:01:00.000Z" },
+          },
+        },
+      },
+    });
+    const card = page.locator("section").filter({ hasText: "旧版 WSL 工作区升级" });
+    for (const label of ["已升级 6", "跳过 1", "失败 1", "已回滚 1", "待处理 1", "Ubuntu: /home/you/failed", `${WSL} (+1)`, "/home/you/skipped"]) {
+      await card.getByText(label, { exact: true }).waitFor({ state: "visible" });
+    }
+    const expandToggle = card.getByRole("button", { name: "展开其余 3 个已升级工作区（共 10 项）", exact: true });
+    await expandToggle.waitFor({ state: "visible" });
+    assert.equal(await expandToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await card.getByText("mig-4", { exact: true }).count(), 0);
+    for (const btnName of ["重试升级", "回滚", "再次升级"]) {
+      const box = await card.getByRole("button", { name: btnName, exact: true }).first().boundingBox();
+      assert.ok(box !== null && box.width < 160, `${btnName} button must stay compact (got ${box?.width}px)`);
+    }
+    await expandToggle.click();
+    const collapseToggle = card.getByRole("button", { name: "收起已升级工作区", exact: true });
+    await collapseToggle.waitFor({ state: "visible" });
+    assert.equal(await collapseToggle.getAttribute("aria-expanded"), "true");
+    await card.getByText("mig-4", { exact: true }).waitFor({ state: "visible" });
+    await card.getByText("mig-6", { exact: true }).waitFor({ state: "visible" });
+    await collapseToggle.click();
+    await expandToggle.waitFor({ state: "visible" });
+
+    const legacySnapshot = modeSnapshot({
+      workspaces: [{
+        workspaceId: "w-legacy",
+        title: "legacy-a",
+        mode: "wsl-a",
+        tags: [],
+        migration: { state: "pending" },
+        sessionCount: 1,
+      }],
+      sessions: [modeSession({ sessionId: "s-1", type: "wsl-a" })],
+    });
+    await render(page, {
+      slots: ["panel"],
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      modeSnapshot: legacySnapshot,
+      migration: {
+        ok: true,
+        defaultMode: "b",
+        autoMigrate: true,
+        officialBundleAvailable: true,
+        journal: { version: 1, migrationVersion: 1, startedAt: "2026-12-24T00:00:00.000Z", entries: {} },
+      },
+    });
+    await page.getByText("尚无旧版工作区升级记录。", { exact: true }).waitFor({ state: "visible" });
+
+    await render(page, {
+      slots: ["panel"],
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      modeSnapshot: legacySnapshot,
+      migration: { ok: false, error: "migration route failed" },
+    });
+    await page.getByText("migration route failed", { exact: true }).waitFor({ state: "visible" });
+
+    await render(page, {
+      slots: ["panel"],
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      modeSnapshot: legacySnapshot,
+      migration: { ok: false, officialBundleAvailable: false },
+    });
+    await page.getByText(/升级旧版 WSL 工作区需要启用官方 Execution Host 扩展包/u).waitFor({ state: "visible" });
+
+    await render(page, {
+      slots: ["panel"],
+      paths: [],
+      status: { distros: [], cached: [], running: [] },
+      modeSnapshot: legacySnapshot,
+      migrationFailure: "network",
+    });
+    await page.getByText("migration status route unreachable", { exact: true }).waitFor({ state: "visible" });
   } finally {
     await page.close();
   }

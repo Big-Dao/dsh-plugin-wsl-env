@@ -201,7 +201,10 @@ export function apply(ctx: Context, config: Config): void {
     if (localized.has(session)) return undefined;
     let state = states.get(session);
     if (state !== undefined) return state;
-    const cwd = String(session.header?.cwd ?? "");
+    const wd = ctx.get("workingDirectory") as { get?: (target: unknown) => string | undefined } | undefined;
+    let liveCwd: string | undefined;
+    try { liveCwd = wd?.get?.(session); } catch { liveCwd = undefined; }
+    const cwd = typeof liveCwd === "string" && liveCwd.length > 0 ? liveCwd : String(session.header?.cwd ?? "");
     if (store.length === 0) return undefined;
     let mapped;
     try { mapped = mapRemoteWorkspaceLocalPathSync(store, cwd); } catch (error) { warn(error); return undefined; }
@@ -320,12 +323,18 @@ export function apply(ctx: Context, config: Config): void {
     const event = rawEvent as unknown as { type: string; data?: { turn?: number; cwd?: unknown }; seq?: number };
     const owner = session as unknown as RemoteSessionLike;
     if (event.type === "workspace-root/change") {
-      const state = states.get(owner);
-      if (state !== undefined && typeof event.data?.cwd === "string") {
+      if (typeof event.data?.cwd === "string") {
         let stillRemote = false;
         try { stillRemote = store.length > 0 && mapRemoteWorkspaceLocalPathSync(store, event.data.cwd) !== undefined; } catch { stillRemote = false; }
-        if (stillRemote) { localized.delete(owner); state.cwd = event.data.cwd; }
-        else { localized.add(owner); forget(owner); }
+        const state = states.get(owner);
+        if (stillRemote) {
+          localized.delete(owner);
+          const targetState = state ?? stateFor(owner);
+          if (targetState !== undefined) targetState.cwd = event.data.cwd;
+        } else if (state !== undefined) {
+          localized.add(owner);
+          forget(owner);
+        }
       }
       return;
     }
@@ -351,7 +360,7 @@ export function apply(ctx: Context, config: Config): void {
       const baselineEntry: BaselineEntry = { promise: Promise.resolve(undefined), recorder, released: false, settled: false };
       const baselinePromise = (async () => {
         try {
-          const baseline = await recorder.begin(mapped.cwd, signal);
+          const baseline = await recorder.begin(mapped.remotePath, signal);
           baselineEntry.snapshot = baseline;
           reportWorkspaceChangesDiagnostic(String(owner.id), "baseline-ready");
           return baseline;
@@ -367,7 +376,7 @@ export function apply(ctx: Context, config: Config): void {
       const turn: TurnState = {
         turn: turnNumber,
         cwd,
-        remoteCwd: mapped.cwd,
+        remoteCwd: mapped.remotePath,
         recorder,
         baseline: baselinePromise,
         baselineEntry,

@@ -102,7 +102,7 @@ export function apply(ctx: RouteContextFace, config: { remoteWorkspaceStore?: st
       }
       // Cold sessions are not live yet. Their header cwd still names the placeholder; the marker is authoritative for host/remote cwd.
       if (typeof hint === "string") {
-        try { const mapped = mapRemoteWorkspaceLocalPathSync(store, hint); if (mapped !== undefined && /^wsl-/iu.test(mapped.host)) return resolved(hint, mapped.host, mapped.cwd); } catch { return undefined; }
+        try { const mapped = mapRemoteWorkspaceLocalPathSync(store, hint); if (mapped !== undefined && /^wsl-/iu.test(mapped.host)) return resolved(hint, mapped.host, mapped.remotePath); } catch { return undefined; }
       }
       return undefined;
     } });

@@ -1,5 +1,5 @@
 /**
- * The `wsl-env` sidebar settings panel: plugin version/update card, per-distro
+ * The `wsl-env` standalone Settings page: plugin version/update card, per-distro
  * diagnostic checks/repairs, and Windows-access workspace management.
  */
 
@@ -20,17 +20,13 @@ import {
   workspaceModeText,
   workspaceTagsText,
 } from "./mode-ui.js";
+import { renderMigrationCard } from "./migration-card.js";
 import { createPolicyCard } from "./policy-card.js";
 import { styles } from "./ui.js";
 
 /**
- * The migration route answer: the migration status plus the route's `ok` flag.
- * @typedef {import("../lib/workspace-migration.js").WorkspaceMigrationStatus & { ok?: boolean, error?: string }} MigrationReply
- */
-
-/**
  * The migration status card's state: the route answer plus loading/busy flags.
- * @typedef {{ phase: "loading" | "ready" | "error", data: MigrationReply | null, busy: boolean, error?: string }} MigrationState
+ * @typedef {import("./migration-card.js").MigrationState} MigrationState
  */
 
 /**
@@ -122,6 +118,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
     const [accessPaths, setAccessPaths] = useState(/** @type {string[] | null} */ (null));
     const [plugin, setPlugin] = useState(/** @type {ClientPluginState} */ ({ phase: "loading" }));
     const [migration, setMigration] = useState(/** @type {MigrationState} */ ({ phase: "loading", data: null, busy: false }));
+    const [migrationExpanded, setMigrationExpanded] = useState(false);
     const [remoteHealth, setRemoteHealth] = useState(/** @type {{ hosts?: unknown, runtime?: unknown, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */ (null));
     const alive = useRef(true);
     const requestSeq = useRef(/** @type {Map<string, number>} */ (new Map()));
@@ -195,14 +192,6 @@ export function createWslPanel(react, ui, { useTranslate }) {
         if (alive.current) setMigration({ phase: "error", data: null, busy: false, error: messageOf(error) });
       }
     };
-
-    /**
-     * Count the journal entries in one state.
-     * @param {import("../lib/workspace-migration-state.js").WorkspaceMigrationJournal | null | undefined} journal - the journal.
-     * @param {string} state - the entry state to count.
-     * @returns {number} the number of matching entries.
-     */
-    const countState = (journal, state) => Object.values(journal?.entries ?? {}).filter((entry) => entry?.state === state).length;
 
     /**
      * Run one retry or rollback and reload the status. A failed request
@@ -933,38 +922,15 @@ export function createWslPanel(react, ui, { useTranslate }) {
             : null,
           modeSection,
         ),
-        showMigrationCard ? h(
-          Card,
-          { title: t("card.migration") },
-          migration.phase === "error"
-            ? h("div", { style: styles.hint }, typeof migration.error === "string" && migration.error.length > 0 ? migration.error : t("migration.unavailable"))
-            : migration.data?.ok !== true
-              ? h("div", { style: styles.hint },
-                migration.data?.officialBundleAvailable === false
-                  ? t("migration.bundleRequired")
-                  : typeof migration.data?.error === "string" && migration.data.error.length > 0
-                    ? migration.data.error
-                    : t("migration.unavailable"))
-            : h("div", null,
-              migration.data?.officialBundleAvailable === false
-                ? h("div", { style: styles.hint }, t("migration.bundleRequired"))
-                : null,
-              h("div", { style: styles.detail }, t("migration.summary", {
-                migrated: countState(migration.data?.journal, "migrated"),
-                skipped: countState(migration.data?.journal, "skipped"),
-                failed: countState(migration.data?.journal, "failed"),
-              })),
-              countState(migration.data?.journal, "pending") > 0
-                ? h("div", { style: styles.detail }, t("migration.pending", { pending: countState(migration.data?.journal, "pending") }))
-                : null,
-              Object.values(migration.data?.journal?.entries ?? {}).map((entry) => h("div", { key: entry.workspaceId, style: styles.detail },
-                `${entry.title} — ${entry.state}${entry.reason === undefined ? "" : `: ${entry.reason}`}`,
-                entry.state === "migrated" ? h(Btn, { label: t("migration.rollback"), small: true, disabled: migration.busy, onClick: () => { void actMigration("rollback", entry.workspaceId); } }) : null,
-                entry.state === "skipped" || entry.state === "failed" ? h(Btn, { label: t("migration.retry"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => { void actMigration("retry", entry.workspaceId); } }) : null,
-                entry.state === "rolledBack" ? h(Btn, { label: t("migration.retryAgain"), small: true, disabled: migration.busy || migration.data?.officialBundleAvailable === false, onClick: () => { void actMigration("retry", entry.workspaceId); } }) : null,
-              )),
-            ),
-        ) : null,
+        showMigrationCard ? renderMigrationCard({
+          h,
+          ui: { Card, Pill, Btn },
+          migration,
+          expanded: migrationExpanded,
+          onToggleExpanded: () => setMigrationExpanded((previous) => !previous),
+          onAction: actMigration,
+          t,
+        }) : null,
         h(PolicyCard, {
           distros,
           onDirsCreated: (/** @type {string} */ distro) => {

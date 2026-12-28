@@ -10,7 +10,9 @@
  *   node test/worktree-grants.test.mjs
  */
 import assert from "node:assert/strict";
-import { win32 } from "node:path";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, win32 } from "node:path";
 import { apply, inject, name } from "../lib/worktree-grants.js";
 import { registerConfiguredWritableRoots } from "../lib/writable-roots.js";
 
@@ -87,8 +89,9 @@ function addWorktree(map, checkout, common, wtName) {
  * @param {Array<[string, "dir" | string]>} options.entries - the fs entries.
  * @param {string} options.directory - the working directory get() answers.
  * @param {string[]} [options.extraRoots] - the policy's additionalWritableRoots.
+ * @param {{ remoteWorkspaceStore?: string }} [options.config] - optional row config.
  */
-function harness({ entries, directory, extraRoots = [] }) {
+function harness({ entries, directory, extraRoots = [], config = {} }) {
   const fs = fakeFs(entries);
   /** @type {Map<string, Array<(...args: unknown[]) => unknown>>} */
   const listeners = new Map();
@@ -124,7 +127,7 @@ function harness({ entries, directory, extraRoots = [] }) {
   };
   // The stand-in services spell the slices the row reads; the cast is the
   // test's seam, not a runtime claim (the row only touches the members above).
-  apply(/** @type {Parameters<typeof apply>[0]} */ (/** @type {unknown} */ (ctx)));
+  apply(/** @type {Parameters<typeof apply>[0]} */ (/** @type {unknown} */ (ctx)), config);
   return {
     fs, registrations, warnings, state,
     /** @param {string} event @param {unknown[]} args */
@@ -399,6 +402,37 @@ check("unload releases every live grant", async () => {
   const unloaded = h.registrations[0];
   assert.ok(unloaded);
   assert.equal(unloaded.released, true);
+});
+
+check("a Layer B placeholder linked-worktree subpath registers its UNC common Git directory", async () => {
+  const tempRoot = realpathSync(mkdtempSync(join(tmpdir(), "dsh-wt-grants-layer-b-")));
+  const store = join(tempRoot, "store");
+  const id = "0123456789abcdef";
+  const localRoot = join(store, id, "repo");
+  mkdirSync(localRoot, { recursive: true });
+  writeFileSync(join(store, `${id}.json`), JSON.stringify({
+    host: "wsl-ubuntu", cwd: "/home/andy/proj/repo", directory: "repo",
+  }));
+  try {
+    const wtLocal = join(localRoot, ".agents", "worktrees", "feat");
+    const wtUnc = win32.join(DISTRO, "home\\andy\\proj\\repo\\.agents\\worktrees\\feat");
+    const common = win32.join(DISTRO, "home\\andy\\proj\\repo\\.git");
+    const fs = fakeFs([]);
+    addWorktree(fs.map, wtUnc, common, "feat");
+    const h = harness({
+      entries: [...fs.map],
+      directory: wtLocal,
+      config: { remoteWorkspaceStore: store },
+    });
+    await h.emit("agent/created", { agent: { session: {} }, signal: undefined });
+    await flush();
+    assert.equal(h.registrations.length, 1);
+    assert.equal(h.registrations[0]?.directory, win32.normalize(common));
+    await h.unload();
+    assert.equal(h.registrations[0]?.released, true);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
 });
 
 for (const [label, fn] of checks) {

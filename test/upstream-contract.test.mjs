@@ -116,8 +116,8 @@ function createFixture(customize) {
   }
 
   const slotCatalog = [
-    "sidebar.panellist",
-    "main",
+    "settings.section",
+    "settings.section.icon",
     "conversation.input.dock",
     "conversation.session.header.utilities",
     "conversation.hero.workspace.mark",
@@ -358,9 +358,9 @@ test("extractClientContracts captures all client slots, external factories, and 
     "conversation.hero.workspace.mark",
     "conversation.input.dock",
     "conversation.session.header.utilities",
-    "main",
+    "settings.section",
+    "settings.section.icon",
     "shell.overlay",
-    "sidebar.panellist",
     "sidebar.session.row.trailing",
     "sidebar.workspaces.directoryFlow",
     "workspace.dialogs.directoryFlow",

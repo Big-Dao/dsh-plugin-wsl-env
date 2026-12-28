@@ -35,6 +35,12 @@ import {
   type OfficePathProbe,
 } from "./office-output-bridge.js";
 import { WslWorktreeBridge, WSL_WORKTREE_TOOLS, WslWorktreeError } from "./wsl-worktree.js";
+import {
+  ensureLocalWorktreePlaceholderDir,
+  installWslWorktreeServiceBridge,
+  localPathForRemoteWorktree,
+  recordWorktreePluginEvent,
+} from "./wsl-worktree-service.js";
 
 /** Loader row identity. */
 export const name = "run-code-guard";
@@ -217,6 +223,7 @@ export interface RemoteWorkingDirectoryHost {
 interface WorkingDirectorySlice {
   get?: (session: unknown) => string | undefined;
   host?: (session: unknown) => RemoteWorkingDirectoryHost | undefined;
+  set?: (agent: unknown, path: string, signal?: AbortSignal, host?: { id: string; cwd: string } | null) => Promise<unknown>;
   setHost?: (agent: unknown, host: { id: string; cwd: string } | null, signal?: AbortSignal) => Promise<unknown>;
 }
 
@@ -386,7 +393,7 @@ export function rewriteTerminalOpenArgs(
     if (mapped === undefined) continue;
     if (!isWslHostHandle(ctx, config, mapped.host, headerCwd, localPath)) return args;
     const normalized = posix.normalize(record.cwd);
-    const root = posix.normalize(mapped.cwd);
+    const root = posix.normalize(mapped.remotePath);
     const prefix = root === "/" ? "/" : `${root}/`;
     if (normalized === root || normalized.startsWith(prefix)) {
       const rel = posix.relative(root, normalized);
@@ -413,6 +420,13 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
   const workingDirectory: WorkingDirectorySlice = {
     get: (session) => workingDirectoryOf(ctx)?.get?.(session),
     host: (session) => workingDirectoryOf(ctx)?.host?.(session),
+    set: (agent, path, signal, host) => {
+      const service = workingDirectoryOf(ctx);
+      if (service?.set === undefined) {
+        return Promise.reject(new Error("workingDirectory.set is unavailable"));
+      }
+      return service.set(agent, path, signal, host);
+    },
     setHost: (agent, host, signal) => {
       const service = workingDirectoryOf(ctx);
       if (service?.setHost === undefined) {
@@ -437,7 +451,7 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
     }
   };
   type WslExecutionBinding =
-    | { readonly kind: "wsl"; readonly handleId: string; readonly hostCwd?: string; readonly workspaceRoot?: string; readonly localPath?: string; readonly headerCwd: string }
+    | { readonly kind: "wsl"; readonly handleId: string; readonly hostCwd?: string; readonly workspaceRoot?: string; readonly localRoot?: string; readonly localPath?: string; readonly headerCwd: string }
     | { readonly kind: "none" }
     | { readonly kind: "non-wsl" }
     | { readonly kind: "unresolved" };
@@ -461,6 +475,7 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
     const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
     let mappedHost: string | undefined;
     let mappedRoot: string | undefined;
+    let mappedLocalRoot: string | undefined;
     let markerUnreadable = false;
     for (const candidate of [localPath, headerCwd]) {
       if (typeof candidate !== "string" || candidate.length === 0) continue;
@@ -474,6 +489,7 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
       if (mapped === undefined) continue;
       mappedHost = mapped.host;
       mappedRoot = mapped.cwd;
+      mappedLocalRoot = mapped.localRoot;
       break;
     }
     if (typeof host?.id === "string" && host.id.length > 0) {
@@ -483,6 +499,7 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
         handleId: host.id,
         ...(typeof host.cwd === "string" ? { hostCwd: host.cwd } : {}),
         ...(mappedRoot === undefined ? {} : { workspaceRoot: mappedRoot }),
+        ...(mappedLocalRoot === undefined ? {} : { localRoot: mappedLocalRoot }),
         ...(localPath === undefined ? {} : { localPath }),
         headerCwd,
       };
@@ -495,6 +512,7 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
         handleId: mappedHost,
         hostCwd: mappedRoot,
         ...(mappedRoot === undefined ? {} : { workspaceRoot: mappedRoot }),
+        ...(mappedLocalRoot === undefined ? {} : { localRoot: mappedLocalRoot }),
         ...(localPath === undefined ? {} : { localPath }),
         headerCwd,
       };
@@ -589,6 +607,26 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
       hostCwd: binding.hostCwd,
       workspaceRoot: binding.workspaceRoot,
     };
+    const liveWorkingDirectory = workingDirectoryOf(ctx);
+    const localRoot = binding.localRoot;
+    const workspaceRoot = binding.workspaceRoot;
+    const canSwitchBoth = typeof liveWorkingDirectory?.set === "function" && localRoot !== undefined;
+    const switchBoth = canSwitchBoth
+      ? async (targetRemotePath: string, switchSignal: AbortSignal | undefined, repositoryRoot?: string): Promise<void> => {
+        const localTarget = localPathForRemoteWorktree(
+          localRoot,
+          workspaceRoot,
+          repositoryRoot ?? workspaceRoot,
+          targetRemotePath,
+        );
+        if (localTarget !== localRoot) {
+          await ensureLocalWorktreePlaceholderDir(localRoot, localTarget);
+        }
+        await liveWorkingDirectory.set?.(agent, localTarget, switchSignal, { id: binding.handleId, cwd: targetRemotePath });
+      }
+      : undefined;
+    const isRealSession = (session: unknown): boolean =>
+      session !== null && typeof session === "object" && typeof (session as { readEvents?: unknown }).readEvents === "function";
     if (toolName === "enter_worktree") {
       const name = record.name;
       const from = record.from;
@@ -601,9 +639,35 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
       return bridge.enterWorktree(agent, worktreeBinding, {
         ...(name === undefined ? {} : { name }),
         ...(from === undefined ? {} : { from }),
-      }, signal);
+        ...(switchBoth === undefined ? {} : { switchDirectory: switchBoth }),
+      }, signal).then((result) => {
+        const session = (agent as { session?: unknown } | undefined)?.session;
+        if (canSwitchBoth && isRealSession(session)) {
+          const localPath = localPathForRemoteWorktree(localRoot, workspaceRoot, result.repositoryRoot, result.path);
+          if (result.created) {
+            recordWorktreePluginEvent(session, "plugin:worktree/created", {
+              path: localPath,
+              branch: result.branch ?? "",
+              baseCommit: result.baseCommit ?? "",
+              repositoryRoot: localRoot,
+            });
+          } else {
+            recordWorktreePluginEvent(session, "plugin:worktree/entered", {
+              path: localPath,
+              ...(result.branch === undefined ? {} : { branch: result.branch }),
+              repositoryRoot: localRoot,
+            });
+          }
+        }
+        return result;
+      });
     }
-    return bridge.exitWorktree(agent, worktreeBinding, signal);
+    return bridge.exitCurrentWorktree(
+      agent,
+      worktreeBinding,
+      switchBoth === undefined ? {} : { switchDirectory: switchBoth },
+      signal,
+    );
   };
   const wrapOfficeExecute = (
     toolName: string,
@@ -806,6 +870,22 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
     ctx.inject(["terminalController"], (scope) => {
       const scopeEffect = typeof scope.effect === "function" ? scope.effect.bind(scope) : undefined;
       wrapTerminalController(scope.get?.("terminalController") as object | undefined, scopeEffect);
+    });
+    ctx.inject(["worktrees"], (scope) => {
+      const worktrees = scope.get?.("worktrees") as object | undefined;
+      if (worktrees === undefined || worktrees === null) return;
+      const dispose = installWslWorktreeServiceBridge({
+        ctx,
+        worktrees,
+        remoteWorkspaceStore: config.remoteWorkspaceStore,
+        workingDirectory,
+        isWslHostHandle: (hostId, headerCwd, localPath) => isWslHostHandle(ctx, config, hostId, headerCwd, localPath),
+        getBridge: worktreeBridgeForHandle,
+      });
+      const registerEffect = typeof scope.effect === "function" ? scope.effect.bind(scope) : (typeof ctx.effect === "function" ? ctx.effect.bind(ctx) : undefined);
+      if (registerEffect !== undefined) {
+        registerEffect(() => () => { dispose(); }, "run-code-guard: bridge worktrees service for Layer B WSL");
+      }
     });
   }
 

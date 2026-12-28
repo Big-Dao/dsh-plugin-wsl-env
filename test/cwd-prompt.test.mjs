@@ -474,6 +474,50 @@ check("a WSL execution-host session gets the local-only tool guidance in its pro
   assert.equal(empty.text({ agent: plain.agent }), "", "ordinary WSL sessions do not get the execution-host warning");
 });
 
+check("a Layer B session tracks dynamic worktree moves in working-directory:current and sandbox:policy", () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-cwd-wt-"));
+  const store = join(root, "store");
+  const id = "0123456789abcdef";
+  const placeholder = join(store, id, "repo");
+  const wtLocal = join(placeholder, ".agents", "worktrees", "feat-1");
+  const wtRemote = "/home/you/repo/.agents/worktrees/feat-1";
+  mkdirSync(wtLocal, { recursive: true });
+  writeFileSync(join(store, `${id}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/you/repo", directory: "repo" }));
+  try {
+    /** @type {Array<[string, unknown]>} */
+    const events = [];
+    apply(/** @type {any} */ (fakeCtx(events)), { remoteWorkspaceStore: store });
+    const hook = /** @type {(payload: unknown) => void} */ (events[0]?.[1]);
+    let liveLocal = placeholder;
+    /** @type {{ id: string; cwd: string } | undefined} */
+    let liveHost = { id: "wsl-ubuntu", cwd: "/home/you/repo" };
+    const { agent, entry, policy } = fakeAgent(
+      placeholder,
+      { get: () => liveLocal, host: () => liveHost },
+      true,
+      { resolve: () => ({ mode: "workspace-write", workspaceRoot: liveLocal, additionalWritableRoots: [] }) },
+    );
+    hook({ agent });
+    const cwdEntry = /** @type {Record<string, any>} */ (entry());
+    const policyEntry = /** @type {Record<string, any>} */ (policy());
+    assert.equal(cwdEntry.text({ agent }), renderedCwdLine("/home/you/repo"));
+    assert.match(String(policyEntry.text({ agent })), /WSL workspace: "\/home\/you\/repo"/u);
+
+    // Move into a worktree via host + local placeholder.
+    liveLocal = wtLocal;
+    liveHost = { id: "wsl-ubuntu", cwd: wtRemote };
+    assert.equal(cwdEntry.text({ agent }), renderedCwdLine(wtRemote));
+    assert.match(String(policyEntry.text({ agent })), /WSL workspace: "\/home\/you\/repo\/\.agents\/worktrees\/feat-1"/u);
+
+    // Even when host is absent, mapping liveLocal resolves the worktree path dynamically.
+    liveHost = undefined;
+    assert.equal(cwdEntry.text({ agent }), renderedCwdLine(wtRemote));
+    assert.match(String(policyEntry.text({ agent })), /WSL workspace: "\/home\/you\/repo\/\.agents\/worktrees\/feat-1"/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 check("disabled registers nothing", () => {
   /** @type {Array<[string, unknown]>} */
   const events = [];

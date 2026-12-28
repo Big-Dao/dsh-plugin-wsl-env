@@ -791,18 +791,20 @@ directories proceed.
     `subagent_fork`) are supported natively by upstream `0.4.0-rc.1`;
   - `wsl_doctor` declares `host: "independent"` and ships inside
     `preset-wsl-exec-host`;
-  - `enter_worktree` and `exit_worktree` are promoted to `host: "independent"`
-    for WSL execution hosts by `run-code-guard` and routed to the plugin's WSL
-    worktree bridge: Git runs inside the distro through the exec-host daemon,
-    the pool stays under the current remote workspace repository's
-    `.agents/worktrees`, and only the Session's host cwd switches (the local
-    placeholder stays unchanged; exit is derived from the pool path and still
-    works after reload/resume). Creation uses the Session sandbox policy's
-    write mode, so read-only Sessions are refused; worktree names/`from` are
-    validated, Git hooks/fsmonitor/filters are disabled, and non-WSL hosts are
-    refused. MVP limits: only the current remote workspace root repository is
-    supported, and the upstream pre-start worktree panel/dedicated UI do not
-    follow remote paths yet;
+  - `enter_worktree`, `exit_worktree`, and `ctx.worktrees` are bridged for WSL
+    execution hosts by `run-code-guard` to the plugin's WSL worktree bridge:
+    Git runs inside the distro through the exec-host daemon, the pool stays
+    under the current remote workspace repository's `.agents/worktrees`, and
+    `workingDirectory.set` atomically switches both the virtual local
+    placeholder subpath `<localRoot>/<pool>/<branch>` and the distro host cwd
+    while appending `plugin:worktree/created` / `entered` records (no extra
+    directories are created on Windows). Pre-start worktree selection/creation,
+    missing-worktree restoration, return-to-project, and archive cleanup all
+    follow Layer B WSL workspaces. Creation and restoration use the Session
+    sandbox policy's write mode, so read-only Sessions are refused; worktree
+    names/`from` are validated, Git hooks/fsmonitor/filters are disabled, and
+    non-WSL hosts are refused. Current limits: scoped to the current remote
+    workspace repository and its single-level `.agents/worktrees`;
   - `present` and `document_render` are promoted to `host: "independent"` for
     WSL execution hosts by `run-code-guard` and read through routed `ctx.fs`
     (non-WSL `ssh-*` execution hosts remain refused);
@@ -900,7 +902,7 @@ directories proceed.
   distro processes with `ps`.
 - Full B2–B5 capabilities (background jobs, genuinely remote Host-only tools,
   Office parsing confined inside the distro, LSP policy integration and real
-  language-server acceptance, worktree-specific UI/pre-start paths) remain
+  language-server acceptance, nested/non-WSL worktrees) remain
   incomplete. The Layer B runtime bootstrap has been measured across 8 real
   x86_64 distros (see [COMPATIBILITY.md](COMPATIBILITY.md)); physical aarch64
   and a full desktop end-to-end matrix for every distro are still unverified.

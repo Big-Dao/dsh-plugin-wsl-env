@@ -599,14 +599,14 @@ test("the client module registers under the plugin id and injects the slots serv
   assert.deepEqual([...client.inject], ["slots"]);
 });
 
-test("apply occupies the panel, the dock warnings, the mode marks, and the overlay", () => {
+test("apply registers the standalone Settings page, the dock warnings, the mode marks, and the overlay", () => {
   const { module: client } = loadClient();
   const harness = makeCtx();
   client.apply(harness.ctx);
   const specs = harness.registrations.map((entry) => entry.spec);
   assert.deepEqual(specs.map((spec) => spec.name), [
-    "sidebar.panellist",
-    "main",
+    "settings.section",
+    "settings.section.icon",
     "conversation.input.dock",
     "conversation.input.dock",
     "conversation.session.header.utilities",
@@ -618,9 +618,27 @@ test("apply occupies the panel, the dock warnings, the mode marks, and the overl
   ]);
   /** @param {string} name */
   const byName = (name) => specs.find((spec) => spec.name === name);
-  assert.equal(byName("sidebar.panellist")?.id, "wsl-env");
-  assert.equal(byName("sidebar.panellist")?.order, 25);
-  assert.equal(byName("main")?.key, "wsl-env");
+  assert.equal(byName("sidebar.panellist"), undefined, "the old sidebar panel icon is gone");
+  assert.equal(byName("main"), undefined, "the old main panel route is gone");
+  assert.equal(byName("settings.section")?.id, "wsl-env");
+  assert.equal(byName("settings.section")?.order, 35);
+  assert.equal(typeof byName("settings.section")?.label, "function", "the section label is a locale-tracking thunk");
+  assert.equal(byName("settings.section")?.label(), "WSL 环境");
+  assert.equal(byName("settings.section.icon")?.id, "wsl-env");
+  assert.equal(byName("settings.section.icon")?.order, 35);
+  const iconEntry = harness.registrations.find((entry) => entry.spec.name === "settings.section.icon");
+  const iconEl = iconEntry?.render({ size: 16, active: true });
+  assert.equal(typeof iconEl?.type, "function", "the section icon renders a component");
+  const iconSvg = iconEl.type(iconEl.props);
+  assert.equal(iconSvg?.type, "svg");
+  assert.equal(iconSvg?.props?.width, 16);
+
+  // Thunk label follows locale switches.
+  const localized = accessHarness({ locale: "zh" });
+  const sectionSpec = localized.slotOf("settings.section").spec;
+  assert.equal(sectionSpec.label(), "WSL 环境");
+  localized.switchLocale("en");
+  assert.equal(sectionSpec.label(), "WSL Environment");
   assert.equal(byName("conversation.input.dock")?.id, "wsl-env.access-mode");
   assert.equal(byName("conversation.input.dock")?.order, 90);
   assert.deepEqual(
@@ -1246,7 +1264,7 @@ test("the panel hides the migration card for clean new users while keeping the f
     }
     return jsonReply({ status: "current", installed: "0.41.0", running: "0.41.0", checkedAt: 1 });
   };
-  const element = harness.slotOf("main").render({});
+  const element = harness.slotOf("settings.section").render({});
   const panel = mountComponent(element.type, element.props);
   await panel.settle(40);
   const tree = panel.current();
@@ -1380,7 +1398,7 @@ test("the mode banner explains every repair and migration state", async () => {
         workspaces: [modeWorkspace({ migration: { state: "failed" } })],
         sessions: [modeSession({ workspaceId: "w-1", workspaceMode: "wsl-b", workspaceMigration: { state: "failed" } })],
       }),
-      text: "Legacy workspace upgrade failed; see the WSL Environment panel.",
+      text: "Legacy workspace upgrade failed; see Settings → WSL Environment.",
       repairs: 0,
     },
     {
@@ -1489,7 +1507,7 @@ test("the panel lists the recorded Windows-access directories", async () => {
     cached: [],
     running: [],
   }), { status: 200, headers: { "content-type": "application/json" } });
-  const main = harness.slotOf("main");
+  const main = harness.slotOf("settings.section");
   const element = main.render({});
   assert.equal(typeof element?.type, "function", "the main slot renders the panel");
   const panel = mountComponent(element.type, element.props);
@@ -1549,7 +1567,7 @@ test("the panel clears one stored verdict and then all of them", async () => {
       headers: { "content-type": "application/json" },
     });
   };
-  const main = harness.slotOf("main");
+  const main = harness.slotOf("settings.section");
   const element = main.render({});
   assert.equal(typeof element?.type, "function", "the main slot renders the panel");
   const panel = mountComponent(element.type, element.props);
@@ -1622,7 +1640,7 @@ test("the panel shows the plugin version and upgrades after a click", async () =
       headers: { "content-type": "application/json" },
     });
   };
-  const main = harness.slotOf("main");
+  const main = harness.slotOf("settings.section");
   const element = main.render({});
   const panel = mountComponent(element.type, element.props);
   await panel.settle(40);
@@ -1724,44 +1742,57 @@ test("the panel shows workspace migration status and retries skipped and failed 
     if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
     return jsonReply({ status: "current", installed: "0.26.4", running: "0.26.4", checkedAt: 1 });
   };
-  const element = harness.slotOf("main").render({});
+  const element = harness.slotOf("settings.section").render({});
   const panel = mountComponent(element.type, element.props);
   await panel.settle(40);
   const tree = panel.current();
   const shown = texts(tree).join("\n");
-  assert.ok(
-    findElement(tree, (entry) => entry.props?.title === "旧版 WSL 工作区升级") !== undefined,
-    "the migration card is present",
-  );
-  assert.match(shown, /已升级：1，跳过：1，失败：1。/u, "the card counts every state");
-  assert.ok(shown.includes("project — skipped: expected one directory resource, found 2"), "the skipped reason is shown");
-  assert.ok(shown.includes("failed-project — failed: cannot create the placeholder"), "the failed reason is shown");
-  assert.ok(shown.includes("migrated-project — migrated"), "the migrated entry is shown");
+  const migrationCard = findElement(tree, (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  assert.ok(migrationCard !== undefined, "the migration card is present");
+  const headerCounts = texts(migrationCard.props?.actions).join(" ");
+  const cardText = texts(migrationCard).join("\n");
+  assert.match(headerCounts, /已升级 1/u, "the header counts migrated entries");
+  assert.match(headerCounts, /跳过 1/u, "the header counts skipped entries");
+  assert.match(headerCounts, /失败 1/u, "the header counts failed entries");
+  assert.ok(findElement(migrationCard, (entry) => entry.props?.label === "升级跳过") !== undefined, "the skipped pill is localized");
+  assert.ok(findElement(migrationCard, (entry) => entry.props?.label === "升级失败") !== undefined, "the failed pill is localized");
+  assert.ok(findElement(migrationCard, (entry) => entry.props?.label === "已升级") !== undefined, "the migrated pill is localized");
+  assert.ok(cardText.includes("project") && cardText.includes("expected one directory resource, found 2"), "the skipped entry and reason are shown");
+  assert.ok(cardText.includes("failed-project") && cardText.includes("cannot create the placeholder"), "the failed entry and reason are shown");
+  assert.ok(cardText.includes("migrated-project"), "the migrated entry is shown");
+  assert.ok(cardText.includes(WSL), "the workspace path is shown");
+  assert.equal(cardText.includes("— skipped:") || cardText.includes("— failed:") || cardText.includes("— migrated"), false, "raw internal states are not interpolated into row text");
   assert.ok(shown.includes("高级：工作区与会话运行环境明细"), "the folded environment overview renders in the panel");
   assert.ok(shown.includes("project — WSL · 升级跳过"), "the visible workspace mode and migration state are shown");
   assert.ok(shown.includes("1 × WSL") && shown.includes("1 × 待切换到 WSL"), "every session type is counted");
   assert.equal(harness.modeRequests.filter((request) => request.url.endsWith("/repair")).length, 0, "the overview never triggers a repair");
-  assert.ok(buttonOf(tree, "重试跳过项") !== undefined, "skipped and failed entries offer retry");
+  assert.ok(buttonOf(tree, "重试升级") !== undefined, "skipped and failed entries offer retry");
   assert.ok(buttonOf(tree, "回滚") !== undefined, "migrated entries offer rollback");
 
-  click(panel.current(), "重试跳过项");
+  click(panel.current(), "重试升级");
   await panel.settle(40);
   const retried = calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/retry");
   assert.deepEqual(retried[0]?.body, { workspaceIds: ["ws-1"] }, "retry names the skipped workspace");
-  assert.match(texts(panel.current()).join("\n"), /已升级：2，跳过：0，失败：1。/u);
+  const afterFirst = findElement(panel.current(), (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  const countsFirst = texts(afterFirst?.props?.actions).join(" ");
+  assert.ok(countsFirst.includes("已升级 2") && countsFirst.includes("跳过 0") && countsFirst.includes("失败 1"));
 
-  click(panel.current(), "重试跳过项");
+  click(panel.current(), "重试升级");
   await panel.settle(40);
   const retriedAgain = calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/retry");
   assert.deepEqual(retriedAgain[1]?.body, { workspaceIds: ["ws-2"] }, "retry names the failed workspace");
-  assert.match(texts(panel.current()).join("\n"), /已升级：3，跳过：0，失败：0。/u);
-  assert.equal(buttonOf(panel.current(), "重试跳过项"), undefined, "no retry remains after both entries migrate");
+  const afterSecond = findElement(panel.current(), (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  const countsSecond = texts(afterSecond?.props?.actions).join(" ");
+  assert.ok(countsSecond.includes("已升级 3") && countsSecond.includes("跳过 0") && countsSecond.includes("失败 0"));
+  assert.equal(buttonOf(panel.current(), "重试升级"), undefined, "no retry remains after both entries migrate");
 
   click(panel.current(), "回滚");
   await panel.settle(40);
   const rolled = calls.filter((entry) => entry.method === "POST" && entry.url === "/api/wsl-env/migrations/rollback");
   assert.deepEqual(rolled[0]?.body, { workspaceId: "ws-1" }, "rollback names the migrated workspace");
-  assert.match(texts(panel.current()).join("\n"), /已升级：2，跳过：0，失败：0。/u);
+  const afterRollback = findElement(panel.current(), (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  const countsRollback = texts(afterRollback?.props?.actions).join(" ");
+  assert.ok(countsRollback.includes("已升级 2") && countsRollback.includes("跳过 0") && countsRollback.includes("失败 0") && countsRollback.includes("已回滚 1"));
   assert.ok(
     calls.filter((entry) => entry.method === "GET" && entry.url === "/api/wsl-env/migrations").length >= 4,
     "each action reloads the migration status",
@@ -1802,7 +1833,7 @@ test("the panel mode overview shows every visible workspace and session type cou
     }
     return jsonReply({ status: "current", installed: "0.41.0", running: "0.41.0", checkedAt: 1 });
   };
-  const main = harness.slotOf("main").render({});
+  const main = harness.slotOf("settings.section").render({});
   const dock = harness.slotOf("conversation.input.dock").render({});
   assert.equal(main.props.modeStore, dock.props.modeStore, "the panel shares the client's mode store");
   const panel = mountComponent(main.type, main.props);
@@ -1844,7 +1875,7 @@ test("the panel mode overview reports loading and unavailable modes and retries 
     }
     return jsonReply({ status: "current", installed: "0.41.0", running: "0.41.0", checkedAt: 1 });
   };
-  const element = harness.slotOf("main").render({});
+  const element = harness.slotOf("settings.section").render({});
   const panel = mountComponent(element.type, element.props);
   assert.match(texts(panel.current()).join("\n"), /Loading environments…/u, "the first render awaits the snapshot");
   await panel.settle(40);
@@ -1930,21 +1961,21 @@ test("a failed migration action reports the error and re-enables its buttons", a
     if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
     return jsonReply({ status: "current", installed: "0.26.4", running: "0.26.4", checkedAt: 1 });
   };
-  const element = harness.slotOf("main").render({});
+  const element = harness.slotOf("settings.section").render({});
   const panel = mountComponent(element.type, element.props);
   await panel.settle(40);
-  assert.ok(buttonOf(panel.current(), "重试跳过项") !== undefined, "the retry action is available");
-  click(panel.current(), "重试跳过项");
+  assert.ok(buttonOf(panel.current(), "重试升级") !== undefined, "the retry action is available");
+  click(panel.current(), "重试升级");
   await panel.settle(4);
-  assert.equal(buttonOf(panel.current(), "重试跳过项")?.props?.disabled, true, "retry is disabled while the request is in flight");
+  assert.equal(buttonOf(panel.current(), "重试升级")?.props?.disabled, true, "retry is disabled while the request is in flight");
   assert.equal(buttonOf(panel.current(), "回滚")?.props?.disabled, true, "rollback is disabled while the request is in flight");
   release(jsonReply({ ok: false, code: "WORKSPACE_MIGRATION_BUSY", error: "a migration is already running" }, 503));
   await panel.settle(40);
   assert.match(texts(panel.current()).join("\n"), /a migration is already running/u, "the route's explicit error is reported");
-  assert.equal(buttonOf(panel.current(), "重试跳过项")?.props?.disabled, false, "retry is usable again");
+  assert.equal(buttonOf(panel.current(), "重试升级")?.props?.disabled, false, "retry is usable again");
   assert.equal(buttonOf(panel.current(), "回滚")?.props?.disabled, false, "rollback is usable again");
 
-  click(panel.current(), "重试跳过项");
+  click(panel.current(), "重试升级");
   await panel.settle(40);
   assert.match(texts(panel.current()).join("\n"), /the migration endpoint refused the retry/u, "an ok=false answer reports its error");
   assert.equal(
@@ -1969,7 +2000,7 @@ test("the migration card reports an unavailable status without failing the panel
     if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
     return jsonReply({ status: "current", installed: "0.33.0", running: "0.33.0", checkedAt: 1 });
   };
-  const element = harness.slotOf("main").render({});
+  const element = harness.slotOf("settings.section").render({});
   const panel = mountComponent(element.type, element.props);
   await panel.settle(40);
   const tree = panel.current();
@@ -1982,7 +2013,7 @@ test("the migration card reports an unavailable status without failing the panel
     texts(tree).join("\n").includes("proj — WSL · Upgrade failed"),
     "the mode overview still renders when the migration route fails",
   );
-  assert.equal(buttonOf(tree, "Retry skipped"), undefined, "no migration action is offered when status is unavailable");
+  assert.equal(buttonOf(tree, "Retry upgrade"), undefined, "no migration action is offered when status is unavailable");
   panel.unmount();
 });
 
@@ -2029,7 +2060,7 @@ test("the migration card guides to the official bundle and still offers rollback
     if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
     return jsonReply({ status: "current", installed: "0.33.0", running: "0.33.0", checkedAt: 1 });
   };
-  const element = harness.slotOf("main").render({});
+  const element = harness.slotOf("settings.section").render({});
   const panel = mountComponent(element.type, element.props);
   await panel.settle(40);
   const tree = panel.current();
@@ -2091,13 +2122,20 @@ test("the migration card offers migrate again for rolledBack entries and shows p
     if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
     return jsonReply({ status: "current", installed: "0.33.0", running: "0.33.0", checkedAt: 1 });
   };
-  const element = harness.slotOf("main").render({});
+  const element = harness.slotOf("settings.section").render({});
   const panel = mountComponent(element.type, element.props);
   await panel.settle(40);
   const tree = panel.current();
-  const shown = texts(tree).join("\n");
-  assert.ok(shown.includes("待处理：1"), "pending entries are counted");
-  assert.ok(shown.includes("interrupted — pending: could not verify the pending migration"), "the pending reason is shown");
+  const migrationCard = findElement(tree, (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  assert.ok(migrationCard !== undefined, "the migration card is present");
+  const headerCounts = texts(migrationCard.props?.actions).join(" ");
+  const cardText = texts(migrationCard).join("\n");
+  assert.ok(headerCounts.includes("待处理 1") && headerCounts.includes("已回滚 1"), "header counts include pending and rolledBack");
+  assert.ok(cardText.includes("待处理：1"), "pending entries are counted in the warning note");
+  assert.ok(findElement(migrationCard, (entry) => entry.props?.label === "升级待处理") !== undefined, "the pending pill is localized");
+  assert.ok(findElement(migrationCard, (entry) => entry.props?.label === "已回滚") !== undefined, "the rolledBack pill is localized");
+  assert.ok(cardText.includes("interrupted") && cardText.includes("could not verify the pending migration"), "the pending entry and reason are shown");
+  assert.equal(cardText.includes("interrupted — pending:"), false, "raw internal pending state is not concatenated into row text");
   assert.ok(buttonOf(tree, "再次升级") !== undefined, "rolledBack entries offer upgrade again");
   click(panel.current(), "再次升级");
   await panel.settle(40);
@@ -2105,7 +2143,131 @@ test("the migration card offers migrate again for rolledBack entries and shows p
     calls.filter((entry) => entry.method === "POST").map((entry) => [entry.url, entry.body]),
     [["/api/wsl-env/migrations/retry", { workspaceIds: ["ws-1"] }]],
   );
-  assert.match(texts(panel.current()).join("\n"), /已升级：1，跳过：0，失败：0。/u);
+  const afterRetry = findElement(panel.current(), (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  const afterCounts = texts(afterRetry?.props?.actions).join(" ");
+  assert.ok(afterCounts.includes("已升级 1") && afterCounts.includes("跳过 0") && afterCounts.includes("失败 0"));
+  panel.unmount();
+});
+
+test("the migration card shows loading while the status request is pending", async () => {
+  const harness = accessHarness({});
+  harness.setModeSnapshot(modeSnapshot({
+    workspaces: [modeWorkspace({ workspaceId: "ws-1", title: "legacy", mode: "wsl-a", migration: { state: "pending" } })],
+    sessions: [modeSession({ sessionId: "s-1", type: "wsl-a" })],
+  }));
+  /** @type {(response: Response) => void} */
+  let release = () => {};
+  const pending = /** @type {Promise<Response>} */ (new Promise((resolve) => { release = resolve; }));
+  harness.sandbox.fetch = async (/** @type {string} */ input) => {
+    const url = String(input);
+    if (url === "/api/wsl-env/migrations") return pending;
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    return jsonReply({ status: "current", installed: "0.44.0", running: "0.44.0", checkedAt: 1 });
+  };
+  const element = harness.slotOf("settings.section").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(4);
+  const migrationCard = findElement(panel.current(), (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  assert.ok(migrationCard !== undefined, "the migration card renders during load");
+  const loadingText = texts(migrationCard).join("\n");
+  assert.ok(loadingText.includes("加载中…"), "loading placeholder is shown while pending");
+  assert.equal(loadingText.includes("旧版工作区升级状态不可用。"), false, "unavailable text is not flashed while loading");
+  assert.equal(migrationCard.props?.actions, null, "header counts stay hidden while loading");
+  release(jsonReply({
+    ok: true,
+    defaultMode: "b",
+    autoMigrate: true,
+    officialBundleAvailable: true,
+    journal: { version: 1, migrationVersion: 1, startedAt: "2026-12-24T00:00:00.000Z", entries: {} },
+  }));
+  await panel.settle(40);
+  panel.unmount();
+});
+
+test("the migration card shows an empty state for an empty journal", async () => {
+  const harness = accessHarness({});
+  harness.setModeSnapshot(modeSnapshot({
+    workspaces: [modeWorkspace({ workspaceId: "ws-1", title: "legacy", mode: "wsl-a", migration: { state: "pending" } })],
+    sessions: [modeSession({ sessionId: "s-1", type: "wsl-a" })],
+  }));
+  harness.sandbox.fetch = async (/** @type {string} */ input) => {
+    const url = String(input);
+    if (url === "/api/wsl-env/migrations") {
+      return jsonReply({
+        ok: true,
+        defaultMode: "b",
+        autoMigrate: true,
+        officialBundleAvailable: true,
+        journal: { version: 1, migrationVersion: 1, startedAt: "2026-12-24T00:00:00.000Z", entries: {} },
+      });
+    }
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    return jsonReply({ status: "current", installed: "0.44.0", running: "0.44.0", checkedAt: 1 });
+  };
+  const element = harness.slotOf("settings.section").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  const migrationCard = findElement(panel.current(), (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  assert.ok(migrationCard !== undefined, "the migration card renders for empty journal");
+  assert.ok(texts(migrationCard).join("\n").includes("尚无旧版工作区升级记录。"), "empty journal copy is shown");
+  const headerCounts = texts(migrationCard.props?.actions).join(" ");
+  assert.ok(headerCounts.includes("已升级 0") && headerCounts.includes("跳过 0") && headerCounts.includes("失败 0"));
+  panel.unmount();
+});
+
+test("the migration card collapses extra migrated entries and expands on toggle", async () => {
+  const harness = accessHarness({});
+  /** @type {Record<string, any>} */
+  const entries = {
+    "ws-m1": { workspaceId: "ws-m1", environmentId: "e-1", title: "mig-1", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:00:00.000Z" },
+    "ws-m2": { workspaceId: "ws-m2", environmentId: "e-2", title: "mig-2", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:00:00.000Z" },
+    "ws-m3": { workspaceId: "ws-m3", environmentId: "e-3", title: "mig-3", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:00:00.000Z" },
+    "ws-m4": { workspaceId: "ws-m4", environmentId: "e-4", title: "mig-4", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:00:00.000Z" },
+    "ws-fail": { workspaceId: "ws-fail", environmentId: "e-f", title: "fail-ws", before: [{ kind: "dir", path: WSL }], state: "failed", reason: "disk full", updatedAt: "2026-12-24T00:00:00.000Z" },
+    "ws-m5": { workspaceId: "ws-m5", environmentId: "e-5", title: "mig-5", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:00:00.000Z" },
+    "ws-m6": { workspaceId: "ws-m6", environmentId: "e-6", title: "mig-6", before: [{ kind: "dir", path: WSL }], state: "migrated", updatedAt: "2026-12-24T00:00:00.000Z" },
+  };
+  harness.sandbox.fetch = async (/** @type {string} */ input) => {
+    const url = String(input);
+    if (url === "/api/wsl-env/migrations") {
+      return jsonReply({
+        ok: true,
+        defaultMode: "b",
+        autoMigrate: true,
+        officialBundleAvailable: true,
+        journal: { version: 1, migrationVersion: 1, startedAt: "2026-12-24T00:00:00.000Z", entries },
+      });
+    }
+    if (url.startsWith("/api/wsl-env/status")) return jsonReply({ distros: [], cached: [], running: [] });
+    return jsonReply({ status: "current", installed: "0.44.0", running: "0.44.0", checkedAt: 1 });
+  };
+  const element = harness.slotOf("settings.section").render({});
+  const panel = mountComponent(element.type, element.props);
+  await panel.settle(40);
+  const collapsedCard = findElement(panel.current(), (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  const collapsedText = texts(collapsedCard).join("\n");
+  assert.ok(collapsedText.includes("fail-ws"), "failed entry stays visible when collapsed");
+  assert.ok(collapsedText.includes("mig-1") && collapsedText.includes("mig-2") && collapsedText.includes("mig-3"), "first three migrated entries stay visible");
+  assert.equal(collapsedText.includes("mig-4") || collapsedText.includes("mig-5") || collapsedText.includes("mig-6"), false, "extra migrated entries are hidden when collapsed");
+  const expandBtn = findElement(collapsedCard, (entry) => entry.type === "button" && texts(entry).join("").includes("展开其余 3 个已升级工作区（共 7 项）"));
+  assert.ok(expandBtn !== undefined, "expand toggle shows hidden count and total");
+  assert.equal(expandBtn.props?.["aria-expanded"], false);
+
+  expandBtn.props.onClick();
+  await panel.settle(10);
+  const expandedCard = findElement(panel.current(), (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  const expandedText = texts(expandedCard).join("\n");
+  for (const name of ["mig-1", "mig-2", "mig-3", "mig-4", "fail-ws", "mig-5", "mig-6"]) {
+    assert.ok(expandedText.includes(name), `${name} is visible when expanded`);
+  }
+  const collapseBtn = findElement(expandedCard, (entry) => entry.type === "button" && texts(entry).join("").includes("收起已升级工作区"));
+  assert.ok(collapseBtn !== undefined, "collapse toggle is shown when expanded");
+  assert.equal(collapseBtn.props?.["aria-expanded"], true);
+
+  collapseBtn.props.onClick();
+  await panel.settle(10);
+  const recollapsedCard = findElement(panel.current(), (entry) => entry.props?.title === "旧版 WSL 工作区升级");
+  assert.equal(texts(recollapsedCard).join("\n").includes("mig-4"), false, "collapsing hides extra migrated entries again");
   panel.unmount();
 });
 
@@ -2236,7 +2398,7 @@ const mountBlockedPanel = async (harness) => {
       headers: { "content-type": "application/json" },
     });
   };
-  const element = harness.slotOf("main").render({});
+  const element = harness.slotOf("settings.section").render({});
   const panel = mountComponent(element.type, element.props);
   await panel.settle(40);
   return panel;
@@ -2393,7 +2555,7 @@ test("panel shows empty-state install guide and hidden internal helper distro no
       headers: { "content-type": "application/json" },
     });
   };
-  const element = harness.slotOf("main").render({});
+  const element = harness.slotOf("settings.section").render({});
   const panel = mountComponent(element.type, element.props);
   await panel.settle(40);
   const shown = texts(panel.current()).join("\n");
@@ -2445,7 +2607,7 @@ test("panel gates 1-click bubblewrap install and system fixes behind inline conf
       headers: { "content-type": "application/json" },
     });
   };
-  const element = harness.slotOf("main").render({});
+  const element = harness.slotOf("settings.section").render({});
   const panel = mountComponent(element.type, element.props);
   await panel.settle(40);
   // Render IssueList while the failure is active to confirm CopyBtn renders on copyable remedies.
@@ -2577,7 +2739,7 @@ test("panel surfaces an explicit alert when directory-picker frontend wiring is 
         headers: { "content-type": "application/json" },
       });
     };
-    const element = harness.slotOf("main").render({});
+    const element = harness.slotOf("settings.section").render({});
     const panel = mountComponent(element.type, element.props);
     await panel.settle(40);
     const alert = findElement(panel.current(), (entry) => entry.props?.role === "alert"

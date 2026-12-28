@@ -96,6 +96,8 @@ export interface RemoteWorkspaceMarker {
 
 /** One local placeholder path mapped to its WSL execution host path. */
 export interface RemoteWorkspaceFileLocation extends RemoteWorkspaceMarker {
+  /** Canonical local placeholder root directory (`<store>/<id>/<directory>`). */
+  readonly localRoot: string;
   /** POSIX path relative to the remote workspace root (empty for the root). */
   readonly relativePath: string;
   /** Normalized WSL path under {@link cwd} for the same file or directory. */
@@ -199,6 +201,7 @@ function resolveMarkerLocation(
   }
   return {
     ...marker,
+    localRoot: candidate.candidateDirectory,
     relativePath: candidate.relativePath,
     remotePath: resolveWslWorkspaceFilePath(marker.cwd, candidate.relativePath.length === 0 ? "." : candidate.relativePath),
   };

@@ -114,7 +114,7 @@ host plugin manager ([CONFIGURATION](CONFIGURATION.md), `wsl-plugin-update`).
   `/wsl-doctor [quick|full|<section>] [--distro <name>]` in the composer — the commands
   registry executes it host-side, the handler spawns the standalone CLI, and
   the itemized report renders detached from model history (no model turn, no
-  tokens). The sidebar's **WSL environment** panel runs the same quick
+  tokens). The **Settings → WSL Environment** page runs the same quick
   check per distro through the authenticated status route, showing a badge with
   numbered failing items and warnings. Every row offers **快速检查** (the quick
   doctor scope) and **完整诊断** (the full doctor, read-only). When that report
@@ -225,7 +225,7 @@ The three root-plane takeovers (`subprocess`, `fs`, `directoryPicker`) can fail
 to activate on a live recomposition — a HMR plugin upgrade is the common case
 ([UPSTREAM-SERVICE-SWAP.md](UPSTREAM-SERVICE-SWAP.md)). The standalone CLI runs
 in its own process and cannot see them, so the in-app surfaces (the `wsl_doctor`
-tool, `/wsl-doctor`, and the sidebar panel) append `providers.takeover`: it
+tool, `/wsl-doctor`, and the Settings → WSL Environment page) append `providers.takeover`: it
 names the class serving each service. `ok` means this plugin's providers serve
 all three; `warn` names the shipped provider still in place and carries the
 restart remedy. A deferred takeover — the plugin's row waiting for an outgoing

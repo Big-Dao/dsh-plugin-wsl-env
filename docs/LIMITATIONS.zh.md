@@ -508,13 +508,14 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   - 后台命令与任务管理（`bash run_in_background` + `tool-jobs`）、子代理执行主机
     继承（`subagent` / `subagent_fork`）由上游 `0.4.0-rc.1` 原生支持；
   - `wsl_doctor` 已声明 `host: "independent"` 并随 `preset-wsl-exec-host` 挂载；
-  - `enter_worktree` 与 `exit_worktree` 通过 `run-code-guard` 在 WSL 执行主机上提升为
-    `host: "independent"` 并路由到插件侧 WSL worktree 桥：Git 经 exec-host daemon 在发行版内运行，
-    worktree 池固定在当前远程工作区仓库的 `.agents/worktrees`，只切换 Session 的 host cwd
-    （本地占位符不变；退出由池路径推导，reload/resume 后仍可用）。创建使用会话沙箱策略的写模式，
-    只读会话拒绝创建；显式宿主 worktree 名称/`from` 校验、禁用 Git hooks/fsmonitor/filters、
-    拒绝在非 WSL 主机执行。MVP 限制：仅限当前远程工作区根仓库、尚不支持上游预启动 worktree 面板与
-    专用 UI 跟随远程路径；
+  - `enter_worktree`、`exit_worktree` 与 `ctx.worktrees` 通过 `run-code-guard` 在 WSL 执行主机上
+    桥接至插件侧 WSL worktree 桥：Git 经 exec-host daemon 在发行版内运行，worktree 池固定在当前
+    远程工作区仓库的 `.agents/worktrees`；`workingDirectory.set` 同步原子切换本地占位子路径
+    `<localRoot>/<pool>/<branch>` 与发行版 host cwd，并写入 `plugin:worktree/created` /
+    `entered` 记录（Windows 盘上不创建额外目录），从而使预启动工作树选择/创建、缺失恢复、
+    返回项目与归档清理均能跟随 Layer B WSL 工作区。创建与恢复使用会话沙箱策略的写模式，
+    只读会话拒绝；显式校验 worktree 名称/`from`、禁用 Git hooks/fsmonitor/filters、
+    拒绝在非 WSL 主机执行。当前限制：仅限当前远程工作区仓库及单层 `.agents/worktrees`；
   - `present` 与 `document_render` 通过 `run-code-guard` 在 WSL 执行主机上提升为
     `host: "independent"` 并经由路由后的 `ctx.fs` 读取（非 WSL `ssh-*` 执行主机
     继续拒绝）；
@@ -586,7 +587,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   因此有 scope 时命令可以用 `ps` 看见同发行版其他进程，这是与 Layer A 会话
   运行时相同的取舍。
 - Full B2–B5 capabilities（后台 jobs、真正远程的 Host-only 工具、
-  完全在发行版内隔离的 Office 解析、LSP 策略联动与真实语言服务器验收、worktree 专用 UI/预启动路径）仍未完成；多发行版/x86_64 的 Layer B 运行时引导已对 8 个真实发行版实测（见 [COMPATIBILITY.zh.md](COMPATIBILITY.zh.md)），
+  完全在发行版内隔离的 Office 解析、LSP 策略联动与真实语言服务器验收、嵌套/非 WSL 主机 worktree）仍未完成；多发行版/x86_64 的 Layer B 运行时引导已对 8 个真实发行版实测（见 [COMPATIBILITY.zh.md](COMPATIBILITY.zh.md)），
   物理 aarch64 与各发行版的完整桌面端到端矩阵仍未验收。Layer A 会在这些缺口闭合前继续
   随包提供；目前不能把 Layer B 宣称成完整替代 Layer A。
 

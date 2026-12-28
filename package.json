@@ -388,6 +388,7 @@
     "@deepseek-ai/dsh-sandbox": "0.4.0-rc.1",
     "@deepseek-ai/dsh-sandbox-local": "0.4.0-rc.1",
     "@deepseek-ai/dsh-sandbox-policy": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-store": "0.4.0-rc.1",
     "@deepseek-ai/dsh-skill-filesystem": "0.4.0-rc.1",
     "@deepseek-ai/dsh-storage": "0.4.0-rc.1",
     "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
@@ -434,6 +435,7 @@
     "@deepseek-ai/dsh-lsp-stdio": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-sandbox": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-sandbox-local": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-store": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-subprocess": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-subprocess-local": ">=0.4.0-rc.1",
     "@deepseek-ai/dsh-system-prompt": ">=0.4.0-rc.1",
@@ -496,6 +498,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-sandbox-local": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-store": {
       "optional": true
     },
     "@deepseek-ai/dsh-subprocess": {

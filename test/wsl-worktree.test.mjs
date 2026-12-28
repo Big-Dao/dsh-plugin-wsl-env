@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { apply } from "../lib/run-code-guard.js";
+import { apply, rewriteTerminalOpenArgs } from "../lib/run-code-guard.js";
 import {
   generatedWorktreeName,
   isRelativeWorktreeName,
@@ -447,7 +447,7 @@ test("worktree bridge classifies git/file timeouts, aborts, truncation, and non-
 
 test("worktree bridge rejects missing bases, occupied paths, allocation failures, and partial checkouts", async () => {
   /**
-   * @param {{ name: string, prepare?: { ok: boolean, code?: string, path?: string }, lstat?: { ok: boolean }, worktreeList?: string, verifyBase?: string, addFailure?: { exitCode: number, stderr: string }, addThrowsOnAbort?: boolean, failSecondCandidateRealpath?: boolean }} options
+   * @param {{ name: string, prepare?: { ok: boolean, code?: string, path?: string }, onPrepare?: () => void, lstat?: { ok: boolean }, worktreeList?: string, verifyBase?: string, addFailure?: { exitCode: number, stderr: string }, addThrowsOnAbort?: boolean, failSecondCandidateRealpath?: boolean }} options
    */
   function scripted(options) {
     const bridge = directBridge();
@@ -485,17 +485,20 @@ test("worktree bridge rejects missing bases, occupied paths, allocation failures
         return { ok: true, path: args.path };
       }
       if (args.op === "lstat") return lstat;
-      if (args.op === "prepare") return prepare;
+      if (args.op === "prepare") {
+        options.onPrepare?.();
+        return prepare;
+      }
       return { ok: false };
     };
     return { bridge, candidate };
   }
 
-  // A name with '..' only reaches the pool check when enterExisting is called directly.
+  // Public enterExistingWorktree rejects '..' before running git.
   const direct = scripted({ name: "feat" });
   await assert.rejects(
     () => direct.bridge.enterExisting(worktreeAgent, worktreeBinding, "../escape", new AbortController().signal),
-    (error) => error instanceof WslWorktreeError && error.code === "WORKTREE_INVALID_ARGUMENT" && /remain inside the worktree pool/u.test(error.message),
+    (error) => error instanceof WslWorktreeError && error.code === "WORKTREE_INVALID_ARGUMENT" && /relative path inside the worktree pool/u.test(error.message),
   );
 
   // A registered worktree whose realpath fails after listing is reported as missing.
@@ -524,9 +527,12 @@ test("worktree bridge rejects missing bases, occupied paths, allocation failures
   const addFailed = scripted({ name: "add-fails", addFailure: { exitCode: 1, stderr: "add exploded" } });
   await assert.rejects(() => addFailed.bridge.createCheckout(worktreeAgent, worktreeBinding, { name: "add-fails" }), (error) => error instanceof WslWorktreeError && error.code === "WORKTREE_COMMAND_FAILED" && /Could not finish worktree add-fails.*add exploded/u.test(error.message));
 
-  const abortedAdd = scripted({ name: "abort-add", addThrowsOnAbort: true });
   const abort = new AbortController();
-  abort.abort("cancel after allocation");
+  const abortedAdd = scripted({
+    name: "abort-add",
+    addThrowsOnAbort: true,
+    onPrepare: () => abort.abort("cancel after allocation"),
+  });
   await assert.rejects(
     () => abortedAdd.bridge.createCheckout(worktreeAgent, worktreeBinding, { name: "abort-add" }, abort.signal),
     (error) => error instanceof Error && error.name === "AbortError" && /Could not finish worktree/u.test(error.message),
@@ -536,4 +542,95 @@ test("worktree bridge rejects missing bases, occupied paths, allocation failures
   const created = await valid.bridge.createCheckout(worktreeAgent, worktreeBinding, { name: "ok" });
   assert.equal(created.created, true);
   assert.equal(created.branch, "ok");
+});
+
+test("rewriteTerminalOpenArgs inside a Layer B worktree subpath does not double the pool path", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "dsh-wt-term-")));
+  const store = join(root, "store");
+  const id = "0123456789abcdef";
+  const localRoot = join(store, id, "repo");
+  const worktreeLocal = join(localRoot, ".agents", "worktrees", "feat");
+  mkdirSync(localRoot, { recursive: true });
+  writeFileSync(join(store, `${id}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/u/repo", directory: "repo" }));
+  try {
+    const exec = { agent: { session: { header: { cwd: localRoot } } } };
+    const wd = { get: () => worktreeLocal };
+    const inside = /** @type {{ cwd: string }} */ (rewriteTerminalOpenArgs(
+      /** @type {any} */ ({ get: () => undefined }),
+      { remoteWorkspaceStore: store },
+      wd,
+      { cwd: "/home/u/repo/.agents/worktrees/feat/src" },
+      exec,
+    ));
+    assert.equal(inside.cwd, "src");
+    const same = /** @type {{ cwd: string }} */ (rewriteTerminalOpenArgs(
+      /** @type {any} */ ({ get: () => undefined }),
+      { remoteWorkspaceStore: store },
+      wd,
+      { cwd: "/home/u/repo/.agents/worktrees/feat" },
+      exec,
+    ));
+    assert.equal(same.cwd, ".");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("enter_worktree with workingDirectory.set updates local subpath and host cwd while returning POSIX paths", { skip: integrationSkip }, async () => {
+  const { repo, root, store, placeholder, hosts } = setup();
+  try {
+    /** @type {any[]} */
+    const registered = [];
+    const tools = {
+      register(/** @type {any} */ tool) { registered.push(tool); return () => {}; },
+      include() { return () => {}; },
+    };
+    /** @type {Array<{ path: string; host: { id: string; cwd: string } | null | undefined }>} */
+    const sets = [];
+    const state = { local: placeholder, host: { id: "wsl-ubuntu", cwd: repo } };
+    const ctx = {
+      inject: (/** @type {readonly string[]} */ deps, /** @type {(scope: any) => void} */ cb) => {
+        if (deps.includes("tools")) cb({ get: (/** @type {string} */ name) => name === "tools" ? tools : undefined });
+      },
+      effect: () => {},
+      on: () => {},
+      get: (/** @type {string} */ name) => {
+        if (name === "workingDirectory") return {
+          get: () => state.local,
+          host: () => state.host,
+          set: async (/** @type {unknown} */ _agent, /** @type {string} */ path, /** @type {AbortSignal | undefined} */ _signal, /** @type {{ id: string; cwd: string } | null | undefined} */ host) => {
+            sets.push({ path, host });
+            state.local = path;
+            if (host !== null && host !== undefined) state.host = host;
+          },
+        };
+        if (name === "sandboxPolicy") return { resolve: () => ({ mode: "workspace-write" }) };
+        if (name === "execHosts") return hosts.registry;
+        return undefined;
+      },
+    };
+    apply(/** @type {any} */ (ctx), { remoteWorkspaceStore: store });
+    tools.register({ name: "enter_worktree", execute: async () => ({ original: true }) });
+    tools.register({ name: "exit_worktree", execute: async () => ({ original: true }) });
+    const enter = registered.find((tool) => tool.name === "enter_worktree");
+    const exit = registered.find((tool) => tool.name === "exit_worktree");
+    const agent = { session: { id: "session-12345678-1234-1234-1234-1234567890ab", header: { cwd: placeholder } } };
+    const created = await enter.execute(
+      { name: "dual-switch" },
+      { agent, signal: new AbortController().signal },
+    );
+    const expectedRemote = join(repo, ".agents", "worktrees", "dual-switch");
+    const expectedLocal = join(placeholder, ".agents", "worktrees", "dual-switch");
+    assert.equal(created.created, true);
+    assert.equal(created.path, expectedRemote);
+    assert.equal(created.repositoryRoot, repo);
+    assert.equal(existsSync(expectedLocal), true, "local placeholder dir is materialized for host-side spawns");
+    assert.deepEqual(sets, [{ path: expectedLocal, host: { id: "wsl-ubuntu", cwd: expectedRemote } }]);
+    const left = await exit.execute({}, { agent, signal: new AbortController().signal });
+    assert.equal(left.path, expectedRemote);
+    assert.equal(left.repositoryRoot, repo);
+    assert.deepEqual(sets.at(-1), { path: placeholder, host: { id: "wsl-ubuntu", cwd: repo } });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

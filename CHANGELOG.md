@@ -16,6 +16,21 @@ were part of the record.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-28
+
+This minor release adds the Layer B `ctx.worktrees` service bridge, moves the WSL
+panel into `Settings → WSL Environment`, and completes the DSH 0.4 cleanup by
+removing legacy compatibility paths, deprecated config keys, and committed Rust
+`vendor/` artifacts.
+
+> **Upgrade Notes:** This pre-1.0 minor release removes the legacy
+> `maskWindowsDrive` (use `interopVisibility`) and `substrate` configuration
+> keys, the `./exec-host-workspace-guard` package export, agent protocol v6
+> compatibility (protocol v7 only), legacy `toolExecHosts` fallbacks, and the
+> old remote-workspace wizard routes. Policy saves automatically drop stale
+> `maskWindowsDrive`/`substrate` keys from managed rows. The WSL panel now
+> lives under **Settings → WSL Environment** instead of the sidebar.
+
 ### Added
 
 - **Layer B `ctx.worktrees` service bridge (`src/wsl-worktree-service.ts`).** Bridges `enter_worktree`, `exit_worktree`, and `ctx.worktrees` for WSL execution hosts: Git runs inside the distro through the exec-host daemon, the pool stays under the current remote workspace repository's `.agents/worktrees`, and `workingDirectory.set` atomically switches both the virtual local placeholder subpath and the distro host cwd while appending `plugin:worktree/created` / `entered` records without creating extra directories on Windows. Pre-start worktree selection/creation, missing-worktree restoration, return-to-project, archive cleanup, and shared Git-directory grants via `worktree-grants` now follow Layer B WSL workspaces.
@@ -42,6 +57,12 @@ were part of the record.
 - **Agent protocol v6 compatibility.** The host now accepts `HELLO.version === 7` only: removed `MIN_PROTOCOL_VERSION`, the version-gated FS fallback paths, the protocol-7 destructive-op refusal checks, and the legacy `dsh-fs|` stderr fallback in host FS error mapping; docs and tests now target protocol 7 only.
 - **HMR export-compatibility module splits.** Merged `configured-writable-roots` back into `writable-roots` and `sandbox-profile-distro` back into `sandbox-route`. Removed the v0.36.0 export-baseline fixture and `test/hmr-export-compat.test.mjs`, along with the module-export restriction in the architecture docs.
 - **Legacy configuration keys and deprecated-key diagnostics.** Removed the `maskWindowsDrive` boolean alias in favor of `interopVisibility`, removed the `substrate` key (the resident agent is the only filesystem substrate, and no `share` value or boot refusal remains), and removed the doctor's `config.deprecated` check together with its `substrate: share` and empty-`distro` migration scans. Policy saves now drop stale `maskWindowsDrive`/`substrate` keys from managed rows, and the policy card no longer shows the legacy `/mnt` checkbox.
+
+### Verification
+
+- Local gates passed on 2026-12-28: `pnpm test` (843/843 passed, 0 failed, 0 skipped), `pnpm run test:coverage` (119 of 116 shipped modules measured plus 4 allowlisted, all clear 85/70/60 per-module floors; overall 92.76% lines / 85.85% branches / 88.61% functions), `pnpm run test:browser` (56/56 passed; client coverage 93.7% lines / 88.2% functions), `pnpm run check:preset-release`, `check-upstream-contract.mjs` against `dsh 0.4.0-rc.1`, `agent/native/crate/test.mjs` (54/54 passed), `probe:sandbox` (43/43 expectations held), and `peripheral-routes` step 4 mock check (20 passed, 3 auth skipped).
+- Hosted gates passed on `666b42a2`: `CI` run `52330808319` (all 19 non-skipped jobs green, including `native agent`, `native packages`, `coverage`, `red-before`, `browser`, Node 22/24 Ubuntu/Windows `unit`, `bwrap` kernel security, containers, and Electron cold start), `Cloud Desktop WSL Gate` run `52330808221` (`Windows Desktop Harness and WSL plugin` green in 11m8s, including Settings → WSL Environment smoke, `peripheral-routes`, bwrap fence, closed-app probe suite, and release gates), and `peer-canary` run `52330820329` (`canary` and `upstream-contract` green; issue `#181` closed).
+- Local manual closed-app Desktop probe suite (`test/probe/run-all-when-closed.sh --include-fs`) was not run separately on this workstation; hosted Cloud Desktop WSL Gate `52330808221` exercised the Windows Desktop + WSL closed-app probe suite.
 
 ## [0.44.0] - 2026-12-27
 

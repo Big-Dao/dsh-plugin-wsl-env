@@ -371,6 +371,9 @@ class ScriptAgent {
     this.waiters = [];
     /** @type {Map<string, (line: string) => void>} */
     this.answers = new Map();
+    /** @type {ReadonlySet<string>} */
+    this.caps = new Set();
+    this.protocolVersion = 0;
     this.n = 0;
     this.lines.on("line", (raw) => {
       // wsl.exe relays stdout with CRLF; the protocol is LF.
@@ -397,6 +400,7 @@ class ScriptAgent {
   async hello() {
     const message = parseAgentLine(await this.nextLine());
     if (message.type !== "hello") throw new Error(`agent did not greet: ${JSON.stringify(message)}`);
+    this.protocolVersion = message.version;
   }
 
   /**

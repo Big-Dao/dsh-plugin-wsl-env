@@ -4,7 +4,7 @@
  *
  * Drives the actual DeepSeek Harness web UI over HTTP (not stubbed harnesses)
  * and verifies end-to-end frontend integration:
- *   1. Sidebar `WSL 环境` / `WSL Environment` panel entry opens and shows no
+ *   1. `Settings → WSL Environment` / `设置 → WSL 环境` page opens and shows no
  *      `pickerBroken` wiring alert.
  *   2. Sidebar `添加工作区` / `Add workspace` button is visible and enabled
  *      (would fail silently if `directoryFlow` slots were unpopulated).
@@ -129,6 +129,10 @@ const PICKER_DIALOG_NAME = /选择工作区目录|Select Workspace Directory|选
 const ADD_REMOTE_FOLDER_BUTTON = /^(Add a folder on another machine|添加其他机器上的文件夹)$/u;
 const ADD_REMOTE_FOLDER_DIALOG = /^(Add a folder on another machine|添加其他机器上的文件夹)$/u;
 const HOST_CONNECT_DIALOG = /Connecting to |正在连接 /u;
+const SETTINGS_DIALOG_NAME = /^(Settings|设置)$/u;
+const SETTINGS_TRIGGER_BUTTON = /^(Settings|设置)$/u;
+const ACCOUNT_MENU_BUTTON = /^(Account menu|账号菜单)$/u;
+const WSL_PANEL_LABEL = /^(WSL 环境|WSL Environment)$/u;
 const ONBOARDING_BUTTON_PATTERNS = [
   /^(Continue|继续)$/u,
   /^(Configure later|稍后配置|Skip|跳过)$/u,
@@ -148,9 +152,14 @@ async function readModalState(page) {
     /** @type {any[]} */
     const dialogEls = [...doc.querySelectorAll('[role="dialog"]')];
     const dialogs = dialogEls.map((el, index) => {
+      const labelledBy = el.getAttribute("aria-labelledby");
+      const labelledText = labelledBy
+        ? labelledBy.split(/\s+/u).map((/** @type {string} */ id) => doc.getElementById(id)?.textContent?.trim() ?? "").filter(Boolean).join(" ")
+        : "";
       const label = el.getAttribute("aria-label")
+        || labelledText
         || el.querySelector("h1, h2, [role='heading']")?.textContent?.trim()
-        || "";
+        || (el.getAttribute("data-shortcut-modal") === "settings" ? "Settings" : "");
       /** @type {any[]} */
       const buttonEls = [...el.querySelectorAll("button")];
       const buttons = buttonEls.map((btn) => (
@@ -182,6 +191,7 @@ export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
     PICKER_DIALOG_NAME.test(label)
     || ADD_REMOTE_FOLDER_DIALOG.test(label)
     || HOST_CONNECT_DIALOG.test(label)
+    || SETTINGS_DIALOG_NAME.test(label)
   );
 
   for (let attempt = 0; attempt < 6 && Date.now() < deadline; attempt += 1) {
@@ -289,9 +299,16 @@ async function collectFailureDiagnostics(page, consoleErrors, httpErrors) {
     const rootInert = rootEl !== null && Boolean(rootEl.inert);
     /** @type {any[]} */
     const dialogEls = [...doc.querySelectorAll('[role="dialog"]')];
-    const dialogs = dialogEls.map((el) => (
-      el.getAttribute("aria-label") || el.querySelector("h1, h2")?.textContent?.trim() || "(unlabeled dialog)"
-    ));
+    const dialogs = dialogEls.map((el) => {
+      const labelledBy = el.getAttribute("aria-labelledby");
+      const labelledText = labelledBy
+        ? labelledBy.split(/\s+/u).map((/** @type {string} */ id) => doc.getElementById(id)?.textContent?.trim() ?? "").filter(Boolean).join(" ")
+        : "";
+      return el.getAttribute("aria-label")
+        || labelledText
+        || el.querySelector("h1, h2, [role='heading']")?.textContent?.trim()
+        || (el.getAttribute("data-shortcut-modal") === "settings" ? "Settings" : "(unlabeled dialog)");
+    });
     /** @type {any[]} */
     const navButtonEls = [...doc.querySelectorAll("nav button")];
     const navButtons = navButtonEls.map((btn) => (
@@ -347,7 +364,7 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
 
     await Promise.race([
-      page.getByRole("button", { name: /^(添加工作区|Add workspace|WSL 环境|WSL Environment)$/u }).first().waitFor({ state: "visible", timeout: timeoutMs }),
+      page.getByRole("button", { name: /^(添加工作区|Add workspace|账号菜单|Account menu|设置|Settings)$/u }).first().waitFor({ state: "visible", timeout: timeoutMs }),
       page.locator('[role="dialog"]').first().waitFor({ state: "visible", timeout: timeoutMs }),
     ]).catch(() => {});
     // Give body-portaled onboarding modals a brief beat to mount if the sidebar painted first.
@@ -355,17 +372,39 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
     await dismissOnboardingModals(page, timeoutMs);
 
     try {
-      const panelBtn = page.getByRole("button", { name: /^(WSL 环境|WSL Environment)$/u }).first();
+      const settingsDialog = page.locator('[data-shortcut-modal="settings"]').first();
+      if (!(await settingsDialog.isVisible().catch(() => false))) {
+        const accountMenuBtn = page.getByRole("button", { name: ACCOUNT_MENU_BUTTON }).first();
+        const directSettingsBtn = page.getByRole("button", { name: SETTINGS_TRIGGER_BUTTON }).first();
+        await Promise.race([
+          accountMenuBtn.waitFor({ state: "visible", timeout: timeoutMs }),
+          directSettingsBtn.waitFor({ state: "visible", timeout: timeoutMs }),
+        ]).catch(() => {});
+        if (await accountMenuBtn.isVisible().catch(() => false)) {
+          await clickThroughOnboarding(page, accountMenuBtn, timeoutMs);
+          const settingsMenuItem = page.getByRole("menuitem", { name: SETTINGS_TRIGGER_BUTTON }).first();
+          await settingsMenuItem.waitFor({ state: "visible", timeout: timeoutMs });
+          await clickThroughOnboarding(page, settingsMenuItem, timeoutMs);
+        } else {
+          await directSettingsBtn.waitFor({ state: "visible", timeout: timeoutMs });
+          await clickThroughOnboarding(page, directSettingsBtn, timeoutMs);
+        }
+        await settingsDialog.waitFor({ state: "visible", timeout: timeoutMs });
+      }
+      const panelBtn = settingsDialog.getByRole("button", { name: WSL_PANEL_LABEL }).first();
       await panelBtn.waitFor({ state: "visible", timeout: timeoutMs });
       await clickThroughOnboarding(page, panelBtn, timeoutMs);
-      await page.getByText(/^(WSL 环境|WSL Environment)$/u).first().waitFor({ state: "visible", timeout: timeoutMs });
-      const brokenAlert = page.locator('[role="alert"]').filter({
+      await settingsDialog.getByRole("button", { name: /^(Quick check|快速检查)$/u })
+        .or(settingsDialog.getByText(/^(Plugin version|插件版本)$/u))
+        .first()
+        .waitFor({ state: "visible", timeout: timeoutMs });
+      const brokenAlert = settingsDialog.locator('[role="alert"]').filter({
         hasText: /sidebar\.workspaces\.directoryFlow|factory:directory\.browser\.web/u,
       });
       if ((await brokenAlert.count()) > 0) {
         throw new Error(`panel rendered pickerBroken alert: ${await brokenAlert.first().innerText()}`);
       }
-      results.push({ name: "panel-entry", ok: true, detail: "WSL panel opens with healthy picker wiring" });
+      results.push({ name: "panel-entry", ok: true, detail: "Settings → WSL Environment page opens with healthy picker wiring" });
     } catch (error) {
       results.push({ name: "panel-entry", ok: false, detail: messageOf(error) });
     }
@@ -450,6 +489,20 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
       }
     } catch (error) {
       results.push({ name: "policy-card", ok: false, detail: messageOf(error) });
+    }
+
+    const openSettings = page.locator('[data-shortcut-modal="settings"]').first();
+    if (await openSettings.isVisible().catch(() => false)) {
+      const closeBtn = openSettings.getByRole("button", { name: /^(Close|关闭)$/u }).first();
+      if (await closeBtn.isVisible().catch(() => false)) {
+        await closeBtn.click().catch(() => {});
+      } else {
+        await page.keyboard.press("Escape").catch(() => {});
+      }
+      await openSettings.waitFor({ state: "hidden", timeout: 5_000 }).catch(async () => {
+        await page.keyboard.press("Escape").catch(() => {});
+        await openSettings.waitFor({ state: "hidden", timeout: 5_000 }).catch(() => {});
+      });
     }
 
     let addButton;

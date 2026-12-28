@@ -400,9 +400,8 @@ await check("FS read refuses a window past the native cap", async () => {
     await session.hello;
     const result = await session.fs({ op: "read", args: ["/dev/null", "0", String(16 * 1024 * 1024 + 1)] });
     assert.equal(result.exitCode, 1, "an oversized window is refused, not allocated");
-    const [, reason, encoded] = result.stderr.toString().trim().split("|");
-    assert.equal(reason, "io");
-    assert.match(decodeB64(encoded).toString("utf8"), /exceeds the \d+-byte cap/);
+    assert.equal(result.reason, "io");
+    assert.match(result.stderr.toString("utf8"), /exceeds the \d+-byte cap/);
   } finally {
     await session.close();
   }
@@ -425,9 +424,8 @@ await check("a regular-only read refuses a FIFO before opening it", async () => 
         "the regular-only read answered without a FIFO writer",
       );
       assert.equal(result.exitCode, 1, "a FIFO is refused, not opened");
-      const [, reason, encoded] = result.stderr.toString().trim().split("|");
-      assert.equal(reason, "io");
-      assert.match(decodeB64(encoded).toString("utf8"), /not a regular file/);
+      assert.equal(result.reason, "io");
+      assert.match(result.stderr.toString("utf8"), /not a regular file/);
     } finally {
       await session.close();
     }
@@ -844,8 +842,7 @@ await check("FS write refuses a mode that is not octal instead of publishing 060
       const result = await session.fs({ op: "write", args: [target, "xyz", "no-replace", "-", "x"] });
       assert.equal(result.exitCode, 1, "an unparseable mode is refused, not silently defaulted");
       assert.equal(result.reason, "io");
-      const [, , messageB64 = ""] = result.stderr.toString("utf8").trim().split("|");
-      assert.match(decodeB64(messageB64).toString("utf8"), /invalid mode/);
+      assert.match(result.stderr.toString("utf8"), /invalid mode/);
       assert.equal(existsSync(target), false, "the refused write published nothing");
     } finally {
       await session.close();
@@ -1382,9 +1379,7 @@ await check("FS read rejects malformed or non-positive window arguments as proto
     ]) {
       const result = await session.fs({ op: "read", args: ["/etc/hostname", offset, max] });
       assert.equal(result.reason, "protocol", `${offset}/${max} is a protocol refusal`);
-      const [, wireReason, encoded] = result.stderr.toString("utf8").trim().split("|");
-      assert.equal(wireReason, "protocol");
-      assert.match(decodeB64(encoded ?? "").toString("utf8"), pattern);
+      assert.match(result.stderr.toString("utf8"), pattern);
     }
   } finally {
     await session.close();
@@ -1405,7 +1400,7 @@ await check("a FIFO cannot hang a low-level read or a cross-filesystem move past
       "a low-level read of a FIFO must not hang the worker",
     );
     assert.equal(read.exitCode, 1);
-    const readMessage = decodeB64(read.stderr.toString().trim().split("|")[2] ?? "").toString("utf8");
+    const readMessage = read.stderr.toString("utf8");
     assert.match(readMessage, /not a regular file/);
 
     if (existsSync("/dev/shm") && statSync("/dev/shm").dev !== statSync(dir).dev) {
@@ -1426,7 +1421,7 @@ await check("a FIFO cannot hang a low-level read or a cross-filesystem move past
           "a cross-filesystem move of a FIFO must not hang",
         );
         assert.equal(moved.exitCode, 1);
-        const movedMessage = decodeB64(moved.stderr.toString().trim().split("|")[2] ?? "").toString("utf8");
+        const movedMessage = moved.stderr.toString("utf8");
         assert.match(movedMessage, /not a regular file/);
         assert.ok(Date.now() - started < 4000, "the move answered within its timeout budget");
         assert.equal(existsSync(destination), false);

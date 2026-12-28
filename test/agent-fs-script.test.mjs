@@ -66,21 +66,47 @@ class Harness {
     this.dir = mkdtempSync(join(tmpdir(), "wsl-agent-fs-"));
     this.child = spawn("sh", [scriptPath], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
     swallowStdinErrors(this.child);
+    this.stderr = "";
+    this.child.stderr.on("data", (chunk) => {
+      this.stderr += chunk.toString("utf8");
+    });
     this.lines = createInterface({ input: this.child.stdout });
     /** @type {string[]} */
     this.queue = [];
-    /** @type {Array<(line: string) => void>} */
+    /** @type {Array<{ resolve: (line: string) => void, reject: (error: Error) => void }>} */
     this.waiters = [];
+    /** @type {Error | null} */
+    this.closedError = null;
     this.n = 0;
+    /** @param {Error} error */
+    const failWaiters = (error) => {
+      if (this.closedError === null) this.closedError = error;
+      while (this.waiters.length > 0) {
+        this.waiters.shift()?.reject(this.closedError);
+      }
+    };
     this.lines.on("line", (line) => {
       const waiter = this.waiters.shift();
-      if (waiter) waiter(line);
+      if (waiter) waiter.resolve(line);
       else this.queue.push(line);
+    });
+    this.lines.on("close", () => {
+      const detail = this.stderr.trim();
+      const suffix = detail.length > 0 ? `: ${detail}` : "";
+      failWaiters(new Error(`agent stdout closed (exitCode=${String(this.child.exitCode)}, signal=${String(this.child.signalCode)})${suffix}`));
+    });
+    this.child.on("error", (error) => {
+      failWaiters(error instanceof Error ? error : new Error(String(error)));
     });
   }
 
   nextLine() {
-    return this.queue.shift() ?? new Promise((resolve) => this.waiters.push(resolve));
+    const queued = this.queue.shift();
+    if (queued !== undefined) return Promise.resolve(queued);
+    if (this.closedError !== null) return Promise.reject(this.closedError);
+    return new Promise((resolve, reject) => {
+      this.waiters.push({ resolve, reject });
+    });
   }
 
   /** @returns {Promise<string>} the HELLO line, with its version asserted. */

@@ -645,6 +645,7 @@ test("web-ui-smoke helpers extract web URL, parse args, and format reports", () 
   assert.match(smokeSource, /Add a folder on another machine/);
   assert.match(smokeSource, /添加其他机器上的文件夹/);
   assert.match(smokeSource, /Select folder/);
+  assert.match(smokeSource, /data-shortcut-modal="settings"/);
   assert.doesNotMatch(smokeSource, /Remote WSL \\\(experimental\\\)/u);
 });
 
@@ -734,6 +735,51 @@ test("dismissOnboardingModals leaves every 0.4.0-alpha.1 add-folder dialog open"
       return {
         rootInert: true,
         dialogs: flowDialogs.map((d, index) => ({ index, label: d.label, buttons: d.buttons })),
+      };
+    },
+    /** @param {string} selector */
+    locator(selector) {
+      assert.equal(selector, '[role="dialog"]');
+      return {
+        nth() {
+          return {
+            /** @param {string} role */
+            getByRole(role) {
+              assert.equal(role, "button");
+              return {
+                first() {
+                  return {
+                    async count() { return 1; },
+                    async isVisible() { return true; },
+                    async isDisabled() { return false; },
+                    async click() { clicks += 1; },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+    async waitForTimeout() {},
+  };
+
+  const dismissed = await dismissOnboardingModals(/** @type {any} */ (mockPage), 1_000);
+  assert.deepEqual(dismissed, []);
+  assert.equal(clicks, 0);
+});
+
+test("dismissOnboardingModals leaves the Settings dialog open", async () => {
+  const settingsDialogs = [
+    { label: "Settings", buttons: ["Close"] },
+    { label: "设置", buttons: ["关闭"] },
+  ];
+  let clicks = 0;
+  const mockPage = {
+    async evaluate() {
+      return {
+        rootInert: true,
+        dialogs: settingsDialogs.map((d, index) => ({ index, label: d.label, buttons: d.buttons })),
       };
     },
     /** @param {string} selector */

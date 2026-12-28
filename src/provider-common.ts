@@ -26,8 +26,6 @@ export const ORPHAN_SWEEP_MS = 60_000;
 
 interface DistroHomeOwner {
   config: unknown;
-  resolvedDistro: string;
-  resolvedHome: string | undefined;
   resolvedHomes: Map<string, string>;
 }
 
@@ -41,20 +39,15 @@ export function configuredCwd(config: { cwd?: { get(): string | undefined } }): 
 }
 
 /**
- * The distro user's home as a Linux path, cached on the provider instance whose
- * `distro`/`wslPath` config it belongs to.
+ * The distro user's home as a Linux path, cached per distro on the provider
+ * instance whose `distro`/`wslPath` config it belongs to.
  */
 export async function distroHome(owner: DistroHomeOwner, distro: string): Promise<string> {
   const cached = owner.resolvedHomes.get(distro);
   if (cached !== undefined) return cached;
-  if (owner.resolvedHome !== undefined && owner.resolvedDistro.length > 0 && distro === owner.resolvedDistro) {
-    owner.resolvedHomes.set(distro, owner.resolvedHome);
-    return owner.resolvedHome;
-  }
   const config = owner.config as { wslPath: string };
   const home = await linuxHomePath(distro, { wslPath: config.wslPath });
   owner.resolvedHomes.set(distro, home);
-  if (owner.resolvedDistro.length > 0 && distro === owner.resolvedDistro) owner.resolvedHome = home;
   return home;
 }
 

@@ -502,8 +502,6 @@ export declare class WslShellExecutor extends LocalBashExecutor {
     resolvedDistro: string;
     /** Per-distro login shells, resolved once each (a configured shell bypasses the cache). */
     resolvedShells: Map<string, string>;
-    /** Cached distro-user home, the workdir when `cwd` is empty. */
-    resolvedHome: string | undefined;
     /** Shared per-provider bookkeeping (homes, session runtimes, preflight caches). */
     runtimeBook: ProviderRuntimeBook;
     /** The default mode — the capability fact the tool layer reads. */
@@ -748,8 +746,8 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * The spec to execute, with the home marker resolved against the distro
      * user's home: `workdir: ""` becomes the home itself, and a relative tail
      * carried by {@link WslShellExecutor.resolve} is joined under it. That is one
-     * `sh -c 'printf %s "$HOME"'` per provider instance, cached, and it happens
-     * only for a request that defaulted — an absolute workdir never reaches here.
+     * `sh -c 'printf %s "$HOME"'` per distro, cached, and it happens only for a
+     * request that defaulted — an absolute workdir never reaches here.
      *
      * @param spec - the resolved spec.
      * @returns the spec to execute.

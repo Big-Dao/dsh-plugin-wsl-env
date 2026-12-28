@@ -134,7 +134,6 @@ check("drive-mounted targets answer Windows paths while distro paths keep UNC", 
   for (const [key, value] of Object.entries({
     wslConfig: { distro: "", cwd: "", wslPath: "wsl.exe", restrictToDistro: true },
     resolvedDistro: "ubuntu",
-    resolvedHome: "/home/andy",
     resolvedHomes: new Map([["ubuntu", "/home/andy"]]),
   })) Object.defineProperty(hostMapper, key, { value, writable: true });
   assert.equal(hostMapper.processPathFromHostPath(drive.targetKey), "C:\\Users\\andyz\\proj\\on-app.dsh");

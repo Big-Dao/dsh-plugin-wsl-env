@@ -1722,7 +1722,7 @@ check("processPathFromHostPath maps a UNC without the default, but not a cold no
   assert.equal(auto.fs.processPathFromHostPath("C:\\proj\\a.ts"), undefined, "a cold non-UNC path has no distro evidence yet");
   const relative = makeFs();
   assert.equal(relative.fs.processPathFromHostPath("src/a.ts"), undefined, "a relative path with no cwd and no known home has no base");
-  relative.fs.resolvedHome = "/home/andy";
+  relative.fs.resolvedHomes.set(DISTRO, "/home/andy");
   assert.equal(relative.fs.processPathFromHostPath("src/a.ts"), "\\\\wsl.localhost\\ubuntu\\home\\andy\\src\\a.ts", "a known home gives it the base");
 });
 
@@ -1805,7 +1805,7 @@ check("a configured cache root is fenced and bound for confined mutations", asyn
   const { fs } = makeFs({ writableRoots: ["/home/andy/.npm"] });
   fs.sandbox = coreStub(true);
   fs.resolvedDistro = DISTRO;
-  fs.resolvedHome = "/home/andy";
+  fs.resolvedHomes.set(DISTRO, "/home/andy");
   fs.writableRootsProbe = async () => "";
   const target = { displayPath: "/home/andy/.npm/a.tgz", targetKey: FsTargetKey("\\\\wsl.localhost\\ubuntu\\home\\andy\\.npm\\a.tgz") };
   const fresh = await fs.checkedTarget(target, { mode: "workspace-write", workspaceRoot: WORKSPACE });
@@ -1818,7 +1818,7 @@ check("the fence check resolves the roots without running the physical probe", a
   const { fs } = makeFs({ writableRoots: ["/home/andy/.npm"] });
   fs.sandbox = coreStub(true);
   fs.resolvedDistro = DISTRO;
-  fs.resolvedHome = "/home/andy";
+  fs.resolvedHomes.set(DISTRO, "/home/andy");
   fs.writableRootsProbe = async () => {
     throw new Error("the fence check must not spawn wsl.exe");
   };
@@ -2142,7 +2142,7 @@ check("resolve stamps the home marker and the per-call policy", () => {
 
 check("withDefaultWorkdir joins the relative tail under the resolved home", async () => {
   const { executor } = makeExecutor();
-  executor.resolvedHome = "/home/andy";
+  executor.resolvedHomes.set(DISTRO, "/home/andy");
   const joined = await executor.withDefaultWorkdir(spec({ command: "ls", workdir: "", relativeWorkdir: "proj" }));
   assert.equal(joined.workdir, "/home/andy/proj");
   const kept = await executor.withDefaultWorkdir(spec({ command: "ls", workdir: "/opt" }));
@@ -2173,7 +2173,7 @@ check("confined commands carry the row and policy writable roots into the profil
     additionalWritableRoots: ["\\\\wsl.localhost\\ubuntu\\home\\andy\\.cache"],
   });
   executor.resolvedDistro = DISTRO;
-  executor.resolvedHome = "/home/andy";
+  executor.resolvedHomes.set(DISTRO, "/home/andy");
   executor.writableRootsProbe = async () => "";
   await executor.execute(spec({
     command: "echo hi",
@@ -2188,7 +2188,7 @@ check("confined commands carry the row and policy writable roots into the profil
 check("a root inside the workspace is already writable and is not bound again", async () => {
   const { executor } = makeExecutor({ writableRoots: ["/home/andy/proj/cache"] });
   executor.resolvedDistro = DISTRO;
-  executor.resolvedHome = "/home/andy";
+  executor.resolvedHomes.set(DISTRO, "/home/andy");
   executor.writableRootsProbe = async () => "";
   await executor.execute(spec({
     command: "echo hi",
@@ -2208,7 +2208,7 @@ check("a shared-policy Layer B placeholder root normalizes through the shell's r
     writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/andy/proj", directory: "proj" }));
     const { executor } = makeExecutor({ remoteWorkspaceStore: store });
     executor.resolvedDistro = DISTRO;
-    executor.resolvedHome = "/home/andy";
+    executor.resolvedHomes.set(DISTRO, "/home/andy");
     executor.writableRootsProbe = async () => {
       throw new Error("the normalized root is redundant with the workspace and needs no probe");
     };
@@ -3143,15 +3143,14 @@ checkPosix("shells resolve through the probe and cache per distro, sharing the p
   assert.equal(executor.resolvedShells.size, 2, "one cache entry per distro; casing folds into the pinned entry");
 });
 
-checkPosix("an empty workdir resolves against the probed distro home, on both caches", async () => {
+checkPosix("an empty workdir resolves against the probed distro home and caches it per distro", async () => {
   const { executor, agentCalls } = makeProbingExecutor();
   const execution = await executor.execute(spec({ command: "pwd", workdir: "", timeoutMs: 5000 }));
   await execution.result();
   const call = agentCalls[0];
   assert.ok(call !== undefined, "the agent ran once");
   assert.equal(call.cwd, "/home/ze-user", "the empty workdir became the probed home");
-  assert.equal(executor.resolvedHome, "/home/ze-user", "the legacy single-home cache warms for the resolved distro");
-  assert.equal(executor.resolvedHomes.get("ubuntu"), "/home/ze-user", "the per-distro map warms too");
+  assert.equal(executor.resolvedHomes.get("ubuntu"), "/home/ze-user", "the per-distro map warms for the resolved distro");
 });
 
 checkPosix("a workdir outside any distro rides the default or pinned distro", async () => {

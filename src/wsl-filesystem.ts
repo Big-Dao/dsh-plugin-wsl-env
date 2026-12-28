@@ -230,8 +230,6 @@ export class WslFileSystem extends LocalFileSystem {
 
   /** Cached default distro, resolved once from `wsl.exe -l -q`. */
   declare resolvedDistro: string;
-  /** Cached distro-user home, the base for relative input when `cwd` is empty. */
-  declare resolvedHome: string | undefined;
   /** Shared per-provider bookkeeping (homes, session runtimes, preflight caches). */
   declare runtimeBook: ProviderRuntimeBook;
   /** The deployment default mode — the capability fact the tool layer reads. */
@@ -299,7 +297,6 @@ export class WslFileSystem extends LocalFileSystem {
     validateDenyReadsConfig(config.denyReads);
     installMessagesLocale(ctx);
     this.resolvedDistro = pinnedDistro(config.distro) ?? "";
-    this.resolvedHome = undefined;
     this.runtimeBook = new ProviderRuntimeBook();
     this.defaultMode = ctx.sandboxPolicy.defaultMode;
     this.agentSubstrates = new Map();
@@ -1212,7 +1209,7 @@ export class WslFileSystem extends LocalFileSystem {
     if (choice.distro.length === 0) return undefined;
     let base: string | undefined = config.cwd;
     if (String(base ?? "").trim().length === 0 && isRelativeWorldPath(hostPath)) {
-      base = this.resolvedHomes.get(choice.distro) ?? (choice.distro === this.resolvedDistro ? this.resolvedHome : undefined);
+      base = this.resolvedHomes.get(choice.distro);
       if (base === undefined) return undefined;
     }
     const world = toWorldPath(hostPath, { distro: choice.distro, cwd: base });

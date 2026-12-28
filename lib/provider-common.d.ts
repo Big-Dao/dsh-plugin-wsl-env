@@ -14,8 +14,6 @@ export declare const ORPHAN_RUNTIME_IDLE_MS = 600000;
 export declare const ORPHAN_SWEEP_MS = 60000;
 interface DistroHomeOwner {
     config: unknown;
-    resolvedDistro: string;
-    resolvedHome: string | undefined;
     resolvedHomes: Map<string, string>;
 }
 /**
@@ -29,8 +27,8 @@ export declare function configuredCwd(config: {
     };
 }): string;
 /**
- * The distro user's home as a Linux path, cached on the provider instance whose
- * `distro`/`wslPath` config it belongs to.
+ * The distro user's home as a Linux path, cached per distro on the provider
+ * instance whose `distro`/`wslPath` config it belongs to.
  */
 export declare function distroHome(owner: DistroHomeOwner, distro: string): Promise<string>;
 /**

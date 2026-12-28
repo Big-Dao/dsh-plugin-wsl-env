@@ -331,8 +331,6 @@ export declare class WslFileSystem extends LocalFileSystem {
     }>>, "plain">;
     /** Cached default distro, resolved once from `wsl.exe -l -q`. */
     resolvedDistro: string;
-    /** Cached distro-user home, the base for relative input when `cwd` is empty. */
-    resolvedHome: string | undefined;
     /** Shared per-provider bookkeeping (homes, session runtimes, preflight caches). */
     runtimeBook: ProviderRuntimeBook;
     /** The deployment default mode — the capability fact the tool layer reads. */

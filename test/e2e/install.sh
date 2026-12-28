@@ -11,7 +11,8 @@
 #      out again.
 #   2. Upgrading from the previous minor over an existing profile keeps that
 #      profile's `cordis.patch.yml` (a marker line is preserved), lands the new
-#      version, and the installed CHANGELOG carries the migration note.
+#      version, and the installed changelog set (CHANGELOG.md plus the
+#      docs/changelog/ archives it ships) carries the migration note.
 #   3. Upgrading from the newest published stable and BOOTING the profile with
 #      an overlay probe: all three root-plane takeovers are this plugin's
 #      classes, so the bundle composes AND mounts (not just --dump-config).
@@ -208,7 +209,12 @@ elif npm pack "$PKG_NAME@$PREVIOUS" --pack-destination "$SCRATCH" >"$LOGS/pack-p
       else
         bad "the profile patch did not survive the upgrade"
       fi
-      if grep -q 'The distro follows the workspace' "$HOME_LINUX/profiles/e2e/node_modules/$PKG_NAME/CHANGELOG.md"; then
+      # The changelog ships as a set: CHANGELOG.md keeps the three most recent
+      # minor lines and docs/changelog/*.md the archived ones (RELEASING.md step
+      # 2), so the note an upgrader needs may live in an archive.
+      INSTALLED_CHANGELOG="$HOME_LINUX/profiles/e2e/node_modules/$PKG_NAME"
+      if grep -q 'The distro follows the workspace' "$INSTALLED_CHANGELOG/CHANGELOG.md" \
+        || grep -q 'The distro follows the workspace' "$INSTALLED_CHANGELOG"/docs/changelog/*.md; then
         ok "the installed CHANGELOG carries the migration note"
       else
         bad "the installed CHANGELOG has no migration note"

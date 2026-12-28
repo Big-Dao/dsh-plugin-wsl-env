@@ -377,6 +377,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write
+    outputs:
+      committed: ${{ steps.commit.outputs.committed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -400,6 +403,7 @@ jobs:
             }
           '
       - name: Commit the index to main when it changed
+        id: commit
         run: |
           version="${GITHUB_REF_NAME#v}"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-a-zA-Z0-9.]*)$ ]]; then
@@ -413,13 +417,27 @@ jobs:
             cp -r market-artifact/icons/. market/icons/
           fi
           if git diff --quiet -- market/; then
-            echo "market index unchanged"; exit 0
+            echo "market index unchanged"
+            echo "committed=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add market/
           git commit -m "Regenerate the market index for $version"
           git push origin HEAD:main
+          echo "committed=true" >> "$GITHUB_OUTPUT"
+      # The push above is made with GITHUB_TOKEN, and a push made with it never
+      # starts another workflow — so `pages-market.yml`'s `push: market/**` trigger
+      # stayed silent for every release (0.43.0–0.45.0 all shipped a stale Pages
+      # index). `workflow_dispatch` is the one trigger GITHUB_TOKEN may fire, so
+      # the deploy is requested here explicitly; `--ref main` resolves after the
+      # push, and pages-market.yml's concurrency group replaces any pending run.
+      - name: Deploy the market pages for the new index
+        if: steps.commit.outputs.committed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages-market.yml --ref main
   # Re-checks what npm actually serves: downloads the exact published version
   # (never `latest` or a dist tag), proves its integrity equals the registry's,
   # and runs the official-Harness smoke against it. Failure never rolls the

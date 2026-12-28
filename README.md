@@ -56,6 +56,10 @@ The full value case and trade-offs are in [docs/VALUE.md](docs/VALUE.md).
 The desktop app has no `dsh` executable; install and verify in three steps (**no repo clone or in-distro Node.js required**):
 
 1. **Add the plugin**: open **Plugins → Add plugin**, enter `dsh-plugin-wsl-env`, and enable it. (Also indexed on DSH Plugin Hub, dsh-plugin-shop, and DSH Market Pro; with **Custom plugin indexes** enabled, you can add `https://big-dao.github.io/dsh-plugin-wsl-env/index.json` under **Discover** — see [market/README.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.md).)
+   On a host that has the `dsh` CLI (a `dsh web` profile), the equivalent is:
+   ```sh
+   dsh plugin --profile web add dsh-plugin-wsl-env
+   ```
 2. **Install `bubblewrap` and recommended CLI tools**: click **Quick check** on the **Settings → WSL Environment** page and confirm the one-click **Install bubblewrap** action, run `npx dsh-wsl-doctor --fix --install --yes`, or run in PowerShell (replacing `<distro>`, e.g. `Ubuntu`):
    ```powershell
    wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"
@@ -210,6 +214,12 @@ Requires Node `^22.19.0 || >=24.0.0`; `src/` holds TypeScript sources and `clien
 | [SECURITY.md](SECURITY.md) | Security model, `partial` enforcement scope, disclosure |
 | [SUPPORT.md](SUPPORT.md) | Supported platforms/peers and feedback channels |
 | [docs/RELEASING.md](docs/RELEASING.md) | Release checklist and verification automation |
+
+## Community listings
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
+(This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display the plugin's information on that site.)
 
 ## License
 

@@ -377,7 +377,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-      actions: write
     outputs:
       committed: ${{ steps.commit.outputs.committed }}
     steps:
@@ -427,14 +426,27 @@ jobs:
           git commit -m "Regenerate the market index for $version"
           git push origin HEAD:main
           echo "committed=true" >> "$GITHUB_OUTPUT"
-      # The push above is made with GITHUB_TOKEN, and a push made with it never
-      # starts another workflow — so `pages-market.yml`'s `push: market/**` trigger
-      # stayed silent for every release (0.43.0–0.45.0 all shipped a stale Pages
-      # index). `workflow_dispatch` is the one trigger GITHUB_TOKEN may fire, so
-      # the deploy is requested here explicitly; `--ref main` resolves after the
-      # push, and pages-market.yml's concurrency group replaces any pending run.
-      - name: Deploy the market pages for the new index
-        if: steps.commit.outputs.committed == 'true'
+  # The commit job's push is made with GITHUB_TOKEN, and a push made with it
+  # never starts another workflow — so `pages-market.yml`'s `push: market/**`
+  # trigger stayed silent for every release (0.43.0–0.45.0 all shipped a stale
+  # Pages index). `workflow_dispatch` is the one trigger GITHUB_TOKEN may fire,
+  # so the deploy is requested here explicitly. Like the smoke-report job below,
+  # this is a separate least-privilege job that holds one permission, does not
+  # even check out the repository, and runs a single `gh` step (#170): the
+  # commit job itself keeps `contents: write` alone. `--ref main` resolves after
+  # the push has landed, and pages-market.yml's concurrency group replaces any
+  # pending run rather than stacking on it.
+  market-pages-deploy:
+    name: market pages (deploy the new index)
+    if: github.event_name == 'push' && needs.market-index-commit.outputs.committed == 'true'
+    needs:
+      - market-index-commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the Market pages workflow on main
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages-market.yml --ref main

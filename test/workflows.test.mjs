@@ -225,6 +225,29 @@ test("release: market-index generation runs read-only without tokens, and commit
   assert.match(commitRuns, /Array\.isArray\(index\.plugins\)/u, "index.json shape is validated before copying");
 });
 
+test("release: the market pages deploy is a separate least-privilege job that only dispatches the pages workflow", () => {
+  const release = workflows.get("release.yml");
+  const commit = release.jobs["market-index-commit"];
+  const deploy = release.jobs["market-pages-deploy"];
+  assert.ok(deploy, "the deploy job exists: a GITHUB_TOKEN push never triggers pages-market.yml's push trigger");
+  assert.deepEqual(commit.outputs, { committed: "${{ steps.commit.outputs.committed }}" }, "the commit job reports whether it pushed");
+  assert.match(runsOf(commit).join("\n"), /committed=true" >> "\$GITHUB_OUTPUT"/u);
+  assert.match(runsOf(commit).join("\n"), /committed=false" >> "\$GITHUB_OUTPUT"/u);
+  assert.doesNotMatch(runsOf(commit).join("\n"), /\bgh workflow run\b/u, "the commit job does not dispatch anything itself");
+  assert.deepEqual(deploy.permissions, { actions: "write" }, "the deploy job holds actions: write alone");
+  assert.deepEqual(deploy.needs, ["market-index-commit"]);
+  assert.match(String(deploy.if), /github\.event_name == 'push'/u);
+  assert.match(String(deploy.if), /needs\.market-index-commit\.outputs\.committed == 'true'/u, "an unchanged index deploys nothing");
+  assert.equal(deploy.env?.GH_TOKEN, undefined, "no job-level GH_TOKEN beside the dispatch");
+  assert.equal(deploy.env?.GITHUB_TOKEN, undefined);
+  assert.equal(jobCheckouts(deploy).length, 0, "the deploy job does not check out the repository");
+  assert.equal(deploy.steps.length, 1, "the deploy job has only the dispatch step");
+  assert.equal(deploy.steps[0].env.GH_TOKEN, "${{ github.token }}", "the token is scoped to the single gh step");
+  assert.match(String(deploy.steps[0].run), /gh workflow run pages-market\.yml --ref main/u);
+  assert.doesNotMatch(runsOf(deploy).join("\n"), /\b(?:npm|pnpm|node)\b/u);
+  assert.ok(deploy.steps.every((/** @type {any} */ step) => step.uses === undefined), "the deploy job runs no third-party action");
+});
+
 test("release: post-release smoke holds no write token and delegates failure reporting to a gh-only job (#170 item 2)", () => {
   const release = workflows.get("release.yml");
   const smoke = release.jobs["post-release-package-smoke"];

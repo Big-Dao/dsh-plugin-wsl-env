@@ -56,6 +56,10 @@
 Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安装与验收（**无需克隆仓库，发行版内无需安装 Node.js**）：
 
 1. **安装插件**：打开桌面端侧边栏 **Plugins → Add plugin**，输入 `dsh-plugin-wsl-env` 并启用。（本插件已同步收录于 DSH Plugin Hub、dsh-plugin-shop 与 DSH Market Pro 等社区市场；若启用了实验性的 **Custom plugin indexes**，也可在 **Discover** 添加自建索引源 `https://big-dao.github.io/dsh-plugin-wsl-env/index.json`，见 [market/README.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.zh.md)。）
+   若在有 `dsh` 命令行的主机上（`dsh web` profile），等价命令为：
+   ```sh
+   dsh plugin --profile web add dsh-plugin-wsl-env
+   ```
 2. **安装 `bubblewrap` 与推荐工具**（安装后在 **设置 → WSL 环境** 页面点击 **快速检查**，缺少时直接点 **安装 bubblewrap** 并二次确认，或运行 `npx dsh-wsl-doctor --fix --install --yes`，也可在 PowerShell 执行）：
    ```powershell
    wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"
@@ -211,6 +215,10 @@ pnpm run sync:windows  # 同步到桌面端加载的 Windows 运行时镜像
 | [SECURITY.zh.md](../SECURITY.zh.md) | 安全策略、隔离边界声明与漏洞报告 |
 | [SUPPORT.zh.md](../SUPPORT.zh.md) | 版本支持范围与问题反馈渠道 |
 | [RELEASING.zh.md](RELEASING.zh.md) | 发版核对清单与发布流程 |
+
+## 社区收录
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
 
 ## 许可
 

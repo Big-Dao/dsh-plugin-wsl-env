@@ -82,7 +82,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
           path: upstream-harness
-      - uses: ./.github/actions/setup-pnpm
+      - uses: ./plugin/.github/actions/setup-pnpm
         with:
           cache-dependency-path: plugin/pnpm-lock.yaml
           working-directory: plugin

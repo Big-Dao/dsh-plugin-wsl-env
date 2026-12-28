@@ -178,7 +178,7 @@ delta 与 peer bump 决策。
 ## 7. 适配与裁决项清单（2026-12-01 核对产出）
 
 代码适配未执行；执行计划见
-[2026-12-01 alpha.3 适配执行计划](../superpowers/plans/2026-12-01-alpha3-adaptation.md)
+2026-12-01 alpha.3 适配执行计划（已归档于 Git 历史 `docs/superpowers/plans/2026-12-01-alpha3-adaptation.md`）
 （已裁决：项 2 移除替换工具行；全部可选/维护项纳入）。
 
 **缺口/契约项（按 P0.1 安排）**
@@ -215,7 +215,7 @@ delta 与 peer bump 决策。
    enter_worktree（§2.2）、open-in-app 端到端启动（§4）、闭合探针套件 19 项。
    **套件与 enter_worktree 已通过（2026-12-01）**：第四轮 FULL PASS 19/19，
    W7 授权真机核验 PASS，见
-   [G1 记录](../superpowers/probe-runs/2026-12-01-alpha3-adaptation-g1.md)；
+   G1 记录（已归档于 Git 历史 `docs/superpowers/probe-runs/2026-12-01-alpha3-adaptation-g1.md`）；
    open-in-app 端到端已核验（随包项启动正常、开 UNC 文件夹；插件项落
    Remote-WSL）——G1 全部通过。
 

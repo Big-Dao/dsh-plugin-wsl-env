@@ -217,15 +217,13 @@ jobs:
           persist-credentials: false
       - name: Verify the committed artifacts against the tracked checksums
         run: sha256sum -c agent/native/SHASUMS256.txt
-      # Dependencies come from the committed vendor directory (.cargo/config.toml
-      # replaces crates.io): a registry source path carries its index hash into
-      # the binary, and an agent rebuilt from a mirror never matched this job's
-      # bytes. The directory must be exactly what Cargo.lock resolves to.
-      - name: Verify the vendor directory matches Cargo.lock
+      # Materialize vendored sources at build time (gitignored) so both CI and
+      # mirror-backed local rebuilds compile from `/build/agent/native/crate/vendor/<crate>`
+      # rather than a registry index-hash directory (#118).
+      - name: Materialize vendored sources for reproducible paths
         run: |
-          cargo vendor --versioned-dirs agent/native/crate/vendor --manifest-path agent/native/crate/Cargo.toml >/dev/null
-          git diff --exit-code --stat -- agent/native/crate/vendor
-          test -z "$(git status --porcelain --untracked-files=all -- agent/native/crate/vendor)"
+          rm -rf agent/native/crate/vendor
+          cargo vendor --locked --versioned-dirs agent/native/crate/vendor --manifest-path agent/native/crate/Cargo.toml >/dev/null
       # The toolchain is pinned so the shipped bytes do not drift with runner
       # images: the Rust version and musl targets come from the repository-root
       # rust-toolchain.toml (rustup walks up from the invocation directory), and
@@ -239,8 +237,7 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           pip install --user ziglang==0.17.1
-          # From $HOME: under the repository's source replacement, a package
-          # that is not in the vendor directory cannot be installed.
+          # Run outside the workspace so no repo-level Cargo config can interfere.
           cd "$HOME"
           cargo install cargo-zigbuild --locked --version 0.24.1
       # Both targets link through Zig, deliberately. The x86_64 target used to
@@ -258,11 +255,15 @@ jobs:
       - name: Build x86_64 musl
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          cargo zigbuild --locked --release --target x86_64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
+          cargo zigbuild --locked --release --target x86_64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml \
+            --config 'source.crates-io.replace-with="vendored-sources"' \
+            --config 'source.vendored-sources.directory="agent/native/crate/vendor"'
       - name: Build aarch64 musl
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          cargo zigbuild --locked --release --target aarch64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml
+          cargo zigbuild --locked --release --target aarch64-unknown-linux-musl --manifest-path agent/native/crate/Cargo.toml \
+            --config 'source.crates-io.replace-with="vendored-sources"' \
+            --config 'source.vendored-sources.directory="agent/native/crate/vendor"'
       # The pinned recipe (rust-src component + the path remap above) reproduces
       # the committed bytes across runners (#118). Require the match: a drift
       # means the committed artifact was not built with this recipe, so rebuild

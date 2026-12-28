@@ -4,8 +4,7 @@
 
 This file describes the plugin as it is today. It covers what the code does and
 where each piece lives. The reasoning behind the design, including the designs that
-were rejected, is recorded in [`CHANGELOG.md`](../CHANGELOG.md) and in
-[`archive/engineering-record.zh.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md).
+were rejected, is recorded in [`CHANGELOG.md`](../CHANGELOG.md) and Git history.
 
 ## What "provider" means here
 
@@ -820,12 +819,6 @@ src/yaml-scan.ts             read-only YAML AST row scanners shared by the
   documented behaviour commitment numbered, with where it is specified and what
   verifies it, plus the open items (Chinese, maintainer-facing, shipped in the
   npm package).
-- [`archive/engineering-record.zh.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md) is the
-  full engineering record, in Chinese: measured contracts, debugging rounds, and
-  the conclusions as they stood then.
-- [`archive/README.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/README.md) is
-  the English index of the archived files; the engineering and design records
-  themselves are Chinese.
 - [`README.md`](../README.md) and [`docs/README.zh.md`](README.zh.md) are the
   current-state statement; the Chinese README is authoritative and the English
   file is its translation (see the documentation map).

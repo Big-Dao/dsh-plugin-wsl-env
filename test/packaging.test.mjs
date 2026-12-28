@@ -189,14 +189,6 @@ try {
   });
 
   check("relative links in packaged Markdown resolve inside the tarball", () => {
-    // Named exceptions: link targets that exist in the repository but are
-    // deliberately NOT shipped. Each entry is upstream-derived archive code,
-    // kept out of the published package; the shipping doc names it as a local
-    // archive. A target that stops being an archive must leave this list.
-    /** @type {Record<string, string>} */
-    const localOnly = {
-      "docs/upstream/app.asar.0.2.2-rc.1.open-in-app.index.js": "patched upstream app.asar module, archived for the open-in-app investigation only",
-    };
     const broken = [];
     for (const file of files.filter((entry) => entry.endsWith(".md"))) {
       const text = readFileSync(join(ROOT, file), "utf8");
@@ -204,7 +196,6 @@ try {
         const target = match[1];
         if (target === undefined || /^(?:[a-z][a-z\d+.-]*:|#)/i.test(target)) continue;
         const path = posix.normalize(posix.join(posix.dirname(file), decodeURIComponent(target.split("#")[0] ?? "")));
-        if (localOnly[path] !== undefined) continue;
         if (!has(path) && !files.some((entry) => entry.startsWith(`${path}/`))) broken.push(`${file}: ${target}`);
       }
     }
@@ -275,32 +266,24 @@ try {
     assert.ok(files.length < 400, `expected <400 files, got ${files.length}`);
   });
 
-  check("the native agent builds from the committed vendor directory, and the shipped bytes carry no registry path", () => {
+  check("the native agent materializes vendor at build time (never committed) and shipped bytes carry no registry path", () => {
     // The `native packages` CI job compares the committed musl agents with a
     // rebuild under the pinned recipe. A Cargo registry source directory
     // carries its index hash into the binary (`mirrors.ustc.edu.cn-<hash>` on
     // a mirrored machine, `index.crates.io-<hash>` on the runner), past any
-    // --remap-path-prefix, and the job was red on every push from 0.37.1 to
-    // 0.38.0 because the agents had been rebuilt from a mirror. The vendor
-    // directory fixes that; these assertions keep it fixed where `pnpm test`
-    // can see it, before CI.
-    const config = readFileSync(join(ROOT, ".cargo", "config.toml"), "utf8");
-    assert.match(config, /replace-with\s*=\s*"vendored-sources"/u, "crates.io is replaced by the vendor directory");
-    assert.match(config, /directory\s*=\s*"agent\/native\/crate\/vendor"/u, "the vendor directory is the committed one");
-    const lock = readFileSync(join(ROOT, "agent", "native", "crate", "Cargo.lock"), "utf8");
-    const locked = [...lock.matchAll(/\[\[package\]\]\s*\nname\s*=\s*"([^"]+)"\s*\nversion\s*=\s*"([^"]+)"/gu)]
-      .map((match) => /** @type {[string, string]} */ ([match[1], match[2]]))
-      .filter(([name]) => name !== "dsh-wsl-agent");
-    const vendored = readdirSync(join(ROOT, "agent", "native", "crate", "vendor")).sort();
-    const expected = locked.map(([name, version]) => `${name}-${version}`).sort();
-    assert.ok(locked.length > 0, "Cargo.lock lists dependencies");
-    assert.deepEqual(vendored, expected, "the vendor directory is exactly what Cargo.lock resolves to");
-    for (const [name, version] of locked) {
-      const checksum = join(ROOT, "agent", "native", "crate", "vendor", `${name}-${version}`, ".cargo-checksum.json");
-      assert.ok(existsSync(checksum), `${name}-${version} carries its .cargo-checksum.json`);
+    // --remap-path-prefix (#118). Both `scripts/native-rebuild.sh` and CI
+    // materialize `agent/native/crate/vendor` ephemerally via `cargo vendor
+    // --locked` and pass `--config` overrides instead of committing vendor/.
+    assert.equal(existsSync(join(ROOT, ".cargo", "config.toml")), false, ".cargo/config.toml is not committed");
+    assert.equal(existsSync(join(ROOT, "agent", "native", "crate", "vendor")), false, "vendor/ is not committed");
+    const gitignore = readFileSync(join(ROOT, ".gitignore"), "utf8");
+    assert.match(gitignore, /^agent\/native\/crate\/vendor\/$/mu, "vendor/ is gitignored");
+    const rebuild = readFileSync(join(ROOT, "scripts", "native-rebuild.sh"), "utf8");
+    const ci = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+    for (const [name, text] of /** @type {Array<[string, string]>} */ ([["native-rebuild.sh", rebuild], ["ci.yml", ci]])) {
+      assert.match(text, /cargo vendor --locked --versioned-dirs/u, `${name} materializes vendor from Cargo.lock`);
+      assert.match(text, /source\.vendored-sources\.directory="agent\/native\/crate\/vendor"/u, `${name} points cargo zigbuild at build-time vendor/`);
     }
-    const attributes = readFileSync(join(ROOT, ".gitattributes"), "utf8");
-    assert.match(attributes, /^agent\/native\/crate\/vendor\/\*\* -text$/mu, "vendored sources are stored byte for byte (no line-ending conversion)");
     for (const arch of ["x86_64", "aarch64"]) {
       const bytes = readFileSync(join(ROOT, "agent", "native", `linux-${arch}`, "dsh-wsl-agent"));
       const text = bytes.toString("latin1");

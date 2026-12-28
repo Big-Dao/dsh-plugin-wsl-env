@@ -11,27 +11,18 @@
 #   - the rustup toolchain from rust-toolchain.toml (1.99.1, the musl targets
 #     and the rust-src component);
 #   - cargo-zigbuild 0.24.1 and zig 0.17.1 on PATH.
-# Dependencies come from the committed vendor directory (see .cargo/config.toml):
-# a registry source directory carries its index hash into the binary, so a
-# mirror-built agent never matched the crates.io-built CI bytes. The script
-# regenerates the directory and refuses to build when the committed copy is out
-# of step with Cargo.lock.
+# Dependencies are materialized ephemerally into agent/native/crate/vendor
+# at build time from Cargo.lock (gitignored, removed on exit): a registry
+# source directory carries its index hash into the binary, so a mirror-built
+# agent never matched the crates.io-built CI bytes. Passing the vendor source
+# replacement via --config keeps both paths resolving to
+# /build/agent/native/crate/vendor/<crate> without committing third-party code.
 # The path remap keeps the std panic-location paths machine-independent, so the
 # bytes match across machines and the CI gate. After rebuilding, run the native
 # suites (agent/native/crate/test.mjs, aarch64 under qemu) and commit the
 # binaries together with SHASUMS256.txt.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-[ -f .cargo/config.toml ] || {
-  echo "native-rebuild: .cargo/config.toml (vendored sources) is missing; the agent must be built from the committed vendor directory" >&2
-  exit 1
-}
-echo "== vendor sync"
-cargo vendor --versioned-dirs agent/native/crate/vendor --manifest-path agent/native/crate/Cargo.toml >/dev/null
-if [ -n "$(git status --porcelain --untracked-files=all -- agent/native/crate/vendor)" ]; then
-  echo "native-rebuild: agent/native/crate/vendor is out of step with Cargo.lock; commit the regenerated directory (or restore it) before building" >&2
-  exit 1
-fi
 
 for tool in cargo rustc cargo-zigbuild zig; do
   command -v "$tool" >/dev/null 2>&1 || {
@@ -47,9 +38,17 @@ export RUSTFLAGS="--remap-path-prefix=$SYSROOT=/rustc --remap-path-prefix=$PWD=/
 echo "== unit tests (host toolchain)"
 cargo test --locked --manifest-path agent/native/crate/Cargo.toml
 
+VENDOR_DIR="agent/native/crate/vendor"
+trap 'rm -rf "$VENDOR_DIR"' EXIT
+rm -rf "$VENDOR_DIR"
+echo "== vendor materialize"
+cargo vendor --locked --versioned-dirs "$VENDOR_DIR" --manifest-path agent/native/crate/Cargo.toml >/dev/null
+
 for arch in x86_64 aarch64; do
   echo "== build $arch-unknown-linux-musl"
-  cargo zigbuild --locked --release --target "$arch-unknown-linux-musl" --manifest-path agent/native/crate/Cargo.toml
+  cargo zigbuild --locked --release --target "$arch-unknown-linux-musl" --manifest-path agent/native/crate/Cargo.toml \
+    --config 'source.crates-io.replace-with="vendored-sources"' \
+    --config 'source.vendored-sources.directory="agent/native/crate/vendor"'
   cp "agent/native/crate/target/$arch-unknown-linux-musl/release/dsh-wsl-agent" "agent/native/linux-$arch/dsh-wsl-agent"
 done
 

@@ -3,7 +3,7 @@
 [English](ARCHITECTURE.md)
 
 本文件说明插件当前的实际架构与实现状态，涵盖各模块的功能职责及代码布局。
-有关设计权衡与被否决方案的历史推演，请参阅 [`CHANGELOG.md`](../CHANGELOG.md) 与 [`archive/engineering-record.zh.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md)。
+有关设计权衡与被否决方案的历史推演，请参阅 [`CHANGELOG.md`](../CHANGELOG.md) 与 Git 历史记录。
 
 ## 这里的“provider”指什么
 
@@ -451,8 +451,6 @@ src/yaml-scan.ts             read-only YAML AST row scanners shared by the
 
 - [`CHANGELOG.md`](../CHANGELOG.md) 记录每次发布的版本变更，并在迁移段落明确指出此前已失效或变更的行为描述。
 - [`REQUIREMENTS.zh.md`](REQUIREMENTS.zh.md) 是面向维护者的需求追踪矩阵（中文，随 npm 包发布）：为每项成文的行为承诺分配编号，记录其规范来源与验证方式，并跟踪待完成事项。
-- [`archive/engineering-record.zh.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md) 收录完整的中文工程调试记录，记载各阶段的实测契约、排查过程与当时结论。
-- [`archive/README.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/README.md) 为归档目录提供英文索引，供非中文读者检索目录结构（正文记录为中文）。
 - [`docs/README.zh.md`](README.zh.md) 与 [`README.md`](../README.md) 反映插件当前的最新状态。
 
 ## 诊断

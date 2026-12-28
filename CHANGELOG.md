@@ -18,6 +18,7 @@ were part of the record.
 
 ### Fixed
 
+- **Shared-policy Layer B placeholder roots normalize on the WSL shell and filesystem planes.** `effectiveWritableRoots()` now maps a same-distro Windows remote-workspace placeholder in `additionalWritableRoots` through its authoritative marker before resolution, so the duplicate workspace root is dropped instead of failing the command with `SANDBOX_INVALID_ROOT` and a different same-distro placeholder becomes its Linux extra root. `wsl-shell` and `wsl-fs` accept and forward `remoteWorkspaceStore` (including the routed filesystem backend), `sandbox-provider` reuses the same normalization, and ordinary Windows paths, foreign-distro placeholders and broken markers still fail closed.
 - **The remote-workspace health summary reports bound tools correctly on DSH 0.4.** `remoteWorkspaceHealth()` still checked the legacy `toolExecHosts` service, which upstream renamed to `execHostPolicy`, so the panel showed "Bound tools: unavailable" even while bound tools worked. It now checks `execHostPolicy` (`currentHost`, `setAllowedHosts`, `setCurrentHost`) directly.
 
 ### Removed

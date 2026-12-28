@@ -26,7 +26,7 @@ import { masksInterop, SocketIsolationError, socketMasksFor as resolveSocketMask
 import type { Context } from "@deepseek-ai/cordis";
 import type { FileSystem, FsDeleteOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsErrorCode, FsInfo, FsMoveOutcome, FsPathInfo, FsTarget, FsVersion, FsWriteBytesOutcome, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
 import type { ConfinedSandboxMode, SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
-import { ProviderRuntimeBook, distroHome, effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted, wslWritableRoots, SessionEndWatch } from "./provider-common.js";
+import { ProviderRuntimeBook, distroHome, effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveExecHostDistro, resolveOperationDistro, sessionRuntimeWanted, wslWritableRoots, SessionEndWatch } from "./provider-common.js";
 
 type PatchHunks = Parameters<FileSystem["patchText"]>[1];
 type MoveFileOptions = Parameters<FileSystem["moveFile"]>[2];
@@ -67,6 +67,8 @@ interface WslFileSystemConfig {
    * exactly that list instead, and an empty list grants nothing extra there.
    */
   writableRootsByDistro?: Record<string, string[]>;
+  /** Official remote-workspace placeholder store; empty selects the default store. */
+  remoteWorkspaceStore?: string;
   /** Whether paths leaving the distro are refused. */
   restrictToDistro: boolean;
   /** The in-distro watch scan depth bound. */
@@ -200,6 +202,14 @@ export class WslFileSystem extends LocalFileSystem {
      * its write still see one mount table in every distro.
      */
     writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
+    /**
+     * Official remote-workspace placeholder store, the same path as
+     * `wsl-shell` / `fs-routing`. Empty selects the default store. A shared
+     * policy `additionalWritableRoots` entry naming a same-distro Layer B
+     * placeholder is normalized through its marker to the Linux path before
+     * resolution; every other Windows path still fails closed.
+     */
+    remoteWorkspaceStore: z.string().default(""),
     /**
      * Refuse any path that leaves the pinned distro. A WSL filesystem is a
      * whole-Linux view whose `/mnt/c` also reaches the Windows disk, so without
@@ -429,6 +439,8 @@ export class WslFileSystem extends LocalFileSystem {
       distro,
       home,
       wslPath: config.wslPath,
+      remoteWorkspaceStore: config.remoteWorkspaceStore,
+      resolveHostDistro: (host) => resolveExecHostDistro(this.ctx, host),
       run: this.writableRootsProbe,
       check,
     });

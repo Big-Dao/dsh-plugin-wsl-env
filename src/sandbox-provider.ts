@@ -58,9 +58,8 @@ import { distroOfUnc } from "./distro-route.js";
 import { validateDenyReadsConfig } from "./deny-reads.js";
 import { isGitProgram } from "./git-route.js";
 import { isPosixAbsolute, posixToUnc } from "./paths.js";
-import { distroFromWslHandle } from "./remote-terminal.js";
 import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
-import { effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots } from "./provider-common.js";
+import { effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveExecHostDistro } from "./provider-common.js";
 import { masksInterop, SOCKET_ISOLATION_VALUES, SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import { registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
 import { linuxHomePath, runCapture } from "./wsl.js";
@@ -211,19 +210,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
   }
 
   private resolveDistroFromHost(hostId: string): string {
-    try {
-      const registry = this.routeContext.get?.("execHosts") as {
-        get?: (handle: string) => { displayName?: unknown } | undefined;
-        list?: () => Array<{ handle?: unknown; displayName?: unknown }>;
-      } | undefined;
-      const entry = registry?.get?.(hostId)
-        ?? registry?.list?.().find((candidate) => String(candidate.handle) === hostId);
-      const display = typeof entry?.displayName === "string" ? entry.displayName.trim() : "";
-      if (display.length > 0 && !/\s/u.test(display)) return display;
-    } catch {
-      // Fall through to the default handle suffix convention.
-    }
-    return distroFromWslHandle(hostId);
+    return resolveExecHostDistro(this.routeContext, hostId);
   }
 
   private resolveWorkspaceRoot(rawRoot: string): { distro: string; workspaceRoot: string } | undefined {
@@ -275,17 +262,9 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       );
     }
     signal?.throwIfAborted();
-    const mappedAdditional = policy.additionalWritableRoots?.map((root) => {
-      const mapped = this.resolveWorkspaceRoot(root);
-      if (mapped !== undefined && mapped.distro.toLowerCase() === distro.toLowerCase()) {
-        return mapped.workspaceRoot;
-      }
-      return root;
-    });
     const effectivePolicy: SandboxPolicy = {
       ...policy,
       workspaceRoot,
-      ...(mappedAdditional === undefined ? {} : { additionalWritableRoots: mappedAdditional }),
     };
     const writableRoots = await this.writableRootsFor(distro, effectivePolicy, signal);
     const socketMasks = await this.socketMasksFor(distro, effectivePolicy.mode, signal);
@@ -370,6 +349,8 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       distro,
       home,
       wslPath: this.config.wslPath,
+      remoteWorkspaceStore: this.config.remoteWorkspaceStore,
+      resolveHostDistro: (host) => this.resolveDistroFromHost(host),
       ...(signal === undefined ? {} : { signal }),
       run: (rootArgv) => this.runProbe(rootArgv),
     });

@@ -5,6 +5,11 @@
  *   node test/writable-roots.test.mjs
  */
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SandboxInvalidRootError } from "@deepseek-ai/dsh-sandbox";
+import { effectiveWritableRoots, normalizePolicyWritableRoots } from "../lib/provider-common.js";
 import { WritableRootError, ensureWritableRoots, resetWritableRootsChecks, resolveWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsCheckArgv, writableRootsForDistro } from "../lib/writable-roots.js";
 
 const HOME = "/home/andy";
@@ -207,6 +212,104 @@ await check("the constructor check accepts distro spelling and rejects host spel
   assert.throws(() => validateWritableRootsConfig(["relative"]), /absolute Linux path/);
   assert.throws(() => validateWritableRootsConfig(["~other/.cache"]), /~/);
   assert.throws(() => validateWritableRootsConfig([""]), /non-empty/u);
+});
+
+await check("a same-distro Layer B Windows placeholder grant normalizes to its Linux path", () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const options = {
+    distro: "Ubuntu",
+    resolveHostDistro: () => "ubuntu",
+    mapPlaceholder: (/** @type {string} */ root) => root === placeholder ? { host: "wsl-ubuntu", remotePath: WORKSPACE } : undefined,
+  };
+  assert.deepEqual(normalizePolicyWritableRoots([placeholder], options), [WORKSPACE], "same-distro placeholder uses its Linux remote path");
+  assert.deepEqual(
+    resolveWritableRoots({ policy: normalizePolicyWritableRoots([placeholder], options), home: HOME, distro: "Ubuntu", workspaceRoot: WORKSPACE }),
+    [],
+    "the normalized path equals the workspace and adds no second bind",
+  );
+});
+
+await check("other-world, unmapped and broken markers stay unchanged and fail closed", () => {
+  const windows = "C:\\Users\\you\\proj";
+  const foreign = "C:\\Users\\you\\store\\fedcba0987654321\\proj";
+  const broken = "C:\\Users\\you\\store\\0000000000000000\\proj";
+  const options = {
+    distro: "ubuntu",
+    resolveHostDistro: (/** @type {string} */ host) => host === "wsl-debian" ? "debian" : "ubuntu",
+    mapPlaceholder: (/** @type {string} */ root) => {
+      if (root === foreign) return { host: "wsl-debian", remotePath: WORKSPACE };
+      if (root === broken) throw new Error("remote workspace marker is missing");
+      return undefined;
+    },
+  };
+  const normalized = normalizePolicyWritableRoots([windows, foreign, broken], options);
+  assert.deepEqual(normalized, [windows, foreign, broken], "only an authoritative same-distro mapping replaces the raw spelling");
+  for (const policy of normalized) {
+    assert.throws(
+      () => resolveWritableRoots({ policy: [policy], home: HOME, distro: "ubuntu", workspaceRoot: WORKSPACE }),
+      (error) => error instanceof WritableRootError && error.reason.includes("Windows-path extra directory"),
+    );
+  }
+});
+
+await check("effectiveWritableRoots normalizes before resolving and still refuses an extra drive path", async () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const base = {
+    distro: "ubuntu",
+    home: HOME,
+    wslPath: "wsl.exe",
+    check: false,
+    resolveHostDistro: () => "ubuntu",
+    mapRemotePlaceholder: (/** @type {string} */ root) => root === placeholder ? { host: "wsl-ubuntu", remotePath: WORKSPACE } : undefined,
+  };
+  assert.deepEqual(
+    await effectiveWritableRoots({
+      ...base,
+      policy: { mode: "workspace-write", workspaceRoot: WORKSPACE, additionalWritableRoots: [placeholder] },
+    }),
+    [],
+    "the same-workspace placeholder disappears after normalization and de-duplication",
+  );
+  await assert.rejects(
+    () => effectiveWritableRoots({
+      ...base,
+      policy: { mode: "workspace-write", workspaceRoot: WORKSPACE, additionalWritableRoots: [placeholder, "C:\\extra"] },
+    }),
+    (error) => error instanceof SandboxInvalidRootError,
+    "an ordinary Windows path is not normalized and remains fail-closed",
+  );
+});
+
+await check("real remote-workspace markers map placeholder policy roots through the configured store", async () => {
+  const store = mkdtempSync(join(tmpdir(), "dsh-writable-roots-store-"));
+  try {
+    const placeholder = join(store, "0123456789abcdef", "proj");
+    const cachePlaceholder = join(store, "fedcba0987654321", "cache");
+    mkdirSync(placeholder, { recursive: true });
+    mkdirSync(cachePlaceholder, { recursive: true });
+    writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: WORKSPACE, directory: "proj" }));
+    writeFileSync(join(store, "fedcba0987654321.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/andy/cache", directory: "cache" }));
+    /** @type {Parameters<typeof effectiveWritableRoots>[0]} */
+    const input = {
+      distro: "ubuntu",
+      home: HOME,
+      wslPath: "wsl.exe",
+      check: false,
+      remoteWorkspaceStore: store,
+      policy: {
+        mode: "workspace-write",
+        workspaceRoot: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj",
+        additionalWritableRoots: [placeholder, cachePlaceholder],
+      },
+    };
+    assert.deepEqual(
+      await effectiveWritableRoots(input),
+      ["/home/andy/cache"],
+      "the same-workspace placeholder is dropped while another same-distro placeholder becomes its Linux extra root",
+    );
+  } finally {
+    rmSync(store, { recursive: true, force: true });
+  }
 });
 
 console.log(`\n${passed} checks passed`);

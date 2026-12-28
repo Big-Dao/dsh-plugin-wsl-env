@@ -54,6 +54,8 @@ interface WslShellExecutorConfig {
      * exactly that list instead, and an empty list grants nothing extra there.
      */
     writableRootsByDistro?: Record<string, string[]>;
+    /** Official remote-workspace placeholder store; empty selects the default store. */
+    remoteWorkspaceStore?: string;
     /** The interop stance; `visible` or unset leaves `/mnt` untouched. */
     interopVisibility?: "visible" | "masked" | "disabled";
     /** The volatile default workdir. */
@@ -272,6 +274,14 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          */
         writableRootsByDistro: Schema<Record<string, string[]>>;
         /**
+         * Official remote-workspace placeholder store, the same path as
+         * `fs-routing` / `sandbox-wsl`. Empty selects the default store. A shared
+         * policy `additionalWritableRoots` entry naming a same-distro Layer B
+         * placeholder is normalized through its marker to the Linux path before
+         * resolution; every other Windows path still fails closed.
+         */
+        remoteWorkspaceStore: z<string, string, "defined">;
+        /**
          * Default workdir for a request that names none; accepts `/home/andy/proj`,
          * a UNC path, or `C:\...`. Empty — the default — means the distro user's
          * home, resolved inside the distro.
@@ -443,6 +453,14 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          * Default empty: every distro uses `writableRoots`.
          */
         writableRootsByDistro: Schema<Record<string, string[]>>;
+        /**
+         * Official remote-workspace placeholder store, the same path as
+         * `fs-routing` / `sandbox-wsl`. Empty selects the default store. A shared
+         * policy `additionalWritableRoots` entry naming a same-distro Layer B
+         * placeholder is normalized through its marker to the Linux path before
+         * resolution; every other Windows path still fails closed.
+         */
+        remoteWorkspaceStore: z<string, string, "defined">;
         /**
          * Default workdir for a request that names none; accepts `/home/andy/proj`,
          * a UNC path, or `C:\...`. Empty — the default — means the distro user's

@@ -50,6 +50,8 @@ interface WslFileSystemConfig {
      * exactly that list instead, and an empty list grants nothing extra there.
      */
     writableRootsByDistro?: Record<string, string[]>;
+    /** Official remote-workspace placeholder store; empty selects the default store. */
+    remoteWorkspaceStore?: string;
     /** Whether paths leaving the distro are refused. */
     restrictToDistro: boolean;
     /** The in-distro watch scan depth bound. */
@@ -182,6 +184,14 @@ export declare class WslFileSystem extends LocalFileSystem {
          */
         writableRootsByDistro: Schema<Record<string, string[]>>;
         /**
+         * Official remote-workspace placeholder store, the same path as
+         * `wsl-shell` / `fs-routing`. Empty selects the default store. A shared
+         * policy `additionalWritableRoots` entry naming a same-distro Layer B
+         * placeholder is normalized through its marker to the Linux path before
+         * resolution; every other Windows path still fails closed.
+         */
+        remoteWorkspaceStore: z<string, string, "defined">;
+        /**
          * Refuse any path that leaves the pinned distro. A WSL filesystem is a
          * whole-Linux view whose `/mnt/c` also reaches the Windows disk, so without
          * this the backend would silently widen the session far beyond the
@@ -294,6 +304,14 @@ export declare class WslFileSystem extends LocalFileSystem {
          * its write still see one mount table in every distro.
          */
         writableRootsByDistro: Schema<Record<string, string[]>>;
+        /**
+         * Official remote-workspace placeholder store, the same path as
+         * `wsl-shell` / `fs-routing`. Empty selects the default store. A shared
+         * policy `additionalWritableRoots` entry naming a same-distro Layer B
+         * placeholder is normalized through its marker to the Linux path before
+         * resolution; every other Windows path still fails closed.
+         */
+        remoteWorkspaceStore: z<string, string, "defined">;
         /**
          * Refuse any path that leaves the pinned distro. A WSL filesystem is a
          * whole-Linux view whose `/mnt/c` also reaches the Windows disk, so without

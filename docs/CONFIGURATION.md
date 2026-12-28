@@ -208,6 +208,7 @@ config as described above).
 | `networkIsolation` | `inherit` | Network namespace policy for confined commands: `inherit` (share the distro network stack) or `none` (pass `--unshare-net` to `bwrap`, leaving loopback only). Applied identically across resident, one-shot fallback, and session-runtime profiles; with `sessionSandbox` active, `none` derives its own session runtime. Inert under `danger-full-access` and `sandbox: false`. While Windows interop stays reachable, `enforcement` remains `partial`. |
 | `denyReads` | `[]` | Distro paths hidden from a confined session (`~` allowed). Commands see an empty read-only directory or a file whose content cannot be read — a plane that takes `interopVisibility: masked` plus `socketIsolation: strict` as its precondition, so under the default configuration only the direct read is stopped; the read and list tools report `FS_READ_DENIED` for a listed path, and the search tool refuses a search whose target is one. The listed paths have to lie on the distro's own file system; a path on the Windows drive is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
 | `writableRoots` | `[]` | Extra distro directories granted read-write under `workspace-write` (`~` allowed), for toolchain caches and the like. A linked worktree's shared Git directory is granted automatically by the `wsl-worktree-grants` row since 2026-12-01 (mirroring upstream `sandbox-policy-git`); manual entries still work. Each entry must be an existing physical directory; entries already inside the workspace, `/tmp` or `/dev/shm`, or nested inside another grant, are ignored. Put the same list on `wsl-fs`. On a multi-distro machine, `writableRootsByDistro` overrides this list per distro (an empty list grants that distro nothing extra); write the same mapping on `wsl-fs` and `sandbox-wsl`. Before adding its automatic grant, `wsl-worktree-grants` checks these row-level grants too: when an existing `writableRoots` entry already covers the shared Git directory, it adds nothing, because the session could then forge the worktree pointers through that existing writable root. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
+| `remoteWorkspaceStore` | `''` (shipped) | Official remote-workspace placeholder store, the same path as `fs-routing` / `sandbox-wsl`; empty selects the default store. Used only to normalize a shared-policy `additionalWritableRoots` entry that names a same-distro Layer B Windows placeholder through its marker into the Linux path; ordinary Windows paths, another distro's placeholder and a broken marker still fail closed. |
 | `cwd` | `''` | Default workdir. Empty uses the distro user's home. |
 | `timeoutMs` / `maxTimeoutMs` | `120000` / `600000` (shipped) | Default per-call timeout and the maximum timeout a call may request. |
 | `wslPath` | `wsl.exe` | Path to `wsl.exe`. |
@@ -226,6 +227,7 @@ config as described above).
 | `socketIsolation` | `off` | Same stance as on `wsl-shell`; the confined write resident and its session runtime use it. Keep the command, write and routing rows equal. See [Socket isolation](#socket-isolation). |
 | `denyReads` | `[]` | Distro paths hidden from this row's file tools (`~` allowed). The read and list tools report `FS_READ_DENIED` for a listed path and the mutation tools refuse it too; `listDir` omits listed children. The confined write resident carries the same masks, so it shares the command plane's mount table. An entry on a case-insensitive file system (a Windows drive, say) is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
 | `writableRoots` | `[]` | Same key and rules as on `wsl-shell`. Confined writes and commands must see one mount table, so configure the same list on both rows; the per-distro `writableRootsByDistro` mapping must also stay identical across `wsl-shell`, this row and `sandbox-wsl`. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
+| `remoteWorkspaceStore` | `''` (shipped) | Same official remote-workspace placeholder store as `wsl-shell`. Normalizes a same-distro Layer B Windows placeholder writable root in the shared policy into its Linux path; every other Windows path still fails closed. |
 | `cwd` | `''` | Base directory for relative paths. Empty uses the distro user's home. |
 | `watchMaxDepth` | `0` | Watch the full tree. A positive depth uses bounded polling and can miss changes below the bound until a change above it triggers the callback. |
 | `wslPath` | `wsl.exe` | Path to `wsl.exe`. |
@@ -273,8 +275,10 @@ Rules:
   explicit narrowing of the sandbox, not a way to turn it off; `enforcement`
   stays `partial`.
 - The shared `sandboxPolicy.additionalWritableRoots` is honored too (same-distro
-  UNC or Linux spelling), but it applies to the whole profile. When the same
-  profile also serves Windows sessions, prefer the plugin key above.
+  UNC or Linux spelling); a same-distro Layer B Windows placeholder path is
+  normalized to its Linux path through the `remoteWorkspaceStore` marker. The
+  shared policy applies to the whole profile; when the same profile also
+  serves Windows sessions, prefer the plugin key above.
 
 **Per-distro overrides (`writableRootsByDistro`).** The `writableRoots` list
 above is shared: every distro without its own entry uses it. On a machine with

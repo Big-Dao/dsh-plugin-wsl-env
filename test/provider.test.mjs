@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { configureAgentBackend } from "../lib/native-agent.js";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 as pathWin32 } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
@@ -212,10 +212,10 @@ const spawnView = (executor) => /** @type {OneShotSeam} */ (/** @type {unknown} 
 
 /**
  * A filesystem provider over a fake substrate; the agent never spawns.
- * @param {{ sandbox?: boolean, restrictToDistro?: boolean, sessionSandbox?: boolean | "auto", distro?: string, policy?: { mode: "read-only"|"workspace-write"|"danger-full-access", workspaceRoot: string }, wslPath?: string, writableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled" }} [options] - the provider switches, the distro mode, the policy the fake resolves, an optional `wslPath` for the home and default-distro probes, root grants, the socket stance, the deny list and the interop stance.
+ * @param {{ sandbox?: boolean, restrictToDistro?: boolean, sessionSandbox?: boolean | "auto", distro?: string, policy?: { mode: "read-only"|"workspace-write"|"danger-full-access", workspaceRoot: string }, wslPath?: string, writableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", remoteWorkspaceStore?: string }} [options] - the provider switches, the distro mode, the policy the fake resolves, an optional `wslPath` for the home and default-distro probes, root grants, the socket stance, the deny list, the interop stance and the remote-workspace placeholder store.
  * @returns {{ fs: WslFileSystem, substrate: MockSubstrate, ctx: Context }} the provider, its scripted substrate and its context.
  */
-function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, policy, sessionSandbox = false, wslPath, writableRoots, socketIsolation, denyReads, interopVisibility } = {}) {
+function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, policy, sessionSandbox = false, wslPath, writableRoots, socketIsolation, denyReads, interopVisibility, remoteWorkspaceStore } = {}) {
   // The unit suite must never resolve the packaged native binary: no wsl.exe.
   configureAgentBackend("shell");
   const resolved = policy ?? { mode: "workspace-write", workspaceRoot: WORKSPACE };
@@ -231,6 +231,7 @@ function makeFs({ sandbox = true, restrictToDistro = true, distro = DISTRO, poli
     ...(socketIsolation === undefined ? {} : { socketIsolation }),
     ...(denyReads === undefined ? {} : { denyReads }),
     ...(interopVisibility === undefined ? {} : { interopVisibility }),
+    ...(remoteWorkspaceStore === undefined ? {} : { remoteWorkspaceStore }),
   }));
   /** @type {MockSubstrate} */
   const substrate = {
@@ -266,10 +267,10 @@ const recordingLogger = () => {
 
 /**
  * An executor whose agent and confinement are fakes at the seam.
- * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", viaAgent?: boolean, logger?: unknown, forwardEnv?: string[] }} [options] - the executor switches, distro mode, root grants, socket stance, network stance, the deny list, the interop stance, whether commands go through the resident, a logger to install before the row constructs, and the host names to forward.
+ * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", viaAgent?: boolean, logger?: unknown, forwardEnv?: string[], remoteWorkspaceStore?: string }} [options] - the executor switches, distro mode, root grants, socket stance, network stance, the deny list, the interop stance, whether commands go through the resident, a logger to install before the row constructs, the host names to forward and the remote-workspace placeholder store.
  * @returns {{ executor: WslShellExecutor, agent: ScriptedAgent, agentCalls: AgentFrame[], ctx: Context }} the executor, its scripted frame-runner, every frame it saw, and its context.
  */
-function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, networkIsolation, denyReads, interopVisibility, viaAgent = true, logger, forwardEnv } = {}) {
+function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, networkIsolation, denyReads, interopVisibility, viaAgent = true, logger, forwardEnv, remoteWorkspaceStore } = {}) {
   const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, ...(additionalWritableRoots === undefined ? {} : { additionalWritableRoots }) };
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: policy.mode, resolve: () => policy });
@@ -287,6 +288,7 @@ function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO,
     ...(denyReads === undefined ? {} : { denyReads }),
     ...(interopVisibility === undefined ? {} : { interopVisibility }),
     ...(forwardEnv === undefined ? {} : { forwardEnv }),
+    ...(remoteWorkspaceStore === undefined ? {} : { remoteWorkspaceStore }),
   }));
   /** @type {AgentFrame[]} */
   const agentCalls = [];
@@ -391,6 +393,10 @@ check("fs-routing carries interopVisibility into its distro backend profile", ()
   const visible = new WslRoutingFileSystem(new Context(), WslRoutingFileSystem.Config({ interopVisibility: "visible" }));
   const visibleRouted = /** @type {{ distroConfig?: { maskWindowsDrive?: boolean } }} */ (/** @type {unknown} */ (visible));
   assert.equal(visibleRouted.distroConfig?.maskWindowsDrive, false, "visible interop leaves the routed distro backend unmasked");
+  const storeRouted = /** @type {{ distroConfig?: { remoteWorkspaceStore?: string } }} */ (/** @type {unknown} */ (
+    new WslRoutingFileSystem(new Context(), WslRoutingFileSystem.Config({ remoteWorkspaceStore: "/tmp/remote-store" }))
+  ));
+  assert.equal(storeRouted.distroConfig?.remoteWorkspaceStore, "/tmp/remote-store", "the routed distro backend inherits the configured placeholder store");
 });
 
 check("the real agentSubstrate wiring builds over the shared agent and keeps stage-two routing", async () => {
@@ -1816,6 +1822,24 @@ check("the fence check resolves the roots without running the physical probe", a
   assert.equal(fresh.displayPath, "/home/andy/.npm/a.tgz", "the fence accepts the grant; the probe belongs to the write that binds it");
 });
 
+check("a shared-policy Layer B placeholder root normalizes through the filesystem's remote store", async () => {
+  const store = mkdtempSync(join(tmpdir(), "dsh-wsl-fs-placeholder-"));
+  try {
+    const placeholder = join(store, "0123456789abcdef", "proj");
+    mkdirSync(placeholder, { recursive: true });
+    writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/andy/proj", directory: "proj" }));
+    const { fs } = makeFs({ remoteWorkspaceStore: store });
+    const roots = await fs.writableRootsFor(DISTRO, {
+      mode: "workspace-write",
+      workspaceRoot: WORKSPACE,
+      additionalWritableRoots: [placeholder],
+    }, false);
+    assert.deepEqual(roots, [], "the placeholder maps to the workspace itself and adds no writable root");
+  } finally {
+    rmSync(store, { recursive: true, force: true });
+  }
+});
+
 check("peerError preserves the coded dialect and downgrades agent loss to I/O", () => {
   const { fs } = makeFs();
   const coded = fs.peerError(new FsCodedError("cannot write \"/x\": stale", "FS_STALE_VERSION"));
@@ -2167,6 +2191,32 @@ check("a root inside the workspace is already writable and is not bound again", 
   }));
   const roots = /** @type {{ writableRootsCalls: Array<string[] | undefined> }} */ (/** @type {unknown} */ (executor.sandbox)).writableRootsCalls;
   assert.deepEqual(roots.at(-1), [], "the workspace grant already covers it");
+});
+
+check("a shared-policy Layer B placeholder root normalizes through the shell's remote store", async () => {
+  const store = mkdtempSync(join(tmpdir(), "dsh-wsl-shell-placeholder-"));
+  try {
+    const placeholder = join(store, "0123456789abcdef", "proj");
+    mkdirSync(placeholder, { recursive: true });
+    writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/andy/proj", directory: "proj" }));
+    const { executor } = makeExecutor({ remoteWorkspaceStore: store });
+    executor.resolvedDistro = DISTRO;
+    executor.resolvedHome = "/home/andy";
+    executor.writableRootsProbe = async () => {
+      throw new Error("the normalized root is redundant with the workspace and needs no probe");
+    };
+    const execution = await executor.execute(spec({
+      command: "echo hi",
+      workdir: WORKSPACE,
+      timeoutMs: 5000,
+      sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE, additionalWritableRoots: [placeholder] },
+    }));
+    await execution.result();
+    const roots = /** @type {{ writableRootsCalls: Array<string[] | undefined> }} */ (/** @type {unknown} */ (executor.sandbox)).writableRootsCalls;
+    assert.deepEqual(roots.at(-1), [], "the placeholder maps to the workspace itself and adds no bind");
+  } finally {
+    rmSync(store, { recursive: true, force: true });
+  }
 });
 
 check("sessionSandbox refuses with the preflight remedy before acquiring", async () => {

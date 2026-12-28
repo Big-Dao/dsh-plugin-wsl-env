@@ -741,6 +741,10 @@
                   # 发行版自己的文件系统上。命令面要同时设 interopVisibility: masked 与
                   # socketIsolation: strict 才成立，见 CONFIGURATION「Hidden paths (denyReads)」。默认空。
                   # denyReads: ['~/.ssh', '~/.aws']
+                  # 官方远程工作区占位仓库（与 client-ui-exec-host.workspaces 同路径）；
+                  # 空值使用默认位置。用于把共享策略中指向同一发行版的 Layer B 占位授权
+                  # 归一化为 Linux 路径；其他 Windows 路径仍失败关闭。
+                  remoteWorkspaceStore: ''
               - id: wsl-fs
                 name: 'dsh-plugin-wsl-env/fs'
                 config:
@@ -759,6 +763,8 @@
                   # 发行版自己的文件系统上。命令面要同时设 interopVisibility: masked 与
                   # socketIsolation: strict 才成立，见 CONFIGURATION「Hidden paths (denyReads)」。默认空。
                   # denyReads: ['~/.ssh', '~/.aws']
+                  # 与 wsl-shell 使用同一官方远程工作区占位仓库。
+                  remoteWorkspaceStore: ''
               - id: persona
                 name: '@deepseek-ai/dsh-persona'
                 config:

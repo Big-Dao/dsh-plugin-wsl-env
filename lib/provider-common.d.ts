@@ -2,6 +2,7 @@ import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import type { Context } from "@deepseek-ai/cordis";
 import type { SessionRuntimeEntry } from "./session-runtime.js";
 import { type DenyMasks, type DenySkipped } from "./deny-reads.js";
+import { type RemoteWorkspaceFileLocation } from "./remote-workspace-files.js";
 /**
  * How long a session runtime must have been quiet before the sweep may end
  * the session of one that no live agent holds any more. The same window the
@@ -40,6 +41,42 @@ export declare function distroHome(owner: DistroHomeOwner, distro: string): Prom
  * rather than keeping Windows spellings that can never match a distro target.
  */
 export declare function wslWritableRoots(policy: SandboxExecutionPolicy, distro: string, linuxExtraRoots: readonly string[]): string[];
+/** The fields of a mapped remote-workspace placeholder that policy-root normalization needs. */
+export type PolicyPlaceholderMapping = Pick<RemoteWorkspaceFileLocation, "host" | "remotePath">;
+/** Options for {@link normalizePolicyWritableRoots}. */
+export interface NormalizePolicyWritableRootsOptions {
+    /** The distro the command runs in. */
+    distro: string;
+    /** Official remote-workspace placeholder store; empty selects the default store. */
+    remoteWorkspaceStore?: string | undefined;
+    /** Resolve an execution-host handle to its distro name; defaults to the `wsl-<distro>` handle suffix. */
+    resolveHostDistro?: ((host: string) => string | undefined) | undefined;
+    /** Test seam: map one local placeholder path; defaults to the remote-workspace marker lookup. */
+    mapPlaceholder?: ((root: string) => PolicyPlaceholderMapping | undefined) | undefined;
+}
+/**
+ * Resolve one execution-host handle to the distro that runs it. The registry's
+ * display name wins when it names a distro directly; otherwise the default
+ * `wsl-<distro>` handle convention applies.
+ *
+ * @param ctx - the composition context carrying the optional `execHosts` registry.
+ * @param hostId - the execution-host handle.
+ * @returns the distro name, or an empty string when the handle names no WSL distro.
+ */
+export declare function resolveExecHostDistro(ctx: unknown, hostId: string): string;
+/**
+ * Normalize the shared policy's `additionalWritableRoots` before they reach
+ * {@link resolveWritableRoots}. A Layer B Windows placeholder path is a valid
+ * grant only when its authoritative remote-workspace marker maps it to a path
+ * in the SAME distro: then the Linux path is the real grant. Everything else
+ * (an ordinary drive path, another distro's placeholder, a missing or broken
+ * marker) is returned unchanged so the resolver fails closed as before.
+ *
+ * @param roots - the policy's raw `additionalWritableRoots`.
+ * @param options - the distro, placeholder store and optional test seams.
+ * @returns the roots with same-distro placeholder paths replaced by Linux paths.
+ */
+export declare function normalizePolicyWritableRoots(roots: readonly string[] | undefined, options: NormalizePolicyWritableRootsOptions): string[];
 /**
  * Resolve configured and policy-provided roots for one distro, then verify
  * their physical directories before they are bound into a confinement profile.
@@ -49,6 +86,12 @@ export declare function effectiveWritableRoots(input: {
     /** Per-distro overrides of `configured`; see `writableRootsForDistro`. */
     configuredByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
     policy?: SandboxExecutionPolicy | undefined;
+    /** Official remote-workspace placeholder store; empty selects the default store. */
+    remoteWorkspaceStore?: string | undefined;
+    /** Resolves one execution-host handle to its distro name. */
+    resolveHostDistro?: ((host: string) => string | undefined) | undefined;
+    /** Test seam: placeholder mapper; see {@link normalizePolicyWritableRoots}. */
+    mapRemotePlaceholder?: ((root: string) => PolicyPlaceholderMapping | undefined) | undefined;
     distro: string;
     home: string;
     wslPath: string;

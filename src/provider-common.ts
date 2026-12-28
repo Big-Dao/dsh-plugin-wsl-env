@@ -8,6 +8,8 @@ import { distroOfUnc, isDefaultDistro, pinnedDistro } from "./distro-route.js";
 import { linuxHomePath } from "./wsl.js";
 import { DenyReadError, DenyReadsProbeError, EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, type DenyMasks, type DenySkipped } from "./deny-reads.js";
 import { WritableRootError, ensureWritableRoots, resolveWritableRoots } from "./writable-roots.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
+import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore, type RemoteWorkspaceFileLocation } from "./remote-workspace-files.js";
 
 const AUTO_SCOPE_RECHECK_MS = 60_000;
 
@@ -96,6 +98,82 @@ export function wslWritableRoots(policy: SandboxExecutionPolicy, distro: string,
   return [...roots];
 }
 
+/** The fields of a mapped remote-workspace placeholder that policy-root normalization needs. */
+export type PolicyPlaceholderMapping = Pick<RemoteWorkspaceFileLocation, "host" | "remotePath">;
+
+/** Options for {@link normalizePolicyWritableRoots}. */
+export interface NormalizePolicyWritableRootsOptions {
+  /** The distro the command runs in. */
+  distro: string;
+  /** Official remote-workspace placeholder store; empty selects the default store. */
+  remoteWorkspaceStore?: string | undefined;
+  /** Resolve an execution-host handle to its distro name; defaults to the `wsl-<distro>` handle suffix. */
+  resolveHostDistro?: ((host: string) => string | undefined) | undefined;
+  /** Test seam: map one local placeholder path; defaults to the remote-workspace marker lookup. */
+  mapPlaceholder?: ((root: string) => PolicyPlaceholderMapping | undefined) | undefined;
+}
+
+/**
+ * Resolve one execution-host handle to the distro that runs it. The registry's
+ * display name wins when it names a distro directly; otherwise the default
+ * `wsl-<distro>` handle convention applies.
+ *
+ * @param ctx - the composition context carrying the optional `execHosts` registry.
+ * @param hostId - the execution-host handle.
+ * @returns the distro name, or an empty string when the handle names no WSL distro.
+ */
+export function resolveExecHostDistro(ctx: unknown, hostId: string): string {
+  try {
+    const registry = (ctx as { get?: (name: string) => unknown } | undefined)?.get?.("execHosts") as {
+      get?: (handle: string) => { displayName?: unknown } | undefined;
+      list?: () => Array<{ handle?: unknown; displayName?: unknown }>;
+    } | undefined;
+    const entry = registry?.get?.(hostId)
+      ?? registry?.list?.().find((candidate) => String(candidate.handle) === hostId);
+    const display = typeof entry?.displayName === "string" ? entry.displayName.trim() : "";
+    if (display.length > 0 && !/\s/u.test(display)) return display;
+  } catch {
+    // Fall through to the default handle convention.
+  }
+  return distroFromWslHandle(hostId);
+}
+
+/**
+ * Normalize the shared policy's `additionalWritableRoots` before they reach
+ * {@link resolveWritableRoots}. A Layer B Windows placeholder path is a valid
+ * grant only when its authoritative remote-workspace marker maps it to a path
+ * in the SAME distro: then the Linux path is the real grant. Everything else
+ * (an ordinary drive path, another distro's placeholder, a missing or broken
+ * marker) is returned unchanged so the resolver fails closed as before.
+ *
+ * @param roots - the policy's raw `additionalWritableRoots`.
+ * @param options - the distro, placeholder store and optional test seams.
+ * @returns the roots with same-distro placeholder paths replaced by Linux paths.
+ */
+export function normalizePolicyWritableRoots(
+  roots: readonly string[] | undefined,
+  options: NormalizePolicyWritableRootsOptions,
+): string[] {
+  if (roots === undefined || roots.length === 0) return [];
+  const store = resolveRemoteWorkspaceStore(options.remoteWorkspaceStore);
+  const mapPlaceholder = options.mapPlaceholder
+    ?? ((root: string) => mapRemoteWorkspaceLocalPathSync(store, root));
+  const distro = options.distro.toLowerCase();
+  return roots.map((root) => {
+    if (typeof root !== "string" || root.length === 0) return root;
+    try {
+      const mapped = mapPlaceholder(root);
+      if (mapped === undefined) return root;
+      const hostDistro = (options.resolveHostDistro?.(mapped.host) ?? distroFromWslHandle(mapped.host)).trim();
+      if (hostDistro.length === 0 || hostDistro.toLowerCase() !== distro) return root;
+      return mapped.remotePath;
+    } catch {
+      // A broken marker is not a grant: let the strict resolver refuse the original spelling.
+      return root;
+    }
+  });
+}
+
 /**
  * Resolve configured and policy-provided roots for one distro, then verify
  * their physical directories before they are bound into a confinement profile.
@@ -105,6 +183,12 @@ export async function effectiveWritableRoots(input: {
   /** Per-distro overrides of `configured`; see `writableRootsForDistro`. */
   configuredByDistro?: Readonly<Record<string, readonly string[]>> | undefined;
   policy?: SandboxExecutionPolicy | undefined;
+  /** Official remote-workspace placeholder store; empty selects the default store. */
+  remoteWorkspaceStore?: string | undefined;
+  /** Resolves one execution-host handle to its distro name. */
+  resolveHostDistro?: ((host: string) => string | undefined) | undefined;
+  /** Test seam: placeholder mapper; see {@link normalizePolicyWritableRoots}. */
+  mapRemotePlaceholder?: ((root: string) => PolicyPlaceholderMapping | undefined) | undefined;
   distro: string;
   home: string;
   wslPath: string;
@@ -116,7 +200,12 @@ export async function effectiveWritableRoots(input: {
     const roots = resolveWritableRoots({
       configured: input.configured,
       configuredByDistro: input.configuredByDistro,
-      policy: input.policy?.additionalWritableRoots,
+      policy: normalizePolicyWritableRoots(input.policy?.additionalWritableRoots, {
+        distro: input.distro,
+        remoteWorkspaceStore: input.remoteWorkspaceStore,
+        resolveHostDistro: input.resolveHostDistro,
+        mapPlaceholder: input.mapRemotePlaceholder,
+      }),
       home: input.home,
       distro: input.distro,
       workspaceRoot: toLinuxPath(input.policy?.workspaceRoot ?? input.home),

@@ -22,7 +22,7 @@ import { defaultDistro, defaultShell, runCapture, shellArgs, workdirFailure, wsl
 import { registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsForDistro } from "./writable-roots.js";
 import { masksInterop, SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import { EMPTY_DENY_MASKS, validateDenyReadsConfig, type DenyMasks } from "./deny-reads.js";
-import { ProviderRuntimeBook, SessionEndWatch, configuredCwd, denyReadsCommandPlaneWarning, distroHome, effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveOperationDistro, sessionRuntimeWanted } from "./provider-common.js";
+import { ProviderRuntimeBook, SessionEndWatch, configuredCwd, denyReadsCommandPlaneWarning, distroHome, effectiveDenyMasks, effectiveMaskWindowsDrive, effectiveWritableRoots, resolveExecHostDistro, resolveOperationDistro, sessionRuntimeWanted } from "./provider-common.js";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ConfinedSandboxMode, SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
 import type { SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
@@ -131,6 +131,8 @@ interface WslShellExecutorConfig {
    * exactly that list instead, and an empty list grants nothing extra there.
    */
   writableRootsByDistro?: Record<string, string[]>;
+  /** Official remote-workspace placeholder store; empty selects the default store. */
+  remoteWorkspaceStore?: string;
   /** The interop stance; `visible` or unset leaves `/mnt` untouched. */
   interopVisibility?: "visible" | "masked" | "disabled";
   /** The volatile default workdir. */
@@ -356,6 +358,14 @@ export class WslShellExecutor
      * Default empty: every distro uses `writableRoots`.
      */
     writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
+    /**
+     * Official remote-workspace placeholder store, the same path as
+     * `fs-routing` / `sandbox-wsl`. Empty selects the default store. A shared
+     * policy `additionalWritableRoots` entry naming a same-distro Layer B
+     * placeholder is normalized through its marker to the Linux path before
+     * resolution; every other Windows path still fails closed.
+     */
+    remoteWorkspaceStore: z.string().default(""),
     /**
      * Default workdir for a request that names none; accepts `/home/andy/proj`,
      * a UNC path, or `C:\...`. Empty — the default — means the distro user's
@@ -1058,6 +1068,8 @@ export class WslShellExecutor
       distro,
       home,
       wslPath: config.wslPath,
+      remoteWorkspaceStore: config.remoteWorkspaceStore,
+      resolveHostDistro: (host) => resolveExecHostDistro(this.ctx, host),
       signal,
       run: this.writableRootsProbe,
     });

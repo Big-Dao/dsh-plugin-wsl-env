@@ -166,6 +166,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 | `networkIsolation` | `inherit` | 受限命令的网络命名空间策略：`inherit`（共享发行版网络栈）或 `none`（向 `bwrap` 传入 `--unshare-net`，沙箱内仅保留 loopback）。在按命令沙箱、一次性回退和会话 runtime 上行为一致；启用 `none` 且 `sessionSandbox` 激活时会按隔离网络派生独立 runtime；在 `danger-full-access` 或 `sandbox: false` 下不生效。若未关闭互操作，Windows 互操作进程仍拥有宿主网络，`enforcement` 仍为 `partial`。 |
 | `denyReads` | `[]` | 对受限会话隐藏的发行版路径（`~` 可用）。命令看到的是空的只读目录或读不出内容的文件——这一面以 `interopVisibility: masked` 加 `socketIsolation: strict` 为前提，默认配置下只挡得住直接读取；读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，搜索工具拒绝目标落在名单里的搜索。条目要落在发行版自己的文件系统上，Windows 盘上的路径会被拒绝。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
 | `writableRoots` | `[]` | `workspace-write` 下额外可写的发行版目录（`~` 可用），用于工具链缓存等。linked worktree 的共享 Git 目录自 2026-12-01 起由 `wsl-worktree-grants` 行自动授权（镜像上游 `sandbox-policy-git`），无需手工条目；手工条目仍有效。条目必须是已存在的物理目录；已在工作区、`/tmp`、`/dev/shm` 内或嵌套在另一条授权内的条目会被忽略。`wsl-fs` 上应配置同一列表。多发行版机器可用 `writableRootsByDistro` 按发行版覆盖（空列表表示该发行版不额外授权），同一映射也要写到 `wsl-fs` 与 `sandbox-wsl`。`wsl-worktree-grants` 在自动授权前会检查这些行级授权：若已有 `writableRoots` 覆盖共享 Git 目录，就不再添加授权，避免会话能通过既有可写根伪造 worktree 指针。见[工具链缓存](#工具链缓存与额外可写目录)。 |
+| `remoteWorkspaceStore` | `''`（shipped） | 官方远程工作区占位仓库，与 `fs-routing` / `sandbox-wsl` 使用同一路径；空值选择默认位置。仅用于把共享策略 `additionalWritableRoots` 中指向同一发行版的 Layer B Windows 占位路径经 marker 归一化为 Linux 路径；普通 Windows 路径、其他发行版的占位或损坏的 marker 仍按原规则失败关闭。 |
 | `cwd` | `''` | 默认工作目录。空则使用发行版用户家目录。 |
 | `timeoutMs` / `maxTimeoutMs` | `120000` / `600000`（shipped） | 默认的单次调用超时，以及一次调用可请求的最大超时。 |
 | `wslPath` | `wsl.exe` | `wsl.exe` 的路径。 |
@@ -184,6 +185,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 | `socketIsolation` | `off` | 与 `wsl-shell` 同义的 socket 姿态；受限写入 resident 与其 session runtime 使用。命令、写入与路由三行应保持一致。见 [Socket isolation](#socket-isolation)。 |
 | `denyReads` | `[]` | 对本行的文件工具隐藏的发行版路径（`~` 可用）。读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，变更工具同样拒绝；列目录不列出名单内的子项。落在大小写不敏感文件系统（如 Windows 盘）上的条目会被拒绝。受限写入 resident 带上同一份遮蔽，与命令共用挂载表。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
 | `writableRoots` | `[]` | 与 `wsl-shell` 的键同义、同规则。受限写入与命令必须看到同一挂载表，因此两行应配置同一个列表；按发行版覆盖的 `writableRootsByDistro` 也要与 `wsl-shell`（以及 `sandbox-wsl`）保持同一份映射。见[工具链缓存](#工具链缓存与额外可写目录)。 |
+| `remoteWorkspaceStore` | `''`（shipped） | 与 `wsl-shell` 使用同一官方远程工作区占位仓库；用于把共享策略中同一发行版的 Layer B Windows 占位可写根归一化为 Linux 路径，其他 Windows 路径仍失败关闭。 |
 | `cwd` | `''` | 相对路径的基准目录。空则使用发行版用户家目录。 |
 | `watchMaxDepth` | `0` | 监视整棵树。正值深度使用有界轮询，可能遗漏边界以下的变更，直到边界之上发生变更触发回调。 |
 | `wslPath` | `wsl.exe` | `wsl.exe` 的路径。 |
@@ -210,7 +212,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 - `wsl-shell` 与 `wsl-fs` 两行的有效列表必须一致，否则命令与受限写入会挂载不同视图并各自派生独立的 session runtime。
 - 该配置仅对 `workspace-write` 生效，`read-only` 会忽略它，`danger-full-access` 则不启用沙箱。
 - 安全边界：授权目录内的可执行内容（如包缓存里的二进制或脚本）可被后续构建读取执行；这属于**显式收敛**的可写边界，并非关闭沙箱，`enforcement` 仍为 `partial`。
-- 宿主共享的 `sandboxPolicy.additionalWritableRoots` 同样有效（支持同发行版 UNC 或 Linux 路径），但作用域覆盖整个 profile；若同一 profile 并存 Windows 与 WSL 会话，优先使用上述插件键更为安全。
+- 宿主共享的 `sandboxPolicy.additionalWritableRoots` 同样有效（支持同发行版 UNC 或 Linux 路径）；指向同一发行版的 Layer B Windows 占位路径会经 `remoteWorkspaceStore` 的 marker 归一化为 Linux 路径。该策略作用域覆盖整个 profile；若同一 profile 并存 Windows 与 WSL 会话，优先使用上述插件键更为安全。
 
 **按发行版覆盖（`writableRootsByDistro`）。** 上面的 `writableRoots` 是共享列表：所有没有单独配置的发行版都用它。多发行版机器上，缓存通常只在一个发行版里存在，而运行时会对每个发行版逐一校验授权目录的物理存在性，缺一个就拒绝该发行版的全部受限命令与文件写入——共享列表会让其它发行版整会话不可用。因此三处可写根行都支持按发行版覆盖：
 

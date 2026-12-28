@@ -37,6 +37,7 @@ jobs:
       # line of every peer, the exact place a mutated tag would do damage.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          lfs: true
           persist-credentials: false
       - uses: ./.github/actions/setup-pnpm
       - name: Resolve the next line and test it in a scratch tree
@@ -74,10 +75,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          lfs: true
           persist-credentials: false
           path: plugin
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          lfs: true
           repository: deepseek-ai/deepseek-harness
           fetch-depth: 1
           persist-credentials: false

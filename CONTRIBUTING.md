@@ -27,6 +27,12 @@ Developing and running the gates do have dependencies. The tests import pinned
 algorithm, and the boot test starts a row through the real Loader — so a fresh
 checkout needs one `pnpm install` before the gates pass.
 
+The two shipped `dsh-wsl-agent` binaries are tracked by Git LFS. Run
+`git lfs install` once before cloning (or `git lfs pull` in an existing
+checkout); without it those paths hold pointer files, and every check that
+needs the real executable — the agent-backed tests, the probes and `npm pack`
+— would be looking at pointers instead of the agent.
+
 Those pins are deliberate, and they split by role. The `@deepseek-ai/*`
 `devDependencies` stay exact so the gates and the `docs/PEER-PARITY.md` audit
 name one reproducible line (the toolchain deps — typescript, yaml,

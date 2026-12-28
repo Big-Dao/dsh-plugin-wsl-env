@@ -67,7 +67,7 @@ export interface EnvironmentDaemonBanner {
 /**
  * Parse the protocol-1.0 JSON banner carried on line 1 of `daemon.js`
  * (`// dsh-exec-host-daemon {...}`). Returns `undefined` when absent or
- * malformed so older/custom daemon bundles stay stageable.
+ * malformed; {@link stageEnvironmentDaemon} rejects such bundles.
  */
 export function parseDaemonBanner(source: string | Buffer): EnvironmentDaemonBanner | undefined {
   const text = typeof source === "string" ? source : source.toString("utf8");
@@ -147,29 +147,25 @@ export function isSupportedDaemonNode(version: string): boolean {
 
 /**
  * Build the distro-side `sh -c` script that stages `daemon.js` into the
- * content-addressed user cache inside the distro (`~/.cache/dsh-wsl/environment/p<major>/<sha256>/daemon-<major>.js`
- * for protocol >= 1, or `<sha256>/daemon.js` otherwise), verifies its sha256
- * digest before atomically moving it into place, and prints the resolved
- * Linux path to stdout.
+ * content-addressed user cache inside the distro
+ * (`~/.cache/dsh-wsl/environment/p<major>/<sha256>/daemon-<major>.js`),
+ * verifies its sha256 digest before atomically moving it into place, and
+ * prints the resolved Linux path to stdout.
  *
  * @param digest - lowercase 64-char hex sha256 digest of the daemon bundle.
- * @param protocolMajor - optional protocol major from {@link parseDaemonBanner}.
+ * @param protocolMajor - positive protocol major from {@link parseDaemonBanner}.
  * @returns shell script expecting daemon bytes on stdin.
  */
-export function environmentDaemonCacheScript(digest: string, protocolMajor?: number): string {
+export function environmentDaemonCacheScript(digest: string, protocolMajor: number): string {
   if (!DIGEST_RE.test(digest)) {
     throw new RangeError(`Invalid daemon sha256 digest "${digest}".`);
   }
-  const majorScoped = typeof protocolMajor === "number" && Number.isInteger(protocolMajor) && protocolMajor >= 1;
-  const relDir = majorScoped ? `p${protocolMajor}/${digest}` : digest;
-  const fileName = majorScoped ? `daemon-${protocolMajor}.js` : "daemon.js";
-  const segments = [
-    ".cache",
-    "dsh-wsl",
-    "environment",
-    ...(majorScoped ? [`p${protocolMajor}`] : []),
-    digest,
-  ];
+  if (!Number.isInteger(protocolMajor) || protocolMajor < 1) {
+    throw new RangeError(`Invalid daemon protocol major "${String(protocolMajor)}".`);
+  }
+  const relDir = `p${protocolMajor}/${digest}`;
+  const fileName = `daemon-${protocolMajor}.js`;
+  const segments = [".cache", "dsh-wsl", "environment", `p${protocolMajor}`, digest];
   return [
     "set -e",
     "umask 077",
@@ -202,9 +198,8 @@ export function environmentDaemonCacheScript(digest: string, protocolMajor?: num
  * calls (and without a scope, every call) pass through untouched.
  *
  * The wrapping decision inspects the parent process carefully: only a parent
- * running the staged daemon script (`~/.cache/dsh-wsl/environment/...`, either
- * the protocol-scoped `daemon-<major>.js` or the legacy/bannerless
- * `daemon.js`) qualifies, regardless of any `serve`/`--stdio` arguments. The
+ * running the staged protocol-scoped daemon script (`~/.cache/dsh-wsl/environment/p<major>/<digest>/daemon-<major>.js`)
+ * qualifies, regardless of any `serve`/`--stdio` arguments. The
  * argument scan only touches bwrap's own option region before the first `--`:
  * after that separator every argument belongs to the user's command and is
  * passed through verbatim.
@@ -239,7 +234,7 @@ export const BWRAP_SCOPE_SHIM_SOURCE: string = [
   // only that slot keeps a user argument that merely mentions a daemon path
   // from triggering the shim.
   'case "${parent_args[1]:-}" in',
-  "  *dsh-wsl/environment/*/daemon.js|*dsh-wsl/environment/*/daemon-*.js) daemon_parent=1 ;;",
+  "  *dsh-wsl/environment/*/daemon-*.js) daemon_parent=1 ;;",
   "esac",
   'if [ "$daemon_parent" = 1 ]; then',
   "  args=()",
@@ -474,10 +469,12 @@ export interface StageDaemonOptions {
 }
 
 /**
- * Deploy `daemon.js` into `~/.cache/dsh-wsl/environment/<sha256>/daemon.js`
- * inside the distro with host+distro sha256 verification. Caches successful
- * staging per `(wslPath, distro, digest)`; failures are forgotten so retries
- * recover immediately.
+ * Deploy `daemon.js` into
+ * `~/.cache/dsh-wsl/environment/p<major>/<sha256>/daemon-<major>.js` inside
+ * the distro with host+distro sha256 verification. The bundle must carry a
+ * protocol banner with a positive major. Caches successful staging per
+ * `(wslPath, distro, digest, protocol major)`; failures are forgotten so
+ * retries recover immediately.
  *
  * @param options - distro, transport, and optional test seams.
  * @returns staged Linux path inside the distro.
@@ -490,12 +487,19 @@ export async function stageEnvironmentDaemon(options: StageDaemonOptions): Promi
   const readSource = options.readSource ?? ((path: string) => readFile(path));
   const bytes = await readSource(sourcePath);
   const banner = parseDaemonBanner(bytes);
+  const protocolMajor = banner?.protocolMajor;
+  if (protocolMajor === undefined || !Number.isInteger(protocolMajor) || protocolMajor < 1) {
+    throw new Error(
+      `daemon bundle "${sourcePath}" has no valid protocol banner; ` +
+        "expected // dsh-exec-host-daemon with protocol major >= 1",
+    );
+  }
   const digest = createHash("sha256").update(bytes).digest("hex");
-  const cacheKey = `${wslPath}\u0000${options.distro}\u0000${digest}\u0000${banner?.protocolMajor ?? 0}`;
+  const cacheKey = `${wslPath}\u0000${options.distro}\u0000${digest}\u0000${protocolMajor}`;
   const customHooks = options.readSource !== undefined || options.copy !== undefined;
   const existing = customHooks ? undefined : stagedDaemons.get(cacheKey);
   if (existing !== undefined) return raceProbeAbort(existing, options.signal);
-  const script = environmentDaemonCacheScript(digest, banner?.protocolMajor);
+  const script = environmentDaemonCacheScript(digest, protocolMajor);
   // The staged promise is shared by every concurrent caller, so it must not
   // carry the FIRST caller's signal: its cancellation would kill the copy
   // under the others. Each caller races its own abort against the shared work.
@@ -2118,7 +2122,7 @@ export interface WslEnvironmentTransportOptions {
   nodeSource?: string;
   /** Allow installing missing Electron system packages / ZIP extractor as distro root via `wsl.exe -u root`; default false. */
   autoInstallSystemLibs?: boolean;
-  /** Host path to `daemon.js`; resolves peer export when omitted. */
+  /** Host path to `daemon.js`; resolves peer export when omitted. Must carry a protocol banner with a positive major. */
   daemonPath?: string;
   /** Optional explicit ripgrep binary path/command inside distro (`""` auto-probes `rg`). */
   ripgrepPath?: string;

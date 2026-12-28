@@ -57,7 +57,7 @@ export interface WslEnvironmentSharedConfig {
   bootstrapNode: boolean;
   /** HTTPS distribution base for the managed Node. */
   nodeSource: string;
-  /** Optional host path override for `daemon.js`. */
+  /** Optional host path override for `daemon.js`; it must carry a protocol banner with a positive major. */
   daemonPath: string;
   /** Optional in-distro ripgrep binary path or command name; empty auto-probes `rg`. */
   ripgrepPath: string;

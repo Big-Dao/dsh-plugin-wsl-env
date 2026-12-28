@@ -137,19 +137,18 @@ check("parseDaemonBanner parses real protocol 1.0 daemon.js banner and rejects m
 
 check("environmentDaemonCacheScript validates sha256 digest and emits atomic cache steps", () => {
   const digest = "a".repeat(64);
-  const legacyScript = environmentDaemonCacheScript(digest);
-  assert.match(legacyScript, /umask 077/);
-  assert.match(legacyScript, new RegExp(`\\.cache/dsh-wsl/environment/${digest}`));
-  assert.match(legacyScript, /daemon\.js/);
-  assert.match(legacyScript, /sha256sum/);
-  assert.match(legacyScript, /mv -f "\$tmp" "\$target"/);
-
   const p1Script = environmentDaemonCacheScript(digest, 1);
+  assert.match(p1Script, /umask 077/);
   assert.match(p1Script, new RegExp(`\\.cache/dsh-wsl/environment/p1/${digest}`));
   assert.match(p1Script, /daemon-1\.js/);
+  assert.match(p1Script, /sha256sum/);
+  assert.match(p1Script, /mv -f "\$tmp" "\$target"/);
 
-  assert.throws(() => environmentDaemonCacheScript("not-a-digest"), RangeError);
-  assert.throws(() => environmentDaemonCacheScript("a".repeat(64) + ";id"), RangeError);
+  assert.throws(() => environmentDaemonCacheScript("not-a-digest", 1), RangeError);
+  assert.throws(() => environmentDaemonCacheScript("a".repeat(64) + ";id", 1), RangeError);
+  assert.throws(() => environmentDaemonCacheScript(digest, /** @type {any} */ (undefined)), RangeError);
+  assert.throws(() => environmentDaemonCacheScript(digest, 0), RangeError);
+  assert.throws(() => environmentDaemonCacheScript(digest, 1.5), RangeError);
 });
 
 if (process.platform !== "win32") {
@@ -216,8 +215,7 @@ if (process.platform !== "win32") {
         "only --unshare-pid in bwrap's own options is dropped; user command args after -- are untouched",
       );
 
-      // Bannerless/protocol-0 caches stage `daemon.js`; it must be recognized
-      // by its staged path alone, without serve/--stdio in the parent cmdline.
+      // A legacy bannerless `daemon.js` staged path is not recognized.
       const legacyDir = join(root, "dsh-wsl", "environment", "legacy");
       mkdirSync(legacyDir, { recursive: true });
       const legacyScript = join(legacyDir, "daemon.js");
@@ -231,8 +229,8 @@ if (process.platform !== "win32") {
       assert.equal(legacyRun.status, 0, legacyRun.stderr);
       assert.deepEqual(
         legacyRun.stdout.trim().split("\n"),
-        ["--ro-bind", "/", "/", "--die-with-parent", "--", "bash", "-c", "true", "--unshare-pid"],
-        "the bannerless daemon.js path triggers wrapping even without banner or serve/--stdio text",
+        withUserArg,
+        "the legacy bannerless daemon.js path leaves bwrap arguments untouched",
       );
 
       // An ordinary user call keeps --unshare-pid both before and after `--`,
@@ -468,7 +466,10 @@ check("stageEnvironmentDaemon caches success, rejects empty output, and forgets 
     const failMarker = join(dir, "fail.marker");
     const emptyMarker = join(dir, "empty.marker");
     const daemonSrc = join(dir, "daemon.js");
-    writeFileSync(daemonSrc, "console.log('daemon');\n");
+    const bannerlessSrc = join(dir, "bannerless.js");
+    const daemonBanner = '// dsh-exec-host-daemon {"version":"test","protocol":{"major":1,"minor":0},"capabilities":[],"node":">=24.22.3"}\n';
+    writeFileSync(daemonSrc, `${daemonBanner}console.log('daemon');\n`);
+    writeFileSync(bannerlessSrc, "console.log('daemon');\n");
     writeFileSync(
       fakeWsl,
       [
@@ -481,10 +482,15 @@ check("stageEnvironmentDaemon caches success, rejects empty output, and forgets 
         'process.stdin.on("end", () => {',
         '  appendFileSync(stateFile, Buffer.concat(chunks).length + "\\n");',
         '  if (existsSync(failMarker)) { process.stderr.write("copy denied"); process.exit(1); }',
-        '  if (!existsSync(emptyMarker)) process.stdout.write("/home/tester/.cache/dsh-wsl/environment/ok/daemon.js");',
+        '  if (!existsSync(emptyMarker)) process.stdout.write("/home/tester/.cache/dsh-wsl/environment/p1/ok/daemon-1.js");',
         '  process.exit(0);',
         '});',
       ].join("\n"),
+    );
+
+    await assert.rejects(
+      stageEnvironmentDaemon({ distro: "ubuntu", wslPath: fakeWsl, daemonPath: bannerlessSrc }),
+      /no valid protocol banner/u,
     );
 
     writeFileSync(failMarker, "");
@@ -503,18 +509,26 @@ check("stageEnvironmentDaemon caches success, rejects empty output, and forgets 
     rmSync(emptyMarker, { force: true });
     const first = await stageEnvironmentDaemon({ distro: "ubuntu", wslPath: fakeWsl, daemonPath: daemonSrc });
     const second = await stageEnvironmentDaemon({ distro: "ubuntu", wslPath: fakeWsl, daemonPath: daemonSrc });
-    assert.equal(first, "/home/tester/.cache/dsh-wsl/environment/ok/daemon.js");
+    assert.equal(first, "/home/tester/.cache/dsh-wsl/environment/p1/ok/daemon-1.js");
     assert.equal(second, first);
     const lines = readFileSync(stateFile, "utf8").trim().split("\n").filter(Boolean);
     assert.equal(lines.length, 3, "only the first succeeding stage hits wsl.exe; the second uses cache");
 
     // Direct injectable seam bypasses caching cleanly.
+    await assert.rejects(
+      stageEnvironmentDaemon({
+        distro: "debian",
+        readSource: async () => Buffer.from("x"),
+        copy: async () => " /opt/d/daemon.js \n",
+      }),
+      /no valid protocol banner/u,
+    );
     const custom = await stageEnvironmentDaemon({
       distro: "debian",
-      readSource: async () => Buffer.from("x"),
-      copy: async () => " /opt/d/daemon.js \n",
+      readSource: async () => Buffer.from('// dsh-exec-host-daemon {"protocol":{"major":1,"minor":0}}\n'),
+      copy: async () => " /opt/d/daemon-1.js \n",
     });
-    assert.equal(custom, "/opt/d/daemon.js");
+    assert.equal(custom, "/opt/d/daemon-1.js");
     assert.ok(resolveDefaultDaemonPath().endsWith("daemon.js"));
   } finally {
     resetEnvironmentDaemonCacheForTests();
@@ -1411,7 +1425,7 @@ check("real daemon composition over fake-wsl.mjs executes exec, fs, and origin R
     // Cross-platform Node fake acting as wsl.exe:
     // - `node -v` answers `process.version`
     // - `sh -c ...command -v...` exits cleanly without spawning node
-    // - `sh -c ...sha256sum...` stages daemon.js inside `dir/cache/...`
+    // - `sh -c ...sha256sum...` stages the versioned daemon inside `dir/cache/...`
     // - `--exec ... node <daemon> serve --stdio` runs the real daemon directly over stdio
     const stageTarget = join(dir, `staged-${digest.slice(0, 12)}.js`);
     writeFileSync(

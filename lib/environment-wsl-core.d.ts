@@ -41,7 +41,7 @@ export interface EnvironmentDaemonBanner {
 /**
  * Parse the protocol-1.0 JSON banner carried on line 1 of `daemon.js`
  * (`// dsh-exec-host-daemon {...}`). Returns `undefined` when absent or
- * malformed so older/custom daemon bundles stay stageable.
+ * malformed; {@link stageEnvironmentDaemon} rejects such bundles.
  */
 export declare function parseDaemonBanner(source: string | Buffer): EnvironmentDaemonBanner | undefined;
 /**
@@ -54,16 +54,16 @@ export declare function parseDaemonBanner(source: string | Buffer): EnvironmentD
 export declare function isSupportedDaemonNode(version: string): boolean;
 /**
  * Build the distro-side `sh -c` script that stages `daemon.js` into the
- * content-addressed user cache inside the distro (`~/.cache/dsh-wsl/environment/p<major>/<sha256>/daemon-<major>.js`
- * for protocol >= 1, or `<sha256>/daemon.js` otherwise), verifies its sha256
- * digest before atomically moving it into place, and prints the resolved
- * Linux path to stdout.
+ * content-addressed user cache inside the distro
+ * (`~/.cache/dsh-wsl/environment/p<major>/<sha256>/daemon-<major>.js`),
+ * verifies its sha256 digest before atomically moving it into place, and
+ * prints the resolved Linux path to stdout.
  *
  * @param digest - lowercase 64-char hex sha256 digest of the daemon bundle.
- * @param protocolMajor - optional protocol major from {@link parseDaemonBanner}.
+ * @param protocolMajor - positive protocol major from {@link parseDaemonBanner}.
  * @returns shell script expecting daemon bytes on stdin.
  */
-export declare function environmentDaemonCacheScript(digest: string, protocolMajor?: number): string;
+export declare function environmentDaemonCacheScript(digest: string, protocolMajor: number): string;
 /**
  * The distro-side `bwrap` wrapper the transport puts first on the daemon's
  * PATH when it runs inside a persistent systemd user scope.
@@ -78,9 +78,8 @@ export declare function environmentDaemonCacheScript(digest: string, protocolMaj
  * calls (and without a scope, every call) pass through untouched.
  *
  * The wrapping decision inspects the parent process carefully: only a parent
- * running the staged daemon script (`~/.cache/dsh-wsl/environment/...`, either
- * the protocol-scoped `daemon-<major>.js` or the legacy/bannerless
- * `daemon.js`) qualifies, regardless of any `serve`/`--stdio` arguments. The
+ * running the staged protocol-scoped daemon script (`~/.cache/dsh-wsl/environment/p<major>/<digest>/daemon-<major>.js`)
+ * qualifies, regardless of any `serve`/`--stdio` arguments. The
  * argument scan only touches bwrap's own option region before the first `--`:
  * after that separator every argument belongs to the user's command and is
  * passed through verbatim.
@@ -143,10 +142,12 @@ export interface StageDaemonOptions {
     copy?: (script: string, binary: Buffer) => Promise<string>;
 }
 /**
- * Deploy `daemon.js` into `~/.cache/dsh-wsl/environment/<sha256>/daemon.js`
- * inside the distro with host+distro sha256 verification. Caches successful
- * staging per `(wslPath, distro, digest)`; failures are forgotten so retries
- * recover immediately.
+ * Deploy `daemon.js` into
+ * `~/.cache/dsh-wsl/environment/p<major>/<sha256>/daemon-<major>.js` inside
+ * the distro with host+distro sha256 verification. The bundle must carry a
+ * protocol banner with a positive major. Caches successful staging per
+ * `(wslPath, distro, digest, protocol major)`; failures are forgotten so
+ * retries recover immediately.
  *
  * @param options - distro, transport, and optional test seams.
  * @returns staged Linux path inside the distro.
@@ -571,7 +572,7 @@ export interface WslEnvironmentTransportOptions {
     nodeSource?: string;
     /** Allow installing missing Electron system packages / ZIP extractor as distro root via `wsl.exe -u root`; default false. */
     autoInstallSystemLibs?: boolean;
-    /** Host path to `daemon.js`; resolves peer export when omitted. */
+    /** Host path to `daemon.js`; resolves peer export when omitted. Must carry a protocol banner with a positive major. */
     daemonPath?: string;
     /** Optional explicit ripgrep binary path/command inside distro (`""` auto-probes `rg`). */
     ripgrepPath?: string;

@@ -616,10 +616,18 @@ test("detectDistroToolchainCaches runs a static probe script and maps returned p
   assert.deepEqual(partial.detectedPresets, []);
   assert.deepEqual(partial.detectedPaths, ["~/.cargo/registry"]);
 
+  // Only per-path `id|rel` lines are accepted; a bare preset id is ignored.
+  const bare = await detectDistroToolchainCaches("Ubuntu", {
+    wslPath: "wsl.exe",
+    run: async () => "pnpm\n",
+  });
+  assert.deepEqual(bare.detectedPresets, []);
+  assert.deepEqual(bare.detectedPaths, []);
+
   const dir = mkdtempSync(join(tmpdir(), "dsh-policy-detect-"));
   try {
     const fakeWsl = join(dir, "fake-wsl.mjs");
-    writeFileSync(fakeWsl, 'console.log("pnpm");\n');
+    writeFileSync(fakeWsl, 'console.log("pnpm|.local/share/pnpm");\n');
     const viaFake = await detectDistroToolchainCaches("", { wslPath: fakeWsl });
     assert.deepEqual(viaFake.detectedPresets, ["pnpm"]);
     assert.deepEqual(viaFake.detectedPaths, ["~/.local/share/pnpm"]);

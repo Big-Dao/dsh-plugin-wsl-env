@@ -52,14 +52,13 @@ export const CONFINED_HANDLES_SYMBOL = Symbol.for("dsh-plugin-wsl-env.confinedHa
 
 /**
  * Read or initialize the refcounted confined-handle Map stored on the unwrapped
- * `execHosts` service. Legacy non-Map values (from a pre-refcount module copy)
- * are ignored rather than written through.
+ * `execHosts` service.
  */
 function confinedHandleMap(execHosts: object, create: boolean): Map<string, number> | undefined {
   const target = unwrapCordisTarget(execHosts);
-  const carrier = target as Record<symbol, unknown>;
+  const carrier = target as Record<symbol, Map<string, number> | undefined>;
   const existing = carrier[CONFINED_HANDLES_SYMBOL];
-  if (existing instanceof Map) return existing as Map<string, number>;
+  if (existing !== undefined) return existing;
   if (!create) return undefined;
   const handles = new Map<string, number>();
   try {

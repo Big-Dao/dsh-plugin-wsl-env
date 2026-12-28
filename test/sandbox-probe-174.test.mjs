@@ -192,8 +192,8 @@ test("stageEnvironmentDaemon shares staging, ignores one caller's abort, and rac
     const started = join(dir, "started");
     const release = join(dir, "release");
     const daemonPath = join(dir, "daemon.js");
-    await writeFile(daemonPath, "// bannerless daemon fixture\n");
-    const stagedPath = "/home/u/.cache/dsh-wsl/environment/probe/daemon.js";
+    await writeFile(daemonPath, '// dsh-exec-host-daemon {"protocol":{"major":1,"minor":0}}\n');
+    const stagedPath = "/home/u/.cache/dsh-wsl/environment/p1/probe/daemon-1.js";
     const wslPath = await fakeWsl(dir, "wsl.mjs", { calls, started, release, stdout: stagedPath, readStdin: true });
     const controller = new AbortController();
     const reason = new Error("daemon caller cancelled");

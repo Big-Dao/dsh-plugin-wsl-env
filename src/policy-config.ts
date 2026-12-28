@@ -1238,14 +1238,7 @@ export async function detectDistroToolchainCaches(
     const text = line.trim();
     if (text.length === 0) continue;
     const sep = text.indexOf("|");
-    if (sep < 0) {
-      // A probe that predates per-path reporting prints the preset id alone;
-      // believe it for that preset's own path list (never wider) so an older
-      // fake still answers.
-      const legacy = TOOLCHAIN_CACHE_PRESETS.find((preset) => preset.id === text);
-      for (const path of legacy?.paths ?? []) remember(text, relOf(path));
-      continue;
-    }
+    if (sep < 0) continue;
     const id = text.slice(0, sep);
     const rel = text.slice(sep + 1);
     if (rel.length === 0) continue;

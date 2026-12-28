@@ -149,7 +149,7 @@ distro 停止 → substrate 报 `FS_IO_ERROR`（fail-closed，不回 9P）；bwr
 cordis.patch.yml：禁根 `fs-sandbox` 行 + 插入 `fs-routing` 行（本插件
 export `./fs-routing`）。config 承载两侧旋钮：宿主侧 `cwd`/`diffBasisMaxBytes`
 （原 LocalConfig），distro 侧 `distro`/`wslPath`/`distroCwd`/`sandbox`/
-`maskWindowsDrive`/`restrictToDistro`/`watchMaxDepth`（原 wsl-fs 旋钮）。
+`interopVisibility`/`restrictToDistro`/`watchMaxDepth`（原 wsl-fs 旋钮）。
 分工要看准：`cwd` 只作用于宿主后端，distro 后端的工作目录是 `distroCwd`
 （空 = distro 用户 home，即原 `wsl-fs` 的 `cwd`），而 `diffBasisMaxBytes`
 两侧共用。逐键语义与默认值见 `docs/CONFIGURATION.md` 的 `fs-routing` 行。

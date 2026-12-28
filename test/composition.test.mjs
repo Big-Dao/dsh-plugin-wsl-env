@@ -402,10 +402,10 @@ async function inspectRoutingConfig(config, inspect) {
 check("the routing Loader preserves defaults and accepts explicit settings", async () => {
   /** @type {Array<[Record<string, unknown>, Record<string, unknown>]>} */
   const cases = [
-    [{}, { distro: "", wslPath: "wsl.exe", cwd: "", sandbox: true, maskWindowsDrive: false, restrictToDistro: true, watchMaxDepth: 0 }],
+    [{}, { distro: "", wslPath: "wsl.exe", cwd: "", sandbox: true, restrictToDistro: true, watchMaxDepth: 0 }],
     [{ sandbox: null, restrictToDistro: null }, { sandbox: true, restrictToDistro: true }],
-    [{ cwd: "host-dir", diffBasisMaxBytes: 512, distro: "ubuntu", wslPath: "custom-wsl", distroCwd: "/work", sandbox: false, maskWindowsDrive: true, restrictToDistro: false, watchMaxDepth: 2 },
-      { distro: "ubuntu", wslPath: "custom-wsl", cwd: "/work", diffBasisMaxBytes: 512, sandbox: false, maskWindowsDrive: true, restrictToDistro: false, watchMaxDepth: 2 }],
+    [{ cwd: "host-dir", diffBasisMaxBytes: 512, distro: "ubuntu", wslPath: "custom-wsl", distroCwd: "/work", sandbox: false, interopVisibility: "masked", restrictToDistro: false, watchMaxDepth: 2 },
+      { distro: "ubuntu", wslPath: "custom-wsl", cwd: "/work", diffBasisMaxBytes: 512, sandbox: false, restrictToDistro: false, watchMaxDepth: 2 }],
   ];
   for (const [config, expected] of cases) {
     await inspectRoutingConfig(config, (context) => {
@@ -430,7 +430,7 @@ check("the routing Loader rejects invalid host and distro settings", async () =>
     ["distro", 42],
     ["wslPath", false],
     ["distroCwd", []],
-    ["maskWindowsDrive", "false"],
+    ["interopVisibility", "bogus"],
     ["restrictToDistro", 0],
     ["watchMaxDepth", -1],
     ["watchMaxDepth", 1.5],

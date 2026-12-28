@@ -120,7 +120,6 @@ export declare function denyReadsCommandPlaneWarning(config: {
     sandbox: boolean;
     denyReads?: readonly string[] | undefined;
     interopVisibility?: "visible" | "masked" | "disabled";
-    maskWindowsDrive?: boolean;
     socketIsolation: string;
 }): string | undefined;
 /** Resolve the distro for an operation from its configuration and candidates. */

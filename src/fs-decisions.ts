@@ -217,29 +217,6 @@ export function workspaceWriteDenial(displayPath: string): Refusal {
 }
 
 /**
- * The substrate configuration decision: the Windows-side share no longer
- * serves the file tools. Every distro read and write runs on the resident
- * agent, so no model-facing I/O crosses the 9p share at all — the share
- * backend it replaces was the one path that still could. The provider throws
- * this at construction time, before any session forms, so a profile carrying
- * the old value fails loudly with the migration instead of silently serving
- * I/O the configuration did not mean to allow.
- *
- * @param substrate - the configured substrate value; absent on a
- *   direct construction, which is not the retired share.
- * @returns the refusal, or null to proceed.
- */
-export function shareSubstrateRefusal(substrate?: string): { message: string } | null {
-  if (substrate !== "share") return null;
-  return {
-    message:
-      'wsl-fs: substrate "share" is no longer available — the resident agent serves every ' +
-      "distro read and write, and no file tool crosses the 9p share. Delete the substrate " +
-      'line from the provider config, or set it to "agent".',
-  };
-}
-
-/**
  * The substrate failure mapping: what the tool layer should surface for an
  * error that crossed the `ctx.fs` seam. A coded refusal keeps its code and
  * message byte-for-byte; anything else is the substrate being UNAVAILABLE —

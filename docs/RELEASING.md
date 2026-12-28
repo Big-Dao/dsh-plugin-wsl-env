@@ -72,7 +72,7 @@ sentence in the package claims more than the probes exercise.
    `/proc` stay in LIMITATIONS; a residual leaves only with the probe that
    closed it.
 4. **Confinement keys stay synchronized.** `denyReads`, `socketIsolation`,
-   `interopVisibility`, `maskWindowsDrive` and `networkIsolation` agree
+   `interopVisibility` and `networkIsolation` agree
    across the `wsl-shell`, `wsl-fs`, `subprocess-wsl` and `sandbox-wsl` rows;
    `doctor`'s `sandbox.deny-reads` row reports the drift when they do not.
 5. **SECURITY.md names the line being released** in its supported-version

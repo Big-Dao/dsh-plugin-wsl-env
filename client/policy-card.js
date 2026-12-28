@@ -10,7 +10,6 @@ import {
   TOOLCHAIN_CACHE_PRESETS,
   clonePolicy,
   derivePosture,
-  effectiveMaskWindowsDrive,
   sameWritableRootsByDistro,
 } from "../lib/policy-core.js";
 import { messageOf, policyRequest } from "./shared.js";
@@ -28,7 +27,6 @@ function samePolicy(a, b) {
     && a.agentBackend === b.agentBackend
     && a.socketIsolation === b.socketIsolation
     && a.interopVisibility === b.interopVisibility
-    && a.maskWindowsDrive === b.maskWindowsDrive
     && a.networkIsolation === b.networkIsolation
     && a.writableRoots.length === b.writableRoots.length
     && a.writableRoots.every((v, i) => v === b.writableRoots[i])
@@ -352,11 +350,6 @@ export function createPolicyCard(react, ui) {
     const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
     const denyWeak = draft.denyReads.length > 0
       && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
-    // An explicit interop stance governs /mnt masking in the runtime: keep the
-    // checkbox and the saved payload aligned with that effective value instead
-    // of showing a contradictory unchecked legacy boolean.
-    const interopExplicit = typeof draft.interopVisibility === "string";
-    const maskDriveEffective = effectiveMaskWindowsDrive(draft);
     // The scope decides which list the cache section edits: the shared list,
     // or one distro's own override (which starts as a copy of the shared list
     // and becomes an override on the first edit).
@@ -399,7 +392,6 @@ export function createPolicyCard(react, ui) {
         ...prev,
         socketIsolation: target.socketIsolation,
         interopVisibility: target.interopVisibility,
-        maskWindowsDrive: target.maskWindowsDrive,
         networkIsolation: target.networkIsolation,
       }));
     };
@@ -458,7 +450,6 @@ export function createPolicyCard(react, ui) {
       try {
         const answer = await policyRequest("", "POST", t, {
           ...draft,
-          maskWindowsDrive: effectiveMaskWindowsDrive(draft),
           expectedRevision: revision,
         });
         if (!alive.current) return;
@@ -724,7 +715,7 @@ export function createPolicyCard(react, ui) {
                       style: styles.policySelect,
                       onChange: (/** @type {{ target?: { value?: string } }} */ event) => {
                         const next = /** @type {WslPolicyState["interopVisibility"]} */ (event.target?.value ?? "visible");
-                        setDraft((prev) => ({ ...prev, interopVisibility: next, maskWindowsDrive: next !== "visible" }));
+                        setDraft((prev) => ({ ...prev, interopVisibility: next }));
                       },
                     },
                     (["visible", "masked", "disabled"]).map((v) => option(v, t(`policy.interop.${v}`))),
@@ -749,21 +740,6 @@ export function createPolicyCard(react, ui) {
                     (["inherit", "none"]).map((v) => option(v, t(`policy.network.${v}`))),
                   ),
                 ),
-              ),
-              h(
-                "label",
-                { style: { ...styles.policyChips, cursor: disabled ? "default" : "pointer" } },
-                h("input", {
-                  type: "checkbox",
-                  checked: maskDriveEffective,
-                  disabled: disabled || interopExplicit,
-                  onChange: (/** @type {{ target?: { checked?: boolean } }} */ event) => {
-                    if (interopExplicit) return;
-                    const checked = event.target?.checked === true;
-                    setDraft((prev) => ({ ...prev, maskWindowsDrive: checked }));
-                  },
-                }),
-                h("span", { style: styles.hint }, t("policy.maskDriveLabel")),
               ),
             ),
             h(

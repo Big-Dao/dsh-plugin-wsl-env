@@ -10,7 +10,7 @@
 包版本在 `1.0.0` 之前，磁盘上的 profile 格式与 peer 依赖约束仍可能在 **minor** 版本中调整，具体遵循以下规则：
 
 - **新增配置键（minor）**：新增键必须提供可维持既有行为的 schema 默认值；若仅凭配置键出现就会改变原有行为，须按 major 形态变更处理。
-- **删除或重命名配置键（major，或附带启动拒绝提示的 minor）**：绝不静默接受已退役或无效的配置键——`preset-wsl` 嵌套行陷阱校验与 `substrate: "share"` 启动拒绝正是为防止此类静默失效。
+- **删除或重命名配置键（major，或在 CHANGELOG 中记录的 minor）**：无效的嵌套行补丁仍被禁止——`preset-wsl` 陷阱校验会拒绝被 loader 静默忽略的顶层 `wsl-shell`/`wsl-fs` id 补丁。
 - **调整既有配置键语义（附迁移说明的 minor）**：按旧语义编写的 profile 仍能启动时，发布说明须阐明新旧语义差异及保留原行为的配置方式。
 - **peer 兼容性按区间声明**：DSH peer 依赖声明最低兼容版本下限，开发依赖则锁定精确版本。新的上游版本线由 [peer canary](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/.github/workflows/peer-canary.yml) 持续验证，支持范围调整会同步写入发布说明。
 - **工具名与错误码属于 API 契约**：`FS_OUTSIDE_DISTRO`、`SANDBOX_UNAVAILABLE`、`FS_STALE_VERSION` 以及诊断命令（`doctor`、`diagnose`、`preset`、`bootstrap`）保持名称与语义稳定，更名须走完整的弃用过渡流程。
@@ -18,12 +18,12 @@
 ## 弃用配置值流程
 
 1. **公告阶段**：在引入弃用的 minor 版本中通过 CHANGELOG 与 [CONFIGURATION.zh.md](CONFIGURATION.zh.md) 标明弃用状态，该版本内旧值仍可用。
-2. **过渡阶段**：若旧写法无语义歧义，则保留兼容一个 minor 版本；若保留会静默产生错误行为，则在启动时显式拒绝并输出迁移指引（如 `substrate: "share"` 因会回退至必须禁用的 9p share，故在启动阶段直接拒绝并提示删除）。
+2. **过渡阶段**：若旧写法无语义歧义，则保留兼容一个 minor 版本；若保留会静默产生错误行为，则在启动时显式拒绝并输出迁移指引。
 3. **移除阶段**：在下一个 minor 版本中彻底移除旧写法，并在 CHANGELOG 与发布说明中注明开始拒绝的版本号。
 
 ### 案例：`distro: ''`（0.12.0）
 
-`distro: ''` 在早期版本表示「使用 WSL 默认发行版」。自 0.12.0 起空字符串语义调整为 **auto**（跟随请求工作区所属的 UNC 发行版）。按旧配置编写的 profile 虽可启动，但路由行为已变更。如需保留旧行为，请显式固定为 `default`：
+`distro: ''` 在早期版本表示「使用 WSL 默认发行版」。自 0.12.0 起空字符串语义调整为 **auto**（跟随请求工作区所属的 UNC 发行版）。按旧配置编写的 profile 虽可启动，但路由行为已变更；doctor 不再为这一历史情形单独输出弃用键检查项。如需保留旧行为，请显式固定为 `default`：
 
 ```yaml
 # 保留旧行为：所有命令与文件操作均固定在 WSL 默认发行版中执行

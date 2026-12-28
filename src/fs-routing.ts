@@ -76,9 +76,7 @@ interface RoutingConfig {
   distroCwd?: string;
   /** Whether the routed backend fences mutations by `ctx.sandboxPolicy`. */
   sandbox?: boolean;
-  /** Whether confined profiles shadow `/mnt`. */
-  maskWindowsDrive?: boolean;
-  /** The interop stance; when set at all it overrides `maskWindowsDrive`. */
+  /** The interop stance; `visible` or unset leaves `/mnt` untouched. */
   interopVisibility?: "visible" | "masked" | "disabled";
   /** Which socket surfaces the routed backend's confined resident cannot reach. */
   socketIsolation?: SocketIsolation;
@@ -237,7 +235,6 @@ export class WslRoutingFileSystem extends LocalFileSystem {
       wslPath: z.string().default("wsl.exe"),
       distroCwd: z.string().default(""),
       sandbox: z.boolean().default(true),
-      maskWindowsDrive: z.boolean().default(false),
       interopVisibility: z.union(["visible", "masked", "disabled"]),
       socketIsolation: z.union(["off", "session-bus", "strict"]).default("off"),
       restrictToDistro: z.boolean().default(true),

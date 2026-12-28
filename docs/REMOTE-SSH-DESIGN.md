@@ -103,7 +103,7 @@ written in this 2026-11-30 record.
 | Native agent (static-musl, x86_64/aarch64) | [agent/native](../agent/native), [ADR 0002](adr/0002-native-agent.md) | Unchanged. The static binary has no remote dependencies; the `uname -m` architecture selection is unchanged |
 | Remote deployment script (stdin streaming + sha256 verify + exec probe) | `nativeCacheScript` in [src/native-agent.ts](../src/native-agent.ts) (around line 63) | **Direct reuse**: the script body is transport-agnostic; only the `run`/`copy` injectable edges switch from `wsl.exe` to `ssh`; the cache path moves under the remote `~/.cache/` |
 | HELLO digest binding (rejects stale / half-synced deployments) | [src/agent-shared.ts](../src/agent-shared.ts) | Unchanged; the script and binary sha256 semantics are unchanged |
-| bwrap profile builder (pure, peer-free) | [src/bwrap.ts](../src/bwrap.ts) | Unchanged. The remote has no `/mnt` drives and no `/run/WSL`, so `maskWindowsDrive`/`maskInterop` are omitted from remote profiles (§3.4) |
+| bwrap profile builder (pure, peer-free) | [src/bwrap.ts](../src/bwrap.ts) | Unchanged. The remote has no `/mnt` drives and no `/run/WSL`, so the drive mask and `maskInterop` are omitted from remote profiles (§3.4) |
 | fs substrate (guarded writes, atomic publication, version checks) | [src/fs-substrate.ts](../src/fs-substrate.ts), [src/fsio-agent.ts](../src/fsio-agent.ts), [src/fsio-text.ts](../src/fsio-text.ts) | Unchanged; the execution world of the FS frames is decided by the transport |
 | Confined resident factory (one per policy) | [src/agent-confined.ts](../src/agent-confined.ts) | Reused; the spawn checklist runs on the remote |
 | Session scope (systemd-run --user --scope) | [src/session-scope.ts](../src/session-scope.ts), [ADR 0001](adr/0001-session-scoped-sandbox.md) | Reused; the remote likewise needs systemd PID 1 + linger; the `sessionSandbox: auto` per-command fallback is unchanged |
@@ -250,7 +250,7 @@ the providers stay.
 - **`enforcement: partial` is unchanged**: the remote has no WSL interop, but
   same-user `/proc`, IPC and process-permission paths remain — the same
   honest stance as the upstream Linux runner; never claim full.
-- `maskWindowsDrive`/`maskInterop` have no object on the remote (no drive
+- The drive mask / `maskInterop` have no object on the remote (no drive
   mounts, no `/run/WSL`): configuration validation warns about the inert keys
   for SSH sessions instead of silently ignoring them.
 - The `socketIsolation` stances (session-bus/strict) probe on the remote; a

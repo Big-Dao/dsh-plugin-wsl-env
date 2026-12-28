@@ -84,7 +84,7 @@ await check("interop disabled in wsl.conf warns with the affected surfaces", () 
 await check("an automount root off /mnt defeats the masking stance and says so", () => {
   const profile = join(home, "profiles", "masked");
   mkdirSync(profile, { recursive: true });
-  writeFileSync(join(profile, "cordis.patch.yml"), "- id: fs-routing\n  config:\n    maskWindowsDrive: true\n");
+  writeFileSync(join(profile, "cordis.patch.yml"), "- id: fs-routing\n  config:\n    interopVisibility: masked\n");
   const run = doctor(["--json"], { FAKE_WSLCONF: "[automount]\nroot=/windir\n" });
   assert.equal(run.status, 0);
   const report = /** @type {Report} */ (JSON.parse(run.stdout));
@@ -165,28 +165,6 @@ await check("a dead probe's remedy follows .wslconfig's networkingMode", () => {
   assert.doesNotMatch(String(natDns?.detail), /networkingMode=mirrored/u, "the mirrored class is named only when the file asks for it");
   assert.match(String(natDns?.remedy), /WSL networking.*docs\/CONFIGURATION\.md/u, "the remedy points at a section the document carries");
   assert.doesNotMatch(String(natDns?.remedy), /DNS tunneling notes/u, "the old pointer named notes CONFIGURATION never had");
-});
-
-await check("deprecated profile keys are named with their migration", () => {
-  const report = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout));
-  assert.equal(report.checks.find((entry) => entry.id === "config.deprecated")?.status, "ok", "the earlier fixture profiles carry no retired keys");
-  const retiredDir = join(home, "profiles", "retired");
-  mkdirSync(retiredDir, { recursive: true });
-  writeFileSync(join(retiredDir, "cordis.patch.yml"), "- id: wsl-fs\n  config:\n    substrate: agent\n- id: fs-routing\n  config:\n    substrate: share\n");
-  const blocked = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout));
-  const retired = blocked.checks.find((entry) => entry.id === "config.deprecated");
-  assert.equal(retired?.status, "fail", "a boot refusal the doctor can name before the session even starts, so it blocks");
-  assert.match(String(retired?.detail), /refuses to boot/);
-  assert.match(String(retired?.remedy), /docs\/MIGRATION\.md/);
-  rmSync(retiredDir, { recursive: true, force: true });
-  const emptyDir = join(home, "profiles", "empty-distro");
-  mkdirSync(emptyDir, { recursive: true });
-  writeFileSync(join(emptyDir, "cordis.patch.yml"), "- id: wsl-shell\n  config:\n    distro: Ubuntu\n- id: fs-routing\n  config:\n    distro: ''\n");
-  const empty = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout));
-  const note = empty.checks.find((entry) => entry.id === "config.deprecated");
-  assert.equal(note?.status, "info", "the empty-distro meaning change boots, so it informs instead of warning");
-  assert.match(String(note?.detail), /has meant auto.*since 0\.12\.0|since 0\.12\.0/);
-  rmSync(emptyDir, { recursive: true, force: true });
 });
 
 await check("a script the target distro cannot read skips the handshake honestly", () => {

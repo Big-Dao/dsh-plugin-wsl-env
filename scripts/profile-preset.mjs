@@ -213,7 +213,7 @@ export function nestedRowIds(text) {
 /**
  * Apply the supported edits to a preset block.
  * @param {string} block - the block from {@link presetBlock}.
- * @param {{ distro?: string, sessionSandbox?: boolean | "auto", sandbox?: boolean, maskWindowsDrive?: boolean, agentBackend?: string, writableRoots?: string[], denyReads?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", interopVisibility?: "visible" | "masked" | "disabled", displayName?: string, description?: string }} edits - the edits.
+ * @param {{ distro?: string, sessionSandbox?: boolean | "auto", sandbox?: boolean, agentBackend?: string, writableRoots?: string[], denyReads?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", interopVisibility?: "visible" | "masked" | "disabled", displayName?: string, description?: string }} edits - the edits.
  * @returns {string} the edited block (plus a matching top-level `subprocess-wsl` row when `denyReads` is set).
  */
 export function applyEdits(block, edits) {
@@ -231,7 +231,6 @@ export function applyEdits(block, edits) {
     ["distro", edits.distro],
     ["sessionSandbox", edits.sessionSandbox],
     ["sandbox", edits.sandbox],
-    ["maskWindowsDrive", edits.maskWindowsDrive],
     ["socketIsolation", edits.socketIsolation],
     ["interopVisibility", edits.interopVisibility],
   ]);
@@ -261,8 +260,8 @@ export function applyEdits(block, edits) {
   if (edits.denyReads !== undefined) {
     /** @type {Array<[string, unknown]>} */
     const entries = [];
-    // Omit `distro` when unset rather than writing `distro: ''`, which doctor's
-    // `config.deprecated` scan flags and which schema default already provides.
+    // Omit `distro` when unset so the schema default provides the auto mode
+    // instead of writing an empty value into the profile.
     if (edits.distro !== undefined) entries.push(["distro", edits.distro]);
     entries.push(["denyReads", edits.denyReads]);
     doc.contents.items.push(topLevelRow(doc, "subprocess-wsl", entries));
@@ -273,7 +272,6 @@ export function applyEdits(block, edits) {
   if (edits.denyReads !== undefined) sandboxEntries.push(["denyReads", edits.denyReads]);
   if (edits.socketIsolation !== undefined) sandboxEntries.push(["socketIsolation", edits.socketIsolation]);
   if (edits.interopVisibility !== undefined) sandboxEntries.push(["interopVisibility", edits.interopVisibility]);
-  if (edits.maskWindowsDrive !== undefined) sandboxEntries.push(["maskWindowsDrive", edits.maskWindowsDrive]);
   if (sandboxEntries.length > 0) {
     doc.contents.items.push(topLevelRow(doc, "sandbox-wsl", sandboxEntries));
   }
@@ -286,7 +284,7 @@ export function applyEdits(block, edits) {
  * @returns {{ edits: Record<string, string | boolean | string[]>, out?: string, check?: string, force: boolean }} the options.
  */
 function parseArgs(argv) {
-  const USAGE = "dsh-wsl-preset / node scripts/profile-preset.mjs [--distro NAME] [--session-sandbox true|false|auto] [--sandbox true|false] [--mask-windows-drive true|false] [--interop-visibility visible|masked|disabled] [--network-isolation inherit|none] [--socket-isolation off|session-bus|strict] [--strict] [--agent-backend auto|native|shell] [--writable-roots 'PATH,...'] [--deny-reads 'PATH,...'] [--display-name 'TEXT'] [--description 'TEXT'] [--out FILE] [--check FILE] [--force]";
+  const USAGE = "dsh-wsl-preset / node scripts/profile-preset.mjs [--distro NAME] [--session-sandbox true|false|auto] [--sandbox true|false] [--interop-visibility visible|masked|disabled] [--network-isolation inherit|none] [--socket-isolation off|session-bus|strict] [--strict] [--agent-backend auto|native|shell] [--writable-roots 'PATH,...'] [--deny-reads 'PATH,...'] [--display-name 'TEXT'] [--description 'TEXT'] [--out FILE] [--check FILE] [--force]";
   let parsed;
   try {
     parsed = parseNodeArgs({
@@ -297,7 +295,6 @@ function parseArgs(argv) {
         distro: { type: "string" },
         "session-sandbox": { type: "string" },
         sandbox: { type: "string" },
-        "mask-windows-drive": { type: "string" },
         "agent-backend": { type: "string" },
         "socket-isolation": { type: "string" },
         "network-isolation": { type: "string" },
@@ -343,7 +340,6 @@ function parseArgs(argv) {
   }
   if (values["session-sandbox"] !== undefined) edits.sessionSandbox = parseSandboxMode("--session-sandbox", String(values["session-sandbox"]));
   if (values.sandbox !== undefined) edits.sandbox = parseBoolean("--sandbox", String(values.sandbox));
-  if (values["mask-windows-drive"] !== undefined) edits.maskWindowsDrive = parseBoolean("--mask-windows-drive", String(values["mask-windows-drive"]));
   if (values["agent-backend"] !== undefined) {
     const value = String(values["agent-backend"]);
     if (!["auto", "native", "shell"].includes(value)) throw new Error(`profile-preset: --agent-backend must be auto, native or shell (got "${value}")`);
@@ -366,7 +362,7 @@ function parseArgs(argv) {
   }
   if (values.strict === true) {
     edits.socketIsolation = "strict";
-    edits.maskWindowsDrive = true;
+    edits.interopVisibility = "masked";
   }
   if (values["writable-roots"] !== undefined) {
     const roots = String(values["writable-roots"]).split(",").map((root) => root.trim()).filter((root) => root.length > 0);

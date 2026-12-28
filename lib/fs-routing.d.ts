@@ -65,9 +65,7 @@ interface RoutingConfig {
     distroCwd?: string;
     /** Whether the routed backend fences mutations by `ctx.sandboxPolicy`. */
     sandbox?: boolean;
-    /** Whether confined profiles shadow `/mnt`. */
-    maskWindowsDrive?: boolean;
-    /** The interop stance; when set at all it overrides `maskWindowsDrive`. */
+    /** The interop stance; `visible` or unset leaves `/mnt` untouched. */
     interopVisibility?: "visible" | "masked" | "disabled";
     /** Which socket surfaces the routed backend's confined resident cannot reach. */
     socketIsolation?: SocketIsolation;

@@ -161,8 +161,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 | `agentBackend` | `auto`（shipped） | `auto` 选择包内 `agent/native/linux-<arch>/dsh-wsl-agent` 的静态 musl 二进制或 `DSH_WSL_AGENT_NATIVE` 覆盖；否则使用 shell agent。`native` 在准备失败时报错；`shell` 强制使用 shell agent。适用于命令、受限写入和共享读取。 |
 | `sessionSandbox` | `false`；shipped 为 `auto` | `auto`（shipped 默认）在 systemd 与 Linger 就绪时把会话跑在持久的 systemd user scope 中，否则自动回退为按命令 `bwrap` 隔离。`true` 严格要求会话 scope（要求 `agent: true`、systemd 为 PID 1、`systemd-run` 与 `loginctl enable-linger <user>`）。`false` 始终使用按命令沙箱。结果会报告 `sessionScope: 'session'` 或 `'per-command'`。 |
 | `sandbox` | `true` | 用 `bwrap` 约束命令。`bwrap` 缺失或不可用时关闭（fail closed）。`false` 则不加约束地运行命令。 |
-| `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。设置后优先于 `maskWindowsDrive`。见 [Windows interop](#windows-interop)。 |
-| `maskWindowsDrive` | `false` | 对受限命令，用空的 tmpfs 遮蔽 `/mnt` 下的 Windows 盘，仅只读保留 WSL 生成的 `/mnt/wsl/resolv.conf`。见 [Windows interop](#windows-interop)。 |
+| `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off` | 受限进程不能触达的 socket 面：`off`、`session-bus` 或 `strict`。见 [Socket isolation](#socket-isolation)。 |
 | `networkIsolation` | `inherit` | 受限命令的网络命名空间策略：`inherit`（共享发行版网络栈）或 `none`（向 `bwrap` 传入 `--unshare-net`，沙箱内仅保留 loopback）。在按命令沙箱、一次性回退和会话 runtime 上行为一致；启用 `none` 且 `sessionSandbox` 激活时会按隔离网络派生独立 runtime；在 `danger-full-access` 或 `sandbox: false` 下不生效。若未关闭互操作，Windows 互操作进程仍拥有宿主网络，`enforcement` 仍为 `partial`。 |
 | `denyReads` | `[]` | 对受限会话隐藏的发行版路径（`~` 可用）。命令看到的是空的只读目录或读不出内容的文件——这一面以 `interopVisibility: masked` 加 `socketIsolation: strict` 为前提，默认配置下只挡得住直接读取；读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，搜索工具拒绝目标落在名单里的搜索。条目要落在发行版自己的文件系统上，Windows 盘上的路径会被拒绝。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
@@ -181,12 +180,10 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 | `restrictToDistro` | `true`（shipped） | 固定发行版时，以 `FS_OUTSIDE_DISTRO` 拒绝属于其他发行版共享的路径。 |
 | `sandbox` | `true` | 按沙箱策略检查写入。`bwrap` 不可用时，受限写入关闭（fail closed）。 |
 | `sessionSandbox` | `false`; shipped 为 `auto` | 使用与 `wsl-shell` 相同的会话 runtime。`auto`（shipped 默认）在会话 runtime 不可用时回退到按策略约束的常驻 agent。 |
-| `maskWindowsDrive` | `false` | 对受限变更隐藏 `/mnt` 下的 Windows 盘（仅只读保留 `/mnt/wsl/resolv.conf`）。读取不受影响。 |
-| `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。与 `wsl-shell` 的键同义，设置后优先于本行的 `maskWindowsDrive`；受限写入及其 session runtime 使用它。两行的有效值必须一致，否则命令与写入会各自拿到一个 runtime。见 [Windows interop](#windows-interop)。 |
+| `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。与 `wsl-shell` 的键同义；受限写入及其 session runtime 使用它。两行的值必须一致，否则命令与写入会各自拿到一个 runtime。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off` | 与 `wsl-shell` 同义的 socket 姿态；受限写入 resident 与其 session runtime 使用。命令、写入与路由三行应保持一致。见 [Socket isolation](#socket-isolation)。 |
 | `denyReads` | `[]` | 对本行的文件工具隐藏的发行版路径（`~` 可用）。读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，变更工具同样拒绝；列目录不列出名单内的子项。落在大小写不敏感文件系统（如 Windows 盘）上的条目会被拒绝。受限写入 resident 带上同一份遮蔽，与命令共用挂载表。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
 | `writableRoots` | `[]` | 与 `wsl-shell` 的键同义、同规则。受限写入与命令必须看到同一挂载表，因此两行应配置同一个列表；按发行版覆盖的 `writableRootsByDistro` 也要与 `wsl-shell`（以及 `sandbox-wsl`）保持同一份映射。见[工具链缓存](#工具链缓存与额外可写目录)。 |
-| `substrate` | `agent`（shipped） | 文件操作使用发行版内 agent。旧值 `share` 在启动时被拒绝。 |
 | `cwd` | `''` | 相对路径的基准目录。空则使用发行版用户家目录。 |
 | `watchMaxDepth` | `0` | 监视整棵树。正值深度使用有界轮询，可能遗漏边界以下的变更，直到边界之上发生变更触发回调。 |
 | `wslPath` | `wsl.exe` | `wsl.exe` 的路径。 |
@@ -246,7 +243,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `distro` | `''`（shipped） | 空或 `auto` 把每条 UNC 路径路由到其命名的发行版。`default` 选择 WSL 默认发行版；给出名字则固定路由。 |
 | `wslPath` | `wsl.exe`（shipped） | `wsl.exe` 的路径，用于解析默认发行版。 |
 | `sandbox` | `true`（shipped） | 按 `ctx.sandboxPolicy` 检查被路由的变更；`bwrap` 不可用时关闭（fail closed）。无论该围栏启用与否，该行都报告 `sandboxMode: undefined`。 |
-| `maskWindowsDrive` | `false`（shipped） | 对受限的被路由变更隐藏 `/mnt` 下的 Windows 盘（仅只读保留 `/mnt/wsl/resolv.conf`）。 |
+| `interopVisibility` | 未设置；有效默认值为 `visible` | 受限的被路由写入及其 session runtime 的 WSL interop 可见性（`visible`、`masked` 或 `disabled`）。见 [Windows interop](#windows-interop)。 |
 | `socketIsolation` | `off`（shipped） | 路由根平面按策略创建的受限 resident 使用同一 socket 姿态。见 [Socket isolation](#socket-isolation)。 |
 | `restrictToDistro` | `true`（shipped） | `distro` 被固定时，拒绝属于其他发行版共享的路径。 |
 | `watchMaxDepth` | `0`（shipped） | 监视整棵树。正值深度使用有界轮询。 |
@@ -323,8 +320,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | | `writableRoots` | `[]` | 发行版工作区在 `workspace-write` 下的额外可写目录；与 `wsl-shell`/`wsl-fs` 用同一列表，按发行版覆盖的 `writableRootsByDistro` 也用同一份映射。git 快照的 scratch 不在这里——它由 spawn 的环境声明并自动授予。 |
 | | `denyReads` | `[]` | 对经 `ctx.sandbox` 下发的受限命令隐藏的发行版路径；与 `wsl-shell`/`wsl-fs`/`subprocess-wsl` 保持同步。 |
 | | `socketIsolation` | `'off'` | 发行版 `bwrap` 的套接字掩蔽策略（`off` / `session-bus` / `strict`）。 |
-| | `interopVisibility` | —（跟随 `maskWindowsDrive`） | Windows interop 可见性（`visible` / `masked` / `disabled`）；设置后覆盖 `maskWindowsDrive`。 |
-| | `maskWindowsDrive` | `false` | 是否在发行版 `bwrap` 中遮蔽 `/mnt` Windows 盘符（仅只读保留 `/mnt/wsl/resolv.conf`）。 |
+| | `interopVisibility` | 未设置；有效默认值为 `visible` | Windows interop 可见性（`visible` / `masked` / `disabled`）。 |
 | | `runnerCommand` | `[]` | 宿主链的 runner 覆盖，原样转发给随包的 `LocalSandboxProvider`；非空时跳过平台链选择与探测，此时 `runnerFailureSignatures` 必须同时给出。 |
 | | `runnerFailureSignatures` | `[]` | 宿主 runner 自行拒绝 profile 时打印的 stderr 子串，与 `runnerCommand` 配套。 |
 | | `probeTimeoutMs` | `5000` | 宿主链每次功能性探测的超时，单位毫秒。 |
@@ -391,8 +387,7 @@ unset _fnm_env
 ## Windows interop
 
 `interopVisibility` 控制是否对受限命令与受限写入遮蔽 `/mnt`；
-它本身不会禁用 Windows interop。未设置时，`maskWindowsDrive: false`
-给出 `visible` 行为。
+它本身不会禁用 Windows interop。未设置时有效值为 `visible`。
 
 | 值 | 效果 |
 |---|---|
@@ -415,11 +410,8 @@ unset _fnm_env
 文件，配了 `denyReads` 的路径也不例外——名单要在命令面成立，前提见
 [Hidden paths (denyReads)](#hidden-paths-denyreads)。
 
-`maskWindowsDrive: true` 等价于 `interopVisibility: masked`。
-设置了 `interopVisibility` 时，它优先于
-`maskWindowsDrive`。`wsl-shell` 与 `wsl-fs` 都可以设置该键；两行的
-有效值必须一致，否则命令与写入会算出不同的 session runtime key，
-各自创建一个 scope 与常驻 agent。
+`wsl-shell` 与 `wsl-fs` 都可以设置该键；两行的值必须一致，否则命令与写入
+会算出不同的 session runtime key，各自创建一个 scope 与常驻 agent。
 
 ### 三个场景 × 四个作用面
 
@@ -583,7 +575,7 @@ Windows 可执行文件。doctor 的 `sandbox.isolation` 行报告生效档位�
 
 `pnpm run preset --socket-isolation session-bus` 写入两个嵌套行；
 `pnpm run preset --strict` 在那里设置 `socketIsolation: strict` 与
-`maskWindowsDrive: true`。它不重写顶层 `fs-routing` 行；使用路由根平面时需
+`interopVisibility: masked`。它不重写顶层 `fs-routing` 行；使用路由根平面时需
 手工添加。
 
 ## Hidden paths (denyReads)
@@ -595,7 +587,7 @@ Windows 可执行文件。doctor 的 `sandbox.isolation` 行报告生效档位�
 - `interopVisibility: masked`（屏蔽 `/mnt` 使磁盘上的 `.exe` 不可达；或在发行版 `/etc/wsl.conf` 设 `[interop] enabled=false` 并运行 `wsl.exe --shutdown`，同时在配置中声明 `interopVisibility: disabled`）；
 - `socketIsolation: strict`（屏蔽 `/run/WSL`，切断复制入工作区的 PE 可执行文件通往 host bridge 的连接）。
 
-**推荐配置为「三行同步写入同一名单，并启用上述互操作与 socket 约束」。** 命令面的前置条件依赖 `wsl-shell` 的配置；`wsl-fs` 须配置一致的值以免命令与写入各自派生不同的 session runtime（见 [Windows interop](#windows-interop)）；使用根路由时 `fs-routing` 也应设 `socketIsolation: strict`。运行 `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'` 可一次性将这对约束（`maskWindowsDrive: true` 等价于 `interopVisibility: masked`）与同一 `denyReads` 名单写入 `wsl-shell`、`wsl-fs` 及顶层 `subprocess-wsl`：
+**推荐配置为「三行同步写入同一名单，并启用上述互操作与 socket 约束」。** 命令面的前置条件依赖 `wsl-shell` 的配置；`wsl-fs` 须配置一致的值以免命令与写入各自派生不同的 session runtime（见 [Windows interop](#windows-interop)）；使用根路由时 `fs-routing` 也应设 `socketIsolation: strict`。运行 `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'` 可一次性将这对约束与同一 `denyReads` 名单写入 `wsl-shell`、`wsl-fs` 及顶层 `subprocess-wsl`：
 
 ```yaml
               - id: wsl-shell
@@ -637,7 +629,7 @@ Windows 可执行文件。doctor 的 `sandbox.isolation` 行报告生效档位�
 - **探测失败按 fail closed 处理**：无法读取发行版路径事实时，受限命令报 `SANDBOX_UNAVAILABLE`，文件工具报 `FS_IO_ERROR`（`denyReads: could not read the distro's path facts`），搜索被拒。修复发行版访问或清空 `denyReads` 即可恢复。
 - **配置冲突拒绝**：名单覆盖当前工作区或包含 `writableRoots` 条目时，受限命令与受限写入均报 `SANDBOX_INVALID_ROOT`；反之允许工作区或可写根内部包含被屏蔽的子路径（屏蔽优先级更高）。
 - **物理路径判重与权限模式规则**：文件工具按 `realpath` 比较目标，工作区内软链接无法绕过；`listDir` 自动隐去父目录下的受控子项；变更操作在 `workspace-write` 下拦截名单目录内的新建/写/删/改，单次提权至 `danger-full-access` 会解除该次变更守卫；读取守卫始终遵循部署默认模式，而搜索守卫无视权限模式（即使处于 `danger-full-access` 会话，命中名单或非规范工作区外搜索目标仍被拒绝，且若工作目录经软链接到达须使用相对路径）。`-L`/`--follow`、`-f`/`--file`、`--ignore-file` 及 `--` 前的位置参数会导致搜索直接拒绝。
-- **两步判定与根平面边界**：路径解析与实际读写/启动 `rg` 之间存在极短两步时间窗（本版不封堵）；GUI 文件树、目录选择器、用户终端与 `fs-routing` 不受 `denyReads` 约束，而根平面 `sandbox-wsl` 现已通过策略配置与 `wsl-shell`/`wsl-fs` 同步应用 `denyReads`、`socketIsolation`、`interopVisibility` 与 `maskWindowsDrive`。
+- **两步判定与根平面边界**：路径解析与实际读写/启动 `rg` 之间存在极短两步时间窗（本版不封堵）；GUI 文件树、目录选择器、用户终端与 `fs-routing` 不受 `denyReads` 约束，而根平面 `sandbox-wsl` 现已通过策略配置与 `wsl-shell`/`wsl-fs` 同步应用 `denyReads`、`socketIsolation` 与 `interopVisibility`。
 
 `pnpm run probe:sandbox` 会实测验证上述遮蔽行为与优先级覆盖关系。
 

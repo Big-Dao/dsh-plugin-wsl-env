@@ -528,9 +528,7 @@ export interface WslEnvironmentTransportOptions {
     sessionSandbox?: boolean | "auto";
     /** Optional cgroup bounds applied when spawning under systemd scope. */
     sessionLimits?: SessionLimits;
-    /** Shadow `/mnt` with an empty tmpfs inside `bwrap`. */
-    maskWindowsDrive?: boolean;
-    /** WSL interop visibility (`visible`, `masked`, `disabled`); overrides `maskWindowsDrive` when set. */
+    /** WSL interop visibility (`visible`, `masked`, `disabled`); unset or `visible` leaves `/mnt` untouched. */
     interopVisibility?: "visible" | "masked" | "disabled";
     /** Socket masking stance (`off`, `session-bus`, `strict`). */
     socketIsolation?: SocketIsolation;

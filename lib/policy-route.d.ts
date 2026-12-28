@@ -3,7 +3,7 @@
  *
  * Reads and updates the active profile's `cordis.patch.yml` so users can
  * toggle security postures (`socketIsolation`, `interopVisibility`,
- * `maskWindowsDrive`, `networkIsolation`), curated/custom `writableRoots`,
+ * `networkIsolation`), curated/custom `writableRoots`,
  * and curated/custom `denyReads` from the Web UI without manual YAML editing.
  *
  * Also supports `GET /api/wsl-env/policy?distro=<name>&detect=1` to probe

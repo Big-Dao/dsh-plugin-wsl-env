@@ -75,7 +75,7 @@ WSL 深度、方案 D 分层与改名评估仍开放。本文不是发布承诺�
 | native agent（static-musl，x86_64/aarch64） | [agent/native](../agent/native)、[ADR 0002](adr/0002-native-agent.md) | 原样复用。静态二进制无远端依赖；`uname -m` 选架构的逻辑不变 |
 | 远端部署脚本（stdin 流式写入 + sha256 校验 + 执行探针） | [src/native-agent.ts](../src/native-agent.ts) 的 `nativeCacheScript`（约 63 行） | **直接复用**：脚本本体与传输无关，只需把 `run`/`copy` 注入边从 `wsl.exe` 换成 `ssh`；缓存路径改到远端 `~/.cache/` 下 |
 | HELLO digest 绑定（拒绝过期/半同步部署物） | [src/agent-shared.ts](../src/agent-shared.ts) | 原样复用；脚本与二进制的 sha256 校验语义不变 |
-| bwrap profile 构建器（纯函数、无 peer 依赖） | [src/bwrap.ts](../src/bwrap.ts) | 原样复用。远端无 `/mnt` 盘符与 `/run/WSL`，`maskWindowsDrive`/`maskInterop` 在远端 profile 中省略（§3.4） |
+| bwrap profile 构建器（纯函数、无 peer 依赖） | [src/bwrap.ts](../src/bwrap.ts) | 原样复用。远端无 `/mnt` 盘符与 `/run/WSL`，盘符遮蔽与 `maskInterop` 在远端 profile 中省略（§3.4） |
 | fs substrate（守卫写、原子发布、版本校验） | [src/fs-substrate.ts](../src/fs-substrate.ts)、[src/fsio-agent.ts](../src/fsio-agent.ts)、[src/fsio-text.ts](../src/fsio-text.ts) | 原样复用；FS 帧的远端执行世界由传输决定 |
 | 受限常驻 agent 工厂（每策略一个） | [src/agent-confined.ts](../src/agent-confined.ts) | 复用；spawn checklist 在远端跑 |
 | 会话 scope（systemd-run --user --scope） | [src/session-scope.ts](../src/session-scope.ts)、[ADR 0001](adr/0001-session-scoped-sandbox.md) | 复用；远端同样需要 systemd PID 1 + linger，`sessionSandbox: auto` 的按命令回退不变 |
@@ -190,7 +190,7 @@ realpath/`@` 补全可走（9p+sshfs，慢）。引入 sshfs/fuse 依赖与挂�
   常驻 agent，内核强制，`FS_SANDBOX_DENIED` 方言不变。
 - **`enforcement: partial` 不变**：远端虽无 WSL interop，但同用户 `/proc`、
   IPC 与进程权限路径仍在——与上游 Linux runner 同一诚实口径，禁止声称 full。
-- `maskWindowsDrive`/`maskInterop` 在远端无对象（无盘符挂载、无 `/run/WSL`）：
+- 盘符遮蔽与 `maskInterop` 在远端无对象（无盘符挂载、无 `/run/WSL`）：
   配置校验对 SSH 会话给出"无效键"警告，不静默忽略。
 - `socketIsolation`（session-bus/strict）探针在远端跑；探针失败拒绝命令，
   不无遮蔽运行（现有失败关闭语义）。

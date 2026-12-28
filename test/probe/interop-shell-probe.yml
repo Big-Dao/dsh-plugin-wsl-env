@@ -12,7 +12,7 @@
         sandbox: true
         agent: @AGENT@
         sessionSandbox: @SESSION@
-        maskWindowsDrive: @MASKED@
+        interopVisibility: @INTEROP@
 
     - id: interop-shell-probe
       name: '@PROBE_UNC@'

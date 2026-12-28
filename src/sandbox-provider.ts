@@ -90,10 +90,8 @@ export interface SandboxProviderConfig {
   denyReads?: string[];
   /** Socket masking stance inside distro `bwrap`. */
   socketIsolation?: SocketIsolation;
-  /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+  /** WSL interop visibility stance; `visible` or unset leaves `/mnt` untouched. */
   interopVisibility?: "visible" | "masked" | "disabled";
-  /** Shadow `/mnt` inside distro `bwrap`. */
-  maskWindowsDrive?: boolean;
   /** Official remote-workspace placeholder store; empty uses the default store. */
   remoteWorkspaceStore?: string;
 }
@@ -405,10 +403,8 @@ export default class WslSandboxProviderRow {
     denyReads: z.array(z.string()).default([]),
     /** Socket masking stance inside distro `bwrap`. */
     socketIsolation: z.union([...SOCKET_ISOLATION_VALUES]).default("off"),
-    /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+    /** WSL interop visibility stance; `visible` or unset leaves `/mnt` untouched. */
     interopVisibility: z.union(["visible", "masked", "disabled"]),
-    /** Shadow `/mnt` inside distro `bwrap`. */
-    maskWindowsDrive: z.boolean().default(false),
     /** Official remote-workspace placeholder store; empty uses the default store. */
     remoteWorkspaceStore: z.string().default(""),
   });

@@ -33,7 +33,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     sandbox: z<boolean, boolean, "defined">;
     sandboxMode: z<"workspace-write" | "read-only" | "danger-full-access", "workspace-write" | "read-only" | "danger-full-access", "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
-    maskWindowsDrive: z<boolean, boolean, "defined">;
     interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
     socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
     denyReads: z<string[], string[], "defined">;
@@ -65,7 +64,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     sandbox: z<boolean, boolean, "defined">;
     sandboxMode: z<"workspace-write" | "read-only" | "danger-full-access", "workspace-write" | "read-only" | "danger-full-access", "defined">;
     sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
-    maskWindowsDrive: z<boolean, boolean, "defined">;
     interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
     socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
     denyReads: z<string[], string[], "defined">;

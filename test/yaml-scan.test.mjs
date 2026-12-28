@@ -44,16 +44,16 @@ test("findPairDeep and scalarText read values without turning empty values into 
 test("findPairsDeep collects every matching pair in document order", () => {
   const doc = parseDocument([
     "- id: first",
-    "  config: { substrate: agent, distro: Ubuntu }",
+    "  config: { mode: agent, name: Ubuntu }",
     "- id: second",
-    "  config: { substrate: share, distro: '' }",
+    "  config: { mode: share, name: '' }",
   ].join("\n"));
   assert.deepEqual(
-    findPairsDeep(doc.contents, "substrate").map((pair) => scalarText(pair.value)),
+    findPairsDeep(doc.contents, "mode").map((pair) => scalarText(pair.value)),
     ["agent", "share"],
   );
   assert.deepEqual(
-    findPairsDeep(doc.contents, "distro").map((pair) => scalarText(pair.value)),
+    findPairsDeep(doc.contents, "name").map((pair) => scalarText(pair.value)),
     ["Ubuntu", ""],
   );
 });

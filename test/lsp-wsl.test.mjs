@@ -122,7 +122,7 @@ test("LSP subprocess adapter resolves commands without the host and returns a li
 
 test("LSP subprocess adapter fails closed for denyReads/socketIsolation policy and mirrors drive/network masks", async () => {
   /** @type {any} */
-  let policy = { denyReads: ["~/.ssh"], socketIsolation: "off", maskWindowsDrive: false, networkIsolation: "inherit", sandbox: true };
+  let policy = { denyReads: ["~/.ssh"], socketIsolation: "off", interopVisibility: "visible", networkIsolation: "inherit", sandbox: true };
   const adapter = new WslLspSubprocess(/** @type {any} */ ({ get: (/** @type {string} */ name) => name === "wslEnvironmentPolicy" ? policy : undefined }), { wslPath: "wsl.exe" });
   await adapter.resolveExecutable("/usr/bin/fake-lsp");
   const spec = /** @type {any} */ ({
@@ -132,10 +132,10 @@ test("LSP subprocess adapter fails closed for denyReads/socketIsolation policy a
     graceMs: 1000,
   });
   assert.throws(() => adapter.spawn(spec), (error) => /** @type {any} */ (error).code === "SUBPROCESS_SPAWN_FAILED" && /denyReads/u.test(/** @type {any} */ (error).message));
-  policy = { denyReads: [], socketIsolation: "strict", maskWindowsDrive: true, networkIsolation: "inherit", sandbox: true };
+  policy = { denyReads: [], socketIsolation: "strict", interopVisibility: "visible", networkIsolation: "inherit", sandbox: true };
   assert.throws(() => adapter.spawn(spec), (error) => /** @type {any} */ (error).code === "SUBPROCESS_SPAWN_FAILED" && /socketIsolation/u.test(/** @type {any} */ (error).message));
 
-  policy = { denyReads: [], socketIsolation: "off", maskWindowsDrive: true, networkIsolation: "none", sandbox: true };
+  policy = { denyReads: [], socketIsolation: "off", interopVisibility: "masked", networkIsolation: "none", sandbox: true };
   /** @type {string[]} */
   let capturedArgs = [];
   adapter.spawnImpl = /** @type {any} */ ((/** @type {string} */ _file, /** @type {string[]} */ args) => {

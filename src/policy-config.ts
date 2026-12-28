@@ -3,7 +3,7 @@
  * patch editor, and distro toolchain cache detector.
  *
  * Keeps `writableRoots`, `denyReads`, `socketIsolation`, `interopVisibility`,
- * `maskWindowsDrive`, and `networkIsolation` synchronized across the rows that
+ * and `networkIsolation` synchronized across the rows that
  * read them (`preset-wsl`'s nested `wsl-shell` and `wsl-fs`, plus top-level
  * `subprocess-wsl`, `fs-routing`, and `sandbox-wsl`) while preserving every
  * unrelated entry and non-policy override in a profile's `cordis.patch.yml`.
@@ -318,11 +318,6 @@ export function validatePolicyInput(raw: unknown): WslPolicyState {
     throw new PolicyValidationError(`Invalid interopVisibility "${String(interopVisibility)}"`);
   }
 
-  const maskWindowsDrive = record.maskWindowsDrive === undefined ? DEFAULT_POLICY.maskWindowsDrive : record.maskWindowsDrive;
-  if (typeof maskWindowsDrive !== "boolean") {
-    throw new PolicyValidationError("maskWindowsDrive must be a boolean");
-  }
-
   const networkIsolation = record.networkIsolation === undefined ? DEFAULT_POLICY.networkIsolation : record.networkIsolation;
   if (typeof networkIsolation !== "string" || !NETWORK_MODES.has(networkIsolation as NetworkIsolationMode)) {
     throw new PolicyValidationError(`Invalid networkIsolation "${String(networkIsolation)}"`);
@@ -351,7 +346,6 @@ export function validatePolicyInput(raw: unknown): WslPolicyState {
     denyReads,
     socketIsolation: socketIsolation as SocketIsolationMode,
     interopVisibility: interopVisibility as InteropVisibilityMode,
-    maskWindowsDrive,
     networkIsolation: networkIsolation as NetworkIsolationMode,
   };
 }
@@ -649,12 +643,6 @@ function rowRootsByDistro(row: RowMap | undefined): Record<string, string[]> | u
   }
 }
 
-function parseBoolScalar(raw: string | undefined, fallback: boolean): boolean {
-  if (raw === "true") return true;
-  if (raw === "false") return false;
-  return fallback;
-}
-
 function sameStringList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((value, idx) => value === b[idx]);
 }
@@ -754,24 +742,12 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
   const routingInterop = routingRow !== undefined ? (rowString(routingRow, "interopVisibility") ?? DEFAULT_POLICY.interopVisibility) : undefined;
   const sandboxInterop = sandboxRow !== undefined ? (rowString(sandboxRow, "interopVisibility") ?? DEFAULT_POLICY.interopVisibility) : undefined;
 
-  const shellMask = parseBoolScalar(rowString(shellBlock, "maskWindowsDrive"), DEFAULT_POLICY.maskWindowsDrive);
-  const fsMask = parseBoolScalar(rowString(fsBlock, "maskWindowsDrive"), DEFAULT_POLICY.maskWindowsDrive);
-  const routingMask = routingRow !== undefined
-    ? parseBoolScalar(rowString(routingRow, "maskWindowsDrive"), DEFAULT_POLICY.maskWindowsDrive)
-    : undefined;
-  const sandboxMask = sandboxRow !== undefined
-    ? parseBoolScalar(rowString(sandboxRow, "maskWindowsDrive"), DEFAULT_POLICY.maskWindowsDrive)
-    : undefined;
-
   const envSession = envRow !== undefined ? rowString(envRow, "sessionSandbox") : undefined;
   const envRoots = envRow !== undefined ? (rowList(envRow, "writableRoots") ?? []) : undefined;
   const envRootsByDistro = envRow !== undefined ? rowRootsByDistro(envRow) : undefined;
   const envDeny = envRow !== undefined ? (rowList(envRow, "denyReads") ?? []) : undefined;
   const envSocket = envRow !== undefined ? (rowString(envRow, "socketIsolation") ?? DEFAULT_POLICY.socketIsolation) : undefined;
   const envInterop = envRow !== undefined ? (rowString(envRow, "interopVisibility") ?? DEFAULT_POLICY.interopVisibility) : undefined;
-  const envMask = envRow !== undefined
-    ? parseBoolScalar(rowString(envRow, "maskWindowsDrive"), DEFAULT_POLICY.maskWindowsDrive)
-    : undefined;
   const envNetwork = envRow !== undefined ? rowString(envRow, "networkIsolation") : undefined;
 
   const networkRaw = rowString(shellBlock, "networkIsolation");
@@ -840,14 +816,6 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
     drifts.push("interopVisibility: preset-wsl vs sandbox-wsl");
   }
 
-  if (shellMask !== fsMask || (routingMask !== undefined && routingMask !== shellMask)) {
-    drifts.push("maskWindowsDrive: preset-wsl vs fs-routing");
-  } else if (shellMask !== DEFAULT_POLICY.maskWindowsDrive && routingRow === undefined) {
-    drifts.push("maskWindowsDrive: fs-routing missing");
-  }
-  if ((shellMask !== DEFAULT_POLICY.maskWindowsDrive || (sandboxMask !== undefined && sandboxMask !== DEFAULT_POLICY.maskWindowsDrive)) && (sandboxMask ?? DEFAULT_POLICY.maskWindowsDrive) !== shellMask) {
-    drifts.push("maskWindowsDrive: preset-wsl vs sandbox-wsl");
-  }
   if ((shellSession !== DEFAULT_POLICY.sessionSandbox || envSession !== undefined) && (envSession ?? DEFAULT_POLICY.sessionSandbox) !== shellSession) {
     drifts.push("sessionSandbox: preset-wsl vs environment-wsl-config");
   }
@@ -872,9 +840,6 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
   if ((interopVisibility !== DEFAULT_POLICY.interopVisibility || (envInterop !== undefined && envInterop !== DEFAULT_POLICY.interopVisibility)) && (envInterop ?? DEFAULT_POLICY.interopVisibility) !== shellInterop) {
     drifts.push("interopVisibility: preset-wsl vs environment-wsl-config");
   }
-  if ((shellMask !== DEFAULT_POLICY.maskWindowsDrive || (envMask !== undefined && envMask !== DEFAULT_POLICY.maskWindowsDrive)) && (envMask ?? DEFAULT_POLICY.maskWindowsDrive) !== shellMask) {
-    drifts.push("maskWindowsDrive: preset-wsl vs environment-wsl-config");
-  }
   if ((networkIsolation !== DEFAULT_POLICY.networkIsolation || envNetwork !== undefined) && (envNetwork ?? DEFAULT_POLICY.networkIsolation) !== networkIsolation) {
     drifts.push("networkIsolation: preset-wsl vs environment-wsl-config");
   }
@@ -895,7 +860,6 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
     denyReads: shellDeny,
     socketIsolation,
     interopVisibility,
-    maskWindowsDrive: shellMask,
     networkIsolation,
   };
   const hasOverrides = presetRow !== undefined || routingRow !== undefined || subprocessRow !== undefined
@@ -965,7 +929,8 @@ function presetPolicyUpdates(rowId: "wsl-shell" | "wsl-fs", policy: WslPolicySta
     { key: "denyReads", value: policy.denyReads.length > 0 ? [...policy.denyReads] : undefined },
     { key: "socketIsolation", value: policy.socketIsolation !== DEFAULT_POLICY.socketIsolation ? policy.socketIsolation : undefined },
     { key: "interopVisibility", value: policy.interopVisibility !== DEFAULT_POLICY.interopVisibility ? policy.interopVisibility : undefined },
-    { key: "maskWindowsDrive", value: policy.maskWindowsDrive !== DEFAULT_POLICY.maskWindowsDrive ? policy.maskWindowsDrive : undefined },
+    { key: "maskWindowsDrive", value: undefined },
+    ...(rowId === "wsl-fs" ? [{ key: "substrate", value: undefined }] : []),
     ...(rowId === "wsl-shell"
       ? [{ key: "networkIsolation", value: policy.networkIsolation !== DEFAULT_POLICY.networkIsolation ? policy.networkIsolation : undefined }]
       : []),
@@ -1126,7 +1091,6 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
   const denyReads = policy.denyReads.length > 0 ? [...policy.denyReads] : undefined;
   const socketIsolation = policy.socketIsolation !== DEFAULT_POLICY.socketIsolation ? policy.socketIsolation : undefined;
   const interopVisibility = policy.interopVisibility !== DEFAULT_POLICY.interopVisibility ? policy.interopVisibility : undefined;
-  const maskWindowsDrive = policy.maskWindowsDrive !== DEFAULT_POLICY.maskWindowsDrive ? policy.maskWindowsDrive : undefined;
   const writableRoots = policy.writableRoots.length > 0 ? [...policy.writableRoots] : undefined;
   const writableRootsByDistro = Object.keys(policy.writableRootsByDistro).length > 0 ? policy.writableRootsByDistro : undefined;
 
@@ -1138,7 +1102,7 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
     { key: "distro", value: distroOverride },
     { key: "socketIsolation", value: socketIsolation },
     { key: "interopVisibility", value: interopVisibility },
-    { key: "maskWindowsDrive", value: maskWindowsDrive },
+    { key: "maskWindowsDrive", value: undefined },
   ]);
   applyTopLevelPolicy(doc, seq, "sandbox-wsl", [
     { key: "writableRoots", value: writableRoots },
@@ -1146,7 +1110,7 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
     { key: "denyReads", value: denyReads },
     { key: "socketIsolation", value: socketIsolation },
     { key: "interopVisibility", value: interopVisibility },
-    { key: "maskWindowsDrive", value: maskWindowsDrive },
+    { key: "maskWindowsDrive", value: undefined },
   ]);
   const sessionSandboxOverride = policy.sessionSandbox === "auto"
     ? undefined
@@ -1161,7 +1125,7 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
     { key: "denyReads", value: denyReads },
     { key: "socketIsolation", value: socketIsolation },
     { key: "interopVisibility", value: interopVisibility },
-    { key: "maskWindowsDrive", value: maskWindowsDrive },
+    { key: "maskWindowsDrive", value: undefined },
     { key: "networkIsolation", value: networkIsolationOverride },
   ], envBaseline);
   applyTopLevelPolicy(doc, seq, "wsl-preflight", [

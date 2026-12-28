@@ -100,7 +100,7 @@ try {
   });
 
   check("the edits land in both nested rows with the shipped indentation", () => {
-    const block = applyEdits(presetBlock(source), { distro: "Debian", sessionSandbox: false, sandbox: false, maskWindowsDrive: true, agentBackend: "native" });
+    const block = applyEdits(presetBlock(source), { distro: "Debian", sessionSandbox: false, sandbox: false, interopVisibility: "masked", agentBackend: "native" });
     const shell = section(block, "wsl-shell", "wsl-fs");
     const fs = section(block, "wsl-fs", "persona");
     assert.match(shell, /^ {14}distro: Debian$/m);
@@ -109,8 +109,8 @@ try {
     assert.match(fs, /^ {14}sessionSandbox: false$/m);
     assert.match(shell, /^ {14}sandbox: false$/m);
     assert.match(fs, /^ {14}sandbox: false$/m);
-    assert.match(shell, /^ {14}maskWindowsDrive: true$/m);
-    assert.match(fs, /^ {14}maskWindowsDrive: true$/m);
+    assert.match(shell, /^ {14}interopVisibility: masked$/m);
+    assert.match(fs, /^ {14}interopVisibility: masked$/m);
     assert.match(shell, /^ {14}agentBackend: native$/m);
     assert.doesNotMatch(fs, /agentBackend:/);
   });
@@ -159,11 +159,11 @@ check("only the requested keys change", () => {
     assert.notEqual(helper(["--description", ""]).status, 0);
   });
 
-  check("--strict writes the strict stance and the drive mask", () => {
+  check("--strict writes the strict stance and masked interop", () => {
     const cli = helper(["--strict"]);
     assert.equal(cli.status, 0, cli.stderr);
     assert.match(cli.stdout, /socketIsolation: strict/);
-    assert.match(cli.stdout, /maskWindowsDrive: true/);
+    assert.match(cli.stdout, /interopVisibility: masked/);
   });
 
   check("--writable-roots writes the same list into both rows", () => {
@@ -182,7 +182,7 @@ check("only the requested keys change", () => {
     assert.deepEqual(findRow(parsed, "wsl-fs")?.config?.denyReads, ["~/.ssh", "~/.aws"]);
     const subprocess = parsed.find((row) => row.id === "subprocess-wsl");
     assert.deepEqual(subprocess?.config, { denyReads: ["~/.ssh", "~/.aws"] });
-    assert.equal("distro" in (subprocess?.config ?? {}), false, "omit distro when unset instead of writing deprecated distro: ''");
+    assert.equal("distro" in (subprocess?.config ?? {}), false, "omit distro when unset so the schema default supplies auto");
     const sandbox = parsed.find((row) => row.id === "sandbox-wsl");
     assert.deepEqual(sandbox?.config, { denyReads: ["~/.ssh", "~/.aws"] });
   });
@@ -274,9 +274,9 @@ check("only the requested keys change", () => {
     assert.deepEqual(subRow?.config?.denyReads, ["~/.ssh", "~/.aws"]);
     assert.deepEqual(sandboxRow?.config?.denyReads, ["~/.ssh", "~/.aws"]);
     assert.equal(subRow?.config?.distro, "Debian");
-    assert.equal(shellRow?.config?.maskWindowsDrive, true);
+    assert.equal(shellRow?.config?.interopVisibility, "masked");
     assert.equal(shellRow?.config?.socketIsolation, "strict");
-    assert.equal(sandboxRow?.config?.maskWindowsDrive, true);
+    assert.equal(sandboxRow?.config?.interopVisibility, "masked");
     assert.equal(sandboxRow?.config?.socketIsolation, "strict");
   });
 

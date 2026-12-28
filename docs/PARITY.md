@@ -37,10 +37,10 @@ Not applicable, recorded so the gap is a decision and not an omission:
 
 > **Update (2026-10-04).** The plan's transitional invariant — that
 > `wsl-shell.agent: false` must equal the pre-agent share-backed behaviour —
-> is superseded: the share substrate is refused at construction, and the
-> search spawn rides the distro's rg. The share is no longer a fallback path
-> of this plugin; the only fallbacks left are transport-level (one-shot
-> `wsl.exe` where the resident agent is out), never share I/O.
+> is superseded: the share backend and its `substrate` key have been removed,
+> and the search spawn rides the distro's rg. The share is no longer a path of
+> this plugin; the only fallbacks left are transport-level (one-shot `wsl.exe`
+> where the resident agent is out), never share I/O.
 
 ## Contract audit (Phase 0)
 
@@ -116,9 +116,7 @@ and no longer involves the share:
   resident agent — a distro-side `rg` must exist — and an agent that is out
   drops the same spawn to the one-shot `wsl.exe --exec` handle
   (`lib/search-exec.js`): a transport fallback, never the 9p share.
-- **File tools fail closed.** `wsl-fs.substrate` has one working value,
-  `agent`; a profile still carrying the retired `share` is refused at
-  construction. When the agent is out these operations fail closed with
-  `FS_IO_ERROR` naming the substrate — deliberately, there is no I/O to
-  degrade into, and with the share retired no model-facing file path crosses
-  9p.
+- **File tools fail closed.** The resident agent is the only filesystem
+  substrate; the `substrate` key is gone. When the agent is out these
+  operations fail closed with `FS_IO_ERROR` naming the substrate — deliberately,
+  there is no I/O to degrade into, and no model-facing file path crosses 9p.

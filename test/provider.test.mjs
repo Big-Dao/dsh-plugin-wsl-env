@@ -266,10 +266,10 @@ const recordingLogger = () => {
 
 /**
  * An executor whose agent and confinement are fakes at the seam.
- * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", maskWindowsDrive?: boolean, viaAgent?: boolean, logger?: unknown, forwardEnv?: string[] }} [options] - the executor switches, distro mode, root grants, socket stance, network stance, the deny list, the interop stance, whether commands go through the resident, a logger to install before the row constructs, and the host names to forward.
+ * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", viaAgent?: boolean, logger?: unknown, forwardEnv?: string[] }} [options] - the executor switches, distro mode, root grants, socket stance, network stance, the deny list, the interop stance, whether commands go through the resident, a logger to install before the row constructs, and the host names to forward.
  * @returns {{ executor: WslShellExecutor, agent: ScriptedAgent, agentCalls: AgentFrame[], ctx: Context }} the executor, its scripted frame-runner, every frame it saw, and its context.
  */
-function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, networkIsolation, denyReads, interopVisibility, maskWindowsDrive, viaAgent = true, logger, forwardEnv } = {}) {
+function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, networkIsolation, denyReads, interopVisibility, viaAgent = true, logger, forwardEnv } = {}) {
   const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, ...(additionalWritableRoots === undefined ? {} : { additionalWritableRoots }) };
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: policy.mode, resolve: () => policy });
@@ -286,7 +286,6 @@ function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO,
     ...(networkIsolation === undefined ? {} : { networkIsolation }),
     ...(denyReads === undefined ? {} : { denyReads }),
     ...(interopVisibility === undefined ? {} : { interopVisibility }),
-    ...(maskWindowsDrive === undefined ? {} : { maskWindowsDrive }),
     ...(forwardEnv === undefined ? {} : { forwardEnv }),
   }));
   /** @type {AgentFrame[]} */
@@ -389,9 +388,9 @@ check("fs-routing carries interopVisibility into its distro backend profile", ()
   const router = new WslRoutingFileSystem(ctx, WslRoutingFileSystem.Config({ interopVisibility: "masked" }));
   const routed = /** @type {{ distroConfig?: { maskWindowsDrive?: boolean } }} */ (/** @type {unknown} */ (router));
   assert.equal(routed.distroConfig?.maskWindowsDrive, true, "masked interop must mask /mnt for the routed distro backend");
-  const visible = new WslRoutingFileSystem(new Context(), WslRoutingFileSystem.Config({ interopVisibility: "visible", maskWindowsDrive: true }));
+  const visible = new WslRoutingFileSystem(new Context(), WslRoutingFileSystem.Config({ interopVisibility: "visible" }));
   const visibleRouted = /** @type {{ distroConfig?: { maskWindowsDrive?: boolean } }} */ (/** @type {unknown} */ (visible));
-  assert.equal(visibleRouted.distroConfig?.maskWindowsDrive, false, "an explicit visible stance overrides the legacy maskWindowsDrive flag");
+  assert.equal(visibleRouted.distroConfig?.maskWindowsDrive, false, "visible interop leaves the routed distro backend unmasked");
 });
 
 check("the real agentSubstrate wiring builds over the shared agent and keeps stage-two routing", async () => {
@@ -730,10 +729,8 @@ check("a denyReads list warns once at start while the row leaves interop visible
   assert.equal(transportOnly.length, 1, "the transport mask alone is still a gap");
   assert.match(transportOnly[0] ?? "", /socketIsolation is not strict/u);
   assert.doesNotMatch(transportOnly[0] ?? "", /interopVisibility is not masked/u);
-  // Both in place: the list holds for commands and nothing is logged. The
-  // legacy boolean is the masked drive.
+  // Both in place: the list holds for commands and nothing is logged.
   assert.deepEqual(warnings({ interopVisibility: "masked", socketIsolation: "strict" }), []);
-  assert.deepEqual(warnings({ maskWindowsDrive: true, socketIsolation: "strict" }), []);
   // The distro itself closed interop and the row was told so.
   assert.deepEqual(warnings({ interopVisibility: "disabled" }), []);
   // Nothing to warn about: no list, or no confinement for it to act in.
@@ -1977,7 +1974,7 @@ check("the executor reports its mode through sandboxMode", () => {
   assert.equal(makeExecutor({ sandbox: false }).executor.sandboxMode, undefined);
 });
 
-check("maskWindowsDrive reaches the per-command confinement, not only the session runtime", async () => {
+check("interopVisibility reaches the per-command confinement, not only the session runtime", async () => {
   /** @type {{ mode: "workspace-write", workspaceRoot: string }} */
   const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE };
   const ctx = new Context();
@@ -1989,7 +1986,7 @@ check("maskWindowsDrive reaches the per-command confinement, not only the sessio
     agent: true,
     sessionSandbox: false,
     agentBackend: "shell",
-    maskWindowsDrive: true,
+    interopVisibility: "masked",
   }));
   const sandbox = executor.sandbox;
   assert.ok(sandbox, "the sandbox core exists while sandbox is on");

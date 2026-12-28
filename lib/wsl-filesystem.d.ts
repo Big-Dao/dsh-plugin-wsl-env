@@ -37,9 +37,7 @@ interface WslFileSystemConfig {
     sandbox: boolean;
     /** Session runtime: `true` requires it, `false` disables it, `"auto"` uses it when usable. */
     sessionSandbox: boolean | "auto";
-    /** Whether confined profiles mask `/mnt`. */
-    maskWindowsDrive: boolean;
-    /** The interop stance; set at all, it takes precedence over `maskWindowsDrive`. */
+    /** The interop stance; `visible` or unset leaves `/mnt` untouched. */
     interopVisibility?: "visible" | "masked" | "disabled";
     /** Which socket surfaces a confined resident cannot reach. */
     socketIsolation: SocketIsolation;
@@ -56,12 +54,6 @@ interface WslFileSystemConfig {
     restrictToDistro: boolean;
     /** The in-distro watch scan depth bound. */
     watchMaxDepth: number;
-    /**
-     * Which I/O substrate serves the file tools; schema-defaulted when mounted
-     * through cordis, absent on direct construction (the router), which the
-     * constructor's refusal treats as `"agent"`.
-     */
-    substrate?: string;
 }
 /**
  * Filesystem backend over a WSL distro's UNC share.
@@ -128,19 +120,10 @@ export declare class WslFileSystem extends LocalFileSystem {
          */
         sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
         /**
-         * Shadow `/mnt` with an empty tmpfs in every confined profile, hiding the
-         * Windows drive from confined commands — same meaning and same honest
-         * limits as the `wsl-shell` key of the same name (its doc carries the
-         * full story). Confined fs mutations publish through the masked resident;
-         * reads and the share substrate are unaffected.
-         */
-        maskWindowsDrive: z<boolean, boolean, "defined">;
-        /**
          * The interop stance for confined writes and their session runtime — the
-         * same key as `wsl-shell`'s, with the same precedence: when set at all it
-         * overrides `maskWindowsDrive`. Keep the command and write rows equal; a
-         * different effective mask is a different session runtime key, so the two
-         * planes would stop sharing one agent and one mount view.
+         * same key as `wsl-shell`'s. Keep the command and write rows equal; a
+         * different stance is a different session runtime key, so the two planes
+         * would stop sharing one agent and one mount view.
          */
         interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
         /**
@@ -214,22 +197,6 @@ export declare class WslFileSystem extends LocalFileSystem {
          * another change above it fires the same callback.
          */
         watchMaxDepth: z<number, number, "defined">;
-        /**
-         * Which I/O substrate serves the file tools. Only `"agent"` exists — the
-         * resident in-distro agent (`lib/fs-substrate.js`): reads, writes and
-         * identities run where the files live, symlinks and mode bits are native,
-         * and the mutation guard survives to the write's no-replace publication,
-         * kernel-enforced by the confined resident when the policy is confined.
-         * The former `"share"` opt-out — the Windows-side host filesystem stack
-         * over the distro's 9p share — is retired: it was the one model-facing
-         * I/O path that still crossed the share, and the agent has no fallback
-         * that needs it. A profile carrying `"share"` is refused at construction
-         * with the migration (`shareSubstrateRefusal`). `watch()` rides the
-         * in-distro poll loop for the substrate regardless (`lib/watcher.js`) —
-         * it never ran through either substrate. The substrate never changes
-         * `sandboxMode`'s honesty.
-         */
-        substrate: z<"agent" | "share", "agent" | "share", "defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         /**
          * Distro mode: empty/`"auto"` follows the target path, `"default"` forces
@@ -266,19 +233,10 @@ export declare class WslFileSystem extends LocalFileSystem {
          */
         sessionSandbox: z<boolean | "auto", boolean | "auto", "defined">;
         /**
-         * Shadow `/mnt` with an empty tmpfs in every confined profile, hiding the
-         * Windows drive from confined commands — same meaning and same honest
-         * limits as the `wsl-shell` key of the same name (its doc carries the
-         * full story). Confined fs mutations publish through the masked resident;
-         * reads and the share substrate are unaffected.
-         */
-        maskWindowsDrive: z<boolean, boolean, "defined">;
-        /**
          * The interop stance for confined writes and their session runtime — the
-         * same key as `wsl-shell`'s, with the same precedence: when set at all it
-         * overrides `maskWindowsDrive`. Keep the command and write rows equal; a
-         * different effective mask is a different session runtime key, so the two
-         * planes would stop sharing one agent and one mount view.
+         * same key as `wsl-shell`'s. Keep the command and write rows equal; a
+         * different stance is a different session runtime key, so the two planes
+         * would stop sharing one agent and one mount view.
          */
         interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
         /**
@@ -352,22 +310,6 @@ export declare class WslFileSystem extends LocalFileSystem {
          * another change above it fires the same callback.
          */
         watchMaxDepth: z<number, number, "defined">;
-        /**
-         * Which I/O substrate serves the file tools. Only `"agent"` exists — the
-         * resident in-distro agent (`lib/fs-substrate.js`): reads, writes and
-         * identities run where the files live, symlinks and mode bits are native,
-         * and the mutation guard survives to the write's no-replace publication,
-         * kernel-enforced by the confined resident when the policy is confined.
-         * The former `"share"` opt-out — the Windows-side host filesystem stack
-         * over the distro's 9p share — is retired: it was the one model-facing
-         * I/O path that still crossed the share, and the agent has no fallback
-         * that needs it. A profile carrying `"share"` is refused at construction
-         * with the migration (`shareSubstrateRefusal`). `watch()` rides the
-         * in-distro poll loop for the substrate regardless (`lib/watcher.js`) —
-         * it never ran through either substrate. The substrate never changes
-         * `sandboxMode`'s honesty.
-         */
-        substrate: z<"agent" | "share", "agent" | "share", "defined">;
     }>>, "plain">;
     /** Cached default distro, resolved once from `wsl.exe -l -q`. */
     resolvedDistro: string;

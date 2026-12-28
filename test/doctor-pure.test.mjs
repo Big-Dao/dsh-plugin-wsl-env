@@ -56,7 +56,6 @@ test("gitCredentialsVerdict flags isolated Windows helpers and denyReads-masked 
     sshState: "none",
     interopVisibility: "masked",
     socketIsolation: "strict",
-    maskWindowsDrive: true,
     denyReads: [],
     home: "/home/andy",
   });
@@ -69,7 +68,6 @@ test("gitCredentialsVerdict flags isolated Windows helpers and denyReads-masked 
     sshState: "dir",
     interopVisibility: "masked",
     socketIsolation: "strict",
-    maskWindowsDrive: true,
     denyReads: ["~/.ssh"],
     home: "/home/andy",
   });
@@ -82,7 +80,6 @@ test("gitCredentialsVerdict flags isolated Windows helpers and denyReads-masked 
     sshState: "dir+sock",
     interopVisibility: "masked",
     socketIsolation: "strict",
-    maskWindowsDrive: true,
     denyReads: [],
     home: "/home/andy",
   });
@@ -94,7 +91,6 @@ test("gitCredentialsVerdict flags isolated Windows helpers and denyReads-masked 
     sshState: "none",
     interopVisibility: "visible",
     socketIsolation: "off",
-    maskWindowsDrive: false,
     denyReads: [],
     home: "/home/andy",
   }).status, "ok");
@@ -104,7 +100,6 @@ test("gitCredentialsVerdict flags isolated Windows helpers and denyReads-masked 
     sshState: "dir",
     interopVisibility: "visible",
     socketIsolation: "off",
-    maskWindowsDrive: false,
     denyReads: [],
     home: "/home/andy",
   }).status, "ok");
@@ -114,7 +109,6 @@ test("gitCredentialsVerdict flags isolated Windows helpers and denyReads-masked 
     sshState: "none",
     interopVisibility: "visible",
     socketIsolation: "off",
-    maskWindowsDrive: false,
     denyReads: [],
     home: "/home/andy",
   });
@@ -355,7 +349,7 @@ test("effectiveConfig merges layered YAML lists/maps and ignores a malformed pro
       "              denyReads:",
       "                - '~/.ssh'",
       "              socketIsolation: strict",
-      "              maskWindowsDrive: true",
+      "              interopVisibility: masked",
       "          - id: wsl-fs",
       "            config:",
       "              writableRoots: [~/.npm, '~/.cache']",
@@ -375,7 +369,7 @@ test("effectiveConfig merges layered YAML lists/maps and ignores a malformed pro
     assert.deepEqual(config.denyReads, ["~/.ssh"]);
     assert.deepEqual(config.denyReadsFs, ["~/.ssh"]);
     assert.equal(config.socketIsolation, "strict");
-    assert.equal(config.maskWindowsDrive, "true");
+    assert.equal(config.interopVisibility, "masked");
     assert.equal(config.overrides.length, 1, "the malformed layer contributed nothing and did not abort the merge");
     assert.match(config.overrides[0] ?? "", /^a-good: /u);
   } finally {

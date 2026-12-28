@@ -243,7 +243,6 @@ export function denyReadsCommandPlaneWarning(config: {
   sandbox: boolean;
   denyReads?: readonly string[] | undefined;
   interopVisibility?: "visible" | "masked" | "disabled";
-  maskWindowsDrive?: boolean;
   socketIsolation: string;
 }): string | undefined {
   if (!config.sandbox || (config.denyReads?.length ?? 0) === 0 || config.interopVisibility === "disabled") return undefined;

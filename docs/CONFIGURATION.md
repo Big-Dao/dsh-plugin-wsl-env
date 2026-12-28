@@ -203,8 +203,7 @@ config as described above).
 | `agentBackend` | `auto` (shipped) | `auto` selects the packaged static-musl binary at `agent/native/linux-<arch>/dsh-wsl-agent` or the `DSH_WSL_AGENT_NATIVE` override; otherwise it uses the shell agent. `native` fails if it cannot prepare; `shell` forces the shell agent. Applies to commands, confined writes, and shared reads. |
 | `sessionSandbox` | `false`; shipped `auto` | `auto` (shipped default) runs the session in a persistent systemd user scope when systemd and Linger are ready, and falls back to per-command `bwrap` confinement otherwise. `true` requires the scope strictly (`agent: true`, systemd as PID 1, `systemd-run`, and `loginctl enable-linger <user>`). `false` always uses a per-command sandbox. The result reports `sessionScope: 'session'` or `'per-command'`. |
 | `sandbox` | `true` | Confine commands with `bwrap`. A missing or unusable `bwrap` fails closed. `false` runs commands without confinement. |
-| `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. When set, this takes precedence over `maskWindowsDrive`. See [Windows interop](#windows-interop). |
-| `maskWindowsDrive` | `false` | For confined commands, shadow the Windows drives under `/mnt` with an empty tmpfs, re-binding only WSL's generated `/mnt/wsl/resolv.conf` read-only. See [Windows interop](#windows-interop). |
+| `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` | Which socket surfaces a confined process cannot reach: `off`, `session-bus`, or `strict`. See [Socket isolation](#socket-isolation). |
 | `networkIsolation` | `inherit` | Network namespace policy for confined commands: `inherit` (share the distro network stack) or `none` (pass `--unshare-net` to `bwrap`, leaving loopback only). Applied identically across resident, one-shot fallback, and session-runtime profiles; with `sessionSandbox` active, `none` derives its own session runtime. Inert under `danger-full-access` and `sandbox: false`. While Windows interop stays reachable, `enforcement` remains `partial`. |
 | `denyReads` | `[]` | Distro paths hidden from a confined session (`~` allowed). Commands see an empty read-only directory or a file whose content cannot be read — a plane that takes `interopVisibility: masked` plus `socketIsolation: strict` as its precondition, so under the default configuration only the direct read is stopped; the read and list tools report `FS_READ_DENIED` for a listed path, and the search tool refuses a search whose target is one. The listed paths have to lie on the distro's own file system; a path on the Windows drive is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
@@ -223,12 +222,10 @@ config as described above).
 | `restrictToDistro` | `true` (shipped) | With a pinned distro, refuse paths in another distro's share with `FS_OUTSIDE_DISTRO`. |
 | `sandbox` | `true` | Check writes against the sandbox policy. Confined writes fail closed if `bwrap` is unavailable. |
 | `sessionSandbox` | `false`; shipped `auto` | Use the same session runtime as `wsl-shell`. `auto` (shipped default) falls back to a per-policy confined resident when the session runtime is unavailable. |
-| `maskWindowsDrive` | `false` | Hide the Windows drives under `/mnt` from confined mutations (only `/mnt/wsl/resolv.conf` is re-bound read-only). Reads are unaffected. |
-| `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. Same key as on `wsl-shell`; when set it takes precedence over this row's `maskWindowsDrive` and applies to confined writes and their session runtime. Keep both rows' effective value equal, or the command and write planes get separate runtimes. See [Windows interop](#windows-interop). |
+| `interopVisibility` | Unset; effective default is `visible` | `visible`, `masked`, or `disabled`. Same key as on `wsl-shell`; applies to confined writes and their session runtime. Keep both rows' effective value equal, or the command and write planes get separate runtimes. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` | Same stance as on `wsl-shell`; the confined write resident and its session runtime use it. Keep the command, write and routing rows equal. See [Socket isolation](#socket-isolation). |
 | `denyReads` | `[]` | Distro paths hidden from this row's file tools (`~` allowed). The read and list tools report `FS_READ_DENIED` for a listed path and the mutation tools refuse it too; `listDir` omits listed children. The confined write resident carries the same masks, so it shares the command plane's mount table. An entry on a case-insensitive file system (a Windows drive, say) is refused. Write the same list on `wsl-shell`, `wsl-fs` and `subprocess-wsl`; the three rows do not follow each other. See [Hidden paths (denyReads)](#hidden-paths-denyreads). |
 | `writableRoots` | `[]` | Same key and rules as on `wsl-shell`. Confined writes and commands must see one mount table, so configure the same list on both rows; the per-distro `writableRootsByDistro` mapping must also stay identical across `wsl-shell`, this row and `sandbox-wsl`. See [Toolchain caches](#toolchain-caches-and-extra-writable-roots). |
-| `substrate` | `agent` (shipped) | File operations use the in-distro agent. The legacy `share` value is refused at startup. |
 | `cwd` | `''` | Base directory for relative paths. Empty uses the distro user's home. |
 | `watchMaxDepth` | `0` | Watch the full tree. A positive depth uses bounded polling and can miss changes below the bound until a change above it triggers the callback. |
 | `wslPath` | `wsl.exe` | Path to `wsl.exe`. |
@@ -334,7 +331,7 @@ field value uses its schema default.
 | `distro` | `''` (shipped) | Empty or `auto` routes each UNC path to its named distro. `default` selects WSL's default distro; a name pins the route. |
 | `wslPath` | `wsl.exe` (shipped) | Path to `wsl.exe`, used to resolve the default distro. |
 | `sandbox` | `true` (shipped) | Check routed mutations against `ctx.sandboxPolicy`; fail closed if `bwrap` is unavailable. The row reports `sandboxMode: undefined` whether the fence is enabled or disabled. |
-| `maskWindowsDrive` | `false` (shipped) | Hide the Windows drives under `/mnt` from confined routed mutations (only `/mnt/wsl/resolv.conf` is re-bound read-only). |
+| `interopVisibility` | Unset; effective default is `visible` | WSL interop visibility (`visible`, `masked`, or `disabled`) for confined routed writes and their session runtime. See [Windows interop](#windows-interop). |
 | `socketIsolation` | `off` (shipped) | Same stance for the routed root's per-policy confined resident. See [Socket isolation](#socket-isolation). |
 | `restrictToDistro` | `true` (shipped) | Refuse paths in another distro's share when `distro` is pinned. |
 | `watchMaxDepth` | `0` (shipped) | Watch the full tree. A positive depth uses bounded polling. |
@@ -412,8 +409,7 @@ takes no configuration.
 | | `writableRoots` | `[]` | Extra write grants for a distro workspace under `workspace-write`; use the same list as `wsl-shell`/`wsl-fs`, and the same `writableRootsByDistro` mapping for per-distro overrides. A git snapshot's scratch is not here — the spawn's environment declares it and it is granted automatically. |
 | | `denyReads` | `[]` | Distro paths hidden from confined commands dispatched through `ctx.sandbox`; kept synchronized with `wsl-shell`/`wsl-fs`/`subprocess-wsl`. |
 | | `socketIsolation` | `'off'` | Socket masking stance inside distro `bwrap` (`off` / `session-bus` / `strict`). |
-| | `interopVisibility` | — (follows `maskWindowsDrive`) | WSL interop visibility (`visible` / `masked` / `disabled`); overrides `maskWindowsDrive` when set. |
-| | `maskWindowsDrive` | `false` | Whether `/mnt` Windows drives are masked inside distro `bwrap` (only `/mnt/wsl/resolv.conf` is re-bound read-only). |
+| | `interopVisibility` | Unset; effective default is `visible` | WSL interop visibility (`visible` / `masked` / `disabled`). |
 | | `runnerCommand` | `[]` | The host chain's runner override, forwarded unchanged to the shipped `LocalSandboxProvider`; non-empty skips the platform-chain selection and its probes, and then `runnerFailureSignatures` is required. |
 | | `runnerFailureSignatures` | `[]` | The stderr substrings a host runner prints when it refuses its own profile; required with `runnerCommand`. |
 | | `probeTimeoutMs` | `5000` | Per-probe timeout for the host chain, in milliseconds. |
@@ -491,7 +487,7 @@ share is refused with `FS_OUTSIDE_DISTRO`. The Windows drive mounted at
 
 `interopVisibility` controls whether `/mnt` is masked for confined commands
 and confined writes; it does not itself disable Windows interop. If unset,
-`maskWindowsDrive: false` gives the `visible` behavior.
+the effective value is `visible`.
 
 | Value | Effect |
 |---|---|
@@ -519,11 +515,9 @@ any file of the distro through a Windows program, a path on the `denyReads`
 list included — the precondition for the list to hold on the command plane is
 at the top of [Hidden paths (denyReads)](#hidden-paths-denyreads).
 
-`maskWindowsDrive: true` is equivalent to `interopVisibility: masked`.
-When `interopVisibility` is set, it takes precedence over
-`maskWindowsDrive`. Both `wsl-shell` and `wsl-fs` accept the key; keep the
-two rows' effective value equal, or the command and write planes compute
-different session runtime keys and create separate scopes and residents.
+Both `wsl-shell` and `wsl-fs` accept the key; keep the two rows' value equal,
+or the command and write planes compute different session runtime keys and
+create separate scopes and residents.
 
 ### Three scenarios across four surfaces
 
@@ -711,7 +705,7 @@ For the routed root, set the same value on the top-level `fs-routing` row:
 
 `pnpm run preset --socket-isolation session-bus` writes the two nested rows;
 `pnpm run preset --strict` sets `socketIsolation: strict` and
-`maskWindowsDrive: true` there. It does not rewrite the top-level `fs-routing`
+`interopVisibility: masked` there. It does not rewrite the top-level `fs-routing`
 row; add that by hand when the routed root is in use.
 
 ## Hidden paths (denyReads)
@@ -747,8 +741,8 @@ The `wsl-fs` row has both keys under the same names and takes the same pair —
 with the two rows' effective values unequal, commands and writes get a runtime
 each (see [Windows interop](#windows-interop)); when the routed root is in
 use, `fs-routing` takes `socketIsolation: strict` as well. `pnpm run preset
---strict` writes exactly this pair to the two nested rows
-(`maskWindowsDrive: true` is equivalent to `interopVisibility: masked`); running `pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'` writes that pair and applies the same `denyReads` list across `wsl-shell`, `wsl-fs`, and a matching top-level `subprocess-wsl` row in one step:
+--strict` writes exactly this pair to the two nested rows. Running
+`pnpm run preset --strict --deny-reads '~/.ssh,~/.aws'` writes that pair and applies the same `denyReads` list across `wsl-shell`, `wsl-fs`, and a matching top-level `subprocess-wsl` row in one step:
 
 ```yaml
               - id: wsl-shell
@@ -914,7 +908,7 @@ Rules:
   precondition met (the top of this section): a command in a
   `danger-full-access` session has no masks, and under the default
   configuration a command can still read through a Windows program.
-- Interactive and file-tree root surfaces remain unaffected. The `fs-routing` row has no `denyReads` key, so the GUI file tree, directory picker, and terminals opened by the user still read listed paths; meanwhile, the root `sandbox-wsl` row now enforces synchronized `denyReads`, `socketIsolation`, `interopVisibility`, and `maskWindowsDrive` for confined `ctx.sandbox` commands.
+- Interactive and file-tree root surfaces remain unaffected. The `fs-routing` row has no `denyReads` key, so the GUI file tree, directory picker, and terminals opened by the user still read listed paths; meanwhile, the root `sandbox-wsl` row now enforces synchronized `denyReads`, `socketIsolation`, and `interopVisibility` for confined `ctx.sandbox` commands.
 
 `pnpm run probe:sandbox` measures the masks on a real machine: a listed
 directory is empty and read-only, a listed file cannot be read, and the mask
@@ -1032,7 +1026,7 @@ through interop) — run it as `sh -c "$DSH_WSL_DOCTOR --json"`. And
 the per-distro WSL mode, `.wslconfig` and `/etc/wsl.conf` cross-checks, the
 disk, the clock, DNS, the distro and its shell, bubblewrap, systemd/Linger,
 the peer floor, a fresh agent handshake, stale session scopes, the known
-profile-patch and deprecated-key traps — each failure with a copyable remedy.
+profile-patch trap — each failure with a copyable remedy.
 The run ends in a verdict (`ready` or `blocked`) computed under the effective
 configuration: `--json` is the machine contract (schemaVersion 2), `--fix`
 re-verifies what it fixed (the plugin-owned stale-scope sweep and agent-cache

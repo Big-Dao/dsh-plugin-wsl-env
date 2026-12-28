@@ -275,7 +275,7 @@ try {
     try {
       const strictPatch = applyEdits(presetBlock(shipped), {
         socketIsolation: "strict",
-        maskWindowsDrive: true,
+        interopVisibility: "masked",
         denyReads: ["~/.ssh", "~/.aws"],
       });
       writeFileSync(join(profile, "cordis.patch.yml"), `${strictPatch}\n`);
@@ -719,13 +719,9 @@ summary("doctor");
   /** @type {Array<[Parameters<typeof import("../lib/index.js").effectiveMaskWindowsDrive>[0], boolean]>} */
   const maskCases = [
     [{}, false],
-    [{ maskWindowsDrive: true }, true],
-    [{ maskWindowsDrive: false }, false],
     [{ interopVisibility: "masked" }, true],
     [{ interopVisibility: "disabled" }, true],
     [{ interopVisibility: "visible" }, false],
-    [{ interopVisibility: "visible", maskWindowsDrive: true }, false],
-    [{ interopVisibility: "masked", maskWindowsDrive: false }, true],
   ];
   for (const [config, expected] of maskCases) {
     assert.equal(effectiveMaskWindowsDrive(config), expected, `inline mask ${JSON.stringify(config)}`);

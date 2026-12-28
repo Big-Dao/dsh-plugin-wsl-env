@@ -93,7 +93,6 @@ await check("an indented insert of the nested rows is not a preset trap", () => 
   writeFileSync(join(profile, "cordis.patch.yml"), "- insert:\n    - id: wsl-fs\n      name: 'dsh-plugin-wsl-env/fs'\n");
   const report = /** @type {Report} */ (JSON.parse(doctor(["--json"]).stdout));
   assert.equal(report.checks.some((entry) => entry.id === "config.preset-trap"), false, "an insert adds a top-level row; it is not an id patch");
-  assert.equal(report.checks.find((entry) => entry.id === "config.deprecated")?.status, "ok");
   rmSync(profile, { recursive: true, force: true });
 });
 

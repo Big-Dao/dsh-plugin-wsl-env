@@ -54,7 +54,6 @@ test("validatePolicyInput normalizes valid input and deduplicates lists", () => 
     denyReads: [" ~/.ssh ", "~/.ssh", "/etc/secret"],
     socketIsolation: "strict",
     interopVisibility: "masked",
-    maskWindowsDrive: true,
     networkIsolation: "none",
   });
   assert.deepEqual(valid, {
@@ -66,7 +65,6 @@ test("validatePolicyInput normalizes valid input and deduplicates lists", () => 
     denyReads: ["~/.ssh", "/etc/secret"],
     socketIsolation: "strict",
     interopVisibility: "masked",
-    maskWindowsDrive: true,
     networkIsolation: "none",
   });
   assert.deepEqual(validatePolicyInput({}), DEFAULT_POLICY);
@@ -119,7 +117,6 @@ test("validatePolicyInput rejects malformed payloads, paths, enums, and writable
   assert.throws(() => validatePolicyInput({ agentBackend: "bogus" }), PolicyValidationError);
   assert.throws(() => validatePolicyInput({ socketIsolation: "bogus" }), PolicyValidationError);
   assert.throws(() => validatePolicyInput({ interopVisibility: "bogus" }), PolicyValidationError);
-  assert.throws(() => validatePolicyInput({ maskWindowsDrive: "true" }), PolicyValidationError);
   assert.throws(() => validatePolicyInput({ networkIsolation: "bogus" }), PolicyValidationError);
 
   assert.throws(() => validatePolicyInput({ writableRoots: ["~/.ssh"], denyReads: ["~/.ssh"] }), PolicyValidationError);
@@ -193,7 +190,6 @@ test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all
     denyReads: ["~/.ssh"],
     socketIsolation: "strict",
     interopVisibility: "masked",
-    maskWindowsDrive: true,
     networkIsolation: "none",
   });
 
@@ -209,7 +205,7 @@ test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all
   assert.match(merged, /sandbox-wsl[\s\S]*denyReads: \[~\/\.ssh\]/);
   assert.match(merged, /sandbox-wsl[\s\S]*socketIsolation: strict/);
   assert.match(merged, /sandbox-wsl[\s\S]*interopVisibility: masked/);
-  assert.match(merged, /sandbox-wsl[\s\S]*maskWindowsDrive: true/);
+  assert.doesNotMatch(merged, /maskWindowsDrive/);
 
   const inspected = inspectPolicyFromPatch(SHIPPED, merged);
   assert.equal(inspected.editable, true);
@@ -226,7 +222,6 @@ test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all
     denyReads: ["~/.ssh"],
     socketIsolation: "strict",
     interopVisibility: "masked",
-    maskWindowsDrive: true,
     networkIsolation: "none",
   });
 
@@ -524,7 +519,6 @@ test("mergePolicyIntoPatch from empty patch creates only needed rows and clean-r
     denyReads: ["~/.ssh"],
     socketIsolation: "strict",
     interopVisibility: "masked",
-    maskWindowsDrive: true,
     networkIsolation: "inherit",
   });
   const inspected = inspectPolicyFromPatch(SHIPPED, merged);
@@ -552,7 +546,6 @@ test("inspectPolicyFromPatch detects cross-row drifts, block YAML lists, broken 
     "            - ~/.ssh",
     "          socketIsolation: strict",
     "          interopVisibility: masked",
-    "          maskWindowsDrive: true",
     "      - id: wsl-fs",
     "        config: {}",
   ].join("\n");
@@ -569,8 +562,6 @@ test("inspectPolicyFromPatch detects cross-row drifts, block YAML lists, broken 
   assert.ok(inspected.drifts.includes("socketIsolation: preset-wsl vs sandbox-wsl"));
   assert.ok(inspected.drifts.includes("interopVisibility: preset-wsl vs fs-routing"));
   assert.ok(inspected.drifts.includes("interopVisibility: preset-wsl vs sandbox-wsl"));
-  assert.ok(inspected.drifts.includes("maskWindowsDrive: preset-wsl vs fs-routing"));
-  assert.ok(inspected.drifts.includes("maskWindowsDrive: preset-wsl vs sandbox-wsl"));
   assert.deepEqual(findNestedRowIds("- id: wsl-shell\n- id: wsl-fs\n"), ["wsl-shell", "wsl-fs"]);
 
   // Saving over drifted rows heals policy drift while intentionally preserving top-level shell rows.
@@ -817,7 +808,6 @@ test("mergePolicyIntoPatch syncs all 8 shared keys to environment-wsl-config and
     denyReads: ["~/.ssh"],
     socketIsolation: "strict",
     interopVisibility: "masked",
-    maskWindowsDrive: true,
     networkIsolation: "none",
   });
   const inspected = inspectPolicyFromPatch(SHIPPED, merged);
@@ -834,7 +824,6 @@ test("mergePolicyIntoPatch syncs all 8 shared keys to environment-wsl-config and
   assert.equal(cfg.get("sessionSandbox"), true);
   assert.equal(cfg.get("socketIsolation"), "strict");
   assert.equal(cfg.get("interopVisibility"), "masked");
-  assert.equal(cfg.get("maskWindowsDrive"), true);
   assert.equal(cfg.get("networkIsolation"), "none");
   assert.deepEqual(cfg.get("writableRoots", true)?.toJSON(), ["~/.npm"]);
   assert.deepEqual(cfg.get("writableRootsByDistro", true)?.toJSON(), { ubuntu: ["~/.cache"] });
@@ -847,11 +836,10 @@ test("mergePolicyIntoPatch syncs all 8 shared keys to environment-wsl-config and
     denyReads: ["~/.ssh"],
     socketIsolation: "strict",
     interopVisibility: "masked",
-    maskWindowsDrive: true,
     networkIsolation: "none",
   }).replace(/- id: environment-wsl-config[\s\S]*?(?=\n- id:|\s*$)/u, "");
   const driftReport = inspectPolicyFromPatch(SHIPPED, drifted);
-  for (const key of ["sessionSandbox", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "maskWindowsDrive", "networkIsolation"]) {
+  for (const key of ["sessionSandbox", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "networkIsolation"]) {
     assert.ok(driftReport.drifts.includes(`${key}: preset-wsl vs environment-wsl-config`), `missing drift for ${key}`);
   }
 
@@ -876,7 +864,7 @@ test("mergePolicyIntoPatch syncs all 8 shared keys to environment-wsl-config and
   assert.equal(resetCfg.get("daemonRuntime"), "electron");
   assert.equal(resetCfg.get("sandbox"), true);
   assert.equal(resetCfg.get("pollIntervalMs"), 5000);
-  for (const key of ["sessionSandbox", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "maskWindowsDrive", "networkIsolation"]) {
+  for (const key of ["sessionSandbox", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "networkIsolation"]) {
     assert.equal(resetCfg.has(key), false, `${key} should be cleared on reset`);
   }
 });
@@ -946,14 +934,27 @@ test("mergePolicyIntoPatch preserves shipped daemonRuntime on environment-wsl-co
   assert.equal(nodeResetCfg.has("writableRoots"), false);
 });
 
-test("policy-core helpers compare per-distro writable-root overrides and mask precedence", () => {
+test("policy-core helpers compare per-distro writable-root overrides and interop masking", () => {
   assert.equal(sameWritableRootsByDistro({ Ubuntu: ["/a", "/b"], Debian: [] }, { Debian: [], Ubuntu: ["/a", "/b"] }), true);
   assert.equal(sameWritableRootsByDistro({ Ubuntu: ["/a"] }, { Ubuntu: ["/a"], Debian: [] }), false);
   assert.equal(sameWritableRootsByDistro({ Ubuntu: ["/a"] }, { Debian: ["/a"] }), false);
   assert.equal(sameWritableRootsByDistro({ Ubuntu: ["/a"] }, { Ubuntu: ["/a", "/b"] }), false);
   assert.equal(sameWritableRootsByDistro({ Ubuntu: ["/a"] }, { Ubuntu: ["/b"] }), false);
-  assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "masked", maskWindowsDrive: false }), true);
-  assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "visible", maskWindowsDrive: true }), false);
-  assert.equal(effectiveMaskWindowsDrive({ maskWindowsDrive: true }), true);
+  assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "masked" }), true);
+  assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "disabled" }), true);
+  assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "visible" }), false);
   assert.equal(effectiveMaskWindowsDrive({}), false);
+});
+
+test("saving a policy drops the retired maskWindowsDrive key from a managed row", () => {
+  const legacy = [
+    "- id: fs-routing",
+    "  config:",
+    "    distro: Ubuntu",
+    "    maskWindowsDrive: true",
+    "",
+  ].join("\n");
+  const merged = mergePolicyIntoPatch(SHIPPED, legacy, { distro: "Ubuntu" });
+  assert.doesNotMatch(merged, /maskWindowsDrive/);
+  assert.deepEqual(inspectPolicyFromPatch(SHIPPED, merged).drifts, []);
 });

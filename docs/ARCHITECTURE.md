@@ -185,9 +185,8 @@ path sits under a writable root. The filesystem fence uses them.
 ## The filesystem substrate
 
 `wsl-fs` serves `ctx.fs` on one I/O substrate: the resident in-distro agent.
-The former Windows-side share backend (`substrate: "share"`) is retired — a
-profile carrying the value is refused at boot, and no file tool crosses the
-9p share. The substrate's facts:
+The former Windows-side share backend and its `substrate` configuration key
+are gone; no file tool crosses the 9p share. The substrate's facts:
 
 - **Reads, writes, identities** run through the resident on the filesystem
   backing the distro path, typically ext4 for distro-owned files. Symlink and
@@ -265,12 +264,13 @@ These are the same arguments DSH's Linux runner uses (`dsh-sandbox-local`), so t
 behaviour and the error messages match a Linux host. The function
 `bwrapProfileArgs` in [`lib/bwrap.js`](../lib/bwrap.js) builds them — the
 peer-free builder every confinement site composes from. The trailing
-`[--tmpfs /mnt …]` is the `maskWindowsDrive` option: when it is on, the Windows
-drives are shadowed by an empty tmpfs in every confined profile, and only
+`[--tmpfs /mnt …]` is the interop mask: when `interopVisibility` is `masked` or
+`disabled`, the Windows drives are shadowed by an empty tmpfs in every
+confined profile, and only
 WSL's generated `/mnt/wsl/resolv.conf` is re-bound read-only so the default
 `/etc/resolv.conf` symlink keeps resolving and confined commands keep DNS. The
 Windows drive files cannot be read or exfiltrated and its executables cannot
-be launched through interop. The option is off by default;
+be launched through interop. The mask is off when the stance is `visible` (the default);
 [CONFIGURATION.md](CONFIGURATION.md) lists the row keys, and
 `lib/sandbox-core.js` states its honest ceiling.
 
@@ -431,8 +431,8 @@ that is still missing is in
 distro can still run a Windows program through WSL interop, for example
 `/mnt/c/.../*.exe`. Bubblewrap does not govern that process.
 
-`maskWindowsDrive` or the `masked` and `disabled` `interopVisibility` stances
-shadow the Windows drives under `/mnt` in confined commands (only WSL's
+The `masked` and `disabled` `interopVisibility` stances shadow the Windows
+drives under `/mnt` in confined commands (only WSL's
 `/mnt/wsl/resolv.conf` stays readable), a narrowing rather than a closure. Other
 surfaces and unrestricted file reads are not covered by the mask, and `binfmt`
 interop dispatches on file *content*, so a command

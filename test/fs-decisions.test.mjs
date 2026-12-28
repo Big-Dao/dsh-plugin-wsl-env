@@ -22,7 +22,6 @@ import {
   outsideDistroRefusal,
   policyWorkspaceDistroRefusal,
   readDeniedRefusal,
-  shareSubstrateRefusal,
   substrateFailure,
   workspaceWriteDenial,
 } from "../lib/fs-decisions.js";
@@ -149,16 +148,6 @@ check("substrateFailure keeps a coded refusal byte-for-byte and wraps everything
   const stringError = substrateFailure("a string failure");
   assert.match(stringError.message, /unavailable: a string failure\. The resident agent/);
   assert.equal(stringError.cause, undefined, "a non-Error carries no cause");
-});
-
-check("shareSubstrateRefusal refuses the retired substrate and admits the agent", () => {
-  const refusal = shareSubstrateRefusal("share");
-  assert.ok(refusal, "the retired substrate is refused");
-  assert.match(refusal.message, /substrate "share" is no longer available/);
-  assert.match(refusal.message, /9p share/, "the migration says what retired and why");
-  assert.match(refusal.message, /Delete the substrate line/, "the migration names the fix");
-  assert.equal(shareSubstrateRefusal("agent"), null, "the agent substrate proceeds");
-  assert.equal(shareSubstrateRefusal(undefined), null, "an unset substrate proceeds");
 });
 
 check("readDeniedRefusal is its own code, not the workspace fence's", () => {

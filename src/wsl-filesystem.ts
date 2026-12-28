@@ -5,7 +5,7 @@ import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { FsError, FsTargetKey } from "@deepseek-ai/dsh-fs";
 import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
 import { hostJoinedPosixPath, isHostAsarPath, isRelativeWorldPath, isWorldPathUnder, linuxMountToWindows, posixToUnc, toLinuxPath, toWorldPath, uncToPosix, windowsToLinuxMount } from "./paths.js";
-import { crossDistroMoveRefusal, unnamedMoveEndpointRefusal, isConfinedMutation, modifyDeniedRefusal, mutationModeRefusal, outsideDistroRefusal, policyWorkspaceDistroRefusal, readDeniedRefusal, shareSubstrateRefusal, substrateFailure, workspaceWriteDenial, type Refusal } from "./fs-decisions.js";
+import { crossDistroMoveRefusal, unnamedMoveEndpointRefusal, isConfinedMutation, modifyDeniedRefusal, mutationModeRefusal, outsideDistroRefusal, policyWorkspaceDistroRefusal, readDeniedRefusal, substrateFailure, workspaceWriteDenial, type Refusal } from "./fs-decisions.js";
 import { isDefaultDistro, pinnedDistro, selectDistro } from "./distro-route.js";
 import { WslSandbox } from "./sandbox.js";
 import { bwrapFailure, missingBwrapRemedy } from "./sandbox-core.js";
@@ -54,9 +54,7 @@ interface WslFileSystemConfig {
   sandbox: boolean;
   /** Session runtime: `true` requires it, `false` disables it, `"auto"` uses it when usable. */
   sessionSandbox: boolean | "auto";
-  /** Whether confined profiles mask `/mnt`. */
-  maskWindowsDrive: boolean;
-  /** The interop stance; set at all, it takes precedence over `maskWindowsDrive`. */
+  /** The interop stance; `visible` or unset leaves `/mnt` untouched. */
   interopVisibility?: "visible" | "masked" | "disabled";
   /** Which socket surfaces a confined resident cannot reach. */
   socketIsolation: SocketIsolation;
@@ -73,12 +71,6 @@ interface WslFileSystemConfig {
   restrictToDistro: boolean;
   /** The in-distro watch scan depth bound. */
   watchMaxDepth: number;
-  /**
-   * Which I/O substrate serves the file tools; schema-defaulted when mounted
-   * through cordis, absent on direct construction (the router), which the
-   * constructor's refusal treats as `"agent"`.
-   */
-  substrate?: string;
 }
 
 /**
@@ -147,19 +139,10 @@ export class WslFileSystem extends LocalFileSystem {
      */
     sessionSandbox: z.union([z.boolean(), z.const("auto")]).default(false),
     /**
-     * Shadow `/mnt` with an empty tmpfs in every confined profile, hiding the
-     * Windows drive from confined commands — same meaning and same honest
-     * limits as the `wsl-shell` key of the same name (its doc carries the
-     * full story). Confined fs mutations publish through the masked resident;
-     * reads and the share substrate are unaffected.
-     */
-    maskWindowsDrive: z.boolean().default(false),
-    /**
      * The interop stance for confined writes and their session runtime — the
-     * same key as `wsl-shell`'s, with the same precedence: when set at all it
-     * overrides `maskWindowsDrive`. Keep the command and write rows equal; a
-     * different effective mask is a different session runtime key, so the two
-     * planes would stop sharing one agent and one mount view.
+     * same key as `wsl-shell`'s. Keep the command and write rows equal; a
+     * different stance is a different session runtime key, so the two planes
+     * would stop sharing one agent and one mount view.
      */
     interopVisibility: z.union(["visible", "masked", "disabled"]),
     /**
@@ -233,22 +216,6 @@ export class WslFileSystem extends LocalFileSystem {
      * another change above it fires the same callback.
      */
     watchMaxDepth: z.natural().default(0),
-    /**
-     * Which I/O substrate serves the file tools. Only `"agent"` exists — the
-     * resident in-distro agent (`lib/fs-substrate.js`): reads, writes and
-     * identities run where the files live, symlinks and mode bits are native,
-     * and the mutation guard survives to the write's no-replace publication,
-     * kernel-enforced by the confined resident when the policy is confined.
-     * The former `"share"` opt-out — the Windows-side host filesystem stack
-     * over the distro's 9p share — is retired: it was the one model-facing
-     * I/O path that still crossed the share, and the agent has no fallback
-     * that needs it. A profile carrying `"share"` is refused at construction
-     * with the migration (`shareSubstrateRefusal`). `watch()` rides the
-     * in-distro poll loop for the substrate regardless (`lib/watcher.js`) —
-     * it never ran through either substrate. The substrate never changes
-     * `sandboxMode`'s honesty.
-     */
-    substrate: z.union(["share", "agent"]).default("agent"),
   });
 
   /** Cached default distro, resolved once from `wsl.exe -l -q`. */
@@ -306,11 +273,6 @@ export class WslFileSystem extends LocalFileSystem {
    * @param config - the validated plugin config.
    */
   constructor(ctx: Context, config: WslFileSystemConfig) {
-    // The share substrate is refused before any peer work: a profile still
-    // carrying the retired value must fail loudly, with the migration, not
-    // silently serve the one I/O path this provider exists to close.
-    const refusal = shareSubstrateRefusal(config.substrate);
-    if (refusal !== null) throw new Error(refusal.message);
     super(ctx, config);
     validateWritableRootsConfig(config.writableRoots);
     validateWritableRootsByDistroConfig(config.writableRootsByDistro);

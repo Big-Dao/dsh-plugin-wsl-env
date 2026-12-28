@@ -166,7 +166,7 @@ check("the row mounts this provider under the sandbox name", async () => {
   await ctx.fiber.dispose();
 });
 
-check("sandbox-wsl enforces maskWindowsDrive, socketIsolation, and denyReads and pairs with sandboxSpawnRewrite", async () => {
+check("sandbox-wsl enforces interopVisibility, socketIsolation, and denyReads and pairs with sandboxSpawnRewrite", async () => {
   const wslPath = join(dir, "wsl-security.mjs");
   await writeFile(wslPath, [
     "const args = process.argv.slice(2);",
@@ -181,7 +181,6 @@ check("sandbox-wsl enforces maskWindowsDrive, socketIsolation, and denyReads and
     wslPath,
     socketIsolation: "strict",
     interopVisibility: "masked",
-    maskWindowsDrive: false,
     denyReads: ["~/.ssh", "~/.npmrc"],
   });
   const confined = await provider.confine(["/usr/bin/git", "status"], {

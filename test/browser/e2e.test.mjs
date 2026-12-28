@@ -1679,7 +1679,7 @@ test("the browser panel policy card configures postures, detects caches, warns o
     assert.deepEqual(savedBody.denyReads, ["~/.ssh"]);
     assert.equal(savedBody.socketIsolation, "strict");
     assert.equal(savedBody.interopVisibility, "masked");
-    assert.equal(savedBody.maskWindowsDrive, true);
+    assert.equal(Object.hasOwn(savedBody, "maskWindowsDrive"), false, "the removed boolean alias is not sent");
 
     // The scope selector edits one distro's own override: it starts as a copy
     // of the shared list, and saving writes the per-distro map instead of

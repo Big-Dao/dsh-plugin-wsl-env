@@ -15,10 +15,9 @@ still move in a **minor**. Within that freedom:
 - **Adding a configuration key is a minor.** The key must have a schema default
   that preserves the previous behavior; a key that changes behavior by existing
   is a major-shaped change and waits.
-- **Removing or renaming a key is a major** *or* a minor with a boot-time refusal
-  that names the migration (see below). Silent acceptance of a retired key is
-  never allowed: it is the failure the `preset-wsl` trap and the `substrate`
-  refusal exist to prevent.
+- **Removing or renaming a key is a major** *or* a minor recorded in the
+  CHANGELOG. Invalid row patches stay forbidden: the `preset-wsl` trap refuses a
+  root-level `wsl-shell`/`wsl-fs` id patch that the loader would ignore.
 - **Changing a key's meaning is a minor with a migration note**, because a profile
   written for the old meaning keeps booting. The note must say what changed, how
   to keep the old posture, and where the behavior differs.
@@ -38,9 +37,7 @@ still move in a **minor**. Within that freedom:
    working for that release.
 2. **Keep the old spelling for one minor** when it is unambiguous. When keeping
    it would silently change behavior, refuse it at boot instead and print the
-   migration — the `substrate: "share"` case: the value is refused with the
-   message that says to delete the line, because serving the share is exactly
-   what the plugin must not do.
+   migration.
 3. **Remove it in the next minor** with another CHANGELOG entry. The release note
    names the version where the refusal appeared.
 
@@ -48,7 +45,9 @@ still move in a **minor**. Within that freedom:
 
 `distro: ''` used to mean "WSL's default distro". 0.12.0 made the empty value
 mean **auto**: follow the request workdir's UNC distro. A profile that relied on
-the old meaning keeps booting, but now behaves differently. The migration:
+the old meaning keeps booting, but now behaves differently. The doctor no
+longer emits a separate deprecated-key row for this historical case. The
+migration:
 
 ```yaml
 # keep the old posture: every command in WSL's default distro

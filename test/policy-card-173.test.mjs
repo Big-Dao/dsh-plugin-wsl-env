@@ -26,7 +26,6 @@ const policyWithBase = (distro = "") => ({
   denyReads: [],
   socketIsolation: "off",
   interopVisibility: "visible",
-  maskWindowsDrive: false,
   networkIsolation: "inherit",
 });
 
@@ -42,9 +41,9 @@ const viewReply = (policy, revision, hasOverrides = false) => ({
     caches: [{ id: "npm", paths: ["~/.npm"] }],
     denyReads: [{ id: "ssh", paths: ["~/.ssh"] }],
     postures: {
-      standard: { socketIsolation: "off", interopVisibility: "visible", maskWindowsDrive: false, networkIsolation: "inherit" },
-      balanced: { socketIsolation: "session-bus", interopVisibility: "visible", maskWindowsDrive: false, networkIsolation: "inherit" },
-      strict: { socketIsolation: "strict", interopVisibility: "masked", maskWindowsDrive: true, networkIsolation: "inherit" },
+      standard: { socketIsolation: "off", interopVisibility: "visible", networkIsolation: "inherit" },
+      balanced: { socketIsolation: "session-bus", interopVisibility: "visible", networkIsolation: "inherit" },
+      strict: { socketIsolation: "strict", interopVisibility: "masked", networkIsolation: "inherit" },
     },
   },
   patchPath: "/tmp/cordis.patch.yml",
@@ -203,9 +202,6 @@ const findButton = (tree, label) => findAll(tree, (el) => el.props.label === lab
  */
 const findSelect = (tree, ariaLabel) => findAll(tree, (el) => el.type === "select" && el.props["aria-label"] === ariaLabel)[0];
 
-/** @param {unknown} tree */
-const findCheckbox = (tree) => findAll(tree, (el) => el.type === "input" && el.props.type === "checkbox")[0];
-
 /**
  * Invoke one element's click handler.
  * @param {{ props: Record<string, unknown> } | undefined} element - button element.
@@ -264,7 +260,7 @@ test("a mid-probe scope change never leaves detectCaches stuck detecting", async
   });
 });
 
-test("interopVisibility governs the mask checkbox and the saved payload and revision round-trips", async () => {
+test("interopVisibility governs the saved payload and revision round-trips", async () => {
   /** @type {Array<Record<string, unknown>>} */
   const posts = [];
   /** @type {WslPolicyState} */
@@ -283,7 +279,6 @@ test("interopVisibility governs the mask checkbox and the saved payload and revi
       policy = {
         ...policyWithBase(typeof body.distro === "string" ? body.distro : ""),
         interopVisibility: /** @type {WslPolicyState["interopVisibility"]} */ (body.interopVisibility ?? "visible"),
-        maskWindowsDrive: body.maskWindowsDrive === true,
       };
       revision = "rev-2";
       return jsonResponse({ ...viewReply(policy, revision, true), ok: true, restartHint: true });
@@ -292,23 +287,17 @@ test("interopVisibility governs the mask checkbox and the saved payload and revi
   }, async () => {
     const card = mountPolicyCard({ distros: ["Ubuntu"] });
     await card.settle();
-    let checkbox = findCheckbox(card.tree());
-    assert.ok(checkbox !== undefined);
-    assert.equal(checkbox.props.checked, true, "masked interop shows the effective mask even with the legacy boolean false");
-    assert.equal(checkbox.props.disabled, true, "the explicit interop stance governs the checkbox");
+    assert.equal(findAll(card.tree(), (el) => el.type === "input" && el.props.type === "checkbox").length, 0, "the legacy mask checkbox is gone; interopVisibility is the only control");
     const interop = findSelect(card.tree(), "policy.interopLabel");
     assert.ok(interop !== undefined);
+    assert.equal(interop.props.value, "masked");
     change(interop, "visible");
     await card.settle();
-    checkbox = findCheckbox(card.tree());
-    assert.equal(checkbox?.props.checked, false);
-    assert.equal(checkbox?.props.disabled, true);
     const interopAgain = findSelect(card.tree(), "policy.interopLabel");
+    assert.equal(interopAgain?.props.value, "visible");
     change(interopAgain, "disabled");
     await card.settle();
-    checkbox = findCheckbox(card.tree());
-    assert.equal(checkbox?.props.checked, true);
-    assert.equal(checkbox?.props.disabled, true);
+    assert.equal(findSelect(card.tree(), "policy.interopLabel")?.props.value, "disabled");
 
     const save = findButton(card.tree(), "policy.save");
     assert.ok(save !== undefined);
@@ -317,7 +306,8 @@ test("interopVisibility governs the mask checkbox and the saved payload and revi
     await card.settle();
     assert.equal(posts.length, 1);
     assert.equal(posts[0]?.expectedRevision, "rev-1");
-    assert.equal(posts[0]?.maskWindowsDrive, true, "the payload persists the effective mask");
+    assert.equal(posts[0]?.interopVisibility, "disabled", "the payload persists the interop stance");
+    assert.equal(Object.hasOwn(posts[0] ?? {}, "maskWindowsDrive"), false, "the payload does not carry the removed boolean alias");
 
     const reset = findButton(card.tree(), "policy.reset");
     assert.ok(reset !== undefined);
@@ -333,7 +323,7 @@ test("interopVisibility governs the mask checkbox and the saved payload and revi
   });
 });
 
-test("saving with visible interop writes maskWindowsDrive false instead of a contradictory true", async () => {
+test("saving visible interop persists only the interop stance", async () => {
   /** @type {Array<Record<string, unknown>>} */
   const posts = [];
   let policy = policyWithBase();
@@ -343,7 +333,10 @@ test("saving with visible interop writes maskWindowsDrive false instead of a con
       const body = /** @type {Record<string, unknown>} */ (JSON.parse(String(init.body ?? "{}")));
       posts.push(body);
       revision = "rev-w";
-      policy = { ...policyWithBase(typeof body.distro === "string" ? body.distro : ""), maskWindowsDrive: body.maskWindowsDrive === true };
+      policy = {
+        ...policyWithBase(typeof body.distro === "string" ? body.distro : ""),
+        interopVisibility: /** @type {WslPolicyState["interopVisibility"]} */ (body.interopVisibility ?? "visible"),
+      };
       return jsonResponse({ ...viewReply(policy, revision, true), ok: true, restartHint: true });
     }
     return jsonResponse(viewReply(policy, revision, true));
@@ -358,7 +351,8 @@ test("saving with visible interop writes maskWindowsDrive false instead of a con
     assert.ok(save !== undefined);
     click(save);
     await card.settle();
-    assert.equal(posts[0]?.maskWindowsDrive, false, "visible interop must not persist maskWindowsDrive: true");
+    assert.equal(posts[0]?.interopVisibility, "visible", "visible interop is persisted through the canonical key");
+    assert.equal(Object.hasOwn(posts[0] ?? {}, "maskWindowsDrive"), false, "the removed boolean alias is never persisted");
     assert.equal(posts[0]?.expectedRevision, "rev-v");
   });
 });

@@ -131,7 +131,6 @@ import {
   setWslExe,
 } from "./doctor/transport.mjs";
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
-import { findPairsDeep } from "./yaml-scan.mjs";
 import { collectDistroChecks } from "./doctor/distro-checks.mjs";
 import { applyFixes } from "./doctor/fixes.mjs";
 import { report } from "./doctor/report.mjs";
@@ -507,10 +506,9 @@ async function main(options) {
    * @param {string} detail - the prerequisite's own evidence.
    * @returns {string} the evidence, with the fallback named when the scope is optional. */
   const withScopeNote = (detail) => (scopeMode === "true" ? detail : `${detail}${scopeNote}`);
-  /** The drive-masking stance in effect, computed with the shipped precedence (interopVisibility over maskWindowsDrive). */
+  /** The drive-masking stance in effect for the configured interop stance. */
   const interopMasked = effectiveMaskWindowsDrive({
     interopVisibility: effective.interopVisibility === "" ? undefined : /** @type {"visible" | "masked" | "disabled"} */ (effective.interopVisibility),
-    maskWindowsDrive: effective.maskWindowsDrive === "true",
   });
 
   phase("wslconfig");
@@ -728,33 +726,24 @@ async function main(options) {
   // ---- effective configuration (verdict inputs, reported) ------------------
   check("config.effective", configRecognized ? "ok" : "info", "Effective configuration",
     configRecognized
-      ? `distro=${effective.distro}, sessionSandbox=${effective.sessionSandbox}, agentBackend=${effective.agentBackend}, sandbox=${effective.sandbox}, maskWindowsDrive=${effective.maskWindowsDrive}, interopVisibility=${effective.interopVisibility || "unset"} — from ${effective.source}${effective.overrides.length > 0 ? ` (overrides: ${effective.overrides.join("; ")})` : ""}`
+      ? `distro=${effective.distro}, sessionSandbox=${effective.sessionSandbox}, agentBackend=${effective.agentBackend}, sandbox=${effective.sandbox}, interopVisibility=${effective.interopVisibility || "unset"} — from ${effective.source}${effective.overrides.length > 0 ? ` (overrides: ${effective.overrides.join("; ")})` : ""}`
       : "the shipped preset rows were not recognized; the conservative defaults apply (sessionSandbox: true, so a missing systemd blocks) — see docs/CONFIGURATION.md");
 
   phase("profiles");
-  // ---- profile-patch trap and deprecated keys ------------------------------
+  // ---- profile-patch trap --------------------------------------------------
   const dshHome = process.env.DSH_HOME !== undefined && process.env.DSH_HOME.length > 0 ? process.env.DSH_HOME : join(homedir(), ".dsh");
   const profilesDir = join(dshHome, "profiles");
-  if (!existsSync(profilesDir)) {
-    check("config.deprecated", "info", "Deprecated keys", `no profile layers under ${profilesDir} to scan`);
-  } else {
+  if (existsSync(profilesDir)) {
     /** @type {string[]} */
     const trapped = [];
-    /** @type {string[]} */
-    const retired = [];
-    /** @type {string[]} */
-    const emptyDistro = [];
-    let seen = 0;
     for (const entry of readdirSync(profilesDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const patch = join(profilesDir, entry.name, "cordis.patch.yml");
       if (!existsSync(patch)) continue;
-      seen += 1;
       const text = readFileSync(patch, "utf8");
-      // Parsed, not pattern-matched: a comment reading `# substrate: share`
-      // used to trip the retired check, and a quoted id, a block-format row or
-      // a trailing comment used to slip past the others. The patch document
-      // is a sequence of `- id:` rows; only a ROOT-level row is a patch by id
+      // Parsed, not pattern-matched: a quoted id, a block-format row or a
+      // trailing comment used to slip past a text scan. The patch document is
+      // a sequence of `- id:` rows; only a ROOT-level row is a patch by id
       // (an entry indented under `insert:` adds a real top-level row).
       let doc;
       try {
@@ -770,24 +759,11 @@ async function main(options) {
           if (isScalar(id) && (id.value === "wsl-shell" || id.value === "wsl-fs")) trapped.push(entry.name);
         }
       }
-      const hasRetiredSubstrate = findPairsDeep(doc.contents, "substrate")
-        .some((pair) => isScalar(pair.value) && pair.value.value !== null && String(pair.value.value).trim() === "share");
-      if (hasRetiredSubstrate) retired.push(entry.name);
-      const hasEmptyDistro = findPairsDeep(doc.contents, "distro")
-        .some((pair) => isScalar(pair.value) && pair.value.value === "");
-      if (hasEmptyDistro) emptyDistro.push(entry.name);
     }
     if (trapped.length > 0) {
       check("config.preset-trap", "warn", "Nested row patches",
         `root-level id patch for a nested row in: ${trapped.join(", ")} — the wsl-shell / wsl-fs entry matches no top-level row and is ignored`,
         'those names are profile directories; to add these providers at the top level use "- insert:", and to change the preset\'s nested rows replace the whole preset-wsl row. Run "pnpm run preset --check <patch>" for the complete block, or see docs/CONFIGURATION.md#configure-wsl-shell-and-wsl-fs');
-    }
-    if (retired.length > 0) {
-      check("config.deprecated", "fail", "Deprecated keys", `substrate: share in ${retired.join(", ")} — the plugin refuses to boot this profile, because serving the 9p share is exactly what it must not do`, "delete the substrate line (the agent substrate is the only shape), then restart the session — docs/MIGRATION.md#keeping-the-old-spelling");
-    } else if (emptyDistro.length > 0) {
-      check("config.deprecated", "info", "Deprecated keys", `distro: '' in ${emptyDistro.join(", ")} — empty has meant auto (follow the workspace) since 0.12.0, not WSL's default`, `pin distro: default on both rows to keep the old posture — docs/MIGRATION.md#case-study-distro-0120`);
-    } else {
-      check("config.deprecated", "ok", "Deprecated keys", `${seen} profile patch(es) scanned, none carry retired keys`);
     }
   }
 

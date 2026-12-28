@@ -45,8 +45,6 @@ export interface WslPolicyState {
     socketIsolation: SocketIsolationMode;
     /** WSL interop transport visibility inside `bwrap`. */
     interopVisibility: InteropVisibilityMode;
-    /** Whether `/mnt` (Windows drives) is shadowed by an empty tmpfs inside `bwrap`. */
-    maskWindowsDrive: boolean;
     /** Whether network namespace isolation (`--unshare-net`) is enabled on `wsl-shell`. */
     networkIsolation: NetworkIsolationMode;
 }
@@ -59,7 +57,6 @@ export interface PolicyPathPreset {
 export interface SecurityPosturePreset {
     readonly socketIsolation: SocketIsolationMode;
     readonly interopVisibility: InteropVisibilityMode;
-    readonly maskWindowsDrive: boolean;
     readonly networkIsolation: NetworkIsolationMode;
 }
 /** Shipped defaults when no profile patch overrides policy keys. */
@@ -73,11 +70,10 @@ export declare const DENY_READS_PRESETS: readonly PolicyPathPreset[];
 /** Clone a policy object (or partial snapshot) with fresh arrays. */
 export declare function clonePolicy(policy: Partial<WslPolicyState> | undefined): WslPolicyState;
 /** Derive the named security posture matching `policy`, or `"custom"`. */
-export declare function derivePosture(policy: Pick<WslPolicyState, "socketIsolation" | "interopVisibility" | "maskWindowsDrive" | "networkIsolation">): PolicyPosture;
-/** Whether confined profiles shadow `/mnt`, with explicit `interopVisibility` winning. */
+export declare function derivePosture(policy: Pick<WslPolicyState, "socketIsolation" | "interopVisibility" | "networkIsolation">): PolicyPosture;
+/** Whether confined profiles shadow `/mnt` for an `interopVisibility` stance. */
 export declare function effectiveMaskWindowsDrive(config: {
     interopVisibility?: InteropVisibilityMode;
-    maskWindowsDrive?: boolean;
 }): boolean;
 /** Whether two per-distro override maps name the same distros and paths in order. */
 export declare function sameWritableRootsByDistro(a: Record<string, string[]>, b: Record<string, string[]>): boolean;

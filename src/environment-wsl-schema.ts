@@ -25,9 +25,7 @@ export interface WslEnvironmentSharedConfig {
   sandboxMode: "workspace-write" | "read-only" | "danger-full-access";
   /** Transient systemd user scope stance (`"auto"`, `true`, or `false`). */
   sessionSandbox: boolean | "auto";
-  /** Shadow `/mnt` inside `bwrap`. */
-  maskWindowsDrive: boolean;
-  /** WSL interop visibility stance; overrides `maskWindowsDrive` when set. */
+  /** WSL interop visibility stance; `visible` or unset leaves `/mnt` untouched. */
   interopVisibility?: "visible" | "masked" | "disabled";
   /** Socket masking stance inside `bwrap`. */
   socketIsolation: SocketIsolation;
@@ -82,7 +80,6 @@ export const WSL_ENVIRONMENT_SHARED_SCHEMA = {
   sandbox: z.boolean().default(true),
   sandboxMode: z.union(["workspace-write", "read-only", "danger-full-access"]).default("workspace-write"),
   sessionSandbox: z.union([z.boolean(), z.const("auto")]).default("auto"),
-  maskWindowsDrive: z.boolean().default(false),
   interopVisibility: z.union(["visible", "masked", "disabled"]),
   socketIsolation: z.union([...SOCKET_ISOLATION_VALUES]).default("off"),
   denyReads: z.array(z.string()).default([]),
@@ -120,7 +117,6 @@ export function buildWslEnvironmentTransportOptions(
     sandbox: config.sandbox,
     sandboxMode: config.sandboxMode,
     sessionSandbox: config.sessionSandbox,
-    maskWindowsDrive: config.maskWindowsDrive,
     interopVisibility: config.interopVisibility,
     socketIsolation: config.socketIsolation,
     denyReads: config.denyReads,

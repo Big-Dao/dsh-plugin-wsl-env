@@ -43,8 +43,8 @@ export declare function findRowItem(node: unknown, rowId: string): YAMLMap | und
 export declare function findPairDeep(node: unknown, key: string): Pair | undefined;
 /**
  * Collect every mapping pair named `key` in document order, including nested
- * rows. Used when a multi-row file may carry a valid value on an earlier row
- * and a deprecated value on a later one.
+ * rows. Used when a multi-row file may carry an earlier value the caller must
+ * not miss in favour of a later one.
  * @param node - a YAML node.
  * @param key - the YAML key.
  * @returns every matching pair in traversal order.

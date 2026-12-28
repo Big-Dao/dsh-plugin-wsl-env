@@ -21,7 +21,6 @@
         wslPath: wsl.exe
         restrictToDistro: true
         sandbox: true
-        maskWindowsDrive: false
         watchMaxDepth: 0
 
     - id: fs-routing-probe

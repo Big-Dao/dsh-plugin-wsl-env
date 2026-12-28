@@ -2290,13 +2290,11 @@ checkReg("a NaN HELLO version is refused, not silently inside the window", async
   await agent.close();
 });
 
-checkReg("interopVisibility stance takes precedence over the legacy boolean", () => {
-  assert.equal(effectiveMaskWindowsDrive({}), false, "unset stance and no legacy boolean masks nothing");
-  assert.equal(effectiveMaskWindowsDrive({ maskWindowsDrive: true }), true, "the legacy boolean answers while the stance key is unset");
+checkReg("interopVisibility is the only interop stance", () => {
+  assert.equal(effectiveMaskWindowsDrive({}), false, "an unset stance masks nothing");
+  assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "visible" }), false, "visible leaves /mnt untouched");
   assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "masked" }), true);
   assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "disabled" }), true, "disabled masks in-session: the belt, while the distro-level closure stays a documented user step");
-  assert.equal(effectiveMaskWindowsDrive({ interopVisibility: "visible", maskWindowsDrive: true }), false, "an explicit visible stance overrides the legacy boolean");
-  assert.equal(effectiveMaskWindowsDrive({ interopVisibility: undefined, maskWindowsDrive: true }), true, "undefined keeps the legacy answer");
 });
 
 checkReg("touchIdle: false does not reset the idle timer or lastActivityAt", async () => {

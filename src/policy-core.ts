@@ -47,8 +47,6 @@ export interface WslPolicyState {
   socketIsolation: SocketIsolationMode;
   /** WSL interop transport visibility inside `bwrap`. */
   interopVisibility: InteropVisibilityMode;
-  /** Whether `/mnt` (Windows drives) is shadowed by an empty tmpfs inside `bwrap`. */
-  maskWindowsDrive: boolean;
   /** Whether network namespace isolation (`--unshare-net`) is enabled on `wsl-shell`. */
   networkIsolation: NetworkIsolationMode;
 }
@@ -63,7 +61,6 @@ export interface PolicyPathPreset {
 export interface SecurityPosturePreset {
   readonly socketIsolation: SocketIsolationMode;
   readonly interopVisibility: InteropVisibilityMode;
-  readonly maskWindowsDrive: boolean;
   readonly networkIsolation: NetworkIsolationMode;
 }
 
@@ -77,7 +74,6 @@ export const DEFAULT_POLICY: WslPolicyState = Object.freeze({
   denyReads: [],
   socketIsolation: "off",
   interopVisibility: "visible",
-  maskWindowsDrive: false,
   networkIsolation: "inherit",
 });
 
@@ -86,19 +82,16 @@ export const SECURITY_POSTURES: Readonly<Record<"standard" | "balanced" | "stric
   standard: Object.freeze({
     socketIsolation: "off",
     interopVisibility: "visible",
-    maskWindowsDrive: false,
     networkIsolation: "inherit",
   }),
   balanced: Object.freeze({
     socketIsolation: "session-bus",
     interopVisibility: "visible",
-    maskWindowsDrive: false,
     networkIsolation: "inherit",
   }),
   strict: Object.freeze({
     socketIsolation: "strict",
     interopVisibility: "masked",
-    maskWindowsDrive: true,
     networkIsolation: "inherit",
   }),
 });
@@ -137,21 +130,19 @@ export function clonePolicy(policy: Partial<WslPolicyState> | undefined): WslPol
     denyReads: Array.isArray(policy?.denyReads) ? [...policy.denyReads] : [],
     socketIsolation: policy?.socketIsolation ?? DEFAULT_POLICY.socketIsolation,
     interopVisibility: policy?.interopVisibility ?? DEFAULT_POLICY.interopVisibility,
-    maskWindowsDrive: policy?.maskWindowsDrive === true,
     networkIsolation: policy?.networkIsolation ?? DEFAULT_POLICY.networkIsolation,
   };
 }
 
 /** Derive the named security posture matching `policy`, or `"custom"`. */
 export function derivePosture(
-  policy: Pick<WslPolicyState, "socketIsolation" | "interopVisibility" | "maskWindowsDrive" | "networkIsolation">,
+  policy: Pick<WslPolicyState, "socketIsolation" | "interopVisibility" | "networkIsolation">,
 ): PolicyPosture {
   for (const name of ["standard", "balanced", "strict"] as const) {
     const preset = SECURITY_POSTURES[name];
     if (
       policy.socketIsolation === preset.socketIsolation
       && policy.interopVisibility === preset.interopVisibility
-      && policy.maskWindowsDrive === preset.maskWindowsDrive
       && policy.networkIsolation === preset.networkIsolation
     ) {
       return name;
@@ -160,10 +151,9 @@ export function derivePosture(
   return "custom";
 }
 
-/** Whether confined profiles shadow `/mnt`, with explicit `interopVisibility` winning. */
-export function effectiveMaskWindowsDrive(config: { interopVisibility?: InteropVisibilityMode; maskWindowsDrive?: boolean }): boolean {
-  if (config.interopVisibility !== undefined) return config.interopVisibility !== "visible";
-  return config.maskWindowsDrive === true;
+/** Whether confined profiles shadow `/mnt` for an `interopVisibility` stance. */
+export function effectiveMaskWindowsDrive(config: { interopVisibility?: InteropVisibilityMode }): boolean {
+  return config.interopVisibility !== undefined && config.interopVisibility !== "visible";
 }
 
 /** Whether two per-distro override maps name the same distros and paths in order. */

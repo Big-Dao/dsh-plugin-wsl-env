@@ -106,7 +106,7 @@ agent preset 在各自隔离域中运行服务：preset registry 通过 `createS
 
 ## 文件系统 substrate
 
-`wsl-fs` 通过单一 I/O 底座提供 `ctx.fs` 服务：驻留发行版内的 agent。早期基于 Windows 共享路径的后端（`substrate: "share"`）已彻底退役——包含该配置值的 profile 在启动阶段即被拒绝，所有文件工具均不再经由 9p 共享执行读写。该底座的核心语义如下：
+`wsl-fs` 通过单一 I/O 底座提供 `ctx.fs` 服务：驻留发行版内的 agent。早期基于 Windows 共享路径的后端及其 `substrate` 配置键已彻底移除，所有文件工具均不再经由 9p 共享执行读写。该底座的核心语义如下：
 
 - **读取、写入与路径解析**全部由驻留 agent 在发行版内部文件系统（发行版自有目录通常为 ext4）上直接执行。符号链接解析与权限位语义遵循底层文件系统特性；路径规范化采用发行版侧 `realpath`，原子落盘采用内核 `rename` 或 `link`。
 - **版本守卫写入**将并发校验下沉至落盘原子操作：`createIfAbsent` 采用不可替换的硬链接（`link`）创建文件，从根源上消除新建阶段“先检查后写入（TOCTOU）”的竞态窗口；覆盖、编辑、patch、删除与移动操作均携带期望版本号，agent 在执行 `rename` 或删除前重新核验（`moveFile` 同时核验源端与目标端）。版本不匹配时返回 `FS_STALE_VERSION`；不过自核验完成之后发生的极短暂外部变更仍存在被覆盖的理论窗口。
@@ -138,7 +138,7 @@ wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
 `bwrap … --die-with-parent --bind /tmp /tmp --bind /dev/shm /dev/shm --bind <workspace> <workspace> -- sh agent.sh`。
 此时不再启用 `--unshare-pid` 与单命令隔离的 tmpfs，因此后台进程可以存活，`/tmp` 与 `/dev/shm` 直接对应发行版真实的临时目录，且 `ps` 可观测同会话进程；而上述单命令 `argv` 形式仍用于 `sessionSandbox: false` 及一次性回退路径。
 
-上述挂载与命名空间参数对齐 DSH Linux runner（`dsh-sandbox-local`），从而确保沙箱行为及拒绝提示与 Linux 原生环境一致。参数统一由无 peer 依赖的 [`lib/bwrap.js`](../lib/bwrap.js) 中的 `bwrapProfileArgs` 构造，供所有隔离入口共享调用。末尾的 `[--tmpfs /mnt …]` 对应 `maskWindowsDrive` 选项：启用后将在每个受限 profile 中以空 tmpfs 遮蔽 `/mnt`，并只读回绑 WSL 生成的 `/mnt/wsl/resolv.conf`——否则默认的 `/etc/resolv.conf` 软链会悬空、受限命令全部丢失 DNS；Windows 盘符里的数据仍被遮蔽，受限命令无法读取或外泄，也不能通过互操作启动其中的 `.exe`（默认关闭；配置项详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)，真实有效上限详见 `lib/sandbox-core.js`）。
+上述挂载与命名空间参数对齐 DSH Linux runner（`dsh-sandbox-local`），从而确保沙箱行为及拒绝提示与 Linux 原生环境一致。参数统一由无 peer 依赖的 [`lib/bwrap.js`](../lib/bwrap.js) 中的 `bwrapProfileArgs` 构造，供所有隔离入口共享调用。末尾的 `[--tmpfs /mnt …]` 是互操作遮蔽：当 `interopVisibility` 为 `masked` 或 `disabled` 时，将在每个受限 profile 中以空 tmpfs 遮蔽 `/mnt`，并只读回绑 WSL 生成的 `/mnt/wsl/resolv.conf`——否则默认的 `/etc/resolv.conf` 软链会悬空、受限命令全部丢失 DNS；Windows 盘符里的数据仍被遮蔽，受限命令无法读取或外泄，也不能通过互操作启动其中的 `.exe`（`visible`（默认）不遮蔽；配置项详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)，真实有效上限详见 `lib/sandbox-core.js`）。
 
 可选参数 `--bind <root> <root>` 来自配置项 `writableRoots` 与共享策略的 `additionalWritableRoots`。[`lib/writable-roots.js`](../lib/writable-roots.js) 负责解析所有条目（支持 `~` 展开及 UNC/Linux 路径格式）、剔除已位于工作区、`/tmp` 或 `/dev/shm` 内或被其他授权包含的冗余路径，并对每个进程执行一次物理目录存在性校验。最终生成同一份有效可写根列表，分别注入命令 profile、受限写入驻留 agent 与会话运行时，并纳入后两者的缓存键中（因为挂载视图在 agent 生命周期内固定不变）。
 
@@ -171,7 +171,7 @@ wsl.exe -d <distro> --cd <linux dir> --exec bwrap \
 
 `WslSandbox` 始终对外上报 `enforcement: partial` 而非 `full`，原因在于发行版内部进程仍可通过 WSL interop 执行 `/mnt/c/.../*.exe` 等 Windows 可执行文件，`bubblewrap` 无法管辖宿主侧创建的 Windows 进程。
 
-配置 `maskWindowsDrive` 或将 `interopVisibility` 设为 `masked`/`disabled` 会在受限命令的挂载视图中遮蔽 `/mnt` 下的 Windows 盘（仅只读保留 WSL 的 `/mnt/wsl/resolv.conf`），但这仅收窄暴露面而非彻底封锁：其他访问面与非受限的文件读取不受影响，且 Linux 内核的 `binfmt` 互操作依据文件*内容*分派执行，具备工作区写权限的命令仍可写入 PE 可执行文件并作为 Windows 进程启动。因此，提供者均保持上报 `partial`。彻底禁用 WSL 互操作需修改发行版级配置文件 `wsl.conf`（`[interop] enabled=false`），`disabled` 选项不会代为修改该系统配置。遮蔽状态会在执行结果的 sandbox 信息中上报为 `windowsDrive: "masked"`（或 `"visible"`），但该扩展字段仅存在于结果对象与测试断言中——当前固定版本 Harness 的 sandbox 类型及模型侧注记仅传递 `mode`、`denied`、`enforcement` 与 `runnerFailed`，不会传入模型上下文。
+将 `interopVisibility` 设为 `masked`/`disabled` 会在受限命令的挂载视图中遮蔽 `/mnt` 下的 Windows 盘（仅只读保留 WSL 的 `/mnt/wsl/resolv.conf`），但这仅收窄暴露面而非彻底封锁：其他访问面与非受限的文件读取不受影响，且 Linux 内核的 `binfmt` 互操作依据文件*内容*分派执行，具备工作区写权限的命令仍可写入 PE 可执行文件并作为 Windows 进程启动。因此，提供者均保持上报 `partial`。彻底禁用 WSL 互操作需修改发行版级配置文件 `wsl.conf`（`[interop] enabled=false`），`disabled` 选项不会代为修改该系统配置。遮蔽状态会在执行结果的 sandbox 信息中上报为 `windowsDrive: "masked"`（或 `"visible"`），但该扩展字段仅存在于结果对象与测试断言中——当前固定版本 Harness 的 sandbox 类型及模型侧注记仅传递 `mode`、`denied`、`enforcement` 与 `runnerFailed`，不会传入模型上下文。
 
 执行 `pnpm run probe:sandbox` 可在本地环境中演示该能力边界，并以 `INFO` 级别记录互操作逃逸行为。
 

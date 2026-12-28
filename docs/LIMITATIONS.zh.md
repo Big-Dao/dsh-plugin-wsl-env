@@ -6,7 +6,7 @@
 
 ## 文件系统 substrate（`wsl-fs`）
 
-仅保留单一 substrate：发行版内部常驻 agent（直接基于发行版 ext4 执行）。已退役的 Windows 侧 `substrate: "share"` 配置在启动阶段直接拒绝，被路由至 WSL 的操作绝不退回 9p 共享。
+仅保留单一 substrate：发行版内部常驻 agent（直接基于发行版 ext4 执行）。早期 Windows 侧共享后端及其 `substrate` 配置键已彻底移除，被路由至 WSL 的操作绝不退回 9p 共享。
 
 - **新建文件默认权限为 `0600`**：覆盖写入与编辑沿用原权限位；若新文件需要可执行权限，请手动执行 `chmod`。
 - **agent 不可用时采用 fail closed**：文件操作直接返回 `FS_IO_ERROR` 并指明原因与恢复方式，不降级到 9p 回退路径。单次进程死亡会消耗一次即时重建额度，耗尽后按 `2 / 4 / 8 s` 退避重试 3 次，第 4 次死亡后不再恢复直至重启应用。
@@ -127,7 +127,7 @@
   agent 属于该会话（或它从未指明会话）时，该会话结束；会话仍活跃的 runtime
   不设空闲时限。
 - **沙箱不管辖 WSL interop** —— 上报为 `enforcement: partial`。
-  `maskWindowsDrive` 和 `interopVisibility` 收窄 `/mnt` 但不是关闭；即使是
+  `interopVisibility: masked` / `disabled` 收窄 `/mnt` 但不是关闭；即使是
   `interopVisibility: "disabled"` 也只是给出 `wsl.conf` 中
   `[interop] enabled=false` 的补救命令（由 `doctor` 打印）——发行版级设置
   仍需手工执行。
@@ -149,7 +149,7 @@
   它不处理环境变量里的令牌，也不对文件路由或用户终端生效——GUI 文件树、目录选择器、人开的终端与
   `fs-routing` 行照常读到名单内的路径（`fs-routing` 不设此键）；MCP、LSP 和宿主侧工具同样
   不在覆盖范围。根 `sandbox-wsl` 行现已支持与 `wsl-shell` / `wsl-fs` 同步的 `denyReads`、
-  `socketIsolation`、`interopVisibility` 与 `maskWindowsDrive`（策略面板保存时自动五方对齐），
+  `socketIsolation` 与 `interopVisibility`（策略面板保存时自动对齐），
   用于约束经 `ctx.sandbox` 传入的发行版命令；不过如前文所述，`ptc-runtime` 因 `stdio.control`
   跨 `wsl.exe` 制限在发行版会话仍被拒绝。名单须同步写入
   `wsl-shell`、`wsl-fs`、`subprocess-wsl`（以及需要保护根 `ctx.sandbox` 时同步写入 `sandbox-wsl`），
@@ -521,8 +521,8 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   - `document_convert` 与 `document_recalculate` 通过 `run-code-guard` 在 WSL 执行主机上提升为
     `host: "independent"` 并包装 `execute`：校验上游 OfficeKit 输出位于 `officeKit.outputDirectory`
     内后映射为 `/mnt/<drive>/...`，再经 exec-host daemon 探测确认文件可见可读且字节数一致；
-    WSL 会话拒绝显式 Windows 盘符/外部分享 UNC 输入；盘符被 `maskWindowsDrive` /
-    `interopVisibility` 遮蔽或挂载不可读时 fail-closed。文档解析仍由 Windows 宿主 OfficeKit
+    WSL 会话拒绝显式 Windows 盘符/外部分享 UNC 输入；盘符被 `interopVisibility`
+    遮蔽或挂载不可读时 fail-closed。文档解析仍由 Windows 宿主 OfficeKit
     完成（与 `document_render` 相同，不在 WSL bwrap 内隔离）；
   - `lsp` 通过 Layer B preset 内的 `lsp-wsl` 隔离组提供：上游 `dsh-lsp` / `dsh-lsp-stdio` /
     `dsh-tool-lsp` 复用协议与生命周期，插件的 `lsp-fs-wsl` 把远程工作区占位路径映射为发行版 POSIX
@@ -531,7 +531,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
     `WSLENV` 转发）。默认配置 `clangd` 与 `typescript-language-server`，裸命令在发行版 PATH 解析，
     因此需要在发行版内安装对应语言服务器；`run-code-guard` 在 WSL 主机上放行并提升 `lsp`，非 WSL
     主机继续拒绝。当前限制：LSP 工作区跟随远程工作区 marker，尚未跟随 `enter_worktree` 切换后的
-    host cwd；语言服务器 bwrap profile 已镜像 `maskWindowsDrive`/`interopVisibility` 与
+    host cwd；语言服务器 bwrap profile 已镜像 `interopVisibility` 与
     `networkIsolation: none`，但配置非空 `denyReads` 或 `socketIsolation` 非 `off` 时会 fail-closed
     （后续补齐策略解析与掩蔽）；真实桌面
     与发行版内真实语言服务器端到端验收仍待完成；

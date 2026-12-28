@@ -158,7 +158,6 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
         denyReads: ["~/.ssh"],
         socketIsolation: "strict",
         interopVisibility: "masked",
-        maskWindowsDrive: true,
         networkIsolation: "none",
       }),
     }));

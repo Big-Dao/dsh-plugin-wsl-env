@@ -74,7 +74,7 @@ https://github.com/Big-Dao/dsh-plugin-wsl-env/security/advisories/new
 
 上述行为属于明确的设计边界而非安全漏洞。在发行版内运行 `pnpm run probe:sandbox`（需安装 `bubblewrap` 与 `node`）可实地验证该隔离范围；相关说明亦见 [README.zh.md](docs/README.zh.md#沙箱)。
 
-开启严格配置（`maskWindowsDrive: true` 配合 `sandbox: true`，且未被 `interopVisibility: visible` 覆盖）可收敛此访问路径：受限 profile 会用空 `tmpfs` 屏蔽 `/mnt`，阻止从 `/mnt` 路径启动可执行文件（不影响其他挂载点或不受限读取）。但由于 WSL `binfmt_misc` 按文件内容而非路径位置分发执行，复制到工作区内的 Windows PE 程序仍可启动，因此上报等级仍为 `partial`。彻底关闭互操作须在发行版 `/etc/wsl.conf` 中设置 `[interop] enabled=false`。三种状态对比见 [CONFIGURATION.zh.md](docs/CONFIGURATION.zh.md#windows-interop)。
+开启严格配置（`interopVisibility: masked` 配合 `sandbox: true`）可收敛此访问路径：受限 profile 会用空 `tmpfs` 屏蔽 `/mnt`，阻止从 `/mnt` 路径启动可执行文件（不影响其他挂载点或不受限读取）。但由于 WSL `binfmt_misc` 按文件内容而非路径位置分发执行，复制到工作区内的 Windows PE 程序仍可启动，因此上报等级仍为 `partial`。彻底关闭互操作须在发行版 `/etc/wsl.conf` 中设置 `[interop] enabled=false`。三种状态对比见 [CONFIGURATION.zh.md](docs/CONFIGURATION.zh.md#windows-interop)。
 
 若发现不依赖 Windows interop 的沙箱逃逸、启用 `/mnt` 屏蔽后仍可直接绕过读取、或插件在 interop 可达的情况下错误上报 `full`，请务必提交安全报告。
 

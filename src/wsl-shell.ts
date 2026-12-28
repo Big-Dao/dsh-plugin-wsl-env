@@ -118,8 +118,6 @@ interface WslShellExecutorConfig {
   loginShell: boolean;
   /** Whether commands confine inside the distro. */
   sandbox: boolean;
-  /** Whether confined profiles mask `/mnt`. */
-  maskWindowsDrive: boolean;
   /** Which socket surfaces confined commands cannot reach. */
   socketIsolation: SocketIsolation;
   /** Network namespace policy for confined commands (`"inherit"` or `"none"`). */
@@ -133,7 +131,7 @@ interface WslShellExecutorConfig {
    * exactly that list instead, and an empty list grants nothing extra there.
    */
   writableRootsByDistro?: Record<string, string[]>;
-  /** The interop stance; set at all, it takes precedence over `maskWindowsDrive`. */
+  /** The interop stance; `visible` or unset leaves `/mnt` untouched. */
   interopVisibility?: "visible" | "masked" | "disabled";
   /** The volatile default workdir. */
   cwd: { get(): string | undefined };
@@ -259,34 +257,16 @@ export class WslShellExecutor
      * - `visible` (default) — nothing masked; a confined command can read
      *   `/mnt` and launch Windows executables through interop, which escapes
      *   the Linux sandbox entirely.
-     * - `masked` — `maskWindowsDrive: true`: `/mnt` is shadowed with an empty
-     *   tmpfs; the drive's files and executables are unreachable (binfmt can
-     *   still run a workspace-written .exe, so enforcement stays `partial`).
+     * - `masked` — `/mnt` is shadowed with an empty tmpfs; the drive's files
+     *   and executables are unreachable (binfmt can still run a
+     *   workspace-written .exe, so enforcement stays `partial`).
      * - `disabled` — `masked`, plus the distro-level closure: `[interop]
      *   enabled=false` in `/etc/wsl.conf` + `wsl --shutdown`, which the
      *   doctor's remedy prints as copy-paste (a config key does not write
      *   distro config; enforcement is the kernel's, not the schema's).
      *
-     * When set at all it takes precedence over the legacy
-     * `maskWindowsDrive` boolean below (unset — the default — lets that
-     * boolean answer); the boolean remains for existing profiles.
      */
     interopVisibility: z.union(["visible", "masked", "disabled"]),
-    /**
-     * Shadow `/mnt` with an empty tmpfs in every confined profile, hiding the
-     * Windows drive from confined commands: its files cannot be read or
-     * exfiltrated and its executables cannot be launched through interop —
-     * the hole that lets a "sandboxed" command reach your full Windows token.
-     * A narrowing, not a closure (a command can still write an executable
-     * into the workspace and run it — binfmt dispatches on content, not
-     * location), so enforcement stays `partial` and the sandbox fact reports
-     * `windowsDrive: "masked"`. Costs: confined commands cannot read or touch
-     * anything under `/mnt`, and tools that probe the drive degrade. The
-     * complete closure is distro-level: `[interop] enabled=false` in
-     * `wsl.conf`. The mask covers the COMMAND path only; the file tools'
-     * read side still reaches `/mnt` through the shared read agent.
-     */
-    maskWindowsDrive: z.boolean().default(false),
     /**
      * The socket surfaces a confined COMMAND cannot reach. The sandbox's mount
      * profile confines file effects, not process authority: a command can

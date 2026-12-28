@@ -58,7 +58,6 @@ export interface WslLspConfinementOptions {
 /** Policy snapshot exposed by `environment-wsl-config` for sibling rows. */
 interface WslEnvironmentPolicySnapshot {
   sandbox?: boolean;
-  maskWindowsDrive?: boolean;
   interopVisibility?: "visible" | "masked" | "disabled";
   networkIsolation?: "inherit" | "none";
   socketIsolation?: string;
@@ -66,8 +65,7 @@ interface WslEnvironmentPolicySnapshot {
 }
 
 function effectiveMaskWindowsDrive(policy: WslEnvironmentPolicySnapshot): boolean {
-  if (policy.interopVisibility !== undefined) return policy.interopVisibility !== "visible";
-  return policy.maskWindowsDrive === true;
+  return policy.interopVisibility !== undefined && policy.interopVisibility !== "visible";
 }
 
 /** Validate a configured language-server command without resolving it on the host. */

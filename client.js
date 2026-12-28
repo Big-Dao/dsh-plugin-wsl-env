@@ -518,8 +518,6 @@
     "check.runtime.scopes.desc": "Checks whether past sessions left process groups (systemd scopes) uncleaned. Result meanings: “no leftover” = nothing to clean, normal; “N in use” = N active groups; “N leftover/stale” = N stale groups the repair can sweep.",
     "check.config.effective.title": "Effective configuration",
     "check.config.effective.desc": "The plugin rows and values this profile actually composes.",
-    "check.config.deprecated.title": "Deprecated keys",
-    "check.config.deprecated.desc": "Config keys that are deprecated and should be migrated.",
     "check.config.preset-trap.title": "Nested row patches",
     "check.config.preset-trap.desc": "Preset/include nesting that can silently shadow plugin rows.",
     "check.config.wslconfig.title": ".wslconfig",
@@ -591,7 +589,6 @@
     "policy.interop.visible": "visible",
     "policy.interop.masked": "masked",
     "policy.interop.disabled": "disabled",
-    "policy.maskDriveLabel": "Hide /mnt Windows drives in sandbox",
     "policy.networkLabel": "Network isolation",
     "policy.network.inherit": "inherit host/WSL",
     "policy.network.none": "none (--unshare-net)",
@@ -1026,8 +1023,6 @@
     "check.runtime.scopes.desc": "检查过往会话是否留下未清理的进程分组：no leftover＝无残留，正常；N in use＝N 个运行中；N leftover/stale＝有残留，可用「修复插件状态」清理。",
     "check.config.effective.title": "当前生效配置",
     "check.config.effective.desc": "叠加用户 profile 后实际生效的插件参数。",
-    "check.config.deprecated.title": "已弃用配置键",
-    "check.config.deprecated.desc": "检查 profile 中是否包含应迁移的旧版配置键。",
     "check.config.preset-trap.title": "配置层级检查",
     "check.config.preset-trap.desc": "检查是否存在写错位置而被 loader 忽略的嵌套行覆盖。",
     "check.config.wslconfig.title": ".wslconfig 全局配置",
@@ -1099,7 +1094,6 @@
     "policy.interop.visible": "visible",
     "policy.interop.masked": "masked",
     "policy.interop.disabled": "disabled",
-    "policy.maskDriveLabel": "在沙箱内隐藏 /mnt Windows 盘符",
     "policy.networkLabel": "网络隔离",
     "policy.network.inherit": "跟随宿主/WSL",
     "policy.network.none": "断网（--unshare-net）",
@@ -2595,26 +2589,22 @@
     denyReads: [],
     socketIsolation: "off",
     interopVisibility: "visible",
-    maskWindowsDrive: false,
     networkIsolation: "inherit"
   });
   var SECURITY_POSTURES = Object.freeze({
     standard: Object.freeze({
       socketIsolation: "off",
       interopVisibility: "visible",
-      maskWindowsDrive: false,
       networkIsolation: "inherit"
     }),
     balanced: Object.freeze({
       socketIsolation: "session-bus",
       interopVisibility: "visible",
-      maskWindowsDrive: false,
       networkIsolation: "inherit"
     }),
     strict: Object.freeze({
       socketIsolation: "strict",
       interopVisibility: "masked",
-      maskWindowsDrive: true,
       networkIsolation: "inherit"
     })
   });
@@ -2645,23 +2635,17 @@
       denyReads: Array.isArray(policy?.denyReads) ? [...policy.denyReads] : [],
       socketIsolation: policy?.socketIsolation ?? DEFAULT_POLICY.socketIsolation,
       interopVisibility: policy?.interopVisibility ?? DEFAULT_POLICY.interopVisibility,
-      maskWindowsDrive: policy?.maskWindowsDrive === true,
       networkIsolation: policy?.networkIsolation ?? DEFAULT_POLICY.networkIsolation
     };
   }
   function derivePosture(policy) {
     for (const name of ["standard", "balanced", "strict"]) {
       const preset = SECURITY_POSTURES[name];
-      if (policy.socketIsolation === preset.socketIsolation && policy.interopVisibility === preset.interopVisibility && policy.maskWindowsDrive === preset.maskWindowsDrive && policy.networkIsolation === preset.networkIsolation) {
+      if (policy.socketIsolation === preset.socketIsolation && policy.interopVisibility === preset.interopVisibility && policy.networkIsolation === preset.networkIsolation) {
         return name;
       }
     }
     return "custom";
-  }
-  function effectiveMaskWindowsDrive(config) {
-    if (config.interopVisibility !== void 0)
-      return config.interopVisibility !== "visible";
-    return config.maskWindowsDrive === true;
   }
   function sameWritableRootsByDistro(a, b) {
     const aKeys = Object.keys(a).sort();
@@ -2685,7 +2669,7 @@
 
   // client/policy-card.js
   function samePolicy(a, b) {
-    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.maskWindowsDrive === b.maskWindowsDrive && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && sameWritableRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {}) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
+    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && sameWritableRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {}) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
   }
   function togglePresetPaths(list2, paths) {
     const present = paths.every((p) => list2.includes(p));
@@ -2934,8 +2918,6 @@
       const dirty = !samePolicy(draft, saved) || needsSync;
       const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
       const denyWeak = draft.denyReads.length > 0 && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
-      const interopExplicit = typeof draft.interopVisibility === "string";
-      const maskDriveEffective = effectiveMaskWindowsDrive(draft);
       const scopePaths = scope === "all" ? draft.writableRoots : draft.writableRootsByDistro[scope] ?? draft.writableRoots;
       const scopeIsOverride = scope !== "all" && Array.isArray(draft.writableRootsByDistro[scope]);
       const scopeDistro = scope === "all" ? "" : scope;
@@ -2958,7 +2940,6 @@
           ...prev,
           socketIsolation: target.socketIsolation,
           interopVisibility: target.interopVisibility,
-          maskWindowsDrive: target.maskWindowsDrive,
           networkIsolation: target.networkIsolation
         }));
       };
@@ -3008,7 +2989,6 @@
         try {
           const answer = await policyRequest("", "POST", t, {
             ...draft,
-            maskWindowsDrive: effectiveMaskWindowsDrive(draft),
             expectedRevision: revision
           });
           if (!alive.current) return;
@@ -3262,7 +3242,7 @@
                         /** @type {WslPolicyState["interopVisibility"]} */
                         event.target?.value ?? "visible"
                       );
-                      setDraft((prev) => ({ ...prev, interopVisibility: next, maskWindowsDrive: next !== "visible" }));
+                      setDraft((prev) => ({ ...prev, interopVisibility: next }));
                     }
                   },
                   ["visible", "masked", "disabled"].map((v) => option(v, t(`policy.interop.${v}`)))
@@ -3290,21 +3270,6 @@
                   ["inherit", "none"].map((v) => option(v, t(`policy.network.${v}`)))
                 )
               )
-            ),
-            h(
-              "label",
-              { style: { ...styles.policyChips, cursor: disabled ? "default" : "pointer" } },
-              h("input", {
-                type: "checkbox",
-                checked: maskDriveEffective,
-                disabled: disabled || interopExplicit,
-                onChange: (event) => {
-                  if (interopExplicit) return;
-                  const checked = event.target?.checked === true;
-                  setDraft((prev) => ({ ...prev, maskWindowsDrive: checked }));
-                }
-              }),
-              h("span", { style: styles.hint }, t("policy.maskDriveLabel"))
             )
           ),
           h(

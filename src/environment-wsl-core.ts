@@ -2075,9 +2075,7 @@ export interface WslEnvironmentTransportOptions {
   sessionSandbox?: boolean | "auto";
   /** Optional cgroup bounds applied when spawning under systemd scope. */
   sessionLimits?: SessionLimits;
-  /** Shadow `/mnt` with an empty tmpfs inside `bwrap`. */
-  maskWindowsDrive?: boolean;
-  /** WSL interop visibility (`visible`, `masked`, `disabled`); overrides `maskWindowsDrive` when set. */
+  /** WSL interop visibility (`visible`, `masked`, `disabled`); unset or `visible` leaves `/mnt` untouched. */
   interopVisibility?: "visible" | "masked" | "disabled";
   /** Socket masking stance (`off`, `session-bus`, `strict`). */
   socketIsolation?: SocketIsolation;
@@ -2379,9 +2377,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
   const sandboxEnabled = options.sandbox !== false;
   const sessionSandbox = options.sessionSandbox ?? "auto";
   const socketIsolation: SocketIsolation = options.socketIsolation ?? "off";
-  const effectiveMaskDrive = options.interopVisibility !== undefined
-    ? options.interopVisibility !== "visible"
-    : options.maskWindowsDrive === true;
+  const effectiveMaskDrive = options.interopVisibility !== undefined && options.interopVisibility !== "visible";
   const networkIsolation = options.networkIsolation ?? "inherit";
   const providerKillGraceMs = Math.max(0, options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
   validateDenyReadsConfig(options.denyReads);

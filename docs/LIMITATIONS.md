@@ -9,9 +9,9 @@ the documents it links.
 
 ## The filesystem substrate (`wsl-fs`)
 
-One substrate: the resident in-distro agent (ext4 for distro files). The retired
-Windows-side share backend (`substrate: "share"`) is refused at boot; WSL-routed
-operations never use the 9p share.
+One substrate: the resident in-distro agent (ext4 for distro files). The former
+Windows-side share backend and its `substrate` configuration key are gone;
+WSL-routed operations never use the 9p share.
 
 - **A new file publishes with mode 0600.** Overwrites and edits keep the original
   bits; `chmod` when a new file must be executable.
@@ -232,7 +232,7 @@ the distro's:
   behind them (or that never named a session); a live session's runtime has no
   idle limit.
 - **The sandbox does not govern WSL interop** — reported as `enforcement: partial`.
-  `maskWindowsDrive` and `interopVisibility` narrow `/mnt` but are not a closure;
+  `interopVisibility: masked` / `disabled` narrow `/mnt` but are not a closure;
   even `interopVisibility: "disabled"` only produces the `wsl.conf`
   `[interop] enabled=false` remedy (printed by `doctor`) — the distro-level
   setting must still be applied manually.
@@ -262,8 +262,8 @@ the distro's:
   picker, a terminal the person opens, and the `fs-routing` row still read a
   listed path (they have no `denyReads` key); MCP servers, LSP and host-side
   tools are outside its coverage as well. The root `sandbox-wsl` row now supports
-  synchronized `denyReads`, `socketIsolation`, `interopVisibility`, and
-  `maskWindowsDrive` (automatically aligned when saved via the Policy Card or
+  synchronized `denyReads`, `socketIsolation`, and `interopVisibility`
+  (automatically aligned when saved via the Policy Card or
   `policy-config`) for confined distro commands dispatched through
   `ctx.sandbox`; note that `ptc-runtime` workers still remain refused in distro
   sessions due to `stdio.control` transport constraints. When editing YAML by
@@ -812,8 +812,8 @@ directories proceed.
     inside `officeKit.outputDirectory`, maps it to `/mnt/<drive>/...`, then
     probes through the exec-host daemon that the file is visible, readable and
     byte-size consistent. WSL sessions refuse explicit Windows drive or
-    foreign UNC inputs; a masked/unreadable drive (`maskWindowsDrive` /
-    `interopVisibility`) fails closed. Document parsing still runs in the
+    foreign UNC inputs; a masked/unreadable drive (`interopVisibility`) fails
+    closed. Document parsing still runs in the
     Windows-host OfficeKit (as with `document_render`, outside WSL bwrap);
   - `lsp` is provided by the Layer B preset's `lsp-wsl` isolation group: upstream
     `dsh-lsp` / `dsh-lsp-stdio` / `dsh-tool-lsp` reuse the protocol and
@@ -827,8 +827,8 @@ directories proceed.
     server in the distro. `run-code-guard` allows and promotes `lsp` on WSL
     hosts and keeps denying non-WSL hosts. Current limits: LSP workspaces follow
     the remote workspace marker and do not yet follow a worktree-switched host
-    cwd; the language-server bwrap profile mirrors `maskWindowsDrive` /
-    `interopVisibility` and `networkIsolation: none`, but a non-empty `denyReads`
+    cwd; the language-server bwrap profile mirrors `interopVisibility` and
+    `networkIsolation: none`, but a non-empty `denyReads`
     or `socketIsolation` other than `off` makes LSP launches fail closed until
     the follow-up policy integration; real-desktop and real-language-server acceptance
     remains pending;

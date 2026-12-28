@@ -488,7 +488,6 @@ export const CHECK_CATALOG: readonly string[] = [
   "agent.handshake",
   "agent.home-writable",
   "agent.native",
-  "config.deprecated",
   "config.effective",
   "config.migration",
   "config.preset-trap",

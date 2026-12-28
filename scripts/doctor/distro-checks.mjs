@@ -746,18 +746,13 @@ export async function collectDistroChecks(target, ctx) {
 
     const credHelpers = (facts.GIT_CRED_B64 ?? "").split(/\r?\n/u).map((line) => line.trim()).filter((line) => line.length > 0);
     const sshState = (facts.SSH_STATE ?? "none").trim() || "none";
-    const effInterop = effective.interopVisibility !== ""
-      ? effective.interopVisibility
-      : effective.maskWindowsDrive === "true" || interopMasked
-        ? "masked"
-        : "visible";
+    const effInterop = effective.interopVisibility !== "" ? effective.interopVisibility : "visible";
     const configuredDeny = [...new Set([...effective.denyReads, ...effective.denyReadsFs, ...effective.denyReadsSubprocess])];
     const cred = gitCredentialsVerdict({
       helpers: credHelpers,
       sshState,
       interopVisibility: effInterop,
       socketIsolation: effective.socketIsolation,
-      maskWindowsDrive: interopMasked,
       denyReads: configuredDeny,
       home,
     });

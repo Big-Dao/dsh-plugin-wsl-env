@@ -43,7 +43,7 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 | `document_render` | 可用：`run-code-guard` 以 `host: 'independent'` 注册它，经路由后的 `ctx.fs` 访问发行版文件 |
 | `present` | 可用：桥接方式同 `document_render` |
 | `enter_worktree`、`exit_worktree`（挂载 `tool-worktree` 时） | 可用（有限范围）：`run-code-guard` 提升并路由到 WSL worktree 桥；Git 经 exec-host daemon 在发行版内运行，worktree 池保持在当前远程工作区仓库的 `.agents/worktrees` 内，只切换 Session 的 host cwd（本地占位符不变，退出由池路径推导）。创建需要写权限（只读会话拒绝）；本地/Layer A 保留上游原实现，非 WSL 主机继续拒绝。预启动 worktree 面板与专用 UI 尚未跟随远程 worktree |
-| `lsp`（Layer B preset 已挂载 `lsp-wsl` 组时） | 可用：上游 `dsh-lsp` / `dsh-lsp-stdio` / `dsh-tool-lsp` 在隔离组内，插件的 `lsp-fs-wsl` 与 `lsp-subprocess-wsl` 适配器把工作区占位路径映射为发行版 POSIX 坐标，经 exec-host daemon 只读读取源文件，并用 `wsl.exe` + `bwrap`（只读根、私有可写 `/tmp`）在发行版内启动语言服务器；非 WSL 主机继续拒绝。默认配置 `clangd` 与 `typescript-language-server`（裸命令按发行版 PATH 解析，需在发行版内安装；可在 profile 中修改该组 `servers`）。LSP 工作区跟随远程工作区 marker，尚未跟随 worktree 切换后的 host cwd。`environment-wsl-config` 暴露的 `wslEnvironmentPolicy` 会镜像 `maskWindowsDrive`/`interopVisibility` 与 `networkIsolation: none` 到 LSP bwrap；若配置了非空 `denyReads` 或 `socketIsolation` 非 `off`，语言服务器启动 fail-closed，等待后续策略联动 |
+| `lsp`（Layer B preset 已挂载 `lsp-wsl` 组时） | 可用：上游 `dsh-lsp` / `dsh-lsp-stdio` / `dsh-tool-lsp` 在隔离组内，插件的 `lsp-fs-wsl` 与 `lsp-subprocess-wsl` 适配器把工作区占位路径映射为发行版 POSIX 坐标，经 exec-host daemon 只读读取源文件，并用 `wsl.exe` + `bwrap`（只读根、私有可写 `/tmp`）在发行版内启动语言服务器；非 WSL 主机继续拒绝。默认配置 `clangd` 与 `typescript-language-server`（裸命令按发行版 PATH 解析，需在发行版内安装；可在 profile 中修改该组 `servers`）。LSP 工作区跟随远程工作区 marker，尚未跟随 worktree 切换后的 host cwd。`environment-wsl-config` 暴露的 `wslEnvironmentPolicy` 会镜像 `interopVisibility` 与 `networkIsolation: none` 到 LSP bwrap；若配置了非空 `denyReads` 或 `socketIsolation` 非 `off`，语言服务器启动 fail-closed，等待后续策略联动 |
 | `pwsh`（WSL preset 已禁用） | `HOST_UNSUPPORTED` |
 | `load_workspace_dependencies`（Desktop 工具挂载时） | `HOST_UNSUPPORTED`；返回的是 Windows 本机内置运行时，不适合 WSL 执行主机 |
 | `terminal_*`、`user_terminal_*`（上游同样未声明 `host`） | 可用：桥接为 `host: 'independent'`，经路由后的 `subprocess-wsl` / `sandbox-wsl` 运行 |
@@ -54,7 +54,7 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 的工具却指向 WSL。非 WSL 的执行主机（如 `ssh-*`）上，上述桥接工具同样被拒。
 
 在 WSL 执行主机会话中需要 Python/Node 时，用发行版内 `bash` 安装并调用 Debian 自己的工具；
-`document_convert` / `document_recalculate` 在默认可见 Windows 盘符时可经路径映射桥使用（解析仍发生在 Windows 宿主 OfficeKit，不在 WSL 沙箱内）；启用 `maskWindowsDrive` / `interopVisibility: masked` 或需要完全在发行版内隔离解析时，改用本地 host 或 `preset-wsl` 的 Layer A 路径。
+`document_convert` / `document_recalculate` 在默认可见 Windows 盘符时可经路径映射桥使用（解析仍发生在 Windows 宿主 OfficeKit，不在 WSL 沙箱内）；启用 `interopVisibility: masked` 或需要完全在发行版内隔离解析时，改用本地 host 或 `preset-wsl` 的 Layer A 路径。
 
 未声明 `host` 的工具在插件 Layer A provider 有机会接手之前就被拒绝。因此
 “选中 WSL 主机”的 Session 工具面比 `preset-wsl` Session 更窄，即使两者指向同一

@@ -3,7 +3,7 @@
  * patch editor, and distro toolchain cache detector.
  *
  * Keeps `writableRoots`, `denyReads`, `socketIsolation`, `interopVisibility`,
- * `maskWindowsDrive`, and `networkIsolation` synchronized across the rows that
+ * and `networkIsolation` synchronized across the rows that
  * read them (`preset-wsl`'s nested `wsl-shell` and `wsl-fs`, plus top-level
  * `subprocess-wsl`, `fs-routing`, and `sandbox-wsl`) while preserving every
  * unrelated entry and non-policy override in a profile's `cordis.patch.yml`.

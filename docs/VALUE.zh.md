@@ -45,7 +45,7 @@ DSH 是 Windows 桌面应用，项目在 WSL 的 ext4 里。不做集成，三�
 
 **可感知的差别。** 受限命令和写入受到工作区策略约束，但这不是完整隔离：Windows interop 等途径仍可能越过 Linux 侧的写入边界。被拒绝时，模型收到一次「用刚好够用的权限重试」的提议，而不是直接要 `danger-full-access`。审计时能拿到当时实际执行的模式和拒绝原因；在显式 pin 发行版的配置里，文件工具遇到跨发行版路径时由 `FS_OUTSIDE_DISTRO` 拒绝，且放宽权限也解不开。
 
-**诚实边界。** 上报是 `enforcement: partial`，因为发行版内的进程仍可通过 interop 启动 Windows 程序；`maskWindowsDrive` 收窄这个洞（`/mnt` 在受限视图里消失），但 binfmt 按内容分发，所以它仍不是闭合；完全关闭要在发行版层面设 `[interop] enabled=false`。插件不把 partial 说成 full。
+**诚实边界。** 上报是 `enforcement: partial`，因为发行版内的进程仍可通过 interop 启动 Windows 程序；`interopVisibility: masked` 收窄这个洞（`/mnt` 在受限视图里消失），但 binfmt 按内容分发，所以它仍不是闭合；完全关闭要在发行版层面设 `[interop] enabled=false`。插件不把 partial 说成 full。
 
 **证据。** [ARCHITECTURE「沙箱」](ARCHITECTURE.zh.md#沙箱)、[SECURITY](../SECURITY.zh.md)；`test/sandbox.test.mjs`、`test/fs-decisions.test.mjs`；`pnpm run probe:sandbox`、`pnpm run probe:sandbox-off`。
 
@@ -121,7 +121,7 @@ Remote-SSH 也能在 Windows 上连 WSL 发行版（VS Code 连本机 WSL 更常
 价值是收益减代价。下面这些是安装前就该知道的：
 
 - **bubblewrap 是硬依赖。** 默认路径没有它，每条受限命令都失败（这是有意的 fail-closed）；受限的文件写入同样需要它。默认 `sessionSandbox: auto` 在 systemd 与 `enable-linger` 就绪时启用会话 runtime，缺失时自动回退至按命令 `bwrap`；仅在显式设为 `true` 时强制要求并拒绝。`pnpm run bootstrap <distro>` 会体检并给出安装命令。
-- **enforcement 是 partial。** interop 让发行版内的进程仍能启动 Windows 程序。`maskWindowsDrive` 只是收窄；完全关闭要靠 `wsl.conf` 的 `[interop] enabled=false`。需要「对 Windows 侧也绝对隔离」的场景，本插件给不了。
+- **enforcement 是 partial。** interop 让发行版内的进程仍能启动 Windows 程序。`interopVisibility: masked` 只是收窄；完全关闭要靠 `wsl.conf` 的 `[interop] enabled=false`。需要「对 Windows 侧也绝对隔离」的场景，本插件给不了。
 - **两套 `/tmp`。** `workspace-write` 下，会话 runtime 中的命令与文件工具使用发行版真实的 `/tmp`；关闭会话 runtime 后，命令使用私有 tmpfs，文件工具仍使用真实 `/tmp`，两者互相看不见。跨边界的文件要走会话工作区。
 - **watch 优先 inotify，轮询回退。** 无界目录且装了 `inotify-tools` 时用递归 inotify，按 0.5s 合并为粗粒度失效；文件目标、限深目录或缺少工具时回退轮询，原地 `cp -p`、恢复目录 mtime 的解包等极端情形仍可能漏报。
 - **文件名含反斜杠无法寻址**，因为 UNC 显示形式就是身份。改名是唯一工作法。

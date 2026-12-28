@@ -16,9 +16,8 @@ REPORT="$HERE/interop-shell-report.txt"
 for mode in resident oneshot; do
   if [ "$mode" = resident ]; then agent=true; session=true; else agent=false; session=false; fi
   for mask in visible masked; do
-    if [ "$mask" = masked ]; then masked=true; else masked=false; fi
     OVERLAY="$(write_overlay interop-shell-probe.yml ".generated-interop-shell-$mode-$mask.yml" \
-      DISTRO "$DISTRO" WORKSPACE "$WORKSPACE" AGENT "$agent" SESSION "$session" MASKED "$masked" MODE "$mode" MASK "$mask" \
+      DISTRO "$DISTRO" WORKSPACE "$WORKSPACE" AGENT "$agent" SESSION "$session" INTEROP "$mask" MODE "$mode" MASK "$mask" \
       PROBE_UNC "$UNC\\test\\probe\\interop-shell-probe.mjs" REPORT_UNC "$UNC\\test\\probe\\interop-shell-report.txt")"
     rm -f "$REPORT"
     set +e

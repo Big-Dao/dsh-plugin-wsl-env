@@ -17,8 +17,7 @@
  * Rules:
  * - R1 config value sets — `key: value` literals for the plugin's own keys
  *   fall inside the sets CONFIGURATION.zh.md owns (authority: the 「会话
- *   沙箱」 and provider tables). `substrate: "share"` stays allowed as a
- *   literal because every doc that names it does so as the refused value.
+ *   沙箱」 and provider tables).
  * - R2 doctor surface — every flag the doctor advertises in its `--help`
  *   line must appear verbatim in `scripts/doctor.mjs`, in both DIAGNOSTICS
  *   synopses, and in both CONFIGURATION doctor paragraphs.
@@ -99,15 +98,12 @@ const SUMMARY_ZH = new Set(["docs/RELEASING.zh.md"]);
 const CONFIG_VALUE_SETS = {
   sessionSandbox: ["true", "false", "auto"],
   agentBackend: ["auto", "native", "shell"],
-  // "share" appears only as the value the boot refuses; see R1's header.
-  substrate: ["agent", "share"],
   interopVisibility: ["visible", "masked", "disabled"],
   socketIsolation: ["off", "session-bus", "strict"],
   networkIsolation: ["inherit", "none"],
   loginShell: ["true", "false"],
   restrictToDistro: ["true", "false"],
   sandbox: ["true", "false"],
-  maskWindowsDrive: ["true", "false"],
   startup: ["true", "false"],
   enabled: ["true", "false"],
 };

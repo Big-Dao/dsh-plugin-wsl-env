@@ -138,17 +138,17 @@ const MANAGED_ROWS = [
   {
     id: "fs-routing",
     schema: WslRoutingFileSystem.Config,
-    managedKeys: ["distro", "socketIsolation", "interopVisibility", "maskWindowsDrive"],
+    managedKeys: ["distro", "socketIsolation", "interopVisibility"],
   },
   {
     id: "sandbox-wsl",
     schema: WslSandboxProviderRow.Config,
-    managedKeys: ["writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "maskWindowsDrive"],
+    managedKeys: ["writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility"],
   },
   {
     id: "environment-wsl-config",
     schema: envConfigSchema,
-    managedKeys: ["sessionSandbox", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "maskWindowsDrive", "networkIsolation"],
+    managedKeys: ["sessionSandbox", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "networkIsolation"],
   },
   {
     id: "wsl-preflight",
@@ -163,12 +163,12 @@ const MANAGED_ROWS = [
   {
     id: "wsl-shell",
     schema: WslShellExecutor.Config,
-    managedKeys: ["distro", "sessionSandbox", "agentBackend", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "maskWindowsDrive", "networkIsolation"],
+    managedKeys: ["distro", "sessionSandbox", "agentBackend", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "networkIsolation"],
   },
   {
     id: "wsl-fs",
     schema: WslFileSystem.Config,
-    managedKeys: ["distro", "sessionSandbox", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "maskWindowsDrive"],
+    managedKeys: ["distro", "sessionSandbox", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility"],
   },
 ];
 
@@ -225,7 +225,6 @@ test("full posture save preserves non-policy shipped keys, applies policy keys, 
     denyReads: ["~/.ssh"],
     socketIsolation: "strict",
     interopVisibility: "masked",
-    maskWindowsDrive: true,
     networkIsolation: "none",
   });
   const overlaid = materializeAll(overlayPatches(merged));
@@ -246,7 +245,6 @@ test("full posture save preserves non-policy shipped keys, applies policy keys, 
   assert.equal(overlaid.get("fs-routing")?.distro, "Debian");
   assert.equal(overlaid.get("fs-routing")?.socketIsolation, "strict");
   assert.equal(overlaid.get("fs-routing")?.interopVisibility, "masked");
-  assert.equal(overlaid.get("fs-routing")?.maskWindowsDrive, true);
   assert.deepEqual(overlaid.get("sandbox-wsl")?.writableRoots, ["~/.npm"]);
   assert.deepEqual(overlaid.get("sandbox-wsl")?.writableRootsByDistro, { ubuntu: ["~/.cache"] });
   assert.deepEqual(overlaid.get("sandbox-wsl")?.denyReads, ["~/.ssh"]);
@@ -257,7 +255,6 @@ test("full posture save preserves non-policy shipped keys, applies policy keys, 
   assert.deepEqual(overlaid.get("environment-wsl-config")?.denyReads, ["~/.ssh"]);
   assert.equal(overlaid.get("environment-wsl-config")?.socketIsolation, "strict");
   assert.equal(overlaid.get("environment-wsl-config")?.interopVisibility, "masked");
-  assert.equal(overlaid.get("environment-wsl-config")?.maskWindowsDrive, true);
   assert.equal(overlaid.get("environment-wsl-config")?.networkIsolation, "none");
   assert.equal(overlaid.get("wsl-preflight")?.distro, "Debian");
   assert.equal(overlaid.get("wsl-preflight")?.sessionSandbox, true);

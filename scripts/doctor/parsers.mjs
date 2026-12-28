@@ -225,7 +225,6 @@ export function gitTrustVerdict(entries) {
  *   sshState: string,
  *   interopVisibility: string,
  *   socketIsolation: string,
- *   maskWindowsDrive: boolean,
  *   denyReads: readonly string[],
  *   home: string,
  * }} input - gathered distro credential facts and effective policy.
@@ -236,13 +235,12 @@ export function gitCredentialsVerdict({
   sshState,
   interopVisibility,
   socketIsolation,
-  maskWindowsDrive,
   denyReads,
   home,
 }) {
   const cleanHelpers = helpers.map((line) => line.trim()).filter((line) => line.length > 0);
   const winHelper = cleanHelpers.find((helper) => /(?:\.exe(?:\s|$)|^\/mnt\/)/iu.test(helper));
-  const confinedInterop = interopVisibility !== "visible" || socketIsolation === "strict" || maskWindowsDrive === true;
+  const confinedInterop = interopVisibility !== "visible" || socketIsolation === "strict";
   if (winHelper !== undefined && confinedInterop) {
     return {
       status: "warn",
@@ -615,8 +613,7 @@ export const QUICK_SECTIONS = ["host", "session", "sandbox"];
  * @property {string} sessionSandbox - `true`, `false` or `auto`.
  * @property {string} agentBackend - `auto`, `native` or `shell`.
  * @property {string} sandbox - the fs-routing confinement stance.
- * @property {string} maskWindowsDrive - the drive-masking stance (when `interopVisibility` is unset).
- * @property {string} interopVisibility - the one-key stance (`""` unset, `visible`, `masked` or `disabled`); when set it takes precedence over `maskWindowsDrive`.
+ * @property {string} interopVisibility - the interop stance (`""` unset, `visible`, `masked` or `disabled`).
  * @property {string[]} writableRoots - the `wsl-shell` row's extra `workspace-write` grants (the command plane).
  * @property {string[]} writableRootsFs - the `wsl-fs` row's grants; the two rows must agree.
  * @property {string[] | undefined} [writableRootsSandbox] - the optional `sandbox-wsl` row's grants when configured.
@@ -1029,7 +1026,7 @@ export function rowRootsByDistro(block) {
  */
 export function effectiveConfig(dshHome, root) {
   /** @type {EffectiveConfig} */
-  let config = { distro: "auto", sessionSandbox: "auto", agentBackend: "auto", sandbox: "true", maskWindowsDrive: "false", interopVisibility: "", writableRoots: [], writableRootsFs: [], writableRootsByDistro: undefined, writableRootsFsByDistro: undefined, writableRootsSandboxByDistro: undefined, denyReads: [], denyReadsFs: [], denyReadsSubprocess: [], socketIsolation: "off", source: "the shipped preset", overrides: [] };
+  let config = { distro: "auto", sessionSandbox: "auto", agentBackend: "auto", sandbox: "true", interopVisibility: "", writableRoots: [], writableRootsFs: [], writableRootsByDistro: undefined, writableRootsFsByDistro: undefined, writableRootsSandboxByDistro: undefined, denyReads: [], denyReadsFs: [], denyReadsSubprocess: [], socketIsolation: "off", source: "the shipped preset", overrides: [] };
   let recognized = false;
   const shippedDoc = parseDoctorYaml(readFileSync(join(root, "cordis.patch.yml"), "utf8"));
   const shipped = shippedDoc?.contents;
@@ -1058,7 +1055,6 @@ export function effectiveConfig(dshHome, root) {
   const fsSandbox = rowKeyFromNode(shippedFs, "sandbox");
   const routingSandbox = rowKeyFromNode(routing, "sandbox");
   const sandbox = shellSandbox ?? fsSandbox ?? routingSandbox;
-  const maskWindowsDrive = rowKeyFromNode(preset, "maskWindowsDrive") ?? rowKeyFromNode(routing, "maskWindowsDrive");
   const interopVisibility = rowKeyFromNode(preset, "interopVisibility") ?? rowKeyFromNode(routing, "interopVisibility");
   if (sessionSandbox !== undefined) {
     recognized = true;
@@ -1067,7 +1063,6 @@ export function effectiveConfig(dshHome, root) {
       sessionSandbox: sessionSandbox === "false" ? "false" : sessionSandbox === "auto" ? "auto" : "true",
       agentBackend: agentBackend ?? "auto",
       sandbox: sandbox ?? "true",
-      maskWindowsDrive: maskWindowsDrive ?? "false",
       interopVisibility: interopVisibility ?? "",
       writableRoots: config.writableRoots,
       writableRootsFs: config.writableRootsFs,
@@ -1160,12 +1155,12 @@ export function effectiveConfig(dshHome, root) {
     // (`shellSandbox ?? fsSandbox ?? routingSandbox`). Apply the root row
     // first, then let the preset overwrite it when both are present.
     for (const [block, keys] of [
-      [layerRouting, ["sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]],
-      [layerPreset, ["distro", "sessionSandbox", "agentBackend", "sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]],
+      [layerRouting, ["sandbox", "interopVisibility", "socketIsolation"]],
+      [layerPreset, ["distro", "sessionSandbox", "agentBackend", "sandbox", "interopVisibility", "socketIsolation"]],
     ]) {
       const source = block;
       /** The scalar keys the overlay may change; `source`/`overrides` are bookkeeping, not overlay inputs. */
-      const scalar = /** @type {const} */ (["distro", "sessionSandbox", "agentBackend", "sandbox", "maskWindowsDrive", "interopVisibility", "socketIsolation"]);
+      const scalar = /** @type {const} */ (["distro", "sessionSandbox", "agentBackend", "sandbox", "interopVisibility", "socketIsolation"]);
       for (const key of /** @type {string[]} */ (keys)) {
         const value = rowKeyFromNode(source, key);
         if (value === undefined || value === next[/** @type {keyof EffectiveConfig} */ (key)]) continue;

@@ -635,7 +635,7 @@ export interface PreparedWslEnvironmentRuntime {
 }
 /**
  * Prepare the daemon runtime for one distro, publishing progress events for the
- * Remote WSL wizard. This is the runtime half of the transport's `open`, called
+ * remote-workspace flow. This is the runtime half of the transport's `open`, called
  * separately when the wizard prepares a host before creating a Session: the
  * first managed Electron provision can outlast the exec-host connection
  * deadline, and aborting it would discard the download.

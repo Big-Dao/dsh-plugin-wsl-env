@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { digestReport, renderDigest, apply, inject, doctorCollector, execHostToolSurface, execHostBlockedTools, execHostWorkspaceFinding, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
+import { digestReport, renderDigest, apply, inject, doctorCollector, execHostToolSurface, execHostBlockedTools, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
 import { doctorReport } from "../lib/doctor-report.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
@@ -330,7 +330,7 @@ await check("the doctor warns when a WSL host is selected beside local-only tool
   const ctx = {
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
-      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
       if (name === "tools") return { getAll: () => [{ name: "bash", host: "bound" }, { name: "document_render" }, { name: "present" }, { name: "load_workspace_dependencies" }] };
       return undefined;
     },
@@ -359,7 +359,7 @@ await check("the doctor warns that run_code is blocked on a WSL host because PTC
   const ctx = {
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
-      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
       if (name === "tools") return { getAll: () => [{ name: "bash", host: "bound" }, { name: "run_code", host: "bound" }] };
       return undefined;
     },
@@ -389,32 +389,6 @@ await check("the doctor warns that run_code is blocked on a WSL host because PTC
         : name === "tools" ? { getAll: () => [{ name: "run_code", host: "bound" }] } : undefined,
   };
   assert.equal(execHostBlockedTools(ssh, { session: { id: "s1" } }), undefined, "only confined WSL hosts contribute this finding");
-});
-
-await check("the doctor flags a legacy WSL host paired with a Windows workspace", async () => {
-  /** @type {Record<string, unknown>} */
-  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "ubuntu" }] };
-  markConfinedWslEnvironment(execHosts, "wsl-ubuntu");
-  const ctx = {
-    get: (/** @type {string} */ name) => {
-      if (name === "execHosts") return execHosts;
-      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
-      return undefined;
-    },
-  };
-  const windowsAgent = { session: { id: "s1", header: { cwd: "C:\\Users\\you\\proj" } } };
-  const finding = execHostWorkspaceFinding(ctx, windowsAgent);
-  assert.equal(finding?.code, "WSL_WORKSPACE_REQUIRED");
-  assert.equal(finding?.host, "wsl-ubuntu");
-  assert.match(String(finding?.remedy), /preset-wsl/u);
-  assert.equal(execHostWorkspaceFinding(ctx, {
-    session: { id: "s1", header: { cwd: DISTRO_UNC } },
-  }), undefined, "a same-distro WSL UNC workspace is aligned");
-  assert.equal(execHostWorkspaceFinding({
-    get: (/** @type {string} */ name) => name === "execHostPolicy"
-      ? { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/andy/proj" }) }
-      : name === "execHosts" ? execHosts : undefined,
-  }, windowsAgent), undefined, "the newer remote-workspace policy owns its own binding");
 });
 
 await check("the doctor reads a selected WSL host from execHostPolicy.currentHost", async () => {
@@ -447,7 +421,7 @@ await check("the doctor reads a selected WSL host from execHostPolicy.currentHos
   assert.match(result.report, /document_render/u);
 });
 
-await check("execHostPolicy's local selection does not fall back to a stale legacy reading", () => {
+await check("execHostPolicy's local or malformed selection resolves no host", () => {
   /** @type {Record<string, unknown>} */
   const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "ubuntu" }] };
   markConfinedWslEnvironment(execHosts, "wsl-ubuntu");
@@ -456,7 +430,6 @@ await check("execHostPolicy's local selection does not fall back to a stale lega
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
       if (name === "execHostPolicy") return { currentHost: () => ({ kind: "local" }) };
-      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
       if (name === "tools") return { getAll: () => [{ name: "document_render" }] };
       return undefined;
     },
@@ -465,9 +438,9 @@ await check("execHostPolicy's local selection does not fall back to a stale lega
   const malformed = {
     get: (/** @type {string} */ name) => name === "execHostPolicy"
       ? { currentHost: () => ({ kind: "exec-host", id: "" }) }
-      : name === "toolExecHosts" ? { selectionOf: () => ({ host: "wsl-ubuntu" }) } : undefined,
+      : undefined,
   };
-  assert.equal(execHostToolSurface(malformed, { session: { id: "s1" } }), undefined, "a malformed new-shape selection is not a legacy fallback");
+  assert.equal(execHostToolSurface(malformed, { session: { id: "s1" } }), undefined, "a malformed selection resolves no host");
 });
 
 await check("the doctor stays quiet when the WSL host selection has only bound tools", async () => {
@@ -479,7 +452,7 @@ await check("the doctor stays quiet when the WSL host selection has only bound t
   const ctx = {
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
-      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
       if (name === "tools") return { getAll: () => [{ name: "bash", host: "bound" }, { name: "read", host: "bound" }] };
       return undefined;
     },
@@ -504,7 +477,7 @@ await check("execute resolves a distro from a selected WSL execution host", asyn
   const ctx = {
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
-      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd: "/home/andy/proj" }) };
       return undefined;
     },
     tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
@@ -532,7 +505,7 @@ await check("execute falls back to the selected host's display name", async () =
   const ctx = {
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
-      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "build-wsl", cwd: "/home/andy/proj" }) };
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "build-wsl", cwd: "/home/andy/proj" }) };
       return undefined;
     },
     tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
@@ -557,7 +530,7 @@ await check("execute refuses a selected host whose label cannot name a distro", 
   const ctx = {
     get: (/** @type {string} */ name) => {
       if (name === "execHosts") return execHosts;
-      if (name === "toolExecHosts") return { selectionOf: () => ({ host: "build-wsl", cwd: "/home/andy/proj" }) };
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "build-wsl", cwd: "/home/andy/proj" }) };
       return undefined;
     },
     tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
@@ -819,7 +792,7 @@ await check("selectedWslDistro preserves displayName casing and unconfined wsl-*
   assert.equal(sshResolved, undefined, "non-WSL ssh-* handle never resolves as a WSL distro");
 });
 
-await check("execute resolves distro from workingDirectory.host and falls back to session.header.cwd when ensure fails", async () => {
+await check("execute ignores workingDirectory.host and falls back to session.header.cwd when ensure fails", async () => {
   /** @type {unknown[]} */
   const registered = [];
   /** @type {string[]} */
@@ -838,9 +811,11 @@ await check("execute resolves distro from workingDirectory.host and falls back t
     },
   }));
   const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ verdict: string }> }} */ (registered[0]);
-  const res = await tool.execute({}, { agent: { id: "a1", session: { header: { cwd: "C:\\Users\\you\\proj" } } } });
-  assert.equal(res.verdict, "ready");
-  assert.deepEqual(calls, ["Ubuntu"]);
+  await assert.rejects(
+    () => tool.execute({}, { agent: { id: "a1", session: { header: { cwd: "C:\\Users\\you\\proj" } } } }),
+    /could not resolve the session's distro/u,
+  );
+  assert.deepEqual(calls, [], "workingDirectory.host alone no longer selects an execution host");
 
   /** @type {unknown[]} */
   const registered2 = [];

@@ -8,7 +8,7 @@ import {
 } from "../client/remote-workspace-display.js";
 test("remote workspace display paths map placeholder prefix to native WSL path and back", () => {
   /** @type {{localPath:string,remoteCwd:string}} */
-  const m = { localPath: "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\proj", remoteCwd: "/home/you/proj" };
+  const m = { localPath: "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj", remoteCwd: "/home/you/proj" };
   assert.equal(localToRemotePath(m, m.localPath), "/home/you/proj");
   assert.equal(localToRemotePath(m, m.localPath + "\\src\\index.ts"), "/home/you/proj/src/index.ts");
   assert.equal(remoteToLocalPath(m, "/home/you/proj"), m.localPath);
@@ -28,7 +28,7 @@ test("remoteToWindowsPath builds the host UNC spelling for a displayed WSL path"
 });
 
 test("a resolved remote mapping keeps the wrapped sessions snapshot referentially stable", async () => {
-  const placeholder = "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\proj";
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
   const remote = "/home/you/proj";
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(
@@ -75,18 +75,18 @@ test("a resolved remote mapping keeps the wrapped sessions snapshot referentiall
 
 test("installed workspaceFiles wrapper returns listing and translates paths", async () => {
   const { installRemoteWorkspaceDisplay } = await import("../client/remote-workspace-display.js");
-  const local = "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\proj";
+  const local = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
   const remote = "/home/you/proj";
   const snapshot = { byId: { s1: { cwd: local } }, projectionsBySession: {} };
   const sessions = { list: { getSnapshot: () => snapshot, subscribe: () => () => {} } };
   /** @type {unknown[][]} */
   const calls = [];
   const files = {
-    async list(/** @type {string} */ id, /** @type {string} */ p) { calls.push(["list", id, p]); return { path: "", entries: [{ name: "hello.py", type: "file" }], truncated: false }; },
-    async stat(/** @type {string} */ _id, /** @type {string} */ p) { calls.push(["stat", p]); return { absolutePath: local + "\\hello.py" }; },
-    async read(/** @type {string} */ _id, /** @type {string} */ p) { calls.push(["read", p]); return { absolutePath: local + "\\hello.py", text: "print(1)" }; },
-    async readBytes(/** @type {string} */ _id, /** @type {string} */ p) { calls.push(["readBytes", p]); return { absolutePath: local + "\\hello.py", data: new Uint8Array([1]) }; },
-    async *changes(/** @type {string} */ _id, /** @type {string} */ p, /** @type {AbortSignal} */ _lifetime) { calls.push(["changes", p]); yield { absolutePath: local + "\\hello.py", version: "v1" }; },
+    async list(/** @type {string} */ id, /** @type {{ path: string }} */ p) { calls.push(["list", id, p]); return { path: "", entries: [{ name: "hello.py", type: "file" }], truncated: false }; },
+    async stat(/** @type {string} */ _id, /** @type {{ path: string }} */ p) { calls.push(["stat", p]); return { absolutePath: local + "\\hello.py" }; },
+    async read(/** @type {string} */ _id, /** @type {{ path: string }} */ p) { calls.push(["read", p]); return { absolutePath: local + "\\hello.py", text: "print(1)" }; },
+    async readBytes(/** @type {string} */ _id, /** @type {{ path: string }} */ p) { calls.push(["readBytes", p]); return { absolutePath: local + "\\hello.py", data: new Uint8Array([1]) }; },
+    async *changes(/** @type {string} */ _id, /** @type {{ path: string }} */ p, /** @type {AbortSignal} */ _lifetime) { calls.push(["changes", p]); yield { absolutePath: local + "\\hello.py", version: "v1" }; },
   };
   /** @type {Map<string, unknown>} */
   const services = new Map();
@@ -103,18 +103,24 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(sessions.list.getSnapshot().byId.s1.cwd, remote);
     assert.equal(/** @type {Record<string, any>} */ (sessions.list.getSnapshot().byId.s1).localPath, local);
-    const listing = await files.list("s1", remote);
+    const listing = await files.list("s1", { path: remote });
     assert.deepEqual(listing.entries, [{ name: "hello.py", type: "file" }]);
-    const stat = await files.stat("s1", remote + "/hello.py");
+    const stat = await files.stat("s1", { path: remote + "/hello.py" });
     assert.equal(stat.absolutePath, remote + "/hello.py");
-    assert.equal((await files.read("s1", remote + "/hello.py")).absolutePath, remote + "/hello.py");
-    const bytes = await files.readBytes("s1", remote + "/hello.py");
+    assert.equal((await files.read("s1", { path: remote + "/hello.py" })).absolutePath, remote + "/hello.py");
+    const bytes = await files.readBytes("s1", { path: remote + "/hello.py" });
     assert.equal(bytes.absolutePath, remote + "/hello.py");
     assert.deepEqual([...bytes.data], [1]);
     const frames = [];
-    for await (const frame of files.changes("s1", remote + "/hello.py", new AbortController().signal)) frames.push(frame);
+    for await (const frame of files.changes("s1", { path: remote + "/hello.py" }, new AbortController().signal)) frames.push(frame);
     assert.deepEqual(frames, [{ absolutePath: remote + "/hello.py", version: "v1" }]);
-    assert.deepEqual(calls, [["list", "s1", local], ["stat", local + "\\hello.py"], ["read", local + "\\hello.py"], ["readBytes", local + "\\hello.py"], ["changes", local + "\\hello.py"]]);
+    assert.deepEqual(calls, [
+      ["list", "s1", { path: local }],
+      ["stat", { path: local + "\\hello.py" }],
+      ["read", { path: local + "\\hello.py" }],
+      ["readBytes", { path: local + "\\hello.py" }],
+      ["changes", { path: local + "\\hello.py" }],
+    ]);
     const metadata = [];
     const provider = providers.get("file"); assert.ok(provider !== undefined);
     for await (const frame of provider.open("dsh-resource://file/session/s1/hello.py", {})) metadata.push(frame);
@@ -278,7 +284,7 @@ test("desktopFiles file actions receive the UNC path for a displayed WSL file", 
 });
 
 test("0.4.0-alpha.2 WorkspaceLocation, search, baseFile, envelopes, and hostId passthrough", async () => {
-  const local = "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\proj";
+  const local = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
   const remote = "/home/you/proj";
   const snapshot = { byId: { s1: { cwd: local } }, projectionsBySession: {} };
   const sessions = { list: { getSnapshot: () => snapshot, subscribe: () => () => {} } };
@@ -405,7 +411,7 @@ test("0.4.0 workspaces.environments, checkResources, unavailableDirectories, and
   const origUnavailGet = workspaces.unavailableDirectories.getSnapshot;
   const origCheck = workspaces.checkResources;
   const origUpdate = workspaces.updateEnvironment;
-  const files = { stat: async (/** @type {string} */ _sessionId, /** @type {string} */ _target) => ({ ok: true }) };
+  const files = { stat: async (/** @type {string} */ _sessionId, /** @type {unknown} */ _target) => ({ ok: true }) };
   const prevFetch = globalThis.fetch;
   globalThis.fetch = /** @type {any} */ (async (/** @type {any} */ _url, /** @type {any} */ init) => {
     const body = JSON.parse(String(init?.body ?? "{}"));
@@ -515,7 +521,7 @@ test("Gate A: resolving 60 workspaces, 60 envs, and 120 sessions sharing 15 plac
       subscribe: (/** @type {() => void} */ fn) => { sessListeners.add(fn); return () => sessListeners.delete(fn); },
     },
   };
-  const files = { stat: async (/** @type {string} */ _sessionId, /** @type {string} */ _target) => ({ ok: true }) };
+  const files = { stat: async (/** @type {string} */ _sessionId, /** @type {unknown} */ _target) => ({ ok: true }) };
   /** @type {Array<{ sessionId: string, localPath?: string }>} */
   const requested = [];
   const prevFetch = globalThis.fetch;
@@ -579,7 +585,7 @@ test("Gate A: resolving 60 workspaces, 60 envs, and 120 sessions sharing 15 plac
     const settledSessions = sessions.list.getSnapshot();
     assert.ok(Object.values(settledSessions.byId).every((row) => row.cwd.startsWith("/home/you/proj-")));
     assert.equal(requested.length, preSessionFetches, "120 sessions sharing resolved placeholder roots fire 0 extra fetches");
-    await files.stat("s-extra", "/home/you/proj-0/README.md");
+    await files.stat("s-extra", { path: "/home/you/proj-0/README.md" });
     await new Promise((resolve) => setTimeout(resolve, 15));
     assert.equal(requested.filter((r) => r.sessionId === "s-extra").length, 1, "unmapped session without a placeholder hint resolves once");
     assert.equal(postRootWsNotifies, 0, "resolving sessions for known roots must emit 0 workspace notifications");
@@ -625,7 +631,7 @@ test("Gate B: pre-subscribed ui-session-panel mirrors wake and align environment
       subscribe: () => () => {},
     },
   };
-  const files = { stat: async (/** @type {string} */ _sessionId, /** @type {string} */ _target) => ({ ok: true }) };
+  const files = { stat: async (/** @type {string} */ _sessionId, /** @type {unknown} */ _target) => ({ ok: true }) };
   // Mirror ui-session-panel subscribing BEFORE installRemoteWorkspaceDisplay runs.
   /** @type {unknown} */
   let mirroredEnvs = workspaces.environments.getSnapshot();

@@ -235,7 +235,7 @@ terminal if you would rather not see the prompt.
 | `pnpm run lint:links` | relative Markdown links in README, CONTRIBUTING, AGENTS and `docs/**` | no |
 | `pnpm run test:coverage` | unit tests with coverage, then the per-module gate: every `lib/*.js` measured or allowlisted, per-module floors 85/70/60 | no |
 | `pnpm run test:red-before` | the red-before gate: for a `fix:` commit, checks the parent out into a throwaway worktree, overlays the commit's `test/` paths, and requires at least one test that is red on the parent and green on the commit; red on both sides is an error, never a catcher. CI runs it on pull requests and pushes to `main` with the whole range as one unit | no; needs full git history (not a shallow clone) |
-| `pnpm run test:browser` | the web client rendered in headless Chromium: layout, visibility, clicks, badge effect timing, panel list, Remote WSL wizard/adapters and mapped-drive previews; V8 line/function coverage per `client/*.js` against the floors in `test/browser/client-coverage.json` | no; `pnpm exec playwright install chromium` once |
+| `pnpm run test:browser` | the web client rendered in headless Chromium: layout, visibility, clicks, badge effect timing, panel list, remote-workspace display adapters and mapped-drive previews; V8 line/function coverage per `client/*.js` against the floors in `test/browser/client-coverage.json` | no; `pnpm exec playwright install chromium` once |
 | `pnpm run lint:style` | style and lint rules | no |
 | `pnpm run lint:build` | the build-freshness check: `src/` and `client/` artifacts exist and committed `lib/` and `client.js` bytes match a real build | no |
 | `pnpm run lint:types` | the TypeScript check over `test/**`, `types/*.d.ts`, `scripts/doctor*.mjs`, `scripts/doctor/**/*.mjs`, and `client/**` (`tsc --noEmit`) | no |
@@ -420,7 +420,7 @@ shipped `client.js` bytes match the same build. It owns what the Node suite
 cannot see: computed layout, visibility, real clicks, and effect timing across
 two mounted components (the “收起” handoff from banner to header badge). The
 inline source map also feeds V8 coverage into per-file line/function floors for
-every `client/*.js`, including the Remote WSL wizard, display adapter and
+every `client/*.js`, including the remote-workspace display adapter and
 mapped-drive previews. It does not boot the Desktop shell; a failure names the
 plugin's web bundle, not the host. CI also uploads `coverage-lcov` and
 `browser-client-coverage` artifacts and writes the client totals to the run

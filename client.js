@@ -642,46 +642,6 @@
     "policy.preset.kube": "Kubernetes (~/.kube)",
     "policy.preset.docker": "Docker (~/.docker)",
     "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)",
-    "remoteEntry.title": "Remote WSL workspace (experimental)",
-    "remoteEntry.subtitle": "Set the workspace folder in the lightweight Linux VM managed by WSL 2, and use a full, real Linux environment for system development and task execution.",
-    "remoteEntry.nativeInfo": "Note: DSH is refactoring the Remote Workspace feature set (such as workspaces on SSH hosts), and the underlying APIs are evolving experimentally.\nThis plugin (WSL bridge, dsh-plugin-wsl-env) is intended to open up WSL remote-host development environments for developers using the Windows desktop. To accelerate this evolution, the new version of this plugin rewrites the old version using experimental APIs that are not yet finalized; we appreciate your understanding for any uncertain adjustments during this period.",
-    "remoteEntry.distro": "WSL distro",
-    "remoteEntry.distroLoading": "Reading installed WSL distros from this host…",
-    "remoteEntry.distroFailed": "Could not read installed WSL distros.",
-    "remoteEntry.distroNone": "No installed WSL distros were found on this host.",
-    "remoteEntry.retry": "Retry",
-    "remoteEntry.cwd": "WSL project directory",
-    "remoteEntry.browse": "Browse…",
-    "remoteEntry.browsing": "Loading…",
-    "remoteEntry.browseTitle": "Choose a WSL directory",
-    "remoteEntry.browseFailed": "Could not read remote directories.",
-    "remoteEntry.parent": "Parent directory",
-    "remoteEntry.keepFiles": "Files stay in their WSL directory; nothing is copied or moved.",
-    "remoteEntry.create": "Create and add workspace",
-    "remoteEntry.busy": "Creating…",
-    "remoteEntry.done": "Workspace and remote session created.",
-    "remoteEntry.runtime.checking": "Checking the WSL runtime for this Desktop…",
-    "remoteEntry.runtime.probing": "Verifying the WSL runtime…",
-    "remoteEntry.runtime.downloading": "Preparing the WSL runtime download:",
-    "remoteEntry.runtime.verifying": "Verifying the downloaded runtime checksum…",
-    "remoteEntry.runtime.installing": "Installing the verified runtime into WSL…",
-    "remoteEntry.runtime.dependencies": "Installing required system libraries for the Electron runtime…",
-    "remoteEntry.runtime.ready": "WSL runtime is ready.",
-    "remoteEntry.runtime.error": "WSL runtime preparation failed:",
-    "remoteEntry.runtime.hintNetwork": "Check network or proxy access to GitHub, then retry.",
-    "remoteEntry.runtime.hintSpace": "Free disk space in WSL or the Windows cache drive, then retry.",
-    "remoteEntry.runtime.hintChecksum": "The download failed its integrity check; retry to download it again.",
-    "remoteEntry.stage.runtime": "1/5 · Preparing the WSL runtime…",
-    "remoteEntry.stage.placeholder": "2/5 · Preparing the workspace placeholder…",
-    "remoteEntry.stage.workspace": "3/5 · Registering the workspace…",
-    "remoteEntry.stage.session": "4/5 · Creating the experimental remote session…",
-    "remoteEntry.stage.binding": "5/5 · Binding the WSL execution host…",
-    "remoteEntry.rolledBack": "The partial registration was rolled back; you can retry safely.",
-    "remoteEntry.failed": "Could not create the remote workspace.",
-    "remoteEntry.workspacesUnavailable": "Workspace service is unavailable.",
-    "remoteEntry.sessionsUnavailable": "Session service is unavailable.",
-    "remoteEntry.betaNote": "Experimental: shell and file tools run in WSL; some features are not supported yet.",
-    "remoteEntry.nav": "Remote WSL (experimental)",
     "mode.type.loading": "Checking environment",
     "mode.type.unavailable": "Environment unavailable",
     "mode.type.wslA": "WSL (legacy)",
@@ -1190,46 +1150,6 @@
     "policy.preset.kube": "Kubernetes (~/.kube)",
     "policy.preset.docker": "Docker (~/.docker)",
     "policy.preset.tokens": "npm / netrc (~/.npmrc, ~/.netrc)",
-    "remoteEntry.title": "远程 WSL 工作区（实验）",
-    "remoteEntry.subtitle": "将工作区文件夹设置在 WSL 2 托管的轻量 Linux 虚拟机中，使用完整、真实的 Linux 环境进行系统开发、任务执行。",
-    "remoteEntry.nativeInfo": "注意：DSH 官方正在对远程工作空间（Remote Workspace，比如位于 SSH 主机等）功能特性进行重构，底层支撑 API 正在实验性演进。\n本插件（WSL 桥，dsh-plugin-wsl-env）旨在为使用 Windows 桌面环境的开发者打通 WSL 远程主机开发环境。为加快演进，本插件新版本使用尚未定版的实验性 API 对旧版本进行重写，期间出现的不确定性调整，敬请谅解。",
-    "remoteEntry.distro": "WSL 发行版",
-    "remoteEntry.distroLoading": "正在读取主机上已安装的 WSL 发行版…",
-    "remoteEntry.distroFailed": "无法读取主机上已安装的 WSL 发行版。",
-    "remoteEntry.distroNone": "主机上没有检测到已安装的 WSL 发行版。",
-    "remoteEntry.retry": "重试",
-    "remoteEntry.cwd": "WSL 项目目录",
-    "remoteEntry.browse": "浏览…",
-    "remoteEntry.browsing": "加载中…",
-    "remoteEntry.browseTitle": "选择 WSL 目录",
-    "remoteEntry.browseFailed": "无法读取远程目录。",
-    "remoteEntry.parent": "上一级目录",
-    "remoteEntry.keepFiles": "文件留在 WSL 原目录，不复制、不移动。",
-    "remoteEntry.create": "创建并添加工作区",
-    "remoteEntry.busy": "正在创建…",
-    "remoteEntry.done": "工作区和远程会话已创建。",
-    "remoteEntry.runtime.checking": "正在检查此桌面版本的 WSL 运行环境…",
-    "remoteEntry.runtime.probing": "正在验证 WSL 运行环境…",
-    "remoteEntry.runtime.downloading": "正在准备 WSL 运行环境下载：",
-    "remoteEntry.runtime.verifying": "正在校验下载的运行环境…",
-    "remoteEntry.runtime.installing": "正在把已校验的运行环境安装到 WSL…",
-    "remoteEntry.runtime.dependencies": "正在安装 Electron 运行所需的系统库…",
-    "remoteEntry.runtime.ready": "WSL 运行环境已就绪。",
-    "remoteEntry.runtime.error": "WSL 运行环境准备失败：",
-    "remoteEntry.runtime.hintNetwork": "请检查访问 GitHub 的网络或代理，然后重试。",
-    "remoteEntry.runtime.hintSpace": "请释放 WSL 或 Windows 缓存所在磁盘的空间，然后重试。",
-    "remoteEntry.runtime.hintChecksum": "下载文件未通过完整性校验，请重试重新下载。",
-    "remoteEntry.stage.runtime": "1/5 · 正在准备 WSL 运行环境…",
-    "remoteEntry.stage.placeholder": "2/5 · 正在准备远程工作区占位…",
-    "remoteEntry.stage.workspace": "3/5 · 正在注册工作区…",
-    "remoteEntry.stage.session": "4/5 · 正在创建远程实验会话…",
-    "remoteEntry.stage.binding": "5/5 · 正在绑定 WSL 执行主机…",
-    "remoteEntry.rolledBack": "已回滚本次部分注册，可以安全重试。",
-    "remoteEntry.failed": "无法创建远程工作区。",
-    "remoteEntry.workspacesUnavailable": "工作区服务不可用。",
-    "remoteEntry.sessionsUnavailable": "会话服务不可用。",
-    "remoteEntry.betaNote": "实验功能：shell 与文件工具在 WSL 中运行，部分功能暂未支持。",
-    "remoteEntry.nav": "远程 WSL（实验）",
     "mode.type.loading": "正在检测环境",
     "mode.type.unavailable": "环境不可用",
     "mode.type.wslA": "WSL（旧版）",
@@ -2051,12 +1971,7 @@
     const useHostMode = (ctx, sessionId, useSessions, useProjection) => {
       const summary = useSessions((state) => state.byId[sessionId]);
       const preset = useProjection("agentPreset");
-      let execHost;
-      try {
-        execHost = useProjection("workingDirectoryHost");
-      } catch {
-        execHost = null;
-      }
+      const execHost = useProjection("workingDirectoryHost");
       const cwd = summary?.cwd;
       const [access, setAccess] = useState(
         /** @type {ClientAccess | null} */
@@ -2607,7 +2522,6 @@
     "workspace.picker.directoryFlow",
     "workspace.dialogs.directoryFlow"
   ];
-  var DIRECTORY_FLOW_PRIORITY = 100;
   function forwardOwner(props) {
     return {
       open: props.open,
@@ -2642,7 +2556,7 @@
     );
     for (const name of DIRECTORY_FLOW_SLOTS) {
       const injected = ctx.slots.inject(name, function* () {
-        yield ctx.slots.register({ name, priority: DIRECTORY_FLOW_PRIORITY }, DirectoryFlowOutlet);
+        yield ctx.slots.register({ name }, DirectoryFlowOutlet);
       });
       if (typeof injected === "function") disposers.push(injected);
     }
@@ -2665,8 +2579,7 @@
     if (sidebarSlot !== void 0 && activeOccupant === void 0) {
       missing.push("sidebar.workspaces.directoryFlow");
     }
-    const shadowedByHigherPriority = activeOccupant !== void 0 && typeof activeOccupant.priority === "number" && activeOccupant.priority < DIRECTORY_FLOW_PRIORITY && sidebarSlot?.occupants?.some((entry) => entry.priority === DIRECTORY_FLOW_PRIORITY && entry.active !== true) === true;
-    if (!shadowedByHigherPriority && typeof ctx.slots.registerFactory === "function" && ctx.slots.snapshot("factory:directory.browser").length > 0 && ctx.slots.snapshot("factory:directory.browser.web").length === 0) {
+    if (typeof ctx.slots.registerFactory === "function" && ctx.slots.snapshot("factory:directory.browser").length > 0 && ctx.slots.snapshot("factory:directory.browser.web").length === 0) {
       missing.push("factory:directory.browser.web");
     }
     return { ok: missing.length === 0, checked: true, missing };
@@ -4585,7 +4498,7 @@
   function isRemoteWorkspacePlaceholderPath(value) {
     if (typeof value !== "string") return false;
     const normalized = value.trim().replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
-    return /(?:^|\\)(?:remote-workspaces|data\\client-ui-exec-host\\workspaces)\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
+    return /(?:^|\\)data\\client-ui-exec-host\\workspaces\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
   }
   function isRemoteWorkspaceDisplayPath(value) {
     return typeof value === "string" && /^\/(?!\/)/u.test(value.trim());
@@ -4919,280 +4832,6 @@
       );
     }
     return { consentPrompt: prompt, PresetConsentPrompt, installPresetConsentGuards };
-  }
-
-  // client/remote-workspace-recovery.js
-  function findExistingRemoteWorkspace(snapshot, path, remotePath, host) {
-    const items = snapshot?.items ?? [];
-    const placeholder = normalize(path);
-    const exact = items.find((item) => {
-      const local = typeof item?.localPath === "string" ? item.localPath : item?.path;
-      return typeof local === "string" && normalize(local) === placeholder;
-    });
-    if (exact !== void 0) return exact;
-    if (typeof remotePath !== "string" || remotePath.length === 0) return void 0;
-    const remote = normalize(remotePath);
-    const expectedHost = typeof host === "string" && host.length > 0 ? host.toLowerCase() : void 0;
-    const candidates = items.filter((item) => {
-      if (typeof item?.path !== "string" || normalize(item.path) !== remote) return false;
-      if (expectedHost === void 0) return true;
-      return typeof item.remoteHost === "string" && item.remoteHost.toLowerCase() === expectedHost;
-    });
-    return candidates.length === 1 ? candidates[0] : void 0;
-  }
-  async function rollbackRemoteWorkspaceWizard({ workspaces, createdWorkspace, workspaceId, createdSession }) {
-    try {
-      if (createdWorkspace) {
-        if (workspaceId === void 0 || typeof workspaces?.delete !== "function") return false;
-        return Boolean(await workspaces.delete(workspaceId));
-      }
-      if (createdSession === void 0 || typeof workspaces?.archiveSession !== "function") return false;
-      await workspaces.archiveSession(createdSession);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  // client/remote-workspace-entry.js
-  function createRemoteWorkspaceEntry(react, { useTranslate, Btn }) {
-    const h = react.createElement;
-    const { useState, useEffect, useRef } = react;
-    function RemoteWorkspaceEntry({ ctx }) {
-      const t = (
-        /** @type {(key: string) => string} */
-        useTranslate(ctx)
-      );
-      const alive = useRef(true);
-      useEffect(() => {
-        alive.current = true;
-        return () => {
-          alive.current = false;
-        };
-      }, []);
-      const [distro, setDistro] = useState("");
-      const [installedDistros, setInstalledDistros] = useState(
-        /** @type {string[]} */
-        []
-      );
-      const [distroPhase, setDistroPhase] = useState("loading");
-      const [distroReload, setDistroReload] = useState(0);
-      useEffect(() => {
-        let cancelled = false;
-        const load = async () => {
-          setDistroPhase("loading");
-          try {
-            const body = (
-              /** @type {{ distros?: unknown }} */
-              await jsonRequest(STATUS_PATH, "", "GET", t)
-            );
-            if (!Array.isArray(body.distros)) throw new Error("installed distro list unavailable");
-            const names = body.distros.filter((entry) => typeof entry === "string" && entry.length > 0);
-            if (cancelled) return;
-            setInstalledDistros(names);
-            setDistro((previous2) => names.includes(previous2) ? previous2 : names[0] ?? "");
-            setDistroPhase("ready");
-          } catch {
-            if (!cancelled) {
-              setInstalledDistros([]);
-              setDistro("");
-              setDistroPhase("error");
-            }
-          }
-        };
-        void load();
-        return () => {
-          cancelled = true;
-        };
-      }, [distroReload]);
-      const [cwd, setCwd] = useState("");
-      const [busy, setBusy] = useState(false);
-      const [stage, setStage] = useState(
-        /** @type {string | null} */
-        null
-      );
-      const [runtime, setRuntime] = useState(
-        /** @type {{ phase?: string, loadedBytes?: number, totalBytes?: number, message?: string } | null} */
-        null
-      );
-      useEffect(() => {
-        if (!busy) return void 0;
-        let cancelled = false;
-        let timer;
-        const poll = async () => {
-          try {
-            const r = await fetch("/api/wsl-env/remote-workspaces/runtime");
-            const v = (
-              /** @type {{ runtime?: Array<{distro?: string, phase?: string, loadedBytes?: number, totalBytes?: number, message?: string}> }} */
-              await r.json()
-            );
-            const current = (v.runtime ?? []).find((entry) => entry.distro === (distro.trim() || "default"));
-            if (!cancelled) setRuntime(current ?? null);
-          } catch {
-          }
-          if (!cancelled) timer = setTimeout(() => {
-            void poll();
-          }, 500);
-        };
-        void poll();
-        return () => {
-          cancelled = true;
-          if (timer !== void 0) clearTimeout(timer);
-        };
-      }, [busy, distro]);
-      const runtimeError = runtime?.message ?? "";
-      const runtimeHintFor = (message) => /ENOSPC|no space|disk full/iu.test(message) ? t("remoteEntry.runtime.hintSpace") : /sha256|checksum|integrity/iu.test(message) ? t("remoteEntry.runtime.hintChecksum") : /fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT|timed? ?out|network|socket/iu.test(message) ? t("remoteEntry.runtime.hintNetwork") : "";
-      const runtimeHint = runtime?.phase !== "error" ? "" : runtimeHintFor(runtimeError);
-      const runtimeLabel = runtime === null ? null : runtime.phase === "downloading" ? `${t("remoteEntry.runtime.downloading")} ${runtime.loadedBytes === void 0 ? "" : (runtime.loadedBytes / 1048576).toFixed(1)}${runtime.totalBytes === void 0 ? "" : ` / ${(runtime.totalBytes / 1048576).toFixed(1)}`} MB${runtime.totalBytes ? ` (${Math.min(100, Math.floor((runtime.loadedBytes ?? 0) * 100 / runtime.totalBytes))}%)` : ""}` : runtime.phase === "error" ? `${t("remoteEntry.runtime.error")} ${runtimeError}${runtimeHint.length > 0 ? ` — ${runtimeHint}` : ""}` : runtime.phase === "ready" ? t("remoteEntry.runtime.ready") : t(`remoteEntry.runtime.${runtime.phase ?? "checking"}`);
-      const [error, setError] = useState(
-        /** @type {string | null} */
-        null
-      );
-      const [done, setDone] = useState(
-        /** @type {string | null} */
-        null
-      );
-      const [listingPath, setListingPath] = useState(
-        /** @type {string | null} */
-        null
-      );
-      const [directories, setDirectories] = useState(
-        /** @type {string[]} */
-        []
-      );
-      const [browsing, setBrowsing] = useState(false);
-      const browsingRef = useRef(false);
-      const browseSeq = useRef(0);
-      const host = `wsl-${distro.trim()}`;
-      const browse = async (path) => {
-        if (browsing || browsingRef.current) return;
-        const seq = ++browseSeq.current;
-        browsingRef.current = true;
-        setBrowsing(true);
-        setError(null);
-        try {
-          const body = (
-            /** @type {{ path?: string, directories?: unknown, error?: string }} */
-            await jsonRequest(`${REMOTE_WORKSPACE_ENTRY_PATH}/browse`, "", "POST", t, path === void 0 ? { host } : { host, path })
-          );
-          if (!alive.current || seq !== browseSeq.current) return;
-          if (typeof body.path !== "string" || !Array.isArray(body.directories)) throw new Error(body.error ?? t("remoteEntry.browseFailed"));
-          setListingPath(body.path);
-          setDirectories(body.directories.filter((entry) => typeof entry === "string"));
-          setCwd(body.path);
-        } catch (failure) {
-          if (!alive.current || seq !== browseSeq.current) return;
-          setError(failure instanceof Error ? failure.message : String(failure));
-        } finally {
-          if (alive.current && seq === browseSeq.current) {
-            browsingRef.current = false;
-            setBrowsing(false);
-          }
-        }
-      };
-      const submit = async () => {
-        setBusy(true);
-        setError(null);
-        setDone(null);
-        setRuntime(null);
-        const workspaces = service(ctx, "workspaces");
-        let workspaceId;
-        let createdWorkspace = false;
-        let createdSession;
-        let preparingRuntime = true;
-        try {
-          setStage(t("remoteEntry.stage.runtime"));
-          await jsonRequest(`${REMOTE_WORKSPACE_ENTRY_PATH}/prepare`, "", "POST", t, { host });
-          preparingRuntime = false;
-          setStage(t("remoteEntry.stage.placeholder"));
-          const body = (
-            /** @type {{ path?: string, remoteCwd?: string, error?: string }} */
-            await jsonRequest(REMOTE_WORKSPACE_ENTRY_PATH, "", "POST", t, { host, remoteCwd: cwd.trim() })
-          );
-          if (typeof body.path !== "string") throw new Error(body.error ?? t("remoteEntry.failed"));
-          const workspacePath2 = body.path;
-          setStage(t("remoteEntry.stage.workspace"));
-          if (workspaces === void 0 || typeof workspaces.create !== "function") throw new Error(t("remoteEntry.workspacesUnavailable"));
-          const existing = findExistingRemoteWorkspace(workspaces.list?.getSnapshot?.(), workspacePath2, typeof body.remoteCwd === "string" ? body.remoteCwd : cwd.trim(), host);
-          if (existing !== void 0) workspaceId = existing.workspaceId;
-          else {
-            const workspace = await workspaces.create({ path: workspacePath2 });
-            workspaceId = workspace.workspaceId;
-            createdWorkspace = true;
-          }
-          setStage(t("remoteEntry.stage.session"));
-          const sessions = service(ctx, "sessions");
-          if (sessions === void 0 || typeof sessions.create !== "function") throw new Error(t("remoteEntry.sessionsUnavailable"));
-          createdSession = await sessions.create({ workspaceId, agentPreset: WSL_EXEC_HOST_PRESET });
-          setStage(t("remoteEntry.stage.binding"));
-          await jsonRequest(`${REMOTE_WORKSPACE_ENTRY_PATH}/bind`, "", "POST", t, { sessionId: createdSession, host, remoteCwd: cwd.trim() });
-          setDone(`${t("remoteEntry.done")} ${cwd.trim()}`);
-          const ui = (
-            /** @type {ClientServiceMap["uiWorkspace"] | undefined} */
-            service(ctx, "uiWorkspace")
-          );
-          try {
-            if (typeof ui?.openSession === "function") ui.openSession(createdSession);
-          } catch {
-          }
-        } catch (failure) {
-          const rolledBack = await rollbackRemoteWorkspaceWizard({ workspaces, createdWorkspace, workspaceId, createdSession });
-          const rawMessage = failure instanceof Error ? failure.message : String(failure);
-          const hint = preparingRuntime ? runtimeHintFor(rawMessage) : "";
-          const message = preparingRuntime ? `${t("remoteEntry.runtime.error")} ${rawMessage}${hint.length > 0 ? ` — ${hint}` : ""}` : rawMessage;
-          setError(rolledBack ? `${message} · ${t("remoteEntry.rolledBack")}` : message);
-        } finally {
-          setBusy(false);
-          setStage(null);
-        }
-      };
-      const field = { width: "100%", boxSizing: "border-box", padding: "7px 9px", borderRadius: 8, border: "1px solid rgba(128,128,128,.4)", background: "transparent", color: "inherit", fontSize: 13 };
-      const optionStyle = { color: "var(--dsw-alias-label-primary, CanvasText)", backgroundColor: "var(--dsw-alias-bg-base, Canvas)" };
-      return h(
-        "div",
-        { style: { padding: "24px 28px", maxWidth: 620 } },
-        h("div", { style: { fontSize: 20, fontWeight: 600 } }, t("remoteEntry.title")),
-        h("div", { style: { fontSize: 12.5, opacity: 0.65, marginTop: 4, marginBottom: 12 } }, t("remoteEntry.subtitle")),
-        h("div", { role: "note", style: { fontSize: 12.5, lineHeight: 1.55, marginBottom: 16, padding: "8px 10px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, background: "rgba(128,128,128,.08)", whiteSpace: "pre-line" } }, t("remoteEntry.nativeInfo")),
-        h(
-          "div",
-          { style: { display: "block", marginBottom: 12 } },
-          t("remoteEntry.distro"),
-          distroPhase === "loading" ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: 0.65 } }, t("remoteEntry.distroLoading")) : distroPhase === "error" ? h("div", { role: "alert", style: { marginTop: 4, fontSize: 12.5, color: "var(--dsh-danger, #e06c75)" } }, t("remoteEntry.distroFailed"), " ", h(Btn, { label: t("remoteEntry.retry"), onClick: () => setDistroReload((n) => n + 1) })) : installedDistros.length === 0 ? h("div", { role: "status", style: { ...field, marginTop: 4, opacity: 0.65 } }, t("remoteEntry.distroNone")) : h("select", { value: distro, "aria-label": t("remoteEntry.distro"), onChange: (e) => setDistro(e.target.value), style: { ...field, marginTop: 4 } }, installedDistros.map((name) => h("option", { key: name, value: name, style: optionStyle }, name)))
-        ),
-        h("div", { style: { display: "block", marginBottom: 12 } }, t("remoteEntry.cwd"), h("div", { style: { display: "flex", gap: 8, marginTop: 4 } }, h("input", { value: cwd, "aria-label": t("remoteEntry.cwd"), placeholder: "/home/you/project", onChange: (e) => setCwd(e.target.value), style: { ...field, flex: 1 } }), h(Btn, { label: browsing ? t("remoteEntry.browsing") : t("remoteEntry.browse"), disabled: browsing || distro.trim().length === 0, onClick: () => {
-          void browse(void 0);
-        } }))),
-        listingPath === null ? null : h(
-          "div",
-          { role: "group", "aria-label": t("remoteEntry.browseTitle"), style: { border: "1px solid rgba(128,128,128,.35)", borderRadius: 8, padding: 10, marginBottom: 12 } },
-          h("div", { style: { fontFamily: "monospace", fontSize: 12, marginBottom: 8, wordBreak: "break-all" } }, listingPath),
-          h(
-            "div",
-            { style: { display: "flex", flexDirection: "column", gap: 4, maxHeight: 220, overflowY: "auto" } },
-            h("button", { type: "button", disabled: browsing, onClick: () => {
-              if (browsing) return;
-              const parent = listingPath.replace(/\/[^/]+\/?$/u, "") || "/";
-              void browse(parent);
-            }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: browsing ? "default" : "pointer" } }, `↩ ${t("remoteEntry.parent")}`),
-            directories.map((name) => h("button", { key: name, type: "button", disabled: browsing, onClick: () => {
-              if (browsing) return;
-              void browse(`${listingPath.replace(/\/$/u, "")}/${name}`);
-            }, style: { textAlign: "left", padding: "4px 6px", background: "transparent", color: "inherit", border: "none", cursor: browsing ? "default" : "pointer" } }, `📁 ${name}`))
-          )
-        ),
-        h("div", { style: { fontSize: 12, opacity: 0.65, marginBottom: 14 } }, t("remoteEntry.keepFiles")),
-        busy && stage !== null ? h("div", { role: "status", "aria-live": "polite", style: { marginBottom: 10, fontSize: 12.5, opacity: 0.8 } }, stage) : null,
-        busy && runtimeLabel !== null ? h("div", { role: "status", "aria-live": "polite", style: { marginBottom: 10, fontSize: 12.5, opacity: 0.8 } }, runtimeLabel) : null,
-        error === null ? null : h("div", { role: "alert", style: { color: "var(--dsh-danger, #e06c75)", marginBottom: 12, fontSize: 12.5 } }, error),
-        done === null ? null : h("div", { style: { color: "var(--dsh-success, #98c379)", marginBottom: 12, fontSize: 12.5 } }, done),
-        h(Btn, { label: busy ? t("remoteEntry.busy") : t("remoteEntry.create"), primary: true, disabled: busy || cwd.trim().length === 0 || distro.trim().length === 0, onClick: () => {
-          void submit();
-        } }),
-        h("div", { style: { fontSize: 11.5, opacity: 0.5, marginTop: 14 } }, t("remoteEntry.betaNote"))
-      );
-    }
-    return { RemoteWorkspaceEntry };
   }
 
   // client/remote-workspace-display.js
@@ -5665,8 +5304,7 @@
       }
       return best;
     }
-    const rawRemote = rawService(service(ctx, "remote"));
-    const desktopFiles = rawService(service(ctx, "remote:desktopFiles") ?? (rawRemote !== null && rawRemote !== void 0 && typeof rawRemote === "object" ? Reflect.get(rawRemote, "desktopFiles") : void 0));
+    const desktopFiles = rawService(service(ctx, "remote:desktopFiles"));
     if (desktopFiles !== void 0 && desktopFiles !== null && typeof desktopFiles === "object") {
       for (const name of ["open", "applications"]) {
         const original = Reflect.get(desktopFiles, name);
@@ -5725,7 +5363,6 @@
       return typeof hostId === "string" && hostId.length > 0;
     };
     const mapTargetToLocal = (m, target) => {
-      if (typeof target === "string") return remoteToLocalPath(m, target);
       if (target === null || typeof target !== "object" || isRemoteLocation(target)) return target;
       const record = (
         /** @type {Record<string, unknown>} */
@@ -5734,8 +5371,8 @@
       if (typeof record.path !== "string") return target;
       return { ...record, path: remoteToLocalPath(m, record.path) };
     };
-    const mapReadBytesOptions = (m, options2, remoteHost) => {
-      if (remoteHost || options2 === null || typeof options2 !== "object") return options2;
+    const mapReadBytesOptions = (m, options2) => {
+      if (options2 === null || typeof options2 !== "object") return options2;
       const record = (
         /** @type {Record<string, unknown>} */
         options2
@@ -5780,7 +5417,7 @@
         const m = mappings.get(sessionId);
         if (m === void 0) return original.call(rawFiles, sessionId, target, ...rest);
         const mappedTarget = mapTargetToLocal(m, target);
-        const nextRest = name === "readBytes" && rest.length > 0 ? [mapReadBytesOptions(m, rest[0], false), ...rest.slice(1)] : rest;
+        const nextRest = name === "readBytes" && rest.length > 0 ? [mapReadBytesOptions(m, rest[0]), ...rest.slice(1)] : rest;
         const result = await original.call(rawFiles, sessionId, mappedTarget, ...nextRest);
         return mapObject(result, m, localToRemotePath);
       };
@@ -13186,14 +12823,7 @@
       const sessionRow = typeof props.useSessions === "function" ? props.useSessions((state) => state.byId?.[props.sessionId ?? ""]) : void 0;
       const cwd = sessionRow?.cwd;
       const localPath = sessionRow?.localPath;
-      let hostProjection;
-      if (typeof props.useProjection === "function") {
-        try {
-          hostProjection = props.useProjection("workingDirectoryHost");
-        } catch {
-          hostProjection = void 0;
-        }
-      }
+      const hostProjection = typeof props.useProjection === "function" ? props.useProjection("workingDirectoryHost") : void 0;
       const hostId = hostProjection !== null && typeof hostProjection === "object" ? (
         /** @type {{ id?: unknown }} */
         hostProjection.id
@@ -13268,7 +12898,6 @@
       const WslPanel = createWslPanel(react, ui, { useTranslate });
       const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
       const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards: installPresetConsentGuards2 } = createPresetConsent(react, { useTranslate, Btn });
-      const { RemoteWorkspaceEntry } = createRemoteWorkspaceEntry(react, { useTranslate, Btn });
       const WindowsPathsPreview = createWindowsPathsPreview(react, { useTranslate });
       const watchWorkspaces = (ctx) => {
         const workspaces = service(ctx, "workspaces");
@@ -13349,20 +12978,6 @@
           });
           ctx.inject(["remote"], (scope) => {
             scope.effect(() => modeStore.watchSettings(scope.remote ?? service(scope, "remote")), "wsl-env: mode settings");
-          });
-          ctx.inject(["remote:execHostOption"], (scope) => {
-            const officialExecHost = service(ctx, "remote:execHostOption");
-            if (officialExecHost === void 0 || typeof officialExecHost.createWorkspace === "function") return;
-            const slotScope = scope?.slots ?? ctx.slots;
-            slotScope.inject("sidebar.panellist", function* () {
-              yield slotScope.register(
-                { name: "sidebar.panellist", id: "wsl-remote-workspace-entry", order: 91, label: makeT(ctx)("remoteEntry.nav") },
-                ({ size, active }) => h(WslIcon, { size, active })
-              );
-            });
-            slotScope.inject("main", function* () {
-              yield slotScope.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
-            });
           });
           ctx.slots.inject("shell.overlay", function* () {
             yield ctx.slots.register(

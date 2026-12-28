@@ -12,8 +12,6 @@
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 /** Placeholder store shared with the official remote-workspace entry. */
 export declare function defaultRemoteWorkspaceStore(env?: Readonly<Record<string, string | undefined>>, home?: string): string;
-/** Previous plugin-local store, still read so already-registered workspaces keep working. */
-export declare function legacyRemoteWorkspaceStore(env?: Readonly<Record<string, string | undefined>>, home?: string): string;
 /** Empty config means the internal default store; an explicit path overrides it. */
 export declare function resolveRemoteWorkspaceStore(configured: string | undefined): string;
 /** Why a local path inside the remote workspace store cannot be mapped. */

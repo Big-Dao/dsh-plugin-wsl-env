@@ -16,6 +16,15 @@ were part of the record.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The remote-workspace health summary reports bound tools correctly on DSH 0.4.** `remoteWorkspaceHealth()` still checked the legacy `toolExecHosts` service, which upstream renamed to `execHostPolicy`, so the panel showed "Bound tools: unavailable" even while bound tools worked. It now checks `execHostPolicy` (`currentHost`, `setAllowedHosts`, `setCurrentHost`) directly.
+
+### Removed
+
+- **Legacy `toolExecHosts` compatibility.** The plugin targets DSH 0.4's `execHostPolicy` service only. Removed the legacy host-selection fallback from the remote-workspace bind route, `wsl_doctor`'s legacy selection branch and `exec-host.workspace` finding, the `checkLegacyWslExecHostWorkspace` helper, and the `exec-host-workspace-guard` row, module, package export, unit tests and probe. Docs and examples reference `exec-host-policy` only.
+- **Legacy host and UI compatibility on the DSH 0.4 line.** Removed the old remote-workspace wizard page, its recovery helper, i18n strings, browser/unit tests and its bind/browse/prepare/runtime HTTP routes; removed the display adapter's `remote.desktopFiles` fallback and string-path `WorkspaceLocation` support; removed the older-host `workingDirectoryHost` projection catches, the `0.2.3-alpha.3` directory-flow priority compatibility, the `workingDirectory.host` / `workingDirectory.setHost` fallbacks, the legacy `$DSH_HOME/remote-workspaces` store read path, and the old picker/remote-workspace fixture branches in the upstream-contract audits.
+
 ## [0.44.0] - 2026-12-27
 
 This minor release closes the Layer B tool-surface gaps for LSP, Office output mapping

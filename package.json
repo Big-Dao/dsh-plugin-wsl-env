@@ -59,10 +59,6 @@
       "types": "./lib/environment-wsl-config.d.ts",
       "default": "./lib/environment-wsl-config.js"
     },
-    "./exec-host-workspace-guard": {
-      "types": "./lib/exec-host-workspace-guard.d.ts",
-      "default": "./lib/exec-host-workspace-guard.js"
-    },
     "./file-reference-wsl": {
       "types": "./lib/file-reference-wsl.d.ts",
       "default": "./lib/file-reference-wsl.js"
@@ -328,7 +324,6 @@
     "probe:agent": "bash test/probe/agent.sh",
     "probe:substrate": "bash test/probe/substrate.sh",
     "probe:exec": "bash test/probe/exec.sh",
-    "probe:exec-host-workspace": "bash test/probe/exec-host-workspace-guard.sh",
     "probe:fs-routing": "bash test/probe/fs-routing.sh",
     "probe:gui-preview": "bash test/probe/gui-preview.sh",
     "probe:gui-preview-batch": "bash test/probe/gui-preview-batch.sh",

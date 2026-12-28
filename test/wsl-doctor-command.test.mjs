@@ -426,40 +426,6 @@ await check("the real runner settles a run that outlives its deadline", async ()
   );
 });
 
-await check("Layer B workingDirectory.host resolves the registered displayName casing with the long budget", async () => {
-  const fake = fakeRegistry();
-  /** @type {string[][]} */
-  const seen = [];
-  /** @type {Array<number | undefined>} */
-  const budgets = [];
-  const execHosts = { list: () => [{ handle: "wsl-ubuntu", displayName: "Ubuntu" }] };
-  await apply({
-    commands: fake.commands,
-    get: (name) => (name === "execHosts" ? execHosts : undefined),
-    doctorCli: async (argv, _signal, timeoutMs) => {
-      seen.push(argv);
-      budgets.push(timeoutMs);
-      return FIXTURE_REPORT;
-    },
-  });
-  const agent = {
-    id: "agent-b",
-    session: { header: { cwd: "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj" } },
-    ctx: {
-      get: /** @param {string} name */ (name) => (name === "workingDirectory"
-        ? {
-          get: () => "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj",
-          host: () => ({ id: "wsl-ubuntu", cwd: "/home/andy/proj" }),
-        }
-        : undefined),
-    },
-  };
-  const run = await soleDefinition(fake).handler({ rawInput: "quick", agent });
-  assert.equal(run.kind, "success");
-  assert.deepEqual(seen, [["--json", "--quick", "--distro", "Ubuntu", "--probe-timeout", "58999"]]);
-  assert.deepEqual(budgets, [DOCTOR_CLI_TIMEOUT_MS]);
-});
-
 await check("Layer B execHostPolicy.currentHost resolves the distro when workingDirectory.host is absent", async () => {
   const fake = fakeRegistry();
   /** @type {string[][]} */

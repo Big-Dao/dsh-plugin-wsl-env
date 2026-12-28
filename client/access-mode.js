@@ -72,14 +72,7 @@ export function createAccessMode(react, { useTranslate, Btn }) {
   const useHostMode = (ctx, sessionId, useSessions, useProjection) => {
     const summary = useSessions((state) => state.byId[sessionId]);
     const preset = useProjection("agentPreset");
-    let execHost;
-    try {
-      execHost = useProjection("workingDirectoryHost");
-    } catch {
-      // Older hosts may not expose the execution-host projection; without it
-      // the reminder keeps its historical preset-only behavior.
-      execHost = null;
-    }
+    const execHost = useProjection("workingDirectoryHost");
     const cwd = summary?.cwd;
     const [access, setAccess] = useState(/** @type {ClientAccess | null} */ (null));
 

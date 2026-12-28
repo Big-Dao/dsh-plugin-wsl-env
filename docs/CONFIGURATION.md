@@ -35,14 +35,10 @@ whose config contains the complete preset and its nested plugins.
 
 Layer B is now the default for WSL workspaces and still relies on the official
 Execution Host bundle `@deepseek-ai/dsh-client-ui-exec-host`: the plugin no
-longer repeats the official generic rows `exec-host`, `tool-exec-host` or
-`exec-host-policy`, and only provides the WSL transport,
-`environment-wsl-config`, placeholder routing and guards. With the newer
-official bundle enabled, the official remote-workspace entry creates
-placeholders and Sessions and the plugin's "Remote WSL (experimental)" page
-hides itself. With the historical 0.3.0-rc.4 official bundle, whose
-`execHostOption` has no `createWorkspace`, that page remains as a compatibility
-fallback. Without the official bundle, new WSL workspaces stay on Layer A and
+longer repeats the official generic rows `exec-host` or `exec-host-policy`,
+and only provides the WSL transport, `environment-wsl-config` and placeholder
+routing. With the official bundle enabled, the official remote-workspace entry creates
+placeholders and Sessions. Without the official bundle, new WSL workspaces stay on Layer A and
 automatic migration does not run; old Layer A Sessions and pre-WSL `standard`
 Sessions repaired to A on open keep using the WSL-ENV interface (Layer A),
 while a B placeholder target is unavailable. The `wsl-workspace-migration` row still mounts: its status route
@@ -51,12 +47,7 @@ the official bundle, rollback remains available, queued rollback requests are
 still consumed, and queued retry requests stay queued for a later start. The
 `environment-wsl-config` row still activates and stays dormant
 until `execHosts` appears, so it does not block enabling or updating the
-plugin. If the official bundle was already enabled while the plugin was still
-0.40.0, the historical 0.3.0-rc.4 updater can refuse to remove 0.40.0 with
-`bundle-in-use` because the old and official copies share the `exec-host` /
-`tool-exec-host` row names (observed 2026-12-17): disable the official bundle,
-finish the update, then enable it again. No global host dropdown is added to
-ordinary new sessions.
+plugin. No global host dropdown is added to ordinary new sessions.
 
 The client wraps `workspaces.create`: in the default `b` mode, adding a WSL
 folder through the normal Add workspace flow creates a Layer B placeholder
@@ -73,9 +64,8 @@ Migration rules, the journal, the CLI and rollback are in
 puts WSL distributions on the official `ctx.execHosts` axis. First add
 `@deepseek-ai/dsh-client-ui-exec-host` to the profile `package.json`
 `dsh.profile.bundles`: that official bundle provides the `exec-host` registry,
-SSH discovery, and the `tool-exec-host` (older) or `exec-host-policy` (newer)
-routing. The plugin only contributes the `environment-wsl-config` /
-`exec-host-workspace-guard` and other WSL rows and no longer repeats those
+SSH discovery, and `exec-host-policy` routing. The plugin only contributes
+the `environment-wsl-config` and other WSL rows and no longer repeats those
 generic rows. The distro needs `bubblewrap`. When it has no compatible Node, the
 provider installs the upstream pinned Node 24.22.3 into
 `~/.cache/dsh-wsl/environment/node/`; set `bootstrapNode: false` to require the
@@ -129,17 +119,8 @@ preparation uses the distro's package manager (`apt-get`, `dnf`, `zypper` or `pa
 managers return a clear failure. Use this only as an opt-in on
 rc.4 Desktop where Electron/node:v8 crosses the Host boundary.
 
-The Remote WSL wizard's Browse action only runs a lightweight `wsl.exe find`
-inside the distro and does not open the execution-host connection, so first-time
-browsing no longer starts the Linux Electron download/install that the 30-second
-browse deadline used to cut off. Clicking "Create and add workspace" first
-prepares the WSL runtime for the selected distro and shows phase plus download
-byte/percentage progress in the wizard before creating a placeholder. The listing
-uses the `wsl-remote-workspaces` row's `wslPath` (default `wsl.exe`); mirror an
-overridden `environment-wsl-config.wslPath` there.
-
-`tool-exec-host` keeps `allowHostSwitch: false`: a person picks the WSL host in
-the New Session option and the model treats it as its only machine. Only tools
+`exec-host-policy` pins the Session to the WSL host a person picks in the
+New Session option and the model treats it as its only machine. Only tools
 that declare execution-host support run there; [EXEC-HOST-TOOLS.md](EXEC-HOST-TOOLS.md)
 lists the bound surface and the local-only/bridged tools (`document_*`, `present`, `lsp`, `load_workspace_dependencies`, worktrees). This is a separate path from the
 `preset-wsl` shell/fs takeover: the host serves host-aware tools, while the
@@ -152,19 +133,14 @@ Layer B accepts only WSL-native directories: the explicit `environment-wsl`
 `cwd` and `workspaceRoot` take an absolute Linux path inside the distro or a
 same-distro WSL UNC path; Windows drive paths, foreign UNC shares and
 `/mnt/<drive>` are rejected while the transport is created, and same-distro
-UNC is normalized to its Linux path. The example also mounts
-`exec-host-workspace-guard`, which rejects a Windows workspace,
-`/mnt/<drive>`, a different distro or a non-POSIX remote cwd before
-`toolExecHosts.set()` records the selection; `wsl_doctor` reports the same
-mismatch as `exec-host.workspace`. The target and stages are in the repository
+UNC is normalized to its Linux path. The target and stages are in the repository
 Layer B plan `docs/superpowers/plans/2026-12-20-layer-b-convergence.md` (not
 shipped in the npm package).
 `file-reference-wsl` also reads the same `remoteWorkspaceStore`, so `@` file
 references for a remote placeholder workspace use the routed root `ctx.fs`
 index; the empty default now points at the same
 `$DSH_HOME/data/client-ui-exec-host/workspaces` as the official
-`client-ui-exec-host.workspaces`. Placeholders already registered under the old
-`$DSH_HOME/remote-workspaces` stay readable for compatibility.
+`client-ui-exec-host.workspaces`.
 `wsl-shell-env` reads the same key to derive the distro from the placeholder
 marker and contributes `DSH_WSL_DISTRO`/home/shell/ports facts.
 `wsl-preflight` reads the same key and runs the same bwrap/session-sandbox
@@ -173,10 +149,6 @@ startup advisories for remote-placeholder sessions.
 root in model context instead of the Windows placeholder spelling.
 `wsl-open-in-app` reads the same key to map a remote placeholder path to its
 Remote-WSL editor URI.
-The optional `exec-host-workspace-guard` row in the `exec-host-wsl` example
-reads the same key: when set, rc.4's legacy host selector may bind a remote
-placeholder whose host and contained cwd match its marker; ordinary Windows
-workspaces remain refused.
 
 In the tables below, **shipped** marks a value explicitly set in the bundled
 row. Other values are schema defaults. An omitted key uses the schema default.
@@ -366,7 +338,7 @@ field value uses its schema default.
 | `socketIsolation` | `off` (shipped) | Same stance for the routed root's per-policy confined resident. See [Socket isolation](#socket-isolation). |
 | `restrictToDistro` | `true` (shipped) | Refuse paths in another distro's share when `distro` is pinned. |
 | `watchMaxDepth` | `0` (shipped) | Watch the full tree. A positive depth uses bounded polling. |
-| `remoteWorkspaceStore` | `''` | Remote-workspace placeholder store. Empty selects the same `$DSH_HOME/data/client-ui-exec-host/workspaces` as the official bundle (or `~/.dsh/data/client-ui-exec-host/workspaces`); set an explicit path to override. The old plugin `$DSH_HOME/remote-workspaces` remains a read-compatible fallback so existing registered workspaces keep working. Root `ctx.fs` routes stat/lstat/list/reads under its placeholders to the WSL execution host, refuses writes and polls watch with a bounded interval; ordinary local paths and WSL UNC are unaffected. |
+| `remoteWorkspaceStore` | `''` | Remote-workspace placeholder store. Empty selects the same `$DSH_HOME/data/client-ui-exec-host/workspaces` as the official bundle (or `~/.dsh/data/client-ui-exec-host/workspaces`); set an explicit path to override. Root `ctx.fs` routes stat/lstat/list/reads under its placeholders to the WSL execution host, refuses writes and polls watch with a bounded interval; ordinary local paths and WSL UNC are unaffected. |
 | `distroCwd` | `''` | Default distro workdir; empty uses the distro user's home. |
 | `cwd` | `process.cwd()` | Working directory for the host filesystem backend. |
 | `diffBasisMaxBytes` | `10485760` | Shared overwrite-diff limit for the host and routed backends. |
@@ -410,7 +382,7 @@ takes no configuration.
 | `wsl-workspace-migration` | `autoMigrate` | `true` (shipped) | Runs the automatic batch migration of old Layer A workspaces once at first launch; `false` disables only that automatic batch, and new workspaces still use Layer B. The row still mounts without the official bundle so status, rollback and the request queue keep working. |
 | | `defaultMode` | `b` (shipped) | `b` is the default; `a` is the operator's emergency fallback and disables transparent conversion to Layer B and automatic migration. |
 | | `remoteWorkspaceStore` | `''` (shipped) | Same official remote-workspace placeholder store path as `fs-routing` / `subprocess-wsl`. |
-| `wsl-session-modes` | `repairLegacySessions` | `true` (shipped) | Repairs an invalid session mode by cwd on open/resolve. The trigger uses the session's effective/recorded preset (projection, `presetForSession`, header or the default preset), not only whether the header is `standard`; the target follows the session cwd, not the workspace type; see [MIGRATION.md](MIGRATION.md#layer-b-migration) for the full matrix. `windowsWorkspaces`/`wslWindowsWorkspaces` paths keep existing host/A sessions, but an explicit B session there is invalid and is repaired by path (to the host preset / to A). The repair appends one `agent-preset/selected`, never rewrites the header (a pre-WSL `standard` session stays `standard`), and preserves the session ID, title and history; valid A/B sessions, even mismatched with the workspace, are not converted. `false` disables both automatic repair and the explicit repair POST (`AUTO_REPAIR_DISABLED`); sessions keep their current mode and show pending/auto-repair-off hints. Running turns, unavailable targets and custom/other presets are not rewritten. B-placeholder detection matches the path suffix layout `...\data\client-ui-exec-host\workspaces\<16-hex>\<name>` or `...\remote-workspaces\<16-hex>\<name>` (any root); a custom `remoteWorkspaceStore` outside that layout is not covered. The row also provides the `sessionModes` service and the `session.mode-seam` doctor row. |
+| `wsl-session-modes` | `repairLegacySessions` | `true` (shipped) | Repairs an invalid session mode by cwd on open/resolve. The trigger uses the session's effective/recorded preset (projection, `presetForSession`, header or the default preset), not only whether the header is `standard`; the target follows the session cwd, not the workspace type; see [MIGRATION.md](MIGRATION.md#layer-b-migration) for the full matrix. `windowsWorkspaces`/`wslWindowsWorkspaces` paths keep existing host/A sessions, but an explicit B session there is invalid and is repaired by path (to the host preset / to A). The repair appends one `agent-preset/selected`, never rewrites the header (a pre-WSL `standard` session stays `standard`), and preserves the session ID, title and history; valid A/B sessions, even mismatched with the workspace, are not converted. `false` disables both automatic repair and the explicit repair POST (`AUTO_REPAIR_DISABLED`); sessions keep their current mode and show pending/auto-repair-off hints. Running turns, unavailable targets and custom/other presets are not rewritten. B-placeholder detection matches the path suffix layout `...\data\client-ui-exec-host\workspaces\<16-hex>\<name>` (any root); a custom `remoteWorkspaceStore` outside that layout is not covered. The row also provides the `sessionModes` service and the `session.mode-seam` doctor row. |
 | `auto-preset` | `preset` | `wsl` | Preset to bind when a session workspace is inside a distro. Only an eligible distro directory, or a native Windows directory explicitly approved by the user in the client's prominent consent dialog, may use it; unapproved paths are rewritten to the host preset even when the registry's selected default is `wsl`. Explicit non-WSL choices are preserved. |
 | | `attempts` | `6` | Number of attempts to bind the preset. |
 | | `retryMs` | `150` | Delay between attempts, in milliseconds. |

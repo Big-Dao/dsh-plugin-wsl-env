@@ -232,14 +232,9 @@ export function createWindowsPathsPreview(react, { useTranslate }) {
       : undefined;
     const cwd = sessionRow?.cwd;
     const localPath = sessionRow?.localPath;
-    let hostProjection;
-    if (typeof props.useProjection === "function") {
-      try {
-        hostProjection = props.useProjection("workingDirectoryHost");
-      } catch {
-        hostProjection = undefined;
-      }
-    }
+    const hostProjection = typeof props.useProjection === "function"
+      ? props.useProjection("workingDirectoryHost")
+      : undefined;
     const hostId = hostProjection !== null && typeof hostProjection === "object"
       ? /** @type {{ id?: unknown }} */ (hostProjection).id
       : undefined;

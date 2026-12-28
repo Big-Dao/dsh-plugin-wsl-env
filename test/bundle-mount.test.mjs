@@ -46,7 +46,6 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env/auto-preset",
   "dsh-plugin-wsl-env/cwd-prompt",
   "dsh-plugin-wsl-env/environment-wsl-config",
-  "dsh-plugin-wsl-env/exec-host-workspace-guard",
   "dsh-plugin-wsl-env/remote-workspace-entry-route",
   "dsh-plugin-wsl-env/file-reference-wsl",
   "dsh-plugin-wsl-env/fs-routing",
@@ -167,7 +166,6 @@ check("every inserted row imports, applies and stays active", async () => {
         const provide = (name, value) => pluginCtx.provide(name, value);
         provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: "/" }), registerWritableRoot: () => () => {} });
         provide("execHosts", { list: () => [], handle: (/** @type {string} */ name) => name, register: () => () => {} });
-        provide("toolExecHosts", { selectionOf: () => undefined, set: async () => undefined, hosts: () => [] });
         provide("workspaceRegistry", { list: () => [], environments: { get: () => undefined, setResources: async () => undefined } });
         provide("execHostOption", {});
 

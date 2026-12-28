@@ -29,7 +29,6 @@ import { distroOfUnc } from "./distro-route.js";
 import { t } from "./messages.js";
 import { assertDoctorDistro, doctorReport } from "./doctor-report.js";
 import { environmentSnapshot, mergeEnvironmentReport } from "./environment-watch.js";
-import { checkLegacyWslExecHostWorkspace } from "./exec-host-workspace.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
 import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { mergeTakeoverReport, takeoverSnapshot } from "./takeover-report.js";
@@ -215,26 +214,19 @@ export const PLUGIN_DENIED_BOUND_TOOLS = Object.freeze(["run_code"]);
 interface ToolSurfaceContext {
   get?: (name: string) => unknown;
   tools?: unknown;
-  workingDirectory?: Partial<WorkingDirectoryToolSlice>;
 }
 
 /**
- * The execution host selected for one Session's tool calls, across the
- * upstream policy-service rename. DSH 0.3.0-rc.4 still exposes
- * `ctx.toolExecHosts.selectionOf(session)` returning `{ host }`; upstream
- * master renames it to `ctx.execHostPolicy.currentHost(session)`, returning
- * `{ kind: 'local' }` or `{ kind: 'exec-host', id, cwd }` (upgrade guide
- * `v0.3.0-rc.3/exec-host-policy-rename`). The new service is preferred when
- * present, so a local selection never falls back to a stale legacy reading;
- * the legacy shape stays supported until the old service is removed. When
- * neither service answers, fall back to `workingDirectory.host(session)`.
+ * The execution host selected for one Session's tool calls.
+ * `ctx.execHostPolicy.currentHost(session)` returns `{ kind: 'local' }` or
+ * `{ kind: 'exec-host', id, cwd }`.
  *
  * @param ctx - the tool's context (optional live services).
  * @param session - the Session whose selection is read.
  * @returns the selected execution host's id, or undefined for the local host
  *   or an unavailable/malformed service.
  */
-function selectedToolHost(ctx: ToolSurfaceContext, session: unknown): { host: string; cwd?: string; source: "legacy" | "policy" } | undefined {
+function selectedToolHost(ctx: ToolSurfaceContext, session: unknown): { host: string; cwd?: string } | undefined {
   const lookup = ctx.get;
   if (typeof lookup === "function") {
     const policy = lookup.call(ctx, "execHostPolicy") as { currentHost?: (session: unknown) => unknown } | undefined;
@@ -243,91 +235,14 @@ function selectedToolHost(ctx: ToolSurfaceContext, session: unknown): { host: st
       if (typeof current === "object" && current !== null) {
         const selected = current as { kind?: unknown; id?: unknown; cwd?: unknown };
         if (selected.kind === "exec-host" && typeof selected.id === "string" && selected.id.length > 0) {
-          return { host: selected.id, ...(typeof selected.cwd === "string" ? { cwd: selected.cwd } : {}), source: "policy" as const };
+          return { host: selected.id, ...(typeof selected.cwd === "string" ? { cwd: selected.cwd } : {}) };
         }
         return undefined;
       }
       return undefined;
     }
-    const legacy = lookup.call(ctx, "toolExecHosts") as { selectionOf?: (session: unknown) => unknown } | undefined;
-    if (typeof legacy?.selectionOf === "function") {
-      const selected = legacy.selectionOf(session);
-      if (typeof selected === "object" && selected !== null) {
-        const { host, cwd } = selected as { host?: unknown; cwd?: unknown };
-        if (typeof host === "string" && host.length > 0) {
-          return { host, ...(typeof cwd === "string" ? { cwd } : {}), source: "legacy" as const };
-        }
-      }
-      return undefined;
-    }
-  }
-  const workingDirectory = ((): Partial<WorkingDirectoryToolSlice> | undefined => {
-    try {
-      if (ctx.workingDirectory !== undefined) return ctx.workingDirectory;
-    } catch {
-      // Uninjected proxy access on a Cordis context; fall through to ctx.get.
-    }
-    if (typeof lookup !== "function") return undefined;
-    try {
-      return lookup.call(ctx, "workingDirectory") as Partial<WorkingDirectoryToolSlice> | undefined;
-    } catch {
-      return undefined;
-    }
-  })();
-  if (typeof workingDirectory?.host === "function") {
-    try {
-      const binding = workingDirectory.host(session);
-      if (binding !== null && typeof binding === "object" && typeof binding.id === "string" && binding.id.length > 0) {
-        return { host: binding.id, ...(typeof binding.cwd === "string" ? { cwd: binding.cwd } : {}), source: "policy" as const };
-      }
-    } catch {
-      return undefined;
-    }
   }
   return undefined;
-}
-
-/**
- * Find a legacy host selection whose confined WSL execution host is paired
- * with the wrong Session workspace. Upstream's remote-workspace policy shape
- * (`execHostPolicy`) binds the workspace itself, so only the old
- * `toolExecHosts` selection needs this plugin-side diagnostic.
- *
- * @param ctx - the tool's context (optional live services).
- * @param agent - the Agent whose Session workspace and selection are read.
- * @returns the offending local workspace and reason, or undefined when aligned.
- */
-export function execHostWorkspaceFinding(ctx: ToolSurfaceContext, agent: unknown): {
-  host: string;
-  workspace: string;
-  code: string;
-  detail: string;
-  remedy: string;
-} | undefined {
-  try {
-    const session = (agent as { session?: { header?: { cwd?: unknown } } } | undefined)?.session;
-    const workspace = session?.header?.cwd;
-    if (typeof workspace !== "string" || workspace.length === 0) return undefined;
-    const selected = selectedToolHost(ctx, session);
-    if (selected === undefined || selected.source !== "legacy") return undefined;
-    if (!environmentSnapshot(ctx).confinedHandles?.includes(selected.host)) return undefined;
-    const hostDistro = selectedWslDistro(ctx, agent);
-    const verdict = checkLegacyWslExecHostWorkspace({
-      host: selected.host,
-      ...(hostDistro === undefined ? {} : { hostDistro }),
-      localWorkspace: workspace,
-      ...(selected.cwd === undefined ? {} : { remoteCwd: selected.cwd }),
-    });
-    return verdict.ok ? undefined : {
-      host: selected.host,
-      workspace,
-      code: verdict.code,
-      detail: verdict.detail,
-      remedy: verdict.remedy,
-    };
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -463,36 +378,6 @@ function withBlockedBoundTools(report: DoctorReportLike, blocked: ExecHostBlocke
         title: "WSL execution host PTC runtime",
         detail: `execution host "${blocked.host}" is selected; ${tools} is declared host-bound upstream, but its program body runs in the Host PTC runtime while nested tool calls target the execution host. run-code-guard fails closed on ${tools} for WSL execution-host Sessions — use bash inside the distro for Python/Node work, or switch to the local host / preset-wsl (Layer A) for PTC programs`,
         remedy: "use bash inside the distro, switch this Session to the local host, or use the preset-wsl (Layer A) path; a host-aware PTC transport is required upstream before run_code can run on an execution host; see docs/EXEC-HOST-TOOLS.md",
-      },
-    ],
-    summary: { ...(report.summary ?? {}), warn: (report.summary?.warn ?? 0) + 1 },
-  };
-}
-
-/**
- * Append a legacy execution-host workspace mismatch as a visible warning.
- *
- * @param report - the collected report.
- * @param finding - selected host and its rejected local workspace.
- * @returns a report carrying one more warn check.
- */
-function withWorkspaceFinding(report: DoctorReportLike, finding: {
-  host: string;
-  workspace: string;
-  code: string;
-  detail: string;
-  remedy: string;
-}): DoctorReportLike {
-  return {
-    ...report,
-    checks: [
-      ...(report.checks ?? []),
-      {
-        id: "exec-host.workspace",
-        status: "warn",
-        title: "WSL execution workspace",
-        detail: `${finding.code}: ${finding.detail}`,
-        remedy: finding.remedy,
       },
     ],
     summary: { ...(report.summary ?? {}), warn: (report.summary?.warn ?? 0) + 1 },
@@ -967,13 +852,9 @@ export async function apply(ctx: WslDoctorToolContext): Promise<void> {
       const collected = mergeEnvironmentReport(mergeTakeoverReport(report, takeoverSnapshot(ctx)), environmentSnapshot(ctx));
       const surface = execHostToolSurface(ctx, exec.agent);
       const blocked = execHostBlockedTools(ctx, exec.agent);
-      const workspaceFinding = execHostWorkspaceFinding(ctx, exec.agent);
       const withSurface = surface === undefined ? collected : withToolSurface(collected, surface);
       const withBlocked = blocked === undefined ? withSurface : withBlockedBoundTools(withSurface, blocked);
-      const digest = digestReport(
-        workspaceFinding === undefined ? withBlocked : withWorkspaceFinding(withBlocked, workspaceFinding),
-        distro,
-      );
+      const digest = digestReport(withBlocked, distro);
       return { verdict: digest.verdict, blockers: digest.blockers.join(", "), report: renderDigest(digest) };
     }
   }));

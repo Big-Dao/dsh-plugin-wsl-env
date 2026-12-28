@@ -698,12 +698,10 @@ src/environment-wsl-schema.ts shared Schemastery schema and option builder for
                              environment-wsl and environment-wsl-config
                              Node check/bootstrap, and confined bwrap+scope transport
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
-src/exec-host-workspace.ts   legacy Layer B WSL workspace binding checks (pure)
+src/exec-host-workspace.ts   WSL workspace path normalization (pure)
 src/exec-host-files.ts       read-only WSL workspace file adapter over exec-host
 src/exec-host-sandbox-grants.ts
                              WSL execHosts additionalWritableRoots injector
-src/exec-host-workspace-guard.ts
-                             rc.4 host-selection guard rejecting bad WSL workspaces
 src/facade-method-stack.ts   HMR-safe combined wrapper stack for host facade
                              methods, shared across module instances
 src/file-reference-wsl.ts    WSL-aware ctx.fileReferences provider: host

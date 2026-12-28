@@ -320,7 +320,7 @@ test("worktree bridge validates names, duplicate branches, read-only policy, and
   }
 });
 
-/** @param {{ get?: (name: string) => unknown, workingDirectory?: unknown, timeoutMs?: number }} [options] */
+/** @param {{ get?: (name: string) => unknown, timeoutMs?: number }} [options] */
 function directBridge(options = {}) {
   const ctx = { get: options.get ?? (() => undefined) };
   const execHosts = {
@@ -329,7 +329,6 @@ function directBridge(options = {}) {
   };
   return /** @type {any} */ (new WslWorktreeBridge(/** @type {any} */ ({
     ctx,
-    workingDirectory: options.workingDirectory,
     execHosts,
     handleId: "wsl-ubuntu",
     timeoutMs: options.timeoutMs ?? 1000,
@@ -356,12 +355,6 @@ test("worktree bridge reports policy, binding, host-cwd, and repository-root fai
   const throwingCtx = directBridge({ get() { throw new Error("ctx down"); } });
   assert.throws(() => throwingCtx.resolvePolicyMode(worktreeAgent), (error) => error instanceof WslWorktreeError && error.code === "WORKTREE_SANDBOX_UNAVAILABLE");
 
-  /** @type {unknown[][]} */
-  const hostSwitches = [];
-  const wdBridge = directBridge({ workingDirectory: { setHost: async (/** @type {unknown[]} */ ...args) => { hostSwitches.push(args); } } });
-  await wdBridge.setHostCwd(worktreeAgent, "/repo/.agents/worktrees/feat");
-  assert.equal(hostSwitches.length, 1);
-  assert.deepEqual(hostSwitches[0]?.[1], { id: "wsl-ubuntu", cwd: "/repo/.agents/worktrees/feat" });
   await assert.rejects(() => directBridge().setHostCwd(worktreeAgent, "/repo/wt"), (error) => error instanceof WslWorktreeError && error.code === "WORKTREE_UNAVAILABLE");
 
   assert.throws(() => bridge.assertBinding({ hostCwd: "C:\\proj", workspaceRoot: "/repo" }), (error) => error instanceof WslWorktreeError && error.code === "WORKTREE_HOST_UNSUPPORTED");
@@ -458,8 +451,8 @@ test("worktree bridge rejects missing bases, occupied paths, allocation failures
    */
   function scripted(options) {
     const bridge = directBridge();
-    bridge.workingDirectory = { setHost: async () => {} };
     bridge.resolvePolicyMode = () => "workspace-write";
+    bridge.setHostCwd = async () => {};
     const pool = "/repo/.agents/worktrees";
     const candidate = `${pool}/${options.name}`;
     const lstat = options.lstat ?? { ok: false };

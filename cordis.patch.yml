@@ -408,9 +408,9 @@
 # ═════════════════════════════════════════════════════════════════════════════
 # Experimental ExecHost WSL interface — isolated from the stable WSL-ENV
 # interface. The official Execution Host bundle owns exec-host plus the
-# tool-exec-host / exec-host-policy routing rows; the plugin supplies only the
-# WSL provider, workspace guard and fallback route. Newer official bundles
-# also own the remote-workspace entry; older ones show the plugin's own page.
+# exec-host-policy routing rows; the plugin supplies only the WSL provider,
+# migration and remote-workspace routes. The official bundle also owns the
+# remote-workspace entry.
 # ═════════════════════════════════════════════════════════════════════════════
 - insert:
     - id: environment-wsl-config
@@ -458,9 +458,6 @@
     # handlers resolve the service lazily.
     - id: wsl-session-modes-route
       name: 'dsh-plugin-wsl-env/session-modes-route'
-    - id: exec-host-workspace-guard
-      name: dsh-plugin-wsl-env/exec-host-workspace-guard
-
 # Experimental Layer B preset: the 0.4.0-rc.1 standard preset with a Linux bash tool.
 # Opt in only alongside the official exec-host bundle and WSL execution host.
 # Unlike preset-wsl, this preset contains NO plugin wsl-shell/wsl-fs/doctor

@@ -37,7 +37,6 @@ import {
   digestReport,
   renderDigest,
   resolvePlaceholderDistro,
-  resolveWslHostDistro,
   SECTIONS,
   selectedWslDistro,
   type DoctorDigest,
@@ -395,17 +394,6 @@ async function resolveDistro(ctx: WslDoctorCommandContext, invocation: WslDoctor
       if (fromCurrent !== undefined) return fromCurrent;
     } catch {
       // A throwing get contributes nothing.
-    }
-  }
-  for (const service of services) {
-    try {
-      const binding = service?.host?.(session);
-      if (binding !== null && typeof binding === "object" && typeof binding.id === "string" && binding.id.length > 0) {
-        const fromBinding = resolveWslHostDistro(lookupCtx, binding.id);
-        if (fromBinding !== undefined) return fromBinding;
-      }
-    } catch {
-      // A throwing host lookup contributes nothing.
     }
   }
   const fromSelected = selectedWslDistro(lookupCtx, agent);

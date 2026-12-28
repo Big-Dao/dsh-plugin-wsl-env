@@ -537,7 +537,6 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
       try {
         bridge = new WslWorktreeBridge({
           ctx,
-          workingDirectory,
           execHosts: candidate as Pick<import("@deepseek-ai/dsh-exec-host").ExecHostRegistry, "define" | "handle">,
           handleId,
         });

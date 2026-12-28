@@ -293,12 +293,37 @@ export async function* streamWholeText(): AsyncIterable<string> {
   writeFileSync(join(subprocess, "types.ts"), "export const DSH_ENV_PREFIX = 'DSH_' as const\n");
   writeFileSync(
     join(execHostPolicy, "service.ts"),
-    "export class ExecHostPolicyService { currentHost(session: Session): AllowedHost { return this.holds(session) } }\n",
+    [
+      "export class ExecHostPolicyService {",
+      "  setAllowedHosts(session: Session, hosts: readonly AllowedHost[]): void {}",
+      "  async setCurrentHost(agent: Agent, host: AllowedHost): Promise<void> {}",
+      "  currentHost(session: Session): AllowedHost { return { kind: 'local' } }",
+      "}",
+      "",
+    ].join("\n"),
   );
   writeFileSync(
     join(execHostPolicy, "selection.ts"),
     "export type AllowedHost = { readonly kind: 'local' } | { readonly kind: 'exec-host'; readonly id: string; readonly cwd: string }\n",
   );
+  for (const relative of Object.values(REMOTE_WORKSPACE_CONTRACT_SOURCES)) {
+    mkdirSync(dirname(join(upstream, relative)), { recursive: true });
+  }
+  writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex), [
+    "export interface Config { readonly workspaces: string }",
+    "const Config = z.object({ workspaces: z.string().required() })",
+  ].join("\n"));
+  writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.workspaces), [
+    "export interface RemoteWorkspace { readonly host: string; readonly cwd: string; readonly directory: string }",
+    "const id = createHash('sha256').update(JSON.stringify([host, cwd])).digest('hex').slice(0, 16)",
+    "const marker = join(root, `${id}.json`)",
+    "const path = join(root, id, workspace.directory)",
+  ].join("\n"));
+  writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.files), [
+    "export class ExecHostFiles {",
+    "  files(handle: ExecHostHandle): ExecHostFileOperations { return this.filesOf(handle) }",
+    "}",
+  ].join("\n"));
   writeFileSync(
     join(upstream, FILE_REFERENCE_SOURCES.index),
     [
@@ -458,25 +483,6 @@ test("runAudit reports preset parity drift and unreviewed upgrade guides", () =>
     assert.equal(strict.ok, false);
     assert.ok(strict.errors.some((err) => err.includes(slug)));
     assert.ok(strict.errors.some((err) => err.includes(olderLineSlug)));
-  } finally {
-    rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
-test("runAudit also passes on the 0.2.3-alpha.3 direct-slot picker layout", () => {
-  const fixture = createFixture(({ upstream }) => {
-    writeFileSync(join(upstream, "packages", "host", "directory-picker-auto", "package.json"), JSON.stringify({
-      name: "@deepseek-ai/dsh-host-directory-picker-auto",
-      version: "0.2.3-alpha.3",
-    }));
-    writeFileSync(
-      join(upstream, "packages", "client", "ui-directory-picker-browse", "src", "client", "index.ts"),
-      "ctx.slots.inject('sidebar.workspaces.directoryFlow', () => ctx.slots.register({ name: 'sidebar.workspaces.directoryFlow' }, BrowseFlow));\n",
-    );
-  });
-  try {
-    const result = runAudit({ upstreamDir: fixture.upstream, pluginRoot: fixture.plugin });
-    assert.equal(result.ok, true, result.errors.join("\n"));
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
@@ -728,32 +734,17 @@ test("auditEnvScrubMirror goes red when the plugin copy stops folding case or th
   }
 });
 
-test("auditExecHostSelection accepts the legacy shape alone and goes red when neither shape exists", () => {
-  const legacy = createFixture(({ upstream }) => {
-    writeFileSync(join(upstream, EXEC_HOST_SELECTION_SOURCES.policyService), "export class ExecHostPolicyService { allowedHosts(session: Session) { return [] } }\n");
-    const hostPackage = join(upstream, "packages", "host", "tool-exec-hosts", "src");
-    mkdirSync(hostPackage, { recursive: true });
-    writeFileSync(
-      join(hostPackage, "index.ts"),
-      "export const toolExecHosts = {\n  selectionOf(session: Session) { return { host: 'wsl' } },\n}\n",
-    );
-  });
-  try {
-    assert.deepEqual(auditExecHostSelection(legacy.upstream), { errors: [], shape: "selectionOf" });
-  } finally {
-    rmSync(legacy.root, { recursive: true, force: true });
-  }
-
-  const neither = createFixture(({ upstream }) => {
+test("auditExecHostSelection goes red when execHostPolicy.currentHost is missing", () => {
+  const missing = createFixture(({ upstream }) => {
     writeFileSync(join(upstream, EXEC_HOST_SELECTION_SOURCES.policyService), "export class ExecHostPolicyService { allowedHosts(session: Session) { return [] } }\n");
   });
   try {
-    const result = auditExecHostSelection(neither.upstream);
+    const result = auditExecHostSelection(missing.upstream);
     assert.equal(result.shape, undefined);
-    assert.ok(result.errors.some((err) => err.includes("neither ctx.execHostPolicy.currentHost(session)")), result.errors.join("\n"));
-    assert.equal(runAudit({ upstreamDir: neither.upstream, pluginRoot: neither.plugin, strictUpgrades: true }).ok, false);
+    assert.ok(result.errors.some((err) => err.includes("ctx.execHostPolicy.currentHost(session)") && err.includes("no longer exists")), result.errors.join("\n"));
+    assert.equal(runAudit({ upstreamDir: missing.upstream, pluginRoot: missing.plugin, strictUpgrades: true }).ok, false);
   } finally {
-    rmSync(neither.root, { recursive: true, force: true });
+    rmSync(missing.root, { recursive: true, force: true });
   }
 });
 
@@ -781,60 +772,10 @@ test("auditFileReferenceContract goes red when the base class seals list or drop
   }
 });
 
-test("auditRemoteWorkspaceContract accepts legacy rc.4 and checks the next-line marker/policy/files contract", () => {
-  const legacy = createFixture();
+test("auditRemoteWorkspaceContract checks the marker/policy/files contract and reports drift", () => {
+  const modern = createFixture();
   try {
-    assert.deepEqual(auditRemoteWorkspaceContract(legacy.upstream), { errors: [], shape: "legacy", execHostFiles: false });
-  } finally {
-    rmSync(legacy.root, { recursive: true, force: true });
-  }
-
-  const rc4Like = createFixture(({ upstream }) => {
-    for (const relative of [REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex, REMOTE_WORKSPACE_CONTRACT_SOURCES.files]) {
-      mkdirSync(dirname(join(upstream, relative)), { recursive: true });
-    }
-    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex), "const service = this.host.get('toolExecHosts')\n");
-    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.files), [
-      "export class ExecHostFiles {",
-      "  files(handle: ExecHostHandle): ExecHostFileOperations { return this.filesOf(handle) }",
-      "}",
-    ].join("\n"));
-  });
-  try {
-    assert.deepEqual(auditRemoteWorkspaceContract(rc4Like.upstream), { errors: [], shape: "legacy", execHostFiles: true });
-  } finally {
-    rmSync(rc4Like.root, { recursive: true, force: true });
-  }
-
-  const modern = createFixture(({ upstream }) => {
-    for (const relative of Object.values(REMOTE_WORKSPACE_CONTRACT_SOURCES)) {
-      mkdirSync(dirname(join(upstream, relative)), { recursive: true });
-    }
-    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex), [
-      "export interface Config { readonly workspaces: string }",
-      "const Config = z.object({ workspaces: z.string().required() })",
-    ].join("\n"));
-    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.workspaces), [
-      "export interface RemoteWorkspace { readonly host: string; readonly cwd: string; readonly directory: string }",
-      "const id = createHash('sha256').update(JSON.stringify([host, cwd])).digest('hex').slice(0, 16)",
-      "const marker = join(root, `${id}.json`)",
-      "const path = join(root, id, workspace.directory)",
-    ].join("\n"));
-    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.policyService), [
-      "class Policy {",
-      "  setAllowedHosts(session: Session, hosts: readonly AllowedHost[]): void {}",
-      "  async setCurrentHost(agent: Agent, host: AllowedHost): Promise<void> {}",
-      "  currentHost(session: Session): AllowedHost { return { kind: 'local' } }",
-      "}",
-    ].join("\n"));
-    writeFileSync(join(upstream, REMOTE_WORKSPACE_CONTRACT_SOURCES.files), [
-      "export class ExecHostFiles {",
-      "  files(handle: ExecHostHandle): ExecHostFileOperations { return this.filesOf(handle) }",
-      "}",
-    ].join("\n"));
-  });
-  try {
-    assert.deepEqual(auditRemoteWorkspaceContract(modern.upstream), { errors: [], shape: "remote-workspaces", execHostFiles: true });
+    assert.deepEqual(auditRemoteWorkspaceContract(modern.upstream), { errors: [], execHostFiles: true });
     const drifted = createFixture(({ upstream }) => {
       for (const relative of Object.values(REMOTE_WORKSPACE_CONTRACT_SOURCES)) {
         mkdirSync(dirname(join(upstream, relative)), { recursive: true });
@@ -851,7 +792,6 @@ test("auditRemoteWorkspaceContract accepts legacy rc.4 and checks the next-line 
     });
     try {
       const result = auditRemoteWorkspaceContract(drifted.upstream);
-      assert.equal(result.shape, "remote-workspaces");
       assert.equal(result.execHostFiles, false);
       assert.ok(result.errors.some((error) => error.includes("Config.workspaces")), result.errors.join("\n"));
       assert.ok(result.errors.some((error) => error.includes("marker field directory")), result.errors.join("\n"));

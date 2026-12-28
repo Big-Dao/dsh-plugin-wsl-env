@@ -75,7 +75,6 @@ const SLOTS = {
   workspaceMark: "conversation.hero.workspace.mark",
   panel: "main",
   overlay: "shell.overlay",
-  remoteEntry: { name: "main", key: "wsl-remote-workspace-entry" },
   modeBanner: { name: "conversation.input.dock", id: "wsl-env.session-mode-banner" },
   turnTail: "conversation.chat.turnTail",
 };
@@ -107,7 +106,8 @@ const remoteWorkspaceFiles = {
   /** @param {string} sessionId @param {string} path @param {...unknown} rest */
   async read(sessionId, path, ...rest) {
     records.workspaceFileCalls.push({ method: "read", sessionId, path, rest });
-    return { path, text: "hello" };
+    const raw = typeof path === "string" ? path : path?.path;
+    return { path: raw, text: "hello" };
   },
   /** @param {string} sessionId @param {any} path @param {...unknown} rest */
   async readBytes(sessionId, path, ...rest) {
@@ -195,8 +195,8 @@ const createCtx = (config) => {
   /** @type {any[]} */
   const menus = [];
   const settings = settingsService(config);
-  const remoteEntry = config.remoteEntry === true;
-  const workspaceCreateEnabled = remoteEntry && config.workspacesCreate !== false;
+  const workspaceServices = config.workspaceServices === true;
+  const workspaceCreateEnabled = workspaceServices && config.workspacesCreate !== false;
   /** @type {{ phase: string, items: Array<{ workspaceId: string, path: string }> }} */
   const snapshot = config.workspaceSnapshot ?? { phase: "ready", items: [] };
   /** @type {Set<() => void>} */
@@ -252,7 +252,7 @@ const createCtx = (config) => {
         return () => workspaceListeners.delete(listener);
       },
     },
-    ...(remoteEntry ? {
+    ...(workspaceServices ? {
       environments: {
         getSnapshot: () => environmentsSnapshot,
         subscribe: (/** @type {() => void} */ listener) => {
@@ -290,7 +290,7 @@ const createCtx = (config) => {
         return workspace;
       },
     } : {}),
-    ...(remoteEntry ? {
+    ...(workspaceServices ? {
       delete: async (/** @type {string} */ workspaceId) => {
         records.workspaceDeletes.push(workspaceId);
         const index = snapshot.items.findIndex((item) => item.workspaceId === workspaceId);
@@ -314,7 +314,7 @@ const createCtx = (config) => {
       },
     }),
     workspaces: workspacesService,
-    ...(remoteEntry ? {
+    ...(workspaceServices ? {
       sessions: sessionsService,
       "remote:workspaceFiles": remoteWorkspaceFiles,
       ...(config.resources === true ? {
@@ -404,7 +404,7 @@ const createCtx = (config) => {
         install({ ...scope, remote });
         return;
       }
-      if (remoteEntry && (names.includes("sessions") || names.includes("remote:workspaceFiles") || names.includes("remote:execHostOption"))) install(scope);
+      if (workspaceServices && (names.includes("sessions") || names.includes("remote:workspaceFiles") || names.includes("remote:execHostOption"))) install(scope);
     },
   };
   /** @param {{ workspaceId: string, path: string }} item - one newly added workspace. */
@@ -561,30 +561,6 @@ const render = (config = {}) => {
         return json({ error: "mapping route unavailable" }, 503);
       }
       return json(config.windowsPaths ?? { checkedAt: 42, mappings: [] });
-    }
-    if (url === "/api/wsl-env/remote-workspaces/browse") {
-      const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
-      if (config.browse === "refuse") return json({ error: "browse refused" }, 500);
-      const requested = typeof parsed.path === "string" ? parsed.path : (config.browseRoot ?? "/home/you");
-      const listing = config.browseList?.[requested] ?? { path: requested, directories: [] };
-      return json(listing);
-    }
-    if (url === "/api/wsl-env/remote-workspaces/prepare") {
-      const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
-      if (typeof config.remotePrepareDelayMs === "number") {
-        await new Promise((resolve) => setTimeout(resolve, config.remotePrepareDelayMs));
-      }
-      const distro = typeof parsed.host === "string" ? parsed.host.replace(/^wsl-/u, "") : "";
-      const failed = (config.runtime ?? []).find((/** @type {any} */ entry) => entry.distro === distro && entry.phase === "error");
-      if (failed !== undefined) return json({ error: failed.message ?? "runtime preparation failed" }, 500);
-      if (config.remotePrepare === "refuse") return json({ error: "runtime preparation failed" }, 500);
-      return json({ ok: true });
-    }
-    if (url === "/api/wsl-env/remote-workspaces/runtime") return json({ runtime: config.runtime ?? [] });
-    if (url === "/api/wsl-env/remote-workspaces/bind") {
-      const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
-      if (config.bindRefuse === true) return json({ error: "binding refused" }, 500);
-      return json({ ok: true, ...parsed });
     }
     if (url === "/api/wsl-env/remote-workspaces") {
       const parsed = typeof init.body === "string" ? JSON.parse(init.body) : {};
@@ -868,7 +844,7 @@ const render = (config = {}) => {
     container.id = `slot-${kind}`;
     document.body.append(container);
     const root = createRoot(container);
-    root.render(registration.render(kind === "panel" || kind === "remoteEntry" ? {} : props));
+    root.render(registration.render(kind === "panel" ? {} : props));
     roots.push(root);
     mounted.push(kind);
   }

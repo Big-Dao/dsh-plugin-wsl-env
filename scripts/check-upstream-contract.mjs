@@ -43,9 +43,8 @@
  *  11. environment-scrub mirror: the host's `scrubbedParentEnv` rule (the
  *      sensitive-name pattern, the `DSH_` prefix and its case folding) still
  *      equals the copy `open-in-app` applies to the editor child.
- *  12. execution-host selection: at least one of `execHostPolicy.currentHost`
- *      (`{ kind, id }`) and the rc.4 `toolExecHosts.selectionOf` (`{ host }`)
- *      still exists — `wsl_doctor` reads both and resolves nothing without them.
+ *  12. execution-host selection: `execHostPolicy.currentHost` still returns
+ *      `{ kind, id }` — `wsl_doctor` resolves nothing without it.
  *  13. file-reference contract: `LocalFileReferenceService` is still an
  *      exported class extending `FileReferenceService` with an overridable
  *      `list` and the three config keys `file-reference-wsl` passes through.
@@ -1148,10 +1147,9 @@ function collectFiles(dir, extensions, depth = 4) {
  *
  * @param {{ slots: string[], externalFactories: string[], contextMenuTargets: string[] }} contracts - extracted client contracts.
  * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
- * @param {{ dualFaceActive?: ReadonlySet<string> }} [options] - disabled ids whose upstream package carries `dsh.client`.
  * @returns {{ errors: string[], catalogSlotCount: number, factoryCount: number }} verification result.
  */
-export function auditClientContracts(contracts, upstreamDir, options = {}) {
+export function auditClientContracts(contracts, upstreamDir) {
   /** @type {string[]} */
   const errors = [];
   const catalogPath = join(upstreamDir, "packages", "extensions", "cordis-client-runner", "src", "client", "slot-catalog.ts");
@@ -1180,7 +1178,6 @@ export function auditClientContracts(contracts, upstreamDir, options = {}) {
   /** @type {Set<string>} */
   const upstreamFactories = new Set();
   /** @type {Set<string>} */
-  const browseClientStrings = new Set();
   for (const group of ["client", "host"]) {
     const groupDir = join(upstreamDir, "packages", group);
     if (!existsSync(groupDir)) continue;
@@ -1196,11 +1193,7 @@ export function auditClientContracts(contracts, upstreamDir, options = {}) {
       for (const file of files) {
         const text = readFileSync(file, "utf8");
         const sourceFile = parseSourceFile(file, text);
-        const isPickerBrowse = pkgEntry.name === "ui-directory-picker-browse";
         visitNodes(sourceFile, (node) => {
-          if (isPickerBrowse && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))) {
-            browseClientStrings.add(node.text);
-          }
           if (!ts.isCallExpression(node) || calleeName(node.expression) !== "registerFactory") return;
           const first = node.arguments[0];
           if (first === undefined) return;
@@ -1212,11 +1205,7 @@ export function auditClientContracts(contracts, upstreamDir, options = {}) {
       }
     }
   }
-  const pickerIsDualFace = options.dualFaceActive?.has("directory-picker") ?? true;
-  const browseDirectSlotFallback = !pickerIsDualFace
-    && browseClientStrings.has("sidebar.workspaces.directoryFlow");
   for (const factory of contracts.externalFactories) {
-    if (factory === "directory.browser.web" && browseDirectSlotFallback) continue;
     if (!upstreamFactories.has(factory)) {
       errors.push(`client external Component Factory "${factory}" was not found in any upstream registerFactory() call`);
     }
@@ -1454,16 +1443,14 @@ export function auditEnvScrubMirror(upstreamDir, pluginRoot = ROOT) {
 /**
  * Audit 12 — the execution-host selection.
  *
- * `wsl_doctor` resolves the session's selected execution host from the first
- * of two shapes that answers: `ctx.execHostPolicy.currentHost(session)`
- * returning `{ kind: "exec-host", id }` (upstream master), or the rc.4
- * `ctx.toolExecHosts.selectionOf(session)` returning `{ host }`
- * (src/wsl-doctor-tool.ts). When neither exists the resolution answers
- * undefined and the selected-host tool-surface warning goes dark without an
- * error anywhere.
+ * `wsl_doctor` resolves the session's selected execution host from
+ * `ctx.execHostPolicy.currentHost(session)` returning `{ kind: "exec-host",
+ * id }` (src/wsl-doctor-tool.ts). When the service or method is missing the
+ * resolution answers undefined and the selected-host tool-surface warning
+ * goes dark without an error anywhere.
  *
  * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
- * @returns {{ errors: string[], shape: "currentHost" | "selectionOf" | undefined }} the verdict and the shape found.
+ * @returns {{ errors: string[], shape: "currentHost" | undefined }} the verdict and the shape found.
  */
 export function auditExecHostSelection(upstreamDir) {
   /** @type {string[]} */
@@ -1478,14 +1465,6 @@ export function auditExecHostSelection(upstreamDir) {
   const currentHost = service !== undefined && /currentHost\(\s*session: Session\s*\)\s*:\s*AllowedHost/u.test(service);
   const execHostShape =
     selection !== undefined && /kind:\s*['"]exec-host['"]\s*;\s*readonly id:\s*string/u.test(selection);
-  // The rc.4 shape: a service under any package declaring toolExecHosts and selectionOf(session).
-  const sources = collectFiles(join(upstreamDir, "packages"), [".ts"], 7).filter(
-    (file) => !/\/(lib|node_modules|test|tests|__tests__|fixtures)\//u.test(file) && !file.endsWith(".d.ts"),
-  );
-  const legacy = sources.some((file) => {
-    const text = readFileSync(file, "utf8");
-    return /toolExecHosts/u.test(text) && /selectionOf\(\s*session/u.test(text);
-  });
 
   if (currentHost && !execHostShape) {
     errors.push(
@@ -1493,29 +1472,26 @@ export function auditExecHostSelection(upstreamDir) {
         "wsl_doctor reads { kind, id } from currentHost (src/wsl-doctor-tool.ts)",
     );
   }
-  if (!currentHost && !legacy) {
+  if (!currentHost) {
     errors.push(
-      "neither ctx.execHostPolicy.currentHost(session) (packages/experimental/exec-host-policy) nor a toolExecHosts service with " +
-        "selectionOf(session) exists upstream; wsl_doctor's selected-host resolution answers undefined and the selected-host warning goes dark",
+      "ctx.execHostPolicy.currentHost(session) (packages/experimental/exec-host-policy) no longer exists upstream; " +
+        "wsl_doctor's selected-host resolution answers undefined and the selected-host warning goes dark",
     );
   }
-  return { errors, shape: currentHost ? "currentHost" : legacy ? "selectionOf" : undefined };
+  return { errors, shape: currentHost ? "currentHost" : undefined };
 }
 
 /**
- * Audit 14 — the next-line remote workspace contract.
+ * Audit 14 — the remote workspace contract.
  *
  * The plugin's B1 bridge (`src/remote-workspace-files.ts`) reads markers at
  * `<store>/<id>.json`, expects the JSON fields host/cwd/directory and the
- * placeholder layout `<store>/<id>/<directory>`. Upstream rc.4 has no remote
- * workspaces, so its absence is the legacy shape and is not an error. Once
- * upstream carries these sources, a changed marker/layout/config shape goes
- * red before the plugin pins it. The same audit records the ExecHostFiles
- * helper this plugin can use instead of its current rc.4-compatible define
- * wrappers.
+ * placeholder layout `<store>/<id>/<directory>`. The pinned upstream carries
+ * these sources, so a missing or changed marker/layout/config shape goes red.
+ * The same audit records the ExecHostFiles helper.
  *
  * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
- * @returns {{ errors: string[], shape: "remote-workspaces" | "legacy", execHostFiles: boolean }} verdict.
+ * @returns {{ errors: string[], execHostFiles: boolean }} verdict.
  */
 export function auditRemoteWorkspaceContract(upstreamDir) {
   /** @type {string[]} */
@@ -1531,12 +1507,6 @@ export function auditRemoteWorkspaceContract(upstreamDir) {
   const files = soft(REMOTE_WORKSPACE_CONTRACT_SOURCES.files);
   const execHostFiles = files !== undefined && /export\s+class\s+ExecHostFiles\b/u.test(files)
     && /files\(\s*handle:\s*ExecHostHandle\s*\)\s*:\s*ExecHostFileOperations/u.test(files);
-  // rc.4 already ships ExecHostFiles, but its client-ui-exec-host is the old
-  // explicit-host selector with no Config.workspaces and no workspaces.ts.
-  // Only remote-workspace sources/config make the modern contract active.
-  const modern = workspaces !== undefined
-    || (clientIndex !== undefined && /workspaces\s*:\s*string/u.test(clientIndex));
-  if (!modern) return { errors, shape: "legacy", execHostFiles };
   if (clientIndex === undefined) {
     errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.clientIndex} is missing while remote workspace sources exist; the next-line client-ui-exec-host config cannot be verified`);
   } else {
@@ -1546,7 +1516,7 @@ export function auditRemoteWorkspaceContract(upstreamDir) {
   }
   if (workspaces === undefined) {
     errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.workspaces} is missing; the plugin's placeholder marker/layout contract cannot be verified`);
-    return { errors, shape: "remote-workspaces", execHostFiles };
+    return { errors, execHostFiles };
   }
   /** @type {Array<[RegExp, string]>} */
   const markerChecks = [
@@ -1579,7 +1549,7 @@ export function auditRemoteWorkspaceContract(upstreamDir) {
   if (!execHostFiles) {
     errors.push(`${REMOTE_WORKSPACE_CONTRACT_SOURCES.files}: ExecHostFiles.files(handle: ExecHostHandle): ExecHostFileOperations changed; the next-line file adapter migration must be rechecked`);
   }
-  return { errors, shape: "remote-workspaces", execHostFiles };
+  return { errors, execHostFiles };
 }
 
 /**
@@ -1708,7 +1678,7 @@ export function auditWorkspaceFilesContract(upstreamDir) {
  *   sessionCreateSeam: { requestFields: string[] },
  *   envScrubMirror: { upstream: object, mirror: object | undefined },
  *   execHostSelection: { shape: string | undefined },
- *   remoteWorkspaceContract: { shape: "remote-workspaces" | "legacy", execHostFiles: boolean },
+ *   remoteWorkspaceContract: { execHostFiles: boolean },
  *   workspaceFilesContract: { methods: string[] },
  *   fileReferenceContract: { configKeys: string[] },
  *   presetDiffs: string[],
@@ -1729,9 +1699,8 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const baseCompose = composeUpstreamRows(resolvedUpstream);
   const comp = auditComposition(baseCompose.rows, pluginPatch);
   const disabled = auditDisabledRows(baseCompose.rows, pluginPatch, pkgIndex, pluginRoot);
-  const dualFaceActive = new Set(disabled.checked.filter((row) => row.hasClient).map((row) => row.id));
   const clientContracts = extractClientContracts(join(pluginRoot, "client"));
-  const clientCheck = auditClientContracts(clientContracts, resolvedUpstream, { dualFaceActive });
+  const clientCheck = auditClientContracts(clientContracts, resolvedUpstream);
   const spawnSeam = auditSpawnSeam(resolvedUpstream, pluginRoot);
   const fsioMirror = auditFsioMirror(resolvedUpstream);
   const execHostTools = auditExecHostTools(resolvedUpstream);
@@ -1786,7 +1755,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     sessionCreateSeam: { requestFields: sessionCreateSeam.requestFields },
     envScrubMirror: { upstream: envScrubMirror.upstream, mirror: envScrubMirror.mirror },
     execHostSelection: { shape: execHostSelection.shape },
-    remoteWorkspaceContract: { shape: remoteWorkspaceContract.shape, execHostFiles: remoteWorkspaceContract.execHostFiles },
+    remoteWorkspaceContract: { execHostFiles: remoteWorkspaceContract.execHostFiles },
     workspaceFilesContract: { methods: workspaceFilesContract.methods },
     fileReferenceContract: { configKeys: fileReferenceContract.configKeys },
     presetDiffs,

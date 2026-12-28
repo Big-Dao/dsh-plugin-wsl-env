@@ -171,7 +171,7 @@ On the same Windows x86_64 host, the built plugin exports were called directly a
 Layer B is the default for new WSL workspaces and the target of the one-shot
 Layer A migration. It still requires the official
 `@deepseek-ai/dsh-client-ui-exec-host` bundle on the DSH 0.4.0-rc.1 line
-(the plugin contributes the WSL transport, placeholder routes and guards, not
+(the plugin contributes the WSL transport and placeholder routes, not
 the official generic execution-host rows). Without that bundle, new WSL
 workspaces stay on Layer A and no migration runs.
 `wsl-workspace-migration.autoMigrate: false` keeps the default Layer B

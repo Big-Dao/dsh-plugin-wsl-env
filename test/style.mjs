@@ -257,7 +257,6 @@ const runtimePeerAllowed = new Set([
   "src/environment-wsl-config.ts", // provider: automatic WSL distro discovery for ctx.execHosts
   "src/environment-wsl-core.ts", // provider: daemon staging, managed Node bootstrap, and transport
   "src/environment-wsl-schema.ts", // provider: shared Schemastery config schema for environment-wsl*
-  "src/exec-host-workspace-guard.ts", // provider: optional legacy WSL host admission guard
   "src/file-reference-wsl.ts", // provider: WSL-aware ctx.fileReferences service
   "src/fs-routing.ts", // provider: the root-plane routed filesystem
   "src/fs-substrate.ts", // provider: the agent filesystem substrate

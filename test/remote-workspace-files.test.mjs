@@ -130,35 +130,6 @@ test("maps placeholder paths to their remote WSL paths and rejects invalid marke
   }
 });
 
-test("reads placeholders from the legacy plugin store as a fallback", async () => {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "dsh-remote-workspace-legacy-")));
-  const previous = process.env.DSH_HOME;
-  process.env.DSH_HOME = root;
-  try {
-    const id = "1111111111111111";
-    const legacyStore = join(root, "remote-workspaces");
-    const placeholder = join(legacyStore, id, "project");
-    mkdirSync(placeholder, { recursive: true });
-    writeFileSync(join(legacyStore, `${id}.json`), JSON.stringify({
-      host: "wsl-ubuntu", cwd: "/home/u/legacy", directory: "project",
-    }));
-    const configuredStore = join(root, "data", "client-ui-exec-host", "workspaces");
-    const expected = {
-      host: "wsl-ubuntu",
-      cwd: "/home/u/legacy",
-      directory: "project",
-      relativePath: "",
-      remotePath: "/home/u/legacy",
-    };
-    assert.deepEqual(await mapRemoteWorkspaceLocalPath(configuredStore, placeholder), expected);
-    assert.deepEqual(mapRemoteWorkspaceLocalPathSync(configuredStore, placeholder), expected);
-  } finally {
-    if (previous === undefined) delete process.env.DSH_HOME;
-    else process.env.DSH_HOME = previous;
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test("maps an existing path alias and missing descendants under it to the canonical placeholder", async () => {
   const f = fixture();
   const aliasStore = join(f.root, `alias-store-${process.pid}`);

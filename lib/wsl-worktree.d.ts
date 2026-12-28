@@ -13,9 +13,9 @@
  *   root (`<workspaceRoot>/.agents/worktrees`), so the placeholder mapping,
  *   remote workspace files and sandbox writable roots keep working.
  * - Entering or exiting switches only the Session's execution-host cwd via
- *   `execHostPolicy.setCurrentHost` (or `workingDirectory.setHost`), leaving
- *   the local placeholder untouched. Exit derives the source checkout from the
- *   pool path, so reload/resume keeps working without a new session record.
+ *   `execHostPolicy.setCurrentHost`, leaving the local placeholder untouched.
+ *   Exit derives the source checkout from the pool path, so reload/resume
+ *   keeps working without a new session record.
  * - Anything outside the WSL execution-host path (local, Layer A, SSH/other
  *   hosts) is either left to the original upstream tool or refused; it never
  *   silently runs Git on the Windows host.
@@ -42,22 +42,9 @@ export interface WslWorktreeBinding {
 export interface WorktreeBridgeContext {
     get?: (name: string) => unknown;
 }
-/** Minimal workingDirectory slice used when `execHostPolicy` is unavailable. */
-export interface WorktreeWorkingDirectorySlice {
-    host?: (session: unknown) => {
-        id?: unknown;
-        cwd?: unknown;
-    } | undefined;
-    get?: (session: unknown) => unknown;
-    setHost?: (agent: unknown, host: {
-        id: string;
-        cwd: string;
-    } | null, signal?: AbortSignal) => Promise<unknown>;
-}
 /** Options for {@link WslWorktreeBridge}. */
 export interface WslWorktreeBridgeOptions {
     readonly ctx: WorktreeBridgeContext;
-    readonly workingDirectory?: WorktreeWorkingDirectorySlice;
     readonly execHosts: Pick<ExecHostRegistry, "define" | "handle">;
     readonly handleId: string;
     /** Per-Git-command deadline; defaults to 60s. */
@@ -99,7 +86,6 @@ export declare function parseWorktreeList(output: string): Array<{
 /** Host-side WSL worktree service bound to one execution-host handle. */
 export declare class WslWorktreeBridge {
     private readonly ctx;
-    private readonly workingDirectory;
     private readonly handle;
     private readonly handleName;
     private readonly timeoutMs;

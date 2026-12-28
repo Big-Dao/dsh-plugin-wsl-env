@@ -813,12 +813,15 @@ export function remoteWorkspaceHealth(ctx: StatusContext): RemoteWorkspaceHealth
   const registry = optionalService(ctx, "execHosts");
   const hosts = typeof registry?.list === "function" ? (registry.list as () => Array<{ handle?: unknown }>)().map((entry) => String(entry.handle)).filter((handle) => handle.startsWith("wsl-")) : [];
   const fs = optionalService(ctx, "fs");
-  const tools = optionalService(ctx, "toolExecHosts");
+  const policy = optionalService(ctx, "execHostPolicy");
+  const toolBridge = typeof policy?.currentHost === "function"
+    && typeof policy.setAllowedHosts === "function"
+    && typeof policy.setCurrentHost === "function";
   return {
     hosts,
     runtime: runtimePreparationSnapshots(),
     fileBridge: hosts.length > 0 && typeof fs?.listDir === "function" && typeof fs?.resolve === "function",
-    toolBridge: typeof tools?.set === "function" && typeof tools?.selectionOf === "function",
+    toolBridge,
     workspaceChanges: workspaceChangesDiagnosticSnapshots(),
   };
 }

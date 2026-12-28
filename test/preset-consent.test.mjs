@@ -26,14 +26,14 @@ test("isWindowsNativePath accepts drive and ordinary UNC paths, never WSL shares
   assert.equal(isWindowsNativePath(undefined), false);
 });
 
-test("isRemoteWorkspacePlaceholderPath recognizes both official and legacy stores", () => {
+test("isRemoteWorkspacePlaceholderPath recognizes only the official store", () => {
   const id = "0123456789abcdef";
   for (const path of [
     `C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\${id}\\proj`,
-    `C:\\Users\\you\\.dsh\\remote-workspaces\\${id}\\proj`,
     `c:/users/you/.dsh/data/client-ui-exec-host/workspaces/${id}/proj/`,
   ]) assert.equal(isRemoteWorkspacePlaceholderPath(path), true, path);
   for (const path of [
+    `C:\\Users\\you\\.dsh\\remote-workspaces\\${id}\\proj`,
     "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces",
     `C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\${id}`,
     `C:\\Users\\you\\projects\\${id}\\proj`,
@@ -325,7 +325,6 @@ test("a real WSL UNC workspace refuses the experimental ExecHost preset without 
 
 test("remote placeholder workspaces always create and select the experimental ExecHost preset", async () => {
   for (const remote of [
-    "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\proj",
     "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj",
   ]) {
     const h = harness({ sessions: { blank: { cwd: remote } } });

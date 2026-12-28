@@ -21,9 +21,9 @@ const ACCESS = {
   hostPresetId: "standard",
 };
 
-test("B placeholder detection covers the official and legacy stores", () => {
+test("B placeholder detection covers only the official store", () => {
   assert.equal(isBPlaceholderPath(B), true);
-  assert.equal(isBPlaceholderPath("C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\project"), true);
+  assert.equal(isBPlaceholderPath("C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\project"), false);
   assert.equal(isBPlaceholderPath(UNC), false);
   assert.equal(isBPlaceholderPath(WIN), false);
 });

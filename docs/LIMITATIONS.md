@@ -679,13 +679,12 @@ directories proceed.
 - The pin is `0.4.0-rc.1`. Layer B is the default for new WSL workspaces and
   the target of the one-shot Layer A workspace migration; it still requires
   enabling the official `@deepseek-ai/dsh-client-ui-exec-host` bundle, which
-  provides the `exec-host` registry and the `tool-exec-host` /
-  `exec-host-policy` routing; the plugin only contributes the WSL provider,
-  placeholder routes and guards, and no longer repeats those official generic
-  rows. The newer official bundle supplies its remote-workspace entry and the
-  plugin's own "Remote WSL (experimental)" page hides itself; on an older rc.4
-  bundle without that entry the plugin page remains as a compatibility
-  fallback. Without the official bundle, new WSL workspaces stay on Layer A and
+  provides the `exec-host` registry and the `exec-host-policy` routing; the
+  plugin only contributes the WSL provider and placeholder routes, and no
+  longer repeats those official generic
+  rows. The official bundle supplies the remote-workspace entry and owns
+  workspace creation. Without the official
+  bundle, new WSL workspaces stay on Layer A and
   automatic migration does not run; old Layer A sessions and pre-WSL `standard`
   sessions repaired to A on open keep using the WSL-ENV interface (Layer A),
   while a B placeholder target is unavailable without the official bundle. The migration row still mounts to keep status, rollback
@@ -734,9 +733,8 @@ directories proceed.
   [MIGRATION.md](MIGRATION.md#layer-b-migration).
 - **A custom `remoteWorkspaceStore` is outside the mode-classification
   contract.** B-placeholder detection matches the path segment sequence
-  `\data\client-ui-exec-host\workspaces\<16-hex>\<name>` or
-  `\remote-workspaces\<16-hex>\<name>` anywhere in the path (case-insensitive,
-  slash-normalized, any root). A custom store whose placeholder paths do not
+  `\data\client-ui-exec-host\workspaces\<16-hex>\<name>` anywhere in the path
+  (case-insensitive, slash-normalized, any root). A custom store whose placeholder paths do not
   carry that layout can have its B sessions misclassified (for example as
   `invalid` with a host target), and automatic repair is not guaranteed; keep
   the recognized suffix layout when relying on automatic repair.
@@ -747,12 +745,12 @@ directories proceed.
   composition; it uses a Linux Electron Node-mode runtime matching the Host
   and verifies the V8 build is identical. Official 44.11.5 checksums are
   pinned; an existing cache is reused. A missing runtime is streamed/downloaded
-  by the Host, verified and installed into WSL; the wizard shows phase and
-  byte/percentage progress, and common network/disk/checksum failures carry
+  by the Host, verified and installed into WSL; the panel and runtime
+  preparation records report each phase, and common network/disk/checksum failures carry
   retry advice. This path needs an extra ~220 MB Linux Electron. Real desktop
   validation covers Windows x64 + Ubuntu + linux-x64 only; other distros,
   architectures and Desktop-upgrade scenarios still need validation. The
-  latest real wizard displayed "runtime ready" on an existing cache; the full
+  latest real run displayed "runtime ready" on an existing cache; the full
   first-download progress/retry path still needs dedicated real-desktop tests.
   Official Linux Electron requires glibc: Alpine (musl) cannot run the Electron
   runtime, so on rc.4 Desktop where `daemonRuntime: electron` is required,
@@ -761,8 +759,8 @@ directories proceed.
   but that build still needs the distro `libstdc++`/`libgcc_s` runtime on
   Alpine (`apk add libstdc++`).
 - **Real Desktop validation on 2026-12-20 covered the core Layer B
-  loop**: the Layer B composition registered `wsl-ubuntu`; the wizard created
-  the placeholder/workspace/session and bound the host; `bash pwd/hostname/ls`
+  loop**: the Layer B composition registered `wsl-ubuntu`; the
+  placeholder/workspace/session was created and bound to the host; `bash pwd/hostname/ls`
   ran through the matching Electron daemon and actually created and executed
   `hello.py`; the right workspace-files tree showed the native `/home/...`
   path, listed entries and previewed the file, and cold sessions have a marker
@@ -888,11 +886,6 @@ directories proceed.
   capture fails, `session-modes` snapshots carry `changeCaptureError` and
   `SessionModeBanner` displays it explicitly so capture failure is never
   presented as "no changes".
-- The wizard now has four preparation phases, same-directory workspace reuse,
-  rollback/archival on bind failure and automatic `uiWorkspace.openSession` on
-  success. These paths have automated tests and fixes from observed real
-  failures, but real-desktop acceptance of failure rollback on the latest build
-  is pending. Automatic rollback does not delete arbitrary stored session logs.
 - **With a persistent systemd user scope, Layer B `bash` commands share the
   distro's PID view with the daemon.** The official rc.4 daemon wraps every
   command in its own `bwrap --unshare-pid`; inside the persistent scope, that

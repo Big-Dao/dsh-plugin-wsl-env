@@ -72,7 +72,6 @@ import { createWslPanel } from "./panel.js";
 import { createAccessPrompt } from "./access-prompt.js";
 import { createPresetConsent, isRemoteWorkspacePlaceholderPath } from "./preset-consent.js";
 import { registerDirectoryFlow } from "./directory-flow.js";
-import { createRemoteWorkspaceEntry } from "./remote-workspace-entry.js";
 import { installRemoteWorkspaceDisplay } from "./remote-workspace-display.js";
 import { installWorkspaceConversion } from "./workspace-conversion.js";
 import { createWindowsPathsPreview } from "./windows-paths.js";
@@ -90,7 +89,6 @@ platform.window.__ModuleLoader__.load({
     const WslPanel = createWslPanel(react, ui, { useTranslate });
     const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
     const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards } = createPresetConsent(react, { useTranslate, Btn });
-    const { RemoteWorkspaceEntry } = createRemoteWorkspaceEntry(react, { useTranslate, Btn });
     const WindowsPathsPreview = createWindowsPathsPreview(react, { useTranslate });
 
   /**
@@ -190,25 +188,6 @@ platform.window.__ModuleLoader__.load({
       });
       ctx.inject(["remote"], (scope) => {
         scope.effect(() => modeStore.watchSettings(scope.remote ?? service(scope, "remote")), "wsl-env: mode settings");
-      });
-      // The official Execution Host bundle owns the execHostOption Remote.
-      // Its remote-workspace-capable releases already create the workspace
-      // page; only the older explicit-host bundle (no createWorkspace) keeps
-      // this plugin's own page as fallback. Wait for the service so bundle
-      // load order cannot decide whether the fallback appears.
-      ctx.inject(["remote:execHostOption"], (scope) => {
-        const officialExecHost = service(ctx, "remote:execHostOption");
-        if (officialExecHost === undefined || typeof officialExecHost.createWorkspace === "function") return;
-        const slotScope = scope?.slots ?? ctx.slots;
-        slotScope.inject("sidebar.panellist", function* () {
-          yield slotScope.register(
-            { name: "sidebar.panellist", id: "wsl-remote-workspace-entry", order: 91, label: makeT(ctx)("remoteEntry.nav") },
-            ({ size, active }) => h(WslIcon, { size, active }),
-          );
-        });
-        slotScope.inject("main", function* () {
-          yield slotScope.register({ name: "main", key: "wsl-remote-workspace-entry" }, () => h(RemoteWorkspaceEntry, { ctx }));
-        });
       });
       // The post-add prompt rides the frame-wide overlay seat.
       ctx.slots.inject("shell.overlay", function* () {

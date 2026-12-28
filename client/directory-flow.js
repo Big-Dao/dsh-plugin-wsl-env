@@ -1,16 +1,13 @@
 /**
- * Workspace directory-flow wiring for DeepSeek Harness >= 0.2.3-alpha.4.
+ * Workspace directory-flow wiring for DeepSeek Harness 0.4.
  *
- * Since 0.2.3-alpha.4 (`2026-12-03-directory-picker-surfaces-and-boot-advertisement`),
- * `@deepseek-ai/dsh-client-ui-directory-picker-browse` only registers the
- * `directory.browser.web` Component Factory, while `@deepseek-ai/dsh-host-directory-picker-auto`
- * registers `directory.browser` and occupies the three original `directoryFlow`
- * slots; DSH 0.4 adds the fourth hole the Edit workspace dialog's Add folder
- * opens.
- * Because `cordis.patch.yml` disables `directory-picker` so `WslDirectoryPicker`
- * serves `ctx.directoryPicker`, this module supplies the unified Factory and the
- * `directoryFlow` occupants at `priority: 100` (yielding to `priority: 0` on
- * 0.2.3-alpha.3 and filling the otherwise empty holes on 0.2.3-alpha.4+).
+ * `@deepseek-ai/dsh-client-ui-directory-picker-browse` registers only the
+ * `directory.browser.web` Component Factory, while
+ * `@deepseek-ai/dsh-host-directory-picker-auto` registers `directory.browser`
+ * and occupies the workspace `directoryFlow` slots. Because `cordis.patch.yml`
+ * disables `directory-picker` so `WslDirectoryPicker` serves
+ * `ctx.directoryPicker`, this module supplies the unified Factory and fills
+ * the `directoryFlow` slots.
  */
 
 export const DIRECTORY_FLOW_SLOTS = [
@@ -19,8 +16,6 @@ export const DIRECTORY_FLOW_SLOTS = [
   "workspace.picker.directoryFlow",
   "workspace.dialogs.directoryFlow",
 ];
-
-export const DIRECTORY_FLOW_PRIORITY = 100;
 
 /**
  * Extract the owner conversation props passed through a directory-flow hole.
@@ -75,7 +70,7 @@ export function registerDirectoryFlow(ctx) {
   const disposers = /** @type {Array<() => void>} */ ([disposeFactory]);
   for (const name of DIRECTORY_FLOW_SLOTS) {
     const injected = ctx.slots.inject(name, function* () {
-      yield ctx.slots.register({ name, priority: DIRECTORY_FLOW_PRIORITY }, DirectoryFlowOutlet);
+      yield ctx.slots.register({ name }, DirectoryFlowOutlet);
     });
     if (typeof injected === "function") disposers.push(injected);
   }
@@ -107,14 +102,8 @@ export function inspectDirectoryFlowHealth(ctx) {
   if (sidebarSlot !== undefined && activeOccupant === undefined) {
     missing.push("sidebar.workspaces.directoryFlow");
   }
-  const shadowedByHigherPriority =
-    activeOccupant !== undefined
-    && typeof activeOccupant.priority === "number"
-    && activeOccupant.priority < DIRECTORY_FLOW_PRIORITY
-    && sidebarSlot?.occupants?.some((entry) => entry.priority === DIRECTORY_FLOW_PRIORITY && entry.active !== true) === true;
   if (
-    !shadowedByHigherPriority
-    && typeof ctx.slots.registerFactory === "function"
+    typeof ctx.slots.registerFactory === "function"
     && ctx.slots.snapshot("factory:directory.browser").length > 0
     && ctx.slots.snapshot("factory:directory.browser.web").length === 0
   ) {

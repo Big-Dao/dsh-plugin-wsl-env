@@ -658,12 +658,11 @@ export function installMessagesLocale(ctx: Context): void {
     if (!localeResolved) readMessagesLocale(settings);
     // The event name lives in the host's own `Events` augmentation, which this
     // plugin's typings do not carry; widen the registration. The harness emits
-    // `(namespace, revision)`; keep accepting an argument-less call in case a
-    // narrow fake or older host omits it.
-    (view.on as unknown as (event: string, listener: (ns?: unknown) => void) => unknown)(
+    // `(namespace, revision)`.
+    (view.on as unknown as (event: string, listener: (ns: unknown) => void) => unknown)(
       "settings/document-updated",
-      (ns?: unknown) => {
-        if (ns !== undefined && ns !== "locale") return;
+      (ns: unknown) => {
+        if (ns !== "locale") return;
         // Our own describe emits while it is already computing the fresh row.
         if (localeReading) return;
         queueMessagesLocaleRead(settings);

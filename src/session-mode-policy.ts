@@ -49,7 +49,7 @@ export interface WorkspaceModeDecision {
 type CwdKind = "wsl-unc" | "wsl-unc-windows-access" | "wsl-b" | "windows" | "windows-wsl-approved" | "unknown";
 type CurrentMode = "wsl-a" | "wsl-b" | "host" | "other" | "unknown";
 
-const B_PLACEHOLDER_RE = /(?:^|\\)(?:remote-workspaces|data\\client-ui-exec-host\\workspaces)\\[0-9a-f]{16}\\[^\\]+/iu;
+const B_PLACEHOLDER_RE = /(?:^|\\)data\\client-ui-exec-host\\workspaces\\[0-9a-f]{16}\\[^\\]+/iu;
 
 function comparablePath(value: string): string {
   return value.trim().replace(/\//g, "\\").replace(/\\+$/u, "").toLowerCase();

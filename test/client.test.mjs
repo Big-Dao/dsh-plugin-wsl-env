@@ -636,7 +636,7 @@ test("apply occupies the panel, the dock warnings, the mode marks, and the overl
   assert.equal(byName("conversation.hero.workspace.mark")?.id, "wsl-env.workspace-mode");
   assert.equal(byName("conversation.hero.workspace.mark")?.order, 80);
   assert.ok(!specs.some((spec) => spec.id === "wsl-remote-workspace-entry" || spec.key === "wsl-remote-workspace-entry"),
-    "the plugin entry stays hidden until the old official Execution Host bundle is present");
+    "the retired legacy remote-workspace entry is never registered");
   assert.equal(byName("shell.overlay")?.id, "wsl-access-choice");
   assert.equal(byName("shell.overlay")?.order, 100);
   const tail = specs.find((spec) => spec.name === "conversation.chat.turnTail");
@@ -646,25 +646,6 @@ test("apply occupies the panel, the dock warnings, the mode marks, and the overl
     specs.filter((spec) => spec.name === "shell.overlay").map((spec) => [spec.id, spec.order]),
     [["wsl-access-choice", 100], ["wsl-preset-consent", 110]],
   );
-});
-
-test("the official remote-workspace entry replaces the plugin entry only when createWorkspace exists", () => {
-  const { module: client } = loadClient();
-  const official = makeCtx({
-    services: { "remote:execHostOption": { createWorkspace: async () => ({ ok: true }) } },
-  });
-  client.apply(official.ctx);
-  /** @param {{ spec: any }} entry */
-  const idOf = (entry) => entry.spec.id ?? entry.spec.key;
-  assert.ok(official.registrations.some((entry) => idOf(entry) === "wsl-env"), "the WSL panel remains");
-  assert.ok(!official.registrations.some((entry) => idOf(entry) === "wsl-remote-workspace-entry"), "both plugin entry seats withdraw");
-
-  const older = makeCtx({
-    services: { "remote:execHostOption": { list: async () => ({ ok: true, value: [] }) } },
-  });
-  client.apply(older.ctx);
-  assert.equal(older.registrations.filter((entry) => idOf(entry) === "wsl-remote-workspace-entry").length, 2,
-    "an older execHostOption without createWorkspace keeps the plugin fallback");
 });
 
 test("adding a WSL UNC workspace is converted to a Layer B placeholder", async () => {
@@ -862,95 +843,6 @@ test("a lowercase WSL UNC distro is converted and the client sends the original 
   const entry = requests.find((request) => request.url === "/api/wsl-env/remote-workspaces");
   assert.ok(entry !== undefined, "the placeholder route is called for a lowercase distro");
   assert.deepEqual(JSON.parse(entry.init.body), { host: "wsl-ubuntu", remoteCwd: "/home/you/proj" }, "the client sends the UNC's original distro");
-});
-
-test("the remote-workspace distro dropdown paints its options with the app palette", async () => {
-  const { module: client, sandbox } = loadClient();
-  sandbox.fetch = async (/** @type {string} */ url) => {
-    if (url === "/api/wsl-env/status") {
-      return new Response(JSON.stringify({ distros: ["Ubuntu", "Debian"] }), { status: 200, headers: { "content-type": "application/json" } });
-    }
-    return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
-  };
-  const harness = makeCtx({ services: { "remote:execHostOption": {} } });
-  client.apply(harness.ctx);
-  const entry = harness.registrations.find((candidate) => candidate.spec.name === "main" && candidate.spec.key === "wsl-remote-workspace-entry");
-  assert.ok(entry !== undefined, "the fallback remote-workspace page registers");
-  const element = entry.render({});
-  assert.equal(typeof element?.type, "function");
-  const mounted = mountComponent(element.type, element.props);
-  try {
-    await mounted.settle(20);
-    const select = findElement(mounted.current(), (/** @type {any} */ candidate) => candidate?.type === "select");
-    assert.ok(select !== undefined, "the installed distro list renders a select");
-    assert.deepEqual(texts(select), ["Ubuntu", "Debian"]);
-    const options = /** @type {any[]} */ (select.props.children).flat(Infinity).filter((/** @type {any} */ option) => option?.type === "option");
-    assert.equal(options.length, 2);
-    for (const option of options) {
-      assert.equal(option.props.style.color, "var(--dsw-alias-label-primary, CanvasText)");
-      assert.equal(option.props.style.backgroundColor, "var(--dsw-alias-bg-base, Canvas)");
-    }
-    const note = findElement(mounted.current(), (/** @type {any} */ candidate) => candidate?.props?.role === "note");
-    assert.ok(note !== undefined, "the remote-workspace page renders its note");
-    assert.equal(note.props.style.whiteSpace, "pre-line", "the note keeps its intentional paragraph break");
-    assert.match(String(note.props.children), /\n本插件（WSL 桥，dsh-plugin-wsl-env）/u);
-  } finally {
-    mounted.unmount();
-  }
-});
-
-test("the remote-workspace wizard shows runtime installation progress while preparing a distro", async () => {
-  const { module: client, sandbox } = loadClient();
-  /** @type {(response: Response) => void} */
-  let releasePrepare = () => {};
-  const prepareResponse = new Promise((resolve) => { releasePrepare = resolve; });
-  /** @type {Array<{ url: string, init: any }>} */
-  const requests = [];
-  sandbox.fetch = async (/** @type {string} */ url, /** @type {any} */ init = {}) => {
-    requests.push({ url, init });
-    if (url === "/api/wsl-env/status") {
-      return new Response(JSON.stringify({ distros: ["Debian"] }), { status: 200, headers: { "content-type": "application/json" } });
-    }
-    if (url === "/api/wsl-env/remote-workspaces/runtime") {
-      return new Response(JSON.stringify({ runtime: [{ distro: "Debian", phase: "downloading", loadedBytes: 5 * 1048576, totalBytes: 10 * 1048576 }] }), { status: 200, headers: { "content-type": "application/json" } });
-    }
-    if (url === "/api/wsl-env/remote-workspaces/prepare") return prepareResponse;
-    return new Response(JSON.stringify({ error: "unexpected request" }), { status: 500, headers: { "content-type": "application/json" } });
-  };
-  const harness = makeCtx({ services: { "remote:execHostOption": {} } });
-  client.apply(harness.ctx);
-  const entry = harness.registrations.find((candidate) => candidate.spec.name === "main" && candidate.spec.key === "wsl-remote-workspace-entry");
-  assert.ok(entry !== undefined, "the fallback remote-workspace page registers");
-  const element = entry.render({});
-  assert.equal(typeof element?.type, "function");
-  const mounted = mountComponent(element.type, element.props);
-  try {
-    await mounted.settle(20);
-    const input = findElement(mounted.current(), (/** @type {any} */ candidate) => candidate?.type === "input");
-    assert.ok(input !== undefined, "the project directory input renders");
-    input.props.onChange({ target: { value: "/home/andy/projects" } });
-    await mounted.settle(20);
-    click(mounted.current(), "创建并添加工作区");
-    let shown = "";
-    for (let round = 0; round < 20; round += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await mounted.settle(20);
-      shown = texts(mounted.current()).join("\n");
-      if (shown.includes("5.0 / 10.0 MB")) break;
-    }
-    assert.match(shown, /正在准备 WSL 运行环境/u);
-    assert.match(shown, /正在准备 WSL 运行环境下载/u);
-    assert.match(shown, /5\.0 \/ 10\.0 MB \(50%\)/u);
-    const prepare = requests.find((request) => request.url === "/api/wsl-env/remote-workspaces/prepare");
-    assert.ok(prepare !== undefined, "the wizard prepares the runtime before creating a workspace");
-    assert.equal(prepare.init.method, "POST");
-    assert.deepEqual(JSON.parse(prepare.init.body), { host: "wsl-Debian" });
-    assert.equal(requests.some((request) => request.url === "/api/wsl-env/remote-workspaces"), false, "no placeholder is created before runtime preparation succeeds");
-    releasePrepare(new Response(JSON.stringify({ error: "stop after progress" }), { status: 500, headers: { "content-type": "application/json" } }));
-    await mounted.settle(20);
-  } finally {
-    mounted.unmount();
-  }
 });
 
 test("the session-header menu posts a WSL workspace to the route the host registers", async () => {
@@ -2430,8 +2322,8 @@ test("the onboarding guide points at the default WSL workspace flow without inte
   assert.match(zhStep3, /WSL/u, "the Chinese guide names WSL");
   assert.doesNotMatch(enStep3, /Layer [AB]/u, "the English guide drops Layer A/B jargon");
   assert.doesNotMatch(zhStep3, /Layer [AB]/u, "the Chinese guide drops Layer A/B jargon");
-  assert.doesNotMatch(enStep3, /Remote WSL/u, "the English guide no longer sends users to the fallback wizard");
-  assert.doesNotMatch(zhStep3, /Remote WSL/u, "the Chinese guide no longer sends users to the fallback wizard");
+  assert.doesNotMatch(enStep3, /Remote WSL/u, "the English guide no longer mentions the removed legacy wizard");
+  assert.doesNotMatch(zhStep3, /Remote WSL/u, "the Chinese guide no longer mentions the removed legacy wizard");
 });
 
 test("the onboarding guide only ever copies the narrow bubblewrap install, never the full repair", () => {
@@ -2451,7 +2343,7 @@ test("the onboarding guide only ever copies the narrow bubblewrap install, never
   assert.deepEqual([...new Set(copied)], [narrow], "every copy button next to the second step copies the narrow install");
 });
 
-test("the exec-host refusal points at Add workspace instead of the hidden fallback page", () => {
+test("the exec-host refusal points at Add workspace", () => {
   const enDenied = en["preset.execHostUncDenied"];
   const zhDenied = zh["preset.execHostUncDenied"];
   assert.ok(enDenied !== undefined, "the English refusal exists");
@@ -2462,8 +2354,8 @@ test("the exec-host refusal points at Add workspace instead of the hidden fallba
   assert.match(zhDenied, /标准模式（WSL 旧版）/u, "the Chinese refusal keeps the legacy alternative");
   assert.doesNotMatch(enDenied, /Layer [AB]/u, "the English refusal drops Layer A/B jargon");
   assert.doesNotMatch(zhDenied, /Layer [AB]/u, "the Chinese refusal drops Layer A/B jargon");
-  assert.doesNotMatch(enDenied, /Remote WSL/u, "the English refusal no longer points at the hidden fallback page");
-  assert.doesNotMatch(zhDenied, /远程 WSL/u, "the Chinese refusal no longer points at the hidden fallback page");
+  assert.doesNotMatch(enDenied, /Remote WSL/u, "the English refusal does not mention the removed legacy page");
+  assert.doesNotMatch(zhDenied, /远程 WSL/u, "the Chinese refusal does not mention the removed legacy page");
   assert.doesNotMatch(enDenied, /experimental/iu, "the English refusal no longer calls the flow experimental");
   assert.doesNotMatch(zhDenied, /实验/u, "the Chinese refusal no longer calls the flow experimental");
 });
@@ -2580,7 +2472,7 @@ test("panel gates 1-click bubblewrap install and system fixes behind inline conf
   panel.unmount();
 });
 
-test("directory-flow wiring registers directory.browser and occupies all four slots at priority 100", () => {
+test("directory-flow wiring registers directory.browser and occupies all four slots", () => {
   const { module: client } = loadClient();
   const harness = makeCtx({ registerFactory: true });
   client.apply(harness.ctx);
@@ -2593,12 +2485,12 @@ test("directory-flow wiring registers directory.browser and occupies all four sl
     .map((entry) => entry.spec)
     .filter((spec) => String(spec.name).endsWith(".directoryFlow"));
   assert.deepEqual(
-    flowSpecs.map((spec) => [spec.name, spec.priority]),
+    flowSpecs.map((spec) => spec.name),
     [
-      ["conversation.hero.workspace.directoryFlow", 100],
-      ["sidebar.workspaces.directoryFlow", 100],
-      ["workspace.picker.directoryFlow", 100],
-      ["workspace.dialogs.directoryFlow", 100],
+      "conversation.hero.workspace.directoryFlow",
+      "sidebar.workspaces.directoryFlow",
+      "workspace.picker.directoryFlow",
+      "workspace.dialogs.directoryFlow",
     ],
   );
 
@@ -2659,7 +2551,6 @@ test("directory-flow wiring tolerates an existing directory.browser factory and 
     .map((entry) => entry.spec)
     .filter((spec) => String(spec.name).endsWith(".directoryFlow"));
   assert.equal(flowSpecs.length, 4);
-  assert.ok(flowSpecs.every((spec) => spec.priority === 100));
 
   const broken = makeCtx({
     registerFactory: () => {
@@ -2735,165 +2626,8 @@ test("panel surfaces an explicit alert when directory-picker frontend wiring is 
   assert.ok(missingFactoryAlert !== null);
   assert.match(missingFactoryAlert, /factory:directory\.browser\.web/);
 
-  assert.equal(
-    await renderPanelAlerts({
-      registerFactory: true,
-      slotSnapshot: (root) => {
-        if (root === "sidebar.workspaces.directoryFlow") {
-          return [{ name: root, occupants: [{ priority: 0, active: true }, { priority: 100, active: false }] }];
-        }
-        if (root === "factory:directory.browser") return [{ name: "directory.browser" }];
-        return [];
-      },
-    }),
-    null,
-    "0.2.3-alpha.3 priority-0 direct occupant suppresses false-positive factory:directory.browser.web alert",
-  );
 });
 
-
-test("wizard journey matrix picks the workspace belonging to the selected distro", async () => {
-  const NATIVE = "/home/andy/tests/sth";
-  const PLACEHOLDERS = {
-    "wsl-FedoraLinux-44": "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\55739139df794530\\sth",
-    "wsl-openSUSE-Tumbleweed": "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\753228fccd3dd614\\sth",
-  };
-  const HOST_BY_PLACEHOLDER = new Map(Object.entries(PLACEHOLDERS).map(([host, path]) => [path.toLowerCase(), host]));
-  const hostOfPlaceholder = (/** @type {unknown} */ path) => typeof path === "string" ? HOST_BY_PLACEHOLDER.get(path.toLowerCase()) : undefined;
-  const markerHostOfItem = (/** @type {any} */ item) => {
-    if (typeof item?.remoteHost === "string") return item.remoteHost;
-    return hostOfPlaceholder(item?.localPath) ?? hostOfPlaceholder(item?.path);
-  };
-  const scenarios = [
-    {
-      name: "creates a new workspace instead of reusing another distro's same-path workspace",
-      existing: [{ workspaceId: "ws-fedora", path: NATIVE, localPath: PLACEHOLDERS["wsl-FedoraLinux-44"], remoteHost: "wsl-FedoraLinux-44" }],
-      expectReuse: undefined,
-    },
-    {
-      name: "reuses a same-host displayed workspace with matching remoteHost",
-      existing: [{ workspaceId: "ws-suse", path: NATIVE, localPath: PLACEHOLDERS["wsl-openSUSE-Tumbleweed"], remoteHost: "wsl-openSUSE-Tumbleweed" }],
-      expectReuse: "ws-suse",
-    },
-    {
-      name: "reuses a same-host raw placeholder workspace",
-      existing: [{ workspaceId: "ws-raw", path: PLACEHOLDERS["wsl-openSUSE-Tumbleweed"] }],
-      expectReuse: "ws-raw",
-    },
-    {
-      name: "does not reuse a displayed path that carries no host metadata",
-      existing: [{ workspaceId: "ws-legacy", path: NATIVE }],
-      expectReuse: undefined,
-    },
-    {
-      name: "does not reuse ambiguous same-host displayed workspaces",
-      existing: [
-        { workspaceId: "ws-a", path: NATIVE, localPath: "C:\\a", remoteHost: "wsl-openSUSE-Tumbleweed" },
-        { workspaceId: "ws-b", path: NATIVE, localPath: "C:\\b", remoteHost: "wsl-openSUSE-Tumbleweed" },
-      ],
-      expectReuse: undefined,
-    },
-  ];
-  for (const scenario of scenarios) {
-    const { module: client, sandbox } = loadClient();
-    const items = scenario.existing.map((item) => ({ ...item }));
-    /** @type {string[]} */
-    const createdPaths = [];
-    /** @type {string[]} */
-    const archived = [];
-    /** @type {Array<{ workspaceId: string, agentPreset?: string }>} */
-    const createdSessions = [];
-    const markerHost = new Map(scenario.existing.map((item) => [item.workspaceId, markerHostOfItem(item)]));
-    /** @type {string | undefined} */
-    let activeSessionWorkspace;
-    /** @type {string | undefined} */
-    let selectedHost;
-    /** @type {Array<{ url: string, init: any }>} */
-    const requests = [];
-    sandbox.fetch = async (/** @type {string} */ url, /** @type {any} */ init = {}) => {
-      requests.push({ url, init });
-      const json = (/** @type {unknown} */ body, /** @type {number} */ status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-      const body = typeof init.body === "string" ? JSON.parse(init.body) : {};
-      if (url === "/api/wsl-env/status") return json({ distros: ["FedoraLinux-44", "openSUSE-Tumbleweed"] });
-      if (url === "/api/wsl-env/remote-workspaces/runtime") return json({ runtime: [] });
-      if (url === "/api/wsl-env/remote-workspaces/prepare") return json({ ok: true });
-      if (url === "/api/wsl-env/remote-workspaces") {
-        selectedHost = body.host;
-        return json({ path: PLACEHOLDERS[/** @type {keyof typeof PLACEHOLDERS} */ (body.host)], remoteCwd: body.remoteCwd, created: true }, 201);
-      }
-      if (url === "/api/wsl-env/remote-workspaces/bind") {
-        const recorded = activeSessionWorkspace === undefined ? undefined : markerHost.get(activeSessionWorkspace);
-        if (recorded !== body.host) return json({ error: `WSL_WORKSPACE_DISTRO_MISMATCH: execution host ${JSON.stringify(body.host)} does not match remote-workspace marker host ${JSON.stringify(recorded)}` }, 409);
-        return json({ ok: true });
-      }
-      return json({ error: `unexpected request ${url}` }, 500);
-    };
-    const workspaces = {
-      list: { getSnapshot: () => ({ items }), subscribe: () => () => {} },
-      create: async (/** @type {{ path: string }} */ input) => {
-        createdPaths.push(input.path);
-        const workspaceId = `ws-created-${createdPaths.length}`;
-        markerHost.set(workspaceId, hostOfPlaceholder(input.path));
-        items.push({ workspaceId, path: input.path });
-        return { workspaceId };
-      },
-      delete: async (/** @type {string} */ id) => { archived.push(`delete:${id}`); return true; },
-      archiveSession: async (/** @type {string} */ id) => { archived.push(`archive:${id}`); },
-    };
-    const sessions = {
-      create: async (/** @type {{ workspaceId: string, agentPreset?: string }} */ input) => {
-        createdSessions.push(input);
-        activeSessionWorkspace = input.workspaceId;
-        return "s-new";
-      },
-    };
-    const harness = makeCtx({ services: { "remote:execHostOption": {}, workspaces, sessions } });
-    client.apply(harness.ctx);
-    const entry = harness.registrations.find((candidate) => candidate.spec.name === "main" && candidate.spec.key === "wsl-remote-workspace-entry");
-    assert.ok(entry !== undefined, `${scenario.name}: fallback wizard registered`);
-    const element = entry.render({});
-    assert.equal(typeof element?.type, "function");
-    const mounted = mountComponent(element.type, element.props);
-    try {
-      await mounted.settle(30);
-      const select = findElement(mounted.current(), (/** @type {any} */ candidate) => candidate?.type === "select");
-      assert.ok(select !== undefined, `${scenario.name}: distro select renders`);
-      select.props.onChange({ target: { value: "openSUSE-Tumbleweed" } });
-      await mounted.settle(30);
-      const input = findElement(mounted.current(), (/** @type {any} */ candidate) => candidate?.type === "input");
-      assert.ok(input !== undefined, `${scenario.name}: cwd input renders`);
-      input.props.onChange({ target: { value: NATIVE } });
-      await mounted.settle(30);
-      click(mounted.current(), "创建并添加工作区");
-      let shown = "";
-      for (let round = 0; round < 40; round += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        await mounted.settle(30);
-        shown = texts(mounted.current()).join("\n");
-        if (shown.includes("工作区和远程会话已创建") || shown.includes("WSL_WORKSPACE_DISTRO_MISMATCH")) break;
-      }
-      assert.doesNotMatch(shown, /WSL_WORKSPACE_DISTRO_MISMATCH/u, `${scenario.name}: no host mismatch`);
-      assert.match(shown, /工作区和远程会话已创建/u, `${scenario.name}: creation completes`);
-      assert.equal(createdSessions.length, 1, `${scenario.name}: one session created`);
-      assert.equal(createdSessions[0]?.agentPreset, "wsl-exec-host");
-      const bind = requests.find((request) => request.url === "/api/wsl-env/remote-workspaces/bind");
-      assert.ok(bind !== undefined, `${scenario.name}: bind request sent`);
-      const bindBody = JSON.parse(bind.init.body);
-      assert.deepEqual([bindBody.host, bindBody.remoteCwd], ["wsl-openSUSE-Tumbleweed", NATIVE]);
-      if (scenario.expectReuse === undefined) {
-        assert.deepEqual(createdPaths, [PLACEHOLDERS["wsl-openSUSE-Tumbleweed"]], `${scenario.name}: creates the openSUSE placeholder workspace`);
-        assert.equal(createdSessions[0]?.workspaceId, "ws-created-1");
-      } else {
-        assert.deepEqual(createdPaths, [], `${scenario.name}: reuses without creating`);
-        assert.equal(createdSessions[0]?.workspaceId, scenario.expectReuse);
-      }
-      assert.deepEqual(archived, [], `${scenario.name}: successful run does not roll back`);
-      assert.equal(selectedHost, "wsl-openSUSE-Tumbleweed");
-    } finally {
-      mounted.unmount();
-    }
-  }
-});
 
 test("session-header VS Code menu appears for Layer B placeholders and posts the placeholder path", async () => {
   const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";

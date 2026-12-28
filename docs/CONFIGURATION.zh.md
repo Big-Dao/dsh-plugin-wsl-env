@@ -32,21 +32,15 @@ provider。doctor 的 `config.preset-trap` 只报告前者。
 
 Layer B 现在是 WSL 工作区的默认模式，仍依赖官方 Execution Host bundle
 `@deepseek-ai/dsh-client-ui-exec-host`：插件不再重复插入官方通用行
-`exec-host`、`tool-exec-host` 或 `exec-host-policy`，只提供 WSL transport、
-`environment-wsl-config`、占位路由与守卫等 WSL 特有部分。启用新版官方 bundle
-时，官方的远程工作区入口负责创建占位和会话，插件的
-「远程 WSL（实验）」入口自动隐藏；启用历史的 0.3.0-rc.4 官方 bundle 时，
-该 bundle 的 `execHostOption` 没有 `createWorkspace`，插件入口作为兼容回退出现。
-未启用官方 bundle 时新 WSL 工作区保持 Layer A，自动迁移不运行；旧 Layer A 会话与
+`exec-host` 或 `exec-host-policy`，只提供 WSL transport、
+`environment-wsl-config`、占位路由等 WSL 特有部分。启用官方 bundle
+时，官方的远程工作区入口负责创建占位和会话。未启用官方 bundle 时新 WSL 工作区保持 Layer A，自动迁移不运行；旧 Layer A 会话与
 打开时修复到 A 的 pre-WSL `standard` 会话继续使用 WSL-ENV 接口（Layer A），B 占位
 目标因缺少官方 bundle 不可用。`wsl-workspace-migration` 行仍会挂载：状态路由返回
 `officialBundleAvailable: false`，面板显示启用官方 bundle 的引导，已迁移工作区仍可
 回滚，CLI 队列中的 rollback 请求仍会被消费，retry 请求保留在队列中等待 bundle 可用。
 `environment-wsl-config` 行照常启用，但在 `execHosts`
-出现之前保持休眠，因此不会阻塞插件启用或升级。若插件仍是 0.40.0 时就已启用
-官方 bundle，历史的 0.3.0-rc.4 更新器可能因两版同名的 `exec-host` /
-`tool-exec-host` 行而报 `bundle-in-use`、拒绝移除 0.40.0（2026-12-17 观测）：先停用官方
-bundle，完成更新后再重新启用。普通新会话默认不会出现全局 host 下拉。
+出现之前保持休眠，因此不会阻塞插件启用或升级。普通新会话默认不会出现全局 host 下拉。
 
 客户端会包装 `workspaces.create`：在默认的 `b` 模式下，通过常规「添加工作区」加入的
 WSL 目录会直接创建为 Layer B 占位工作区；符合条件的旧 Layer A 工作区在首次启动时
@@ -60,8 +54,8 @@ journal、CLI 与回滚见 [Layer B 迁移](MIGRATION.zh.md#layer-b-迁移)。
 把 WSL 发行版接入官方 `ctx.execHosts` 轴。必须先把
 `@deepseek-ai/dsh-client-ui-exec-host` 加入 profile `package.json` 的
 `dsh.profile.bundles`：该官方 bundle 提供 `exec-host` 注册表、SSH 发现以及
-`tool-exec-host`（旧版）或 `exec-host-policy`（新版）路由；插件只补充
-`environment-wsl-config` / `exec-host-workspace-guard` 等 WSL 行，不再重复插入
+`exec-host-policy` 路由；插件只补充
+`environment-wsl-config` 等 WSL 行，不再重复插入
 这些通用行。发行版需要 `bubblewrap`；没有兼容 Node 时，provider 会按上游固定
 release 安装 Node 24.22.3 到 `~/.cache/dsh-wsl/environment/node/`；设置
 `bootstrapNode: false` 可禁用该行为。引导会在发行版内探测 `uname -m` 与 libc：
@@ -105,15 +99,7 @@ Electron 模式用官方 Linux Electron 的 `ELECTRON_RUN_AS_NODE=1` 运行 daem
 无法识别的包管理器会返回明确的失败信息。该模式只在需要跨 Electron/node:v8 的 rc.4
 Desktop 上 opt-in。
 
-远程 WSL 向导的“浏览…”只在发行版内执行一次轻量的 `wsl.exe find` 目录枚举，
-不打开 execution-host 连接，因此首次浏览不会触发 Linux Electron 的下载/安装，
-也就不会被 30 秒浏览超时中断。点击“创建并添加工作区”时会先按所选发行版准备
-WSL 运行环境，并在向导内显示阶段与下载字节/百分比进度；准备失败时不创建占位。
-该枚举使用 `wsl-remote-workspaces` 行的 `wslPath`（默认 `wsl.exe`）；如覆盖了
-`environment-wsl-config.wslPath`，请同步设置它。
-
-`tool-exec-host` 默认 `allowHostSwitch: false`：由人在 New Session 里选 WSL 主机，
-模型把它当作唯一机器；只有声明支持 execution host 的工具会走该主机，具体清单与本插件桥接/仅本地工具（`document_*`、`present`、`lsp`、`load_workspace_dependencies` 等）见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。它与
+`exec-host-policy` 把人在 New Session 里选中的 WSL 主机固定为会话的唯一机器；只有声明支持 execution host 的工具会走该主机，具体清单与本插件桥接/仅本地工具（`document_*`、`present`、`lsp`、`load_workspace_dependencies` 等）见 [EXEC-HOST-TOOLS.zh.md](EXEC-HOST-TOOLS.zh.md)。它与
 `preset-wsl` 的 shell/fs takeover 是两条独立路径：前者服务宿主感知工具，后者继续
 为整个 WSL 会话提供 shell、文件、搜索、终端等完整表面。两者可以同时存在，但
 Session 的工作区仍须是 `\\wsl.localhost\<distro>\...` 路径，`preset-wsl` 才会选中
@@ -122,15 +108,11 @@ Session 的工作区仍须是 `\\wsl.localhost\<distro>\...` 路径，`preset-ws
 Layer B 只接受 WSL 原生目录：显式 `environment-wsl` 的 `cwd` 与
 `workspaceRoot` 可用发行版内 Linux 绝对路径或同发行版 WSL UNC；Windows 盘路径、
 跨发行版 UNC 和 `/mnt/<drive>` 会在创建 transport 时被拒绝，同发行版 UNC 会
-归一化回 Linux 路径。示例同时挂载 `exec-host-workspace-guard`，在
-`toolExecHosts.set()` 记录选择前拒绝 Windows 工作区、`/mnt/<drive>`、跨发行版
-以及非 POSIX 的远端 cwd；`wsl_doctor` 也会以 `exec-host.workspace` 报告同样的
-不匹配。收敛目标与阶段见仓库内的 Layer B 计划
+归一化回 Linux 路径。收敛目标与阶段见仓库内的 Layer B 计划
 `docs/superpowers/plans/2026-12-20-layer-b-convergence.zh.md`（不随 npm 包分发）。
 `file-reference-wsl` 也读取同名的 `remoteWorkspaceStore`，使远程占位工作区的
 `@` 文件引用通过根 `ctx.fs` 的远程索引取数；空配置现在指向与官方
 `client-ui-exec-host.workspaces` 相同的 `$DSH_HOME/data/client-ui-exec-host/workspaces`。
-已登记在旧 `$DSH_HOME/remote-workspaces` 下的占位仍可读取，保持向后兼容。
 `wsl-shell-env` 的同名键也会从占位 marker 推导发行版，为远程会话提供
 `DSH_WSL_DISTRO` / home / shell / ports 等环境事实。
 `wsl-preflight` 读取同名键，对远程占位会话执行与 WSL UNC 会话相同的
@@ -138,7 +120,6 @@ bwrap / session-sandbox 启动前检查。
 `wsl-cwd-prompt` 读取同名键，把远程会话的模型上下文 cwd/策略根显示为
 marker 指定的远端 POSIX 路径。
 `wsl-open-in-app` 读取同名键，把远程占位路径映射为对应的 Remote-WSL 编辑器 URI。
-`exec-host-workspace-guard`（`exec-host-wsl` 示例中的可选行）也读取同名键：配置后允许 rc.4 旧 host 选择器绑定到 host 与 cwd 都匹配的远程占位 marker；普通 Windows 工作区仍拒绝。
 
 在下表中，**shipped** 表示该值在随包行中被显式设置。
 其他值是 schema 默认值。省略的键使用 schema 默认值。
@@ -269,7 +250,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `socketIsolation` | `off`（shipped） | 路由根平面按策略创建的受限 resident 使用同一 socket 姿态。见 [Socket isolation](#socket-isolation)。 |
 | `restrictToDistro` | `true`（shipped） | `distro` 被固定时，拒绝属于其他发行版共享的路径。 |
 | `watchMaxDepth` | `0`（shipped） | 监视整棵树。正值深度使用有界轮询。 |
-| `remoteWorkspaceStore` | `''` | 远程工作区占位 store；空值使用与官方一致的 `$DSH_HOME/data/client-ui-exec-host/workspaces`（未设 DSH_HOME 时为 `~/.dsh/data/client-ui-exec-host/workspaces`），显式路径可覆盖。旧插件的 `$DSH_HOME/remote-workspaces` 作为只读兼容回退仍会被识别，使已登记工作区继续可用。根 `ctx.fs` 对其中占位路径的 stat/lstat/list/读取改走 WSL execution host，写操作拒绝，watch 使用有界轮询；普通本地路径与 WSL UNC 不受影响。 |
+| `remoteWorkspaceStore` | `''` | 远程工作区占位 store；空值使用与官方一致的 `$DSH_HOME/data/client-ui-exec-host/workspaces`（未设 DSH_HOME 时为 `~/.dsh/data/client-ui-exec-host/workspaces`），显式路径可覆盖。根 `ctx.fs` 对其中占位路径的 stat/lstat/list/读取改走 WSL execution host，写操作拒绝，watch 使用有界轮询；普通本地路径与 WSL UNC 不受影响。 |
 | `distroCwd` | `''` | 默认发行版工作目录；空则使用发行版用户家目录。 |
 | `cwd` | `process.cwd()` | 宿主文件系统后端的工作目录。 |
 | `diffBasisMaxBytes` | `10485760` | 宿主与被路由后端共享的覆盖写入 diff 上限。 |
@@ -312,7 +293,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `wsl-workspace-migration` | `autoMigrate` | `true`（shipped） | 首次启动时自动批量迁移旧 Layer A 工作区；设为 false 只关闭自动批量迁移，新工作区仍创建为 Layer B。该行在官方 bundle 缺失时仍挂载，以保留状态、回滚与请求队列服务。 |
 | | `defaultMode` | `b`（shipped） | `b` 为默认；`a` 是操作员紧急回退，禁用透明转 Layer B 与自动迁移。 |
 | | `remoteWorkspaceStore` | `''`（shipped） | 与 `fs-routing` / `subprocess-wsl` 使用同一官方远程工作区占位仓库路径。 |
-| `wsl-session-modes` | `repairLegacySessions` | `true`（shipped） | 打开/解析会话时按 cwd 修复不合法模式；判断使用会话当前有效/记录的 preset（projection、`presetForSession`、header 或默认 preset），不只看 header 是否为 `standard`；目标按 cwd 决定，完整判定表见 [MIGRATION.zh.md](MIGRATION.zh.md#layer-b-迁移)。`windowsWorkspaces`/`wslWindowsWorkspaces` 批准的路径保留既有 host/A 会话，但显式 B 会话会被按路径修复（分别到宿主 preset / A）。修复追加一次 `agent-preset/selected`，不重写 header（pre-WSL `standard` 保持 `standard`），会话 ID、标题与历史保留；合法 A/B 会话（即使与工作区类型不匹配）不转换。`false` 同时关闭自动修复与显式修复 POST（`AUTO_REPAIR_DISABLED`），会话保持当前模式并显示待修复/自动关闭提示。运行中 turn、目标不可用与自定义/其他 preset 不自动改写。B 占位识别按路径后缀布局 `...\data\client-ui-exec-host\workspaces\<16-hex>\<name>` 或 `...\remote-workspaces\<16-hex>\<name>`（与实际根目录无关）；不在该布局的自定义 `remoteWorkspaceStore` 不在契约内。该行同时提供 `sessionModes` 服务与 `session.mode-seam` doctor 行。 |
+| `wsl-session-modes` | `repairLegacySessions` | `true`（shipped） | 打开/解析会话时按 cwd 修复不合法模式；判断使用会话当前有效/记录的 preset（projection、`presetForSession`、header 或默认 preset），不只看 header 是否为 `standard`；目标按 cwd 决定，完整判定表见 [MIGRATION.zh.md](MIGRATION.zh.md#layer-b-迁移)。`windowsWorkspaces`/`wslWindowsWorkspaces` 批准的路径保留既有 host/A 会话，但显式 B 会话会被按路径修复（分别到宿主 preset / A）。修复追加一次 `agent-preset/selected`，不重写 header（pre-WSL `standard` 保持 `standard`），会话 ID、标题与历史保留；合法 A/B 会话（即使与工作区类型不匹配）不转换。`false` 同时关闭自动修复与显式修复 POST（`AUTO_REPAIR_DISABLED`），会话保持当前模式并显示待修复/自动关闭提示。运行中 turn、目标不可用与自定义/其他 preset 不自动改写。B 占位识别按路径后缀布局 `...\data\client-ui-exec-host\workspaces\<16-hex>\<name>`（与实际根目录无关）；不在该布局的自定义 `remoteWorkspaceStore` 不在契约内。该行同时提供 `sessionModes` 服务与 `session.mode-seam` doctor 行。 |
 | `auto-preset` | `preset` | `wsl` | 会话工作区位于发行版内时绑定的 preset。只有合规的发行版目录，或用户在客户端醒目的同意对话框中明确批准的 Windows 原生目录，才可以使用它；未批准的路径即使注册表选中默认是 `wsl` 也会改用宿主 preset。显式选择的其他非 WSL preset 保持不变。 |
 | | `attempts` | `6` | 绑定 preset 的尝试次数。 |
 | | `retryMs` | `150` | 两次尝试之间的延迟，单位毫秒。 |

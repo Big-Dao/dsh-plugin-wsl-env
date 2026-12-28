@@ -115,7 +115,7 @@ export interface WslConfigDiscoveryController {
   readonly signal?: AbortSignal;
 }
 
-/** Runtime preparation interface shared with the Remote WSL wizard route. */
+/** Runtime preparation interface shared with the remote-workspace flow. */
 export interface WslEnvironmentRuntimeService {
   /**
    * Prepare and verify the daemon runtime for a distro. Progress is published

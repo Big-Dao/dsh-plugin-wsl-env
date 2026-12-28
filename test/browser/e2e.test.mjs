@@ -1074,7 +1074,7 @@ test("the browser Windows-access choice records the path and switches blank work
   try {
     await render(page, {
       slots: ["overlay"],
-      remoteEntry: true,
+      workspaceServices: true,
       sessions: { s1: { sessionId: "s1", cwd: WSL, blank: true } },
       workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w1", path: "C:\\Users\\you", sessionIds: [] }] },
     });
@@ -1710,7 +1710,7 @@ test("the browser creates a Layer B placeholder when a WSL folder is added throu
   try {
     await render(page, {
       slots: [],
-      remoteEntry: true,
+      workspaceServices: true,
       status: { distros: [], cached: [], running: [] },
     });
     const result = await createWorkspace(page, { path: WSL });
@@ -1732,7 +1732,7 @@ test("the browser keeps a non-WSL folder on the shipped workspaces.create path",
   try {
     await render(page, {
       slots: [],
-      remoteEntry: true,
+      workspaceServices: true,
       status: { distros: [], cached: [], running: [] },
     });
     const windowsPath = "C:\\Users\\you\\project";
@@ -1753,7 +1753,7 @@ test("the browser keeps a non-WSL folder on the shipped workspaces.create path",
 test("the browser keeps Layer A when the migration switch opts out or the official bundle is absent", async () => {
   const page = await open();
   try {
-    const base = { slots: [], remoteEntry: true, status: { distros: [], cached: [], running: [] } };
+    const base = { slots: [], workspaceServices: true, status: { distros: [], cached: [], running: [] } };
     await render(page, {
       ...base,
       migration: {
@@ -1789,7 +1789,7 @@ test("the browser does not install the conversion without the official exec host
   try {
     await render(page, {
       slots: [],
-      remoteEntry: true,
+      workspaceServices: true,
       execHostOption: "missing",
       status: { distros: [], cached: [], running: [] },
     });
@@ -1811,7 +1811,7 @@ test("the browser leaves workspaces.create untouched when the host cannot create
   try {
     await render(page, {
       slots: [],
-      remoteEntry: true,
+      workspaceServices: true,
       workspacesCreate: false,
       status: { distros: [], cached: [], running: [] },
     });
@@ -1859,7 +1859,7 @@ test("the browser conversion wrapper runs its guards and releases a no-op cleanu
 test("the browser falls back to Layer B when the migration status cannot be read", async () => {
   const page = await open();
   try {
-    const base = { slots: [], remoteEntry: true, status: { distros: [], cached: [], running: [] } };
+    const base = { slots: [], workspaceServices: true, status: { distros: [], cached: [], running: [] } };
     const cases = [
       { name: "network failure", scenario: { migrationFailure: "network" } },
       { name: "unparseable body", scenario: { migrationFailure: "invalid" } },
@@ -1883,7 +1883,7 @@ test("the browser falls back to Layer B when the migration status cannot be read
 test("the browser rejects the add when the Layer B placeholder cannot be placed", async () => {
   const page = await open();
   try {
-    const base = { slots: [], remoteEntry: true, status: { distros: [], cached: [], running: [] } };
+    const base = { slots: [], workspaceServices: true, status: { distros: [], cached: [], running: [] } };
     const cases = [
       { name: "route refusal", scenario: { remoteCreate: "refuse" }, message: "placing the remote workspace failed" },
       { name: "unparseable answer", scenario: { remoteCreate: "invalid" }, message: `could not create a WSL workspace for ${WSL}` },
@@ -2059,341 +2059,18 @@ test("the browser panel migrates a rolledBack workspace again", async () => {
   }
 });
 
-test("the remote WSL wizard browses, shows runtime progress, and creates a bound remote session", async () => {
-  const page = await open();
-  try {
-    await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
-      locale: "en",
-      status: { distros: ["Ubuntu", "Debian"], cached: [], running: [] },
-      browseRoot: "/home/you",
-      browseList: {
-        "/home/you": { path: "/home/you", directories: ["project", "other"] },
-        "/home/you/project": { path: "/home/you/project", directories: ["src", "docs"] },
-      },
-      remotePrepareDelayMs: 700,
-      runtime: [{ distro: "Debian", phase: "downloading", loadedBytes: 1048576, totalBytes: 4194304 }],
-    });
-
-    await page.getByText("Remote WSL workspace (experimental)", { exact: true }).waitFor({ state: "visible" });
-    const note = page.getByRole("note");
-    assert.equal(await note.evaluate((element) => /** @type {any} */ (globalThis).getComputedStyle(element).whiteSpace), "pre-line");
-    assert.match(await note.innerText(), /Note: DSH is refactoring the Remote Workspace feature set/);
-    assert.match(await note.innerText(), /This plugin \(WSL bridge/);
-
-    const distro = page.getByRole("combobox", { name: "WSL distro" });
-    await distro.waitFor({ state: "visible" });
-    assert.deepEqual(await distro.locator("option").allTextContents(), ["Ubuntu", "Debian"]);
-    await distro.selectOption("Debian");
-
-    const create = page.getByRole("button", { name: "Create and add workspace", exact: true });
-    assert.equal(await create.isDisabled(), true, "creation stays disabled until a directory is chosen");
-    await page.getByRole("button", { name: /Browse/ }).click();
-    const chooser = page.getByRole("group", { name: "Choose a WSL directory" });
-    await chooser.waitFor({ state: "visible" });
-    await chooser.getByText("/home/you", { exact: true }).waitFor({ state: "visible" });
-    await chooser.getByRole("button", { name: /project/u }).click();
-    await chooser.getByText("/home/you/project", { exact: true }).waitFor({ state: "visible" });
-    const cwdInput = page.getByPlaceholder("/home/you/project", { exact: true });
-    assert.equal(await page.getByRole("textbox", { name: "WSL project directory", exact: true }).count(), 1);
-    assert.equal(await page.getByRole("combobox", { name: "WSL distro", exact: true }).count(), 1);
-    assert.equal(await cwdInput.inputValue(), "/home/you/project");
-    assert.equal(await create.isDisabled(), false);
-
-    await create.click();
-    await page.getByText(/Preparing the WSL runtime download:\s+1\.0 \/ 4\.0 MB \(25%\)/u).waitFor({ state: "visible" });
-    await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
-
-    const recorded = await calls(page);
-    const browsePosts = recorded.fetches
-      .filter((entry) => entry.url === "/api/wsl-env/remote-workspaces/browse")
-      .map((entry) => JSON.parse(entry.body));
-    assert.deepEqual(browsePosts, [
-      { host: "wsl-Debian" },
-      { host: "wsl-Debian", path: "/home/you/project" },
-    ]);
-    const createPost = recorded.fetches.find((entry) => entry.url === "/api/wsl-env/remote-workspaces");
-    assert.equal(createPost?.method, "POST");
-    assert.deepEqual(JSON.parse(createPost?.body), { host: "wsl-Debian", remoteCwd: REMOTE_CWD });
-    const bindPost = recorded.fetches.find((entry) => entry.url === "/api/wsl-env/remote-workspaces/bind");
-    assert.equal(bindPost?.method, "POST");
-    assert.deepEqual(JSON.parse(bindPost?.body), {
-      sessionId: "s-remote-1",
-      host: "wsl-Debian",
-      remoteCwd: REMOTE_CWD,
-    });
-    assert.deepEqual(recorded.workspaceCreates, [REMOTE_PLACEHOLDER]);
-    assert.deepEqual(recorded.sessionCreates, [{ workspaceId: "w-remote-1", agentPreset: "wsl-exec-host" }]);
-    assert.deepEqual(recorded.openedSessions, ["s-remote-1"]);
-    assert.deepEqual(recorded.workspaceDeletes, []);
-  } finally {
-    await page.close();
-  }
-});
-
-test("the remote WSL wizard rolls a new workspace back when binding refuses", async () => {
-  const page = await open();
-  try {
-    await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
-      locale: "en",
-      status: { distros: ["Ubuntu"], cached: [], running: [] },
-      bindRefuse: true,
-    });
-    const input = page.getByPlaceholder("/home/you/project", { exact: true });
-    await input.waitFor({ state: "visible" });
-    await input.fill(REMOTE_CWD);
-    await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
-    const alert = page.getByRole("alert");
-    await alert.waitFor({ state: "visible" });
-    const message = await alert.innerText();
-    assert.match(message, /binding refused/);
-    assert.match(message, /The partial registration was rolled back; you can retry safely\./u);
-
-    const recorded = await calls(page);
-    assert.deepEqual(recorded.workspaceCreates, [REMOTE_PLACEHOLDER]);
-    assert.deepEqual(recorded.workspaceDeletes, ["w-remote-1"]);
-    assert.deepEqual(recorded.sessionCreates, [{ workspaceId: "w-remote-1", agentPreset: "wsl-exec-host" }]);
-    assert.deepEqual(recorded.openedSessions, []);
-    const workspaces = await page.evaluate(() => /** @type {any} */ (globalThis).__E2E__.getServices().workspaces.list.getSnapshot());
-    assert.equal(workspaces.items.length, 0, "the rolled-back workspace is absent from the catalog");
-    assert.equal(await page.getByRole("button", { name: "Create and add workspace", exact: true }).isDisabled(), false);
-  } finally {
-    await page.close();
-  }
-});
-
-test("the remote WSL wizard retries an installed-distro read failure and recovers", async () => {
-  const page = await open();
-  try {
-    await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
-      locale: "en",
-      statusFailures: 1,
-      status: { distros: ["Ubuntu"], cached: [], running: [] },
-    });
-    const alert = page.getByRole("alert");
-    await alert.waitFor({ state: "visible" });
-    assert.match(await alert.innerText(), /Could not read installed WSL distros\./u);
-    await page.getByRole("button", { name: "Retry", exact: true }).click();
-    const distro = page.getByRole("combobox", { name: "WSL distro" });
-    await distro.waitFor({ state: "visible" });
-    assert.deepEqual(await distro.locator("option").allTextContents(), ["Ubuntu"]);
-    const statusFetches = await page.evaluate(() => {
-      const fetches = /** @type {any} */ (globalThis).__E2E__.records.fetches;
-      return fetches.filter((/** @type {any} */ entry) => entry.url === "/api/wsl-env/status").length;
-    });
-    assert.equal(statusFetches, 2, "the first read failed and Retry issued a second read");
-  } finally {
-    await page.close();
-  }
-});
-
-test("the remote WSL wizard reports a directory browse failure and stays usable", async () => {
-  const page = await open();
-  try {
-    await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
-      locale: "en",
-      browse: "refuse",
-      status: { distros: ["Ubuntu"], cached: [], running: [] },
-    });
-    await page.getByRole("combobox", { name: "WSL distro" }).waitFor({ state: "visible" });
-    await page.getByRole("button", { name: /Browse/ }).click();
-    const alert = page.getByRole("alert");
-    await alert.waitFor({ state: "visible" });
-    assert.match(await alert.innerText(), /browse refused/u);
-    assert.equal(await page.getByRole("group", { name: "Choose a WSL directory" }).count(), 0);
-    await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
-    assert.equal(await page.getByRole("button", { name: "Create and add workspace", exact: true }).isDisabled(), false);
-  } finally {
-    await page.close();
-  }
-});
-
-test("the remote WSL wizard explains a runtime checksum failure and stops before creating a workspace", async () => {
-  const page = await open();
-  try {
-    await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
-      locale: "en",
-      status: { distros: ["Ubuntu"], cached: [], running: [] },
-      runtime: [{ distro: "Ubuntu", phase: "error", message: "sha256 mismatch in runtime archive" }],
-    });
-    await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
-    await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
-    await page.getByText(
-      "WSL runtime preparation failed: sha256 mismatch in runtime archive — The download failed its integrity check; retry to download it again.",
-      { exact: true },
-    ).waitFor({ state: "visible" });
-    const recorded = await calls(page);
-    const prepare = recorded.fetches.filter((entry) => entry.url === "/api/wsl-env/remote-workspaces/prepare");
-    assert.equal(prepare.length, 1, "the runtime preparation was attempted once");
-    assert.equal(prepare[0]?.method, "POST");
-    assert.deepEqual(JSON.parse(prepare[0]?.body ?? "{}"), { host: "wsl-Ubuntu" });
-    assert.equal(recorded.fetches.some((entry) => entry.url === "/api/wsl-env/remote-workspaces"), false, "no placeholder is created after preparation fails");
-    assert.deepEqual(recorded.workspaceCreates, []);
-    assert.deepEqual(recorded.sessionCreates, []);
-    assert.deepEqual(recorded.openedSessions, []);
-    assert.equal(await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).count(), 0);
-    assert.equal(await page.getByRole("button", { name: "Create and add workspace", exact: true }).isDisabled(), false, "the user can retry after fixing the runtime");
-  } finally {
-    await page.close();
-  }
-});
-
-test("the remote WSL wizard explains runtime disk-space and network failures", async () => {
-  const page = await open();
-  try {
-    const cases = [
-      { message: "ENOSPC: no space left on device", hint: "Free disk space in WSL or the Windows cache drive, then retry." },
-      { message: "fetch failed: ENOTFOUND registry.example", hint: "Check network or proxy access to GitHub, then retry." },
-    ];
-    for (const row of cases) {
-      await render(page, {
-        slots: ["remoteEntry"],
-        remoteEntry: true,
-        locale: "en",
-        status: { distros: ["Ubuntu"], cached: [], running: [] },
-        runtime: [{ distro: "Ubuntu", phase: "error", message: row.message }],
-      });
-      await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
-      await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
-      await page.getByText(`WSL runtime preparation failed: ${row.message} — ${row.hint}`, { exact: true }).waitFor({ state: "visible" });
-      const recorded = await calls(page);
-      assert.equal(recorded.fetches.some((entry) => entry.url === "/api/wsl-env/remote-workspaces"), false, "no placeholder is created after preparation fails");
-      assert.deepEqual(recorded.workspaceCreates, []);
-      assert.deepEqual(recorded.sessionCreates, []);
-      assert.equal(await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).count(), 0);
-    }
-  } finally {
-    await page.close();
-  }
-});
-
-test("the remote WSL wizard reuses an existing placeholder instead of creating a duplicate workspace", async () => {
-  const page = await open();
-  try {
-    await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
-      locale: "en",
-      status: { distros: ["Ubuntu"], cached: [], running: [] },
-      workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w-existing", path: REMOTE_PLACEHOLDER }] },
-    });
-    await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
-    await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
-    await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
-    const recorded = await calls(page);
-    assert.deepEqual(recorded.workspaceCreates, [], "the existing workspace was reused");
-    assert.deepEqual(recorded.sessionCreates, [{ workspaceId: "w-existing", agentPreset: "wsl-exec-host" }]);
-    assert.deepEqual(recorded.openedSessions, ["s-remote-1"]);
-  } finally {
-    await page.close();
-  }
-});
-
-test("the remote WSL wizard reuses a same-host displayed workspace but never another distro's same path", async () => {
-  const page = await open();
-  try {
-    const base = { slots: ["remoteEntry"], remoteEntry: true, locale: "en", status: { distros: ["Ubuntu"], cached: [], running: [] } };
-    await render(page, {
-      ...base,
-      workspaceSnapshot: {
-        phase: "ready",
-        items: [{ workspaceId: "w-fedora", path: REMOTE_CWD, localPath: "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\fedora\\project", remoteHost: "wsl-FedoraLinux-44" }],
-      },
-    });
-    await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
-    await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
-    await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
-    let recorded = await calls(page);
-    assert.deepEqual(recorded.workspaceCreates, [REMOTE_PLACEHOLDER], "Ubuntu creates its own placeholder instead of reusing Fedora's workspace");
-    assert.deepEqual(recorded.sessionCreates, [{ workspaceId: "w-remote-1", agentPreset: "wsl-exec-host" }]);
-    assert.deepEqual(recorded.openedSessions, ["s-remote-1"]);
-
-    await render(page, {
-      ...base,
-      workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w-existing-display", path: REMOTE_CWD, remoteHost: "wsl-Ubuntu" }] },
-    });
-    await page.getByPlaceholder("/home/you/project", { exact: true }).fill(REMOTE_CWD);
-    await page.getByRole("button", { name: "Create and add workspace", exact: true }).click();
-    await page.getByText(`Workspace and remote session created. ${REMOTE_CWD}`, { exact: true }).waitFor({ state: "visible" });
-    recorded = await calls(page);
-    assert.deepEqual(recorded.workspaceCreates, [], "a displayed workspace with the same host is reused");
-    assert.deepEqual(recorded.sessionCreates, [{ workspaceId: "w-existing-display", agentPreset: "wsl-exec-host" }]);
-    assert.deepEqual(recorded.openedSessions, ["s-remote-1"]);
-  } finally {
-    await page.close();
-  }
-});
-
-test("the remote WSL wizard renders an empty-distro state without enabling creation", async () => {
-  const page = await open();
-  try {
-    await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
-      locale: "en",
-      status: { distros: [], cached: [], running: [] },
-    });
-    await page.getByText("No installed WSL distros were found on this host.", { exact: true }).waitFor({ state: "visible" });
-    assert.equal(await page.getByRole("combobox", { name: "WSL distro" }).count(), 0);
-    assert.equal(await page.getByRole("button", { name: /Browse/ }).isDisabled(), true);
-    assert.equal(await page.getByRole("button", { name: "Create and add workspace", exact: true }).isDisabled(), true);
-    assert.equal(await page.getByRole("alert").count(), 0, "an empty list is not an error");
-  } finally {
-    await page.close();
-  }
-});
-
-test("the remote WSL wizard fits a narrow viewport without horizontal overflow", async () => {
-  const page = await open(420);
-  try {
-    await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
-      locale: "en",
-      status: { distros: ["Ubuntu-24.04"], cached: [], running: [] },
-    });
-    await page.getByRole("combobox", { name: "WSL distro" }).waitFor({ state: "visible" });
-    const metrics = await page.evaluate(() => {
-      const doc = /** @type {any} */ (globalThis).document;
-      const slot = doc.getElementById("slot-remoteEntry");
-      return {
-        viewport: /** @type {any} */ (globalThis).innerWidth,
-        documentWidth: doc.documentElement.scrollWidth,
-        slotWidth: slot?.getBoundingClientRect().width ?? 0,
-        slotScroll: slot?.scrollWidth ?? 0,
-        slotClient: slot?.clientWidth ?? 0,
-      };
-    });
-    assert.ok(metrics.slotWidth <= 420, `the wizard stays inside the viewport (${metrics.slotWidth}px)`);
-    assert.ok(metrics.documentWidth <= metrics.viewport + 1, `the document does not scroll horizontally (${metrics.documentWidth}px > ${metrics.viewport}px)`);
-    assert.ok(metrics.slotScroll <= metrics.slotClient + 1, `the wizard does not overflow horizontally (${metrics.slotScroll}px > ${metrics.slotClient}px)`);
-  } finally {
-    await page.close();
-  }
-});
-
 test("the installed display adapter maps remote snapshots and rewrites Open in app and desktop file paths", async () => {
   const page = await open();
   try {
     await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
+      slots: [],
+      workspaceServices: true,
       locale: "en",
       desktopFiles: true,
       status: { distros: ["Ubuntu"], cached: [], running: [] },
       sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
       workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w1", path: REMOTE_PLACEHOLDER }] },
     });
-    await page.getByText("Remote WSL workspace (experimental)", { exact: true }).waitFor({ state: "visible" });
     await page.waitForFunction((cwd) => {
       const services = /** @type {any} */ (globalThis).__E2E__.getServices();
       return services.sessions.list.getSnapshot().byId.s1?.cwd === cwd;
@@ -2415,8 +2092,8 @@ test("the installed display adapter maps remote snapshots and rewrites Open in a
       });
       await services["remote:desktopFiles"].open({ path: file });
       await services["remote:desktopFiles"].applications({ path: "/home/you/project" });
-      const stat = await services["remote:workspaceFiles"].stat("s1", file);
-      const read = await services["remote:workspaceFiles"].read("s1", "/home/you/project/README.md");
+      const stat = await services["remote:workspaceFiles"].stat("s1", { path: file });
+      const read = await services["remote:workspaceFiles"].read("s1", { path: "/home/you/project/README.md" });
       return {
         fetches: e2e.records.fetches,
         desktopOpens: e2e.records.desktopOpens,
@@ -2433,8 +2110,8 @@ test("the installed display adapter maps remote snapshots and rewrites Open in a
     assert.deepEqual(result.desktopOpens, [{ path: expectedFile }]);
     assert.deepEqual(result.desktopApplications, [{ path: expectedDir }]);
     assert.deepEqual(result.workspaceFileCalls, [
-      { method: "stat", sessionId: "s1", path: `${REMOTE_PLACEHOLDER}\\src\\app.ts`, rest: [] },
-      { method: "read", sessionId: "s1", path: `${REMOTE_PLACEHOLDER}\\README.md`, rest: [] },
+      { method: "stat", sessionId: "s1", path: { path: `${REMOTE_PLACEHOLDER}\\src\\app.ts` }, rest: [] },
+      { method: "read", sessionId: "s1", path: { path: `${REMOTE_PLACEHOLDER}\\README.md` }, rest: [] },
     ]);
     assert.deepEqual(result.stat, { path: "/home/you/project/src/app.ts", absolutePath: "/home/you/project/src/app.ts", kind: "file" });
     assert.deepEqual(result.read, { path: "/home/you/project/README.md", text: "hello" });
@@ -2449,8 +2126,8 @@ test("the browser display adapter maps streams, previews and restores services w
   const page = await open();
   try {
     await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
+      slots: [],
+      workspaceServices: true,
       resources: true,
       desktopFiles: true,
       sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
@@ -2465,10 +2142,10 @@ test("the browser display adapter maps streams, previews and restores services w
       for (let i = 0; i < 100 && services.sessions.list.getSnapshot().byId.s1?.cwd !== "/home/you/project"; i += 1) await wait(10);
       const mapped = services.sessions.list.getSnapshot();
       const files = services["remote:workspaceFiles"];
-      const bytes = await files.readBytes("s1", "/home/you/project/a.bin");
-      const listed = await files.list("s1", "/home/you/project");
+      const bytes = await files.readBytes("s1", { path: "/home/you/project/a.bin" });
+      const listed = await files.list("s1", { path: "/home/you/project" });
       const frames = [];
-      for await (const frame of files.changes("s1", "/home/you/project/watch")) frames.push(frame);
+      for await (const frame of files.changes("s1", { path: "/home/you/project/watch" })) frames.push(frame);
       let notifications = 0;
       const unsubscribe = services.sessions.list.subscribe(() => { notifications += 1; });
       const unsubscribed = unsubscribe();
@@ -2499,11 +2176,11 @@ test("the browser display adapter maps streams, previews and restores services w
       "plain-frame",
     ]);
     assert.deepEqual(result.calls.map((/** @type {any} */ call) => [call.method, call.path]), [
-      ["stat", `${REMOTE_PLACEHOLDER}\\src\\app.ts`],
-      ["read", `${REMOTE_PLACEHOLDER}\\README.md`],
-      ["readBytes", `${REMOTE_PLACEHOLDER}\\a.bin`],
-      ["list", REMOTE_PLACEHOLDER],
-      ["changes", `${REMOTE_PLACEHOLDER}\\watch`],
+      ["stat", { path: `${REMOTE_PLACEHOLDER}\\src\\app.ts` }],
+      ["read", { path: `${REMOTE_PLACEHOLDER}\\README.md` }],
+      ["readBytes", { path: `${REMOTE_PLACEHOLDER}\\a.bin` }],
+      ["list", { path: REMOTE_PLACEHOLDER }],
+      ["changes", { path: `${REMOTE_PLACEHOLDER}\\watch` }],
     ].filter(([method]) => method === "readBytes" || method === "list" || method === "changes"));
     assert.deepEqual(result.opened, [
       { ok: true, value: { absolutePath: "/home/you/project/src/app.ts", kind: "file" } },
@@ -2533,7 +2210,7 @@ test("the browser display adapter caches a non-matching resolution only until it
     });
     await render(page, {
       slots: [],
-      remoteEntry: true,
+      workspaceServices: true,
       resolveMode: "negative",
       sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
     });
@@ -2578,7 +2255,7 @@ test("the browser display adapter backs off failures and maps projections and wo
     });
     await render(page, {
       slots: [],
-      remoteEntry: true,
+      workspaceServices: true,
       resolveMode: "distroOnly",
       resolveFailures: 2,
       sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
@@ -2615,7 +2292,7 @@ test("the browser display adapter backs off failures and maps projections and wo
       const mapped = services.sessions.list.getSnapshot();
       e2e.render({
         slots: [],
-        remoteEntry: true,
+        workspaceServices: true,
         resolveMode: "distroOnly",
         workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w1", path: placeholder }] },
       });
@@ -2647,7 +2324,7 @@ test("the browser display adapter shares one in-flight lookup and ignores an ans
   try {
     await render(page, {
       slots: [],
-      remoteEntry: true,
+      workspaceServices: true,
       resolveMode: "delay",
       resolveDelayMs: 60,
       sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
@@ -2665,7 +2342,7 @@ test("the browser display adapter shares one in-flight lookup and ignores an ans
       const mapped = services.sessions.list.getSnapshot().byId.s1?.cwd;
       e2e.render({
         slots: [],
-        remoteEntry: true,
+        workspaceServices: true,
         resolveMode: "delay",
         resolveDelayMs: 80,
         sessions: { s2: { sessionId: "s2", cwd: "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project" } },
@@ -2691,8 +2368,8 @@ test("the browser display adapter handles WorkspaceLocation, hostId passthrough,
   const page = await open();
   try {
     await render(page, {
-      slots: ["remoteEntry"],
-      remoteEntry: true,
+      slots: [],
+      workspaceServices: true,
       resources: true,
       desktopFiles: true,
       sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
@@ -2770,7 +2447,7 @@ test("the browser display adapter maps 0.4.0 environments, checkResources, unava
   try {
     await render(page, {
       slots: [],
-      remoteEntry: true,
+      workspaceServices: true,
       resolveMode: "delay",
       resolveDelayMs: 25,
       sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
@@ -2823,7 +2500,7 @@ test("the browser display adapter maps 0.4.0 environments, checkResources, unava
     // Cover non-Array / non-Set / null-update passthrough branches and dispose restoration cleanly.
     await render(page, {
       slots: [],
-      remoteEntry: true,
+      workspaceServices: true,
       environmentsSnapshot: null,
       unavailableSnapshot: ["C:\\plain"],
       updateEnvironmentRaw: null,
@@ -2885,7 +2562,7 @@ test("the sidebar workspace list survives a 60-workspace/80-session burst and pr
     }
     await render(page, {
       slots: [],
-      remoteEntry: true,
+      workspaceServices: true,
       sidebarWorkspaces: true,
       resolveDelayMs: 5,
       resolveMap,
@@ -3061,14 +2738,13 @@ test("the policy dropdowns stay readable when the system color scheme disagrees 
   const page = await open();
   try {
     await render(page, {
-      slots: ["panel", "remoteEntry"],
-      remoteEntry: true,
+      slots: ["panel"],
+      workspaceServices: true,
       locale: "en",
       paths: [],
       status: { distros: ["Ubuntu", "Debian"], cached: [], running: [] },
     });
     await page.getByText("Sandbox & toolchain cache policy", { exact: true }).waitFor({ state: "visible" });
-    await page.getByRole("combobox", { name: "WSL distro" }).waitFor({ state: "visible" });
 
     /**
      * The computed colors of every option of every dropdown, once the page is put in one
@@ -3120,7 +2796,7 @@ test("the policy dropdowns stay readable when the system color scheme disagrees 
       await page.emulateMedia({ colorScheme: system });
       for (const tokens of [false, true]) {
         const rows = await optionColors(palette, tokens);
-        assert.ok(rows.length >= 23, `${palette} palette: every dropdown contributes its options`);
+        assert.ok(rows.length > 0, `${palette} palette: the policy dropdowns contribute their options`);
         for (const [index, row] of rows.entries()) {
           const background = channels(row.background);
           assert.equal(background[3], 1, `${palette} palette, option ${index}: paints its own opaque background (got ${row.background})`);

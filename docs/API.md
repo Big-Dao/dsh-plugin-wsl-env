@@ -198,7 +198,7 @@ Success answers 200: `{ ok: true, repaired, type, repair, reason? }`.
   session, even when mismatched with its workspace type, is not converted; the
   snapshot's `mismatch` only marks it. B-placeholder detection matches the
   path suffix layout `...\data\client-ui-exec-host\workspaces\<16-hex>\<name>`
-  or `...\remote-workspaces\<16-hex>\<name>` (any root); a custom
+  (any root); a custom
   `remoteWorkspaceStore` outside that layout is outside the contract. See
   [LIMITATIONS.md](LIMITATIONS.md#layer-b-remote-workspaces) for boundaries,
   [MIGRATION.md](MIGRATION.md#layer-b-migration) for the full matrix and

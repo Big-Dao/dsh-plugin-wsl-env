@@ -13,9 +13,9 @@
  *   root (`<workspaceRoot>/.agents/worktrees`), so the placeholder mapping,
  *   remote workspace files and sandbox writable roots keep working.
  * - Entering or exiting switches only the Session's execution-host cwd via
- *   `execHostPolicy.setCurrentHost` (or `workingDirectory.setHost`), leaving
- *   the local placeholder untouched. Exit derives the source checkout from the
- *   pool path, so reload/resume keeps working without a new session record.
+ *   `execHostPolicy.setCurrentHost`, leaving the local placeholder untouched.
+ *   Exit derives the source checkout from the pool path, so reload/resume
+ *   keeps working without a new session record.
  * - Anything outside the WSL execution-host path (local, Layer A, SSH/other
  *   hosts) is either left to the original upstream tool or refused; it never
  *   silently runs Git on the Windows host.
@@ -61,17 +61,9 @@ export interface WorktreeBridgeContext {
   get?: (name: string) => unknown;
 }
 
-/** Minimal workingDirectory slice used when `execHostPolicy` is unavailable. */
-export interface WorktreeWorkingDirectorySlice {
-  host?: (session: unknown) => { id?: unknown; cwd?: unknown } | undefined;
-  get?: (session: unknown) => unknown;
-  setHost?: (agent: unknown, host: { id: string; cwd: string } | null, signal?: AbortSignal) => Promise<unknown>;
-}
-
 /** Options for {@link WslWorktreeBridge}. */
 export interface WslWorktreeBridgeOptions {
   readonly ctx: WorktreeBridgeContext;
-  readonly workingDirectory?: WorktreeWorkingDirectorySlice;
   readonly execHosts: Pick<ExecHostRegistry, "define" | "handle">;
   readonly handleId: string;
   /** Per-Git-command deadline; defaults to 60s. */
@@ -162,7 +154,6 @@ export function parseWorktreeList(output: string): Array<{ path: string; fields:
 /** Host-side WSL worktree service bound to one execution-host handle. */
 export class WslWorktreeBridge {
   private readonly ctx: WorktreeBridgeContext;
-  private readonly workingDirectory: WorktreeWorkingDirectorySlice | undefined;
   private readonly handle: ExecHostHandle;
   private readonly handleName: string;
   private readonly timeoutMs: number;
@@ -177,7 +168,6 @@ export class WslWorktreeBridge {
 
   constructor(options: WslWorktreeBridgeOptions) {
     this.ctx = options.ctx;
-    this.workingDirectory = options.workingDirectory;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.handleName = options.handleId;
     this.handle = options.execHosts.handle(options.handleId);
@@ -379,12 +369,8 @@ export class WslWorktreeBridge {
       await policy.setCurrentHost(agent, { kind: "exec-host", id: this.handleName, cwd: target }, signal);
       return;
     }
-    if (this.workingDirectory?.setHost !== undefined) {
-      await this.workingDirectory.setHost(agent, { id: this.handleName, cwd: target }, signal);
-      return;
-    }
     throw new WslWorktreeError(
-      "worktree bridge cannot switch the Session's execution-host directory: neither execHostPolicy.setCurrentHost nor workingDirectory.setHost is available",
+      "worktree bridge cannot switch the Session's execution-host directory: execHostPolicy.setCurrentHost is unavailable",
       "WORKTREE_UNAVAILABLE",
     );
   }

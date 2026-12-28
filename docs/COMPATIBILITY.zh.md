@@ -81,7 +81,7 @@ Harness 级探针（`run.sh`、`terminal.sh`、`picker.sh`、`fs-routing.sh`）�
 
 Layer B 是新建 WSL 工作区的默认模式，也是一次性 Layer A 迁移的目标。它仍要求
 在 DSH 0.4.0-rc.1 线上启用官方 `@deepseek-ai/dsh-client-ui-exec-host` bundle
-（插件只贡献 WSL transport、占位路由与守卫，不提供官方通用 execution-host 行）。
+（插件只贡献 WSL transport 与占位路由，不提供官方通用 execution-host 行）。
 未启用该 bundle 时新 WSL 工作区保持 Layer A，迁移不运行。
 `wsl-workspace-migration.autoMigrate: false` 保留新工作区的 Layer B 默认转换但关闭
 自动批量迁移；`wsl-workspace-migration.defaultMode: a` 是紧急回退，同时关闭该转换与

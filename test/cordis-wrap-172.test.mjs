@@ -23,7 +23,6 @@ import ExecHostRegistry from "@deepseek-ai/dsh-exec-host";
 import { parseDocument } from "yaml";
 import { installPresetMeta } from "../lib/preset-meta.js";
 import { autoPresetSeam } from "../lib/auto-preset-seam.js";
-import { installWslExecHostWorkspaceGuard, WslExecHostWorkspaceError } from "../lib/exec-host-workspace-guard.js";
 import * as environmentWatch from "../lib/environment-watch.js";
 import { createWslConfigDiscovery } from "../lib/environment-wsl-config.js";
 import { configureMessagesLocale, resetMessagesLocaleForTests } from "../lib/messages.js";
@@ -39,12 +38,9 @@ const {
 
 const CORDIS_ORIGINAL = Symbol.for("cordis.original");
 const DISTRO_UNC = "\\\\wsl.localhost\\Ubuntu\\home\\u\\proj";
-const WIN_DIR = "C:\\Users\\u\\project";
 
 /** @typedef {import("@deepseek-ai/cordis").Context} CordisContext */
 /** @typedef {import("../lib/environment-wsl-config.js").WslConfigDiscoveryOptions} DiscoveryOptions */
-/** @typedef {import("../lib/exec-host-workspace-guard.js").LegacyExecHostService} LegacyExecHostService */
-
 /**
  * Read the shipped `preset-wsl` display copy from `cordis.patch.yml` so tests
  * never hardcode localized literals.
@@ -285,143 +281,27 @@ test("preset-meta composes across module instances on plain non-proxied mocks an
   }
 });
 
-/** Real Cordis service for legacy `toolExecHosts` whose `set` lives on the prototype. */
-class LegacyExecHostServiceImpl extends Service {
-  /** @param {CordisContext} ctx - owning context. */
-  constructor(ctx) {
-    super(ctx, "toolExecHosts");
-    /** @type {Array<{ host: string, cwd: string } | undefined>} */
-    this.recorded = [];
-  }
-
-  /**
-   * @param {unknown} _session - session (unused by fake).
-   * @param {{ host: string, cwd: string } | undefined} target - selection.
-   * @returns {Promise<{ host: string, cwd: string } | undefined>} target.
-   */
-  async set(_session, target) {
-    this.recorded.push(target);
-    return target;
-  }
-}
-
-/** Real Cordis service providing Session workspace paths. */
-class WorkingDirectoryService extends Service {
-  /** @param {CordisContext} ctx - owning context. */
-  constructor(ctx) {
-    super(ctx, "workingDirectory");
-    this.workspace = WIN_DIR;
-  }
-
-  /**
-   * @param {unknown} _session - session (unused).
-   * @returns {string} current workspace path.
-   */
-  get(_session) {
-    return this.workspace;
-  }
-}
-
-test("exec-host-workspace-guard unloads cleanly through Cordis row apply and out-of-order HMR disposal", async (t) => {
-  const ctx = new Context();
-  t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(LegacyExecHostServiceImpl).await();
-  await ctx.plugin(WorkingDirectoryService).await();
-  await ctx.plugin(ExecHostRegistry).await();
-
-  const execHosts = /** @type {import("@deepseek-ai/dsh-exec-host").default} */ (ctx.get("execHosts"));
-  const unmarkConfined = markConfinedWslEnvironment(execHosts, "wsl-Ubuntu");
-  const unregister = execHosts.register(
-    { handle: execHosts.handle("wsl-Ubuntu"), displayName: "Ubuntu" },
-    { open: async () => { throw new Error("unused transport"); } },
-  );
-  t.after(() => { unregister(); unmarkConfined(); });
-
-  /** @type {typeof import("../lib/exec-host-workspace-guard.js")} */
-  const guardV1 = await importFreshModule("../lib/exec-host-workspace-guard.js");
-  /** @type {typeof import("../lib/exec-host-workspace-guard.js")} */
-  const guardV2 = await importFreshModule("../lib/exec-host-workspace-guard.js");
-  const rowV1 = ctx.plugin(guardV1, { remoteWorkspaceStore: "" });
-  await rowV1.await();
-  const rowV2 = ctx.plugin(guardV2, { remoteWorkspaceStore: "" });
-  await rowV2.await();
-
-  const rawService = rawOf(/** @type {object} */ (ctx.get("toolExecHosts")));
-  assert.equal(Object.hasOwn(rawService, "set"), true, "guard wraps on the unwrapped service");
-
-  const toolExecHosts = /** @type {LegacyExecHostService} */ (ctx.get("toolExecHosts"));
-  const isWorkspaceError = (/** @type {unknown} */ error) =>
-    error instanceof Error && error.name === "WslExecHostWorkspaceError" && /** @type {{ code?: string }} */ (error).code === "WSL_WORKSPACE_REQUIRED";
-  await assert.rejects(
-    () => toolExecHosts.set({}, { host: "wsl-Ubuntu", cwd: "/home/u/proj" }),
-    isWorkspaceError,
-  );
-  assert.equal(/** @type {LegacyExecHostServiceImpl} */ (ctx.get("toolExecHosts")).recorded.length, 0);
-
-  // Out-of-order unload of the older guard row: replacement must remain active.
-  await rowV1.dispose();
-  assert.equal(Object.hasOwn(rawService, "set"), true, "older guard disposal keeps replacement guard installed");
-  await assert.rejects(
-    () => toolExecHosts.set({}, { host: "wsl-Ubuntu", cwd: "/home/u/proj" }),
-    isWorkspaceError,
-  );
-
-  await rowV2.dispose();
-  assert.equal(Object.hasOwn(rawService, "set"), false, "last guard disposal deletes own shadow property");
-  assert.equal(rawService.set, LegacyExecHostServiceImpl.prototype.set, "raw prototype method restored");
-  assert.equal(leftoverPluginSymbols(rawService).length, 0);
-  await toolExecHosts.set({}, { host: "wsl-Ubuntu", cwd: "/home/u/proj" });
-  assert.equal(/** @type {LegacyExecHostServiceImpl} */ (ctx.get("toolExecHosts")).recorded.length, 1, "unguarded original runs after unload");
-});
-
-test("guard + confined-handle refcounts survive overlapping HMR rows where old code wiped live state", async () => {
-  /** @type {LegacyExecHostService & { calls: number }} */
-  const service = {
-    calls: 0,
-    async set(_session, target) {
-      this.calls += 1;
-      return target;
-    },
-  };
+test("confined-handle refcounts survive overlapping HMR rows where old code wiped live state", () => {
   const listed = ["wsl-Ubuntu"];
   const execHosts = { list: () => listed.map((handle) => ({ handle })) };
   const scopeCtx = { get: (/** @type {string} */ name) => name === "execHosts" ? execHosts : undefined };
 
   // Simulate old row then replacement row mounting before old row's teardown.
   const unmarkOld = markConfinedWslEnvironment(execHosts, "wsl-Ubuntu");
-  const disposeGuardOld = installWslExecHostWorkspaceGuard({
-    service,
-    workspaceOf: () => WIN_DIR,
-    confinedHandles: () => environmentSnapshot(scopeCtx).confinedHandles ?? [],
-  });
   const unmarkNew = addConfinedHandle(execHosts, "wsl-Ubuntu");
-  const disposeGuardNew = installWslExecHostWorkspaceGuard({
-    service,
-    workspaceOf: () => WIN_DIR,
-    confinedHandles: () => environmentSnapshot(scopeCtx).confinedHandles ?? [],
-  });
 
-  // Old row disposes: neither the live confined mark nor the live guard may vanish.
+  // Old row disposes: the live confined mark must not vanish.
   unmarkOld();
-  disposeGuardOld();
   assert.deepEqual(environmentSnapshot(scopeCtx).confinedHandles, ["wsl-Ubuntu"], "live row still marks handle confined");
   assert.equal(isConfinedWslHandle(execHosts, "wsl-Ubuntu"), true);
-  await assert.rejects(
-    () => service.set({}, { host: "wsl-Ubuntu", cwd: "/home/u/proj" }),
-    (error) => error instanceof WslExecHostWorkspaceError,
-  );
-  assert.equal(service.calls, 0, "still-confined guard rejected before reaching original method");
 
   unmarkNew();
-  disposeGuardNew();
-  disposeGuardNew();
+  unmarkNew();
   assert.equal(confinedWslHandles(execHosts).size, 0, "all disposers released removes handle");
   assert.equal(isConfinedWslHandle(execHosts, "wsl-Ubuntu"), false);
   assert.equal(environmentSnapshot(scopeCtx).confinedHandles?.length, 0);
   assert.deepEqual(environmentSnapshot(scopeCtx).unconfinedHandles, ["wsl-Ubuntu"]);
   assert.equal(Object.hasOwn(rawOf(execHosts), CONFINED_HANDLES_SYMBOL), false, "empty refcount Map removed from registry");
-  await service.set({}, { host: "wsl-Ubuntu", cwd: "/home/u/proj" });
-  assert.equal(service.calls, 1, "restored original method runs after all guards dispose");
 });
 
 test("environment-watch refcounts are shared across module instances and Cordis scope proxies", async (t) => {

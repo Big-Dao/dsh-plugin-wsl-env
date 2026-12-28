@@ -430,20 +430,19 @@ are docs, tests, a session snapshot, and two runtime files.
 - There is no `upgrade-guide/v0.3.0-rc.3/` directory in this tag and no new
   guide at or above the peer floor; `REVIEWED_UPGRADE_GUIDES` is unchanged.
 
-`scripts/check-upstream-contract.mjs --upstream <rc.4 tree>` passes every leg.
-The next-line preparation from the same day is separate from this release:
-`wsl_doctor` now reads both the rc.4 `toolExecHosts.selectionOf(session)`
-shape and the master `execHostPolicy.currentHost(session)` shape (preferring
-the new service when mounted), `scripts/preset-sync.mjs --write` can
+`scripts/check-upstream-contract.mjs --upstream <0.4.0-rc.1 tree>` passes every
+leg. The next-line preparation from the same day is separate from this release:
+`wsl_doctor` reads `execHostPolicy.currentHost(session)` on the 0.4.0-rc.1
+line (the rc.4 selector shape and its fallback were retired with that pin),
+`scripts/preset-sync.mjs --write` can
 regenerate `preset-wsl` from a newer snapshot with byte-level parity
 validation, and the weekly upstream-contract canary fails on unreviewed
 guides as well as preset drift, auditing from the declared `engines.dsh` floor
 instead of the dev pin so guides filed under an earlier version directory are
 not missed. The master-only guides (including the five under
 `v0.3.0-rc.3/`) and master preset changes are not part of rc.4; they will be
-landed with the next upstream release that ships them. The optional
-exec-host example and its prose still name the rc.4 `tool-exec-host` row and
-`allowHostSwitch`; update them with the rename once that release ships.
+landed with the next upstream release that ships them. The exec-host example
+and its prose name `exec-host-policy` on the 0.4.0-rc.1 line.
 
 ## Next-line review (2026-12-18): the master guides after rc.4
 
@@ -460,7 +459,7 @@ land with the next upstream release that ships them.
 | `v0.3.0-rc.2/chat-session-stats` | No surface: the plugin's `client/` imports neither `ChatSnapshot` nor `LegacyConversationSlice` and reads no `turnTimings`. |
 | `v0.3.0-rc.2/pi-ai-1-10-model-catalog`, `pi-image-dimensions` | No surface: the plugin names no model id, no `modelOverrides`, no `requestImageMaxDimension`. |
 | `v0.3.0-rc.2/session-fork-origin-removed`, `session-fork-stored-cut`, `session-persistence-fork-continuation` | No surface: `src/` calls neither `session.fork` / `forkSession` nor `SessionPersistence.create`; the plugin ships no persistence backend. |
-| `v0.3.0-rc.3/exec-host-policy-rename` | Already served since 0.39.0: `wsl_doctor` reads `execHostPolicy.currentHost(session)` first and the rc.4 `toolExecHosts.selectionOf(session)` as the fallback; `auditExecHostSelection` (seam registry row 12) is the detector. The optional exec-host example and its prose still name the rc.4 `tool-exec-host` row and change at the pin bump, not before. |
+| `v0.3.0-rc.3/exec-host-policy-rename` | Served since 0.39.0 and now the only shape: `wsl_doctor` reads `execHostPolicy.currentHost(session)`; the legacy selector fallback was removed with the 0.4.0-rc.1 pin, and `auditExecHostSelection` (seam registry row 12) is the detector. The exec-host example and prose name `exec-host-policy`. |
 | `v0.3.0-rc.3/exec-host-allowed-hosts` | No `allowHostSwitch` anywhere in the plugin; the plugin registers no execution host, so the per-Session allowed list does not touch it. |
 | `v0.3.0-rc.3/exec-host-workspaces` | Client-bundle change; the plugin's `client/` calls none of the removed `execHostOption` methods. Product note for later: a folder added as a workspace on a host now pins that workspace's new Sessions to that host — the WSL preset's creation-time binding (`auto-preset`) is the shape that will meet it. |
 | `v0.3.0-rc.3/session-history-events` | No surface: neither `src/` nor `client/` calls `session/page`. |

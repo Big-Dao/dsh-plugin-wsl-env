@@ -2,7 +2,7 @@
 
 Status: audit against DSH `0.3.0-rc.1`, 2026-12-14.
 
-`tool-exec-host` doesn't move every tool to the selected host. It only rewrites
+`exec-host-policy` doesn't move every tool to the selected host. It only rewrites
 entries that declare `host: 'bound'`; omitted entries are local-only and are
 refused with `HOST_UNSUPPORTED` before policy. `host: 'explicit'` and
 `host: 'independent'` entries take no target machine and run under any
@@ -119,7 +119,7 @@ and load-order dependencies.
 - **Layer B mode** (the New Session host option from
   `examples/exec-host-wsl.cordis.patch.yml`) is the official execution-host
   path. On 0.4.0-rc.1 first add `@deepseek-ai/dsh-client-ui-exec-host` to
-  `dsh.profile.bundles`, then add this plugin's WSL provider and guard under
+  `dsh.profile.bundles`, then add this plugin's WSL provider under
   `insert:`. It covers the bound tools plus every independent tool, and is the
   right choice when the workflow is read/write/edit/bash/glob/grep/run_code.
 - Mounting both works, but the Session must still open a WSL workspace for
@@ -137,12 +137,9 @@ and load-order dependencies.
   promotes nothing else. A third-party tool stays out of Layer B until its own
   plugin declares `host`; a built-in local-only tool becomes host-capable
   upstream (`host: 'bound'`) or it stays out of Layer B.
-- On the rc.4 legacy host-selection shape, the `exec-host-workspace-guard` row
-  permits a confined WSL host only with a WSL-native workspace of the same
-  distro (rejecting Windows paths, `/mnt/<drive>`, cross-distro workspaces and
-  non-POSIX remote cwd), before `toolExecHosts.set()` records the selection;
-  `wsl_doctor` also reports `exec-host.workspace`. The next-line
-  `execHostPolicy` remote workspace owns this binding itself. The tool-surface
+- The official `execHostPolicy` remote workspace owns host/workspace binding
+  itself; this plugin adds no host-selection guard or workspace-mismatch
+  doctor check. The tool-surface
   and UI differences above are staged gaps on the way to Layer A parity, not
   the final definition of Layer B; the convergence plan lives at
   `docs/superpowers/plans/2026-12-20-layer-b-convergence.md` in the repository

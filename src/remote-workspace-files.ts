@@ -65,17 +65,6 @@ export function defaultRemoteWorkspaceStore(env: Readonly<Record<string, string 
   return join(resolveDshHome(env, home), "data", "client-ui-exec-host", "workspaces");
 }
 
-/** Previous plugin-local store, still read so already-registered workspaces keep working. */
-export function legacyRemoteWorkspaceStore(env: Readonly<Record<string, string | undefined>> = process.env, home: string = homedir()): string {
-  return join(resolveDshHome(env, home), "remote-workspaces");
-}
-
-/** Configured store first, then the legacy plugin default for existing placeholders. */
-function remoteWorkspaceReadStores(store: string): string[] {
-  const legacy = legacyRemoteWorkspaceStore();
-  return legacy === store ? [store] : [store, legacy];
-}
-
 /** Empty config means the internal default store; an explicit path overrides it. */
 export function resolveRemoteWorkspaceStore(configured: string | undefined): string {
   const explicit = (configured ?? "").trim();
@@ -217,26 +206,22 @@ function resolveMarkerLocation(
 
 export async function mapRemoteWorkspaceLocalPath(store: string, localPath: string): Promise<RemoteWorkspaceFileLocation | undefined> {
   const absolute = await canonicalExistingPath(localPath);
-  for (const storeRoot of remoteWorkspaceReadStores(store)) {
-    let canonicalStore: string;
-    try {
-      canonicalStore = await realpath(storeRoot);
-    } catch {
-      continue;
-    }
-    const candidate = parseStoreCandidate(localPath, canonicalStore, absolute);
-    if (candidate === undefined) continue;
-    let raw: unknown;
-    let readFailed = false;
-    try {
-      raw = JSON.parse(await readFile(candidate.markerPath, "utf8"));
-    } catch {
-      readFailed = true;
-    }
-    const resolved = resolveMarkerLocation(candidate, raw, readFailed);
-    if (resolved !== undefined) return resolved;
+  let canonicalStore: string;
+  try {
+    canonicalStore = await realpath(store);
+  } catch {
+    return undefined;
   }
-  return undefined;
+  const candidate = parseStoreCandidate(localPath, canonicalStore, absolute);
+  if (candidate === undefined) return undefined;
+  let raw: unknown;
+  let readFailed = false;
+  try {
+    raw = JSON.parse(await readFile(candidate.markerPath, "utf8"));
+  } catch {
+    readFailed = true;
+  }
+  return resolveMarkerLocation(candidate, raw, readFailed);
 }
 
 /**
@@ -250,26 +235,22 @@ export async function mapRemoteWorkspaceLocalPath(store: string, localPath: stri
  */
 export function mapRemoteWorkspaceLocalPathSync(store: string, localPath: string): RemoteWorkspaceFileLocation | undefined {
   const absolute = canonicalExistingPathSync(localPath);
-  for (const storeRoot of remoteWorkspaceReadStores(store)) {
-    let canonicalStore: string;
-    try {
-      canonicalStore = realpathSync.native(storeRoot);
-    } catch {
-      continue;
-    }
-    const candidate = parseStoreCandidate(localPath, canonicalStore, absolute);
-    if (candidate === undefined) continue;
-    let raw: unknown;
-    let readFailed = false;
-    try {
-      raw = JSON.parse(readFileSync(candidate.markerPath, "utf8"));
-    } catch {
-      readFailed = true;
-    }
-    const resolved = resolveMarkerLocation(candidate, raw, readFailed);
-    if (resolved !== undefined) return resolved;
+  let canonicalStore: string;
+  try {
+    canonicalStore = realpathSync.native(store);
+  } catch {
+    return undefined;
   }
-  return undefined;
+  const candidate = parseStoreCandidate(localPath, canonicalStore, absolute);
+  if (candidate === undefined) return undefined;
+  let raw: unknown;
+  let readFailed = false;
+  try {
+    raw = JSON.parse(readFileSync(candidate.markerPath, "utf8"));
+  } catch {
+    readFailed = true;
+  }
+  return resolveMarkerLocation(candidate, raw, readFailed);
 }
 
 /**

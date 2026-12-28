@@ -496,9 +496,7 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
   // The preview/document controls call the desktopFiles Remote with the
   // native WSL path shown in their file metadata. The Host verifies a Host
   // path, so hand it the equivalent WSL UNC path instead.
-  const rawRemote = rawService(service(ctx, "remote"));
-  const desktopFiles = rawService(service(ctx, "remote:desktopFiles")
-    ?? (rawRemote !== null && rawRemote !== undefined && typeof rawRemote === "object" ? Reflect.get(rawRemote, "desktopFiles") : undefined));
+  const desktopFiles = rawService(service(ctx, "remote:desktopFiles"));
   if (desktopFiles !== undefined && desktopFiles !== null && typeof desktopFiles === "object") {
     for (const name of ["open", "applications"]) {
       const original = Reflect.get(desktopFiles, name);
@@ -546,9 +544,9 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
   }
   /**
    * Detect an explicit `WorkspaceLocation` carrying a non-empty `hostId`.
-   * On DSH 0.4.0-alpha.2+, remote sessions address native POSIX paths directly
-   * with `hostId`, so the placeholder adapter must leave them untouched.
-   * @param {unknown} target - legacy string path or `WorkspaceLocation`.
+   * Remote sessions address native POSIX paths directly with `hostId`, so
+   * the placeholder adapter must leave them untouched.
+   * @param {unknown} target - `WorkspaceLocation`.
    * @returns {boolean} true when `target` names a remote execution host.
    */
   const isRemoteLocation = (target) => {
@@ -557,13 +555,12 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
     return typeof hostId === "string" && hostId.length > 0;
   };
   /**
-   * Map a legacy string path or local `WorkspaceLocation` to the placeholder path.
+   * Map a local `WorkspaceLocation` to the placeholder path.
    * @param {RemotePathMapping} m - session mapping.
-   * @param {unknown} target - legacy string path or `WorkspaceLocation`.
+   * @param {unknown} target - `WorkspaceLocation`.
    * @returns {unknown} translated target when local; original target otherwise.
    */
   const mapTargetToLocal = (m, target) => {
-    if (typeof target === "string") return remoteToLocalPath(m, target);
     if (target === null || typeof target !== "object" || isRemoteLocation(target)) return target;
     const record = /** @type {Record<string, unknown>} */ (target);
     if (typeof record.path !== "string") return target;
@@ -573,11 +570,10 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
    * Map `readBytes` `options.baseFile` when the target is not host-qualified.
    * @param {RemotePathMapping} m - session mapping.
    * @param {unknown} options - raw `readBytes` options argument.
-   * @param {boolean} remoteHost - true when `target.hostId` is non-empty.
    * @returns {unknown} translated options object, or original value.
    */
-  const mapReadBytesOptions = (m, options, remoteHost) => {
-    if (remoteHost || options === null || typeof options !== "object") return options;
+  const mapReadBytesOptions = (m, options) => {
+    if (options === null || typeof options !== "object") return options;
     const record = /** @type {Record<string, unknown>} */ (options);
     if (typeof record.baseFile !== "string") return options;
     return { ...record, baseFile: remoteToLocalPath(m, record.baseFile) };
@@ -625,7 +621,7 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
       if (m === undefined) return original.call(rawFiles, sessionId, target, ...rest);
       const mappedTarget = mapTargetToLocal(m, target);
       const nextRest = name === "readBytes" && rest.length > 0
-        ? [mapReadBytesOptions(m, rest[0], false), ...rest.slice(1)]
+        ? [mapReadBytesOptions(m, rest[0]), ...rest.slice(1)]
         : rest;
       const result = await original.call(rawFiles, sessionId, mappedTarget, ...nextRest);
       return mapObject(result, m, localToRemotePath);

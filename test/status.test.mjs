@@ -850,7 +850,11 @@ await check("remote workspace health reports hosts and optional bridge availabil
   const services = {
     execHosts: { list: () => [{ handle: "wsl-ubuntu" }, { handle: "ssh-other" }] },
     fs: { listDir: async () => [], resolve: async () => ({}) },
-    toolExecHosts: { set: async () => undefined, selectionOf: () => undefined },
+    execHostPolicy: {
+      currentHost: () => ({ kind: "local" }),
+      setAllowedHosts: () => undefined,
+      setCurrentHost: async () => undefined,
+    },
   };
   const health = remoteWorkspaceHealth({ get: (name) => services[name] });
   assert.deepEqual(health.hosts, ["wsl-ubuntu"]);
@@ -858,4 +862,13 @@ await check("remote workspace health reports hosts and optional bridge availabil
   assert.deepEqual(health.runtime, [{ distro: "ubuntu", phase: "ready", timestamp: 7 }]);
   assert.equal(health.workspaceChanges.length, 1); assert.equal(health.workspaceChanges[0]?.stage, "record-appended"); assert.equal(health.workspaceChanges[0]?.entries, 2);
   resetRuntimePreparation(); resetWorkspaceChangesDiagnostics();
+});
+
+await check("remote workspace health only accepts a complete execHostPolicy bridge", async () => {
+  const partial = remoteWorkspaceHealth({
+    get: (name) => name === "execHostPolicy" ? { currentHost: () => ({ kind: "local" }) } : undefined,
+  });
+  assert.equal(partial.toolBridge, false, "a policy without both binding methods is not an available bridge");
+  const none = remoteWorkspaceHealth({ get: () => undefined });
+  assert.equal(none.toolBridge, false);
 });

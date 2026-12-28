@@ -597,7 +597,6 @@ test("preview strip suppresses fetching and rendering on remote-host and Layer B
       useEffect(/** @type {() => any} */ effect) { effects.push(effect); },
     });
     const Preview = createWindowsPathsPreview(react, { useTranslate: () => (/** @type {string} */ key) => key });
-    const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
     const turn = { data: { get: (/** @type {string} */ key) => key === "turn-tail" ? { closing: { blocks: [{ kind: "text", text: `见 [文档](<${FILE}>)` }] } } : undefined } };
     const baseProps = { ctx: /** @type {any} */ ({}), sessionId: "s1", turn, openFile: () => {} };
 
@@ -605,11 +604,6 @@ test("preview strip suppresses fetching and rendering on remote-host and Layer B
       ...baseProps,
       useSessions: (/** @type {(state: any) => any} */ select) => select({ byId: { s1: { cwd: "/home/alice/proj" } } }),
       useProjection: (/** @type {string} */ name) => name === "workingDirectoryHost" ? { id: "wsl-Ubuntu-24.04" } : undefined,
-    }), null);
-    assert.equal(Preview({
-      ...baseProps,
-      useSessions: (/** @type {(state: any) => any} */ select) => select({ byId: { s1: { cwd: "/home/alice/proj", localPath: placeholder } } }),
-      useProjection: () => { throw new Error("projection missing"); },
     }), null);
     for (const effect of effects) {
       const cleanup = effect();

@@ -10,12 +10,11 @@ import { createAccessPrompt } from "../client/access-prompt.js";
 import { readAccess, writeAccess, writeWslConsent } from "../client/access-store.js";
 import { createWslPanel } from "../client/panel.js";
 import { installRemoteWorkspaceDisplay, localToRemotePath, remoteToLocalPath } from "../client/remote-workspace-display.js";
-import { createRemoteWorkspaceEntry } from "../client/remote-workspace-entry.js";
 import { createWindowsPathStore, createWindowsPathsPreview } from "../client/windows-paths.js";
 import { createHookRuntime } from "./react-hook-runtime.mjs";
 
 const WSL = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
-const PLACEHOLDER = "C:\\Users\\you\\.dsh\\remote-workspaces\\0123456789abcdef\\proj";
+const PLACEHOLDER = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
 const REMOTE = "/home/you/proj";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -949,87 +948,5 @@ test("access prompt blocks dismissal while busy and a stale resolution cannot cl
     accessPrompt.set(null);
     if (previousDocument === undefined) delete globalRecord.document;
     else globalRecord.document = previousDocument;
-  }
-});
-
-test("remote workspace entry disables browsing navigation and drops late results after unmount", async () => {
-  const previousFetch = globalThis.fetch;
-  /** @type {Array<ReturnType<typeof createDeferred>>} */
-  const browseDeferreds = [];
-  let browseCalls = 0;
-  globalThis.fetch = /** @type {typeof fetch} */ (async (input, init) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url === "/api/wsl-env/status") return jsonResponse({ distros: ["Ubuntu"] });
-    if (url === "/api/wsl-env/remote-workspaces/browse") {
-      browseCalls += 1;
-      const deferred = createDeferred();
-      browseDeferreds.push(deferred);
-      return deferred.promise;
-    }
-    return jsonResponse({});
-  });
-  try {
-    const react = makeReact();
-    const { RemoteWorkspaceEntry } = createRemoteWorkspaceEntry(react, {
-      useTranslate: () => (key) => key,
-      Btn: (/** @type {Record<string, unknown>} */ props) => /** @type {Function} */ (react.createElement)("button", props),
-    });
-    const entry = mountComponent(RemoteWorkspaceEntry, { ctx: makeServiceCtx({}) });
-    await entry.settle(20);
-    const browse = buttonByLabel(entry.current(), "remoteEntry.browse");
-    assert.ok(browse !== undefined, "the browse button is available once distros load");
-    assert.equal(browse?.props?.disabled, false);
-    /** @type {() => void} */ (browse?.props?.onClick)();
-    await entry.settle(5);
-    assert.equal(browseCalls, 1);
-    assert.equal(buttonByLabel(entry.current(), "remoteEntry.browsing")?.props?.disabled, true, "the browse button is disabled while browsing");
-    /** @type {() => void} */ (buttonByLabel(entry.current(), "remoteEntry.browsing")?.props?.onClick)();
-    /** @type {() => void} */ (buttonByLabel(entry.current(), "remoteEntry.browsing")?.props?.onClick)();
-    await tick();
-    assert.equal(browseCalls, 1, "repeat clicks while browsing are ignored");
-
-    browseDeferreds[0]?.resolve(jsonResponse({ path: "/home/you", directories: ["proj", "docs"] }));
-    await entry.settle(20);
-    /** @type {FakeElement[]} */
-    const rawButtons = [];
-    const collect = (/** @type {unknown} */ node) => {
-      if (node === null || node === undefined || typeof node === "string") return;
-      if (Array.isArray(node)) { for (const child of node) collect(child); return; }
-      if (typeof node !== "object") return;
-      const element = /** @type {FakeElement} */ (node);
-      if (element.type === "button" && element.props?.disabled === false) rawButtons.push(element);
-      collect(element.props?.children);
-    };
-    collect(entry.current());
-    assert.ok(rawButtons.length >= 3, "the listing exposes parent and directory navigation buttons");
-    const navigate = rawButtons.find((element) => textsOf(element).some((text) => text.includes("proj")));
-    assert.ok(navigate !== undefined);
-    /** @type {() => void} */ (navigate?.props?.onClick)();
-    await entry.settle(5);
-    assert.equal(browseCalls, 2);
-    /** @type {FakeElement[]} */
-    const disabledNavigation = [];
-    const collectDisabled = (/** @type {unknown} */ node) => {
-      if (node === null || node === undefined || typeof node === "string") return;
-      if (Array.isArray(node)) { for (const child of node) collectDisabled(child); return; }
-      if (typeof node !== "object") return;
-      const element = /** @type {FakeElement} */ (node);
-      if (element.type === "button" && element.props?.disabled === true) disabledNavigation.push(element);
-      collectDisabled(element.props?.children);
-    };
-    collectDisabled(entry.current());
-    assert.ok(disabledNavigation.length >= 3, "navigation buttons are disabled while a browse request is pending");
-
-    // A late answer after unmount must not update state.
-    const beforeUnmount = entry.stateChanges();
-    entry.unmount();
-    const afterUnmount = entry.stateChanges();
-    browseDeferreds[1]?.resolve(jsonResponse({ path: "/home/you/proj", directories: [] }));
-    await tick();
-    await tick();
-    assert.equal(entry.stateChanges(), afterUnmount, "no state updates arrive after unmount");
-    assert.equal(beforeUnmount, afterUnmount);
-  } finally {
-    globalThis.fetch = previousFetch;
   }
 });

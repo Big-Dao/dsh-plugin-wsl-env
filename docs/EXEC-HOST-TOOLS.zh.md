@@ -4,7 +4,7 @@
 
 状态：基于 DSH `0.3.0-rc.1` 的审计，2026-12-14。
 
-`tool-exec-host` 不会把每个工具都搬到选中的主机。它只改写声明了
+`exec-host-policy` 不会把每个工具都搬到选中的主机。它只改写声明了
 `host: 'bound'` 的条目；省略 `host` 的条目是本地工具，选中远端后会在 policy
 之前以 `HOST_UNSUPPORTED` 拒绝。`host: 'explicit'` / `'independent'` 不接收目标
 机器，在选择任何主机时都能运行。判定逻辑见上游
@@ -98,7 +98,7 @@ preset 挂载的 `plugin_manager` 就没有声明 `host`。
 - **Layer B 模式**（`examples/exec-host-wsl.cordis.patch.yml` 的 New Session
   主机选择）是官方 execution-host 路径；0.4.0-rc.1 需先把
   `@deepseek-ai/dsh-client-ui-exec-host` 加入 `dsh.profile.bundles`，再由
-  `insert:` 加入本插件的 WSL provider 与守卫。它覆盖 bound 工具和所有
+  `insert:` 加入本插件的 WSL provider。它覆盖 bound 工具和所有
   independent 工具，适合 read/write/edit/bash/glob/grep/run_code 的主力循环。
 - 两者可以同时挂载，但 Session 仍要打开 WSL 工作区，`preset-wsl` 才会选中同一
   发行版；选主机不会移动本地工作区，也不会让仅本地工具回退到 Layer A。
@@ -110,11 +110,8 @@ preset 挂载的 `plugin_manager` 就没有声明 `host`。
   `host: 'independent'`，不提升其他任何工具：第三方工具
   在它所属的插件声明 `host` 之前不进入 Layer B，内置仅本地工具要么在上游获得
   `host: 'bound'`，要么就不进入 Layer B。
-- 在 0.3.0-rc.4 的旧式主机选择下，`exec-host-workspace-guard` 行要求受限 WSL
-  host 只能绑定同发行版的 WSL 原生工作区（拒绝 Windows 路径、`/mnt/<drive>`、
-  跨发行版和非法远端 cwd），并在 `toolExecHosts.set()` 记录前失败；
-  `wsl_doctor` 同时报告 `exec-host.workspace`。上游下一线的
-  `execHostPolicy` 远程工作区自己完成绑定。上述工具面与界面差异是走向
+- 官方 `execHostPolicy` 远程工作区自己完成主机/工作区绑定；本插件不再提供
+  主机选择守卫或工作区不匹配 doctor 检查。上述工具面与界面差异是走向
   Layer A 对等的阶段缺口，不是 Layer B 的终局定义；收敛计划保存在仓库
   `docs/superpowers/plans/2026-12-20-layer-b-convergence.zh.md`（不随 npm 包分发）。
 

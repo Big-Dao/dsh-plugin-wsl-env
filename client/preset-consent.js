@@ -80,16 +80,16 @@ export function replaceMethod(target, name, wrapped) {
 export { WSL_EXEC_HOST_PRESET };
 
 /**
- * Whether cwd is a DSH-managed remote workspace placeholder under either the
- * official client-ui-exec-host store or the plugin's legacy store. The Host
- * route still validates the marker; this is only the client-side shape check.
+ * Whether cwd is a DSH-managed remote workspace placeholder under the
+ * official client-ui-exec-host store. The Host route still validates the
+ * marker; this is only the client-side shape check.
  * @param {unknown} value - candidate workspace path.
  * @returns {boolean} true for a remote placeholder path.
  */
 export function isRemoteWorkspacePlaceholderPath(value) {
   if (typeof value !== "string") return false;
   const normalized = value.trim().replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
-  return /(?:^|\\)(?:remote-workspaces|data\\client-ui-exec-host\\workspaces)\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
+  return /(?:^|\\)data\\client-ui-exec-host\\workspaces\\[0-9a-f]{16}\\[^\\]+/u.test(normalized);
 }
 
 /**

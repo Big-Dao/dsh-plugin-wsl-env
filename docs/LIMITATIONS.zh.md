@@ -433,10 +433,9 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 - 当前 pin 为 `0.4.0-rc.1`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
   Layer A 工作区迁移的目标；它仍需要启用官方
   `@deepseek-ai/dsh-client-ui-exec-host` bundle 来提供 `exec-host` 注册表与
-  `tool-exec-host` / `exec-host-policy` 路由；插件只补充 WSL provider、占位
-  路由与守卫，不再自带这些官方通用行。新版官方 bundle 自带远程工作区入口，
-  插件「远程 WSL（实验）」侧栏入口会自动隐藏；旧版 rc.4 bundle 没有该入口时，
-  插件入口作为兼容回退出现。未启用官方 bundle 时新 WSL 工作区保持 Layer A，
+  `exec-host-policy` 路由；插件只补充 WSL provider、占位路由，不再自带这些
+  官方通用行。官方 bundle 自带远程工作区入口并负责工作区创建。
+  未启用官方 bundle 时新 WSL 工作区保持 Layer A，
   自动迁移不运行；旧 Layer A 会话与打开时修复到 A 的 pre-WSL `standard` 会话继续
   使用 WSL-ENV 接口（Layer A），B 占位目标在缺少官方 bundle 时不可用。迁移行仍会挂载以保留状态、
   回滚与请求队列：`officialBundleAvailable: false` 会显示在状态中，面板给出启用官方
@@ -469,9 +468,8 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)，完整 cwd/preset 判定表见
   [MIGRATION.zh.md](MIGRATION.zh.md#layer-b-迁移)。
 - **自定义 `remoteWorkspaceStore` 不在模式识别契约内。** B 占位识别按路径后缀布局
-  匹配：路径中包含 `\data\client-ui-exec-host\workspaces\<16-hex>\<name>` 或
-  `\remote-workspaces\<16-hex>\<name>` 段序列（大小写不敏感、斜杠归一化，不限定根
-  目录）。不满足该布局的自定义 store 下的 B 会话可能被错误分类（例如当作 `invalid`
+  匹配：路径中包含 `\data\client-ui-exec-host\workspaces\<16-hex>\<name>` 段序列
+  （大小写不敏感、斜杠归一化，不限定根目录）。不满足该布局的自定义 store 下的 B 会话可能被错误分类（例如当作 `invalid`
   并指向宿主目标），自动修复不保证正确；依赖自动修复时请让自定义 store 保持该后缀
   布局。
 - **Electron Node ↔ Linux Node V8 兼容由默认配置处理**：未配置时 rc.4
@@ -479,23 +477,23 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   Node V8 不一致而失败。插件提供 `environment-wsl-config.daemonRuntime:
   electron`，默认组合启用；使用与 Host 匹配的 Linux Electron Node 模式并严格
   校验 V8。当前固定 44.11.5 官方校验和，已有缓存时直接复用；首次缺失时由
-  Host 流式下载、校验并写入 WSL，向导显示阶段与字节/百分比进度，常见网络/
+  Host 流式下载、校验并写入 WSL，面板与运行环境准备记录报告各阶段，常见网络/
   磁盘/校验错误带重试建议。该路径需要额外约 220 MB Linux Electron；真实
   真机仅验证 Windows x64 + Ubuntu + linux-x64，其他发行版、架构与 Desktop
   升级场景仍需验证。官方 Linux Electron 依赖 glibc：Alpine（musl）不能运行
   Electron 运行时；在必须使用 `daemonRuntime: electron` 的 rc.4 Desktop 上
   Alpine 仍需改用 glibc 发行版。托管 Node 引导已支持 musl x86_64
   （`linux-x64-musl`），供非 Electron 主机或 `daemonRuntime: node` 使用，但该
-  构建仍需发行版提供 `libstdc++`/`libgcc_s`（Alpine 先 `apk add libstdc++`）。最新真机向导在已有缓存上显示“运行环境已就绪”，但完整首次
+  构建仍需发行版提供 `libstdc++`/`libgcc_s`（Alpine 先 `apk add libstdc++`）。最新真机运行在已有缓存上显示“运行环境已就绪”，但完整首次
   下载进度与失败重试的真实桌面路径仍待专项验收。
 - **2026-12-20 真机验证了 Layer B 的核心闭环**：Layer B 组合注册 `wsl-ubuntu`；
-  向导创建占位/工作区/会话并绑定 host；`bash pwd/hostname/ls` 经匹配的
+  创建占位/工作区/会话并绑定 host；`bash pwd/hostname/ls` 经匹配的
   Electron daemon 执行，实际创建并运行 `hello.py`；右侧工作区文件树显示
   真实 `/home/...` 路径，可列出并预览文件，cold session 有 marker 路径回退。
   自动测试覆盖客户端显示适配与预设强制。最新重启后的真机补充确认：
   `hello.py` 预览标签副标题为真实 `/home/andy/Tests/remote-wsl/hello.py`；
   `Ctrl+P` 立即发现 WSL 新文件并预览，删除后已打开文件自动显示不存在且
-  搜索列表移除；向导提交同一目录复用唯一工作区、显示阶段与就绪状态、成功后
+  搜索列表移除；同一目录的提交复用唯一工作区、显示阶段与就绪状态、成功后
   自动打开新 Layer B 会话，新会话 header 仍为 `wsl-exec-host` 且绑定日志正确。
   预览元数据映射只在客户端 `file` resource provider 做显示转换，不得全局改写
   Host `processPath`（那会破坏 Session/Workspace attach）。外围消费者与多发行版
@@ -576,10 +574,6 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   `summary` 与 `diff`，没有 restore/revert 方法，插件已两者对齐。捕获失败时
   `session-modes` 快照附带 `changeCaptureError`，`SessionModeBanner` 会显式提示
   改动摘要捕获失败，不会将失败伪装为“没有改动”。
-- 向导已有四阶段进度、同目录工作区复用、绑定失败时新工作区回滚或预存在工作区
-  下新会话归档、成功后自动 `uiWorkspace.openSession`。这些路径已有自动测试与
-  真机前的失败根因修复，但最新构建的失败回滚真机验收仍待完成；`--delete`
-  类的存储清理不在自动回滚范围。
 - **有持久 systemd 用户 scope 时，Layer B 的 `bash` 命令与 daemon 共享发行版的
   PID 视图。** 官方 rc.4 daemon 给每条命令再套的 `bwrap` 固定带
   `--unshare-pid`；在持久 scope 内新建 PID 命名空间会让用户管理器的本地传输

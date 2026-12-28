@@ -62,7 +62,7 @@ export class AgentWireSession {
           entry.resolve({
             exitCode: 1,
             stdout: Buffer.alloc(0),
-            stderr: Buffer.from(`dsh-fs|${reason}|${msgB64}\n`),
+            stderr: Buffer.from(Buffer.from(msgB64, "base64").toString("utf8")),
             truncated: { stdout: false, stderr: false },
             reason,
           });

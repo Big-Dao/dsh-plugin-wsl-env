@@ -113,7 +113,7 @@ class Harness {
    * Send one FS op and resolve with its RES result.
    * @param {string} op - the FS op name.
    * @param {string[]} args - the op's wire arguments.
-   * @returns {Promise<ResultMessage>} the RES message for this request.
+   * @returns {Promise<ResultMessage & { reason?: string }>} the RES message for this request.
    */
   async call(op, args) {
     const id = this.fs(op, args);
@@ -121,14 +121,15 @@ class Harness {
       const message = /** @type {AgentMessage} */ (parseAgentLine(await this.nextLine()));
       if (message.type === "fsError" && message.id === id) {
         // Project protocol 7's structured refusal onto the RES shape the
-        // existing assertions parse, so both error channels stay covered.
+        // existing assertions parse.
         return {
           type: /** @type {const} */ ("result"),
           id,
           exitCode: 1,
           stdout: Buffer.alloc(0),
-          stderr: Buffer.from(`dsh-fs|${message.reason}|${Buffer.from(message.message).toString("base64")}\n`),
+          stderr: Buffer.from(message.message),
           truncated: { stdout: false, stderr: false },
+          reason: message.reason,
         };
       }
       if (message.type !== "result" || message.id !== id) continue;
@@ -137,14 +138,11 @@ class Harness {
   }
 
   /**
-   * First stderr line parsed as the fs failure protocol.
-   * @param {ResultMessage} result - the failed RES.
+   * @param {ResultMessage & { reason?: string }} result - the failed RES.
    * @returns {{reason: string, message: string}} the parsed failure.
    */
   static fsFailure(result) {
-    const first = result.stderr.toString("utf8").split("\n")[0] ?? "";
-    const [, reason, message] = first.split("|");
-    return { reason: reason ?? "", message: Buffer.from(message ?? "", "base64").toString("utf8") };
+    return { reason: result.reason ?? "", message: result.stderr.toString("utf8") };
   }
 
   async close() {
@@ -263,7 +261,7 @@ checks.push(["a failed op answers with the structured FSERR line (protocol 7)", 
   }
 }]);
 
-checks.push(["stat of a missing path fails with the dsh-fs notfound protocol line", async () => {
+checks.push(["stat of a missing path fails with the FSERR notfound reason", async () => {
   const agent = new Harness();
   try {
     await agent.hello();
@@ -733,8 +731,7 @@ checks.push(["an unknown fs op names the breach, not a missing file", async () =
     await agent.hello();
     const result = await agent.call("bogus", []);
     assert.notEqual(result.exitCode, 0);
-    const first = result.stderr.toString("utf8").split("\n")[0] ?? "";
-    assert.ok(first.startsWith("dsh-fs|protocol|"), `the reason names the contract breach: ${first}`);
+    assert.equal(Harness.fsFailure(result).reason, "protocol", "the reason names the contract breach");
   } finally {
     await agent.close();
   }

@@ -60,7 +60,7 @@ const checks = [];
 /**
  * Views a scripted transport as the resident `WslAgent` the substrate takes;
  * only the `fs` round trip is exercised (the real class carries the protocol).
- * @param {{ fs: WslAgent["fs"] }} fake - the scripted transport.
+ * @param {{ fs: WslAgent["fs"], protocolVersion?: number, caps?: Set<string> }} fake - the scripted transport.
  * @returns {WslAgent} the same object, as the substrate's declared agent.
  */
 const asAgent = (fake) => /** @type {WslAgent} */ (/** @type {unknown} */ (fake));
@@ -423,12 +423,7 @@ checks.push(["write publishes setuid whole, and the sweep clears a dead agent's 
 
 checks.push(["the deny dialect classifies a write's read-only bind as FS_SANDBOX_DENIED", () => {
   const fs = new DistroFs({ agent: asAgent({ fs: () => { throw new Error("must not be called"); } }), distro: DISTRO });
-  /**
-   * @param {string} s - the text to encode.
-   * @returns {string} its base64.
-   */
-  const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
-  const readonlyBind = { exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(`dsh-fs|io|${b64("Read-only file system")}\n`) };
+  const readonlyBind = { exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from("Read-only file system"), reason: "io" };
   const denial = seamsOf(fs).fail("write", readonlyBind, "/ws/f.txt");
   assert.equal(denial.code, "FS_SANDBOX_DENIED");
   assert.equal(denial.message, `cannot write "/ws/f.txt": Read-only file system`);
@@ -863,18 +858,18 @@ checks.push(["the EXEC frame is untouched by the adapter's arrival", () => {
 
 /** An agent returning one canned FS result, whatever op it is asked. */
 /**
- * @param {{exitCode: number, stdout: Buffer, stderr: Buffer}} result - the canned round trip.
- * @returns {{ fs: WslAgent["fs"] }} the one-answer transport.
+ * @param {{exitCode: number, stdout: Buffer, stderr: Buffer, reason?: string}} result - the canned round trip.
+ * @returns {{ protocolVersion: number, caps: Set<string>, fs: WslAgent["fs"] }} the one-answer transport.
  */
 function cannedAgent(result) {
-  return { fs: async () => result };
+  return { protocolVersion: 7, caps: new Set(), fs: async () => result };
 }
 /**
- * @param {string} reason - the wire reason token.
- * @param {string} message - the failure message text.
- * @returns {Buffer} the `dsh-fs|reason|base64` protocol line.
+ * @param {string} reason - the FSERR reason token.
+ * @param {string} message - the failure message.
+ * @returns {{ exitCode: number, stdout: Buffer, stderr: Buffer, reason: string }} the structured failure.
  */
-const fsLine = (reason, message) => Buffer.from(`dsh-fs|${reason}|${Buffer.from(message, "utf8").toString("base64")}\n`, "utf8");
+const fsError = (reason, message) => ({ exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(message, "utf8"), reason });
 
 checks.push(["a malformed listing record is a coded failure, not a garbage row", async () => {
   // The directory's own stat answers first; the LIST round trip then returns a
@@ -885,6 +880,8 @@ checks.push(["a malformed listing record is a coded failure, not a garbage row",
   ];
   const fs = new DistroFs({
     agent: asAgent({
+      protocolVersion: 7,
+      caps: new Set(),
       fs: async () => {
         const response = responses.shift();
         if (response === undefined) throw new Error("the fake agent ran out of scripted responses");
@@ -899,7 +896,7 @@ checks.push(["a malformed listing record is a coded failure, not a garbage row",
 
 checks.push(["a notdir wire reason is FS_NOT_DIRECTORY, not FS_NOT_FOUND", async () => {
   const fs = new DistroFs({
-    agent: asAgent(cannedAgent({ exitCode: 1, stdout: Buffer.alloc(0), stderr: fsLine("notdir", "Not a directory") })),
+    agent: asAgent(cannedAgent(fsError("notdir", "Not a directory"))),
     distro: DISTRO,
   });
   const target = { displayPath: "/doc/file/child", targetKey: FsTargetKey("\\\\wsl.localhost\\ubuntu\\doc\\file\\child") };
@@ -915,7 +912,7 @@ checks.push(["a kernel read-only denial on a WRITE is the sandbox refusal, not a
   // turns into an escalation offer. Before this check existed, the mapping
   // was guarded only by a manual Windows probe.
   const fs = new DistroFs({
-    agent: asAgent(cannedAgent({ exitCode: 1, stdout: Buffer.alloc(0), stderr: fsLine("io", 'mv: cannot move: Read-only file system') })),
+    agent: asAgent(cannedAgent(fsError("io", "mv: cannot move: Read-only file system"))),
     distro: DISTRO,
   });
   await assert.rejects(
@@ -932,7 +929,7 @@ checks.push(["a kernel read-only denial on DELETE and MOVE is the sandbox refusa
   // The fence refuses every mutating op the same way; only the write path
   // used to carry the escalation code, so a refused delete/move read as a
   // plain I/O error and the tool layer never offered the sandbox remedy.
-  const denial = (/** @type {string} */ message) => asAgent(cannedAgent({ exitCode: 1, stdout: Buffer.alloc(0), stderr: fsLine("io", message) }));
+  const denial = (/** @type {string} */ message) => asAgent(cannedAgent(fsError("io", message)));
   const remover = new DistroFs({ agent: denial("rm: cannot remove '/doc/file.txt': Read-only file system"), distro: DISTRO });
   await assert.rejects(
     () => remover.removeFile("/doc/file.txt", undefined, undefined),
@@ -957,7 +954,7 @@ checks.push(["the same signature is sandbox-classified ONLY on the mutation path
   // A read-side op reporting the dialect is an I/O failure — the read mounts
   // are never read-only-refused in a way the fence caused.
   const fs = new DistroFs({
-    agent: asAgent(cannedAgent({ exitCode: 1, stdout: Buffer.alloc(0), stderr: fsLine("io", "Read-only file system") })),
+    agent: asAgent(cannedAgent(fsError("io", "Read-only file system"))),
     distro: DISTRO,
   });
   await assert.rejects(() => fs.stat("/doc/gone"), (error) => /** @type {{code?: string}} */ (error).code === "FS_IO_ERROR");
@@ -965,7 +962,7 @@ checks.push(["the same signature is sandbox-classified ONLY on the mutation path
 
 checks.push(["a write refused on ordinary permissions maps to FS_PERMISSION_DENIED", async () => {
   const fs = new DistroFs({
-    agent: asAgent(cannedAgent({ exitCode: 1, stdout: Buffer.alloc(0), stderr: fsLine("perm", "Permission denied") })),
+    agent: asAgent(cannedAgent(fsError("perm", "Permission denied"))),
     distro: DISTRO,
   });
   await assert.rejects(() => fs.writeFileAtomic("/doc/file.txt", "content"), (error) => /** @type {{code?: string}} */ (error).code === "FS_PERMISSION_DENIED");
@@ -1022,9 +1019,6 @@ checks.push(["delete and move not-a-regular-file refusals map to FS_NOT_REGULAR_
     /** @type {{ exitCode: number, stdout: Buffer, stderr: Buffer, reason?: string }} */
     const structured = { exitCode: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(message), reason: "notdir" };
     assert.equal(seamsOf(fs).fail(op, structured, "/dir").code, "FS_NOT_REGULAR_FILE", `${op}: protocol-7 notdir token with requireFile message`);
-    /** @type {{ exitCode: number, stdout: Buffer, stderr: Buffer, reason?: string }} */
-    const legacy = { exitCode: 1, stdout: Buffer.alloc(0), stderr: fsLine("notdir", message) };
-    assert.equal(seamsOf(fs).fail(op, legacy, "/dir").code, "FS_NOT_REGULAR_FILE", `${op}: legacy notdir token with requireFile message`);
   }
   // A genuine kernel ENOTDIR (a path component is not a directory) stays distinct.
   /** @type {{ exitCode: number, stdout: Buffer, stderr: Buffer, reason?: string }} */
@@ -1274,7 +1268,7 @@ checks.push(["without the batch capability a listing keeps the serial road of on
     },
   });
   const rows = await new DistroFs({ agent: fake, distro: DISTRO }).listChildren(fakeTarget(dir));
-  assert.deepEqual(ops, ["stat", "list", "stat", "realpath"], "one frame per follow-up, the road a v6 peer has always taken");
+  assert.deepEqual(ops, ["stat", "list", "stat", "realpath"], "one frame per follow-up, the road a serial resident takes");
   assert.equal(rows[0]?.type, "file");
   assert.equal(rows[0]?.target.targetKey, fakeTarget(`${dir}/target`).targetKey);
 }]);

@@ -1,7 +1,7 @@
 # Backend parity — the three execution backends and where they differ
 
-Status: measurement, 2026-12-18, against the 0.39.0 tree (protocol v7,
-`MIN_PROTOCOL_VERSION` 6). Companion to [PEER-PARITY.md](PEER-PARITY.md),
+Status: measurement, 2026-12-18, against the 0.39.0 tree (protocol v7 only).
+Companion to [PEER-PARITY.md](PEER-PARITY.md),
 which is parity against the *upstream* fsio text; this file is parity
 *inside* the plugin. It is a map, not a plan: every divergence named here is
 either declared in [LIMITATIONS.md](LIMITATIONS.md) or listed under "Gaps"

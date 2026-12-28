@@ -140,12 +140,11 @@ export declare class DistroFs {
      */
     private request;
     /**
-     * Turn a failed op into the coded error, reading the agent's
-     * `dsh-fs|<reason>|<b64 message>` line; a frame without one is a raw I/O
-     * fault carrying whatever stderr the agent did produce. On a mutation
-     * (write, delete, move), the kernel's read-only-bind denial is classified
-     * as the sandbox refusal it is, mirroring the command path's denial
-     * signatures.
+     * Turn a failed op into the coded error using the agent's structured FSERR
+     * reason; a failure without one is a raw I/O fault carrying whatever stderr
+     * the agent did produce. On a mutation (write, delete, move), the kernel's
+     * read-only-bind denial is classified as the sandbox refusal it is,
+     * mirroring the command path's denial signatures.
      *
      * @param op - the failed op (`read`, `write`, `delete`, `move`, …).
      * @param result - the failed round trip's result.
@@ -267,8 +266,8 @@ export declare class DistroFs {
      */
     readWholeText(target: ResolvedTarget, signal?: AbortSignal): Promise<string>;
     /**
-     * The single-frame fallback for {@link readWholeText}: one stat, then the
-     * windowed read loop (a v6 peer).
+     * The single-frame path for a serial resident (no `conc` capability): one
+     * stat, then the windowed read loop.
      *
      * @param target - the resolved file.
      * @param signal - aborts the read.
@@ -403,14 +402,6 @@ export declare class DistroFs {
      * @returns true when the pipelined read road is safe.
      */
     supportsPipeline(agent?: WslAgent): boolean;
-    /**
-     * Whether the resident serves the protocol-7 destructive ops
-     * (`delete`, `move`) and the structured FSERR channel.
-     *
-     * @param agent - the agent to ask; the default resident by default.
-     * @returns true for a protocol-7 resident.
-     */
-    supportsDestructive(agent?: WslAgent): boolean;
     /**
      * Run one batched FS frame and parse its per-op records.
      *

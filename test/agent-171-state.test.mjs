@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import { AGENT_NAME, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, encodeB64 } from "../lib/agent-protocol.js";
+import { AGENT_NAME, PROTOCOL_VERSION, encodeB64 } from "../lib/agent-protocol.js";
 import { AgentRequestStateUnknownError, AgentUnavailableError, CwdError } from "../lib/agent-errors.js";
 import { WslAgent } from "../lib/agent.js";
 
@@ -261,13 +261,14 @@ test("handshake: a second HELLO after ready is a protocol violation, never re-in
   await flush();
   assert.equal(agent.pending.size, 1, "precondition: a command is in flight");
 
-  // A syntactically valid v6 HELLO with the right digest: pre-fix code ACCEPTED
+  // A syntactically valid older-protocol HELLO with the right digest: pre-fix code ACCEPTED
   // it, silently rewriting version, caps and pid on a live resident.
-  child.stdout.write(`HELLO|${AGENT_NAME}|${MIN_PROTOCOL_VERSION}|${TEST_DIGEST}|202\n`);
+  const olderVersion = PROTOCOL_VERSION - 1;
+  child.stdout.write(`HELLO|${AGENT_NAME}|${olderVersion}|${TEST_DIGEST}|202\n`);
   await flush();
 
   assert.equal(child.killed, true, "second HELLO closes the transport");
-  assert.notEqual(agent.protocolVersion, MIN_PROTOCOL_VERSION, "protocol version was not rewritten by a re-entrant HELLO");
+  assert.notEqual(agent.protocolVersion, olderVersion, "protocol version was not rewritten by a re-entrant HELLO");
   assert.notEqual(agent.agentPid, 202, "pid was not rewritten by a re-entrant HELLO");
   const result = await inflight;
   assert.ok(result instanceof AgentRequestStateUnknownError, "the in-flight command on the closed transport fails with its state unknown");

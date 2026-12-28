@@ -57,7 +57,7 @@ import type { ChildProcess, ChildProcessWithoutNullStreams } from "node:child_pr
 import type { Writable } from "node:stream";
 import { AgentRequestStateUnknownError, AgentUnavailableError, BASH_TIMEOUT_REASON, CwdError, SpawnError } from "./agent-errors.js";
 import { prefixPrivateRunDir } from "./bwrap.js";
-import { AGENT_NAME, MAX_FRAME_BYTES, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, encodeExecFrame, encodeFsbFrame, encodeFsFrame, encodeKill, parseAgentLine } from "./agent-protocol.js";
+import { AGENT_NAME, MAX_FRAME_BYTES, PROTOCOL_VERSION, encodeExecFrame, encodeFsbFrame, encodeFsFrame, encodeKill, parseAgentLine } from "./agent-protocol.js";
 import type { AckMessage, AgentErrorMessage, AgentMessage, FsErrorMessage, HelloMessage, ResultMessage } from "./agent-protocol.js";
 
 /** One settled command result, as `exec` resolves it. */
@@ -1238,8 +1238,8 @@ export class WslAgent {
    * @returns the refusal reason, or undefined when the handshake is accepted.
    */
   private handshakeRefusal(message: HelloMessage): string | undefined {
-    if (!Number.isSafeInteger(message.version) || message.name !== AGENT_NAME || message.version < MIN_PROTOCOL_VERSION || message.version > PROTOCOL_VERSION) {
-      return `agent handshake mismatch: got ${message.name}@${message.version}, want ${AGENT_NAME}@${MIN_PROTOCOL_VERSION}..${PROTOCOL_VERSION}`;
+    if (!Number.isSafeInteger(message.version) || message.name !== AGENT_NAME || message.version !== PROTOCOL_VERSION) {
+      return `agent handshake mismatch: got ${message.name}@${message.version}, want ${AGENT_NAME}@${PROTOCOL_VERSION}`;
     }
     if (this.expectedDigest !== undefined && message.digest !== this.expectedDigest) {
       // The script is read in place from the distro-visible path — in the
@@ -1825,9 +1825,9 @@ export class WslAgent {
      */
     maxOutputBytes?: number,
     /**
-     * The child's entire stdin, delivered before its first read (protocol
-     * v6); the child sees EOF at the payload's end. Omitted or empty keeps
-     * the v5 shape — an empty stdin and immediate EOF. Note the shell agent
+     * The child's entire stdin, delivered before its first read; the child
+     * sees EOF at the payload's end. Omitted or empty keeps an empty stdin
+     * and immediate EOF. Note the shell agent
      * decodes the payload through command substitution, which strips
      * trailing newlines AND NUL bytes (dash/bash cannot hold a NUL in a
      * variable); the native agent delivers the bytes verbatim.

@@ -16,12 +16,6 @@
 /** The protocol version this host side speaks. */
 export declare const PROTOCOL_VERSION = 7;
 /**
- * The oldest agent protocol this host still accepts. A v6 resident keeps
- * working: every v7 frame is gated on the HELLO version, so a half-updated
- * mirror (one side at 6) degrades to v6 behaviour instead of desyncing.
- */
-export declare const MIN_PROTOCOL_VERSION = 6;
-/**
  * Upper bound on one `read` op's payload, set by the HOST looping over windowed
  * requests. Keeping each frame's decoded payload here means the agent's RES
  * line stays modest even for a large file; the host accumulates chunks.
@@ -85,24 +79,23 @@ interface ExecFrameRequest {
      */
     maxOutputBytes?: number;
     /**
-     * The child's entire stdin, delivered before the first read. Protocol v6:
-     * when present the EXEC header gains a `1` seventh field and one extra
-     * base64 line follows the argv words; the agent feeds those bytes to the
-     * child and closes its stdin (the child sees EOF at the payload's end). The
-     * payload rides one protocol line, so it is bounded by `MAX_FRAME_BYTES` —
-     * the shape of every known consumer (`git check-ignore --stdin` pathspecs),
+     * The child's entire stdin, delivered before the first read. When present
+     * the EXEC header gains a `1` seventh field and one extra base64 line
+     * follows the argv words; the agent feeds those bytes to the child and
+     * closes its stdin (the child sees EOF at the payload's end). The payload
+     * rides one protocol line, so it is bounded by `MAX_FRAME_BYTES` — the
+     * shape of every known consumer (`git check-ignore --stdin` pathspecs),
      * none of which streams an unbounded feed. Absent or empty means the child
-     * reads an empty stdin and immediate EOF, exactly the v5 behaviour.
+     * reads an empty stdin and immediate EOF.
      */
     stdin?: Uint8Array;
 }
 /**
  * Build the request lines for one EXEC frame: a header line naming the cwd,
  * the whole-request timeout in whole seconds (0 = none), the argv word count,
- * the per-stream output capture budget in bytes (0 = unlimited) and — since
- * protocol v6 — the stdin flag (1 when a payload line follows the argv
- * words), followed by one base64 line per argv word and, when flagged, one
- * base64 stdin payload line.
+ * the per-stream output capture budget in bytes (0 = unlimited) and the stdin
+ * flag (1 when a payload line follows the argv words), followed by one base64
+ * line per argv word and, when flagged, one base64 stdin payload line.
  *
  * @param request - the execution request.
  * @returns the lines to write to the agent's stdin, in order.
@@ -199,9 +192,8 @@ export declare function encodeFsbFrame({ id, timeoutMs, ops }: {
  *
  * `caps` (protocol 7) is a comma-separated capability token list — `conc`
  * (FS ops may run concurrently and answer out of order), `batch` (the
- * `FSB` batch frame is accepted). Absent or empty (a v6 peer, a fake)
- * means no capabilities: the host never sends a v7 frame at a peer that
- * did not advertise the capability.
+ * `FSB` batch frame is accepted). Absent or empty (a minimal test fake)
+ * means no capabilities.
  */
 export interface HelloMessage {
     type: "hello";
@@ -247,9 +239,8 @@ export interface AgentErrorMessage {
 }
 /**
  * `FSERR|id|reason|message` — protocol 7's structured FS failure: a failed FS
- * op answers with this line instead of (or, from an older agent, in addition
- * to) the `dsh-fs|reason|…` first-stderr-line convention. The host maps
- * `reason` onto the `FsErrorCode` vocabulary directly.
+ * op answers with this line. The host maps `reason` onto the `FsErrorCode`
+ * vocabulary directly.
  */
 export interface FsErrorMessage {
     type: "fsError";

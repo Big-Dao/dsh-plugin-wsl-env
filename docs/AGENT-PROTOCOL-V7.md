@@ -15,7 +15,7 @@ negotiation rule, four capabilities.
 | Capability | Wire | Native agent | Shell agent | Host |
 |---|---|---|---|---|
 | Capability advertisement | HELLO gains a 6th field | `conc,batch` | `batch` | capability-aware FS scheduling |
-| Structured FS errors | new `FSERR\|id\|reason\|b64 message` line | yes | yes | direct FsError mapping (the `dsh-fs\|…` stderr-line sniffing stays as a fallback for older agents) |
+| Structured FS errors | new `FSERR\|id\|reason\|b64 message` line | yes | yes | direct FsError mapping |
 | Batched FS reads | new `FSB\|id\|timeout\|nops` frame, `OP\|op\|nargs` op specs follow | sequential in one worker, one RES (`fs_lock` only when the batch holds a mutation) | sequential in one worker, one RES | GUI-preview-shaped page reads in one round trip |
 | `delete` / `move` FS ops | new op names in the FS frame vocabulary | yes | yes | guarded, mapped to `FsDeleteOutcome` / `FsMoveOutcome` |
 | `patchText` | **no wire change** — host-side hunk application + a guarded `replace` write | n/a | n/a | hunks applied in-process via `@deepseek-ai/dsh-fs-patch` (a new peer dependency, the peer's own `applyHunks` — perfect error parity, `FS_PATCH_MISMATCH` free) |
@@ -24,19 +24,11 @@ negotiation rule, four capabilities.
 to `peerDependencies` (the host imports `applyHunks` at runtime) and pinned in
 `devDependencies`.
 
-## Negotiation rule (unchanged in spirit, sharpened)
+## Negotiation rule
 
-The version in HELLO is the AGENT's floor for the frames it accepts: a v7
-agent parses every v5/v6 frame forever. The HOST decides what it may send:
-
-- a host sends `FSB` / `FSERR`-expecting frames only against `HELLO ≥ 7`;
-- a v6 host (an older mirror) against a v7 agent still reads `HELLO|…|7` — the
-  agent reports its own version — but the host's rule is what matters: **the
-  host gates new frames on `HELLO.version ≥ 7`**, and the doctor's handshake
-  reports the negotiated pair. A half-synced mirror (agent 6, host 7) therefore
-  degrades to v6 behaviour instead of desyncing — the digest check still
-  catches script drift, and version mismatch is the same recoverable state it
-  is today (rebuild once, then one-shot fallback).
+The host accepts `HELLO.version === 7` only; an older or newer resident is a
+handshake mismatch (rebuild once, then one-shot fallback). There is no
+degraded v6 mode.
 
 Concurrency capability is negotiated separately, because the two backends
 honestly differ:
@@ -68,8 +60,7 @@ HELLO|wsl-agent|7|<sha256>|<pid>|<caps>
 ```
 
 `caps` is a comma-separated token list (`conc`, `batch`). Absent or empty
-(a v6 peer, a fake) means no capabilities — the host behaves exactly as
-today. The host-side parser keeps accepting 5-field HELLOs.
+(a minimal test fake) means no capabilities.
 
 ### FSERR
 
@@ -77,11 +68,9 @@ today. The host-side parser keeps accepting 5-field HELLOs.
 FSERR|<id>|<reason>|<b64 message>
 ```
 
-Emitted by both agents wherever an FS op fails (replacing the
-`dsh-fs|reason|b64` first-stderr-line convention, which stays parsed as a
-fallback). The host maps `reason` → `FsErrorCode` directly; `reason`
-vocabulary is the existing `notfound notdir perm loop exists stale io
-protocol` set.
+Emitted by both agents wherever an FS op fails. The host maps `reason` →
+`FsErrorCode` directly; `reason` vocabulary is the existing `notfound notdir
+perm loop exists stale io protocol` set.
 
 ### FSB — batched FS
 
@@ -175,15 +164,9 @@ the plugin then targeted; it has since moved to `>=0.4.0-rc.1`.
 
 ## What breaks
 
-Nothing for a correct peer. The compatibility matrix:
-
-| host \ agent | 6 | 7 |
-|---|---|---|
-| v6 host (old mirror) | today | sends no v7 frames; HELLO extra field ignored |
-| v7 host | no `FSB`/`FSERR`/`delete`/`move` (version-gated); parity gap stays | everything |
-
-The host-side risk is bounded by the same rebuild-once-then-one-shot ladder
-the executor already runs on any handshake mismatch.
+Both sides speak protocol 7 only. A mismatched resident fails the handshake
+and rides the same rebuild-once-then-one-shot ladder the executor already
+runs on any handshake mismatch.
 
 ## Acceptance mapping
 

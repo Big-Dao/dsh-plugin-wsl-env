@@ -171,15 +171,15 @@ function runFakeOp(op, args) {
 const asAgent = (fake) => /** @type {WslAgent} */ (/** @type {unknown} */ (fake));
 
 /**
- * Build a scripted resident serving either the protocol-7 batch road or the
- * v6 serial road over the same in-memory fixture.
+ * Build a scripted resident serving either the batched road or the serial
+ * capability-free road over the same in-memory fixture.
  * @param {boolean} batchCapable - whether the resident negotiates protocol 7 `batch`.
  * @returns {WslAgent} the resident double.
  */
 function makeListingAgent(batchCapable) {
   /** @type {FakeAgentShape} */
   const fake = {
-    protocolVersion: batchCapable ? 7 : 6,
+    protocolVersion: 7,
     caps: new Set(batchCapable ? ["batch"] : []),
     fs: async ({ op, args }) => runFakeOp(op, args ?? []),
     fsb: async ({ ops }) => {
@@ -275,7 +275,7 @@ function makeRecordingSubstrate() {
 }
 
 for (const batchCapable of [true, false]) {
-  const road = batchCapable ? "protocol-7 batch" : "v6 serial";
+  const road = batchCapable ? "protocol-7 batch" : "serial";
   test(`listChildren keeps whole names and canonical targetKeys on unclean parent spellings (${road})`, async () => {
     const agent = makeListingAgent(batchCapable);
     const distroFs = new DistroFs({ agent, distro: DISTRO });

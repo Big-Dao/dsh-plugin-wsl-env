@@ -23,7 +23,7 @@
 # list (`conc` = FS ops may answer out of order, `batch` = the FSB frame is
 # accepted). This agent advertises `batch` — its read loop is serial, so a
 # batch (one worker, in-order answers) is safe while pipelined single FS
-# frames are not. A v6 peer parser ignores the extra field.
+# frames are not.
 # Requests the agent accepts, one per line on stdin:
 #   PING                          -> PONG
 #   SHUTDOWN                      -> exits 0
@@ -65,10 +65,10 @@
 #          stdout>|<b64 stderr> line as EXEC.
 #          A failed op answers with the structured line
 #          FSERR|<id>|<reason>|<b64 message> instead of the RES (protocol 7;
-#          the host maps the reason directly), and ALSO writes
-#          `dsh-fs|<reason>|<b64 message>` as the FIRST line of its stderr
-#          (reason: notfound notdir perm loop exists stale io) — the
-#          convention older hosts parse. A `replace` write carrying an
+#          the host maps the reason directly). The FS worker reports its
+#          internal failure to the loop as `dsh-fs|<reason>|<b64 message>` on
+#          its first stderr line (reason: notfound notdir perm loop exists
+#          stale io). A `replace` write carrying an
 #          expected version re-verifies it against a fresh stat before the
 #          rename and refuses with `stale` on a mismatch; a later concurrent
 #          write can still be overwritten. A `delete` re-verifies the same
@@ -98,7 +98,7 @@
 
 set -u
 
-# v6: EXEC gains an optional seventh header field flagging one stdin payload
+# EXEC carries an optional seventh header field flagging one stdin payload
 # line after the argv words. One documented limitation, the same one SETENV
 # and every argv word already carry: command substitution strips TRAILING
 # NEWLINES from the decoded payload, so a stdin feed ending in `\n` reaches
@@ -504,7 +504,7 @@ run_capture() {
     fi
   fi
   CURRENT_ID=$req_id
-  # Protocol v6 stdin: when the EXEC dispatch staged a payload file, the child
+  # EXEC stdin: when the dispatch staged a payload file, the child
   # reads its bytes and sees EOF at the file's end; otherwise /dev/null keeps
   # the child off the agent's own stdin (the host pipe).
   spawn_in=/dev/null
@@ -1466,9 +1466,9 @@ while IFS= read -r line; do
         printf 'ERR|%s|protocol|%s\n' "$req_id" "$(printf '%s' "EXEC declares too many arguments" | base64 | tr -d '\n')"
         exit 0
       fi
-      # Protocol v6: an optional seventh field flags one stdin payload line
-      # after the argv words. Absent (a stale peer) or 0 keeps the v5 shape —
-      # the child reads an empty stdin and immediate EOF.
+      # An optional seventh field flags one stdin payload line after the argv
+      # words. Absent or 0 means the child reads an empty stdin and immediate
+      # EOF.
       stdin_flag=0
       case $rest in
         *\|*) stdin_flag=${rest#*|} ;;

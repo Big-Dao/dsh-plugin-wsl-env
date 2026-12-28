@@ -79,8 +79,7 @@ interface AgentFsResult {
   stderr: Buffer;
   /**
    * Protocol 7's FS refusal token, when the op failed through the structured
-   * FSERR line; the adapter maps it onto `FsErrorCode` directly. Undefined
-   * for legacy (v6) agents, whose refusal rides the stderr convention.
+   * FSERR line; the adapter maps it onto `FsErrorCode` directly.
    */
   reason?: string;
 }
@@ -289,12 +288,11 @@ export class DistroFs {
   }
 
   /**
-   * Turn a failed op into the coded error, reading the agent's
-   * `dsh-fs|<reason>|<b64 message>` line; a frame without one is a raw I/O
-   * fault carrying whatever stderr the agent did produce. On a mutation
-   * (write, delete, move), the kernel's read-only-bind denial is classified
-   * as the sandbox refusal it is, mirroring the command path's denial
-   * signatures.
+   * Turn a failed op into the coded error using the agent's structured FSERR
+   * reason; a failure without one is a raw I/O fault carrying whatever stderr
+   * the agent did produce. On a mutation (write, delete, move), the kernel's
+   * read-only-bind denial is classified as the sandbox refusal it is,
+   * mirroring the command path's denial signatures.
    *
    * @param op - the failed op (`read`, `write`, `delete`, `move`, …).
    * @param result - the failed round trip's result.
@@ -309,16 +307,6 @@ export class DistroFs {
         return new FsCodedError(`cannot ${op} "${displayPath}": ${message}`, "FS_SANDBOX_DENIED");
       }
       return new FsCodedError(message, reasonToCode(result.reason, message));
-    }
-    const first = text.split("\n")[0] ?? "";
-    if (first.startsWith("dsh-fs|")) {
-      const [, reason, encoded] = first.split("|");
-      const message = Buffer.from(encoded ?? "", "base64").toString("utf8");
-      if (MUTATION_OPS.has(op) && DENIAL_SIGNATURES.some((signature) => message.toLowerCase().includes(signature))) {
-        return new FsCodedError(`cannot ${op} "${displayPath}": ${message}`, "FS_SANDBOX_DENIED");
-      }
-      // `first` starts with "dsh-fs|", so the split always yields the reason slot.
-      return new FsCodedError(message, reasonToCode(reason as string, message));
     }
     return new FsCodedError(`cannot ${op} "${displayPath}": ${text.trim() || "distro I/O failure"}`, "FS_IO_ERROR");
   }
@@ -602,8 +590,8 @@ export class DistroFs {
   }
 
   /**
-   * The single-frame fallback for {@link readWholeText}: one stat, then the
-   * windowed read loop (a v6 peer).
+   * The single-frame path for a serial resident (no `conc` capability): one
+   * stat, then the windowed read loop.
    *
    * @param target - the resolved file.
    * @param signal - aborts the read.
@@ -845,7 +833,7 @@ export class DistroFs {
    * @returns true when the negotiated version and capabilities allow FSB.
    */
   supportsBatch(agent: WslAgent = this.agent): boolean {
-    return agent.protocolVersion >= 7 && agent.caps.has("batch");
+    return agent.caps.has("batch");
   }
 
   /**
@@ -857,18 +845,7 @@ export class DistroFs {
    * @returns true when the pipelined read road is safe.
    */
   supportsPipeline(agent: WslAgent = this.agent): boolean {
-    return agent.protocolVersion >= 7 && agent.caps.has("conc");
-  }
-
-  /**
-   * Whether the resident serves the protocol-7 destructive ops
-   * (`delete`, `move`) and the structured FSERR channel.
-   *
-   * @param agent - the agent to ask; the default resident by default.
-   * @returns true for a protocol-7 resident.
-   */
-  supportsDestructive(agent: WslAgent = this.agent): boolean {
-    return agent.protocolVersion >= 7;
+    return agent.caps.has("conc");
   }
 
   /**

@@ -213,13 +213,10 @@ check("relabelFrame rewrites EXEC and KILL ids and leaves SETENV alone", () => {
   assert.deepEqual(relabelFrame(["PONG"], "r9"), ["PONG"]);
 });
 
-check("HELLO carries protocol 7 capabilities and older HELLOs parse unchanged", () => {
+check("HELLO carries protocol 7 capabilities", () => {
   const seven = /** @type {import("../lib/agent-protocol.js").HelloMessage} */ (parseAgentLine("HELLO|wsl-agent|7|digest|4242|conc,batch"));
   assert.deepEqual(seven.caps, ["conc", "batch"]);
   assert.equal(seven.pid, 4242);
-  const six = /** @type {import("../lib/agent-protocol.js").HelloMessage} */ (parseAgentLine("HELLO|wsl-agent|6|digest|4242"));
-  assert.equal(six.caps, undefined, "a v6 HELLO has no capability field");
-  assert.equal(six.version, 6);
 });
 
 check("FSERR is parsed as the structured FS refusal", () => {

@@ -200,13 +200,11 @@ host call would touch the wrong filesystem); protocol v7
   dependency), so the mismatch dialect is the peer's byte-for-byte, then the
   result publishes through the same guarded atomic write an edit takes.
 - **Structured FS errors**: failed FS ops answer with `FSERR|id|reason|b64`
-  instead of the stderr sniffing notation (which stays parsed for older
-  agents).
+  instead of the legacy stderr sniffing notation.
 - **Batched FS frames** (`FSB`): one round trip for the GUI preview's
   stat+list+read shape; `readWholeText` and `listChildren` use it when the
   resident advertises `batch`. Benchmark: `test/probe/gui-preview-batch.sh`.
-- **Negotiation**: the host accepts agents 6–7 and gates every v7 frame on
-  the HELLO version, so a half-updated mirror degrades to v6 behaviour.
+- **Negotiation**: the host accepts protocol-7 agents only.
 - **`writeBytes` (alpha.3, 2026-12-01)**: the base's exact-byte write
   (`0808eb8248`) is served host-side over the SAME write op — the frame's
   base64 payload already goes straight to `base64 -d`, so no protocol,

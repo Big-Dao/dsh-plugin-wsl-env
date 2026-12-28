@@ -78,7 +78,7 @@ class Session {
         entry.resolve({
           exitCode: 1,
           stdout: Buffer.alloc(0),
-          stderr: Buffer.from(`dsh-fs|${f[2]}|${f[3]}\n`),
+          stderr: Buffer.from(decodeB64(f[3] ?? "").toString("utf8")),
           truncated: { stdout: false, stderr: false },
           reason: f[2],
         });
@@ -463,7 +463,7 @@ await check("FS write (no-replace) publishes and refuses a second create", async
       assert.equal(stat.mode, "644");
       const again = await session.fs({ op: "write", args: [target, "644", "no-replace", "-", "again"] });
       assert.equal(again.exitCode, 1);
-      assert.match(again.stderr.toString(), /^dsh-fs\|exists\|/m);
+      assert.equal(again.reason, "exists");
       assert.equal(readFileSync(target, "utf8"), "written");
       await session.close();
     }
@@ -472,13 +472,13 @@ await check("FS write (no-replace) publishes and refuses a second create", async
   }
 });
 
-await check("FS stat of a missing path reports dsh-fs|notfound", async () => {
+await check("FS stat of a missing path reports notfound", async () => {
   for (const [command, args] of [[binary, []], ["sh", [shellAgent]]]) {
     const session = new Session(command, args);
     await session.hello;
     const result = await session.fs({ op: "stat", args: [join(tmpdir(), "spike-missing-does-not-exist")] });
     assert.equal(result.exitCode, 1);
-    assert.match(result.stderr.toString(), /^dsh-fs\|notfound\|/m);
+    assert.equal(result.reason, "notfound");
     await session.close();
   }
 });
@@ -527,7 +527,7 @@ await check("FS realpath refuses a missing suffix containing ..", async () => {
       await session.hello;
       const result = await session.fs({ op: "realpath", args: [target] });
       assert.equal(result.exitCode, 1);
-      assert.match(result.stderr.toString(), /^dsh-fs\|notfound\|/m);
+      assert.equal(result.reason, "notfound");
       await session.close();
     }
   } finally {
@@ -559,7 +559,7 @@ await check("FS replace re-checks the expected version and reports stale", async
       writeFileSync(file, "externally");
       const stale = await session.fs({ op: "write", args: [file, "644", "replace", version, "three"] });
       assert.equal(stale.exitCode, 1);
-      assert.match(stale.stderr.toString(), /^dsh-fs\|stale\|/m);
+      assert.equal(stale.reason, "stale");
       assert.equal(readFileSync(file, "utf8"), "externally");
       await session.close();
     }

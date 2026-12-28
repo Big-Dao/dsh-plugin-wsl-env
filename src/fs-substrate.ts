@@ -425,13 +425,7 @@ export class AgentSubstrate {
    */
   async deleteFile(target: ResolvedTarget, expected: { version: string } | undefined, signal?: AbortSignal, policy?: { mode: string, workspaceRoot: string, sessionId?: string } | undefined): Promise<{ before: string | null }> {
     const mutationAgent = await this.mutationAgent(policy);
-    // The capability is only known after the handshake. A confined resident
-    // created for this mutation has never started, so checking the bare field
-    // first refused the first delete with a bogus "v6, restart the app".
     await mutationAgent.start();
-    if (!this.fs.supportsDestructive(mutationAgent)) {
-      throw new FsCodedError(`cannot delete "${target.displayPath}": the resident agent does not serve protocol-7 operations — restart the app to rebuild the resident`, "FS_IO_ERROR");
-    }
     return this.lock(target.targetKey, async () => {
       const linuxPath = this.linuxOf(target);
       const existing = await this.fs.stat(linuxPath, { signal });
@@ -480,9 +474,6 @@ export class AgentSubstrate {
     }
     const mutationAgent = await this.mutationAgent(policy);
     await mutationAgent.start();
-    if (!this.fs.supportsDestructive(mutationAgent)) {
-      throw new FsCodedError(`cannot move "${source.displayPath}": the resident agent does not serve protocol-7 operations — restart the app to rebuild the resident`, "FS_IO_ERROR");
-    }
     const keys = [source.targetKey, destination.targetKey].sort();
     return this.lock(keys[0] as string, () => this.lock(keys[1] as string, async () => {
       const sourcePath = this.linuxOf(source);

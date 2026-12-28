@@ -70,7 +70,7 @@ WSL 深度、方案 D 分层与改名评估仍开放。本文不是发布承诺�
 | 组件 | 位置 | SSH 下的复用方式 |
 |---|---|---|
 | 常驻 agent 生命周期（一次重建、2/4/8s 复活、ACK watchdog、租约、idle 自杀） | [src/agent.ts](../src/agent.ts) | 原样复用。传输已可注入：`spawnTransport`/`signalTransport`（约 222、609–614 行）；单测本就用假传输跑 |
-| 线协议 v7（EXEC/ACK/RES/KILL/FS/FSB/FSERR） | [src/agent-protocol.ts](../src/agent-protocol.ts)、[AGENT-PROTOCOL-V7](AGENT-PROTOCOL-V7.md) | 原样复用。行协议跑在 stdio 上，与传输无关；宿主接受 v6–v7 不变 |
+| 线协议 v7（EXEC/ACK/RES/KILL/FS/FSB/FSERR） | [src/agent-protocol.ts](../src/agent-protocol.ts)、[AGENT-PROTOCOL-V7](AGENT-PROTOCOL-V7.md) | 原样复用。行协议跑在 stdio 上，与传输无关；宿主只接受协议 7 |
 | shell agent 脚本 | [agent/wsl-agent.sh](../agent/wsl-agent.sh) | 原样复用（远端需 GNU findutils，BusyBox 不满足——与 WSL 同一约束） |
 | native agent（static-musl，x86_64/aarch64） | [agent/native](../agent/native)、[ADR 0002](adr/0002-native-agent.md) | 原样复用。静态二进制无远端依赖；`uname -m` 选架构的逻辑不变 |
 | 远端部署脚本（stdin 流式写入 + sha256 校验 + 执行探针） | [src/native-agent.ts](../src/native-agent.ts) 的 `nativeCacheScript`（约 63 行） | **直接复用**：脚本本体与传输无关，只需把 `run`/`copy` 注入边从 `wsl.exe` 换成 `ssh`；缓存路径改到远端 `~/.cache/` 下 |

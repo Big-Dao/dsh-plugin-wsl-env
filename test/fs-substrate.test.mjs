@@ -662,16 +662,7 @@ checks.push(["readWholeText and statRegularFile refuse with the peer's codes", a
   });
 }]);
 
-checks.push(["protocol-6 residents refuse the destructive ops with a rebuild hint", async () => {
-  if (!POSIX) return;
-  const legacy = { protocolVersion: 6, caps: new Set(), start: async () => {}, fs: async () => { throw new Error("a v6 agent has no delete/move op"); } };
-  const sub = new AgentSubstrate({ agent: asAgent(legacy), distro: DISTRO });
-  const target = { displayPath: "/tmp/x.txt", targetKey: "\\\\wsl.localhost\\ubuntu\\tmp\\x.txt" };
-  await assert.rejects(sub.deleteFile(target, undefined), /** @param {Error & {code?: string}} error */ (error) => error.code === "FS_IO_ERROR" && /protocol-7/.test(error.message));
-  await assert.rejects(sub.moveFile(target, { displayPath: "/tmp/y.txt", targetKey: "\\\\wsl.localhost\\ubuntu\\tmp\\y.txt" }, {}), /** @param {Error & {code?: string}} error */ (error) => error.code === "FS_IO_ERROR" && /protocol-7/.test(error.message));
-}]);
-
-checks.push(["the first delete starts the mutation agent before checking protocol 7", async () => {
+checks.push(["the first delete starts the confined resident", async () => {
   if (!POSIX) return;
   const agent = new ScriptAgent();
   await agent.hello();
@@ -694,7 +685,7 @@ checks.push(["the first delete starts the mutation agent before checking protoco
     const target = await sub.resolve(join(root, "a.txt"));
     writeFileSync(join(root, "a.txt"), "gone\n");
     await sub.deleteFile(target, undefined, undefined, { mode: "workspace-write", workspaceRoot: root });
-    assert.equal(started, true, "the capability check started the confined resident");
+    assert.equal(started, true, "the first delete started the confined resident");
     assert.equal(existsSync(join(root, "a.txt")), false, "the first delete removed the file");
   } finally {
     await agent.close();

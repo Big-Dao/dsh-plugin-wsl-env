@@ -50,8 +50,8 @@ export interface AgentExecRequest {
     /** Per-stream capture ceiling. */
     maxOutputBytes?: number;
     /**
-     * The child's entire stdin (protocol v6); the child sees EOF at the
-     * payload's end. Omitted or empty keeps the v5 shape.
+     * The child's entire stdin; the child sees EOF at the payload's end.
+     * Omitted or empty keeps an empty stdin.
      */
     stdin?: Uint8Array;
     /** The caller's cancellation. */

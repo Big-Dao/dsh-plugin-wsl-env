@@ -794,9 +794,9 @@ export declare class WslAgent {
          */
         maxOutputBytes?: number;
         /**
-         * The child's entire stdin, delivered before its first read (protocol
-         * v6); the child sees EOF at the payload's end. Omitted or empty keeps
-         * the v5 shape — an empty stdin and immediate EOF. Note the shell agent
+         * The child's entire stdin, delivered before its first read; the child
+         * sees EOF at the payload's end. Omitted or empty keeps an empty stdin
+         * and immediate EOF. Note the shell agent
          * decodes the payload through command substitution, which strips
          * trailing newlines AND NUL bytes (dash/bash cannot hold a NUL in a
          * variable); the native agent delivers the bytes verbatim.

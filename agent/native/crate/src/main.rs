@@ -1140,7 +1140,7 @@ fn handle_exec(
     }
     let mut command = Command::new(&argv[0]);
     command.args(&argv[1..]);
-    // A non-empty v6 stdin payload pipes those bytes into the child and closes
+    // A non-empty stdin payload pipes those bytes into the child and closes
     // its stdin (EOF at the payload's end); otherwise the child reads null.
     if !stdin_payload.is_empty() {
         command.stdin(Stdio::piped());
@@ -1369,10 +1369,9 @@ fn main() {
                     }
                 };
                 let cap: usize = fields.get(5).and_then(|v| v.parse().ok()).unwrap_or(0);
-                // Protocol v6: an optional seventh header field flags one
-                // stdin payload line after the argv words. Absent (a stale
-                // peer) or 0 keeps the v5 shape — the child reads an empty
-                // stdin and immediate EOF.
+                // An optional seventh header field flags one stdin payload
+                // line after the argv words. Absent or 0 means the child
+                // reads an empty stdin and immediate EOF.
                 let stdin_flag = fields
                     .get(6)
                     .and_then(|v| v.parse::<u8>().ok())

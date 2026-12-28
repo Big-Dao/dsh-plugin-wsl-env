@@ -150,7 +150,7 @@ await check("the live-resident merge names the probe source and keeps the fresh 
     schemaVersion: 2,
     checks: [
       { id: "wsl.version", status: "ok", detail: "WSL version: 2.0.0" },
-      { id: "agent.handshake", status: "ok", detail: "probed: a fresh resident, pid 4242, protocol 6, digest matches", distro: "ubuntu", blocksFirstCommand: false },
+      { id: "agent.handshake", status: "ok", detail: "probed: a fresh resident, pid 4242, protocol 7, digest matches", distro: "ubuntu", blocksFirstCommand: false },
       { id: "runtime.scopes", status: "info", detail: "none" },
     ],
     summary: { ok: 1, info: 1, warn: 0, fail: 0, skipped: 0 },
@@ -214,7 +214,7 @@ await check("the live-resident merge names the probe source and keeps the fresh 
     schemaVersion: 2,
     checks: [
       { id: "wsl.version", status: "ok", detail: "WSL version: 2.0.0" },
-      { id: "agent.handshake", status: "ok", detail: "probed: a fresh resident, pid 4242, protocol 6, digest matches", distro: "ubuntu", blocksFirstCommand: false },
+      { id: "agent.handshake", status: "ok", detail: "probed: a fresh resident, pid 4242, protocol 7, digest matches", distro: "ubuntu", blocksFirstCommand: false },
       { id: "runtime.scopes", status: "info", detail: "none" },
     ],
     summary: { ok: 2, info: 1, warn: 0, fail: 0, skipped: 0 },

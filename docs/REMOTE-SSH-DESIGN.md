@@ -98,7 +98,7 @@ written in this 2026-11-30 record.
 | Component | Location | Reuse under SSH |
 |---|---|---|
 | Resident lifecycle (one rebuild, 2/4/8 s revival, ACK watchdog, lease, idle exit) | [src/agent.ts](../src/agent.ts) | Unchanged. The transport is already injectable: `spawnTransport`/`signalTransport` (around lines 222, 609–614); unit tests already run on fake transports |
-| Wire protocol v7 (EXEC/ACK/RES/KILL/FS/FSB/FSERR) | [src/agent-protocol.ts](../src/agent-protocol.ts), [AGENT-PROTOCOL-V7](AGENT-PROTOCOL-V7.md) | Unchanged. A line protocol over stdio, transport-agnostic; the host keeps accepting v6–v7 |
+| Wire protocol v7 (EXEC/ACK/RES/KILL/FS/FSB/FSERR) | [src/agent-protocol.ts](../src/agent-protocol.ts), [AGENT-PROTOCOL-V7](AGENT-PROTOCOL-V7.md) | Unchanged. A line protocol over stdio, transport-agnostic; the host accepts protocol 7 only |
 | Shell agent script | [agent/wsl-agent.sh](../agent/wsl-agent.sh) | Unchanged (the remote needs GNU findutils; BusyBox does not qualify — the same constraint as WSL) |
 | Native agent (static-musl, x86_64/aarch64) | [agent/native](../agent/native), [ADR 0002](adr/0002-native-agent.md) | Unchanged. The static binary has no remote dependencies; the `uname -m` architecture selection is unchanged |
 | Remote deployment script (stdin streaming + sha256 verify + exec probe) | `nativeCacheScript` in [src/native-agent.ts](../src/native-agent.ts) (around line 63) | **Direct reuse**: the script body is transport-agnostic; only the `run`/`copy` injectable edges switch from `wsl.exe` to `ssh`; the cache path moves under the remote `~/.cache/` |

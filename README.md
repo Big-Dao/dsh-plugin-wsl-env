@@ -41,9 +41,9 @@ Developing a WSL 2 repository with a Windows desktop coding agent normally trigg
 2. **I/O & search mismatch**: reading small files across `\\wsl.localhost\...` (9p) is slow and strips POSIX symlinks, executable bits, and native `rg` `.gitignore` handling. Running the native agent and distro `rg` inside Linux eliminates the boundary tax.
 3. **Sandbox mismatch**: Windows restricted ACL tokens cannot touch WSL (`wsl.exe` fails with `Wsl/E_ACCESSDENIED`), forcing tools to choose between working on WSL and disabling sandboxing. This plugin moves `bubblewrap` confinement inside the distro and fails closed when unavailable.
 
-| Visual sandbox & cache policy card | Sidebar one-click diagnostics & health |
+| Visual sandbox & cache policy card | Settings one-click diagnostics & health |
 |---|---|
-| ![Sidebar sandbox and toolchain cache policy card: posture presets, writableRoots, and denyReads](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/policy-card.png) | ![Sidebar WSL environment panel showing distro health and full diagnostic check details](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/wsl-panel.png) |
+| ![Settings sandbox and toolchain cache policy card: posture presets, writableRoots, and denyReads](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/policy-card.png) | ![Settings → WSL Environment page showing distro health and full diagnostic check details](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/wsl-panel.png) |
 | **Picker lists installed WSL distros** | **Native Linux terminal opens in the session** |
 | ![The directory picker listing Windows paths and installed WSL distros](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/picker.png) | ![The GUI terminal running native Linux toolchains inside the distro workspace](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/terminal.png) |
 | **Sidebar file tree & code preview from ext4** | **`probe:sandbox` kernel confinement verified** |
@@ -56,7 +56,7 @@ The full value case and trade-offs are in [docs/VALUE.md](docs/VALUE.md).
 The desktop app has no `dsh` executable; install and verify in three steps (**no repo clone or in-distro Node.js required**):
 
 1. **Add the plugin**: open **Plugins → Add plugin**, enter `dsh-plugin-wsl-env`, and enable it. (Also indexed on DSH Plugin Hub, dsh-plugin-shop, and DSH Market Pro; with **Custom plugin indexes** enabled, you can add `https://big-dao.github.io/dsh-plugin-wsl-env/index.json` under **Discover** — see [market/README.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.md).)
-2. **Install `bubblewrap` and recommended CLI tools**: click **Quick check** in the sidebar **WSL environment** panel and confirm the one-click **Install bubblewrap** action, run `npx dsh-wsl-doctor --fix --install --yes`, or run in PowerShell (replacing `<distro>`, e.g. `Ubuntu`):
+2. **Install `bubblewrap` and recommended CLI tools**: click **Quick check** on the **Settings → WSL Environment** page and confirm the one-click **Install bubblewrap** action, run `npx dsh-wsl-doctor --fix --install --yes`, or run in PowerShell (replacing `<distro>`, e.g. `Ubuntu`):
    ```powershell
    wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"
    ```
@@ -76,7 +76,7 @@ Prerequisites and optional enhancements:
 
 Notes:
 - Never edits `resources/app.asar` and transparently delegates read-only access for packaged built-in skills.
-- The sidebar **WSL environment** panel reports installed/running versions, checks for updates via the host plugin manager, and offers a one-click upgrade (takes effect on restart, or page reload when HMR applies).
+- The **Settings → WSL Environment** page reports installed/running versions, checks for updates via the host plugin manager, and offers a one-click upgrade (takes effect on restart, or page reload when HMR applies).
 - Uninstall on the **Plugins** page, then optionally remove `~/.cache/dsh-wsl` in WSL. Details in [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
 Found it useful? A star helps the next person whose PowerShell keeps fighting back; if something breaks, run `npx -y dsh-plugin-wsl-env --bundle doctor.json` and open an issue with that file — the same invitation closes a READY doctor run, and nothing is collected passively.
@@ -93,9 +93,9 @@ Open any WSL distro folder as the workspace, e.g. `\\wsl.localhost\ubuntu\home\y
 - **In-distro GUI terminal**: **New terminal** opens a Linux shell in the matching distro and workspace directory.
 - **Dev-server awareness**: listening ports are surfaced in `DSH_WSL_PORTS` so the model can return clickable localhost URLs (forwarded by WSL 2).
 - **Three permission modes**: `read-only`, `workspace-write` (default), and `danger-full-access`; only `danger-full-access` runs unconfined.
-- **Session-mode markers and automatic repair**: the session-header badge, sidebar row, new-session workspace mark and current-session banner show the mode and its provenance, and the **WSL environment** panel shows each workspace's mode, migration state and session-type counts. Opening/resolving a session repairs an invalid mode by cwd; the trigger uses the session's effective/recorded preset (projection, `presetForSession`, header or the default preset), not only a `standard` legacy session. Pre-WSL host sessions move to A or B by cwd, and invalid A/B modes are corrected by cwd too (A on a Windows-local or B-placeholder cwd, B on a WSL UNC or approved path, and so on). The repair appends one `agent-preset/selected`, never rewrites the header (a pre-WSL `standard` session stays `standard`), and preserves the session ID, title and history. A valid A or B session is not converted even when mismatched with its workspace type; the session-header badge and current-session banner show that A/B mismatch visibly, and the sidebar row exposes it in its accessible label/tooltip. Sessions with a running turn, a missing target, a custom preset or `repairLegacySessions: false` are not rewritten automatically; the kill switch also rejects the explicit repair POST. A custom `remoteWorkspaceStore` whose placeholder paths do not carry the recognized suffix layout (`data\client-ui-exec-host\workspaces\<16-hex>\<name>`) is outside B-placeholder detection; see [LIMITATIONS.md](docs/LIMITATIONS.md#layer-b-remote-workspaces).
+- **Session-mode markers and automatic repair**: the session-header badge, sidebar row, new-session workspace mark and current-session banner show the mode and its provenance, and the **Settings → WSL Environment** page shows each workspace's mode, migration state and session-type counts. Opening/resolving a session repairs an invalid mode by cwd; the trigger uses the session's effective/recorded preset (projection, `presetForSession`, header or the default preset), not only a `standard` legacy session. Pre-WSL host sessions move to A or B by cwd, and invalid A/B modes are corrected by cwd too (A on a Windows-local or B-placeholder cwd, B on a WSL UNC or approved path, and so on). The repair appends one `agent-preset/selected`, never rewrites the header (a pre-WSL `standard` session stays `standard`), and preserves the session ID, title and history. A valid A or B session is not converted even when mismatched with its workspace type; the session-header badge and current-session banner show that A/B mismatch visibly, and the sidebar row exposes it in its accessible label/tooltip. Sessions with a running turn, a missing target, a custom preset or `repairLegacySessions: false` are not rewritten automatically; the kill switch also rejects the explicit repair POST. A custom `remoteWorkspaceStore` whose placeholder paths do not carry the recognized suffix layout (`data\client-ui-exec-host\workspaces\<16-hex>\<name>`) is outside B-placeholder detection; see [LIMITATIONS.md](docs/LIMITATIONS.md#layer-b-remote-workspaces).
 - **Default B and approved paths**: new WSL workspaces still default to Layer B; paths approved through `windowsWorkspaces` and `wslWindowsWorkspaces` keep their existing host or A sessions, but an explicit B session there is invalid and is repaired by path (to the host preset on a `windowsWorkspaces` path, to A on a `wslWindowsWorkspaces` path). See [MIGRATION.md](docs/MIGRATION.md#layer-b-migration) and [CONFIGURATION.md](docs/CONFIGURATION.md) for consent, fallback and the full classification.
-- **Sidebar control & diagnostics**: use the **WSL environment** panel to inspect per-distro health and adjust sandbox policies; see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
+- **Settings control & diagnostics**: use the **Settings → WSL Environment** page to inspect per-distro health and adjust sandbox policies; see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
 
 ## Do I need this plugin?
 
@@ -119,7 +119,7 @@ How `dsh-plugin-wsl-env` compares with other ways of working on WSL from Windows
 | **File I/O & search** | 9p share (slow, loses POSIX modes) | Native in distro | **Static musl resident agent** (ext4 direct, `stat` 2.7 ms, Git 1.6 ms) |
 | **Kernel sandbox** | None (Windows ACL cannot reach WSL) | None | **`bubblewrap` + systemd scope (fail-closed)** |
 | **Credential protection** | None | None | **`denyReads` (`.ssh`, `.env`) + `networkIsolation`** |
-| **Setup & UI control** | Manual trial and error | Manual config files | **Sidebar visual Policy Card + `/wsl-doctor`** |
+| **Setup & UI control** | Manual trial and error | Manual config files | **Settings visual Policy Card + `/wsl-doctor`** |
 | **In-distro footprint / ports** | None | Server directory + listening port | **Zero servers, zero ports** (stdio pipe + cached binary) |
 | **Clean removal** | None | Delete remote server directory | Uninstall plugin; optionally delete `~/.cache/dsh-wsl` |
 
@@ -127,7 +127,7 @@ How `dsh-plugin-wsl-env` compares with other ways of working on WSL from Windows
 
 ## Configure
 
-The fastest way to configure settings is the visual **Policy Card** in the sidebar **WSL environment** panel: set your default distro, `sessionSandbox`, and `agentBackend`, pick a security posture (`Standard` / `Balanced` / `Strict`), auto-detect and create `writableRoots` toolchain cache directories, and toggle `denyReads` entries without editing YAML. Changes sync cleanly across `preset-wsl` (`wsl-shell`/`wsl-fs`), `subprocess-wsl`, `fs-routing`, and `sandbox-wsl`.
+The fastest way to configure settings is the visual **Policy Card** on the **Settings → WSL Environment** page: set your default distro, `sessionSandbox`, and `agentBackend`, pick a security posture (`Standard` / `Balanced` / `Strict`), auto-detect and create `writableRoots` toolchain cache directories, and toggle `denyReads` entries without editing YAML. Changes sync cleanly across `preset-wsl` (`wsl-shell`/`wsl-fs`), `subprocess-wsl`, `fs-routing`, and `sandbox-wsl`.
 
 For CLI or manual overrides in `$DSH_HOME/profiles/<name>/cordis.patch.yml`:
 - `wsl-shell` and `wsl-fs` live inside `preset-wsl`, so override the whole row block (generate it with `npx dsh-wsl-preset`; see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
@@ -169,10 +169,10 @@ Commands and file operations run through a resident native agent in the distro (
 
 | Symptom | Fix |
 |---|---|
-| Every command reports `SANDBOX_UNAVAILABLE` | Click **Install bubblewrap** in the sidebar **WSL environment** panel, install `bubblewrap` in WSL, or set `sandbox: false` |
+| Every command reports `SANDBOX_UNAVAILABLE` | Click **Install bubblewrap** on the **Settings → WSL Environment** page, install `bubblewrap` in WSL, or set `sandbox: false` |
 | Session refuses before the first command | Run `pnpm run doctor`; enable systemd and linger, or keep `sessionSandbox: auto` (or set `sessionSandbox: false`) |
 | `glob` and `grep` are slow or exit with 127 (no `rg`) | Run `pnpm run bootstrap <distro>` and follow its install command for `ripgrep` (user-local `~/.local/bin` is often absent from non-interactive PATH) |
-| `npm install` / `pnpm add` / `cargo` fail with `EROFS` | Only the workspace is writable by default; enable toolchain `writableRoots` (`~/.npm`, `~/.cache`, `~/.local/share/pnpm`, etc.) in the sidebar Policy Card or on `wsl-shell` and `wsl-fs` ([CONFIGURATION](docs/CONFIGURATION.md#toolchain-caches-and-extra-writable-roots)) |
+| `npm install` / `pnpm add` / `cargo` fail with `EROFS` | Only the workspace is writable by default; enable toolchain `writableRoots` (`~/.npm`, `~/.cache`, `~/.local/share/pnpm`, etc.) in the Settings Policy Card or on `wsl-shell` and `wsl-fs` ([CONFIGURATION](docs/CONFIGURATION.md#toolchain-caches-and-extra-writable-roots)) |
 | Plugins page finishes without feedback | Check the profile's `package.json` under `dsh.profile.bundles`: if `dsh-plugin-wsl-env` is listed, it is installed |
 | Manual `wsl-shell` / `wsl-fs` patch has no effect | Both are nested inside `preset-wsl`; run `pnpm run preset --check <patch>` to print the full replacement block |
 | Changes under `src/` or `client/` have no effect after rebuild | Run `pnpm run sync:windows` to update the Windows runtime mirror, then restart the app |

@@ -6,18 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 The reasoning and the measurements behind each entry are in the archived
 engineering record,
-[docs/archive/engineering-record.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md)
-(Chinese, repository only — it is history, never a second README). A `§`
+`docs/archive/engineering-record.zh.md` (archived in git history at `v0.44.0`
+and earlier; Chinese — it is history, never a second README). A `§`
 reference below points at that record's numbering unless it names another
 document: the 0.1.0 entry's `design-history §` references are to
-[docs/archive/design-history.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/design-history.zh.md), which
+`docs/archive/design-history.zh.md` (archived in git history), which
 keeps the superseded designs under the section numbers they had while they
 were part of the record.
 
 ## [Unreleased]
 
+### Added
+
+- **Layer B `ctx.worktrees` service bridge (`src/wsl-worktree-service.ts`).** Bridges `enter_worktree`, `exit_worktree`, and `ctx.worktrees` for WSL execution hosts: Git runs inside the distro through the exec-host daemon, the pool stays under the current remote workspace repository's `.agents/worktrees`, and `workingDirectory.set` atomically switches both the virtual local placeholder subpath and the distro host cwd while appending `plugin:worktree/created` / `entered` records without creating extra directories on Windows. Pre-start worktree selection/creation, missing-worktree restoration, return-to-project, archive cleanup, and shared Git-directory grants via `worktree-grants` now follow Layer B WSL workspaces.
+
 ### Changed
 
+- **WSL panel moved from the sidebar to `Settings → WSL Environment`.** Registered the standalone page under `settings.section` / `settings.section.icon` instead of `sidebar.panellist` / `main`, and extracted the collapsible Layer B migration status card into `client/migration-card.js`.
+- **Repository slimming.** Removed committed Rust `vendor/` crates and archived process documents; reproducible native agent builds now materialize `agent/native/crate/vendor` ephemerally via `cargo vendor --locked` in `scripts/native-rebuild.sh` and CI.
 - **The remote-workspace file adapter uses upstream `ExecHostFiles`.** `src/exec-host-files.ts` now reads files, metadata and byte windows through `@deepseek-ai/dsh-fs-exec-host` instead of hand-written zod schemas, `execHosts.define` runners and error mapping; the package is declared as an optional peer and dev dependency. The adapter keeps the WSL workspace lexical/physical containment, directory symlink flags and `runCommand` search bridge, while errors are now the peer's `FsError` shapes (`FS_*` codes).
 - **Default and per-distro runtime caches are unified.** `WslShellExecutor` keeps every shell probe in one `resolvedShells` map, and `WslFileSystem` keeps publication agents and substrates in `agentInstances` / `agentSubstrates`; both key the pinned distro case-insensitively under its configured spelling. The legacy single-default caches and accessors (`resolvedShell`, `publicationAgent()`, `agentSubstrate()`) are removed.
 - **Distro home caching uses one per-distro map.** Removed the legacy scalar `resolvedHome` cache and its special cases from `provider-common`, `WslShellExecutor` and `WslFileSystem`; `distroHome()` reads and writes `resolvedHomes` only, and `processPathFromHostPath()` reads the same map.
@@ -5349,7 +5355,7 @@ from it.
   longer the mechanism. The three deliberate deviations from the shipped copy
   — the `wsl-env` realm wrapping every row, the fixed shell-tool choice, and
   the preset's identity — are unchanged, and the transformation is now
-  [scripts/build-preset-wsl.mjs](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/scripts/build-preset-wsl.mjs) rather than the
+  `scripts/build-preset-wsl.mjs` (in git history) rather than the
   machine-local generator the block used to name: it takes the shipped file and
   prints the row, and its output is the committed block byte for byte.
 - `docs/UPSTREAM-TERMINAL-FONT.md` closes: the `0.2.1-rc.2` line made the
@@ -7052,7 +7058,7 @@ Repository and release engineering. No runtime behaviour changed.
   has to be reconstructed from a changelog and a historical record.
 - [`docs/RELEASING.md`](docs/RELEASING.md): the release checklist, including the
   operational facts that cost time to learn.
-- [`docs/archive/README.en.md`](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/README.en.md): an English index of the
+- `docs/archive/README.en.md` (archived in git history): an English index of the
   Chinese archive.
 - `.nvmrc` names the Node version the coverage job uses.
 
@@ -7283,7 +7289,7 @@ and the package installs as a bundle that contributes its own profile layer.
 - The README is now **current state only**. The five sections describing designs
   that this one replaced — the per-process `DSH_WSL` switch and the three
   abandoned tool-naming routes — moved to
-  [docs/archive/design-history.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/design-history.zh.md), which
+  `docs/archive/design-history.zh.md` (archived in git history), which
   keeps their original numbering and records where each conclusion lives now.
   The README renumbered accordingly; its §0.1 explains the split. The one part of
   the old desktop section that is still current (regenerating the generated
@@ -7360,7 +7366,7 @@ Documentation that a reader would have acted on, and that was no longer true:
   current description of the plugin while its conclusions had been superseded
   three times over — most sharply by the sandbox work below — which is exactly
   the ambiguity a second README creates. It is now
-  [docs/archive/engineering-record.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/archive/engineering-record.zh.md):
+  `docs/archive/engineering-record.zh.md` (archived in git history):
   the same content, renamed out of the README slot and banner-headed as history,
   with README.md the single statement of current state. Nothing was deleted from
   the record; §0.1 names the conclusions that are now historical.

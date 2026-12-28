@@ -41,9 +41,9 @@
 2. **I/O 错位**：通过 `\\wsl.localhost\...`（9p 共享）读写大量小文件延迟显著，且原生符号链接、执行权限位与 `.gitignore` 语义经过共享层后失真；在发行版内运行原生 `rg` 与原生 agent 可彻底消除跨界开销。
 3. **安全错位**：Windows 的受限令牌沙箱无法作用于 WSL 进程（`wsl.exe` 报错 `Wsl/E_ACCESSDENIED`），让许多工具只能在「能操作 WSL」与「放弃沙箱」之间二选一；本插件直接把 `bubblewrap` 沙箱搬进发行版内部，并在默认缺失时 fail-closed 拒绝无约束执行。
 
-| 可视化沙箱与工具链缓存策略 | 侧边栏一键诊断与环境健康度 |
+| 可视化沙箱与工具链缓存策略 | 设置页一键诊断与环境健康度 |
 |---|---|
-| ![侧边栏沙箱与工具链缓存策略卡片：一键切换安全档位、配置 writableRoots 与 denyReads](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/policy-card.png) | ![侧边栏 WSL 环境面板：发行版诊断状态与 39 项环境检查明细](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/wsl-panel.png) |
+| ![设置页沙箱与工具链缓存策略卡片：一键切换安全档位、配置 writableRoots 与 denyReads](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/policy-card.png) | ![设置 → WSL 环境页面：发行版诊断状态与 39 项环境检查明细](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/wsl-panel.png) |
 | **目录选择器原生识别 WSL 发行版** | **在当前发行版目录打开 Linux 终端** |
 | ![目录选择器直接列出 Windows 路径与已安装 WSL 发行版](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/picker.png) | ![GUI 终端直接在发行版会话工作区中运行原生 Linux 工具链](https://raw.githubusercontent.com/Big-Dao/dsh-plugin-wsl-env/main/docs/screenshots/terminal.png) |
 | **侧边栏直连 ext4 文件树与代码预览** | **`probe:sandbox` 实测沙箱越界拦截** |
@@ -56,7 +56,7 @@
 Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安装与验收（**无需克隆仓库，发行版内无需安装 Node.js**）：
 
 1. **安装插件**：打开桌面端侧边栏 **Plugins → Add plugin**，输入 `dsh-plugin-wsl-env` 并启用。（本插件已同步收录于 DSH Plugin Hub、dsh-plugin-shop 与 DSH Market Pro 等社区市场；若启用了实验性的 **Custom plugin indexes**，也可在 **Discover** 添加自建索引源 `https://big-dao.github.io/dsh-plugin-wsl-env/index.json`，见 [market/README.zh.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/market/README.zh.md)。）
-2. **安装 `bubblewrap` 与推荐工具**（安装后在侧边栏 **WSL 环境** 面板点击 **快速检查**，缺少时直接点 **安装 bubblewrap** 并二次确认，或运行 `npx dsh-wsl-doctor --fix --install --yes`，也可在 PowerShell 执行）：
+2. **安装 `bubblewrap` 与推荐工具**（安装后在 **设置 → WSL 环境** 页面点击 **快速检查**，缺少时直接点 **安装 bubblewrap** 并二次确认，或运行 `npx dsh-wsl-doctor --fix --install --yes`，也可在 PowerShell 执行）：
    ```powershell
    wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap ripgrep git"
    ```
@@ -77,7 +77,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 
 说明：
 - 插件绝不修改安装目录中的 `resources/app.asar`，并自动代理读取打包的内置 skill。
-- 侧边栏 **WSL 环境** 面板会展示已安装与运行中版本，通过宿主的插件管理器检查更新并提供一键升级；升级通常在重启应用后生效（若宿主报告已通过 HMR 热更新，刷新页面即可）。
+- **设置 → WSL 环境** 页面会展示已安装与运行中版本，通过宿主的插件管理器检查更新并提供一键升级；升级通常在重启应用后生效（若宿主报告已通过 HMR 热更新，刷新页面即可）。
 - 卸载请在 Plugins 页面移除插件，之后可按需清理发行版内的 `~/.cache/dsh-wsl`。详细操作见 [QUICKSTART.zh.md](QUICKSTART.zh.md)。
 
 用着顺手？点个 Star 能让更多在 Windows 上被 PowerShell 折腾的人找到它；遇到问题就运行 `npx -y dsh-plugin-wsl-env --bundle doctor.json` 导出诊断包再开 issue——这条引导也会出现在 doctor 的 READY 行里，全程不收集任何遥测。
@@ -94,9 +94,9 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 - **发行版内 GUI 终端**：点击 **New terminal** 直接在对应发行版与工作目录打开 Linux shell。
 - **本地开发服务感知**：模型可通过环境变量（`DSH_WSL_PORTS`）读取发行版监听端口并返回本地调试地址（依托 WSL 2 localhost 转发）。
 - **三档权限模型**：支持 `read-only`、`workspace-write`（默认）与 `danger-full-access`；仅最后一档关闭沙箱。
-- **会话模式标记与自动修复**：会话页头徽标、侧栏会话行、新建会话的工作区标记与当前会话 banner 显示模式及来源，**WSL 环境** 面板显示每个工作区的模式、迁移状态与会话类型计数。打开/解析会话时会按 cwd 自动修复不合法模式；判断依据是会话当前有效/记录的 preset（projection、`presetForSession`、header 或默认 preset），不只看 `standard` 旧会话。pre-WSL host 会话按 cwd 转到 A/B，不合法的 A/B 同样按 cwd 校正（A 在 Windows 本地或 B 占位、B 在 WSL UNC 或已批准路径等）。修复追加一次 `agent-preset/selected`，不重写 header（pre-WSL `standard` 保持 `standard`），会话 ID、标题与历史保留。已有合法 A/B 会话即使与工作区类型不匹配也不会被转换；A/B 不匹配会在会话头徽标与当前会话 banner 可见地显示，并在侧栏会话行的可访问标签/tooltip 中暴露。运行中 turn、目标缺失、自定义 preset 与 `repairLegacySessions: false` 时不自动改写；该开关也拒绝显式修复 POST。占位路径不带可识别后缀布局（`data\client-ui-exec-host\workspaces\<16-hex>\<name>`）的自定义 `remoteWorkspaceStore` 不在 B 占位识别契约内，详见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md#layer-b-远程工作区)。
+- **会话模式标记与自动修复**：会话页头徽标、侧栏会话行、新建会话的工作区标记与当前会话 banner 显示模式及来源，**设置 → WSL 环境** 页面显示每个工作区的模式、迁移状态与会话类型计数。打开/解析会话时会按 cwd 自动修复不合法模式；判断依据是会话当前有效/记录的 preset（projection、`presetForSession`、header 或默认 preset），不只看 `standard` 旧会话。pre-WSL host 会话按 cwd 转到 A/B，不合法的 A/B 同样按 cwd 校正（A 在 Windows 本地或 B 占位、B 在 WSL UNC 或已批准路径等）。修复追加一次 `agent-preset/selected`，不重写 header（pre-WSL `standard` 保持 `standard`），会话 ID、标题与历史保留。已有合法 A/B 会话即使与工作区类型不匹配也不会被转换；A/B 不匹配会在会话头徽标与当前会话 banner 可见地显示，并在侧栏会话行的可访问标签/tooltip 中暴露。运行中 turn、目标缺失、自定义 preset 与 `repairLegacySessions: false` 时不自动改写；该开关也拒绝显式修复 POST。占位路径不带可识别后缀布局（`data\client-ui-exec-host\workspaces\<16-hex>\<name>`）的自定义 `remoteWorkspaceStore` 不在 B 占位识别契约内，详见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md#layer-b-远程工作区)。
 - **默认 B 与已批准路径**：新 WSL 工作区默认仍为 Layer B；`windowsWorkspaces` 与 `wslWindowsWorkspaces` 批准的路径保留既有的 host/A 会话，但其中的显式 B 会话属于不合法模式，会被按路径修复（`windowsWorkspaces` → 宿主 preset，`wslWindowsWorkspaces` → A）。许可、回退与完整判定见 [MIGRATION.zh.md](MIGRATION.zh.md#layer-b-迁移) 与 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
-- **诊断与可视化调优**：通过侧边栏 **WSL 环境** 面板查看诊断详情与调整沙箱策略，详见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
+- **诊断与可视化调优**：通过 **设置 → WSL 环境** 页面查看诊断详情与调整沙箱策略，详见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
 
 ## 需要这个插件吗？
 
@@ -120,7 +120,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 | **文件 I/O 与搜索** | 经 9p 共享，延迟高、丢 POSIX 语义 | 发行版内原生 | **原生静态 musl agent**（直读 ext4、`stat` 2.7 ms、Git 快照 1.6 ms） |
 | **命令内核沙箱** | 无（Windows ACL 到不了 WSL） | 无 | **`bubblewrap` + systemd 会话 scope（fail-closed）** |
 | **凭据路径隔离** | 无 | 无 | **支持 `denyReads`（隔离 `.ssh`/`.env`）+ `networkIsolation`** |
-| **配置与体检体验** | 手动踩坑 | 手改配置 | **侧边栏可视化策略面板 + `/wsl-doctor` 一键体检修复** |
+| **配置与体检体验** | 手动踩坑 | 手改配置 | **设置页可视化策略卡片 + `/wsl-doctor` 一键体检修复** |
 | **发行版常驻服务 / 端口** | 无 | 部署完整服务端、监听端口 | **零服务、零端口**（单条 stdio 管道，仅保留独立 agent 缓存） |
 | **卸载清理** | 无 | 手动删除服务端目录 | 移除插件，按需删除 `~/.cache/dsh-wsl` |
 
@@ -128,7 +128,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 
 ## 配置
 
-推荐优先使用应用内侧边栏 **WSL 环境** 面板中的**可视化策略编辑器**：无需手写 YAML，即可直接设置默认发行版、`sessionSandbox`、`agentBackend`、一键切换安全档位（`Standard` / `Balanced` / `Strict`）、自动探测并一键创建 `writableRoots` 工具链缓存目录，以及勾选 `denyReads` 敏感路径；面板会自动将改动安全同步至 `preset-wsl`（`wsl-shell` / `wsl-fs`）、`subprocess-wsl`、`fs-routing` 与 `sandbox-wsl`。
+推荐优先使用应用内 **设置 → WSL 环境** 页面中的**可视化策略编辑器**：无需手写 YAML，即可直接设置默认发行版、`sessionSandbox`、`agentBackend`、一键切换安全档位（`Standard` / `Balanced` / `Strict`）、自动探测并一键创建 `writableRoots` 工具链缓存目录，以及勾选 `denyReads` 敏感路径；面板会自动将改动安全同步至 `preset-wsl`（`wsl-shell` / `wsl-fs`）、`subprocess-wsl`、`fs-routing` 与 `sandbox-wsl`。
 
 如需通过 CLI 或手工配置覆盖高级选项，设置位于 `$DSH_HOME/profiles/<name>/cordis.patch.yml`：
 - `wsl-shell` 与 `wsl-fs` 嵌套在 `preset-wsl` 内，无法仅凭 `id` 局部覆盖，须整块替换（使用 `npx dsh-wsl-preset` 生成完整覆盖块，见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)）。
@@ -164,16 +164,16 @@ wsl preset（每会话隔离）
 
 - **Fail-closed（失败关闭）**：缺少可用 `bubblewrap` 时，受限命令统一以 `SANDBOX_UNAVAILABLE` 拒绝，绝不静默降级为无沙箱运行；agent 中断返回 `FS_IO_ERROR`。
 - **诚实的隔离边界（`enforcement: partial`）**：只要发行版仍允许 WSL 互操作调用 `/mnt/c` 下的 Windows 可执行文件，Linux 侧沙箱就无法管辖宿主进程，因此插件始终诚实声明 `enforcement: partial`。
-- **进阶加固选项**：可在侧边栏策略面板或配置中按需叠加开启 `denyReads`（凭据路径遮蔽）、`interopVisibility: masked` + `socketIsolation: strict`（阻断命令层通过 Windows 互操作或 user systemd socket 逃逸）以及 `networkIsolation: none`（为受限命令挂载 `--unshare-net`）。完整边界说明见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#沙箱)、[SECURITY.zh.md](../SECURITY.zh.md) 与 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#hidden-paths-denyreads)。
+- **进阶加固选项**：可在设置页策略卡片或配置中按需叠加开启 `denyReads`（凭据路径遮蔽）、`interopVisibility: masked` + `socketIsolation: strict`（阻断命令层通过 Windows 互操作或 user systemd socket 逃逸）以及 `networkIsolation: none`（为受限命令挂载 `--unshare-net`）。完整边界说明见 [ARCHITECTURE.zh.md](ARCHITECTURE.zh.md#沙箱)、[SECURITY.zh.md](../SECURITY.zh.md) 与 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#hidden-paths-denyreads)。
 
 ## 常见问题
 
 | 现象 | 处理方法 |
 |---|---|
-| 所有命令均报错 `SANDBOX_UNAVAILABLE` | 在侧边栏 **WSL 环境** 面板点击一键 **安装 bubblewrap**，或在发行版内安装 `bubblewrap`；确认风险后亦可配置 `sandbox: false` |
+| 所有命令均报错 `SANDBOX_UNAVAILABLE` | 在 **设置 → WSL 环境** 页面点击一键 **安装 bubblewrap**，或在发行版内安装 `bubblewrap`；确认风险后亦可配置 `sandbox: false` |
 | 首条命令即被拒绝并提示 scope/systemd | 运行 `pnpm run doctor` 检查；在发行版启用 systemd 与 Linger，或保留默认 `sessionSandbox: auto`（设为 `false` 可强制每次命令独立隔离） |
 | 发行版内搜索（`glob`/`grep`）较慢或报 127 | 运行 `pnpm run bootstrap <distro>` 按输出安装 `ripgrep`（用户级 `~/.local/bin` 通常不在非交互命令 `PATH` 中） |
-| `npm install` / `pnpm add` / `cargo` 报 `EROFS` | 沙箱默认仅授权工作区写入；在侧边栏 **WSL 环境 → 策略配置** 中开启对应工具链的 `writableRoots`（如 `~/.npm`、`~/.cache`、`~/.local/share/pnpm`），或手动同步至 `wsl-shell` 与 `wsl-fs`，见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#工具链缓存与额外可写目录) |
+| `npm install` / `pnpm add` / `cargo` 报 `EROFS` | 沙箱默认仅授权工作区写入；在 **设置 → WSL 环境 → 策略配置** 中开启对应工具链的 `writableRoots`（如 `~/.npm`、`~/.cache`、`~/.local/share/pnpm`），或手动同步至 `wsl-shell` 与 `wsl-fs`，见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#工具链缓存与额外可写目录) |
 | Plugins 页面安装后看似无刷新提示 | 以 profile 目录 `package.json` 的 `dsh.profile.bundles` 为准：列出 `dsh-plugin-wsl-env` 即已挂载成功 |
 | 手动修改 `wsl-shell` / `wsl-fs` 补丁未生效 | 两者嵌套在 `preset-wsl` 内；运行 `pnpm run preset --check <patch>` 获取报错提示的完整块整行替换 |
 | 修改源码并重新构建后未生效 | 运行 `pnpm run sync:windows` 更新 Windows 运行副本，然后重启桌面应用 |

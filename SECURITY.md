@@ -131,8 +131,7 @@ paths are listed in
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#socket-isolation) because an
 operator must know what the key covers. The finding, its verification and the
 remaining decision are recorded in
-[docs/superpowers/value-discovery-2026-11-10.md](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/superpowers/value-discovery-2026-11-10.md)
-(E4). Report new instances through the private channel above, as with any escape.
+`docs/superpowers/value-discovery-2026-11-10.md` (in git history, E4). Report new instances through the private channel above, as with any escape.
 
 Another opt-in narrowing is `denyReads` (off by default): once the operator
 lists credential paths, confined commands cannot see them; the model's read,

@@ -865,7 +865,7 @@ release gate; full probe suite.
 **Priority:** P2 · **Size:** L · **Labels:** `area:onboarding`,
 `type:feature`, `priority:P2`
 
-**Status:** implemented on the plugin side (2026-11-07); the app-closed probe suite legs and the GUI-session closed-loop leg are on the maintainer checklist — the real-machine record is [2026-11-07 doctor real-machine](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/superpowers/probe-runs/2026-11-07-doctor-real-machine.md). Designed and implemented the same day; 0.21–0.22 then added the itemized per-distro digest, the `/wsl-doctor` command, the `wsl_doctor` tool and CLI/OS-locale localization. The initial three
+**Status:** implemented on the plugin side (2026-11-07); the app-closed probe suite legs and the GUI-session closed-loop leg are on the maintainer checklist — the real-machine record is `docs/superpowers/probe-runs/2026-11-07-doctor-real-machine.md` (archived in git history). Designed and implemented the same day; 0.21–0.22 then added the itemized per-distro digest, the `/wsl-doctor` command, the `wsl_doctor` tool and CLI/OS-locale localization. The initial three
 check groups (`distro.wsl-mode`, `config.wslconfig`, `distro.wsl-conf-*`) were
 filed in [issue #35](https://github.com/Big-Dao/dsh-plugin-wsl-env/issues/35)
 from the competitive triage (gaps #2/#3/#4). A commercial-doctor review added
@@ -874,7 +874,7 @@ class, `.wslconfig` semantics, the error-code matrix document, per-section
 timing) and accepted B-level items (`--bundle`, DNS/clock legs, the
 `git.win-safe` fix, `skipped` hygiene, deprecated-key detection) — the design
 addendum and the acceptance list in the issue are the contract. Execution plan:
-[2026-11-07 doctor closed-loop plan](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/superpowers/plans/2026-11-07-doctor-closed-loop.md).
+`docs/superpowers/plans/2026-11-07-doctor-closed-loop.md` (archived in git history).
 
 **Why:** the doctor is the onboarding promise's enforcement point; the bar is
 the closed loop — after `doctor` and its named remedies, the first command

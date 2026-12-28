@@ -241,7 +241,7 @@ standalone `pnpm run doctor` reports from this checkout's pinned dev set.
 ## 0.2.3-alpha.3 re-walk (2026-12-01)
 
 The peer floor and dev pins moved to the `0.2.3-alpha.3` line on
-2026-12-01 ([PEER-ALPHA-0.2.3](https://github.com/Big-Dao/dsh-plugin-wsl-env/blob/main/docs/PEER-ALPHA-0.2.3.zh.md));
+2026-12-01 (`docs/PEER-ALPHA-0.2.3.zh.md`, archived in git history);
 the full re-walk ran the same day (plan W8). The three alpha.3 tarballs
 were packed, their sha512 checked against `npm view dist.integrity`
 (values above), and every table row re-anchored against the shipped

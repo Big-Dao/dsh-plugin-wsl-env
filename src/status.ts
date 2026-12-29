@@ -746,7 +746,7 @@ const run = async (
     if (repair && action === "runtime-retry") {
       // Reuses wslEnvironmentRuntime.prepare's per-distro single-flight: the
       // shared attempt runs without this HTTP caller's signal, so closing the
-      // browser tab never aborts a half-downloaded 220 MB Electron archive for
+      // browser tab never aborts a half-downloaded Electron archive for
       // another caller. Never lists distros or runs the doctor here.
       if (requested === null || requested.trim() === "") {
         return json({ error: t("statusRepairNeedsDistro", {}) }, 400);

@@ -623,7 +623,7 @@ test("promoteToolDefinition wraps lsp to propagate Layer B worktree host.cwd via
         handleId: "wsl-ubuntu",
         hostCwd: "/home/u/project/.agents/worktrees/feat",
         workspaceRoot: "/home/u/project",
-        localRoot: realpathSync(placeholder),
+        localRoot: realpathSync.native(placeholder),
       },
     );
     activeHost = /** @type {any} */ (undefined);

@@ -141,7 +141,7 @@ Layer B 的 `environment-wsl-config`（自动发现全部已安装 WSL 发行版
 | `electronPath` | `''` | 预装 Linux Electron 二进制路径；留空自动下载并安装固定版本。 |
 | `electronVersion` | `''` | 引导时覆盖固定 Electron 版本号。 |
 | `electronSha256` | `''` | 覆盖 Electron 版本或镜像时校验用的预期 SHA-256 十六进制摘要。 |
-| `electronSource` | `https://github.com/electron/electron/releases/download` | Electron 发行包下载基址（Linux Electron 约 220 MB 首次下载由宿主侧拉取该基址下的 `v<version>/electron-v<version>-<target>.zip`）。可换成符合相同目录结构的镜像基址（例如 `https://npmmirror.com/mirrors/electron`），修改后需重启 DSH；压缩包仍会按内置固定或 `electronSha256` 的 SHA-256 校验，镜像站无法替换内容。首次下载失败时，**设置 → WSL 环境** 页面的「当前健康」区域会显示失败详情、一键「重试下载」按钮（走 `POST /api/wsl-env/status?action=runtime-retry&distro=<name>`，按发行版单飞复用 `wslEnvironmentRuntime`）以及当前下载源与镜像配置行提示（可复制 `electronSource` 配置行）。 |
+| `electronSource` | `https://github.com/electron/electron/releases/download` | Electron 发行包下载基址（Linux Electron 首次下载压缩包约 120 MB、解压后约 220 MB，由宿主侧拉取该基址下的 `v<version>/electron-v<version>-<target>.zip`）。可换成符合相同目录结构的镜像基址（例如 `https://npmmirror.com/mirrors/electron`），修改后需重启 DSH；压缩包仍会按内置固定或 `electronSha256` 的 SHA-256 校验，镜像站无法替换内容。首次下载失败时，**设置 → WSL 环境** 页面的「当前健康」区域会显示失败详情、一键「重试下载」按钮（走 `POST /api/wsl-env/status?action=runtime-retry&distro=<name>`，按发行版单飞复用 `wslEnvironmentRuntime`）以及当前下载源与镜像配置行提示（可复制 `electronSource` 配置行）。 |
 | `writableRoots` | `[]` | 外层 `bwrap` 与 `execHosts.define()` 额外授权的可写目录（与 `wsl-shell` / `wsl-fs` / `sandbox-wsl` 同步）。 |
 | `writableRootsByDistro` | `{}` | 按发行版覆盖 `writableRoots`（空列表表示该发行版不额外授权）。 |
 | `readonlySubpaths` | `[]` | 在 `workspace-write` 下位于工作区或可写根内、重新以 `--ro-bind` 设为只读的物理 Linux 子路径。 |

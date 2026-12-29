@@ -75,9 +75,18 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 | 前置条件 | 说明 |
 |---|---|
 | Windows 10/11 + WSL 2 + 至少 1 个发行版 | `wsl.exe -l -v` 应显示 `VERSION 2`；未安装可执行 `wsl.exe --install` |
-| DSH `>= 0.4.0-rc.1` | 当前 `next` 标签为 `0.4.0-rc.1`（2026-12-27 核对），满足下限；`alpha`（`0.4.0-alpha.3`）与 `latest`（`0.3.0-rc.5`）均低于此处声明的下限，会以 `incompatible-version` 拒绝安装本插件。请用 `npm i -g @deepseek-ai/dsh@next` 安装该线，或把桌面版更新到 `0.4.0-rc.1` 及以上构建；安装前先用 `dsh --version` 确认 |
+| DSH `>= 0.4.1-alpha.1` | 插件预发布版 `0.48.0-alpha.1`（`@next`）面向 DSH `>= 0.4.1-alpha.1`（2026-12-29 核对）；当前 `@deepseek-ai/dsh` 的 `next`/`latest` 仍为 `0.4.0-rc.2`，请使用 `@deepseek-ai/dsh@alpha` 获取 `0.4.1-alpha.1`。仍在 DSH `0.4.0-rc.1–rc.2` 的用户请安装 `dsh-plugin-wsl-env@0.47.0` 或 `@dsh-0.4.0`（见下表） |
 | 可选：systemd + Linger（保留后台 dev server） | 默认 `sessionSandbox: auto` 在缺少 systemd/Linger 时自动回退为单命令 `bubblewrap` 隔离；若需后台服务跨命令存活，请在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，执行 `wsl --shutdown` 后运行一次 `loginctl enable-linger "$USER"` |
 | 可选：`inotify-tools`（实时文件监听） | 非必须；未安装时自动回退轮询监听 |
+
+### DSH 版本 ↔ 插件版本对照（2026-12-29）
+
+| DSH 版本 | 插件版本 / npm dist-tag | 安装说明 |
+|---|---|---|
+| `>= 0.4.1-alpha.1` | `0.48.0-alpha.1`（`@next`） | 安装 `dsh-plugin-wsl-env@next`；需配合 `@deepseek-ai/dsh@alpha` 或对应桌面端构建 |
+| `0.4.0-rc.1` – `0.4.0-rc.2` | `0.47.0`（`@latest` / `@dsh-0.4.0`） | 安装 `dsh-plugin-wsl-env@0.47.0` 或 `@dsh-0.4.0`（Discover 市场也会自动选择最高兼容版本） |
+
+若已安装 `0.48.0-alpha.1` 需要降级到 `0.47.0`，请先卸载再显式指定版本号安装。
 
 说明：
 - 插件绝不修改安装目录中的 `resources/app.asar`，并自动代理读取打包的内置 skill。
@@ -149,7 +158,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 ├─ sandbox-wsl：宿主平面 Git / worktree 的发行版内 bwrap 约束
 ├─ auto-preset：打开 WSL 目录时自动绑定 wsl preset
 ├─ session-modes：分类会话/工作区，并在打开时修复不合法模式
-└─ environment-wsl / environment-wsl-config（可选，需 DSH ≥ 0.4.0-rc.1）：注册受限 ctx.execHosts handle
+└─ environment-wsl / environment-wsl-config（可选，需 DSH ≥ 0.4.1-alpha.1）：注册受限 ctx.execHosts handle
 
 wsl preset（每会话隔离）
 ├─ wsl-shell：登录 shell 命令执行

@@ -437,7 +437,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 
 ## Layer B 远程工作区
 
-- 当前 pin 为 `0.4.0-rc.1`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
+- 当前 pin 为 `0.4.1-alpha.1`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
   Layer A 工作区迁移的目标；它仍需要启用官方
   `@deepseek-ai/dsh-client-ui-exec-host` bundle 来提供 `exec-host` 注册表与
   `exec-host-policy` 路由；插件只补充 WSL provider、占位路由，不再自带这些
@@ -511,9 +511,14 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   seam，因此模式菜单仍会显示其他预设；插件客户端会把占位工作区的创建/选择重定向
   到 Layer B preset（WSL UNC 上显式选 Layer B preset 会被拒绝）。要把不适用选项
   从菜单隐藏，需要上游选择器提供过滤 seam。
-- **已在 DSH `0.4.0-rc.1` 上接通的 Layer B 能力**：
+- **已在 DSH `0.4.1-alpha.1` 上接通的 Layer B 能力**：
   - 后台命令与任务管理（`bash run_in_background` + `tool-jobs`）、子代理执行主机
-    继承（`subagent` / `subagent_fork`）由上游 `0.4.0-rc.1` 原生支持；
+    继承（`subagent` / `subagent_fork`）由上游 `0.4.1-alpha.1` 原生支持；
+  - 侧栏 Office 文档预览（`remote:officeKit.render`）支持 `WorkspaceLocation`
+    并经 `workspaceFiles.readFileBytes` 读取字节；`client/remote-workspace-display.js`
+    可选包装 `render`（含延迟挂载）以映射占位路径并保留 `hostId` 与 `Blob` 原样透传；
+  - `tool-cua`（`@deepseek-ai/dsh-tool-cua`）在 Layer A `preset-wsl` 中保持与上游
+    `standard` 一致开启，在 Layer B `preset-wsl-exec-host` 中显式 `disabled: true`；
   - `wsl_doctor` 已声明 `host: "independent"` 并随 `preset-wsl-exec-host` 挂载；
   - `enter_worktree`、`exit_worktree` 与 `ctx.worktrees` 通过 `run-code-guard` 在 WSL 执行主机上
     桥接至插件侧 WSL worktree 桥：Git 经 exec-host daemon 在发行版内运行，worktree 池固定在当前

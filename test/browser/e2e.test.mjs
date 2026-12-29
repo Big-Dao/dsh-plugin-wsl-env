@@ -2807,6 +2807,94 @@ test("the browser display adapter maps 0.4.0 environments, checkResources, unava
   }
 });
 
+test("the browser display adapter maps insideInstallationDirectory and optional remote:officeKit.render", async () => {
+  const page = await open();
+  try {
+    // Immediate remote:officeKit mount + insideInstallationDirectory + updateEnvironment options passthrough.
+    await render(page, {
+      slots: [],
+      workspaceServices: true,
+      officeKit: true,
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+    });
+    const immediate = await page.evaluate(async (remoteCwd) => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const services = e2e.getServices();
+      const ws = services.workspaces;
+      const office = services["remote:officeKit"];
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      services.sessions.list.getSnapshot();
+      await office.render("s1", { path: `${remoteCwd}/early.docx` }, "foreground");
+      await wait(15);
+      const insideRemote = await ws.insideInstallationDirectory(remoteCwd);
+      const insidePlain = await ws.insideInstallationDirectory("C:\\plain");
+      const insideOther = await ws.insideInstallationDirectory(123);
+      const updated = await ws.updateEnvironment("e1", [{ kind: "dir", path: remoteCwd }], { acceptInstallationDirectory: true });
+      const hostRes = await office.render("s1", { path: `${remoteCwd}/doc.docx`, hostId: "wsl-ubuntu" }, "foreground");
+      const localRes = await office.render("s1", { path: `${remoteCwd}/doc.docx` }, "background");
+      const unmappedRes = await office.render("s-none", { path: "C:\\plain.docx" }, "foreground");
+      return {
+        insideRemote,
+        insidePlain,
+        insideOther,
+        updated,
+        updatedRecords: e2e.records.updatedEnvironments.slice(),
+        renders: (e2e.records.officeKitRenders ?? []).slice(),
+        hostIsBlob: hostRes.value.data instanceof Blob,
+        localPath: localRes.value.absolutePath,
+        localIsBlob: localRes.value.data instanceof Blob,
+        unmappedOk: unmappedRes.ok === true,
+      };
+    }, REMOTE_CWD);
+    assert.equal(immediate.insideRemote, true);
+    assert.equal(immediate.insidePlain, false);
+    assert.equal(immediate.insideOther, false);
+    assert.equal(immediate.unmappedOk, true);
+    assert.deepEqual(immediate.updatedRecords.at(-1), {
+      environmentId: "e1",
+      resources: [{ kind: "dir", path: REMOTE_PLACEHOLDER }],
+      options: { acceptInstallationDirectory: true },
+    });
+    assert.equal(immediate.hostIsBlob, true);
+    assert.equal(immediate.localIsBlob, true);
+    assert.equal(immediate.localPath, `${REMOTE_CWD}/doc.docx`);
+    assert.deepEqual(immediate.renders[1]?.location, { path: `${REMOTE_CWD}/doc.docx`, hostId: "wsl-ubuntu" });
+    assert.deepEqual(immediate.renders[2]?.location, { path: `${REMOTE_PLACEHOLDER}\\doc.docx` });
+
+    // Lazy inject branch when remote:officeKit mounts after the display adapter.
+    await render(page, {
+      slots: [],
+      workspaceServices: true,
+      officeKit: false,
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+    });
+    const lazy = await page.evaluate(async (remoteCwd) => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const services = e2e.getServices();
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      services.sessions.list.getSnapshot();
+      await wait(15);
+      /** @type {any[]} */
+      const calls = [];
+      const late = {
+        async render(/** @type {string} */ sessionId, /** @type {any} */ location, /** @type {unknown} */ priority) {
+          calls.push({ sessionId, location, priority });
+          return { ok: true, value: { absolutePath: location.path, data: new Blob(["ok"]) } };
+        },
+      };
+      e2e.records.officeKitInject(late);
+      e2e.records.officeKitInject(late);
+      e2e.records.officeKitInject({});
+      await late.render("s1", { path: `${remoteCwd}/late.docx` }, "foreground");
+      return { calls, injected: typeof e2e.records.officeKitInject === "function" };
+    }, REMOTE_CWD);
+    assert.equal(lazy.injected, true);
+    assert.deepEqual(lazy.calls[0]?.location, { path: `${REMOTE_PLACEHOLDER}\\late.docx` });
+  } finally {
+    await page.close();
+  }
+});
+
 test("the sidebar workspace list survives a 60-workspace/80-session burst and pre-subscribed ProjectRow sees zero +1 mismatch", async () => {
   const page = await open();
   /** @type {string[]} */

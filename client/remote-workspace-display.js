@@ -469,12 +469,20 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
     }
     const origUpdateEnv = Reflect.get(rawWorkspaces, "updateEnvironment");
     if (typeof origUpdateEnv === "function") {
-      d = replaceMethod(rawWorkspaces, "updateEnvironment", async function (/** @type {unknown} */ environmentId, /** @type {unknown} */ resources) {
-        const updated = await origUpdateEnv.call(rawWorkspaces, environmentId, mapResources(resources, localPathForDisplay));
+      d = replaceMethod(rawWorkspaces, "updateEnvironment", async function (/** @type {unknown} */ environmentId, /** @type {unknown} */ resources, /** @type {unknown[]} */ ...rest) {
+        const updated = await origUpdateEnv.call(rawWorkspaces, environmentId, mapResources(resources, localPathForDisplay), ...rest);
         if (updated === null || typeof updated !== "object") return updated;
         const row = /** @type {Record<string, unknown>} */ (updated);
         const mapped = mapResources(row.resources, remotePathForLocal);
         return mapped === row.resources ? updated : { ...row, resources: mapped };
+      });
+      if (d) disposers.push(d);
+    }
+    const origInsideInstall = Reflect.get(rawWorkspaces, "insideInstallationDirectory");
+    if (typeof origInsideInstall === "function") {
+      d = replaceMethod(rawWorkspaces, "insideInstallationDirectory", async function (/** @type {unknown} */ path, /** @type {unknown[]} */ ...rest) {
+        const mapped = typeof path === "string" ? (localPathForDisplay(path) ?? path) : path;
+        return origInsideInstall.call(rawWorkspaces, mapped, ...rest);
       });
       if (d) disposers.push(d);
     }
@@ -644,6 +652,57 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
       for await (const frame of stream) yield m === undefined ? frame : mapObject(frame, m, localToRemotePath);
     };
     d = replaceMethod(rawFiles, "changes", wrappedChanges); if (d) disposers.push(d);
+  }
+  // Optional: DSH 0.4.1-alpha.1 routes Office previews by WorkspaceLocation
+  // (`officeKit.render(sessionId, location, priority, signal)`). Wrap it when
+  // present — or lazily when `remote:officeKit` mounts after this adapter — so
+  // placeholder display paths map back to the Host coordinate and the returned
+  // `absolutePath` maps back to the displayed Linux path, while leaving the
+  // Blob bytes untouched.
+  /** @type {WeakSet<object>} */
+  const wrappedOfficeKits = new WeakSet();
+  /**
+   * Wrap `render` on one `remote:officeKit` implementation object.
+   * @param {unknown} candidate - raw or proxied `remote:officeKit` service.
+   * @returns {(() => void) | undefined} disposer, or undefined when absent/already wrapped.
+   */
+  const wrapOfficeKit = (candidate) => {
+    const rawOfficeKit = rawService(candidate);
+    if (rawOfficeKit === undefined || rawOfficeKit === null || typeof rawOfficeKit !== "object") return undefined;
+    if (wrappedOfficeKits.has(rawOfficeKit)) return undefined;
+    const origRender = Reflect.get(rawOfficeKit, "render");
+    if (typeof origRender !== "function") return undefined;
+    /** @param {string} sessionId @param {unknown} target @param {...unknown} rest */
+    const wrappedRender = async function (sessionId, target, ...rest) {
+      if (isRemoteLocation(target)) return origRender.call(rawOfficeKit, sessionId, target, ...rest);
+      ensureMapping(sessionId); const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting;
+      const m = mappings.get(sessionId);
+      if (m === undefined) return origRender.call(rawOfficeKit, sessionId, target, ...rest);
+      const result = await origRender.call(rawOfficeKit, sessionId, mapTargetToLocal(m, target), ...rest);
+      return mapObject(result, m, localToRemotePath);
+    };
+    const undo = replaceMethod(rawOfficeKit, "render", wrappedRender);
+    if (undo === undefined) return undefined;
+    wrappedOfficeKits.add(rawOfficeKit);
+    return () => {
+      wrappedOfficeKits.delete(rawOfficeKit);
+      undo();
+    };
+  };
+  const immediateOfficeKit = wrapOfficeKit(service(ctx, "remote:officeKit"));
+  if (immediateOfficeKit !== undefined) {
+    disposers.push(immediateOfficeKit);
+  } else {
+    const injectFn = Reflect.get(ctx, "inject");
+    if (typeof injectFn === "function") {
+      const fork = injectFn.call(ctx, ["remote:officeKit"], (/** @type {ClientScope} */ scope) => {
+        const disp = wrapOfficeKit(service(scope, "remote:officeKit"));
+        if (disp !== undefined) scope.effect(() => disp, "wsl-env: remote officeKit path display");
+      });
+      if (fork !== null && typeof fork === "object" && typeof Reflect.get(fork, "dispose") === "function") {
+        disposers.push(() => { Reflect.get(fork, "dispose").call(fork); });
+      }
+    }
   }
   const hasHostQuery = (/** @type {string} */ address) => {
     const queryIndex = address.indexOf("?");

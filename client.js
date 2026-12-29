@@ -5041,7 +5041,15 @@
     const failure = await writeWslConsent(ctx, [...paths, cwd], { revision: access.revision, ns: access.ns });
     if (failure !== void 0) throw new Error(failure);
   }
-  function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard" }) {
+  function installPresetConsentGuards(ctx, { prompt, hostPreset }) {
+    const resolveHostPreset = async (target, knownDefault) => {
+      if (typeof hostPreset === "string" && hostPreset.length > 0) return hostPreset;
+      const candidate = knownDefault !== void 0 ? knownDefault : await defaultPresetId(ctx);
+      if (typeof candidate === "string" && candidate.length > 0 && candidate !== target && candidate !== PRESET_FALLBACK && candidate !== WSL_EXEC_HOST_PRESET) {
+        return candidate;
+      }
+      return "ptc";
+    };
     const restore = [];
     const t = makeT(ctx);
     const sessions = (
@@ -5059,17 +5067,19 @@
         if (cwd === void 0 || !isWindowsNativePath(cwd)) return originalCreate.call(sessions, opts);
         const access = await readAccess(ctx);
         const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;
-        const resolved = typeof opts.agentPreset === "string" ? opts.agentPreset : await defaultPresetId(ctx);
+        const defaultId = await defaultPresetId(ctx);
+        const resolved = typeof opts.agentPreset === "string" ? opts.agentPreset : defaultId;
         if (resolved !== target) return originalCreate.call(sessions, opts);
         if (access.ok === true && Array.isArray(access.wslWindows) && isWindowsAccessPath(cwd, access.wslWindows)) {
           return originalCreate.call(sessions, opts);
         }
-        const choice = await prompt.ask({ kind: "create", path: cwd, target, hostPreset });
+        const fallbackHost = await resolveHostPreset(target, defaultId);
+        const choice = await prompt.ask({ kind: "create", path: cwd, target, hostPreset: fallbackHost });
         if (choice === "wsl") {
           await rememberConsent(ctx, cwd);
           return originalCreate.call(sessions, { ...opts, agentPreset: target });
         }
-        return originalCreate.call(sessions, { ...opts, agentPreset: hostPreset });
+        return originalCreate.call(sessions, { ...opts, agentPreset: fallbackHost });
       };
       const undo = replaceMethod(sessions, "create", wrappedCreate);
       if (undo !== void 0) restore.push(undo);
@@ -5100,12 +5110,13 @@
         if (access.ok === true && Array.isArray(access.wslWindows) && isWindowsAccessPath(cwd, access.wslWindows)) {
           return originalSelect.call(presets, sessionId, presetId);
         }
-        const choice = await prompt.ask({ kind: "select", path: cwd, target, hostPreset, sessionId });
+        const fallbackHost = await resolveHostPreset(target);
+        const choice = await prompt.ask({ kind: "select", path: cwd, target, hostPreset: fallbackHost, sessionId });
         if (choice === "wsl") {
           await rememberConsent(ctx, cwd);
           return originalSelect.call(presets, sessionId, presetId);
         }
-        return originalSelect.call(presets, sessionId, hostPreset);
+        return originalSelect.call(presets, sessionId, fallbackHost);
       };
       const undo = replaceMethod(presets, "select", wrappedSelect);
       if (undo !== void 0) restore.push(undo);
@@ -5735,8 +5746,8 @@
       }
       const origUpdateEnv = Reflect.get(rawWorkspaces, "updateEnvironment");
       if (typeof origUpdateEnv === "function") {
-        d = replaceMethod(rawWorkspaces, "updateEnvironment", async function(environmentId, resources) {
-          const updated = await origUpdateEnv.call(rawWorkspaces, environmentId, mapResources(resources, localPathForDisplay));
+        d = replaceMethod(rawWorkspaces, "updateEnvironment", async function(environmentId, resources, ...rest) {
+          const updated = await origUpdateEnv.call(rawWorkspaces, environmentId, mapResources(resources, localPathForDisplay), ...rest);
           if (updated === null || typeof updated !== "object") return updated;
           const row = (
             /** @type {Record<string, unknown>} */
@@ -5744,6 +5755,14 @@
           );
           const mapped = mapResources(row.resources, remotePathForLocal);
           return mapped === row.resources ? updated : { ...row, resources: mapped };
+        });
+        if (d) disposers.push(d);
+      }
+      const origInsideInstall = Reflect.get(rawWorkspaces, "insideInstallationDirectory");
+      if (typeof origInsideInstall === "function") {
+        d = replaceMethod(rawWorkspaces, "insideInstallationDirectory", async function(path, ...rest) {
+          const mapped = typeof path === "string" ? localPathForDisplay(path) ?? path : path;
+          return origInsideInstall.call(rawWorkspaces, mapped, ...rest);
         });
         if (d) disposers.push(d);
       }
@@ -5898,6 +5917,48 @@
       };
       d = replaceMethod(rawFiles, "changes", wrappedChanges);
       if (d) disposers.push(d);
+    }
+    const wrappedOfficeKits = /* @__PURE__ */ new WeakSet();
+    const wrapOfficeKit = (candidate) => {
+      const rawOfficeKit = rawService(candidate);
+      if (rawOfficeKit === void 0 || rawOfficeKit === null || typeof rawOfficeKit !== "object") return void 0;
+      if (wrappedOfficeKits.has(rawOfficeKit)) return void 0;
+      const origRender = Reflect.get(rawOfficeKit, "render");
+      if (typeof origRender !== "function") return void 0;
+      const wrappedRender = async function(sessionId, target, ...rest) {
+        if (isRemoteLocation(target)) return origRender.call(rawOfficeKit, sessionId, target, ...rest);
+        ensureMapping(sessionId);
+        const waiting = pending.get(sessionId);
+        if (waiting !== void 0) await waiting;
+        const m = mappings.get(sessionId);
+        if (m === void 0) return origRender.call(rawOfficeKit, sessionId, target, ...rest);
+        const result = await origRender.call(rawOfficeKit, sessionId, mapTargetToLocal(m, target), ...rest);
+        return mapObject(result, m, localToRemotePath);
+      };
+      const undo = replaceMethod(rawOfficeKit, "render", wrappedRender);
+      if (undo === void 0) return void 0;
+      wrappedOfficeKits.add(rawOfficeKit);
+      return () => {
+        wrappedOfficeKits.delete(rawOfficeKit);
+        undo();
+      };
+    };
+    const immediateOfficeKit = wrapOfficeKit(service(ctx, "remote:officeKit"));
+    if (immediateOfficeKit !== void 0) {
+      disposers.push(immediateOfficeKit);
+    } else {
+      const injectFn = Reflect.get(ctx, "inject");
+      if (typeof injectFn === "function") {
+        const fork = injectFn.call(ctx, ["remote:officeKit"], (scope) => {
+          const disp = wrapOfficeKit(service(scope, "remote:officeKit"));
+          if (disp !== void 0) scope.effect(() => disp, "wsl-env: remote officeKit path display");
+        });
+        if (fork !== null && typeof fork === "object" && typeof Reflect.get(fork, "dispose") === "function") {
+          disposers.push(() => {
+            Reflect.get(fork, "dispose").call(fork);
+          });
+        }
+      }
     }
     const hasHostQuery = (address) => {
       const queryIndex = address.indexOf("?");

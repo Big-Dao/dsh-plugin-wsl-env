@@ -584,6 +584,46 @@ await check("FS write publishes a setuid mode and stat reports it", async () => 
   }
 });
 
+await check("write c-prefixed createMode obeys agent umask for both native and shell", async () => {
+  const root = mkdtempSync(join(tmpdir(), "spike-fs-cmode-"));
+  try {
+    const cases = [
+      { mask: "022", spec: "c644", expected: "644" },
+      { mask: "077", spec: "c644", expected: "600" },
+      { mask: "200", spec: "c600", expected: "400" },
+    ];
+    for (const [label, command, args] of [["native", binary, []], ["shell", "sh", [shellAgent]]]) {
+      for (const { mask, spec, expected } of cases) {
+        const launch = command === binary && nativeRunner
+          ? ["sh", ["-c", `umask ${mask} && exec "$@"`, "--", nativeRunner, binary, ...args]]
+          : ["sh", ["-c", `umask ${mask} && exec "$@"`, "--", command, ...args]];
+        const session = new Session(launch[0], launch[1]);
+        try {
+          await session.hello;
+          const file = join(root, `${label}-${mask}-${spec}.txt`);
+          const created = await session.fs({ op: "write", args: [file, spec, "no-replace", "-", "ok"] });
+          assert.equal(created.exitCode, 0, `${label}/${mask}/${spec}: ${created.stderr}`);
+          const stat = parseStat((await session.fs({ op: "stat", args: [file] })).stdout);
+          assert.equal(stat.mode, expected, `${label} umask ${mask} ${spec}`);
+        } finally {
+          await session.close();
+        }
+      }
+      const session = new Session(command, args);
+      try {
+        await session.hello;
+        const bad = await session.fs({ op: "write", args: [join(root, `${label}-bad.txt`), "c1755", "no-replace", "-", "x"] });
+        assert.equal(bad.exitCode, 1, `${label} must reject c1755`);
+        assert.equal(bad.reason, "io", `${label} c1755 reason`);
+      } finally {
+        await session.close();
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 await check("an immediately cancelled EXEC does not start after KILL", async () => {
   const session = new Session(binary, []);
   try {

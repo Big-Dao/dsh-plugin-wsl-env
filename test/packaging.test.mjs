@@ -112,7 +112,7 @@ try {
       "@deepseek-ai/dsh-util-values",
       "@deepseek-ai/dsh-working-directory",
     ]) {
-      assert.equal(manifest.peerDependencies?.[name], ">=0.4.0-rc.1", `${name} must resolve from the host installation`);
+      assert.equal(manifest.peerDependencies?.[name], ">=0.4.1-alpha.1", `${name} must resolve from the host installation`);
     }
   });
 

@@ -87,7 +87,7 @@ export async function apply(ctx) {
   /** @type {SandboxExecutionPolicy} */
   const POLICY = { mode: "workspace-write", workspaceRoot: windowsPath(DIR) };
   const OUTSIDE = `${HOME}/dsh-fsprobe-outside.txt`;
-  const write = (/** @type {FsTarget} */ target, /** @type {string} */ content, /** @type {FsWriteIntent | undefined} */ intent, /** @type {SandboxExecutionPolicy | undefined} */ policy = POLICY) => ctx.fs.writeText(target, content, intent, undefined, policy);
+  const write = (/** @type {FsTarget} */ target, /** @type {string} */ content, /** @type {FsWriteIntent | undefined} */ intent, /** @type {SandboxExecutionPolicy | undefined} */ policy = POLICY) => ctx.fs.writeText(target, content, { createMode: 0o644, ...(intent === undefined ? {} : { expected: intent }) }, undefined, policy);
   const edit = (/** @type {FsTarget} */ target, /** @type {{oldString: string, newString: string}} */ request, /** @type {{kind: string, version: string} | undefined} */ expected, /** @type {SandboxExecutionPolicy | undefined} */ policy = POLICY) => ctx.fs.editText(target, /** @type {FsEditRequest} */ (request), /** @type {{version: FsVersion} | undefined} */ (expected), undefined, policy);
 
   /**

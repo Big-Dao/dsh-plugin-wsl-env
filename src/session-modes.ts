@@ -151,7 +151,7 @@ interface AgentPresetServiceView {
   resolve?(id?: string): Promise<{ readonly id: string; readonly broken?: unknown }>;
   presetForSession?(session: unknown): string | null;
   composedPreset?(ctx: unknown): string | undefined;
-  recompose?(ctx: unknown, id: string): Promise<unknown>;
+  select?(agent: unknown, id: string): Promise<string>;
 }
 
 interface AgentView {
@@ -257,7 +257,10 @@ export class SessionModesService {
       && defaultId !== wslPresetId
       && defaultId !== WSL_EXEC_HOST_PRESET
       ? defaultId
-      : "standard";
+      : "ptc";
+    const hostPresetId = policy?.hostPresetId() ?? fallbackHost;
+    const hostPresetIds = [...new Set([hostPresetId, "ptc", "standard", "cordis"])]
+      .filter((id) => id.length > 0 && id !== wslPresetId && id !== WSL_EXEC_HOST_PRESET);
     return {
       policyAvailable: policy !== undefined,
       access: {
@@ -265,7 +268,8 @@ export class SessionModesService {
         wslWindowsWorkspaces: policy?.wslWindowsWorkspaces() ?? [],
         wslPresetId,
         wslExecHostPresetId: WSL_EXEC_HOST_PRESET,
-        hostPresetId: policy?.hostPresetId() ?? fallbackHost,
+        hostPresetId,
+        hostPresetIds,
       },
     };
   }
@@ -688,27 +692,40 @@ export class SessionModesService {
     const target = targetPresetId(mode, access);
     if (target === undefined) return;
     let composed = presets?.composedPreset?.(agent.ctx);
+    let recordedBySelect = false;
     if (composed !== target) {
       const agents = this.service<AgentRegistryView>("agents");
       const boundary = agents?.turnBoundaryOf?.(session);
       if (boundary === undefined || boundary.openTurnStartSeq !== null) return;
-      if (typeof presets?.recompose !== "function") return;
+      if (typeof presets?.select !== "function") return;
       try {
-        await presets.recompose(agent.ctx, target);
-        composed = target;
+        const selected = await presets.select(agent, target);
+        composed = typeof selected === "string" && selected.length > 0 ? selected : target;
+        recordedBySelect = true;
       } catch (error) {
-        this.warn(`recompose failed for ${header.id}: ${error instanceof Error ? error.message : String(error)}`);
+        const code = (error as { code?: unknown } | null)?.code;
+        if (code === "agent-preset/locked") {
+          const lockedError = new Error(
+            "this session already started a turn under its previous preset and is locked in memory; reopen it or restart DSH to apply the pre-mount repair",
+          );
+          this.warn(`select locked for ${header.id}: ${lockedError.message}`);
+          this.recordFailure(header.id, target, recorded, mode, lockedError);
+          return;
+        }
+        this.warn(`select failed for ${header.id}: ${error instanceof Error ? error.message : String(error)}`);
         this.recordFailure(header.id, target, recorded, mode, error);
         return;
       }
     }
     if (composed !== target) return;
-    try {
-      session.append?.("agent-preset/selected", { agentPreset: target });
-    } catch (error) {
-      this.warn(`could not append the preset selection for ${header.id}: ${error instanceof Error ? error.message : String(error)}`);
-      this.recordFailure(header.id, target, recorded, mode, error);
-      return;
+    if (!recordedBySelect) {
+      try {
+        session.append?.("agent-preset/selected", { agentPreset: target });
+      } catch (error) {
+        this.warn(`could not append the preset selection for ${header.id}: ${error instanceof Error ? error.message : String(error)}`);
+        this.recordFailure(header.id, target, recorded, mode, error);
+        return;
+      }
     }
     try {
       recordSessionModeConversion(this.auditPath, {

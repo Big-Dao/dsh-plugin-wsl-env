@@ -38,7 +38,14 @@ dsh headless "run the tests"  # 单任务、输出答案后退出
 
 ## 2. 安装
 
-桌面应用没有内置 `dsh` 命令；请在侧边栏打开 **Plugins**，点击 **Add plugin**，按精确包名 `dsh-plugin-wsl-env` 安装。该操作会自动写入当前 profile 的 `package.json` 与 `dsh.profile.bundles`。
+桌面应用没有内置 `dsh` 命令；请在侧边栏打开 **Plugins**，点击 **Add plugin**，按精确包名 `dsh-plugin-wsl-env` 安装（在 DSH `>= 0.4.1-alpha.1` 上安装 `0.48.0-alpha.1` 预发布版请填 `dsh-plugin-wsl-env@next`）。该操作会自动写入当前 profile 的 `package.json` 与 `dsh.profile.bundles`。
+
+版本对照（2026-12-29 核对）：
+
+| DSH 版本 | 插件版本 / dist-tag | 说明 |
+|---|---|---|
+| `>= 0.4.1-alpha.1` | `0.48.0-alpha.1`（`@next`） | 安装 `dsh-plugin-wsl-env@next`（CLI 使用 `@deepseek-ai/dsh@alpha`） |
+| `0.4.0-rc.1` – `0.4.0-rc.2` | `0.47.0`（`@latest` / `@dsh-0.4.0`） | 指定 `dsh-plugin-wsl-env@0.47.0` 或 `@dsh-0.4.0`（Discover 市场自动选择最高兼容版本）；从 `0.48.0-alpha.1` 降级需先卸载再装 |
 
 若 profile 已覆盖过 preset，请保持覆盖为完整的 `preset-wsl` 配置块——若某个配置层直接按 `id` 指向 `wsl-shell` / `wsl-fs`，运行 `pnpm run preset --check <patch>` 会明确报错。
 

@@ -42,7 +42,7 @@ import { FsCodedError } from "./fsio-text.js";
 import { effectiveMaskWindowsDrive } from "./provider-common.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { FsError } from "@deepseek-ai/dsh-fs";
-import type { FileSystem, FsDirEntry, FsEditRequest, FsErrorCode, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
+import type { FileSystem, FsDirEntry, FsEditRequest, FsErrorCode, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteOptions } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import { mountTakeover } from "./service-takeover.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
@@ -562,33 +562,33 @@ export class WslRoutingFileSystem extends LocalFileSystem {
   /**
    * @param target - the resolved target.
    * @param content - the full new content.
-   * @param expected - the guarded-write intent.
+   * @param options - creation mode and optional guarded-write intent.
    * @param signal - cancels the write.
    * @param sandboxPolicy - the confined policy the distro side honors; the
    *   host backend takes no such parameter.
    */
-  async writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy) {
+  async writeText(target: FsTarget, content: string, options: FsWriteOptions, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy) {
     if (targetIsDistro(target.targetKey)) {
-      return (await this.distro()).writeText(target, content, expected, signal, sandboxPolicy);
+      return (await this.distro()).writeText(target, content, options, signal, sandboxPolicy);
     }
     await this.refuseRemoteMutation(target);
-    return super.writeText(target, content, expected, signal);
+    return super.writeText(target, content, options, signal);
   }
 
   /**
    * @param target - the resolved target.
    * @param data - the exact bytes to store.
-   * @param expected - the guarded-write intent.
+   * @param options - creation mode and optional guarded-write intent.
    * @param signal - cancels the write.
    * @param sandboxPolicy - the confined policy the distro side honors; the
    *   host backend takes no such parameter.
    */
-  async writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy) {
+  async writeBytes(target: FsTarget, data: Uint8Array, options: FsWriteOptions, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy) {
     if (targetIsDistro(target.targetKey)) {
-      return (await this.distro()).writeBytes(target, data, expected, signal, sandboxPolicy);
+      return (await this.distro()).writeBytes(target, data, options, signal, sandboxPolicy);
     }
     await this.refuseRemoteMutation(target);
-    return super.writeBytes(target, data, expected, signal);
+    return super.writeBytes(target, data, options, signal);
   }
 
   /**

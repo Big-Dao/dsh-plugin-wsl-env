@@ -106,7 +106,7 @@ function hostPresetId(ctx: AutoPresetContext, target: string, fallback: string |
     // A registry without a readable config falls through to the conventional
     // baseline name below; this is a config read, never a reason to fail a session.
   }
-  return target === "standard" ? undefined : "standard";
+  return target === "ptc" ? undefined : "ptc";
 }
 
 /**

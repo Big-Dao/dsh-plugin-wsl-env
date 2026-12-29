@@ -224,6 +224,7 @@ for (const name of SCOPE_FILES) {
           ...paragraph.matchAll(anchoredRe),
         ].map((m) => ({ version: m[1], index: m.index }));
         const offLine = literals.filter(({ version }) => {
+          if (version === pkg.version) return false;
           const parsed = semver.parse(version);
           return parsed !== null && `${parsed.major}.${parsed.minor}` !== floorLine;
         });

@@ -59,8 +59,10 @@ export function mountTakeover(ctx: Context, service: string, mount: () => void):
     if (name !== service || value !== undefined) return;
     if (occupied()) return;
     // The observed release may be this fiber's own disposal; never register
-    // from a fiber that is unloading.
-    if (ctx.fiber.state !== FiberState.ACTIVE) return;
+    // from a fiber that is unloading (Cordis 4.3.1 exposes `isLive`).
+    const fiber = ctx.fiber as { readonly isLive?: unknown; readonly state?: unknown };
+    const live = typeof fiber.isLive === "boolean" ? fiber.isLive : fiber.state === FiberState.ACTIVE;
+    if (!live) return;
     ctx.logger?.debug?.(`dsh-plugin-wsl-env: "${service}" was released; the WSL provider takes over now`);
     mount();
     off();

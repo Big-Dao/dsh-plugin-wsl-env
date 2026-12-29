@@ -239,7 +239,21 @@ async function rememberConsent(ctx, cwd) {
  * @param {{ prompt: ReturnType<typeof createConsentStore>, hostPreset?: string }} options - consent store and native fallback preset.
  * @returns {() => void} disposer.
  */
-export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard" }) {
+export function installPresetConsentGuards(ctx, { prompt, hostPreset }) {
+  /**
+   * Resolve the host preset fallback when the caller omitted an explicit override.
+   * @param {string} target - configured Layer A WSL preset id.
+   * @param {string | undefined} [knownDefault] - already-fetched registry default id.
+   * @returns {Promise<string>} non-WSL host preset id, defaulting to `"ptc"`.
+   */
+  const resolveHostPreset = async (target, knownDefault) => {
+    if (typeof hostPreset === "string" && hostPreset.length > 0) return hostPreset;
+    const candidate = knownDefault !== undefined ? knownDefault : await defaultPresetId(ctx);
+    if (typeof candidate === "string" && candidate.length > 0 && candidate !== target && candidate !== PRESET_FALLBACK && candidate !== WSL_EXEC_HOST_PRESET) {
+      return candidate;
+    }
+    return "ptc";
+  };
   /** @type {Array<() => void>} */
   const restore = [];
   const t = makeT(ctx);
@@ -260,17 +274,19 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
       if (cwd === undefined || !isWindowsNativePath(cwd)) return originalCreate.call(sessions, opts);
       const access = await readAccess(ctx);
       const target = access.ok === true && access.preset.length > 0 ? access.preset : PRESET_FALLBACK;
-      const resolved = typeof opts.agentPreset === "string" ? opts.agentPreset : await defaultPresetId(ctx);
+      const defaultId = await defaultPresetId(ctx);
+      const resolved = typeof opts.agentPreset === "string" ? opts.agentPreset : defaultId;
       if (resolved !== target) return originalCreate.call(sessions, opts);
       if (access.ok === true && Array.isArray(access.wslWindows) && isWindowsAccessPath(cwd, access.wslWindows)) {
         return originalCreate.call(sessions, opts);
       }
-      const choice = await prompt.ask({ kind: "create", path: cwd, target, hostPreset });
+      const fallbackHost = await resolveHostPreset(target, defaultId);
+      const choice = await prompt.ask({ kind: "create", path: cwd, target, hostPreset: fallbackHost });
       if (choice === "wsl") {
         await rememberConsent(ctx, cwd);
         return originalCreate.call(sessions, { ...opts, agentPreset: target });
       }
-      return originalCreate.call(sessions, { ...opts, agentPreset: hostPreset });
+      return originalCreate.call(sessions, { ...opts, agentPreset: fallbackHost });
     };
     const undo = replaceMethod(sessions, "create", wrappedCreate);
     if (undo !== undefined) restore.push(undo);
@@ -302,12 +318,13 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset = "standard
       if (access.ok === true && Array.isArray(access.wslWindows) && isWindowsAccessPath(cwd, access.wslWindows)) {
         return originalSelect.call(presets, sessionId, presetId);
       }
-      const choice = await prompt.ask({ kind: "select", path: cwd, target, hostPreset, sessionId });
+      const fallbackHost = await resolveHostPreset(target);
+      const choice = await prompt.ask({ kind: "select", path: cwd, target, hostPreset: fallbackHost, sessionId });
       if (choice === "wsl") {
         await rememberConsent(ctx, cwd);
         return originalSelect.call(presets, sessionId, presetId);
       }
-      return originalSelect.call(presets, sessionId, hostPreset);
+      return originalSelect.call(presets, sessionId, fallbackHost);
     };
     const undo = replaceMethod(presets, "select", wrappedSelect);
     if (undo !== undefined) restore.push(undo);

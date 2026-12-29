@@ -333,7 +333,7 @@ test("parity 4: forwardEnv reads host process.env for unconfined spawnSpec and r
   try {
     const { executor } = makeExecutor({ forwardEnv: [hostName, "BAD:NAME"], sandbox: false });
     const baseSpec = spec({ env: { [nulSpecName]: "a\0b" } });
-    const plain = executor.spawnSpec(baseSpec, ["wsl.exe", "-d", DISTRO, "--exec", "/bin/zsh", "-lc", "echo hi"], 64_000);
+    const plain = executor.spawnSpec(baseSpec, ["wsl.exe", "-d", DISTRO, "--exec", "/bin/zsh", "-lc", "echo hi"]);
     assert.ok(plain.env !== undefined);
     assert.equal(plain.env[hostName], "from-host-value", "unconfined spawn env carries the host value for the forwardEnv name");
     assert.ok(String(plain.env.WSLENV).split(":").includes(hostName), "unconfined WSLENV names the forwardEnv entry so WSL imports it");
@@ -341,14 +341,14 @@ test("parity 4: forwardEnv reads host process.env for unconfined spawnSpec and r
     assert.equal(String(plain.env.WSLENV).split(":").filter((n) => n === hostName).length, 1, "each forwarded name is listed once");
 
     // Spec-declared value wins over host forwardEnv value, with no duplicate WSLENV entry.
-    const override = executor.spawnSpec(spec({ env: { [hostName]: "from-spec" } }), ["wsl.exe", "-d", DISTRO, "--exec", "/bin/zsh", "-lc", "true"], 64_000);
+    const override = executor.spawnSpec(spec({ env: { [hostName]: "from-spec" } }), ["wsl.exe", "-d", DISTRO, "--exec", "/bin/zsh", "-lc", "true"]);
     assert.equal(override.env?.[hostName], "from-spec");
     assert.equal(String(override.env?.WSLENV).split(":").filter((n) => n === hostName).length, 1);
 
     // Confined: variables ride INSIDE bwrap via --setenv; WSLENV stays empty so
     // wsl.exe never applies them to bwrap itself (#169.5 / #148 preserved).
     const hostArgv = executor.argv(baseSpec, DISTRO, "/bin/zsh", ["/usr/bin/bwrap", "--ro-bind", "/", "/", "--", "/bin/zsh", "-lc", "echo hi"]);
-    const confined = executor.spawnSpec(baseSpec, hostArgv, 64_000);
+    const confined = executor.spawnSpec(baseSpec, hostArgv);
     assert.equal(confined.env?.WSLENV, "", "confined launches import nothing through outer WSLENV");
     const setenv = bwrapSetenv(confined.argv);
     assert.equal(setenv.get(hostName), "from-host-value", "forwardEnv host value is applied inside bwrap via --setenv");
@@ -691,4 +691,22 @@ test("sessionRuntime read-only prefix mounts the shm private run tmpfs that pref
   assert.ok(prefix.includes("--tmpfs"));
   assert.equal(prefixPrivateRunDir(prefix), AGENT_READONLY_PRIVATE_RUN_DIR, "DSH_AGENT_RUN_DIR wiring will point the resident script at this writable tmpfs");
   await registry.release(entry.key);
+});
+
+test("caller abort carrying BASH_TIMEOUT reason is classified as aborted, not timedOut", async () => {
+  const { executor } = makeExecutor({ sandbox: false });
+  const caller = new AbortController();
+  executor.executionAgent = () => asAgent({
+    exec: (/** @type {AgentExecRequestT} */ { signal, isTimeout }) => new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => {
+        if (isTimeout?.() === true) reject(new Error("unexpected timeout flag"));
+        else reject(signal.reason);
+      }, { once: true });
+    }),
+  });
+  const ex = await executor.execute(spec({ signal: caller.signal, timeoutMs: 60_000 }));
+  caller.abort(new Error("BASH_TIMEOUT"));
+  const result = await ex.result();
+  assert.equal(result.aborted, true, "caller cancellation stays aborted even with BASH_TIMEOUT message");
+  assert.equal(result.timedOut, false, "caller cancellation is never misclassified as timedOut");
 });

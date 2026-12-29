@@ -438,3 +438,34 @@ test("a pending roster refresh is dropped on unmount", async () => {
     configureMessagesLocale("en");
   }
 });
+
+test("remoteExportList localizes unavailable entries and remoteLabel localizes synchronously", async () => {
+  configureMessagesLocale("en");
+  const registry = {
+    async remoteExportList() {
+      return {
+        presets: [{ id: "wsl", name: WSL_ZH_NAME, description: "desc" }],
+        unavailable: {
+          wsl: { id: "wsl", name: WSL_ZH_NAME, reason: "broken" },
+          other: { id: "other", name: "Keep me" },
+        },
+      };
+    },
+    remoteLabel(/** @type {string} */ id) {
+      return id === "wsl" ? { id: "wsl", name: WSL_ZH_NAME } : { id, name: "Custom" };
+    },
+  };
+  const dispose = installPresetMeta(registry);
+  try {
+    const roster = await registry.remoteExportList();
+    assert.equal(roster.presets[0]?.name, "Standard mode (WSL legacy)");
+    assert.equal(roster.unavailable.wsl.name, "Standard mode (WSL legacy)");
+    assert.equal(roster.unavailable.other.name, "Keep me");
+    const syncResult = registry.remoteLabel("wsl");
+    assert.equal(syncResult.name, "Standard mode (WSL legacy)", "remoteLabel returns localized object synchronously");
+    assert.equal(registry.remoteLabel("custom").name, "Custom");
+  } finally {
+    dispose();
+  }
+  assert.equal(registry.remoteLabel("wsl").name, WSL_ZH_NAME, "disposal restores sync remoteLabel");
+});

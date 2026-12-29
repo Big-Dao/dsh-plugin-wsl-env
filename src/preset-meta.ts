@@ -216,6 +216,20 @@ function wrapRead(service: Record<string, unknown>, method: string, transform: (
   return dispose ?? (() => {});
 }
 
+function wrapSyncRead(service: Record<string, unknown>, method: string, transform: (value: unknown) => unknown): () => void {
+  if (typeof service[method] !== "function") return () => {};
+  const dispose = installFacadeMethodStacked(
+    service,
+    method,
+    function wrappedSyncRead(this: unknown, next: StackMethod, args: unknown[]): unknown {
+      return transform(next.apply(this, args));
+    },
+    undefined,
+    PRESET_META_STACKS_SYMBOL,
+  );
+  return dispose ?? (() => {});
+}
+
 /**
  * Transform a registry listing/inventory array.
  * @param value - the resolved value.
@@ -229,14 +243,26 @@ function localizeList(value: unknown): unknown {
 
 /**
  * Transform the roster returned by the remote list endpoint.
- * @param value - the resolved `{ presets }` roster.
+ * @param value - the resolved `{ presets, unavailable? }` roster.
  * @returns the localized roster, or the value unchanged when it has no presets array.
  */
 function localizeRoster(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   const record = value as Record<string, unknown>;
   if (!Array.isArray(record.presets)) return value;
-  return { ...record, presets: localizeList(record.presets) };
+  const next: Record<string, unknown> = { ...record, presets: localizeList(record.presets) };
+  if (record.unavailable !== null && typeof record.unavailable === "object" && !Array.isArray(record.unavailable)) {
+    const locale = messagesLocale();
+    const mapped: Record<string, unknown> = {};
+    let changed = false;
+    for (const [key, entry] of Object.entries(record.unavailable as Record<string, unknown>)) {
+      const localized = localizePresetRow(entry, locale);
+      mapped[key] = localized;
+      if (localized !== entry) changed = true;
+    }
+    if (changed) next.unavailable = mapped;
+  }
+  return next;
 }
 
 /**
@@ -252,6 +278,7 @@ export function installPresetMeta(service: object): () => void {
     wrapRead(record, "remoteExportList", localizeRoster),
     wrapRead(record, "readDocument", (value) => localizePresetDocument(value)),
     wrapRead(record, "compositionInventory", localizeList),
+    wrapSyncRead(record, "remoteLabel", (value) => localizePresetRow(value)),
   ];
   return () => {
     for (const dispose of disposers.splice(0)) dispose();

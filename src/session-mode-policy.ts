@@ -33,6 +33,7 @@ export interface ModeAccessPolicy {
   readonly wslPresetId: string;
   readonly wslExecHostPresetId: string;
   readonly hostPresetId?: string;
+  readonly hostPresetIds?: readonly string[];
 }
 
 export interface SessionModeDecision {
@@ -80,6 +81,10 @@ function modeOfPreset(preset: string | undefined, access: ModeAccessPolicy): Cur
   if (preset === access.wslPresetId) return "wsl-a";
   if (preset === access.wslExecHostPresetId) return "wsl-b";
   if (access.hostPresetId !== undefined && preset === access.hostPresetId) return "host";
+  if (access.hostPresetIds?.includes(preset)) return "host";
+  if (access.hostPresetIds === undefined && access.hostPresetId === "ptc" && (preset === "standard" || preset === "cordis")) {
+    return "host";
+  }
   return "other";
 }
 

@@ -1,6 +1,7 @@
 import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
 import { LocalBashExecutor } from "@deepseek-ai/dsh-bash-local";
+import { LocalShellExecutor, type LocalShellConfig } from "@deepseek-ai/dsh-shell-local";
 import { WslSandbox } from "./sandbox.js";
 import { type AllowedDeviceName } from "./bwrap.js";
 export { confinedLaunchCommand, withBwrapSetenv } from "./bwrap.js";
@@ -103,8 +104,8 @@ interface WslShellExecutorConfig {
  * see docs/UPSTREAM-SPAWN-SEAM.md. Type-level bridge only; the runtime class
  * is untouched.
  */
-export type SpawnSeamExecutor = Omit<LocalBashExecutor, "spawnSpec"> & {
-    spawnSpec: (spec: ShellExecSpec, argv: string[], stdoutMaxBytes: number, signal?: AbortSignal) => SubprocessSpawnSpec;
+export type SpawnSeamExecutor = Omit<LocalShellExecutor<LocalShellConfig>, "spawnSpec"> & {
+    spawnSpec: (spec: ShellExecSpec, argv: readonly string[], signal?: AbortSignal) => SubprocessSpawnSpec;
 };
 /** The per-process confinement facts retained until settlement. */
 interface ProcessFacts {
@@ -750,11 +751,10 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      *
      * @param spec - resolved execution settings.
      * @param argv - the argv from {@link WslShellExecutor.argv}.
-     * @param stdoutMaxBytes - per-call stdout cap.
      * @param signal - the spawn cancellation signal.
      * @returns the subprocess spawn spec.
      */
-    spawnSpec(spec: ShellExecSpec, argv: string[], stdoutMaxBytes: number, signal?: AbortSignal): SubprocessSpawnSpec;
+    spawnSpec(spec: ShellExecSpec, argv: readonly string[], signal?: AbortSignal): SubprocessSpawnSpec;
     /**
      * Resolve a request into a spec, replacing the parent's `process.cwd()`
      * fallback with this provider's distro-home marker and stamping the per-call

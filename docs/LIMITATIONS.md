@@ -727,7 +727,7 @@ directories proceed.
 
 ## Layer B remote workspaces
 
-- The pin is `0.4.0-rc.1`. Layer B is the default for new WSL workspaces and
+- The pin is `0.4.1-alpha.1`. Layer B is the default for new WSL workspaces and
   the target of the one-shot Layer A workspace migration; it still requires
   enabling the official `@deepseek-ai/dsh-client-ui-exec-host` bundle, which
   provides the `exec-host` registry and the `exec-host-policy` routing; the
@@ -836,10 +836,18 @@ directories proceed.
   the Layer B preset (an explicit Layer B pick on a WSL UNC workspace is
   refused). Hiding inapplicable choices requires an upstream picker filter
   seam.
-- **Layer B capabilities wired on DSH `0.4.0-rc.1`**:
+- **Layer B capabilities wired on DSH `0.4.1-alpha.1`**:
   - Background commands and job management (`bash run_in_background` +
     `tool-jobs`) and subagent execution-host inheritance (`subagent` /
-    `subagent_fork`) are supported natively by upstream `0.4.0-rc.1`;
+    `subagent_fork`) are supported natively by upstream `0.4.1-alpha.1`;
+  - Office sidebar previews (`remote:officeKit.render`) accept
+    `WorkspaceLocation` and read bytes through `workspaceFiles.readFileBytes`;
+    `client/remote-workspace-display.js` optionally wraps `render` (including
+    lazy mount) to map placeholder coordinates while keeping `hostId` and `Blob`
+    payloads untouched.
+  - `tool-cua` (`@deepseek-ai/dsh-tool-cua`) stays enabled in Layer A
+    `preset-wsl` (matching upstream `standard`) and is explicitly disabled in
+    Layer B `preset-wsl-exec-host`.
   - `wsl_doctor` declares `host: "independent"` and ships inside
     `preset-wsl-exec-host`;
   - `enter_worktree`, `exit_worktree`, and `ctx.worktrees` are bridged for WSL

@@ -36,7 +36,7 @@ import z from "@deepseek-ai/schemastery";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { WslFileSystem } from "./wsl-filesystem.js";
 import type { Context } from "@deepseek-ai/cordis";
-import type { FileSystem, FsDirEntry, FsEditRequest, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent } from "@deepseek-ai/dsh-fs";
+import type { FileSystem, FsDirEntry, FsEditRequest, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteOptions } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 /**
  * The 0.2.2-rc.1 patch/move parameter shapes, derived from the peer's abstract
@@ -253,21 +253,21 @@ export declare class WslRoutingFileSystem extends LocalFileSystem {
     /**
      * @param target - the resolved target.
      * @param content - the full new content.
-     * @param expected - the guarded-write intent.
+     * @param options - creation mode and optional guarded-write intent.
      * @param signal - cancels the write.
      * @param sandboxPolicy - the confined policy the distro side honors; the
      *   host backend takes no such parameter.
      */
-    writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<import("@deepseek-ai/dsh-fs").FsWriteOutcome>;
+    writeText(target: FsTarget, content: string, options: FsWriteOptions, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<import("@deepseek-ai/dsh-fs").FsWriteOutcome>;
     /**
      * @param target - the resolved target.
      * @param data - the exact bytes to store.
-     * @param expected - the guarded-write intent.
+     * @param options - creation mode and optional guarded-write intent.
      * @param signal - cancels the write.
      * @param sandboxPolicy - the confined policy the distro side honors; the
      *   host backend takes no such parameter.
      */
-    writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<import("@deepseek-ai/dsh-fs").FsWriteBytesOutcome>;
+    writeBytes(target: FsTarget, data: Uint8Array, options: FsWriteOptions, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<import("@deepseek-ai/dsh-fs").FsWriteBytesOutcome>;
     /**
      * @param target - the resolved target.
      * @param edit - the literal edit.

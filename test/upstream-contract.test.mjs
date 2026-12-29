@@ -27,6 +27,9 @@ import {
   auditExecHostSelection,
   auditConnectionFetch,
   auditFileReferenceContract,
+  auditFsWriteOptionsContract,
+  auditAgentPresetSelectContract,
+  auditOfficeKitRenderContract,
   auditRemoteWorkspaceContract,
   auditWorkspaceFilesContract,
   auditSessionCreateSeam,
@@ -141,13 +144,17 @@ function createFixture(customize) {
     join(upstream, "packages", "client", "ui-context-menu", "src", "client", "index.ts"),
     "export type Target = 'sessionHeader';\n",
   );
+  mkdirSync(join(upstream, "packages", "shell", "shell-local", "src"), { recursive: true });
   writeFileSync(
     join(upstream, "packages", "shell", "bash-local", "src", "index.ts"),
-    `export class LocalBashExecutor extends ShellExecutor {
+    "export class LocalBashExecutor extends LocalShellExecutor {\n}\n",
+  );
+  writeFileSync(
+    join(upstream, "packages", "shell", "shell-local", "src", "index.ts"),
+    `export class LocalShellExecutor extends ShellExecutor {
   private spawnSpec(
     spec: ShellExecSpec,
     argv: readonly string[],
-    stdoutMaxBytes: number,
     signal: AbortSignal | undefined,
   ): SubprocessSpawnSpec {
     return spec as unknown as SubprocessSpawnSpec;
@@ -238,11 +245,10 @@ export async function* streamWholeText(): AsyncIterable<string> {
   cpSync(join(ROOT, "client"), join(plugin, "client"), { recursive: true });
   writeFileSync(
     join(plugin, "src", "wsl-shell.ts"),
-    `export type SpawnSeamExecutor = Omit<LocalBashExecutor, "spawnSpec"> & {
+    `export type SpawnSeamExecutor = Omit<LocalShellExecutor<LocalShellConfig>, "spawnSpec"> & {
   spawnSpec: (
     spec: ShellExecSpec,
-    argv: string[],
-    stdoutMaxBytes: number,
+    argv: readonly string[],
     signal?: AbortSignal,
   ) => SubprocessSpawnSpec;
 };
@@ -250,7 +256,7 @@ export async function* streamWholeText(): AsyncIterable<string> {
   );
   writeFileSync(
     join(plugin, "lib", "wsl-shell.js"),
-    "const inheritedSpawnSpec = LocalBashExecutor.prototype.spawnSpec;\nexport class WslShellExecutor {}\n",
+    "const inheritedSpawnSpec = LocalShellExecutor.prototype.spawnSpec;\nexport class WslShellExecutor {}\n",
   );
 
   // Audits 10–13: the session-create seam, the environment scrub the plugin
@@ -346,6 +352,29 @@ export async function* streamWholeText(): AsyncIterable<string> {
     ].join("\n"),
   );
 
+  mkdirSync(join(upstream, "packages", "fs", "fs", "src"), { recursive: true });
+  writeFileSync(
+    join(upstream, "packages", "fs", "fs", "src", "index.ts"),
+    [
+      "export { isFsCreateMode, type FsWriteOptions } from './write-options.ts'",
+      "export abstract class FileSystem {",
+      "  abstract writeText(target: FsTarget, content: string, options: FsWriteOptions): Promise<FsWriteOutcome>",
+      "  writeBytes(target: FsTarget, data: Uint8Array, options: FsWriteOptions): Promise<FsWriteBytesOutcome> { throw new Error('x') }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  mkdirSync(join(upstream, "packages", "preset", "agent-preset-registry", "src"), { recursive: true });
+  writeFileSync(
+    join(upstream, "packages", "preset", "agent-preset-registry", "src", "index.ts"),
+    "export class AgentPresetRegistry {\n  @Remote('select')\n  async select(agent: Agent, agentPreset: string): Promise<string> { return agentPreset }\n}\n",
+  );
+  mkdirSync(join(upstream, "packages", "document", "office-kit", "src"), { recursive: true });
+  writeFileSync(
+    join(upstream, "packages", "document", "office-kit", "src", "index.ts"),
+    "export class OfficeKit {\n  @Remote\n  async render(scope: WorkspaceFileScope, location: WorkspaceLocation, priority: OfficeKitPriority, signal: AbortSignal): Promise<RenderedDocumentBytes> { throw new Error('x') }\n}\n",
+  );
+
   customize?.({ upstream, plugin });
   return { root, upstream, plugin };
 }
@@ -407,7 +436,7 @@ test("runAudit passes on a conforming upstream fixture", () => {
     assert.equal(result.disabledRows.length, 6);
     assert.equal(result.upgrades.total, 0);
     assert.deepEqual(result.upgrades.unreviewed, []);
-    assert.deepEqual(result.spawnSeam, { upstreamArity: 4, pluginArity: 4 });
+    assert.deepEqual(result.spawnSeam, { upstreamArity: 3, pluginArity: 3 });
     assert.deepEqual(result.fsioMirror.found, [...FSIO_MIRROR_EXPORTS]);
     assert.deepEqual(result.execHostTools.bound, Object.keys(EXEC_HOST_BOUND_SOURCES));
   } finally {
@@ -490,11 +519,11 @@ test("runAudit reports preset parity drift and unreviewed upgrade guides", () =>
 
 test("runAudit fails when the private spawnSpec seam opens, changes arity, or loses its artifact bridge", () => {
   const opened = createFixture(({ upstream }) => {
-    const index = join(upstream, "packages", "shell", "bash-local", "src", "index.ts");
+    const index = join(upstream, "packages", "shell", "shell-local", "src", "index.ts");
     writeFileSync(index, readFileSync(index, "utf8").replace("private spawnSpec(", "protected spawnSpec("));
   });
   const arity = createFixture(({ upstream }) => {
-    const index = join(upstream, "packages", "shell", "bash-local", "src", "index.ts");
+    const index = join(upstream, "packages", "shell", "shell-local", "src", "index.ts");
     writeFileSync(
       index,
       readFileSync(index, "utf8").replace("    signal: AbortSignal | undefined,", "    extra: number,\n    signal: AbortSignal | undefined,"),
@@ -510,9 +539,9 @@ test("runAudit fails when the private spawnSpec seam opens, changes arity, or lo
 
     const arityRes = runAudit({ upstreamDir: arity.upstream, pluginRoot: arity.plugin });
     assert.equal(arityRes.ok, false);
-    assert.equal(arityRes.spawnSeam.upstreamArity, 5);
-    assert.equal(arityRes.spawnSeam.pluginArity, 4);
-    assert.ok(arityRes.errors.some((err) => err.includes("5 parameter(s)") && err.includes("4") && err.includes(SPAWN_SEAM_DOC)));
+    assert.equal(arityRes.spawnSeam.upstreamArity, 4);
+    assert.equal(arityRes.spawnSeam.pluginArity, 3);
+    assert.ok(arityRes.errors.some((err) => err.includes("4 parameter(s)") && err.includes("3") && err.includes(SPAWN_SEAM_DOC)));
 
     const artifactRes = runAudit({ upstreamDir: artifact.upstream, pluginRoot: artifact.plugin });
     assert.equal(artifactRes.ok, false);
@@ -525,8 +554,8 @@ test("runAudit fails when the private spawnSpec seam opens, changes arity, or lo
 test("auditSpawnSeam counts parameters via the TypeScript AST, not punctuation in types or comments", () => {
   const fixture = createFixture(({ upstream, plugin }) => {
     writeFileSync(
-      join(upstream, "packages", "shell", "bash-local", "src", "index.ts"),
-      `export class LocalBashExecutor extends ShellExecutor {
+      join(upstream, "packages", "shell", "shell-local", "src", "index.ts"),
+      `export class LocalShellExecutor extends ShellExecutor {
   /*
     private spawnSpec(decoy: string) {}
   */
@@ -542,7 +571,7 @@ test("auditSpawnSeam counts parameters via the TypeScript AST, not punctuation i
     );
     writeFileSync(
       join(plugin, "src", "wsl-shell.ts"),
-      `export type SpawnSeamExecutor = Omit<LocalBashExecutor, "spawnSpec"> & {
+      `export type SpawnSeamExecutor = Omit<LocalShellExecutor<LocalShellConfig>, "spawnSpec"> & {
   spawnSpec: (
     spec: Record<string, readonly string[]>,
     argv: Map<string, number>,
@@ -845,6 +874,48 @@ test("auditWorkspaceFilesContract accepts the 0.4.0-alpha.2 shape and reports dr
     assert.ok(result.errors.some((error) => error.includes("@Remote search")), result.errors.join("\n"));
     assert.ok(result.errors.some((error) => error.includes("readonly roots")), result.errors.join("\n"));
     assert.ok(result.errors.some((error) => error.includes("?host=")), result.errors.join("\n"));
+  } finally {
+    rmSync(drifted.root, { recursive: true, force: true });
+  }
+});
+
+test("auditFsWriteOptionsContract, auditAgentPresetSelectContract, and auditOfficeKitRenderContract detect drift", () => {
+  const valid = createFixture();
+  try {
+    assert.deepEqual(auditFsWriteOptionsContract(valid.upstream), { errors: [], methods: ["writeText", "writeBytes"] });
+    assert.deepEqual(auditAgentPresetSelectContract(valid.upstream), { errors: [], hasSelect: true });
+    assert.deepEqual(auditOfficeKitRenderContract(valid.upstream), { errors: [], hasRender: true });
+  } finally {
+    rmSync(valid.root, { recursive: true, force: true });
+  }
+  const drifted = createFixture(({ upstream }) => {
+    writeFileSync(
+      join(upstream, "packages", "fs", "fs", "src", "index.ts"),
+      "export abstract class FileSystem { abstract writeText(target: FsTarget, content: string, expected?: FsWriteIntent): Promise<FsWriteOutcome> }\n",
+    );
+    writeFileSync(
+      join(upstream, "packages", "preset", "agent-preset-registry", "src", "index.ts"),
+      "export class AgentPresetRegistry { async recompose(ctx: Context, id: string): Promise<void> {} }\n",
+    );
+    writeFileSync(
+      join(upstream, "packages", "document", "office-kit", "src", "index.ts"),
+      "export class OfficeKit { @Remote async render(scope: WorkspaceFileScope, path: string): Promise<void> {} }\n",
+    );
+  });
+  try {
+    const fsRes = auditFsWriteOptionsContract(drifted.upstream);
+    assert.ok(fsRes.errors.some((e) => e.includes("FsWriteOptions")));
+    assert.ok(fsRes.errors.some((e) => e.includes("writeText")));
+    assert.ok(fsRes.errors.some((e) => e.includes("writeBytes")));
+
+    const selectRes = auditAgentPresetSelectContract(drifted.upstream);
+    assert.equal(selectRes.hasSelect, false);
+    assert.ok(selectRes.errors.some((e) => e.includes("select")));
+    assert.ok(selectRes.errors.some((e) => e.includes("recompose")));
+
+    const officeRes = auditOfficeKitRenderContract(drifted.upstream);
+    assert.equal(officeRes.hasRender, false);
+    assert.ok(officeRes.errors.some((e) => e.includes("WorkspaceLocation")));
   } finally {
     rmSync(drifted.root, { recursive: true, force: true });
   }

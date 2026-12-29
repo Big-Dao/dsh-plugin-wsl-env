@@ -1,3 +1,5 @@
+> **Update (2026-12-29, DSH `0.4.1-alpha.1`)**: `LocalBashExecutor` (`@deepseek-ai/dsh-bash-local`) now extends `LocalShellExecutor<Config>` (`@deepseek-ai/dsh-shell-local`), which owns the `private spawnSpec(spec, argv, signal)` seam (3 args — `stdoutMaxBytes` was removed). `src/wsl-shell.ts` now imports `LocalShellExecutor`, captures `inheritedSpawnSpec = (LocalShellExecutor.prototype as unknown as SpawnSeamExecutor).spawnSpec`, and keeps a 3-arg override. Because `LocalBashExecutor` also declares `protected override argv(spec: ShellExecSpec): string[]`, `WslShellExecutor.argv` carries a `@ts-expect-error` so internal and test callers keep the 4-arg helper signature. `auditSpawnSeam` in `scripts/check-upstream-contract.mjs` checks both `LocalBashExecutor extends LocalShellExecutor` and `LocalShellExecutor.spawnSpec` (arity 3).
+
 # Upstream proposal: re-open `LocalBashExecutor.spawnSpec` to subclasses
 
 Status: filed upstream as

@@ -1,6 +1,6 @@
 # Upstream seam: remote workspaces
 
-Status: 2026-12-28, verified against the plugin's `0.4.0-rc.1` pin.
+Status: 2026-12-29, verified against the plugin's `0.4.1-alpha.1` pin.
 
 The pin ships `@deepseek-ai/dsh-fs-exec-host` with `ExecHostFiles.files(handle)`,
 `@deepseek-ai/dsh-client-ui-exec-host` with the remote-workspace placeholder

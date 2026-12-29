@@ -69,11 +69,11 @@ await check("resolve keeps the UNC identity and reads through /etc/os-release's 
 
 await check("writeText publishes a new file at 0600 and preserves the mode on overwrite", async () => {
   const fresh = join(root, "fresh.txt");
-  const created = await sub.writeText(await sub.resolve(fresh), "created\n", undefined);
+  const created = await sub.writeText(await sub.resolve(fresh), "created\n", { createMode: 0o600 });
   assert.equal(created.operation, "create");
   assert.equal(statSync(fresh).mode & 0o777, 0o600, "the peer's POSIX publication mode, on a real distro");
   chmodSync(fresh, 0o604);
-  const updated = await sub.writeText(await sub.resolve(fresh), "updated\n", undefined);
+  const updated = await sub.writeText(await sub.resolve(fresh), "updated\n", { createMode: 0o600 });
   assert.equal(updated.operation, "update");
   assert.equal(updated.before, "created\n");
   assert.equal(statSync(fresh).mode & 0o777, 0o604, "overwrite keeps the original bits");
@@ -82,7 +82,7 @@ await check("writeText publishes a new file at 0600 and preserves the mode on ov
 await check("editText round-trips CRLF on ext4 and refuses a stale version", async () => {
   const path = join(root, "crlf.txt");
   const target = await sub.resolve(path);
-  await sub.writeText(target, "alpha\r\nbeta\r\n", undefined);
+  await sub.writeText(target, "alpha\r\nbeta\r\n", { createMode: 0o600 });
   const outcome = await sub.editText(target, { oldString: "beta", newString: "gamma" }, undefined);
   assert.equal(outcome.after, "alpha\ngamma\n");
   assert.equal(readFileSync(path, "utf8"), "alpha\r\ngamma\r\n");
@@ -95,9 +95,9 @@ await check("editText round-trips CRLF on ext4 and refuses a stale version", asy
 await check("a guarded create refuses an existing file without touching it", async () => {
   const path = join(root, "observed.txt");
   const target = await sub.resolve(path);
-  await sub.writeText(target, "keep\n", undefined);
+  await sub.writeText(target, "keep\n", { createMode: 0o600 });
   await assert.rejects(
-    sub.writeText(target, "nope\n", { kind: "createIfAbsent" }),
+    sub.writeText(target, "nope\n", { createMode: 0o600, expected: { kind: "createIfAbsent" } }),
     (error) => codeOf(error) === "FS_NOT_OBSERVED",
   );
   assert.equal(readFileSync(path, "utf8"), "keep\n");

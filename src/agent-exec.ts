@@ -67,6 +67,8 @@ export interface AgentExecRequest {
   finalAnswerGraceMs?: number;
   /** Whether the abort in progress is the execution layer's own stop. */
   ownAbort?: () => boolean;
+  /** Whether the abort in progress is this layer's own timeout timer. */
+  isTimeout?: () => boolean;
   /** Fired once when the agent dequeues the request (its ACK). */
   onAck?: () => void;
   /**
@@ -290,6 +292,7 @@ export function agentExecutionHandle({ agent, cwd, argv, timeoutMs = 0, onExpiry
       onAck: armBudget,
       ...(finalAnswerGraceMs === 0 ? {} : { finalAnswerGraceMs: finalAnswerGraceMs ?? FINAL_ANSWER_GRACE_MS }),
       ownAbort: () => timedOut || killed || callerAborted,
+      isTimeout: () => timedOut,
     }).then(
     (result) => ({ ok: true, result }),
     (error: unknown) => {

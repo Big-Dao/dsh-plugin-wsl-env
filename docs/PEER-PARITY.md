@@ -633,6 +633,35 @@ The dev pins moved across `0.4.0-alpha.3` (45 commits) and `0.4.0-rc.1` (8 commi
 | `v0.4.0-alpha.3/llm-type-map-declarations` | No surface: zero `declare module '@deepseek-ai/dsh-llm'` or `MessageSourceMap` / `ContentBlockMap` / `FinishReasonMap` / `ModelModalityMap` declarations in `src/`, `client/`, `test/`, or `scripts/`. |
 
 
+## 0.4.1-alpha.1 pin bump (2026-12-29)
+
+The dev pins, optional LSP pins, `engines.dsh`, and every `@deepseek-ai/dsh-*` `peerDependencies` floor moved to `>=0.4.1-alpha.1` (adding `@deepseek-ai/dsh-shell-local` as a peer/dev dependency). Vendor pins moved to `cordis` `4.3.1-alpha.1`, `cordis-plugin-include`/`loader` `1.3.1-alpha.1`, `schemastery` `3.21.1-alpha.1`, and `cosmokit` `1.11.1-alpha.1`. Plugin version `0.48.0-alpha.1` targets the npm `next` dist-tag while `0.47.0` stays on `latest` / `dsh-0.4.0` for `DSH 0.4.0-rc.1–rc.2`.
+
+- **Preset & manifest**: `test/fixtures/standard.patch.dsh-0.4.1-alpha.1.yml` matches upstream `standard.patch.yml` (`order: 3`, `availability: legacy`, `tool-cua` enabled in Layer A matching `standard`, explicitly `disabled: true` in Layer B `preset-wsl-exec-host`); `test/fixtures/dsh-web-app-0.4.1-alpha.1.manifest.json` (`sha256: f5e0924098716d3734353116584e615d0f2669012c90173c6b3edf025a19cc97`, 177 deps).
+- **`FsWriteOptions` dual-agent parity**: `src/wsl-filesystem.ts`, `src/fs-routing.ts`, and `src/fs-substrate.ts` enforce required `options: FsWriteOptions` (`createMode` integer `0o000–0o777` + optional `expected`), rejecting malformed calls with `FS_INVALID_ARGUMENT`. `src/fsio-agent.ts` encodes new-file creation modes with a `c`-prefixed octal token; both `agent/wsl-agent.sh` and `agent/native/crate/src/main.rs` mask `createMode` by the agent's current `umask`, stage temp files at `0600` during write/sync, and restore `final_mode` before publish. Overwrites preserve `existing.mode & 0o777`.
+- **Reviewed upgrade guides (18 added to `REVIEWED_UPGRADE_GUIDES`)**:
+
+| Guide | Verdict |
+|---|---|
+| `v0.4.0-rc.2/new-text-file-permissions` | Adapted via `FsWriteOptions` / `createMode` (`c`-prefixed token) in `fs-substrate.ts`, `fsio-agent.ts`, `wsl-agent.sh`, and native agent. |
+| `v0.4.1-alpha.1/file-creation-mode` | Adapted: required `createMode` validated with `FS_INVALID_ARGUMENT`, masked by `umask` on both agents. |
+| `v0.4.1-alpha.1/local-shell-providers` | Adapted: added `@deepseek-ai/dsh-shell-local`, rebound 3-arg `LocalShellExecutor.prototype.spawnSpec`, suppressed `TS2416` on `WslShellExecutor.argv`, added `isTimeout` cancel tracking in `agent.ts`/`agent-exec.ts`. |
+| `v0.4.1-alpha.1/agent-preset-select` | Adapted: `src/session-modes.ts` calls `agentPresets.select(agent, target)`, avoids duplicate `agent-preset/selected` appends, handles `agent-preset/locked`; `src/preset-meta.ts` localizes `unavailable` and sync `remoteLabel`. |
+| `v0.4.1-alpha.1/session-modes` | Adapted: fallback host preset switched to `"ptc"`, legacy `"standard"`/`"cordis"` classified as `"host"`, `client/preset-consent.js` dynamically resolves default host preset (`ptc` fallback). |
+| `v0.4.1-alpha.1/cua-preset-tools` | Adapted: `cordis.patch.yml` keeps `tool-cua` in Layer A matching `standard` and explicitly sets `disabled: true` in Layer B `preset-wsl-exec-host`. |
+| `v0.4.1-alpha.1/workspace-installation-directory` | Adapted: `client/remote-workspace-display.js` forwards `...rest` on `updateEnvironment` and maps `insideInstallationDirectory`. |
+| `v0.4.1-alpha.1/browser-binary-results` | Adapted: `client/remote-workspace-display.js` preserves `Blob` payloads untouched on `readBytes` and optionally wraps `remote:officeKit.render` (immediate and lazy inject). |
+| `v0.4.1-alpha.1/cordis-fiber-liveness` | Adapted: `src/service-takeover.ts` checks `fiber.isLive` when present, falling back to `fiber.state === FiberState.ACTIVE`. |
+| `v0.4.1-alpha.1/cordis-fiber-error` | Audited: no direct fiber-error handling drift in plugin runtime code. |
+| `v0.4.1-alpha.1/cordis-bail-result` | No surface. |
+| `v0.4.1-alpha.1/cordis-fiber-signal` | No surface. |
+| `v0.4.1-alpha.1/sidebar-text-preview` | No surface. |
+| `v0.4.1-alpha.1/auto-review-response-review` | No surface. |
+| `v0.4.1-alpha.1/deepseek-credential-sources` | No surface. |
+| `v0.4.1-alpha.1/inbox-admitting-projection` | No surface. |
+| `v0.4.1-alpha.1/pi-ai-1-12-model-catalog` | No surface. |
+| `v0.4.1-alpha.1/schedule-cleanup` | No surface. |
+
 ## Maintenance
 
 When a peer floor or dev pin moves in `package.json`, re-run the comparison

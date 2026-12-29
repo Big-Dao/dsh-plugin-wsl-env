@@ -23,6 +23,30 @@ archive for its decade.
 
 ## [Unreleased]
 
+## [0.48.0-alpha.1] - 2026-12-29
+
+Prerelease adaptation for **DSH `0.4.1-alpha.1`**. This version publishes to npm **`next`** without moving `latest` off `0.47.0`; users on DSH `0.4.0-rc.1–rc.2` stay on `0.47.0` (`@latest` / `@dsh-0.4.0`).
+
+> **Upgrade Notes:** `engines.dsh` and every `@deepseek-ai/dsh-*` peer dependency floor move to `>=0.4.1-alpha.1` (no dual-version runtime compatibility for `0.4.0-rc.x`). Users on DSH `0.4.0-rc.1–rc.2` should install `dsh-plugin-wsl-env@0.47.0` or `@dsh-0.4.0` (Discover market picks the highest compatible version automatically); downgrading from `0.48.0-alpha.1` requires uninstalling first or reinstalling with an explicit version.
+
+### Changed
+
+- **DSH `0.4.1-alpha.1` pin and dependency line**: bumped `engines.dsh`, dev/optional LSP pins, and `@deepseek-ai/dsh-*` `peerDependencies` to `>=0.4.1-alpha.1`, added `@deepseek-ai/dsh-shell-local`, updated vendor pins (`cordis@4.3.1-alpha.1`, `cordis-plugin-include`/`loader@1.3.1-alpha.1`, `schemastery@3.21.1-alpha.1`), refreshed `test/fixtures/standard.patch.dsh-0.4.1-alpha.1.yml` and `test/fixtures/dsh-web-app-0.4.1-alpha.1.manifest.json`, and updated CI/VM pins (`cloud-wsl-gate.yml`, `release.yml` on `develop` channel, `scripts/win11-vm/`, `test/probe/hmr-gate.sh`).
+- **Required `FsWriteOptions` (`createMode` + `umask` + `FS_INVALID_ARGUMENT`)**: updated `src/wsl-filesystem.ts`, `src/fs-routing.ts`, `src/fs-substrate.ts`, `src/fsio-agent.ts`, `agent/wsl-agent.sh`, and `agent/native/crate/src/main.rs` to validate `options.createMode` (`0o000–0o777`), mask new-file modes with the agent's current `umask`, stage temp files at `0600` during write/sync, preserve `existing.mode & 0o777` on overwrite, and reject malformed options with `FS_INVALID_ARGUMENT`. Fixed `create_staging` in `agent/native/crate/src/main.rs` to restore `0o700` after directory creation so restrictive umasks (e.g. `200`) do not block staging. Rebuilt both static-musl binaries and refreshed `agent/native/SHASUMS256.txt`.
+- **Shell local provider & cancel semantics**: imported `LocalShellExecutor` from `@deepseek-ai/dsh-shell-local`, rebound the private 3-arg `LocalShellExecutor.prototype.spawnSpec(spec, argv, signal)` seam, kept `WslShellExecutor.argv` with a `@ts-expect-error` against `LocalBashExecutor.argv`, and added `isTimeout?: () => boolean` in `src/agent.ts` and `src/agent-exec.ts` so caller aborts carrying `BASH_TIMEOUT` stay `aborted: true, timedOut: false`.
+- **Presets, session modes, and localization**: migrated `src/session-modes.ts` from `recompose` to `agentPresets.select(agent, target)` (avoiding duplicate `agent-preset/selected` appends and recording actionable failures on `agent-preset/locked`), switched fallback host preset to `"ptc"` with legacy `"standard"`/`"cordis"` classified as `"host"`, updated `client/preset-consent.js` to resolve the registry default dynamically (`ptc` fallback, excluding `wsl`), localized `unavailable` entries and synchronous `remoteLabel` in `src/preset-meta.ts`, aligned `cordis.patch.yml` (`order: 3`, `tool-cua` enabled in Layer A matching `standard` and explicitly `disabled: true` in Layer B `preset-wsl-exec-host` keeping `exposedTool: cua_run_code`).
+- **Client remote-workspace display, Cordis 4.3.1, and ExecHost protocol 2.0**: forwarded `...rest` on `updateEnvironment`, mapped `insideInstallationDirectory`, added optional immediate and lazy `remote:officeKit.render` coordinate mapping while leaving `hostId` remote targets and `Blob` payloads untouched, checked `fiber.isLive` in `src/service-takeover.ts`, and updated `parseDaemonBanner` assertions for protocol `2.0`.
+- **Contract audits and documentation**: updated `auditSpawnSeam` for `LocalBashExecutor extends LocalShellExecutor` and 3-arg `LocalShellExecutor.spawnSpec`, added `auditFsWriteOptionsContract`, `auditAgentPresetSelectContract`, and `auditOfficeKitRenderContract`, registered all 18 reviewed upgrade guides (`v0.4.0-rc.2/new-text-file-permissions` + 17 `v0.4.1-alpha.1/*`), updated `scripts/check-doc-consistency.mjs` R8 to skip the plugin's own `pkg.version`, and refreshed bilingual docs with the DSH↔plugin version matrix.
+
+### Verification
+
+- Local gates on this `0.48.0-alpha.1` checkout (2026-12-29):
+  - `test:unit`: **938 tests — 937 passed, 0 failed, 1 skipped** (101.9 s)
+  - `test:coverage`: global lines/branches/functions **93.21% / 86.83% / 88.79%** (130 of 127 shipped modules measured + 4 allowlisted, clearing 85/84/70 global and 85/70/60 per-module floors)
+  - `test:browser` (headless Chromium `1254`): **60/60 passed, 0 failed, 0 skipped** (`client-coverage`: 19 files, lines **94.3%**, functions **89.2%**)
+  - Native dual-agent suite: `sha256sum -c agent/native/SHASUMS256.txt` OK, `cargo test --locked` **17/17 passed**, `agent/native/crate/test.mjs` `linux-x86_64` **55/55 passed** and `qemu-aarch64` **55/55 passed**
+  - Static & contract gates: `lint:style` (17/17 + TS hygiene), `lint:links` (806/806, 0 broken), `lint:requirements` (32/38 rows cite tests), `lint:docs` (36 files / 18 pairs / 218 schema keys, 0 drifts), `test:syntax` (127/127 + `client.js`), `lint:build` (255 artifacts match), `tsc --noEmit` (0 errors), `preset-sync` ok, `check-preset-release` ok (58 rows resolvable), `check-upstream-contract --strict-upgrades` PASS (spawn seam 3/3, 17/17 guides at/above floor reviewed).
+
 ## [0.47.0] - 2026-12-29
 
 This minor release runs confined write residents on the native Rust agent by default (with automatic shell fallback), enforces `denyReads` and `socketIsolation` on Layer B LSP, replaces per-watch polling with a multiplexed in-distro `fs.watch` event hub, batches remote turn snapshots, and adds one-click Electron download retry with mirror hints and Policy Card management of `allowDevices`.
@@ -97,79 +121,3 @@ This minor release adds opt-in KVM device passthrough (`allowDevices`), auto-bin
 - Hosted gates passed on `82c926eb`: `CI` run `52449783571` (19/19 non-skipped jobs green, 1 skipped: `real-machine probes (Windows, WSL when present)`) and `Cloud Desktop WSL Gate` run `52449783641` (`Windows Desktop Harness and WSL plugin` green in 11m5s).
 - Pre-release security statement review and 6-persona / clean-profile walkthrough completed (`enforcement: "partial"`; `SECURITY.md` tracks npm `latest`; `docs/RELEASING.md` / `docs/RELEASING.zh.md` updated).
 - Local manual closed-app Desktop probe suite (`test/probe/run-all-when-closed.sh --include-fs`) was not run separately on this workstation; hosted `Cloud Desktop WSL Gate` run `52449783641` exercised the Windows Desktop + WSL closed-app probe suite.
-
-## [0.45.1] - 2026-12-29
-
-This patch release adds the Layer B outer daemon sandbox control in
-`Settings → WSL Environment`, aligns prompt/doctor diagnostics and bilingual docs
-with outer `bwrap` constraints (#187), and hardens changelog/market release
-automation.
-
-### Added
-
-- **Layer B outer daemon sandbox control (`execHostSandboxMode`) in `Settings → WSL Environment` (#187).** `policy-core` and `policy-config` now read and persist `environment-wsl-config.sandboxMode` (`workspace-write` / `read-only` / `danger-full-access`, keeping `daemonRuntime: electron` intact and handling manual `sandbox: false` / explicit `sandbox: true` overrides cleanly). The Policy Card (`client/policy-card.js`, `client/catalogs.js`) exposes a dedicated outer daemon sandbox selector with inline host-risk warnings and a confirmation bar before applying changes.
-- **Outer `bwrap` diagnostics and kernel-primitive parity tests.** `wsl_doctor`'s `environment.confined` and `environment.unconfined` findings (`src/environment-watch.ts`) now explicitly document outer `bwrap` limits (`/dev/kvm`, GPU device nodes, `NoNewPrivs` blocking `sudo`, non-`$HOME` paths) and point to `Settings → WSL Environment`, backed by kernel-primitive parity tests in `test/bwrap-security.test.mjs` (`NoNewPrivs` and host `/dev/*` visibility inside vs. outside `bwrap`) and `wslEnvironmentPolicy` ↔ `policyText` parity assertions in `test/environment-wsl.test.mjs`.
-
-### Changed
-
-- **Honest Layer B `danger-full-access` prompt reporting and bilingual documentation (#187).** `environment-wsl-config` exposes `sandboxMode` and `confined` on `wslEnvironmentPolicy`; `cwd-prompt` now reports active outer `bwrap` restrictions (`/dev/kvm`, GPU nodes, `NoNewPrivs` blocking `sudo`, read-only outside `$HOME`, `enforcement: "partial"`) instead of claiming no WSL file fence is applied. Bilingual `README`, `LIMITATIONS`, and `CONFIGURATION` (including the full `environment-wsl-config` / `environment-wsl` key table) are aligned.
-- **Changelog archiving, listing declarations, Git LFS, and market pages deployment.** Archived changelog releases older than the three most recent minor lines under `docs/changelog/` (#186); added the DSH Plugin listing declaration and CLI install command (#184, #185); moved shipped native agent binaries to Git LFS and marked compiled outputs as generated in `.gitattributes` (`90b332d3`); added a least-privilege `market-pages-deploy` job to `.github/workflows/release.yml` so GitHub Pages deploys automatically after `market-index-commit` pushes (#183).
-
-### Fixed
-
-- **Policy-core fallback branch coverage and archived-changelog e2e lookup.** Covered `clonePolicy(undefined)` and non-array `writableRootsByDistro` defaults in `test/policy-config.test.mjs` (`2766e59c`), and updated e2e tests to search migration notes across the shipped changelog archive set (#188).
-
-### Verification
-
-- Local gates passed on 2026-12-29: `pnpm test` (847/847 passed, 0 failed, 0 skipped), `pnpm run test:coverage` (119 of 116 shipped modules measured plus 4 allowlisted, all clear 85/70/60 per-module floors; overall 92.77% lines / 85.97% branches / 88.68% functions), `pnpm run test:browser` (57/57 passed; client coverage 19 files, 94.1% lines / 88.7% functions), `pnpm run check:preset-release` (matched `@deepseek-ai/dsh-web-app@0.4.0-rc.1`, 57 module rows resolvable), and `pnpm run probe:sandbox` (43/43 expectations held).
-- Hosted gates passed on `3e694ee4`: `CI` run `52432434859` (19/19 non-skipped jobs green, 1 skipped) and `Cloud Desktop WSL Gate` run `52432434587` (`Windows Desktop Harness and WSL plugin` green in 11m36s).
-- Manual Windows DSH Desktop end-to-end verification (`session-9707a99e`): switching the Policy Card Layer B outer sandbox to `danger-full-access` removed outer `bwrap` (`NoNewPrivs: 0`, `/dev/kvm` visible on daemon) while keeping ordinary `workspace-write` commands confined by upstream inner `bwrap`, and single-call `danger-full-access` escalation restored `/dev/kvm` and normal `sudo`.
-- Local manual closed-app Desktop probe suite (`test/probe/run-all-when-closed.sh --include-fs`) was not run separately on this workstation; hosted `Cloud Desktop WSL Gate` run `52432434587` exercised the Windows Desktop + WSL closed-app probe suite.
-
-## [0.45.0] - 2026-12-28
-
-This minor release adds the Layer B `ctx.worktrees` service bridge, moves the WSL
-panel into `Settings → WSL Environment`, and completes the DSH 0.4 cleanup by
-removing legacy compatibility paths, deprecated config keys, and committed Rust
-`vendor/` artifacts.
-
-> **Upgrade Notes:** This pre-1.0 minor release removes the legacy
-> `maskWindowsDrive` (use `interopVisibility`) and `substrate` configuration
-> keys, the `./exec-host-workspace-guard` package export, agent protocol v6
-> compatibility (protocol v7 only), legacy `toolExecHosts` fallbacks, and the
-> old remote-workspace wizard routes. Policy saves automatically drop stale
-> `maskWindowsDrive`/`substrate` keys from managed rows. The WSL panel now
-> lives under **Settings → WSL Environment** instead of the sidebar.
-
-### Added
-
-- **Layer B `ctx.worktrees` service bridge (`src/wsl-worktree-service.ts`).** Bridges `enter_worktree`, `exit_worktree`, and `ctx.worktrees` for WSL execution hosts: Git runs inside the distro through the exec-host daemon, the pool stays under the current remote workspace repository's `.agents/worktrees`, and `workingDirectory.set` atomically switches both the virtual local placeholder subpath and the distro host cwd while appending `plugin:worktree/created` / `entered` records without creating extra directories on Windows. Pre-start worktree selection/creation, missing-worktree restoration, return-to-project, archive cleanup, and shared Git-directory grants via `worktree-grants` now follow Layer B WSL workspaces.
-
-### Changed
-
-- **WSL panel moved from the sidebar to `Settings → WSL Environment`.** Registered the standalone page under `settings.section` / `settings.section.icon` instead of `sidebar.panellist` / `main`, and extracted the collapsible Layer B migration status card into `client/migration-card.js`.
-- **Repository slimming.** Removed committed Rust `vendor/` crates and archived process documents; reproducible native agent builds now materialize `agent/native/crate/vendor` ephemerally via `cargo vendor --locked` in `scripts/native-rebuild.sh` and CI.
-- **The remote-workspace file adapter uses upstream `ExecHostFiles`.** `src/exec-host-files.ts` now reads files, metadata and byte windows through `@deepseek-ai/dsh-fs-exec-host` instead of hand-written zod schemas, `execHosts.define` runners and error mapping; the package is declared as an optional peer and dev dependency. The adapter keeps the WSL workspace lexical/physical containment, directory symlink flags and `runCommand` search bridge, while errors are now the peer's `FsError` shapes (`FS_*` codes).
-- **Default and per-distro runtime caches are unified.** `WslShellExecutor` keeps every shell probe in one `resolvedShells` map, and `WslFileSystem` keeps publication agents and substrates in `agentInstances` / `agentSubstrates`; both key the pinned distro case-insensitively under its configured spelling. The legacy single-default caches and accessors (`resolvedShell`, `publicationAgent()`, `agentSubstrate()`) are removed.
-- **Distro home caching uses one per-distro map.** Removed the legacy scalar `resolvedHome` cache and its special cases from `provider-common`, `WslShellExecutor` and `WslFileSystem`; `distroHome()` reads and writes `resolvedHomes` only, and `processPathFromHostPath()` reads the same map.
-
-### Fixed
-
-- **Shared-policy Layer B placeholder roots normalize on the WSL shell and filesystem planes.** `effectiveWritableRoots()` now maps a same-distro Windows remote-workspace placeholder in `additionalWritableRoots` through its authoritative marker before resolution, so the duplicate workspace root is dropped instead of failing the command with `SANDBOX_INVALID_ROOT` and a different same-distro placeholder becomes its Linux extra root. `wsl-shell` and `wsl-fs` accept and forward `remoteWorkspaceStore` (including the routed filesystem backend), `sandbox-provider` reuses the same normalization, and ordinary Windows paths, foreign-distro placeholders and broken markers still fail closed.
-- **The remote-workspace health summary reports bound tools correctly on DSH 0.4.** `remoteWorkspaceHealth()` still checked the legacy `toolExecHosts` service, which upstream renamed to `execHostPolicy`, so the panel showed "Bound tools: unavailable" even while bound tools worked. It now checks `execHostPolicy` (`currentHost`, `setAllowedHosts`, `setCurrentHost`) directly.
-
-### Removed
-
-- **Unused `wsl-windows-paths` config and the old `checkNode` test seam.** The ignored `remoteWorkspaceStore` key is gone from `wsl-windows-paths`'s `Config`, and `createWslEnvironmentTransport` no longer accepts `checkNode`; tests inject `ensureNode` and exercise the real runtime-preparation path.
-- **Legacy probe, daemon-staging and confined-handle compatibility.** `detectDistroToolchainCaches` now accepts only `id|rel` probe lines and ignores bare preset ids. `stageEnvironmentDaemon` requires a `// dsh-exec-host-daemon` banner with a positive protocol major and stages only `~/.cache/dsh-wsl/environment/p<major>/<sha256>/daemon-<major>.js`; the bannerless `daemon.js` fallback and the scope shim's legacy path match are gone. The confined-handle map on `execHosts` is read as the current `Map<string, number>` only, with no pre-refcount non-Map compatibility branch.
-- **Legacy `toolExecHosts` compatibility.** The plugin targets DSH 0.4's `execHostPolicy` service only. Removed the legacy host-selection fallback from the remote-workspace bind route, `wsl_doctor`'s legacy selection branch and `exec-host.workspace` finding, the `checkLegacyWslExecHostWorkspace` helper, and the `exec-host-workspace-guard` row, module, package export, unit tests and probe. Docs and examples reference `exec-host-policy` only.
-- **Legacy host and UI compatibility on the DSH 0.4 line.** Removed the old remote-workspace wizard page, its recovery helper, i18n strings, browser/unit tests and its bind/browse/prepare/runtime HTTP routes; removed the display adapter's `remote.desktopFiles` fallback and string-path `WorkspaceLocation` support; removed the older-host `workingDirectoryHost` projection catches, the `0.2.3-alpha.3` directory-flow priority compatibility, the `workingDirectory.host` / `workingDirectory.setHost` fallbacks, the legacy `$DSH_HOME/remote-workspaces` store read path, and the old picker/remote-workspace fixture branches in the upstream-contract audits.
-- **Agent protocol v6 compatibility.** The host now accepts `HELLO.version === 7` only: removed `MIN_PROTOCOL_VERSION`, the version-gated FS fallback paths, the protocol-7 destructive-op refusal checks, and the legacy `dsh-fs|` stderr fallback in host FS error mapping; docs and tests now target protocol 7 only.
-- **HMR export-compatibility module splits.** Merged `configured-writable-roots` back into `writable-roots` and `sandbox-profile-distro` back into `sandbox-route`. Removed the v0.36.0 export-baseline fixture and `test/hmr-export-compat.test.mjs`, along with the module-export restriction in the architecture docs.
-- **Legacy configuration keys and deprecated-key diagnostics.** Removed the `maskWindowsDrive` boolean alias in favor of `interopVisibility`, removed the `substrate` key (the resident agent is the only filesystem substrate, and no `share` value or boot refusal remains), and removed the doctor's `config.deprecated` check together with its `substrate: share` and empty-`distro` migration scans. Policy saves now drop stale `maskWindowsDrive`/`substrate` keys from managed rows, and the policy card no longer shows the legacy `/mnt` checkbox.
-
-### Verification
-
-- Local gates passed on 2026-12-28: `pnpm test` (843/843 passed, 0 failed, 0 skipped), `pnpm run test:coverage` (119 of 116 shipped modules measured plus 4 allowlisted, all clear 85/70/60 per-module floors; overall 92.76% lines / 85.85% branches / 88.61% functions), `pnpm run test:browser` (56/56 passed; client coverage 93.7% lines / 88.2% functions), `pnpm run check:preset-release`, `check-upstream-contract.mjs` against `dsh 0.4.0-rc.1`, `agent/native/crate/test.mjs` (54/54 passed), `probe:sandbox` (43/43 expectations held), and `peripheral-routes` step 4 mock check (20 passed, 3 auth skipped).
-- Hosted gates passed on `666b42a2`: `CI` run `52330808319` (all 19 non-skipped jobs green, including `native agent`, `native packages`, `coverage`, `red-before`, `browser`, Node 22/24 Ubuntu/Windows `unit`, `bwrap` kernel security, containers, and Electron cold start), `Cloud Desktop WSL Gate` run `52330808221` (`Windows Desktop Harness and WSL plugin` green in 11m8s, including Settings → WSL Environment smoke, `peripheral-routes`, bwrap fence, closed-app probe suite, and release gates), and `peer-canary` run `52330820329` (`canary` and `upstream-contract` green; issue `#181` closed).
-- Local manual closed-app Desktop probe suite (`test/probe/run-all-when-closed.sh --include-fs`) was not run separately on this workstation; hosted Cloud Desktop WSL Gate `52330808221` exercised the Windows Desktop + WSL closed-app probe suite.

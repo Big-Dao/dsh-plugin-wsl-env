@@ -83,9 +83,9 @@ test("the consent store times out as native and dispose settles every pending re
 
 /**
  * Fake client services around one mutable auto-preset settings namespace.
- * @param {{ sessions?: Record<string, { cwd?: string }>, workspacePath?: string }} [options] - session summary map and workspace path.
+ * @param {{ sessions?: Record<string, { cwd?: string }>, workspacePath?: string, defaultId?: string }} [options] - session summary map, workspace path, and default preset id.
  */
-const harness = ({ sessions: summaries = {}, workspacePath = WINDOWS } = {}) => {
+const harness = ({ sessions: summaries = {}, workspacePath = WINDOWS, defaultId = "wsl" } = {}) => {
   const state = { windowsWorkspaces: /** @type {string[]} */ ([]), wslWindowsWorkspaces: /** @type {string[]} */ ([]), preset: "wsl" };
   let revision = 1;
   /** @type {any[]} */
@@ -101,7 +101,7 @@ const harness = ({ sessions: summaries = {}, workspacePath = WINDOWS } = {}) => 
     create: async (/** @type {any} */ opts) => { created.push(opts); return "new-session"; },
   };
   const presets = {
-    list: async () => ({ ok: true, value: { presets: [{ id: "wsl", isDefault: true }, { id: "standard" }, { id: "minimal" }] } }),
+    list: async () => ({ ok: true, value: { presets: [{ id: "wsl", isDefault: defaultId === "wsl" }, { id: "ptc", isDefault: defaultId === "ptc" }, { id: "standard", isDefault: defaultId === "standard" }, { id: "minimal" }] } }),
   };
   // Like the real RemoteNamespaceService, select is an own getter-only
   // accessor returning a fresh function per read; plain assignment throws.
@@ -169,7 +169,7 @@ test("creating a session on a Windows folder with WSL default blocks until nativ
   prompt.answer(request.id, "native");
   assert.equal(await pendingCreate, "new-session");
   assert.equal(h.created.length, 1);
-  assert.equal(h.created[0].agentPreset, "standard", "the safe choice continues on the host preset");
+  assert.equal(h.created[0].agentPreset, "ptc", "the safe choice continues on the host preset");
   assert.deepEqual(h.state.wslWindowsWorkspaces, [], "native choice records no WSL approval");
   restore();
 });
@@ -205,7 +205,7 @@ test("WSL is used on a Windows folder only after explicit approval, then remembe
   assert.ok(current !== null);
   prompt.answer(current.id, "native");
   await again;
-  assert.equal(h.created[2].agentPreset, "standard");
+  assert.equal(h.created[2].agentPreset, "ptc");
   restore();
 });
 
@@ -220,8 +220,8 @@ test("an explicitly selected WSL preset on a blank Windows session also requires
   assert.ok(request !== null);
   assert.equal(request?.kind, "select");
   prompt.answer(request.id, "native");
-  assert.deepEqual(await first, { ok: true, value: "standard" });
-  assert.deepEqual(h.selected, [["s1", "standard"]]);
+  assert.deepEqual(await first, { ok: true, value: "ptc" });
+  assert.deepEqual(h.selected, [["s1", "ptc"]]);
   assert.deepEqual(h.state.wslWindowsWorkspaces, []);
 
   const second = h.ctx.get("remote:agentPresets").select("s1", "wsl");
@@ -249,8 +249,8 @@ test("a custom access.preset target is guarded on select, not only the built-in 
   assert.equal(request?.path, WINDOWS);
   assert.equal(request?.target, "linux");
   prompt.answer(request.id, "native");
-  assert.deepEqual(await pending, { ok: true, value: "standard" });
-  assert.deepEqual(h.selected, [["s1", "standard"]], "declining falls back to the host preset");
+  assert.deepEqual(await pending, { ok: true, value: "ptc" });
+  assert.deepEqual(h.selected, [["s1", "ptc"]], "declining falls back to the host preset");
   assert.deepEqual(h.state.wslWindowsWorkspaces, [], "declining writes no consent");
 
   const approved = h.ctx.get("remote:agentPresets").select("s1", "linux");
@@ -354,4 +354,49 @@ test("displayed native WSL paths keep the ExecHost preset guards for remote work
   await h.ctx.get("remote:agentPresets").select("blank", "wsl");
   assert.deepEqual(h.selected.at(-1), ["blank", "wsl-exec-host"], "the Layer A preset stays redirected on a displayed remote path");
   restore();
+});
+
+test("fallback host preset uses registry default dynamically and falls back to ptc when default is WSL or unreadable", async () => {
+  const winDir = "C:\\Users\\you\\project";
+  // When registry default is wsl (or unreadable), fallback defaults to "ptc".
+  const h = harness({ defaultId: "wsl" });
+  const prompt = createConsentStore();
+  const restore = installPresetConsentGuards(h.ctx, { prompt });
+  const pending = h.ctx.get("sessions").create({ cwd: winDir, agentPreset: "wsl" });
+  await tick();
+  const ask = prompt.get();
+  assert.ok(ask !== null);
+  assert.equal(ask.hostPreset, "ptc", "WSL default falls back to ptc");
+  prompt.answer(ask.id, "native");
+  assert.equal(await pending, "new-session");
+  assert.equal(h.created.at(-1)?.agentPreset, "ptc");
+  restore();
+
+  // Explicit hostPreset override is preserved.
+  const h2 = harness({ defaultId: "wsl" });
+  const prompt2 = createConsentStore();
+  const restore2 = installPresetConsentGuards(h2.ctx, { prompt: prompt2, hostPreset: "standard" });
+  const pending2 = h2.ctx.get("sessions").create({ cwd: winDir, agentPreset: "wsl" });
+  await tick();
+  const ask2 = prompt2.get();
+  assert.ok(ask2 !== null);
+  assert.equal(ask2.hostPreset, "standard", "explicit hostPreset override wins");
+  prompt2.answer(ask2.id, "native");
+  assert.equal(await pending2, "new-session");
+  assert.equal(h2.created.at(-1)?.agentPreset, "standard");
+  restore2();
+
+  // Non-WSL registry default is picked dynamically.
+  const h3 = harness({ defaultId: "standard" });
+  const prompt3 = createConsentStore();
+  const restore3 = installPresetConsentGuards(h3.ctx, { prompt: prompt3 });
+  const pending3 = h3.ctx.get("sessions").create({ cwd: winDir, agentPreset: "wsl" });
+  await tick();
+  const ask3 = prompt3.get();
+  assert.ok(ask3 !== null);
+  assert.equal(ask3.hostPreset, "standard", "non-WSL registry default is used dynamically");
+  prompt3.answer(ask3.id, "native");
+  assert.equal(await pending3, "new-session");
+  assert.equal(h3.created.at(-1)?.agentPreset, "standard");
+  restore3();
 });

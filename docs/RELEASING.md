@@ -197,8 +197,8 @@ official Harness (`DSH_OFFICIAL_HARNESS_VERSION`, the floor in
 `docs/PEER-PARITY.md`). The official installer resolves from the official
 CDN's exact-version path on the channel named by `DSH_OFFICIAL_HARNESS_CHANNEL`
 (`download.deepseek.com/dsh-desk/bin/win-x64/<channel>/deepseek-harness-<version>-win-x64.exe`;
-the smoke defaults to `stable`, and the release workflow pins `stable` for
-`0.4.0-rc.1`; `develop` was only needed for alpha builds);
+the smoke defaults to `stable`, and the release workflow pins `develop` for
+`0.4.1-alpha.1`; `stable` is used for rc/release builds);
 the CDN publishes no checksum object, so the smoke records the downloaded
 file's sha256 instead of verifying a published one, and requires `dsh
 --version` to report the exact requested version. Before executing it, the

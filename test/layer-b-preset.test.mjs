@@ -18,16 +18,18 @@ test(`Layer B preset mirrors ${line} standard with bound bash enabled and no Lay
   assert.equal(row.config.id, "wsl-exec-host");
   const plugins = /** @type {any[]} */ (row.config.plugins);
   const upstream = presetOf(U, "preset-standard").plugins;
-  const expected = expectedSlots(upstream);
+  const expected = expectedSlots(upstream).map((slot) => slot.id === "tool-cua" && slot.row !== undefined
+    ? { ...slot, row: { ...slot.row, disabled: true } }
+    : slot);
   const jobsIndex = expected.findIndex((slot) => slot.id === "tool-jobs");
   expected.splice(jobsIndex + 1, 0, { id: "wsl-doctor-tool", own: true });
   const documentIndex = expected.findIndex((slot) => slot.id === "tool-document");
   expected.splice(documentIndex + 1, 0, { id: "lsp-wsl", own: true });
   assert.deepEqual(slotDiffs("wsl-exec-host", expected, plugins), []);
-  for (const id of ["tool-bash", "tool-pwsh"]) {
+  for (const id of ["tool-bash", "tool-pwsh", "tool-cua"]) {
     const actual = plugins.find((r) => r.id === id);
     assert.equal(typeof actual.disabled, "boolean");
-    assert.equal(actual.disabled, id === "tool-pwsh");
+    assert.equal(actual.disabled, id === "tool-pwsh" || id === "tool-cua");
   }
   for (const forbidden of ["wsl-shell", "wsl-fs"]) {
     assert.ok(!plugins.some((r) => r.id === forbidden), `${forbidden} must not be part of Layer B`);

@@ -313,129 +313,145 @@ test("WslRemoteWatchHub handles ENOENT add errors, unexpected exit failover, and
 });
 
 test("WslRemoteWatchHub handles pre-abort, mid-start abort, start timeout, and close kill escalation", async () => {
-  const preAborted = new AbortController();
-  preAborted.abort(new Error("already cancelled"));
-  let spawnCalls = 0;
-  const hubPre = new WslRemoteWatchHub({
-    wslPath: "wsl.exe",
-    distro: "Ubuntu",
-    spawn: () => {
-      spawnCalls += 1;
-      return createFakeChild().child;
-    },
-  });
-  await assert.rejects(
-    () => hubPre.watch({ linuxPath: "/x", kind: "file", onChange: () => {}, onError: () => {}, signal: preAborted.signal }),
-    /already cancelled/u,
-  );
-  assert.equal(spawnCalls, 0);
+  // Keep one ref'd handle alive: hub start timers are unref'd and fake children
+  // are in-memory PassThroughs, which would otherwise let Node 22's runner hit
+  // `beforeExit` while awaiting the start-timeout rejection.
+  const keepAlive = setInterval(() => {}, 1_000);
+  try {
+    const preAborted = new AbortController();
+    preAborted.abort(new Error("already cancelled"));
+    let spawnCalls = 0;
+    const hubPre = new WslRemoteWatchHub({
+      wslPath: "wsl.exe",
+      distro: "Ubuntu",
+      spawn: () => {
+        spawnCalls += 1;
+        return createFakeChild().child;
+      },
+    });
+    await assert.rejects(
+      () => hubPre.watch({ linuxPath: "/x", kind: "file", onChange: () => {}, onError: () => {}, signal: preAborted.signal }),
+      /already cancelled/u,
+    );
+    assert.equal(spawnCalls, 0);
 
-  // Mid-start abort terminates without leaking the child.
-  const midFake = createFakeChild();
-  const hubMid = new WslRemoteWatchHub({
-    wslPath: "wsl.exe",
-    distro: "Ubuntu",
-    closeGraceMs: 30,
-    spawn: () => midFake.child,
-  });
-  const midAbort = new AbortController();
-  const midPromise = hubMid.watch({ linuxPath: "/x", kind: "file", onChange: () => {}, onError: () => {}, signal: midAbort.signal });
-  midAbort.abort(new Error("cancelled during start"));
-  await assert.rejects(() => midPromise, /cancelled during start/u);
-  assert.equal(midFake.killed(), true, "close escalation kills unresponsive child");
+    // Mid-start abort terminates without leaking the child.
+    const midFake = createFakeChild();
+    const hubMid = new WslRemoteWatchHub({
+      wslPath: "wsl.exe",
+      distro: "Ubuntu",
+      closeGraceMs: 30,
+      spawn: () => midFake.child,
+    });
+    const midAbort = new AbortController();
+    const midPromise = hubMid.watch({ linuxPath: "/x", kind: "file", onChange: () => {}, onError: () => {}, signal: midAbort.signal });
+    midAbort.abort(new Error("cancelled during start"));
+    await assert.rejects(() => midPromise, /cancelled during start/u);
+    assert.equal(midFake.killed(), true, "close escalation kills unresponsive child");
 
-  // Start timeout fails cleanly with stderr tail.
-  const hungFake = createFakeChild();
-  const hubTimeout = new WslRemoteWatchHub({
-    wslPath: "wsl.exe",
-    distro: "Ubuntu",
-    startTimeoutMs: 40,
-    spawn: () => hungFake.child,
-  });
-  const timeoutPromise = hubTimeout.watch({ linuxPath: "/x", kind: "file", onChange: () => {}, onError: () => {}, signal: new AbortController().signal });
-  hungFake.stderr.write("boom on boot\n");
-  await assert.rejects(() => timeoutPromise, /boom on boot/u);
-  assert.equal(hungFake.killed(), true);
+    // Start timeout fails cleanly with stderr tail.
+    const hungFake = createFakeChild();
+    const hubTimeout = new WslRemoteWatchHub({
+      wslPath: "wsl.exe",
+      distro: "Ubuntu",
+      startTimeoutMs: 40,
+      spawn: () => hungFake.child,
+    });
+    const timeoutPromise = hubTimeout.watch({ linuxPath: "/x", kind: "file", onChange: () => {}, onError: () => {}, signal: new AbortController().signal });
+    hungFake.stderr.write("boom on boot\n");
+    await assert.rejects(() => timeoutPromise, /boom on boot/u);
+    assert.equal(hungFake.killed(), true);
 
-  // Fake child ignores invalid JSON, handles hb, routes error to active sub, and handles spawn error.
-  const errFake = createFakeChild();
-  const hubMsg = new WslRemoteWatchHub({
-    wslPath: "wsl.exe",
-    distro: "Ubuntu",
-    idleShutdownMs: 60_000,
-    spawn: () => errFake.child,
-  });
-  const addPromise = hubMsg.watch({
-    linuxPath: "/y",
-    kind: "file",
-    onChange: () => {},
-    onError: (err) => { activeErrors.push(err); },
-    signal: new AbortController().signal,
-  });
-  /** @type {Error[]} */
-  const activeErrors = [];
-  errFake.stdout.write("not json\n");
-  errFake.stdout.write('{"type":"hello","pid":1}\n');
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  errFake.stdout.write('{"type":"hb"}\n');
-  errFake.stdout.write('{"type":"ready","id":1}\n');
-  await addPromise;
-  errFake.stdout.write('{"type":"error","id":1,"code":"EIO","message":"disk vanished"}\n');
-  await waitFor(() => activeErrors.length === 1, "active sub error was not delivered");
-  assert.match(activeErrors[0]?.message ?? "", /disk vanished/u);
-  await hubMsg.close();
+    // Fake child ignores invalid JSON, handles hb, routes error to active sub, and handles spawn error.
+    const errFake = createFakeChild();
+    const hubMsg = new WslRemoteWatchHub({
+      wslPath: "wsl.exe",
+      distro: "Ubuntu",
+      idleShutdownMs: 60_000,
+      spawn: () => errFake.child,
+    });
+    const addPromise = hubMsg.watch({
+      linuxPath: "/y",
+      kind: "file",
+      onChange: () => {},
+      onError: (err) => { activeErrors.push(err); },
+      signal: new AbortController().signal,
+    });
+    /** @type {Error[]} */
+    const activeErrors = [];
+    errFake.stdout.write("not json\n");
+    errFake.stdout.write('{"type":"hello","pid":1}\n');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    errFake.stdout.write('{"type":"hb"}\n');
+    errFake.stdout.write('{"type":"ready","id":1}\n');
+    await addPromise;
+    errFake.stdout.write('{"type":"error","id":1,"code":"EIO","message":"disk vanished"}\n');
+    await waitFor(() => activeErrors.length === 1, "active sub error was not delivered");
+    assert.match(activeErrors[0]?.message ?? "", /disk vanished/u);
+    await hubMsg.close();
+    await Promise.all([hubPre.close(), hubMid.close(), hubTimeout.close()]).catch(() => {});
+  } finally {
+    clearInterval(keepAlive);
+  }
 });
 
 test("startAdaptiveRemotePoll applies idle backoff, resets on change, backs off on error, and cleans listeners", async () => {
+  // Poll timers are unref'd in production; hold one ref'd handle for the test.
+  const keepAlive = setInterval(() => {}, 1_000);
   const controller = new AbortController();
   const preAborted = new AbortController();
-  preAborted.abort();
-  const disposePre = startAdaptiveRemotePoll({
-    probe: async () => "v1",
-    initial: "v1",
-    onChange: () => { throw new Error("should not fire"); },
-    onError: () => { throw new Error("should not fire"); },
-    signal: preAborted.signal,
-  });
-  await disposePre();
+  try {
+    preAborted.abort();
+    const disposePre = startAdaptiveRemotePoll({
+      probe: async () => "v1",
+      initial: "v1",
+      onChange: () => { throw new Error("should not fire"); },
+      onError: () => { throw new Error("should not fire"); },
+      signal: preAborted.signal,
+    });
+    await disposePre();
 
-  let state = "v1";
-  let shouldFail = false;
-  let probes = 0;
-  let changes = 0;
-  let errors = 0;
-  /** @type {number[]} */
-  const timestamps = [];
-  const dispose = startAdaptiveRemotePoll({
-    probe: async () => {
-      probes += 1;
-      timestamps.push(Date.now());
-      if (shouldFail) throw new Error("transient failure");
-      return state;
-    },
-    initial: "v1",
-    onChange: () => { changes += 1; },
-    onError: () => { errors += 1; },
-    signal: controller.signal,
-    pollStepsMs: [20, 60, 120],
-    errorStepsMs: [40, 120],
-  });
-  assert.equal(getEventListeners(controller.signal, "abort").length, 1);
+    let state = "v1";
+    let shouldFail = false;
+    let probes = 0;
+    let changes = 0;
+    let errors = 0;
+    /** @type {number[]} */
+    const timestamps = [];
+    const dispose = startAdaptiveRemotePoll({
+      probe: async () => {
+        probes += 1;
+        timestamps.push(Date.now());
+        if (shouldFail) throw new Error("transient failure");
+        return state;
+      },
+      initial: "v1",
+      onChange: () => { changes += 1; },
+      onError: () => { errors += 1; },
+      signal: controller.signal,
+      pollStepsMs: [20, 60, 120],
+      errorStepsMs: [40, 120],
+    });
+    try {
+      assert.equal(getEventListeners(controller.signal, "abort").length, 1);
 
-  await waitFor(() => probes >= 3, "idle backoff probes did not fire");
-  // Wait for error backoff path.
-  shouldFail = true;
-  await waitFor(() => errors >= 1, "error callback did not fire");
-  const errCount = errors;
-  shouldFail = false;
-  state = "v2";
-  await waitFor(() => changes >= 1, "change after error did not reset and report");
-  assert.ok(errCount >= 1);
-  assert.ok(timestamps.length >= 4);
-
-  await dispose();
-  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
-  const probesAfterDispose = probes;
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  assert.equal(probes, probesAfterDispose, "disposed poll must not run again");
+      await waitFor(() => probes >= 3, "idle backoff probes did not fire");
+      shouldFail = true;
+      await waitFor(() => errors >= 1, "error callback did not fire");
+      const errCount = errors;
+      shouldFail = false;
+      state = "v2";
+      await waitFor(() => changes >= 1, "change after error did not reset and report");
+      assert.ok(errCount >= 1);
+      assert.ok(timestamps.length >= 4);
+    } finally {
+      await dispose();
+    }
+    assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+    const probesAfterDispose = probes;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(probes, probesAfterDispose, "disposed poll must not run again");
+  } finally {
+    clearInterval(keepAlive);
+  }
 });

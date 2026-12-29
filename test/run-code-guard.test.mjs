@@ -1,6 +1,6 @@
 /** @file Tests for the remote-workspace run_code fail-closed guard. */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -623,7 +623,7 @@ test("promoteToolDefinition wraps lsp to propagate Layer B worktree host.cwd via
         handleId: "wsl-ubuntu",
         hostCwd: "/home/u/project/.agents/worktrees/feat",
         workspaceRoot: "/home/u/project",
-        localRoot: placeholder,
+        localRoot: realpathSync(placeholder),
       },
     );
     activeHost = /** @type {any} */ (undefined);

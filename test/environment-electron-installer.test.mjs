@@ -300,7 +300,7 @@ test("ensureElectronRuntime configured path, V8 and JSON error dialects", async 
   assert.equal(await ensureElectronRuntime({ distro: "Ubuntu", electronPath: "/usr/bin/electron", expectedV8: "15.2.124.45-electron.0", run: okRun }), "/usr/bin/electron");
 
   // Default expectedV8 from process.versions.v8.
-  const hostJson = JSON.stringify({ electron: "44.11.5", v8: process.versions.v8, node: process.versions.node });
+  const hostJson = JSON.stringify({ electron: "44.11.5", v8: process.versions.v8, node: "24.22.3" });
   assert.equal(await ensureElectronRuntime({ distro: "Ubuntu", electronPath: "/el", run: async () => hostJson }), "/el");
 
   await assert.rejects(

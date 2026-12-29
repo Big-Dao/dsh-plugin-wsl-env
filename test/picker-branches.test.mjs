@@ -161,23 +161,28 @@ test("createDirectory validation, host mkdir, EEXIST and non-EEXIST errors", asy
   const { ctx, row } = await mountPicker();
   const root = mkdtempSync(join(tmpdir(), "picker-mkdir-"));
   const savedCwd = process.cwd();
+  const isWin = process.platform === "win32";
+  const parentArg = isWin ? root : "C:\\picker-parent";
+  const missingArg = isWin ? join(root, "missing-parent-xyz") : "C:\\missing-parent-xyz";
   try {
-    process.chdir(root);
-    mkdirSync(join(root, "C:\\picker-parent"));
+    if (!isWin) {
+      process.chdir(root);
+      mkdirSync(join(root, "C:\\picker-parent"));
+    }
 
     await assert.rejects(() => row.createDirectory("relative", "x"), (error) => hasCode(error, "directory-create-failed"));
     for (const bad of ["", "   ", ".", "..", "a/b", "a\\b"]) {
       await assert.rejects(
-        () => row.createDirectory("C:\\picker-parent", bad),
+        () => row.createDirectory(parentArg, bad),
         (error) => hasCode(error, "directory-create-failed") && error instanceof Error && /is not a single path segment/u.test(error.message),
       );
     }
 
-    const created = await row.createDirectory("C:\\picker-parent", "child");
+    const created = await row.createDirectory(parentArg, "child");
     assert.equal(existsSync(created), true);
-    await assert.rejects(() => row.createDirectory("C:\\picker-parent", "child"), (error) => hasCode(error, "directory-exists"));
+    await assert.rejects(() => row.createDirectory(parentArg, "child"), (error) => hasCode(error, "directory-exists"));
     await assert.rejects(
-      () => row.createDirectory("C:\\missing-parent-xyz", "child"),
+      () => row.createDirectory(missingArg, "child"),
       (error) => hasCode(error, "directory-create-failed"),
     );
   } finally {
@@ -212,34 +217,34 @@ test("listDistroLevel retry failure fallback, error classifications, and one-sho
       (error) => !(error instanceof DirectoryPickerError) && error instanceof Error && /unexpected boom/u.test(error.message),
     );
 
-    // AgentUnavailableError -> runCaptureRaw one-shot via executable fake wsl script.
-    const fakeOk = join(root, "fake-wsl-ok.mjs");
-    writeFileSync(fakeOk, `#!${process.execPath}\nprocess.stdout.write(Buffer.from("/home/andy/proj/subOne\\0/home/andy/proj/subTwo\\0"));\n`);
-    chmodSync(fakeOk, 0o755);
-    row.config.wslPath = fakeOk;
-    WslAgent.prototype.exec = async () => { throw new AgentUnavailableError("agent down"); };
-    const rawList = await row.listDistroLevel("\\\\wsl.localhost\\ubuntu\\home\\andy\\proj");
-    assert.deepEqual(rawList.rows.map((entry) => entry.name), ["subOne", "subTwo"]);
+    // Directly executable fake wsl scripts need POSIX shebang execution (Windows execFile refuses with EFTYPE).
+    if (process.platform !== "win32") {
+      const fakeOk = join(root, "fake-wsl-ok.mjs");
+      writeFileSync(fakeOk, `#!${process.execPath}\nprocess.stdout.write(Buffer.from("/home/andy/proj/subOne\\0/home/andy/proj/subTwo\\0"));\n`);
+      chmodSync(fakeOk, 0o755);
+      row.config.wslPath = fakeOk;
+      WslAgent.prototype.exec = async () => { throw new AgentUnavailableError("agent down"); };
+      const rawList = await row.listDistroLevel("\\\\wsl.localhost\\ubuntu\\home\\andy\\proj");
+      assert.deepEqual(rawList.rows.map((entry) => entry.name), ["subOne", "subTwo"]);
 
-    // runCaptureRaw first fails without partial NUL rows -> second runCaptureRaw without -L succeeds.
-    const stateFile = join(root, "calls.txt");
-    writeFileSync(stateFile, "0");
-    const fakeTwoStep = join(root, "fake-wsl-twostep.mjs");
-    writeFileSync(fakeTwoStep, `#!${process.execPath}\nimport fs from "node:fs";\nconst sf = ${JSON.stringify(stateFile)}; const n = Number(fs.readFileSync(sf, "utf8")) + 1; fs.writeFileSync(sf, String(n)); if (n === 1) { process.stdout.write("no nul here"); process.exit(2); } process.stdout.write(Buffer.from("/home/andy/proj/cleanOne\\0"));\n`);
-    chmodSync(fakeTwoStep, 0o755);
-    row.config.wslPath = fakeTwoStep;
-    const retryRawList = await row.listDistroLevel("\\\\wsl.localhost\\ubuntu\\home\\andy\\proj");
-    assert.deepEqual(retryRawList.rows.map((entry) => entry.name), ["cleanOne"]);
+      const stateFile = join(root, "calls.txt");
+      writeFileSync(stateFile, "0");
+      const fakeTwoStep = join(root, "fake-wsl-twostep.mjs");
+      writeFileSync(fakeTwoStep, `#!${process.execPath}\nimport fs from "node:fs";\nconst sf = ${JSON.stringify(stateFile)}; const n = Number(fs.readFileSync(sf, "utf8")) + 1; fs.writeFileSync(sf, String(n)); if (n === 1) { process.stdout.write("no nul here"); process.exit(2); } process.stdout.write(Buffer.from("/home/andy/proj/cleanOne\\0"));\n`);
+      chmodSync(fakeTwoStep, 0o755);
+      row.config.wslPath = fakeTwoStep;
+      const retryRawList = await row.listDistroLevel("\\\\wsl.localhost\\ubuntu\\home\\andy\\proj");
+      assert.deepEqual(retryRawList.rows.map((entry) => entry.name), ["cleanOne"]);
 
-    // Both one-shot attempts fail -> directory-unreadable error naming original failure.
-    const fakeBad = join(root, "fake-wsl-bad.mjs");
-    writeFileSync(fakeBad, `#!${process.execPath}\nprocess.stderr.write("hard fail"); process.exit(5);\n`);
-    chmodSync(fakeBad, 0o755);
-    row.config.wslPath = fakeBad;
-    await assert.rejects(
-      () => row.listDistroLevel("\\\\wsl.localhost\\ubuntu\\home\\andy\\proj"),
-      (error) => hasCode(error, "directory-unreadable"),
-    );
+      const fakeBad = join(root, "fake-wsl-bad.mjs");
+      writeFileSync(fakeBad, `#!${process.execPath}\nprocess.stderr.write("hard fail"); process.exit(5);\n`);
+      chmodSync(fakeBad, 0o755);
+      row.config.wslPath = fakeBad;
+      await assert.rejects(
+        () => row.listDistroLevel("\\\\wsl.localhost\\ubuntu\\home\\andy\\proj"),
+        (error) => hasCode(error, "directory-unreadable"),
+      );
+    }
   } finally {
     WslAgent.prototype.exec = original;
     rmSync(root, { recursive: true, force: true });
@@ -270,37 +275,34 @@ test("createDistroDirectory empty-detail fallback, Cwd/Spawn/generic rethrow, an
       );
     }
 
-    // One-shot fallback: createDistroDirectory's runCapture succeeds via fake wsl (mkdir succeeds directly on fallback),
-    // and distroTargetExists one-shot runCapture return true and catch false paths.
-    const fakeOk = join(root, "wsl-ok.mjs");
-    writeFileSync(fakeOk, `#!${process.execPath}\nprocess.exit(0);\n`);
-    chmodSync(fakeOk, 0o755);
-    row.config.wslPath = fakeOk;
+    if (process.platform !== "win32") {
+      const fakeOk = join(root, "wsl-ok.mjs");
+      writeFileSync(fakeOk, `#!${process.execPath}\nprocess.exit(0);\n`);
+      chmodSync(fakeOk, 0o755);
+      row.config.wslPath = fakeOk;
 
-    // Agent mkdir throws AgentUnavailableError -> one-shot runCapture mkdir succeeds -> returns target.
-    WslAgent.prototype.exec = async () => { throw new AgentUnavailableError("agent out"); };
-    const viaOneShot = await row.createDistroDirectory("\\\\wsl.localhost\\ubuntu\\home\\andy", "kid2", "\\\\wsl.localhost\\ubuntu\\home\\andy\\kid2");
-    assert.equal(viaOneShot, "\\\\wsl.localhost\\ubuntu\\home\\andy\\kid2");
+      WslAgent.prototype.exec = async () => { throw new AgentUnavailableError("agent out"); };
+      const viaOneShot = await row.createDistroDirectory("\\\\wsl.localhost\\ubuntu\\home\\andy", "kid2", "\\\\wsl.localhost\\ubuntu\\home\\andy\\kid2");
+      assert.equal(viaOneShot, "\\\\wsl.localhost\\ubuntu\\home\\andy\\kid2");
 
-    // One-shot mkdir fails -> fallback checks distroTargetExists (stat via AgentUnavailableError -> runCapture stat):
-    // first with stat exit 0 -> returns true -> directory-exists; then with stat exit 1 -> returns false -> directory-create-failed.
-    const fakeFailMkdir = join(root, "wsl-mkdir-fail.mjs");
-    writeFileSync(fakeFailMkdir, `#!${process.execPath}\nif (process.argv.includes("mkdir")) { process.stderr.write("some localized failure"); process.exit(3); } process.exit(0);\n`);
-    chmodSync(fakeFailMkdir, 0o755);
-    row.config.wslPath = fakeFailMkdir;
-    await assert.rejects(
-      () => row.createDistroDirectory("\\\\wsl.localhost\\ubuntu\\home\\andy", "kid3", "\\\\wsl.localhost\\ubuntu\\home\\andy\\kid3"),
-      (error) => hasCode(error, "directory-exists"),
-    );
+      const fakeFailMkdir = join(root, "wsl-mkdir-fail.mjs");
+      writeFileSync(fakeFailMkdir, `#!${process.execPath}\nif (process.argv.includes("mkdir")) { process.stderr.write("some localized failure"); process.exit(3); } process.exit(0);\n`);
+      chmodSync(fakeFailMkdir, 0o755);
+      row.config.wslPath = fakeFailMkdir;
+      await assert.rejects(
+        () => row.createDistroDirectory("\\\\wsl.localhost\\ubuntu\\home\\andy", "kid3", "\\\\wsl.localhost\\ubuntu\\home\\andy\\kid3"),
+        (error) => hasCode(error, "directory-exists"),
+      );
 
-    const fakeAllFail = join(root, "wsl-all-fail.mjs");
-    writeFileSync(fakeAllFail, `#!${process.execPath}\nprocess.stderr.write("fail"); process.exit(4);\n`);
-    chmodSync(fakeAllFail, 0o755);
-    row.config.wslPath = fakeAllFail;
-    await assert.rejects(
-      () => row.createDistroDirectory("\\\\wsl.localhost\\ubuntu\\home\\andy", "kid4", "\\\\wsl.localhost\\ubuntu\\home\\andy\\kid4"),
-      (error) => hasCode(error, "directory-create-failed"),
-    );
+      const fakeAllFail = join(root, "wsl-all-fail.mjs");
+      writeFileSync(fakeAllFail, `#!${process.execPath}\nprocess.stderr.write("fail"); process.exit(4);\n`);
+      chmodSync(fakeAllFail, 0o755);
+      row.config.wslPath = fakeAllFail;
+      await assert.rejects(
+        () => row.createDistroDirectory("\\\\wsl.localhost\\ubuntu\\home\\andy", "kid4", "\\\\wsl.localhost\\ubuntu\\home\\andy\\kid4"),
+        (error) => hasCode(error, "directory-create-failed"),
+      );
+    }
 
     // Direct distroTargetExists non-unavailable exec error -> false (without fallback), so directory-create-failed surfaces.
     WslAgent.prototype.exec = async (/** @type {{ argv: string[] }} */ request) => {

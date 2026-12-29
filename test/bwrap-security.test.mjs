@@ -600,8 +600,12 @@ test("kernel bwrap enforces LSP denyReads and socketIsolation masks while keepin
     assert.equal(allowedRun.stdout, "export const ok = true;\ntmp-ok\n");
 
     const fileRead = runConfined(prefix, ["cat", denyFile]);
-    assert.equal(fileRead.status, 0, fileRead.stderr);
-    assert.equal(fileRead.stdout, "", "denied file is masked with /dev/null");
+    // A /dev/null mask either reads EOF where the device open is allowed or is
+    // refused by the kernel with EACCES ("Permission denied") in unprivileged
+    // user namespaces (LIMITATIONS/ARCHITECTURE document Permission denied).
+    // The invariant is that no denied bytes are readable.
+    assert.ok(fileRead.status !== 0 || fileRead.stdout === "", `denied file read refused or empty: ${fileRead.stdout}`);
+    assert.ok(!fileRead.stdout.includes("TOP_SECRET") && !fileRead.stderr.includes("TOP_SECRET"), "denied secret never leaks");
 
     const dirRead = runConfined(prefix, ["ls", "-A", denyDir]);
     assert.equal(dirRead.status, 0, dirRead.stderr);

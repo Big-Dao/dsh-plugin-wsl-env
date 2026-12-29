@@ -151,14 +151,16 @@ test("native spawn checklist keeps root/symlink guards and omits base64 and sha2
   );
 
   // Default runFn round trip (no injected runFn) through the fake transport.
-  const root = mkdtempSync(join(tmpdir(), "dsh-confined-checklist-"));
-  try {
-    const fakeWsl = makeFakeWsl(join(root, "bin"), { homeDir: join(root, "home") });
-    const ws = join(root, "fresh-ws");
-    await runSpawnChecklist({ wslPath: fakeWsl, distro: "Ubuntu", root: ws, native: true });
-    assert.equal(existsSync(ws), true, "native checklist creates a missing workspace root");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+  if (process.platform !== "win32") {
+    const root = mkdtempSync(join(tmpdir(), "dsh-confined-checklist-"));
+    try {
+      const fakeWsl = makeFakeWsl(join(root, "bin"), { homeDir: join(root, "home") });
+      const ws = join(root, "fresh-ws");
+      await runSpawnChecklist({ wslPath: fakeWsl, distro: "Ubuntu", root: ws, native: true });
+      assert.equal(existsSync(ws), true, "native checklist creates a missing workspace root");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 });
 
@@ -166,21 +168,24 @@ test("agentBackend: shell forces the shell entry, keeps shell checklist, and run
   const root = mkdtempSync(join(tmpdir(), "dsh-confined-shell-"));
   try {
     await withBackend("shell", { [NATIVE_AGENT_ENV]: NATIVE_X64 }, async () => {
-      const logPath = join(root, "wsl.log");
-      const fakeWsl = makeFakeWsl(join(root, "bin"), { homeDir: join(root, "home"), logPath });
-      const agent = confinedAgent({
-        distro: "Ubuntu",
-        wslPath: fakeWsl,
-        policy: { mode: "workspace-write", workspaceRoot: join(root, "ws") },
-      });
-      assert.equal(agent.scriptPath.endsWith("wsl-agent.sh"), true);
-      assert.equal(agent.signalable, true);
-      assert.equal(agent.serialRequests, true);
-      assert.equal(await agent.prepare?.(), undefined);
-      const calls = readWslCalls(logPath);
-      assert.equal(calls.length, 1, "shell workspace-write runs one checklist round trip");
-      assert.match(calls[0] ?? "", /base64/u);
-      assert.match(calls[0] ?? "", /sha256sum/u);
+      if (process.platform !== "win32") {
+        const logPath = join(root, "wsl.log");
+        const fakeWsl = makeFakeWsl(join(root, "bin"), { homeDir: join(root, "home"), logPath });
+        const agent = confinedAgent({
+          distro: "Ubuntu",
+          wslPath: fakeWsl,
+          policy: { mode: "workspace-write", workspaceRoot: join(root, "ws") },
+        });
+        assert.equal(agent.scriptPath.endsWith("wsl-agent.sh"), true);
+        assert.equal(agent.signalable, true);
+        assert.equal(agent.serialRequests, true);
+        assert.equal(await agent.prepare?.(), undefined);
+        const calls = readWslCalls(logPath);
+        assert.equal(calls.length, 1, "shell workspace-write runs one checklist round trip");
+        assert.match(calls[0] ?? "", /base64/u);
+        assert.match(calls[0] ?? "", /sha256sum/u);
+        await agent.close();
+      }
 
       // read-only under shell backend never invokes wslPath at all (default wsl.exe is not spawned).
       const readOnly = confinedAgent({
@@ -190,7 +195,6 @@ test("agentBackend: shell forces the shell entry, keeps shell checklist, and run
       assert.equal(await readOnly.prepare?.(), undefined);
       assert.equal(readOnly.argvPrefix.includes("--tmpfs"), false);
       assert.equal(readOnly.defaultScriptPath.endsWith("wsl-agent.sh"), true);
-      await agent.close();
       await readOnly.close();
     });
   } finally {

@@ -55,6 +55,49 @@ export const AGENT_PRIVATE_RUN_DIR = "/tmp/.dsh-wsl-agent";
  */
 export const AGENT_READONLY_PRIVATE_RUN_DIR = "/dev/shm/.dsh-wsl-agent";
 
+/**
+ * The fixed device passthrough allowlist. Entries are names, never paths: the
+ * operator opts into one of these and the plugin maps it to the device nodes
+ * it knows. `"gpu"` (the display/compute nodes `/dev/dxg` and `/dev/dri`) is
+ * deliberately not enabled yet; only KVM is offered, default off.
+ */
+export const ALLOWED_DEVICE_NAMES = ["kvm"] as const;
+
+/** One allowlisted device name accepted in `allowDevices`. */
+export type AllowedDeviceName = (typeof ALLOWED_DEVICE_NAMES)[number];
+
+/** Device nodes each allowlisted name passes through from the distro. */
+export const ALLOWED_DEVICE_PATHS: Readonly<Record<AllowedDeviceName, readonly string[]>> = Object.freeze({
+  kvm: Object.freeze(["/dev/kvm"]),
+});
+
+/**
+ * Expand validated allowlist names into the deduplicated device paths the
+ * profile binds. Unknown names are refused rather than silently ignored: the
+ * caller validates raw configuration first, and a name that slipped here must
+ * never widen the profile.
+ *
+ * @param devices - allowlisted names, or undefined for none.
+ * @returns physical device paths in first-seen order.
+ */
+export function allowDevicePaths(devices: readonly string[] | undefined): string[] {
+  if (devices === undefined || devices.length === 0) return [];
+  const seen = new Set<string>();
+  const paths: string[] = [];
+  for (const name of devices) {
+    const mapped = ALLOWED_DEVICE_PATHS[name as AllowedDeviceName];
+    if (mapped === undefined) {
+      throw new Error(`bwrap: unknown allowDevices entry ${JSON.stringify(name)}; expected one of ${ALLOWED_DEVICE_NAMES.join(", ")}`);
+    }
+    for (const path of mapped) {
+      if (seen.has(path)) continue;
+      seen.add(path);
+      paths.push(path);
+    }
+  }
+  return paths;
+}
+
 /** Profile options shared by the two confinement sites. */
 export interface BwrapProfileOptions {
   /**
@@ -155,6 +198,18 @@ export interface BwrapProfileOptions {
    * Inert under `read-only` because `/` is already bound read-only.
    */
   readonlySubpaths?: readonly string[];
+  /**
+   * Physical device nodes to pass through from the distro with `--dev-bind`
+   * after `--dev /dev`. Entries are names from the fixed
+   * {@link ALLOWED_DEVICE_NAMES} allowlist, default none. The caller must
+   * already have verified inside the distro that every mapped path exists as
+   * a non-symlink character device (`lib/allowed-devices.js` does): bwrap
+   * refuses a missing bind source, and this module only expands the allowlist
+   * into mounts. Opening a device node adds its kernel attack surface to the
+   * confined process, which is why the profile keeps reporting `enforcement:
+   * "partial"` and the feature is opt-in.
+   */
+  allowDevices?: readonly AllowedDeviceName[];
 }
 
 /**
@@ -223,6 +278,13 @@ function isAtOrUnder(path: string, directory: string): boolean {
  */
 export function bwrapProfileArgs(policy: { mode: string, workspaceRoot: string }, options: BwrapProfileOptions = {}): string[] {
   const args = ["--ro-bind", "/", "/", "--dev", "/dev"];
+  // Device passthrough comes right after the minimal `--dev /dev`, so each
+  // verified node is bound from the distro over the empty mount point. The
+  // device nodes keep their kernel ownership and mode; bwrap's `--dev-bind`
+  // is the same primitive a container runtime uses for `/dev/kvm`.
+  for (const device of allowDevicePaths(options.allowDevices)) {
+    args.push("--dev-bind", device, device);
+  }
   if (options.unshareNet === true) args.push("--unshare-net");
   if (options.pidNamespace !== false) args.push("--unshare-pid");
   args.push("--proc", "/proc", "--die-with-parent");

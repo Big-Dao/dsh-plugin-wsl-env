@@ -23,6 +23,10 @@ archive for its decade.
 
 ## [Unreleased]
 
+### Added
+
+- **Opt-in KVM device passthrough allowlist (`allowDevices`).** `environment-wsl-config` / `environment-wsl`, `wsl-shell` and `sandbox-wsl` accept `allowDevices: ["kvm"]` (default `[]`; fixed names only, never arbitrary device paths). Before mounting, `src/allowed-devices.ts` verifies inside the distro that `/dev/kvm` exists, is not a symlink and is a physical character device, then `bwrapProfileArgs` appends `--dev-bind /dev/kvm /dev/kvm` after `--dev /dev`; a missing or invalid node, or a failed probe, is skipped with a diagnostic and never fails the daemon or command. Layer B passes the device through the outer daemon profile, but the upstream inner `bwrap` still masks it for `workspace-write` / `read-only` sessions, so only `danger-full-access` sessions see KVM there; Layer A `workspace-write` / `read-only` profiles can also receive it. `enforcement` remains `partial`, `sandbox-route` never treats `--dev-bind` as a writable scratch grant, and enabling a device node widens the kernel attack surface.
+
 ## [0.45.1] - 2026-12-29
 
 This patch release adds the Layer B outer daemon sandbox control in

@@ -734,6 +734,9 @@ await check("the registry key keeps neighbouring list fields apart and normalize
   assert.notEqual(rootsSplit, rootsJoined, "the same holds for the readonly subpaths");
   const same = SessionRuntimes.key({ ...base, workspaceRoot: "/home/u/ws" });
   assert.equal(SessionRuntimes.key(base), same, "two spellings of one Linux root address one runtime");
+  const withDevice = SessionRuntimes.key({ ...base, allowDevices: ["kvm"] });
+  const withoutDevice = SessionRuntimes.key({ ...base, allowDevices: [] });
+  assert.notEqual(withDevice, withoutDevice, "a device passthrough opt-in never reuses a runtime without the device");
 });
 
 await runChecks("session-runtime");

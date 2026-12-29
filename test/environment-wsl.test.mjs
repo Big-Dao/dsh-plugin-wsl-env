@@ -1758,6 +1758,67 @@ check("createWslConfigDiscovery forwards external aborts and tolerates throwing 
   third.dispose();
 });
 
+check("allowDevices passes a verified KVM node into the outer daemon bwrap and skips absent nodes with a diagnostic", async () => {
+  /** @type {Array<{ cmd: string, args: readonly string[] }>} */
+  const spawned = [];
+  const base = {
+    distro: "ubuntu",
+    wslPath: "wsl.exe",
+    cwd: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj",
+    workspaceRoot: "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj",
+    sandbox: true,
+    sandboxMode: /** @type {const} */ ("workspace-write"),
+    sessionSandbox: false,
+    ensureNode: async () => "/usr/bin/node",
+    stageDaemon: async () => "/home/andy/.cache/dsh-wsl/environment/p1/aa/daemon-1.js",
+    resolveRipgrep: async () => undefined,
+    checkBwrap: async () => true,
+    resolveHome: async () => "/home/andy",
+    probeScope: async () => "no-systemd\n",
+    checkWorkspaceRoot: async () => {},
+    spawnProcess: (/** @type {string} */ cmd, /** @type {readonly string[]} */ args) => {
+      spawned.push({ cmd, args });
+      return asSpawned(new FakeChild());
+    },
+  };
+  const opened = createWslEnvironmentTransport({
+    ...base,
+    allowDevices: /** @type {const} */ (["kvm"]),
+    probeAllowDevices: async (/** @type {string[]} */ argv) => {
+      assert.equal(argv.includes("/dev/kvm"), true, "the probe receives the mapped physical path");
+      return "/dev/kvm|character-device\n";
+    },
+  });
+  const channel = await opened.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
+  channel.close();
+  const argv = [...(spawned[0]?.args ?? [])];
+  const at = argv.indexOf("/dev/kvm");
+  assert.ok(at > 1, "the verified device node reaches bwrap");
+  assert.deepEqual(argv.slice(at - 1, at + 2), ["--dev-bind", "/dev/kvm", "/dev/kvm"]);
+  const devAt = argv.indexOf("--dev");
+  assert.ok(devAt > 0 && at > devAt, "the device bind follows `--dev /dev`");
+
+  spawned.length = 0;
+  /** @type {string[]} */
+  const diagnostics = [];
+  const missing = createWslEnvironmentTransport({
+    ...base,
+    allowDevices: ["kvm"],
+    probeAllowDevices: async () => "/dev/kvm|missing\n",
+    onDiagnostic: (/** @type {string} */ message) => diagnostics.push(message),
+  });
+  const missingChannel = await missing.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
+  missingChannel.close();
+  assert.equal([...(spawned[0]?.args ?? [])].includes("--dev-bind"), false, "a missing node never reaches bwrap");
+  assert.equal(diagnostics.length, 1);
+  assert.match(diagnostics[0] ?? "", /allowDevices entry "kvm" skipped: \/dev\/kvm is missing/u);
+
+  assert.throws(
+    () => createWslEnvironmentTransport({ ...base, allowDevices: /** @type {any} */ (["/dev/kvm"]) }),
+    /Invalid allowDevices/u,
+  );
+});
+
 for (const [name, fn] of checks) {
   try {
     await fn();

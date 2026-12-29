@@ -20,7 +20,7 @@
 import { createProbeCache } from "./probe-cache.js";
 import { normalizeLinuxPath, toLinuxPath } from "./paths.js";
 import { raceProbeAbort, runCapture } from "./wsl.js";
-import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
+import { bwrapArgvPrefix, type AllowedDeviceName, type BwrapDenyMasks } from "./bwrap.js";
 import { ensureWritableRoots } from "./writable-roots.js";
 import { t } from "./messages.js";
 
@@ -336,7 +336,7 @@ export interface WslSandboxCoreInstance {
   confine: (
     argv: string[],
     policy: { mode: "read-only" | "workspace-write", workspaceRoot: string },
-    options: { distro: string, signal?: AbortSignal | undefined, writableRoots?: readonly string[] | undefined, socketMasks?: readonly string[] | undefined, maskInterop?: boolean | undefined, denyMasks?: BwrapDenyMasks | undefined, unshareNet?: boolean | undefined, readonlySubpaths?: readonly string[] | undefined },
+    options: { distro: string, signal?: AbortSignal | undefined, writableRoots?: readonly string[] | undefined, socketMasks?: readonly string[] | undefined, maskInterop?: boolean | undefined, denyMasks?: BwrapDenyMasks | undefined, unshareNet?: boolean | undefined, readonlySubpaths?: readonly string[] | undefined, allowDevices?: readonly AllowedDeviceName[] | undefined },
   ) => Promise<WslConfined>;
 }
 
@@ -432,7 +432,7 @@ export function createSandboxCore({ SandboxUnavailableError }: {
     async confine(
       argv: string[],
       policy: { mode: "read-only" | "workspace-write", workspaceRoot: string },
-      options: { distro: string, signal?: AbortSignal, writableRoots?: readonly string[] | undefined, socketMasks?: readonly string[] | undefined, maskInterop?: boolean | undefined, denyMasks?: BwrapDenyMasks | undefined, unshareNet?: boolean | undefined, readonlySubpaths?: readonly string[] | undefined },
+      options: { distro: string, signal?: AbortSignal, writableRoots?: readonly string[] | undefined, socketMasks?: readonly string[] | undefined, maskInterop?: boolean | undefined, denyMasks?: BwrapDenyMasks | undefined, unshareNet?: boolean | undefined, readonlySubpaths?: readonly string[] | undefined, allowDevices?: readonly AllowedDeviceName[] | undefined },
     ): Promise<WslConfined> {
       const { distro, signal } = options;
       if (!(await this.usable(distro, signal))) {
@@ -455,6 +455,7 @@ export function createSandboxCore({ SandboxUnavailableError }: {
           denyMasks: options.denyMasks,
           unshareNet: options.unshareNet,
           readonlySubpaths: options.readonlySubpaths,
+          allowDevices: options.allowDevices,
         },
       );
       return {

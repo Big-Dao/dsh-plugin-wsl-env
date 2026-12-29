@@ -31,7 +31,7 @@
  *
  * @module dsh-plugin-wsl-env/agent-confined
  */
-import { type BwrapDenyMasks } from "./bwrap.js";
+import { type AllowedDeviceName, type BwrapDenyMasks } from "./bwrap.js";
 import { WslAgent } from "./agent.js";
 /**
  * The resident's spawn checklist, as one `sh -c` body run in the distro.
@@ -129,6 +129,8 @@ interface ConfinedAgentRequest {
      * resident's lifetime.
      */
     denyMasks?: BwrapDenyMasks;
+    /** Allowlisted physical device nodes the resident's profile passes through. */
+    allowDevices?: readonly AllowedDeviceName[];
 }
 /**
  * The confined agent for one distro and one resolved policy, created on first
@@ -138,7 +140,7 @@ interface ConfinedAgentRequest {
  * @param request - the confinement request.
  * @returns the confined resident for this key.
  */
-export declare function confinedAgent({ distro, wslPath, policy, maskWindowsDrive, realTmp, realShm, writableRoots, socketMasks, maskInterop, denyMasks }: ConfinedAgentRequest): WslAgent;
+export declare function confinedAgent({ distro, wslPath, policy, maskWindowsDrive, realTmp, realShm, writableRoots, socketMasks, maskInterop, denyMasks, allowDevices }: ConfinedAgentRequest): WslAgent;
 /** Test hook: forget every confined resident (the plain agent has no factory state). */
 export declare function resetConfinedAgents(): void;
 export {};

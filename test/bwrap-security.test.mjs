@@ -451,3 +451,19 @@ test("kernel bwrap enforces NoNewPrivs and hides host /dev nodes while unconfine
     rmSync(workspace, { recursive: true, force: true });
   }
 });
+
+test("kernel bwrap exposes /dev/kvm only when allowDevices requests it", { skip: !existsSync("/dev/kvm") ? "/dev/kvm is not present on this host" : SKIP }, () => {
+  const probe = ["sh", "-c", "if test -c /dev/kvm; then echo present; else echo absent; fi"];
+  const plain = bwrapArgvPrefix({ mode: "read-only", workspaceRoot: "/" });
+  assert.equal(plain.includes("--dev-bind"), false, "default profile asks bwrap for no device");
+  const hidden = runConfined(plain, probe, { PATH: process.env.PATH ?? "/usr/bin:/bin" });
+  assert.equal(hidden.status, 0, hidden.stderr);
+  assert.equal(hidden.stdout.trim(), "absent", "the minimal --dev /dev still hides KVM by default");
+
+  const withKvm = bwrapArgvPrefix({ mode: "read-only", workspaceRoot: "/" }, { allowDevices: ["kvm"] });
+  const at = withKvm.indexOf("--dev-bind");
+  assert.deepEqual(withKvm.slice(at, at + 3), ["--dev-bind", "/dev/kvm", "/dev/kvm"]);
+  const shown = runConfined(withKvm, probe, { PATH: process.env.PATH ?? "/usr/bin:/bin" });
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.equal(shown.stdout.trim(), "present", "the verified allowlisted node is visible inside the profile");
+});

@@ -286,6 +286,8 @@ src/agent-exec.ts            the agent-backed shell execution handle
 src/agent-protocol.ts        the wire protocol codecs (pure)
 src/agent-shared.ts          the per-distro resident shared by every provider
 src/agent.ts                 the resident in-distro agent's host side
+src/allowed-devices.ts       in-distro verification and non-fatal diagnostics for
+                             the default-off allowDevices passthrough allowlist
 src/auto-preset-seam.ts      live state of auto-preset's creation-time createSession
                              seam for the in-app doctor
 src/auto-preset.ts           per-session environment selection

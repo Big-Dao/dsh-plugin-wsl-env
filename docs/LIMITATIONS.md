@@ -366,12 +366,24 @@ the distro's:
   KVM acceleration, CUDA-style compute and the hardware video codecs that open these nodes find
   no device inside a confined command (`workspace-write`/`read-only`) or in a default Layer B
   `danger-full-access` session while `environment-wsl-config` keeps its outer `bwrap`, and
-  work in a terminal the user opened. No setting grants device nodes in this
-  version (`writableRoots` takes directories only); Layer A can reach them in a
-  `danger-full-access` session, while Layer B requires setting `environment-wsl-config`
-  to `sandboxMode: danger-full-access` in the **Settings → WSL Environment** Policy Card
-  or `cordis.patch.yml` (see the Layer B double-`bwrap` note below), or running those steps in a
-  terminal you opened yourself.
+  work in a terminal the user opened. By default no extra device node is granted to a
+  confined process (`writableRoots` takes directories only). The optional
+  `allowDevices: ["kvm"]` setting is an off-by-default device passthrough allowlist:
+  only `"kvm"` (mapped to `/dev/kvm`) is accepted today. Before mounting, the plugin
+  verifies inside the distro that the path exists, is not a symlink and is a physical
+  character device, then passes it through with `--dev-bind`; a missing or invalid node
+  is skipped with a diagnostic log line and never fails the daemon or command. In Layer B
+  put `allowDevices: ["kvm"]` on `environment-wsl-config` while keeping its outer `bwrap`
+  active (for example the default `sandboxMode: workspace-write`; setting it to
+  `danger-full-access` disables the outer layer anyway); the upstream inner `bwrap` still
+  applies its hard-coded `--dev /dev` to `workspace-write` / `read-only` sessions, so only
+  `danger-full-access` sessions see KVM. Layer A's `wsl-shell` / `sandbox-wsl` may also set
+  the key, giving `workspace-write` / `read-only` commands the device. **Risk:** handing a
+  device node to a confined process widens the kernel attack surface; enable it only when
+  KVM acceleration is actually needed, and `enforcement` stays `partial`. Without it,
+  Layer A reaches the nodes only in `danger-full-access` sessions, while Layer B can still
+  set `environment-wsl-config` to `sandboxMode: danger-full-access` (see the Layer B
+  double-`bwrap` note below), or run the emulator in a terminal you opened yourself.
 - **Message localization is partial by design** — the preflight verdicts, `bwrap`
   remedies and distro/workdir errors follow the app's Language setting
   ([CONFIGURATION.md](CONFIGURATION.md#message-language)); the `FS_*` refusal texts

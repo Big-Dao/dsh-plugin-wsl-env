@@ -2,6 +2,7 @@ import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
 import { LocalBashExecutor } from "@deepseek-ai/dsh-bash-local";
 import { WslSandbox } from "./sandbox.js";
+import { type AllowedDeviceName } from "./bwrap.js";
 export { confinedLaunchCommand, withBwrapSetenv } from "./bwrap.js";
 import type { WslAgent } from "./agent.js";
 import { SessionRuntimes } from "./session-runtime.js";
@@ -47,6 +48,8 @@ interface WslShellExecutorConfig {
     networkIsolation?: "inherit" | "none";
     /** Distro paths hidden from confined commands; `~` entries hit the distro home. */
     denyReads?: string[];
+    /** Allowlisted physical device nodes (`"kvm"`) confined profiles pass through. */
+    allowDevices?: readonly AllowedDeviceName[];
     /** Extra distro directories granted read-write under `workspace-write`. */
     writableRoots: string[];
     /**
@@ -274,6 +277,20 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          */
         writableRootsByDistro: Schema<Record<string, string[]>>;
         /**
+         * Device passthrough allowlist (`"kvm"` only for now), default empty.
+         * Each name is verified inside the distro first: only a physical
+         * non-symlink character device is bound with `--dev-bind` after
+         * `--dev /dev`; a missing or invalid node is skipped with a diagnostic
+         * and the command keeps its normal boundary. Applies to `workspace-write`
+         * / `read-only` profiles in Layer A; a `danger-full-access` command skips
+         * bwrap entirely and already sees devices. In Layer B the upstream inner
+         * profile still masks `/dev`, so only the outer daemon row
+         * (`environment-wsl-config`) can pass the device to `danger-full-access`.
+         * Exposing a device node widens the kernel attack surface; the contract
+         * stays `enforcement: "partial"`.
+         */
+        allowDevices: z<"kvm"[], "kvm"[], "defined">;
+        /**
          * Official remote-workspace placeholder store, the same path as
          * `fs-routing` / `sandbox-wsl`. Empty selects the default store. A shared
          * policy `additionalWritableRoots` entry naming a same-distro Layer B
@@ -454,6 +471,20 @@ export declare class WslShellExecutor extends LocalBashExecutor {
          */
         writableRootsByDistro: Schema<Record<string, string[]>>;
         /**
+         * Device passthrough allowlist (`"kvm"` only for now), default empty.
+         * Each name is verified inside the distro first: only a physical
+         * non-symlink character device is bound with `--dev-bind` after
+         * `--dev /dev`; a missing or invalid node is skipped with a diagnostic
+         * and the command keeps its normal boundary. Applies to `workspace-write`
+         * / `read-only` profiles in Layer A; a `danger-full-access` command skips
+         * bwrap entirely and already sees devices. In Layer B the upstream inner
+         * profile still masks `/dev`, so only the outer daemon row
+         * (`environment-wsl-config`) can pass the device to `danger-full-access`.
+         * Exposing a device node widens the kernel attack surface; the contract
+         * stays `enforcement: "partial"`.
+         */
+        allowDevices: z<"kvm"[], "kvm"[], "defined">;
+        /**
          * Official remote-workspace placeholder store, the same path as
          * `fs-routing` / `sandbox-wsl`. Empty selects the default store. A shared
          * policy `additionalWritableRoots` entry naming a same-distro Layer B
@@ -522,6 +553,8 @@ export declare class WslShellExecutor extends LocalBashExecutor {
     socketIsolationProbe: (argv: string[]) => Promise<string>;
     /** The denyReads probe's runner; tests substitute it. */
     denyReadsProbe: (argv: string[]) => Promise<string>;
+    /** The allowDevices probe's runner; tests substitute it. */
+    allowDevicesProbe: (argv: string[]) => Promise<string>;
     /**
      * Per-process confinement facts retained until settlement. Overlapping calls
      * can carry different policies, so a shared latest-wrap value would classify
@@ -650,7 +683,7 @@ export declare class WslShellExecutor extends LocalBashExecutor {
         mode: string;
         workspaceRoot: string;
         sessionId?: string;
-    } | undefined, resolved: WslExecSpec, distro: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks, unshareNet?: boolean): SessionRuntimeEntry | undefined;
+    } | undefined, resolved: WslExecSpec, distro: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks, unshareNet?: boolean, allowDevices?: readonly AllowedDeviceName[]): SessionRuntimeEntry | undefined;
     /**
      * Run the session runtime's preflight once per executor. A failure is a
      * configuration verdict, not an agent outage: it is raised as an Error with
@@ -878,6 +911,19 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      */
     denyMasksFor(distro: string, mode: SandboxMode | undefined, workspaceRoot: string | undefined, writableRoots?: readonly string[], signal?: AbortSignal): Promise<DenyMasks>;
     /**
+     * Resolve the row's `allowDevices` allowlist inside one distro. Empty —
+     * with no probe and no extra round trip — when the sandbox is off, the
+     * command is unconfined, or the list is empty. Each requested device must
+     * verify as a non-symlink character device; a missing or invalid node is
+     * skipped with a diagnostic and never fails the command.
+     *
+     * @param distro - the distro the command runs in.
+     * @param mode - the per-call file-effect mode.
+     * @param signal - optional cancellation.
+     * @returns the verified device names safe to pass to `bwrap`.
+     */
+    allowDevicesFor(distro: string, mode: SandboxMode | undefined, signal?: AbortSignal): Promise<AllowedDeviceName[]>;
+    /**
      * Execute one resolved spec inside the distro, confined by the per-call policy
      * when there is one.
      *
@@ -932,7 +978,7 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * @param denyMasks - the physical paths the profile hides.
      * @returns the decorated execution result.
      */
-    executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks, unshareNet?: boolean): Promise<ShellExecution>;
+    executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks, unshareNet?: boolean, allowDevices?: readonly AllowedDeviceName[]): Promise<ShellExecution>;
     /**
      * The pre-agent execution path, verbatim: one `wsl.exe` per command through
      * the inherited `executeArgv` machinery. Kept as the permanent fallback for
@@ -944,7 +990,7 @@ export declare class WslShellExecutor extends LocalBashExecutor {
      * @param denyMasks - the physical paths the profile hides.
      * @returns the decorated execution result.
      */
-    executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks, unshareNet?: boolean): Promise<ShellExecution>;
+    executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots?: readonly string[], socketMasks?: readonly string[], maskInterop?: boolean, denyMasks?: DenyMasks, unshareNet?: boolean, allowDevices?: readonly AllowedDeviceName[]): Promise<ShellExecution>;
     /**
      * The confined one-shot's argv prepare: confine the distro argv under the
      * policy, keep the resulting profile for the fact-stamper and the settlement

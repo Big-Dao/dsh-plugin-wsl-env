@@ -25,7 +25,8 @@ import { atomicWriteJson, resolveDshHome } from "./state-io.js";
 import type { ExecHostChannel, ExecHostOpenContext, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import { BOOTSTRAP_RELEASES } from "@deepseek-ai/dsh-exec-host/bootstrap-releases";
 import { pinnedWindowsEnv } from "./agent.js";
-import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
+import { bwrapArgvPrefix, type AllowedDeviceName, type BwrapDenyMasks } from "./bwrap.js";
+import { resolveAllowedDevices, validateAllowDevicesConfig } from "./allowed-devices.js";
 import { EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, validateDenyReadsConfig } from "./deny-reads.js";
 import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 import { homeSubpathSymlinkGuardLines } from "./owned-path.js";
@@ -2102,6 +2103,10 @@ export interface WslEnvironmentTransportOptions {
   maskInterop?: boolean;
   /** Physical paths to hide inside `bwrap`. */
   denyMasks?: BwrapDenyMasks;
+  /** Allowlisted device names (`allowDevices`) to verify and pass through the daemon profile. */
+  allowDevices?: readonly AllowedDeviceName[];
+  /** Receives diagnostics for skipped `allowDevices` entries (never fatal). */
+  onDiagnostic?: (message: string) => void;
   /** Daemon runtime: official Node (default) or Linux Electron's matching Node mode. */
   daemonRuntime?: DaemonRuntime;
   /** Preinstalled Electron binary inside distro; empty provisions the pinned release. */
@@ -2158,6 +2163,8 @@ export interface WslEnvironmentTransportOptions {
   stageBwrapShim?: (signal?: AbortSignal) => Promise<string>;
   /** Override socket isolation probe runner (tests). */
   probeSockets?: (argv: string[]) => Promise<string>;
+  /** Override allowDevices probe runner (tests). */
+  probeAllowDevices?: (argv: string[]) => Promise<string>;
   /** Override denyReads physical probe runner (tests). */
   probeDenyReads?: (argv: string[]) => Promise<string>;
   /** Override distro home resolution (tests). */
@@ -2376,6 +2383,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
   const networkIsolation = options.networkIsolation ?? "inherit";
   const providerKillGraceMs = Math.max(0, options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
   validateDenyReadsConfig(options.denyReads);
+  const configuredAllowDevices = validateAllowDevicesConfig(options.allowDevices);
 
   return {
     async open(context: ExecHostOpenContext): Promise<ExecHostChannel> {
@@ -2407,6 +2415,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
       let resolvedSocketMasks = options.socketMasks;
       let resolvedDenyMasks = options.denyMasks;
       let effectiveMaskInterop = options.maskInterop === true;
+      let resolvedAllowDevices: AllowedDeviceName[] = [];
       if (confined) {
         const checkBwrap = options.checkBwrap
           ?? ((signal?: AbortSignal) => bwrapUsable({ wslPath, distro: options.distro, signal }));
@@ -2492,6 +2501,18 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
             resolvedDenyMasks = EMPTY_DENY_MASKS;
           }
         }
+        if (configuredAllowDevices.length > 0) {
+          const deviceRun = options.probeAllowDevices ?? ((argv: string[]) => runCapture(wslProbeArgv(wslPath, argv)));
+          const resolution = await resolveAllowedDevices({
+            devices: configuredAllowDevices,
+            wslPath,
+            distro: options.distro,
+            run: deviceRun,
+            signal: context.signal,
+            onDiagnostic: options.onDiagnostic,
+          });
+          resolvedAllowDevices = [...resolution.granted];
+        }
       }
 
       // An explicit `maskInterop` wins; otherwise the interop mask follows
@@ -2544,6 +2565,7 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
             maskInterop: effectiveMaskInterop,
             denyMasks: resolvedDenyMasks,
             unshareNet: networkIsolation === "none",
+            allowDevices: resolvedAllowDevices,
           },
         ));
       }

@@ -6,7 +6,8 @@ import { classifyRunnerFailure, isRunnerSpawnFailure, matchesSignature, SandboxU
 import { isAnotherDistrosUnc, isRelativeWorldPath, toLinuxPath, windowsToLinuxMount } from "./paths.js";
 import { pinnedDistro } from "./distro-route.js";
 import { WslSandbox } from "./sandbox.js";
-import { confinedLaunchCommand, withBwrapSetenv } from "./bwrap.js";
+import { ALLOWED_DEVICE_NAMES, confinedLaunchCommand, withBwrapSetenv, type AllowedDeviceName } from "./bwrap.js";
+import { resolveAllowedDevices, validateAllowDevicesConfig } from "./allowed-devices.js";
 export { confinedLaunchCommand, withBwrapSetenv } from "./bwrap.js";
 import { withBwrapHint } from "./sandbox-core.js";
 import type { WslAgent } from "./agent.js";
@@ -124,6 +125,8 @@ interface WslShellExecutorConfig {
   networkIsolation?: "inherit" | "none";
   /** Distro paths hidden from confined commands; `~` entries hit the distro home. */
   denyReads?: string[];
+  /** Allowlisted physical device nodes (`"kvm"`) confined profiles pass through. */
+  allowDevices?: readonly AllowedDeviceName[];
   /** Extra distro directories granted read-write under `workspace-write`. */
   writableRoots: string[];
   /**
@@ -359,6 +362,20 @@ export class WslShellExecutor
      */
     writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
     /**
+     * Device passthrough allowlist (`"kvm"` only for now), default empty.
+     * Each name is verified inside the distro first: only a physical
+     * non-symlink character device is bound with `--dev-bind` after
+     * `--dev /dev`; a missing or invalid node is skipped with a diagnostic
+     * and the command keeps its normal boundary. Applies to `workspace-write`
+     * / `read-only` profiles in Layer A; a `danger-full-access` command skips
+     * bwrap entirely and already sees devices. In Layer B the upstream inner
+     * profile still masks `/dev`, so only the outer daemon row
+     * (`environment-wsl-config`) can pass the device to `danger-full-access`.
+     * Exposing a device node widens the kernel attack surface; the contract
+     * stays `enforcement: "partial"`.
+     */
+    allowDevices: z.array(z.union([...ALLOWED_DEVICE_NAMES])).default([]),
+    /**
      * Official remote-workspace placeholder store, the same path as
      * `fs-routing` / `sandbox-wsl`. Empty selects the default store. A shared
      * policy `additionalWritableRoots` entry naming a same-distro Layer B
@@ -428,6 +445,8 @@ export class WslShellExecutor
   declare socketIsolationProbe: (argv: string[]) => Promise<string>;
   /** The denyReads probe's runner; tests substitute it. */
   declare denyReadsProbe: (argv: string[]) => Promise<string>;
+  /** The allowDevices probe's runner; tests substitute it. */
+  declare allowDevicesProbe: (argv: string[]) => Promise<string>;
   /**
    * Per-process confinement facts retained until settlement. Overlapping calls
    * can carry different policies, so a shared latest-wrap value would classify
@@ -462,6 +481,7 @@ export class WslShellExecutor
     validateWritableRootsByDistroConfig(config.writableRootsByDistro);
     ctx.effect(() => registerConfiguredWritableRoots({ writableRoots: config.writableRoots ?? [], writableRootsByDistro: config.writableRootsByDistro, wslPath: config.wslPath }));
     validateDenyReadsConfig(config.denyReads);
+    validateAllowDevicesConfig(config.allowDevices);
     // Said once, here: a list that cannot hold for commands is never silent,
     // and the row still runs (see `denyReadsCommandPlaneWarning`).
     const denyReadsWarning = denyReadsCommandPlaneWarning(config);
@@ -482,6 +502,7 @@ export class WslShellExecutor
     this.writableRootsProbe = (argv) => runCapture(argv);
     this.socketIsolationProbe = (argv) => runCapture(argv);
     this.denyReadsProbe = (argv) => runCapture(argv);
+    this.allowDevicesProbe = (argv) => runCapture(argv);
     // The preset realm this row lives in is the PROCESS's, not the session's:
     // upstream disposes it only when the preset definition is unregistered, so
     // this disposer is the process-level backstop. The session's end is the
@@ -658,13 +679,14 @@ export class WslShellExecutor
     maskInterop = false,
     denyMasks: DenyMasks = EMPTY_DENY_MASKS,
     unshareNet = false,
+    allowDevices: readonly AllowedDeviceName[] = [],
   ): SessionRuntimeEntry | undefined {
     const config = this.wslConfig;
     if (!config.sessionSandbox) return undefined;
     const mode = policy?.mode ?? "danger-full-access";
     const workspaceRoot = policy?.workspaceRoot ?? (configuredCwd(this.config) || resolved.workdir);
     const sessionId = policy?.sessionId || resolved.dshEnv?.DSH_SESSION_ID || this.sessionRuntimeOwner;
-    const key = SessionRuntimes.key({ sessionId, wslPath: config.wslPath, distro, workspaceRoot, mode, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop, denyMasks, unshareNet });
+    const key = SessionRuntimes.key({ sessionId, wslPath: config.wslPath, distro, workspaceRoot, mode, maskWindowsDrive: effectiveMaskWindowsDrive(config), writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices });
     const held = this.runtimeBook.sessionRuntimeEntries.get(key);
     if (held !== undefined) {
       // A session end tears its runtimes down through every holder. One that
@@ -686,6 +708,7 @@ export class WslShellExecutor
       maskInterop,
       denyMasks,
       unshareNet,
+      allowDevices,
     });
     this.runtimeBook.sessionRuntimeEntries.set(key, entry);
     this.sessionEndWatch.ensureSweep();
@@ -1143,6 +1166,32 @@ export class WslShellExecutor
   }
 
   /**
+   * Resolve the row's `allowDevices` allowlist inside one distro. Empty —
+   * with no probe and no extra round trip — when the sandbox is off, the
+   * command is unconfined, or the list is empty. Each requested device must
+   * verify as a non-symlink character device; a missing or invalid node is
+   * skipped with a diagnostic and never fails the command.
+   *
+   * @param distro - the distro the command runs in.
+   * @param mode - the per-call file-effect mode.
+   * @param signal - optional cancellation.
+   * @returns the verified device names safe to pass to `bwrap`.
+   */
+  async allowDevicesFor(distro: string, mode: SandboxMode | undefined, signal?: AbortSignal): Promise<AllowedDeviceName[]> {
+    const config = this.wslConfig;
+    if (!config.sandbox || mode === undefined || mode === "danger-full-access") return [];
+    const resolution = await resolveAllowedDevices({
+      devices: config.allowDevices,
+      wslPath: config.wslPath,
+      distro,
+      run: this.allowDevicesProbe,
+      signal,
+      onDiagnostic: (message) => this.ctx.logger?.warn?.(message),
+    });
+    return [...resolution.granted];
+  }
+
+  /**
    * Execute one resolved spec inside the distro, confined by the per-call policy
    * when there is one.
    *
@@ -1168,13 +1217,14 @@ export class WslShellExecutor
     // the distro has it, so bwrap never fails a start on a missing mount point.
     const maskInterop = masksInterop(socketMasks);
     const denyMasks = await this.denyMasksFor(distro, resolved.sandboxPolicy?.mode, resolved.sandboxPolicy?.workspaceRoot, writableRoots, resolved.signal);
+    const allowDevices = await this.allowDevicesFor(distro, resolved.sandboxPolicy?.mode, resolved.signal);
     const unshareNet = config.sandbox
       && config.networkIsolation === "none"
       && resolved.sandboxPolicy !== undefined
       && resolved.sandboxPolicy.mode !== "danger-full-access";
     if (config.agent) {
       try {
-        return await this.executeViaAgent(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet);
+        return await this.executeViaAgent(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices);
       } catch (error) {
         // Only an out-of-service agent that never took the command falls
         // back; anything else (a cwd refusal, a sandbox refusal, a command
@@ -1184,7 +1234,7 @@ export class WslShellExecutor
         if (!isFallbackCue(error) || config.sessionSandbox === true) throw error;
       }
     }
-    return this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet);
+    return this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices);
   }
 
   /**
@@ -1234,7 +1284,7 @@ export class WslShellExecutor
    * @param denyMasks - the physical paths the profile hides.
    * @returns the decorated execution result.
    */
-  async executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false, denyMasks: DenyMasks = EMPTY_DENY_MASKS, unshareNet = false): Promise<ShellExecution> {
+  async executeViaAgent(resolved: WslExecSpec, distro: string, shell: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false, denyMasks: DenyMasks = EMPTY_DENY_MASKS, unshareNet = false, allowDevices: readonly AllowedDeviceName[] = []): Promise<ShellExecution> {
     const config = this.wslConfig;
     const policy = resolved.sandboxPolicy;
     // `sandbox: false` disables bwrap on both paths even when a retained
@@ -1243,11 +1293,11 @@ export class WslShellExecutor
     // systemd scope without bwrap mounts), never a bwrap-confined one.
     const sandboxEnabled = config.sandbox !== false && this.sandbox !== undefined;
     const confined = sandboxEnabled && policy !== undefined && policy.mode !== "danger-full-access"
-      ? await (this.sandbox as InstanceType<typeof WslSandbox>).confine(this.distroArgv(resolved, shell), { ...policy, mode: policy.mode }, { distro, signal: resolved.signal, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet })
+      ? await (this.sandbox as InstanceType<typeof WslSandbox>).confine(this.distroArgv(resolved, shell), { ...policy, mode: policy.mode }, { distro, signal: resolved.signal, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices })
       : undefined;
     const mode = policy?.mode;
     const useScope = await this.wantsSessionRuntime(distro);
-    const runtime = useScope ? this.sessionRuntimeFor(sandboxEnabled ? policy : undefined, resolved, distro, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet) : undefined;
+    const runtime = useScope ? this.sessionRuntimeFor(sandboxEnabled ? policy : undefined, resolved, distro, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices) : undefined;
     const agent = runtime !== undefined ? runtime.agent : await this.executionAgent(distro);
     // A session runtime's own bwrap profile applies the mounts, so the
     // command must NOT be wrapped a second time: the per-command probe still
@@ -1324,7 +1374,7 @@ export class WslShellExecutor
      */
     const startFallback = (): Promise<ShellExecution> => {
       if (state.fallbackPromise !== undefined) return state.fallbackPromise;
-      state.fallbackPromise = this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet).then((fallback) => {
+      state.fallbackPromise = this.executeOneShot(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices).then((fallback) => {
         state.fallbackHandle = fallback;
         // A kill() issued before or while the fallback was spawning also
         // kills the fallback once it exists.
@@ -1477,7 +1527,7 @@ export class WslShellExecutor
    * @param denyMasks - the physical paths the profile hides.
    * @returns the decorated execution result.
    */
-  async executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false, denyMasks: DenyMasks = EMPTY_DENY_MASKS, unshareNet = false): Promise<ShellExecution> {
+  async executeOneShot(resolved: WslExecSpec, distro: string, shell: string, writableRoots: readonly string[] = [], socketMasks: readonly string[] = [], maskInterop = false, denyMasks: DenyMasks = EMPTY_DENY_MASKS, unshareNet = false, allowDevices: readonly AllowedDeviceName[] = []): Promise<ShellExecution> {
     const config = this.wslConfig;
     const policy = resolved.sandboxPolicy;
     if (config.sandbox === false || this.sandbox === undefined || policy === undefined || policy.mode === "danger-full-access") {
@@ -1513,7 +1563,7 @@ export class WslShellExecutor
     const confinement: { profile: ConfinedProfile | undefined } = { profile: undefined };
     const execution = await this.executeArgv(
       resolved,
-      (signal) => this.prepareConfinedArgv(resolved, distro, shell, policy, mode, confinement, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, signal),
+      (signal) => this.prepareConfinedArgv(resolved, distro, shell, policy, mode, confinement, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices, signal),
       (process) => this.stampConfinedFacts(resolved, mode, confinement, process),
     );
     return WslShellExecutor.decorateResult(execution, (result) => {
@@ -1543,13 +1593,13 @@ export class WslShellExecutor
    * @param unshareNet - whether `--unshare-net` wraps the confined command.
    * @param signal - the caller's cancellation.
    */
-  private async prepareConfinedArgv(resolved: WslExecSpec, distro: string, shell: string, policy: SandboxExecutionPolicy, mode: ConfinedSandboxMode, slot: { profile: ConfinedProfile | undefined }, writableRoots: readonly string[], socketMasks: readonly string[], maskInterop: boolean, denyMasks: DenyMasks, unshareNet: boolean, signal: AbortSignal): Promise<readonly string[]> {
+  private async prepareConfinedArgv(resolved: WslExecSpec, distro: string, shell: string, policy: SandboxExecutionPolicy, mode: ConfinedSandboxMode, slot: { profile: ConfinedProfile | undefined }, writableRoots: readonly string[], socketMasks: readonly string[], maskInterop: boolean, denyMasks: DenyMasks, unshareNet: boolean, allowDevices: readonly AllowedDeviceName[], signal: AbortSignal): Promise<readonly string[]> {
     // Preparation is async, so it runs under executeArgv's deadline and
     // cancellation handling rather than before them. A distro without a
     // usable runner throws here, before anything is spawned. The outer
     // guard narrowed the sandbox in, but narrowings do not reach closures —
     // so the confined sandbox is asserted here, type-level only.
-    const profile = await (this.sandbox as InstanceType<typeof WslSandbox>).confine(this.distroArgv(resolved, shell), { ...policy, mode }, { distro, signal, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet });
+    const profile = await (this.sandbox as InstanceType<typeof WslSandbox>).confine(this.distroArgv(resolved, shell), { ...policy, mode }, { distro, signal, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices });
     slot.profile = profile;
     signal.throwIfAborted();
     return this.argv(resolved, distro, shell, profile.argv);

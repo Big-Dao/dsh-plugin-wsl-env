@@ -43,7 +43,7 @@ import { basename, dirname } from "node:path";
 import { WslAgent, agentLeaseEnv, pinnedWindowsEnv } from "./agent.js";
 import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
 import { freshNativeVerdict, nativeEntryAllowed, recordStart, type NativeVerdict } from "./native-verdict.js";
-import { AGENT_PRIVATE_RUN_DIR, AGENT_READONLY_PRIVATE_RUN_DIR, bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
+import { AGENT_PRIVATE_RUN_DIR, AGENT_READONLY_PRIVATE_RUN_DIR, bwrapArgvPrefix, type AllowedDeviceName, type BwrapDenyMasks } from "./bwrap.js";
 import { toLinuxPath } from "./paths.js";
 import { sessionScopePrefix, sessionScopeProblem, sessionScopeProbeArgv, sessionScopeStopArgv, sessionScopeUnit, type SessionLimits } from "./session-scope.js";
 
@@ -113,6 +113,8 @@ interface SessionRuntimeRequest {
   unshareNet?: boolean;
   /** Read-only subpaths re-bound `--ro-bind` inside `workspace-write`. */
   readonlySubpaths?: readonly string[];
+  /** Allowlisted physical device nodes the runtime's profile passes through. */
+  allowDevices?: readonly AllowedDeviceName[];
   /** Systemd cgroup resource bounds for the transient scope. */
   sessionLimits?: SessionLimits;
   /** The agent's client lease; 0 disables. */
@@ -351,7 +353,7 @@ export class SessionRuntimes {
    * @param request - the runtime request.
    * @returns the registry key.
    */
-  static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "denyMasks" | "unshareNet" | "readonlySubpaths" | "sessionLimits" | "wslPath">): string {
+  static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "denyMasks" | "unshareNet" | "readonlySubpaths" | "allowDevices" | "sessionLimits" | "wslPath">): string {
     // Every list field is JSON-encoded, like the deny masks already were: a
     // NUL join of two neighbouring lists let `writableRoots: ["/a", "/b"],
     // socketMasks: ["/c"]` and `writableRoots: ["/a"], socketMasks: ["/b",
@@ -372,6 +374,7 @@ export class SessionRuntimes {
       JSON.stringify([request.denyMasks?.dirs ?? [], request.denyMasks?.files ?? []]),
       request.unshareNet === true ? "net-none" : "net-inherit",
       JSON.stringify(request.readonlySubpaths ?? []),
+      JSON.stringify(request.allowDevices ?? []),
       request.sessionLimits === undefined
         ? ""
         : JSON.stringify([
@@ -424,6 +427,7 @@ export class SessionRuntimes {
           denyMasks: request.denyMasks,
           unshareNet: request.unshareNet,
           readonlySubpaths: request.readonlySubpaths,
+          allowDevices: request.allowDevices,
         },
       ));
     }

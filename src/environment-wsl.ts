@@ -15,6 +15,7 @@ import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 import { validateDenyReadsConfig } from "./deny-reads.js";
+import { validateAllowDevicesConfig } from "./allowed-devices.js";
 import { registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport } from "./environment-wsl-core.js";
@@ -63,6 +64,7 @@ export function apply(ctx: Context, config: WslEnvironmentConfig): void {
     throw new Error("environment-wsl: `distro` must be set to a non-empty WSL distro name (use environment-wsl-config for automatic distro discovery).");
   }
   validateDenyReadsConfig(config.denyReads);
+  validateAllowDevicesConfig(config.allowDevices);
   validateWritableRootsConfig(config.writableRoots);
   validateWritableRootsByDistroConfig(config.writableRootsByDistro);
   const execHosts = ctx.get("execHosts") as ExecHostRegistry | undefined;
@@ -74,6 +76,7 @@ export function apply(ctx: Context, config: WslEnvironmentConfig): void {
     distro,
     cwd: config.cwd.trim() || undefined,
     workspaceRoot: config.workspaceRoot.trim() || undefined,
+    onDiagnostic: (message: string) => ctx.logger?.warn?.(message),
     ...buildWslEnvironmentTransportOptions(config),
   });
   const confined = config.sandbox && config.sandboxMode !== "danger-full-access";

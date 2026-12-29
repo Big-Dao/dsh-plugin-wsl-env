@@ -23,6 +23,34 @@ archive for its decade.
 
 ## [Unreleased]
 
+## [0.45.1] - 2026-12-29
+
+This patch release adds the Layer B outer daemon sandbox control in
+`Settings → WSL Environment`, aligns prompt/doctor diagnostics and bilingual docs
+with outer `bwrap` constraints (#187), and hardens changelog/market release
+automation.
+
+### Added
+
+- **Layer B outer daemon sandbox control (`execHostSandboxMode`) in `Settings → WSL Environment` (#187).** `policy-core` and `policy-config` now read and persist `environment-wsl-config.sandboxMode` (`workspace-write` / `read-only` / `danger-full-access`, keeping `daemonRuntime: electron` intact and handling manual `sandbox: false` / explicit `sandbox: true` overrides cleanly). The Policy Card (`client/policy-card.js`, `client/catalogs.js`) exposes a dedicated outer daemon sandbox selector with inline host-risk warnings and a confirmation bar before applying changes.
+- **Outer `bwrap` diagnostics and kernel-primitive parity tests.** `wsl_doctor`'s `environment.confined` and `environment.unconfined` findings (`src/environment-watch.ts`) now explicitly document outer `bwrap` limits (`/dev/kvm`, GPU device nodes, `NoNewPrivs` blocking `sudo`, non-`$HOME` paths) and point to `Settings → WSL Environment`, backed by kernel-primitive parity tests in `test/bwrap-security.test.mjs` (`NoNewPrivs` and host `/dev/*` visibility inside vs. outside `bwrap`) and `wslEnvironmentPolicy` ↔ `policyText` parity assertions in `test/environment-wsl.test.mjs`.
+
+### Changed
+
+- **Honest Layer B `danger-full-access` prompt reporting and bilingual documentation (#187).** `environment-wsl-config` exposes `sandboxMode` and `confined` on `wslEnvironmentPolicy`; `cwd-prompt` now reports active outer `bwrap` restrictions (`/dev/kvm`, GPU nodes, `NoNewPrivs` blocking `sudo`, read-only outside `$HOME`, `enforcement: "partial"`) instead of claiming no WSL file fence is applied. Bilingual `README`, `LIMITATIONS`, and `CONFIGURATION` (including the full `environment-wsl-config` / `environment-wsl` key table) are aligned.
+- **Changelog archiving, listing declarations, Git LFS, and market pages deployment.** Archived changelog releases older than the three most recent minor lines under `docs/changelog/` (#186); added the DSH Plugin listing declaration and CLI install command (#184, #185); moved shipped native agent binaries to Git LFS and marked compiled outputs as generated in `.gitattributes` (`90b332d3`); added a least-privilege `market-pages-deploy` job to `.github/workflows/release.yml` so GitHub Pages deploys automatically after `market-index-commit` pushes (#183).
+
+### Fixed
+
+- **Policy-core fallback branch coverage and archived-changelog e2e lookup.** Covered `clonePolicy(undefined)` and non-array `writableRootsByDistro` defaults in `test/policy-config.test.mjs` (`2766e59c`), and updated e2e tests to search migration notes across the shipped changelog archive set (#188).
+
+### Verification
+
+- Local gates passed on 2026-12-29: `pnpm test` (847/847 passed, 0 failed, 0 skipped), `pnpm run test:coverage` (119 of 116 shipped modules measured plus 4 allowlisted, all clear 85/70/60 per-module floors; overall 92.77% lines / 85.97% branches / 88.68% functions), `pnpm run test:browser` (57/57 passed; client coverage 19 files, 94.1% lines / 88.7% functions), `pnpm run check:preset-release` (matched `@deepseek-ai/dsh-web-app@0.4.0-rc.1`, 57 module rows resolvable), and `pnpm run probe:sandbox` (43/43 expectations held).
+- Hosted gates passed on `3e694ee4`: `CI` run `52432434859` (19/19 non-skipped jobs green, 1 skipped) and `Cloud Desktop WSL Gate` run `52432434587` (`Windows Desktop Harness and WSL plugin` green in 11m36s).
+- Manual Windows DSH Desktop end-to-end verification (`session-9707a99e`): switching the Policy Card Layer B outer sandbox to `danger-full-access` removed outer `bwrap` (`NoNewPrivs: 0`, `/dev/kvm` visible on daemon) while keeping ordinary `workspace-write` commands confined by upstream inner `bwrap`, and single-call `danger-full-access` escalation restored `/dev/kvm` and normal `sudo`.
+- Local manual closed-app Desktop probe suite (`test/probe/run-all-when-closed.sh --include-fs`) was not run separately on this workstation; hosted `Cloud Desktop WSL Gate` run `52432434587` exercised the Windows Desktop + WSL closed-app probe suite.
+
 ## [0.45.0] - 2026-12-28
 
 This minor release adds the Layer B `ctx.worktrees` service bridge, moves the WSL

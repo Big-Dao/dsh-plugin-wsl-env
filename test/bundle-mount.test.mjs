@@ -68,6 +68,7 @@ const EXPECTED_ROWS = [
   "dsh-plugin-wsl-env/workspace-migration",
   "dsh-plugin-wsl-env/workspace-migration-route",
   "dsh-plugin-wsl-env/wsl-doctor-command",
+  "dsh-plugin-wsl-env/wsl-host-skills",
   "dsh-plugin-wsl-env/worktree-grants",
 ];
 

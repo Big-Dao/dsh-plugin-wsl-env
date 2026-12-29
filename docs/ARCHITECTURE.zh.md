@@ -44,6 +44,7 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 | `dsh-plugin-wsl-env/preset-meta` | `wsl-preset-meta` | [`lib/preset-meta.js`](../lib/preset-meta.js) | 本地化两个 WSL preset 的随包显示文案：非中文界面把 `preset-wsl` / `preset-wsl-exec-host` 的随包中文名称与描述显示为英文，操作者自定义的元数据保持原样；语言切换时通过 `settings/document-updated` 触发客户端重读 roster。 |
 | `dsh-plugin-wsl-env/shell-env` | `wsl-shell-env` | [`lib/shell-env.js`](../lib/shell-env.js) | 向受管 `DSH_*` 命名空间注入 `DSH_WSL_DISTRO`、`DSH_WSL_SHELL`、`DSH_WSL_HOME` 与 `DSH_WSL_PORTS`，并按工作区确定目标发行版（默认及固定发行版信息在挂载时探测，其余发行版在相应会话创建时按需预热）。端口列表为各活跃发行版的快照，按 `portsRefreshMs`（默认 10000 ms）周期刷新，刚启动的监听端口可能存在短暂延迟。 |
 | `dsh-plugin-wsl-env/preflight` | `wsl-preflight` | [`lib/preflight.js`](../lib/preflight.js) | 在会话启动时运行环境检查——若 `startup: true`（默认开启），也会在插件加载时运行一次——将 doctor 检查结果作为非阻断警告输出。 |
+| `dsh-plugin-wsl-env/wsl-host-skills` | `wsl-host-user-skills` | [`lib/wsl-host-skills.js`](../lib/wsl-host-skills.js) | 注册 `ctx.skills` 提供者，把 Windows 宿主用户 skill（`~/.dsh/skills`、`~/.agents/skills`）暴露给 Layer B 的 WSL 唯一机器查找：发现与解析委托真实上游文件系统提供者，再把候选改标为 WSL 执行宿主 handle 与 `/mnt/<盘符>/…` 路径。标准、可切换主机与非 WSL 查找不受影响。 |
 | `dsh-plugin-wsl-env/worktree-grants` | `wsl-worktree-grants` | [`lib/worktree-grants.js`](../lib/worktree-grants.js) | 为 WSL 会话中的 Git linked worktree 授权共享 Git 目录写入权限：对应上游 `sandbox-policy-git` 在发行版侧的实现（上游受 `win32` 平台判断限制跳过宿主执行，而本插件的发行版 bwrap 支持登记额外可写根）。通过 `ctx.sandboxPolicy.registerWritableRoot` 注册并随会话生命周期同步释放；该机制仅作权限建议，不阻断命令运行。 |
 | `dsh-plugin-wsl-env/update-check` | `wsl-update-check` | [`lib/update-check.js`](../lib/update-check.js) | 大约每日一次通过宿主 `pluginManager` 查询是否存在新稳定版，并将提示写入 `DSH_WSL_PLUGIN_UPDATE`；插件自身不直接发起网络抓取。 |
 | `dsh-plugin-wsl-env/plugin-update` | `wsl-plugin-update` | [`lib/plugin-update.js`](../lib/plugin-update.js) | 「设置 → WSL 环境」页面版本与升级接口（`GET`/`POST /api/wsl-env/plugin-update`）：经由宿主 `pluginManager` 的 `listVersions` 查询已安装/运行中版本与最新稳定版并按 `cacheMs` 缓存；仅在用户显式点击升级触发 `POST` 时才调用 `updateBundle`，并回报宿主的重启、回滚或拒绝状态。 |
@@ -75,7 +76,7 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 | `subprocess-wsl` | 位于应用层（组合根平面），禁用内置 `subprocess` 行 | 会话上下文无法传递至终端控制器（见下文） |
 | `workspace-files` | 保留宿主内置行不替换 | 其客户端半边提供侧边栏预览所需的浏览器 `file` 资源服务；后端通过经路由的根文件系统读取 WSL 路径 |
 | `fs-routing` | 位于应用层，禁用内置 `fs-sandbox` 行 | 根平面 `ctx.fs` 无会话归属，且内置写围栏在根平面无调用方 |
-| `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preset-meta`、`wsl-preflight`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-session-modes`、`wsl-session-modes-route`、`wsl-env-client-host` | 位于应用层 | 服务职责跨越单一 preset 边界：`shell-env` 按会话工作区动态解析环境变量，而提示、诊断与面板入口在无活跃会话时也必须可用 |
+| `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preset-meta`、`wsl-preflight`、`wsl-host-skills`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-session-modes`、`wsl-session-modes-route`、`wsl-env-client-host` | 位于应用层 | 服务职责跨越单一 preset 边界：`shell-env` 按会话工作区动态解析环境变量，而提示、诊断与面板入口在无活跃会话时也必须可用 |
 | `wsl-doctor-tool` | 位于 `preset-wsl` 内（面向模型） | 工具面随 preset 切换：Windows 目录会话继续保留宿主内置工具集 |
 
 `wsl-session-modes` 与 `wsl-session-modes-route` 同样位于应用层：修复 seam 需要包装宿主 `sessionController.agents`，模式快照与路由要跨全部工作区和会话回答，不依赖 preset 隔离域；修复最终以 `agent-preset/selected` 事件生效。
@@ -465,6 +466,7 @@ src/wsl-doctor-command.ts    the `/wsl-doctor` UI command row (spawns the
                              standalone doctor CLI)
 src/wsl-doctor-tool.ts       the `wsl_doctor` model tool row (in-process diagnosis)
 src/wsl-filesystem.ts        WslFileSystem (ctx.fs)
+src/wsl-host-skills.ts       Windows-host user skills for Layer B WSL-only lookups
 src/wsl-shell.ts             WslShellExecutor (ctx.shell)
 src/wsl.ts                   wsl.exe interop primitives (no DSH imports)
 src/yaml-scan.ts             read-only YAML AST row scanners shared by the

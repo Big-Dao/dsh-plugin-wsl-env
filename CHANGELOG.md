@@ -23,6 +23,10 @@ archive for its decade.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Layer B sessions now discover Windows-host user skills (`~/.dsh/skills`, `~/.agents/skills`).** A WSL-only-machine skill lookup previously read user roots from the distro home, which a desktop install does not populate, so every user skill silently vanished from the catalog. New global row `wsl-host-skills` (`src/wsl-host-skills.ts`) registers an additional `ctx.skills` provider only for WSL-only-machine lookups: it delegates discovery and parsing to the real upstream `FileSystemSkillProvider` over the Windows host user directories, then relabels each candidate with the WSL execution-host handle and `/mnt/<drive>/…` path. Standard, switchable and non-WSL lookups are untouched. Added `test/wsl-host-skills.test.mjs`.
+
 ## [0.47.0] - 2026-12-29
 
 This minor release runs confined write residents on the native Rust agent by default (with automatic shell fallback), enforces `denyReads` and `socketIsolation` on Layer B LSP, replaces per-watch polling with a multiplexed in-distro `fs.watch` event hub, batches remote turn snapshots, and adds one-click Electron download retry with mirror hints and Policy Card management of `allowDevices`.

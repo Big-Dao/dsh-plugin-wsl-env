@@ -6,6 +6,14 @@ export interface ExecHostSandboxGrantsOptions {
     readonly resolveConfiguredRoots?: (distro: string, signal?: AbortSignal) => Promise<readonly string[]>;
     /** Resolve a linked worktree's shared `.git` directory (Linux-absolute). */
     readonly resolveWorktreeRoot?: (distro: string, workspaceRoot: string, signal?: AbortSignal) => Promise<string | undefined>;
+    /** Ensure a registered non-`$HOME` workspace is bound into the outer daemon before running (#189). */
+    readonly ensureOuterWorkspaceRoot?: (request: {
+        readonly handle: string;
+        readonly distro: string;
+        readonly workspaceRoot: string;
+        readonly inFlightRuns: number;
+        readonly signal?: AbortSignal | undefined;
+    }) => Promise<void>;
     /** Cache TTL for linked-worktree discovery per `(distro, workspaceRoot)`. */
     readonly worktreeTtlMs?: number;
     /** Clock seam for tests. */

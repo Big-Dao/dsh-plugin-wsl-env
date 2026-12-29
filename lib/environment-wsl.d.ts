@@ -40,6 +40,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     writableRoots: z<string[], string[], "defined">;
     writableRootsByDistro: z<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
+    remoteWorkspaceStore: z<string, string, "defined">;
     allowDevices: z<"kvm"[], "kvm"[], "defined">;
     autoInstallSystemLibs: z<boolean, boolean, "defined">;
     daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;
@@ -72,6 +73,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     writableRoots: z<string[], string[], "defined">;
     writableRootsByDistro: z<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
+    remoteWorkspaceStore: z<string, string, "defined">;
     allowDevices: z<"kvm"[], "kvm"[], "defined">;
     autoInstallSystemLibs: z<boolean, boolean, "defined">;
     daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;

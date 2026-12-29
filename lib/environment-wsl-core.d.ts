@@ -16,7 +16,7 @@
  * @module dsh-plugin-wsl-env/environment-wsl-core
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import type { ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
+import type { ExecHostChannel, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import { type AllowedDeviceName, type BwrapDenyMasks } from "./bwrap.js";
 import { type SessionLimits } from "./session-scope.js";
 import { type SocketIsolation } from "./socket-isolation.js";
@@ -614,6 +614,21 @@ export interface WslEnvironmentTransportOptions {
     probeSockets?: (argv: string[]) => Promise<string>;
     /** Override allowDevices probe runner (tests). */
     probeAllowDevices?: (argv: string[]) => Promise<string>;
+    /** Official remote-workspace placeholder store; only scanned when defined (never reads host `~/.dsh` in unit tests). */
+    remoteWorkspaceStore?: string;
+    /** Override registered Layer B workspace discovery (tests). */
+    discoverRegisteredWorkspaces?: (signal?: AbortSignal) => Promise<readonly string[]>;
+    /** Override physical-directory filter probe for auto-discovered Layer B workspaces (tests). */
+    probeAutoWorkspaceRoots?: (argv: string[]) => Promise<string>;
+    /** Notified whenever a daemon channel opens so the owner can track live bound roots and idle-recycle (#189). */
+    onChannelOpen?: (info: {
+        readonly channel: ExecHostChannel;
+        readonly distro: string;
+        readonly confined: boolean;
+        readonly sandboxMode: string;
+        readonly workspaceRoot: string;
+        readonly boundRoots: readonly string[];
+    }) => void;
     /** Override denyReads physical probe runner (tests). */
     probeDenyReads?: (argv: string[]) => Promise<string>;
     /** Override distro home resolution (tests). */

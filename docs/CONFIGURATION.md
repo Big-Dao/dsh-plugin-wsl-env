@@ -174,6 +174,7 @@ Layer B `environment-wsl-config` (auto-discovers installed WSL distros) and `env
 | `writableRoots` | `[]` | Extra writable directories for the outer `bwrap` and `execHosts.define()` (synced with `wsl-shell` / `wsl-fs` / `sandbox-wsl`). |
 | `writableRootsByDistro` | `{}` | Per-distro overrides of `writableRoots` (an empty list grants nothing extra in that distro). |
 | `readonlySubpaths` | `[]` | Physical Linux subpaths inside the workspace or writable roots re-bound read-only with `--ro-bind` under `workspace-write`. |
+| `remoteWorkspaceStore` | `''` | Official remote-workspace placeholder store path (empty selects the default store); outer `bwrap` auto-binds registered Layer B workspaces outside `$HOME` after verifying each is a physical non-symlink directory (missing, symlinked, or `denyReads`-conflicting entries skip non-fatally with a warning, and newly registered workspaces recycle an idle daemon automatically). |
 | `allowDevices` | `[]` | Optional device passthrough allowlist; accepts only `["kvm"]` today (mapped to the distro's physical `/dev/kvm` character device) and is off by default; the Policy Card does not manage this key. Before binding, the node is verified inside the distro as an existing, non-symlink character device; only then is `--dev-bind /dev/kvm /dev/kvm` appended after `--dev /dev`. A missing, symlinked or non-character node is skipped with a diagnostic log line and never fails the daemon. In Layer B the upstream inner `bwrap` still applies its hard-coded `--dev /dev` to `workspace-write` / `read-only` sessions, so the outer passthrough is visible only to `danger-full-access` sessions; exposing a device node increases the kernel attack surface reachable by the confined process, and `enforcement` stays `partial`. |
 | `denyReads` | `[]` | Sensitive distro paths masked by the outer `bwrap` (applies to Layer B only while the outer layer is active). |
 | `socketIsolation` | `off` | Socket masking stance in the outer `bwrap`: `off`, `session-bus`, or `strict` (applies to Layer B only while the outer layer is active). |
@@ -1022,7 +1023,11 @@ Under the default Layer B mode, `environment-wsl-config` adds an outer `bwrap`
 around the shared daemon (`sandboxMode: workspace-write` by default). Even when
 a single session switches to `danger-full-access`, that outer `bwrap` still
 hides `/dev/kvm` and GPU device nodes, blocks `sudo` via `NoNewPrivs`, and
-leaves paths outside `$HOME` read-only. If only `/dev/kvm` is needed while
+leaves unbound paths read-only (registered Layer B workspaces outside `$HOME`
+that verify as physical non-symlink directories are auto-bound into the outer
+`bwrap`, recycling an idle daemon when newly added; unregistered paths remain
+read-only unless listed in `writableRoots` or the outer layer is disabled). If
+only `/dev/kvm` is needed while
 keeping the outer `bwrap` fence, set `allowDevices: ["kvm"]` on
 `environment-wsl-config` instead (visible only to `danger-full-access`
 sessions); to remove the outer layer in Layer B,

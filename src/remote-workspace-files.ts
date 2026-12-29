@@ -10,14 +10,16 @@
  * @module dsh-plugin-wsl-env/remote-workspace-files
  */
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { readFile, realpath } from "node:fs/promises";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 import { resolveDshHome } from "./state-io.js";
 import { resolveWslWorkspaceFilePath, WslRemoteWorkspaceFiles } from "./exec-host-files.js";
 import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
+import { normalizeLinuxPath } from "./paths.js";
+import { distroFromWslHandle } from "./remote-terminal.js";
 
 const ID_RE = /^[0-9a-f]{16}$/u;
 
@@ -254,6 +256,99 @@ export function mapRemoteWorkspaceLocalPathSync(store: string, localPath: string
     readFailed = true;
   }
   return resolveMarkerLocation(candidate, raw, readFailed);
+}
+
+const MARKER_FILE_RE = /^([0-9a-f]{16})\.json$/u;
+
+/** Validate one marker JSON entry against the target distro and existing placeholder dir. */
+function normalizeRegisteredWorkspaceMarker(
+  store: string,
+  id: string,
+  raw: unknown,
+  targetDistroLower: string,
+): string | undefined {
+  let marker: RemoteWorkspaceMarker;
+  try {
+    marker = parseMarker(raw);
+  } catch {
+    return undefined;
+  }
+  if (distroFromWslHandle(marker.host).toLowerCase() !== targetDistroLower) return undefined;
+  if (!existsSync(join(store, id, marker.directory))) return undefined;
+  const normalized = normalizeLinuxPath(marker.cwd);
+  if (!normalized.startsWith("/") || normalized === "/") return undefined;
+  return normalized;
+}
+
+/**
+ * List normalized Linux paths for all registered Layer B workspaces belonging
+ * to `distro` whose placeholder directories exist on disk (#189). Malformed
+ * markers, non-WSL handles, `/` roots, and missing stores are skipped cleanly.
+ *
+ * @param store - absolute remote-workspace placeholder store.
+ * @param distro - target WSL distro name (matched case-insensitively).
+ * @returns deduplicated Linux paths sorted shortest-first.
+ */
+export async function listRegisteredWslWorkspaces(store: string, distro: string): Promise<string[]> {
+  const target = distro.trim().toLowerCase();
+  const root = store.trim();
+  if (target.length === 0 || root.length === 0) return [];
+  let entries: string[];
+  try {
+    entries = await readdir(root);
+  } catch {
+    return [];
+  }
+  const paths = new Set<string>();
+  for (const name of entries) {
+    const match = MARKER_FILE_RE.exec(name);
+    if (match === null) continue;
+    const id = match[1] ?? "";
+    let raw: unknown;
+    try {
+      raw = JSON.parse(await readFile(join(root, name), "utf8"));
+    } catch {
+      continue;
+    }
+    const normalized = normalizeRegisteredWorkspaceMarker(root, id, raw, target);
+    if (normalized !== undefined) paths.add(normalized);
+  }
+  return [...paths].sort((a, b) => a.length - b.length || a.localeCompare(b));
+}
+
+/**
+ * Synchronous counterpart of {@link listRegisteredWslWorkspaces} for advisory
+ * doctor checks.
+ *
+ * @param store - absolute remote-workspace placeholder store.
+ * @param distro - target WSL distro name (matched case-insensitively).
+ * @returns deduplicated Linux paths sorted shortest-first.
+ */
+export function listRegisteredWslWorkspacesSync(store: string, distro: string): string[] {
+  const target = distro.trim().toLowerCase();
+  const root = store.trim();
+  if (target.length === 0 || root.length === 0) return [];
+  let entries: string[];
+  try {
+    entries = readdirSync(root);
+  } catch {
+    return [];
+  }
+  const paths = new Set<string>();
+  for (const name of entries) {
+    const match = MARKER_FILE_RE.exec(name);
+    if (match === null) continue;
+    const id = match[1] ?? "";
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(join(root, name), "utf8"));
+    } catch {
+      continue;
+    }
+    const normalized = normalizeRegisteredWorkspaceMarker(root, id, raw, target);
+    if (normalized !== undefined) paths.add(normalized);
+  }
+  return [...paths].sort((a, b) => a.length - b.length || a.localeCompare(b));
 }
 
 /**

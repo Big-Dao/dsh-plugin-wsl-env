@@ -40,6 +40,8 @@ export interface WslEnvironmentSharedConfig {
   writableRootsByDistro?: Record<string, string[]>;
   /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
   readonlySubpaths: string[];
+  /** Official remote-workspace placeholder store used to auto-bind registered non-`$HOME` workspaces (#189). */
+  remoteWorkspaceStore: string;
   /**
    * Physical device nodes passed through to the confined daemon profile, from
    * the fixed allowlist (`"kvm"` only for now). Default empty: no device is
@@ -100,6 +102,8 @@ export const WSL_ENVIRONMENT_SHARED_SCHEMA = {
    */
   writableRootsByDistro: z.dict(z.array(z.string())).default({}) as unknown as Schema<Record<string, string[]>>,
   readonlySubpaths: z.array(z.string()).default([]),
+  /** Official remote-workspace placeholder store; empty uses the default store (#189). */
+  remoteWorkspaceStore: z.string().default(""),
   /**
    * Device passthrough allowlist: `"kvm"` passes the distro's physical
    * `/dev/kvm` character device into the confined daemon profile (`--dev-bind`
@@ -143,6 +147,7 @@ export function buildWslEnvironmentTransportOptions(
     writableRoots: config.writableRoots,
     writableRootsByDistro: config.writableRootsByDistro,
     readonlySubpaths: config.readonlySubpaths,
+    remoteWorkspaceStore: config.remoteWorkspaceStore,
     allowDevices: config.allowDevices,
     autoInstallSystemLibs: config.autoInstallSystemLibs === true,
     daemonRuntime: config.daemonRuntime,

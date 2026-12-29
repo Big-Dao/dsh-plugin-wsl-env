@@ -145,6 +145,7 @@ Layer B 的 `environment-wsl-config`（自动发现全部已安装 WSL 发行版
 | `writableRoots` | `[]` | 外层 `bwrap` 与 `execHosts.define()` 额外授权的可写目录（与 `wsl-shell` / `wsl-fs` / `sandbox-wsl` 同步）。 |
 | `writableRootsByDistro` | `{}` | 按发行版覆盖 `writableRoots`（空列表表示该发行版不额外授权）。 |
 | `readonlySubpaths` | `[]` | 在 `workspace-write` 下位于工作区或可写根内、重新以 `--ro-bind` 设为只读的物理 Linux 子路径。 |
+| `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径（空值使用默认位置）；外层 `bwrap` 启动时会据此自动绑定位于 `$HOME` 之外、已注册且通过物理非符号链接校验的 Layer B 工作区（缺失、软链或与 `denyReads` 冲突的条目只跳过并打日志，新增外部工作区会在守护进程空闲时自动回收重启）。 |
 | `allowDevices` | `[]` | 可选设备透传白名单，目前只接受 `["kvm"]`（映射到发行版物理 `/dev/kvm` 字符设备），默认关闭；策略卡不管理此键。挂载前在发行版内校验目标存在、不是符号链接且为字符设备，校验通过才在 `--dev /dev` 后追加 `--dev-bind /dev/kvm /dev/kvm`；缺失、软链或非字符设备只跳过并向日志输出诊断，不会让守护进程启动失败。Layer B 下上游内层 `bwrap` 仍对 `workspace-write` / `read-only` 会话套硬编码 `--dev /dev`，因此外层透传只对 `danger-full-access` 会话可见；开放设备节点会增加受限进程可触达的内核攻击面，`enforcement` 仍为 `partial`。 |
 | `denyReads` | `[]` | 在外层 `bwrap` 中遮蔽的发行版敏感路径（仅外层开启时作用于 Layer B）。 |
 | `socketIsolation` | `off` | 外层 `bwrap` 的 socket 遮蔽档位：`off`、`session-bus` 或 `strict`（仅外层开启时作用于 Layer B）。 |
@@ -723,7 +724,7 @@ profile 不使用会话 runtime 时，设置 `sessionSandbox: false`。
 退出——三行均为 `sandbox: false` 且 `sessionSandbox: false`——doctor
 仍会以**警告**点名无约束状态并跳过围栏冒烟；该选择退出永不阻断裁决。
 
-在默认 Layer B 下，`environment-wsl-config` 另有一层包住共享守护进程的外层 `bwrap`（默认 `sandboxMode: workspace-write`）。即使单个会话切到 `danger-full-access`，外层 `bwrap` 仍会屏蔽 `/dev/kvm` 与 GPU 设备节点、以 `NoNewPrivs` 阻断 `sudo` 并让 `$HOME` 外目录保持只读。若仅需 `/dev/kvm` 且希望保留外层围栏，可在 `environment-wsl-config` 中改配 `allowDevices: ["kvm"]`（仅对 `danger-full-access` 会话可见）；如需整体放开外层，请在 **设置 → WSL 环境** 策略卡调整「Layer B 守护进程外层沙箱」，或在 `cordis.patch.yml` 中按 [`environment-wsl-config`](#environment-wsl-config--environment-wsl) 小节设置 `sandboxMode: danger-full-access`（须保留 `daemonRuntime: electron`）；关闭外层后，普通受限会话仍受上游守护进程内层 `bwrap` 保护，但外层独有加固项（`denyReads`、`socketIsolation`、`interopVisibility` 遮蔽、`networkIsolation` 隔离）不再作用于 Layer B，`doctor` 会提示 `environment.unconfined`。
+在默认 Layer B 下，`environment-wsl-config` 另有一层包住共享守护进程的外层 `bwrap`（默认 `sandboxMode: workspace-write`）。即使单个会话切到 `danger-full-access`，外层 `bwrap` 仍会屏蔽 `/dev/kvm` 与 GPU 设备节点、以 `NoNewPrivs` 阻断 `sudo` 并让未绑定路径保持只读（已注册且校验为物理非符号链接目录的 `$HOME` 外 Layer B 工作区会自动绑定进外层 `bwrap`，并在空闲时自动回收重启；未注册路径仍保持只读，除非加入 `writableRoots` 或关闭外层）。若仅需 `/dev/kvm` 且希望保留外层围栏，可在 `environment-wsl-config` 中改配 `allowDevices: ["kvm"]`（仅对 `danger-full-access` 会话可见）；如需整体放开外层，请在 **设置 → WSL 环境** 策略卡调整「Layer B 守护进程外层沙箱」，或在 `cordis.patch.yml` 中按 [`environment-wsl-config`](#environment-wsl-config--environment-wsl) 小节设置 `sandboxMode: danger-full-access`（须保留 `daemonRuntime: electron`）；关闭外层后，普通受限会话仍受上游守护进程内层 `bwrap` 保护，但外层独有加固项（`denyReads`、`socketIsolation`、`interopVisibility` 遮蔽、`networkIsolation` 隔离）不再作用于 Layer B，`doctor` 会提示 `environment.unconfined`。
 
 ### 消息语言
 

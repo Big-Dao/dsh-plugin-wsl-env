@@ -44,6 +44,14 @@ export interface ExecHostSandboxGrantsOptions {
   readonly resolveConfiguredRoots?: (distro: string, signal?: AbortSignal) => Promise<readonly string[]>;
   /** Resolve a linked worktree's shared `.git` directory (Linux-absolute). */
   readonly resolveWorktreeRoot?: (distro: string, workspaceRoot: string, signal?: AbortSignal) => Promise<string | undefined>;
+  /** Ensure a registered non-`$HOME` workspace is bound into the outer daemon before running (#189). */
+  readonly ensureOuterWorkspaceRoot?: (request: {
+    readonly handle: string;
+    readonly distro: string;
+    readonly workspaceRoot: string;
+    readonly inFlightRuns: number;
+    readonly signal?: AbortSignal | undefined;
+  }) => Promise<void>;
   /** Cache TTL for linked-worktree discovery per `(distro, workspaceRoot)`. */
   readonly worktreeTtlMs?: number;
   /** Clock seam for tests. */
@@ -83,9 +91,11 @@ export function installExecHostSandboxGrants(
   const resolveDistro = options.resolveDistro ?? defaultResolveDistro;
   const resolveConfiguredRoots = options.resolveConfiguredRoots ?? configuredWritableRootsForDistro;
   const resolveWorktreeRoot = options.resolveWorktreeRoot;
+  const ensureOuterWorkspaceRoot = options.ensureOuterWorkspaceRoot;
   const worktreeTtlMs = options.worktreeTtlMs ?? DEFAULT_WORKTREE_TTL_MS;
   const now = options.now ?? Date.now;
   const worktreeCache = new Map<string, { at: number; root: string | undefined }>();
+  const inFlightByHandle = new Map<string, number>();
 
   const lookupWorktree = async (
     distro: string,
@@ -121,13 +131,44 @@ export function installExecHostSandboxGrants(
       return async function (this: unknown, handle: unknown, fnArgs: unknown, callOptions?: ExecHostCallOptions) {
         const sandbox = callOptions?.sandbox;
         const workspaceRoot = sandbox?.workspaceRoot;
-        if (sandbox?.mode !== "workspace-write" || typeof workspaceRoot !== "string" || !workspaceRoot.startsWith("/")) {
-          return (runner as StackMethod).call(this, handle, fnArgs, callOptions);
-        }
         const handleText = String(handle ?? "");
         const distro = resolveDistro(handleText);
         if (distro === undefined || distro.length === 0) {
           return (runner as StackMethod).call(this, handle, fnArgs, callOptions);
+        }
+        const key = handleText.toLowerCase();
+        const signal = callOptions?.signal;
+        if (ensureOuterWorkspaceRoot !== undefined
+          && (sandbox?.mode === "workspace-write" || sandbox?.mode === "danger-full-access")
+          && typeof workspaceRoot === "string"
+          && workspaceRoot.startsWith("/")) {
+          const inFlightRuns = inFlightByHandle.get(key) ?? 0;
+          try {
+            await ensureOuterWorkspaceRoot({
+              handle: handleText,
+              distro,
+              workspaceRoot: normalizeLinuxPath(workspaceRoot),
+              inFlightRuns,
+              signal,
+            });
+          } catch (error) {
+            if (signal?.aborted === true) throw error;
+            const detail = error instanceof Error ? error.message : String(error);
+            options.logger?.warn?.(`WSL outer workspace-root check failed for ${distro}: ${detail}`);
+          }
+        }
+        const runWithCounter = async (nextCallOptions: ExecHostCallOptions | undefined): Promise<unknown> => {
+          inFlightByHandle.set(key, (inFlightByHandle.get(key) ?? 0) + 1);
+          try {
+            return await (runner as StackMethod).call(this, handle, fnArgs, nextCallOptions);
+          } finally {
+            const left = (inFlightByHandle.get(key) ?? 1) - 1;
+            if (left <= 0) inFlightByHandle.delete(key);
+            else inFlightByHandle.set(key, left);
+          }
+        };
+        if (sandbox?.mode !== "workspace-write" || typeof workspaceRoot !== "string" || !workspaceRoot.startsWith("/")) {
+          return runWithCounter(callOptions);
         }
         const normalizedWorkspace = normalizeLinuxPath(workspaceRoot);
         const existing = Array.isArray(sandbox.additionalWritableRoots)
@@ -142,7 +183,6 @@ export function installExecHostSandboxGrants(
           seen.add(norm);
           merged.push(raw);
         };
-        const signal = callOptions?.signal;
         try {
           for (const root of await resolveConfiguredRoots(distro, signal)) add(root);
         } catch (error) {
@@ -152,9 +192,9 @@ export function installExecHostSandboxGrants(
         }
         add(await lookupWorktree(distro, normalizedWorkspace, signal));
         if (merged.length === existing.length) {
-          return (runner as StackMethod).call(this, handle, fnArgs, callOptions);
+          return runWithCounter(callOptions);
         }
-        return (runner as StackMethod).call(this, handle, fnArgs, {
+        return runWithCounter({
           ...callOptions,
           sandbox: {
             ...sandbox,

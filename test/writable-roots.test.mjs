@@ -5,12 +5,13 @@
  *   node test/writable-roots.test.mjs
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxInvalidRootError } from "@deepseek-ai/dsh-sandbox";
 import { effectiveWritableRoots, normalizePolicyWritableRoots } from "../lib/provider-common.js";
-import { WritableRootError, ensureWritableRoots, resetWritableRootsChecks, resolveWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsCheckArgv, writableRootsForDistro } from "../lib/writable-roots.js";
+import { WritableRootError, deNestExternalRoots, ensureWritableRoots, filterPhysicalWritableDirs, filterPhysicalWritableDirsArgv, resetWritableRootsChecks, resolveWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig, writableRootsCheckArgv, writableRootsForDistro } from "../lib/writable-roots.js";
 
 const HOME = "/home/andy";
 const WORKSPACE = "/home/andy/proj";
@@ -336,4 +337,77 @@ await check("writableRootsByDistro validates keys and entries at boot", () => {
   validateWritableRootsByDistroConfig({ ubuntu: ["~/.npm"], "Debian-12": [] });
   assert.throws(() => validateWritableRootsByDistroConfig({ "bad name": ["~/.npm"] }), /distro name/u);
   assert.throws(() => validateWritableRootsByDistroConfig({ ubuntu: ["relative"] }), /absolute Linux path/u);
+});
+
+await check("deNestExternalRoots and filterPhysicalWritableDirs handle non-fatal filtering, cancellation, and real sh execution (#189)", async () => {
+  assert.deepEqual(
+    deNestExternalRoots(
+      ["/home/andy/proj", "/tmp/x", "/", "relative", "/opt/repo", "/opt/repo/sub", "/srv/app", "/opt/repo"],
+      ["/home/andy", "/tmp", "/var/tmp", "/dev/shm"],
+    ),
+    ["/srv/app", "/opt/repo"],
+  );
+  const noDistro = filterPhysicalWritableDirsArgv("wsl.exe", "", ["/opt/repo"]);
+  assert.deepEqual(noDistro.slice(0, 4), ["wsl.exe", "--exec", "sh", "-c"]);
+  assert.equal(noDistro.includes("-d"), false);
+
+  /** @type {Array<{ root: string, reason: string, target?: string }>} */
+  const skipped = [];
+  const ok = await filterPhysicalWritableDirs({
+    wslPath: "wsl.exe",
+    distro: "ubuntu",
+    roots: ["/opt/ok", "/opt/miss", "/opt/link", "/opt/unreadable", "/opt/omitted"],
+    run: async () => "0|ok\n1|missing\n2|symlink|/real/target\n3|unreadable\n",
+    onSkipped: (entry) => {
+      skipped.push(entry);
+      throw new Error("logger boom");
+    },
+  });
+  assert.deepEqual(ok, ["/opt/ok"]);
+  assert.deepEqual(skipped, [
+    { root: "/opt/miss", reason: "missing" },
+    { root: "/opt/link", reason: "symlink", target: "/real/target" },
+    { root: "/opt/unreadable", reason: "unreadable" },
+    { root: "/opt/omitted", reason: "missing" },
+  ]);
+
+  /** @type {string[]} */
+  const failedReasons = [];
+  assert.deepEqual(
+    await filterPhysicalWritableDirs({
+      wslPath: "wsl.exe",
+      distro: "ubuntu",
+      roots: ["/opt/a"],
+      run: async () => { throw new Error("wsl boom"); },
+      onSkipped: (entry) => failedReasons.push(entry.reason),
+    }),
+    [],
+  );
+  assert.deepEqual(failedReasons, ["probe-failed"]);
+
+  const aborted = new AbortController();
+  aborted.abort(new Error("cancelled"));
+  await assert.rejects(
+    () => filterPhysicalWritableDirs({ wslPath: "wsl.exe", distro: "ubuntu", roots: ["/opt/a"], signal: aborted.signal }),
+    /cancelled/u,
+  );
+
+  if (process.platform === "linux") {
+    const dir = mkdtempSync(join(tmpdir(), "dsh-auto-ws-filter-"));
+    const realDir = join(dir, "real");
+    const linkDir = join(dir, "link");
+    const missingDir = join(dir, "missing");
+    mkdirSync(realDir, { recursive: true });
+    symlinkSync(realDir, linkDir);
+    try {
+      const realArgv = filterPhysicalWritableDirsArgv("wsl.exe", "ubuntu", [realDir, linkDir, missingDir]);
+      const res = spawnSync("/bin/sh", ["-c", realArgv[6] ?? "", realArgv[7] ?? "", ...realArgv.slice(8)], { encoding: "utf8" });
+      assert.equal(res.status, 0, res.stderr);
+      assert.match(res.stdout, /^0\|ok$/mu);
+      assert.match(res.stdout, /^1\|symlink\|/mu);
+      assert.match(res.stdout, /^2\|missing$/mu);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });

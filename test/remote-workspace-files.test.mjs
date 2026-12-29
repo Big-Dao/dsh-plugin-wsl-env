@@ -11,7 +11,7 @@ import test from "node:test";
 import { ExecHostError } from "@deepseek-ai/dsh-exec-host";
 import { FsError } from "@deepseek-ai/dsh-fs";
 import { WslRemoteWorkspaceFiles } from "../lib/exec-host-files.js";
-import { mapRemoteWorkspaceLocalPath, mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceFilesRouter, RemoteWorkspaceMarkerError } from "../lib/remote-workspace-files.js";
+import { listRegisteredWslWorkspaces, listRegisteredWslWorkspacesSync, mapRemoteWorkspaceLocalPath, mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceFilesRouter, RemoteWorkspaceMarkerError } from "../lib/remote-workspace-files.js";
 
 const SIGNAL = new AbortController().signal;
 
@@ -359,6 +359,42 @@ test("every remote read failure is normalized to the peer filesystem dialect", a
     const direct = new WslRemoteWorkspaceFiles(/** @type {any} */ (fakeRegistry()), "wsl-ubuntu", "/home/u/project");
     await assert.rejects(() => direct.runCommand([], ".", { signal: SIGNAL }), RangeError);
     await assert.rejects(() => direct.runCommand(["rg", "bad\0arg"], ".", { signal: SIGNAL }), RangeError);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("listRegisteredWslWorkspaces and sync counterpart collect valid distro markers and skip stale or malformed entries", async () => {
+  const f = fixture();
+  try {
+    // Valid external workspace (case-insensitive distro spelling).
+    const extId = "1111111111111111";
+    mkdirSync(join(f.store, extId, "opt-repo"), { recursive: true });
+    writeFileSync(join(f.store, `${extId}.json`), JSON.stringify({ host: "wsl-Ubuntu", cwd: "/opt/repo", directory: "opt-repo" }));
+    // Duplicate of /opt/repo should deduplicate cleanly.
+    const dupId = "2222222222222222";
+    mkdirSync(join(f.store, dupId, "opt-repo"), { recursive: true });
+    writeFileSync(join(f.store, `${dupId}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: "/opt/repo/", directory: "opt-repo" }));
+    // Missing placeholder dir is skipped.
+    writeFileSync(join(f.store, "3333333333333333.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/srv/gone", directory: "gone" }));
+    // Other distro, non-WSL handle, root "/", and corrupt JSON are skipped.
+    const debId = "4444444444444444";
+    mkdirSync(join(f.store, debId, "deb"), { recursive: true });
+    writeFileSync(join(f.store, `${debId}.json`), JSON.stringify({ host: "wsl-debian", cwd: "/opt/deb", directory: "deb" }));
+    const sshId = "5555555555555555";
+    mkdirSync(join(f.store, sshId, "ssh"), { recursive: true });
+    writeFileSync(join(f.store, `${sshId}.json`), JSON.stringify({ host: "ssh-prod", cwd: "/opt/ssh", directory: "ssh" }));
+    const rootId = "6666666666666666";
+    mkdirSync(join(f.store, rootId, "slash"), { recursive: true });
+    writeFileSync(join(f.store, `${rootId}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: "/", directory: "slash" }));
+    writeFileSync(join(f.store, "7777777777777777.json"), "{bad json");
+
+    const expected = ["/opt/repo", "/home/u/project"];
+    assert.deepEqual(await listRegisteredWslWorkspaces(f.store, "ubuntu"), expected);
+    assert.deepEqual(listRegisteredWslWorkspacesSync(f.store, "Ubuntu"), expected);
+    assert.deepEqual(await listRegisteredWslWorkspaces(f.store, "debian"), ["/opt/deb"]);
+    assert.deepEqual(await listRegisteredWslWorkspaces(join(f.root, "missing-store"), "ubuntu"), []);
+    assert.deepEqual(listRegisteredWslWorkspacesSync(join(f.root, "missing-store"), "ubuntu"), []);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

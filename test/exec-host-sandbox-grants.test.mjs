@@ -104,3 +104,53 @@ test("worktree and configured-root probe failures are logged", async () => {
   assert.match(warnings.join("\n"), /worktree boom/u);
   if (dispose !== undefined) dispose();
 });
+
+test("ensureOuterWorkspaceRoot runs for workspace-write and danger-full-access, tracks inFlightRuns, and isolates failures (#189)", async () => {
+  /** @type {Array<{ handle: string, distro: string, workspaceRoot: string, inFlightRuns: number }>} */
+  const seen = [];
+  /** @type {Array<() => void>} */
+  const releases = [];
+  const execHosts = {
+    define: (/** @type {unknown} */ _fn, /** @type {unknown} */ _opts) => async (/** @type {unknown} */ _handle, /** @type {unknown} */ _args, /** @type {any} */ _options) => new Promise((resolve) => {
+      releases.push(() => resolve("ok"));
+    }),
+  };
+  const dispose = installExecHostSandboxGrants(execHosts, {
+    ensureOuterWorkspaceRoot: async (req) => {
+      seen.push({ handle: req.handle, distro: req.distro, workspaceRoot: req.workspaceRoot, inFlightRuns: req.inFlightRuns });
+    },
+  });
+  const run = execHosts.define(() => {}, {});
+
+  const first = run("wsl-ubuntu", {}, { sandbox: { mode: "workspace-write", workspaceRoot: "/opt/repo" } });
+  await new Promise((r) => setImmediate(r));
+  const second = run("wsl-ubuntu", {}, { sandbox: { mode: "danger-full-access", workspaceRoot: "/srv/app" } });
+  await new Promise((r) => setImmediate(r));
+  // read-only and non-WSL handles skip the outer-root hook.
+  const ro = run("wsl-ubuntu", {}, { sandbox: { mode: "read-only", workspaceRoot: "/opt/ro" } });
+  const ssh = run("ssh-prod", {}, { sandbox: { mode: "workspace-write", workspaceRoot: "/opt/ssh" } });
+  await new Promise((r) => setImmediate(r));
+  for (const release of releases) release();
+  await Promise.all([first, second, ro, ssh]);
+  assert.deepEqual(seen, [
+    { handle: "wsl-ubuntu", distro: "ubuntu", workspaceRoot: "/opt/repo", inFlightRuns: 0 },
+    { handle: "wsl-ubuntu", distro: "ubuntu", workspaceRoot: "/srv/app", inFlightRuns: 1 },
+  ]);
+  if (dispose !== undefined) dispose();
+
+  // Failing ensureOuterWorkspaceRoot warns without blocking execution.
+  /** @type {string[]} */
+  const warnings = [];
+  const execHosts2 = {
+    define: (/** @type {unknown} */ _fn, /** @type {unknown} */ _opts) => async (/** @type {unknown} */ _handle, /** @type {unknown} */ _args, /** @type {any} */ _options) => "ran",
+  };
+  const dispose2 = installExecHostSandboxGrants(execHosts2, {
+    logger: { warn: (msg) => warnings.push(msg) },
+    ensureOuterWorkspaceRoot: async () => { throw new Error("recycle boom"); },
+  });
+  const out = await execHosts2.define(() => {}, {})("wsl-ubuntu", {}, { sandbox: { mode: "workspace-write", workspaceRoot: "/opt/repo" } });
+  assert.equal(out, "ran");
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0] ?? "", /recycle boom/u);
+  if (dispose2 !== undefined) dispose2();
+});

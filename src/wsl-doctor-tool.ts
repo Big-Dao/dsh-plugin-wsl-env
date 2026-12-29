@@ -31,7 +31,7 @@ import { t } from "./messages.js";
 import { assertDoctorDistro, doctorReport } from "./doctor-report.js";
 import { environmentSnapshot, mergeEnvironmentReport } from "./environment-watch.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
-import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+import { listRegisteredWslWorkspacesSync, mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { mergeTakeoverReport, takeoverSnapshot } from "./takeover-report.js";
 
 export const name = "wsl-doctor-tool";
@@ -382,7 +382,28 @@ export function execHostOuterWorkspaceWarning(
     const coveredRoots = [normHome, "/tmp", "/var/tmp", "/dev/shm"];
     const envPolicy = ctx.get?.("wslEnvironmentPolicy");
     if (envPolicy !== undefined && envPolicy !== null && typeof envPolicy === "object") {
-      const snap = envPolicy as { writableRoots?: unknown; writableRootsByDistro?: unknown };
+      const snap = envPolicy as {
+        writableRoots?: unknown;
+        writableRootsByDistro?: unknown;
+        boundRootsForDistro?: unknown;
+        remoteWorkspaceStore?: unknown;
+      };
+      if (typeof snap.boundRootsForDistro === "function") {
+        const liveRoots = snap.boundRootsForDistro(distro) as unknown;
+        if (Array.isArray(liveRoots)) {
+          if (liveRoots.some((root) => typeof root === "string" && root.startsWith("/") && isAtOrUnderLinux(normCwd, normalizeLinuxPath(root)))) {
+            return undefined;
+          }
+          // When the live daemon is already running and reports boundRoots,
+          // trust its actual mount table (still allow writableRoots checks below
+          // in case a config edit hasn't been recycled yet).
+        } else if (typeof snap.remoteWorkspaceStore === "string" && snap.remoteWorkspaceStore.length > 0) {
+          const registered = listRegisteredWslWorkspacesSync(snap.remoteWorkspaceStore, distro);
+          if (registered.some((root) => isAtOrUnderLinux(normCwd, normalizeLinuxPath(root)))) {
+            return undefined;
+          }
+        }
+      }
       let effective: unknown[] | undefined;
       if (snap.writableRootsByDistro !== undefined && snap.writableRootsByDistro !== null && typeof snap.writableRootsByDistro === "object") {
         const target = distro.toLowerCase();

@@ -12,12 +12,42 @@
  */
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
-import type { ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
+import type { ExecHostChannel, ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import { type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
 import { defaultDaemonRuntime, type WslEnvironmentSharedConfig } from "./environment-wsl-schema.js";
 export { defaultDaemonRuntime };
 /** Internal Docker Desktop helper distros excluded by default. */
 export declare const DEFAULT_EXCLUDED_DISTROS: readonly ["docker-desktop", "docker-desktop-data"];
+/** Live open daemon record tracked per distro for safe idle recycle (#189). */
+export interface ActiveOuterDaemonRecord {
+    readonly channel: ExecHostChannel;
+    readonly confined: boolean;
+    readonly sandboxMode: string;
+    readonly boundRoots: readonly string[];
+}
+/**
+ * Create the idle-recycle callback invoked by `installExecHostSandboxGrants`
+ * when a Layer B call targets a registered workspace outside the live daemon's
+ * outer `bwrap` mounts (#189). Never interrupts busy daemons (`inFlightRuns > 0`)
+ * and never binds unregistered paths.
+ *
+ * @param options - active-channel map, placeholder store, and optional logger.
+ */
+export declare function createOuterWorkspaceRecycler(options: {
+    readonly activeChannels: ReadonlyMap<string, ActiveOuterDaemonRecord>;
+    readonly remoteWorkspaceStore: string;
+    readonly logger?: {
+        warn?: (message: string) => void;
+    };
+    readonly listWorkspaces?: (store: string, distro: string) => Promise<readonly string[]>;
+    readonly recycleTimeoutMs?: number;
+}): ({ distro, workspaceRoot, inFlightRuns }: {
+    readonly handle: string;
+    readonly distro: string;
+    readonly workspaceRoot: string;
+    readonly inFlightRuns: number;
+    readonly signal?: AbortSignal | undefined;
+}) => Promise<void>;
 /** Configuration schema for {@link apply}. */
 export interface WslEnvironmentDiscoveryConfig extends WslEnvironmentSharedConfig {
     /** Optional allowlist of distro names; empty includes all discovered distros. */
@@ -40,6 +70,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     writableRoots: z<string[], string[], "defined">;
     writableRootsByDistro: z<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
+    remoteWorkspaceStore: z<string, string, "defined">;
     allowDevices: z<"kvm"[], "kvm"[], "defined">;
     autoInstallSystemLibs: z<boolean, boolean, "defined">;
     daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;
@@ -70,6 +101,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     writableRoots: z<string[], string[], "defined">;
     writableRootsByDistro: z<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
+    remoteWorkspaceStore: z<string, string, "defined">;
     allowDevices: z<"kvm"[], "kvm"[], "defined">;
     autoInstallSystemLibs: z<boolean, boolean, "defined">;
     daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;

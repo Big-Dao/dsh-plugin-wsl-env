@@ -13,13 +13,14 @@
 
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
-import type { ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
+import type { ExecHostChannel, ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
 import { validateDenyReadsConfig } from "./deny-reads.js";
 import { validateAllowDevicesConfig } from "./allowed-devices.js";
 import { installExecHostSandboxGrants } from "./exec-host-sandbox-grants.js";
-import { isWorldPathUnder, posixToUnc, uncToPosix } from "./paths.js";
+import { isWorldPathUnder, linuxPathContains, posixToUnc, uncToPosix } from "./paths.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
+import { listRegisteredWslWorkspaces, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { findLinkedWorktreeCommonDir } from "./worktree-grants.js";
 import { configuredWritableRootsForDistro, registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
@@ -36,6 +37,63 @@ export { defaultDaemonRuntime };
 
 /** Internal Docker Desktop helper distros excluded by default. */
 export const DEFAULT_EXCLUDED_DISTROS = INTERNAL_WSL_DISTROS;
+
+/** Live open daemon record tracked per distro for safe idle recycle (#189). */
+export interface ActiveOuterDaemonRecord {
+  readonly channel: ExecHostChannel;
+  readonly confined: boolean;
+  readonly sandboxMode: string;
+  readonly boundRoots: readonly string[];
+}
+
+/**
+ * Create the idle-recycle callback invoked by `installExecHostSandboxGrants`
+ * when a Layer B call targets a registered workspace outside the live daemon's
+ * outer `bwrap` mounts (#189). Never interrupts busy daemons (`inFlightRuns > 0`)
+ * and never binds unregistered paths.
+ *
+ * @param options - active-channel map, placeholder store, and optional logger.
+ */
+export function createOuterWorkspaceRecycler(options: {
+  readonly activeChannels: ReadonlyMap<string, ActiveOuterDaemonRecord>;
+  readonly remoteWorkspaceStore: string;
+  readonly logger?: { warn?: (message: string) => void };
+  readonly listWorkspaces?: (store: string, distro: string) => Promise<readonly string[]>;
+  readonly recycleTimeoutMs?: number;
+}) {
+  const listWorkspaces = options.listWorkspaces ?? listRegisteredWslWorkspaces;
+  const recycleTimeoutMs = options.recycleTimeoutMs ?? 5_000;
+  return async ({ distro, workspaceRoot, inFlightRuns }: {
+    readonly handle: string;
+    readonly distro: string;
+    readonly workspaceRoot: string;
+    readonly inFlightRuns: number;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<void> => {
+    const live = options.activeChannels.get(distro.toLowerCase());
+    if (live === undefined || !live.confined || live.sandboxMode !== "workspace-write") return;
+    if (live.boundRoots.some((root) => linuxPathContains(workspaceRoot, root))) return;
+    const registered = await listWorkspaces(options.remoteWorkspaceStore, distro);
+    if (!registered.some((root) => linuxPathContains(workspaceRoot, root))) return;
+    if (inFlightRuns > 0) {
+      options.logger?.warn?.(
+        `environment-wsl-config: daemon for "${distro}" is busy (${inFlightRuns} active run(s)) and cannot recycle yet to bind workspace "${workspaceRoot}"; retry once idle or restart DSH`,
+      );
+      return;
+    }
+    live.channel.close();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      live.channel.ended.then(() => undefined, () => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, recycleTimeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+    if (timer !== undefined) clearTimeout(timer);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+}
 
 /** Configuration schema for {@link apply}. */
 export interface WslEnvironmentDiscoveryConfig extends WslEnvironmentSharedConfig {
@@ -319,9 +377,16 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
         return undefined;
       }
     };
+    const activeChannels = new Map<string, ActiveOuterDaemonRecord>();
+    const resolvedStore = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
     const disposeSandboxGrants = installExecHostSandboxGrants(execHosts, {
       resolveDistro,
       logger: ctx.logger,
+      ensureOuterWorkspaceRoot: createOuterWorkspaceRecycler({
+        activeChannels,
+        remoteWorkspaceStore: resolvedStore,
+        logger: scope.logger,
+      }),
       resolveWorktreeRoot: async (distro, workspaceRoot, signal) => {
         const fs = scope.get("fs") as FileSystem | undefined;
         if (fs === undefined || typeof fs.resolve !== "function" || typeof fs.lstat !== "function") return undefined;
@@ -348,6 +413,14 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = {
       ...buildWslEnvironmentTransportOptions(config),
       onDiagnostic: (message: string) => scope.logger?.warn?.(message),
+      onChannelOpen: ({ channel, distro, confined: channelConfined, sandboxMode, boundRoots }) => {
+        const key = distro.toLowerCase();
+        const record = { channel, confined: channelConfined, sandboxMode, boundRoots };
+        activeChannels.set(key, record);
+        void channel.ended.finally(() => {
+          if (activeChannels.get(key) === record) activeChannels.delete(key);
+        });
+      },
     };
     scope.provide("wslEnvironmentRuntime", createWslRuntimePreparationService(baseTransport));
     // Read-only policy snapshot other rows (the isolated WSL LSP subprocess
@@ -366,6 +439,8 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
       writableRootsByDistro: Object.fromEntries(
         Object.entries(config.writableRootsByDistro ?? {}).map(([k, v]) => [k, [...v]]),
       ),
+      remoteWorkspaceStore: resolvedStore,
+      boundRootsForDistro: (distro: string) => activeChannels.get(distro.toLowerCase())?.boundRoots,
     });
     const controller = createWslConfigDiscovery({
       execHosts,

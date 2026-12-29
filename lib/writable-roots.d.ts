@@ -164,3 +164,47 @@ export declare function ensureWritableRoots(options: {
 }): Promise<void>;
 /** Test hook: forget the remembered checks. */
 export declare function resetWritableRootsChecks(): void;
+/**
+ * Filter POSIX-absolute candidate roots to those not already covered by
+ * `alreadyWritable` or an earlier kept candidate, dropping `"/"` and
+ * duplicates in deterministic shortest-first order.
+ *
+ * @param candidates - raw POSIX-absolute directory paths.
+ * @param alreadyWritable - directories already writable in the profile.
+ * @returns deduplicated external roots.
+ */
+export declare function deNestExternalRoots(candidates: readonly string[], alreadyWritable: readonly string[]): string[];
+/**
+ * Argv for the non-fatal physical-directory filter used for auto-discovered
+ * Layer B workspaces (#189). Paths pass as positional args (never interpolated).
+ *
+ * @param wslPath - the `wsl.exe` path.
+ * @param distro - target distro name (empty omits `-d`).
+ * @param roots - candidate Linux paths.
+ * @returns host argv running the filter script.
+ */
+export declare function filterPhysicalWritableDirsArgv(wslPath: string, distro: string, roots: readonly string[]): string[];
+/** One skipped auto-discovered workspace root. */
+export interface SkippedPhysicalWritableDir {
+    readonly root: string;
+    readonly reason: "missing" | "unreadable" | "symlink" | "probe-failed";
+    readonly target?: string;
+    readonly detail?: string;
+}
+/**
+ * Verify auto-discovered candidate directories inside the distro without
+ * failing the daemon on stale/missing/symlinked/unreadable entries (#189).
+ * `AbortSignal` cancellations still propagate; throwing `onSkipped` sinks are
+ * isolated.
+ *
+ * @param options - transport, distro, candidate roots, runner seam, cancellation, and skip reporter.
+ * @returns verified physical directory paths safe to pass to `bwrap --bind`.
+ */
+export declare function filterPhysicalWritableDirs(options: {
+    wslPath: string;
+    distro: string;
+    roots: readonly string[];
+    signal?: AbortSignal | undefined;
+    run?: (argv: string[]) => Promise<string>;
+    onSkipped?: (entry: SkippedPhysicalWritableDir) => void;
+}): Promise<string[]>;

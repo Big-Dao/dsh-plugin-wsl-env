@@ -909,6 +909,58 @@ await check("parseDistroHomeFromReport and execHostOuterWorkspaceWarning flag co
   } finally {
     unmark();
   }
+
+  // boundRootsForDistro and remoteWorkspaceStore suppress false warnings for auto-bound workspaces (#189).
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const store = mkdtempSync(join(tmpdir(), "dsh-doc-outer-ws-"));
+  const unmark2 = markConfinedWslEnvironment(registry, "wsl-ubuntu");
+  try {
+    mkdirSync(join(store, "0123456789abcdef", "repo"), { recursive: true });
+    writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/opt/repo", directory: "repo" }));
+    assert.equal(
+      execHostOuterWorkspaceWarning(
+        makeCtx("/opt/repo", { boundRootsForDistro: () => ["/home/andy", "/opt/repo"] }),
+        agent,
+        reportWithHome,
+        "ubuntu",
+      ),
+      undefined,
+      "live daemon reporting /opt/repo in boundRoots suppresses the warning",
+    );
+    assert.deepEqual(
+      execHostOuterWorkspaceWarning(
+        makeCtx("/opt/other", { boundRootsForDistro: () => ["/home/andy", "/opt/repo"] }),
+        agent,
+        reportWithHome,
+        "ubuntu",
+      ),
+      { host: "wsl-ubuntu", cwd: "/opt/other", home: "/home/andy" },
+      "unbound /opt/other still warns even when /opt/repo is bound",
+    );
+    assert.equal(
+      execHostOuterWorkspaceWarning(
+        makeCtx("/opt/repo", { boundRootsForDistro: () => undefined, remoteWorkspaceStore: store }),
+        agent,
+        reportWithHome,
+        "ubuntu",
+      ),
+      undefined,
+      "registered placeholder suppresses warning before daemon opens",
+    );
+    assert.deepEqual(
+      execHostOuterWorkspaceWarning(
+        makeCtx("/opt/unregistered", { boundRootsForDistro: () => undefined, remoteWorkspaceStore: store }),
+        agent,
+        reportWithHome,
+        "ubuntu",
+      ),
+      { host: "wsl-ubuntu", cwd: "/opt/unregistered", home: "/home/andy" },
+    );
+  } finally {
+    unmark2();
+    rmSync(store, { recursive: true, force: true });
+  }
 });
 
 summary("wsl-doctor-tool");

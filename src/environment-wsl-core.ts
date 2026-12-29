@@ -35,7 +35,8 @@ import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js
 import { probeSessionRuntime } from "./session-runtime.js";
 import { sessionScopePrefix, sessionScopeStopArgv, sessionScopeUnit, type SessionLimits } from "./session-scope.js";
 import { masksInterop, socketMasksFor, type SocketIsolation } from "./socket-isolation.js";
-import { ensureWritableRoots, resolveWritableRoots, writableRootsForDistro } from "./writable-roots.js";
+import { deNestExternalRoots, ensureWritableRoots, filterPhysicalWritableDirs, resolveWritableRoots, writableRootsForDistro } from "./writable-roots.js";
+import { listRegisteredWslWorkspaces, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import { DEFAULT_WSL_PATH, linuxHomePath, raceProbeAbort, runCapture } from "./wsl.js";
 
 /** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
@@ -2165,6 +2166,21 @@ export interface WslEnvironmentTransportOptions {
   probeSockets?: (argv: string[]) => Promise<string>;
   /** Override allowDevices probe runner (tests). */
   probeAllowDevices?: (argv: string[]) => Promise<string>;
+  /** Official remote-workspace placeholder store; only scanned when defined (never reads host `~/.dsh` in unit tests). */
+  remoteWorkspaceStore?: string;
+  /** Override registered Layer B workspace discovery (tests). */
+  discoverRegisteredWorkspaces?: (signal?: AbortSignal) => Promise<readonly string[]>;
+  /** Override physical-directory filter probe for auto-discovered Layer B workspaces (tests). */
+  probeAutoWorkspaceRoots?: (argv: string[]) => Promise<string>;
+  /** Notified whenever a daemon channel opens so the owner can track live bound roots and idle-recycle (#189). */
+  onChannelOpen?: (info: {
+    readonly channel: ExecHostChannel;
+    readonly distro: string;
+    readonly confined: boolean;
+    readonly sandboxMode: string;
+    readonly workspaceRoot: string;
+    readonly boundRoots: readonly string[];
+  }) => void;
   /** Override denyReads physical probe runner (tests). */
   probeDenyReads?: (argv: string[]) => Promise<string>;
   /** Override distro home resolution (tests). */
@@ -2470,7 +2486,6 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
               run: (argv) => runCapture([...wslCommand(wslPath), ...argv.slice(1)]),
             });
           }
-          readonlySubpaths = resolveReadonlySubpaths(options.readonlySubpaths, roots);
         }
         if (resolvedSocketMasks === undefined && socketIsolation !== "off") {
           const socketRun = options.probeSockets ?? ((argv: string[]) => runCapture(wslProbeArgv(wslPath, argv)));
@@ -2512,6 +2527,58 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
             onDiagnostic: options.onDiagnostic,
           });
           resolvedAllowDevices = [...resolution.granted];
+        }
+        if (sandboxMode === "workspace-write") {
+          const reportDiagnostic = (message: string): void => {
+            try {
+              options.onDiagnostic?.(message);
+            } catch {
+              // Diagnostic sinks must never break daemon startup.
+            }
+          };
+          const rawAutoWorkspaces = options.discoverRegisteredWorkspaces !== undefined
+            ? await options.discoverRegisteredWorkspaces(context.signal)
+            : options.remoteWorkspaceStore !== undefined
+              ? await listRegisteredWslWorkspaces(resolveRemoteWorkspaceStore(options.remoteWorkspaceStore), options.distro)
+              : [];
+          const externalCandidates = deNestExternalRoots(rawAutoWorkspaces, [
+            linuxWorkspaceRoot,
+            "/tmp",
+            "/var/tmp",
+            "/dev/shm",
+            ...grantedRoots,
+          ]);
+          const safeCandidates: string[] = [];
+          for (const candidate of externalCandidates) {
+            const conflict = denyReadsConflict(resolvedDenyMasks ?? EMPTY_DENY_MASKS, [candidate]);
+            if (conflict !== undefined) {
+              reportDiagnostic(
+                `dsh-plugin-wsl-env: registered workspace "${candidate}" skipped for outer bwrap in distro "${options.distro}" (conflicts with denyReads); the daemon continues without it`,
+              );
+              continue;
+            }
+            safeCandidates.push(candidate);
+          }
+          if (safeCandidates.length > 0) {
+            const autoRun = options.probeAutoWorkspaceRoots ?? ((argv: string[]) => runCapture(wslProbeArgv(wslPath, argv)));
+            const verifiedAutoRoots = await filterPhysicalWritableDirs({
+              wslPath,
+              distro: options.distro,
+              roots: safeCandidates,
+              signal: context.signal,
+              run: autoRun,
+              onSkipped: ({ root, reason, target, detail }) => {
+                const extra = target !== undefined ? ` -> ${target}` : (detail !== undefined ? `: ${detail.slice(0, 200)}` : "");
+                reportDiagnostic(
+                  `dsh-plugin-wsl-env: registered workspace "${root}" skipped for outer bwrap in distro "${options.distro}" (${reason}${extra}); the daemon continues without it`,
+                );
+              },
+            });
+            if (verifiedAutoRoots.length > 0) {
+              grantedRoots = [...grantedRoots, ...verifiedAutoRoots];
+            }
+          }
+          readonlySubpaths = resolveReadonlySubpaths(options.readonlySubpaths, [linuxWorkspaceRoot, ...grantedRoots]);
         }
       }
 
@@ -2725,13 +2792,30 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
         graceTimer.unref?.();
       };
 
-      return {
+      const channel: ExecHostChannel = {
         input: child.stdout,
         output: child.stdin,
         security: { kind: "authenticated-transport" },
         ended,
         close,
       };
+      if (options.onChannelOpen !== undefined) {
+        try {
+          options.onChannelOpen({
+            channel,
+            distro: options.distro,
+            confined,
+            sandboxMode,
+            workspaceRoot: linuxWorkspaceRoot,
+            boundRoots: confined && sandboxMode === "workspace-write"
+              ? [linuxWorkspaceRoot, "/tmp", "/var/tmp", "/dev/shm", ...grantedRoots]
+              : [],
+          });
+        } catch {
+          // Observer failures must never break daemon startup.
+        }
+      }
+      return channel;
     },
   };
 }

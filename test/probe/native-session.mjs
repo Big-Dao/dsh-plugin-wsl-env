@@ -20,7 +20,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { ensureNativeBackend, NATIVE_AGENT_ENV } from "../../lib/native-agent.js";
+import { ensureNativeBackend, nativeBackendFailure, NATIVE_AGENT_ENV } from "../../lib/native-agent.js";
 import { WslAgent, pinnedWindowsEnv } from "../../lib/agent.js";
 import { SessionRuntimes, setSessionNativeAgent } from "../../lib/session-runtime.js";
 
@@ -64,7 +64,8 @@ const direct = (argv) => new Promise((resolve) => {
 
 const prepared = await ensureNativeBackend({ wslPath, distro, source });
 if (prepared === undefined) {
-  console.error("native backend unavailable");
+  const reason = nativeBackendFailure(distro, wslPath, source);
+  console.error(`native backend unavailable${reason ? `: ${reason}` : ""}`);
   process.exit(1);
 }
 setSessionNativeAgent(distro, prepared.path, prepared.digest, wslPath);

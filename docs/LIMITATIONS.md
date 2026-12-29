@@ -872,11 +872,15 @@ directories proceed.
     shared `.git` dirs) for WSL `workspace-write` runs;
   - **Layer B double-`bwrap` and `danger-full-access`**: the plugin wraps the
     shared distro daemon in `environment-wsl-config`'s outer `bwrap`
-    (`sandboxMode: workspace-write`, binding `$HOME`) by default, and upstream
+    (`sandboxMode: workspace-write`, binding `$HOME` plus registered Layer B
+    workspaces outside `$HOME` that verify as physical non-symlink
+    directories, recycling an idle daemon when a new external workspace is
+    added) by default, and upstream
     `daemon.js` adds an inner `bwrap` per session policy. Even when a session
     selects `danger-full-access` (skipping the inner layer), the default outer
     layer still hides `/dev/kvm` and GPU nodes, blocks `sudo` via
-    `NoNewPrivs: 1`, and leaves paths outside `$HOME` read-only. If only
+    `NoNewPrivs: 1`, and leaves unbound paths read-only (unregistered paths
+    outside `$HOME` require `writableRoots` or disabling the outer layer). If only
     `/dev/kvm` is needed while keeping the outer `bwrap` fence, set
     `allowDevices: ["kvm"]` on `environment-wsl-config` instead (visible only
     to `danger-full-access` sessions). Setting

@@ -49,6 +49,25 @@ export declare function mapRemoteWorkspaceLocalPath(store: string, localPath: st
  */
 export declare function mapRemoteWorkspaceLocalPathSync(store: string, localPath: string): RemoteWorkspaceFileLocation | undefined;
 /**
+ * List normalized Linux paths for all registered Layer B workspaces belonging
+ * to `distro` whose placeholder directories exist on disk (#189). Malformed
+ * markers, non-WSL handles, `/` roots, and missing stores are skipped cleanly.
+ *
+ * @param store - absolute remote-workspace placeholder store.
+ * @param distro - target WSL distro name (matched case-insensitively).
+ * @returns deduplicated Linux paths sorted shortest-first.
+ */
+export declare function listRegisteredWslWorkspaces(store: string, distro: string): Promise<string[]>;
+/**
+ * Synchronous counterpart of {@link listRegisteredWslWorkspaces} for advisory
+ * doctor checks.
+ *
+ * @param store - absolute remote-workspace placeholder store.
+ * @param distro - target WSL distro name (matched case-insensitively).
+ * @returns deduplicated Linux paths sorted shortest-first.
+ */
+export declare function listRegisteredWslWorkspacesSync(store: string, distro: string): string[];
+/**
  * Read-only router from local placeholder paths to per-workspace WSL file
  * adapters. One adapter is cached per (host, remote cwd) pair.
  */

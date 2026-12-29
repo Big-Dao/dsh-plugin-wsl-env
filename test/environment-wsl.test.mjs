@@ -58,6 +58,7 @@ import * as environmentWslPlugin from "../lib/environment-wsl.js";
 import * as environmentWslConfigPlugin from "../lib/environment-wsl-config.js";
 import {
   DEFAULT_EXCLUDED_DISTROS,
+  createOuterWorkspaceRecycler,
   createWslConfigDiscovery,
   defaultDaemonRuntime,
   filterDiscoveredDistros,
@@ -1845,6 +1846,136 @@ check("allowDevices passes a verified KVM node into the outer daemon bwrap and s
     () => createWslEnvironmentTransport({ ...base, allowDevices: /** @type {any} */ (["/dev/kvm"]) }),
     /Invalid allowDevices/u,
   );
+});
+
+check("registered Layer B workspaces outside $HOME auto-bind safely, skip bad/conflicting entries, and recycle only when idle (#189)", async () => {
+  /** @type {Array<{ args: readonly string[] }>} */
+  const spawned = [];
+  /** @type {string[]} */
+  const diagnostics = [];
+  /** @type {Array<{ boundRoots: readonly string[] }>} */
+  const openedEvents = [];
+  const base = {
+    distro: "ubuntu",
+    wslPath: "wsl.exe",
+    sandbox: true,
+    sandboxMode: /** @type {const} */ ("workspace-write"),
+    sessionSandbox: false,
+    ensureNode: async () => "/usr/bin/node",
+    stageDaemon: async () => "/home/andy/.cache/dsh-wsl/environment/p1/aa/daemon-1.js",
+    resolveRipgrep: async () => undefined,
+    checkBwrap: async () => true,
+    resolveHome: async () => "/home/andy",
+    probeScope: async () => "no-systemd\n",
+    checkWorkspaceRoot: async () => {},
+    spawnProcess: (/** @type {string} */ _cmd, /** @type {readonly string[]} */ args) => {
+      spawned.push({ args });
+      return asSpawned(new FakeChild());
+    },
+    onDiagnostic: (/** @type {string} */ message) => diagnostics.push(message),
+    onChannelOpen: (/** @type {{ boundRoots: readonly string[] }} */ info) => openedEvents.push(info),
+  };
+
+  const transport = createWslEnvironmentTransport({
+    ...base,
+    denyReads: ["/opt/secret"],
+    readonlySubpaths: ["/opt/repo/.git"],
+    probeDenyReads: async () => "d /opt/secret\n",
+    discoverRegisteredWorkspaces: async () => ["/home/andy/in-home", "/opt/repo", "/opt/missing", "/opt/link", "/opt/secret"],
+    probeAutoWorkspaceRoots: async (/** @type {string[]} */ argv) => {
+      const paths = argv.slice(argv.indexOf("wsl-auto-workspaces") + 1);
+      return paths.map((p, i) => (
+        p === "/opt/repo" ? `${i}|ok`
+          : p === "/opt/link" ? `${i}|symlink|/real/link`
+            : `${i}|missing`
+      )).join("\n") + "\n";
+    },
+  });
+  const ch = await transport.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
+  ch.close();
+  const argv = [...(spawned[0]?.args ?? [])];
+  const hasBind = (/** @type {string} */ path) => argv.some((tok, i) => tok === "--bind" && argv[i + 1] === path);
+  assert.ok(hasBind("/opt/repo"), "verified external workspace is bound");
+  assert.equal(argv.includes("/opt/missing"), false, "missing external workspace is skipped");
+  assert.equal(argv.includes("/opt/link"), false, "symlinked external workspace is skipped");
+  assert.equal(hasBind("/opt/secret"), false, "denyReads-conflicting workspace is skipped");
+  const roIdx = argv.indexOf("/opt/repo/.git");
+  assert.ok(roIdx > 0 && argv[roIdx - 1] === "--ro-bind", "readonlySubpaths covers auto-bound external workspace");
+  assert.deepEqual(openedEvents[0]?.boundRoots, ["/home/andy", "/tmp", "/var/tmp", "/dev/shm", "/opt/repo"]);
+  assert.ok(diagnostics.some((m) => m.includes("/opt/secret") && m.includes("denyReads")));
+  assert.ok(diagnostics.some((m) => m.includes("/opt/missing") && m.includes("missing")));
+  assert.ok(diagnostics.some((m) => m.includes("/opt/link") && m.includes("symlink")));
+
+  // read-only outer mode never auto-binds registered external workspaces.
+  spawned.length = 0;
+  openedEvents.length = 0;
+  const roTransport = createWslEnvironmentTransport({
+    ...base,
+    sandboxMode: "read-only",
+    discoverRegisteredWorkspaces: async () => ["/opt/repo"],
+    probeAutoWorkspaceRoots: async () => { throw new Error("should not probe under read-only"); },
+  });
+  const roCh = await roTransport.open({ signal: new AbortController().signal, killGraceMs: 100, progress: testProgress });
+  roCh.close();
+  assert.equal([...(spawned[0]?.args ?? [])].includes("/opt/repo"), false);
+  assert.deepEqual(openedEvents[0]?.boundRoots, []);
+
+  // End-to-end idle recycle via environment-wsl-config + remoteWorkspaceStore.
+  const store = mkdtempSync(join(tmpdir(), "dsh-env-recycle-"));
+  const fakeWsl = join(store, "fake-wsl.mjs");
+  writeFileSync(fakeWsl, 'process.stdout.write("ubuntu\\n");\n');
+  const ctx = new Context();
+  try {
+    ctx.plugin(ExecHostRegistry);
+    ctx.plugin(environmentWslConfigPlugin, { wslPath: fakeWsl, remoteWorkspaceStore: store });
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !ctx.get("execHosts")?.list().some((entry) => String(entry.handle) === "wsl-ubuntu")) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const envPolicy = /** @type {{ remoteWorkspaceStore?: string, boundRootsForDistro?: (d: string) => readonly string[] | undefined } | undefined} */ (ctx.get("wslEnvironmentPolicy"));
+    assert.equal(envPolicy?.remoteWorkspaceStore, store);
+    assert.equal(envPolicy?.boundRootsForDistro?.("ubuntu"), undefined);
+  } finally {
+    await ctx.fiber.dispose();
+    rmSync(store, { recursive: true, force: true });
+  }
+
+  // Direct behavioral verification of idle recycle, busy skip, and unregistered skip.
+  /** @type {string[]} */
+  const recycleWarnings = [];
+  let closedCount = 0;
+  /** @type {(value: unknown) => void} */
+  let resolveEnded = () => {};
+  const ended = new Promise((resolve) => { resolveEnded = resolve; });
+  const channel = /** @type {import("@deepseek-ai/dsh-exec-host").ExecHostChannel} */ (/** @type {unknown} */ ({
+    input: new PassThrough(),
+    output: new PassThrough(),
+    security: { kind: "authenticated-transport" },
+    ended,
+    close: () => {
+      closedCount += 1;
+      resolveEnded(new Error("recycled"));
+    },
+  }));
+  const activeChannels = new Map([
+    ["ubuntu", { channel, confined: true, sandboxMode: "workspace-write", boundRoots: ["/home/andy", "/tmp"] }],
+  ]);
+  const recycle = createOuterWorkspaceRecycler({
+    activeChannels,
+    remoteWorkspaceStore: "/store",
+    logger: { warn: (msg) => recycleWarnings.push(msg) },
+    listWorkspaces: async () => ["/opt/new-repo"],
+  });
+  await recycle({ handle: "wsl-ubuntu", distro: "ubuntu", workspaceRoot: "/home/andy/app", inFlightRuns: 0 });
+  assert.equal(closedCount, 0, "already-bound $HOME workspace never recycles");
+  await recycle({ handle: "wsl-ubuntu", distro: "ubuntu", workspaceRoot: "/opt/unregistered", inFlightRuns: 0 });
+  assert.equal(closedCount, 0, "unregistered external path never recycles or auto-mounts");
+  await recycle({ handle: "wsl-ubuntu", distro: "ubuntu", workspaceRoot: "/opt/new-repo", inFlightRuns: 2 });
+  assert.equal(closedCount, 0, "busy daemon is never recycled mid-flight");
+  assert.equal(recycleWarnings.length, 1);
+  assert.match(recycleWarnings[0] ?? "", /busy \(2 active run\(s\)\)/u);
+  await recycle({ handle: "wsl-ubuntu", distro: "ubuntu", workspaceRoot: "/opt/new-repo", inFlightRuns: 0 });
+  assert.equal(closedCount, 1, "idle daemon closes cleanly to re-open with /opt/new-repo bound");
 });
 
 for (const [name, fn] of checks) {

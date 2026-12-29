@@ -138,21 +138,35 @@ export async function resolveAllowedDevices(options: {
   /** Receives one human-readable line per skipped device/path. */
   onDiagnostic?: (message: string) => void;
 }): Promise<AllowedDevicesResolution> {
+  options.signal?.throwIfAborted();
   const devices = validateAllowDevicesConfig(options.devices);
   if (devices.length === 0) return { granted: [], skipped: [] };
+  const report = (message: string): void => {
+    if (options.onDiagnostic === undefined) return;
+    try {
+      options.onDiagnostic(message);
+    } catch {
+      // A diagnostic sink (logger, UI callback) must never take down the
+      // daemon or a command: a failed log line is dropped, not fatal.
+    }
+  };
   const run = options.run ?? ((argv: string[]) => runCapture(argv));
   const argv = allowDevicesCheckArgv(options.wslPath, options.distro, devices);
   let states: Map<string, string>;
   try {
     const output = await raceProbeAbort(run(argv), options.signal);
+    options.signal?.throwIfAborted();
     states = parseAllowedDeviceStates(output);
   } catch (error) {
+    // Cancellation is not a probe verdict: propagate it instead of turning
+    // it into a skipped-device diagnostic and letting the caller continue.
+    if (options.signal?.aborted === true) throw error;
     const detail = error instanceof Error ? error.message : String(error);
     const skipped: SkippedAllowedDevice[] = [];
     for (const device of devices) {
       for (const path of ALLOWED_DEVICE_PATHS[device]) {
         skipped.push({ device, path, reason: "probe-failed", detail });
-        options.onDiagnostic?.(
+        report(
           `dsh-plugin-wsl-env: allowDevices entry "${device}" skipped: could not verify ${path} in distro "${options.distro}" (${detail.slice(0, 200)}); the profile continues without it`,
         );
       }
@@ -178,7 +192,7 @@ export async function resolveAllowedDevices(options: {
         : reason === "symlink"
           ? "is a symlink (only a physical character device is allowed)"
           : "is not a character device";
-      options.onDiagnostic?.(
+      report(
         `dsh-plugin-wsl-env: allowDevices entry "${device}" skipped: ${path} ${why} in distro "${options.distro}"; the profile continues without it`,
       );
     }

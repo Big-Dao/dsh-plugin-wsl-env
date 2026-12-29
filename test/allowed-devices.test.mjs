@@ -125,3 +125,68 @@ test("resolveAllowedDevices turns a failed probe into a skip diagnostic rather t
   assert.match(diagnostics[0] ?? "", /could not verify \/dev\/kvm in distro "ubuntu"/u);
   assert.match(diagnostics[0] ?? "", /wsl\.exe ENOENT/u);
 });
+
+test("resolveAllowedDevices propagates cancellation instead of treating it as a skipped device", async () => {
+  const neverCalled = new AbortController();
+  neverCalled.abort(new Error("already-cancelled"));
+  let spawned = 0;
+  await assert.rejects(
+    resolveAllowedDevices({
+      devices: ["kvm"],
+      wslPath: "wsl.exe",
+      distro: "ubuntu",
+      signal: neverCalled.signal,
+      run: async () => {
+        spawned += 1;
+        return "/dev/kvm|character-device\n";
+      },
+      onDiagnostic: () => {
+        throw new Error("an aborted probe must not emit a skip diagnostic");
+      },
+    }),
+    /already-cancelled/u,
+  );
+  assert.equal(spawned, 0, "an already-aborted signal never launches the probe");
+
+  const during = new AbortController();
+  const pending = resolveAllowedDevices({
+    devices: ["kvm"],
+    wslPath: "wsl.exe",
+    distro: "ubuntu",
+    signal: during.signal,
+    run: async () => new Promise(() => {}),
+    onDiagnostic: () => {
+      throw new Error("a cancelled probe must not emit a skip diagnostic");
+    },
+  });
+  during.abort(new Error("cancelled-during-probe"));
+  await assert.rejects(pending, /cancelled-during-probe/u);
+});
+
+test("resolveAllowedDevices swallows a throwing diagnostic sink and still reports the skip", async () => {
+  const result = await resolveAllowedDevices({
+    devices: ["kvm"],
+    wslPath: "wsl.exe",
+    distro: "ubuntu",
+    run: async () => "/dev/kvm|missing\n",
+    onDiagnostic: () => {
+      throw new Error("logger boom");
+    },
+  });
+  assert.deepEqual(result.granted, []);
+  assert.equal(result.skipped[0]?.reason, "missing");
+
+  const probeFailed = await resolveAllowedDevices({
+    devices: ["kvm"],
+    wslPath: "wsl.exe",
+    distro: "ubuntu",
+    run: async () => {
+      throw new Error("probe failed");
+    },
+    onDiagnostic: () => {
+      throw new Error("logger boom");
+    },
+  });
+  assert.deepEqual(probeFailed.granted, []);
+  assert.equal(probeFailed.skipped[0]?.reason, "probe-failed");
+});

@@ -2,10 +2,10 @@
  * Peer-free visual policy configuration reader, validator, non-destructive YAML
  * patch editor, and distro toolchain cache detector.
  *
- * Keeps `writableRoots`, `denyReads`, `socketIsolation`, `interopVisibility`,
+ * Keeps `writableRoots`, `denyReads`, `allowDevices`, `socketIsolation`, `interopVisibility`,
  * and `networkIsolation` synchronized across the rows that
  * read them (`preset-wsl`'s nested `wsl-shell` and `wsl-fs`, plus top-level
- * `subprocess-wsl`, `fs-routing`, and `sandbox-wsl`) while preserving every
+ * `subprocess-wsl`, `fs-routing`, `sandbox-wsl`, and `environment-wsl-config`) while preserving every
  * unrelated entry and non-policy override in a profile's `cordis.patch.yml`.
  *
  * This is a TypeScript source built to `lib/policy-config.js`; edit THIS file
@@ -14,9 +14,9 @@
  *
  * @module dsh-plugin-wsl-env/policy-config
  */
-import { DEFAULT_POLICY, DENY_READS_PRESETS, SECURITY_POSTURES, TOOLCHAIN_CACHE_PRESETS, clonePolicy, derivePosture, type AgentBackendMode, type ExecHostSandboxMode, type InteropVisibilityMode, type NetworkIsolationMode, type PolicyPathPreset, type PolicyPosture, type SecurityPosturePreset, type SessionSandboxMode, type SocketIsolationMode, type WslPolicyState } from "./policy-core.js";
-export { DEFAULT_POLICY, DENY_READS_PRESETS, SECURITY_POSTURES, TOOLCHAIN_CACHE_PRESETS, clonePolicy, derivePosture, };
-export type { AgentBackendMode, ExecHostSandboxMode, InteropVisibilityMode, NetworkIsolationMode, PolicyPathPreset, PolicyPosture, SecurityPosturePreset, SessionSandboxMode, SocketIsolationMode, WslPolicyState, };
+import { ALLOWED_DEVICE_NAMES, DEFAULT_POLICY, DENY_READS_PRESETS, SECURITY_POSTURES, TOOLCHAIN_CACHE_PRESETS, clonePolicy, derivePosture, sameAllowDevices, type AgentBackendMode, type AllowedDeviceName, type ExecHostSandboxMode, type InteropVisibilityMode, type NetworkIsolationMode, type PolicyPathPreset, type PolicyPosture, type SecurityPosturePreset, type SessionSandboxMode, type SocketIsolationMode, type WslPolicyState } from "./policy-core.js";
+export { ALLOWED_DEVICE_NAMES, DEFAULT_POLICY, DENY_READS_PRESETS, SECURITY_POSTURES, TOOLCHAIN_CACHE_PRESETS, clonePolicy, derivePosture, sameAllowDevices, };
+export type { AgentBackendMode, AllowedDeviceName, ExecHostSandboxMode, InteropVisibilityMode, NetworkIsolationMode, PolicyPathPreset, PolicyPosture, SecurityPosturePreset, SessionSandboxMode, SocketIsolationMode, WslPolicyState, };
 /** Result of reading the effective policy from a profile's `cordis.patch.yml`. */
 export interface PolicyInspection {
     readonly policy: WslPolicyState;

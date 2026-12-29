@@ -5,7 +5,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -243,5 +244,135 @@ test("real daemon snapshots git worktree into private objects, diffs and reads b
     for (const suffix of ["fsmonitor", "filter", "hook"]) rmSync(`${join(root, "..", `${basename(root)}-pwned`)}-${suffix}`, { force: true });
     if (nonGit !== undefined) rmSync(nonGit, { recursive: true, force: true });
     if (transition !== undefined) rmSync(transition, { recursive: true, force: true });
+  }
+});
+
+test("real daemon handles batched seeding, zero-copy alternates, special files, guardrails and orphan sweep", { skip }, async () => {
+  const repo = mkdtempSync(join(tmpdir(), "dsh-remote-git-batch-"));
+  const transition = mkdtempSync(join(tmpdir(), "dsh-remote-git-alt-"));
+  const plain = mkdtempSync(join(tmpdir(), "dsh-remote-git-special-"));
+  const socketPath = join(plain, "s.sock");
+  const sweepPrefix = "dsh-wsl-snapshot-sweep-test-";
+  const staleKeep = join("/tmp", `${sweepPrefix}keep-${process.pid}-${Date.now()}`);
+  const staleDrop = join("/tmp", `${sweepPrefix}drop-${process.pid}-${Date.now()}`);
+  const freshDir = join("/tmp", `${sweepPrefix}fresh-${process.pid}-${Date.now()}`);
+  const symlinkPath = join("/tmp", `${sweepPrefix}link-${process.pid}-${Date.now()}`);
+  const ctx = new Context();
+  /** @type {Set<import("node:child_process").ChildProcess>} */
+  const children = new Set();
+  /** @type {import("node:net").Server | undefined} */
+  let server;
+  try {
+    ctx.plugin(ExecHostRegistry);
+    await waitFor(() => ctx.get("execHosts") !== undefined);
+    const transport = {
+      /** @returns {Promise<any>} */
+      async open() {
+        const child = spawn(process.execPath, [daemonPath, "serve", "--stdio"], { stdio: ["pipe", "pipe", "pipe"] });
+        children.add(child);
+        const ended = new Promise((resolve) => {
+          child.on("exit", (code, signal) => {
+            children.delete(child);
+            resolve(new Error(`real daemon exited ${signal ?? `code ${code}`}`));
+          });
+        });
+        return { input: child.stdout, output: child.stdin, security: { kind: "authenticated-transport" }, ended, close: () => { child.kill("SIGTERM"); } };
+      },
+    };
+    ctx.execHosts.register({ handle: ctx.execHosts.handle("wsl-real-opt"), displayName: "real-opt" }, transport);
+    const git = new RemoteGitSnapshots(ctx.execHosts, "wsl-real-opt");
+    const signal = AbortSignal.timeout(30_000);
+
+    // Multi-file repo: tracked-but-ignored edit, executable bit, spaces, and symlink.
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["config", "user.email", "test@example.invalid"], { cwd: repo });
+    execFileSync("git", ["config", "user.name", "test"], { cwd: repo });
+    writeFileSync(join(repo, ".gitignore"), "ignored-tracked.txt\n");
+    writeFileSync(join(repo, "file with spaces.sh"), "#!/bin/sh\necho hi\n");
+    execFileSync("chmod", ["+x", join(repo, "file with spaces.sh")]);
+    writeFileSync(join(repo, "ignored-tracked.txt"), "before\n");
+    symlinkSync("file with spaces.sh", join(repo, "link.sh"));
+    execFileSync("git", ["add", "-f", ".gitignore", "file with spaces.sh", "ignored-tracked.txt", "link.sh"], { cwd: repo });
+    execFileSync("git", ["commit", "-qm", "seed"], { cwd: repo });
+
+    const before = await git.snapshot(repo, signal);
+    const packDir = join(before.objects, "pack");
+    const packs = existsSync(packDir) ? readdirSync(packDir).filter((name) => name.endsWith(".pack")) : [];
+    assert.deepEqual(packs, [], "snapshot must not repack repository objects into /tmp");
+    assert.deepEqual(await git.findBlob(repo, before, "link.sh", signal), { kind: "other" });
+
+    writeFileSync(join(repo, "ignored-tracked.txt"), "after\n");
+    const after = await git.snapshot(repo, signal);
+    const diff = await git.diffTrees(repo, before, after, signal);
+    assert.ok(diff.stdout.includes("ignored-tracked.txt"), diff.stdout);
+    await git.disposeSnapshot(before.scratch, signal);
+    await git.disposeSnapshot(after.scratch, signal);
+
+    // non-git -> git + commit transition resolves via recursive alternates without repack.
+    writeFileSync(join(transition, "a.txt"), "one\n");
+    const recorder = new RemoteChangeRecorder(git);
+    const nonGitBefore = await recorder.begin(transition, signal);
+    execFileSync("git", ["init", "-q"], { cwd: transition });
+    execFileSync("git", ["config", "user.email", "test@example.invalid"], { cwd: transition });
+    execFileSync("git", ["config", "user.name", "test"], { cwd: transition });
+    writeFileSync(join(transition, "a.txt"), "two\n");
+    writeFileSync(join(transition, "committed.txt"), "from-repo-objects\n");
+    execFileSync("git", ["add", "."], { cwd: transition });
+    execFileSync("git", ["commit", "-qm", "commit"], { cwd: transition });
+    const becameGit = await recorder.finish(transition, nonGitBefore, signal);
+    assert.deepEqual(becameGit.entries.map((entry) => entry.path).sort(), ["a.txt", "committed.txt"]);
+    const committedEntry = becameGit.entries.find((entry) => entry.path === "committed.txt");
+    assert.ok(committedEntry !== undefined);
+    const committedAfter = await recorder.content(transition, becameGit, committedEntry, "after", { maxBytes: 1024, signal });
+    assert.equal(committedAfter.kind === "text" ? committedAfter.text : "", "from-repo-objects\n");
+    await recorder.dispose(becameGit, signal);
+
+    // Non-git special files (FIFO, Unix socket, dangling symlink) do not hang snapshot().
+    writeFileSync(join(plain, "a.txt"), "12345678901234567890");
+    writeFileSync(join(plain, "b.txt"), "ok\n");
+    execFileSync("mkfifo", [join(plain, "pipe.fifo")]);
+    symlinkSync("/nonexistent/dangling-target", join(plain, "dangling.link"));
+    await new Promise((resolve) => {
+      server = createServer();
+      server.once("error", () => { server = undefined; resolve(undefined); });
+      server.listen(socketPath, () => resolve(undefined));
+    });
+    const specialSnap = await git.snapshot(plain, signal);
+    assert.deepEqual(await git.findBlob(plain, specialSnap, "dangling.link", signal), { kind: "other" });
+    await git.disposeSnapshot(specialSnap.scratch, signal);
+
+    // Non-git guardrails reject oversized file counts and byte totals and clean up scratch.
+    const beforeScratch = new Set(readdirSync("/tmp").filter((name) => name.startsWith("dsh-wsl-snapshot-")));
+    const fileCapped = new RemoteGitSnapshots(ctx.execHosts, "wsl-real-opt", { maxNonGitFiles: 2 });
+    await assert.rejects(() => fileCapped.snapshot(plain, signal), /unignored files \(limit 2\)/u);
+    const byteCapped = new RemoteGitSnapshots(ctx.execHosts, "wsl-real-opt", { maxNonGitBytes: 10 });
+    await assert.rejects(() => byteCapped.snapshot(plain, signal), /exceeds 10 bytes of unignored files/u);
+    const afterScratch = readdirSync("/tmp").filter((name) => name.startsWith("dsh-wsl-snapshot-") && !beforeScratch.has(name));
+    assert.deepEqual(afterScratch, [], "guardrail rejections must clean up scratch directories");
+
+    // Real-daemon orphan sweep removes only stale unkept directories.
+    mkdirSync(staleKeep);
+    mkdirSync(staleDrop);
+    mkdirSync(freshDir);
+    symlinkSync(freshDir, symlinkPath);
+    const oldTime = new Date(Date.now() - 10 * 60 * 1000);
+    utimesSync(staleKeep, oldTime, oldTime);
+    utimesSync(staleDrop, oldTime, oldTime);
+    const swept = await git.sweepOrphans({ maxAgeMs: 60_000, keep: [staleKeep] }, signal);
+    assert.ok(swept.removed >= 1);
+    assert.equal(existsSync(staleDrop), false, "stale unkept directory is removed");
+    assert.equal(existsSync(staleKeep), true, "kept directory survives sweep");
+    assert.equal(existsSync(freshDir), true, "fresh directory survives sweep");
+    assert.equal(existsSync(symlinkPath), true, "symlink survives sweep");
+  } finally {
+    server?.close();
+    await ctx.fiber.dispose();
+    for (const child of children) child.kill("SIGTERM");
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(transition, { recursive: true, force: true });
+    rmSync(plain, { recursive: true, force: true });
+    for (const target of [staleKeep, staleDrop, freshDir, symlinkPath]) {
+      rmSync(target, { recursive: true, force: true });
+    }
   }
 });

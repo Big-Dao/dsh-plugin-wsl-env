@@ -3,13 +3,28 @@ import assert from "node:assert/strict";
 import { spawn as nodeSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import * as nodeFs from "node:fs/promises";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { posix, join } from "node:path";
 import test from "node:test";
 import { FsError } from "@deepseek-ai/dsh-fs";
 import { SubprocessError } from "@deepseek-ai/dsh-subprocess";
 import { addConfinedHandle } from "../lib/environment-watch.js";
+import { resetDenyReadsCache } from "../lib/deny-reads.js";
+import {
+  filterMasksUnderPrivateTmp,
+  getCachedWslLspConfinement,
+  LSP_CONFINEMENT_TTL_MS,
+  normalizeLspSocketIsolation,
+  policyNeedsDynamicMasks,
+  prepareWslLspConfinement,
+  rememberWslLspConfinement,
+  resetWslLspConfinementCache,
+  resolveLspWslPath,
+  runWithWslLspContext,
+  currentWslLspContext,
+} from "../lib/lsp-confinement.js";
+import { resetSocketIsolationCache } from "../lib/socket-isolation.js";
 import {
   apply as applyLspFs,
   createWslLspFileSystem,
@@ -120,9 +135,12 @@ test("LSP subprocess adapter resolves commands without the host and returns a li
   await assert.rejects(() => adapter.spawnTerminal(), (error) => /** @type {any} */ (error).code === "SUBPROCESS_PTY_UNAVAILABLE");
 });
 
-test("LSP subprocess adapter fails closed for denyReads/socketIsolation policy and mirrors drive/network masks", async () => {
+test("LSP subprocess adapter fails closed when masks are missing/invalid and applies full denyReads/socketIsolation masks once prepared", async () => {
+  resetWslLspConfinementCache();
+  resetDenyReadsCache();
+  resetSocketIsolationCache();
   /** @type {any} */
-  let policy = { denyReads: ["~/.ssh"], socketIsolation: "off", interopVisibility: "visible", networkIsolation: "inherit", sandbox: true };
+  let policy = { wslPath: "custom-wsl.exe", denyReads: ["~/.ssh"], socketIsolation: "off", interopVisibility: "visible", networkIsolation: "inherit", sandbox: true };
   const adapter = new WslLspSubprocess(/** @type {any} */ ({ get: (/** @type {string} */ name) => name === "wslEnvironmentPolicy" ? policy : undefined }), { wslPath: "wsl.exe" });
   await adapter.resolveExecutable("/usr/bin/fake-lsp");
   const spec = /** @type {any} */ ({
@@ -131,21 +149,69 @@ test("LSP subprocess adapter fails closed for denyReads/socketIsolation policy a
     stdio: { stdin: "pipe", stdout: "pipe", stderr: { maxBytes: 1024 } },
     graceMs: 1000,
   });
+  // Without resolved masks in cache, spawn() fails closed.
   assert.throws(() => adapter.spawn(spec), (error) => /** @type {any} */ (error).code === "SUBPROCESS_SPAWN_FAILED" && /denyReads/u.test(/** @type {any} */ (error).message));
-  policy = { denyReads: [], socketIsolation: "strict", interopVisibility: "visible", networkIsolation: "inherit", sandbox: true };
-  assert.throws(() => adapter.spawn(spec), (error) => /** @type {any} */ (error).code === "SUBPROCESS_SPAWN_FAILED" && /socketIsolation/u.test(/** @type {any} */ (error).message));
+  policy = { ...policy, denyReads: [], socketIsolation: "session-bus" };
+  assert.throws(() => adapter.spawn(spec), (error) => /** @type {any} */ (error).code === "SUBPROCESS_SPAWN_FAILED" && /socketIsolation: session-bus/u.test(/** @type {any} */ (error).message));
+  policy = { ...policy, denyReads: [], socketIsolation: "strict" };
+  assert.throws(() => adapter.spawn(spec), (error) => /** @type {any} */ (error).code === "SUBPROCESS_SPAWN_FAILED" && /socketIsolation: strict/u.test(/** @type {any} */ (error).message));
+  policy = { ...policy, denyReads: [], socketIsolation: "bogus" };
+  assert.throws(() => adapter.spawn(spec), (error) => /** @type {any} */ (error).code === "SUBPROCESS_SPAWN_FAILED" && /invalid socketIsolation/u.test(/** @type {any} */ (error).message));
 
-  policy = { denyReads: [], socketIsolation: "off", interopVisibility: "masked", networkIsolation: "none", sandbox: true };
+  // Balanced posture: session-bus socket masking works once prepared.
+  policy = { wslPath: "custom-wsl.exe", denyReads: [], socketIsolation: "session-bus", interopVisibility: "visible", networkIsolation: "inherit", sandbox: true };
+  adapter.probeSockets = async () => "R /run/user/1000\nU /run/user/1000/bus\n";
+  await adapter.prepareConfinement("Ubuntu");
   /** @type {string[]} */
   let capturedArgs = [];
-  adapter.spawnImpl = /** @type {any} */ ((/** @type {string} */ _file, /** @type {string[]} */ args) => {
+  let capturedFile = "";
+  adapter.spawnImpl = /** @type {any} */ ((/** @type {string} */ file, /** @type {string[]} */ args) => {
+    capturedFile = file;
     capturedArgs = args;
     return nodeSpawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 20)"]);
   });
-  const handle = adapter.spawn(spec);
+  const balancedHandle = adapter.spawn(spec);
+  assert.equal(capturedFile, "custom-wsl.exe", "shares wslPath from wslEnvironmentPolicy");
+  assert.ok(capturedArgs.includes("/run/user/1000/bus"));
+  assert.ok(!capturedArgs.includes("/run/WSL"));
+  await balancedHandle.done;
+
+  // Strict posture + denyReads (dir + file) applies all masks and filters /tmp entries.
+  resetWslLspConfinementCache();
+  resetDenyReadsCache();
+  resetSocketIsolationCache();
+  policy = { wslPath: "custom-wsl.exe", denyReads: ["~/.ssh", "/home/u/proj/secret.env", "/tmp/ignored"], socketIsolation: "strict", interopVisibility: "masked", networkIsolation: "none", sandbox: true };
+  adapter.probeDenyReads = async () => "d /home/u/.ssh\nf /home/u/proj/secret.env\nf /tmp/ignored\n";
+  adapter.probeSockets = async () => "R /run/user/1000\nI /run/WSL\nU /run/user/1000/bus\nS /run/docker.sock\n";
+  await adapter.prepareConfinement("Ubuntu");
+  const strictHandle = adapter.spawn(spec);
   assert.ok(capturedArgs.includes("--unshare-net"));
   assert.ok(capturedArgs.includes("/mnt"));
-  await handle.done;
+  assert.ok(capturedArgs.includes("/run/WSL"));
+  assert.ok(capturedArgs.includes("/run/user/1000/bus"));
+  assert.ok(capturedArgs.includes("/run/docker.sock"));
+  assert.ok(capturedArgs.includes("/home/u/.ssh"));
+  assert.ok(capturedArgs.includes("/home/u/proj/secret.env"));
+  assert.ok(!capturedArgs.includes("/tmp/ignored"), "private /tmp hides host /tmp masks");
+  await strictHandle.done;
+
+  // Workspace itself hidden by denyReads refuses spawn.
+  assert.throws(
+    () => buildWslLspLaunch({ wslPath: "wsl.exe" }, spec, new Set(["/usr/bin/fake-lsp"]), {
+      denyMasks: { dirs: ["/home/u/proj"], files: [] },
+    }),
+    (error) => /** @type {any} */ (error).code === "SUBPROCESS_SPAWN_FAILED" && /hidden by denyReads/u.test(/** @type {any} */ (error).message),
+  );
+
+  // Static-only policy still mirrors drive/network masks without probes.
+  policy = { denyReads: [], socketIsolation: "off", interopVisibility: "masked", networkIsolation: "none", sandbox: true };
+  const staticHandle = adapter.spawn(spec);
+  assert.ok(capturedArgs.includes("--unshare-net"));
+  assert.ok(capturedArgs.includes("/mnt"));
+  await staticHandle.done;
+  resetWslLspConfinementCache();
+  resetDenyReadsCache();
+  resetSocketIsolationCache();
 });
 
 test("LSP fs adapter maps placeholder files to distro paths and reads through the exec-host daemon", { skip: process.platform === "win32" ? "POSIX temp paths back this fixture; Windows runs pure adapter tests" : false }, async () => {
@@ -600,4 +666,398 @@ test("LSP subprocess validates argv/stdio and covers policy, spawn, terminate, a
   assert.ok(provided?.value instanceof WslLspSubprocess);
   new WslLspSubprocessRow(/** @type {any} */ (rowCtx), { wslPath: "wsl.exe" });
   assert.ok(provided?.value instanceof WslLspSubprocess);
+});
+
+test("lsp-confinement helpers handle path selection, private /tmp filtering, cache TTL, and AsyncLocalStorage", async () => {
+  resetWslLspConfinementCache();
+  resetDenyReadsCache();
+  resetSocketIsolationCache();
+  assert.equal(normalizeLspSocketIsolation(undefined), "off");
+  assert.equal(normalizeLspSocketIsolation("session-bus"), "session-bus");
+  assert.equal(normalizeLspSocketIsolation("strict"), "strict");
+  assert.throws(() => normalizeLspSocketIsolation("invalid"), /invalid socketIsolation/u);
+
+  assert.equal(resolveLspWslPath("override-wsl.exe", { wslPath: "policy-wsl.exe" }), "override-wsl.exe");
+  assert.equal(resolveLspWslPath("wsl.exe", { wslPath: "policy-wsl.exe" }), "policy-wsl.exe");
+  assert.equal(resolveLspWslPath("", { wslPath: "policy-wsl.exe" }), "policy-wsl.exe");
+  assert.equal(resolveLspWslPath("", undefined), "wsl.exe");
+
+  assert.equal(policyNeedsDynamicMasks(undefined), false);
+  assert.equal(policyNeedsDynamicMasks({ denyReads: [], socketIsolation: "off" }), false);
+  assert.equal(policyNeedsDynamicMasks({ denyReads: ["~/.ssh"], socketIsolation: "off" }), true);
+  assert.equal(policyNeedsDynamicMasks({ denyReads: [], socketIsolation: "session-bus" }), true);
+
+  assert.deepEqual(
+    filterMasksUnderPrivateTmp({
+      maskWindowsDrive: true,
+      unshareNet: true,
+      denyMasks: { dirs: ["/home/u/.ssh", "/tmp/secret-dir"], files: ["/home/u/.env", "/tmp/secret.env"] },
+      socketMasks: ["/run/user/1000/bus", "/tmp/bus.sock"],
+      maskInterop: true,
+    }),
+    {
+      maskWindowsDrive: true,
+      unshareNet: true,
+      denyMasks: { dirs: ["/home/u/.ssh"], files: ["/home/u/.env"] },
+      socketMasks: ["/run/user/1000/bus"],
+      maskInterop: true,
+    },
+  );
+
+  // Undefined / static policies return immediately without cache entries.
+  assert.equal((await prepareWslLspConfinement({ wslPath: "wsl.exe", distro: "Ubuntu", policy: undefined })).maskWindowsDrive, false);
+  assert.equal(getCachedWslLspConfinement("wsl.exe", "Ubuntu", undefined)?.unshareNet, false);
+  const staticPolicy = { interopVisibility: /** @type {const} */ ("masked"), networkIsolation: /** @type {const} */ ("none"), denyReads: [], socketIsolation: "off" };
+  assert.deepEqual(await prepareWslLspConfinement({ wslPath: "wsl.exe", distro: "Ubuntu", policy: staticPolicy }), {
+    maskWindowsDrive: true,
+    unshareNet: true,
+    denyMasks: { dirs: [], files: [] },
+    socketMasks: [],
+    maskInterop: false,
+  });
+
+  // Remember + TTL hit vs expiry.
+  const dynPolicy = { wslPath: "wsl.exe", denyReads: ["/home/u/.ssh"], socketIsolation: "strict", interopVisibility: /** @type {const} */ ("masked"), networkIsolation: /** @type {const} */ ("inherit") };
+  const sample = { maskWindowsDrive: true, unshareNet: false, denyMasks: { dirs: ["/home/u/.ssh"], files: [] }, socketMasks: ["/run/WSL"], maskInterop: true };
+  rememberWslLspConfinement("wsl.exe", "Ubuntu", dynPolicy, sample, 1_000);
+  assert.deepEqual(getCachedWslLspConfinement("wsl.exe", "ubuntu", dynPolicy, 1_000 + LSP_CONFINEMENT_TTL_MS - 1), sample);
+  assert.equal(getCachedWslLspConfinement("wsl.exe", "ubuntu", dynPolicy, 1_000 + LSP_CONFINEMENT_TTL_MS), undefined);
+
+  // Failed probes do not populate cache.
+  await assert.rejects(() => prepareWslLspConfinement({
+    wslPath: "wsl.exe",
+    distro: "Debian",
+    policy: dynPolicy,
+    runDenyReads: async () => { throw new Error("probe down"); },
+    runSockets: async () => "R /run/user/1000\n",
+  }), /probe down/u);
+  assert.equal(getCachedWslLspConfinement("wsl.exe", "Debian", dynPolicy), undefined);
+
+  // AsyncLocalStorage binding propagates across awaits.
+  assert.equal(currentWslLspContext(), undefined);
+  const ctxVal = { handleId: "wsl-ubuntu", hostCwd: "/home/u/wt", workspaceRoot: "/home/u/repo", localRoot: "/store/id/repo" };
+  const seen = await runWithWslLspContext(ctxVal, async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    return currentWslLspContext();
+  });
+  assert.deepEqual(seen, ctxVal);
+  assert.equal(currentWslLspContext(), undefined);
+
+  // Default .mjs probe fallback executes script path through node.
+  const dir = mkdtempSync(join(tmpdir(), "dsh-lsp-conf-mjs-"));
+  try {
+    const fakeWsl = join(dir, "fake-wsl.mjs");
+    writeFileSync(fakeWsl, 'process.stdout.write("R /run/user/1000\\nU /run/user/1000/bus\\n");\n');
+    const resolved = await prepareWslLspConfinement({
+      wslPath: fakeWsl,
+      distro: "Alpine",
+      policy: { wslPath: fakeWsl, denyReads: [], socketIsolation: "session-bus" },
+    });
+    assert.deepEqual(resolved.socketMasks, ["/run/user/1000/bus"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    resetWslLspConfinementCache();
+    resetDenyReadsCache();
+    resetSocketIsolationCache();
+  }
+});
+
+test("lsp-fs-wsl enforces denyReads (including symlink targets), fails closed on probe errors, and pre-warms Strict LSP end-to-end", { skip: process.platform === "win32" ? "fixture uses POSIX temp paths and node" : false }, async () => {
+  resetWslLspConfinementCache();
+  resetDenyReadsCache();
+  resetSocketIsolationCache();
+  const { Context } = await import("@deepseek-ai/cordis");
+  const { default: Lsp } = await import("@deepseek-ai/dsh-lsp");
+  const LspLocal = await import("@deepseek-ai/dsh-lsp-stdio");
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "dsh-lsp-deny-e2e-")));
+  const repo = join(root, "repo");
+  const store = join(root, "store");
+  const id = "0123456789abcdef";
+  const placeholder = join(store, id, "repo");
+  const secretPath = join(repo, "secret.env");
+  const aliasPath = join(repo, "alias.ts");
+  const allowedPath = join(repo, "a.ts");
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(allowedPath, "export const x = 1;\n");
+  writeFileSync(secretPath, "SECRET=42\n");
+  symlinkSync(secretPath, aliasPath);
+  writeFileSync(join(store, `${id}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: repo, directory: "repo" }));
+  const serverScript = join(root, "fake-lsp.mjs");
+  writeFileSync(serverScript, FAKE_LSP_SERVER);
+  const fakeExecHosts = {
+    handle: (/** @type {string} */ name) => name,
+    define: (/** @type {(args: any, env: any) => Promise<any>} */ fn) => async (/** @type {unknown} */ _handle, /** @type {any} */ args, /** @type {any} */ options) => fn(args, {
+      fs: nodeFs,
+      path: posix,
+      cwd: "/",
+      signal: options?.signal ?? new AbortController().signal,
+      files: {
+        async resolve(/** @type {string} */ p) { return { path: realpathSync(p) }; },
+        processPath(/** @type {{ path?: string } | string} */ target) { return typeof target === "string" ? target : String(target.path ?? ""); },
+        async stat(/** @type {{ path?: string } | string} */ target) {
+          const p = typeof target === "string" ? target : String(target.path ?? "");
+          try {
+            const info = await nodeFs.stat(p);
+            return { type: info.isFile() ? "file" : info.isDirectory() ? "directory" : "other", size: info.size, version: `${info.size}:${Math.trunc(info.mtimeMs)}` };
+          } catch {
+            return undefined;
+          }
+        },
+        async readRegular(/** @type {string} */ p) {
+          const text = await nodeFs.readFile(p, "utf8");
+          return { status: "file", content: text };
+        },
+        async readBytes(/** @type {{ path?: string } | string} */ target) {
+          const p = typeof target === "string" ? target : String(target.path ?? "");
+          return new Uint8Array(await nodeFs.readFile(p));
+        },
+      },
+    }),
+  };
+  /** @type {any} */
+  let policy = {
+    wslPath: "wsl.exe",
+    denyReads: ["~/.ssh", secretPath],
+    socketIsolation: "strict",
+    interopVisibility: "masked",
+    networkIsolation: "none",
+    sandbox: true,
+  };
+  /** @type {string[]} */
+  let capturedArgs = [];
+  const ctx = new Context();
+  try {
+    const fsAdapter = new WslLspFileSystem(/** @type {any} */ ({
+      get: (/** @type {string} */ name) => name === "execHosts" ? fakeExecHosts : name === "wslEnvironmentPolicy" ? policy : undefined,
+    }), { remoteWorkspaceStore: store });
+    fsAdapter.probeDenyReads = async () => `d /home/u/.ssh\nf ${secretPath}\n`;
+    fsAdapter.probeSockets = async () => "R /run/user/1000\nI /run/WSL\nU /run/user/1000/bus\nS /run/docker.sock\n";
+    ctx.provide("fs", /** @type {any} */ (fsAdapter));
+    ctx.provide("wslEnvironmentPolicy", policy);
+    const adapter = new WslLspSubprocess(ctx, { wslPath: "wsl.exe" });
+    adapter.spawnImpl = /** @type {any} */ ((/** @type {string} */ _file, /** @type {string[]} */ args, /** @type {any} */ options) => {
+      capturedArgs = args;
+      return nodeSpawn(process.execPath, [serverScript], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+    });
+    ctx.provide("subprocess", /** @type {any} */ (adapter));
+    await ctx.plugin(Lsp);
+    await ctx.plugin(LspLocal, {
+      servers: {
+        fake: {
+          command: process.execPath,
+          args: [serverScript],
+          extensionToLanguage: { ".ts": "typescript" },
+        },
+      },
+    });
+
+    // Allowed file succeeds and warms confinement cache so subprocess launches with full masks.
+    const result = await ctx.lsp.query({
+      operation: "goToDefinition",
+      filePath: "a.ts",
+      position: { line: 0, character: 0 },
+      workspaceRoot: placeholder,
+    });
+    assert.equal(result.kind, "locations");
+    assert.ok(capturedArgs.includes("/home/u/.ssh"));
+    assert.ok(!capturedArgs.includes(secretPath), "masks under private /tmp are skipped in bwrap args");
+    assert.ok(capturedArgs.includes("/run/user/1000/bus"));
+    assert.ok(capturedArgs.includes("/run/docker.sock"));
+    assert.ok(capturedArgs.includes("/run/WSL"));
+    assert.ok(capturedArgs.includes("/mnt"));
+    assert.ok(capturedArgs.includes("--unshare-net"));
+
+    // Direct denied path is refused at resolve().
+    await assert.rejects(
+      () => fsAdapter.resolve(join(placeholder, "secret.env")),
+      (error) => error instanceof FsError && /** @type {string} */ (error.code) === "FS_READ_DENIED",
+    );
+    // Intra-workspace symlink targeting a denied path is refused at stat() and streamText().
+    const aliasTarget = await fsAdapter.resolve("alias.ts", { cwd: placeholder });
+    await assert.rejects(
+      () => fsAdapter.stat(aliasTarget),
+      (error) => error instanceof FsError && /** @type {string} */ (error.code) === "FS_READ_DENIED",
+    );
+    await assert.rejects(
+      () => fsAdapter.streamText(aliasTarget),
+      (error) => error instanceof FsError && /** @type {string} */ (error.code) === "FS_READ_DENIED",
+    );
+    await assert.rejects(
+      () => ctx.lsp.query({
+        operation: "goToDefinition",
+        filePath: "alias.ts",
+        position: { line: 0, character: 0 },
+        workspaceRoot: placeholder,
+      }),
+      (error) => error instanceof FsError && /** @type {string} */ (error.code) === "FS_READ_DENIED",
+    );
+
+    // Probe failure fails closed as FS_IO_ERROR and leaves nothing cached.
+    resetWslLspConfinementCache();
+    resetDenyReadsCache();
+    resetSocketIsolationCache();
+    fsAdapter.probeDenyReads = async () => { throw new Error("distro unreachable"); };
+    await assert.rejects(
+      () => fsAdapter.resolve(placeholder),
+      (error) => error instanceof FsError && error.code === "FS_IO_ERROR" && /distro unreachable/u.test(error.message),
+    );
+  } finally {
+    await ctx.fiber.dispose();
+    rmSync(root, { recursive: true, force: true });
+    resetWslLspConfinementCache();
+    resetDenyReadsCache();
+    resetSocketIsolationCache();
+  }
+});
+
+test("lsp-fs-wsl follows worktree placeholder subpaths and runWithWslLspContext host.cwd switches", { skip: process.platform === "win32" ? "fixture uses POSIX temp paths and node" : false }, async () => {
+  const { Context } = await import("@deepseek-ai/cordis");
+  const { default: Lsp } = await import("@deepseek-ai/dsh-lsp");
+  const LspLocal = await import("@deepseek-ai/dsh-lsp-stdio");
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "dsh-lsp-wt-")));
+  const repo = join(root, "repo");
+  const wtInPool = join(repo, ".agents", "worktrees", "feat");
+  const wtExternal = join(root, "external-wt");
+  const store = join(root, "store");
+  const id = "0123456789abcdef";
+  const placeholder = join(store, id, "repo");
+  const wtPlaceholder = join(placeholder, ".agents", "worktrees", "feat");
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(wtInPool, { recursive: true });
+  mkdirSync(wtExternal, { recursive: true });
+  mkdirSync(wtPlaceholder, { recursive: true });
+  writeFileSync(join(repo, "a.ts"), "export const v = 'main';\n");
+  writeFileSync(join(wtInPool, "a.ts"), "export const v = 'feat';\n");
+  writeFileSync(join(wtExternal, "a.ts"), "export const v = 'external';\n");
+  writeFileSync(join(store, `${id}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: repo, directory: "repo" }));
+  const serverScript = join(root, "fake-lsp.mjs");
+  writeFileSync(serverScript, FAKE_LSP_SERVER);
+  /** @type {string[]} */
+  const spawnedCwds = [];
+  const fakeExecHosts = {
+    handle: (/** @type {string} */ name) => name,
+    define: (/** @type {(args: any, env: any) => Promise<any>} */ fn) => async (/** @type {unknown} */ _handle, /** @type {any} */ args, /** @type {any} */ options) => fn(args, {
+      fs: nodeFs,
+      path: posix,
+      cwd: "/",
+      signal: options?.signal ?? new AbortController().signal,
+      files: {
+        async resolve(/** @type {string} */ p) { return { path: p }; },
+        processPath(/** @type {{ path?: string } | string} */ target) { return typeof target === "string" ? target : String(target.path ?? ""); },
+        async stat(/** @type {{ path?: string } | string} */ target) {
+          const p = typeof target === "string" ? target : String(target.path ?? "");
+          try {
+            const info = await nodeFs.stat(p);
+            return { type: info.isFile() ? "file" : info.isDirectory() ? "directory" : "other", size: info.size, version: `${info.size}:${Math.trunc(info.mtimeMs)}` };
+          } catch {
+            return undefined;
+          }
+        },
+        async readRegular(/** @type {string} */ p) {
+          const text = await nodeFs.readFile(p, "utf8");
+          return { status: "file", content: text };
+        },
+        async readBytes(/** @type {{ path?: string } | string} */ target) {
+          const p = typeof target === "string" ? target : String(target.path ?? "");
+          return new Uint8Array(await nodeFs.readFile(p));
+        },
+      },
+    }),
+  };
+  const ctx = new Context();
+  try {
+    const fsAdapter = new WslLspFileSystem(/** @type {any} */ ({ get: (/** @type {string} */ name) => name === "execHosts" ? fakeExecHosts : undefined }), { remoteWorkspaceStore: store });
+    ctx.provide("fs", /** @type {any} */ (fsAdapter));
+    const adapter = new WslLspSubprocess(ctx, { wslPath: "wsl.exe" });
+    adapter.spawnImpl = /** @type {any} */ ((/** @type {string} */ _file, /** @type {string[]} */ args, /** @type {any} */ options) => {
+      const cdIdx = args.indexOf("--cd");
+      const cdTarget = cdIdx >= 0 ? args[cdIdx + 1] : undefined;
+      if (cdTarget !== undefined) spawnedCwds.push(cdTarget);
+      return nodeSpawn(process.execPath, [serverScript], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+    });
+    ctx.provide("subprocess", /** @type {any} */ (adapter));
+    await ctx.plugin(Lsp);
+    await ctx.plugin(LspLocal, {
+      servers: {
+        fake: {
+          command: process.execPath,
+          args: [serverScript],
+          extensionToLanguage: { ".ts": "typescript" },
+        },
+      },
+    });
+
+    // Path A: placeholder subpath (.agents/worktrees/feat) without AsyncLocalStorage.
+    const subRes = await ctx.lsp.query({
+      operation: "goToDefinition",
+      filePath: "a.ts",
+      position: { line: 0, character: 0 },
+      workspaceRoot: wtPlaceholder,
+    });
+    assert.equal(subRes.kind, "locations");
+    if (subRes.kind === "locations") {
+      assert.equal(subRes.resolvedWorkspaceUri, linuxFileUrl(wtInPool));
+      assert.equal(subRes.locations[0]?.uri, linuxFileUrl(join(wtInPool, "a.ts")));
+    }
+    await assert.rejects(() => fsAdapter.resolve("../other/a.ts", { cwd: wtPlaceholder }), (error) => error instanceof FsError);
+
+    // Path B: base placeholder with host.cwd switched to an external linked worktree.
+    const extRes = await runWithWslLspContext({
+      handleId: "wsl-ubuntu",
+      workspaceRoot: repo,
+      hostCwd: wtExternal,
+      localRoot: placeholder,
+    }, () => ctx.lsp.query({
+      operation: "goToDefinition",
+      filePath: "a.ts",
+      position: { line: 0, character: 0 },
+      workspaceRoot: placeholder,
+    }));
+    assert.equal(extRes.kind, "locations");
+    if (extRes.kind === "locations") {
+      assert.equal(extRes.resolvedWorkspaceUri, linuxFileUrl(wtExternal));
+      assert.equal(extRes.locations[0]?.uri, linuxFileUrl(join(wtExternal, "a.ts")));
+    }
+
+    // Path C: returning host.cwd to base repo switches back cleanly.
+    const backRes = await runWithWslLspContext({
+      handleId: "wsl-ubuntu",
+      workspaceRoot: repo,
+      hostCwd: repo,
+      localRoot: placeholder,
+    }, () => ctx.lsp.query({
+      operation: "goToDefinition",
+      filePath: "a.ts",
+      position: { line: 0, character: 0 },
+      workspaceRoot: placeholder,
+    }));
+    assert.equal(backRes.kind, "locations");
+    if (backRes.kind === "locations") {
+      assert.equal(backRes.resolvedWorkspaceUri, linuxFileUrl(repo));
+      assert.equal(backRes.locations[0]?.uri, linuxFileUrl(join(repo, "a.ts")));
+    }
+
+    // Path D: local placeholder already at wtPlaceholder with matching hostCwd tightens RootRecord.
+    const tightenedRes = await runWithWslLspContext({
+      handleId: "wsl-ubuntu",
+      workspaceRoot: repo,
+      hostCwd: wtInPool,
+      localRoot: placeholder,
+    }, () => ctx.lsp.query({
+      operation: "goToDefinition",
+      filePath: "a.ts",
+      position: { line: 0, character: 0 },
+      workspaceRoot: wtPlaceholder,
+    }));
+    assert.equal(tightenedRes.kind, "locations");
+    if (tightenedRes.kind === "locations") {
+      assert.equal(tightenedRes.resolvedWorkspaceUri, linuxFileUrl(wtInPool));
+    }
+
+    assert.deepEqual(spawnedCwds, [wtInPool, wtExternal, repo]);
+  } finally {
+    await ctx.fiber.dispose();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

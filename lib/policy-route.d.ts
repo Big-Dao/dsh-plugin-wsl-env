@@ -16,7 +16,7 @@
  * @module dsh-plugin-wsl-env/policy-route
  */
 import z from "@deepseek-ai/schemastery";
-import { type DetectedToolchainCaches, type EnsureWritableRootsResult, type PolicyPathPreset, type PolicyPosture, type SecurityPosturePreset, type WslPolicyState } from "./policy-config.js";
+import { type AllowedDeviceName, type DetectedToolchainCaches, type EnsureWritableRootsResult, type PolicyPathPreset, type PolicyPosture, type SecurityPosturePreset, type WslPolicyState } from "./policy-config.js";
 export declare const name = "wsl-policy";
 /** Exact Fetch route registered for policy inspection, cache probing, and updates. */
 export declare const POLICY_PATH = "/api/wsl-env/policy";
@@ -39,6 +39,7 @@ export interface PolicyViewReply {
     presets: {
         caches: readonly PolicyPathPreset[];
         denyReads: readonly PolicyPathPreset[];
+        devices: readonly AllowedDeviceName[];
         postures: Readonly<Record<"standard" | "balanced" | "strict", SecurityPosturePreset>>;
     };
     patchPath: string;

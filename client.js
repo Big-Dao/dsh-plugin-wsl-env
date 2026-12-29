@@ -593,6 +593,10 @@
     "policy.execHostSandbox.read-only": "read-only (outer daemon root read-only)",
     "policy.execHostSandbox.danger-full-access": "danger-full-access (no outer bwrap; allows /dev/kvm & sudo)",
     "policy.execHostSandboxDangerWarn": "Disables the outer bwrap around the Layer B WSL daemon so danger-full-access sessions can reach /dev/kvm, /dev/dxg, sudo, and paths outside $HOME. workspace-write and read-only sessions still run inside the upstream daemon's inner bwrap, but outer-only hardening (denyReads, socketIsolation, interopVisibility: masked, networkIsolation: none) no longer applies to Layer B and doctor reports environment.unconfined.",
+    "policy.allowDevicesLabel": "Device passthrough (allowDevices)",
+    "policy.allowDevicesHint": "Fixed name-only allowlist verified inside the distro as a non-symlink character device before binding; missing nodes are skipped safely. Applies to Layer A confined commands (wsl-shell / sandbox-wsl) and the Layer B outer daemon (environment-wsl-config, visible to danger-full-access sessions).",
+    "policy.device.kvm": "KVM (/dev/kvm)",
+    "policy.allowDevicesWarn": "Passing /dev/kvm into confined profiles widens the kernel attack surface reachable by sandboxed processes. In Layer B, upstream's inner bwrap still masks /dev for workspace-write and read-only sessions, so /dev/kvm is visible only to danger-full-access sessions; enforcement remains partial.",
     "policy.socketLabel": "Socket isolation",
     "policy.socket.off": "off",
     "policy.socket.session-bus": "session-bus",
@@ -632,6 +636,7 @@
     "policy.saving": "Saving…",
     "policy.saveTopLevelConfirm": "The profile {file} contains user-authored top-level rows ({rows}). Saving policy will keep these rows, but they may be outside the preset policy model. Confirm save?",
     "policy.saveDangerOuterConfirm": "Disable the Layer B WSL daemon's outer bwrap in {file}? Outer-only hardening (denyReads, socketIsolation, masked interop, networkIsolation) will stop applying to Layer B after restart. Confirm save?",
+    "policy.saveAllowDevicesConfirm": "Enable device passthrough ({devices}) in {file}? Exposing host device nodes widens the kernel attack surface reachable inside WSL after restart. Confirm save?",
     "policy.confirmSave": "Confirm save",
     "policy.reset": "Reset defaults",
     "policy.resetConfirm": "Reset WSL sandbox and cache overrides to defaults in {file}?",
@@ -1111,6 +1116,10 @@
     "policy.execHostSandbox.read-only": "read-only（守护进程外层只读）",
     "policy.execHostSandbox.danger-full-access": "danger-full-access（关闭外层 bwrap；允许 /dev/kvm 与 sudo）",
     "policy.execHostSandboxDangerWarn": "关闭 Layer B WSL 守护进程的外层 bwrap，使 danger-full-access 会话可访问 /dev/kvm、/dev/dxg、sudo 及 $HOME 外路径。workspace-write 与 read-only 会话仍受上游守护进程内层 bwrap 约束，但仅靠外层生效的加固项（denyReads、socketIsolation、interopVisibility: masked、networkIsolation: none）不再作用于 Layer B，且 doctor 会提示 environment.unconfined。",
+    "policy.allowDevicesLabel": "设备透传白名单（allowDevices）",
+    "policy.allowDevicesHint": "仅限固定白名单名称，挂载前会在发行版内校验为非符号链接的物理字符设备，缺失节点会自动跳过。同步写入 Layer A 受限命令（wsl-shell / sandbox-wsl）与 Layer B 外层守护进程（environment-wsl-config，对 danger-full-access 会话可见）。",
+    "policy.device.kvm": "KVM（/dev/kvm）",
+    "policy.allowDevicesWarn": "将 /dev/kvm 透传给受限进程会扩大沙箱内可触达的内核攻击面。Layer B 下上游内层 bwrap 仍对 workspace-write 与 read-only 会话隔离 /dev，因此外层透传仅对 danger-full-access 会话可见；沙箱强制级别仍为 partial。",
     "policy.socketLabel": "套接字隔离",
     "policy.socket.off": "off",
     "policy.socket.session-bus": "session-bus",
@@ -1150,6 +1159,7 @@
     "policy.saving": "保存中…",
     "policy.saveTopLevelConfirm": "配置文件 {file} 包含用户手写的顶层行（{rows}）。保存策略会保留这些行，但它们可能不受预设策略模型管理。确认保存？",
     "policy.saveDangerOuterConfirm": "确认在 {file} 中关闭 Layer B WSL 守护进程的外层 bwrap？重启后，仅靠外层生效的加固项（denyReads、socketIsolation、interop 遮蔽、networkIsolation）将不再作用于 Layer B。确认保存？",
+    "policy.saveAllowDevicesConfirm": "确认在 {file} 中开启设备透传（{devices}）？开放设备节点会扩大重启后 WSL 受限环境可触达的内核攻击面。确认保存？",
     "policy.confirmSave": "确认保存",
     "policy.reset": "恢复默认",
     "policy.resetConfirm": "确认将 {file} 中的 WSL 沙箱与缓存策略恢复为默认值？",
@@ -2877,6 +2887,12 @@
     return h(Card, { title: t("card.migration"), actions: headerActions }, ...body);
   }
 
+  // lib/bwrap.js
+  var ALLOWED_DEVICE_NAMES = ["kvm"];
+  var ALLOWED_DEVICE_PATHS = Object.freeze({
+    kvm: Object.freeze(["/dev/kvm"])
+  });
+
   // lib/policy-core.js
   var DEFAULT_POLICY = Object.freeze({
     distro: "",
@@ -2886,6 +2902,7 @@
     writableRoots: [],
     writableRootsByDistro: Object.freeze({}),
     denyReads: [],
+    allowDevices: [],
     socketIsolation: "off",
     interopVisibility: "visible",
     networkIsolation: "inherit"
@@ -2933,6 +2950,7 @@
       writableRoots: Array.isArray(policy?.writableRoots) ? [...policy.writableRoots] : [],
       writableRootsByDistro: Object.fromEntries(Object.entries(policy?.writableRootsByDistro ?? {}).map(([name, values]) => [name, Array.isArray(values) ? [...values] : []])),
       denyReads: Array.isArray(policy?.denyReads) ? [...policy.denyReads] : [],
+      allowDevices: Array.isArray(policy?.allowDevices) ? [...new Set(policy.allowDevices.filter((entry) => ALLOWED_DEVICE_NAMES.includes(entry)))] : [],
       socketIsolation: policy?.socketIsolation ?? DEFAULT_POLICY.socketIsolation,
       interopVisibility: policy?.interopVisibility ?? DEFAULT_POLICY.interopVisibility,
       networkIsolation: policy?.networkIsolation ?? DEFAULT_POLICY.networkIsolation
@@ -2966,10 +2984,13 @@
     }
     return true;
   }
+  function sameAllowDevices(a, b) {
+    return a.length === b.length && a.every((entry, index2) => entry === b[index2]);
+  }
 
   // client/policy-card.js
   function samePolicy(a, b) {
-    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.execHostSandboxMode === b.execHostSandboxMode && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && sameWritableRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {}) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
+    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.execHostSandboxMode === b.execHostSandboxMode && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && sameWritableRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {}) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]) && sameAllowDevices(a.allowDevices ?? [], b.allowDevices ?? []);
   }
   function togglePresetPaths(list2, paths) {
     const present = paths.every((p) => list2.includes(p));
@@ -3112,6 +3133,10 @@
       const [presets, setPresets] = useState({
         caches: TOOLCHAIN_CACHE_PRESETS,
         denyReads: DENY_READS_PRESETS,
+        devices: (
+          /** @type {readonly AllowedDeviceName[]} */
+          ALLOWED_DEVICE_NAMES
+        ),
         postures: SECURITY_POSTURES
       });
       const [patchPath, setPatchPath] = useState("");
@@ -3164,6 +3189,7 @@
             setPresets({
               caches: Array.isArray(reply.presets.caches) ? reply.presets.caches : TOOLCHAIN_CACHE_PRESETS,
               denyReads: Array.isArray(reply.presets.denyReads) ? reply.presets.denyReads : DENY_READS_PRESETS,
+              devices: Array.isArray(reply.presets.devices) ? reply.presets.devices : ALLOWED_DEVICE_NAMES,
               postures: reply.presets.postures ?? SECURITY_POSTURES
             });
           }
@@ -3218,6 +3244,16 @@
       const dirty = !samePolicy(draft, saved) || needsSync;
       const destructiveRows = nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs");
       const openingOuterSandbox = draft.execHostSandboxMode === "danger-full-access" && saved.execHostSandboxMode !== "danger-full-access";
+      const enablingAllowDevices = draft.allowDevices.some((device) => !saved.allowDevices.includes(device));
+      const toggleAllowDevice = (device) => {
+        setDraft((prev) => {
+          const active = prev.allowDevices.includes(device);
+          const nextDevices = active ? prev.allowDevices.filter((entry) => entry !== device) : [...prev.allowDevices, device];
+          const nextEnabling = nextDevices.some((entry) => !saved.allowDevices.includes(entry));
+          if (!nextEnabling && !openingOuterSandbox && destructiveRows.length === 0) setConfirmSave(false);
+          return { ...prev, allowDevices: nextDevices };
+        });
+      };
       const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
       const denyWeak = draft.denyReads.length > 0 && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
       const scopePaths = scope === "all" ? draft.writableRoots : draft.writableRootsByDistro[scope] ?? draft.writableRoots;
@@ -3277,7 +3313,7 @@
         }
       };
       const savePolicy = async () => {
-        if ((destructiveRows.length > 0 || openingOuterSandbox) && !confirmSave) {
+        if ((destructiveRows.length > 0 || openingOuterSandbox || enablingAllowDevices) && !confirmSave) {
           setConfirmSave(true);
           setConfirmReset(false);
           setNotice(null);
@@ -3663,7 +3699,7 @@
                         /** @type {ExecHostSandboxMode} */
                         event.target?.value ?? "workspace-write"
                       );
-                      if (next !== "danger-full-access" && destructiveRows.length === 0) setConfirmSave(false);
+                      if (next !== "danger-full-access" && !enablingAllowDevices && destructiveRows.length === 0) setConfirmSave(false);
                       setDraft((prev) => ({ ...prev, execHostSandboxMode: next }));
                     }
                   },
@@ -3672,6 +3708,35 @@
               )
             ),
             draft.execHostSandboxMode === "danger-full-access" ? h("div", { role: "note", style: styles.policyWarnBox }, t("policy.execHostSandboxDangerWarn")) : null
+          ),
+          h(
+            "div",
+            { style: styles.policySection },
+            h("div", { style: styles.policyLabel }, t("policy.allowDevicesLabel")),
+            h("div", { style: styles.hint }, t("policy.allowDevicesHint")),
+            h(
+              "div",
+              { style: styles.policyChips },
+              presets.devices.map((device) => {
+                const active = draft.allowDevices.includes(device);
+                return h(
+                  "button",
+                  {
+                    key: device,
+                    type: "button",
+                    "aria-pressed": active,
+                    disabled,
+                    style: active ? styles.policyChipActive : styles.policyChip,
+                    onClick: () => {
+                      toggleAllowDevice(device);
+                    }
+                  },
+                  active ? "✓ " : "+ ",
+                  t(`policy.device.${device}`)
+                );
+              })
+            ),
+            draft.allowDevices.length > 0 ? h("div", { role: "note", style: styles.policyWarnBox }, t("policy.allowDevicesWarn")) : null
           ),
           h(PathPresetSection, {
             heading: t("policy.cachesLabel"),
@@ -3733,7 +3798,8 @@
               null,
               [
                 destructiveRows.length > 0 ? t("policy.saveTopLevelConfirm", { file: patchPath, rows: destructiveRows.join(", ") }) : "",
-                openingOuterSandbox ? t("policy.saveDangerOuterConfirm", { file: patchPath }) : ""
+                openingOuterSandbox ? t("policy.saveDangerOuterConfirm", { file: patchPath }) : "",
+                enablingAllowDevices ? t("policy.saveAllowDevicesConfirm", { file: patchPath, devices: draft.allowDevices.join(", ") }) : ""
               ].filter(Boolean).join(" ")
             ),
             h(Btn, {

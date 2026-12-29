@@ -56,6 +56,7 @@ test("createPolicyHandler serves GET policy, GET detect, and error codes", async
     assert.equal(getBody.writable, true);
     assert.equal(getBody.hasOverrides, false);
     assert.equal(getBody.presets.caches.length, TOOLCHAIN_CACHE_PRESETS.length);
+    assert.deepEqual(getBody.presets.devices, ["kvm"]);
     assert.deepEqual(getBody.presets.postures, SECURITY_POSTURES);
 
     const detectOk = await handler(new Request(`http://harness${POLICY_PATH}?distro=Ubuntu&detect=1`, { method: "GET" }));
@@ -146,6 +147,20 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
     }));
     assert.equal(conflict.status, 400);
 
+    const badDevice = await handler(new Request(`http://harness${POLICY_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedRevision: beforeSave, allowDevices: ["gpu"] }),
+    }));
+    assert.equal(badDevice.status, 400);
+
+    const badDevicePath = await handler(new Request(`http://harness${POLICY_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedRevision: beforeSave, allowDevices: ["/dev/kvm"] }),
+    }));
+    assert.equal(badDevicePath.status, 400);
+
     const saved = await handler(new Request(`http://harness${POLICY_PATH}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -157,6 +172,7 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
         execHostSandboxMode: "danger-full-access",
         writableRoots: ["~/.npm"],
         denyReads: ["~/.ssh"],
+        allowDevices: ["kvm"],
         socketIsolation: "strict",
         interopVisibility: "masked",
         networkIsolation: "none",
@@ -171,6 +187,7 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
     assert.equal(savedBody.policy.sessionSandbox, "false");
     assert.equal(savedBody.policy.agentBackend, "shell");
     assert.equal(savedBody.policy.execHostSandboxMode, "danger-full-access");
+    assert.deepEqual(savedBody.policy.allowDevices, ["kvm"]);
     assert.deepEqual(savedBody.drifts, []);
     assert.match(savedBody.revision, /^[0-9a-f]{64}$/u);
     assert.notEqual(savedBody.revision, beforeSave);
@@ -182,6 +199,7 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
     assert.match(onDisk, /distro: Ubuntu/);
     assert.match(onDisk, /agentBackend: shell/);
     assert.match(onDisk, /sandboxMode: danger-full-access/);
+    assert.match(onDisk, /allowDevices: \[kvm\]/);
 
     const mkdirOk = await createPolicyHandler({
       patchPath,

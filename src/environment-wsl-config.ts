@@ -428,6 +428,7 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     // instead of silently ignoring the operator's confinement posture.
     scope.provide("wslEnvironmentPolicy", {
       sandbox: config.sandbox,
+      wslPath: config.wslPath,
       sandboxMode: config.sandboxMode,
       confined,
       interopVisibility: config.interopVisibility,

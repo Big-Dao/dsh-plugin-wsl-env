@@ -23,6 +23,8 @@ import { spawn as nodeSpawn } from "node:child_process";
 import z from "@deepseek-ai/schemastery";
 import type { SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalEnvironment } from "@deepseek-ai/dsh-subprocess";
 import type { Context } from "@deepseek-ai/cordis";
+import { type BwrapDenyMasks } from "./bwrap.js";
+import { type ResolvedWslLspConfinement } from "./lsp-confinement.js";
 /** Loader row identity. */
 export declare const name = "lsp-subprocess-wsl";
 /** No eager service reads; the adapter only serves lsp-stdio in its isolate group. */
@@ -41,6 +43,9 @@ export interface WslLspSubprocessConfig {
 export interface WslLspConfinementOptions {
     readonly maskWindowsDrive?: boolean;
     readonly unshareNet?: boolean;
+    readonly denyMasks?: BwrapDenyMasks;
+    readonly socketMasks?: readonly string[];
+    readonly maskInterop?: boolean;
 }
 /** Validate a configured language-server command without resolving it on the host. */
 export declare function validateWslLspCommand(command: unknown): string;
@@ -66,8 +71,14 @@ export declare class WslLspSubprocess {
     private readonly allowedCommands;
     /** Test hook: replace the host-side process spawn (production uses node:child_process). */
     spawnImpl: typeof nodeSpawn;
+    /** Test hook: override the in-distro `denyReads` probe runner. */
+    probeDenyReads?: (argv: string[]) => Promise<string>;
+    /** Test hook: override the in-distro `socketIsolation` probe runner. */
+    probeSockets?: (argv: string[]) => Promise<string>;
     constructor(ctx: Context, config: WslLspSubprocessConfig);
     private environmentPolicy;
+    /** Asynchronously probe and cache LSP confinement masks for `distro`. */
+    prepareConfinement(distro: string, signal?: AbortSignal): Promise<ResolvedWslLspConfinement>;
     resolveExecutable(command: string, _env?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<string>;
     terminalEnvironment(_signal?: AbortSignal): Promise<SubprocessTerminalEnvironment>;
     spawn(spec: SubprocessSpawnSpec): SubprocessHandle;

@@ -178,17 +178,25 @@ export declare class WslRoutingFileSystem extends LocalFileSystem {
     private remoteFiles;
     /** Registry identity used to build {@link remoteFiles}; a reload creates a new router. */
     private remoteFilesRegistry;
+    /** Multiplexed in-distro Node `fs.watch` pool for Layer B remote placeholders. */
+    private remoteWatchPool;
     /**
      * @param ctx - the cordis context.
      * @param config - the row config, host knobs plus distro knobs.
      */
     constructor(ctx: Context, config: RoutingConfig);
+    /** Close any active Layer B multiplexed remote watch hubs. */
+    disposeRemoteWatchers(): Promise<void>;
     /** The distro backend for routed targets, built on first use. */
     distro(): WslFileSystem;
     /** Lazy remote-workspace router once both the store config and exec-host registry exist. */
     private remoteWorkspaceFiles;
     /** Read-only refusal for writes aimed at a local placeholder of a remote workspace. */
     private refuseRemoteMutation;
+    /** Resolve the WSL distro name for a registered execution-host handle. */
+    private resolveRemoteDistro;
+    /** Read the optional `wslEnvironmentPolicy` published by `environment-wsl-config`. */
+    private remoteWatchPolicy;
     /** Translate a Layer B placeholder cwd to its real WSL UNC cwd for POSIX inputs. */
     private remotePlaceholderUncCwd;
     /**

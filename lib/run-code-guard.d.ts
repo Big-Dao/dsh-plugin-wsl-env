@@ -64,6 +64,8 @@ export interface PromoteToolOptions {
     wrapOfficeExecute?: (toolName: string, args: unknown, exec: unknown, callOriginal: (args: unknown, exec: unknown) => unknown) => unknown;
     /** Route `enter_worktree` / `exit_worktree` to the WSL worktree bridge. */
     wrapWorktreeExecute?: (toolName: string, args: unknown, exec: unknown, callOriginal: (args: unknown, exec: unknown) => unknown) => unknown;
+    /** Carry the active Layer B `host.cwd` binding into `lsp` queries so worktrees are followed. */
+    wrapLspExecute?: (args: unknown, exec: unknown, callOriginal: (args: unknown, exec: unknown) => unknown) => unknown;
     /** Tracks definitions whose `host: "independent"` was added by this guard (not declared natively upstream). */
     promotedHostDefs?: WeakSet<object>;
 }

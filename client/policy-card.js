@@ -4,12 +4,14 @@
  */
 
 import {
+  ALLOWED_DEVICE_NAMES,
   DEFAULT_POLICY,
   DENY_READS_PRESETS,
   SECURITY_POSTURES,
   TOOLCHAIN_CACHE_PRESETS,
   clonePolicy,
   derivePosture,
+  sameAllowDevices,
   sameWritableRootsByDistro,
 } from "../lib/policy-core.js";
 import { messageOf, policyRequest } from "./shared.js";
@@ -33,7 +35,8 @@ function samePolicy(a, b) {
     && a.writableRoots.every((v, i) => v === b.writableRoots[i])
     && sameWritableRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {})
     && a.denyReads.length === b.denyReads.length
-    && a.denyReads.every((v, i) => v === b.denyReads[i]);
+    && a.denyReads.every((v, i) => v === b.denyReads[i])
+    && sameAllowDevices(a.allowDevices ?? [], b.allowDevices ?? []);
 }
 
 /**
@@ -232,6 +235,7 @@ export function createPolicyCard(react, ui) {
     const [presets, setPresets] = useState({
       caches: TOOLCHAIN_CACHE_PRESETS,
       denyReads: DENY_READS_PRESETS,
+      devices: /** @type {readonly AllowedDeviceName[]} */ (ALLOWED_DEVICE_NAMES),
       postures: SECURITY_POSTURES,
     });
     const [patchPath, setPatchPath] = useState("");
@@ -276,6 +280,7 @@ export function createPolicyCard(react, ui) {
           setPresets({
             caches: Array.isArray(reply.presets.caches) ? reply.presets.caches : TOOLCHAIN_CACHE_PRESETS,
             denyReads: Array.isArray(reply.presets.denyReads) ? reply.presets.denyReads : DENY_READS_PRESETS,
+            devices: Array.isArray(reply.presets.devices) ? reply.presets.devices : ALLOWED_DEVICE_NAMES,
             postures: reply.presets.postures ?? SECURITY_POSTURES,
           });
         }
@@ -351,6 +356,19 @@ export function createPolicyCard(react, ui) {
     const destructiveRows = nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs");
     const openingOuterSandbox = draft.execHostSandboxMode === "danger-full-access"
       && saved.execHostSandboxMode !== "danger-full-access";
+    const enablingAllowDevices = draft.allowDevices.some((device) => !saved.allowDevices.includes(device));
+    /** @param {AllowedDeviceName} device - allowlisted device name. */
+    const toggleAllowDevice = (device) => {
+      setDraft((prev) => {
+        const active = prev.allowDevices.includes(device);
+        const nextDevices = active
+          ? prev.allowDevices.filter((entry) => entry !== device)
+          : [...prev.allowDevices, device];
+        const nextEnabling = nextDevices.some((entry) => !saved.allowDevices.includes(entry));
+        if (!nextEnabling && !openingOuterSandbox && destructiveRows.length === 0) setConfirmSave(false);
+        return { ...prev, allowDevices: nextDevices };
+      });
+    };
     const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
     const denyWeak = draft.denyReads.length > 0
       && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
@@ -440,7 +458,7 @@ export function createPolicyCard(react, ui) {
     };
 
     const savePolicy = async () => {
-      if ((destructiveRows.length > 0 || openingOuterSandbox) && !confirmSave) {
+      if ((destructiveRows.length > 0 || openingOuterSandbox || enablingAllowDevices) && !confirmSave) {
         setConfirmSave(true);
         setConfirmReset(false);
         setNotice(null);
@@ -826,7 +844,7 @@ export function createPolicyCard(react, ui) {
                       style: styles.policySelect,
                       onChange: (/** @type {{ target?: { value?: string } }} */ event) => {
                         const next = /** @type {ExecHostSandboxMode} */ (event.target?.value ?? "workspace-write");
-                        if (next !== "danger-full-access" && destructiveRows.length === 0) setConfirmSave(false);
+                        if (next !== "danger-full-access" && !enablingAllowDevices && destructiveRows.length === 0) setConfirmSave(false);
                         setDraft((prev) => ({ ...prev, execHostSandboxMode: next }));
                       },
                     },
@@ -836,6 +854,35 @@ export function createPolicyCard(react, ui) {
               ),
               draft.execHostSandboxMode === "danger-full-access"
                 ? h("div", { role: "note", style: styles.policyWarnBox }, t("policy.execHostSandboxDangerWarn"))
+                : null,
+            ),
+            h(
+              "div",
+              { style: styles.policySection },
+              h("div", { style: styles.policyLabel }, t("policy.allowDevicesLabel")),
+              h("div", { style: styles.hint }, t("policy.allowDevicesHint")),
+              h(
+                "div",
+                { style: styles.policyChips },
+                presets.devices.map((device) => {
+                  const active = draft.allowDevices.includes(device);
+                  return h(
+                    "button",
+                    {
+                      key: device,
+                      type: "button",
+                      "aria-pressed": active,
+                      disabled,
+                      style: active ? styles.policyChipActive : styles.policyChip,
+                      onClick: () => { toggleAllowDevice(device); },
+                    },
+                    active ? "✓ " : "+ ",
+                    t(`policy.device.${device}`),
+                  );
+                }),
+              ),
+              draft.allowDevices.length > 0
+                ? h("div", { role: "note", style: styles.policyWarnBox }, t("policy.allowDevicesWarn"))
                 : null,
             ),
             h(PathPresetSection, {
@@ -896,6 +943,7 @@ export function createPolicyCard(react, ui) {
                       ? t("policy.saveTopLevelConfirm", { file: patchPath, rows: destructiveRows.join(", ") })
                       : "",
                     openingOuterSandbox ? t("policy.saveDangerOuterConfirm", { file: patchPath }) : "",
+                    enablingAllowDevices ? t("policy.saveAllowDevicesConfirm", { file: patchPath, devices: draft.allowDevices.join(", ") }) : "",
                   ].filter(Boolean).join(" "),
                 ),
                 h(Btn, {

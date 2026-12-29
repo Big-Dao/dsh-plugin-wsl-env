@@ -4,12 +4,18 @@
  *   node --test test/fs-routing-remote.test.mjs
  */
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { getEventListeners } from "node:events";
+import { chmodSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, posix, sep } from "node:path";
 import test from "node:test";
 import { FsError } from "@deepseek-ai/dsh-fs";
 import { WslRoutingFileSystem } from "../lib/fs-routing.js";
 import { FsCodedError } from "../lib/fsio-text.js";
+import { resetDenyReadsCache } from "../lib/deny-reads.js";
+import { resetWslLspConfinementCache } from "../lib/lsp-confinement.js";
+import { WslRemoteWatchPool } from "../lib/remote-watch.js";
 import { RemoteWorkspaceMarkerError } from "../lib/remote-workspace-files.js";
 
 const STORE = join(process.platform === "win32" ? "C:\\tmp" : "/tmp", "remote-store");
@@ -297,4 +303,192 @@ test("remote workspace directory watch detects in-place child edits and cleans u
   controller.abort();
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(changes, 1, "an abort after dispose cannot fire a stale poll");
+});
+
+/** @param {string} _command @param {string[]} args */
+function localNodeSpawn(_command, args) {
+  const script = args[args.length - 1] ?? "";
+  return spawn(process.execPath, ["-e", script], { stdio: ["pipe", "pipe", "pipe"] });
+}
+
+/** @param {() => boolean} predicate @param {string} message @param {number} [timeoutMs] */
+async function waitFor(predicate, message, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(message);
+}
+
+test("remote workspace watch uses single-RPC watchFingerprint when available and honors pre-abort", async () => {
+  const { fs, router, calls } = routerFixture();
+  const dir = target(join(PLACEHOLDER, "src"));
+  const preAborted = new AbortController();
+  preAborted.abort(new Error("cancelled"));
+  await assert.rejects(
+    () => fs.watch(dir, () => {}, preAborted.signal),
+    (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_ABORTED",
+  );
+
+  let fp = "dir:v1";
+  let fpCalls = 0;
+  /** @type {any} */ (router).watchFingerprint = async (/** @type {string} */ local) => {
+    fpCalls += 1;
+    const mapped = remoteInfo(local);
+    return { location: mapped, path: mapped.remotePath, exists: true, type: "directory", fingerprint: fp };
+  };
+  const controller = new AbortController();
+  let changes = 0;
+  const dispose = await fs.watch(dir, (/** @type {Error | undefined} */ error) => {
+    assert.equal(error, undefined);
+    changes += 1;
+  }, controller.signal);
+  assert.equal(fpCalls, 1);
+  assert.equal(calls.length, 0, "single-RPC watchFingerprint skips statPath/listDirectory");
+  fp = "dir:v2";
+  await waitFor(() => changes === 1, "watchFingerprint poll did not invalidate");
+  await dispose();
+  controller.abort();
+});
+
+test("remote workspace watch uses multiplexed Node hub with zero extra RPCs after initial probe", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-routing-hub-"));
+  const { fs, router } = routerFixture();
+  let fpCalls = 0;
+  /** @type {any} */ (router).watchFingerprint = async (/** @type {string} */ local) => {
+    fpCalls += 1;
+    return { location: remoteInfo(local), path: root, exists: true, type: "directory", fingerprint: "dir:1" };
+  };
+  fs.remoteWatchPool = new WslRemoteWatchPool({ coalesceMs: 30, idleShutdownMs: 60, spawn: localNodeSpawn });
+  const controller = new AbortController();
+  let changes = 0;
+  try {
+    const dispose = await fs.watch(target(join(PLACEHOLDER, "hub-dir")), (/** @type {Error | undefined} */ error) => {
+      assert.equal(error, undefined);
+      changes += 1;
+    }, controller.signal);
+    assert.equal(getEventListeners(controller.signal, "abort").length, 1);
+    assert.equal(fpCalls, 1);
+
+    const file = join(root, "live.txt");
+    writeFileSync(file, "one");
+    await waitFor(() => changes >= 1, "hub did not report file creation");
+    const afterCreate = changes;
+    writeFileSync(file, "two");
+    await waitFor(() => changes > afterCreate, "hub did not report file edit");
+    const afterEdit = changes;
+    unlinkSync(file);
+    await waitFor(() => changes > afterEdit, "hub did not report file deletion");
+    assert.equal(fpCalls, 1, "event-driven watch performs zero steady-state daemon RPCs");
+
+    await dispose();
+    assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+    await fs.disposeRemoteWatchers();
+  } finally {
+    await fs.disposeRemoteWatchers();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("remote workspace watch falls back to polling when hub arm fails", async () => {
+  const { fs, router } = routerFixture();
+  let fp = "dir:a";
+  let fpCalls = 0;
+  const missingRoot = join(tmpdir(), `dsh-no-such-watch-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  /** @type {any} */ (router).watchFingerprint = async (/** @type {string} */ local) => {
+    fpCalls += 1;
+    return { location: remoteInfo(local), path: missingRoot, exists: true, type: "directory", fingerprint: fp };
+  };
+  fs.remoteWatchPool = new WslRemoteWatchPool({ coalesceMs: 30, idleShutdownMs: 60, spawn: localNodeSpawn });
+  const controller = new AbortController();
+  let changes = 0;
+  try {
+    const dispose = await fs.watch(target(join(PLACEHOLDER, "fallback-dir")), (/** @type {Error | undefined} */ error) => {
+      assert.equal(error, undefined);
+      changes += 1;
+    }, controller.signal);
+    fp = "dir:b";
+    await waitFor(() => changes >= 1, "fallback poll did not invalidate after hub ENOENT");
+    assert.ok(fpCalls >= 2, "fallback polled watchFingerprint");
+    await dispose();
+  } finally {
+    await fs.disposeRemoteWatchers();
+  }
+});
+
+test("remote workspace watch enforces denyReads (direct and symlink-resolved) and fails closed on probe errors", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "dsh-routing-deny-"));
+  const fakeWsl = join(scratch, "fake-wsl.mjs");
+  const modeFile = join(scratch, "mode.txt");
+  writeFileSync(
+    fakeWsl,
+    [
+      'import { readFileSync } from "node:fs";',
+      `const mode = readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();`,
+      'if (mode === "fail") { process.stderr.write("probe exploded\\n"); process.exit(1); }',
+      'process.stdout.write("d /home/u/project/.ssh\\n");',
+    ].join("\n"),
+  );
+  chmodSync(fakeWsl, 0o755);
+  resetDenyReadsCache();
+  resetWslLspConfinementCache();
+
+  try {
+    writeFileSync(modeFile, "ok");
+    const { fs, router } = routerFixture();
+    const policy = {
+      sandbox: true,
+      sandboxMode: "workspace-write",
+      wslPath: fakeWsl,
+      denyReads: ["~/.ssh"],
+      socketIsolation: "off",
+      interopVisibility: "visible",
+      networkIsolation: "inherit",
+    };
+    const registry = fs.remoteFilesRegistry;
+    fs.routeContext = {
+      get: (/** @type {string} */ name) => {
+        if (name === "execHosts") return registry;
+        if (name === "wslEnvironmentPolicy") return policy;
+        return undefined;
+      },
+    };
+    /** @type {string} */
+    let resolvedPath = "/home/u/project/.ssh/id_rsa";
+    /** @type {any} */ (router).watchFingerprint = async (/** @type {string} */ local) => ({
+      location: remoteInfo(local),
+      path: resolvedPath,
+      exists: true,
+      type: "file",
+      fingerprint: "v1",
+    });
+
+    // Direct denied path.
+    await assert.rejects(
+      () => fs.watch(target(join(PLACEHOLDER, ".ssh", "id_rsa")), () => {}, SIGNAL),
+      (/** @type {any} */ error) => error instanceof FsError && /** @type {string} */ (error.code) === "FS_READ_DENIED",
+    );
+
+    // Symlink alias inside workspace resolving to a denied target.
+    resolvedPath = "/home/u/project/.ssh/id_rsa";
+    await assert.rejects(
+      () => fs.watch(target(join(PLACEHOLDER, "alias.txt")), () => {}, SIGNAL),
+      (/** @type {any} */ error) => error instanceof FsError && /** @type {string} */ (error.code) === "FS_READ_DENIED",
+    );
+
+    // Probe failure fails closed as FS_IO_ERROR.
+    resetDenyReadsCache();
+    resetWslLspConfinementCache();
+    writeFileSync(modeFile, "fail");
+    resolvedPath = "/home/u/project/src/ok.ts";
+    await assert.rejects(
+      () => fs.watch(target(join(PLACEHOLDER, "src", "ok.ts")), () => {}, SIGNAL),
+      (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_IO_ERROR",
+    );
+  } finally {
+    resetDenyReadsCache();
+    resetWslLspConfinementCache();
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

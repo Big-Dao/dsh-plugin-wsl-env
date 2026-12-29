@@ -30,6 +30,8 @@ import { resolveAllowedDevices, validateAllowDevicesConfig } from "./allowed-dev
 import { EMPTY_DENY_MASKS, denyReadsConflict, resolveDenyMasks, validateDenyReadsConfig } from "./deny-reads.js";
 import { normalizeWslNativeDirectoryPath } from "./exec-host-workspace.js";
 import { homeSubpathSymlinkGuardLines } from "./owned-path.js";
+import { rememberWslLspConfinement } from "./lsp-confinement.js";
+import { rememberWslWatchRuntime } from "./remote-watch.js";
 import { isPosixAbsolute, linuxPathContains, normalizeLinuxPath, toLinuxPath } from "./paths.js";
 import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js";
 import { probeSessionRuntime } from "./session-runtime.js";
@@ -2243,7 +2245,9 @@ export async function prepareWslEnvironmentRuntime(
       progress({ phase: "probing" });
       const electronPath = await ensureElectron(signal);
       progress({ phase: "ready" });
-      return { nodeBinary: electronPath, runtimePrefix: ["env", "ELECTRON_RUN_AS_NODE=1"] };
+      const prepared = { nodeBinary: electronPath, runtimePrefix: ["env", "ELECTRON_RUN_AS_NODE=1"] };
+      if (options.distro.trim().length > 0) rememberWslWatchRuntime(wslPath, options.distro, prepared);
+      return prepared;
     } catch (error) {
       progress({ phase: "error", message: error instanceof Error ? error.message : String(error) });
       throw error;
@@ -2262,7 +2266,9 @@ export async function prepareWslEnvironmentRuntime(
   try {
     const nodeBinary = await ensureNode(signal);
     progress({ phase: "ready" });
-    return { nodeBinary, runtimePrefix: [] };
+    const prepared = { nodeBinary, runtimePrefix: [] };
+    if (options.distro.trim().length > 0) rememberWslWatchRuntime(wslPath, options.distro, prepared);
+    return prepared;
   } catch (error) {
     progress({ phase: "error", message: error instanceof Error ? error.message : String(error) });
     throw error;
@@ -2586,6 +2592,27 @@ export function createWslEnvironmentTransport(options: WslEnvironmentTransportOp
       // the probe's list (strict lists `/run/WSL` only when it exists).
       if (options.maskInterop === undefined && resolvedSocketMasks !== undefined) {
         effectiveMaskInterop = masksInterop(resolvedSocketMasks);
+      }
+      if (confined) {
+        rememberWslLspConfinement(
+          wslPath,
+          options.distro,
+          {
+            wslPath,
+            sandbox: sandboxEnabled,
+            interopVisibility: options.interopVisibility,
+            networkIsolation: options.networkIsolation,
+            socketIsolation,
+            denyReads: options.denyReads,
+          },
+          {
+            maskWindowsDrive: effectiveMaskDrive,
+            unshareNet: options.networkIsolation === "none",
+            denyMasks: resolvedDenyMasks ?? EMPTY_DENY_MASKS,
+            socketMasks: resolvedSocketMasks ?? [],
+            maskInterop: effectiveMaskInterop,
+          },
+        );
       }
 
       let useScope = false;

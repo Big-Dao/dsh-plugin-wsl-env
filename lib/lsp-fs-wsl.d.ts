@@ -49,8 +49,14 @@ export declare class WslLspFileSystem {
     private readonly config;
     private readonly roots;
     private readonly clients;
+    /** Test hook: override the in-distro `denyReads` probe runner. */
+    probeDenyReads?: (argv: string[]) => Promise<string>;
+    /** Test hook: override the in-distro `socketIsolation` probe runner. */
+    probeSockets?: (argv: string[]) => Promise<string>;
     constructor(ctx: Context, config: WslLspFsConfig);
     private serviceOf;
+    private ensureConfinement;
+    private assertNotDenied;
     private registerRoot;
     private mapLocal;
     private recordForLinuxPath;

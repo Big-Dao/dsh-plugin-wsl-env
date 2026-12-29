@@ -31,6 +31,7 @@ import {
   writePatchFileAtomicAsync,
 } from "../lib/policy-config.js";
 import { effectiveMaskWindowsDrive, sameWritableRootsByDistro } from "../lib/policy-core.js";
+import { findRowDeep } from "../lib/yaml-scan.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHIPPED = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
@@ -69,6 +70,7 @@ test("validatePolicyInput normalizes valid input and deduplicates lists", () => 
     writableRoots: ["~/.npm", "/opt/cache"],
     writableRootsByDistro: {},
     denyReads: ["~/.ssh", "/etc/secret"],
+    allowDevices: [],
     socketIsolation: "strict",
     interopVisibility: "masked",
     networkIsolation: "none",
@@ -227,6 +229,7 @@ test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all
     writableRoots: ["~/.npm", "~/.cache"],
     writableRootsByDistro: {},
     denyReads: ["~/.ssh"],
+    allowDevices: [],
     socketIsolation: "strict",
     interopVisibility: "masked",
     networkIsolation: "none",
@@ -1034,26 +1037,106 @@ test("execHostSandboxMode validates, persists only on environment-wsl-config, he
   );
 });
 
-test("mergePolicyIntoPatch and removePolicyFromPatch preserve the manual allowDevices opt-in", () => {
-  const existing = [
+test("allowDevices validates, syncs across wsl-shell/sandbox-wsl/environment-wsl-config, detects drift, resets, and guards !!js", async () => {
+  const { parseDocument, isMap, isSeq } = await import("yaml");
+
+  // Validation: allowlist only, deduplicated; rejects unknown names, paths, and non-arrays.
+  assert.deepEqual(validatePolicyInput({ allowDevices: [] }).allowDevices, []);
+  assert.deepEqual(validatePolicyInput({ allowDevices: ["kvm", "kvm"] }).allowDevices, ["kvm"]);
+  for (const bad of [["gpu"], ["/dev/kvm"], "kvm"]) {
+    assert.throws(() => validatePolicyInput({ allowDevices: bad }), PolicyValidationError);
+  }
+
+  // clonePolicy strips unknown names defensively and copies arrays.
+  const cloned = clonePolicy(/** @type {any} */ ({ allowDevices: ["kvm", "gpu", "kvm"] }));
+  assert.deepEqual(cloned.allowDevices, ["kvm"]);
+  cloned.allowDevices.push(/** @type {any} */ ("gpu"));
+  assert.deepEqual(DEFAULT_POLICY.allowDevices, []);
+
+  // Sync writes allowDevices ONLY to wsl-shell, sandbox-wsl, and environment-wsl-config.
+  const merged = mergePolicyIntoPatch(SHIPPED, "", { allowDevices: ["kvm"] });
+  const inspected = inspectPolicyFromPatch(SHIPPED, merged);
+  assert.deepEqual(inspected.policy.allowDevices, ["kvm"]);
+  assert.deepEqual(inspected.drifts, []);
+
+  const doc = parseDocument(merged);
+  const items = isSeq(doc.contents) ? doc.contents.items : [];
+  const rowById = (/** @type {string} */ id) => items.find((item) => isMap(item) && String(item.get("id")) === id);
+  const envRow = rowById("environment-wsl-config");
+  const sandboxRow = rowById("sandbox-wsl");
+  assert.ok(isMap(envRow) && isMap(sandboxRow));
+  const envCfg = envRow.get("config", true);
+  const sandboxCfg = sandboxRow.get("config", true);
+  assert.ok(isMap(envCfg) && isMap(sandboxCfg));
+  assert.equal(envCfg.get("daemonRuntime"), "electron");
+  const envDevices = envCfg.get("allowDevices", true);
+  const sandboxDevices = sandboxCfg.get("allowDevices", true);
+  assert.ok(isSeq(envDevices) && isSeq(sandboxDevices));
+  assert.deepEqual(envDevices.toJSON(), ["kvm"]);
+  assert.deepEqual(sandboxDevices.toJSON(), ["kvm"]);
+  assert.equal(rowById("subprocess-wsl"), undefined);
+  assert.equal(rowById("fs-routing"), undefined);
+  assert.equal(rowById("wsl-preflight"), undefined);
+  assert.equal(rowById("wsl-shell-env"), undefined);
+  const wslShellRow = findRowDeep(doc.contents, "wsl-shell");
+  assert.ok(isMap(wslShellRow));
+  const wslShellCfg = wslShellRow.get("config", true);
+  assert.ok(isMap(wslShellCfg));
+  const wslShellDevices = wslShellCfg.get("allowDevices", true);
+  assert.ok(isSeq(wslShellDevices));
+  assert.deepEqual(wslShellDevices.toJSON(), ["kvm"]);
+  const wslFsRow = findRowDeep(doc.contents, "wsl-fs");
+  const wslFsCfg = isMap(wslFsRow) ? wslFsRow.get("config", true) : undefined;
+  assert.equal(isMap(wslFsRow) && (wslFsRow.has("allowDevices") || (isMap(wslFsCfg) && wslFsCfg.has("allowDevices"))), false);
+
+  // Manual environment-wsl-config-only allowDevices is surfaced (never dropped) with drift warnings.
+  const manualEnvOnly = [
     "- id: environment-wsl-config",
     "  config:",
     "    daemonRuntime: electron",
     "    allowDevices: [kvm]",
     "",
+  ].join("\n");
+  const envOnlyReport = inspectPolicyFromPatch(SHIPPED, manualEnvOnly);
+  assert.deepEqual(envOnlyReport.policy.allowDevices, ["kvm"]);
+  assert.equal(envOnlyReport.drifts.includes("allowDevices: preset-wsl vs sandbox-wsl"), false);
+  assert.ok(envOnlyReport.drifts.includes("allowDevices: preset-wsl vs environment-wsl-config"));
+  const syncedFromEnvOnly = mergePolicyIntoPatch(SHIPPED, manualEnvOnly, envOnlyReport.policy);
+  assert.deepEqual(inspectPolicyFromPatch(SHIPPED, syncedFromEnvOnly).drifts, []);
+
+  // Manual sandbox-wsl-only allowDevices is surfaced too.
+  const manualSandboxOnly = [
     "- id: sandbox-wsl",
     "  config:",
     "    allowDevices: [kvm]",
     "",
   ].join("\n");
-  const policy = clonePolicy(DEFAULT_POLICY);
-  policy.distro = "Ubuntu";
-  const merged = mergePolicyIntoPatch(SHIPPED, existing, policy);
-  assert.equal((merged.match(/allowDevices: \[kvm\]/gu) ?? []).length, 2, "both rows keep their manual allowDevices entry");
-  assert.match(merged, /environment-wsl-config[\s\S]*allowDevices: \[kvm\]/u);
-  const inspected = inspectPolicyFromPatch(SHIPPED, merged);
-  assert.equal(inspected.editable, true);
-  assert.deepEqual(inspected.drifts, []);
-  const reset = removePolicyFromPatch(SHIPPED, merged);
-  assert.equal((reset.match(/allowDevices: \[kvm\]/gu) ?? []).length, 2, "resetting managed policy keys leaves allowDevices alone");
+  const sandboxOnlyReport = inspectPolicyFromPatch(SHIPPED, manualSandboxOnly);
+  assert.deepEqual(sandboxOnlyReport.policy.allowDevices, ["kvm"]);
+  assert.ok(sandboxOnlyReport.drifts.includes("allowDevices: preset-wsl vs sandbox-wsl"));
+
+  // Reset clears allowDevices across all three rows cleanly.
+  assert.equal(removePolicyFromPatch(SHIPPED, merged), "");
+
+  // !!js-tagged allowDevices refuses overwrite on every managed target row.
+  const taggedEnv = [
+    "- id: environment-wsl-config",
+    "  config:",
+    "    allowDevices: !!js process.env.DEVICES",
+    "",
+  ].join("\n");
+  assert.throws(
+    () => mergePolicyIntoPatch(SHIPPED, taggedEnv, { allowDevices: ["kvm"] }),
+    (error) => error instanceof PolicyTaggedKeyError && /environment-wsl-config\.allowDevices.*!!js/u.test(error.message),
+  );
+  const taggedSandbox = [
+    "- id: sandbox-wsl",
+    "  config:",
+    "    allowDevices: !!js process.env.DEVICES",
+    "",
+  ].join("\n");
+  assert.throws(
+    () => mergePolicyIntoPatch(SHIPPED, taggedSandbox, { allowDevices: ["kvm"] }),
+    (error) => error instanceof PolicyTaggedKeyError && /sandbox-wsl\.allowDevices.*!!js/u.test(error.message),
+  );
 });

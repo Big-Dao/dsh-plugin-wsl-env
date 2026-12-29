@@ -143,12 +143,12 @@ const MANAGED_ROWS = [
   {
     id: "sandbox-wsl",
     schema: WslSandboxProviderRow.Config,
-    managedKeys: ["writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility"],
+    managedKeys: ["writableRoots", "writableRootsByDistro", "denyReads", "allowDevices", "socketIsolation", "interopVisibility"],
   },
   {
     id: "environment-wsl-config",
     schema: envConfigSchema,
-    managedKeys: ["sessionSandbox", "sandboxMode", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "networkIsolation"],
+    managedKeys: ["sessionSandbox", "sandboxMode", "writableRoots", "writableRootsByDistro", "denyReads", "allowDevices", "socketIsolation", "interopVisibility", "networkIsolation"],
   },
   {
     id: "wsl-preflight",
@@ -163,7 +163,7 @@ const MANAGED_ROWS = [
   {
     id: "wsl-shell",
     schema: WslShellExecutor.Config,
-    managedKeys: ["distro", "sessionSandbox", "agentBackend", "writableRoots", "writableRootsByDistro", "denyReads", "socketIsolation", "interopVisibility", "networkIsolation"],
+    managedKeys: ["distro", "sessionSandbox", "agentBackend", "writableRoots", "writableRootsByDistro", "denyReads", "allowDevices", "socketIsolation", "interopVisibility", "networkIsolation"],
   },
   {
     id: "wsl-fs",
@@ -224,6 +224,7 @@ test("full posture save preserves non-policy shipped keys, applies policy keys, 
     writableRoots: ["~/.npm"],
     writableRootsByDistro: { ubuntu: ["~/.cache"] },
     denyReads: ["~/.ssh"],
+    allowDevices: ["kvm"],
     socketIsolation: "strict",
     interopVisibility: "masked",
     networkIsolation: "none",
@@ -249,6 +250,7 @@ test("full posture save preserves non-policy shipped keys, applies policy keys, 
   assert.deepEqual(overlaid.get("sandbox-wsl")?.writableRoots, ["~/.npm"]);
   assert.deepEqual(overlaid.get("sandbox-wsl")?.writableRootsByDistro, { ubuntu: ["~/.cache"] });
   assert.deepEqual(overlaid.get("sandbox-wsl")?.denyReads, ["~/.ssh"]);
+  assert.deepEqual(overlaid.get("sandbox-wsl")?.allowDevices, ["kvm"]);
   assert.equal(overlaid.get("environment-wsl-config")?.daemonRuntime, "electron");
   assert.equal(overlaid.get("environment-wsl-config")?.sessionSandbox, true);
   assert.equal(overlaid.get("environment-wsl-config")?.sandboxMode, "danger-full-access");
@@ -256,6 +258,7 @@ test("full posture save preserves non-policy shipped keys, applies policy keys, 
   assert.deepEqual(overlaid.get("environment-wsl-config")?.writableRoots, ["~/.npm"]);
   assert.deepEqual(overlaid.get("environment-wsl-config")?.writableRootsByDistro, { ubuntu: ["~/.cache"] });
   assert.deepEqual(overlaid.get("environment-wsl-config")?.denyReads, ["~/.ssh"]);
+  assert.deepEqual(overlaid.get("environment-wsl-config")?.allowDevices, ["kvm"]);
   assert.equal(overlaid.get("environment-wsl-config")?.socketIsolation, "strict");
   assert.equal(overlaid.get("environment-wsl-config")?.interopVisibility, "masked");
   assert.equal(overlaid.get("environment-wsl-config")?.networkIsolation, "none");
@@ -266,6 +269,7 @@ test("full posture save preserves non-policy shipped keys, applies policy keys, 
   assert.equal(overlaid.get("wsl-shell")?.sessionSandbox, true);
   assert.equal(overlaid.get("wsl-shell")?.agentBackend, "native");
   assert.equal(overlaid.get("wsl-shell")?.networkIsolation, "none");
+  assert.deepEqual(overlaid.get("wsl-shell")?.allowDevices, ["kvm"]);
   assert.equal(overlaid.get("wsl-fs")?.distro, "Debian");
   assert.equal(overlaid.get("wsl-fs")?.sessionSandbox, true);
   assert.deepEqual(overlaid.get("wsl-fs")?.writableRoots, ["~/.npm"]);

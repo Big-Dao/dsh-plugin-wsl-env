@@ -118,6 +118,7 @@ export function apply(ctx: Context, config: Config): void {
   const byId = new Map<string, SessionState>();
   const localized = new WeakSet<object>();
   const gitByHost = new Map<string, RemoteGitSnapshots>();
+  const sweptHosts = new Set<string>();
   const warn = (error: unknown): void => {
     const message = error instanceof Error ? error.message : String(error);
     reportWorkspaceChangesDiagnostic("global", "error", message);
@@ -131,6 +132,11 @@ export function apply(ctx: Context, config: Config): void {
     if (git === undefined) {
       git = new RemoteGitSnapshots(registry, host);
       gitByHost.set(host, git);
+      if (!sweptHosts.has(host)) {
+        sweptHosts.add(host);
+        const sweepSignal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]);
+        void git.sweepOrphans({ keep: [...retainedScratches()] }, sweepSignal).then(() => undefined, () => undefined);
+      }
     }
     return new RemoteChangeRecorder(git);
   };

@@ -48,7 +48,7 @@
 
 ### `GET /api/wsl-env/policy`
 
-成功返回 `{ ok: true, revision, ...policy }`。`revision` 是补丁文件原始文本的 SHA-256，客户端保存时必须原样回传（见下）。
+成功返回 `{ ok: true, revision, ...policy }`（其中 `presets.devices` 暴露固定设备透传白名单 `["kvm"]`，`policy.allowDevices` 为当前已同步或从单行覆盖读出的列表）。`revision` 是补丁文件原始文本的 SHA-256，客户端保存时必须原样回传（见下）。
 
 带 `?distro=<name>&detect=1` 时是另一种响应：只探测该发行版的工具链缓存并返回 `{ distro, ...探测结果 }`，不含 `revision` 和策略内容。探测只读，不修改任何文件；`distro` 缺失或不在已安装列表中返回 400，探测本身失败返回 502。
 

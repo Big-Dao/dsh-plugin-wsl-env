@@ -184,6 +184,7 @@ export class RemoteChangeRecorder {
   /** Capture the after snapshot, diff both trees and return parsed changes. */
   async finish(workspaceRoot: string, before: RemoteGitSnapshot, signal: AbortSignal): Promise<RemoteChangeRecord> {
     const after = await this.git.snapshot(workspaceRoot, signal);
+    if (before.tree === after.tree) return { root: after.root, before, after, entries: [] };
     try {
       const diff = await this.git.diffTrees(after.root, before, after, signal);
       if (diff.truncated) throw new Error("remote change record: diff-tree stdout was truncated");

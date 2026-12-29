@@ -10,6 +10,9 @@
  *
  * @module dsh-plugin-wsl-env/policy-core
  */
+import { ALLOWED_DEVICE_NAMES, type AllowedDeviceName } from "./bwrap.js";
+export { ALLOWED_DEVICE_NAMES };
+export type { AllowedDeviceName };
 /** Socket masking mode on `wsl-shell`, `wsl-fs`, and `fs-routing`. */
 export type SocketIsolationMode = "off" | "session-bus" | "strict";
 /** Interop visibility mode on `wsl-shell`, `wsl-fs`, and `fs-routing`. */
@@ -45,6 +48,8 @@ export interface WslPolicyState {
     writableRootsByDistro: Record<string, string[]>;
     /** Distro paths hidden inside confined sessions (`wsl-shell`, `wsl-fs`, `subprocess-wsl`). */
     denyReads: string[];
+    /** Optional device passthrough allowlist across `wsl-shell`, `sandbox-wsl`, and `environment-wsl-config`. */
+    allowDevices: AllowedDeviceName[];
     /** Host/user/container socket masking stance. */
     socketIsolation: SocketIsolationMode;
     /** WSL interop transport visibility inside `bwrap`. */
@@ -81,3 +86,5 @@ export declare function effectiveMaskWindowsDrive(config: {
 }): boolean;
 /** Whether two per-distro override maps name the same distros and paths in order. */
 export declare function sameWritableRootsByDistro(a: Record<string, string[]>, b: Record<string, string[]>): boolean;
+/** Whether two `allowDevices` lists contain the same names in order. */
+export declare function sameAllowDevices(a: readonly string[], b: readonly string[]): boolean;

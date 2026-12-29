@@ -2,10 +2,10 @@
  * Peer-free visual policy configuration reader, validator, non-destructive YAML
  * patch editor, and distro toolchain cache detector.
  *
- * Keeps `writableRoots`, `denyReads`, `socketIsolation`, `interopVisibility`,
+ * Keeps `writableRoots`, `denyReads`, `allowDevices`, `socketIsolation`, `interopVisibility`,
  * and `networkIsolation` synchronized across the rows that
  * read them (`preset-wsl`'s nested `wsl-shell` and `wsl-fs`, plus top-level
- * `subprocess-wsl`, `fs-routing`, and `sandbox-wsl`) while preserving every
+ * `subprocess-wsl`, `fs-routing`, `sandbox-wsl`, and `environment-wsl-config`) while preserving every
  * unrelated entry and non-policy override in a profile's `cordis.patch.yml`.
  *
  * This is a TypeScript source built to `lib/policy-config.js`; edit THIS file
@@ -27,16 +27,20 @@ import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isNode, isScalar, isSeq, parseDocument, type Node, type YAMLMap, type YAMLSeq } from "yaml";
+import { validateAllowDevicesConfig } from "./allowed-devices.js";
 import { validateDenyReadsConfig } from "./deny-reads.js";
 import {
+  ALLOWED_DEVICE_NAMES,
   DEFAULT_POLICY,
   DENY_READS_PRESETS,
   SECURITY_POSTURES,
   TOOLCHAIN_CACHE_PRESETS,
   clonePolicy,
   derivePosture,
+  sameAllowDevices,
   sameWritableRootsByDistro,
   type AgentBackendMode,
+  type AllowedDeviceName,
   type ExecHostSandboxMode,
   type InteropVisibilityMode,
   type NetworkIsolationMode,
@@ -51,15 +55,18 @@ import { DEFAULT_WSL_PATH, runCapture } from "./wsl.js";
 import { findRowDeep } from "./yaml-scan.js";
 
 export {
+  ALLOWED_DEVICE_NAMES,
   DEFAULT_POLICY,
   DENY_READS_PRESETS,
   SECURITY_POSTURES,
   TOOLCHAIN_CACHE_PRESETS,
   clonePolicy,
   derivePosture,
+  sameAllowDevices,
 };
 export type {
   AgentBackendMode,
+  AllowedDeviceName,
   ExecHostSandboxMode,
   InteropVisibilityMode,
   NetworkIsolationMode,
@@ -271,6 +278,14 @@ function normalizeWritableRootsByDistro(raw: unknown): Record<string, string[]> 
   return result;
 }
 
+function normalizeAllowDevices(raw: unknown): AllowedDeviceName[] {
+  try {
+    return validateAllowDevicesConfig(raw);
+  } catch (error) {
+    throw new PolicyValidationError(error instanceof Error ? error.message : String(error));
+  }
+}
+
 function normalizeDistroValue(raw: unknown): string {
   if (raw === undefined) return DEFAULT_POLICY.distro;
   if (typeof raw !== "string") {
@@ -317,6 +332,7 @@ export function validatePolicyInput(raw: unknown): WslPolicyState {
   const writableRoots = normalizeWritableRoots(record.writableRoots);
   const writableRootsByDistro = normalizeWritableRootsByDistro(record.writableRootsByDistro);
   const denyReads = normalizeDenyReads(record.denyReads);
+  const allowDevices = normalizeAllowDevices(record.allowDevices);
 
   const socketIsolation = record.socketIsolation === undefined ? DEFAULT_POLICY.socketIsolation : record.socketIsolation;
   if (typeof socketIsolation !== "string" || !SOCKET_MODES.has(socketIsolation as SocketIsolationMode)) {
@@ -355,6 +371,7 @@ export function validatePolicyInput(raw: unknown): WslPolicyState {
     writableRoots,
     writableRootsByDistro,
     denyReads,
+    allowDevices,
     socketIsolation: socketIsolation as SocketIsolationMode,
     interopVisibility: interopVisibility as InteropVisibilityMode,
     networkIsolation: networkIsolation as NetworkIsolationMode,
@@ -743,6 +760,10 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
   const subprocessDeny = subprocessRow !== undefined ? (rowList(subprocessRow, "denyReads") ?? []) : [];
   const sandboxDeny = sandboxRow !== undefined ? (rowList(sandboxRow, "denyReads") ?? []) : undefined;
 
+  const shellDevices = rowList(shellBlock, "allowDevices") ?? [];
+  const sandboxDevices = sandboxRow !== undefined ? (rowList(sandboxRow, "allowDevices") ?? []) : undefined;
+  const envDevices = envRow !== undefined ? (rowList(envRow, "allowDevices") ?? []) : undefined;
+
   const shellSocket = rowString(shellBlock, "socketIsolation") ?? DEFAULT_POLICY.socketIsolation;
   const fsSocket = rowString(fsBlock, "socketIsolation") ?? DEFAULT_POLICY.socketIsolation;
   const routingSocket = routingRow !== undefined ? (rowString(routingRow, "socketIsolation") ?? DEFAULT_POLICY.socketIsolation) : undefined;
@@ -852,6 +873,14 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
   if ((shellDeny.length > 0 || (envDeny !== undefined && envDeny.length > 0)) && (envDeny === undefined || !sameStringList(shellDeny, envDeny))) {
     drifts.push("denyReads: preset-wsl vs environment-wsl-config");
   }
+  if ((shellDevices.length > 0 || (sandboxDevices !== undefined && sandboxDevices.length > 0))
+    && (sandboxDevices === undefined || !sameStringList(shellDevices, sandboxDevices))) {
+    drifts.push("allowDevices: preset-wsl vs sandbox-wsl");
+  }
+  if ((shellDevices.length > 0 || (envDevices !== undefined && envDevices.length > 0))
+    && (envDevices === undefined || !sameStringList(shellDevices, envDevices))) {
+    drifts.push("allowDevices: preset-wsl vs environment-wsl-config");
+  }
   if ((socketIsolation !== DEFAULT_POLICY.socketIsolation || (envSocket !== undefined && envSocket !== DEFAULT_POLICY.socketIsolation)) && (envSocket ?? DEFAULT_POLICY.socketIsolation) !== shellSocket) {
     drifts.push("socketIsolation: preset-wsl vs environment-wsl-config");
   }
@@ -869,6 +898,17 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
     drifts.push("preset-wsl: outdated built-in rows");
   }
 
+  const rawEffectiveDevices = shellDevices.length > 0
+    ? shellDevices
+    : (envDevices !== undefined && envDevices.length > 0)
+      ? envDevices
+      : (sandboxDevices !== undefined && sandboxDevices.length > 0)
+        ? sandboxDevices
+        : [];
+  const allowDevices = [...new Set(rawEffectiveDevices.filter(
+    (entry): entry is AllowedDeviceName => (ALLOWED_DEVICE_NAMES as readonly string[]).includes(entry),
+  ))];
+
   const policy: WslPolicyState = {
     distro: shellDistro,
     sessionSandbox,
@@ -877,6 +917,7 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
     writableRoots: shellRoots,
     writableRootsByDistro: shellByDistro,
     denyReads: shellDeny,
+    allowDevices,
     socketIsolation,
     interopVisibility,
     networkIsolation,
@@ -951,7 +992,10 @@ function presetPolicyUpdates(rowId: "wsl-shell" | "wsl-fs", policy: WslPolicySta
     { key: "maskWindowsDrive", value: undefined },
     ...(rowId === "wsl-fs" ? [{ key: "substrate", value: undefined }] : []),
     ...(rowId === "wsl-shell"
-      ? [{ key: "networkIsolation", value: policy.networkIsolation !== DEFAULT_POLICY.networkIsolation ? policy.networkIsolation : undefined }]
+      ? [
+        { key: "networkIsolation", value: policy.networkIsolation !== DEFAULT_POLICY.networkIsolation ? policy.networkIsolation : undefined },
+        { key: "allowDevices", value: policy.allowDevices.length > 0 ? [...policy.allowDevices] : undefined },
+      ]
       : []),
   ];
 }
@@ -1108,6 +1152,7 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
 
   const distroOverride = policy.distro !== DEFAULT_POLICY.distro ? policy.distro : undefined;
   const denyReads = policy.denyReads.length > 0 ? [...policy.denyReads] : undefined;
+  const allowDevices = policy.allowDevices.length > 0 ? [...policy.allowDevices] : undefined;
   const socketIsolation = policy.socketIsolation !== DEFAULT_POLICY.socketIsolation ? policy.socketIsolation : undefined;
   const interopVisibility = policy.interopVisibility !== DEFAULT_POLICY.interopVisibility ? policy.interopVisibility : undefined;
   const writableRoots = policy.writableRoots.length > 0 ? [...policy.writableRoots] : undefined;
@@ -1127,6 +1172,7 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
     { key: "writableRoots", value: writableRoots },
     { key: "writableRootsByDistro", value: writableRootsByDistro },
     { key: "denyReads", value: denyReads },
+    { key: "allowDevices", value: allowDevices },
     { key: "socketIsolation", value: socketIsolation },
     { key: "interopVisibility", value: interopVisibility },
     { key: "maskWindowsDrive", value: undefined },
@@ -1150,6 +1196,7 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
     { key: "writableRoots", value: writableRoots },
     { key: "writableRootsByDistro", value: writableRootsByDistro },
     { key: "denyReads", value: denyReads },
+    { key: "allowDevices", value: allowDevices },
     { key: "socketIsolation", value: socketIsolation },
     { key: "interopVisibility", value: interopVisibility },
     { key: "maskWindowsDrive", value: undefined },

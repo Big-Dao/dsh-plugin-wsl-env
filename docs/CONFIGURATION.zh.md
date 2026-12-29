@@ -146,7 +146,7 @@ Layer B 的 `environment-wsl-config`（自动发现全部已安装 WSL 发行版
 | `writableRootsByDistro` | `{}` | 按发行版覆盖 `writableRoots`（空列表表示该发行版不额外授权）。 |
 | `readonlySubpaths` | `[]` | 在 `workspace-write` 下位于工作区或可写根内、重新以 `--ro-bind` 设为只读的物理 Linux 子路径。 |
 | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径（空值使用默认位置）；外层 `bwrap` 启动时会据此自动绑定位于 `$HOME` 之外、已注册且通过物理非符号链接校验的 Layer B 工作区（缺失、软链或与 `denyReads` 冲突的条目只跳过并打日志，新增外部工作区会在守护进程空闲时自动回收重启）。 |
-| `allowDevices` | `[]` | 可选设备透传白名单，目前只接受 `["kvm"]`（映射到发行版物理 `/dev/kvm` 字符设备），默认关闭；策略卡不管理此键。挂载前在发行版内校验目标存在、不是符号链接且为字符设备，校验通过才在 `--dev /dev` 后追加 `--dev-bind /dev/kvm /dev/kvm`；缺失、软链或非字符设备只跳过并向日志输出诊断，不会让守护进程启动失败。Layer B 下上游内层 `bwrap` 仍对 `workspace-write` / `read-only` 会话套硬编码 `--dev /dev`，因此外层透传只对 `danger-full-access` 会话可见；开放设备节点会增加受限进程可触达的内核攻击面，`enforcement` 仍为 `partial`。 |
+| `allowDevices` | `[]` | 可选设备透传白名单，目前只接受 `["kvm"]`（映射到发行版物理 `/dev/kvm` 字符设备），默认关闭；可在 **设置 → WSL 环境** 策略卡中按固定白名单开关管理（开启时显示风险提示并需确认保存），同步写入 `environment-wsl-config`、`wsl-shell` 与 `sandbox-wsl`。挂载前在发行版内校验目标存在、不是符号链接且为字符设备，校验通过才在 `--dev /dev` 后追加 `--dev-bind /dev/kvm /dev/kvm`；缺失、软链或非字符设备只跳过并向日志输出诊断，不会让守护进程启动失败。Layer B 下上游内层 `bwrap` 仍对 `workspace-write` / `read-only` 会话套硬编码 `--dev /dev`，因此外层透传只对 `danger-full-access` 会话可见；开放设备节点会增加受限进程可触达的内核攻击面，`enforcement` 仍为 `partial`。 |
 | `denyReads` | `[]` | 在外层 `bwrap` 中遮蔽的发行版敏感路径（仅外层开启时作用于 Layer B）。 |
 | `socketIsolation` | `off` | 外层 `bwrap` 的 socket 遮蔽档位：`off`、`session-bus` 或 `strict`（仅外层开启时作用于 Layer B）。 |
 | `interopVisibility` | 未设置；有效默认值为 `visible` | 外层 `bwrap` 的 WSL 互操作可见性：`visible`、`masked` 或 `disabled`（仅外层开启时作用于 Layer B）。 |
@@ -207,7 +207,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 | `socketIsolation` | `off` | 受限进程不能触达的 socket 面：`off`、`session-bus` 或 `strict`。见 [Socket isolation](#socket-isolation)。 |
 | `networkIsolation` | `inherit` | 受限命令的网络命名空间策略：`inherit`（共享发行版网络栈）或 `none`（向 `bwrap` 传入 `--unshare-net`，沙箱内仅保留 loopback）。在按命令沙箱、一次性回退和会话 runtime 上行为一致；启用 `none` 且 `sessionSandbox` 激活时会按隔离网络派生独立 runtime；在 `danger-full-access` 或 `sandbox: false` 下不生效。若未关闭互操作，Windows 互操作进程仍拥有宿主网络，`enforcement` 仍为 `partial`。 |
 | `denyReads` | `[]` | 对受限会话隐藏的发行版路径（`~` 可用）。命令看到的是空的只读目录或读不出内容的文件——这一面以 `interopVisibility: masked` 加 `socketIsolation: strict` 为前提，默认配置下只挡得住直接读取；读文件、列目录工具对名单内的路径报 `FS_READ_DENIED`，搜索工具拒绝目标落在名单里的搜索。条目要落在发行版自己的文件系统上，Windows 盘上的路径会被拒绝。`wsl-shell`、`wsl-fs`、`subprocess-wsl` 三行写同一份名单，彼此没有联动。见 [Hidden paths (denyReads)](#hidden-paths-denyreads)。 |
-| `allowDevices` | `[]` | 可选设备透传白名单，目前只接受 `["kvm"]`，默认关闭；策略卡不管理此键。每个名字先在发行版内校验为存在、非符号链接的物理字符设备，再在 `--dev /dev` 后追加 `--dev-bind`；缺失或无效节点只跳过并输出诊断，不会让命令失败。按命令 profile、驻留 agent、会话 runtime 与一次性回退路径都会应用该透传（Layer A 的 `workspace-write` / `read-only` 命令可见设备；`danger-full-access` 本就跳过 `bwrap`）；开放设备节点会扩大内核攻击面，`enforcement` 仍为 `partial`。本键不在 `wsl-fs` / `fs-routing` 上提供。 |
+| `allowDevices` | `[]` | 可选设备透传白名单，目前只接受 `["kvm"]`，默认关闭；可在 **设置 → WSL 环境** 策略卡中管理并同步到 `environment-wsl-config`、`wsl-shell` 与 `sandbox-wsl`。每个名字先在发行版内校验为存在、非符号链接的物理字符设备，再在 `--dev /dev` 后追加 `--dev-bind`；缺失或无效节点只跳过并输出诊断，不会让命令失败。按命令 profile、驻留 agent、会话 runtime 与一次性回退路径都会应用该透传（Layer A 的 `workspace-write` / `read-only` 命令可见设备；`danger-full-access` 本就跳过 `bwrap`）；开放设备节点会扩大内核攻击面，`enforcement` 仍为 `partial`。本键不在 `wsl-fs` / `fs-routing` 上提供。 |
 | `writableRoots` | `[]` | `workspace-write` 下额外可写的发行版目录（`~` 可用），用于工具链缓存等。linked worktree 的共享 Git 目录自 2026-12-01 起由 `wsl-worktree-grants` 行自动授权（镜像上游 `sandbox-policy-git`），无需手工条目；手工条目仍有效。条目必须是已存在的物理目录；已在工作区、`/tmp`、`/dev/shm` 内或嵌套在另一条授权内的条目会被忽略。`wsl-fs` 上应配置同一列表。多发行版机器可用 `writableRootsByDistro` 按发行版覆盖（空列表表示该发行版不额外授权），同一映射也要写到 `wsl-fs` 与 `sandbox-wsl`。`wsl-worktree-grants` 在自动授权前会检查这些行级授权：若已有 `writableRoots` 覆盖共享 Git 目录，就不再添加授权，避免会话能通过既有可写根伪造 worktree 指针。见[工具链缓存](#工具链缓存与额外可写目录)。 |
 | `remoteWorkspaceStore` | `''`（shipped） | 官方远程工作区占位仓库，与 `fs-routing` / `sandbox-wsl` 使用同一路径；空值选择默认位置。仅用于把共享策略 `additionalWritableRoots` 中指向同一发行版的 Layer B Windows 占位路径经 marker 归一化为 Linux 路径；普通 Windows 路径、其他发行版的占位或损坏的 marker 仍按原规则失败关闭。 |
 | `cwd` | `''` | 默认工作目录。空则使用发行版用户家目录。 |
@@ -292,7 +292,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `socketIsolation` | `off`（shipped） | 路由根平面按策略创建的受限 resident 使用同一 socket 姿态。见 [Socket isolation](#socket-isolation)。 |
 | `restrictToDistro` | `true`（shipped） | `distro` 被固定时，拒绝属于其他发行版共享的路径。 |
 | `watchMaxDepth` | `0`（shipped） | 监视整棵树。正值深度使用有界轮询。 |
-| `remoteWorkspaceStore` | `''` | 远程工作区占位 store；空值使用与官方一致的 `$DSH_HOME/data/client-ui-exec-host/workspaces`（未设 DSH_HOME 时为 `~/.dsh/data/client-ui-exec-host/workspaces`），显式路径可覆盖。根 `ctx.fs` 对其中占位路径的 stat/lstat/list/读取改走 WSL execution host，写操作拒绝，watch 使用有界轮询；普通本地路径与 WSL UNC 不受影响。 |
+| `remoteWorkspaceStore` | `''` | 远程工作区占位 store；空值使用与官方一致的 `$DSH_HOME/data/client-ui-exec-host/workspaces`（未设 DSH_HOME 时为 `~/.dsh/data/client-ui-exec-host/workspaces`），显式路径可覆盖。根 `ctx.fs` 对其中占位路径的 stat/lstat/list/读取改走 WSL execution host，写操作拒绝，watch 优先使用按发行版复用的发行版内 Node `fs.watch` 事件中心（零稳态 daemon RPC，并执行 `denyReads` 校验；探测失败或命中掩码时分别报 `FS_IO_ERROR` / `FS_READ_DENIED`），不可用时回退单 RPC 自适应退避轮询（1s–5s）；普通本地路径与 WSL UNC 不受影响。 |
 | `distroCwd` | `''` | 默认发行版工作目录；空则使用发行版用户家目录。 |
 | `cwd` | `process.cwd()` | 宿主文件系统后端的工作目录。 |
 | `diffBasisMaxBytes` | `10485760` | 宿主与被路由后端共享的覆盖写入 diff 上限。 |
@@ -367,7 +367,7 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `sandbox-wsl` | `wslPath` | `wsl.exe` | 发行版侧 `bwrap` 探测与工作区物理目录检查使用的 `wsl.exe`。 |
 | | `writableRoots` | `[]` | 发行版工作区在 `workspace-write` 下的额外可写目录；与 `wsl-shell`/`wsl-fs` 用同一列表，按发行版覆盖的 `writableRootsByDistro` 也用同一份映射。git 快照的 scratch 不在这里——它由 spawn 的环境声明并自动授予。 |
 | | `denyReads` | `[]` | 对经 `ctx.sandbox` 下发的受限命令隐藏的发行版路径；与 `wsl-shell`/`wsl-fs`/`subprocess-wsl` 保持同步。 |
-| | `allowDevices` | `[]` | 经 `ctx.sandbox` 下发的受限命令（`workspace-write` / `read-only`）的设备透传白名单，目前只接受 `["kvm"]`，默认关闭；校验与跳过诊断规则同 `wsl-shell`，开放设备节点会增加内核攻击面。 |
+| | `allowDevices` | `[]` | 经 `ctx.sandbox` 下发的受限命令（`workspace-write` / `read-only`）的设备透传白名单，目前只接受 `["kvm"]`，默认关闭；可由 **设置 → WSL 环境** 策略卡统一同步，校验与跳过诊断规则同 `wsl-shell`，开放设备节点会增加内核攻击面。 |
 | | `socketIsolation` | `'off'` | 发行版 `bwrap` 的套接字掩蔽策略（`off` / `session-bus` / `strict`）。 |
 | | `interopVisibility` | 未设置；有效默认值为 `visible` | Windows interop 可见性（`visible` / `masked` / `disabled`）。 |
 | | `runnerCommand` | `[]` | 宿主链的 runner 覆盖，原样转发给随包的 `LocalSandboxProvider`；非空时跳过平台链选择与探测，此时 `runnerFailureSignatures` 必须同时给出。 |
@@ -724,7 +724,7 @@ profile 不使用会话 runtime 时，设置 `sessionSandbox: false`。
 退出——三行均为 `sandbox: false` 且 `sessionSandbox: false`——doctor
 仍会以**警告**点名无约束状态并跳过围栏冒烟；该选择退出永不阻断裁决。
 
-在默认 Layer B 下，`environment-wsl-config` 另有一层包住共享守护进程的外层 `bwrap`（默认 `sandboxMode: workspace-write`）。即使单个会话切到 `danger-full-access`，外层 `bwrap` 仍会屏蔽 `/dev/kvm` 与 GPU 设备节点、以 `NoNewPrivs` 阻断 `sudo` 并让未绑定路径保持只读（已注册且校验为物理非符号链接目录的 `$HOME` 外 Layer B 工作区会自动绑定进外层 `bwrap`，并在空闲时自动回收重启；未注册路径仍保持只读，除非加入 `writableRoots` 或关闭外层）。若仅需 `/dev/kvm` 且希望保留外层围栏，可在 `environment-wsl-config` 中改配 `allowDevices: ["kvm"]`（仅对 `danger-full-access` 会话可见）；如需整体放开外层，请在 **设置 → WSL 环境** 策略卡调整「Layer B 守护进程外层沙箱」，或在 `cordis.patch.yml` 中按 [`environment-wsl-config`](#environment-wsl-config--environment-wsl) 小节设置 `sandboxMode: danger-full-access`（须保留 `daemonRuntime: electron`）；关闭外层后，普通受限会话仍受上游守护进程内层 `bwrap` 保护，但外层独有加固项（`denyReads`、`socketIsolation`、`interopVisibility` 遮蔽、`networkIsolation` 隔离）不再作用于 Layer B，`doctor` 会提示 `environment.unconfined`。
+在默认 Layer B 下，`environment-wsl-config` 另有一层包住共享守护进程的外层 `bwrap`（默认 `sandboxMode: workspace-write`）。即使单个会话切到 `danger-full-access`，外层 `bwrap` 仍会屏蔽 `/dev/kvm` 与 GPU 设备节点、以 `NoNewPrivs` 阻断 `sudo` 并让未绑定路径保持只读（已注册且校验为物理非符号链接目录的 `$HOME` 外 Layer B 工作区会自动绑定进外层 `bwrap`，并在空闲时自动回收重启；未注册路径仍保持只读，除非加入 `writableRoots` 或关闭外层）。若仅需 `/dev/kvm` 且希望保留外层围栏，可在 **设置 → WSL 环境** 策略卡的「设备透传白名单（allowDevices）」中勾选 KVM，或在 `environment-wsl-config` 中改配 `allowDevices: ["kvm"]`（仅对 `danger-full-access` 会话可见）；如需整体放开外层，请在 **设置 → WSL 环境** 策略卡调整「Layer B 守护进程外层沙箱」，或在 `cordis.patch.yml` 中按 [`environment-wsl-config`](#environment-wsl-config--environment-wsl) 小节设置 `sandboxMode: danger-full-access`（须保留 `daemonRuntime: electron`）；关闭外层后，普通受限会话仍受上游守护进程内层 `bwrap` 保护，但外层独有加固项（`denyReads`、`socketIsolation`、`interopVisibility` 遮蔽、`networkIsolation` 隔离）不再作用于 Layer B，`doctor` 会提示 `environment.unconfined`。
 
 ### 消息语言
 

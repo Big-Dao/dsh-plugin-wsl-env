@@ -75,9 +75,13 @@ cannot open.
 distro POSIX file URLs and reads source through the exec-host daemon;
 `lsp-subprocess-wsl` validates distro executables (bare names resolve on the
 distro PATH) and runs the server under `wsl.exe` + a read-only `bwrap` profile
-with a private `/tmp`. Known follow-ups: merge `denyReads` / drive-masking
-policy into the LSP bwrap profile, follow a worktree-switched host cwd, and
-verify a real language server in a real desktop session.
+with a private `/tmp`. Through the shared `lsp-confinement` cache, `lsp-fs-wsl`
+and `lsp-subprocess-wsl` also enforce `denyReads` (including symlinks, returning
+`FS_READ_DENIED`), `socketIsolation` (`session-bus` / `strict`),
+`interopVisibility`, and `networkIsolation: none` (failing closed when masks are
+missing or expired), and follow worktree-switched `host.cwd` bindings propagated
+by `run-code-guard`. Remaining verification: exercise a real language server in
+a real desktop session.
 
 ## Prototype decision
 

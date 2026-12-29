@@ -11,6 +11,11 @@
  * @module dsh-plugin-wsl-env/policy-core
  */
 
+import { ALLOWED_DEVICE_NAMES, type AllowedDeviceName } from "./bwrap.js";
+
+export { ALLOWED_DEVICE_NAMES };
+export type { AllowedDeviceName };
+
 /** Socket masking mode on `wsl-shell`, `wsl-fs`, and `fs-routing`. */
 export type SocketIsolationMode = "off" | "session-bus" | "strict";
 /** Interop visibility mode on `wsl-shell`, `wsl-fs`, and `fs-routing`. */
@@ -47,6 +52,8 @@ export interface WslPolicyState {
   writableRootsByDistro: Record<string, string[]>;
   /** Distro paths hidden inside confined sessions (`wsl-shell`, `wsl-fs`, `subprocess-wsl`). */
   denyReads: string[];
+  /** Optional device passthrough allowlist across `wsl-shell`, `sandbox-wsl`, and `environment-wsl-config`. */
+  allowDevices: AllowedDeviceName[];
   /** Host/user/container socket masking stance. */
   socketIsolation: SocketIsolationMode;
   /** WSL interop transport visibility inside `bwrap`. */
@@ -77,6 +84,7 @@ export const DEFAULT_POLICY: WslPolicyState = Object.freeze({
   writableRoots: [],
   writableRootsByDistro: Object.freeze({}) as Record<string, string[]>,
   denyReads: [],
+  allowDevices: [],
   socketIsolation: "off",
   interopVisibility: "visible",
   networkIsolation: "inherit",
@@ -134,6 +142,11 @@ export function clonePolicy(policy: Partial<WslPolicyState> | undefined): WslPol
       Object.entries(policy?.writableRootsByDistro ?? {}).map(([name, values]) => [name, Array.isArray(values) ? [...values] : []]),
     ),
     denyReads: Array.isArray(policy?.denyReads) ? [...policy.denyReads] : [],
+    allowDevices: Array.isArray(policy?.allowDevices)
+      ? [...new Set(policy.allowDevices.filter(
+        (entry): entry is AllowedDeviceName => (ALLOWED_DEVICE_NAMES as readonly string[]).includes(entry),
+      ))]
+      : [],
     socketIsolation: policy?.socketIsolation ?? DEFAULT_POLICY.socketIsolation,
     interopVisibility: policy?.interopVisibility ?? DEFAULT_POLICY.interopVisibility,
     networkIsolation: policy?.networkIsolation ?? DEFAULT_POLICY.networkIsolation,
@@ -177,4 +190,9 @@ export function sameWritableRootsByDistro(a: Record<string, string[]>, b: Record
     }
   }
   return true;
+}
+
+/** Whether two `allowDevices` lists contain the same names in order. */
+export function sameAllowDevices(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((entry, index) => entry === b[index]);
 }

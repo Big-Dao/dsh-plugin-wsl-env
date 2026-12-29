@@ -381,6 +381,13 @@ export class RemoteWorkspaceFilesRouter {
   }
 
   /** @param localPath - local placeholder file or directory path. @param signal - cancellation. */
+  async watchFingerprint(localPath: string, signal: AbortSignal) {
+    const mapped = await this.resolve(localPath);
+    if (mapped === undefined) return undefined;
+    return { location: mapped, ...(await this.adapter(mapped).watchFingerprint(mapped.remotePath, signal)) };
+  }
+
+  /** @param localPath - local placeholder file or directory path. @param signal - cancellation. */
   async statPath(localPath: string, signal: AbortSignal) {
     const mapped = await this.resolve(localPath);
     if (mapped === undefined) return undefined;

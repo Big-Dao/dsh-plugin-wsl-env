@@ -53,7 +53,7 @@ function snapshotAt(scratch) {
 
 test("RemoteChangeRecorder.finish removes the after snapshot under a fresh signal even when aborted", async () => {
   const before = snapshotAt("/tmp/dsh-wsl-snapshot-before-unit");
-  const after = snapshotAt("/tmp/dsh-wsl-snapshot-after-unit");
+  const after = { ...snapshotAt("/tmp/dsh-wsl-snapshot-after-unit"), tree: "b".repeat(40) };
   /** @type {Array<{ scratch: string, aborted: boolean, isRunSignal: boolean }>} */
   const removals = [];
   const controller = new AbortController();
@@ -73,6 +73,23 @@ test("RemoteChangeRecorder.finish removes the after snapshot under a fresh signa
   await assert.rejects(() => recorder.finish("/home/u/project", before, controller.signal), /diff aborted with the run signal/u);
   assert.equal(removals.length, 1);
   assert.deepEqual(removals[0], { scratch: after.scratch, aborted: false, isRunSignal: false });
+});
+
+test("RemoteChangeRecorder.finish skips diffTrees when before and after trees match", async () => {
+  const before = snapshotAt("/tmp/dsh-wsl-snapshot-same-before");
+  const after = snapshotAt("/tmp/dsh-wsl-snapshot-same-after");
+  let diffCalls = 0;
+  const fakeGit = {
+    async snapshot() { return after; },
+    async diffTrees() {
+      diffCalls += 1;
+      throw new Error("diffTrees must not run for identical trees");
+    },
+  };
+  const recorder = new RemoteChangeRecorder(/** @type {any} */ (fakeGit));
+  const record = await recorder.finish("/home/u/project", before, new AbortController().signal);
+  assert.equal(diffCalls, 0);
+  assert.deepEqual(record, { root: after.root, before, after, entries: [] });
 });
 
 test("RemoteChangeRecorder.dispose deduplicates shared scratch paths and reports failures after settling both", async () => {

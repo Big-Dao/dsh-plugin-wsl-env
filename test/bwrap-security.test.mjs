@@ -24,6 +24,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { AGENT_PRIVATE_RUN_DIR, AGENT_READONLY_PRIVATE_RUN_DIR, bwrapArgvPrefix, prefixPrivateRunDir } from "../lib/bwrap.js";
 import { denyReadsProbeScript, parseDenyReadsFacts } from "../lib/deny-reads.js";
+import { buildWslLspLaunch } from "../lib/lsp-subprocess-wsl.js";
 import { socketMaskPaths } from "../lib/socket-isolation.js";
 
 /**
@@ -552,5 +553,70 @@ test("kernel bwrap keeps supplementary group count and real O_RDWR access to gro
     ]);
     assert.equal(check.status, 0, check.stderr || check.stdout);
     assert.equal(check.stdout.trim(), "ok", `supplementary-group device ${groupDevice} stays O_RDWR accessible inside bwrap`);
+  }
+});
+
+test("kernel bwrap enforces LSP denyReads and socketIsolation masks while keeping workspace reads and private /tmp writable", { skip: SKIP_OFF_TMP }, async () => {
+  const root = mkdtempSync(join(NON_TMP, "dsh-bwrap-lsp-"));
+  const workspace = join(root, "ws");
+  const denyDir = join(root, "secret-dir");
+  const denyFile = join(workspace, "secret.env");
+  const allowedFile = join(workspace, "index.ts");
+  const sockPath = join(root, "bus.sock");
+  /** @type {import("node:net").Server | undefined} */
+  let server;
+  try {
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(denyDir, { recursive: true });
+    writeFileSync(join(denyDir, "key.pem"), "SECRET_DIR_KEY\n");
+    writeFileSync(denyFile, "API_KEY=TOP_SECRET\n");
+    writeFileSync(allowedFile, "export const ok = true;\n");
+    await new Promise((resolve, reject) => {
+      server = createServer();
+      server.once("error", reject);
+      server.listen(sockPath, () => resolve(undefined));
+    });
+    const launch = buildWslLspLaunch(
+      { wslPath: "wsl.exe" },
+      /** @type {any} */ ({
+        argv: ["sh", "-c", 'cat "$1" && echo tmp-ok > /tmp/lsp-check && cat /tmp/lsp-check', "--", allowedFile],
+        cwd: `\\\\wsl.localhost\\Ubuntu${workspace.replaceAll("/", "\\")}`,
+        stdio: { stdin: "pipe", stdout: "pipe", stderr: { maxBytes: 4096 } },
+        graceMs: 1000,
+      }),
+      new Set(["sh"]),
+      {
+        denyMasks: { dirs: [denyDir, "/tmp/ignored-under-private-tmp"], files: [denyFile] },
+        socketMasks: [sockPath],
+        maskInterop: false,
+      },
+    );
+    const dashDash = launch.args.indexOf("--");
+    assert.ok(dashDash > 0);
+    const prefix = launch.args.slice(launch.args.indexOf("bwrap"), dashDash + 1);
+
+    const allowedRun = runConfined(prefix, ["sh", "-c", 'cat "$1" && echo tmp-ok > /tmp/lsp-check && cat /tmp/lsp-check', "--", allowedFile]);
+    assert.equal(allowedRun.status, 0, allowedRun.stderr);
+    assert.equal(allowedRun.stdout, "export const ok = true;\ntmp-ok\n");
+
+    const fileRead = runConfined(prefix, ["cat", denyFile]);
+    assert.equal(fileRead.status, 0, fileRead.stderr);
+    assert.equal(fileRead.stdout, "", "denied file is masked with /dev/null");
+
+    const dirRead = runConfined(prefix, ["ls", "-A", denyDir]);
+    assert.equal(dirRead.status, 0, dirRead.stderr);
+    assert.equal(dirRead.stdout.trim(), "", "denied directory is masked with an empty read-only tmpfs");
+
+    const sockProbe = runConfined(prefix, [
+      process.execPath,
+      "-e",
+      'const net=require("node:net"); const s=net.connect(process.argv[1]); s.on("connect",()=>{console.log("CONNECTED");process.exit(0);}); s.on("error",(e)=>{console.log("BLOCKED:"+e.code);process.exit(0);});',
+      sockPath,
+    ]);
+    assert.equal(sockProbe.status, 0, sockProbe.stderr);
+    assert.match(sockProbe.stdout.trim(), /^BLOCKED:/u, "masked socket cannot be connected inside LSP bwrap");
+  } finally {
+    server?.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

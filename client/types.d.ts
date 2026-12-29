@@ -72,6 +72,7 @@ type PluginUpdateReply = import("../lib/plugin-update.js").PluginUpdateReply;
 type ChangeApplication = import("../lib/plugin-update.js").ChangeApplication;
 type ListedVersion = import("../lib/update-check.js").ListedVersion;
 type WslPolicyState = import("../lib/policy-config.js").WslPolicyState;
+type AllowedDeviceName = import("../lib/policy-config.js").AllowedDeviceName;
 type SessionSandboxMode = import("../lib/policy-config.js").SessionSandboxMode;
 type AgentBackendMode = import("../lib/policy-config.js").AgentBackendMode;
 type ExecHostSandboxMode = import("../lib/policy-config.js").ExecHostSandboxMode;

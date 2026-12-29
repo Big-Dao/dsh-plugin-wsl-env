@@ -20,6 +20,7 @@ import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
 import { environmentSnapshot } from "./environment-watch.js";
 import { installFacadeMethodStacked, type StackMethod } from "./facade-method-stack.js";
+import { runWithWslLspContext } from "./lsp-confinement.js";
 import { isPosixAbsolute, isWslUnc, posixToUnc } from "./paths.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
 import { mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceMarkerError, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
@@ -141,6 +142,12 @@ export interface PromoteToolOptions {
     exec: unknown,
     callOriginal: (args: unknown, exec: unknown) => unknown,
   ) => unknown;
+  /** Carry the active Layer B `host.cwd` binding into `lsp` queries so worktrees are followed. */
+  wrapLspExecute?: (
+    args: unknown,
+    exec: unknown,
+    callOriginal: (args: unknown, exec: unknown) => unknown,
+  ) => unknown;
   /** Tracks definitions whose `host: "independent"` was added by this guard (not declared natively upstream). */
   promotedHostDefs?: WeakSet<object>;
 }
@@ -162,9 +169,14 @@ export function promoteToolDefinition<T>(tool: T, cache: WeakMap<object, object>
   const wrapWorktreeExecute = record.host === undefined && WSL_WORKTREE_TOOLS.has(record.name)
     ? options?.wrapWorktreeExecute
     : undefined;
+  const wrapLspExecute = record.name === "lsp" ? options?.wrapLspExecute : undefined;
   const needsHost = record.host === undefined;
-  const needsWrap = (wrapTerminalOpen !== undefined || wrapOfficeExecute !== undefined || wrapWorktreeExecute !== undefined)
-    && typeof record.execute === "function";
+  const needsWrap = (
+    wrapTerminalOpen !== undefined
+    || wrapOfficeExecute !== undefined
+    || wrapWorktreeExecute !== undefined
+    || wrapLspExecute !== undefined
+  ) && typeof record.execute === "function";
   if (!needsHost && !needsWrap) return tool;
   const cached = cache.get(tool as object);
   if (cached !== undefined) return cached as T;
@@ -190,6 +202,13 @@ export function promoteToolDefinition<T>(tool: T, cache: WeakMap<object, object>
         if (wrapWorktreeExecute !== undefined) {
           return wrapWorktreeExecute(
             record.name as string,
+            args,
+            exec,
+            (nextArgs, nextExec) => originalExecute.call(this, nextArgs, nextExec),
+          );
+        }
+        if (wrapLspExecute !== undefined) {
+          return wrapLspExecute(
             args,
             exec,
             (nextArgs, nextExec) => originalExecute.call(this, nextArgs, nextExec),
@@ -740,10 +759,27 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
         return mapped;
       });
   };
+  const wrapLspExecute = (
+    args: unknown,
+    exec: unknown,
+    callOriginal: (args: unknown, exec: unknown) => unknown,
+  ): unknown => {
+    const agent = (exec as { agent?: unknown } | undefined)?.agent;
+    if (agent === undefined) return callOriginal(args, exec);
+    const binding = wslExecutionBinding(agent);
+    if (binding.kind !== "wsl") return callOriginal(args, exec);
+    return runWithWslLspContext({
+      handleId: binding.handleId,
+      ...(binding.hostCwd === undefined ? {} : { hostCwd: binding.hostCwd }),
+      ...(binding.workspaceRoot === undefined ? {} : { workspaceRoot: binding.workspaceRoot }),
+      ...(binding.localRoot === undefined ? {} : { localRoot: binding.localRoot }),
+    }, () => callOriginal(args, exec));
+  };
   const promoteOptions: PromoteToolOptions = {
     wrapTerminalOpen: (args, exec) => rewriteTerminalOpenArgs(ctx, config, workingDirectory, args, exec),
     wrapOfficeExecute,
     wrapWorktreeExecute,
+    wrapLspExecute,
     promotedHostDefs,
   };
   const wrapTools = (tools: object | undefined): void => {

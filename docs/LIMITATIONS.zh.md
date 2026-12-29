@@ -20,7 +20,7 @@
 - **文件名不是合法 UTF-8 的 Linux 条目无法寻址**：目录列表与 realpath 结果经宿主按 UTF-8 文本传递，非法字节在回送前即被替换，后续操作一律 `notfound`。协议本身是字节透明的（base64），限制在宿主字符串层与 UNC 坐标系，两种驻留 agent 表现一致。在发行版内重命名该文件（如 `mv $'bad\xffname' goodname`）即可恢复可达。
 - **受限写入运行在独立的 `bwrap` 常驻 agent 中**：由内核强制拦截工作区外写入（返回 `FS_SANDBOX_DENIED`）。开启此保护需依赖 `bubblewrap`，策略切换需拉起对应常驻进程；授予 `/tmp` 或 `/dev/shm` 的写入均落在发行版真实临时目录中。
 - **`glob` / `grep` 直接调用发行版自带 `rg`**：缺少 `rg` 时显式以退出码 127 报错并给出安装指引，绝不静默降级为不遵守 `.gitignore` 的 `grep`；工作目录缺失返回 `rg` 退出码 2（区分于“无匹配”的 `1`）。命令与 agent 继承 `wsl.exe` 默认 `PATH`，因此 `~/.local/bin` 等用户级安装通常不在默认 `PATH` 上，建议装至系统路径或配置 `PATH`。安装参考：`wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"`（注：`--install` 仅在缺少 `bubblewrap` 时执行装包）。**Layer B（execution host）例外**：`environment-wsl` 为守护进程另行探测 `rg` 并要求版本 >= 14.0.0，缺失或过旧时默认从 npm registry 自动安装上游固定的 `@vscode/ripgrep` 1.18.0 到 `~/.cache/dsh-wsl/environment/ripgrep/`（SHA-512 SRI 与可执行文件 SHA-256 校验，`bootstrapRipgrep: false` 可禁用，`ripgrepSource` 可换镜像；显式绝对路径 `ripgrepPath` 无效时直接报错，自动引导失败则守护进程不带 `--ripgrep` 优雅降级）；该行为不改变 Layer A 直接调用发行版 `rg`。详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
-- **`watch()` 提供粗粒度失效而非逐文件事件**：条件允许时使用 0.5 秒合并的递归 `inotify`，否则退回 `find -newer` 轮询（轮询会遗漏保持既有 `mtime` 的就地覆盖如 `cp -p` 或旧时间戳解压）；单文件目标监视 `mtime:size`。从 Windows 侧对 9p 共享监听仍不受支持。
+- **`watch()` 提供粗粒度失效而非逐文件事件**：Layer A 条件允许时使用 0.5 秒合并的递归 `inotify`，否则退回 `find -newer` 轮询（轮询会遗漏保持既有 `mtime` 的就地覆盖如 `cp -p` 或旧时间戳解压）；单文件目标监视 `mtime:size`。Layer B 占位工作区优先通过按发行版复用的发行版内 Node `fs.watch` 事件中心监听目录直接子项或文件父目录（突发合并、零稳态 daemon RPC，不依赖 `inotify-tools`，且受限 `denyReads` 下直接或符号链接目标命中时以 `FS_READ_DENIED` 拒绝），不可用时自动回退为单 RPC 自适应退避轮询（1s–5s，错误退避 2s–15s）。从 Windows 侧对 9p 共享监听仍不受支持。
 - **按命令隔离时命令与写入工具的 `/tmp` 隔离**：当 `sessionSandbox: false` 或 `sessionSandbox: auto` 回退到按命令沙箱时，命令所见 `/tmp` 为私有 `tmpfs` 而写入工具使用发行版真实 `/tmp`，跨端共享临时文件应放入工作区；当会话 runtime（systemd scope）启用时两者共享同一发行版真实临时区，无此分裂。
 - **发行版内须存在 `/dev/shm`**：会话 runtime 与受限写入均绑定挂载真实 `/dev/shm` 使写工具产物对后续读取可见，缺失挂载源会导致 `bwrap` 启动失败（标准 WSL 发行版自带，极简镜像须手动挂载 tmpfs）。
 - **发行版内须存在 `/var/tmp`，受限 profile 会把它当临时区挂载**：`workspace-write` 下 `/var/tmp` 与 `/tmp` 同样挂载（真实绑定或私有 tmpfs），这样登录 shell 导出的 `TMPDIR=/var/tmp` 在沙箱内可写且仍受隔离，不会撞上只读根的 `EROFS`。缺失挂载点同样会导致 `bwrap` 启动失败（标准 WSL 发行版自带）。这是挂载级的处理：profile 不改写 `TMPDIR` 变量，所以 `-lc` 登录 shell 重新 source 用户配置也无法撤销它。
@@ -199,7 +199,7 @@
   `pts`/`ptmx`、`shm` 与标准流），发行版里承载硬件虚拟化（如 Android 模拟器）的 `/dev/kvm` 以及承载 GPU 的 `/dev/dxg` 与 `/dev/dri`
   （发行版有它们时）不在其中：KVM 加速、CUDA 一类的计算、依赖这些节点的硬件视频编解码，在受限
   命令（`workspace-write`/`read-only`）以及仍受 `environment-wsl-config` 外层 `bwrap` 包装的默认 Layer B `danger-full-access` 会话里找不到设备，在用户自己打开的终端里正常。
-  默认仍不向受限进程开放任何额外设备节点（`writableRoots` 只接受目录）。可选配置 `allowDevices: ["kvm"]` 提供**默认关闭的设备透传白名单**：目前仅接受 `"kvm"` 对应 `/dev/kvm`；挂载前会先在发行版内校验该路径存在、不是符号链接且是物理字符设备，校验通过才用 `--dev-bind` 透传；缺失或不合法时只跳过并向日志输出诊断，不会拖垮守护进程或命令。在 Layer B 下须把 `allowDevices: ["kvm"]` 写到 `environment-wsl-config`（同时保持外层 `bwrap` 开启，例如默认 `sandboxMode: workspace-write`；设成 `danger-full-access` 会直接关闭外层，本来就能访问），但上游内层 `bwrap` 仍会对 `workspace-write` / `read-only` 会话套硬编码的 `--dev /dev`，所以只有 `danger-full-access` 会话能拿到 KVM；Layer A 的 `wsl-shell` / `sandbox-wsl` 也可以配置该键，让 `workspace-write` / `read-only` 命令拿到设备。**风险**：把设备节点交给受限进程会扩大内核攻击面，请只在确实需要 KVM 加速时开启，`enforcement` 仍为 `partial`。不配置时 Layer A 仅 `danger-full-access` 会话可访问这些设备，Layer B 仍可选择将 `environment-wsl-config` 设为 `sandboxMode: danger-full-access`（详见下方 Layer B 双层 `bwrap` 说明），或在你自己打开的终端里跑模拟器。
+  默认仍不向受限进程开放任何额外设备节点（`writableRoots` 只接受目录）。可选配置 `allowDevices: ["kvm"]` 提供**默认关闭的设备透传白名单**（也可在 **设置 → WSL 环境** 策略卡中勾选，带风险提示与确认保存，并同步至 `environment-wsl-config`、`wsl-shell` 与 `sandbox-wsl`）：目前仅接受 `"kvm"` 对应 `/dev/kvm`；挂载前会先在发行版内校验该路径存在、不是符号链接且是物理字符设备，校验通过才用 `--dev-bind` 透传；缺失或不合法时只跳过并向日志输出诊断，不会拖垮守护进程或命令。在 Layer B 下须把 `allowDevices: ["kvm"]` 写到 `environment-wsl-config`（同时保持外层 `bwrap` 开启，例如默认 `sandboxMode: workspace-write`；设成 `danger-full-access` 会直接关闭外层，本来就能访问），但上游内层 `bwrap` 仍会对 `workspace-write` / `read-only` 会话套硬编码的 `--dev /dev`，所以只有 `danger-full-access` 会话能拿到 KVM；Layer A 的 `wsl-shell` / `sandbox-wsl` 也可以配置该键，让 `workspace-write` / `read-only` 命令拿到设备。**风险**：把设备节点交给受限进程会扩大内核攻击面，请只在确实需要 KVM 加速时开启，`enforcement` 仍为 `partial`。不配置时 Layer A 仅 `danger-full-access` 会话可访问这些设备，Layer B 仍可选择将 `environment-wsl-config` 设为 `sandboxMode: danger-full-access`（详见下方 Layer B 双层 `bwrap` 说明），或在你自己打开的终端里跑模拟器。
 - **消息本地化按设计仅覆盖特定范围**：预检判定、`bwrap` 修复提示、发行版/工作目录错误以及 Web 客户端界面文案（通过 `client/catalogs.js`）均跟随应用语言设置（[CONFIGURATION.zh.md](CONFIGURATION.zh.md#消息语言)）。`fs-decisions` 中的 `FS_*` 拒绝文案与 `fsio` 复刻保持英文原文（工具层依赖精确字符串匹配）。独立 `scripts/doctor.mjs` 跟随 Windows 区域设置，中文渲染中文、其余语言渲染英文（可通过 `--locale <tag>` / `DSH_WSL_DOCTOR_LOCALE` 覆盖）：固定框架来自自带词典，逐项检查的标题、依据与修复命令按 `locale/doctor/checks.json` 的成对模式匹配后渲染，对不上任何模式的条目保持英文。`--json` 只在给出 `--locale` 覆盖时按该语言渲染，否则语言无关。
 - 会话中途被删除的工作区目录会以 runner 错误失败；插件不会重建它。
   配置的 `cwd` 不存在时，报错会指明该目录。
@@ -530,10 +530,11 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
     <linux cwd> --exec bwrap ...` 在发行版内启动语言服务器（只读根 + 私有 `/tmp`，显式 env 经
     `WSLENV` 转发）。默认配置 `clangd` 与 `typescript-language-server`，裸命令在发行版 PATH 解析，
     因此需要在发行版内安装对应语言服务器；`run-code-guard` 在 WSL 主机上放行并提升 `lsp`，非 WSL
-    主机继续拒绝。当前限制：LSP 工作区跟随远程工作区 marker，尚未跟随 `enter_worktree` 切换后的
-    host cwd；语言服务器 bwrap profile 已镜像 `interopVisibility` 与
-    `networkIsolation: none`，但配置非空 `denyReads` 或 `socketIsolation` 非 `off` 时会 fail-closed
-    （后续补齐策略解析与掩蔽）；真实桌面
+    主机继续拒绝。`lsp-fs-wsl` 与 `lsp-subprocess-wsl` 通过共享 `lsp-confinement` 缓存将
+    `interopVisibility`、`networkIsolation: none`、`denyReads` 与 `socketIsolation`（含 `Balanced` /
+    `Strict` 姿态）完整镜像至只读 `bwrap` profile（过滤私有 `/tmp` 下掩蔽路径；掩蔽未解析、过期或探测失败时 fail-closed），
+    且 `lsp-fs-wsl` 会拒绝读取被遮蔽路径及指向被遮蔽目标的符号链接（`FS_READ_DENIED`）；LSP 工作区同时跟随
+    worktree 占位子路径与 `run-code-guard` 透传的 `host.cwd` 切换。当前限制：真实桌面
     与发行版内真实语言服务器端到端验收仍待完成；
   - `tool-terminal`（`terminal_*`）与 `user_terminal_*`（8 个持久终端工具）通过
     `run-code-guard` 在 WSL 执行主机上提升为 `host: "independent"`，Agent 终端
@@ -549,7 +550,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   - 设置页安全策略面板同步写入 `environment-wsl-config` 的全部 8 个共享键及外层 `sandboxMode`，插件在
     `execHosts.define()` 边界为 WSL 的 `workspace-write` 运行补回
     `additionalWritableRoots`（发行版工具链缓存与 linked worktree 共享 `.git`）；
-  - **Layer B 双层 `bwrap` 与 `danger-full-access` 的关系**：插件默认以 `environment-wsl-config` 的外层 `bwrap`（`sandboxMode: workspace-write`，绑定 `$HOME` 以及已注册且校验为物理非符号链接目录的 `$HOME` 外 Layer B 工作区，并在守护进程空闲时自动回收重启以挂载新增工作区）包装发行版共享守护进程，而上游 `daemon.js` 再按会话权限套内层 `bwrap`。因此即使会话切到 `danger-full-access`（跳过内层），默认外层仍会隐藏 `/dev/kvm` 与 GPU 节点、因 `NoNewPrivs: 1` 阻断 `sudo` 并使未绑定路径保持只读（未注册的 `$HOME` 外路径需加入 `writableRoots` 或关闭外层）。若仅需 `/dev/kvm` 且想保留外层围栏，可在 `environment-wsl-config` 中改配 `allowDevices: ["kvm"]`（仅对 `danger-full-access` 会话可见）；在 **设置 → WSL 环境** 策略卡或 `cordis.patch.yml` 中将 `environment-wsl-config` 设为 `sandboxMode: danger-full-access`（手改须保留 `daemonRuntime: electron`）可关闭外层 `bwrap`：`workspace-write` / `read-only` 会话仍受上游守护进程内层 `bwrap`、JS 文件围栏与注入的 `writableRoots` 保护，但仅靠外层生效的加固（`denyReads`、`socketIsolation`、`interopVisibility: masked`、`networkIsolation: none`、`readonlySubpaths`）不再作用于 Layer B，且 `doctor` 会持续提示 `environment.unconfined`。
+  - **Layer B 双层 `bwrap` 与 `danger-full-access` 的关系**：插件默认以 `environment-wsl-config` 的外层 `bwrap`（`sandboxMode: workspace-write`，绑定 `$HOME` 以及已注册且校验为物理非符号链接目录的 `$HOME` 外 Layer B 工作区，并在守护进程空闲时自动回收重启以挂载新增工作区）包装发行版共享守护进程，而上游 `daemon.js` 再按会话权限套内层 `bwrap`。因此即使会话切到 `danger-full-access`（跳过内层），默认外层仍会隐藏 `/dev/kvm` 与 GPU 节点、因 `NoNewPrivs: 1` 阻断 `sudo` 并使未绑定路径保持只读（未注册的 `$HOME` 外路径需加入 `writableRoots` 或关闭外层）。若仅需 `/dev/kvm` 且想保留外层围栏，可在 **设置 → WSL 环境** 策略卡开启 `allowDevices: ["kvm"]` 或在 `environment-wsl-config` 中改配（仅对 `danger-full-access` 会话可见）；在 **设置 → WSL 环境** 策略卡或 `cordis.patch.yml` 中将 `environment-wsl-config` 设为 `sandboxMode: danger-full-access`（手改须保留 `daemonRuntime: electron`）可关闭外层 `bwrap`：`workspace-write` / `read-only` 会话仍受上游守护进程内层 `bwrap`、JS 文件围栏与注入的 `writableRoots` 保护，但仅靠外层生效的加固（`denyReads`、`socketIsolation`、`interopVisibility: masked`、`networkIsolation: none`、`readonlySubpaths`）不再作用于 Layer B，且 `doctor` 会持续提示 `environment.unconfined`。
   - 会话头「在 VS Code 中打开（WSL）」（`vscode-remote://wsl+...`）继续覆盖 Layer B
     占位工作区（从 `localPath` 取回占位路径）。自 `0.4.0-alpha.2` 起，Layer B 通过
     显式 `hostId` 原生预览 POSIX 链接，`windows-paths` 仅对 Layer A 注入映射盘提示并
@@ -563,15 +564,21 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   （未声明 `host` 的内置工具同样会被拒、被列出）；在自己维护的插件补齐 `host` 声明
   （以及在需要工作区路径时读取 `workingDirectory.host(session)`）之前，
   请切回本地主机或改用 `preset-wsl`（Layer A）。
-- **远程 turn 变更摘要支持真实 git 仓库和非 git 回退。** 非 git 目录在
-  `/tmp/dsh-wsl-snapshot-*` 内使用私有 bare gitdir/index 捕获，不向用户项目写
-  `.git`；真实 daemon 自动测试覆盖修改/新增、before blob、hunk、`.gitignore`、
-  binary 与记录器 dispose 清理。最新真机（`60381`）在非 git 的 `remote-wsl`
+- **远程 turn 变更摘要支持真实 git 仓库和非 git 回退。** Git 仓库快照通过单次
+  `git update-index -z --index-info` 批量灌入已追踪条目，并保留零拷贝
+  `objects/info/alternates` 复用仓库对象（与上游 `dsh-workspace-changes` 一致，
+  不再每回合全仓 `repack` 到 `/tmp`）；未提交改动仍留存在私有 scratch 中，
+  同一回合内若既删除 `.git` 又修改原本干净的已提交文件，会以 `changeCaptureError`
+  显式报告。非 git 目录在 `/tmp/dsh-wsl-snapshot-*` 内使用私有 bare gitdir/index
+  捕获，不向用户项目写 `.git`；真实 daemon 自动测试覆盖修改/新增、before blob、
+  hunk、`.gitignore`、binary、FIFO/Unix socket、符号链接（`findBlob` 归类为 `other`）
+  与记录器 dispose 清理。非 git 快照默认内置 10,000 个未忽略文件与 128 MiB 体积
+  护栏，超限时拒绝并清理 scratch；异常退出遗留的 `/tmp/dsh-wsl-snapshot-*` 目录会在
+  宿主机首次初始化时按 24 小时阈值机会性回收（单次最多 64 个）。最新真机（`60381`）在非 git 的 `remote-wsl`
   项目由 bound bash 创建两行临时文件后，诊断到 `record-appended`、Session 产生
   `workspace/changes`，消息出现“已编辑 +2 -0”卡片，右侧“第5轮改动”显示
   `@@ -1,0 +1,2 @@` 与 `+alpha`/`+beta`，项目无 `.git`。活动记录期间会保留其
-  before/after scratch 供 diff/恢复读取，记录释放时应清理。恢复动作、超大目录/
-  截断、忽略规则之外的特殊文件仍未完整验收；rc.4 的 `WorkspaceChanges` 接口只提供
+  before/after scratch 供 diff/恢复读取，记录释放时应清理；rc.4 的 `WorkspaceChanges` 接口只提供
   `summary` 与 `diff`，没有 restore/revert 方法，插件已两者对齐。捕获失败时
   `session-modes` 快照附带 `changeCaptureError`，`SessionModeBanner` 会显式提示
   改动摘要捕获失败，不会将失败伪装为“没有改动”。
@@ -587,7 +594,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   因此有 scope 时命令可以用 `ps` 看见同发行版其他进程，这是与 Layer A 会话
   运行时相同的取舍。
 - Full B2–B5 capabilities（后台 jobs、真正远程的 Host-only 工具、
-  完全在发行版内隔离的 Office 解析、LSP 策略联动与真实语言服务器验收、嵌套/非 WSL 主机 worktree）仍未完成；多发行版/x86_64 的 Layer B 运行时引导已对 8 个真实发行版实测（见 [COMPATIBILITY.zh.md](COMPATIBILITY.zh.md)），
+  完全在发行版内隔离的 Office 解析、真实语言服务器桌面验收、嵌套/非 WSL 主机 worktree）仍未完成；多发行版/x86_64 的 Layer B 运行时引导已对 8 个真实发行版实测（见 [COMPATIBILITY.zh.md](COMPATIBILITY.zh.md)），
   物理 aarch64 与各发行版的完整桌面端到端矩阵仍未验收。Layer A 会在这些缺口闭合前继续
   随包提供；目前不能把 Layer B 宣称成完整替代 Layer A。
 

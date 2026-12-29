@@ -25,6 +25,7 @@ const policyWithBase = (distro = "") => ({
   writableRoots: [],
   writableRootsByDistro: {},
   denyReads: [],
+  allowDevices: [],
   socketIsolation: "off",
   interopVisibility: "visible",
   networkIsolation: "inherit",
@@ -41,6 +42,7 @@ const viewReply = (policy, revision, hasOverrides = false) => ({
   presets: {
     caches: [{ id: "npm", paths: ["~/.npm"] }],
     denyReads: [{ id: "ssh", paths: ["~/.ssh"] }],
+    devices: /** @type {const} */ (["kvm"]),
     postures: {
       standard: { socketIsolation: "off", interopVisibility: "visible", networkIsolation: "inherit" },
       balanced: { socketIsolation: "session-bus", interopVisibility: "visible", networkIsolation: "inherit" },
@@ -196,6 +198,12 @@ const mountPolicyCard = (props) => {
  * @param {string} label
  */
 const findButton = (tree, label) => findAll(tree, (el) => el.props.label === label)[0];
+
+/**
+ * @param {unknown} tree
+ * @param {string} label
+ */
+const findChip = (tree, label) => findAll(tree, (el) => el.type === "button" && JSON.stringify(el.props.children).includes(label))[0];
 
 /**
  * @param {unknown} tree
@@ -500,5 +508,86 @@ test("execHostSandboxMode warns and confirms when switching to danger-full-acces
     await card.settle();
     assert.equal(posts.length, 3);
     assert.equal(posts[2]?.execHostSandboxMode, "workspace-write");
+  });
+});
+
+test("allowDevices toggles KVM chip, warns, confirms on first enable, and clears cleanly on disable", async () => {
+  /** @type {Array<Record<string, unknown>>} */
+  const posts = [];
+  /** @type {WslPolicyState} */
+  let policy = policyWithBase();
+  let revision = "rev-dev-1";
+  await withFetch(async (_url, init) => {
+    if (init?.method === "POST") {
+      const body = /** @type {Record<string, unknown>} */ (JSON.parse(String(init.body ?? "{}")));
+      posts.push(body);
+      policy = {
+        ...policyWithBase(typeof body.distro === "string" ? body.distro : ""),
+        allowDevices: Array.isArray(body.allowDevices) ? /** @type {AllowedDeviceName[]} */ (body.allowDevices) : [],
+      };
+      revision = `rev-dev-${posts.length + 1}`;
+      return jsonResponse({ ...viewReply(policy, revision, true), ok: true, restartHint: true });
+    }
+    return jsonResponse(viewReply(policy, revision, false));
+  }, async () => {
+    const card = mountPolicyCard({ distros: ["Ubuntu"] });
+    await card.settle();
+    const kvmChip = findChip(card.tree(), "policy.device.kvm");
+    assert.ok(kvmChip !== undefined);
+    assert.equal(kvmChip.props["aria-pressed"], false);
+
+    click(kvmChip);
+    await card.settle();
+    assert.equal(findChip(card.tree(), "policy.device.kvm")?.props["aria-pressed"], true);
+    assert.equal(
+      findAll(card.tree(), (el) => el.props.role === "note" && JSON.stringify(el.props.children).includes("policy.allowDevicesWarn")).length,
+      1,
+    );
+
+    click(findButton(card.tree(), "policy.save"));
+    await card.settle();
+    assert.equal(posts.length, 0, "first enable requires confirmation before saving");
+    const confirmText = JSON.stringify(findAll(card.tree(), (el) => el.type === "span"));
+    assert.ok(confirmText.includes("policy.saveAllowDevicesConfirm"));
+
+    // Toggling KVM back off before confirming clears the confirmation bar.
+    click(findChip(card.tree(), "policy.device.kvm"));
+    await card.settle();
+    assert.equal(findButton(card.tree(), "policy.confirmSave"), undefined);
+    assert.equal(
+      findAll(card.tree(), (el) => el.props.role === "note" && JSON.stringify(el.props.children).includes("policy.allowDevicesWarn")).length,
+      0,
+    );
+
+    // Re-enable, confirm, and verify POST carries allowDevices: ["kvm"].
+    click(findChip(card.tree(), "policy.device.kvm"));
+    await card.settle();
+    click(findButton(card.tree(), "policy.save"));
+    await card.settle();
+    click(findButton(card.tree(), "policy.confirmSave"));
+    await card.settle();
+    assert.equal(posts.length, 1);
+    assert.deepEqual(posts[0]?.allowDevices, ["kvm"]);
+    assert.equal(posts[0]?.expectedRevision, "rev-dev-1");
+
+    // Subsequent unrelated edits while KVM is already saved do not re-prompt.
+    change(findSelect(card.tree(), "policy.distroLabel"), "Ubuntu");
+    await card.settle();
+    click(findButton(card.tree(), "policy.save"));
+    await card.settle();
+    assert.equal(posts.length, 2);
+    assert.deepEqual(posts[1]?.allowDevices, ["kvm"]);
+
+    // Disabling KVM hides the warning and saves immediately.
+    click(findChip(card.tree(), "policy.device.kvm"));
+    await card.settle();
+    assert.equal(
+      findAll(card.tree(), (el) => el.props.role === "note" && JSON.stringify(el.props.children).includes("policy.allowDevicesWarn")).length,
+      0,
+    );
+    click(findButton(card.tree(), "policy.save"));
+    await card.settle();
+    assert.equal(posts.length, 3);
+    assert.deepEqual(posts[2]?.allowDevices, []);
   });
 });

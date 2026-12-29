@@ -30,6 +30,18 @@ declare const entrySchema: zod.ZodObject<{
     size: zod.ZodOptional<zod.ZodNumber>;
     version: zod.ZodOptional<zod.ZodString>;
 }, zod.core.$strip>;
+declare const fingerprintSchema: zod.ZodObject<{
+    path: zod.ZodString;
+    exists: zod.ZodBoolean;
+    type: zod.ZodOptional<zod.ZodEnum<{
+        file: "file";
+        directory: "directory";
+        other: "other";
+    }>>;
+    fingerprint: zod.ZodString;
+}, zod.core.$strip>;
+/** Single-RPC watch metadata snapshot for a remote file or directory. */
+export type WslRemoteWatchFingerprint = zod.infer<typeof fingerprintSchema>;
 /** The connection's structured clone carries the bytes as a `Uint8Array`; no per-byte validation. */
 declare const commandSchema: zod.ZodObject<{
     exitCode: zod.ZodNullable<zod.ZodNumber>;
@@ -86,6 +98,7 @@ export declare class WslRemoteWorkspaceFiles {
     readonly workspaceRoot: string;
     private readonly files;
     private readonly listRun;
+    private readonly fingerprintRun;
     private readonly commandRun;
     private physicalRoot;
     private physicalRootPending;
@@ -136,6 +149,14 @@ export declare class WslRemoteWorkspaceFiles {
         path: string;
         entries: WslRemoteFilesEntry[];
     }>;
+    /**
+     * Capture a compact metadata fingerprint for a remote file or directory in
+     * one daemon RPC (used by the Layer B watch polling fallback).
+     *
+     * @param path - remote absolute or workspace-relative path.
+     * @param signal - cancellation.
+     */
+    watchFingerprint(path: string, signal: AbortSignal): Promise<WslRemoteWatchFingerprint>;
     /** @param path - remote absolute or workspace-relative path. @param signal - cancellation. */
     statPath(path: string, signal: AbortSignal): Promise<{
         path: string;

@@ -26,6 +26,7 @@ import { jsonResponse } from "./http-route.js";
 import { resolveDshHome } from "./state-io.js";
 import { installMessagesLocale, t } from "./messages.js";
 import {
+  ALLOWED_DEVICE_NAMES,
   DENY_READS_PRESETS,
   PolicyPatchFormatError,
   PolicyTaggedKeyError,
@@ -41,6 +42,7 @@ import {
   removePolicyFromPatch,
   validatePolicyInput,
   writePatchFileAtomicAsync,
+  type AllowedDeviceName,
   type DetectedToolchainCaches,
   type EnsureWritableRootsResult,
   type PolicyPathPreset,
@@ -77,6 +79,7 @@ export interface PolicyViewReply {
   presets: {
     caches: readonly PolicyPathPreset[];
     denyReads: readonly PolicyPathPreset[];
+    devices: readonly AllowedDeviceName[];
     postures: Readonly<Record<"standard" | "balanced" | "strict", SecurityPosturePreset>>;
   };
   patchPath: string;
@@ -189,6 +192,7 @@ export function createPolicyHandler(options: PolicyHandlerOptions): PolicyHandle
       presets: {
         caches: TOOLCHAIN_CACHE_PRESETS,
         denyReads: DENY_READS_PRESETS,
+        devices: ALLOWED_DEVICE_NAMES,
         postures: SECURITY_POSTURES,
       },
       patchPath: options.patchPath,

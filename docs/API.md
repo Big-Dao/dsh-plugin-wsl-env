@@ -68,7 +68,7 @@ profile's `cordis.patch.yml`.
 
 ### `GET /api/wsl-env/policy`
 
-Returns `{ ok: true, revision, ...policy }`. `revision` is the SHA-256 of the
+Returns `{ ok: true, revision, ...policy }` (with `presets.devices` listing the fixed device-passthrough allowlist `["kvm"]` and `policy.allowDevices` carrying the current synced or single-row opt-in list). `revision` is the SHA-256 of the
 patch file's raw text; the client must echo it back when it saves (below).
 
 With `?distro=<name>&detect=1` the response has a different shape: it only

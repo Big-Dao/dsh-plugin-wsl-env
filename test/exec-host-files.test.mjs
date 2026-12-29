@@ -99,6 +99,21 @@ const fakeFiles = {
   async resolve(path) { return { targetKey: `k:${path}`, displayPath: path }; },
   /** @param {{ displayPath: string }} target */
   processPath(target) { return target.displayPath; },
+  /** @param {{ displayPath: string }} target */
+  async stat(target) {
+    try {
+      const st = await virtualFs.stat(target.displayPath, { bigint: true });
+      return {
+        version: `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}`,
+        type: st.isDirectory() ? "directory" : st.isFile() ? "file" : "other",
+        size: Number(st.size),
+        mode: Number(st.mode),
+      };
+    } catch (error) {
+      if (/** @type {{ code?: unknown }} */ (error).code === "ENOENT") return undefined;
+      throw error;
+    }
+  },
   async listDir() {
     return [
       { name: "src", type: "directory", target: { targetKey: "k", displayPath: "src" } },
@@ -221,5 +236,115 @@ test("readByteRange reads bounded byte windows without unbounded readBytes caps"
   for (const call of calls) {
     assert.equal(call.handle, "wsl-ubuntu");
     assert.ok(call.options.sandbox === undefined || call.options.sandbox.mode === "read-only");
+  }
+});
+
+test("watchFingerprint returns a compact single-RPC fingerprint for files, dirs and missing paths", async () => {
+  const dir = `${ROOT}/src`;
+  let childVersion = "v1";
+  let childSize = 12;
+  let childSymlink = false;
+  /** @type {Array<{ handle: string, args: any, options: any }>} */
+  const calls = [];
+  const execHosts = {
+    /** @param {string} name */
+    handle(name) { return name; },
+    /**
+     * @param {(...args: any[]) => Promise<unknown>} fn
+     * @param {{ result: { parse: (value: unknown) => any } }} options
+     */
+    define(fn, options) {
+      /** @param {string} handle @param {any} args @param {any} runOptions */
+      return async (handle, args, runOptions) => {
+        calls.push({ handle, args, options: runOptions });
+        try {
+          return options.result.parse(await fn(args, {
+            files: {
+              /** @param {string} path */
+              async resolve(path) { return { targetKey: `k:${path}`, displayPath: path }; },
+              /** @param {{ displayPath: string }} target */
+              processPath(target) {
+                if (target.displayPath === `${ROOT}/escape`) return "/etc/passwd";
+                return target.displayPath;
+              },
+              /** @param {{ displayPath: string }} target */
+              async stat(target) {
+                if (target.displayPath === `${ROOT}/missing`) return undefined;
+                if (target.displayPath === dir) return { version: "dir-v1", type: "directory", size: 4096, mode: 0o40755 };
+                if (target.displayPath === `${ROOT}/readme.md`) return { version: childVersion, type: "file", size: childSize, mode: 0o100644 };
+                return undefined;
+              },
+              async listDir() {
+                return [
+                  { name: "a.ts", type: "file", size: childSize, version: childVersion, target: { targetKey: "k", displayPath: "a.ts" } },
+                ];
+              },
+            },
+            fs: {
+              /** @param {string} path */
+              async realpath(path) { return path; },
+              /** @param {string} path */
+              async lstat(path) {
+                return { isSymbolicLink: () => childSymlink && path.endsWith("/a.ts") };
+              },
+            },
+            path: posix,
+            platform: "linux",
+            cwd: "/",
+            limits: { maxMessageBytes: 64 * 1024 * 1024 },
+            sandbox: { workspaceRoot: ROOT },
+            signal: runOptions.signal,
+          }));
+        } catch (error) {
+          if (error instanceof Error) {
+            const code = /** @type {{ code?: unknown }} */ (error).code;
+            throw new ExecHostError(error.message, "EXEC_HOST_RUN_FAILED", {
+              remote: { name: error.name, message: error.message, ...(typeof code === "string" ? { code } : {}) },
+            });
+          }
+          throw error;
+        }
+      };
+    },
+  };
+
+  const files = new WslRemoteWorkspaceFiles(/** @type {any} */ (execHosts), "wsl-ubuntu", ROOT);
+  const fileSnap1 = await files.watchFingerprint("readme.md", SIGNAL);
+  assert.equal(calls.length, 1, "file watchFingerprint uses one RPC");
+  assert.equal(fileSnap1.exists, true);
+  assert.equal(fileSnap1.type, "file");
+  assert.equal(calls[0]?.options.sandbox.mode, "read-only");
+
+  childVersion = "v2";
+  const fileSnap2 = await files.watchFingerprint("readme.md", SIGNAL);
+  assert.notEqual(fileSnap2.fingerprint, fileSnap1.fingerprint);
+
+  const dirSnap1 = await files.watchFingerprint("src", SIGNAL);
+  assert.equal(dirSnap1.exists, true);
+  assert.equal(dirSnap1.type, "directory");
+  assert.equal(calls.length, 3, "dir watchFingerprint uses one RPC");
+
+  childVersion = "v3";
+  const dirSnap2 = await files.watchFingerprint("src", SIGNAL);
+  assert.notEqual(dirSnap2.fingerprint, dirSnap1.fingerprint, "child version edit moves dir fingerprint");
+
+  childSize = 99;
+  const dirSnap3 = await files.watchFingerprint("src", SIGNAL);
+  assert.notEqual(dirSnap3.fingerprint, dirSnap2.fingerprint, "child size edit moves dir fingerprint");
+
+  childSymlink = true;
+  const dirSnap4 = await files.watchFingerprint("src", SIGNAL);
+  assert.notEqual(dirSnap4.fingerprint, dirSnap3.fingerprint, "child symlink flag moves dir fingerprint");
+
+  const missing = await files.watchFingerprint("missing", SIGNAL);
+  assert.deepEqual(missing, { path: `${ROOT}/missing`, exists: false, fingerprint: `missing:${ROOT}/missing` });
+
+  await assert.rejects(() => files.watchFingerprint("../outside", SIGNAL), /escapes workspace/u);
+  await assert.rejects(
+    () => files.watchFingerprint("escape", SIGNAL),
+    (/** @type {any} */ error) => error.code === "FS_IO_ERROR",
+  );
+  for (const call of calls) {
+    assert.equal(call.options.sandbox.mode, "read-only");
   }
 });

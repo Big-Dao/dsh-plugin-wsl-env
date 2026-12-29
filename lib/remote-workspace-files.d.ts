@@ -89,6 +89,14 @@ export declare class RemoteWorkspaceFilesRouter {
         location: RemoteWorkspaceFileLocation;
     } | undefined>;
     /** @param localPath - local placeholder file or directory path. @param signal - cancellation. */
+    watchFingerprint(localPath: string, signal: AbortSignal): Promise<{
+        path: string;
+        exists: boolean;
+        fingerprint: string;
+        type?: "file" | "directory" | "other" | undefined;
+        location: RemoteWorkspaceFileLocation;
+    } | undefined>;
+    /** @param localPath - local placeholder file or directory path. @param signal - cancellation. */
     statPath(localPath: string, signal: AbortSignal): Promise<{
         path: string;
         exists: boolean;

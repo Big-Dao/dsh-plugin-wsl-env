@@ -56,6 +56,33 @@ declare const blobLocationSchema: zod.ZodUnion<readonly [zod.ZodObject<{
 }, zod.core.$strip>, zod.ZodObject<{
     kind: zod.ZodLiteral<"other">;
 }, zod.core.$strip>]>;
+declare const sweepSchema: zod.ZodObject<{
+    scanned: zod.ZodNumber;
+    removed: zod.ZodNumber;
+}, zod.core.$strip>;
+/** Default cap on unignored files allowed in a non-git fallback snapshot. */
+export declare const DEFAULT_MAX_NON_GIT_FILES = 10000;
+/** Default cap on total unignored regular-file bytes in a non-git fallback snapshot (128 MiB). */
+export declare const DEFAULT_MAX_NON_GIT_BYTES: number;
+/** Default minimum age before an unreferenced `/tmp/dsh-wsl-snapshot-*` directory is swept (24 hours). */
+export declare const DEFAULT_ORPHAN_MAX_AGE_MS: number;
+/** Default maximum number of orphan scratch directories removed per sweep pass. */
+export declare const DEFAULT_ORPHAN_MAX_REMOVALS = 64;
+/** Optional limits governing non-git snapshot guardrails and orphan scratch sweeps. */
+export interface RemoteGitSnapshotOptions {
+    readonly maxNonGitFiles?: number;
+    readonly maxNonGitBytes?: number;
+    readonly orphanMaxAgeMs?: number;
+    readonly orphanMaxRemovals?: number;
+}
+/** Options controlling one opportunistic orphan `/tmp/dsh-wsl-snapshot-*` sweep. */
+export interface RemoteGitSweepOptions {
+    readonly maxAgeMs?: number;
+    readonly keep?: readonly string[];
+    readonly maxRemovals?: number;
+}
+/** Summary of one orphan scratch sweep pass. */
+export type RemoteGitSweepResult = zod.infer<typeof sweepSchema>;
 /** Private snapshot locations and resulting tree id on one WSL host. */
 export type RemoteGitSnapshot = zod.infer<typeof snapshotSchema>;
 /** Collected diff output and truncation fact. */
@@ -65,16 +92,22 @@ export type RemoteGitBlobLocation = zod.infer<typeof blobLocationSchema>;
 /** Remote snapshot/diff engine bound to one registered execution host. */
 export declare class RemoteGitSnapshots {
     private readonly handle;
+    private readonly maxNonGitFiles;
+    private readonly maxNonGitBytes;
+    private readonly orphanMaxAgeMs;
+    private readonly orphanMaxRemovals;
     private readonly snapshotRun;
     private readonly diffRun;
     private readonly blobRun;
     private readonly locateRun;
     private readonly cleanupRun;
+    private readonly sweepOrphansRun;
     /**
      * @param execHosts - official execution-host registry.
      * @param handleName - registered WSL execution-host handle.
+     * @param options - optional non-git guardrail and orphan sweep limits.
      */
-    constructor(execHosts: Pick<ExecHostRegistry, "define" | "handle">, handleName: string);
+    constructor(execHosts: Pick<ExecHostRegistry, "define" | "handle">, handleName: string, options?: RemoteGitSnapshotOptions);
     /** Snapshot the whole worktree into private objects/index on the execution host. */
     snapshot(workspaceRoot: string, signal: AbortSignal): Promise<RemoteGitSnapshot>;
     /** Return `git diff-tree --numstat -z` output between two remote snapshots. */
@@ -87,5 +120,7 @@ export declare class RemoteGitSnapshots {
     disposeSnapshot(scratch: string, signal: AbortSignal): Promise<{
         removed: boolean;
     }>;
+    /** Opportunistically sweep stale unreferenced `/tmp/dsh-wsl-snapshot-*` directories. */
+    sweepOrphans(options: RemoteGitSweepOptions | undefined, signal: AbortSignal): Promise<RemoteGitSweepResult>;
 }
 export {};

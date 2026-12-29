@@ -70,10 +70,15 @@ WSL-routed operations never use the 9p share.
   fails directly, while a failed automatic bootstrap starts the daemon without
   `--ripgrep`). This does not change Layer A calling the distro `rg` directly.
   See [CONFIGURATION.md](CONFIGURATION.md).
-- **`watch()` is coarse invalidation, not per-file notifications**: inotify events
-  coalesced to 0.5 s, or a `find -newer` poll loop otherwise. The polling path misses
+- **`watch()` is coarse invalidation, not per-file notifications**: Layer A uses inotify events
+  coalesced to 0.5 s, or a `find -newer` poll loop otherwise (the polling path misses
   an in-place `cp -p` or a `tar -x` that restores older mtimes; a FILE target watches
-  an `mtime:size` fingerprint. 9p watching from Windows stays unsupported.
+  an `mtime:size` fingerprint). Layer B placeholder workspaces prefer a multiplexed per-distro
+  in-distro Node `fs.watch` event hub observing direct directory entries and parent-watched files
+  with burst coalescing and zero steady-state daemon RPCs (no `inotify-tools` required; refuses
+  direct or symlink-resolved `denyReads` targets with `FS_READ_DENIED`), falling back to single-RPC
+  adaptive-backoff polling (`1s–5s`, error backoff `2s–15s`) when unavailable. 9p watching from
+  Windows stays unsupported.
 - **With `sessionSandbox: false` (or `auto` per-command fallback), a confined command's `/tmp` and `/dev/shm`
   differ from the write tools' temp areas** — hand files over through the session
   workspace. When the systemd session runtime is active, commands and writes share the distro's real
@@ -368,7 +373,9 @@ the distro's:
   `danger-full-access` session while `environment-wsl-config` keeps its outer `bwrap`, and
   work in a terminal the user opened. By default no extra device node is granted to a
   confined process (`writableRoots` takes directories only). The optional
-  `allowDevices: ["kvm"]` setting is an off-by-default device passthrough allowlist:
+  `allowDevices: ["kvm"]` setting is an off-by-default device passthrough allowlist
+  (also toggleable in the **Settings → WSL Environment** Policy Card with a risk warning
+  and confirmation bar, synced across `environment-wsl-config`, `wsl-shell`, and `sandbox-wsl`):
   only `"kvm"` (mapped to `/dev/kvm`) is accepted today. Before mounting, the plugin
   verifies inside the distro that the path exists, is not a symlink and is a physical
   character device, then passes it through with `--dev-bind`; a missing or invalid node
@@ -844,13 +851,16 @@ directories proceed.
     `WSLENV`). Default servers are `clangd` and `typescript-language-server`;
     bare commands resolve on the distro PATH, so install the desired language
     server in the distro. `run-code-guard` allows and promotes `lsp` on WSL
-    hosts and keeps denying non-WSL hosts. Current limits: LSP workspaces follow
-    the remote workspace marker and do not yet follow a worktree-switched host
-    cwd; the language-server bwrap profile mirrors `interopVisibility` and
-    `networkIsolation: none`, but a non-empty `denyReads`
-    or `socketIsolation` other than `off` makes LSP launches fail closed until
-    the follow-up policy integration; real-desktop and real-language-server acceptance
-    remains pending;
+    hosts and keeps denying non-WSL hosts. Through the shared `lsp-confinement`
+    cache, `lsp-fs-wsl` and `lsp-subprocess-wsl` mirror `interopVisibility`,
+    `networkIsolation: none`, `denyReads`, and `socketIsolation` (including
+    `Balanced` / `Strict` postures) into the read-only `bwrap` profile
+    (filtering masks under private `/tmp` and failing closed when masks are
+    unresolved, expired, or probe-failed), and `lsp-fs-wsl` refuses reads and
+    symlinks resolving to denied paths with `FS_READ_DENIED`; LSP workspaces also
+    follow both worktree placeholder subpaths and `host.cwd` switches carried by
+    `run-code-guard`. Current limits: real-desktop and real-language-server
+    acceptance remains pending;
   - `tool-terminal` (`terminal_*`) and `user_terminal_*` (all 8 persistent
     terminal tools) are promoted to `host: "independent"` for WSL execution
     hosts by `run-code-guard`; agent terminals route into WSL through
@@ -881,8 +891,9 @@ directories proceed.
     layer still hides `/dev/kvm` and GPU nodes, blocks `sudo` via
     `NoNewPrivs: 1`, and leaves unbound paths read-only (unregistered paths
     outside `$HOME` require `writableRoots` or disabling the outer layer). If only
-    `/dev/kvm` is needed while keeping the outer `bwrap` fence, set
-    `allowDevices: ["kvm"]` on `environment-wsl-config` instead (visible only
+    `/dev/kvm` is needed while keeping the outer `bwrap` fence, enable
+    `allowDevices: ["kvm"]` in the **Settings → WSL Environment** Policy Card
+    or on `environment-wsl-config` instead (visible only
     to `danger-full-access` sessions). Setting
     `environment-wsl-config` to `sandboxMode: danger-full-access` in the
     **Settings → WSL Environment** Policy Card or `cordis.patch.yml` (keep
@@ -911,20 +922,31 @@ directories proceed.
   reads `workingDirectory.host(session)` if it consumes the workspace path),
   switch the Session to the local host or use `preset-wsl` (Layer A).
 - **Remote turn summaries now support real git repositories and a non-git
-  fallback.** Non-git folders are captured into a private bare gitdir/index
-  under `/tmp/dsh-wsl-snapshot-*`, with no `.git` written into the user project.
+  fallback.** Git repository snapshots seed tracked entries in a single
+  `git update-index -z --index-info` call and keep zero-copy
+  `objects/info/alternates` referencing the repository's object store (matching
+  upstream `dsh-workspace-changes`, without repacking the entire repo into
+  `/tmp` every turn). Uncommitted edits remain in private scratch storage
+  across `.git` removal; if a single turn both removes `.git` and edits a
+  previously clean committed file, `changeCaptureError` reports it explicitly.
+  Non-git folders are captured into a private bare gitdir/index under
+  `/tmp/dsh-wsl-snapshot-*`, with no `.git` written into the user project.
   Real-daemon automated tests cover modify/add, before blobs, hunks,
-  `.gitignore`, binary classification and scratch cleanup on record disposal.
+  `.gitignore`, binary classification, FIFO/Unix sockets, symlinks (classified
+  as `other` by `findBlob`), and scratch cleanup on record disposal. Non-git
+  snapshots enforce default guardrails of 10,000 unignored files and 128 MiB,
+  rejecting oversize folders and cleaning up scratch; stale
+  `/tmp/dsh-wsl-snapshot-*` directories left by a crash are opportunistically
+  swept once per host initialization after 24 hours (at most 64 per pass).
   On the latest real desktop (`60381`), after bound bash created a two-line file
   in the non-git `remote-wsl` project, diagnostics reached `record-appended`,
   the Session emitted `workspace/changes`, the message showed an edited
   `+2 -0` card, and the right-side Turn 5 diff displayed `@@ -1,0 +1,2 @@`
   with `+alpha`/`+beta`; the project had no `.git`. Scratch for an active record
-  is retained to serve diff/recovery and should be cleaned when released.
-  Huge-directory truncation and special-file semantics are not yet fully
-  accepted. The rc.4 `WorkspaceChanges` interface exposes only `summary` and
-  `diff` (no restore/revert method), both implemented by the replacement. When
-  capture fails, `session-modes` snapshots carry `changeCaptureError` and
+  is retained to serve diff/recovery and should be cleaned when released. The
+  rc.4 `WorkspaceChanges` interface exposes only `summary` and `diff` (no
+  restore/revert method), both implemented by the replacement. When capture
+  fails, `session-modes` snapshots carry `changeCaptureError` and
   `SessionModeBanner` displays it explicitly so capture failure is never
   presented as "no changes".
 - **With a persistent systemd user scope, Layer B `bash` commands share the
@@ -940,8 +962,8 @@ directories proceed.
   profile. As in Layer A's session runtime, commands can therefore see other
   distro processes with `ps`.
 - Full B2–B5 capabilities (background jobs, genuinely remote Host-only tools,
-  Office parsing confined inside the distro, LSP policy integration and real
-  language-server acceptance, nested/non-WSL worktrees) remain
+  Office parsing confined inside the distro, real language-server desktop
+  acceptance, nested/non-WSL worktrees) remain
   incomplete. The Layer B runtime bootstrap has been measured across 8 real
   x86_64 distros (see [COMPATIBILITY.md](COMPATIBILITY.md)); physical aarch64
   and a full desktop end-to-end matrix for every distro are still unverified.

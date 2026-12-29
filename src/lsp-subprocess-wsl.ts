@@ -33,7 +33,16 @@ import type {
   SubprocessTerminalEnvironment,
 } from "@deepseek-ai/dsh-subprocess";
 import type { Context } from "@deepseek-ai/cordis";
-import { bwrapArgvPrefix } from "./bwrap.js";
+import { bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
+import { isDeniedReadPath } from "./deny-reads.js";
+import {
+  filterMasksUnderPrivateTmp,
+  getCachedWslLspConfinement,
+  prepareWslLspConfinement,
+  resolveLspWslPath,
+  type ResolvedWslLspConfinement,
+  type WslLspEnvironmentPolicy,
+} from "./lsp-confinement.js";
 import { DEFAULT_WSL_PATH } from "./wsl.js";
 import { isWslUnc, uncToPosix } from "./paths.js";
 
@@ -53,19 +62,9 @@ export interface WslLspSubprocessConfig {
 export interface WslLspConfinementOptions {
   readonly maskWindowsDrive?: boolean;
   readonly unshareNet?: boolean;
-}
-
-/** Policy snapshot exposed by `environment-wsl-config` for sibling rows. */
-interface WslEnvironmentPolicySnapshot {
-  sandbox?: boolean;
-  interopVisibility?: "visible" | "masked" | "disabled";
-  networkIsolation?: "inherit" | "none";
-  socketIsolation?: string;
-  denyReads?: string[];
-}
-
-function effectiveMaskWindowsDrive(policy: WslEnvironmentPolicySnapshot): boolean {
-  return policy.interopVisibility !== undefined && policy.interopVisibility !== "visible";
+  readonly denyMasks?: BwrapDenyMasks;
+  readonly socketMasks?: readonly string[];
+  readonly maskInterop?: boolean;
 }
 
 /** Validate a configured language-server command without resolving it on the host. */
@@ -149,6 +148,12 @@ export function buildWslLspLaunch(
   }
   const distro = parsed.distro;
   const linuxCwd = parsed.linuxPath;
+  if (confinement.denyMasks !== undefined && isDeniedReadPath(linuxCwd, confinement.denyMasks)) {
+    throw new SubprocessError(
+      `WSL LSP spawn refused: workspace ${JSON.stringify(linuxCwd)} is hidden by denyReads`,
+      "SUBPROCESS_SPAWN_FAILED",
+    );
+  }
   if (spec.stdio.stdin !== "pipe" || spec.stdio.stdout !== "pipe") {
     throw new SubprocessError("WSL LSP spawn supports only piped stdin and stdout", "SUBPROCESS_INVALID_ARGV");
   }
@@ -160,12 +165,25 @@ export function buildWslLspLaunch(
   if (spec.stdio.control !== undefined) {
     throw new SubprocessError("WSL LSP spawn does not support a control channel", "SUBPROCESS_INVALID_ARGV");
   }
+  const filtered = filterMasksUnderPrivateTmp({
+    maskWindowsDrive: confinement.maskWindowsDrive === true,
+    unshareNet: confinement.unshareNet === true,
+    denyMasks: {
+      dirs: confinement.denyMasks?.dirs ?? [],
+      files: confinement.denyMasks?.files ?? [],
+    },
+    socketMasks: confinement.socketMasks ?? [],
+    maskInterop: confinement.maskInterop === true,
+  });
   const prefix = bwrapArgvPrefix(
     { mode: "read-only", workspaceRoot: linuxCwd },
     {
       readOnlyPrivateRunDir: "/tmp",
-      maskWindowsDrive: confinement.maskWindowsDrive === true,
-      unshareNet: confinement.unshareNet === true,
+      maskWindowsDrive: filtered.maskWindowsDrive,
+      unshareNet: filtered.unshareNet,
+      denyMasks: filtered.denyMasks,
+      socketMasks: filtered.socketMasks,
+      maskInterop: filtered.maskInterop,
     },
   );
   const args = ["-d", distro, "--cd", linuxCwd, "--exec", ...prefix, ...argv];
@@ -236,21 +254,38 @@ export class WslLspSubprocess {
   private readonly allowedCommands = new Set<string>();
   /** Test hook: replace the host-side process spawn (production uses node:child_process). */
   spawnImpl: typeof nodeSpawn = nodeSpawn;
+  /** Test hook: override the in-distro `denyReads` probe runner. */
+  probeDenyReads?: (argv: string[]) => Promise<string>;
+  /** Test hook: override the in-distro `socketIsolation` probe runner. */
+  probeSockets?: (argv: string[]) => Promise<string>;
 
   constructor(ctx: Context, config: WslLspSubprocessConfig) {
     this.ctx = ctx;
     this.config = config;
   }
 
-  private environmentPolicy(): WslEnvironmentPolicySnapshot | undefined {
+  private environmentPolicy(): WslLspEnvironmentPolicy | undefined {
     const lookup = (this.ctx as { get?: (name: string) => unknown }).get;
     if (typeof lookup !== "function") return undefined;
     try {
       const value = lookup.call(this.ctx, "wslEnvironmentPolicy");
-      return value !== null && typeof value === "object" ? value as WslEnvironmentPolicySnapshot : undefined;
+      return value !== null && typeof value === "object" ? value as WslLspEnvironmentPolicy : undefined;
     } catch {
       return undefined;
     }
+  }
+
+  /** Asynchronously probe and cache LSP confinement masks for `distro`. */
+  async prepareConfinement(distro: string, signal?: AbortSignal): Promise<ResolvedWslLspConfinement> {
+    const policy = this.environmentPolicy();
+    return prepareWslLspConfinement({
+      wslPath: resolveLspWslPath(this.config.wslPath, policy),
+      distro,
+      policy,
+      signal,
+      ...(this.probeDenyReads === undefined ? {} : { runDenyReads: this.probeDenyReads }),
+      ...(this.probeSockets === undefined ? {} : { runSockets: this.probeSockets }),
+    });
   }
 
   async resolveExecutable(command: string, _env?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<string> {
@@ -266,28 +301,35 @@ export class WslLspSubprocess {
 
   spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
     const policy = this.environmentPolicy();
-    if (policy !== undefined) {
-      const denyReads = Array.isArray(policy.denyReads) ? policy.denyReads : [];
-      if (denyReads.length > 0) {
+    const effectiveWslPath = resolveLspWslPath(this.config.wslPath, policy);
+    const distro = isWslUnc(spec.cwd) ? (uncToPosix(spec.cwd)?.distro ?? "") : "";
+    let confinement: WslLspConfinementOptions = {};
+    if (distro.length > 0) {
+      let resolved: ResolvedWslLspConfinement | undefined;
+      try {
+        resolved = getCachedWslLspConfinement(effectiveWslPath, distro, policy);
+      } catch (error) {
         throw new SubprocessError(
-          "WSL LSP confinement does not yet apply the operator's denyReads masks; refusing to start a language server that could read hidden distro paths. Clear denyReads or wait for the LSP policy follow-up.",
+          `WSL LSP confinement failed: ${error instanceof Error ? error.message : String(error)}`,
+          "SUBPROCESS_SPAWN_FAILED",
+          error instanceof Error ? { cause: error } : undefined,
+        );
+      }
+      if (resolved === undefined) {
+        const reasons: string[] = [];
+        if (Array.isArray(policy?.denyReads) && policy.denyReads.length > 0) reasons.push("denyReads");
+        if (typeof policy?.socketIsolation === "string" && policy.socketIsolation !== "off") {
+          reasons.push(`socketIsolation: ${policy.socketIsolation}`);
+        }
+        const label = reasons.length > 0 ? reasons.join(" and ") : "confinement policy";
+        throw new SubprocessError(
+          `WSL LSP confinement masks for ${label} are not yet resolved or have expired for distro "${distro}"; refusing to start an unmasked language server.`,
           "SUBPROCESS_SPAWN_FAILED",
         );
       }
-      const socketIsolation = typeof policy.socketIsolation === "string" ? policy.socketIsolation : "off";
-      if (socketIsolation !== "off") {
-        throw new SubprocessError(
-          `WSL LSP confinement does not yet apply socketIsolation: ${socketIsolation}; refusing to start a language server with the sockets unmasked. Set socketIsolation: off or wait for the LSP policy follow-up.`,
-          "SUBPROCESS_SPAWN_FAILED",
-        );
-      }
+      confinement = resolved;
     }
-    const launch = buildWslLspLaunch(this.config, spec, this.allowedCommands, policy === undefined
-      ? {}
-      : {
-        maskWindowsDrive: effectiveMaskWindowsDrive(policy),
-        unshareNet: policy.networkIsolation === "none",
-      });
+    const launch = buildWslLspLaunch({ wslPath: effectiveWslPath }, spec, this.allowedCommands, confinement);
     let child;
     try {
       child = this.spawnImpl(launch.file, launch.args, {

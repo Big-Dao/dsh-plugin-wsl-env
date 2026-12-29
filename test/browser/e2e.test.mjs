@@ -1733,6 +1733,40 @@ test("the policy card warns and confirms before disabling the Layer B daemon out
   }
 });
 
+test("the policy card toggles allowDevices KVM with risk note, confirmation, and clean disable", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: { distros: ["Ubuntu"], cached: [], running: [] },
+    });
+
+    await page.getByText("Sandbox & toolchain cache policy", { exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "+ KVM (/dev/kvm)", exact: true }).click();
+    await page.getByText(/Passing \/dev\/kvm into confined profiles widens the kernel attack surface/).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Save & sync policy", exact: true }).click();
+    await page.getByText(/Enable device passthrough \(kvm\)/).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Confirm save", exact: true }).click();
+    await page.getByText(/Saved to/).waitFor({ state: "visible" });
+
+    await page.getByRole("button", { name: "✓ KVM (/dev/kvm)", exact: true }).click();
+    assert.equal(await page.getByText(/Passing \/dev\/kvm into confined profiles widens the kernel attack surface/).count(), 0);
+    await page.getByRole("button", { name: "Save & sync policy", exact: true }).click();
+    await page.getByText(/Saved to/).waitFor({ state: "visible" });
+
+    const policyPosts = (await calls(page)).fetches
+      .filter((entry) => entry.url === "/api/wsl-env/policy" && entry.method === "POST")
+      .map((entry) => JSON.parse(entry.body))
+      .filter((body) => body.action === undefined);
+    assert.deepEqual(policyPosts[0]?.allowDevices, ["kvm"]);
+    assert.deepEqual(policyPosts[1]?.allowDevices, []);
+  } finally {
+    await page.close();
+  }
+});
+
 test("the browser creates a Layer B placeholder when a WSL folder is added through workspaces.create", async () => {
   const page = await open();
   try {

@@ -46,6 +46,7 @@ import {
   managedRipgrepDownloadUrl,
   managedRipgrepUploadScript,
   parseDaemonBanner,
+  prepareWslEnvironmentRuntime,
   resetDistroNodeCacheForTests,
   resetDistroRipgrepCacheForTests,
   resetEnvironmentDaemonCacheForTests,
@@ -66,6 +67,7 @@ import {
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 import { resetAllowedDevicesCache } from "../lib/allowed-devices.js";
 import { policyText } from "../lib/cwd-prompt.js";
+import { getCachedWslWatchRuntime, resetWslWatchRuntimeCache } from "../lib/remote-watch.js";
 
 /** A no-op progress reporter for the host open contract. */
 const testProgress = { stage() {}, log() {} };
@@ -1407,9 +1409,10 @@ check("environment-wsl-config activates without execHosts and registers once the
     }
     assert.ok(ctx.get("execHosts")?.list().some((entry) => String(entry.handle) === "wsl-alpine"), "discovery registers once execHosts appears");
     assert.equal(typeof ctx.get("wslEnvironmentRuntime")?.prepare, "function", "the discovery row exposes runtime preparation for the wizard");
-    const confinedPolicy = /** @type {{ confined?: boolean, sandboxMode?: string } | undefined} */ (ctx.get("wslEnvironmentPolicy"));
+    const confinedPolicy = /** @type {{ confined?: boolean, sandboxMode?: string, wslPath?: string } | undefined} */ (ctx.get("wslEnvironmentPolicy"));
     assert.equal(confinedPolicy?.confined, true);
     assert.equal(confinedPolicy?.sandboxMode, "workspace-write");
+    assert.equal(confinedPolicy?.wslPath, fakeWsl);
     const confinedText = policyText({ mode: "danger-full-access", workspaceRoot: "/home/u/repo" }, "/home/u/repo", "/home/u/repo", {
       confined: confinedPolicy?.confined,
       mode: confinedPolicy?.sandboxMode,
@@ -1977,6 +1980,34 @@ check("registered Layer B workspaces outside $HOME auto-bind safely, skip bad/co
   await recycle({ handle: "wsl-ubuntu", distro: "ubuntu", workspaceRoot: "/opt/new-repo", inFlightRuns: 0 });
   assert.equal(closedCount, 1, "idle daemon closes cleanly to re-open with /opt/new-repo bound");
 });
+
+checks.push(["prepareWslEnvironmentRuntime seeds the watch runtime cache for node and electron", async () => {
+  resetWslWatchRuntimeCache();
+  try {
+    const nodeRuntime = await prepareWslEnvironmentRuntime({
+      distro: "Ubuntu",
+      wslPath: "wsl.exe",
+      daemonRuntime: "node",
+      ensureNode: async () => "/usr/bin/node",
+    });
+    assert.deepEqual(nodeRuntime, { nodeBinary: "/usr/bin/node", runtimePrefix: [] });
+    assert.deepEqual(getCachedWslWatchRuntime("wsl.exe", "ubuntu"), { nodeBinary: "/usr/bin/node", runtimePrefix: [] });
+
+    const electronRuntime = await prepareWslEnvironmentRuntime({
+      distro: "Debian",
+      wslPath: "custom-wsl.exe",
+      daemonRuntime: "electron",
+      ensureElectron: async () => "/opt/electron/electron",
+    });
+    assert.deepEqual(electronRuntime, { nodeBinary: "/opt/electron/electron", runtimePrefix: ["env", "ELECTRON_RUN_AS_NODE=1"] });
+    assert.deepEqual(getCachedWslWatchRuntime("custom-wsl.exe", "Debian"), {
+      nodeBinary: "/opt/electron/electron",
+      runtimePrefix: ["env", "ELECTRON_RUN_AS_NODE=1"],
+    });
+  } finally {
+    resetWslWatchRuntimeCache();
+  }
+}]);
 
 for (const [name, fn] of checks) {
   try {

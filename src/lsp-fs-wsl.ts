@@ -24,11 +24,19 @@
 import { posix } from "node:path";
 import z from "@deepseek-ai/schemastery";
 import { FsError, FsTargetKey, FsVersion } from "@deepseek-ai/dsh-fs";
-import type { FileSystem, FsInfo, FsTarget } from "@deepseek-ai/dsh-fs";
+import type { FileSystem, FsErrorCode, FsInfo, FsTarget } from "@deepseek-ai/dsh-fs";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 import { environmentSnapshot } from "./environment-watch.js";
+import { isDeniedReadPath } from "./deny-reads.js";
 import { WslRemoteWorkspaceFiles } from "./exec-host-files.js";
+import {
+  currentWslLspContext,
+  prepareWslLspConfinement,
+  resolveLspWslPath,
+  type ResolvedWslLspConfinement,
+  type WslLspEnvironmentPolicy,
+} from "./lsp-confinement.js";
 import { isWslUnc, linuxPathContains, posixToUnc, uncToPosix, isPosixAbsolute } from "./paths.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
 import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore, type RemoteWorkspaceMarker } from "./remote-workspace-files.js";
@@ -81,6 +89,8 @@ function resolveDistro(ctx: Context, handle: string): string {
   return distroFromWslHandle(handle);
 }
 
+const WORKTREE_RELATIVE_RE = /(?:^|\/)\.agents\/worktrees\/[^/]+$/u;
+
 /**
  * FileSystem subset consumed by `@deepseek-ai/dsh-lsp-stdio`. It deliberately
  * omits write operations: the LSP tool is read-only.
@@ -90,6 +100,10 @@ export class WslLspFileSystem {
   private readonly config: WslLspFsConfig;
   private readonly roots: RootRecord[] = [];
   private readonly clients = new Map<string, WslRemoteWorkspaceFiles>();
+  /** Test hook: override the in-distro `denyReads` probe runner. */
+  probeDenyReads?: (argv: string[]) => Promise<string>;
+  /** Test hook: override the in-distro `socketIsolation` probe runner. */
+  probeSockets?: (argv: string[]) => Promise<string>;
 
   constructor(ctx: Context, config: WslLspFsConfig) {
     this.ctx = ctx;
@@ -103,6 +117,33 @@ export class WslLspFileSystem {
       return lookup.call(this.ctx, serviceName) as T | undefined;
     } catch {
       return undefined;
+    }
+  }
+
+  private async ensureConfinement(distro: string, signal?: AbortSignal): Promise<ResolvedWslLspConfinement> {
+    const policy = this.serviceOf<WslLspEnvironmentPolicy>("wslEnvironmentPolicy");
+    try {
+      return await prepareWslLspConfinement({
+        wslPath: resolveLspWslPath(undefined, policy),
+        distro,
+        policy,
+        signal,
+        ...(this.probeDenyReads === undefined ? {} : { runDenyReads: this.probeDenyReads }),
+        ...(this.probeSockets === undefined ? {} : { runSockets: this.probeSockets }),
+      });
+    } catch (error) {
+      if (signal?.aborted === true) throw error;
+      throw new FsError(
+        `WSL LSP confinement failed: ${error instanceof Error ? error.message : String(error)}`,
+        "FS_IO_ERROR",
+        error instanceof Error ? { cause: error } : undefined,
+      );
+    }
+  }
+
+  private assertNotDenied(linuxPath: string, confinement: ResolvedWslLspConfinement): void {
+    if (isDeniedReadPath(linuxPath, confinement.denyMasks)) {
+      throw new FsError(`cannot read ${JSON.stringify(linuxPath)}: hidden by denyReads`, "FS_READ_DENIED" as FsErrorCode);
     }
   }
 
@@ -122,7 +163,7 @@ export class WslLspFileSystem {
     return record;
   }
 
-  private mapLocal(localPath: string, signal?: AbortSignal): { record: RootRecord; linuxPath: string } | undefined {
+  private mapLocal(localPath: string, signal?: AbortSignal, asWorkspaceRoot = false): { record: RootRecord; linuxPath: string } | undefined {
     const store = resolveRemoteWorkspaceStore(this.config.remoteWorkspaceStore);
     let mapped;
     try {
@@ -135,8 +176,25 @@ export class WslLspFileSystem {
     }
     if (mapped === undefined) return undefined;
     signal?.throwIfAborted();
+    const remotePath = posix.normalize(mapped.remotePath);
+    const callCtx = asWorkspaceRoot ? currentWslLspContext() : undefined;
+    if (callCtx !== undefined && callCtx.handleId === mapped.host && typeof callCtx.hostCwd === "string" && isPosixAbsolute(callCtx.hostCwd)) {
+      const activeCwd = posix.normalize(callCtx.hostCwd);
+      const baseWorkspace = posix.normalize(callCtx.workspaceRoot ?? mapped.cwd);
+      if (remotePath === baseWorkspace && activeCwd !== baseWorkspace) {
+        const record = this.registerRoot(mapped.host, activeCwd);
+        return { record, linuxPath: activeCwd };
+      }
+      if (remotePath === activeCwd && activeCwd !== posix.normalize(mapped.cwd)) {
+        const record = this.registerRoot(mapped.host, activeCwd);
+        return { record, linuxPath: activeCwd };
+      }
+    } else if (asWorkspaceRoot && mapped.relativePath.length > 0 && WORKTREE_RELATIVE_RE.test(mapped.relativePath)) {
+      const record = this.registerRoot(mapped.host, remotePath);
+      return { record, linuxPath: remotePath };
+    }
     const record = this.registerRoot(mapped.host, mapped.cwd);
-    return { record, linuxPath: posix.normalize(mapped.remotePath) };
+    return { record, linuxPath: remotePath };
   }
 
   private recordForLinuxPath(linuxPath: string, distro?: string): { record: RootRecord; linuxPath: string } | undefined {
@@ -194,7 +252,7 @@ export class WslLspFileSystem {
       return found;
     }
     if (isPosixAbsolute(raw) || /^[A-Za-z]:[\\/]/u.test(raw) || raw.startsWith("\\\\")) {
-      const mappedLocal = this.mapLocal(raw, signal);
+      const mappedLocal = this.mapLocal(raw, signal, cwd === undefined);
       if (mappedLocal !== undefined) return mappedLocal;
       if (isPosixAbsolute(raw)) {
         // An absolute Linux path is accepted only inside an already-mapped WSL
@@ -232,7 +290,7 @@ export class WslLspFileSystem {
           return found;
         }
       }
-      const mappedCwd = this.mapLocal(cwd, signal);
+      const mappedCwd = this.mapLocal(cwd, signal, true);
       if (mappedCwd !== undefined) {
         const joined = posix.normalize(posix.join(mappedCwd.linuxPath, raw));
         const found = this.recordForLinuxPath(joined, mappedCwd.record.distro);
@@ -248,6 +306,8 @@ export class WslLspFileSystem {
 
   async resolve(path: string, opts?: { cwd?: string; signal?: AbortSignal }): Promise<FsTarget> {
     const location = this.resolveLocation(path, opts?.cwd, opts?.signal);
+    const confinement = await this.ensureConfinement(location.record.distro, opts?.signal);
+    this.assertNotDenied(location.linuxPath, confinement);
     return this.targetFor(location.linuxPath, location.record);
   }
 
@@ -271,7 +331,10 @@ export class WslLspFileSystem {
     const { linuxPath, distro } = this.linuxOf(target);
     const found = this.recordForLinuxPath(linuxPath, distro);
     if (found === undefined) throw new FsError(`LSP target ${JSON.stringify(target.displayPath)} is outside any WSL workspace`, "FS_IO_ERROR");
+    const confinement = await this.ensureConfinement(distro, signal);
+    this.assertNotDenied(linuxPath, confinement);
     const info = await this.clientFor(found.record).statPath(linuxPath, signal ?? new AbortController().signal);
+    if (typeof info.path === "string" && info.path.length > 0) this.assertNotDenied(info.path, confinement);
     if (!info.exists || info.type === undefined) return undefined;
     return {
       version: FsVersion(String(info.version ?? `${info.type}:${info.size ?? ""}`)),
@@ -285,6 +348,8 @@ export class WslLspFileSystem {
     const found = this.recordForLinuxPath(linuxPath, distro);
     if (found === undefined) throw new FsError(`LSP target ${JSON.stringify(target.displayPath)} is outside any WSL workspace`, "FS_IO_ERROR");
     const effectiveSignal = signal ?? new AbortController().signal;
+    const confinement = await this.ensureConfinement(distro, effectiveSignal);
+    this.assertNotDenied(linuxPath, confinement);
     let result;
     try {
       result = await this.clientFor(found.record).readText(linuxPath, { maxBytes: 64 * 1024 * 1024, signal: effectiveSignal });
@@ -296,6 +361,7 @@ export class WslLspFileSystem {
         { cause: error },
       );
     }
+    if (typeof result.path === "string" && result.path.length > 0) this.assertNotDenied(result.path, confinement);
     if (result.kind === "missing") throw new FsError(`cannot read ${JSON.stringify(linuxPath)}: not found`, "FS_NOT_FOUND");
     if (result.kind === "not-file") throw new FsError(`cannot read ${JSON.stringify(linuxPath)}: not a regular file`, "FS_NOT_REGULAR_FILE");
     if (result.kind === "too-large") throw new FsError(`cannot read ${JSON.stringify(linuxPath)}: file exceeds the LSP limit`, "FS_TOO_LARGE");

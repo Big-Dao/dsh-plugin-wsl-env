@@ -240,3 +240,86 @@ test("pre-start workspace-root/change into a worktree subpath snapshots the work
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("workspace-changes-wsl sweeps orphan scratches once per host while keeping live ones", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-wchg-sweep-"));
+  const store = join(root, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({
+    host: "wsl-sweep", cwd: "/home/u/project", directory: "project",
+  }));
+  let readdirCalls = 0;
+  let mktempCount = 0;
+  let snapshots = 0;
+  /** @type {string[]} */
+  const removed = [];
+  const stale = "dsh-wsl-snapshot-stale-orphan";
+  const oldMs = Date.now() - 48 * 60 * 60 * 1000;
+  const registry = {
+    handle(/** @type {string} */ name) { return name; },
+    define(/** @type {Function} */ fn, /** @type {any} */ options) {
+      return async (/** @type {string} */ _handle, /** @type {any} */ args, /** @type {any} */ opts) => {
+        const env = {
+          signal: opts.signal,
+          fs: {
+            async readdir(/** @type {string} */ dir) {
+              assert.equal(dir, "/tmp");
+              readdirCalls += 1;
+              return [stale, "dsh-wsl-snapshot-test-1"];
+            },
+            async lstat(/** @type {string} */ path) {
+              if (path === `/tmp/${stale}` || path === "/tmp/dsh-wsl-snapshot-test-1") {
+                return { isDirectory: () => true, isSymbolicLink: () => false, isFile: () => false, mtimeMs: oldMs, size: 0 };
+              }
+              throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
+            },
+            async rm(/** @type {string} */ path) { removed.push(path); },
+            async mkdir() {},
+            async writeFile() {},
+            async readFile() { return Buffer.from(""); },
+          },
+          async exec(/** @type {string[]} */ argv) {
+            const cmd = argv.join(" ");
+            const ok = (/** @type {string} */ stdout = "") => ({ exitCode: 0, signal: null, stdout, stderr: "", stdoutTruncated: false, stderrTruncated: false });
+            if (cmd.startsWith("mktemp")) { mktempCount += 1; return ok(`/tmp/dsh-wsl-snapshot-test-${mktempCount}\n`); }
+            if (cmd.includes("rev-parse")) return ok("/home/u/project\n/home/u/project/.git\n/home/u/project/.git/objects\n");
+            if (cmd.includes("write-tree")) return ok(`${snapshots++ === 0 ? "a".repeat(40) : "b".repeat(40)}\n`);
+            return ok();
+          },
+        };
+        return options.result.parse(await fn(args, env));
+      };
+    },
+  };
+  /** @type {Record<string, Function[]>} */
+  const listeners = {};
+  const ctx = {
+    on(/** @type {string} */ name, /** @type {Function} */ callback) { (listeners[name] ??= []).push(callback); return () => {}; },
+    effect() { return () => {}; },
+    get(/** @type {string} */ name) { return name === "execHosts" ? registry : undefined; },
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+    provide() {},
+    subprocess: { async resolveExecutable() { throw new Error("no host git"); } },
+    fs: {},
+  };
+  try {
+    row.apply(/** @type {any} */ (ctx), {
+      timeoutMs: 3000, outputMaxBytes: 8 * 1024 * 1024, maxFiles: 500,
+      maxFileBytes: 1024, diffTimeoutMs: 100, remoteWorkspaceStore: store,
+    });
+    const session = {
+      id: "sweep-session",
+      header: { cwd: placeholder },
+      append() { return { seq: 1 }; },
+    };
+    for (const callback of listeners["session/event"] ?? []) callback(session, { type: "turn/start", data: { turn: 1 } });
+    for (const callback of listeners["session/event"] ?? []) callback(session, { type: "turn/start", data: { turn: 2 } });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(readdirCalls, 1, "orphan sweep runs once per host handle");
+    assert.ok(removed.includes(`/tmp/${stale}`), "stale orphan scratch is removed");
+    for (const callback of listeners["session/disposed"] ?? []) callback(session);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

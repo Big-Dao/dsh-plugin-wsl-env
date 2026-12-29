@@ -573,3 +573,65 @@ test("real ToolsService promotes pre-loaded timeline and terminal tools via sele
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("promoteToolDefinition wraps lsp to propagate Layer B worktree host.cwd via AsyncLocalStorage", async () => {
+  const { currentWslLspContext } = await import("../lib/lsp-confinement.js");
+  const root = mkdtempSync(join(tmpdir(), "wsl-lsp-ctx-guard-"));
+  const store = join(root, "workspaces");
+  const id = "0123456789abcdef";
+  const placeholder = join(store, id, "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, `${id}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/u/project", directory: "project" }));
+  /** @type {any} */
+  let registeredLsp;
+  let activeHost = { id: "wsl-ubuntu", cwd: "/home/u/project/.agents/worktrees/feat" };
+  let activeCwd = placeholder;
+  const toolsStub = {
+    register(/** @type {any} */ def) { registeredLsp = def; return () => {}; },
+    include() { return () => {}; },
+    selectBaseRoot() { return { get: () => undefined, getAll: () => [] }; },
+  };
+  const ctx = {
+    on() { return () => {}; },
+    effect() {},
+    inject(/** @type {string[]} */ names, /** @type {(scope: any) => void} */ callback) {
+      if (names.includes("tools")) callback(ctx);
+    },
+    get(/** @type {string} */ name) {
+      if (name === "workingDirectory") {
+        return {
+          get: () => activeCwd,
+          host: () => activeHost,
+        };
+      }
+      if (name === "tools") return toolsStub;
+      return undefined;
+    },
+  };
+  try {
+    apply(/** @type {any} */ (ctx), { remoteWorkspaceStore: store });
+    const rawLsp = {
+      name: "lsp",
+      execute() { return currentWslLspContext(); },
+    };
+    toolsStub.register(rawLsp);
+    assert.equal(registeredLsp?.host, "independent");
+    const wslAgent = { session: { header: { cwd: placeholder } } };
+    assert.deepEqual(
+      registeredLsp.execute({}, { agent: wslAgent }),
+      {
+        handleId: "wsl-ubuntu",
+        hostCwd: "/home/u/project/.agents/worktrees/feat",
+        workspaceRoot: "/home/u/project",
+        localRoot: placeholder,
+      },
+    );
+    activeHost = /** @type {any} */ (undefined);
+    activeCwd = join(root, "local-windows-project");
+    const localAgent = { session: { header: { cwd: activeCwd } } };
+    assert.equal(registeredLsp.execute({}, { agent: localAgent }), undefined);
+    assert.equal(registeredLsp.execute({}, {}), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

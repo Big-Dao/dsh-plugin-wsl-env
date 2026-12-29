@@ -39,6 +39,11 @@ test("derivePosture and clonePolicy classify standard, balanced, strict, and cus
   const cloned = clonePolicy(DEFAULT_POLICY);
   assert.deepEqual(cloned, DEFAULT_POLICY);
   assert.notEqual(cloned.writableRoots, DEFAULT_POLICY.writableRoots);
+  assert.deepEqual(clonePolicy(undefined), DEFAULT_POLICY);
+  const partial = clonePolicy({
+    writableRootsByDistro: /** @type {Record<string, string[]>} */ (/** @type {unknown} */ ({ Ubuntu: ["~/.npm"], Debian: null })),
+  });
+  assert.deepEqual(partial.writableRootsByDistro, { Ubuntu: ["~/.npm"], Debian: [] });
   assert.equal(derivePosture(DEFAULT_POLICY), "standard");
   assert.equal(derivePosture(SECURITY_POSTURES.balanced), "balanced");
   assert.equal(derivePosture(SECURITY_POSTURES.strict), "strict");

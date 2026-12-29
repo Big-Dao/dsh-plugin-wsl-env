@@ -23,6 +23,10 @@ archive for its decade.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The WSL presets follow the OS language when no Settings language was saved.** The settings service always describes the active `locale` entry, with no `preference` field until the user explicitly picks a language. The plugin mistook that present row for an explicit non-Chinese selection and forced the English preset labels on a provisional-Chinese UI (system zh-CN). An absent or non-string `preference` now uses the same OS ICU fallback as a missing row, while an explicit Chinese or English choice still wins.
+
 ## [0.46.0] - 2026-12-29
 
 This minor release adds opt-in KVM device passthrough (`allowDevices`), auto-binds registered non-`$HOME` Layer B workspaces in the outer `bwrap` with safe idle daemon recycling (#189), and adds schema-to-doc, kernel-invariant, and release-automation guards.

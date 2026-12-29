@@ -379,10 +379,12 @@ export declare function resolveMessagesLocale(preference: unknown): MessagesLoca
  *
  * A browser whose user never picked a language in Settings has NO persisted
  * `locale.preference` — its Chinese UI came from the navigator's provisional
- * match, which the Host settings never record. For that case the fallback
- * reads the process's ICU default locale (Electron: the OS UI language), so
- * a zh-CN Windows with a provisional-Chinese UI still renders Chinese. An
- * explicit Settings choice always wins over the fallback.
+ * match, which the Host settings never record. The Host still describes the
+ * active `locale` entry, with an empty or preference-less value, so both that
+ * shape and a missing row fall back to the process's ICU default locale
+ * (Electron: the OS UI language): a zh-CN Windows with a provisional-Chinese
+ * UI still renders Chinese. An explicit Settings choice always wins over the
+ * fallback.
  *
  * @param ctx - the row's composition context.
  */

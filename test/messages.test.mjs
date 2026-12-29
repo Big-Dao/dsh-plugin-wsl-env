@@ -258,7 +258,7 @@ check("a profile without the settings service falls back to the OS language", ()
   resetMessagesLocaleForTests();
 });
 
-check("an active locale entry without a preference follows the OS language", () => {
+check("an active locale entry without a preference follows the OS language", async () => {
   resetMessagesLocaleForTests();
   const original = Intl.DateTimeFormat;
   try {
@@ -269,9 +269,16 @@ check("an active locale entry without a preference follows the OS language", () 
       writable: true,
       value: () => ({ resolvedOptions: () => ({ locale: "zh-CN" }) }),
     });
+    /** @type {{ ns: string, value?: unknown }} */
+    let row = { ns: "locale", value: {} };
+    /** @type {Array<(ns?: string) => void>} */
+    const listeners = [];
     const scope = {
-      settings: { describe: () => [{ ns: "locale", value: {} }] },
-      on: (/** @type {string} */ _event, /** @type {() => void} */ _listener) => () => true,
+      settings: { describe: () => [row] },
+      on: (/** @type {string} */ _event, /** @type {(ns?: string) => void} */ listener) => {
+        listeners.push(listener);
+        return () => true;
+      },
     };
     installMessagesLocale(/** @type {never} */ ({
       inject: (/** @type {string[]} */ _names, /** @type {(scope: unknown) => void} */ cb) => cb(scope),
@@ -280,6 +287,22 @@ check("an active locale entry without a preference follows the OS language", () 
       messagesLocale(),
       "zh",
       "a described locale entry with no preference must follow the OS ICU fallback, not force English",
+    );
+    row = { ns: "locale", value: { preference: "en" } };
+    for (const listener of listeners) listener("locale");
+    await flushMicrotasks();
+    assert.equal(messagesLocale(), "en", "an explicit English preference wins over the zh-CN OS fallback");
+    row = { ns: "locale", value: {} };
+    for (const listener of listeners) listener("locale");
+    await flushMicrotasks();
+    assert.equal(messagesLocale(), "zh", "clearing the preference returns to the zh-CN OS fallback");
+    row = { ns: "locale", value: { preference: "   " } };
+    for (const listener of listeners) listener("locale");
+    await flushMicrotasks();
+    assert.equal(
+      messagesLocale(),
+      "zh",
+      "a blank preference is treated as unset and follows the zh-CN OS fallback",
     );
   } finally {
     Object.defineProperty(Intl, "DateTimeFormat", {

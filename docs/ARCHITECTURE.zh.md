@@ -313,12 +313,34 @@ src/doctor-process.ts        the bounded doctor subprocess collector shared by t
 src/doctor-report.ts         in-process doctor collector used by the tool
 src/environment-watch.ts     in-app doctor watch for a mounted ctx.execHosts
                              registry with confined/unconfined handle status
+src/environment-daemon-stage.ts
+                             daemon/bwrap-shim content-addressed staging,
+                             protocol banner parse, Node range check
+src/environment-diagnostics.ts
+                             runtime preparation progress and workspace-changes
+                             recorder diagnostics
+src/environment-electron-runtime.ts
+                             Linux Electron archive upload/bootstrap, opt-in root
+                             dependencies, and Host V8 runtime verification
+src/environment-install-caches.ts
+                             shared installer cache maps and test reset hooks
+src/environment-installer-primitives.ts
+                             shared wsl argv, stdin copy, bounded fetch,
+                             single-flight, and atomic mktemp/mv -T shell lines
+src/environment-node-bootstrap.ts
+                             distro Node probe and managed Node download/upload
+                             bootstrap (curl with host upload fallback)
+src/environment-ripgrep-bootstrap.ts
+                             distro ripgrep probe and managed SHA-512/SHA-256
+                             ripgrep package bootstrap
+src/environment-transport.ts runtime preparation and confined bwrap + scope
+                             ExecHostTransport (graceful close and kill timers)
 src/environment-wsl-config.ts automatic WSL distro discovery provider for
                              ctx.execHosts (lazy registration + cleanup)
-src/environment-wsl-core.ts  provider environment daemon staging, distro
+src/environment-wsl-core.ts  thin facade re-exporting the environment core
+                             submodules above (unchanged public surface)
 src/environment-wsl-schema.ts shared Schemastery schema and option builder for
                              environment-wsl and environment-wsl-config
-                             Node check/bootstrap, and confined bwrap+scope transport
 src/environment-wsl.ts       explicit single-distro ctx.execHosts provider
 src/exec-host-workspace.ts   WSL workspace path normalization (pure)
 src/exec-host-files.ts       read-only WSL workspace file adapter over

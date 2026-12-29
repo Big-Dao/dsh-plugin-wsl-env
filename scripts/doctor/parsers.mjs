@@ -36,10 +36,11 @@ export function shQuote(value) {
 // it). `lib/index.js` and `lib/environment-wsl-core.js` pull `@deepseek-ai/*`
 // peers at load time, while the helpers below are tiny and pure, so they are
 // inlined here instead. Tests in `test/doctor.test.mjs` compare these copies
-// against the lib exports (`src/provider-common.ts`, `src/environment-wsl-core.ts`)
+// against the lib exports (`src/provider-common.ts` and the environment core submodules)
 // to pin them against drift.
 //
-// Inlined from `src/environment-wsl-core.ts`:
+// Inlined from `src/environment-daemon-stage.ts`, `src/environment-node-bootstrap.ts`,
+// and `src/environment-ripgrep-bootstrap.ts`:
 /** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
 export const DAEMON_NODE_RANGE = "^24.22.3 || >=26.13.1";
 /** The pinned Node release the managed bootstrap installs. */
@@ -69,7 +70,7 @@ export function isSupportedDaemonNode(version) {
 
 /**
  * Check whether an `rg --version` first line reports ripgrep 14.0.0 or later.
- * Mirrors `isSupportedRipgrepVersion` from `src/environment-wsl-core.ts`.
+ * Mirrors `isSupportedRipgrepVersion` from `src/environment-ripgrep-bootstrap.ts`.
  * @param {string} output - a `rg --version` first line.
  * @returns {boolean} true for ripgrep 14 or newer.
  */

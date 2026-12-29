@@ -295,8 +295,8 @@ test("cloud WSL gate provisions the Electron runtime libraries its own installer
   const cloud = load("cloud-wsl-gate.yml");
   const provisioned = cloud.env?.ELECTRON_RUNTIME_PACKAGES;
   assert.equal(typeof provisioned, "string", "cloud-wsl-gate declares ELECTRON_RUNTIME_PACKAGES");
-  const core = readFileSync(join(ROOT, "src", "environment-wsl-core.ts"), "utf8");
-  const choices = /const ELECTRON_APT_PACKAGE_CHOICES = \[([\s\S]*?)\];/u.exec(core)?.[1] ?? "";
+  const electronSource = readFileSync(join(ROOT, "src", "environment-electron-runtime.ts"), "utf8");
+  const choices = /const ELECTRON_APT_PACKAGE_CHOICES = \[([\s\S]*?)\];/u.exec(electronSource)?.[1] ?? "";
   const noble = [...choices.matchAll(/"([^"]+)"/gu)]
     .map((entry) => entry[1] ?? "")
     .map((choice) => choice.split("|").find((name) => name.endsWith("t64")) ?? choice.split("|")[0] ?? "")

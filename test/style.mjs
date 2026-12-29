@@ -247,8 +247,11 @@ const runtimePeerAllowed = new Set([
   "src/cwd-prompt.ts", // integration: runtime-context and prompt adapters
   "src/environment-wsl.ts", // provider: official ctx.execHosts transport registration
   "src/environment-wsl-config.ts", // provider: automatic WSL distro discovery for ctx.execHosts
-  "src/environment-wsl-core.ts", // provider: daemon staging, managed Node bootstrap, and transport
+  "src/environment-wsl-core.ts", // provider: thin facade over the environment core submodules
   "src/environment-wsl-schema.ts", // provider: shared Schemastery config schema for environment-wsl*
+  "src/environment-node-bootstrap.ts", // provider: managed Node bootstrap and pinned release lookup
+  "src/environment-ripgrep-bootstrap.ts", // provider: managed ripgrep bootstrap and pinned release lookup
+  "src/environment-transport.ts", // provider: WSL exec-host bwrap/scope transport and runtime preparation
   "src/exec-host-sandbox-grants.ts", // integration: grant stack reaches the remote-workspace file adapter
   "src/exec-host-files.ts", // provider: read-only WSL workspace file adapter over the official exec-host helper
   "src/file-reference-wsl.ts", // provider: WSL-aware ctx.fileReferences service
@@ -346,7 +349,7 @@ check("doctor and standalone CLI modules stay peer-free", standalonePeerOffender
 // bootstrap in the WSL environment provider, which downloads the pinned `@vscode/ripgrep` tarball by its
 // exact integrity-checked package URL (default source `registry.npmjs.org`, overridable by `ripgrepSource`).
 const npmRegistryBootstrapFiles = new Set([
-  "src/environment-wsl-core.ts",
+  "src/environment-ripgrep-bootstrap.ts",
   "src/environment-wsl-schema.ts",
 ]);
 const directNpmCalls = [...texts]

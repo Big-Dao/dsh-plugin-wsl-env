@@ -456,7 +456,7 @@ jobs:
       - name: Dispatch the Market pages workflow on main
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run pages-market.yml --ref main
+        run: gh workflow run pages-market.yml --repo "$GITHUB_REPOSITORY" --ref main
   # Re-checks what npm actually serves: downloads the exact published version
   # (never `latest` or a dist tag), proves its integrity equals the registry's,
   # and runs the official-Harness smoke against it. Failure never rolls the

@@ -243,7 +243,7 @@ test("release: the market pages deploy is a separate least-privilege job that on
   assert.equal(jobCheckouts(deploy).length, 0, "the deploy job does not check out the repository");
   assert.equal(deploy.steps.length, 1, "the deploy job has only the dispatch step");
   assert.equal(deploy.steps[0].env.GH_TOKEN, "${{ github.token }}", "the token is scoped to the single gh step");
-  assert.match(String(deploy.steps[0].run), /gh workflow run pages-market\.yml --ref main/u);
+  assert.match(String(deploy.steps[0].run), /gh workflow run pages-market\.yml --repo "\$GITHUB_REPOSITORY" --ref main/u);
   assert.doesNotMatch(runsOf(deploy).join("\n"), /\b(?:npm|pnpm|node)\b/u);
   assert.ok(deploy.steps.every((/** @type {any} */ step) => step.uses === undefined), "the deploy job runs no third-party action");
 });

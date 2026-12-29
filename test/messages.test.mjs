@@ -258,6 +258,39 @@ check("a profile without the settings service falls back to the OS language", ()
   resetMessagesLocaleForTests();
 });
 
+check("an active locale entry without a preference follows the OS language", () => {
+  resetMessagesLocaleForTests();
+  const original = Intl.DateTimeFormat;
+  try {
+    // Pin the process ICU locale to zh-CN so the assertion is red on the old
+    // code even on an en-US CI runner, where the fallback itself is English.
+    Object.defineProperty(Intl, "DateTimeFormat", {
+      configurable: true,
+      writable: true,
+      value: () => ({ resolvedOptions: () => ({ locale: "zh-CN" }) }),
+    });
+    const scope = {
+      settings: { describe: () => [{ ns: "locale", value: {} }] },
+      on: (/** @type {string} */ _event, /** @type {() => void} */ _listener) => () => true,
+    };
+    installMessagesLocale(/** @type {never} */ ({
+      inject: (/** @type {string[]} */ _names, /** @type {(scope: unknown) => void} */ cb) => cb(scope),
+    }));
+    assert.equal(
+      messagesLocale(),
+      "zh",
+      "a described locale entry with no preference must follow the OS ICU fallback, not force English",
+    );
+  } finally {
+    Object.defineProperty(Intl, "DateTimeFormat", {
+      configurable: true,
+      writable: true,
+      value: original,
+    });
+    resetMessagesLocaleForTests();
+  }
+});
+
 check("the OS fallback maps tags onto the catalog languages", () => {
   assert.ok(hostFallbackLocale() === "en" || hostFallbackLocale() === "zh", "the fallback is always a shipped language");
 });

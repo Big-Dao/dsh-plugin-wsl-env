@@ -17,7 +17,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import type { ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
-import { type BwrapDenyMasks } from "./bwrap.js";
+import { type AllowedDeviceName, type BwrapDenyMasks } from "./bwrap.js";
 import { type SessionLimits } from "./session-scope.js";
 import { type SocketIsolation } from "./socket-isolation.js";
 /** Upstream `dsh-exec-host/daemon.js` supported Node versions. */
@@ -552,6 +552,10 @@ export interface WslEnvironmentTransportOptions {
     maskInterop?: boolean;
     /** Physical paths to hide inside `bwrap`. */
     denyMasks?: BwrapDenyMasks;
+    /** Allowlisted device names (`allowDevices`) to verify and pass through the daemon profile. */
+    allowDevices?: readonly AllowedDeviceName[];
+    /** Receives diagnostics for skipped `allowDevices` entries (never fatal). */
+    onDiagnostic?: (message: string) => void;
     /** Daemon runtime: official Node (default) or Linux Electron's matching Node mode. */
     daemonRuntime?: DaemonRuntime;
     /** Preinstalled Electron binary inside distro; empty provisions the pinned release. */
@@ -608,6 +612,8 @@ export interface WslEnvironmentTransportOptions {
     stageBwrapShim?: (signal?: AbortSignal) => Promise<string>;
     /** Override socket isolation probe runner (tests). */
     probeSockets?: (argv: string[]) => Promise<string>;
+    /** Override allowDevices probe runner (tests). */
+    probeAllowDevices?: (argv: string[]) => Promise<string>;
     /** Override denyReads physical probe runner (tests). */
     probeDenyReads?: (argv: string[]) => Promise<string>;
     /** Override distro home resolution (tests). */

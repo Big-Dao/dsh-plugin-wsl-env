@@ -56,6 +56,8 @@ import { PLUGIN_PROVIDER } from "./provider-marker.js";
 import { mountTakeover } from "./service-takeover.js";
 import { distroOfUnc } from "./distro-route.js";
 import { validateDenyReadsConfig } from "./deny-reads.js";
+import { resolveAllowedDevices, validateAllowDevicesConfig } from "./allowed-devices.js";
+import { ALLOWED_DEVICE_NAMES, type AllowedDeviceName } from "./bwrap.js";
 import { isGitProgram } from "./git-route.js";
 import { isPosixAbsolute, posixToUnc } from "./paths.js";
 import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
@@ -91,6 +93,8 @@ export interface SandboxProviderConfig {
   socketIsolation?: SocketIsolation;
   /** WSL interop visibility stance; `visible` or unset leaves `/mnt` untouched. */
   interopVisibility?: "visible" | "masked" | "disabled";
+  /** Allowlisted physical device nodes (`"kvm"`) the confined profile passes through. */
+  allowDevices?: readonly AllowedDeviceName[];
   /** Official remote-workspace placeholder store; empty uses the default store. */
   remoteWorkspaceStore?: string;
 }
@@ -151,6 +155,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
   private readonly wsl: InstanceType<typeof WslSandbox>;
   private readonly denyReads: readonly string[];
   private readonly socketIsolation: SocketIsolation;
+  private readonly allowDevices: readonly AllowedDeviceName[];
 
   /**
    * @param ctx - the row's context; it owns the provision.
@@ -174,6 +179,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
     this.config = config;
     this.denyReads = denyReads;
     this.socketIsolation = config.socketIsolation ?? "off";
+    this.allowDevices = validateAllowDevicesConfig(config.allowDevices);
     this.wsl = new WslSandbox({
       wslPath: config.wslPath,
       maskWindowsDrive: effectiveMaskWindowsDrive(config),
@@ -282,6 +288,16 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       run: (argv) => this.runProbe(argv),
       signal,
     });
+    const allowDevices = this.allowDevices.length === 0
+      ? []
+      : (await resolveAllowedDevices({
+        devices: this.allowDevices,
+        wslPath: this.config.wslPath,
+        distro,
+        run: (argv) => this.runProbe(argv),
+        ...(signal === undefined ? {} : { signal }),
+        onDiagnostic: (message) => this.routeContext.logger?.warn?.(message),
+      })).granted;
     const distroArgv = isTerminalShell
       ? [...WSL_INTERACTIVE_SHELL_ARGV]
       : [distroProgram(program), ...argv.slice(1)];
@@ -294,6 +310,7 @@ export class WslSandboxProvider extends LocalSandboxProvider {
       socketMasks,
       maskInterop,
       denyMasks,
+      allowDevices,
       ...(signal === undefined ? {} : { signal }),
     });
     return {
@@ -386,6 +403,8 @@ export default class WslSandboxProviderRow {
     socketIsolation: z.union([...SOCKET_ISOLATION_VALUES]).default("off"),
     /** WSL interop visibility stance; `visible` or unset leaves `/mnt` untouched. */
     interopVisibility: z.union(["visible", "masked", "disabled"]),
+    /** Device passthrough allowlist (`"kvm"`); verified in the distro, skipped with a diagnostic when absent. */
+    allowDevices: z.array(z.union([...ALLOWED_DEVICE_NAMES])).default([]),
     /** Official remote-workspace placeholder store; empty uses the default store. */
     remoteWorkspaceStore: z.string().default(""),
   });

@@ -1033,3 +1033,27 @@ test("execHostSandboxMode validates, persists only on environment-wsl-config, he
     (error) => error instanceof PolicyTaggedKeyError && /environment-wsl-config\.sandboxMode.*!!js/u.test(error.message),
   );
 });
+
+test("mergePolicyIntoPatch and removePolicyFromPatch preserve the manual allowDevices opt-in", () => {
+  const existing = [
+    "- id: environment-wsl-config",
+    "  config:",
+    "    daemonRuntime: electron",
+    "    allowDevices: [kvm]",
+    "",
+    "- id: sandbox-wsl",
+    "  config:",
+    "    allowDevices: [kvm]",
+    "",
+  ].join("\n");
+  const policy = clonePolicy(DEFAULT_POLICY);
+  policy.distro = "Ubuntu";
+  const merged = mergePolicyIntoPatch(SHIPPED, existing, policy);
+  assert.equal((merged.match(/allowDevices: \[kvm\]/gu) ?? []).length, 2, "both rows keep their manual allowDevices entry");
+  assert.match(merged, /environment-wsl-config[\s\S]*allowDevices: \[kvm\]/u);
+  const inspected = inspectPolicyFromPatch(SHIPPED, merged);
+  assert.equal(inspected.editable, true);
+  assert.deepEqual(inspected.drifts, []);
+  const reset = removePolicyFromPatch(SHIPPED, merged);
+  assert.equal((reset.match(/allowDevices: \[kvm\]/gu) ?? []).length, 2, "resetting managed policy keys leaves allowDevices alone");
+});

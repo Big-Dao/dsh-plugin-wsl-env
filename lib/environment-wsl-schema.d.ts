@@ -11,6 +11,7 @@
  */
 import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
+import { type AllowedDeviceName } from "./bwrap.js";
 import type { WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
 import { type SocketIsolation } from "./socket-isolation.js";
 /** Configuration fields shared by single-distro and auto-discovery WSL execution hosts. */
@@ -37,6 +38,13 @@ export interface WslEnvironmentSharedConfig {
     writableRootsByDistro?: Record<string, string[]>;
     /** Physical Linux subpaths re-bound read-only under `workspace-write`. */
     readonlySubpaths: string[];
+    /**
+     * Physical device nodes passed through to the confined daemon profile, from
+     * the fixed allowlist (`"kvm"` only for now). Default empty: no device is
+     * visible. Verified inside the distro before binding; a missing or invalid
+     * node is skipped with a diagnostic instead of failing the daemon.
+     */
+    allowDevices: AllowedDeviceName[];
     /** Allow root package-manager installation of missing Electron system libraries; off by default. */
     autoInstallSystemLibs?: boolean;
     /** Daemon runtime: official Node or Electron's matching Node mode. */
@@ -86,6 +94,17 @@ export declare const WSL_ENVIRONMENT_SHARED_SCHEMA: {
      */
     writableRootsByDistro: Schema<Record<string, string[]>>;
     readonlySubpaths: z<string[], string[], "defined">;
+    /**
+     * Device passthrough allowlist: `"kvm"` passes the distro's physical
+     * `/dev/kvm` character device into the confined daemon profile (`--dev-bind`
+     * after `--dev /dev`). Default empty. The node is verified in the distro
+     * first; a missing, symlinked or non-character path is skipped with a
+     * diagnostic rather than failing the daemon. In Layer B the upstream inner
+     * `bwrap` still hides the device from `workspace-write` / `read-only`
+     * sessions, so this only reaches `danger-full-access` sessions; opening a
+     * device node increases the kernel attack surface of a confined process.
+     */
+    allowDevices: z<"kvm"[], "kvm"[], "defined">;
     autoInstallSystemLibs: z<boolean, boolean, "defined">;
     daemonRuntime: z<"node" | "electron", "node" | "electron", "defined">;
     electronPath: z<string, string, "defined">;

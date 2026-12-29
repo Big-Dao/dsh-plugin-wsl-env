@@ -50,6 +50,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import { LocalSandboxProvider } from "@deepseek-ai/dsh-sandbox-local";
 import type { ConfinedArgv, SandboxBackendDescription, SandboxPolicy } from "@deepseek-ai/dsh-sandbox";
 import { PLUGIN_PROVIDER } from "./provider-marker.js";
+import { type AllowedDeviceName } from "./bwrap.js";
 import { type SocketIsolation } from "./socket-isolation.js";
 /** The row's schema-validated configuration. */
 export interface SandboxProviderConfig {
@@ -74,6 +75,8 @@ export interface SandboxProviderConfig {
     socketIsolation?: SocketIsolation;
     /** WSL interop visibility stance; `visible` or unset leaves `/mnt` untouched. */
     interopVisibility?: "visible" | "masked" | "disabled";
+    /** Allowlisted physical device nodes (`"kvm"`) the confined profile passes through. */
+    allowDevices?: readonly AllowedDeviceName[];
     /** Official remote-workspace placeholder store; empty uses the default store. */
     remoteWorkspaceStore?: string;
 }
@@ -94,6 +97,7 @@ export declare class WslSandboxProvider extends LocalSandboxProvider {
     private readonly wsl;
     private readonly denyReads;
     private readonly socketIsolation;
+    private readonly allowDevices;
     /**
      * @param ctx - the row's context; it owns the provision.
      * @param config - the schema-validated row config.
@@ -180,6 +184,8 @@ export default class WslSandboxProviderRow {
         socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
         /** WSL interop visibility stance; `visible` or unset leaves `/mnt` untouched. */
         interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
+        /** Device passthrough allowlist (`"kvm"`); verified in the distro, skipped with a diagnostic when absent. */
+        allowDevices: z<"kvm"[], "kvm"[], "defined">;
         /** Official remote-workspace placeholder store; empty uses the default store. */
         remoteWorkspaceStore: z<string, string, "defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
@@ -205,6 +211,8 @@ export default class WslSandboxProviderRow {
         socketIsolation: z<"off" | "session-bus" | "strict", "off" | "session-bus" | "strict", "defined">;
         /** WSL interop visibility stance; `visible` or unset leaves `/mnt` untouched. */
         interopVisibility: z<"masked" | "visible" | "disabled", "masked" | "visible" | "disabled", "plain">;
+        /** Device passthrough allowlist (`"kvm"`); verified in the distro, skipped with a diagnostic when absent. */
+        allowDevices: z<"kvm"[], "kvm"[], "defined">;
         /** Official remote-workspace placeholder store; empty uses the default store. */
         remoteWorkspaceStore: z<string, string, "defined">;
     }>>, "plain">;

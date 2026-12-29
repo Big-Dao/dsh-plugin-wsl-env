@@ -16,6 +16,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry, ExecHostTransport } from "@deepseek-ai/dsh-exec-host";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
 import { validateDenyReadsConfig } from "./deny-reads.js";
+import { validateAllowDevicesConfig } from "./allowed-devices.js";
 import { installExecHostSandboxGrants } from "./exec-host-sandbox-grants.js";
 import { isWorldPathUnder, posixToUnc, uncToPosix } from "./paths.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
@@ -299,6 +300,7 @@ export function createWslConfigDiscovery(options: WslConfigDiscoveryOptions): Ws
  */
 export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void {
   validateDenyReadsConfig(config.denyReads);
+  validateAllowDevicesConfig(config.allowDevices);
   validateWritableRootsConfig(config.writableRoots);
   validateWritableRootsByDistroConfig(config.writableRootsByDistro);
   ctx.inject(["execHosts"], (scope) => {
@@ -343,7 +345,10 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
     });
     if (disposeSandboxGrants !== undefined) scope.effect(() => disposeSandboxGrants, "environment-wsl-config: sandbox grants");
     const confined = config.sandbox && config.sandboxMode !== "danger-full-access";
-    const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = buildWslEnvironmentTransportOptions(config);
+    const baseTransport: Omit<WslEnvironmentTransportOptions, "distro"> = {
+      ...buildWslEnvironmentTransportOptions(config),
+      onDiagnostic: (message: string) => scope.logger?.warn?.(message),
+    };
     scope.provide("wslEnvironmentRuntime", createWslRuntimePreparationService(baseTransport));
     // Read-only policy snapshot other rows (the isolated WSL LSP subprocess
     // adapter) consult so they fail closed or mirror drive/network masking

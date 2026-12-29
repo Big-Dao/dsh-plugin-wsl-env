@@ -54,6 +54,27 @@ export declare const AGENT_PRIVATE_RUN_DIR = "/tmp/.dsh-wsl-agent";
  * private to this runtime's namespace.
  */
 export declare const AGENT_READONLY_PRIVATE_RUN_DIR = "/dev/shm/.dsh-wsl-agent";
+/**
+ * The fixed device passthrough allowlist. Entries are names, never paths: the
+ * operator opts into one of these and the plugin maps it to the device nodes
+ * it knows. `"gpu"` (the display/compute nodes `/dev/dxg` and `/dev/dri`) is
+ * deliberately not enabled yet; only KVM is offered, default off.
+ */
+export declare const ALLOWED_DEVICE_NAMES: readonly ["kvm"];
+/** One allowlisted device name accepted in `allowDevices`. */
+export type AllowedDeviceName = (typeof ALLOWED_DEVICE_NAMES)[number];
+/** Device nodes each allowlisted name passes through from the distro. */
+export declare const ALLOWED_DEVICE_PATHS: Readonly<Record<AllowedDeviceName, readonly string[]>>;
+/**
+ * Expand validated allowlist names into the deduplicated device paths the
+ * profile binds. Unknown names are refused rather than silently ignored: the
+ * caller validates raw configuration first, and a name that slipped here must
+ * never widen the profile.
+ *
+ * @param devices - allowlisted names, or undefined for none.
+ * @returns physical device paths in first-seen order.
+ */
+export declare function allowDevicePaths(devices: readonly string[] | undefined): string[];
 /** Profile options shared by the two confinement sites. */
 export interface BwrapProfileOptions {
     /**
@@ -157,6 +178,18 @@ export interface BwrapProfileOptions {
      * Inert under `read-only` because `/` is already bound read-only.
      */
     readonlySubpaths?: readonly string[];
+    /**
+     * Physical device nodes to pass through from the distro with `--dev-bind`
+     * after `--dev /dev`. Entries are names from the fixed
+     * {@link ALLOWED_DEVICE_NAMES} allowlist, default none. The caller must
+     * already have verified inside the distro that every mapped path exists as
+     * a non-symlink character device (`lib/allowed-devices.js` does): bwrap
+     * refuses a missing bind source, and this module only expands the allowlist
+     * into mounts. Opening a device node adds its kernel attack surface to the
+     * confined process, which is why the profile keeps reporting `enforcement:
+     * "partial"` and the feature is opt-in.
+     */
+    allowDevices?: readonly AllowedDeviceName[];
 }
 /**
  * Build the bwrap profile arguments for one file-effect policy, exactly as

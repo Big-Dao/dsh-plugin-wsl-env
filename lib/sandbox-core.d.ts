@@ -16,7 +16,7 @@
  *
  * @module dsh-plugin-wsl-env/sandbox-core
  */
-import { type BwrapDenyMasks } from "./bwrap.js";
+import { type AllowedDeviceName, type BwrapDenyMasks } from "./bwrap.js";
 /**
  * The canonical remedy for a distro whose `bwrap` is missing — also the
  * fallback for callers that know only "the probe failed", without a classified
@@ -127,6 +127,7 @@ export interface WslSandboxCoreInstance {
         denyMasks?: BwrapDenyMasks | undefined;
         unshareNet?: boolean | undefined;
         readonlySubpaths?: readonly string[] | undefined;
+        allowDevices?: readonly AllowedDeviceName[] | undefined;
     }) => Promise<WslConfined>;
 }
 /**

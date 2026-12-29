@@ -37,7 +37,7 @@
  * @module dsh-plugin-wsl-env/session-runtime
  */
 import { WslAgent } from "./agent.js";
-import { type BwrapDenyMasks } from "./bwrap.js";
+import { type AllowedDeviceName, type BwrapDenyMasks } from "./bwrap.js";
 import { type SessionLimits } from "./session-scope.js";
 /**
  * Run the session runtime's preflight through an injected host runner and map
@@ -96,6 +96,8 @@ interface SessionRuntimeRequest {
     unshareNet?: boolean;
     /** Read-only subpaths re-bound `--ro-bind` inside `workspace-write`. */
     readonlySubpaths?: readonly string[];
+    /** Allowlisted physical device nodes the runtime's profile passes through. */
+    allowDevices?: readonly AllowedDeviceName[];
     /** Systemd cgroup resource bounds for the transient scope. */
     sessionLimits?: SessionLimits;
     /** The agent's client lease; 0 disables. */
@@ -205,7 +207,7 @@ export declare class SessionRuntimes {
      * @param request - the runtime request.
      * @returns the registry key.
      */
-    static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "denyMasks" | "unshareNet" | "readonlySubpaths" | "sessionLimits" | "wslPath">): string;
+    static key(request: Pick<SessionRuntimeRequest, "distro" | "workspaceRoot" | "mode" | "maskWindowsDrive" | "sessionId" | "writableRoots" | "socketMasks" | "maskInterop" | "denyMasks" | "unshareNet" | "readonlySubpaths" | "allowDevices" | "sessionLimits" | "wslPath">): string;
     /**
      * Acquire the runtime for one key, creating it on first use.
      *

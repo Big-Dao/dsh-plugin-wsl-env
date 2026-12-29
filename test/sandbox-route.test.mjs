@@ -261,6 +261,23 @@ check("profileGrantsTemp reads only the bwrap option region, never the caller's 
     "a remounted read-only tmpfs mask is not a grant");
   assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", "--bind", "/w", "/w", SEPARATOR, "true"]), true,
     "a writable bind before the separator counts");
+  assert.equal(profileGrantsTemp(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--dev-bind", "/dev/kvm", "/dev/kvm", SEPARATOR, "true"]), false,
+    "a device node bind is not a writable directory/scratch grant");
+});
+
+check("a read-only profile carrying an allowlisted KVM device bind still grants no scratch bind", () => {
+  const profile = bwrapProfileArgs({ mode: "read-only", workspaceRoot: "/home/andy/proj" }, { allowDevices: ["kvm"] });
+  assert.ok(profile.includes("--dev-bind"), "fixture carries the device bind");
+  assert.equal(profileGrantsTemp(["bwrap", ...profile]), false);
+  const route = sandboxSpawnRewrite({
+    argv: ["bwrap", ...profile, SEPARATOR, "git", "status"],
+    cwd: UNC,
+    wslPath: "wsl.exe",
+    env: { GIT_INDEX_FILE: "C:\\Users\\you\\Temp\\idx\\index" },
+  });
+  assert.ok(route);
+  assert.deepEqual(route.binds, [], "a device passthrough never turns a read-only profile into a scratch-granting one");
+  assert.equal(route.argv.includes("--bind"), false);
 });
 
 check("a read-only profile whose command argv spells --tmpfs still grants no scratch bind", () => {
